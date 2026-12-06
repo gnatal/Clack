@@ -1,11 +1,7 @@
 #include "net/transport.h"
 
-#include <arpa/inet.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -13,132 +9,69 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <time.h>
 #include <unistd.h>
 
 #include "core/log.h"
 #include "core/queue.h"
-
-_Static_assert(PROTO_KEY_BYTES == CRYPTO_PUBLIC_KEY_BYTES, "protocol/crypto key size mismatch");
+#include "net/link.h"
 
 #define COMMAND_QUEUE_CAPACITY 1024u
 #define EVENT_QUEUE_CAPACITY   4096u
 #define RECONNECT_DELAY_MS     2000
-#define HANDSHAKE_TIMEOUT_MS   10000
 #define EVENT_PUSH_WAIT_MS     100u
 #define POLL_MAX_WAIT_MS       1000
-#define RX_BUFFER_BYTES        (PROTO_FRAME_HEADER_BYTES + PROTO_MAX_FRAME_BYTES)
 #define TX_BUFFER_BYTES        (256u * 1024u)
-// Worst-case bytes one outgoing encrypted packet occupies in the TX buffer.
-#define MAX_WIRE_PACKET_BYTES  (PROTO_FRAME_HEADER_BYTES + PROTO_MAX_PACKET_BYTES + CRYPTO_STREAM_ABYTES)
-
-#if defined(MSG_NOSIGNAL)
-#define SEND_FLAGS MSG_NOSIGNAL
-#else
-#define SEND_FLAGS 0  // macOS: SIGPIPE is suppressed per socket via SO_NOSIGPIPE.
-#endif
-
-typedef enum {
-    LINK_IDLE,
-    LINK_TCP_CONNECTING,       // Non-blocking connect() in flight.
-    LINK_AWAIT_HELLO,          // Our HELLO is queued; waiting for the peer's.
-    LINK_AWAIT_STREAM_HEADER,  // Keys derived; waiting for the peer's stream header.
-    LINK_SECURE,               // Encrypted packets flow both ways.
-} LinkState;
 
 struct Transport {
     // --- Shared between threads (thread-safe members only) ---
     Queue *commands;
     Queue *events;
-    int wake_read_fd;   // Self-pipe: written by transport_send to interrupt poll().
+    int wake_read_fd;  // Self-pipe: written by transport_send to interrupt poll().
     int wake_write_fd;
     atomic_bool should_stop;
     pthread_t thread;
     bool has_thread;
     NetWakeFn wake_fn;
     void *wake_userdata;
-    char local_name[PROTO_MAX_NAME_BYTES + 1];
-    size_t local_name_len;
 
-    // --- Owned exclusively by the network thread ---
-    int listen_fd;
-    int peer_fd;
-    LinkState link;
-    CryptoRole role;
-    CryptoSession *crypto;
-    int64_t handshake_deadline_ms;
+    // --- Owned exclusively by the network thread after start ---
+    char user_name[PROTO_MAX_NAME_BYTES + 1];
+    size_t user_name_len;
+    bool has_token;
+    uint8_t token[PROTO_TOKEN_BYTES];  // SECRET: wiped on free.
+    int connect_fd;   // >= 0 while a non-blocking connect() is in flight.
+    Link *link;       // Non-NULL once TCP is up.
+    bool is_authenticated;
     bool should_reconnect;
     char remote_host[NET_MAX_HOST_BYTES + 1];
     uint16_t remote_port;
     int64_t next_connect_ms;
-    size_t rx_len;
-    size_t tx_len;
-    uint8_t rx[RX_BUFFER_BYTES];
-    uint8_t tx[TX_BUFFER_BYTES];
-    uint8_t plain[PROTO_MAX_FRAME_BYTES];
 };
-
-// ===========================================================================
-// Small utilities
-// ===========================================================================
-
-static int64_t net_now_ms(void) {
-    struct timespec ts = {0};
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
-}
-
-static void net_close_fd(int *fd) {
-    if (*fd >= 0) {
-        close(*fd);
-        *fd = -1;
-    }
-}
-
-static ErrCode net_set_nonblocking(int fd) {
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-        return ERR_IO;
-    }
-    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
-        return ERR_IO;
-    }
-    return ERR_OK;
-}
-
-static ErrCode net_configure_socket(int fd) {
-    if (net_set_nonblocking(fd) != ERR_OK) {
-        return ERR_IO;
-    }
-    int one = 1;
-    // Chat messages are small: send immediately instead of batching (Nagle).
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-#if defined(SO_NOSIGPIPE)
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-#endif
-    return ERR_OK;
-}
 
 // ===========================================================================
 // Command / event ownership helpers
 // ===========================================================================
 
-ErrCode net_command_make_send_text(uint64_t msg_id, int64_t sent_at_ms, StrSlice text,
-                                   NetCommand *out_cmd) {
-    if (out_cmd == NULL || !proto_text_is_valid(text)) {
+static char *net_copy_text(StrSlice text) {
+    char *copy = malloc(text.len + 1);
+    if (copy != NULL) {
+        memcpy(copy, text.ptr, text.len);
+        copy[text.len] = '\0';
+    }
+    return copy;
+}
+
+ErrCode net_command_make_send_text(uint64_t channel_id, StrSlice text, NetCommand *out_cmd) {
+    if (out_cmd == NULL || channel_id == 0 || !proto_text_is_valid(text)) {
         return ERR_INVALID_ARG;
     }
-    char *copy = malloc(text.len + 1);
+    char *copy = net_copy_text(text);
     if (copy == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
-    memcpy(copy, text.ptr, text.len);
-    copy[text.len] = '\0';
-
     NetCommand cmd = {0};
     cmd.type = NET_CMD_SEND_TEXT;
-    cmd.data.send_text.msg_id = msg_id;
-    cmd.data.send_text.sent_at_ms = sent_at_ms;
+    cmd.data.send_text.channel_id = channel_id;
     cmd.data.send_text.text = copy;
     cmd.data.send_text.text_len = text.len;
     *out_cmd = cmd;
@@ -160,15 +93,18 @@ void net_event_release(NetEvent *evt) {
     if (evt == NULL) {
         return;
     }
-    if (evt->type == NET_EVT_TEXT_RECEIVED) {
-        free(evt->data.text_received.text);
-        evt->data.text_received.text = NULL;
-        evt->data.text_received.text_len = 0;
+    if (evt->type == NET_EVT_MESSAGE) {
+        free(evt->data.message.text);
+        evt->data.message.text = NULL;
+        evt->data.message.text_len = 0;
+    } else if (evt->type == NET_EVT_WELCOME) {
+        crypto_wipe(evt->data.welcome.token, sizeof(evt->data.welcome.token));
     }
 }
 
 // Hands an event to the UI thread. Blocks (in short slices) while the event
 // queue is full so that no message is ever dropped; gives up only on shutdown.
+// While blocked we stop reading the socket, so TCP flow control slows the hub.
 static void net_emit(Transport *t, NetEvent *evt) {
     while (!atomic_load(&t->should_stop)) {
         ErrCode err = queue_push_wait(t->events, evt, EVENT_PUSH_WAIT_MS);
@@ -182,393 +118,282 @@ static void net_emit(Transport *t, NetEvent *evt) {
     net_event_release(evt);
 }
 
-static void net_emit_simple(Transport *t, NetEventType type, ErrCode code) {
+static void net_emit_send_failed(Transport *t, NetCommandType command, ErrCode reason) {
     NetEvent evt = {0};
-    evt.type = type;
-    if (type == NET_EVT_DISCONNECTED) {
-        evt.data.disconnected.reason = code;
-    } else if (type == NET_EVT_ERROR) {
-        evt.data.error.code = code;
-    }
+    evt.type = NET_EVT_SEND_FAILED;
+    evt.data.send_failed.command = command;
+    evt.data.send_failed.reason = reason;
     net_emit(t, &evt);
 }
 
 // ===========================================================================
-// Link lifecycle
+// Connection lifecycle
 // ===========================================================================
 
-static void link_close(Transport *t, ErrCode reason) {
-    if (t->link == LINK_IDLE) {
+static void conn_close(Transport *t, ErrCode reason) {
+    if (t->connect_fd >= 0) {
+        close(t->connect_fd);
+        t->connect_fd = -1;
+    }
+    if (t->link == NULL) {
         return;
     }
-    bool was_connected = (t->link != LINK_TCP_CONNECTING);
-    net_close_fd(&t->peer_fd);
-    crypto_session_destroy(&t->crypto);
-    t->link = LINK_IDLE;
-    t->rx_len = 0;
-    t->tx_len = 0;
+    link_destroy(&t->link);
+    t->is_authenticated = false;
     if (t->should_reconnect) {
-        t->next_connect_ms = net_now_ms() + RECONNECT_DELAY_MS;
+        t->next_connect_ms = link_now_ms() + RECONNECT_DELAY_MS;
     }
-    if (was_connected) {
-        LOG_INFO("peer link closed: %s", err_str(reason));
-        net_emit_simple(t, NET_EVT_DISCONNECTED, reason);
-    }
-}
-
-// Appends one frame (header + payload) to the TX buffer.
-static ErrCode link_queue_frame(Transport *t, const uint8_t *payload, size_t len) {
-    if (len > TX_BUFFER_BYTES - PROTO_FRAME_HEADER_BYTES ||
-        t->tx_len > TX_BUFFER_BYTES - PROTO_FRAME_HEADER_BYTES - len) {
-        return ERR_BUFFER_TOO_SMALL;
-    }
-    ErrCode err = proto_frame_write_header(len, &t->tx[t->tx_len]);
-    if (err != ERR_OK) {
-        return err;
-    }
-    memcpy(&t->tx[t->tx_len + PROTO_FRAME_HEADER_BYTES], payload, len);
-    t->tx_len += PROTO_FRAME_HEADER_BYTES + len;
-    return ERR_OK;
-}
-
-static ErrCode link_queue_packet(Transport *t, const Packet *packet) {
-    uint8_t encoded[PROTO_MAX_PACKET_BYTES];
-    size_t encoded_len = 0;
-    ErrCode err = proto_packet_encode(packet, encoded, sizeof(encoded), &encoded_len);
-    if (err != ERR_OK) {
-        return err;
-    }
-    size_t cipher_len = 0;
-    err = crypto_session_encrypt(t->crypto, bytes_make(encoded, encoded_len), t->plain,
-                                 sizeof(t->plain), &cipher_len);
-    if (err != ERR_OK) {
-        return err;
-    }
-    return link_queue_frame(t, t->plain, cipher_len);
-}
-
-// TCP is up (either side): start the handshake by sending our HELLO.
-static ErrCode link_begin_handshake(Transport *t, CryptoRole role) {
-    t->role = role;
-    t->rx_len = 0;
-    t->tx_len = 0;
-    ErrCode err = crypto_session_create(role, &t->crypto);
-    if (err != ERR_OK) {
-        return err;
-    }
-    uint8_t key[CRYPTO_PUBLIC_KEY_BYTES];
-    crypto_session_public_key(t->crypto, key);
-    uint8_t hello[PROTO_HELLO_BYTES];
-    size_t hello_len = 0;
-    err = proto_hello_encode(key, hello, sizeof(hello), &hello_len);
-    if (err != ERR_OK) {
-        return err;
-    }
-    t->link = LINK_AWAIT_HELLO;
-    t->handshake_deadline_ms = net_now_ms() + HANDSHAKE_TIMEOUT_MS;
-    return link_queue_frame(t, hello, hello_len);
-}
-
-// ===========================================================================
-// Inbound frame handling (one function per handshake stage)
-// ===========================================================================
-
-static ErrCode on_hello_frame(Transport *t, ByteSlice payload) {
-    uint8_t peer_key[PROTO_KEY_BYTES];
-    ErrCode err = proto_hello_decode(payload, peer_key);
-    if (err != ERR_OK) {
-        return err;
-    }
-    uint8_t header[CRYPTO_STREAM_HEADER_BYTES];
-    err = crypto_session_derive(t->crypto, peer_key, header);
-    if (err != ERR_OK) {
-        return err;
-    }
-    t->link = LINK_AWAIT_STREAM_HEADER;
-    return link_queue_frame(t, header, sizeof(header));
-}
-
-static ErrCode on_stream_header_frame(Transport *t, ByteSlice payload) {
-    if (payload.len != CRYPTO_STREAM_HEADER_BYTES) {
-        return ERR_MALFORMED_PACKET;
-    }
-    ErrCode err = crypto_session_accept_header(t->crypto, payload.ptr);
-    if (err != ERR_OK) {
-        return err;
-    }
-    t->link = LINK_SECURE;
-
+    LOG_INFO("hub link closed: %s", err_str(reason));
     NetEvent evt = {0};
-    evt.type = NET_EVT_SECURED;
-    crypto_session_safety_code(t->crypto, evt.data.secured.safety_code);
+    evt.type = NET_EVT_DISCONNECTED;
+    evt.data.disconnected.reason = reason;
+    evt.data.disconnected.will_retry = t->should_reconnect;
     net_emit(t, &evt);
-
-    Packet ident = {0};
-    ident.type = PACKET_IDENT;
-    ident.data.ident.name = str_make(t->local_name, t->local_name_len);
-    return link_queue_packet(t, &ident);
-}
-
-static ErrCode on_packet(Transport *t, const Packet *packet) {
-    NetEvent evt = {0};
-    switch (packet->type) {
-    case PACKET_IDENT: {
-        StrSlice name = packet->data.ident.name;
-        evt.type = NET_EVT_PEER_NAME;
-        memcpy(evt.data.peer_name.name, name.ptr, name.len);  // len <= PROTO_MAX_NAME_BYTES
-        evt.data.peer_name.name[name.len] = '\0';
-        break;
-    }
-    case PACKET_TEXT: {
-        StrSlice text = packet->data.text.text;
-        char *copy = malloc(text.len + 1);
-        if (copy == NULL) {
-            return ERR_OUT_OF_MEMORY;
-        }
-        memcpy(copy, text.ptr, text.len);
-        copy[text.len] = '\0';
-        evt.type = NET_EVT_TEXT_RECEIVED;
-        evt.data.text_received.msg_id = packet->data.text.msg_id;
-        evt.data.text_received.sent_at_ms = packet->data.text.sent_at_ms;
-        evt.data.text_received.text = copy;
-        evt.data.text_received.text_len = text.len;
-        break;
-    }
-    }
-    net_emit(t, &evt);
-    return ERR_OK;
-}
-
-static ErrCode on_secure_frame(Transport *t, ByteSlice payload) {
-    size_t plain_len = 0;
-    ErrCode err = crypto_session_decrypt(t->crypto, payload, t->plain, sizeof(t->plain), &plain_len);
-    if (err != ERR_OK) {
-        return err;
-    }
-    Packet packet = {0};
-    err = proto_packet_decode(bytes_make(t->plain, plain_len), &packet);
-    if (err != ERR_OK) {
-        return err;
-    }
-    return on_packet(t, &packet);
-}
-
-static ErrCode on_frame(Transport *t, ByteSlice payload) {
-    switch (t->link) {
-    case LINK_AWAIT_HELLO:         return on_hello_frame(t, payload);
-    case LINK_AWAIT_STREAM_HEADER: return on_stream_header_frame(t, payload);
-    case LINK_SECURE:              return on_secure_frame(t, payload);
-    case LINK_IDLE:
-    case LINK_TCP_CONNECTING:      return ERR_NOT_CONNECTED;
-    }
-    return ERR_NOT_CONNECTED;
-}
-
-// ===========================================================================
-// Socket I/O
-// ===========================================================================
-
-// Extracts and handles every complete frame currently in the RX buffer.
-static ErrCode link_process_rx(Transport *t) {
-    size_t offset = 0;
-    ErrCode err = ERR_OK;
-    while (err == ERR_OK) {
-        ByteSlice payload = {0};
-        size_t consumed = 0;
-        err = proto_frame_parse(bytes_make(&t->rx[offset], t->rx_len - offset), &payload, &consumed);
-        if (err != ERR_OK || consumed == 0) {
-            break;
-        }
-        err = on_frame(t, payload);
-        offset += consumed;
-    }
-    if (err == ERR_OK && offset > 0) {
-        memmove(t->rx, &t->rx[offset], t->rx_len - offset);
-        t->rx_len -= offset;
-    }
-    return err;
-}
-
-static ErrCode link_read(Transport *t) {
-    // RX capacity equals the largest legal frame, so a full buffer can only
-    // happen with a complete frame inside it, which link_process_rx consumes.
-    size_t room = sizeof(t->rx) - t->rx_len;
-    ssize_t n = recv(t->peer_fd, &t->rx[t->rx_len], room, 0);
-    if (n == 0) {
-        return ERR_PEER_CLOSED;
-    }
-    if (n < 0) {
-        return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? ERR_OK : ERR_NET;
-    }
-    t->rx_len += (size_t)n;
-    return link_process_rx(t);
-}
-
-static ErrCode link_flush(Transport *t) {
-    size_t sent_total = 0;
-    while (sent_total < t->tx_len) {
-        ssize_t n = send(t->peer_fd, &t->tx[sent_total], t->tx_len - sent_total, SEND_FLAGS);
-        if (n < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
-                break;
-            }
-            return ERR_NET;
-        }
-        sent_total += (size_t)n;
-    }
-    memmove(t->tx, &t->tx[sent_total], t->tx_len - sent_total);
-    t->tx_len -= sent_total;
-    return ERR_OK;
-}
-
-static void link_finish_connect(Transport *t) {
-    int so_error = 0;
-    socklen_t len = sizeof(so_error);
-    if (getsockopt(t->peer_fd, SOL_SOCKET, SO_ERROR, &so_error, &len) < 0 || so_error != 0) {
-        LOG_DEBUG("connect attempt failed (errno %d); will retry", so_error);
-        link_close(t, ERR_NET);
-        return;
-    }
-    LOG_INFO("TCP connected to %s:%u", t->remote_host, (unsigned)t->remote_port);
-    ErrCode err = link_begin_handshake(t, CRYPTO_ROLE_CLIENT);
-    if (err != ERR_OK) {
-        link_close(t, err);
-    }
 }
 
 // Resolves the host (IPv4) and starts a non-blocking connect.
-static void link_start_connect(Transport *t) {
+static void conn_start_connect(Transport *t) {
     char port_text[8];
     snprintf(port_text, sizeof(port_text), "%u", (unsigned)t->remote_port);
     struct addrinfo hints = {0};
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
     struct addrinfo *addrs = NULL;
-    t->next_connect_ms = net_now_ms() + RECONNECT_DELAY_MS;
+    t->next_connect_ms = link_now_ms() + RECONNECT_DELAY_MS;
     if (getaddrinfo(t->remote_host, port_text, &hints, &addrs) != 0 || addrs == NULL) {
         LOG_WARN("could not resolve host '%s'", t->remote_host);
         return;
     }
     int fd = socket(addrs->ai_family, addrs->ai_socktype, addrs->ai_protocol);
-    if (fd < 0 || net_configure_socket(fd) != ERR_OK) {
-        net_close_fd(&fd);
-        goto cleanup;
+    if (fd < 0 || link_configure_socket(fd) != ERR_OK) {
+        goto fail;
     }
-    int rc = connect(fd, addrs->ai_addr, addrs->ai_addrlen);
-    if (rc < 0 && errno != EINPROGRESS) {
+    if (connect(fd, addrs->ai_addr, addrs->ai_addrlen) < 0 && errno != EINPROGRESS) {
         LOG_DEBUG("connect failed immediately (errno %d)", errno);
-        net_close_fd(&fd);
-        goto cleanup;
+        goto fail;
     }
-    t->peer_fd = fd;
-    t->link = LINK_TCP_CONNECTING;
+    t->connect_fd = fd;
+    freeaddrinfo(addrs);
+    return;
 
-cleanup:
+fail:
+    if (fd >= 0) {
+        close(fd);
+    }
     freeaddrinfo(addrs);
 }
 
-static void listener_accept(Transport *t) {
-    int fd = accept(t->listen_fd, NULL, NULL);
-    if (fd < 0) {
+static void conn_finish_connect(Transport *t) {
+    int fd = t->connect_fd;
+    int so_error = 0;
+    socklen_t len = sizeof(so_error);
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len) < 0 || so_error != 0) {
+        LOG_DEBUG("connect attempt failed (errno %d); will retry", so_error);
+        conn_close(t, ERR_NET);
         return;
     }
-    // Part 1 is strictly 1-to-1: refuse extra peers instead of queueing them.
-    if (t->link != LINK_IDLE) {
-        LOG_WARN("rejected an extra incoming connection (already have a peer)");
-        close(fd);
-        return;
-    }
-    if (net_configure_socket(fd) != ERR_OK) {
-        close(fd);
-        return;
-    }
-    LOG_INFO("accepted incoming peer connection");
-    t->peer_fd = fd;
-    ErrCode err = link_begin_handshake(t, CRYPTO_ROLE_SERVER);
+    ErrCode err = link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, TX_BUFFER_BYTES,
+                              link_now_ms(), &t->link);
     if (err != ERR_OK) {
-        link_close(t, err);
+        LOG_ERROR("could not start link: %s", err_str(err));
+        conn_close(t, err);
+        return;
+    }
+    t->connect_fd = -1;  // Now owned by the link.
+    LOG_INFO("TCP connected to %s:%u", t->remote_host, (unsigned)t->remote_port);
+}
+
+// ===========================================================================
+// Inbound packets -> events
+// ===========================================================================
+
+static void on_secured(void *ctx, const char safety_code[CRYPTO_SAFETY_CODE_CHARS]) {
+    Transport *t = ctx;
+    NetEvent evt = {0};
+    evt.type = NET_EVT_SECURED;
+    memcpy(evt.data.secured.safety_code, safety_code, CRYPTO_SAFETY_CODE_CHARS);
+    net_emit(t, &evt);
+
+    Packet auth = {0};
+    auth.type = PACKET_AUTH;
+    auth.data.auth.name = str_make(t->user_name, t->user_name_len);
+    auth.data.auth.has_token = t->has_token;
+    memcpy(auth.data.auth.token, t->token, sizeof(t->token));
+    ErrCode err = link_send_packet(t->link, &auth);
+    crypto_wipe(auth.data.auth.token, sizeof(auth.data.auth.token));
+    if (err != ERR_OK) {
+        LOG_ERROR("could not queue AUTH: %s", err_str(err));
     }
 }
 
-static ErrCode listener_open(Transport *t, uint16_t port, uint16_t *out_port) {
-    net_close_fd(&t->listen_fd);
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) {
-        return ERR_NET;
+static void on_welcome(Transport *t, const Packet *p, NetEvent *evt) {
+    t->is_authenticated = true;
+    evt->type = NET_EVT_WELCOME;
+    evt->data.welcome.user_id = p->data.welcome.user_id;
+    evt->data.welcome.has_new_token = p->data.welcome.has_token;
+    if (p->data.welcome.has_token) {
+        // Keep it for reconnects, and hand a copy to the app to persist.
+        memcpy(t->token, p->data.welcome.token, sizeof(t->token));
+        t->has_token = true;
+        memcpy(evt->data.welcome.token, p->data.welcome.token, sizeof(t->token));
     }
-    int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    struct sockaddr_in addr = {0};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = htons(port);
-    socklen_t addr_len = sizeof(addr);
-    if (bind(fd, (struct sockaddr *)&addr, addr_len) < 0 || listen(fd, 4) < 0 ||
-        net_set_nonblocking(fd) != ERR_OK ||
-        getsockname(fd, (struct sockaddr *)&addr, &addr_len) < 0) {
-        int saved_errno = errno;
-        LOG_ERROR("could not listen on port %u (errno %d)", (unsigned)port, saved_errno);
-        close(fd);
-        // On macOS, AirPlay Receiver holds ports 5000 and 7000 by default.
-        return (saved_errno == EADDRINUSE) ? ERR_ADDRESS_IN_USE : ERR_NET;
+}
+
+// Copies a validated name slice (len <= PROTO_MAX_NAME_BYTES) into a buffer.
+static void net_copy_name(char out[PROTO_MAX_NAME_BYTES + 1], StrSlice name) {
+    memcpy(out, name.ptr, name.len);
+    out[name.len] = '\0';
+}
+
+static ErrCode on_message(const Packet *p, NetEvent *evt) {
+    char *copy = net_copy_text(p->data.message.text);
+    if (copy == NULL) {
+        return ERR_OUT_OF_MEMORY;
     }
-    t->listen_fd = fd;
-    *out_port = ntohs(addr.sin_port);
+    evt->type = NET_EVT_MESSAGE;
+    evt->data.message.message_id = p->data.message.message_id;
+    evt->data.message.channel_id = p->data.message.channel_id;
+    evt->data.message.author_id = p->data.message.author_id;
+    evt->data.message.sent_at_ms = p->data.message.sent_at_ms;
+    evt->data.message.text = copy;
+    evt->data.message.text_len = p->data.message.text.len;
     return ERR_OK;
+}
+
+// Returns non-OK to drop the link (auth refusals end the session).
+static ErrCode on_server_error(Transport *t, const Packet *p, NetEvent *evt) {
+    ErrCode code = proto_error_to_err(p->data.error.code);
+    evt->type = NET_EVT_SERVER_ERROR;
+    evt->data.server_error.code = code;
+    evt->data.server_error.channel_id = p->data.error.channel_id;
+    if (!t->is_authenticated) {
+        // Retrying with the same credentials can only fail again.
+        t->should_reconnect = false;
+        return code;
+    }
+    return ERR_OK;
+}
+
+static ErrCode on_packet(void *ctx, const Packet *p) {
+    Transport *t = ctx;
+    NetEvent evt = {0};
+    ErrCode result = ERR_OK;
+    switch (p->type) {
+    case PACKET_WELCOME:
+        on_welcome(t, p, &evt);
+        break;
+    case PACKET_USER:
+        evt.type = NET_EVT_USER;
+        evt.data.user.user_id = p->data.user.user_id;
+        evt.data.user.is_online = p->data.user.is_online;
+        net_copy_name(evt.data.user.name, p->data.user.name);
+        break;
+    case PACKET_CHANNEL:
+        evt.type = NET_EVT_CHANNEL;
+        evt.data.channel.channel_id = p->data.channel.channel_id;
+        net_copy_name(evt.data.channel.name, p->data.channel.name);
+        break;
+    case PACKET_MEMBER:
+        evt.type = NET_EVT_MEMBER;
+        evt.data.member.channel_id = p->data.member.channel_id;
+        evt.data.member.user_id = p->data.member.user_id;
+        break;
+    case PACKET_MESSAGE: {
+        ErrCode err = on_message(p, &evt);
+        if (err != ERR_OK) {
+            return err;
+        }
+        break;
+    }
+    case PACKET_SYNC_DONE:
+        evt.type = NET_EVT_SYNC_DONE;
+        evt.data.sync_done.channel_id = p->data.sync_done.channel_id;
+        evt.data.sync_done.up_to_id = p->data.sync_done.up_to_id;
+        evt.data.sync_done.has_more = p->data.sync_done.has_more;
+        break;
+    case PACKET_ERROR:
+        result = on_server_error(t, p, &evt);
+        break;
+    case PACKET_AUTH:
+    case PACKET_CREATE_CHANNEL:
+    case PACKET_INVITE:
+    case PACKET_SEND_TEXT:
+    case PACKET_SYNC:
+        return ERR_MALFORMED_PACKET;  // Unreachable: the decoder checks direction.
+    }
+    // Only ERROR may arrive before WELCOME (which sets is_authenticated).
+    if (!t->is_authenticated && p->type != PACKET_ERROR) {
+        net_event_release(&evt);
+        return ERR_MALFORMED_PACKET;
+    }
+    net_emit(t, &evt);
+    return result;
 }
 
 // ===========================================================================
 // Commands from the UI thread
 // ===========================================================================
 
-static void command_send_text(Transport *t, NetCommand *cmd) {
-    ErrCode err = ERR_NOT_CONNECTED;
-    if (t->link == LINK_SECURE) {
-        Packet packet = {0};
-        packet.type = PACKET_TEXT;
-        packet.data.text.msg_id = cmd->data.send_text.msg_id;
-        packet.data.text.sent_at_ms = cmd->data.send_text.sent_at_ms;
-        packet.data.text.text = str_make(cmd->data.send_text.text, cmd->data.send_text.text_len);
-        err = link_queue_packet(t, &packet);
+static Packet command_to_packet(const NetCommand *cmd) {
+    Packet p = {0};
+    switch (cmd->type) {
+    case NET_CMD_SEND_TEXT:
+        p.type = PACKET_SEND_TEXT;
+        p.data.send_text.channel_id = cmd->data.send_text.channel_id;
+        p.data.send_text.text = str_make(cmd->data.send_text.text, cmd->data.send_text.text_len);
+        break;
+    case NET_CMD_CREATE_CHANNEL:
+        p.type = PACKET_CREATE_CHANNEL;
+        p.data.create_channel.name = str_from_cstr(cmd->data.create_channel.name);
+        break;
+    case NET_CMD_INVITE:
+        p.type = PACKET_INVITE;
+        p.data.invite.channel_id = cmd->data.invite.channel_id;
+        p.data.invite.user_name = str_from_cstr(cmd->data.invite.user_name);
+        break;
+    case NET_CMD_SYNC:
+        p.type = PACKET_SYNC;
+        p.data.sync.channel_id = cmd->data.sync.channel_id;
+        p.data.sync.after_id = cmd->data.sync.after_id;
+        break;
+    case NET_CMD_CONNECT:
+    case NET_CMD_DISCONNECT:
+        break;  // Not packets; handled by command_handle.
     }
-    if (err != ERR_OK) {
-        NetEvent evt = {0};
-        evt.type = NET_EVT_SEND_FAILED;
-        evt.data.send_failed.msg_id = cmd->data.send_text.msg_id;
-        evt.data.send_failed.reason = err;
-        net_emit(t, &evt);
+    return p;
+}
+
+static void command_send_packet(Transport *t, const NetCommand *cmd) {
+    ErrCode err = ERR_NOT_CONNECTED;
+    if (t->link != NULL && t->is_authenticated) {
+        Packet packet = command_to_packet(cmd);
+        err = link_send_packet(t->link, &packet);
+    }
+    // A lost SYNC is harmless: every reconnect re-announces channels and the
+    // app syncs them again. Everything else is reported.
+    if (err != ERR_OK && cmd->type != NET_CMD_SYNC) {
+        net_emit_send_failed(t, cmd->type, err);
     }
 }
 
 static void command_handle(Transport *t, NetCommand *cmd) {
     switch (cmd->type) {
-    case NET_CMD_LISTEN: {
-        uint16_t bound_port = 0;
-        ErrCode err = listener_open(t, cmd->data.listen.port, &bound_port);
-        if (err != ERR_OK) {
-            net_emit_simple(t, NET_EVT_ERROR, err);
-            break;
-        }
-        LOG_INFO("listening on port %u", (unsigned)bound_port);
-        NetEvent evt = {0};
-        evt.type = NET_EVT_LISTENING;
-        evt.data.listening.port = bound_port;
-        net_emit(t, &evt);
-        break;
-    }
     case NET_CMD_CONNECT:
         memcpy(t->remote_host, cmd->data.connect.host, sizeof(t->remote_host));
         t->remote_host[NET_MAX_HOST_BYTES] = '\0';
         t->remote_port = cmd->data.connect.port;
         t->should_reconnect = true;
-        t->next_connect_ms = net_now_ms();
+        t->next_connect_ms = link_now_ms();
         break;
     case NET_CMD_SEND_TEXT:
-        command_send_text(t, cmd);
+    case NET_CMD_CREATE_CHANNEL:
+    case NET_CMD_INVITE:
+    case NET_CMD_SYNC:
+        command_send_packet(t, cmd);
         break;
     case NET_CMD_DISCONNECT:
         t->should_reconnect = false;
-        link_close(t, ERR_OK);
+        conn_close(t, ERR_OK);
         break;
     }
     net_command_release(cmd);
@@ -577,7 +402,10 @@ static void command_handle(Transport *t, NetCommand *cmd) {
 // Pulls commands only while the TX buffer can absorb a worst-case packet.
 // This bounds memory and naturally applies back-pressure to the UI.
 static void commands_drain(Transport *t) {
-    while (TX_BUFFER_BYTES - t->tx_len >= MAX_WIRE_PACKET_BYTES) {
+    for (;;) {
+        if (t->link != NULL && link_tx_free(t->link) < LINK_MAX_WIRE_PACKET_BYTES) {
+            return;
+        }
         NetCommand cmd = {0};
         if (queue_try_pop(t->commands, &cmd) != ERR_OK) {
             return;
@@ -591,12 +419,12 @@ static void commands_drain(Transport *t) {
 // ===========================================================================
 
 static int loop_poll_timeout(const Transport *t) {
-    int64_t now = net_now_ms();
+    int64_t now = link_now_ms();
     int64_t wait = POLL_MAX_WAIT_MS;
-    if (t->link == LINK_IDLE && t->should_reconnect) {
+    if (t->link == NULL && t->connect_fd < 0 && t->should_reconnect) {
         wait = t->next_connect_ms - now;
-    } else if (t->link == LINK_AWAIT_HELLO || t->link == LINK_AWAIT_STREAM_HEADER) {
-        wait = t->handshake_deadline_ms - now;
+    } else if (t->link != NULL && !link_is_secure(t->link)) {
+        wait = link_handshake_deadline(t->link) - now;
     }
     if (wait < 0) {
         wait = 0;
@@ -604,33 +432,27 @@ static int loop_poll_timeout(const Transport *t) {
     return (wait > POLL_MAX_WAIT_MS) ? POLL_MAX_WAIT_MS : (int)wait;
 }
 
-static void loop_handle_peer(Transport *t, short revents) {
-    if (t->link == LINK_TCP_CONNECTING) {
-        if ((revents & (POLLOUT | POLLERR | POLLHUP)) != 0) {
-            link_finish_connect(t);
-        }
-        return;
-    }
+static void loop_handle_link(Transport *t, short revents) {
+    LinkHandlers handlers = {.on_secured = on_secured, .on_packet = on_packet, .ctx = t};
     ErrCode err = ERR_OK;
     if ((revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
-        err = link_read(t);
+        err = link_read(t->link, &handlers);
     }
-    if (err == ERR_OK && t->tx_len > 0) {
-        err = link_flush(t);
+    if (err == ERR_OK && link_has_pending_tx(t->link)) {
+        err = link_flush(t->link);
     }
     if (err != ERR_OK) {
-        link_close(t, err);
+        conn_close(t, err);
     }
 }
 
 static void loop_handle_timers(Transport *t) {
-    int64_t now = net_now_ms();
-    bool is_handshaking = (t->link == LINK_AWAIT_HELLO || t->link == LINK_AWAIT_STREAM_HEADER);
-    if (is_handshaking && now >= t->handshake_deadline_ms) {
-        link_close(t, ERR_TIMEOUT);
+    int64_t now = link_now_ms();
+    if (t->link != NULL && link_handshake_expired(t->link, now)) {
+        conn_close(t, ERR_TIMEOUT);
     }
-    if (t->link == LINK_IDLE && t->should_reconnect && now >= t->next_connect_ms) {
-        link_start_connect(t);
+    if (t->link == NULL && t->connect_fd < 0 && t->should_reconnect && now >= t->next_connect_ms) {
+        conn_start_connect(t);
     }
 }
 
@@ -642,21 +464,14 @@ static void loop_drain_wake_pipe(Transport *t) {
 }
 
 static void loop_iterate(Transport *t) {
-    struct pollfd fds[3] = {0};
+    struct pollfd fds[2] = {0};
     nfds_t count = 0;
     fds[count++] = (struct pollfd){.fd = t->wake_read_fd, .events = POLLIN};
-    nfds_t listen_index = count;
-    if (t->listen_fd >= 0) {
-        fds[count++] = (struct pollfd){.fd = t->listen_fd, .events = POLLIN};
-    }
-    nfds_t peer_index = count;
-    if (t->peer_fd >= 0) {
-        bool is_connecting = (t->link == LINK_TCP_CONNECTING);
-        short events = is_connecting ? POLLOUT : POLLIN;
-        if (!is_connecting && t->tx_len > 0) {
-            events |= POLLOUT;
-        }
-        fds[count++] = (struct pollfd){.fd = t->peer_fd, .events = events};
+    if (t->connect_fd >= 0) {
+        fds[count++] = (struct pollfd){.fd = t->connect_fd, .events = POLLOUT};
+    } else if (t->link != NULL) {
+        short events = link_has_pending_tx(t->link) ? (POLLIN | POLLOUT) : POLLIN;
+        fds[count++] = (struct pollfd){.fd = link_fd(t->link), .events = events};
     }
     if (poll(fds, count, loop_poll_timeout(t)) < 0 && errno != EINTR) {
         LOG_ERROR("poll failed (errno %d)", errno);
@@ -665,18 +480,19 @@ static void loop_iterate(Transport *t) {
     if ((fds[0].revents & POLLIN) != 0) {
         loop_drain_wake_pipe(t);
     }
-    if (t->listen_fd >= 0 && listen_index < count && (fds[listen_index].revents & POLLIN) != 0) {
-        listener_accept(t);
-    }
-    if (peer_index < count && fds[peer_index].fd == t->peer_fd && fds[peer_index].revents != 0) {
-        loop_handle_peer(t, fds[peer_index].revents);
+    if (count > 1 && fds[1].revents != 0) {
+        if (fds[1].fd == t->connect_fd) {
+            conn_finish_connect(t);
+        } else if (t->link != NULL && fds[1].fd == link_fd(t->link)) {
+            loop_handle_link(t, fds[1].revents);
+        }
     }
     commands_drain(t);
-    // Flush right away so freshly queued messages do not wait for POLLOUT.
-    if (t->peer_fd >= 0 && t->link != LINK_TCP_CONNECTING && t->tx_len > 0) {
-        ErrCode err = link_flush(t);
+    // Flush right away so freshly queued packets do not wait for POLLOUT.
+    if (t->link != NULL && link_has_pending_tx(t->link)) {
+        ErrCode err = link_flush(t->link);
         if (err != ERR_OK) {
-            link_close(t, err);
+            conn_close(t, err);
         }
     }
     loop_handle_timers(t);
@@ -687,8 +503,8 @@ static void *net_thread_main(void *arg) {
     while (!atomic_load(&t->should_stop)) {
         loop_iterate(t);
     }
-    link_close(t, ERR_OK);
-    net_close_fd(&t->listen_fd);
+    t->should_reconnect = false;
+    conn_close(t, ERR_OK);
     return NULL;
 }
 
@@ -710,10 +526,17 @@ static ErrCode transport_open_wake_pipe(Transport *t) {
     }
     t->wake_read_fd = fds[0];
     t->wake_write_fd = fds[1];
-    if (net_set_nonblocking(fds[0]) != ERR_OK || net_set_nonblocking(fds[1]) != ERR_OK) {
+    if (link_set_nonblocking(fds[0]) != ERR_OK || link_set_nonblocking(fds[1]) != ERR_OK) {
         return ERR_IO;
     }
     return ERR_OK;
+}
+
+static void transport_close_fd(int *fd) {
+    if (*fd >= 0) {
+        close(*fd);
+        *fd = -1;
+    }
 }
 
 static void transport_free(Transport *t) {
@@ -727,17 +550,17 @@ static void transport_free(Transport *t) {
     }
     queue_destroy(&t->commands);
     queue_destroy(&t->events);
-    net_close_fd(&t->wake_read_fd);
-    net_close_fd(&t->wake_write_fd);
-    net_close_fd(&t->listen_fd);
-    net_close_fd(&t->peer_fd);
-    crypto_session_destroy(&t->crypto);
+    transport_close_fd(&t->wake_read_fd);
+    transport_close_fd(&t->wake_write_fd);
+    transport_close_fd(&t->connect_fd);
+    link_destroy(&t->link);
+    crypto_wipe(t->token, sizeof(t->token));
     free(t);
 }
 
-ErrCode transport_start(StrSlice local_name, NetWakeFn wake_fn, void *wake_userdata,
-                        Transport **out_transport) {
-    if (out_transport == NULL || !proto_name_is_valid(local_name)) {
+ErrCode transport_start(StrSlice user_name, const uint8_t token[PROTO_TOKEN_BYTES],
+                        NetWakeFn wake_fn, void *wake_userdata, Transport **out_transport) {
+    if (out_transport == NULL || !proto_user_name_is_valid(user_name)) {
         return ERR_INVALID_ARG;
     }
     Transport *t = calloc(1, sizeof(*t));
@@ -746,12 +569,15 @@ ErrCode transport_start(StrSlice local_name, NetWakeFn wake_fn, void *wake_userd
     }
     t->wake_read_fd = -1;
     t->wake_write_fd = -1;
-    t->listen_fd = -1;
-    t->peer_fd = -1;
+    t->connect_fd = -1;
     t->wake_fn = wake_fn;
     t->wake_userdata = wake_userdata;
-    memcpy(t->local_name, local_name.ptr, local_name.len);
-    t->local_name_len = local_name.len;
+    memcpy(t->user_name, user_name.ptr, user_name.len);
+    t->user_name_len = user_name.len;
+    if (token != NULL) {
+        memcpy(t->token, token, PROTO_TOKEN_BYTES);
+        t->has_token = true;
+    }
     atomic_init(&t->should_stop, false);
 
     ErrCode err = queue_create(COMMAND_QUEUE_CAPACITY, sizeof(NetCommand), &t->commands);

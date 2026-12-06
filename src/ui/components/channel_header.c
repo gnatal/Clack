@@ -1,0 +1,75 @@
+#include "ui/components/channel_header.h"
+
+#include "ui/clay_util.h"
+#include "ui/theme.h"
+#include "ui/view.h"
+
+static void channel_header_small(StrSlice text) {
+    if (text.len == 0) {
+        return;
+    }
+    CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({
+        .fontId = FONT_ID_SMALL,
+        .fontSize = FONT_SIZE_SMALL,
+        .textColor = THEME_TEXT_DIM,
+        .wrapMode = CLAY_TEXT_WRAP_NONE,
+    }));
+}
+
+static void channel_header_invite_button(void) {
+    CLAY({
+        .id = CLAY_ID(CHANNEL_HEADER_INVITE_ID),
+        .layout = {.padding = {THEME_PAD_M, THEME_PAD_M, 5, 5}},
+        .backgroundColor = Clay_Hovered() ? THEME_BUTTON_HOVER : THEME_BUTTON,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        CLAY_TEXT(CLAY_STRING("Invite"), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT,
+        }));
+    }
+}
+
+// Channel name and member count, stacked.
+static void channel_header_title(const AppState *state, const DirChannel *channel, Arena *frame) {
+    size_t first = 0;
+    size_t members = dir_channel_members(&state->dir, channel->id, &first);
+    CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 1}}) {
+        CLAY_TEXT(clay_str(ui_frame_format(frame, "# %s", channel->name)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_BOLD,
+            .fontSize = FONT_SIZE_BODY,
+            .textColor = THEME_TEXT,
+        }));
+        channel_header_small(ui_frame_format(frame, "%zu member%s", members,
+                                             (members == 1) ? "" : "s"));
+    }
+}
+
+void channel_header_layout(const AppState *state, Arena *frame) {
+    const DirChannel *channel = app_active_channel(state);
+    CLAY({
+        .id = CLAY_ID("ChannelHeader"),
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(THEME_HEADER_HEIGHT)},
+            .padding = {THEME_PAD_L, THEME_PAD_L, 0, 0},
+            .childGap = THEME_PAD_M,
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
+    }) {
+        if (channel != NULL) {
+            channel_header_title(state, channel, frame);
+        } else {
+            channel_header_small(str_from_cstr("Waiting for channels from the server..."));
+        }
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
+        channel_header_small(str_from_cstr(state->notice));
+        if (state->safety_code[0] != '\0') {
+            channel_header_small(ui_frame_format(frame, "Safety %s", state->safety_code));
+        }
+        if (channel != NULL) {
+            channel_header_invite_button();
+        }
+    }
+}

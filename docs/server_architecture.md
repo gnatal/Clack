@@ -1,0 +1,174 @@
+# Clack Hub Server Architecture (Part 2)
+
+`clack_server` is a small relay ("hub") written in C11. Clients no longer talk
+to each other: every client keeps one encrypted connection to the hub, which
+owns users, channels and memberships, stores every message, and fans each one
+out to the channel's online members.
+
+Code: `server/` (`main.c`, `hub.c`, `hub_proto.c`, `server_db.c`,
+`rate_limit.c`). It shares `src/net/link.c` (framing and encryption) and
+`src/net/protocol.c` (packet encoding) with the client. Wire format:
+[`protocol_v2.md`](protocol_v2.md). Tables: [`db_schema.md`](db_schema.md).
+
+## 1. One thread, one poll loop
+
+```
+            ┌──────────────────────── hub thread ────────────────────────┐
+ listener ─▶│ poll(listener, wake pipe, conn[0..N))                       │
+ clients  ─▶│   readable → link_read → hub_on_packet → state + SQLite     │──▶ hub.db
+            │   writable → link_flush                                     │
+            │   end of iteration → sweep closed conns, presence updates   │
+            └─────────────────────────────────────────────────────────────┘
+ SIGINT/SIGTERM ─▶ hub_request_stop() writes one byte to the wake pipe
+```
+
+* **Single-threaded on purpose.** All state (users, channels, memberships,
+  connections) is owned by one thread, so there are no locks and no data
+  races. Message order is simply the order in which the hub processes
+  `SEND_TEXT` packets.
+* **`poll()`** is used rather than epoll/kqueue: it is portable, and at the
+  hub's connection cap (`HUB_MAX_CONNS` = 1000) the O(n) scan costs
+  microseconds. The loop is the only place that would change to adopt epoll.
+* **SQLite writes are synchronous** on the hub thread, in WAL mode with
+  `synchronous = NORMAL`. A message is stored, and gets its id, *before* it is
+  fanned out, so a client never sees an id the hub could lose in a crash.
+* **Signals** only set a flag and write to the wake pipe (async-signal-safe).
+  The loop then exits and `hub_destroy` closes everything.
+
+## 2. State and limits
+
+All tables are allocated once at startup at their full capacity. Nothing
+grows at runtime, so a client cannot make the hub allocate memory.
+
+| Table | Cap | Lookup | Notes |
+| ----- | --- | ------ | ----- |
+| Users | `HUB_MAX_USERS` = 16,384 | Binary search by id; linear by name (registration and invites only) | Each user has a `channel_bits` bitset of memberships |
+| Channels | `HUB_MAX_CHANNELS` = 1,024 | Binary search by id | Ids come from SQLite `AUTOINCREMENT`, so they are append-only and stay sorted |
+| Connections | `HUB_MAX_CONNS` = 1,000 | Index | Extra accepts are closed immediately |
+
+Membership checks are a single bit test: `user.channel_bits[channel_index]`.
+On startup the hub loads users, channels and memberships from SQLite,
+validates every row (names, ids, token hash length), and creates `#general`
+if it does not exist yet.
+
+## 3. Connection lifecycle
+
+```
+accept ─▶ HELLO exchange (10 s deadline) ─▶ AUTH (must be first, exactly once)
+       ─▶ WELCOME ─▶ bootstrap: USER… CHANNEL… MEMBER… ─▶ normal operation
+```
+
+1. **Handshake:** `link_create` queues HELLO. If the key exchange has not
+   finished within 10 s, the connection is dropped.
+2. **AUTH:** the only packet accepted before authentication. A connection
+   that sends anything else first, or sends AUTH twice, is closed.
+3. **Bootstrap:** every user (with presence), the channels the user belongs
+   to, and those channels' memberships are sent in phases. Each phase is
+   pumped only while the TX buffer has more than `HUB_LIVE_RESERVE_BYTES`
+   free, so a large directory never crowds out live traffic.
+4. **Close:** errors only mark a connection `should_close`. It is swept at the
+   end of the loop iteration, so a fan-out loop never sees a connection array
+   that shifts under it. Presence changes (`USER is_online`) are broadcast at
+   sweep time.
+
+## 4. Authentication: session tokens
+
+Clients never send a user id. The hub works out who you are from your
+connection's authenticated session only.
+
+| Case | Hub's answer |
+| ---- | ------------ |
+| AUTH with a new name, no token | Registers the user, issues a 32-byte random token in WELCOME, and joins them to `#general` |
+| AUTH with a known name and the right token | WELCOME (no new token) |
+| AUTH with a known name and no token | `ERROR NAME_TAKEN` |
+| AUTH with a wrong token, or a token for an unknown name | `ERROR AUTH_FAILED` |
+
+* The hub stores only `BLAKE2b-256(key = "clack-token-hash-v1", token)`
+  (libsodium `crypto_generichash`) and compares in constant time
+  (`sodium_memcmp`). A stolen `hub.db` does not reveal any usable token.
+* Tokens are random (`randombytes_buf`), never logged, and wiped from memory
+  after use.
+* Several connections may sign in as the same user (several windows or
+  devices). The user is online while at least one is connected.
+
+## 5. Authorization and validation
+
+Every request is checked against the authenticated user, on the server:
+
+| Request | Checks |
+| ------- | ------ |
+| `CREATE_CHANNEL` | Rate limit; name `[a-z0-9_-]{1,32}`; unique (`CHANNEL_EXISTS`); channel cap (`LIMIT_REACHED`). The creator joins automatically |
+| `INVITE` | Rate limit; the inviter must be a member (`FORBIDDEN`); the invitee must exist (`NO_SUCH_USER`). Idempotent |
+| `SEND_TEXT` | Rate limit; must be a member (`FORBIDDEN`); text is valid UTF-8, 1–8192 bytes (checked by the decoder) |
+| `SYNC` | Must be a member (`FORBIDDEN`) |
+
+"Not a member" and "no such channel" give the same `FORBIDDEN`, so channel
+ids cannot be probed. Message timestamps come from the hub's clock; the
+client never supplies them.
+
+### Rate limiting
+
+Each user has one token bucket (`server/rate_limit.c`) shared by all of that
+user's connections, so opening more connections does not buy more throughput.
+Defaults: burst 20, refill 5 per second (`--rate-burst`, `--rate-per-sec`).
+A refused request gets `ERROR RATE_LIMITED`. The bucket counts in
+milli-tokens with clamped elapsed time, so there is no float drift or
+overflow.
+
+## 6. Ordering, fan-out and backfill
+
+The two Part 2 guarantees are:
+
+* every client sees each channel's messages in the same order, and
+* a client that reconnects after a gap gets every message it missed exactly
+  once.
+
+Both come from one rule: **per channel, each connection receives strictly
+increasing message ids.**
+
+1. **Global order:** message ids are SQLite `AUTOINCREMENT` values assigned on
+   the single hub thread. The id *is* the order.
+2. **Sync gating:** each connection has a `synced_bits` bitset. Live messages
+   for a channel are delivered only once that connection's `SYNC` for the
+   channel has finished. Until then the backfill pages carry them instead.
+3. **SYNC(channel, after_id):** clears the synced bit, then sends messages
+   with `id > after_id`, ascending, up to `HUB_SYNC_PAGE_MESSAGES` (256) or
+   `HUB_SYNC_PAGE_BYTES` (128 KiB), whichever comes first. It ends with
+   `SYNC_DONE(up_to_id, has_more)`. With `has_more = 0` the synced bit is set
+   and live delivery resumes. Because the hub is single-threaded, no message
+   can slip in between the last page and the bit being set.
+4. **Client side:** at most one SYNC per channel is in flight. Anything with
+   `id <= last_message_id` is dropped as a duplicate, and the local
+   `messages.id` primary key is a second safety net.
+
+### Back-pressure and slow consumers
+
+* Each connection has a fixed 256 KiB TX buffer. The hub reads a socket only
+  while its TX buffer has room for the replies.
+* Live fan-out must not block on one slow client. If a recipient's buffer is
+  full, that connection is closed with `ERR_SLOW_CONSUMER`. When it
+  reconnects, SYNC brings it up to date. The hub never keeps an unbounded
+  queue per client.
+
+## 7. Measured
+
+All under ASan/UBSan, on loopback (`tests/integration/test_hub.c` and
+`tools/loadgen.c`):
+
+| Scenario | Result |
+| -------- | ------ |
+| 50 clients × 5 channels × 10 posts | All 50 clients have an identical per-channel order hash |
+| 2,500 posts to 50 members each | 125,000 deliveries in ~0.18 s |
+| Client offline for 60 s while 600 messages arrive | Backfilled in pages; no gaps, no duplicates |
+| `clack_loadgen` 10 bots × 5,000 posts | 50,000 messages, 500,000 deliveries, 0 errors |
+
+## 8. Running
+
+```sh
+./build/release/clack_server --port 7200 --db clack-server.db
+# --local             bind 127.0.0.1 only
+# --rate-burst N      token-bucket burst (default 20)
+# --rate-per-sec N    refill rate (default 5)
+```
+
+The database file is created with mode 0600.

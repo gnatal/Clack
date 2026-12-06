@@ -1,0 +1,336 @@
+#include "net/link.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+_Static_assert(PROTO_KEY_BYTES == CRYPTO_PUBLIC_KEY_BYTES, "protocol/crypto key size mismatch");
+
+#define LINK_RX_BYTES (PROTO_FRAME_HEADER_BYTES + PROTO_MAX_FRAME_BYTES)
+
+#if defined(MSG_NOSIGNAL)
+#define LINK_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define LINK_SEND_FLAGS 0  // macOS: SIGPIPE is suppressed per socket via SO_NOSIGPIPE.
+#endif
+
+typedef enum {
+    LINK_AWAIT_HELLO,          // Our HELLO is queued; waiting for the peer's.
+    LINK_AWAIT_STREAM_HEADER,  // Keys derived; waiting for the peer's stream header.
+    LINK_SECURE,               // Encrypted packets flow both ways.
+} LinkState;
+
+struct Link {
+    int fd;
+    LinkState state;
+    ProtoDirection inbound;
+    CryptoSession *crypto;
+    int64_t handshake_deadline_ms;
+    size_t rx_len;
+    size_t tx_len;
+    size_t tx_cap;
+    uint8_t *tx;  // Heap, tx_cap bytes.
+    uint8_t rx[LINK_RX_BYTES];
+    // Decrypted inbound packet. Decoded slices point here until the next read,
+    // so nothing else may write to it.
+    uint8_t plain[PROTO_MAX_FRAME_BYTES];
+};
+
+// ===========================================================================
+// Socket helpers
+// ===========================================================================
+
+int64_t link_now_ms(void) {
+    struct timespec ts = {0};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
+}
+
+ErrCode link_set_nonblocking(int fd) {
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+        return ERR_IO;
+    }
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+        return ERR_IO;
+    }
+    return ERR_OK;
+}
+
+ErrCode link_configure_socket(int fd) {
+    if (link_set_nonblocking(fd) != ERR_OK) {
+        return ERR_IO;
+    }
+    int one = 1;
+    // Chat messages are small: send immediately instead of batching (Nagle).
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+#if defined(SO_NOSIGPIPE)
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+    return ERR_OK;
+}
+
+// ===========================================================================
+// Outbound
+// ===========================================================================
+
+// Appends one frame (header + payload) to the TX buffer.
+static ErrCode link_queue_frame(Link *link, const uint8_t *payload, size_t len) {
+    size_t needed = PROTO_FRAME_HEADER_BYTES + len;
+    if (len > link->tx_cap || needed > link->tx_cap - link->tx_len) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    ErrCode err = proto_frame_write_header(len, &link->tx[link->tx_len]);
+    if (err != ERR_OK) {
+        return err;
+    }
+    memcpy(&link->tx[link->tx_len + PROTO_FRAME_HEADER_BYTES], payload, len);
+    link->tx_len += needed;
+    return ERR_OK;
+}
+
+ErrCode link_send_packet(Link *link, const Packet *packet) {
+    if (link == NULL || packet == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    if (link->state != LINK_SECURE) {
+        return ERR_NOT_CONNECTED;
+    }
+    uint8_t encoded[PROTO_MAX_PACKET_BYTES];
+    size_t encoded_len = 0;
+    ErrCode err = proto_packet_encode(packet, encoded, sizeof(encoded), &encoded_len);
+    if (err != ERR_OK) {
+        return err;
+    }
+    // Check room before encrypting: a secretstream message advances the
+    // stream state and cannot be "unsent" if it then fails to fit.
+    size_t cipher_cap = encoded_len + CRYPTO_STREAM_ABYTES;
+    if (link_tx_free(link) < PROTO_FRAME_HEADER_BYTES + cipher_cap) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    // Encrypt straight into the TX buffer. Never into `plain`: the packet
+    // being handled may hold slices into it (e.g. the hub echoing a message
+    // while fanning it out), and they must stay valid for the whole handler.
+    uint8_t *frame = &link->tx[link->tx_len];
+    size_t cipher_len = 0;
+    err = crypto_session_encrypt(link->crypto, bytes_make(encoded, encoded_len),
+                                 &frame[PROTO_FRAME_HEADER_BYTES], cipher_cap, &cipher_len);
+    if (err == ERR_OK) {
+        err = proto_frame_write_header(cipher_len, frame);
+    }
+    if (err != ERR_OK) {
+        return err;
+    }
+    link->tx_len += PROTO_FRAME_HEADER_BYTES + cipher_len;
+    return ERR_OK;
+}
+
+ErrCode link_flush(Link *link) {
+    size_t sent_total = 0;
+    while (sent_total < link->tx_len) {
+        ssize_t n = send(link->fd, &link->tx[sent_total], link->tx_len - sent_total, LINK_SEND_FLAGS);
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+                break;
+            }
+            return ERR_NET;
+        }
+        sent_total += (size_t)n;
+    }
+    memmove(link->tx, &link->tx[sent_total], link->tx_len - sent_total);
+    link->tx_len -= sent_total;
+    return ERR_OK;
+}
+
+// ===========================================================================
+// Inbound frame handling (one function per handshake stage)
+// ===========================================================================
+
+static ErrCode link_on_hello(Link *link, ByteSlice payload) {
+    uint8_t peer_key[PROTO_KEY_BYTES];
+    ErrCode err = proto_hello_decode(payload, peer_key);
+    if (err != ERR_OK) {
+        return err;
+    }
+    uint8_t header[CRYPTO_STREAM_HEADER_BYTES];
+    err = crypto_session_derive(link->crypto, peer_key, header);
+    if (err != ERR_OK) {
+        return err;
+    }
+    link->state = LINK_AWAIT_STREAM_HEADER;
+    return link_queue_frame(link, header, sizeof(header));
+}
+
+static ErrCode link_on_stream_header(Link *link, ByteSlice payload, const LinkHandlers *handlers) {
+    if (payload.len != CRYPTO_STREAM_HEADER_BYTES) {
+        return ERR_MALFORMED_PACKET;
+    }
+    ErrCode err = crypto_session_accept_header(link->crypto, payload.ptr);
+    if (err != ERR_OK) {
+        return err;
+    }
+    link->state = LINK_SECURE;
+    if (handlers->on_secured != NULL) {
+        char code[CRYPTO_SAFETY_CODE_CHARS];
+        crypto_session_safety_code(link->crypto, code);
+        handlers->on_secured(handlers->ctx, code);
+    }
+    return ERR_OK;
+}
+
+static ErrCode link_on_secure_frame(Link *link, ByteSlice payload, const LinkHandlers *handlers) {
+    size_t plain_len = 0;
+    ErrCode err = crypto_session_decrypt(link->crypto, payload, link->plain, sizeof(link->plain),
+                                         &plain_len);
+    if (err != ERR_OK) {
+        return err;
+    }
+    Packet packet = {0};
+    err = proto_packet_decode(bytes_make(link->plain, plain_len), link->inbound, &packet);
+    if (err != ERR_OK) {
+        return err;
+    }
+    return handlers->on_packet(handlers->ctx, &packet);
+}
+
+static ErrCode link_on_frame(Link *link, ByteSlice payload, const LinkHandlers *handlers) {
+    switch (link->state) {
+    case LINK_AWAIT_HELLO:         return link_on_hello(link, payload);
+    case LINK_AWAIT_STREAM_HEADER: return link_on_stream_header(link, payload, handlers);
+    case LINK_SECURE:              return link_on_secure_frame(link, payload, handlers);
+    }
+    return ERR_NOT_CONNECTED;
+}
+
+// Extracts and handles every complete frame currently in the RX buffer.
+static ErrCode link_process_rx(Link *link, const LinkHandlers *handlers) {
+    size_t offset = 0;
+    ErrCode err = ERR_OK;
+    while (err == ERR_OK) {
+        ByteSlice payload = {0};
+        size_t consumed = 0;
+        err = proto_frame_parse(bytes_make(&link->rx[offset], link->rx_len - offset), &payload,
+                                &consumed);
+        if (err != ERR_OK || consumed == 0) {
+            break;
+        }
+        err = link_on_frame(link, payload, handlers);
+        offset += consumed;
+    }
+    if (err == ERR_OK && offset > 0) {
+        memmove(link->rx, &link->rx[offset], link->rx_len - offset);
+        link->rx_len -= offset;
+    }
+    return err;
+}
+
+ErrCode link_read(Link *link, const LinkHandlers *handlers) {
+    if (link == NULL || handlers == NULL || handlers->on_packet == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    // RX capacity equals the largest legal frame, so a full buffer can only
+    // happen with a complete frame inside it, which link_process_rx consumes.
+    size_t room = sizeof(link->rx) - link->rx_len;
+    ssize_t n = recv(link->fd, &link->rx[link->rx_len], room, 0);
+    if (n == 0) {
+        return ERR_PEER_CLOSED;
+    }
+    if (n < 0) {
+        return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? ERR_OK : ERR_NET;
+    }
+    link->rx_len += (size_t)n;
+    return link_process_rx(link, handlers);
+}
+
+// ===========================================================================
+// Lifecycle and accessors
+// ===========================================================================
+
+static ErrCode link_queue_hello(Link *link) {
+    uint8_t key[CRYPTO_PUBLIC_KEY_BYTES];
+    crypto_session_public_key(link->crypto, key);
+    uint8_t hello[PROTO_HELLO_BYTES];
+    size_t hello_len = 0;
+    ErrCode err = proto_hello_encode(key, hello, sizeof(hello), &hello_len);
+    if (err != ERR_OK) {
+        return err;
+    }
+    return link_queue_frame(link, hello, hello_len);
+}
+
+ErrCode link_create(int fd, CryptoRole role, ProtoDirection inbound, size_t tx_capacity,
+                    int64_t now_ms, Link **out_link) {
+    if (fd < 0 || out_link == NULL || tx_capacity < LINK_MAX_WIRE_PACKET_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    Link *link = calloc(1, sizeof(*link));
+    if (link == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    link->fd = fd;
+    link->inbound = inbound;
+    link->state = LINK_AWAIT_HELLO;
+    link->handshake_deadline_ms = now_ms + LINK_HANDSHAKE_TIMEOUT_MS;
+    link->tx_cap = tx_capacity;
+    ErrCode err = ERR_OUT_OF_MEMORY;
+    link->tx = malloc(tx_capacity);
+    if (link->tx != NULL) {
+        err = crypto_session_create(role, &link->crypto);
+    }
+    if (err == ERR_OK) {
+        err = link_queue_hello(link);
+    }
+    if (err != ERR_OK) {
+        link->fd = -1;  // The caller keeps the fd on failure.
+        link_destroy(&link);
+        return err;
+    }
+    *out_link = link;
+    return ERR_OK;
+}
+
+void link_destroy(Link **link) {
+    if (link == NULL || *link == NULL) {
+        return;
+    }
+    Link *l = *link;
+    if (l->fd >= 0) {
+        close(l->fd);
+        l->fd = -1;
+    }
+    crypto_session_destroy(&l->crypto);
+    free(l->tx);
+    l->tx = NULL;
+    free(l);
+    *link = NULL;
+}
+
+int link_fd(const Link *link) {
+    return link->fd;
+}
+
+bool link_is_secure(const Link *link) {
+    return link->state == LINK_SECURE;
+}
+
+bool link_has_pending_tx(const Link *link) {
+    return link->tx_len > 0;
+}
+
+size_t link_tx_free(const Link *link) {
+    return link->tx_cap - link->tx_len;
+}
+
+bool link_handshake_expired(const Link *link, int64_t now_ms) {
+    return link->state != LINK_SECURE && now_ms >= link->handshake_deadline_ms;
+}
+
+int64_t link_handshake_deadline(const Link *link) {
+    return link->handshake_deadline_ms;
+}

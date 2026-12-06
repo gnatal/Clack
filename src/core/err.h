@@ -24,6 +24,16 @@ typedef enum {
     ERR_NOT_CONNECTED,
     ERR_CRYPTO,
     ERR_DB,
+    // Application-level refusals from the hub (Part 2). These travel on the
+    // wire as ProtoError values (see net/protocol.h), never as raw ErrCodes.
+    ERR_NAME_TAKEN,
+    ERR_AUTH_FAILED,
+    ERR_FORBIDDEN,
+    ERR_NOT_FOUND,
+    ERR_ALREADY_EXISTS,
+    ERR_RATE_LIMITED,
+    ERR_LIMIT_REACHED,
+    ERR_SLOW_CONSUMER,
 } ErrCode;
 
 // Human-readable name for logs and UI notices. Never returns NULL.

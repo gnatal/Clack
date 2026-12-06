@@ -1,6 +1,5 @@
 #include "ui/app.h"
 
-#include <stdalign.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -10,296 +9,397 @@
 #include "db/store.h"
 #include "ui/view.h"
 
-// Wall-clock time for message timestamps (not monotonic: shown to users).
-static int64_t app_now_ms(void) {
-    SDL_Time now_ns = 0;
-    if (!SDL_GetCurrentTime(&now_ns)) {
-        return 0;
-    }
-    return (int64_t)(now_ns / 1000000);
-}
-
-StrSlice app_peer_label(const AppState *state) {
-    if (state->has_peer_name) {
-        return str_from_cstr(state->peer_name);
-    }
-    return str_from_cstr("peer");
-}
+// Heights within this many points count as unchanged (sub-pixel jitter).
+#define APP_HEIGHT_EPSILON 0.5f
 
 // ===========================================================================
-// View message list (view arena)
+// Small helpers
 // ===========================================================================
 
-// Keeps the newest half of the messages in a fresh arena. This is the
-// "view arena reset" from the memory model: one bulk free instead of
-// per-message bookkeeping.
-static ErrCode app_compact_view(AppState *state) {
-    Arena fresh = {0};
-    ErrCode err = arena_init(&fresh, APP_VIEW_ARENA_BYTES);
-    if (err != ERR_OK) {
-        return err;
-    }
-    ChatMessage *messages = arena_alloc_array(&fresh, APP_MAX_VIEW_MESSAGES, sizeof(ChatMessage),
-                                              alignof(ChatMessage));
-    size_t keep = state->message_count / 2;
-    size_t first = state->message_count - keep;
-    for (size_t i = 0; i < keep && messages != NULL; i++) {
-        ChatMessage msg = state->messages[first + i];
-        msg.author = arena_copy_str(&fresh, msg.author);
-        msg.body = arena_copy_str(&fresh, msg.body);
-        messages[i] = msg;
-    }
-    if (messages == NULL) {
-        arena_destroy(&fresh);
-        return ERR_OUT_OF_MEMORY;
-    }
-    arena_destroy(&state->view_arena);
-    state->view_arena = fresh;
-    state->messages = messages;
-    state->message_count = keep;
-    return ERR_OK;
-}
-
-static bool app_try_append(AppState *state, ChatMessageKind kind, StrSlice author, StrSlice body,
-                           int64_t sent_at_ms) {
-    if (state->message_count >= APP_MAX_VIEW_MESSAGES) {
-        return false;
-    }
-    StrSlice author_copy = arena_copy_str(&state->view_arena, author);
-    StrSlice body_copy = arena_copy_str(&state->view_arena, body);
-    if (author_copy.ptr == NULL || body_copy.ptr == NULL) {
-        return false;
-    }
-    ChatMessage *msg = &state->messages[state->message_count++];
-    msg->kind = kind;
-    msg->author = author_copy;
-    msg->body = body_copy;
-    msg->sent_at_ms = sent_at_ms;
-    return true;
-}
-
-static void app_append_message(AppState *state, ChatMessageKind kind, StrSlice author,
-                               StrSlice body, int64_t sent_at_ms) {
-    if (!app_try_append(state, kind, author, body, sent_at_ms)) {
-        if (app_compact_view(state) != ERR_OK ||
-            !app_try_append(state, kind, author, body, sent_at_ms)) {
-            LOG_ERROR("could not add message to the view");
-            return;
-        }
+void app_notice(AppState *state, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    int n = vsnprintf(state->notice, sizeof(state->notice), fmt, args);
+    va_end(args);
+    if (n < 0) {
+        state->notice[0] = '\0';
     }
     state->needs_redraw = true;
 }
 
-__attribute__((format(printf, 2, 3)))
-static void app_notice(AppState *state, const char *fmt, ...) {
-    char text[APP_MAX_NOTICE_BYTES];
-    va_list args;
-    va_start(args, fmt);
-    int n = vsnprintf(text, sizeof(text), fmt, args);
-    va_end(args);
-    if (n < 0) {
-        return;
+const DirChannel *app_active_channel(const AppState *state) {
+    if (state->active_channel_id == 0) {
+        return NULL;
     }
-    size_t len = SDL_min((size_t)n, sizeof(text) - 1);
-    bool was_at_bottom = ui_feed_is_at_bottom();
-    app_append_message(state, MSG_KIND_SYSTEM, str_make("", 0), str_make(text, len), app_now_ms());
-    state->should_scroll_to_bottom |= was_at_bottom;
+    return dir_find_channel(&state->dir, state->active_channel_id);
 }
 
-static void app_persist(AppState *state, bool is_outgoing, StrSlice author, StrSlice body,
-                        int64_t sent_at_ms) {
-    DbMessage row = {0};
-    row.is_outgoing = is_outgoing;
-    row.author = author;
-    row.body = body;
-    row.sent_at_ms = sent_at_ms;
-    row.received_at_ms = app_now_ms();
-    ErrCode err = store_insert_message(state->store, &row);
-    if (err != ERR_OK) {
-        LOG_ERROR("message not saved to history: %s", err_str(err));
+const char *app_status_label(const AppState *state) {
+    switch (state->conn_status) {
+    case CONN_STATUS_CONNECTING:     return "Connecting...";
+    case CONN_STATUS_AUTHENTICATING: return "Signing in...";
+    case CONN_STATUS_ONLINE:         return "Online";
+    case CONN_STATUS_REFUSED:        return "Sign-in refused";
     }
+    return "";
+}
+
+static void app_send_command(AppState *state, NetCommand *cmd) {
+    ErrCode err = transport_send(state->transport, cmd);
+    if (err != ERR_OK) {
+        net_command_release(cmd);
+        LOG_WARN("network command dropped: %s", err_str(err));
+    }
+}
+
+static void app_request_sync(AppState *state, DirChannel *channel, uint64_t after_id) {
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_SYNC;
+    cmd.data.sync.channel_id = channel->id;
+    cmd.data.sync.after_id = after_id;
+    channel->sync = CHANNEL_SYNC_IN_FLIGHT;
+    app_send_command(state, &cmd);
+}
+
+static StrSlice app_user_name(const AppState *state, uint64_t user_id) {
+    const DirUser *user = dir_find_user(&state->dir, user_id);
+    return (user != NULL) ? str_from_cstr(user->name) : str_from_cstr("unknown");
+}
+
+static void app_log_store_error(ErrCode err) {
+    if (err != ERR_OK) {
+        LOG_ERROR("could not queue a local write: %s", err_str(err));
+    }
+}
+
+// Marks everything in the active channel as read, in memory and on disk.
+static void app_mark_read(AppState *state, DirChannel *channel) {
+    channel->unread_count = 0;
+    if (channel->last_message_id > channel->last_read_id) {
+        channel->last_read_id = channel->last_message_id;
+        app_log_store_error(store_set_last_read(state->store, channel->id, channel->last_read_id));
+    }
+}
+
+static void app_request_page(AppState *state, DbPageKind kind, uint64_t anchor_id) {
+    state->page_request_id++;
+    ErrCode err = store_request_page(state->store, state->page_request_id, state->active_channel_id,
+                                     kind, anchor_id, APP_PAGE_SIZE);
+    state->is_page_pending = (err == ERR_OK);
+    app_log_store_error(err);
+}
+
+void app_switch_channel(AppState *state, uint64_t channel_id) {
+    DirChannel *channel = dir_find_channel(&state->dir, channel_id);
+    if (channel == NULL || channel_id == state->active_channel_id) {
+        return;
+    }
+    state->active_channel_id = channel_id;
+    mw_reset(&state->window, channel_id);  // The "View / Channel arena" reset.
+    state->feed_anchor.is_set = false;
+    app_mark_read(state, channel);
+    app_request_page(state, DB_PAGE_LATEST, 0);
+    state->should_scroll_to_bottom = true;
+    state->needs_redraw = true;
 }
 
 // ===========================================================================
 // Network events -> state (the reducer)
 // ===========================================================================
 
-static ConnStatus app_idle_status(const AppState *state) {
-    return state->config.is_listener ? CONN_STATUS_LISTENING : CONN_STATUS_CONNECTING;
+static void app_on_welcome(AppState *state, const NetEvent *evt) {
+    state->conn_status = CONN_STATUS_ONLINE;
+    state->self_user_id = evt->data.welcome.user_id;
+    DbSession session = {0};
+    snprintf(session.server, sizeof(session.server), "%s:%u", state->config.server_host,
+             (unsigned)state->config.server_port);
+    snprintf(session.user_name, sizeof(session.user_name), "%s", state->config.user_name);
+    session.user_id = state->self_user_id;
+    session.has_token = evt->data.welcome.has_new_token;
+    memcpy(session.token, evt->data.welcome.token, sizeof(session.token));
+    app_log_store_error(store_save_session(state->store, &session));
+    crypto_wipe(&session, sizeof(session));
+    app_notice(state, "Signed in as %s.", state->config.user_name);
 }
 
-static void app_on_text_received(AppState *state, const NetEvent *evt) {
-    StrSlice body = str_make(evt->data.text_received.text, evt->data.text_received.text_len);
-    StrSlice author = app_peer_label(state);
-    int64_t sent_at = evt->data.text_received.sent_at_ms;
-    bool was_at_bottom = ui_feed_is_at_bottom();
-    app_append_message(state, MSG_KIND_INCOMING, author, body, sent_at);
-    app_persist(state, false, author, body, sent_at);
-    state->should_scroll_to_bottom |= was_at_bottom;
+static void app_on_channel(AppState *state, const NetEvent *evt) {
+    StrSlice name = str_from_cstr(evt->data.channel.name);
+    DirChannel *channel = NULL;
+    if (dir_upsert_channel(&state->dir, evt->data.channel.channel_id, name, &channel) != ERR_OK) {
+        LOG_WARN("channel table full; ignoring a channel");
+        return;
+    }
+    app_log_store_error(store_upsert_channel(state->store, channel->id, name));
+    // One backfill at a time per channel: two overlapping syncs could
+    // interleave pages with live messages and break id ordering.
+    if (channel->sync != CHANNEL_SYNC_IN_FLIGHT) {
+        app_request_sync(state, channel, channel->last_message_id);
+    }
+    bool is_pending = str_equals(name, str_from_cstr(state->pending_channel));
+    if (state->active_channel_id == 0 || is_pending) {
+        state->pending_channel[0] = '\0';
+        app_switch_channel(state, evt->data.channel.channel_id);
+    }
+}
+
+// Adds a message to the loaded window if it belongs there.
+static void app_show_message(AppState *state, const NetEvent *evt, bool was_at_bottom) {
+    MessageWindow *window = &state->window;
+    if (window->has_newer) {
+        return;  // The window is scrolled into history; the DB has it.
+    }
+    if (!was_at_bottom && window->count >= MW_CAPACITY) {
+        // Trimming the top would move what the reader is looking at; leave
+        // the newest messages in the database until they scroll down.
+        window->has_newer = true;
+        return;
+    }
+    ChatMessage msg = {0};
+    msg.id = evt->data.message.message_id;
+    msg.author_id = evt->data.message.author_id;
+    msg.author = app_user_name(state, msg.author_id);
+    msg.body = str_make(evt->data.message.text, evt->data.message.text_len);
+    msg.sent_at_ms = evt->data.message.sent_at_ms;
+    if (mw_insert(window, &msg, MW_TRIM_OLDEST) == MW_INSERTED && was_at_bottom) {
+        state->should_scroll_to_bottom = true;
+    }
+}
+
+static void app_on_message(AppState *state, const NetEvent *evt) {
+    DirChannel *channel = dir_find_channel(&state->dir, evt->data.message.channel_id);
+    uint64_t id = evt->data.message.message_id;
+    // Per channel the hub delivers strictly increasing ids, so anything at or
+    // below the watermark is a duplicate (e.g. a resent backfill page).
+    if (channel == NULL || id <= channel->last_message_id) {
+        return;
+    }
+    channel->last_message_id = id;
+    DbMessage row = {0};
+    row.id = id;
+    row.channel_id = channel->id;
+    row.author_id = evt->data.message.author_id;
+    row.body = str_make(evt->data.message.text, evt->data.message.text_len);
+    row.sent_at_ms = evt->data.message.sent_at_ms;
+    app_log_store_error(store_insert_message(state->store, &row));
+
+    if (channel->id == state->active_channel_id) {
+        app_show_message(state, evt, ui_feed_is_at_bottom());
+        app_mark_read(state, channel);
+    } else if (row.author_id != state->self_user_id) {
+        channel->unread_count++;
+    }
+}
+
+static void app_on_sync_done(AppState *state, const NetEvent *evt) {
+    DirChannel *channel = dir_find_channel(&state->dir, evt->data.sync_done.channel_id);
+    if (channel == NULL) {
+        return;
+    }
+    if (evt->data.sync_done.has_more) {
+        app_request_sync(state, channel, evt->data.sync_done.up_to_id);
+    } else {
+        channel->sync = CHANNEL_SYNC_DONE;
+    }
+}
+
+static void app_on_server_error(AppState *state, const NetEvent *evt) {
+    ErrCode code = evt->data.server_error.code;
+    switch (code) {
+    case ERR_NAME_TAKEN:
+        state->conn_status = CONN_STATUS_REFUSED;
+        app_notice(state, "The name '%s' is already registered on this server. Start Clack with "
+                          "another --name.", state->config.user_name);
+        break;
+    case ERR_AUTH_FAILED:
+        state->conn_status = CONN_STATUS_REFUSED;
+        app_notice(state, "The server did not accept this account's saved token.");
+        break;
+    case ERR_NOT_FOUND:
+        app_notice(state, "No user with that name exists on this server.");
+        break;
+    case ERR_ALREADY_EXISTS:
+        state->pending_channel[0] = '\0';
+        app_notice(state, "A channel with that name already exists.");
+        break;
+    default:
+        app_notice(state, "The server refused the request: %s.", err_str(code));
+        break;
+    }
+}
+
+static void app_on_disconnected(AppState *state, const NetEvent *evt) {
+    bool will_retry = evt->data.disconnected.will_retry;
+    if (state->conn_status != CONN_STATUS_REFUSED) {
+        state->conn_status = CONN_STATUS_CONNECTING;
+    }
+    state->safety_code[0] = '\0';
+    // A new connection starts unsynced everywhere, and presence is unknown.
+    for (size_t i = 0; i < state->dir.channel_count; i++) {
+        state->dir.channels[i].sync = CHANNEL_SYNC_IDLE;
+    }
+    for (size_t i = 0; i < state->dir.user_count; i++) {
+        state->dir.users[i].is_online = false;
+    }
+    if (will_retry) {
+        app_notice(state, "Connection lost (%s). Reconnecting...", err_str(evt->data.disconnected.reason));
+    }
 }
 
 static void app_apply_net_event(AppState *state, const NetEvent *evt) {
     switch (evt->type) {
-    case NET_EVT_LISTENING:
-        state->conn_status = CONN_STATUS_LISTENING;
-        state->listening_port = evt->data.listening.port;
-        app_notice(state, "Listening on port %u. Waiting for a peer to connect.",
-                   (unsigned)state->listening_port);
-        break;
     case NET_EVT_SECURED:
-        state->conn_status = CONN_STATUS_SECURE;
+        state->conn_status = CONN_STATUS_AUTHENTICATING;
         memcpy(state->safety_code, evt->data.secured.safety_code, sizeof(state->safety_code));
-        app_notice(state, "Encrypted connection established. Safety code: %s (compare it with "
-                          "your peer to rule out interception).", state->safety_code);
         break;
-    case NET_EVT_PEER_NAME:
-        state->has_peer_name = true;
-        memcpy(state->peer_name, evt->data.peer_name.name, sizeof(state->peer_name));
-        app_notice(state, "You are chatting with %s.", state->peer_name);
+    case NET_EVT_WELCOME:
+        app_on_welcome(state, evt);
         break;
-    case NET_EVT_TEXT_RECEIVED:
-        app_on_text_received(state, evt);
+    case NET_EVT_USER: {
+        StrSlice name = str_from_cstr(evt->data.user.name);
+        dir_upsert_user(&state->dir, evt->data.user.user_id, name, evt->data.user.is_online);
+        app_log_store_error(store_upsert_user(state->store, evt->data.user.user_id, name));
         break;
+    }
+    case NET_EVT_CHANNEL:      app_on_channel(state, evt); break;
+    case NET_EVT_MEMBER:
+        dir_add_member(&state->dir, evt->data.member.channel_id, evt->data.member.user_id);
+        app_log_store_error(store_add_member(state->store, evt->data.member.channel_id,
+                                             evt->data.member.user_id));
+        break;
+    case NET_EVT_MESSAGE:      app_on_message(state, evt); break;
+    case NET_EVT_SYNC_DONE:    app_on_sync_done(state, evt); break;
+    case NET_EVT_SERVER_ERROR: app_on_server_error(state, evt); break;
     case NET_EVT_SEND_FAILED:
-        app_notice(state, "A message was not delivered (%s).", err_str(evt->data.send_failed.reason));
+        app_notice(state, "Not sent: %s.", err_str(evt->data.send_failed.reason));
         break;
-    case NET_EVT_DISCONNECTED:
-        state->conn_status = app_idle_status(state);
-        state->has_peer_name = false;
-        state->safety_code[0] = '\0';
-        if (evt->data.disconnected.reason == ERR_TIMEOUT) {
-            // Usually means the port belongs to some other service.
-            app_notice(state, "Handshake timed out: the program on that port did not answer "
-                              "like a Clack peer. Check the port number.");
-        } else {
-            app_notice(state, "Peer disconnected (%s).", err_str(evt->data.disconnected.reason));
-        }
-        break;
-    case NET_EVT_ERROR:
-        if (state->config.is_listener) {
-            state->conn_status = CONN_STATUS_IDLE;
-            app_notice(state, "Could not listen on port %u: %s. Restart with another --listen port.",
-                       (unsigned)state->config.port, err_str(evt->data.error.code));
-        } else {
-            app_notice(state, "Network error: %s.", err_str(evt->data.error.code));
-        }
-        break;
+    case NET_EVT_DISCONNECTED: app_on_disconnected(state, evt); break;
     }
     state->needs_redraw = true;
 }
 
-void app_drain_net_events(AppState *state) {
+// ===========================================================================
+// Database pages -> message window
+// ===========================================================================
+
+static void app_merge_page(AppState *state, const StorePage *page, MwTrimSide side) {
+    for (uint32_t i = 0; i < page->count; i++) {
+        ChatMessage msg = {0};
+        msg.id = page->rows[i].id;
+        msg.author_id = page->rows[i].author_id;
+        msg.author = store_page_author(page, i);
+        if (msg.author.len == 0) {
+            msg.author = app_user_name(state, msg.author_id);
+        }
+        msg.body = store_page_body(page, i);
+        msg.sent_at_ms = page->rows[i].sent_at_ms;
+        mw_insert(&state->window, &msg, side);
+    }
+}
+
+static void app_apply_page(AppState *state, const StorePage *page, Arena *scratch) {
+    MessageWindow *window = &state->window;
+    bool is_full_page = page->count >= page->limit;
+    switch (page->kind) {
+    case DB_PAGE_LATEST:
+        app_merge_page(state, page, MW_TRIM_OLDEST);
+        window->has_older = is_full_page;
+        state->should_scroll_to_bottom = true;
+        break;
+    case DB_PAGE_BEFORE:
+        state->feed_anchor = ui_feed_capture_anchor(state, scratch);
+        window->has_older = false;  // Allow rows below the current first id.
+        app_merge_page(state, page, MW_TRIM_NEWEST);
+        window->has_older = is_full_page;
+        break;
+    case DB_PAGE_AFTER: {
+        state->feed_anchor = ui_feed_capture_anchor(state, scratch);
+        window->has_newer = false;
+        app_merge_page(state, page, MW_TRIM_OLDEST);
+        const DirChannel *channel = app_active_channel(state);
+        bool is_behind = channel != NULL && channel->last_message_id > mw_last_id(window);
+        window->has_newer = is_full_page || is_behind;
+        break;
+    }
+    }
+}
+
+static void app_drain_pages(AppState *state, Arena *scratch) {
+    StorePage *page = NULL;
+    while (store_poll_page(state->store, &page)) {
+        bool is_current = page->request_id == state->page_request_id &&
+                          page->channel_id == state->active_channel_id;
+        if (is_current) {
+            state->is_page_pending = false;
+            if (page->has_failed) {
+                app_notice(state, "Could not read message history from disk.");
+            } else {
+                app_apply_page(state, page, scratch);
+            }
+            state->needs_redraw = true;
+        }
+        store_page_free(&page);
+    }
+}
+
+void app_drain_events(AppState *state) {
     NetEvent evt = {0};
-    while (transport_poll_event(state->transport, &evt)) {
+    uint32_t handled = 0;
+    state->has_backlog = false;
+    while (handled < APP_MAX_EVENTS_PER_DRAIN && transport_poll_event(state->transport, &evt)) {
         app_apply_net_event(state, &evt);
         net_event_release(&evt);
+        handled++;
     }
+    state->has_backlog = (handled == APP_MAX_EVENTS_PER_DRAIN);
+    // Anchor capture needs a little scratch memory; reuse a static arena so
+    // this never allocates per call.
+    static Arena scratch = {0};
+    if (scratch.base == NULL && arena_init(&scratch, 64u * 1024u) != ERR_OK) {
+        return;
+    }
+    app_drain_pages(state, &scratch);
+    arena_reset(&scratch);
 }
 
 // ===========================================================================
-// User input
+// Feed: measured heights and paging
 // ===========================================================================
 
-static void app_send_input(AppState *state) {
-    StrSlice text = input_edit_trimmed(&state->input);
-    if (text.len == 0) {
-        return;
+static bool app_store_heights(AppState *state, const FeedLayoutInfo *info) {
+    bool has_changed = false;
+    for (size_t i = info->first; i < info->end && i < state->window.count; i++) {
+        ChatMessage *msg = &state->window.items[i];
+        float measured = info->measured[i - info->first];
+        float delta = msg->height - measured;
+        bool is_stale = msg->height_width != info->width;
+        if (is_stale || delta > APP_HEIGHT_EPSILON || delta < -APP_HEIGHT_EPSILON) {
+            msg->height = measured;
+            msg->height_width = info->width;
+            has_changed = true;
+        }
     }
-    if (state->conn_status != CONN_STATUS_SECURE) {
-        // Keep the draft so the user can send it once a peer connects.
-        app_notice(state, "Not connected yet: your message was kept in the input box.");
-        return;
-    }
-    int64_t now = app_now_ms();
-    NetCommand cmd = {0};
-    ErrCode err = net_command_make_send_text(state->next_msg_id, now, text, &cmd);
-    if (err == ERR_OK) {
-        err = transport_send(state->transport, &cmd);
-    }
-    if (err != ERR_OK) {
-        net_command_release(&cmd);
-        app_notice(state, "Could not send message (%s).", err_str(err));
-        return;
-    }
-    state->next_msg_id++;
-    StrSlice author = str_from_cstr(state->config.local_name);
-    app_append_message(state, MSG_KIND_OUTGOING, author, text, now);
-    app_persist(state, true, author, text, now);
-    input_edit_clear(&state->input);
-    state->should_scroll_to_bottom = true;
+    return has_changed;
 }
 
-static void app_paste(AppState *state) {
-    char *clip = SDL_GetClipboardText();
-    if (clip != NULL) {
-        // input_edit_insert validates UTF-8 and strips control characters.
-        state->needs_redraw |= input_edit_insert(&state->input, str_from_cstr(clip));
-        SDL_free(clip);
-    }
-}
-
-// Part 1 has no selection: copy/cut act on the whole input line.
-static void app_copy(AppState *state, bool should_cut) {
-    if (state->input.len == 0) {
-        return;
-    }
-    SDL_SetClipboardText(state->input.text);  // Always NUL-terminated.
-    if (should_cut) {
-        input_edit_clear(&state->input);
+void app_feed_after_layout(AppState *state, const FeedLayoutInfo *info) {
+    if (app_store_heights(state, info)) {
+        // Estimates were replaced by real heights: lay out again, keeping
+        // either the bottom or the first visible message in place.
         state->needs_redraw = true;
+        if (info->was_at_bottom) {
+            state->should_scroll_to_bottom = true;
+        } else {
+            state->feed_anchor = info->anchor;
+        }
     }
-}
-
-static bool app_handle_shortcut(AppState *state, SDL_Keycode key) {
-    switch (key) {
-    case SDLK_V: app_paste(state); return true;
-    case SDLK_C: app_copy(state, false); return true;
-    case SDLK_X: app_copy(state, true); return true;
-    default:     return false;
-    }
-}
-
-static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
-    // Cmd on macOS, Ctrl elsewhere.
-    bool is_primary_mod = (key->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
-    if (is_primary_mod && app_handle_shortcut(state, key->key)) {
+    if (state->is_page_pending || state->window.count == 0) {
         return;
     }
-    InputEdit *input = &state->input;
-    bool changed = false;
-    switch (key->key) {
-    case SDLK_RETURN:
-    case SDLK_KP_ENTER:  app_send_input(state); changed = true; break;
-    case SDLK_BACKSPACE: changed = input_edit_backspace(input); break;
-    case SDLK_DELETE:    changed = input_edit_delete(input); break;
-    case SDLK_LEFT:      changed = input_edit_move_left(input); break;
-    case SDLK_RIGHT:     changed = input_edit_move_right(input); break;
-    case SDLK_HOME:      changed = input_edit_move_home(input); break;
-    case SDLK_END:       changed = input_edit_move_end(input); break;
-    default:             break;
-    }
-    state->needs_redraw |= changed;
-}
-
-void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
-    switch (event->type) {
-    case SDL_EVENT_QUIT:
-        state->should_quit = true;
-        break;
-    case SDL_EVENT_TEXT_INPUT:
-        state->needs_redraw |= input_edit_insert(&state->input, str_from_cstr(event->text.text));
-        break;
-    case SDL_EVENT_KEY_DOWN:
-        app_handle_key(state, &event->key);
-        break;
-    case SDL_EVENT_MOUSE_MOTION:
-    case SDL_EVENT_MOUSE_WHEEL:
-    case SDL_EVENT_WINDOW_RESIZED:
-    case SDL_EVENT_WINDOW_EXPOSED:
-        state->needs_redraw = true;
-        break;
-    default:
-        break;
+    const MessageWindow *window = &state->window;
+    if (window->has_older && info->first < APP_PAGE_TRIGGER) {
+        app_request_page(state, DB_PAGE_BEFORE, mw_first_id(window));
+    } else if (window->has_newer && info->end + APP_PAGE_TRIGGER > window->count) {
+        app_request_page(state, DB_PAGE_AFTER, mw_last_id(window));
     }
 }
 
@@ -307,79 +407,139 @@ void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
 // Lifecycle
 // ===========================================================================
 
-_Static_assert(APP_MAX_NOTICE_BYTES <= APP_MAX_MESSAGE_BYTES, "notices must fit the per-message bound");
-
-static void app_on_history_row(const DbMessage *row, void *userdata) {
+static void app_on_stored_user(const DbUser *user, void *userdata) {
     AppState *state = userdata;
-    // The database file is outside our control. Rows beyond the protocol
-    // limits are skipped, which keeps APP_VIEW_ARENA_BYTES a true upper bound.
-    if (row->body.len > PROTO_MAX_TEXT_BYTES || row->author.len > PROTO_MAX_NAME_BYTES) {
-        LOG_WARN("skipping oversized stored message");
-        return;
-    }
-    ChatMessageKind kind = row->is_outgoing ? MSG_KIND_OUTGOING : MSG_KIND_INCOMING;
-    app_append_message(state, kind, row->author, row->body, row->sent_at_ms);
+    dir_upsert_user(&state->dir, user->id, user->name, false);
 }
 
-// Synchronous history load: runs once at startup, before the window loop.
-static ErrCode app_open_storage(AppState *state) {
-    DbContext *db = NULL;
-    ErrCode err = db_open(state->config.db_path, &db);
+static void app_on_stored_channel(const DbChannel *row, void *userdata) {
+    AppState *state = userdata;
+    DirChannel *channel = NULL;
+    if (dir_upsert_channel(&state->dir, row->id, row->name, &channel) == ERR_OK) {
+        channel->last_message_id = row->last_message_id;
+        channel->last_read_id = row->last_read_id;
+        channel->unread_count = row->unread_count;
+    }
+}
+
+static void app_on_stored_member(uint64_t channel_id, uint64_t user_id, void *userdata) {
+    AppState *state = userdata;
+    dir_add_member(&state->dir, channel_id, user_id);
+}
+
+// A history file belongs to one account on one server: ids from another hub
+// would collide. Returns the saved token (if any) through *out_session.
+static ErrCode app_check_session(AppState *state, DbContext *db, DbSession *out_session) {
+    ErrCode err = db_load_session(db, out_session);
+    if (err == ERR_NOT_FOUND) {
+        return ERR_OK;
+    }
     if (err != ERR_OK) {
         return err;
     }
-    err = db_load_recent_messages(db, APP_HISTORY_LOAD, app_on_history_row, state);
-    if (err == ERR_OK) {
-        LOG_INFO("loaded %zu messages from history", state->message_count);
-        err = store_start(&db, &state->store);  // Ownership of db moves on success.
+    char server[DB_MAX_SERVER_BYTES + 1];
+    snprintf(server, sizeof(server), "%s:%u", state->config.server_host,
+             (unsigned)state->config.server_port);
+    if (strcmp(out_session->server, server) != 0 ||
+        strcmp(out_session->user_name, state->config.user_name) != 0) {
+        LOG_ERROR("%s belongs to %s on %s; pass a different --db", state->config.db_path,
+                  out_session->user_name, out_session->server);
+        return ERR_INVALID_ARG;
     }
-    db_close(&db);
+    state->self_user_id = out_session->user_id;
+    return ERR_OK;
+}
+
+// Synchronous: runs once at startup, before the window loop (like Part 1's
+// history load). Afterwards the DbContext belongs to the store thread.
+static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWakeFn wake_fn,
+                                void *wake_userdata) {
+    DbContext *db = NULL;
+    ErrCode err = db_open(state->config.db_path, &db);
+    if (err == ERR_OK) {
+        err = app_check_session(state, db, out_session);
+    }
+    if (err == ERR_OK) {
+        err = db_load_users(db, app_on_stored_user, state);
+    }
+    if (err == ERR_OK) {
+        err = db_load_channels(db, state->self_user_id, app_on_stored_channel, state);
+    }
+    if (err == ERR_OK) {
+        err = db_load_members(db, app_on_stored_member, state);
+    }
+    if (err == ERR_OK) {
+        LOG_INFO("local cache: %zu users, %zu channels", state->dir.user_count,
+                 state->dir.channel_count);
+        err = store_start(&db, wake_fn, wake_userdata, &state->store);
+    }
+    db_close(&db);  // No-op once the store owns it.
     return err;
 }
 
-static ErrCode app_start_network(AppState *state, NetWakeFn wake_fn, void *wake_userdata) {
-    ErrCode err = transport_start(str_from_cstr(state->config.local_name), wake_fn, wake_userdata,
-                                  &state->transport);
+static ErrCode app_start_network(AppState *state, const DbSession *session, AppWakeFn wake_fn,
+                                 void *wake_userdata) {
+    const uint8_t *token = session->has_token ? session->token : NULL;
+    ErrCode err = transport_start(str_from_cstr(state->config.user_name), token, wake_fn,
+                                  wake_userdata, &state->transport);
     if (err != ERR_OK) {
         return err;
     }
     NetCommand cmd = {0};
-    if (state->config.is_listener) {
-        cmd.type = NET_CMD_LISTEN;
-        cmd.data.listen.port = state->config.port;
-    } else {
-        cmd.type = NET_CMD_CONNECT;
-        memcpy(cmd.data.connect.host, state->config.remote_host, sizeof(cmd.data.connect.host));
-        cmd.data.connect.port = state->config.port;
-        state->conn_status = CONN_STATUS_CONNECTING;
-    }
+    cmd.type = NET_CMD_CONNECT;
+    memcpy(cmd.data.connect.host, state->config.server_host, sizeof(cmd.data.connect.host));
+    cmd.data.connect.port = state->config.server_port;
+    state->conn_status = CONN_STATUS_CONNECTING;
     return transport_send(state->transport, &cmd);
 }
 
-ErrCode app_init(AppState *state, const AppConfig *config, NetWakeFn wake_fn, void *wake_userdata) {
+static bool app_open_channel_named(AppState *state, const char *name) {
+    for (size_t i = 0; i < state->dir.channel_count; i++) {
+        if (strcmp(state->dir.channels[i].name, name) == 0) {
+            app_switch_channel(state, state->dir.channels[i].id);
+            return true;
+        }
+    }
+    return false;
+}
+
+// --channel if cached (else open it once the hub announces it), then
+// #general, then whatever comes first.
+static void app_open_first_channel(AppState *state) {
+    const char *wanted = state->config.initial_channel;
+    if (wanted[0] != '\0' && !app_open_channel_named(state, wanted)) {
+        snprintf(state->pending_channel, sizeof(state->pending_channel), "%s", wanted);
+    }
+    if (state->active_channel_id == 0 && !app_open_channel_named(state, "general") &&
+        state->dir.channel_count > 0) {
+        app_switch_channel(state, state->dir.channels[0].id);
+    }
+}
+
+ErrCode app_init(AppState *state, const AppConfig *config, AppWakeFn wake_fn, void *wake_userdata) {
     if (state == NULL || config == NULL) {
         return ERR_INVALID_ARG;
     }
     memset(state, 0, sizeof(*state));
     state->config = *config;
-    state->next_msg_id = 1;
     input_edit_clear(&state->input);
-
-    ErrCode err = arena_init(&state->view_arena, APP_VIEW_ARENA_BYTES);
-    if (err != ERR_OK) {
-        return err;
-    }
-    state->messages = arena_alloc_array(&state->view_arena, APP_MAX_VIEW_MESSAGES,
-                                        sizeof(ChatMessage), alignof(ChatMessage));
-    if (state->messages == NULL) {
-        return ERR_OUT_OF_MEMORY;
-    }
-    err = app_open_storage(state);
+    input_edit_clear(&state->modal_input);
+    ErrCode err = dir_init(&state->dir);
     if (err == ERR_OK) {
-        err = app_start_network(state, wake_fn, wake_userdata);
+        err = mw_init(&state->window);
+    }
+    DbSession session = {0};
+    if (err == ERR_OK) {
+        err = app_open_storage(state, &session, wake_fn, wake_userdata);
+    }
+    if (err == ERR_OK) {
+        err = app_start_network(state, &session, wake_fn, wake_userdata);
+    }
+    crypto_wipe(&session, sizeof(session));
+    if (err == ERR_OK) {
+        app_open_first_channel(state);  // Cached history shows before the hub answers.
     }
     state->needs_redraw = true;
-    state->should_scroll_to_bottom = true;
     return err;
 }
 
@@ -390,7 +550,6 @@ void app_shutdown(AppState *state) {
     // Network first so no new messages arrive, then flush pending writes.
     transport_stop(&state->transport);
     store_stop(&state->store);
-    arena_destroy(&state->view_arena);
-    state->messages = NULL;
-    state->message_count = 0;
+    mw_destroy(&state->window);
+    dir_destroy(&state->dir);
 }

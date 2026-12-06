@@ -1,6 +1,7 @@
 #ifndef CLACK_CRYPTO_CRYPTO_H
 #define CLACK_CRYPTO_CRYPTO_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -54,6 +55,23 @@ ErrCode crypto_session_encrypt(CryptoSession *session, ByteSlice plain,
 // Returns ERR_CRYPTO if the ciphertext was forged, altered or replayed.
 ErrCode crypto_session_decrypt(CryptoSession *session, ByteSlice cipher,
                                uint8_t *out, size_t out_cap, size_t *out_len);
+
+// --- Session tokens (Part 2 hub authentication) ---------------------------
+// Tokens are 256-bit values from the OS CSPRNG. The server stores only their
+// BLAKE2b hash, so a leaked server database does not reveal usable tokens.
+// A fast hash is appropriate here (unlike passwords) because the input is
+// uniformly random and cannot be brute-forced.
+
+#define CRYPTO_TOKEN_BYTES      32u
+#define CRYPTO_TOKEN_HASH_BYTES 32u
+
+void crypto_random_bytes(uint8_t *out, size_t len);
+void crypto_token_hash(const uint8_t token[CRYPTO_TOKEN_BYTES],
+                       uint8_t out_hash[CRYPTO_TOKEN_HASH_BYTES]);
+// Constant-time comparison (no early exit that would leak timing).
+bool crypto_bytes_equal(const uint8_t *a, const uint8_t *b, size_t len);
+// Zeroes memory in a way the compiler may not optimise away.
+void crypto_wipe(void *ptr, size_t len);
 
 // Human-comparable code derived from both public keys. Identical on both
 // ends of an un-tampered connection. Valid after crypto_session_derive.

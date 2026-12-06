@@ -1,0 +1,107 @@
+# Clack Database Schemas (Part 2)
+
+There are two SQLite databases. The **hub's** database is the source of truth.
+Each **client** keeps a local cache, so history shows instantly at startup and
+works offline.
+
+Both are accessed only through prepared statements with bound parameters
+(`sqlite3_prepare_v2` + `sqlite3_bind_*`). Neither builds SQL from strings.
+Both files are created with mode 0600. Every row read back is validated
+again (name alphabet, UTF-8, length limits), because a file on disk is
+treated as untrusted input.
+
+## 1. Hub: `server/server_db.c` (`user_version = 1`)
+
+```
+┌──────────────────────┐        ┌──────────────────────────┐
+│ users                │        │ channels                 │
+├──────────────────────┤        ├──────────────────────────┤
+│ id   PK AUTOINCREMENT│◀──┐    │ id   PK AUTOINCREMENT    │
+│ name TEXT UNIQUE     │   ├────│ created_by → users.id    │
+│ token_hash BLOB(32)  │   │    │ name TEXT UNIQUE         │
+│ created_at_ms        │   │    │ created_at_ms            │
+└──────────────────────┘   │    └──────────────────────────┘
+          ▲                │                 ▲
+          │   ┌────────────┴──────────────┐  │
+          ├───│ channel_members           │──┤
+          │   ├───────────────────────────┤  │
+          │   │ channel_id → channels.id  │  │
+          │   │ user_id    → users.id     │  │
+          │   │ joined_at_ms              │  │
+          │   │ PK (channel_id, user_id)  │  │
+          │   └───────────────────────────┘  │
+          │   ┌───────────────────────────┐  │
+          └───│ messages                  │──┘
+              ├───────────────────────────┤
+              │ id   PK AUTOINCREMENT     │   ← the global message order
+              │ channel_id → channels.id  │
+              │ author_id  → users.id     │
+              │ body TEXT (≤ 8192 bytes)  │
+              │ sent_at_ms (hub clock)    │
+              └───────────────────────────┘
+              INDEX messages_by_channel (channel_id, id)
+```
+
+* **`AUTOINCREMENT`** guarantees that ids are never reused, even after the
+  newest row is deleted. Clients rely on ids only ever increasing per channel.
+* **`token_hash`** is `BLAKE2b-256` of the session token, keyed with
+  `"clack-token-hash-v1"`. The token itself is never stored.
+* **`messages_by_channel`** serves SYNC: `WHERE channel_id = ? AND id > ?
+  ORDER BY id LIMIT ?` is one index range scan.
+* `channels.created_by` may be NULL: the hub creates `#general` itself.
+
+## 2. Client: `src/db/db.c` (`user_version = 2`)
+
+```
+┌──────────────────┐   ┌───────────────────────────────┐   ┌──────────────────────┐
+│ users            │   │ channels                      │   │ session (one row)    │
+├──────────────────┤   ├───────────────────────────────┤   ├──────────────────────┤
+│ id   PK (hub id) │   │ id   PK (hub id)              │   │ id = 1               │
+│ name TEXT        │   │ name TEXT                     │   │ server  "host:port"  │
+└──────────────────┘   │ last_read_message_id DEFAULT 0│   │ user_name            │
+         ▲             └───────────────────────────────┘   │ user_id              │
+         │                     ▲                           │ token BLOB(32)  ⚠    │
+         │  ┌──────────────────┴────────┐                  └──────────────────────┘
+         ├──│ channel_members           │
+         │  │ PK (channel_id, user_id)  │  WITHOUT ROWID
+         │  └───────────────────────────┘
+         │  ┌───────────────────────────┐
+         └──│ messages                  │
+            ├───────────────────────────┤
+            │ id PK (= hub message id)  │  ← INSERT OR IGNORE: duplicates are no-ops
+            │ channel_id, author_id     │
+            │ body, sent_at_ms          │
+            │ received_at_ms            │  (local clock)
+            └───────────────────────────┘
+            INDEX messages_by_channel (channel_id, id)
+
+p2p_messages_v1   (Part 1 history, kept read-only after migration)
+```
+
+* **Ids are the hub's ids.** The primary key on `messages.id` makes backfill
+  idempotent: storing the same message twice is a no-op.
+* **Unread counts** are computed on startup, not stored:
+  `COUNT(*) WHERE id > last_read_message_id AND author_id != self`.
+  `last_read_message_id` only moves forward (the UPDATE has
+  `WHERE last_read_message_id < ?`).
+* **Paging** for the virtualized feed: `DB_PAGE_LATEST`, `DB_PAGE_BEFORE` and
+  `DB_PAGE_AFTER` are index range scans on `messages_by_channel` (joined with
+  `users` for author names) and always return rows in ascending id order.
+* **One file per account per server.** `session.server` and
+  `session.user_name` are checked at startup. Ids from two hubs would collide,
+  so a mismatched `--db` is refused. The default file name is
+  `clack-<name>@<host>-<port>.db` in the user data directory.
+* ⚠ **`session.token`** is a secret stored in the file (mode 0600). Moving it
+  to the OS keychain is Part 5 (`crypto/auth.c`). Until then, anyone who can
+  read the file can sign in as that user.
+
+### Migration from Part 1 (v1 → v2)
+
+Each step runs in its own transaction and sets `user_version` at the end, so
+an interrupted migration rolls back cleanly:
+
+1. `ALTER TABLE messages RENAME TO p2p_messages_v1`. Part 1 history is kept,
+   not converted: it has no hub ids and belongs to a different trust model.
+2. Create the v2 tables and index; `PRAGMA user_version = 2`.
+
+A database with a `user_version` newer than the client knows is refused.

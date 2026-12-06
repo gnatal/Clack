@@ -1,0 +1,66 @@
+#ifndef CLACK_SERVER_SERVER_DB_H
+#define CLACK_SERVER_SERVER_DB_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "core/err.h"
+#include "core/str.h"
+
+// The hub's authoritative store (schema in docs/db_schema.md). Every query is
+// a prepared statement with bound parameters. Used only by the hub thread.
+//
+// Message ids come from SQLite's AUTOINCREMENT rowid: strictly increasing and
+// never reused, which is what gives every client the same message order.
+
+#define SDB_TOKEN_HASH_BYTES 32u
+
+typedef struct ServerDb ServerDb;
+
+typedef struct {
+    uint64_t id;
+    StrSlice name;
+    const uint8_t *token_hash;  // SDB_TOKEN_HASH_BYTES
+} SdbUser;
+
+typedef struct {
+    uint64_t id;
+    StrSlice name;
+} SdbChannel;
+
+typedef struct {
+    uint64_t id;
+    uint64_t channel_id;
+    uint64_t author_id;
+    int64_t sent_at_ms;
+    StrSlice body;
+} SdbMessage;
+
+// Slices are only valid during the callback. Rows arrive in ascending id order.
+typedef void (*SdbUserVisitor)(const SdbUser *user, void *userdata);
+typedef void (*SdbChannelVisitor)(const SdbChannel *channel, void *userdata);
+typedef void (*SdbMemberVisitor)(uint64_t channel_id, uint64_t user_id, void *userdata);
+// Return false to stop early.
+typedef bool (*SdbMessageVisitor)(const SdbMessage *msg, void *userdata);
+
+ErrCode sdb_open(const char *path, ServerDb **out_db);
+void sdb_close(ServerDb **db);
+
+ErrCode sdb_load_users(ServerDb *db, SdbUserVisitor visit, void *userdata);
+ErrCode sdb_load_channels(ServerDb *db, SdbChannelVisitor visit, void *userdata);
+ErrCode sdb_load_members(ServerDb *db, SdbMemberVisitor visit, void *userdata);
+
+ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SDB_TOKEN_HASH_BYTES],
+                        int64_t now_ms, uint64_t *out_id);
+// creator_id 0 = created by the server (e.g. #general).
+ErrCode sdb_insert_channel(ServerDb *db, StrSlice name, uint64_t creator_id, int64_t now_ms,
+                           uint64_t *out_id);
+ErrCode sdb_insert_member(ServerDb *db, uint64_t channel_id, uint64_t user_id, int64_t now_ms);
+ErrCode sdb_insert_message(ServerDb *db, uint64_t channel_id, uint64_t author_id, StrSlice body,
+                           int64_t sent_at_ms, uint64_t *out_id);
+
+// Messages of one channel with id > after_id, oldest first, at most `limit`.
+ErrCode sdb_visit_messages_after(ServerDb *db, uint64_t channel_id, uint64_t after_id,
+                                 uint32_t limit, SdbMessageVisitor visit, void *userdata);
+
+#endif

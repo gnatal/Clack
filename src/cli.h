@@ -13,8 +13,8 @@ typedef enum {
 // range-checked; nothing from argv is used unvalidated.
 CliResult cli_parse(int argc, char **argv, AppConfig *out_config);
 
-// Fills config->db_path with a per-name file in the user's data directory
-// when --db was not given. Requires SDL to be initialised.
+// Fills config->db_path with a file in the user data directory per account
+// and server when --db was not given. Requires SDL to be initialised.
 ErrCode cli_resolve_db_path(AppConfig *config);
 
 #endif

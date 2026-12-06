@@ -19,6 +19,16 @@
 #define THEME_CURSOR         ((Clay_Color){230, 232, 236, 255})
 #define THEME_STATUS_OK      ((Clay_Color){80, 200, 120, 255})
 #define THEME_STATUS_WAIT    ((Clay_Color){230, 180, 70, 255})
+#define THEME_STATUS_ERROR   ((Clay_Color){230, 90, 90, 255})
+#define THEME_SIDEBAR        ((Clay_Color){22, 24, 29, 255})
+#define THEME_ROW_ACTIVE     ((Clay_Color){52, 72, 120, 255})
+#define THEME_BADGE          ((Clay_Color){220, 70, 80, 255})
+#define THEME_BUTTON         ((Clay_Color){56, 96, 190, 255})
+#define THEME_BUTTON_HOVER   ((Clay_Color){70, 112, 210, 255})
+#define THEME_BUTTON_QUIET   ((Clay_Color){44, 47, 55, 255})
+#define THEME_BACKDROP       ((Clay_Color){0, 0, 0, 150})
+#define THEME_MODAL          ((Clay_Color){33, 36, 42, 255})
+#define THEME_OFFLINE        ((Clay_Color){95, 100, 110, 255})
 
 // --- Spacing ---
 #define THEME_PAD_S   6
@@ -27,6 +37,10 @@
 #define THEME_RADIUS  8
 #define THEME_INPUT_HEIGHT 42
 #define THEME_CURSOR_WIDTH 2
+#define THEME_SIDEBAR_WIDTH 232
+#define THEME_MEMBERS_WIDTH 210
+#define THEME_HEADER_HEIGHT 52
+#define THEME_MODAL_WIDTH   420
 
 // --- Fonts (ids index UiText's font table) ---
 typedef enum {

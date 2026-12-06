@@ -126,9 +126,11 @@ static void render_input_line(const RenderCtx *ctx, SDL_FRect box, const UiCusto
 
     Clay_Color color = is_placeholder ? THEME_TEXT_DIM : THEME_TEXT;
     ui_text_draw_px(ctx->text, FONT_ID_BODY, text, color, box.x - scroll, y);
-    SDL_FRect caret = {box.x + prefix_w - scroll, y, caret_w, line_h};
-    render_set_color(ctx->renderer, THEME_CURSOR);
-    SDL_RenderFillRect(ctx->renderer, &caret);
+    if (custom->data.input_line.has_focus) {
+        SDL_FRect caret = {box.x + prefix_w - scroll, y, caret_w, line_h};
+        render_set_color(ctx->renderer, THEME_CURSOR);
+        SDL_RenderFillRect(ctx->renderer, &caret);
+    }
 
     SDL_SetRenderClipRect(ctx->renderer, had_clip ? &previous_clip : NULL);
 }

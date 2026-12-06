@@ -1,0 +1,203 @@
+#include "ui/directory.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+ErrCode dir_init(Directory *dir) {
+    if (dir == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    Directory fresh = {0};
+    fresh.users = calloc(DIR_MAX_USERS, sizeof(DirUser));
+    fresh.channels = calloc(DIR_MAX_CHANNELS, sizeof(DirChannel));
+    fresh.members = calloc(DIR_MAX_MEMBERSHIPS, sizeof(DirMembership));
+    if (fresh.users == NULL || fresh.channels == NULL || fresh.members == NULL) {
+        dir_destroy(&fresh);
+        return ERR_OUT_OF_MEMORY;
+    }
+    *dir = fresh;
+    return ERR_OK;
+}
+
+void dir_destroy(Directory *dir) {
+    if (dir == NULL) {
+        return;
+    }
+    free(dir->users);
+    free(dir->channels);
+    free(dir->members);
+    memset(dir, 0, sizeof(*dir));
+}
+
+static void dir_copy_name(char out[PROTO_MAX_NAME_BYTES + 1], StrSlice name) {
+    memcpy(out, name.ptr, name.len);
+    out[name.len] = '\0';
+}
+
+// ===========================================================================
+// Users (sorted by id)
+// ===========================================================================
+
+// Index of the first user with id >= `id`.
+static size_t dir_user_lower_bound(const Directory *dir, uint64_t id) {
+    size_t lo = 0;
+    size_t hi = dir->user_count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2u;
+        if (dir->users[mid].id < id) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+DirUser *dir_find_user(const Directory *dir, uint64_t id) {
+    size_t i = dir_user_lower_bound(dir, id);
+    return (i < dir->user_count && dir->users[i].id == id) ? &dir->users[i] : NULL;
+}
+
+ErrCode dir_upsert_user(Directory *dir, uint64_t id, StrSlice name, bool is_online) {
+    if (dir == NULL || id == 0 || name.len == 0 || name.len > PROTO_MAX_NAME_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    size_t i = dir_user_lower_bound(dir, id);
+    if (i < dir->user_count && dir->users[i].id == id) {
+        dir_copy_name(dir->users[i].name, name);
+        dir->users[i].is_online = is_online;
+        return ERR_OK;
+    }
+    if (dir->user_count >= DIR_MAX_USERS) {
+        return ERR_LIMIT_REACHED;
+    }
+    memmove(&dir->users[i + 1], &dir->users[i], (dir->user_count - i) * sizeof(DirUser));
+    DirUser *user = &dir->users[i];
+    memset(user, 0, sizeof(*user));
+    user->id = id;
+    dir_copy_name(user->name, name);
+    user->is_online = is_online;
+    dir->user_count++;
+    return ERR_OK;
+}
+
+// ===========================================================================
+// Channels (sorted by name; at most DIR_MAX_CHANNELS so scans are cheap)
+// ===========================================================================
+
+int32_t dir_channel_index(const Directory *dir, uint64_t id) {
+    for (size_t i = 0; i < dir->channel_count; i++) {
+        if (dir->channels[i].id == id) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
+}
+
+DirChannel *dir_find_channel(const Directory *dir, uint64_t id) {
+    int32_t i = dir_channel_index(dir, id);
+    return (i >= 0) ? &dir->channels[i] : NULL;
+}
+
+static size_t dir_channel_slot_for(const Directory *dir, StrSlice name) {
+    size_t i = 0;
+    while (i < dir->channel_count) {
+        StrSlice other = str_from_cstr(dir->channels[i].name);
+        size_t common = (other.len < name.len) ? other.len : name.len;
+        int cmp = memcmp(other.ptr, name.ptr, common);
+        if (cmp > 0 || (cmp == 0 && other.len > name.len)) {
+            break;
+        }
+        i++;
+    }
+    return i;
+}
+
+static void dir_remove_channel_at(Directory *dir, size_t i) {
+    memmove(&dir->channels[i], &dir->channels[i + 1],
+            (dir->channel_count - i - 1) * sizeof(DirChannel));
+    dir->channel_count--;
+}
+
+ErrCode dir_upsert_channel(Directory *dir, uint64_t id, StrSlice name, DirChannel **out_channel) {
+    if (dir == NULL || id == 0 || name.len == 0 || name.len > PROTO_MAX_NAME_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    DirChannel kept = {0};
+    int32_t existing = dir_channel_index(dir, id);
+    if (existing >= 0) {
+        if (str_equals(str_from_cstr(dir->channels[existing].name), name)) {
+            if (out_channel != NULL) {
+                *out_channel = &dir->channels[existing];
+            }
+            return ERR_OK;
+        }
+        kept = dir->channels[existing];  // Renamed: re-insert in sorted position.
+        dir_remove_channel_at(dir, (size_t)existing);
+    } else if (dir->channel_count >= DIR_MAX_CHANNELS) {
+        return ERR_LIMIT_REACHED;
+    }
+    size_t slot = dir_channel_slot_for(dir, name);
+    memmove(&dir->channels[slot + 1], &dir->channels[slot],
+            (dir->channel_count - slot) * sizeof(DirChannel));
+    kept.id = id;
+    dir_copy_name(kept.name, name);
+    dir->channels[slot] = kept;
+    dir->channel_count++;
+    if (out_channel != NULL) {
+        *out_channel = &dir->channels[slot];
+    }
+    return ERR_OK;
+}
+
+// ===========================================================================
+// Memberships (sorted by channel, then user)
+// ===========================================================================
+
+static bool dir_member_less(const DirMembership *m, uint64_t channel_id, uint64_t user_id) {
+    return m->channel_id < channel_id || (m->channel_id == channel_id && m->user_id < user_id);
+}
+
+static size_t dir_member_lower_bound(const Directory *dir, uint64_t channel_id, uint64_t user_id) {
+    size_t lo = 0;
+    size_t hi = dir->member_count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2u;
+        if (dir_member_less(&dir->members[mid], channel_id, user_id)) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+ErrCode dir_add_member(Directory *dir, uint64_t channel_id, uint64_t user_id) {
+    if (dir == NULL || channel_id == 0 || user_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    size_t i = dir_member_lower_bound(dir, channel_id, user_id);
+    bool is_present = i < dir->member_count && dir->members[i].channel_id == channel_id &&
+                      dir->members[i].user_id == user_id;
+    if (is_present) {
+        return ERR_OK;
+    }
+    if (dir->member_count >= DIR_MAX_MEMBERSHIPS) {
+        return ERR_LIMIT_REACHED;
+    }
+    memmove(&dir->members[i + 1], &dir->members[i], (dir->member_count - i) * sizeof(DirMembership));
+    dir->members[i].channel_id = channel_id;
+    dir->members[i].user_id = user_id;
+    dir->member_count++;
+    return ERR_OK;
+}
+
+size_t dir_channel_members(const Directory *dir, uint64_t channel_id, size_t *out_first) {
+    size_t first = dir_member_lower_bound(dir, channel_id, 0);
+    size_t end = first;
+    while (end < dir->member_count && dir->members[end].channel_id == channel_id) {
+        end++;
+    }
+    *out_first = first;
+    return end - first;
+}

@@ -3,13 +3,14 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+#include "ui/clay_util.h"
+#include "ui/components/channel_header.h"
 #include "ui/components/chat_feed.h"
 #include "ui/components/input_bar.h"
-#include "ui/components/status_bar.h"
+#include "ui/components/member_list.h"
+#include "ui/components/modals.h"
+#include "ui/components/sidebar.h"
 #include "ui/theme.h"
-
-// Keeps auto-scroll on when the user is within this distance of the bottom.
-#define FEED_BOTTOM_SLACK 24.0f
 
 StrSlice ui_frame_format(Arena *frame, const char *fmt, ...) {
     StrSlice empty = {0};
@@ -33,41 +34,90 @@ StrSlice ui_frame_format(Arena *frame, const char *fmt, ...) {
     return str_make(buf, (size_t)needed);
 }
 
-Clay_RenderCommandArray ui_build_layout(const AppState *state, Arena *frame) {
-    Clay_BeginLayout();
+static void ui_chat_pane(const AppState *state, Arena *frame) {
     CLAY({
-        .id = CLAY_ID("Root"),
+        .id = CLAY_ID("ChatPane"),
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)},
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
         },
-        .backgroundColor = THEME_BG,
     }) {
-        status_bar_layout(state, frame);
+        channel_header_layout(state, frame);
         chat_feed_layout(state, frame);
         input_bar_layout(state, frame);
+    }
+}
+
+// Three panes (Slack-style): channels | chat | members, plus any modal.
+Clay_RenderCommandArray ui_build_layout(const AppState *state, Arena *frame) {
+    Clay_BeginLayout();
+    CLAY({
+        .id = CLAY_ID("Root"),
+        .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}},
+        .backgroundColor = THEME_BG,
+    }) {
+        sidebar_layout(state, frame);
+        ui_chat_pane(state, frame);
+        member_list_layout(state, frame);
+        modals_layout(state, frame);
     }
     return Clay_EndLayout();
 }
 
-static float ui_feed_max_scroll(Clay_ScrollContainerData *data) {
-    float max_scroll = data->contentDimensions.height - data->scrollContainerDimensions.height;
-    return (max_scroll > 0.0f) ? max_scroll : 0.0f;
+// ===========================================================================
+// Hit testing
+// ===========================================================================
+
+static bool ui_id_is(Clay_ElementId id, const char *label) {
+    // baseId is the hash of the label alone, before any CLAY_IDI index.
+    return id.baseId == Clay_GetElementId(clay_str(str_from_cstr(label))).baseId;
 }
 
-bool ui_feed_is_at_bottom(void) {
-    Clay_ScrollContainerData data = Clay_GetScrollContainerData(Clay_GetElementId(CLAY_STRING(CHAT_FEED_ID)));
-    if (!data.found || data.scrollPosition == NULL) {
-        return true;
+static UiHit ui_hit_classify(Clay_ElementId id) {
+    UiHit hit = {0};
+    if (ui_id_is(id, SIDEBAR_ROW_ID)) {
+        hit.kind = UI_HIT_CHANNEL;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, SIDEBAR_NEW_CHANNEL_ID)) {
+        hit.kind = UI_HIT_NEW_CHANNEL;
+    } else if (ui_id_is(id, CHANNEL_HEADER_INVITE_ID)) {
+        hit.kind = UI_HIT_INVITE;
+    } else if (ui_id_is(id, MODAL_SUBMIT_ID)) {
+        hit.kind = UI_HIT_MODAL_SUBMIT;
+    } else if (ui_id_is(id, MODAL_CANCEL_ID)) {
+        hit.kind = UI_HIT_MODAL_CANCEL;
+    } else if (ui_id_is(id, MODAL_PANEL_ID)) {
+        hit.kind = UI_HIT_MODAL_PANEL;
+    } else if (ui_id_is(id, MODAL_BACKDROP_ID)) {
+        hit.kind = UI_HIT_MODAL_BACKDROP;
     }
-    // Clay scroll positions are negative offsets (content moves up).
-    return -data.scrollPosition->y >= ui_feed_max_scroll(&data) - FEED_BOTTOM_SLACK;
+    return hit;
 }
 
-void ui_feed_scroll_to_bottom(void) {
-    Clay_ScrollContainerData data = Clay_GetScrollContainerData(Clay_GetElementId(CLAY_STRING(CHAT_FEED_ID)));
-    if (!data.found || data.scrollPosition == NULL) {
-        return;
+// Lower kinds in this order win: a button inside the modal panel beats the
+// panel, which beats the backdrop behind it.
+static int ui_hit_priority(UiHitKind kind) {
+    switch (kind) {
+    case UI_HIT_MODAL_SUBMIT:
+    case UI_HIT_MODAL_CANCEL:
+    case UI_HIT_CHANNEL:
+    case UI_HIT_NEW_CHANNEL:
+    case UI_HIT_INVITE:         return 3;
+    case UI_HIT_MODAL_PANEL:    return 2;
+    case UI_HIT_MODAL_BACKDROP: return 1;
+    case UI_HIT_NONE:           return 0;
     }
-    data.scrollPosition->y = -ui_feed_max_scroll(&data);
+    return 0;
+}
+
+UiHit ui_hit_test(void) {
+    UiHit best = {0};
+    Clay_ElementIdArray ids = Clay_GetPointerOverIds();
+    for (int32_t i = 0; i < ids.length; i++) {
+        UiHit hit = ui_hit_classify(ids.internalArray[i]);
+        if (ui_hit_priority(hit.kind) > ui_hit_priority(best.kind)) {
+            best = hit;
+        }
+    }
+    return best;
 }

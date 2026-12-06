@@ -1,4 +1,8 @@
-# Clack Wire Protocol v1
+# Clack Wire Protocol v1 (superseded)
+
+> **Superseded by [`protocol_v2.md`](protocol_v2.md)** (Part 2: client ↔ hub).
+> Kept for reference: it describes the Part 1 peer-to-peer protocol. Its
+> framing and handshake sections still apply to v2.
 
 Direct peer-to-peer chat over one TCP connection. Every byte received from the
 network is treated as hostile; every check below happens **before** the data is

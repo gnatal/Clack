@@ -1,0 +1,76 @@
+#ifndef CLACK_UI_DIRECTORY_H
+#define CLACK_UI_DIRECTORY_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core/err.h"
+#include "core/str.h"
+#include "net/protocol.h"
+
+// The client's in-memory view of users, channels and memberships. Pure logic
+// (no SDL) so it can be unit tested. Owned by AppState on the main thread.
+//
+// Tables are allocated once at their capacity; nothing grows afterwards.
+// Pointers returned by the dir_* functions stay valid only until the next
+// insert into the same table (inserts keep tables sorted and may shift rows).
+
+#define DIR_MAX_USERS       4096u
+#define DIR_MAX_CHANNELS    256u
+#define DIR_MAX_MEMBERSHIPS 32768u
+
+typedef struct {
+    uint64_t id;
+    char name[PROTO_MAX_NAME_BYTES + 1];
+    bool is_online;
+} DirUser;
+
+// Backfill state of one channel on the current connection.
+typedef enum {
+    CHANNEL_SYNC_IDLE,       // Not synced on this connection (yet).
+    CHANNEL_SYNC_IN_FLIGHT,  // A SYNC request is outstanding: never send a second.
+    CHANNEL_SYNC_DONE,       // Live messages flow; ids keep increasing.
+} ChannelSyncState;
+
+typedef struct {
+    uint64_t id;
+    char name[PROTO_MAX_NAME_BYTES + 1];
+    uint64_t last_message_id;  // Dedupe watermark: ids <= this are already stored.
+    uint64_t last_read_id;
+    uint32_t unread_count;
+    ChannelSyncState sync;
+} DirChannel;
+
+typedef struct {
+    uint64_t channel_id;
+    uint64_t user_id;
+} DirMembership;
+
+typedef struct {
+    DirUser *users;  // Sorted by id.
+    size_t user_count;
+    DirChannel *channels;  // Sorted by name (sidebar order).
+    size_t channel_count;
+    DirMembership *members;  // Sorted by (channel_id, user_id).
+    size_t member_count;
+} Directory;
+
+ErrCode dir_init(Directory *dir);
+void dir_destroy(Directory *dir);
+
+ErrCode dir_upsert_user(Directory *dir, uint64_t id, StrSlice name, bool is_online);
+DirUser *dir_find_user(const Directory *dir, uint64_t id);
+
+// Inserts or renames; existing counters and sync state are kept.
+ErrCode dir_upsert_channel(Directory *dir, uint64_t id, StrSlice name, DirChannel **out_channel);
+DirChannel *dir_find_channel(const Directory *dir, uint64_t id);
+// Index in sidebar order, or -1.
+int32_t dir_channel_index(const Directory *dir, uint64_t id);
+
+// Duplicates are ignored.
+ErrCode dir_add_member(Directory *dir, uint64_t channel_id, uint64_t user_id);
+// Members of a channel are members[*out_first .. *out_first + return).
+size_t dir_channel_members(const Directory *dir, uint64_t channel_id, size_t *out_first);
+
+#endif

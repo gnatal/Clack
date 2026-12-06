@@ -178,3 +178,33 @@ void crypto_session_safety_code(const CryptoSession *session, char out[CRYPTO_SA
         pos += (size_t)n;
     }
 }
+
+void crypto_random_bytes(uint8_t *out, size_t len) {
+    if (out != NULL && len > 0) {
+        randombytes_buf(out, len);
+    }
+}
+
+void crypto_token_hash(const uint8_t token[CRYPTO_TOKEN_BYTES],
+                       uint8_t out_hash[CRYPTO_TOKEN_HASH_BYTES]) {
+    // Domain-separated key so a token hash can never collide with another
+    // BLAKE2b use in this codebase.
+    // BLAKE2b keys must be 16..64 bytes.
+    static const uint8_t context[] = "clack-token-hash-v1";
+    _Static_assert(sizeof(context) - 1 >= crypto_generichash_KEYBYTES_MIN, "context too short");
+    crypto_generichash(out_hash, CRYPTO_TOKEN_HASH_BYTES, token, CRYPTO_TOKEN_BYTES,
+                       context, sizeof(context) - 1);
+}
+
+bool crypto_bytes_equal(const uint8_t *a, const uint8_t *b, size_t len) {
+    if (a == NULL || b == NULL) {
+        return false;
+    }
+    return sodium_memcmp(a, b, len) == 0;
+}
+
+void crypto_wipe(void *ptr, size_t len) {
+    if (ptr != NULL && len > 0) {
+        sodium_memzero(ptr, len);
+    }
+}

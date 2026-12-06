@@ -1,0 +1,35 @@
+#ifndef CLACK_SERVER_HUB_H
+#define CLACK_SERVER_HUB_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "core/err.h"
+#include "rate_limit.h"
+
+// The central relay ("hub"): one thread, one poll() loop, many encrypted
+// client connections. See docs/server_architecture.md.
+//
+// Threading: hub_run blocks on the calling thread. hub_request_stop is the
+// only function that may be called from another thread (or a signal handler).
+
+typedef struct {
+    uint16_t port;           // 0 = let the OS choose (see hub_port).
+    bool is_loopback_only;   // Bind 127.0.0.1 instead of every interface.
+    const char *db_path;     // ":memory:" for tests.
+    RateLimit user_rate;     // Per-user budget for posts, channel creation, invites.
+} HubConfig;
+
+typedef struct Hub Hub;
+
+// Opens the database, loads state and binds the listener.
+ErrCode hub_create(const HubConfig *config, Hub **out_hub);
+uint16_t hub_port(const Hub *hub);
+// Runs until hub_request_stop. Returns ERR_OK on a clean stop.
+ErrCode hub_run(Hub *hub);
+// Async-signal-safe and thread-safe.
+void hub_request_stop(Hub *hub);
+// Closes every connection and the database. Call after hub_run returned.
+void hub_destroy(Hub **hub);
+
+#endif

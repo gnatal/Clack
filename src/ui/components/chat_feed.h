@@ -4,10 +4,12 @@
 #include "core/arena.h"
 #include "ui/app.h"
 
-#define CHAT_FEED_ID "ChatFeed"
+#define CHAT_FEED_ID     "ChatFeed"
+#define CHAT_FEED_ROW_ID "MsgRow"  // CLAY_IDI(.., window index)
 
-// Scrollable message list. Consecutive messages from the same author within a
-// few minutes are grouped under a single name/time header.
+// Virtualized, scrollable message list for the loaded MessageWindow.
+// Consecutive messages from the same author within a few minutes share one
+// name/time header. Also implements the ui_feed_* functions of view.h.
 void chat_feed_layout(const AppState *state, Arena *frame);
 
 #endif

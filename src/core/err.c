@@ -22,6 +22,14 @@ const char *err_str(ErrCode code) {
     case ERR_NOT_CONNECTED:       return "not connected";
     case ERR_CRYPTO:              return "cryptographic failure";
     case ERR_DB:                  return "database error";
+    case ERR_NAME_TAKEN:          return "that name is already taken";
+    case ERR_AUTH_FAILED:         return "authentication failed";
+    case ERR_FORBIDDEN:           return "not allowed";
+    case ERR_NOT_FOUND:           return "not found";
+    case ERR_ALREADY_EXISTS:      return "already exists";
+    case ERR_RATE_LIMITED:        return "rate limited: slow down";
+    case ERR_LIMIT_REACHED:       return "server limit reached";
+    case ERR_SLOW_CONSUMER:       return "connection too slow to keep up";
     }
     return "unknown error";
 }

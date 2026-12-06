@@ -17,16 +17,20 @@
 #include "ui/view.h"
 
 #define FRAME_ARENA_BYTES      (1u * 1024u * 1024u)
-// A message uses at most 5 elements (row, header, name, time, body) and the
-// view holds APP_MAX_VIEW_MESSAGES (1000), so 8192 leaves ample headroom.
-// Clay pre-allocates for these limits: 16384/65536 would cost ~12 MB.
+// The feed is virtualized (only visible rows become elements), the member
+// list is capped at 200 rows and the sidebar at 256 channels, so 8192 leaves
+// ample headroom. Clay pre-allocates for these limits.
 #define CLAY_MAX_ELEMENTS      8192
 #define CLAY_MAX_MEASURE_WORDS 32768
 #define SCROLL_SPEED           40.0f
 #define IDLE_WAIT_MS           1000
 #define SCREENSHOT_DELAY_MS    1500
+// --bench-frames scrolls towards older messages this far per frame, so the
+// benchmark covers virtualization and history paging, not a still image.
+#define BENCH_SCROLL_PER_FRAME 60.0f
 
-// Set from the network thread; tells the UI thread events are waiting.
+// Set from the network and storage threads; tells the UI thread results are
+// waiting.
 static Uint32 g_wake_event_type = 0;
 static atomic_bool g_wake_pending = false;
 
@@ -43,9 +47,10 @@ typedef struct {
     Uint64 screenshot_at_ms;  // 0 = no screenshot requested.
     uint32_t frames_rendered;
     Uint64 bench_start_ns;
+    Uint64 bench_work_ns;  // Layout + draw submission, excluding present.
 } MainCtx;
 
-// Runs on the network thread: must stay thread-safe and non-blocking.
+// Runs on the network or storage thread: must stay thread-safe and non-blocking.
 static void main_wake_ui(void *userdata) {
     (void)userdata;
     if (atomic_exchange(&g_wake_pending, true)) {
@@ -85,13 +90,15 @@ static ErrCode main_init_clay(MainCtx *m) {
 
 static ErrCode main_init_window(MainCtx *m, const AppConfig *config) {
     char title[96];
-    SDL_snprintf(title, sizeof(title), "Clack - %s", config->local_name);
+    SDL_snprintf(title, sizeof(title), "Clack - %s", config->user_name);
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (!SDL_CreateWindowAndRenderer(title, 920, 680, flags, &m->window, &m->renderer)) {
+    if (!SDL_CreateWindowAndRenderer(title, 1200, 760, flags, &m->window, &m->renderer)) {
         LOG_ERROR("could not create window: %s", SDL_GetError());
         return ERR_IO;
     }
-    SDL_SetWindowMinimumSize(m->window, 420, 320);
+    SDL_SetWindowMinimumSize(m->window, 760, 420);
+    // The modal backdrop is translucent.
+    SDL_SetRenderDrawBlendMode(m->renderer, SDL_BLENDMODE_BLEND);
     // Benchmarks measure render cost, so they must not wait for the display.
     SDL_SetRenderVSync(m->renderer, config->bench_frames > 0 ? 0 : 1);
     float density = SDL_GetWindowPixelDensity(m->window);
@@ -110,6 +117,7 @@ static void main_save_screenshot(MainCtx *m) {
 }
 
 static void main_render_frame(MainCtx *m) {
+    Uint64 work_start_ns = SDL_GetTicksNS();
     int w = 0;
     int h = 0;
     SDL_GetWindowSize(m->window, &w, &h);
@@ -126,12 +134,19 @@ static void main_render_frame(MainCtx *m) {
     m->wheel_x = 0.0f;
     m->wheel_y = 0.0f;
 
-    Clay_RenderCommandArray commands = ui_build_layout(m->app, &m->frame);
-    if (m->app->should_scroll_to_bottom) {
+    AppState *app = m->app;
+    if (app->feed_anchor.is_set && !app->should_scroll_to_bottom) {
+        // Rows above the viewport changed height or a page was prepended:
+        // put the message the reader was looking at back in place.
+        ui_feed_restore_anchor(app, app->feed_anchor, &m->frame);
+    }
+    app->feed_anchor.is_set = false;
+    Clay_RenderCommandArray commands = ui_build_layout(app, &m->frame);
+    if (app->should_scroll_to_bottom) {
         // Content height is only known after layout: scroll, then lay out again.
         ui_feed_scroll_to_bottom();
-        commands = ui_build_layout(m->app, &m->frame);
-        m->app->should_scroll_to_bottom = false;
+        commands = ui_build_layout(app, &m->frame);
+        app->should_scroll_to_bottom = false;
     }
     Clay_Color bg = THEME_BG;
     SDL_SetRenderDrawColor(m->renderer, (Uint8)bg.r, (Uint8)bg.g, (Uint8)bg.b, 255);
@@ -140,7 +155,15 @@ static void main_render_frame(MainCtx *m) {
     if (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms) {
         main_save_screenshot(m);
     }
+    if (m->frames_rendered >= 1) {
+        m->bench_work_ns += SDL_GetTicksNS() - work_start_ns;
+    }
+    // macOS presents at the display rate even with vsync off, so the
+    // frame interval can be capped (e.g. 8.33 ms at 120 Hz).
     SDL_RenderPresent(m->renderer);
+    // Feed the real row heights back (and page in more history near edges).
+    FeedLayoutInfo info = ui_feed_layout_info(app, &m->frame);
+    app_feed_after_layout(app, &info);
     arena_reset(&m->frame);
 }
 
@@ -152,6 +175,12 @@ static void main_handle_event(MainCtx *m, const SDL_Event *event) {
         float direction = (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) ? -1.0f : 1.0f;
         m->wheel_x += event->wheel.x * direction;
         m->wheel_y += event->wheel.y * direction;
+    }
+    if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT) {
+        // Resolve the click against the layout the user is looking at.
+        Clay_SetPointerState((Clay_Vector2){event->button.x, event->button.y}, true);
+        UiHit hit = ui_hit_test();
+        app_handle_click(m->app, &hit);
     }
     if (event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
         event->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
@@ -177,16 +206,21 @@ static void main_bench_tick(MainCtx *m) {
         m->bench_start_ns = SDL_GetTicksNS();  // Skip the first (warm-up) frame.
     }
     if (m->frames_rendered < target) {
+        ui_feed_scroll_by(BENCH_SCROLL_PER_FRAME);
         m->app->needs_redraw = true;
         return;
     }
     Uint64 elapsed_ns = SDL_GetTicksNS() - m->bench_start_ns;
     TextCacheStats stats = ui_text_cache_stats(m->text);
-    LOG_INFO("bench: %u frames, %.3f ms/frame avg (vsync off), text cache hits=%llu "
-             "misses=%llu evictions=%llu entries=%zu",
+    LOG_INFO("bench: %u frames, %.3f ms/frame avg (vsync off), %.3f ms/frame of layout+draw, "
+             "text cache hits=%llu misses=%llu evictions=%llu entries=%zu",
              (unsigned)target, (double)elapsed_ns / 1e6 / (double)(target - 1),
+             (double)m->bench_work_ns / 1e6 / (double)(target - 1),
              (unsigned long long)stats.hits, (unsigned long long)stats.misses,
              (unsigned long long)stats.evictions, stats.count);
+    const MessageWindow *window = &m->app->window;
+    LOG_INFO("bench: feed window holds %zu messages, ids %llu..%llu", window->count,
+             (unsigned long long)mw_first_id(window), (unsigned long long)mw_last_id(window));
     m->app->should_quit = true;
 }
 
@@ -195,7 +229,8 @@ static void main_run_loop(MainCtx *m) {
     while (!m->app->should_quit) {
         // Sleep until input or network activity: an idle chat costs ~0% CPU.
         int wait_ms = (m->screenshot_at_ms != 0) ? 50 : IDLE_WAIT_MS;
-        if (m->app->config.bench_frames > 0) {
+        bool has_work = m->app->needs_redraw || m->app->has_backlog;
+        if (m->app->config.bench_frames > 0 || has_work) {
             wait_ms = 0;
         }
         SDL_Event event;
@@ -206,7 +241,7 @@ static void main_run_loop(MainCtx *m) {
             }
         }
         atomic_store(&g_wake_pending, false);
-        app_drain_net_events(m->app);
+        app_drain_events(m->app);
         if (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms) {
             m->app->needs_redraw = true;
         }
@@ -242,7 +277,7 @@ static ErrCode main_init(MainCtx *m, AppConfig *config) {
     if (m->app == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
-    LOG_INFO("history database: %s", config->db_path);
+    LOG_INFO("local database: %s", config->db_path);
     err = app_init(m->app, config, main_wake_ui, NULL);
     if (config->screenshot_path != NULL) {
         m->screenshot_at_ms = SDL_GetTicks() + SCREENSHOT_DELAY_MS;

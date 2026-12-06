@@ -24,6 +24,7 @@ typedef struct {
             StrSlice text;
             size_t cursor;  // Byte offset into text (code point boundary).
             bool is_placeholder;
+            bool has_focus;  // Only the focused field draws a caret.
         } input_line;
     } data;
 } UiCustom;

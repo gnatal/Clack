@@ -8,90 +8,179 @@
 
 typedef struct {
     int count;
-    char bodies[8][32];
-    bool outgoing[8];
+    uint64_t ids[16];
+    char bodies[16][32];
 } Collected;
 
 static void collect(const DbMessage *msg, void *userdata) {
     Collected *c = userdata;
-    if (c->count < 8) {
+    if (c->count < 16) {
+        c->ids[c->count] = msg->id;
         snprintf(c->bodies[c->count], sizeof(c->bodies[0]), "%.*s", (int)msg->body.len, msg->body.ptr);
-        c->outgoing[c->count] = msg->is_outgoing;
     }
     c->count++;
 }
 
-static DbMessage make_msg(const char *body, bool is_outgoing, int64_t ts) {
+static DbMessage make_msg(uint64_t id, uint64_t channel, uint64_t author, const char *body) {
     DbMessage msg = {0};
-    msg.is_outgoing = is_outgoing;
-    msg.author = str_from_cstr(is_outgoing ? "alice" : "bob");
+    msg.id = id;
+    msg.channel_id = channel;
+    msg.author_id = author;
     msg.body = str_from_cstr(body);
-    msg.sent_at_ms = ts;
-    msg.received_at_ms = ts + 1;
+    msg.sent_at_ms = (int64_t)(1000 + id);
     return msg;
 }
 
-static void test_insert_and_load_recent(void) {
+static void insert(DbContext *db, uint64_t id, uint64_t channel, uint64_t author, const char *body) {
+    DbMessage msg = make_msg(id, channel, author, body);
+    bool is_new = false;
+    CHECK(db_insert_message(db, &msg, 0, &is_new) == ERR_OK && is_new);
+}
+
+static void test_duplicate_ids_are_ignored(void) {
     DbContext *db = NULL;
     CHECK(db_open(":memory:", &db) == ERR_OK);
-    const char *bodies[] = {"one", "two", "three", "four", "five"};
-    for (int i = 0; i < 5; i++) {
-        DbMessage msg = make_msg(bodies[i], (i % 2) == 0, 1000 + i);
-        CHECK(db_insert_message(db, &msg) == ERR_OK);
-    }
+    insert(db, 10, 1, 2, "first");
+    DbMessage again = make_msg(10, 1, 2, "replayed by backfill");
+    bool is_new = true;
+    CHECK(db_insert_message(db, &again, 0, &is_new) == ERR_OK && !is_new);
     Collected got = {0};
-    CHECK(db_load_recent_messages(db, 3, collect, &got) == ERR_OK);
-    CHECK(got.count == 3);
-    // Newest three, oldest first.
-    CHECK(strcmp(got.bodies[0], "three") == 0);
-    CHECK(strcmp(got.bodies[2], "five") == 0);
-    CHECK(got.outgoing[0] && !got.outgoing[1]);
+    CHECK(db_load_page(db, 1, DB_PAGE_LATEST, 0, 50, collect, &got) == ERR_OK);
+    CHECK(got.count == 1 && strcmp(got.bodies[0], "first") == 0);
     db_close(&db);
     CHECK(db == NULL);
+}
+
+static void test_pages_are_ascending_and_bounded(void) {
+    DbContext *db = NULL;
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+    for (uint64_t id = 1; id <= 10; id++) {
+        insert(db, id, (id % 2) + 1, 7, "x");  // Odd ids -> channel 2, even -> channel 1.
+    }
+    Collected got = {0};
+    CHECK(db_load_page(db, 1, DB_PAGE_LATEST, 0, 3, collect, &got) == ERR_OK);
+    CHECK(got.count == 3 && got.ids[0] == 6 && got.ids[2] == 10);  // Newest 3, ascending.
+    memset(&got, 0, sizeof(got));
+    CHECK(db_load_page(db, 1, DB_PAGE_BEFORE, 6, 10, collect, &got) == ERR_OK);
+    CHECK(got.count == 2 && got.ids[0] == 2 && got.ids[1] == 4);
+    memset(&got, 0, sizeof(got));
+    CHECK(db_load_page(db, 2, DB_PAGE_AFTER, 3, 2, collect, &got) == ERR_OK);
+    CHECK(got.count == 2 && got.ids[0] == 5 && got.ids[1] == 7);
+    db_close(&db);
+}
+
+typedef struct {
+    int count;
+    uint32_t unread[4];
+    uint64_t last_id[4];
+} Channels;
+
+static void collect_channel(const DbChannel *ch, void *userdata) {
+    Channels *c = userdata;
+    if (c->count < 4) {
+        c->unread[c->count] = ch->unread_count;
+        c->last_id[c->count] = ch->last_message_id;
+    }
+    c->count++;
+}
+
+static void test_unread_counts_and_last_read(void) {
+    DbContext *db = NULL;
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+    CHECK(db_upsert_channel(db, 1, str_from_cstr("general")) == ERR_OK);
+    insert(db, 1, 1, 2, "from bob");
+    insert(db, 2, 1, 1, "from me");  // Own messages never count as unread.
+    insert(db, 3, 1, 2, "from bob");
+    Channels got = {0};
+    CHECK(db_load_channels(db, 1, collect_channel, &got) == ERR_OK);
+    CHECK(got.count == 1 && got.unread[0] == 2 && got.last_id[0] == 3);
+    CHECK(db_set_last_read(db, 1, 1) == ERR_OK);
+    CHECK(db_set_last_read(db, 1, 0) == ERR_OK);  // Never moves backwards.
+    memset(&got, 0, sizeof(got));
+    CHECK(db_load_channels(db, 1, collect_channel, &got) == ERR_OK);
+    CHECK(got.unread[0] == 1);
+    db_close(&db);
 }
 
 static void test_sql_metacharacters_are_data(void) {
     DbContext *db = NULL;
     CHECK(db_open(":memory:", &db) == ERR_OK);
-    DbMessage msg = make_msg("'); DROP TABLE messages; --", false, 1);
-    CHECK(db_insert_message(db, &msg) == ERR_OK);
+    insert(db, 1, 1, 1, "'); DROP TABLE messages; --");
+    CHECK(db_upsert_user(db, 1, str_from_cstr("x'); --")) == ERR_OK);
     Collected got = {0};
-    CHECK(db_load_recent_messages(db, 10, collect, &got) == ERR_OK);
+    CHECK(db_load_page(db, 1, DB_PAGE_LATEST, 0, 10, collect, &got) == ERR_OK);
     CHECK(got.count == 1 && strcmp(got.bodies[0], "'); DROP TABLE messages; --") == 0);
     db_close(&db);
 }
 
-static void test_persists_across_reopen_via_store(void) {
+static void test_session_roundtrip_keeps_token(void) {
+    DbContext *db = NULL;
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+    DbSession s = {0};
+    CHECK(db_load_session(db, &s) == ERR_NOT_FOUND);
+    snprintf(s.server, sizeof(s.server), "127.0.0.1:7200");
+    snprintf(s.user_name, sizeof(s.user_name), "alice");
+    s.user_id = 4;
+    s.has_token = true;
+    memset(s.token, 0x77, sizeof(s.token));
+    CHECK(db_save_session(db, &s) == ERR_OK);
+    s.has_token = false;  // Saving without a token must not erase the stored one.
+    s.user_id = 5;
+    CHECK(db_save_session(db, &s) == ERR_OK);
+    DbSession loaded = {0};
+    CHECK(db_load_session(db, &loaded) == ERR_OK);
+    CHECK(loaded.has_token && loaded.token[0] == 0x77 && loaded.user_id == 5);
+    CHECK(strcmp(loaded.user_name, "alice") == 0);
+    db_close(&db);
+}
+
+static void remove_db_files(const char *path) {
+    char extra[96];
+    unlink(path);
+    snprintf(extra, sizeof(extra), "%s-wal", path);
+    unlink(extra);
+    snprintf(extra, sizeof(extra), "%s-shm", path);
+    unlink(extra);
+}
+
+static void test_store_writes_then_pages(void) {
     char path[] = "/tmp/clack_test_db_XXXXXX";
     int fd = mkstemp(path);
     CHECK(fd >= 0);
     close(fd);
-
     DbContext *db = NULL;
     CHECK(db_open(path, &db) == ERR_OK);
     Store *store = NULL;
-    CHECK(store_start(&db, &store) == ERR_OK);
+    CHECK(store_start(&db, NULL, NULL, &store) == ERR_OK);
     CHECK(db == NULL);  // Ownership moved to the store.
-    for (int i = 0; i < 500; i++) {
-        DbMessage msg = make_msg("burst", true, i);
+    CHECK(store_upsert_user(store, 9, str_from_cstr("bob")) == ERR_OK);
+    for (uint64_t id = 1; id <= 500; id++) {
+        DbMessage msg = make_msg(id, 3, 9, "burst");
         CHECK(store_insert_message(store, &msg) == ERR_OK);
     }
+    // A read queued after the writes must see all of them.
+    CHECK(store_request_page(store, 77, 3, DB_PAGE_LATEST, 0, 100) == ERR_OK);
+    StorePage *page = NULL;
+    for (int i = 0; i < 5000 && !store_poll_page(store, &page); i++) {
+        usleep(1000);
+    }
+    CHECK(page != NULL && page->request_id == 77 && page->count == 100 && !page->has_failed);
+    if (page != NULL && page->count == 100) {
+        CHECK(page->rows[0].id == 401 && page->rows[99].id == 500);
+        StrSlice author = store_page_author(page, 0);
+        CHECK(str_equals(author, str_from_cstr("bob")));
+        CHECK(str_equals(store_page_body(page, 99), str_from_cstr("burst")));
+    }
+    store_page_free(&page);
     store_stop(&store);  // Must flush everything before returning.
     CHECK(store == NULL);
 
-    CHECK(db_open(path, &db) == ERR_OK);
+    CHECK(db_open(path, &db) == ERR_OK);  // Persisted across reopen.
     Collected got = {0};
-    CHECK(db_load_recent_messages(db, 1000, collect, &got) == ERR_OK);
+    CHECK(db_load_page(db, 3, DB_PAGE_AFTER, 0, 1000, collect, &got) == ERR_OK);
     CHECK(got.count == 500);
     db_close(&db);
-
-    char wal[64];
-    char shm[64];
-    snprintf(wal, sizeof(wal), "%s-wal", path);
-    snprintf(shm, sizeof(shm), "%s-shm", path);
-    unlink(path);
-    unlink(wal);
-    unlink(shm);
+    remove_db_files(path);
 }
 
 static void test_invalid_args(void) {
@@ -99,13 +188,20 @@ static void test_invalid_args(void) {
     CHECK(db_open(NULL, &db) == ERR_INVALID_ARG);
     CHECK(db_open("/nonexistent-dir/x/y.db", &db) == ERR_DB);
     CHECK(db == NULL);
-    CHECK(db_insert_message(NULL, NULL) == ERR_INVALID_ARG);
+    CHECK(db_insert_message(NULL, NULL, 0, NULL) == ERR_INVALID_ARG);
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+    DbMessage bad = make_msg(1, 1, 1, "\xC0\xAF");  // Invalid UTF-8 never reaches disk.
+    CHECK(db_insert_message(db, &bad, 0, NULL) == ERR_INVALID_ARG);
+    db_close(&db);
 }
 
 int main(void) {
-    RUN_TEST(test_insert_and_load_recent);
+    RUN_TEST(test_duplicate_ids_are_ignored);
+    RUN_TEST(test_pages_are_ascending_and_bounded);
+    RUN_TEST(test_unread_counts_and_last_read);
     RUN_TEST(test_sql_metacharacters_are_data);
-    RUN_TEST(test_persists_across_reopen_via_store);
+    RUN_TEST(test_session_roundtrip_keeps_token);
+    RUN_TEST(test_store_writes_then_pages);
     RUN_TEST(test_invalid_args);
     return test_finish("db");
 }

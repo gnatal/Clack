@@ -1,0 +1,66 @@
+#ifndef CLACK_NET_LINK_H
+#define CLACK_NET_LINK_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core/err.h"
+#include "crypto/crypto.h"
+#include "net/protocol.h"
+
+// One encrypted, framed connection over a connected, non-blocking TCP socket.
+// Shared by the client transport and the hub server, so both ends run the
+// exact same handshake, framing and validation code.
+//
+// Not thread-safe: a Link belongs to the single thread that polls its socket.
+//
+// Memory: the receive buffer is fixed at one maximum frame (a peer cannot
+// make us allocate by lying about lengths). The transmit buffer size is
+// chosen by the owner; link_send_packet fails with ERR_BUFFER_TOO_SMALL when
+// it is full, and the owner decides what back-pressure means.
+
+// Worst-case bytes one encrypted packet occupies in the transmit buffer.
+#define LINK_MAX_WIRE_PACKET_BYTES \
+    (PROTO_FRAME_HEADER_BYTES + PROTO_MAX_PACKET_BYTES + CRYPTO_STREAM_ABYTES)
+#define LINK_HANDSHAKE_TIMEOUT_MS 10000
+
+typedef struct Link Link;
+
+typedef struct {
+    // Handshake finished; packets may be sent from here on.
+    void (*on_secured)(void *ctx, const char safety_code[CRYPTO_SAFETY_CODE_CHARS]);
+    // One decoded packet. Slices inside are only valid during the call.
+    // A non-OK return closes the link with that reason.
+    ErrCode (*on_packet)(void *ctx, const Packet *packet);
+    void *ctx;
+} LinkHandlers;
+
+// Takes ownership of fd (closed by link_destroy). `inbound` is the direction
+// of packets this end receives. Queues our HELLO immediately.
+ErrCode link_create(int fd, CryptoRole role, ProtoDirection inbound, size_t tx_capacity,
+                    int64_t now_ms, Link **out_link);
+void link_destroy(Link **link);
+
+int link_fd(const Link *link);
+bool link_is_secure(const Link *link);
+bool link_has_pending_tx(const Link *link);
+size_t link_tx_free(const Link *link);
+// True while the handshake is unfinished past its deadline.
+bool link_handshake_expired(const Link *link, int64_t now_ms);
+int64_t link_handshake_deadline(const Link *link);
+
+// Reads what the socket has and dispatches every complete frame.
+// Returns ERR_PEER_CLOSED on EOF, or the first protocol/handler error.
+ErrCode link_read(Link *link, const LinkHandlers *handlers);
+// Writes as much buffered data as the socket accepts.
+ErrCode link_flush(Link *link);
+// Encrypts and queues one packet. Requires a secure link.
+ErrCode link_send_packet(Link *link, const Packet *packet);
+
+// Shared socket helpers (non-blocking + close-on-exec, no SIGPIPE, no Nagle).
+ErrCode link_configure_socket(int fd);
+ErrCode link_set_nonblocking(int fd);
+int64_t link_now_ms(void);  // Monotonic clock.
+
+#endif

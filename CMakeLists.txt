@@ -70,7 +70,7 @@ add_library(clack_crypto STATIC src/crypto/crypto.c)
 target_link_libraries(clack_crypto PUBLIC clack_core PRIVATE PkgConfig::SODIUM)
 clack_strict(clack_crypto)
 
-add_library(clack_net STATIC src/net/protocol.c src/net/transport.c)
+add_library(clack_net STATIC src/net/protocol.c src/net/link.c src/net/transport.c)
 target_link_libraries(clack_net PUBLIC clack_core clack_crypto)
 clack_strict(clack_net)
 
@@ -79,9 +79,15 @@ target_link_libraries(clack_db PUBLIC clack_core PRIVATE SQLite3::SQLite3)
 clack_strict(clack_db)
 
 # Pure (SDL-free) UI logic, split out so it can be unit tested headlessly.
-add_library(clack_ui_logic STATIC src/ui/input_edit.c src/ui/text_cache.c)
+add_library(clack_ui_logic STATIC
+    src/ui/input_edit.c
+    src/ui/text_cache.c
+    src/ui/directory.c
+    src/ui/message_window.c
+    src/ui/virtual_list.c
+)
 # SDL is used only for SDL_murmur3_32 (no window/video code in this library).
-target_link_libraries(clack_ui_logic PUBLIC clack_core SDL3::SDL3)
+target_link_libraries(clack_ui_logic PUBLIC clack_core clack_net SDL3::SDL3)
 clack_strict(clack_ui_logic)
 
 # Clay is third-party: compiled in its own TU with warnings silenced, and its
@@ -89,6 +95,28 @@ clack_strict(clack_ui_logic)
 add_library(clay STATIC src/ui/clay_impl.c)
 target_include_directories(clay SYSTEM PUBLIC third_party)
 target_compile_options(clay PRIVATE -w)
+
+# ---------------------------------------------------------------------------
+# Hub server (Part 2). Uses core, crypto, net and SQLite; never the UI.
+# ---------------------------------------------------------------------------
+add_library(clack_hub STATIC
+    server/rate_limit.c
+    server/server_db.c
+    server/hub.c
+    server/hub_proto.c
+)
+target_include_directories(clack_hub PUBLIC server)
+target_link_libraries(clack_hub PUBLIC clack_core clack_crypto clack_net PRIVATE SQLite3::SQLite3)
+clack_strict(clack_hub)
+
+add_executable(clack_server server/main.c)
+target_link_libraries(clack_server PRIVATE clack_hub)
+clack_strict(clack_server)
+
+# Mock clients for load testing a running hub (see README).
+add_executable(clack_loadgen tools/loadgen.c)
+target_link_libraries(clack_loadgen PRIVATE clack_net)
+clack_strict(clack_loadgen)
 
 # ---------------------------------------------------------------------------
 # Application
@@ -100,9 +128,13 @@ add_executable(clack
     src/ui/render.c
     src/ui/text.c
     src/ui/view.c
+    src/ui/app_input.c
     src/ui/components/chat_feed.c
+    src/ui/components/channel_header.c
     src/ui/components/input_bar.c
-    src/ui/components/status_bar.c
+    src/ui/components/member_list.c
+    src/ui/components/modals.c
+    src/ui/components/sidebar.c
 )
 target_link_libraries(clack PRIVATE
     clack_core clack_crypto clack_net clack_db clack_ui_logic clay
@@ -131,5 +163,9 @@ clack_test(test_crypto     tests/unit/test_crypto.c     clack_crypto)
 clack_test(test_db         tests/unit/test_db.c         clack_db)
 clack_test(test_input_edit tests/unit/test_input_edit.c clack_ui_logic)
 clack_test(test_text_cache tests/unit/test_text_cache.c clack_ui_logic)
-clack_test(test_p2p        tests/integration/test_p2p.c clack_net)
-set_tests_properties(test_p2p PROPERTIES TIMEOUT 60)
+clack_test(test_directory  tests/unit/test_directory.c  clack_ui_logic)
+clack_test(test_message_window tests/unit/test_message_window.c clack_ui_logic)
+clack_test(test_virtual_list   tests/unit/test_virtual_list.c   clack_ui_logic)
+clack_test(test_rate_limit tests/unit/test_rate_limit.c clack_hub)
+clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net)
+set_tests_properties(test_hub PROPERTIES TIMEOUT 120)

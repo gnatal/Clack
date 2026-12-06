@@ -1,144 +1,173 @@
-# Clack Architecture (Part 1: P2P Direct Messages)
+# Clack Client Architecture (Part 2: Channels)
+
+The hub is described in [`server_architecture.md`](server_architecture.md),
+the wire format in [`protocol_v2.md`](protocol_v2.md), and both databases in
+[`db_schema.md`](db_schema.md).
 
 ## 1. Threads and ownership
 
-Clack runs three threads. No mutable state is shared between them: they
+The client runs three threads. No mutable state is shared between them: they
 exchange **messages** through bounded, mutex-protected queues
 (`core/queue.c`). Each item is copied in by value, and any heap buffer it
 carries changes owner with it.
 
 ```
-                    ┌───────────────────────── Main thread ─────────────────────────┐
-  SDL events ──────▶│ app_handle_sdl_event ─┐                                       │
-                    │                       ▼                                       │
-  NetEvent queue ──▶│ app_drain_net_events → AppState (sole owner) → ui_build_layout │──▶ GPU
-                    │                       │                   (Clay, read-only)   │
-                    └───────────┬───────────┴──────────────────────┬────────────────┘
-                                │ NetCommand queue                 │ StoreCommand queue
-                                ▼                                  ▼
-               ┌──── Network thread (transport.c) ────┐   ┌── Store thread (store.c) ──┐
-               │ poll() on wake-pipe + listen + peer  │   │ owns DbContext (SQLite)     │
-               │ framing → handshake → decrypt → parse│   │ batches inserts in one txn  │
-               └──────────────────────────────────────┘   └─────────────────────────────┘
+                    ┌──────────────────────────── Main thread ────────────────────────────┐
+  SDL events ──────▶│ app_handle_sdl_event / app_handle_click ──┐                         │
+                    │                                            ▼                         │
+  NetEvent queue ──▶│ app_drain_events ─▶ AppState (sole owner) ─▶ ui_build_layout (Clay) │──▶ GPU
+  StorePage queue ─▶│   (reducer)          Directory, MessageWindow   read-only            │
+                    │                ◀── app_feed_after_layout (row heights, paging) ─────│
+                    └──────────┬─────────────────────────────────────────┬────────────────┘
+                               │ NetCommand queue                         │ StoreCommand queue
+                               ▼                                          ▼
+              ┌──── Network thread (transport.c) ────┐   ┌──── Store thread (store.c) ─────┐
+              │ poll() on wake pipe + hub socket      │   │ owns DbContext (SQLite)          │
+              │ Link: framing, handshake, decrypt     │   │ batches writes in one txn        │
+              │ AUTH, reconnect with saved token      │   │ serves message pages, in order   │
+              └───────────────────────────────────────┘   └──────────────────────────────────┘
 ```
 
-| Thread  | Owns                                                       | Blocks on                         |
-| ------- | ---------------------------------------------------------- | --------------------------------- |
-| Main    | `AppState`, SDL window and renderer, fonts, Clay, arenas   | `SDL_WaitEventTimeout` only       |
-| Network | Sockets, `CryptoSession`, 64 KiB RX and 256 KiB TX buffers | `poll()` (woken by a self-pipe)   |
-| Store   | `DbContext` (SQLite handle and prepared statements)        | `queue_pop_wait`                  |
+| Thread  | Owns | Blocks on |
+| ------- | ---- | --------- |
+| Main    | `AppState`, SDL window and renderer, fonts, Clay, arenas | `SDL_WaitEventTimeout` only |
+| Network | Socket, `Link` (keys, 64 KiB RX and 256 KiB TX buffers), session token | `poll()` (woken by a self-pipe) |
+| Store   | `DbContext` (SQLite handle and prepared statements) | `queue_pop_wait` |
 
-**The main thread never blocks on I/O.** It only uses the non-blocking
-`queue_try_*` functions. The one exception is the history load at startup,
-which reads the newest 500 rows before the window loop begins. After that, the
-`DbContext` is handed to the store thread for good.
+**The main thread never blocks on I/O.** The one exception is startup: before
+the window loop, the client reads the directory (users, channels, memberships
+and unread counts) from the local DB. After that the `DbContext` belongs to
+the store thread for good.
 
 ### Per-frame data flow
 
-1. `SDL_WaitEventTimeout`: sleep until input or a network wake-up. An idle
-   chat uses close to 0% CPU because nothing renders while nothing changes.
-2. `app_drain_net_events`: pop every `NetEvent` and fold it into `AppState`
-   (`app_apply_net_event` is the only reducer). Release owned buffers.
-3. If `needs_redraw` is set: Clay lays out from `AppState` (read-only),
-   `ui_render` draws, then the frame arena is reset.
-4. User actions push a `NetCommand` (send text) and a `StoreCommand`
-   (persist) and wake the target thread.
+1. `SDL_WaitEventTimeout`: sleep until input or a wake-up from the network or
+   store thread. The wait is 0 when a redraw or an event backlog is pending.
+2. `app_drain_events`: fold up to 2,048 `NetEvent`s into `AppState` (the rest
+   wait for the next iteration, so a backfill burst cannot freeze a frame),
+   then every finished `StorePage`.
+3. If `needs_redraw` is set: restore the feed anchor if one is set, then Clay
+   lays out from `AppState` (read-only), `ui_render` draws, and the frame
+   arena is reset.
+4. After present: `ui_feed_layout_info` reports the real heights of the rows
+   just drawn, and `app_feed_after_layout` caches them and requests the next
+   history page when the viewport nears an edge of the loaded window.
 
-### Waking the UI
+### Client state (`AppState`)
 
-The network thread calls a `NetWakeFn` after it queues events. `main.c`
-implements it with an atomic "already pending" flag and one `SDL_PushEvent`.
-A burst of 1,000 messages therefore costs one SDL event, not 1,000. The net
-module stays SDL-free because the callback is injected.
+| Field | Module | What it is |
+| ----- | ------ | ---------- |
+| `dir` | `ui/directory.c` (pure, unit-tested) | Users (by id), channels (sidebar order, with unread counts, last read id and sync state) and memberships. Fixed capacity |
+| `window` | `ui/message_window.c` (pure, unit-tested) | The loaded slice of the active channel: at most 1,000 **contiguous** messages, with `has_older` and `has_newer` flags |
+| `conn_status`, `notice`, `modal`... | `ui/app.c` | Connection state and UI state |
 
-### Back-pressure (nothing is silently dropped)
+### Reducer rules (`app.c`)
 
-* **UI → Net:** `transport_send` returns `ERR_QUEUE_FULL` and the UI keeps the
-  draft and shows a notice. The network thread pops commands only while its TX
-  buffer can hold a worst-case packet, so memory use stays bounded.
-* **Net → UI:** if the event queue is full, the network thread waits in 100 ms
-  slices (it gives up only on shutdown). TCP flow control then slows the peer.
-* **UI → Store:** on a full queue, the message stays visible but is logged as
-  not persisted.
+* **CHANNEL:** upsert it, then SYNC from `last_message_id` unless a SYNC for
+  that channel is already in flight. If it is the channel just created
+  (`pending_channel`), switch to it.
+* **MESSAGE:** dropped if `id <= last_message_id` (duplicate). Otherwise it is
+  persisted. In the active channel it is appended to the window (only if the
+  window reaches the newest message) and marked read. In other channels it
+  bumps the unread count, unless we wrote it.
+* **SYNC_DONE:** `has_more` means request the next page; otherwise the
+  channel is in sync.
+* **DISCONNECTED:** every channel goes back to "not synced" and every user to
+  offline. The transport reconnects with the saved token, and the CHANNEL
+  bootstrap restarts backfill.
 
-## 2. Memory model
+## 2. Virtualized feed (50,000+ messages per channel)
 
-| Tier            | Implementation                    | Lifetime / reset                               | Holds                                         |
-| --------------- | --------------------------------- | ---------------------------------------------- | --------------------------------------------- |
-| Persistent      | `MainCtx.persistent` (`Arena`)    | Whole run                                      | Clay's internal memory                        |
-| View / Channel  | `AppState.view_arena` (~8.3 MiB, derived from protocol limits) | **Compaction**: at 1,000 messages, the newest 500 move to a fresh arena and the old one is freed in one call | `ChatMessage[]` and every author/body string |
-| Frame           | `MainCtx.frame` (1 MiB)           | `arena_reset` after each rendered frame        | Formatted timestamps, status strings, `UiCustom` payloads |
-| Explicit heap   | `malloc`/`free`, single owner     | Ownership moves with the queue item            | `NetCommand`/`NetEvent`/`StoreCommand` text buffers |
-| SQLite          | Owned by the store thread         | Whole run                                      | Durable history (`messages` table, WAL mode)  |
+Two layers keep both memory and per-frame cost independent of channel size:
 
-Arena rules (`core/arena.c`):
+1. **Paging (`MessageWindow` + store pages).** Only up to 1,000 messages are
+   in memory. Scrolling within 40 rows of an edge asks the store thread for
+   200 more (`DB_PAGE_BEFORE` / `DB_PAGE_AFTER`, an index range scan). The
+   window trims 250 rows from the far end in one step. The window is always
+   a contiguous id range, and a live message that would leave a gap is not
+   inserted: it is already in SQLite and is paged in on scroll.
+2. **Virtualization (`virtual_list.c` + `chat_feed.c`).** Of the loaded rows,
+   only those within the viewport ± 400 pt become Clay elements. Two
+   fixed-height spacers stand in for the rest, so the scroll container keeps
+   its full height.
 
-* One `calloc` per arena. It never grows, so pointers stay valid until reset.
-* Allocation returns `NULL` on exhaustion (it never aborts), and size math is
-  overflow-checked (`arena_alloc_array`).
-* Memory is zeroed on allocation. Only bytes below the high-water mark are
-  re-zeroed, so pages that were never used stay uncommitted (16 MiB reserved
-  is not 16 MiB resident).
+Row heights are cached per message (`ChatMessage.height`, valid for the feed
+width it was measured at). Unmeasured rows use an estimate from text length.
+When real heights replace estimates, or a page is inserted above the
+viewport, the **feed anchor** (the first visible message and its offset)
+is captured before the change and restored before the next layout, so the
+text under the reader does not jump.
 
-Clay is sized for the view cap: 8,192 elements and 32,768 cached words (~6 MiB).
-Each message uses at most 5 elements.
+Measured on a 50,000-message channel while scrolling 60 pt per frame through
+history (`--bench-frames 3000`, macOS, 120 Hz display):
 
-The view arena size is the exact worst case: `APP_MAX_VIEW_MESSAGES` × (max
-body + max author + NULs + one `ChatMessage`) + 4 KiB of alignment slack.
-History rows loaded from the database that exceed the protocol limits are
-skipped, so the bound also holds for a tampered file.
+| Build | Frame interval | Layout + draw per frame |
+| ----- | -------------- | ----------------------- |
+| Debug (ASan/UBSan) | 8.33 ms (display cap) | 2.10 ms |
+| Release | 8.33 ms (display cap) | **0.44 ms** |
 
-### Text rendering caches
+## 3. Memory model
 
-| Cache | Owner | Key | Bound | What it saves |
-| ----- | ----- | --- | ----- | ------------- |
-| Glyph atlas | SDL_ttf renderer engine | (font, glyph index) | Grows with distinct glyphs | GPU upload: each glyph is rasterised and uploaded **once**. It is cleared only when a font's size changes (real DPI change). |
-| `TextCache` (`ui/text_cache.c`) | `UiText` | (font id, exact bytes) | 64 sets × 4 ways = 256 entries, keys ≤ 512 B inline | Shaping (HarfBuzz) and the engine's per-text allocations: unchanged strings reuse their `TTF_Text`. Color is applied at draw time, so it is not in the key. |
-| Clay measure cache | Clay | (text contents, config) | `CLAY_MAX_MEASURE_WORDS` | Text measurement during layout |
+| Tier | Implementation | Lifetime / reset | Holds |
+| ---- | -------------- | ---------------- | ----- |
+| Persistent | `MainCtx.persistent` (`Arena`) | Whole run | Clay's internal memory |
+| Directory | `Directory` tables, one `calloc` each at full capacity | Whole run | Users (4,096), channels (256), memberships (32,768) |
+| View / Channel | `MessageWindow`: two arenas sized for 1,000 maximum-size messages | `mw_reset` on channel switch. On trim, survivors are copied to the other arena and the old one is reset in one call | `ChatMessage[]`, every author and body string |
+| Frame | `MainCtx.frame` (1 MiB) | `arena_reset` after each rendered frame | Formatted strings, row-height arrays, `UiCustom` payloads |
+| Explicit heap | `malloc`/`free`, single owner | Ownership moves with the queue item | `NetCommand`/`NetEvent` text, `StorePage` results (freed by the UI after merging) |
+| SQLite | Owned by the store thread | Whole run | Durable cache (WAL mode) |
 
-Measured with `--bench-frames 200` (Release, 5-message history): `TTF_CreateText`
-calls drop from 3,201 to 15, user CPU drops ~18%, and GPU texture uploads stay
-at ~91 because they are first-use glyph warm-up in both cases.
+Arena rules (`core/arena.c`): one allocation per arena, which never grows;
+allocation returns `NULL` on exhaustion; size math is overflow-checked;
+pages never touched stay uncommitted.
 
-## 3. Module dependency graph
+Clay is sized for 8,192 elements. With the feed virtualized, the member list
+capped at 200 rows and the sidebar at 256 channels, a frame uses a few
+hundred elements.
+
+## 4. Module dependency graph
 
 ```
-core  ◀── crypto ◀── net
-  ▲                   ▲
-  ├────── db (db.c, store.c)
+core  ◀── crypto ◀── net (protocol, link, transport)
+  ▲                   ▲            ▲
+  ├────── db (db.c, store.c)       └── server/ (hub, server_db, rate_limit)
   │                   │
-  └── ui/input_edit   │      (pure, SDL-free, unit-tested)
+  └── ui/{directory, message_window, virtual_list, input_edit}   (pure, SDL-free, unit-tested)
           ▲           │
-   ui/* (SDL3, Clay) ─┘── ui/app.c is the wiring layer: the only UI file
-                          that includes transport.h, db.h and store.h.
+   ui/* (SDL3, Clay) ─┘── ui/app.c and ui/app_input.c are the wiring layer:
+                          the only UI files that use transport.h or store.h.
    main.c, cli.c ──────── initialise and tear down everything
 ```
 
 * `core/` depends only on the C standard library plus pthreads.
-* `net/` uses `crypto/` and nothing else. `db/` uses only `core/`.
-* UI components (`ui/components/*`) read `AppState` and never include db or
+* `ui/components/*` and `ui/view.c` read `AppState` and never include db or
   socket headers.
+* The hub reuses `net/link.c` and `net/protocol.c`. Encoding and validation
+  are the same code on both ends.
 
-## 4. Security posture (Part 1)
+## 5. Security posture (Part 2)
 
 | Risk | Mitigation | Verified by |
 | ---- | ---------- | ----------- |
-| Huge or zero length prefix | Checked against 65536 before the body is buffered; fixed-size RX buffer | `test_protocol`, `test_p2p` (hostile peers) |
-| Non-terminated or overlong strings | Explicit length fields; exact-consumption decoding; bounds-checked reader | `test_protocol` |
-| Invalid UTF-8 or control characters | Strict validator (overlong, surrogates, > U+10FFFF); controls rejected | `test_str`, `test_protocol` |
-| Eavesdropping or tampering | X25519 + XChaCha20-Poly1305 secretstream (libsodium) | `test_crypto`, `test_p2p` |
-| MITM | Safety code shown in the UI for out-of-band comparison | Manual |
-| SQL injection | Prepared statements and bound parameters only | `test_db` |
-| Path traversal via the name | The display name becomes part of the default DB filename only if it is `[A-Za-z0-9_-]` | Code review |
-| Slow handshake holding the slot | 10 s handshake deadline | Code review |
-| Secrets in logs | Logs contain lengths and error names only, never bodies or keys | Code review |
-| Key material in memory | Kept in `sodium_malloc` (guard pages, wiped on free); the X25519 secret is wiped right after derivation | Code review |
+| Impersonation | Hub-issued 32-byte session tokens, stored hashed on the hub; the user id comes from the authenticated session, never from the client | `test_hub` (tokens protect names, wrong token refused) |
+| Reading or posting outside your channels | Membership checked on the hub for SEND, SYNC and INVITE; `FORBIDDEN` hides whether a channel exists | `test_hub` (membership enforcement) |
+| Flooding | Per-user token bucket shared across connections | `test_rate_limit`, `test_hub` |
+| Hostile packets | Length cap before buffering, exact-consumption decoding, direction check, strict UTF-8, ASCII names | `test_protocol`, `test_hub` (packets before AUTH, garbage) |
+| Hub memory exhaustion | Fixed tables and buffers, read back-pressure, slow consumers dropped | Code review, `test_hub` load test |
+| SQL injection | Prepared statements only, on both sides | `test_db` |
+| Path traversal | Default DB file name built only from validated `[A-Za-z0-9._-]` names and host | Code review |
+| Secrets in logs | Tokens and bodies never logged; tokens wiped after use | Code review |
+| Tampered local DB | Rows re-validated when read; a DB bound to another account or server is refused | `test_db`, manual |
 
 ### Known limitations (deliberately deferred)
 
-* IPv4 only, one peer at a time, no NAT traversal (localhost or LAN only).
-* No delivery receipts: "sent" means "accepted by the local transport".
-* Unauthenticated key exchange (see the safety code). Identity keys come in Part 5.
-* The view shows the newest 1,000 messages. Virtualized scrolling over full
-  history is Part 2.
+* **The session token sits in the local DB file** (mode 0600). Moving it to
+  the OS keychain is Part 5.
+* No passwords: whoever registers a name first owns it. Accounts come in
+  Part 5.
+* The hub's key is not pinned, so a MITM is detectable only by comparing the
+  safety code.
+* IPv4 only; TLS certificates and identity keys come with Part 5.
 * Copy and cut act on the whole input line (no text selection yet).
+* Channels cannot be left or deleted, and the client shows at most 256
+  channels.

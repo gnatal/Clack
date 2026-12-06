@@ -2,13 +2,16 @@
 
 #include <sqlite3.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 
 #include "core/log.h"
 
-// Schema version 1. Bump DB_SCHEMA_VERSION and add a migration step when the
-// schema changes; never edit an already-shipped step.
-#define DB_SCHEMA_VERSION 1
+// Bump DB_SCHEMA_VERSION and add a migration step when the schema changes;
+// never edit an already-shipped step.
+#define DB_SCHEMA_VERSION 2
 
+// v1 (Part 1): one peer-to-peer history table.
 static const char *const DB_SCHEMA_V1 =
     "CREATE TABLE IF NOT EXISTS messages ("
     "  id             INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -17,23 +20,109 @@ static const char *const DB_SCHEMA_V1 =
     "  body           TEXT    NOT NULL,"
     "  sent_at_ms     INTEGER NOT NULL,"
     "  received_at_ms INTEGER NOT NULL"
-    ");";
+    ");"
+    "PRAGMA user_version = 1;";
 
-static const char *const SQL_INSERT_MESSAGE =
-    "INSERT INTO messages (is_outgoing, author, body, sent_at_ms, received_at_ms) "
-    "VALUES (?1, ?2, ?3, ?4, ?5);";
+// v2 (Part 2): a cache of one hub account. Part 1 history is kept, renamed,
+// rather than deleted. Ids are the hub's ids, so INSERT OR IGNORE on the
+// primary key is what de-duplicates backfilled messages.
+static const char *const DB_SCHEMA_V2 =
+    "ALTER TABLE messages RENAME TO p2p_messages_v1;"
+    "CREATE TABLE users ("
+    "  id   INTEGER PRIMARY KEY,"
+    "  name TEXT NOT NULL"
+    ");"
+    "CREATE TABLE channels ("
+    "  id                   INTEGER PRIMARY KEY,"
+    "  name                 TEXT    NOT NULL,"
+    "  last_read_message_id INTEGER NOT NULL DEFAULT 0"
+    ");"
+    "CREATE TABLE channel_members ("
+    "  channel_id INTEGER NOT NULL,"
+    "  user_id    INTEGER NOT NULL,"
+    "  PRIMARY KEY (channel_id, user_id)"
+    ") WITHOUT ROWID;"
+    "CREATE TABLE messages ("
+    "  id             INTEGER PRIMARY KEY,"
+    "  channel_id     INTEGER NOT NULL,"
+    "  author_id      INTEGER NOT NULL,"
+    "  body           TEXT    NOT NULL,"
+    "  sent_at_ms     INTEGER NOT NULL,"
+    "  received_at_ms INTEGER NOT NULL"
+    ");"
+    "CREATE INDEX messages_by_channel ON messages(channel_id, id);"
+    "CREATE TABLE session ("
+    "  id        INTEGER PRIMARY KEY CHECK (id = 1),"
+    "  server    TEXT    NOT NULL,"
+    "  user_name TEXT    NOT NULL,"
+    "  user_id   INTEGER NOT NULL,"
+    "  token     BLOB"
+    ");"
+    "PRAGMA user_version = 2;";
 
-// Newest N rows, returned oldest-first for display.
-static const char *const SQL_LOAD_RECENT =
-    "SELECT is_outgoing, author, body, sent_at_ms, received_at_ms FROM ("
-    "  SELECT * FROM messages ORDER BY id DESC LIMIT ?1"
-    ") ORDER BY id ASC;";
+typedef enum {
+    DB_STMT_UPSERT_USER,
+    DB_STMT_UPSERT_CHANNEL,
+    DB_STMT_INSERT_MEMBER,
+    DB_STMT_INSERT_MESSAGE,
+    DB_STMT_SET_LAST_READ,
+    DB_STMT_LOAD_USERS,
+    DB_STMT_LOAD_CHANNELS,
+    DB_STMT_LOAD_MEMBERS,
+    DB_STMT_PAGE_LATEST,
+    DB_STMT_PAGE_BEFORE,
+    DB_STMT_PAGE_AFTER,
+    DB_STMT_LOAD_SESSION,
+    DB_STMT_SAVE_SESSION,
+    DB_STMT_COUNT,
+} DbStmt;
+
+#define DB_PAGE_COLUMNS \
+    "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms " \
+    "FROM messages m LEFT JOIN users u ON u.id = m.author_id WHERE m.channel_id = ?1 "
+
+static const char *const DB_SQL[DB_STMT_COUNT] = {
+    [DB_STMT_UPSERT_USER] = "INSERT INTO users (id, name) VALUES (?1, ?2) "
+                            "ON CONFLICT(id) DO UPDATE SET name = excluded.name;",
+    [DB_STMT_UPSERT_CHANNEL] = "INSERT INTO channels (id, name) VALUES (?1, ?2) "
+                               "ON CONFLICT(id) DO UPDATE SET name = excluded.name;",
+    [DB_STMT_INSERT_MEMBER] =
+        "INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?1, ?2);",
+    [DB_STMT_INSERT_MESSAGE] =
+        "INSERT OR IGNORE INTO messages "
+        "(id, channel_id, author_id, body, sent_at_ms, received_at_ms) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6);",
+    [DB_STMT_SET_LAST_READ] = "UPDATE channels SET last_read_message_id = ?2 "
+                              "WHERE id = ?1 AND last_read_message_id < ?2;",
+    [DB_STMT_LOAD_USERS] = "SELECT id, name FROM users ORDER BY id;",
+    [DB_STMT_LOAD_CHANNELS] =
+        "SELECT c.id, c.name, c.last_read_message_id,"
+        "  COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.channel_id = c.id), 0),"
+        "  (SELECT COUNT(*) FROM messages m WHERE m.channel_id = c.id"
+        "     AND m.id > c.last_read_message_id AND m.author_id != ?1) "
+        "FROM channels c ORDER BY c.name;",
+    [DB_STMT_LOAD_MEMBERS] = "SELECT channel_id, user_id FROM channel_members;",
+    // Newest-first subqueries, re-sorted so callers always see ascending ids.
+    [DB_STMT_PAGE_LATEST] = "SELECT * FROM (" DB_PAGE_COLUMNS
+                            "AND ?2 >= 0 ORDER BY m.id DESC LIMIT ?3) ORDER BY 1 ASC;",
+    [DB_STMT_PAGE_BEFORE] = "SELECT * FROM (" DB_PAGE_COLUMNS
+                            "AND m.id < ?2 ORDER BY m.id DESC LIMIT ?3) ORDER BY 1 ASC;",
+    [DB_STMT_PAGE_AFTER] = DB_PAGE_COLUMNS "AND m.id > ?2 ORDER BY m.id ASC LIMIT ?3;",
+    [DB_STMT_LOAD_SESSION] = "SELECT server, user_name, user_id, token FROM session WHERE id = 1;",
+    [DB_STMT_SAVE_SESSION] =
+        "INSERT INTO session (id, server, user_name, user_id, token) VALUES (1, ?1, ?2, ?3, ?4) "
+        "ON CONFLICT(id) DO UPDATE SET server = excluded.server, user_name = excluded.user_name,"
+        "  user_id = excluded.user_id, token = COALESCE(excluded.token, session.token);",
+};
 
 struct DbContext {
     sqlite3 *handle;
-    sqlite3_stmt *insert_message;
-    sqlite3_stmt *load_recent;
+    sqlite3_stmt *stmts[DB_STMT_COUNT];
 };
+
+// ===========================================================================
+// Open / migrate
+// ===========================================================================
 
 static ErrCode db_exec(DbContext *db, const char *sql) {
     // Only ever called with the compile-time constant strings above.
@@ -60,6 +149,20 @@ static ErrCode db_get_user_version(DbContext *db, int *out_version) {
     return err;
 }
 
+// Runs one migration step atomically: all of it or none of it.
+static ErrCode db_apply_step(DbContext *db, const char *sql) {
+    ErrCode err = db_exec(db, "BEGIN;");
+    if (err != ERR_OK) {
+        return err;
+    }
+    err = db_exec(db, sql);
+    if (err != ERR_OK) {
+        db_exec(db, "ROLLBACK;");
+        return err;
+    }
+    return db_exec(db, "COMMIT;");
+}
+
 static ErrCode db_migrate(DbContext *db) {
     int version = 0;
     ErrCode err = db_get_user_version(db, &version);
@@ -71,10 +174,10 @@ static ErrCode db_migrate(DbContext *db) {
         return ERR_DB;
     }
     if (version < 1) {
-        err = db_exec(db, DB_SCHEMA_V1);
-        if (err == ERR_OK) {
-            err = db_exec(db, "PRAGMA user_version = 1;");
-        }
+        err = db_apply_step(db, DB_SCHEMA_V1);
+    }
+    if (err == ERR_OK && version < 2) {
+        err = db_apply_step(db, DB_SCHEMA_V2);
     }
     return err;
 }
@@ -86,17 +189,15 @@ static ErrCode db_configure(DbContext *db) {
     if (err == ERR_OK) {
         err = db_exec(db, "PRAGMA synchronous = NORMAL;");
     }
-    if (err == ERR_OK) {
-        err = db_exec(db, "PRAGMA foreign_keys = ON;");
-    }
     return err;
 }
 
 static ErrCode db_prepare_statements(DbContext *db) {
-    if (sqlite3_prepare_v2(db->handle, SQL_INSERT_MESSAGE, -1, &db->insert_message, NULL) != SQLITE_OK ||
-        sqlite3_prepare_v2(db->handle, SQL_LOAD_RECENT, -1, &db->load_recent, NULL) != SQLITE_OK) {
-        LOG_ERROR("sqlite prepare failed: %s", sqlite3_errmsg(db->handle));
-        return ERR_DB;
+    for (size_t i = 0; i < DB_STMT_COUNT; i++) {
+        if (sqlite3_prepare_v2(db->handle, DB_SQL[i], -1, &db->stmts[i], NULL) != SQLITE_OK) {
+            LOG_ERROR("sqlite prepare failed: %s", sqlite3_errmsg(db->handle));
+            return ERR_DB;
+        }
     }
     return ERR_OK;
 }
@@ -115,6 +216,11 @@ ErrCode db_open(const char *path, DbContext **out_db) {
         LOG_ERROR("could not open database: %s", sqlite3_errmsg(db->handle));
         err = ERR_DB;
         goto cleanup;
+    }
+    // The file holds the session token: owner read/write only. SQLite gives
+    // the -wal and -shm files the same permissions as the main file.
+    if (path[0] != ':') {
+        chmod(path, S_IRUSR | S_IWUSR);
     }
     err = db_configure(db);
     if (err == ERR_OK) {
@@ -138,9 +244,10 @@ void db_close(DbContext **db) {
         return;
     }
     DbContext *ctx = *db;
-    sqlite3_finalize(ctx->insert_message);
-    sqlite3_finalize(ctx->load_recent);
-    sqlite3_close(ctx->handle);  // NULL-safe.
+    for (size_t i = 0; i < DB_STMT_COUNT; i++) {
+        sqlite3_finalize(ctx->stmts[i]);  // NULL-safe.
+    }
+    sqlite3_close(ctx->handle);
     free(ctx);
     *db = NULL;
 }
@@ -153,41 +260,15 @@ ErrCode db_commit(DbContext *db) {
     return (db == NULL) ? ERR_INVALID_ARG : db_exec(db, "COMMIT;");
 }
 
-static bool db_slice_fits_int(StrSlice s) {
-    return s.len <= (size_t)INT32_MAX;
-}
+// ===========================================================================
+// Helpers
+// ===========================================================================
 
-ErrCode db_insert_message(DbContext *db, const DbMessage *msg) {
-    if (db == NULL || msg == NULL || !db_slice_fits_int(msg->author) || !db_slice_fits_int(msg->body)) {
-        return ERR_INVALID_ARG;
-    }
-    sqlite3_stmt *stmt = db->insert_message;
+static sqlite3_stmt *db_stmt(DbContext *db, DbStmt which) {
+    sqlite3_stmt *stmt = db->stmts[which];
     sqlite3_reset(stmt);
     sqlite3_clear_bindings(stmt);
-    // SQLITE_TRANSIENT: SQLite copies the text, so the caller's buffers need
-    // not outlive this call.
-    int rc = sqlite3_bind_int(stmt, 1, msg->is_outgoing ? 1 : 0);
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_text(stmt, 2, msg->author.ptr, (int)msg->author.len, SQLITE_TRANSIENT);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_text(stmt, 3, msg->body.ptr, (int)msg->body.len, SQLITE_TRANSIENT);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 4, msg->sent_at_ms);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 5, msg->received_at_ms);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_step(stmt);
-    }
-    sqlite3_reset(stmt);
-    if (rc != SQLITE_DONE) {
-        LOG_ERROR("insert message failed: %s", sqlite3_errmsg(db->handle));
-        return ERR_DB;
-    }
-    return ERR_OK;
+    return stmt;
 }
 
 static StrSlice db_column_text(sqlite3_stmt *stmt, int column) {
@@ -199,31 +280,302 @@ static StrSlice db_column_text(sqlite3_stmt *stmt, int column) {
     return str_make((const char *)text, (size_t)bytes);
 }
 
-ErrCode db_load_recent_messages(DbContext *db, uint32_t limit, DbMessageVisitor visit,
-                                void *userdata) {
+static uint64_t db_column_id(sqlite3_stmt *stmt, int column) {
+    sqlite3_int64 value = sqlite3_column_int64(stmt, column);
+    return (value > 0) ? (uint64_t)value : 0u;
+}
+
+static bool db_id_fits(uint64_t id) {
+    return id <= (uint64_t)INT64_MAX;
+}
+
+// Names and bodies from disk must look exactly like what the protocol allows.
+static bool db_text_is_sane(StrSlice s, size_t max_len, bool allow_empty) {
+    if (s.len > max_len || (!allow_empty && s.len == 0)) {
+        return false;
+    }
+    return utf8_is_valid(s.ptr, s.len);
+}
+
+static ErrCode db_bind_id(sqlite3_stmt *stmt, int index, uint64_t id) {
+    if (!db_id_fits(id)) {
+        return ERR_INVALID_ARG;
+    }
+    return (sqlite3_bind_int64(stmt, index, (sqlite3_int64)id) == SQLITE_OK) ? ERR_OK : ERR_DB;
+}
+
+static ErrCode db_bind_text(sqlite3_stmt *stmt, int index, StrSlice text) {
+    if (text.len > (size_t)INT32_MAX) {
+        return ERR_INVALID_ARG;
+    }
+    // SQLITE_TRANSIENT: SQLite copies, so callers' buffers may be reused.
+    int rc = sqlite3_bind_text(stmt, index, text.ptr, (int)text.len, SQLITE_TRANSIENT);
+    return (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
+}
+
+// Steps a write whose parameters are bound; reports whether a row changed.
+static ErrCode db_step_write(DbContext *db, sqlite3_stmt *stmt, ErrCode bind_err, bool *out_changed) {
+    int rc = (bind_err == ERR_OK) ? sqlite3_step(stmt) : SQLITE_MISUSE;
+    sqlite3_reset(stmt);
+    if (rc != SQLITE_DONE) {
+        if (bind_err == ERR_OK) {
+            LOG_ERROR("db write failed: %s", sqlite3_errmsg(db->handle));
+        }
+        return (bind_err != ERR_OK) ? bind_err : ERR_DB;
+    }
+    if (out_changed != NULL) {
+        *out_changed = sqlite3_changes(db->handle) > 0;
+    }
+    return ERR_OK;
+}
+
+// ===========================================================================
+// Writes
+// ===========================================================================
+
+static ErrCode db_upsert_named(DbContext *db, DbStmt which, uint64_t id, StrSlice name) {
+    if (db == NULL || id == 0 || !db_text_is_sane(name, DB_MAX_NAME_BYTES, false)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, which);
+    ErrCode err = db_bind_id(stmt, 1, id);
+    if (err == ERR_OK) {
+        err = db_bind_text(stmt, 2, name);
+    }
+    return db_step_write(db, stmt, err, NULL);
+}
+
+ErrCode db_upsert_user(DbContext *db, uint64_t id, StrSlice name) {
+    return db_upsert_named(db, DB_STMT_UPSERT_USER, id, name);
+}
+
+ErrCode db_upsert_channel(DbContext *db, uint64_t id, StrSlice name) {
+    return db_upsert_named(db, DB_STMT_UPSERT_CHANNEL, id, name);
+}
+
+ErrCode db_insert_member(DbContext *db, uint64_t channel_id, uint64_t user_id) {
+    if (db == NULL || channel_id == 0 || user_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_INSERT_MEMBER);
+    ErrCode err = db_bind_id(stmt, 1, channel_id);
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 2, user_id);
+    }
+    return db_step_write(db, stmt, err, NULL);
+}
+
+ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_at_ms,
+                          bool *out_is_new) {
+    if (db == NULL || msg == NULL || msg->id == 0 || msg->channel_id == 0 ||
+        !db_text_is_sane(msg->body, DB_MAX_BODY_BYTES, false)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_INSERT_MESSAGE);
+    ErrCode err = db_bind_id(stmt, 1, msg->id);
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 2, msg->channel_id);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 3, msg->author_id);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_text(stmt, 4, msg->body);
+    }
+    if (err == ERR_OK && (sqlite3_bind_int64(stmt, 5, msg->sent_at_ms) != SQLITE_OK ||
+                          sqlite3_bind_int64(stmt, 6, received_at_ms) != SQLITE_OK)) {
+        err = ERR_DB;
+    }
+    bool is_new = false;
+    err = db_step_write(db, stmt, err, &is_new);
+    if (out_is_new != NULL) {
+        *out_is_new = is_new;
+    }
+    return err;
+}
+
+ErrCode db_set_last_read(DbContext *db, uint64_t channel_id, uint64_t message_id) {
+    if (db == NULL || channel_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_SET_LAST_READ);
+    ErrCode err = db_bind_id(stmt, 1, channel_id);
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 2, message_id);
+    }
+    return db_step_write(db, stmt, err, NULL);
+}
+
+// ===========================================================================
+// Reads
+// ===========================================================================
+
+ErrCode db_load_users(DbContext *db, DbUserVisitor visit, void *userdata) {
     if (db == NULL || visit == NULL) {
         return ERR_INVALID_ARG;
     }
-    sqlite3_stmt *stmt = db->load_recent;
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_LOAD_USERS);
+    int rc = SQLITE_ROW;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        DbUser user = {.id = db_column_id(stmt, 0), .name = db_column_text(stmt, 1)};
+        if (user.id != 0 && db_text_is_sane(user.name, DB_MAX_NAME_BYTES, false)) {
+            visit(&user, userdata);
+        }
+    }
     sqlite3_reset(stmt);
-    if (sqlite3_bind_int64(stmt, 1, (sqlite3_int64)limit) != SQLITE_OK) {
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode db_load_channels(DbContext *db, uint64_t self_user_id, DbChannelVisitor visit,
+                         void *userdata) {
+    if (db == NULL || visit == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_LOAD_CHANNELS);
+    if (db_bind_id(stmt, 1, self_user_id) != ERR_OK) {
         return ERR_DB;
     }
     int rc = SQLITE_ROW;
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-        DbMessage msg = {0};
-        msg.is_outgoing = sqlite3_column_int(stmt, 0) != 0;
-        msg.author = db_column_text(stmt, 1);
-        msg.body = db_column_text(stmt, 2);
-        msg.sent_at_ms = sqlite3_column_int64(stmt, 3);
-        msg.received_at_ms = sqlite3_column_int64(stmt, 4);
-        // The file is outside our control: re-validate before display.
-        if (!utf8_is_valid(msg.author.ptr, msg.author.len) || !utf8_is_valid(msg.body.ptr, msg.body.len)) {
-            LOG_WARN("skipping stored message with invalid UTF-8");
-            continue;
+        sqlite3_int64 unread = sqlite3_column_int64(stmt, 4);
+        DbChannel channel = {
+            .id = db_column_id(stmt, 0),
+            .name = db_column_text(stmt, 1),
+            .last_read_id = db_column_id(stmt, 2),
+            .last_message_id = db_column_id(stmt, 3),
+            .unread_count = (unread > 0 && unread < (sqlite3_int64)UINT32_MAX) ? (uint32_t)unread : 0u,
+        };
+        if (channel.id != 0 && db_text_is_sane(channel.name, DB_MAX_NAME_BYTES, false)) {
+            visit(&channel, userdata);
         }
-        visit(&msg, userdata);
     }
     sqlite3_reset(stmt);
     return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode db_load_members(DbContext *db, DbMemberVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_LOAD_MEMBERS);
+    int rc = SQLITE_ROW;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        visit(db_column_id(stmt, 0), db_column_id(stmt, 1), userdata);
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+static DbStmt db_page_stmt(DbPageKind kind) {
+    switch (kind) {
+    case DB_PAGE_LATEST: return DB_STMT_PAGE_LATEST;
+    case DB_PAGE_BEFORE: return DB_STMT_PAGE_BEFORE;
+    case DB_PAGE_AFTER:  return DB_STMT_PAGE_AFTER;
+    }
+    return DB_STMT_PAGE_LATEST;
+}
+
+static void db_visit_page_row(sqlite3_stmt *stmt, uint64_t channel_id, DbMessageVisitor visit,
+                              void *userdata) {
+    DbMessage msg = {
+        .id = db_column_id(stmt, 0),
+        .channel_id = channel_id,
+        .author_id = db_column_id(stmt, 1),
+        .author_name = db_column_text(stmt, 2),
+        .body = db_column_text(stmt, 3),
+        .sent_at_ms = sqlite3_column_int64(stmt, 4),
+    };
+    if (msg.id == 0 || !db_text_is_sane(msg.body, DB_MAX_BODY_BYTES, false) ||
+        !db_text_is_sane(msg.author_name, DB_MAX_NAME_BYTES, true)) {
+        LOG_WARN("skipping stored message that fails validation");
+        return;
+    }
+    visit(&msg, userdata);
+}
+
+ErrCode db_load_page(DbContext *db, uint64_t channel_id, DbPageKind kind, uint64_t anchor_id,
+                     uint32_t limit, DbMessageVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL || channel_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, db_page_stmt(kind));
+    ErrCode err = db_bind_id(stmt, 1, channel_id);
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 2, anchor_id);
+    }
+    if (err == ERR_OK && sqlite3_bind_int64(stmt, 3, (sqlite3_int64)limit) != SQLITE_OK) {
+        err = ERR_DB;
+    }
+    if (err != ERR_OK) {
+        return err;
+    }
+    int rc = SQLITE_ROW;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        db_visit_page_row(stmt, channel_id, visit, userdata);
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+// ===========================================================================
+// Session
+// ===========================================================================
+
+static bool db_copy_cstr(char *dst, size_t cap, StrSlice src) {
+    if (src.len >= cap || !utf8_is_valid(src.ptr, src.len)) {
+        return false;
+    }
+    memcpy(dst, src.ptr, src.len);
+    dst[src.len] = '\0';
+    return true;
+}
+
+ErrCode db_load_session(DbContext *db, DbSession *out_session) {
+    if (db == NULL || out_session == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_LOAD_SESSION);
+    int rc = sqlite3_step(stmt);
+    ErrCode err = (rc == SQLITE_DONE) ? ERR_NOT_FOUND : ERR_DB;
+    if (rc == SQLITE_ROW) {
+        DbSession s = {0};
+        const void *token = sqlite3_column_blob(stmt, 3);
+        int token_len = sqlite3_column_bytes(stmt, 3);
+        bool is_ok = db_copy_cstr(s.server, sizeof(s.server), db_column_text(stmt, 0)) &&
+                     db_copy_cstr(s.user_name, sizeof(s.user_name), db_column_text(stmt, 1));
+        s.user_id = db_column_id(stmt, 2);
+        if (token != NULL && token_len == (int)DB_TOKEN_BYTES) {
+            memcpy(s.token, token, DB_TOKEN_BYTES);
+            s.has_token = true;
+        }
+        err = is_ok ? ERR_OK : ERR_DB;
+        if (is_ok) {
+            *out_session = s;
+        }
+        memset(&s, 0, sizeof(s));  // Do not leave the token on the stack.
+    }
+    sqlite3_reset(stmt);
+    return err;
+}
+
+ErrCode db_save_session(DbContext *db, const DbSession *session) {
+    if (db == NULL || session == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_SAVE_SESSION);
+    ErrCode err = db_bind_text(stmt, 1, str_from_cstr(session->server));
+    if (err == ERR_OK) {
+        err = db_bind_text(stmt, 2, str_from_cstr(session->user_name));
+    }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 3, session->user_id);
+    }
+    if (err == ERR_OK) {
+        // NULL keeps the stored token (COALESCE in the SQL).
+        int rc = session->has_token
+                     ? sqlite3_bind_blob(stmt, 4, session->token, (int)DB_TOKEN_BYTES, SQLITE_TRANSIENT)
+                     : sqlite3_bind_null(stmt, 4);
+        err = (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
+    }
+    return db_step_write(db, stmt, err, NULL);
 }

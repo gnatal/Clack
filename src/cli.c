@@ -6,28 +6,34 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define CLI_DEFAULT_HOST "127.0.0.1"
+#define CLI_DEFAULT_PORT 7200u
+
 static void cli_print_usage(const char *program) {
     fprintf(stderr,
             "Usage:\n"
-            "  %s --name <display name> --listen <port>       [options]\n"
-            "  %s --name <display name> --connect <host:port> [options]\n"
+            "  %s --name <user> [--server <host:port>] [options]\n"
+            "\n"
+            "  --name <user>        Account name on the hub: 1-32 of A-Z a-z 0-9 . _ -\n"
+            "                       (registered on first use)\n"
+            "  --server <host:port> Hub address (default 127.0.0.1:7200)\n"
             "\n"
             "Options:\n"
-            "  --db <path>          SQLite history file (default: per-name file in the\n"
-            "                       user data directory)\n"
+            "  --channel <name>     Channel to open at startup (default general)\n"
+            "  --db <path>          Local SQLite cache (default: one file per account and\n"
+            "                       server in the user data directory)\n"
             "  --font <path.ttf>    Font to use instead of the system default\n"
             "  --screenshot <file>  Render ~1.5 s, save a BMP screenshot and exit\n"
             "  --bench-frames <n>   Profiling: redraw n frames non-stop, log timings, exit\n"
             "  --help               Show this help\n",
-            program, program);
+            program);
 }
 
-static bool cli_parse_port(const char *text, bool allow_zero, uint16_t *out_port) {
+static bool cli_parse_port(const char *text, uint16_t *out_port) {
     errno = 0;
     char *end = NULL;
     long value = strtol(text, &end, 10);
-    long min = allow_zero ? 0 : 1;
-    if (errno != 0 || end == text || *end != '\0' || value < min || value > 65535) {
+    if (errno != 0 || end == text || *end != '\0' || value < 1 || value > 65535) {
         return false;
     }
     *out_port = (uint16_t)value;
@@ -67,11 +73,11 @@ static bool cli_parse_endpoint(const char *text, AppConfig *config) {
         return false;
     }
     size_t host_len = (size_t)(colon - text);
-    if (!cli_host_is_valid(text, host_len) || !cli_parse_port(colon + 1, false, &config->port)) {
+    if (!cli_host_is_valid(text, host_len) || !cli_parse_port(colon + 1, &config->server_port)) {
         return false;
     }
-    memcpy(config->remote_host, text, host_len);
-    config->remote_host[host_len] = '\0';
+    memcpy(config->server_host, text, host_len);
+    config->server_host[host_len] = '\0';
     return true;
 }
 
@@ -85,21 +91,17 @@ static bool cli_copy_bounded(char *dst, size_t dst_cap, const char *src) {
 }
 
 // Applies one "--flag value" pair. Returns false on an invalid value.
-static bool cli_apply_option(const char *flag, const char *value, AppConfig *config,
-                             bool *has_mode) {
+static bool cli_apply_option(const char *flag, const char *value, AppConfig *config) {
     if (strcmp(flag, "--name") == 0) {
-        return proto_name_is_valid(str_from_cstr(value)) &&
-               cli_copy_bounded(config->local_name, sizeof(config->local_name), value);
+        return proto_user_name_is_valid(str_from_cstr(value)) &&
+               cli_copy_bounded(config->user_name, sizeof(config->user_name), value);
     }
-    if (strcmp(flag, "--listen") == 0) {
-        config->is_listener = true;
-        *has_mode = true;
-        return cli_parse_port(value, true, &config->port);
-    }
-    if (strcmp(flag, "--connect") == 0) {
-        config->is_listener = false;
-        *has_mode = true;
+    if (strcmp(flag, "--server") == 0) {
         return cli_parse_endpoint(value, config);
+    }
+    if (strcmp(flag, "--channel") == 0) {
+        return proto_channel_name_is_valid(str_from_cstr(value)) &&
+               cli_copy_bounded(config->initial_channel, sizeof(config->initial_channel), value);
     }
     if (strcmp(flag, "--db") == 0) {
         return cli_copy_bounded(config->db_path, sizeof(config->db_path), value);
@@ -121,7 +123,8 @@ static bool cli_apply_option(const char *flag, const char *value, AppConfig *con
 
 CliResult cli_parse(int argc, char **argv, AppConfig *out_config) {
     AppConfig config = {0};
-    bool has_mode = false;
+    memcpy(config.server_host, CLI_DEFAULT_HOST, sizeof(CLI_DEFAULT_HOST));
+    config.server_port = CLI_DEFAULT_PORT;
     const char *program = (argc > 0) ? argv[0] : "clack";
     // Options come in "--flag value" pairs.
     int i = 1;
@@ -130,32 +133,20 @@ CliResult cli_parse(int argc, char **argv, AppConfig *out_config) {
             cli_print_usage(program);
             return CLI_EXIT_OK;
         }
-        if (i + 1 >= argc || !cli_apply_option(argv[i], argv[i + 1], &config, &has_mode)) {
+        if (i + 1 >= argc || !cli_apply_option(argv[i], argv[i + 1], &config)) {
             fprintf(stderr, "invalid or missing value for %s\n", argv[i]);
             cli_print_usage(program);
             return CLI_EXIT_ERROR;
         }
         i += 2;
     }
-    if (config.local_name[0] == '\0' || !has_mode) {
-        fprintf(stderr, "--name and one of --listen/--connect are required\n");
+    if (config.user_name[0] == '\0') {
+        fprintf(stderr, "--name is required\n");
         cli_print_usage(program);
         return CLI_EXIT_ERROR;
     }
     *out_config = config;
     return CLI_RUN;
-}
-
-static bool cli_name_is_filename_safe(const char *name) {
-    for (const char *p = name; *p != '\0'; p++) {
-        char c = *p;
-        bool is_ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                     c == '-' || c == '_';
-        if (!is_ok) {
-            return false;
-        }
-    }
-    return true;
 }
 
 ErrCode cli_resolve_db_path(AppConfig *config) {
@@ -166,10 +157,11 @@ ErrCode cli_resolve_db_path(AppConfig *config) {
     if (dir == NULL) {
         return ERR_IO;
     }
-    // The display name only becomes part of a path if it cannot escape the
-    // directory (no '/', '..', or other special characters).
-    const char *suffix = cli_name_is_filename_safe(config->local_name) ? config->local_name : "default";
-    int n = snprintf(config->db_path, sizeof(config->db_path), "%shistory-%s.db", dir, suffix);
+    // One cache per (account, server): ids from different hubs must never mix.
+    // Both parts were validated in cli_parse to [A-Za-z0-9._-], so they cannot
+    // contain '/' and, behind the "clack-" prefix, cannot form "..".
+    int n = snprintf(config->db_path, sizeof(config->db_path), "%sclack-%s@%s-%u.db", dir,
+                     config->user_name, config->server_host, (unsigned)config->server_port);
     SDL_free(dir);
     if (n < 0 || (size_t)n >= sizeof(config->db_path)) {
         config->db_path[0] = '\0';

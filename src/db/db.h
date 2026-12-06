@@ -7,39 +7,98 @@
 #include "core/err.h"
 #include "core/str.h"
 
-// Synchronous SQLite access. Every query is a prepared statement with bound
-// parameters; SQL text is never assembled at runtime.
+// The client's local cache of one hub account (schema: docs/db_schema.md).
+// Every query is a prepared statement with bound parameters; SQL text is
+// never assembled at runtime.
 //
 // Threading: a DbContext must only be used by one thread at a time. In the
-// app it is used by the main thread during startup (history load) and then
-// handed to the Store writer thread for the rest of the run.
+// app it is used by the main thread during startup (directory and unread
+// counts) and then handed to the Store thread for the rest of the run.
+//
+// Every row read back is re-validated: the file is outside our control.
 
-#define DB_MAX_AUTHOR_BYTES 64u
+#define DB_MAX_NAME_BYTES   32u    // Matches PROTO_MAX_NAME_BYTES.
+#define DB_MAX_BODY_BYTES   8192u  // Matches PROTO_MAX_TEXT_BYTES.
+#define DB_MAX_SERVER_BYTES 300u   // "host:port".
+#define DB_TOKEN_BYTES      32u
 
 typedef struct DbContext DbContext;
 
 typedef struct {
-    bool is_outgoing;
-    StrSlice author;
+    uint64_t id;
+    StrSlice name;
+} DbUser;
+
+typedef struct {
+    uint64_t id;
+    StrSlice name;
+    uint64_t last_read_id;
+    uint64_t last_message_id;  // Newest id stored locally (sync watermark).
+    uint32_t unread_count;     // Messages after last_read_id not written by us.
+} DbChannel;
+
+typedef struct {
+    uint64_t id;
+    uint64_t channel_id;
+    uint64_t author_id;
+    StrSlice author_name;  // From the users table; empty if unknown.
     StrSlice body;
     int64_t sent_at_ms;
-    int64_t received_at_ms;
 } DbMessage;
 
-// Slices in *msg are only valid for the duration of the callback.
+// Which slice of a channel a page query returns.
+typedef enum {
+    DB_PAGE_LATEST,  // The newest `limit` messages.
+    DB_PAGE_BEFORE,  // The `limit` messages just older than anchor_id.
+    DB_PAGE_AFTER,   // The `limit` messages just newer than anchor_id.
+} DbPageKind;
+
+// The account this file belongs to. A file is bound to one (server, user)
+// pair, because ids are only meaningful on the hub that issued them.
+typedef struct {
+    char server[DB_MAX_SERVER_BYTES + 1];
+    char user_name[DB_MAX_NAME_BYTES + 1];
+    uint64_t user_id;              // 0 until the first WELCOME.
+    bool has_token;
+    uint8_t token[DB_TOKEN_BYTES];  // SECRET. Part 5 moves this to the OS keychain.
+} DbSession;
+
+// Slices are only valid for the duration of the callback.
+typedef void (*DbUserVisitor)(const DbUser *user, void *userdata);
+typedef void (*DbChannelVisitor)(const DbChannel *channel, void *userdata);
+typedef void (*DbMemberVisitor)(uint64_t channel_id, uint64_t user_id, void *userdata);
 typedef void (*DbMessageVisitor)(const DbMessage *msg, void *userdata);
 
-// Opens (or creates) the database file and applies schema migrations.
+// Opens (or creates) the database file, applies migrations and restricts the
+// file to the current user (it holds the session token).
 ErrCode db_open(const char *path, DbContext **out_db);
 void db_close(DbContext **db);
 
 ErrCode db_begin(DbContext *db);
 ErrCode db_commit(DbContext *db);
-ErrCode db_insert_message(DbContext *db, const DbMessage *msg);
 
-// Visits the newest `limit` messages in chronological order. Rows that fail
-// UTF-8 validation (e.g. a tampered file) are skipped, never rendered.
-ErrCode db_load_recent_messages(DbContext *db, uint32_t limit, DbMessageVisitor visit,
-                                void *userdata);
+// --- Writes ---
+ErrCode db_upsert_user(DbContext *db, uint64_t id, StrSlice name);
+ErrCode db_upsert_channel(DbContext *db, uint64_t id, StrSlice name);
+ErrCode db_insert_member(DbContext *db, uint64_t channel_id, uint64_t user_id);
+// Duplicate ids are ignored (*out_is_new = false), never stored twice.
+ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_at_ms,
+                          bool *out_is_new);
+// Only ever moves forward.
+ErrCode db_set_last_read(DbContext *db, uint64_t channel_id, uint64_t message_id);
+
+// --- Reads ---
+ErrCode db_load_users(DbContext *db, DbUserVisitor visit, void *userdata);
+// self_user_id: messages by this user never count as unread.
+ErrCode db_load_channels(DbContext *db, uint64_t self_user_id, DbChannelVisitor visit, void *userdata);
+ErrCode db_load_members(DbContext *db, DbMemberVisitor visit, void *userdata);
+// Visits one page in ascending id order.
+ErrCode db_load_page(DbContext *db, uint64_t channel_id, DbPageKind kind, uint64_t anchor_id,
+                     uint32_t limit, DbMessageVisitor visit, void *userdata);
+
+// --- Session ---
+// ERR_NOT_FOUND when the file has no session yet.
+ErrCode db_load_session(DbContext *db, DbSession *out_session);
+ErrCode db_save_session(DbContext *db, const DbSession *session);
 
 #endif
