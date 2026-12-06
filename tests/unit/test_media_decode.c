@@ -10,6 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "core/bigbuf.h"
 #include "crypto/crypto.h"
 #include "media/cache.h"
 #include "media/decode.h"
@@ -95,7 +96,7 @@ static void test_fixtures_decode(void) {
             MediaImage image = {0};
             CHECK(media_decode_thumbnail(data, 32, &image) == ERR_UNSUPPORTED_FORMAT);
         }
-        free(bytes);
+        bigbuf_free(bytes);
     }
 }
 
@@ -114,7 +115,7 @@ static void test_decompression_bomb_is_refused(void) {
     CHECK(image.pixels == NULL);
     MediaInfo info = {0};
     CHECK(media_classify(data, &info) == ATTACH_KIND_FILE || !info.has_video);
-    free(bytes);
+    bigbuf_free(bytes);
 }
 
 static void test_truncated_inputs_fail_gracefully(void) {
@@ -138,7 +139,7 @@ static void test_truncated_inputs_fail_gracefully(void) {
             exercise_decoders((ByteSlice){prefix, cut});
             free(prefix);
         }
-        free(bytes);
+        bigbuf_free(bytes);
     }
 }
 
@@ -173,7 +174,7 @@ static void test_bit_flipped_inputs_fail_gracefully(void) {
             exercise_decoders((ByteSlice){copy, len});
         }
         free(copy);
-        free(bytes);
+        bigbuf_free(bytes);
     }
 }
 
@@ -265,7 +266,7 @@ static void test_cache_round_trip_and_integrity(char *dir) {
     CHECK(read_back == NULL);
     CHECK(media_cache_read(cache, sha, ATTACH_MAX_BYTES, &read_back, &len) == ERR_OK);
     CHECK(len == data.len && read_back != NULL && memcmp(read_back, body, len) == 0);
-    free(read_back);
+    bigbuf_free(read_back);
     CHECK(media_cache_read(cache, wrong, ATTACH_MAX_BYTES, &read_back, &len) == ERR_NOT_FOUND);
     unlink(path);
     media_cache_close(&cache);

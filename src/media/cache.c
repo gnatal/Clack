@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "core/bigbuf.h"
 #include "core/log.h"
 #include "crypto/crypto.h"
 
@@ -66,13 +67,13 @@ static ErrCode cache_read_fd(int fd, uint64_t max_bytes, uint8_t **out_bytes, si
         return ERR_TOO_LARGE;  // Checked before allocating.
     }
     size_t len = (size_t)st.st_size;
-    uint8_t *bytes = malloc(len);
+    uint8_t *bytes = bigbuf_alloc(len);
     if (bytes == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
     ErrCode err = cache_read_all(fd, bytes, len);
     if (err != ERR_OK) {
-        free(bytes);
+        bigbuf_free(bytes);
         return err;
     }
     *out_bytes = bytes;
@@ -224,14 +225,14 @@ ErrCode media_cache_export(const MediaCache *cache, const uint8_t sha256[ATTACH_
     // a file). Never follow a symlink planted at that name.
     int fd = open(dest_path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (fd < 0) {
-        free(bytes);
+        bigbuf_free(bytes);
         return ERR_IO;
     }
     err = cache_write_all(fd, bytes, len);
     if (close(fd) < 0 && err == ERR_OK) {
         err = ERR_IO;
     }
-    free(bytes);
+    bigbuf_free(bytes);
     return err;
 }
 

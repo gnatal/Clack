@@ -62,13 +62,23 @@ static bool app_media_submit(AppState *state, MediaJob *job) {
     return true;
 }
 
+// Pixels of the largest chat box media can fill on this display.
+static uint32_t app_media_box_max_side(const AppState *state) {
+    float density = SDL_GetWindowPixelDensity(SDL_GetRenderWindow(state->renderer));
+    if (density < 1.0f) {
+        density = 1.0f;
+    }
+    float side = (float)APP_MEDIA_BOX_MAX_POINTS * density;
+    return (side >= (float)MEDIA_PLAYER_MAX_SIDE) ? MEDIA_PLAYER_MAX_SIDE : (uint32_t)side;
+}
+
 static bool app_media_request_load(AppState *state, MediaEntry *entry) {
     MediaJob job = {0};
     job.type = MEDIA_JOB_LOAD;
     memcpy(job.sha256, entry->sha256, sizeof(job.sha256));
     job.size = entry->size;
     job.kind = entry->kind;
-    job.max_side = APP_THUMB_MAX_SIDE;
+    job.max_side = app_media_box_max_side(state);
     if (!app_media_submit(state, &job)) {
         return false;
     }
@@ -174,7 +184,8 @@ static void app_media_on_read(AppState *state, MediaResult *result) {
     pb->is_loading = false;
     ErrCode err = result->err;
     if (err == ERR_OK) {
-        err = media_player_open(&result->data.read.bytes, result->data.read.len, false, &pb->player);
+        err = media_player_open(&result->data.read.bytes, result->data.read.len, app_media_box_max_side(state),
+                                false, &pb->player);
     }
     if (err != ERR_OK) {
         pb->is_active = false;
@@ -257,6 +268,11 @@ static void app_media_tick_playback(AppState *state) {
                        status.is_paused != pb->status.is_paused;
     pb->status = status;
     state->needs_redraw |= has_changed;
+    if (status.state == MEDIA_PLAYER_ENDED || status.state == MEDIA_PLAYER_FAILED) {
+        // The decoder, file bytes and picture slots are tens of MB; nothing
+        // needs them until Play is pressed again.
+        media_player_close(&pb->player);
+    }
 }
 
 bool app_media_is_animating(const AppState *state) {
@@ -272,7 +288,8 @@ void app_media_toggle_play(AppState *state, uint32_t row) {
         return;
     }
     AppPlayback *pb = &state->playback;
-    if (pb->is_active && attachment_sha_equal(pb->sha256, att->sha256)) {
+    bool is_current = pb->is_active && attachment_sha_equal(pb->sha256, att->sha256);
+    if (is_current && (pb->player != NULL || pb->is_loading)) {
         media_player_toggle_pause(pb->player);  // NULL-safe while loading.
         return;
     }
@@ -442,7 +459,7 @@ static void app_media_on_fetched(AppState *state, NetEvent *evt) {
     memcpy(job.sha256, entry->sha256, sizeof(job.sha256));
     job.size = entry->size;
     job.kind = entry->kind;
-    job.max_side = APP_THUMB_MAX_SIDE;
+    job.max_side = app_media_box_max_side(state);
     job.bytes = evt->data.blob.bytes;
     evt->data.blob.bytes = NULL;  // Moves into the job (freed by submit on failure).
     if (app_media_submit(state, &job)) {

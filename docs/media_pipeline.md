@@ -70,8 +70,9 @@ Code: `src/media/` (decoding, cache, worker pool, player),
    corrupt "image" is therefore offered for saving, never decoded.
 3. **Thumbnail** (`media_decode_thumbnail`). The worker decodes the first
    picture (images and videos) and scales it to RGBA with `swscale`. The
-   longest side is at most 1024 px (`APP_THUMB_MAX_SIDE`), so one texture
-   is at most 4 MiB.
+   longest side is at most the chat box size on screen
+   (`APP_MEDIA_BOX_MAX_POINTS` = 400 pt, times the display density: 800 px
+   on a 2x display), so one texture is at most 2.5 MiB there.
 4. **Texture** (UI thread). `SDL_CreateTexture` + `SDL_UpdateTexture`. The
    decoded pixels are freed immediately afterwards.
 
@@ -113,8 +114,10 @@ every buffer is freed once they are off screen.
   * Audio is decoded, resampled with `swresample` to S16 stereo 48 kHz, and
     pushed into an `SDL_AudioStream`. SDL streams are thread-safe; the
     device pulls from them.
-  * Video is decoded (2 codec threads) and converted to I420 at most
-    1280 px wide into a pool of 4 picture slots.
+  * Video is decoded (1 codec thread: frame threading keeps reference
+    pictures per thread) and converted to I420 at the chat box size on
+    screen (≤ 800 px on a 2x display, never above 1280) into a pool of 4
+    picture slots.
 * **UI thread.** It calls `media_player_update` once per frame. That picks
   the latest picture whose timestamp has passed and uploads it to a
   streaming `SDL_PIXELFORMAT_IYUV` texture with `SDL_UpdateYUVTexture`. A
@@ -147,6 +150,10 @@ every buffer is freed once they are off screen.
   time jumps immediately.
 * Without an audio device (or with `SDL_AUDIO_DRIVER=dummy`), audio plays
   silently against the wall clock.
+* **Memory.** When playback ends (or fails), the UI closes the player at
+  once: file bytes, decoders, packet queues and picture slots are freed, and
+  only the status and the last picture's texture are kept. Pressing Play
+  again reads the file back from the disk cache.
 
 ## 5. Hardening against hostile files
 

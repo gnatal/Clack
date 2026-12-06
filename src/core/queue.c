@@ -1,3 +1,4 @@
+#include "core/bigbuf.h"
 #include "core/queue.h"
 
 #include <errno.h>
@@ -30,7 +31,8 @@ ErrCode queue_create(size_t capacity, size_t item_size, Queue **out_queue) {
     if (queue == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
-    queue->items = calloc(capacity, item_size);
+    // Mapped lazily: only slots the ring actually reaches become resident.
+    queue->items = bigbuf_alloc(capacity * item_size);
     if (queue->items == NULL) {
         err = ERR_OUT_OF_MEMORY;
         goto cleanup;
@@ -45,7 +47,7 @@ ErrCode queue_create(size_t capacity, size_t item_size, Queue **out_queue) {
 
 cleanup:
     if (queue != NULL) {
-        free(queue->items);
+        bigbuf_free(queue->items);
         free(queue);
     }
     return err;
@@ -59,7 +61,7 @@ void queue_destroy(Queue **queue) {
     pthread_cond_destroy(&q->not_full);
     pthread_cond_destroy(&q->not_empty);
     pthread_mutex_destroy(&q->mutex);
-    free(q->items);
+    bigbuf_free(q->items);
     q->items = NULL;
     free(q);
     *queue = NULL;

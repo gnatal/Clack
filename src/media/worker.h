@@ -50,7 +50,7 @@ typedef struct {
     AttachKind kind;                      // How to present it (LOAD/STORE).
     uint32_t max_side;                    // Thumbnail bound (LOAD/STORE).
     uint64_t channel_id;                  // PREPARE_UPLOAD: where to post it.
-    uint8_t *bytes;                       // STORE: owned, `size` bytes.
+    uint8_t *bytes;                       // STORE: owned (bigbuf), `size` bytes.
     char path[MEDIA_MAX_PATH_BYTES];      // PREPARE_UPLOAD source / EXPORT target.
 } MediaJob;
 
@@ -62,7 +62,7 @@ typedef struct {
         struct {
             uint64_t channel_id;
             Attachment attachment;
-            uint8_t *bytes;  // Owned, attachment.size bytes.
+            uint8_t *bytes;  // Owned (bigbuf), attachment.size bytes.
         } prepared;
         struct {
             AttachKind kind;
@@ -70,7 +70,7 @@ typedef struct {
             MediaImage image;  // Owned when has_image.
         } loaded;              // LOAD and STORE.
         struct {
-            uint8_t *bytes;    // Owned.
+            uint8_t *bytes;    // Owned (bigbuf).
             size_t len;
         } read;
     } data;

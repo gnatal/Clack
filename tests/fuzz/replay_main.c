@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "core/bigbuf.h"
 #include "media/cache.h"
 
 #define REPLAY_MAX_FILE_BYTES (4u * 1024u * 1024u)
@@ -45,7 +46,7 @@ static int replay_file(const char *path) {
         return 0;
     }
     replay_variants(bytes, len);
-    free(bytes);
+    bigbuf_free(bytes);
     return 1;
 }
 

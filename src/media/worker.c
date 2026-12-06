@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/bigbuf.h"
 #include "core/log.h"
 #include "core/queue.h"
 #include "crypto/crypto.h"
@@ -30,7 +31,7 @@ void media_job_release(MediaJob *job) {
     if (job == NULL) {
         return;
     }
-    free(job->bytes);
+    bigbuf_free(job->bytes);
     job->bytes = NULL;
 }
 
@@ -40,7 +41,7 @@ void media_result_release(MediaResult *result) {
     }
     switch (result->type) {
     case MEDIA_JOB_PREPARE_UPLOAD:
-        free(result->data.prepared.bytes);
+        bigbuf_free(result->data.prepared.bytes);
         result->data.prepared.bytes = NULL;
         break;
     case MEDIA_JOB_LOAD:
@@ -49,7 +50,7 @@ void media_result_release(MediaResult *result) {
         result->data.loaded.has_image = false;
         break;
     case MEDIA_JOB_READ:
-        free(result->data.read.bytes);
+        bigbuf_free(result->data.read.bytes);
         result->data.read.bytes = NULL;
         break;
     case MEDIA_JOB_EXPORT:
@@ -120,7 +121,7 @@ static ErrCode worker_load(MediaWorker *w, const MediaJob *job, MediaResult *out
     if (err == ERR_OK) {
         err = worker_present((ByteSlice){bytes, len}, job->kind, job->max_side, out);
     }
-    free(bytes);
+    bigbuf_free(bytes);
     return err;
 }
 

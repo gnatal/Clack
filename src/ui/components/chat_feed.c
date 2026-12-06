@@ -36,7 +36,7 @@
 
 // Attachments (points). Boxes are sized from the sender's width/height hints
 // so a row keeps its height while the picture loads.
-#define ATT_MAX_W      400.0f
+#define ATT_MAX_W      ((float)APP_MEDIA_BOX_MAX_POINTS)  // Media is decoded for this.
 #define ATT_MAX_H      300.0f
 #define ATT_DEFAULT_W  320.0f
 #define ATT_DEFAULT_H  180.0f

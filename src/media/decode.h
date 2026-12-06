@@ -23,7 +23,7 @@ typedef struct {
     uint32_t duration_ms;  // 0 when unknown.
 } MediaInfo;
 
-// RGBA8888 pixels, rows packed (pitch = width * 4). Owned: media_image_free.
+// RGBA8888 pixels, rows packed (pitch = width * 4). Owned (bigbuf): media_image_free.
 typedef struct {
     uint8_t *pixels;
     uint32_t width;

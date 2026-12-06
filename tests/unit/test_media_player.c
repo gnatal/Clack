@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/bigbuf.h"
 #include "media/cache.h"
 #include "media/decode.h"
 #include "media/player.h"
@@ -72,7 +73,7 @@ static void test_plays_video_to_the_end(void) {
     uint8_t *bytes = load_fixture("clip.mp4", &len);
     CHECK(bytes != NULL);
     MediaPlayer *player = NULL;
-    CHECK(media_player_open(&bytes, len, false, &player) == ERR_OK);
+    CHECK(media_player_open(&bytes, len, 0u, false, &player) == ERR_OK);
     CHECK(bytes == NULL);  // Ownership moved.
     PlayRun run = run_until_settled(player, PLAYER_TEST_TIMEOUT_MS);
     CHECK(run.last.state == MEDIA_PLAYER_ENDED);
@@ -98,7 +99,7 @@ static void test_chunk_interleaved_video_keeps_moving(void) {
     uint8_t *bytes = load_fixture("chunked.mp4", &len);
     CHECK(bytes != NULL);
     MediaPlayer *player = NULL;
-    CHECK(media_player_open(&bytes, len, false, &player) == ERR_OK);
+    CHECK(media_player_open(&bytes, len, 0u, false, &player) == ERR_OK);
     PlayRun run = run_until_settled(player, PLAYER_TEST_TIMEOUT_MS);
     CHECK(run.last.state == MEDIA_PLAYER_ENDED);
     // 2 s at 30 fps = 60 pictures; allow for the UI loop's own timing.
@@ -111,7 +112,7 @@ static void test_plays_audio_and_pauses(void) {
     size_t len = 0;
     uint8_t *bytes = load_fixture("tone.mp3", &len);
     MediaPlayer *player = NULL;
-    CHECK(media_player_open(&bytes, len, true, &player) == ERR_OK);
+    CHECK(media_player_open(&bytes, len, 0u, true, &player) == ERR_OK);
     // Paused from the start: time must not move.
     SDL_Delay(150);
     MediaPlayerStatus status = media_player_update(player);
@@ -129,7 +130,7 @@ static void test_seek_moves_the_clock(void) {
     size_t len = 0;
     uint8_t *bytes = load_fixture("clip.mp4", &len);
     MediaPlayer *player = NULL;
-    CHECK(media_player_open(&bytes, len, true, &player) == ERR_OK);
+    CHECK(media_player_open(&bytes, len, 0u, true, &player) == ERR_OK);
     SDL_Delay(100);
     media_player_seek(player, 300);
     MediaPlayerStatus status = media_player_update(player);
@@ -147,19 +148,19 @@ static void test_hostile_inputs_fail_or_end(void) {
         uint8_t *original = load_fixture(names[f], &len);
         CHECK(original != NULL);
         for (size_t cut = 8; original != NULL && cut <= len; cut += (len / 6u) + 1u) {
-            uint8_t *bytes = malloc(cut);
+            uint8_t *bytes = bigbuf_alloc(cut);
             CHECK(bytes != NULL);
             memcpy(bytes, original, cut);
             if (cut > 64) {
                 bytes[cut / 2u] ^= 0x5Au;  // And a corrupted byte mid-file.
             }
             MediaPlayer *player = NULL;
-            CHECK(media_player_open(&bytes, cut, false, &player) == ERR_OK);
+            CHECK(media_player_open(&bytes, cut, 0u, false, &player) == ERR_OK);
             PlayRun run = run_until_settled(player, PLAYER_TEST_TIMEOUT_MS);
             CHECK(run.last.state == MEDIA_PLAYER_ENDED || run.last.state == MEDIA_PLAYER_FAILED);
             media_player_close(&player);
         }
-        free(original);
+        bigbuf_free(original);
     }
 }
 
@@ -168,7 +169,7 @@ static void test_close_while_loading(void) {
         size_t len = 0;
         uint8_t *bytes = load_fixture("clip.mp4", &len);
         MediaPlayer *player = NULL;
-        CHECK(media_player_open(&bytes, len, false, &player) == ERR_OK);
+        CHECK(media_player_open(&bytes, len, 0u, false, &player) == ERR_OK);
         media_player_close(&player);  // Races the decoder thread's start-up.
     }
 }

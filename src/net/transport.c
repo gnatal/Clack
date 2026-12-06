@@ -8,11 +8,15 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "core/bigbuf.h"
 #include "core/log.h"
 #include "net/transport_internal.h"
 
 #define COMMAND_QUEUE_CAPACITY 1024u
-#define EVENT_QUEUE_CAPACITY   4096u
+// The network thread waits when this is full (backpressure, never drops),
+// and the UI drains up to APP_MAX_EVENTS_PER_DRAIN per loop, so a deeper
+// queue only costs memory: every slot gets dirtied as the ring wraps.
+#define EVENT_QUEUE_CAPACITY   1024u
 #define RECONNECT_DELAY_MS     2000
 #define EVENT_PUSH_WAIT_MS     100u
 #define POLL_MAX_WAIT_MS       1000
@@ -74,7 +78,7 @@ void net_command_release(NetCommand *cmd) {
         cmd->data.send_text.text = NULL;
         cmd->data.send_text.text_len = 0;
     } else if (cmd->type == NET_CMD_UPLOAD) {
-        free(cmd->data.upload.bytes);
+        bigbuf_free(cmd->data.upload.bytes);
         cmd->data.upload.bytes = NULL;
     }
 }
@@ -90,7 +94,7 @@ void net_event_release(NetEvent *evt) {
     } else if (evt->type == NET_EVT_WELCOME) {
         crypto_wipe(evt->data.welcome.token, sizeof(evt->data.welcome.token));
     } else if (evt->type == NET_EVT_BLOB_FETCHED) {
-        free(evt->data.blob.bytes);
+        bigbuf_free(evt->data.blob.bytes);
         evt->data.blob.bytes = NULL;
         evt->data.blob.size = 0;
     }

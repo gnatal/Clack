@@ -22,6 +22,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "core/bigbuf.h"
 #include "crypto/crypto.h"
 #include "hub.h"
 #include "net/link.h"
@@ -267,7 +268,7 @@ static void client_on_event(Client *c, NetEvent *evt) {
         c->last_upload_error = evt->data.transfer.reason;
         break;
     case NET_EVT_BLOB_FETCHED:
-        free(c->fetched);
+        bigbuf_free(c->fetched);
         c->fetched = evt->data.blob.bytes;  // Take ownership.
         c->fetched_size = evt->data.blob.size;
         evt->data.blob.bytes = NULL;
@@ -311,7 +312,7 @@ static void client_init(Client *c, const char *name) {
 
 static void client_stop(Client *c) {
     transport_stop(&c->transport);
-    free(c->fetched);
+    bigbuf_free(c->fetched);
     c->fetched = NULL;
 }
 
@@ -811,7 +812,7 @@ static Attachment make_attachment(const uint8_t *data, size_t len, const char *n
 
 // Uploads `data` described by `att` (which may lie about the digest).
 static void client_upload(Client *c, uint64_t channel_id, const Attachment *att, const uint8_t *data) {
-    uint8_t *copy = malloc((size_t)att->size);
+    uint8_t *copy = bigbuf_alloc((size_t)att->size);
     CHECK(copy != NULL);
     memcpy(copy, data, (size_t)att->size);
     NetCommand cmd = {0};

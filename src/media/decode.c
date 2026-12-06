@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/bigbuf.h"
 #include "media/ff_source.h"
 #include "media/sniff.h"
 
@@ -38,7 +39,7 @@ void media_image_free(MediaImage *image) {
     if (image == NULL) {
         return;
     }
-    free(image->pixels);
+    bigbuf_free(image->pixels);
     image->pixels = NULL;
     image->width = 0;
     image->height = 0;
@@ -140,14 +141,14 @@ static ErrCode decode_scale_to_rgba(const AVFrame *frame, uint32_t max_side, Med
     media_fit_size((uint32_t)frame->width, (uint32_t)frame->height, max_side, &w, &h);
     // w, h <= MEDIA_MAX_THUMB_SIDE, so this cannot overflow.
     size_t bytes = (size_t)w * (size_t)h * 4u;
-    uint8_t *pixels = malloc(bytes);
+    uint8_t *pixels = bigbuf_alloc(bytes);
     if (pixels == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
     struct SwsContext *sws = sws_getContext(frame->width, frame->height, (enum AVPixelFormat)frame->format,
                                             (int)w, (int)h, AV_PIX_FMT_RGBA, SWS_BILINEAR, NULL, NULL, NULL);
     if (sws == NULL) {
-        free(pixels);
+        bigbuf_free(pixels);
         return ERR_UNSUPPORTED_FORMAT;
     }
     uint8_t *dst[4] = {pixels, NULL, NULL, NULL};
@@ -156,7 +157,7 @@ static ErrCode decode_scale_to_rgba(const AVFrame *frame, uint32_t max_side, Med
                          dst, dst_pitch);
     sws_freeContext(sws);
     if (rows <= 0) {
-        free(pixels);
+        bigbuf_free(pixels);
         return ERR_UNSUPPORTED_FORMAT;
     }
     out->pixels = pixels;

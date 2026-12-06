@@ -74,7 +74,7 @@ typedef struct {
         struct {
             uint64_t channel_id;
             Attachment attachment;
-            uint8_t *bytes;  // Owned; attachment.size bytes whose SHA-256 is attachment.sha256.
+            uint8_t *bytes;  // Owned (bigbuf); attachment.size bytes whose SHA-256 is attachment.sha256.
         } upload;
         struct {
             uint8_t sha256[ATTACH_SHA256_BYTES];
@@ -165,7 +165,7 @@ typedef struct {
         } transfer;  // UPLOAD_DONE, UPLOAD_FAILED, BLOB_FAILED.
         struct {
             uint8_t sha256[ATTACH_SHA256_BYTES];
-            uint8_t *bytes;  // Owned, `size` bytes.
+            uint8_t *bytes;  // Owned (bigbuf), `size` bytes.
             uint64_t size;
         } blob;  // BLOB_FETCHED.
     } data;
@@ -191,7 +191,7 @@ bool transport_poll_event(Transport *transport, NetEvent *out_event);
 
 // Builders / destructors for the owned payloads.
 ErrCode net_command_make_send_text(uint64_t channel_id, StrSlice text, NetCommand *out_cmd);
-// Takes ownership of *bytes on success (and sets it to NULL).
+// Takes ownership of *bytes (from bigbuf_alloc) on success (and sets it to NULL).
 ErrCode net_command_make_upload(uint64_t channel_id, const Attachment *attachment, uint8_t **bytes,
                                 NetCommand *out_cmd);
 void net_command_release(NetCommand *cmd);

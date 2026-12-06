@@ -9,6 +9,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "core/bigbuf.h"
 #include "core/log.h"
 #include "media/decode.h"
 #include "media/ff_source.h"
@@ -52,6 +53,7 @@ typedef struct {
 struct MediaPlayer {
     uint8_t *bytes;  // The file (owned); FFmpeg reads it in place.
     size_t len;
+    uint32_t max_side;  // Output picture bound, <= MEDIA_PLAYER_MAX_SIDE.
     pthread_t thread;
     bool has_thread;
     pthread_mutex_t lock;
@@ -165,18 +167,20 @@ static void player_drop_audio(MediaPlayer *p) {
 
 static ErrCode player_open_video(MediaPlayer *p, uint32_t *out_w, uint32_t *out_h) {
     const AVCodecParameters *par = ff_source_format(p->src)->streams[p->vstream]->codecpar;
-    ErrCode err = ff_open_decoder(ff_source_format(p->src)->streams[p->vstream], 2, &p->vctx);
+    // One thread: frame threading keeps a set of reference pictures per
+    // thread, and pictures are small enough here for one core to keep up.
+    ErrCode err = ff_open_decoder(ff_source_format(p->src)->streams[p->vstream], 1, &p->vctx);
     if (err != ERR_OK) {
         return err;
     }
     uint32_t w = 0;
     uint32_t h = 0;
-    media_fit_size((uint32_t)par->width, (uint32_t)par->height, MEDIA_PLAYER_MAX_SIDE, &w, &h);
+    media_fit_size((uint32_t)par->width, (uint32_t)par->height, p->max_side, &w, &h);
     w = (w < 2u) ? 2u : (w & ~1u);  // I420 needs even sides.
     h = (h < 2u) ? 2u : (h & ~1u);
     size_t bytes = (size_t)w * h + 2u * ((size_t)(w / 2u) * (h / 2u));  // w, h <= 1280.
     for (int i = 0; i < PLAYER_SLOTS; i++) {
-        p->slots[i].pixels = malloc(bytes);
+        p->slots[i].pixels = bigbuf_alloc(bytes);
         if (p->slots[i].pixels == NULL) {
             return ERR_OUT_OF_MEMORY;
         }
@@ -568,9 +572,13 @@ static void *player_thread_main(void *arg) {
 // Public API (UI thread)
 // ===========================================================================
 
-ErrCode media_player_open(uint8_t **bytes, size_t len, bool start_paused, MediaPlayer **out_player) {
+ErrCode media_player_open(uint8_t **bytes, size_t len, uint32_t max_side, bool start_paused,
+                          MediaPlayer **out_player) {
     if (bytes == NULL || *bytes == NULL || len == 0 || out_player == NULL) {
         return ERR_INVALID_ARG;
+    }
+    if (max_side < 2u || max_side > MEDIA_PLAYER_MAX_SIDE) {
+        max_side = MEDIA_PLAYER_MAX_SIDE;
     }
     MediaPlayer *p = calloc(1, sizeof(*p));
     if (p == NULL) {
@@ -587,6 +595,7 @@ ErrCode media_player_open(uint8_t **bytes, size_t len, bool start_paused, MediaP
     }
     p->bytes = *bytes;
     p->len = len;
+    p->max_side = max_side;
     p->vstream = -1;
     p->astream = -1;
     p->state = MEDIA_PLAYER_LOADING;
@@ -626,10 +635,10 @@ void media_player_close(MediaPlayer **player) {
     avcodec_free_context(&p->actx);
     ff_source_close(&p->src);
     for (int i = 0; i < PLAYER_SLOTS; i++) {
-        free(p->slots[i].pixels);
+        bigbuf_free(p->slots[i].pixels);
     }
     free(p->audio_buf);
-    free(p->bytes);
+    bigbuf_free(p->bytes);
     pthread_cond_destroy(&p->cond);
     pthread_mutex_destroy(&p->lock);
     free(p);

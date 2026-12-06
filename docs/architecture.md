@@ -129,9 +129,28 @@ history (`--bench-frames 3000`, macOS, 120 Hz display):
 | Directory | `Directory` tables, one `calloc` each at full capacity | Whole run | Users (4,096), channels (256), memberships (32,768) |
 | View / Channel | `MessageWindow`: two arenas sized for 1,000 maximum-size messages | `mw_reset` on channel switch. On trim, survivors are copied to the other arena and the old one is reset in one call | `ChatMessage[]`, every author and body string |
 | Frame | `MainCtx.frame` (1 MiB) | `arena_reset` after each rendered frame | Formatted strings, row-height arrays, `UiCustom` payloads |
-| Explicit heap | `malloc`/`free`, single owner | Ownership moves with the queue item | `NetCommand`/`NetEvent` text, `StorePage` results (freed by the UI after merging), upload and download bytes (≤ 25 MB each), decoded thumbnails |
-| Explicit heap / LRU | `MediaTable` (textures), `MediaPlayer` | 96 MiB texture budget, idle textures dropped after 30 s; player freed when another file plays | GPU textures of thumbnails, video picture slots |
+| Explicit heap | `malloc`/`free`, single owner | Ownership moves with the queue item | `NetCommand`/`NetEvent` text, `StorePage` results (freed by the UI after merging) |
+| Big buffers | `bigbuf_alloc`/`bigbuf_free` (`core/bigbuf.c`), single owner | Ownership moves with the queue item; pages return to the OS on free | Attachment bytes (uploads, downloads, cache reads, ≤ 25 MB each), decoded thumbnails, video picture slots, queue ring storage |
+| Explicit heap / LRU | `MediaTable` (textures), `MediaPlayer` | 96 MiB texture budget, idle textures dropped after 30 s; player freed as soon as playback ends | GPU textures of thumbnails, the playing file and its decoders |
 | SQLite | Owned by the store thread | Whole run | Durable cache (WAL mode) |
+
+Why `bigbuf`: macOS's allocator keeps freed large blocks resident for reuse
+(measured: a freed 30 MB `malloc` block still counted in the footprint), and
+`malloc_zone_pressure_relief` released nothing. Buffers of 256 KiB or more
+are therefore `mmap`ed directly, and `munmap` returns them at once. Smaller
+ones, and every buffer under ASan (so bounds checks still apply), use
+`calloc`. A header with a magic number makes a mismatched `free()` abort.
+
+What the footprint is made of (1200x760 window, 2x display, macOS 27):
+
+| State | Footprint | Mostly |
+| ----- | --------- | ------ |
+| Bare SDL window, idle | ~35 MB | AppKit, Metal device, one window surface |
+| Clack, idle | ~92 MB | + window surfaces (28 MB), fonts and glyph atlases, heap |
+| Any SDL window drawing continuously (vsync) | ~180–250 MB | Metal driver pools (100–180 MB), released ~5 s after drawing stops |
+
+Clack only draws when something changes, so the driver pools appear while
+scrolling, hovering, or playing a video, and fade once it stops.
 
 Arena rules (`core/arena.c`): one allocation per arena, which never grows;
 allocation returns `NULL` on exhaustion; size math is overflow-checked;

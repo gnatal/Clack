@@ -37,7 +37,10 @@ typedef struct Store Store;
 
 // Largest side of a feed thumbnail texture, in pixels (2x a 400-point box
 // on HiDPI, rounded up). Bounds texture memory per image to 4 MiB.
-#define APP_THUMB_MAX_SIDE 1024u
+// Pictures and videos show in a chat box at most this many points wide or
+// tall (chat_feed.c's ATT_MAX_W). They are decoded at that size times the
+// display density, never larger: extra pixels would only cost memory.
+#define APP_MEDIA_BOX_MAX_POINTS 400u
 #define APP_MAX_UPLOADS    4u
 
 typedef struct {
@@ -97,6 +100,8 @@ typedef struct {
     bool is_active;
     bool is_loading;  // Waiting for the worker to read the file.
     uint8_t sha256[ATTACH_SHA256_BYTES];
+    // Freed as soon as playback ends (status keeps ENDED, texture keeps the
+    // last picture); pressing Play again reads the file back in.
     MediaPlayer *player;
     SDL_Texture *texture;  // Streaming I420 texture for video pictures.
     MediaPlayerStatus status;

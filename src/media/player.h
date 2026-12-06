@@ -60,9 +60,12 @@ typedef struct {
 // Largest output picture side (larger videos are scaled down).
 #define MEDIA_PLAYER_MAX_SIDE 1280u
 
-// Takes ownership of *bytes (len bytes) and sets it to NULL on success.
-// Playback starts immediately unless start_paused.
-ErrCode media_player_open(uint8_t **bytes, size_t len, bool start_paused, MediaPlayer **out_player);
+// Takes ownership of *bytes (len bytes, from bigbuf_alloc) and sets it to NULL on success.
+// Pictures are scaled to fit max_side (pass the on-screen size: decoding
+// bigger only costs memory); 0 or anything above MEDIA_PLAYER_MAX_SIDE
+// means MEDIA_PLAYER_MAX_SIDE. Playback starts immediately unless start_paused.
+ErrCode media_player_open(uint8_t **bytes, size_t len, uint32_t max_side, bool start_paused,
+                          MediaPlayer **out_player);
 void media_player_close(MediaPlayer **player);
 
 void media_player_set_paused(MediaPlayer *player, bool is_paused);

@@ -62,6 +62,7 @@ pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
 add_library(clack_core STATIC
     src/core/arena.c
     src/core/attachment.c
+    src/core/bigbuf.c
     src/core/err.c
     src/core/log.c
     src/core/queue.c
@@ -184,6 +185,7 @@ function(clack_test name source)
 endfunction()
 
 clack_test(test_arena      tests/unit/test_arena.c      clack_core)
+clack_test(test_bigbuf     tests/unit/test_bigbuf.c     clack_core)
 clack_test(test_str        tests/unit/test_str.c        clack_core)
 clack_test(test_queue      tests/unit/test_queue.c      clack_core)
 clack_test(test_attachment tests/unit/test_attachment.c clack_core)

@@ -38,7 +38,7 @@ ErrCode media_cache_put(MediaCache *cache, const uint8_t sha256[ATTACH_SHA256_BY
 ErrCode media_cache_put_trusted(MediaCache *cache, const uint8_t sha256[ATTACH_SHA256_BYTES],
                                 ByteSlice bytes);
 
-// Reads a cached blob into a new heap buffer (free() it). ERR_NOT_FOUND if
+// Reads a cached blob into a new buffer (release with bigbuf_free). ERR_NOT_FOUND if
 // absent, ERR_TOO_LARGE above max_bytes.
 ErrCode media_cache_read(const MediaCache *cache, const uint8_t sha256[ATTACH_SHA256_BYTES],
                          uint64_t max_bytes, uint8_t **out_bytes, size_t *out_len);
@@ -46,8 +46,8 @@ ErrCode media_cache_read(const MediaCache *cache, const uint8_t sha256[ATTACH_SH
 ErrCode media_cache_export(const MediaCache *cache, const uint8_t sha256[ATTACH_SHA256_BYTES],
                            const char *dest_path);
 
-// Reads a regular file the user chose (upload source) into a heap buffer.
-// Refuses directories, devices and anything over max_bytes.
+// Reads a regular file the user chose (upload source) into a new buffer
+// (release with bigbuf_free). Refuses directories, devices and anything over max_bytes.
 ErrCode media_read_file(const char *path, uint64_t max_bytes, uint8_t **out_bytes, size_t *out_len);
 
 #endif

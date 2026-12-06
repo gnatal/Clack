@@ -15,6 +15,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "core/bigbuf.h"
 #include "core/log.h"
 #include "net/transport_internal.h"
 
@@ -58,12 +59,12 @@ static void transfer_emit_progress(Transport *t, bool is_upload, const uint8_t *
 // ===========================================================================
 
 static void upload_release(UploadJob *job) {
-    free(job->bytes);
+    bigbuf_free(job->bytes);
     memset(job, 0, sizeof(*job));
 }
 
 static void download_release(DownloadJob *job) {
-    free(job->buffer);
+    bigbuf_free(job->buffer);
     memset(job, 0, sizeof(*job));
 }
 
@@ -185,7 +186,7 @@ static void transfer_requeue_active(Transport *t) {
     if (down != NULL) {
         down->attempts++;
         down->is_active = false;
-        free(down->buffer);
+        bigbuf_free(down->buffer);
         down->buffer = NULL;
         down->received = 0;
         if (down->attempts >= DATA_MAX_ATTEMPTS) {
@@ -288,7 +289,7 @@ static ErrCode data_on_blob_data(Transport *t, const Packet *p) {
         return ERR_OK;
     }
     if (job->buffer == NULL) {
-        job->buffer = malloc((size_t)job->size);  // size <= ATTACH_MAX_BYTES (checked on queue).
+        job->buffer = bigbuf_alloc((size_t)job->size);  // size <= ATTACH_MAX_BYTES (checked on queue).
         if (job->buffer == NULL) {
             download_fail(t, job, ERR_OUT_OF_MEMORY);
             return ERR_OK;
