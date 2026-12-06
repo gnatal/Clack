@@ -1,0 +1,290 @@
+// Entry point: initialise subsystems, run the event loop, shut down.
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <SDL3_ttf/SDL_ttf.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+
+#include "cli.h"
+#include "core/arena.h"
+#include "core/log.h"
+#include "crypto/crypto.h"
+#include "ui/app.h"
+#include "ui/render.h"
+#include "ui/text.h"
+#include "ui/theme.h"
+#include "ui/view.h"
+
+#define FRAME_ARENA_BYTES      (1u * 1024u * 1024u)
+// A message uses at most 5 elements (row, header, name, time, body) and the
+// view holds APP_MAX_VIEW_MESSAGES (1000), so 8192 leaves ample headroom.
+// Clay pre-allocates for these limits: 16384/65536 would cost ~12 MB.
+#define CLAY_MAX_ELEMENTS      8192
+#define CLAY_MAX_MEASURE_WORDS 32768
+#define SCROLL_SPEED           40.0f
+#define IDLE_WAIT_MS           1000
+#define SCREENSHOT_DELAY_MS    1500
+
+// Set from the network thread; tells the UI thread events are waiting.
+static Uint32 g_wake_event_type = 0;
+static atomic_bool g_wake_pending = false;
+
+typedef struct {
+    SDL_Window *window;
+    SDL_Renderer *renderer;
+    UiText *text;
+    Arena persistent;  // Lives for the whole run (Clay's memory).
+    Arena frame;       // Reset after every rendered frame.
+    AppState *app;
+    float wheel_x;
+    float wheel_y;
+    Uint64 last_frame_ns;
+    Uint64 screenshot_at_ms;  // 0 = no screenshot requested.
+    uint32_t frames_rendered;
+    Uint64 bench_start_ns;
+} MainCtx;
+
+// Runs on the network thread: must stay thread-safe and non-blocking.
+static void main_wake_ui(void *userdata) {
+    (void)userdata;
+    if (atomic_exchange(&g_wake_pending, true)) {
+        return;  // A wake-up is already queued; avoid flooding SDL's queue.
+    }
+    SDL_Event event = {0};
+    event.type = g_wake_event_type;
+    SDL_PushEvent(&event);
+}
+
+static void main_clay_error(Clay_ErrorData error) {
+    LOG_ERROR("clay: %.*s", (int)error.errorText.length, error.errorText.chars);
+}
+
+static ErrCode main_init_clay(MainCtx *m) {
+    Clay_SetMaxElementCount(CLAY_MAX_ELEMENTS);
+    Clay_SetMaxMeasureTextCacheWordCount(CLAY_MAX_MEASURE_WORDS);
+    size_t clay_bytes = Clay_MinMemorySize();
+    LOG_DEBUG("clay memory: %zu bytes", clay_bytes);
+    ErrCode err = arena_init(&m->persistent, clay_bytes + 64);
+    if (err != ERR_OK) {
+        return err;
+    }
+    void *memory = arena_alloc(&m->persistent, clay_bytes, 64);
+    if (memory == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    int w = 0;
+    int h = 0;
+    SDL_GetWindowSize(m->window, &w, &h);
+    Clay_Arena clay_arena = Clay_CreateArenaWithCapacityAndMemory(clay_bytes, memory);
+    Clay_Initialize(clay_arena, (Clay_Dimensions){(float)w, (float)h},
+                    (Clay_ErrorHandler){.errorHandlerFunction = main_clay_error});
+    Clay_SetMeasureTextFunction(ui_text_measure, m->text);
+    return ERR_OK;
+}
+
+static ErrCode main_init_window(MainCtx *m, const AppConfig *config) {
+    char title[96];
+    SDL_snprintf(title, sizeof(title), "Clack - %s", config->local_name);
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (!SDL_CreateWindowAndRenderer(title, 920, 680, flags, &m->window, &m->renderer)) {
+        LOG_ERROR("could not create window: %s", SDL_GetError());
+        return ERR_IO;
+    }
+    SDL_SetWindowMinimumSize(m->window, 420, 320);
+    // Benchmarks measure render cost, so they must not wait for the display.
+    SDL_SetRenderVSync(m->renderer, config->bench_frames > 0 ? 0 : 1);
+    float density = SDL_GetWindowPixelDensity(m->window);
+    return ui_text_create(m->renderer, config->font_path, density > 0.0f ? density : 1.0f, &m->text);
+}
+
+static void main_save_screenshot(MainCtx *m) {
+    SDL_Surface *shot = SDL_RenderReadPixels(m->renderer, NULL);
+    if (shot == NULL || !SDL_SaveBMP(shot, m->app->config.screenshot_path)) {
+        LOG_ERROR("screenshot failed: %s", SDL_GetError());
+    } else {
+        LOG_INFO("screenshot saved to %s", m->app->config.screenshot_path);
+    }
+    SDL_DestroySurface(shot);
+    m->app->should_quit = true;
+}
+
+static void main_render_frame(MainCtx *m) {
+    int w = 0;
+    int h = 0;
+    SDL_GetWindowSize(m->window, &w, &h);
+    Clay_SetLayoutDimensions((Clay_Dimensions){(float)w, (float)h});
+    float mouse_x = 0.0f;
+    float mouse_y = 0.0f;
+    SDL_MouseButtonFlags buttons = SDL_GetMouseState(&mouse_x, &mouse_y);
+    Clay_SetPointerState((Clay_Vector2){mouse_x, mouse_y}, (buttons & SDL_BUTTON_LMASK) != 0);
+
+    Uint64 now_ns = SDL_GetTicksNS();
+    float dt = (float)(now_ns - m->last_frame_ns) / 1e9f;
+    m->last_frame_ns = now_ns;
+    Clay_UpdateScrollContainers(false, (Clay_Vector2){m->wheel_x * SCROLL_SPEED, m->wheel_y * SCROLL_SPEED}, dt);
+    m->wheel_x = 0.0f;
+    m->wheel_y = 0.0f;
+
+    Clay_RenderCommandArray commands = ui_build_layout(m->app, &m->frame);
+    if (m->app->should_scroll_to_bottom) {
+        // Content height is only known after layout: scroll, then lay out again.
+        ui_feed_scroll_to_bottom();
+        commands = ui_build_layout(m->app, &m->frame);
+        m->app->should_scroll_to_bottom = false;
+    }
+    Clay_Color bg = THEME_BG;
+    SDL_SetRenderDrawColor(m->renderer, (Uint8)bg.r, (Uint8)bg.g, (Uint8)bg.b, 255);
+    SDL_RenderClear(m->renderer);
+    ui_render(m->renderer, m->text, commands);
+    if (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms) {
+        main_save_screenshot(m);
+    }
+    SDL_RenderPresent(m->renderer);
+    arena_reset(&m->frame);
+}
+
+static void main_handle_event(MainCtx *m, const SDL_Event *event) {
+    if (event->type == g_wake_event_type) {
+        return;  // Events are drained once per loop iteration anyway.
+    }
+    if (event->type == SDL_EVENT_MOUSE_WHEEL) {
+        float direction = (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) ? -1.0f : 1.0f;
+        m->wheel_x += event->wheel.x * direction;
+        m->wheel_y += event->wheel.y * direction;
+    }
+    if (event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+        event->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
+        // PIXEL_SIZE_CHANGED also fires on every plain resize. Only a real
+        // density change needs new font sizes and fresh text measurements.
+        float density = SDL_GetWindowPixelDensity(m->window);
+        if (density > 0.0f && density != ui_text_density(m->text)) {
+            ui_text_set_density(m->text, density);
+            Clay_ResetMeasureTextCache();
+        }
+        m->app->needs_redraw = true;
+    }
+    app_handle_sdl_event(m->app, event);
+}
+
+// --bench-frames: report once the requested number of frames is drawn.
+static void main_bench_tick(MainCtx *m) {
+    uint32_t target = m->app->config.bench_frames;
+    if (target == 0) {
+        return;
+    }
+    if (m->frames_rendered == 1) {
+        m->bench_start_ns = SDL_GetTicksNS();  // Skip the first (warm-up) frame.
+    }
+    if (m->frames_rendered < target) {
+        m->app->needs_redraw = true;
+        return;
+    }
+    Uint64 elapsed_ns = SDL_GetTicksNS() - m->bench_start_ns;
+    TextCacheStats stats = ui_text_cache_stats(m->text);
+    LOG_INFO("bench: %u frames, %.3f ms/frame avg (vsync off), text cache hits=%llu "
+             "misses=%llu evictions=%llu entries=%zu",
+             (unsigned)target, (double)elapsed_ns / 1e6 / (double)(target - 1),
+             (unsigned long long)stats.hits, (unsigned long long)stats.misses,
+             (unsigned long long)stats.evictions, stats.count);
+    m->app->should_quit = true;
+}
+
+static void main_run_loop(MainCtx *m) {
+    m->last_frame_ns = SDL_GetTicksNS();
+    while (!m->app->should_quit) {
+        // Sleep until input or network activity: an idle chat costs ~0% CPU.
+        int wait_ms = (m->screenshot_at_ms != 0) ? 50 : IDLE_WAIT_MS;
+        if (m->app->config.bench_frames > 0) {
+            wait_ms = 0;
+        }
+        SDL_Event event;
+        if (SDL_WaitEventTimeout(&event, wait_ms)) {
+            main_handle_event(m, &event);
+            while (SDL_PollEvent(&event)) {
+                main_handle_event(m, &event);
+            }
+        }
+        atomic_store(&g_wake_pending, false);
+        app_drain_net_events(m->app);
+        if (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms) {
+            m->app->needs_redraw = true;
+        }
+        if (m->app->needs_redraw) {
+            m->app->needs_redraw = false;
+            main_render_frame(m);
+            m->frames_rendered++;
+            main_bench_tick(m);
+        }
+    }
+}
+
+static ErrCode main_init(MainCtx *m, AppConfig *config) {
+    if (crypto_init() != ERR_OK || !SDL_Init(SDL_INIT_VIDEO) || !TTF_Init()) {
+        LOG_ERROR("initialisation failed: %s", SDL_GetError());
+        return ERR_IO;
+    }
+    g_wake_event_type = SDL_RegisterEvents(1);
+    ErrCode err = cli_resolve_db_path(config);
+    if (err == ERR_OK) {
+        err = main_init_window(m, config);
+    }
+    if (err == ERR_OK) {
+        err = arena_init(&m->frame, FRAME_ARENA_BYTES);
+    }
+    if (err == ERR_OK) {
+        err = main_init_clay(m);
+    }
+    if (err != ERR_OK) {
+        return err;
+    }
+    m->app = calloc(1, sizeof(*m->app));
+    if (m->app == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    LOG_INFO("history database: %s", config->db_path);
+    err = app_init(m->app, config, main_wake_ui, NULL);
+    if (config->screenshot_path != NULL) {
+        m->screenshot_at_ms = SDL_GetTicks() + SCREENSHOT_DELAY_MS;
+    }
+    SDL_StartTextInput(m->window);
+    return err;
+}
+
+static void main_shutdown(MainCtx *m) {
+    if (m->app != NULL) {
+        app_shutdown(m->app);
+        free(m->app);
+        m->app = NULL;
+    }
+    ui_text_destroy(&m->text);
+    if (m->renderer != NULL) {
+        SDL_DestroyRenderer(m->renderer);
+        m->renderer = NULL;
+    }
+    if (m->window != NULL) {
+        SDL_DestroyWindow(m->window);
+        m->window = NULL;
+    }
+    arena_destroy(&m->frame);
+    arena_destroy(&m->persistent);
+    TTF_Quit();
+    SDL_Quit();
+}
+
+int main(int argc, char **argv) {
+    AppConfig config = {0};
+    CliResult cli = cli_parse(argc, argv, &config);
+    if (cli != CLI_RUN) {
+        return (cli == CLI_EXIT_OK) ? EXIT_SUCCESS : 2;
+    }
+    MainCtx ctx = {0};
+    ErrCode err = main_init(&ctx, &config);
+    if (err == ERR_OK) {
+        main_run_loop(&ctx);
+    } else {
+        LOG_ERROR("startup failed: %s", err_str(err));
+    }
+    main_shutdown(&ctx);
+    return (err == ERR_OK) ? EXIT_SUCCESS : EXIT_FAILURE;
+}

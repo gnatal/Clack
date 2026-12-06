@@ -1,0 +1,180 @@
+#include "crypto/crypto.h"
+
+#include <sodium.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+
+_Static_assert(CRYPTO_PUBLIC_KEY_BYTES == crypto_kx_PUBLICKEYBYTES, "kx key size");
+_Static_assert(CRYPTO_STREAM_HEADER_BYTES == crypto_secretstream_xchacha20poly1305_HEADERBYTES,
+               "secretstream header size");
+_Static_assert(CRYPTO_STREAM_ABYTES == crypto_secretstream_xchacha20poly1305_ABYTES,
+               "secretstream overhead");
+
+struct CryptoSession {
+    CryptoRole role;
+    bool has_derived;
+    bool has_inbound;
+    uint8_t public_key[crypto_kx_PUBLICKEYBYTES];
+    uint8_t secret_key[crypto_kx_SECRETKEYBYTES];
+    uint8_t peer_key[crypto_kx_PUBLICKEYBYTES];
+    uint8_t rx_key[crypto_kx_SESSIONKEYBYTES];
+    uint8_t tx_key[crypto_kx_SESSIONKEYBYTES];
+    crypto_secretstream_xchacha20poly1305_state tx_state;
+    crypto_secretstream_xchacha20poly1305_state rx_state;
+};
+
+ErrCode crypto_init(void) {
+    // sodium_init is idempotent and thread-safe; -1 means unusable RNG.
+    return (sodium_init() < 0) ? ERR_CRYPTO : ERR_OK;
+}
+
+ErrCode crypto_session_create(CryptoRole role, CryptoSession **out_session) {
+    if (out_session == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    // sodium_malloc adds guard pages and keeps key material out of swap.
+    CryptoSession *session = sodium_malloc(sizeof(*session));
+    if (session == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    memset(session, 0, sizeof(*session));
+    session->role = role;
+    crypto_kx_keypair(session->public_key, session->secret_key);
+    *out_session = session;
+    return ERR_OK;
+}
+
+void crypto_session_destroy(CryptoSession **session) {
+    if (session == NULL || *session == NULL) {
+        return;
+    }
+    sodium_free(*session);  // Zeroes the memory before releasing it.
+    *session = NULL;
+}
+
+void crypto_session_public_key(const CryptoSession *session,
+                               uint8_t out_key[CRYPTO_PUBLIC_KEY_BYTES]) {
+    memcpy(out_key, session->public_key, CRYPTO_PUBLIC_KEY_BYTES);
+}
+
+static ErrCode crypto_derive_session_keys(CryptoSession *session) {
+    int rc = 0;
+    switch (session->role) {
+    case CRYPTO_ROLE_CLIENT:
+        rc = crypto_kx_client_session_keys(session->rx_key, session->tx_key, session->public_key,
+                                           session->secret_key, session->peer_key);
+        break;
+    case CRYPTO_ROLE_SERVER:
+        rc = crypto_kx_server_session_keys(session->rx_key, session->tx_key, session->public_key,
+                                           session->secret_key, session->peer_key);
+        break;
+    }
+    // rc != 0 means the peer key was a low-order point (malicious peer).
+    return (rc == 0) ? ERR_OK : ERR_CRYPTO;
+}
+
+ErrCode crypto_session_derive(CryptoSession *session,
+                              const uint8_t peer_key[CRYPTO_PUBLIC_KEY_BYTES],
+                              uint8_t out_header[CRYPTO_STREAM_HEADER_BYTES]) {
+    if (session == NULL || peer_key == NULL || out_header == NULL || session->has_derived) {
+        return ERR_INVALID_ARG;
+    }
+    memcpy(session->peer_key, peer_key, CRYPTO_PUBLIC_KEY_BYTES);
+    ErrCode err = crypto_derive_session_keys(session);
+    if (err != ERR_OK) {
+        return err;
+    }
+    if (crypto_secretstream_xchacha20poly1305_init_push(&session->tx_state, out_header,
+                                                        session->tx_key) != 0) {
+        return ERR_CRYPTO;
+    }
+    // Long-term use of the X25519 secret is over; wipe it early.
+    sodium_memzero(session->secret_key, sizeof(session->secret_key));
+    session->has_derived = true;
+    return ERR_OK;
+}
+
+ErrCode crypto_session_accept_header(CryptoSession *session,
+                                     const uint8_t header[CRYPTO_STREAM_HEADER_BYTES]) {
+    if (session == NULL || header == NULL || !session->has_derived || session->has_inbound) {
+        return ERR_INVALID_ARG;
+    }
+    if (crypto_secretstream_xchacha20poly1305_init_pull(&session->rx_state, header,
+                                                        session->rx_key) != 0) {
+        return ERR_CRYPTO;
+    }
+    session->has_inbound = true;
+    return ERR_OK;
+}
+
+ErrCode crypto_session_encrypt(CryptoSession *session, ByteSlice plain,
+                               uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (session == NULL || out == NULL || out_len == NULL || !session->has_derived) {
+        return ERR_INVALID_ARG;
+    }
+    if (plain.len > SIZE_MAX - CRYPTO_STREAM_ABYTES || out_cap < plain.len + CRYPTO_STREAM_ABYTES) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    unsigned long long cipher_len = 0;
+    int rc = crypto_secretstream_xchacha20poly1305_push(&session->tx_state, out, &cipher_len,
+                                                        plain.ptr, plain.len, NULL, 0,
+                                                        crypto_secretstream_xchacha20poly1305_TAG_MESSAGE);
+    if (rc != 0) {
+        return ERR_CRYPTO;
+    }
+    *out_len = (size_t)cipher_len;
+    return ERR_OK;
+}
+
+ErrCode crypto_session_decrypt(CryptoSession *session, ByteSlice cipher,
+                               uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (session == NULL || out == NULL || out_len == NULL || !session->has_inbound) {
+        return ERR_INVALID_ARG;
+    }
+    if (cipher.len < CRYPTO_STREAM_ABYTES) {
+        return ERR_CRYPTO;
+    }
+    if (out_cap < cipher.len - CRYPTO_STREAM_ABYTES) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    unsigned long long plain_len = 0;
+    unsigned char tag = 0;
+    int rc = crypto_secretstream_xchacha20poly1305_pull(&session->rx_state, out, &plain_len, &tag,
+                                                        cipher.ptr, cipher.len, NULL, 0);
+    if (rc != 0 || tag != crypto_secretstream_xchacha20poly1305_TAG_MESSAGE) {
+        return ERR_CRYPTO;
+    }
+    *out_len = (size_t)plain_len;
+    return ERR_OK;
+}
+
+void crypto_session_safety_code(const CryptoSession *session, char out[CRYPTO_SAFETY_CODE_CHARS]) {
+    // Hash both keys in a canonical order (client key first) so both peers
+    // compute the same code.
+    const uint8_t *client_key = session->public_key;
+    const uint8_t *server_key = session->peer_key;
+    if (session->role == CRYPTO_ROLE_SERVER) {
+        client_key = session->peer_key;
+        server_key = session->public_key;
+    }
+    uint8_t digest[12] = {0};
+    crypto_generichash_state state;
+    crypto_generichash_init(&state, NULL, 0, sizeof(digest));
+    crypto_generichash_update(&state, (const uint8_t *)"clack-safety-v1", 15);
+    crypto_generichash_update(&state, client_key, CRYPTO_PUBLIC_KEY_BYTES);
+    crypto_generichash_update(&state, server_key, CRYPTO_PUBLIC_KEY_BYTES);
+    crypto_generichash_final(&state, digest, sizeof(digest));
+
+    // 6 groups of 4 decimal digits, each from 2 digest bytes (mod 10000).
+    size_t pos = 0;
+    for (size_t group = 0; group < 6; group++) {
+        unsigned value = ((unsigned)digest[group * 2] << 8) | digest[group * 2 + 1];
+        const char *separator = (group == 0) ? "" : " ";
+        int n = snprintf(&out[pos], CRYPTO_SAFETY_CODE_CHARS - pos, "%s%04u", separator, value % 10000u);
+        if (n < 0) {
+            break;
+        }
+        pos += (size_t)n;
+    }
+}

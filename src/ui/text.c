@@ -1,0 +1,243 @@
+#include "ui/text.h"
+
+#include <SDL3_ttf/SDL_ttf.h>
+#include <stdlib.h>
+
+#include "core/log.h"
+#include "ui/text_cache.h"
+#include "ui/theme.h"
+
+// Tried in order when no --font is given.
+static const char *const FONT_CANDIDATES[] = {
+    "/System/Library/Fonts/SFNS.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "C:/Windows/Fonts/segoeui.ttf",
+};
+
+// Wide-coverage font used for glyphs the primary font lacks (accents, CJK...).
+static const char *const FALLBACK_CANDIDATES[] = {
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+};
+
+typedef struct {
+    TTF_Font *primary;
+    TTF_Font *fallback;  // May be NULL.
+    float point_size;
+} UiFont;
+
+struct UiText {
+    TTF_TextEngine *engine;
+    UiFont fonts[FONT_ID_COUNT];
+    TextCache *cache;  // Shaped TTF_Text objects; must die before engine/fonts.
+    float density;
+};
+
+static void ui_text_destroy_cached(void *value, void *userdata) {
+    (void)userdata;
+    TTF_DestroyText(value);
+}
+
+static const char *ui_text_pick_existing(const char *const *candidates, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        SDL_PathInfo info;
+        if (SDL_GetPathInfo(candidates[i], &info) && info.type == SDL_PATHTYPE_FILE) {
+            return candidates[i];
+        }
+    }
+    return NULL;
+}
+
+static ErrCode ui_font_open(UiFont *font, const char *path, const char *fallback_path,
+                            float point_size, float density, bool is_bold) {
+    font->point_size = point_size;
+    font->primary = TTF_OpenFont(path, point_size * density);
+    if (font->primary == NULL) {
+        LOG_ERROR("could not open font '%s': %s", path, SDL_GetError());
+        return ERR_IO;
+    }
+    if (is_bold) {
+        TTF_SetFontStyle(font->primary, TTF_STYLE_BOLD);
+    }
+    if (fallback_path != NULL) {
+        font->fallback = TTF_OpenFont(fallback_path, point_size * density);
+        if (font->fallback != NULL) {
+            TTF_AddFallbackFont(font->primary, font->fallback);
+        }
+    }
+    return ERR_OK;
+}
+
+static void ui_font_close(UiFont *font) {
+    if (font->primary != NULL) {
+        TTF_CloseFont(font->primary);
+        font->primary = NULL;
+    }
+    if (font->fallback != NULL) {
+        TTF_CloseFont(font->fallback);
+        font->fallback = NULL;
+    }
+}
+
+ErrCode ui_text_create(SDL_Renderer *renderer, const char *font_path, float density,
+                       UiText **out_text) {
+    if (renderer == NULL || out_text == NULL || density <= 0.0f) {
+        return ERR_INVALID_ARG;
+    }
+    const char *path = font_path;
+    if (path == NULL) {
+        path = ui_text_pick_existing(FONT_CANDIDATES, SDL_arraysize(FONT_CANDIDATES));
+    }
+    if (path == NULL) {
+        LOG_ERROR("no usable font found; pass one with --font <path.ttf>");
+        return ERR_IO;
+    }
+    const char *fallback = ui_text_pick_existing(FALLBACK_CANDIDATES, SDL_arraysize(FALLBACK_CANDIDATES));
+
+    UiText *text = calloc(1, sizeof(*text));
+    if (text == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    text->density = density;
+    ErrCode err = ERR_OK;
+    text->engine = TTF_CreateRendererTextEngine(renderer);
+    if (text->engine == NULL) {
+        err = ERR_IO;
+        goto cleanup;
+    }
+    err = text_cache_create(ui_text_destroy_cached, NULL, &text->cache);
+    if (err != ERR_OK) {
+        goto cleanup;
+    }
+    err = ui_font_open(&text->fonts[FONT_ID_BODY], path, fallback, FONT_SIZE_BODY, density, false);
+    if (err == ERR_OK) {
+        err = ui_font_open(&text->fonts[FONT_ID_BOLD], path, fallback, FONT_SIZE_BODY, density, true);
+    }
+    if (err == ERR_OK) {
+        err = ui_font_open(&text->fonts[FONT_ID_SMALL], path, fallback, FONT_SIZE_SMALL, density, false);
+    }
+    LOG_INFO("using font %s", path);
+
+cleanup:
+    if (err != ERR_OK) {
+        ui_text_destroy(&text);
+        return err;
+    }
+    *out_text = text;
+    return ERR_OK;
+}
+
+void ui_text_destroy(UiText **text) {
+    if (text == NULL || *text == NULL) {
+        return;
+    }
+    UiText *t = *text;
+    // Cached TTF_Text objects reference the engine and fonts: free them first.
+    text_cache_destroy(&t->cache);
+    for (size_t i = 0; i < FONT_ID_COUNT; i++) {
+        ui_font_close(&t->fonts[i]);
+    }
+    if (t->engine != NULL) {
+        TTF_DestroyRendererTextEngine(t->engine);
+        t->engine = NULL;
+    }
+    free(t);
+    *text = NULL;
+}
+
+ErrCode ui_text_set_density(UiText *text, float density) {
+    if (text == NULL || density <= 0.0f) {
+        return ERR_INVALID_ARG;
+    }
+    if (density == text->density) {
+        return ERR_OK;  // Resizes also report pixel-size changes; nothing to do.
+    }
+    text->density = density;
+    // Cached texts would re-shape themselves lazily, but at the old metrics
+    // until then; dropping them keeps measurement and drawing consistent.
+    text_cache_clear(text->cache);
+    for (size_t i = 0; i < FONT_ID_COUNT; i++) {
+        UiFont *font = &text->fonts[i];
+        TTF_SetFontSize(font->primary, font->point_size * density);
+        if (font->fallback != NULL) {
+            TTF_SetFontSize(font->fallback, font->point_size * density);
+        }
+    }
+    return ERR_OK;
+}
+
+float ui_text_density(const UiText *text) {
+    return text->density;
+}
+
+static TTF_Font *ui_text_font(UiText *text, uint16_t font_id) {
+    if (font_id >= FONT_ID_COUNT) {
+        font_id = FONT_ID_BODY;
+    }
+    return text->fonts[font_id].primary;
+}
+
+void ui_text_measure_px(UiText *text, uint16_t font_id, StrSlice str, float *out_w, float *out_h) {
+    TTF_Font *font = ui_text_font(text, font_id);
+    int w = 0;
+    if (str.len > 0) {
+        TTF_GetStringSize(font, str.ptr, str.len, &w, NULL);
+    }
+    // Use the font's line height (not the glyph box) so every line of a
+    // given font has the same height regardless of its characters.
+    *out_w = (float)w;
+    *out_h = (float)TTF_GetFontHeight(font);
+}
+
+Clay_Dimensions ui_text_measure(Clay_StringSlice text, Clay_TextElementConfig *config, void *userdata) {
+    UiText *ui = userdata;
+    Clay_Dimensions dims = {0};
+    if (ui == NULL || text.length < 0) {
+        return dims;
+    }
+    float w = 0.0f;
+    float h = 0.0f;
+    ui_text_measure_px(ui, config->fontId, str_make(text.chars, (size_t)text.length), &w, &h);
+    dims.width = w / ui->density;
+    dims.height = h / ui->density;
+    return dims;
+}
+
+static Uint8 ui_color_channel(float value) {
+    if (value <= 0.0f) {
+        return 0;
+    }
+    return (value >= 255.0f) ? 255 : (Uint8)value;
+}
+
+void ui_text_draw_px(UiText *text, uint16_t font_id, StrSlice str, Clay_Color color, float x, float y) {
+    if (str.len == 0) {
+        return;
+    }
+    // Reuse the shaped TTF_Text for unchanged strings: creating one re-runs
+    // shaping and rebuilds draw sequences. Glyph bitmaps are cached by
+    // SDL_ttf's atlas either way. Color is applied at draw time, so it is
+    // not part of the key.
+    uint16_t font_key = (font_id < FONT_ID_COUNT) ? font_id : FONT_ID_BODY;
+    TTF_Text *line = text_cache_get(text->cache, font_key, str);
+    bool is_cached = (line != NULL);
+    if (!is_cached) {
+        line = TTF_CreateText(text->engine, ui_text_font(text, font_key), str.ptr, str.len);
+        if (line == NULL) {
+            return;
+        }
+        is_cached = (text_cache_put(text->cache, font_key, str, line) == ERR_OK);
+    }
+    TTF_SetTextColor(line, ui_color_channel(color.r), ui_color_channel(color.g),
+                     ui_color_channel(color.b), ui_color_channel(color.a));
+    TTF_DrawRendererText(line, x, y);
+    if (!is_cached) {
+        TTF_DestroyText(line);  // Too long to cache (e.g. a long draft).
+    }
+}
+
+TextCacheStats ui_text_cache_stats(const UiText *text) {
+    return text_cache_stats(text->cache);
+}

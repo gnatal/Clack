@@ -1,0 +1,135 @@
+cmake_minimum_required(VERSION 3.24)
+project(clack VERSION 0.1.0 LANGUAGES C)
+
+# ---------------------------------------------------------------------------
+# Build profiles
+#   Debug   : -O0 -g + AddressSanitizer + UndefinedBehaviorSanitizer (default)
+#   Release : -O2 + hardening flags, no sanitizers
+# Strict warnings are mandatory in every profile (see CLAUDE.md §1).
+# ---------------------------------------------------------------------------
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
+endif()
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(CLACK_SANITIZE "Enable ASan + UBSan (on by default for Debug)" ON)
+
+set(CLACK_WARNINGS
+    -Wall -Wextra -Werror -Wshadow -Wconversion -Wswitch
+    -Wstrict-prototypes -Wmissing-prototypes -Wformat=2
+)
+
+set(CLACK_SANITIZERS -fsanitize=address,undefined -fno-omit-frame-pointer
+                     -fno-sanitize-recover=undefined)
+
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND CLACK_SANITIZE)
+    add_compile_options(${CLACK_SANITIZERS})
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    add_compile_options(-fstack-protector-strong -D_FORTIFY_SOURCE=2)
+endif()
+
+# Every first-party target gets the strict warning set through this helper.
+function(clack_strict target)
+    target_compile_options(${target} PRIVATE ${CLACK_WARNINGS})
+    # POSIX APIs (pthreads, sockets, localtime_r, clock_gettime).
+    target_compile_definitions(${target} PRIVATE _POSIX_C_SOURCE=200809L _DARWIN_C_SOURCE)
+endfunction()
+
+# ---------------------------------------------------------------------------
+# Dependencies
+# ---------------------------------------------------------------------------
+find_package(Threads REQUIRED)
+find_package(SQLite3 REQUIRED)
+find_package(SDL3 CONFIG REQUIRED)
+find_package(SDL3_ttf CONFIG REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
+
+# ---------------------------------------------------------------------------
+# Libraries (one per module, mirroring the dependency rules in CLAUDE.md §2)
+# ---------------------------------------------------------------------------
+add_library(clack_core STATIC
+    src/core/arena.c
+    src/core/err.c
+    src/core/log.c
+    src/core/queue.c
+    src/core/str.c
+)
+target_include_directories(clack_core PUBLIC src)
+target_link_libraries(clack_core PUBLIC Threads::Threads)
+clack_strict(clack_core)
+
+add_library(clack_crypto STATIC src/crypto/crypto.c)
+target_link_libraries(clack_crypto PUBLIC clack_core PRIVATE PkgConfig::SODIUM)
+clack_strict(clack_crypto)
+
+add_library(clack_net STATIC src/net/protocol.c src/net/transport.c)
+target_link_libraries(clack_net PUBLIC clack_core clack_crypto)
+clack_strict(clack_net)
+
+add_library(clack_db STATIC src/db/db.c src/db/store.c)
+target_link_libraries(clack_db PUBLIC clack_core PRIVATE SQLite3::SQLite3)
+clack_strict(clack_db)
+
+# Pure (SDL-free) UI logic, split out so it can be unit tested headlessly.
+add_library(clack_ui_logic STATIC src/ui/input_edit.c src/ui/text_cache.c)
+# SDL is used only for SDL_murmur3_32 (no window/video code in this library).
+target_link_libraries(clack_ui_logic PUBLIC clack_core SDL3::SDL3)
+clack_strict(clack_ui_logic)
+
+# Clay is third-party: compiled in its own TU with warnings silenced, and its
+# header is exposed as a SYSTEM include so it cannot trip -Werror in our code.
+add_library(clay STATIC src/ui/clay_impl.c)
+target_include_directories(clay SYSTEM PUBLIC third_party)
+target_compile_options(clay PRIVATE -w)
+
+# ---------------------------------------------------------------------------
+# Application
+# ---------------------------------------------------------------------------
+add_executable(clack
+    src/main.c
+    src/cli.c
+    src/ui/app.c
+    src/ui/render.c
+    src/ui/text.c
+    src/ui/view.c
+    src/ui/components/chat_feed.c
+    src/ui/components/input_bar.c
+    src/ui/components/status_bar.c
+)
+target_link_libraries(clack PRIVATE
+    clack_core clack_crypto clack_net clack_db clack_ui_logic clay
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf
+)
+clack_strict(clack)
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+enable_testing()
+
+function(clack_test name source)
+    add_executable(${name} ${source})
+    target_include_directories(${name} PRIVATE tests)
+    target_link_libraries(${name} PRIVATE ${ARGN})
+    clack_strict(${name})
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+clack_test(test_arena      tests/unit/test_arena.c      clack_core)
+clack_test(test_str        tests/unit/test_str.c        clack_core)
+clack_test(test_queue      tests/unit/test_queue.c      clack_core)
+clack_test(test_protocol   tests/unit/test_protocol.c   clack_net PkgConfig::SODIUM)
+clack_test(test_crypto     tests/unit/test_crypto.c     clack_crypto)
+clack_test(test_db         tests/unit/test_db.c         clack_db)
+clack_test(test_input_edit tests/unit/test_input_edit.c clack_ui_logic)
+clack_test(test_text_cache tests/unit/test_text_cache.c clack_ui_logic)
+clack_test(test_p2p        tests/integration/test_p2p.c clack_net)
+set_tests_properties(test_p2p PROPERTIES TIMEOUT 60)
