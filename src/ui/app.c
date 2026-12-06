@@ -44,7 +44,7 @@ const char *app_status_label(const AppState *state) {
     return "";
 }
 
-static void app_send_command(AppState *state, NetCommand *cmd) {
+void app_send_command(AppState *state, NetCommand *cmd) {
     ErrCode err = transport_send(state->transport, cmd);
     if (err != ERR_OK) {
         net_command_release(cmd);
@@ -160,6 +160,8 @@ static void app_show_message(AppState *state, const NetEvent *evt, bool was_at_b
     msg.author = app_user_name(state, msg.author_id);
     msg.body = str_make(evt->data.message.text, evt->data.message.text_len);
     msg.sent_at_ms = evt->data.message.sent_at_ms;
+    msg.has_attachment = evt->data.message.has_attachment;
+    msg.attachment = evt->data.message.attachment;
     if (mw_insert(window, &msg, MW_TRIM_OLDEST) == MW_INSERTED && was_at_bottom) {
         state->should_scroll_to_bottom = true;
     }
@@ -180,6 +182,8 @@ static void app_on_message(AppState *state, const NetEvent *evt) {
     row.author_id = evt->data.message.author_id;
     row.body = str_make(evt->data.message.text, evt->data.message.text_len);
     row.sent_at_ms = evt->data.message.sent_at_ms;
+    row.has_attachment = evt->data.message.has_attachment;
+    row.attachment = evt->data.message.attachment;
     app_log_store_error(store_insert_message(state->store, &row));
 
     if (channel->id == state->active_channel_id) {
@@ -245,7 +249,7 @@ static void app_on_disconnected(AppState *state, const NetEvent *evt) {
     }
 }
 
-static void app_apply_net_event(AppState *state, const NetEvent *evt) {
+static void app_apply_net_event(AppState *state, NetEvent *evt) {
     switch (evt->type) {
     case NET_EVT_SECURED:
         state->conn_status = CONN_STATUS_AUTHENTICATING;
@@ -253,6 +257,7 @@ static void app_apply_net_event(AppState *state, const NetEvent *evt) {
         break;
     case NET_EVT_WELCOME:
         app_on_welcome(state, evt);
+        app_media_on_connection_change(state, true);
         break;
     case NET_EVT_USER: {
         StrSlice name = str_from_cstr(evt->data.user.name);
@@ -272,7 +277,17 @@ static void app_apply_net_event(AppState *state, const NetEvent *evt) {
     case NET_EVT_SEND_FAILED:
         app_notice(state, "Not sent: %s.", err_str(evt->data.send_failed.reason));
         break;
-    case NET_EVT_DISCONNECTED: app_on_disconnected(state, evt); break;
+    case NET_EVT_DISCONNECTED:
+        app_on_disconnected(state, evt);
+        app_media_on_connection_change(state, false);
+        break;
+    case NET_EVT_TRANSFER_PROGRESS:
+    case NET_EVT_UPLOAD_DONE:
+    case NET_EVT_UPLOAD_FAILED:
+    case NET_EVT_BLOB_FETCHED:
+    case NET_EVT_BLOB_FAILED:
+        app_media_on_net_event(state, evt);  // May take ownership of fetched bytes.
+        break;
     }
     state->needs_redraw = true;
 }
@@ -292,6 +307,8 @@ static void app_merge_page(AppState *state, const StorePage *page, MwTrimSide si
         }
         msg.body = store_page_body(page, i);
         msg.sent_at_ms = page->rows[i].sent_at_ms;
+        msg.has_attachment = page->rows[i].has_attachment;
+        msg.attachment = page->rows[i].attachment;
         mw_insert(&state->window, &msg, side);
     }
 }
@@ -359,6 +376,7 @@ void app_drain_events(AppState *state) {
     }
     app_drain_pages(state, &scratch);
     arena_reset(&scratch);
+    app_media_drain(state);
 }
 
 // ===========================================================================
@@ -382,6 +400,7 @@ static bool app_store_heights(AppState *state, const FeedLayoutInfo *info) {
 }
 
 void app_feed_after_layout(AppState *state, const FeedLayoutInfo *info) {
+    app_media_after_layout(state, info);
     if (app_store_heights(state, info)) {
         // Estimates were replaced by real heights: lay out again, keeping
         // either the bottom or the first visible message in place.
@@ -516,12 +535,14 @@ static void app_open_first_channel(AppState *state) {
     }
 }
 
-ErrCode app_init(AppState *state, const AppConfig *config, AppWakeFn wake_fn, void *wake_userdata) {
-    if (state == NULL || config == NULL) {
+ErrCode app_init(AppState *state, const AppConfig *config, SDL_Renderer *renderer, AppWakeFn wake_fn,
+                 void *wake_userdata) {
+    if (state == NULL || config == NULL || renderer == NULL) {
         return ERR_INVALID_ARG;
     }
     memset(state, 0, sizeof(*state));
     state->config = *config;
+    state->renderer = renderer;
     input_edit_clear(&state->input);
     input_edit_clear(&state->modal_input);
     ErrCode err = dir_init(&state->dir);
@@ -531,6 +552,9 @@ ErrCode app_init(AppState *state, const AppConfig *config, AppWakeFn wake_fn, vo
     DbSession session = {0};
     if (err == ERR_OK) {
         err = app_open_storage(state, &session, wake_fn, wake_userdata);
+    }
+    if (err == ERR_OK) {
+        err = app_media_init(state, wake_fn, wake_userdata);
     }
     if (err == ERR_OK) {
         err = app_start_network(state, &session, wake_fn, wake_userdata);
@@ -549,6 +573,7 @@ void app_shutdown(AppState *state) {
     }
     // Network first so no new messages arrive, then flush pending writes.
     transport_stop(&state->transport);
+    app_media_shutdown(state);
     store_stop(&state->store);
     mw_destroy(&state->window);
     dir_destroy(&state->dir);

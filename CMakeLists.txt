@@ -51,12 +51,17 @@ find_package(SDL3 CONFIG REQUIRED)
 find_package(SDL3_ttf CONFIG REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
+# FFmpeg decodes images, audio and video (Part 3). Imported targets make its
+# headers SYSTEM includes, so they cannot trip -Werror in our code.
+pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
+    libavformat libavcodec libavutil libswscale libswresample)
 
 # ---------------------------------------------------------------------------
 # Libraries (one per module, mirroring the dependency rules in CLAUDE.md §2)
 # ---------------------------------------------------------------------------
 add_library(clack_core STATIC
     src/core/arena.c
+    src/core/attachment.c
     src/core/err.c
     src/core/log.c
     src/core/queue.c
@@ -70,9 +75,28 @@ add_library(clack_crypto STATIC src/crypto/crypto.c)
 target_link_libraries(clack_crypto PUBLIC clack_core PRIVATE PkgConfig::SODIUM)
 clack_strict(clack_crypto)
 
-add_library(clack_net STATIC src/net/protocol.c src/net/link.c src/net/transport.c)
+add_library(clack_net STATIC src/net/protocol.c src/net/link.c src/net/transport.c src/net/transfer.c)
 target_link_libraries(clack_net PUBLIC clack_core clack_crypto)
 clack_strict(clack_net)
+
+# Media (Part 3): sniffing, the content-addressed cache, FFmpeg decoding, the
+# worker pool and the audio/video player. Depends on core, crypto (SHA-256
+# content addressing), FFmpeg and SDL (audio output only); never on ui/.
+add_library(clack_media STATIC
+    src/media/sniff.c
+    src/media/cache.c
+    src/media/ff_source.c
+    src/media/decode.c
+    src/media/worker.c
+    src/media/player.c
+)
+target_link_libraries(clack_media PUBLIC clack_core clack_crypto $<LINK_ONLY:SDL3::SDL3> PRIVATE PkgConfig::FFMPEG)
+# SDL3's usage requirements add the shared Homebrew prefix as a plain -I
+# path, which would make FFmpeg's headers (found there too) trip -Wconversion.
+# Link SDL3 only, and take its headers as SYSTEM includes.
+target_include_directories(clack_media SYSTEM PRIVATE
+    $<TARGET_PROPERTY:SDL3::SDL3,INTERFACE_INCLUDE_DIRECTORIES>)
+clack_strict(clack_media)
 
 add_library(clack_db STATIC src/db/db.c src/db/store.c)
 target_link_libraries(clack_db PUBLIC clack_core PRIVATE SQLite3::SQLite3)
@@ -85,6 +109,7 @@ add_library(clack_ui_logic STATIC
     src/ui/directory.c
     src/ui/message_window.c
     src/ui/virtual_list.c
+    src/ui/media_table.c
 )
 # SDL is used only for SDL_murmur3_32 (no window/video code in this library).
 target_link_libraries(clack_ui_logic PUBLIC clack_core clack_net SDL3::SDL3)
@@ -104,6 +129,8 @@ add_library(clack_hub STATIC
     server/server_db.c
     server/hub.c
     server/hub_proto.c
+    server/hub_blob.c
+    server/blob_store.c
 )
 target_include_directories(clack_hub PUBLIC server)
 target_link_libraries(clack_hub PUBLIC clack_core clack_crypto clack_net PRIVATE SQLite3::SQLite3)
@@ -129,6 +156,7 @@ add_executable(clack
     src/ui/text.c
     src/ui/view.c
     src/ui/app_input.c
+    src/ui/app_media.c
     src/ui/components/chat_feed.c
     src/ui/components/channel_header.c
     src/ui/components/input_bar.c
@@ -137,7 +165,7 @@ add_executable(clack
     src/ui/components/sidebar.c
 )
 target_link_libraries(clack PRIVATE
-    clack_core clack_crypto clack_net clack_db clack_ui_logic clay
+    clack_core clack_crypto clack_net clack_db clack_media clack_ui_logic clay
     SDL3::SDL3 SDL3_ttf::SDL3_ttf
 )
 clack_strict(clack)
@@ -158,6 +186,7 @@ endfunction()
 clack_test(test_arena      tests/unit/test_arena.c      clack_core)
 clack_test(test_str        tests/unit/test_str.c        clack_core)
 clack_test(test_queue      tests/unit/test_queue.c      clack_core)
+clack_test(test_attachment tests/unit/test_attachment.c clack_core)
 clack_test(test_protocol   tests/unit/test_protocol.c   clack_net PkgConfig::SODIUM)
 clack_test(test_crypto     tests/unit/test_crypto.c     clack_crypto)
 clack_test(test_db         tests/unit/test_db.c         clack_db)
@@ -167,5 +196,39 @@ clack_test(test_directory  tests/unit/test_directory.c  clack_ui_logic)
 clack_test(test_message_window tests/unit/test_message_window.c clack_ui_logic)
 clack_test(test_virtual_list   tests/unit/test_virtual_list.c   clack_ui_logic)
 clack_test(test_rate_limit tests/unit/test_rate_limit.c clack_hub)
-clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net)
+clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net clack_crypto)
 set_tests_properties(test_hub PROPERTIES TIMEOUT 120)
+clack_test(test_media_decode tests/unit/test_media_decode.c clack_media PkgConfig::SODIUM)
+target_compile_definitions(test_media_decode PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
+set_tests_properties(test_media_decode PROPERTIES TIMEOUT 300)
+clack_test(test_media_table tests/unit/test_media_table.c clack_ui_logic)
+clack_test(test_media_player tests/unit/test_media_player.c clack_media SDL3::SDL3)
+target_compile_definitions(test_media_player PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
+set_tests_properties(test_media_player PROPERTIES TIMEOUT 120)
+
+# ---------------------------------------------------------------------------
+# Fuzzing (Part 3): media decoders and the wire protocol.
+#   Replay drivers are always built and run by ctest over the fixtures.
+#   -DCLACK_FUZZ=ON additionally builds libFuzzer binaries (needs an LLVM
+#   clang with -fsanitize=fuzzer; Apple's clang does not ship it).
+# ---------------------------------------------------------------------------
+option(CLACK_FUZZ "Build libFuzzer targets" OFF)
+
+function(clack_fuzz name source)
+    add_executable(${name}_replay ${source} tests/fuzz/replay_main.c)
+    target_link_libraries(${name}_replay PRIVATE ${ARGN} clack_media)
+    clack_strict(${name}_replay)
+    if(CLACK_FUZZ)
+        add_executable(${name} ${source})
+        target_link_libraries(${name} PRIVATE ${ARGN})
+        target_compile_options(${name} PRIVATE -fsanitize=fuzzer)
+        target_link_options(${name} PRIVATE -fsanitize=fuzzer)
+        clack_strict(${name})
+    endif()
+endfunction()
+
+clack_fuzz(fuzz_media    tests/fuzz/fuzz_media.c    clack_media)
+clack_fuzz(fuzz_protocol tests/fuzz/fuzz_protocol.c clack_net)
+add_test(NAME fuzz_media_replay COMMAND fuzz_media_replay ${CMAKE_SOURCE_DIR}/tests/fixtures/media)
+add_test(NAME fuzz_protocol_replay COMMAND fuzz_protocol_replay ${CMAKE_SOURCE_DIR}/tests/fixtures/protocol)
+set_tests_properties(fuzz_media_replay PROPERTIES TIMEOUT 300)

@@ -12,6 +12,7 @@
 
 #define DEFAULT_PORT       7200u
 #define DEFAULT_DB_PATH    "clack-server.db"
+#define DEFAULT_BLOB_DIR   "clack-server-blobs"
 #define DEFAULT_RATE_BURST 20u
 #define DEFAULT_RATE_PER_S 5u
 
@@ -32,11 +33,13 @@ static void server_print_usage(const char *program) {
             "Options:\n"
             "  --port <n>           TCP port (default %u; 0 = any free port)\n"
             "  --db <path>          Server database (default %s)\n"
+            "  --blob-dir <path>    Attachment storage directory (default %s)\n"
             "  --local              Listen on 127.0.0.1 only\n"
             "  --rate-burst <n>     Per-user burst of posts/invites/creates (default %u)\n"
             "  --rate-per-sec <n>   Per-user sustained rate (default %u)\n"
             "  --help               Show this help\n",
-            program, DEFAULT_PORT, DEFAULT_DB_PATH, DEFAULT_RATE_BURST, DEFAULT_RATE_PER_S);
+            program, DEFAULT_PORT, DEFAULT_DB_PATH, DEFAULT_BLOB_DIR, DEFAULT_RATE_BURST,
+            DEFAULT_RATE_PER_S);
 }
 
 static bool server_parse_u32(const char *text, uint32_t min, uint32_t max, uint32_t *out) {
@@ -59,6 +62,10 @@ static bool server_apply_option(const char *flag, const char *value, HubConfig *
     }
     if (strcmp(flag, "--db") == 0 && value[0] != '\0') {
         config->db_path = value;
+        return true;
+    }
+    if (strcmp(flag, "--blob-dir") == 0 && value[0] != '\0') {
+        config->blob_dir = value;
         return true;
     }
     if (strcmp(flag, "--rate-burst") == 0) {
@@ -108,6 +115,7 @@ int main(int argc, char **argv) {
     HubConfig config = {0};
     config.port = DEFAULT_PORT;
     config.db_path = DEFAULT_DB_PATH;
+    config.blob_dir = DEFAULT_BLOB_DIR;
     config.user_rate.burst = DEFAULT_RATE_BURST;
     config.user_rate.per_second = DEFAULT_RATE_PER_S;
     int parse = server_parse_args(argc, argv, &config);

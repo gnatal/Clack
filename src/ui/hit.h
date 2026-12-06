@@ -15,11 +15,16 @@ typedef enum {
     UI_HIT_MODAL_CANCEL,
     UI_HIT_MODAL_BACKDROP,  // Outside the dialog: dismisses it.
     UI_HIT_MODAL_PANEL,     // Inside the dialog but on nothing clickable.
+    UI_HIT_ATTACH,          // The composer's attach button.
+    UI_HIT_MEDIA_PLAY,      // index = feed window row; play / pause.
+    UI_HIT_MEDIA_SCRUB,     // index = row; fraction = position along the bar.
+    UI_HIT_MEDIA_SAVE,      // index = row.
 } UiHitKind;
 
 typedef struct {
     UiHitKind kind;
     uint32_t index;
+    float fraction;  // 0..1 across the element (UI_HIT_MEDIA_SCRUB).
 } UiHit;
 
 #endif

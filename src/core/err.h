@@ -34,6 +34,12 @@ typedef enum {
     ERR_RATE_LIMITED,
     ERR_LIMIT_REACHED,
     ERR_SLOW_CONSUMER,
+    // Attachments and media (Part 3).
+    ERR_INTEGRITY,           // Content does not match its SHA-256 digest.
+    ERR_TOO_LARGE,           // File, image or media over a hard cap.
+    ERR_BUSY,                // A transfer of that kind is already running.
+    ERR_NO_SUCH_BLOB,        // Unknown blob, or one you may not download.
+    ERR_UNSUPPORTED_FORMAT,  // Not a media format we decode.
 } ErrCode;
 
 // Human-readable name for logs and UI notices. Never returns NULL.

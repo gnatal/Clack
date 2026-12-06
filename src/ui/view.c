@@ -90,8 +90,29 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
         hit.kind = UI_HIT_MODAL_PANEL;
     } else if (ui_id_is(id, MODAL_BACKDROP_ID)) {
         hit.kind = UI_HIT_MODAL_BACKDROP;
+    } else if (ui_id_is(id, INPUT_BAR_ATTACH_ID)) {
+        hit.kind = UI_HIT_ATTACH;
+    } else if (ui_id_is(id, CHAT_FEED_MEDIA_PLAY_ID) || ui_id_is(id, CHAT_FEED_MEDIA_BOX_ID)) {
+        hit.kind = UI_HIT_MEDIA_PLAY;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, CHAT_FEED_MEDIA_SCRUB_ID)) {
+        hit.kind = UI_HIT_MEDIA_SCRUB;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, CHAT_FEED_MEDIA_SAVE_ID)) {
+        hit.kind = UI_HIT_MEDIA_SAVE;
+        hit.index = id.offset;
     }
     return hit;
+}
+
+// Where along an element's width the pointer is, 0..1.
+static float ui_hit_fraction(Clay_ElementId id, float x) {
+    Clay_ElementData data = Clay_GetElementData(id);
+    if (!data.found || data.boundingBox.width <= 0.0f) {
+        return 0.0f;
+    }
+    float f = (x - data.boundingBox.x) / data.boundingBox.width;
+    return (f < 0.0f) ? 0.0f : ((f > 1.0f) ? 1.0f : f);
 }
 
 // Lower kinds in this order win: a button inside the modal panel beats the
@@ -100,6 +121,10 @@ static int ui_hit_priority(UiHitKind kind) {
     switch (kind) {
     case UI_HIT_MODAL_SUBMIT:
     case UI_HIT_MODAL_CANCEL:
+    case UI_HIT_ATTACH:
+    case UI_HIT_MEDIA_PLAY:
+    case UI_HIT_MEDIA_SCRUB:
+    case UI_HIT_MEDIA_SAVE:
     case UI_HIT_CHANNEL:
     case UI_HIT_NEW_CHANNEL:
     case UI_HIT_INVITE:         return 3;
@@ -110,11 +135,15 @@ static int ui_hit_priority(UiHitKind kind) {
     return 0;
 }
 
-UiHit ui_hit_test(void) {
+UiHit ui_hit_test(float x, float y) {
+    (void)y;  // Clay already resolved the pointer; only scrub bars need x.
     UiHit best = {0};
     Clay_ElementIdArray ids = Clay_GetPointerOverIds();
     for (int32_t i = 0; i < ids.length; i++) {
         UiHit hit = ui_hit_classify(ids.internalArray[i]);
+        if (hit.kind == UI_HIT_MEDIA_SCRUB) {
+            hit.fraction = ui_hit_fraction(ids.internalArray[i], x);
+        }
         if (ui_hit_priority(hit.kind) > ui_hit_priority(best.kind)) {
             best = hit;
         }

@@ -65,9 +65,11 @@ static void test_hello_roundtrip_and_rejects(void) {
     CHECK(memcmp(decoded, key, sizeof(key)) == 0);
     CHECK(proto_hello_decode(bytes_make(buf, len - 1), decoded) == ERR_MALFORMED_PACKET);
 
-    buf[4] = 3;  // Future version.
+    buf[4] = PROTO_VERSION + 1;  // Future version.
     CHECK(proto_hello_decode(bytes_make(buf, len), decoded) == ERR_UNSUPPORTED_VERSION);
     buf[4] = 1;  // Part 1 peers are refused too.
+    CHECK(proto_hello_decode(bytes_make(buf, len), decoded) == ERR_UNSUPPORTED_VERSION);
+    buf[4] = 2;  // Part 2 peers cannot speak the attachment packets.
     CHECK(proto_hello_decode(bytes_make(buf, len), decoded) == ERR_UNSUPPORTED_VERSION);
     buf[4] = PROTO_VERSION;
     buf[0] = 'X';  // Wrong magic.
@@ -117,7 +119,8 @@ static void test_auth_and_welcome_roundtrip(void) {
 
     in.data.auth.has_token = false;  // First login: no token bytes on the wire.
     size_t len = 0;
-    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK && len == 1 + 1 + 11 + 1);
+    // type, name length, name, token flag, purpose.
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK && len == 1 + 1 + 11 + 1 + 1);
 
     Packet welcome = {0};
     welcome.type = PACKET_WELCOME;
@@ -244,13 +247,126 @@ static void test_decode_rejects_malformed(void) {
     CHECK(proto_packet_decode(bytes_make(empty_auth, sizeof(empty_auth)), up, &out) == ERR_MALFORMED_PACKET);
     uint8_t bad_flag[4] = {PACKET_AUTH, 1, 'a', 2};
     CHECK(proto_packet_decode(bytes_make(bad_flag, sizeof(bad_flag)), up, &out) == ERR_MALFORMED_PACKET);
-    uint8_t ok_auth[4] = {PACKET_AUTH, 1, 'a', 0};
+    uint8_t ok_auth[5] = {PACKET_AUTH, 1, 'a', 0, PROTO_AUTH_DATA};
     CHECK(proto_packet_decode(bytes_make(ok_auth, sizeof(ok_auth)), up, &out) == ERR_OK);
+    CHECK(out.data.auth.purpose == PROTO_AUTH_DATA);
+    uint8_t bad_purpose[5] = {PACKET_AUTH, 1, 'a', 0, 7};
+    CHECK(proto_packet_decode(bytes_make(bad_purpose, sizeof(bad_purpose)), up, &out) == ERR_MALFORMED_PACKET);
 
     // ERROR with an unknown code.
     uint8_t err_pkt[10] = {PACKET_ERROR, 99};
     CHECK(proto_packet_decode(bytes_make(err_pkt, sizeof(err_pkt)), PROTO_DIR_TO_CLIENT, &out) ==
           ERR_MALFORMED_PACKET);
+}
+
+// ===========================================================================
+// Protocol v3: attachments and blob transfer
+// ===========================================================================
+
+static Attachment make_attachment(void) {
+    Attachment att = {0};
+    memset(att.sha256, 0x5C, sizeof(att.sha256));
+    att.size = 123456;
+    att.kind = ATTACH_KIND_IMAGE;
+    att.width = 640;
+    att.height = 480;
+    CHECK(attachment_set_name(&att, str_from_cstr("holiday photo.png")));
+    return att;
+}
+
+static void test_attachment_packets_roundtrip(void) {
+    static uint8_t buf[PROTO_MAX_PACKET_BYTES];
+    Packet in = {0};
+    in.type = PACKET_SEND_ATTACHMENT;
+    in.data.send_attachment.channel_id = 9;
+    in.data.send_attachment.text = str_from_cstr("");  // A caption is optional.
+    in.data.send_attachment.attachment = make_attachment();
+    Packet out = {0};
+    CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    const Attachment *got = &out.data.send_attachment.attachment;
+    CHECK(out.type == PACKET_SEND_ATTACHMENT && got->size == 123456 && got->kind == ATTACH_KIND_IMAGE);
+    CHECK(got->width == 640 && got->height == 480 && got->sha256[31] == 0x5C);
+    CHECK(str_equals(attachment_name(got), str_from_cstr("holiday photo.png")));
+
+    Packet msg = {0};
+    msg.type = PACKET_MESSAGE;
+    msg.data.message.message_id = 4;
+    msg.data.message.channel_id = 9;
+    msg.data.message.author_id = 2;
+    msg.data.message.text = str_from_cstr("look");
+    msg.data.message.has_attachment = true;
+    msg.data.message.attachment = make_attachment();
+    CHECK(roundtrip(&msg, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.message.has_attachment && out.data.message.attachment.size == 123456);
+    size_t len = 0;
+    CHECK(proto_packet_encode(&msg, buf, sizeof(buf), &len) == ERR_OK);
+    CHECK(len == proto_message_packet_bytes(4, &msg.data.message.attachment));
+
+    // An empty message is only valid when it carries a file.
+    msg.data.message.text = str_from_cstr("");
+    msg.data.message.has_attachment = false;
+    CHECK(proto_packet_encode(&msg, buf, sizeof(buf), &len) != ERR_OK);
+}
+
+static void test_attachment_rejects_bad_fields(void) {
+    static uint8_t buf[PROTO_MAX_PACKET_BYTES];
+    Packet in = {0};
+    in.type = PACKET_SEND_ATTACHMENT;
+    in.data.send_attachment.channel_id = 9;
+    in.data.send_attachment.text = str_from_cstr("");
+    in.data.send_attachment.attachment = make_attachment();
+    size_t len = 0;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
+    Packet out = {0};
+    // type, channel, caption length (empty), digest, size: then the kind byte.
+    size_t kind_at = 1 + 8 + 2 + 32 + 8;
+    buf[kind_at] = 9;
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+    buf[kind_at] = ATTACH_KIND_IMAGE;
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_OK);
+    // A path separator smuggled into the display name.
+    buf[len - 5] = '/';
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+    // Encoder refuses what the decoder would refuse.
+    in.data.send_attachment.attachment.size = (uint64_t)ATTACH_MAX_BYTES + 1u;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    in.data.send_attachment.attachment = make_attachment();
+    memcpy(in.data.send_attachment.attachment.name, "..", 3);
+    in.data.send_attachment.attachment.name_len = 2;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+}
+
+static void test_blob_chunks_are_bounded(void) {
+    static uint8_t buf[PROTO_MAX_PACKET_BYTES];
+    static uint8_t data[PROTO_BLOB_CHUNK_BYTES + 1];
+    memset(data, 0xEE, sizeof(data));
+    Packet in = {0};
+    in.type = PACKET_BLOB_DATA;
+    memset(in.data.blob_data.sha256, 1, PROTO_SHA256_BYTES);
+    in.data.blob_data.total = 100000;
+    in.data.blob_data.offset = 99000;
+    in.data.blob_data.data = bytes_make(data, 1000);
+    Packet out = {0};
+    CHECK(roundtrip(&in, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.blob_data.data.len == 1000 && out.data.blob_data.offset == 99000);
+    size_t len = 0;
+    in.data.blob_data.data = bytes_make(data, 1001);  // Runs past the total.
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    in.data.blob_data.offset = 0;
+    in.data.blob_data.data = bytes_make(data, sizeof(data));  // Over the chunk cap.
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    in.data.blob_data.data = bytes_make(data, 0);  // Empty chunk.
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+
+    Packet put = {0};
+    put.type = PACKET_BLOB_PUT;
+    put.data.blob_put.size = (uint64_t)ATTACH_MAX_BYTES + 1u;  // Over the file cap.
+    CHECK(proto_packet_encode(&put, buf, sizeof(buf), &len) != ERR_OK);
+    put.data.blob_put.size = ATTACH_MAX_BYTES;
+    CHECK(roundtrip(&put, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    // Blob packets only travel in their own direction.
+    CHECK(proto_packet_encode(&put, buf, sizeof(buf), &len) == ERR_OK);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
 }
 
 // Deterministic garbage: whatever the bytes, decoding must fail cleanly or
@@ -297,6 +413,9 @@ int main(void) {
     RUN_TEST(test_auth_and_welcome_roundtrip);
     RUN_TEST(test_small_packets_roundtrip);
     RUN_TEST(test_names_are_strict);
+    RUN_TEST(test_attachment_packets_roundtrip);
+    RUN_TEST(test_attachment_rejects_bad_fields);
+    RUN_TEST(test_blob_chunks_are_bounded);
     RUN_TEST(test_encode_rejects_invalid_input);
     RUN_TEST(test_decode_rejects_malformed);
     RUN_TEST(test_decode_random_garbage);

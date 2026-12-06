@@ -1,0 +1,301 @@
+#include "blob_store.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "core/log.h"
+#include "crypto/crypto.h"
+
+#define BLOB_PATH_BYTES 1024u
+#define BLOB_TMP_PREFIX "tmp-"
+#define BLOB_TMP_RANDOM_BYTES 8u
+
+_Static_assert(ATTACH_SHA256_BYTES == CRYPTO_SHA256_BYTES, "digest size mismatch");
+
+struct BlobStore {
+    char dir[BLOB_PATH_BYTES];
+};
+
+struct BlobWriter {
+    int fd;
+    uint8_t sha256[ATTACH_SHA256_BYTES];
+    uint64_t size;
+    uint64_t written;
+    CryptoSha256 *hash;
+    char tmp_path[BLOB_PATH_BYTES];
+    char final_path[BLOB_PATH_BYTES];
+};
+
+// ===========================================================================
+// Paths
+// ===========================================================================
+
+static ErrCode blob_path(const BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],
+                         char out[BLOB_PATH_BYTES]) {
+    char hex[ATTACH_HEX_CHARS + 1];
+    attachment_hex(sha256, hex);
+    int n = snprintf(out, BLOB_PATH_BYTES, "%s/%s", store->dir, hex);
+    return (n > 0 && (size_t)n < BLOB_PATH_BYTES) ? ERR_OK : ERR_BUFFER_TOO_SMALL;
+}
+
+// A unique temp name: the digest alone is not enough when two users upload
+// the same file at the same time.
+static ErrCode blob_tmp_path(const BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],
+                             char out[BLOB_PATH_BYTES]) {
+    char hex[ATTACH_HEX_CHARS + 1];
+    attachment_hex(sha256, hex);
+    uint8_t random[ATTACH_SHA256_BYTES] = {0};
+    crypto_random_bytes(random, BLOB_TMP_RANDOM_BYTES);
+    char random_hex[ATTACH_HEX_CHARS + 1];
+    attachment_hex(random, random_hex);
+    random_hex[BLOB_TMP_RANDOM_BYTES * 2u] = '\0';
+    int n = snprintf(out, BLOB_PATH_BYTES, "%s/" BLOB_TMP_PREFIX "%s-%s", store->dir, hex, random_hex);
+    return (n > 0 && (size_t)n < BLOB_PATH_BYTES) ? ERR_OK : ERR_BUFFER_TOO_SMALL;
+}
+
+// ===========================================================================
+// Store
+// ===========================================================================
+
+// Deletes leftovers from uploads interrupted by a crash.
+static void blob_store_sweep_tmp(const BlobStore *store) {
+    DIR *dir = opendir(store->dir);
+    if (dir == NULL) {
+        return;
+    }
+    struct dirent *entry = NULL;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strncmp(entry->d_name, BLOB_TMP_PREFIX, sizeof(BLOB_TMP_PREFIX) - 1u) != 0) {
+            continue;
+        }
+        char path[BLOB_PATH_BYTES];
+        int n = snprintf(path, sizeof(path), "%s/%s", store->dir, entry->d_name);
+        if (n > 0 && (size_t)n < sizeof(path)) {
+            unlink(path);
+        }
+    }
+    closedir(dir);
+}
+
+ErrCode blob_store_open(const char *dir, BlobStore **out_store) {
+    if (dir == NULL || dir[0] == '\0' || out_store == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    size_t len = strlen(dir);
+    // Room for "/<64 hex>" or "/tmp-<hex>-<random>" after the directory.
+    if (len + 1u + 4u + ATTACH_HEX_CHARS + 1u + BLOB_TMP_RANDOM_BYTES * 2u + 1u > BLOB_PATH_BYTES) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    if (mkdir(dir, S_IRWXU) < 0 && errno != EEXIST) {
+        LOG_ERROR("could not create blob directory (errno %d)", errno);
+        return ERR_IO;
+    }
+    struct stat st = {0};
+    if (stat(dir, &st) < 0 || !S_ISDIR(st.st_mode)) {
+        return ERR_IO;
+    }
+    chmod(dir, S_IRWXU);  // Attachments are private to the hub's account.
+    BlobStore *store = calloc(1, sizeof(*store));
+    if (store == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    memcpy(store->dir, dir, len + 1u);
+    blob_store_sweep_tmp(store);
+    *out_store = store;
+    return ERR_OK;
+}
+
+void blob_store_close(BlobStore **store) {
+    if (store == NULL || *store == NULL) {
+        return;
+    }
+    free(*store);
+    *store = NULL;
+}
+
+ErrCode blob_store_stat(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],
+                        uint64_t *out_size) {
+    if (store == NULL || sha256 == NULL || out_size == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    char path[BLOB_PATH_BYTES];
+    ErrCode err = blob_path(store, sha256, path);
+    if (err != ERR_OK) {
+        return err;
+    }
+    struct stat st = {0};
+    if (lstat(path, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+        return ERR_NOT_FOUND;
+    }
+    *out_size = (uint64_t)st.st_size;
+    return ERR_OK;
+}
+
+// ===========================================================================
+// Writer
+// ===========================================================================
+
+ErrCode blob_writer_begin(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],
+                          uint64_t size, BlobWriter **out_writer) {
+    if (store == NULL || sha256 == NULL || out_writer == NULL || size == 0 || size > ATTACH_MAX_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    BlobWriter *w = calloc(1, sizeof(*w));
+    if (w == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    w->fd = -1;
+    memcpy(w->sha256, sha256, ATTACH_SHA256_BYTES);
+    w->size = size;
+    ErrCode err = blob_path(store, sha256, w->final_path);
+    if (err == ERR_OK) {
+        err = blob_tmp_path(store, sha256, w->tmp_path);
+    }
+    if (err == ERR_OK) {
+        err = crypto_sha256_create(&w->hash);
+    }
+    if (err == ERR_OK) {
+        w->fd = open(w->tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR);
+        err = (w->fd >= 0) ? ERR_OK : ERR_IO;
+    }
+    if (err != ERR_OK) {
+        blob_writer_abort(&w);
+        return err;
+    }
+    *out_writer = w;
+    return ERR_OK;
+}
+
+static ErrCode blob_write_all(int fd, const uint8_t *data, size_t len) {
+    size_t done = 0;
+    while (done < len) {
+        ssize_t n = write(fd, &data[done], len - done);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            return ERR_IO;
+        }
+        done += (size_t)n;
+    }
+    return ERR_OK;
+}
+
+ErrCode blob_writer_append(BlobWriter *writer, uint64_t offset, ByteSlice data) {
+    if (writer == NULL || data.ptr == NULL || data.len == 0) {
+        return ERR_INVALID_ARG;
+    }
+    if (offset != writer->written || data.len > writer->size - writer->written) {
+        return ERR_INTEGRITY;
+    }
+    ErrCode err = blob_write_all(writer->fd, data.ptr, data.len);
+    if (err != ERR_OK) {
+        return err;
+    }
+    crypto_sha256_update(writer->hash, data);
+    writer->written += data.len;
+    return ERR_OK;
+}
+
+uint64_t blob_writer_written(const BlobWriter *writer) {
+    return writer->written;
+}
+
+uint64_t blob_writer_size(const BlobWriter *writer) {
+    return writer->size;
+}
+
+ErrCode blob_writer_finish(BlobWriter **writer) {
+    if (writer == NULL || *writer == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    BlobWriter *w = *writer;
+    uint8_t digest[ATTACH_SHA256_BYTES];
+    crypto_sha256_final(w->hash, digest);
+    ErrCode err = ERR_OK;
+    if (w->written != w->size || !attachment_sha_equal(digest, w->sha256)) {
+        err = ERR_INTEGRITY;
+    }
+    // Durable before visible: a crash must never publish a torn file.
+    if (err == ERR_OK && fsync(w->fd) < 0) {
+        err = ERR_IO;
+    }
+    if (err == ERR_OK && rename(w->tmp_path, w->final_path) < 0) {
+        err = ERR_IO;
+    }
+    if (err == ERR_OK) {
+        w->tmp_path[0] = '\0';  // Published: nothing to delete.
+    }
+    blob_writer_abort(writer);
+    return err;
+}
+
+void blob_writer_abort(BlobWriter **writer) {
+    if (writer == NULL || *writer == NULL) {
+        return;
+    }
+    BlobWriter *w = *writer;
+    if (w->fd >= 0) {
+        close(w->fd);
+        w->fd = -1;
+    }
+    if (w->tmp_path[0] != '\0') {
+        unlink(w->tmp_path);
+    }
+    crypto_sha256_destroy(&w->hash);
+    free(w);
+    *writer = NULL;
+}
+
+// ===========================================================================
+// Reader
+// ===========================================================================
+
+ErrCode blob_store_open_read(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],
+                             int *out_fd, uint64_t *out_size) {
+    if (store == NULL || sha256 == NULL || out_fd == NULL || out_size == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    char path[BLOB_PATH_BYTES];
+    ErrCode err = blob_path(store, sha256, path);
+    if (err != ERR_OK) {
+        return err;
+    }
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        return ERR_NOT_FOUND;
+    }
+    struct stat st = {0};
+    bool is_ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 &&
+                 (uint64_t)st.st_size <= ATTACH_MAX_BYTES;
+    if (!is_ok) {
+        close(fd);
+        return ERR_NOT_FOUND;
+    }
+    *out_fd = fd;
+    *out_size = (uint64_t)st.st_size;
+    return ERR_OK;
+}
+
+ErrCode blob_store_read_at(int fd, uint64_t offset, uint8_t *buffer, size_t len, size_t *out_read) {
+    if (fd < 0 || buffer == NULL || out_read == NULL || offset > (uint64_t)INT64_MAX) {
+        return ERR_INVALID_ARG;
+    }
+    for (;;) {
+        ssize_t n = pread(fd, buffer, len, (off_t)offset);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n < 0) {
+            return ERR_IO;
+        }
+        *out_read = (size_t)n;
+        return ERR_OK;
+    }
+}

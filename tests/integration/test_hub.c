@@ -8,6 +8,8 @@
 //     on reconnect, with no duplicates. Set CLACK_BACKFILL_GAP_S=60 to run
 //     the full 60-second scenario from the plan (default: 1 s).
 //   * Rate limiting, presence, and hostile raw-socket clients.
+//   * Attachments (Part 3): upload/download over the data link, digest
+//     verification, proof of possession and membership-based access.
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -20,6 +22,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "crypto/crypto.h"
 #include "hub.h"
 #include "net/link.h"
 #include "net/transport.h"
@@ -40,6 +43,7 @@ typedef struct {
     Hub *hub;
     pthread_t thread;
     uint16_t port;
+    char blob_dir[256];
 } HubRunner;
 
 static void *hub_thread_main(void *arg) {
@@ -47,11 +51,33 @@ static void *hub_thread_main(void *arg) {
     return NULL;
 }
 
+// Every hub gets a fresh, private blob directory under $TMPDIR.
+static bool runner_make_blob_dir(HubRunner *r) {
+    const char *tmp = getenv("TMPDIR");
+    int n = snprintf(r->blob_dir, sizeof(r->blob_dir), "%s/clack-test-blobs-XXXXXX",
+                     (tmp != NULL && tmp[0] != '\0') ? tmp : "/tmp");
+    return n > 0 && (size_t)n < sizeof(r->blob_dir) && mkdtemp(r->blob_dir) != NULL;
+}
+
+static void runner_remove_blob_dir(HubRunner *r) {
+    char cmd[400];
+    // Only ever a directory this test created with mkdtemp.
+    int n = snprintf(cmd, sizeof(cmd), "rm -rf '%s'", r->blob_dir);
+    if (n > 0 && (size_t)n < sizeof(cmd) && strstr(r->blob_dir, "clack-test-blobs-") != NULL) {
+        int ignored = system(cmd);
+        (void)ignored;
+    }
+}
+
 static bool runner_start(HubRunner *r, uint32_t burst, uint32_t per_second) {
+    if (!runner_make_blob_dir(r)) {
+        return false;
+    }
     HubConfig config = {0};
     config.port = 0;
     config.is_loopback_only = true;
     config.db_path = ":memory:";
+    config.blob_dir = r->blob_dir;
     config.user_rate.burst = burst;
     config.user_rate.per_second = per_second;
     if (hub_create(&config, &r->hub) != ERR_OK) {
@@ -65,6 +91,7 @@ static void runner_stop(HubRunner *r) {
     hub_request_stop(r->hub);
     pthread_join(r->thread, NULL);
     hub_destroy(&r->hub);
+    runner_remove_blob_dir(r);
 }
 
 // ===========================================================================
@@ -97,6 +124,17 @@ typedef struct {
     bool last_will_retry;
     uint64_t watch_user_id;  // Presence of this user is tracked below.
     int watch_online;        // -1 unknown, 0 offline, 1 online.
+    // Attachments.
+    uint32_t uploads_done;
+    uint32_t uploads_failed;
+    ErrCode last_upload_error;
+    uint32_t attachments_seen;
+    Attachment last_attachment;
+    uint32_t fetches_done;
+    uint32_t fetches_failed;
+    ErrCode last_fetch_error;
+    uint8_t *fetched;  // Last fetched blob (owned).
+    uint64_t fetched_size;
 } Client;
 
 static int64_t now_ms(void) {
@@ -162,6 +200,10 @@ static void client_on_message(Client *c, const NetEvent *evt) {
     if (ch == NULL) {
         return;
     }
+    if (evt->data.message.has_attachment) {
+        c->attachments_seen++;
+        c->last_attachment = evt->data.message.attachment;
+    }
     uint64_t id = evt->data.message.message_id;
     if (id <= ch->last_id) {
         ch->duplicates++;
@@ -194,7 +236,7 @@ static void client_on_disconnect(Client *c, const NetEvent *evt) {
     }
 }
 
-static void client_on_event(Client *c, const NetEvent *evt) {
+static void client_on_event(Client *c, NetEvent *evt) {
     switch (evt->type) {
     case NET_EVT_WELCOME:
         c->user_id = evt->data.welcome.user_id;
@@ -217,9 +259,28 @@ static void client_on_event(Client *c, const NetEvent *evt) {
         c->last_error = evt->data.server_error.code;
         c->rate_limited += (evt->data.server_error.code == ERR_RATE_LIMITED) ? 1u : 0u;
         break;
+    case NET_EVT_UPLOAD_DONE:
+        c->uploads_done++;
+        break;
+    case NET_EVT_UPLOAD_FAILED:
+        c->uploads_failed++;
+        c->last_upload_error = evt->data.transfer.reason;
+        break;
+    case NET_EVT_BLOB_FETCHED:
+        free(c->fetched);
+        c->fetched = evt->data.blob.bytes;  // Take ownership.
+        c->fetched_size = evt->data.blob.size;
+        evt->data.blob.bytes = NULL;
+        c->fetches_done++;
+        break;
+    case NET_EVT_BLOB_FAILED:
+        c->fetches_failed++;
+        c->last_fetch_error = evt->data.transfer.reason;
+        break;
     case NET_EVT_SECURED:
     case NET_EVT_MEMBER:
     case NET_EVT_SEND_FAILED:
+    case NET_EVT_TRANSFER_PROGRESS:
         break;
     }
 }
@@ -250,6 +311,8 @@ static void client_init(Client *c, const char *name) {
 
 static void client_stop(Client *c) {
     transport_stop(&c->transport);
+    free(c->fetched);
+    c->fetched = NULL;
 }
 
 static void client_send(Client *c, uint64_t channel_id, const char *text) {
@@ -735,6 +798,254 @@ static void test_hostile_clients_are_dropped(void) {
     runner_stop(&hub);
 }
 
+// --- Attachments (Part 3) ----------------------------------------------------
+
+static Attachment make_attachment(const uint8_t *data, size_t len, const char *name) {
+    Attachment att = {0};
+    crypto_sha256(bytes_make(data, len), att.sha256);
+    att.size = len;
+    att.kind = ATTACH_KIND_FILE;
+    CHECK(attachment_set_name(&att, str_from_cstr(name)));
+    return att;
+}
+
+// Uploads `data` described by `att` (which may lie about the digest).
+static void client_upload(Client *c, uint64_t channel_id, const Attachment *att, const uint8_t *data) {
+    uint8_t *copy = malloc((size_t)att->size);
+    CHECK(copy != NULL);
+    memcpy(copy, data, (size_t)att->size);
+    NetCommand cmd = {0};
+    CHECK(net_command_make_upload(channel_id, att, &copy, &cmd) == ERR_OK);
+    CHECK(copy == NULL);  // Ownership moved into the command.
+    client_command(c, &cmd);
+}
+
+static void client_fetch(Client *c, const Attachment *att) {
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_FETCH_BLOB;
+    memcpy(cmd.data.fetch_blob.sha256, att->sha256, ATTACH_SHA256_BYTES);
+    cmd.data.fetch_blob.size = att->size;
+    client_command(c, &cmd);
+}
+
+static bool cond_upload_seen(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    uint32_t want = *(const uint32_t *)arg;
+    return cs[0].uploads_done >= want && cs[1].attachments_seen >= want;
+}
+
+static bool cond_uploads_settled(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    return cs[0].uploads_done + cs[0].uploads_failed >= *(const uint32_t *)arg;
+}
+
+static bool cond_second_fetch_settled(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    return cs[1].fetches_done + cs[1].fetches_failed >= *(const uint32_t *)arg;
+}
+
+static bool cond_second_upload_settled(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    return cs[1].uploads_done + cs[1].uploads_failed >= *(const uint32_t *)arg;
+}
+
+static bool cond_second_has(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    Tracked *ch = client_channel_named(&cs[1], arg);
+    return ch != NULL && ch->is_synced;
+}
+
+static void connect_pair(Client cs[2], uint16_t port) {
+    client_init(&cs[0], "alice");
+    client_init(&cs[1], "bob");
+    client_connect(&cs[0], port);
+    client_connect(&cs[1], port);
+    size_t one = 1;
+    CHECK(wait_for(cs, 2, cond_all_synced, &one));
+}
+
+static void test_attachment_upload_and_download(void) {
+    HubRunner hub = {0};
+    CHECK(runner_start(&hub, 100, 100));
+    Client cs[2];
+    connect_pair(cs, hub.port);
+    uint64_t general = client_channel_named(&cs[0], "general")->id;
+
+    // Several chunks plus a partial one.
+    size_t len = 3u * PROTO_BLOB_CHUNK_BYTES + 7u;
+    uint8_t *data = malloc(len);
+    CHECK(data != NULL);
+    crypto_random_bytes(data, len);
+    Attachment att = make_attachment(data, len, "report.bin");
+    client_upload(&cs[0], general, &att, data);
+    uint32_t one = 1;
+    CHECK(wait_for(cs, 2, cond_upload_seen, &one));
+    CHECK(attachment_sha_equal(cs[1].last_attachment.sha256, att.sha256));
+    CHECK(cs[1].last_attachment.size == len);
+    CHECK(strcmp(cs[1].last_attachment.name, "report.bin") == 0);
+
+    client_fetch(&cs[1], &att);
+    CHECK(wait_for(cs, 2, cond_second_fetch_settled, &one));
+    CHECK(cs[1].fetches_done == 1 && cs[1].fetched_size == len);
+    CHECK(cs[1].fetched != NULL && memcmp(cs[1].fetched, data, len) == 0);
+
+    // Re-posting a blob alice already uploaded skips the bytes and still posts.
+    client_upload(&cs[0], general, &att, data);
+    uint32_t two = 2;
+    CHECK(wait_for(cs, 2, cond_upload_seen, &two));
+    free(data);
+    client_stop(&cs[0]);
+    client_stop(&cs[1]);
+    runner_stop(&hub);
+}
+
+// Raw authenticated session for requests the transport would never send.
+typedef struct {
+    bool is_welcomed;
+    bool has_error;
+    ProtoError error;
+} RawCtx;
+
+static ErrCode raw_on_packet(void *ctx, const Packet *p) {
+    RawCtx *r = ctx;
+    if (p->type == PACKET_WELCOME) {
+        r->is_welcomed = true;
+    } else if (p->type == PACKET_ERROR) {
+        r->has_error = true;
+        r->error = p->data.error.code;
+    } else if (p->type == PACKET_BLOB_ERROR) {
+        r->has_error = true;
+        r->error = p->data.blob_error.code;
+    }
+    return ERR_OK;
+}
+
+static void raw_send_auth(Link *link, const Client *who, ProtoAuthPurpose purpose, bool with_token) {
+    Packet auth = {0};
+    auth.type = PACKET_AUTH;
+    auth.data.auth.name = str_from_cstr(who->name);
+    auth.data.auth.has_token = with_token && who->has_token;
+    memcpy(auth.data.auth.token, who->token, sizeof(auth.data.auth.token));
+    auth.data.auth.purpose = purpose;
+    CHECK(link_send_packet(link, &auth) == ERR_OK);
+}
+
+// Handshake, AUTH, then `request` once welcomed. Returns the link's final
+// status: ERR_OK if still open at the deadline or after an error reply.
+static ErrCode raw_session(uint16_t port, const Client *who, ProtoAuthPurpose purpose, bool with_token,
+                           const Packet *request, RawCtx *ctx) {
+    int fd = raw_connect(port);
+    CHECK(fd >= 0 && link_configure_socket(fd) == ERR_OK);
+    Link *link = NULL;
+    CHECK(link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, 128 * 1024, link_now_ms(), &link) ==
+          ERR_OK);
+    LinkHandlers handlers = {.on_secured = NULL, .on_packet = raw_on_packet, .ctx = ctx};
+    bool has_authed = false;
+    bool has_sent = false;
+    ErrCode err = ERR_OK;
+    int64_t deadline = now_ms() + 3000;
+    while (err == ERR_OK && now_ms() < deadline && !ctx->has_error) {
+        link_flush(link);
+        struct pollfd pfd = {.fd = fd, .events = POLLIN};
+        if (poll(&pfd, 1, 20) > 0) {
+            err = link_read(link, &handlers);
+        }
+        if (err == ERR_OK && link_is_secure(link) && !has_authed) {
+            raw_send_auth(link, who, purpose, with_token);
+            has_authed = true;
+        }
+        if (err == ERR_OK && ctx->is_welcomed && !has_sent && request != NULL) {
+            CHECK(link_send_packet(link, request) == ERR_OK);
+            has_sent = true;
+        }
+    }
+    link_destroy(&link);
+    return err;
+}
+
+static void test_blob_access_control(void) {
+    HubRunner hub = {0};
+    CHECK(runner_start(&hub, 100, 100));
+    Client cs[2];
+    connect_pair(cs, hub.port);
+    client_create_channel(&cs[0], "vault");
+    CHECK(wait_for(cs, 2, cond_owner_has, "vault"));
+    uint64_t vault = client_channel_named(&cs[0], "vault")->id;
+    uint64_t general = client_channel_named(&cs[1], "general")->id;
+
+    uint8_t data[5000];
+    crypto_random_bytes(data, sizeof(data));
+    Attachment att = make_attachment(data, sizeof(data), "secret.pdf");
+    client_upload(&cs[0], vault, &att, data);
+    uint32_t one = 1;
+    CHECK(wait_for(cs, 2, cond_uploads_settled, &one) && cs[0].uploads_done == 1);
+
+    // Bob is not in #vault: the blob does not exist as far as he can tell.
+    client_fetch(&cs[1], &att);
+    CHECK(wait_for(cs, 2, cond_second_fetch_settled, &one));
+    CHECK(cs[1].fetches_done == 0 && cs[1].last_fetch_error == ERR_NO_SUCH_BLOB);
+
+    // Knowing the digest is not proof of possession: he cannot post it.
+    Packet post = {0};
+    post.type = PACKET_SEND_ATTACHMENT;
+    post.data.send_attachment.channel_id = general;
+    post.data.send_attachment.text = str_make("", 0);
+    post.data.send_attachment.attachment = att;
+    RawCtx raw = {0};
+    CHECK(raw_session(hub.port, &cs[1], PROTO_AUTH_CHAT, true, &post, &raw) == ERR_OK);
+    CHECK(raw.has_error && raw.error == PROTO_ERR_NO_SUCH_BLOB);
+
+    // Nor can he claim it by uploading different bytes under its digest.
+    uint8_t forged[5000];
+    crypto_random_bytes(forged, sizeof(forged));
+    client_upload(&cs[1], general, &att, forged);
+    CHECK(wait_for(cs, 2, cond_second_upload_settled, &one));
+    CHECK(cs[1].uploads_done == 0 && cs[1].last_upload_error == ERR_INTEGRITY);
+
+    // Once invited to #vault, the same request succeeds.
+    client_invite(&cs[0], vault, "bob");
+    CHECK(wait_for(cs, 2, cond_second_has, "vault"));
+    client_fetch(&cs[1], &att);
+    uint32_t two = 2;
+    CHECK(wait_for(cs, 2, cond_second_fetch_settled, &two));
+    CHECK(cs[1].fetches_done == 1 && cs[1].fetched_size == sizeof(data) &&
+          memcmp(cs[1].fetched, data, sizeof(data)) == 0);
+    client_stop(&cs[0]);
+    client_stop(&cs[1]);
+    runner_stop(&hub);
+}
+
+static void test_data_link_rules(void) {
+    HubRunner hub = {0};
+    CHECK(runner_start(&hub, 100, 100));
+    Client alice = {0};
+    client_init(&alice, "alice");
+    client_connect(&alice, hub.port);
+    CHECK(wait_for(&alice, 1, cond_all_welcomed, NULL));
+
+    // Blob packets on a chat connection are a protocol violation.
+    Packet get = {0};
+    get.type = PACKET_BLOB_GET;
+    RawCtx chat = {0};
+    CHECK(raw_session(hub.port, &alice, PROTO_AUTH_CHAT, true, &get, &chat) == ERR_PEER_CLOSED);
+
+    // A data connection never registers anyone and needs the token.
+    RawCtx no_token = {0};
+    raw_session(hub.port, &alice, PROTO_AUTH_DATA, false, NULL, &no_token);
+    CHECK(!no_token.is_welcomed && no_token.has_error && no_token.error == PROTO_ERR_AUTH_FAILED);
+
+    // Chat packets on a data connection are a protocol violation too.
+    Packet text = {0};
+    text.type = PACKET_SEND_TEXT;
+    text.data.send_text.channel_id = 1;
+    text.data.send_text.text = str_from_cstr("wrong link");
+    RawCtx data = {0};
+    CHECK(raw_session(hub.port, &alice, PROTO_AUTH_DATA, true, &text, &data) == ERR_PEER_CLOSED);
+    CHECK(data.is_welcomed);
+    client_stop(&alice);
+    runner_stop(&hub);
+}
+
 int main(void) {
     if (crypto_init() != ERR_OK) {
         return 1;
@@ -745,6 +1056,9 @@ int main(void) {
     RUN_TEST(test_presence);
     RUN_TEST(test_rate_limit_per_user);
     RUN_TEST(test_hostile_clients_are_dropped);
+    RUN_TEST(test_attachment_upload_and_download);
+    RUN_TEST(test_blob_access_control);
+    RUN_TEST(test_data_link_rules);
     RUN_TEST(test_offline_client_backfills_without_duplicates);
     RUN_TEST(test_fifty_clients_five_channels);
     return test_finish("hub");

@@ -1,12 +1,16 @@
-# Clack Client Architecture (Part 2: Channels)
+# Clack Client Architecture (Part 3: Media)
 
 The hub is described in [`server_architecture.md`](server_architecture.md),
-the wire format in [`protocol_v2.md`](protocol_v2.md), and both databases in
-[`db_schema.md`](db_schema.md).
+the wire format in [`protocol_v2.md`](protocol_v2.md) and
+[`protocol_v3.md`](protocol_v3.md), both databases in
+[`db_schema.md`](db_schema.md), and attachments (worker decoding, caches,
+playback, codecs) in [`media_pipeline.md`](media_pipeline.md).
 
 ## 1. Threads and ownership
 
-The client runs three threads. No mutable state is shared between them: they
+The client runs four kinds of threads: main, network, store, and (Part 3)
+two media workers plus one player thread while a file plays. No mutable
+state is shared between them: they
 exchange **messages** through bounded, mutex-protected queues
 (`core/queue.c`). Each item is copied in by value, and any heap buffer it
 carries changes owner with it.
@@ -33,6 +37,12 @@ carries changes owner with it.
 | Main    | `AppState`, SDL window and renderer, fonts, Clay, arenas | `SDL_WaitEventTimeout` only |
 | Network | Socket, `Link` (keys, 64 KiB RX and 256 KiB TX buffers), session token | `poll()` (woken by a self-pipe) |
 | Store   | `DbContext` (SQLite handle and prepared statements) | `queue_pop_wait` |
+| Media workers (2) | Nothing long-lived; each job's buffers | `queue_pop_wait` (jobs), file I/O |
+| Player  | FFmpeg contexts of the playing file, picture slots | Its own mutex/condition variable |
+
+The network thread also serves the **data link**, a second hub connection
+for attachment bytes (`net/transfer.c`). It never hashes or touches the
+disk: downloads are handed to a media worker for verification.
 
 **The main thread never blocks on I/O.** The one exception is startup: before
 the window loop, the client reads the directory (users, channels, memberships
@@ -45,13 +55,16 @@ the store thread for good.
    store thread. The wait is 0 when a redraw or an event backlog is pending.
 2. `app_drain_events`: fold up to 2,048 `NetEvent`s into `AppState` (the rest
    wait for the next iteration, so a backfill burst cannot freeze a frame),
-   then every finished `StorePage`.
+   then every finished `StorePage`, then media worker results (thumbnails
+   become textures). The player is ticked, and idle textures are trimmed.
 3. If `needs_redraw` is set: restore the feed anchor if one is set, then Clay
    lays out from `AppState` (read-only), `ui_render` draws, and the frame
    arena is reset.
 4. After present: `ui_feed_layout_info` reports the real heights of the rows
    just drawn, and `app_feed_after_layout` caches them and requests the next
-   history page when the viewport nears an edge of the loaded window.
+   history page when the viewport nears an edge of the loaded window. It also
+   requests thumbnails for attachments just drawn and marks their textures
+   as in use (LRU).
 
 ### Client state (`AppState`)
 
@@ -59,6 +72,8 @@ the store thread for good.
 | ----- | ------ | ---------- |
 | `dir` | `ui/directory.c` (pure, unit-tested) | Users (by id), channels (sidebar order, with unread counts, last read id and sync state) and memberships. Fixed capacity |
 | `window` | `ui/message_window.c` (pure, unit-tested) | The loaded slice of the active channel: at most 1,000 **contiguous** messages, with `has_older` and `has_newer` flags |
+| `media` | `ui/media_table.c` (pure, unit-tested) | Per-attachment state and GPU texture, LRU-bounded to 96 MiB |
+| `uploads`, `playback` | `ui/app_media.c` | Files being sent (progress) and the one file playing |
 | `conn_status`, `notice`, `modal`... | `ui/app.c` | Connection state and UI state |
 
 ### Reducer rules (`app.c`)
@@ -114,7 +129,8 @@ history (`--bench-frames 3000`, macOS, 120 Hz display):
 | Directory | `Directory` tables, one `calloc` each at full capacity | Whole run | Users (4,096), channels (256), memberships (32,768) |
 | View / Channel | `MessageWindow`: two arenas sized for 1,000 maximum-size messages | `mw_reset` on channel switch. On trim, survivors are copied to the other arena and the old one is reset in one call | `ChatMessage[]`, every author and body string |
 | Frame | `MainCtx.frame` (1 MiB) | `arena_reset` after each rendered frame | Formatted strings, row-height arrays, `UiCustom` payloads |
-| Explicit heap | `malloc`/`free`, single owner | Ownership moves with the queue item | `NetCommand`/`NetEvent` text, `StorePage` results (freed by the UI after merging) |
+| Explicit heap | `malloc`/`free`, single owner | Ownership moves with the queue item | `NetCommand`/`NetEvent` text, `StorePage` results (freed by the UI after merging), upload and download bytes (≤ 25 MB each), decoded thumbnails |
+| Explicit heap / LRU | `MediaTable` (textures), `MediaPlayer` | 96 MiB texture budget, idle textures dropped after 30 s; player freed when another file plays | GPU textures of thumbnails, video picture slots |
 | SQLite | Owned by the store thread | Whole run | Durable cache (WAL mode) |
 
 Arena rules (`core/arena.c`): one allocation per arena, which never grows;
@@ -128,8 +144,10 @@ hundred elements.
 ## 4. Module dependency graph
 
 ```
-core  ◀── crypto ◀── net (protocol, link, transport)
-  ▲                   ▲            ▲
+core  ◀── crypto ◀── net (protocol, link, transport, transfer)
+  ▲         ▲         ▲            ▲
+  │         └── media (sniff, cache, decode, worker, player; FFmpeg + SDL audio)
+  │                   ▲            ▲
   ├────── db (db.c, store.c)       └── server/ (hub, server_db, rate_limit)
   │                   │
   └── ui/{directory, message_window, virtual_list, input_edit}   (pure, SDL-free, unit-tested)
@@ -140,12 +158,17 @@ core  ◀── crypto ◀── net (protocol, link, transport)
 ```
 
 * `core/` depends only on the C standard library plus pthreads.
+* `media/` depends on `core/` and, as a deliberate exception, on `crypto/`
+  for SHA-256 (the same rule as `net/` → `crypto/`): content addressing
+  must use libsodium, never a hand-rolled hash.
+* `ui/app_media.c` is part of the wiring layer, alongside `app.c` and
+  `app_input.c`.
 * `ui/components/*` and `ui/view.c` read `AppState` and never include db or
   socket headers.
 * The hub reuses `net/link.c` and `net/protocol.c`. Encoding and validation
   are the same code on both ends.
 
-## 5. Security posture (Part 2)
+## 5. Security posture (Parts 2 and 3)
 
 | Risk | Mitigation | Verified by |
 | ---- | ---------- | ----------- |
@@ -158,6 +181,11 @@ core  ◀── crypto ◀── net (protocol, link, transport)
 | Path traversal | Default DB file name built only from validated `[A-Za-z0-9._-]` names and host | Code review |
 | Secrets in logs | Tokens and bodies never logged; tokens wiped after use | Code review |
 | Tampered local DB | Rows re-validated when read; a DB bound to another account or server is refused | `test_db`, manual |
+| Hostile media files | Sandboxed FFmpeg input (memory only, deny-all `io_open`), demuxer/codec whitelists, dimension caps before allocation, stream cap | `test_media_decode`, `test_media_player`, fuzz replays |
+| Decompression bombs | 16384 px per side / 40 Mpx checked before decoding; 25 MB file cap before allocating | `bomb.png` fixture |
+| Path traversal via file names | Blobs stored by SHA-256 hex only; display names validated (no separators, no `..`) | `test_attachment`, `test_protocol` |
+| Substituted downloads | Digest verified before anything is cached or decoded | `test_hub` (forged upload), `test_media_decode` (cache) |
+| Reading others' files | Hub serves a blob only to its owner or members of a channel it was posted in; same error as "unknown" | `test_hub` (blob access control) |
 
 ### Known limitations (deliberately deferred)
 

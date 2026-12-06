@@ -30,6 +30,11 @@ const char *err_str(ErrCode code) {
     case ERR_RATE_LIMITED:        return "rate limited: slow down";
     case ERR_LIMIT_REACHED:       return "server limit reached";
     case ERR_SLOW_CONSUMER:       return "connection too slow to keep up";
+    case ERR_INTEGRITY:           return "file is corrupted (digest mismatch)";
+    case ERR_TOO_LARGE:           return "file too large";
+    case ERR_BUSY:                return "another transfer is in progress";
+    case ERR_NO_SUCH_BLOB:        return "file not available";
+    case ERR_UNSUPPORTED_FORMAT:  return "unsupported file format";
     }
     return "unknown error";
 }

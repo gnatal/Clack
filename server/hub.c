@@ -200,7 +200,8 @@ static void hub_conn_destroy(Hub *hub, HubConn **conn_ptr) {
         link_flush(conn->link);
     }
     link_destroy(&conn->link);
-    if (conn->user_index >= 0) {
+    hub_conn_release_transfers(conn);
+    if (conn->user_index >= 0 && !conn->is_data) {
         HubUser *user = &hub->users[conn->user_index];
         user->online_count--;
         if (user->online_count == 0) {
@@ -223,6 +224,7 @@ static void hub_accept_one(Hub *hub, int fd) {
     }
     int64_t now = link_now_ms();
     conn->user_index = -1;
+    conn->download_fd = -1;
     // The whole handshake plus AUTH must finish in this window, so idle
     // sockets cannot hold connection slots.
     conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;
@@ -308,6 +310,7 @@ static void hub_flush_all(Hub *hub) {
             continue;
         }
         hub_pump_bootstrap(hub, conn);
+        hub_pump_download(hub, conn);
         if (link_has_pending_tx(conn->link)) {
             ErrCode err = link_flush(conn->link);
             if (err != ERR_OK) {
@@ -344,6 +347,10 @@ static int hub_poll_timeout(const Hub *hub, int64_t now) {
         bool is_booting = conn->user_index >= 0 && conn->boot_phase != BOOT_DONE;
         if (is_booting && !link_has_pending_tx(conn->link)) {
             wait = 0;  // Bootstrap can make progress right away.
+        }
+        if (hub_conn_has_download_work(conn) &&
+            link_tx_free(conn->link) >= LINK_MAX_WIRE_PACKET_BYTES) {
+            wait = 0;  // More of a download fits in the buffer now.
         }
     }
     return (wait < 0) ? 0 : (int)wait;
@@ -446,7 +453,7 @@ static ErrCode hub_open_wake_pipe(Hub *hub) {
 }
 
 ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
-    if (config == NULL || out_hub == NULL || config->db_path == NULL ||
+    if (config == NULL || out_hub == NULL || config->db_path == NULL || config->blob_dir == NULL ||
         config->user_rate.burst == 0 || config->user_rate.per_second == 0) {
         return ERR_INVALID_ARG;
     }
@@ -468,6 +475,9 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     }
     if (err == ERR_OK) {
         err = hub_load_state(hub);
+    }
+    if (err == ERR_OK) {
+        err = blob_store_open(config->blob_dir, &hub->blobs);
     }
     if (err == ERR_OK) {
         err = hub_open_wake_pipe(hub);
@@ -509,6 +519,7 @@ void hub_destroy(Hub **hub_ptr) {
     Hub *hub = *hub_ptr;
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         link_destroy(&hub->conns[i]->link);
+        hub_conn_release_transfers(hub->conns[i]);
         free(hub->conns[i]);
         hub->conns[i] = NULL;
     }
@@ -517,6 +528,7 @@ void hub_destroy(Hub **hub_ptr) {
     hub_close_fd(&hub->wake_read_fd);
     hub_close_fd(&hub->wake_write_fd);
     sdb_close(&hub->db);
+    blob_store_close(&hub->blobs);
     free(hub->users);
     hub->users = NULL;
     free(hub->channels);

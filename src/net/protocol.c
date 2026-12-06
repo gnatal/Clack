@@ -63,6 +63,15 @@ static bool reader_u16(Reader *r, uint16_t *out) {
     return true;
 }
 
+static bool reader_u32(Reader *r, uint32_t *out) {
+    const uint8_t *p = NULL;
+    if (!reader_take(r, 4, &p)) {
+        return false;
+    }
+    *out = be_get_u32(p);
+    return true;
+}
+
 static bool reader_u64(Reader *r, uint64_t *out) {
     const uint8_t *p = NULL;
     if (!reader_take(r, 8, &p)) {
@@ -120,6 +129,18 @@ bool proto_text_is_valid(StrSlice text) {
     return utf8_is_valid(text.ptr, text.len) && !str_has_control_chars(text, true);
 }
 
+bool proto_caption_is_valid(StrSlice text) {
+    return text.len == 0 || proto_text_is_valid(text);
+}
+
+size_t proto_message_packet_bytes(size_t text_len, const Attachment *attachment_or_null) {
+    size_t bytes = 1u + 8u * 4u + 2u + text_len + 1u;
+    if (attachment_or_null != NULL) {
+        bytes += PROTO_ATTACHMENT_MAX_BYTES - ATTACH_MAX_NAME_BYTES + attachment_or_null->name_len;
+    }
+    return bytes;
+}
+
 ErrCode proto_error_to_err(ProtoError code) {
     switch (code) {
     case PROTO_ERR_NAME_TAKEN:     return ERR_NAME_TAKEN;
@@ -129,6 +150,10 @@ ErrCode proto_error_to_err(ProtoError code) {
     case PROTO_ERR_CHANNEL_EXISTS: return ERR_ALREADY_EXISTS;
     case PROTO_ERR_RATE_LIMITED:   return ERR_RATE_LIMITED;
     case PROTO_ERR_LIMIT_REACHED:  return ERR_LIMIT_REACHED;
+    case PROTO_ERR_BLOB_INVALID:   return ERR_INTEGRITY;
+    case PROTO_ERR_TOO_LARGE:      return ERR_TOO_LARGE;
+    case PROTO_ERR_BUSY:           return ERR_BUSY;
+    case PROTO_ERR_NO_SUCH_BLOB:   return ERR_NO_SUCH_BLOB;
     }
     return ERR_MALFORMED_PACKET;
 }
@@ -141,12 +166,16 @@ ProtoError proto_error_from_err(ErrCode err) {
     case ERR_ALREADY_EXISTS: return PROTO_ERR_CHANNEL_EXISTS;
     case ERR_RATE_LIMITED:   return PROTO_ERR_RATE_LIMITED;
     case ERR_LIMIT_REACHED:  return PROTO_ERR_LIMIT_REACHED;
+    case ERR_INTEGRITY:      return PROTO_ERR_BLOB_INVALID;
+    case ERR_TOO_LARGE:      return PROTO_ERR_TOO_LARGE;
+    case ERR_BUSY:           return PROTO_ERR_BUSY;
+    case ERR_NO_SUCH_BLOB:   return PROTO_ERR_NO_SUCH_BLOB;
     default:                 return PROTO_ERR_FORBIDDEN;
     }
 }
 
 static bool proto_error_is_known(uint8_t code) {
-    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_LIMIT_REACHED;
+    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_NO_SUCH_BLOB;
 }
 
 // --- Frames -----------------------------------------------------------------
@@ -257,6 +286,13 @@ static void writer_u16(Writer *w, uint16_t value) {
     }
 }
 
+static void writer_u32(Writer *w, uint32_t value) {
+    uint8_t *slot = writer_claim(w, 4);
+    if (slot != NULL) {
+        be_put_u32(slot, value);
+    }
+}
+
 static void writer_u64(Writer *w, uint64_t value) {
     uint8_t *slot = writer_claim(w, 8);
     if (slot != NULL) {
@@ -284,13 +320,74 @@ static void writer_token(Writer *w, bool has_token, const uint8_t token[PROTO_TO
     }
 }
 
+// Text whose length the caller validated (<= PROTO_MAX_TEXT_BYTES); may be empty.
+static void writer_text(Writer *w, StrSlice text) {
+    writer_u16(w, (uint16_t)text.len);
+    writer_bytes(w, text.ptr, text.len);
+}
+
+static void writer_attachment(Writer *w, const Attachment *att) {
+    writer_bytes(w, att->sha256, PROTO_SHA256_BYTES);
+    writer_u64(w, att->size);
+    writer_u8(w, (uint8_t)att->kind);
+    writer_u16(w, att->width);
+    writer_u16(w, att->height);
+    writer_u32(w, att->duration_ms);
+    writer_name(w, attachment_name(att));
+}
+
+// Chunk payload whose length the caller validated (1..PROTO_BLOB_CHUNK_BYTES).
+static void writer_chunk(Writer *w, ByteSlice data) {
+    writer_u16(w, (uint16_t)data.len);
+    writer_bytes(w, data.ptr, data.len);
+}
+
 // --- Packets: encoding ------------------------------------------------------
+
+static bool proto_chunk_is_valid(ByteSlice data, uint64_t offset, uint64_t total) {
+    if (data.ptr == NULL || data.len == 0 || data.len > PROTO_BLOB_CHUNK_BYTES) {
+        return false;
+    }
+    return total >= 1 && total <= ATTACH_MAX_BYTES && offset < total && data.len <= total - offset;
+}
+
+static bool proto_message_is_encodable(const Packet *p) {
+    bool has_ids = p->data.message.message_id != 0 && p->data.message.channel_id != 0 &&
+                   p->data.message.author_id != 0;
+    if (!has_ids) {
+        return false;
+    }
+    if (p->data.message.has_attachment) {
+        return attachment_is_valid(&p->data.message.attachment) &&
+               proto_caption_is_valid(p->data.message.text);
+    }
+    return proto_text_is_valid(p->data.message.text);
+}
+
+static bool proto_blob_packet_is_encodable(const Packet *p) {
+    switch (p->type) {
+    case PACKET_BLOB_PUT:
+        return p->data.blob_put.size >= 1 && p->data.blob_put.size <= ATTACH_MAX_BYTES;
+    case PACKET_BLOB_CHUNK:
+        return proto_chunk_is_valid(p->data.blob_chunk.data, p->data.blob_chunk.offset,
+                                    ATTACH_MAX_BYTES);
+    case PACKET_BLOB_DATA:
+        return proto_chunk_is_valid(p->data.blob_data.data, p->data.blob_data.offset,
+                                    p->data.blob_data.total);
+    case PACKET_BLOB_ERROR:
+        return proto_error_is_known((uint8_t)p->data.blob_error.code);
+    default:
+        return true;  // GET, PUT_READY, PUT_DONE: a digest is always well-formed.
+    }
+}
 
 // Checks the semantic rules (valid names, non-zero ids, text bounds) before
 // anything is written, so we never emit a packet our own decoder would reject.
 static bool proto_packet_is_encodable(const Packet *p) {
     switch (p->type) {
-    case PACKET_AUTH:           return proto_user_name_is_valid(p->data.auth.name);
+    case PACKET_AUTH:
+        return proto_user_name_is_valid(p->data.auth.name) &&
+               (p->data.auth.purpose == PROTO_AUTH_CHAT || p->data.auth.purpose == PROTO_AUTH_DATA);
     case PACKET_CREATE_CHANNEL: return proto_channel_name_is_valid(p->data.create_channel.name);
     case PACKET_INVITE:
         return p->data.invite.channel_id != 0 && proto_user_name_is_valid(p->data.invite.user_name);
@@ -304,13 +401,72 @@ static bool proto_packet_is_encodable(const Packet *p) {
         return p->data.channel.channel_id != 0 && proto_channel_name_is_valid(p->data.channel.name);
     case PACKET_MEMBER:
         return p->data.member.channel_id != 0 && p->data.member.user_id != 0;
-    case PACKET_MESSAGE:
-        return p->data.message.message_id != 0 && p->data.message.channel_id != 0 &&
-               p->data.message.author_id != 0 && proto_text_is_valid(p->data.message.text);
+    case PACKET_MESSAGE:        return proto_message_is_encodable(p);
     case PACKET_SYNC_DONE:      return p->data.sync_done.channel_id != 0;
     case PACKET_ERROR:          return proto_error_is_known((uint8_t)p->data.error.code);
+    case PACKET_SEND_ATTACHMENT:
+        return p->data.send_attachment.channel_id != 0 &&
+               attachment_is_valid(&p->data.send_attachment.attachment) &&
+               proto_caption_is_valid(p->data.send_attachment.text);
+    case PACKET_BLOB_PUT:
+    case PACKET_BLOB_CHUNK:
+    case PACKET_BLOB_GET:
+    case PACKET_BLOB_PUT_READY:
+    case PACKET_BLOB_PUT_DONE:
+    case PACKET_BLOB_DATA:
+    case PACKET_BLOB_ERROR:
+        return proto_blob_packet_is_encodable(p);
     }
     return false;
+}
+
+// Blob packets, split out to keep proto_write_body short.
+static void proto_write_blob_body(Writer *w, const Packet *p) {
+    switch (p->type) {
+    case PACKET_BLOB_PUT:
+        writer_bytes(w, p->data.blob_put.sha256, PROTO_SHA256_BYTES);
+        writer_u64(w, p->data.blob_put.size);
+        break;
+    case PACKET_BLOB_CHUNK:
+        writer_bytes(w, p->data.blob_chunk.sha256, PROTO_SHA256_BYTES);
+        writer_u64(w, p->data.blob_chunk.offset);
+        writer_chunk(w, p->data.blob_chunk.data);
+        break;
+    case PACKET_BLOB_GET:
+        writer_bytes(w, p->data.blob_get.sha256, PROTO_SHA256_BYTES);
+        break;
+    case PACKET_BLOB_PUT_READY:
+        writer_bytes(w, p->data.blob_put_ready.sha256, PROTO_SHA256_BYTES);
+        writer_u8(w, p->data.blob_put_ready.need_data ? 1u : 0u);
+        break;
+    case PACKET_BLOB_PUT_DONE:
+        writer_bytes(w, p->data.blob_put_done.sha256, PROTO_SHA256_BYTES);
+        break;
+    case PACKET_BLOB_DATA:
+        writer_bytes(w, p->data.blob_data.sha256, PROTO_SHA256_BYTES);
+        writer_u64(w, p->data.blob_data.total);
+        writer_u64(w, p->data.blob_data.offset);
+        writer_chunk(w, p->data.blob_data.data);
+        break;
+    case PACKET_BLOB_ERROR:
+        writer_bytes(w, p->data.blob_error.sha256, PROTO_SHA256_BYTES);
+        writer_u8(w, (uint8_t)p->data.blob_error.code);
+        break;
+    default:
+        break;
+    }
+}
+
+static void proto_write_message(Writer *w, const Packet *p) {
+    writer_u64(w, p->data.message.message_id);
+    writer_u64(w, p->data.message.channel_id);
+    writer_u64(w, p->data.message.author_id);
+    writer_u64(w, (uint64_t)p->data.message.sent_at_ms);
+    writer_text(w, p->data.message.text);
+    writer_u8(w, p->data.message.has_attachment ? 1u : 0u);
+    if (p->data.message.has_attachment) {
+        writer_attachment(w, &p->data.message.attachment);
+    }
 }
 
 static void proto_write_body(Writer *w, const Packet *p) {
@@ -318,6 +474,21 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_AUTH:
         writer_name(w, p->data.auth.name);
         writer_token(w, p->data.auth.has_token, p->data.auth.token);
+        writer_u8(w, (uint8_t)p->data.auth.purpose);
+        break;
+    case PACKET_SEND_ATTACHMENT:
+        writer_u64(w, p->data.send_attachment.channel_id);
+        writer_text(w, p->data.send_attachment.text);
+        writer_attachment(w, &p->data.send_attachment.attachment);
+        break;
+    case PACKET_BLOB_PUT:
+    case PACKET_BLOB_CHUNK:
+    case PACKET_BLOB_GET:
+    case PACKET_BLOB_PUT_READY:
+    case PACKET_BLOB_PUT_DONE:
+    case PACKET_BLOB_DATA:
+    case PACKET_BLOB_ERROR:
+        proto_write_blob_body(w, p);
         break;
     case PACKET_CREATE_CHANNEL:
         writer_name(w, p->data.create_channel.name);
@@ -353,12 +524,7 @@ static void proto_write_body(Writer *w, const Packet *p) {
         writer_u64(w, p->data.member.user_id);
         break;
     case PACKET_MESSAGE:
-        writer_u64(w, p->data.message.message_id);
-        writer_u64(w, p->data.message.channel_id);
-        writer_u64(w, p->data.message.author_id);
-        writer_u64(w, (uint64_t)p->data.message.sent_at_ms);
-        writer_u16(w, (uint16_t)p->data.message.text.len);
-        writer_bytes(w, p->data.message.text.ptr, p->data.message.text.len);
+        proto_write_message(w, p);
         break;
     case PACKET_SYNC_DONE:
         writer_u64(w, p->data.sync_done.channel_id);
@@ -448,18 +614,123 @@ static ErrCode reader_text(Reader *r, StrSlice *out) {
     return ERR_OK;
 }
 
+// Caption text: like reader_text but the empty string is allowed.
+static ErrCode reader_caption(Reader *r, StrSlice *out) {
+    uint16_t len = 0;
+    const uint8_t *bytes = NULL;
+    if (!reader_u16(r, &len) || len > PROTO_MAX_TEXT_BYTES || !reader_take(r, len, &bytes)) {
+        return ERR_MALFORMED_PACKET;
+    }
+    StrSlice text = str_make((const char *)bytes, len);
+    if (len > 0 && !utf8_is_valid(text.ptr, text.len)) {
+        return ERR_INVALID_UTF8;
+    }
+    if (!proto_caption_is_valid(text)) {
+        return ERR_MALFORMED_PACKET;
+    }
+    *out = text;
+    return ERR_OK;
+}
+
+static bool reader_sha(Reader *r, uint8_t out[PROTO_SHA256_BYTES]) {
+    const uint8_t *bytes = NULL;
+    if (!reader_take(r, PROTO_SHA256_BYTES, &bytes)) {
+        return false;
+    }
+    memcpy(out, bytes, PROTO_SHA256_BYTES);
+    return true;
+}
+
+// Every field is range-checked here; the name must be a safe display name.
+static bool reader_attachment(Reader *r, Attachment *out) {
+    Attachment att = {0};
+    uint8_t kind = 0;
+    StrSlice name = {0};
+    if (!reader_sha(r, att.sha256) || !reader_u64(r, &att.size) || !reader_u8(r, &kind) ||
+        !attach_kind_is_valid(kind) || !reader_u16(r, &att.width) || !reader_u16(r, &att.height) ||
+        !reader_u32(r, &att.duration_ms)) {
+        return false;
+    }
+    uint8_t name_len = 0;
+    const uint8_t *bytes = NULL;
+    if (!reader_u8(r, &name_len) || name_len == 0 || name_len > ATTACH_MAX_NAME_BYTES ||
+        !reader_take(r, name_len, &bytes)) {
+        return false;
+    }
+    name = str_make((const char *)bytes, name_len);
+    att.kind = (AttachKind)kind;
+    if (!attachment_set_name(&att, name) || !attachment_is_valid(&att)) {
+        return false;
+    }
+    *out = att;
+    return true;
+}
+
+// Chunk payload: u16 length (1..PROTO_BLOB_CHUNK_BYTES), then bytes.
+static bool reader_chunk(Reader *r, ByteSlice *out) {
+    uint16_t len = 0;
+    const uint8_t *bytes = NULL;
+    if (!reader_u16(r, &len) || len == 0 || len > PROTO_BLOB_CHUNK_BYTES ||
+        !reader_take(r, len, &bytes)) {
+        return false;
+    }
+    *out = bytes_make(bytes, len);
+    return true;
+}
+
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_SYNC;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_ERROR;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_BLOB_GET;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_BLOB_ERROR;
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
+}
+
+static bool reader_auth(Reader *r, Packet *p) {
+    uint8_t purpose = 0;
+    if (!reader_name(r, &p->data.auth.name) || !proto_user_name_is_valid(p->data.auth.name) ||
+        !reader_token(r, &p->data.auth.has_token, p->data.auth.token) || !reader_u8(r, &purpose)) {
+        return false;
+    }
+    if (purpose != (uint8_t)PROTO_AUTH_CHAT && purpose != (uint8_t)PROTO_AUTH_DATA) {
+        return false;
+    }
+    p->data.auth.purpose = (ProtoAuthPurpose)purpose;
+    return true;
+}
+
+static ErrCode proto_decode_send_attachment(Reader *r, Packet *p) {
+    if (!reader_id(r, &p->data.send_attachment.channel_id)) {
+        return ERR_MALFORMED_PACKET;
+    }
+    ErrCode err = reader_caption(r, &p->data.send_attachment.text);
+    if (err != ERR_OK) {
+        return err;
+    }
+    return reader_attachment(r, &p->data.send_attachment.attachment) ? ERR_OK : ERR_MALFORMED_PACKET;
+}
+
+static bool reader_blob_chunk(Reader *r, Packet *p) {
+    return reader_sha(r, p->data.blob_chunk.sha256) && reader_u64(r, &p->data.blob_chunk.offset) &&
+           reader_chunk(r, &p->data.blob_chunk.data) &&
+           proto_chunk_is_valid(p->data.blob_chunk.data, p->data.blob_chunk.offset, ATTACH_MAX_BYTES);
 }
 
 static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
     bool ok = false;
     switch (p->type) {
     case PACKET_AUTH:
-        ok = reader_name(r, &p->data.auth.name) && proto_user_name_is_valid(p->data.auth.name) &&
-             reader_token(r, &p->data.auth.has_token, p->data.auth.token);
+        ok = reader_auth(r, p);
+        break;
+    case PACKET_SEND_ATTACHMENT:
+        return proto_decode_send_attachment(r, p);
+    case PACKET_BLOB_PUT:
+        ok = reader_sha(r, p->data.blob_put.sha256) && reader_u64(r, &p->data.blob_put.size) &&
+             p->data.blob_put.size >= 1 && p->data.blob_put.size <= ATTACH_MAX_BYTES;
+        break;
+    case PACKET_BLOB_CHUNK:
+        ok = reader_blob_chunk(r, p);
+        break;
+    case PACKET_BLOB_GET:
+        ok = reader_sha(r, p->data.blob_get.sha256);
         break;
     case PACKET_CREATE_CHANNEL:
         ok = reader_name(r, &p->data.create_channel.name) &&
@@ -499,7 +770,47 @@ static ErrCode proto_decode_message(Reader *r, Packet *p) {
         return ERR_MALFORMED_PACKET;
     }
     p->data.message.sent_at_ms = (int64_t)sent_at;
-    return reader_text(r, &p->data.message.text);
+    ErrCode err = reader_caption(r, &p->data.message.text);
+    if (err != ERR_OK) {
+        return err;
+    }
+    if (!reader_bool(r, &p->data.message.has_attachment)) {
+        return ERR_MALFORMED_PACKET;
+    }
+    if (!p->data.message.has_attachment) {
+        // A message is text, an attachment, or both: never empty.
+        return (p->data.message.text.len > 0) ? ERR_OK : ERR_MALFORMED_PACKET;
+    }
+    return reader_attachment(r, &p->data.message.attachment) ? ERR_OK : ERR_MALFORMED_PACKET;
+}
+
+static bool reader_blob_data(Reader *r, Packet *p) {
+    return reader_sha(r, p->data.blob_data.sha256) && reader_u64(r, &p->data.blob_data.total) &&
+           reader_u64(r, &p->data.blob_data.offset) && reader_chunk(r, &p->data.blob_data.data) &&
+           proto_chunk_is_valid(p->data.blob_data.data, p->data.blob_data.offset,
+                                p->data.blob_data.total);
+}
+
+static bool reader_blob_error(Reader *r, Packet *p) {
+    uint8_t code = 0;
+    if (!reader_sha(r, p->data.blob_error.sha256) || !reader_u8(r, &code) ||
+        !proto_error_is_known(code)) {
+        return false;
+    }
+    p->data.blob_error.code = (ProtoError)code;
+    return true;
+}
+
+static bool proto_decode_blob_to_client(Reader *r, Packet *p) {
+    switch (p->type) {
+    case PACKET_BLOB_PUT_READY:
+        return reader_sha(r, p->data.blob_put_ready.sha256) &&
+               reader_bool(r, &p->data.blob_put_ready.need_data);
+    case PACKET_BLOB_PUT_DONE: return reader_sha(r, p->data.blob_put_done.sha256);
+    case PACKET_BLOB_DATA:     return reader_blob_data(r, p);
+    case PACKET_BLOB_ERROR:    return reader_blob_error(r, p);
+    default:                   return false;
+    }
 }
 
 static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
@@ -528,6 +839,12 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
         break;
     case PACKET_ERROR:
         ok = proto_decode_error_body(r, p);
+        break;
+    case PACKET_BLOB_PUT_READY:
+    case PACKET_BLOB_PUT_DONE:
+    case PACKET_BLOB_DATA:
+    case PACKET_BLOB_ERROR:
+        ok = proto_decode_blob_to_client(r, p);
         break;
     default:
         break;

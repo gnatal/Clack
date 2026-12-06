@@ -5,14 +5,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/attachment.h"
 #include "core/err.h"
 #include "core/str.h"
 
-// Wire protocol v2: clients talk to a central hub (see docs/protocol_v2.md).
+// Wire protocol v3: clients talk to a central hub (see docs/protocol_v3.md).
+// v3 adds file attachments: blobs move over a separate "data" connection in
+// chunks, and chat messages carry the attachment's metadata.
 // Every function here is pure: no sockets, no allocation, no globals.
 // All multi-byte integers are big-endian.
 
-#define PROTO_VERSION              2u
+#define PROTO_VERSION              3u
 #define PROTO_FRAME_HEADER_BYTES   4u
 // Hard cap checked BEFORE any buffering of the payload (CLAUDE.md §1).
 #define PROTO_MAX_FRAME_BYTES      65536u
@@ -22,8 +25,18 @@
 #define PROTO_KEY_BYTES            32u
 #define PROTO_TOKEN_BYTES          32u
 #define PROTO_HELLO_BYTES          (4u + 1u + PROTO_KEY_BYTES)
-// Largest encoded packet is MESSAGE: type + 3 ids + sent_at + text_len + text.
-#define PROTO_MAX_PACKET_BYTES     (1u + 8u * 4u + 2u + PROTO_MAX_TEXT_BYTES)
+#define PROTO_SHA256_BYTES         ATTACH_SHA256_BYTES
+// Payload bytes per BLOB_CHUNK / BLOB_DATA packet. Small enough that one
+// encrypted packet stays far below the frame cap.
+#define PROTO_BLOB_CHUNK_BYTES     32768u
+// Attachment on the wire: sha + size + kind + width + height + duration + name.
+#define PROTO_ATTACHMENT_MAX_BYTES (PROTO_SHA256_BYTES + 8u + 1u + 2u + 2u + 4u + 1u + ATTACH_MAX_NAME_BYTES)
+// MESSAGE: type + 3 ids + sent_at + text_len + text + has_attachment + attachment.
+#define PROTO_MAX_MESSAGE_BYTES \
+    (1u + 8u * 4u + 2u + PROTO_MAX_TEXT_BYTES + 1u + PROTO_ATTACHMENT_MAX_BYTES)
+// BLOB_DATA: type + sha + total + offset + len + data. The largest packet.
+#define PROTO_MAX_BLOB_DATA_BYTES  (1u + PROTO_SHA256_BYTES + 8u + 8u + 2u + PROTO_BLOB_CHUNK_BYTES)
+#define PROTO_MAX_PACKET_BYTES     PROTO_MAX_BLOB_DATA_BYTES
 
 // Which side may send a packet. Decoders are told which direction they are
 // reading, so a client cannot send server-only packets and vice versa.
@@ -34,20 +47,36 @@ typedef enum {
 
 typedef enum {
     // Client -> server
-    PACKET_AUTH           = 0x01,  // First packet: claim a user name (+ token).
-    PACKET_CREATE_CHANNEL = 0x02,
-    PACKET_INVITE         = 0x03,  // Add a user (by name) to a channel.
-    PACKET_SEND_TEXT      = 0x04,
-    PACKET_SYNC           = 0x05,  // Ask for channel messages after an id.
+    PACKET_AUTH            = 0x01,  // First packet: claim a user name (+ token).
+    PACKET_CREATE_CHANNEL  = 0x02,
+    PACKET_INVITE          = 0x03,  // Add a user (by name) to a channel.
+    PACKET_SEND_TEXT       = 0x04,
+    PACKET_SYNC            = 0x05,  // Ask for channel messages after an id.
+    PACKET_SEND_ATTACHMENT = 0x06,  // Post a blob you uploaded (chat connection).
+    PACKET_BLOB_PUT        = 0x07,  // Start an upload (data connection).
+    PACKET_BLOB_CHUNK      = 0x08,  // Next piece of the upload (data connection).
+    PACKET_BLOB_GET        = 0x09,  // Download a blob (data connection).
     // Server -> client
-    PACKET_WELCOME        = 0x41,  // Auth accepted (+ newly issued token).
-    PACKET_USER           = 0x42,  // Directory entry and presence.
-    PACKET_CHANNEL        = 0x43,  // You are a member of this channel.
-    PACKET_MEMBER         = 0x44,  // A user is a member of a channel.
-    PACKET_MESSAGE        = 0x45,  // One stored chat message.
-    PACKET_SYNC_DONE      = 0x46,  // End of one SYNC page.
-    PACKET_ERROR          = 0x47,  // A request was refused.
+    PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
+    PACKET_USER            = 0x42,  // Directory entry and presence.
+    PACKET_CHANNEL         = 0x43,  // You are a member of this channel.
+    PACKET_MEMBER          = 0x44,  // A user is a member of a channel.
+    PACKET_MESSAGE         = 0x45,  // One stored chat message.
+    PACKET_SYNC_DONE       = 0x46,  // End of one SYNC page.
+    PACKET_ERROR           = 0x47,  // A request was refused.
+    PACKET_BLOB_PUT_READY  = 0x48,  // Upload accepted; says whether bytes are needed.
+    PACKET_BLOB_PUT_DONE   = 0x49,  // Upload stored and its digest verified.
+    PACKET_BLOB_DATA       = 0x4A,  // One piece of a download.
+    PACKET_BLOB_ERROR      = 0x4B,  // An upload or download was refused.
 } PacketType;
+
+// What an authenticated connection is for. A user's chat connection carries
+// everything except blob bytes; a data connection carries ONLY blob packets,
+// so a large transfer never delays chat messages (separate TCP stream).
+typedef enum {
+    PROTO_AUTH_CHAT = 0,
+    PROTO_AUTH_DATA = 1,  // Requires an existing account's token.
+} ProtoAuthPurpose;
 
 // Refusal reasons carried by PACKET_ERROR. Values are part of the wire format
 // and must never be renumbered.
@@ -59,6 +88,10 @@ typedef enum {
     PROTO_ERR_CHANNEL_EXISTS = 5,
     PROTO_ERR_RATE_LIMITED   = 6,
     PROTO_ERR_LIMIT_REACHED  = 7,  // Server capacity (users, channels...).
+    PROTO_ERR_BLOB_INVALID   = 8,  // Digest/size mismatch or out-of-order chunk.
+    PROTO_ERR_TOO_LARGE      = 9,  // Blob over ATTACH_MAX_BYTES.
+    PROTO_ERR_BUSY           = 10, // One upload and one download per connection.
+    PROTO_ERR_NO_SUCH_BLOB   = 11, // Unknown, or not visible to you (same reply).
 } ProtoError;
 
 // Decoded packets hold slices that point INTO the decoded buffer; copy them
@@ -70,6 +103,7 @@ typedef struct {
             StrSlice name;
             bool has_token;
             uint8_t token[PROTO_TOKEN_BYTES];
+            ProtoAuthPurpose purpose;
         } auth;
         struct {
             StrSlice name;
@@ -105,11 +139,30 @@ typedef struct {
             uint64_t user_id;
         } member;
         struct {
+            uint64_t channel_id;
+            StrSlice text;  // Caption; may be empty.
+            Attachment attachment;
+        } send_attachment;
+        struct {
+            uint8_t sha256[PROTO_SHA256_BYTES];
+            uint64_t size;
+        } blob_put;
+        struct {
+            uint8_t sha256[PROTO_SHA256_BYTES];
+            uint64_t offset;
+            ByteSlice data;  // 1..PROTO_BLOB_CHUNK_BYTES
+        } blob_chunk;
+        struct {
+            uint8_t sha256[PROTO_SHA256_BYTES];
+        } blob_get;
+        struct {
             uint64_t message_id;
             uint64_t channel_id;
             uint64_t author_id;
             int64_t sent_at_ms;  // Server clock.
-            StrSlice text;
+            StrSlice text;       // May be empty only when has_attachment.
+            bool has_attachment;
+            Attachment attachment;
         } message;
         struct {
             uint64_t channel_id;
@@ -120,6 +173,23 @@ typedef struct {
             ProtoError code;
             uint64_t channel_id;  // Context; 0 when not channel-related.
         } error;
+        struct {
+            uint8_t sha256[PROTO_SHA256_BYTES];
+            bool need_data;  // false: the hub already holds it for you.
+        } blob_put_ready;
+        struct {
+            uint8_t sha256[PROTO_SHA256_BYTES];
+        } blob_put_done;
+        struct {
+            uint8_t sha256[PROTO_SHA256_BYTES];
+            uint64_t total;   // Whole blob size (1..ATTACH_MAX_BYTES).
+            uint64_t offset;  // offset + data.len <= total.
+            ByteSlice data;
+        } blob_data;
+        struct {
+            uint8_t sha256[PROTO_SHA256_BYTES];
+            ProtoError code;
+        } blob_error;
     } data;
 } Packet;
 
@@ -151,6 +221,11 @@ bool proto_user_name_is_valid(StrSlice name);
 // Channel names: 1-32 bytes of [a-z0-9_-] (Slack style).
 bool proto_channel_name_is_valid(StrSlice name);
 bool proto_text_is_valid(StrSlice text);
+// Like proto_text_is_valid, but the empty string is allowed (captions).
+bool proto_caption_is_valid(StrSlice text);
+
+// Exact encoded size of a MESSAGE packet (for send budgets).
+size_t proto_message_packet_bytes(size_t text_len, const Attachment *attachment_or_null);
 
 // Wire error <-> ErrCode. Unknown wire values map to ERR_MALFORMED_PACKET.
 ErrCode proto_error_to_err(ProtoError code);

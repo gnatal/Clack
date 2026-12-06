@@ -9,7 +9,7 @@
 
 // Bump DB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define DB_SCHEMA_VERSION 2
+#define DB_SCHEMA_VERSION 3
 
 // v1 (Part 1): one peer-to-peer history table.
 static const char *const DB_SCHEMA_V1 =
@@ -60,6 +60,18 @@ static const char *const DB_SCHEMA_V2 =
     ");"
     "PRAGMA user_version = 2;";
 
+// v3 (Part 3): messages may carry one attachment (metadata only; the bytes
+// live in the media cache directory under their SHA-256).
+static const char *const DB_SCHEMA_V3 =
+    "ALTER TABLE messages ADD COLUMN att_sha BLOB;"
+    "ALTER TABLE messages ADD COLUMN att_size INTEGER;"
+    "ALTER TABLE messages ADD COLUMN att_kind INTEGER;"
+    "ALTER TABLE messages ADD COLUMN att_width INTEGER;"
+    "ALTER TABLE messages ADD COLUMN att_height INTEGER;"
+    "ALTER TABLE messages ADD COLUMN att_duration_ms INTEGER;"
+    "ALTER TABLE messages ADD COLUMN att_name TEXT;"
+    "PRAGMA user_version = 3;";
+
 typedef enum {
     DB_STMT_UPSERT_USER,
     DB_STMT_UPSERT_CHANNEL,
@@ -78,7 +90,8 @@ typedef enum {
 } DbStmt;
 
 #define DB_PAGE_COLUMNS \
-    "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms " \
+    "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms, m.att_sha," \
+    " m.att_size, m.att_kind, m.att_width, m.att_height, m.att_duration_ms, m.att_name " \
     "FROM messages m LEFT JOIN users u ON u.id = m.author_id WHERE m.channel_id = ?1 "
 
 static const char *const DB_SQL[DB_STMT_COUNT] = {
@@ -90,8 +103,9 @@ static const char *const DB_SQL[DB_STMT_COUNT] = {
         "INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?1, ?2);",
     [DB_STMT_INSERT_MESSAGE] =
         "INSERT OR IGNORE INTO messages "
-        "(id, channel_id, author_id, body, sent_at_ms, received_at_ms) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6);",
+        "(id, channel_id, author_id, body, sent_at_ms, received_at_ms, att_sha, att_size,"
+        " att_kind, att_width, att_height, att_duration_ms, att_name) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13);",
     [DB_STMT_SET_LAST_READ] = "UPDATE channels SET last_read_message_id = ?2 "
                               "WHERE id = ?1 AND last_read_message_id < ?2;",
     [DB_STMT_LOAD_USERS] = "SELECT id, name FROM users ORDER BY id;",
@@ -178,6 +192,9 @@ static ErrCode db_migrate(DbContext *db) {
     }
     if (err == ERR_OK && version < 2) {
         err = db_apply_step(db, DB_SCHEMA_V2);
+    }
+    if (err == ERR_OK && version < 3) {
+        err = db_apply_step(db, DB_SCHEMA_V3);
     }
     return err;
 }
@@ -365,10 +382,51 @@ ErrCode db_insert_member(DbContext *db, uint64_t channel_id, uint64_t user_id) {
     return db_step_write(db, stmt, err, NULL);
 }
 
+// Parameters first..first+6: the attachment columns, or NULLs.
+static ErrCode db_bind_attachment(sqlite3_stmt *stmt, int first, const DbMessage *msg) {
+    int rc = SQLITE_OK;
+    if (!msg->has_attachment) {
+        for (int i = first; i < first + 7 && rc == SQLITE_OK; i++) {
+            rc = sqlite3_bind_null(stmt, i);
+        }
+        return (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
+    }
+    const Attachment *att = &msg->attachment;
+    rc = sqlite3_bind_blob(stmt, first, att->sha256, (int)ATTACH_SHA256_BYTES, SQLITE_TRANSIENT);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, first + 1, (sqlite3_int64)att->size);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int(stmt, first + 2, (int)att->kind);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int(stmt, first + 3, (int)att->width);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int(stmt, first + 4, (int)att->height);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, first + 5, (sqlite3_int64)att->duration_ms);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_text(stmt, first + 6, att->name, (int)att->name_len, SQLITE_TRANSIENT);
+    }
+    return (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
+}
+
+// A message is text, an attachment, or both; never empty.
+static bool db_message_is_sane(const DbMessage *msg) {
+    if (msg->has_attachment) {
+        return attachment_is_valid(&msg->attachment) &&
+               db_text_is_sane(msg->body, DB_MAX_BODY_BYTES, true);
+    }
+    return db_text_is_sane(msg->body, DB_MAX_BODY_BYTES, false);
+}
+
 ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_at_ms,
                           bool *out_is_new) {
     if (db == NULL || msg == NULL || msg->id == 0 || msg->channel_id == 0 ||
-        !db_text_is_sane(msg->body, DB_MAX_BODY_BYTES, false)) {
+        !db_message_is_sane(msg)) {
         return ERR_INVALID_ARG;
     }
     sqlite3_stmt *stmt = db_stmt(db, DB_STMT_INSERT_MESSAGE);
@@ -385,6 +443,9 @@ ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_
     if (err == ERR_OK && (sqlite3_bind_int64(stmt, 5, msg->sent_at_ms) != SQLITE_OK ||
                           sqlite3_bind_int64(stmt, 6, received_at_ms) != SQLITE_OK)) {
         err = ERR_DB;
+    }
+    if (err == ERR_OK) {
+        err = db_bind_attachment(stmt, 7, msg);
     }
     bool is_new = false;
     err = db_step_write(db, stmt, err, &is_new);
@@ -475,6 +536,35 @@ static DbStmt db_page_stmt(DbPageKind kind) {
     return DB_STMT_PAGE_LATEST;
 }
 
+// Reads the 7 attachment columns starting at `first`. Returns false when the
+// row has none, or when stored values are out of range (tampered file).
+static bool db_read_attachment(sqlite3_stmt *stmt, int first, Attachment *out) {
+    const void *sha = sqlite3_column_blob(stmt, first);
+    if (sha == NULL || sqlite3_column_bytes(stmt, first) != (int)ATTACH_SHA256_BYTES) {
+        return false;
+    }
+    Attachment att = {0};
+    memcpy(att.sha256, sha, ATTACH_SHA256_BYTES);
+    att.size = db_column_id(stmt, first + 1);
+    uint64_t kind = db_column_id(stmt, first + 2);
+    uint64_t width = db_column_id(stmt, first + 3);
+    uint64_t height = db_column_id(stmt, first + 4);
+    uint64_t duration = db_column_id(stmt, first + 5);
+    if (kind > ATTACH_KIND_VIDEO || width > ATTACH_MAX_DIMENSION || height > ATTACH_MAX_DIMENSION ||
+        duration > ATTACH_MAX_DURATION_MS) {
+        return false;
+    }
+    att.kind = (AttachKind)kind;
+    att.width = (uint16_t)width;
+    att.height = (uint16_t)height;
+    att.duration_ms = (uint32_t)duration;
+    if (!attachment_set_name(&att, db_column_text(stmt, first + 6)) || !attachment_is_valid(&att)) {
+        return false;
+    }
+    *out = att;
+    return true;
+}
+
 static void db_visit_page_row(sqlite3_stmt *stmt, uint64_t channel_id, DbMessageVisitor visit,
                               void *userdata) {
     DbMessage msg = {
@@ -485,7 +575,8 @@ static void db_visit_page_row(sqlite3_stmt *stmt, uint64_t channel_id, DbMessage
         .body = db_column_text(stmt, 3),
         .sent_at_ms = sqlite3_column_int64(stmt, 4),
     };
-    if (msg.id == 0 || !db_text_is_sane(msg.body, DB_MAX_BODY_BYTES, false) ||
+    msg.has_attachment = db_read_attachment(stmt, 5, &msg.attachment);
+    if (msg.id == 0 || !db_message_is_sane(&msg) ||
         !db_text_is_sane(msg.author_name, DB_MAX_NAME_BYTES, true)) {
         LOG_WARN("skipping stored message that fails validation");
         return;

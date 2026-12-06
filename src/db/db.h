@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "core/attachment.h"
 #include "core/err.h"
 #include "core/str.h"
 
@@ -42,8 +43,10 @@ typedef struct {
     uint64_t channel_id;
     uint64_t author_id;
     StrSlice author_name;  // From the users table; empty if unknown.
-    StrSlice body;
+    StrSlice body;         // May be empty only when has_attachment.
     int64_t sent_at_ms;
+    bool has_attachment;
+    Attachment attachment;
 } DbMessage;
 
 // Which slice of a channel a page query returns.

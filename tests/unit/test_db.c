@@ -183,6 +183,52 @@ static void test_store_writes_then_pages(void) {
     remove_db_files(path);
 }
 
+typedef struct {
+    int count;
+    bool has_attachment;
+    Attachment attachment;
+    size_t body_len;
+} AttCollected;
+
+static void collect_attachment(const DbMessage *msg, void *userdata) {
+    AttCollected *c = userdata;
+    c->count++;
+    c->has_attachment = msg->has_attachment;
+    c->attachment = msg->attachment;
+    c->body_len = msg->body.len;
+}
+
+static void test_attachment_roundtrip(void) {
+    DbContext *db = NULL;
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+    DbMessage msg = make_msg(1, 1, 2, "");  // File-only message: empty body.
+    msg.has_attachment = true;
+    memset(msg.attachment.sha256, 0xA1, sizeof(msg.attachment.sha256));
+    msg.attachment.size = 4242;
+    msg.attachment.kind = ATTACH_KIND_VIDEO;
+    msg.attachment.width = 1920;
+    msg.attachment.height = 1080;
+    msg.attachment.duration_ms = 61000;
+    CHECK(attachment_set_name(&msg.attachment, str_from_cstr("clip'); DROP TABLE messages;--.mp4")));
+    bool is_new = false;
+    CHECK(db_insert_message(db, &msg, 0, &is_new) == ERR_OK && is_new);
+    AttCollected got = {0};
+    CHECK(db_load_page(db, 1, DB_PAGE_LATEST, 0, 10, collect_attachment, &got) == ERR_OK);
+    CHECK(got.count == 1 && got.has_attachment && got.body_len == 0);
+    CHECK(got.attachment.size == 4242 && got.attachment.kind == ATTACH_KIND_VIDEO);
+    CHECK(got.attachment.width == 1920 && got.attachment.duration_ms == 61000);
+    CHECK(attachment_sha_equal(got.attachment.sha256, msg.attachment.sha256));
+    CHECK(str_equals(attachment_name(&got.attachment), attachment_name(&msg.attachment)));
+
+    DbMessage empty = make_msg(2, 1, 2, "");  // No body and no file: refused.
+    CHECK(db_insert_message(db, &empty, 0, NULL) == ERR_INVALID_ARG);
+    DbMessage bad = make_msg(3, 1, 2, "x");
+    bad.has_attachment = true;  // Attachment with an invalid (empty) name.
+    bad.attachment.size = 1;
+    CHECK(db_insert_message(db, &bad, 0, NULL) == ERR_INVALID_ARG);
+    db_close(&db);
+}
+
 static void test_invalid_args(void) {
     DbContext *db = NULL;
     CHECK(db_open(NULL, &db) == ERR_INVALID_ARG);
@@ -202,6 +248,7 @@ int main(void) {
     RUN_TEST(test_sql_metacharacters_are_data);
     RUN_TEST(test_session_roundtrip_keeps_token);
     RUN_TEST(test_store_writes_then_pages);
+    RUN_TEST(test_attachment_roundtrip);
     RUN_TEST(test_invalid_args);
     return test_finish("db");
 }

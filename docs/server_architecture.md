@@ -1,14 +1,15 @@
-# Clack Hub Server Architecture (Part 2)
+# Clack Hub Server Architecture (Part 3)
 
 `clack_server` is a small relay ("hub") written in C11. Clients no longer talk
 to each other: every client keeps one encrypted connection to the hub, which
 owns users, channels and memberships, stores every message, and fans each one
 out to the channel's online members.
 
-Code: `server/` (`main.c`, `hub.c`, `hub_proto.c`, `server_db.c`,
-`rate_limit.c`). It shares `src/net/link.c` (framing and encryption) and
+Code: `server/` (`main.c`, `hub.c`, `hub_proto.c`, `hub_blob.c`,
+`blob_store.c`, `server_db.c`, `rate_limit.c`). It shares `src/net/link.c` (framing and encryption) and
 `src/net/protocol.c` (packet encoding) with the client. Wire format:
-[`protocol_v2.md`](protocol_v2.md). Tables: [`db_schema.md`](db_schema.md).
+[`protocol_v3.md`](protocol_v3.md) (on top of [`protocol_v2.md`](protocol_v2.md)).
+Tables: [`db_schema.md`](db_schema.md).
 
 ## 1. One thread, one poll loop
 
@@ -150,7 +151,43 @@ increasing message ids.**
   reconnects, SYNC brings it up to date. The hub never keeps an unbounded
   queue per client.
 
-## 7. Measured
+## 7. Attachments (Part 3)
+
+Each user may open up to 2 **data connections** besides the chat
+connection (AUTH `purpose = DATA`, the chat connection's token required).
+They carry only `BLOB_*` packets and do not count for presence. The same
+single thread serves them:
+
+* **Uploads** (`hub_blob.c` → `blob_store.c`). `BLOB_PUT` takes a rate-limit
+  token and checks the 25 MiB cap.
+  * Chunks must arrive in order. They are hashed incrementally and appended
+    to `<blob-dir>/tmp-<hex>-<random>`, created with
+    `O_CREAT | O_EXCL | O_NOFOLLOW` and mode 0600.
+  * On the last byte the digest and size are verified. The file is then
+    `fsync`ed and renamed to `<blob-dir>/<hex>`, the blob is recorded in
+    `blobs`, and the uploader in `blob_owners`.
+  * A mismatch deletes the temp file. Leftover temp files are swept when the
+    hub starts.
+  * The blob directory is created with mode 0700, and names are only ever
+    hex digests.
+* **Posting.** `SEND_ATTACHMENT` arrives on the chat connection. It checks
+  membership and the rate limit, and that the sender owns the blob with
+  exactly the announced size. The message is then stored and fanned out
+  like text.
+* **Downloads.** `BLOB_GET` is allowed only to the owner, or to a member of
+  a channel where the blob was posted. Everyone else gets the same
+  `NO_SUCH_BLOB` reply as for an unknown blob.
+  * The file is opened with `O_NOFOLLOW` and must be a regular file of the
+    recorded size.
+  * `BLOB_DATA` is sent from `pread` only while the connection's TX buffer
+    has room for a full packet, so a 25 MB download never sits in memory.
+  * The poll timeout drops to 0 while a download can make progress.
+* Each data connection allows one upload and one download at a time.
+  Closing the connection aborts both.
+
+Not done yet: storage quotas and garbage collection of unreferenced blobs.
+
+## 8. Measured
 
 All under ASan/UBSan, on loopback (`tests/integration/test_hub.c` and
 `tools/loadgen.c`):
@@ -162,10 +199,10 @@ All under ASan/UBSan, on loopback (`tests/integration/test_hub.c` and
 | Client offline for 60 s while 600 messages arrive | Backfilled in pages; no gaps, no duplicates |
 | `clack_loadgen` 10 bots × 5,000 posts | 50,000 messages, 500,000 deliveries, 0 errors |
 
-## 8. Running
+## 9. Running
 
 ```sh
-./build/release/clack_server --port 7200 --db clack-server.db
+./build/release/clack_server --port 7200 --db clack-server.db --blob-dir clack-server-blobs
 # --local             bind 127.0.0.1 only
 # --rate-burst N      token-bucket burst (default 20)
 # --rate-per-sec N    refill rate (default 5)

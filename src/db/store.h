@@ -28,6 +28,8 @@ typedef struct {
     uint32_t author_len;
     uint32_t body_offset;
     uint32_t body_len;
+    bool has_attachment;
+    Attachment attachment;
 } StorePageRow;
 
 // One page of messages, ascending by id. Heap-owned; free with store_page_free.

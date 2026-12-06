@@ -2,13 +2,14 @@
 
 #include <sqlite3.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 
 #include "core/log.h"
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 1
+#define SDB_SCHEMA_VERSION 2
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -39,6 +40,30 @@ static const char *const SDB_SCHEMA_V1 =
     "CREATE INDEX messages_by_channel ON messages(channel_id, id);"
     "PRAGMA user_version = 1;";
 
+// Part 3: attachments. A message may reference one blob; `blobs` lists what
+// the blob store holds and `blob_owners` who has proven possession of each
+// one by uploading it (only owners may post a blob to a channel).
+static const char *const SDB_SCHEMA_V2 =
+    "ALTER TABLE messages ADD COLUMN att_sha BLOB;"
+    "ALTER TABLE messages ADD COLUMN att_size INTEGER;"
+    "ALTER TABLE messages ADD COLUMN att_kind INTEGER;"
+    "ALTER TABLE messages ADD COLUMN att_width INTEGER;"
+    "ALTER TABLE messages ADD COLUMN att_height INTEGER;"
+    "ALTER TABLE messages ADD COLUMN att_duration_ms INTEGER;"
+    "ALTER TABLE messages ADD COLUMN att_name TEXT;"
+    "CREATE INDEX messages_by_blob ON messages(att_sha) WHERE att_sha IS NOT NULL;"
+    "CREATE TABLE blobs ("
+    "  sha           BLOB    PRIMARY KEY CHECK (length(sha) = 32),"
+    "  size          INTEGER NOT NULL,"
+    "  created_at_ms INTEGER NOT NULL"
+    ") WITHOUT ROWID;"
+    "CREATE TABLE blob_owners ("
+    "  sha           BLOB    NOT NULL REFERENCES blobs(sha),"
+    "  user_id       INTEGER NOT NULL REFERENCES users(id),"
+    "  PRIMARY KEY (sha, user_id)"
+    ") WITHOUT ROWID;"
+    "PRAGMA user_version = 2;";
+
 typedef enum {
     SDB_STMT_LOAD_USERS,
     SDB_STMT_LOAD_CHANNELS,
@@ -48,6 +73,10 @@ typedef enum {
     SDB_STMT_INSERT_MEMBER,
     SDB_STMT_INSERT_MESSAGE,
     SDB_STMT_MESSAGES_AFTER,
+    SDB_STMT_INSERT_BLOB,
+    SDB_STMT_INSERT_BLOB_OWNER,
+    SDB_STMT_BLOB_OWNED,
+    SDB_STMT_BLOB_VISIBLE,
     SDB_STMT_COUNT,
 } SdbStmt;
 
@@ -63,10 +92,27 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
         "INSERT OR IGNORE INTO channel_members (channel_id, user_id, joined_at_ms) "
         "VALUES (?1, ?2, ?3);",
     [SDB_STMT_INSERT_MESSAGE] =
-        "INSERT INTO messages (channel_id, author_id, body, sent_at_ms) VALUES (?1, ?2, ?3, ?4);",
+        "INSERT INTO messages (channel_id, author_id, body, sent_at_ms, att_sha, att_size, att_kind,"
+        " att_width, att_height, att_duration_ms, att_name)"
+        " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11);",
     [SDB_STMT_MESSAGES_AFTER] =
-        "SELECT id, author_id, body, sent_at_ms FROM messages "
+        "SELECT id, author_id, body, sent_at_ms, att_sha, att_size, att_kind, att_width,"
+        " att_height, att_duration_ms, att_name FROM messages "
         "WHERE channel_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3;",
+    [SDB_STMT_INSERT_BLOB] =
+        "INSERT OR IGNORE INTO blobs (sha, size, created_at_ms) VALUES (?1, ?2, ?3);",
+    [SDB_STMT_INSERT_BLOB_OWNER] =
+        "INSERT OR IGNORE INTO blob_owners (sha, user_id) VALUES (?1, ?2);",
+    [SDB_STMT_BLOB_OWNED] =
+        "SELECT b.size FROM blob_owners o JOIN blobs b ON b.sha = o.sha "
+        "WHERE o.sha = ?1 AND o.user_id = ?2;",
+    // Visible = you uploaded it, or it is attached to a message in a channel
+    // you belong to. Anything else gets the same "no such blob" answer.
+    [SDB_STMT_BLOB_VISIBLE] =
+        "SELECT 1 FROM blob_owners WHERE sha = ?1 AND user_id = ?2 "
+        "UNION ALL "
+        "SELECT 1 FROM messages m JOIN channel_members cm ON cm.channel_id = m.channel_id "
+        "WHERE m.att_sha = ?1 AND cm.user_id = ?2 LIMIT 1;",
 };
 
 struct ServerDb {
@@ -89,6 +135,20 @@ static ErrCode sdb_exec(ServerDb *db, const char *sql) {
     return ERR_OK;
 }
 
+// One transaction per step so a crash cannot leave a half-migrated schema.
+static ErrCode sdb_migrate_step(ServerDb *db, const char *sql) {
+    ErrCode err = sdb_exec(db, "BEGIN;");
+    if (err != ERR_OK) {
+        return err;
+    }
+    err = sdb_exec(db, sql);
+    if (err != ERR_OK) {
+        sdb_exec(db, "ROLLBACK;");
+        return err;
+    }
+    return sdb_exec(db, "COMMIT;");
+}
+
 static ErrCode sdb_migrate(ServerDb *db) {
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->handle, "PRAGMA user_version;", -1, &stmt, NULL) != SQLITE_OK) {
@@ -104,20 +164,14 @@ static ErrCode sdb_migrate(ServerDb *db) {
                   SDB_SCHEMA_VERSION);
         return ERR_DB;
     }
+    ErrCode err = ERR_OK;
     if (version < 1) {
-        // One transaction so a crash cannot leave a half-created schema.
-        ErrCode err = sdb_exec(db, "BEGIN;");
-        if (err != ERR_OK) {
-            return err;
-        }
-        err = sdb_exec(db, SDB_SCHEMA_V1);
-        if (err != ERR_OK) {
-            sdb_exec(db, "ROLLBACK;");
-            return err;
-        }
-        return sdb_exec(db, "COMMIT;");
+        err = sdb_migrate_step(db, SDB_SCHEMA_V1);
     }
-    return ERR_OK;
+    if (err == ERR_OK && version < 2) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V2);
+    }
+    return err;
 }
 
 static ErrCode sdb_prepare_all(ServerDb *db) {
@@ -329,10 +383,41 @@ ErrCode sdb_insert_member(ServerDb *db, uint64_t channel_id, uint64_t user_id, i
     return sdb_step_write(db, stmt, rc, NULL);
 }
 
+// Binds parameters 5..11 (the attachment columns), or NULLs for text messages.
+static int sdb_bind_attachment(sqlite3_stmt *stmt, const Attachment *att) {
+    if (att == NULL) {
+        int rc = SQLITE_OK;
+        for (int i = 5; i <= 11 && rc == SQLITE_OK; i++) {
+            rc = sqlite3_bind_null(stmt, i);
+        }
+        return rc;
+    }
+    int rc = sqlite3_bind_blob(stmt, 5, att->sha256, (int)ATTACH_SHA256_BYTES, SQLITE_TRANSIENT);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 6, (sqlite3_int64)att->size);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int(stmt, 7, (int)att->kind);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int(stmt, 8, (int)att->width);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int(stmt, 9, (int)att->height);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 10, (sqlite3_int64)att->duration_ms);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_text(stmt, 11, att->name, (int)att->name_len, SQLITE_TRANSIENT);
+    }
+    return rc;
+}
+
 ErrCode sdb_insert_message(ServerDb *db, uint64_t channel_id, uint64_t author_id, StrSlice body,
-                           int64_t sent_at_ms, uint64_t *out_id) {
+                           const Attachment *attachment, int64_t sent_at_ms, uint64_t *out_id) {
     if (db == NULL || out_id == NULL || !sdb_id_fits(channel_id) || !sdb_id_fits(author_id) ||
-        !sdb_text_fits(body)) {
+        !sdb_text_fits(body) || (attachment != NULL && !attachment_is_valid(attachment))) {
         return ERR_INVALID_ARG;
     }
     sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_INSERT_MESSAGE);
@@ -346,12 +431,115 @@ ErrCode sdb_insert_message(ServerDb *db, uint64_t channel_id, uint64_t author_id
     if (rc == SQLITE_OK) {
         rc = sqlite3_bind_int64(stmt, 4, sent_at_ms);
     }
+    if (rc == SQLITE_OK) {
+        rc = sdb_bind_attachment(stmt, attachment);
+    }
     return sdb_step_write(db, stmt, rc, out_id);
+}
+
+static int sdb_bind_sha_user(sqlite3_stmt *stmt, const uint8_t sha256[ATTACH_SHA256_BYTES],
+                             uint64_t user_id) {
+    int rc = sqlite3_bind_blob(stmt, 1, sha256, (int)ATTACH_SHA256_BYTES, SQLITE_TRANSIENT);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)user_id);
+    }
+    return rc;
+}
+
+ErrCode sdb_record_blob(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t size,
+                        uint64_t owner_id, int64_t now_ms) {
+    if (db == NULL || sha256 == NULL || size == 0 || size > ATTACH_MAX_BYTES ||
+        !sdb_id_fits(owner_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_INSERT_BLOB);
+    int rc = sqlite3_bind_blob(stmt, 1, sha256, (int)ATTACH_SHA256_BYTES, SQLITE_TRANSIENT);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)size);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 3, now_ms);
+    }
+    ErrCode err = sdb_step_write(db, stmt, rc, NULL);
+    if (err != ERR_OK) {
+        return err;
+    }
+    stmt = sdb_stmt(db, SDB_STMT_INSERT_BLOB_OWNER);
+    return sdb_step_write(db, stmt, sdb_bind_sha_user(stmt, sha256, owner_id), NULL);
+}
+
+// Runs a single-row query bound to (sha, user); *out_found says if a row came back.
+static ErrCode sdb_query_sha_user(ServerDb *db, SdbStmt which, const uint8_t *sha256,
+                                  uint64_t user_id, bool *out_found, int64_t *out_value) {
+    if (db == NULL || sha256 == NULL || out_found == NULL || !sdb_id_fits(user_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, which);
+    if (sdb_bind_sha_user(stmt, sha256, user_id) != SQLITE_OK) {
+        return ERR_DB;
+    }
+    int rc = sqlite3_step(stmt);
+    *out_found = (rc == SQLITE_ROW);
+    if (*out_found && out_value != NULL) {
+        *out_value = sqlite3_column_int64(stmt, 0);
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_ROW || rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode sdb_blob_owned(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t user_id,
+                       bool *out_owned, uint64_t *out_size) {
+    int64_t size = 0;
+    ErrCode err = sdb_query_sha_user(db, SDB_STMT_BLOB_OWNED, sha256, user_id, out_owned, &size);
+    if (err == ERR_OK && out_size != NULL) {
+        *out_size = (size > 0) ? (uint64_t)size : 0u;
+    }
+    return err;
+}
+
+ErrCode sdb_blob_visible(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t user_id,
+                         bool *out_visible) {
+    return sdb_query_sha_user(db, SDB_STMT_BLOB_VISIBLE, sha256, user_id, out_visible, NULL);
 }
 
 // ===========================================================================
 // Reads
 // ===========================================================================
+
+static uint64_t sdb_column_u64(sqlite3_stmt *stmt, int column) {
+    sqlite3_int64 value = sqlite3_column_int64(stmt, column);
+    return (value > 0) ? (uint64_t)value : 0u;
+}
+
+// Reads the 7 attachment columns starting at `first`. Rows from disk are
+// untrusted: anything out of range means "no attachment" (and the row is
+// then skipped by the sync visitor if it has no text either).
+static bool sdb_read_attachment(sqlite3_stmt *stmt, int first, Attachment *out) {
+    const void *sha = sqlite3_column_blob(stmt, first);
+    if (sha == NULL || sqlite3_column_bytes(stmt, first) != (int)ATTACH_SHA256_BYTES) {
+        return false;
+    }
+    Attachment att = {0};
+    memcpy(att.sha256, sha, ATTACH_SHA256_BYTES);
+    att.size = sdb_column_u64(stmt, first + 1);
+    uint64_t kind = sdb_column_u64(stmt, first + 2);
+    uint64_t width = sdb_column_u64(stmt, first + 3);
+    uint64_t height = sdb_column_u64(stmt, first + 4);
+    uint64_t duration = sdb_column_u64(stmt, first + 5);
+    if (kind > ATTACH_KIND_VIDEO || width > ATTACH_MAX_DIMENSION || height > ATTACH_MAX_DIMENSION ||
+        duration > ATTACH_MAX_DURATION_MS) {
+        return false;
+    }
+    att.kind = (AttachKind)kind;
+    att.width = (uint16_t)width;
+    att.height = (uint16_t)height;
+    att.duration_ms = (uint32_t)duration;
+    if (!attachment_set_name(&att, sdb_column_text(stmt, first + 6)) || !attachment_is_valid(&att)) {
+        return false;
+    }
+    *out = att;
+    return true;
+}
 
 ErrCode sdb_visit_messages_after(ServerDb *db, uint64_t channel_id, uint64_t after_id,
                                  uint32_t limit, SdbMessageVisitor visit, void *userdata) {
@@ -377,6 +565,7 @@ ErrCode sdb_visit_messages_after(ServerDb *db, uint64_t channel_id, uint64_t aft
             .body = sdb_column_text(stmt, 2),
             .sent_at_ms = sqlite3_column_int64(stmt, 3),
         };
+        msg.has_attachment = sdb_read_attachment(stmt, 4, &msg.attachment);
         if (!visit(&msg, userdata)) {
             rc = SQLITE_DONE;
             break;

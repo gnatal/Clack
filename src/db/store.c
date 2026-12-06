@@ -43,8 +43,10 @@ typedef struct {
             uint64_t channel_id;
             uint64_t author_id;
             int64_t sent_at_ms;
-            char *body;  // Owned heap copy.
+            char *body;  // Owned heap copy (may be empty with an attachment).
             size_t body_len;
+            bool has_attachment;
+            Attachment attachment;
         } message;
         struct {
             uint64_t channel_id;
@@ -142,6 +144,10 @@ static void store_page_visit(const DbMessage *msg, void *userdata) {
     row->sent_at_ms = msg->sent_at_ms;
     row->author_len = (uint32_t)msg->author_name.len;
     row->body_len = (uint32_t)msg->body.len;
+    row->has_attachment = msg->has_attachment;
+    if (msg->has_attachment) {
+        row->attachment = msg->attachment;
+    }
     if (!store_page_append(page, msg->author_name, &row->author_offset) ||
         !store_page_append(page, msg->body, &row->body_offset)) {
         page->has_failed = true;
@@ -218,6 +224,8 @@ static ErrCode store_apply_message(Store *store, const StoreCommand *cmd) {
     msg.author_id = cmd->data.message.author_id;
     msg.sent_at_ms = cmd->data.message.sent_at_ms;
     msg.body = str_make(cmd->data.message.body, cmd->data.message.body_len);
+    msg.has_attachment = cmd->data.message.has_attachment;
+    msg.attachment = cmd->data.message.attachment;
     bool is_new = false;
     return db_insert_message(store->db, &msg, store_wall_clock_ms(), &is_new);
 }
@@ -391,7 +399,8 @@ ErrCode store_add_member(Store *store, uint64_t channel_id, uint64_t user_id) {
 }
 
 ErrCode store_insert_message(Store *store, const DbMessage *msg) {
-    if (store == NULL || msg == NULL || msg->body.len == 0 || msg->body.len > DB_MAX_BODY_BYTES) {
+    bool has_content = msg != NULL && (msg->body.len > 0 || msg->has_attachment);
+    if (store == NULL || !has_content || msg->body.len > DB_MAX_BODY_BYTES) {
         return ERR_INVALID_ARG;
     }
     StoreCommand cmd = {0};
@@ -400,7 +409,13 @@ ErrCode store_insert_message(Store *store, const DbMessage *msg) {
     if (cmd.data.message.body == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
-    memcpy(cmd.data.message.body, msg->body.ptr, msg->body.len);
+    if (msg->body.len > 0) {
+        memcpy(cmd.data.message.body, msg->body.ptr, msg->body.len);
+    }
+    cmd.data.message.has_attachment = msg->has_attachment;
+    if (msg->has_attachment) {
+        cmd.data.message.attachment = msg->attachment;
+    }
     cmd.data.message.body[msg->body.len] = '\0';
     cmd.data.message.body_len = msg->body.len;
     cmd.data.message.id = msg->id;

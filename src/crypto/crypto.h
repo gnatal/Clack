@@ -73,6 +73,22 @@ bool crypto_bytes_equal(const uint8_t *a, const uint8_t *b, size_t len);
 // Zeroes memory in a way the compiler may not optimise away.
 void crypto_wipe(void *ptr, size_t len);
 
+// --- SHA-256 (Part 3: content addressing of attachments) ------------------
+// Blobs are named by their SHA-256 digest on the hub and in the client cache,
+// so a file's identity never depends on a name chosen by the sender.
+
+#define CRYPTO_SHA256_BYTES 32u
+
+void crypto_sha256(ByteSlice data, uint8_t out[CRYPTO_SHA256_BYTES]);
+
+// Incremental hashing for data that arrives in chunks.
+typedef struct CryptoSha256 CryptoSha256;
+ErrCode crypto_sha256_create(CryptoSha256 **out_state);
+void crypto_sha256_update(CryptoSha256 *state, ByteSlice data);
+// Writes the digest; the state must not be updated afterwards.
+void crypto_sha256_final(CryptoSha256 *state, uint8_t out[CRYPTO_SHA256_BYTES]);
+void crypto_sha256_destroy(CryptoSha256 **state);
+
 // Human-comparable code derived from both public keys. Identical on both
 // ends of an un-tampered connection. Valid after crypto_session_derive.
 void crypto_session_safety_code(const CryptoSession *session,

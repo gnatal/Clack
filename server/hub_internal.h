@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "blob_store.h"
 #include "hub.h"
 #include "net/link.h"
 #include "net/protocol.h"
@@ -28,6 +29,8 @@
 #define HUB_LIVE_RESERVE_BYTES (64u * 1024u)
 #define HUB_SYNC_PAGE_BYTES    (128u * 1024u)
 #define HUB_SYNC_PAGE_MESSAGES 256u
+// Data connections (blob transfers) a single user may hold open at once.
+#define HUB_MAX_DATA_CONNS_PER_USER 2u
 
 typedef struct {
     uint64_t id;
@@ -67,11 +70,20 @@ typedef struct {
     // live messages for it. Until then live messages are held back, so every
     // client sees each channel's ids strictly increasing (see docs).
     uint8_t synced_bits[HUB_CHANNEL_BITS];
+
+    // --- Data connections only (AUTH purpose = data, Part 3) ---
+    bool is_data;
+    BlobWriter *upload;       // Active upload, or NULL.
+    int download_fd;          // Active download (-1 = none).
+    uint8_t download_sha[ATTACH_SHA256_BYTES];
+    uint64_t download_size;
+    uint64_t download_offset;
 } HubConn;
 
 struct Hub {
     HubConfig config;
     ServerDb *db;
+    BlobStore *blobs;
     int listen_fd;
     uint16_t port;
     int wake_read_fd;
@@ -107,12 +119,27 @@ ErrCode hub_append_channel(Hub *hub, uint64_t id, StrSlice name, int32_t *out_in
 // Queues a packet; a full buffer marks the connection as a slow consumer.
 void hub_send(HubConn *conn, const Packet *packet);
 void hub_close_conn_later(HubConn *conn, ErrCode reason);
+void hub_send_error(HubConn *conn, ProtoError code, uint64_t channel_id);
 // Presence change or new user: tells every authenticated connection.
 void hub_broadcast_user(Hub *hub, int32_t user_index);
 // Streams the next part of the initial state, if any, while buffer room lasts.
 void hub_pump_bootstrap(Hub *hub, HubConn *conn);
 // Dispatches one packet from an established connection.
 ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet);
+// Rate limiting shared by every handler: sends RATE_LIMITED and returns false
+// when the user's bucket is empty.
+bool hub_take_token(Hub *hub, HubConn *conn, uint64_t channel_id);
+// Delivers a stored message to every synced member connection.
+void hub_fan_out_message(Hub *hub, int32_t channel_index, const Packet *message);
+
+// --- Blobs (hub_blob.c) ---
+ErrCode hub_handle_blob_packet(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_send_attachment(Hub *hub, HubConn *conn, const Packet *packet);
+// Streams the active download while the transmit buffer has room.
+void hub_pump_download(Hub *hub, HubConn *conn);
+bool hub_conn_has_download_work(const HubConn *conn);
+// Aborts any upload and closes any download (connection teardown).
+void hub_conn_release_transfers(HubConn *conn);
 
 int64_t hub_wall_clock_ms(void);
 

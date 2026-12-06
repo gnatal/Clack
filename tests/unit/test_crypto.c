@@ -98,6 +98,37 @@ static void test_misuse_rejected(void) {
     crypto_session_destroy(&session);
 }
 
+// FIPS 180-2 test vectors, one-shot and incremental (split mid-block).
+static void test_sha256_vectors(void) {
+    static const uint8_t abc_digest[CRYPTO_SHA256_BYTES] = {
+        0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+        0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad};
+    static const uint8_t empty_digest[CRYPTO_SHA256_BYTES] = {
+        0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+        0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55};
+    uint8_t out[CRYPTO_SHA256_BYTES];
+    crypto_sha256((ByteSlice){(const uint8_t *)"abc", 3}, out);
+    CHECK(memcmp(out, abc_digest, sizeof(out)) == 0);
+    crypto_sha256((ByteSlice){(const uint8_t *)"", 0}, out);
+    CHECK(memcmp(out, empty_digest, sizeof(out)) == 0);
+
+    static uint8_t big[100000];
+    for (size_t i = 0; i < sizeof(big); i++) {
+        big[i] = (uint8_t)(i * 7u);
+    }
+    uint8_t whole[CRYPTO_SHA256_BYTES];
+    crypto_sha256((ByteSlice){big, sizeof(big)}, whole);
+    CryptoSha256 *state = NULL;
+    CHECK(crypto_sha256_create(&state) == ERR_OK);
+    crypto_sha256_update(state, (ByteSlice){big, 33});
+    crypto_sha256_update(state, (ByteSlice){&big[33], 32768});
+    crypto_sha256_update(state, (ByteSlice){&big[33 + 32768], sizeof(big) - 33 - 32768});
+    crypto_sha256_final(state, out);
+    crypto_sha256_destroy(&state);
+    CHECK(state == NULL);
+    CHECK(memcmp(out, whole, sizeof(out)) == 0);
+}
+
 int main(void) {
     if (crypto_init() != ERR_OK) {
         return 1;
@@ -105,5 +136,6 @@ int main(void) {
     RUN_TEST(test_roundtrip_both_directions);
     RUN_TEST(test_tamper_and_replay_rejected);
     RUN_TEST(test_misuse_rejected);
+    RUN_TEST(test_sha256_vectors);
     return test_finish("crypto");
 }

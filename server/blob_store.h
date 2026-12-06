@@ -1,0 +1,53 @@
+#ifndef CLACK_SERVER_BLOB_STORE_H
+#define CLACK_SERVER_BLOB_STORE_H
+
+#include <stdint.h>
+
+#include "core/attachment.h"
+#include "core/err.h"
+#include "core/str.h"
+
+// The hub's attachment storage: one file per blob in a private directory,
+// named by the lowercase hex SHA-256 of its contents. Names chosen by users
+// never reach the filesystem, so there is no path traversal to defend
+// against, and identical files are stored once.
+//
+// Uploads are written to a temporary file, hashed as they arrive, and only
+// renamed into place after the digest and size match. A crash leaves at most
+// a "tmp-" file, which is deleted the next time the store is opened.
+//
+// Used only by the hub thread.
+
+typedef struct BlobStore BlobStore;
+typedef struct BlobWriter BlobWriter;
+
+// Creates the directory (mode 0700) if needed and removes stale temp files.
+ErrCode blob_store_open(const char *dir, BlobStore **out_store);
+void blob_store_close(BlobStore **store);
+
+// ERR_NOT_FOUND if the store does not hold the blob.
+ErrCode blob_store_stat(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],
+                        uint64_t *out_size);
+
+// --- Upload ---
+ErrCode blob_writer_begin(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],
+                          uint64_t size, BlobWriter **out_writer);
+// Chunks must arrive in order (offset == bytes written so far) and stay
+// within the declared size; anything else is ERR_INTEGRITY.
+ErrCode blob_writer_append(BlobWriter *writer, uint64_t offset, ByteSlice data);
+uint64_t blob_writer_written(const BlobWriter *writer);
+uint64_t blob_writer_size(const BlobWriter *writer);
+// Verifies digest and size, then publishes the file. Frees the writer
+// either way. ERR_INTEGRITY when the content does not match.
+ErrCode blob_writer_finish(BlobWriter **writer);
+// Deletes the partial file and frees the writer. NULL-safe.
+void blob_writer_abort(BlobWriter **writer);
+
+// --- Download ---
+// Opens a stored blob for reading. The caller owns *out_fd (close it).
+ErrCode blob_store_open_read(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],
+                             int *out_fd, uint64_t *out_size);
+// Reads up to len bytes at offset. *out_read == 0 means end of file.
+ErrCode blob_store_read_at(int fd, uint64_t offset, uint8_t *buffer, size_t len, size_t *out_read);
+
+#endif

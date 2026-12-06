@@ -1,0 +1,92 @@
+#ifndef CLACK_MEDIA_WORKER_H
+#define CLACK_MEDIA_WORKER_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core/attachment.h"
+#include "core/err.h"
+#include "media/decode.h"
+
+// Worker thread pool for everything about media that is too slow for the UI
+// thread: reading and hashing files, verifying downloads, writing the disk
+// cache and decoding thumbnails (CLAUDE.md §2, "Worker Thread Pool").
+//
+// The UI thread submits jobs with media_worker_submit (non-blocking) and
+// collects results with media_worker_poll. Results never touch AppState;
+// the wake callback only says "results are waiting".
+//
+// Ownership: a job's `bytes` belong to the worker once submitted; a result's
+// heap buffers belong to whoever polled it (media_result_release).
+
+#define MEDIA_WORKER_THREADS   2u
+#define MEDIA_MAX_PATH_BYTES   1024u
+
+typedef struct MediaCache MediaCache;
+typedef struct MediaWorker MediaWorker;
+typedef void (*MediaWakeFn)(void *userdata);
+
+typedef enum {
+    // Read a file the user picked, hash and classify it, copy it into the
+    // cache, and return an Attachment plus the bytes to upload.
+    MEDIA_JOB_PREPARE_UPLOAD,
+    // Make a cached blob displayable: a thumbnail for images and videos,
+    // just "present" for audio and other files. ERR_NOT_FOUND when the blob
+    // is not cached yet (the caller then fetches it from the hub).
+    MEDIA_JOB_LOAD,
+    // Verify downloaded bytes against their digest, cache them, then LOAD.
+    MEDIA_JOB_STORE,
+    // Read a cached blob into memory (for the player).
+    MEDIA_JOB_READ,
+    // Copy a cached blob to a path the user chose in a save dialog.
+    MEDIA_JOB_EXPORT,
+} MediaJobType;
+
+typedef struct {
+    MediaJobType type;
+    uint8_t sha256[ATTACH_SHA256_BYTES];  // Unused by PREPARE_UPLOAD.
+    uint64_t size;                        // Expected blob size (LOAD/STORE/READ).
+    AttachKind kind;                      // How to present it (LOAD/STORE).
+    uint32_t max_side;                    // Thumbnail bound (LOAD/STORE).
+    uint64_t channel_id;                  // PREPARE_UPLOAD: where to post it.
+    uint8_t *bytes;                       // STORE: owned, `size` bytes.
+    char path[MEDIA_MAX_PATH_BYTES];      // PREPARE_UPLOAD source / EXPORT target.
+} MediaJob;
+
+typedef struct {
+    MediaJobType type;
+    ErrCode err;
+    uint8_t sha256[ATTACH_SHA256_BYTES];
+    union {
+        struct {
+            uint64_t channel_id;
+            Attachment attachment;
+            uint8_t *bytes;  // Owned, attachment.size bytes.
+        } prepared;
+        struct {
+            AttachKind kind;
+            bool has_image;
+            MediaImage image;  // Owned when has_image.
+        } loaded;              // LOAD and STORE.
+        struct {
+            uint8_t *bytes;    // Owned.
+            size_t len;
+        } read;
+    } data;
+} MediaResult;
+
+ErrCode media_worker_start(MediaCache *cache, MediaWakeFn wake_fn, void *wake_userdata,
+                           MediaWorker **out_worker);
+// Joins the threads and frees every queued job and unclaimed result.
+void media_worker_stop(MediaWorker **worker);
+
+// On ERR_OK the job (and its bytes) belongs to the worker and *job is zeroed.
+// ERR_QUEUE_FULL when the pool is saturated: the caller keeps ownership.
+ErrCode media_worker_submit(MediaWorker *worker, MediaJob *job);
+bool media_worker_poll(MediaWorker *worker, MediaResult *out_result);
+
+void media_job_release(MediaJob *job);
+void media_result_release(MediaResult *result);
+
+#endif

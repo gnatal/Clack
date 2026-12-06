@@ -16,7 +16,7 @@ Clay_RenderCommandArray ui_build_layout(const AppState *state, Arena *frame);
 
 // What the pointer is over in the most recent layout (call after
 // Clay_SetPointerState with the click position).
-UiHit ui_hit_test(void);
+UiHit ui_hit_test(float x, float y);
 
 // --- Chat feed scrolling (operate on the most recent layout) ---
 bool ui_feed_is_at_bottom(void);

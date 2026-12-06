@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "core/attachment.h"
 #include "core/err.h"
 #include "core/str.h"
 
@@ -33,7 +34,9 @@ typedef struct {
     uint64_t channel_id;
     uint64_t author_id;
     int64_t sent_at_ms;
-    StrSlice body;
+    StrSlice body;  // May be empty when has_attachment.
+    bool has_attachment;
+    Attachment attachment;  // Re-validated when read.
 } SdbMessage;
 
 // Slices are only valid during the callback. Rows arrive in ascending id order.
@@ -56,8 +59,22 @@ ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SD
 ErrCode sdb_insert_channel(ServerDb *db, StrSlice name, uint64_t creator_id, int64_t now_ms,
                            uint64_t *out_id);
 ErrCode sdb_insert_member(ServerDb *db, uint64_t channel_id, uint64_t user_id, int64_t now_ms);
+// attachment may be NULL (plain text message).
 ErrCode sdb_insert_message(ServerDb *db, uint64_t channel_id, uint64_t author_id, StrSlice body,
-                           int64_t sent_at_ms, uint64_t *out_id);
+                           const Attachment *attachment, int64_t sent_at_ms, uint64_t *out_id);
+
+// --- Blobs (Part 3) ---
+// Records that the store holds `sha256` and that `owner_id` uploaded it
+// (proof of possession). Idempotent.
+ErrCode sdb_record_blob(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t size,
+                        uint64_t owner_id, int64_t now_ms);
+// Whether user_id uploaded the blob, and its size if so.
+ErrCode sdb_blob_owned(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t user_id,
+                       bool *out_owned, uint64_t *out_size);
+// Whether user_id may download the blob: an owner, or a member of a channel
+// where it was posted.
+ErrCode sdb_blob_visible(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t user_id,
+                         bool *out_visible);
 
 // Messages of one channel with id > after_id, oldest first, at most `limit`.
 ErrCode sdb_visit_messages_after(ServerDb *db, uint64_t channel_id, uint64_t after_id,

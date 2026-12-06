@@ -239,7 +239,12 @@ static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt
         break;
     case NET_EVT_SECURED:
     case NET_EVT_USER:
-    case NET_EVT_MEMBER:       break;
+    case NET_EVT_MEMBER:
+    case NET_EVT_TRANSFER_PROGRESS:
+    case NET_EVT_UPLOAD_DONE:
+    case NET_EVT_UPLOAD_FAILED:
+    case NET_EVT_BLOB_FETCHED:
+    case NET_EVT_BLOB_FAILED:  break;  // Bots never transfer files.
     }
 }
 

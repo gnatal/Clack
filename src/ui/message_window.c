@@ -106,8 +106,10 @@ static bool mw_is_out_of_range(const MessageWindow *window, uint64_t id) {
     return (is_older && window->has_older) || (is_newer && window->has_newer);
 }
 
+// A message is text, an attachment, or both.
 static bool mw_msg_is_valid(const ChatMessage *msg) {
-    return msg->id != 0 && msg->body.len > 0 && msg->body.len <= PROTO_MAX_TEXT_BYTES &&
+    bool has_content = msg->body.len > 0 || msg->has_attachment;
+    return msg->id != 0 && has_content && msg->body.len <= PROTO_MAX_TEXT_BYTES &&
            msg->author.len <= PROTO_MAX_NAME_BYTES && msg->body.ptr != NULL;
 }
 

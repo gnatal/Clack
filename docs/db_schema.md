@@ -1,4 +1,4 @@
-# Clack Database Schemas (Part 2)
+# Clack Database Schemas (Part 3)
 
 There are two SQLite databases. The **hub's** database is the source of truth.
 Each **client** keeps a local cache, so history shows instantly at startup and
@@ -50,7 +50,34 @@ treated as untrusted input.
   ORDER BY id LIMIT ?` is one index range scan.
 * `channels.created_by` may be NULL: the hub creates `#general` itself.
 
-## 2. Client: `src/db/db.c` (`user_version = 2`)
+### Part 3 additions (`user_version = 2`)
+
+```
+messages + att_sha BLOB(32), att_size, att_kind, att_width, att_height,
+           att_duration_ms, att_name          (all NULL for text-only messages)
+INDEX messages_by_blob (att_sha) WHERE att_sha IS NOT NULL
+
+┌───────────────────────┐      ┌─────────────────────────────┐
+│ blobs                 │      │ blob_owners                 │
+├───────────────────────┤      ├─────────────────────────────┤
+│ sha BLOB(32) PK       │◀─────│ sha                         │
+│ size                  │      │ user_id → users.id          │
+│ created_at_ms         │      │ PK (sha, user_id)           │
+└───────────────────────┘      └─────────────────────────────┘
+```
+
+* **`blob_owners`** records who has *uploaded* each blob. `SEND_ATTACHMENT`
+  is accepted only for a blob the sender owns with exactly the announced
+  size (proof of possession, [`protocol_v3.md`](protocol_v3.md)).
+* **`messages_by_blob`** answers "may this user download this blob?": the
+  user owns it, or a message carrying it is in a channel they belong to.
+* The file bytes are not in SQLite: they live in the blob directory as
+  `<hex digest>` ([`media_pipeline.md`](media_pipeline.md)).
+* Attachment columns are re-validated on read (name rules, kind, size and
+  dimension caps); an invalid row is skipped, not sent.
+* The v1 → v2 migration adds the columns and tables in one transaction.
+
+## 2. Client: `src/db/db.c` (`user_version = 3`)
 
 ```
 ┌──────────────────┐   ┌───────────────────────────────┐   ┌──────────────────────┐
@@ -103,5 +130,12 @@ an interrupted migration rolls back cleanly:
 1. `ALTER TABLE messages RENAME TO p2p_messages_v1`. Part 1 history is kept,
    not converted: it has no hub ids and belongs to a different trust model.
 2. Create the v2 tables and index; `PRAGMA user_version = 2`.
+
+### Part 3 (v2 → v3)
+
+`messages` gains the same seven `att_*` columns as the hub. A row's body may
+be empty only when it has an attachment. Attachments are validated before
+they are written and again when pages are read. The blob bytes live in the
+media cache directory (`<db path>-media/<hex digest>`), never in SQLite.
 
 A database with a `user_version` newer than the client knows is refused.

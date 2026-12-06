@@ -1,0 +1,564 @@
+// Attachments (Part 3), on the wiring layer: connects the media worker pool,
+// the transport's blob transfers, file dialogs and the player to AppState.
+//
+// Life of an attachment on screen:
+//   row drawn -> LOAD job (disk cache) -> thumbnail texture
+//                  \-> not cached: FETCH_BLOB -> STORE job (digest check,
+//                      cache) -> thumbnail texture
+// Sending: dialog / drop -> PREPARE_UPLOAD job (read, hash, classify, cache)
+//          -> NET_CMD_UPLOAD -> progress -> the hub echoes the message.
+
+#include <SDL3/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/log.h"
+#include "media/cache.h"
+#include "ui/app.h"
+
+// Textures not drawn for this long are released (memory back to baseline).
+#define APP_MEDIA_IDLE_MS 30000u
+
+typedef enum {
+    APP_PICK_UPLOAD = 1,  // SDL_Event.user.code values.
+    APP_PICK_SAVE = 2,
+} AppPickKind;
+
+// Travels from a dialog callback (any thread) to the UI thread in an SDL
+// user event. Heap-owned; freed by app_media_on_user_event.
+typedef struct {
+    AppPickKind kind;
+    uint32_t event_type;
+    uint64_t channel_id;                  // Upload target.
+    uint8_t sha256[ATTACH_SHA256_BYTES];  // Blob to save.
+    char path[MEDIA_MAX_PATH_BYTES];
+    bool has_path;
+} AppPick;
+
+// ===========================================================================
+// Helpers
+// ===========================================================================
+
+static void app_media_free_texture(void *texture, void *userdata) {
+    (void)userdata;
+    SDL_DestroyTexture(texture);
+}
+
+static const Attachment *app_media_row_attachment(const AppState *state, uint32_t row) {
+    if (row >= state->window.count || !state->window.items[row].has_attachment) {
+        return NULL;
+    }
+    return &state->window.items[row].attachment;
+}
+
+static bool app_media_submit(AppState *state, MediaJob *job) {
+    ErrCode err = media_worker_submit(state->media_worker, job);
+    if (err != ERR_OK) {
+        media_job_release(job);
+        LOG_WARN("media job dropped: %s", err_str(err));
+        return false;
+    }
+    return true;
+}
+
+static bool app_media_request_load(AppState *state, MediaEntry *entry) {
+    MediaJob job = {0};
+    job.type = MEDIA_JOB_LOAD;
+    memcpy(job.sha256, entry->sha256, sizeof(job.sha256));
+    job.size = entry->size;
+    job.kind = entry->kind;
+    job.max_side = APP_THUMB_MAX_SIDE;
+    if (!app_media_submit(state, &job)) {
+        return false;
+    }
+    entry->state = MEDIA_ENTRY_LOADING;
+    return true;
+}
+
+static void app_media_request_fetch(AppState *state, MediaEntry *entry) {
+    if (state->conn_status != CONN_STATUS_ONLINE) {
+        entry->state = MEDIA_ENTRY_FAILED;  // Retried on reconnect.
+        entry->error = ERR_NOT_CONNECTED;
+        return;
+    }
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_FETCH_BLOB;
+    memcpy(cmd.data.fetch_blob.sha256, entry->sha256, sizeof(cmd.data.fetch_blob.sha256));
+    cmd.data.fetch_blob.size = entry->size;
+    entry->state = MEDIA_ENTRY_FETCHING;
+    entry->transfer_done = 0;
+    entry->transfer_total = entry->size;
+    app_send_command(state, &cmd);
+}
+
+static AppUpload *app_media_find_upload(AppState *state, const uint8_t sha256[ATTACH_SHA256_BYTES]) {
+    for (size_t i = 0; i < APP_MAX_UPLOADS; i++) {
+        AppUpload *up = &state->uploads[i];
+        if (up->is_active && attachment_sha_equal(up->sha256, sha256)) {
+            return up;
+        }
+    }
+    return NULL;
+}
+
+// ===========================================================================
+// Worker results
+// ===========================================================================
+
+static void app_media_on_prepared(AppState *state, MediaResult *result) {
+    const DirChannel *channel = dir_find_channel(&state->dir, result->data.prepared.channel_id);
+    const Attachment *att = &result->data.prepared.attachment;
+    AppUpload *slot = NULL;
+    for (size_t i = 0; i < APP_MAX_UPLOADS && slot == NULL; i++) {
+        slot = state->uploads[i].is_active ? NULL : &state->uploads[i];
+    }
+    if (channel == NULL || slot == NULL || state->conn_status != CONN_STATUS_ONLINE) {
+        app_notice(state, (slot == NULL) ? "Too many uploads at once; try again shortly."
+                                         : "Not connected: the file was not sent.");
+        return;
+    }
+    NetCommand cmd = {0};
+    ErrCode err = net_command_make_upload(channel->id, att, &result->data.prepared.bytes, &cmd);
+    if (err == ERR_OK) {
+        err = transport_send(state->transport, &cmd);
+    }
+    if (err != ERR_OK) {
+        net_command_release(&cmd);
+        app_notice(state, "Could not send %s (%s).", att->name, err_str(err));
+        return;
+    }
+    *slot = (AppUpload){.is_active = true, .total = att->size};
+    memcpy(slot->sha256, att->sha256, sizeof(slot->sha256));
+    memcpy(slot->name, att->name, sizeof(slot->name));
+}
+
+// Turns a decoded thumbnail into a texture (UI thread: SDL rendering).
+static void app_media_on_loaded(AppState *state, MediaResult *result) {
+    MediaEntry *entry = media_table_find(&state->media, result->sha256);
+    if (entry == NULL) {
+        return;  // Recycled meanwhile; it will be requested again if shown.
+    }
+    if (result->err == ERR_NOT_FOUND && result->type == MEDIA_JOB_LOAD) {
+        app_media_request_fetch(state, entry);
+        return;
+    }
+    if (result->err != ERR_OK) {
+        entry->state = MEDIA_ENTRY_FAILED;
+        entry->error = result->err;
+        return;
+    }
+    entry->state = MEDIA_ENTRY_READY;
+    if (!result->data.loaded.has_image) {
+        return;
+    }
+    const MediaImage *img = &result->data.loaded.image;
+    SDL_Texture *tex = SDL_CreateTexture(state->renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC,
+                                         (int)img->width, (int)img->height);
+    if (tex == NULL || !SDL_UpdateTexture(tex, NULL, img->pixels, (int)(img->width * 4u))) {
+        SDL_DestroyTexture(tex);
+        entry->state = MEDIA_ENTRY_FAILED;
+        entry->error = ERR_OUT_OF_MEMORY;
+        return;
+    }
+    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
+    media_table_set_texture(&state->media, entry, tex, img->width, img->height);
+}
+
+static void app_media_on_read(AppState *state, MediaResult *result) {
+    AppPlayback *pb = &state->playback;
+    bool is_wanted = pb->is_active && pb->is_loading && attachment_sha_equal(pb->sha256, result->sha256);
+    if (!is_wanted) {
+        return;  // The user picked something else meanwhile.
+    }
+    pb->is_loading = false;
+    ErrCode err = result->err;
+    if (err == ERR_OK) {
+        err = media_player_open(&result->data.read.bytes, result->data.read.len, false, &pb->player);
+    }
+    if (err != ERR_OK) {
+        pb->is_active = false;
+        app_notice(state, "Could not play this file (%s).", err_str(err));
+    }
+}
+
+static void app_media_apply_result(AppState *state, MediaResult *result) {
+    switch (result->type) {
+    case MEDIA_JOB_PREPARE_UPLOAD:
+        if (state->preparing_uploads > 0) {
+            state->preparing_uploads--;
+        }
+        if (result->err == ERR_OK) {
+            app_media_on_prepared(state, result);
+        } else if (result->err == ERR_TOO_LARGE) {
+            app_notice(state, "Files over %u MB cannot be attached.", ATTACH_MAX_BYTES / (1024u * 1024u));
+        } else {
+            app_notice(state, "Could not read that file (%s).", err_str(result->err));
+        }
+        break;
+    case MEDIA_JOB_LOAD:
+    case MEDIA_JOB_STORE:  app_media_on_loaded(state, result); break;
+    case MEDIA_JOB_READ:   app_media_on_read(state, result); break;
+    case MEDIA_JOB_EXPORT:
+        if (result->err == ERR_OK) {
+            app_notice(state, "Saved.");
+        } else {
+            app_notice(state, "Could not save the file (%s).", err_str(result->err));
+        }
+        break;
+    }
+}
+
+// ===========================================================================
+// Playback
+// ===========================================================================
+
+static void app_media_stop_playback(AppState *state) {
+    AppPlayback *pb = &state->playback;
+    media_player_close(&pb->player);
+    SDL_DestroyTexture(pb->texture);
+    pb->texture = NULL;
+    memset(pb, 0, sizeof(*pb));
+}
+
+static void app_media_upload_frame(AppState *state, const MediaPlayerStatus *status) {
+    AppPlayback *pb = &state->playback;
+    const MediaVideoFrame *f = &status->frame;
+    float tw = 0.0f;
+    float th = 0.0f;
+    if (pb->texture != NULL) {
+        SDL_GetTextureSize(pb->texture, &tw, &th);
+    }
+    if (pb->texture == NULL || (uint32_t)tw != f->width || (uint32_t)th != f->height) {
+        SDL_DestroyTexture(pb->texture);
+        pb->texture = SDL_CreateTexture(state->renderer, SDL_PIXELFORMAT_IYUV, SDL_TEXTUREACCESS_STREAMING,
+                                        (int)f->width, (int)f->height);
+    }
+    if (pb->texture != NULL) {
+        SDL_UpdateYUVTexture(pb->texture, NULL, f->planes[0], f->pitches[0], f->planes[1], f->pitches[1],
+                             f->planes[2], f->pitches[2]);
+    }
+}
+
+static void app_media_tick_playback(AppState *state) {
+    AppPlayback *pb = &state->playback;
+    if (pb->player == NULL) {
+        return;
+    }
+    MediaPlayerStatus status = media_player_update(pb->player);
+    if (status.has_new_frame) {
+        app_media_upload_frame(state, &status);
+    }
+    if (status.state == MEDIA_PLAYER_FAILED && pb->status.state != MEDIA_PLAYER_FAILED) {
+        app_notice(state, "Could not play this file (%s).", err_str(status.error));
+    }
+    bool has_changed = status.has_new_frame || status.state != pb->status.state ||
+                       status.position_ms / 250u != pb->status.position_ms / 250u ||
+                       status.is_paused != pb->status.is_paused;
+    pb->status = status;
+    state->needs_redraw |= has_changed;
+}
+
+bool app_media_is_animating(const AppState *state) {
+    const AppPlayback *pb = &state->playback;
+    bool is_playing = pb->player != NULL && !pb->status.is_paused &&
+                      (pb->status.state == MEDIA_PLAYER_PLAYING || pb->status.state == MEDIA_PLAYER_LOADING);
+    return is_playing || pb->is_loading;
+}
+
+void app_media_toggle_play(AppState *state, uint32_t row) {
+    const Attachment *att = app_media_row_attachment(state, row);
+    if (att == NULL || (att->kind != ATTACH_KIND_AUDIO && att->kind != ATTACH_KIND_VIDEO)) {
+        return;
+    }
+    AppPlayback *pb = &state->playback;
+    if (pb->is_active && attachment_sha_equal(pb->sha256, att->sha256)) {
+        media_player_toggle_pause(pb->player);  // NULL-safe while loading.
+        return;
+    }
+    const MediaEntry *entry = media_table_find_const(&state->media, att->sha256);
+    if (entry == NULL || entry->state != MEDIA_ENTRY_READY) {
+        app_notice(state, "This file is not downloaded yet.");
+        return;
+    }
+    app_media_stop_playback(state);
+    MediaJob job = {0};
+    job.type = MEDIA_JOB_READ;
+    memcpy(job.sha256, att->sha256, sizeof(job.sha256));
+    job.size = att->size;
+    if (app_media_submit(state, &job)) {
+        pb->is_active = true;
+        pb->is_loading = true;
+        memcpy(pb->sha256, att->sha256, sizeof(pb->sha256));
+    }
+}
+
+void app_media_scrub(AppState *state, uint32_t row, float fraction) {
+    const Attachment *att = app_media_row_attachment(state, row);
+    AppPlayback *pb = &state->playback;
+    if (att == NULL || pb->player == NULL || !attachment_sha_equal(pb->sha256, att->sha256)) {
+        app_media_toggle_play(state, row);  // Not playing yet: start it.
+        return;
+    }
+    uint32_t duration = (pb->status.duration_ms > 0) ? pb->status.duration_ms : att->duration_ms;
+    if (fraction < 0.0f) {
+        fraction = 0.0f;
+    }
+    if (fraction > 1.0f) {
+        fraction = 1.0f;
+    }
+    media_player_seek(pb->player, (uint32_t)((float)duration * fraction));
+    state->needs_redraw = true;
+}
+
+// ===========================================================================
+// File dialogs and drops
+// ===========================================================================
+
+// Runs on whatever thread SDL calls it from: only builds and posts an event.
+static void SDLCALL app_media_dialog_done(void *userdata, const char *const *filelist, int filter) {
+    (void)filter;
+    AppPick *pick = userdata;
+    if (filelist != NULL && filelist[0] != NULL) {
+        int n = snprintf(pick->path, sizeof(pick->path), "%s", filelist[0]);
+        pick->has_path = n > 0 && (size_t)n < sizeof(pick->path);
+    }
+    SDL_Event event = {0};
+    event.type = pick->event_type;
+    event.user.code = (Sint32)pick->kind;
+    event.user.data1 = pick;
+    if (!SDL_PushEvent(&event)) {
+        free(pick);
+    }
+}
+
+static AppPick *app_media_new_pick(const AppState *state, AppPickKind kind) {
+    AppPick *pick = calloc(1, sizeof(*pick));
+    if (pick != NULL) {
+        pick->kind = kind;
+        pick->event_type = state->media_event_type;
+    }
+    return pick;
+}
+
+void app_media_pick_file(AppState *state) {
+    const DirChannel *channel = app_active_channel(state);
+    AppPick *pick = (channel != NULL) ? app_media_new_pick(state, APP_PICK_UPLOAD) : NULL;
+    if (pick == NULL) {
+        return;
+    }
+    pick->channel_id = channel->id;
+    SDL_ShowOpenFileDialog(app_media_dialog_done, pick, SDL_GetRenderWindow(state->renderer), NULL, 0, NULL,
+                           false);
+}
+
+static void app_media_prepare(AppState *state, uint64_t channel_id, const char *path) {
+    MediaJob job = {0};
+    job.type = MEDIA_JOB_PREPARE_UPLOAD;
+    job.channel_id = channel_id;
+    int n = snprintf(job.path, sizeof(job.path), "%s", path);
+    if (n <= 0 || (size_t)n >= sizeof(job.path)) {
+        app_notice(state, "That file path is too long.");
+        return;
+    }
+    if (app_media_submit(state, &job)) {
+        state->preparing_uploads++;
+        state->needs_redraw = true;
+    }
+}
+
+void app_media_attach_path(AppState *state, const char *path) {
+    const DirChannel *channel = app_active_channel(state);
+    if (channel == NULL || path == NULL) {
+        return;
+    }
+    app_media_prepare(state, channel->id, path);
+}
+
+void app_media_save(AppState *state, uint32_t row) {
+    const Attachment *att = app_media_row_attachment(state, row);
+    const MediaEntry *entry = (att != NULL) ? media_table_find_const(&state->media, att->sha256) : NULL;
+    if (att == NULL) {
+        return;
+    }
+    if (entry == NULL || (entry->state != MEDIA_ENTRY_READY && entry->state != MEDIA_ENTRY_NONE)) {
+        app_notice(state, "This file is not downloaded yet.");
+        return;
+    }
+    AppPick *pick = app_media_new_pick(state, APP_PICK_SAVE);
+    if (pick == NULL) {
+        return;
+    }
+    memcpy(pick->sha256, att->sha256, sizeof(pick->sha256));
+    // Only a default the user sees and can change: the sanitized display name.
+    SDL_ShowSaveFileDialog(app_media_dialog_done, pick, SDL_GetRenderWindow(state->renderer), NULL, 0,
+                           att->name);
+}
+
+void app_media_on_user_event(AppState *state, const SDL_Event *event) {
+    AppPick *pick = event->user.data1;
+    if (pick == NULL) {
+        return;
+    }
+    if (pick->has_path && pick->kind == APP_PICK_UPLOAD) {
+        app_media_prepare(state, pick->channel_id, pick->path);
+    } else if (pick->has_path && pick->kind == APP_PICK_SAVE) {
+        MediaJob job = {0};
+        job.type = MEDIA_JOB_EXPORT;
+        memcpy(job.sha256, pick->sha256, sizeof(job.sha256));
+        memcpy(job.path, pick->path, sizeof(job.path));
+        app_media_submit(state, &job);
+    }
+    free(pick);
+}
+
+// ===========================================================================
+// Network events
+// ===========================================================================
+
+static void app_media_on_progress(AppState *state, const NetEvent *evt) {
+    if (evt->data.progress.is_upload) {
+        AppUpload *up = app_media_find_upload(state, evt->data.progress.sha256);
+        if (up != NULL) {
+            up->done = evt->data.progress.done;
+            up->total = evt->data.progress.total;
+        }
+        return;
+    }
+    MediaEntry *entry = media_table_find(&state->media, evt->data.progress.sha256);
+    if (entry != NULL && entry->state == MEDIA_ENTRY_FETCHING) {
+        entry->transfer_done = evt->data.progress.done;
+        entry->transfer_total = evt->data.progress.total;
+    }
+}
+
+static void app_media_on_fetched(AppState *state, NetEvent *evt) {
+    MediaEntry *entry = media_table_find(&state->media, evt->data.blob.sha256);
+    if (entry == NULL || entry->state != MEDIA_ENTRY_FETCHING || evt->data.blob.size != entry->size) {
+        return;  // net_event_release frees the bytes.
+    }
+    MediaJob job = {0};
+    job.type = MEDIA_JOB_STORE;
+    memcpy(job.sha256, entry->sha256, sizeof(job.sha256));
+    job.size = entry->size;
+    job.kind = entry->kind;
+    job.max_side = APP_THUMB_MAX_SIDE;
+    job.bytes = evt->data.blob.bytes;
+    evt->data.blob.bytes = NULL;  // Moves into the job (freed by submit on failure).
+    if (app_media_submit(state, &job)) {
+        entry->state = MEDIA_ENTRY_LOADING;
+    } else {
+        entry->state = MEDIA_ENTRY_NONE;
+    }
+}
+
+void app_media_on_net_event(AppState *state, NetEvent *evt) {
+    switch (evt->type) {
+    case NET_EVT_TRANSFER_PROGRESS: app_media_on_progress(state, evt); break;
+    case NET_EVT_BLOB_FETCHED:      app_media_on_fetched(state, evt); break;
+    case NET_EVT_UPLOAD_DONE:
+    case NET_EVT_UPLOAD_FAILED: {
+        AppUpload *up = app_media_find_upload(state, evt->data.transfer.sha256);
+        if (evt->type == NET_EVT_UPLOAD_FAILED) {
+            app_notice(state, "Upload of %s failed (%s).", (up != NULL) ? up->name : "a file",
+                       err_str(evt->data.transfer.reason));
+        }
+        if (up != NULL) {
+            memset(up, 0, sizeof(*up));
+        }
+        break;
+    }
+    case NET_EVT_BLOB_FAILED: {
+        MediaEntry *entry = media_table_find(&state->media, evt->data.transfer.sha256);
+        if (entry != NULL && entry->state == MEDIA_ENTRY_FETCHING) {
+            entry->state = MEDIA_ENTRY_FAILED;
+            entry->error = evt->data.transfer.reason;
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+void app_media_on_connection_change(AppState *state, bool is_online) {
+    for (size_t i = 0; state->media.entries != NULL && i < MEDIA_TABLE_CAPACITY; i++) {
+        MediaEntry *entry = &state->media.entries[i];
+        bool was_offline = entry->state == MEDIA_ENTRY_FAILED && entry->error == ERR_NOT_CONNECTED;
+        if ((is_online && was_offline) || (!is_online && entry->state == MEDIA_ENTRY_FETCHING)) {
+            entry->state = MEDIA_ENTRY_NONE;  // Asked for again when next drawn.
+        }
+    }
+    if (!is_online) {
+        // In-flight uploads die with the connection.
+        memset(state->uploads, 0, sizeof(state->uploads));
+    }
+}
+
+// ===========================================================================
+// Per frame
+// ===========================================================================
+
+void app_media_after_layout(AppState *state, const FeedLayoutInfo *info) {
+    media_table_begin_frame(&state->media);
+    uint64_t now_ms = SDL_GetTicks();
+    for (size_t i = info->first; i < info->end && i < state->window.count; i++) {
+        const ChatMessage *msg = &state->window.items[i];
+        MediaEntry *entry = msg->has_attachment ? media_table_get(&state->media, &msg->attachment) : NULL;
+        if (entry == NULL) {
+            continue;
+        }
+        media_table_touch(&state->media, entry, now_ms);
+        if (entry->state == MEDIA_ENTRY_NONE) {
+            app_media_request_load(state, entry);
+        }
+    }
+}
+
+void app_media_drain(AppState *state) {
+    MediaResult result = {0};
+    uint32_t handled = 0;
+    while (handled < APP_MAX_EVENTS_PER_DRAIN && media_worker_poll(state->media_worker, &result)) {
+        app_media_apply_result(state, &result);
+        media_result_release(&result);
+        state->needs_redraw = true;
+        handled++;
+    }
+    state->has_backlog |= handled == APP_MAX_EVENTS_PER_DRAIN;
+    app_media_tick_playback(state);
+    media_table_trim(&state->media, SDL_GetTicks(), APP_MEDIA_IDLE_MS);
+}
+
+// ===========================================================================
+// Lifecycle
+// ===========================================================================
+
+ErrCode app_media_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata) {
+    char dir[APP_MAX_PATH_BYTES + 8];
+    int n = snprintf(dir, sizeof(dir), "%s-media", state->config.db_path);
+    if (n <= 0 || (size_t)n >= sizeof(dir)) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    state->media_event_type = SDL_RegisterEvents(1);
+    if (state->media_event_type == 0) {
+        return ERR_IO;
+    }
+    ErrCode err = media_table_init(&state->media, MEDIA_TABLE_BUDGET_BYTES, app_media_free_texture, NULL);
+    if (err == ERR_OK) {
+        err = media_cache_open(dir, &state->media_cache);
+    }
+    if (err == ERR_OK) {
+        err = media_worker_start(state->media_cache, wake_fn, wake_userdata, &state->media_worker);
+    }
+    if (err == ERR_OK) {
+        LOG_INFO("media cache: %s", dir);
+    }
+    return err;
+}
+
+void app_media_shutdown(AppState *state) {
+    app_media_stop_playback(state);
+    media_worker_stop(&state->media_worker);  // Before the cache it borrows.
+    media_cache_close(&state->media_cache);
+    media_table_destroy(&state->media);
+}

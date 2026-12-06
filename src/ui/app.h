@@ -6,10 +6,13 @@
 #include <stdint.h>
 
 #include "core/err.h"
+#include "media/player.h"
+#include "media/worker.h"
 #include "net/transport.h"
 #include "ui/directory.h"
 #include "ui/hit.h"
 #include "ui/input_edit.h"
+#include "ui/media_table.h"
 #include "ui/message_window.h"
 
 // AppState is owned by the main thread. Other threads never touch it: the
@@ -31,6 +34,11 @@
 #define APP_MAX_EVENTS_PER_DRAIN 2048u
 
 typedef struct Store Store;
+
+// Largest side of a feed thumbnail texture, in pixels (2x a 400-point box
+// on HiDPI, rounded up). Bounds texture memory per image to 4 MiB.
+#define APP_THUMB_MAX_SIDE 1024u
+#define APP_MAX_UPLOADS    4u
 
 typedef struct {
     char user_name[PROTO_MAX_NAME_BYTES + 1];
@@ -75,6 +83,25 @@ typedef struct {
     FeedAnchor anchor;      // Captured before any height changed.
 } FeedLayoutInfo;
 
+// An attachment being sent: shown in the composer with its progress.
+typedef struct {
+    bool is_active;
+    uint8_t sha256[ATTACH_SHA256_BYTES];
+    char name[ATTACH_MAX_NAME_BYTES + 1];
+    uint64_t done;
+    uint64_t total;
+} AppUpload;
+
+// The one audio or video attachment currently playing (or paused).
+typedef struct {
+    bool is_active;
+    bool is_loading;  // Waiting for the worker to read the file.
+    uint8_t sha256[ATTACH_SHA256_BYTES];
+    MediaPlayer *player;
+    SDL_Texture *texture;  // Streaming I420 texture for video pictures.
+    MediaPlayerStatus status;
+} AppPlayback;
+
 typedef struct {
     AppConfig config;
 
@@ -101,6 +128,16 @@ typedef struct {
     bool has_backlog;  // Events left undrained; run the loop again without waiting.
     bool should_quit;
 
+    // Media (Part 3, app_media.c).
+    SDL_Renderer *renderer;  // Borrowed from main: textures for thumbnails and video.
+    MediaCache *media_cache;
+    MediaWorker *media_worker;
+    MediaTable media;
+    AppUpload uploads[APP_MAX_UPLOADS];
+    uint32_t preparing_uploads;  // Files being read and hashed by the worker.
+    AppPlayback playback;
+    uint32_t media_event_type;  // SDL user event carrying file dialog results.
+
     Transport *transport;
     Store *store;
 } AppState;
@@ -110,7 +147,9 @@ typedef void (*AppWakeFn)(void *userdata);
 // Opens the local database (directory + unread counts), then starts the
 // storage and network threads. wake_fn is called from those threads when
 // results are waiting.
-ErrCode app_init(AppState *state, const AppConfig *config, AppWakeFn wake_fn, void *wake_userdata);
+// `renderer` is borrowed for creating media textures; it must outlive the app.
+ErrCode app_init(AppState *state, const AppConfig *config, SDL_Renderer *renderer, AppWakeFn wake_fn,
+                 void *wake_userdata);
 // Stops threads (flushing pending writes) and frees everything.
 void app_shutdown(AppState *state);
 
@@ -130,5 +169,25 @@ void app_switch_channel(AppState *state, uint64_t channel_id);
 const DirChannel *app_active_channel(const AppState *state);
 // "Online", "Connecting to host:port...", ...
 const char *app_status_label(const AppState *state);
+void app_send_command(AppState *state, NetCommand *cmd);
+
+// Media (app_media.c): attachments, the worker pool and playback.
+ErrCode app_media_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata);
+void app_media_shutdown(AppState *state);
+// Worker results, playback clock and texture trimming; once per loop.
+void app_media_drain(AppState *state);
+// Transfer events. Takes ownership of BLOB_FETCHED bytes.
+void app_media_on_net_event(AppState *state, NetEvent *evt);
+void app_media_on_connection_change(AppState *state, bool is_online);
+// Requests thumbnails for the rows just drawn; protects their textures.
+void app_media_after_layout(AppState *state, const FeedLayoutInfo *info);
+void app_media_pick_file(AppState *state);
+void app_media_attach_path(AppState *state, const char *path);
+void app_media_on_user_event(AppState *state, const SDL_Event *event);
+void app_media_toggle_play(AppState *state, uint32_t row);
+void app_media_scrub(AppState *state, uint32_t row, float fraction);
+void app_media_save(AppState *state, uint32_t row);
+// True while something on screen animates (playback, progress).
+bool app_media_is_animating(const AppState *state);
 
 #endif

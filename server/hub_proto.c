@@ -43,7 +43,7 @@ void hub_send(HubConn *conn, const Packet *packet) {
     }
 }
 
-static void hub_send_error(HubConn *conn, ProtoError code, uint64_t channel_id) {
+void hub_send_error(HubConn *conn, ProtoError code, uint64_t channel_id) {
     Packet p = {0};
     p.type = PACKET_ERROR;
     p.data.error.code = code;
@@ -76,8 +76,9 @@ static Packet hub_member_packet(const Hub *hub, int32_t channel_index, int32_t u
     return p;
 }
 
+// Chat connections only: data connections never receive chat traffic.
 static bool hub_conn_is_authed(const HubConn *conn) {
-    return conn->user_index >= 0 && !conn->should_close;
+    return conn->user_index >= 0 && !conn->should_close && !conn->is_data;
 }
 
 void hub_broadcast_user(Hub *hub, int32_t user_index) {
@@ -209,6 +210,13 @@ static ErrCode hub_register_user(Hub *hub, StrSlice name, uint8_t out_token[PROT
     return err;
 }
 
+static bool hub_token_matches(const Hub *hub, int32_t user_index,
+                              const uint8_t token[PROTO_TOKEN_BYTES]) {
+    uint8_t hash[SDB_TOKEN_HASH_BYTES];
+    crypto_token_hash(token, hash);
+    return crypto_bytes_equal(hash, hub->users[user_index].token_hash, sizeof(hash));
+}
+
 // Finds the account for an AUTH request, creating it on first use.
 static ErrCode hub_resolve_auth(Hub *hub, const Packet *p, bool *out_is_new,
                                 uint8_t out_token[PROTO_TOKEN_BYTES], int32_t *out_index) {
@@ -226,16 +234,52 @@ static ErrCode hub_resolve_auth(Hub *hub, const Packet *p, bool *out_is_new,
     if (!p->data.auth.has_token) {
         return ERR_NAME_TAKEN;
     }
-    uint8_t hash[SDB_TOKEN_HASH_BYTES];
-    crypto_token_hash(p->data.auth.token, hash);
-    if (!crypto_bytes_equal(hash, hub->users[index].token_hash, sizeof(hash))) {
+    if (!hub_token_matches(hub, index, p->data.auth.token)) {
         return ERR_AUTH_FAILED;
     }
     *out_index = index;
     return ERR_OK;
 }
 
+static uint32_t hub_count_data_conns(const Hub *hub, int32_t user_index) {
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < hub->conn_count; i++) {
+        const HubConn *other = hub->conns[i];
+        if (other->is_data && other->user_index == user_index && !other->should_close) {
+            count++;
+        }
+    }
+    return count;
+}
+
+// A data connection never registers anyone: it needs an existing account's
+// token. It gets no bootstrap, no presence and no chat traffic.
+static ErrCode hub_handle_data_auth(Hub *hub, HubConn *conn, const Packet *p) {
+    int32_t index = hub_find_user_by_name(hub, p->data.auth.name);
+    ErrCode err = ERR_OK;
+    if (index < 0 || !p->data.auth.has_token || !hub_token_matches(hub, index, p->data.auth.token)) {
+        err = ERR_AUTH_FAILED;
+    } else if (hub_count_data_conns(hub, index) >= HUB_MAX_DATA_CONNS_PER_USER) {
+        err = ERR_LIMIT_REACHED;
+    }
+    if (err != ERR_OK) {
+        hub_send_error(conn, proto_error_from_err(err), 0);
+        return err;
+    }
+    conn->user_index = index;
+    conn->is_data = true;
+    conn->boot_phase = BOOT_DONE;
+    Packet welcome = {0};
+    welcome.type = PACKET_WELCOME;
+    welcome.data.welcome.user_id = hub->users[index].id;
+    hub_send(conn, &welcome);
+    return ERR_OK;
+}
+
 static ErrCode hub_handle_auth(Hub *hub, HubConn *conn, const Packet *p) {
+    if (p->data.auth.purpose == PROTO_AUTH_DATA) {
+        return hub_handle_data_auth(hub, conn, p);
+    }
     bool is_new = false;
     uint8_t token[PROTO_TOKEN_BYTES] = {0};
     int32_t index = -1;
@@ -270,7 +314,7 @@ static ErrCode hub_handle_auth(Hub *hub, HubConn *conn, const Packet *p) {
 // Channel management
 // ===========================================================================
 
-static bool hub_take_token(Hub *hub, HubConn *conn, uint64_t channel_id) {
+bool hub_take_token(Hub *hub, HubConn *conn, uint64_t channel_id) {
     HubUser *user = &hub->users[conn->user_index];
     if (rate_bucket_take(&user->bucket, &hub->config.user_rate, link_now_ms())) {
         return true;
@@ -387,19 +431,23 @@ static ErrCode hub_handle_send_text(Hub *hub, HubConn *conn, const Packet *p) {
     msg.data.message.sent_at_ms = hub_wall_clock_ms();
     msg.data.message.text = p->data.send_text.text;
     ErrCode err = sdb_insert_message(hub->db, channel_id, msg.data.message.author_id,
-                                     msg.data.message.text, msg.data.message.sent_at_ms,
+                                     msg.data.message.text, NULL, msg.data.message.sent_at_ms,
                                      &msg.data.message.message_id);
     if (err != ERR_OK) {
         return err;
     }
+    hub_fan_out_message(hub, ch, &msg);
+    return ERR_OK;
+}
+
+void hub_fan_out_message(Hub *hub, int32_t channel_index, const Packet *message) {
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         HubConn *other = hub->conns[i];
-        if (hub_conn_is_authed(other) && hub_is_member(hub, other->user_index, ch) &&
-            hub_bit_get(other->synced_bits, (uint32_t)ch)) {
-            hub_send(other, &msg);
+        if (hub_conn_is_authed(other) && hub_is_member(hub, other->user_index, channel_index) &&
+            hub_bit_get(other->synced_bits, (uint32_t)channel_index)) {
+            hub_send(other, message);
         }
     }
-    return ERR_OK;
 }
 
 typedef struct {
@@ -414,11 +462,15 @@ typedef struct {
 static bool hub_sync_visit(const SdbMessage *row, void *userdata) {
     SyncPage *page = userdata;
     // Rows that fail validation (a tampered database) are skipped, never sent.
-    if (!proto_text_is_valid(row->body) || row->author_id == 0) {
+    bool is_valid = row->has_attachment ? proto_caption_is_valid(row->body)
+                                        : proto_text_is_valid(row->body);
+    if (!is_valid || row->author_id == 0) {
         page->last_id = row->id;
         return true;
     }
-    size_t wire = PROTO_FRAME_HEADER_BYTES + 35u + row->body.len + CRYPTO_STREAM_ABYTES;
+    const Attachment *att = row->has_attachment ? &row->attachment : NULL;
+    size_t wire = PROTO_FRAME_HEADER_BYTES + proto_message_packet_bytes(row->body.len, att) +
+                  CRYPTO_STREAM_ABYTES;
     if (page->sent >= HUB_SYNC_PAGE_MESSAGES || page->used_bytes + wire > page->budget_bytes) {
         page->has_more = true;
         return false;
@@ -430,6 +482,10 @@ static bool hub_sync_visit(const SdbMessage *row, void *userdata) {
     p.data.message.author_id = row->author_id;
     p.data.message.sent_at_ms = row->sent_at_ms;
     p.data.message.text = row->body;
+    p.data.message.has_attachment = row->has_attachment;
+    if (row->has_attachment) {
+        p.data.message.attachment = row->attachment;
+    }
     hub_send(page->conn, &p);
     page->used_bytes += wire;
     page->sent++;
@@ -488,12 +544,20 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     if (is_auth != (conn->user_index < 0)) {
         return ERR_MALFORMED_PACKET;
     }
+    if (conn->is_data) {
+        return hub_handle_blob_packet(hub, conn, packet);  // Blob packets only.
+    }
     switch (packet->type) {
     case PACKET_AUTH:           return hub_handle_auth(hub, conn, packet);
     case PACKET_CREATE_CHANNEL: return hub_handle_create_channel(hub, conn, packet);
     case PACKET_INVITE:         return hub_handle_invite(hub, conn, packet);
     case PACKET_SEND_TEXT:      return hub_handle_send_text(hub, conn, packet);
     case PACKET_SYNC:           return hub_handle_sync(hub, conn, packet);
+    case PACKET_SEND_ATTACHMENT: return hub_handle_send_attachment(hub, conn, packet);
+    case PACKET_BLOB_PUT:
+    case PACKET_BLOB_CHUNK:
+    case PACKET_BLOB_GET:
+        break;  // Blob bytes are only accepted on a data connection.
     case PACKET_WELCOME:
     case PACKET_USER:
     case PACKET_CHANNEL:
@@ -501,6 +565,10 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_MESSAGE:
     case PACKET_SYNC_DONE:
     case PACKET_ERROR:
+    case PACKET_BLOB_PUT_READY:
+    case PACKET_BLOB_PUT_DONE:
+    case PACKET_BLOB_DATA:
+    case PACKET_BLOB_ERROR:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

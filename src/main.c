@@ -24,6 +24,8 @@
 #define CLAY_MAX_MEASURE_WORDS 32768
 #define SCROLL_SPEED           40.0f
 #define IDLE_WAIT_MS           1000
+// While a video plays: often enough for 60 fps pictures and a smooth bar.
+#define PLAYBACK_WAIT_MS       5
 #define SCREENSHOT_DELAY_MS    1500
 // --bench-frames scrolls towards older messages this far per frame, so the
 // benchmark covers virtualization and history paging, not a still image.
@@ -179,7 +181,7 @@ static void main_handle_event(MainCtx *m, const SDL_Event *event) {
     if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT) {
         // Resolve the click against the layout the user is looking at.
         Clay_SetPointerState((Clay_Vector2){event->button.x, event->button.y}, true);
-        UiHit hit = ui_hit_test();
+        UiHit hit = ui_hit_test(event->button.x, event->button.y);
         app_handle_click(m->app, &hit);
     }
     if (event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
@@ -230,6 +232,9 @@ static void main_run_loop(MainCtx *m) {
         // Sleep until input or network activity: an idle chat costs ~0% CPU.
         int wait_ms = (m->screenshot_at_ms != 0) ? 50 : IDLE_WAIT_MS;
         bool has_work = m->app->needs_redraw || m->app->has_backlog;
+        if (app_media_is_animating(m->app)) {
+            wait_ms = PLAYBACK_WAIT_MS;  // Keep the clock and pictures moving.
+        }
         if (m->app->config.bench_frames > 0 || has_work) {
             wait_ms = 0;
         }
@@ -255,10 +260,11 @@ static void main_run_loop(MainCtx *m) {
 }
 
 static ErrCode main_init(MainCtx *m, AppConfig *config) {
-    if (crypto_init() != ERR_OK || !SDL_Init(SDL_INIT_VIDEO) || !TTF_Init()) {
+    if (crypto_init() != ERR_OK || !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) || !TTF_Init()) {
         LOG_ERROR("initialisation failed: %s", SDL_GetError());
         return ERR_IO;
     }
+    media_init();
     g_wake_event_type = SDL_RegisterEvents(1);
     ErrCode err = cli_resolve_db_path(config);
     if (err == ERR_OK) {
@@ -278,7 +284,7 @@ static ErrCode main_init(MainCtx *m, AppConfig *config) {
         return ERR_OUT_OF_MEMORY;
     }
     LOG_INFO("local database: %s", config->db_path);
-    err = app_init(m->app, config, main_wake_ui, NULL);
+    err = app_init(m->app, config, m->renderer, main_wake_ui, NULL);
     if (config->screenshot_path != NULL) {
         m->screenshot_at_ms = SDL_GetTicks() + SCREENSHOT_DELAY_MS;
     }

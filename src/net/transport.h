@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/attachment.h"
 #include "core/err.h"
 #include "core/str.h"
 #include "crypto/crypto.h"
@@ -19,12 +20,22 @@
 //     the transport on a successful transport_send, and to the caller on a
 //     successful transport_poll_event. Release with net_*_release().
 //
+// Attachments (Part 3): blob bytes travel over a SECOND connection to the hub
+// (the "data link", AUTH purpose = data), opened on demand by the same
+// thread. Chat traffic never queues behind a large upload or download. An
+// upload is posted to its channel (SEND_ATTACHMENT on the chat link) once the
+// hub has verified the blob's digest.
+//
 // Authentication: after the encrypted handshake the transport sends AUTH with
 // the user name and, when it has one, the session token. A token issued by
 // the server (first login) is reported in NET_EVT_WELCOME and also kept by
 // the transport for automatic reconnects.
 
 #define NET_MAX_HOST_BYTES 255u
+// Transfers the transport holds at once (queued + active). Further requests
+// are refused with ERR_BUSY and can be retried later.
+#define NET_MAX_UPLOADS    4u
+#define NET_MAX_DOWNLOADS  32u
 
 typedef enum {
     NET_CMD_CONNECT,         // Dial the hub; retries every few seconds until connected.
@@ -33,6 +44,8 @@ typedef enum {
     NET_CMD_INVITE,
     NET_CMD_SYNC,            // Request channel messages after an id (backfill).
     NET_CMD_DISCONNECT,      // Drop the link and stop reconnecting.
+    NET_CMD_UPLOAD,          // Upload a blob, then post it to a channel.
+    NET_CMD_FETCH_BLOB,      // Download a blob (verified later by the media worker).
 } NetCommandType;
 
 typedef struct {
@@ -58,6 +71,15 @@ typedef struct {
             uint64_t channel_id;
             uint64_t after_id;
         } sync;
+        struct {
+            uint64_t channel_id;
+            Attachment attachment;
+            uint8_t *bytes;  // Owned; attachment.size bytes whose SHA-256 is attachment.sha256.
+        } upload;
+        struct {
+            uint8_t sha256[ATTACH_SHA256_BYTES];
+            uint64_t size;  // Expected size (from the message); a mismatch fails the fetch.
+        } fetch_blob;
     } data;
 } NetCommand;
 
@@ -72,6 +94,11 @@ typedef enum {
     NET_EVT_SERVER_ERROR,    // The hub refused a request.
     NET_EVT_SEND_FAILED,     // A command could not be sent (not connected).
     NET_EVT_DISCONNECTED,    // The link went down (reason may be ERR_OK when requested).
+    NET_EVT_TRANSFER_PROGRESS,  // Bytes moved so far (throttled to ~10 per second).
+    NET_EVT_UPLOAD_DONE,     // Uploaded, verified by the hub and posted.
+    NET_EVT_UPLOAD_FAILED,
+    NET_EVT_BLOB_FETCHED,    // Downloaded bytes (NOT yet verified against the digest).
+    NET_EVT_BLOB_FAILED,
 } NetEventType;
 
 typedef struct {
@@ -104,8 +131,10 @@ typedef struct {
             uint64_t channel_id;
             uint64_t author_id;
             int64_t sent_at_ms;
-            char *text;  // Owned, NUL-terminated, validated UTF-8.
+            char *text;  // Owned, NUL-terminated, validated UTF-8 (may be empty).
             size_t text_len;
+            bool has_attachment;
+            Attachment attachment;  // Validated (attachment_is_valid).
         } message;
         struct {
             uint64_t channel_id;
@@ -124,6 +153,21 @@ typedef struct {
             ErrCode reason;
             bool will_retry;
         } disconnected;
+        struct {
+            bool is_upload;
+            uint8_t sha256[ATTACH_SHA256_BYTES];
+            uint64_t done;
+            uint64_t total;
+        } progress;
+        struct {
+            uint8_t sha256[ATTACH_SHA256_BYTES];
+            ErrCode reason;  // ERR_OK for UPLOAD_DONE.
+        } transfer;  // UPLOAD_DONE, UPLOAD_FAILED, BLOB_FAILED.
+        struct {
+            uint8_t sha256[ATTACH_SHA256_BYTES];
+            uint8_t *bytes;  // Owned, `size` bytes.
+            uint64_t size;
+        } blob;  // BLOB_FETCHED.
     } data;
 } NetEvent;
 
@@ -147,6 +191,9 @@ bool transport_poll_event(Transport *transport, NetEvent *out_event);
 
 // Builders / destructors for the owned payloads.
 ErrCode net_command_make_send_text(uint64_t channel_id, StrSlice text, NetCommand *out_cmd);
+// Takes ownership of *bytes on success (and sets it to NULL).
+ErrCode net_command_make_upload(uint64_t channel_id, const Attachment *attachment, uint8_t **bytes,
+                                NetCommand *out_cmd);
 void net_command_release(NetCommand *cmd);
 void net_event_release(NetEvent *evt);
 

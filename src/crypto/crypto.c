@@ -3,6 +3,7 @@
 #include <sodium.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 _Static_assert(CRYPTO_PUBLIC_KEY_BYTES == crypto_kx_PUBLICKEYBYTES, "kx key size");
@@ -10,6 +11,12 @@ _Static_assert(CRYPTO_STREAM_HEADER_BYTES == crypto_secretstream_xchacha20poly13
                "secretstream header size");
 _Static_assert(CRYPTO_STREAM_ABYTES == crypto_secretstream_xchacha20poly1305_ABYTES,
                "secretstream overhead");
+
+_Static_assert(CRYPTO_SHA256_BYTES == crypto_hash_sha256_BYTES, "sha256 size");
+
+struct CryptoSha256 {
+    crypto_hash_sha256_state state;
+};
 
 struct CryptoSession {
     CryptoRole role;
@@ -207,4 +214,47 @@ void crypto_wipe(void *ptr, size_t len) {
     if (ptr != NULL && len > 0) {
         sodium_memzero(ptr, len);
     }
+}
+
+// ===========================================================================
+// SHA-256
+// ===========================================================================
+
+void crypto_sha256(ByteSlice data, uint8_t out[CRYPTO_SHA256_BYTES]) {
+    static const uint8_t EMPTY[1] = {0};
+    const uint8_t *ptr = (data.ptr != NULL) ? data.ptr : EMPTY;
+    crypto_hash_sha256(out, ptr, (unsigned long long)data.len);
+}
+
+ErrCode crypto_sha256_create(CryptoSha256 **out_state) {
+    if (out_state == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    CryptoSha256 *state = malloc(sizeof(*state));
+    if (state == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    crypto_hash_sha256_init(&state->state);
+    *out_state = state;
+    return ERR_OK;
+}
+
+void crypto_sha256_update(CryptoSha256 *state, ByteSlice data) {
+    if (state != NULL && data.ptr != NULL && data.len > 0) {
+        crypto_hash_sha256_update(&state->state, data.ptr, (unsigned long long)data.len);
+    }
+}
+
+void crypto_sha256_final(CryptoSha256 *state, uint8_t out[CRYPTO_SHA256_BYTES]) {
+    if (state != NULL) {
+        crypto_hash_sha256_final(&state->state, out);
+    }
+}
+
+void crypto_sha256_destroy(CryptoSha256 **state) {
+    if (state == NULL || *state == NULL) {
+        return;
+    }
+    free(*state);
+    *state = NULL;
 }

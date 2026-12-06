@@ -96,6 +96,17 @@ static void render_text(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     ui_text_draw_px(ctx->text, data->fontId, str, data->textColor, r.x, r.y);
 }
 
+// Attachment thumbnails and video pictures: imageData is an SDL_Texture the
+// app owns (MediaTable or the player), sized to the element by layout.
+static void render_image(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
+    SDL_Texture *texture = cmd->renderData.image.imageData;
+    if (texture == NULL) {
+        return;
+    }
+    SDL_FRect r = render_to_px(ctx, cmd->boundingBox);
+    SDL_RenderTexture(ctx->renderer, texture, NULL, &r);
+}
+
 static void render_scissor_start(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     SDL_FRect r = render_to_px(ctx, cmd->boundingBox);
     SDL_Rect clip = {(int)SDL_floorf(r.x), (int)SDL_floorf(r.y), (int)SDL_ceilf(r.w), (int)SDL_ceilf(r.h)};
@@ -159,7 +170,7 @@ void ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray com
         case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START: render_scissor_start(&ctx, cmd); break;
         case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END:   SDL_SetRenderClipRect(renderer, NULL); break;
         case CLAY_RENDER_COMMAND_TYPE_CUSTOM:        render_custom(&ctx, cmd); break;
-        case CLAY_RENDER_COMMAND_TYPE_IMAGE:         break;  // Part 3.
+        case CLAY_RENDER_COMMAND_TYPE_IMAGE:         render_image(&ctx, cmd); break;
         case CLAY_RENDER_COMMAND_TYPE_NONE:          break;
         }
     }

@@ -183,6 +183,7 @@ static bool app_handle_shortcut(AppState *state, SDL_Keycode key) {
     case SDLK_X: app_copy(state, true); return true;
     case SDLK_N: app_modal_open(state, MODAL_CREATE_CHANNEL); return true;
     case SDLK_I: app_modal_open(state, MODAL_INVITE); return true;
+    case SDLK_O: app_media_pick_file(state); return true;
     default:     return false;
     }
 }
@@ -240,6 +241,11 @@ void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
     case SDL_EVENT_KEY_DOWN:
         app_handle_key(state, &event->key);
         break;
+    case SDL_EVENT_DROP_FILE:
+        // The path the user dropped is only ever read; the upload is named
+        // by its digest, and its display name is sanitised by the worker.
+        app_media_attach_path(state, event->drop.data);
+        break;
     case SDL_EVENT_MOUSE_MOTION:
     case SDL_EVENT_MOUSE_WHEEL:
     case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -248,6 +254,9 @@ void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
         state->needs_redraw = true;
         break;
     default:
+        if (event->type == state->media_event_type) {
+            app_media_on_user_event(state, event);
+        }
         break;
     }
 }
@@ -265,6 +274,10 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_MODAL_CANCEL:
     case UI_HIT_MODAL_BACKDROP: app_modal_close(state); break;
     case UI_HIT_MODAL_PANEL:    break;
+    case UI_HIT_ATTACH:         app_media_pick_file(state); break;
+    case UI_HIT_MEDIA_PLAY:     app_media_toggle_play(state, hit->index); break;
+    case UI_HIT_MEDIA_SCRUB:    app_media_scrub(state, hit->index, hit->fraction); break;
+    case UI_HIT_MEDIA_SAVE:     app_media_save(state, hit->index); break;
     case UI_HIT_NONE:           break;
     }
     state->needs_redraw = true;

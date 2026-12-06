@@ -32,6 +32,21 @@
 #define FEED_EST_CHAR_WIDTH 7.6f
 #define FEED_EST_LINE       20.0f
 #define FEED_EST_HEADER     30.0f
+#define FEED_ROW_GAP        3.0f
+
+// Attachments (points). Boxes are sized from the sender's width/height hints
+// so a row keeps its height while the picture loads.
+#define ATT_MAX_W      400.0f
+#define ATT_MAX_H      300.0f
+#define ATT_DEFAULT_W  320.0f
+#define ATT_DEFAULT_H  180.0f
+#define ATT_MIN_SIDE   32.0f
+#define ATT_CARD_W     380.0f
+#define ATT_MIN_AVAIL  160.0f
+#define ATT_BAR_H      34.0f
+#define ATT_TITLE_H    20.0f
+#define ATT_GAP        4.0f
+#define ATT_BUTTON_H   24.0f
 
 // What the most recent layout drew: read back by ui_feed_layout_info().
 typedef struct {
@@ -68,14 +83,57 @@ static bool chat_feed_starts_group(const ChatMessage *prev, const ChatMessage *m
     return gap < 0 || gap > GROUP_WINDOW_MS;
 }
 
+typedef struct {
+    bool has_box;    // Images and videos: a picture area.
+    bool has_title;  // Audio: a name line above the controls.
+    float box_w;
+    float box_h;
+    float card_w;
+} AttGeometry;
+
+static AttGeometry chat_feed_att_geometry(const Attachment *att, float feed_width) {
+    AttGeometry g = {0};
+    float avail = fmaxf(feed_width - 4.0f * FEED_PAD, ATT_MIN_AVAIL);
+    g.card_w = fminf(ATT_CARD_W, avail);
+    g.has_box = att->kind == ATTACH_KIND_IMAGE || att->kind == ATTACH_KIND_VIDEO;
+    g.has_title = att->kind == ATTACH_KIND_AUDIO;
+    if (g.has_box) {
+        bool has_hint = att->width > 0 && att->height > 0;
+        float w = has_hint ? (float)att->width : ATT_DEFAULT_W;
+        float h = has_hint ? (float)att->height : ATT_DEFAULT_H;
+        float scale = fminf(1.0f, fminf(fminf(ATT_MAX_W, avail) / w, ATT_MAX_H / h));
+        g.box_w = fmaxf(ATT_MIN_SIDE, floorf(w * scale));
+        g.box_h = fmaxf(ATT_MIN_SIDE, floorf(h * scale));
+    }
+    return g;
+}
+
+static float chat_feed_att_height(const AttGeometry *g) {
+    float height = ATT_BAR_H;
+    if (g->has_box) {
+        height += g->box_h + ATT_GAP;
+    }
+    if (g->has_title) {
+        height += ATT_TITLE_H + ATT_GAP;
+    }
+    return height;
+}
+
 static float chat_feed_estimate(const ChatMessage *msg, bool has_header, float width) {
     float text_width = width - 4.0f * FEED_PAD;
     if (text_width < 50.0f) {
         text_width = 50.0f;
     }
-    float chars_per_line = text_width / FEED_EST_CHAR_WIDTH;
-    float lines = 1.0f + (float)msg->body.len / chars_per_line;
-    float height = floorf(lines) * FEED_EST_LINE + 3.0f;
+    float height = 3.0f;
+    if (msg->body.len > 0) {
+        float chars_per_line = text_width / FEED_EST_CHAR_WIDTH;
+        float lines = 1.0f + (float)msg->body.len / chars_per_line;
+        height += floorf(lines) * FEED_EST_LINE;
+    }
+    if (msg->has_attachment) {
+        AttGeometry g = chat_feed_att_geometry(&msg->attachment, width);
+        height += chat_feed_att_height(&g) + ((msg->body.len > 0) ? FEED_ROW_GAP : 0.0f);
+    }
     return has_header ? height + FEED_EST_HEADER : height;
 }
 
@@ -143,7 +201,186 @@ static void chat_feed_header(const AppState *state, const ChatMessage *msg, Aren
     }
 }
 
-static void chat_feed_message_row(const AppState *state, size_t index, Arena *frame) {
+// ===========================================================================
+// Attachments
+// ===========================================================================
+
+static Clay_TextElementConfig *chat_feed_small_text(Clay_Color color) {
+    return CLAY_TEXT_CONFIG({
+        .fontId = FONT_ID_SMALL,
+        .fontSize = FONT_SIZE_SMALL,
+        .textColor = color,
+        .wrapMode = CLAY_TEXT_WRAP_NONE,
+    });
+}
+
+static StrSlice chat_feed_format_size(Arena *frame, uint64_t bytes) {
+    if (bytes >= 1024u * 1024u) {
+        return ui_frame_format(frame, "%.1f MB", (double)bytes / (1024.0 * 1024.0));
+    }
+    if (bytes >= 1024u) {
+        return ui_frame_format(frame, "%.0f KB", (double)bytes / 1024.0);
+    }
+    return ui_frame_format(frame, "%u B", (unsigned)bytes);
+}
+
+static StrSlice chat_feed_format_clock(Arena *frame, uint32_t position_ms, uint32_t duration_ms) {
+    uint32_t p = position_ms / 1000u;
+    uint32_t d = duration_ms / 1000u;
+    return ui_frame_format(frame, "%u:%02u / %u:%02u", p / 60u, p % 60u, d / 60u, d % 60u);
+}
+
+// What to show while a picture is not displayable; empty when READY.
+static StrSlice chat_feed_att_status(const MediaEntry *entry, Arena *frame) {
+    if (entry == NULL) {
+        return str_from_cstr("Loading...");
+    }
+    switch (entry->state) {
+    case MEDIA_ENTRY_NONE:
+    case MEDIA_ENTRY_LOADING: return str_from_cstr("Loading...");
+    case MEDIA_ENTRY_FETCHING: {
+        uint64_t total = (entry->transfer_total > 0) ? entry->transfer_total : 1u;
+        unsigned pct = (unsigned)((entry->transfer_done * 100u) / total);
+        return ui_frame_format(frame, "Downloading %u%%", (pct > 100u) ? 100u : pct);
+    }
+    case MEDIA_ENTRY_FAILED:
+        return str_from_cstr(entry->error == ERR_NOT_CONNECTED ? "Offline" : "Unavailable");
+    case MEDIA_ENTRY_READY: return str_from_cstr("");
+    }
+    return str_from_cstr("");
+}
+
+static bool chat_feed_is_playing(const AppState *state, const Attachment *att) {
+    return state->playback.is_active && attachment_sha_equal(state->playback.sha256, att->sha256);
+}
+
+static void chat_feed_button(Clay_ElementId id, StrSlice label, bool is_primary) {
+    CLAY({
+        .id = id,
+        .layout = {
+            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
+            .padding = {10, 10, 0, 0},
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = Clay_Hovered() ? THEME_BUTTON_HOVER : (is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET),
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        CLAY_TEXT(clay_str(label), chat_feed_small_text(THEME_TEXT));
+    }
+}
+
+static void chat_feed_att_box(const AppState *state, const ChatMessage *msg, uint32_t index,
+                              const AttGeometry *g, Arena *frame) {
+    const Attachment *att = &msg->attachment;
+    const MediaEntry *entry = media_table_find_const(&state->media, att->sha256);
+    bool is_playing = chat_feed_is_playing(state, att);
+    void *texture = (entry != NULL) ? entry->texture : NULL;
+    if (is_playing && state->playback.texture != NULL) {
+        texture = state->playback.texture;
+    }
+    Clay_ElementDeclaration box = {
+        .id = CLAY_IDI(CHAT_FEED_MEDIA_BOX_ID, index),
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(g->box_w), CLAY_SIZING_FIXED(g->box_h)},
+            .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+        },
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    };
+    if (texture != NULL) {
+        box.image.imageData = texture;
+    } else {
+        box.backgroundColor = THEME_INPUT_BG;
+    }
+    CLAY(box) {
+        if (texture == NULL) {
+            CLAY_TEXT(clay_str(chat_feed_att_status(entry, frame)), chat_feed_small_text(THEME_TEXT_DIM));
+        } else if (att->kind == ATTACH_KIND_VIDEO && !is_playing) {
+            CLAY({.layout = {.padding = {10, 10, 4, 4}}, .backgroundColor = THEME_BACKDROP,
+                  .cornerRadius = CLAY_CORNER_RADIUS(6)}) {
+                CLAY_TEXT(CLAY_STRING("Play video"), chat_feed_small_text(THEME_TEXT));
+            }
+        }
+    }
+}
+
+// Play/pause, a progress bar that seeks when clicked, and the time.
+static void chat_feed_att_player(const AppState *state, const ChatMessage *msg, uint32_t index, Arena *frame) {
+    const Attachment *att = &msg->attachment;
+    const AppPlayback *pb = &state->playback;
+    bool is_current = chat_feed_is_playing(state, att);
+    bool is_running = is_current && pb->player != NULL && !pb->status.is_paused &&
+                      pb->status.state == MEDIA_PLAYER_PLAYING;
+    StrSlice label = str_from_cstr(is_running ? "Pause" : (is_current && pb->is_loading ? "..." : "Play"));
+    uint32_t duration = (is_current && pb->status.duration_ms > 0) ? pb->status.duration_ms : att->duration_ms;
+    uint32_t position = is_current ? pb->status.position_ms : 0u;
+    float fraction = (duration > 0) ? fminf(1.0f, (float)position / (float)duration) : 0.0f;
+    chat_feed_button(CLAY_IDI(CHAT_FEED_MEDIA_PLAY_ID, index), label, true);
+    CLAY({
+        .id = CLAY_IDI(CHAT_FEED_MEDIA_SCRUB_ID, index),
+        .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
+                   .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+    }) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(4)}},
+              .backgroundColor = THEME_DIVIDER, .cornerRadius = CLAY_CORNER_RADIUS(2)}) {
+            CLAY({.layout = {.sizing = {CLAY_SIZING_PERCENT(fraction), CLAY_SIZING_GROW(0)}},
+                  .backgroundColor = THEME_ACCENT_PEER, .cornerRadius = CLAY_CORNER_RADIUS(2)}) {}
+        }
+    }
+    const MediaEntry *entry = media_table_find_const(&state->media, att->sha256);
+    StrSlice status = chat_feed_att_status(entry, frame);
+    StrSlice text = (status.len > 0) ? status : chat_feed_format_clock(frame, position, duration);
+    CLAY_TEXT(clay_str(text), chat_feed_small_text(THEME_TEXT_DIM));
+}
+
+// Name and size of a picture or plain file.
+static void chat_feed_att_file_info(const Attachment *att, Arena *frame) {
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}, .clip = {.horizontal = true}}) {
+        CLAY_TEXT(clay_str(attachment_name(att)), chat_feed_small_text(THEME_TEXT));
+    }
+    CLAY_TEXT(clay_str(chat_feed_format_size(frame, att->size)), chat_feed_small_text(THEME_TEXT_DIM));
+}
+
+static void chat_feed_attachment(const AppState *state, const ChatMessage *msg, uint32_t index, float width,
+                                 Arena *frame) {
+    const Attachment *att = &msg->attachment;
+    AttGeometry g = chat_feed_att_geometry(att, width);
+    bool is_playable = att->kind == ATTACH_KIND_AUDIO || att->kind == ATTACH_KIND_VIDEO;
+    CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = (uint16_t)ATT_GAP}}) {
+        if (g.has_box) {
+            chat_feed_att_box(state, msg, index, &g, frame);
+        }
+        if (g.has_title) {
+            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(g.card_w), CLAY_SIZING_FIXED(ATT_TITLE_H)},
+                             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+                  .clip = {.horizontal = true}}) {
+                CLAY_TEXT(clay_str(attachment_name(att)), chat_feed_small_text(THEME_TEXT));
+            }
+        }
+        CLAY({
+            .layout = {
+                .sizing = {CLAY_SIZING_FIXED(g.card_w), CLAY_SIZING_FIXED(ATT_BAR_H)},
+                .padding = {6, 6, 0, 0},
+                .childGap = 8,
+                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+            },
+            .backgroundColor = THEME_INPUT_BG,
+            .cornerRadius = CLAY_CORNER_RADIUS(6),
+        }) {
+            if (is_playable) {
+                chat_feed_att_player(state, msg, index, frame);
+            } else {
+                chat_feed_att_file_info(att, frame);
+            }
+            chat_feed_button(CLAY_IDI(CHAT_FEED_MEDIA_SAVE_ID, index), str_from_cstr("Save"), false);
+        }
+    }
+}
+
+// ===========================================================================
+// Message rows
+// ===========================================================================
+
+static void chat_feed_message_row(const AppState *state, size_t index, float width, Arena *frame) {
     const ChatMessage *msg = &state->window.items[index];
     const ChatMessage *prev = (index > 0) ? &state->window.items[index - 1] : NULL;
     bool has_header = chat_feed_starts_group(prev, msg);
@@ -154,7 +391,7 @@ static void chat_feed_message_row(const AppState *state, size_t index, Arena *fr
             .sizing = {.width = CLAY_SIZING_GROW(0)},
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
             .padding = {THEME_PAD_M, THEME_PAD_M, top_pad, 2},
-            .childGap = 3,
+            .childGap = (uint16_t)FEED_ROW_GAP,
         },
         .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_BG,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
@@ -162,12 +399,17 @@ static void chat_feed_message_row(const AppState *state, size_t index, Arena *fr
         if (has_header) {
             chat_feed_header(state, msg, frame);
         }
-        CLAY_TEXT(clay_str(msg->body), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_BODY,
-            .fontSize = FONT_SIZE_BODY,
-            .textColor = THEME_TEXT,
-            .wrapMode = CLAY_TEXT_WRAP_WORDS,
-        }));
+        if (msg->body.len > 0) {
+            CLAY_TEXT(clay_str(msg->body), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_BODY,
+                .fontSize = FONT_SIZE_BODY,
+                .textColor = THEME_TEXT,
+                .wrapMode = CLAY_TEXT_WRAP_WORDS,
+            }));
+        }
+        if (msg->has_attachment) {
+            chat_feed_attachment(state, msg, (uint32_t)index, width, frame);
+        }
     }
 }
 
@@ -214,7 +456,7 @@ static void chat_feed_rows(const AppState *state, Arena *frame) {
                                             FEED_OVERSCAN);
     chat_feed_spacer(range.top_pad);
     for (size_t i = range.first; i < range.end; i++) {
-        chat_feed_message_row(state, i, frame);
+        chat_feed_message_row(state, i, width, frame);
     }
     chat_feed_spacer(range.bottom_pad);
     g_last = (FeedLastLayout){range.first, range.end, window->count, heights};

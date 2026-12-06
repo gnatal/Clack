@@ -1,0 +1,309 @@
+// Decoder robustness tests (Part 3): every fixture decodes, and corrupted,
+// truncated or oversized variants of each one fail with an ErrCode. Run
+// under ASan/UBSan, so any out-of-bounds access in our wrappers (or in
+// FFmpeg on these inputs) aborts the test.
+
+#include <sodium.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "crypto/crypto.h"
+#include "media/cache.h"
+#include "media/decode.h"
+#include "media/sniff.h"
+#include "test_util.h"
+
+#ifndef CLACK_FIXTURE_DIR
+#error "CLACK_FIXTURE_DIR must point at tests/fixtures"
+#endif
+
+#define FIXTURE_MAX_BYTES (1024u * 1024u)
+#define FLIP_ROUNDS       48u
+#define FLIPS_PER_ROUND   6u
+
+typedef struct {
+    const char *name;
+    AttachKind kind;
+    bool has_picture;  // Expect a thumbnail.
+} Fixture;
+
+static const Fixture FIXTURES[] = {
+    {"tiny.png", ATTACH_KIND_IMAGE, true},  {"tiny.jpg", ATTACH_KIND_IMAGE, true},
+    {"tiny.gif", ATTACH_KIND_IMAGE, true},  {"tone.mp3", ATTACH_KIND_AUDIO, false},
+    {"tone.wav", ATTACH_KIND_AUDIO, false}, {"clip.mp4", ATTACH_KIND_VIDEO, true},
+};
+#define FIXTURE_COUNT (sizeof(FIXTURES) / sizeof(FIXTURES[0]))
+
+#define RUN_TEST_ARG(fn, arg)                   \
+    do {                                        \
+        fprintf(stderr, "- %s\n", #fn);         \
+        fn(arg);                                \
+    } while (0)
+
+static bool load_fixture(const char *name, uint8_t **out_bytes, size_t *out_len) {
+    char path[512];
+    int n = snprintf(path, sizeof(path), "%s/media/%s", CLACK_FIXTURE_DIR, name);
+    if (n <= 0 || (size_t)n >= sizeof(path)) {
+        return false;
+    }
+    return media_read_file(path, FIXTURE_MAX_BYTES, out_bytes, out_len) == ERR_OK;
+}
+
+// Runs every decoder entry point; only the absence of crashes and leaks is
+// checked (the sanitizers do that), plus sane output when one succeeds.
+static void exercise_decoders(ByteSlice data) {
+    MediaInfo info = {0};
+    if (media_probe(data, &info) == ERR_OK && info.has_video) {
+        CHECK(info.width > 0 && info.height > 0);
+    }
+    (void)media_classify(data, NULL);
+    (void)media_sniff(data);
+    MediaImage image = {0};
+    if (media_decode_thumbnail(data, 256, &image) == ERR_OK) {
+        CHECK(image.pixels != NULL);
+        CHECK(image.width >= 1 && image.width <= 256);
+        CHECK(image.height >= 1 && image.height <= 256);
+    }
+    media_image_free(&image);
+}
+
+static void test_fixtures_decode(void) {
+    for (size_t i = 0; i < FIXTURE_COUNT; i++) {
+        uint8_t *bytes = NULL;
+        size_t len = 0;
+        CHECK(load_fixture(FIXTURES[i].name, &bytes, &len));
+        if (bytes == NULL) {
+            continue;
+        }
+        ByteSlice data = {bytes, len};
+        CHECK(media_sniff(data) == FIXTURES[i].kind);
+        MediaInfo info = {0};
+        CHECK(media_classify(data, &info) == FIXTURES[i].kind);
+        if (FIXTURES[i].has_picture) {
+            CHECK(info.has_video && info.width == 64 && info.height == 48);
+            MediaImage image = {0};
+            CHECK(media_decode_thumbnail(data, 32, &image) == ERR_OK);
+            CHECK(image.width == 32 && image.height == 24);  // Aspect kept.
+            media_image_free(&image);
+            CHECK(image.pixels == NULL);
+        } else {
+            CHECK(info.has_audio && !info.has_video);
+            CHECK(info.duration_ms > 0);
+            MediaImage image = {0};
+            CHECK(media_decode_thumbnail(data, 32, &image) == ERR_UNSUPPORTED_FORMAT);
+        }
+        free(bytes);
+    }
+}
+
+static void test_decompression_bomb_is_refused(void) {
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    CHECK(load_fixture("bomb.png", &bytes, &len));
+    if (bytes == NULL) {
+        return;
+    }
+    ByteSlice data = {bytes, len};
+    // Claims 100000 x 100000 (10 gigapixels). Allocating that would abort
+    // under ASan, so reaching the checks proves nothing was allocated.
+    MediaImage image = {0};
+    CHECK(media_decode_thumbnail(data, 256, &image) != ERR_OK);
+    CHECK(image.pixels == NULL);
+    MediaInfo info = {0};
+    CHECK(media_classify(data, &info) == ATTACH_KIND_FILE || !info.has_video);
+    free(bytes);
+}
+
+static void test_truncated_inputs_fail_gracefully(void) {
+    for (size_t i = 0; i < FIXTURE_COUNT; i++) {
+        uint8_t *bytes = NULL;
+        size_t len = 0;
+        if (!load_fixture(FIXTURES[i].name, &bytes, &len)) {
+            CHECK(false);
+            continue;
+        }
+        // Every short prefix, then about 40 cuts spread over the file.
+        size_t step = (len / 40u > 0) ? len / 40u : 1u;
+        for (size_t cut = 1; cut < len; cut = (cut < 64u) ? cut + 1u : cut + step) {
+            // A fresh copy of exactly `cut` bytes, so ASan sees reads past it.
+            uint8_t *prefix = malloc(cut);
+            CHECK(prefix != NULL);
+            if (prefix == NULL) {
+                break;
+            }
+            memcpy(prefix, bytes, cut);
+            exercise_decoders((ByteSlice){prefix, cut});
+            free(prefix);
+        }
+        free(bytes);
+    }
+}
+
+static void flip_bytes(uint8_t *data, size_t len, const uint8_t seed[randombytes_SEEDBYTES]) {
+    uint8_t noise[FLIPS_PER_ROUND * 5u];
+    randombytes_buf_deterministic(noise, sizeof(noise), seed);
+    for (size_t f = 0; f < FLIPS_PER_ROUND; f++) {
+        const uint8_t *r = &noise[f * 5u];
+        uint32_t pos = ((uint32_t)r[0] << 24) | ((uint32_t)r[1] << 16) | ((uint32_t)r[2] << 8) | r[3];
+        uint8_t mask = (r[4] == 0) ? 0x01u : r[4];
+        data[pos % len] ^= mask;
+    }
+}
+
+static void test_bit_flipped_inputs_fail_gracefully(void) {
+    for (size_t i = 0; i < FIXTURE_COUNT; i++) {
+        uint8_t *bytes = NULL;
+        size_t len = 0;
+        if (!load_fixture(FIXTURES[i].name, &bytes, &len)) {
+            CHECK(false);
+            continue;
+        }
+        uint8_t *copy = malloc(len);
+        CHECK(copy != NULL);
+        for (uint32_t round = 0; copy != NULL && round < FLIP_ROUNDS; round++) {
+            // Deterministic seed per (fixture, round): failures reproduce.
+            uint8_t seed[randombytes_SEEDBYTES] = {0};
+            seed[0] = (uint8_t)i;
+            seed[1] = (uint8_t)round;
+            memcpy(copy, bytes, len);
+            flip_bytes(copy, len, seed);
+            exercise_decoders((ByteSlice){copy, len});
+        }
+        free(copy);
+        free(bytes);
+    }
+}
+
+static void test_garbage_and_bad_args(void) {
+    uint8_t zeros[4096] = {0};
+    MediaImage image = {0};
+    MediaInfo info = {0};
+    CHECK(media_decode_thumbnail((ByteSlice){zeros, sizeof(zeros)}, 64, &image) != ERR_OK);
+    CHECK(media_probe((ByteSlice){zeros, sizeof(zeros)}, &info) != ERR_OK);
+    CHECK(media_classify((ByteSlice){zeros, sizeof(zeros)}, NULL) == ATTACH_KIND_FILE);
+    CHECK(media_probe((ByteSlice){NULL, 0}, &info) == ERR_INVALID_ARG);
+    CHECK(media_decode_thumbnail((ByteSlice){zeros, 1}, 0, &image) == ERR_INVALID_ARG);
+    CHECK(media_decode_thumbnail((ByteSlice){zeros, 1}, 64, NULL) == ERR_INVALID_ARG);
+}
+
+static void test_sniff_magic_numbers(void) {
+    static const uint8_t png[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    static const uint8_t jpg[] = {0xFF, 0xD8, 0xFF, 0xE0};
+    static const uint8_t webp[] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P'};
+    static const uint8_t wav[] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E'};
+    static const uint8_t m4a[] = {0, 0, 0, 0x20, 'f', 't', 'y', 'p', 'M', '4', 'A', ' '};
+    static const uint8_t mp4[] = {0, 0, 0, 0x20, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'};
+    static const uint8_t mkv[] = {0x1A, 0x45, 0xDF, 0xA3};
+    static const uint8_t elf[] = {0x7F, 'E', 'L', 'F', 2, 1, 1, 0};
+    static const uint8_t pdf[] = {'%', 'P', 'D', 'F', '-', '1', '.', '7'};
+    CHECK(media_sniff((ByteSlice){png, sizeof(png)}) == ATTACH_KIND_IMAGE);
+    CHECK(media_sniff((ByteSlice){jpg, sizeof(jpg)}) == ATTACH_KIND_IMAGE);
+    CHECK(media_sniff((ByteSlice){webp, sizeof(webp)}) == ATTACH_KIND_IMAGE);
+    CHECK(media_sniff((ByteSlice){wav, sizeof(wav)}) == ATTACH_KIND_AUDIO);
+    CHECK(media_sniff((ByteSlice){m4a, sizeof(m4a)}) == ATTACH_KIND_AUDIO);
+    CHECK(media_sniff((ByteSlice){mp4, sizeof(mp4)}) == ATTACH_KIND_VIDEO);
+    CHECK(media_sniff((ByteSlice){mkv, sizeof(mkv)}) == ATTACH_KIND_VIDEO);
+    CHECK(media_sniff((ByteSlice){elf, sizeof(elf)}) == ATTACH_KIND_FILE);
+    CHECK(media_sniff((ByteSlice){pdf, sizeof(pdf)}) == ATTACH_KIND_FILE);
+    CHECK(media_sniff((ByteSlice){png, 3}) == ATTACH_KIND_FILE);  // Too short.
+    CHECK(media_sniff((ByteSlice){NULL, 0}) == ATTACH_KIND_FILE);
+}
+
+static void test_fit_size(void) {
+    uint32_t w = 0;
+    uint32_t h = 0;
+    media_fit_size(4000, 3000, 400, &w, &h);
+    CHECK(w == 400 && h == 300);
+    media_fit_size(100, 5000, 400, &w, &h);
+    CHECK(w == 8 && h == 400);
+    media_fit_size(64, 48, 400, &w, &h);  // Never upscales.
+    CHECK(w == 64 && h == 48);
+    media_fit_size(16384, 1, 64, &w, &h);  // Never returns 0.
+    CHECK(w == 64 && h == 1);
+    media_fit_size(0, 10, 64, &w, &h);
+    CHECK(w == 1 && h == 1);
+}
+
+// ---------------------------------------------------------------------------
+// Disk cache
+// ---------------------------------------------------------------------------
+
+static void test_cache_round_trip_and_integrity(char *dir) {
+    MediaCache *cache = NULL;
+    CHECK(media_cache_open(dir, &cache) == ERR_OK);
+    if (cache == NULL) {
+        return;
+    }
+    static const uint8_t body[] = "hello, cache";
+    ByteSlice data = {body, sizeof(body) - 1u};
+    uint8_t sha[ATTACH_SHA256_BYTES];
+    crypto_sha256(data, sha);
+    CHECK(!media_cache_has(cache, sha, data.len));
+
+    uint8_t wrong[ATTACH_SHA256_BYTES];
+    memcpy(wrong, sha, sizeof(wrong));
+    wrong[0] ^= 1u;
+    CHECK(media_cache_put(cache, wrong, data) == ERR_INTEGRITY);
+    CHECK(!media_cache_has(cache, wrong, data.len));
+
+    CHECK(media_cache_put(cache, sha, data) == ERR_OK);
+    CHECK(media_cache_has(cache, sha, data.len));
+    CHECK(!media_cache_has(cache, sha, data.len + 1u));
+
+    char path[MEDIA_CACHE_PATH_BYTES];
+    char hex[ATTACH_HEX_CHARS + 1];
+    attachment_hex(sha, hex);
+    CHECK(media_cache_path(cache, sha, path) == ERR_OK);
+    CHECK(strstr(path, hex) != NULL);  // Named by digest, nothing else.
+
+    uint8_t *read_back = NULL;
+    size_t len = 0;
+    CHECK(media_cache_read(cache, sha, 4, &read_back, &len) == ERR_TOO_LARGE);
+    CHECK(read_back == NULL);
+    CHECK(media_cache_read(cache, sha, ATTACH_MAX_BYTES, &read_back, &len) == ERR_OK);
+    CHECK(len == data.len && read_back != NULL && memcmp(read_back, body, len) == 0);
+    free(read_back);
+    CHECK(media_cache_read(cache, wrong, ATTACH_MAX_BYTES, &read_back, &len) == ERR_NOT_FOUND);
+    unlink(path);
+    media_cache_close(&cache);
+    CHECK(cache == NULL);
+}
+
+static void test_read_file_refuses_directories(char *dir) {
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    CHECK(media_read_file(dir, ATTACH_MAX_BYTES, &bytes, &len) != ERR_OK);
+    CHECK(bytes == NULL);
+    CHECK(media_read_file("/nonexistent/clack/file", ATTACH_MAX_BYTES, &bytes, &len) == ERR_NOT_FOUND);
+}
+
+static void run_cache_tests(void) {
+    const char *tmp = getenv("TMPDIR");
+    char dir[512];
+    int n = snprintf(dir, sizeof(dir), "%s/clack-media-test-XXXXXX", (tmp != NULL && tmp[0] != '\0') ? tmp : "/tmp");
+    CHECK(n > 0 && (size_t)n < sizeof(dir));
+    if (mkdtemp(dir) == NULL) {
+        CHECK(false);
+        return;
+    }
+    RUN_TEST_ARG(test_cache_round_trip_and_integrity, dir);
+    RUN_TEST_ARG(test_read_file_refuses_directories, dir);
+    rmdir(dir);
+}
+
+int main(void) {
+    CHECK(crypto_init() == ERR_OK);
+    media_init();
+    RUN_TEST(test_sniff_magic_numbers);
+    RUN_TEST(test_fit_size);
+    RUN_TEST(test_fixtures_decode);
+    RUN_TEST(test_decompression_bomb_is_refused);
+    RUN_TEST(test_garbage_and_bad_args);
+    RUN_TEST(test_truncated_inputs_fail_gracefully);
+    RUN_TEST(test_bit_flipped_inputs_fail_gracefully);
+    run_cache_tests();
+    return test_finish("test_media_decode");
+}

@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "core/arena.h"
+#include "core/attachment.h"
 #include "core/err.h"
 #include "core/str.h"
 #include "net/protocol.h"
@@ -35,6 +36,8 @@ typedef struct {
     StrSlice author;  // In the window's arena.
     StrSlice body;    // In the window's arena.
     int64_t sent_at_ms;
+    bool has_attachment;
+    Attachment attachment;  // Value type: no arena needed.
     // Layout cache, filled in after the row is drawn. 0 = never measured.
     float height;
     float height_width;  // Feed width the height was measured at.

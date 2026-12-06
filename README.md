@@ -3,17 +3,23 @@
 A lightweight native desktop chat client in C11 (SDL3 + Clay + SQLite +
 libsodium), built as an alternative to Electron chat apps.
 
-**Status:** Part 2 is done: a C hub server with channels, invites, presence,
-unread counts, offline backfill and a virtualized 3-pane UI.
+**Status:** Part 3 is done: images, audio, video and files can be attached
+to messages. Attachments are sent over a separate data connection with
+progress, decoded off the UI thread, and kept in an LRU texture cache.
+Audio and video play inline. This builds on Part 2: a C hub server with
+channels, invites, presence, unread counts, offline backfill and a
+virtualized 3-pane UI.
 See [`docs/architecture.md`](docs/architecture.md),
+[`docs/media_pipeline.md`](docs/media_pipeline.md),
 [`docs/server_architecture.md`](docs/server_architecture.md),
-[`docs/protocol_v2.md`](docs/protocol_v2.md) and
+[`docs/protocol_v3.md`](docs/protocol_v3.md) (extends
+[`docs/protocol_v2.md`](docs/protocol_v2.md)) and
 [`docs/db_schema.md`](docs/db_schema.md).
 
 ## Dependencies (macOS / Homebrew)
 
 ```sh
-brew install cmake pkgconf sdl3 sdl3_ttf libsodium sqlite
+brew install cmake pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg
 ```
 
 Clay v0.14 is vendored in `third_party/clay.h`.
@@ -36,6 +42,12 @@ for t in build/release/test_*; do leaks --atExit -- "$t" | grep "leaks for"; don
 # The hub integration test simulates a 1 s offline gap by default; the
 # Part 2 acceptance run uses 60 s:
 CLACK_BACKFILL_GAP_S=60 ./build/debug/test_hub
+
+# Fuzz targets: replay drivers run in ctest. With an LLVM clang that ships
+# libFuzzer (brew install llvm), CLACK_FUZZ=ON also builds real fuzzers:
+#   cmake -B build/fuzz -DCLACK_FUZZ=ON -DCMAKE_C_COMPILER="$(brew --prefix llvm)/bin/clang"
+#   cmake --build build/fuzz --target fuzz_media fuzz_protocol
+#   ./build/fuzz/fuzz_media -max_total_time=600 tests/fixtures/media
 ```
 
 ## Run a hub and two clients on one machine
@@ -43,7 +55,7 @@ CLACK_BACKFILL_GAP_S=60 ./build/debug/test_hub
 Open three terminals in the repository root.
 
 ```sh
-# Terminal 1: the hub (stores everything in clack-server.db)
+# Terminal 1: the hub (messages in clack-server.db, files in clack-server-blobs/)
 ./build/debug/clack_server --port 7200 --local
 
 # Terminals 2 and 3: two users
@@ -86,6 +98,11 @@ To chat across a LAN, start the hub without `--local` and use its IP address.
 | Cmd/Ctrl+V | Paste (newlines become spaces) |
 | Cmd/Ctrl+C, Cmd/Ctrl+X | Copy / cut the whole input line |
 | Mouse wheel / trackpad | Scroll history (older pages load automatically) |
+| Cmd/Ctrl+O, or `+` next to the input | Attach a file (up to 25 MB) |
+| Drag a file onto the window | Attach it to the current channel |
+| **Play** / click a video | Play or pause audio and video |
+| Click the progress bar | Seek |
+| **Save** | Save an attachment (asks where) |
 
 Channel names are normalized as you type them in the dialog: `#My Team`
 becomes `my-team`.
@@ -97,7 +114,8 @@ becomes `my-team`.
 --server <host:port>     Hub address (default 127.0.0.1:7200)
 --channel <name>         Channel to open at startup (default general)
 --db <path>              Local cache (default: clack-<name>@<host>-<port>.db in the
-                         user data directory; one file per account and server)
+                         user data directory; one file per account and server).
+                         Attachments are cached next to it in <path>-media/
 --font <path.ttf>        Use a specific font
 --screenshot <file.bmp>  Render ~1.5 s, save a screenshot and exit (headless smoke test)
 --bench-frames <n>       Profiling: redraw n frames non-stop while scrolling the feed,
@@ -109,17 +127,22 @@ becomes `my-team`.
 ```
 --port <n>          Listen port (default 7200)
 --db <path>         Hub database (default clack-server.db, created with mode 0600)
+--blob-dir <path>   Attachment storage (default clack-server-blobs, mode 0700)
 --local             Bind 127.0.0.1 only
 --rate-burst <n>    Per-user token bucket size (default 20)
 --rate-per-sec <n>  Per-user refill rate (default 5)
 ```
 
-## Upgrading from Part 1
+## Upgrading from Part 1 or Part 2
 
 A Part 1 history file opened with `--db` is migrated in place. The old
 peer-to-peer messages are kept in a `p2p_messages_v1` table but are not shown.
 A database belongs to one account on one server: opening it with a different
 `--name` or `--server` is refused.
+
+Part 2 databases (client and hub) are migrated in place to add attachment
+columns. A Part 3 client cannot talk to a Part 2 hub (protocol v3), so
+upgrade the hub and the clients together.
 
 ## Known limitations
 
@@ -130,3 +153,7 @@ A database belongs to one account on one server: opening it with a different
 * The hub's identity is not pinned. Compare the safety code in the channel
   header with the hub operator to rule out interception.
 * Channels cannot be left or deleted yet. IPv4 only.
+* Attachments: the hub has no storage quota or garbage collection, and
+  neither does the client cache. Transfers restart from zero after a
+  dropped connection. One file plays at a time. See
+  [`docs/media_pipeline.md`](docs/media_pipeline.md#7-known-limitations).

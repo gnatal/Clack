@@ -17,6 +17,7 @@ typedef struct {
     uint16_t port;           // 0 = let the OS choose (see hub_port).
     bool is_loopback_only;   // Bind 127.0.0.1 instead of every interface.
     const char *db_path;     // ":memory:" for tests.
+    const char *blob_dir;    // Attachment storage directory (created if missing).
     RateLimit user_rate;     // Per-user budget for posts, channel creation, invites.
 } HubConfig;
 

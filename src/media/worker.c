@@ -1,0 +1,265 @@
+#include "media/worker.h"
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/log.h"
+#include "core/queue.h"
+#include "crypto/crypto.h"
+#include "media/cache.h"
+
+#define WORKER_JOB_CAPACITY    256u
+#define WORKER_RESULT_CAPACITY 256u
+// Lets threads notice should_stop while idle or blocked on a full result queue.
+#define WORKER_WAIT_MS         100u
+
+struct MediaWorker {
+    MediaCache *cache;  // Borrowed; outlives the worker.
+    Queue *jobs;
+    Queue *results;
+    pthread_t threads[MEDIA_WORKER_THREADS];
+    size_t thread_count;
+    atomic_bool should_stop;
+    MediaWakeFn wake_fn;
+    void *wake_userdata;
+};
+
+void media_job_release(MediaJob *job) {
+    if (job == NULL) {
+        return;
+    }
+    free(job->bytes);
+    job->bytes = NULL;
+}
+
+void media_result_release(MediaResult *result) {
+    if (result == NULL || result->err != ERR_OK) {
+        return;
+    }
+    switch (result->type) {
+    case MEDIA_JOB_PREPARE_UPLOAD:
+        free(result->data.prepared.bytes);
+        result->data.prepared.bytes = NULL;
+        break;
+    case MEDIA_JOB_LOAD:
+    case MEDIA_JOB_STORE:
+        media_image_free(&result->data.loaded.image);
+        result->data.loaded.has_image = false;
+        break;
+    case MEDIA_JOB_READ:
+        free(result->data.read.bytes);
+        result->data.read.bytes = NULL;
+        break;
+    case MEDIA_JOB_EXPORT:
+        break;
+    }
+}
+
+// ===========================================================================
+// Jobs (run on worker threads)
+// ===========================================================================
+
+static ErrCode worker_prepare_upload(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ErrCode err = media_read_file(job->path, ATTACH_MAX_BYTES, &bytes, &len);
+    if (err != ERR_OK) {
+        return err;
+    }
+    Attachment att = {0};
+    att.size = len;
+    crypto_sha256((ByteSlice){bytes, len}, att.sha256);
+    MediaInfo info = {0};
+    att.kind = media_classify((ByteSlice){bytes, len}, &info);
+    if (info.has_video && info.width <= ATTACH_MAX_DIMENSION && info.height <= ATTACH_MAX_DIMENSION) {
+        att.width = (uint16_t)info.width;
+        att.height = (uint16_t)info.height;
+    }
+    att.duration_ms = (att.kind == ATTACH_KIND_AUDIO || att.kind == ATTACH_KIND_VIDEO) ? info.duration_ms : 0;
+    attachment_set_name_from_path(&att, str_from_cstr(job->path));
+    // The sender sees its own attachment from the cache without downloading it.
+    err = media_cache_put_trusted(w->cache, att.sha256, (ByteSlice){bytes, len});
+    if (err != ERR_OK) {
+        LOG_WARN("could not cache an upload: %s", err_str(err));  // Not fatal.
+    }
+    memcpy(out->sha256, att.sha256, sizeof(out->sha256));
+    out->data.prepared.channel_id = job->channel_id;
+    out->data.prepared.attachment = att;
+    out->data.prepared.bytes = bytes;
+    return ERR_OK;
+}
+
+// Thumbnails for pictures; audio and plain files only need to be present.
+static ErrCode worker_present(ByteSlice data, AttachKind kind, uint32_t max_side, MediaResult *out) {
+    out->data.loaded.kind = kind;
+    if (kind != ATTACH_KIND_IMAGE && kind != ATTACH_KIND_VIDEO) {
+        return ERR_OK;
+    }
+    ErrCode err = media_decode_thumbnail(data, max_side, &out->data.loaded.image);
+    if (err != ERR_OK) {
+        return err;
+    }
+    out->data.loaded.has_image = true;
+    return ERR_OK;
+}
+
+static ErrCode worker_load(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    if (job->kind != ATTACH_KIND_IMAGE && job->kind != ATTACH_KIND_VIDEO) {
+        // No need to read the whole file just to know it is there.
+        out->data.loaded.kind = job->kind;
+        return media_cache_has(w->cache, job->sha256, job->size) ? ERR_OK : ERR_NOT_FOUND;
+    }
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ErrCode err = media_cache_read(w->cache, job->sha256, ATTACH_MAX_BYTES, &bytes, &len);
+    if (err == ERR_OK && len != job->size) {
+        err = ERR_NOT_FOUND;  // A different size than announced: treat as absent.
+    }
+    if (err == ERR_OK) {
+        err = worker_present((ByteSlice){bytes, len}, job->kind, job->max_side, out);
+    }
+    free(bytes);
+    return err;
+}
+
+static ErrCode worker_store(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    if (job->bytes == NULL || job->size == 0 || job->size > ATTACH_MAX_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    ByteSlice data = {job->bytes, (size_t)job->size};
+    // Downloads are untrusted until their digest matches (media_cache_put).
+    ErrCode err = media_cache_put(w->cache, job->sha256, data);
+    if (err != ERR_OK) {
+        return err;
+    }
+    return worker_present(data, job->kind, job->max_side, out);
+}
+
+static ErrCode worker_read(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    return media_cache_read(w->cache, job->sha256, ATTACH_MAX_BYTES, &out->data.read.bytes,
+                            &out->data.read.len);
+}
+
+static void worker_run_job(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    out->type = job->type;
+    memcpy(out->sha256, job->sha256, sizeof(out->sha256));
+    switch (job->type) {
+    case MEDIA_JOB_PREPARE_UPLOAD: out->err = worker_prepare_upload(w, job, out); break;
+    case MEDIA_JOB_LOAD:           out->err = worker_load(w, job, out); break;
+    case MEDIA_JOB_STORE:          out->err = worker_store(w, job, out); break;
+    case MEDIA_JOB_READ:           out->err = worker_read(w, job, out); break;
+    case MEDIA_JOB_EXPORT:         out->err = media_cache_export(w->cache, job->sha256, job->path); break;
+    }
+}
+
+// Blocks while the result queue is full, so a UI that stops polling slows
+// the workers down instead of losing results.
+static bool worker_deliver(MediaWorker *w, MediaResult *result) {
+    while (!atomic_load(&w->should_stop)) {
+        if (queue_push_wait(w->results, result, WORKER_WAIT_MS) == ERR_OK) {
+            if (w->wake_fn != NULL) {
+                w->wake_fn(w->wake_userdata);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+static void *worker_thread_main(void *arg) {
+    MediaWorker *w = arg;
+    while (!atomic_load(&w->should_stop)) {
+        MediaJob job = {0};
+        if (queue_pop_wait(w->jobs, &job, WORKER_WAIT_MS) != ERR_OK) {
+            continue;
+        }
+        MediaResult result = {0};
+        worker_run_job(w, &job, &result);
+        media_job_release(&job);
+        if (!worker_deliver(w, &result)) {
+            media_result_release(&result);
+        }
+    }
+    return NULL;
+}
+
+// ===========================================================================
+// Lifecycle
+// ===========================================================================
+
+ErrCode media_worker_start(MediaCache *cache, MediaWakeFn wake_fn, void *wake_userdata,
+                           MediaWorker **out_worker) {
+    if (cache == NULL || out_worker == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    MediaWorker *w = calloc(1, sizeof(*w));
+    if (w == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    w->cache = cache;
+    w->wake_fn = wake_fn;
+    w->wake_userdata = wake_userdata;
+    atomic_init(&w->should_stop, false);
+    ErrCode err = queue_create(WORKER_JOB_CAPACITY, sizeof(MediaJob), &w->jobs);
+    if (err == ERR_OK) {
+        err = queue_create(WORKER_RESULT_CAPACITY, sizeof(MediaResult), &w->results);
+    }
+    for (size_t i = 0; err == ERR_OK && i < MEDIA_WORKER_THREADS; i++) {
+        if (pthread_create(&w->threads[i], NULL, worker_thread_main, w) != 0) {
+            err = ERR_THREAD;
+            break;
+        }
+        w->thread_count++;
+    }
+    if (err != ERR_OK) {
+        media_worker_stop(&w);
+        return err;
+    }
+    *out_worker = w;
+    return ERR_OK;
+}
+
+void media_worker_stop(MediaWorker **worker) {
+    if (worker == NULL || *worker == NULL) {
+        return;
+    }
+    MediaWorker *w = *worker;
+    atomic_store(&w->should_stop, true);
+    for (size_t i = 0; i < w->thread_count; i++) {
+        pthread_join(w->threads[i], NULL);
+    }
+    if (w->jobs != NULL) {
+        MediaJob job = {0};
+        while (queue_try_pop(w->jobs, &job) == ERR_OK) {
+            media_job_release(&job);
+        }
+    }
+    if (w->results != NULL) {
+        MediaResult result = {0};
+        while (queue_try_pop(w->results, &result) == ERR_OK) {
+            media_result_release(&result);
+        }
+    }
+    queue_destroy(&w->jobs);
+    queue_destroy(&w->results);
+    free(w);
+    *worker = NULL;
+}
+
+ErrCode media_worker_submit(MediaWorker *worker, MediaJob *job) {
+    if (worker == NULL || job == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    job->path[sizeof(job->path) - 1u] = '\0';  // Paths are always terminated.
+    ErrCode err = queue_try_push(worker->jobs, job);
+    if (err == ERR_OK) {
+        memset(job, 0, sizeof(*job));
+    }
+    return err;
+}
+
+bool media_worker_poll(MediaWorker *worker, MediaResult *out_result) {
+    return worker != NULL && queue_try_pop(worker->results, out_result) == ERR_OK;
+}
