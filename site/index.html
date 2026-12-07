@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clack: a native chat client in C</title>
+  <meta name="description" content="Clack is a native desktop chat client written in C11 with SDL3. Channels, media, color emoji and custom emotes in a single small binary, without a browser engine.">
+  <meta property="og:title" content="Clack: a native chat client in C">
+  <meta property="og:description" content="Channels, media, color emoji and custom emotes in a single small binary, without a browser engine.">
+  <meta property="og:image" content="assets/clack-feed.jpg">
+  <meta name="theme-color" content="#1b1d22">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233860be'/%3E%3Cpath d='M9 10h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8l-5 4v-4H9a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top">
+    <div class="wrap top__inner">
+      <a class="brand" href="#">
+        <svg class="brand__mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8"/>
+          <path d="M9 10h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8l-5 4v-4H9a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z"/>
+        </svg>
+        Clack
+      </a>
+      <nav aria-label="Sections">
+        <a href="#features">Features</a>
+        <a href="#performance">Performance</a>
+        <a href="#roadmap">Roadmap</a>
+        <a href="#build">Build</a>
+        <a class="nav__gh" href="https://github.com/gnatal/Clack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="wrap">
+        <p class="pill">Work in progress · 4 of 6 roadmap parts done · macOS</p>
+        <h1>A chat client that doesn't ship a browser.</h1>
+        <p class="lede">
+          Clack is a native desktop chat app written in C11 with SDL3. It has channels, files, audio and video,
+          color emoji and animated custom emotes, in one binary of about 500&nbsp;KB. There is no Electron,
+          no Chromium and no JavaScript runtime.
+        </p>
+        <div class="actions">
+          <a class="btn btn--primary" href="https://github.com/gnatal/Clack">View the source</a>
+          <a class="btn" href="#build">Build it yourself</a>
+        </div>
+      </div>
+      <div class="wrap wrap--wide">
+        <figure class="shot">
+          <img src="assets/clack-feed.jpg" width="1600" height="1013"
+               alt="Clack's main window: a channel sidebar, a conversation with color emoji, Hebrew text written right to left, an animated custom emote, an inline image with a Save button, and heart, fire and rocket reactions, and a member list.">
+          <figcaption>A real session, not a mockup: three users on a local hub, captured from the app.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="performance" class="band">
+      <div class="wrap">
+        <h2>Measured, not promised</h2>
+        <p class="section-lede">
+          Idle numbers from the project's own comparison log, taken on the same machine (Apple M3 Pro, macOS)
+          with the method written down next to them.
+        </p>
+        <div class="stats">
+          <div class="stat">
+            <span class="stat__value">91–98&nbsp;MB</span>
+            <span class="stat__label">Clack's memory at idle</span>
+            <span class="stat__vs">Slack: 538&nbsp;MB</span>
+          </div>
+          <div class="stat">
+            <span class="stat__value">1 process</span>
+            <span class="stat__label">8 threads</span>
+            <span class="stat__vs">Slack: 6 processes, ~134 threads</span>
+          </div>
+          <div class="stat">
+            <span class="stat__value">~15</span>
+            <span class="stat__label">wakeups per second at idle</span>
+            <span class="stat__vs">Slack: ~67</span>
+          </div>
+          <div class="stat">
+            <span class="stat__value">0.75&nbsp;ms</span>
+            <span class="stat__label">to lay out and draw a frame with ~578 animated emotes on screen</span>
+            <span class="stat__vs">Release build, 120&nbsp;Hz display</span>
+          </div>
+        </div>
+        <p class="fineprint">
+          Memory, process and wakeup figures: 2026-12-06, after roadmap Part 3, Slack 4.53 signed into a real
+          workspace. Frame time: the Part 4 emote-wall benchmark. See
+          <a href="https://github.com/gnatal/Clack/blob/main/docs/History_slack_vs_clack.md">the measurement log</a>
+          for the method and caveats. For example, a blank SDL window on macOS already costs about 35&nbsp;MB.
+        </p>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="wrap">
+        <h2>What works today</h2>
+        <div class="grid">
+          <article class="card">
+            <h3>Channels on your own hub</h3>
+            <p>
+              A small server, also written in C, handles channels, invites, presence and unread counts. Clients
+              that were offline catch up without duplicates, and the feed only lays out the messages you can see.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Files, audio and video</h3>
+            <p>
+              Attach images, audio, video or any file up to 25&nbsp;MB. Uploads show progress, decoding happens on
+              worker threads, and audio and video play inline with seeking.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Color emoji, done properly</h3>
+            <p>
+              Family and flag sequences, skin tones and right-to-left text all render correctly. There is a
+              picker, <code>:shortcode:</code> autocomplete and reactions.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Custom emotes</h3>
+            <p>
+              Add animated emotes to your server from any PNG, JPEG, GIF or WebP up to 1&nbsp;MB. Clack resizes
+              them, thins long animations and re-encodes them before uploading.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Select, copy, paste</h3>
+            <p>
+              Drag to select across messages, or double- and triple-click. Emoji copy as emoji, not as
+              shortcodes. The message box supports selection with the mouse and Shift+arrows.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Encrypted connections</h3>
+            <p>
+              Traffic to the hub is encrypted with libsodium (X25519 key exchange, XChaCha20-Poly1305). Each
+              session shows a safety code that you can compare out of band.
+            </p>
+          </article>
+        </div>
+
+        <figure class="shot shot--inline">
+          <img src="assets/clack-picker.jpg" width="1600" height="1013" loading="lazy"
+               alt="The emoji picker open over the conversation, with category tabs along the top and a grid of color smileys.">
+          <figcaption>The emoji picker. The last tab holds the server's custom emotes.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="band">
+      <div class="wrap">
+        <h2>Built to survive hostile input</h2>
+        <p class="section-lede">
+          A chat client parses whatever strangers send it. Clack treats every packet, file and image as
+          untrusted.
+        </p>
+        <ul class="checks">
+          <li><strong>Size caps before allocation.</strong> Every network frame is checked against a hard limit
+            before any memory is reserved. Text is validated as UTF-8, and bidirectional override characters are
+            stripped.</li>
+          <li><strong>Hardened media decoding.</strong> FFmpeg reads from memory only, with whitelisted formats
+            and decoders. Image dimensions are checked before any pixel buffer exists, so decompression bombs are
+            refused up front.</li>
+          <li><strong>No remote file names on disk.</strong> Downloads are cached under their SHA-256 digest, so
+            a remote name can never escape the cache folder.</li>
+          <li><strong>Parameterized SQL only.</strong> Local history lives in SQLite, accessed through prepared
+            statements.</li>
+          <li><strong>One owner for state.</strong> The UI thread owns all app state. Network and media workers
+            talk to it only through queues, and per-frame memory comes from arena allocators.</li>
+          <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 26 test suites, plus
+            fuzz targets for the protocol and media parsers.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="roadmap">
+      <div class="wrap">
+        <h2>Roadmap</h2>
+        <p class="section-lede">Built one part at a time. Each part ships with tests, docs and a security review.</p>
+        <ol class="timeline">
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 1 · Direct messages</h3>
+            <p>Core architecture, a render loop with arena memory, encrypted peer-to-peer text, and local history.</p>
+          </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 2 · Channels</h3>
+            <p>A C hub server, invites, presence, unread counts, offline backfill, and a virtualized three-pane UI.</p>
+          </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 3 · Media</h3>
+            <p>Images, audio, video and files, with inline playback and an LRU texture cache.</p>
+          </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 4 · Emoji and emotes</h3>
+            <p>Color emoji, right-to-left text, custom animated emotes, a picker, reactions and text selection.</p>
+          </li>
+          <li class="step step--next">
+            <span class="step__tag">Next</span>
+            <h3>Part 5 · Accounts and profiles</h3>
+            <p>Passwords hashed with Argon2id, session tokens in the OS keychain, display names and status, and
+              avatars with EXIF metadata stripped.</p>
+          </li>
+          <li class="step">
+            <span class="step__tag">Planned</span>
+            <h3>Part 6 · Voice and video calls</h3>
+            <p>Voice first: Opus audio, echo cancellation, a jitter buffer and DTLS-SRTP encryption, with a
+              relay-only mode that hides your IP. Video follows as a second track.</p>
+          </li>
+        </ol>
+
+        <h3 class="later__title">After that</h3>
+        <div class="later">
+          <div>
+            <h4>Messaging</h4>
+            <ul>
+              <li>Threads and replies</li>
+              <li>Markdown and code blocks</li>
+              <li>Editing, deleting, pinning</li>
+              <li>Full-text search (SQLite FTS5)</li>
+              <li>Link previews</li>
+            </ul>
+          </div>
+          <div>
+            <h4>Collaboration</h4>
+            <ul>
+              <li>Screen sharing</li>
+              <li>Roles and permissions</li>
+              <li>Mentions and native notifications</li>
+              <li>Webhooks and a bot API</li>
+            </ul>
+          </div>
+          <div>
+            <h4>Production</h4>
+            <ul>
+              <li>End-to-end encryption (MLS)</li>
+              <li>Keyboard quick-switcher</li>
+              <li>Themes and HiDPI polish</li>
+              <li>Signed installers and auto-update</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="build" class="band">
+      <div class="wrap">
+        <h2>Build and run</h2>
+        <p class="section-lede">
+          Developed on macOS with Homebrew. Clay, the layout library, is vendored. Everything else is one
+          <code>brew install</code> away.
+        </p>
+        <div class="code">
+          <p class="code__label">Install dependencies and build</p>
+<pre><code>brew install cmake pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg
+
+git clone https://github.com/gnatal/Clack.git &amp;&amp; cd Clack
+cmake --preset release
+cmake --build --preset release</code></pre>
+        </div>
+        <div class="code">
+          <p class="code__label">Start a hub and two users (three terminals)</p>
+<pre><code>./build/release/clack_server --port 7200 --local
+
+./build/release/clack --name alice --server 127.0.0.1:7200
+./build/release/clack --name bob   --server 127.0.0.1:7200</code></pre>
+        </div>
+        <p class="fineprint">
+          To chat across a LAN, start the hub without <code>--local</code> and connect to its IP address. On
+          macOS, avoid ports 5000 and 7000, which AirPlay uses. Developer builds with sanitizers:
+          <code>cmake --preset debug</code>, then <code>ctest --preset debug</code>.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot__inner">
+      <p>Clack is a work in progress. Expect rough edges.</p>
+      <nav aria-label="Documentation">
+        <a href="https://github.com/gnatal/Clack/blob/main/docs/architecture.md">Architecture</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/docs/text_rendering.md">Text rendering</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/docs/media_pipeline.md">Media pipeline</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/docs/protocol_v4.md">Protocol</a>
+        <a href="https://github.com/gnatal/Clack">Source</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
