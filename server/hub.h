@@ -8,7 +8,7 @@
 #include "rate_limit.h"
 
 // The central relay ("hub"): one thread, one poll() loop, many encrypted
-// client connections. See docs/server_architecture.md.
+// client connections. See documentation/server_architecture.md.
 //
 // Threading: hub_run blocks on the calling thread. hub_request_stop is the
 // only function that may be called from another thread (or a signal handler).

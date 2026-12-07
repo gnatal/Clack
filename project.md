@@ -32,8 +32,8 @@
 5. Store sent and received messages in a local SQLite database.
 
 #### Knowledge Documentation
-* `docs/architecture.md`: Threading model (UI thread vs. Network I/O thread) and memory ownership rules (frame arena vs. heap/SQLite).
-* `docs/protocol_v1.md`: Exact byte layout of message packets, framing headers, and error codes.
+* `documentation/architecture.md`: Threading model (UI thread vs. Network I/O thread) and memory ownership rules (frame arena vs. heap/SQLite).
+* `documentation/protocol_v1.md`: Exact byte layout of message packets, framing headers, and error codes.
 
 #### Security Risks Assessment
 * **Buffer Overflows / Untrusted Input:** A malicious peer sending a huge length prefix or non-null-terminated string could crash or hijack the client.
@@ -64,8 +64,8 @@
 5. Add virtualized scrolling (only lay out and render visible messages in the viewport) so channels with 50,000+ messages stay fast.
 
 #### Knowledge Documentation
-* `docs/server_architecture.md`: Event loop design, fan-out strategy, and message ID/timestamp ordering rules.
-* `docs/db_schema.md`: Entity-Relationship diagram for local SQLite cache and server state.
+* `documentation/server_architecture.md`: Event loop design, fan-out strategy, and message ID/timestamp ordering rules.
+* `documentation/db_schema.md`: Entity-Relationship diagram for local SQLite cache and server state.
 
 #### Security Risks Assessment
 * **Unauthorized Channel Access:** Clients requesting history or posting to channels they do not belong to.
@@ -100,7 +100,7 @@
 5. **Video:** Use `FFmpeg` (`libavcodec`/`libavformat`) on a background thread to extract thumbnails and decode video frames into a streaming SDL3 YUV texture.
 
 #### Knowledge Documentation
-* `docs/media_pipeline.md`: Worker-thread decoding architecture, GPU texture cache eviction policy, and supported codecs.
+* `documentation/media_pipeline.md`: Worker-thread decoding architecture, GPU texture cache eviction policy, and supported codecs.
 
 #### Security Risks Assessment
 * **Image/Video Decoder Vulnerabilities:** Media parsers in C are a common attack surface (e.g., decompression bombs where a small PNG expands to gigabytes of RAM).
@@ -131,7 +131,7 @@
 5. Add message reactions (clicking an emoji beneath a message to toggle a reaction count).
 
 #### Knowledge Documentation
-* `docs/text_rendering.md`: Font fallback chain, HarfBuzz shaping flow, and texture atlas packing strategy.
+* `documentation/text_rendering.md`: Font fallback chain, HarfBuzz shaping flow, and texture atlas packing strategy.
 
 #### Security Risks Assessment
 * **Unicode Spoofing & Rendering DoS:** Malicious "Zalgo" text (hundreds of combining diacritics) or bidirectional override characters (`U+202E`) can freeze text layout or spoof UI text.
@@ -163,7 +163,7 @@
 4. Cache avatars locally by content hash (ETag) and render circular avatars using a simple fragment shader or rounded-corner Clay image clipping.
 
 #### Knowledge Documentation
-* `docs/auth_and_profiles.md`: Authentication lifecycle, token storage (OS keychain integration notes), and avatar caching protocol.
+* `documentation/auth_and_profiles.md`: Authentication lifecycle, token storage (OS keychain integration notes), and avatar caching protocol.
 
 #### Security Risks Assessment
 * **EXIF Privacy Leaks:** Raw user photos often contain GPS coordinates and camera metadata.
@@ -194,7 +194,7 @@
 5. Build the call UI bar (active speaker highlight, mute/cam/hangup buttons).
 
 #### Knowledge Documentation
-* `docs/realtime_media.md`: Signaling flow (SDP offer/answer over the existing chat server), STUN/TURN setup, and audio jitter-buffer tuning.
+* `documentation/realtime_media.md`: Signaling flow (SDP offer/answer over the existing chat server), STUN/TURN setup, and audio jitter-buffer tuning.
 
 #### Security Risks Assessment
 * **IP Address Leakage:** Direct P2P WebRTC/ICE reveals users' real IP addresses to each other.

@@ -8,7 +8,7 @@
 #include "core/err.h"
 #include "core/str.h"
 
-// The client's local cache of one hub account (schema: docs/db_schema.md).
+// The client's local cache of one hub account (schema: documentation/db_schema.md).
 // Every query is a prepared statement with bound parameters; SQL text is
 // never assembled at runtime.
 //

@@ -15,7 +15,7 @@
 //
 // Keys are ephemeral (fresh per connection), which gives forward secrecy but
 // NOT authentication: an active man-in-the-middle is only detected if both
-// users compare the safety code out of band (see docs/protocol_v1.md).
+// users compare the safety code out of band (see documentation/protocol_v1.md).
 
 #define CRYPTO_PUBLIC_KEY_BYTES    32u
 #define CRYPTO_STREAM_HEADER_BYTES 24u

@@ -8,7 +8,7 @@
 #include "core/err.h"
 #include "core/str.h"
 
-// The hub's authoritative store (schema in docs/db_schema.md). Every query is
+// The hub's authoritative store (schema in documentation/db_schema.md). Every query is
 // a prepared statement with bound parameters. Used only by the hub thread.
 //
 // Message ids come from SQLite's AUTOINCREMENT rowid: strictly increasing and

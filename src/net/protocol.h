@@ -9,7 +9,7 @@
 #include "core/err.h"
 #include "core/str.h"
 
-// Wire protocol v4: clients talk to a central hub (see docs/protocol_v4.md).
+// Wire protocol v4: clients talk to a central hub (see documentation/protocol_v4.md).
 // v3 added file attachments: blobs move over a separate "data" connection in
 // chunks, and chat messages carry the attachment's metadata. v4 adds message
 // reactions and custom emotes (images registered under a :name:).

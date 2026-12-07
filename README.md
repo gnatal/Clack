@@ -7,8 +7,8 @@ libsodium), built as an alternative to Electron chat apps.
 skin tones, flags), right-to-left text, custom server emotes
 (`:party_parrot:`, animated GIF/APNG/WebP), an emoji picker, `:shortcode:`
 autocomplete and message reactions. See
-[`docs/text_rendering.md`](docs/text_rendering.md) and
-[`docs/protocol_v4.md`](docs/protocol_v4.md).
+[`documentation/text_rendering.md`](documentation/text_rendering.md) and
+[`documentation/protocol_v4.md`](documentation/protocol_v4.md).
 
 Part 3: images, audio, video and files can be attached
 to messages. Attachments are sent over a separate data connection with
@@ -16,12 +16,12 @@ progress, decoded off the UI thread, and kept in an LRU texture cache.
 Audio and video play inline. This builds on Part 2: a C hub server with
 channels, invites, presence, unread counts, offline backfill and a
 virtualized 3-pane UI.
-See [`docs/architecture.md`](docs/architecture.md),
-[`docs/media_pipeline.md`](docs/media_pipeline.md),
-[`docs/server_architecture.md`](docs/server_architecture.md),
-[`docs/protocol_v3.md`](docs/protocol_v3.md) (extends
-[`docs/protocol_v2.md`](docs/protocol_v2.md)) and
-[`docs/db_schema.md`](docs/db_schema.md).
+See [`documentation/architecture.md`](documentation/architecture.md),
+[`documentation/media_pipeline.md`](documentation/media_pipeline.md),
+[`documentation/server_architecture.md`](documentation/server_architecture.md),
+[`documentation/protocol_v3.md`](documentation/protocol_v3.md) (extends
+[`documentation/protocol_v2.md`](documentation/protocol_v2.md)) and
+[`documentation/db_schema.md`](documentation/db_schema.md).
 
 ## Dependencies (macOS / Homebrew)
 
@@ -180,7 +180,7 @@ and the clients together.
 * Emoji in user and channel names show in monochrome (or as a box): only
   message bodies, the composer, reactions, the picker and suggestions use
   the color emoji path. Bidi is word-level (see
-  [`docs/text_rendering.md`](docs/text_rendering.md#8-known-limitations)).
+  [`documentation/text_rendering.md`](documentation/text_rendering.md#8-known-limitations)).
 
 * **The session token is stored in the local database file** (mode 0600, the
   user's account only). Moving it to the OS keychain is Part 5. Until then,
@@ -192,4 +192,4 @@ and the clients together.
 * Attachments: the hub has no storage quota or garbage collection, and
   neither does the client cache. Transfers restart from zero after a
   dropped connection. One file plays at a time. See
-  [`docs/media_pipeline.md`](docs/media_pipeline.md#7-known-limitations).
+  [`documentation/media_pipeline.md`](documentation/media_pipeline.md#7-known-limitations).

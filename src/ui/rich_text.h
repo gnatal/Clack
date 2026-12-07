@@ -16,7 +16,7 @@
 // module is unit-tested with a fake font. Units are whatever the callback
 // and the style use (the chat feed passes logical points).
 //
-// Pipeline (see docs/text_rendering.md):
+// Pipeline (see documentation/text_rendering.md):
 //   1. Tokenize grapheme clusters into words, spaces, newlines, emoji and
 //      `:shortcode:` emotes. Grapheme clusters are never split, so ZWJ
 //      sequences, skin tones and flags survive wrapping.

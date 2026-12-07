@@ -183,8 +183,9 @@ Keep files strictly organized by responsibility. Do not dump unrelated logic int
 │   ├── unit/               # Pure unit tests (arena, protocol, str, db)
 │   ├── integration/        # Multi-client local network tests
 │   └── fuzz/               # Fuzz targets for protocol & media parsers
-├── docs/                   # Knowledge documentation
+├── documentation/          # Knowledge documentation
 │   ├── architecture.md
 │   └── protocol_v1.md
+├── docs/                   # GitHub Pages project site (static HTML/CSS)
 └── third_party/            # Vendored single-header libs (e.g., clay.h)
 ```
