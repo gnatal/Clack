@@ -3,7 +3,19 @@
 A lightweight native desktop chat client in C11 (SDL3 + Clay + SQLite +
 libsodium), built as an alternative to Electron chat apps.
 
-**Status:** Part 4 is done: color emoji inline in messages (ZWJ sequences,
+- **Website:** <https://gnatal.github.io/Clack/>
+- **Source:** <https://github.com/gnatal/Clack>
+- **Issues:** <https://github.com/gnatal/Clack/issues>
+
+**Status:** Part 5 is done: accounts with Argon2id-hashed passwords,
+signed session tokens kept in the macOS Keychain, hub identity pinning,
+and profiles (display name, status, bio and an avatar that the hub
+re-encodes at 64 and 256 px, dropping EXIF). Profile changes reach every
+client live. See
+[`documentation/auth_and_profiles.md`](documentation/auth_and_profiles.md)
+and [`documentation/protocol_v5.md`](documentation/protocol_v5.md).
+
+Part 4: color emoji inline in messages (ZWJ sequences,
 skin tones, flags), right-to-left text, custom server emotes
 (`:party_parrot:`, animated GIF/APNG/WebP), an emoji picker, `:shortcode:`
 autocomplete and message reactions. See
@@ -34,6 +46,9 @@ Clay v0.14 is vendored in `third_party/clay.h`.
 ## Build and test
 
 ```sh
+git clone https://github.com/gnatal/Clack.git
+cd Clack
+
 # Debug: strict warnings + AddressSanitizer + UndefinedBehaviorSanitizer
 cmake --preset debug
 cmake --build --preset debug
