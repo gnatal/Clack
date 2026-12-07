@@ -56,6 +56,11 @@ typedef enum {
     NET_CMD_CLEAR_AVATAR,    // Remove our avatar (setting one is an UPLOAD).
     NET_CMD_SIGN_OUT,        // Revoke our session on the hub, then disconnect.
     NET_CMD_OPEN_DM,         // Open (or create) direct messages with a user.
+    // Part 6: voice and video call signaling.
+    NET_CMD_CALL_START,
+    NET_CMD_CALL_ACCEPT,
+    NET_CMD_CALL_HANGUP,
+    NET_CMD_CALL_MEDIA_STATE,
 } NetCommandType;
 
 typedef enum {
@@ -135,6 +140,32 @@ typedef struct {
             char name[PROTO_MAX_NAME_BYTES + 1];  // Shortcode or emote name.
             bool is_add;
         } react;
+        struct {
+            uint64_t channel_id;
+            bool want_video;
+            bool relay_only;
+            uint8_t media_pubkey[PROTO_KEY_BYTES];
+            uint32_t local_ip_be;
+            uint16_t udp_port;
+        } call_start;
+        struct {
+            uint64_t call_id;
+            bool want_video;
+            bool relay_only;
+            uint8_t media_pubkey[PROTO_KEY_BYTES];
+            uint32_t local_ip_be;
+            uint16_t udp_port;
+        } call_accept;
+        struct {
+            uint64_t call_id;
+            ProtoCallEndReason reason;
+        } call_hangup;
+        struct {
+            uint64_t call_id;
+            bool is_muted;
+            bool has_video;
+            bool is_speaking;
+        } call_media_state;
     } data;
 } NetCommand;
 
@@ -157,6 +188,11 @@ typedef enum {
     NET_EVT_EMOTE,           // A custom emote exists on the hub.
     NET_EVT_REACTION,        // Someone added or removed a reaction.
     NET_EVT_PROFILE,         // A user's profile (bootstrap or a change).
+    // Part 6: call signaling.
+    NET_EVT_CALL_RING,
+    NET_EVT_CALL_ANSWERED,
+    NET_EVT_CALL_ENDED,
+    NET_EVT_CALL_STATE,
 } NetEventType;
 
 typedef struct {
@@ -256,6 +292,41 @@ typedef struct {
             uint8_t *bytes;  // Owned (bigbuf), `size` bytes.
             uint64_t size;
         } blob;  // BLOB_FETCHED.
+        struct {
+            uint64_t call_id;
+            uint64_t channel_id;
+            uint64_t caller_id;
+            bool want_video;
+            bool relay_only;
+            uint8_t media_pubkey[PROTO_KEY_BYTES];
+            uint32_t peer_ip_be;
+            uint16_t peer_udp_port;
+            uint16_t relay_udp_port;
+            uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];
+        } call_ring;
+        struct {
+            uint64_t call_id;
+            uint64_t callee_id;
+            bool want_video;
+            bool relay_only;
+            uint8_t media_pubkey[PROTO_KEY_BYTES];
+            uint32_t peer_ip_be;
+            uint16_t peer_udp_port;
+            uint16_t relay_udp_port;
+            uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];
+        } call_answered;
+        struct {
+            uint64_t call_id;
+            uint64_t by_user_id;
+            ProtoCallEndReason reason;
+        } call_ended;
+        struct {
+            uint64_t call_id;
+            uint64_t user_id;
+            bool is_muted;
+            bool has_video;
+            bool is_speaking;
+        } call_state;
     } data;
 } NetEvent;
 

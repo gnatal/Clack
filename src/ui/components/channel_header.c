@@ -17,19 +17,26 @@ static void channel_header_small(StrSlice text) {
     }));
 }
 
-static void channel_header_invite_button(void) {
+static void channel_header_button(const char *id, const char *label, bool is_primary) {
+    Clay_Color idle = is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET;
+    Clay_Color hover = is_primary ? THEME_BUTTON_HOVER : THEME_ROW_HOVER;
     CLAY({
-        .id = CLAY_ID(CHANNEL_HEADER_INVITE_ID),
+        .id = Clay_GetElementId(clay_str(str_from_cstr(id))),
         .layout = {.padding = {THEME_PAD_M, THEME_PAD_M, 5, 5}},
-        .backgroundColor = Clay_Hovered() ? THEME_BUTTON_HOVER : THEME_BUTTON,
+        .backgroundColor = Clay_Hovered() ? hover : idle,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
-        CLAY_TEXT(CLAY_STRING("Invite"), CLAY_TEXT_CONFIG({
+        CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_BOLD,
             .fontSize = FONT_SIZE_SMALL,
             .textColor = THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
         }));
     }
+}
+
+static void channel_header_invite_button(void) {
+    channel_header_button(CHANNEL_HEADER_INVITE_ID, "Invite", true);
 }
 
 // Channel name and member count, stacked.
@@ -95,6 +102,16 @@ void channel_header_layout(const AppState *state, Arena *frame) {
         channel_header_small(str_from_cstr(state->notice));
         if (state->safety_code[0] != '\0') {
             channel_header_small(ui_frame_format(frame, "Safety %s", state->safety_code));
+        }
+        bool can_call = channel != NULL && state->conn_status == CONN_STATUS_ONLINE &&
+                        state->call.state == CALL_STATE_IDLE &&
+                        channel->dm_peer_id != state->self_user_id;
+        if (can_call) {
+            channel_header_button(CHANNEL_HEADER_CALL_ID, "Call", false);
+            channel_header_button(CHANNEL_HEADER_VIDEO_ID, "Video", false);
+        }
+        if (state->has_account && state->call.state == CALL_STATE_IDLE) {
+            channel_header_button(CHANNEL_HEADER_DEVICES_ID, "Audio/Cam", false);
         }
         if (channel != NULL && channel->dm_peer_id == 0) {
             channel_header_invite_button();  // DMs stay between two people.

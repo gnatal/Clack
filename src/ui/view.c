@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "ui/clay_util.h"
+#include "ui/components/call_bar.h"
 #include "ui/components/channel_header.h"
 #include "ui/components/chat_feed.h"
 #include "ui/components/emoji_picker.h"
@@ -71,6 +72,7 @@ static void ui_chat_pane(const AppState *state, Arena *frame) {
         },
     }) {
         channel_header_layout(state, frame);
+        call_bar_layout(state, frame);
         chat_feed_layout(state, frame);
         input_bar_layout(state, frame);
     }
@@ -197,6 +199,41 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
     return hit;
 }
 
+static UiHit ui_hit_classify_call(Clay_ElementId id) {
+    UiHit hit = {0};
+    if (ui_id_is(id, CHANNEL_HEADER_CALL_ID)) {
+        hit.kind = UI_HIT_CALL_VOICE;
+    } else if (ui_id_is(id, CHANNEL_HEADER_VIDEO_ID)) {
+        hit.kind = UI_HIT_CALL_VIDEO;
+    } else if (ui_id_is(id, CHANNEL_HEADER_DEVICES_ID) || ui_id_is(id, CALL_BAR_DEVICES_ID)) {
+        hit.kind = UI_HIT_CALL_DEVICES;
+    } else if (ui_id_is(id, CALL_BAR_ACCEPT_ID)) {
+        hit.kind = UI_HIT_CALL_ACCEPT;
+    } else if (ui_id_is(id, CALL_BAR_ACCEPT_VIDEO_ID)) {
+        hit.kind = UI_HIT_CALL_ACCEPT_VIDEO;
+    } else if (ui_id_is(id, CALL_BAR_DECLINE_ID)) {
+        hit.kind = UI_HIT_CALL_DECLINE;
+    } else if (ui_id_is(id, CALL_BAR_MUTE_ID)) {
+        hit.kind = UI_HIT_CALL_MUTE;
+    } else if (ui_id_is(id, CALL_BAR_CAM_ID)) {
+        hit.kind = UI_HIT_CALL_CAMERA;
+    } else if (ui_id_is(id, CALL_BAR_HANGUP_ID)) {
+        hit.kind = UI_HIT_CALL_HANGUP;
+    } else if (ui_id_is(id, CALL_BAR_RELAY_ID) || ui_id_is(id, MODAL_CALL_RELAY_ID)) {
+        hit.kind = UI_HIT_CALL_RELAY;
+    } else if (ui_id_is(id, MODAL_CALL_MIC_ID)) {
+        hit.kind = UI_HIT_CALL_PICK_MIC;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, MODAL_CALL_SPEAKER_ID)) {
+        hit.kind = UI_HIT_CALL_PICK_SPEAKER;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, MODAL_CALL_CAMERA_ID)) {
+        hit.kind = UI_HIT_CALL_PICK_CAMERA;
+        hit.index = id.offset;
+    }
+    return hit;
+}
+
 static UiHit ui_hit_classify(Clay_ElementId id) {
     UiHit hit = {0};
     if (ui_id_is(id, SIDEBAR_ROW_ID)) {
@@ -227,6 +264,9 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
         hit.index = id.offset;
     } else {
         hit = ui_hit_classify_profile(id);
+        if (hit.kind == UI_HIT_NONE) {
+            hit = ui_hit_classify_call(id);
+        }
     }
     return hit;
 }
@@ -280,7 +320,20 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_MODAL_CLOSE:
     case UI_HIT_AUTH_MODE:
     case UI_HIT_MEMBER:
-    case UI_HIT_NEW_DM:         return 3;
+    case UI_HIT_NEW_DM:
+    case UI_HIT_CALL_VOICE:
+    case UI_HIT_CALL_VIDEO:
+    case UI_HIT_CALL_ACCEPT:
+    case UI_HIT_CALL_ACCEPT_VIDEO:
+    case UI_HIT_CALL_DECLINE:
+    case UI_HIT_CALL_MUTE:
+    case UI_HIT_CALL_CAMERA:
+    case UI_HIT_CALL_HANGUP:
+    case UI_HIT_CALL_DEVICES:
+    case UI_HIT_CALL_RELAY:
+    case UI_HIT_CALL_PICK_MIC:
+    case UI_HIT_CALL_PICK_SPEAKER:
+    case UI_HIT_CALL_PICK_CAMERA: return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
     case UI_HIT_MODAL_BACKDROP: return 1;

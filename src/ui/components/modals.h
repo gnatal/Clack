@@ -13,6 +13,10 @@
 #define MODAL_SIGN_OUT_ID "ModalSignOut"
 #define MODAL_AVATAR_PICK_ID   "ModalAvatarPick"
 #define MODAL_AVATAR_REMOVE_ID "ModalAvatarRemove"
+#define MODAL_CALL_MIC_ID      "ModalCallMic"
+#define MODAL_CALL_SPEAKER_ID  "ModalCallSpeaker"
+#define MODAL_CALL_CAMERA_ID   "ModalCallCamera"
+#define MODAL_CALL_RELAY_ID    "ModalCallRelay"
 
 // The open dialog (create channel, invite, new message, add emote, profile),
 // floating above everything. Signing in is not a dialog: see welcome.h.

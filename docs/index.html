@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Clack: a native chat client in C</title>
-  <meta name="description" content="Clack is a native desktop chat client written in C11 with SDL3. Accounts, profiles, channels, media, color emoji and custom emotes in a single small binary, without a browser engine.">
+  <meta name="description" content="Clack is a native desktop chat client written in C11 with SDL3. Accounts, profiles, channels, media, color emoji, custom emotes, and encrypted voice and video calls in a single small binary, without a browser engine.">
   <meta property="og:title" content="Clack: a native chat client in C">
-  <meta property="og:description" content="Channels, media, color emoji and custom emotes in a single small binary, without a browser engine.">
+  <meta property="og:description" content="Channels, media, color emoji, custom emotes, and encrypted voice and video calls in a single small binary, without a browser engine.">
   <meta property="og:image" content="assets/clack-feed.jpg">
   <meta name="theme-color" content="#1b1d22">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233860be'/%3E%3Cpath d='M9 10h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8l-5 4v-4H9a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z' fill='%23fff'/%3E%3C/svg%3E">
@@ -37,12 +37,12 @@
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <p class="pill">Work in progress · 5 of 6 roadmap parts done · macOS</p>
+        <p class="pill">6 of 6 core roadmap parts done · macOS</p>
         <h1>A chat client that doesn't ship a browser.</h1>
         <p class="lede">
-          Clack is a native desktop chat app written in C11 with SDL3. It has accounts and profiles, channels, files,
-          audio and video, color emoji and animated custom emotes, in one binary of about 500&nbsp;KB. There is no Electron,
-          no Chromium and no JavaScript runtime.
+          Clack is a native desktop chat app written in C11 with SDL3. It has accounts and profiles, channels, direct
+          messages, files, audio and video, color emoji, animated custom emotes, and encrypted voice and video calls,
+          in one binary of about 630&nbsp;KB. There is no Electron, no Chromium and no JavaScript runtime.
         </p>
         <div class="actions">
           <a class="btn btn--primary" href="https://github.com/gnatal/Clack">View the source</a>
@@ -167,6 +167,22 @@
               connected right away.
             </p>
           </article>
+          <article class="card">
+            <h3>Voice and video calls</h3>
+            <p>
+              Real-time Opus audio with echo cancellation, noise suppression and an adaptive jitter buffer, plus
+              VP8 webcam video in a two-tile grid with active-speaker highlights, live network quality stats, device
+              selection and mid-call hot-plug recovery.
+            </p>
+          </article>
+          <article class="card">
+            <h3>End-to-end encrypted calls &amp; relay privacy</h3>
+            <p>
+              Call media is encrypted per datagram with ephemeral X25519 keys, XChaCha20-Poly1305 AEAD and a
+              64-packet replay window. Turn on Relay-Only mode to route encrypted UDP through the hub and keep your
+              IP address hidden from peers.
+            </p>
+          </article>
         </div>
 
         <figure class="shot shot--inline">
@@ -201,9 +217,14 @@
             token in the OS keychain, never in a config file.</li>
           <li><strong>One owner for state.</strong> The UI thread owns all app state. Network and media workers
             talk to it only through queues, and per-frame memory comes from arena allocators.</li>
+          <li><strong>Encrypted calls &amp; strict hardware lifetimes.</strong> Every call UDP datagram is
+            authenticated with per-call X25519 + XChaCha20-Poly1305 and replay-checked; Relay-Only mode hides peer
+            IP addresses behind a zero-knowledge hub relay. Mic and camera handles open only during active calls,
+            close immediately on hangup or Cam Off, and drive the live <code>MIC LIVE</code> / <code>CAM LIVE</code>
+            indicators directly.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 29 test suites, plus
-            fuzz targets for the protocol and media parsers.</li>
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 32 test suites, plus
+            2 fuzz targets for the protocol and media parsers.</li>
         </ul>
       </div>
     </section>
@@ -239,11 +260,12 @@
             <p>Passwords hashed with Argon2id, session tokens in the OS keychain, display names, status and bio,
               and avatars with EXIF metadata stripped.</p>
           </li>
-          <li class="step step--next">
-            <span class="step__tag">Next</span>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
             <h3>Part 6 · Voice and video calls</h3>
-            <p>Voice first: Opus audio, echo cancellation, a jitter buffer and DTLS-SRTP encryption, with a
-              relay-only mode that hides your IP. Video follows as a second track.</p>
+            <p>Opus VoIP audio, NLMS echo cancellation, noise suppression, an adaptive jitter buffer with PLC,
+              VP8 video grid, end-to-end encrypted UDP transport with replay protection, zero-knowledge Relay-Only
+              IP privacy mode, device selection and mid-call hot-plug recovery.</p>
           </li>
         </ol>
 
@@ -290,7 +312,7 @@
         </p>
         <div class="code">
           <p class="code__label">Install dependencies and build</p>
-<pre><code>brew install cmake pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg
+<pre><code>brew install cmake pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus
 
 git clone https://github.com/gnatal/Clack.git &amp;&amp; cd Clack
 cmake --preset release
@@ -308,7 +330,8 @@ cmake --build --preset release</code></pre>
           password, then <strong>Create an account</strong> or <strong>Sign in</strong>. Later starts open
           straight into your chats. A forgotten password is reset with a one-time code from
           <code>clack_server --reset-code &lt;name&gt;</code>. Click your name at the bottom of the sidebar to edit
-          your profile and picture.
+          your profile and picture, or use <strong>Call</strong>, <strong>Video</strong> and
+          <strong>Audio/Cam</strong> in the header to start calls, choose devices and toggle Relay-Only privacy.
         </p>
         <p class="fineprint">
           To chat across a LAN, start the hub without <code>--local</code> and connect to its IP address. On
@@ -327,7 +350,8 @@ cmake --build --preset release</code></pre>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/text_rendering.md">Text rendering</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/media_pipeline.md">Media pipeline</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/auth_and_profiles.md">Accounts and profiles</a>
-        <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v6.md">Protocol</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/realtime_media.md">Real-time calls</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v7.md">Protocol</a>
         <a href="https://github.com/gnatal/Clack">Source</a>
       </nav>
     </div>

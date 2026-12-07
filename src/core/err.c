@@ -40,6 +40,9 @@ const char *err_str(ErrCode code) {
     case ERR_SESSION_EXPIRED:     return "session expired";
     case ERR_IDENTITY_CHANGED:    return "the server's identity key changed";
     case ERR_UNAVAILABLE:         return "not available on this system";
+    case ERR_CALL_BUSY:           return "user is already on a call";
+    case ERR_NO_SUCH_CALL:        return "that call has already ended";
+    case ERR_PEER_OFFLINE:        return "user is offline";
     }
     return "unknown error";
 }

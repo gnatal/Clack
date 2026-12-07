@@ -267,7 +267,8 @@ static void app_on_server_error(AppState *state, const NetEvent *evt) {
     if (app_emoji_on_server_error(state, code)) {
         return;  // Shown in the "Add emote" dialog.
     }
-    if (app_auth_on_server_error(state, code) || app_profile_on_server_error(state, code)) {
+    if (app_auth_on_server_error(state, code) || app_profile_on_server_error(state, code) ||
+        app_call_on_server_error(state, code)) {
         return;  // Sign-in refusals reopen the sign-in dialog.
     }
     switch (code) {
@@ -318,8 +319,15 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         app_media_on_connection_change(state, true);
         app_emoji_on_connection_change(state, true);
         app_profile_on_connection_change(state, true);
+        app_call_on_connection_change(state, true);
         break;
     case NET_EVT_PROFILE:      app_profile_on_net_event(state, evt); break;
+    case NET_EVT_CALL_RING:
+    case NET_EVT_CALL_ANSWERED:
+    case NET_EVT_CALL_ENDED:
+    case NET_EVT_CALL_STATE:
+        app_call_on_net_event(state, evt);
+        break;
     case NET_EVT_EMOTE:
     case NET_EVT_REACTION:
         app_emoji_on_net_event(state, evt);
@@ -347,6 +355,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         app_media_on_connection_change(state, false);
         app_emoji_on_connection_change(state, false);
         app_profile_on_connection_change(state, false);
+        app_call_on_connection_change(state, false);
         break;
     case NET_EVT_TRANSFER_PROGRESS:
     case NET_EVT_UPLOAD_DONE:
@@ -457,6 +466,7 @@ void app_drain_events(AppState *state) {
     app_drain_pages(state, &scratch);
     arena_reset(&scratch);
     app_media_drain(state);
+    app_call_drain(state);
 }
 
 // ===========================================================================
@@ -695,6 +705,9 @@ static ErrCode app_open_account(AppState *state, NetCredentials *creds) {
     if (err == ERR_OK) {
         err = app_media_init(state, state->wake_fn, state->wake_userdata);
     }
+    if (err == ERR_OK) {
+        err = app_call_init(state, state->wake_fn, state->wake_userdata);
+    }
     state->has_account = err == ERR_OK;
     if (err == ERR_OK) {
         err = app_auth_start(state, creds);
@@ -726,6 +739,7 @@ void app_shutdown(AppState *state) {
         return;
     }
     // Network first so no new messages arrive, then flush pending writes.
+    app_call_shutdown(state);
     transport_stop(&state->transport);
     app_profile_shutdown(state);  // Before the media worker its jobs use.
     app_media_shutdown(state);

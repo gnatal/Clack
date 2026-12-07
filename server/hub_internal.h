@@ -4,6 +4,7 @@
 // Shared between hub.c (event loop, connections) and hub_proto.c (packet
 // handlers, fan-out). Not part of the public hub API.
 
+#include <netinet/in.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -50,6 +51,34 @@
 // New accounts hub-wide (each one costs an Argon2id hash).
 #define HUB_REGISTER_BURST         10u
 #define HUB_REGISTER_PER_SECOND    2u
+// Calls (Part 6).
+#define HUB_MAX_CALLS              128u
+#define HUB_CALL_RING_TIMEOUT_MS   45000ll
+
+typedef struct {
+    bool is_active;
+    bool is_answered;
+    uint64_t call_id;
+    uint64_t channel_id;
+    int32_t channel_index;
+    int32_t caller_user_index;
+    uint64_t caller_conn_serial;
+    int32_t callee_user_index;  // -1 while ringing a named channel.
+    uint64_t callee_conn_serial;
+    bool want_video;
+    bool caller_relay_only;
+    bool callee_relay_only;
+    uint8_t caller_pubkey[PROTO_KEY_BYTES];
+    uint32_t caller_ip_be;
+    uint16_t caller_udp_port;
+    uint8_t caller_relay_token[PROTO_RELAY_TOKEN_BYTES];
+    uint8_t callee_relay_token[PROTO_RELAY_TOKEN_BYTES];
+    bool has_caller_udp;
+    struct sockaddr_in caller_udp_addr;
+    bool has_callee_udp;
+    struct sockaddr_in callee_udp_addr;
+    int64_t ring_deadline_ms;
+} HubCall;
 
 // What the hub announces about a user (PACKET_PROFILE). Validated text only.
 typedef struct {
@@ -143,6 +172,8 @@ struct Hub {
     BlobStore *blobs;
     int listen_fd;
     uint16_t port;
+    int udp_fd;          // Part 6: encrypted UDP media relay & STUN-lite socket.
+    uint16_t udp_port;
     int wake_read_fd;
     int wake_write_fd;
     atomic_bool should_stop;
@@ -163,6 +194,10 @@ struct Hub {
     uint8_t token_key[AUTH_TOKEN_KEY_BYTES];  // SECRET: signs session tokens.
     HubWorker *worker;
     TokenBucket register_bucket;  // Hub-wide: new accounts per second.
+
+    // Calls (Part 6).
+    HubCall *calls;
+    uint64_t next_call_id;
 };
 
 // --- Bit sets ---
@@ -242,6 +277,18 @@ void hub_pump_download(Hub *hub, HubConn *conn);
 bool hub_conn_has_download_work(const HubConn *conn);
 // Aborts any upload and closes any download (connection teardown).
 void hub_conn_release_transfers(HubConn *conn);
+
+// --- Calls and UDP relay (hub_call.c, Part 6) ---
+ErrCode hub_call_open_udp(Hub *hub);
+void hub_call_on_udp_readable(Hub *hub);
+ErrCode hub_handle_call_start(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_call_accept(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_call_hangup(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_call_media_state(Hub *hub, HubConn *conn, const Packet *packet);
+void hub_call_on_conn_close(Hub *hub, const HubConn *conn);
+void hub_call_check_deadlines(Hub *hub, int64_t now);
+int64_t hub_call_next_deadline(const Hub *hub);
+void hub_call_cleanup_all(Hub *hub);
 
 int64_t hub_wall_clock_ms(void);
 

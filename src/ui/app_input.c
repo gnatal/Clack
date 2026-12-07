@@ -22,6 +22,7 @@ uint32_t app_modal_field_count(const AppState *state) {
     case MODAL_ADD_EMOTE: return 1;
     case MODAL_SIGN_IN:   return app_auth_field_count(state);  // The welcome screen's form.
     case MODAL_PROFILE:   return 3;  // Display name, status, bio.
+    case MODAL_CALL_DEVICES:
     case MODAL_NONE:      return 0;
     }
     return 0;
@@ -84,6 +85,8 @@ static void app_modal_open(AppState *state, ModalKind kind) {
     state->add_emote_stage = ADD_EMOTE_NAMING;
     if (kind == MODAL_PROFILE) {
         app_profile_open(state);
+    } else if (kind == MODAL_CALL_DEVICES) {
+        app_call_refresh_devices(state);
     }
     state->needs_redraw = true;
 }
@@ -278,6 +281,7 @@ static void app_modal_submit(AppState *state) {
     case MODAL_ADD_EMOTE:
     case MODAL_SIGN_IN:
     case MODAL_PROFILE:
+    case MODAL_CALL_DEVICES:
     case MODAL_NONE:           break;
     }
     state->needs_redraw = true;
@@ -489,6 +493,15 @@ void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
     case SDL_EVENT_WINDOW_EXPOSED:
         state->needs_redraw = true;
         break;
+    case SDL_EVENT_AUDIO_DEVICE_ADDED:
+    case SDL_EVENT_AUDIO_DEVICE_REMOVED:
+    case SDL_EVENT_CAMERA_DEVICE_ADDED:
+    case SDL_EVENT_CAMERA_DEVICE_REMOVED:
+    case SDL_EVENT_CAMERA_DEVICE_APPROVED:
+    case SDL_EVENT_CAMERA_DEVICE_DENIED:
+        app_call_on_sdl_event(state, event);
+        state->needs_redraw = true;
+        break;
     default:
         if (event->type == state->media_event_type) {
             app_media_on_user_event(state, event);
@@ -585,6 +598,19 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         break;
     case UI_HIT_ADD_REACTION:   app_click_add_reaction(state, hit->index); break;
     case UI_HIT_AUTOCOMPLETE:   app_emoji_accept_suggestion(state, hit->index); break;
+    case UI_HIT_CALL_VOICE:     app_call_start(state, false); break;
+    case UI_HIT_CALL_VIDEO:     app_call_start(state, true); break;
+    case UI_HIT_CALL_ACCEPT:    app_call_accept(state, false); break;
+    case UI_HIT_CALL_ACCEPT_VIDEO: app_call_accept(state, true); break;
+    case UI_HIT_CALL_DECLINE:   app_call_hangup(state, PROTO_CALL_END_DECLINED); break;
+    case UI_HIT_CALL_MUTE:      app_call_toggle_mute(state); break;
+    case UI_HIT_CALL_CAMERA:    app_call_toggle_camera(state); break;
+    case UI_HIT_CALL_HANGUP:    app_call_hangup(state, PROTO_CALL_END_NORMAL); break;
+    case UI_HIT_CALL_DEVICES:   app_modal_open(state, MODAL_CALL_DEVICES); break;
+    case UI_HIT_CALL_RELAY:     app_call_toggle_relay_only(state); break;
+    case UI_HIT_CALL_PICK_MIC:  app_call_select_mic(state, hit->index); break;
+    case UI_HIT_CALL_PICK_SPEAKER: app_call_select_speaker(state, hit->index); break;
+    case UI_HIT_CALL_PICK_CAMERA:  app_call_select_camera(state, hit->index); break;
     case UI_HIT_NONE:           break;
     }
     state->needs_redraw = true;

@@ -160,6 +160,9 @@ ErrCode proto_error_to_err(ProtoError code) {
     case PROTO_ERR_EMOTE_EXISTS:   return ERR_EMOTE_EXISTS;
     case PROTO_ERR_SESSION_EXPIRED: return ERR_SESSION_EXPIRED;
     case PROTO_ERR_BAD_IMAGE:      return ERR_UNSUPPORTED_FORMAT;
+    case PROTO_ERR_CALL_BUSY:      return ERR_CALL_BUSY;
+    case PROTO_ERR_NO_SUCH_CALL:   return ERR_NO_SUCH_CALL;
+    case PROTO_ERR_PEER_OFFLINE:   return ERR_PEER_OFFLINE;
     }
     return ERR_MALFORMED_PACKET;
 }
@@ -180,12 +183,19 @@ ProtoError proto_error_from_err(ErrCode err) {
     case ERR_EMOTE_EXISTS:   return PROTO_ERR_EMOTE_EXISTS;
     case ERR_SESSION_EXPIRED: return PROTO_ERR_SESSION_EXPIRED;
     case ERR_UNSUPPORTED_FORMAT: return PROTO_ERR_BAD_IMAGE;
+    case ERR_CALL_BUSY:      return PROTO_ERR_CALL_BUSY;
+    case ERR_NO_SUCH_CALL:   return PROTO_ERR_NO_SUCH_CALL;
+    case ERR_PEER_OFFLINE:   return PROTO_ERR_PEER_OFFLINE;
     default:                 return PROTO_ERR_FORBIDDEN;
     }
 }
 
 static bool proto_error_is_known(uint8_t code) {
-    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_BAD_IMAGE;
+    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_PEER_OFFLINE;
+}
+
+static bool proto_call_end_is_known(uint8_t reason) {
+    return reason <= (uint8_t)PROTO_CALL_END_DROPPED;
 }
 
 // --- Frames -----------------------------------------------------------------
@@ -494,6 +504,32 @@ static bool proto_channel_is_encodable(const Packet *p) {
     return false;
 }
 
+static bool proto_call_packet_is_encodable(const Packet *p) {
+    switch (p->type) {
+    case PACKET_CALL_START:
+        return p->data.call_start.channel_id != 0;
+    case PACKET_CALL_ACCEPT:
+        return p->data.call_accept.call_id != 0;
+    case PACKET_CALL_HANGUP:
+        return p->data.call_hangup.call_id != 0 &&
+               proto_call_end_is_known((uint8_t)p->data.call_hangup.reason);
+    case PACKET_CALL_MEDIA_STATE:
+        return p->data.call_media_state.call_id != 0;
+    case PACKET_CALL_RING:
+        return p->data.call_ring.call_id != 0 && p->data.call_ring.channel_id != 0 &&
+               p->data.call_ring.caller_id != 0;
+    case PACKET_CALL_ANSWERED:
+        return p->data.call_answered.call_id != 0 && p->data.call_answered.callee_id != 0;
+    case PACKET_CALL_ENDED:
+        return p->data.call_ended.call_id != 0 &&
+               proto_call_end_is_known((uint8_t)p->data.call_ended.reason);
+    case PACKET_CALL_STATE:
+        return p->data.call_state.call_id != 0 && p->data.call_state.user_id != 0;
+    default:
+        return false;
+    }
+}
+
 // Checks the semantic rules (valid names, non-zero ids, text bounds) before
 // anything is written, so we never emit a packet our own decoder would reject.
 static bool proto_packet_is_encodable(const Packet *p) {
@@ -537,6 +573,15 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_EMOTE:
     case PACKET_REACTION:
         return proto_emoji_packet_is_encodable(p);
+    case PACKET_CALL_START:
+    case PACKET_CALL_ACCEPT:
+    case PACKET_CALL_HANGUP:
+    case PACKET_CALL_MEDIA_STATE:
+    case PACKET_CALL_RING:
+    case PACKET_CALL_ANSWERED:
+    case PACKET_CALL_ENDED:
+    case PACKET_CALL_STATE:
+        return proto_call_packet_is_encodable(p);
     }
     return false;
 }
@@ -692,6 +737,74 @@ static void proto_write_channel(Writer *w, const Packet *p) {
     }
 }
 
+static void proto_write_call_body(Writer *w, const Packet *p) {
+    switch (p->type) {
+    case PACKET_CALL_START:
+        writer_u64(w, p->data.call_start.channel_id);
+        writer_u8(w, p->data.call_start.want_video ? 1u : 0u);
+        writer_u8(w, p->data.call_start.relay_only ? 1u : 0u);
+        writer_bytes(w, p->data.call_start.media_pubkey, PROTO_KEY_BYTES);
+        writer_u32(w, p->data.call_start.local_ip_be);
+        writer_u16(w, p->data.call_start.udp_port);
+        break;
+    case PACKET_CALL_ACCEPT:
+        writer_u64(w, p->data.call_accept.call_id);
+        writer_u8(w, p->data.call_accept.want_video ? 1u : 0u);
+        writer_u8(w, p->data.call_accept.relay_only ? 1u : 0u);
+        writer_bytes(w, p->data.call_accept.media_pubkey, PROTO_KEY_BYTES);
+        writer_u32(w, p->data.call_accept.local_ip_be);
+        writer_u16(w, p->data.call_accept.udp_port);
+        break;
+    case PACKET_CALL_HANGUP:
+        writer_u64(w, p->data.call_hangup.call_id);
+        writer_u8(w, (uint8_t)p->data.call_hangup.reason);
+        break;
+    case PACKET_CALL_MEDIA_STATE:
+        writer_u64(w, p->data.call_media_state.call_id);
+        writer_u8(w, p->data.call_media_state.is_muted ? 1u : 0u);
+        writer_u8(w, p->data.call_media_state.has_video ? 1u : 0u);
+        writer_u8(w, p->data.call_media_state.is_speaking ? 1u : 0u);
+        break;
+    case PACKET_CALL_RING:
+        writer_u64(w, p->data.call_ring.call_id);
+        writer_u64(w, p->data.call_ring.channel_id);
+        writer_u64(w, p->data.call_ring.caller_id);
+        writer_u8(w, p->data.call_ring.want_video ? 1u : 0u);
+        writer_u8(w, p->data.call_ring.relay_only ? 1u : 0u);
+        writer_bytes(w, p->data.call_ring.media_pubkey, PROTO_KEY_BYTES);
+        writer_u32(w, p->data.call_ring.peer_ip_be);
+        writer_u16(w, p->data.call_ring.peer_udp_port);
+        writer_u16(w, p->data.call_ring.relay_udp_port);
+        writer_bytes(w, p->data.call_ring.relay_token, PROTO_RELAY_TOKEN_BYTES);
+        break;
+    case PACKET_CALL_ANSWERED:
+        writer_u64(w, p->data.call_answered.call_id);
+        writer_u64(w, p->data.call_answered.callee_id);
+        writer_u8(w, p->data.call_answered.want_video ? 1u : 0u);
+        writer_u8(w, p->data.call_answered.relay_only ? 1u : 0u);
+        writer_bytes(w, p->data.call_answered.media_pubkey, PROTO_KEY_BYTES);
+        writer_u32(w, p->data.call_answered.peer_ip_be);
+        writer_u16(w, p->data.call_answered.peer_udp_port);
+        writer_u16(w, p->data.call_answered.relay_udp_port);
+        writer_bytes(w, p->data.call_answered.relay_token, PROTO_RELAY_TOKEN_BYTES);
+        break;
+    case PACKET_CALL_ENDED:
+        writer_u64(w, p->data.call_ended.call_id);
+        writer_u64(w, p->data.call_ended.by_user_id);
+        writer_u8(w, (uint8_t)p->data.call_ended.reason);
+        break;
+    case PACKET_CALL_STATE:
+        writer_u64(w, p->data.call_state.call_id);
+        writer_u64(w, p->data.call_state.user_id);
+        writer_u8(w, p->data.call_state.is_muted ? 1u : 0u);
+        writer_u8(w, p->data.call_state.has_video ? 1u : 0u);
+        writer_u8(w, p->data.call_state.is_speaking ? 1u : 0u);
+        break;
+    default:
+        break;
+    }
+}
+
 static void proto_write_body(Writer *w, const Packet *p) {
     switch (p->type) {
     case PACKET_AUTH:
@@ -771,6 +884,16 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_ERROR:
         writer_u8(w, (uint8_t)p->data.error.code);
         writer_u64(w, p->data.error.channel_id);
+        break;
+    case PACKET_CALL_START:
+    case PACKET_CALL_ACCEPT:
+    case PACKET_CALL_HANGUP:
+    case PACKET_CALL_MEDIA_STATE:
+    case PACKET_CALL_RING:
+    case PACKET_CALL_ANSWERED:
+    case PACKET_CALL_ENDED:
+    case PACKET_CALL_STATE:
+        proto_write_call_body(w, p);
         break;
     }
 }
@@ -916,8 +1039,8 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_OPEN_DM;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_PROFILE;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_CALL_MEDIA_STATE;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_CALL_STATE;
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
 }
 
@@ -1050,6 +1173,50 @@ static bool reader_emote_add(Reader *r, Packet *p) {
            p->data.emote_add.size >= 1 && p->data.emote_add.size <= EMOTE_MAX_BYTES;
 }
 
+static bool reader_fixed_bytes(Reader *r, uint8_t *out, size_t count) {
+    const uint8_t *bytes = NULL;
+    if (!reader_take(r, count, &bytes)) {
+        return false;
+    }
+    memcpy(out, bytes, count);
+    return true;
+}
+
+static bool reader_call_to_server(Reader *r, Packet *p) {
+    switch (p->type) {
+    case PACKET_CALL_START:
+        return reader_id(r, &p->data.call_start.channel_id) &&
+               reader_bool(r, &p->data.call_start.want_video) &&
+               reader_bool(r, &p->data.call_start.relay_only) &&
+               reader_fixed_bytes(r, p->data.call_start.media_pubkey, PROTO_KEY_BYTES) &&
+               reader_u32(r, &p->data.call_start.local_ip_be) &&
+               reader_u16(r, &p->data.call_start.udp_port);
+    case PACKET_CALL_ACCEPT:
+        return reader_id(r, &p->data.call_accept.call_id) &&
+               reader_bool(r, &p->data.call_accept.want_video) &&
+               reader_bool(r, &p->data.call_accept.relay_only) &&
+               reader_fixed_bytes(r, p->data.call_accept.media_pubkey, PROTO_KEY_BYTES) &&
+               reader_u32(r, &p->data.call_accept.local_ip_be) &&
+               reader_u16(r, &p->data.call_accept.udp_port);
+    case PACKET_CALL_HANGUP: {
+        uint8_t reason = 0;
+        if (!reader_id(r, &p->data.call_hangup.call_id) || !reader_u8(r, &reason) ||
+            !proto_call_end_is_known(reason)) {
+            return false;
+        }
+        p->data.call_hangup.reason = (ProtoCallEndReason)reason;
+        return true;
+    }
+    case PACKET_CALL_MEDIA_STATE:
+        return reader_id(r, &p->data.call_media_state.call_id) &&
+               reader_bool(r, &p->data.call_media_state.is_muted) &&
+               reader_bool(r, &p->data.call_media_state.has_video) &&
+               reader_bool(r, &p->data.call_media_state.is_speaking);
+    default:
+        return false;
+    }
+}
+
 static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
     bool ok = false;
     switch (p->type) {
@@ -1102,6 +1269,12 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
         break;
     case PACKET_OPEN_DM:
         ok = reader_id(r, &p->data.open_dm.user_id);
+        break;
+    case PACKET_CALL_START:
+    case PACKET_CALL_ACCEPT:
+    case PACKET_CALL_HANGUP:
+    case PACKET_CALL_MEDIA_STATE:
+        ok = reader_call_to_server(r, p);
         break;
     default:
         break;
@@ -1220,6 +1393,50 @@ static bool reader_channel(Reader *r, Packet *p) {
     return reader_id(r, &ids[0]) && reader_id(r, &ids[1]) && ids[0] <= ids[1];
 }
 
+static bool reader_call_to_client(Reader *r, Packet *p) {
+    switch (p->type) {
+    case PACKET_CALL_RING:
+        return reader_id(r, &p->data.call_ring.call_id) &&
+               reader_id(r, &p->data.call_ring.channel_id) &&
+               reader_id(r, &p->data.call_ring.caller_id) &&
+               reader_bool(r, &p->data.call_ring.want_video) &&
+               reader_bool(r, &p->data.call_ring.relay_only) &&
+               reader_fixed_bytes(r, p->data.call_ring.media_pubkey, PROTO_KEY_BYTES) &&
+               reader_u32(r, &p->data.call_ring.peer_ip_be) &&
+               reader_u16(r, &p->data.call_ring.peer_udp_port) &&
+               reader_u16(r, &p->data.call_ring.relay_udp_port) &&
+               reader_fixed_bytes(r, p->data.call_ring.relay_token, PROTO_RELAY_TOKEN_BYTES);
+    case PACKET_CALL_ANSWERED:
+        return reader_id(r, &p->data.call_answered.call_id) &&
+               reader_id(r, &p->data.call_answered.callee_id) &&
+               reader_bool(r, &p->data.call_answered.want_video) &&
+               reader_bool(r, &p->data.call_answered.relay_only) &&
+               reader_fixed_bytes(r, p->data.call_answered.media_pubkey, PROTO_KEY_BYTES) &&
+               reader_u32(r, &p->data.call_answered.peer_ip_be) &&
+               reader_u16(r, &p->data.call_answered.peer_udp_port) &&
+               reader_u16(r, &p->data.call_answered.relay_udp_port) &&
+               reader_fixed_bytes(r, p->data.call_answered.relay_token, PROTO_RELAY_TOKEN_BYTES);
+    case PACKET_CALL_ENDED: {
+        uint8_t reason = 0;
+        if (!reader_id(r, &p->data.call_ended.call_id) ||
+            !reader_u64(r, &p->data.call_ended.by_user_id) ||
+            !reader_u8(r, &reason) || !proto_call_end_is_known(reason)) {
+            return false;
+        }
+        p->data.call_ended.reason = (ProtoCallEndReason)reason;
+        return true;
+    }
+    case PACKET_CALL_STATE:
+        return reader_id(r, &p->data.call_state.call_id) &&
+               reader_id(r, &p->data.call_state.user_id) &&
+               reader_bool(r, &p->data.call_state.is_muted) &&
+               reader_bool(r, &p->data.call_state.has_video) &&
+               reader_bool(r, &p->data.call_state.is_speaking);
+    default:
+        return false;
+    }
+}
+
 static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
     bool ok = false;
     switch (p->type) {
@@ -1260,6 +1477,12 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
     case PACKET_BLOB_DATA:
     case PACKET_BLOB_ERROR:
         ok = proto_decode_blob_to_client(r, p);
+        break;
+    case PACKET_CALL_RING:
+    case PACKET_CALL_ANSWERED:
+    case PACKET_CALL_ENDED:
+    case PACKET_CALL_STATE:
+        ok = reader_call_to_client(r, p);
         break;
     default:
         break;

@@ -10,6 +10,7 @@
 #include "core/err.h"
 #include "core/profile.h"
 #include "crypto/auth.h"
+#include "media/call_engine.h"
 #include "media/player.h"
 #include "media/worker.h"
 #include "net/transport.h"
@@ -92,6 +93,7 @@ typedef enum {
     MODAL_ADD_EMOTE,  // Name a custom emote, then pick its image file.
     MODAL_SIGN_IN,    // The full-window welcome screen: sign in, create an account, reset.
     MODAL_PROFILE,    // Our display name, status, bio and avatar.
+    MODAL_CALL_DEVICES,  // Microphone, speaker, webcam & Relay-Only privacy settings (Part 6).
 } ModalKind;
 
 // Text fields a dialog can hold (the welcome screen's reset form has the most).
@@ -214,6 +216,42 @@ typedef struct {
     bool did_set_fullscreen;  // We made the window fullscreen: undo on close.
 } AppViewer;
 
+// Voice & video call state (Part 6, app_call.c).
+typedef struct {
+    CallEngine *engine;
+    CallState state;
+    uint64_t call_id;
+    uint64_t channel_id;
+    uint64_t peer_user_id;
+    bool is_caller;
+    bool want_video;
+    bool relay_only_pref;  // Privacy mode: hide IP; relay encrypted UDP via hub.
+    uint8_t incoming_pubkey[PROTO_KEY_BYTES];
+    uint32_t incoming_peer_ip_be;
+    uint16_t incoming_peer_udp_port;
+    uint16_t incoming_relay_udp_port;
+    uint8_t incoming_relay_token[PROTO_RELAY_TOKEN_BYTES];
+    bool incoming_relay_only;
+    bool peer_is_muted;
+    bool peer_has_video;
+    bool peer_is_speaking;
+    bool sent_muted;
+    bool sent_video;
+    bool sent_speaking;
+    uint64_t connected_at_ms;
+    CallSnapshot snap;
+    SDL_Texture *local_tex;
+    uint32_t local_tex_w;
+    uint32_t local_tex_h;
+    uint32_t local_tex_gen;
+    SDL_Texture *remote_tex;
+    uint32_t remote_tex_w;
+    uint32_t remote_tex_h;
+    uint32_t remote_tex_gen;
+    uint8_t *frame_copy_buf;
+    CallDeviceList devices;
+} AppCall;
+
 typedef struct {
     AppConfig config;
 
@@ -276,6 +314,9 @@ typedef struct {
     AuthMode auth_mode;         // The welcome screen's form.
     AppAvatarEdit avatar_edit;
     AvatarTable avatars;
+
+    // Calls (Part 6, app_call.c).
+    AppCall call;
 
     FeedSelection selection;  // Text selected in the feed (app_input.c).
     bool is_input_dragging;      // Mouse held after pressing in the focused field.
@@ -450,5 +491,25 @@ void app_profile_on_avatar_file(AppState *state, bool has_path, const char *path
 void app_profile_remove_avatar(AppState *state);
 // Drops an unsaved avatar when the dialog closes.
 void app_profile_discard_edit(AppState *state);
+
+// Calls (app_call.c, Part 6): voice/video state, signaling, devices, hot-plug.
+ErrCode app_call_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata);
+void app_call_shutdown(AppState *state);
+void app_call_drain(AppState *state);
+void app_call_on_net_event(AppState *state, const NetEvent *evt);
+bool app_call_on_server_error(AppState *state, ErrCode code);
+void app_call_on_connection_change(AppState *state, bool is_online);
+void app_call_on_sdl_event(AppState *state, const SDL_Event *event);
+bool app_call_is_animating(const AppState *state);
+void app_call_start(AppState *state, bool want_video);
+void app_call_accept(AppState *state, bool want_video);
+void app_call_hangup(AppState *state, ProtoCallEndReason reason);
+void app_call_toggle_mute(AppState *state);
+void app_call_toggle_camera(AppState *state);
+void app_call_toggle_relay_only(AppState *state);
+void app_call_refresh_devices(AppState *state);
+void app_call_select_mic(AppState *state, uint32_t index);
+void app_call_select_speaker(AppState *state, uint32_t index);
+void app_call_select_camera(AppState *state, uint32_t index);
 
 #endif

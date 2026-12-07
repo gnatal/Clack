@@ -33,6 +33,8 @@ typedef struct Hub Hub;
 // Opens the database, loads state and binds the listener.
 ErrCode hub_create(const HubConfig *config, Hub **out_hub);
 uint16_t hub_port(const Hub *hub);
+// UDP relay & STUN-lite port (Part 6). 0 if unavailable.
+uint16_t hub_udp_port(const Hub *hub);
 // Runs until hub_request_stop. Returns ERR_OK on a clean stop.
 ErrCode hub_run(Hub *hub);
 // Async-signal-safe and thread-safe.

@@ -30,8 +30,10 @@
 #include "core/bigbuf.h"
 #include "core/emoji_data.h"
 #include "crypto/crypto.h"
+#include "crypto/media_crypto.h"
 #include "hub.h"
 #include "media/avatar.h"
+#include "net/call_wire.h"
 #include "net/link.h"
 #include "net/transport.h"
 #include "test_util.h"
@@ -179,6 +181,21 @@ typedef struct {
     uint64_t last_reaction_seq;
     char last_reaction_name[PROTO_MAX_NAME_BYTES + 1];
     bool last_reaction_active;
+    // Calls (Part 6).
+    uint32_t call_rings;
+    uint32_t call_answered;
+    uint32_t call_ended;
+    uint32_t call_states;
+    uint64_t call_id;
+    uint64_t call_caller_id;
+    bool call_relay_only;
+    uint32_t call_peer_ip_be;
+    uint16_t call_peer_udp_port;
+    uint16_t call_relay_udp_port;
+    uint8_t call_peer_pubkey[PROTO_KEY_BYTES];
+    uint8_t call_relay_token[PROTO_RELAY_TOKEN_BYTES];
+    bool call_peer_muted;
+    ProtoCallEndReason call_end_reason;
 } Client;
 
 static int64_t now_ms(void) {
@@ -316,6 +333,35 @@ static void client_on_event(Client *c, NetEvent *evt) {
         break;
     case NET_EVT_SECURED:      client_on_secured(c, evt); break;
     case NET_EVT_PROFILE:      client_on_profile(c, evt); break;
+    case NET_EVT_CALL_RING:
+        c->call_rings++;
+        c->call_id = evt->data.call_ring.call_id;
+        c->call_caller_id = evt->data.call_ring.caller_id;
+        c->call_relay_only = evt->data.call_ring.relay_only;
+        c->call_peer_ip_be = evt->data.call_ring.peer_ip_be;
+        c->call_peer_udp_port = evt->data.call_ring.peer_udp_port;
+        c->call_relay_udp_port = evt->data.call_ring.relay_udp_port;
+        memcpy(c->call_peer_pubkey, evt->data.call_ring.media_pubkey, PROTO_KEY_BYTES);
+        memcpy(c->call_relay_token, evt->data.call_ring.relay_token, PROTO_RELAY_TOKEN_BYTES);
+        break;
+    case NET_EVT_CALL_ANSWERED:
+        c->call_answered++;
+        c->call_id = evt->data.call_answered.call_id;
+        c->call_relay_only = evt->data.call_answered.relay_only;
+        c->call_peer_ip_be = evt->data.call_answered.peer_ip_be;
+        c->call_peer_udp_port = evt->data.call_answered.peer_udp_port;
+        c->call_relay_udp_port = evt->data.call_answered.relay_udp_port;
+        memcpy(c->call_peer_pubkey, evt->data.call_answered.media_pubkey, PROTO_KEY_BYTES);
+        memcpy(c->call_relay_token, evt->data.call_answered.relay_token, PROTO_RELAY_TOKEN_BYTES);
+        break;
+    case NET_EVT_CALL_ENDED:
+        c->call_ended++;
+        c->call_end_reason = evt->data.call_ended.reason;
+        break;
+    case NET_EVT_CALL_STATE:
+        c->call_states++;
+        c->call_peer_muted = evt->data.call_state.is_muted;
+        break;
     case NET_EVT_USER:
         if (evt->data.user.user_id == c->watch_user_id) {
             c->watch_online = evt->data.user.is_online ? 1 : 0;
@@ -1916,6 +1962,141 @@ static void test_avatar_cache_invalidation(void) {
     runner_stop(&hub);
 }
 
+static bool cond_both_ringing(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    (void)arg;
+    return cs[0].call_rings == 1 && cs[1].call_rings == 1;
+}
+
+static bool cond_both_answered(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    (void)arg;
+    return cs[0].call_answered == 1 && cs[1].call_answered == 1;
+}
+
+static bool cond_bob_saw_state(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    (void)arg;
+    return cs[1].call_states >= 1 && cs[1].call_peer_muted;
+}
+
+static bool cond_both_ended(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    (void)arg;
+    return cs[0].call_ended == 1 && cs[1].call_ended == 1;
+}
+
+static void test_call_signaling_and_encrypted_relay(void) {
+    HubRunner hub = {0};
+    CHECK(runner_start(&hub, 100, 100));
+    uint16_t relay_port = hub_udp_port(hub.hub);
+    CHECK(relay_port != 0);
+
+    Client cs[2];
+    connect_pair(cs, hub.port);
+    uint64_t general = client_channel_named(&cs[0], "general")->id;
+
+    MediaCrypto *mc_alice = NULL;
+    MediaCrypto *mc_bob = NULL;
+    CHECK(media_crypto_create(CRYPTO_ROLE_CLIENT, &mc_alice) == ERR_OK);
+    CHECK(media_crypto_create(CRYPTO_ROLE_SERVER, &mc_bob) == ERR_OK);
+
+    // Alice calls with Relay-Only privacy enabled.
+    NetCommand start = {0};
+    start.type = NET_CMD_CALL_START;
+    start.data.call_start.channel_id = general;
+    start.data.call_start.want_video = true;
+    start.data.call_start.relay_only = true;
+    media_crypto_public_key(mc_alice, start.data.call_start.media_pubkey);
+    client_command(&cs[0], &start);
+    CHECK(wait_for(cs, 2, cond_both_ringing, NULL));
+    CHECK(cs[1].call_id == cs[0].call_id && cs[1].call_id != 0);
+    // Privacy invariant: peer IP & port MUST be zeroed in Relay-Only mode.
+    CHECK(cs[1].call_relay_only && cs[1].call_peer_ip_be == 0 && cs[1].call_peer_udp_port == 0);
+    CHECK(cs[1].call_relay_udp_port == relay_port);
+
+    // Bob accepts.
+    NetCommand acc = {0};
+    acc.type = NET_CMD_CALL_ACCEPT;
+    acc.data.call_accept.call_id = cs[1].call_id;
+    acc.data.call_accept.want_video = false;
+    acc.data.call_accept.relay_only = false;
+    media_crypto_public_key(mc_bob, acc.data.call_accept.media_pubkey);
+    client_command(&cs[1], &acc);
+    CHECK(wait_for(cs, 2, cond_both_answered, NULL));
+    // Caller wanted relay-only, so effective mode MUST stay relay-only with 0 peer IP.
+    CHECK(cs[0].call_relay_only && cs[0].call_peer_ip_be == 0 && cs[0].call_peer_udp_port == 0);
+
+    // Both derive MediaCrypto keys and exchange an encrypted UDP packet through the hub relay!
+    CHECK(media_crypto_derive(mc_alice, cs[0].call_id, cs[0].call_peer_pubkey) == ERR_OK);
+    CHECK(media_crypto_derive(mc_bob, cs[1].call_id, cs[1].call_peer_pubkey) == ERR_OK);
+
+    int fd_a = socket(AF_INET, SOCK_DGRAM, 0);
+    int fd_b = socket(AF_INET, SOCK_DGRAM, 0);
+    CHECK(fd_a >= 0 && fd_b >= 0);
+    struct sockaddr_in relay = {0};
+    relay.sin_family = AF_INET;
+    relay.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    relay.sin_port = htons(relay_port);
+
+    // Both legs send relay registration keepalive.
+    uint8_t reg_a[CALL_UDP_RELAY_HDR_BYTES] = {CALL_UDP_RELAY_MAGIC};
+    uint8_t reg_b[CALL_UDP_RELAY_HDR_BYTES] = {CALL_UDP_RELAY_MAGIC};
+    memcpy(&reg_a[1], cs[0].call_relay_token, PROTO_RELAY_TOKEN_BYTES);
+    memcpy(&reg_b[1], cs[1].call_relay_token, PROTO_RELAY_TOKEN_BYTES);
+    CHECK(sendto(fd_a, reg_a, sizeof(reg_a), 0, (struct sockaddr *)&relay, sizeof(relay)) == (ssize_t)sizeof(reg_a));
+    CHECK(sendto(fd_b, reg_b, sizeof(reg_b), 0, (struct sockaddr *)&relay, sizeof(relay)) == (ssize_t)sizeof(reg_b));
+    sleep_ms(30);
+
+    // Alice seals an encrypted media frame and sends via relay -> Bob receives & decrypts.
+    const uint8_t msg[] = "encrypted voice frame via hub relay";
+    uint8_t wire[CALL_UDP_MAX_DATAGRAM];
+    wire[0] = CALL_UDP_RELAY_MAGIC;
+    memcpy(&wire[1], cs[0].call_relay_token, PROTO_RELAY_TOKEN_BYTES);
+    size_t sealed_len = 0;
+    CHECK(media_crypto_seal(mc_alice, 0, bytes_make(msg, sizeof(msg)),
+                            &wire[CALL_UDP_RELAY_HDR_BYTES],
+                            sizeof(wire) - CALL_UDP_RELAY_HDR_BYTES, &sealed_len) == ERR_OK);
+    CHECK(sendto(fd_a, wire, CALL_UDP_RELAY_HDR_BYTES + sealed_len, 0,
+                 (struct sockaddr *)&relay, sizeof(relay)) > 0);
+
+    struct pollfd pfd = {.fd = fd_b, .events = POLLIN};
+    CHECK(poll(&pfd, 1, 2000) == 1);
+    uint8_t rx[CALL_UDP_MAX_DATAGRAM];
+    ssize_t rx_n = recvfrom(fd_b, rx, sizeof(rx), 0, NULL, NULL);
+    CHECK(rx_n > (ssize_t)CALL_UDP_RELAY_HDR_BYTES && rx[0] == CALL_UDP_RELAY_MAGIC);
+    CHECK(memcmp(&rx[1], cs[1].call_relay_token, PROTO_RELAY_TOKEN_BYTES) == 0);
+    uint8_t plain[128];
+    size_t plain_len = 0;
+    CHECK(media_crypto_open(mc_bob, bytes_make(&rx[CALL_UDP_RELAY_HDR_BYTES],
+                                               (size_t)rx_n - CALL_UDP_RELAY_HDR_BYTES),
+                            NULL, NULL, plain, sizeof(plain), &plain_len) == ERR_OK);
+    CHECK(plain_len == sizeof(msg) && memcmp(plain, msg, sizeof(msg)) == 0);
+
+    // Mute state update + hangup.
+    NetCommand mst = {0};
+    mst.type = NET_CMD_CALL_MEDIA_STATE;
+    mst.data.call_media_state.call_id = cs[0].call_id;
+    mst.data.call_media_state.is_muted = true;
+    client_command(&cs[0], &mst);
+    CHECK(wait_for(cs, 2, cond_bob_saw_state, NULL));
+
+    NetCommand hang = {0};
+    hang.type = NET_CMD_CALL_HANGUP;
+    hang.data.call_hangup.call_id = cs[0].call_id;
+    hang.data.call_hangup.reason = PROTO_CALL_END_NORMAL;
+    client_command(&cs[0], &hang);
+    CHECK(wait_for(cs, 2, cond_both_ended, NULL));
+
+    close(fd_a);
+    close(fd_b);
+    media_crypto_destroy(&mc_alice);
+    media_crypto_destroy(&mc_bob);
+    client_stop(&cs[0]);
+    client_stop(&cs[1]);
+    runner_stop(&hub);
+}
+
 int main(void) {
     if (crypto_init() != ERR_OK) {
         return 1;
@@ -1940,6 +2121,7 @@ int main(void) {
     RUN_TEST(test_reactions_toggle_and_backfill);
     RUN_TEST(test_profiles_reach_everyone);
     RUN_TEST(test_avatar_cache_invalidation);
+    RUN_TEST(test_call_signaling_and_encrypted_relay);
     RUN_TEST(test_offline_client_backfills_without_duplicates);
     RUN_TEST(test_fifty_clients_five_channels);
     return test_finish("hub");

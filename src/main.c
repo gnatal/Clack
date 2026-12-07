@@ -350,7 +350,7 @@ static void main_run_loop(MainCtx *m) {
         // Sleep until input or network activity: an idle chat costs ~0% CPU.
         int wait_ms = (m->screenshot_at_ms != 0) ? 50 : IDLE_WAIT_MS;
         bool has_work = m->app->needs_redraw || m->app->has_backlog;
-        if (app_media_is_animating(m->app)) {
+        if (app_media_is_animating(m->app) || app_call_is_animating(m->app)) {
             wait_ms = PLAYBACK_WAIT_MS;  // Keep the clock and pictures moving.
         }
         // Animated emotes on screen: sleep exactly until the next frame of
@@ -379,7 +379,8 @@ static void main_run_loop(MainCtx *m) {
         }
         atomic_store(&g_wake_pending, false);
         app_drain_events(m->app);
-        bool is_animation_due = m->has_glyph_backlog || SDL_GetTicks() >= emote_due_ms;
+        bool is_animation_due = m->has_glyph_backlog || SDL_GetTicks() >= emote_due_ms ||
+                                app_call_is_animating(m->app);
         if (is_animation_due || (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms)) {
             m->app->needs_redraw = true;  // Animation, emoji backlog or screenshot.
         }
@@ -396,6 +397,10 @@ static ErrCode main_init(MainCtx *m, AppConfig *config) {
     if (crypto_init() != ERR_OK || !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) || !TTF_Init()) {
         LOG_ERROR("initialisation failed: %s", SDL_GetError());
         return ERR_IO;
+    }
+    // Camera is optional so headless / webcam-less machines still launch cleanly.
+    if (!SDL_InitSubSystem(SDL_INIT_CAMERA)) {
+        LOG_WARN("camera subsystem unavailable: %s", SDL_GetError());
     }
     media_init();
     g_wake_event_type = SDL_RegisterEvents(1);

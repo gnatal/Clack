@@ -266,6 +266,7 @@ static void hub_conn_destroy(Hub *hub, HubConn **conn_ptr) {
     }
     link_destroy(&conn->link);
     hub_conn_release_transfers(conn);
+    hub_call_on_conn_close(hub, conn);
     if (conn->user_index >= 0 && !conn->is_data) {
         HubUser *user = &hub->users[conn->user_index];
         user->online_count--;
@@ -368,6 +369,7 @@ static void hub_check_deadlines(Hub *hub, int64_t now) {
             hub_close_conn_later(conn, ERR_TIMEOUT);
         }
     }
+    hub_call_check_deadlines(hub, now);
 }
 
 // Flushes output and streams pending bootstrap state for every connection.
@@ -409,6 +411,10 @@ static short hub_conn_poll_events(const HubConn *conn) {
 
 static int hub_poll_timeout(const Hub *hub, int64_t now) {
     int64_t wait = HUB_POLL_MAX_WAIT_MS;
+    int64_t call_deadline = hub_call_next_deadline(hub);
+    if (call_deadline != INT64_MAX && call_deadline - now < wait) {
+        wait = call_deadline - now;
+    }
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         const HubConn *conn = hub->conns[i];
         if (conn->user_index < 0 && !conn->is_auth_pending && conn->auth_deadline_ms - now < wait) {
@@ -443,6 +449,12 @@ static void hub_iterate(Hub *hub, struct pollfd *fds, HubConn **polled) {
     nfds_t count = 0;
     fds[count++] = (struct pollfd){.fd = hub->wake_read_fd, .events = POLLIN};
     fds[count++] = (struct pollfd){.fd = hub->listen_fd, .events = POLLIN};
+    nfds_t udp_slot = (nfds_t)-1;
+    if (hub->udp_fd >= 0) {
+        udp_slot = count;
+        fds[count++] = (struct pollfd){.fd = hub->udp_fd, .events = POLLIN};
+    }
+    nfds_t conn_start = count;
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         polled[count] = hub->conns[i];
         fds[count++] = (struct pollfd){.fd = link_fd(hub->conns[i]->link),
@@ -457,10 +469,13 @@ static void hub_iterate(Hub *hub, struct pollfd *fds, HubConn **polled) {
         while (read(hub->wake_read_fd, sink, sizeof(sink)) > 0) {
         }
     }
+    if (udp_slot != (nfds_t)-1 && (fds[udp_slot].revents & POLLIN) != 0) {
+        hub_call_on_udp_readable(hub);
+    }
     hub_drain_worker(hub);
     // Connections accepted below are appended after the polled range, so the
     // fds <-> polled mapping stays valid for this iteration.
-    for (nfds_t i = 2; i < count; i++) {
+    for (nfds_t i = conn_start; i < count; i++) {
         if (fds[i].revents != 0) {
             hub_service_conn(hub, polled[i], fds[i].revents);
         }
@@ -477,9 +492,9 @@ ErrCode hub_run(Hub *hub) {
     if (hub == NULL) {
         return ERR_INVALID_ARG;
     }
-    // +2 for the wake pipe and the listener.
-    struct pollfd *fds = calloc(HUB_MAX_CONNS + 2u, sizeof(*fds));
-    HubConn **polled = calloc(HUB_MAX_CONNS + 2u, sizeof(*polled));
+    // +3 for the wake pipe, TCP listener, and UDP call relay.
+    struct pollfd *fds = calloc(HUB_MAX_CONNS + 3u, sizeof(*fds));
+    HubConn **polled = calloc(HUB_MAX_CONNS + 3u, sizeof(*polled));
     if (fds == NULL || polled == NULL) {
         free(fds);
         free(polled);
@@ -550,6 +565,7 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
         hub->config.register_rate = (RateLimit){.burst = HUB_REGISTER_BURST, .per_second = HUB_REGISTER_PER_SECOND};
     }
     hub->listen_fd = -1;
+    hub->udp_fd = -1;
     hub->wake_read_fd = -1;
     hub->wake_write_fd = -1;
     atomic_init(&hub->should_stop, false);
@@ -558,7 +574,9 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     hub->users = calloc(HUB_MAX_USERS, sizeof(HubUser));
     hub->channels = calloc(HUB_MAX_CHANNELS, sizeof(HubChannel));
     hub->emotes = calloc(EMOTE_MAX_COUNT, sizeof(HubEmote));
-    bool is_allocated = hub->users != NULL && hub->channels != NULL && hub->emotes != NULL;
+    hub->calls = calloc(HUB_MAX_CALLS, sizeof(HubCall));
+    bool is_allocated = hub->users != NULL && hub->channels != NULL && hub->emotes != NULL &&
+                        hub->calls != NULL;
     ErrCode err = is_allocated ? ERR_OK : ERR_OUT_OF_MEMORY;
     if (err == ERR_OK) {
         err = sdb_open(config->db_path, &hub->db);
@@ -578,6 +596,9 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     if (err == ERR_OK) {
         err = hub_open_listener(hub);
     }
+    if (err == ERR_OK) {
+        err = hub_call_open_udp(hub);
+    }
     if (err != ERR_OK) {
         hub_destroy(&hub);
         return err;
@@ -588,6 +609,10 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
 
 uint16_t hub_port(const Hub *hub) {
     return hub->port;
+}
+
+uint16_t hub_udp_port(const Hub *hub) {
+    return hub->udp_port;
 }
 
 void hub_request_stop(Hub *hub) {
@@ -619,8 +644,12 @@ void hub_destroy(Hub **hub_ptr) {
     }
     hub->conn_count = 0;
     hub_close_fd(&hub->listen_fd);
+    hub_close_fd(&hub->udp_fd);
     hub_close_fd(&hub->wake_read_fd);
     hub_close_fd(&hub->wake_write_fd);
+    hub_call_cleanup_all(hub);
+    free(hub->calls);
+    hub->calls = NULL;
     sdb_close(&hub->db);
     blob_store_close(&hub->blobs);
     free(hub->users);

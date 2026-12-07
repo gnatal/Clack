@@ -516,6 +516,10 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_SET_AVATAR:     return hub_handle_set_avatar(hub, conn, packet);
     case PACKET_SIGN_OUT:       return hub_handle_sign_out(hub, conn);
     case PACKET_OPEN_DM:        return hub_handle_open_dm(hub, conn, packet);
+    case PACKET_CALL_START:     return hub_handle_call_start(hub, conn, packet);
+    case PACKET_CALL_ACCEPT:    return hub_handle_call_accept(hub, conn, packet);
+    case PACKET_CALL_HANGUP:    return hub_handle_call_hangup(hub, conn, packet);
+    case PACKET_CALL_MEDIA_STATE: return hub_handle_call_media_state(hub, conn, packet);
     case PACKET_BLOB_PUT:
     case PACKET_BLOB_CHUNK:
     case PACKET_BLOB_GET:
@@ -534,6 +538,10 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_EMOTE:
     case PACKET_REACTION:
     case PACKET_PROFILE:
+    case PACKET_CALL_RING:
+    case PACKET_CALL_ANSWERED:
+    case PACKET_CALL_ENDED:
+    case PACKET_CALL_STATE:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

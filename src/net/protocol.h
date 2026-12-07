@@ -10,17 +10,16 @@
 #include "core/profile.h"
 #include "core/str.h"
 
-// Wire protocol v6: clients talk to a central hub (see documentation/protocol_v6.md).
-// v3 added file attachments: blobs move over a separate "data" connection in
-// chunks, and chat messages carry the attachment's metadata. v4 added message
-// reactions and custom emotes (images registered under a :name:). v5 adds
-// accounts with passwords, signed expiring session tokens, a signed hub
-// hello (the hub's identity key) and user profiles with avatars. v6 adds
-// direct messages: private two-person channels opened by user id.
+// Wire protocol v7: extends v6 with real-time voice & video call signaling
+// (see documentation/protocol_v7.md and documentation/realtime_media.md).
+// v3 added file attachments, v4 reactions and custom emotes, v5 accounts and
+// profiles, v6 direct messages, v7 call signaling (X25519 media keys, UDP
+// endpoint exchange, relay tokens for IP-private TURN-style relaying).
 // Every function here is pure: no sockets, no allocation, no globals.
 // All multi-byte integers are big-endian.
 
-#define PROTO_VERSION              6u
+#define PROTO_VERSION              7u
+#define PROTO_RELAY_TOKEN_BYTES    16u
 #define PROTO_FRAME_HEADER_BYTES   4u
 // Hard cap checked BEFORE any buffering of the payload (CLAUDE.md §1).
 #define PROTO_MAX_FRAME_BYTES      65536u
@@ -76,6 +75,10 @@ typedef enum {
     PACKET_SET_AVATAR      = 0x0D,  // Use an uploaded image as your avatar (or none).
     PACKET_SIGN_OUT        = 0x0E,  // Revoke this connection's session token.
     PACKET_OPEN_DM         = 0x0F,  // Open (or create) the direct messages with a user.
+    PACKET_CALL_START      = 0x10,  // Start a voice/video call in a channel or DM (v7).
+    PACKET_CALL_ACCEPT     = 0x11,  // Accept an incoming ringing call (v7).
+    PACKET_CALL_HANGUP     = 0x12,  // End or decline a call (v7).
+    PACKET_CALL_MEDIA_STATE = 0x13, // Report mute/video/speaking state to peer (v7).
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -91,7 +94,20 @@ typedef enum {
     PACKET_EMOTE           = 0x4C,  // A custom emote exists (bootstrap and live).
     PACKET_REACTION        = 0x4D,  // A reaction was added or removed.
     PACKET_PROFILE         = 0x4E,  // A user's profile (bootstrap and live).
+    PACKET_CALL_RING       = 0x4F,  // Call created / incoming ring with relay info (v7).
+    PACKET_CALL_ANSWERED   = 0x50,  // Callee accepted; carries peer key and UDP/relay info (v7).
+    PACKET_CALL_ENDED      = 0x51,  // Call ended, declined, timed out or peer disconnected (v7).
+    PACKET_CALL_STATE      = 0x52,  // Peer mute/video/speaking update (v7).
 } PacketType;
+
+// Why a call ended. Values are part of the wire format.
+typedef enum {
+    PROTO_CALL_END_NORMAL   = 0,  // User hung up.
+    PROTO_CALL_END_DECLINED = 1,  // Callee declined the ring.
+    PROTO_CALL_END_BUSY     = 2,  // Callee already on another call.
+    PROTO_CALL_END_TIMEOUT  = 3,  // Unanswered ring timed out.
+    PROTO_CALL_END_DROPPED  = 4,  // Peer disconnected from hub.
+} ProtoCallEndReason;
 
 // What a CHANNEL packet describes. Values are part of the wire format.
 typedef enum {
@@ -137,6 +153,9 @@ typedef enum {
     PROTO_ERR_EMOTE_EXISTS   = 13, // Emote name already registered.
     PROTO_ERR_SESSION_EXPIRED = 14, // Authentic token past its expiry.
     PROTO_ERR_BAD_IMAGE      = 15, // Avatar source is no image we decode.
+    PROTO_ERR_CALL_BUSY      = 16, // Caller or callee is already in a call.
+    PROTO_ERR_NO_SUCH_CALL   = 17, // Call id unknown or already ended.
+    PROTO_ERR_PEER_OFFLINE   = 18, // Target user is not currently online.
 } ProtoError;
 
 // Decoded packets hold slices that point INTO the decoded buffer; copy them
@@ -293,6 +312,68 @@ typedef struct {
             uint8_t sha256[PROTO_SHA256_BYTES];
             ProtoError code;
         } blob_error;
+        // Part 6 (v7): call signaling.
+        struct {
+            uint64_t channel_id;
+            bool want_video;
+            bool relay_only;  // Privacy mode: hide IP; hub relays encrypted UDP.
+            uint8_t media_pubkey[PROTO_KEY_BYTES];
+            uint32_t local_ip_be;  // 0 when relay_only.
+            uint16_t udp_port;     // 0 when relay_only.
+        } call_start;
+        struct {
+            uint64_t call_id;
+            bool want_video;
+            bool relay_only;
+            uint8_t media_pubkey[PROTO_KEY_BYTES];
+            uint32_t local_ip_be;
+            uint16_t udp_port;
+        } call_accept;
+        struct {
+            uint64_t call_id;
+            ProtoCallEndReason reason;
+        } call_hangup;
+        struct {
+            uint64_t call_id;
+            bool is_muted;
+            bool has_video;
+            bool is_speaking;
+        } call_media_state;
+        struct {
+            uint64_t call_id;
+            uint64_t channel_id;
+            uint64_t caller_id;
+            bool want_video;
+            bool relay_only;
+            uint8_t media_pubkey[PROTO_KEY_BYTES];
+            uint32_t peer_ip_be;      // 0 when either side requires relay_only.
+            uint16_t peer_udp_port;   // 0 when either side requires relay_only.
+            uint16_t relay_udp_port;  // Hub UDP relay port.
+            uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];
+        } call_ring;
+        struct {
+            uint64_t call_id;
+            uint64_t callee_id;
+            bool want_video;
+            bool relay_only;
+            uint8_t media_pubkey[PROTO_KEY_BYTES];
+            uint32_t peer_ip_be;
+            uint16_t peer_udp_port;
+            uint16_t relay_udp_port;
+            uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];
+        } call_answered;
+        struct {
+            uint64_t call_id;
+            uint64_t by_user_id;  // 0 when ended by the hub (timeout/disconnect).
+            ProtoCallEndReason reason;
+        } call_ended;
+        struct {
+            uint64_t call_id;
+            uint64_t user_id;
+            bool is_muted;
+            bool has_video;
+            bool is_speaking;
+        } call_state;
     } data;
 } Packet;
 

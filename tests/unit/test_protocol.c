@@ -663,6 +663,104 @@ static void test_blob_chunks_are_bounded(void) {
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
 }
 
+static void test_call_packets_roundtrip_and_rejects(void) {
+    uint8_t buf[PROTO_MAX_PACKET_BYTES];
+    Packet out = {0};
+
+    Packet start = {0};
+    start.type = PACKET_CALL_START;
+    start.data.call_start.channel_id = 12;
+    start.data.call_start.want_video = true;
+    start.data.call_start.relay_only = true;
+    memset(start.data.call_start.media_pubkey, 0xAB, PROTO_KEY_BYTES);
+    start.data.call_start.local_ip_be = 0;
+    start.data.call_start.udp_port = 0;
+    CHECK(roundtrip(&start, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.type == PACKET_CALL_START && out.data.call_start.channel_id == 12 &&
+          out.data.call_start.want_video && out.data.call_start.relay_only &&
+          out.data.call_start.media_pubkey[0] == 0xAB);
+
+    Packet accept = {0};
+    accept.type = PACKET_CALL_ACCEPT;
+    accept.data.call_accept.call_id = 77;
+    accept.data.call_accept.want_video = false;
+    accept.data.call_accept.relay_only = false;
+    memset(accept.data.call_accept.media_pubkey, 0xCD, PROTO_KEY_BYTES);
+    accept.data.call_accept.local_ip_be = 0x7F000001u;
+    accept.data.call_accept.udp_port = 51234;
+    CHECK(roundtrip(&accept, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.call_accept.call_id == 77 && out.data.call_accept.udp_port == 51234 &&
+          out.data.call_accept.local_ip_be == 0x7F000001u);
+
+    Packet hangup = {0};
+    hangup.type = PACKET_CALL_HANGUP;
+    hangup.data.call_hangup.call_id = 77;
+    hangup.data.call_hangup.reason = PROTO_CALL_END_DECLINED;
+    CHECK(roundtrip(&hangup, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.call_hangup.reason == PROTO_CALL_END_DECLINED);
+
+    Packet mstate = {0};
+    mstate.type = PACKET_CALL_MEDIA_STATE;
+    mstate.data.call_media_state.call_id = 77;
+    mstate.data.call_media_state.is_muted = true;
+    mstate.data.call_media_state.has_video = false;
+    mstate.data.call_media_state.is_speaking = true;
+    CHECK(roundtrip(&mstate, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.call_media_state.is_muted && !out.data.call_media_state.has_video &&
+          out.data.call_media_state.is_speaking);
+
+    Packet ring = {0};
+    ring.type = PACKET_CALL_RING;
+    ring.data.call_ring.call_id = 77;
+    ring.data.call_ring.channel_id = 12;
+    ring.data.call_ring.caller_id = 3;
+    ring.data.call_ring.want_video = true;
+    ring.data.call_ring.relay_only = true;
+    memset(ring.data.call_ring.media_pubkey, 0x11, PROTO_KEY_BYTES);
+    ring.data.call_ring.relay_udp_port = 7200;
+    memset(ring.data.call_ring.relay_token, 0x22, PROTO_RELAY_TOKEN_BYTES);
+    CHECK(roundtrip(&ring, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.call_ring.call_id == 77 && out.data.call_ring.relay_udp_port == 7200 &&
+          out.data.call_ring.relay_token[15] == 0x22);
+
+    Packet ans = {0};
+    ans.type = PACKET_CALL_ANSWERED;
+    ans.data.call_answered.call_id = 77;
+    ans.data.call_answered.callee_id = 4;
+    ans.data.call_answered.relay_only = false;
+    ans.data.call_answered.peer_ip_be = 0x7F000001u;
+    ans.data.call_answered.peer_udp_port = 40000;
+    ans.data.call_answered.relay_udp_port = 7200;
+    CHECK(roundtrip(&ans, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.call_answered.callee_id == 4 && out.data.call_answered.peer_udp_port == 40000);
+
+    Packet ended = {0};
+    ended.type = PACKET_CALL_ENDED;
+    ended.data.call_ended.call_id = 77;
+    ended.data.call_ended.by_user_id = 0;  // Hub timeout.
+    ended.data.call_ended.reason = PROTO_CALL_END_TIMEOUT;
+    CHECK(roundtrip(&ended, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.call_ended.by_user_id == 0 && out.data.call_ended.reason == PROTO_CALL_END_TIMEOUT);
+
+    Packet st = {0};
+    st.type = PACKET_CALL_STATE;
+    st.data.call_state.call_id = 77;
+    st.data.call_state.user_id = 4;
+    st.data.call_state.is_muted = true;
+    CHECK(roundtrip(&st, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.call_state.user_id == 4 && out.data.call_state.is_muted);
+
+    // Direction enforcement and zero-id rejection.
+    size_t len = 0;
+    CHECK(proto_packet_encode(&start, buf, sizeof(buf), &len) == ERR_OK);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
+    start.data.call_start.channel_id = 0;
+    CHECK(proto_packet_encode(&start, buf, sizeof(buf), &len) != ERR_OK);
+    CHECK(proto_error_to_err(PROTO_ERR_CALL_BUSY) == ERR_CALL_BUSY);
+    CHECK(proto_error_to_err(PROTO_ERR_NO_SUCH_CALL) == ERR_NO_SUCH_CALL);
+    CHECK(proto_error_to_err(PROTO_ERR_PEER_OFFLINE) == ERR_PEER_OFFLINE);
+}
+
 // Deterministic garbage: whatever the bytes, decoding must fail cleanly or
 // return slices that lie inside the input (ASan verifies no OOB reads).
 static void test_decode_random_garbage(void) {
@@ -718,6 +816,7 @@ int main(void) {
     RUN_TEST(test_blob_chunks_are_bounded);
     RUN_TEST(test_emoji_packets_roundtrip);
     RUN_TEST(test_emoji_packets_reject_bad_fields);
+    RUN_TEST(test_call_packets_roundtrip_and_rejects);
     RUN_TEST(test_encode_rejects_invalid_input);
     RUN_TEST(test_decode_rejects_malformed);
     RUN_TEST(test_decode_random_garbage);

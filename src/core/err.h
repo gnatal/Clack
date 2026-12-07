@@ -47,6 +47,10 @@ typedef enum {
     ERR_SESSION_EXPIRED,     // A session token past its expiry: sign in again.
     ERR_IDENTITY_CHANGED,    // The hub's identity key differs from the pinned one.
     ERR_UNAVAILABLE,         // A platform service (e.g. the OS keychain) is missing.
+    // Voice and video calls (Part 6).
+    ERR_CALL_BUSY,           // Caller or callee is already in a call.
+    ERR_NO_SUCH_CALL,        // Call id unknown or already ended.
+    ERR_PEER_OFFLINE,        // Target peer is not currently connected.
 } ErrCode;
 
 // Human-readable name for logs and UI notices. Never returns NULL.

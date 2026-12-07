@@ -156,6 +156,10 @@ void net_event_release(NetEvent *evt) {
         bigbuf_free(evt->data.blob.bytes);
         evt->data.blob.bytes = NULL;
         evt->data.blob.size = 0;
+    } else if (evt->type == NET_EVT_CALL_RING) {
+        crypto_wipe(evt->data.call_ring.relay_token, sizeof(evt->data.call_ring.relay_token));
+    } else if (evt->type == NET_EVT_CALL_ANSWERED) {
+        crypto_wipe(evt->data.call_answered.relay_token, sizeof(evt->data.call_answered.relay_token));
     }
 }
 
@@ -433,6 +437,52 @@ static void on_emoji_packet(const Packet *p, NetEvent *evt) {
     evt->data.reaction.is_active = p->data.reaction.is_active;
 }
 
+static void on_call_packet(const Packet *p, NetEvent *evt) {
+    switch (p->type) {
+    case PACKET_CALL_RING:
+        evt->type = NET_EVT_CALL_RING;
+        evt->data.call_ring.call_id = p->data.call_ring.call_id;
+        evt->data.call_ring.channel_id = p->data.call_ring.channel_id;
+        evt->data.call_ring.caller_id = p->data.call_ring.caller_id;
+        evt->data.call_ring.want_video = p->data.call_ring.want_video;
+        evt->data.call_ring.relay_only = p->data.call_ring.relay_only;
+        memcpy(evt->data.call_ring.media_pubkey, p->data.call_ring.media_pubkey, PROTO_KEY_BYTES);
+        evt->data.call_ring.peer_ip_be = p->data.call_ring.peer_ip_be;
+        evt->data.call_ring.peer_udp_port = p->data.call_ring.peer_udp_port;
+        evt->data.call_ring.relay_udp_port = p->data.call_ring.relay_udp_port;
+        memcpy(evt->data.call_ring.relay_token, p->data.call_ring.relay_token, PROTO_RELAY_TOKEN_BYTES);
+        break;
+    case PACKET_CALL_ANSWERED:
+        evt->type = NET_EVT_CALL_ANSWERED;
+        evt->data.call_answered.call_id = p->data.call_answered.call_id;
+        evt->data.call_answered.callee_id = p->data.call_answered.callee_id;
+        evt->data.call_answered.want_video = p->data.call_answered.want_video;
+        evt->data.call_answered.relay_only = p->data.call_answered.relay_only;
+        memcpy(evt->data.call_answered.media_pubkey, p->data.call_answered.media_pubkey, PROTO_KEY_BYTES);
+        evt->data.call_answered.peer_ip_be = p->data.call_answered.peer_ip_be;
+        evt->data.call_answered.peer_udp_port = p->data.call_answered.peer_udp_port;
+        evt->data.call_answered.relay_udp_port = p->data.call_answered.relay_udp_port;
+        memcpy(evt->data.call_answered.relay_token, p->data.call_answered.relay_token, PROTO_RELAY_TOKEN_BYTES);
+        break;
+    case PACKET_CALL_ENDED:
+        evt->type = NET_EVT_CALL_ENDED;
+        evt->data.call_ended.call_id = p->data.call_ended.call_id;
+        evt->data.call_ended.by_user_id = p->data.call_ended.by_user_id;
+        evt->data.call_ended.reason = p->data.call_ended.reason;
+        break;
+    case PACKET_CALL_STATE:
+        evt->type = NET_EVT_CALL_STATE;
+        evt->data.call_state.call_id = p->data.call_state.call_id;
+        evt->data.call_state.user_id = p->data.call_state.user_id;
+        evt->data.call_state.is_muted = p->data.call_state.is_muted;
+        evt->data.call_state.has_video = p->data.call_state.has_video;
+        evt->data.call_state.is_speaking = p->data.call_state.is_speaking;
+        break;
+    default:
+        break;
+    }
+}
+
 static ErrCode on_packet(void *ctx, const Packet *p) {
     Transport *t = ctx;
     NetEvent evt = {0};
@@ -487,10 +537,20 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_PROFILE:
         on_profile(p, &evt);
         break;
+    case PACKET_CALL_RING:
+    case PACKET_CALL_ANSWERED:
+    case PACKET_CALL_ENDED:
+    case PACKET_CALL_STATE:
+        on_call_packet(p, &evt);
+        break;
     case PACKET_SET_PROFILE:
     case PACKET_SET_AVATAR:
     case PACKET_SIGN_OUT:
     case PACKET_OPEN_DM:
+    case PACKET_CALL_START:
+    case PACKET_CALL_ACCEPT:
+    case PACKET_CALL_HANGUP:
+    case PACKET_CALL_MEDIA_STATE:
     case PACKET_REACT:
     case PACKET_EMOTE_ADD:
     case PACKET_AUTH:
@@ -569,6 +629,36 @@ static Packet command_to_packet(const NetCommand *cmd) {
         p.type = PACKET_OPEN_DM;
         p.data.open_dm.user_id = cmd->data.open_dm.user_id;
         break;
+    case NET_CMD_CALL_START:
+        p.type = PACKET_CALL_START;
+        p.data.call_start.channel_id = cmd->data.call_start.channel_id;
+        p.data.call_start.want_video = cmd->data.call_start.want_video;
+        p.data.call_start.relay_only = cmd->data.call_start.relay_only;
+        memcpy(p.data.call_start.media_pubkey, cmd->data.call_start.media_pubkey, PROTO_KEY_BYTES);
+        p.data.call_start.local_ip_be = cmd->data.call_start.local_ip_be;
+        p.data.call_start.udp_port = cmd->data.call_start.udp_port;
+        break;
+    case NET_CMD_CALL_ACCEPT:
+        p.type = PACKET_CALL_ACCEPT;
+        p.data.call_accept.call_id = cmd->data.call_accept.call_id;
+        p.data.call_accept.want_video = cmd->data.call_accept.want_video;
+        p.data.call_accept.relay_only = cmd->data.call_accept.relay_only;
+        memcpy(p.data.call_accept.media_pubkey, cmd->data.call_accept.media_pubkey, PROTO_KEY_BYTES);
+        p.data.call_accept.local_ip_be = cmd->data.call_accept.local_ip_be;
+        p.data.call_accept.udp_port = cmd->data.call_accept.udp_port;
+        break;
+    case NET_CMD_CALL_HANGUP:
+        p.type = PACKET_CALL_HANGUP;
+        p.data.call_hangup.call_id = cmd->data.call_hangup.call_id;
+        p.data.call_hangup.reason = cmd->data.call_hangup.reason;
+        break;
+    case NET_CMD_CALL_MEDIA_STATE:
+        p.type = PACKET_CALL_MEDIA_STATE;
+        p.data.call_media_state.call_id = cmd->data.call_media_state.call_id;
+        p.data.call_media_state.is_muted = cmd->data.call_media_state.is_muted;
+        p.data.call_media_state.has_video = cmd->data.call_media_state.has_video;
+        p.data.call_media_state.is_speaking = cmd->data.call_media_state.is_speaking;
+        break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
@@ -608,6 +698,10 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_SET_PROFILE:
     case NET_CMD_CLEAR_AVATAR:
     case NET_CMD_OPEN_DM:
+    case NET_CMD_CALL_START:
+    case NET_CMD_CALL_ACCEPT:
+    case NET_CMD_CALL_HANGUP:
+    case NET_CMD_CALL_MEDIA_STATE:
         command_send_packet(t, cmd);
         break;
     case NET_CMD_SIGN_OUT:

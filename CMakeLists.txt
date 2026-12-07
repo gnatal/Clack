@@ -55,6 +55,7 @@ pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
 # headers SYSTEM includes, so they cannot trip -Werror in our code.
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
     libavformat libavcodec libavutil libswscale libswresample)
+pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
 
 # ---------------------------------------------------------------------------
 # Libraries (one per module, mirroring the dependency rules in CLAUDE.md §2)
@@ -75,7 +76,7 @@ target_include_directories(clack_core PUBLIC src)
 target_link_libraries(clack_core PUBLIC Threads::Threads)
 clack_strict(clack_core)
 
-add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c)
+add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c src/crypto/media_crypto.c)
 target_link_libraries(clack_crypto PUBLIC clack_core PRIVATE PkgConfig::SODIUM)
 clack_strict(clack_crypto)
 
@@ -91,7 +92,13 @@ else()
 endif()
 clack_strict(clack_keychain)
 
-add_library(clack_net STATIC src/net/protocol.c src/net/link.c src/net/transport.c src/net/transfer.c)
+add_library(clack_net STATIC
+    src/net/protocol.c
+    src/net/link.c
+    src/net/transport.c
+    src/net/transfer.c
+    src/net/jitter.c
+)
 target_link_libraries(clack_net PUBLIC clack_core clack_crypto)
 clack_strict(clack_net)
 
@@ -107,10 +114,12 @@ add_library(clack_media_codec STATIC
     src/media/emote_decode.c
     src/media/emote_encode.c
     src/media/avatar.c
+    src/media/call_dsp.c
+    src/media/call_video.c
 )
 target_link_libraries(clack_media_codec PUBLIC clack_core PRIVATE PkgConfig::FFMPEG)
 if(NOT APPLE)
-    target_link_libraries(clack_media_codec PRIVATE m)  # sqrtf (avatar circle mask).
+    target_link_libraries(clack_media_codec PRIVATE m)  # sqrtf (avatar circle mask, call DSP).
 endif()
 clack_strict(clack_media_codec)
 
@@ -118,8 +127,10 @@ add_library(clack_media STATIC
     src/media/cache.c
     src/media/worker.c
     src/media/player.c
+    src/media/call_engine.c
 )
-target_link_libraries(clack_media PUBLIC clack_core clack_crypto clack_media_codec $<LINK_ONLY:SDL3::SDL3> PRIVATE PkgConfig::FFMPEG)
+target_link_libraries(clack_media PUBLIC clack_core clack_crypto clack_net clack_media_codec $<LINK_ONLY:SDL3::SDL3>
+    PRIVATE PkgConfig::FFMPEG PkgConfig::OPUS)
 # SDL3's usage requirements add the shared Homebrew prefix as a plain -I
 # path, which would make FFmpeg's headers (found there too) trip -Wconversion.
 # Link SDL3 only, and take its headers as SYSTEM includes.
@@ -169,6 +180,7 @@ add_library(clack_hub STATIC
     server/hub_emoji.c
     server/hub_auth.c
     server/hub_profile.c
+    server/hub_call.c
     server/hub_worker.c
     server/server_db_account.c
     server/blob_store.c
@@ -201,9 +213,11 @@ add_executable(clack
     src/ui/app_emoji.c
     src/ui/app_auth.c
     src/ui/app_profile.c
+    src/ui/app_call.c
     src/ui/glyph_atlas.c
     src/ui/rich_view.c
     src/ui/components/avatar.c
+    src/ui/components/call_bar.c
     src/ui/components/chat_feed.c
     src/ui/components/emoji_picker.c
     src/ui/components/icon.c
@@ -268,6 +282,11 @@ clack_test(test_media_table tests/unit/test_media_table.c clack_ui_logic)
 clack_test(test_media_player tests/unit/test_media_player.c clack_media SDL3::SDL3)
 target_compile_definitions(test_media_player PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 set_tests_properties(test_media_player PROPERTIES TIMEOUT 120)
+# Part 6: real-time voice & video calls.
+clack_test(test_media_crypto tests/unit/test_media_crypto.c clack_crypto)
+clack_test(test_jitter       tests/unit/test_jitter.c       clack_net PkgConfig::OPUS)
+clack_test(test_call_dsp     tests/unit/test_call_dsp.c     clack_media_codec)
+clack_test(test_call_engine  tests/unit/test_call_engine.c  clack_media SDL3::SDL3)
 
 # ---------------------------------------------------------------------------
 # Fuzzing (Part 3): media decoders and the wire protocol.

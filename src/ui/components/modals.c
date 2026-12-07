@@ -70,6 +70,12 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
                                            state->config.user_name);
         text.submit_label = str_from_cstr("Save");
         break;
+    case MODAL_CALL_DEVICES:
+        text.title = str_from_cstr("Call Devices & Privacy");
+        text.description = str_from_cstr("Choose microphone, speaker, and camera, or enable "
+                                         "Relay-Only mode to hide your IP address from peers.");
+        text.submit_label = str_from_cstr("Done");
+        break;
     case MODAL_NONE:
         break;
     }
@@ -134,6 +140,7 @@ static const ModalField *modals_fields(const AppState *state) {
     case MODAL_INVITE:
     case MODAL_NEW_DM:
     case MODAL_ADD_EMOTE:
+    case MODAL_CALL_DEVICES:
     case MODAL_NONE:    return NULL;
     }
     return NULL;
@@ -183,14 +190,74 @@ static void modals_avatar_row(const AppState *state, Arena *frame) {
     }
 }
 
+static void modals_device_section(const char *heading, const char *id_prefix,
+                                  const CallDeviceInfo *items, uint32_t count,
+                                  uint32_t selected_id) {
+    modals_small(str_from_cstr(heading), THEME_TEXT_DIM);
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                     .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 4}}) {
+        uint32_t shown = (count > 5u) ? 5u : count;
+        for (uint32_t i = 0; i < shown; i++) {
+            bool is_sel = items[i].id == selected_id;
+            Clay_Color bg = is_sel ? THEME_ROW_ACTIVE : THEME_INPUT_BG;
+            CLAY({
+                .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id_prefix)), i),
+                .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                           .padding = {THEME_PAD_M, THEME_PAD_M, 6, 6}},
+                .backgroundColor = Clay_Hovered() && !is_sel ? THEME_ROW_HOVER : bg,
+                .cornerRadius = CLAY_CORNER_RADIUS(6),
+            }) {
+                CLAY_TEXT(clay_str(str_from_cstr(items[i].name)), CLAY_TEXT_CONFIG({
+                    .fontId = is_sel ? FONT_ID_BOLD : FONT_ID_SMALL,
+                    .fontSize = FONT_SIZE_SMALL,
+                    .textColor = THEME_TEXT,
+                    .wrapMode = CLAY_TEXT_WRAP_NONE,
+                }));
+            }
+        }
+    }
+}
+
+static void modals_call_devices(const AppState *state) {
+    uint32_t sel_mic = 0, sel_spk = 0, sel_cam = 0;
+    call_engine_selected_devices(state->call.engine, &sel_mic, &sel_spk, &sel_cam);
+    modals_device_section("Microphone", MODAL_CALL_MIC_ID, state->call.devices.mics,
+                          state->call.devices.mic_count, sel_mic);
+    modals_device_section("Speaker", MODAL_CALL_SPEAKER_ID, state->call.devices.speakers,
+                          state->call.devices.speaker_count, sel_spk);
+    modals_device_section("Camera", MODAL_CALL_CAMERA_ID, state->call.devices.cameras,
+                          state->call.devices.camera_count, sel_cam);
+    Clay_Color relay_bg = state->call.relay_only_pref ? THEME_ROW_ACTIVE : THEME_BUTTON_QUIET;
+    CLAY({
+        .id = CLAY_ID(MODAL_CALL_RELAY_ID),
+        .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                   .padding = {THEME_PAD_M, THEME_PAD_M, 8, 8}},
+        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : relay_bg,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        const char *label = state->call.relay_only_pref
+                                ? "[ON] Relay-Only Privacy Mode (IP hidden from peers)"
+                                : "[OFF] Relay-Only Privacy Mode (click to hide your IP)";
+        CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT,
+        }));
+    }
+}
+
 static void modals_buttons(const AppState *state, const ModalText *text, bool is_busy) {
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = THEME_PAD_S}}) {
         if (state->modal == MODAL_PROFILE) {
             modals_button(MODAL_SIGN_OUT_ID, str_from_cstr("Sign out"), false);
         }
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
-        modals_button(MODAL_CANCEL_ID, str_from_cstr("Cancel"), false);
-        modals_button(MODAL_SUBMIT_ID, text->submit_label, !is_busy);
+        if (state->modal == MODAL_CALL_DEVICES) {
+            modals_button(MODAL_CANCEL_ID, str_from_cstr("Close"), true);
+        } else {
+            modals_button(MODAL_CANCEL_ID, str_from_cstr("Cancel"), false);
+            modals_button(MODAL_SUBMIT_ID, text->submit_label, !is_busy);
+        }
     }
 }
 
@@ -227,6 +294,8 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
         modals_small(text->description, THEME_TEXT_DIM);
         if (state->modal == MODAL_PROFILE) {
             modals_avatar_row(state, frame);
+        } else if (state->modal == MODAL_CALL_DEVICES) {
+            modals_call_devices(state);
         }
         modals_text_fields(state, text, frame);
         StrSlice status = modals_status(state, frame);

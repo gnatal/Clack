@@ -50,6 +50,20 @@ typedef enum {
     UI_HIT_VIEWER_CLOSE,
     UI_HIT_VIEWER_FULLSCREEN,
     UI_HIT_VIEWER_SAVE,
+    // Part 6: voice and video calls.
+    UI_HIT_CALL_VOICE,
+    UI_HIT_CALL_VIDEO,
+    UI_HIT_CALL_ACCEPT,
+    UI_HIT_CALL_ACCEPT_VIDEO,
+    UI_HIT_CALL_DECLINE,
+    UI_HIT_CALL_MUTE,
+    UI_HIT_CALL_CAMERA,
+    UI_HIT_CALL_HANGUP,
+    UI_HIT_CALL_DEVICES,
+    UI_HIT_CALL_RELAY,
+    UI_HIT_CALL_PICK_MIC,      // index = device index in CallDeviceList.mics
+    UI_HIT_CALL_PICK_SPEAKER,  // index = device index in CallDeviceList.speakers
+    UI_HIT_CALL_PICK_CAMERA,   // index = device index in CallDeviceList.cameras
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.
