@@ -39,5 +39,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         (void)sum;
     }
     media_image_free(&image);
+    // Custom emotes (Part 4): any animated container, strict frame limits.
+    MediaEmote emote = {0};
+    if (media_decode_emote(input, 32, &emote) == ERR_OK) {
+        uint32_t sum = 0;
+        for (size_t i = 0; i < (size_t)emote.frame_px * emote.frame_px * 4u * emote.frame_count; i++) {
+            sum += emote.pixels[i];
+        }
+        (void)sum;
+    }
+    media_emote_free(&emote);
     return 0;
 }

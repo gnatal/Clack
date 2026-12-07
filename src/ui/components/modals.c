@@ -32,6 +32,15 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
         text.submit_label = str_from_cstr("Invite");
         break;
     }
+    case MODAL_ADD_EMOTE:
+        text.title = str_from_cstr("Add a custom emote");
+        text.description = ui_frame_format(
+            frame, "Name it (lowercase letters, digits, '_', '+', '-'), then pick a PNG, GIF or WebP "
+                   "of at most %ux%u pixels, %u frames and %u KB. Use it as :name: in messages.",
+            EMOTE_MAX_SIDE, EMOTE_MAX_SIDE, EMOTE_MAX_FRAMES, EMOTE_MAX_BYTES / 1024u);
+        text.placeholder = str_from_cstr("e.g. party_parrot");
+        text.submit_label = str_from_cstr("Choose image...");
+        break;
     case MODAL_NONE:
         break;
     }
@@ -83,7 +92,7 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
             .textColor = THEME_TEXT,
         }));
         modals_small(text->description, THEME_TEXT_DIM);
-        input_bar_field(&state->modal_input, text->placeholder, true, frame);
+        input_bar_field(state, &state->modal_input, text->placeholder, true, frame);
         if (state->modal_error[0] != '\0') {
             modals_small(str_from_cstr(state->modal_error), THEME_STATUS_ERROR);
         }

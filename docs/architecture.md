@@ -1,10 +1,19 @@
-# Clack Client Architecture (Part 3: Media)
+# Clack Client Architecture (Part 4: Emoji)
 
 The hub is described in [`server_architecture.md`](server_architecture.md),
 the wire format in [`protocol_v2.md`](protocol_v2.md) and
-[`protocol_v3.md`](protocol_v3.md), both databases in
-[`db_schema.md`](db_schema.md), and attachments (worker decoding, caches,
-playback, codecs) in [`media_pipeline.md`](media_pipeline.md).
+[`protocol_v3.md`](protocol_v3.md) and [`protocol_v4.md`](protocol_v4.md),
+both databases in [`db_schema.md`](db_schema.md), attachments (worker
+decoding, caches, playback, codecs) in [`media_pipeline.md`](media_pipeline.md),
+and emoji, emotes, bidi and the glyph atlas in
+[`text_rendering.md`](text_rendering.md).
+
+Part 4 adds `app_emoji.c` to the wiring layer (emotes, reactions, picker,
+autocomplete) and `rich_view.c`, which turns message bodies into rich-text
+custom elements. It also adds pure, unit-tested modules: `core/unicode`,
+`core/emoji_data`, `ui/rich_text`, `ui/atlas_cache`, `ui/emoji_search` and
+`ui/emote_table`. `app_internal.h` holds the declarations that need store
+types, so components including `app.h` never reach `db/` headers.
 
 ## 1. Threads and ownership
 
@@ -187,7 +196,7 @@ core  ◀── crypto ◀── net (protocol, link, transport, transfer)
 * The hub reuses `net/link.c` and `net/protocol.c`. Encoding and validation
   are the same code on both ends.
 
-## 5. Security posture (Parts 2 and 3)
+## 5. Security posture (Parts 2–4)
 
 | Risk | Mitigation | Verified by |
 | ---- | ---------- | ----------- |
@@ -204,7 +213,11 @@ core  ◀── crypto ◀── net (protocol, link, transport, transfer)
 | Decompression bombs | 16384 px per side / 40 Mpx checked before decoding; 25 MB file cap before allocating | `bomb.png` fixture |
 | Path traversal via file names | Blobs stored by SHA-256 hex only; display names validated (no separators, no `..`) | `test_attachment`, `test_protocol` |
 | Substituted downloads | Digest verified before anything is cached or decoded | `test_hub` (forged upload), `test_media_decode` (cache) |
-| Reading others' files | Hub serves a blob only to its owner or members of a channel it was posted in; same error as "unknown" | `test_hub` (blob access control) |
+| Reading others' files | Hub serves a blob only to its owner or members of a channel it was posted in (or registered as an emote); same error as "unknown" | `test_hub` (blob access control) |
+| Bidi spoofing (`U+202E`) | Bidi controls stripped from displayed text and from typed or pasted input; reordering is computed by the client per word | `test_unicode`, `test_input_edit`, `test_rich_text` |
+| "Zalgo" rendering DoS | ≤ 4 combining marks and ≤ 16 code points per grapheme cluster at display time | `test_unicode` |
+| Animated emote bombs | 256 KiB, 128 × 128 px (header and every frame), 64 frames; enforced before upload and by every decoder | `test_media_decode` (oversize, too many frames, bomb), fuzz replay |
+| Reaction abuse | Closed vocabulary (shortcodes or registered emotes), 20 names per message, membership and rate limit, message must be in the channel | `test_hub` (reactions) |
 
 ### Known limitations (deliberately deferred)
 

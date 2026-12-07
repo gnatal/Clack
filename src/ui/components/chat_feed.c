@@ -15,6 +15,7 @@
 #include <time.h>
 
 #include "ui/clay_util.h"
+#include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
 #include "ui/virtual_list.h"
@@ -47,6 +48,13 @@
 #define ATT_TITLE_H    20.0f
 #define ATT_GAP        4.0f
 #define ATT_BUTTON_H   24.0f
+
+// Reaction chips (points).
+#define CHIP_H         26.0f
+#define CHIP_GAP       4.0f
+#define CHIP_GLYPH     16.0f
+#define CHIP_PAD_X     7.0f
+#define CHIP_INNER_GAP 5.0f
 
 // What the most recent layout drew: read back by ui_feed_layout_info().
 typedef struct {
@@ -133,6 +141,9 @@ static float chat_feed_estimate(const ChatMessage *msg, bool has_header, float w
     if (msg->has_attachment) {
         AttGeometry g = chat_feed_att_geometry(&msg->attachment, width);
         height += chat_feed_att_height(&g) + ((msg->body.len > 0) ? FEED_ROW_GAP : 0.0f);
+    }
+    if (msg->reaction_count > 0) {
+        height += CHIP_H + FEED_ROW_GAP;  // Usually one line of chips.
     }
     return has_header ? height + FEED_EST_HEADER : height;
 }
@@ -377,6 +388,83 @@ static void chat_feed_attachment(const AppState *state, const ChatMessage *msg, 
 }
 
 // ===========================================================================
+// Reactions
+// ===========================================================================
+
+static float chat_feed_chip_width(StrSlice count_text) {
+    float count_w = 8.0f * (float)count_text.len;  // Digits of the small font, generously.
+    return 2.0f * CHIP_PAD_X + CHIP_GLYPH + CHIP_INNER_GAP + count_w;
+}
+
+static void chat_feed_chip(const AppState *state, const MsgReaction *r, uint32_t id_index, StrSlice count_text,
+                           Arena *frame) {
+    Clay_Color idle = r->is_mine ? (Clay_Color){40, 62, 110, 255} : THEME_INPUT_BG;
+    CLAY({
+        .id = CLAY_IDI(CHAT_FEED_REACTION_ID, id_index),
+        .layout = {
+            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(CHIP_H)},
+            .padding = {(uint16_t)CHIP_PAD_X, (uint16_t)CHIP_PAD_X, 0, 0},
+            .childGap = (uint16_t)CHIP_INNER_GAP,
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = Clay_Hovered() ? THEME_BUTTON_QUIET : idle,
+        .cornerRadius = CLAY_CORNER_RADIUS(CHIP_H / 2.0f),
+    }) {
+        rich_view_glyph(state, str_from_cstr(r->name), CHIP_GLYPH, frame);
+        CLAY_TEXT(clay_str(count_text), chat_feed_small_text(r->is_mine ? THEME_TEXT : THEME_TEXT_DIM));
+    }
+}
+
+// Chips wrap onto as many lines as the row needs (Clay rows never wrap).
+static void chat_feed_reactions(const AppState *state, const ChatMessage *msg, uint32_t index, float width,
+                                Arena *frame) {
+    float avail = fmaxf(width - 4.0f * FEED_PAD, 120.0f);
+    uint32_t slot = 0;
+    CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = (uint16_t)CHIP_GAP}}) {
+        while (slot < msg->reaction_count) {
+            CLAY({.layout = {.childGap = (uint16_t)CHIP_GAP}}) {
+                float used = 0.0f;
+                do {
+                    const MsgReaction *r = &msg->reactions[slot];
+                    StrSlice count_text = ui_frame_format(frame, "%u", (unsigned)r->count);
+                    used += chat_feed_chip_width(count_text) + CHIP_GAP;
+                    chat_feed_chip(state, r, index * UI_HIT_REACTION_STRIDE + slot, count_text, frame);
+                    slot++;
+                } while (slot < msg->reaction_count &&
+                         used + chat_feed_chip_width(str_from_cstr("000")) <= avail);
+            }
+        }
+    }
+}
+
+// Shown over the row's top-right corner while hovered. It floats, so the
+// row's height (and the feed) never changes on hover; it lets the pointer
+// through so the row stays hovered underneath it.
+static void chat_feed_add_reaction(uint32_t index) {
+    CLAY({
+        .id = CLAY_IDI(CHAT_FEED_ADD_REACTION_ID, index),
+        .layout = {
+            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
+            .padding = {10, 10, 0, 0},
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = Clay_Hovered() ? THEME_BUTTON_HOVER : THEME_MODAL,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+        .floating = {
+            .attachTo = CLAY_ATTACH_TO_PARENT,
+            .attachPoints = {.element = CLAY_ATTACH_POINT_RIGHT_TOP, .parent = CLAY_ATTACH_POINT_RIGHT_TOP},
+            .offset = {-8.0f, 2.0f},
+            .zIndex = 2,
+            .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH,
+            .clipTo = CLAY_CLIP_TO_ATTACHED_PARENT,
+        },
+    }) {
+        CLAY_TEXT(CLAY_STRING("+ React"), chat_feed_small_text(THEME_TEXT));
+    }
+}
+
+// ===========================================================================
 // Message rows
 // ===========================================================================
 
@@ -385,6 +473,8 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
     const ChatMessage *prev = (index > 0) ? &state->window.items[index - 1] : NULL;
     bool has_header = chat_feed_starts_group(prev, msg);
     uint16_t top_pad = has_header ? 8 : 1;
+    // No background unless hovered: every rectangle splits the emoji batch
+    // (render.c), and the feed background is already THEME_BG.
     CLAY({
         .id = CLAY_IDI(CHAT_FEED_ROW_ID, (uint32_t)index),
         .layout = {
@@ -393,22 +483,26 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
             .padding = {THEME_PAD_M, THEME_PAD_M, top_pad, 2},
             .childGap = (uint16_t)FEED_ROW_GAP,
         },
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_BG,
+        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (Clay_Color){0},
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
+        bool is_hovered = Clay_Hovered();
         if (has_header) {
             chat_feed_header(state, msg, frame);
         }
         if (msg->body.len > 0) {
-            CLAY_TEXT(clay_str(msg->body), CLAY_TEXT_CONFIG({
-                .fontId = FONT_ID_BODY,
-                .fontSize = FONT_SIZE_BODY,
-                .textColor = THEME_TEXT,
-                .wrapMode = CLAY_TEXT_WRAP_WORDS,
-            }));
+            float text_w = fmaxf(width - 4.0f * FEED_PAD, 50.0f);
+            rich_view_body(state, msg->body, text_w, THEME_TEXT, frame);
         }
         if (msg->has_attachment) {
             chat_feed_attachment(state, msg, (uint32_t)index, width, frame);
+        }
+        if (msg->reaction_count > 0) {
+            chat_feed_reactions(state, msg, (uint32_t)index, width, frame);
+        }
+        bool is_reacting_here = state->is_picker_open && state->picker_message_id == msg->id;
+        if ((is_hovered || is_reacting_here) && state->modal == MODAL_NONE) {
+            chat_feed_add_reaction((uint32_t)index);
         }
     }
 }

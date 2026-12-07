@@ -134,6 +134,8 @@ void transfer_queue_upload(Transport *t, NetCommand *cmd) {
     slot->stage = UPLOAD_QUEUED;
     slot->seq = t->data.next_seq++;
     slot->channel_id = cmd->data.upload.channel_id;
+    memcpy(slot->emote_name, cmd->data.upload.emote_name, sizeof(slot->emote_name));
+    slot->emote_name[PROTO_MAX_NAME_BYTES] = '\0';
     slot->attachment = cmd->data.upload.attachment;
     slot->bytes = cmd->data.upload.bytes;
     cmd->data.upload.bytes = NULL;  // Ownership moved into the job.
@@ -435,6 +437,23 @@ static void data_pump_upload(Transport *t) {
     }
 }
 
+// A message posting the file, or the registration of a custom emote.
+static Packet upload_post_packet(const UploadJob *job) {
+    Packet p = {0};
+    if (job->emote_name[0] != '\0') {
+        p.type = PACKET_EMOTE_ADD;
+        p.data.emote_add.name = str_from_cstr(job->emote_name);
+        memcpy(p.data.emote_add.sha256, job->attachment.sha256, ATTACH_SHA256_BYTES);
+        p.data.emote_add.size = job->attachment.size;
+        return p;
+    }
+    p.type = PACKET_SEND_ATTACHMENT;
+    p.data.send_attachment.channel_id = job->channel_id;
+    p.data.send_attachment.text = str_make("", 0);
+    p.data.send_attachment.attachment = job->attachment;
+    return p;
+}
+
 // Verified uploads are posted on the CHAT link, which keeps channel
 // membership checks and message ordering in one place on the hub.
 static void data_post_uploads(Transport *t) {
@@ -446,11 +465,7 @@ static void data_post_uploads(Transport *t) {
         if (!job->is_used || job->stage != UPLOAD_POSTING) {
             continue;
         }
-        Packet p = {0};
-        p.type = PACKET_SEND_ATTACHMENT;
-        p.data.send_attachment.channel_id = job->channel_id;
-        p.data.send_attachment.text = str_make("", 0);
-        p.data.send_attachment.attachment = job->attachment;
+        Packet p = upload_post_packet(job);
         ErrCode err = link_send_packet(t->link, &p);
         if (err == ERR_BUFFER_TOO_SMALL) {
             return;  // Chat TX buffer full: try again next iteration.

@@ -9,7 +9,7 @@
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 2
+#define SDB_SCHEMA_VERSION 3
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -64,6 +64,32 @@ static const char *const SDB_SCHEMA_V2 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 2;";
 
+// Part 4: custom emotes and reactions. A reaction row is the latest state of
+// one (message, user, name) triple; `seq` is a hub-wide counter bumped on
+// every change, which lets a client catch up with "changes after seq N".
+// Rows are never deleted (is_active = 0), so removals sync the same way.
+static const char *const SDB_SCHEMA_V3 =
+    "CREATE TABLE emotes ("
+    "  id            INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "  name          TEXT    NOT NULL UNIQUE,"
+    "  sha           BLOB    NOT NULL REFERENCES blobs(sha),"
+    "  size          INTEGER NOT NULL,"
+    "  creator_id    INTEGER NOT NULL REFERENCES users(id),"
+    "  created_at_ms INTEGER NOT NULL"
+    ");"
+    "CREATE INDEX emotes_by_sha ON emotes(sha);"
+    "CREATE TABLE reactions ("
+    "  message_id    INTEGER NOT NULL REFERENCES messages(id),"
+    "  user_id       INTEGER NOT NULL REFERENCES users(id),"
+    "  name          TEXT    NOT NULL,"
+    "  channel_id    INTEGER NOT NULL REFERENCES channels(id),"
+    "  is_active     INTEGER NOT NULL,"
+    "  seq           INTEGER NOT NULL UNIQUE,"
+    "  PRIMARY KEY (message_id, user_id, name)"
+    ") WITHOUT ROWID;"
+    "CREATE INDEX reactions_by_channel_seq ON reactions(channel_id, seq);"
+    "PRAGMA user_version = 3;";
+
 typedef enum {
     SDB_STMT_LOAD_USERS,
     SDB_STMT_LOAD_CHANNELS,
@@ -77,6 +103,14 @@ typedef enum {
     SDB_STMT_INSERT_BLOB_OWNER,
     SDB_STMT_BLOB_OWNED,
     SDB_STMT_BLOB_VISIBLE,
+    SDB_STMT_LOAD_EMOTES,
+    SDB_STMT_INSERT_EMOTE,
+    SDB_STMT_MESSAGE_CHANNEL,
+    SDB_STMT_REACTION_ACTIVE,
+    SDB_STMT_REACTION_NAMES,
+    SDB_STMT_SET_REACTION,
+    SDB_STMT_MAX_REACTION_SEQ,
+    SDB_STMT_REACTIONS_AFTER,
     SDB_STMT_COUNT,
 } SdbStmt;
 
@@ -106,13 +140,34 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_BLOB_OWNED] =
         "SELECT b.size FROM blob_owners o JOIN blobs b ON b.sha = o.sha "
         "WHERE o.sha = ?1 AND o.user_id = ?2;",
-    // Visible = you uploaded it, or it is attached to a message in a channel
-    // you belong to. Anything else gets the same "no such blob" answer.
+    // Visible = you uploaded it, it is attached to a message in a channel
+    // you belong to, or it is a custom emote (emotes are hub-wide, like the
+    // user directory). Anything else gets the same "no such blob" answer.
     [SDB_STMT_BLOB_VISIBLE] =
         "SELECT 1 FROM blob_owners WHERE sha = ?1 AND user_id = ?2 "
         "UNION ALL "
         "SELECT 1 FROM messages m JOIN channel_members cm ON cm.channel_id = m.channel_id "
-        "WHERE m.att_sha = ?1 AND cm.user_id = ?2 LIMIT 1;",
+        "WHERE m.att_sha = ?1 AND cm.user_id = ?2 "
+        "UNION ALL "
+        "SELECT 1 FROM emotes WHERE sha = ?1 LIMIT 1;",
+    [SDB_STMT_LOAD_EMOTES] = "SELECT id, name, sha, size, creator_id FROM emotes ORDER BY id;",
+    [SDB_STMT_INSERT_EMOTE] =
+        "INSERT INTO emotes (name, sha, size, creator_id, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5);",
+    [SDB_STMT_MESSAGE_CHANNEL] = "SELECT channel_id FROM messages WHERE id = ?1;",
+    [SDB_STMT_REACTION_ACTIVE] =
+        "SELECT is_active FROM reactions WHERE message_id = ?1 AND user_id = ?2 AND name = ?3;",
+    [SDB_STMT_REACTION_NAMES] =
+        "SELECT COUNT(DISTINCT name), COALESCE(MAX(name = ?2), 0) FROM reactions "
+        "WHERE message_id = ?1 AND is_active = 1;",
+    [SDB_STMT_SET_REACTION] =
+        "INSERT INTO reactions (message_id, user_id, name, channel_id, is_active, seq) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6) "
+        "ON CONFLICT (message_id, user_id, name) DO UPDATE SET is_active = excluded.is_active,"
+        " seq = excluded.seq;",
+    [SDB_STMT_MAX_REACTION_SEQ] = "SELECT COALESCE(MAX(seq), 0) FROM reactions;",
+    [SDB_STMT_REACTIONS_AFTER] =
+        "SELECT seq, message_id, user_id, name, is_active FROM reactions "
+        "WHERE channel_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3;",
 };
 
 struct ServerDb {
@@ -170,6 +225,9 @@ static ErrCode sdb_migrate(ServerDb *db) {
     }
     if (err == ERR_OK && version < 2) {
         err = sdb_migrate_step(db, SDB_SCHEMA_V2);
+    }
+    if (err == ERR_OK && version < 3) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V3);
     }
     return err;
 }
@@ -567,6 +625,189 @@ ErrCode sdb_visit_messages_after(ServerDb *db, uint64_t channel_id, uint64_t aft
         };
         msg.has_attachment = sdb_read_attachment(stmt, 4, &msg.attachment);
         if (!visit(&msg, userdata)) {
+            rc = SQLITE_DONE;
+            break;
+        }
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+// ===========================================================================
+// Emotes and reactions (Part 4)
+// ===========================================================================
+
+ErrCode sdb_load_emotes(ServerDb *db, SdbEmoteVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_LOAD_EMOTES);
+    int rc = SQLITE_ROW;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        const void *sha = sqlite3_column_blob(stmt, 2);
+        if (sha == NULL || sqlite3_column_bytes(stmt, 2) != (int)ATTACH_SHA256_BYTES) {
+            LOG_WARN("skipping emote row with a malformed digest");
+            continue;
+        }
+        SdbEmote emote = {
+            .id = sdb_column_id(stmt, 0),
+            .name = sdb_column_text(stmt, 1),
+            .sha256 = sha,
+            .size = sdb_column_u64(stmt, 3),
+            .creator_id = sdb_column_id(stmt, 4),
+        };
+        visit(&emote, userdata);
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode sdb_insert_emote(ServerDb *db, StrSlice name, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t size,
+                         uint64_t creator_id, int64_t now_ms, uint64_t *out_id) {
+    if (db == NULL || sha256 == NULL || out_id == NULL || !sdb_text_fits(name) || !sdb_id_fits(size) ||
+        !sdb_id_fits(creator_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_INSERT_EMOTE);
+    int rc = sqlite3_bind_text(stmt, 1, name.ptr, (int)name.len, SQLITE_TRANSIENT);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_blob(stmt, 2, sha256, (int)ATTACH_SHA256_BYTES, SQLITE_TRANSIENT);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 3, (sqlite3_int64)size);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 4, (sqlite3_int64)creator_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 5, now_ms);
+    }
+    return sdb_step_write(db, stmt, rc, out_id);
+}
+
+ErrCode sdb_message_channel(ServerDb *db, uint64_t message_id, bool *out_found, uint64_t *out_channel_id) {
+    if (db == NULL || out_found == NULL || out_channel_id == NULL || !sdb_id_fits(message_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_MESSAGE_CHANNEL);
+    if (sqlite3_bind_int64(stmt, 1, (sqlite3_int64)message_id) != SQLITE_OK) {
+        return ERR_DB;
+    }
+    int rc = sqlite3_step(stmt);
+    *out_found = (rc == SQLITE_ROW);
+    *out_channel_id = *out_found ? sdb_column_id(stmt, 0) : 0u;
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_ROW || rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode sdb_reaction_is_active(ServerDb *db, uint64_t message_id, uint64_t user_id, StrSlice name,
+                               bool *out_active) {
+    if (db == NULL || out_active == NULL || !sdb_id_fits(message_id) || !sdb_id_fits(user_id) ||
+        !sdb_text_fits(name)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_REACTION_ACTIVE);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)message_id);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)user_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_text(stmt, 3, name.ptr, (int)name.len, SQLITE_TRANSIENT);
+    }
+    if (rc != SQLITE_OK) {
+        return ERR_DB;
+    }
+    rc = sqlite3_step(stmt);
+    *out_active = (rc == SQLITE_ROW) && sqlite3_column_int(stmt, 0) == 1;
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_ROW || rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode sdb_reaction_names(ServerDb *db, uint64_t message_id, StrSlice name, uint32_t *out_distinct,
+                           bool *out_has_name) {
+    if (db == NULL || out_distinct == NULL || out_has_name == NULL || !sdb_id_fits(message_id) ||
+        !sdb_text_fits(name)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_REACTION_NAMES);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)message_id);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_text(stmt, 2, name.ptr, (int)name.len, SQLITE_TRANSIENT);
+    }
+    if (rc != SQLITE_OK) {
+        return ERR_DB;
+    }
+    rc = sqlite3_step(stmt);
+    bool is_row = (rc == SQLITE_ROW);
+    sqlite3_int64 distinct = is_row ? sqlite3_column_int64(stmt, 0) : 0;
+    *out_distinct = (distinct > 0 && distinct < (sqlite3_int64)UINT32_MAX) ? (uint32_t)distinct : 0u;
+    *out_has_name = is_row && sqlite3_column_int(stmt, 1) == 1;
+    sqlite3_reset(stmt);
+    return is_row ? ERR_OK : ERR_DB;
+}
+
+ErrCode sdb_set_reaction(ServerDb *db, uint64_t message_id, uint64_t user_id, StrSlice name,
+                         uint64_t channel_id, bool is_active, uint64_t seq) {
+    if (db == NULL || !sdb_id_fits(message_id) || !sdb_id_fits(user_id) || !sdb_text_fits(name) ||
+        !sdb_id_fits(channel_id) || !sdb_id_fits(seq)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_SET_REACTION);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)message_id);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)user_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_text(stmt, 3, name.ptr, (int)name.len, SQLITE_TRANSIENT);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 4, (sqlite3_int64)channel_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int(stmt, 5, is_active ? 1 : 0);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 6, (sqlite3_int64)seq);
+    }
+    return sdb_step_write(db, stmt, rc, NULL);
+}
+
+ErrCode sdb_max_reaction_seq(ServerDb *db, uint64_t *out_seq) {
+    if (db == NULL || out_seq == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_MAX_REACTION_SEQ);
+    int rc = sqlite3_step(stmt);
+    *out_seq = (rc == SQLITE_ROW) ? sdb_column_u64(stmt, 0) : 0u;
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_ROW) ? ERR_OK : ERR_DB;
+}
+
+ErrCode sdb_visit_reactions_after(ServerDb *db, uint64_t channel_id, uint64_t after_seq, uint32_t limit,
+                                  SdbReactionVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL || !sdb_id_fits(channel_id) || !sdb_id_fits(after_seq)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_REACTIONS_AFTER);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)channel_id);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)after_seq);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 3, (sqlite3_int64)limit);
+    }
+    if (rc != SQLITE_OK) {
+        return ERR_DB;
+    }
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        SdbReaction reaction = {
+            .seq = sdb_column_u64(stmt, 0),
+            .message_id = sdb_column_id(stmt, 1),
+            .user_id = sdb_column_id(stmt, 2),
+            .name = sdb_column_text(stmt, 3),
+            .is_active = sqlite3_column_int(stmt, 4) == 1,
+        };
+        if (!visit(&reaction, userdata)) {
             rc = SQLITE_DONE;
             break;
         }

@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "core/attachment.h"
+#include "core/emoji_data.h"
 #include "core/err.h"
 #include "media/decode.h"
 
@@ -41,6 +42,13 @@ typedef enum {
     MEDIA_JOB_READ,
     // Copy a cached blob to a path the user chose in a save dialog.
     MEDIA_JOB_EXPORT,
+    // Part 4, custom emotes. PREPARE: read a picked file, check it decodes
+    // as an emote within the limits, cache it, return it for upload.
+    // LOAD: decode a cached emote (ERR_NOT_FOUND when not cached).
+    // STORE: verify downloaded bytes, cache them, then decode.
+    MEDIA_JOB_PREPARE_EMOTE,
+    MEDIA_JOB_LOAD_EMOTE,
+    MEDIA_JOB_STORE_EMOTE,
 } MediaJobType;
 
 typedef struct {
@@ -50,6 +58,7 @@ typedef struct {
     AttachKind kind;                      // How to present it (LOAD/STORE).
     uint32_t max_side;                    // Thumbnail bound (LOAD/STORE).
     uint64_t channel_id;                  // PREPARE_UPLOAD: where to post it.
+    char emote_name[EMOJI_MAX_NAME_BYTES + 1];  // PREPARE_EMOTE.
     uint8_t *bytes;                       // STORE: owned (bigbuf), `size` bytes.
     char path[MEDIA_MAX_PATH_BYTES];      // PREPARE_UPLOAD source / EXPORT target.
 } MediaJob;
@@ -61,9 +70,13 @@ typedef struct {
     union {
         struct {
             uint64_t channel_id;
+            char emote_name[EMOJI_MAX_NAME_BYTES + 1];  // PREPARE_EMOTE only.
             Attachment attachment;
             uint8_t *bytes;  // Owned (bigbuf), attachment.size bytes.
-        } prepared;
+        } prepared;  // PREPARE_UPLOAD and PREPARE_EMOTE.
+        struct {
+            MediaEmote frames;  // Owned.
+        } emote;  // LOAD_EMOTE and STORE_EMOTE.
         struct {
             AttachKind kind;
             bool has_image;

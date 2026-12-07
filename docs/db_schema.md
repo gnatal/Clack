@@ -1,4 +1,4 @@
-# Clack Database Schemas (Part 3)
+# Clack Database Schemas (Part 4)
 
 There are two SQLite databases. The **hub's** database is the source of truth.
 Each **client** keeps a local cache, so history shows instantly at startup and
@@ -77,7 +77,28 @@ INDEX messages_by_blob (att_sha) WHERE att_sha IS NOT NULL
   dimension caps); an invalid row is skipped, not sent.
 * The v1 → v2 migration adds the columns and tables in one transaction.
 
-## 2. Client: `src/db/db.c` (`user_version = 3`)
+### Part 4 additions (`user_version = 3`)
+
+```
+emotes     id PK AUTOINCREMENT, name TEXT UNIQUE, sha → blobs(sha), size,
+           creator_id → users(id), created_at_ms
+           INDEX emotes_by_sha (sha)
+reactions  message_id, user_id, name, channel_id, is_active, seq UNIQUE
+           PK (message_id, user_id, name)  WITHOUT ROWID
+           INDEX reactions_by_channel_seq (channel_id, seq)
+```
+
+* **One row per (message, user, name)**, holding the latest state. A
+  removal keeps the row with `is_active = 0` and a new `seq`, so a client
+  that syncs later learns about it.
+* **`seq`** is hub-wide and strictly increasing; the hub keeps its maximum in
+  memory. Backfill is a range scan on `reactions_by_channel_seq`.
+* The 20-names cap is one query: `COUNT(DISTINCT name)` over active rows,
+  plus whether the name is already among them.
+* Blob visibility now also allows any blob registered as an emote
+  (`EXISTS (SELECT 1 FROM emotes WHERE sha = ?)`).
+
+## 2. Client: `src/db/db.c` (`user_version = 4`)
 
 ```
 ┌──────────────────┐   ┌───────────────────────────────┐   ┌──────────────────────┐
@@ -137,5 +158,28 @@ an interrupted migration rolls back cleanly:
 be empty only when it has an attachment. Attachments are validated before
 they are written and again when pages are read. The blob bytes live in the
 media cache directory (`<db path>-media/<hex digest>`), never in SQLite.
+
+### Part 4 (v3 → v4)
+
+```
+emotes     id PK (hub id), name, sha BLOB(32), size, creator_id
+reactions  message_id, user_id, name, channel_id, is_active, seq
+           PK (message_id, user_id, name)  WITHOUT ROWID
+           INDEX reactions_by_channel (channel_id, message_id)
+           INDEX reactions_by_seq (channel_id, seq)
+```
+
+* `db_apply_reaction` upserts with `WHERE excluded.seq > reactions.seq`, so
+  an older copy (a backfill arriving after the live event) never undoes a
+  newer change. Duplicates are no-ops.
+* Each channel's reaction sync watermark is `MAX(seq)`, computed when
+  channels load (`DbChannel.last_reaction_seq`). It is never stored
+  separately, so it cannot drift from the rows.
+* `db_load_reactions(channel, first_id, last_id, self)` aggregates active
+  rows per (message, name): the count, whether the local user is among them,
+  and names in the order first used (`MIN(seq)`). Every message page loads
+  the reactions for its id range, and a reactions-only refresh re-reads the
+  loaded window after a change.
+* Emote and reaction names are validated again when read.
 
 A database with a `user_version` newer than the client knows is refused.

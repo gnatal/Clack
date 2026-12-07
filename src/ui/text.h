@@ -6,6 +6,7 @@
 #include "clay.h"
 #include "core/err.h"
 #include "core/str.h"
+#include "ui/glyph_atlas.h"
 #include "ui/text_cache.h"
 
 // Font loading, measurement (for Clay) and drawing via SDL3_ttf.
@@ -31,6 +32,14 @@ Clay_Dimensions ui_text_measure(Clay_StringSlice text, Clay_TextElementConfig *c
 void ui_text_measure_px(UiText *text, uint16_t font_id, StrSlice str, float *out_w, float *out_h);
 // Draws at a physical-pixel position.
 void ui_text_draw_px(UiText *text, uint16_t font_id, StrSlice str, Clay_Color color, float x, float y);
+
+// Width of one word in logical points, through a small cache (rich text
+// measures every word of every visible message each frame).
+float ui_text_width_pt(UiText *text, uint16_t font_id, StrSlice str);
+// Line height of a font in logical points.
+float ui_text_line_height_pt(UiText *text, uint16_t font_id);
+// The color emoji atlas (owned by UiText; lives as long as the renderer).
+GlyphAtlas *ui_text_atlas(UiText *text);
 
 // Hit/miss counters for the shaped-text cache (diagnostics).
 TextCacheStats ui_text_cache_stats(const UiText *text);

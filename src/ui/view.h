@@ -8,11 +8,13 @@
 #include "core/str.h"
 #include "ui/app.h"
 #include "ui/hit.h"
+#include "ui/text.h"
 
 // Builds the whole Clay layout for one frame: channel sidebar, chat pane
 // (header, virtualized feed, composer), member list and any modal. Reads
 // AppState only; every temporary string is allocated from `frame`.
-Clay_RenderCommandArray ui_build_layout(const AppState *state, Arena *frame);
+// `text` measures rich text (message bodies with emoji) during layout.
+Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Arena *frame);
 
 // What the pointer is over in the most recent layout (call after
 // Clay_SetPointerState with the click position).

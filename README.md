@@ -3,7 +3,14 @@
 A lightweight native desktop chat client in C11 (SDL3 + Clay + SQLite +
 libsodium), built as an alternative to Electron chat apps.
 
-**Status:** Part 3 is done: images, audio, video and files can be attached
+**Status:** Part 4 is done: color emoji inline in messages (ZWJ sequences,
+skin tones, flags), right-to-left text, custom server emotes
+(`:party_parrot:`, animated GIF/APNG/WebP), an emoji picker, `:shortcode:`
+autocomplete and message reactions. See
+[`docs/text_rendering.md`](docs/text_rendering.md) and
+[`docs/protocol_v4.md`](docs/protocol_v4.md).
+
+Part 3: images, audio, video and files can be attached
 to messages. Attachments are sent over a separate data connection with
 progress, decoded off the UI thread, and kept in an LRU texture cache.
 Audio and video play inline. This builds on Part 2: a C hub server with
@@ -103,6 +110,9 @@ To chat across a LAN, start the hub without `--local` and use its IP address.
 | **Play** / click a video | Play or pause audio and video |
 | Click the progress bar | Seek |
 | **Save** | Save an attachment (asks where) |
+| Cmd/Ctrl+E, or `:)` next to the input | Emoji picker (the last tab holds custom emotes and **Add emote...**) |
+| Type `:` and 2+ letters | Shortcode suggestions: ↑ / ↓, Tab or Enter to insert, Escape to dismiss |
+| Hover a message, **+ React** | React with the picker; click a reaction chip to toggle yours |
 
 Channel names are normalized as you type them in the dialog: `#My Team`
 becomes `my-team`.
@@ -133,6 +143,19 @@ becomes `my-team`.
 --rate-per-sec <n>  Per-user refill rate (default 5)
 ```
 
+### Emoji load test (Part 4)
+
+```sh
+# Emoji-heavy posts (ZWJ, flags, RTL, jumbo) with reactions, plus 25
+# custom emotes registered from an image (<= 128x128, <= 64 frames, <= 256 KB)
+./build/release/clack_loadgen --bots 6 --channels 1 --emoji 1 \
+    --emote-file party.gif --emotes 25 --invite alice
+# Walls of 60 emotes per post: the "500 emotes on screen" benchmark
+./build/release/clack_loadgen --bots 4 --channels 1 --messages 30 --emoji 2 \
+    --emote-file party.gif --emotes 30 --invite alice --prefix wall
+./build/release/clack --name alice --channel wall-0 --bench-frames 600
+```
+
 ## Upgrading from Part 1 or Part 2
 
 A Part 1 history file opened with `--db` is migrated in place. The old
@@ -141,10 +164,16 @@ A database belongs to one account on one server: opening it with a different
 `--name` or `--server` is refused.
 
 Part 2 databases (client and hub) are migrated in place to add attachment
-columns. A Part 3 client cannot talk to a Part 2 hub (protocol v3), so
-upgrade the hub and the clients together.
+columns, and Part 3 databases gain the `emotes` and `reactions` tables.
+Each Part speaks a new protocol version (v4 for Part 4), so upgrade the hub
+and the clients together.
 
 ## Known limitations
+
+* Emoji in user and channel names show in monochrome (or as a box): only
+  message bodies, the composer, reactions, the picker and suggestions use
+  the color emoji path. Bidi is word-level (see
+  [`docs/text_rendering.md`](docs/text_rendering.md#8-known-limitations)).
 
 * **The session token is stored in the local database file** (mode 0600, the
   user's account only). Moving it to the OS keychain is Part 5. Until then,

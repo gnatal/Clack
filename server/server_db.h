@@ -80,4 +80,47 @@ ErrCode sdb_blob_visible(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES]
 ErrCode sdb_visit_messages_after(ServerDb *db, uint64_t channel_id, uint64_t after_id,
                                  uint32_t limit, SdbMessageVisitor visit, void *userdata);
 
+// --- Emotes and reactions (Part 4) ---
+
+typedef struct {
+    uint64_t id;
+    StrSlice name;
+    const uint8_t *sha256;  // ATTACH_SHA256_BYTES
+    uint64_t size;
+    uint64_t creator_id;
+} SdbEmote;
+
+typedef struct {
+    uint64_t seq;
+    uint64_t message_id;
+    uint64_t user_id;
+    StrSlice name;
+    bool is_active;
+} SdbReaction;
+
+typedef void (*SdbEmoteVisitor)(const SdbEmote *emote, void *userdata);
+// Return false to stop early. Rows arrive in ascending seq order.
+typedef bool (*SdbReactionVisitor)(const SdbReaction *reaction, void *userdata);
+
+ErrCode sdb_load_emotes(ServerDb *db, SdbEmoteVisitor visit, void *userdata);
+// ERR_ALREADY_EXISTS when the name is taken.
+ErrCode sdb_insert_emote(ServerDb *db, StrSlice name, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t size,
+                         uint64_t creator_id, int64_t now_ms, uint64_t *out_id);
+
+// The channel a message belongs to (*out_found false if no such message).
+ErrCode sdb_message_channel(ServerDb *db, uint64_t message_id, bool *out_found, uint64_t *out_channel_id);
+// Whether user_id currently reacts to the message with `name`.
+ErrCode sdb_reaction_is_active(ServerDb *db, uint64_t message_id, uint64_t user_id, StrSlice name,
+                               bool *out_active);
+// Distinct reaction names active on a message, and whether `name` is one.
+ErrCode sdb_reaction_names(ServerDb *db, uint64_t message_id, StrSlice name, uint32_t *out_distinct,
+                           bool *out_has_name);
+// Stores a reaction change (insert or update) with its sequence number.
+ErrCode sdb_set_reaction(ServerDb *db, uint64_t message_id, uint64_t user_id, StrSlice name,
+                         uint64_t channel_id, bool is_active, uint64_t seq);
+ErrCode sdb_max_reaction_seq(ServerDb *db, uint64_t *out_seq);
+// Reaction changes in a channel with seq > after_seq, oldest first.
+ErrCode sdb_visit_reactions_after(ServerDb *db, uint64_t channel_id, uint64_t after_seq, uint32_t limit,
+                                  SdbReactionVisitor visit, void *userdata);
+
 #endif

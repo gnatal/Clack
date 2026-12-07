@@ -16,7 +16,9 @@
 #include "ui/theme.h"
 #include "ui/view.h"
 
-#define FRAME_ARENA_BYTES      (1u * 1024u * 1024u)
+// Rich text layouts (runs for every visible message) live in the frame
+// arena next to Clay's strings.
+#define FRAME_ARENA_BYTES      (4u * 1024u * 1024u)
 // The feed is virtualized (only visible rows become elements), the member
 // list is capped at 200 rows and the sidebar at 256 channels, so 8192 leaves
 // ample headroom. Clay pre-allocates for these limits.
@@ -26,6 +28,8 @@
 #define IDLE_WAIT_MS           1000
 // While a video plays: often enough for 60 fps pictures and a smooth bar.
 #define PLAYBACK_WAIT_MS       5
+// Emoji still waiting for the per-frame rasterization budget.
+#define GLYPH_BACKLOG_WAIT_MS  1
 #define SCREENSHOT_DELAY_MS    1500
 // --bench-frames scrolls towards older messages this far per frame, so the
 // benchmark covers virtualization and history paging, not a still image.
@@ -50,6 +54,7 @@ typedef struct {
     uint32_t frames_rendered;
     Uint64 bench_start_ns;
     Uint64 bench_work_ns;  // Layout + draw submission, excluding present.
+    bool has_glyph_backlog;  // The last frame skipped emoji (raster budget).
 } MainCtx;
 
 // Runs on the network or storage thread: must stay thread-safe and non-blocking.
@@ -143,17 +148,17 @@ static void main_render_frame(MainCtx *m) {
         ui_feed_restore_anchor(app, app->feed_anchor, &m->frame);
     }
     app->feed_anchor.is_set = false;
-    Clay_RenderCommandArray commands = ui_build_layout(app, &m->frame);
+    Clay_RenderCommandArray commands = ui_build_layout(app, m->text, &m->frame);
     if (app->should_scroll_to_bottom) {
         // Content height is only known after layout: scroll, then lay out again.
         ui_feed_scroll_to_bottom();
-        commands = ui_build_layout(app, &m->frame);
+        commands = ui_build_layout(app, m->text, &m->frame);
         app->should_scroll_to_bottom = false;
     }
     Clay_Color bg = THEME_BG;
     SDL_SetRenderDrawColor(m->renderer, (Uint8)bg.r, (Uint8)bg.g, (Uint8)bg.b, 255);
     SDL_RenderClear(m->renderer);
-    ui_render(m->renderer, m->text, commands);
+    m->has_glyph_backlog = ui_render(m->renderer, m->text, commands);
     if (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms) {
         main_save_screenshot(m);
     }
@@ -220,6 +225,11 @@ static void main_bench_tick(MainCtx *m) {
              (double)m->bench_work_ns / 1e6 / (double)(target - 1),
              (unsigned long long)stats.hits, (unsigned long long)stats.misses,
              (unsigned long long)stats.evictions, stats.count);
+    GlyphAtlasStats atlas = glyph_atlas_stats(ui_text_atlas(m->text));
+    LOG_INFO("bench: glyph atlas rasterized=%llu cells=%u, %.1f draw calls and %.1f quads per frame",
+             (unsigned long long)atlas.rasterized, (unsigned)atlas.cells_used,
+             (double)atlas.draw_calls / (double)m->frames_rendered,
+             (double)atlas.quads / (double)m->frames_rendered);
     const MessageWindow *window = &m->app->window;
     LOG_INFO("bench: feed window holds %zu messages, ids %llu..%llu", window->count,
              (unsigned long long)mw_first_id(window), (unsigned long long)mw_last_id(window));
@@ -235,6 +245,16 @@ static void main_run_loop(MainCtx *m) {
         if (app_media_is_animating(m->app)) {
             wait_ms = PLAYBACK_WAIT_MS;  // Keep the clock and pictures moving.
         }
+        // Animated emotes on screen: sleep exactly until the next frame of
+        // the soonest one changes (still emotes cost nothing).
+        uint32_t emote_wait = app_emoji_next_frame_ms(m->app);
+        Uint64 emote_due_ms = (emote_wait == UINT32_MAX) ? UINT64_MAX : SDL_GetTicks() + emote_wait;
+        if (emote_wait < (uint32_t)wait_ms) {
+            wait_ms = (int)emote_wait;
+        }
+        if (m->has_glyph_backlog) {
+            wait_ms = GLYPH_BACKLOG_WAIT_MS;
+        }
         if (m->app->config.bench_frames > 0 || has_work) {
             wait_ms = 0;
         }
@@ -247,8 +267,9 @@ static void main_run_loop(MainCtx *m) {
         }
         atomic_store(&g_wake_pending, false);
         app_drain_events(m->app);
-        if (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms) {
-            m->app->needs_redraw = true;
+        bool is_animation_due = m->has_glyph_backlog || SDL_GetTicks() >= emote_due_ms;
+        if (is_animation_due || (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms)) {
+            m->app->needs_redraw = true;  // Animation, emoji backlog or screenshot.
         }
         if (m->app->needs_redraw) {
             m->app->needs_redraw = false;

@@ -9,13 +9,14 @@
 #include "core/err.h"
 #include "core/str.h"
 
-// Wire protocol v3: clients talk to a central hub (see docs/protocol_v3.md).
-// v3 adds file attachments: blobs move over a separate "data" connection in
-// chunks, and chat messages carry the attachment's metadata.
+// Wire protocol v4: clients talk to a central hub (see docs/protocol_v4.md).
+// v3 added file attachments: blobs move over a separate "data" connection in
+// chunks, and chat messages carry the attachment's metadata. v4 adds message
+// reactions and custom emotes (images registered under a :name:).
 // Every function here is pure: no sockets, no allocation, no globals.
 // All multi-byte integers are big-endian.
 
-#define PROTO_VERSION              3u
+#define PROTO_VERSION              4u
 #define PROTO_FRAME_HEADER_BYTES   4u
 // Hard cap checked BEFORE any buffering of the payload (CLAUDE.md §1).
 #define PROTO_MAX_FRAME_BYTES      65536u
@@ -56,6 +57,8 @@ typedef enum {
     PACKET_BLOB_PUT        = 0x07,  // Start an upload (data connection).
     PACKET_BLOB_CHUNK      = 0x08,  // Next piece of the upload (data connection).
     PACKET_BLOB_GET        = 0x09,  // Download a blob (data connection).
+    PACKET_REACT           = 0x0A,  // Add or remove your reaction to a message.
+    PACKET_EMOTE_ADD       = 0x0B,  // Register an uploaded image as a :name: emote.
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -68,6 +71,8 @@ typedef enum {
     PACKET_BLOB_PUT_DONE   = 0x49,  // Upload stored and its digest verified.
     PACKET_BLOB_DATA       = 0x4A,  // One piece of a download.
     PACKET_BLOB_ERROR      = 0x4B,  // An upload or download was refused.
+    PACKET_EMOTE           = 0x4C,  // A custom emote exists (bootstrap and live).
+    PACKET_REACTION        = 0x4D,  // A reaction was added or removed.
 } PacketType;
 
 // What an authenticated connection is for. A user's chat connection carries
@@ -92,6 +97,8 @@ typedef enum {
     PROTO_ERR_TOO_LARGE      = 9,  // Blob over ATTACH_MAX_BYTES.
     PROTO_ERR_BUSY           = 10, // One upload and one download per connection.
     PROTO_ERR_NO_SUCH_BLOB   = 11, // Unknown, or not visible to you (same reply).
+    PROTO_ERR_UNKNOWN_EMOJI  = 12, // Reaction name is no standard emoji or emote.
+    PROTO_ERR_EMOTE_EXISTS   = 13, // Emote name already registered.
 } ProtoError;
 
 // Decoded packets hold slices that point INTO the decoded buffer; copy them
@@ -119,7 +126,35 @@ typedef struct {
         struct {
             uint64_t channel_id;
             uint64_t after_id;  // 0 = from the beginning.
+            // Reaction changes already seen in this channel (0 = none).
+            uint64_t after_reaction_seq;
         } sync;
+        struct {
+            uint64_t channel_id;
+            uint64_t message_id;
+            StrSlice name;  // emoji_name_is_valid: a shortcode or emote name.
+            bool is_add;    // false = remove.
+        } react;
+        struct {
+            StrSlice name;  // emote_name_is_valid.
+            uint8_t sha256[PROTO_SHA256_BYTES];
+            uint64_t size;  // 1..EMOTE_MAX_BYTES
+        } emote_add;
+        struct {
+            uint64_t emote_id;
+            uint64_t creator_id;
+            StrSlice name;
+            uint8_t sha256[PROTO_SHA256_BYTES];
+            uint64_t size;
+        } emote;
+        struct {
+            uint64_t channel_id;
+            uint64_t message_id;
+            uint64_t user_id;
+            uint64_t seq;   // Per-hub, strictly increasing: dedupe and sync watermark.
+            StrSlice name;
+            bool is_active; // false: the user removed it.
+        } reaction;
         struct {
             uint64_t user_id;
             bool has_token;  // Only on first registration.
@@ -167,6 +202,7 @@ typedef struct {
         struct {
             uint64_t channel_id;
             uint64_t up_to_id;  // Last id in this page (or the request's after_id).
+            uint64_t up_to_reaction_seq;  // Reactions sent up to here.
             bool has_more;
         } sync_done;
         struct {

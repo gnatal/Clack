@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "core/emoji_data.h"
+
 static const uint8_t PROTO_MAGIC[4] = {'C', 'L', 'K', '1'};
 
 // --- Big-endian helpers -----------------------------------------------------
@@ -154,6 +156,8 @@ ErrCode proto_error_to_err(ProtoError code) {
     case PROTO_ERR_TOO_LARGE:      return ERR_TOO_LARGE;
     case PROTO_ERR_BUSY:           return ERR_BUSY;
     case PROTO_ERR_NO_SUCH_BLOB:   return ERR_NO_SUCH_BLOB;
+    case PROTO_ERR_UNKNOWN_EMOJI:  return ERR_UNKNOWN_EMOJI;
+    case PROTO_ERR_EMOTE_EXISTS:   return ERR_EMOTE_EXISTS;
     }
     return ERR_MALFORMED_PACKET;
 }
@@ -170,12 +174,14 @@ ProtoError proto_error_from_err(ErrCode err) {
     case ERR_TOO_LARGE:      return PROTO_ERR_TOO_LARGE;
     case ERR_BUSY:           return PROTO_ERR_BUSY;
     case ERR_NO_SUCH_BLOB:   return PROTO_ERR_NO_SUCH_BLOB;
+    case ERR_UNKNOWN_EMOJI:  return PROTO_ERR_UNKNOWN_EMOJI;
+    case ERR_EMOTE_EXISTS:   return PROTO_ERR_EMOTE_EXISTS;
     default:                 return PROTO_ERR_FORBIDDEN;
     }
 }
 
 static bool proto_error_is_known(uint8_t code) {
-    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_NO_SUCH_BLOB;
+    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_EMOTE_EXISTS;
 }
 
 // --- Frames -----------------------------------------------------------------
@@ -381,6 +387,27 @@ static bool proto_blob_packet_is_encodable(const Packet *p) {
     }
 }
 
+static bool proto_emoji_packet_is_encodable(const Packet *p) {
+    switch (p->type) {
+    case PACKET_REACT:
+        return p->data.react.channel_id != 0 && p->data.react.message_id != 0 &&
+               emoji_name_is_valid(p->data.react.name);
+    case PACKET_EMOTE_ADD:
+        return emote_name_is_valid(p->data.emote_add.name) && p->data.emote_add.size >= 1 &&
+               p->data.emote_add.size <= EMOTE_MAX_BYTES;
+    case PACKET_EMOTE:
+        return p->data.emote.emote_id != 0 && p->data.emote.creator_id != 0 &&
+               emote_name_is_valid(p->data.emote.name) && p->data.emote.size >= 1 &&
+               p->data.emote.size <= EMOTE_MAX_BYTES;
+    case PACKET_REACTION:
+        return p->data.reaction.channel_id != 0 && p->data.reaction.message_id != 0 &&
+               p->data.reaction.user_id != 0 && p->data.reaction.seq != 0 &&
+               emoji_name_is_valid(p->data.reaction.name);
+    default:
+        return false;
+    }
+}
+
 // Checks the semantic rules (valid names, non-zero ids, text bounds) before
 // anything is written, so we never emit a packet our own decoder would reject.
 static bool proto_packet_is_encodable(const Packet *p) {
@@ -416,6 +443,11 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_BLOB_DATA:
     case PACKET_BLOB_ERROR:
         return proto_blob_packet_is_encodable(p);
+    case PACKET_REACT:
+    case PACKET_EMOTE_ADD:
+    case PACKET_EMOTE:
+    case PACKET_REACTION:
+        return proto_emoji_packet_is_encodable(p);
     }
     return false;
 }
@@ -457,6 +489,40 @@ static void proto_write_blob_body(Writer *w, const Packet *p) {
     }
 }
 
+// Reactions and emotes, split out to keep proto_write_body short.
+static void proto_write_emoji_body(Writer *w, const Packet *p) {
+    switch (p->type) {
+    case PACKET_REACT:
+        writer_u64(w, p->data.react.channel_id);
+        writer_u64(w, p->data.react.message_id);
+        writer_name(w, p->data.react.name);
+        writer_u8(w, p->data.react.is_add ? 1u : 0u);
+        break;
+    case PACKET_EMOTE_ADD:
+        writer_name(w, p->data.emote_add.name);
+        writer_bytes(w, p->data.emote_add.sha256, PROTO_SHA256_BYTES);
+        writer_u64(w, p->data.emote_add.size);
+        break;
+    case PACKET_EMOTE:
+        writer_u64(w, p->data.emote.emote_id);
+        writer_u64(w, p->data.emote.creator_id);
+        writer_name(w, p->data.emote.name);
+        writer_bytes(w, p->data.emote.sha256, PROTO_SHA256_BYTES);
+        writer_u64(w, p->data.emote.size);
+        break;
+    case PACKET_REACTION:
+        writer_u64(w, p->data.reaction.channel_id);
+        writer_u64(w, p->data.reaction.message_id);
+        writer_u64(w, p->data.reaction.user_id);
+        writer_u64(w, p->data.reaction.seq);
+        writer_name(w, p->data.reaction.name);
+        writer_u8(w, p->data.reaction.is_active ? 1u : 0u);
+        break;
+    default:
+        break;
+    }
+}
+
 static void proto_write_message(Writer *w, const Packet *p) {
     writer_u64(w, p->data.message.message_id);
     writer_u64(w, p->data.message.channel_id);
@@ -490,6 +556,12 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_BLOB_ERROR:
         proto_write_blob_body(w, p);
         break;
+    case PACKET_REACT:
+    case PACKET_EMOTE_ADD:
+    case PACKET_EMOTE:
+    case PACKET_REACTION:
+        proto_write_emoji_body(w, p);
+        break;
     case PACKET_CREATE_CHANNEL:
         writer_name(w, p->data.create_channel.name);
         break;
@@ -505,6 +577,7 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_SYNC:
         writer_u64(w, p->data.sync.channel_id);
         writer_u64(w, p->data.sync.after_id);
+        writer_u64(w, p->data.sync.after_reaction_seq);
         break;
     case PACKET_WELCOME:
         writer_u64(w, p->data.welcome.user_id);
@@ -529,6 +602,7 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_SYNC_DONE:
         writer_u64(w, p->data.sync_done.channel_id);
         writer_u64(w, p->data.sync_done.up_to_id);
+        writer_u64(w, p->data.sync_done.up_to_reaction_seq);
         writer_u8(w, p->data.sync_done.has_more ? 1u : 0u);
         break;
     case PACKET_ERROR:
@@ -679,8 +753,8 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_BLOB_GET;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_BLOB_ERROR;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_EMOTE_ADD;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_REACTION;
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
 }
 
@@ -712,6 +786,18 @@ static bool reader_blob_chunk(Reader *r, Packet *p) {
     return reader_sha(r, p->data.blob_chunk.sha256) && reader_u64(r, &p->data.blob_chunk.offset) &&
            reader_chunk(r, &p->data.blob_chunk.data) &&
            proto_chunk_is_valid(p->data.blob_chunk.data, p->data.blob_chunk.offset, ATTACH_MAX_BYTES);
+}
+
+static bool reader_react(Reader *r, Packet *p) {
+    return reader_id(r, &p->data.react.channel_id) && reader_id(r, &p->data.react.message_id) &&
+           reader_name(r, &p->data.react.name) && emoji_name_is_valid(p->data.react.name) &&
+           reader_bool(r, &p->data.react.is_add);
+}
+
+static bool reader_emote_add(Reader *r, Packet *p) {
+    return reader_name(r, &p->data.emote_add.name) && emote_name_is_valid(p->data.emote_add.name) &&
+           reader_sha(r, p->data.emote_add.sha256) && reader_u64(r, &p->data.emote_add.size) &&
+           p->data.emote_add.size >= 1 && p->data.emote_add.size <= EMOTE_MAX_BYTES;
 }
 
 static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
@@ -746,7 +832,14 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
         }
         return reader_text(r, &p->data.send_text.text);
     case PACKET_SYNC:
-        ok = reader_id(r, &p->data.sync.channel_id) && reader_u64(r, &p->data.sync.after_id);
+        ok = reader_id(r, &p->data.sync.channel_id) && reader_u64(r, &p->data.sync.after_id) &&
+             reader_u64(r, &p->data.sync.after_reaction_seq);
+        break;
+    case PACKET_REACT:
+        ok = reader_react(r, p);
+        break;
+    case PACKET_EMOTE_ADD:
+        ok = reader_emote_add(r, p);
         break;
     default:
         break;
@@ -813,6 +906,20 @@ static bool proto_decode_blob_to_client(Reader *r, Packet *p) {
     }
 }
 
+static bool reader_emote(Reader *r, Packet *p) {
+    return reader_id(r, &p->data.emote.emote_id) && reader_id(r, &p->data.emote.creator_id) &&
+           reader_name(r, &p->data.emote.name) && emote_name_is_valid(p->data.emote.name) &&
+           reader_sha(r, p->data.emote.sha256) && reader_u64(r, &p->data.emote.size) &&
+           p->data.emote.size >= 1 && p->data.emote.size <= EMOTE_MAX_BYTES;
+}
+
+static bool reader_reaction(Reader *r, Packet *p) {
+    return reader_id(r, &p->data.reaction.channel_id) && reader_id(r, &p->data.reaction.message_id) &&
+           reader_id(r, &p->data.reaction.user_id) && reader_id(r, &p->data.reaction.seq) &&
+           reader_name(r, &p->data.reaction.name) && emoji_name_is_valid(p->data.reaction.name) &&
+           reader_bool(r, &p->data.reaction.is_active);
+}
+
 static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
     bool ok = false;
     switch (p->type) {
@@ -835,7 +942,13 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
         return proto_decode_message(r, p);
     case PACKET_SYNC_DONE:
         ok = reader_id(r, &p->data.sync_done.channel_id) && reader_u64(r, &p->data.sync_done.up_to_id) &&
-             reader_bool(r, &p->data.sync_done.has_more);
+             reader_u64(r, &p->data.sync_done.up_to_reaction_seq) && reader_bool(r, &p->data.sync_done.has_more);
+        break;
+    case PACKET_EMOTE:
+        ok = reader_emote(r, p);
+        break;
+    case PACKET_REACTION:
+        ok = reader_reaction(r, p);
         break;
     case PACKET_ERROR:
         ok = proto_decode_error_body(r, p);

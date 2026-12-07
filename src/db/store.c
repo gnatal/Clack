@@ -6,6 +6,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "core/emoji_data.h"
 #include "core/log.h"
 #include "core/queue.h"
 
@@ -15,6 +16,9 @@
 #define STORE_PUSH_WAIT_MS   100u
 #define STORE_MAX_BATCH      256u
 #define STORE_MAX_PAGE_ROWS  1000u
+// Reaction rows per page: every message at the per-message cap (20) would be
+// 20000; the hub enforces 20, so this only bounds a corrupted database.
+#define STORE_MAX_PAGE_REACTIONS 20000u
 
 typedef enum {
     STORE_CMD_UPSERT_USER,
@@ -24,6 +28,8 @@ typedef enum {
     STORE_CMD_SET_LAST_READ,
     STORE_CMD_SAVE_SESSION,
     STORE_CMD_LOAD_PAGE,
+    STORE_CMD_UPSERT_EMOTE,
+    STORE_CMD_APPLY_REACTION,
 } StoreCommandType;
 
 typedef struct {
@@ -58,6 +64,21 @@ typedef struct {
         struct {
             StorePage *page;  // Owned; filled in by the store thread.
         } page;
+        struct {
+            uint64_t id;
+            uint64_t creator_id;
+            char name[DB_MAX_NAME_BYTES + 1];
+            uint8_t sha256[ATTACH_SHA256_BYTES];
+            uint64_t size;
+        } emote;
+        struct {
+            uint64_t channel_id;
+            uint64_t message_id;
+            uint64_t user_id;
+            uint64_t seq;
+            char name[DB_MAX_NAME_BYTES + 1];
+            bool is_active;
+        } reaction;
     } data;
 } StoreCommand;
 
@@ -82,6 +103,7 @@ void store_page_free(StorePage **page) {
     }
     free((*page)->rows);
     free((*page)->text);
+    free((*page)->reactions);
     free(*page);
     *page = NULL;
 }
@@ -156,16 +178,60 @@ static void store_page_visit(const DbMessage *msg, void *userdata) {
     page->count++;
 }
 
-static void store_load_page(Store *store, StorePage *page) {
-    page->rows = calloc(page->limit, sizeof(StorePageRow));
-    if (page->rows == NULL) {
-        page->has_failed = true;
+static void store_reaction_visit(const DbReactionSummary *r, void *userdata) {
+    StorePage *page = userdata;
+    if (page->has_failed || page->reaction_count >= STORE_MAX_PAGE_REACTIONS || r->name.len > DB_MAX_NAME_BYTES) {
         return;
     }
-    ErrCode err = db_load_page(store->db, page->channel_id, page->kind, page->anchor_id, page->limit,
-                               store_page_visit, page);
+    if (page->reaction_count == page->reaction_cap) {
+        uint32_t cap = (page->reaction_cap == 0) ? 64u : page->reaction_cap * 2u;
+        StoreReactionRow *grown = realloc(page->reactions, (size_t)cap * sizeof(StoreReactionRow));
+        if (grown == NULL) {
+            page->has_failed = true;
+            return;
+        }
+        page->reactions = grown;
+        page->reaction_cap = cap;
+    }
+    StoreReactionRow *row = &page->reactions[page->reaction_count++];
+    memset(row, 0, sizeof(*row));
+    row->message_id = r->message_id;
+    memcpy(row->name, r->name.ptr, r->name.len);
+    row->count = r->count;
+    row->is_mine = r->is_mine;
+}
+
+// Reactions for the messages the page holds (or the requested range).
+static void store_load_page_reactions(Store *store, StorePage *page) {
+    if (!page->is_reactions_only) {
+        if (page->count == 0) {
+            return;
+        }
+        page->first_id = page->rows[0].id;
+        page->last_id = page->rows[page->count - 1u].id;
+    }
+    ErrCode err = db_load_reactions(store->db, page->channel_id, page->first_id, page->last_id,
+                                    page->self_user_id, store_reaction_visit, page);
     if (err != ERR_OK) {
         page->has_failed = true;
+    }
+}
+
+static void store_load_page(Store *store, StorePage *page) {
+    if (!page->is_reactions_only) {
+        page->rows = calloc(page->limit, sizeof(StorePageRow));
+        if (page->rows == NULL) {
+            page->has_failed = true;
+            return;
+        }
+        ErrCode err = db_load_page(store->db, page->channel_id, page->kind, page->anchor_id, page->limit,
+                                   store_page_visit, page);
+        if (err != ERR_OK) {
+            page->has_failed = true;
+        }
+    }
+    if (!page->has_failed) {
+        store_load_page_reactions(store, page);
     }
 }
 
@@ -207,6 +273,8 @@ static void store_command_release(StoreCommand *cmd) {
     case STORE_CMD_UPSERT_CHANNEL:
     case STORE_CMD_ADD_MEMBER:
     case STORE_CMD_SET_LAST_READ:
+    case STORE_CMD_UPSERT_EMOTE:
+    case STORE_CMD_APPLY_REACTION:
         break;
     }
 }
@@ -230,6 +298,17 @@ static ErrCode store_apply_message(Store *store, const StoreCommand *cmd) {
     return db_insert_message(store->db, &msg, store_wall_clock_ms(), &is_new);
 }
 
+static ErrCode store_apply_emote(Store *store, const StoreCommand *cmd) {
+    DbEmote emote = {
+        .id = cmd->data.emote.id,
+        .creator_id = cmd->data.emote.creator_id,
+        .name = str_from_cstr(cmd->data.emote.name),
+        .sha256 = cmd->data.emote.sha256,
+        .size = cmd->data.emote.size,
+    };
+    return db_upsert_emote(store->db, &emote);
+}
+
 static StrSlice store_named_slice(const StoreCommand *cmd) {
     return str_make(cmd->data.named.name, cmd->data.named.name_len);
 }
@@ -247,6 +326,11 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
         return db_set_last_read(store->db, cmd->data.last_read.channel_id,
                                 cmd->data.last_read.message_id);
     case STORE_CMD_SAVE_SESSION:   return db_save_session(store->db, cmd->data.session.session);
+    case STORE_CMD_UPSERT_EMOTE:   return store_apply_emote(store, cmd);
+    case STORE_CMD_APPLY_REACTION:
+        return db_apply_reaction(store->db, cmd->data.reaction.channel_id, cmd->data.reaction.message_id,
+                                 cmd->data.reaction.user_id, str_from_cstr(cmd->data.reaction.name),
+                                 cmd->data.reaction.is_active, cmd->data.reaction.seq);
     case STORE_CMD_LOAD_PAGE:
         store_load_page(store, cmd->data.page.page);
         store_deliver_page(store, cmd->data.page.page);
@@ -451,7 +535,7 @@ ErrCode store_save_session(Store *store, const DbSession *session) {
 }
 
 ErrCode store_request_page(Store *store, uint32_t request_id, uint64_t channel_id, DbPageKind kind,
-                           uint64_t anchor_id, uint32_t limit) {
+                           uint64_t anchor_id, uint32_t limit, uint64_t self_user_id) {
     if (store == NULL || channel_id == 0 || limit == 0 || limit > STORE_MAX_PAGE_ROWS) {
         return ERR_INVALID_ARG;
     }
@@ -467,6 +551,58 @@ ErrCode store_request_page(Store *store, uint32_t request_id, uint64_t channel_i
     page->kind = kind;
     page->anchor_id = anchor_id;
     page->limit = limit;
+    page->self_user_id = self_user_id;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_request_reactions(Store *store, uint32_t request_id, uint64_t channel_id, uint64_t first_id,
+                                uint64_t last_id, uint64_t self_user_id) {
+    if (store == NULL || channel_id == 0 || first_id > last_id) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_LOAD_PAGE;
+    cmd.data.page.page = calloc(1, sizeof(StorePage));
+    if (cmd.data.page.page == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    StorePage *page = cmd.data.page.page;
+    page->request_id = request_id;
+    page->is_reactions_only = true;
+    page->channel_id = channel_id;
+    page->first_id = first_id;
+    page->last_id = last_id;
+    page->self_user_id = self_user_id;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_upsert_emote(Store *store, const DbEmote *emote) {
+    if (store == NULL || emote == NULL || emote->sha256 == NULL || !emote_name_is_valid(emote->name)) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_UPSERT_EMOTE;
+    cmd.data.emote.id = emote->id;
+    cmd.data.emote.creator_id = emote->creator_id;
+    memcpy(cmd.data.emote.name, emote->name.ptr, emote->name.len);
+    memcpy(cmd.data.emote.sha256, emote->sha256, ATTACH_SHA256_BYTES);
+    cmd.data.emote.size = emote->size;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_apply_reaction(Store *store, uint64_t channel_id, uint64_t message_id, uint64_t user_id,
+                             StrSlice name, bool is_active, uint64_t seq) {
+    if (store == NULL || !emoji_name_is_valid(name)) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_APPLY_REACTION;
+    cmd.data.reaction.channel_id = channel_id;
+    cmd.data.reaction.message_id = message_id;
+    cmd.data.reaction.user_id = user_id;
+    cmd.data.reaction.seq = seq;
+    memcpy(cmd.data.reaction.name, name.ptr, name.len);
+    cmd.data.reaction.is_active = is_active;
     return store_push(store, &cmd);
 }
 

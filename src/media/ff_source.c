@@ -17,11 +17,11 @@
 // Notably absent: hls, concat, image2 with patterns, and anything that can
 // reference other files or URLs.
 static const char FF_FORMAT_WHITELIST[] =
-    "png_pipe,jpeg_pipe,gif,webp_pipe,mp3,aac,ogg,wav,flac,mov,matroska";
+    "png_pipe,jpeg_pipe,gif,webp_pipe,apng,webp_anim,mp3,aac,ogg,wav,flac,mov,matroska";
 
 // Decoders (codec->name) we let FFmpeg run.
 static const char FF_CODEC_WHITELIST[] =
-    "png,mjpeg,gif,webp,"
+    "png,mjpeg,gif,webp,apng,webp_anim,"
     "mp3float,mp3,aac,aac_fixed,vorbis,opus,libopus,flac,"
     "pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,"
     "h264,hevc,vp8,vp9,libvpx,libvpx-vp9,av1,libdav1d,mpeg4";

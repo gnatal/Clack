@@ -41,8 +41,13 @@ void media_result_release(MediaResult *result) {
     }
     switch (result->type) {
     case MEDIA_JOB_PREPARE_UPLOAD:
+    case MEDIA_JOB_PREPARE_EMOTE:
         bigbuf_free(result->data.prepared.bytes);
         result->data.prepared.bytes = NULL;
+        break;
+    case MEDIA_JOB_LOAD_EMOTE:
+    case MEDIA_JOB_STORE_EMOTE:
+        media_emote_free(&result->data.emote.frames);
         break;
     case MEDIA_JOB_LOAD:
     case MEDIA_JOB_STORE:
@@ -143,6 +148,65 @@ static ErrCode worker_read(MediaWorker *w, const MediaJob *job, MediaResult *out
                             &out->data.read.len);
 }
 
+// --- Custom emotes ---------------------------------------------------------
+
+static ErrCode worker_prepare_emote(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ErrCode err = media_read_file(job->path, EMOTE_MAX_BYTES, &bytes, &len);
+    if (err != ERR_OK) {
+        return err;
+    }
+    // Refuse anything other clients would refuse, before it is uploaded.
+    MediaEmote check = {0};
+    err = media_decode_emote((ByteSlice){bytes, len}, EMOTE_DISPLAY_PX, &check);
+    media_emote_free(&check);
+    if (err != ERR_OK) {
+        bigbuf_free(bytes);
+        return err;
+    }
+    Attachment att = {0};
+    att.size = len;
+    att.kind = ATTACH_KIND_IMAGE;
+    crypto_sha256((ByteSlice){bytes, len}, att.sha256);
+    attachment_set_name_from_path(&att, str_from_cstr(job->path));
+    if (media_cache_put_trusted(w->cache, att.sha256, (ByteSlice){bytes, len}) != ERR_OK) {
+        LOG_WARN("could not cache an emote upload");  // Not fatal: refetched later.
+    }
+    memcpy(out->sha256, att.sha256, sizeof(out->sha256));
+    memcpy(out->data.prepared.emote_name, job->emote_name, sizeof(out->data.prepared.emote_name));
+    out->data.prepared.emote_name[EMOJI_MAX_NAME_BYTES] = '\0';
+    out->data.prepared.attachment = att;
+    out->data.prepared.bytes = bytes;
+    return ERR_OK;
+}
+
+static ErrCode worker_load_emote(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ErrCode err = media_cache_read(w->cache, job->sha256, EMOTE_MAX_BYTES, &bytes, &len);
+    if (err == ERR_OK && len != job->size) {
+        err = ERR_NOT_FOUND;
+    }
+    if (err == ERR_OK) {
+        err = media_decode_emote((ByteSlice){bytes, len}, job->max_side, &out->data.emote.frames);
+    }
+    bigbuf_free(bytes);
+    return err;
+}
+
+static ErrCode worker_store_emote(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    if (job->bytes == NULL || job->size == 0 || job->size > EMOTE_MAX_BYTES) {
+        return ERR_TOO_LARGE;
+    }
+    ByteSlice data = {job->bytes, (size_t)job->size};
+    ErrCode err = media_cache_put(w->cache, job->sha256, data);  // Digest check.
+    if (err != ERR_OK) {
+        return err;
+    }
+    return media_decode_emote(data, job->max_side, &out->data.emote.frames);
+}
+
 static void worker_run_job(MediaWorker *w, const MediaJob *job, MediaResult *out) {
     out->type = job->type;
     memcpy(out->sha256, job->sha256, sizeof(out->sha256));
@@ -152,6 +216,9 @@ static void worker_run_job(MediaWorker *w, const MediaJob *job, MediaResult *out
     case MEDIA_JOB_STORE:          out->err = worker_store(w, job, out); break;
     case MEDIA_JOB_READ:           out->err = worker_read(w, job, out); break;
     case MEDIA_JOB_EXPORT:         out->err = media_cache_export(w->cache, job->sha256, job->path); break;
+    case MEDIA_JOB_PREPARE_EMOTE:  out->err = worker_prepare_emote(w, job, out); break;
+    case MEDIA_JOB_LOAD_EMOTE:     out->err = worker_load_emote(w, job, out); break;
+    case MEDIA_JOB_STORE_EMOTE:    out->err = worker_store_emote(w, job, out); break;
     }
 }
 

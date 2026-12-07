@@ -32,9 +32,26 @@ typedef struct {
     Attachment attachment;
 } StorePageRow;
 
-// One page of messages, ascending by id. Heap-owned; free with store_page_free.
+// Aggregated reactions on one message of a page (Part 4).
+typedef struct {
+    uint64_t message_id;
+    char name[DB_MAX_NAME_BYTES + 1];
+    uint32_t count;
+    bool is_mine;
+} StoreReactionRow;
+
+// One page of messages, ascending by id, with the reactions on them.
+// Heap-owned; free with store_page_free.
+//
+// A "reactions only" page (store_request_reactions) carries no messages: it
+// refreshes the reactions of messages first_id..last_id after a change, so
+// the database stays the single source of truth for counts.
 typedef struct {
     uint32_t request_id;
+    bool is_reactions_only;
+    uint64_t first_id;  // Reactions-only pages: the id range covered.
+    uint64_t last_id;
+    uint64_t self_user_id;
     uint64_t channel_id;
     DbPageKind kind;
     uint64_t anchor_id;
@@ -45,6 +62,9 @@ typedef struct {
     char *text;  // All author names and bodies, back to back.
     size_t text_len;
     size_t text_cap;
+    StoreReactionRow *reactions;  // Ascending by message id.
+    uint32_t reaction_count;
+    uint32_t reaction_cap;
 } StorePage;
 
 // Takes ownership of *db (set to NULL on success).
@@ -58,8 +78,16 @@ ErrCode store_add_member(Store *store, uint64_t channel_id, uint64_t user_id);
 ErrCode store_insert_message(Store *store, const DbMessage *msg);
 ErrCode store_set_last_read(Store *store, uint64_t channel_id, uint64_t message_id);
 ErrCode store_save_session(Store *store, const DbSession *session);
+// self_user_id marks reactions as "mine" in the result.
 ErrCode store_request_page(Store *store, uint32_t request_id, uint64_t channel_id, DbPageKind kind,
-                           uint64_t anchor_id, uint32_t limit);
+                           uint64_t anchor_id, uint32_t limit, uint64_t self_user_id);
+ErrCode store_request_reactions(Store *store, uint32_t request_id, uint64_t channel_id, uint64_t first_id,
+                                uint64_t last_id, uint64_t self_user_id);
+
+// --- Emotes and reactions (Part 4) ---
+ErrCode store_upsert_emote(Store *store, const DbEmote *emote);
+ErrCode store_apply_reaction(Store *store, uint64_t channel_id, uint64_t message_id, uint64_t user_id,
+                             StrSlice name, bool is_active, uint64_t seq);
 
 // UI thread: returns false when no page is ready. The caller owns *out_page.
 bool store_poll_page(Store *store, StorePage **out_page);

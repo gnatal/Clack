@@ -7,6 +7,7 @@
 
 #include "core/arena.h"
 #include "core/attachment.h"
+#include "core/emoji_data.h"
 #include "core/err.h"
 #include "core/str.h"
 #include "net/protocol.h"
@@ -30,6 +31,16 @@
 #define MW_MAX_MESSAGE_BYTES ((size_t)PROTO_MAX_TEXT_BYTES + 1u + PROTO_MAX_NAME_BYTES + 1u)
 #define MW_ARENA_BYTES ((size_t)MW_CAPACITY * MW_MAX_MESSAGE_BYTES + 4096u)
 
+// Distinct reaction names shown under one message (the hub enforces the same
+// cap, HUB_MAX_REACTIONS_PER_MESSAGE).
+#define MSG_MAX_REACTIONS 20u
+
+typedef struct {
+    char name[EMOJI_MAX_NAME_BYTES + 1];  // Shortcode or custom emote name.
+    uint32_t count;
+    bool is_mine;
+} MsgReaction;
+
 typedef struct {
     uint64_t id;
     uint64_t author_id;
@@ -38,6 +49,8 @@ typedef struct {
     int64_t sent_at_ms;
     bool has_attachment;
     Attachment attachment;  // Value type: no arena needed.
+    MsgReaction reactions[MSG_MAX_REACTIONS];  // In first-used order.
+    uint32_t reaction_count;
     // Layout cache, filled in after the row is drawn. 0 = never measured.
     float height;
     float height_width;  // Feed width the height was measured at.
@@ -77,5 +90,13 @@ MwInsertResult mw_insert(MessageWindow *window, const ChatMessage *msg, MwTrimSi
 int64_t mw_find(const MessageWindow *window, uint64_t id);
 uint64_t mw_first_id(const MessageWindow *window);  // 0 when empty.
 uint64_t mw_last_id(const MessageWindow *window);   // 0 when empty.
+
+// Reactions come from the database (store pages), never from counting live
+// events, so a refresh replaces them. Both invalidate the row's height.
+// Clears the reactions of every loaded message with first_id <= id <= last_id.
+void mw_clear_reactions(MessageWindow *window, uint64_t first_id, uint64_t last_id);
+// Appends one aggregated reaction to message `id` (ignored when the message
+// is not loaded, the name is invalid or the message is at its cap).
+void mw_add_reaction(MessageWindow *window, uint64_t id, StrSlice name, uint32_t count, bool is_mine);
 
 #endif

@@ -19,7 +19,20 @@ typedef enum {
     UI_HIT_MEDIA_PLAY,      // index = feed window row; play / pause.
     UI_HIT_MEDIA_SCRUB,     // index = row; fraction = position along the bar.
     UI_HIT_MEDIA_SAVE,      // index = row.
+    // Part 4: emoji.
+    UI_HIT_EMOJI_BUTTON,    // The composer's emoji button: toggles the picker.
+    UI_HIT_PICKER_PANEL,    // Inside the picker but on nothing clickable.
+    UI_HIT_PICKER_TAB,      // index = category (EMOJI_CAT_COUNT = custom emotes).
+    UI_HIT_PICKER_ITEM,     // index = UI_PICK_ITEM_* encoding below.
+    UI_HIT_PICKER_ADD_EMOTE,
+    UI_HIT_REACTION,        // index = row * UI_HIT_REACTION_STRIDE + reaction slot.
+    UI_HIT_ADD_REACTION,    // index = row: open the picker to react.
+    UI_HIT_AUTOCOMPLETE,    // index = suggestion.
 } UiHitKind;
+
+// Picker items: standard emoji index, or a custom emote index with this bit.
+#define UI_PICK_ITEM_CUSTOM_BIT 0x10000u
+#define UI_HIT_REACTION_STRIDE  32u
 
 typedef struct {
     UiHitKind kind;

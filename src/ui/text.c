@@ -2,6 +2,7 @@
 
 #include <SDL3_ttf/SDL_ttf.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "core/log.h"
 #include "ui/text_cache.h"
@@ -22,6 +23,19 @@ static const char *const FALLBACK_CANDIDATES[] = {
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
 };
 
+// Direct-mapped cache of word widths (physical pixels). Keys are compared in
+// full; longer strings are measured every time.
+#define WIDTH_CACHE_SLOTS     8192u
+#define WIDTH_CACHE_KEY_BYTES 40u
+
+typedef struct {
+    uint32_t hash;
+    uint8_t len;  // 0 = empty slot.
+    uint8_t font_id;
+    float width_px;
+    char bytes[WIDTH_CACHE_KEY_BYTES];
+} WidthSlot;
+
 typedef struct {
     TTF_Font *primary;
     TTF_Font *fallback;  // May be NULL.
@@ -32,6 +46,8 @@ struct UiText {
     TTF_TextEngine *engine;
     UiFont fonts[FONT_ID_COUNT];
     TextCache *cache;  // Shaped TTF_Text objects; must die before engine/fonts.
+    WidthSlot *widths;  // WIDTH_CACHE_SLOTS (heap).
+    GlyphAtlas *atlas;
     float density;
 };
 
@@ -111,6 +127,15 @@ ErrCode ui_text_create(SDL_Renderer *renderer, const char *font_path, float dens
     if (err != ERR_OK) {
         goto cleanup;
     }
+    text->widths = calloc(WIDTH_CACHE_SLOTS, sizeof(WidthSlot));
+    if (text->widths == NULL) {
+        err = ERR_OUT_OF_MEMORY;
+        goto cleanup;
+    }
+    err = glyph_atlas_create(renderer, &text->atlas);
+    if (err != ERR_OK) {
+        goto cleanup;
+    }
     err = ui_font_open(&text->fonts[FONT_ID_BODY], path, fallback, FONT_SIZE_BODY, density, false);
     if (err == ERR_OK) {
         err = ui_font_open(&text->fonts[FONT_ID_BOLD], path, fallback, FONT_SIZE_BODY, density, true);
@@ -136,6 +161,9 @@ void ui_text_destroy(UiText **text) {
     UiText *t = *text;
     // Cached TTF_Text objects reference the engine and fonts: free them first.
     text_cache_destroy(&t->cache);
+    glyph_atlas_destroy(&t->atlas);
+    free(t->widths);
+    t->widths = NULL;
     for (size_t i = 0; i < FONT_ID_COUNT; i++) {
         ui_font_close(&t->fonts[i]);
     }
@@ -158,6 +186,7 @@ ErrCode ui_text_set_density(UiText *text, float density) {
     // Cached texts would re-shape themselves lazily, but at the old metrics
     // until then; dropping them keeps measurement and drawing consistent.
     text_cache_clear(text->cache);
+    memset(text->widths, 0, WIDTH_CACHE_SLOTS * sizeof(WidthSlot));
     for (size_t i = 0; i < FONT_ID_COUNT; i++) {
         UiFont *font = &text->fonts[i];
         TTF_SetFontSize(font->primary, font->point_size * density);
@@ -236,6 +265,48 @@ void ui_text_draw_px(UiText *text, uint16_t font_id, StrSlice str, Clay_Color co
     if (!is_cached) {
         TTF_DestroyText(line);  // Too long to cache (e.g. a long draft).
     }
+}
+
+static uint32_t ui_text_hash(uint16_t font_id, StrSlice str) {
+    uint32_t h = 2166136261u ^ font_id;
+    for (size_t i = 0; i < str.len; i++) {
+        h ^= (uint8_t)str.ptr[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+float ui_text_width_pt(UiText *text, uint16_t font_id, StrSlice str) {
+    if (str.len == 0) {
+        return 0.0f;
+    }
+    uint16_t font_key = (font_id < FONT_ID_COUNT) ? font_id : FONT_ID_BODY;
+    bool is_cacheable = str.len <= WIDTH_CACHE_KEY_BYTES;
+    uint32_t hash = ui_text_hash(font_key, str);
+    WidthSlot *slot = &text->widths[hash & (WIDTH_CACHE_SLOTS - 1u)];
+    if (is_cacheable && slot->len == str.len && slot->hash == hash && slot->font_id == font_key &&
+        memcmp(slot->bytes, str.ptr, str.len) == 0) {
+        return slot->width_px / text->density;
+    }
+    float w = 0.0f;
+    float h = 0.0f;
+    ui_text_measure_px(text, font_key, str, &w, &h);
+    if (is_cacheable) {
+        slot->hash = hash;
+        slot->len = (uint8_t)str.len;
+        slot->font_id = (uint8_t)font_key;
+        slot->width_px = w;
+        memcpy(slot->bytes, str.ptr, str.len);
+    }
+    return w / text->density;
+}
+
+float ui_text_line_height_pt(UiText *text, uint16_t font_id) {
+    return (float)TTF_GetFontHeight(ui_text_font(text, font_id)) / text->density;
+}
+
+GlyphAtlas *ui_text_atlas(UiText *text) {
+    return text->atlas;
 }
 
 TextCacheStats ui_text_cache_stats(const UiText *text) {

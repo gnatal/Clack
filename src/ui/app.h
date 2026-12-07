@@ -10,6 +10,8 @@
 #include "media/worker.h"
 #include "net/transport.h"
 #include "ui/directory.h"
+#include "ui/emoji_search.h"
+#include "ui/emote_table.h"
 #include "ui/hit.h"
 #include "ui/input_edit.h"
 #include "ui/media_table.h"
@@ -42,6 +44,8 @@ typedef struct Store Store;
 // display density, never larger: extra pixels would only cost memory.
 #define APP_MEDIA_BOX_MAX_POINTS 400u
 #define APP_MAX_UPLOADS    4u
+// Rows in the `:shortcode` autocomplete popup.
+#define APP_EMOJI_MAX_SUGGESTIONS 8u
 
 typedef struct {
     char user_name[PROTO_MAX_NAME_BYTES + 1];
@@ -65,6 +69,7 @@ typedef enum {
     MODAL_NONE,
     MODAL_CREATE_CHANNEL,
     MODAL_INVITE,
+    MODAL_ADD_EMOTE,  // Name a custom emote, then pick its image file.
 } ModalKind;
 
 // Keeps the feed visually still when rows above the viewport change height
@@ -143,6 +148,16 @@ typedef struct {
     AppPlayback playback;
     uint32_t media_event_type;  // SDL user event carrying file dialog results.
 
+    // Emoji (Part 4, app_emoji.c).
+    EmoteTable emotes;
+    bool is_picker_open;
+    uint32_t picker_category;       // EmojiCategory, or EMOJI_CAT_COUNT for custom.
+    uint64_t picker_message_id;     // != 0: the picker adds a reaction to it.
+    uint32_t autocomplete_index;    // Highlighted suggestion.
+    size_t autocomplete_dismissed_at;  // ':' offset Esc closed (SIZE_MAX = none).
+    uint32_t reaction_request_id;
+    bool needs_reaction_refresh;    // Re-read reactions of the loaded window.
+
     Transport *transport;
     Store *store;
 } AppState;
@@ -194,5 +209,35 @@ void app_media_scrub(AppState *state, uint32_t row, float fraction);
 void app_media_save(AppState *state, uint32_t row);
 // True while something on screen animates (playback, progress).
 bool app_media_is_animating(const AppState *state);
+void app_media_pick_emote_file(AppState *state, StrSlice name);
+// Registers an upload in the composer's progress list (NULL when full).
+AppUpload *app_media_track_upload(AppState *state, const Attachment *att);
+bool app_media_submit_job(AppState *state, MediaJob *job);
+
+// Emoji (app_emoji.c): emotes, reactions, picker and autocomplete.
+ErrCode app_emoji_init(AppState *state);
+void app_emoji_shutdown(AppState *state);
+void app_emoji_on_net_event(AppState *state, NetEvent *evt);
+// Worker results for emote jobs.
+void app_emoji_on_media_result(AppState *state, MediaResult *result);
+// A fetched blob that belongs to an emote; returns true if it took it.
+bool app_emoji_on_blob(AppState *state, NetEvent *evt);
+void app_emoji_on_connection_change(AppState *state, bool is_online);
+// After each frame: loads emotes that were drawn, refreshes reactions.
+void app_emoji_after_layout(AppState *state, const FeedLayoutInfo *info);
+// Milliseconds until an animated emote on screen changes (UINT32_MAX: none).
+uint32_t app_emoji_next_frame_ms(const AppState *state);
+// Autocomplete suggestions for the `:partial` before the composer's cursor
+// (0 when none should show). *out_start (may be NULL): offset of the ':'.
+size_t app_emoji_suggestions(const AppState *state, EmojiMatch *out, size_t cap, size_t *out_start);
+void app_emoji_set_picker_category(AppState *state, uint32_t category);
+void app_emoji_toggle_reaction(AppState *state, uint32_t row, uint32_t slot);
+void app_emoji_pick_item(AppState *state, uint32_t item);
+void app_emoji_open_picker(AppState *state, uint64_t react_message_id);
+void app_emoji_close_picker(AppState *state);
+// Keyboard for the autocomplete popup; true when the key was used.
+bool app_emoji_handle_key(AppState *state, SDL_Keycode key);
+void app_emoji_accept_suggestion(AppState *state, uint32_t index);
+void app_emoji_submit_emote_name(AppState *state, StrSlice name);
 
 #endif

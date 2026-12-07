@@ -2,26 +2,35 @@
 
 #include <stdalign.h>
 
+#include "core/emoji_data.h"
 #include "ui/clay_util.h"
 #include "ui/render.h"
+#include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
 
-void input_bar_field(const InputEdit *edit, StrSlice placeholder, bool has_focus, Arena *frame) {
+void input_bar_field(const AppState *state, const InputEdit *edit, StrSlice placeholder, bool has_focus,
+                     Arena *frame) {
     UiCustom *custom = arena_alloc(frame, sizeof(UiCustom), alignof(UiCustom));
     if (custom == NULL) {
         return;
     }
-    custom->kind = UI_CUSTOM_INPUT_LINE;
+    *custom = (UiCustom){.kind = UI_CUSTOM_INPUT_LINE, .emotes = &state->emotes};
     custom->data.input_line.has_focus = has_focus;
     if (edit->len == 0) {
         custom->data.input_line.text = placeholder;
-        custom->data.input_line.cursor = 0;
         custom->data.input_line.is_placeholder = true;
     } else {
-        custom->data.input_line.text = input_edit_text(edit);
-        custom->data.input_line.cursor = edit->cursor;
-        custom->data.input_line.is_placeholder = false;
+        // Laid out as rich text so emoji show in color while typing; what
+        // was typed (":name:" included) is shown as is.
+        StrSlice text = input_edit_text(edit);
+        const RichLayout *layout = rich_view_layout(state, text, RICH_NO_WRAP, false, frame);
+        custom->data.input_line.text = text;
+        custom->data.input_line.layout = layout;
+        if (layout != NULL) {
+            RichStyle style = rich_view_style(state, false);
+            custom->data.input_line.caret_x = rich_text_caret_x(layout, text, edit->cursor, &style);
+        }
     }
     CLAY({
         .layout = {
@@ -83,17 +92,17 @@ static void input_bar_transfers(const AppState *state, Arena *frame) {
     }
 }
 
-static void input_bar_attach_button(void) {
+static void input_bar_square_button(const char *id, Clay_String label, bool is_active) {
     CLAY({
-        .id = CLAY_ID(INPUT_BAR_ATTACH_ID),
+        .id = Clay_GetElementId(clay_str(str_from_cstr(id))),
         .layout = {
             .sizing = {CLAY_SIZING_FIXED(THEME_INPUT_HEIGHT), CLAY_SIZING_FIXED(THEME_INPUT_HEIGHT)},
             .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = Clay_Hovered() ? THEME_BUTTON_HOVER : THEME_INPUT_BG,
+        .backgroundColor = (Clay_Hovered() || is_active) ? THEME_BUTTON_HOVER : THEME_INPUT_BG,
         .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
     }) {
-        CLAY_TEXT(CLAY_STRING("+"), CLAY_TEXT_CONFIG({
+        CLAY_TEXT(label, CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_BOLD,
             .fontSize = FONT_SIZE_BODY,
             .textColor = THEME_TEXT,
@@ -101,9 +110,65 @@ static void input_bar_attach_button(void) {
     }
 }
 
+static void input_bar_suggestion(const AppState *state, const EmojiMatch *match, uint32_t index,
+                                 bool is_selected, Arena *frame) {
+    StrSlice name = match->is_custom ? str_from_cstr(state->emotes.items[match->index].name)
+                                     : str_from_cstr(emoji_at(match->index)->name);
+    CLAY({
+        .id = CLAY_IDI(INPUT_BAR_SUGGESTION_ID, index),
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
+            .padding = {8, 8, 0, 0},
+            .childGap = 10,
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = (is_selected || Clay_Hovered()) ? THEME_ROW_ACTIVE : THEME_MODAL,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        rich_view_glyph_item(state, match->is_custom, match->index, 20.0f, frame);
+        CLAY_TEXT(clay_str(ui_frame_format(frame, ":%.*s:", (int)name.len, name.ptr)),
+                  CLAY_TEXT_CONFIG({.fontId = FONT_ID_BODY, .fontSize = FONT_SIZE_BODY, .textColor = THEME_TEXT}));
+        if (match->is_custom) {
+            CLAY_TEXT(CLAY_STRING("custom"), input_bar_small_text(THEME_TEXT_DIM));
+        }
+    }
+}
+
+// `:shortcode` suggestions, floating just above the composer.
+static void input_bar_autocomplete(const AppState *state, Arena *frame) {
+    EmojiMatch matches[APP_EMOJI_MAX_SUGGESTIONS];
+    size_t count = app_emoji_suggestions(state, matches, APP_EMOJI_MAX_SUGGESTIONS, NULL);
+    if (count == 0) {
+        return;
+    }
+    uint32_t selected = (state->autocomplete_index < count) ? state->autocomplete_index : 0u;
+    CLAY({
+        .id = CLAY_ID("Autocomplete"),
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(320), CLAY_SIZING_FIT(0)},
+            .padding = CLAY_PADDING_ALL(4),
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .childGap = 2,
+        },
+        .backgroundColor = THEME_MODAL,
+        .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+        .floating = {
+            .attachTo = CLAY_ATTACH_TO_PARENT,
+            .attachPoints = {.element = CLAY_ATTACH_POINT_LEFT_BOTTOM, .parent = CLAY_ATTACH_POINT_LEFT_TOP},
+            .offset = {THEME_PAD_L + THEME_INPUT_HEIGHT * 2 + THEME_PAD_S * 2, 0},
+            .zIndex = 5,
+        },
+    }) {
+        for (size_t i = 0; i < count; i++) {
+            input_bar_suggestion(state, &matches[i], (uint32_t)i, i == selected, frame);
+        }
+    }
+}
+
 void input_bar_layout(const AppState *state, Arena *frame) {
     CLAY({
-        .id = CLAY_ID("InputBar"),
+        .id = CLAY_ID(INPUT_BAR_ID),
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
             .padding = {THEME_PAD_L, THEME_PAD_L, THEME_PAD_S, THEME_PAD_L},
@@ -112,11 +177,14 @@ void input_bar_layout(const AppState *state, Arena *frame) {
         },
         .backgroundColor = THEME_BG,
     }) {
+        input_bar_autocomplete(state, frame);
         input_bar_transfers(state, frame);
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = THEME_PAD_S}}) {
-            input_bar_attach_button();
+            input_bar_square_button(INPUT_BAR_ATTACH_ID, CLAY_STRING("+"), false);
+            bool is_composer_picker = state->is_picker_open && state->picker_message_id == 0;
+            input_bar_square_button(INPUT_BAR_EMOJI_ID, CLAY_STRING(":)"), is_composer_picker);
             bool has_focus = state->modal == MODAL_NONE;
-            input_bar_field(&state->input, input_bar_placeholder(state, frame), has_focus, frame);
+            input_bar_field(state, &state->input, input_bar_placeholder(state, frame), has_focus, frame);
         }
     }
 }

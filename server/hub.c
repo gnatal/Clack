@@ -183,8 +183,11 @@ static ErrCode hub_load_state(Hub *hub) {
         err = hub_ensure_default_channel(hub);
     }
     if (err == ERR_OK) {
-        LOG_INFO("hub state: %u users, %u channels", (unsigned)hub->user_count,
-                 (unsigned)hub->channel_count);
+        err = hub_load_emotes(hub);
+    }
+    if (err == ERR_OK) {
+        LOG_INFO("hub state: %u users, %u channels, %u emotes", (unsigned)hub->user_count,
+                 (unsigned)hub->channel_count, (unsigned)hub->emote_count);
     }
     return err;
 }
@@ -469,7 +472,9 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     // Fixed tables: pages are only committed as rows are actually used.
     hub->users = calloc(HUB_MAX_USERS, sizeof(HubUser));
     hub->channels = calloc(HUB_MAX_CHANNELS, sizeof(HubChannel));
-    ErrCode err = (hub->users != NULL && hub->channels != NULL) ? ERR_OK : ERR_OUT_OF_MEMORY;
+    hub->emotes = calloc(EMOTE_MAX_COUNT, sizeof(HubEmote));
+    bool is_allocated = hub->users != NULL && hub->channels != NULL && hub->emotes != NULL;
+    ErrCode err = is_allocated ? ERR_OK : ERR_OUT_OF_MEMORY;
     if (err == ERR_OK) {
         err = sdb_open(config->db_path, &hub->db);
     }
@@ -533,6 +538,8 @@ void hub_destroy(Hub **hub_ptr) {
     hub->users = NULL;
     free(hub->channels);
     hub->channels = NULL;
+    free(hub->emotes);
+    hub->emotes = NULL;
     free(hub);
     *hub_ptr = NULL;
 }

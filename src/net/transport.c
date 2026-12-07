@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "core/bigbuf.h"
+#include "core/emoji_data.h"
 #include "core/log.h"
 #include "net/transport_internal.h"
 
@@ -62,6 +63,22 @@ ErrCode net_command_make_upload(uint64_t channel_id, const Attachment *attachmen
     NetCommand cmd = {0};
     cmd.type = NET_CMD_UPLOAD;
     cmd.data.upload.channel_id = channel_id;
+    cmd.data.upload.attachment = *attachment;
+    cmd.data.upload.bytes = *bytes;
+    *bytes = NULL;
+    *out_cmd = cmd;
+    return ERR_OK;
+}
+
+ErrCode net_command_make_emote_upload(StrSlice name, const Attachment *attachment, uint8_t **bytes,
+                                      NetCommand *out_cmd) {
+    if (out_cmd == NULL || bytes == NULL || *bytes == NULL || !emote_name_is_valid(name) ||
+        !attachment_is_valid(attachment) || attachment->size > EMOTE_MAX_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_UPLOAD;
+    memcpy(cmd.data.upload.emote_name, name.ptr, name.len);
     cmd.data.upload.attachment = *attachment;
     cmd.data.upload.bytes = *bytes;
     *bytes = NULL;
@@ -286,6 +303,25 @@ static ErrCode on_server_error(Transport *t, const Packet *p, NetEvent *evt) {
     return ERR_OK;
 }
 
+static void on_emoji_packet(const Packet *p, NetEvent *evt) {
+    if (p->type == PACKET_EMOTE) {
+        evt->type = NET_EVT_EMOTE;
+        evt->data.emote.emote_id = p->data.emote.emote_id;
+        evt->data.emote.creator_id = p->data.emote.creator_id;
+        net_copy_name(evt->data.emote.name, p->data.emote.name);
+        memcpy(evt->data.emote.sha256, p->data.emote.sha256, ATTACH_SHA256_BYTES);
+        evt->data.emote.size = p->data.emote.size;
+        return;
+    }
+    evt->type = NET_EVT_REACTION;
+    evt->data.reaction.channel_id = p->data.reaction.channel_id;
+    evt->data.reaction.message_id = p->data.reaction.message_id;
+    evt->data.reaction.user_id = p->data.reaction.user_id;
+    evt->data.reaction.seq = p->data.reaction.seq;
+    net_copy_name(evt->data.reaction.name, p->data.reaction.name);
+    evt->data.reaction.is_active = p->data.reaction.is_active;
+}
+
 static ErrCode on_packet(void *ctx, const Packet *p) {
     Transport *t = ctx;
     NetEvent evt = {0};
@@ -321,11 +357,18 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         evt.type = NET_EVT_SYNC_DONE;
         evt.data.sync_done.channel_id = p->data.sync_done.channel_id;
         evt.data.sync_done.up_to_id = p->data.sync_done.up_to_id;
+        evt.data.sync_done.up_to_reaction_seq = p->data.sync_done.up_to_reaction_seq;
         evt.data.sync_done.has_more = p->data.sync_done.has_more;
         break;
     case PACKET_ERROR:
         result = on_server_error(t, p, &evt);
         break;
+    case PACKET_EMOTE:
+    case PACKET_REACTION:
+        on_emoji_packet(p, &evt);
+        break;
+    case PACKET_REACT:
+    case PACKET_EMOTE_ADD:
     case PACKET_AUTH:
     case PACKET_CREATE_CHANNEL:
     case PACKET_INVITE:
@@ -376,6 +419,14 @@ static Packet command_to_packet(const NetCommand *cmd) {
         p.type = PACKET_SYNC;
         p.data.sync.channel_id = cmd->data.sync.channel_id;
         p.data.sync.after_id = cmd->data.sync.after_id;
+        p.data.sync.after_reaction_seq = cmd->data.sync.after_reaction_seq;
+        break;
+    case NET_CMD_REACT:
+        p.type = PACKET_REACT;
+        p.data.react.channel_id = cmd->data.react.channel_id;
+        p.data.react.message_id = cmd->data.react.message_id;
+        p.data.react.name = str_from_cstr(cmd->data.react.name);
+        p.data.react.is_add = cmd->data.react.is_add;
         break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
@@ -412,6 +463,7 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_CREATE_CHANNEL:
     case NET_CMD_INVITE:
     case NET_CMD_SYNC:
+    case NET_CMD_REACT:
         command_send_packet(t, cmd);
         break;
     case NET_CMD_DISCONNECT:

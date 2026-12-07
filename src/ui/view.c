@@ -6,10 +6,12 @@
 #include "ui/clay_util.h"
 #include "ui/components/channel_header.h"
 #include "ui/components/chat_feed.h"
+#include "ui/components/emoji_picker.h"
 #include "ui/components/input_bar.h"
 #include "ui/components/member_list.h"
 #include "ui/components/modals.h"
 #include "ui/components/sidebar.h"
+#include "ui/rich_view.h"
 #include "ui/theme.h"
 
 StrSlice ui_frame_format(Arena *frame, const char *fmt, ...) {
@@ -49,7 +51,8 @@ static void ui_chat_pane(const AppState *state, Arena *frame) {
 }
 
 // Three panes (Slack-style): channels | chat | members, plus any modal.
-Clay_RenderCommandArray ui_build_layout(const AppState *state, Arena *frame) {
+Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Arena *frame) {
+    rich_view_begin_frame(text);
     Clay_BeginLayout();
     CLAY({
         .id = CLAY_ID("Root"),
@@ -59,6 +62,7 @@ Clay_RenderCommandArray ui_build_layout(const AppState *state, Arena *frame) {
         sidebar_layout(state, frame);
         ui_chat_pane(state, frame);
         member_list_layout(state, frame);
+        emoji_picker_layout(state, frame);
         modals_layout(state, frame);
     }
     return Clay_EndLayout();
@@ -71,6 +75,31 @@ Clay_RenderCommandArray ui_build_layout(const AppState *state, Arena *frame) {
 static bool ui_id_is(Clay_ElementId id, const char *label) {
     // baseId is the hash of the label alone, before any CLAY_IDI index.
     return id.baseId == Clay_GetElementId(clay_str(str_from_cstr(label))).baseId;
+}
+
+// Part 4 elements: picker, reactions, autocomplete.
+static UiHit ui_hit_classify_emoji(Clay_ElementId id) {
+    UiHit hit = {.index = id.offset};
+    if (ui_id_is(id, INPUT_BAR_EMOJI_ID)) {
+        hit.kind = UI_HIT_EMOJI_BUTTON;
+    } else if (ui_id_is(id, EMOJI_PICKER_ITEM_ID)) {
+        hit.kind = UI_HIT_PICKER_ITEM;
+    } else if (ui_id_is(id, EMOJI_PICKER_TAB_ID)) {
+        hit.kind = UI_HIT_PICKER_TAB;
+    } else if (ui_id_is(id, EMOJI_PICKER_ADD_ID)) {
+        hit.kind = UI_HIT_PICKER_ADD_EMOTE;
+    } else if (ui_id_is(id, EMOJI_PICKER_ID)) {
+        hit.kind = UI_HIT_PICKER_PANEL;
+    } else if (ui_id_is(id, CHAT_FEED_REACTION_ID)) {
+        hit.kind = UI_HIT_REACTION;
+    } else if (ui_id_is(id, CHAT_FEED_ADD_REACTION_ID)) {
+        hit.kind = UI_HIT_ADD_REACTION;
+    } else if (ui_id_is(id, INPUT_BAR_SUGGESTION_ID)) {
+        hit.kind = UI_HIT_AUTOCOMPLETE;
+    } else {
+        hit.index = 0;
+    }
+    return hit;
 }
 
 static UiHit ui_hit_classify(Clay_ElementId id) {
@@ -101,6 +130,8 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
     } else if (ui_id_is(id, CHAT_FEED_MEDIA_SAVE_ID)) {
         hit.kind = UI_HIT_MEDIA_SAVE;
         hit.index = id.offset;
+    } else {
+        hit = ui_hit_classify_emoji(id);
     }
     return hit;
 }
@@ -127,7 +158,15 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_MEDIA_SAVE:
     case UI_HIT_CHANNEL:
     case UI_HIT_NEW_CHANNEL:
-    case UI_HIT_INVITE:         return 3;
+    case UI_HIT_INVITE:
+    case UI_HIT_EMOJI_BUTTON:
+    case UI_HIT_PICKER_TAB:
+    case UI_HIT_PICKER_ITEM:
+    case UI_HIT_PICKER_ADD_EMOTE:
+    case UI_HIT_REACTION:
+    case UI_HIT_ADD_REACTION:
+    case UI_HIT_AUTOCOMPLETE:   return 3;
+    case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
     case UI_HIT_MODAL_BACKDROP: return 1;
     case UI_HIT_NONE:           return 0;

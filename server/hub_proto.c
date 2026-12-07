@@ -164,7 +164,8 @@ static void hub_boot_members(Hub *hub, HubConn *conn) {
         conn->boot_j++;
     }
     if (conn->boot_i >= hub->channel_count) {
-        conn->boot_phase = BOOT_DONE;
+        conn->boot_phase = BOOT_EMOTES;
+        conn->boot_i = 0;
     }
 }
 
@@ -176,6 +177,7 @@ void hub_pump_bootstrap(Hub *hub, HubConn *conn) {
     case BOOT_USERS:    hub_boot_users(hub, conn); break;
     case BOOT_CHANNELS: hub_boot_channels(hub, conn); break;
     case BOOT_MEMBERS:  hub_boot_members(hub, conn); break;
+    case BOOT_EMOTES:   hub_boot_emotes(hub, conn); break;
     case BOOT_DONE:     break;
     }
 }
@@ -519,10 +521,21 @@ static ErrCode hub_handle_sync(Hub *hub, HubConn *conn, const Packet *p) {
     if (err != ERR_OK) {
         return err;
     }
+    // Reaction changes follow once every message is out, so a client never
+    // hears about a reaction on a message it does not have yet.
+    uint64_t reaction_seq = p->data.sync.after_reaction_seq;
+    if (!page.has_more) {
+        size_t left = (page.budget_bytes > page.used_bytes) ? page.budget_bytes - page.used_bytes : 0u;
+        err = hub_sync_reactions(hub, conn, channel_id, reaction_seq, left, &reaction_seq, &page.has_more);
+        if (err != ERR_OK) {
+            return err;
+        }
+    }
     Packet done = {0};
     done.type = PACKET_SYNC_DONE;
     done.data.sync_done.channel_id = channel_id;
     done.data.sync_done.up_to_id = page.last_id;
+    done.data.sync_done.up_to_reaction_seq = reaction_seq;
     done.data.sync_done.has_more = page.has_more;
     hub_send(conn, &done);
     if (!page.has_more) {
@@ -554,6 +567,8 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_SEND_TEXT:      return hub_handle_send_text(hub, conn, packet);
     case PACKET_SYNC:           return hub_handle_sync(hub, conn, packet);
     case PACKET_SEND_ATTACHMENT: return hub_handle_send_attachment(hub, conn, packet);
+    case PACKET_REACT:          return hub_handle_react(hub, conn, packet);
+    case PACKET_EMOTE_ADD:      return hub_handle_emote_add(hub, conn, packet);
     case PACKET_BLOB_PUT:
     case PACKET_BLOB_CHUNK:
     case PACKET_BLOB_GET:
@@ -569,6 +584,8 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_BLOB_PUT_DONE:
     case PACKET_BLOB_DATA:
     case PACKET_BLOB_ERROR:
+    case PACKET_EMOTE:
+    case PACKET_REACTION:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

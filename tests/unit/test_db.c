@@ -73,6 +73,7 @@ typedef struct {
     int count;
     uint32_t unread[4];
     uint64_t last_id[4];
+    uint64_t reaction_seq[4];
 } Channels;
 
 static void collect_channel(const DbChannel *ch, void *userdata) {
@@ -80,6 +81,7 @@ static void collect_channel(const DbChannel *ch, void *userdata) {
     if (c->count < 4) {
         c->unread[c->count] = ch->unread_count;
         c->last_id[c->count] = ch->last_message_id;
+        c->reaction_seq[c->count] = ch->last_reaction_seq;
     }
     c->count++;
 }
@@ -159,7 +161,7 @@ static void test_store_writes_then_pages(void) {
         CHECK(store_insert_message(store, &msg) == ERR_OK);
     }
     // A read queued after the writes must see all of them.
-    CHECK(store_request_page(store, 77, 3, DB_PAGE_LATEST, 0, 100) == ERR_OK);
+    CHECK(store_request_page(store, 77, 3, DB_PAGE_LATEST, 0, 100, 0) == ERR_OK);
     StorePage *page = NULL;
     for (int i = 0; i < 5000 && !store_poll_page(store, &page); i++) {
         usleep(1000);
@@ -229,6 +231,98 @@ static void test_attachment_roundtrip(void) {
     db_close(&db);
 }
 
+// --- Emotes and reactions (Part 4) ---------------------------------------------
+
+typedef struct {
+    int count;
+    uint64_t message_ids[8];
+    char names[8][33];
+    uint32_t counts[8];
+    bool is_mine[8];
+} Reactions;
+
+static void collect_reaction(const DbReactionSummary *r, void *userdata) {
+    Reactions *c = userdata;
+    if (c->count < 8) {
+        c->message_ids[c->count] = r->message_id;
+        snprintf(c->names[c->count], sizeof(c->names[0]), "%.*s", (int)r->name.len, r->name.ptr);
+        c->counts[c->count] = r->count;
+        c->is_mine[c->count] = r->is_mine;
+    }
+    c->count++;
+}
+
+static void react(DbContext *db, uint64_t message, uint64_t user, const char *name, bool is_active, uint64_t seq) {
+    CHECK(db_apply_reaction(db, 1, message, user, str_from_cstr(name), is_active, seq) == ERR_OK);
+}
+
+static void test_reactions_aggregate_and_respect_seq(void) {
+    DbContext *db = NULL;
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+    CHECK(db_upsert_channel(db, 1, str_from_cstr("general")) == ERR_OK);
+    insert(db, 10, 1, 2, "hello");
+    insert(db, 11, 1, 2, "again");
+    react(db, 10, 1, "heart", true, 1);
+    react(db, 10, 2, "heart", true, 2);
+    react(db, 10, 2, "+1", true, 3);
+    react(db, 11, 3, "party_parrot", true, 4);
+    react(db, 10, 3, "heart", true, 6);
+    // An older copy (backfill after live) must not undo a newer change.
+    react(db, 10, 3, "heart", false, 5);
+
+    Reactions got = {0};
+    CHECK(db_load_reactions(db, 1, 10, 11, 1, collect_reaction, &got) == ERR_OK);
+    CHECK(got.count == 3);
+    CHECK(got.message_ids[0] == 10 && strcmp(got.names[0], "heart") == 0 && got.counts[0] == 3 && got.is_mine[0]);
+    CHECK(strcmp(got.names[1], "+1") == 0 && got.counts[1] == 1 && !got.is_mine[1]);
+    CHECK(got.message_ids[2] == 11 && strcmp(got.names[2], "party_parrot") == 0);
+
+    // A newer removal applies; the reaction leaves the summary.
+    react(db, 11, 3, "party_parrot", false, 7);
+    memset(&got, 0, sizeof(got));
+    CHECK(db_load_reactions(db, 1, 11, 11, 1, collect_reaction, &got) == ERR_OK);
+    CHECK(got.count == 0);
+
+    // The channel row reports the highest seq seen (the sync watermark).
+    Channels channels = {0};
+    CHECK(db_load_channels(db, 1, collect_channel, &channels) == ERR_OK);
+    CHECK(channels.count == 1 && channels.reaction_seq[0] == 7);
+    db_close(&db);
+}
+
+typedef struct {
+    int count;
+    char names[4][33];
+    uint64_t sizes[4];
+} Emotes;
+
+static void collect_emote(const DbEmote *e, void *userdata) {
+    Emotes *c = userdata;
+    if (c->count < 4) {
+        snprintf(c->names[c->count], sizeof(c->names[0]), "%.*s", (int)e->name.len, e->name.ptr);
+        c->sizes[c->count] = e->size;
+    }
+    c->count++;
+}
+
+static void test_emotes_roundtrip(void) {
+    DbContext *db = NULL;
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+    uint8_t sha[32];
+    memset(sha, 0x11, sizeof(sha));
+    DbEmote e = {.id = 1, .creator_id = 2, .name = str_from_cstr("party_parrot"), .sha256 = sha, .size = 500};
+    CHECK(db_upsert_emote(db, &e) == ERR_OK);
+    CHECK(db_upsert_emote(db, &e) == ERR_OK);  // Bootstrap repeats on every login.
+    DbEmote bad = e;
+    bad.id = 2;
+    bad.name = str_from_cstr("smile");  // A standard emoji name is never an emote.
+    CHECK(db_upsert_emote(db, &bad) == ERR_INVALID_ARG);
+    Emotes got = {0};
+    CHECK(db_load_emotes(db, collect_emote, &got) == ERR_OK);
+    CHECK(got.count == 1 && strcmp(got.names[0], "party_parrot") == 0 && got.sizes[0] == 500);
+    db_close(&db);
+}
+
 static void test_invalid_args(void) {
     DbContext *db = NULL;
     CHECK(db_open(NULL, &db) == ERR_INVALID_ARG);
@@ -249,6 +343,8 @@ int main(void) {
     RUN_TEST(test_session_roundtrip_keeps_token);
     RUN_TEST(test_store_writes_then_pages);
     RUN_TEST(test_attachment_roundtrip);
+    RUN_TEST(test_reactions_aggregate_and_respect_seq);
+    RUN_TEST(test_emotes_roundtrip);
     RUN_TEST(test_invalid_args);
     return test_finish("db");
 }

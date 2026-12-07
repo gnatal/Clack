@@ -1,0 +1,213 @@
+# Text Rendering (Part 4: emoji and emotes)
+
+How a message body goes from bytes on the wire to pixels: sanitizing,
+grapheme clusters, bidi, wrapping, color emoji, custom emotes and the
+batched atlas they are drawn from.
+
+Code: `src/core/unicode.c` (clusters, bidi classes, sanitizer),
+`src/core/emoji_data.c` (shortcode table), `src/ui/rich_text.c` (layout,
+pure), `src/ui/rich_view.c` (Clay glue), `src/ui/glyph_atlas.c` and
+`src/ui/atlas_cache.c` (emoji atlas), `src/ui/emote_table.c` (emote
+textures), `src/media/emote_decode.c` (emote decoding), `src/ui/render.c`.
+
+## 1. Pipeline
+
+```
+network / disk ──► utf8_is_valid (protocol, db: invalid text never stored)
+                       │
+                       ▼
+               unicode_sanitize (app_display_text, at ingest into the window)
+                 · strip bidi controls (U+202A–202E, U+2066–2069, LRM/RLM/ALM)
+                 · ≤ 4 combining marks and ≤ 16 code points per cluster
+                 · U+2028/2029 → '\n'
+                       │
+                       ▼
+               rich_text_layout(text, width, style, frame arena)
+                 1. tokenize clusters → WORD / SPACE / NEWLINE / EMOJI / EMOTE
+                 2. bidi levels per paragraph (word granularity)
+                 3. greedy wrap in logical order, split over-long words
+                    at cluster boundaries (binary search on width)
+                 4. reorder each line visually, assign x; RTL lines right-aligned
+                       │
+                       ▼
+               Clay custom element (fixed size = layout width × height)
+                       │
+                       ▼
+               render.c: TEXT runs → SDL_ttf (HarfBuzz shapes inside a run)
+                         EMOJI runs → glyph atlas quad
+                         EMOTE runs → emote strip frame quad
+```
+
+`rich_text` is pure C with an injected `measure` callback. The unit tests
+(`tests/unit/test_rich_text.c`) lay out with a fake font where every code
+point is 10 units wide, so wrapping and bidi are checked exactly.
+
+## 2. Grapheme clusters
+
+`unicode_next_grapheme` / `unicode_prev_grapheme` implement the parts of
+UAX #29 that chat text needs:
+
+* CR LF stays together; Extend, SpacingMark and ZWJ attach to the cluster
+  before them.
+* `Extended_Pictographic (Extend* ZWJ Extended_Pictographic)*`: family and
+  profession emoji are one cluster.
+* Regional indicators pair up (flags); skin-tone modifiers and U+FE0F
+  attach; keycaps (`1️⃣`) and tag sequences (subdivision flags) too.
+* Hangul L/V/T syllable sequences.
+
+Every place that moves through text uses these: wrapping and word
+splitting, the composer's caret, Backspace and Delete (one press removes a
+whole family emoji or flag), and autocomplete replacement. A cluster is
+therefore never split on screen or in an edit.
+
+`unicode_cluster_is_emoji` decides color rendering. True for: a flag
+pair, a keycap, a pictograph with default emoji presentation, a pictograph
+followed by U+FE0F or a skin tone, and any ZWJ sequence. `©` and `™` stay
+text unless followed by U+FE0F.
+
+## 3. Bidirectional text
+
+Words, not characters, are the unit of reordering. This is a simplified
+UAX #9:
+
+| Rule | What it does here |
+| ---- | ----------------- |
+| P2/P3 | Paragraph direction = first strong word (`L` or `R`); default LTR |
+| W7 | Numbers after an `L` word become `L` (so "rev 2" stays in order) |
+| N1/N2 | Neutrals (spaces, punctuation, emoji) between two words of the same direction take that direction, else the paragraph's |
+| I1/I2 | Levels: paragraph 0 or 1; RTL words in an LTR paragraph get 1; numbers in RTL context get 2 |
+| L1 | Trailing whitespace takes the paragraph level |
+| L2 | Reverse runs from the highest level down, per line |
+
+Inside one word, SDL_ttf/HarfBuzz shapes and orders the glyphs (Arabic
+joining, Hebrew), guessing direction and script for each run. Because the
+layout only ever reorders whole words, the rendered order matches what was
+typed. Explicit embedding controls are not supported. They are removed by
+the sanitizer, because they are exactly the "Trojan Source" spoofing tool
+(`U+202E` makes `exe.txt` look like `txt.exe`).
+
+Tested cases: Hebrew and Arabic words inside English, a number after
+Hebrew, an RTL paragraph that wraps (right-aligned), and mixed text with
+emoji between the scripts.
+
+## 4. Color emoji: the glyph atlas
+
+SDL_ttf draws the body text. Color emoji fonts are bitmap fonts with fixed
+strikes (Apple Color Emoji: 20/32/40/48/64/96/160 px). Mixed into a text
+run, they come out at the wrong size and baseline, and shaping long mixed
+runs every frame is slow. So emoji are separate runs drawn from an atlas.
+
+* **Font fallback chain** (first that exists): Apple Color Emoji →
+  Noto Color Emoji (three common Linux paths) → Segoe UI Emoji. No color
+  font: emoji runs fall back to the text font's own glyph, if any.
+* **Rasterize once**: `TTF_RenderText_Blended(cluster)` at 64 pt. The
+  result is cropped to its alpha bounds, scaled to fit, and copied into a
+  64 px cell with a 1 px transparent border, so linear filtering never
+  bleeds between neighbours.
+* **Packing**: fixed cells, not a skyline packer. All emoji are square, so
+  fixed cells waste nothing and allocate in O(1). There are 2 pages of
+  2048 × 2048 RGBA, 32 × 32 cells each, for 2048 emoji (32 MiB of GPU
+  memory at most).
+* **Cache** (`atlas_cache.c`, pure and unit tested): the key is the cluster
+  UTF-8 (at most 64 bytes), hashed with FNV-1a into chained buckets. When
+  the atlas is full, the least recently drawn cell not used this frame is
+  reused. If every cell is in use this frame, the emoji falls back to text
+  for that frame.
+* **Budget**: at most 24 new rasterizations per frame. A burst of new emoji
+  (opening the picker) spreads over a few frames instead of stalling one,
+  and the main loop redraws until the backlog is empty.
+* **Batching**: every emoji and emote quad goes into one pool of up to
+  4096 quads. On flush, the pool is sorted by texture and each texture is
+  one `SDL_RenderGeometry` call. Glyph quads never overlap one another, so
+  reordering them is invisible. The renderer flushes before anything that
+  could cover a glyph or change the clip: rectangles, borders, images,
+  scissor changes and the composer's caret. Message rows therefore have no
+  background unless hovered.
+
+## 5. Custom emotes
+
+* **Name**: `[a-z0-9_+-]{1,32}` and not a standard shortcode
+  (`emote_name_is_valid`), so `:smile:` is never ambiguous. Names are
+  unique per hub.
+* **Upload limits** (`emoji_data.h`), enforced by the client before upload
+  (PREPARE_EMOTE decodes the file fully), by the hub (size, ownership,
+  name, count) and again by every decoder, because a hostile hub can serve
+  anything:
+
+  | Limit | Value |
+  | ----- | ----- |
+  | File size | 256 KiB |
+  | Width/height | 128 px, checked on the stream header **and** on every decoded frame |
+  | Frames | 64 (more = `ERR_TOO_LARGE`, nothing kept) |
+  | Formats | PNG, APNG, GIF, WebP (FFmpeg demuxer whitelist) |
+  | Emotes per hub | 512 |
+  | Frame delay | < 20 ms becomes 100 ms; capped at 10 s |
+
+* **Decoding**: on a worker thread, into one horizontal RGBA strip of 64 px
+  frames (`frame_count × 64` wide). An animated emote costs at most 1 MiB.
+  Each emote is one texture.
+* **Texture budget**: `EmoteTable` keeps at most 48 MiB of strips. Past
+  that, emotes not drawn this frame are released least recently used first,
+  and reloaded from the disk cache when they are drawn again.
+* **Animation**: all copies share one clock (`now % total_ms`), so a wall of
+  the same emote stays in step. The main loop sleeps exactly until the next
+  frame change of the soonest animated emote on screen. Still emotes cost
+  nothing while idle.
+* **Loading**: a drawn emote triggers LOAD_EMOTE (disk cache). If it is not
+  cached, the client fetches the blob over the data link, verifies its
+  digest and caches it (STORE_EMOTE). Several names may share one image:
+  one download serves all of them. Until the texture arrives, a quiet box
+  of the same size is drawn, so nothing moves.
+
+## 6. Shortcodes, picker, autocomplete, reactions
+
+* `:name:` in a message body becomes an emoji run (standard shortcodes,
+  `emoji_data.c`) or an emote run (registered names). Anything else stays
+  text, including `10:30:45`, URLs and unknown names.
+* **Jumbo**: a message of only 1–27 emoji or emotes (and whitespace) is
+  drawn at 34 pt.
+* **Composer**: the input line is a single rich-text line
+  (`RICH_NO_WRAP`). Emoji show in color while typing; `:name:` is shown as
+  typed. The caret position comes from `rich_text_caret_x`.
+* **Autocomplete** opens after `:` plus 2 characters, when the `:` starts
+  the text or follows whitespace. Prefix matches come before substring
+  matches, standard before custom. Keys: Up/Down, Tab or Enter to insert,
+  Esc to dismiss at that `:`.
+* **Picker**: Cmd/Ctrl+E or the `:)` button. It has category tabs, a
+  scrolling grid and a "Custom" tab with "Add emote...". Opened from a
+  message's "+ React" button, a pick toggles your reaction instead of
+  inserting.
+* **Reactions** are a closed vocabulary: standard shortcodes or registered
+  emote names, at most 20 distinct per message, validated by the hub. The
+  client never counts live events. Each change goes to SQLite (idempotent
+  by its hub-wide `seq`), and the loaded window's reactions are re-read
+  from the database at most once per frame. Chips wrap onto several lines;
+  your own are highlighted.
+
+## 7. Performance
+
+Measured with `clack_loadgen --emoji 2` (walls of 60 animated emotes,
+reactions on every third post) and `clack --bench-frames 600` on a 1200 ×
+760 pt window at 2× density (Apple M-series):
+
+| Build | Emote/emoji quads per frame | Draw calls per frame | Layout + draw | Frame interval |
+| ----- | --------------------------: | -------------------: | ------------: | -------------: |
+| Release | ~578 | ~129 | 0.75 ms | 8.3 ms (display-capped, 120 Hz) |
+| Debug (ASan + UBSan) | ~577 | ~129 | 2.8 ms | 8.3 ms |
+
+The draw calls come from one call per distinct texture per flush. The
+flushes are caused by the reaction-chip rectangles between rows.
+
+## 8. Known limitations
+
+* Clay's own `CLAY_TEXT` elements (names, labels, the sidebar) still use
+  plain SDL_ttf. An emoji in a user or channel name is drawn by the text
+  font, so it shows as a monochrome glyph or a box. Message bodies, the
+  composer, chips, the picker and autocomplete use the color path.
+* Bidi is word-level: explicit embeddings, mirrored brackets (`(` in RTL
+  text) and per-character reordering inside mixed-script words are not
+  handled.
+* Emotes are one texture each rather than an atlas, so N distinct emotes on
+  screen cost N draw calls per flush.
+* No animated WebP *encoder* exists on the test machine. The decoder accepts
+  `webp_anim`, but only GIF and APNG fixtures are in the test suite.

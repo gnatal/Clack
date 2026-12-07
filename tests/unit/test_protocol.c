@@ -1,6 +1,7 @@
 #include <sodium.h>
 #include <string.h>
 
+#include "core/emoji_data.h"
 #include "net/protocol.h"
 #include "test_util.h"
 
@@ -336,6 +337,91 @@ static void test_attachment_rejects_bad_fields(void) {
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
 }
 
+// --- Emoji (Part 4) ------------------------------------------------------------
+
+static void test_emoji_packets_roundtrip(void) {
+    uint8_t buf[256];
+    Packet in = {0};
+    Packet out = {0};
+    in.type = PACKET_REACT;
+    in.data.react.channel_id = 3;
+    in.data.react.message_id = 99;
+    in.data.react.name = str_from_cstr("+1");
+    in.data.react.is_add = true;
+    CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.type == PACKET_REACT && out.data.react.channel_id == 3 && out.data.react.message_id == 99);
+    CHECK(str_equals(out.data.react.name, str_from_cstr("+1")) && out.data.react.is_add);
+    // Client-to-server packets are refused in the other direction.
+    size_t len = 0;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
+
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_EMOTE_ADD;
+    in.data.emote_add.name = str_from_cstr("party_parrot");
+    memset(in.data.emote_add.sha256, 0xAB, sizeof(in.data.emote_add.sha256));
+    in.data.emote_add.size = EMOTE_MAX_BYTES;
+    CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.emote_add.size == EMOTE_MAX_BYTES && out.data.emote_add.sha256[0] == 0xAB);
+
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_EMOTE;
+    in.data.emote.emote_id = 5;
+    in.data.emote.creator_id = 6;
+    in.data.emote.name = str_from_cstr("blob-cat");
+    in.data.emote.size = 1;
+    CHECK(roundtrip(&in, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.emote.emote_id == 5 && out.data.emote.creator_id == 6);
+    CHECK(str_equals(out.data.emote.name, str_from_cstr("blob-cat")));
+
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_REACTION;
+    in.data.reaction.channel_id = 1;
+    in.data.reaction.message_id = 2;
+    in.data.reaction.user_id = 3;
+    in.data.reaction.seq = 0x0102030405060708ull;
+    in.data.reaction.name = str_from_cstr("heart");
+    in.data.reaction.is_active = false;
+    CHECK(roundtrip(&in, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.reaction.seq == in.data.reaction.seq && !out.data.reaction.is_active);
+}
+
+static void test_emoji_packets_reject_bad_fields(void) {
+    uint8_t buf[256];
+    size_t len = 0;
+    Packet in = {0};
+    Packet out = {0};
+    in.type = PACKET_REACT;
+    in.data.react.channel_id = 3;
+    in.data.react.message_id = 99;
+    const char *bad_names[] = {"", "Smile", "has space", "\xE2\x80\xAE_x", "123456789012345678901234567890123"};
+    for (size_t i = 0; i < sizeof(bad_names) / sizeof(bad_names[0]); i++) {
+        in.data.react.name = str_from_cstr(bad_names[i]);
+        CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    }
+    // A boolean byte must be 0 or 1.
+    in.data.react.name = str_from_cstr("smile");
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
+    buf[len - 1] = 2;
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_EMOTE_ADD;
+    in.data.emote_add.size = 100;
+    in.data.emote_add.name = str_from_cstr("smile");  // Standard names are taken.
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    in.data.emote_add.name = str_from_cstr("mine");
+    in.data.emote_add.size = 0;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    in.data.emote_add.size = (uint64_t)EMOTE_MAX_BYTES + 1u;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    // Same checks on the decode side: patch a valid encoding.
+    in.data.emote_add.size = 100;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
+    buf[len - 4] = 0xFF;  // Size field ends the packet: now far over the cap.
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+}
+
 static void test_blob_chunks_are_bounded(void) {
     static uint8_t buf[PROTO_MAX_PACKET_BYTES];
     static uint8_t data[PROTO_BLOB_CHUNK_BYTES + 1];
@@ -416,6 +502,8 @@ int main(void) {
     RUN_TEST(test_attachment_packets_roundtrip);
     RUN_TEST(test_attachment_rejects_bad_fields);
     RUN_TEST(test_blob_chunks_are_bounded);
+    RUN_TEST(test_emoji_packets_roundtrip);
+    RUN_TEST(test_emoji_packets_reject_bad_fields);
     RUN_TEST(test_encode_rejects_invalid_input);
     RUN_TEST(test_decode_rejects_malformed);
     RUN_TEST(test_decode_random_garbage);

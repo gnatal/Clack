@@ -12,6 +12,7 @@
 
 #include "core/bigbuf.h"
 #include "crypto/crypto.h"
+#include "core/emoji_data.h"
 #include "media/cache.h"
 #include "media/decode.h"
 #include "media/sniff.h"
@@ -178,6 +179,58 @@ static void test_bit_flipped_inputs_fail_gracefully(void) {
     }
 }
 
+// --- Custom emotes (Part 4) -----------------------------------------------------
+
+// Decodes a fixture as an emote at 64 px frames.
+static ErrCode decode_emote_fixture(const char *name, MediaEmote *out) {
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    if (!load_fixture(name, &bytes, &len)) {
+        return ERR_IO;
+    }
+    ErrCode err = media_decode_emote((ByteSlice){bytes, len}, EMOTE_DISPLAY_PX, out);
+    bigbuf_free(bytes);
+    return err;
+}
+
+static void test_emotes_decode_into_strips(void) {
+    MediaEmote still = {0};
+    CHECK(decode_emote_fixture("tiny.png", &still) == ERR_OK);
+    CHECK(still.frame_count == 1 && still.frame_px == EMOTE_DISPLAY_PX && still.pixels != NULL);
+    media_emote_free(&still);
+    CHECK(still.pixels == NULL);
+
+    const char *animated[] = {"emote_anim.gif", "emote_anim.apng"};
+    const uint32_t frames[] = {5, 4};
+    for (size_t i = 0; i < 2; i++) {
+        MediaEmote anim = {0};
+        CHECK(decode_emote_fixture(animated[i], &anim) == ERR_OK);
+        CHECK(anim.frame_count == frames[i]);
+        for (uint32_t f = 0; f < anim.frame_count; f++) {
+            CHECK(anim.delays_ms[f] >= 20 && anim.delays_ms[f] <= 10000);  // Clamped.
+        }
+        // The strip is frame_count squares side by side; its last pixel is in bounds.
+        size_t last = (size_t)anim.frame_px * anim.frame_count * anim.frame_px * 4u - 1u;
+        CHECK(anim.pixels != NULL && anim.pixels[last] <= 255);
+        media_emote_free(&anim);
+    }
+}
+
+static void test_emote_limits_are_enforced(void) {
+    MediaEmote out = {0};
+    // 200 x 200 is over EMOTE_MAX_SIDE, 80 frames over EMOTE_MAX_FRAMES.
+    CHECK(decode_emote_fixture("emote_big.png", &out) == ERR_TOO_LARGE && out.pixels == NULL);
+    CHECK(decode_emote_fixture("emote_many.gif", &out) == ERR_TOO_LARGE && out.pixels == NULL);
+    // The decompression bomb claims 100000 x 100000: refused before decoding.
+    CHECK(decode_emote_fixture("bomb.png", &out) != ERR_OK && out.pixels == NULL);
+    // Too many bytes is refused without looking inside.
+    static uint8_t big[EMOTE_MAX_BYTES + 1u];
+    CHECK(media_decode_emote((ByteSlice){big, sizeof(big)}, EMOTE_DISPLAY_PX, &out) == ERR_TOO_LARGE);
+    uint8_t junk[64] = {0};
+    CHECK(media_decode_emote((ByteSlice){junk, sizeof(junk)}, EMOTE_DISPLAY_PX, &out) != ERR_OK);
+    CHECK(media_decode_emote((ByteSlice){junk, sizeof(junk)}, 0, &out) == ERR_INVALID_ARG);
+}
+
 static void test_garbage_and_bad_args(void) {
     uint8_t zeros[4096] = {0};
     MediaImage image = {0};
@@ -303,6 +356,8 @@ int main(void) {
     RUN_TEST(test_fixtures_decode);
     RUN_TEST(test_decompression_bomb_is_refused);
     RUN_TEST(test_garbage_and_bad_args);
+    RUN_TEST(test_emotes_decode_into_strips);
+    RUN_TEST(test_emote_limits_are_enforced);
     RUN_TEST(test_truncated_inputs_fail_gracefully);
     RUN_TEST(test_bit_flipped_inputs_fail_gracefully);
     run_cache_tests();

@@ -9,6 +9,39 @@ static bool text_is(const char *expected) {
     return str_equals(input_edit_text(&g_edit), str_from_cstr(expected));
 }
 
+// Family (man ZWJ woman ZWJ girl) and a flag: one cluster each.
+#define FAMILY "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7"
+#define FLAG_BR "\xF0\x9F\x87\xA7\xF0\x9F\x87\xB7"
+#define THUMB_DARK "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBF"
+
+static void test_graphemes_are_never_split(void) {
+    input_edit_clear(&g_edit);
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("a" FAMILY FLAG_BR THUMB_DARK)));
+    CHECK(input_edit_move_left(&g_edit) && g_edit.cursor == g_edit.len - 8);  // Whole skin-toned thumb.
+    CHECK(input_edit_move_left(&g_edit) && g_edit.cursor == 1 + 18);          // Whole flag.
+    CHECK(input_edit_backspace(&g_edit));                                      // Whole family.
+    CHECK(text_is("a" FLAG_BR THUMB_DARK) && g_edit.cursor == 1);
+    CHECK(input_edit_delete(&g_edit));
+    CHECK(text_is("a" THUMB_DARK));
+}
+
+static void test_bidi_controls_are_dropped(void) {
+    input_edit_clear(&g_edit);
+    // U+202E (RIGHT-TO-LEFT OVERRIDE) and U+2066 (LRI) would reorder text.
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("ab\xE2\x80\xAE" "cd\xE2\x81\xA6!")));
+    CHECK(text_is("abcd!"));
+}
+
+static void test_delete_range(void) {
+    input_edit_clear(&g_edit);
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("hi :smi")));
+    CHECK(input_edit_delete_range(&g_edit, 3, g_edit.cursor));
+    CHECK(text_is("hi ") && g_edit.cursor == 3);
+    CHECK(!input_edit_delete_range(&g_edit, 3, 3));
+    CHECK(input_edit_delete_range(&g_edit, 1, 1000));  // Clamped to the text.
+    CHECK(text_is("h") && g_edit.cursor == 1);
+}
+
 static void test_insert_and_cursor_moves(void) {
     input_edit_clear(&g_edit);
     CHECK(input_edit_insert(&g_edit, str_from_cstr("hllo")));
@@ -70,5 +103,8 @@ int main(void) {
     RUN_TEST(test_rejects_and_sanitizes);
     RUN_TEST(test_capacity_truncates_on_boundary);
     RUN_TEST(test_trimmed);
+    RUN_TEST(test_graphemes_are_never_split);
+    RUN_TEST(test_bidi_controls_are_dropped);
+    RUN_TEST(test_delete_range);
     return test_finish("input_edit");
 }

@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "blob_store.h"
+#include "core/emoji_data.h"
 #include "hub.h"
 #include "net/link.h"
 #include "net/protocol.h"
@@ -31,6 +32,9 @@
 #define HUB_SYNC_PAGE_MESSAGES 256u
 // Data connections (blob transfers) a single user may hold open at once.
 #define HUB_MAX_DATA_CONNS_PER_USER 2u
+// Distinct reaction names on one message (Part 4). Bounds the reaction row a
+// client draws under each message and the work an abusive user can cause.
+#define HUB_MAX_REACTIONS_PER_MESSAGE 20u
 
 typedef struct {
     uint64_t id;
@@ -48,12 +52,22 @@ typedef struct {
     size_t name_len;
 } HubChannel;
 
+typedef struct {
+    uint64_t id;
+    uint64_t creator_id;
+    char name[EMOJI_MAX_NAME_BYTES + 1];
+    size_t name_len;
+    uint8_t sha256[ATTACH_SHA256_BYTES];
+    uint64_t size;
+} HubEmote;
+
 // After AUTH the hub streams the initial state in phases, a little at a time
 // as the transmit buffer drains (a large directory never blocks the loop).
 typedef enum {
     BOOT_USERS,     // Every user, with presence.
     BOOT_CHANNELS,  // Channels this user belongs to.
     BOOT_MEMBERS,   // Members of those channels.
+    BOOT_EMOTES,    // Custom emotes (hub-wide).
     BOOT_DONE,
 } BootPhase;
 
@@ -94,6 +108,9 @@ struct Hub {
     uint32_t user_count;
     HubChannel *channels;  // Sorted by id, HUB_MAX_CHANNELS capacity.
     uint32_t channel_count;
+    HubEmote *emotes;  // Registration order, EMOTE_MAX_COUNT capacity.
+    uint32_t emote_count;
+    uint64_t last_reaction_seq;  // Highest reaction seq handed out.
     HubConn *conns[HUB_MAX_CONNS];
     uint32_t conn_count;
 };
@@ -131,6 +148,17 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet);
 bool hub_take_token(Hub *hub, HubConn *conn, uint64_t channel_id);
 // Delivers a stored message to every synced member connection.
 void hub_fan_out_message(Hub *hub, int32_t channel_index, const Packet *message);
+
+// --- Emotes and reactions (hub_emoji.c) ---
+ErrCode hub_load_emotes(Hub *hub);
+ErrCode hub_handle_emote_add(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_react(Hub *hub, HubConn *conn, const Packet *packet);
+// Bootstrap phase BOOT_EMOTES.
+void hub_boot_emotes(Hub *hub, HubConn *conn);
+// Sends reaction changes in a channel after `after_seq` within `budget`
+// bytes. Returns the last seq sent (or after_seq) and whether more remain.
+ErrCode hub_sync_reactions(Hub *hub, HubConn *conn, uint64_t channel_id, uint64_t after_seq, size_t budget,
+                           uint64_t *out_last_seq, bool *out_has_more);
 
 // --- Blobs (hub_blob.c) ---
 ErrCode hub_handle_blob_packet(Hub *hub, HubConn *conn, const Packet *packet);

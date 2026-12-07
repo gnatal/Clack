@@ -23,6 +23,7 @@
 typedef enum {
     APP_PICK_UPLOAD = 1,  // SDL_Event.user.code values.
     APP_PICK_SAVE = 2,
+    APP_PICK_EMOTE = 3,
 } AppPickKind;
 
 // Travels from a dialog callback (any thread) to the UI thread in an SDL
@@ -32,6 +33,7 @@ typedef struct {
     uint32_t event_type;
     uint64_t channel_id;                  // Upload target.
     uint8_t sha256[ATTACH_SHA256_BYTES];  // Blob to save.
+    char emote_name[EMOJI_MAX_NAME_BYTES + 1];  // APP_PICK_EMOTE.
     char path[MEDIA_MAX_PATH_BYTES];
     bool has_path;
 } AppPick;
@@ -52,7 +54,7 @@ static const Attachment *app_media_row_attachment(const AppState *state, uint32_
     return &state->window.items[row].attachment;
 }
 
-static bool app_media_submit(AppState *state, MediaJob *job) {
+bool app_media_submit_job(AppState *state, MediaJob *job) {
     ErrCode err = media_worker_submit(state->media_worker, job);
     if (err != ERR_OK) {
         media_job_release(job);
@@ -79,7 +81,7 @@ static bool app_media_request_load(AppState *state, MediaEntry *entry) {
     job.size = entry->size;
     job.kind = entry->kind;
     job.max_side = app_media_box_max_side(state);
-    if (!app_media_submit(state, &job)) {
+    if (!app_media_submit_job(state, &job)) {
         return false;
     }
     entry->state = MEDIA_ENTRY_LOADING;
@@ -116,15 +118,34 @@ static AppUpload *app_media_find_upload(AppState *state, const uint8_t sha256[AT
 // Worker results
 // ===========================================================================
 
-static void app_media_on_prepared(AppState *state, MediaResult *result) {
-    const DirChannel *channel = dir_find_channel(&state->dir, result->data.prepared.channel_id);
-    const Attachment *att = &result->data.prepared.attachment;
+AppUpload *app_media_track_upload(AppState *state, const Attachment *att) {
     AppUpload *slot = NULL;
     for (size_t i = 0; i < APP_MAX_UPLOADS && slot == NULL; i++) {
         slot = state->uploads[i].is_active ? NULL : &state->uploads[i];
     }
-    if (channel == NULL || slot == NULL || state->conn_status != CONN_STATUS_ONLINE) {
-        app_notice(state, (slot == NULL) ? "Too many uploads at once; try again shortly."
+    if (slot != NULL) {
+        *slot = (AppUpload){.is_active = true, .total = att->size};
+        memcpy(slot->sha256, att->sha256, sizeof(slot->sha256));
+        memcpy(slot->name, att->name, sizeof(slot->name));
+    }
+    return slot;
+}
+
+static bool app_media_has_upload_slot(const AppState *state) {
+    for (size_t i = 0; i < APP_MAX_UPLOADS; i++) {
+        if (!state->uploads[i].is_active) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void app_media_on_prepared(AppState *state, MediaResult *result) {
+    const DirChannel *channel = dir_find_channel(&state->dir, result->data.prepared.channel_id);
+    const Attachment *att = &result->data.prepared.attachment;
+    bool has_slot = app_media_has_upload_slot(state);
+    if (channel == NULL || !has_slot || state->conn_status != CONN_STATUS_ONLINE) {
+        app_notice(state, !has_slot ? "Too many uploads at once; try again shortly."
                                          : "Not connected: the file was not sent.");
         return;
     }
@@ -138,9 +159,7 @@ static void app_media_on_prepared(AppState *state, MediaResult *result) {
         app_notice(state, "Could not send %s (%s).", att->name, err_str(err));
         return;
     }
-    *slot = (AppUpload){.is_active = true, .total = att->size};
-    memcpy(slot->sha256, att->sha256, sizeof(slot->sha256));
-    memcpy(slot->name, att->name, sizeof(slot->name));
+    app_media_track_upload(state, att);
 }
 
 // Turns a decoded thumbnail into a texture (UI thread: SDL rendering).
@@ -216,6 +235,11 @@ static void app_media_apply_result(AppState *state, MediaResult *result) {
         } else {
             app_notice(state, "Could not save the file (%s).", err_str(result->err));
         }
+        break;
+    case MEDIA_JOB_PREPARE_EMOTE:
+    case MEDIA_JOB_LOAD_EMOTE:
+    case MEDIA_JOB_STORE_EMOTE:
+        app_emoji_on_media_result(state, result);
         break;
     }
 }
@@ -303,7 +327,7 @@ void app_media_toggle_play(AppState *state, uint32_t row) {
     job.type = MEDIA_JOB_READ;
     memcpy(job.sha256, att->sha256, sizeof(job.sha256));
     job.size = att->size;
-    if (app_media_submit(state, &job)) {
+    if (app_media_submit_job(state, &job)) {
         pb->is_active = true;
         pb->is_loading = true;
         memcpy(pb->sha256, att->sha256, sizeof(pb->sha256));
@@ -369,6 +393,28 @@ void app_media_pick_file(AppState *state) {
                            false);
 }
 
+void app_media_pick_emote_file(AppState *state, StrSlice name) {
+    if (name.len == 0 || name.len > EMOJI_MAX_NAME_BYTES) {
+        return;
+    }
+    AppPick *pick = app_media_new_pick(state, APP_PICK_EMOTE);
+    if (pick == NULL) {
+        return;
+    }
+    memcpy(pick->emote_name, name.ptr, name.len);
+    static const SDL_DialogFileFilter filters[] = {{"Images", "png;gif;webp;apng"}};
+    SDL_ShowOpenFileDialog(app_media_dialog_done, pick, SDL_GetRenderWindow(state->renderer), filters, 1, NULL,
+                           false);
+}
+
+static void app_media_prepare_emote(AppState *state, const AppPick *pick) {
+    MediaJob job = {0};
+    job.type = MEDIA_JOB_PREPARE_EMOTE;
+    memcpy(job.emote_name, pick->emote_name, sizeof(job.emote_name));
+    memcpy(job.path, pick->path, sizeof(job.path));
+    app_media_submit_job(state, &job);
+}
+
 static void app_media_prepare(AppState *state, uint64_t channel_id, const char *path) {
     MediaJob job = {0};
     job.type = MEDIA_JOB_PREPARE_UPLOAD;
@@ -378,7 +424,7 @@ static void app_media_prepare(AppState *state, uint64_t channel_id, const char *
         app_notice(state, "That file path is too long.");
         return;
     }
-    if (app_media_submit(state, &job)) {
+    if (app_media_submit_job(state, &job)) {
         state->preparing_uploads++;
         state->needs_redraw = true;
     }
@@ -419,12 +465,14 @@ void app_media_on_user_event(AppState *state, const SDL_Event *event) {
     }
     if (pick->has_path && pick->kind == APP_PICK_UPLOAD) {
         app_media_prepare(state, pick->channel_id, pick->path);
+    } else if (pick->has_path && pick->kind == APP_PICK_EMOTE) {
+        app_media_prepare_emote(state, pick);
     } else if (pick->has_path && pick->kind == APP_PICK_SAVE) {
         MediaJob job = {0};
         job.type = MEDIA_JOB_EXPORT;
         memcpy(job.sha256, pick->sha256, sizeof(job.sha256));
         memcpy(job.path, pick->path, sizeof(job.path));
-        app_media_submit(state, &job);
+        app_media_submit_job(state, &job);
     }
     free(pick);
 }
@@ -462,7 +510,7 @@ static void app_media_on_fetched(AppState *state, NetEvent *evt) {
     job.max_side = app_media_box_max_side(state);
     job.bytes = evt->data.blob.bytes;
     evt->data.blob.bytes = NULL;  // Moves into the job (freed by submit on failure).
-    if (app_media_submit(state, &job)) {
+    if (app_media_submit_job(state, &job)) {
         entry->state = MEDIA_ENTRY_LOADING;
     } else {
         entry->state = MEDIA_ENTRY_NONE;

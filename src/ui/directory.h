@@ -37,6 +37,7 @@ typedef struct {
     uint64_t id;
     char name[PROTO_MAX_NAME_BYTES + 1];
     uint64_t last_message_id;  // Dedupe watermark: ids <= this are already stored.
+    uint64_t last_reaction_seq;  // Same for reaction changes (Part 4).
     uint64_t last_read_id;
     uint32_t unread_count;
     ChannelSyncState sync;

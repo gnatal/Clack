@@ -5,8 +5,10 @@
 #include <string.h>
 
 #include "core/log.h"
+#include "core/unicode.h"
 #include "db/db.h"
 #include "db/store.h"
+#include "ui/app_internal.h"
 #include "ui/view.h"
 
 // Heights within this many points count as unchanged (sub-pixel jitter).
@@ -52,11 +54,20 @@ void app_send_command(AppState *state, NetCommand *cmd) {
     }
 }
 
+StrSlice app_display_text(StrSlice text, char *buf, size_t cap) {
+    if (!unicode_needs_sanitize(text)) {
+        return text;
+    }
+    // Never longer than the input, so a PROTO_MAX_TEXT_BYTES buffer fits.
+    return str_make(buf, unicode_sanitize(text, buf, cap));
+}
+
 static void app_request_sync(AppState *state, DirChannel *channel, uint64_t after_id) {
     NetCommand cmd = {0};
     cmd.type = NET_CMD_SYNC;
     cmd.data.sync.channel_id = channel->id;
     cmd.data.sync.after_id = after_id;
+    cmd.data.sync.after_reaction_seq = channel->last_reaction_seq;
     channel->sync = CHANNEL_SYNC_IN_FLIGHT;
     app_send_command(state, &cmd);
 }
@@ -84,7 +95,7 @@ static void app_mark_read(AppState *state, DirChannel *channel) {
 static void app_request_page(AppState *state, DbPageKind kind, uint64_t anchor_id) {
     state->page_request_id++;
     ErrCode err = store_request_page(state->store, state->page_request_id, state->active_channel_id,
-                                     kind, anchor_id, APP_PAGE_SIZE);
+                                     kind, anchor_id, APP_PAGE_SIZE, state->self_user_id);
     state->is_page_pending = (err == ERR_OK);
     app_log_store_error(err);
 }
@@ -154,11 +165,13 @@ static void app_show_message(AppState *state, const NetEvent *evt, bool was_at_b
         window->has_newer = true;
         return;
     }
+    static char display[PROTO_MAX_TEXT_BYTES];  // UI thread only.
     ChatMessage msg = {0};
     msg.id = evt->data.message.message_id;
     msg.author_id = evt->data.message.author_id;
     msg.author = app_user_name(state, msg.author_id);
-    msg.body = str_make(evt->data.message.text, evt->data.message.text_len);
+    msg.body = app_display_text(str_make(evt->data.message.text, evt->data.message.text_len), display,
+                                sizeof(display));
     msg.sent_at_ms = evt->data.message.sent_at_ms;
     msg.has_attachment = evt->data.message.has_attachment;
     msg.attachment = evt->data.message.attachment;
@@ -199,6 +212,9 @@ static void app_on_sync_done(AppState *state, const NetEvent *evt) {
     if (channel == NULL) {
         return;
     }
+    if (evt->data.sync_done.up_to_reaction_seq > channel->last_reaction_seq) {
+        channel->last_reaction_seq = evt->data.sync_done.up_to_reaction_seq;
+    }
     if (evt->data.sync_done.has_more) {
         app_request_sync(state, channel, evt->data.sync_done.up_to_id);
     } else {
@@ -224,6 +240,12 @@ static void app_on_server_error(AppState *state, const NetEvent *evt) {
     case ERR_ALREADY_EXISTS:
         state->pending_channel[0] = '\0';
         app_notice(state, "A channel with that name already exists.");
+        break;
+    case ERR_EMOTE_EXISTS:
+        app_notice(state, "An emote with that name already exists.");
+        break;
+    case ERR_UNKNOWN_EMOJI:
+        app_notice(state, "The server does not know that emoji.");
         break;
     default:
         app_notice(state, "The server refused the request: %s.", err_str(code));
@@ -258,6 +280,11 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_WELCOME:
         app_on_welcome(state, evt);
         app_media_on_connection_change(state, true);
+        app_emoji_on_connection_change(state, true);
+        break;
+    case NET_EVT_EMOTE:
+    case NET_EVT_REACTION:
+        app_emoji_on_net_event(state, evt);
         break;
     case NET_EVT_USER: {
         StrSlice name = str_from_cstr(evt->data.user.name);
@@ -280,13 +307,17 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_DISCONNECTED:
         app_on_disconnected(state, evt);
         app_media_on_connection_change(state, false);
+        app_emoji_on_connection_change(state, false);
         break;
     case NET_EVT_TRANSFER_PROGRESS:
     case NET_EVT_UPLOAD_DONE:
     case NET_EVT_UPLOAD_FAILED:
     case NET_EVT_BLOB_FETCHED:
     case NET_EVT_BLOB_FAILED:
-        app_media_on_net_event(state, evt);  // May take ownership of fetched bytes.
+        // Emotes and attachments share blob downloads; each claims its own.
+        if (!app_emoji_on_blob(state, evt)) {
+            app_media_on_net_event(state, evt);  // May take ownership of fetched bytes.
+        }
         break;
     }
     state->needs_redraw = true;
@@ -297,6 +328,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
 // ===========================================================================
 
 static void app_merge_page(AppState *state, const StorePage *page, MwTrimSide side) {
+    static char display[PROTO_MAX_TEXT_BYTES];  // UI thread only.
     for (uint32_t i = 0; i < page->count; i++) {
         ChatMessage msg = {0};
         msg.id = page->rows[i].id;
@@ -305,7 +337,7 @@ static void app_merge_page(AppState *state, const StorePage *page, MwTrimSide si
         if (msg.author.len == 0) {
             msg.author = app_user_name(state, msg.author_id);
         }
-        msg.body = store_page_body(page, i);
+        msg.body = app_display_text(store_page_body(page, i), display, sizeof(display));
         msg.sent_at_ms = page->rows[i].sent_at_ms;
         msg.has_attachment = page->rows[i].has_attachment;
         msg.attachment = page->rows[i].attachment;
@@ -338,11 +370,20 @@ static void app_apply_page(AppState *state, const StorePage *page, Arena *scratc
         break;
     }
     }
+    app_emoji_apply_reactions(state, page);
 }
 
 static void app_drain_pages(AppState *state, Arena *scratch) {
     StorePage *page = NULL;
     while (store_poll_page(state->store, &page)) {
+        if (page->is_reactions_only) {
+            if (page->channel_id == state->active_channel_id && !page->has_failed) {
+                app_emoji_apply_reactions(state, page);
+                state->needs_redraw = true;
+            }
+            store_page_free(&page);
+            continue;
+        }
         bool is_current = page->request_id == state->page_request_id &&
                           page->channel_id == state->active_channel_id;
         if (is_current) {
@@ -401,6 +442,7 @@ static bool app_store_heights(AppState *state, const FeedLayoutInfo *info) {
 
 void app_feed_after_layout(AppState *state, const FeedLayoutInfo *info) {
     app_media_after_layout(state, info);
+    app_emoji_after_layout(state, info);
     if (app_store_heights(state, info)) {
         // Estimates were replaced by real heights: lay out again, keeping
         // either the bottom or the first visible message in place.
@@ -438,12 +480,20 @@ static void app_on_stored_channel(const DbChannel *row, void *userdata) {
         channel->last_message_id = row->last_message_id;
         channel->last_read_id = row->last_read_id;
         channel->unread_count = row->unread_count;
+        channel->last_reaction_seq = row->last_reaction_seq;
     }
 }
 
 static void app_on_stored_member(uint64_t channel_id, uint64_t user_id, void *userdata) {
     AppState *state = userdata;
     dir_add_member(&state->dir, channel_id, user_id);
+}
+
+static void app_on_stored_emote(const DbEmote *row, void *userdata) {
+    AppState *state = userdata;
+    if (emote_table_add(&state->emotes, row->id, row->name, row->sha256, row->size, row->creator_id) != ERR_OK) {
+        LOG_WARN("skipping a stored emote");
+    }
 }
 
 // A history file belongs to one account on one server: ids from another hub
@@ -486,6 +536,9 @@ static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWake
     }
     if (err == ERR_OK) {
         err = db_load_members(db, app_on_stored_member, state);
+    }
+    if (err == ERR_OK) {
+        err = db_load_emotes(db, app_on_stored_emote, state);
     }
     if (err == ERR_OK) {
         LOG_INFO("local cache: %zu users, %zu channels", state->dir.user_count,
@@ -549,6 +602,9 @@ ErrCode app_init(AppState *state, const AppConfig *config, SDL_Renderer *rendere
     if (err == ERR_OK) {
         err = mw_init(&state->window);
     }
+    if (err == ERR_OK) {
+        err = app_emoji_init(state);
+    }
     DbSession session = {0};
     if (err == ERR_OK) {
         err = app_open_storage(state, &session, wake_fn, wake_userdata);
@@ -575,6 +631,7 @@ void app_shutdown(AppState *state) {
     transport_stop(&state->transport);
     app_media_shutdown(state);
     store_stop(&state->store);
+    app_emoji_shutdown(state);
     mw_destroy(&state->window);
     dir_destroy(&state->dir);
 }

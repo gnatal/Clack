@@ -11,6 +11,9 @@
 #define CHAT_FEED_MEDIA_BOX_ID   "MediaBox"  // Picture area; plays videos.
 #define CHAT_FEED_MEDIA_SCRUB_ID "MediaScrub"
 #define CHAT_FEED_MEDIA_SAVE_ID  "MediaSave"
+// Reaction chips: CLAY_IDI(.., row * UI_HIT_REACTION_STRIDE + slot).
+#define CHAT_FEED_REACTION_ID     "Reaction"
+#define CHAT_FEED_ADD_REACTION_ID "AddReaction"  // CLAY_IDI(.., row), on hover.
 
 // Virtualized, scrollable message list for the loaded MessageWindow.
 // Consecutive messages from the same author within a few minutes share one

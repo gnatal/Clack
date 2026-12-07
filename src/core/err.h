@@ -40,6 +40,9 @@ typedef enum {
     ERR_BUSY,                // A transfer of that kind is already running.
     ERR_NO_SUCH_BLOB,        // Unknown blob, or one you may not download.
     ERR_UNSUPPORTED_FORMAT,  // Not a media format we decode.
+    // Emoji and emotes (Part 4).
+    ERR_UNKNOWN_EMOJI,       // Reaction name is no standard emoji or emote.
+    ERR_EMOTE_EXISTS,        // Emote name already registered.
 } ErrCode;
 
 // Human-readable name for logs and UI notices. Never returns NULL.

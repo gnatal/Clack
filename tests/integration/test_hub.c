@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include "core/bigbuf.h"
+#include "core/emoji_data.h"
 #include "crypto/crypto.h"
 #include "hub.h"
 #include "net/link.h"
@@ -136,6 +137,15 @@ typedef struct {
     ErrCode last_fetch_error;
     uint8_t *fetched;  // Last fetched blob (owned).
     uint64_t fetched_size;
+    uint64_t last_message_id;
+    // Emoji (Part 4).
+    uint32_t emotes_seen;
+    uint64_t last_emote_id;
+    uint32_t reactions_seen;
+    uint32_t reactions_active;  // Events with is_active, minus removals.
+    uint64_t last_reaction_seq;
+    char last_reaction_name[PROTO_MAX_NAME_BYTES + 1];
+    bool last_reaction_active;
 } Client;
 
 static int64_t now_ms(void) {
@@ -211,6 +221,7 @@ static void client_on_message(Client *c, const NetEvent *evt) {
         return;
     }
     ch->last_id = id;
+    c->last_message_id = id;
     ch->received++;
     ch->order_hash = (ch->order_hash ^ id) * 1099511628211ull;  // FNV-1a step.
 }
@@ -277,6 +288,21 @@ static void client_on_event(Client *c, NetEvent *evt) {
     case NET_EVT_BLOB_FAILED:
         c->fetches_failed++;
         c->last_fetch_error = evt->data.transfer.reason;
+        break;
+    case NET_EVT_EMOTE:
+        c->emotes_seen++;
+        c->last_emote_id = evt->data.emote.emote_id;
+        break;
+    case NET_EVT_REACTION:
+        c->reactions_seen++;
+        c->last_reaction_seq = evt->data.reaction.seq;
+        c->last_reaction_active = evt->data.reaction.is_active;
+        memcpy(c->last_reaction_name, evt->data.reaction.name, sizeof(c->last_reaction_name));
+        if (evt->data.reaction.is_active) {
+            c->reactions_active++;
+        } else if (c->reactions_active > 0) {
+            c->reactions_active--;
+        }
         break;
     case NET_EVT_SECURED:
     case NET_EVT_MEMBER:
@@ -900,6 +926,159 @@ static void test_attachment_upload_and_download(void) {
     runner_stop(&hub);
 }
 
+// --- Emotes and reactions (Part 4) -------------------------------------------
+
+static void client_react(Client *c, uint64_t channel_id, uint64_t message_id, const char *name, bool is_add) {
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_REACT;
+    cmd.data.react.channel_id = channel_id;
+    cmd.data.react.message_id = message_id;
+    snprintf(cmd.data.react.name, sizeof(cmd.data.react.name), "%s", name);
+    cmd.data.react.is_add = is_add;
+    client_command(c, &cmd);
+}
+
+static void client_add_emote(Client *c, const char *name, const Attachment *att, const uint8_t *data) {
+    uint8_t *copy = bigbuf_alloc((size_t)att->size);
+    CHECK(copy != NULL);
+    memcpy(copy, data, (size_t)att->size);
+    NetCommand cmd = {0};
+    CHECK(net_command_make_emote_upload(str_from_cstr(name), att, &copy, &cmd) == ERR_OK);
+    client_command(c, &cmd);
+}
+
+static bool cond_emote_everywhere(Client *cs, size_t n, const void *arg) {
+    uint32_t want = *(const uint32_t *)arg;
+    for (size_t i = 0; i < n; i++) {
+        if (cs[i].emotes_seen < want) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool cond_reactions_seen(Client *cs, size_t n, const void *arg) {
+    uint32_t want = *(const uint32_t *)arg;
+    for (size_t i = 0; i < n; i++) {
+        if (cs[i].reactions_seen < want) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool cond_first_errors(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    return cs[0].error_count >= *(const uint32_t *)arg;
+}
+
+static bool cond_first_has_message(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    (void)arg;
+    return cs[0].last_message_id != 0 && cs[1].last_message_id != 0;
+}
+
+static void test_custom_emotes(void) {
+    HubRunner hub = {0};
+    CHECK(runner_start(&hub, 100, 100));
+    Client cs[2];
+    connect_pair(cs, hub.port);
+    uint8_t data[4096];
+    crypto_random_bytes(data, sizeof(data));
+    Attachment att = make_attachment(data, sizeof(data), "parrot.gif");
+    client_add_emote(&cs[0], "party_parrot", &att, data);
+    uint32_t one = 1;
+    CHECK(wait_for(cs, 2, cond_emote_everywhere, &one));
+    CHECK(cs[1].last_emote_id == cs[0].last_emote_id);
+
+    // Emote blobs are visible to everyone, not only channel members.
+    client_fetch(&cs[1], &att);
+    CHECK(wait_for(cs, 2, cond_second_fetch_settled, &one));
+    CHECK(cs[1].fetches_done == 1 && cs[1].fetched_size == sizeof(data));
+
+    // Names are unique.
+    client_add_emote(&cs[0], "party_parrot", &att, data);
+    CHECK(wait_for(cs, 2, cond_first_errors, &one));
+    CHECK(cs[0].last_error == ERR_EMOTE_EXISTS);
+
+    // A client that connects later learns every emote at login.
+    Client late[1];
+    client_init(&late[0], "carol");
+    client_connect(&late[0], hub.port);
+    CHECK(wait_for(late, 1, cond_emote_everywhere, &one));
+    client_stop(&late[0]);
+    client_stop(&cs[0]);
+    client_stop(&cs[1]);
+    runner_stop(&hub);
+}
+
+// Alice posts in #general; returns its id.
+static uint64_t post_and_wait(Client cs[2], uint64_t channel_id) {
+    client_send(&cs[0], channel_id, "react to me");
+    CHECK(wait_for(cs, 2, cond_first_has_message, NULL));
+    CHECK(cs[0].last_message_id == cs[1].last_message_id);
+    return cs[0].last_message_id;
+}
+
+static void test_reactions_toggle_and_backfill(void) {
+    HubRunner hub = {0};
+    CHECK(runner_start(&hub, 200, 200));
+    Client cs[2];
+    connect_pair(cs, hub.port);
+    uint64_t general = client_channel_named(&cs[0], "general")->id;
+    uint64_t msg = post_and_wait(cs, general);
+
+    client_react(&cs[1], general, msg, "+1", true);
+    uint32_t want = 1;
+    CHECK(wait_for(cs, 2, cond_reactions_seen, &want));
+    CHECK(cs[0].last_reaction_active && strcmp(cs[0].last_reaction_name, "+1") == 0);
+    uint64_t first_seq = cs[0].last_reaction_seq;
+    CHECK(first_seq > 0);
+
+    // Adding again changes nothing; removing is seen by both, with a newer seq.
+    client_react(&cs[1], general, msg, "+1", true);
+    client_react(&cs[1], general, msg, "+1", false);
+    want = 2;
+    CHECK(wait_for(cs, 2, cond_reactions_seen, &want));
+    CHECK(!cs[0].last_reaction_active && cs[0].last_reaction_seq > first_seq);
+    CHECK(cs[0].reactions_seen == 2 && cs[1].reactions_seen == 2);
+
+    // Unknown names are refused; so is a message from another channel.
+    client_react(&cs[0], general, msg, "not_an_emoji", true);
+    uint32_t errors = 1;
+    CHECK(wait_for(cs, 2, cond_first_errors, &errors));
+    CHECK(cs[0].last_error == ERR_UNKNOWN_EMOJI);
+    client_create_channel(&cs[0], "other");
+    CHECK(wait_for(cs, 1, cond_owner_has, "other"));
+    client_react(&cs[0], client_channel_named(&cs[0], "other")->id, msg, "heart", true);
+    errors = 2;
+    CHECK(wait_for(cs, 2, cond_first_errors, &errors));
+    CHECK(cs[0].last_error == ERR_FORBIDDEN);
+
+    // Twenty distinct names per message, then the hub says no.
+    for (size_t i = 0; i < 21; i++) {
+        client_react(&cs[0], general, msg, emoji_at(i)->name, true);
+    }
+    errors = 3;
+    CHECK(wait_for(cs, 2, cond_first_errors, &errors));
+    CHECK(cs[0].last_error == ERR_LIMIT_REACHED);
+    want = 22;
+    CHECK(wait_for(cs, 2, cond_reactions_seen, &want));
+    CHECK(cs[1].reactions_active == 20);
+
+    // A client that syncs later gets the current reactions in its backfill.
+    Client late[1];
+    client_init(&late[0], "carol");
+    client_connect(&late[0], hub.port);
+    size_t one = 1;
+    CHECK(wait_for(late, 1, cond_all_synced, &one));
+    CHECK(late[0].reactions_active == 20);
+    client_stop(&late[0]);
+    client_stop(&cs[0]);
+    client_stop(&cs[1]);
+    runner_stop(&hub);
+}
+
 // Raw authenticated session for requests the transport would never send.
 typedef struct {
     bool is_welcomed;
@@ -1060,6 +1239,8 @@ int main(void) {
     RUN_TEST(test_attachment_upload_and_download);
     RUN_TEST(test_blob_access_control);
     RUN_TEST(test_data_link_rules);
+    RUN_TEST(test_custom_emotes);
+    RUN_TEST(test_reactions_toggle_and_backfill);
     RUN_TEST(test_offline_client_backfills_without_duplicates);
     RUN_TEST(test_fifty_clients_five_channels);
     return test_finish("hub");

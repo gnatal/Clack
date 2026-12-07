@@ -35,6 +35,8 @@ const char *err_str(ErrCode code) {
     case ERR_BUSY:                return "another transfer is in progress";
     case ERR_NO_SUCH_BLOB:        return "file not available";
     case ERR_UNSUPPORTED_FORMAT:  return "unsupported file format";
+    case ERR_UNKNOWN_EMOJI:       return "unknown emoji";
+    case ERR_EMOTE_EXISTS:        return "emote name taken";
     }
     return "unknown error";
 }

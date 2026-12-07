@@ -144,3 +144,30 @@ MwInsertResult mw_insert(MessageWindow *window, const ChatMessage *msg, MwTrimSi
     window->count++;
     return MW_INSERTED;
 }
+
+void mw_clear_reactions(MessageWindow *window, uint64_t first_id, uint64_t last_id) {
+    for (size_t i = mw_lower_bound(window, first_id); i < window->count && window->items[i].id <= last_id; i++) {
+        ChatMessage *msg = &window->items[i];
+        if (msg->reaction_count > 0) {
+            msg->reaction_count = 0;
+            msg->height = 0.0f;  // The reaction row disappears.
+        }
+    }
+}
+
+void mw_add_reaction(MessageWindow *window, uint64_t id, StrSlice name, uint32_t count, bool is_mine) {
+    int64_t index = mw_find(window, id);
+    if (index < 0 || count == 0 || !emoji_name_is_valid(name)) {
+        return;
+    }
+    ChatMessage *msg = &window->items[index];
+    if (msg->reaction_count >= MSG_MAX_REACTIONS) {
+        return;
+    }
+    MsgReaction *r = &msg->reactions[msg->reaction_count++];
+    memset(r, 0, sizeof(*r));
+    memcpy(r->name, name.ptr, name.len);
+    r->count = count;
+    r->is_mine = is_mine;
+    msg->height = 0.0f;
+}

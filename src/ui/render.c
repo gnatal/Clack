@@ -2,6 +2,10 @@
 
 #include "ui/theme.h"
 
+// Emoji and emote quads are batched (glyph_atlas.h). Anything that could
+// cover them or changes the clip flushes the batch first, so batching never
+// changes what ends up on top.
+
 #define CORNER_SEGMENTS 6
 #define ROUNDED_VERTS   (1 + 4 * (CORNER_SEGMENTS + 1))
 #define ROUNDED_INDICES (3 * 4 * (CORNER_SEGMENTS + 1))
@@ -9,7 +13,10 @@
 typedef struct {
     SDL_Renderer *renderer;
     UiText *text;
+    GlyphAtlas *atlas;
     float density;
+    uint64_t now_ms;     // One clock for every animated emote this frame.
+    bool needs_frame;    // Some emoji waited for the raster budget.
 } RenderCtx;
 
 static SDL_FRect render_to_px(const RenderCtx *ctx, Clay_BoundingBox box) {
@@ -62,6 +69,7 @@ static void render_rounded_rect(SDL_Renderer *renderer, SDL_FRect r, float radiu
 
 static void render_rectangle(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     const Clay_RectangleRenderData *data = &cmd->renderData.rectangle;
+    glyph_atlas_flush(ctx->atlas);
     SDL_FRect r = render_to_px(ctx, cmd->boundingBox);
     float radius = data->cornerRadius.topLeft * ctx->density;
     if (radius > 0.5f) {
@@ -74,6 +82,7 @@ static void render_rectangle(const RenderCtx *ctx, const Clay_RenderCommand *cmd
 
 static void render_border(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     const Clay_BorderRenderData *data = &cmd->renderData.border;
+    glyph_atlas_flush(ctx->atlas);
     SDL_FRect r = render_to_px(ctx, cmd->boundingBox);
     float d = ctx->density;
     render_set_color(ctx->renderer, data->color);
@@ -103,50 +112,130 @@ static void render_image(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     if (texture == NULL) {
         return;
     }
+    glyph_atlas_flush(ctx->atlas);
     SDL_FRect r = render_to_px(ctx, cmd->boundingBox);
     SDL_RenderTexture(ctx->renderer, texture, NULL, &r);
 }
 
 static void render_scissor_start(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
+    glyph_atlas_flush(ctx->atlas);
     SDL_FRect r = render_to_px(ctx, cmd->boundingBox);
     SDL_Rect clip = {(int)SDL_floorf(r.x), (int)SDL_floorf(r.y), (int)SDL_ceilf(r.w), (int)SDL_ceilf(r.h)};
     SDL_SetRenderClipRect(ctx->renderer, &clip);
 }
 
-// Draws text with a caret, scrolling horizontally so the caret stays visible.
-static void render_input_line(const RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
-    StrSlice text = custom->data.input_line.text;
-    size_t cursor = custom->data.input_line.cursor;
-    bool is_placeholder = custom->data.input_line.is_placeholder;
+// ===========================================================================
+// Emoji, emotes and rich text
+// ===========================================================================
 
-    float prefix_w = 0.0f;
-    float line_h = 0.0f;
-    ui_text_measure_px(ctx->text, FONT_ID_BODY, str_make(text.ptr, cursor), &prefix_w, &line_h);
-    float caret_w = THEME_CURSOR_WIDTH * ctx->density;
-    float scroll = 0.0f;
-    if (prefix_w + caret_w > box.w) {
-        scroll = prefix_w + caret_w - box.w;
+// Draws one frame of an emote strip into dst. False when it has no texture.
+static bool render_emote(RenderCtx *ctx, const EmoteTable *emotes, int32_t index, SDL_FRect dst) {
+    const Emote *emote = (emotes != NULL && index >= 0) ? emote_table_at_const(emotes, (size_t)index) : NULL;
+    if (emote == NULL || emote->texture == NULL || emote->frame_count == 0) {
+        return false;
     }
+    uint32_t frame = emote_frame_at(emote, ctx->now_ms, NULL);
+    float px = (float)emote->frame_px;
+    SDL_FRect src = {px * (float)frame, 0.0f, px, px};
+    glyph_atlas_queue_texture(ctx->atlas, emote->texture, src, dst);
+    return true;
+}
+
+static void render_emoji(RenderCtx *ctx, StrSlice cluster, SDL_FRect dst, Clay_Color fallback_color) {
+    bool needs_frame = false;
+    if (glyph_atlas_queue_emoji(ctx->atlas, cluster, dst, &needs_frame)) {
+        return;
+    }
+    ctx->needs_frame |= needs_frame;
+    if (!needs_frame) {
+        // No emoji font (or atlas full): the text font's own glyph, if any.
+        ui_text_draw_px(ctx->text, FONT_ID_BODY, cluster, fallback_color, dst.x, dst.y);
+    }
+}
+
+// One run of a rich layout; (ox, oy) is the layout origin in pixels.
+static void render_rich_run(RenderCtx *ctx, const UiCustom *custom, const RichRun *run, float ox, float oy,
+                            Clay_Color color) {
+    float d = ctx->density;
+    if (run->kind == RICH_RUN_SPACE) {
+        return;
+    }
+    if (run->kind == RICH_RUN_TEXT) {
+        float text_h = ui_text_line_height_pt(ctx->text, FONT_ID_BODY);
+        float y = run->y + (run->line_h - text_h) / 2.0f;
+        ui_text_draw_px(ctx->text, FONT_ID_BODY, run->text, color, ox + run->x * d, oy + y * d);
+        return;
+    }
+    float side = run->glyph_h;
+    SDL_FRect dst = {ox + (run->x + (run->w - side) / 2.0f) * d, oy + (run->y + (run->line_h - side) / 2.0f) * d,
+                     side * d, side * d};
+    if (run->kind == RICH_RUN_EMOJI) {
+        render_emoji(ctx, run->text, dst, color);
+    } else if (!render_emote(ctx, custom->emotes, (int32_t)run->emote_ref, dst)) {
+        // Loading (or unusable): a quiet box of the same size, so nothing moves
+        // when the picture arrives.
+        glyph_atlas_flush(ctx->atlas);
+        render_rounded_rect(ctx->renderer, dst, 4.0f * d, THEME_INPUT_BG);
+    }
+}
+
+static void render_rich_layout(RenderCtx *ctx, const UiCustom *custom, const RichLayout *layout, float ox,
+                               float oy, Clay_Color color) {
+    for (size_t i = 0; i < layout->count; i++) {
+        render_rich_run(ctx, custom, &layout->runs[i], ox, oy, color);
+    }
+}
+
+static void render_glyph(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
+    StrSlice cluster = custom->data.glyph.cluster;
+    if (custom->data.glyph.is_text) {
+        ui_text_draw_px(ctx->text, FONT_ID_SMALL, cluster, THEME_TEXT_DIM, box.x, box.y);
+        return;
+    }
+    if (custom->data.glyph.emote >= 0) {
+        if (!render_emote(ctx, custom->emotes, custom->data.glyph.emote, box)) {
+            glyph_atlas_flush(ctx->atlas);
+            render_rounded_rect(ctx->renderer, box, 4.0f * ctx->density, THEME_INPUT_BG);  // Loading.
+        }
+        return;
+    }
+    render_emoji(ctx, cluster, box, THEME_TEXT);
+}
+
+// Draws text with a caret, scrolling horizontally so the caret stays visible.
+static void render_input_line(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
+    const RichLayout *layout = custom->data.input_line.layout;
+    float d = ctx->density;
+    float line_h = ui_text_line_height_pt(ctx->text, FONT_ID_BODY) * d;
+    float caret_x = custom->data.input_line.caret_x * d;
+    float caret_w = THEME_CURSOR_WIDTH * d;
+    float scroll = (caret_x + caret_w > box.w) ? caret_x + caret_w - box.w : 0.0f;
     float y = box.y + (box.h - line_h) / 2.0f;
 
+    glyph_atlas_flush(ctx->atlas);
     SDL_Rect previous_clip = {0};
     bool had_clip = SDL_RenderClipEnabled(ctx->renderer);
     SDL_GetRenderClipRect(ctx->renderer, &previous_clip);
     SDL_Rect clip = {(int)box.x, (int)box.y, (int)SDL_ceilf(box.w), (int)SDL_ceilf(box.h)};
     SDL_SetRenderClipRect(ctx->renderer, &clip);
 
-    Clay_Color color = is_placeholder ? THEME_TEXT_DIM : THEME_TEXT;
-    ui_text_draw_px(ctx->text, FONT_ID_BODY, text, color, box.x - scroll, y);
+    if (layout != NULL) {
+        float layout_h = layout->height * d;
+        render_rich_layout(ctx, custom, layout, box.x - scroll, box.y + (box.h - layout_h) / 2.0f, THEME_TEXT);
+    } else {
+        Clay_Color color = custom->data.input_line.is_placeholder ? THEME_TEXT_DIM : THEME_TEXT;
+        ui_text_draw_px(ctx->text, FONT_ID_BODY, custom->data.input_line.text, color, box.x, y);
+    }
+    glyph_atlas_flush(ctx->atlas);
     if (custom->data.input_line.has_focus) {
-        SDL_FRect caret = {box.x + prefix_w - scroll, y, caret_w, line_h};
+        SDL_FRect caret = {box.x + caret_x - scroll, y, caret_w, line_h};
         render_set_color(ctx->renderer, THEME_CURSOR);
         SDL_RenderFillRect(ctx->renderer, &caret);
     }
-
     SDL_SetRenderClipRect(ctx->renderer, had_clip ? &previous_clip : NULL);
 }
 
-static void render_custom(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
+static void render_custom(RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     const UiCustom *custom = cmd->renderData.custom.customData;
     if (custom == NULL) {
         return;
@@ -156,11 +245,27 @@ static void render_custom(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     case UI_CUSTOM_INPUT_LINE:
         render_input_line(ctx, box, custom);
         break;
+    case UI_CUSTOM_RICH_TEXT:
+        if (custom->data.rich_text.layout != NULL) {
+            render_rich_layout(ctx, custom, custom->data.rich_text.layout, box.x, box.y,
+                               custom->data.rich_text.color);
+        }
+        break;
+    case UI_CUSTOM_GLYPH:
+        render_glyph(ctx, box, custom);
+        break;
     }
 }
 
-void ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray commands) {
-    RenderCtx ctx = {.renderer = renderer, .text = text, .density = ui_text_density(text)};
+bool ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray commands) {
+    RenderCtx ctx = {
+        .renderer = renderer,
+        .text = text,
+        .atlas = ui_text_atlas(text),
+        .density = ui_text_density(text),
+        .now_ms = SDL_GetTicks(),
+    };
+    glyph_atlas_begin_frame(ctx.atlas);
     for (int32_t i = 0; i < commands.length; i++) {
         const Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&commands, i);
         switch (cmd->commandType) {
@@ -168,10 +273,15 @@ void ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray com
         case CLAY_RENDER_COMMAND_TYPE_BORDER:        render_border(&ctx, cmd); break;
         case CLAY_RENDER_COMMAND_TYPE_TEXT:          render_text(&ctx, cmd); break;
         case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START: render_scissor_start(&ctx, cmd); break;
-        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END:   SDL_SetRenderClipRect(renderer, NULL); break;
+        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END:
+            glyph_atlas_flush(ctx.atlas);
+            SDL_SetRenderClipRect(renderer, NULL);
+            break;
         case CLAY_RENDER_COMMAND_TYPE_CUSTOM:        render_custom(&ctx, cmd); break;
         case CLAY_RENDER_COMMAND_TYPE_IMAGE:         render_image(&ctx, cmd); break;
         case CLAY_RENDER_COMMAND_TYPE_NONE:          break;
         }
     }
+    glyph_atlas_flush(ctx.atlas);
+    return ctx.needs_frame;
 }

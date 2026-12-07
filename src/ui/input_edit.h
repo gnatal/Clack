@@ -32,6 +32,9 @@ bool input_edit_move_left(InputEdit *edit);
 bool input_edit_move_right(InputEdit *edit);
 bool input_edit_move_home(InputEdit *edit);
 bool input_edit_move_end(InputEdit *edit);
+// Removes text[start, end) (both clamped to code point boundaries of the
+// current text) and puts the cursor at start.
+bool input_edit_delete_range(InputEdit *edit, size_t start, size_t end);
 
 StrSlice input_edit_text(const InputEdit *edit);
 StrSlice input_edit_before_cursor(const InputEdit *edit);

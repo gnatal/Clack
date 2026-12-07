@@ -67,6 +67,8 @@ add_library(clack_core STATIC
     src/core/log.c
     src/core/queue.c
     src/core/str.c
+    src/core/unicode.c
+    src/core/emoji_data.c
 )
 target_include_directories(clack_core PUBLIC src)
 target_link_libraries(clack_core PUBLIC Threads::Threads)
@@ -88,6 +90,7 @@ add_library(clack_media STATIC
     src/media/cache.c
     src/media/ff_source.c
     src/media/decode.c
+    src/media/emote_decode.c
     src/media/worker.c
     src/media/player.c
 )
@@ -111,6 +114,10 @@ add_library(clack_ui_logic STATIC
     src/ui/message_window.c
     src/ui/virtual_list.c
     src/ui/media_table.c
+    src/ui/rich_text.c
+    src/ui/atlas_cache.c
+    src/ui/emoji_search.c
+    src/ui/emote_table.c
 )
 # SDL is used only for SDL_murmur3_32 (no window/video code in this library).
 target_link_libraries(clack_ui_logic PUBLIC clack_core clack_net SDL3::SDL3)
@@ -131,6 +138,7 @@ add_library(clack_hub STATIC
     server/hub.c
     server/hub_proto.c
     server/hub_blob.c
+    server/hub_emoji.c
     server/blob_store.c
 )
 target_include_directories(clack_hub PUBLIC server)
@@ -158,7 +166,11 @@ add_executable(clack
     src/ui/view.c
     src/ui/app_input.c
     src/ui/app_media.c
+    src/ui/app_emoji.c
+    src/ui/glyph_atlas.c
+    src/ui/rich_view.c
     src/ui/components/chat_feed.c
+    src/ui/components/emoji_picker.c
     src/ui/components/channel_header.c
     src/ui/components/input_bar.c
     src/ui/components/member_list.c
@@ -188,6 +200,7 @@ clack_test(test_arena      tests/unit/test_arena.c      clack_core)
 clack_test(test_bigbuf     tests/unit/test_bigbuf.c     clack_core)
 clack_test(test_str        tests/unit/test_str.c        clack_core)
 clack_test(test_queue      tests/unit/test_queue.c      clack_core)
+clack_test(test_unicode    tests/unit/test_unicode.c    clack_core)
 clack_test(test_attachment tests/unit/test_attachment.c clack_core)
 clack_test(test_protocol   tests/unit/test_protocol.c   clack_net PkgConfig::SODIUM)
 clack_test(test_crypto     tests/unit/test_crypto.c     clack_crypto)
@@ -197,6 +210,10 @@ clack_test(test_text_cache tests/unit/test_text_cache.c clack_ui_logic)
 clack_test(test_directory  tests/unit/test_directory.c  clack_ui_logic)
 clack_test(test_message_window tests/unit/test_message_window.c clack_ui_logic)
 clack_test(test_virtual_list   tests/unit/test_virtual_list.c   clack_ui_logic)
+clack_test(test_rich_text      tests/unit/test_rich_text.c      clack_ui_logic)
+clack_test(test_atlas_cache    tests/unit/test_atlas_cache.c    clack_ui_logic)
+clack_test(test_emoji_search   tests/unit/test_emoji_search.c   clack_ui_logic)
+clack_test(test_emote_table    tests/unit/test_emote_table.c    clack_ui_logic)
 clack_test(test_rate_limit tests/unit/test_rate_limit.c clack_hub)
 clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net clack_crypto)
 set_tests_properties(test_hub PROPERTIES TIMEOUT 120)

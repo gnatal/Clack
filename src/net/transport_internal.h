@@ -26,6 +26,7 @@ typedef struct {
     UploadStage stage;
     uint64_t seq;  // FIFO order.
     uint64_t channel_id;
+    char emote_name[PROTO_MAX_NAME_BYTES + 1];  // Non-empty: EMOTE_ADD, not a post.
     Attachment attachment;
     uint8_t *bytes;  // Owned.
     uint64_t sent;

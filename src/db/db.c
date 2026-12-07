@@ -5,11 +5,12 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "core/emoji_data.h"
 #include "core/log.h"
 
 // Bump DB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define DB_SCHEMA_VERSION 3
+#define DB_SCHEMA_VERSION 4
 
 // v1 (Part 1): one peer-to-peer history table.
 static const char *const DB_SCHEMA_V1 =
@@ -72,6 +73,30 @@ static const char *const DB_SCHEMA_V3 =
     "ALTER TABLE messages ADD COLUMN att_name TEXT;"
     "PRAGMA user_version = 3;";
 
+// v4 (Part 4): custom emotes and the latest state of every reaction
+// (message, user, name) with the hub's sequence number. Removed reactions
+// stay as is_active = 0 rows so an older copy can never resurrect them.
+static const char *const DB_SCHEMA_V4 =
+    "CREATE TABLE emotes ("
+    "  id         INTEGER PRIMARY KEY,"
+    "  name       TEXT    NOT NULL,"
+    "  sha        BLOB    NOT NULL,"
+    "  size       INTEGER NOT NULL,"
+    "  creator_id INTEGER NOT NULL"
+    ");"
+    "CREATE TABLE reactions ("
+    "  message_id INTEGER NOT NULL,"
+    "  user_id    INTEGER NOT NULL,"
+    "  name       TEXT    NOT NULL,"
+    "  channel_id INTEGER NOT NULL,"
+    "  is_active  INTEGER NOT NULL,"
+    "  seq        INTEGER NOT NULL,"
+    "  PRIMARY KEY (message_id, user_id, name)"
+    ") WITHOUT ROWID;"
+    "CREATE INDEX reactions_by_channel ON reactions(channel_id, message_id);"
+    "CREATE INDEX reactions_by_seq ON reactions(channel_id, seq);"
+    "PRAGMA user_version = 4;";
+
 typedef enum {
     DB_STMT_UPSERT_USER,
     DB_STMT_UPSERT_CHANNEL,
@@ -86,6 +111,10 @@ typedef enum {
     DB_STMT_PAGE_AFTER,
     DB_STMT_LOAD_SESSION,
     DB_STMT_SAVE_SESSION,
+    DB_STMT_UPSERT_EMOTE,
+    DB_STMT_LOAD_EMOTES,
+    DB_STMT_APPLY_REACTION,
+    DB_STMT_LOAD_REACTIONS,
     DB_STMT_COUNT,
 } DbStmt;
 
@@ -113,7 +142,8 @@ static const char *const DB_SQL[DB_STMT_COUNT] = {
         "SELECT c.id, c.name, c.last_read_message_id,"
         "  COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.channel_id = c.id), 0),"
         "  (SELECT COUNT(*) FROM messages m WHERE m.channel_id = c.id"
-        "     AND m.id > c.last_read_message_id AND m.author_id != ?1) "
+        "     AND m.id > c.last_read_message_id AND m.author_id != ?1),"
+        "  COALESCE((SELECT MAX(r.seq) FROM reactions r WHERE r.channel_id = c.id), 0) "
         "FROM channels c ORDER BY c.name;",
     [DB_STMT_LOAD_MEMBERS] = "SELECT channel_id, user_id FROM channel_members;",
     // Newest-first subqueries, re-sorted so callers always see ascending ids.
@@ -127,6 +157,20 @@ static const char *const DB_SQL[DB_STMT_COUNT] = {
         "INSERT INTO session (id, server, user_name, user_id, token) VALUES (1, ?1, ?2, ?3, ?4) "
         "ON CONFLICT(id) DO UPDATE SET server = excluded.server, user_name = excluded.user_name,"
         "  user_id = excluded.user_id, token = COALESCE(excluded.token, session.token);",
+    [DB_STMT_UPSERT_EMOTE] =
+        "INSERT INTO emotes (id, name, sha, size, creator_id) VALUES (?1, ?2, ?3, ?4, ?5) "
+        "ON CONFLICT(id) DO UPDATE SET name = excluded.name, sha = excluded.sha, size = excluded.size,"
+        "  creator_id = excluded.creator_id;",
+    [DB_STMT_LOAD_EMOTES] = "SELECT id, name, sha, size, creator_id FROM emotes ORDER BY id;",
+    [DB_STMT_APPLY_REACTION] =
+        "INSERT INTO reactions (message_id, user_id, name, channel_id, is_active, seq) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6) "
+        "ON CONFLICT (message_id, user_id, name) DO UPDATE SET is_active = excluded.is_active,"
+        "  seq = excluded.seq WHERE excluded.seq > reactions.seq;",
+    [DB_STMT_LOAD_REACTIONS] =
+        "SELECT message_id, name, COUNT(*), MAX(user_id = ?4) FROM reactions "
+        "WHERE channel_id = ?1 AND message_id BETWEEN ?2 AND ?3 AND is_active = 1 "
+        "GROUP BY message_id, name ORDER BY message_id, MIN(seq);",
 };
 
 struct DbContext {
@@ -195,6 +239,9 @@ static ErrCode db_migrate(DbContext *db) {
     }
     if (err == ERR_OK && version < 3) {
         err = db_apply_step(db, DB_SCHEMA_V3);
+    }
+    if (err == ERR_OK && version < 4) {
+        err = db_apply_step(db, DB_SCHEMA_V4);
     }
     return err;
 }
@@ -505,6 +552,7 @@ ErrCode db_load_channels(DbContext *db, uint64_t self_user_id, DbChannelVisitor 
             .last_read_id = db_column_id(stmt, 2),
             .last_message_id = db_column_id(stmt, 3),
             .unread_count = (unread > 0 && unread < (sqlite3_int64)UINT32_MAX) ? (uint32_t)unread : 0u,
+            .last_reaction_seq = db_column_id(stmt, 5),
         };
         if (channel.id != 0 && db_text_is_sane(channel.name, DB_MAX_NAME_BYTES, false)) {
             visit(&channel, userdata);
@@ -669,4 +717,118 @@ ErrCode db_save_session(DbContext *db, const DbSession *session) {
         err = (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
     }
     return db_step_write(db, stmt, err, NULL);
+}
+
+// ===========================================================================
+// Emotes and reactions (Part 4)
+// ===========================================================================
+
+ErrCode db_upsert_emote(DbContext *db, const DbEmote *emote) {
+    if (db == NULL || emote == NULL || emote->id == 0 || emote->sha256 == NULL ||
+        !emote_name_is_valid(emote->name) || emote->size == 0 || emote->size > EMOTE_MAX_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_UPSERT_EMOTE);
+    ErrCode err = db_bind_id(stmt, 1, emote->id);
+    if (err == ERR_OK) {
+        err = db_bind_text(stmt, 2, emote->name);
+    }
+    if (err == ERR_OK &&
+        (sqlite3_bind_blob(stmt, 3, emote->sha256, (int)ATTACH_SHA256_BYTES, SQLITE_TRANSIENT) != SQLITE_OK ||
+         sqlite3_bind_int64(stmt, 4, (sqlite3_int64)emote->size) != SQLITE_OK)) {
+        err = ERR_DB;
+    }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 5, emote->creator_id);
+    }
+    return db_step_write(db, stmt, err, NULL);
+}
+
+ErrCode db_load_emotes(DbContext *db, DbEmoteVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_LOAD_EMOTES);
+    int rc = SQLITE_ROW;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        const void *sha = sqlite3_column_blob(stmt, 2);
+        sqlite3_int64 size = sqlite3_column_int64(stmt, 3);
+        DbEmote emote = {
+            .id = db_column_id(stmt, 0),
+            .name = db_column_text(stmt, 1),
+            .sha256 = sha,
+            .size = (size > 0) ? (uint64_t)size : 0u,
+            .creator_id = db_column_id(stmt, 4),
+        };
+        bool is_sane = emote.id != 0 && sha != NULL &&
+                       sqlite3_column_bytes(stmt, 2) == (int)ATTACH_SHA256_BYTES &&
+                       emote_name_is_valid(emote.name) && emote.size > 0 && emote.size <= EMOTE_MAX_BYTES;
+        if (is_sane) {
+            visit(&emote, userdata);
+        }
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode db_apply_reaction(DbContext *db, uint64_t channel_id, uint64_t message_id, uint64_t user_id,
+                          StrSlice name, bool is_active, uint64_t seq) {
+    if (db == NULL || channel_id == 0 || message_id == 0 || user_id == 0 || seq == 0 ||
+        !emoji_name_is_valid(name)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_APPLY_REACTION);
+    ErrCode err = db_bind_id(stmt, 1, message_id);
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 2, user_id);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_text(stmt, 3, name);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 4, channel_id);
+    }
+    if (err == ERR_OK && sqlite3_bind_int(stmt, 5, is_active ? 1 : 0) != SQLITE_OK) {
+        err = ERR_DB;
+    }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 6, seq);
+    }
+    return db_step_write(db, stmt, err, NULL);
+}
+
+ErrCode db_load_reactions(DbContext *db, uint64_t channel_id, uint64_t first_id, uint64_t last_id,
+                          uint64_t self_user_id, DbReactionVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL || channel_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_LOAD_REACTIONS);
+    ErrCode err = db_bind_id(stmt, 1, channel_id);
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 2, first_id);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 3, last_id);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 4, self_user_id);
+    }
+    if (err != ERR_OK) {
+        return err;
+    }
+    int rc = SQLITE_ROW;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        sqlite3_int64 count = sqlite3_column_int64(stmt, 2);
+        DbReactionSummary r = {
+            .message_id = db_column_id(stmt, 0),
+            .name = db_column_text(stmt, 1),
+            .count = (count > 0 && count < (sqlite3_int64)UINT32_MAX) ? (uint32_t)count : 0u,
+            .is_mine = sqlite3_column_int(stmt, 3) == 1,
+        };
+        if (r.message_id != 0 && r.count > 0 && emoji_name_is_valid(r.name)) {
+            visit(&r, userdata);
+        }
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
 }

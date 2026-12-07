@@ -46,6 +46,7 @@ typedef enum {
     NET_CMD_DISCONNECT,      // Drop the link and stop reconnecting.
     NET_CMD_UPLOAD,          // Upload a blob, then post it to a channel.
     NET_CMD_FETCH_BLOB,      // Download a blob (verified later by the media worker).
+    NET_CMD_REACT,           // Add or remove our reaction on a message.
 } NetCommandType;
 
 typedef struct {
@@ -70,9 +71,13 @@ typedef struct {
         struct {
             uint64_t channel_id;
             uint64_t after_id;
+            uint64_t after_reaction_seq;
         } sync;
         struct {
-            uint64_t channel_id;
+            uint64_t channel_id;  // 0 for an emote upload.
+            // Non-empty: register the blob as this custom emote (EMOTE_ADD)
+            // instead of posting it to a channel.
+            char emote_name[PROTO_MAX_NAME_BYTES + 1];
             Attachment attachment;
             uint8_t *bytes;  // Owned (bigbuf); attachment.size bytes whose SHA-256 is attachment.sha256.
         } upload;
@@ -80,6 +85,12 @@ typedef struct {
             uint8_t sha256[ATTACH_SHA256_BYTES];
             uint64_t size;  // Expected size (from the message); a mismatch fails the fetch.
         } fetch_blob;
+        struct {
+            uint64_t channel_id;
+            uint64_t message_id;
+            char name[PROTO_MAX_NAME_BYTES + 1];  // Shortcode or emote name.
+            bool is_add;
+        } react;
     } data;
 } NetCommand;
 
@@ -99,6 +110,8 @@ typedef enum {
     NET_EVT_UPLOAD_FAILED,
     NET_EVT_BLOB_FETCHED,    // Downloaded bytes (NOT yet verified against the digest).
     NET_EVT_BLOB_FAILED,
+    NET_EVT_EMOTE,           // A custom emote exists on the hub.
+    NET_EVT_REACTION,        // Someone added or removed a reaction.
 } NetEventType;
 
 typedef struct {
@@ -139,8 +152,24 @@ typedef struct {
         struct {
             uint64_t channel_id;
             uint64_t up_to_id;
+            uint64_t up_to_reaction_seq;
             bool has_more;
         } sync_done;
+        struct {
+            uint64_t emote_id;
+            uint64_t creator_id;
+            char name[PROTO_MAX_NAME_BYTES + 1];  // Validated (emote_name_is_valid).
+            uint8_t sha256[ATTACH_SHA256_BYTES];
+            uint64_t size;
+        } emote;
+        struct {
+            uint64_t channel_id;
+            uint64_t message_id;
+            uint64_t user_id;
+            uint64_t seq;
+            char name[PROTO_MAX_NAME_BYTES + 1];  // Validated (emoji_name_is_valid).
+            bool is_active;
+        } reaction;
         struct {
             ErrCode code;
             uint64_t channel_id;
@@ -194,6 +223,10 @@ ErrCode net_command_make_send_text(uint64_t channel_id, StrSlice text, NetComman
 // Takes ownership of *bytes (from bigbuf_alloc) on success (and sets it to NULL).
 ErrCode net_command_make_upload(uint64_t channel_id, const Attachment *attachment, uint8_t **bytes,
                                 NetCommand *out_cmd);
+// Upload, then register as custom emote `name` (emote_name_is_valid, at most
+// EMOTE_MAX_BYTES). Same ownership rule for *bytes.
+ErrCode net_command_make_emote_upload(StrSlice name, const Attachment *attachment, uint8_t **bytes,
+                                      NetCommand *out_cmd);
 void net_command_release(NetCommand *cmd);
 void net_event_release(NetEvent *evt);
 

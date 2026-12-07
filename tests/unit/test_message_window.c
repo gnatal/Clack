@@ -106,6 +106,31 @@ static void test_many_trims_stay_bounded(void) {
     mw_destroy(&w);
 }
 
+static void test_reactions_replace_and_cap(void) {
+    MessageWindow w = {0};
+    CHECK(mw_init(&w) == ERR_OK);
+    mw_reset(&w, 1);
+    CHECK(put(&w, 10, MW_TRIM_OLDEST) == MW_INSERTED);
+    CHECK(put(&w, 11, MW_TRIM_OLDEST) == MW_INSERTED);
+    w.items[0].height = 40.0f;
+    mw_add_reaction(&w, 10, str_from_cstr("heart"), 2, true);
+    mw_add_reaction(&w, 10, str_from_cstr("Bad Name"), 1, false);  // Invalid: ignored.
+    mw_add_reaction(&w, 99, str_from_cstr("heart"), 1, false);     // Not loaded: ignored.
+    CHECK(w.items[0].reaction_count == 1 && w.items[0].reactions[0].count == 2);
+    CHECK(w.items[0].reactions[0].is_mine && w.items[0].height == 0.0f);  // Re-measured.
+    for (uint32_t i = 0; i < MSG_MAX_REACTIONS + 5u; i++) {
+        char name[16];
+        snprintf(name, sizeof(name), "r%u", (unsigned)i);
+        mw_add_reaction(&w, 11, str_from_cstr(name), 1, false);
+    }
+    CHECK(w.items[1].reaction_count == MSG_MAX_REACTIONS);
+    mw_clear_reactions(&w, 11, 11);
+    CHECK(w.items[1].reaction_count == 0 && w.items[0].reaction_count == 1);
+    mw_clear_reactions(&w, 0, 100);
+    CHECK(w.items[0].reaction_count == 0);
+    mw_destroy(&w);
+}
+
 static void test_rejects_invalid(void) {
     MessageWindow w = {0};
     CHECK(mw_init(&w) == ERR_OK);
@@ -121,6 +146,7 @@ int main(void) {
     RUN_TEST(test_trim_oldest_when_appending);
     RUN_TEST(test_trim_newest_when_prepending);
     RUN_TEST(test_many_trims_stay_bounded);
+    RUN_TEST(test_reactions_replace_and_cap);
     RUN_TEST(test_rejects_invalid);
     return test_finish("message_window");
 }

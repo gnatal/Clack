@@ -11,6 +11,7 @@ static void app_modal_open(AppState *state, ModalKind kind) {
     if (kind == MODAL_INVITE && app_active_channel(state) == NULL) {
         return;
     }
+    app_emoji_close_picker(state);
     state->modal = kind;
     state->modal_error[0] = '\0';
     input_edit_clear(&state->modal_input);
@@ -52,6 +53,8 @@ static void app_send_input(AppState *state) {
         return;
     }
     input_edit_clear(&state->input);
+    state->autocomplete_dismissed_at = SIZE_MAX;
+    state->autocomplete_index = 0;
     state->should_scroll_to_bottom = true;
 }
 
@@ -130,6 +133,12 @@ static void app_submit_invite(AppState *state, StrSlice name) {
 
 static void app_modal_submit(AppState *state) {
     char name[PROTO_MAX_NAME_BYTES + 2];  // One spare byte detects "too long".
+    if (state->modal == MODAL_ADD_EMOTE) {
+        // Emote names are case-sensitive shortcodes: validated as typed.
+        app_emoji_submit_emote_name(state, input_edit_trimmed(&state->modal_input));
+        state->needs_redraw = true;
+        return;
+    }
     bool is_channel = state->modal == MODAL_CREATE_CHANNEL;
     size_t len = app_normalize_name(input_edit_trimmed(&state->modal_input), is_channel, name,
                                     sizeof(name));
@@ -137,6 +146,7 @@ static void app_modal_submit(AppState *state) {
     switch (state->modal) {
     case MODAL_CREATE_CHANNEL: app_submit_create_channel(state, slice); break;
     case MODAL_INVITE:         app_submit_invite(state, slice); break;
+    case MODAL_ADD_EMOTE:
     case MODAL_NONE:           break;
     }
     state->needs_redraw = true;
@@ -184,6 +194,7 @@ static bool app_handle_shortcut(AppState *state, SDL_Keycode key) {
     case SDLK_N: app_modal_open(state, MODAL_CREATE_CHANNEL); return true;
     case SDLK_I: app_modal_open(state, MODAL_INVITE); return true;
     case SDLK_O: app_media_pick_file(state); return true;
+    case SDLK_E: app_emoji_open_picker(state, 0); return true;
     default:     return false;
     }
 }
@@ -206,6 +217,13 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
     }
     if (is_alt && state->modal == MODAL_NONE && (key->key == SDLK_UP || key->key == SDLK_DOWN)) {
         app_step_channel(state, (key->key == SDLK_UP) ? -1 : 1);
+        return;
+    }
+    if (state->modal == MODAL_NONE && app_emoji_handle_key(state, key->key)) {
+        return;  // The autocomplete popup took it.
+    }
+    if (key->key == SDLK_ESCAPE && state->is_picker_open) {
+        app_emoji_close_picker(state);
         return;
     }
     InputEdit *input = app_focused_input(state);
@@ -261,7 +279,21 @@ void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
     }
 }
 
+static bool app_hit_is_picker(UiHitKind kind) {
+    return kind == UI_HIT_EMOJI_BUTTON || kind == UI_HIT_PICKER_PANEL || kind == UI_HIT_PICKER_TAB ||
+           kind == UI_HIT_PICKER_ITEM || kind == UI_HIT_PICKER_ADD_EMOTE || kind == UI_HIT_ADD_REACTION;
+}
+
+static void app_click_add_reaction(AppState *state, uint32_t row) {
+    if (row < state->window.count) {
+        app_emoji_open_picker(state, state->window.items[row].id);
+    }
+}
+
 void app_handle_click(AppState *state, const UiHit *hit) {
+    if (state->is_picker_open && !app_hit_is_picker(hit->kind)) {
+        app_emoji_close_picker(state);  // A click anywhere else dismisses it.
+    }
     switch (hit->kind) {
     case UI_HIT_CHANNEL:
         if (hit->index < state->dir.channel_count) {
@@ -278,6 +310,18 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_MEDIA_PLAY:     app_media_toggle_play(state, hit->index); break;
     case UI_HIT_MEDIA_SCRUB:    app_media_scrub(state, hit->index, hit->fraction); break;
     case UI_HIT_MEDIA_SAVE:     app_media_save(state, hit->index); break;
+    case UI_HIT_EMOJI_BUTTON:   app_emoji_open_picker(state, 0); break;
+    case UI_HIT_PICKER_PANEL:   break;
+    case UI_HIT_PICKER_TAB:     app_emoji_set_picker_category(state, hit->index); break;
+    case UI_HIT_PICKER_ITEM:    app_emoji_pick_item(state, hit->index); break;
+    case UI_HIT_PICKER_ADD_EMOTE:
+        app_modal_open(state, MODAL_ADD_EMOTE);
+        break;
+    case UI_HIT_REACTION:
+        app_emoji_toggle_reaction(state, hit->index / UI_HIT_REACTION_STRIDE, hit->index % UI_HIT_REACTION_STRIDE);
+        break;
+    case UI_HIT_ADD_REACTION:   app_click_add_reaction(state, hit->index); break;
+    case UI_HIT_AUTOCOMPLETE:   app_emoji_accept_suggestion(state, hit->index); break;
     case UI_HIT_NONE:           break;
     }
     state->needs_redraw = true;
