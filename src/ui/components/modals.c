@@ -35,9 +35,10 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
     case MODAL_ADD_EMOTE:
         text.title = str_from_cstr("Add a custom emote");
         text.description = ui_frame_format(
-            frame, "Name it (lowercase letters, digits, '_', '+', '-'), then pick a PNG, GIF or WebP "
-                   "of at most %ux%u pixels, %u frames and %u KB. Use it as :name: in messages.",
-            EMOTE_MAX_SIDE, EMOTE_MAX_SIDE, EMOTE_MAX_FRAMES, EMOTE_MAX_BYTES / 1024u);
+            frame, "Name it (lowercase letters, digits, '_', '+', '-'), then pick a PNG, JPEG, GIF or WebP "
+                   "of up to %u MB, still or animated. It is resized to fit %ux%u. Use it as :name: in "
+                   "messages.",
+            EMOTE_MAX_SOURCE_BYTES / (1024u * 1024u), EMOTE_MAX_SIDE, EMOTE_MAX_SIDE);
         text.placeholder = str_from_cstr("e.g. party_parrot");
         text.submit_label = str_from_cstr("Choose image...");
         break;
@@ -73,6 +74,20 @@ static void modals_small(StrSlice text, Clay_Color color) {
     }));
 }
 
+// Progress of an emote being added (empty when there is none).
+static StrSlice modals_status(const AppState *state, Arena *frame) {
+    if (state->modal != MODAL_ADD_EMOTE) {
+        return (StrSlice){0};
+    }
+    switch (state->add_emote_stage) {
+    case ADD_EMOTE_CHOOSING:  return str_from_cstr("Choose an image file...");
+    case ADD_EMOTE_CHECKING:  return str_from_cstr("Resizing the image...");
+    case ADD_EMOTE_UPLOADING: return ui_frame_format(frame, "Uploading :%s:...", state->add_emote_name);
+    case ADD_EMOTE_NAMING:    break;
+    }
+    return (StrSlice){0};
+}
+
 static void modals_panel(const AppState *state, const ModalText *text, Arena *frame) {
     CLAY({
         .id = CLAY_ID(MODAL_PANEL_ID),
@@ -93,13 +108,16 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
         }));
         modals_small(text->description, THEME_TEXT_DIM);
         input_bar_field(state, &state->modal_input, text->placeholder, true, INPUT_FIELD_MODAL, frame);
-        if (state->modal_error[0] != '\0') {
+        StrSlice status = modals_status(state, frame);
+        if (status.len > 0) {
+            modals_small(status, THEME_TEXT_DIM);
+        } else if (state->modal_error[0] != '\0') {
             modals_small(str_from_cstr(state->modal_error), THEME_STATUS_ERROR);
         }
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = THEME_PAD_S}}) {
             CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
             modals_button(MODAL_CANCEL_ID, str_from_cstr("Cancel"), false);
-            modals_button(MODAL_SUBMIT_ID, text->submit_label, true);
+            modals_button(MODAL_SUBMIT_ID, text->submit_label, status.len == 0);
         }
     }
 }

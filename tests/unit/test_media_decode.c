@@ -196,6 +196,7 @@ static ErrCode decode_emote_fixture(const char *name, MediaEmote *out) {
 static void test_emotes_decode_into_strips(void) {
     MediaEmote still = {0};
     CHECK(decode_emote_fixture("tiny.png", &still) == ERR_OK);
+    CHECK(still.reject.kind == EMOTE_REJECT_NONE);
     CHECK(still.frame_count == 1 && still.frame_px == EMOTE_DISPLAY_PX && still.pixels != NULL);
     media_emote_free(&still);
     CHECK(still.pixels == NULL);
@@ -219,16 +220,136 @@ static void test_emotes_decode_into_strips(void) {
 static void test_emote_limits_are_enforced(void) {
     MediaEmote out = {0};
     // 200 x 200 is over EMOTE_MAX_SIDE, 80 frames over EMOTE_MAX_FRAMES.
+    // The reject reason says exactly which limit, for the "Add emote" dialog.
     CHECK(decode_emote_fixture("emote_big.png", &out) == ERR_TOO_LARGE && out.pixels == NULL);
+    CHECK(out.reject.kind == EMOTE_REJECT_DIMENSIONS && out.reject.width == 200 && out.reject.height == 200);
     CHECK(decode_emote_fixture("emote_many.gif", &out) == ERR_TOO_LARGE && out.pixels == NULL);
+    CHECK(out.reject.kind == EMOTE_REJECT_FRAMES);
     // The decompression bomb claims 100000 x 100000: refused before decoding.
     CHECK(decode_emote_fixture("bomb.png", &out) != ERR_OK && out.pixels == NULL);
     // Too many bytes is refused without looking inside.
     static uint8_t big[EMOTE_MAX_BYTES + 1u];
     CHECK(media_decode_emote((ByteSlice){big, sizeof(big)}, EMOTE_DISPLAY_PX, &out) == ERR_TOO_LARGE);
+    CHECK(out.reject.kind == EMOTE_REJECT_FILE_SIZE);
     uint8_t junk[64] = {0};
     CHECK(media_decode_emote((ByteSlice){junk, sizeof(junk)}, EMOTE_DISPLAY_PX, &out) != ERR_OK);
+    CHECK(out.reject.kind == EMOTE_REJECT_FORMAT);
     CHECK(media_decode_emote((ByteSlice){junk, sizeof(junk)}, 0, &out) == ERR_INVALID_ARG);
+}
+
+// --- Preparing a picked image as an emote -----------------------------------
+
+typedef struct {
+    uint8_t *bytes;  // bigbuf.
+    size_t len;
+    MediaEmote decoded;  // As every receiving client decodes it.
+} PreparedEmote;
+
+static ErrCode prepare_fixture(const char *name, PreparedEmote *out, EmoteReject *reject) {
+    uint8_t *source = NULL;
+    size_t len = 0;
+    *out = (PreparedEmote){0};
+    if (!load_fixture(name, &source, &len)) {
+        return ERR_IO;
+    }
+    ErrCode err = media_prepare_emote((ByteSlice){source, len}, &out->bytes, &out->len, reject);
+    bigbuf_free(source);
+    if (err == ERR_OK) {
+        CHECK(out->len > 0 && out->len <= EMOTE_MAX_BYTES);
+        CHECK(media_decode_emote((ByteSlice){out->bytes, out->len}, EMOTE_DISPLAY_PX, &out->decoded) == ERR_OK);
+    }
+    return err;
+}
+
+static void prepared_free(PreparedEmote *p) {
+    bigbuf_free(p->bytes);
+    p->bytes = NULL;
+    media_emote_free(&p->decoded);
+}
+
+static uint32_t read_be32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+// PNG and APNG both start with the signature and an IHDR chunk.
+static bool png_size_is(const PreparedEmote *p, uint32_t w, uint32_t h) {
+    return p->len > 24 && memcmp(p->bytes + 12, "IHDR", 4) == 0 && read_be32(p->bytes + 16) == w &&
+           read_be32(p->bytes + 20) == h;
+}
+
+// The APNG animation control chunk: frame count and loop count (0 = forever).
+static bool apng_control(const PreparedEmote *p, uint32_t *out_frames, uint32_t *out_plays) {
+    for (size_t i = 0; i + 12 <= p->len; i++) {
+        if (memcmp(p->bytes + i, "acTL", 4) == 0) {
+            *out_frames = read_be32(p->bytes + i + 4);
+            *out_plays = read_be32(p->bytes + i + 8);
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint32_t total_delay_ms(const MediaEmote *e) {
+    uint32_t total = 0;
+    for (uint32_t i = 0; i < e->frame_count; i++) {
+        total += e->delays_ms[i];
+    }
+    return total;
+}
+
+static void test_prepare_shrinks_stills(void) {
+    PreparedEmote p = {0};
+    EmoteReject reject = {0};
+    // A 1600 x 1200 photo becomes a 128 x 96 PNG (aspect kept).
+    CHECK(prepare_fixture("emote_source_photo.jpg", &p, &reject) == ERR_OK);
+    CHECK(png_size_is(&p, 128, 96) && p.decoded.frame_count == 1);
+    prepared_free(&p);
+    // 200 x 200 was refused before; now it is scaled to 128 x 128.
+    CHECK(prepare_fixture("emote_big.png", &p, &reject) == ERR_OK && png_size_is(&p, 128, 128));
+    prepared_free(&p);
+    // Small pictures are never upscaled.
+    CHECK(prepare_fixture("tiny.jpg", &p, &reject) == ERR_OK && png_size_is(&p, 64, 48));
+    prepared_free(&p);
+}
+
+static void test_prepare_thins_long_animations(void) {
+    PreparedEmote p = {0};
+    EmoteReject reject = {0};
+    uint32_t frames = 0;
+    uint32_t plays = 1;
+    // 80 frames of 40 ms: every other one kept, each shown 80 ms, same length.
+    CHECK(prepare_fixture("emote_many.gif", &p, &reject) == ERR_OK);
+    CHECK(apng_control(&p, &frames, &plays) && frames == 40 && plays == 0);
+    CHECK(p.decoded.frame_count == 40 && total_delay_ms(&p.decoded) == 3200);
+    prepared_free(&p);
+    // 150 frames of 320 x 240 (684 KB): within every limit after preparing.
+    CHECK(prepare_fixture("emote_source_long.gif", &p, &reject) == ERR_OK);
+    CHECK(png_size_is(&p, 128, 96) || png_size_is(&p, 96, 72) || png_size_is(&p, 64, 48));
+    CHECK(p.decoded.frame_count > 1 && p.decoded.frame_count <= EMOTE_MAX_FRAMES);
+    CHECK(total_delay_ms(&p.decoded) == 6000);
+    prepared_free(&p);
+    // A short animation keeps every frame and its timing.
+    CHECK(prepare_fixture("emote_anim.gif", &p, &reject) == ERR_OK);
+    CHECK(apng_control(&p, &frames, &plays) && frames == 5 && plays == 0);
+    CHECK(p.decoded.frame_count == 5 && total_delay_ms(&p.decoded) == 500);
+    prepared_free(&p);
+}
+
+static void test_prepare_refusals(void) {
+    PreparedEmote p = {0};
+    EmoteReject reject = {0};
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    uint8_t junk[256] = {0};
+    CHECK(media_prepare_emote((ByteSlice){junk, sizeof(junk)}, &bytes, &len, &reject) != ERR_OK);
+    CHECK(reject.kind == EMOTE_REJECT_FORMAT && bytes == NULL);
+    static uint8_t huge[EMOTE_MAX_SOURCE_BYTES + 1u];
+    CHECK(media_prepare_emote((ByteSlice){huge, sizeof(huge)}, &bytes, &len, &reject) == ERR_TOO_LARGE);
+    CHECK(reject.kind == EMOTE_REJECT_FILE_SIZE && bytes == NULL);
+    // The decompression bomb claims 100000 x 100000: refused before decoding.
+    CHECK(prepare_fixture("bomb.png", &p, &reject) != ERR_OK && p.bytes == NULL);
+    CHECK(reject.kind == EMOTE_REJECT_DIMENSIONS);
+    CHECK(media_prepare_emote((ByteSlice){junk, sizeof(junk)}, NULL, &len, &reject) == ERR_INVALID_ARG);
 }
 
 static void test_garbage_and_bad_args(void) {
@@ -358,6 +479,9 @@ int main(void) {
     RUN_TEST(test_garbage_and_bad_args);
     RUN_TEST(test_emotes_decode_into_strips);
     RUN_TEST(test_emote_limits_are_enforced);
+    RUN_TEST(test_prepare_shrinks_stills);
+    RUN_TEST(test_prepare_thins_long_animations);
+    RUN_TEST(test_prepare_refusals);
     RUN_TEST(test_truncated_inputs_fail_gracefully);
     RUN_TEST(test_bit_flipped_inputs_fail_gracefully);
     run_cache_tests();

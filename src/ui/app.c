@@ -225,6 +225,9 @@ static void app_on_sync_done(AppState *state, const NetEvent *evt) {
 
 static void app_on_server_error(AppState *state, const NetEvent *evt) {
     ErrCode code = evt->data.server_error.code;
+    if (app_emoji_on_server_error(state, code)) {
+        return;  // Shown in the "Add emote" dialog.
+    }
     switch (code) {
     case ERR_NAME_TAKEN:
         state->conn_status = CONN_STATUS_REFUSED;

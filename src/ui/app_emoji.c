@@ -7,6 +7,9 @@
 //                  cache, decode) -> texture strip
 // Adding one: modal (name) -> file dialog -> PREPARE_EMOTE job (read, check
 //             limits, cache) -> upload + EMOTE_ADD -> the hub broadcasts it.
+//             The modal stays open throughout (AddEmoteStage) and shows any
+//             refusal: which limit the image broke, a taken name, a failed
+//             upload. It closes when the hub announces the emote.
 //
 // Reactions are never counted from live events. Every change is written to
 // the database (idempotent by its hub-wide seq), then the loaded window's
@@ -14,6 +17,7 @@
 // never disagree.
 
 #include <SDL3/SDL.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -22,6 +26,12 @@
 #include "core/unicode.h"
 #include "ui/app_internal.h"
 #include "ui/emoji_search.h"
+
+// Adding an emote (defined below, used by the network handlers).
+static bool app_emoji_is_adding(const AppState *state, AddEmoteStage stage);
+__attribute__((format(printf, 2, 3)))
+static void app_emoji_add_failed(AppState *state, const char *fmt, ...);
+static void app_emoji_on_announced(AppState *state, const NetEvent *evt);
 
 // ===========================================================================
 // Lifecycle
@@ -61,6 +71,7 @@ static void app_emoji_on_emote(AppState *state, const NetEvent *evt) {
         .size = evt->data.emote.size,
     };
     store_upsert_emote(state->store, &row);
+    app_emoji_on_announced(state, evt);
     // Messages already on screen may mention it: draw them again.
     state->needs_redraw = true;
 }
@@ -95,6 +106,9 @@ void app_emoji_on_net_event(AppState *state, NetEvent *evt) {
 }
 
 void app_emoji_on_connection_change(AppState *state, bool is_online) {
+    if (!is_online && app_emoji_is_adding(state, ADD_EMOTE_UPLOADING)) {
+        app_emoji_add_failed(state, "Lost the connection to the server; the emote was not added. Try again.");
+    }
     for (size_t i = 0; i < state->emotes.count; i++) {
         Emote *e = emote_table_at(&state->emotes, i);
         bool was_offline = e->state == EMOTE_STATE_FAILED && e->error == ERR_NOT_CONNECTED;
@@ -301,18 +315,60 @@ static void app_emoji_on_decoded(AppState *state, MediaResult *result) {
     }
 }
 
-static void app_emoji_on_prepared(AppState *state, MediaResult *result) {
-    if (result->err != ERR_OK) {
-        app_notice(state, (result->err == ERR_TOO_LARGE)
-                              ? "Emotes must be at most %ux%u pixels, %u frames and %u KB."
-                              : "That file cannot be used as an emote.",
-                   EMOTE_MAX_SIDE, EMOTE_MAX_SIDE, EMOTE_MAX_FRAMES, EMOTE_MAX_BYTES / 1024u);
-        return;
+// ===========================================================================
+// Adding an emote: every outcome is reported inside the dialog
+// ===========================================================================
+
+static bool app_emoji_is_adding(const AppState *state, AddEmoteStage stage) {
+    return state->modal == MODAL_ADD_EMOTE && state->add_emote_stage == stage;
+}
+
+// Back to naming with the reason shown in red; the typed name is kept so
+// another file can be picked straight away.
+static void app_emoji_add_failed(AppState *state, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    int n = vsnprintf(state->modal_error, sizeof(state->modal_error), fmt, args);
+    va_end(args);
+    if (n < 0) {
+        state->modal_error[0] = '\0';
     }
+    state->add_emote_stage = ADD_EMOTE_NAMING;
+    state->needs_redraw = true;
+}
+
+static void app_emoji_report_rejected(AppState *state, const MediaResult *result) {
+    const EmoteReject *reject = &result->data.prepared.reject;
+    switch (reject->kind) {
+    case EMOTE_REJECT_FILE_SIZE:
+        app_emoji_add_failed(state, "That file is over %u MB. Pick an image of at most %u MB.",
+                             EMOTE_MAX_SOURCE_BYTES / (1024u * 1024u), EMOTE_MAX_SOURCE_BYTES / (1024u * 1024u));
+        break;
+    case EMOTE_REJECT_DIMENSIONS:
+        app_emoji_add_failed(state, "That image is %ux%u pixels. Pick one of at most %ux%u.", reject->width,
+                             reject->height, EMOTE_MAX_SOURCE_SIDE, EMOTE_MAX_SOURCE_SIDE);
+        break;
+    case EMOTE_REJECT_FRAMES:
+        app_emoji_add_failed(state, "That animation has more than %u frames.", EMOTE_MAX_SOURCE_FRAMES);
+        break;
+    case EMOTE_REJECT_FORMAT:
+        app_emoji_add_failed(state, "That file is not a PNG, JPEG, GIF or WebP image (or it is damaged).");
+        break;
+    case EMOTE_REJECT_TOO_COMPLEX:
+        app_emoji_add_failed(state, "That image stays over %u KB even when shrunk. Try a simpler or shorter "
+                             "one.", EMOTE_MAX_BYTES / 1024u);
+        break;
+    case EMOTE_REJECT_NONE:
+        app_emoji_add_failed(state, "Could not read that file (%s).", err_str(result->err));
+        break;
+    }
+}
+
+static void app_emoji_send_emote(AppState *state, MediaResult *result) {
     const Attachment *att = &result->data.prepared.attachment;
-    StrSlice name = str_from_cstr(result->data.prepared.emote_name);
+    StrSlice name = str_from_cstr(state->add_emote_name);
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        app_notice(state, "Not connected: the emote was not added.");
+        app_emoji_add_failed(state, "Not connected to the server: try again once it is back.");
         return;
     }
     NetCommand cmd = {0};
@@ -322,11 +378,82 @@ static void app_emoji_on_prepared(AppState *state, MediaResult *result) {
     }
     if (err != ERR_OK) {
         net_command_release(&cmd);
-        app_notice(state, "Could not add :%.*s: (%s).", (int)name.len, name.ptr, err_str(err));
+        app_emoji_add_failed(state, "Could not upload the image (%s).", err_str(err));
         return;
     }
     app_media_track_upload(state, att);
-    app_notice(state, "Adding :%.*s:...", (int)name.len, name.ptr);
+    memcpy(state->add_emote_sha256, att->sha256, sizeof(state->add_emote_sha256));
+    state->add_emote_stage = ADD_EMOTE_UPLOADING;
+    state->needs_redraw = true;
+}
+
+static void app_emoji_on_prepared(AppState *state, MediaResult *result) {
+    // A dialog cancelled (or restarted) meanwhile: drop it, upload nothing.
+    if (!app_emoji_is_adding(state, ADD_EMOTE_CHECKING) ||
+        strcmp(result->data.prepared.emote_name, state->add_emote_name) != 0) {
+        return;
+    }
+    if (result->err != ERR_OK) {
+        app_emoji_report_rejected(state, result);
+        return;
+    }
+    app_emoji_send_emote(state, result);
+}
+
+void app_emoji_on_emote_file(AppState *state, bool has_path) {
+    if (!app_emoji_is_adding(state, ADD_EMOTE_CHOOSING)) {
+        return;
+    }
+    state->add_emote_stage = has_path ? ADD_EMOTE_CHECKING : ADD_EMOTE_NAMING;
+    state->needs_redraw = true;
+}
+
+// The hub announced an emote: if it is ours, the dialog is done.
+static void app_emoji_on_announced(AppState *state, const NetEvent *evt) {
+    if (!app_emoji_is_adding(state, ADD_EMOTE_UPLOADING) ||
+        strcmp(evt->data.emote.name, state->add_emote_name) != 0 ||
+        evt->data.emote.creator_id != state->self_user_id) {
+        return;
+    }
+    state->modal = MODAL_NONE;
+    state->modal_error[0] = '\0';
+    input_edit_clear(&state->modal_input);
+    state->add_emote_stage = ADD_EMOTE_NAMING;
+    app_notice(state, "Added :%s:. Use it in messages and reactions.", state->add_emote_name);
+}
+
+bool app_emoji_on_server_error(AppState *state, ErrCode code) {
+    if (!app_emoji_is_adding(state, ADD_EMOTE_UPLOADING)) {
+        return false;
+    }
+    switch (code) {
+    case ERR_EMOTE_EXISTS:
+        app_emoji_add_failed(state, "An emote named :%s: was just added by someone else. Pick another name.",
+                             state->add_emote_name);
+        return true;
+    case ERR_LIMIT_REACHED:
+        app_emoji_add_failed(state, "This server already has the maximum of %u emotes.", EMOTE_MAX_COUNT);
+        return true;
+    case ERR_RATE_LIMITED:
+        app_emoji_add_failed(state, "Too many requests: wait a moment and try again.");
+        return true;
+    case ERR_NO_SUCH_BLOB:
+    case ERR_INTEGRITY:
+    case ERR_TOO_LARGE:
+    case ERR_BUSY:
+        app_emoji_add_failed(state, "The server refused the image (%s). Try again.", err_str(code));
+        return true;
+    default:
+        return false;  // Not about the emote.
+    }
+}
+
+bool app_emoji_on_upload_failed(AppState *state, const uint8_t *sha256, ErrCode reason) {
+    if (!app_emoji_is_adding(state, ADD_EMOTE_UPLOADING) || !attachment_sha_equal(sha256, state->add_emote_sha256)) {
+        return false;
+    }
+    app_emoji_add_failed(state, "The upload failed (%s). Try again.", err_str(reason));
+    return true;
 }
 
 void app_emoji_on_media_result(AppState *state, MediaResult *result) {
@@ -343,6 +470,9 @@ void app_emoji_on_media_result(AppState *state, MediaResult *result) {
 }
 
 void app_emoji_submit_emote_name(AppState *state, StrSlice name) {
+    if (state->add_emote_stage != ADD_EMOTE_NAMING) {
+        return;  // Already choosing, checking or uploading.
+    }
     if (!emote_name_is_valid(name)) {
         snprintf(state->modal_error, sizeof(state->modal_error),
                  "Use 1-32 lowercase letters, digits, '_', '+' or '-' (not a standard emoji name).");
@@ -356,9 +486,11 @@ void app_emoji_submit_emote_name(AppState *state, StrSlice name) {
         snprintf(state->modal_error, sizeof(state->modal_error), "Not connected to the server.");
         return;
     }
-    state->modal = MODAL_NONE;
+    // The dialog stays open: the image check and the upload report here.
     state->modal_error[0] = '\0';
-    input_edit_clear(&state->modal_input);
+    memcpy(state->add_emote_name, name.ptr, name.len);  // name.len <= EMOJI_MAX_NAME_BYTES (validated).
+    state->add_emote_name[name.len] = '\0';
+    state->add_emote_stage = ADD_EMOTE_CHOOSING;
     app_media_pick_emote_file(state, name);
 }
 

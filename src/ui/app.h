@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "core/attachment.h"
+#include "core/emoji_data.h"
 #include "core/err.h"
 #include "media/player.h"
 #include "media/worker.h"
@@ -73,6 +75,16 @@ typedef enum {
     MODAL_ADD_EMOTE,  // Name a custom emote, then pick its image file.
 } ModalKind;
 
+// Progress of the "Add a custom emote" dialog. It stays open until the hub
+// confirms the emote, so every refusal (bad image, taken name, failed
+// upload) is shown in the dialog, where the person is looking.
+typedef enum {
+    ADD_EMOTE_NAMING,     // Typing a name; "Choose image..." starts the rest.
+    ADD_EMOTE_CHOOSING,   // The file dialog is open.
+    ADD_EMOTE_CHECKING,   // A worker is reading and decoding the file.
+    ADD_EMOTE_UPLOADING,  // Sent; waiting for the hub to announce it.
+} AddEmoteStage;
+
 // Keeps the feed visually still when rows above the viewport change height
 // or a page is inserted above: after the change, the message `message_id`
 // is put back `offset` points below the top of the viewport.
@@ -132,6 +144,9 @@ typedef struct {
     ModalKind modal;
     InputEdit modal_input;
     char modal_error[APP_MAX_NOTICE_BYTES];
+    AddEmoteStage add_emote_stage;
+    char add_emote_name[EMOJI_MAX_NAME_BYTES + 1];   // The name being added.
+    uint8_t add_emote_sha256[ATTACH_SHA256_BYTES];   // Its image, once uploading.
     char pending_channel[PROTO_MAX_NAME_BYTES + 1];  // Open it once the hub confirms.
     char notice[APP_MAX_NOTICE_BYTES];
 
@@ -252,5 +267,10 @@ void app_emoji_close_picker(AppState *state);
 bool app_emoji_handle_key(AppState *state, SDL_Keycode key);
 void app_emoji_accept_suggestion(AppState *state, uint32_t index);
 void app_emoji_submit_emote_name(AppState *state, StrSlice name);
+// The emote file dialog closed (has_path false: cancelled).
+void app_emoji_on_emote_file(AppState *state, bool has_path);
+// Refusals that belong to an emote being added; true when it was one.
+bool app_emoji_on_server_error(AppState *state, ErrCode code);
+bool app_emoji_on_upload_failed(AppState *state, const uint8_t *sha256, ErrCode reason);
 
 #endif

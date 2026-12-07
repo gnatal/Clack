@@ -91,6 +91,7 @@ add_library(clack_media STATIC
     src/media/ff_source.c
     src/media/decode.c
     src/media/emote_decode.c
+    src/media/emote_encode.c
     src/media/worker.c
     src/media/player.c
 )

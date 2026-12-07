@@ -153,16 +153,24 @@ static ErrCode worker_read(MediaWorker *w, const MediaJob *job, MediaResult *out
 static ErrCode worker_prepare_emote(MediaWorker *w, const MediaJob *job, MediaResult *out) {
     uint8_t *bytes = NULL;
     size_t len = 0;
-    ErrCode err = media_read_file(job->path, EMOTE_MAX_BYTES, &bytes, &len);
+    // Named even on failure, so the UI can say which emote was refused.
+    memcpy(out->data.prepared.emote_name, job->emote_name, sizeof(out->data.prepared.emote_name));
+    out->data.prepared.emote_name[EMOJI_MAX_NAME_BYTES] = '\0';
+    uint8_t *source = NULL;
+    size_t source_len = 0;
+    ErrCode err = media_read_file(job->path, EMOTE_MAX_SOURCE_BYTES, &source, &source_len);
+    if (err == ERR_TOO_LARGE) {
+        out->data.prepared.reject.kind = EMOTE_REJECT_FILE_SIZE;  // Checked before reading.
+    }
     if (err != ERR_OK) {
         return err;
     }
-    // Refuse anything other clients would refuse, before it is uploaded.
-    MediaEmote check = {0};
-    err = media_decode_emote((ByteSlice){bytes, len}, EMOTE_DISPLAY_PX, &check);
-    media_emote_free(&check);
+    // Scaled and re-encoded to what every client accepts (and checked with
+    // their exact decoder), so the upload is the small version.
+    err = media_prepare_emote((ByteSlice){source, source_len}, &bytes, &len, &out->data.prepared.reject);
+    bigbuf_free(source);
+    source = NULL;
     if (err != ERR_OK) {
-        bigbuf_free(bytes);
         return err;
     }
     Attachment att = {0};
@@ -174,8 +182,6 @@ static ErrCode worker_prepare_emote(MediaWorker *w, const MediaJob *job, MediaRe
         LOG_WARN("could not cache an emote upload");  // Not fatal: refetched later.
     }
     memcpy(out->sha256, att.sha256, sizeof(out->sha256));
-    memcpy(out->data.prepared.emote_name, job->emote_name, sizeof(out->data.prepared.emote_name));
-    out->data.prepared.emote_name[EMOJI_MAX_NAME_BYTES] = '\0';
     out->data.prepared.attachment = att;
     out->data.prepared.bytes = bytes;
     return ERR_OK;

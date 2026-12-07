@@ -402,7 +402,7 @@ void app_media_pick_emote_file(AppState *state, StrSlice name) {
         return;
     }
     memcpy(pick->emote_name, name.ptr, name.len);
-    static const SDL_DialogFileFilter filters[] = {{"Images", "png;gif;webp;apng"}};
+    static const SDL_DialogFileFilter filters[] = {{"Images", "png;apng;jpg;jpeg;gif;webp"}};
     SDL_ShowOpenFileDialog(app_media_dialog_done, pick, SDL_GetRenderWindow(state->renderer), filters, 1, NULL,
                            false);
 }
@@ -465,8 +465,11 @@ void app_media_on_user_event(AppState *state, const SDL_Event *event) {
     }
     if (pick->has_path && pick->kind == APP_PICK_UPLOAD) {
         app_media_prepare(state, pick->channel_id, pick->path);
-    } else if (pick->has_path && pick->kind == APP_PICK_EMOTE) {
-        app_media_prepare_emote(state, pick);
+    } else if (pick->kind == APP_PICK_EMOTE) {
+        app_emoji_on_emote_file(state, pick->has_path);
+        if (state->modal == MODAL_ADD_EMOTE && state->add_emote_stage == ADD_EMOTE_CHECKING) {
+            app_media_prepare_emote(state, pick);
+        }
     } else if (pick->has_path && pick->kind == APP_PICK_SAVE) {
         MediaJob job = {0};
         job.type = MEDIA_JOB_EXPORT;
@@ -524,7 +527,9 @@ void app_media_on_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_UPLOAD_DONE:
     case NET_EVT_UPLOAD_FAILED: {
         AppUpload *up = app_media_find_upload(state, evt->data.transfer.sha256);
-        if (evt->type == NET_EVT_UPLOAD_FAILED) {
+        bool is_emote = evt->type == NET_EVT_UPLOAD_FAILED &&
+                        app_emoji_on_upload_failed(state, evt->data.transfer.sha256, evt->data.transfer.reason);
+        if (evt->type == NET_EVT_UPLOAD_FAILED && !is_emote) {
             app_notice(state, "Upload of %s failed (%s).", (up != NULL) ? up->name : "a file",
                        err_str(evt->data.transfer.reason));
         }

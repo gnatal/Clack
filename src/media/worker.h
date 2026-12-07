@@ -71,6 +71,7 @@ typedef struct {
         struct {
             uint64_t channel_id;
             char emote_name[EMOJI_MAX_NAME_BYTES + 1];  // PREPARE_EMOTE only.
+            EmoteReject reject;  // PREPARE_EMOTE failures: which limit was broken.
             Attachment attachment;
             uint8_t *bytes;  // Owned (bigbuf), attachment.size bytes.
         } prepared;  // PREPARE_UPLOAD and PREPARE_EMOTE.

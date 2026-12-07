@@ -16,13 +16,17 @@ static void app_modal_open(AppState *state, ModalKind kind) {
     app_emoji_close_picker(state);
     state->modal = kind;
     state->modal_error[0] = '\0';
+    state->add_emote_stage = ADD_EMOTE_NAMING;
     input_edit_clear(&state->modal_input);
     state->needs_redraw = true;
 }
 
+// Closing the emote dialog abandons an add in progress: a pending check is
+// dropped, and an upload already sent may still complete (and be announced).
 static void app_modal_close(AppState *state) {
     state->modal = MODAL_NONE;
     state->modal_error[0] = '\0';
+    state->add_emote_stage = ADD_EMOTE_NAMING;
     input_edit_clear(&state->modal_input);
     state->needs_redraw = true;
 }

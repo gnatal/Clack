@@ -55,6 +55,11 @@ bool emoji_name_is_valid(StrSlice name);
 #define EMOTE_MAX_SIDE   128u   // Source width/height cap, in pixels.
 #define EMOTE_MAX_FRAMES 64u    // Animated emotes: frame-count cap.
 #define EMOTE_MAX_COUNT  512u   // Emotes per hub.
+// What a person may *pick* when adding an emote: the client scales it down
+// and re-encodes it to fit the limits above before uploading.
+#define EMOTE_MAX_SOURCE_BYTES  (1024u * 1024u)
+#define EMOTE_MAX_SOURCE_SIDE   4096u
+#define EMOTE_MAX_SOURCE_FRAMES 1024u
 // Frames are decoded down to this size for display (inline ~20pt and jumbo
 // 32pt emoji at 2x density).
 #define EMOTE_DISPLAY_PX 64u

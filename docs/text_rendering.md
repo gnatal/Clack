@@ -129,9 +129,10 @@ runs every frame is slow. So emoji are separate runs drawn from an atlas.
 * **Name**: `[a-z0-9_+-]{1,32}` and not a standard shortcode
   (`emote_name_is_valid`), so `:smile:` is never ambiguous. Names are
   unique per hub.
-* **Upload limits** (`emoji_data.h`), enforced by the client before upload
-  (PREPARE_EMOTE decodes the file fully), by the hub (size, ownership,
-  name, count) and again by every decoder, because a hostile hub can serve
+* **Upload limits** (`emoji_data.h`) apply to the emote as stored and
+  served. The uploading client produces bytes that meet them (see "Picked
+  images are resized" below), the hub checks size, ownership, name and
+  count, and every decoder checks again, because a hostile hub can serve
   anything:
 
   | Limit | Value |
@@ -143,6 +144,29 @@ runs every frame is slow. So emoji are separate runs drawn from an atlas.
   | Emotes per hub | 512 |
   | Frame delay | < 20 ms becomes 100 ms; capped at 10 s |
 
+* **Picked images are resized** (`media_prepare_emote`, `emote_encode.c`,
+  on a worker). A person may pick any PNG, APNG, JPEG, GIF or WebP of up to
+  1 MB, 4096 px per side and 1024 frames (`EMOTE_MAX_SOURCE_*`; still
+  decoded under the ff_source hardening). The steps:
+  1. The picture is fitted into 128 × 128, aspect kept and never upscaled,
+     with area averaging when shrinking.
+  2. Past 64 frames, the animation is thinned evenly: the kept frames double
+     their stride each time the 64 cells fill up, and every dropped frame's
+     delay goes to the frame before it, so the animation keeps its length.
+  3. The frames are re-encoded in memory as PNG, or as an infinitely looping
+     APNG. The memory output is seekable, because the APNG muxer patches its
+     frame count at the end.
+  4. Over 256 KB, the encode is redone at 96, then 64 px, then with halved
+     frame counts down to 8 frames (`EMOTE_REJECT_TOO_COMPLEX` past that).
+  5. The result must pass `media_decode_emote`, the receivers' exact check,
+     before it is uploaded.
+* **Adding one** keeps the "Add a custom emote" dialog open from naming to
+  the hub's announcement (`AddEmoteStage`). It shows progress ("Resizing the
+  image...", "Uploading :name:..."), and every refusal appears in red in the
+  dialog with the name kept: the broken source limit, with the image's real
+  size (`EmoteReject`, filled by the decoder), a non-image file, an image
+  still too big after shrinking, a name taken meanwhile, the hub's emote
+  cap, or a failed upload or lost connection.
 * **Decoding**: on a worker thread, into one horizontal RGBA strip of 64 px
   frames (`frame_count × 64` wide). An animated emote costs at most 1 MiB.
   Each emote is one texture.

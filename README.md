@@ -152,7 +152,9 @@ becomes `my-team`.
 
 ```sh
 # Emoji-heavy posts (ZWJ, flags, RTL, jumbo) with reactions, plus 25
-# custom emotes registered from an image (<= 128x128, <= 64 frames, <= 256 KB)
+# custom emotes registered from an image (loadgen uploads the file as is, so
+# it must already fit: <= 128x128, <= 64 frames, <= 256 KB. The app's
+# "Add emote..." accepts any PNG/JPEG/GIF/WebP up to 1 MB and resizes it.)
 ./build/release/clack_loadgen --bots 6 --channels 1 --emoji 1 \
     --emote-file party.gif --emotes 25 --invite alice
 # Walls of 60 emotes per post: the "500 emotes on screen" benchmark
