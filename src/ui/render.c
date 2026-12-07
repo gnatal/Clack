@@ -179,6 +179,36 @@ static void render_rich_run(RenderCtx *ctx, const UiCustom *custom, const RichRu
     }
 }
 
+// Selection highlight is measured with the body font, like the layout.
+// UI thread only (set by ui_render).
+static UiText *g_measure_text = NULL;
+
+static float render_measure(const void *userdata, StrSlice text) {
+    (void)userdata;
+    return ui_text_width_pt(g_measure_text, FONT_ID_BODY, text);
+}
+
+// Highlight rectangles behind the selected bytes [start, end) of `source`.
+static void render_rich_selection(RenderCtx *ctx, const RichLayout *layout, StrSlice source, size_t start,
+                                  size_t end, float ox, float oy) {
+    if (start >= end) {
+        return;
+    }
+    RichStyle style = {.measure = render_measure};
+    float d = ctx->density;
+    glyph_atlas_flush(ctx->atlas);
+    render_set_color(ctx->renderer, THEME_SELECTION);
+    for (size_t i = 0; i < layout->count; i++) {
+        const RichRun *run = &layout->runs[i];
+        float x0 = 0.0f;
+        float x1 = 0.0f;
+        if (rich_text_run_span(run, source, start, end, &style, &x0, &x1)) {
+            SDL_FRect r = {ox + x0 * d, oy + run->y * d, (x1 - x0) * d, run->line_h * d};
+            SDL_RenderFillRect(ctx->renderer, &r);
+        }
+    }
+}
+
 static void render_rich_layout(RenderCtx *ctx, const UiCustom *custom, const RichLayout *layout, float ox,
                                float oy, Clay_Color color) {
     for (size_t i = 0; i < layout->count; i++) {
@@ -209,7 +239,7 @@ static void render_input_line(RenderCtx *ctx, SDL_FRect box, const UiCustom *cus
     float line_h = ui_text_line_height_pt(ctx->text, FONT_ID_BODY) * d;
     float caret_x = custom->data.input_line.caret_x * d;
     float caret_w = THEME_CURSOR_WIDTH * d;
-    float scroll = (caret_x + caret_w > box.w) ? caret_x + caret_w - box.w : 0.0f;
+    float scroll = render_input_scroll(custom->data.input_line.caret_x, THEME_CURSOR_WIDTH, box.w / d) * d;
     float y = box.y + (box.h - line_h) / 2.0f;
 
     glyph_atlas_flush(ctx->atlas);
@@ -220,8 +250,10 @@ static void render_input_line(RenderCtx *ctx, SDL_FRect box, const UiCustom *cus
     SDL_SetRenderClipRect(ctx->renderer, &clip);
 
     if (layout != NULL) {
-        float layout_h = layout->height * d;
-        render_rich_layout(ctx, custom, layout, box.x - scroll, box.y + (box.h - layout_h) / 2.0f, THEME_TEXT);
+        float layout_y = box.y + (box.h - layout->height * d) / 2.0f;
+        render_rich_selection(ctx, layout, custom->data.input_line.text, custom->data.input_line.sel_start,
+                              custom->data.input_line.sel_end, box.x - scroll, layout_y);
+        render_rich_layout(ctx, custom, layout, box.x - scroll, layout_y, THEME_TEXT);
     } else {
         Clay_Color color = custom->data.input_line.is_placeholder ? THEME_TEXT_DIM : THEME_TEXT;
         ui_text_draw_px(ctx->text, FONT_ID_BODY, custom->data.input_line.text, color, box.x, y);
@@ -247,6 +279,8 @@ static void render_custom(RenderCtx *ctx, const Clay_RenderCommand *cmd) {
         break;
     case UI_CUSTOM_RICH_TEXT:
         if (custom->data.rich_text.layout != NULL) {
+            render_rich_selection(ctx, custom->data.rich_text.layout, custom->data.rich_text.source,
+                                  custom->data.rich_text.sel_start, custom->data.rich_text.sel_end, box.x, box.y);
             render_rich_layout(ctx, custom, custom->data.rich_text.layout, box.x, box.y,
                                custom->data.rich_text.color);
         }
@@ -266,6 +300,7 @@ bool ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray com
         .now_ms = SDL_GetTicks(),
     };
     glyph_atlas_begin_frame(ctx.atlas);
+    g_measure_text = text;
     for (int32_t i = 0; i < commands.length; i++) {
         const Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&commands, i);
         switch (cmd->commandType) {

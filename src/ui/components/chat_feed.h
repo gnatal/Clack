@@ -14,6 +14,7 @@
 // Reaction chips: CLAY_IDI(.., row * UI_HIT_REACTION_STRIDE + slot).
 #define CHAT_FEED_REACTION_ID     "Reaction"
 #define CHAT_FEED_ADD_REACTION_ID "AddReaction"  // CLAY_IDI(.., row), on hover.
+#define CHAT_FEED_BODY_ID         "MsgBody"      // CLAY_IDI(.., row): selectable text.
 
 // Virtualized, scrollable message list for the loaded MessageWindow.
 // Consecutive messages from the same author within a few minutes share one

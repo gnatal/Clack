@@ -30,6 +30,11 @@
 #define PLAYBACK_WAIT_MS       5
 // Emoji still waiting for the per-frame rasterization budget.
 #define GLYPH_BACKLOG_WAIT_MS  1
+// Dragging a selection past the feed's top or bottom edge scrolls it:
+// points per update per point of overshoot, capped, about 60 times a second.
+#define DRAG_SCROLL_FACTOR     0.35f
+#define DRAG_SCROLL_MAX        40.0f
+#define DRAG_SCROLL_WAIT_MS    16
 #define SCREENSHOT_DELAY_MS    1500
 // --bench-frames scrolls towards older messages this far per frame, so the
 // benchmark covers virtualization and history paging, not a still image.
@@ -55,6 +60,9 @@ typedef struct {
     Uint64 bench_start_ns;
     Uint64 bench_work_ns;  // Layout + draw submission, excluding present.
     bool has_glyph_backlog;  // The last frame skipped emoji (raster budget).
+    SDL_Cursor *text_cursor;     // I-beam over message text.
+    SDL_Cursor *default_cursor;
+    bool is_text_cursor;
 } MainCtx;
 
 // Runs on the network or storage thread: must stay thread-safe and non-blocking.
@@ -174,9 +182,95 @@ static void main_render_frame(MainCtx *m) {
     arena_reset(&m->frame);
 }
 
+// A left press: controls first; otherwise it starts a text selection.
+static void main_handle_press(MainCtx *m, const SDL_MouseButtonEvent *button) {
+    // Resolve the click against the layout the user is looking at.
+    Clay_SetPointerState((Clay_Vector2){button->x, button->y}, true);
+    UiHit hit = ui_hit_test(button->x, button->y);
+    size_t offset = 0;
+    bool is_open_area = hit.kind == UI_HIT_NONE || hit.kind == UI_HIT_MODAL_PANEL;
+    if (is_open_area && ui_input_text_hit(m->app, button->x, button->y, false, &m->frame, &offset)) {
+        bool is_shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+        app_input_press(m->app, offset, button->clicks, is_shift);
+        return;
+    }
+    if (hit.kind == UI_HIT_NONE && m->app->modal == MODAL_NONE) {
+        FeedTextHit text = ui_feed_text_hit(m->app, button->x, button->y, false, &m->frame);
+        if (text.found) {
+            app_select_begin(m->app, text.message_id, text.offset, button->clicks);
+            return;
+        }
+    }
+    app_handle_click(m->app, &hit);
+}
+
+// While selecting in a text field: follow the pointer (the field scrolls
+// with its cursor, so dragging past an end keeps revealing text).
+static void main_update_input_drag(MainCtx *m, float x, float y) {
+    size_t offset = 0;
+    if (ui_input_text_hit(m->app, x, y, true, &m->frame, &offset)) {
+        app_input_drag(m->app, offset);
+    }
+}
+
+// While selecting: follow the pointer, scrolling when it is past an edge.
+static bool main_update_drag(MainCtx *m) {
+    float x = 0.0f;
+    float y = 0.0f;
+    SDL_GetMouseState(&x, &y);
+    if (m->app->is_input_dragging) {
+        main_update_input_drag(m, x, y);
+        return false;
+    }
+    if (!m->app->selection.is_dragging) {
+        return false;
+    }
+    float top = 0.0f;
+    float bottom = 0.0f;
+    if (!ui_feed_bounds(&top, &bottom) || bottom - top < 1.0f) {
+        return false;  // No feed laid out (e.g. a modal replaced it).
+    }
+    float overshoot = 0.0f;
+    if (y < top) {
+        overshoot = top - y;
+    } else if (y > bottom) {
+        overshoot = bottom - y;
+    }
+    if (overshoot != 0.0f) {
+        float step = SDL_clamp(overshoot * DRAG_SCROLL_FACTOR, -DRAG_SCROLL_MAX, DRAG_SCROLL_MAX);
+        ui_feed_scroll_by(step);  // Positive = towards older messages (up).
+        m->app->needs_redraw = true;
+    }
+    FeedTextHit text = ui_feed_text_hit(m->app, x, SDL_clamp(y, top, bottom - 1.0f), true, &m->frame);
+    if (text.found) {
+        app_select_drag(m->app, text.message_id, text.offset);
+    }
+    return overshoot != 0.0f;
+}
+
+static void main_update_cursor(MainCtx *m, float x, float y) {
+    Clay_SetPointerState((Clay_Vector2){x, y}, false);
+    size_t offset = 0;
+    bool is_over_field = ui_input_text_hit(m->app, x, y, false, &m->frame, &offset);
+    bool is_over_feed = m->app->modal == MODAL_NONE && ui_feed_pointer_over_text();
+    bool wants_text = is_over_field || is_over_feed || m->app->selection.is_dragging ||
+                      m->app->is_input_dragging;
+    if (wants_text != m->is_text_cursor && m->text_cursor != NULL && m->default_cursor != NULL) {
+        SDL_SetCursor(wants_text ? m->text_cursor : m->default_cursor);
+        m->is_text_cursor = wants_text;
+    }
+}
+
 static void main_handle_event(MainCtx *m, const SDL_Event *event) {
     if (event->type == g_wake_event_type) {
         return;  // Events are drained once per loop iteration anyway.
+    }
+    if (event->type == SDL_EVENT_MOUSE_MOTION) {
+        main_update_cursor(m, event->motion.x, event->motion.y);
+    }
+    if (event->type == SDL_EVENT_MOUSE_BUTTON_UP && event->button.button == SDL_BUTTON_LEFT) {
+        main_update_drag(m);
+        app_select_release(m->app);
     }
     if (event->type == SDL_EVENT_MOUSE_WHEEL) {
         float direction = (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) ? -1.0f : 1.0f;
@@ -184,10 +278,7 @@ static void main_handle_event(MainCtx *m, const SDL_Event *event) {
         m->wheel_y += event->wheel.y * direction;
     }
     if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT) {
-        // Resolve the click against the layout the user is looking at.
-        Clay_SetPointerState((Clay_Vector2){event->button.x, event->button.y}, true);
-        UiHit hit = ui_hit_test(event->button.x, event->button.y);
-        app_handle_click(m->app, &hit);
+        main_handle_press(m, &event->button);
     }
     if (event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
         event->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
@@ -255,6 +346,10 @@ static void main_run_loop(MainCtx *m) {
         if (m->has_glyph_backlog) {
             wait_ms = GLYPH_BACKLOG_WAIT_MS;
         }
+        bool is_drag_scrolling = main_update_drag(m);
+        if (is_drag_scrolling && wait_ms > DRAG_SCROLL_WAIT_MS) {
+            wait_ms = DRAG_SCROLL_WAIT_MS;
+        }
         if (m->app->config.bench_frames > 0 || has_work) {
             wait_ms = 0;
         }
@@ -310,6 +405,8 @@ static ErrCode main_init(MainCtx *m, AppConfig *config) {
         m->screenshot_at_ms = SDL_GetTicks() + SCREENSHOT_DELAY_MS;
     }
     SDL_StartTextInput(m->window);
+    m->text_cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
+    m->default_cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
     return err;
 }
 
@@ -319,6 +416,10 @@ static void main_shutdown(MainCtx *m) {
         free(m->app);
         m->app = NULL;
     }
+    SDL_DestroyCursor(m->text_cursor);
+    m->text_cursor = NULL;
+    SDL_DestroyCursor(m->default_cursor);
+    m->default_cursor = NULL;
     ui_text_destroy(&m->text);
     if (m->renderer != NULL) {
         SDL_DestroyRenderer(m->renderer);

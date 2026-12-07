@@ -97,7 +97,72 @@ static void test_trimmed(void) {
     CHECK(input_edit_trimmed(&g_edit).len == 0);
 }
 
+static bool selection_is(size_t start, size_t end) {
+    size_t a = 0;
+    size_t b = 0;
+    return input_edit_selection(&g_edit, &a, &b) && a == start && b == end;
+}
+
+static void test_shift_select_and_collapse(void) {
+    input_edit_clear(&g_edit);
+    input_edit_insert(&g_edit, str_from_cstr("hello world"));
+    CHECK(!input_edit_selection(&g_edit, &(size_t){0}, &(size_t){0}));
+    CHECK(input_edit_select_left(&g_edit) && input_edit_select_left(&g_edit));
+    CHECK(selection_is(9, 11) && g_edit.cursor == 9 && g_edit.anchor == 11);
+    CHECK(input_edit_select_home(&g_edit) && selection_is(0, 11));
+    // A plain arrow collapses to the side it points to.
+    CHECK(input_edit_move_right(&g_edit) && g_edit.cursor == 11 && g_edit.anchor == 11);
+    CHECK(input_edit_select_range(&g_edit, 6, 2) && selection_is(2, 6));
+    CHECK(input_edit_move_left(&g_edit) && g_edit.cursor == 2 && g_edit.anchor == 2);
+    // Extending back over the anchor flips the direction.
+    input_edit_select_range(&g_edit, 4, 4);
+    input_edit_select_left(&g_edit);
+    input_edit_select_right(&g_edit);
+    input_edit_select_right(&g_edit);
+    CHECK(selection_is(4, 5) && g_edit.cursor == 5);
+    CHECK(input_edit_select_all(&g_edit) && selection_is(0, 11));
+    CHECK(input_edit_move_home(&g_edit) && g_edit.anchor == 0 && g_edit.cursor == 0);
+}
+
+static void test_typing_replaces_selection(void) {
+    input_edit_clear(&g_edit);
+    input_edit_insert(&g_edit, str_from_cstr("hello world"));
+    input_edit_select_range(&g_edit, 0, 5);
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("bye")));
+    CHECK(text_is("bye world") && g_edit.cursor == 3 && g_edit.anchor == 3);
+    // Invalid input is rejected and keeps the selection.
+    input_edit_select_range(&g_edit, 4, 9);
+    CHECK(!input_edit_insert(&g_edit, str_make("\xFF", 1)));
+    CHECK(text_is("bye world") && selection_is(4, 9));
+    // Input that sanitizes to nothing still removes the selection.
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("\x01")));
+    CHECK(text_is("bye ") && g_edit.cursor == 4);
+}
+
+static void test_delete_keys_remove_selection(void) {
+    input_edit_clear(&g_edit);
+    input_edit_insert(&g_edit, str_from_cstr("a" FAMILY "b"));
+    input_edit_select_range(&g_edit, 1, g_edit.len - 1);
+    CHECK(input_edit_backspace(&g_edit) && text_is("ab") && g_edit.cursor == 1);
+    input_edit_select_range(&g_edit, 0, 1);
+    CHECK(input_edit_delete(&g_edit) && text_is("b") && g_edit.cursor == 0 && g_edit.anchor == 0);
+    CHECK(!input_edit_delete_selection(&g_edit));
+}
+
+static void test_select_range_clamps(void) {
+    input_edit_clear(&g_edit);
+    input_edit_insert(&g_edit, str_from_cstr("\xC3\xA9t\xC3\xA9"));  // "été": 5 bytes.
+    input_edit_select_range(&g_edit, 1, 99);  // Mid code point, past the end.
+    CHECK(g_edit.anchor == 0 && g_edit.cursor == 5);
+    input_edit_clear(&g_edit);
+    CHECK(g_edit.anchor == 0 && g_edit.cursor == 0);
+}
+
 int main(void) {
+    RUN_TEST(test_shift_select_and_collapse);
+    RUN_TEST(test_typing_replaces_selection);
+    RUN_TEST(test_delete_keys_remove_selection);
+    RUN_TEST(test_select_range_clamps);
     RUN_TEST(test_insert_and_cursor_moves);
     RUN_TEST(test_multibyte_editing);
     RUN_TEST(test_rejects_and_sanitizes);

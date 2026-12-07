@@ -100,10 +100,15 @@ To chat across a LAN, start the hub without `--local` and use its IP address.
 | Cmd/Ctrl+N, or `+` in the sidebar | Create a channel |
 | Cmd/Ctrl+I, or **Invite** in the header | Invite a user to the current channel |
 | Enter | Send (or confirm a dialog) |
-| Escape | Close the dialog |
+| Escape | Close the dialog, or clear the selection |
 | ← / → / Home / End, Backspace / Delete | Edit the input line |
+| Shift + ← / → / Home / End, Cmd/Ctrl+A | Select text in the input line (typing replaces it) |
+| Click / drag / double-click / triple-click in the input | Place the cursor / select / select a word / select all; Shift+click extends |
 | Cmd/Ctrl+V | Paste (newlines become spaces) |
-| Cmd/Ctrl+C, Cmd/Ctrl+X | Copy / cut the whole input line |
+| Drag over messages | Select text (drag past the top or bottom edge to scroll) |
+| Double-click / triple-click a message | Select a word / the whole message |
+| Cmd/Ctrl+C | Copy the selection: message text (emoji copy as emoji) or input text |
+| Cmd/Ctrl+X | Cut the selected input text |
 | Mouse wheel / trackpad | Scroll history (older pages load automatically) |
 | Cmd/Ctrl+O, or `+` next to the input | Attach a file (up to 25 MB) |
 | Drag a file onto the window | Attach it to the current channel |

@@ -239,6 +239,64 @@ static void test_caret(void) {
     CHECK(rich_text_caret_x(&l, s, s.len, &style) == 58.0f);
 }
 
+static size_t offset_at(const RichLayout *l, const char *text, float x, float y) {
+    RichStyle style = style_default();
+    return rich_text_offset_at(l, str_from_cstr(text), x, y, &style);
+}
+
+static void test_offset_at(void) {
+    const char *text = "hello world foo";
+    RichLayout l = layout_of(text, 120.0f);  // Line 1 "hello world ", line 2 "foo".
+    CHECK(offset_at(&l, text, 24.0f, 5.0f) == 2);    // Nearest boundary wins.
+    CHECK(offset_at(&l, text, 26.0f, 5.0f) == 3);
+    CHECK(offset_at(&l, text, -50.0f, 5.0f) == 0);   // Left of a line: its start.
+    CHECK(offset_at(&l, text, 14.0f, 25.0f) == 13);  // Second line.
+    CHECK(offset_at(&l, text, 500.0f, 25.0f) == 15); // Right of a line: its end.
+    CHECK(offset_at(&l, text, 50.0f, -10.0f) == 0);  // Above: start of text.
+    CHECK(offset_at(&l, text, 50.0f, 300.0f) == 15); // Below: end of text.
+}
+
+static void test_offset_at_rtl_and_emoji(void) {
+    const char *rtl = HE_SHALOM " " HE_OLAM;
+    RichLayout l = layout_of(rtl, 200.0f);  // OLAM drawn at x 110..150.
+    size_t olam = strlen(HE_SHALOM " ");
+    CHECK(offset_at(&l, rtl, 148.0f, 5.0f) == olam);  // Right edge = logical start.
+    CHECK(offset_at(&l, rtl, 112.0f, 5.0f) == strlen(rtl));
+    CHECK(offset_at(&l, rtl, 141.0f, 5.0f) == olam + 2u);  // One letter in.
+
+    const char *emoji = "a" FAMILY "b";
+    RichLayout e = layout_of(emoji, 500.0f);
+    size_t after = 1u + strlen(FAMILY);
+    // The cluster is one unit: a hit inside it lands on either edge.
+    size_t hit = offset_at(&e, emoji, 12.0f, 5.0f);
+    CHECK(hit == 1u);
+    hit = offset_at(&e, emoji, 25.0f, 5.0f);
+    CHECK(hit == after);
+}
+
+static bool span(const RichRun *run, const char *text, size_t a, size_t b, float *x0, float *x1) {
+    RichStyle style = style_default();
+    return rich_text_run_span(run, str_from_cstr(text), a, b, &style, x0, x1);
+}
+
+static void test_run_span(void) {
+    const char *text = "hello world foo";
+    RichLayout l = layout_of(text, 120.0f);
+    float x0 = 0.0f;
+    float x1 = 0.0f;
+    CHECK(span(&l.runs[0], text, 2, 8, &x0, &x1) && x0 == 20.0f && x1 == 80.0f);
+    CHECK(!span(&l.runs[1], text, 2, 8, &x0, &x1));  // "foo" is outside.
+    CHECK(span(&l.runs[1], text, 0, 15, &x0, &x1) && x0 == 0.0f && x1 == 30.0f);
+
+    const char *rtl = HE_SHALOM " " HE_OLAM;
+    RichLayout r = layout_of(rtl, 200.0f);
+    size_t olam = strlen(HE_SHALOM " ");
+    const RichRun *runs[8];
+    CHECK(drawn_runs(&r, runs, 8) == 2);
+    // The first logical letter of an RTL word sits at its right edge.
+    CHECK(span(runs[0], rtl, olam, olam + 2u, &x0, &x1) && x0 == 140.0f && x1 == 150.0f);
+}
+
 static void test_bad_args_and_empty(void) {
     RichStyle style = style_default();
     RichLayout l = {0};
@@ -263,6 +321,9 @@ int main(void) {
     RUN_TEST(test_shortcodes);
     RUN_TEST(test_jumbo);
     RUN_TEST(test_caret);
+    RUN_TEST(test_offset_at);
+    RUN_TEST(test_offset_at_rtl_and_emoji);
+    RUN_TEST(test_run_span);
     RUN_TEST(test_bad_args_and_empty);
     arena_destroy(&g_arena);
     return test_finish("rich_text");

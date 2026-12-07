@@ -16,6 +16,7 @@
 #include "ui/input_edit.h"
 #include "ui/media_table.h"
 #include "ui/message_window.h"
+#include "ui/selection.h"
 
 // AppState is owned by the main thread. Other threads never touch it: the
 // network and storage threads only exchange messages through queues, which
@@ -158,6 +159,9 @@ typedef struct {
     uint32_t reaction_request_id;
     bool needs_reaction_refresh;    // Re-read reactions of the loaded window.
 
+    FeedSelection selection;  // Text selected in the feed (app_input.c).
+    bool is_input_dragging;      // Mouse held after pressing in the focused field.
+
     Transport *transport;
     Store *store;
 } AppState;
@@ -181,6 +185,15 @@ void app_feed_after_layout(AppState *state, const FeedLayoutInfo *info);
 // Input (app_input.c).
 void app_handle_sdl_event(AppState *state, const SDL_Event *event);
 void app_handle_click(AppState *state, const UiHit *hit);
+// Feed text selection: a press on message text (clicks = 1, 2 or 3 for
+// position, word, message), drags, and the release.
+void app_select_begin(AppState *state, uint64_t message_id, uint32_t offset, uint32_t clicks);
+void app_select_drag(AppState *state, uint64_t message_id, uint32_t offset);
+void app_select_release(AppState *state);  // Ends a feed or input-field drag.
+// Mouse in the focused text field: a press at byte `offset` (1 click places
+// the cursor, 2 select a word, 3 everything; Shift extends), then drags.
+void app_input_press(AppState *state, size_t offset, uint32_t clicks, bool is_shift);
+void app_input_drag(AppState *state, size_t offset);
 
 // Shared by app.c and app_input.c.
 __attribute__((format(printf, 2, 3)))

@@ -118,6 +118,7 @@ add_library(clack_ui_logic STATIC
     src/ui/atlas_cache.c
     src/ui/emoji_search.c
     src/ui/emote_table.c
+    src/ui/selection.c
 )
 # SDL is used only for SDL_murmur3_32 (no window/video code in this library).
 target_link_libraries(clack_ui_logic PUBLIC clack_core clack_net SDL3::SDL3)
@@ -214,6 +215,7 @@ clack_test(test_rich_text      tests/unit/test_rich_text.c      clack_ui_logic)
 clack_test(test_atlas_cache    tests/unit/test_atlas_cache.c    clack_ui_logic)
 clack_test(test_emoji_search   tests/unit/test_emoji_search.c   clack_ui_logic)
 clack_test(test_emote_table    tests/unit/test_emote_table.c    clack_ui_logic)
+clack_test(test_selection      tests/unit/test_selection.c      clack_ui_logic)
 clack_test(test_rate_limit tests/unit/test_rate_limit.c clack_hub)
 clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net clack_crypto)
 set_tests_properties(test_hub PROPERTIES TIMEOUT 120)

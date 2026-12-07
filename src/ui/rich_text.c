@@ -134,6 +134,59 @@ static size_t rt_shortcode_len(StrSlice text, size_t pos) {
     return i + 1 - pos;
 }
 
+// Appends `piece` to out when it fits; always counts it.
+static size_t rt_copy_piece(StrSlice piece, char *out, size_t cap, size_t used) {
+    if (out != NULL && piece.len <= cap && used <= cap - piece.len) {
+        memcpy(out + used, piece.ptr, piece.len);
+    }
+    return used + piece.len;
+}
+
+// What the shortcode at `pos` displays as: an emoji (its UTF-8), a custom
+// emote (its own `:name:` text), or nothing (returns 0: plain text).
+static size_t rt_shortcode_display(StrSlice text, size_t pos, const RichStyle *style, StrSlice *out_piece) {
+    size_t len = (style->resolve_shortcodes && text.ptr[pos] == ':') ? rt_shortcode_len(text, pos) : 0;
+    if (len == 0) {
+        return 0;
+    }
+    StrSlice name = str_make(text.ptr + pos + 1, len - 2);
+    int32_t index = emoji_find(name);
+    uint32_t ref = 0;
+    if (index >= 0) {
+        *out_piece = str_from_cstr(emoji_at((size_t)index)->utf8);
+    } else if (style->resolve_emote != NULL && style->resolve_emote(style->userdata, name, &ref)) {
+        *out_piece = str_make(text.ptr + pos, len);
+    } else {
+        return 0;
+    }
+    return len;
+}
+
+size_t rich_text_copy_plain(StrSlice text, size_t start, size_t end, const RichStyle *style, char *out,
+                            size_t cap) {
+    end = (end > text.len) ? text.len : end;
+    size_t used = 0;
+    size_t pos = 0;
+    // Scan from the start of the body: which colons begin a shortcode
+    // depends on everything before them, exactly as in the layout.
+    while (pos < end) {
+        StrSlice piece = {0};
+        size_t len = rt_shortcode_display(text, pos, style, &piece);
+        if (len == 0) {
+            if (pos >= start) {
+                used = rt_copy_piece(str_make(text.ptr + pos, 1), out, cap, used);
+            }
+            pos++;
+            continue;
+        }
+        if (pos + len > start) {
+            used = rt_copy_piece(piece, out, cap, used);
+        }
+        pos += len;
+    }
+    return used;
+}
+
 // Resolves `:name:` at pos into an emoji or emote token. Returns the bytes
 // consumed, or 0 when it is not a known shortcode (then ':' is plain text).
 static size_t rt_try_shortcode(const RtCtx *ctx, size_t pos, Token *out) {
@@ -727,4 +780,101 @@ float rich_text_caret_x(const RichLayout *layout, StrSlice text, size_t offset, 
         return rt_caret_in_run(at_end, text, offset, style);
     }
     return layout->width;
+}
+
+// ===========================================================================
+// Selection
+// ===========================================================================
+
+// Visual x of the boundary `into` bytes into a run.
+static float rt_boundary_x(const RichRun *run, StrSlice text, size_t into, const RichStyle *style) {
+    float prefix = 0.0f;
+    if (into >= run->src_len) {
+        prefix = run->w;
+    } else if (into > 0 && run->kind == RICH_RUN_TEXT) {
+        prefix = style->measure(style->userdata, str_make(text.ptr + run->src_start, into));
+    } else if (into > 0) {
+        prefix = run->w;  // Emoji, emotes and spaces are one unit.
+    }
+    return run->is_rtl ? run->x + run->w - prefix : run->x + prefix;
+}
+
+// Nearest grapheme boundary inside a text run. A run is at most one line,
+// so a linear scan (one measurement per cluster) is cheap enough for
+// pointer events.
+static size_t rt_offset_in_text_run(const RichRun *run, StrSlice text, float x, const RichStyle *style) {
+    StrSlice src = str_make(text.ptr + run->src_start, run->src_len);
+    size_t best = 0;
+    float best_dist = -1.0f;
+    size_t into = 0;
+    for (;;) {
+        float bx = rt_boundary_x(run, text, into, style);
+        float dist = (bx > x) ? bx - x : x - bx;
+        if (best_dist < 0.0f || dist < best_dist) {
+            best = into;
+            best_dist = dist;
+        }
+        if (into >= src.len) {
+            break;
+        }
+        into = unicode_next_grapheme(src.ptr, src.len, into);
+    }
+    return run->src_start + best;
+}
+
+static size_t rt_offset_in_run(const RichRun *run, StrSlice text, float x, const RichStyle *style) {
+    if (run->kind == RICH_RUN_TEXT && run->src_len > 0) {
+        return rt_offset_in_text_run(run, text, x, style);
+    }
+    bool is_left_half = x < run->x + run->w / 2.0f;
+    bool is_before = (is_left_half != run->is_rtl);
+    return run->src_start + (is_before ? 0u : run->src_len);
+}
+
+size_t rich_text_offset_at(const RichLayout *layout, StrSlice text, float x, float y, const RichStyle *style) {
+    if (layout == NULL || style == NULL || style->measure == NULL || layout->count == 0) {
+        return 0;
+    }
+    if (y < layout->runs[0].y) {
+        return 0;
+    }
+    const RichRun *best = NULL;
+    float best_dist = 0.0f;
+    for (size_t i = 0; i < layout->count; i++) {
+        const RichRun *run = &layout->runs[i];
+        if (y < run->y || y >= run->y + run->line_h) {
+            continue;  // Another line.
+        }
+        float dist = (x < run->x) ? run->x - x : ((x > run->x + run->w) ? x - (run->x + run->w) : 0.0f);
+        if (best == NULL || dist < best_dist) {
+            best = run;
+            best_dist = dist;
+        }
+    }
+    if (best == NULL) {
+        return text.len;  // Below the last line.
+    }
+    float clamped = (x < best->x) ? best->x : ((x > best->x + best->w) ? best->x + best->w : x);
+    size_t offset = rt_offset_in_run(best, text, clamped, style);
+    return (offset > text.len) ? text.len : offset;
+}
+
+bool rich_text_run_span(const RichRun *run, StrSlice text, size_t sel_start, size_t sel_end,
+                        const RichStyle *style, float *out_x0, float *out_x1) {
+    size_t start = run->src_start;
+    size_t end = start + run->src_len;
+    size_t a = (sel_start > start) ? sel_start : start;
+    size_t b = (sel_end < end) ? sel_end : end;
+    if (a >= b || style == NULL || style->measure == NULL) {
+        return false;
+    }
+    float xa = rt_boundary_x(run, text, a - start, style);
+    float xb = rt_boundary_x(run, text, b - start, style);
+    if (run->kind != RICH_RUN_TEXT) {
+        xa = run->x;  // Units are selected whole.
+        xb = run->x + run->w;
+    }
+    *out_x0 = (xa < xb) ? xa : xb;
+    *out_x1 = (xa < xb) ? xb : xa;
+    return true;
 }

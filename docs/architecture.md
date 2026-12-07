@@ -228,6 +228,8 @@ core  ◀── crypto ◀── net (protocol, link, transport, transfer)
 * The hub's key is not pinned, so a MITM is detectable only by comparing the
   safety code.
 * IPv4 only; TLS certificates and identity keys come with Part 5.
-* Copy and cut act on the whole input line (no text selection yet).
+* Text selection is per field: the input line and the feed each keep their
+  own, and starting one clears the other. There is no word-wise movement
+  (Alt/Ctrl+arrows) yet.
 * Channels cannot be left or deleted, and the client shows at most 256
   channels.

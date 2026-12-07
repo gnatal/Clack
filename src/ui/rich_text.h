@@ -93,4 +93,28 @@ ErrCode rich_text_layout(StrSlice text, float max_width, const RichStyle *style,
 // boundary) in a laid-out single line. Needs the same style.
 float rich_text_caret_x(const RichLayout *layout, StrSlice text, size_t offset, const RichStyle *style);
 
+// --- Text selection (the feed) ---------------------------------------------
+
+// Source byte offset (always a grapheme boundary) nearest to the point
+// (x, y), relative to the layout origin. Above the first line gives 0,
+// below the last gives text.len; left or right of a line snaps to its
+// nearest run. Emoji and emotes are never split: their left half maps to
+// the offset before them, the right half to the offset after.
+size_t rich_text_offset_at(const RichLayout *layout, StrSlice text, float x, float y, const RichStyle *style);
+
+// Horizontal span [*out_x0, *out_x1) that the source range
+// [sel_start, sel_end) covers within one run (right-to-left runs are
+// mirrored). False when the run holds none of it.
+bool rich_text_run_span(const RichRun *run, StrSlice text, size_t sel_start, size_t sel_end,
+                        const RichStyle *style, float *out_x0, float *out_x1);
+
+// The text a reader sees in [start, end) of a message body: `:shortcode:`s
+// that render as emoji become the emoji (custom emotes keep their `:name:`).
+// A shortcode overlapping the range is copied whole, as it is highlighted
+// whole. `style` must be the one the body was laid out with (its emote
+// resolver decides which `:name:`s are consumed). Writes at most `cap` bytes (no terminator) when `out` is non-NULL;
+// returns the bytes needed, so call once with NULL to size the buffer.
+size_t rich_text_copy_plain(StrSlice text, size_t start, size_t end, const RichStyle *style, char *out,
+                            size_t cap);
+
 #endif

@@ -2,10 +2,12 @@
 // user actions into NetCommands and AppState changes.
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/log.h"
 #include "ui/app.h"
+#include "ui/rich_view.h"
 
 static void app_modal_open(AppState *state, ModalKind kind) {
     if (kind == MODAL_INVITE && app_active_channel(state) == NULL) {
@@ -162,17 +164,50 @@ static void app_paste(AppState *state) {
     }
 }
 
-// Without a selection model, copy/cut act on the whole field.
+// Text selected in the feed (read only, so cut just copies it). A press in
+// the input field clears it, so at most one of the two selections is live.
+static bool app_copy_feed_selection(AppState *state) {
+    char *text = NULL;
+    size_t len = 0;
+    RichStyle style = rich_view_style(state, true);  // How message bodies are drawn.
+    if (state->modal != MODAL_NONE || selection_is_empty(&state->selection) ||
+        selection_copy_text(&state->selection, &state->window, &style, &text, &len) != ERR_OK) {
+        return false;
+    }
+    if (!SDL_SetClipboardText(text)) {
+        app_notice(state, "Could not copy to the clipboard.");
+    }
+    free(text);
+    text = NULL;
+    return true;
+}
+
 static void app_copy(AppState *state, bool should_cut) {
-    InputEdit *input = app_focused_input(state);
-    if (input->len == 0) {
+    if (app_copy_feed_selection(state)) {
         return;
     }
-    SDL_SetClipboardText(input->text);  // Always NUL-terminated.
-    if (should_cut) {
-        input_edit_clear(input);
-        state->needs_redraw = true;
+    InputEdit *input = app_focused_input(state);
+    size_t start = 0;
+    size_t end = 0;
+    if (!input_edit_selection(input, &start, &end)) {
+        return;  // Nothing selected: nothing to copy.
     }
+    char text[INPUT_EDIT_MAX_BYTES + 1];
+    memcpy(text, &input->text[start], end - start);  // end <= len <= INPUT_EDIT_MAX_BYTES.
+    text[end - start] = '\0';
+    if (!SDL_SetClipboardText(text)) {
+        app_notice(state, "Could not copy to the clipboard.");
+        return;  // Never cut what was not copied.
+    }
+    if (should_cut) {
+        state->needs_redraw |= input_edit_delete_selection(input);
+    }
+}
+
+static void app_select_all(AppState *state) {
+    selection_clear(&state->selection);
+    input_edit_select_all(app_focused_input(state));
+    state->needs_redraw = true;
 }
 
 // Alt+Up / Alt+Down: previous / next channel in sidebar order.
@@ -191,6 +226,7 @@ static bool app_handle_shortcut(AppState *state, SDL_Keycode key) {
     case SDLK_V: app_paste(state); return true;
     case SDLK_C: app_copy(state, false); return true;
     case SDLK_X: app_copy(state, true); return true;
+    case SDLK_A: app_select_all(state); return true;
     case SDLK_N: app_modal_open(state, MODAL_CREATE_CHANNEL); return true;
     case SDLK_I: app_modal_open(state, MODAL_INVITE); return true;
     case SDLK_O: app_media_pick_file(state); return true;
@@ -206,6 +242,20 @@ static void app_handle_enter(AppState *state) {
         app_send_input(state);
     }
     state->needs_redraw = true;
+}
+
+// Shift + a cursor key extends the field's selection.
+static bool app_handle_shift_key(InputEdit *input, SDL_Keycode key, bool *needs_redraw) {
+    bool changed = false;
+    switch (key) {
+    case SDLK_LEFT:  changed = input_edit_select_left(input); break;
+    case SDLK_RIGHT: changed = input_edit_select_right(input); break;
+    case SDLK_HOME:  changed = input_edit_select_home(input); break;
+    case SDLK_END:   changed = input_edit_select_end(input); break;
+    default:         return false;
+    }
+    *needs_redraw |= changed;
+    return true;
 }
 
 static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
@@ -226,7 +276,15 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
         app_emoji_close_picker(state);
         return;
     }
+    if (key->key == SDLK_ESCAPE && state->selection.is_active && state->modal == MODAL_NONE) {
+        selection_clear(&state->selection);
+        state->needs_redraw = true;
+        return;
+    }
     InputEdit *input = app_focused_input(state);
+    if ((key->mod & SDL_KMOD_SHIFT) != 0 && app_handle_shift_key(input, key->key, &state->needs_redraw)) {
+        return;
+    }
     bool changed = false;
     switch (key->key) {
     case SDLK_RETURN:
@@ -234,6 +292,8 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
     case SDLK_ESCAPE:
         if (state->modal != MODAL_NONE) {
             app_modal_close(state);
+        } else {
+            changed = input_edit_select_range(input, input->cursor, input->cursor);
         }
         break;
     case SDLK_BACKSPACE: changed = input_edit_backspace(input); break;
@@ -291,6 +351,7 @@ static void app_click_add_reaction(AppState *state, uint32_t row) {
 }
 
 void app_handle_click(AppState *state, const UiHit *hit) {
+    selection_clear(&state->selection);  // Clicking anything else deselects.
     if (state->is_picker_open && !app_hit_is_picker(hit->kind)) {
         app_emoji_close_picker(state);  // A click anywhere else dismisses it.
     }
@@ -325,4 +386,83 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_NONE:           break;
     }
     state->needs_redraw = true;
+}
+
+// ===========================================================================
+// Feed text selection
+// ===========================================================================
+
+void app_select_begin(AppState *state, uint64_t message_id, uint32_t offset, uint32_t clicks) {
+    int64_t row = mw_find(&state->window, message_id);
+    if (row < 0) {
+        return;
+    }
+    if (state->is_picker_open) {
+        app_emoji_close_picker(state);
+    }
+    StrSlice body = state->window.items[row].body;
+    size_t start = offset;
+    size_t end = offset;
+    if (clicks == 2) {
+        selection_word_bounds(body, offset, &start, &end);
+    } else if (clicks >= 3) {
+        start = 0;
+        end = body.len;
+    }
+    selection_begin(&state->selection, message_id, (uint32_t)start, (uint32_t)end);
+    InputEdit *input = app_focused_input(state);
+    input_edit_select_range(input, input->cursor, input->cursor);  // One selection at a time.
+    state->needs_redraw = true;
+}
+
+void app_select_drag(AppState *state, uint64_t message_id, uint32_t offset) {
+    if (!state->selection.is_dragging) {
+        return;
+    }
+    TextPos focus = {message_id, offset};
+    bool has_moved = focus.message_id != state->selection.focus.message_id ||
+                     focus.offset != state->selection.focus.offset;
+    selection_extend(&state->selection, focus);
+    state->needs_redraw |= has_moved;
+}
+
+void app_select_release(AppState *state) {
+    state->is_input_dragging = false;
+    state->selection.is_dragging = false;
+    if (selection_is_empty(&state->selection)) {
+        selection_clear(&state->selection);  // A plain click selects nothing.
+    }
+}
+
+// ===========================================================================
+// Input field selection (mouse)
+// ===========================================================================
+
+void app_input_press(AppState *state, size_t offset, uint32_t clicks, bool is_shift) {
+    selection_clear(&state->selection);  // One selection at a time.
+    if (state->is_picker_open) {
+        app_emoji_close_picker(state);
+    }
+    InputEdit *input = app_focused_input(state);
+    size_t start = offset;
+    size_t end = offset;
+    if (clicks == 2) {
+        selection_word_bounds(input_edit_text(input), offset, &start, &end);
+    } else if (clicks >= 3) {
+        start = 0;
+        end = input->len;
+    } else if (is_shift) {
+        start = input->anchor;
+    }
+    input_edit_select_range(input, start, end);
+    state->is_input_dragging = true;
+    state->needs_redraw = true;
+}
+
+void app_input_drag(AppState *state, size_t offset) {
+    if (!state->is_input_dragging) {
+        return;
+    }
+    InputEdit *input = app_focused_input(state);
+    state->needs_redraw |= input_edit_select_range(input, input->anchor, offset);
 }

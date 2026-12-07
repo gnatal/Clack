@@ -29,6 +29,7 @@
 #define THEME_BACKDROP       ((Clay_Color){0, 0, 0, 150})
 #define THEME_MODAL          ((Clay_Color){33, 36, 42, 255})
 #define THEME_OFFLINE        ((Clay_Color){95, 100, 110, 255})
+#define THEME_SELECTION      ((Clay_Color){70, 110, 210, 120})
 
 // --- Spacing ---
 #define THEME_PAD_S   6

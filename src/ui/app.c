@@ -107,6 +107,7 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
     }
     state->active_channel_id = channel_id;
     mw_reset(&state->window, channel_id);  // The "View / Channel arena" reset.
+    selection_clear(&state->selection);
     state->feed_anchor.is_set = false;
     app_mark_read(state, channel);
     app_request_page(state, DB_PAGE_LATEST, 0);

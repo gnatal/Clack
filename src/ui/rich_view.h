@@ -33,8 +33,10 @@ RichStyle rich_view_style(const AppState *state, bool is_message);
 const RichLayout *rich_view_layout(const AppState *state, StrSlice text, float max_width, bool is_message,
                                    Arena *frame);
 
-// Emits a message body wrapped at max_width (points).
-void rich_view_body(const AppState *state, StrSlice text, float max_width, Clay_Color color, Arena *frame);
+// Emits a message body wrapped at max_width (points) as element `id`, with
+// source bytes [sel_start, sel_end) highlighted (equal: no selection).
+void rich_view_body(const AppState *state, Clay_ElementId id, StrSlice text, float max_width, Clay_Color color,
+                    size_t sel_start, size_t sel_end, Arena *frame);
 
 // One emoji or custom emote in a side x side box. `name` is a shortcode
 // or emote name; unknown names draw as text.

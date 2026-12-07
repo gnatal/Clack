@@ -10,6 +10,14 @@
 #define INPUT_BAR_EMOJI_ID        "EmojiButton"
 #define INPUT_BAR_SUGGESTION_ID   "Suggestion"  // CLAY_IDI(.., index)
 #define INPUT_BAR_ID              "InputBar"
+#define INPUT_BAR_FIELD_ID        "InputField"  // CLAY_IDI(.., InputFieldIndex): the padded box.
+#define INPUT_BAR_TEXT_ID         "InputText"   // CLAY_IDI(.., InputFieldIndex): the text line.
+
+// Both fields are laid out while a dialog is open, so their ids differ.
+typedef enum {
+    INPUT_FIELD_COMPOSER = 0,
+    INPUT_FIELD_MODAL = 1,
+} InputFieldIndex;
 
 // Single-line message composer with a caret (drawn as a custom element).
 void input_bar_layout(const AppState *state, Arena *frame);
@@ -18,6 +26,6 @@ void input_bar_layout(const AppState *state, Arena *frame);
 // with a caret. The text line is custom because Clay's word-based layout
 // trims spaces and cannot place a caret.
 void input_bar_field(const AppState *state, const InputEdit *edit, StrSlice placeholder, bool has_focus,
-                     Arena *frame);
+                     InputFieldIndex field, Arena *frame);
 
 #endif

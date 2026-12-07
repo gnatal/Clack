@@ -184,6 +184,19 @@ runs every frame is slow. So emoji are separate runs drawn from an atlas.
   from the database at most once per frame. Chips wrap onto several lines;
   your own are highlighted.
 
+### Selection and copy
+
+A selection end is a `(message id, byte offset)` pair (`ui/selection.h`), so
+it survives scrolling, paging and window trims: a message that leaves the
+loaded window simply stops contributing. Hit testing
+(`rich_text_offset_at`) only returns grapheme boundaries. Emoji and emote
+runs are a single unit, so a click inside one lands on its nearer edge, and
+the highlight (`rich_text_run_span`) covers such a run whole. RTL runs
+mirror the offsets, so the logical start is the right edge. Copy
+(`rich_text_copy_plain`) rescans the body from its start with the
+tokenizer's rule, emitting each resolved `:shortcode:` as its emoji and each
+custom emote as its `:name:`. Messages are joined with `\n`.
+
 ## 7. Performance
 
 Measured with `clack_loadgen --emoji 2` (walls of 60 animated emotes,

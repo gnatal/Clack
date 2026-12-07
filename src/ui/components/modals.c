@@ -92,7 +92,7 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
             .textColor = THEME_TEXT,
         }));
         modals_small(text->description, THEME_TEXT_DIM);
-        input_bar_field(state, &state->modal_input, text->placeholder, true, frame);
+        input_bar_field(state, &state->modal_input, text->placeholder, true, INPUT_FIELD_MODAL, frame);
         if (state->modal_error[0] != '\0') {
             modals_small(str_from_cstr(state->modal_error), THEME_STATUS_ERROR);
         }

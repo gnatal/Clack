@@ -14,6 +14,13 @@
 // Draws Clay render commands with the SDL3 2D renderer. Clay works in logical
 // points; every coordinate is multiplied by the pixel density here.
 
+// How far an input line is scrolled left (points) so its caret stays
+// visible. Shared by the renderer and mouse hit testing so a click lands on
+// the character drawn under it.
+static inline float render_input_scroll(float caret_x, float caret_w, float box_w) {
+    return (caret_x + caret_w > box_w) ? caret_x + caret_w - box_w : 0.0f;
+}
+
 // Payload for Clay "custom" elements: things Clay cannot express itself.
 // Allocated from the frame arena by the components.
 typedef enum {
@@ -30,12 +37,17 @@ typedef struct {
             StrSlice text;
             const RichLayout *layout;  // NULL: draw `text` plainly (placeholder).
             float caret_x;             // Points from the line start.
+            size_t sel_start;          // Selected bytes of `text`; equal = none.
+            size_t sel_end;
             bool is_placeholder;
             bool has_focus;  // Only the focused field draws a caret.
         } input_line;
         struct {
             const RichLayout *layout;
+            StrSlice source;    // The text laid out (selection measuring).
             Clay_Color color;
+            size_t sel_start;   // Selected source bytes; equal = none.
+            size_t sel_end;
         } rich_text;
         struct {
             StrSlice cluster;  // Emoji UTF-8, or the emote name.

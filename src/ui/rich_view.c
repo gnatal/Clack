@@ -65,7 +65,8 @@ static UiCustom *rich_view_custom(const AppState *state, UiCustomKind kind, Aren
     return custom;
 }
 
-void rich_view_body(const AppState *state, StrSlice text, float max_width, Clay_Color color, Arena *frame) {
+void rich_view_body(const AppState *state, Clay_ElementId id, StrSlice text, float max_width, Clay_Color color,
+                    size_t sel_start, size_t sel_end, Arena *frame) {
     const RichLayout *layout = rich_view_layout(state, text, max_width, true, frame);
     UiCustom *custom = (layout != NULL) ? rich_view_custom(state, UI_CUSTOM_RICH_TEXT, frame) : NULL;
     if (custom == NULL) {
@@ -75,8 +76,12 @@ void rich_view_body(const AppState *state, StrSlice text, float max_width, Clay_
         return;
     }
     custom->data.rich_text.layout = layout;
+    custom->data.rich_text.source = text;
     custom->data.rich_text.color = color;
+    custom->data.rich_text.sel_start = sel_start;
+    custom->data.rich_text.sel_end = sel_end;
     CLAY({
+        .id = id,
         .layout = {.sizing = {CLAY_SIZING_FIXED(layout->width), CLAY_SIZING_FIXED(layout->height)}},
         .custom = {.customData = custom},
     }) {}

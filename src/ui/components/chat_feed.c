@@ -83,6 +83,11 @@ static float chat_feed_width(void) {
     return data.boundingBox.width;
 }
 
+// Width message bodies wrap at (the row's content width).
+static float chat_feed_text_width(float feed_width) {
+    return fmaxf(feed_width - 4.0f * FEED_PAD, 50.0f);
+}
+
 static bool chat_feed_starts_group(const ChatMessage *prev, const ChatMessage *msg) {
     if (prev == NULL || prev->author_id != msg->author_id) {
         return true;
@@ -491,8 +496,11 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
             chat_feed_header(state, msg, frame);
         }
         if (msg->body.len > 0) {
-            float text_w = fmaxf(width - 4.0f * FEED_PAD, 50.0f);
-            rich_view_body(state, msg->body, text_w, THEME_TEXT, frame);
+            size_t sel_start = 0;
+            size_t sel_end = 0;
+            selection_range(&state->selection, msg->id, msg->body.len, &sel_start, &sel_end);
+            rich_view_body(state, CLAY_IDI(CHAT_FEED_BODY_ID, (uint32_t)index), msg->body,
+                           chat_feed_text_width(width), THEME_TEXT, sel_start, sel_end, frame);
         }
         if (msg->has_attachment) {
             chat_feed_attachment(state, msg, (uint32_t)index, width, frame);
@@ -677,4 +685,78 @@ FeedLayoutInfo ui_feed_layout_info(const AppState *state, Arena *frame) {
     info.was_at_bottom = ui_feed_is_at_bottom();
     info.anchor = ui_feed_capture_anchor(state, frame);
     return info;
+}
+
+// ===========================================================================
+// Text selection hit testing (view.h)
+// ===========================================================================
+
+static Clay_BoundingBox chat_feed_row_box(const char *id, size_t row, bool *out_found) {
+    Clay_ElementData data = Clay_GetElementData(Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id)),
+                                                                           (uint32_t)row));
+    *out_found = data.found;
+    return data.boundingBox;
+}
+
+// The laid-out row under y, clamped to the first/last row drawn.
+static size_t chat_feed_row_at(float y) {
+    for (size_t row = g_last.first; row < g_last.end; row++) {
+        bool found = false;
+        Clay_BoundingBox box = chat_feed_row_box(CHAT_FEED_ROW_ID, row, &found);
+        if (found && y < box.y + box.height) {
+            return row;
+        }
+    }
+    return g_last.end - 1u;
+}
+
+FeedTextHit ui_feed_text_hit(const AppState *state, float x, float y, bool should_clamp, Arena *frame) {
+    FeedTextHit hit = {0};
+    Clay_ElementData feed = Clay_GetElementData(chat_feed_id());
+    bool is_inside = feed.found && x >= feed.boundingBox.x && x < feed.boundingBox.x + feed.boundingBox.width &&
+                     y >= feed.boundingBox.y && y < feed.boundingBox.y + feed.boundingBox.height;
+    if ((!is_inside && !should_clamp) || g_last.end <= g_last.first || g_last.end > state->window.count) {
+        return hit;
+    }
+    size_t row = chat_feed_row_at(y);
+    const ChatMessage *msg = &state->window.items[row];
+    hit.found = true;
+    hit.message_id = msg->id;
+    bool has_body = false;
+    Clay_BoundingBox body = chat_feed_row_box(CHAT_FEED_BODY_ID, row, &has_body);
+    if (!has_body || y < body.y) {
+        return hit;  // Header or above the text: the start.
+    }
+    if (y >= body.y + body.height) {
+        hit.offset = (uint32_t)msg->body.len;  // Below it (attachments, reactions): the end.
+        return hit;
+    }
+    const RichLayout *layout = rich_view_layout(state, msg->body, chat_feed_text_width(chat_feed_width()), true,
+                                                frame);
+    if (layout != NULL) {
+        RichStyle style = rich_view_style(state, true);
+        hit.offset = (uint32_t)rich_text_offset_at(layout, msg->body, x - body.x, y - body.y, &style);
+    }
+    return hit;
+}
+
+bool ui_feed_pointer_over_text(void) {
+    Clay_ElementIdArray ids = Clay_GetPointerOverIds();
+    uint32_t body_id = Clay_GetElementId(CLAY_STRING(CHAT_FEED_BODY_ID)).baseId;
+    for (int32_t i = 0; i < ids.length; i++) {
+        if (ids.internalArray[i].baseId == body_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ui_feed_bounds(float *out_top, float *out_bottom) {
+    Clay_ElementData feed = Clay_GetElementData(chat_feed_id());
+    if (!feed.found) {
+        return false;
+    }
+    *out_top = feed.boundingBox.y;
+    *out_bottom = feed.boundingBox.y + feed.boundingBox.height;
+    return true;
 }

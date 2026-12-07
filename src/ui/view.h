@@ -29,6 +29,25 @@ void ui_feed_scroll_by(float dy);
 FeedAnchor ui_feed_capture_anchor(const AppState *state, Arena *frame);
 // Scrolls so the anchor message is back where it was.
 void ui_feed_restore_anchor(const AppState *state, FeedAnchor anchor, Arena *frame);
+// --- Text selection in the feed (most recent layout) ---
+typedef struct {
+    bool found;
+    uint64_t message_id;
+    uint32_t offset;  // Byte offset into the displayed body.
+} FeedTextHit;
+// The message text position under (x, y). should_clamp: points outside the
+// feed snap to the nearest drawn row (dragging past an edge).
+FeedTextHit ui_feed_text_hit(const AppState *state, float x, float y, bool should_clamp, Arena *frame);
+// True when the pointer is over message text (I-beam cursor).
+bool ui_feed_pointer_over_text(void);
+
+// The byte offset in the focused text field (the dialog's when one is open,
+// else the composer's) under (x, y). Without should_clamp, false when the
+// point is outside the field; with it, x is clamped to the text (dragging).
+bool ui_input_text_hit(const AppState *state, float x, float y, bool should_clamp, Arena *frame,
+                       size_t *out_offset);
+// Top and bottom of the feed viewport, in points.
+bool ui_feed_bounds(float *out_top, float *out_bottom);
 // Row heights of the last layout, for app_feed_after_layout.
 FeedLayoutInfo ui_feed_layout_info(const AppState *state, Arena *frame);
 
