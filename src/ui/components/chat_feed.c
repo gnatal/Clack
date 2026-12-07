@@ -15,6 +15,7 @@
 #include <time.h>
 
 #include "ui/clay_util.h"
+#include "ui/components/avatar.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
@@ -32,7 +33,8 @@
 // Estimate inputs (points), tuned for FONT_SIZE_BODY.
 #define FEED_EST_CHAR_WIDTH 7.6f
 #define FEED_EST_LINE       20.0f
-#define FEED_EST_HEADER     30.0f
+#define FEED_EST_HEADER     32.0f
+#define FEED_AVATAR_SIZE    24.0f  // Next to the author name (Part 5).
 #define FEED_ROW_GAP        3.0f
 
 // Attachments (points). Boxes are sized from the sender's width/height hints
@@ -198,14 +200,26 @@ static StrSlice chat_feed_format_time(Arena *frame, int64_t sent_at_ms) {
     return str_make(buf, len);
 }
 
+// Avatar, display name (or @name), the @name when they differ, and the time.
+// Looked up at draw time, so a renamed user's past messages update too.
 static void chat_feed_header(const AppState *state, const ChatMessage *msg, Arena *frame) {
     bool is_self = msg->author_id == state->self_user_id;
+    const DirUser *user = dir_find_user(&state->dir, msg->author_id);
+    StrSlice label = (user != NULL) ? str_from_cstr(dir_user_label(user)) : msg->author;
     CLAY({.layout = {.childGap = 8, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-        CLAY_TEXT(clay_str(msg->author), CLAY_TEXT_CONFIG({
+        avatar_view(state, user, FEED_AVATAR_SIZE, false, frame);
+        CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_BOLD,
             .fontSize = FONT_SIZE_BODY,
             .textColor = is_self ? THEME_ACCENT_SELF : THEME_ACCENT_PEER,
         }));
+        if (user != NULL && user->display_name[0] != '\0') {
+            CLAY_TEXT(clay_str(ui_frame_format(frame, "@%s", user->name)), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_TEXT_DIM,
+            }));
+        }
         StrSlice time_text = chat_feed_format_time(frame, msg->sent_at_ms);
         if (time_text.len > 0) {
             CLAY_TEXT(clay_str(time_text), CLAY_TEXT_CONFIG({

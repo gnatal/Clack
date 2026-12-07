@@ -50,9 +50,61 @@ static void test_members_by_channel(void) {
     dir_destroy(&dir);
 }
 
+static DirProfile profile_of(uint64_t id, uint64_t rev, const char *name, uint8_t avatar_fill) {
+    DirProfile p = {.user_id = id, .revision = rev, .display_name = str_from_cstr(name)};
+    if (avatar_fill != 0) {
+        p.avatar.has_avatar = true;
+        p.avatar.small.size = 10;
+        p.avatar.large.size = 20;
+        memset(p.avatar.small.sha256, avatar_fill, sizeof(p.avatar.small.sha256));
+        memset(p.avatar.large.sha256, avatar_fill, sizeof(p.avatar.large.sha256));
+    }
+    return p;
+}
+
+// Profiles apply only forward, and report what changed so the app refetches
+// an avatar only when its digest changed.
+static void test_profiles_and_change_flags(void) {
+    Directory dir = {0};
+    CHECK(dir_init(&dir) == ERR_OK);
+    CHECK(dir_upsert_user(&dir, 5, str_from_cstr("alice"), true) == ERR_OK);
+    DirUser *alice = dir_find_user(&dir, 5);
+    CHECK(strcmp(dir_user_label(alice), "alice") == 0);  // No display name yet.
+
+    uint32_t change = 0;
+    DirProfile p = profile_of(5, 2, "Alice", 0x11);
+    CHECK(dir_set_profile(&dir, &p, &change) == ERR_OK);
+    CHECK(change == (DIR_PROFILE_TEXT_CHANGED | DIR_PROFILE_AVATAR_CHANGED));
+    CHECK(strcmp(dir_user_label(alice), "Alice") == 0 && alice->profile_rev == 2);
+
+    p = profile_of(5, 3, "Alice", 0x11);
+    p.status = str_from_cstr("busy");
+    CHECK(dir_set_profile(&dir, &p, &change) == ERR_OK && change == DIR_PROFILE_TEXT_CHANGED);
+
+    p = profile_of(5, 4, "Alice", 0x22);
+    p.status = str_from_cstr("busy");
+    CHECK(dir_set_profile(&dir, &p, &change) == ERR_OK && change == DIR_PROFILE_AVATAR_CHANGED);
+
+    p = profile_of(5, 3, "Stale", 0x33);  // Older revision: ignored.
+    CHECK(dir_set_profile(&dir, &p, &change) == ERR_OK && change == DIR_PROFILE_UNCHANGED);
+    CHECK(strcmp(alice->display_name, "Alice") == 0 && alice->avatar.small.sha256[0] == 0x22);
+
+    // A presence update keeps the profile.
+    CHECK(dir_upsert_user(&dir, 5, str_from_cstr("alice"), false) == ERR_OK);
+    CHECK(alice->profile_rev == 4 && strcmp(alice->status, "busy") == 0);
+
+    p = profile_of(99, 2, "Ghost", 0);
+    CHECK(dir_set_profile(&dir, &p, &change) == ERR_NOT_FOUND);
+    p = profile_of(5, 9, "x", 0x44);
+    p.avatar.large.size = 0;  // Invalid pair.
+    CHECK(dir_set_profile(&dir, &p, &change) == ERR_INVALID_ARG && alice->profile_rev == 4);
+    dir_destroy(&dir);
+}
+
 int main(void) {
     RUN_TEST(test_users_sorted_and_upserted);
     RUN_TEST(test_channels_sorted_by_name_and_keep_state);
     RUN_TEST(test_members_by_channel);
+    RUN_TEST(test_profiles_and_change_flags);
     return test_finish("directory");
 }

@@ -1,6 +1,7 @@
 #include "ui/components/input_bar.h"
 
 #include <stdalign.h>
+#include <string.h>
 
 #include "core/emoji_data.h"
 #include "ui/clay_util.h"
@@ -9,29 +10,104 @@
 #include "ui/theme.h"
 #include "ui/view.h"
 
+// ===========================================================================
+// Masked fields (passwords): one bullet per code point
+// ===========================================================================
+
+#define INPUT_BAR_BULLET       "\xE2\x80\xA2"  // U+2022
+#define INPUT_BAR_BULLET_BYTES 3u
+
+static bool input_bar_is_lead_byte(char c) {
+    return ((unsigned char)c & 0xC0u) != 0x80u;
+}
+
+// Code points of `text` that start before byte `offset`.
+static size_t input_bar_code_points(StrSlice text, size_t offset) {
+    size_t count = 0;
+    for (size_t i = 0; i < offset && i < text.len; i++) {
+        count += input_bar_is_lead_byte(text.ptr[i]) ? 1u : 0u;
+    }
+    return count;
+}
+
+// Byte offset in `text` of code point number `index` (len when past the end).
+static size_t input_bar_byte_offset(StrSlice text, size_t index) {
+    size_t seen = 0;
+    for (size_t i = 0; i < text.len; i++) {
+        if (input_bar_is_lead_byte(text.ptr[i])) {
+            if (seen == index) {
+                return i;
+            }
+            seen++;
+        }
+    }
+    return text.len;
+}
+
+// Bullets standing in for `text`; its secret bytes are never laid out.
+static StrSlice input_bar_mask(StrSlice text, Arena *frame) {
+    size_t count = input_bar_code_points(text, text.len);  // <= INPUT_EDIT_MAX_BYTES.
+    char *buf = arena_alloc(frame, count * INPUT_BAR_BULLET_BYTES + 1u, 1);
+    if (buf == NULL) {
+        return (StrSlice){0};
+    }
+    for (size_t i = 0; i < count; i++) {
+        memcpy(&buf[i * INPUT_BAR_BULLET_BYTES], INPUT_BAR_BULLET, INPUT_BAR_BULLET_BYTES);
+    }
+    buf[count * INPUT_BAR_BULLET_BYTES] = '\0';
+    return str_make(buf, count * INPUT_BAR_BULLET_BYTES);
+}
+
+// What a field shows and where its caret and selection are, in shown bytes.
+typedef struct {
+    StrSlice text;
+    size_t cursor;
+    size_t sel_start;
+    size_t sel_end;
+} InputBarShown;
+
+static InputBarShown input_bar_shown(const InputEdit *edit, bool is_secret, Arena *frame) {
+    InputBarShown shown = {.text = input_edit_text(edit), .cursor = edit->cursor};
+    input_edit_selection(edit, &shown.sel_start, &shown.sel_end);
+    if (!is_secret) {
+        return shown;
+    }
+    StrSlice real = shown.text;
+    shown.text = input_bar_mask(real, frame);
+    shown.cursor = input_bar_code_points(real, edit->cursor) * INPUT_BAR_BULLET_BYTES;
+    shown.sel_start = input_bar_code_points(real, shown.sel_start) * INPUT_BAR_BULLET_BYTES;
+    shown.sel_end = input_bar_code_points(real, shown.sel_end) * INPUT_BAR_BULLET_BYTES;
+    return shown;
+}
+
+// ===========================================================================
+// Fields
+// ===========================================================================
+
 void input_bar_field(const AppState *state, const InputEdit *edit, StrSlice placeholder, bool has_focus,
-                     InputFieldIndex field, Arena *frame) {
+                     InputFieldIndex field, bool is_secret, Arena *frame) {
     UiCustom *custom = arena_alloc(frame, sizeof(UiCustom), alignof(UiCustom));
     if (custom == NULL) {
         return;
     }
     *custom = (UiCustom){.kind = UI_CUSTOM_INPUT_LINE, .emotes = &state->emotes};
     custom->data.input_line.has_focus = has_focus;
-    if (edit->len == 0) {
+    InputBarShown shown = input_bar_shown(edit, is_secret, frame);
+    if (shown.text.len == 0) {
         custom->data.input_line.text = placeholder;
         custom->data.input_line.is_placeholder = true;
     } else {
         // Laid out as rich text so emoji show in color while typing; what
         // was typed (":name:" included) is shown as is.
-        StrSlice text = input_edit_text(edit);
-        const RichLayout *layout = rich_view_layout(state, text, RICH_NO_WRAP, false, frame);
-        custom->data.input_line.text = text;
+        const RichLayout *layout = rich_view_layout(state, shown.text, RICH_NO_WRAP, false, frame);
+        custom->data.input_line.text = shown.text;
         custom->data.input_line.layout = layout;
         if (layout != NULL) {
             RichStyle style = rich_view_style(state, false);
-            custom->data.input_line.caret_x = rich_text_caret_x(layout, text, edit->cursor, &style);
+            custom->data.input_line.caret_x = rich_text_caret_x(layout, shown.text, shown.cursor, &style);
         }
-        input_edit_selection(edit, &custom->data.input_line.sel_start, &custom->data.input_line.sel_end);
+        custom->data.input_line.sel_start = shown.sel_start;
+        custom->data.input_line.sel_end = shown.sel_end;
     }
     CLAY({
         .id = CLAY_IDI(INPUT_BAR_FIELD_ID, (uint32_t)field),
@@ -188,7 +264,7 @@ void input_bar_layout(const AppState *state, Arena *frame) {
             input_bar_square_button(INPUT_BAR_EMOJI_ID, CLAY_STRING(":)"), is_composer_picker);
             bool has_focus = state->modal == MODAL_NONE;
             input_bar_field(state, &state->input, input_bar_placeholder(state, frame), has_focus,
-                            INPUT_FIELD_COMPOSER, frame);
+                            INPUT_FIELD_COMPOSER, false, frame);
         }
     }
 }
@@ -203,25 +279,30 @@ static bool input_bar_box_contains(Clay_BoundingBox box, float x, float y) {
 
 bool ui_input_text_hit(const AppState *state, float x, float y, bool should_clamp, Arena *frame,
                        size_t *out_offset) {
-    bool is_modal = state->modal != MODAL_NONE;
-    uint32_t index = is_modal ? (uint32_t)INPUT_FIELD_MODAL : (uint32_t)INPUT_FIELD_COMPOSER;
+    uint32_t index = app_focus_field(state);
     Clay_ElementData field = Clay_GetElementData(CLAY_IDI(INPUT_BAR_FIELD_ID, index));
     Clay_ElementData line = Clay_GetElementData(CLAY_IDI(INPUT_BAR_TEXT_ID, index));
     if (!field.found || !line.found || (!should_clamp && !input_bar_box_contains(field.boundingBox, x, y))) {
         return false;
     }
-    const InputEdit *edit = is_modal ? &state->modal_input : &state->input;
-    StrSlice text = input_edit_text(edit);
-    const RichLayout *layout = (edit->len > 0) ? rich_view_layout(state, text, RICH_NO_WRAP, false, frame) : NULL;
+    const InputEdit *edit = app_focused_input_const(state);
+    bool is_secret = state->modal != MODAL_NONE && app_modal_field_is_secret(state, state->modal_focus);
+    InputBarShown shown = input_bar_shown(edit, is_secret, frame);
+    const RichLayout *layout =
+        (shown.text.len > 0) ? rich_view_layout(state, shown.text, RICH_NO_WRAP, false, frame) : NULL;
     if (layout == NULL) {
         *out_offset = (edit->len > 0) ? edit->cursor : 0u;  // Empty, or out of frame memory.
         return true;
     }
     // Undo the horizontal scroll exactly as the renderer applies it.
     RichStyle style = rich_view_style(state, false);
-    float caret_x = rich_text_caret_x(layout, text, edit->cursor, &style);
+    float caret_x = rich_text_caret_x(layout, shown.text, shown.cursor, &style);
     float scroll = render_input_scroll(caret_x, THEME_CURSOR_WIDTH, line.boundingBox.width);
     float local_x = x - line.boundingBox.x + scroll;
-    *out_offset = rich_text_offset_at(layout, text, local_x, layout->height / 2.0f, &style);
+    size_t offset = rich_text_offset_at(layout, shown.text, local_x, layout->height / 2.0f, &style);
+    if (is_secret) {
+        offset = input_bar_byte_offset(input_edit_text(edit), offset / INPUT_BAR_BULLET_BYTES);
+    }
+    *out_offset = offset;
     return true;
 }

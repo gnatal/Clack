@@ -10,8 +10,12 @@
 // makes a few bots react. --emote-file registers that image as --emotes
 // custom emotes named <prefix>_e0.. (Part 4 rendering benchmark).
 //
-// The hub's default rate limit (20 burst, 5/s) is for humans; start the hub
-// with higher limits for load tests, e.g. --rate-burst 1000 --rate-per-sec 1000.
+// The hub's default rate limits are for humans; start the hub with higher
+// limits for load tests, e.g. --rate-burst 1000 --rate-per-sec 1000
+// --register-burst 1000 --register-per-sec 1000.
+//
+// Bots create their accounts (password LG_PASSWORD) on first use and sign in
+// with it on later runs with the same --prefix.
 
 #include <errno.h>
 #include <stdio.h>
@@ -35,6 +39,8 @@
 #define LG_EMOTE_WALL   60u   // Emotes in one "wall" post.
 #define LG_REACTORS     3u    // Bots 1..3 react (bounded volume).
 #define LG_PATH_BYTES   1024u
+// Bots are throwaway test accounts; never reuse this on a real hub.
+#define LG_PASSWORD     "loadgen-bot-password"
 
 typedef struct {
     char host[NET_MAX_HOST_BYTES + 1];
@@ -267,6 +273,8 @@ static void lg_maybe_react(Loadgen *lg, uint32_t bot_index, const NetEvent *evt)
     lg_send(lg, &lg->bots[bot_index], &cmd);
 }
 
+static void lg_restart_bot(Loadgen *lg, uint32_t index);
+
 static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt) {
     LgBot *bot = &lg->bots[bot_index];
     switch (evt->type) {
@@ -278,6 +286,10 @@ static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt
         break;
     case NET_EVT_DISCONNECTED: bot->is_online = false; break;
     case NET_EVT_SERVER_ERROR:
+        if (evt->data.server_error.code == ERR_NAME_TAKEN && !bot->is_online) {
+            lg_restart_bot(lg, bot_index);  // Created on an earlier run: sign in instead.
+            break;
+        }
         lg->errors++;
         LOG_WARN("%s: hub refused a request: %s", bot->name, err_str(evt->data.server_error.code));
         break;
@@ -301,7 +313,8 @@ static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt
     case NET_EVT_BLOB_FETCHED:
     case NET_EVT_BLOB_FAILED:  break;  // Bots never transfer files.
     case NET_EVT_EMOTE:
-    case NET_EVT_REACTION:     break;  // Bots never react.
+    case NET_EVT_REACTION:
+    case NET_EVT_PROFILE:      break;
     }
 }
 
@@ -315,10 +328,14 @@ static void lg_drain(Loadgen *lg) {
     }
 }
 
-static ErrCode lg_start_bot(Loadgen *lg, uint32_t index) {
-    LgBot *bot = &lg->bots[index];
-    snprintf(bot->name, sizeof(bot->name), "%s-b%u", lg->config.prefix, (unsigned)index);
-    ErrCode err = transport_start(str_from_cstr(bot->name), NULL, NULL, NULL, &bot->transport);
+static ErrCode lg_connect_bot(Loadgen *lg, LgBot *bot, NetAuthMethod method) {
+    NetCredentials creds = {0};
+    snprintf(creds.user_name, sizeof(creds.user_name), "%s", bot->name);
+    creds.method = method;
+    memcpy(creds.password, LG_PASSWORD, sizeof(LG_PASSWORD));
+    creds.password_len = sizeof(LG_PASSWORD) - 1u;
+    ErrCode err = transport_start(&creds, NULL, NULL, &bot->transport);
+    net_credentials_wipe(&creds);
     if (err != ERR_OK) {
         return err;
     }
@@ -327,6 +344,20 @@ static ErrCode lg_start_bot(Loadgen *lg, uint32_t index) {
     memcpy(cmd.data.connect.host, lg->config.host, sizeof(cmd.data.connect.host));
     cmd.data.connect.port = lg->config.port;
     return transport_send(bot->transport, &cmd);
+}
+
+static void lg_restart_bot(Loadgen *lg, uint32_t index) {
+    LgBot *bot = &lg->bots[index];
+    transport_stop(&bot->transport);
+    if (lg_connect_bot(lg, bot, NET_AUTH_LOGIN) != ERR_OK) {
+        lg->errors++;
+    }
+}
+
+static ErrCode lg_start_bot(Loadgen *lg, uint32_t index) {
+    LgBot *bot = &lg->bots[index];
+    snprintf(bot->name, sizeof(bot->name), "%s-b%u", lg->config.prefix, (unsigned)index);
+    return lg_connect_bot(lg, bot, NET_AUTH_REGISTER);
 }
 
 // Reads the emote image once; it is uploaded under every name.

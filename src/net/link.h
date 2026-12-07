@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "core/err.h"
+#include "crypto/auth.h"
 #include "crypto/crypto.h"
 #include "net/protocol.h"
 
@@ -27,9 +28,26 @@
 
 typedef struct Link Link;
 
+// The hub's long-term signing key (Part 5). The hub signs its ephemeral
+// key-exchange key with it in every hello; clients verify that signature
+// before the handshake goes on, and pin the key (see transport.c).
 typedef struct {
-    // Handshake finished; packets may be sent from here on.
-    void (*on_secured)(void *ctx, const char safety_code[CRYPTO_SAFETY_CODE_CHARS]);
+    uint8_t public_key[AUTH_IDENTITY_PUBLIC_BYTES];
+    uint8_t secret_key[AUTH_IDENTITY_SECRET_BYTES];  // SECRET.
+} LinkIdentity;
+
+// What the handshake established about the peer.
+typedef struct {
+    char safety_code[CRYPTO_SAFETY_CODE_CHARS];
+    // Set on client links: the hub's identity, already proven by signature.
+    bool has_identity;
+    uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES];
+} LinkPeer;
+
+typedef struct {
+    // Handshake finished; packets may be sent from here on. A non-OK return
+    // closes the link with that reason (e.g. the identity is not the pinned one).
+    ErrCode (*on_secured)(void *ctx, const LinkPeer *peer);
     // One decoded packet. Slices inside are only valid during the call.
     // A non-OK return closes the link with that reason.
     ErrCode (*on_packet)(void *ctx, const Packet *packet);
@@ -38,8 +56,11 @@ typedef struct {
 
 // Takes ownership of fd (closed by link_destroy). `inbound` is the direction
 // of packets this end receives. Queues our HELLO immediately.
-ErrCode link_create(int fd, CryptoRole role, ProtoDirection inbound, size_t tx_capacity,
-                    int64_t now_ms, Link **out_link);
+//
+// The hub passes its identity (borrowed: it must outlive the link) and its
+// hello is signed. Clients pass NULL and then require a valid signed hello.
+ErrCode link_create(int fd, CryptoRole role, ProtoDirection inbound, const LinkIdentity *identity,
+                    size_t tx_capacity, int64_t now_ms, Link **out_link);
 void link_destroy(Link **link);
 
 int link_fd(const Link *link);

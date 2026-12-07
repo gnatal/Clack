@@ -10,7 +10,7 @@
 
 // Bump DB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define DB_SCHEMA_VERSION 4
+#define DB_SCHEMA_VERSION 5
 
 // v1 (Part 1): one peer-to-peer history table.
 static const char *const DB_SCHEMA_V1 =
@@ -97,6 +97,21 @@ static const char *const DB_SCHEMA_V4 =
     "CREATE INDEX reactions_by_seq ON reactions(channel_id, seq);"
     "PRAGMA user_version = 4;";
 
+// v5 (Part 5): profiles (with the hub's revision, so a stale update never
+// overwrites a newer one), and the hub identity pinned on first contact.
+// session.token is only read now (a pre-v5 token, cleared once claimed).
+static const char *const DB_SCHEMA_V5 =
+    "ALTER TABLE users ADD COLUMN profile_rev INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE users ADD COLUMN bio TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE users ADD COLUMN avatar_small_sha BLOB;"
+    "ALTER TABLE users ADD COLUMN avatar_small_size INTEGER;"
+    "ALTER TABLE users ADD COLUMN avatar_large_sha BLOB;"
+    "ALTER TABLE users ADD COLUMN avatar_large_size INTEGER;"
+    "ALTER TABLE session ADD COLUMN hub_identity BLOB;"
+    "PRAGMA user_version = 5;";
+
 typedef enum {
     DB_STMT_UPSERT_USER,
     DB_STMT_UPSERT_CHANNEL,
@@ -115,6 +130,8 @@ typedef enum {
     DB_STMT_LOAD_EMOTES,
     DB_STMT_APPLY_REACTION,
     DB_STMT_LOAD_REACTIONS,
+    DB_STMT_SET_PROFILE,
+    DB_STMT_FORGET_IDENTITY,
     DB_STMT_COUNT,
 } DbStmt;
 
@@ -137,7 +154,9 @@ static const char *const DB_SQL[DB_STMT_COUNT] = {
         "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13);",
     [DB_STMT_SET_LAST_READ] = "UPDATE channels SET last_read_message_id = ?2 "
                               "WHERE id = ?1 AND last_read_message_id < ?2;",
-    [DB_STMT_LOAD_USERS] = "SELECT id, name FROM users ORDER BY id;",
+    [DB_STMT_LOAD_USERS] =
+        "SELECT id, name, profile_rev, display_name, status, bio, avatar_small_sha, avatar_small_size,"
+        " avatar_large_sha, avatar_large_size FROM users ORDER BY id;",
     [DB_STMT_LOAD_CHANNELS] =
         "SELECT c.id, c.name, c.last_read_message_id,"
         "  COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.channel_id = c.id), 0),"
@@ -152,11 +171,14 @@ static const char *const DB_SQL[DB_STMT_COUNT] = {
     [DB_STMT_PAGE_BEFORE] = "SELECT * FROM (" DB_PAGE_COLUMNS
                             "AND m.id < ?2 ORDER BY m.id DESC LIMIT ?3) ORDER BY 1 ASC;",
     [DB_STMT_PAGE_AFTER] = DB_PAGE_COLUMNS "AND m.id > ?2 ORDER BY m.id ASC LIMIT ?3;",
-    [DB_STMT_LOAD_SESSION] = "SELECT server, user_name, user_id, token FROM session WHERE id = 1;",
+    [DB_STMT_LOAD_SESSION] =
+        "SELECT server, user_name, user_id, token, hub_identity FROM session WHERE id = 1;",
     [DB_STMT_SAVE_SESSION] =
-        "INSERT INTO session (id, server, user_name, user_id, token) VALUES (1, ?1, ?2, ?3, ?4) "
+        "INSERT INTO session (id, server, user_name, user_id, token, hub_identity) "
+        "VALUES (1, ?1, ?2, ?3, ?4, ?5) "
         "ON CONFLICT(id) DO UPDATE SET server = excluded.server, user_name = excluded.user_name,"
-        "  user_id = excluded.user_id, token = COALESCE(excluded.token, session.token);",
+        "  user_id = excluded.user_id, token = excluded.token,"
+        "  hub_identity = COALESCE(excluded.hub_identity, session.hub_identity);",
     [DB_STMT_UPSERT_EMOTE] =
         "INSERT INTO emotes (id, name, sha, size, creator_id) VALUES (?1, ?2, ?3, ?4, ?5) "
         "ON CONFLICT(id) DO UPDATE SET name = excluded.name, sha = excluded.sha, size = excluded.size,"
@@ -171,6 +193,11 @@ static const char *const DB_SQL[DB_STMT_COUNT] = {
         "SELECT message_id, name, COUNT(*), MAX(user_id = ?4) FROM reactions "
         "WHERE channel_id = ?1 AND message_id BETWEEN ?2 AND ?3 AND is_active = 1 "
         "GROUP BY message_id, name ORDER BY message_id, MIN(seq);",
+    [DB_STMT_SET_PROFILE] =
+        "UPDATE users SET profile_rev = ?2, display_name = ?3, status = ?4, bio = ?5,"
+        " avatar_small_sha = ?6, avatar_small_size = ?7, avatar_large_sha = ?8, avatar_large_size = ?9 "
+        "WHERE id = ?1 AND profile_rev < ?2;",
+    [DB_STMT_FORGET_IDENTITY] = "UPDATE session SET hub_identity = NULL WHERE id = 1;",
 };
 
 struct DbContext {
@@ -242,6 +269,9 @@ static ErrCode db_migrate(DbContext *db) {
     }
     if (err == ERR_OK && version < 4) {
         err = db_apply_step(db, DB_SCHEMA_V4);
+    }
+    if (err == ERR_OK && version < 5) {
+        err = db_apply_step(db, DB_SCHEMA_V5);
     }
     return err;
 }
@@ -374,6 +404,12 @@ static ErrCode db_bind_text(sqlite3_stmt *stmt, int index, StrSlice text) {
     }
     // SQLITE_TRANSIENT: SQLite copies, so callers' buffers may be reused.
     int rc = sqlite3_bind_text(stmt, index, text.ptr, (int)text.len, SQLITE_TRANSIENT);
+    return (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
+}
+
+// A blob of exactly `len` bytes, or NULL when !is_set.
+static ErrCode db_bind_optional_blob(sqlite3_stmt *stmt, int index, bool is_set, const uint8_t *bytes, size_t len) {
+    int rc = is_set ? sqlite3_bind_blob(stmt, index, bytes, (int)len, SQLITE_TRANSIENT) : sqlite3_bind_null(stmt, index);
     return (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
 }
 
@@ -518,6 +554,38 @@ ErrCode db_set_last_read(DbContext *db, uint64_t channel_id, uint64_t message_id
 // Reads
 // ===========================================================================
 
+// One rendition at columns (sha, size); false when absent or malformed.
+static bool db_read_avatar_ref(sqlite3_stmt *stmt, int column, AvatarRef *out) {
+    const void *sha = sqlite3_column_blob(stmt, column);
+    sqlite3_int64 size = sqlite3_column_int64(stmt, column + 1);
+    if (sha == NULL || sqlite3_column_bytes(stmt, column) != (int)ATTACH_SHA256_BYTES || size <= 0) {
+        return false;
+    }
+    memcpy(out->sha256, sha, ATTACH_SHA256_BYTES);
+    out->size = (uint64_t)size;
+    return avatar_ref_is_valid(out);
+}
+
+// Columns 2..9 of LOAD_USERS. Text that fails the profile rules (a
+// tampered file) reads as "no profile", like a missing row.
+static void db_read_user_profile(sqlite3_stmt *stmt, DbUser *user) {
+    user->profile_rev = db_column_id(stmt, 2);
+    user->display_name = db_column_text(stmt, 3);
+    user->status = db_column_text(stmt, 4);
+    user->bio = db_column_text(stmt, 5);
+    if (!profile_display_name_is_valid(user->display_name) || !profile_status_is_valid(user->status) ||
+        !profile_bio_is_valid(user->bio)) {
+        user->profile_rev = 0;
+        user->display_name = str_make("", 0);
+        user->status = str_make("", 0);
+        user->bio = str_make("", 0);
+    }
+    AvatarPair pair = {.has_avatar = true};
+    if (db_read_avatar_ref(stmt, 6, &pair.small) && db_read_avatar_ref(stmt, 8, &pair.large)) {
+        user->avatar = pair;
+    }
+}
+
 ErrCode db_load_users(DbContext *db, DbUserVisitor visit, void *userdata) {
     if (db == NULL || visit == NULL) {
         return ERR_INVALID_ARG;
@@ -527,6 +595,7 @@ ErrCode db_load_users(DbContext *db, DbUserVisitor visit, void *userdata) {
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         DbUser user = {.id = db_column_id(stmt, 0), .name = db_column_text(stmt, 1)};
         if (user.id != 0 && db_text_is_sane(user.name, DB_MAX_NAME_BYTES, false)) {
+            db_read_user_profile(stmt, &user);
             visit(&user, userdata);
         }
     }
@@ -680,12 +749,18 @@ ErrCode db_load_session(DbContext *db, DbSession *out_session) {
         DbSession s = {0};
         const void *token = sqlite3_column_blob(stmt, 3);
         int token_len = sqlite3_column_bytes(stmt, 3);
+        const void *identity = sqlite3_column_blob(stmt, 4);
+        int identity_len = sqlite3_column_bytes(stmt, 4);
         bool is_ok = db_copy_cstr(s.server, sizeof(s.server), db_column_text(stmt, 0)) &&
                      db_copy_cstr(s.user_name, sizeof(s.user_name), db_column_text(stmt, 1));
         s.user_id = db_column_id(stmt, 2);
-        if (token != NULL && token_len == (int)DB_TOKEN_BYTES) {
-            memcpy(s.token, token, DB_TOKEN_BYTES);
-            s.has_token = true;
+        if (token != NULL && token_len == (int)DB_LEGACY_TOKEN_BYTES) {
+            memcpy(s.legacy_token, token, DB_LEGACY_TOKEN_BYTES);
+            s.has_legacy_token = true;
+        }
+        if (identity != NULL && identity_len == (int)DB_IDENTITY_BYTES) {
+            memcpy(s.hub_identity, identity, DB_IDENTITY_BYTES);
+            s.has_hub_identity = true;
         }
         err = is_ok ? ERR_OK : ERR_DB;
         if (is_ok) {
@@ -710,11 +785,59 @@ ErrCode db_save_session(DbContext *db, const DbSession *session) {
         err = db_bind_id(stmt, 3, session->user_id);
     }
     if (err == ERR_OK) {
-        // NULL keeps the stored token (COALESCE in the SQL).
-        int rc = session->has_token
-                     ? sqlite3_bind_blob(stmt, 4, session->token, (int)DB_TOKEN_BYTES, SQLITE_TRANSIENT)
-                     : sqlite3_bind_null(stmt, 4);
-        err = (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
+        err = db_bind_optional_blob(stmt, 4, session->has_legacy_token, session->legacy_token, DB_LEGACY_TOKEN_BYTES);
+    }
+    if (err == ERR_OK) {
+        // NULL keeps the pinned identity (COALESCE in the SQL).
+        err = db_bind_optional_blob(stmt, 5, session->has_hub_identity, session->hub_identity, DB_IDENTITY_BYTES);
+    }
+    return db_step_write(db, stmt, err, NULL);
+}
+
+ErrCode db_forget_hub_identity(DbContext *db) {
+    if (db == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    return db_step_write(db, db_stmt(db, DB_STMT_FORGET_IDENTITY), ERR_OK, NULL);
+}
+
+// ===========================================================================
+// Profiles (Part 5)
+// ===========================================================================
+
+static ErrCode db_bind_avatar_ref(sqlite3_stmt *stmt, int index, bool is_set, const AvatarRef *ref) {
+    ErrCode err = db_bind_optional_blob(stmt, index, is_set, ref->sha256, ATTACH_SHA256_BYTES);
+    if (err != ERR_OK) {
+        return err;
+    }
+    int rc = is_set ? sqlite3_bind_int64(stmt, index + 1, (sqlite3_int64)ref->size) : sqlite3_bind_null(stmt, index + 1);
+    return (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
+}
+
+ErrCode db_set_profile(DbContext *db, const DbProfile *profile) {
+    if (db == NULL || profile == NULL || profile->user_id == 0 || profile->revision == 0 ||
+        !avatar_pair_is_valid(&profile->avatar)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_SET_PROFILE);
+    ErrCode err = db_bind_id(stmt, 1, profile->user_id);
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 2, profile->revision);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_text(stmt, 3, str_from_cstr(profile->display_name));
+    }
+    if (err == ERR_OK) {
+        err = db_bind_text(stmt, 4, str_from_cstr(profile->status));
+    }
+    if (err == ERR_OK) {
+        err = db_bind_text(stmt, 5, str_from_cstr(profile->bio));
+    }
+    if (err == ERR_OK) {
+        err = db_bind_avatar_ref(stmt, 6, profile->avatar.has_avatar, &profile->avatar.small);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_avatar_ref(stmt, 8, profile->avatar.has_avatar, &profile->avatar.large);
     }
     return db_step_write(db, stmt, err, NULL);
 }

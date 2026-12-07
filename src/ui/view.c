@@ -102,6 +102,28 @@ static UiHit ui_hit_classify_emoji(Clay_ElementId id) {
     return hit;
 }
 
+// Part 5 elements: dialog fields, sign-in and profile buttons.
+static UiHit ui_hit_classify_profile(Clay_ElementId id) {
+    UiHit hit = {0};
+    if (ui_id_is(id, INPUT_BAR_FIELD_ID) && id.offset >= (uint32_t)INPUT_FIELD_MODAL) {
+        hit.kind = UI_HIT_MODAL_FIELD;
+        hit.index = id.offset - (uint32_t)INPUT_FIELD_MODAL;
+    } else if (ui_id_is(id, MODAL_ALT_ID)) {
+        hit.kind = UI_HIT_MODAL_ALT;
+    } else if (ui_id_is(id, MODAL_SIGN_OUT_ID)) {
+        hit.kind = UI_HIT_SIGN_OUT;
+    } else if (ui_id_is(id, MODAL_AVATAR_PICK_ID)) {
+        hit.kind = UI_HIT_AVATAR_PICK;
+    } else if (ui_id_is(id, MODAL_AVATAR_REMOVE_ID)) {
+        hit.kind = UI_HIT_AVATAR_REMOVE;
+    } else if (ui_id_is(id, SIDEBAR_PROFILE_ID)) {
+        hit.kind = UI_HIT_PROFILE_OPEN;
+    } else {
+        hit = ui_hit_classify_emoji(id);
+    }
+    return hit;
+}
+
 static UiHit ui_hit_classify(Clay_ElementId id) {
     UiHit hit = {0};
     if (ui_id_is(id, SIDEBAR_ROW_ID)) {
@@ -131,7 +153,7 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
         hit.kind = UI_HIT_MEDIA_SAVE;
         hit.index = id.offset;
     } else {
-        hit = ui_hit_classify_emoji(id);
+        hit = ui_hit_classify_profile(id);
     }
     return hit;
 }
@@ -165,7 +187,13 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_PICKER_ADD_EMOTE:
     case UI_HIT_REACTION:
     case UI_HIT_ADD_REACTION:
-    case UI_HIT_AUTOCOMPLETE:   return 3;
+    case UI_HIT_AUTOCOMPLETE:
+    case UI_HIT_MODAL_FIELD:
+    case UI_HIT_MODAL_ALT:
+    case UI_HIT_PROFILE_OPEN:
+    case UI_HIT_AVATAR_PICK:
+    case UI_HIT_AVATAR_REMOVE:
+    case UI_HIT_SIGN_OUT:       return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
     case UI_HIT_MODAL_BACKDROP: return 1;

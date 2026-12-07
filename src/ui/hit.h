@@ -28,6 +28,13 @@ typedef enum {
     UI_HIT_REACTION,        // index = row * UI_HIT_REACTION_STRIDE + reaction slot.
     UI_HIT_ADD_REACTION,    // index = row: open the picker to react.
     UI_HIT_AUTOCOMPLETE,    // index = suggestion.
+    // Part 5: accounts and profiles.
+    UI_HIT_MODAL_FIELD,     // index = dialog field: focus it.
+    UI_HIT_MODAL_ALT,       // The dialog's secondary action ("Create account").
+    UI_HIT_PROFILE_OPEN,    // Our own name in the sidebar: profile settings.
+    UI_HIT_AVATAR_PICK,     // "Upload photo..." in the profile dialog.
+    UI_HIT_AVATAR_REMOVE,
+    UI_HIT_SIGN_OUT,
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.

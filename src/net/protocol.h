@@ -7,16 +7,19 @@
 
 #include "core/attachment.h"
 #include "core/err.h"
+#include "core/profile.h"
 #include "core/str.h"
 
-// Wire protocol v4: clients talk to a central hub (see documentation/protocol_v4.md).
+// Wire protocol v5: clients talk to a central hub (see documentation/protocol_v5.md).
 // v3 added file attachments: blobs move over a separate "data" connection in
-// chunks, and chat messages carry the attachment's metadata. v4 adds message
-// reactions and custom emotes (images registered under a :name:).
+// chunks, and chat messages carry the attachment's metadata. v4 added message
+// reactions and custom emotes (images registered under a :name:). v5 adds
+// accounts with passwords, signed expiring session tokens, a signed hub
+// hello (the hub's identity key) and user profiles with avatars.
 // Every function here is pure: no sockets, no allocation, no globals.
 // All multi-byte integers are big-endian.
 
-#define PROTO_VERSION              4u
+#define PROTO_VERSION              5u
 #define PROTO_FRAME_HEADER_BYTES   4u
 // Hard cap checked BEFORE any buffering of the payload (CLAUDE.md §1).
 #define PROTO_MAX_FRAME_BYTES      65536u
@@ -24,8 +27,17 @@
 // User names and channel names share this cap.
 #define PROTO_MAX_NAME_BYTES       32u
 #define PROTO_KEY_BYTES            32u
-#define PROTO_TOKEN_BYTES          32u
+// A signed session token (see crypto/auth.h; the layout is opaque here).
+#define PROTO_TOKEN_BYTES          73u
+// The random token pre-v5 hubs issued: only used to claim such an account.
+#define PROTO_LEGACY_TOKEN_BYTES   32u
+#define PROTO_IDENTITY_BYTES       32u
+#define PROTO_SIGNATURE_BYTES      64u
+// Client hello: magic + version + key-exchange key.
 #define PROTO_HELLO_BYTES          (4u + 1u + PROTO_KEY_BYTES)
+// Hub hello: the same, then its identity key and a signature over the
+// key-exchange key, proving the hub holds the identity's secret key.
+#define PROTO_HUB_HELLO_BYTES      (PROTO_HELLO_BYTES + PROTO_IDENTITY_BYTES + PROTO_SIGNATURE_BYTES)
 #define PROTO_SHA256_BYTES         ATTACH_SHA256_BYTES
 // Payload bytes per BLOB_CHUNK / BLOB_DATA packet. Small enough that one
 // encrypted packet stays far below the frame cap.
@@ -48,7 +60,7 @@ typedef enum {
 
 typedef enum {
     // Client -> server
-    PACKET_AUTH            = 0x01,  // First packet: claim a user name (+ token).
+    PACKET_AUTH            = 0x01,  // First packet: token, password, or new account.
     PACKET_CREATE_CHANNEL  = 0x02,
     PACKET_INVITE          = 0x03,  // Add a user (by name) to a channel.
     PACKET_SEND_TEXT       = 0x04,
@@ -59,6 +71,9 @@ typedef enum {
     PACKET_BLOB_GET        = 0x09,  // Download a blob (data connection).
     PACKET_REACT           = 0x0A,  // Add or remove your reaction to a message.
     PACKET_EMOTE_ADD       = 0x0B,  // Register an uploaded image as a :name: emote.
+    PACKET_SET_PROFILE     = 0x0C,  // Replace your display name, status and bio.
+    PACKET_SET_AVATAR      = 0x0D,  // Use an uploaded image as your avatar (or none).
+    PACKET_SIGN_OUT        = 0x0E,  // Revoke this connection's session token.
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -73,6 +88,7 @@ typedef enum {
     PACKET_BLOB_ERROR      = 0x4B,  // An upload or download was refused.
     PACKET_EMOTE           = 0x4C,  // A custom emote exists (bootstrap and live).
     PACKET_REACTION        = 0x4D,  // A reaction was added or removed.
+    PACKET_PROFILE         = 0x4E,  // A user's profile (bootstrap and live).
 } PacketType;
 
 // What an authenticated connection is for. A user's chat connection carries
@@ -80,14 +96,23 @@ typedef enum {
 // so a large transfer never delays chat messages (separate TCP stream).
 typedef enum {
     PROTO_AUTH_CHAT = 0,
-    PROTO_AUTH_DATA = 1,  // Requires an existing account's token.
+    PROTO_AUTH_DATA = 1,  // Requires a session token (PROTO_AUTH_TOKEN).
 } ProtoAuthPurpose;
+
+// How an AUTH proves who it is.
+typedef enum {
+    PROTO_AUTH_TOKEN    = 0,  // A session token from an earlier WELCOME.
+    PROTO_AUTH_LOGIN    = 1,  // The account's password.
+    // Create an account with this password. With a legacy token it instead
+    // sets the first password of a pre-v5 account the token belongs to.
+    PROTO_AUTH_REGISTER = 2,
+} ProtoAuthMethod;
 
 // Refusal reasons carried by PACKET_ERROR. Values are part of the wire format
 // and must never be renumbered.
 typedef enum {
-    PROTO_ERR_NAME_TAKEN     = 1,  // AUTH without a token for an existing name.
-    PROTO_ERR_AUTH_FAILED    = 2,  // Wrong or unknown token.
+    PROTO_ERR_NAME_TAKEN     = 1,  // REGISTER for a name that exists.
+    PROTO_ERR_AUTH_FAILED    = 2,  // Wrong password, or a bad/revoked token.
     PROTO_ERR_FORBIDDEN      = 3,  // Not a member (or no such channel: same reply).
     PROTO_ERR_NO_SUCH_USER   = 4,  // INVITE target does not exist.
     PROTO_ERR_CHANNEL_EXISTS = 5,
@@ -99,6 +124,8 @@ typedef enum {
     PROTO_ERR_NO_SUCH_BLOB   = 11, // Unknown, or not visible to you (same reply).
     PROTO_ERR_UNKNOWN_EMOJI  = 12, // Reaction name is no standard emoji or emote.
     PROTO_ERR_EMOTE_EXISTS   = 13, // Emote name already registered.
+    PROTO_ERR_SESSION_EXPIRED = 14, // Authentic token past its expiry.
+    PROTO_ERR_BAD_IMAGE      = 15, // Avatar source is no image we decode.
 } ProtoError;
 
 // Decoded packets hold slices that point INTO the decoded buffer; copy them
@@ -108,10 +135,31 @@ typedef struct {
     union {
         struct {
             StrSlice name;
-            bool has_token;
-            uint8_t token[PROTO_TOKEN_BYTES];
-            ProtoAuthPurpose purpose;
+            ProtoAuthPurpose purpose;  // DATA allows only PROTO_AUTH_TOKEN.
+            ProtoAuthMethod method;
+            uint8_t token[PROTO_TOKEN_BYTES];  // TOKEN only. SECRET.
+            StrSlice password;                 // LOGIN/REGISTER. SECRET.
+            bool has_legacy_token;             // REGISTER only.
+            uint8_t legacy_token[PROTO_LEGACY_TOKEN_BYTES];
         } auth;
+        struct {
+            StrSlice display_name;  // profile_display_name_is_valid; may be empty.
+            StrSlice status;
+            StrSlice bio;
+        } set_profile;
+        struct {
+            bool has_avatar;  // false: remove the avatar.
+            uint8_t sha256[PROTO_SHA256_BYTES];
+            uint64_t size;    // 1..AVATAR_MAX_SOURCE_BYTES
+        } set_avatar;
+        struct {
+            uint64_t user_id;
+            uint64_t revision;  // Per user, strictly increasing.
+            StrSlice display_name;
+            StrSlice status;
+            StrSlice bio;
+            AvatarPair avatar;
+        } profile;
         struct {
             StrSlice name;
         } create_channel;
@@ -157,7 +205,7 @@ typedef struct {
         } reaction;
         struct {
             uint64_t user_id;
-            bool has_token;  // Only on first registration.
+            bool has_token;  // After a LOGIN or REGISTER: the new session token.
             uint8_t token[PROTO_TOKEN_BYTES];
         } welcome;
         struct {
@@ -240,9 +288,18 @@ ErrCode proto_frame_write_header(size_t payload_len, uint8_t out_header[PROTO_FR
 
 // Handshake ---------------------------------------------------------------
 
-ErrCode proto_hello_encode(const uint8_t key[PROTO_KEY_BYTES], uint8_t *out, size_t out_cap,
-                           size_t *out_len);
-ErrCode proto_hello_decode(ByteSlice payload, uint8_t out_key[PROTO_KEY_BYTES]);
+typedef struct {
+    uint8_t key[PROTO_KEY_BYTES];
+    bool has_identity;  // Hub hellos only; clients require it.
+    uint8_t identity[PROTO_IDENTITY_BYTES];
+    uint8_t signature[PROTO_SIGNATURE_BYTES];
+} ProtoHello;
+
+// Encodes PROTO_HELLO_BYTES, or PROTO_HUB_HELLO_BYTES with an identity.
+ErrCode proto_hello_encode(const ProtoHello *hello, uint8_t *out, size_t out_cap, size_t *out_len);
+// Accepts either length. Checking the signature is the caller's job (net/
+// link.c, through crypto/auth.h): this layer only parses.
+ErrCode proto_hello_decode(ByteSlice payload, ProtoHello *out_hello);
 
 // Packets (sent encrypted after the handshake) ----------------------------
 

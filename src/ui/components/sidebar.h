@@ -8,6 +8,7 @@
 // Rows use CLAY_IDI(SIDEBAR_ROW_ID, sidebar index) for hit testing.
 #define SIDEBAR_ROW_ID          "ChannelRow"
 #define SIDEBAR_NEW_CHANNEL_ID  "NewChannelButton"
+#define SIDEBAR_PROFILE_ID      "ProfileButton"  // Our name at the bottom: profile settings.
 
 void sidebar_layout(const AppState *state, Arena *frame);
 

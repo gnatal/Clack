@@ -136,6 +136,7 @@ void transfer_queue_upload(Transport *t, NetCommand *cmd) {
     slot->channel_id = cmd->data.upload.channel_id;
     memcpy(slot->emote_name, cmd->data.upload.emote_name, sizeof(slot->emote_name));
     slot->emote_name[PROTO_MAX_NAME_BYTES] = '\0';
+    slot->is_avatar = cmd->data.upload.is_avatar;
     slot->attachment = cmd->data.upload.attachment;
     slot->bytes = cmd->data.upload.bytes;
     cmd->data.upload.bytes = NULL;  // Ownership moved into the job.
@@ -222,7 +223,7 @@ static void data_finish_connect(Transport *t) {
         data_close(t, ERR_NET);
         return;
     }
-    ErrCode err = link_create(d->connect_fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT,
+    ErrCode err = link_create(d->connect_fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, NULL,
                               DATA_TX_BUFFER_BYTES, link_now_ms(), &d->link);
     if (err != ERR_OK) {
         data_close(t, err);
@@ -238,7 +239,7 @@ static void data_maybe_connect(Transport *t, int64_t now) {
     if (d->link != NULL || d->connect_fd >= 0 || now < d->next_connect_ms) {
         return;
     }
-    if (!t->is_authenticated || !t->has_token || !transfer_has_work(t)) {
+    if (!t->is_authenticated || t->creds.method != NET_AUTH_TOKEN || !transfer_has_work(t)) {
         return;
     }
     d->next_connect_ms = now + DATA_RECONNECT_MS;
@@ -250,10 +251,19 @@ static void data_maybe_connect(Transport *t, int64_t now) {
 // Inbound packets (data link)
 // ===========================================================================
 
-static void data_on_secured(void *ctx, const char safety_code[CRYPTO_SAFETY_CODE_CHARS]) {
-    (void)safety_code;  // Shown for the chat link; this one goes to the same hub.
+// The data link meets the same hub: it must present the pinned identity
+// too, or the token is never sent.
+static ErrCode data_on_secured(void *ctx, const LinkPeer *peer) {
     Transport *t = ctx;
-    net_send_auth(t, t->data.link, PROTO_AUTH_DATA);
+    bool is_new = false;
+    ErrCode err = net_check_identity(t, peer, &is_new);
+    if (err == ERR_OK && is_new) {
+        err = ERR_IDENTITY_CHANGED;  // The chat link always pins first.
+    }
+    if (err != ERR_OK) {
+        return err;
+    }
+    return net_send_auth(t, t->data.link, PROTO_AUTH_DATA);
 }
 
 static ErrCode data_on_put_ready(Transport *t, const Packet *p) {
@@ -440,6 +450,13 @@ static void data_pump_upload(Transport *t) {
 // A message posting the file, or the registration of a custom emote.
 static Packet upload_post_packet(const UploadJob *job) {
     Packet p = {0};
+    if (job->is_avatar) {
+        p.type = PACKET_SET_AVATAR;
+        p.data.set_avatar.has_avatar = true;
+        memcpy(p.data.set_avatar.sha256, job->attachment.sha256, ATTACH_SHA256_BYTES);
+        p.data.set_avatar.size = job->attachment.size;
+        return p;
+    }
     if (job->emote_name[0] != '\0') {
         p.type = PACKET_EMOTE_ADD;
         p.data.emote_add.name = str_from_cstr(job->emote_name);

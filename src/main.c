@@ -188,6 +188,10 @@ static void main_handle_press(MainCtx *m, const SDL_MouseButtonEvent *button) {
     Clay_SetPointerState((Clay_Vector2){button->x, button->y}, true);
     UiHit hit = ui_hit_test(button->x, button->y);
     size_t offset = 0;
+    if (hit.kind == UI_HIT_MODAL_FIELD) {
+        app_handle_click(m->app, &hit);  // Focus it, then place the cursor below.
+        hit.kind = UI_HIT_MODAL_PANEL;
+    }
     bool is_open_area = hit.kind == UI_HIT_NONE || hit.kind == UI_HIT_MODAL_PANEL;
     if (is_open_area && ui_input_text_hit(m->app, button->x, button->y, false, &m->frame, &offset)) {
         bool is_shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;

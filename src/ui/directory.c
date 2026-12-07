@@ -58,6 +58,61 @@ DirUser *dir_find_user(const Directory *dir, uint64_t id) {
     return (i < dir->user_count && dir->users[i].id == id) ? &dir->users[i] : NULL;
 }
 
+static bool dir_copy_text(char *out, size_t cap, StrSlice text) {
+    if (text.len >= cap) {
+        return false;
+    }
+    memcpy(out, text.ptr, text.len);
+    out[text.len] = '\0';
+    return true;
+}
+
+static bool dir_text_equals(const char *held, StrSlice text) {
+    return strlen(held) == text.len && memcmp(held, text.ptr, text.len) == 0;
+}
+
+ErrCode dir_set_profile(Directory *dir, const DirProfile *profile, uint32_t *out_change) {
+    if (out_change != NULL) {
+        *out_change = DIR_PROFILE_UNCHANGED;
+    }
+    if (dir == NULL || profile == NULL || !avatar_pair_is_valid(&profile->avatar)) {
+        return ERR_INVALID_ARG;
+    }
+    DirUser *user = dir_find_user(dir, profile->user_id);
+    if (user == NULL) {
+        return ERR_NOT_FOUND;
+    }
+    if (profile->revision <= user->profile_rev) {
+        return ERR_OK;  // Stale or repeated: nothing to do.
+    }
+    DirUser next = *user;
+    bool is_text_same = dir_text_equals(user->display_name, profile->display_name) &&
+                        dir_text_equals(user->status, profile->status) &&
+                        dir_text_equals(user->bio, profile->bio);
+    if (!dir_copy_text(next.display_name, sizeof(next.display_name), profile->display_name) ||
+        !dir_copy_text(next.status, sizeof(next.status), profile->status) ||
+        !dir_copy_text(next.bio, sizeof(next.bio), profile->bio)) {
+        return ERR_INVALID_ARG;
+    }
+    uint32_t change = DIR_PROFILE_UNCHANGED;
+    change |= is_text_same ? 0u : (uint32_t)DIR_PROFILE_TEXT_CHANGED;
+    change |= avatar_pair_equal(&user->avatar, &profile->avatar) ? 0u : (uint32_t)DIR_PROFILE_AVATAR_CHANGED;
+    next.avatar = profile->avatar;
+    next.profile_rev = profile->revision;
+    *user = next;
+    if (out_change != NULL) {
+        *out_change = change;
+    }
+    return ERR_OK;
+}
+
+const char *dir_user_label(const DirUser *user) {
+    if (user == NULL) {
+        return "unknown";
+    }
+    return (user->display_name[0] != '\0') ? user->display_name : user->name;
+}
+
 ErrCode dir_upsert_user(Directory *dir, uint64_t id, StrSlice name, bool is_online) {
     if (dir == NULL || id == 0 || name.len == 0 || name.len > PROTO_MAX_NAME_BYTES) {
         return ERR_INVALID_ARG;

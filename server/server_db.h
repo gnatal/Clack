@@ -6,6 +6,7 @@
 
 #include "core/attachment.h"
 #include "core/err.h"
+#include "core/profile.h"
 #include "core/str.h"
 
 // The hub's authoritative store (schema in documentation/db_schema.md). Every query is
@@ -15,6 +16,8 @@
 // never reused, which is what gives every client the same message order.
 
 #define SDB_TOKEN_HASH_BYTES 32u
+#define SDB_PASSWORD_HASH_CHARS 128u  // Including the NUL (= AUTH_PASSWORD_HASH_CHARS).
+#define SDB_SECRET_HASH_BYTES 32u
 
 typedef struct ServerDb ServerDb;
 
@@ -22,6 +25,13 @@ typedef struct {
     uint64_t id;
     StrSlice name;
     const uint8_t *token_hash;  // SDB_TOKEN_HASH_BYTES
+    // Part 5. Text is NOT validated here: the hub checks it like wire input.
+    bool has_password;
+    StrSlice display_name;
+    StrSlice status;
+    StrSlice bio;
+    uint64_t profile_rev;
+    AvatarPair avatar;  // has_avatar false when the columns are absent or malformed.
 } SdbUser;
 
 typedef struct {
@@ -53,8 +63,9 @@ ErrCode sdb_load_users(ServerDb *db, SdbUserVisitor visit, void *userdata);
 ErrCode sdb_load_channels(ServerDb *db, SdbChannelVisitor visit, void *userdata);
 ErrCode sdb_load_members(ServerDb *db, SdbMemberVisitor visit, void *userdata);
 
+// password_hash: an Argon2id string, or NULL (only for tests of old accounts).
 ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SDB_TOKEN_HASH_BYTES],
-                        int64_t now_ms, uint64_t *out_id);
+                        const char *password_hash, int64_t now_ms, uint64_t *out_id);
 // creator_id 0 = created by the server (e.g. #general).
 ErrCode sdb_insert_channel(ServerDb *db, StrSlice name, uint64_t creator_id, int64_t now_ms,
                            uint64_t *out_id);
@@ -122,5 +133,38 @@ ErrCode sdb_max_reaction_seq(ServerDb *db, uint64_t *out_seq);
 // Reaction changes in a channel with seq > after_seq, oldest first.
 ErrCode sdb_visit_reactions_after(ServerDb *db, uint64_t channel_id, uint64_t after_seq, uint32_t limit,
                                   SdbReactionVisitor visit, void *userdata);
+
+// --- Accounts, sessions and profiles (Part 5, server_db_account.c) ---
+
+// Small hub-wide secrets and settings (identity key, token key).
+// *out_found false when the key is absent; ERR_BUFFER_TOO_SMALL when the
+// stored value is not exactly `len` bytes long.
+ErrCode sdb_meta_get(ServerDb *db, const char *key, uint8_t *out, size_t len, bool *out_found);
+ErrCode sdb_meta_set(ServerDb *db, const char *key, ByteSlice value);
+
+// *out_has false for an account without a password (pre-v5).
+ErrCode sdb_password_hash(ServerDb *db, uint64_t user_id, char out_hash[SDB_PASSWORD_HASH_CHARS], bool *out_has);
+ErrCode sdb_set_password_hash(ServerDb *db, uint64_t user_id, const char *password_hash);
+ErrCode sdb_set_profile(ServerDb *db, uint64_t user_id, StrSlice display_name, StrSlice status, StrSlice bio,
+                        uint64_t revision);
+ErrCode sdb_set_avatar(ServerDb *db, uint64_t user_id, const AvatarPair *avatar, uint64_t revision);
+
+typedef struct {
+    uint64_t user_id;
+    uint8_t secret_hash[SDB_SECRET_HASH_BYTES];
+    int64_t expires_at_ms;
+} SdbSession;
+
+ErrCode sdb_insert_session(ServerDb *db, uint64_t user_id, const uint8_t secret_hash[SDB_SECRET_HASH_BYTES],
+                           int64_t now_ms, int64_t expires_at_ms, uint64_t *out_session_id);
+ErrCode sdb_find_session(ServerDb *db, uint64_t session_id, bool *out_found, SdbSession *out_session);
+ErrCode sdb_delete_session(ServerDb *db, uint64_t session_id);
+// Deletes expired sessions, then all but the user's newest `keep` (if user_id != 0).
+ErrCode sdb_prune_sessions(ServerDb *db, uint64_t user_id, int64_t now_ms, uint32_t keep);
+
+// Whether a message, emote or avatar still uses the blob.
+ErrCode sdb_blob_is_referenced(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], bool *out_referenced);
+// Forgets the blob and its owners (the caller removes the file).
+ErrCode sdb_delete_blob(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES]);
 
 #endif

@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "core/err.h"
+#include "core/profile.h"
 #include "core/str.h"
 #include "net/protocol.h"
 
@@ -24,7 +25,30 @@ typedef struct {
     uint64_t id;
     char name[PROTO_MAX_NAME_BYTES + 1];
     bool is_online;
+    // Part 5. Revision 0: no profile known; the UI shows the @name alone.
+    uint64_t profile_rev;
+    char display_name[PROFILE_MAX_DISPLAY_NAME_BYTES + 1];
+    char status[PROFILE_MAX_STATUS_BYTES + 1];
+    char bio[PROFILE_MAX_BIO_BYTES + 1];
+    AvatarPair avatar;
 } DirUser;
+
+// A profile to apply (texts validated by the caller, NUL-terminated).
+typedef struct {
+    uint64_t user_id;
+    uint64_t revision;
+    StrSlice display_name;
+    StrSlice status;
+    StrSlice bio;
+    AvatarPair avatar;
+} DirProfile;
+
+// What dir_set_profile changed, so the app only refetches what it must.
+typedef enum {
+    DIR_PROFILE_UNCHANGED = 0,
+    DIR_PROFILE_TEXT_CHANGED = 1u << 0,
+    DIR_PROFILE_AVATAR_CHANGED = 1u << 1,
+} DirProfileChange;
 
 // Backfill state of one channel on the current connection.
 typedef enum {
@@ -62,6 +86,12 @@ void dir_destroy(Directory *dir);
 
 ErrCode dir_upsert_user(Directory *dir, uint64_t id, StrSlice name, bool is_online);
 DirUser *dir_find_user(const Directory *dir, uint64_t id);
+// Applies a profile only if its revision is newer than the one held, so a
+// late bootstrap copy never undoes a live change. *out_change (may be NULL)
+// is a DirProfileChange mask. ERR_NOT_FOUND for an unknown user.
+ErrCode dir_set_profile(Directory *dir, const DirProfile *profile, uint32_t *out_change);
+// The name to show: the display name when set, else the user name.
+const char *dir_user_label(const DirUser *user);
 
 // Inserts or renames; existing counters and sync state are kept.
 ErrCode dir_upsert_channel(Directory *dir, uint64_t id, StrSlice name, DirChannel **out_channel);

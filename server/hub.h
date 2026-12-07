@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "core/err.h"
+#include "crypto/auth.h"
 #include "rate_limit.h"
 
 // The central relay ("hub"): one thread, one poll() loop, many encrypted
@@ -19,6 +20,10 @@ typedef struct {
     const char *db_path;     // ":memory:" for tests.
     const char *blob_dir;    // Attachment storage directory (created if missing).
     RateLimit user_rate;     // Per-user budget for posts, channel creation, invites.
+    // Accounts (Part 5). Zero values mean the production defaults.
+    AuthCost password_cost;  // Tests use AUTH_COST_MIN.
+    int64_t session_ttl_ms;  // 0 = 30 days.
+    RateLimit register_rate; // Hub-wide new accounts; burst 0 = 10 burst, 2 per second.
 } HubConfig;
 
 typedef struct Hub Hub;

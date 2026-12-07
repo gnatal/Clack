@@ -90,6 +90,23 @@ void hub_broadcast_user(Hub *hub, int32_t user_index) {
     }
 }
 
+void hub_broadcast(Hub *hub, const Packet *packet) {
+    for (uint32_t i = 0; i < hub->conn_count; i++) {
+        if (hub_conn_is_authed(hub->conns[i])) {
+            hub_send(hub->conns[i], packet);
+        }
+    }
+}
+
+HubConn *hub_find_conn_by_serial(Hub *hub, uint64_t serial) {
+    for (uint32_t i = 0; i < hub->conn_count; i++) {
+        if (hub->conns[i]->serial == serial) {
+            return hub->conns[i];
+        }
+    }
+    return NULL;
+}
+
 // Sends to every open connection of one user (they may have several).
 static void hub_send_to_user(Hub *hub, int32_t user_index, const Packet *p) {
     for (uint32_t i = 0; i < hub->conn_count; i++) {
@@ -126,7 +143,7 @@ static void hub_boot_users(Hub *hub, HubConn *conn) {
         conn->boot_i++;
     }
     if (conn->boot_i >= hub->user_count) {
-        conn->boot_phase = BOOT_CHANNELS;
+        conn->boot_phase = BOOT_PROFILES;
         conn->boot_i = 0;
     }
 }
@@ -175,141 +192,12 @@ void hub_pump_bootstrap(Hub *hub, HubConn *conn) {
     }
     switch (conn->boot_phase) {
     case BOOT_USERS:    hub_boot_users(hub, conn); break;
+    case BOOT_PROFILES: hub_boot_profiles(hub, conn); break;
     case BOOT_CHANNELS: hub_boot_channels(hub, conn); break;
     case BOOT_MEMBERS:  hub_boot_members(hub, conn); break;
     case BOOT_EMOTES:   hub_boot_emotes(hub, conn); break;
     case BOOT_DONE:     break;
     }
-}
-
-// ===========================================================================
-// AUTH
-// ===========================================================================
-
-// Creates a new account, issues its token and joins it to #general.
-static ErrCode hub_register_user(Hub *hub, StrSlice name, uint8_t out_token[PROTO_TOKEN_BYTES],
-                                 int32_t *out_index) {
-    if (hub->user_count >= HUB_MAX_USERS) {
-        return ERR_LIMIT_REACHED;
-    }
-    uint8_t hash[SDB_TOKEN_HASH_BYTES];
-    crypto_random_bytes(out_token, PROTO_TOKEN_BYTES);
-    crypto_token_hash(out_token, hash);
-    int64_t now = hub_wall_clock_ms();
-    uint64_t id = 0;
-    ErrCode err = sdb_insert_user(hub->db, name, hash, now, &id);
-    if (err == ERR_OK) {
-        err = hub_append_user(hub, id, name, hash, out_index);
-    }
-    int32_t general = hub_find_channel_by_name(hub, str_from_cstr(HUB_DEFAULT_CHANNEL));
-    if (err == ERR_OK && general >= 0 &&
-        sdb_insert_member(hub->db, hub->channels[general].id, id, now) == ERR_OK) {
-        hub_bit_set(hub->users[*out_index].channel_bits, (uint32_t)general, true);
-    }
-    if (err == ERR_OK) {
-        LOG_INFO("registered user id %llu", (unsigned long long)id);
-    }
-    return err;
-}
-
-static bool hub_token_matches(const Hub *hub, int32_t user_index,
-                              const uint8_t token[PROTO_TOKEN_BYTES]) {
-    uint8_t hash[SDB_TOKEN_HASH_BYTES];
-    crypto_token_hash(token, hash);
-    return crypto_bytes_equal(hash, hub->users[user_index].token_hash, sizeof(hash));
-}
-
-// Finds the account for an AUTH request, creating it on first use.
-static ErrCode hub_resolve_auth(Hub *hub, const Packet *p, bool *out_is_new,
-                                uint8_t out_token[PROTO_TOKEN_BYTES], int32_t *out_index) {
-    StrSlice name = p->data.auth.name;
-    int32_t index = hub_find_user_by_name(hub, name);
-    if (index < 0) {
-        // A token for an unknown name means a stale client: refuse rather
-        // than silently re-registering under a new id.
-        if (p->data.auth.has_token) {
-            return ERR_AUTH_FAILED;
-        }
-        *out_is_new = true;
-        return hub_register_user(hub, name, out_token, out_index);
-    }
-    if (!p->data.auth.has_token) {
-        return ERR_NAME_TAKEN;
-    }
-    if (!hub_token_matches(hub, index, p->data.auth.token)) {
-        return ERR_AUTH_FAILED;
-    }
-    *out_index = index;
-    return ERR_OK;
-}
-
-static uint32_t hub_count_data_conns(const Hub *hub, int32_t user_index) {
-    uint32_t count = 0;
-    for (uint32_t i = 0; i < hub->conn_count; i++) {
-        const HubConn *other = hub->conns[i];
-        if (other->is_data && other->user_index == user_index && !other->should_close) {
-            count++;
-        }
-    }
-    return count;
-}
-
-// A data connection never registers anyone: it needs an existing account's
-// token. It gets no bootstrap, no presence and no chat traffic.
-static ErrCode hub_handle_data_auth(Hub *hub, HubConn *conn, const Packet *p) {
-    int32_t index = hub_find_user_by_name(hub, p->data.auth.name);
-    ErrCode err = ERR_OK;
-    if (index < 0 || !p->data.auth.has_token || !hub_token_matches(hub, index, p->data.auth.token)) {
-        err = ERR_AUTH_FAILED;
-    } else if (hub_count_data_conns(hub, index) >= HUB_MAX_DATA_CONNS_PER_USER) {
-        err = ERR_LIMIT_REACHED;
-    }
-    if (err != ERR_OK) {
-        hub_send_error(conn, proto_error_from_err(err), 0);
-        return err;
-    }
-    conn->user_index = index;
-    conn->is_data = true;
-    conn->boot_phase = BOOT_DONE;
-    Packet welcome = {0};
-    welcome.type = PACKET_WELCOME;
-    welcome.data.welcome.user_id = hub->users[index].id;
-    hub_send(conn, &welcome);
-    return ERR_OK;
-}
-
-static ErrCode hub_handle_auth(Hub *hub, HubConn *conn, const Packet *p) {
-    if (p->data.auth.purpose == PROTO_AUTH_DATA) {
-        return hub_handle_data_auth(hub, conn, p);
-    }
-    bool is_new = false;
-    uint8_t token[PROTO_TOKEN_BYTES] = {0};
-    int32_t index = -1;
-    ErrCode err = hub_resolve_auth(hub, p, &is_new, token, &index);
-    if (err != ERR_OK) {
-        LOG_INFO("auth refused: %s", err_str(err));
-        hub_send_error(conn, proto_error_from_err(err), 0);
-        return err;  // Closes the connection (after a best-effort flush).
-    }
-    HubUser *user = &hub->users[index];
-    user->online_count++;
-    if (user->online_count == 1) {
-        hub_broadcast_user(hub, index);  // Before this conn is authed: it gets bootstrap.
-    }
-    conn->user_index = index;
-    conn->boot_phase = BOOT_USERS;
-    conn->boot_i = 0;
-
-    Packet welcome = {0};
-    welcome.type = PACKET_WELCOME;
-    welcome.data.welcome.user_id = user->id;
-    welcome.data.welcome.has_token = is_new;
-    memcpy(welcome.data.welcome.token, token, sizeof(token));
-    hub_send(conn, &welcome);
-    crypto_wipe(token, sizeof(token));
-    crypto_wipe(welcome.data.welcome.token, sizeof(welcome.data.welcome.token));
-    hub_pump_bootstrap(hub, conn);
-    return ERR_OK;
 }
 
 // ===========================================================================
@@ -553,8 +441,10 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
         return ERR_OK;  // Already leaving; ignore anything else it sent.
     }
     bool is_auth = (packet->type == PACKET_AUTH);
-    // Exactly one AUTH, and it must come first.
-    if (is_auth != (conn->user_index < 0)) {
+    // Exactly one AUTH, and it must come first. Nothing may follow it while
+    // its password is being checked (the connection is not polled for
+    // input then, so this only catches a pipelined packet in the same read).
+    if (is_auth != (conn->user_index < 0) || conn->is_auth_pending) {
         return ERR_MALFORMED_PACKET;
     }
     if (conn->is_data) {
@@ -569,6 +459,9 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_SEND_ATTACHMENT: return hub_handle_send_attachment(hub, conn, packet);
     case PACKET_REACT:          return hub_handle_react(hub, conn, packet);
     case PACKET_EMOTE_ADD:      return hub_handle_emote_add(hub, conn, packet);
+    case PACKET_SET_PROFILE:    return hub_handle_set_profile(hub, conn, packet);
+    case PACKET_SET_AVATAR:     return hub_handle_set_avatar(hub, conn, packet);
+    case PACKET_SIGN_OUT:       return hub_handle_sign_out(hub, conn);
     case PACKET_BLOB_PUT:
     case PACKET_BLOB_CHUNK:
     case PACKET_BLOB_GET:
@@ -586,6 +479,7 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_BLOB_ERROR:
     case PACKET_EMOTE:
     case PACKET_REACTION:
+    case PACKET_PROFILE:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

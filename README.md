@@ -70,9 +70,13 @@ Open three terminals in the repository root.
 ./build/debug/clack --name bob   --server 127.0.0.1:7200
 ```
 
-The first time a name connects, the hub registers it and hands the client a
-session token, which the client keeps in its local database. After that,
-only that client can use the name. Everyone starts in `#general`.
+On first start the client asks for a password. Choose **Create an
+account** to register the name, or **Sign in** if it already exists. The
+hub sends back a signed session token. The client keeps it in the macOS
+Keychain, so later starts sign in without asking. Everyone starts in
+`#general`. Click your name at the bottom of the sidebar (or press
+Cmd/Ctrl+,) to set a display name, status, bio and profile picture. See
+[`documentation/auth_and_profiles.md`](documentation/auth_and_profiles.md).
 
 To chat across a LAN, start the hub without `--local` and use its IP address.
 
@@ -83,7 +87,8 @@ To chat across a LAN, start the hub without `--local` and use its IP address.
 
 ```sh
 # Hub with limits raised for bots (the defaults are for humans)
-./build/release/clack_server --port 7200 --rate-burst 1000 --rate-per-sec 1000
+./build/release/clack_server --port 7200 --rate-burst 1000 --rate-per-sec 1000 \
+    --register-burst 1000 --register-per-sec 1000
 
 # 50 bots, 5 channels, a post every 100 ms per bot; alice is invited to all
 ./build/release/clack_loadgen --bots 50 --channels 5 --interval-ms 100 --invite alice
@@ -135,6 +140,8 @@ becomes `my-team`.
 --screenshot <file.bmp>  Render ~1.5 s, save a screenshot and exit (headless smoke test)
 --bench-frames <n>       Profiling: redraw n frames non-stop while scrolling the feed,
                          log frame timing and text-cache stats, exit
+--no-keychain            Keep the session in memory only (password asked every start)
+--forget-hub-key         Trust a new hub identity key once (after a confirmed reinstall)
 ```
 
 ### Hub options
@@ -146,6 +153,8 @@ becomes `my-team`.
 --local             Bind 127.0.0.1 only
 --rate-burst <n>    Per-user token bucket size (default 20)
 --rate-per-sec <n>  Per-user refill rate (default 5)
+--register-burst <n>    Hub-wide new accounts, burst (default 10)
+--register-per-sec <n>  Hub-wide new accounts per second (default 2)
 ```
 
 ### Emoji load test (Part 4)
@@ -172,8 +181,13 @@ A database belongs to one account on one server: opening it with a different
 
 Part 2 databases (client and hub) are migrated in place to add attachment
 columns, and Part 3 databases gain the `emotes` and `reactions` tables.
-Each Part speaks a new protocol version (v4 for Part 4), so upgrade the hub
+Each Part speaks a new protocol version (v5 for Part 5), so upgrade the hub
 and the clients together.
+
+Part 5 adds passwords. An account created before Part 5 keeps its user id,
+channels and history: the first time you start the upgraded client, choose
+a password in the dialog. The client proves it owns the account with its
+old token, which is then deleted from the local database.
 
 ## Known limitations
 
@@ -182,12 +196,13 @@ and the clients together.
   the color emoji path. Bidi is word-level (see
   [`documentation/text_rendering.md`](documentation/text_rendering.md#8-known-limitations)).
 
-* **The session token is stored in the local database file** (mode 0600, the
-  user's account only). Moving it to the OS keychain is Part 5. Until then,
-  anyone who can read that file can sign in as you.
-* No passwords: whoever registers a name first owns it (Part 5).
-* The hub's identity is not pinned. Compare the safety code in the channel
-  header with the hub operator to rule out interception.
+* The keychain is used on macOS only. On other systems the session lives
+  in memory and the password is asked for at every start.
+* The hub's identity key is trusted on first use. Compare the fingerprint
+  in the sign-in dialog with the hub operator to rule out interception on
+  that very first connection. A later change is refused.
+* No password change or account deletion yet. Avatar crops are always
+  centered.
 * Channels cannot be left or deleted yet. IPv4 only.
 * Attachments: the hub has no storage quota or garbage collection, and
   neither does the client cache. Transfers restart from zero after a

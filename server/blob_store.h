@@ -50,4 +50,11 @@ ErrCode blob_store_open_read(BlobStore *store, const uint8_t sha256[ATTACH_SHA25
 // Reads up to len bytes at offset. *out_read == 0 means end of file.
 ErrCode blob_store_read_at(int fd, uint64_t offset, uint8_t *buffer, size_t len, size_t *out_read);
 
+// --- Whole blobs (Part 5) ---
+// Stores bytes the hub produced itself (avatar renditions); writes their
+// digest. Idempotent.
+ErrCode blob_store_put(BlobStore *store, ByteSlice data, uint8_t out_sha256[ATTACH_SHA256_BYTES]);
+// Deletes a blob's file. A blob that is already gone is not an error.
+ErrCode blob_store_remove(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES]);
+
 #endif

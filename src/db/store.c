@@ -30,6 +30,8 @@ typedef enum {
     STORE_CMD_LOAD_PAGE,
     STORE_CMD_UPSERT_EMOTE,
     STORE_CMD_APPLY_REACTION,
+    STORE_CMD_SET_PROFILE,
+    STORE_CMD_FORGET_IDENTITY,
 } StoreCommandType;
 
 typedef struct {
@@ -64,6 +66,9 @@ typedef struct {
         struct {
             StorePage *page;  // Owned; filled in by the store thread.
         } page;
+        struct {
+            DbProfile *profile;  // Owned (large: kept out of the queue slots).
+        } profile;
         struct {
             uint64_t id;
             uint64_t creator_id;
@@ -269,6 +274,11 @@ static void store_command_release(StoreCommand *cmd) {
     case STORE_CMD_LOAD_PAGE:
         store_page_free(&cmd->data.page.page);
         break;
+    case STORE_CMD_SET_PROFILE:
+        free(cmd->data.profile.profile);
+        cmd->data.profile.profile = NULL;
+        break;
+    case STORE_CMD_FORGET_IDENTITY:
     case STORE_CMD_UPSERT_USER:
     case STORE_CMD_UPSERT_CHANNEL:
     case STORE_CMD_ADD_MEMBER:
@@ -326,6 +336,8 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
         return db_set_last_read(store->db, cmd->data.last_read.channel_id,
                                 cmd->data.last_read.message_id);
     case STORE_CMD_SAVE_SESSION:   return db_save_session(store->db, cmd->data.session.session);
+    case STORE_CMD_SET_PROFILE:    return db_set_profile(store->db, cmd->data.profile.profile);
+    case STORE_CMD_FORGET_IDENTITY: return db_forget_hub_identity(store->db);
     case STORE_CMD_UPSERT_EMOTE:   return store_apply_emote(store, cmd);
     case STORE_CMD_APPLY_REACTION:
         return db_apply_reaction(store->db, cmd->data.reaction.channel_id, cmd->data.reaction.message_id,
@@ -531,6 +543,29 @@ ErrCode store_save_session(Store *store, const DbSession *session) {
         return ERR_OUT_OF_MEMORY;
     }
     *cmd.data.session.session = *session;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_set_profile(Store *store, const DbProfile *profile) {
+    if (store == NULL || profile == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_SET_PROFILE;
+    cmd.data.profile.profile = malloc(sizeof(DbProfile));
+    if (cmd.data.profile.profile == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    *cmd.data.profile.profile = *profile;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_forget_hub_identity(Store *store) {
+    if (store == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_FORGET_IDENTITY;
     return store_push(store, &cmd);
 }
 

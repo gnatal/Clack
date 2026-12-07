@@ -24,6 +24,7 @@ typedef enum {
     APP_PICK_UPLOAD = 1,  // SDL_Event.user.code values.
     APP_PICK_SAVE = 2,
     APP_PICK_EMOTE = 3,
+    APP_PICK_AVATAR = 4,
 } AppPickKind;
 
 // Travels from a dialog callback (any thread) to the UI thread in an SDL
@@ -241,6 +242,11 @@ static void app_media_apply_result(AppState *state, MediaResult *result) {
     case MEDIA_JOB_STORE_EMOTE:
         app_emoji_on_media_result(state, result);
         break;
+    case MEDIA_JOB_PREPARE_AVATAR:
+    case MEDIA_JOB_LOAD_AVATAR:
+    case MEDIA_JOB_STORE_AVATAR:
+        app_profile_on_media_result(state, result);
+        break;
     }
 }
 
@@ -407,6 +413,17 @@ void app_media_pick_emote_file(AppState *state, StrSlice name) {
                            false);
 }
 
+void app_media_pick_avatar_file(AppState *state) {
+    AppPick *pick = app_media_new_pick(state, APP_PICK_AVATAR);
+    if (pick == NULL) {
+        app_profile_on_avatar_file(state, false, NULL);
+        return;
+    }
+    static const SDL_DialogFileFilter filters[] = {{"Images", "png;jpg;jpeg;gif;webp;heic"}};
+    SDL_ShowOpenFileDialog(app_media_dialog_done, pick, SDL_GetRenderWindow(state->renderer), filters, 1, NULL,
+                           false);
+}
+
 static void app_media_prepare_emote(AppState *state, const AppPick *pick) {
     MediaJob job = {0};
     job.type = MEDIA_JOB_PREPARE_EMOTE;
@@ -470,6 +487,8 @@ void app_media_on_user_event(AppState *state, const SDL_Event *event) {
         if (state->modal == MODAL_ADD_EMOTE && state->add_emote_stage == ADD_EMOTE_CHECKING) {
             app_media_prepare_emote(state, pick);
         }
+    } else if (pick->kind == APP_PICK_AVATAR) {
+        app_profile_on_avatar_file(state, pick->has_path, pick->path);
     } else if (pick->has_path && pick->kind == APP_PICK_SAVE) {
         MediaJob job = {0};
         job.type = MEDIA_JOB_EXPORT;

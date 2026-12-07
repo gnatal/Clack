@@ -10,7 +10,9 @@
 
 #include "blob_store.h"
 #include "core/emoji_data.h"
+#include "core/profile.h"
 #include "hub.h"
+#include "hub_worker.h"
 #include "net/link.h"
 #include "net/protocol.h"
 #include "server_db.h"
@@ -35,15 +37,44 @@
 // Distinct reaction names on one message (Part 4). Bounds the reaction row a
 // client draws under each message and the work an abusive user can cause.
 #define HUB_MAX_REACTIONS_PER_MESSAGE 20u
+// Accounts (Part 5). Sessions a user may hold at once (one per device):
+// signing in on a 21st device signs the oldest one out.
+#define HUB_MAX_SESSIONS_PER_USER  20u
+#define HUB_DEFAULT_SESSION_TTL_MS (30ll * 24 * 60 * 60 * 1000)
+// Wrong passwords before an account starts to be locked out; each further
+// failure doubles the lock, up to HUB_MAX_LOGIN_LOCK_MS.
+#define HUB_FREE_LOGIN_FAILURES    5u
+#define HUB_MAX_LOGIN_LOCK_MS      (15ll * 60 * 1000)
+// New accounts hub-wide (each one costs an Argon2id hash).
+#define HUB_REGISTER_BURST         10u
+#define HUB_REGISTER_PER_SECOND    2u
+
+// What the hub announces about a user (PACKET_PROFILE). Validated text only.
+typedef struct {
+    uint64_t revision;  // Starts at 1; bumped on every change.
+    char display_name[PROFILE_MAX_DISPLAY_NAME_BYTES + 1];
+    size_t display_name_len;
+    char status[PROFILE_MAX_STATUS_BYTES + 1];
+    size_t status_len;
+    char bio[PROFILE_MAX_BIO_BYTES + 1];
+    size_t bio_len;
+    AvatarPair avatar;
+} HubProfile;
 
 typedef struct {
     uint64_t id;
     char name[PROTO_MAX_NAME_BYTES + 1];
     size_t name_len;
-    uint8_t token_hash[SDB_TOKEN_HASH_BYTES];
+    uint8_t token_hash[SDB_TOKEN_HASH_BYTES];  // Pre-v5 claim only.
+    bool has_password;
     uint32_t online_count;  // Open authenticated connections.
     TokenBucket bucket;
     uint8_t channel_bits[HUB_CHANNEL_BITS];  // Bit i: member of channels[i].
+    HubProfile profile;
+    // Login throttling (memory only: a restart forgives, which is fine).
+    uint32_t failed_logins;
+    int64_t locked_until_ms;  // Monotonic clock.
+    bool is_avatar_pending;   // One avatar normalization at a time.
 } HubUser;
 
 typedef struct {
@@ -65,6 +96,7 @@ typedef struct {
 // as the transmit buffer drains (a large directory never blocks the loop).
 typedef enum {
     BOOT_USERS,     // Every user, with presence.
+    BOOT_PROFILES,  // Every profile that was ever changed (revision > 1).
     BOOT_CHANNELS,  // Channels this user belongs to.
     BOOT_MEMBERS,   // Members of those channels.
     BOOT_EMOTES,    // Custom emotes (hub-wide).
@@ -73,7 +105,12 @@ typedef enum {
 
 typedef struct {
     Link *link;
+    uint64_t serial;     // Unique per connection: how worker results find it again.
     int32_t user_index;  // -1 until AUTH succeeds. Identity comes ONLY from here.
+    // A password is being checked on the worker. The connection is not read
+    // meanwhile (no POLLIN), so nothing can be pipelined behind the AUTH.
+    bool is_auth_pending;
+    uint64_t session_id;  // The session this connection signed in with.
     int64_t auth_deadline_ms;
     bool should_close;   // Closed at the end of the loop iteration (never mid-dispatch).
     ErrCode close_reason;
@@ -113,6 +150,13 @@ struct Hub {
     uint64_t last_reaction_seq;  // Highest reaction seq handed out.
     HubConn *conns[HUB_MAX_CONNS];
     uint32_t conn_count;
+    uint64_t next_conn_serial;
+
+    // Accounts (Part 5).
+    LinkIdentity identity;  // SECRET: signs every hello.
+    uint8_t token_key[AUTH_TOKEN_KEY_BYTES];  // SECRET: signs session tokens.
+    HubWorker *worker;
+    TokenBucket register_bucket;  // Hub-wide: new accounts per second.
 };
 
 // --- Bit sets ---
@@ -139,6 +183,9 @@ void hub_close_conn_later(HubConn *conn, ErrCode reason);
 void hub_send_error(HubConn *conn, ProtoError code, uint64_t channel_id);
 // Presence change or new user: tells every authenticated connection.
 void hub_broadcast_user(Hub *hub, int32_t user_index);
+// Sends a packet to every authenticated chat connection.
+void hub_broadcast(Hub *hub, const Packet *packet);
+HubConn *hub_find_conn_by_serial(Hub *hub, uint64_t serial);
 // Streams the next part of the initial state, if any, while buffer room lasts.
 void hub_pump_bootstrap(Hub *hub, HubConn *conn);
 // Dispatches one packet from an established connection.
@@ -159,6 +206,23 @@ void hub_boot_emotes(Hub *hub, HubConn *conn);
 // bytes. Returns the last seq sent (or after_seq) and whether more remain.
 ErrCode hub_sync_reactions(Hub *hub, HubConn *conn, uint64_t channel_id, uint64_t after_seq, size_t budget,
                            uint64_t *out_last_seq, bool *out_has_more);
+
+// --- Accounts (hub_auth.c) ---
+// Loads the identity and token keys, creating them on first start.
+ErrCode hub_load_keys(Hub *hub);
+ErrCode hub_handle_auth(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_sign_out(Hub *hub, HubConn *conn);
+// A password job came back from the worker.
+void hub_auth_on_result(Hub *hub, HubJob *job);
+// Applies a pending profile change for the appended user (startup).
+void hub_user_load_profile(HubUser *user, const SdbUser *row);
+
+// --- Profiles (hub_profile.c) ---
+ErrCode hub_handle_set_profile(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_set_avatar(Hub *hub, HubConn *conn, const Packet *packet);
+void hub_profile_on_result(Hub *hub, HubJob *job);
+void hub_boot_profiles(Hub *hub, HubConn *conn);
+Packet hub_profile_packet(const HubUser *user);
 
 // --- Blobs (hub_blob.c) ---
 ErrCode hub_handle_blob_packet(Hub *hub, HubConn *conn, const Packet *packet);

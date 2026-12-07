@@ -6,10 +6,11 @@
 #include <sys/stat.h>
 
 #include "core/log.h"
+#include "server_db_internal.h"
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 3
+#define SDB_SCHEMA_VERSION 4
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -90,36 +91,49 @@ static const char *const SDB_SCHEMA_V3 =
     "CREATE INDEX reactions_by_channel_seq ON reactions(channel_id, seq);"
     "PRAGMA user_version = 3;";
 
-typedef enum {
-    SDB_STMT_LOAD_USERS,
-    SDB_STMT_LOAD_CHANNELS,
-    SDB_STMT_LOAD_MEMBERS,
-    SDB_STMT_INSERT_USER,
-    SDB_STMT_INSERT_CHANNEL,
-    SDB_STMT_INSERT_MEMBER,
-    SDB_STMT_INSERT_MESSAGE,
-    SDB_STMT_MESSAGES_AFTER,
-    SDB_STMT_INSERT_BLOB,
-    SDB_STMT_INSERT_BLOB_OWNER,
-    SDB_STMT_BLOB_OWNED,
-    SDB_STMT_BLOB_VISIBLE,
-    SDB_STMT_LOAD_EMOTES,
-    SDB_STMT_INSERT_EMOTE,
-    SDB_STMT_MESSAGE_CHANNEL,
-    SDB_STMT_REACTION_ACTIVE,
-    SDB_STMT_REACTION_NAMES,
-    SDB_STMT_SET_REACTION,
-    SDB_STMT_MAX_REACTION_SEQ,
-    SDB_STMT_REACTIONS_AFTER,
-    SDB_STMT_COUNT,
-} SdbStmt;
+// Part 5: accounts and profiles.
+//   * users.password_hash: Argon2id string; NULL for accounts created before
+//     passwords existed (claimed with their old token, see hub_auth.c).
+//     users.token_hash stays for those claims; new accounts get a random,
+//     unusable value there.
+//   * Profile text and the two avatar renditions, with a revision counter
+//     bumped on every change (clients ignore stale updates).
+//   * sessions: one row per signed-in device. The token's secret is stored
+//     hashed; deleting the row revokes the token.
+//   * hub_meta: the hub's identity key pair and token-signing key.
+static const char *const SDB_SCHEMA_V4 =
+    "ALTER TABLE users ADD COLUMN password_hash TEXT;"
+    "ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE users ADD COLUMN bio TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE users ADD COLUMN profile_rev INTEGER NOT NULL DEFAULT 1;"
+    "ALTER TABLE users ADD COLUMN avatar_small_sha BLOB REFERENCES blobs(sha);"
+    "ALTER TABLE users ADD COLUMN avatar_small_size INTEGER;"
+    "ALTER TABLE users ADD COLUMN avatar_large_sha BLOB REFERENCES blobs(sha);"
+    "ALTER TABLE users ADD COLUMN avatar_large_size INTEGER;"
+    "CREATE TABLE sessions ("
+    "  id            INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "  user_id       INTEGER NOT NULL REFERENCES users(id),"
+    "  secret_hash   BLOB    NOT NULL CHECK (length(secret_hash) = 32),"
+    "  created_at_ms INTEGER NOT NULL,"
+    "  expires_at_ms INTEGER NOT NULL"
+    ");"
+    "CREATE INDEX sessions_by_user ON sessions(user_id, id);"
+    "CREATE TABLE hub_meta ("
+    "  key           TEXT PRIMARY KEY,"
+    "  value         BLOB NOT NULL"
+    ") WITHOUT ROWID;"
+    "PRAGMA user_version = 4;";
+
 
 static const char *const SDB_SQL[SDB_STMT_COUNT] = {
-    [SDB_STMT_LOAD_USERS] = "SELECT id, name, token_hash FROM users ORDER BY id;",
+    [SDB_STMT_LOAD_USERS] =
+        "SELECT id, name, token_hash, password_hash IS NOT NULL, display_name, status, bio, profile_rev,"
+        " avatar_small_sha, avatar_small_size, avatar_large_sha, avatar_large_size FROM users ORDER BY id;",
     [SDB_STMT_LOAD_CHANNELS] = "SELECT id, name FROM channels ORDER BY id;",
     [SDB_STMT_LOAD_MEMBERS] = "SELECT channel_id, user_id FROM channel_members;",
     [SDB_STMT_INSERT_USER] =
-        "INSERT INTO users (name, token_hash, created_at_ms) VALUES (?1, ?2, ?3);",
+        "INSERT INTO users (name, token_hash, created_at_ms, password_hash) VALUES (?1, ?2, ?3, ?4);",
     [SDB_STMT_INSERT_CHANNEL] =
         "INSERT INTO channels (name, created_by, created_at_ms) VALUES (?1, ?2, ?3);",
     [SDB_STMT_INSERT_MEMBER] =
@@ -149,7 +163,9 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
         "SELECT 1 FROM messages m JOIN channel_members cm ON cm.channel_id = m.channel_id "
         "WHERE m.att_sha = ?1 AND cm.user_id = ?2 "
         "UNION ALL "
-        "SELECT 1 FROM emotes WHERE sha = ?1 LIMIT 1;",
+        "SELECT 1 FROM emotes WHERE sha = ?1 "
+        "UNION ALL "
+        "SELECT 1 FROM users WHERE avatar_small_sha = ?1 OR avatar_large_sha = ?1 LIMIT 1;",
     [SDB_STMT_LOAD_EMOTES] = "SELECT id, name, sha, size, creator_id FROM emotes ORDER BY id;",
     [SDB_STMT_INSERT_EMOTE] =
         "INSERT INTO emotes (name, sha, size, creator_id, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5);",
@@ -168,18 +184,39 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_REACTIONS_AFTER] =
         "SELECT seq, message_id, user_id, name, is_active FROM reactions "
         "WHERE channel_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3;",
+    // --- Part 5: accounts and profiles ---
+    [SDB_STMT_META_GET] = "SELECT value FROM hub_meta WHERE key = ?1;",
+    [SDB_STMT_META_SET] = "INSERT OR REPLACE INTO hub_meta (key, value) VALUES (?1, ?2);",
+    [SDB_STMT_PASSWORD_HASH] = "SELECT password_hash FROM users WHERE id = ?1;",
+    [SDB_STMT_SET_PASSWORD] = "UPDATE users SET password_hash = ?2 WHERE id = ?1;",
+    [SDB_STMT_SET_PROFILE] =
+        "UPDATE users SET display_name = ?2, status = ?3, bio = ?4, profile_rev = ?5 WHERE id = ?1;",
+    [SDB_STMT_SET_AVATAR] =
+        "UPDATE users SET avatar_small_sha = ?2, avatar_small_size = ?3, avatar_large_sha = ?4,"
+        " avatar_large_size = ?5, profile_rev = ?6 WHERE id = ?1;",
+    [SDB_STMT_INSERT_SESSION] =
+        "INSERT INTO sessions (user_id, secret_hash, created_at_ms, expires_at_ms) VALUES (?1, ?2, ?3, ?4);",
+    [SDB_STMT_FIND_SESSION] = "SELECT user_id, secret_hash, expires_at_ms FROM sessions WHERE id = ?1;",
+    [SDB_STMT_DELETE_SESSION] = "DELETE FROM sessions WHERE id = ?1;",
+    [SDB_STMT_PRUNE_EXPIRED] = "DELETE FROM sessions WHERE expires_at_ms <= ?1;",
+    // Keeps a user's newest ?2 sessions (oldest devices are signed out).
+    [SDB_STMT_PRUNE_USER_SESSIONS] =
+        "DELETE FROM sessions WHERE user_id = ?1 AND id NOT IN "
+        "(SELECT id FROM sessions WHERE user_id = ?1 ORDER BY id DESC LIMIT ?2);",
+    [SDB_STMT_BLOB_REFERENCED] =
+        "SELECT 1 FROM messages WHERE att_sha = ?1 "
+        "UNION ALL SELECT 1 FROM emotes WHERE sha = ?1 "
+        "UNION ALL SELECT 1 FROM users WHERE avatar_small_sha = ?1 OR avatar_large_sha = ?1 LIMIT 1;",
+    [SDB_STMT_DELETE_BLOB_OWNERS] = "DELETE FROM blob_owners WHERE sha = ?1;",
+    [SDB_STMT_DELETE_BLOB] = "DELETE FROM blobs WHERE sha = ?1;",
 };
 
-struct ServerDb {
-    sqlite3 *handle;
-    sqlite3_stmt *stmts[SDB_STMT_COUNT];
-};
 
 // ===========================================================================
 // Open / migrate
 // ===========================================================================
 
-static ErrCode sdb_exec(ServerDb *db, const char *sql) {
+ErrCode sdb_exec(ServerDb *db, const char *sql) {
     // Only ever called with the compile-time constant strings in this file.
     char *message = NULL;
     if (sqlite3_exec(db->handle, sql, NULL, NULL, &message) != SQLITE_OK) {
@@ -228,6 +265,9 @@ static ErrCode sdb_migrate(ServerDb *db) {
     }
     if (err == ERR_OK && version < 3) {
         err = sdb_migrate_step(db, SDB_SCHEMA_V3);
+    }
+    if (err == ERR_OK && version < 4) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V4);
     }
     return err;
 }
@@ -295,14 +335,14 @@ void sdb_close(ServerDb **db) {
 // Helpers
 // ===========================================================================
 
-static sqlite3_stmt *sdb_stmt(ServerDb *db, SdbStmt which) {
+sqlite3_stmt *sdb_stmt(ServerDb *db, SdbStmt which) {
     sqlite3_stmt *stmt = db->stmts[which];
     sqlite3_reset(stmt);
     sqlite3_clear_bindings(stmt);
     return stmt;
 }
 
-static StrSlice sdb_column_text(sqlite3_stmt *stmt, int column) {
+StrSlice sdb_column_text(sqlite3_stmt *stmt, int column) {
     const unsigned char *text = sqlite3_column_text(stmt, column);
     int bytes = sqlite3_column_bytes(stmt, column);
     if (text == NULL || bytes < 0) {
@@ -311,21 +351,21 @@ static StrSlice sdb_column_text(sqlite3_stmt *stmt, int column) {
     return str_make((const char *)text, (size_t)bytes);
 }
 
-static uint64_t sdb_column_id(sqlite3_stmt *stmt, int column) {
+uint64_t sdb_column_id(sqlite3_stmt *stmt, int column) {
     sqlite3_int64 value = sqlite3_column_int64(stmt, column);
     return (value > 0) ? (uint64_t)value : 0u;
 }
 
-static bool sdb_id_fits(uint64_t id) {
+bool sdb_id_fits(uint64_t id) {
     return id <= (uint64_t)INT64_MAX;
 }
 
-static bool sdb_text_fits(StrSlice s) {
+bool sdb_text_fits(StrSlice s) {
     return s.len <= (size_t)INT32_MAX;
 }
 
 // Runs a write statement whose parameters are already bound.
-static ErrCode sdb_step_write(ServerDb *db, sqlite3_stmt *stmt, int bind_rc, uint64_t *out_id) {
+ErrCode sdb_step_write(ServerDb *db, sqlite3_stmt *stmt, int bind_rc, uint64_t *out_id) {
     int rc = (bind_rc == SQLITE_OK) ? sqlite3_step(stmt) : bind_rc;
     sqlite3_reset(stmt);
     if (rc != SQLITE_DONE) {
@@ -356,6 +396,7 @@ ErrCode sdb_load_users(ServerDb *db, SdbUserVisitor visit, void *userdata) {
         }
         SdbUser user = {.id = sdb_column_id(stmt, 0), .name = sdb_column_text(stmt, 1),
                         .token_hash = hash};
+        sdb_read_user_profile(stmt, &user);  // Columns 3..11 (server_db_account.c).
         visit(&user, userdata);
     }
     sqlite3_reset(stmt);
@@ -394,7 +435,7 @@ ErrCode sdb_load_members(ServerDb *db, SdbMemberVisitor visit, void *userdata) {
 // ===========================================================================
 
 ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SDB_TOKEN_HASH_BYTES],
-                        int64_t now_ms, uint64_t *out_id) {
+                        const char *password_hash, int64_t now_ms, uint64_t *out_id) {
     if (db == NULL || token_hash == NULL || out_id == NULL || !sdb_text_fits(name)) {
         return ERR_INVALID_ARG;
     }
@@ -405,6 +446,10 @@ ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SD
     }
     if (rc == SQLITE_OK) {
         rc = sqlite3_bind_int64(stmt, 3, now_ms);
+    }
+    if (rc == SQLITE_OK) {
+        rc = (password_hash == NULL) ? sqlite3_bind_null(stmt, 4)
+                                     : sqlite3_bind_text(stmt, 4, password_hash, -1, SQLITE_TRANSIENT);
     }
     return sdb_step_write(db, stmt, rc, out_id);
 }

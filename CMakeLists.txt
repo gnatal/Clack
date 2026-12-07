@@ -65,6 +65,7 @@ add_library(clack_core STATIC
     src/core/bigbuf.c
     src/core/err.c
     src/core/log.c
+    src/core/profile.c
     src/core/queue.c
     src/core/str.c
     src/core/unicode.c
@@ -74,9 +75,21 @@ target_include_directories(clack_core PUBLIC src)
 target_link_libraries(clack_core PUBLIC Threads::Threads)
 clack_strict(clack_core)
 
-add_library(clack_crypto STATIC src/crypto/crypto.c)
+add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c)
 target_link_libraries(clack_crypto PUBLIC clack_core PRIVATE PkgConfig::SODIUM)
 clack_strict(clack_crypto)
+
+# OS keychain for session tokens (Part 5). Client only: the hub never holds
+# a user's token. macOS uses the Security framework; elsewhere a stub reports
+# ERR_UNAVAILABLE and tokens are kept in memory only.
+if(APPLE)
+    add_library(clack_keychain STATIC src/crypto/keychain_macos.c)
+    target_link_libraries(clack_keychain PUBLIC clack_core "-framework Security" "-framework CoreFoundation")
+else()
+    add_library(clack_keychain STATIC src/crypto/keychain_none.c)
+    target_link_libraries(clack_keychain PUBLIC clack_core)
+endif()
+clack_strict(clack_keychain)
 
 add_library(clack_net STATIC src/net/protocol.c src/net/link.c src/net/transport.c src/net/transfer.c)
 target_link_libraries(clack_net PUBLIC clack_core clack_crypto)
@@ -85,17 +98,28 @@ clack_strict(clack_net)
 # Media (Part 3): sniffing, the content-addressed cache, FFmpeg decoding, the
 # worker pool and the audio/video player. Depends on core, crypto (SHA-256
 # content addressing), FFmpeg and SDL (audio output only); never on ui/.
-add_library(clack_media STATIC
+# The codec half is SDL-free, so the hub can link it to normalize avatars
+# (Part 5); the other half (cache, workers, player) is client only.
+add_library(clack_media_codec STATIC
     src/media/sniff.c
-    src/media/cache.c
     src/media/ff_source.c
     src/media/decode.c
     src/media/emote_decode.c
     src/media/emote_encode.c
+    src/media/avatar.c
+)
+target_link_libraries(clack_media_codec PUBLIC clack_core PRIVATE PkgConfig::FFMPEG)
+if(NOT APPLE)
+    target_link_libraries(clack_media_codec PRIVATE m)  # sqrtf (avatar circle mask).
+endif()
+clack_strict(clack_media_codec)
+
+add_library(clack_media STATIC
+    src/media/cache.c
     src/media/worker.c
     src/media/player.c
 )
-target_link_libraries(clack_media PUBLIC clack_core clack_crypto $<LINK_ONLY:SDL3::SDL3> PRIVATE PkgConfig::FFMPEG)
+target_link_libraries(clack_media PUBLIC clack_core clack_crypto clack_media_codec $<LINK_ONLY:SDL3::SDL3> PRIVATE PkgConfig::FFMPEG)
 # SDL3's usage requirements add the shared Homebrew prefix as a plain -I
 # path, which would make FFmpeg's headers (found there too) trip -Wconversion.
 # Link SDL3 only, and take its headers as SYSTEM includes.
@@ -119,6 +143,7 @@ add_library(clack_ui_logic STATIC
     src/ui/atlas_cache.c
     src/ui/emoji_search.c
     src/ui/emote_table.c
+    src/ui/avatar_table.c
     src/ui/selection.c
 )
 # SDL is used only for SDL_murmur3_32 (no window/video code in this library).
@@ -141,10 +166,14 @@ add_library(clack_hub STATIC
     server/hub_proto.c
     server/hub_blob.c
     server/hub_emoji.c
+    server/hub_auth.c
+    server/hub_profile.c
+    server/hub_worker.c
+    server/server_db_account.c
     server/blob_store.c
 )
 target_include_directories(clack_hub PUBLIC server)
-target_link_libraries(clack_hub PUBLIC clack_core clack_crypto clack_net PRIVATE SQLite3::SQLite3)
+target_link_libraries(clack_hub PUBLIC clack_core clack_crypto clack_net clack_media_codec PRIVATE SQLite3::SQLite3)
 clack_strict(clack_hub)
 
 add_executable(clack_server server/main.c)
@@ -169,8 +198,11 @@ add_executable(clack
     src/ui/app_input.c
     src/ui/app_media.c
     src/ui/app_emoji.c
+    src/ui/app_auth.c
+    src/ui/app_profile.c
     src/ui/glyph_atlas.c
     src/ui/rich_view.c
+    src/ui/components/avatar.c
     src/ui/components/chat_feed.c
     src/ui/components/emoji_picker.c
     src/ui/components/channel_header.c
@@ -180,7 +212,7 @@ add_executable(clack
     src/ui/components/sidebar.c
 )
 target_link_libraries(clack PRIVATE
-    clack_core clack_crypto clack_net clack_db clack_media clack_ui_logic clay
+    clack_core clack_crypto clack_keychain clack_net clack_db clack_media clack_ui_logic clay
     SDL3::SDL3 SDL3_ttf::SDL3_ttf
 )
 clack_strict(clack)
@@ -206,6 +238,9 @@ clack_test(test_unicode    tests/unit/test_unicode.c    clack_core)
 clack_test(test_attachment tests/unit/test_attachment.c clack_core)
 clack_test(test_protocol   tests/unit/test_protocol.c   clack_net PkgConfig::SODIUM)
 clack_test(test_crypto     tests/unit/test_crypto.c     clack_crypto)
+clack_test(test_auth       tests/unit/test_auth.c       clack_crypto)
+clack_test(test_keychain   tests/unit/test_keychain.c   clack_keychain clack_crypto)
+clack_test(test_avatar_table tests/unit/test_avatar_table.c clack_ui_logic)
 clack_test(test_db         tests/unit/test_db.c         clack_db)
 clack_test(test_input_edit tests/unit/test_input_edit.c clack_ui_logic)
 clack_test(test_text_cache tests/unit/test_text_cache.c clack_ui_logic)
@@ -220,7 +255,7 @@ clack_test(test_selection      tests/unit/test_selection.c      clack_ui_logic)
 clack_test(test_rate_limit tests/unit/test_rate_limit.c clack_hub)
 clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net clack_crypto)
 set_tests_properties(test_hub PROPERTIES TIMEOUT 120)
-clack_test(test_media_decode tests/unit/test_media_decode.c clack_media PkgConfig::SODIUM)
+clack_test(test_media_decode tests/unit/test_media_decode.c clack_media clack_media_codec PkgConfig::SODIUM)
 target_compile_definitions(test_media_decode PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 set_tests_properties(test_media_decode PROPERTIES TIMEOUT 300)
 clack_test(test_media_table tests/unit/test_media_table.c clack_ui_logic)

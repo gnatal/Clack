@@ -1,4 +1,4 @@
-# Clack Database Schemas (Part 4)
+# Clack Database Schemas (Part 5)
 
 There are two SQLite databases. The **hub's** database is the source of truth.
 Each **client** keeps a local cache, so history shows instantly at startup and
@@ -98,7 +98,36 @@ reactions  message_id, user_id, name, channel_id, is_active, seq UNIQUE
 * Blob visibility now also allows any blob registered as an emote
   (`EXISTS (SELECT 1 FROM emotes WHERE sha = ?)`).
 
-## 2. Client: `src/db/db.c` (`user_version = 4`)
+### Part 5 additions (`user_version = 4`)
+
+```
+users      + password_hash TEXT (Argon2id string; NULL for a pre-v5 account
+             not yet claimed), display_name, status, bio TEXT NOT NULL DEFAULT '',
+             profile_rev INTEGER NOT NULL DEFAULT 1,
+             avatar_small_sha / avatar_large_sha → blobs(sha), avatar_*_size
+sessions   id PK AUTOINCREMENT, user_id → users(id), secret_hash BLOB(32),
+           created_at_ms, expires_at_ms
+           INDEX sessions_by_user (user_id, id)
+hub_meta   key TEXT PK, value BLOB   WITHOUT ROWID  (identity key pair, token key)
+```
+
+* **`password_hash`** holds the whole `$argon2id$...` string (salt and cost
+  included). **`token_hash`** is kept only so pre-v5 accounts can be claimed
+  once (`auth_and_profiles.md` §3).
+* **`sessions`** has one row per signed-in device. The token itself is
+  never stored, only `BLAKE2b(secret)`. Deleting the row revokes the
+  token. A user keeps their newest 20 rows. Expired rows are deleted at
+  startup.
+* **`hub_meta`** holds the hub's Ed25519 identity key pair and its token
+  MAC key, generated on first start. This makes `hub.db` as sensitive as a
+  TLS private key.
+* **`profile_rev`** starts at 1 (empty profile) and grows with every
+  change. The bootstrap only sends profiles with `profile_rev > 1`.
+* Blob visibility now also allows avatar renditions. A blob is deleted
+  (file and rows) when an avatar change leaves nothing referring to it:
+  no message, emote or avatar.
+
+## 2. Client: `src/db/db.c` (`user_version = 5`)
 
 ```
 ┌──────────────────┐   ┌───────────────────────────────┐   ┌──────────────────────┐
@@ -139,9 +168,10 @@ p2p_messages_v1   (Part 1 history, kept read-only after migration)
   `session.user_name` are checked at startup. Ids from two hubs would collide,
   so a mismatched `--db` is refused. The default file name is
   `clack-<name>@<host>-<port>.db` in the user data directory.
-* ⚠ **`session.token`** is a secret stored in the file (mode 0600). Moving it
-  to the OS keychain is Part 5 (`crypto/auth.c`). Until then, anyone who can
-  read the file can sign in as that user.
+* ⚠ **`session.token`** is a secret stored in the file (mode 0600). Since
+  Part 5 it only holds a **pre-v5** token, until it has been traded for the
+  account's first password; then it is set to NULL. v5 session tokens live
+  in the OS keychain, never in this file (`auth_and_profiles.md`).
 
 ### Migration from Part 1 (v1 → v2)
 
@@ -181,5 +211,21 @@ reactions  message_id, user_id, name, channel_id, is_active, seq
   the reactions for its id range, and a reactions-only refresh re-reads the
   loaded window after a change.
 * Emote and reaction names are validated again when read.
+
+### Part 5 (v4 → v5)
+
+```
+users    + profile_rev INTEGER NOT NULL DEFAULT 0, display_name, status, bio,
+           avatar_small_sha / avatar_large_sha BLOB, avatar_*_size
+session  + hub_identity BLOB(32)   (the pinned hub key)
+```
+
+* `db_set_profile` updates only `WHERE profile_rev < ?`, so profiles move
+  forward only. Revision 0 means no profile received yet. Profile texts
+  and avatar references are validated again when read.
+* `db_save_session` writes the legacy token as given, so saving without it
+  clears it. It keeps `hub_identity` with `COALESCE`, so a save can never
+  unpin the hub by accident. Only `db_forget_hub_identity`
+  (`--forget-hub-key`) clears it.
 
 A database with a `user_version` newer than the client knows is refused.

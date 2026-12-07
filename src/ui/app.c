@@ -42,6 +42,7 @@ const char *app_status_label(const AppState *state) {
     case CONN_STATUS_AUTHENTICATING: return "Signing in...";
     case CONN_STATUS_ONLINE:         return "Online";
     case CONN_STATUS_REFUSED:        return "Sign-in refused";
+    case CONN_STATUS_SIGNED_OUT:     return "Signed out";
     }
     return "";
 }
@@ -118,21 +119,6 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
 // ===========================================================================
 // Network events -> state (the reducer)
 // ===========================================================================
-
-static void app_on_welcome(AppState *state, const NetEvent *evt) {
-    state->conn_status = CONN_STATUS_ONLINE;
-    state->self_user_id = evt->data.welcome.user_id;
-    DbSession session = {0};
-    snprintf(session.server, sizeof(session.server), "%s:%u", state->config.server_host,
-             (unsigned)state->config.server_port);
-    snprintf(session.user_name, sizeof(session.user_name), "%s", state->config.user_name);
-    session.user_id = state->self_user_id;
-    session.has_token = evt->data.welcome.has_new_token;
-    memcpy(session.token, evt->data.welcome.token, sizeof(session.token));
-    app_log_store_error(store_save_session(state->store, &session));
-    crypto_wipe(&session, sizeof(session));
-    app_notice(state, "Signed in as %s.", state->config.user_name);
-}
 
 static void app_on_channel(AppState *state, const NetEvent *evt) {
     StrSlice name = str_from_cstr(evt->data.channel.name);
@@ -228,16 +214,10 @@ static void app_on_server_error(AppState *state, const NetEvent *evt) {
     if (app_emoji_on_server_error(state, code)) {
         return;  // Shown in the "Add emote" dialog.
     }
+    if (app_auth_on_server_error(state, code) || app_profile_on_server_error(state, code)) {
+        return;  // Sign-in refusals reopen the sign-in dialog.
+    }
     switch (code) {
-    case ERR_NAME_TAKEN:
-        state->conn_status = CONN_STATUS_REFUSED;
-        app_notice(state, "The name '%s' is already registered on this server. Start Clack with "
-                          "another --name.", state->config.user_name);
-        break;
-    case ERR_AUTH_FAILED:
-        state->conn_status = CONN_STATUS_REFUSED;
-        app_notice(state, "The server did not accept this account's saved token.");
-        break;
     case ERR_NOT_FOUND:
         app_notice(state, "No user with that name exists on this server.");
         break;
@@ -259,9 +239,10 @@ static void app_on_server_error(AppState *state, const NetEvent *evt) {
 
 static void app_on_disconnected(AppState *state, const NetEvent *evt) {
     bool will_retry = evt->data.disconnected.will_retry;
-    if (state->conn_status != CONN_STATUS_REFUSED) {
-        state->conn_status = CONN_STATUS_CONNECTING;
+    if (state->conn_status != CONN_STATUS_REFUSED && state->conn_status != CONN_STATUS_SIGNED_OUT) {
+        state->conn_status = will_retry ? CONN_STATUS_CONNECTING : CONN_STATUS_REFUSED;
     }
+    app_auth_on_disconnected(state, evt);
     state->safety_code[0] = '\0';
     // A new connection starts unsynced everywhere, and presence is unknown.
     for (size_t i = 0; i < state->dir.channel_count; i++) {
@@ -277,15 +258,14 @@ static void app_on_disconnected(AppState *state, const NetEvent *evt) {
 
 static void app_apply_net_event(AppState *state, NetEvent *evt) {
     switch (evt->type) {
-    case NET_EVT_SECURED:
-        state->conn_status = CONN_STATUS_AUTHENTICATING;
-        memcpy(state->safety_code, evt->data.secured.safety_code, sizeof(state->safety_code));
-        break;
+    case NET_EVT_SECURED:      app_auth_on_secured(state, evt); break;
     case NET_EVT_WELCOME:
-        app_on_welcome(state, evt);
+        app_auth_on_welcome(state, evt);
         app_media_on_connection_change(state, true);
         app_emoji_on_connection_change(state, true);
+        app_profile_on_connection_change(state, true);
         break;
+    case NET_EVT_PROFILE:      app_profile_on_net_event(state, evt); break;
     case NET_EVT_EMOTE:
     case NET_EVT_REACTION:
         app_emoji_on_net_event(state, evt);
@@ -312,14 +292,15 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         app_on_disconnected(state, evt);
         app_media_on_connection_change(state, false);
         app_emoji_on_connection_change(state, false);
+        app_profile_on_connection_change(state, false);
         break;
     case NET_EVT_TRANSFER_PROGRESS:
     case NET_EVT_UPLOAD_DONE:
     case NET_EVT_UPLOAD_FAILED:
     case NET_EVT_BLOB_FETCHED:
     case NET_EVT_BLOB_FAILED:
-        // Emotes and attachments share blob downloads; each claims its own.
-        if (!app_emoji_on_blob(state, evt)) {
+        // Emotes, avatars and attachments share blob downloads; each claims its own.
+        if (!app_emoji_on_blob(state, evt) && !app_profile_on_blob(state, evt)) {
             app_media_on_net_event(state, evt);  // May take ownership of fetched bytes.
         }
         break;
@@ -447,6 +428,7 @@ static bool app_store_heights(AppState *state, const FeedLayoutInfo *info) {
 void app_feed_after_layout(AppState *state, const FeedLayoutInfo *info) {
     app_media_after_layout(state, info);
     app_emoji_after_layout(state, info);
+    app_profile_after_layout(state, info);
     if (app_store_heights(state, info)) {
         // Estimates were replaced by real heights: lay out again, keeping
         // either the bottom or the first visible message in place.
@@ -474,7 +456,20 @@ void app_feed_after_layout(AppState *state, const FeedLayoutInfo *info) {
 
 static void app_on_stored_user(const DbUser *user, void *userdata) {
     AppState *state = userdata;
-    dir_upsert_user(&state->dir, user->id, user->name, false);
+    if (dir_upsert_user(&state->dir, user->id, user->name, false) != ERR_OK || user->profile_rev == 0) {
+        return;
+    }
+    DirProfile profile = {
+        .user_id = user->id,
+        .revision = user->profile_rev,
+        .display_name = user->display_name,
+        .status = user->status,
+        .bio = user->bio,
+        .avatar = user->avatar,
+    };
+    if (dir_set_profile(&state->dir, &profile, NULL) != ERR_OK) {
+        LOG_WARN("skipping a stored profile");
+    }
 }
 
 static void app_on_stored_channel(const DbChannel *row, void *userdata) {
@@ -500,8 +495,35 @@ static void app_on_stored_emote(const DbEmote *row, void *userdata) {
     }
 }
 
+// What the session record says about the account (secrets included).
+static void app_take_session(AppState *state, const DbSession *session) {
+    state->self_user_id = session->user_id;
+    state->account.has_legacy_token = session->has_legacy_token;
+    memcpy(state->account.legacy_token, session->legacy_token, sizeof(state->account.legacy_token));
+    state->account.has_hub_identity = session->has_hub_identity;
+    memcpy(state->account.hub_identity, session->hub_identity, sizeof(state->account.hub_identity));
+    if (session->has_hub_identity) {
+        auth_identity_fingerprint(session->hub_identity, state->account.hub_fingerprint);
+    }
+}
+
+// --forget-hub-key: the operator confirmed a new hub identity; trust the
+// next one seen (it is pinned again on first contact).
+static ErrCode app_forget_hub_key(AppState *state, DbContext *db, DbSession *session) {
+    if (!state->config.should_forget_hub_key || !session->has_hub_identity) {
+        return ERR_OK;
+    }
+    ErrCode err = db_forget_hub_identity(db);
+    if (err == ERR_OK) {
+        session->has_hub_identity = false;
+        memset(session->hub_identity, 0, sizeof(session->hub_identity));
+        LOG_INFO("forgot the pinned hub identity; the next one will be trusted");
+    }
+    return err;
+}
+
 // A history file belongs to one account on one server: ids from another hub
-// would collide. Returns the saved token (if any) through *out_session.
+// would collide.
 static ErrCode app_check_session(AppState *state, DbContext *db, DbSession *out_session) {
     ErrCode err = db_load_session(db, out_session);
     if (err == ERR_NOT_FOUND) {
@@ -519,8 +541,11 @@ static ErrCode app_check_session(AppState *state, DbContext *db, DbSession *out_
                   out_session->user_name, out_session->server);
         return ERR_INVALID_ARG;
     }
-    state->self_user_id = out_session->user_id;
-    return ERR_OK;
+    err = app_forget_hub_key(state, db, out_session);
+    if (err == ERR_OK) {
+        app_take_session(state, out_session);
+    }
+    return err;
 }
 
 // Synchronous: runs once at startup, before the window loop (like Part 1's
@@ -551,22 +576,6 @@ static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWake
     }
     db_close(&db);  // No-op once the store owns it.
     return err;
-}
-
-static ErrCode app_start_network(AppState *state, const DbSession *session, AppWakeFn wake_fn,
-                                 void *wake_userdata) {
-    const uint8_t *token = session->has_token ? session->token : NULL;
-    ErrCode err = transport_start(str_from_cstr(state->config.user_name), token, wake_fn,
-                                  wake_userdata, &state->transport);
-    if (err != ERR_OK) {
-        return err;
-    }
-    NetCommand cmd = {0};
-    cmd.type = NET_CMD_CONNECT;
-    memcpy(cmd.data.connect.host, state->config.server_host, sizeof(cmd.data.connect.host));
-    cmd.data.connect.port = state->config.server_port;
-    state->conn_status = CONN_STATUS_CONNECTING;
-    return transport_send(state->transport, &cmd);
 }
 
 static bool app_open_channel_named(AppState *state, const char *name) {
@@ -601,13 +610,18 @@ ErrCode app_init(AppState *state, const AppConfig *config, SDL_Renderer *rendere
     state->config = *config;
     state->renderer = renderer;
     input_edit_clear(&state->input);
-    input_edit_clear(&state->modal_input);
+    for (size_t i = 0; i < APP_MODAL_MAX_FIELDS; i++) {
+        input_edit_clear(&state->modal_inputs[i]);
+    }
     ErrCode err = dir_init(&state->dir);
     if (err == ERR_OK) {
         err = mw_init(&state->window);
     }
     if (err == ERR_OK) {
         err = app_emoji_init(state);
+    }
+    if (err == ERR_OK) {
+        err = app_profile_init(state);
     }
     DbSession session = {0};
     if (err == ERR_OK) {
@@ -617,7 +631,7 @@ ErrCode app_init(AppState *state, const AppConfig *config, SDL_Renderer *rendere
         err = app_media_init(state, wake_fn, wake_userdata);
     }
     if (err == ERR_OK) {
-        err = app_start_network(state, &session, wake_fn, wake_userdata);
+        err = app_auth_start(state, wake_fn, wake_userdata);
     }
     crypto_wipe(&session, sizeof(session));
     if (err == ERR_OK) {
@@ -633,9 +647,11 @@ void app_shutdown(AppState *state) {
     }
     // Network first so no new messages arrive, then flush pending writes.
     transport_stop(&state->transport);
+    app_profile_shutdown(state);  // Before the media worker its jobs use.
     app_media_shutdown(state);
     store_stop(&state->store);
     app_emoji_shutdown(state);
+    app_auth_shutdown(state);
     mw_destroy(&state->window);
     dir_destroy(&state->dir);
 }

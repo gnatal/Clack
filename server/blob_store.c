@@ -299,3 +299,43 @@ ErrCode blob_store_read_at(int fd, uint64_t offset, uint8_t *buffer, size_t len,
         return ERR_OK;
     }
 }
+
+// ===========================================================================
+// Whole blobs (Part 5: avatars made by the hub itself)
+// ===========================================================================
+
+ErrCode blob_store_put(BlobStore *store, ByteSlice data, uint8_t out_sha256[ATTACH_SHA256_BYTES]) {
+    if (store == NULL || data.ptr == NULL || data.len == 0 || out_sha256 == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    crypto_sha256(data, out_sha256);
+    uint64_t existing = 0;
+    if (blob_store_stat(store, out_sha256, &existing) == ERR_OK) {
+        return ERR_OK;  // Content-addressed: same digest, same bytes.
+    }
+    BlobWriter *writer = NULL;
+    ErrCode err = blob_writer_begin(store, out_sha256, data.len, &writer);
+    if (err == ERR_OK) {
+        err = blob_writer_append(writer, 0, data);
+    }
+    if (err != ERR_OK) {
+        blob_writer_abort(&writer);
+        return err;
+    }
+    return blob_writer_finish(&writer);
+}
+
+ErrCode blob_store_remove(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES]) {
+    if (store == NULL || sha256 == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    char path[BLOB_PATH_BYTES];
+    ErrCode err = blob_path(store, sha256, path);
+    if (err != ERR_OK) {
+        return err;
+    }
+    if (unlink(path) < 0 && errno != ENOENT) {
+        return ERR_IO;
+    }
+    return ERR_OK;
+}

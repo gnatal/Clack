@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Clack: a native chat client in C</title>
-  <meta name="description" content="Clack is a native desktop chat client written in C11 with SDL3. Channels, media, color emoji and custom emotes in a single small binary, without a browser engine.">
+  <meta name="description" content="Clack is a native desktop chat client written in C11 with SDL3. Accounts, profiles, channels, media, color emoji and custom emotes in a single small binary, without a browser engine.">
   <meta property="og:title" content="Clack: a native chat client in C">
   <meta property="og:description" content="Channels, media, color emoji and custom emotes in a single small binary, without a browser engine.">
   <meta property="og:image" content="assets/clack-feed.jpg">
@@ -37,11 +37,11 @@
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <p class="pill">Work in progress · 4 of 6 roadmap parts done · macOS</p>
+        <p class="pill">Work in progress · 5 of 6 roadmap parts done · macOS</p>
         <h1>A chat client that doesn't ship a browser.</h1>
         <p class="lede">
-          Clack is a native desktop chat app written in C11 with SDL3. It has channels, files, audio and video,
-          color emoji and animated custom emotes, in one binary of about 500&nbsp;KB. There is no Electron,
+          Clack is a native desktop chat app written in C11 with SDL3. It has accounts and profiles, channels, files,
+          audio and video, color emoji and animated custom emotes, in one binary of about 500&nbsp;KB. There is no Electron,
           no Chromium and no JavaScript runtime.
         </p>
         <div class="actions">
@@ -139,7 +139,24 @@
             <h3>Encrypted connections</h3>
             <p>
               Traffic to the hub is encrypted with libsodium (X25519 key exchange, XChaCha20-Poly1305). Each
-              session shows a safety code that you can compare out of band.
+              session shows a safety code that you can compare out of band. The client remembers each hub's
+              signing key and refuses a hub that suddenly presents a different one.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Accounts and sign-in</h3>
+            <p>
+              Register a name with a password, which the hub hashes with Argon2id. The signed session token
+              is kept in the macOS Keychain, so later starts sign in without asking. Repeated wrong passwords
+              lock the account for a growing delay.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Profiles and avatars</h3>
+            <p>
+              Set a display name, status and bio, and upload a profile picture. The hub re-encodes it at
+              64 and 256&nbsp;pixels, which drops EXIF data such as GPS location. Changes reach everyone
+              connected right away.
             </p>
           </article>
         </div>
@@ -170,10 +187,13 @@
             a remote name can never escape the cache folder.</li>
           <li><strong>Parameterized SQL only.</strong> Local history lives in SQLite, accessed through prepared
             statements.</li>
+          <li><strong>Passwords never stored or logged.</strong> The hub keeps only Argon2id hashes. Session
+            tokens are signed, expire after 30 days and can be revoked by signing out. The client stores its
+            token in the OS keychain, never in a config file.</li>
           <li><strong>One owner for state.</strong> The UI thread owns all app state. Network and media workers
             talk to it only through queues, and per-frame memory comes from arena allocators.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 26 test suites, plus
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 29 test suites, plus
             fuzz targets for the protocol and media parsers.</li>
         </ul>
       </div>
@@ -204,14 +224,14 @@
             <h3>Part 4 · Emoji and emotes</h3>
             <p>Color emoji, right-to-left text, custom animated emotes, a picker, reactions and text selection.</p>
           </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 5 · Accounts and profiles</h3>
+            <p>Passwords hashed with Argon2id, session tokens in the OS keychain, display names, status and bio,
+              and avatars with EXIF metadata stripped.</p>
+          </li>
           <li class="step step--next">
             <span class="step__tag">Next</span>
-            <h3>Part 5 · Accounts and profiles</h3>
-            <p>Passwords hashed with Argon2id, session tokens in the OS keychain, display names and status, and
-              avatars with EXIF metadata stripped.</p>
-          </li>
-          <li class="step">
-            <span class="step__tag">Planned</span>
             <h3>Part 6 · Voice and video calls</h3>
             <p>Voice first: Opus audio, echo cancellation, a jitter buffer and DTLS-SRTP encryption, with a
               relay-only mode that hides your IP. Video follows as a second track.</p>
@@ -275,6 +295,11 @@ cmake --build --preset release</code></pre>
 ./build/release/clack --name bob   --server 127.0.0.1:7200</code></pre>
         </div>
         <p class="fineprint">
+          On first start each client asks for a password: choose <strong>Create an account</strong> to register
+          the name, or <strong>Sign in</strong> if it exists. Click your name at the bottom of the sidebar to edit
+          your profile and picture.
+        </p>
+        <p class="fineprint">
           To chat across a LAN, start the hub without <code>--local</code> and connect to its IP address. On
           macOS, avoid ports 5000 and 7000, which AirPlay uses. Developer builds with sanitizers:
           <code>cmake --preset debug</code>, then <code>ctest --preset debug</code>.
@@ -290,7 +315,8 @@ cmake --build --preset release</code></pre>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/architecture.md">Architecture</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/text_rendering.md">Text rendering</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/media_pipeline.md">Media pipeline</a>
-        <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v4.md">Protocol</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/auth_and_profiles.md">Accounts and profiles</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v5.md">Protocol</a>
         <a href="https://github.com/gnatal/Clack">Source</a>
       </nav>
     </div>

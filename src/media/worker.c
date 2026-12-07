@@ -9,7 +9,9 @@
 #include "core/log.h"
 #include "core/queue.h"
 #include "crypto/crypto.h"
+#include "media/avatar.h"
 #include "media/cache.h"
+#include "core/profile.h"
 
 #define WORKER_JOB_CAPACITY    256u
 #define WORKER_RESULT_CAPACITY 256u
@@ -59,6 +61,15 @@ void media_result_release(MediaResult *result) {
         result->data.read.bytes = NULL;
         break;
     case MEDIA_JOB_EXPORT:
+        break;
+    case MEDIA_JOB_PREPARE_AVATAR:
+        bigbuf_free(result->data.avatar_prepared.bytes);
+        result->data.avatar_prepared.bytes = NULL;
+        media_image_free(&result->data.avatar_prepared.preview);
+        break;
+    case MEDIA_JOB_LOAD_AVATAR:
+    case MEDIA_JOB_STORE_AVATAR:
+        media_image_free(&result->data.avatar.image);
         break;
     }
 }
@@ -213,6 +224,98 @@ static ErrCode worker_store_emote(MediaWorker *w, const MediaJob *job, MediaResu
     return media_decode_emote(data, job->max_side, &out->data.emote.frames);
 }
 
+// --- Avatars (Part 5) ----------------------------------------------------------
+
+// A copy of the square with the circle mask applied (the upload keeps its corners).
+static ErrCode worker_avatar_preview(const MediaImage *square, MediaImage *out) {
+    size_t bytes = (size_t)square->width * square->height * 4u;  // <= 512 * 512 * 4.
+    uint8_t *pixels = bigbuf_alloc(bytes);
+    if (pixels == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    memcpy(pixels, square->pixels, bytes);
+    *out = (MediaImage){.pixels = pixels, .width = square->width, .height = square->height};
+    media_image_mask_circle(out);
+    return ERR_OK;
+}
+
+static ErrCode worker_prepare_avatar(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    uint8_t *source = NULL;
+    size_t source_len = 0;
+    ErrCode err = media_read_file(job->path, AVATAR_MAX_PICK_BYTES, &source, &source_len);
+    MediaImage square = {0};
+    if (err == ERR_OK) {
+        err = media_avatar_crop((ByteSlice){source, source_len}, AVATAR_MAX_PICK_BYTES, AVATAR_MAX_PICK_SIDE,
+                                AVATAR_UPLOAD_PX, &square);
+    }
+    bigbuf_free(source);
+    uint8_t *png = NULL;
+    size_t png_len = 0;
+    if (err == ERR_OK) {
+        err = media_encode_png(&square, &png, &png_len);
+    }
+    if (err == ERR_OK && png_len > AVATAR_MAX_SOURCE_BYTES) {
+        err = ERR_TOO_LARGE;  // Cannot happen at 512 px; never upload it anyway.
+    }
+    if (err == ERR_OK) {
+        err = worker_avatar_preview(&square, &out->data.avatar_prepared.preview);
+    }
+    media_image_free(&square);
+    if (err != ERR_OK) {
+        bigbuf_free(png);
+        return err;
+    }
+    Attachment att = {0};
+    att.size = png_len;
+    att.kind = ATTACH_KIND_IMAGE;
+    att.width = (uint16_t)AVATAR_UPLOAD_PX;
+    att.height = (uint16_t)AVATAR_UPLOAD_PX;
+    crypto_sha256((ByteSlice){png, png_len}, att.sha256);
+    attachment_set_name(&att, str_from_cstr("avatar.png"));  // Never the picked file's name.
+    (void)w;
+    memcpy(out->sha256, att.sha256, sizeof(out->sha256));
+    out->data.avatar_prepared.attachment = att;
+    out->data.avatar_prepared.bytes = png;
+    return ERR_OK;
+}
+
+// Hub renditions are still decoded as hostile input: cropped square (so the
+// mask always fits) and bounded by the large rendition's size.
+static ErrCode worker_decode_avatar(ByteSlice data, uint32_t max_side, MediaResult *out) {
+    uint32_t px = (max_side > 0 && max_side < AVATAR_LARGE_PX) ? max_side : AVATAR_LARGE_PX;
+    ErrCode err = media_avatar_crop(data, AVATAR_MAX_BYTES, AVATAR_LARGE_PX, px, &out->data.avatar.image);
+    if (err == ERR_OK) {
+        media_image_mask_circle(&out->data.avatar.image);
+    }
+    return err;
+}
+
+static ErrCode worker_load_avatar(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ErrCode err = media_cache_read(w->cache, job->sha256, AVATAR_MAX_BYTES, &bytes, &len);
+    if (err == ERR_OK && len != job->size) {
+        err = ERR_NOT_FOUND;
+    }
+    if (err == ERR_OK) {
+        err = worker_decode_avatar((ByteSlice){bytes, len}, job->max_side, out);
+    }
+    bigbuf_free(bytes);
+    return err;
+}
+
+static ErrCode worker_store_avatar(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    if (job->bytes == NULL || job->size == 0 || job->size > AVATAR_MAX_BYTES) {
+        return ERR_TOO_LARGE;
+    }
+    ByteSlice data = {job->bytes, (size_t)job->size};
+    ErrCode err = media_cache_put(w->cache, job->sha256, data);  // Digest check.
+    if (err != ERR_OK) {
+        return err;
+    }
+    return worker_decode_avatar(data, job->max_side, out);
+}
+
 static void worker_run_job(MediaWorker *w, const MediaJob *job, MediaResult *out) {
     out->type = job->type;
     memcpy(out->sha256, job->sha256, sizeof(out->sha256));
@@ -225,6 +328,9 @@ static void worker_run_job(MediaWorker *w, const MediaJob *job, MediaResult *out
     case MEDIA_JOB_PREPARE_EMOTE:  out->err = worker_prepare_emote(w, job, out); break;
     case MEDIA_JOB_LOAD_EMOTE:     out->err = worker_load_emote(w, job, out); break;
     case MEDIA_JOB_STORE_EMOTE:    out->err = worker_store_emote(w, job, out); break;
+    case MEDIA_JOB_PREPARE_AVATAR: out->err = worker_prepare_avatar(w, job, out); break;
+    case MEDIA_JOB_LOAD_AVATAR:    out->err = worker_load_avatar(w, job, out); break;
+    case MEDIA_JOB_STORE_AVATAR:   out->err = worker_store_avatar(w, job, out); break;
     }
 }
 

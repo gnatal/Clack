@@ -37,6 +37,8 @@ static void server_print_usage(const char *program) {
             "  --local              Listen on 127.0.0.1 only\n"
             "  --rate-burst <n>     Per-user burst of posts/invites/creates (default %u)\n"
             "  --rate-per-sec <n>   Per-user sustained rate (default %u)\n"
+            "  --register-burst <n> Hub-wide burst of new accounts (default 10)\n"
+            "  --register-per-sec <n> Hub-wide sustained new accounts per second (default 2)\n"
             "  --help               Show this help\n",
             program, DEFAULT_PORT, DEFAULT_DB_PATH, DEFAULT_BLOB_DIR, DEFAULT_RATE_BURST,
             DEFAULT_RATE_PER_S);
@@ -73,6 +75,12 @@ static bool server_apply_option(const char *flag, const char *value, HubConfig *
     }
     if (strcmp(flag, "--rate-per-sec") == 0) {
         return server_parse_u32(value, 1, 1000000, &config->user_rate.per_second);
+    }
+    if (strcmp(flag, "--register-burst") == 0) {
+        return server_parse_u32(value, 1, 1000000, &config->register_rate.burst);
+    }
+    if (strcmp(flag, "--register-per-sec") == 0) {
+        return server_parse_u32(value, 1, 1000000, &config->register_rate.per_second);
     }
     return false;
 }

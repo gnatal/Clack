@@ -49,6 +49,13 @@ typedef enum {
     MEDIA_JOB_PREPARE_EMOTE,
     MEDIA_JOB_LOAD_EMOTE,
     MEDIA_JOB_STORE_EMOTE,
+    // Part 5, avatars. PREPARE: read a picked photo, crop it square, shrink
+    // it to AVATAR_UPLOAD_PX and re-encode it as PNG (dropping its EXIF), for
+    // upload; also returns a circle-masked preview. LOAD / STORE: like the
+    // emote jobs, for a hub rendition, decoded square and circle-masked.
+    MEDIA_JOB_PREPARE_AVATAR,
+    MEDIA_JOB_LOAD_AVATAR,
+    MEDIA_JOB_STORE_AVATAR,
 } MediaJobType;
 
 typedef struct {
@@ -83,6 +90,14 @@ typedef struct {
             bool has_image;
             MediaImage image;  // Owned when has_image.
         } loaded;              // LOAD and STORE.
+        struct {
+            Attachment attachment;
+            uint8_t *bytes;      // Owned (bigbuf): the PNG to upload.
+            MediaImage preview;  // Owned: circle-masked, AVATAR_UPLOAD_PX square.
+        } avatar_prepared;       // PREPARE_AVATAR.
+        struct {
+            MediaImage image;    // Owned: circle-masked square.
+        } avatar;                // LOAD_AVATAR and STORE_AVATAR.
         struct {
             uint8_t *bytes;    // Owned (bigbuf).
             size_t len;

@@ -18,6 +18,7 @@
 #include "core/bigbuf.h"
 #include "core/emoji_data.h"
 #include "media/decode.h"
+#include "media/avatar.h"
 #include "media/emote_internal.h"
 
 // An encode growing past this could never be uploaded: stop it early.
@@ -298,6 +299,33 @@ static ErrCode prepare_finish(const EncodeBuf *buf, uint8_t **out_bytes, size_t 
     *out_bytes = bytes;
     *out_len = buf->len;
     return ERR_OK;
+}
+
+// Any RGBA picture as a PNG (avatars, Part 5): the still encoder above, on a
+// one-cell view of the image.
+ErrCode media_encode_png(const MediaImage *image, uint8_t **out_bytes, size_t *out_len) {
+    if (image == NULL || image->pixels == NULL || out_bytes == NULL || out_len == NULL || image->width == 0 ||
+        image->height == 0 || image->width > MEDIA_MAX_THUMB_SIDE || image->height > MEDIA_MAX_THUMB_SIDE) {
+        return ERR_INVALID_ARG;
+    }
+    *out_bytes = NULL;
+    *out_len = 0;
+    EmoteCells view = {.cells = image->pixels, .cell_w = image->width, .cell_h = image->height, .count = 1};
+    EncodeBuf buf = {0};
+    ErrCode err = encode_still(&view, &buf);
+    uint8_t *bytes = NULL;
+    if (err == ERR_OK) {
+        bytes = bigbuf_alloc(buf.len);
+        err = (bytes != NULL) ? ERR_OK : ERR_OUT_OF_MEMORY;
+    }
+    if (err == ERR_OK) {
+        memcpy(bytes, buf.data, buf.len);
+        *out_bytes = bytes;
+        *out_len = buf.len;
+    }
+    free(buf.data);
+    buf.data = NULL;
+    return err;
 }
 
 ErrCode media_prepare_emote(ByteSlice source, uint8_t **out_bytes, size_t *out_len, EmoteReject *out_reject) {

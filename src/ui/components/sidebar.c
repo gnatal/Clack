@@ -1,6 +1,9 @@
 #include "ui/components/sidebar.h"
 
+#include <stdio.h>
+
 #include "ui/clay_util.h"
+#include "ui/components/avatar.h"
 #include "ui/theme.h"
 #include "ui/view.h"
 
@@ -10,6 +13,7 @@ static Clay_Color sidebar_status_color(ConnStatus status) {
     case CONN_STATUS_CONNECTING:     return THEME_STATUS_WAIT;
     case CONN_STATUS_AUTHENTICATING: return THEME_STATUS_WAIT;
     case CONN_STATUS_REFUSED:        return THEME_STATUS_ERROR;
+    case CONN_STATUS_SIGNED_OUT:     return THEME_OFFLINE;
     }
     return THEME_STATUS_WAIT;
 }
@@ -143,24 +147,42 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
     }
 }
 
+// Our avatar and name; clicking opens the profile settings.
 static void sidebar_footer(const AppState *state, Arena *frame) {
+    const DirUser *self = dir_find_user(&state->dir, state->self_user_id);
     CLAY({
+        .id = CLAY_ID(SIDEBAR_PROFILE_ID),
         .layout = {
             .sizing = {.width = CLAY_SIZING_GROW(0)},
             .padding = CLAY_PADDING_ALL(THEME_PAD_M),
             .childGap = 8,
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
+        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_SIDEBAR,
         .border = {.color = THEME_DIVIDER, .width = {.top = 1}},
     }) {
         bool is_online = state->conn_status == CONN_STATUS_ONLINE;
-        sidebar_dot(is_online ? THEME_STATUS_OK : THEME_OFFLINE, 8.0f);
-        CLAY_TEXT(clay_str(ui_frame_format(frame, "%s", state->config.user_name)),
-                  CLAY_TEXT_CONFIG({
-                      .fontId = FONT_ID_BOLD,
-                      .fontSize = FONT_SIZE_SMALL,
-                      .textColor = THEME_TEXT,
-                  }));
+        DirUser placeholder = {0};  // Before the first sign-in: our initial, no picture.
+        snprintf(placeholder.name, sizeof(placeholder.name), "%s", state->config.user_name);
+        avatar_view(state, (self != NULL) ? self : &placeholder, 30.0f, false, frame);
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                         .childGap = 2},
+              .clip = {.horizontal = true}}) {
+            const char *label = (self != NULL) ? dir_user_label(self) : state->config.user_name;
+            CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_BOLD,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_TEXT,
+                .wrapMode = CLAY_TEXT_WRAP_NONE,
+            }));
+            CLAY({.layout = {.childGap = 5, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+                sidebar_dot(is_online ? THEME_STATUS_OK : THEME_OFFLINE, 7.0f);
+                bool has_status = self != NULL && self->status[0] != '\0';
+                StrSlice line = has_status ? str_from_cstr(self->status)
+                                           : ui_frame_format(frame, "@%s", state->config.user_name);
+                sidebar_small_text(line, THEME_TEXT_DIM);
+            }
+        }
     }
 }
 

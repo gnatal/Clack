@@ -43,6 +43,10 @@ typedef enum {
     // Emoji and emotes (Part 4).
     ERR_UNKNOWN_EMOJI,       // Reaction name is no standard emoji or emote.
     ERR_EMOTE_EXISTS,        // Emote name already registered.
+    // Accounts and profiles (Part 5).
+    ERR_SESSION_EXPIRED,     // A session token past its expiry: sign in again.
+    ERR_IDENTITY_CHANGED,    // The hub's identity key differs from the pinned one.
+    ERR_UNAVAILABLE,         // A platform service (e.g. the OS keychain) is missing.
 } ErrCode;
 
 // Human-readable name for logs and UI notices. Never returns NULL.

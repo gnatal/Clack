@@ -1,0 +1,465 @@
+// Accounts (Part 5): the hub's keys, AUTH in its three forms, sessions and
+// sign-out. See documentation/auth_and_profiles.md.
+//
+//   TOKEN     checked right here: the mac (auth_token_verify), then the
+//             session row (revocation, expiry, secret).
+//   LOGIN     the stored Argon2id hash and the password go to the worker;
+//             the connection is parked (is_auth_pending) until it answers.
+//   REGISTER  the worker hashes the password, then the account is created
+//             (or, with a valid pre-v5 token, its first password is set).
+//
+// Passwords and tokens are never logged; every copy is wiped after use.
+
+#include <string.h>
+
+#include "core/log.h"
+#include "crypto/crypto.h"
+#include "hub_internal.h"
+
+_Static_assert(PROTO_TOKEN_BYTES == AUTH_TOKEN_BYTES, "token size mismatch");
+_Static_assert(PROTO_LEGACY_TOKEN_BYTES == CRYPTO_TOKEN_BYTES, "legacy token size mismatch");
+_Static_assert(SDB_PASSWORD_HASH_CHARS == AUTH_PASSWORD_HASH_CHARS, "password hash size mismatch");
+_Static_assert(SDB_SECRET_HASH_BYTES == AUTH_SECRET_HASH_BYTES, "secret hash size mismatch");
+
+static const char META_IDENTITY_PUBLIC[] = "identity_public";
+static const char META_IDENTITY_SECRET[] = "identity_secret";
+static const char META_TOKEN_KEY[] = "token_key";
+
+// ===========================================================================
+// Keys
+// ===========================================================================
+
+static ErrCode hub_load_or_create(Hub *hub, const char *key, uint8_t *value, size_t len, bool *out_created) {
+    bool found = false;
+    ErrCode err = sdb_meta_get(hub->db, key, value, len, &found);
+    if (err != ERR_OK || found) {
+        return err;
+    }
+    *out_created = true;
+    return ERR_NOT_FOUND;
+}
+
+ErrCode hub_load_keys(Hub *hub) {
+    bool created = false;
+    ErrCode err = hub_load_or_create(hub, META_IDENTITY_PUBLIC, hub->identity.public_key,
+                                     sizeof(hub->identity.public_key), &created);
+    if (err == ERR_OK) {
+        err = hub_load_or_create(hub, META_IDENTITY_SECRET, hub->identity.secret_key,
+                                 sizeof(hub->identity.secret_key), &created);
+    }
+    if (err == ERR_NOT_FOUND) {
+        // First start (or a half-written pair): a fresh identity. Clients
+        // that pinned an older one will refuse this hub, by design.
+        auth_identity_generate(hub->identity.public_key, hub->identity.secret_key);
+        err = sdb_meta_set(hub->db, META_IDENTITY_PUBLIC, bytes_make(hub->identity.public_key, AUTH_IDENTITY_PUBLIC_BYTES));
+        if (err == ERR_OK) {
+            err = sdb_meta_set(hub->db, META_IDENTITY_SECRET,
+                               bytes_make(hub->identity.secret_key, AUTH_IDENTITY_SECRET_BYTES));
+        }
+    }
+    if (err == ERR_OK) {
+        err = hub_load_or_create(hub, META_TOKEN_KEY, hub->token_key, sizeof(hub->token_key), &created);
+    }
+    if (err == ERR_NOT_FOUND) {
+        auth_token_key_generate(hub->token_key);
+        err = sdb_meta_set(hub->db, META_TOKEN_KEY, bytes_make(hub->token_key, sizeof(hub->token_key)));
+    }
+    if (err == ERR_OK) {
+        char fingerprint[AUTH_FINGERPRINT_CHARS];
+        auth_identity_fingerprint(hub->identity.public_key, fingerprint);
+        LOG_INFO("hub identity %s%s", fingerprint, created ? " (new)" : "");
+    }
+    return err;
+}
+
+// ===========================================================================
+// Startup: stored profiles are validated like wire input
+// ===========================================================================
+
+static size_t hub_copy_valid(char *out, size_t cap, StrSlice text, bool (*is_valid)(StrSlice)) {
+    if (text.len >= cap || !is_valid(text)) {
+        return 0;
+    }
+    memcpy(out, text.ptr, text.len);
+    out[text.len] = '\0';
+    return text.len;
+}
+
+void hub_user_load_profile(HubUser *user, const SdbUser *row) {
+    HubProfile *p = &user->profile;
+    user->has_password = row->has_password;
+    p->revision = (row->profile_rev > 0) ? row->profile_rev : 1u;
+    p->display_name_len = hub_copy_valid(p->display_name, sizeof(p->display_name), row->display_name,
+                                         profile_display_name_is_valid);
+    p->status_len = hub_copy_valid(p->status, sizeof(p->status), row->status, profile_status_is_valid);
+    p->bio_len = hub_copy_valid(p->bio, sizeof(p->bio), row->bio, profile_bio_is_valid);
+    p->avatar = row->avatar;
+}
+
+// ===========================================================================
+// Accepting a connection
+// ===========================================================================
+
+static uint64_t hub_session_ttl(const Hub *hub) {
+    return (hub->config.session_ttl_ms > 0) ? (uint64_t)hub->config.session_ttl_ms
+                                            : (uint64_t)HUB_DEFAULT_SESSION_TTL_MS;
+}
+
+// A new session row and its signed token.
+static ErrCode hub_issue_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_BYTES],
+                                 uint64_t *out_session_id) {
+    AuthTokenClaims claims = {0};
+    uint8_t secret_hash[AUTH_SECRET_HASH_BYTES];
+    int64_t now = hub_wall_clock_ms();
+    claims.user_id = hub->users[index].id;
+    claims.expires_ms = (uint64_t)now + hub_session_ttl(hub);
+    crypto_random_bytes(claims.secret, sizeof(claims.secret));
+    auth_secret_hash(claims.secret, secret_hash);
+    ErrCode err = sdb_insert_session(hub->db, claims.user_id, secret_hash, now, (int64_t)claims.expires_ms,
+                                     &claims.session_id);
+    if (err == ERR_OK) {
+        err = sdb_prune_sessions(hub->db, claims.user_id, now, HUB_MAX_SESSIONS_PER_USER);
+    }
+    if (err == ERR_OK) {
+        auth_token_sign(hub->token_key, &claims, out_token);
+        *out_session_id = claims.session_id;
+    }
+    crypto_wipe(&claims, sizeof(claims));
+    return err;
+}
+
+// The chat connection is now `index`: WELCOME (with a token after a
+// password), presence, then the bootstrap stream.
+static void hub_accept_chat(Hub *hub, HubConn *conn, int32_t index, uint64_t session_id,
+                            const uint8_t *token_or_null) {
+    HubUser *user = &hub->users[index];
+    user->online_count++;
+    if (user->online_count == 1) {
+        hub_broadcast_user(hub, index);  // Before this conn is authed: it gets bootstrap.
+    }
+    conn->user_index = index;
+    conn->session_id = session_id;
+    conn->boot_phase = BOOT_USERS;
+    conn->boot_i = 0;
+    Packet welcome = {0};
+    welcome.type = PACKET_WELCOME;
+    welcome.data.welcome.user_id = user->id;
+    welcome.data.welcome.has_token = (token_or_null != NULL);
+    if (token_or_null != NULL) {
+        memcpy(welcome.data.welcome.token, token_or_null, AUTH_TOKEN_BYTES);
+    }
+    hub_send(conn, &welcome);
+    crypto_wipe(&welcome, sizeof(welcome));
+    hub_pump_bootstrap(hub, conn);
+}
+
+// A password was accepted: open a session and let the connection in.
+static void hub_accept_with_password(Hub *hub, HubConn *conn, int32_t index) {
+    uint8_t token[AUTH_TOKEN_BYTES];
+    uint64_t session_id = 0;
+    ErrCode err = hub_issue_session(hub, index, token, &session_id);
+    if (err != ERR_OK) {
+        LOG_ERROR("could not open a session: %s", err_str(err));
+        hub_close_conn_later(conn, err);
+        return;
+    }
+    hub->users[index].failed_logins = 0;
+    hub->users[index].locked_until_ms = 0;
+    hub_accept_chat(hub, conn, index, session_id, token);
+    crypto_wipe(token, sizeof(token));
+}
+
+static void hub_refuse(HubConn *conn, ErrCode err) {
+    LOG_INFO("auth refused: %s", err_str(err));
+    hub_send_error(conn, proto_error_from_err(err), 0);
+    hub_close_conn_later(conn, err);  // After a best-effort flush.
+}
+
+// ===========================================================================
+// TOKEN
+// ===========================================================================
+
+// ERR_OK with *out_index and *out_session_id, or the refusal to send.
+static ErrCode hub_check_token(Hub *hub, StrSlice name, const uint8_t token[AUTH_TOKEN_BYTES],
+                               int32_t *out_index, uint64_t *out_session_id) {
+    AuthTokenClaims claims = {0};
+    ErrCode err = auth_token_verify(hub->token_key, token, (uint64_t)hub_wall_clock_ms(), &claims);
+    int32_t index = hub_find_user_by_name(hub, name);
+    if (err == ERR_OK && (index < 0 || hub->users[index].id != claims.user_id)) {
+        err = ERR_AUTH_FAILED;  // Someone else's token.
+    }
+    SdbSession session = {0};
+    bool found = false;
+    if (err == ERR_OK) {
+        err = sdb_find_session(hub->db, claims.session_id, &found, &session);
+    }
+    if (err == ERR_OK) {
+        uint8_t secret_hash[AUTH_SECRET_HASH_BYTES];
+        auth_secret_hash(claims.secret, secret_hash);
+        // A missing row is a revoked (signed out) or pruned session.
+        if (!found || session.user_id != claims.user_id ||
+            !crypto_bytes_equal(secret_hash, session.secret_hash, sizeof(secret_hash))) {
+            err = ERR_AUTH_FAILED;
+        } else if (session.expires_at_ms <= hub_wall_clock_ms()) {
+            err = ERR_SESSION_EXPIRED;
+        }
+    }
+    if (err == ERR_OK) {
+        *out_index = index;
+        *out_session_id = claims.session_id;
+    }
+    crypto_wipe(&claims, sizeof(claims));
+    return (err == ERR_DB) ? ERR_AUTH_FAILED : err;
+}
+
+static uint32_t hub_count_data_conns(const Hub *hub, int32_t user_index) {
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < hub->conn_count; i++) {
+        const HubConn *other = hub->conns[i];
+        if (other->is_data && other->user_index == user_index && !other->should_close) {
+            count++;
+        }
+    }
+    return count;
+}
+
+// A data connection needs a session token. It gets no bootstrap, no
+// presence and no chat traffic.
+static ErrCode hub_handle_data_auth(Hub *hub, HubConn *conn, const Packet *p) {
+    int32_t index = -1;
+    uint64_t session_id = 0;
+    ErrCode err = hub_check_token(hub, p->data.auth.name, p->data.auth.token, &index, &session_id);
+    if (err == ERR_OK && hub_count_data_conns(hub, index) >= HUB_MAX_DATA_CONNS_PER_USER) {
+        err = ERR_LIMIT_REACHED;
+    }
+    if (err != ERR_OK) {
+        hub_refuse(conn, err);
+        return ERR_OK;
+    }
+    conn->user_index = index;
+    conn->session_id = session_id;
+    conn->is_data = true;
+    conn->boot_phase = BOOT_DONE;
+    Packet welcome = {0};
+    welcome.type = PACKET_WELCOME;
+    welcome.data.welcome.user_id = hub->users[index].id;
+    hub_send(conn, &welcome);
+    return ERR_OK;
+}
+
+// ===========================================================================
+// LOGIN and REGISTER: handed to the worker
+// ===========================================================================
+
+static ErrCode hub_submit_password_job(Hub *hub, HubConn *conn, const Packet *p, HubJobType type,
+                                       uint64_t user_id) {
+    HubJob job = {0};
+    job.type = type;
+    job.conn_serial = conn->serial;
+    job.user_id = user_id;
+    memcpy(job.user_name, p->data.auth.name.ptr, p->data.auth.name.len);
+    job.cost = hub->config.password_cost;
+    memcpy(job.password, p->data.auth.password.ptr, p->data.auth.password.len);
+    job.password_len = p->data.auth.password.len;
+    ErrCode err = ERR_OK;
+    if (type == HUB_JOB_VERIFY_PASSWORD) {
+        bool has = false;
+        err = sdb_password_hash(hub->db, user_id, job.hash, &has);
+        err = (err == ERR_OK && !has) ? ERR_AUTH_FAILED : err;
+    }
+    if (err == ERR_OK) {
+        err = hub_worker_submit(hub->worker, &job);  // Wipes `job` on success.
+    }
+    crypto_wipe(&job, sizeof(job));
+    if (err != ERR_OK) {
+        return err;
+    }
+    conn->is_auth_pending = true;
+    return ERR_OK;
+}
+
+static ErrCode hub_start_login(Hub *hub, HubConn *conn, const Packet *p) {
+    int32_t index = hub_find_user_by_name(hub, p->data.auth.name);
+    // Unknown name and wrong password get the same answer.
+    if (index < 0 || !hub->users[index].has_password) {
+        return ERR_AUTH_FAILED;
+    }
+    if (link_now_ms() < hub->users[index].locked_until_ms) {
+        return ERR_RATE_LIMITED;
+    }
+    return hub_submit_password_job(hub, conn, p, HUB_JOB_VERIFY_PASSWORD, hub->users[index].id);
+}
+
+static bool hub_legacy_token_matches(const HubUser *user, const uint8_t token[PROTO_LEGACY_TOKEN_BYTES]) {
+    uint8_t hash[SDB_TOKEN_HASH_BYTES];
+    crypto_token_hash(token, hash);
+    return crypto_bytes_equal(hash, user->token_hash, sizeof(hash));
+}
+
+static ErrCode hub_start_register(Hub *hub, HubConn *conn, const Packet *p) {
+    int32_t index = hub_find_user_by_name(hub, p->data.auth.name);
+    if (index >= 0) {
+        // Only a pre-v5 account, claimed with the token it was issued.
+        const HubUser *user = &hub->users[index];
+        if (user->has_password || !p->data.auth.has_legacy_token) {
+            return ERR_NAME_TAKEN;
+        }
+        if (!hub_legacy_token_matches(user, p->data.auth.legacy_token)) {
+            return ERR_AUTH_FAILED;
+        }
+        return hub_submit_password_job(hub, conn, p, HUB_JOB_HASH_PASSWORD, user->id);
+    }
+    if (p->data.auth.has_legacy_token) {
+        return ERR_AUTH_FAILED;  // A stale client: never silently re-register.
+    }
+    if (hub->user_count >= HUB_MAX_USERS) {
+        return ERR_LIMIT_REACHED;
+    }
+    if (!rate_bucket_take(&hub->register_bucket, &hub->config.register_rate, link_now_ms())) {
+        return ERR_RATE_LIMITED;
+    }
+    return hub_submit_password_job(hub, conn, p, HUB_JOB_HASH_PASSWORD, 0);
+}
+
+ErrCode hub_handle_auth(Hub *hub, HubConn *conn, const Packet *p) {
+    if (p->data.auth.purpose == PROTO_AUTH_DATA) {
+        return hub_handle_data_auth(hub, conn, p);
+    }
+    ErrCode err = ERR_OK;
+    switch (p->data.auth.method) {
+    case PROTO_AUTH_TOKEN: {
+        int32_t index = -1;
+        uint64_t session_id = 0;
+        err = hub_check_token(hub, p->data.auth.name, p->data.auth.token, &index, &session_id);
+        if (err == ERR_OK) {
+            hub_accept_chat(hub, conn, index, session_id, NULL);
+        }
+        break;
+    }
+    case PROTO_AUTH_LOGIN:
+        err = hub_start_login(hub, conn, p);
+        break;
+    case PROTO_AUTH_REGISTER:
+        err = hub_start_register(hub, conn, p);
+        break;
+    }
+    if (err != ERR_OK) {
+        hub_refuse(conn, err);
+    }
+    return ERR_OK;  // Refusals close the connection themselves.
+}
+
+// ===========================================================================
+// Worker results
+// ===========================================================================
+
+// Creates the account (its token_hash column is random: unusable) and
+// joins it to #general.
+static ErrCode hub_create_account(Hub *hub, const HubJob *job, int32_t *out_index) {
+    StrSlice name = str_from_cstr(job->user_name);
+    if (hub_find_user_by_name(hub, name) >= 0) {
+        return ERR_NAME_TAKEN;  // Registered by someone else while hashing.
+    }
+    uint8_t unusable[SDB_TOKEN_HASH_BYTES];
+    crypto_random_bytes(unusable, sizeof(unusable));
+    int64_t now = hub_wall_clock_ms();
+    uint64_t id = 0;
+    ErrCode err = sdb_insert_user(hub->db, name, unusable, job->hash, now, &id);
+    if (err == ERR_OK) {
+        err = hub_append_user(hub, id, name, unusable, out_index);
+    }
+    if (err != ERR_OK) {
+        return err;
+    }
+    hub->users[*out_index].has_password = true;
+    hub->users[*out_index].profile.revision = 1;
+    int32_t general = hub_find_channel_by_name(hub, str_from_cstr(HUB_DEFAULT_CHANNEL));
+    if (general >= 0 && sdb_insert_member(hub->db, hub->channels[general].id, id, now) == ERR_OK) {
+        hub_bit_set(hub->users[*out_index].channel_bits, (uint32_t)general, true);
+    }
+    LOG_INFO("registered user id %llu", (unsigned long long)id);
+    return ERR_OK;
+}
+
+static ErrCode hub_finish_register(Hub *hub, const HubJob *job, int32_t *out_index) {
+    if (job->err != ERR_OK) {
+        return job->err;
+    }
+    if (job->user_id == 0) {
+        return hub_create_account(hub, job, out_index);
+    }
+    int32_t index = hub_find_user_by_id(hub, job->user_id);
+    if (index < 0 || hub->users[index].has_password) {
+        return ERR_NAME_TAKEN;  // Claimed by another connection meanwhile.
+    }
+    ErrCode err = sdb_set_password_hash(hub->db, job->user_id, job->hash);
+    if (err == ERR_OK) {
+        hub->users[index].has_password = true;
+        *out_index = index;
+        LOG_INFO("user id %llu set a password", (unsigned long long)job->user_id);
+    }
+    return err;
+}
+
+static void hub_note_failed_login(Hub *hub, uint64_t user_id) {
+    int32_t index = hub_find_user_by_id(hub, user_id);
+    if (index < 0) {
+        return;
+    }
+    HubUser *user = &hub->users[index];
+    user->failed_logins++;
+    if (user->failed_logins <= HUB_FREE_LOGIN_FAILURES) {
+        return;
+    }
+    uint32_t extra = user->failed_logins - HUB_FREE_LOGIN_FAILURES;
+    int64_t lock_ms = 1000ll << ((extra < 20u) ? extra : 20u);
+    if (lock_ms > HUB_MAX_LOGIN_LOCK_MS) {
+        lock_ms = HUB_MAX_LOGIN_LOCK_MS;
+    }
+    user->locked_until_ms = link_now_ms() + lock_ms;
+}
+
+void hub_auth_on_result(Hub *hub, HubJob *job) {
+    HubConn *conn = hub_find_conn_by_serial(hub, job->conn_serial);
+    if (job->type == HUB_JOB_VERIFY_PASSWORD && job->err != ERR_OK) {
+        hub_note_failed_login(hub, job->user_id);  // Even if the conn left.
+    }
+    if (conn == NULL || conn->should_close) {
+        return;  // Gone meanwhile; an account it registered still exists.
+    }
+    conn->is_auth_pending = false;
+    int32_t index = -1;
+    ErrCode err = ERR_OK;
+    if (job->type == HUB_JOB_VERIFY_PASSWORD) {
+        err = job->err;
+        index = hub_find_user_by_id(hub, job->user_id);
+        err = (err == ERR_OK && index < 0) ? ERR_AUTH_FAILED : err;
+    } else {
+        err = hub_finish_register(hub, job, &index);
+    }
+    if (err != ERR_OK) {
+        hub_refuse(conn, err);
+        return;
+    }
+    hub_accept_with_password(hub, conn, index);
+}
+
+// ===========================================================================
+// SIGN_OUT
+// ===========================================================================
+
+// Revokes the session and closes every connection that used it (the chat
+// link and any data links of that device).
+ErrCode hub_handle_sign_out(Hub *hub, HubConn *conn) {
+    uint64_t session_id = conn->session_id;
+    ErrCode err = sdb_delete_session(hub->db, session_id);
+    if (err != ERR_OK) {
+        return err;
+    }
+    for (uint32_t i = 0; i < hub->conn_count; i++) {
+        if (hub->conns[i]->session_id == session_id) {
+            hub_close_conn_later(hub->conns[i], ERR_OK);
+        }
+    }
+    return ERR_OK;
+}

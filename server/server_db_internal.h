@@ -1,0 +1,70 @@
+#ifndef CLACK_SERVER_SERVER_DB_INTERNAL_H
+#define CLACK_SERVER_SERVER_DB_INTERNAL_H
+
+// Shared by server_db.c (schema, messages, blobs, emotes) and
+// server_db_account.c (accounts, sessions, profiles, hub keys). Not part of
+// the public ServerDb API.
+
+#include <sqlite3.h>
+
+#include "server_db.h"
+
+typedef enum {
+    SDB_STMT_LOAD_USERS,
+    SDB_STMT_LOAD_CHANNELS,
+    SDB_STMT_LOAD_MEMBERS,
+    SDB_STMT_INSERT_USER,
+    SDB_STMT_INSERT_CHANNEL,
+    SDB_STMT_INSERT_MEMBER,
+    SDB_STMT_INSERT_MESSAGE,
+    SDB_STMT_MESSAGES_AFTER,
+    SDB_STMT_INSERT_BLOB,
+    SDB_STMT_INSERT_BLOB_OWNER,
+    SDB_STMT_BLOB_OWNED,
+    SDB_STMT_BLOB_VISIBLE,
+    SDB_STMT_LOAD_EMOTES,
+    SDB_STMT_INSERT_EMOTE,
+    SDB_STMT_MESSAGE_CHANNEL,
+    SDB_STMT_REACTION_ACTIVE,
+    SDB_STMT_REACTION_NAMES,
+    SDB_STMT_SET_REACTION,
+    SDB_STMT_MAX_REACTION_SEQ,
+    SDB_STMT_REACTIONS_AFTER,
+    // Part 5.
+    SDB_STMT_META_GET,
+    SDB_STMT_META_SET,
+    SDB_STMT_PASSWORD_HASH,
+    SDB_STMT_SET_PASSWORD,
+    SDB_STMT_SET_PROFILE,
+    SDB_STMT_SET_AVATAR,
+    SDB_STMT_INSERT_SESSION,
+    SDB_STMT_FIND_SESSION,
+    SDB_STMT_DELETE_SESSION,
+    SDB_STMT_PRUNE_EXPIRED,
+    SDB_STMT_PRUNE_USER_SESSIONS,
+    SDB_STMT_BLOB_REFERENCED,
+    SDB_STMT_DELETE_BLOB_OWNERS,
+    SDB_STMT_DELETE_BLOB,
+    SDB_STMT_COUNT,
+} SdbStmt;
+
+struct ServerDb {
+    sqlite3 *handle;
+    sqlite3_stmt *stmts[SDB_STMT_COUNT];
+};
+
+// Resets the statement and clears its bindings before handing it out.
+sqlite3_stmt *sdb_stmt(ServerDb *db, SdbStmt which);
+// Only ever called with compile-time constant SQL.
+ErrCode sdb_exec(ServerDb *db, const char *sql);
+// Runs a write whose parameters are bound (bind_rc: the last bind's result).
+ErrCode sdb_step_write(ServerDb *db, sqlite3_stmt *stmt, int bind_rc, uint64_t *out_id);
+StrSlice sdb_column_text(sqlite3_stmt *stmt, int column);
+uint64_t sdb_column_id(sqlite3_stmt *stmt, int column);
+bool sdb_id_fits(uint64_t id);
+bool sdb_text_fits(StrSlice s);
+
+// Fills the Part 5 fields of a LOAD_USERS row (columns 3..11).
+void sdb_read_user_profile(sqlite3_stmt *stmt, SdbUser *user);
+
+#endif

@@ -1,4 +1,4 @@
-# Clack Hub Server Architecture (Part 3)
+# Clack Hub Server Architecture (Part 5)
 
 `clack_server` is a small relay ("hub") written in C11. Clients no longer talk
 to each other: every client keeps one encrypted connection to the hub, which
@@ -35,6 +35,15 @@ Tables: [`db_schema.md`](db_schema.md).
   fanned out, so a client never sees an id the hub could lose in a crash.
 * **Signals** only set a flag and write to the wake pipe (async-signal-safe).
   The loop then exits and `hub_destroy` closes everything.
+* **Worker threads (Part 5).** Argon2id (64 MiB per hash) and avatar
+  decoding are too slow for the loop. `hub_worker.c` runs 2 threads with a
+  64-job queue. A job carries a copy of its inputs and the connection's
+  `serial`. The result comes back through a queue, and a byte on the wake
+  pipe wakes the loop, which applies it on the hub thread. If the
+  connection closed meanwhile, its serial no longer matches and the result
+  is dropped (a failed login still counts toward the lockout). Workers
+  never touch hub state or SQLite. A full queue answers `BUSY` instead of
+  blocking.
 
 ## 2. State and limits
 
@@ -55,8 +64,9 @@ if it does not exist yet.
 ## 3. Connection lifecycle
 
 ```
-accept ─▶ HELLO exchange (10 s deadline) ─▶ AUTH (must be first, exactly once)
-       ─▶ WELCOME ─▶ bootstrap: USER… CHANNEL… MEMBER… ─▶ normal operation
+accept ─▶ signed HELLO exchange (10 s deadline) ─▶ AUTH (must be first, exactly once)
+       ─▶ [password job on a worker] ─▶ WELCOME
+       ─▶ bootstrap: USER… PROFILE… CHANNEL… MEMBER… EMOTE… ─▶ normal operation
 ```
 
 1. **Handshake:** `link_create` queues HELLO. If the key exchange has not
@@ -72,23 +82,33 @@ accept ─▶ HELLO exchange (10 s deadline) ─▶ AUTH (must be first, exactly
    that shifts under it. Presence changes (`USER is_online`) are broadcast at
    sweep time.
 
-## 4. Authentication: session tokens
+## 4. Authentication: passwords and signed sessions (Part 5)
 
 Clients never send a user id. The hub works out who you are from your
-connection's authenticated session only.
+connection's authenticated session only. The full lifecycle is in
+[`auth_and_profiles.md`](auth_and_profiles.md).
 
-| Case | Hub's answer |
+| AUTH | Hub's answer |
 | ---- | ------------ |
-| AUTH with a new name, no token | Registers the user, issues a 32-byte random token in WELCOME, and joins them to `#general` |
-| AUTH with a known name and the right token | WELCOME (no new token) |
-| AUTH with a known name and no token | `ERROR NAME_TAKEN` |
-| AUTH with a wrong token, or a token for an unknown name | `ERROR AUTH_FAILED` |
+| `REGISTER` new name + password | Argon2id hash on a worker; creates the user, joins `#general`, WELCOME with a new token |
+| `REGISTER` existing name | `NAME_TAKEN` (or, with the matching pre-v5 token and no password yet: sets the password, WELCOME) |
+| `LOGIN` right password | WELCOME with a new token (a new session row) |
+| `LOGIN` wrong password or unknown name | `AUTH_FAILED`; after 5 failures the account is locked (2 s, doubling, ≤ 15 min) |
+| `TOKEN` valid | WELCOME (no new token) |
+| `TOKEN` tampered, unknown, revoked | `AUTH_FAILED` |
+| `TOKEN` past its expiry | `SESSION_EXPIRED` |
 
-* The hub stores only `BLAKE2b-256(key = "clack-token-hash-v1", token)`
-  (libsodium `crypto_generichash`) and compares in constant time
-  (`sodium_memcmp`). A stolen `hub.db` does not reveal any usable token.
-* Tokens are random (`randombytes_buf`), never logged, and wiped from memory
-  after use.
+* **Identity.** On first start, the hub creates an Ed25519 key pair and a
+  token MAC key in `hub_meta`. Every hello is signed with the identity key,
+  and clients pin it.
+* **Tokens** are 73 bytes: claims plus an HMAC (`crypto_auth`). They are
+  checked against the MAC, then the expiry, then the `sessions` row, which
+  stores only `BLAKE2b(secret)`. A stolen `hub.db` holds no usable token,
+  but it does hold the MAC key: protect it like a private key.
+* **Sign-out** (`SIGN_OUT`) deletes the session row and closes every
+  connection that authenticated with it, chat and data.
+* While a password job runs, the connection is not polled for input, and
+  its auth deadline is suspended.
 * Several connections may sign in as the same user (several windows or
   devices). The user is online while at least one is connected.
 
@@ -206,6 +226,8 @@ All under ASan/UBSan, on loopback (`tests/integration/test_hub.c` and
 # --local             bind 127.0.0.1 only
 # --rate-burst N      token-bucket burst (default 20)
 # --rate-per-sec N    refill rate (default 5)
+# --register-burst N  hub-wide new accounts, burst (default 10)
+# --register-per-sec N  hub-wide new accounts per second (default 2)
 ```
 
 The database file is created with mode 0600.

@@ -115,7 +115,9 @@ static void test_sql_metacharacters_are_data(void) {
     db_close(&db);
 }
 
-static void test_session_roundtrip_keeps_token(void) {
+// Session tokens live in the keychain; the file keeps only the legacy
+// token (until traded for a password) and the pinned hub identity.
+static void test_session_roundtrip_and_pin(void) {
     DbContext *db = NULL;
     CHECK(db_open(":memory:", &db) == ERR_OK);
     DbSession s = {0};
@@ -123,16 +125,78 @@ static void test_session_roundtrip_keeps_token(void) {
     snprintf(s.server, sizeof(s.server), "127.0.0.1:7200");
     snprintf(s.user_name, sizeof(s.user_name), "alice");
     s.user_id = 4;
-    s.has_token = true;
-    memset(s.token, 0x77, sizeof(s.token));
-    CHECK(db_save_session(db, &s) == ERR_OK);
-    s.has_token = false;  // Saving without a token must not erase the stored one.
-    s.user_id = 5;
+    s.has_legacy_token = true;
+    memset(s.legacy_token, 0x77, sizeof(s.legacy_token));
+    s.has_hub_identity = true;
+    memset(s.hub_identity, 0x42, sizeof(s.hub_identity));
     CHECK(db_save_session(db, &s) == ERR_OK);
     DbSession loaded = {0};
     CHECK(db_load_session(db, &loaded) == ERR_OK);
-    CHECK(loaded.has_token && loaded.token[0] == 0x77 && loaded.user_id == 5);
+    CHECK(loaded.has_legacy_token && loaded.legacy_token[0] == 0x77 && loaded.user_id == 4);
+    CHECK(loaded.has_hub_identity && loaded.hub_identity[31] == 0x42);
     CHECK(strcmp(loaded.user_name, "alice") == 0);
+
+    // Saving without the legacy token clears it (it was used); saving
+    // without an identity never unpins the hub by accident.
+    s.has_legacy_token = false;
+    s.has_hub_identity = false;
+    s.user_id = 5;
+    CHECK(db_save_session(db, &s) == ERR_OK);
+    memset(&loaded, 0, sizeof(loaded));
+    CHECK(db_load_session(db, &loaded) == ERR_OK);
+    CHECK(!loaded.has_legacy_token && loaded.user_id == 5);
+    CHECK(loaded.has_hub_identity && loaded.hub_identity[0] == 0x42);
+
+    CHECK(db_forget_hub_identity(db) == ERR_OK);  // --forget-hub-key.
+    memset(&loaded, 0, sizeof(loaded));
+    CHECK(db_load_session(db, &loaded) == ERR_OK && !loaded.has_hub_identity);
+    db_close(&db);
+}
+
+typedef struct {
+    uint64_t rev;
+    char display_name[PROFILE_MAX_DISPLAY_NAME_BYTES + 1];
+    AvatarPair avatar;
+} ProfileSeen;
+
+static void collect_profile(const DbUser *user, void *userdata) {
+    ProfileSeen *seen = userdata;
+    if (user->id != 7) {
+        return;
+    }
+    seen->rev = user->profile_rev;
+    snprintf(seen->display_name, sizeof(seen->display_name), "%.*s", (int)user->display_name.len,
+             user->display_name.ptr);
+    seen->avatar = user->avatar;
+}
+
+static void test_profiles_only_move_forward(void) {
+    DbContext *db = NULL;
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+    CHECK(db_upsert_user(db, 7, str_from_cstr("bob")) == ERR_OK);
+    ProfileSeen seen = {0};
+    CHECK(db_load_users(db, collect_profile, &seen) == ERR_OK && seen.rev == 0);
+
+    DbProfile p = {.user_id = 7, .revision = 3};
+    snprintf(p.display_name, sizeof(p.display_name), "Bobby");
+    p.avatar.has_avatar = true;
+    p.avatar.small.size = 10;
+    p.avatar.large.size = 20;
+    memset(p.avatar.small.sha256, 1, sizeof(p.avatar.small.sha256));
+    memset(p.avatar.large.sha256, 2, sizeof(p.avatar.large.sha256));
+    CHECK(db_set_profile(db, &p) == ERR_OK);
+
+    DbProfile stale = {.user_id = 7, .revision = 2};  // A late bootstrap copy.
+    snprintf(stale.display_name, sizeof(stale.display_name), "Old Bob");
+    CHECK(db_set_profile(db, &stale) == ERR_OK);
+    CHECK(db_upsert_user(db, 7, str_from_cstr("bob")) == ERR_OK);  // Must keep the profile.
+
+    CHECK(db_load_users(db, collect_profile, &seen) == ERR_OK);
+    CHECK(seen.rev == 3 && strcmp(seen.display_name, "Bobby") == 0);
+    CHECK(avatar_pair_equal(&seen.avatar, &p.avatar));
+
+    p.revision = 0;  // Revisions start at 1.
+    CHECK(db_set_profile(db, &p) == ERR_INVALID_ARG);
     db_close(&db);
 }
 
@@ -340,7 +404,8 @@ int main(void) {
     RUN_TEST(test_pages_are_ascending_and_bounded);
     RUN_TEST(test_unread_counts_and_last_read);
     RUN_TEST(test_sql_metacharacters_are_data);
-    RUN_TEST(test_session_roundtrip_keeps_token);
+    RUN_TEST(test_session_roundtrip_and_pin);
+    RUN_TEST(test_profiles_only_move_forward);
     RUN_TEST(test_store_writes_then_pages);
     RUN_TEST(test_attachment_roundtrip);
     RUN_TEST(test_reactions_aggregate_and_respect_seq);

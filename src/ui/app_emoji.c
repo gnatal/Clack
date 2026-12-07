@@ -417,7 +417,7 @@ static void app_emoji_on_announced(AppState *state, const NetEvent *evt) {
     }
     state->modal = MODAL_NONE;
     state->modal_error[0] = '\0';
-    input_edit_clear(&state->modal_input);
+    input_edit_clear(&state->modal_inputs[0]);
     state->add_emote_stage = ADD_EMOTE_NAMING;
     app_notice(state, "Added :%s:. Use it in messages and reactions.", state->add_emote_name);
 }
@@ -465,7 +465,10 @@ void app_emoji_on_media_result(AppState *state, MediaResult *result) {
     case MEDIA_JOB_LOAD:
     case MEDIA_JOB_STORE:
     case MEDIA_JOB_READ:
-    case MEDIA_JOB_EXPORT:        break;
+    case MEDIA_JOB_EXPORT:
+    case MEDIA_JOB_PREPARE_AVATAR:
+    case MEDIA_JOB_LOAD_AVATAR:
+    case MEDIA_JOB_STORE_AVATAR:  break;
     }
 }
 

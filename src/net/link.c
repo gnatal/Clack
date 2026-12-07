@@ -11,6 +11,8 @@
 #include <unistd.h>
 
 _Static_assert(PROTO_KEY_BYTES == CRYPTO_PUBLIC_KEY_BYTES, "protocol/crypto key size mismatch");
+_Static_assert(PROTO_IDENTITY_BYTES == AUTH_IDENTITY_PUBLIC_BYTES, "identity key size mismatch");
+_Static_assert(PROTO_SIGNATURE_BYTES == AUTH_SIGNATURE_BYTES, "signature size mismatch");
 
 #define LINK_RX_BYTES (PROTO_FRAME_HEADER_BYTES + PROTO_MAX_FRAME_BYTES)
 
@@ -31,6 +33,9 @@ struct Link {
     LinkState state;
     ProtoDirection inbound;
     CryptoSession *crypto;
+    const LinkIdentity *identity;  // Hub only; borrowed.
+    bool has_peer_identity;
+    uint8_t peer_identity[AUTH_IDENTITY_PUBLIC_BYTES];
     int64_t handshake_deadline_ms;
     size_t rx_len;
     size_t tx_len;
@@ -95,19 +100,7 @@ static ErrCode link_queue_frame(Link *link, const uint8_t *payload, size_t len) 
     return ERR_OK;
 }
 
-ErrCode link_send_packet(Link *link, const Packet *packet) {
-    if (link == NULL || packet == NULL) {
-        return ERR_INVALID_ARG;
-    }
-    if (link->state != LINK_SECURE) {
-        return ERR_NOT_CONNECTED;
-    }
-    uint8_t encoded[PROTO_MAX_PACKET_BYTES];
-    size_t encoded_len = 0;
-    ErrCode err = proto_packet_encode(packet, encoded, sizeof(encoded), &encoded_len);
-    if (err != ERR_OK) {
-        return err;
-    }
+static ErrCode link_encrypt_queue(Link *link, const uint8_t *encoded, size_t encoded_len) {
     // Check room before encrypting: a secretstream message advances the
     // stream state and cannot be "unsent" if it then fails to fit.
     size_t cipher_cap = encoded_len + CRYPTO_STREAM_ABYTES;
@@ -119,8 +112,8 @@ ErrCode link_send_packet(Link *link, const Packet *packet) {
     // while fanning it out), and they must stay valid for the whole handler.
     uint8_t *frame = &link->tx[link->tx_len];
     size_t cipher_len = 0;
-    err = crypto_session_encrypt(link->crypto, bytes_make(encoded, encoded_len),
-                                 &frame[PROTO_FRAME_HEADER_BYTES], cipher_cap, &cipher_len);
+    ErrCode err = crypto_session_encrypt(link->crypto, bytes_make(encoded, encoded_len),
+                                         &frame[PROTO_FRAME_HEADER_BYTES], cipher_cap, &cipher_len);
     if (err == ERR_OK) {
         err = proto_frame_write_header(cipher_len, frame);
     }
@@ -129,6 +122,26 @@ ErrCode link_send_packet(Link *link, const Packet *packet) {
     }
     link->tx_len += PROTO_FRAME_HEADER_BYTES + cipher_len;
     return ERR_OK;
+}
+
+ErrCode link_send_packet(Link *link, const Packet *packet) {
+    if (link == NULL || packet == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    if (link->state != LINK_SECURE) {
+        return ERR_NOT_CONNECTED;
+    }
+    uint8_t encoded[PROTO_MAX_PACKET_BYTES];
+    size_t encoded_len = 0;
+    ErrCode err = proto_packet_encode(packet, encoded, sizeof(encoded), &encoded_len);
+    if (err == ERR_OK) {
+        err = link_encrypt_queue(link, encoded, encoded_len);
+    }
+    // An AUTH holds a password or a token: leave no plaintext copy behind.
+    if (packet->type == PACKET_AUTH) {
+        crypto_wipe(encoded, sizeof(encoded));
+    }
+    return err;
 }
 
 ErrCode link_flush(Link *link) {
@@ -152,14 +165,35 @@ ErrCode link_flush(Link *link) {
 // Inbound frame handling (one function per handshake stage)
 // ===========================================================================
 
+// A client accepts only a hub hello whose key-exchange key is signed by
+// the identity it carries. Whether that identity is the expected one is
+// decided later, in on_secured (the pin lives with the transport).
+static ErrCode link_check_peer_identity(Link *link, const ProtoHello *hello) {
+    if (link->inbound != PROTO_DIR_TO_CLIENT) {
+        return ERR_OK;  // Hubs do not authenticate clients here: AUTH does.
+    }
+    if (!hello->has_identity) {
+        return ERR_MALFORMED_PACKET;
+    }
+    if (!auth_hello_verify(hello->identity, hello->key, hello->signature)) {
+        return ERR_CRYPTO;
+    }
+    link->has_peer_identity = true;
+    memcpy(link->peer_identity, hello->identity, sizeof(link->peer_identity));
+    return ERR_OK;
+}
+
 static ErrCode link_on_hello(Link *link, ByteSlice payload) {
-    uint8_t peer_key[PROTO_KEY_BYTES];
-    ErrCode err = proto_hello_decode(payload, peer_key);
+    ProtoHello hello = {0};
+    ErrCode err = proto_hello_decode(payload, &hello);
+    if (err == ERR_OK) {
+        err = link_check_peer_identity(link, &hello);
+    }
     if (err != ERR_OK) {
         return err;
     }
     uint8_t header[CRYPTO_STREAM_HEADER_BYTES];
-    err = crypto_session_derive(link->crypto, peer_key, header);
+    err = crypto_session_derive(link->crypto, hello.key, header);
     if (err != ERR_OK) {
         return err;
     }
@@ -176,12 +210,14 @@ static ErrCode link_on_stream_header(Link *link, ByteSlice payload, const LinkHa
         return err;
     }
     link->state = LINK_SECURE;
-    if (handlers->on_secured != NULL) {
-        char code[CRYPTO_SAFETY_CODE_CHARS];
-        crypto_session_safety_code(link->crypto, code);
-        handlers->on_secured(handlers->ctx, code);
+    if (handlers->on_secured == NULL) {
+        return ERR_OK;
     }
-    return ERR_OK;
+    LinkPeer peer = {0};
+    crypto_session_safety_code(link->crypto, peer.safety_code);
+    peer.has_identity = link->has_peer_identity;
+    memcpy(peer.identity, link->peer_identity, sizeof(peer.identity));
+    return handlers->on_secured(handlers->ctx, &peer);
 }
 
 static ErrCode link_on_secure_frame(Link *link, ByteSlice payload, const LinkHandlers *handlers) {
@@ -193,10 +229,16 @@ static ErrCode link_on_secure_frame(Link *link, ByteSlice payload, const LinkHan
     }
     Packet packet = {0};
     err = proto_packet_decode(bytes_make(link->plain, plain_len), link->inbound, &packet);
-    if (err != ERR_OK) {
-        return err;
+    if (err == ERR_OK) {
+        err = handlers->on_packet(handlers->ctx, &packet);
     }
-    return handlers->on_packet(handlers->ctx, &packet);
+    // An AUTH holds a password or a token: the handler copied what it
+    // needs, so scrub the plaintext (and the decoded copy) now.
+    if (plain_len > 0 && link->plain[0] == (uint8_t)PACKET_AUTH) {
+        crypto_wipe(link->plain, plain_len);
+        crypto_wipe(&packet, sizeof(packet));
+    }
+    return err;
 }
 
 static ErrCode link_on_frame(Link *link, ByteSlice payload, const LinkHandlers *handlers) {
@@ -253,19 +295,24 @@ ErrCode link_read(Link *link, const LinkHandlers *handlers) {
 // ===========================================================================
 
 static ErrCode link_queue_hello(Link *link) {
-    uint8_t key[CRYPTO_PUBLIC_KEY_BYTES];
-    crypto_session_public_key(link->crypto, key);
-    uint8_t hello[PROTO_HELLO_BYTES];
+    ProtoHello hello = {0};
+    crypto_session_public_key(link->crypto, hello.key);
+    if (link->identity != NULL) {
+        hello.has_identity = true;
+        memcpy(hello.identity, link->identity->public_key, sizeof(hello.identity));
+        auth_hello_sign(link->identity->secret_key, hello.key, hello.signature);
+    }
+    uint8_t encoded[PROTO_HUB_HELLO_BYTES];
     size_t hello_len = 0;
-    ErrCode err = proto_hello_encode(key, hello, sizeof(hello), &hello_len);
+    ErrCode err = proto_hello_encode(&hello, encoded, sizeof(encoded), &hello_len);
     if (err != ERR_OK) {
         return err;
     }
-    return link_queue_frame(link, hello, hello_len);
+    return link_queue_frame(link, encoded, hello_len);
 }
 
-ErrCode link_create(int fd, CryptoRole role, ProtoDirection inbound, size_t tx_capacity,
-                    int64_t now_ms, Link **out_link) {
+ErrCode link_create(int fd, CryptoRole role, ProtoDirection inbound, const LinkIdentity *identity,
+                    size_t tx_capacity, int64_t now_ms, Link **out_link) {
     if (fd < 0 || out_link == NULL || tx_capacity < LINK_MAX_WIRE_PACKET_BYTES) {
         return ERR_INVALID_ARG;
     }
@@ -275,6 +322,7 @@ ErrCode link_create(int fd, CryptoRole role, ProtoDirection inbound, size_t tx_c
     }
     link->fd = fd;
     link->inbound = inbound;
+    link->identity = identity;
     link->state = LINK_AWAIT_HELLO;
     link->handshake_deadline_ms = now_ms + LINK_HANDSHAKE_TIMEOUT_MS;
     link->tx_cap = tx_capacity;

@@ -7,7 +7,9 @@
 
 #include "core/attachment.h"
 #include "core/err.h"
+#include "core/profile.h"
 #include "core/str.h"
+#include "crypto/auth.h"
 #include "crypto/crypto.h"
 #include "net/protocol.h"
 
@@ -26,10 +28,13 @@
 // upload is posted to its channel (SEND_ATTACHMENT on the chat link) once the
 // hub has verified the blob's digest.
 //
-// Authentication: after the encrypted handshake the transport sends AUTH with
-// the user name and, when it has one, the session token. A token issued by
-// the server (first login) is reported in NET_EVT_WELCOME and also kept by
-// the transport for automatic reconnects.
+// Authentication (Part 5): the hub signs its hello with its identity key.
+// The transport compares that key with the pinned one (NetCredentials) before
+// sending anything secret; a different key ends the session with
+// ERR_IDENTITY_CHANGED. Then it sends AUTH: the session token, or the
+// password (sign-in / new account). A token issued in WELCOME is reported in
+// NET_EVT_WELCOME and kept for reconnects; the password is wiped as soon as
+// the hub answers, whatever the answer.
 
 #define NET_MAX_HOST_BYTES 255u
 // Transfers the transport holds at once (queued + active). Further requests
@@ -47,7 +52,32 @@ typedef enum {
     NET_CMD_UPLOAD,          // Upload a blob, then post it to a channel.
     NET_CMD_FETCH_BLOB,      // Download a blob (verified later by the media worker).
     NET_CMD_REACT,           // Add or remove our reaction on a message.
+    NET_CMD_SET_PROFILE,     // Replace our display name, status and bio.
+    NET_CMD_CLEAR_AVATAR,    // Remove our avatar (setting one is an UPLOAD).
+    NET_CMD_SIGN_OUT,        // Revoke our session on the hub, then disconnect.
 } NetCommandType;
+
+typedef enum {
+    NET_AUTH_TOKEN,     // A session token from an earlier WELCOME.
+    NET_AUTH_LOGIN,     // Password sign-in.
+    NET_AUTH_REGISTER,  // New account (or first password of a pre-v5 one).
+} NetAuthMethod;
+
+// Who to sign in as, and which hub to trust. SECRET: wipe after
+// transport_start (which copies it) with net_credentials_wipe.
+typedef struct {
+    char user_name[PROTO_MAX_NAME_BYTES + 1];
+    NetAuthMethod method;
+    uint8_t token[PROTO_TOKEN_BYTES];         // NET_AUTH_TOKEN.
+    char password[PASSWORD_MAX_BYTES + 1];    // LOGIN / REGISTER.
+    size_t password_len;
+    bool has_legacy_token;                    // REGISTER: claim a pre-v5 account.
+    uint8_t legacy_token[PROTO_LEGACY_TOKEN_BYTES];
+    // The hub identity seen before. Without one, the first hub to answer
+    // is trusted and reported in NET_EVT_SECURED for the app to pin.
+    bool has_pinned_identity;
+    uint8_t pinned_identity[AUTH_IDENTITY_PUBLIC_BYTES];
+} NetCredentials;
 
 typedef struct {
     NetCommandType type;
@@ -78,9 +108,17 @@ typedef struct {
             // Non-empty: register the blob as this custom emote (EMOTE_ADD)
             // instead of posting it to a channel.
             char emote_name[PROTO_MAX_NAME_BYTES + 1];
+            // Use the blob as our avatar source (SET_AVATAR) instead.
+            bool is_avatar;
             Attachment attachment;
             uint8_t *bytes;  // Owned (bigbuf); attachment.size bytes whose SHA-256 is attachment.sha256.
         } upload;
+        struct {
+            // Validated with profile_*_is_valid; NUL-terminated.
+            char display_name[PROFILE_MAX_DISPLAY_NAME_BYTES + 1];
+            char status[PROFILE_MAX_STATUS_BYTES + 1];
+            char bio[PROFILE_MAX_BIO_BYTES + 1];
+        } set_profile;
         struct {
             uint8_t sha256[ATTACH_SHA256_BYTES];
             uint64_t size;  // Expected size (from the message); a mismatch fails the fetch.
@@ -112,6 +150,7 @@ typedef enum {
     NET_EVT_BLOB_FAILED,
     NET_EVT_EMOTE,           // A custom emote exists on the hub.
     NET_EVT_REACTION,        // Someone added or removed a reaction.
+    NET_EVT_PROFILE,         // A user's profile (bootstrap or a change).
 } NetEventType;
 
 typedef struct {
@@ -119,6 +158,10 @@ typedef struct {
     union {
         struct {
             char safety_code[CRYPTO_SAFETY_CODE_CHARS];
+            // The hub's identity (matches the pin, or is newly trusted).
+            uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES];
+            char fingerprint[AUTH_FINGERPRINT_CHARS];
+            bool is_new_identity;  // First use: the app should pin it.
         } secured;
         struct {
             uint64_t user_id;
@@ -171,6 +214,14 @@ typedef struct {
             bool is_active;
         } reaction;
         struct {
+            uint64_t user_id;
+            uint64_t revision;
+            char display_name[PROFILE_MAX_DISPLAY_NAME_BYTES + 1];  // Validated.
+            char status[PROFILE_MAX_STATUS_BYTES + 1];
+            char bio[PROFILE_MAX_BIO_BYTES + 1];
+            AvatarPair avatar;
+        } profile;
+        struct {
             ErrCode code;
             uint64_t channel_id;
         } server_error;
@@ -206,9 +257,10 @@ typedef void (*NetWakeFn)(void *userdata);
 
 typedef struct Transport Transport;
 
-// token may be NULL (first login: the server will issue one).
-ErrCode transport_start(StrSlice user_name, const uint8_t token[PROTO_TOKEN_BYTES],
-                        NetWakeFn wake_fn, void *wake_userdata, Transport **out_transport);
+// Copies the credentials (the caller wipes its own copy).
+ErrCode transport_start(const NetCredentials *credentials, NetWakeFn wake_fn, void *wake_userdata,
+                        Transport **out_transport);
+void net_credentials_wipe(NetCredentials *credentials);
 // Joins the thread, closes sockets and frees every pending command and event.
 void transport_stop(Transport **transport);
 
@@ -227,6 +279,10 @@ ErrCode net_command_make_upload(uint64_t channel_id, const Attachment *attachmen
 // EMOTE_MAX_BYTES). Same ownership rule for *bytes.
 ErrCode net_command_make_emote_upload(StrSlice name, const Attachment *attachment, uint8_t **bytes,
                                       NetCommand *out_cmd);
+// Upload, then make it our avatar source (at most AVATAR_MAX_SOURCE_BYTES;
+// the hub crops and re-encodes it). Same ownership rule for *bytes.
+ErrCode net_command_make_avatar_upload(const Attachment *attachment, uint8_t **bytes, NetCommand *out_cmd);
+ErrCode net_command_make_set_profile(StrSlice display_name, StrSlice status, StrSlice bio, NetCommand *out_cmd);
 void net_command_release(NetCommand *cmd);
 void net_event_release(NetEvent *evt);
 

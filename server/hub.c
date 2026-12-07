@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "core/log.h"
+#include "crypto/crypto.h"
 #include "hub_internal.h"
 
 #define HUB_POLL_MAX_WAIT_MS 1000
@@ -138,10 +139,13 @@ ErrCode hub_append_channel(Hub *hub, uint64_t id, StrSlice name, int32_t *out_in
 // --- Startup load: rows from disk are validated like network input. ---
 
 static void hub_load_user_row(const SdbUser *row, void *userdata) {
+    Hub *hub = userdata;
     int32_t index = -1;
-    if (hub_append_user(userdata, row->id, row->name, row->token_hash, &index) != ERR_OK) {
+    if (hub_append_user(hub, row->id, row->name, row->token_hash, &index) != ERR_OK) {
         LOG_WARN("skipping invalid stored user (id %llu)", (unsigned long long)row->id);
+        return;
     }
+    hub_user_load_profile(&hub->users[index], row);
 }
 
 static void hub_load_channel_row(const SdbChannel *row, void *userdata) {
@@ -186,6 +190,12 @@ static ErrCode hub_load_state(Hub *hub) {
         err = hub_load_emotes(hub);
     }
     if (err == ERR_OK) {
+        err = hub_load_keys(hub);
+    }
+    if (err == ERR_OK) {
+        err = sdb_prune_sessions(hub->db, 0, hub_wall_clock_ms(), 0);  // Expired ones.
+    }
+    if (err == ERR_OK) {
         LOG_INFO("hub state: %u users, %u channels, %u emotes", (unsigned)hub->user_count,
                  (unsigned)hub->channel_count, (unsigned)hub->emote_count);
     }
@@ -226,13 +236,14 @@ static void hub_accept_one(Hub *hub, int fd) {
         return;
     }
     int64_t now = link_now_ms();
+    conn->serial = ++hub->next_conn_serial;
     conn->user_index = -1;
     conn->download_fd = -1;
     // The whole handshake plus AUTH must finish in this window, so idle
     // sockets cannot hold connection slots.
     conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;
-    ErrCode err = link_create(fd, CRYPTO_ROLE_SERVER, PROTO_DIR_TO_SERVER, HUB_TX_BUFFER_BYTES,
-                              now, &conn->link);
+    ErrCode err = link_create(fd, CRYPTO_ROLE_SERVER, PROTO_DIR_TO_SERVER, &hub->identity,
+                              HUB_TX_BUFFER_BYTES, now, &conn->link);
     if (err != ERR_OK) {
         close(fd);
         free(conn);
@@ -299,7 +310,9 @@ static void hub_sweep_closed(Hub *hub) {
 static void hub_check_deadlines(Hub *hub, int64_t now) {
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         HubConn *conn = hub->conns[i];
-        if (conn->user_index < 0 && now >= conn->auth_deadline_ms) {
+        // A connection whose password is on the worker is waiting on us,
+        // not stalling: the worker always answers.
+        if (conn->user_index < 0 && !conn->is_auth_pending && now >= conn->auth_deadline_ms) {
             hub_close_conn_later(conn, ERR_TIMEOUT);
         }
     }
@@ -331,7 +344,9 @@ static short hub_conn_poll_events(const HubConn *conn) {
     short events = 0;
     // Back-pressure: stop reading from a client whose output is backing up,
     // so requests (e.g. SYNC floods) cannot outrun its own download speed.
-    if (link_tx_free(conn->link) >= HUB_LIVE_RESERVE_BYTES + LINK_MAX_WIRE_PACKET_BYTES) {
+    // Nor while its AUTH is on the worker: nothing may overtake it.
+    if (!conn->is_auth_pending &&
+        link_tx_free(conn->link) >= HUB_LIVE_RESERVE_BYTES + LINK_MAX_WIRE_PACKET_BYTES) {
         events |= POLLIN;
     }
     if (link_has_pending_tx(conn->link)) {
@@ -344,7 +359,7 @@ static int hub_poll_timeout(const Hub *hub, int64_t now) {
     int64_t wait = HUB_POLL_MAX_WAIT_MS;
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         const HubConn *conn = hub->conns[i];
-        if (conn->user_index < 0 && conn->auth_deadline_ms - now < wait) {
+        if (conn->user_index < 0 && !conn->is_auth_pending && conn->auth_deadline_ms - now < wait) {
             wait = conn->auth_deadline_ms - now;
         }
         bool is_booting = conn->user_index >= 0 && conn->boot_phase != BOOT_DONE;
@@ -357,6 +372,19 @@ static int hub_poll_timeout(const Hub *hub, int64_t now) {
         }
     }
     return (wait < 0) ? 0 : (int)wait;
+}
+
+// Finishes the requests the worker threads have answered.
+static void hub_drain_worker(Hub *hub) {
+    HubJob job = {0};
+    while (hub_worker_poll(hub->worker, &job)) {
+        if (job.type == HUB_JOB_NORMALIZE_AVATAR) {
+            hub_profile_on_result(hub, &job);
+        } else {
+            hub_auth_on_result(hub, &job);
+        }
+        hub_job_release(&job);
+    }
 }
 
 static void hub_iterate(Hub *hub, struct pollfd *fds, HubConn **polled) {
@@ -377,6 +405,7 @@ static void hub_iterate(Hub *hub, struct pollfd *fds, HubConn **polled) {
         while (read(hub->wake_read_fd, sink, sizeof(sink)) > 0) {
         }
     }
+    hub_drain_worker(hub);
     // Connections accepted below are appended after the polled range, so the
     // fds <-> polled mapping stays valid for this iteration.
     for (nfds_t i = 2; i < count; i++) {
@@ -465,10 +494,14 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
         return ERR_OUT_OF_MEMORY;
     }
     hub->config = *config;
+    if (hub->config.register_rate.burst == 0 || hub->config.register_rate.per_second == 0) {
+        hub->config.register_rate = (RateLimit){.burst = HUB_REGISTER_BURST, .per_second = HUB_REGISTER_PER_SECOND};
+    }
     hub->listen_fd = -1;
     hub->wake_read_fd = -1;
     hub->wake_write_fd = -1;
     atomic_init(&hub->should_stop, false);
+    rate_bucket_init(&hub->register_bucket, &hub->config.register_rate, link_now_ms());
     // Fixed tables: pages are only committed as rows are actually used.
     hub->users = calloc(HUB_MAX_USERS, sizeof(HubUser));
     hub->channels = calloc(HUB_MAX_CHANNELS, sizeof(HubChannel));
@@ -486,6 +519,9 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     }
     if (err == ERR_OK) {
         err = hub_open_wake_pipe(hub);
+    }
+    if (err == ERR_OK) {
+        err = hub_worker_start(hub->wake_write_fd, &hub->worker);
     }
     if (err == ERR_OK) {
         err = hub_open_listener(hub);
@@ -522,6 +558,7 @@ void hub_destroy(Hub **hub_ptr) {
         return;
     }
     Hub *hub = *hub_ptr;
+    hub_worker_stop(&hub->worker);  // Before anything a result could touch.
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         link_destroy(&hub->conns[i]->link);
         hub_conn_release_transfers(hub->conns[i]);
@@ -540,6 +577,8 @@ void hub_destroy(Hub **hub_ptr) {
     hub->channels = NULL;
     free(hub->emotes);
     hub->emotes = NULL;
+    crypto_wipe(&hub->identity, sizeof(hub->identity));
+    crypto_wipe(hub->token_key, sizeof(hub->token_key));
     free(hub);
     *hub_ptr = NULL;
 }

@@ -13,6 +13,8 @@
 #include "core/bigbuf.h"
 #include "crypto/crypto.h"
 #include "core/emoji_data.h"
+#include "core/profile.h"
+#include "media/avatar.h"
 #include "media/cache.h"
 #include "media/decode.h"
 #include "media/sniff.h"
@@ -352,6 +354,109 @@ static void test_prepare_refusals(void) {
     CHECK(media_prepare_emote((ByteSlice){junk, sizeof(junk)}, NULL, &len, &reject) == ERR_INVALID_ARG);
 }
 
+// --- Avatars (Part 5) ----------------------------------------------------------
+
+#define EXIF_SECRET "GPS 37.7749N 122.4194W serial CAM-31337"
+
+static bool bytes_contain(const uint8_t *hay, size_t len, const char *needle) {
+    size_t n = strlen(needle);
+    for (size_t i = 0; i + n <= len; i++) {
+        if (memcmp(&hay[i], needle, n) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Inserts an APP1 "Exif" segment holding EXIF_SECRET right after the SOI
+// marker, as a camera would.
+static uint8_t *jpeg_with_exif(const uint8_t *jpeg, size_t len, size_t *out_len) {
+    static const char payload[] = "Exif\0\0" EXIF_SECRET;
+    size_t payload_len = sizeof(payload) - 1u;
+    size_t segment_len = 2u + 2u + payload_len;  // Marker, length field, payload.
+    uint8_t *out = malloc(len + segment_len);
+    if (out == NULL || len < 2 || jpeg[0] != 0xFF || jpeg[1] != 0xD8) {
+        free(out);
+        return NULL;
+    }
+    out[0] = 0xFF;
+    out[1] = 0xD8;
+    out[2] = 0xFF;
+    out[3] = 0xE1;
+    out[4] = (uint8_t)((payload_len + 2u) >> 8);
+    out[5] = (uint8_t)(payload_len + 2u);
+    memcpy(&out[6], payload, payload_len);
+    memcpy(&out[2 + segment_len], &jpeg[2], len - 2);
+    *out_len = len + segment_len;
+    return out;
+}
+
+static void check_rendition(const uint8_t *png, size_t len, uint32_t px) {
+    CHECK(png != NULL && len > 0 && len <= AVATAR_MAX_BYTES);
+    CHECK(!bytes_contain(png, len, EXIF_SECRET));  // Only pixels survive.
+    MediaImage image = {0};
+    CHECK(media_decode_thumbnail((ByteSlice){png, len}, 4096, &image) == ERR_OK);
+    CHECK(image.width == px && image.height == px);
+    media_image_free(&image);
+}
+
+static void test_avatar_normalize_strips_metadata(void) {
+    uint8_t *photo = NULL;
+    size_t photo_len = 0;
+    CHECK(load_fixture("emote_source_photo.jpg", &photo, &photo_len));
+    size_t tagged_len = 0;
+    uint8_t *tagged = (photo != NULL) ? jpeg_with_exif(photo, photo_len, &tagged_len) : NULL;
+    CHECK(tagged != NULL && bytes_contain(tagged, tagged_len, EXIF_SECRET));
+    if (tagged == NULL) {
+        bigbuf_free(photo);
+        return;
+    }
+    // The tagged file still decodes (the EXIF segment is well formed).
+    MediaImage square = {0};
+    CHECK(media_avatar_crop((ByteSlice){tagged, tagged_len}, AVATAR_MAX_PICK_BYTES, AVATAR_MAX_PICK_SIDE,
+                            AVATAR_UPLOAD_PX, &square) == ERR_OK);
+    CHECK(square.width == AVATAR_UPLOAD_PX && square.height == AVATAR_UPLOAD_PX);
+    media_image_free(&square);
+
+    AvatarRenditions out = {0};
+    CHECK(media_avatar_normalize((ByteSlice){tagged, tagged_len}, &out) == ERR_OK);
+    check_rendition(out.large, out.large_len, AVATAR_LARGE_PX);
+    check_rendition(out.small, out.small_len, AVATAR_SMALL_PX);
+    media_avatar_renditions_free(&out);
+    CHECK(out.large == NULL && out.small == NULL);
+    free(tagged);
+    bigbuf_free(photo);
+}
+
+static void test_avatar_refusals(void) {
+    AvatarRenditions out = {0};
+    uint8_t junk[4096];
+    randombytes_buf(junk, sizeof(junk));
+    CHECK(media_avatar_normalize((ByteSlice){junk, sizeof(junk)}, &out) == ERR_UNSUPPORTED_FORMAT);
+    CHECK(out.large == NULL && out.small == NULL);
+
+    // Audio is not a picture, whatever it is called.
+    uint8_t *tone = NULL;
+    size_t tone_len = 0;
+    CHECK(load_fixture("tone.mp3", &tone, &tone_len));
+    CHECK(media_avatar_normalize((ByteSlice){tone, tone_len}, &out) != ERR_OK);
+    bigbuf_free(tone);
+
+    // Dimensions are checked before any pixel buffer exists.
+    uint8_t *bomb = NULL;
+    size_t bomb_len = 0;
+    CHECK(load_fixture("bomb.png", &bomb, &bomb_len));
+    CHECK(media_avatar_normalize((ByteSlice){bomb, bomb_len}, &out) != ERR_OK);
+    bigbuf_free(bomb);
+
+    // A circle mask leaves corners transparent and the center opaque.
+    uint8_t pixels[16 * 16 * 4];
+    memset(pixels, 0xFF, sizeof(pixels));
+    MediaImage img = {.pixels = pixels, .width = 16, .height = 16};
+    media_image_mask_circle(&img);
+    CHECK(pixels[3] == 0 && pixels[(8 * 16 + 8) * 4 + 3] == 0xFF);
+}
+
 static void test_garbage_and_bad_args(void) {
     uint8_t zeros[4096] = {0};
     MediaImage image = {0};
@@ -477,6 +582,8 @@ int main(void) {
     RUN_TEST(test_fixtures_decode);
     RUN_TEST(test_decompression_bomb_is_refused);
     RUN_TEST(test_garbage_and_bad_args);
+    RUN_TEST(test_avatar_normalize_strips_metadata);
+    RUN_TEST(test_avatar_refusals);
     RUN_TEST(test_emotes_decode_into_strips);
     RUN_TEST(test_emote_limits_are_enforced);
     RUN_TEST(test_prepare_shrinks_stills);

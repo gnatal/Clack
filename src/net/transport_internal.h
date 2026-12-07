@@ -27,6 +27,7 @@ typedef struct {
     uint64_t seq;  // FIFO order.
     uint64_t channel_id;
     char emote_name[PROTO_MAX_NAME_BYTES + 1];  // Non-empty: EMOTE_ADD, not a post.
+    bool is_avatar;                             // SET_AVATAR, not a post.
     Attachment attachment;
     uint8_t *bytes;  // Owned.
     uint64_t sent;
@@ -70,10 +71,9 @@ struct Transport {
     void *wake_userdata;
 
     // --- Network thread only (after start) ---
-    char user_name[PROTO_MAX_NAME_BYTES + 1];
-    size_t user_name_len;
-    bool has_token;
-    uint8_t token[PROTO_TOKEN_BYTES];  // SECRET: wiped on free.
+    // SECRET: wiped on free. Once a WELCOME carries a token the method
+    // becomes NET_AUTH_TOKEN and the password is wiped.
+    NetCredentials creds;
     int connect_fd;   // Chat link: >= 0 while connect() is in flight.
     Link *link;       // Chat link: non-NULL once TCP is up.
     bool is_authenticated;
@@ -88,8 +88,10 @@ struct Transport {
 void net_emit(Transport *t, NetEvent *evt);
 // Starts a non-blocking TCP connect to the hub. Returns -1 on failure.
 int net_dial(const Transport *t);
-// Queues AUTH (with our token) on a freshly secured link.
+// Queues AUTH on a freshly secured link (data links: token only).
 ErrCode net_send_auth(Transport *t, Link *link, ProtoAuthPurpose purpose);
+// The pin check both links run in on_secured before sending AUTH.
+ErrCode net_check_identity(Transport *t, const LinkPeer *peer, bool *out_is_new);
 
 // --- transfer.c ---
 void transfer_init(Transport *t);

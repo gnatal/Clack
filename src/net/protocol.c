@@ -158,6 +158,8 @@ ErrCode proto_error_to_err(ProtoError code) {
     case PROTO_ERR_NO_SUCH_BLOB:   return ERR_NO_SUCH_BLOB;
     case PROTO_ERR_UNKNOWN_EMOJI:  return ERR_UNKNOWN_EMOJI;
     case PROTO_ERR_EMOTE_EXISTS:   return ERR_EMOTE_EXISTS;
+    case PROTO_ERR_SESSION_EXPIRED: return ERR_SESSION_EXPIRED;
+    case PROTO_ERR_BAD_IMAGE:      return ERR_UNSUPPORTED_FORMAT;
     }
     return ERR_MALFORMED_PACKET;
 }
@@ -176,12 +178,14 @@ ProtoError proto_error_from_err(ErrCode err) {
     case ERR_NO_SUCH_BLOB:   return PROTO_ERR_NO_SUCH_BLOB;
     case ERR_UNKNOWN_EMOJI:  return PROTO_ERR_UNKNOWN_EMOJI;
     case ERR_EMOTE_EXISTS:   return PROTO_ERR_EMOTE_EXISTS;
+    case ERR_SESSION_EXPIRED: return PROTO_ERR_SESSION_EXPIRED;
+    case ERR_UNSUPPORTED_FORMAT: return PROTO_ERR_BAD_IMAGE;
     default:                 return PROTO_ERR_FORBIDDEN;
     }
 }
 
 static bool proto_error_is_known(uint8_t code) {
-    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_EMOTE_EXISTS;
+    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_BAD_IMAGE;
 }
 
 // --- Frames -----------------------------------------------------------------
@@ -224,35 +228,48 @@ ErrCode proto_frame_write_header(size_t payload_len, uint8_t out_header[PROTO_FR
 
 // --- Handshake --------------------------------------------------------------
 
-ErrCode proto_hello_encode(const uint8_t key[PROTO_KEY_BYTES], uint8_t *out, size_t out_cap,
-                           size_t *out_len) {
-    if (key == NULL || out == NULL || out_len == NULL) {
+ErrCode proto_hello_encode(const ProtoHello *hello, uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (hello == NULL || out == NULL || out_len == NULL) {
         return ERR_INVALID_ARG;
     }
-    if (out_cap < PROTO_HELLO_BYTES) {
+    size_t len = hello->has_identity ? PROTO_HUB_HELLO_BYTES : PROTO_HELLO_BYTES;
+    if (out_cap < len) {
         return ERR_BUFFER_TOO_SMALL;
     }
     memcpy(out, PROTO_MAGIC, sizeof(PROTO_MAGIC));
     out[4] = (uint8_t)PROTO_VERSION;
-    memcpy(&out[5], key, PROTO_KEY_BYTES);
-    *out_len = PROTO_HELLO_BYTES;
+    memcpy(&out[5], hello->key, PROTO_KEY_BYTES);
+    if (hello->has_identity) {
+        memcpy(&out[PROTO_HELLO_BYTES], hello->identity, PROTO_IDENTITY_BYTES);
+        memcpy(&out[PROTO_HELLO_BYTES + PROTO_IDENTITY_BYTES], hello->signature, PROTO_SIGNATURE_BYTES);
+    }
+    *out_len = len;
     return ERR_OK;
 }
 
-ErrCode proto_hello_decode(ByteSlice payload, uint8_t out_key[PROTO_KEY_BYTES]) {
-    if (out_key == NULL || payload.ptr == NULL) {
+ErrCode proto_hello_decode(ByteSlice payload, ProtoHello *out_hello) {
+    if (out_hello == NULL || payload.ptr == NULL) {
         return ERR_INVALID_ARG;
     }
-    if (payload.len != PROTO_HELLO_BYTES) {
-        return ERR_MALFORMED_PACKET;
-    }
-    if (memcmp(payload.ptr, PROTO_MAGIC, sizeof(PROTO_MAGIC)) != 0) {
+    // Check the magic and version first, so an old peer gets a clear
+    // "unsupported version" even though its hello has another length.
+    if (payload.len < PROTO_HELLO_BYTES || memcmp(payload.ptr, PROTO_MAGIC, sizeof(PROTO_MAGIC)) != 0) {
         return ERR_MALFORMED_PACKET;
     }
     if (payload.ptr[4] != PROTO_VERSION) {
         return ERR_UNSUPPORTED_VERSION;
     }
-    memcpy(out_key, &payload.ptr[5], PROTO_KEY_BYTES);
+    if (payload.len != PROTO_HELLO_BYTES && payload.len != PROTO_HUB_HELLO_BYTES) {
+        return ERR_MALFORMED_PACKET;
+    }
+    ProtoHello hello = {0};
+    memcpy(hello.key, &payload.ptr[5], PROTO_KEY_BYTES);
+    hello.has_identity = (payload.len == PROTO_HUB_HELLO_BYTES);
+    if (hello.has_identity) {
+        memcpy(hello.identity, &payload.ptr[PROTO_HELLO_BYTES], PROTO_IDENTITY_BYTES);
+        memcpy(hello.signature, &payload.ptr[PROTO_HELLO_BYTES + PROTO_IDENTITY_BYTES], PROTO_SIGNATURE_BYTES);
+    }
+    *out_hello = hello;
     return ERR_OK;
 }
 
@@ -317,6 +334,17 @@ static void writer_bytes(Writer *w, const void *data, size_t len) {
 static void writer_name(Writer *w, StrSlice name) {
     writer_u8(w, (uint8_t)name.len);
     writer_bytes(w, name.ptr, name.len);
+}
+
+// Short text (profile fields, passwords): u8 length; the caller validated it.
+static void writer_short_text(Writer *w, StrSlice text) {
+    writer_u8(w, (uint8_t)text.len);
+    writer_bytes(w, text.ptr, text.len);
+}
+
+static void writer_avatar_ref(Writer *w, const AvatarRef *ref) {
+    writer_bytes(w, ref->sha256, PROTO_SHA256_BYTES);
+    writer_u64(w, ref->size);
 }
 
 static void writer_token(Writer *w, bool has_token, const uint8_t token[PROTO_TOKEN_BYTES]) {
@@ -408,13 +436,55 @@ static bool proto_emoji_packet_is_encodable(const Packet *p) {
     }
 }
 
+static bool proto_auth_is_encodable(const Packet *p) {
+    if (!proto_user_name_is_valid(p->data.auth.name)) {
+        return false;
+    }
+    switch (p->data.auth.method) {
+    case PROTO_AUTH_TOKEN:
+        return p->data.auth.purpose == PROTO_AUTH_CHAT || p->data.auth.purpose == PROTO_AUTH_DATA;
+    case PROTO_AUTH_LOGIN:
+    case PROTO_AUTH_REGISTER:
+        return p->data.auth.purpose == PROTO_AUTH_CHAT && password_is_valid(p->data.auth.password);
+    }
+    return false;
+}
+
+static bool proto_profile_texts_are_valid(StrSlice display_name, StrSlice status, StrSlice bio) {
+    return profile_display_name_is_valid(display_name) && profile_status_is_valid(status) &&
+           profile_bio_is_valid(bio);
+}
+
+static bool proto_profile_packet_is_encodable(const Packet *p) {
+    switch (p->type) {
+    case PACKET_SET_PROFILE:
+        return proto_profile_texts_are_valid(p->data.set_profile.display_name, p->data.set_profile.status,
+                                             p->data.set_profile.bio);
+    case PACKET_SET_AVATAR:
+        return !p->data.set_avatar.has_avatar ||
+               (p->data.set_avatar.size >= 1 && p->data.set_avatar.size <= AVATAR_MAX_SOURCE_BYTES);
+    case PACKET_SIGN_OUT:
+        return true;
+    case PACKET_PROFILE:
+        return p->data.profile.user_id != 0 && p->data.profile.revision != 0 &&
+               proto_profile_texts_are_valid(p->data.profile.display_name, p->data.profile.status,
+                                             p->data.profile.bio) &&
+               avatar_pair_is_valid(&p->data.profile.avatar);
+    default:
+        return false;
+    }
+}
+
 // Checks the semantic rules (valid names, non-zero ids, text bounds) before
 // anything is written, so we never emit a packet our own decoder would reject.
 static bool proto_packet_is_encodable(const Packet *p) {
     switch (p->type) {
-    case PACKET_AUTH:
-        return proto_user_name_is_valid(p->data.auth.name) &&
-               (p->data.auth.purpose == PROTO_AUTH_CHAT || p->data.auth.purpose == PROTO_AUTH_DATA);
+    case PACKET_AUTH:           return proto_auth_is_encodable(p);
+    case PACKET_SET_PROFILE:
+    case PACKET_SET_AVATAR:
+    case PACKET_SIGN_OUT:
+    case PACKET_PROFILE:
+        return proto_profile_packet_is_encodable(p);
     case PACKET_CREATE_CHANNEL: return proto_channel_name_is_valid(p->data.create_channel.name);
     case PACKET_INVITE:
         return p->data.invite.channel_id != 0 && proto_user_name_is_valid(p->data.invite.user_name);
@@ -523,6 +593,58 @@ static void proto_write_emoji_body(Writer *w, const Packet *p) {
     }
 }
 
+static void proto_write_auth(Writer *w, const Packet *p) {
+    writer_name(w, p->data.auth.name);
+    writer_u8(w, (uint8_t)p->data.auth.purpose);
+    writer_u8(w, (uint8_t)p->data.auth.method);
+    switch (p->data.auth.method) {
+    case PROTO_AUTH_TOKEN:
+        writer_bytes(w, p->data.auth.token, PROTO_TOKEN_BYTES);
+        break;
+    case PROTO_AUTH_LOGIN:
+        writer_short_text(w, p->data.auth.password);
+        break;
+    case PROTO_AUTH_REGISTER:
+        writer_short_text(w, p->data.auth.password);
+        writer_u8(w, p->data.auth.has_legacy_token ? 1u : 0u);
+        if (p->data.auth.has_legacy_token) {
+            writer_bytes(w, p->data.auth.legacy_token, PROTO_LEGACY_TOKEN_BYTES);
+        }
+        break;
+    }
+}
+
+static void proto_write_profile_body(Writer *w, const Packet *p) {
+    switch (p->type) {
+    case PACKET_SET_PROFILE:
+        writer_short_text(w, p->data.set_profile.display_name);
+        writer_short_text(w, p->data.set_profile.status);
+        writer_text(w, p->data.set_profile.bio);
+        break;
+    case PACKET_SET_AVATAR:
+        writer_u8(w, p->data.set_avatar.has_avatar ? 1u : 0u);
+        if (p->data.set_avatar.has_avatar) {
+            writer_bytes(w, p->data.set_avatar.sha256, PROTO_SHA256_BYTES);
+            writer_u64(w, p->data.set_avatar.size);
+        }
+        break;
+    case PACKET_PROFILE:
+        writer_u64(w, p->data.profile.user_id);
+        writer_u64(w, p->data.profile.revision);
+        writer_short_text(w, p->data.profile.display_name);
+        writer_short_text(w, p->data.profile.status);
+        writer_text(w, p->data.profile.bio);
+        writer_u8(w, p->data.profile.avatar.has_avatar ? 1u : 0u);
+        if (p->data.profile.avatar.has_avatar) {
+            writer_avatar_ref(w, &p->data.profile.avatar.small);
+            writer_avatar_ref(w, &p->data.profile.avatar.large);
+        }
+        break;
+    default:
+        break;  // SIGN_OUT has no body.
+    }
+}
+
 static void proto_write_message(Writer *w, const Packet *p) {
     writer_u64(w, p->data.message.message_id);
     writer_u64(w, p->data.message.channel_id);
@@ -538,9 +660,13 @@ static void proto_write_message(Writer *w, const Packet *p) {
 static void proto_write_body(Writer *w, const Packet *p) {
     switch (p->type) {
     case PACKET_AUTH:
-        writer_name(w, p->data.auth.name);
-        writer_token(w, p->data.auth.has_token, p->data.auth.token);
-        writer_u8(w, (uint8_t)p->data.auth.purpose);
+        proto_write_auth(w, p);
+        break;
+    case PACKET_SET_PROFILE:
+    case PACKET_SET_AVATAR:
+    case PACKET_SIGN_OUT:
+    case PACKET_PROFILE:
+        proto_write_profile_body(w, p);
         break;
     case PACKET_SEND_ATTACHMENT:
         writer_u64(w, p->data.send_attachment.channel_id);
@@ -753,22 +879,100 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_EMOTE_ADD;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_REACTION;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_SIGN_OUT;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_PROFILE;
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
+}
+
+// Short text: u8 length (<= max_len, may be 0), then bytes. Validation of
+// the content is the caller's (each field has its own rules).
+static bool reader_short_text(Reader *r, size_t max_len, StrSlice *out) {
+    uint8_t len = 0;
+    const uint8_t *bytes = NULL;
+    if (!reader_u8(r, &len) || len > max_len || !reader_take(r, len, &bytes)) {
+        return false;
+    }
+    *out = str_make((const char *)bytes, len);
+    return true;
+}
+
+// Bio: u16 length (<= PROFILE_MAX_BIO_BYTES, may be 0), then bytes.
+static bool reader_bio(Reader *r, StrSlice *out) {
+    uint16_t len = 0;
+    const uint8_t *bytes = NULL;
+    if (!reader_u16(r, &len) || len > PROFILE_MAX_BIO_BYTES || !reader_take(r, len, &bytes)) {
+        return false;
+    }
+    *out = str_make((const char *)bytes, len);
+    return profile_bio_is_valid(*out);
+}
+
+static bool reader_password_method(Reader *r, Packet *p) {
+    if (!reader_short_text(r, PASSWORD_MAX_BYTES, &p->data.auth.password) ||
+        !password_is_valid(p->data.auth.password)) {
+        return false;
+    }
+    if (p->data.auth.method == PROTO_AUTH_LOGIN) {
+        return true;
+    }
+    const uint8_t *bytes = NULL;
+    if (!reader_bool(r, &p->data.auth.has_legacy_token)) {
+        return false;
+    }
+    if (p->data.auth.has_legacy_token) {
+        if (!reader_take(r, PROTO_LEGACY_TOKEN_BYTES, &bytes)) {
+            return false;
+        }
+        memcpy(p->data.auth.legacy_token, bytes, PROTO_LEGACY_TOKEN_BYTES);
+    }
+    return true;
 }
 
 static bool reader_auth(Reader *r, Packet *p) {
     uint8_t purpose = 0;
+    uint8_t method = 0;
     if (!reader_name(r, &p->data.auth.name) || !proto_user_name_is_valid(p->data.auth.name) ||
-        !reader_token(r, &p->data.auth.has_token, p->data.auth.token) || !reader_u8(r, &purpose)) {
+        !reader_u8(r, &purpose) || !reader_u8(r, &method)) {
         return false;
     }
     if (purpose != (uint8_t)PROTO_AUTH_CHAT && purpose != (uint8_t)PROTO_AUTH_DATA) {
         return false;
     }
     p->data.auth.purpose = (ProtoAuthPurpose)purpose;
-    return true;
+    if (method == (uint8_t)PROTO_AUTH_TOKEN) {
+        p->data.auth.method = PROTO_AUTH_TOKEN;
+        const uint8_t *bytes = NULL;
+        if (!reader_take(r, PROTO_TOKEN_BYTES, &bytes)) {
+            return false;
+        }
+        memcpy(p->data.auth.token, bytes, PROTO_TOKEN_BYTES);
+        return true;
+    }
+    // Passwords only open chat connections: data links reuse the token.
+    if ((method != (uint8_t)PROTO_AUTH_LOGIN && method != (uint8_t)PROTO_AUTH_REGISTER) ||
+        purpose != (uint8_t)PROTO_AUTH_CHAT) {
+        return false;
+    }
+    p->data.auth.method = (ProtoAuthMethod)method;
+    return reader_password_method(r, p);
+}
+
+static bool reader_set_profile(Reader *r, Packet *p) {
+    return reader_short_text(r, PROFILE_MAX_DISPLAY_NAME_BYTES, &p->data.set_profile.display_name) &&
+           profile_display_name_is_valid(p->data.set_profile.display_name) &&
+           reader_short_text(r, PROFILE_MAX_STATUS_BYTES, &p->data.set_profile.status) &&
+           profile_status_is_valid(p->data.set_profile.status) && reader_bio(r, &p->data.set_profile.bio);
+}
+
+static bool reader_set_avatar(Reader *r, Packet *p) {
+    if (!reader_bool(r, &p->data.set_avatar.has_avatar)) {
+        return false;
+    }
+    if (!p->data.set_avatar.has_avatar) {
+        return true;
+    }
+    return reader_sha(r, p->data.set_avatar.sha256) && reader_u64(r, &p->data.set_avatar.size) &&
+           p->data.set_avatar.size >= 1 && p->data.set_avatar.size <= AVATAR_MAX_SOURCE_BYTES;
 }
 
 static ErrCode proto_decode_send_attachment(Reader *r, Packet *p) {
@@ -840,6 +1044,15 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
         break;
     case PACKET_EMOTE_ADD:
         ok = reader_emote_add(r, p);
+        break;
+    case PACKET_SET_PROFILE:
+        ok = reader_set_profile(r, p);
+        break;
+    case PACKET_SET_AVATAR:
+        ok = reader_set_avatar(r, p);
+        break;
+    case PACKET_SIGN_OUT:
+        ok = true;  // No body.
         break;
     default:
         break;
@@ -920,6 +1133,26 @@ static bool reader_reaction(Reader *r, Packet *p) {
            reader_bool(r, &p->data.reaction.is_active);
 }
 
+static bool reader_avatar_ref(Reader *r, AvatarRef *out) {
+    return reader_sha(r, out->sha256) && reader_u64(r, &out->size) && avatar_ref_is_valid(out);
+}
+
+static bool reader_profile(Reader *r, Packet *p) {
+    if (!reader_id(r, &p->data.profile.user_id) || !reader_id(r, &p->data.profile.revision) ||
+        !reader_short_text(r, PROFILE_MAX_DISPLAY_NAME_BYTES, &p->data.profile.display_name) ||
+        !profile_display_name_is_valid(p->data.profile.display_name) ||
+        !reader_short_text(r, PROFILE_MAX_STATUS_BYTES, &p->data.profile.status) ||
+        !profile_status_is_valid(p->data.profile.status) || !reader_bio(r, &p->data.profile.bio) ||
+        !reader_bool(r, &p->data.profile.avatar.has_avatar)) {
+        return false;
+    }
+    if (!p->data.profile.avatar.has_avatar) {
+        return true;
+    }
+    return reader_avatar_ref(r, &p->data.profile.avatar.small) &&
+           reader_avatar_ref(r, &p->data.profile.avatar.large);
+}
+
 static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
     bool ok = false;
     switch (p->type) {
@@ -949,6 +1182,9 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
         break;
     case PACKET_REACTION:
         ok = reader_reaction(r, p);
+        break;
+    case PACKET_PROFILE:
+        ok = reader_profile(r, p);
         break;
     case PACKET_ERROR:
         ok = proto_decode_error_body(r, p);

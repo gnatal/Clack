@@ -78,6 +78,9 @@ ErrCode store_add_member(Store *store, uint64_t channel_id, uint64_t user_id);
 ErrCode store_insert_message(Store *store, const DbMessage *msg);
 ErrCode store_set_last_read(Store *store, uint64_t channel_id, uint64_t message_id);
 ErrCode store_save_session(Store *store, const DbSession *session);
+// Part 5.
+ErrCode store_set_profile(Store *store, const DbProfile *profile);
+ErrCode store_forget_hub_identity(Store *store);
 // self_user_id marks reactions as "mine" in the result.
 ErrCode store_request_page(Store *store, uint32_t request_id, uint64_t channel_id, DbPageKind kind,
                            uint64_t anchor_id, uint32_t limit, uint64_t self_user_id);

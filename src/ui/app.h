@@ -8,9 +8,12 @@
 #include "core/attachment.h"
 #include "core/emoji_data.h"
 #include "core/err.h"
+#include "core/profile.h"
+#include "crypto/auth.h"
 #include "media/player.h"
 #include "media/worker.h"
 #include "net/transport.h"
+#include "ui/avatar_table.h"
 #include "ui/directory.h"
 #include "ui/emoji_search.h"
 #include "ui/emote_table.h"
@@ -59,6 +62,10 @@ typedef struct {
     const char *font_path;        // Borrowed from argv; may be NULL.
     const char *screenshot_path;  // Borrowed from argv; may be NULL.
     uint32_t bench_frames;        // > 0: render this many frames back to back, report, exit.
+    // Part 5. Without the keychain, session tokens live in memory only and
+    // every start asks for the password again.
+    bool use_keychain;
+    bool should_forget_hub_key;   // --forget-hub-key: trust a new hub identity once.
 } AppConfig;
 
 typedef enum {
@@ -66,6 +73,7 @@ typedef enum {
     CONN_STATUS_AUTHENTICATING,  // Encrypted; AUTH sent, waiting for WELCOME.
     CONN_STATUS_ONLINE,
     CONN_STATUS_REFUSED,         // The hub rejected our name or token; no retries.
+    CONN_STATUS_SIGNED_OUT,      // No session: waiting for a password (not connected).
 } ConnStatus;
 
 typedef enum {
@@ -73,7 +81,45 @@ typedef enum {
     MODAL_CREATE_CHANNEL,
     MODAL_INVITE,
     MODAL_ADD_EMOTE,  // Name a custom emote, then pick its image file.
+    MODAL_SIGN_IN,    // Password (and confirmation when creating the account).
+    MODAL_PROFILE,    // Our display name, status, bio and avatar.
 } ModalKind;
+
+// Text fields a dialog can hold (the profile dialog has the most).
+#define APP_MODAL_MAX_FIELDS 3u
+
+// Our avatar in the profile dialog, before "Save" sends it.
+typedef enum {
+    AVATAR_EDIT_KEEP,       // Unchanged.
+    AVATAR_EDIT_CHOOSING,   // The file dialog is open.
+    AVATAR_EDIT_PREPARING,  // A worker is cropping the picked photo.
+    AVATAR_EDIT_NEW,        // Cropped and ready to upload.
+    AVATAR_EDIT_REMOVE,     // "Remove" was pressed.
+} AvatarEditStage;
+
+typedef struct {
+    AvatarEditStage stage;
+    SDL_Texture *preview;   // Circle-masked crop (AVATAR_EDIT_NEW); owned.
+    Attachment attachment;  // The PNG to upload (AVATAR_EDIT_NEW).
+    uint8_t *bytes;         // Owned (bigbuf), attachment.size bytes.
+} AppAvatarEdit;
+
+// The account this client signs in as, mirrored from the local database
+// (the database itself belongs to the store thread).
+typedef struct {
+    // A pre-v5 hub's random token, kept only until it has been traded for
+    // the account's first password. SECRET.
+    bool has_legacy_token;
+    uint8_t legacy_token[PROTO_LEGACY_TOKEN_BYTES];
+    // The hub's identity key, pinned on first contact (trust on first use).
+    bool has_hub_identity;
+    uint8_t hub_identity[AUTH_IDENTITY_PUBLIC_BYTES];
+    char hub_fingerprint[AUTH_FINGERPRINT_CHARS];
+    // A session token kept in memory when there is no keychain. SECRET.
+    bool has_memory_token;
+    uint8_t memory_token[PROTO_TOKEN_BYTES];
+    NetAuthMethod last_method;  // How the current connection signs in.
+} AppAccount;
 
 // Progress of the "Add a custom emote" dialog. It stays open until the hub
 // confirms the emote, so every refusal (bad image, taken name, failed
@@ -142,7 +188,8 @@ typedef struct {
 
     InputEdit input;  // Message composer.
     ModalKind modal;
-    InputEdit modal_input;
+    InputEdit modal_inputs[APP_MODAL_MAX_FIELDS];
+    uint32_t modal_focus;  // Which of modal_inputs the keyboard edits.
     char modal_error[APP_MAX_NOTICE_BYTES];
     AddEmoteStage add_emote_stage;
     char add_emote_name[EMOJI_MAX_NAME_BYTES + 1];   // The name being added.
@@ -174,11 +221,20 @@ typedef struct {
     uint32_t reaction_request_id;
     bool needs_reaction_refresh;    // Re-read reactions of the loaded window.
 
+    // Accounts and profiles (Part 5, app_auth.c and app_profile.c).
+    AppAccount account;
+    bool is_registering;        // The sign-in dialog creates the account.
+    AppAvatarEdit avatar_edit;
+    AvatarTable avatars;
+
     FeedSelection selection;  // Text selected in the feed (app_input.c).
     bool is_input_dragging;      // Mouse held after pressing in the focused field.
 
     Transport *transport;
     Store *store;
+    // Kept for restarting the network after a sign-in (app_auth.c).
+    void (*wake_fn)(void *userdata);
+    void *wake_userdata;
 } AppState;
 
 typedef void (*AppWakeFn)(void *userdata);
@@ -210,6 +266,15 @@ void app_select_release(AppState *state);  // Ends a feed or input-field drag.
 void app_input_press(AppState *state, size_t offset, uint32_t clicks, bool is_shift);
 void app_input_drag(AppState *state, size_t offset);
 
+// The text field the keyboard edits: the focused dialog field, else the
+// composer. app_focus_field is its InputFieldIndex (input_bar.h).
+InputEdit *app_focused_input(AppState *state);
+const InputEdit *app_focused_input_const(const AppState *state);
+uint32_t app_focus_field(const AppState *state);
+// Dialog fields whose text is drawn masked (passwords).
+bool app_modal_field_is_secret(const AppState *state, uint32_t field);
+uint32_t app_modal_field_count(const AppState *state);
+
 // Shared by app.c and app_input.c.
 __attribute__((format(printf, 2, 3)))
 void app_notice(AppState *state, const char *fmt, ...);
@@ -238,6 +303,7 @@ void app_media_save(AppState *state, uint32_t row);
 // True while something on screen animates (playback, progress).
 bool app_media_is_animating(const AppState *state);
 void app_media_pick_emote_file(AppState *state, StrSlice name);
+void app_media_pick_avatar_file(AppState *state);
 // Registers an upload in the composer's progress list (NULL when full).
 AppUpload *app_media_track_upload(AppState *state, const Attachment *att);
 bool app_media_submit_job(AppState *state, MediaJob *job);
@@ -272,5 +338,37 @@ void app_emoji_on_emote_file(AppState *state, bool has_path);
 // Refusals that belong to an emote being added; true when it was one.
 bool app_emoji_on_server_error(AppState *state, ErrCode code);
 bool app_emoji_on_upload_failed(AppState *state, const uint8_t *sha256, ErrCode reason);
+
+// Accounts (app_auth.c): sign-in, the keychain and the hub's identity.
+// Starts the network with the stored session, or opens the sign-in dialog.
+ErrCode app_auth_start(AppState *state, AppWakeFn wake_fn, void *wake_userdata);
+void app_auth_shutdown(AppState *state);
+void app_auth_on_secured(AppState *state, const NetEvent *evt);
+void app_auth_on_welcome(AppState *state, const NetEvent *evt);
+// AUTH_FAILED / SESSION_EXPIRED / NAME_TAKEN; true when it was one.
+bool app_auth_on_server_error(AppState *state, ErrCode code);
+void app_auth_on_disconnected(AppState *state, const NetEvent *evt);
+void app_auth_submit(AppState *state);       // The sign-in dialog's main button.
+void app_auth_toggle_register(AppState *state);
+void app_auth_sign_out(AppState *state);
+
+// Profiles (app_profile.c): profile events, avatars and the profile dialog.
+ErrCode app_profile_init(AppState *state);
+void app_profile_shutdown(AppState *state);
+void app_profile_on_net_event(AppState *state, const NetEvent *evt);
+// A fetched blob that belongs to an avatar; returns true if it took it.
+bool app_profile_on_blob(AppState *state, NetEvent *evt);
+void app_profile_on_media_result(AppState *state, MediaResult *result);
+void app_profile_on_connection_change(AppState *state, bool is_online);
+bool app_profile_on_server_error(AppState *state, ErrCode code);
+// After each frame: loads the avatars that were drawn.
+void app_profile_after_layout(AppState *state, const FeedLayoutInfo *info);
+void app_profile_open(AppState *state);      // Fills the dialog with our profile.
+void app_profile_submit(AppState *state);    // "Save".
+void app_profile_pick_avatar(AppState *state);
+void app_profile_on_avatar_file(AppState *state, bool has_path, const char *path);
+void app_profile_remove_avatar(AppState *state);
+// Drops an unsaved avatar when the dialog closes.
+void app_profile_discard_edit(AppState *state);
 
 #endif

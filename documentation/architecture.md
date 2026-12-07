@@ -1,8 +1,10 @@
-# Clack Client Architecture (Part 4: Emoji)
+# Clack Client Architecture (Part 5: Accounts and Profiles)
 
 The hub is described in [`server_architecture.md`](server_architecture.md),
 the wire format in [`protocol_v2.md`](protocol_v2.md) and
-[`protocol_v3.md`](protocol_v3.md) and [`protocol_v4.md`](protocol_v4.md),
+[`protocol_v3.md`](protocol_v3.md), [`protocol_v4.md`](protocol_v4.md) and
+[`protocol_v5.md`](protocol_v5.md), accounts, the keychain, hub identity
+pinning and avatar caching in [`auth_and_profiles.md`](auth_and_profiles.md),
 both databases in [`db_schema.md`](db_schema.md), attachments (worker
 decoding, caches, playback, codecs) in [`media_pipeline.md`](media_pipeline.md),
 and emoji, emotes, bidi and the glyph atlas in
@@ -14,6 +16,17 @@ custom elements. It also adds pure, unit-tested modules: `core/unicode`,
 `core/emoji_data`, `ui/rich_text`, `ui/atlas_cache`, `ui/emoji_search` and
 `ui/emote_table`. `app_internal.h` holds the declarations that need store
 types, so components including `app.h` never reach `db/` headers.
+
+Part 5 adds two files to the wiring layer. `app_auth.c` handles the
+sign-in dialog, the keychain token and hub identity pinning.
+`app_profile.c` handles profile events, avatar textures and the profile
+dialog. New modules: `crypto/auth` (Argon2id, signed tokens, Ed25519
+hello), `crypto/keychain` (macOS Keychain, or a stub), `core/profile`
+(shared validation), `media/avatar` (crop, normalize, circle mask) and the
+pure `ui/avatar_table`. Dialogs can now hold several fields
+(`modal_inputs`, Tab moves between them), and a field can be masked
+(passwords). The network starts only once there are credentials: a
+keychain token at startup, or a password typed into the sign-in dialog.
 
 ## 1. Threads and ownership
 
@@ -172,11 +185,13 @@ hundred elements.
 ## 4. Module dependency graph
 
 ```
-core  ◀── crypto ◀── net (protocol, link, transport, transfer)
-  ▲         ▲         ▲            ▲
-  │         └── media (sniff, cache, decode, worker, player; FFmpeg + SDL audio)
-  │                   ▲            ▲
-  ├────── db (db.c, store.c)       └── server/ (hub, server_db, rate_limit)
+core  ◀── crypto (crypto, auth) ◀── net (protocol, link, transport, transfer)
+  ▲         ▲    keychain (own library: client only)      ▲
+  │         └── media_codec (sniff, ff_source, decode, emote_*, avatar; SDL-free)
+  │                   ▲      ▲                               │
+  │                   │      └── server/ (hub, hub_auth, hub_profile, hub_worker, server_db…)
+  │         media (cache, worker, player; + SDL audio)
+  ├────── db (db.c, store.c)
   │                   │
   └── ui/{directory, message_window, virtual_list, input_edit}   (pure, SDL-free, unit-tested)
           ▲           │
@@ -189,18 +204,28 @@ core  ◀── crypto ◀── net (protocol, link, transport, transfer)
 * `media/` depends on `core/` and, as a deliberate exception, on `crypto/`
   for SHA-256 (the same rule as `net/` → `crypto/`): content addressing
   must use libsodium, never a hand-rolled hash.
-* `ui/app_media.c` is part of the wiring layer, alongside `app.c` and
-  `app_input.c`.
+* `ui/app_media.c`, `app_emoji.c`, `app_auth.c` and `app_profile.c` are
+  part of the wiring layer, alongside `app.c` and `app_input.c`.
+* `media_codec` has no SDL dependency, so the hub can link it to normalize
+  avatars on its worker threads.
+* `crypto/keychain` is a separate library, so only the client links the
+  macOS Security framework.
 * `ui/components/*` and `ui/view.c` read `AppState` and never include db or
   socket headers.
 * The hub reuses `net/link.c` and `net/protocol.c`. Encoding and validation
   are the same code on both ends.
 
-## 5. Security posture (Parts 2–4)
+## 5. Security posture (Parts 2–5)
 
 | Risk | Mitigation | Verified by |
 | ---- | ---------- | ----------- |
-| Impersonation | Hub-issued 32-byte session tokens, stored hashed on the hub; the user id comes from the authenticated session, never from the client | `test_hub` (tokens protect names, wrong token refused) |
+| Impersonation | Password accounts (Argon2id on the hub), signed expiring session tokens (only a hash of their secret is stored); the user id comes from the authenticated session, never from the client | `test_auth`, `test_hub` (register/login, tampered and expired tokens) |
+| Password guessing | 5 free failures, then a doubling per-account lockout (≤ 15 min); hub-wide registration budget; hashing on worker threads | `test_hub` (lockout) |
+| Stolen session | Tokens expire (30 days), are revocable (sign-out closes every connection of that session), and live in the OS keychain (this device only, unlocked only), never in the DB file | `test_hub` (sign-out), `test_keychain` |
+| Hub impersonation (MITM) | Ed25519-signed hello; hub identity pinned on first use; a changed key stops the client before any credential is sent | `test_auth`, `test_hub` (identity pinning) |
+| Display-name spoofing | Display names never identify: the `@name` is shown beside them; bidi and control characters refused everywhere | `test_auth`, `test_protocol` |
+| Avatar privacy (EXIF GPS) | Re-encoded from pixels on the client and again on the hub: all metadata dropped | `test_media_decode`, `test_hub` |
+| Avatar bombs | Dimension and size caps before decoding on both ends; hub decodes on a worker, still images only | `test_media_decode` (bomb), `test_hub` (junk refused) |
 | Reading or posting outside your channels | Membership checked on the hub for SEND, SYNC and INVITE; `FORBIDDEN` hides whether a channel exists | `test_hub` (membership enforcement) |
 | Flooding | Per-user token bucket shared across connections | `test_rate_limit`, `test_hub` |
 | Hostile packets | Length cap before buffering, exact-consumption decoding, direction check, strict UTF-8, ASCII names | `test_protocol`, `test_hub` (packets before AUTH, garbage) |
@@ -221,13 +246,17 @@ core  ◀── crypto ◀── net (protocol, link, transport, transfer)
 
 ### Known limitations (deliberately deferred)
 
-* **The session token sits in the local DB file** (mode 0600). Moving it to
-  the OS keychain is Part 5.
-* No passwords: whoever registers a name first owns it. Accounts come in
-  Part 5.
-* The hub's key is not pinned, so a MITM is detectable only by comparing the
-  safety code.
-* IPv4 only; TLS certificates and identity keys come with Part 5.
+* The keychain backend is macOS only. Elsewhere the session token is kept
+  in memory and the password is asked for at every start.
+* Trust on first use: the very first connection to a hub is not
+  authenticated unless the fingerprint is compared out of band.
+* The hub's identity and token keys sit in `hub.db` (mode 0600), not in a
+  hardware key store.
+* No password change or account deletion yet; sign-out revokes one session,
+  not all of them.
+* Avatar crops are always centered (no interactive crop box), and EXIF
+  orientation is dropped with the rest of the metadata.
+* IPv4 only.
 * Text selection is per field: the input line and the feed each keep their
   own, and starting one clears the other. There is no word-wise movement
   (Alt/Ctrl+arrows) yet.

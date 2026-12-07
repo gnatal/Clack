@@ -52,29 +52,48 @@ static void test_frame_two_back_to_back(void) {
 // --- Handshake --------------------------------------------------------------
 
 static void test_hello_roundtrip_and_rejects(void) {
-    uint8_t key[PROTO_KEY_BYTES];
-    for (size_t i = 0; i < sizeof(key); i++) {
-        key[i] = (uint8_t)i;
+    ProtoHello hello = {0};
+    for (size_t i = 0; i < sizeof(hello.key); i++) {
+        hello.key[i] = (uint8_t)i;
     }
-    uint8_t buf[PROTO_HELLO_BYTES];
+    uint8_t buf[PROTO_HUB_HELLO_BYTES];
     size_t len = 0;
-    CHECK(proto_hello_encode(key, buf, sizeof(buf), &len) == ERR_OK && len == PROTO_HELLO_BYTES);
-    CHECK(proto_hello_encode(key, buf, sizeof(buf) - 1, &len) == ERR_BUFFER_TOO_SMALL);
+    CHECK(proto_hello_encode(&hello, buf, sizeof(buf), &len) == ERR_OK && len == PROTO_HELLO_BYTES);
+    CHECK(proto_hello_encode(&hello, buf, PROTO_HELLO_BYTES - 1, &len) == ERR_BUFFER_TOO_SMALL);
 
-    uint8_t decoded[PROTO_KEY_BYTES] = {0};
-    CHECK(proto_hello_decode(bytes_make(buf, len), decoded) == ERR_OK);
-    CHECK(memcmp(decoded, key, sizeof(key)) == 0);
-    CHECK(proto_hello_decode(bytes_make(buf, len - 1), decoded) == ERR_MALFORMED_PACKET);
+    ProtoHello decoded = {0};
+    CHECK(proto_hello_decode(bytes_make(buf, len), &decoded) == ERR_OK);
+    CHECK(memcmp(decoded.key, hello.key, sizeof(hello.key)) == 0 && !decoded.has_identity);
+    CHECK(proto_hello_decode(bytes_make(buf, len - 1), &decoded) == ERR_MALFORMED_PACKET);
 
     buf[4] = PROTO_VERSION + 1;  // Future version.
-    CHECK(proto_hello_decode(bytes_make(buf, len), decoded) == ERR_UNSUPPORTED_VERSION);
+    CHECK(proto_hello_decode(bytes_make(buf, len), &decoded) == ERR_UNSUPPORTED_VERSION);
     buf[4] = 1;  // Part 1 peers are refused too.
-    CHECK(proto_hello_decode(bytes_make(buf, len), decoded) == ERR_UNSUPPORTED_VERSION);
-    buf[4] = 2;  // Part 2 peers cannot speak the attachment packets.
-    CHECK(proto_hello_decode(bytes_make(buf, len), decoded) == ERR_UNSUPPORTED_VERSION);
+    CHECK(proto_hello_decode(bytes_make(buf, len), &decoded) == ERR_UNSUPPORTED_VERSION);
+    buf[4] = 4;  // Part 4 peers have no accounts or signed hellos.
+    CHECK(proto_hello_decode(bytes_make(buf, len), &decoded) == ERR_UNSUPPORTED_VERSION);
     buf[4] = PROTO_VERSION;
     buf[0] = 'X';  // Wrong magic.
-    CHECK(proto_hello_decode(bytes_make(buf, len), decoded) == ERR_MALFORMED_PACKET);
+    CHECK(proto_hello_decode(bytes_make(buf, len), &decoded) == ERR_MALFORMED_PACKET);
+}
+
+// The hub's hello carries its identity key and a signature (v5).
+static void test_hub_hello_roundtrip(void) {
+    ProtoHello hello = {0};
+    memset(hello.key, 0x11, sizeof(hello.key));
+    hello.has_identity = true;
+    memset(hello.identity, 0x22, sizeof(hello.identity));
+    memset(hello.signature, 0x33, sizeof(hello.signature));
+    uint8_t buf[PROTO_HUB_HELLO_BYTES];
+    size_t len = 0;
+    CHECK(proto_hello_encode(&hello, buf, sizeof(buf), &len) == ERR_OK && len == PROTO_HUB_HELLO_BYTES);
+    CHECK(proto_hello_encode(&hello, buf, sizeof(buf) - 1, &len) == ERR_BUFFER_TOO_SMALL);
+    ProtoHello decoded = {0};
+    CHECK(proto_hello_decode(bytes_make(buf, len), &decoded) == ERR_OK && decoded.has_identity);
+    CHECK(decoded.identity[0] == 0x22 && decoded.signature[63] == 0x33 && decoded.key[5] == 0x11);
+    // Any length other than the two hello sizes is malformed.
+    CHECK(proto_hello_decode(bytes_make(buf, len - 1), &decoded) == ERR_MALFORMED_PACKET);
+    CHECK(proto_hello_decode(bytes_make(buf, PROTO_HELLO_BYTES + 1), &decoded) == ERR_MALFORMED_PACKET);
 }
 
 // --- Packets ----------------------------------------------------------------
@@ -107,21 +126,31 @@ static void test_message_roundtrip(void) {
 }
 
 static void test_auth_and_welcome_roundtrip(void) {
-    uint8_t buf[128];
+    uint8_t buf[256];
     Packet in = {0};
     in.type = PACKET_AUTH;
     in.data.auth.name = str_from_cstr("alice.b-2_x");
-    in.data.auth.has_token = true;
+    in.data.auth.method = PROTO_AUTH_TOKEN;
     memset(in.data.auth.token, 0xAB, PROTO_TOKEN_BYTES);
     Packet out = {0};
     CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
     CHECK(out.type == PACKET_AUTH && str_equals(out.data.auth.name, in.data.auth.name));
-    CHECK(out.data.auth.has_token && out.data.auth.token[31] == 0xAB);
+    CHECK(out.data.auth.method == PROTO_AUTH_TOKEN && out.data.auth.token[PROTO_TOKEN_BYTES - 1] == 0xAB);
 
-    in.data.auth.has_token = false;  // First login: no token bytes on the wire.
+    in.data.auth.method = PROTO_AUTH_LOGIN;
+    in.data.auth.password = str_from_cstr("correct horse battery");
     size_t len = 0;
-    // type, name length, name, token flag, purpose.
-    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK && len == 1 + 1 + 11 + 1 + 1);
+    // type, name length, name, purpose, method, password length, password.
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK && len == 1 + 1 + 11 + 1 + 1 + 1 + 21);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_OK);
+    CHECK(out.data.auth.method == PROTO_AUTH_LOGIN && str_equals(out.data.auth.password, in.data.auth.password));
+
+    in.data.auth.method = PROTO_AUTH_REGISTER;
+    in.data.auth.has_legacy_token = true;
+    memset(in.data.auth.legacy_token, 0x5A, PROTO_LEGACY_TOKEN_BYTES);
+    CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.auth.method == PROTO_AUTH_REGISTER && out.data.auth.has_legacy_token);
+    CHECK(out.data.auth.legacy_token[0] == 0x5A && str_equals(out.data.auth.password, in.data.auth.password));
 
     Packet welcome = {0};
     welcome.type = PACKET_WELCOME;
@@ -130,6 +159,86 @@ static void test_auth_and_welcome_roundtrip(void) {
     welcome.data.welcome.token[0] = 9;
     CHECK(roundtrip(&welcome, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
     CHECK(out.data.welcome.user_id == 5 && out.data.welcome.has_token && out.data.welcome.token[0] == 9);
+}
+
+// Passwords are bounded and validated; data links only take tokens.
+static void test_auth_rejects_bad_credentials(void) {
+    uint8_t buf[512];
+    Packet in = {0};
+    in.type = PACKET_AUTH;
+    in.data.auth.name = str_from_cstr("bob");
+    in.data.auth.method = PROTO_AUTH_LOGIN;
+    size_t len = 0;
+    in.data.auth.password = str_from_cstr("short");
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    char long_pw[PASSWORD_MAX_BYTES + 2];
+    memset(long_pw, 'p', sizeof(long_pw) - 1);
+    long_pw[sizeof(long_pw) - 1] = '\0';
+    in.data.auth.password = str_from_cstr(long_pw);
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    in.data.auth.password = str_from_cstr("tab\tinside!");
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+
+    in.data.auth.password = str_from_cstr("good password");
+    in.data.auth.purpose = PROTO_AUTH_DATA;  // A data link must use a token.
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+
+    // A hand-made frame with a data-purpose LOGIN is refused by the decoder too.
+    in.data.auth.purpose = PROTO_AUTH_CHAT;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
+    buf[1 + 1 + 3] = (uint8_t)PROTO_AUTH_DATA;  // type, name len, "bob", purpose.
+    Packet out = {0};
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+    buf[1 + 1 + 3] = (uint8_t)PROTO_AUTH_CHAT;
+    buf[1 + 1 + 3 + 1] = 7;  // Unknown method.
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+}
+
+static void test_profile_packets_roundtrip(void) {
+    uint8_t buf[2048];
+    Packet in = {0};
+    in.type = PACKET_SET_PROFILE;
+    in.data.set_profile.display_name = str_from_cstr("Al\xC3\xAD" "ce \xF0\x9F\x8C\xB8");
+    in.data.set_profile.status = str_from_cstr("on holiday");
+    in.data.set_profile.bio = str_from_cstr("line one\nline two");
+    Packet out = {0};
+    CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(str_equals(out.data.set_profile.display_name, in.data.set_profile.display_name));
+    CHECK(str_equals(out.data.set_profile.bio, in.data.set_profile.bio));
+    CHECK(!roundtrip(&in, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));  // Client-only packet.
+
+    in.data.set_profile.display_name = str_from_cstr("evil\xE2\x80\xAEreversed");  // U+202E.
+    size_t len = 0;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+
+    Packet avatar = {0};
+    avatar.type = PACKET_SET_AVATAR;
+    avatar.data.set_avatar.has_avatar = true;
+    memset(avatar.data.set_avatar.sha256, 0x44, PROTO_SHA256_BYTES);
+    avatar.data.set_avatar.size = 1234;
+    CHECK(roundtrip(&avatar, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.set_avatar.has_avatar && out.data.set_avatar.size == 1234);
+    avatar.data.set_avatar.size = AVATAR_MAX_SOURCE_BYTES + 1u;
+    CHECK(proto_packet_encode(&avatar, buf, sizeof(buf), &len) != ERR_OK);
+
+    Packet profile = {0};
+    profile.type = PACKET_PROFILE;
+    profile.data.profile.user_id = 9;
+    profile.data.profile.revision = 3;
+    profile.data.profile.display_name = str_from_cstr("Bob");
+    profile.data.profile.avatar.has_avatar = true;
+    profile.data.profile.avatar.small = (AvatarRef){.size = 100};
+    profile.data.profile.avatar.large = (AvatarRef){.size = 2000};
+    memset(profile.data.profile.avatar.small.sha256, 1, PROTO_SHA256_BYTES);
+    memset(profile.data.profile.avatar.large.sha256, 2, PROTO_SHA256_BYTES);
+    CHECK(roundtrip(&profile, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.profile.revision == 3 && avatar_pair_equal(&out.data.profile.avatar, &profile.data.profile.avatar));
+    profile.data.profile.avatar.large.size = AVATAR_MAX_BYTES + 1u;  // A rendition can never be this big.
+    CHECK(proto_packet_encode(&profile, buf, sizeof(buf), &len) != ERR_OK);
+
+    Packet sign_out = {0};
+    sign_out.type = PACKET_SIGN_OUT;
+    CHECK(roundtrip(&sign_out, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)) && out.type == PACKET_SIGN_OUT);
 }
 
 static void test_small_packets_roundtrip(void) {
@@ -241,18 +350,18 @@ static void test_decode_rejects_malformed(void) {
     buf[8] = 0;
     CHECK(proto_packet_decode(bytes_make(buf, len), up, &out) == ERR_MALFORMED_PACKET);
 
-    // AUTH: name running past the end, empty name, and a "boolean" of 2.
+    // AUTH: name running past the end, empty name, an unknown purpose, and a
+    // token cut short. v5 layout: name, purpose, method, method body.
     uint8_t auth[4] = {PACKET_AUTH, 10, 'a', 'b'};
     CHECK(proto_packet_decode(bytes_make(auth, sizeof(auth)), up, &out) == ERR_MALFORMED_PACKET);
     uint8_t empty_auth[3] = {PACKET_AUTH, 0, 0};
     CHECK(proto_packet_decode(bytes_make(empty_auth, sizeof(empty_auth)), up, &out) == ERR_MALFORMED_PACKET);
-    uint8_t bad_flag[4] = {PACKET_AUTH, 1, 'a', 2};
-    CHECK(proto_packet_decode(bytes_make(bad_flag, sizeof(bad_flag)), up, &out) == ERR_MALFORMED_PACKET);
-    uint8_t ok_auth[5] = {PACKET_AUTH, 1, 'a', 0, PROTO_AUTH_DATA};
+    uint8_t ok_auth[5 + PROTO_TOKEN_BYTES] = {PACKET_AUTH, 1, 'a', PROTO_AUTH_DATA, PROTO_AUTH_TOKEN};
     CHECK(proto_packet_decode(bytes_make(ok_auth, sizeof(ok_auth)), up, &out) == ERR_OK);
-    CHECK(out.data.auth.purpose == PROTO_AUTH_DATA);
-    uint8_t bad_purpose[5] = {PACKET_AUTH, 1, 'a', 0, 7};
-    CHECK(proto_packet_decode(bytes_make(bad_purpose, sizeof(bad_purpose)), up, &out) == ERR_MALFORMED_PACKET);
+    CHECK(out.data.auth.purpose == PROTO_AUTH_DATA && out.data.auth.method == PROTO_AUTH_TOKEN);
+    CHECK(proto_packet_decode(bytes_make(ok_auth, sizeof(ok_auth) - 1), up, &out) == ERR_MALFORMED_PACKET);
+    ok_auth[3] = 7;  // Unknown purpose.
+    CHECK(proto_packet_decode(bytes_make(ok_auth, sizeof(ok_auth)), up, &out) == ERR_MALFORMED_PACKET);
 
     // ERROR with an unknown code.
     uint8_t err_pkt[10] = {PACKET_ERROR, 99};
@@ -495,8 +604,11 @@ int main(void) {
     RUN_TEST(test_frame_rejects_empty_and_oversized);
     RUN_TEST(test_frame_two_back_to_back);
     RUN_TEST(test_hello_roundtrip_and_rejects);
+    RUN_TEST(test_hub_hello_roundtrip);
     RUN_TEST(test_message_roundtrip);
     RUN_TEST(test_auth_and_welcome_roundtrip);
+    RUN_TEST(test_auth_rejects_bad_credentials);
+    RUN_TEST(test_profile_packets_roundtrip);
     RUN_TEST(test_small_packets_roundtrip);
     RUN_TEST(test_names_are_strict);
     RUN_TEST(test_attachment_packets_roundtrip);

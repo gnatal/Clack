@@ -6,34 +6,112 @@
 #include <string.h>
 
 #include "core/log.h"
+#include "crypto/crypto.h"
 #include "ui/app.h"
 #include "ui/rich_view.h"
+
+// ===========================================================================
+// Dialog fields and focus
+// ===========================================================================
+
+uint32_t app_modal_field_count(const AppState *state) {
+    switch (state->modal) {
+    case MODAL_CREATE_CHANNEL:
+    case MODAL_INVITE:
+    case MODAL_ADD_EMOTE: return 1;
+    case MODAL_SIGN_IN:   return state->is_registering ? 2u : 1u;  // Password (+ confirmation).
+    case MODAL_PROFILE:   return 3;  // Display name, status, bio.
+    case MODAL_NONE:      return 0;
+    }
+    return 0;
+}
+
+bool app_modal_field_is_secret(const AppState *state, uint32_t field) {
+    return state->modal == MODAL_SIGN_IN && field < app_modal_field_count(state);
+}
+
+InputEdit *app_focused_input(AppState *state) {
+    if (state->modal == MODAL_NONE) {
+        return &state->input;
+    }
+    return &state->modal_inputs[state->modal_focus % APP_MODAL_MAX_FIELDS];
+}
+
+const InputEdit *app_focused_input_const(const AppState *state) {
+    if (state->modal == MODAL_NONE) {
+        return &state->input;
+    }
+    return &state->modal_inputs[state->modal_focus % APP_MODAL_MAX_FIELDS];
+}
+
+uint32_t app_focus_field(const AppState *state) {
+    // INPUT_FIELD_COMPOSER = 0; dialog field i is INPUT_FIELD_MODAL + i (input_bar.h).
+    return (state->modal == MODAL_NONE) ? 0u : 1u + state->modal_focus % APP_MODAL_MAX_FIELDS;
+}
+
+// Passwords typed into the sign-in dialog never outlive it.
+static void app_modal_clear_fields(AppState *state) {
+    for (size_t i = 0; i < APP_MODAL_MAX_FIELDS; i++) {
+        crypto_wipe(&state->modal_inputs[i], sizeof(state->modal_inputs[i]));
+        input_edit_clear(&state->modal_inputs[i]);
+    }
+    state->modal_focus = 0;
+}
 
 static void app_modal_open(AppState *state, ModalKind kind) {
     if (kind == MODAL_INVITE && app_active_channel(state) == NULL) {
         return;
     }
+    if (state->modal == MODAL_SIGN_IN) {
+        return;  // Nothing else works until the account is signed in.
+    }
     app_emoji_close_picker(state);
+    app_modal_clear_fields(state);
     state->modal = kind;
     state->modal_error[0] = '\0';
     state->add_emote_stage = ADD_EMOTE_NAMING;
-    input_edit_clear(&state->modal_input);
+    if (kind == MODAL_PROFILE) {
+        app_profile_open(state);
+    }
     state->needs_redraw = true;
 }
 
 // Closing the emote dialog abandons an add in progress: a pending check is
 // dropped, and an upload already sent may still complete (and be announced).
+// The sign-in dialog cannot be dismissed: without it the app has no account.
 static void app_modal_close(AppState *state) {
+    if (state->modal == MODAL_SIGN_IN) {
+        return;
+    }
+    if (state->modal == MODAL_PROFILE) {
+        app_profile_discard_edit(state);
+    }
     state->modal = MODAL_NONE;
     state->modal_error[0] = '\0';
     state->add_emote_stage = ADD_EMOTE_NAMING;
-    input_edit_clear(&state->modal_input);
+    app_modal_clear_fields(state);
     state->needs_redraw = true;
 }
 
-// The field the keyboard currently edits.
-static InputEdit *app_focused_input(AppState *state) {
-    return (state->modal != MODAL_NONE) ? &state->modal_input : &state->input;
+static void app_modal_focus(AppState *state, uint32_t field) {
+    uint32_t count = app_modal_field_count(state);
+    if (count == 0 || field >= count || field == state->modal_focus) {
+        return;
+    }
+    InputEdit *old = app_focused_input(state);
+    input_edit_select_range(old, old->cursor, old->cursor);
+    state->modal_focus = field;
+    state->needs_redraw = true;
+}
+
+// Tab / Shift+Tab move between a dialog's fields.
+static void app_modal_cycle_focus(AppState *state, bool is_backwards) {
+    uint32_t count = app_modal_field_count(state);
+    if (count < 2) {
+        return;
+    }
+    uint32_t step = is_backwards ? count - 1u : 1u;
+    app_modal_focus(state, (state->modal_focus + step) % count);
 }
 
 static void app_send_input(AppState *state) {
@@ -141,18 +219,29 @@ static void app_modal_submit(AppState *state) {
     char name[PROTO_MAX_NAME_BYTES + 2];  // One spare byte detects "too long".
     if (state->modal == MODAL_ADD_EMOTE) {
         // Emote names are case-sensitive shortcodes: validated as typed.
-        app_emoji_submit_emote_name(state, input_edit_trimmed(&state->modal_input));
+        app_emoji_submit_emote_name(state, input_edit_trimmed(&state->modal_inputs[0]));
+        state->needs_redraw = true;
+        return;
+    }
+    if (state->modal == MODAL_SIGN_IN || state->modal == MODAL_PROFILE) {
+        if (state->modal == MODAL_SIGN_IN) {
+            app_auth_submit(state);
+        } else {
+            app_profile_submit(state);
+        }
         state->needs_redraw = true;
         return;
     }
     bool is_channel = state->modal == MODAL_CREATE_CHANNEL;
-    size_t len = app_normalize_name(input_edit_trimmed(&state->modal_input), is_channel, name,
+    size_t len = app_normalize_name(input_edit_trimmed(&state->modal_inputs[0]), is_channel, name,
                                     sizeof(name));
     StrSlice slice = str_make(name, len);
     switch (state->modal) {
     case MODAL_CREATE_CHANNEL: app_submit_create_channel(state, slice); break;
     case MODAL_INVITE:         app_submit_invite(state, slice); break;
     case MODAL_ADD_EMOTE:
+    case MODAL_SIGN_IN:
+    case MODAL_PROFILE:
     case MODAL_NONE:           break;
     }
     state->needs_redraw = true;
@@ -193,6 +282,9 @@ static void app_copy(AppState *state, bool should_cut) {
     InputEdit *input = app_focused_input(state);
     size_t start = 0;
     size_t end = 0;
+    if (state->modal != MODAL_NONE && app_modal_field_is_secret(state, state->modal_focus)) {
+        return;  // A masked password is never put on the clipboard.
+    }
     if (!input_edit_selection(input, &start, &end)) {
         return;  // Nothing selected: nothing to copy.
     }
@@ -234,6 +326,7 @@ static bool app_handle_shortcut(AppState *state, SDL_Keycode key) {
     case SDLK_N: app_modal_open(state, MODAL_CREATE_CHANNEL); return true;
     case SDLK_I: app_modal_open(state, MODAL_INVITE); return true;
     case SDLK_O: app_media_pick_file(state); return true;
+    case SDLK_COMMA: app_modal_open(state, MODAL_PROFILE); return true;
     case SDLK_E: app_emoji_open_picker(state, 0); return true;
     default:     return false;
     }
@@ -283,6 +376,10 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
     if (key->key == SDLK_ESCAPE && state->selection.is_active && state->modal == MODAL_NONE) {
         selection_clear(&state->selection);
         state->needs_redraw = true;
+        return;
+    }
+    if (key->key == SDLK_TAB && state->modal != MODAL_NONE) {
+        app_modal_cycle_focus(state, (key->mod & SDL_KMOD_SHIFT) != 0);
         return;
     }
     InputEdit *input = app_focused_input(state);
@@ -371,6 +468,21 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_MODAL_CANCEL:
     case UI_HIT_MODAL_BACKDROP: app_modal_close(state); break;
     case UI_HIT_MODAL_PANEL:    break;
+    case UI_HIT_MODAL_FIELD:    app_modal_focus(state, hit->index); break;
+    case UI_HIT_MODAL_ALT:
+        if (state->modal == MODAL_SIGN_IN) {
+            app_auth_toggle_register(state);
+        }
+        break;
+    case UI_HIT_PROFILE_OPEN:   app_modal_open(state, MODAL_PROFILE); break;
+    case UI_HIT_AVATAR_PICK:    app_profile_pick_avatar(state); break;
+    case UI_HIT_AVATAR_REMOVE:  app_profile_remove_avatar(state); break;
+    case UI_HIT_SIGN_OUT:
+        app_profile_discard_edit(state);
+        state->modal = MODAL_NONE;
+        app_modal_clear_fields(state);
+        app_auth_sign_out(state);
+        break;
     case UI_HIT_ATTACH:         app_media_pick_file(state); break;
     case UI_HIT_MEDIA_PLAY:     app_media_toggle_play(state, hit->index); break;
     case UI_HIT_MEDIA_SCRUB:    app_media_scrub(state, hit->index, hit->fraction); break;

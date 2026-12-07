@@ -37,6 +37,9 @@ const char *err_str(ErrCode code) {
     case ERR_UNSUPPORTED_FORMAT:  return "unsupported file format";
     case ERR_UNKNOWN_EMOJI:       return "unknown emoji";
     case ERR_EMOTE_EXISTS:        return "emote name taken";
+    case ERR_SESSION_EXPIRED:     return "session expired";
+    case ERR_IDENTITY_CHANGED:    return "the server's identity key changed";
+    case ERR_UNAVAILABLE:         return "not available on this system";
     }
     return "unknown error";
 }

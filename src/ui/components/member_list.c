@@ -1,16 +1,27 @@
 #include "ui/components/member_list.h"
 
 #include "ui/clay_util.h"
+#include "ui/components/avatar.h"
 #include "ui/theme.h"
 #include "ui/view.h"
 
 // Bounds the per-frame element count; the header still shows the full total.
 #define MEMBER_LIST_MAX_ROWS 200u
 
-static void member_list_row(const DirUser *user) {
+static void member_list_line(StrSlice text, uint16_t font, Clay_Color color) {
+    CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({
+        .fontId = font,
+        .fontSize = FONT_SIZE_SMALL,
+        .textColor = color,
+        .wrapMode = CLAY_TEXT_WRAP_NONE,
+    }));
+}
+
+// Avatar with a presence dot, the display name (or @name) and the status.
+static void member_list_row(const AppState *state, const DirUser *user, Arena *frame) {
     CLAY({
         .layout = {
-            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(26)},
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(36)},
             .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
             .childGap = 8,
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
@@ -21,23 +32,28 @@ static void member_list_row(const DirUser *user) {
             .backgroundColor = user->is_online ? THEME_STATUS_OK : THEME_OFFLINE,
             .cornerRadius = CLAY_CORNER_RADIUS(4),
         }) {}
-        CLAY_TEXT(clay_str(str_from_cstr(user->name)), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_BODY,
-            .fontSize = FONT_SIZE_SMALL,
-            .textColor = user->is_online ? THEME_TEXT : THEME_TEXT_DIM,
-        }));
+        avatar_view(state, user, 26.0f, false, frame);
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                         .childGap = 1},
+              .clip = {.horizontal = true}}) {
+            Clay_Color color = user->is_online ? THEME_TEXT : THEME_TEXT_DIM;
+            member_list_line(str_from_cstr(dir_user_label(user)), FONT_ID_BODY, color);
+            if (user->status[0] != '\0') {
+                member_list_line(str_from_cstr(user->status), FONT_ID_SMALL, THEME_TEXT_DIM);
+            }
+        }
     }
 }
 
 // One pass over the channel's members showing those whose presence matches;
 // returns how many rows were drawn (bounded by `budget`).
 static uint32_t member_list_pass(const AppState *state, size_t first, size_t count, bool is_online,
-                                 uint32_t budget) {
+                                 uint32_t budget, Arena *frame) {
     uint32_t drawn = 0;
     for (size_t i = first; i < first + count && drawn < budget; i++) {
         const DirUser *user = dir_find_user(&state->dir, state->dir.members[i].user_id);
         if (user != NULL && user->is_online == is_online) {
-            member_list_row(user);
+            member_list_row(state, user, frame);
             drawn++;
         }
     }
@@ -79,7 +95,7 @@ void member_list_layout(const AppState *state, Arena *frame) {
                 .textColor = THEME_TEXT_DIM,
             }));
         }
-        uint32_t drawn = member_list_pass(state, first, count, true, MEMBER_LIST_MAX_ROWS);
-        member_list_pass(state, first, count, false, MEMBER_LIST_MAX_ROWS - drawn);
+        uint32_t drawn = member_list_pass(state, first, count, true, MEMBER_LIST_MAX_ROWS, frame);
+        member_list_pass(state, first, count, false, MEMBER_LIST_MAX_ROWS - drawn, frame);
     }
 }

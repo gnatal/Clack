@@ -15,7 +15,7 @@ static void cli_print_usage(const char *program) {
             "  %s --name <user> [--server <host:port>] [options]\n"
             "\n"
             "  --name <user>        Account name on the hub: 1-32 of A-Z a-z 0-9 . _ -\n"
-            "                       (registered on first use)\n"
+            "                       (sign in, or create the account, with a password)\n"
             "  --server <host:port> Hub address (default 127.0.0.1:7200)\n"
             "\n"
             "Options:\n"
@@ -25,6 +25,10 @@ static void cli_print_usage(const char *program) {
             "  --font <path.ttf>    Font to use instead of the system default\n"
             "  --screenshot <file>  Render ~1.5 s, save a BMP screenshot and exit\n"
             "  --bench-frames <n>   Profiling: redraw n frames non-stop, log timings, exit\n"
+            "  --no-keychain        Keep the session in memory only (ask for the password\n"
+            "                       on every start) instead of the OS keychain\n"
+            "  --forget-hub-key     Trust a new server identity key once (only after its\n"
+            "                       operator confirms the server was reinstalled)\n"
             "  --help               Show this help\n",
             program);
 }
@@ -121,17 +125,35 @@ static bool cli_apply_option(const char *flag, const char *value, AppConfig *con
     return false;
 }
 
+// Flags that take no value. Returns false when `flag` is not one of them.
+static bool cli_apply_switch(const char *flag, AppConfig *config) {
+    if (strcmp(flag, "--no-keychain") == 0) {
+        config->use_keychain = false;
+        return true;
+    }
+    if (strcmp(flag, "--forget-hub-key") == 0) {
+        config->should_forget_hub_key = true;
+        return true;
+    }
+    return false;
+}
+
 CliResult cli_parse(int argc, char **argv, AppConfig *out_config) {
     AppConfig config = {0};
+    config.use_keychain = true;
     memcpy(config.server_host, CLI_DEFAULT_HOST, sizeof(CLI_DEFAULT_HOST));
     config.server_port = CLI_DEFAULT_PORT;
     const char *program = (argc > 0) ? argv[0] : "clack";
-    // Options come in "--flag value" pairs.
+    // Options come in "--flag value" pairs, except the switches above.
     int i = 1;
     while (i < argc) {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             cli_print_usage(program);
             return CLI_EXIT_OK;
+        }
+        if (cli_apply_switch(argv[i], &config)) {
+            i += 1;
+            continue;
         }
         if (i + 1 >= argc || !cli_apply_option(argv[i], argv[i + 1], &config)) {
             fprintf(stderr, "invalid or missing value for %s\n", argv[i]);

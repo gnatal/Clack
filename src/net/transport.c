@@ -86,6 +86,48 @@ ErrCode net_command_make_emote_upload(StrSlice name, const Attachment *attachmen
     return ERR_OK;
 }
 
+ErrCode net_command_make_avatar_upload(const Attachment *attachment, uint8_t **bytes, NetCommand *out_cmd) {
+    if (out_cmd == NULL || bytes == NULL || *bytes == NULL || !attachment_is_valid(attachment) ||
+        attachment->size > AVATAR_MAX_SOURCE_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_UPLOAD;
+    cmd.data.upload.is_avatar = true;
+    cmd.data.upload.attachment = *attachment;
+    cmd.data.upload.bytes = *bytes;
+    *bytes = NULL;
+    *out_cmd = cmd;
+    return ERR_OK;
+}
+
+static void net_copy_field(char *out, StrSlice text) {
+    if (text.len > 0) {
+        memcpy(out, text.ptr, text.len);
+    }
+    out[text.len] = '\0';
+}
+
+ErrCode net_command_make_set_profile(StrSlice display_name, StrSlice status, StrSlice bio, NetCommand *out_cmd) {
+    if (out_cmd == NULL || !profile_display_name_is_valid(display_name) || !profile_status_is_valid(status) ||
+        !profile_bio_is_valid(bio)) {
+        return ERR_INVALID_ARG;
+    }
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_SET_PROFILE;
+    net_copy_field(cmd.data.set_profile.display_name, display_name);
+    net_copy_field(cmd.data.set_profile.status, status);
+    net_copy_field(cmd.data.set_profile.bio, bio);
+    *out_cmd = cmd;
+    return ERR_OK;
+}
+
+void net_credentials_wipe(NetCredentials *credentials) {
+    if (credentials != NULL) {
+        crypto_wipe(credentials, sizeof(*credentials));
+    }
+}
+
 void net_command_release(NetCommand *cmd) {
     if (cmd == NULL) {
         return;
@@ -212,7 +254,7 @@ static void conn_finish_connect(Transport *t) {
         conn_close(t, ERR_NET);
         return;
     }
-    ErrCode err = link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, TX_BUFFER_BYTES,
+    ErrCode err = link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, NULL, TX_BUFFER_BYTES,
                               link_now_ms(), &t->link);
     if (err != ERR_OK) {
         LOG_ERROR("could not start link: %s", err_str(err));
@@ -227,28 +269,82 @@ static void conn_finish_connect(Transport *t) {
 // Inbound packets -> events
 // ===========================================================================
 
+static ProtoAuthMethod net_proto_method(NetAuthMethod method) {
+    switch (method) {
+    case NET_AUTH_TOKEN:    return PROTO_AUTH_TOKEN;
+    case NET_AUTH_LOGIN:    return PROTO_AUTH_LOGIN;
+    case NET_AUTH_REGISTER: return PROTO_AUTH_REGISTER;
+    }
+    return PROTO_AUTH_TOKEN;
+}
+
 ErrCode net_send_auth(Transport *t, Link *link, ProtoAuthPurpose purpose) {
+    const NetCredentials *c = &t->creds;
+    if (purpose == PROTO_AUTH_DATA && c->method != NET_AUTH_TOKEN) {
+        return ERR_AUTH_FAILED;  // Data links never carry the password.
+    }
     Packet auth = {0};
     auth.type = PACKET_AUTH;
-    auth.data.auth.name = str_make(t->user_name, t->user_name_len);
-    auth.data.auth.has_token = t->has_token;
+    auth.data.auth.name = str_from_cstr(c->user_name);
     auth.data.auth.purpose = purpose;
-    memcpy(auth.data.auth.token, t->token, sizeof(t->token));
+    auth.data.auth.method = net_proto_method(c->method);
+    memcpy(auth.data.auth.token, c->token, sizeof(c->token));
+    auth.data.auth.password = str_make(c->password, c->password_len);
+    auth.data.auth.has_legacy_token = c->has_legacy_token;
+    memcpy(auth.data.auth.legacy_token, c->legacy_token, sizeof(c->legacy_token));
     ErrCode err = link_send_packet(link, &auth);
-    crypto_wipe(auth.data.auth.token, sizeof(auth.data.auth.token));
+    crypto_wipe(&auth, sizeof(auth));
     if (err != ERR_OK) {
         LOG_ERROR("could not queue AUTH: %s", err_str(err));
     }
     return err;
 }
 
-static void on_secured(void *ctx, const char safety_code[CRYPTO_SAFETY_CODE_CHARS]) {
+// Trust on first use: the first hub identity is accepted and pinned; any
+// later handshake must present the same key, or nothing secret is sent.
+ErrCode net_check_identity(Transport *t, const LinkPeer *peer, bool *out_is_new) {
+    *out_is_new = false;
+    if (!peer->has_identity) {
+        return ERR_CRYPTO;  // The link layer requires one; defensive.
+    }
+    NetCredentials *c = &t->creds;
+    if (!c->has_pinned_identity) {
+        memcpy(c->pinned_identity, peer->identity, sizeof(c->pinned_identity));
+        c->has_pinned_identity = true;
+        *out_is_new = true;
+        return ERR_OK;
+    }
+    if (!crypto_bytes_equal(c->pinned_identity, peer->identity, sizeof(c->pinned_identity))) {
+        LOG_WARN("hub identity key changed: refusing to sign in");
+        t->should_reconnect = false;
+        return ERR_IDENTITY_CHANGED;
+    }
+    return ERR_OK;
+}
+
+static ErrCode on_secured(void *ctx, const LinkPeer *peer) {
     Transport *t = ctx;
+    bool is_new = false;
+    ErrCode err = net_check_identity(t, peer, &is_new);
+    if (err != ERR_OK) {
+        return err;
+    }
     NetEvent evt = {0};
     evt.type = NET_EVT_SECURED;
-    memcpy(evt.data.secured.safety_code, safety_code, CRYPTO_SAFETY_CODE_CHARS);
+    memcpy(evt.data.secured.safety_code, peer->safety_code, CRYPTO_SAFETY_CODE_CHARS);
+    memcpy(evt.data.secured.identity, peer->identity, sizeof(evt.data.secured.identity));
+    auth_identity_fingerprint(peer->identity, evt.data.secured.fingerprint);
+    evt.data.secured.is_new_identity = is_new;
     net_emit(t, &evt);
-    net_send_auth(t, t->link, PROTO_AUTH_CHAT);
+    return net_send_auth(t, t->link, PROTO_AUTH_CHAT);
+}
+
+// The password has done its job (or failed): never keep it around.
+static void net_forget_password(Transport *t) {
+    crypto_wipe(t->creds.password, sizeof(t->creds.password));
+    t->creds.password_len = 0;
+    crypto_wipe(t->creds.legacy_token, sizeof(t->creds.legacy_token));
+    t->creds.has_legacy_token = false;
 }
 
 static void on_welcome(Transport *t, const Packet *p, NetEvent *evt) {
@@ -258,10 +354,21 @@ static void on_welcome(Transport *t, const Packet *p, NetEvent *evt) {
     evt->data.welcome.has_new_token = p->data.welcome.has_token;
     if (p->data.welcome.has_token) {
         // Keep it for reconnects, and hand a copy to the app to persist.
-        memcpy(t->token, p->data.welcome.token, sizeof(t->token));
-        t->has_token = true;
-        memcpy(evt->data.welcome.token, p->data.welcome.token, sizeof(t->token));
+        memcpy(t->creds.token, p->data.welcome.token, sizeof(t->creds.token));
+        t->creds.method = NET_AUTH_TOKEN;
+        memcpy(evt->data.welcome.token, p->data.welcome.token, sizeof(t->creds.token));
     }
+    net_forget_password(t);
+}
+
+static void on_profile(const Packet *p, NetEvent *evt) {
+    evt->type = NET_EVT_PROFILE;
+    evt->data.profile.user_id = p->data.profile.user_id;
+    evt->data.profile.revision = p->data.profile.revision;
+    net_copy_field(evt->data.profile.display_name, p->data.profile.display_name);
+    net_copy_field(evt->data.profile.status, p->data.profile.status);
+    net_copy_field(evt->data.profile.bio, p->data.profile.bio);
+    evt->data.profile.avatar = p->data.profile.avatar;
 }
 
 // Copies a validated name slice (len <= PROTO_MAX_NAME_BYTES) into a buffer.
@@ -298,6 +405,7 @@ static ErrCode on_server_error(Transport *t, const Packet *p, NetEvent *evt) {
     if (!t->is_authenticated) {
         // Retrying with the same credentials can only fail again.
         t->should_reconnect = false;
+        net_forget_password(t);
         return code;
     }
     return ERR_OK;
@@ -367,6 +475,12 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_REACTION:
         on_emoji_packet(p, &evt);
         break;
+    case PACKET_PROFILE:
+        on_profile(p, &evt);
+        break;
+    case PACKET_SET_PROFILE:
+    case PACKET_SET_AVATAR:
+    case PACKET_SIGN_OUT:
     case PACKET_REACT:
     case PACKET_EMOTE_ADD:
     case PACKET_AUTH:
@@ -428,6 +542,19 @@ static Packet command_to_packet(const NetCommand *cmd) {
         p.data.react.name = str_from_cstr(cmd->data.react.name);
         p.data.react.is_add = cmd->data.react.is_add;
         break;
+    case NET_CMD_SET_PROFILE:
+        p.type = PACKET_SET_PROFILE;
+        p.data.set_profile.display_name = str_from_cstr(cmd->data.set_profile.display_name);
+        p.data.set_profile.status = str_from_cstr(cmd->data.set_profile.status);
+        p.data.set_profile.bio = str_from_cstr(cmd->data.set_profile.bio);
+        break;
+    case NET_CMD_CLEAR_AVATAR:
+        p.type = PACKET_SET_AVATAR;
+        p.data.set_avatar.has_avatar = false;
+        break;
+    case NET_CMD_SIGN_OUT:
+        p.type = PACKET_SIGN_OUT;
+        break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
@@ -464,7 +591,16 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_INVITE:
     case NET_CMD_SYNC:
     case NET_CMD_REACT:
+    case NET_CMD_SET_PROFILE:
+    case NET_CMD_CLEAR_AVATAR:
         command_send_packet(t, cmd);
+        break;
+    case NET_CMD_SIGN_OUT:
+        // The hub revokes the session and closes the link; we must not
+        // come back with the now-dead token.
+        command_send_packet(t, cmd);
+        t->should_reconnect = false;
+        crypto_wipe(t->creds.token, sizeof(t->creds.token));
         break;
     case NET_CMD_DISCONNECT:
         t->should_reconnect = false;
@@ -646,13 +782,24 @@ static void transport_free(Transport *t) {
     transport_close_fd(&t->connect_fd);
     link_destroy(&t->link);
     transfer_free(t);
-    crypto_wipe(t->token, sizeof(t->token));
+    net_credentials_wipe(&t->creds);
     free(t);
 }
 
-ErrCode transport_start(StrSlice user_name, const uint8_t token[PROTO_TOKEN_BYTES],
-                        NetWakeFn wake_fn, void *wake_userdata, Transport **out_transport) {
-    if (out_transport == NULL || !proto_user_name_is_valid(user_name)) {
+static bool net_credentials_are_valid(const NetCredentials *c) {
+    if (c == NULL || memchr(c->user_name, '\0', sizeof(c->user_name)) == NULL ||
+        !proto_user_name_is_valid(str_from_cstr(c->user_name))) {
+        return false;
+    }
+    if (c->method == NET_AUTH_TOKEN) {
+        return true;
+    }
+    return c->password_len <= PASSWORD_MAX_BYTES && password_is_valid(str_make(c->password, c->password_len));
+}
+
+ErrCode transport_start(const NetCredentials *credentials, NetWakeFn wake_fn, void *wake_userdata,
+                        Transport **out_transport) {
+    if (out_transport == NULL || !net_credentials_are_valid(credentials)) {
         return ERR_INVALID_ARG;
     }
     Transport *t = calloc(1, sizeof(*t));
@@ -665,12 +812,7 @@ ErrCode transport_start(StrSlice user_name, const uint8_t token[PROTO_TOKEN_BYTE
     t->wake_fn = wake_fn;
     t->wake_userdata = wake_userdata;
     transfer_init(t);
-    memcpy(t->user_name, user_name.ptr, user_name.len);
-    t->user_name_len = user_name.len;
-    if (token != NULL) {
-        memcpy(t->token, token, PROTO_TOKEN_BYTES);
-        t->has_token = true;
-    }
+    t->creds = *credentials;
     atomic_init(&t->should_stop, false);
 
     ErrCode err = queue_create(COMMAND_QUEUE_CAPACITY, sizeof(NetCommand), &t->commands);

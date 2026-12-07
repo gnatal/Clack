@@ -10,6 +10,11 @@
 //   * Rate limiting, presence, and hostile raw-socket clients.
 //   * Attachments (Part 3): upload/download over the data link, digest
 //     verification, proof of possession and membership-based access.
+//   * Accounts and profiles (Part 5): register/login with passwords, signed
+//     expiring tokens (tampered and expired ones are refused), lockout after
+//     repeated wrong passwords, sign-out revocation, hub identity pinning,
+//     live profile updates, and avatar cache invalidation by content digest
+//     (unchanged avatars keep their digest; metadata is stripped).
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -26,6 +31,7 @@
 #include "core/emoji_data.h"
 #include "crypto/crypto.h"
 #include "hub.h"
+#include "media/avatar.h"
 #include "net/link.h"
 #include "net/transport.h"
 #include "test_util.h"
@@ -36,6 +42,8 @@
 #define LOAD_CHANNELS     5u
 #define LOAD_PER_CHANNEL  10u   // Messages each client posts to each channel.
 #define BACKFILL_MESSAGES 600u  // More than two SYNC pages.
+// Every test account uses this password unless a test says otherwise.
+#define TEST_PASSWORD     "correct horse battery"
 
 // ===========================================================================
 // Hub runner
@@ -46,6 +54,7 @@ typedef struct {
     pthread_t thread;
     uint16_t port;
     char blob_dir[256];
+    int64_t session_ttl_ms;  // 0 = the hub default; set before runner_start.
 } HubRunner;
 
 static void *hub_thread_main(void *arg) {
@@ -82,6 +91,11 @@ static bool runner_start(HubRunner *r, uint32_t burst, uint32_t per_second) {
     config.blob_dir = r->blob_dir;
     config.user_rate.burst = burst;
     config.user_rate.per_second = per_second;
+    // Cheap Argon2id and no registration throttle: tests create many accounts.
+    config.password_cost = AUTH_COST_MIN;
+    config.session_ttl_ms = r->session_ttl_ms;
+    config.register_rate.burst = 1000;
+    config.register_rate.per_second = 1000;
     if (hub_create(&config, &r->hub) != ERR_OK) {
         return false;
     }
@@ -117,6 +131,20 @@ typedef struct {
     uint64_t user_id;
     bool has_token;
     uint8_t token[PROTO_TOKEN_BYTES];
+    // Part 5: how to sign in when there is no token.
+    char password[PASSWORD_MAX_BYTES + 1];
+    bool is_registered;       // LOGIN instead of REGISTER.
+    bool has_identity;        // The hub key pinned on first contact.
+    uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES];
+    uint32_t new_identities;  // SECURED events that reported a first-use key.
+    ErrCode last_disconnect_reason;
+    // Profiles: the last one seen for watch_profile_id.
+    uint64_t watch_profile_id;
+    uint32_t profiles_seen;
+    uint64_t profile_rev;
+    char display_name[PROFILE_MAX_DISPLAY_NAME_BYTES + 1];
+    char status[PROFILE_MAX_STATUS_BYTES + 1];
+    AvatarPair avatar;
     Tracked channels[MAX_TRACKED];
     size_t channel_count;
     uint32_t error_count;
@@ -242,21 +270,44 @@ static void client_on_sync_done(Client *c, const NetEvent *evt) {
 static void client_on_disconnect(Client *c, const NetEvent *evt) {
     c->disconnects++;
     c->last_will_retry = evt->data.disconnected.will_retry;
+    c->last_disconnect_reason = evt->data.disconnected.reason;
     for (size_t i = 0; i < c->channel_count; i++) {
         c->channels[i].is_syncing = false;
         c->channels[i].is_synced = false;
     }
 }
 
+static void client_on_secured(Client *c, const NetEvent *evt) {
+    if (evt->data.secured.is_new_identity) {
+        c->new_identities++;
+        c->has_identity = true;
+        memcpy(c->identity, evt->data.secured.identity, sizeof(c->identity));
+    }
+}
+
+static void client_on_profile(Client *c, const NetEvent *evt) {
+    if (evt->data.profile.user_id != c->watch_profile_id) {
+        return;
+    }
+    c->profiles_seen++;
+    c->profile_rev = evt->data.profile.revision;
+    memcpy(c->display_name, evt->data.profile.display_name, sizeof(c->display_name));
+    memcpy(c->status, evt->data.profile.status, sizeof(c->status));
+    c->avatar = evt->data.profile.avatar;
+}
+
 static void client_on_event(Client *c, NetEvent *evt) {
     switch (evt->type) {
     case NET_EVT_WELCOME:
         c->user_id = evt->data.welcome.user_id;
+        c->is_registered = true;
         if (evt->data.welcome.has_new_token) {
             memcpy(c->token, evt->data.welcome.token, sizeof(c->token));
             c->has_token = true;
         }
         break;
+    case NET_EVT_SECURED:      client_on_secured(c, evt); break;
+    case NET_EVT_PROFILE:      client_on_profile(c, evt); break;
     case NET_EVT_USER:
         if (evt->data.user.user_id == c->watch_user_id) {
             c->watch_online = evt->data.user.is_online ? 1 : 0;
@@ -304,7 +355,6 @@ static void client_on_event(Client *c, NetEvent *evt) {
             c->reactions_active--;
         }
         break;
-    case NET_EVT_SECURED:
     case NET_EVT_MEMBER:
     case NET_EVT_SEND_FAILED:
     case NET_EVT_TRANSFER_PROGRESS:
@@ -320,9 +370,22 @@ static void client_pump(Client *c) {
     }
 }
 
+// Token if we have one, else LOGIN (known account) or REGISTER (new one).
 static void client_connect(Client *c, uint16_t port) {
-    const uint8_t *token = c->has_token ? c->token : NULL;
-    CHECK(transport_start(str_from_cstr(c->name), token, NULL, NULL, &c->transport) == ERR_OK);
+    NetCredentials creds = {0};
+    snprintf(creds.user_name, sizeof(creds.user_name), "%s", c->name);
+    if (c->has_token) {
+        creds.method = NET_AUTH_TOKEN;
+        memcpy(creds.token, c->token, sizeof(creds.token));
+    } else {
+        creds.method = c->is_registered ? NET_AUTH_LOGIN : NET_AUTH_REGISTER;
+        creds.password_len = strlen(c->password);
+        memcpy(creds.password, c->password, creds.password_len);
+    }
+    creds.has_pinned_identity = c->has_identity;
+    memcpy(creds.pinned_identity, c->identity, sizeof(creds.pinned_identity));
+    CHECK(transport_start(&creds, NULL, NULL, &c->transport) == ERR_OK);
+    net_credentials_wipe(&creds);
     NetCommand cmd = {0};
     cmd.type = NET_CMD_CONNECT;
     snprintf(cmd.data.connect.host, sizeof(cmd.data.connect.host), "127.0.0.1");
@@ -333,6 +396,7 @@ static void client_connect(Client *c, uint16_t port) {
 static void client_init(Client *c, const char *name) {
     memset(c, 0, sizeof(*c));
     snprintf(c->name, sizeof(c->name), "%s", name);
+    snprintf(c->password, sizeof(c->password), "%s", TEST_PASSWORD);
     c->watch_online = -1;
 }
 
@@ -421,32 +485,175 @@ static bool cond_disconnected(Client *cs, size_t n, const void *arg) {
 // Tests
 // ===========================================================================
 
-static void test_tokens_protect_names(void) {
+static bool cond_refused_or_welcomed(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    (void)arg;
+    return cs[0].user_id != 0 || (cs[0].disconnects > 0 && !cs[0].last_will_retry);
+}
+
+// Connects a client and waits until it is welcomed or refused for good.
+static void attempt(Client *c, uint16_t port) {
+    client_connect(c, port);
+    CHECK(wait_for(c, 1, cond_refused_or_welcomed, NULL));
+}
+
+// One sign-in attempt with these credentials; returns the refusal (ERR_OK
+// when welcomed). Copies token and pin back so later attempts can use them.
+static ErrCode try_sign_in(uint16_t port, const char *name, const char *password, bool is_register,
+                           Client *keep) {
+    Client c = {0};
+    client_init(&c, name);
+    snprintf(c.password, sizeof(c.password), "%s", password);
+    c.is_registered = !is_register;
+    client_connect(&c, port);
+    CHECK(wait_for(&c, 1, cond_refused_or_welcomed, NULL));
+    ErrCode result = (c.user_id != 0) ? ERR_OK : c.last_error;
+    if (keep != NULL) {
+        *keep = c;
+        keep->transport = NULL;
+    }
+    client_stop(&c);
+    return result;
+}
+
+static void test_register_and_login(void) {
     HubRunner hub = {0};
     CHECK(runner_start(&hub, 100, 100));
     Client alice = {0};
-    client_init(&alice, "alice");
-    client_connect(&alice, hub.port);
-    CHECK(wait_for(&alice, 1, cond_all_welcomed, NULL));
-    CHECK(alice.has_token);  // First login: server issued a token.
-    client_stop(&alice);
+    CHECK(try_sign_in(hub.port, "alice", TEST_PASSWORD, true, &alice) == ERR_OK);
+    CHECK(alice.has_token && alice.user_id != 0);  // REGISTER issued a session token.
+    CHECK(alice.new_identities == 1);              // First contact: the hub key was reported for pinning.
 
-    Client thief = {0};  // Same name, no token.
-    client_init(&thief, "alice");
-    client_connect(&thief, hub.port);
-    CHECK(wait_for(&thief, 1, cond_disconnected, NULL));
-    CHECK(thief.last_error == ERR_NAME_TAKEN && !thief.last_will_retry && thief.user_id == 0);
-    client_stop(&thief);
+    // The name is taken; registering it again never touches the account.
+    CHECK(try_sign_in(hub.port, "alice", "another password", true, NULL) == ERR_NAME_TAKEN);
+    // Wrong password and unknown account get the same answer.
+    CHECK(try_sign_in(hub.port, "alice", "wrong password!", false, NULL) == ERR_AUTH_FAILED);
+    CHECK(try_sign_in(hub.port, "nobody", TEST_PASSWORD, false, NULL) == ERR_AUTH_FAILED);
+    // The right password signs in as the same account, with a fresh token.
+    Client again = {0};
+    CHECK(try_sign_in(hub.port, "alice", TEST_PASSWORD, false, &again) == ERR_OK);
+    CHECK(again.user_id == alice.user_id && again.has_token);
+    CHECK(memcmp(again.token, alice.token, PROTO_TOKEN_BYTES) != 0);
 
-    Client forger = {0};  // Same name, wrong token.
+    // A forged token is refused.
+    Client forger = {0};
     client_init(&forger, "alice");
     forger.has_token = true;
-    memset(forger.token, 0x5A, sizeof(forger.token));
-    client_connect(&forger, hub.port);
-    CHECK(wait_for(&forger, 1, cond_disconnected, NULL));
-    CHECK(forger.last_error == ERR_AUTH_FAILED && forger.user_id == 0);
+    crypto_random_bytes(forger.token, sizeof(forger.token));
+    attempt(&forger, hub.port);
+    CHECK(forger.last_error == ERR_AUTH_FAILED && forger.user_id == 0 && !forger.last_will_retry);
     client_stop(&forger);
     runner_stop(&hub);
+}
+
+// Repeated wrong passwords lock the account for a while, even against the
+// right password; the lock is per account, not per connection.
+static void test_login_lockout(void) {
+    HubRunner hub = {0};
+    CHECK(runner_start(&hub, 100, 100));
+    CHECK(try_sign_in(hub.port, "carol", TEST_PASSWORD, true, NULL) == ERR_OK);
+    for (int i = 0; i < 6; i++) {
+        CHECK(try_sign_in(hub.port, "carol", "not her password", false, NULL) == ERR_AUTH_FAILED);
+    }
+    CHECK(try_sign_in(hub.port, "carol", TEST_PASSWORD, false, NULL) == ERR_RATE_LIMITED);
+    sleep_ms(2200);  // The first lock lasts 2 s.
+    CHECK(try_sign_in(hub.port, "carol", TEST_PASSWORD, false, NULL) == ERR_OK);
+    runner_stop(&hub);
+}
+
+// Tokens are signed and expire: any changed byte, or an expired token, is refused.
+static void test_tokens_tampered_and_expired(void) {
+    HubRunner hub = {.session_ttl_ms = 1500};
+    CHECK(runner_start(&hub, 100, 100));
+    Client alice = {0};
+    CHECK(try_sign_in(hub.port, "alice", TEST_PASSWORD, true, &alice) == ERR_OK);
+    for (size_t i = 0; i < PROTO_TOKEN_BYTES; i += 9) {
+        Client tampered = alice;
+        tampered.user_id = 0;
+        tampered.disconnects = 0;
+        tampered.token[i] ^= 0x01;
+        attempt(&tampered, hub.port);
+        CHECK(tampered.user_id == 0 && tampered.last_error == ERR_AUTH_FAILED);
+        client_stop(&tampered);
+    }
+    Client fresh = alice;  // The untouched token works before it expires.
+    fresh.user_id = 0;
+    attempt(&fresh, hub.port);
+    CHECK(fresh.user_id == alice.user_id);
+    client_stop(&fresh);
+
+    sleep_ms(1700);
+    Client late = alice;
+    late.user_id = 0;
+    late.disconnects = 0;
+    attempt(&late, hub.port);
+    CHECK(late.user_id == 0 && late.last_error == ERR_SESSION_EXPIRED);
+    client_stop(&late);
+    runner_stop(&hub);
+}
+
+// Signing out revokes the session on the hub: every connection that used it
+// is closed and the token stops working; other sessions are unaffected.
+static void test_sign_out_revokes_session(void) {
+    HubRunner hub = {0};
+    CHECK(runner_start(&hub, 100, 100));
+    Client cs[2] = {0};
+    CHECK(try_sign_in(hub.port, "dave", TEST_PASSWORD, true, &cs[0]) == ERR_OK);
+    cs[1] = cs[0];  // A second connection with the same token.
+    cs[0].user_id = 0;
+    client_connect(&cs[0], hub.port);
+    client_connect(&cs[1], hub.port);
+    CHECK(wait_for(cs, 2, cond_all_welcomed, NULL));
+    Client other = {0};  // A separate password sign-in: its own session.
+    CHECK(try_sign_in(hub.port, "dave", TEST_PASSWORD, false, &other) == ERR_OK);
+
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_SIGN_OUT;
+    client_command(&cs[0], &cmd);
+    CHECK(wait_for(&cs[1], 1, cond_disconnected, NULL));
+    client_stop(&cs[0]);
+    client_stop(&cs[1]);
+
+    Client reuse = cs[1];
+    reuse.user_id = 0;
+    reuse.disconnects = 0;
+    attempt(&reuse, hub.port);
+    CHECK(reuse.user_id == 0 && reuse.last_error == ERR_AUTH_FAILED);
+    client_stop(&reuse);
+
+    other.user_id = 0;
+    attempt(&other, hub.port);
+    CHECK(other.user_id != 0);
+    client_stop(&other);
+    runner_stop(&hub);
+}
+
+// A client that pinned one hub's key refuses a different hub at that address
+// before sending any credential, and stops retrying.
+static void test_hub_identity_is_pinned(void) {
+    HubRunner first = {0};
+    CHECK(runner_start(&first, 100, 100));
+    Client alice = {0};
+    CHECK(try_sign_in(first.port, "alice", TEST_PASSWORD, true, &alice) == ERR_OK);
+    CHECK(alice.has_identity);
+    Client back = alice;  // Same hub again: the pin matches, not "new".
+    back.user_id = 0;
+    back.new_identities = 0;
+    attempt(&back, first.port);
+    CHECK(back.user_id == alice.user_id && back.new_identities == 0);
+    client_stop(&back);
+    runner_stop(&first);
+
+    HubRunner impostor = {0};  // A fresh hub has a fresh identity key.
+    CHECK(runner_start(&impostor, 100, 100));
+    Client fooled = alice;
+    fooled.user_id = 0;
+    fooled.disconnects = 0;
+    attempt(&fooled, impostor.port);
+    CHECK(fooled.user_id == 0 && fooled.last_disconnect_reason == ERR_IDENTITY_CHANGED);
+    CHECK(!fooled.last_will_retry);
+    client_stop(&fooled);
+    runner_stop(&impostor);
 }
 
 // Full reclaim flow on a fresh hub, keeping the token in one Client struct.
@@ -777,7 +984,7 @@ static void test_packets_before_auth_are_rejected(uint16_t port) {
     int fd = raw_connect(port);
     CHECK(fd >= 0 && link_configure_socket(fd) == ERR_OK);
     Link *link = NULL;
-    CHECK(link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, 64 * 1024, link_now_ms(), &link) ==
+    CHECK(link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, NULL, 64 * 1024, link_now_ms(), &link) ==
           ERR_OK);
     LinkHandlers handlers = {.on_secured = NULL, .on_packet = on_any_packet, .ctx = NULL};
     bool has_sent = false;
@@ -1100,12 +1307,17 @@ static ErrCode raw_on_packet(void *ctx, const Packet *p) {
     return ERR_OK;
 }
 
+// with_token false sends a made-up token instead of the real one.
 static void raw_send_auth(Link *link, const Client *who, ProtoAuthPurpose purpose, bool with_token) {
     Packet auth = {0};
     auth.type = PACKET_AUTH;
     auth.data.auth.name = str_from_cstr(who->name);
-    auth.data.auth.has_token = with_token && who->has_token;
-    memcpy(auth.data.auth.token, who->token, sizeof(auth.data.auth.token));
+    auth.data.auth.method = PROTO_AUTH_TOKEN;
+    if (with_token && who->has_token) {
+        memcpy(auth.data.auth.token, who->token, sizeof(auth.data.auth.token));
+    } else {
+        crypto_random_bytes(auth.data.auth.token, sizeof(auth.data.auth.token));
+    }
     auth.data.auth.purpose = purpose;
     CHECK(link_send_packet(link, &auth) == ERR_OK);
 }
@@ -1117,7 +1329,7 @@ static ErrCode raw_session(uint16_t port, const Client *who, ProtoAuthPurpose pu
     int fd = raw_connect(port);
     CHECK(fd >= 0 && link_configure_socket(fd) == ERR_OK);
     Link *link = NULL;
-    CHECK(link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, 128 * 1024, link_now_ms(), &link) ==
+    CHECK(link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, NULL, 128 * 1024, link_now_ms(), &link) ==
           ERR_OK);
     LinkHandlers handlers = {.on_secured = NULL, .on_packet = raw_on_packet, .ctx = ctx};
     bool has_authed = false;
@@ -1209,7 +1421,7 @@ static void test_data_link_rules(void) {
     RawCtx chat = {0};
     CHECK(raw_session(hub.port, &alice, PROTO_AUTH_CHAT, true, &get, &chat) == ERR_PEER_CLOSED);
 
-    // A data connection never registers anyone and needs the token.
+    // A data connection never registers anyone and needs a real token.
     RawCtx no_token = {0};
     raw_session(hub.port, &alice, PROTO_AUTH_DATA, false, NULL, &no_token);
     CHECK(!no_token.is_welcomed && no_token.has_error && no_token.error == PROTO_ERR_AUTH_FAILED);
@@ -1226,11 +1438,237 @@ static void test_data_link_rules(void) {
     runner_stop(&hub);
 }
 
+// --- Profiles and avatars (Part 5) --------------------------------------------
+
+// A w x h RGBA test picture: a gradient whose colors depend on `seed`.
+static uint8_t *make_png(uint8_t seed, uint32_t w, uint32_t h, size_t *out_len) {
+    uint8_t *pixels = malloc((size_t)w * h * 4u);
+    CHECK(pixels != NULL);
+    for (uint32_t y = 0; y < h; y++) {
+        for (uint32_t x = 0; x < w; x++) {
+            uint8_t *px = &pixels[((size_t)y * w + x) * 4u];
+            px[0] = (uint8_t)(x + seed);
+            px[1] = (uint8_t)(y * 2u + seed);
+            px[2] = (uint8_t)(seed * 3u);
+            px[3] = 255;
+        }
+    }
+    MediaImage image = {.pixels = pixels, .width = w, .height = h};
+    uint8_t *png = NULL;
+    CHECK(media_encode_png(&image, &png, out_len) == ERR_OK);
+    free(pixels);
+    return png;
+}
+
+// PNG chunk CRC (ISO 3309), only to build a well-formed test file.
+static uint32_t png_crc(const uint8_t *data, size_t len) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int k = 0; k < 8; k++) {
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+        }
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+
+static void put_be32(uint8_t *out, uint32_t v) {
+    out[0] = (uint8_t)(v >> 24);
+    out[1] = (uint8_t)(v >> 16);
+    out[2] = (uint8_t)(v >> 8);
+    out[3] = (uint8_t)v;
+}
+
+#define TEST_METADATA "GPS 48.8584N 2.2945E camera SN-0042"
+
+// Splices a tEXt metadata chunk (like EXIF in a photo) right after IHDR.
+static uint8_t *png_with_metadata(const uint8_t *png, size_t len, size_t *out_len) {
+    static const char body[] = "Comment\0" TEST_METADATA;
+    size_t body_len = sizeof(body) - 1u;
+    size_t chunk_len = 4u + 4u + body_len + 4u;
+    size_t ihdr_end = 8u + 25u;  // Signature, then IHDR (4 + 4 + 13 + 4).
+    uint8_t *out = bigbuf_alloc(len + chunk_len);
+    CHECK(out != NULL && len > ihdr_end);
+    memcpy(out, png, ihdr_end);
+    uint8_t *chunk = &out[ihdr_end];
+    put_be32(chunk, (uint32_t)body_len);
+    memcpy(&chunk[4], "tEXt", 4);
+    memcpy(&chunk[8], body, body_len);
+    put_be32(&chunk[8 + body_len], png_crc(&chunk[4], 4u + body_len));
+    memcpy(&out[ihdr_end + chunk_len], &png[ihdr_end], len - ihdr_end);
+    *out_len = len + chunk_len;
+    return out;
+}
+
+static bool bytes_contain(const uint8_t *hay, size_t len, const char *needle) {
+    size_t n = strlen(needle);
+    for (size_t i = 0; i + n <= len; i++) {
+        if (memcmp(&hay[i], needle, n) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void client_set_avatar(Client *c, const uint8_t *data, size_t len) {
+    Attachment att = make_attachment(data, len, "avatar.png");
+    uint8_t *copy = bigbuf_alloc(len);
+    CHECK(copy != NULL);
+    memcpy(copy, data, len);
+    NetCommand cmd = {0};
+    CHECK(net_command_make_avatar_upload(&att, &copy, &cmd) == ERR_OK);
+    client_command(c, &cmd);
+}
+
+static void client_set_profile(Client *c, const char *name, const char *status, const char *bio) {
+    NetCommand cmd = {0};
+    CHECK(net_command_make_set_profile(str_from_cstr(name), str_from_cstr(status), str_from_cstr(bio), &cmd) ==
+          ERR_OK);
+    client_command(c, &cmd);
+}
+
+// arg: const uint64_t * = the profile revision every client must have seen.
+static bool cond_profile_rev(Client *cs, size_t n, const void *arg) {
+    for (size_t i = 0; i < n; i++) {
+        if (cs[i].profile_rev < *(const uint64_t *)arg) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Downloads one rendition as bob and checks it against its digest.
+static void fetch_rendition(Client cs[2], const AvatarRef *ref, uint8_t **out, size_t *out_len) {
+    uint32_t before = cs[1].fetches_done + cs[1].fetches_failed;
+    Attachment att = {0};
+    memcpy(att.sha256, ref->sha256, sizeof(att.sha256));
+    att.size = ref->size;
+    client_fetch(&cs[1], &att);
+    uint32_t want = before + 1u;
+    CHECK(wait_for(cs, 2, cond_second_fetch_settled, &want));
+    *out = NULL;
+    if (cs[1].fetches_done + cs[1].fetches_failed != want || cs[1].fetched == NULL) {
+        return;
+    }
+    uint8_t sha[ATTACH_SHA256_BYTES];
+    crypto_sha256(bytes_make(cs[1].fetched, (size_t)cs[1].fetched_size), sha);
+    CHECK(memcmp(sha, ref->sha256, sizeof(sha)) == 0);
+    *out = cs[1].fetched;
+    *out_len = (size_t)cs[1].fetched_size;
+    cs[1].fetched = NULL;  // Ours now.
+}
+
+static void check_rendition(Client cs[2], const AvatarRef *ref, uint32_t px) {
+    uint8_t *png = NULL;
+    size_t len = 0;
+    fetch_rendition(cs, ref, &png, &len);
+    CHECK(png != NULL && len == ref->size);
+    if (png == NULL) {
+        return;
+    }
+    CHECK(!bytes_contain(png, len, TEST_METADATA));  // Metadata never survives.
+    MediaImage image = {0};
+    CHECK(media_decode_thumbnail(bytes_make(png, len), 4096, &image) == ERR_OK);
+    CHECK(image.width == px && image.height == px);
+    media_image_free(&image);
+    bigbuf_free(png);
+}
+
+static void test_profiles_reach_everyone(void) {
+    HubRunner hub = {0};
+    CHECK(runner_start(&hub, 100, 100));
+    Client cs[3];
+    connect_pair(cs, hub.port);
+    cs[0].watch_profile_id = cs[0].user_id;
+    cs[1].watch_profile_id = cs[0].user_id;
+    client_set_profile(&cs[0], "Alice \xE2\x9C\xBF", "busy", "Hello!\nSecond line.");
+    uint64_t rev = 2;  // Accounts start at revision 1 (empty profile).
+    CHECK(wait_for(cs, 2, cond_profile_rev, &rev));
+    CHECK(strcmp(cs[1].display_name, "Alice \xE2\x9C\xBF") == 0 && strcmp(cs[1].status, "busy") == 0);
+    CHECK(!cs[1].avatar.has_avatar);
+
+    // Someone connecting later gets it in the bootstrap.
+    client_init(&cs[2], "carol");
+    cs[2].watch_profile_id = cs[0].user_id;
+    client_connect(&cs[2], hub.port);
+    CHECK(wait_for(&cs[2], 1, cond_profile_rev, &rev));
+    CHECK(strcmp(cs[2].display_name, "Alice \xE2\x9C\xBF") == 0);
+    for (size_t i = 0; i < 3; i++) {
+        client_stop(&cs[i]);
+    }
+    runner_stop(&hub);
+}
+
+// Avatar changes are announced as new digests; unchanged ones keep theirs,
+// so clients (which cache by digest) download each picture exactly once.
+static void test_avatar_cache_invalidation(void) {
+    HubRunner hub = {0};
+    CHECK(runner_start(&hub, 100, 100));
+    Client cs[2];
+    connect_pair(cs, hub.port);
+    cs[0].watch_profile_id = cs[0].user_id;
+    cs[1].watch_profile_id = cs[0].user_id;
+
+    size_t plain_len = 0;
+    uint8_t *plain = make_png(7, 300, 200, &plain_len);
+    size_t photo_len = 0;
+    uint8_t *photo = png_with_metadata(plain, plain_len, &photo_len);
+    client_set_avatar(&cs[0], photo, photo_len);
+    uint64_t rev = 2;
+    CHECK(wait_for(cs, 2, cond_profile_rev, &rev) && cs[1].avatar.has_avatar);
+    AvatarPair first = cs[1].avatar;
+    CHECK(avatar_pair_equal(&first, &cs[0].avatar));
+    check_rendition(cs, &first.small, AVATAR_SMALL_PX);
+    check_rendition(cs, &first.large, AVATAR_LARGE_PX);
+
+    // A text-only change: new revision, same avatar digests (nothing to fetch).
+    client_set_profile(&cs[0], "", "out to lunch", "");
+    rev = 3;
+    CHECK(wait_for(cs, 2, cond_profile_rev, &rev) && avatar_pair_equal(&cs[1].avatar, &first));
+
+    // A new picture: new digests, and the old renditions are gone.
+    size_t other_len = 0;
+    uint8_t *other = make_png(99, 128, 128, &other_len);
+    client_set_avatar(&cs[0], other, other_len);
+    rev = 4;
+    CHECK(wait_for(cs, 2, cond_profile_rev, &rev) && cs[1].avatar.has_avatar);
+    CHECK(memcmp(cs[1].avatar.small.sha256, first.small.sha256, ATTACH_SHA256_BYTES) != 0);
+    CHECK(memcmp(cs[1].avatar.large.sha256, first.large.sha256, ATTACH_SHA256_BYTES) != 0);
+    uint8_t *gone = NULL;
+    size_t gone_len = 0;
+    fetch_rendition(cs, &first.small, &gone, &gone_len);
+    CHECK(gone == NULL && cs[1].last_fetch_error == ERR_NO_SUCH_BLOB);
+
+    // Something that is not a picture is refused and changes nothing.
+    uint8_t junk[3000];
+    crypto_random_bytes(junk, sizeof(junk));
+    uint32_t errors = cs[0].error_count + 1u;
+    client_set_avatar(&cs[0], junk, sizeof(junk));
+    CHECK(wait_for(cs, 1, cond_error_count, &errors) && cs[0].last_error == ERR_UNSUPPORTED_FORMAT);
+    CHECK(cs[1].profile_rev == 4);
+
+    NetCommand clear = {0};
+    clear.type = NET_CMD_CLEAR_AVATAR;
+    client_command(&cs[0], &clear);
+    rev = 5;
+    CHECK(wait_for(cs, 2, cond_profile_rev, &rev) && !cs[1].avatar.has_avatar);
+    bigbuf_free(plain);
+    bigbuf_free(photo);
+    bigbuf_free(other);
+    client_stop(&cs[0]);
+    client_stop(&cs[1]);
+    runner_stop(&hub);
+}
+
 int main(void) {
     if (crypto_init() != ERR_OK) {
         return 1;
     }
-    RUN_TEST(test_tokens_protect_names);
+    RUN_TEST(test_register_and_login);
+    RUN_TEST(test_login_lockout);
+    RUN_TEST(test_tokens_tampered_and_expired);
+    RUN_TEST(test_sign_out_revokes_session);
+    RUN_TEST(test_hub_identity_is_pinned);
     RUN_TEST(test_token_reclaims_identity);
     RUN_TEST(test_membership_is_enforced_server_side);
     RUN_TEST(test_presence);
@@ -1241,6 +1679,8 @@ int main(void) {
     RUN_TEST(test_data_link_rules);
     RUN_TEST(test_custom_emotes);
     RUN_TEST(test_reactions_toggle_and_backfill);
+    RUN_TEST(test_profiles_reach_everyone);
+    RUN_TEST(test_avatar_cache_invalidation);
     RUN_TEST(test_offline_client_backfills_without_duplicates);
     RUN_TEST(test_fifty_clients_five_channels);
     return test_finish("hub");

@@ -6,6 +6,7 @@
 
 #include "core/attachment.h"
 #include "core/err.h"
+#include "core/profile.h"
 #include "core/str.h"
 
 // The client's local cache of one hub account (schema: documentation/db_schema.md).
@@ -21,14 +22,31 @@
 #define DB_MAX_NAME_BYTES   32u    // Matches PROTO_MAX_NAME_BYTES.
 #define DB_MAX_BODY_BYTES   8192u  // Matches PROTO_MAX_TEXT_BYTES.
 #define DB_MAX_SERVER_BYTES 300u   // "host:port".
-#define DB_TOKEN_BYTES      32u
+#define DB_LEGACY_TOKEN_BYTES 32u   // Matches PROTO_LEGACY_TOKEN_BYTES.
+#define DB_IDENTITY_BYTES   32u    // Matches AUTH_IDENTITY_PUBLIC_BYTES.
 
 typedef struct DbContext DbContext;
 
 typedef struct {
     uint64_t id;
     StrSlice name;
+    // Part 5. Revision 0: no profile received yet. Re-validated when read.
+    uint64_t profile_rev;
+    StrSlice display_name;
+    StrSlice status;
+    StrSlice bio;
+    AvatarPair avatar;
 } DbUser;
+
+// A user's profile as the hub announced it (PACKET_PROFILE).
+typedef struct {
+    uint64_t user_id;
+    uint64_t revision;
+    char display_name[PROFILE_MAX_DISPLAY_NAME_BYTES + 1];
+    char status[PROFILE_MAX_STATUS_BYTES + 1];
+    char bio[PROFILE_MAX_BIO_BYTES + 1];
+    AvatarPair avatar;
+} DbProfile;
 
 typedef struct {
     uint64_t id;
@@ -59,12 +77,19 @@ typedef enum {
 
 // The account this file belongs to. A file is bound to one (server, user)
 // pair, because ids are only meaningful on the hub that issued them.
+//
+// Session tokens are NOT here: they live in the OS keychain (Part 5). The
+// only secret left is the random token a pre-v5 hub issued, kept until it
+// has been used once to set the account's first password, then cleared.
 typedef struct {
     char server[DB_MAX_SERVER_BYTES + 1];
     char user_name[DB_MAX_NAME_BYTES + 1];
     uint64_t user_id;              // 0 until the first WELCOME.
-    bool has_token;
-    uint8_t token[DB_TOKEN_BYTES];  // SECRET. Part 5 moves this to the OS keychain.
+    bool has_legacy_token;
+    uint8_t legacy_token[DB_LEGACY_TOKEN_BYTES];  // SECRET.
+    // The hub's identity key, pinned on first contact (trust on first use).
+    bool has_hub_identity;
+    uint8_t hub_identity[DB_IDENTITY_BYTES];
 } DbSession;
 
 // A custom emote (Part 4). Names are validated with emote_name_is_valid.
@@ -109,6 +134,8 @@ ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_
                           bool *out_is_new);
 // Only ever moves forward.
 ErrCode db_set_last_read(DbContext *db, uint64_t channel_id, uint64_t message_id);
+// Applied only if newer than the stored revision (and the user row exists).
+ErrCode db_set_profile(DbContext *db, const DbProfile *profile);
 
 // --- Reads ---
 ErrCode db_load_users(DbContext *db, DbUserVisitor visit, void *userdata);
@@ -134,6 +161,11 @@ ErrCode db_load_reactions(DbContext *db, uint64_t channel_id, uint64_t first_id,
 // --- Session ---
 // ERR_NOT_FOUND when the file has no session yet.
 ErrCode db_load_session(DbContext *db, DbSession *out_session);
+// Writes every field: a session saved without its legacy token clears it,
+// and one saved without an identity keeps the pinned one (never unpinned
+// by accident; see db_forget_hub_identity).
 ErrCode db_save_session(DbContext *db, const DbSession *session);
+// The person chose to trust a hub whose key changed.
+ErrCode db_forget_hub_identity(DbContext *db);
 
 #endif
