@@ -223,3 +223,9 @@ old token, which is then deleted from the local database.
   neither does the client cache. Transfers restart from zero after a
   dropped connection. One file plays at a time. See
   [`documentation/media_pipeline.md`](documentation/media_pipeline.md#7-known-limitations).
+
+## License
+
+Clack is released under the [MIT License](LICENSE). The vendored
+[`third_party/clay.h`](third_party/clay.h) keeps its own zlib/libpng
+license, stated at the end of that file.
