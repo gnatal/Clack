@@ -4,3 +4,7 @@ build-*/
 *.db-wal
 *.db-shm
 .DS_Store
+
+# Runtime data from running a hub or client in the repo root
+clack-server-blobs/
+*.db-media/
