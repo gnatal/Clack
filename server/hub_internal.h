@@ -20,7 +20,8 @@
 // Capacity limits. Every table is allocated once at startup, so memory use is
 // bounded and known up front.
 #define HUB_MAX_USERS          16384u
-#define HUB_MAX_CHANNELS       1024u
+// Channels and DMs share this table (v6): one DM per pair that ever talked.
+#define HUB_MAX_CHANNELS       4096u
 #define HUB_MAX_CONNS          1000u
 #define HUB_CHANNEL_BITS       (HUB_MAX_CHANNELS / 8u)
 #define HUB_DEFAULT_CHANNEL    "general"
@@ -41,6 +42,7 @@
 // signing in on a 21st device signs the oldest one out.
 #define HUB_MAX_SESSIONS_PER_USER  20u
 #define HUB_DEFAULT_SESSION_TTL_MS (30ll * 24 * 60 * 60 * 1000)
+#define HUB_RESET_CODE_TTL_MS      (60ll * 60 * 1000)  // An operator's reset code lasts an hour.
 // Wrong passwords before an account starts to be locked out; each further
 // failure doubles the lock, up to HUB_MAX_LOGIN_LOCK_MS.
 #define HUB_FREE_LOGIN_FAILURES    5u
@@ -79,8 +81,12 @@ typedef struct {
 
 typedef struct {
     uint64_t id;
-    char name[PROTO_MAX_NAME_BYTES + 1];
+    char name[PROTO_MAX_NAME_BYTES + 1];  // Empty for a DM.
     size_t name_len;
+    // Direct messages (v6): exactly these two users (lower id first; equal
+    // for notes to self) are its members, forever. Nobody can be invited.
+    bool is_dm;
+    uint64_t dm_user_ids[2];
 } HubChannel;
 
 typedef struct {
@@ -175,6 +181,10 @@ bool hub_is_member(const Hub *hub, int32_t user_index, int32_t channel_index);
 ErrCode hub_append_user(Hub *hub, uint64_t id, StrSlice name, const uint8_t *token_hash,
                         int32_t *out_index);
 ErrCode hub_append_channel(Hub *hub, uint64_t id, StrSlice name, int32_t *out_index);
+// Both users must exist; lo <= hi.
+ErrCode hub_append_dm_channel(Hub *hub, uint64_t id, uint64_t lo, uint64_t hi, int32_t *out_index);
+// The DM between two users (any order), or -1.
+int32_t hub_find_dm(const Hub *hub, uint64_t user_a, uint64_t user_b);
 
 // --- Outbound helpers (hub_proto.c) ---
 // Queues a packet; a full buffer marks the connection as a slow consumer.

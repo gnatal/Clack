@@ -1,6 +1,7 @@
 #include "ui/components/channel_header.h"
 
 #include "ui/clay_util.h"
+#include "ui/components/avatar.h"
 #include "ui/theme.h"
 #include "ui/view.h"
 
@@ -46,6 +47,31 @@ static void channel_header_title(const AppState *state, const DirChannel *channe
     }
 }
 
+// Direct messages: the person's avatar and name, then their status (or
+// their @name and presence).
+static void channel_header_dm_title(const AppState *state, const DirChannel *channel, Arena *frame) {
+    const DirUser *peer = ui_dm_peer(state, channel);
+    CLAY({.layout = {.childGap = THEME_PAD_S + 2, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+        if (peer != NULL) {
+            avatar_view(state, peer, 30.0f, false, frame);
+        }
+        CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 1}}) {
+            CLAY_TEXT(clay_str(ui_channel_title(state, channel, frame)), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_BOLD,
+                .fontSize = FONT_SIZE_BODY,
+                .textColor = THEME_TEXT,
+            }));
+            // No `return` in here: CLAY() blocks must run to their end.
+            if (peer != NULL && peer->status[0] != '\0') {
+                channel_header_small(str_from_cstr(peer->status));
+            } else if (peer != NULL) {
+                channel_header_small(
+                    ui_frame_format(frame, "@%s  -  %s", peer->name, peer->is_online ? "online" : "offline"));
+            }
+        }
+    }
+}
+
 void channel_header_layout(const AppState *state, Arena *frame) {
     const DirChannel *channel = app_active_channel(state);
     CLAY({
@@ -58,7 +84,9 @@ void channel_header_layout(const AppState *state, Arena *frame) {
         },
         .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
     }) {
-        if (channel != NULL) {
+        if (channel != NULL && channel->dm_peer_id != 0) {
+            channel_header_dm_title(state, channel, frame);
+        } else if (channel != NULL) {
             channel_header_title(state, channel, frame);
         } else {
             channel_header_small(str_from_cstr("Waiting for channels from the server..."));
@@ -68,8 +96,8 @@ void channel_header_layout(const AppState *state, Arena *frame) {
         if (state->safety_code[0] != '\0') {
             channel_header_small(ui_frame_format(frame, "Safety %s", state->safety_code));
         }
-        if (channel != NULL) {
-            channel_header_invite_button();
+        if (channel != NULL && channel->dm_peer_id == 0) {
+            channel_header_invite_button();  // DMs stay between two people.
         }
     }
 }

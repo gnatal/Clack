@@ -2,8 +2,9 @@
 
 The hub is described in [`server_architecture.md`](server_architecture.md),
 the wire format in [`protocol_v2.md`](protocol_v2.md) and
-[`protocol_v3.md`](protocol_v3.md), [`protocol_v4.md`](protocol_v4.md) and
-[`protocol_v5.md`](protocol_v5.md), accounts, the keychain, hub identity
+[`protocol_v3.md`](protocol_v3.md), [`protocol_v4.md`](protocol_v4.md),
+[`protocol_v5.md`](protocol_v5.md) and [`protocol_v6.md`](protocol_v6.md)
+(direct messages), accounts, the keychain, hub identity
 pinning and avatar caching in [`auth_and_profiles.md`](auth_and_profiles.md),
 both databases in [`db_schema.md`](db_schema.md), attachments (worker
 decoding, caches, playback, codecs) in [`media_pipeline.md`](media_pipeline.md),

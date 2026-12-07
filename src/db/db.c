@@ -10,7 +10,7 @@
 
 // Bump DB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define DB_SCHEMA_VERSION 5
+#define DB_SCHEMA_VERSION 6
 
 // v1 (Part 1): one peer-to-peer history table.
 static const char *const DB_SCHEMA_V1 =
@@ -112,9 +112,17 @@ static const char *const DB_SCHEMA_V5 =
     "ALTER TABLE session ADD COLUMN hub_identity BLOB;"
     "PRAGMA user_version = 5;";
 
+// v6 (protocol v6): direct messages. dm_peer_id is the other person (our
+// own id for notes to self); 0 for a #channel. A DM row has an empty name:
+// the sidebar shows the peer's name, which can change.
+static const char *const DB_SCHEMA_V6 =
+    "ALTER TABLE channels ADD COLUMN dm_peer_id INTEGER NOT NULL DEFAULT 0;"
+    "PRAGMA user_version = 6;";
+
 typedef enum {
     DB_STMT_UPSERT_USER,
     DB_STMT_UPSERT_CHANNEL,
+    DB_STMT_UPSERT_DM,
     DB_STMT_INSERT_MEMBER,
     DB_STMT_INSERT_MESSAGE,
     DB_STMT_SET_LAST_READ,
@@ -145,6 +153,8 @@ static const char *const DB_SQL[DB_STMT_COUNT] = {
                             "ON CONFLICT(id) DO UPDATE SET name = excluded.name;",
     [DB_STMT_UPSERT_CHANNEL] = "INSERT INTO channels (id, name) VALUES (?1, ?2) "
                                "ON CONFLICT(id) DO UPDATE SET name = excluded.name;",
+    [DB_STMT_UPSERT_DM] = "INSERT INTO channels (id, name, dm_peer_id) VALUES (?1, '', ?2) "
+                          "ON CONFLICT(id) DO UPDATE SET name = '', dm_peer_id = excluded.dm_peer_id;",
     [DB_STMT_INSERT_MEMBER] =
         "INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?1, ?2);",
     [DB_STMT_INSERT_MESSAGE] =
@@ -162,7 +172,8 @@ static const char *const DB_SQL[DB_STMT_COUNT] = {
         "  COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.channel_id = c.id), 0),"
         "  (SELECT COUNT(*) FROM messages m WHERE m.channel_id = c.id"
         "     AND m.id > c.last_read_message_id AND m.author_id != ?1),"
-        "  COALESCE((SELECT MAX(r.seq) FROM reactions r WHERE r.channel_id = c.id), 0) "
+        "  COALESCE((SELECT MAX(r.seq) FROM reactions r WHERE r.channel_id = c.id), 0),"
+        "  c.dm_peer_id "
         "FROM channels c ORDER BY c.name;",
     [DB_STMT_LOAD_MEMBERS] = "SELECT channel_id, user_id FROM channel_members;",
     // Newest-first subqueries, re-sorted so callers always see ascending ids.
@@ -272,6 +283,9 @@ static ErrCode db_migrate(DbContext *db) {
     }
     if (err == ERR_OK && version < 5) {
         err = db_apply_step(db, DB_SCHEMA_V5);
+    }
+    if (err == ERR_OK && version < 6) {
+        err = db_apply_step(db, DB_SCHEMA_V6);
     }
     return err;
 }
@@ -453,6 +467,18 @@ ErrCode db_upsert_channel(DbContext *db, uint64_t id, StrSlice name) {
     return db_upsert_named(db, DB_STMT_UPSERT_CHANNEL, id, name);
 }
 
+ErrCode db_upsert_dm(DbContext *db, uint64_t id, uint64_t peer_id) {
+    if (db == NULL || id == 0 || peer_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_UPSERT_DM);
+    ErrCode err = db_bind_id(stmt, 1, id);
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 2, peer_id);
+    }
+    return db_step_write(db, stmt, err, NULL);
+}
+
 ErrCode db_insert_member(DbContext *db, uint64_t channel_id, uint64_t user_id) {
     if (db == NULL || channel_id == 0 || user_id == 0) {
         return ERR_INVALID_ARG;
@@ -622,8 +648,11 @@ ErrCode db_load_channels(DbContext *db, uint64_t self_user_id, DbChannelVisitor 
             .last_message_id = db_column_id(stmt, 3),
             .unread_count = (unread > 0 && unread < (sqlite3_int64)UINT32_MAX) ? (uint32_t)unread : 0u,
             .last_reaction_seq = db_column_id(stmt, 5),
+            .dm_peer_id = db_column_id(stmt, 6),
         };
-        if (channel.id != 0 && db_text_is_sane(channel.name, DB_MAX_NAME_BYTES, false)) {
+        bool is_dm = channel.dm_peer_id != 0;
+        bool is_name_ok = is_dm ? channel.name.len == 0 : db_text_is_sane(channel.name, DB_MAX_NAME_BYTES, false);
+        if (channel.id != 0 && is_name_ok) {
             visit(&channel, userdata);
         }
     }

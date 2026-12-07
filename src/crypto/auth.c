@@ -126,6 +126,23 @@ void auth_secret_hash(const uint8_t secret[AUTH_TOKEN_SECRET_BYTES], uint8_t out
     crypto_generichash(out_hash, AUTH_SECRET_HASH_BYTES, secret, AUTH_TOKEN_SECRET_BYTES, NULL, 0);
 }
 
+// --- Password reset codes ----------------------------------------------------
+
+void auth_reset_code_generate(char out_code[RESET_CODE_CHARS + 1]) {
+    uint8_t random[RESET_CODE_CHARS];
+    randombytes_buf(random, sizeof(random));
+    for (size_t i = 0; i < RESET_CODE_CHARS; i++) {
+        // 256 is a multiple of the alphabet's 32 symbols: no modulo bias.
+        out_code[i] = RESET_CODE_ALPHABET[random[i] % sizeof(RESET_CODE_ALPHABET)];
+    }
+    out_code[RESET_CODE_CHARS] = '\0';
+    sodium_memzero(random, sizeof(random));
+}
+
+void auth_reset_code_hash(StrSlice code, uint8_t out_hash[AUTH_SECRET_HASH_BYTES]) {
+    crypto_generichash(out_hash, AUTH_SECRET_HASH_BYTES, (const unsigned char *)code.ptr, code.len, NULL, 0);
+}
+
 // --- Hub identity ------------------------------------------------------------
 
 void auth_identity_generate(uint8_t out_public[AUTH_IDENTITY_PUBLIC_BYTES],

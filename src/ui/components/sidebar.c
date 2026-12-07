@@ -59,18 +59,19 @@ static void sidebar_header(const AppState *state, Arena *frame) {
     }
 }
 
-static void sidebar_section_title(void) {
+// A section heading with its "+" button (button_id: what it creates).
+static void sidebar_section_title(const char *title, const char *button_id) {
     CLAY({
         .layout = {
             .sizing = {.width = CLAY_SIZING_GROW(0)},
-            .padding = {THEME_PAD_L, THEME_PAD_M, THEME_PAD_M, THEME_PAD_S},
+            .padding = {THEME_PAD_M, THEME_PAD_S, THEME_PAD_M, THEME_PAD_S},
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
     }) {
-        sidebar_small_text(str_from_cstr("CHANNELS"), THEME_TEXT_DIM);
+        sidebar_small_text(str_from_cstr(title), THEME_TEXT_DIM);
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
         CLAY({
-            .id = CLAY_ID(SIDEBAR_NEW_CHANNEL_ID),
+            .id = Clay_GetElementId(clay_str(str_from_cstr(button_id))),
             .layout = {
                 .sizing = {CLAY_SIZING_FIXED(22), CLAY_SIZING_FIXED(22)},
                 .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
@@ -98,6 +99,43 @@ static void sidebar_badge(uint32_t unread, Arena *frame) {
     }
 }
 
+// "# name", or for a DM the person's avatar with a presence dot and name.
+// The ring is a circle in the row's own colour (Clay borders are drawn
+// square here), so it cuts the dot cleanly out of the avatar on any row.
+static void sidebar_presence_dot(bool is_online, Clay_Color ring) {
+    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(11), CLAY_SIZING_FIXED(11)},
+                     .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+          .backgroundColor = ring,
+          .cornerRadius = CLAY_CORNER_RADIUS(5.5f),
+          .floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .offset = {2, 2},
+                       .attachPoints = {.element = CLAY_ATTACH_POINT_RIGHT_BOTTOM,
+                                        .parent = CLAY_ATTACH_POINT_RIGHT_BOTTOM},
+                       .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH}}) {
+        sidebar_dot(is_online ? THEME_STATUS_OK : THEME_OFFLINE, 7.0f);
+    }
+}
+
+static void sidebar_row_label(const AppState *state, const DirChannel *channel, bool is_strong,
+                              Clay_Color row_color, Arena *frame) {
+    const DirUser *peer = ui_dm_peer(state, channel);
+    StrSlice label = (channel->dm_peer_id == 0) ? ui_frame_format(frame, "# %s", channel->name)
+                                                : ui_channel_title(state, channel, frame);
+    if (peer != NULL) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(22), CLAY_SIZING_FIXED(22)}}}) {
+            avatar_view(state, peer, 22.0f, false, frame);
+            sidebar_presence_dot(peer->is_online, row_color);
+        }
+    }
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}, .clip = {.horizontal = true}}) {
+        CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
+            .fontId = is_strong ? FONT_ID_BOLD : FONT_ID_BODY,
+            .fontSize = FONT_SIZE_BODY,
+            .textColor = is_strong ? THEME_TEXT : THEME_TEXT_DIM,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
+    }
+}
+
 static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *frame) {
     const DirChannel *channel = &state->dir.channels[index];
     bool is_active = channel->id == state->active_channel_id;
@@ -106,27 +144,55 @@ static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *fr
     if (is_active) {
         background = THEME_ROW_ACTIVE;
     }
+    if (!is_active && Clay_PointerOver(CLAY_IDI(SIDEBAR_ROW_ID, index))) {
+        background = THEME_ROW_HOVER;
+    }
     CLAY({
         .id = CLAY_IDI(SIDEBAR_ROW_ID, index),
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
             .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
+            .childGap = 8,
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = (!is_active && Clay_Hovered()) ? THEME_ROW_HOVER : background,
+        .backgroundColor = background,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
-        StrSlice name = ui_frame_format(frame, "# %s", channel->name);
-        CLAY_TEXT(clay_str(name), CLAY_TEXT_CONFIG({
-            .fontId = (has_unread || is_active) ? FONT_ID_BOLD : FONT_ID_BODY,
-            .fontSize = FONT_SIZE_BODY,
-            .textColor = (has_unread || is_active) ? THEME_TEXT : THEME_TEXT_DIM,
-        }));
-        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
+        sidebar_row_label(state, channel, has_unread || is_active, background, frame);
         if (has_unread) {
             sidebar_badge(channel->unread_count, frame);
         }
     }
+}
+
+// Rows of one kind (channels or DMs), in Directory order. DIR_MAX_CHANNELS
+// (256) bounds the loop and the uint32 index.
+static void sidebar_rows(const AppState *state, bool is_dm, Arena *frame) {
+    for (uint32_t i = 0; i < (uint32_t)state->dir.channel_count; i++) {
+        if ((state->dir.channels[i].dm_peer_id != 0) == is_dm) {
+            sidebar_channel_row(state, i, frame);
+        }
+    }
+}
+
+static void sidebar_hint(StrSlice text) {
+    CLAY({.layout = {.padding = {THEME_PAD_M, THEME_PAD_M, 2, 4}}}) {
+        CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_OFFLINE,
+            .wrapMode = CLAY_TEXT_WRAP_WORDS,
+        }));
+    }
+}
+
+static bool sidebar_has_dms(const AppState *state) {
+    for (size_t i = 0; i < state->dir.channel_count; i++) {
+        if (state->dir.channels[i].dm_peer_id != 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void sidebar_channels(const AppState *state, Arena *frame) {
@@ -140,9 +206,12 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
         },
         .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()},
     }) {
-        // DIR_MAX_CHANNELS (256) bounds this loop and the uint32 index.
-        for (uint32_t i = 0; i < (uint32_t)state->dir.channel_count; i++) {
-            sidebar_channel_row(state, i, frame);
+        sidebar_section_title("CHANNELS", SIDEBAR_NEW_CHANNEL_ID);
+        sidebar_rows(state, false, frame);
+        sidebar_section_title("DIRECT MESSAGES", SIDEBAR_NEW_DM_ID);
+        sidebar_rows(state, true, frame);
+        if (!sidebar_has_dms(state)) {
+            sidebar_hint(str_from_cstr("Click someone in the member list, or +, to message them."));
         }
     }
 }
@@ -197,7 +266,6 @@ void sidebar_layout(const AppState *state, Arena *frame) {
         .border = {.color = THEME_DIVIDER, .width = {.right = 1}},
     }) {
         sidebar_header(state, frame);
-        sidebar_section_title();
         sidebar_channels(state, frame);
         sidebar_footer(state, frame);
     }

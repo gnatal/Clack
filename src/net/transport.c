@@ -274,6 +274,7 @@ static ProtoAuthMethod net_proto_method(NetAuthMethod method) {
     case NET_AUTH_TOKEN:    return PROTO_AUTH_TOKEN;
     case NET_AUTH_LOGIN:    return PROTO_AUTH_LOGIN;
     case NET_AUTH_REGISTER: return PROTO_AUTH_REGISTER;
+    case NET_AUTH_RESET:    return PROTO_AUTH_RESET;
     }
     return PROTO_AUTH_TOKEN;
 }
@@ -292,6 +293,7 @@ ErrCode net_send_auth(Transport *t, Link *link, ProtoAuthPurpose purpose) {
     auth.data.auth.password = str_make(c->password, c->password_len);
     auth.data.auth.has_legacy_token = c->has_legacy_token;
     memcpy(auth.data.auth.legacy_token, c->legacy_token, sizeof(c->legacy_token));
+    memcpy(auth.data.auth.reset_code, c->reset_code, sizeof(c->reset_code));
     ErrCode err = link_send_packet(link, &auth);
     crypto_wipe(&auth, sizeof(auth));
     if (err != ERR_OK) {
@@ -345,6 +347,7 @@ static void net_forget_password(Transport *t) {
     t->creds.password_len = 0;
     crypto_wipe(t->creds.legacy_token, sizeof(t->creds.legacy_token));
     t->creds.has_legacy_token = false;
+    crypto_wipe(t->creds.reset_code, sizeof(t->creds.reset_code));
 }
 
 static void on_welcome(Transport *t, const Packet *p, NetEvent *evt) {
@@ -447,7 +450,13 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_CHANNEL:
         evt.type = NET_EVT_CHANNEL;
         evt.data.channel.channel_id = p->data.channel.channel_id;
-        net_copy_name(evt.data.channel.name, p->data.channel.name);
+        evt.data.channel.is_dm = p->data.channel.kind == PROTO_CHANNEL_DM;
+        if (evt.data.channel.is_dm) {
+            evt.data.channel.dm_user_ids[0] = p->data.channel.dm_user_ids[0];
+            evt.data.channel.dm_user_ids[1] = p->data.channel.dm_user_ids[1];
+        } else {
+            net_copy_name(evt.data.channel.name, p->data.channel.name);
+        }
         break;
     case PACKET_MEMBER:
         evt.type = NET_EVT_MEMBER;
@@ -481,6 +490,7 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_SET_PROFILE:
     case PACKET_SET_AVATAR:
     case PACKET_SIGN_OUT:
+    case PACKET_OPEN_DM:
     case PACKET_REACT:
     case PACKET_EMOTE_ADD:
     case PACKET_AUTH:
@@ -555,6 +565,10 @@ static Packet command_to_packet(const NetCommand *cmd) {
     case NET_CMD_SIGN_OUT:
         p.type = PACKET_SIGN_OUT;
         break;
+    case NET_CMD_OPEN_DM:
+        p.type = PACKET_OPEN_DM;
+        p.data.open_dm.user_id = cmd->data.open_dm.user_id;
+        break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
@@ -593,6 +607,7 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_REACT:
     case NET_CMD_SET_PROFILE:
     case NET_CMD_CLEAR_AVATAR:
+    case NET_CMD_OPEN_DM:
         command_send_packet(t, cmd);
         break;
     case NET_CMD_SIGN_OUT:
@@ -793,6 +808,9 @@ static bool net_credentials_are_valid(const NetCredentials *c) {
     }
     if (c->method == NET_AUTH_TOKEN) {
         return true;
+    }
+    if (c->method == NET_AUTH_RESET && !reset_code_is_valid(str_make(c->reset_code, RESET_CODE_CHARS))) {
+        return false;
     }
     return c->password_len <= PASSWORD_MAX_BYTES && password_is_valid(str_make(c->password, c->password_len));
 }

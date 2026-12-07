@@ -55,6 +55,7 @@ typedef struct {
     uint16_t port;
     char blob_dir[256];
     int64_t session_ttl_ms;  // 0 = the hub default; set before runner_start.
+    const char *db_path;     // NULL = in memory; a file survives a restart.
 } HubRunner;
 
 static void *hub_thread_main(void *arg) {
@@ -87,7 +88,7 @@ static bool runner_start(HubRunner *r, uint32_t burst, uint32_t per_second) {
     HubConfig config = {0};
     config.port = 0;
     config.is_loopback_only = true;
-    config.db_path = ":memory:";
+    config.db_path = (r->db_path != NULL) ? r->db_path : ":memory:";
     config.blob_dir = r->blob_dir;
     config.user_rate.burst = burst;
     config.user_rate.per_second = per_second;
@@ -123,6 +124,8 @@ typedef struct {
     uint32_t received;
     uint32_t duplicates;
     uint64_t order_hash;  // Fingerprint of the id sequence.
+    bool is_dm;
+    uint64_t dm_user_ids[2];
 } Tracked;
 
 typedef struct {
@@ -134,6 +137,8 @@ typedef struct {
     // Part 5: how to sign in when there is no token.
     char password[PASSWORD_MAX_BYTES + 1];
     bool is_registered;       // LOGIN instead of REGISTER.
+    bool has_reset_code;      // RESET with this code (wins over the rest).
+    char reset_code[RESET_CODE_CHARS + 1];
     bool has_identity;        // The hub key pinned on first contact.
     uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES];
     uint32_t new_identities;  // SECURED events that reported a first-use key.
@@ -227,6 +232,9 @@ static void client_on_channel(Client *c, const NetEvent *evt) {
         ch = &c->channels[c->channel_count++];
         ch->id = evt->data.channel.channel_id;
         memcpy(ch->name, evt->data.channel.name, sizeof(ch->name));
+        ch->is_dm = evt->data.channel.is_dm;
+        ch->dm_user_ids[0] = evt->data.channel.dm_user_ids[0];
+        ch->dm_user_ids[1] = evt->data.channel.dm_user_ids[1];
     }
     // At most one sync in flight per channel (same rule as the app).
     if (ch != NULL && !ch->is_syncing) {
@@ -374,7 +382,12 @@ static void client_pump(Client *c) {
 static void client_connect(Client *c, uint16_t port) {
     NetCredentials creds = {0};
     snprintf(creds.user_name, sizeof(creds.user_name), "%s", c->name);
-    if (c->has_token) {
+    if (c->has_reset_code) {
+        creds.method = NET_AUTH_RESET;
+        memcpy(creds.reset_code, c->reset_code, RESET_CODE_CHARS);
+        creds.password_len = strlen(c->password);
+        memcpy(creds.password, c->password, creds.password_len);
+    } else if (c->has_token) {
         creds.method = NET_AUTH_TOKEN;
         memcpy(creds.token, c->token, sizeof(creds.token));
     } else {
@@ -628,6 +641,115 @@ static void test_sign_out_revokes_session(void) {
     runner_stop(&hub);
 }
 
+// A token past half its lifetime is renewed on use: WELCOME carries a new
+// token for the same session, the old one stops working, and the new one
+// outlives the original expiry. A young token is not renewed.
+static void test_token_refresh_slides_expiry(void) {
+    HubRunner hub = {.session_ttl_ms = 2000};
+    CHECK(runner_start(&hub, 100, 100));
+    Client first = {0};
+    CHECK(try_sign_in(hub.port, "fern", TEST_PASSWORD, true, &first) == ERR_OK);
+    Client young = first;  // Its token changes only if WELCOME brings a new one.
+    young.user_id = 0;
+    attempt(&young, hub.port);
+    CHECK(young.user_id == first.user_id && memcmp(young.token, first.token, PROTO_TOKEN_BYTES) == 0);
+    client_stop(&young);
+
+    sleep_ms(1200);  // 800 ms left of 2000: due for a refresh.
+    Client renewed = first;
+    renewed.user_id = 0;
+    attempt(&renewed, hub.port);
+    CHECK(renewed.user_id == first.user_id);
+    CHECK(memcmp(renewed.token, first.token, PROTO_TOKEN_BYTES) != 0);
+    client_stop(&renewed);
+
+    Client old = first;  // The replaced secret no longer matches.
+    old.user_id = 0;
+    old.disconnects = 0;
+    attempt(&old, hub.port);
+    CHECK(old.user_id == 0 && old.last_error == ERR_AUTH_FAILED);
+    client_stop(&old);
+
+    sleep_ms(1000);  // Past the first token's expiry, inside the new one's.
+    Client later = renewed;
+    later.user_id = 0;
+    later.disconnects = 0;
+    attempt(&later, hub.port);
+    CHECK(later.user_id == first.user_id);
+    client_stop(&later);
+    runner_stop(&hub);
+}
+
+static void temp_db_make(char *path, size_t cap, const char *tag) {
+    const char *tmp = getenv("TMPDIR");
+    snprintf(path, cap, "%s/clack-test-%s-XXXXXX", (tmp != NULL && tmp[0] != '\0') ? tmp : "/tmp", tag);
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd >= 0) {
+        close(fd);
+    }
+}
+
+static void temp_db_remove(const char *path) {
+    char side[300];
+    unlink(path);
+    snprintf(side, sizeof(side), "%s-wal", path);
+    unlink(side);
+    snprintf(side, sizeof(side), "%s-shm", path);
+    unlink(side);
+}
+
+static ErrCode try_reset(uint16_t port, const char *name, const char *code, const char *new_password) {
+    Client c = {0};
+    client_init(&c, name);
+    snprintf(c.password, sizeof(c.password), "%s", new_password);
+    c.has_reset_code = true;
+    snprintf(c.reset_code, sizeof(c.reset_code), "%s", code);
+    attempt(&c, port);
+    ErrCode result = (c.user_id != 0) ? ERR_OK : c.last_error;
+    client_stop(&c);
+    return result;
+}
+
+// An operator-issued code sets a new password once: every session of the
+// account is revoked and its open connections closed; the code cannot be
+// reused and a wrong code is refused.
+static void test_password_reset_with_code(void) {
+    char db_path[256];
+    temp_db_make(db_path, sizeof(db_path), "reset");
+    HubRunner hub = {.db_path = db_path};
+    CHECK(runner_start(&hub, 100, 100));
+    Client online = {0};
+    CHECK(try_sign_in(hub.port, "gwen", TEST_PASSWORD, true, &online) == ERR_OK);
+    online.user_id = 0;
+    attempt(&online, hub.port);  // Stays connected with the old session.
+    CHECK(online.user_id != 0);
+
+    char code[RESET_CODE_CHARS + 1];
+    CHECK(hub_issue_reset_code(db_path, str_from_cstr("nobody"), code) == ERR_NOT_FOUND);
+    CHECK(hub_issue_reset_code(db_path, str_from_cstr("gwen"), code) == ERR_OK);
+    CHECK(reset_code_is_valid(str_make(code, RESET_CODE_CHARS)));
+    char wrong[RESET_CODE_CHARS + 1];
+    memcpy(wrong, code, sizeof(wrong));
+    wrong[0] = (wrong[0] == '0') ? '1' : '0';
+    CHECK(try_reset(hub.port, "gwen", wrong, "a new password") == ERR_AUTH_FAILED);
+    CHECK(try_reset(hub.port, "gwen", code, "a new password") == ERR_OK);
+    CHECK(wait_for(&online, 1, cond_disconnected, NULL));
+    client_stop(&online);
+    CHECK(try_reset(hub.port, "gwen", code, "another password") == ERR_AUTH_FAILED);
+
+    Client stale = online;  // Its session was revoked by the reset.
+    stale.user_id = 0;
+    stale.disconnects = 0;
+    attempt(&stale, hub.port);
+    CHECK(stale.user_id == 0 && stale.last_error == ERR_AUTH_FAILED);
+    client_stop(&stale);
+    CHECK(try_sign_in(hub.port, "gwen", TEST_PASSWORD, false, NULL) == ERR_AUTH_FAILED);
+    CHECK(try_sign_in(hub.port, "gwen", "a new password", false, NULL) == ERR_OK);
+    runner_stop(&hub);
+    temp_db_remove(db_path);
+}
+
 // A client that pinned one hub's key refuses a different hub at that address
 // before sending any credential, and stops retrying.
 static void test_hub_identity_is_pinned(void) {
@@ -729,6 +851,140 @@ static void test_membership_is_enforced_server_side(void) {
     client_stop(&cs[0]);
     client_stop(&cs[1]);
     runner_stop(&hub);
+}
+
+// ===========================================================================
+// Direct messages (protocol v6)
+// ===========================================================================
+
+static void client_open_dm(Client *c, uint64_t user_id) {
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_OPEN_DM;
+    cmd.data.open_dm.user_id = user_id;
+    client_command(c, &cmd);
+}
+
+// The DM between a and b as `c` sees it (NULL when it has none).
+static Tracked *client_dm(Client *c, uint64_t a, uint64_t b) {
+    uint64_t lo = (a < b) ? a : b;
+    uint64_t hi = (a < b) ? b : a;
+    for (size_t i = 0; i < c->channel_count; i++) {
+        Tracked *ch = &c->channels[i];
+        if (ch->is_dm && ch->dm_user_ids[0] == lo && ch->dm_user_ids[1] == hi) {
+            return ch;
+        }
+    }
+    return NULL;
+}
+
+static size_t client_dm_count(const Client *c) {
+    size_t count = 0;
+    for (size_t i = 0; i < c->channel_count; i++) {
+        count += c->channels[i].is_dm ? 1u : 0u;
+    }
+    return count;
+}
+
+// arg: Client * pair whose DM must be synced on both sides.
+static bool cond_dm_synced(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    (void)arg;
+    Tracked *a = client_dm(&cs[0], cs[0].user_id, cs[1].user_id);
+    Tracked *b = client_dm(&cs[1], cs[0].user_id, cs[1].user_id);
+    return a != NULL && b != NULL && a->is_synced && b->is_synced;
+}
+
+static bool cond_bob_dm_received(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    Tracked *ch = client_dm(&cs[1], cs[0].user_id, cs[1].user_id);
+    return ch != NULL && ch->received >= *(const uint32_t *)arg;
+}
+
+static bool cond_notes_synced(Client *cs, size_t n, const void *arg) {
+    (void)n;
+    (void)arg;
+    Tracked *ch = client_dm(&cs[0], cs[0].user_id, cs[0].user_id);
+    return ch != NULL && ch->is_synced;
+}
+
+static void dm_check_outsider_is_refused(Client cs[3], uint64_t dm_id) {
+    Client *carol = &cs[2];
+    client_send(carol, dm_id, "can I read this?");
+    NetCommand sync = {0};
+    sync.type = NET_CMD_SYNC;
+    sync.data.sync.channel_id = dm_id;
+    client_command(carol, &sync);
+    uint32_t two = 2;
+    CHECK(wait_for(carol, 1, cond_error_count, &two) && carol->last_error == ERR_FORBIDDEN);
+    CHECK(client_dm_count(carol) == 0);
+    // Even a member cannot widen a DM.
+    uint32_t errors = cs[0].error_count + 1u;
+    client_invite(&cs[0], dm_id, "carol");
+    CHECK(wait_for(&cs[0], 1, cond_error_count, &errors) && cs[0].last_error == ERR_FORBIDDEN);
+}
+
+static void test_direct_messages(void) {
+    char db_path[256];
+    temp_db_make(db_path, sizeof(db_path), "dm");
+    HubRunner hub = {.db_path = db_path};
+    CHECK(runner_start(&hub, 100, 100));
+    Client cs[3];
+    client_init(&cs[0], "alice");
+    client_init(&cs[1], "bob");
+    client_init(&cs[2], "carol");
+    for (size_t i = 0; i < 3; i++) {
+        client_connect(&cs[i], hub.port);
+    }
+    size_t one = 1;
+    CHECK(wait_for(cs, 3, cond_all_synced, &one));
+
+    // The first OPEN_DM creates it for both people.
+    client_open_dm(&cs[0], cs[1].user_id);
+    CHECK(wait_for(cs, 2, cond_dm_synced, NULL));
+    uint64_t dm_id = client_dm(&cs[0], cs[0].user_id, cs[1].user_id)->id;
+    client_send(&cs[0], dm_id, "just between us");
+    uint32_t want = 1;
+    CHECK(wait_for(cs, 2, cond_bob_dm_received, &want));
+    dm_check_outsider_is_refused(cs, dm_id);
+
+    // Opening it again, from either side, never makes a second one.
+    client_open_dm(&cs[1], cs[0].user_id);
+    client_open_dm(&cs[0], cs[1].user_id);
+    client_send(&cs[0], dm_id, "still the same conversation");
+    want = 2;
+    CHECK(wait_for(cs, 2, cond_bob_dm_received, &want));
+    CHECK(client_dm_count(&cs[0]) == 1 && client_dm_count(&cs[1]) == 1);
+
+    // Notes to self, and an unknown user.
+    client_open_dm(&cs[0], cs[0].user_id);
+    CHECK(wait_for(cs, 1, cond_notes_synced, NULL));
+    uint32_t errors = cs[0].error_count + 1u;
+    client_open_dm(&cs[0], 999999);
+    CHECK(wait_for(cs, 1, cond_error_count, &errors) && cs[0].last_error == ERR_NOT_FOUND);
+    CHECK(client_dm_count(&cs[0]) == 2 && client_dm_count(&cs[2]) == 0);
+
+    // A restarted hub knows the DM, its members and its history.
+    for (size_t i = 0; i < 3; i++) {
+        client_stop(&cs[i]);
+    }
+    runner_stop(&hub);
+    CHECK(runner_start(&hub, 100, 100));
+    Client again[2];
+    for (size_t i = 0; i < 2; i++) {
+        again[i] = cs[i];
+        again[i].transport = NULL;
+        again[i].channel_count = 0;
+        memset(again[i].channels, 0, sizeof(again[i].channels));
+        client_connect(&again[i], hub.port);
+    }
+    CHECK(wait_for(again, 2, cond_dm_synced, NULL));
+    CHECK(client_dm(&again[1], again[0].user_id, again[1].user_id)->id == dm_id);
+    CHECK(client_dm(&again[1], again[0].user_id, again[1].user_id)->received == 2);
+    CHECK(client_dm_count(&again[1]) == 1);  // Alice's notes are hers alone.
+    client_stop(&again[0]);
+    client_stop(&again[1]);
+    runner_stop(&hub);
+    temp_db_remove(db_path);
 }
 
 static bool cond_load_done(Client *cs, size_t n, const void *arg) {
@@ -1668,9 +1924,12 @@ int main(void) {
     RUN_TEST(test_login_lockout);
     RUN_TEST(test_tokens_tampered_and_expired);
     RUN_TEST(test_sign_out_revokes_session);
+    RUN_TEST(test_token_refresh_slides_expiry);
+    RUN_TEST(test_password_reset_with_code);
     RUN_TEST(test_hub_identity_is_pinned);
     RUN_TEST(test_token_reclaims_identity);
     RUN_TEST(test_membership_is_enforced_server_side);
+    RUN_TEST(test_direct_messages);
     RUN_TEST(test_presence);
     RUN_TEST(test_rate_limit_per_user);
     RUN_TEST(test_hostile_clients_are_dropped);

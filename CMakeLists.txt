@@ -145,6 +145,7 @@ add_library(clack_ui_logic STATIC
     src/ui/emote_table.c
     src/ui/avatar_table.c
     src/ui/selection.c
+    src/ui/account_file.c
 )
 # SDL is used only for SDL_murmur3_32 (no window/video code in this library).
 target_link_libraries(clack_ui_logic PUBLIC clack_core clack_net SDL3::SDL3)
@@ -205,11 +206,15 @@ add_executable(clack
     src/ui/components/avatar.c
     src/ui/components/chat_feed.c
     src/ui/components/emoji_picker.c
+    src/ui/components/icon.c
+    src/ui/components/media_controls.c
+    src/ui/components/media_viewer.c
     src/ui/components/channel_header.c
     src/ui/components/input_bar.c
     src/ui/components/member_list.c
     src/ui/components/modals.c
     src/ui/components/sidebar.c
+    src/ui/components/welcome.c
 )
 target_link_libraries(clack PRIVATE
     clack_core clack_crypto clack_keychain clack_net clack_db clack_media clack_ui_logic clay
@@ -252,6 +257,7 @@ clack_test(test_atlas_cache    tests/unit/test_atlas_cache.c    clack_ui_logic)
 clack_test(test_emoji_search   tests/unit/test_emoji_search.c   clack_ui_logic)
 clack_test(test_emote_table    tests/unit/test_emote_table.c    clack_ui_logic)
 clack_test(test_selection      tests/unit/test_selection.c      clack_ui_logic)
+clack_test(test_account_file   tests/unit/test_account_file.c   clack_ui_logic)
 clack_test(test_rate_limit tests/unit/test_rate_limit.c clack_hub)
 clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net clack_crypto)
 set_tests_properties(test_hub PROPERTIES TIMEOUT 120)

@@ -10,16 +10,17 @@
 #include "core/profile.h"
 #include "core/str.h"
 
-// Wire protocol v5: clients talk to a central hub (see documentation/protocol_v5.md).
+// Wire protocol v6: clients talk to a central hub (see documentation/protocol_v6.md).
 // v3 added file attachments: blobs move over a separate "data" connection in
 // chunks, and chat messages carry the attachment's metadata. v4 added message
 // reactions and custom emotes (images registered under a :name:). v5 adds
 // accounts with passwords, signed expiring session tokens, a signed hub
-// hello (the hub's identity key) and user profiles with avatars.
+// hello (the hub's identity key) and user profiles with avatars. v6 adds
+// direct messages: private two-person channels opened by user id.
 // Every function here is pure: no sockets, no allocation, no globals.
 // All multi-byte integers are big-endian.
 
-#define PROTO_VERSION              5u
+#define PROTO_VERSION              6u
 #define PROTO_FRAME_HEADER_BYTES   4u
 // Hard cap checked BEFORE any buffering of the payload (CLAUDE.md §1).
 #define PROTO_MAX_FRAME_BYTES      65536u
@@ -74,6 +75,7 @@ typedef enum {
     PACKET_SET_PROFILE     = 0x0C,  // Replace your display name, status and bio.
     PACKET_SET_AVATAR      = 0x0D,  // Use an uploaded image as your avatar (or none).
     PACKET_SIGN_OUT        = 0x0E,  // Revoke this connection's session token.
+    PACKET_OPEN_DM         = 0x0F,  // Open (or create) the direct messages with a user.
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -91,6 +93,12 @@ typedef enum {
     PACKET_PROFILE         = 0x4E,  // A user's profile (bootstrap and live).
 } PacketType;
 
+// What a CHANNEL packet describes. Values are part of the wire format.
+typedef enum {
+    PROTO_CHANNEL_NAMED = 0,  // A #channel: has a name, members are invited.
+    PROTO_CHANNEL_DM    = 1,  // Direct messages: no name, exactly the two users it names.
+} ProtoChannelKind;
+
 // What an authenticated connection is for. A user's chat connection carries
 // everything except blob bytes; a data connection carries ONLY blob packets,
 // so a large transfer never delays chat messages (separate TCP stream).
@@ -106,6 +114,9 @@ typedef enum {
     // Create an account with this password. With a legacy token it instead
     // sets the first password of a pre-v5 account the token belongs to.
     PROTO_AUTH_REGISTER = 2,
+    // Choose a new password with a one-time reset code from the hub's
+    // operator (v6). Revokes every other session of the account.
+    PROTO_AUTH_RESET    = 3,
 } ProtoAuthMethod;
 
 // Refusal reasons carried by PACKET_ERROR. Values are part of the wire format
@@ -138,9 +149,10 @@ typedef struct {
             ProtoAuthPurpose purpose;  // DATA allows only PROTO_AUTH_TOKEN.
             ProtoAuthMethod method;
             uint8_t token[PROTO_TOKEN_BYTES];  // TOKEN only. SECRET.
-            StrSlice password;                 // LOGIN/REGISTER. SECRET.
+            StrSlice password;                 // LOGIN/REGISTER/RESET (the new one). SECRET.
             bool has_legacy_token;             // REGISTER only.
             uint8_t legacy_token[PROTO_LEGACY_TOKEN_BYTES];
+            char reset_code[RESET_CODE_CHARS]; // RESET only: canonical, not NUL-terminated. SECRET.
         } auth;
         struct {
             StrSlice display_name;  // profile_display_name_is_valid; may be empty.
@@ -215,8 +227,15 @@ typedef struct {
         } user;
         struct {
             uint64_t channel_id;
-            StrSlice name;
+            ProtoChannelKind kind;
+            StrSlice name;  // PROTO_CHANNEL_NAMED only.
+            // PROTO_CHANNEL_DM only: the two users, lower id first. Equal
+            // ids are a user's notes to self.
+            uint64_t dm_user_ids[2];
         } channel;
+        struct {
+            uint64_t user_id;  // Who to talk to (may be yourself).
+        } open_dm;
         struct {
             uint64_t channel_id;
             uint64_t user_id;

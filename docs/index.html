@@ -108,10 +108,17 @@
             </p>
           </article>
           <article class="card">
+            <h3>Direct messages</h3>
+            <p>
+              Click anyone in the member list, or press Ctrl/Cmd+K, to start a private conversation that only the two
+              of you can read. Message yourself to keep notes.
+            </p>
+          </article>
+          <article class="card">
             <h3>Files, audio and video</h3>
             <p>
               Attach images, audio, video or any file up to 25&nbsp;MB. Uploads show progress, decoding happens on
-              worker threads, and audio and video play inline with seeking.
+              worker threads, and audio and video play inline with seeking. Open any picture or video full screen.
             </p>
           </article>
           <article class="card">
@@ -146,9 +153,10 @@
           <article class="card">
             <h3>Accounts and sign-in</h3>
             <p>
-              Register a name with a password, which the hub hashes with Argon2id. The signed session token
-              is kept in the macOS Keychain, so later starts sign in without asking. Repeated wrong passwords
-              lock the account for a growing delay.
+              A welcome screen to sign in, create an account or reset a password. The hub hashes passwords
+              with Argon2id. The signed session token is kept in the macOS Keychain and renewed as you use it,
+              so later starts open straight into your chats. Repeated wrong passwords lock the account for a
+              growing delay.
             </p>
           </article>
           <article class="card">
@@ -188,7 +196,8 @@
           <li><strong>Parameterized SQL only.</strong> Local history lives in SQLite, accessed through prepared
             statements.</li>
           <li><strong>Passwords never stored or logged.</strong> The hub keeps only Argon2id hashes. Session
-            tokens are signed, expire after 30 days and can be revoked by signing out. The client stores its
+            tokens are signed, are renewed while in use, expire after 30 days unused and can be revoked by
+            signing out. Password reset codes are single-use and stored only as hashes. The client stores its
             token in the OS keychain, never in a config file.</li>
           <li><strong>One owner for state.</strong> The UI thread owns all app state. Network and media workers
             talk to it only through queues, and per-frame memory comes from arena allocators.</li>
@@ -291,12 +300,14 @@ cmake --build --preset release</code></pre>
           <p class="code__label">Start a hub and two users (three terminals)</p>
 <pre><code>./build/release/clack_server --port 7200 --local
 
-./build/release/clack --name alice --server 127.0.0.1:7200
-./build/release/clack --name bob   --server 127.0.0.1:7200</code></pre>
+./build/release/clack
+./build/release/clack --data-dir /tmp/clack-bob   # a second user on the same machine</code></pre>
         </div>
         <p class="fineprint">
-          On first start each client asks for a password: choose <strong>Create an account</strong> to register
-          the name, or <strong>Sign in</strong> if it exists. Click your name at the bottom of the sidebar to edit
+          Each client opens on its welcome screen: enter the server (<code>127.0.0.1:7200</code>), a name and a
+          password, then <strong>Create an account</strong> or <strong>Sign in</strong>. Later starts open
+          straight into your chats. A forgotten password is reset with a one-time code from
+          <code>clack_server --reset-code &lt;name&gt;</code>. Click your name at the bottom of the sidebar to edit
           your profile and picture.
         </p>
         <p class="fineprint">
@@ -316,7 +327,7 @@ cmake --build --preset release</code></pre>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/text_rendering.md">Text rendering</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/media_pipeline.md">Media pipeline</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/auth_and_profiles.md">Accounts and profiles</a>
-        <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v5.md">Protocol</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v6.md">Protocol</a>
         <a href="https://github.com/gnatal/Clack">Source</a>
       </nav>
     </div>

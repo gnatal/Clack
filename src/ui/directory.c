@@ -180,6 +180,9 @@ ErrCode dir_upsert_channel(Directory *dir, uint64_t id, StrSlice name, DirChanne
     }
     DirChannel kept = {0};
     int32_t existing = dir_channel_index(dir, id);
+    if (existing >= 0 && dir->channels[existing].dm_peer_id != 0) {
+        return ERR_INVALID_ARG;  // A DM never turns into a #channel.
+    }
     if (existing >= 0) {
         if (str_equals(str_from_cstr(dir->channels[existing].name), name)) {
             if (out_channel != NULL) {
@@ -203,6 +206,42 @@ ErrCode dir_upsert_channel(Directory *dir, uint64_t id, StrSlice name, DirChanne
         *out_channel = &dir->channels[slot];
     }
     return ERR_OK;
+}
+
+ErrCode dir_upsert_dm(Directory *dir, uint64_t id, uint64_t peer_id, DirChannel **out_channel) {
+    if (dir == NULL || id == 0 || peer_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    DirChannel *channel = dir_find_channel(dir, id);
+    if (channel != NULL && channel->name[0] != '\0') {
+        return ERR_INVALID_ARG;  // A #channel never turns into a DM.
+    }
+    if (channel == NULL) {
+        if (dir->channel_count >= DIR_MAX_CHANNELS) {
+            return ERR_LIMIT_REACHED;
+        }
+        // Empty names sort first: DMs sit at the front, in arrival order.
+        size_t slot = dir_channel_slot_for(dir, (StrSlice){"", 0});
+        memmove(&dir->channels[slot + 1], &dir->channels[slot], (dir->channel_count - slot) * sizeof(DirChannel));
+        memset(&dir->channels[slot], 0, sizeof(DirChannel));
+        dir->channels[slot].id = id;
+        dir->channel_count++;
+        channel = &dir->channels[slot];
+    }
+    channel->dm_peer_id = peer_id;
+    if (out_channel != NULL) {
+        *out_channel = channel;
+    }
+    return ERR_OK;
+}
+
+DirChannel *dir_find_dm(const Directory *dir, uint64_t peer_id) {
+    for (size_t i = 0; peer_id != 0 && i < dir->channel_count; i++) {
+        if (dir->channels[i].dm_peer_id == peer_id) {
+            return &dir->channels[i];
+        }
+    }
+    return NULL;
 }
 
 // ===========================================================================

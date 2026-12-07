@@ -6,22 +6,29 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/log.h"
+#include "ui/account_file.h"
+
 #define CLI_DEFAULT_HOST "127.0.0.1"
 #define CLI_DEFAULT_PORT 7200u
 
 static void cli_print_usage(const char *program) {
     fprintf(stderr,
             "Usage:\n"
-            "  %s --name <user> [--server <host:port>] [options]\n"
+            "  %s [--name <user>] [--server <host:port>] [options]\n"
+            "\n"
+            "Without --name, Clack opens the last account that signed in, or its\n"
+            "welcome screen (sign in, create an account, reset a password).\n"
             "\n"
             "  --name <user>        Account name on the hub: 1-32 of A-Z a-z 0-9 . _ -\n"
-            "                       (sign in, or create the account, with a password)\n"
             "  --server <host:port> Hub address (default 127.0.0.1:7200)\n"
             "\n"
             "Options:\n"
             "  --channel <name>     Channel to open at startup (default general)\n"
-            "  --db <path>          Local SQLite cache (default: one file per account and\n"
-            "                       server in the user data directory)\n"
+            "  --db <path>          Local SQLite cache (requires --name; default: one file\n"
+            "                       per account and server in the user data directory)\n"
+            "  --data-dir <dir>     Use this directory instead of the user data directory\n"
+            "                       (history files and the remembered account)\n"
             "  --font <path.ttf>    Font to use instead of the system default\n"
             "  --screenshot <file>  Render ~1.5 s, save a BMP screenshot and exit\n"
             "  --bench-frames <n>   Profiling: redraw n frames non-stop, log timings, exit\n"
@@ -33,17 +40,6 @@ static void cli_print_usage(const char *program) {
             program);
 }
 
-static bool cli_parse_port(const char *text, uint16_t *out_port) {
-    errno = 0;
-    char *end = NULL;
-    long value = strtol(text, &end, 10);
-    if (errno != 0 || end == text || *end != '\0' || value < 1 || value > 65535) {
-        return false;
-    }
-    *out_port = (uint16_t)value;
-    return true;
-}
-
 static bool cli_parse_count(const char *text, uint32_t *out_count) {
     errno = 0;
     char *end = NULL;
@@ -52,36 +48,6 @@ static bool cli_parse_count(const char *text, uint32_t *out_count) {
         return false;
     }
     *out_count = (uint32_t)value;
-    return true;
-}
-
-// Hostnames and IPv4 literals only: letters, digits, '.' and '-'.
-static bool cli_host_is_valid(const char *host, size_t len) {
-    if (len == 0 || len > NET_MAX_HOST_BYTES) {
-        return false;
-    }
-    for (size_t i = 0; i < len; i++) {
-        char c = host[i];
-        bool is_ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                     c == '.' || c == '-';
-        if (!is_ok) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static bool cli_parse_endpoint(const char *text, AppConfig *config) {
-    const char *colon = strrchr(text, ':');
-    if (colon == NULL) {
-        return false;
-    }
-    size_t host_len = (size_t)(colon - text);
-    if (!cli_host_is_valid(text, host_len) || !cli_parse_port(colon + 1, &config->server_port)) {
-        return false;
-    }
-    memcpy(config->server_host, text, host_len);
-    config->server_host[host_len] = '\0';
     return true;
 }
 
@@ -101,14 +67,26 @@ static bool cli_apply_option(const char *flag, const char *value, AppConfig *con
                cli_copy_bounded(config->user_name, sizeof(config->user_name), value);
     }
     if (strcmp(flag, "--server") == 0) {
-        return cli_parse_endpoint(value, config);
+        config->has_explicit_server = true;
+        return account_endpoint_parse(str_from_cstr(value), config->server_host, &config->server_port);
     }
     if (strcmp(flag, "--channel") == 0) {
         return proto_channel_name_is_valid(str_from_cstr(value)) &&
                cli_copy_bounded(config->initial_channel, sizeof(config->initial_channel), value);
     }
     if (strcmp(flag, "--db") == 0) {
+        config->has_explicit_db = true;
         return cli_copy_bounded(config->db_path, sizeof(config->db_path), value);
+    }
+    if (strcmp(flag, "--data-dir") == 0) {
+        size_t len = strlen(value);
+        // Stored with a trailing separator, like SDL_GetPrefPath's.
+        if (len == 0 || len + 2 > sizeof(config->data_dir)) {
+            return false;
+        }
+        bool has_slash = value[len - 1] == '/';
+        snprintf(config->data_dir, sizeof(config->data_dir), "%s%s", value, has_slash ? "" : "/");
+        return true;
     }
     if (strcmp(flag, "--font") == 0) {
         config->font_path = value;
@@ -162,8 +140,8 @@ CliResult cli_parse(int argc, char **argv, AppConfig *out_config) {
         }
         i += 2;
     }
-    if (config.user_name[0] == '\0') {
-        fprintf(stderr, "--name is required\n");
+    if (config.has_explicit_db && config.user_name[0] == '\0') {
+        fprintf(stderr, "--db needs --name: a history file belongs to one account\n");
         cli_print_usage(program);
         return CLI_EXIT_ERROR;
     }
@@ -171,23 +149,63 @@ CliResult cli_parse(int argc, char **argv, AppConfig *out_config) {
     return CLI_RUN;
 }
 
-ErrCode cli_resolve_db_path(AppConfig *config) {
-    if (config->db_path[0] != '\0') {
+// No --name: the last account that signed in, unless --server names
+// another hub. A missing or invalid file just means "no account yet".
+static void cli_recall_account(AppConfig *config) {
+    AccountRef ref = {0};
+    ErrCode err = account_file_load(config->account_file_path, &ref);
+    if (err != ERR_OK) {
+        if (err != ERR_NOT_FOUND) {
+            LOG_WARN("ignoring %s: %s", config->account_file_path, err_str(err));
+        }
+        return;
+    }
+    bool is_same_server = strcmp(ref.host, config->server_host) == 0 && ref.port == config->server_port;
+    if (config->has_explicit_server && !is_same_server) {
+        return;
+    }
+    memcpy(config->user_name, ref.user_name, sizeof(config->user_name));
+    memcpy(config->server_host, ref.host, sizeof(config->server_host));
+    config->server_port = ref.port;
+}
+
+static ErrCode cli_resolve_data_dir(AppConfig *config) {
+    if (config->data_dir[0] != '\0') {
+        // --data-dir: created (with parents) if missing, as SDL_GetPrefPath does.
+        if (!SDL_CreateDirectory(config->data_dir)) {
+            LOG_ERROR("cannot create data directory %s: %s", config->data_dir, SDL_GetError());
+            return ERR_IO;
+        }
         return ERR_OK;
     }
     char *dir = SDL_GetPrefPath("clack", "clack");
     if (dir == NULL) {
         return ERR_IO;
     }
-    // One cache per (account, server): ids from different hubs must never mix.
-    // Both parts were validated in cli_parse to [A-Za-z0-9._-], so they cannot
-    // contain '/' and, behind the "clack-" prefix, cannot form "..".
-    int n = snprintf(config->db_path, sizeof(config->db_path), "%sclack-%s@%s-%u.db", dir,
-                     config->user_name, config->server_host, (unsigned)config->server_port);
+    int n = snprintf(config->data_dir, sizeof(config->data_dir), "%s", dir);
     SDL_free(dir);
-    if (n < 0 || (size_t)n >= sizeof(config->db_path)) {
-        config->db_path[0] = '\0';
+    return (n <= 0 || (size_t)n >= sizeof(config->data_dir)) ? ERR_BUFFER_TOO_SMALL : ERR_OK;
+}
+
+ErrCode cli_resolve_paths(AppConfig *config) {
+    ErrCode err = cli_resolve_data_dir(config);
+    if (err != ERR_OK) {
+        return err;
+    }
+    int m = snprintf(config->account_file_path, sizeof(config->account_file_path), "%s%s", config->data_dir,
+                     ACCOUNT_FILE_NAME);
+    if (m <= 0 || (size_t)m >= sizeof(config->account_file_path)) {
         return ERR_BUFFER_TOO_SMALL;
     }
-    return ERR_OK;
+    if (config->user_name[0] == '\0') {
+        cli_recall_account(config);
+    }
+    if (config->user_name[0] == '\0' || config->has_explicit_db) {
+        return ERR_OK;
+    }
+    AccountRef ref = {0};
+    memcpy(ref.user_name, config->user_name, sizeof(ref.user_name));
+    memcpy(ref.host, config->server_host, sizeof(ref.host));
+    ref.port = config->server_port;
+    return account_db_path(config->data_dir, &ref, config->db_path, sizeof(config->db_path));
 }

@@ -446,6 +446,9 @@ static bool proto_auth_is_encodable(const Packet *p) {
     case PROTO_AUTH_LOGIN:
     case PROTO_AUTH_REGISTER:
         return p->data.auth.purpose == PROTO_AUTH_CHAT && password_is_valid(p->data.auth.password);
+    case PROTO_AUTH_RESET:
+        return p->data.auth.purpose == PROTO_AUTH_CHAT && password_is_valid(p->data.auth.password) &&
+               reset_code_is_valid(str_make(p->data.auth.reset_code, RESET_CODE_CHARS));
     }
     return false;
 }
@@ -475,6 +478,22 @@ static bool proto_profile_packet_is_encodable(const Packet *p) {
     }
 }
 
+// A named channel carries a valid name; a DM carries its two users, lower
+// id first (one canonical form, so the same pair always encodes alike).
+static bool proto_channel_is_encodable(const Packet *p) {
+    if (p->data.channel.channel_id == 0) {
+        return false;
+    }
+    switch (p->data.channel.kind) {
+    case PROTO_CHANNEL_NAMED: return proto_channel_name_is_valid(p->data.channel.name);
+    case PROTO_CHANNEL_DM: {
+        const uint64_t *ids = p->data.channel.dm_user_ids;
+        return ids[0] != 0 && ids[0] <= ids[1];
+    }
+    }
+    return false;
+}
+
 // Checks the semantic rules (valid names, non-zero ids, text bounds) before
 // anything is written, so we never emit a packet our own decoder would reject.
 static bool proto_packet_is_encodable(const Packet *p) {
@@ -494,8 +513,8 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_WELCOME:        return p->data.welcome.user_id != 0;
     case PACKET_USER:
         return p->data.user.user_id != 0 && proto_user_name_is_valid(p->data.user.name);
-    case PACKET_CHANNEL:
-        return p->data.channel.channel_id != 0 && proto_channel_name_is_valid(p->data.channel.name);
+    case PACKET_CHANNEL:        return proto_channel_is_encodable(p);
+    case PACKET_OPEN_DM:        return p->data.open_dm.user_id != 0;
     case PACKET_MEMBER:
         return p->data.member.channel_id != 0 && p->data.member.user_id != 0;
     case PACKET_MESSAGE:        return proto_message_is_encodable(p);
@@ -611,6 +630,10 @@ static void proto_write_auth(Writer *w, const Packet *p) {
             writer_bytes(w, p->data.auth.legacy_token, PROTO_LEGACY_TOKEN_BYTES);
         }
         break;
+    case PROTO_AUTH_RESET:
+        writer_short_text(w, p->data.auth.password);
+        writer_bytes(w, (const uint8_t *)p->data.auth.reset_code, RESET_CODE_CHARS);
+        break;
     }
 }
 
@@ -654,6 +677,18 @@ static void proto_write_message(Writer *w, const Packet *p) {
     writer_u8(w, p->data.message.has_attachment ? 1u : 0u);
     if (p->data.message.has_attachment) {
         writer_attachment(w, &p->data.message.attachment);
+    }
+}
+
+// CHANNEL: id, kind, then the name (named) or the two user ids (DM).
+static void proto_write_channel(Writer *w, const Packet *p) {
+    writer_u64(w, p->data.channel.channel_id);
+    writer_u8(w, (uint8_t)p->data.channel.kind);
+    if (p->data.channel.kind == PROTO_CHANNEL_DM) {
+        writer_u64(w, p->data.channel.dm_user_ids[0]);
+        writer_u64(w, p->data.channel.dm_user_ids[1]);
+    } else {
+        writer_name(w, p->data.channel.name);
     }
 }
 
@@ -715,8 +750,10 @@ static void proto_write_body(Writer *w, const Packet *p) {
         writer_name(w, p->data.user.name);
         break;
     case PACKET_CHANNEL:
-        writer_u64(w, p->data.channel.channel_id);
-        writer_name(w, p->data.channel.name);
+        proto_write_channel(w, p);
+        break;
+    case PACKET_OPEN_DM:
+        writer_u64(w, p->data.open_dm.user_id);
         break;
     case PACKET_MEMBER:
         writer_u64(w, p->data.member.channel_id);
@@ -879,7 +916,7 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_SIGN_OUT;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_OPEN_DM;
     bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_PROFILE;
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
 }
@@ -916,6 +953,14 @@ static bool reader_password_method(Reader *r, Packet *p) {
         return true;
     }
     const uint8_t *bytes = NULL;
+    if (p->data.auth.method == PROTO_AUTH_RESET) {
+        if (!reader_take(r, RESET_CODE_CHARS, &bytes) ||
+            !reset_code_is_valid(str_make((const char *)bytes, RESET_CODE_CHARS))) {
+            return false;
+        }
+        memcpy(p->data.auth.reset_code, bytes, RESET_CODE_CHARS);
+        return true;
+    }
     if (!reader_bool(r, &p->data.auth.has_legacy_token)) {
         return false;
     }
@@ -949,8 +994,9 @@ static bool reader_auth(Reader *r, Packet *p) {
         return true;
     }
     // Passwords only open chat connections: data links reuse the token.
-    if ((method != (uint8_t)PROTO_AUTH_LOGIN && method != (uint8_t)PROTO_AUTH_REGISTER) ||
-        purpose != (uint8_t)PROTO_AUTH_CHAT) {
+    bool is_password_method = method == (uint8_t)PROTO_AUTH_LOGIN || method == (uint8_t)PROTO_AUTH_REGISTER ||
+                              method == (uint8_t)PROTO_AUTH_RESET;
+    if (!is_password_method || purpose != (uint8_t)PROTO_AUTH_CHAT) {
         return false;
     }
     p->data.auth.method = (ProtoAuthMethod)method;
@@ -1054,6 +1100,9 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
     case PACKET_SIGN_OUT:
         ok = true;  // No body.
         break;
+    case PACKET_OPEN_DM:
+        ok = reader_id(r, &p->data.open_dm.user_id);
+        break;
     default:
         break;
     }
@@ -1153,6 +1202,24 @@ static bool reader_profile(Reader *r, Packet *p) {
            reader_avatar_ref(r, &p->data.profile.avatar.large);
 }
 
+static bool reader_channel(Reader *r, Packet *p) {
+    uint8_t kind = 0;
+    if (!reader_id(r, &p->data.channel.channel_id) || !reader_u8(r, &kind)) {
+        return false;
+    }
+    if (kind == (uint8_t)PROTO_CHANNEL_NAMED) {
+        p->data.channel.kind = PROTO_CHANNEL_NAMED;
+        return reader_name(r, &p->data.channel.name) && proto_channel_name_is_valid(p->data.channel.name);
+    }
+    if (kind != (uint8_t)PROTO_CHANNEL_DM) {
+        return false;
+    }
+    p->data.channel.kind = PROTO_CHANNEL_DM;
+    uint64_t *ids = p->data.channel.dm_user_ids;
+    // Canonical order only: a hub that sends (b, a) is not speaking v6.
+    return reader_id(r, &ids[0]) && reader_id(r, &ids[1]) && ids[0] <= ids[1];
+}
+
 static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
     bool ok = false;
     switch (p->type) {
@@ -1165,8 +1232,7 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
              reader_name(r, &p->data.user.name) && proto_user_name_is_valid(p->data.user.name);
         break;
     case PACKET_CHANNEL:
-        ok = reader_id(r, &p->data.channel.channel_id) && reader_name(r, &p->data.channel.name) &&
-             proto_channel_name_is_valid(p->data.channel.name);
+        ok = reader_channel(r, p);
         break;
     case PACKET_MEMBER:
         ok = reader_id(r, &p->data.member.channel_id) && reader_id(r, &p->data.member.user_id);

@@ -35,6 +35,21 @@ typedef enum {
     UI_HIT_AVATAR_PICK,     // "Upload photo..." in the profile dialog.
     UI_HIT_AVATAR_REMOVE,
     UI_HIT_SIGN_OUT,
+    // Direct messages and dialogs.
+    UI_HIT_MODAL_CLOSE,     // The dialog's X.
+    UI_HIT_AUTH_MODE,       // index = AuthMode: a welcome screen link (sign up, forgot password...).
+    UI_HIT_MEMBER,          // index = Directory user index: open DMs with them.
+    UI_HIT_NEW_DM,          // The sidebar's "+" next to DIRECT MESSAGES.
+    // Full-window media viewer.
+    UI_HIT_MEDIA_EXPAND,    // index = feed row: open its picture or video in the viewer.
+    UI_HIT_VIEWER_BACKDROP, // Around the picture: closes the viewer.
+    UI_HIT_VIEWER_PANEL,    // The viewer's bars, on nothing clickable.
+    UI_HIT_VIEWER_PICTURE,  // The picture itself (videos: play / pause).
+    UI_HIT_VIEWER_PLAY,
+    UI_HIT_VIEWER_SCRUB,    // fraction = position along the bar.
+    UI_HIT_VIEWER_CLOSE,
+    UI_HIT_VIEWER_FULLSCREEN,
+    UI_HIT_VIEWER_SAVE,
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.
@@ -44,7 +59,7 @@ typedef enum {
 typedef struct {
     UiHitKind kind;
     uint32_t index;
-    float fraction;  // 0..1 across the element (UI_HIT_MEDIA_SCRUB).
+    float fraction;  // 0..1 across the element (UI_HIT_MEDIA_SCRUB, UI_HIT_VIEWER_SCRUB).
 } UiHit;
 
 #endif

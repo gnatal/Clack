@@ -8,13 +8,14 @@
 #define MODAL_PANEL_ID    "ModalPanel"
 #define MODAL_SUBMIT_ID   "ModalSubmit"
 #define MODAL_CANCEL_ID   "ModalCancel"
-#define MODAL_ALT_ID      "ModalAlt"           // Sign-in: switch to "create account" and back.
+#define MODAL_CLOSE_ID    "ModalClose"         // The X in the corner.
+#define MODAL_ALT_ID      "ModalAlt"           // Unused since the welcome screen (v6); kept for hit ids.
 #define MODAL_SIGN_OUT_ID "ModalSignOut"
 #define MODAL_AVATAR_PICK_ID   "ModalAvatarPick"
 #define MODAL_AVATAR_REMOVE_ID "ModalAvatarRemove"
 
-// The open dialog (create channel, invite, add emote, sign in, profile),
-// floating above everything.
+// The open dialog (create channel, invite, new message, add emote, profile),
+// floating above everything. Signing in is not a dialog: see welcome.h.
 // Must be declared inside the full-window root element.
 void modals_layout(const AppState *state, Arena *frame);
 

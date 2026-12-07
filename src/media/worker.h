@@ -64,6 +64,7 @@ typedef struct {
     uint64_t size;                        // Expected blob size (LOAD/STORE/READ).
     AttachKind kind;                      // How to present it (LOAD/STORE).
     uint32_t max_side;                    // Thumbnail bound (LOAD/STORE).
+    bool is_full_size;                    // LOAD for the full-window viewer (echoed in the result).
     uint64_t channel_id;                  // PREPARE_UPLOAD: where to post it.
     char emote_name[EMOJI_MAX_NAME_BYTES + 1];  // PREPARE_EMOTE.
     uint8_t *bytes;                       // STORE: owned (bigbuf), `size` bytes.
@@ -74,6 +75,7 @@ typedef struct {
     MediaJobType type;
     ErrCode err;
     uint8_t sha256[ATTACH_SHA256_BYTES];
+    bool is_full_size;  // Copied from the job.
     union {
         struct {
             uint64_t channel_id;

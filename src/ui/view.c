@@ -8,9 +8,11 @@
 #include "ui/components/chat_feed.h"
 #include "ui/components/emoji_picker.h"
 #include "ui/components/input_bar.h"
+#include "ui/components/media_viewer.h"
 #include "ui/components/member_list.h"
 #include "ui/components/modals.h"
 #include "ui/components/sidebar.h"
+#include "ui/components/welcome.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
 
@@ -36,6 +38,30 @@ StrSlice ui_frame_format(Arena *frame, const char *fmt, ...) {
     return str_make(buf, (size_t)needed);
 }
 
+const DirUser *ui_dm_peer(const AppState *state, const DirChannel *channel) {
+    if (channel == NULL || channel->dm_peer_id == 0) {
+        return NULL;
+    }
+    return dir_find_user(&state->dir, channel->dm_peer_id);
+}
+
+StrSlice ui_channel_title(const AppState *state, const DirChannel *channel, Arena *frame) {
+    if (channel == NULL) {
+        return str_from_cstr("");
+    }
+    if (channel->dm_peer_id == 0) {
+        return ui_frame_format(frame, "#%s", channel->name);
+    }
+    const DirUser *peer = ui_dm_peer(state, channel);
+    if (peer == NULL) {
+        return str_from_cstr("Unknown user");
+    }
+    if (peer->id == state->self_user_id) {
+        return ui_frame_format(frame, "%s (you)", dir_user_label(peer));
+    }
+    return str_from_cstr(dir_user_label(peer));
+}
+
 static void ui_chat_pane(const AppState *state, Arena *frame) {
     CLAY({
         .id = CLAY_ID("ChatPane"),
@@ -59,11 +85,19 @@ Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Are
         .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}},
         .backgroundColor = THEME_BG,
     }) {
-        sidebar_layout(state, frame);
-        ui_chat_pane(state, frame);
-        member_list_layout(state, frame);
-        emoji_picker_layout(state, frame);
-        modals_layout(state, frame);
+        if (state->modal == MODAL_SIGN_IN) {
+            // Signed out: the welcome screen alone. The chat panes are not
+            // built at all, so nothing of the local cache shows.
+            chat_feed_forget_layout();
+            welcome_layout(state, frame);
+        } else {
+            sidebar_layout(state, frame);
+            ui_chat_pane(state, frame);
+            member_list_layout(state, frame);
+            emoji_picker_layout(state, frame);
+            modals_layout(state, frame);
+            media_viewer_layout(state, frame);
+        }
     }
     return Clay_EndLayout();
 }
@@ -102,6 +136,32 @@ static UiHit ui_hit_classify_emoji(Clay_ElementId id) {
     return hit;
 }
 
+// The full-window media viewer.
+static UiHit ui_hit_classify_viewer(Clay_ElementId id) {
+    UiHit hit = {0};
+    if (ui_id_is(id, VIEWER_BACKDROP_ID)) {
+        hit.kind = UI_HIT_VIEWER_BACKDROP;
+    } else if (ui_id_is(id, VIEWER_CHROME_ID) || ui_id_is(id, VIEWER_CONTROLS_ID)) {
+        hit.kind = UI_HIT_VIEWER_PANEL;
+    } else if (ui_id_is(id, VIEWER_PICTURE_ID)) {
+        hit.kind = UI_HIT_VIEWER_PICTURE;
+    } else if (ui_id_is(id, VIEWER_PLAY_ID)) {
+        hit.kind = UI_HIT_VIEWER_PLAY;
+    } else if (ui_id_is(id, VIEWER_SCRUB_ID)) {
+        hit.kind = UI_HIT_VIEWER_SCRUB;
+    } else if (ui_id_is(id, VIEWER_CLOSE_ID)) {
+        hit.kind = UI_HIT_VIEWER_CLOSE;
+    } else if (ui_id_is(id, VIEWER_FULLSCREEN_ID)) {
+        hit.kind = UI_HIT_VIEWER_FULLSCREEN;
+    } else if (ui_id_is(id, VIEWER_SAVE_ID)) {
+        hit.kind = UI_HIT_VIEWER_SAVE;
+    } else if (ui_id_is(id, CHAT_FEED_MEDIA_EXPAND_ID)) {
+        hit.kind = UI_HIT_MEDIA_EXPAND;
+        hit.index = id.offset;
+    }
+    return hit;
+}
+
 // Part 5 elements: dialog fields, sign-in and profile buttons.
 static UiHit ui_hit_classify_profile(Clay_ElementId id) {
     UiHit hit = {0};
@@ -118,8 +178,21 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
         hit.kind = UI_HIT_AVATAR_REMOVE;
     } else if (ui_id_is(id, SIDEBAR_PROFILE_ID)) {
         hit.kind = UI_HIT_PROFILE_OPEN;
+    } else if (ui_id_is(id, MODAL_CLOSE_ID)) {
+        hit.kind = UI_HIT_MODAL_CLOSE;
+    } else if (ui_id_is(id, WELCOME_MODE_ID)) {
+        hit.kind = UI_HIT_AUTH_MODE;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, MEMBER_LIST_ROW_ID)) {
+        hit.kind = UI_HIT_MEMBER;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, SIDEBAR_NEW_DM_ID)) {
+        hit.kind = UI_HIT_NEW_DM;
     } else {
         hit = ui_hit_classify_emoji(id);
+    }
+    if (hit.kind == UI_HIT_NONE) {
+        hit = ui_hit_classify_viewer(id);
     }
     return hit;
 }
@@ -168,10 +241,20 @@ static float ui_hit_fraction(Clay_ElementId id, float x) {
     return (f < 0.0f) ? 0.0f : ((f > 1.0f) ? 1.0f : f);
 }
 
-// Lower kinds in this order win: a button inside the modal panel beats the
-// panel, which beats the backdrop behind it.
+// Higher wins: a button inside the modal panel beats the panel, which beats
+// the backdrop behind it. The viewer sits above everything, so all of its
+// parts outrank everything else: nothing behind it can be clicked.
 static int ui_hit_priority(UiHitKind kind) {
     switch (kind) {
+    case UI_HIT_VIEWER_PLAY:
+    case UI_HIT_VIEWER_SCRUB:
+    case UI_HIT_VIEWER_CLOSE:
+    case UI_HIT_VIEWER_FULLSCREEN:
+    case UI_HIT_VIEWER_SAVE:     return 7;
+    case UI_HIT_VIEWER_PICTURE:
+    case UI_HIT_VIEWER_PANEL:    return 6;
+    case UI_HIT_VIEWER_BACKDROP: return 5;
+    case UI_HIT_MEDIA_EXPAND:    return 4;  // Inside the media box, which plays.
     case UI_HIT_MODAL_SUBMIT:
     case UI_HIT_MODAL_CANCEL:
     case UI_HIT_ATTACH:
@@ -193,7 +276,11 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_PROFILE_OPEN:
     case UI_HIT_AVATAR_PICK:
     case UI_HIT_AVATAR_REMOVE:
-    case UI_HIT_SIGN_OUT:       return 3;
+    case UI_HIT_SIGN_OUT:
+    case UI_HIT_MODAL_CLOSE:
+    case UI_HIT_AUTH_MODE:
+    case UI_HIT_MEMBER:
+    case UI_HIT_NEW_DM:         return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
     case UI_HIT_MODAL_BACKDROP: return 1;
@@ -208,7 +295,7 @@ UiHit ui_hit_test(float x, float y) {
     Clay_ElementIdArray ids = Clay_GetPointerOverIds();
     for (int32_t i = 0; i < ids.length; i++) {
         UiHit hit = ui_hit_classify(ids.internalArray[i]);
-        if (hit.kind == UI_HIT_MEDIA_SCRUB) {
+        if (hit.kind == UI_HIT_MEDIA_SCRUB || hit.kind == UI_HIT_VIEWER_SCRUB) {
             hit.fraction = ui_hit_fraction(ids.internalArray[i], x);
         }
         if (ui_hit_priority(hit.kind) > ui_hit_priority(best.kind)) {

@@ -9,6 +9,7 @@
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "hub.h"
+#include "net/protocol.h"
 
 #define DEFAULT_PORT       7200u
 #define DEFAULT_DB_PATH    "clack-server.db"
@@ -39,6 +40,8 @@ static void server_print_usage(const char *program) {
             "  --rate-per-sec <n>   Per-user sustained rate (default %u)\n"
             "  --register-burst <n> Hub-wide burst of new accounts (default 10)\n"
             "  --register-per-sec <n> Hub-wide sustained new accounts per second (default 2)\n"
+            "  --reset-code <name>  Print a one-time password reset code for <name> (valid\n"
+            "                       1 hour; works while the hub runs) and exit\n"
             "  --help               Show this help\n",
             program, DEFAULT_PORT, DEFAULT_DB_PATH, DEFAULT_BLOB_DIR, DEFAULT_RATE_BURST,
             DEFAULT_RATE_PER_S);
@@ -85,8 +88,34 @@ static bool server_apply_option(const char *flag, const char *value, HubConfig *
     return false;
 }
 
+// --reset-code: the operator hands this code to the person (out of band);
+// they enter it in Clack's "Forgot password?" screen with a new password.
+static int server_issue_reset_code(const HubConfig *config, const char *user_name) {
+    char code[RESET_CODE_CHARS + 1];
+    ErrCode err = hub_issue_reset_code(config->db_path, str_from_cstr(user_name), code);
+    if (err == ERR_NOT_FOUND) {
+        fprintf(stderr, "no account named '%s' in %s\n", user_name, config->db_path);
+        return EXIT_FAILURE;
+    }
+    if (err != ERR_OK) {
+        fprintf(stderr, "could not issue a reset code: %s\n", err_str(err));
+        return EXIT_FAILURE;
+    }
+    // Printed in groups so it can be read out loud or typed back easily.
+    printf("Password reset code for %s (valid for 1 hour, works once):\n\n    ", user_name);
+    for (size_t i = 0; i < RESET_CODE_CHARS; i++) {
+        if (i > 0 && i % RESET_CODE_GROUP == 0) {
+            putchar('-');
+        }
+        putchar(code[i]);
+    }
+    printf("\n\nIssuing another code replaces this one. Using it signs the account out everywhere.\n");
+    crypto_wipe(code, sizeof(code));
+    return EXIT_SUCCESS;
+}
+
 // Returns 0 to run, 1 to exit successfully (--help), 2 on bad arguments.
-static int server_parse_args(int argc, char **argv, HubConfig *config) {
+static int server_parse_args(int argc, char **argv, HubConfig *config, const char **out_reset_name) {
     const char *program = (argc > 0) ? argv[0] : "clack_server";
     int i = 1;
     while (i < argc) {
@@ -97,6 +126,12 @@ static int server_parse_args(int argc, char **argv, HubConfig *config) {
         if (strcmp(argv[i], "--local") == 0) {
             config->is_loopback_only = true;
             i++;
+            continue;
+        }
+        if (strcmp(argv[i], "--reset-code") == 0 && i + 1 < argc &&
+            proto_user_name_is_valid(str_from_cstr(argv[i + 1]))) {
+            *out_reset_name = argv[i + 1];
+            i += 2;
             continue;
         }
         if (i + 1 >= argc || !server_apply_option(argv[i], argv[i + 1], config)) {
@@ -126,13 +161,17 @@ int main(int argc, char **argv) {
     config.blob_dir = DEFAULT_BLOB_DIR;
     config.user_rate.burst = DEFAULT_RATE_BURST;
     config.user_rate.per_second = DEFAULT_RATE_PER_S;
-    int parse = server_parse_args(argc, argv, &config);
+    const char *reset_name = NULL;
+    int parse = server_parse_args(argc, argv, &config, &reset_name);
     if (parse != 0) {
         return (parse == 1) ? EXIT_SUCCESS : 2;
     }
     if (crypto_init() != ERR_OK) {
         LOG_ERROR("libsodium initialisation failed");
         return EXIT_FAILURE;
+    }
+    if (reset_name != NULL) {
+        return server_issue_reset_code(&config, reset_name);
     }
     Hub *hub = NULL;
     ErrCode err = hub_create(&config, &hub);

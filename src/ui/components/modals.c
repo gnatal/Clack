@@ -2,6 +2,7 @@
 
 #include "ui/clay_util.h"
 #include "ui/components/avatar.h"
+#include "ui/components/icon.h"
 #include "ui/components/input_bar.h"
 #include "ui/theme.h"
 #include "ui/view.h"
@@ -18,10 +19,6 @@ typedef struct {
     const char *placeholder;
 } ModalField;
 
-static const ModalField MODAL_SIGN_IN_FIELDS[] = {
-    {"Password", "8 or more characters"},
-    {"Confirm password", "the same password again"},
-};
 static const ModalField MODAL_PROFILE_FIELDS[] = {
     {"Display name", "shown instead of your @name (optional)"},
     {"Status", "what you are up to (optional)"},
@@ -48,6 +45,13 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
         text.submit_label = str_from_cstr("Invite");
         break;
     }
+    case MODAL_NEW_DM:
+        text.title = str_from_cstr("New message");
+        text.description = str_from_cstr("Start a private conversation. Only the two of you can read it. "
+                                         "Your own name opens a space for notes.");
+        text.placeholder = str_from_cstr("user name, e.g. alice");
+        text.submit_label = str_from_cstr("Open");
+        break;
     case MODAL_ADD_EMOTE:
         text.title = str_from_cstr("Add a custom emote");
         text.description = ui_frame_format(
@@ -58,17 +62,7 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
         text.placeholder = str_from_cstr("e.g. party_parrot");
         text.submit_label = str_from_cstr("Choose image...");
         break;
-    case MODAL_SIGN_IN:
-        text.title = state->is_registering
-                         ? ui_frame_format(frame, "Create @%s on %s:%u", state->config.user_name,
-                                           state->config.server_host, (unsigned)state->config.server_port)
-                         : ui_frame_format(frame, "Sign in as @%s to %s:%u", state->config.user_name,
-                                           state->config.server_host, (unsigned)state->config.server_port);
-        text.description = (state->account.hub_fingerprint[0] != '\0')
-                               ? ui_frame_format(frame, "Server key %.*s", (int)AUTH_FINGERPRINT_CHARS,
-                                                 state->account.hub_fingerprint)
-                               : str_from_cstr("Your password is only ever sent over the encrypted link.");
-        text.submit_label = str_from_cstr(state->is_registering ? "Create account" : "Sign in");
+    case MODAL_SIGN_IN:  // The welcome screen (welcome.c), never a dialog.
         break;
     case MODAL_PROFILE:
         text.title = str_from_cstr("Profile");
@@ -110,11 +104,6 @@ static void modals_small(StrSlice text, Clay_Color color) {
 
 // Progress shown instead of an error (empty when there is none).
 static StrSlice modals_status(const AppState *state, Arena *frame) {
-    if (state->modal == MODAL_SIGN_IN) {
-        bool is_busy = state->conn_status == CONN_STATUS_CONNECTING ||
-                       state->conn_status == CONN_STATUS_AUTHENTICATING;
-        return is_busy ? str_from_cstr("Signing in...") : (StrSlice){0};
-    }
     if (state->modal == MODAL_PROFILE) {
         switch (state->avatar_edit.stage) {
         case AVATAR_EDIT_CHOOSING:  return str_from_cstr("Choose a photo...");
@@ -139,10 +128,11 @@ static StrSlice modals_status(const AppState *state, Arena *frame) {
 
 static const ModalField *modals_fields(const AppState *state) {
     switch (state->modal) {
-    case MODAL_SIGN_IN: return MODAL_SIGN_IN_FIELDS;
     case MODAL_PROFILE: return MODAL_PROFILE_FIELDS;
+    case MODAL_SIGN_IN:
     case MODAL_CREATE_CHANNEL:
     case MODAL_INVITE:
+    case MODAL_NEW_DM:
     case MODAL_ADD_EMOTE:
     case MODAL_NONE:    return NULL;
     }
@@ -195,17 +185,28 @@ static void modals_avatar_row(const AppState *state, Arena *frame) {
 
 static void modals_buttons(const AppState *state, const ModalText *text, bool is_busy) {
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = THEME_PAD_S}}) {
-        if (state->modal == MODAL_SIGN_IN) {
-            modals_button(MODAL_ALT_ID, str_from_cstr(state->is_registering ? "I have an account"
-                                                                            : "Create an account"), false);
-        } else if (state->modal == MODAL_PROFILE) {
+        if (state->modal == MODAL_PROFILE) {
             modals_button(MODAL_SIGN_OUT_ID, str_from_cstr("Sign out"), false);
         }
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
-        if (state->modal != MODAL_SIGN_IN) {
-            modals_button(MODAL_CANCEL_ID, str_from_cstr("Cancel"), false);
-        }
+        modals_button(MODAL_CANCEL_ID, str_from_cstr("Cancel"), false);
         modals_button(MODAL_SUBMIT_ID, text->submit_label, !is_busy);
+    }
+}
+
+// The title, and an X that closes the dialog.
+static void modals_header(StrSlice title, Arena *frame) {
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = THEME_PAD_S,
+                     .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
+            CLAY_TEXT(clay_str(title), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_BOLD,
+                .fontSize = FONT_SIZE_BODY,
+                .textColor = THEME_TEXT,
+                .wrapMode = CLAY_TEXT_WRAP_WORDS,
+            }));
+        }
+        icon_button(CLAY_ID(MODAL_CLOSE_ID), UI_ICON_CLOSE, 26.0f, false, frame);
     }
 }
 
@@ -215,18 +216,14 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
         .layout = {
             .sizing = {.width = CLAY_SIZING_FIXED(THEME_MODAL_WIDTH)},
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
-            .padding = CLAY_PADDING_ALL(THEME_PAD_L),
+            .padding = {THEME_PAD_L, THEME_PAD_M, THEME_PAD_M, THEME_PAD_L},
             .childGap = THEME_PAD_M,
         },
         .backgroundColor = THEME_MODAL,
         .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
         .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
-        CLAY_TEXT(clay_str(text->title), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_BOLD,
-            .fontSize = FONT_SIZE_BODY,
-            .textColor = THEME_TEXT,
-        }));
+        modals_header(text->title, frame);
         modals_small(text->description, THEME_TEXT_DIM);
         if (state->modal == MODAL_PROFILE) {
             modals_avatar_row(state, frame);
@@ -243,8 +240,8 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
 }
 
 void modals_layout(const AppState *state, Arena *frame) {
-    if (state->modal == MODAL_NONE) {
-        return;
+    if (state->modal == MODAL_NONE || state->modal == MODAL_SIGN_IN) {
+        return;  // The welcome screen is welcome.c's.
     }
     ModalText text = modals_text(state, frame);
     // Floating GROW elements take their parent's size: the whole window.
@@ -252,7 +249,9 @@ void modals_layout(const AppState *state, Arena *frame) {
         .id = CLAY_ID(MODAL_BACKDROP_ID),
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
             .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+            .childGap = THEME_PAD_L,
         },
         .backgroundColor = THEME_BACKDROP,
         .floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .zIndex = 10},

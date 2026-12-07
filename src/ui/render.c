@@ -267,6 +267,105 @@ static void render_input_line(RenderCtx *ctx, SDL_FRect box, const UiCustom *cus
     SDL_SetRenderClipRect(ctx->renderer, had_clip ? &previous_clip : NULL);
 }
 
+// ===========================================================================
+// Icons
+// ===========================================================================
+
+// A line segment w pixels thick, as a quad.
+static void render_thick_line(SDL_Renderer *renderer, SDL_FPoint a, SDL_FPoint b, float w, SDL_FColor color) {
+    float dx = b.x - a.x;
+    float dy = b.y - a.y;
+    float len = SDL_sqrtf(dx * dx + dy * dy);
+    if (len <= 0.0f) {
+        return;
+    }
+    float nx = -dy / len * (w / 2.0f);
+    float ny = dx / len * (w / 2.0f);
+    SDL_Vertex verts[4] = {
+        {.position = {a.x + nx, a.y + ny}, .color = color},
+        {.position = {b.x + nx, b.y + ny}, .color = color},
+        {.position = {b.x - nx, b.y - ny}, .color = color},
+        {.position = {a.x - nx, a.y - ny}, .color = color},
+    };
+    static const int indices[6] = {0, 1, 2, 0, 2, 3};
+    SDL_RenderGeometry(renderer, NULL, verts, 4, indices, 6);
+}
+
+// The triangle sits a little right of centre: its visual weight is on the
+// left, so a centred one looks off.
+static void render_icon_play(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor color) {
+    float h = r.h * 0.62f;
+    float w = h * 0.88f;
+    float x = r.x + (r.w - w) / 2.0f + w * 0.08f;
+    float y = r.y + (r.h - h) / 2.0f;
+    SDL_Vertex verts[3] = {
+        {.position = {x, y}, .color = color},
+        {.position = {x + w, y + h / 2.0f}, .color = color},
+        {.position = {x, y + h}, .color = color},
+    };
+    SDL_RenderGeometry(renderer, NULL, verts, 3, NULL, 0);
+}
+
+static void render_icon_pause(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
+    float h = r.h * 0.58f;
+    float bar = r.w * 0.2f;
+    float gap = r.w * 0.16f;
+    float x = r.x + (r.w - 2.0f * bar - gap) / 2.0f;
+    float y = r.y + (r.h - h) / 2.0f;
+    render_rounded_rect(renderer, (SDL_FRect){x, y, bar, h}, bar * 0.25f, color);
+    render_rounded_rect(renderer, (SDL_FRect){x + bar + gap, y, bar, h}, bar * 0.25f, color);
+}
+
+// Four L-shaped corners. Pointing out: each corner's vertex is at the box
+// corner; pointing in, it is pulled toward the centre.
+static void render_icon_corners(SDL_Renderer *renderer, SDL_FRect r, bool is_out, SDL_FColor color) {
+    float inset = r.w * 0.16f;
+    float arm = r.w * 0.26f;
+    float t = SDL_max(1.5f, r.w * 0.11f);
+    float x0 = r.x + inset;
+    float y0 = r.y + inset;
+    float x1 = r.x + r.w - inset;
+    float y1 = r.y + r.h - inset;
+    // Corner vertices and the direction their arms run (away from the vertex).
+    const float vx[4] = {x0, x1, x1, x0};
+    const float vy[4] = {y0, y0, y1, y1};
+    const float sx[4] = {1.0f, -1.0f, -1.0f, 1.0f};
+    const float sy[4] = {1.0f, 1.0f, -1.0f, -1.0f};
+    for (int i = 0; i < 4; i++) {
+        float cx = is_out ? vx[i] : vx[i] + sx[i] * arm;
+        float cy = is_out ? vy[i] : vy[i] + sy[i] * arm;
+        float ax = is_out ? sx[i] * arm : -sx[i] * arm;
+        float ay = is_out ? sy[i] * arm : -sy[i] * arm;
+        // Extend each arm by half the thickness so the two meet squarely.
+        float ex = (ax > 0.0f ? -t : t) / 2.0f;
+        float ey = (ay > 0.0f ? -t : t) / 2.0f;
+        render_thick_line(renderer, (SDL_FPoint){cx + ex, cy}, (SDL_FPoint){cx + ax, cy}, t, color);
+        render_thick_line(renderer, (SDL_FPoint){cx, cy + ey}, (SDL_FPoint){cx, cy + ay}, t, color);
+    }
+}
+
+static void render_icon_close(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor color) {
+    float inset = r.w * 0.24f;
+    float t = SDL_max(1.5f, r.w * 0.1f);
+    SDL_FPoint a = {r.x + inset, r.y + inset};
+    SDL_FPoint b = {r.x + r.w - inset, r.y + r.h - inset};
+    render_thick_line(renderer, a, b, t, color);
+    render_thick_line(renderer, (SDL_FPoint){b.x, a.y}, (SDL_FPoint){a.x, b.y}, t, color);
+}
+
+static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
+    glyph_atlas_flush(ctx->atlas);
+    Clay_Color color = custom->data.icon.color;
+    SDL_FColor fc = render_fcolor(color);
+    switch (custom->data.icon.kind) {
+    case UI_ICON_PLAY:     render_icon_play(ctx->renderer, box, fc); break;
+    case UI_ICON_PAUSE:    render_icon_pause(ctx->renderer, box, color); break;
+    case UI_ICON_EXPAND:   render_icon_corners(ctx->renderer, box, true, fc); break;
+    case UI_ICON_COLLAPSE: render_icon_corners(ctx->renderer, box, false, fc); break;
+    case UI_ICON_CLOSE:    render_icon_close(ctx->renderer, box, fc); break;
+    }
+}
+
 static void render_custom(RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     const UiCustom *custom = cmd->renderData.custom.customData;
     if (custom == NULL) {
@@ -287,6 +386,9 @@ static void render_custom(RenderCtx *ctx, const Clay_RenderCommand *cmd) {
         break;
     case UI_CUSTOM_GLYPH:
         render_glyph(ctx, box, custom);
+        break;
+    case UI_CUSTOM_ICON:
+        render_icon(ctx, box, custom);
         break;
     }
 }

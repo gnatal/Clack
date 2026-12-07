@@ -5,6 +5,8 @@
 #include <stdint.h>
 
 #include "core/err.h"
+#include "core/profile.h"
+#include "core/str.h"
 #include "crypto/auth.h"
 #include "rate_limit.h"
 
@@ -37,5 +39,11 @@ ErrCode hub_run(Hub *hub);
 void hub_request_stop(Hub *hub);
 // Closes every connection and the database. Call after hub_run returned.
 void hub_destroy(Hub **hub);
+
+// Operator tool (clack_server --reset-code): opens the database at db_path
+// (a running hub may have it open too), and gives `user_name` a fresh
+// one-time password reset code valid for an hour, replacing any earlier
+// one. ERR_NOT_FOUND when there is no such account.
+ErrCode hub_issue_reset_code(const char *db_path, StrSlice user_name, char out_code[RESET_CODE_CHARS + 1]);
 
 #endif

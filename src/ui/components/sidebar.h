@@ -4,10 +4,12 @@
 #include "core/arena.h"
 #include "ui/app.h"
 
-// Left pane: connection status, channel list with unread badges, "+" button.
-// Rows use CLAY_IDI(SIDEBAR_ROW_ID, sidebar index) for hit testing.
+// Left pane: connection status, channels then direct messages (unread
+// badges, a "+" button each), and our profile at the bottom.
+// Rows of both lists use CLAY_IDI(SIDEBAR_ROW_ID, Directory index).
 #define SIDEBAR_ROW_ID          "ChannelRow"
 #define SIDEBAR_NEW_CHANNEL_ID  "NewChannelButton"
+#define SIDEBAR_NEW_DM_ID       "NewDmButton"
 #define SIDEBAR_PROFILE_ID      "ProfileButton"  // Our name at the bottom: profile settings.
 
 void sidebar_layout(const AppState *state, Arena *frame);

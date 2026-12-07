@@ -1,4 +1,4 @@
-# Clack Database Schemas (Part 5)
+# Clack Database Schemas (Part 5 + direct messages)
 
 There are two SQLite databases. The **hub's** database is the source of truth.
 Each **client** keeps a local cache, so history shows instantly at startup and
@@ -127,7 +127,41 @@ hub_meta   key TEXT PK, value BLOB   WITHOUT ROWID  (identity key pair, token ke
   (file and rows) when an avatar change leaves nothing referring to it:
   no message, emote or avatar.
 
-## 2. Client: `src/db/db.c` (`user_version = 5`)
+### Direct messages (`user_version = 5`)
+
+```
+channels   + dm_user_lo, dm_user_hi INTEGER → users(id)   (NULL for named channels)
+           UNIQUE INDEX channels_by_dm_pair (dm_user_lo, dm_user_hi)
+             WHERE dm_user_lo IS NOT NULL
+```
+
+* A DM is a channel row with both pair columns set, `lo ≤ hi`; `lo == hi`
+  is a user's notes to self. The partial unique index enforces one DM per
+  pair.
+* Its `name` is the internal placeholder `@dm-<lo>-<hi>`. It only exists to
+  satisfy `name NOT NULL UNIQUE`, can never clash with a valid channel name
+  (no `@` allowed), and is never sent to clients.
+* `sdb_insert_dm_channel` inserts the channel row and both `members` rows
+  (one for notes to self) in a single transaction.
+
+### Password reset (`user_version = 6`)
+
+```
+password_resets  user_id INTEGER PK → users(id), code_hash BLOB (32 bytes),
+                 created_at_ms, expires_at_ms
+```
+
+* One row per account: issuing a new code (`INSERT OR REPLACE`) replaces
+  the old one. Only `BLAKE2b(code)` is stored.
+* `sdb_take_reset_code` deletes the row when the code matches, and also
+  when it has expired. A wrong code leaves the row in place.
+* A successful reset also deletes every `sessions` row of the user.
+  Token refresh updates `secret_hash` and `expires_at_ms` of an existing
+  row (`sdb_refresh_session`).
+* The hub sets `PRAGMA busy_timeout = 1000` so `clack_server --reset-code`
+  can write while the hub runs.
+
+## 2. Client: `src/db/db.c` (`user_version = 6`)
 
 ```
 ┌──────────────────┐   ┌───────────────────────────────┐   ┌──────────────────────┐
@@ -227,5 +261,17 @@ session  + hub_identity BLOB(32)   (the pinned hub key)
   clears it. It keeps `hub_identity` with `COALESCE`, so a save can never
   unpin the hub by accident. Only `db_forget_hub_identity`
   (`--forget-hub-key`) clears it.
+
+### Direct messages (v5 → v6)
+
+```
+channels + dm_peer_id INTEGER NOT NULL DEFAULT 0   (0 = named channel)
+```
+
+* `dm_peer_id` is the other person in the DM: our own id for notes to
+  self. DM rows have an empty `name`; only DM rows may.
+* `db_upsert_dm` writes DM rows and `db_upsert_channel` named ones. The
+  app routes each `CHANNEL` by its kind, and the Directory refuses to turn
+  a DM into a named channel or back, so a hostile hub cannot relabel one.
 
 A database with a `user_version` newer than the client knows is refused.

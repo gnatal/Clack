@@ -163,8 +163,40 @@ static void app_media_on_prepared(AppState *state, MediaResult *result) {
     app_media_track_upload(state, att);
 }
 
+static SDL_Texture *app_media_make_texture(AppState *state, const MediaImage *img) {
+    SDL_Texture *tex = SDL_CreateTexture(state->renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC,
+                                         (int)img->width, (int)img->height);
+    if (tex == NULL || !SDL_UpdateTexture(tex, NULL, img->pixels, (int)(img->width * 4u))) {
+        SDL_DestroyTexture(tex);
+        return NULL;
+    }
+    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
+    return tex;
+}
+
+// The viewer's full-size picture. Dropped if the viewer closed or moved on.
+static void app_media_on_full_size(AppState *state, const MediaResult *result) {
+    AppViewer *v = &state->viewer;
+    bool is_wanted = v->is_open && v->is_loading && attachment_sha_equal(v->attachment.sha256, result->sha256);
+    if (!is_wanted) {
+        return;
+    }
+    v->is_loading = false;
+    if (result->err != ERR_OK || !result->data.loaded.has_image) {
+        return;  // The thumbnail stays up: still better than nothing.
+    }
+    SDL_DestroyTexture(v->texture);
+    v->texture = app_media_make_texture(state, &result->data.loaded.image);
+    v->tex_width = (v->texture != NULL) ? result->data.loaded.image.width : 0u;
+    v->tex_height = (v->texture != NULL) ? result->data.loaded.image.height : 0u;
+}
+
 // Turns a decoded thumbnail into a texture (UI thread: SDL rendering).
 static void app_media_on_loaded(AppState *state, MediaResult *result) {
+    if (result->is_full_size) {
+        app_media_on_full_size(state, result);
+        return;
+    }
     MediaEntry *entry = media_table_find(&state->media, result->sha256);
     if (entry == NULL) {
         return;  // Recycled meanwhile; it will be requested again if shown.
@@ -183,15 +215,12 @@ static void app_media_on_loaded(AppState *state, MediaResult *result) {
         return;
     }
     const MediaImage *img = &result->data.loaded.image;
-    SDL_Texture *tex = SDL_CreateTexture(state->renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC,
-                                         (int)img->width, (int)img->height);
-    if (tex == NULL || !SDL_UpdateTexture(tex, NULL, img->pixels, (int)(img->width * 4u))) {
-        SDL_DestroyTexture(tex);
+    SDL_Texture *tex = app_media_make_texture(state, img);
+    if (tex == NULL) {
         entry->state = MEDIA_ENTRY_FAILED;
         entry->error = ERR_OUT_OF_MEMORY;
         return;
     }
-    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
     media_table_set_texture(&state->media, entry, tex, img->width, img->height);
 }
 
@@ -204,8 +233,8 @@ static void app_media_on_read(AppState *state, MediaResult *result) {
     pb->is_loading = false;
     ErrCode err = result->err;
     if (err == ERR_OK) {
-        err = media_player_open(&result->data.read.bytes, result->data.read.len, app_media_box_max_side(state),
-                                false, &pb->player);
+        err = media_player_open(&result->data.read.bytes, result->data.read.len, pb->max_side, false,
+                                &pb->player);
     }
     if (err != ERR_OK) {
         pb->is_active = false;
@@ -312,8 +341,8 @@ bool app_media_is_animating(const AppState *state) {
     return is_playing || pb->is_loading;
 }
 
-void app_media_toggle_play(AppState *state, uint32_t row) {
-    const Attachment *att = app_media_row_attachment(state, row);
+// Plays or pauses an audio or video attachment, starting it if needed.
+static void app_media_toggle_attachment(AppState *state, const Attachment *att) {
     if (att == NULL || (att->kind != ATTACH_KIND_AUDIO && att->kind != ATTACH_KIND_VIDEO)) {
         return;
     }
@@ -337,14 +366,19 @@ void app_media_toggle_play(AppState *state, uint32_t row) {
         pb->is_active = true;
         pb->is_loading = true;
         memcpy(pb->sha256, att->sha256, sizeof(pb->sha256));
+        // Full screen shows the video big; the chat box only needs its size.
+        pb->max_side = state->viewer.is_open ? MEDIA_PLAYER_MAX_SIDE : app_media_box_max_side(state);
     }
 }
 
-void app_media_scrub(AppState *state, uint32_t row, float fraction) {
-    const Attachment *att = app_media_row_attachment(state, row);
+void app_media_toggle_play(AppState *state, uint32_t row) {
+    app_media_toggle_attachment(state, app_media_row_attachment(state, row));
+}
+
+static void app_media_scrub_attachment(AppState *state, const Attachment *att, float fraction) {
     AppPlayback *pb = &state->playback;
     if (att == NULL || pb->player == NULL || !attachment_sha_equal(pb->sha256, att->sha256)) {
-        app_media_toggle_play(state, row);  // Not playing yet: start it.
+        app_media_toggle_attachment(state, att);  // Not playing yet: start it.
         return;
     }
     uint32_t duration = (pb->status.duration_ms > 0) ? pb->status.duration_ms : att->duration_ms;
@@ -355,6 +389,104 @@ void app_media_scrub(AppState *state, uint32_t row, float fraction) {
         fraction = 1.0f;
     }
     media_player_seek(pb->player, (uint32_t)((float)duration * fraction));
+    state->needs_redraw = true;
+}
+
+void app_media_scrub(AppState *state, uint32_t row, float fraction) {
+    app_media_scrub_attachment(state, app_media_row_attachment(state, row), fraction);
+}
+
+// ===========================================================================
+// Full-window viewer
+// ===========================================================================
+
+void app_media_open_viewer(AppState *state, uint32_t row) {
+    const Attachment *att = app_media_row_attachment(state, row);
+    if (att == NULL || (att->kind != ATTACH_KIND_IMAGE && att->kind != ATTACH_KIND_VIDEO)) {
+        return;
+    }
+    const MediaEntry *entry = media_table_find_const(&state->media, att->sha256);
+    if (entry == NULL || entry->state != MEDIA_ENTRY_READY) {
+        app_notice(state, "This file is not downloaded yet.");
+        return;
+    }
+    app_media_close_viewer(state);
+    AppViewer *v = &state->viewer;
+    v->is_open = true;
+    v->attachment = *att;
+    state->needs_redraw = true;
+    if (att->kind == ATTACH_KIND_VIDEO) {
+        AppPlayback *pb = &state->playback;
+        bool is_current = pb->is_active && attachment_sha_equal(pb->sha256, att->sha256);
+        if (!is_current) {
+            app_media_toggle_attachment(state, &v->attachment);  // Opening a video plays it.
+        }
+        return;
+    }
+    MediaJob job = {0};
+    job.type = MEDIA_JOB_LOAD;
+    memcpy(job.sha256, att->sha256, sizeof(job.sha256));
+    job.size = att->size;
+    job.kind = att->kind;
+    job.max_side = MEDIA_MAX_THUMB_SIDE;
+    job.is_full_size = true;
+    v->is_loading = app_media_submit_job(state, &job);
+}
+
+void app_media_close_viewer(AppState *state) {
+    AppViewer *v = &state->viewer;
+    if (!v->is_open) {
+        return;
+    }
+    if (v->did_set_fullscreen) {
+        SDL_SetWindowFullscreen(SDL_GetRenderWindow(state->renderer), false);
+    }
+    SDL_DestroyTexture(v->texture);
+    v->texture = NULL;
+    memset(v, 0, sizeof(*v));
+    state->needs_redraw = true;
+}
+
+void app_media_viewer_toggle_play(AppState *state) {
+    if (state->viewer.is_open) {
+        app_media_toggle_attachment(state, &state->viewer.attachment);
+        state->needs_redraw = true;
+    }
+}
+
+void app_media_viewer_scrub(AppState *state, float fraction) {
+    if (state->viewer.is_open) {
+        app_media_scrub_attachment(state, &state->viewer.attachment, fraction);
+    }
+}
+
+void app_media_viewer_seek_by(AppState *state, int32_t delta_ms) {
+    AppPlayback *pb = &state->playback;
+    bool is_current = state->viewer.is_open && pb->player != NULL &&
+                      attachment_sha_equal(pb->sha256, state->viewer.attachment.sha256);
+    if (!is_current) {
+        return;
+    }
+    int64_t target = (int64_t)pb->status.position_ms + delta_ms;
+    int64_t duration = (int64_t)pb->status.duration_ms;
+    if (duration > 0 && target > duration) {
+        target = duration;
+    }
+    media_player_seek(pb->player, (target < 0) ? 0u : (uint32_t)target);
+    state->needs_redraw = true;
+}
+
+void app_media_viewer_toggle_fullscreen(AppState *state) {
+    AppViewer *v = &state->viewer;
+    if (!v->is_open) {
+        return;
+    }
+    SDL_Window *window = SDL_GetRenderWindow(state->renderer);
+    bool is_fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+    if (SDL_SetWindowFullscreen(window, !is_fullscreen)) {
+        // Only undo on close what we did: a window the user made fullscreen stays so.
+        v->did_set_fullscreen = !is_fullscreen;
+    }
     state->needs_redraw = true;
 }
 
@@ -455,8 +587,7 @@ void app_media_attach_path(AppState *state, const char *path) {
     app_media_prepare(state, channel->id, path);
 }
 
-void app_media_save(AppState *state, uint32_t row) {
-    const Attachment *att = app_media_row_attachment(state, row);
+static void app_media_save_attachment(AppState *state, const Attachment *att) {
     const MediaEntry *entry = (att != NULL) ? media_table_find_const(&state->media, att->sha256) : NULL;
     if (att == NULL) {
         return;
@@ -473,6 +604,16 @@ void app_media_save(AppState *state, uint32_t row) {
     // Only a default the user sees and can change: the sanitized display name.
     SDL_ShowSaveFileDialog(app_media_dialog_done, pick, SDL_GetRenderWindow(state->renderer), NULL, 0,
                            att->name);
+}
+
+void app_media_save(AppState *state, uint32_t row) {
+    app_media_save_attachment(state, app_media_row_attachment(state, row));
+}
+
+void app_media_viewer_save(AppState *state) {
+    if (state->viewer.is_open) {
+        app_media_save_attachment(state, &state->viewer.attachment);
+    }
 }
 
 void app_media_on_user_event(AppState *state, const SDL_Event *event) {
@@ -602,6 +743,15 @@ void app_media_after_layout(AppState *state, const FeedLayoutInfo *info) {
             app_media_request_load(state, entry);
         }
     }
+    // The viewer shows this thumbnail until its full-size picture arrives
+    // (and for a video, until playback starts), even if its row scrolled away.
+    MediaEntry *viewed = state->viewer.is_open ? media_table_get(&state->media, &state->viewer.attachment) : NULL;
+    if (viewed != NULL) {
+        media_table_touch(&state->media, viewed, now_ms);
+        if (viewed->state == MEDIA_ENTRY_NONE) {
+            app_media_request_load(state, viewed);
+        }
+    }
 }
 
 void app_media_drain(AppState *state) {
@@ -628,7 +778,9 @@ ErrCode app_media_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata) 
     if (n <= 0 || (size_t)n >= sizeof(dir)) {
         return ERR_BUFFER_TOO_SMALL;
     }
-    state->media_event_type = SDL_RegisterEvents(1);
+    if (state->media_event_type == 0) {  // Kept across account switches.
+        state->media_event_type = SDL_RegisterEvents(1);
+    }
     if (state->media_event_type == 0) {
         return ERR_IO;
     }
@@ -646,6 +798,7 @@ ErrCode app_media_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata) 
 }
 
 void app_media_shutdown(AppState *state) {
+    app_media_close_viewer(state);
     app_media_stop_playback(state);
     media_worker_stop(&state->media_worker);  // Before the cache it borrows.
     media_cache_close(&state->media_cache);

@@ -30,6 +30,13 @@
 #define THEME_MODAL          ((Clay_Color){33, 36, 42, 255})
 #define THEME_OFFLINE        ((Clay_Color){95, 100, 110, 255})
 #define THEME_SELECTION      ((Clay_Color){70, 110, 210, 120})
+#define THEME_ICON_BUTTON       ((Clay_Color){255, 255, 255, 28})
+#define THEME_ICON_BUTTON_HOVER ((Clay_Color){255, 255, 255, 56})
+// Media: the dark disc behind the play icon on a video, and the viewer.
+#define THEME_MEDIA_SCRIM    ((Clay_Color){0, 0, 0, 140})
+#define THEME_VIEWER_BG      ((Clay_Color){8, 9, 11, 255})
+#define THEME_LINK           ((Clay_Color){120, 165, 255, 255})
+#define THEME_LINK_HOVER     ((Clay_Color){160, 192, 255, 255})
 
 // --- Spacing ---
 #define THEME_PAD_S   6
@@ -48,10 +55,14 @@ typedef enum {
     FONT_ID_BODY = 0,
     FONT_ID_BOLD = 1,
     FONT_ID_SMALL = 2,
-    FONT_ID_COUNT = 3,
+    FONT_ID_TITLE = 3,    // Bold, large: the welcome screen's headline.
+    FONT_ID_HEADING = 4,  // Bold: the welcome screen's form title.
+    FONT_ID_COUNT = 5,
 } FontId;
 
-#define FONT_SIZE_BODY  15
-#define FONT_SIZE_SMALL 12
+#define FONT_SIZE_BODY    15
+#define FONT_SIZE_SMALL   12
+#define FONT_SIZE_TITLE   30
+#define FONT_SIZE_HEADING 21
 
 #endif

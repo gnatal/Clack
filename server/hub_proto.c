@@ -64,7 +64,14 @@ static Packet hub_channel_packet(const HubChannel *channel) {
     Packet p = {0};
     p.type = PACKET_CHANNEL;
     p.data.channel.channel_id = channel->id;
-    p.data.channel.name = str_make(channel->name, channel->name_len);
+    if (channel->is_dm) {
+        p.data.channel.kind = PROTO_CHANNEL_DM;
+        p.data.channel.dm_user_ids[0] = channel->dm_user_ids[0];
+        p.data.channel.dm_user_ids[1] = channel->dm_user_ids[1];
+    } else {
+        p.data.channel.kind = PROTO_CHANNEL_NAMED;
+        p.data.channel.name = str_make(channel->name, channel->name_len);
+    }
     return p;
 }
 
@@ -273,7 +280,8 @@ static ErrCode hub_handle_invite(Hub *hub, HubConn *conn, const Packet *p) {
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
     // "No such channel" and "not a member" get the same answer, so outsiders
     // cannot probe which channel ids exist.
-    if (ch < 0 || !hub_is_member(hub, conn->user_index, ch)) {
+    // A DM stays between its two users: inviting into one is refused alike.
+    if (ch < 0 || !hub_is_member(hub, conn->user_index, ch) || hub->channels[ch].is_dm) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }
@@ -295,6 +303,51 @@ static ErrCode hub_handle_invite(Hub *hub, HubConn *conn, const Packet *p) {
     hub_introduce_channel(hub, ch, target);
     Packet member = hub_member_packet(hub, ch, target);
     hub_send_to_members(hub, ch, &member);
+    return ERR_OK;
+}
+
+// Direct messages: any user may open one with any other user (or with
+// themselves, for notes). The first OPEN_DM creates it and introduces it to
+// both users; later ones only re-announce it to the asker, which is what
+// lets their client switch to it.
+static ErrCode hub_handle_open_dm(Hub *hub, HubConn *conn, const Packet *p) {
+    int32_t target = hub_find_user_by_id(hub, p->data.open_dm.user_id);
+    if (target < 0) {
+        hub_send_error(conn, PROTO_ERR_NO_SUCH_USER, 0);
+        return ERR_OK;
+    }
+    uint64_t self_id = hub->users[conn->user_index].id;
+    int32_t existing = hub_find_dm(hub, self_id, hub->users[target].id);
+    if (existing >= 0) {
+        Packet channel = hub_channel_packet(&hub->channels[existing]);
+        hub_send(conn, &channel);
+        return ERR_OK;
+    }
+    if (!hub_take_token(hub, conn, 0)) {
+        return ERR_OK;
+    }
+    if (hub->channel_count >= HUB_MAX_CHANNELS) {
+        hub_send_error(conn, PROTO_ERR_LIMIT_REACHED, 0);
+        return ERR_OK;
+    }
+    uint64_t other_id = hub->users[target].id;
+    uint64_t lo = (self_id < other_id) ? self_id : other_id;
+    uint64_t hi = (self_id < other_id) ? other_id : self_id;
+    uint64_t id = 0;
+    int32_t index = -1;
+    ErrCode err = sdb_insert_dm_channel(hub->db, lo, hi, self_id, hub_wall_clock_ms(), &id);
+    if (err == ERR_OK) {
+        err = hub_append_dm_channel(hub, id, lo, hi, &index);
+    }
+    if (err != ERR_OK) {
+        return err;  // Storage failure: drop the connection, keep serving others.
+    }
+    hub_bit_set(hub->users[conn->user_index].channel_bits, (uint32_t)index, true);
+    hub_bit_set(hub->users[target].channel_bits, (uint32_t)index, true);
+    hub_introduce_channel(hub, index, conn->user_index);
+    if (target != conn->user_index) {
+        hub_introduce_channel(hub, index, target);
+    }
     return ERR_OK;
 }
 
@@ -462,6 +515,7 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_SET_PROFILE:    return hub_handle_set_profile(hub, conn, packet);
     case PACKET_SET_AVATAR:     return hub_handle_set_avatar(hub, conn, packet);
     case PACKET_SIGN_OUT:       return hub_handle_sign_out(hub, conn);
+    case PACKET_OPEN_DM:        return hub_handle_open_dm(hub, conn, packet);
     case PACKET_BLOB_PUT:
     case PACKET_BLOB_CHUNK:
     case PACKET_BLOB_GET:

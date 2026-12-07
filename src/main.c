@@ -76,8 +76,19 @@ static void main_wake_ui(void *userdata) {
     SDL_PushEvent(&event);
 }
 
+// Clay reports from inside every layout pass, so a persistent problem would
+// repeat each frame: log each error type once per run.
 static void main_clay_error(Clay_ErrorData error) {
-    LOG_ERROR("clay: %.*s", (int)error.errorText.length, error.errorText.chars);
+    static bool s_was_logged[CLAY_ERROR_TYPE_INTERNAL_ERROR + 1];
+    size_t type = (size_t)error.errorType;
+    if (type < sizeof(s_was_logged) / sizeof(s_was_logged[0])) {
+        if (s_was_logged[type]) {
+            return;
+        }
+        s_was_logged[type] = true;
+    }
+    LOG_ERROR("clay: %.*s (further reports of this kind are not logged)", (int)error.errorText.length,
+              error.errorText.chars);
 }
 
 static ErrCode main_init_clay(MainCtx *m) {
@@ -137,6 +148,8 @@ static void main_render_frame(MainCtx *m) {
     int h = 0;
     SDL_GetWindowSize(m->window, &w, &h);
     Clay_SetLayoutDimensions((Clay_Dimensions){(float)w, (float)h});
+    m->app->window_w = (float)w;  // The media viewer fits pictures to it.
+    m->app->window_h = (float)h;
     float mouse_x = 0.0f;
     float mouse_y = 0.0f;
     SDL_MouseButtonFlags buttons = SDL_GetMouseState(&mouse_x, &mouse_y);
@@ -256,7 +269,7 @@ static void main_update_cursor(MainCtx *m, float x, float y) {
     Clay_SetPointerState((Clay_Vector2){x, y}, false);
     size_t offset = 0;
     bool is_over_field = ui_input_text_hit(m->app, x, y, false, &m->frame, &offset);
-    bool is_over_feed = m->app->modal == MODAL_NONE && ui_feed_pointer_over_text();
+    bool is_over_feed = m->app->modal == MODAL_NONE && !m->app->viewer.is_open && ui_feed_pointer_over_text();
     bool wants_text = is_over_field || is_over_feed || m->app->selection.is_dragging ||
                       m->app->is_input_dragging;
     if (wants_text != m->is_text_cursor && m->text_cursor != NULL && m->default_cursor != NULL) {
@@ -276,7 +289,7 @@ static void main_handle_event(MainCtx *m, const SDL_Event *event) {
         main_update_drag(m);
         app_select_release(m->app);
     }
-    if (event->type == SDL_EVENT_MOUSE_WHEEL) {
+    if (event->type == SDL_EVENT_MOUSE_WHEEL && !m->app->viewer.is_open) {  // Nothing scrolls under it.
         float direction = (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) ? -1.0f : 1.0f;
         m->wheel_x += event->wheel.x * direction;
         m->wheel_y += event->wheel.y * direction;
@@ -386,7 +399,7 @@ static ErrCode main_init(MainCtx *m, AppConfig *config) {
     }
     media_init();
     g_wake_event_type = SDL_RegisterEvents(1);
-    ErrCode err = cli_resolve_db_path(config);
+    ErrCode err = cli_resolve_paths(config);
     if (err == ERR_OK) {
         err = main_init_window(m, config);
     }
@@ -403,7 +416,9 @@ static ErrCode main_init(MainCtx *m, AppConfig *config) {
     if (m->app == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
-    LOG_INFO("local database: %s", config->db_path);
+    if (config->user_name[0] != '\0') {
+        LOG_INFO("local database: %s", config->db_path);
+    }
     err = app_init(m->app, config, m->renderer, main_wake_ui, NULL);
     if (config->screenshot_path != NULL) {
         m->screenshot_at_ms = SDL_GetTicks() + SCREENSHOT_DELAY_MS;

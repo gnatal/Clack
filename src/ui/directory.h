@@ -59,7 +59,10 @@ typedef enum {
 
 typedef struct {
     uint64_t id;
-    char name[PROTO_MAX_NAME_BYTES + 1];
+    char name[PROTO_MAX_NAME_BYTES + 1];  // Empty for direct messages.
+    // Direct messages: the other person (our own id for notes to self);
+    // 0 for a #channel. Shown by the peer's current name.
+    uint64_t dm_peer_id;
     uint64_t last_message_id;  // Dedupe watermark: ids <= this are already stored.
     uint64_t last_reaction_seq;  // Same for reaction changes (Part 4).
     uint64_t last_read_id;
@@ -96,6 +99,11 @@ const char *dir_user_label(const DirUser *user);
 // Inserts or renames; existing counters and sync state are kept.
 ErrCode dir_upsert_channel(Directory *dir, uint64_t id, StrSlice name, DirChannel **out_channel);
 DirChannel *dir_find_channel(const Directory *dir, uint64_t id);
+// Inserts a direct-message channel (or updates its peer); counters and sync
+// state of an existing one are kept. DMs sort before named channels.
+ErrCode dir_upsert_dm(Directory *dir, uint64_t id, uint64_t peer_id, DirChannel **out_channel);
+// The direct messages with `peer_id`, or NULL.
+DirChannel *dir_find_dm(const Directory *dir, uint64_t peer_id);
 // Index in sidebar order, or -1.
 int32_t dir_channel_index(const Directory *dir, uint64_t id);
 

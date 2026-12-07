@@ -118,22 +118,68 @@ ErrCode hub_append_user(Hub *hub, uint64_t id, StrSlice name, const uint8_t *tok
     return ERR_OK;
 }
 
-ErrCode hub_append_channel(Hub *hub, uint64_t id, StrSlice name, int32_t *out_index) {
+// The next free slot for a channel with this id (ids must keep increasing).
+static HubChannel *hub_channel_slot(Hub *hub, uint64_t id, ErrCode *out_err) {
     if (hub->channel_count >= HUB_MAX_CHANNELS) {
-        return ERR_LIMIT_REACHED;
+        *out_err = ERR_LIMIT_REACHED;
+        return NULL;
     }
     bool is_sorted = hub->channel_count == 0 || hub->channels[hub->channel_count - 1].id < id;
-    if (id == 0 || !is_sorted || !proto_channel_name_is_valid(name)) {
-        return ERR_INVALID_ARG;
+    if (id == 0 || !is_sorted) {
+        *out_err = ERR_INVALID_ARG;
+        return NULL;
     }
     HubChannel *channel = &hub->channels[hub->channel_count];
     memset(channel, 0, sizeof(*channel));
     channel->id = id;
+    *out_err = ERR_OK;
+    return channel;
+}
+
+ErrCode hub_append_channel(Hub *hub, uint64_t id, StrSlice name, int32_t *out_index) {
+    if (!proto_channel_name_is_valid(name)) {
+        return ERR_INVALID_ARG;
+    }
+    ErrCode err = ERR_OK;
+    HubChannel *channel = hub_channel_slot(hub, id, &err);
+    if (channel == NULL) {
+        return err;
+    }
     memcpy(channel->name, name.ptr, name.len);
     channel->name_len = name.len;
     *out_index = (int32_t)hub->channel_count;
     hub->channel_count++;
     return ERR_OK;
+}
+
+ErrCode hub_append_dm_channel(Hub *hub, uint64_t id, uint64_t lo, uint64_t hi, int32_t *out_index) {
+    bool are_users_known = hub_find_user_by_id(hub, lo) >= 0 && hub_find_user_by_id(hub, hi) >= 0;
+    if (lo == 0 || lo > hi || !are_users_known || hub_find_dm(hub, lo, hi) >= 0) {
+        return ERR_INVALID_ARG;
+    }
+    ErrCode err = ERR_OK;
+    HubChannel *channel = hub_channel_slot(hub, id, &err);
+    if (channel == NULL) {
+        return err;
+    }
+    channel->is_dm = true;
+    channel->dm_user_ids[0] = lo;
+    channel->dm_user_ids[1] = hi;
+    *out_index = (int32_t)hub->channel_count;
+    hub->channel_count++;
+    return ERR_OK;
+}
+
+int32_t hub_find_dm(const Hub *hub, uint64_t user_a, uint64_t user_b) {
+    uint64_t lo = (user_a < user_b) ? user_a : user_b;
+    uint64_t hi = (user_a < user_b) ? user_b : user_a;
+    for (uint32_t i = 0; i < hub->channel_count; i++) {
+        const HubChannel *ch = &hub->channels[i];
+        if (ch->is_dm && ch->dm_user_ids[0] == lo && ch->dm_user_ids[1] == hi) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
 }
 
 // --- Startup load: rows from disk are validated like network input. ---
@@ -150,7 +196,10 @@ static void hub_load_user_row(const SdbUser *row, void *userdata) {
 
 static void hub_load_channel_row(const SdbChannel *row, void *userdata) {
     int32_t index = -1;
-    if (hub_append_channel(userdata, row->id, row->name, &index) != ERR_OK) {
+    bool is_dm = row->dm_user_ids[0] != 0 || row->dm_user_ids[1] != 0;
+    ErrCode err = is_dm ? hub_append_dm_channel(userdata, row->id, row->dm_user_ids[0], row->dm_user_ids[1], &index)
+                        : hub_append_channel(userdata, row->id, row->name, &index);
+    if (err != ERR_OK) {
         LOG_WARN("skipping invalid stored channel (id %llu)", (unsigned long long)row->id);
     }
 }
@@ -159,7 +208,10 @@ static void hub_load_member_row(uint64_t channel_id, uint64_t user_id, void *use
     Hub *hub = userdata;
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
     int32_t user = hub_find_user_by_id(hub, user_id);
-    if (ch >= 0 && user >= 0) {
+    // A DM's members are its two users and nobody else, whatever the rows say.
+    bool is_allowed = ch >= 0 && (!hub->channels[ch].is_dm || hub->channels[ch].dm_user_ids[0] == user_id ||
+                                  hub->channels[ch].dm_user_ids[1] == user_id);
+    if (is_allowed && user >= 0) {
         hub_bit_set(hub->users[user].channel_bits, (uint32_t)ch, true);
     }
 }

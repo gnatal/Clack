@@ -16,6 +16,8 @@
 
 #include "ui/clay_util.h"
 #include "ui/components/avatar.h"
+#include "ui/components/icon.h"
+#include "ui/components/media_controls.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
@@ -254,12 +256,6 @@ static StrSlice chat_feed_format_size(Arena *frame, uint64_t bytes) {
     return ui_frame_format(frame, "%u B", (unsigned)bytes);
 }
 
-static StrSlice chat_feed_format_clock(Arena *frame, uint32_t position_ms, uint32_t duration_ms) {
-    uint32_t p = position_ms / 1000u;
-    uint32_t d = duration_ms / 1000u;
-    return ui_frame_format(frame, "%u:%02u / %u:%02u", p / 60u, p % 60u, d / 60u, d % 60u);
-}
-
 // What to show while a picture is not displayable; empty when READY.
 static StrSlice chat_feed_att_status(const MediaEntry *entry, Arena *frame) {
     if (entry == NULL) {
@@ -322,13 +318,11 @@ static void chat_feed_att_box(const AppState *state, const ChatMessage *msg, uin
         box.backgroundColor = THEME_INPUT_BG;
     }
     CLAY(box) {
+        bool is_hovered = Clay_Hovered();
         if (texture == NULL) {
             CLAY_TEXT(clay_str(chat_feed_att_status(entry, frame)), chat_feed_small_text(THEME_TEXT_DIM));
-        } else if (att->kind == ATTACH_KIND_VIDEO && !is_playing) {
-            CLAY({.layout = {.padding = {10, 10, 4, 4}}, .backgroundColor = THEME_BACKDROP,
-                  .cornerRadius = CLAY_CORNER_RADIUS(6)}) {
-                CLAY_TEXT(CLAY_STRING("Play video"), chat_feed_small_text(THEME_TEXT));
-            }
+        } else if (att->kind == ATTACH_KIND_VIDEO && !media_controls_is_running(state, att)) {
+            media_controls_play_disc(52.0f, is_hovered, frame);  // Click anywhere on it plays.
         }
     }
 }
@@ -336,30 +330,12 @@ static void chat_feed_att_box(const AppState *state, const ChatMessage *msg, uin
 // Play/pause, a progress bar that seeks when clicked, and the time.
 static void chat_feed_att_player(const AppState *state, const ChatMessage *msg, uint32_t index, Arena *frame) {
     const Attachment *att = &msg->attachment;
-    const AppPlayback *pb = &state->playback;
-    bool is_current = chat_feed_is_playing(state, att);
-    bool is_running = is_current && pb->player != NULL && !pb->status.is_paused &&
-                      pb->status.state == MEDIA_PLAYER_PLAYING;
-    StrSlice label = str_from_cstr(is_running ? "Pause" : (is_current && pb->is_loading ? "..." : "Play"));
-    uint32_t duration = (is_current && pb->status.duration_ms > 0) ? pb->status.duration_ms : att->duration_ms;
-    uint32_t position = is_current ? pb->status.position_ms : 0u;
-    float fraction = (duration > 0) ? fminf(1.0f, (float)position / (float)duration) : 0.0f;
-    chat_feed_button(CLAY_IDI(CHAT_FEED_MEDIA_PLAY_ID, index), label, true);
-    CLAY({
-        .id = CLAY_IDI(CHAT_FEED_MEDIA_SCRUB_ID, index),
-        .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
-                   .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-    }) {
-        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(4)}},
-              .backgroundColor = THEME_DIVIDER, .cornerRadius = CLAY_CORNER_RADIUS(2)}) {
-            CLAY({.layout = {.sizing = {CLAY_SIZING_PERCENT(fraction), CLAY_SIZING_GROW(0)}},
-                  .backgroundColor = THEME_ACCENT_PEER, .cornerRadius = CLAY_CORNER_RADIUS(2)}) {}
-        }
-    }
+    MediaControlsIds ids = {
+        .play = CLAY_IDI(CHAT_FEED_MEDIA_PLAY_ID, index),
+        .scrub = CLAY_IDI(CHAT_FEED_MEDIA_SCRUB_ID, index),
+    };
     const MediaEntry *entry = media_table_find_const(&state->media, att->sha256);
-    StrSlice status = chat_feed_att_status(entry, frame);
-    StrSlice text = (status.len > 0) ? status : chat_feed_format_clock(frame, position, duration);
-    CLAY_TEXT(clay_str(text), chat_feed_small_text(THEME_TEXT_DIM));
+    media_controls_layout(state, att, &ids, chat_feed_att_status(entry, frame), 28.0f, frame);
 }
 
 // Name and size of a picture or plain file.
@@ -400,6 +376,10 @@ static void chat_feed_attachment(const AppState *state, const ChatMessage *msg, 
                 chat_feed_att_player(state, msg, index, frame);
             } else {
                 chat_feed_att_file_info(att, frame);
+            }
+            if (g.has_box) {
+                icon_button(CLAY_IDI(CHAT_FEED_MEDIA_EXPAND_ID, index),
+                            UI_ICON_EXPAND, 24.0f, false, frame);
             }
             chat_feed_button(CLAY_IDI(CHAT_FEED_MEDIA_SAVE_ID, index), str_from_cstr("Save"), false);
         }
@@ -540,6 +520,12 @@ static void chat_feed_empty_state(const AppState *state, Arena *frame) {
     StrSlice text = str_from_cstr("No channel open.");
     if (channel != NULL && state->is_page_pending) {
         text = str_from_cstr("Loading...");
+    } else if (channel != NULL && channel->dm_peer_id == state->self_user_id && channel->dm_peer_id != 0) {
+        text = str_from_cstr("Your own space: notes, drafts and links only you can see.");
+    } else if (channel != NULL && channel->dm_peer_id != 0) {
+        StrSlice title = ui_channel_title(state, channel, frame);
+        text = ui_frame_format(frame, "This is the start of your conversation with %.*s.", (int)title.len,
+                               title.ptr);
     } else if (channel != NULL) {
         text = ui_frame_format(frame, "This is the start of #%s. Say hello!", channel->name);
     }
@@ -600,6 +586,10 @@ void chat_feed_layout(const AppState *state, Arena *frame) {
 // ===========================================================================
 // Scrolling (view.h)
 // ===========================================================================
+
+void chat_feed_forget_layout(void) {
+    g_last = (FeedLastLayout){0};
+}
 
 bool ui_feed_is_at_bottom(void) {
     Clay_ScrollContainerData data = Clay_GetScrollContainerData(chat_feed_id());

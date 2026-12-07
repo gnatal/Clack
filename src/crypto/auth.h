@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "core/err.h"
+#include "core/profile.h"
 #include "core/str.h"
 
 // Accounts (Part 5): password hashing, signed session tokens and the hub's
@@ -59,6 +60,17 @@ void auth_token_sign(const uint8_t key[AUTH_TOKEN_KEY_BYTES], const AuthTokenCla
 ErrCode auth_token_verify(const uint8_t key[AUTH_TOKEN_KEY_BYTES], const uint8_t token[AUTH_TOKEN_BYTES],
                           uint64_t now_ms, AuthTokenClaims *out_claims);
 void auth_secret_hash(const uint8_t secret[AUTH_TOKEN_SECRET_BYTES], uint8_t out_hash[AUTH_SECRET_HASH_BYTES]);
+
+// --- Password reset codes ----------------------------------------------------
+//
+// One-time codes (core/profile.h: RESET_CODE_*) the hub's operator issues.
+// The hub stores only their hash, like session secrets.
+
+// A fresh code in canonical form, NUL-terminated.
+void auth_reset_code_generate(char out_code[RESET_CODE_CHARS + 1]);
+// BLAKE2b-256 of the canonical code. A fast hash is enough: the code carries
+// 100 random bits, and the hub locks the account after repeated misses.
+void auth_reset_code_hash(StrSlice code, uint8_t out_hash[AUTH_SECRET_HASH_BYTES]);
 
 // --- Hub identity: Ed25519 ---------------------------------------------------
 //

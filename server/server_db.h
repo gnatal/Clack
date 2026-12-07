@@ -37,6 +37,9 @@ typedef struct {
 typedef struct {
     uint64_t id;
     StrSlice name;
+    // Direct messages only: the two users, lower id first. {0, 0} for a
+    // named channel. NOT validated here (the hub checks them on load).
+    uint64_t dm_user_ids[2];
 } SdbChannel;
 
 typedef struct {
@@ -70,6 +73,10 @@ ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SD
 ErrCode sdb_insert_channel(ServerDb *db, StrSlice name, uint64_t creator_id, int64_t now_ms,
                            uint64_t *out_id);
 ErrCode sdb_insert_member(ServerDb *db, uint64_t channel_id, uint64_t user_id, int64_t now_ms);
+// The DM between users lo <= hi (equal: notes to self), with its members.
+// ERR_DB when that pair already has one (unique index).
+ErrCode sdb_insert_dm_channel(ServerDb *db, uint64_t lo, uint64_t hi, uint64_t creator_id, int64_t now_ms,
+                              uint64_t *out_id);
 // attachment may be NULL (plain text message).
 ErrCode sdb_insert_message(ServerDb *db, uint64_t channel_id, uint64_t author_id, StrSlice body,
                            const Attachment *attachment, int64_t sent_at_ms, uint64_t *out_id);
@@ -161,6 +168,24 @@ ErrCode sdb_find_session(ServerDb *db, uint64_t session_id, bool *out_found, Sdb
 ErrCode sdb_delete_session(ServerDb *db, uint64_t session_id);
 // Deletes expired sessions, then all but the user's newest `keep` (if user_id != 0).
 ErrCode sdb_prune_sessions(ServerDb *db, uint64_t user_id, int64_t now_ms, uint32_t keep);
+// Token refresh: the session gets a new secret and expiry (the old token dies).
+ErrCode sdb_refresh_session(ServerDb *db, uint64_t session_id, const uint8_t secret_hash[SDB_SECRET_HASH_BYTES],
+                            int64_t expires_at_ms);
+// Revokes every session of the user (after a password reset).
+ErrCode sdb_delete_user_sessions(ServerDb *db, uint64_t user_id);
+
+// *out_found false when no account has this name.
+ErrCode sdb_find_user_id(ServerDb *db, StrSlice name, bool *out_found, uint64_t *out_user_id);
+
+// Password reset codes: one per user; setting replaces the previous one.
+ErrCode sdb_set_reset_code(ServerDb *db, uint64_t user_id, const uint8_t code_hash[SDB_SECRET_HASH_BYTES],
+                           int64_t now_ms, int64_t expires_at_ms);
+// Spends the user's code if `code_hash` matches it and it has not expired:
+// *out_matches true and the row is deleted. An expired row is deleted
+// without matching. A wrong code leaves the row (the hub's lockout bounds
+// the guesses).
+ErrCode sdb_take_reset_code(ServerDb *db, uint64_t user_id, const uint8_t code_hash[SDB_SECRET_HASH_BYTES],
+                            int64_t now_ms, bool *out_matches);
 
 // Whether a message, emote or avatar still uses the blob.
 ErrCode sdb_blob_is_referenced(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], bool *out_referenced);

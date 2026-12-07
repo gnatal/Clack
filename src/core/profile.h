@@ -25,6 +25,23 @@
 // welcome; the cap only bounds the work an attacker can make the hub do.
 bool password_is_valid(StrSlice password);
 
+// --- Password reset codes --------------------------------------------------
+
+// A one-time code the hub's operator hands out (clack_server --reset-code)
+// so a person who forgot their password can choose a new one. 20 symbols of
+// Crockford's base32 alphabet: 100 random bits, read aloud without 0/O or
+// 1/I/L confusion. On the wire and in the hub it is always canonical.
+#define RESET_CODE_CHARS 20u
+#define RESET_CODE_GROUP 5u  // Shown as XXXXX-XXXXX-XXXXX-XXXXX.
+
+extern const char RESET_CODE_ALPHABET[32];
+
+// Exactly RESET_CODE_CHARS symbols of RESET_CODE_ALPHABET (canonical form).
+bool reset_code_is_valid(StrSlice code);
+// What a person typed ("abcde-fghjk ...", any case, O for 0, I/L for 1) to
+// the canonical form. False, with `out` emptied, when it is no code.
+bool reset_code_normalize(StrSlice typed, char out[RESET_CODE_CHARS + 1]);
+
 // --- Profile text ----------------------------------------------------------
 
 #define PROFILE_MAX_DISPLAY_NAME_BYTES 64u

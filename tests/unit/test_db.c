@@ -74,6 +74,8 @@ typedef struct {
     uint32_t unread[4];
     uint64_t last_id[4];
     uint64_t reaction_seq[4];
+    uint64_t dm_peer[4];
+    size_t name_len[4];
 } Channels;
 
 static void collect_channel(const DbChannel *ch, void *userdata) {
@@ -82,6 +84,8 @@ static void collect_channel(const DbChannel *ch, void *userdata) {
         c->unread[c->count] = ch->unread_count;
         c->last_id[c->count] = ch->last_message_id;
         c->reaction_seq[c->count] = ch->last_reaction_seq;
+        c->dm_peer[c->count] = ch->dm_peer_id;
+        c->name_len[c->count] = ch->name.len;
     }
     c->count++;
 }
@@ -101,6 +105,24 @@ static void test_unread_counts_and_last_read(void) {
     memset(&got, 0, sizeof(got));
     CHECK(db_load_channels(db, 1, collect_channel, &got) == ERR_OK);
     CHECK(got.unread[0] == 1);
+    db_close(&db);
+}
+
+// A DM row has no name and remembers its peer; unread counting is shared.
+static void test_dm_channels_roundtrip(void) {
+    DbContext *db = NULL;
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+    CHECK(db_upsert_channel(db, 1, str_from_cstr("general")) == ERR_OK);
+    CHECK(db_upsert_dm(db, 7, 2) == ERR_OK);
+    CHECK(db_upsert_dm(db, 7, 2) == ERR_OK);  // Re-announced: still one row.
+    CHECK(db_upsert_dm(db, 8, 0) == ERR_INVALID_ARG);
+    insert(db, 1, 7, 2, "hi, just us");
+    Channels got = {0};
+    CHECK(db_load_channels(db, 1, collect_channel, &got) == ERR_OK);
+    CHECK(got.count == 2);
+    // ORDER BY name: the DM's empty name sorts first.
+    CHECK(got.dm_peer[0] == 2 && got.name_len[0] == 0 && got.unread[0] == 1);
+    CHECK(got.dm_peer[1] == 0 && got.name_len[1] == 7);
     db_close(&db);
 }
 
@@ -403,6 +425,7 @@ int main(void) {
     RUN_TEST(test_duplicate_ids_are_ignored);
     RUN_TEST(test_pages_are_ascending_and_bounded);
     RUN_TEST(test_unread_counts_and_last_read);
+    RUN_TEST(test_dm_channels_roundtrip);
     RUN_TEST(test_sql_metacharacters_are_data);
     RUN_TEST(test_session_roundtrip_and_pin);
     RUN_TEST(test_profiles_only_move_forward);

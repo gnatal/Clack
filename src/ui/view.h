@@ -51,6 +51,13 @@ bool ui_feed_bounds(float *out_top, float *out_bottom);
 // Row heights of the last layout, for app_feed_after_layout.
 FeedLayoutInfo ui_feed_layout_info(const AppState *state, Arena *frame);
 
+// What to call a conversation: "#general" for a channel, the peer's name for
+// direct messages ("Alice (you)" for notes to self). Frame-allocated.
+StrSlice ui_channel_title(const AppState *state, const DirChannel *channel, Arena *frame);
+// The other person of a direct-message channel (NULL for a #channel or an
+// unknown user).
+const DirUser *ui_dm_peer(const AppState *state, const DirChannel *channel);
+
 // printf into the frame arena. Returns an empty slice on failure.
 __attribute__((format(printf, 2, 3)))
 StrSlice ui_frame_format(Arena *frame, const char *fmt, ...);

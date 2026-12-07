@@ -318,6 +318,7 @@ static ErrCode worker_store_avatar(MediaWorker *w, const MediaJob *job, MediaRes
 
 static void worker_run_job(MediaWorker *w, const MediaJob *job, MediaResult *out) {
     out->type = job->type;
+    out->is_full_size = job->is_full_size;
     memcpy(out->sha256, job->sha256, sizeof(out->sha256));
     switch (job->type) {
     case MEDIA_JOB_PREPARE_UPLOAD: out->err = worker_prepare_upload(w, job, out); break;

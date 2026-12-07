@@ -18,14 +18,20 @@ static void member_list_line(StrSlice text, uint16_t font, Clay_Color color) {
 }
 
 // Avatar with a presence dot, the display name (or @name) and the status.
+// Clicking it opens the direct messages with that person.
 static void member_list_row(const AppState *state, const DirUser *user, Arena *frame) {
+    // Directory index: DIR_MAX_USERS (4096) fits the id offset.
+    uint32_t index = (uint32_t)(user - state->dir.users);
     CLAY({
+        .id = CLAY_IDI(MEMBER_LIST_ROW_ID, index),
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(36)},
             .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
             .childGap = 8,
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
+        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_SIDEBAR,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         CLAY({
             .layout = {.sizing = {CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(8)}},

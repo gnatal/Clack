@@ -1,5 +1,6 @@
 #include <string.h>
 
+#include "core/profile.h"
 #include "core/str.h"
 #include "test_util.h"
 
@@ -69,11 +70,32 @@ static void test_slices(void) {
     CHECK(str_equals(str_make(NULL, 0), str_from_cstr("")));
 }
 
+// Reset codes are read from a screen and typed by hand: case, dashes,
+// spaces and the look-alikes O/I/L are forgiven; anything else is refused.
+static void test_reset_code_normalize(void) {
+    char out[RESET_CODE_CHARS + 1];
+    CHECK(reset_code_normalize(str_from_cstr("7drhs-rw4y0-kwn3p-eg4z8"), out));
+    CHECK(strcmp(out, "7DRHSRW4Y0KWN3PEG4Z8") == 0);
+    CHECK(reset_code_is_valid(str_make(out, RESET_CODE_CHARS)));
+    CHECK(reset_code_normalize(str_from_cstr(" Oooo0 IiLl1 22222 33333 "), out));
+    CHECK(strcmp(out, "00000111112222233333") == 0);
+
+    CHECK(!reset_code_normalize(str_from_cstr("7DRHS-RW4Y0-KWN3P-EG4Z"), out));    // 19 symbols.
+    CHECK(!reset_code_normalize(str_from_cstr("7DRHS-RW4Y0-KWN3P-EG4Z88"), out));  // 21 symbols.
+    CHECK(!reset_code_normalize(str_from_cstr("UDRHS-RW4Y0-KWN3P-EG4Z8"), out));   // U is not used.
+    CHECK(!reset_code_normalize(str_from_cstr("7DRHS_RW4Y0-KWN3P-EG4Z8"), out));
+    CHECK(!reset_code_normalize(str_from_cstr(""), out));
+
+    CHECK(!reset_code_is_valid(str_from_cstr("7drhsrw4y0kwn3peg4z8")));  // Canonical form only.
+    CHECK(!reset_code_is_valid(str_from_cstr("7DRHSRW4Y0KWN3PEG4Z")));
+}
+
 int main(void) {
     RUN_TEST(test_utf8_accepts_well_formed);
     RUN_TEST(test_utf8_rejects_malformed);
     RUN_TEST(test_boundaries);
     RUN_TEST(test_control_chars);
     RUN_TEST(test_slices);
+    RUN_TEST(test_reset_code_normalize);
     return test_finish("str");
 }

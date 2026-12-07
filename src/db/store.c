@@ -32,6 +32,7 @@ typedef enum {
     STORE_CMD_APPLY_REACTION,
     STORE_CMD_SET_PROFILE,
     STORE_CMD_FORGET_IDENTITY,
+    STORE_CMD_UPSERT_DM,
 } StoreCommandType;
 
 typedef struct {
@@ -45,7 +46,7 @@ typedef struct {
         struct {
             uint64_t channel_id;
             uint64_t user_id;
-        } member;
+        } member;  // ADD_MEMBER, and UPSERT_DM (user_id = the peer).
         struct {
             uint64_t id;
             uint64_t channel_id;
@@ -282,6 +283,7 @@ static void store_command_release(StoreCommand *cmd) {
     case STORE_CMD_UPSERT_USER:
     case STORE_CMD_UPSERT_CHANNEL:
     case STORE_CMD_ADD_MEMBER:
+    case STORE_CMD_UPSERT_DM:
     case STORE_CMD_SET_LAST_READ:
     case STORE_CMD_UPSERT_EMOTE:
     case STORE_CMD_APPLY_REACTION:
@@ -331,6 +333,8 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
         return db_upsert_channel(store->db, cmd->data.named.id, store_named_slice(cmd));
     case STORE_CMD_ADD_MEMBER:
         return db_insert_member(store->db, cmd->data.member.channel_id, cmd->data.member.user_id);
+    case STORE_CMD_UPSERT_DM:
+        return db_upsert_dm(store->db, cmd->data.member.channel_id, cmd->data.member.user_id);
     case STORE_CMD_INSERT_MESSAGE: return store_apply_message(store, cmd);
     case STORE_CMD_SET_LAST_READ:
         return db_set_last_read(store->db, cmd->data.last_read.channel_id,
@@ -481,6 +485,17 @@ ErrCode store_upsert_user(Store *store, uint64_t id, StrSlice name) {
 
 ErrCode store_upsert_channel(Store *store, uint64_t id, StrSlice name) {
     return store_push_named(store, STORE_CMD_UPSERT_CHANNEL, id, name);
+}
+
+ErrCode store_upsert_dm(Store *store, uint64_t channel_id, uint64_t peer_id) {
+    if (store == NULL || channel_id == 0 || peer_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_UPSERT_DM;
+    cmd.data.member.channel_id = channel_id;
+    cmd.data.member.user_id = peer_id;
+    return store_push(store, &cmd);
 }
 
 ErrCode store_add_member(Store *store, uint64_t channel_id, uint64_t user_id) {

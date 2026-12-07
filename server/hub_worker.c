@@ -35,6 +35,7 @@ static void hub_job_run(HubJob *job) {
     StrSlice password = str_make(job->password, job->password_len);
     switch (job->type) {
     case HUB_JOB_HASH_PASSWORD:
+    case HUB_JOB_RESET_PASSWORD:
         job->err = auth_password_hash(password, job->cost, job->hash);
         break;
     case HUB_JOB_VERIFY_PASSWORD:

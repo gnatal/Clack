@@ -27,7 +27,18 @@ typedef enum {
     UI_CUSTOM_INPUT_LINE,  // Single-line text with a cursor and horizontal scroll.
     UI_CUSTOM_RICH_TEXT,   // Wrapped text with color emoji and emotes (rich_view.h).
     UI_CUSTOM_GLYPH,       // One emoji or emote filling the element.
+    UI_CUSTOM_ICON,        // A small vector icon (UiIconKind) filling the element.
 } UiCustomKind;
+
+// Drawn as shapes, not font glyphs: the UI font has no reliable symbols for
+// these and an emoji fallback would draw them in color.
+typedef enum {
+    UI_ICON_PLAY,      // Right-pointing triangle.
+    UI_ICON_PAUSE,     // Two bars.
+    UI_ICON_EXPAND,    // Four corners pointing out: open full screen.
+    UI_ICON_COLLAPSE,  // Four corners pointing in: leave full screen.
+    UI_ICON_CLOSE,     // An X.
+} UiIconKind;
 
 typedef struct {
     UiCustomKind kind;
@@ -54,6 +65,10 @@ typedef struct {
             int32_t emote;     // Emote table index, or -1 for an emoji.
             bool is_text;      // Unknown name: draw `cluster` as text.
         } glyph;
+        struct {
+            UiIconKind kind;
+            Clay_Color color;
+        } icon;
     } data;
 } UiCustom;
 

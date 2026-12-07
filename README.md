@@ -15,6 +15,11 @@ client live. See
 [`documentation/auth_and_profiles.md`](documentation/auth_and_profiles.md)
 and [`documentation/protocol_v5.md`](documentation/protocol_v5.md).
 
+Direct messages: click a person in the member list (or press Ctrl/Cmd+K)
+to open a private conversation with them, or with yourself for notes.
+Pictures and videos open in a full-window viewer with an optional full
+screen mode. See [`documentation/protocol_v6.md`](documentation/protocol_v6.md).
+
 Part 4: color emoji inline in messages (ZWJ sequences,
 skin tones, flags), right-to-left text, custom server emotes
 (`:party_parrot:`, animated GIF/APNG/WebP), an emoji picker, `:shortcode:`
@@ -80,15 +85,21 @@ Open three terminals in the repository root.
 # Terminal 1: the hub (messages in clack-server.db, files in clack-server-blobs/)
 ./build/debug/clack_server --port 7200 --local
 
-# Terminals 2 and 3: two users
-./build/debug/clack --name alice --server 127.0.0.1:7200
-./build/debug/clack --name bob   --server 127.0.0.1:7200
+# Terminal 2: the first user. Clack opens on its welcome screen.
+./build/debug/clack
+
+# Terminal 3: a second user on the same machine needs its own data folder
+./build/debug/clack --data-dir /tmp/clack-bob
 ```
 
-On first start the client asks for a password. Choose **Create an
-account** to register the name, or **Sign in** if it already exists. The
-hub sends back a signed session token. The client keeps it in the macOS
-Keychain, so later starts sign in without asking. Everyone starts in
+The welcome screen asks for the server (`127.0.0.1:7200`), a user name
+and a password. Choose **Create an account** to register the name, or sign
+in if it already exists. The hub sends back a signed session token. The
+client keeps it in the macOS Keychain and remembers the account, so later
+starts open straight into your channels and DMs. The token is renewed as
+you use it; **Sign out** revokes it on the hub. A forgotten password is
+reset with a one-time code from the hub's operator
+(`clack_server --reset-code <name>`, see below). Everyone starts in
 `#general`. Click your name at the bottom of the sidebar (or press
 Cmd/Ctrl+,) to set a display name, status, bio and profile picture. See
 [`documentation/auth_and_profiles.md`](documentation/auth_and_profiles.md).
@@ -145,12 +156,15 @@ becomes `my-team`.
 ### Client options
 
 ```
---name <user>            1-32 of A-Z a-z 0-9 . _ - (required)
+--name <user>            1-32 of A-Z a-z 0-9 . _ - (optional: without it, the last
+                         account that signed in, or the welcome screen)
 --server <host:port>     Hub address (default 127.0.0.1:7200)
 --channel <name>         Channel to open at startup (default general)
---db <path>              Local cache (default: clack-<name>@<host>-<port>.db in the
-                         user data directory; one file per account and server).
+--db <path>              Local cache, requires --name (default: clack-<name>@<host>-<port>.db
+                         in the data directory; one file per account and server).
                          Attachments are cached next to it in <path>-media/
+--data-dir <dir>         Data directory instead of the OS app-data folder (local
+                         histories and the remembered account)
 --font <path.ttf>        Use a specific font
 --screenshot <file.bmp>  Render ~1.5 s, save a screenshot and exit (headless smoke test)
 --bench-frames <n>       Profiling: redraw n frames non-stop while scrolling the feed,
@@ -170,6 +184,8 @@ becomes `my-team`.
 --rate-per-sec <n>  Per-user refill rate (default 5)
 --register-burst <n>    Hub-wide new accounts, burst (default 10)
 --register-per-sec <n>  Hub-wide new accounts per second (default 2)
+--reset-code <name>     Print a one-time password reset code for <name> (valid
+                        1 hour) and exit. Safe while the hub is running.
 ```
 
 ### Emoji load test (Part 4)

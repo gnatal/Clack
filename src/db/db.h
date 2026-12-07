@@ -55,6 +55,7 @@ typedef struct {
     uint64_t last_message_id;  // Newest id stored locally (sync watermark).
     uint64_t last_reaction_seq;  // Newest reaction change stored (sync watermark).
     uint32_t unread_count;     // Messages after last_read_id not written by us.
+    uint64_t dm_peer_id;       // Direct messages: the other user (0 for a #channel; empty name).
 } DbChannel;
 
 typedef struct {
@@ -128,6 +129,8 @@ ErrCode db_commit(DbContext *db);
 // --- Writes ---
 ErrCode db_upsert_user(DbContext *db, uint64_t id, StrSlice name);
 ErrCode db_upsert_channel(DbContext *db, uint64_t id, StrSlice name);
+// A direct-message channel with `peer_id` (our own id for notes to self).
+ErrCode db_upsert_dm(DbContext *db, uint64_t id, uint64_t peer_id);
 ErrCode db_insert_member(DbContext *db, uint64_t channel_id, uint64_t user_id);
 // Duplicate ids are ignored (*out_is_new = false), never stored twice.
 ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_at_ms,

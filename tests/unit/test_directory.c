@@ -35,6 +35,25 @@ static void test_channels_sorted_by_name_and_keep_state(void) {
     dir_destroy(&dir);
 }
 
+static void test_dms_are_separate_from_channels(void) {
+    Directory dir = {0};
+    CHECK(dir_init(&dir) == ERR_OK);
+    DirChannel *ch = NULL;
+    CHECK(dir_upsert_channel(&dir, 1, str_from_cstr("general"), NULL) == ERR_OK);
+    CHECK(dir_upsert_dm(&dir, 7, 42, &ch) == ERR_OK);
+    ch->unread_count = 3;
+    CHECK(dir_channel_index(&dir, 7) == 0);  // DMs sort before named channels.
+    CHECK(dir_find_dm(&dir, 42) != NULL && dir_find_dm(&dir, 42)->id == 7);
+    CHECK(dir_find_dm(&dir, 43) == NULL && dir_find_dm(&dir, 0) == NULL);
+    // Re-announcing keeps the counters.
+    CHECK(dir_upsert_dm(&dir, 7, 42, &ch) == ERR_OK && ch->unread_count == 3 && dir.channel_count == 2);
+    // A channel and a DM never turn into each other.
+    CHECK(dir_upsert_dm(&dir, 1, 42, NULL) == ERR_INVALID_ARG);
+    CHECK(dir_upsert_channel(&dir, 7, str_from_cstr("sneaky"), NULL) == ERR_INVALID_ARG);
+    CHECK(dir_find_channel(&dir, 7)->dm_peer_id == 42 && dir_find_channel(&dir, 1)->dm_peer_id == 0);
+    dir_destroy(&dir);
+}
+
 static void test_members_by_channel(void) {
     Directory dir = {0};
     CHECK(dir_init(&dir) == ERR_OK);
@@ -104,6 +123,7 @@ static void test_profiles_and_change_flags(void) {
 int main(void) {
     RUN_TEST(test_users_sorted_and_upserted);
     RUN_TEST(test_channels_sorted_by_name_and_keep_state);
+    RUN_TEST(test_dms_are_separate_from_channels);
     RUN_TEST(test_members_by_channel);
     RUN_TEST(test_profiles_and_change_flags);
     return test_finish("directory");

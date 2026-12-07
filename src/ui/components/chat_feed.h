@@ -11,6 +11,7 @@
 #define CHAT_FEED_MEDIA_BOX_ID   "MediaBox"  // Picture area; plays videos.
 #define CHAT_FEED_MEDIA_SCRUB_ID "MediaScrub"
 #define CHAT_FEED_MEDIA_SAVE_ID  "MediaSave"
+#define CHAT_FEED_MEDIA_EXPAND_ID "MediaExpand"  // Open the full-window viewer.
 // Reaction chips: CLAY_IDI(.., row * UI_HIT_REACTION_STRIDE + slot).
 #define CHAT_FEED_REACTION_ID     "Reaction"
 #define CHAT_FEED_ADD_REACTION_ID "AddReaction"  // CLAY_IDI(.., row), on hover.
@@ -20,5 +21,8 @@
 // Consecutive messages from the same author within a few minutes share one
 // name/time header. Also implements the ui_feed_* functions of view.h.
 void chat_feed_layout(const AppState *state, Arena *frame);
+// For frames that do not lay the feed out (the sign-in screen): forgets the
+// previous frame's rows so nothing reads their stale heights.
+void chat_feed_forget_layout(void);
 
 #endif

@@ -55,12 +55,14 @@ typedef enum {
     NET_CMD_SET_PROFILE,     // Replace our display name, status and bio.
     NET_CMD_CLEAR_AVATAR,    // Remove our avatar (setting one is an UPLOAD).
     NET_CMD_SIGN_OUT,        // Revoke our session on the hub, then disconnect.
+    NET_CMD_OPEN_DM,         // Open (or create) direct messages with a user.
 } NetCommandType;
 
 typedef enum {
     NET_AUTH_TOKEN,     // A session token from an earlier WELCOME.
     NET_AUTH_LOGIN,     // Password sign-in.
     NET_AUTH_REGISTER,  // New account (or first password of a pre-v5 one).
+    NET_AUTH_RESET,     // New password with an operator-issued reset code.
 } NetAuthMethod;
 
 // Who to sign in as, and which hub to trust. SECRET: wipe after
@@ -69,8 +71,9 @@ typedef struct {
     char user_name[PROTO_MAX_NAME_BYTES + 1];
     NetAuthMethod method;
     uint8_t token[PROTO_TOKEN_BYTES];         // NET_AUTH_TOKEN.
-    char password[PASSWORD_MAX_BYTES + 1];    // LOGIN / REGISTER.
+    char password[PASSWORD_MAX_BYTES + 1];    // LOGIN / REGISTER / RESET.
     size_t password_len;
+    char reset_code[RESET_CODE_CHARS];        // RESET: canonical (reset_code_is_valid).
     bool has_legacy_token;                    // REGISTER: claim a pre-v5 account.
     uint8_t legacy_token[PROTO_LEGACY_TOKEN_BYTES];
     // The hub identity seen before. Without one, the first hub to answer
@@ -98,6 +101,9 @@ typedef struct {
             uint64_t channel_id;
             char user_name[PROTO_MAX_NAME_BYTES + 1];
         } invite;
+        struct {
+            uint64_t user_id;
+        } open_dm;
         struct {
             uint64_t channel_id;
             uint64_t after_id;
@@ -176,7 +182,9 @@ typedef struct {
         } user;
         struct {
             uint64_t channel_id;
-            char name[PROTO_MAX_NAME_BYTES + 1];
+            bool is_dm;
+            char name[PROTO_MAX_NAME_BYTES + 1];  // Empty for a DM.
+            uint64_t dm_user_ids[2];             // DM only: lower id first.
         } channel;
         struct {
             uint64_t channel_id;

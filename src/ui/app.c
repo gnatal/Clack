@@ -120,24 +120,77 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
 // Network events -> state (the reducer)
 // ===========================================================================
 
-static void app_on_channel(AppState *state, const NetEvent *evt) {
-    StrSlice name = str_from_cstr(evt->data.channel.name);
+// A DM names its two users; the peer is whichever one is not us (both are
+// us in notes to self). 0 when we are not one of them: never shown.
+static uint64_t app_dm_peer(const AppState *state, const NetEvent *evt) {
+    const uint64_t *ids = evt->data.channel.dm_user_ids;
+    if (ids[0] == state->self_user_id) {
+        return ids[1];
+    }
+    return (ids[1] == state->self_user_id) ? ids[0] : 0u;
+}
+
+// Files the channel (or DM) in the directory and the local database.
+static DirChannel *app_store_channel(AppState *state, const NetEvent *evt, bool *out_is_pending) {
     DirChannel *channel = NULL;
-    if (dir_upsert_channel(&state->dir, evt->data.channel.channel_id, name, &channel) != ERR_OK) {
+    uint64_t id = evt->data.channel.channel_id;
+    if (evt->data.channel.is_dm) {
+        uint64_t peer = app_dm_peer(state, evt);
+        if (peer == 0 || dir_upsert_dm(&state->dir, id, peer, &channel) != ERR_OK) {
+            LOG_WARN("ignoring a direct-message channel");
+            return NULL;
+        }
+        app_log_store_error(store_upsert_dm(state->store, id, peer));
+        *out_is_pending = peer == state->pending_dm_user_id;
+        return channel;
+    }
+    StrSlice name = str_from_cstr(evt->data.channel.name);
+    if (dir_upsert_channel(&state->dir, id, name, &channel) != ERR_OK) {
         LOG_WARN("channel table full; ignoring a channel");
+        return NULL;
+    }
+    app_log_store_error(store_upsert_channel(state->store, id, name));
+    *out_is_pending = str_equals(name, str_from_cstr(state->pending_channel));
+    return channel;
+}
+
+static void app_on_channel(AppState *state, const NetEvent *evt) {
+    bool is_pending = false;
+    DirChannel *channel = app_store_channel(state, evt, &is_pending);
+    if (channel == NULL) {
         return;
     }
-    app_log_store_error(store_upsert_channel(state->store, channel->id, name));
     // One backfill at a time per channel: two overlapping syncs could
     // interleave pages with live messages and break id ordering.
     if (channel->sync != CHANNEL_SYNC_IN_FLIGHT) {
         app_request_sync(state, channel, channel->last_message_id);
     }
-    bool is_pending = str_equals(name, str_from_cstr(state->pending_channel));
     if (state->active_channel_id == 0 || is_pending) {
         state->pending_channel[0] = '\0';
+        state->pending_dm_user_id = 0;
         app_switch_channel(state, evt->data.channel.channel_id);
     }
+}
+
+void app_open_dm(AppState *state, uint64_t user_id) {
+    if (dir_find_user(&state->dir, user_id) == NULL) {
+        return;
+    }
+    const DirChannel *existing = dir_find_dm(&state->dir, user_id);
+    if (existing != NULL) {
+        app_switch_channel(state, existing->id);
+        return;
+    }
+    if (state->conn_status != CONN_STATUS_ONLINE) {
+        app_notice(state, "Not connected: direct messages open once you are back online.");
+        return;
+    }
+    // The hub creates it (or re-announces it); app_on_channel switches.
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_OPEN_DM;
+    cmd.data.open_dm.user_id = user_id;
+    state->pending_dm_user_id = user_id;
+    app_send_command(state, &cmd);
 }
 
 // Adds a message to the loaded window if it belongs there.
@@ -219,6 +272,7 @@ static void app_on_server_error(AppState *state, const NetEvent *evt) {
     }
     switch (code) {
     case ERR_NOT_FOUND:
+        state->pending_dm_user_id = 0;
         app_notice(state, "No user with that name exists on this server.");
         break;
     case ERR_ALREADY_EXISTS:
@@ -426,6 +480,9 @@ static bool app_store_heights(AppState *state, const FeedLayoutInfo *info) {
 }
 
 void app_feed_after_layout(AppState *state, const FeedLayoutInfo *info) {
+    if (!state->has_account) {
+        return;  // The welcome screen: no feed, no media, no store.
+    }
     app_media_after_layout(state, info);
     app_emoji_after_layout(state, info);
     app_profile_after_layout(state, info);
@@ -475,7 +532,9 @@ static void app_on_stored_user(const DbUser *user, void *userdata) {
 static void app_on_stored_channel(const DbChannel *row, void *userdata) {
     AppState *state = userdata;
     DirChannel *channel = NULL;
-    if (dir_upsert_channel(&state->dir, row->id, row->name, &channel) == ERR_OK) {
+    ErrCode err = (row->dm_peer_id != 0) ? dir_upsert_dm(&state->dir, row->id, row->dm_peer_id, &channel)
+                                         : dir_upsert_channel(&state->dir, row->id, row->name, &channel);
+    if (err == ERR_OK) {
         channel->last_message_id = row->last_message_id;
         channel->last_read_id = row->last_read_id;
         channel->unread_count = row->unread_count;
@@ -601,14 +660,15 @@ static void app_open_first_channel(AppState *state) {
     }
 }
 
-ErrCode app_init(AppState *state, const AppConfig *config, SDL_Renderer *renderer, AppWakeFn wake_fn,
-                 void *wake_userdata) {
-    if (state == NULL || config == NULL || renderer == NULL) {
-        return ERR_INVALID_ARG;
-    }
+// Everything that does not depend on an account: the welcome screen needs
+// only this.
+static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Renderer *renderer, AppWakeFn wake_fn,
+                             void *wake_userdata) {
     memset(state, 0, sizeof(*state));
     state->config = *config;
     state->renderer = renderer;
+    state->wake_fn = wake_fn;
+    state->wake_userdata = wake_userdata;
     input_edit_clear(&state->input);
     for (size_t i = 0; i < APP_MODAL_MAX_FIELDS; i++) {
         input_edit_clear(&state->modal_inputs[i]);
@@ -623,22 +683,42 @@ ErrCode app_init(AppState *state, const AppConfig *config, SDL_Renderer *rendere
     if (err == ERR_OK) {
         err = app_profile_init(state);
     }
+    state->needs_redraw = true;
+    return err;
+}
+
+// The account in state->config: its history, media cache and network.
+static ErrCode app_open_account(AppState *state, NetCredentials *creds) {
     DbSession session = {0};
-    if (err == ERR_OK) {
-        err = app_open_storage(state, &session, wake_fn, wake_userdata);
-    }
-    if (err == ERR_OK) {
-        err = app_media_init(state, wake_fn, wake_userdata);
-    }
-    if (err == ERR_OK) {
-        err = app_auth_start(state, wake_fn, wake_userdata);
-    }
+    ErrCode err = app_open_storage(state, &session, state->wake_fn, state->wake_userdata);
     crypto_wipe(&session, sizeof(session));
+    if (err == ERR_OK) {
+        err = app_media_init(state, state->wake_fn, state->wake_userdata);
+    }
+    state->has_account = err == ERR_OK;
+    if (err == ERR_OK) {
+        err = app_auth_start(state, creds);
+    }
     if (err == ERR_OK) {
         app_open_first_channel(state);  // Cached history shows before the hub answers.
     }
-    state->needs_redraw = true;
     return err;
+}
+
+ErrCode app_init(AppState *state, const AppConfig *config, SDL_Renderer *renderer, AppWakeFn wake_fn,
+                 void *wake_userdata) {
+    if (state == NULL || config == NULL || renderer == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    ErrCode err = app_init_base(state, config, renderer, wake_fn, wake_userdata);
+    if (err != ERR_OK) {
+        return err;
+    }
+    if (config->user_name[0] == '\0') {
+        app_auth_open_welcome(state, "");  // Nobody has signed in on this computer yet.
+        return ERR_OK;
+    }
+    return app_open_account(state, NULL);
 }
 
 void app_shutdown(AppState *state) {
@@ -654,4 +734,67 @@ void app_shutdown(AppState *state) {
     app_auth_shutdown(state);
     mw_destroy(&state->window);
     dir_destroy(&state->dir);
+    state->has_account = false;
+}
+
+// Removes `path` if it exists (an empty directory, or a file).
+static void app_remove_if_present(const char *path, const char *suffix) {
+    char full[APP_MAX_PATH_BYTES + 16];
+    int n = snprintf(full, sizeof(full), "%s%s", path, suffix);
+    if (n > 0 && (size_t)n < sizeof(full)) {
+        SDL_RemovePath(full);  // Fails harmlessly when absent (or a non-empty directory).
+    }
+}
+
+bool app_discard_unused_account(AppState *state) {
+    // Only files this run created for an account that never signed in: a
+    // user id on file means it did, and its history is never touched.
+    if (!state->has_account || state->self_user_id != 0 || state->config.has_explicit_db) {
+        return false;
+    }
+    char db_path[APP_MAX_PATH_BYTES];
+    memcpy(db_path, state->config.db_path, sizeof(db_path));
+    AppConfig config = state->config;
+    config.db_path[0] = '\0';
+    SDL_Renderer *renderer = state->renderer;
+    AppWakeFn wake_fn = state->wake_fn;
+    void *wake_userdata = state->wake_userdata;
+    uint32_t media_event_type = state->media_event_type;
+    app_shutdown(state);  // Closes the database first.
+    ErrCode err = app_init_base(state, &config, renderer, wake_fn, wake_userdata);
+    state->media_event_type = media_event_type;
+    if (err != ERR_OK) {
+        LOG_ERROR("could not reset the app state: %s", err_str(err));
+    }
+    app_remove_if_present(db_path, "-wal");
+    app_remove_if_present(db_path, "-shm");
+    app_remove_if_present(db_path, "-journal");
+    app_remove_if_present(db_path, "-media");  // Empty: nothing was ever downloaded.
+    app_remove_if_present(db_path, "");
+    LOG_INFO("removed the unused local files of an account that never signed in");
+    return true;
+}
+
+void app_switch_account(AppState *state, const AppConfig *config, NetCredentials *creds) {
+    // Copies first: `config` may point into the state about to be reset.
+    AppConfig next = *config;
+    SDL_Renderer *renderer = state->renderer;
+    AppWakeFn wake_fn = state->wake_fn;
+    void *wake_userdata = state->wake_userdata;
+    uint32_t media_event_type = state->media_event_type;  // SDL event types are never freed.
+    app_shutdown(state);
+    ErrCode err = app_init_base(state, &next, renderer, wake_fn, wake_userdata);
+    state->media_event_type = media_event_type;
+    if (err == ERR_OK) {
+        LOG_INFO("local database: %s", next.db_path);
+        err = app_open_account(state, creds);
+    }
+    net_credentials_wipe(creds);
+    if (err != ERR_OK) {
+        LOG_ERROR("could not open the account: %s", err_str(err));
+        transport_stop(&state->transport);
+        char message[APP_MAX_NOTICE_BYTES];
+        snprintf(message, sizeof(message), "Could not open this account's local history (%s).", err_str(err));
+        app_auth_open_welcome(state, message);
+    }
 }

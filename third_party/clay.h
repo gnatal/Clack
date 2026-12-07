@@ -936,6 +936,13 @@ extern uint32_t Clay__debugViewWidth;
 // IMPLEMENTATION --------------------------
 // -----------------------------------------
 #ifdef CLAY_IMPLEMENTATION
+// CLACK PATCH: upstream hard-codes room for 10 clip/scroll elements per
+// frame, but every element with .clip takes a slot (also plain horizontal
+// clips used to cut off long names). Overflow logs an internal error every
+// frame. Let the embedder size it; see src/ui/clay_impl.c.
+#ifndef CLAY_MAX_CLIP_ELEMENTS
+#define CLAY_MAX_CLIP_ELEMENTS 10
+#endif
 #undef CLAY_IMPLEMENTATION
 
 #ifndef CLAY__NULL
@@ -2191,7 +2198,7 @@ void Clay__InitializePersistentMemory(Clay_Context* context) {
     int32_t maxMeasureTextCacheWordCount = context->maxMeasureTextCacheWordCount;
     Clay_Arena *arena = &context->internalArena;
 
-    context->scrollContainerDatas = Clay__ScrollContainerDataInternalArray_Allocate_Arena(10, arena);
+    context->scrollContainerDatas = Clay__ScrollContainerDataInternalArray_Allocate_Arena(CLAY_MAX_CLIP_ELEMENTS, arena);
     context->layoutElementsHashMapInternal = Clay__LayoutElementHashMapItemArray_Allocate_Arena(maxElementCount, arena);
     context->layoutElementsHashMap = Clay__int32_tArray_Allocate_Arena(maxElementCount, arena);
     context->measureTextHashMapInternal = Clay__MeasureTextCacheItemArray_Allocate_Arena(maxElementCount, arena);

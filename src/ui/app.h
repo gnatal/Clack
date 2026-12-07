@@ -54,11 +54,19 @@ typedef struct Store Store;
 #define APP_EMOJI_MAX_SUGGESTIONS 8u
 
 typedef struct {
+    // The account and server. An empty user_name means none is chosen yet:
+    // the app opens on the welcome screen (sign in / create an account).
     char user_name[PROTO_MAX_NAME_BYTES + 1];
     char server_host[NET_MAX_HOST_BYTES + 1];
     uint16_t server_port;
+    bool has_explicit_server;     // --server was given.
     char initial_channel[PROTO_MAX_NAME_BYTES + 1];  // Optional: open this channel first.
     char db_path[APP_MAX_PATH_BYTES];
+    bool has_explicit_db;         // --db: this window is bound to one account.
+    // The user data directory (ends with a separator) and the file naming
+    // the last account that signed in (ui/account_file.h).
+    char data_dir[APP_MAX_PATH_BYTES];
+    char account_file_path[APP_MAX_PATH_BYTES];
     const char *font_path;        // Borrowed from argv; may be NULL.
     const char *screenshot_path;  // Borrowed from argv; may be NULL.
     uint32_t bench_frames;        // > 0: render this many frames back to back, report, exit.
@@ -80,13 +88,34 @@ typedef enum {
     MODAL_NONE,
     MODAL_CREATE_CHANNEL,
     MODAL_INVITE,
+    MODAL_NEW_DM,     // Type a user name to open direct messages with them.
     MODAL_ADD_EMOTE,  // Name a custom emote, then pick its image file.
-    MODAL_SIGN_IN,    // Password (and confirmation when creating the account).
+    MODAL_SIGN_IN,    // The full-window welcome screen: sign in, create an account, reset.
     MODAL_PROFILE,    // Our display name, status, bio and avatar.
 } ModalKind;
 
-// Text fields a dialog can hold (the profile dialog has the most).
-#define APP_MODAL_MAX_FIELDS 3u
+// Text fields a dialog can hold (the welcome screen's reset form has the most).
+#define APP_MODAL_MAX_FIELDS 5u
+
+// What the welcome screen's form does.
+typedef enum {
+    AUTH_MODE_SIGN_IN,
+    AUTH_MODE_REGISTER,  // Create an account.
+    AUTH_MODE_RESET,     // New password with a reset code from the server's operator.
+} AuthMode;
+
+// The welcome screen's fields, in order:
+//   sign in:  server, name, password
+//   register: server, name, password, confirm
+//   reset:    server, name, reset code, new password, confirm
+typedef enum {
+    AUTH_FIELD_SERVER,
+    AUTH_FIELD_NAME,
+    AUTH_FIELD_PASSWORD,
+    AUTH_FIELD_CONFIRM,
+    AUTH_FIELD_RESET_CODE,
+    AUTH_FIELD_NEW_PASSWORD,
+} AuthField;
 
 // Our avatar in the profile dialog, before "Save" sends it.
 typedef enum {
@@ -169,7 +198,21 @@ typedef struct {
     MediaPlayer *player;
     SDL_Texture *texture;  // Streaming I420 texture for video pictures.
     MediaPlayerStatus status;
+    uint32_t max_side;     // Picture size the player decodes to (pixels).
 } AppPlayback;
+
+// A picture or video shown over the whole window (Esc or X closes it).
+typedef struct {
+    bool is_open;
+    Attachment attachment;  // A copy: its feed row may page out meanwhile.
+    // Pictures are decoded again at full size (the feed's thumbnail is only
+    // as big as a chat box); until then the thumbnail is shown.
+    SDL_Texture *texture;   // Owned. NULL while loading or for videos.
+    uint32_t tex_width;     // Pixels of `texture`.
+    uint32_t tex_height;
+    bool is_loading;
+    bool did_set_fullscreen;  // We made the window fullscreen: undo on close.
+} AppViewer;
 
 typedef struct {
     AppConfig config;
@@ -195,6 +238,7 @@ typedef struct {
     char add_emote_name[EMOJI_MAX_NAME_BYTES + 1];   // The name being added.
     uint8_t add_emote_sha256[ATTACH_SHA256_BYTES];   // Its image, once uploading.
     char pending_channel[PROTO_MAX_NAME_BYTES + 1];  // Open it once the hub confirms.
+    uint64_t pending_dm_user_id;  // Open the DM with this user once the hub announces it.
     char notice[APP_MAX_NOTICE_BYTES];
 
     bool needs_redraw;
@@ -209,7 +253,10 @@ typedef struct {
     AppUpload uploads[APP_MAX_UPLOADS];
     uint32_t preparing_uploads;  // Files being read and hashed by the worker.
     AppPlayback playback;
+    AppViewer viewer;
     uint32_t media_event_type;  // SDL user event carrying file dialog results.
+    float window_w;  // Layout size in points, set by main before each layout.
+    float window_h;
 
     // Emoji (Part 4, app_emoji.c).
     EmoteTable emotes;
@@ -223,7 +270,10 @@ typedef struct {
 
     // Accounts and profiles (Part 5, app_auth.c and app_profile.c).
     AppAccount account;
-    bool is_registering;        // The sign-in dialog creates the account.
+    // An account's local history, media cache and network are open. False
+    // only on the welcome screen before anyone has signed in.
+    bool has_account;
+    AuthMode auth_mode;         // The welcome screen's form.
     AppAvatarEdit avatar_edit;
     AvatarTable avatars;
 
@@ -239,14 +289,24 @@ typedef struct {
 
 typedef void (*AppWakeFn)(void *userdata);
 
-// Opens the local database (directory + unread counts), then starts the
-// storage and network threads. wake_fn is called from those threads when
+// With an account in config: opens its local database (directory + unread
+// counts), then starts the storage, media and network threads. Without one:
+// only the welcome screen. wake_fn is called from those threads when
 // results are waiting.
 // `renderer` is borrowed for creating media textures; it must outlive the app.
 ErrCode app_init(AppState *state, const AppConfig *config, SDL_Renderer *renderer, AppWakeFn wake_fn,
                  void *wake_userdata);
 // Stops threads (flushing pending writes) and frees everything.
 void app_shutdown(AppState *state);
+// Signs in as another account (or the first one): closes the current one
+// entirely, then opens `config`'s and connects with `creds` (wiped here).
+// If its history cannot be opened, the welcome screen says so.
+void app_switch_account(AppState *state, const AppConfig *config, NetCredentials *creds);
+// After a first sign-in that failed or was cancelled: if the open account
+// never signed in on this computer, closes it and deletes the local files
+// opening it created (a mistyped name leaves nothing behind). The state is
+// then the welcome screen's, without an account. False when nothing was done.
+bool app_discard_unused_account(AppState *state);
 
 // Folds network events and database pages into the state.
 void app_drain_events(AppState *state);
@@ -279,6 +339,9 @@ uint32_t app_modal_field_count(const AppState *state);
 __attribute__((format(printf, 2, 3)))
 void app_notice(AppState *state, const char *fmt, ...);
 void app_switch_channel(AppState *state, uint64_t channel_id);
+// Shows the direct messages with a user, asking the hub to create them the
+// first time (our own id opens notes to self).
+void app_open_dm(AppState *state, uint64_t user_id);
 const DirChannel *app_active_channel(const AppState *state);
 // "Online", "Connecting to host:port...", ...
 const char *app_status_label(const AppState *state);
@@ -300,6 +363,15 @@ void app_media_on_user_event(AppState *state, const SDL_Event *event);
 void app_media_toggle_play(AppState *state, uint32_t row);
 void app_media_scrub(AppState *state, uint32_t row, float fraction);
 void app_media_save(AppState *state, uint32_t row);
+// The full-window viewer for a feed row's picture or video.
+void app_media_open_viewer(AppState *state, uint32_t row);
+void app_media_close_viewer(AppState *state);
+void app_media_viewer_toggle_play(AppState *state);
+void app_media_viewer_scrub(AppState *state, float fraction);
+void app_media_viewer_seek_by(AppState *state, int32_t delta_ms);
+// Makes the window itself fullscreen (or back) while the viewer is open.
+void app_media_viewer_toggle_fullscreen(AppState *state);
+void app_media_viewer_save(AppState *state);
 // True while something on screen animates (playback, progress).
 bool app_media_is_animating(const AppState *state);
 void app_media_pick_emote_file(AppState *state, StrSlice name);
@@ -340,16 +412,24 @@ bool app_emoji_on_server_error(AppState *state, ErrCode code);
 bool app_emoji_on_upload_failed(AppState *state, const uint8_t *sha256, ErrCode reason);
 
 // Accounts (app_auth.c): sign-in, the keychain and the hub's identity.
-// Starts the network with the stored session, or opens the sign-in dialog.
-ErrCode app_auth_start(AppState *state, AppWakeFn wake_fn, void *wake_userdata);
+// Connects with `creds` (wiped here) when given, else with the stored
+// session token; without either, opens the welcome screen.
+ErrCode app_auth_start(AppState *state, NetCredentials *creds);
+// The welcome screen (no network), with `message` under the form.
+void app_auth_open_welcome(AppState *state, const char *message);
+uint32_t app_auth_field_count(const AppState *state);
+AuthField app_auth_field_kind(const AppState *state, uint32_t index);
+bool app_auth_is_busy(const AppState *state);
 void app_auth_shutdown(AppState *state);
 void app_auth_on_secured(AppState *state, const NetEvent *evt);
 void app_auth_on_welcome(AppState *state, const NetEvent *evt);
 // AUTH_FAILED / SESSION_EXPIRED / NAME_TAKEN; true when it was one.
 bool app_auth_on_server_error(AppState *state, ErrCode code);
 void app_auth_on_disconnected(AppState *state, const NetEvent *evt);
-void app_auth_submit(AppState *state);       // The sign-in dialog's main button.
-void app_auth_toggle_register(AppState *state);
+// The welcome screen's main button: sign in / create / reset, possibly as
+// another account (app_switch_account), or cancel while connecting.
+void app_auth_submit(AppState *state);
+void app_auth_set_mode(AppState *state, AuthMode mode);
 void app_auth_sign_out(AppState *state);
 
 // Profiles (app_profile.c): profile events, avatars and the profile dialog.

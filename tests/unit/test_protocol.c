@@ -194,6 +194,42 @@ static void test_auth_rejects_bad_credentials(void) {
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
 }
 
+// RESET carries a new password and a 20-symbol code; chat links only.
+static void test_auth_reset_roundtrip_and_rejects(void) {
+    uint8_t buf[256];
+    Packet in = {0};
+    in.type = PACKET_AUTH;
+    in.data.auth.name = str_from_cstr("dora");
+    in.data.auth.method = PROTO_AUTH_RESET;
+    in.data.auth.password = str_from_cstr("brand new secret");
+    memcpy(in.data.auth.reset_code, "7DRHSRW4Y0KWN3PEG4Z8", RESET_CODE_CHARS);
+    Packet out = {0};
+    CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.auth.method == PROTO_AUTH_RESET);
+    CHECK(str_equals(out.data.auth.password, in.data.auth.password));
+    CHECK(memcmp(out.data.auth.reset_code, in.data.auth.reset_code, RESET_CODE_CHARS) == 0);
+
+    size_t len = 0;
+    in.data.auth.reset_code[3] = 'U';  // Not in the Crockford alphabet.
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    in.data.auth.reset_code[3] = 'H';
+    in.data.auth.purpose = PROTO_AUTH_DATA;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    in.data.auth.purpose = PROTO_AUTH_CHAT;
+    in.data.auth.password = str_from_cstr("short");
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+
+    // A hand-edited frame with a bad code byte, or cut short, is refused.
+    in.data.auth.password = str_from_cstr("brand new secret");
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
+    buf[len - 1] = 'o';  // Lowercase is only accepted before normalization.
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+    buf[len - 1] = '8';
+    CHECK(proto_packet_decode(bytes_make(buf, len - 1), PROTO_DIR_TO_SERVER, &out) != ERR_OK);
+    buf[1 + 1 + 4] = (uint8_t)PROTO_AUTH_DATA;  // type, name len, "dora", purpose.
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+}
+
 static void test_profile_packets_roundtrip(void) {
     uint8_t buf[2048];
     Packet in = {0};
@@ -270,6 +306,69 @@ static void test_small_packets_roundtrip(void) {
     p.data.error.channel_id = 4;
     CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
     CHECK(proto_error_to_err(out.data.error.code) == ERR_FORBIDDEN);
+}
+
+// v6: a CHANNEL is either named or a DM between two users (lower id first).
+static void test_channel_kinds_roundtrip(void) {
+    uint8_t buf[128];
+    Packet out = {0};
+    Packet p = {0};
+    p.type = PACKET_CHANNEL;
+    p.data.channel.channel_id = 5;
+    p.data.channel.kind = PROTO_CHANNEL_NAMED;
+    p.data.channel.name = str_from_cstr("general");
+    CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.channel.kind == PROTO_CHANNEL_NAMED && str_equals(out.data.channel.name, str_from_cstr("general")));
+
+    p.data.channel.kind = PROTO_CHANNEL_DM;
+    p.data.channel.name = (StrSlice){0};
+    p.data.channel.dm_user_ids[0] = 2;
+    p.data.channel.dm_user_ids[1] = 9;
+    CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.channel.kind == PROTO_CHANNEL_DM && out.data.channel.dm_user_ids[0] == 2 &&
+          out.data.channel.dm_user_ids[1] == 9 && out.data.channel.name.len == 0);
+
+    p.data.channel.dm_user_ids[0] = 4;  // Notes to self: both ids equal.
+    p.data.channel.dm_user_ids[1] = 4;
+    CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+
+    size_t len = 0;
+    p.data.channel.dm_user_ids[0] = 9;  // Not canonical: never encoded.
+    p.data.channel.dm_user_ids[1] = 2;
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
+    p.data.channel.dm_user_ids[0] = 0;
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
+
+    p = (Packet){0};
+    p.type = PACKET_OPEN_DM;
+    p.data.open_dm.user_id = 12;
+    CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)) && out.data.open_dm.user_id == 12);
+    CHECK(!roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));  // Clients only send it.
+    p.data.open_dm.user_id = 0;
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
+}
+
+// Hand-built CHANNEL bodies a v6 decoder must refuse.
+static void test_channel_decode_rejects_bad_kinds(void) {
+    Packet out = {0};
+    // DM with its ids out of order (9, 2).
+    const uint8_t swapped[] = {PACKET_CHANNEL, 0, 0, 0, 0, 0, 0, 0, 5, 1,
+                               0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 2};
+    CHECK(proto_packet_decode((ByteSlice){swapped, sizeof(swapped)}, PROTO_DIR_TO_CLIENT, &out) != ERR_OK);
+    // DM naming user 0.
+    const uint8_t zero[] = {PACKET_CHANNEL, 0, 0, 0, 0, 0, 0, 0, 5, 1,
+                            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2};
+    CHECK(proto_packet_decode((ByteSlice){zero, sizeof(zero)}, PROTO_DIR_TO_CLIENT, &out) != ERR_OK);
+    // Unknown kind 2.
+    const uint8_t unknown[] = {PACKET_CHANNEL, 0, 0, 0, 0, 0, 0, 0, 5, 2, 1, 'a'};
+    CHECK(proto_packet_decode((ByteSlice){unknown, sizeof(unknown)}, PROTO_DIR_TO_CLIENT, &out) != ERR_OK);
+    // A v5 CHANNEL (no kind byte) no longer parses.
+    const uint8_t v5[] = {PACKET_CHANNEL, 0, 0, 0, 0, 0, 0, 0, 5, 3, 'a', 'b', 'c'};
+    CHECK(proto_packet_decode((ByteSlice){v5, sizeof(v5)}, PROTO_DIR_TO_CLIENT, &out) != ERR_OK);
+    // DM with a trailing byte.
+    const uint8_t trailing[] = {PACKET_CHANNEL, 0, 0, 0, 0, 0, 0, 0, 5, 1,
+                                0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 9, 7};
+    CHECK(proto_packet_decode((ByteSlice){trailing, sizeof(trailing)}, PROTO_DIR_TO_CLIENT, &out) != ERR_OK);
 }
 
 static void test_names_are_strict(void) {
@@ -608,8 +707,11 @@ int main(void) {
     RUN_TEST(test_message_roundtrip);
     RUN_TEST(test_auth_and_welcome_roundtrip);
     RUN_TEST(test_auth_rejects_bad_credentials);
+    RUN_TEST(test_auth_reset_roundtrip_and_rejects);
     RUN_TEST(test_profile_packets_roundtrip);
     RUN_TEST(test_small_packets_roundtrip);
+    RUN_TEST(test_channel_kinds_roundtrip);
+    RUN_TEST(test_channel_decode_rejects_bad_kinds);
     RUN_TEST(test_names_are_strict);
     RUN_TEST(test_attachment_packets_roundtrip);
     RUN_TEST(test_attachment_rejects_bad_fields);

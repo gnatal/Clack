@@ -131,10 +131,11 @@ static StrSlice input_bar_placeholder(const AppState *state, Arena *frame) {
     if (channel == NULL) {
         return str_from_cstr("No channel selected");
     }
+    StrSlice title = ui_channel_title(state, channel, frame);
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        return ui_frame_format(frame, "Message #%s (offline: drafts are kept)", channel->name);
+        return ui_frame_format(frame, "Message %.*s (offline: drafts are kept)", (int)title.len, title.ptr);
     }
-    return ui_frame_format(frame, "Message #%s", channel->name);
+    return ui_frame_format(frame, "Message %.*s", (int)title.len, title.ptr);
 }
 
 static Clay_TextElementConfig *input_bar_small_text(Clay_Color color) {

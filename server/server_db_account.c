@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "core/log.h"
+#include "crypto/crypto.h"
 #include "server_db_internal.h"
 
 // ===========================================================================
@@ -254,6 +255,112 @@ ErrCode sdb_prune_sessions(ServerDb *db, uint64_t user_id, int64_t now_ms, uint3
         rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)keep);
     }
     return sdb_step_write(db, stmt, rc, NULL);
+}
+
+ErrCode sdb_refresh_session(ServerDb *db, uint64_t session_id, const uint8_t secret_hash[SDB_SECRET_HASH_BYTES],
+                            int64_t expires_at_ms) {
+    if (db == NULL || secret_hash == NULL || !sdb_id_fits(session_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_REFRESH_SESSION);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)session_id);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_blob(stmt, 2, secret_hash, (int)SDB_SECRET_HASH_BYTES, SQLITE_TRANSIENT);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 3, expires_at_ms);
+    }
+    return sdb_step_write(db, stmt, rc, NULL);
+}
+
+ErrCode sdb_delete_user_sessions(ServerDb *db, uint64_t user_id) {
+    if (db == NULL || !sdb_id_fits(user_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_DELETE_USER_SESSIONS);
+    return sdb_step_write(db, stmt, sqlite3_bind_int64(stmt, 1, (sqlite3_int64)user_id), NULL);
+}
+
+ErrCode sdb_find_user_id(ServerDb *db, StrSlice name, bool *out_found, uint64_t *out_user_id) {
+    if (db == NULL || out_found == NULL || out_user_id == NULL || name.ptr == NULL || name.len > INT32_MAX) {
+        return ERR_INVALID_ARG;
+    }
+    *out_found = false;
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_USER_ID_BY_NAME);
+    if (sqlite3_bind_text(stmt, 1, name.ptr, (int)name.len, SQLITE_TRANSIENT) != SQLITE_OK) {
+        return ERR_DB;
+    }
+    int rc = sqlite3_step(stmt);
+    if (rc == SQLITE_ROW) {
+        *out_user_id = sdb_column_id(stmt, 0);
+        *out_found = *out_user_id != 0;
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_ROW || rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode sdb_set_reset_code(ServerDb *db, uint64_t user_id, const uint8_t code_hash[SDB_SECRET_HASH_BYTES],
+                           int64_t now_ms, int64_t expires_at_ms) {
+    if (db == NULL || code_hash == NULL || !sdb_id_fits(user_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_SET_RESET);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)user_id);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_blob(stmt, 2, code_hash, (int)SDB_SECRET_HASH_BYTES, SQLITE_TRANSIENT);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 3, now_ms);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 4, expires_at_ms);
+    }
+    return sdb_step_write(db, stmt, rc, NULL);
+}
+
+// The stored hash and expiry; *out_found false when the user has no code.
+static ErrCode sdb_find_reset_code(ServerDb *db, uint64_t user_id, uint8_t out_hash[SDB_SECRET_HASH_BYTES],
+                                   int64_t *out_expires_ms, bool *out_found) {
+    *out_found = false;
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_FIND_RESET);
+    if (sqlite3_bind_int64(stmt, 1, (sqlite3_int64)user_id) != SQLITE_OK) {
+        return ERR_DB;
+    }
+    int rc = sqlite3_step(stmt);
+    if (rc == SQLITE_ROW) {
+        const void *hash = sqlite3_column_blob(stmt, 0);
+        if (hash != NULL && sqlite3_column_bytes(stmt, 0) == (int)SDB_SECRET_HASH_BYTES) {
+            memcpy(out_hash, hash, SDB_SECRET_HASH_BYTES);
+            *out_expires_ms = sqlite3_column_int64(stmt, 1);
+            *out_found = true;
+        }
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_ROW || rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode sdb_take_reset_code(ServerDb *db, uint64_t user_id, const uint8_t code_hash[SDB_SECRET_HASH_BYTES],
+                            int64_t now_ms, bool *out_matches) {
+    if (db == NULL || code_hash == NULL || out_matches == NULL || !sdb_id_fits(user_id)) {
+        return ERR_INVALID_ARG;
+    }
+    *out_matches = false;
+    uint8_t stored[SDB_SECRET_HASH_BYTES];
+    int64_t expires_ms = 0;
+    bool found = false;
+    ErrCode err = sdb_find_reset_code(db, user_id, stored, &expires_ms, &found);
+    if (err != ERR_OK || !found) {
+        return err;
+    }
+    bool is_expired = expires_ms <= now_ms;
+    bool matches = !is_expired && crypto_bytes_equal(stored, code_hash, SDB_SECRET_HASH_BYTES);
+    if (matches || is_expired) {
+        // Single use: spent before the new password is even hashed.
+        sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_DELETE_RESET);
+        err = sdb_step_write(db, stmt, sqlite3_bind_int64(stmt, 1, (sqlite3_int64)user_id), NULL);
+    }
+    *out_matches = matches && err == ERR_OK;
+    return err;
 }
 
 // ===========================================================================

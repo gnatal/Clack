@@ -1,6 +1,7 @@
 #include "server_db.h"
 
 #include <sqlite3.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -10,7 +11,7 @@
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 4
+#define SDB_SCHEMA_VERSION 6
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -125,17 +126,44 @@ static const char *const SDB_SCHEMA_V4 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 4;";
 
+// Direct messages (protocol v6): a DM is a channel naming its two users,
+// lower id first (equal for notes to self). The unique index makes "the DM
+// between A and B" a single row however many times it is opened. Its name
+// ("@dm-<lo>-<hi>") only satisfies the NOT NULL UNIQUE column: it is never
+// shown and can never collide with a #channel name ('@' is not allowed there).
+static const char *const SDB_SCHEMA_V5 =
+    "ALTER TABLE channels ADD COLUMN dm_user_lo INTEGER REFERENCES users(id);"
+    "ALTER TABLE channels ADD COLUMN dm_user_hi INTEGER REFERENCES users(id);"
+    "CREATE UNIQUE INDEX channels_by_dm_pair ON channels(dm_user_lo, dm_user_hi)"
+    "  WHERE dm_user_lo IS NOT NULL;"
+    "PRAGMA user_version = 5;";
+
+// Password resets (v6): at most one live code per account, issued by the
+// operator (clack_server --reset-code). Only its hash is kept; a code is
+// deleted when used, when it expires, or when a newer one replaces it.
+static const char *const SDB_SCHEMA_V6 =
+    "CREATE TABLE password_resets ("
+    "  user_id       INTEGER PRIMARY KEY REFERENCES users(id),"
+    "  code_hash     BLOB    NOT NULL CHECK (length(code_hash) = 32),"
+    "  created_at_ms INTEGER NOT NULL,"
+    "  expires_at_ms INTEGER NOT NULL"
+    ");"
+    "PRAGMA user_version = 6;";
+
 
 static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LOAD_USERS] =
         "SELECT id, name, token_hash, password_hash IS NOT NULL, display_name, status, bio, profile_rev,"
         " avatar_small_sha, avatar_small_size, avatar_large_sha, avatar_large_size FROM users ORDER BY id;",
-    [SDB_STMT_LOAD_CHANNELS] = "SELECT id, name FROM channels ORDER BY id;",
+    [SDB_STMT_LOAD_CHANNELS] = "SELECT id, name, dm_user_lo, dm_user_hi FROM channels ORDER BY id;",
     [SDB_STMT_LOAD_MEMBERS] = "SELECT channel_id, user_id FROM channel_members;",
     [SDB_STMT_INSERT_USER] =
         "INSERT INTO users (name, token_hash, created_at_ms, password_hash) VALUES (?1, ?2, ?3, ?4);",
     [SDB_STMT_INSERT_CHANNEL] =
         "INSERT INTO channels (name, created_by, created_at_ms) VALUES (?1, ?2, ?3);",
+    [SDB_STMT_INSERT_DM_CHANNEL] =
+        "INSERT INTO channels (name, created_by, created_at_ms, dm_user_lo, dm_user_hi) "
+        "VALUES (?1, ?2, ?3, ?4, ?5);",
     [SDB_STMT_INSERT_MEMBER] =
         "INSERT OR IGNORE INTO channel_members (channel_id, user_id, joined_at_ms) "
         "VALUES (?1, ?2, ?3);",
@@ -198,6 +226,14 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
         "INSERT INTO sessions (user_id, secret_hash, created_at_ms, expires_at_ms) VALUES (?1, ?2, ?3, ?4);",
     [SDB_STMT_FIND_SESSION] = "SELECT user_id, secret_hash, expires_at_ms FROM sessions WHERE id = ?1;",
     [SDB_STMT_DELETE_SESSION] = "DELETE FROM sessions WHERE id = ?1;",
+    [SDB_STMT_REFRESH_SESSION] = "UPDATE sessions SET secret_hash = ?2, expires_at_ms = ?3 WHERE id = ?1;",
+    [SDB_STMT_DELETE_USER_SESSIONS] = "DELETE FROM sessions WHERE user_id = ?1;",
+    [SDB_STMT_USER_ID_BY_NAME] = "SELECT id FROM users WHERE name = ?1;",
+    [SDB_STMT_SET_RESET] =
+        "INSERT OR REPLACE INTO password_resets (user_id, code_hash, created_at_ms, expires_at_ms)"
+        " VALUES (?1, ?2, ?3, ?4);",
+    [SDB_STMT_FIND_RESET] = "SELECT code_hash, expires_at_ms FROM password_resets WHERE user_id = ?1;",
+    [SDB_STMT_DELETE_RESET] = "DELETE FROM password_resets WHERE user_id = ?1;",
     [SDB_STMT_PRUNE_EXPIRED] = "DELETE FROM sessions WHERE expires_at_ms <= ?1;",
     // Keeps a user's newest ?2 sessions (oldest devices are signed out).
     [SDB_STMT_PRUNE_USER_SESSIONS] =
@@ -269,6 +305,12 @@ static ErrCode sdb_migrate(ServerDb *db) {
     if (err == ERR_OK && version < 4) {
         err = sdb_migrate_step(db, SDB_SCHEMA_V4);
     }
+    if (err == ERR_OK && version < 5) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V5);
+    }
+    if (err == ERR_OK && version < 6) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V6);
+    }
     return err;
 }
 
@@ -302,7 +344,9 @@ ErrCode sdb_open(const char *path, ServerDb **out_db) {
         LOG_ERROR("could not open server database: %s", sqlite3_errmsg(db->handle));
     }
     if (err == ERR_OK) {
-        err = sdb_exec(db, "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
+        // busy_timeout: `clack_server --reset-code` may write while the hub
+        // runs; either side waits briefly for the other's (tiny) write.
+        err = sdb_exec(db, "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 1000;");
     }
     if (err == ERR_OK) {
         err = sdb_migrate(db);
@@ -410,7 +454,8 @@ ErrCode sdb_load_channels(ServerDb *db, SdbChannelVisitor visit, void *userdata)
     sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_LOAD_CHANNELS);
     int rc = SQLITE_ROW;
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-        SdbChannel channel = {.id = sdb_column_id(stmt, 0), .name = sdb_column_text(stmt, 1)};
+        SdbChannel channel = {.id = sdb_column_id(stmt, 0), .name = sdb_column_text(stmt, 1),
+                              .dm_user_ids = {sdb_column_id(stmt, 2), sdb_column_id(stmt, 3)}};
         visit(&channel, userdata);
     }
     sqlite3_reset(stmt);
@@ -469,6 +514,59 @@ ErrCode sdb_insert_channel(ServerDb *db, StrSlice name, uint64_t creator_id, int
         rc = sqlite3_bind_int64(stmt, 3, now_ms);
     }
     return sdb_step_write(db, stmt, rc, out_id);
+}
+
+static ErrCode sdb_insert_dm_row(ServerDb *db, uint64_t lo, uint64_t hi, uint64_t creator_id, int64_t now_ms,
+                                 uint64_t *out_id) {
+    char name[64];
+    int n = snprintf(name, sizeof(name), "@dm-%llu-%llu", (unsigned long long)lo, (unsigned long long)hi);
+    if (n <= 0 || (size_t)n >= sizeof(name)) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_INSERT_DM_CHANNEL);
+    int rc = sqlite3_bind_text(stmt, 1, name, n, SQLITE_TRANSIENT);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)creator_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 3, now_ms);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 4, (sqlite3_int64)lo);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 5, (sqlite3_int64)hi);
+    }
+    return sdb_step_write(db, stmt, rc, out_id);
+}
+
+// One transaction: a DM never exists without both of its members.
+ErrCode sdb_insert_dm_channel(ServerDb *db, uint64_t lo, uint64_t hi, uint64_t creator_id, int64_t now_ms,
+                              uint64_t *out_id) {
+    if (db == NULL || out_id == NULL || lo == 0 || lo > hi || !sdb_id_fits(hi) || !sdb_id_fits(creator_id)) {
+        return ERR_INVALID_ARG;
+    }
+    ErrCode err = sdb_exec(db, "BEGIN;");
+    if (err != ERR_OK) {
+        return err;
+    }
+    uint64_t id = 0;
+    err = sdb_insert_dm_row(db, lo, hi, creator_id, now_ms, &id);
+    if (err == ERR_OK) {
+        err = sdb_insert_member(db, id, lo, now_ms);
+    }
+    if (err == ERR_OK && hi != lo) {
+        err = sdb_insert_member(db, id, hi, now_ms);
+    }
+    if (err != ERR_OK) {
+        sdb_exec(db, "ROLLBACK;");
+        return err;
+    }
+    err = sdb_exec(db, "COMMIT;");
+    if (err == ERR_OK) {
+        *out_id = id;
+    }
+    return err;
 }
 
 ErrCode sdb_insert_member(ServerDb *db, uint64_t channel_id, uint64_t user_id, int64_t now_ms) {

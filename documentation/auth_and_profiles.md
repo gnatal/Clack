@@ -19,21 +19,69 @@ hub, and how profile pictures are cached. Wire formats are in
 ## 1. Auth lifecycle
 
 ```
-                    ┌─────────────── first start / signed out ───────────────┐
-                    │ sign-in dialog: password (+ confirmation to register)   │
-                    └───────────────┬─────────────────────────────────────────┘
-                                    │ AUTH LOGIN / REGISTER (encrypted link)
-                                    ▼
-  hub worker thread: Argon2id verify / hash  ──► WELCOME + new signed token
-                                    │
-              client: token ──► OS keychain ("app.clack.session", "user@host:port")
-                                    │
-          every reconnect and every data link: AUTH TOKEN (no password)
-                                    │
-   refused (AUTH_FAILED / SESSION_EXPIRED) ──► token deleted, dialog again
+  start ──► last-account file? ──no──► welcome screen (server, name, password)
+               │ yes                          │ Sign in / Create an account /
+               ▼                              │ Forgot password? (reset code)
+        token in keychain? ──no──► welcome screen, server and name filled in
+               │ yes                          │
+               ▼                              ▼ AUTH LOGIN / REGISTER / RESET
+        chats open at once,          hub worker: Argon2id ──► WELCOME + token
+        AUTH TOKEN in background              │
+               │                              ▼
+               ├──► WELCOME (+ refreshed token when past half its life)
+               │         token ──► OS keychain ("app.clack.session", "user@host:port")
+               │         account ──► last-account file
+               │
+   refused (AUTH_FAILED / SESSION_EXPIRED) ──► token deleted, welcome screen
    "Sign out" ──► hub deletes the session row, closes its connections;
-                  client deletes the keychain item
+                  client deletes the keychain item, welcome screen
 ```
+
+### Welcome screen and the last account
+
+* With no account to open, Clack starts on a full-window welcome screen
+  (`src/ui/components/welcome.c`): a presentation panel and a card with the
+  server, user name and password, a **Forgot password?** link and a
+  **Create an account** link. Nothing of the chat UI is built behind it.
+* The account that last signed in is remembered in `last-account` in the
+  user data directory (`src/ui/account_file.c`): the user name and
+  `host:port` on two lines. Neither is secret; the token stays in the
+  keychain. The file is read as untrusted input, size-capped at 512 bytes
+  and validated like `--name` and `--server`, and written to a temporary
+  file that is then renamed.
+* With that file and a stored token, the app opens straight into the chats
+  (channels and DMs from the local history) and signs in in the background.
+* Typing another server or name on the welcome screen opens that account's
+  own local history file. If a first sign-in to it fails or is cancelled,
+  the files it created are removed again, so mistyped names leave nothing
+  behind.
+
+### Keep, refresh, revoke
+
+* **Keep**: the token lives in the OS keychain (below), never in a file.
+* **Refresh**: a token past half its lifetime is renewed when used; the
+  hub replaces the secret and expiry of the same session row and sends the
+  new token in `WELCOME` (`protocol_v6.md` §4.2). The old token stops
+  working immediately.
+* **Revoke**: *Sign out* deletes the session on the hub, closes its
+  connections and deletes the keychain item. A password reset revokes
+  every session of the account.
+
+### Password reset
+
+There is no e-mail on a Clack hub, so codes come from its operator:
+
+```sh
+clack_server --db clack-server.db --reset-code alice
+# Reset code for alice (valid 1 hour, single use): 7DRHS-RW4Y0-KWN3P-EG4Z8
+```
+
+This works while the hub is running (SQLite WAL, 1 s busy timeout). The
+user chooses **Forgot password?**, types the code (case, dashes and spaces
+do not matter) and a new password twice. The hub keeps only
+`BLAKE2b(code)`, one code per account. A new code replaces the old one. A
+wrong code counts toward the lockout. A correct one sets the password and
+signs out every other device. Wire details: `protocol_v6.md` §4.1.
 
 ### Passwords
 
@@ -68,7 +116,7 @@ hub, and how profile pictures are cached. Wire formats are in
 * The hub checks the mac first (tampering is rejected without a database
   read), then the expiry (`SESSION_EXPIRED`), then that a `sessions` row
   exists whose `BLAKE2b(secret)` matches (`AUTH_FAILED` if it was revoked).
-* Tokens last 30 days. A user keeps at most 20 sessions; signing in on a
+* Tokens last 30 days from their last refresh. A user keeps at most 20 sessions; signing in on a
   21st device drops the oldest. Expired rows are pruned when the hub starts.
 * **Sign-out** deletes the session row and closes every connection, chat or
   data, that authenticated with it. Other sessions of the same user keep
@@ -208,10 +256,14 @@ The cache key is the content digest, never the user:
 
 | Switch | Effect |
 | ------ | ------ |
+| (no `--name`) | Open the last account that signed in, or the welcome screen |
+| `--name` / `--server` | Open this account (the welcome screen asks for the password if there is no token) |
+| `--data-dir <dir>` | Where local histories and `last-account` live (default: the OS app-data folder) |
 | `--no-keychain` | Keep the session in memory only; ask for the password every start |
 | `--forget-hub-key` | Forget the pinned hub identity once (after a confirmed reinstall) |
 
-Hub: `--register-burst N`, `--register-per-sec N` (registration budget).
+Hub: `--register-burst N`, `--register-per-sec N` (registration budget),
+`--reset-code <name>` (print a one-time password reset code and exit).
 
 ## 7. Tests
 
@@ -224,6 +276,10 @@ Hub: `--register-burst N`, `--register-per-sec N` (registration budget).
 | Lockout after repeated wrong passwords, then recovery | `test_hub` (`test_login_lockout`) |
 | Tampered and expired tokens refused end to end | `test_hub` (`test_tokens_tampered_and_expired`) |
 | Sign-out closes the session's connections and revokes the token, other sessions survive | `test_hub` (`test_sign_out_revokes_session`) |
+| Refresh past half-life: new token, old one refused, new expiry outlives the old | `test_hub` (`test_token_refresh_slides_expiry`) |
+| Reset code: unknown user, wrong code, single use, all sessions revoked, old password refused | `test_hub` (`test_password_reset_with_code`) |
+| `RESET` encoding and decoder rejects; code normalization | `test_protocol`, `test_str` |
+| `last-account` parsing, size cap, atomic save, history paths | `test_account_file` |
 | Pinned identity: same hub accepted, impostor refused, no retry | `test_hub` (`test_hub_identity_is_pinned`) |
 | Profiles reach everyone, live and in the bootstrap | `test_hub` (`test_profiles_reach_everyone`) |
 | New avatar = new digests, unchanged avatar keeps its digests, old renditions deleted, junk refused, metadata stripped, 64/256 px | `test_hub` (`test_avatar_cache_invalidation`) |

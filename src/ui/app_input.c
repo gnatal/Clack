@@ -18,8 +18,9 @@ uint32_t app_modal_field_count(const AppState *state) {
     switch (state->modal) {
     case MODAL_CREATE_CHANNEL:
     case MODAL_INVITE:
+    case MODAL_NEW_DM:
     case MODAL_ADD_EMOTE: return 1;
-    case MODAL_SIGN_IN:   return state->is_registering ? 2u : 1u;  // Password (+ confirmation).
+    case MODAL_SIGN_IN:   return app_auth_field_count(state);  // The welcome screen's form.
     case MODAL_PROFILE:   return 3;  // Display name, status, bio.
     case MODAL_NONE:      return 0;
     }
@@ -27,7 +28,18 @@ uint32_t app_modal_field_count(const AppState *state) {
 }
 
 bool app_modal_field_is_secret(const AppState *state, uint32_t field) {
-    return state->modal == MODAL_SIGN_IN && field < app_modal_field_count(state);
+    if (state->modal != MODAL_SIGN_IN || field >= app_modal_field_count(state)) {
+        return false;
+    }
+    switch (app_auth_field_kind(state, field)) {
+    case AUTH_FIELD_PASSWORD:
+    case AUTH_FIELD_CONFIRM:
+    case AUTH_FIELD_NEW_PASSWORD: return true;
+    case AUTH_FIELD_SERVER:
+    case AUTH_FIELD_NAME:
+    case AUTH_FIELD_RESET_CODE:   return false;
+    }
+    return false;
 }
 
 InputEdit *app_focused_input(AppState *state) {
@@ -215,6 +227,29 @@ static void app_submit_invite(AppState *state, StrSlice name) {
     app_modal_close(state);
 }
 
+static void app_submit_new_dm(AppState *state, StrSlice name) {
+    if (!proto_user_name_is_valid(name)) {
+        snprintf(state->modal_error, sizeof(state->modal_error),
+                 "User names are 1-32 letters, digits, '.', '_' or '-'.");
+        return;
+    }
+    // Every user on the hub is in the directory (bootstrap sends them all).
+    const DirUser *user = NULL;
+    for (size_t i = 0; i < state->dir.user_count && user == NULL; i++) {
+        if (str_equals(str_from_cstr(state->dir.users[i].name), name)) {
+            user = &state->dir.users[i];
+        }
+    }
+    if (user == NULL) {
+        snprintf(state->modal_error, sizeof(state->modal_error), "Nobody called @%.*s is on this server.",
+                 (int)name.len, name.ptr);
+        return;
+    }
+    uint64_t user_id = user->id;
+    app_modal_close(state);
+    app_open_dm(state, user_id);
+}
+
 static void app_modal_submit(AppState *state) {
     char name[PROTO_MAX_NAME_BYTES + 2];  // One spare byte detects "too long".
     if (state->modal == MODAL_ADD_EMOTE) {
@@ -239,6 +274,7 @@ static void app_modal_submit(AppState *state) {
     switch (state->modal) {
     case MODAL_CREATE_CHANNEL: app_submit_create_channel(state, slice); break;
     case MODAL_INVITE:         app_submit_invite(state, slice); break;
+    case MODAL_NEW_DM:         app_submit_new_dm(state, slice); break;
     case MODAL_ADD_EMOTE:
     case MODAL_SIGN_IN:
     case MODAL_PROFILE:
@@ -324,6 +360,7 @@ static bool app_handle_shortcut(AppState *state, SDL_Keycode key) {
     case SDLK_X: app_copy(state, true); return true;
     case SDLK_A: app_select_all(state); return true;
     case SDLK_N: app_modal_open(state, MODAL_CREATE_CHANNEL); return true;
+    case SDLK_K: app_modal_open(state, MODAL_NEW_DM); return true;
     case SDLK_I: app_modal_open(state, MODAL_INVITE); return true;
     case SDLK_O: app_media_pick_file(state); return true;
     case SDLK_COMMA: app_modal_open(state, MODAL_PROFILE); return true;
@@ -355,7 +392,24 @@ static bool app_handle_shift_key(InputEdit *input, SDL_Keycode key, bool *needs_
     return true;
 }
 
+// While the media viewer is open it takes the keyboard: Esc closes it,
+// Space plays or pauses, F toggles full screen, arrows seek a video.
+static void app_viewer_handle_key(AppState *state, SDL_Keycode key) {
+    switch (key) {
+    case SDLK_ESCAPE: app_media_close_viewer(state); break;
+    case SDLK_SPACE:  app_media_viewer_toggle_play(state); break;
+    case SDLK_F:      app_media_viewer_toggle_fullscreen(state); break;
+    case SDLK_LEFT:   app_media_viewer_seek_by(state, -5000); break;
+    case SDLK_RIGHT:  app_media_viewer_seek_by(state, 5000); break;
+    default:          break;
+    }
+}
+
 static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
+    if (state->viewer.is_open) {
+        app_viewer_handle_key(state, key->key);
+        return;
+    }
     // Cmd on macOS, Ctrl elsewhere.
     bool is_primary_mod = (key->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
     bool is_alt = (key->mod & SDL_KMOD_ALT) != 0;
@@ -414,6 +468,9 @@ void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
         state->should_quit = true;
         break;
     case SDL_EVENT_TEXT_INPUT:
+        if (state->viewer.is_open) {
+            break;  // Its keys (Space, F) are commands, not typing.
+        }
         state->needs_redraw |= input_edit_insert(app_focused_input(state),
                                                  str_from_cstr(event->text.text));
         break;
@@ -445,6 +502,18 @@ static bool app_hit_is_picker(UiHitKind kind) {
            kind == UI_HIT_PICKER_ITEM || kind == UI_HIT_PICKER_ADD_EMOTE || kind == UI_HIT_ADD_REACTION;
 }
 
+// A click on a picture opens it full size; on a video or audio control it
+// plays or pauses.
+static void app_click_media(AppState *state, uint32_t row) {
+    bool is_image = row < state->window.count && state->window.items[row].has_attachment &&
+                    state->window.items[row].attachment.kind == ATTACH_KIND_IMAGE;
+    if (is_image) {
+        app_media_open_viewer(state, row);
+    } else {
+        app_media_toggle_play(state, row);
+    }
+}
+
 static void app_click_add_reaction(AppState *state, uint32_t row) {
     if (row < state->window.count) {
         app_emoji_open_picker(state, state->window.items[row].id);
@@ -463,15 +532,23 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         }
         break;
     case UI_HIT_NEW_CHANNEL:    app_modal_open(state, MODAL_CREATE_CHANNEL); break;
+    case UI_HIT_NEW_DM:         app_modal_open(state, MODAL_NEW_DM); break;
+    case UI_HIT_MEMBER:
+        if (hit->index < state->dir.user_count) {
+            app_open_dm(state, state->dir.users[hit->index].id);
+        }
+        break;
+    case UI_HIT_MODAL_CLOSE:    app_modal_close(state); break;
     case UI_HIT_INVITE:         app_modal_open(state, MODAL_INVITE); break;
     case UI_HIT_MODAL_SUBMIT:   app_modal_submit(state); break;
     case UI_HIT_MODAL_CANCEL:
     case UI_HIT_MODAL_BACKDROP: app_modal_close(state); break;
     case UI_HIT_MODAL_PANEL:    break;
     case UI_HIT_MODAL_FIELD:    app_modal_focus(state, hit->index); break;
-    case UI_HIT_MODAL_ALT:
-        if (state->modal == MODAL_SIGN_IN) {
-            app_auth_toggle_register(state);
+    case UI_HIT_MODAL_ALT:      break;
+    case UI_HIT_AUTH_MODE:
+        if (state->modal == MODAL_SIGN_IN && hit->index <= (uint32_t)AUTH_MODE_RESET) {
+            app_auth_set_mode(state, (AuthMode)hit->index);
         }
         break;
     case UI_HIT_PROFILE_OPEN:   app_modal_open(state, MODAL_PROFILE); break;
@@ -484,7 +561,16 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         app_auth_sign_out(state);
         break;
     case UI_HIT_ATTACH:         app_media_pick_file(state); break;
-    case UI_HIT_MEDIA_PLAY:     app_media_toggle_play(state, hit->index); break;
+    case UI_HIT_MEDIA_PLAY:     app_click_media(state, hit->index); break;
+    case UI_HIT_MEDIA_EXPAND:   app_media_open_viewer(state, hit->index); break;
+    case UI_HIT_VIEWER_BACKDROP:
+    case UI_HIT_VIEWER_CLOSE:   app_media_close_viewer(state); break;
+    case UI_HIT_VIEWER_PANEL:   break;
+    case UI_HIT_VIEWER_PICTURE:
+    case UI_HIT_VIEWER_PLAY:    app_media_viewer_toggle_play(state); break;
+    case UI_HIT_VIEWER_SCRUB:   app_media_viewer_scrub(state, hit->fraction); break;
+    case UI_HIT_VIEWER_FULLSCREEN: app_media_viewer_toggle_fullscreen(state); break;
+    case UI_HIT_VIEWER_SAVE:    app_media_viewer_save(state); break;
     case UI_HIT_MEDIA_SCRUB:    app_media_scrub(state, hit->index, hit->fraction); break;
     case UI_HIT_MEDIA_SAVE:     app_media_save(state, hit->index); break;
     case UI_HIT_EMOJI_BUTTON:   app_emoji_open_picker(state, 0); break;

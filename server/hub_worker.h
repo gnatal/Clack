@@ -31,6 +31,7 @@ typedef struct HubWorker HubWorker;
 typedef enum {
     HUB_JOB_HASH_PASSWORD,    // password -> hash (new account or claim).
     HUB_JOB_VERIFY_PASSWORD,  // (hash, password) -> err OK / AUTH_FAILED.
+    HUB_JOB_RESET_PASSWORD,   // new password -> hash (reset code already spent).
     HUB_JOB_NORMALIZE_AVATAR, // bytes -> renditions.
 } HubJobType;
 
