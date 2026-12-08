@@ -121,41 +121,122 @@ section { padding: 80px 0; }
 .stat__vs { margin-top: auto; padding-top: 10px; color: var(--dim); font-size: 0.88rem; border-top: 1px solid var(--line); }
 
 /* Slack vs Clack comparison table */
-.compare__heading { margin: 44px 0 8px; font-size: 1.3rem; }
-.compare__lede { color: var(--dim); max-width: 70ch; margin: 0 0 18px; font-size: 0.96rem; }
+.compare-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin: 52px 0 20px;
+}
+.compare__eyebrow {
+  display: inline-block;
+  margin: 0 0 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(76, 195, 138, 0.14);
+  border: 1px solid rgba(76, 195, 138, 0.35);
+  color: var(--green);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.compare__heading { margin: 0 0 8px; font-size: clamp(1.35rem, 2.6vw, 1.75rem); color: #fff; }
+.compare__lede { color: var(--dim); max-width: 68ch; margin: 0; font-size: 0.98rem; }
+
 .compare-wrap {
-  border-radius: var(--radius);
+  border-radius: 14px;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid #383c46;
+  box-shadow: 0 22px 60px -24px rgba(0, 0, 0, 0.75);
   overflow-x: auto;
 }
 .compare {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.94rem;
-  min-width: 640px;
+  min-width: 700px;
+  font-variant-numeric: tabular-nums;
 }
 .compare th, .compare td {
   text-align: left;
-  padding: 13px 16px;
-  border-bottom: 1px solid var(--line);
-  vertical-align: top;
+  padding: 15px 20px;
+  border-bottom: 1px solid #343842;
+  border-right: 1px solid #2d313a;
+  vertical-align: middle;
 }
+.compare th:last-child, .compare td:last-child { border-right: 0; }
 .compare thead th {
-  background: var(--raised);
-  color: var(--text);
-  font-size: 0.82rem;
+  background: #252932;
+  color: var(--dim);
+  font-size: 0.8rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
+  padding: 16px 20px;
+  border-bottom: 2px solid #3c414d;
+}
+.compare thead th.compare__th-clack {
+  background: linear-gradient(180deg, rgba(76, 195, 138, 0.18), rgba(56, 96, 190, 0.12));
+  color: #fff;
+  border-top: 3px solid var(--green);
+  border-bottom-color: rgba(76, 195, 138, 0.45);
+  font-size: 0.86rem;
+}
+.compare__group td {
+  background: #1a1d23;
+  color: var(--accent-bright);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 9px 20px;
+  border-bottom: 1px solid #383c46;
+}
+.compare tbody tr:not(.compare__group):nth-child(even) {
+  background: rgba(255, 255, 255, 0.015);
+}
+.compare tbody tr:not(.compare__group):hover {
+  background: rgba(122, 162, 255, 0.05);
 }
 .compare tbody tr:last-child td { border-bottom: 0; }
-.compare tbody tr:hover { background: rgba(255, 255, 255, 0.02); }
-.compare__metric { color: var(--text); font-weight: 600; width: 31%; }
-.compare__slack { color: var(--dim); width: 32%; }
-.compare__clack { color: #fff; width: 37%; }
-.compare__clack strong { color: var(--green); }
-.compare__sub { display: block; margin-top: 3px; color: var(--dim); font-size: 0.83rem; font-weight: 400; }
+
+.compare__metric { color: var(--text); font-weight: 600; width: 29%; }
+.compare__slack { color: #a7adb8; width: 30%; }
+.compare__slack-val { color: #d5d9e0; font-weight: 600; }
+.compare__clack {
+  width: 41%;
+  background: rgba(76, 195, 138, 0.055);
+  border-left: 2px solid rgba(76, 195, 138, 0.35);
+}
+.compare__win-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.compare__clack strong {
+  color: #ffffff;
+  font-size: 1.08rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+.compare__badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(76, 195, 138, 0.16);
+  border: 1px solid rgba(76, 195, 138, 0.4);
+  color: var(--green);
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.compare__sub { display: block; margin-top: 4px; color: var(--dim); font-size: 0.83rem; font-weight: 400; line-height: 1.45; }
+.compare__clack .compare__sub { color: #b7c2cd; }
+.compare__clack .compare__sub b { color: #fff; font-weight: 700; }
 
 /* Feature cards */
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap: 16px; margin-top: 32px; }

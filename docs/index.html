@@ -90,61 +90,97 @@
           </div>
         </div>
 
-        <h3 id="compare" class="compare__heading">Slack vs. Clack</h3>
-        <p class="compare__lede">
-          Desktop idle metrics measured side-by-side on the same Apple M3 Pro Mac (macOS, 2&times; Retina), plus the
-          Part&nbsp;8 messaging benchmark (Alice &amp; Bob exchanging 1,000 encrypted 250-character messages through
-          <code>clack_server</code>) contrasted with Slack's documented cloud architecture and API limits.
-        </p>
+        <div id="compare" class="compare-header">
+          <div>
+            <p class="compare__eyebrow">Head-to-Head Benchmark</p>
+            <h3 class="compare__heading">Why teams ditch Electron: Slack vs. Clack</h3>
+            <p class="compare__lede">
+              Idle desktop metrics measured live on the same Apple M3 Pro Mac (macOS, 2&times; Retina), paired with
+              our real Part&nbsp;8 benchmark: <strong>Alice &amp; Bob sending 1,000 encrypted 250-character messages</strong>
+              through <code>clack_server</code>.
+            </p>
+          </div>
+        </div>
         <div class="compare-wrap">
           <table class="compare">
             <thead>
               <tr>
-                <th scope="col">Metric</th>
+                <th scope="col">Benchmark / Metric</th>
                 <th scope="col">Slack (Electron + Cloud)</th>
-                <th scope="col">Clack (Native C11 + Self-Hosted Hub)</th>
+                <th scope="col" class="compare__th-clack">Clack (Native C11 + Self-Hosted)</th>
               </tr>
             </thead>
             <tbody>
+              <tr class="compare__group">
+                <td colspan="3">Desktop Footprint &amp; Startup (Measured Live, Same Machine)</td>
+              </tr>
               <tr>
                 <td class="compare__metric">Client idle memory<span class="compare__sub">macOS <code>phys_footprint</code> (Activity Monitor)</span></td>
-                <td class="compare__slack">~800.3&nbsp;MB across 6 processes<span class="compare__sub">~514&nbsp;MB non-GPU CPU heap (Chromium + V8 + DOM)</span></td>
-                <td class="compare__clack"><strong>87&nbsp;MB</strong> in 1 process (~9&times; smaller)<span class="compare__sub">~26&nbsp;MB CPU heap (~20&times; smaller); 128&nbsp;KiB message window</span></td>
+                <td class="compare__slack"><span class="compare__slack-val">~800.3&nbsp;MB</span> across 6 processes<span class="compare__sub">~514&nbsp;MB non-GPU CPU heap (Chromium + V8 + DOM)</span></td>
+                <td class="compare__clack">
+                  <div class="compare__win-row"><strong>87&nbsp;MB · 1 process</strong><span class="compare__badge">9&times; less RAM</span></div>
+                  <span class="compare__sub"><b>~26&nbsp;MB CPU heap (20&times; smaller)</b> &middot; 128&nbsp;KiB message window</span>
+                </td>
               </tr>
               <tr>
-                <td class="compare__metric">Idle CPU &amp; wakeups<span class="compare__sub">10&nbsp;s sample, untouched window</span></td>
-                <td class="compare__slack">~3.2% CPU &middot; ~67 wakeups/s<span class="compare__sub">~134 threads across 6 processes</span></td>
-                <td class="compare__clack"><strong>0.0% CPU &middot; 0 wakeups/s</strong><span class="compare__sub">8 threads, blocking on <code>SDL_WaitEventTimeout(-1)</code></span></td>
+                <td class="compare__metric">Idle CPU &amp; battery wakeups<span class="compare__sub">10&nbsp;s sample, untouched window</span></td>
+                <td class="compare__slack"><span class="compare__slack-val">~3.2% CPU · ~67 wakeups/s</span><span class="compare__sub">~134 threads constantly ticking in background</span></td>
+                <td class="compare__clack">
+                  <div class="compare__win-row"><strong>0.0% CPU · 0 wakeups/s</strong><span class="compare__badge">Zero idle burn</span></div>
+                  <span class="compare__sub">8 threads, fully asleep in <code>SDL_WaitEventTimeout(-1)</code></span>
+                </td>
               </tr>
               <tr>
-                <td class="compare__metric">Cold startup to interactive UI</td>
-                <td class="compare__slack">2 &ndash; 5 seconds<span class="compare__sub">Electron + Chromium + JS bundle bootstrap</span></td>
-                <td class="compare__clack"><strong>~180&nbsp;ms</strong> (macOS Cocoa/Metal init floor)<span class="compare__sub">11 draw calls / 400 quads on unified GPU atlas</span></td>
+                <td class="compare__metric">Cold start to interactive UI</td>
+                <td class="compare__slack"><span class="compare__slack-val">2 – 5 seconds</span><span class="compare__sub">Electron + Chromium + JavaScript bundle init</span></td>
+                <td class="compare__clack">
+                  <div class="compare__win-row"><strong>~180&nbsp;ms</strong><span class="compare__badge">11&ndash;27&times; faster</span></div>
+                  <span class="compare__sub">Native Cocoa/Metal window &middot; 11 GPU draw calls / 400 quads</span>
+                </td>
               </tr>
               <tr>
-                <td class="compare__metric">On-disk footprint</td>
-                <td class="compare__slack">503&nbsp;MB app bundle<span class="compare__sub">Client only; cloud backend not self-hostable</span></td>
-                <td class="compare__clack"><strong>651&nbsp;KB</strong> client + <strong>258&nbsp;KB</strong> server<span class="compare__sub"><code>clack_server</code> runs at 11.45&nbsp;MiB RSS</span></td>
+                <td class="compare__metric">Install &amp; binary size</td>
+                <td class="compare__slack"><span class="compare__slack-val">503&nbsp;MB</span> app bundle<span class="compare__sub">Client only; cloud backend cannot be self-hosted</span></td>
+                <td class="compare__clack">
+                  <div class="compare__win-row"><strong>651&nbsp;KB client + 258&nbsp;KB server</strong><span class="compare__badge">550&times; smaller</span></div>
+                  <span class="compare__sub"><code>clack_server</code> runs at just <b>11.45&nbsp;MiB RSS</b></span>
+                </td>
+              </tr>
+
+              <tr class="compare__group">
+                <td colspan="3">Live Messaging &amp; Server Speed (1,000 &times; 250-Char Benchmark, Release -O2)</td>
               </tr>
               <tr>
                 <td class="compare__metric">1,000 &times; 250-char messages (sequential)<span class="compare__sub">Alice &rarr; Server &rarr; Bob, waiting for ACK + delivery</span></td>
-                <td class="compare__slack">~16.7&nbsp;min at documented 1&nbsp;msg/s/channel rate limit<span class="compare__sub">Typical cloud WebSocket/HTTP RTT: ~100 &ndash; 300&nbsp;ms per message</span></td>
-                <td class="compare__clack"><strong>48.43&nbsp;ms total</strong> (20,648&nbsp;msgs/sec)<span class="compare__sub">Alice ACK p50 34&nbsp;&micro;s / p99 91&nbsp;&micro;s &middot; Alice&rarr;Bob p50 38&nbsp;&micro;s / p99 98&nbsp;&micro;s</span></td>
+                <td class="compare__slack"><span class="compare__slack-val">~16.7 minutes</span> at documented 1&nbsp;msg/s/channel limit<span class="compare__sub">Cloud WebSocket/HTTP RTT: typically ~100 &ndash; 300&nbsp;ms/msg</span></td>
+                <td class="compare__clack">
+                  <div class="compare__win-row"><strong>48.43&nbsp;ms total · 98&nbsp;&micro;s p99</strong><span class="compare__badge">20,648 msgs/s</span></div>
+                  <span class="compare__sub">Alice ACK <b>p50 34&nbsp;&micro;s / p99 91&nbsp;&micro;s</b> &middot; Alice&rarr;Bob <b>p50 38&nbsp;&micro;s / p99 98&nbsp;&micro;s</b></span>
+                </td>
               </tr>
               <tr>
-                <td class="compare__metric">1,000 &times; 250-char bidirectional burst<span class="compare__sub">500 Alice + 500 Bob concurrently</span></td>
-                <td class="compare__slack">HTTP <code>429 Too Many Requests</code> past short bursts<span class="compare__sub"><code>chat.postMessage</code> enforces Special Tier channel throttling</span></td>
-                <td class="compare__clack"><strong>16.55&nbsp;ms total</strong> (60,419&nbsp;msgs/sec)<span class="compare__sub">120,839 encrypted deliveries/s &middot; 100% identical order, 0 errors</span></td>
+                <td class="compare__metric">1,000 &times; 250-char bidirectional burst<span class="compare__sub">500 Alice + 500 Bob posting concurrently</span></td>
+                <td class="compare__slack"><span class="compare__slack-val">HTTP <code>429 Too Many Requests</code></span><span class="compare__sub"><code>chat.postMessage</code> throttles sustained bursts per channel</span></td>
+                <td class="compare__clack">
+                  <div class="compare__win-row"><strong>16.55&nbsp;ms total</strong><span class="compare__badge">60,419 msgs/s</span></div>
+                  <span class="compare__sub"><b>120,839 encrypted deliveries/s</b> &middot; 100% identical order, 0 errors</span>
+                </td>
               </tr>
               <tr>
-                <td class="compare__metric">Historical scrollback &amp; reconnect sync</td>
-                <td class="compare__slack">Cloud HTTP JSON pagination<span class="compare__sub"><code>conversations.history</code> round-trip per page; 90-day cap on Free</span></td>
-                <td class="compare__clack"><strong>6.89&nbsp;ms</strong> for full 2,000-msg encrypted <code>SYNC</code><span class="compare__sub"><strong>1.35&nbsp;&micro;s</strong> server-side 256-msg <code>mmap</code> sparse-index read (unlimited history)</span></td>
+                <td class="compare__metric">Reconnect scrollback &amp; history sync<span class="compare__sub">2,000 &times; 250-char messages (488.3&nbsp;KiB payload)</span></td>
+                <td class="compare__slack"><span class="compare__slack-val">Cloud JSON pagination</span><span class="compare__sub"><code>conversations.history</code> RTT per page; 90-day cap on Free</span></td>
+                <td class="compare__clack">
+                  <div class="compare__win-row"><strong>6.89&nbsp;ms full reconnect SYNC</strong><span class="compare__badge">1.35&nbsp;&micro;s mmap read</span></div>
+                  <span class="compare__sub"><b>290,192 msgs/s</b> over encrypted TCP &middot; unlimited local/VPS history</span>
+                </td>
               </tr>
               <tr>
                 <td class="compare__metric">250 concurrent clients &times; 20 channels<span class="compare__sub">10,360 encrypted fan-out deliveries</span></td>
-                <td class="compare__slack">Multi-tier cloud fleet (Gateway, Channel &amp; Presence servers)<span class="compare__sub">Hosted SaaS; $8.75 &ndash; $15+ / user / month</span></td>
-                <td class="compare__clack"><strong>p99 = 4.33&nbsp;ms</strong> (p50 1.41&nbsp;ms, max 4.71&nbsp;ms)<span class="compare__sub">Single-threaded C server on a $5 VPS &middot; $0 seat tax</span></td>
+                <td class="compare__slack"><span class="compare__slack-val">Multi-tier cloud fleet</span><span class="compare__sub">Hosted SaaS at $8.75 &ndash; $15+ / user / month</span></td>
+                <td class="compare__clack">
+                  <div class="compare__win-row"><strong>4.33&nbsp;ms p99 fan-out</strong><span class="compare__badge">$0 seat tax</span></div>
+                  <span class="compare__sub"><b>p50 1.41&nbsp;ms · max 4.71&nbsp;ms</b> on one 258&nbsp;KB binary on a $5 VPS</span>
+                </td>
               </tr>
             </tbody>
           </table>
