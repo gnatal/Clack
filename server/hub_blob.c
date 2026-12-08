@@ -48,8 +48,24 @@ static bool hub_blob_take_token(Hub *hub, HubConn *conn, const uint8_t *sha256) 
     return false;
 }
 
-void hub_conn_release_transfers(HubConn *conn) {
+static void hub_release_upload_quota(Hub *hub, HubConn *conn) {
+    if (conn->upload_reserved_bytes == 0u) {
+        return;
+    }
+    if (hub != NULL && conn->user_index >= 0 && (uint32_t)conn->user_index < hub->user_count) {
+        HubUser *user = &hub->users[conn->user_index];
+        if (user->pending_upload_bytes >= conn->upload_reserved_bytes) {
+            user->pending_upload_bytes -= conn->upload_reserved_bytes;
+        } else {
+            user->pending_upload_bytes = 0u;
+        }
+    }
+    conn->upload_reserved_bytes = 0u;
+}
+
+void hub_conn_release_transfers(Hub *hub, HubConn *conn) {
     blob_writer_abort(&conn->upload);
+    hub_release_upload_quota(hub, conn);
     if (conn->download_fd >= 0) {
         close(conn->download_fd);
         conn->download_fd = -1;
@@ -91,6 +107,11 @@ static ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send(conn, &ready);
         return ERR_OK;
     }
+    // Enforce per-user byte quota BEFORE opening/writing any temp file on disk.
+    if (!hub_quota_allows(hub, conn->user_index, size)) {
+        hub_send_blob_error(conn, sha, PROTO_ERR_LIMIT_REACHED);
+        return ERR_OK;
+    }
     // Everyone else uploads the full bytes, even if the store already holds
     // the same blob from another user: that is the proof of possession.
     err = blob_writer_begin(hub->blobs, sha, size, &conn->upload);
@@ -99,6 +120,8 @@ static ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_blob_error(conn, sha, PROTO_ERR_LIMIT_REACHED);
         return ERR_OK;
     }
+    hub->users[conn->user_index].pending_upload_bytes += size;
+    conn->upload_reserved_bytes = size;
     ready.data.blob_put_ready.need_data = true;
     hub_send(conn, &ready);
     return ERR_OK;
@@ -107,6 +130,7 @@ static ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {
 static ErrCode hub_finish_upload(Hub *hub, HubConn *conn, const uint8_t sha[ATTACH_SHA256_BYTES]) {
     uint64_t size = blob_writer_size(conn->upload);
     ErrCode err = blob_writer_finish(&conn->upload);  // Frees the writer either way.
+    hub_release_upload_quota(hub, conn);
     if (err == ERR_INTEGRITY) {
         LOG_WARN("rejected an upload whose content did not match its digest");
         hub_send_blob_error(conn, sha, PROTO_ERR_BLOB_INVALID);
@@ -119,6 +143,7 @@ static ErrCode hub_finish_upload(Hub *hub, HubConn *conn, const uint8_t sha[ATTA
         hub_send_blob_error(conn, sha, PROTO_ERR_LIMIT_REACHED);
         return ERR_OK;
     }
+    hub->users[conn->user_index].stored_bytes += size;
     Packet done = {0};
     done.type = PACKET_BLOB_PUT_DONE;
     memcpy(done.data.blob_put_done.sha256, sha, ATTACH_SHA256_BYTES);
@@ -136,6 +161,7 @@ static ErrCode hub_handle_blob_chunk(Hub *hub, HubConn *conn, const Packet *p) {
     ErrCode err = blob_writer_append(conn->upload, p->data.blob_chunk.offset, p->data.blob_chunk.data);
     if (err != ERR_OK) {
         blob_writer_abort(&conn->upload);
+        hub_release_upload_quota(hub, conn);
         hub_send_blob_error(conn, sha, (err == ERR_INTEGRITY) ? PROTO_ERR_BLOB_INVALID
                                                               : PROTO_ERR_LIMIT_REACHED);
         return ERR_OK;
@@ -256,11 +282,13 @@ ErrCode hub_handle_send_attachment(Hub *hub, HubConn *conn, const Packet *p) {
     msg.data.message.text = p->data.send_attachment.text;
     msg.data.message.has_attachment = true;
     msg.data.message.attachment = *att;
-    err = sdb_insert_message(hub->db, channel_id, msg.data.message.author_id, msg.data.message.text,
-                             att, msg.data.message.sent_at_ms, &msg.data.message.message_id);
+    uint64_t prev_id = hub->next_message_id;
+    err = hub_persist_and_fan_out_message(hub, conn, ch, &msg, link_last_rx_flags(conn->link), 0u);
     if (err != ERR_OK) {
         return err;
     }
-    hub_fan_out_message(hub, ch, &msg);
-    return ERR_OK;
+    if (hub->next_message_id != prev_id) {
+        err = sdb_record_channel_blob(hub->db, channel_id, att->sha256);
+    }
+    return err;
 }

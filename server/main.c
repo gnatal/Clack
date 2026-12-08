@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 
 #include "core/log.h"
 #include "crypto/crypto.h"
@@ -14,6 +15,7 @@
 #define DEFAULT_PORT       7200u
 #define DEFAULT_DB_PATH    "clack-server.db"
 #define DEFAULT_BLOB_DIR   "clack-server-blobs"
+#define DEFAULT_SEG_DIR    "clack-server-segments"
 #define DEFAULT_RATE_BURST 20u
 #define DEFAULT_RATE_PER_S 5u
 
@@ -32,19 +34,22 @@ static void server_print_usage(const char *program) {
             "Usage: %s [options]\n"
             "\n"
             "Options:\n"
-            "  --port <n>           TCP port (default %u; 0 = any free port)\n"
-            "  --db <path>          Server database (default %s)\n"
-            "  --blob-dir <path>    Attachment storage directory (default %s)\n"
-            "  --local              Listen on 127.0.0.1 only\n"
-            "  --rate-burst <n>     Per-user burst of posts/invites/creates (default %u)\n"
-            "  --rate-per-sec <n>   Per-user sustained rate (default %u)\n"
-            "  --register-burst <n> Hub-wide burst of new accounts (default 10)\n"
+            "  --port <n>             TCP port (default %u; 0 = any free port)\n"
+            "  --db <path>            Server database (default %s)\n"
+            "  --blob-dir <path>      Attachment storage directory (default %s)\n"
+            "  --seg-dir <path>       Append-only segment log directory (default %s)\n"
+            "  --max-seg-bytes <n>    Segment rotation threshold in bytes (default 16 MiB)\n"
+            "  --user-byte-quota <n>  Per-user storage quota in bytes (default 100 MiB)\n"
+            "  --local                Listen on 127.0.0.1 only\n"
+            "  --rate-burst <n>       Per-user burst of posts/invites/creates (default %u)\n"
+            "  --rate-per-sec <n>     Per-user sustained rate (default %u)\n"
+            "  --register-burst <n>   Hub-wide burst of new accounts (default 10)\n"
             "  --register-per-sec <n> Hub-wide sustained new accounts per second (default 2)\n"
-            "  --reset-code <name>  Print a one-time password reset code for <name> (valid\n"
-            "                       1 hour; works while the hub runs) and exit\n"
-            "  --help               Show this help\n",
-            program, DEFAULT_PORT, DEFAULT_DB_PATH, DEFAULT_BLOB_DIR, DEFAULT_RATE_BURST,
-            DEFAULT_RATE_PER_S);
+            "  --reset-code <name>    Print a one-time password reset code for <name> (valid\n"
+            "                         1 hour; works while the hub runs) and exit\n"
+            "  --help                 Show this help\n",
+            program, DEFAULT_PORT, DEFAULT_DB_PATH, DEFAULT_BLOB_DIR, DEFAULT_SEG_DIR,
+            DEFAULT_RATE_BURST, DEFAULT_RATE_PER_S);
 }
 
 static bool server_parse_u32(const char *text, uint32_t min, uint32_t max, uint32_t *out) {
@@ -56,6 +61,20 @@ static bool server_parse_u32(const char *text, uint32_t min, uint32_t max, uint3
         return false;
     }
     *out = (uint32_t)value;
+    return true;
+}
+
+static bool server_parse_u64(const char *text, uint64_t min, uint64_t max, uint64_t *out) {
+    if (text == NULL || text[0] == '\0' || text[0] == '-') {
+        return false;
+    }
+    errno = 0;
+    char *end = NULL;
+    unsigned long long value = strtoull(text, &end, 10);
+    if (errno != 0 || end == text || *end != '\0' || value < min || value > max) {
+        return false;
+    }
+    *out = (uint64_t)value;
     return true;
 }
 
@@ -72,6 +91,17 @@ static bool server_apply_option(const char *flag, const char *value, HubConfig *
     if (strcmp(flag, "--blob-dir") == 0 && value[0] != '\0') {
         config->blob_dir = value;
         return true;
+    }
+    if (strcmp(flag, "--seg-dir") == 0 && value[0] != '\0') {
+        config->seg_dir = value;
+        return true;
+    }
+    if (strcmp(flag, "--max-seg-bytes") == 0) {
+        return server_parse_u64(value, 4096u, 1024ull * 1024ull * 1024ull,
+                                &config->max_segment_bytes);
+    }
+    if (strcmp(flag, "--user-byte-quota") == 0) {
+        return server_parse_u64(value, 1u, UINT64_MAX / 2u, &config->user_byte_quota);
     }
     if (strcmp(flag, "--rate-burst") == 0) {
         return server_parse_u32(value, 1, 1000000, &config->user_rate.burst);
@@ -154,11 +184,25 @@ static void server_install_signals(void) {
     signal(SIGPIPE, SIG_IGN);
 }
 
+static void server_raise_nofile(void) {
+    struct rlimit rl = {0};
+    if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < 4096u) {
+        rlim_t target = 4096u;
+        if (rl.rlim_max != RLIM_INFINITY && target > rl.rlim_max) {
+            target = rl.rlim_max;
+        }
+        rl.rlim_cur = target;
+        (void)setrlimit(RLIMIT_NOFILE, &rl);
+    }
+}
+
 int main(int argc, char **argv) {
+    server_raise_nofile();
     HubConfig config = {0};
     config.port = DEFAULT_PORT;
     config.db_path = DEFAULT_DB_PATH;
     config.blob_dir = DEFAULT_BLOB_DIR;
+    config.seg_dir = DEFAULT_SEG_DIR;
     config.user_rate.burst = DEFAULT_RATE_BURST;
     config.user_rate.per_second = DEFAULT_RATE_PER_S;
     const char *reset_name = NULL;

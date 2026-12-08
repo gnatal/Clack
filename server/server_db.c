@@ -11,7 +11,7 @@
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 6
+#define SDB_SCHEMA_VERSION 7
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -150,6 +150,34 @@ static const char *const SDB_SCHEMA_V6 =
     ");"
     "PRAGMA user_version = 6;";
 
+// Part 8: message storage moves to append-only mmap segment logs. Keep a tiny
+// channel_blobs table for attachment visibility/GC and drop reactions' FK onto
+// SQLite messages(id) so reactions work against segment-stored messages.
+static const char *const SDB_SCHEMA_V7 =
+    "CREATE TABLE channel_blobs ("
+    "  channel_id    INTEGER NOT NULL REFERENCES channels(id),"
+    "  sha           BLOB    NOT NULL REFERENCES blobs(sha),"
+    "  PRIMARY KEY (channel_id, sha)"
+    ") WITHOUT ROWID;"
+    "CREATE INDEX channel_blobs_by_sha ON channel_blobs(sha);"
+    "INSERT OR IGNORE INTO channel_blobs (channel_id, sha)"
+    "  SELECT channel_id, att_sha FROM messages WHERE att_sha IS NOT NULL;"
+    "CREATE TABLE reactions_v7 ("
+    "  message_id    INTEGER NOT NULL,"
+    "  user_id       INTEGER NOT NULL REFERENCES users(id),"
+    "  name          TEXT    NOT NULL,"
+    "  channel_id    INTEGER NOT NULL REFERENCES channels(id),"
+    "  is_active     INTEGER NOT NULL,"
+    "  seq           INTEGER NOT NULL UNIQUE,"
+    "  PRIMARY KEY (message_id, user_id, name)"
+    ") WITHOUT ROWID;"
+    "INSERT INTO reactions_v7 (message_id, user_id, name, channel_id, is_active, seq)"
+    "  SELECT message_id, user_id, name, channel_id, is_active, seq FROM reactions;"
+    "DROP TABLE reactions;"
+    "ALTER TABLE reactions_v7 RENAME TO reactions;"
+    "CREATE INDEX reactions_by_channel_seq ON reactions(channel_id, seq);"
+    "PRAGMA user_version = 7;";
+
 
 static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LOAD_USERS] =
@@ -188,8 +216,8 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_BLOB_VISIBLE] =
         "SELECT 1 FROM blob_owners WHERE sha = ?1 AND user_id = ?2 "
         "UNION ALL "
-        "SELECT 1 FROM messages m JOIN channel_members cm ON cm.channel_id = m.channel_id "
-        "WHERE m.att_sha = ?1 AND cm.user_id = ?2 "
+        "SELECT 1 FROM channel_blobs cb JOIN channel_members cm ON cm.channel_id = cb.channel_id "
+        "WHERE cb.sha = ?1 AND cm.user_id = ?2 "
         "UNION ALL "
         "SELECT 1 FROM emotes WHERE sha = ?1 "
         "UNION ALL "
@@ -240,11 +268,17 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
         "DELETE FROM sessions WHERE user_id = ?1 AND id NOT IN "
         "(SELECT id FROM sessions WHERE user_id = ?1 ORDER BY id DESC LIMIT ?2);",
     [SDB_STMT_BLOB_REFERENCED] =
-        "SELECT 1 FROM messages WHERE att_sha = ?1 "
+        "SELECT 1 FROM channel_blobs WHERE sha = ?1 "
         "UNION ALL SELECT 1 FROM emotes WHERE sha = ?1 "
         "UNION ALL SELECT 1 FROM users WHERE avatar_small_sha = ?1 OR avatar_large_sha = ?1 LIMIT 1;",
     [SDB_STMT_DELETE_BLOB_OWNERS] = "DELETE FROM blob_owners WHERE sha = ?1;",
     [SDB_STMT_DELETE_BLOB] = "DELETE FROM blobs WHERE sha = ?1;",
+    [SDB_STMT_INSERT_CHANNEL_BLOB] =
+        "INSERT OR IGNORE INTO channel_blobs (channel_id, sha) VALUES (?1, ?2);",
+    [SDB_STMT_MAX_MESSAGE_ID] = "SELECT COALESCE(MAX(id), 0) FROM messages;",
+    [SDB_STMT_LOAD_USER_BLOB_BYTES] =
+        "SELECT o.user_id, SUM(b.size) FROM blob_owners o JOIN blobs b ON b.sha = o.sha "
+        "GROUP BY o.user_id;",
 };
 
 
@@ -310,6 +344,9 @@ static ErrCode sdb_migrate(ServerDb *db) {
     }
     if (err == ERR_OK && version < 6) {
         err = sdb_migrate_step(db, SDB_SCHEMA_V6);
+    }
+    if (err == ERR_OK && version < 7) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V7);
     }
     return err;
 }
@@ -953,6 +990,51 @@ ErrCode sdb_visit_reactions_after(ServerDb *db, uint64_t channel_id, uint64_t af
         if (!visit(&reaction, userdata)) {
             rc = SQLITE_DONE;
             break;
+        }
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+// ===========================================================================
+// Segment log support (Part 8)
+// ===========================================================================
+
+ErrCode sdb_record_channel_blob(ServerDb *db, uint64_t channel_id,
+                                const uint8_t sha256[ATTACH_SHA256_BYTES]) {
+    if (db == NULL || sha256 == NULL || !sdb_id_fits(channel_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_INSERT_CHANNEL_BLOB);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)channel_id);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_blob(stmt, 2, sha256, (int)ATTACH_SHA256_BYTES, SQLITE_TRANSIENT);
+    }
+    return sdb_step_write(db, stmt, rc, NULL);
+}
+
+ErrCode sdb_max_message_id(ServerDb *db, uint64_t *out_id) {
+    if (db == NULL || out_id == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_MAX_MESSAGE_ID);
+    int rc = sqlite3_step(stmt);
+    *out_id = (rc == SQLITE_ROW) ? sdb_column_u64(stmt, 0) : 0u;
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_ROW) ? ERR_OK : ERR_DB;
+}
+
+ErrCode sdb_load_user_blob_bytes(ServerDb *db, SdbUserBytesVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_LOAD_USER_BLOB_BYTES);
+    int rc = SQLITE_OK;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        uint64_t user_id = sdb_column_id(stmt, 0);
+        uint64_t total_bytes = sdb_column_u64(stmt, 1);
+        if (user_id != 0) {
+            visit(user_id, total_bytes, userdata);
         }
     }
     sqlite3_reset(stmt);

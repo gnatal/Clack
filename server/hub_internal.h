@@ -16,6 +16,7 @@
 #include "hub_worker.h"
 #include "net/link.h"
 #include "net/protocol.h"
+#include "segment_log.h"
 #include "server_db.h"
 
 // Capacity limits. Every table is allocated once at startup, so memory use is
@@ -54,6 +55,8 @@
 // Calls (Part 6).
 #define HUB_MAX_CALLS              128u
 #define HUB_CALL_RING_TIMEOUT_MS   45000ll
+// Storage quotas (Part 8): default 100 MiB per user across messages + blobs.
+#define HUB_DEFAULT_USER_BYTE_QUOTA (100ull * 1024ull * 1024ull)
 
 typedef struct {
     bool is_active;
@@ -106,6 +109,10 @@ typedef struct {
     uint32_t failed_logins;
     int64_t locked_until_ms;  // Monotonic clock.
     bool is_avatar_pending;   // One avatar normalization at a time.
+    // Storage DoS quota (Part 8): persisted message + blob bytes and in-flight
+    // upload reservations, enforced prior to disk append.
+    uint64_t stored_bytes;
+    uint64_t pending_upload_bytes;
 } HubUser;
 
 typedef struct {
@@ -159,8 +166,9 @@ typedef struct {
 
     // --- Data connections only (AUTH purpose = data, Part 3) ---
     bool is_data;
-    BlobWriter *upload;       // Active upload, or NULL.
-    int download_fd;          // Active download (-1 = none).
+    BlobWriter *upload;            // Active upload, or NULL.
+    uint64_t upload_reserved_bytes; // Quota bytes reserved for active upload.
+    int download_fd;               // Active download (-1 = none).
     uint8_t download_sha[ATTACH_SHA256_BYTES];
     uint64_t download_size;
     uint64_t download_offset;
@@ -198,6 +206,11 @@ struct Hub {
     // Calls (Part 6).
     HubCall *calls;
     uint64_t next_call_id;
+
+    // Append-only mmap segment storage & zero-copy fan-out buffer (Part 8).
+    SegmentLog *seglog;
+    uint64_t next_message_id;
+    uint8_t *fanout_buf;  // PROTO_MAX_PACKET_BYTES, allocated once at startup.
 };
 
 // --- Bit sets ---
@@ -224,6 +237,8 @@ int32_t hub_find_dm(const Hub *hub, uint64_t user_a, uint64_t user_b);
 // --- Outbound helpers (hub_proto.c) ---
 // Queues a packet; a full buffer marks the connection as a slow consumer.
 void hub_send(HubConn *conn, const Packet *packet);
+// Zero-copy raw-frame send (pre-encoded payload from fanout_buf or mmap).
+void hub_send_raw(HubConn *conn, const ProtoFrameHeader *hdr, ByteSlice encoded_payload);
 void hub_close_conn_later(HubConn *conn, ErrCode reason);
 void hub_send_error(HubConn *conn, ProtoError code, uint64_t channel_id);
 // Presence change or new user: tells every authenticated connection.
@@ -238,8 +253,17 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet);
 // Rate limiting shared by every handler: sends RATE_LIMITED and returns false
 // when the user's bucket is empty.
 bool hub_take_token(Hub *hub, HubConn *conn, uint64_t channel_id);
-// Delivers a stored message to every synced member connection.
+// Overflow-safe per-user storage byte quota check (Part 8).
+bool hub_quota_allows(const Hub *hub, int32_t user_index, uint64_t add_bytes);
+// Delivers a pre-encoded frame directly to every synced member connection.
+void hub_fan_out_raw(Hub *hub, int32_t channel_index, const ProtoFrameHeader *hdr,
+                     ByteSlice encoded_payload);
+// Delivers a stored message/reaction to every synced member connection.
 void hub_fan_out_message(Hub *hub, int32_t channel_index, const Packet *message);
+// Encodes once, checks per-user byte quota, appends to the mmap segment log,
+// sends optional MESSAGE_ACK, and fans out zero-copy to synced channel members.
+ErrCode hub_persist_and_fan_out_message(Hub *hub, HubConn *sender, int32_t channel_index,
+                                        Packet *msg, uint8_t frame_flags, uint64_t client_nonce);
 
 // --- Emotes and reactions (hub_emoji.c) ---
 ErrCode hub_load_emotes(Hub *hub);
@@ -276,7 +300,7 @@ ErrCode hub_handle_send_attachment(Hub *hub, HubConn *conn, const Packet *packet
 void hub_pump_download(Hub *hub, HubConn *conn);
 bool hub_conn_has_download_work(const HubConn *conn);
 // Aborts any upload and closes any download (connection teardown).
-void hub_conn_release_transfers(HubConn *conn);
+void hub_conn_release_transfers(Hub *hub, HubConn *conn);
 
 // --- Calls and UDP relay (hub_call.c, Part 6) ---
 ErrCode hub_call_open_udp(Hub *hub);

@@ -150,6 +150,23 @@ void ringbuf_read_span(const RingBuf *rb, const uint8_t **out_ptr, size_t *out_l
     *out_len = (avail < to_end) ? avail : to_end;
 }
 
+void ringbuf_read_spans(const RingBuf *rb, const uint8_t **p1, size_t *l1, const uint8_t **p2,
+                        size_t *l2) {
+    size_t avail = ringbuf_readable(rb);
+    size_t pos = rb->head & rb->mask;
+    size_t to_end = rb->capacity - pos;
+    *p1 = &rb->buf[pos];
+    if (avail <= to_end) {
+        *l1 = avail;
+        *p2 = rb->buf;
+        *l2 = 0u;
+    } else {
+        *l1 = to_end;
+        *p2 = rb->buf;
+        *l2 = avail - to_end;
+    }
+}
+
 void ringbuf_write_span(RingBuf *rb, uint8_t **out_ptr, size_t *out_len) {
     size_t free_bytes = ringbuf_writable(rb);
     size_t pos = rb->tail & rb->mask;

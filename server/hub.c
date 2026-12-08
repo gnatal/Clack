@@ -5,7 +5,9 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -16,7 +18,7 @@
 #include "hub_internal.h"
 
 #define HUB_POLL_MAX_WAIT_MS 1000
-#define HUB_LISTEN_BACKLOG   128
+#define HUB_LISTEN_BACKLOG   512
 #define HUB_MAX_ACCEPTS_PER_ITERATION 64u
 
 // ===========================================================================
@@ -265,7 +267,7 @@ static void hub_conn_destroy(Hub *hub, HubConn **conn_ptr) {
         link_flush(conn->link);
     }
     link_destroy(&conn->link);
-    hub_conn_release_transfers(conn);
+    hub_conn_release_transfers(hub, conn);
     hub_call_on_conn_close(hub, conn);
     if (conn->user_index >= 0 && !conn->is_data) {
         HubUser *user = &hub->users[conn->user_index];
@@ -520,6 +522,8 @@ static ErrCode hub_open_listener(Hub *hub) {
     }
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    // Inherit TCP_NODELAY on accepted connections right away (Part 8).
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     struct sockaddr_in addr = {0};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(hub->config.is_loopback_only ? INADDR_LOOPBACK : INADDR_ANY);
@@ -551,6 +555,127 @@ static ErrCode hub_open_wake_pipe(Hub *hub) {
     return ERR_OK;
 }
 
+static void hub_add_user_stored_bytes(Hub *hub, uint64_t user_id, uint64_t bytes) {
+    int32_t idx = hub_find_user_by_id(hub, user_id);
+    if (idx < 0) {
+        return;
+    }
+    HubUser *user = &hub->users[idx];
+    if (bytes > UINT64_MAX - user->stored_bytes) {
+        user->stored_bytes = UINT64_MAX;
+    } else {
+        user->stored_bytes += bytes;
+    }
+}
+
+static void hub_on_seg_boot_record(uint64_t author_id, uint64_t record_bytes, void *userdata) {
+    hub_add_user_stored_bytes(userdata, author_id, record_bytes);
+}
+
+static void hub_on_blob_boot_bytes(uint64_t user_id, uint64_t total_bytes, void *userdata) {
+    hub_add_user_stored_bytes(userdata, user_id, total_bytes);
+}
+
+typedef struct {
+    Hub *hub;
+    uint64_t last_id;
+    ErrCode err;
+} LegacyMigrateCtx;
+
+static bool hub_migrate_legacy_row(const SdbMessage *row, void *userdata) {
+    LegacyMigrateCtx *ctx = userdata;
+    ctx->last_id = row->id;
+    bool is_valid = row->has_attachment ? proto_caption_is_valid(row->body)
+                                        : proto_text_is_valid(row->body);
+    if (!is_valid || row->author_id == 0) {
+        return true;
+    }
+    Packet p = {0};
+    p.type = PACKET_MESSAGE;
+    p.data.message.message_id = row->id;
+    p.data.message.channel_id = row->channel_id;
+    p.data.message.author_id = row->author_id;
+    p.data.message.sent_at_ms = row->sent_at_ms;
+    p.data.message.text = row->body;
+    p.data.message.has_attachment = row->has_attachment;
+    if (row->has_attachment) {
+        p.data.message.attachment = row->attachment;
+    }
+    size_t encoded_len = 0;
+    ctx->err = proto_packet_encode(&p, ctx->hub->fanout_buf, PROTO_MAX_PACKET_BYTES, &encoded_len);
+    if (ctx->err == ERR_OK) {
+        ctx->err = seglog_append(ctx->hub->seglog, row->channel_id, row->id, row->author_id,
+                                 row->sent_at_ms, (uint8_t)PACKET_MESSAGE, PROTO_FLAG_NONE,
+                                 bytes_make(ctx->hub->fanout_buf, encoded_len));
+    }
+    if (ctx->err == ERR_OK) {
+        hub_add_user_stored_bytes(ctx->hub, row->author_id, seglog_record_size(encoded_len));
+    }
+    return ctx->err == ERR_OK;
+}
+
+static ErrCode hub_migrate_legacy_messages(Hub *hub) {
+    for (uint32_t i = 0; i < hub->channel_count; i++) {
+        uint64_t ch_id = hub->channels[i].id;
+        LegacyMigrateCtx ctx = {.hub = hub, .last_id = 0u, .err = ERR_OK};
+        for (;;) {
+            uint64_t prev = ctx.last_id;
+            ErrCode err = sdb_visit_messages_after(hub->db, ch_id, prev, 1024u,
+                                                   hub_migrate_legacy_row, &ctx);
+            if (err != ERR_OK) {
+                return err;
+            }
+            if (ctx.err != ERR_OK) {
+                return ctx.err;
+            }
+            if (ctx.last_id == prev) {
+                break;
+            }
+        }
+    }
+    return ERR_OK;
+}
+
+static ErrCode hub_open_segments(Hub *hub) {
+    char derived_dir[1024];
+    const char *seg_dir = hub->config.seg_dir;
+    if (seg_dir == NULL || seg_dir[0] == '\0') {
+        int n = (hub->config.db_path[0] != ':')
+                    ? snprintf(derived_dir, sizeof(derived_dir), "%s-segments", hub->config.db_path)
+                    : snprintf(derived_dir, sizeof(derived_dir), "%s/segments", hub->config.blob_dir);
+        if (n <= 0 || (size_t)n >= sizeof(derived_dir)) {
+            return ERR_BUFFER_TOO_SMALL;
+        }
+        seg_dir = derived_dir;
+    }
+    SegLogConfig scfg = {
+        .dir = seg_dir,
+        .max_segment_bytes = hub->config.max_segment_bytes,
+        .sync_on_append = false,
+    };
+    ErrCode err = seglog_open(&scfg, hub_on_seg_boot_record, hub, &hub->seglog);
+    if (err == ERR_OK) {
+        err = sdb_load_user_blob_bytes(hub->db, hub_on_blob_boot_bytes, hub);
+    }
+    uint64_t legacy_max_id = 0;
+    if (err == ERR_OK) {
+        err = sdb_max_message_id(hub->db, &legacy_max_id);
+    }
+    if (err == ERR_OK && seglog_total_records(hub->seglog) == 0u && legacy_max_id > 0u) {
+        err = hub_migrate_legacy_messages(hub);
+    }
+    if (err == ERR_OK) {
+        uint64_t seg_max = seglog_max_message_id(hub->seglog);
+        hub->next_message_id = (seg_max > legacy_max_id) ? seg_max : legacy_max_id;
+        LOG_INFO("segment log: %llu records (%llu bytes, max_id %llu, recovered %u tails)",
+                 (unsigned long long)seglog_total_records(hub->seglog),
+                 (unsigned long long)seglog_total_bytes(hub->seglog),
+                 (unsigned long long)hub->next_message_id,
+                 (unsigned)seglog_recovered_truncations(hub->seglog));
+    }
+    return err;
+}
+
 ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     if (config == NULL || out_hub == NULL || config->db_path == NULL || config->blob_dir == NULL ||
         config->user_rate.burst == 0 || config->user_rate.per_second == 0) {
@@ -564,6 +689,9 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     if (hub->config.register_rate.burst == 0 || hub->config.register_rate.per_second == 0) {
         hub->config.register_rate = (RateLimit){.burst = HUB_REGISTER_BURST, .per_second = HUB_REGISTER_PER_SECOND};
     }
+    if (hub->config.user_byte_quota == 0) {
+        hub->config.user_byte_quota = HUB_DEFAULT_USER_BYTE_QUOTA;
+    }
     hub->listen_fd = -1;
     hub->udp_fd = -1;
     hub->wake_read_fd = -1;
@@ -575,8 +703,9 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     hub->channels = calloc(HUB_MAX_CHANNELS, sizeof(HubChannel));
     hub->emotes = calloc(EMOTE_MAX_COUNT, sizeof(HubEmote));
     hub->calls = calloc(HUB_MAX_CALLS, sizeof(HubCall));
+    hub->fanout_buf = malloc(PROTO_MAX_PACKET_BYTES);
     bool is_allocated = hub->users != NULL && hub->channels != NULL && hub->emotes != NULL &&
-                        hub->calls != NULL;
+                        hub->calls != NULL && hub->fanout_buf != NULL;
     ErrCode err = is_allocated ? ERR_OK : ERR_OUT_OF_MEMORY;
     if (err == ERR_OK) {
         err = sdb_open(config->db_path, &hub->db);
@@ -586,6 +715,9 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     }
     if (err == ERR_OK) {
         err = blob_store_open(config->blob_dir, &hub->blobs);
+    }
+    if (err == ERR_OK) {
+        err = hub_open_segments(hub);
     }
     if (err == ERR_OK) {
         err = hub_open_wake_pipe(hub);
@@ -615,6 +747,10 @@ uint16_t hub_udp_port(const Hub *hub) {
     return hub->udp_port;
 }
 
+bool hub_listener_has_nodelay(const Hub *hub) {
+    return hub != NULL && link_socket_has_nodelay(hub->listen_fd);
+}
+
 void hub_request_stop(Hub *hub) {
     // Only an atomic store and write(2): both async-signal-safe.
     atomic_store(&hub->should_stop, true);
@@ -638,7 +774,7 @@ void hub_destroy(Hub **hub_ptr) {
     hub_worker_stop(&hub->worker);  // Before anything a result could touch.
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         link_destroy(&hub->conns[i]->link);
-        hub_conn_release_transfers(hub->conns[i]);
+        hub_conn_release_transfers(hub, hub->conns[i]);
         free(hub->conns[i]);
         hub->conns[i] = NULL;
     }
@@ -650,6 +786,9 @@ void hub_destroy(Hub **hub_ptr) {
     hub_call_cleanup_all(hub);
     free(hub->calls);
     hub->calls = NULL;
+    seglog_close(&hub->seglog);
+    free(hub->fanout_buf);
+    hub->fanout_buf = NULL;
     sdb_close(&hub->db);
     blob_store_close(&hub->blobs);
     free(hub->users);

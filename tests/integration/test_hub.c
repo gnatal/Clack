@@ -748,12 +748,17 @@ static void temp_db_make(char *path, size_t cap, const char *tag) {
 }
 
 static void temp_db_remove(const char *path) {
-    char side[300];
+    char side[400];
     unlink(path);
     snprintf(side, sizeof(side), "%s-wal", path);
     unlink(side);
     snprintf(side, sizeof(side), "%s-shm", path);
     unlink(side);
+    int n = snprintf(side, sizeof(side), "rm -rf '%s-segments'", path);
+    if (n > 0 && (size_t)n < sizeof(side) && strstr(path, "clack-test-") != NULL) {
+        int ignored = system(side);
+        (void)ignored;
+    }
 }
 
 static ErrCode try_reset(uint16_t port, const char *name, const char *code, const char *new_password) {

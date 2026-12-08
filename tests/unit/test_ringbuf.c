@@ -126,8 +126,39 @@ static void test_slab_ring_fifo_and_out_of_order(void) {
     slab_ring_destroy(&slab);
 }
 
+static void test_ringbuf_read_spans_wrap(void) {
+    RingBuf rb = {0};
+    CHECK(ringbuf_init(&rb, 64) == ERR_OK);
+    uint8_t fill[48];
+    memset(fill, 'X', sizeof(fill));
+    CHECK(ringbuf_write(&rb, fill, sizeof(fill)) == ERR_OK);
+    ringbuf_consume(&rb, 48);  // head = tail = 48.
+
+    uint8_t msg[32];
+    for (size_t i = 0; i < sizeof(msg); i++) {
+        msg[i] = (uint8_t)('A' + (i % 26u));
+    }
+    CHECK(ringbuf_write(&rb, msg, sizeof(msg)) == ERR_OK);  // Wraps: 16 bytes at [48..63], 16 at [0..15].
+
+    const uint8_t *p1 = NULL;
+    const uint8_t *p2 = NULL;
+    size_t l1 = 0;
+    size_t l2 = 0;
+    ringbuf_read_spans(&rb, &p1, &l1, &p2, &l2);
+    CHECK(l1 == 16u && l2 == 16u);
+    CHECK(memcmp(p1, msg, 16) == 0);
+    CHECK(memcmp(p2, msg + 16, 16) == 0);
+
+    ringbuf_consume(&rb, 20);  // Now 12 bytes remain, contiguous at [4..15].
+    ringbuf_read_spans(&rb, &p1, &l1, &p2, &l2);
+    CHECK(l1 == 12u && l2 == 0u);
+    CHECK(memcmp(p1, msg + 20, 12) == 0);
+    ringbuf_destroy(&rb);
+}
+
 int main(void) {
     RUN_TEST(test_ringbuf_wrap_and_spans);
+    RUN_TEST(test_ringbuf_read_spans_wrap);
     RUN_TEST(test_ringbuf_frame_wrap_and_overflow_guard);
     RUN_TEST(test_slab_ring_fifo_and_out_of_order);
     return test_finish("ringbuf");

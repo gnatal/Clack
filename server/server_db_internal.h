@@ -52,6 +52,10 @@ typedef enum {
     SDB_STMT_BLOB_REFERENCED,
     SDB_STMT_DELETE_BLOB_OWNERS,
     SDB_STMT_DELETE_BLOB,
+    // Part 8: segment log integration (channel blob visibility + quota boot).
+    SDB_STMT_INSERT_CHANNEL_BLOB,
+    SDB_STMT_MAX_MESSAGE_ID,
+    SDB_STMT_LOAD_USER_BLOB_BYTES,
     SDB_STMT_COUNT,
 } SdbStmt;
 

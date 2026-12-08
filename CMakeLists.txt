@@ -64,6 +64,7 @@ add_library(clack_core STATIC
     src/core/arena.c
     src/core/attachment.c
     src/core/bigbuf.c
+    src/core/crc32.c
     src/core/err.c
     src/core/log.c
     src/core/profile.c
@@ -175,6 +176,7 @@ target_compile_options(clay PRIVATE -w)
 # ---------------------------------------------------------------------------
 add_library(clack_hub STATIC
     server/rate_limit.c
+    server/segment_log.c
     server/server_db.c
     server/hub.c
     server/hub_proto.c
@@ -277,8 +279,12 @@ clack_test(test_emote_table    tests/unit/test_emote_table.c    clack_ui_logic)
 clack_test(test_selection      tests/unit/test_selection.c      clack_ui_logic)
 clack_test(test_account_file   tests/unit/test_account_file.c   clack_ui_logic)
 clack_test(test_rate_limit tests/unit/test_rate_limit.c clack_hub)
+clack_test(test_segment_log tests/unit/test_segment_log.c clack_hub)
 clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net clack_crypto)
 set_tests_properties(test_hub PROPERTIES TIMEOUT 120)
+clack_test(test_part8      tests/integration/test_part8.c clack_hub clack_net clack_crypto)
+target_compile_definitions(test_part8 PRIVATE CLACK_SERVER_BIN="$<TARGET_FILE:clack_server>")
+set_tests_properties(test_part8 PROPERTIES TIMEOUT 120)
 clack_test(test_media_decode tests/unit/test_media_decode.c clack_media clack_media_codec PkgConfig::SODIUM)
 target_compile_definitions(test_media_decode PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 set_tests_properties(test_media_decode PROPERTIES TIMEOUT 300)

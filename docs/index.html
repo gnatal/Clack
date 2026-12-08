@@ -27,6 +27,7 @@
       <nav aria-label="Sections">
         <a href="#features">Features</a>
         <a href="#performance">Performance</a>
+        <a href="#compare">vs. Slack</a>
         <a href="#roadmap">Roadmap</a>
         <a href="#build">Build</a>
         <a class="nav__gh" href="https://github.com/gnatal/Clack">GitHub</a>
@@ -37,13 +38,13 @@
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <p class="pill">Part 7 done · Binary wire protocol &amp; arena pipeline · macOS</p>
+        <p class="pill">Part 8 done · Append-only mmap storage &amp; zero-copy fan-out · macOS</p>
         <h1>A chat client that doesn't ship a browser.</h1>
         <p class="lede">
           Clack is a native desktop chat app written in C11 with SDL3. It has accounts and profiles, channels, direct
           messages, files, audio and video, color emoji, animated custom emotes, encrypted voice and video calls,
-          and a zero-allocation binary wire &amp; arena memory pipeline, in one binary of about 651&nbsp;KB. There is
-          no Electron, no Chromium and no JavaScript runtime.
+          a zero-allocation binary wire &amp; arena pipeline, and an append-only <code>mmap</code> server in a
+          651&nbsp;KB client and 258&nbsp;KB server binary. There is no Electron, no Chromium and no JavaScript runtime.
         </p>
         <div class="actions">
           <a class="btn btn--primary" href="https://github.com/gnatal/Clack">View the source</a>
@@ -78,21 +79,87 @@
             <span class="stat__vs">Slack: ~67 wakeups/s, ~134 threads</span>
           </div>
           <div class="stat">
-            <span class="stat__value">6.5M/s</span>
-            <span class="stat__label">binary frames serialized &amp; decoded per second</span>
-            <span class="stat__vs">0.037&nbsp;&micro;s channel switch · 128&nbsp;KiB window</span>
+            <span class="stat__value">98&nbsp;&micro;s</span>
+            <span class="stat__label">p99 Alice &rarr; Bob delivery (1,000 &times; 250-char encrypted msgs)</span>
+            <span class="stat__vs">60,419 msgs/s burst &middot; 1.35&nbsp;&micro;s mmap scrollback</span>
           </div>
           <div class="stat">
-            <span class="stat__value">0.75&nbsp;ms</span>
-            <span class="stat__label">to lay out and draw a frame with ~578 animated emotes on screen</span>
-            <span class="stat__vs">Release build, 120&nbsp;Hz display</span>
+            <span class="stat__value">4.33&nbsp;ms</span>
+            <span class="stat__label">p99 fan-out across 250 concurrent clients &amp; 20 channels</span>
+            <span class="stat__vs">Single 258&nbsp;KB server &middot; 11.45&nbsp;MiB RSS</span>
           </div>
         </div>
+
+        <h3 id="compare" class="compare__heading">Slack vs. Clack</h3>
+        <p class="compare__lede">
+          Desktop idle metrics measured side-by-side on the same Apple M3 Pro Mac (macOS, 2&times; Retina), plus the
+          Part&nbsp;8 messaging benchmark (Alice &amp; Bob exchanging 1,000 encrypted 250-character messages through
+          <code>clack_server</code>) contrasted with Slack's documented cloud architecture and API limits.
+        </p>
+        <div class="compare-wrap">
+          <table class="compare">
+            <thead>
+              <tr>
+                <th scope="col">Metric</th>
+                <th scope="col">Slack (Electron + Cloud)</th>
+                <th scope="col">Clack (Native C11 + Self-Hosted Hub)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="compare__metric">Client idle memory<span class="compare__sub">macOS <code>phys_footprint</code> (Activity Monitor)</span></td>
+                <td class="compare__slack">~800.3&nbsp;MB across 6 processes<span class="compare__sub">~514&nbsp;MB non-GPU CPU heap (Chromium + V8 + DOM)</span></td>
+                <td class="compare__clack"><strong>87&nbsp;MB</strong> in 1 process (~9&times; smaller)<span class="compare__sub">~26&nbsp;MB CPU heap (~20&times; smaller); 128&nbsp;KiB message window</span></td>
+              </tr>
+              <tr>
+                <td class="compare__metric">Idle CPU &amp; wakeups<span class="compare__sub">10&nbsp;s sample, untouched window</span></td>
+                <td class="compare__slack">~3.2% CPU &middot; ~67 wakeups/s<span class="compare__sub">~134 threads across 6 processes</span></td>
+                <td class="compare__clack"><strong>0.0% CPU &middot; 0 wakeups/s</strong><span class="compare__sub">8 threads, blocking on <code>SDL_WaitEventTimeout(-1)</code></span></td>
+              </tr>
+              <tr>
+                <td class="compare__metric">Cold startup to interactive UI</td>
+                <td class="compare__slack">2 &ndash; 5 seconds<span class="compare__sub">Electron + Chromium + JS bundle bootstrap</span></td>
+                <td class="compare__clack"><strong>~180&nbsp;ms</strong> (macOS Cocoa/Metal init floor)<span class="compare__sub">11 draw calls / 400 quads on unified GPU atlas</span></td>
+              </tr>
+              <tr>
+                <td class="compare__metric">On-disk footprint</td>
+                <td class="compare__slack">503&nbsp;MB app bundle<span class="compare__sub">Client only; cloud backend not self-hostable</span></td>
+                <td class="compare__clack"><strong>651&nbsp;KB</strong> client + <strong>258&nbsp;KB</strong> server<span class="compare__sub"><code>clack_server</code> runs at 11.45&nbsp;MiB RSS</span></td>
+              </tr>
+              <tr>
+                <td class="compare__metric">1,000 &times; 250-char messages (sequential)<span class="compare__sub">Alice &rarr; Server &rarr; Bob, waiting for ACK + delivery</span></td>
+                <td class="compare__slack">~16.7&nbsp;min at documented 1&nbsp;msg/s/channel rate limit<span class="compare__sub">Typical cloud WebSocket/HTTP RTT: ~100 &ndash; 300&nbsp;ms per message</span></td>
+                <td class="compare__clack"><strong>48.43&nbsp;ms total</strong> (20,648&nbsp;msgs/sec)<span class="compare__sub">Alice ACK p50 34&nbsp;&micro;s / p99 91&nbsp;&micro;s &middot; Alice&rarr;Bob p50 38&nbsp;&micro;s / p99 98&nbsp;&micro;s</span></td>
+              </tr>
+              <tr>
+                <td class="compare__metric">1,000 &times; 250-char bidirectional burst<span class="compare__sub">500 Alice + 500 Bob concurrently</span></td>
+                <td class="compare__slack">HTTP <code>429 Too Many Requests</code> past short bursts<span class="compare__sub"><code>chat.postMessage</code> enforces Special Tier channel throttling</span></td>
+                <td class="compare__clack"><strong>16.55&nbsp;ms total</strong> (60,419&nbsp;msgs/sec)<span class="compare__sub">120,839 encrypted deliveries/s &middot; 100% identical order, 0 errors</span></td>
+              </tr>
+              <tr>
+                <td class="compare__metric">Historical scrollback &amp; reconnect sync</td>
+                <td class="compare__slack">Cloud HTTP JSON pagination<span class="compare__sub"><code>conversations.history</code> round-trip per page; 90-day cap on Free</span></td>
+                <td class="compare__clack"><strong>6.89&nbsp;ms</strong> for full 2,000-msg encrypted <code>SYNC</code><span class="compare__sub"><strong>1.35&nbsp;&micro;s</strong> server-side 256-msg <code>mmap</code> sparse-index read (unlimited history)</span></td>
+              </tr>
+              <tr>
+                <td class="compare__metric">250 concurrent clients &times; 20 channels<span class="compare__sub">10,360 encrypted fan-out deliveries</span></td>
+                <td class="compare__slack">Multi-tier cloud fleet (Gateway, Channel &amp; Presence servers)<span class="compare__sub">Hosted SaaS; $8.75 &ndash; $15+ / user / month</span></td>
+                <td class="compare__clack"><strong>p99 = 4.33&nbsp;ms</strong> (p50 1.41&nbsp;ms, max 4.71&nbsp;ms)<span class="compare__sub">Single-threaded C server on a $5 VPS &middot; $0 seat tax</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
         <p class="fineprint">
-          Memory, process, wakeup and wire-framing figures: 2026-12-08, after roadmap Part 7, measured against a live
-          Slack workspace on the same Apple M3 Pro Mac. Frame time: the Part 4 emote-wall benchmark. See
+          Measured 2026-12-08 after roadmap Part&nbsp;8 on Apple M3 Pro (macOS, Release <code>-O2</code>). Desktop
+          memory, process, CPU and wakeup figures are direct live measurements against Slack on the same machine.
+          Messaging throughput and latency compare Clack's self-hosted loopback/LAN <code>clack_server</code>
+          (<code>TCP_NODELAY</code> + XChaCha20-Poly1305 + append-only <code>mmap</code> <code>SegmentLog</code>)
+          against Slack's documented cloud API rate limits (<code>chat.postMessage</code>: ~1&nbsp;msg/sec/channel
+          sustained) and internet cloud hops&mdash;reflecting both implementation and local vs. multi-tenant SaaS
+          architecture. See
           <a href="https://github.com/gnatal/Clack/blob/main/documentation/History_slack_vs_clack.md">the measurement log</a>
-          for the method and caveats (including Apple Silicon's Metal + Retina GPU floor).
+          and <a href="https://github.com/gnatal/Clack/blob/main/documentation/storage_engine.md">storage engine docs</a>
+          for full methodology and caveats.
         </p>
       </div>
     </section>
@@ -192,6 +259,15 @@
               optimistically with async server ACKs, and an idle window blocks at 0.0% CPU and 0 wakeups.
             </p>
           </article>
+          <article class="card">
+            <h3>Append-only <code>mmap</code> storage &amp; zero-copy fan-out</h3>
+            <p>
+              <code>clack_server</code> persists opaque frames to rolling per-channel binary segments with IEEE
+              CRC-32 crash-tail recovery and an in-memory sparse index for 1.35&nbsp;&micro;s <code>mmap</code>
+              scrollback. Live broadcasts encode once and encrypt straight into each member's TX ring buffer over
+              <code>TCP_NODELAY</code> sockets.
+            </p>
+          </article>
         </div>
 
         <figure class="shot shot--inline">
@@ -231,8 +307,12 @@
             IP addresses behind a zero-knowledge hub relay. Mic and camera handles open only during active calls,
             close immediately on hangup or Cam Off, and drive the live <code>MIC LIVE</code> / <code>CAM LIVE</code>
             indicators directly.</li>
+          <li><strong>Per-user storage quotas &amp; crash-safe segments.</strong> Token-bucket rate limits and
+            overflow-safe per-user byte quotas (<code>--user-byte-quota</code>) are enforced before any message or
+            blob hits disk and rebuilt on boot. Every segment record carries an IEEE CRC-32 checksum so abrupt
+            <code>SIGKILL</code> crashes truncate torn tails cleanly without corrupting committed history.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 36 test suites, plus
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 38 test suites, plus
             2 fuzz targets for the protocol and media parsers.</li>
         </ul>
       </div>
@@ -282,6 +362,14 @@
             <p>Packed 24-byte binary headers over socket ring buffers, offset-based arena string slices, zero-malloc
               cross-thread text slabs, unified GPU glyph &amp; emoji atlas batching, true event-driven idle sleep, and
               optimistic local send with asynchronous server ACK reconciliation.</p>
+          </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 8 · Append-only <code>mmap</code> storage &amp; server fan-out</h3>
+            <p><code>TCP_NODELAY</code> across all client and server sockets, per-channel append-only binary segment
+              logs with in-memory sparse indexes and <code>mmap</code> scrollback, IEEE CRC-32 <code>SIGKILL</code>
+              tail recovery, zero-copy single-encode fan-out with scatter-gather <code>sendmsg</code> flushes, and
+              per-user storage byte quotas enforced prior to disk append.</p>
           </li>
         </ol>
 
@@ -369,6 +457,7 @@ cmake --build --preset release</code></pre>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/realtime_media.md">Real-time calls</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/wire_protocol_v2.md">Wire protocol v2</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/memory_arenas.md">Memory arenas</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/storage_engine.md">Storage engine</a>
         <a href="https://github.com/gnatal/Clack">Source</a>
       </nav>
     </div>

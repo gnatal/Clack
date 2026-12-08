@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -41,6 +42,7 @@ struct Link {
     bool has_peer_identity;
     uint8_t peer_identity[AUTH_IDENTITY_PUBLIC_BYTES];
     int64_t handshake_deadline_ms;
+    uint8_t last_rx_flags;
     RingBuf rx;
     RingBuf tx;
     // Scratch used only when a single inbound frame straddles the RX ring wrap.
@@ -78,12 +80,25 @@ ErrCode link_configure_socket(int fd) {
         return ERR_IO;
     }
     int one = 1;
-    // Chat messages are small: send immediately instead of batching (Nagle).
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    // Chat messages are small: disable Nagle's algorithm immediately on every
+    // client and server TCP socket to avoid 40-200 ms buffering stalls.
+    if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) < 0 &&
+        errno != ENOPROTOOPT && errno != EOPNOTSUPP) {
+        return ERR_IO;
+    }
 #if defined(SO_NOSIGPIPE)
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
 #endif
     return ERR_OK;
+}
+
+bool link_socket_has_nodelay(int fd) {
+    if (fd < 0) {
+        return false;
+    }
+    int flag = 0;
+    socklen_t len = sizeof(flag);
+    return getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &flag, &len) == 0 && flag != 0;
 }
 
 // ===========================================================================
@@ -112,8 +127,12 @@ static ErrCode link_queue_frame(Link *link, uint8_t opcode, const uint8_t *paylo
     return err;
 }
 
-static ErrCode link_encrypt_queue(Link *link, const Packet *packet, const uint8_t *encoded,
-                                  size_t encoded_len) {
+static ErrCode link_encrypt_queue(Link *link, const ProtoFrameHeader *routing_hdr,
+                                  const uint8_t *encoded, size_t encoded_len) {
+    if (encoded_len == 0 || encoded_len > PROTO_MAX_PACKET_BYTES ||
+        encoded_len + CRYPTO_STREAM_ABYTES > CLACK_MAX_FRAME_SIZE) {
+        return ERR_FRAME_TOO_LARGE;
+    }
     // Check room before encrypting: a secretstream message advances the
     // stream state and cannot be "unsent" if it then fails to fit.
     size_t cipher_cap = encoded_len + CRYPTO_STREAM_ABYTES;
@@ -133,7 +152,9 @@ static ErrCode link_encrypt_queue(Link *link, const Packet *packet, const uint8_
         if (err != ERR_OK) {
             return err;
         }
-        ProtoFrameHeader hdr = proto_packet_frame_header(packet, cipher_len, PROTO_FLAG_NONE);
+        ProtoFrameHeader hdr = *routing_hdr;
+        hdr.payload_len = (uint32_t)cipher_len;
+        hdr.reserved = 0u;
         err = proto_frame_encode_header(&hdr, span);
         if (err != ERR_OK) {
             return err;
@@ -147,7 +168,9 @@ static ErrCode link_encrypt_queue(Link *link, const Packet *packet, const uint8_
     if (err != ERR_OK) {
         return err;
     }
-    ProtoFrameHeader hdr = proto_packet_frame_header(packet, cipher_len, PROTO_FLAG_NONE);
+    ProtoFrameHeader hdr = *routing_hdr;
+    hdr.payload_len = (uint32_t)cipher_len;
+    hdr.reserved = 0u;
     uint8_t raw_hdr[PROTO_FRAME_HEADER_BYTES];
     err = proto_frame_encode_header(&hdr, raw_hdr);
     if (err == ERR_OK) {
@@ -157,6 +180,16 @@ static ErrCode link_encrypt_queue(Link *link, const Packet *packet, const uint8_
         err = ringbuf_write(&link->tx, link->tx_wrap, cipher_len);
     }
     return err;
+}
+
+ErrCode link_send_raw_frame(Link *link, const ProtoFrameHeader *hdr, ByteSlice encoded_payload) {
+    if (link == NULL || hdr == NULL || encoded_payload.ptr == NULL || encoded_payload.len == 0) {
+        return ERR_INVALID_ARG;
+    }
+    if (link->state != LINK_SECURE) {
+        return ERR_NOT_CONNECTED;
+    }
+    return link_encrypt_queue(link, hdr, encoded_payload.ptr, encoded_payload.len);
 }
 
 ErrCode link_send_packet(Link *link, const Packet *packet) {
@@ -170,7 +203,9 @@ ErrCode link_send_packet(Link *link, const Packet *packet) {
     size_t encoded_len = 0;
     ErrCode err = proto_packet_encode(packet, encoded, sizeof(encoded), &encoded_len);
     if (err == ERR_OK) {
-        err = link_encrypt_queue(link, packet, encoded, encoded_len);
+        ProtoFrameHeader hdr =
+            proto_packet_frame_header(packet, encoded_len + CRYPTO_STREAM_ABYTES, PROTO_FLAG_NONE);
+        err = link_encrypt_queue(link, &hdr, encoded, encoded_len);
     }
     // An AUTH holds a password or a token: leave no plaintext copy behind.
     if (packet->type == PACKET_AUTH) {
@@ -181,10 +216,26 @@ ErrCode link_send_packet(Link *link, const Packet *packet) {
 
 ErrCode link_flush(Link *link) {
     while (ringbuf_readable(&link->tx) > 0) {
-        const uint8_t *ptr = NULL;
-        size_t len = 0;
-        ringbuf_read_span(&link->tx, &ptr, &len);
-        ssize_t n = send(link->fd, ptr, len, LINK_SEND_FLAGS);
+        const uint8_t *p1 = NULL;
+        const uint8_t *p2 = NULL;
+        size_t l1 = 0;
+        size_t l2 = 0;
+        ringbuf_read_spans(&link->tx, &p1, &l1, &p2, &l2);
+        ssize_t n = 0;
+        size_t want = l1 + l2;
+        if (l2 == 0u) {
+            n = send(link->fd, p1, l1, LINK_SEND_FLAGS);
+        } else {
+            // Scatter-gather sendmsg flushes a wrapped TX ring in one syscall.
+            struct iovec iov[2] = {
+                {.iov_base = (void *)(uintptr_t)p1, .iov_len = l1},
+                {.iov_base = (void *)(uintptr_t)p2, .iov_len = l2},
+            };
+            struct msghdr msg = {0};
+            msg.msg_iov = iov;
+            msg.msg_iovlen = 2;
+            n = sendmsg(link->fd, &msg, LINK_SEND_FLAGS);
+        }
         if (n < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
                 break;
@@ -192,7 +243,7 @@ ErrCode link_flush(Link *link) {
             return ERR_NET;
         }
         ringbuf_consume(&link->tx, (size_t)n);
-        if ((size_t)n < len) {
+        if ((size_t)n < want) {
             break;  // Kernel send buffer is full for now.
         }
     }
@@ -276,7 +327,9 @@ static ErrCode link_on_secure_frame(Link *link, const ProtoFrameHeader *hdr, Byt
         err = ERR_MALFORMED_PACKET;  // Outer routing opcode must match authenticated packet.
     }
     if (err == ERR_OK) {
+        link->last_rx_flags = hdr->flags;
         err = handlers->on_packet(handlers->ctx, &packet);
+        link->last_rx_flags = PROTO_FLAG_NONE;
     }
     // An AUTH holds a password or a token: the handler copied what it
     // needs, so scrub the plaintext (and the decoded copy) now.
@@ -420,7 +473,7 @@ void link_destroy(Link **link) {
 }
 
 int link_fd(const Link *link) {
-    return link->fd;
+    return (link != NULL) ? link->fd : -1;
 }
 
 bool link_is_secure(const Link *link) {
@@ -441,4 +494,8 @@ bool link_handshake_expired(const Link *link, int64_t now_ms) {
 
 int64_t link_handshake_deadline(const Link *link) {
     return link->handshake_deadline_ms;
+}
+
+uint8_t link_last_rx_flags(const Link *link) {
+    return (link != NULL) ? link->last_rx_flags : PROTO_FLAG_NONE;
 }

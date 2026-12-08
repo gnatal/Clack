@@ -26,6 +26,10 @@ typedef struct {
     AuthCost password_cost;  // Tests use AUTH_COST_MIN.
     int64_t session_ttl_ms;  // 0 = 30 days.
     RateLimit register_rate; // Hub-wide new accounts; burst 0 = 10 burst, 2 per second.
+    // Append-only segment storage & quotas (Part 8). Zero/NULL = defaults.
+    const char *seg_dir;        // NULL -> "<db>-segments" or "<blob_dir>/segments".
+    uint64_t max_segment_bytes; // 0 = 16 MiB per segment file.
+    uint64_t user_byte_quota;   // 0 = 100 MiB per user (messages + blobs).
 } HubConfig;
 
 typedef struct Hub Hub;
@@ -35,6 +39,8 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub);
 uint16_t hub_port(const Hub *hub);
 // UDP relay & STUN-lite port (Part 6). 0 if unavailable.
 uint16_t hub_udp_port(const Hub *hub);
+// True when TCP_NODELAY is enabled on the hub's TCP listener socket.
+bool hub_listener_has_nodelay(const Hub *hub);
 // Runs until hub_request_stop. Returns ERR_OK on a clean stop.
 ErrCode hub_run(Hub *hub);
 // Async-signal-safe and thread-safe.

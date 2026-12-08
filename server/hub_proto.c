@@ -43,6 +43,18 @@ void hub_send(HubConn *conn, const Packet *packet) {
     }
 }
 
+void hub_send_raw(HubConn *conn, const ProtoFrameHeader *hdr, ByteSlice encoded_payload) {
+    if (conn->should_close) {
+        return;
+    }
+    ErrCode err = link_send_raw_frame(conn->link, hdr, encoded_payload);
+    if (err == ERR_BUFFER_TOO_SMALL) {
+        hub_close_conn_later(conn, ERR_SLOW_CONSUMER);
+    } else if (err != ERR_OK) {
+        hub_close_conn_later(conn, err);
+    }
+}
+
 void hub_send_error(HubConn *conn, ProtoError code, uint64_t channel_id) {
     Packet p = {0};
     p.type = PACKET_ERROR;
@@ -220,6 +232,19 @@ bool hub_take_token(Hub *hub, HubConn *conn, uint64_t channel_id) {
     return false;
 }
 
+bool hub_quota_allows(const Hub *hub, int32_t user_index, uint64_t add_bytes) {
+    if (hub == NULL || user_index < 0 || (uint32_t)user_index >= hub->user_count) {
+        return false;
+    }
+    const HubUser *user = &hub->users[user_index];
+    uint64_t quota = hub->config.user_byte_quota;
+    if (user->stored_bytes > quota || user->pending_upload_bytes > quota - user->stored_bytes) {
+        return false;
+    }
+    uint64_t used = user->stored_bytes + user->pending_upload_bytes;
+    return add_bytes <= quota - used;
+}
+
 // Adds a membership in the database and in memory.
 static ErrCode hub_add_member(Hub *hub, int32_t channel_index, int32_t user_index) {
     ErrCode err = sdb_insert_member(hub->db, hub->channels[channel_index].id,
@@ -373,33 +398,73 @@ static ErrCode hub_handle_send_text(Hub *hub, HubConn *conn, const Packet *p) {
     msg.data.message.author_id = hub->users[conn->user_index].id;
     msg.data.message.sent_at_ms = hub_wall_clock_ms();
     msg.data.message.text = p->data.send_text.text;
-    ErrCode err = sdb_insert_message(hub->db, channel_id, msg.data.message.author_id,
-                                     msg.data.message.text, NULL, msg.data.message.sent_at_ms,
-                                     &msg.data.message.message_id);
-    if (err != ERR_OK) {
-        return err;
-    }
-    if (p->data.send_text.client_nonce != 0) {
-        Packet ack = {0};
-        ack.type = PACKET_MESSAGE_ACK;
-        ack.data.message_ack.channel_id = channel_id;
-        ack.data.message_ack.client_nonce = p->data.send_text.client_nonce;
-        ack.data.message_ack.message_id = msg.data.message.message_id;
-        ack.data.message_ack.sent_at_ms = msg.data.message.sent_at_ms;
-        hub_send(conn, &ack);
-    }
-    hub_fan_out_message(hub, ch, &msg);
-    return ERR_OK;
+    uint8_t frame_flags = link_last_rx_flags(conn->link);
+    return hub_persist_and_fan_out_message(hub, conn, ch, &msg, frame_flags,
+                                           p->data.send_text.client_nonce);
 }
 
-void hub_fan_out_message(Hub *hub, int32_t channel_index, const Packet *message) {
+void hub_fan_out_raw(Hub *hub, int32_t channel_index, const ProtoFrameHeader *hdr,
+                     ByteSlice encoded_payload) {
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         HubConn *other = hub->conns[i];
         if (hub_conn_is_authed(other) && hub_is_member(hub, other->user_index, channel_index) &&
             hub_bit_get(other->synced_bits, (uint32_t)channel_index)) {
-            hub_send(other, message);
+            hub_send_raw(other, hdr, encoded_payload);
         }
     }
+}
+
+void hub_fan_out_message(Hub *hub, int32_t channel_index, const Packet *message) {
+    size_t encoded_len = 0;
+    if (proto_packet_encode(message, hub->fanout_buf, PROTO_MAX_PACKET_BYTES, &encoded_len) !=
+        ERR_OK) {
+        return;
+    }
+    ProtoFrameHeader hdr = proto_packet_frame_header(message, encoded_len + CRYPTO_STREAM_ABYTES,
+                                                     PROTO_FLAG_NONE);
+    hub_fan_out_raw(hub, channel_index, &hdr, bytes_make(hub->fanout_buf, encoded_len));
+}
+
+ErrCode hub_persist_and_fan_out_message(Hub *hub, HubConn *sender, int32_t channel_index,
+                                        Packet *msg, uint8_t frame_flags, uint64_t client_nonce) {
+    uint64_t next_id = hub->next_message_id + 1u;
+    msg->data.message.message_id = next_id;
+    size_t encoded_len = 0;
+    ErrCode err = proto_packet_encode(msg, hub->fanout_buf, PROTO_MAX_PACKET_BYTES, &encoded_len);
+    if (err != ERR_OK) {
+        return err;
+    }
+    uint64_t rec_bytes = (uint64_t)seglog_record_size(encoded_len);
+    if (!hub_quota_allows(hub, sender->user_index, rec_bytes)) {
+        hub_send_error(sender, PROTO_ERR_LIMIT_REACHED, msg->data.message.channel_id);
+        return ERR_OK;
+    }
+    ByteSlice payload = bytes_make(hub->fanout_buf, encoded_len);
+    err = seglog_append(hub->seglog, msg->data.message.channel_id, next_id,
+                        msg->data.message.author_id, msg->data.message.sent_at_ms,
+                        (uint8_t)PACKET_MESSAGE, frame_flags, payload);
+    if (err != ERR_OK) {
+        return err;
+    }
+    hub->next_message_id = next_id;
+    hub->users[sender->user_index].stored_bytes += rec_bytes;
+    if (client_nonce != 0u) {
+        Packet ack = {0};
+        ack.type = PACKET_MESSAGE_ACK;
+        ack.data.message_ack.channel_id = msg->data.message.channel_id;
+        ack.data.message_ack.client_nonce = client_nonce;
+        ack.data.message_ack.message_id = next_id;
+        ack.data.message_ack.sent_at_ms = msg->data.message.sent_at_ms;
+        hub_send(sender, &ack);
+    }
+    ProtoFrameHeader hdr = {
+        .opcode = (uint8_t)PACKET_MESSAGE,
+        .flags = frame_flags,
+        .channel_id = msg->data.message.channel_id,
+        .message_id = next_id,
+    };
+    hub_fan_out_raw(hub, channel_index, &hdr, payload);
+    return ERR_OK;
 }
 
 typedef struct {
@@ -411,37 +476,24 @@ typedef struct {
     bool has_more;
 } SyncPage;
 
-static bool hub_sync_visit(const SdbMessage *row, void *userdata) {
+static bool hub_sync_seg_visit(const SegRecordView *rec, void *userdata) {
     SyncPage *page = userdata;
-    // Rows that fail validation (a tampered database) are skipped, never sent.
-    bool is_valid = row->has_attachment ? proto_caption_is_valid(row->body)
-                                        : proto_text_is_valid(row->body);
-    if (!is_valid || row->author_id == 0) {
-        page->last_id = row->id;
-        return true;
-    }
-    const Attachment *att = row->has_attachment ? &row->attachment : NULL;
-    size_t wire = PROTO_FRAME_HEADER_BYTES + proto_message_packet_bytes(row->body.len, att) +
-                  CRYPTO_STREAM_ABYTES;
+    size_t wire = PROTO_FRAME_HEADER_BYTES + rec->payload.len + CRYPTO_STREAM_ABYTES;
     if (page->sent >= HUB_SYNC_PAGE_MESSAGES || page->used_bytes + wire > page->budget_bytes) {
         page->has_more = true;
         return false;
     }
-    Packet p = {0};
-    p.type = PACKET_MESSAGE;
-    p.data.message.message_id = row->id;
-    p.data.message.channel_id = row->channel_id;
-    p.data.message.author_id = row->author_id;
-    p.data.message.sent_at_ms = row->sent_at_ms;
-    p.data.message.text = row->body;
-    p.data.message.has_attachment = row->has_attachment;
-    if (row->has_attachment) {
-        p.data.message.attachment = row->attachment;
-    }
-    hub_send(page->conn, &p);
+    ProtoFrameHeader hdr = {
+        .opcode = rec->opcode,
+        .flags = rec->frame_flags,
+        .channel_id = rec->channel_id,
+        .message_id = rec->message_id,
+    };
+    // Zero-copy scrollback: encrypt straight out of the mmap'd segment into TX.
+    hub_send_raw(page->conn, &hdr, rec->payload);
     page->used_bytes += wire;
     page->sent++;
-    page->last_id = row->id;
+    page->last_id = rec->message_id;
     return true;
 }
 
@@ -465,9 +517,9 @@ static ErrCode hub_handle_sync(Hub *hub, HubConn *conn, const Packet *p) {
     hub_bit_set(conn->synced_bits, (uint32_t)ch, false);
     SyncPage page = {.conn = conn, .budget_bytes = hub_sync_budget(conn),
                      .last_id = p->data.sync.after_id};
-    // One extra row tells us whether more remain after a full page.
-    ErrCode err = sdb_visit_messages_after(hub->db, channel_id, p->data.sync.after_id,
-                                           HUB_SYNC_PAGE_MESSAGES + 1u, hub_sync_visit, &page);
+    // One extra record tells us whether more remain after a full page.
+    ErrCode err = seglog_visit_after(hub->seglog, channel_id, p->data.sync.after_id,
+                                     HUB_SYNC_PAGE_MESSAGES + 1u, hub_sync_seg_visit, &page);
     if (err != ERR_OK) {
         return err;
     }

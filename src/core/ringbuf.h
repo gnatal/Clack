@@ -51,6 +51,10 @@ void ringbuf_consume(RingBuf *rb, size_t len);
 // Contiguous readable span starting at head (up to wrap boundary).
 // Useful for send() or zero-copy frame inspection.
 void ringbuf_read_span(const RingBuf *rb, const uint8_t **out_ptr, size_t *out_len);
+// Returns both readable spans (second span is len 0 when data does not wrap)
+// for single-syscall scatter-gather sendmsg() flushes.
+void ringbuf_read_spans(const RingBuf *rb, const uint8_t **p1, size_t *l1, const uint8_t **p2,
+                        size_t *l2);
 
 // Contiguous writable span starting at tail (up to wrap boundary).
 // Useful for recv() directly into the ring buffer without an intermediate copy.

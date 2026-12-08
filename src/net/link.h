@@ -78,9 +78,17 @@ ErrCode link_read(Link *link, const LinkHandlers *handlers);
 ErrCode link_flush(Link *link);
 // Encrypts and queues one packet. Requires a secure link.
 ErrCode link_send_packet(Link *link, const Packet *packet);
+// Zero-copy fan-out / mmap scrollback fast path (Part 8): encrypts and queues
+// an already-encoded packet payload directly into the TX ring buffer without
+// re-encoding or heap allocation. `hdr` supplies opcode, flags, channel_id,
+// and message_id; payload_len is filled with the encrypted wire length.
+ErrCode link_send_raw_frame(Link *link, const ProtoFrameHeader *hdr, ByteSlice encoded_payload);
+// Outer ProtoFrameFlags of the frame currently being dispatched to on_packet.
+uint8_t link_last_rx_flags(const Link *link);
 
 // Shared socket helpers (non-blocking + close-on-exec, no SIGPIPE, no Nagle).
 ErrCode link_configure_socket(int fd);
+bool link_socket_has_nodelay(int fd);
 ErrCode link_set_nonblocking(int fd);
 int64_t link_now_ms(void);  // Monotonic clock.
 

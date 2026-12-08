@@ -171,13 +171,7 @@ static ErrCode hub_react_check(Hub *hub, HubConn *conn, const Packet *p, int32_t
     if (!hub_take_token(hub, conn, channel_id)) {
         return ERR_OK;
     }
-    bool is_found = false;
-    uint64_t message_channel = 0;
-    ErrCode err = sdb_message_channel(hub->db, p->data.react.message_id, &is_found, &message_channel);
-    if (err != ERR_OK) {
-        return err;
-    }
-    if (!is_found || message_channel != channel_id) {
+    if (!seglog_has_message(hub->seglog, channel_id, p->data.react.message_id)) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }

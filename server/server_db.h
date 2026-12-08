@@ -192,4 +192,15 @@ ErrCode sdb_blob_is_referenced(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_
 // Forgets the blob and its owners (the caller removes the file).
 ErrCode sdb_delete_blob(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES]);
 
+// --- Segment log support (Part 8) ---
+// Records that a blob was posted in a channel (for download visibility & GC
+// without storing message rows in SQLite). Idempotent.
+ErrCode sdb_record_channel_blob(ServerDb *db, uint64_t channel_id,
+                                const uint8_t sha256[ATTACH_SHA256_BYTES]);
+// Highest legacy message id in SQLite (0 when empty).
+ErrCode sdb_max_message_id(ServerDb *db, uint64_t *out_id);
+typedef void (*SdbUserBytesVisitor)(uint64_t user_id, uint64_t total_bytes, void *userdata);
+// Sums owned blob bytes per user for per-user storage quota initialization.
+ErrCode sdb_load_user_blob_bytes(ServerDb *db, SdbUserBytesVisitor visit, void *userdata);
+
 #endif

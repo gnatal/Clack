@@ -6,10 +6,11 @@ owns users, channels and memberships, stores every message, and fans each one
 out to the channel's online members.
 
 Code: `server/` (`main.c`, `hub.c`, `hub_proto.c`, `hub_blob.c`,
-`blob_store.c`, `server_db.c`, `rate_limit.c`). It shares `src/net/link.c` (framing and encryption) and
+`blob_store.c`, `segment_log.c`, `server_db.c`, `rate_limit.c`). It shares `src/net/link.c` (framing and encryption) and
 `src/net/protocol.c` (packet encoding) with the client. Wire format:
-[`protocol_v3.md`](protocol_v3.md) (on top of [`protocol_v2.md`](protocol_v2.md)).
-Tables: [`db_schema.md`](db_schema.md).
+[`wire_protocol_v2.md`](wire_protocol_v2.md) (on top of [`protocol_v3.md`](protocol_v3.md) / [`protocol_v2.md`](protocol_v2.md)).
+Append-only `mmap` message storage & zero-copy fan-out (Part 8): [`storage_engine.md`](storage_engine.md).
+Control-plane SQLite tables: [`db_schema.md`](db_schema.md).
 
 ## 1. One thread, one poll loop
 

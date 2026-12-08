@@ -42,6 +42,34 @@ which sets `MallocNanoZone=0` and changes the allocator):
 
 ## Entries
 
+### 2026-12-08: Part 8 done — Append-only `mmap` storage, zero-copy fan-out & Alice/Bob 1,000-msg benchmark
+
+**Clack state:** Parts 1–8 complete (`TCP_NODELAY` on all client and server
+sockets, per-channel append-only binary `SegmentLog` with `mmap` sparse-index
+reads and IEEE CRC-32 `SIGKILL` tail recovery, zero-copy single-encode fan-out
+with scatter-gather `sendmsg` flushes, and per-user byte quotas enforced prior
+to disk append). Release binaries: `651 KB` `clack` + `258 KB` `clack_server`
+(`11.45 MiB` live RSS after 2,000 persisted messages).
+
+**Alice ↔ Bob live messaging benchmark (`1,000` messages × `250` characters each, Release `-O2`, loopback `clack_server`):**
+
+| Benchmark | Clack (Measured) | Slack (Documented Architecture & API Limits) |
+| --------- | ---------------- | -------------------------------------------- |
+| **Sequential round-trip (`1,000 × 250 B`, Alice → Hub → Bob)** | **`48.43 ms` total** (`20,648 msgs/sec`, `4.92 MB/s`); Alice ACK `p50 = 34.0 µs`, **`p99 = 91.0 µs`**; Alice→Bob `p50 = 38.0 µs`, **`p99 = 98.0 µs`** | `~16.7 min` at documented `chat.postMessage` Special Tier limit (`~1 msg/sec/channel` sustained); typical cloud HTTP/WebSocket RTT `~100–300 ms`/msg |
+| **Pipelined bidirectional burst (`1,000 × 250 B`: 500 Alice + 500 Bob)** | **`16.55 ms` total** (**`60,419 msgs/sec`**, `120,839` encrypted deliveries/sec, `14.41 MB/s` persisted + `28.81 MB/s` delivered, `0` errors) | Throttled with `HTTP 429 Too Many Requests` (`Retry-After`) past short bursts |
+| **Cold reconnect + `mmap` scrollback `SYNC` (`2,000 × 250 B = 488.3 KiB`)** | **`6.89 ms` total** (`290,192 msgs/sec` over encrypted TCP including handshake + token auth); **`1.35 µs`** server-side 256-msg `mmap` sparse-index read | Cloud `conversations.history` HTTP JSON pagination (`~100–300 ms`/page); 90-day history cap on Free |
+| **250 concurrent clients × 20 active channels (`10,360` deliveries)** | **`p99 = 4.331 ms`** (`p50 = 1.412 ms`, `p95 = 3.638 ms`, `max = 4.713 ms`) on 1 single-threaded `258 KB` binary (`11.45 MiB` RSS) | Multi-tier cloud fleet (Gateway, Channel & Presence servers); `$8.75–$15+/user/mo` |
+| **50 concurrent clients × 5 channels (`125,000` deliveries, `test_hub`)** | **`76 ms`** Release (`148 ms` Debug ASan/UBSan) — down from `180 ms` in Part 5 | — |
+| **`SIGKILL` mid-burst crash recovery (`clack_server` + torn tail)** | `100%` of ACKed messages intact in strict order; torn tail truncated via CRC-32 | Managed cloud persistence |
+
+*Caveat:* Messaging throughput and latency compare Clack's self-hosted loopback
+`clack_server` against Slack's multi-tenant cloud SaaS over internet hops and
+documented API rate limits. Over a WAN/VPS, Clack adds one raw TCP RTT between
+client and VPS, while server-side processing remains sub-millisecond (`< 100 µs`
+for 2-party chat, `4.33 ms` p99 at 250 concurrent clients).
+
+---
+
 ### 2026-12-08: Part 7 done — Binary wire protocol, arena slices & event-driven loop
 
 **Clack state:** Parts 1–7 complete (channels, DMs, media, emoji/emotes,
