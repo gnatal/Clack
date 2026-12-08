@@ -5,48 +5,89 @@
 #include "net/protocol.h"
 #include "test_util.h"
 
-// --- Frame layer ------------------------------------------------------------
+// --- Frame layer (24-byte fixed little-endian binary header, Part 7) --------
 
 static void test_frame_needs_more_bytes(void) {
-    uint8_t buf[8] = {0, 0, 0, 3, 'a', 'b'};
+    uint8_t buf[PROTO_FRAME_HEADER_BYTES + 3] = {0};
+    ProtoFrameHeader in_hdr = {
+        .payload_len = 3,
+        .opcode = (uint8_t)PACKET_MESSAGE,
+        .flags = (uint8_t)(PROTO_FLAG_E2EE | PROTO_FLAG_EPHEMERAL),
+        .channel_id = 0x1122334455667788ull,
+        .message_id = 0xAABBCCDDEEFF0011ull,
+    };
+    CHECK(proto_frame_encode_header(&in_hdr, buf) == ERR_OK);
+    buf[PROTO_FRAME_HEADER_BYTES + 0] = 'a';
+    buf[PROTO_FRAME_HEADER_BYTES + 1] = 'b';
+    ProtoFrameHeader hdr = {0};
     ByteSlice payload = {0};
     size_t consumed = 99;
-    CHECK(proto_frame_parse(bytes_make(buf, 0), &payload, &consumed) == ERR_OK && consumed == 0);
-    CHECK(proto_frame_parse(bytes_make(buf, 3), &payload, &consumed) == ERR_OK && consumed == 0);
-    CHECK(proto_frame_parse(bytes_make(buf, 6), &payload, &consumed) == ERR_OK && consumed == 0);
-    buf[6] = 'c';
-    CHECK(proto_frame_parse(bytes_make(buf, 7), &payload, &consumed) == ERR_OK);
-    CHECK(consumed == 7 && payload.len == 3 && memcmp(payload.ptr, "abc", 3) == 0);
+    CHECK(proto_frame_parse(bytes_make(buf, 0), &hdr, &payload, &consumed) == ERR_OK && consumed == 0);
+    CHECK(proto_frame_parse(bytes_make(buf, PROTO_FRAME_HEADER_BYTES - 1), &hdr, &payload, &consumed) == ERR_OK &&
+          consumed == 0);
+    CHECK(proto_frame_parse(bytes_make(buf, PROTO_FRAME_HEADER_BYTES + 2), &hdr, &payload, &consumed) == ERR_OK &&
+          consumed == 0);
+    buf[PROTO_FRAME_HEADER_BYTES + 2] = 'c';
+    CHECK(proto_frame_parse(bytes_make(buf, sizeof(buf)), &hdr, &payload, &consumed) == ERR_OK);
+    CHECK(consumed == sizeof(buf) && payload.len == 3 && memcmp(payload.ptr, "abc", 3) == 0);
+    CHECK(hdr.opcode == in_hdr.opcode && hdr.flags == in_hdr.flags);
+    CHECK(hdr.channel_id == in_hdr.channel_id && hdr.message_id == in_hdr.message_id);
 }
 
 static void test_frame_rejects_empty_and_oversized(void) {
+    ProtoFrameHeader hdr = {0};
     ByteSlice payload = {0};
     size_t consumed = 0;
-    uint8_t empty[4] = {0, 0, 0, 0};
-    CHECK(proto_frame_parse(bytes_make(empty, 4), &payload, &consumed) == ERR_FRAME_EMPTY);
+    uint8_t empty[PROTO_FRAME_HEADER_BYTES] = {0};
+    CHECK(proto_frame_parse(bytes_make(empty, sizeof(empty)), &hdr, &payload, &consumed) == ERR_FRAME_EMPTY);
 
-    // Declared length is checked before any payload arrives.
-    uint8_t huge[4] = {0xFF, 0xFF, 0xFF, 0xFF};
-    CHECK(proto_frame_parse(bytes_make(huge, 4), &payload, &consumed) == ERR_FRAME_TOO_LARGE);
+    // Declared length is checked before any payload arrives (prevents integer overflow).
+    uint8_t huge[PROTO_FRAME_HEADER_BYTES] = {0};
+    clack_write_u32_le(huge, UINT32_MAX);
+    CHECK(proto_frame_parse(bytes_make(huge, sizeof(huge)), &hdr, &payload, &consumed) == ERR_FRAME_TOO_LARGE);
 
-    uint8_t just_over[4];
-    CHECK(proto_frame_write_header(PROTO_MAX_FRAME_BYTES, just_over) == ERR_OK);
-    just_over[3] = (uint8_t)(just_over[3] + 1);
-    CHECK(proto_frame_parse(bytes_make(just_over, 4), &payload, &consumed) == ERR_FRAME_TOO_LARGE);
+    uint8_t just_over[PROTO_FRAME_HEADER_BYTES] = {0};
+    clack_write_u32_le(just_over, CLACK_MAX_FRAME_SIZE + 1u);
+    CHECK(proto_frame_parse(bytes_make(just_over, sizeof(just_over)), &hdr, &payload, &consumed) ==
+          ERR_FRAME_TOO_LARGE);
 
-    uint8_t header[4];
-    CHECK(proto_frame_write_header(0, header) == ERR_INVALID_ARG);
-    CHECK(proto_frame_write_header(PROTO_MAX_FRAME_BYTES + 1, header) == ERR_FRAME_TOO_LARGE);
+    // Unknown flags and non-zero reserved bytes are rejected.
+    uint8_t bad_flags[PROTO_FRAME_HEADER_BYTES] = {0};
+    clack_write_u32_le(bad_flags, 1u);
+    bad_flags[5] = 0x80u;
+    CHECK(proto_frame_parse(bytes_make(bad_flags, sizeof(bad_flags)), &hdr, &payload, &consumed) ==
+          ERR_MALFORMED_PACKET);
+    bad_flags[5] = 0u;
+    clack_write_u16_le(&bad_flags[6], 1u);
+    CHECK(proto_frame_parse(bytes_make(bad_flags, sizeof(bad_flags)), &hdr, &payload, &consumed) ==
+          ERR_MALFORMED_PACKET);
+
+    uint8_t header[PROTO_FRAME_HEADER_BYTES];
+    ProtoFrameHeader h0 = {.payload_len = 0};
+    CHECK(proto_frame_encode_header(&h0, header) == ERR_INVALID_ARG);
+    ProtoFrameHeader hover = {.payload_len = CLACK_MAX_FRAME_SIZE + 1u};
+    CHECK(proto_frame_encode_header(&hover, header) == ERR_FRAME_TOO_LARGE);
 }
 
 static void test_frame_two_back_to_back(void) {
-    uint8_t buf[] = {0, 0, 0, 1, 'x', 0, 0, 0, 2, 'y', 'z'};
+    uint8_t buf[2 * PROTO_FRAME_HEADER_BYTES + 3] = {0};
+    ProtoFrameHeader h1 = {.payload_len = 1, .opcode = 0x45, .channel_id = 1, .message_id = 10};
+    ProtoFrameHeader h2 = {.payload_len = 2, .opcode = 0x53, .channel_id = 2, .message_id = 20};
+    CHECK(proto_frame_encode_header(&h1, &buf[0]) == ERR_OK);
+    buf[PROTO_FRAME_HEADER_BYTES] = 'x';
+    size_t off2 = PROTO_FRAME_HEADER_BYTES + 1u;
+    CHECK(proto_frame_encode_header(&h2, &buf[off2]) == ERR_OK);
+    buf[off2 + PROTO_FRAME_HEADER_BYTES + 0] = 'y';
+    buf[off2 + PROTO_FRAME_HEADER_BYTES + 1] = 'z';
+
+    ProtoFrameHeader out_hdr = {0};
     ByteSlice payload = {0};
     size_t consumed = 0;
-    CHECK(proto_frame_parse(bytes_make(buf, sizeof(buf)), &payload, &consumed) == ERR_OK);
-    CHECK(consumed == 5 && payload.len == 1 && payload.ptr[0] == 'x');
-    CHECK(proto_frame_parse(bytes_make(&buf[5], sizeof(buf) - 5), &payload, &consumed) == ERR_OK);
-    CHECK(consumed == 6 && payload.len == 2 && payload.ptr[1] == 'z');
+    CHECK(proto_frame_parse(bytes_make(buf, sizeof(buf)), &out_hdr, &payload, &consumed) == ERR_OK);
+    CHECK(consumed == off2 && payload.len == 1 && payload.ptr[0] == 'x' && out_hdr.message_id == 10);
+    CHECK(proto_frame_parse(bytes_make(&buf[off2], sizeof(buf) - off2), &out_hdr, &payload, &consumed) == ERR_OK);
+    CHECK(consumed == PROTO_FRAME_HEADER_BYTES + 2u && payload.len == 2 && payload.ptr[1] == 'z' &&
+          out_hdr.message_id == 20);
 }
 
 // --- Handshake --------------------------------------------------------------
@@ -410,13 +451,14 @@ static void test_encode_rejects_invalid_input(void) {
 }
 
 static size_t make_send_text(uint8_t *buf, uint16_t declared_len, const char *text, size_t text_len) {
-    memset(buf, 0, 11);
+    memset(buf, 0, 19);
     buf[0] = PACKET_SEND_TEXT;
-    buf[8] = 1;  // channel_id = 1
-    buf[9] = (uint8_t)(declared_len >> 8);
-    buf[10] = (uint8_t)declared_len;
-    memcpy(&buf[11], text, text_len);
-    return 11 + text_len;
+    buf[8] = 1;   // channel_id = 1
+    buf[16] = 1;  // client_nonce = 1
+    buf[17] = (uint8_t)(declared_len >> 8);
+    buf[18] = (uint8_t)declared_len;
+    memcpy(&buf[19], text, text_len);
+    return 19 + text_len;
 }
 
 static void test_decode_rejects_malformed(void) {
@@ -761,6 +803,40 @@ static void test_call_packets_roundtrip_and_rejects(void) {
     CHECK(proto_error_to_err(PROTO_ERR_PEER_OFFLINE) == ERR_PEER_OFFLINE);
 }
 
+static void test_optimistic_nonce_and_ack_roundtrip(void) {
+    uint8_t buf[256];
+    Packet send = {0};
+    send.type = PACKET_SEND_TEXT;
+    send.data.send_text.channel_id = 9;
+    send.data.send_text.client_nonce = 0xDEADBEEFCAFE1234ull;
+    send.data.send_text.text = str_from_cstr("optimistic hello");
+    Packet out = {0};
+    CHECK(roundtrip(&send, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.type == PACKET_SEND_TEXT);
+    CHECK(out.data.send_text.channel_id == 9);
+    CHECK(out.data.send_text.client_nonce == 0xDEADBEEFCAFE1234ull);
+    CHECK(str_equals(out.data.send_text.text, send.data.send_text.text));
+
+    Packet ack = {0};
+    ack.type = PACKET_MESSAGE_ACK;
+    ack.data.message_ack.channel_id = 9;
+    ack.data.message_ack.client_nonce = 0xDEADBEEFCAFE1234ull;
+    ack.data.message_ack.message_id = 777;
+    ack.data.message_ack.sent_at_ms = 1765000001234LL;
+    CHECK(roundtrip(&ack, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.type == PACKET_MESSAGE_ACK);
+    CHECK(out.data.message_ack.channel_id == 9 && out.data.message_ack.message_id == 777);
+    CHECK(out.data.message_ack.client_nonce == 0xDEADBEEFCAFE1234ull);
+    CHECK(out.data.message_ack.sent_at_ms == 1765000001234LL);
+
+    // Direction enforcement and zero-nonce rejection on ACK.
+    size_t len = 0;
+    CHECK(proto_packet_encode(&ack, buf, sizeof(buf), &len) == ERR_OK);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+    ack.data.message_ack.client_nonce = 0;
+    CHECK(proto_packet_encode(&ack, buf, sizeof(buf), &len) != ERR_OK);
+}
+
 // Deterministic garbage: whatever the bytes, decoding must fail cleanly or
 // return slices that lie inside the input (ASan verifies no OOB reads).
 static void test_decode_random_garbage(void) {
@@ -783,10 +859,12 @@ static void test_decode_random_garbage(void) {
         if (len > 0 && proto_packet_decode(input, dir, &out) == ERR_OK) {
             accepted++;
         }
+        ProtoFrameHeader fhdr = {0};
         ByteSlice payload = {0};
         size_t consumed = 0;
-        ErrCode err = proto_frame_parse(input, &payload, &consumed);
-        CHECK(err == ERR_OK || err == ERR_FRAME_EMPTY || err == ERR_FRAME_TOO_LARGE);
+        ErrCode err = proto_frame_parse(input, &fhdr, &payload, &consumed);
+        CHECK(err == ERR_OK || err == ERR_FRAME_EMPTY || err == ERR_FRAME_TOO_LARGE ||
+              err == ERR_MALFORMED_PACKET);
         CHECK(consumed <= len);
         pos += len;
     }
@@ -817,6 +895,7 @@ int main(void) {
     RUN_TEST(test_emoji_packets_roundtrip);
     RUN_TEST(test_emoji_packets_reject_bad_fields);
     RUN_TEST(test_call_packets_roundtrip_and_rejects);
+    RUN_TEST(test_optimistic_nonce_and_ack_roundtrip);
     RUN_TEST(test_encode_rejects_invalid_input);
     RUN_TEST(test_decode_rejects_malformed);
     RUN_TEST(test_decode_random_garbage);

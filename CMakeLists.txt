@@ -68,6 +68,8 @@ add_library(clack_core STATIC
     src/core/log.c
     src/core/profile.c
     src/core/queue.c
+    src/core/ringbuf.c
+    src/core/slab_ring.c
     src/core/str.c
     src/core/unicode.c
     src/core/emoji_data.c
@@ -250,6 +252,8 @@ function(clack_test name source)
 endfunction()
 
 clack_test(test_arena      tests/unit/test_arena.c      clack_core)
+clack_test(test_ringbuf    tests/unit/test_ringbuf.c    clack_net)
+clack_test(test_bench_part7 tests/unit/test_bench_part7.c clack_ui_logic clack_net)
 clack_test(test_bigbuf     tests/unit/test_bigbuf.c     clack_core)
 clack_test(test_str        tests/unit/test_str.c        clack_core)
 clack_test(test_queue      tests/unit/test_queue.c      clack_core)

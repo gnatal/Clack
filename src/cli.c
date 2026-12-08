@@ -32,6 +32,7 @@ static void cli_print_usage(const char *program) {
             "  --font <path.ttf>    Font to use instead of the system default\n"
             "  --screenshot <file>  Render ~1.5 s, save a BMP screenshot and exit\n"
             "  --bench-frames <n>   Profiling: redraw n frames non-stop, log timings, exit\n"
+            "  --bench-startup      Measure cold-start to first interactive frame and exit\n"
             "  --no-keychain        Keep the session in memory only (ask for the password\n"
             "                       on every start) instead of the OS keychain\n"
             "  --forget-hub-key     Trust a new server identity key once (only after its\n"
@@ -111,6 +112,10 @@ static bool cli_apply_switch(const char *flag, AppConfig *config) {
     }
     if (strcmp(flag, "--forget-hub-key") == 0) {
         config->should_forget_hub_key = true;
+        return true;
+    }
+    if (strcmp(flag, "--bench-startup") == 0) {
+        config->bench_startup = true;
         return true;
     }
     return false;

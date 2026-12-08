@@ -8,6 +8,7 @@
 #include "core/attachment.h"
 #include "core/err.h"
 #include "core/profile.h"
+#include "core/slab_ring.h"
 #include "core/str.h"
 #include "crypto/auth.h"
 #include "crypto/crypto.h"
@@ -96,8 +97,11 @@ typedef struct {
         } connect;
         struct {
             uint64_t channel_id;
-            char *text;  // Owned, NUL-terminated.
+            uint64_t client_nonce;  // 0 = no ACK requested; non-zero reconciled via NET_EVT_MESSAGE_ACK.
+            char *text;             // Owned (slab or heap), NUL-terminated.
             size_t text_len;
+            SlabRing *slab;         // Non-NULL when backed by transport's zero-malloc SlabRing.
+            uint32_t slab_offset;
         } send_text;
         struct {
             char name[PROTO_MAX_NAME_BYTES + 1];
@@ -193,6 +197,8 @@ typedef enum {
     NET_EVT_CALL_ANSWERED,
     NET_EVT_CALL_ENDED,
     NET_EVT_CALL_STATE,
+    // Part 7: async optimistic send acknowledgement.
+    NET_EVT_MESSAGE_ACK,
 } NetEventType;
 
 typedef struct {
@@ -231,8 +237,10 @@ typedef struct {
             uint64_t channel_id;
             uint64_t author_id;
             int64_t sent_at_ms;
-            char *text;  // Owned, NUL-terminated, validated UTF-8 (may be empty).
+            char *text;  // Owned (slab or heap), NUL-terminated, validated UTF-8 (may be empty).
             size_t text_len;
+            SlabRing *slab;         // Non-NULL when backed by transport's zero-malloc SlabRing.
+            uint32_t slab_offset;
             bool has_attachment;
             Attachment attachment;  // Validated (attachment_is_valid).
         } message;
@@ -272,6 +280,7 @@ typedef struct {
         struct {
             NetCommandType command;
             ErrCode reason;
+            uint64_t client_nonce;  // Non-zero when a SEND_TEXT with optimistic nonce failed.
         } send_failed;
         struct {
             ErrCode reason;
@@ -327,6 +336,12 @@ typedef struct {
             bool has_video;
             bool is_speaking;
         } call_state;
+        struct {
+            uint64_t channel_id;
+            uint64_t client_nonce;
+            uint64_t message_id;
+            int64_t sent_at_ms;
+        } message_ack;
     } data;
 } NetEvent;
 
@@ -349,8 +364,15 @@ ErrCode transport_send(Transport *transport, NetCommand *cmd);
 // Returns false when no event is pending.
 bool transport_poll_event(Transport *transport, NetEvent *out_event);
 
+// Zero-malloc optimistic send helper: copies `text` into the transport's
+// command SlabRing and queues NET_CMD_SEND_TEXT with `client_nonce`.
+ErrCode transport_send_text(Transport *transport, uint64_t channel_id, uint64_t client_nonce,
+                            StrSlice text);
+
 // Builders / destructors for the owned payloads.
 ErrCode net_command_make_send_text(uint64_t channel_id, StrSlice text, NetCommand *out_cmd);
+ErrCode net_command_make_send_text_nonce(uint64_t channel_id, uint64_t client_nonce, StrSlice text,
+                                         NetCommand *out_cmd);
 // Takes ownership of *bytes (from bigbuf_alloc) on success (and sets it to NULL).
 ErrCode net_command_make_upload(uint64_t channel_id, const Attachment *attachment, uint8_t **bytes,
                                 NetCommand *out_cmd);

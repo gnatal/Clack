@@ -10,11 +10,15 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "core/ringbuf.h"
+
 _Static_assert(PROTO_KEY_BYTES == CRYPTO_PUBLIC_KEY_BYTES, "protocol/crypto key size mismatch");
 _Static_assert(PROTO_IDENTITY_BYTES == AUTH_IDENTITY_PUBLIC_BYTES, "identity key size mismatch");
 _Static_assert(PROTO_SIGNATURE_BYTES == AUTH_SIGNATURE_BYTES, "signature size mismatch");
 
-#define LINK_RX_BYTES (PROTO_FRAME_HEADER_BYTES + PROTO_MAX_FRAME_BYTES)
+// Power-of-two ingress ring buffer per connection (128 KiB): holds one max
+// frame plus pipelined frames without memmove.
+#define LINK_RX_RING_BYTES (128u * 1024u)
 
 #if defined(MSG_NOSIGNAL)
 #define LINK_SEND_FLAGS MSG_NOSIGNAL
@@ -37,14 +41,15 @@ struct Link {
     bool has_peer_identity;
     uint8_t peer_identity[AUTH_IDENTITY_PUBLIC_BYTES];
     int64_t handshake_deadline_ms;
-    size_t rx_len;
-    size_t tx_len;
-    size_t tx_cap;
-    uint8_t *tx;  // Heap, tx_cap bytes.
-    uint8_t rx[LINK_RX_BYTES];
+    RingBuf rx;
+    RingBuf tx;
+    // Scratch used only when a single inbound frame straddles the RX ring wrap.
+    uint8_t rx_wrap[CLACK_MAX_FRAME_SIZE];
     // Decrypted inbound packet. Decoded slices point here until the next read,
     // so nothing else may write to it.
-    uint8_t plain[PROTO_MAX_FRAME_BYTES];
+    uint8_t plain[CLACK_MAX_FRAME_SIZE];
+    // Scratch used only when an outbound encrypted frame straddles TX ring wrap.
+    uint8_t tx_wrap[PROTO_MAX_PACKET_BYTES + CRYPTO_STREAM_ABYTES];
 };
 
 // ===========================================================================
@@ -82,46 +87,76 @@ ErrCode link_configure_socket(int fd) {
 }
 
 // ===========================================================================
-// Outbound
+// Outbound (zero-memmove TX ring buffer)
 // ===========================================================================
 
-// Appends one frame (header + payload) to the TX buffer.
-static ErrCode link_queue_frame(Link *link, const uint8_t *payload, size_t len) {
+static ErrCode link_queue_frame(Link *link, uint8_t opcode, const uint8_t *payload, size_t len) {
     size_t needed = PROTO_FRAME_HEADER_BYTES + len;
-    if (len > link->tx_cap || needed > link->tx_cap - link->tx_len) {
+    if (len > CLACK_MAX_FRAME_SIZE || needed > ringbuf_writable(&link->tx)) {
         return ERR_BUFFER_TOO_SMALL;
     }
-    ErrCode err = proto_frame_write_header(len, &link->tx[link->tx_len]);
+    ProtoFrameHeader hdr = {
+        .payload_len = (uint32_t)len,
+        .opcode = opcode,
+        .flags = PROTO_FLAG_NONE,
+    };
+    uint8_t raw_hdr[PROTO_FRAME_HEADER_BYTES];
+    ErrCode err = proto_frame_encode_header(&hdr, raw_hdr);
     if (err != ERR_OK) {
         return err;
     }
-    memcpy(&link->tx[link->tx_len + PROTO_FRAME_HEADER_BYTES], payload, len);
-    link->tx_len += needed;
-    return ERR_OK;
+    err = ringbuf_write(&link->tx, raw_hdr, sizeof(raw_hdr));
+    if (err == ERR_OK) {
+        err = ringbuf_write(&link->tx, payload, len);
+    }
+    return err;
 }
 
-static ErrCode link_encrypt_queue(Link *link, const uint8_t *encoded, size_t encoded_len) {
+static ErrCode link_encrypt_queue(Link *link, const Packet *packet, const uint8_t *encoded,
+                                  size_t encoded_len) {
     // Check room before encrypting: a secretstream message advances the
     // stream state and cannot be "unsent" if it then fails to fit.
     size_t cipher_cap = encoded_len + CRYPTO_STREAM_ABYTES;
-    if (link_tx_free(link) < PROTO_FRAME_HEADER_BYTES + cipher_cap) {
+    size_t needed = PROTO_FRAME_HEADER_BYTES + cipher_cap;
+    if (ringbuf_writable(&link->tx) < needed) {
         return ERR_BUFFER_TOO_SMALL;
     }
-    // Encrypt straight into the TX buffer. Never into `plain`: the packet
-    // being handled may hold slices into it (e.g. the hub echoing a message
-    // while fanning it out), and they must stay valid for the whole handler.
-    uint8_t *frame = &link->tx[link->tx_len];
+    // Fast path: if a contiguous writable span holds header + ciphertext,
+    // encrypt directly into the TX ring buffer without touching tx_wrap.
+    uint8_t *span = NULL;
+    size_t span_len = 0;
+    ringbuf_write_span(&link->tx, &span, &span_len);
     size_t cipher_len = 0;
-    ErrCode err = crypto_session_encrypt(link->crypto, bytes_make(encoded, encoded_len),
-                                         &frame[PROTO_FRAME_HEADER_BYTES], cipher_cap, &cipher_len);
-    if (err == ERR_OK) {
-        err = proto_frame_write_header(cipher_len, frame);
+    if (span_len >= needed) {
+        ErrCode err = crypto_session_encrypt(link->crypto, bytes_make(encoded, encoded_len),
+                                             &span[PROTO_FRAME_HEADER_BYTES], cipher_cap, &cipher_len);
+        if (err != ERR_OK) {
+            return err;
+        }
+        ProtoFrameHeader hdr = proto_packet_frame_header(packet, cipher_len, PROTO_FLAG_NONE);
+        err = proto_frame_encode_header(&hdr, span);
+        if (err != ERR_OK) {
+            return err;
+        }
+        ringbuf_commit_write(&link->tx, PROTO_FRAME_HEADER_BYTES + cipher_len);
+        return ERR_OK;
     }
+    // Wrap path: encrypt into scratch, then split-copy into the ring buffer.
+    ErrCode err = crypto_session_encrypt(link->crypto, bytes_make(encoded, encoded_len),
+                                         link->tx_wrap, sizeof(link->tx_wrap), &cipher_len);
     if (err != ERR_OK) {
         return err;
     }
-    link->tx_len += PROTO_FRAME_HEADER_BYTES + cipher_len;
-    return ERR_OK;
+    ProtoFrameHeader hdr = proto_packet_frame_header(packet, cipher_len, PROTO_FLAG_NONE);
+    uint8_t raw_hdr[PROTO_FRAME_HEADER_BYTES];
+    err = proto_frame_encode_header(&hdr, raw_hdr);
+    if (err == ERR_OK) {
+        err = ringbuf_write(&link->tx, raw_hdr, sizeof(raw_hdr));
+    }
+    if (err == ERR_OK) {
+        err = ringbuf_write(&link->tx, link->tx_wrap, cipher_len);
+    }
+    return err;
 }
 
 ErrCode link_send_packet(Link *link, const Packet *packet) {
@@ -135,7 +170,7 @@ ErrCode link_send_packet(Link *link, const Packet *packet) {
     size_t encoded_len = 0;
     ErrCode err = proto_packet_encode(packet, encoded, sizeof(encoded), &encoded_len);
     if (err == ERR_OK) {
-        err = link_encrypt_queue(link, encoded, encoded_len);
+        err = link_encrypt_queue(link, packet, encoded, encoded_len);
     }
     // An AUTH holds a password or a token: leave no plaintext copy behind.
     if (packet->type == PACKET_AUTH) {
@@ -145,19 +180,22 @@ ErrCode link_send_packet(Link *link, const Packet *packet) {
 }
 
 ErrCode link_flush(Link *link) {
-    size_t sent_total = 0;
-    while (sent_total < link->tx_len) {
-        ssize_t n = send(link->fd, &link->tx[sent_total], link->tx_len - sent_total, LINK_SEND_FLAGS);
+    while (ringbuf_readable(&link->tx) > 0) {
+        const uint8_t *ptr = NULL;
+        size_t len = 0;
+        ringbuf_read_span(&link->tx, &ptr, &len);
+        ssize_t n = send(link->fd, ptr, len, LINK_SEND_FLAGS);
         if (n < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
                 break;
             }
             return ERR_NET;
         }
-        sent_total += (size_t)n;
+        ringbuf_consume(&link->tx, (size_t)n);
+        if ((size_t)n < len) {
+            break;  // Kernel send buffer is full for now.
+        }
     }
-    memmove(link->tx, &link->tx[sent_total], link->tx_len - sent_total);
-    link->tx_len -= sent_total;
     return ERR_OK;
 }
 
@@ -183,7 +221,10 @@ static ErrCode link_check_peer_identity(Link *link, const ProtoHello *hello) {
     return ERR_OK;
 }
 
-static ErrCode link_on_hello(Link *link, ByteSlice payload) {
+static ErrCode link_on_hello(Link *link, const ProtoFrameHeader *hdr, ByteSlice payload) {
+    if (hdr->opcode != PROTO_OP_HELLO) {
+        return ERR_MALFORMED_PACKET;
+    }
     ProtoHello hello = {0};
     ErrCode err = proto_hello_decode(payload, &hello);
     if (err == ERR_OK) {
@@ -198,11 +239,12 @@ static ErrCode link_on_hello(Link *link, ByteSlice payload) {
         return err;
     }
     link->state = LINK_AWAIT_STREAM_HEADER;
-    return link_queue_frame(link, header, sizeof(header));
+    return link_queue_frame(link, PROTO_OP_STREAM_HEADER, header, sizeof(header));
 }
 
-static ErrCode link_on_stream_header(Link *link, ByteSlice payload, const LinkHandlers *handlers) {
-    if (payload.len != CRYPTO_STREAM_HEADER_BYTES) {
+static ErrCode link_on_stream_header(Link *link, const ProtoFrameHeader *hdr, ByteSlice payload,
+                                     const LinkHandlers *handlers) {
+    if (hdr->opcode != PROTO_OP_STREAM_HEADER || payload.len != CRYPTO_STREAM_HEADER_BYTES) {
         return ERR_MALFORMED_PACKET;
     }
     ErrCode err = crypto_session_accept_header(link->crypto, payload.ptr);
@@ -220,7 +262,8 @@ static ErrCode link_on_stream_header(Link *link, ByteSlice payload, const LinkHa
     return handlers->on_secured(handlers->ctx, &peer);
 }
 
-static ErrCode link_on_secure_frame(Link *link, ByteSlice payload, const LinkHandlers *handlers) {
+static ErrCode link_on_secure_frame(Link *link, const ProtoFrameHeader *hdr, ByteSlice payload,
+                                    const LinkHandlers *handlers) {
     size_t plain_len = 0;
     ErrCode err = crypto_session_decrypt(link->crypto, payload, link->plain, sizeof(link->plain),
                                          &plain_len);
@@ -229,6 +272,9 @@ static ErrCode link_on_secure_frame(Link *link, ByteSlice payload, const LinkHan
     }
     Packet packet = {0};
     err = proto_packet_decode(bytes_make(link->plain, plain_len), link->inbound, &packet);
+    if (err == ERR_OK && hdr->opcode != (uint8_t)packet.type) {
+        err = ERR_MALFORMED_PACKET;  // Outer routing opcode must match authenticated packet.
+    }
     if (err == ERR_OK) {
         err = handlers->on_packet(handlers->ctx, &packet);
     }
@@ -241,33 +287,29 @@ static ErrCode link_on_secure_frame(Link *link, ByteSlice payload, const LinkHan
     return err;
 }
 
-static ErrCode link_on_frame(Link *link, ByteSlice payload, const LinkHandlers *handlers) {
+static ErrCode link_on_frame(Link *link, const ProtoFrameHeader *hdr, ByteSlice payload,
+                             const LinkHandlers *handlers) {
     switch (link->state) {
-    case LINK_AWAIT_HELLO:         return link_on_hello(link, payload);
-    case LINK_AWAIT_STREAM_HEADER: return link_on_stream_header(link, payload, handlers);
-    case LINK_SECURE:              return link_on_secure_frame(link, payload, handlers);
+    case LINK_AWAIT_HELLO:         return link_on_hello(link, hdr, payload);
+    case LINK_AWAIT_STREAM_HEADER: return link_on_stream_header(link, hdr, payload, handlers);
+    case LINK_SECURE:              return link_on_secure_frame(link, hdr, payload, handlers);
     }
     return ERR_NOT_CONNECTED;
 }
 
-// Extracts and handles every complete frame currently in the RX buffer.
+// Extracts and handles every complete frame currently in the RX ring buffer.
 static ErrCode link_process_rx(Link *link, const LinkHandlers *handlers) {
-    size_t offset = 0;
     ErrCode err = ERR_OK;
     while (err == ERR_OK) {
+        ProtoFrameHeader hdr = {0};
         ByteSlice payload = {0};
-        size_t consumed = 0;
-        err = proto_frame_parse(bytes_make(&link->rx[offset], link->rx_len - offset), &payload,
-                                &consumed);
-        if (err != ERR_OK || consumed == 0) {
+        bool ready = false;
+        err = proto_ringbuf_read_frame(&link->rx, &hdr, link->rx_wrap, sizeof(link->rx_wrap),
+                                       &payload, &ready);
+        if (err != ERR_OK || !ready) {
             break;
         }
-        err = link_on_frame(link, payload, handlers);
-        offset += consumed;
-    }
-    if (err == ERR_OK && offset > 0) {
-        memmove(link->rx, &link->rx[offset], link->rx_len - offset);
-        link->rx_len -= offset;
+        err = link_on_frame(link, &hdr, payload, handlers);
     }
     return err;
 }
@@ -276,18 +318,35 @@ ErrCode link_read(Link *link, const LinkHandlers *handlers) {
     if (link == NULL || handlers == NULL || handlers->on_packet == NULL) {
         return ERR_INVALID_ARG;
     }
-    // RX capacity equals the largest legal frame, so a full buffer can only
-    // happen with a complete frame inside it, which link_process_rx consumes.
-    size_t room = sizeof(link->rx) - link->rx_len;
-    ssize_t n = recv(link->fd, &link->rx[link->rx_len], room, 0);
-    if (n == 0) {
-        return ERR_PEER_CLOSED;
+    // Read directly into up to two contiguous spans of the RX ring buffer
+    // (handles wrap boundary without memmove).
+    for (int pass = 0; pass < 2; pass++) {
+        uint8_t *dst = NULL;
+        size_t room = 0;
+        ringbuf_write_span(&link->rx, &dst, &room);
+        if (room == 0) {
+            break;
+        }
+        ssize_t n = recv(link->fd, dst, room, 0);
+        if (n == 0) {
+            return (pass == 0) ? ERR_PEER_CLOSED : link_process_rx(link, handlers);
+        }
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+                break;
+            }
+            return ERR_NET;
+        }
+        ringbuf_commit_write(&link->rx, (size_t)n);
+        ErrCode err = link_process_rx(link, handlers);
+        if (err != ERR_OK) {
+            return err;
+        }
+        if ((size_t)n < room) {
+            break;
+        }
     }
-    if (n < 0) {
-        return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? ERR_OK : ERR_NET;
-    }
-    link->rx_len += (size_t)n;
-    return link_process_rx(link, handlers);
+    return ERR_OK;
 }
 
 // ===========================================================================
@@ -308,7 +367,7 @@ static ErrCode link_queue_hello(Link *link) {
     if (err != ERR_OK) {
         return err;
     }
-    return link_queue_frame(link, encoded, hello_len);
+    return link_queue_frame(link, PROTO_OP_HELLO, encoded, hello_len);
 }
 
 ErrCode link_create(int fd, CryptoRole role, ProtoDirection inbound, const LinkIdentity *identity,
@@ -325,10 +384,11 @@ ErrCode link_create(int fd, CryptoRole role, ProtoDirection inbound, const LinkI
     link->identity = identity;
     link->state = LINK_AWAIT_HELLO;
     link->handshake_deadline_ms = now_ms + LINK_HANDSHAKE_TIMEOUT_MS;
-    link->tx_cap = tx_capacity;
-    ErrCode err = ERR_OUT_OF_MEMORY;
-    link->tx = malloc(tx_capacity);
-    if (link->tx != NULL) {
+    ErrCode err = ringbuf_init(&link->rx, LINK_RX_RING_BYTES);
+    if (err == ERR_OK) {
+        err = ringbuf_init(&link->tx, tx_capacity);
+    }
+    if (err == ERR_OK) {
         err = crypto_session_create(role, &link->crypto);
     }
     if (err == ERR_OK) {
@@ -353,8 +413,8 @@ void link_destroy(Link **link) {
         l->fd = -1;
     }
     crypto_session_destroy(&l->crypto);
-    free(l->tx);
-    l->tx = NULL;
+    ringbuf_destroy(&l->rx);
+    ringbuf_destroy(&l->tx);
     free(l);
     *link = NULL;
 }
@@ -368,11 +428,11 @@ bool link_is_secure(const Link *link) {
 }
 
 bool link_has_pending_tx(const Link *link) {
-    return link->tx_len > 0;
+    return ringbuf_readable(&link->tx) > 0;
 }
 
 size_t link_tx_free(const Link *link) {
-    return link->tx_cap - link->tx_len;
+    return ringbuf_writable(&link->tx);
 }
 
 bool link_handshake_expired(const Link *link, int64_t now_ms) {

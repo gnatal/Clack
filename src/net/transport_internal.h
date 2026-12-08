@@ -10,6 +10,7 @@
 #include <stdatomic.h>
 
 #include "core/queue.h"
+#include "core/slab_ring.h"
 #include "net/link.h"
 #include "net/transport.h"
 
@@ -62,7 +63,9 @@ struct Transport {
     // --- Shared between threads (thread-safe members only) ---
     Queue *commands;
     Queue *events;
-    int wake_read_fd;  // Self-pipe: written by transport_send to interrupt poll().
+    SlabRing *cmd_slab;    // Zero-malloc arena slab for outbound SEND_TEXT bodies.
+    SlabRing *event_slab;  // Zero-malloc arena slab for inbound MESSAGE bodies.
+    int wake_read_fd;      // Self-pipe: written by transport_send to interrupt poll().
     int wake_write_fd;
     atomic_bool should_stop;
     pthread_t thread;

@@ -8,9 +8,9 @@ ErrCode mw_init(MessageWindow *window) {
         return ERR_INVALID_ARG;
     }
     MessageWindow fresh = {0};
-    ErrCode err = arena_init(&fresh.arenas[0], MW_ARENA_BYTES);
+    ErrCode err = arena_init_growable(&fresh.arenas[0], MW_ARENA_INITIAL_BYTES, MW_ARENA_BYTES);
     if (err == ERR_OK) {
-        err = arena_init(&fresh.arenas[1], MW_ARENA_BYTES);
+        err = arena_init_growable(&fresh.arenas[1], MW_ARENA_INITIAL_BYTES, MW_ARENA_BYTES);
     }
     if (err == ERR_OK) {
         fresh.items = calloc(MW_CAPACITY, sizeof(ChatMessage));
@@ -37,6 +37,7 @@ void mw_destroy(MessageWindow *window) {
 void mw_reset(MessageWindow *window, uint64_t channel_id) {
     arena_reset(&window->arenas[0]);
     arena_reset(&window->arenas[1]);
+    window->active_arena = 0;
     window->count = 0;
     window->channel_id = channel_id;
     window->has_older = false;
@@ -63,16 +64,43 @@ int64_t mw_find(const MessageWindow *window, uint64_t id) {
     return (i < window->count && window->items[i].id == id) ? (int64_t)i : -1;
 }
 
+int64_t mw_find_nonce(const MessageWindow *window, uint64_t client_nonce) {
+    if (window == NULL || client_nonce == 0) {
+        return -1;
+    }
+    // Pending entries live at the tail, so scanning backwards is O(1) typically.
+    for (size_t i = window->count; i > 0; i--) {
+        const ChatMessage *msg = &window->items[i - 1u];
+        if (msg->client_nonce == client_nonce) {
+            return (int64_t)(i - 1u);
+        }
+        if (!mw_id_is_pending(msg->id)) {
+            break;
+        }
+    }
+    return -1;
+}
+
 uint64_t mw_first_id(const MessageWindow *window) {
-    return (window->count > 0) ? window->items[0].id : 0u;
+    if (window->count == 0 || mw_id_is_pending(window->items[0].id)) {
+        return 0u;
+    }
+    return window->items[0].id;
 }
 
 uint64_t mw_last_id(const MessageWindow *window) {
-    return (window->count > 0) ? window->items[window->count - 1].id : 0u;
+    // Walk back past any pending optimistic tail entries to find the last
+    // authoritative server id.
+    for (size_t i = window->count; i > 0; i--) {
+        if (!mw_id_is_pending(window->items[i - 1u].id)) {
+            return window->items[i - 1u].id;
+        }
+    }
+    return 0u;
 }
 
-// Drops MW_TRIM_CHUNK messages from one end. Survivors' strings are copied
-// into the spare arena, then the old arena is reset in one call.
+// Drops MW_TRIM_CHUNK messages from one end. Survivors' arena slices are
+// compacted into the spare arena, then the old arena is reset in one O(1) call.
 static void mw_trim(MessageWindow *window, MwTrimSide side) {
     size_t drop = (window->count < MW_TRIM_CHUNK) ? window->count : MW_TRIM_CHUNK;
     size_t first = (side == MW_TRIM_OLDEST) ? drop : 0u;
@@ -82,9 +110,9 @@ static void mw_trim(MessageWindow *window, MwTrimSide side) {
     arena_reset(new_arena);
     for (size_t i = 0; i < keep; i++) {
         ChatMessage msg = window->items[first + i];
-        // Cannot fail: the arena is sized for MW_CAPACITY worst-case messages.
-        msg.author = arena_copy_str(new_arena, msg.author);
-        msg.body = arena_copy_str(new_arena, msg.body);
+        // Compact slices into new_arena (max_capacity guarantees fit).
+        msg.author_slice = arena_push_str(new_arena, arena_slice_str(old_arena, msg.author_slice));
+        msg.body_slice = arena_push_str(new_arena, arena_slice_str(old_arena, msg.body_slice));
         window->items[i] = msg;
     }
     arena_reset(old_arena);
@@ -98,23 +126,48 @@ static void mw_trim(MessageWindow *window, MwTrimSide side) {
 }
 
 static bool mw_is_out_of_range(const MessageWindow *window, uint64_t id) {
-    if (window->count == 0) {
+    uint64_t first = mw_first_id(window);
+    uint64_t last = mw_last_id(window);
+    if (first == 0 || last == 0) {
         return false;
     }
-    bool is_older = id < mw_first_id(window);
-    bool is_newer = id > mw_last_id(window);
+    bool is_older = id < first;
+    bool is_newer = id > last;
     return (is_older && window->has_older) || (is_newer && window->has_newer);
 }
 
 // A message is text, an attachment, or both.
-static bool mw_msg_is_valid(const ChatMessage *msg) {
+static bool mw_input_is_valid(const ChatMessageInput *msg, bool require_id) {
     bool has_content = msg->body.len > 0 || msg->has_attachment;
-    return msg->id != 0 && has_content && msg->body.len <= PROTO_MAX_TEXT_BYTES &&
-           msg->author.len <= PROTO_MAX_NAME_BYTES && msg->body.ptr != NULL;
+    bool id_ok = !require_id || (msg->id != 0 && !mw_id_is_pending(msg->id));
+    return id_ok && has_content && msg->body.len <= PROTO_MAX_TEXT_BYTES &&
+           msg->author.len <= PROTO_MAX_NAME_BYTES &&
+           (msg->body.len == 0 || msg->body.ptr != NULL);
 }
 
-MwInsertResult mw_insert(MessageWindow *window, const ChatMessage *msg, MwTrimSide trim_side) {
-    if (window == NULL || msg == NULL || !mw_msg_is_valid(msg)) {
+static bool mw_build_item(Arena *arena, const ChatMessageInput *in, uint64_t id,
+                          uint64_t client_nonce, MsgDeliveryState delivery, ChatMessage *out) {
+    ChatMessage copy = {0};
+    copy.id = id;
+    copy.client_nonce = client_nonce;
+    copy.delivery = delivery;
+    copy.author_id = in->author_id;
+    copy.author_slice = arena_push_str(arena, in->author);
+    copy.body_slice = arena_push_str(arena, in->body);
+    copy.sent_at_ms = in->sent_at_ms;
+    copy.has_attachment = in->has_attachment;
+    if (in->has_attachment) {
+        copy.attachment = in->attachment;
+    }
+    if (!arena_slice_is_valid(copy.author_slice) || !arena_slice_is_valid(copy.body_slice)) {
+        return false;
+    }
+    *out = copy;
+    return true;
+}
+
+MwInsertResult mw_insert(MessageWindow *window, const ChatMessageInput *msg, MwTrimSide trim_side) {
+    if (window == NULL || msg == NULL || !mw_input_is_valid(msg, true)) {
         return MW_FAILED;
     }
     if (mw_find(window, msg->id) >= 0) {
@@ -130,19 +183,104 @@ MwInsertResult mw_insert(MessageWindow *window, const ChatMessage *msg, MwTrimSi
         }
     }
     Arena *arena = &window->arenas[window->active_arena];
-    ChatMessage copy = *msg;
-    copy.author = arena_copy_str(arena, msg->author);
-    copy.body = arena_copy_str(arena, msg->body);
-    copy.height = 0.0f;
-    copy.height_width = 0.0f;
-    if (copy.author.ptr == NULL || copy.body.ptr == NULL) {
+    ChatMessage item = {0};
+    if (!mw_build_item(arena, msg, msg->id, 0u, MSG_DELIVERY_CONFIRMED, &item)) {
         return MW_FAILED;
     }
     size_t pos = mw_lower_bound(window, msg->id);
     memmove(&window->items[pos + 1], &window->items[pos], (window->count - pos) * sizeof(ChatMessage));
-    window->items[pos] = copy;
+    window->items[pos] = item;
     window->count++;
     return MW_INSERTED;
+}
+
+MwInsertResult mw_insert_pending(MessageWindow *window, uint64_t client_nonce,
+                                 const ChatMessageInput *msg) {
+    if (window == NULL || msg == NULL || client_nonce == 0 || !mw_input_is_valid(msg, false)) {
+        return MW_FAILED;
+    }
+    if (mw_find_nonce(window, client_nonce) >= 0) {
+        return MW_DUPLICATE;
+    }
+    if (window->count >= MW_CAPACITY) {
+        mw_trim(window, MW_TRIM_OLDEST);
+    }
+    uint64_t pending_id = MW_PENDING_ID_BASE + (++window->pending_seq);
+    Arena *arena = &window->arenas[window->active_arena];
+    ChatMessage item = {0};
+    if (!mw_build_item(arena, msg, pending_id, client_nonce, MSG_DELIVERY_PENDING, &item)) {
+        return MW_FAILED;
+    }
+    // pending_id is strictly larger than every existing id: append at tail.
+    window->items[window->count] = item;
+    window->count++;
+    return MW_INSERTED;
+}
+
+bool mw_reconcile_ack(MessageWindow *window, uint64_t client_nonce, uint64_t message_id,
+                      int64_t sent_at_ms) {
+    if (window == NULL || client_nonce == 0 || message_id == 0 || mw_id_is_pending(message_id)) {
+        return false;
+    }
+    int64_t idx = mw_find_nonce(window, client_nonce);
+    if (idx < 0) {
+        return false;
+    }
+    size_t pos = (size_t)idx;
+    ChatMessage item = window->items[pos];
+    // Remove from old tail slot first.
+    memmove(&window->items[pos], &window->items[pos + 1u],
+            (window->count - pos - 1u) * sizeof(ChatMessage));
+    window->count--;
+
+    // If the confirmed PACKET_MESSAGE already arrived, the duplicate pending
+    // placeholder is simply dropped.
+    if (mw_find(window, message_id) >= 0) {
+        return true;
+    }
+    item.id = message_id;
+    item.client_nonce = 0;
+    item.delivery = MSG_DELIVERY_CONFIRMED;
+    item.sent_at_ms = sent_at_ms;
+    item.height = 0.0f;
+    item.height_width = 0.0f;
+
+    // Re-insert into sorted server-id order; arena slices stay valid in place.
+    size_t dst = mw_lower_bound(window, message_id);
+    memmove(&window->items[dst + 1u], &window->items[dst],
+            (window->count - dst) * sizeof(ChatMessage));
+    window->items[dst] = item;
+    window->count++;
+    return true;
+}
+
+bool mw_fail_pending(MessageWindow *window, uint64_t client_nonce) {
+    int64_t idx = mw_find_nonce(window, client_nonce);
+    if (idx < 0) {
+        return false;
+    }
+    ChatMessage *msg = &window->items[idx];
+    msg->delivery = MSG_DELIVERY_FAILED;
+    msg->height = 0.0f;
+    msg->height_width = 0.0f;
+    return true;
+}
+
+void mw_fail_all_pending(MessageWindow *window) {
+    if (window == NULL) {
+        return;
+    }
+    for (size_t i = window->count; i > 0; i--) {
+        ChatMessage *msg = &window->items[i - 1u];
+        if (!mw_id_is_pending(msg->id)) {
+            break;
+        }
+        if (msg->delivery == MSG_DELIVERY_PENDING) {
+            msg->delivery = MSG_DELIVERY_FAILED;
+            msg->height = 0.0f;
+            msg->height_width = 0.0f;
+        }
+    }
 }
 
 void mw_clear_reactions(MessageWindow *window, uint64_t first_id, uint64_t last_id) {

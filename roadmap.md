@@ -191,3 +191,71 @@
 #### Knowledge Documentation
 - `README.md`: Hero benchmark table, 10-second quickstart (`./clackd` + `./clack`), E2EE security guarantees, and Slack migration guide.
 - `SECURITY.md`: Threat model, cryptographic primitives summary, and responsible disclosure policy.
+
+---
+
+### Part 13: OS Memory Footprint & Cold-Start Polish
+
+#### Goals
+- Push Clack's own CPU heap (`DefaultMallocZone` / private dirty RAM) down from `~26 MB` to `< 10 MB` and trim macOS cold-start latency below `< 150 ms`.
+- Document honest, reproducible per-OS memory metrics (separating OS/GPU unified-memory driver overhead from Clack's own CPU heap) across macOS (Apple Silicon), Linux (Wayland/X11), and Windows (Win32/D3D11).
+
+#### Observed Baseline (macOS Apple Silicon — Measured Live)
+| Metric | Slack (6 processes) | Clack (1 process) | Notes |
+| :--- | :--- | :--- | :--- |
+| **Total RSS (`ps`)** | `536.3 MB` | `101.9 MB` | `5.3×` smaller; includes shared OS frameworks |
+| **Activity Monitor `MEM` (`phys_footprint`)** | `~800.3 MB` | `~293 MB` | Includes `~220–286 MB` Apple Silicon Metal + Retina `IOSurface` GPU tax on both apps |
+| **Non-GPU / App CPU Heap** | `~514 MB` (Chromium + V8 + DOM) | `~26 MB` (`DefaultMallocZone`, `0%` frag) | **`~20×` smaller**; Clack `MessageWindow` arenas use `128 KiB` for 50k messages |
+| **Idle CPU** | `~3.2%` | `0.0%` | Event-driven `SDL_WaitEventTimeout(-1)` |
+| **Cold Start to Interactive UI** | `2 – 5 seconds` | `~180 ms` | Cocoa + Metal init floor on macOS; `< 70 ms` expected on Linux |
+
+#### Tests
+- **Memory Profiling:** Run `vmmap --summary` / `footprint` (macOS), `/proc/self/smaps_rollup` PSS/RSS (Linux), and Process Working Set / Private Bytes (Windows) after loading 50,000 messages; verify Clack's own CPU heap stays `< 10 MB` on all platforms and total RSS stays `< 15 MB` on Linux.
+- **Cold-Start Benchmark:** Run `./clack --bench-startup --no-keychain` across macOS, Linux, and Windows and verify cold start stays `< 150 ms` (target `< 70 ms` on Linux).
+
+#### Tasks
+1. **Shared Font Handles (`TTF_CopyFont`):** Replace 5 separate `TTF_OpenFont` calls on the system font (e.g., `7.5 MB` `SFNS.ttf` × 5) with a single opened base font cloned via `TTF_CopyFont` for each UI size/weight.
+2. **Dynamic `Directory` Tables:** Replace fixed upfront allocations (`DIR_MAX_USERS = 4096`, `DIR_MAX_MEMBERSHIPS = 32768`, `~3.5 MB` at startup) with small initial growable arrays so small workspaces consume kilobytes instead of megabytes.
+3. **Compact Reaction Storage & Right-Sized Clay Caps:** Move `MsgReaction reactions[20]` out of inline `ChatMessage` structs (`~880 KB` saved per 1,000-message window) into an on-demand reaction pool, and tune `CLAY_MAX_ELEMENTS` / `CLAY_MAX_MEASURE_WORDS` to match virtualized viewport needs.
+4. **Lazy FFmpeg Loading (`dlopen` / `LoadLibrary`):** Defer loading `libavformat`, `libavcodec`, `libswscale`, `libswresample`, and their ~20+ transitive codec dylibs until the user first views media or joins a call, cutting dyld launch overhead and idle RSS.
+5. **Per-OS Benchmark Harness:** Extend `--bench-startup` to report both `RSS` and `phys_footprint` / private dirty CPU heap (`task_vm_info` on macOS, `smaps_rollup` on Linux, `GetProcessMemoryInfo` on Windows) for transparent README comparisons.
+
+#### Knowledge Documentation
+- `documentation/benchmarks.md`: Reproducible methodology and side-by-side macOS, Linux, and Windows measurements separating CPU heap, shared libraries, and unified GPU swapchain memory.
+
+#### Next Steps
+- *Observation:* On Apple Silicon macOS, Metal + 2× Retina `IOSurface` buffers impose an unavoidable `~220 MB` GPU `phys_footprint` floor on every GPU-accelerated window (as seen in Slack's `286 MB` GPU Helper alone). Always report **both** CPU heap / Linux RSS and macOS `phys_footprint` in public benchmarks so systems engineers can verify every number themselves.
+
+---
+
+### Part 13: OS Memory Footprint & Cold-Start Polish
+
+#### Goals
+- Push Clack's own CPU heap (`DefaultMallocZone` / private dirty RAM) down from `~26 MB` to `< 10 MB` and trim macOS cold-start latency below `< 150 ms`.
+- Document honest, reproducible per-OS memory metrics (separating OS/GPU unified-memory driver overhead from Clack's own CPU heap) across macOS (Apple Silicon), Linux (Wayland/X11), and Windows (Win32/D3D11).
+
+#### Observed Baseline (macOS Apple Silicon — Measured Live)
+| Metric | Slack (6 processes) | Clack (1 process) | Notes |
+| :--- | :--- | :--- | :--- |
+| **Total RSS (`ps`)** | `536.3 MB` | `101.9 MB` | `5.3×` smaller; includes shared OS frameworks |
+| **Activity Monitor `MEM` (`phys_footprint`)** | `~800.3 MB` | `~293 MB` | Includes `~220–286 MB` Apple Silicon Metal + Retina `IOSurface` GPU tax on both apps |
+| **Non-GPU / App CPU Heap** | `~514 MB` (Chromium + V8 + DOM) | `~26 MB` (`DefaultMallocZone`, `0%` frag) | **`~20×` smaller**; Clack `MessageWindow` arenas use `128 KiB` for 50k messages |
+| **Idle CPU** | `~3.2%` | `0.0%` | Event-driven `SDL_WaitEventTimeout(-1)` |
+| **Cold Start to Interactive UI** | `2 – 5 seconds` | `~180 ms` | Cocoa + Metal init floor on macOS; `< 70 ms` expected on Linux |
+
+#### Tests
+- **Memory Profiling:** Run `vmmap --summary` / `footprint` (macOS), `/proc/self/smaps_rollup` PSS/RSS (Linux), and Process Working Set / Private Bytes (Windows) after loading 50,000 messages; verify Clack's own CPU heap stays `< 10 MB` on all platforms and total RSS stays `< 15 MB` on Linux.
+- **Cold-Start Benchmark:** Run `./clack --bench-startup --no-keychain` across macOS, Linux, and Windows and verify cold start stays `< 150 ms` (target `< 70 ms` on Linux).
+
+#### Tasks
+1. **Shared Font Handles (`TTF_CopyFont`):** Replace 5 separate `TTF_OpenFont` calls on the system font (e.g., `7.5 MB` `SFNS.ttf` × 5) with a single opened base font cloned via `TTF_CopyFont` for each UI size/weight.
+2. **Dynamic `Directory` Tables:** Replace fixed upfront allocations (`DIR_MAX_USERS = 4096`, `DIR_MAX_MEMBERSHIPS = 32768`, `~3.5 MB` at startup) with small initial growable arrays so small workspaces consume kilobytes instead of megabytes.
+3. **Compact Reaction Storage & Right-Sized Clay Caps:** Move `MsgReaction reactions[20]` out of inline `ChatMessage` structs (`~880 KB` saved per 1,000-message window) into an on-demand reaction pool, and tune `CLAY_MAX_ELEMENTS` / `CLAY_MAX_MEASURE_WORDS` to match virtualized viewport needs.
+4. **Lazy FFmpeg Loading (`dlopen` / `LoadLibrary`):** Defer loading `libavformat`, `libavcodec`, `libswscale`, `libswresample`, and their ~20+ transitive codec dylibs until the user first views media or joins a call, cutting dyld launch overhead and idle RSS.
+5. **Per-OS Benchmark Harness:** Extend `--bench-startup` to report both `RSS` and `phys_footprint` / private dirty CPU heap (`task_vm_info` on macOS, `smaps_rollup` on Linux, `GetProcessMemoryInfo` on Windows) for transparent README comparisons.
+
+#### Knowledge Documentation
+- `documentation/benchmarks.md`: Reproducible methodology and side-by-side macOS, Linux, and Windows measurements separating CPU heap, shared libraries, and unified GPU swapchain memory.
+
+#### Next Steps
+- *Observation:* On Apple Silicon macOS, Metal + 2× Retina `IOSurface` buffers impose an unavoidable `~220 MB` GPU `phys_footprint` floor on every GPU-accelerated window (as seen in Slack's `286 MB` GPU Helper alone). Always report **both** CPU heap / Linux RSS and macOS `phys_footprint` in public benchmarks so systems engineers can verify every number themselves.

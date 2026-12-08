@@ -71,6 +71,7 @@ typedef struct {
     const char *font_path;        // Borrowed from argv; may be NULL.
     const char *screenshot_path;  // Borrowed from argv; may be NULL.
     uint32_t bench_frames;        // > 0: render this many frames back to back, report, exit.
+    bool bench_startup;           // Render first frame, log cold-start latency, exit (Part 7).
     // Part 5. Without the keychain, session tokens live in memory only and
     // every start asks for the password again.
     bool use_keychain;
@@ -262,6 +263,7 @@ typedef struct {
     Directory dir;
     uint64_t active_channel_id;  // 0 = none yet.
     MessageWindow window;        // Loaded slice of the active channel.
+    uint64_t next_client_nonce;  // Monotonic non-zero nonce for optimistic sends (Part 7).
     uint32_t page_request_id;
     bool is_page_pending;
     bool should_scroll_to_bottom;

@@ -142,14 +142,15 @@ static float chat_feed_estimate(const ChatMessage *msg, bool has_header, float w
         text_width = 50.0f;
     }
     float height = 3.0f;
-    if (msg->body.len > 0) {
+    size_t body_len = msg->body_slice.len;
+    if (body_len > 0) {
         float chars_per_line = text_width / FEED_EST_CHAR_WIDTH;
-        float lines = 1.0f + (float)msg->body.len / chars_per_line;
+        float lines = 1.0f + (float)body_len / chars_per_line;
         height += floorf(lines) * FEED_EST_LINE;
     }
     if (msg->has_attachment) {
         AttGeometry g = chat_feed_att_geometry(&msg->attachment, width);
-        height += chat_feed_att_height(&g) + ((msg->body.len > 0) ? FEED_ROW_GAP : 0.0f);
+        height += chat_feed_att_height(&g) + ((body_len > 0) ? FEED_ROW_GAP : 0.0f);
     }
     if (msg->reaction_count > 0) {
         height += CHIP_H + FEED_ROW_GAP;  // Usually one line of chips.
@@ -207,7 +208,8 @@ static StrSlice chat_feed_format_time(Arena *frame, int64_t sent_at_ms) {
 static void chat_feed_header(const AppState *state, const ChatMessage *msg, Arena *frame) {
     bool is_self = msg->author_id == state->self_user_id;
     const DirUser *user = dir_find_user(&state->dir, msg->author_id);
-    StrSlice label = (user != NULL) ? str_from_cstr(dir_user_label(user)) : msg->author;
+    StrSlice label = (user != NULL) ? str_from_cstr(dir_user_label(user))
+                                    : mw_msg_author(&state->window, msg);
     CLAY({.layout = {.childGap = 8, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
         avatar_view(state, user, FEED_AVATAR_SIZE, false, frame);
         CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
@@ -228,6 +230,19 @@ static void chat_feed_header(const AppState *state, const ChatMessage *msg, Aren
                 .fontId = FONT_ID_SMALL,
                 .fontSize = FONT_SIZE_SMALL,
                 .textColor = THEME_TEXT_DIM,
+            }));
+        }
+        if (msg->delivery == MSG_DELIVERY_PENDING) {
+            CLAY_TEXT(CLAY_STRING("Sending..."), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_TEXT_DIM,
+            }));
+        } else if (msg->delivery == MSG_DELIVERY_FAILED) {
+            CLAY_TEXT(CLAY_STRING("Failed to send"), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_STATUS_ERROR,
             }));
         }
     }
@@ -489,12 +504,14 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
         if (has_header) {
             chat_feed_header(state, msg, frame);
         }
-        if (msg->body.len > 0) {
+        StrSlice body = mw_msg_body(&state->window, msg);
+        if (body.len > 0) {
             size_t sel_start = 0;
             size_t sel_end = 0;
-            selection_range(&state->selection, msg->id, msg->body.len, &sel_start, &sel_end);
-            rich_view_body(state, CLAY_IDI(CHAT_FEED_BODY_ID, (uint32_t)index), msg->body,
-                           chat_feed_text_width(width), THEME_TEXT, sel_start, sel_end, frame);
+            selection_range(&state->selection, msg->id, body.len, &sel_start, &sel_end);
+            Clay_Color body_color = (msg->delivery == MSG_DELIVERY_PENDING) ? THEME_TEXT_DIM : THEME_TEXT;
+            rich_view_body(state, CLAY_IDI(CHAT_FEED_BODY_ID, (uint32_t)index), body,
+                           chat_feed_text_width(width), body_color, sel_start, sel_end, frame);
         }
         if (msg->has_attachment) {
             chat_feed_attachment(state, msg, (uint32_t)index, width, frame);
@@ -503,7 +520,8 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
             chat_feed_reactions(state, msg, (uint32_t)index, width, frame);
         }
         bool is_reacting_here = state->is_picker_open && state->picker_message_id == msg->id;
-        if ((is_hovered || is_reacting_here) && state->modal == MODAL_NONE) {
+        if ((is_hovered || is_reacting_here) && state->modal == MODAL_NONE &&
+            msg->delivery == MSG_DELIVERY_CONFIRMED) {
             chat_feed_add_reaction((uint32_t)index);
         }
     }
@@ -731,15 +749,16 @@ FeedTextHit ui_feed_text_hit(const AppState *state, float x, float y, bool shoul
     if (!has_body || y < body.y) {
         return hit;  // Header or above the text: the start.
     }
+    StrSlice msg_body = mw_msg_body(&state->window, msg);
     if (y >= body.y + body.height) {
-        hit.offset = (uint32_t)msg->body.len;  // Below it (attachments, reactions): the end.
+        hit.offset = (uint32_t)msg_body.len;  // Below it (attachments, reactions): the end.
         return hit;
     }
-    const RichLayout *layout = rich_view_layout(state, msg->body, chat_feed_text_width(chat_feed_width()), true,
+    const RichLayout *layout = rich_view_layout(state, msg_body, chat_feed_text_width(chat_feed_width()), true,
                                                 frame);
     if (layout != NULL) {
         RichStyle style = rich_view_style(state, true);
-        hit.offset = (uint32_t)rich_text_offset_at(layout, msg->body, x - body.x, y - body.y, &style);
+        hit.offset = (uint32_t)rich_text_offset_at(layout, msg_body, x - body.x, y - body.y, &style);
     }
     return hit;
 }

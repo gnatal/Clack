@@ -4,10 +4,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "ui/app.h"
+#include "ui/app_internal.h"
 #include "ui/rich_view.h"
 
 // ===========================================================================
@@ -129,6 +131,20 @@ static void app_modal_cycle_focus(AppState *state, bool is_backwards) {
     app_modal_focus(state, (state->modal_focus + step) % count);
 }
 
+static int64_t app_input_wall_clock_ms(void) {
+    struct timespec ts = {0};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
+}
+
+static uint64_t app_next_nonce(AppState *state) {
+    state->next_client_nonce++;
+    if (state->next_client_nonce == 0) {
+        state->next_client_nonce = 1u;
+    }
+    return state->next_client_nonce;
+}
+
 static void app_send_input(AppState *state) {
     StrSlice text = input_edit_trimmed(&state->input);
     const DirChannel *channel = app_active_channel(state);
@@ -139,17 +155,25 @@ static void app_send_input(AppState *state) {
         app_notice(state, "Not connected: your message was kept in the input box.");
         return;
     }
-    // Not shown locally until the hub echoes it back with its id: the hub's
-    // order is the only order, so every client sees the same feed.
-    NetCommand cmd = {0};
-    ErrCode err = net_command_make_send_text(channel->id, text, &cmd);
-    if (err == ERR_OK) {
-        err = transport_send(state->transport, &cmd);
-    }
+    // Optimistic local send (Part 7): assign a client_nonce, send via zero-malloc
+    // SlabRing, and render locally immediately. The server MESSAGE_ACK frame
+    // reconciles the authoritative server message_id and timestamp asynchronously.
+    uint64_t nonce = app_next_nonce(state);
+    ErrCode err = transport_send_text(state->transport, channel->id, nonce, text);
     if (err != ERR_OK) {
-        net_command_release(&cmd);
         app_notice(state, "Could not send message (%s).", err_str(err));
         return;
+    }
+    if (!state->window.has_newer) {
+        static char display[PROTO_MAX_TEXT_BYTES];  // UI thread only.
+        const DirUser *self = dir_find_user(&state->dir, state->self_user_id);
+        ChatMessageInput pending = {0};
+        pending.author_id = state->self_user_id;
+        pending.author = (self != NULL) ? str_from_cstr(self->name)
+                                        : str_from_cstr(state->config.user_name);
+        pending.body = app_display_text(text, display, sizeof(display));
+        pending.sent_at_ms = app_input_wall_clock_ms();
+        mw_insert_pending(&state->window, nonce, &pending);
     }
     input_edit_clear(&state->input);
     state->autocomplete_dismissed_at = SIZE_MAX;
@@ -628,7 +652,7 @@ void app_select_begin(AppState *state, uint64_t message_id, uint32_t offset, uin
     if (state->is_picker_open) {
         app_emoji_close_picker(state);
     }
-    StrSlice body = state->window.items[row].body;
+    StrSlice body = mw_msg_body(&state->window, &state->window.items[row]);
     size_t start = offset;
     size_t end = offset;
     if (clicks == 2) {

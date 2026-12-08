@@ -20,9 +20,10 @@ static void fuzz_check_slice(ByteSlice outer, const void *ptr, size_t len) {
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     ByteSlice input = {data, size};
+    ProtoFrameHeader hdr = {0};
     ByteSlice payload = {0};
     size_t consumed = 0;
-    if (proto_frame_parse(input, &payload, &consumed) == ERR_OK && consumed > size) {
+    if (proto_frame_parse(input, &hdr, &payload, &consumed) == ERR_OK && consumed > size) {
         __builtin_trap();
     }
     ProtoHello hello = {0};

@@ -4,9 +4,9 @@
 #include "test_util.h"
 #include "ui/message_window.h"
 
-static ChatMessage msg_with_id(uint64_t id, char *buf, size_t cap) {
+static ChatMessageInput msg_with_id(uint64_t id, char *buf, size_t cap) {
     snprintf(buf, cap, "message %llu", (unsigned long long)id);
-    ChatMessage m = {0};
+    ChatMessageInput m = {0};
     m.id = id;
     m.author_id = 1;
     m.author = str_from_cstr("alice");
@@ -16,7 +16,7 @@ static ChatMessage msg_with_id(uint64_t id, char *buf, size_t cap) {
 
 static MwInsertResult put(MessageWindow *w, uint64_t id, MwTrimSide side) {
     char buf[48];
-    ChatMessage m = msg_with_id(id, buf, sizeof(buf));
+    ChatMessageInput m = msg_with_id(id, buf, sizeof(buf));
     return mw_insert(w, &m, side);
 }
 
@@ -39,8 +39,9 @@ static void test_sorted_insert_and_dedupe(void) {
     CHECK(put(&w, 20, MW_TRIM_OLDEST) == MW_DUPLICATE);
     CHECK(w.count == 3 && is_sorted(&w) && mw_first_id(&w) == 10 && mw_last_id(&w) == 30);
     CHECK(mw_find(&w, 30) == 2 && mw_find(&w, 31) == -1);
-    // Strings are copied: the caller's buffer may go away.
-    CHECK(str_equals(w.items[0].body, str_from_cstr("message 10")));
+    // Strings are copied as ArenaSlices: the caller's buffer may go away.
+    CHECK(str_equals(mw_msg_body(&w, &w.items[0]), str_from_cstr("message 10")));
+    CHECK(str_equals(mw_msg_author(&w, &w.items[0]), str_from_cstr("alice")));
     mw_destroy(&w);
 }
 
@@ -71,8 +72,8 @@ static void test_trim_oldest_when_appending(void) {
     CHECK(w.has_older && !w.has_newer);
     CHECK(w.count == MW_CAPACITY - MW_TRIM_CHUNK + 1);
     CHECK(mw_first_id(&w) == MW_TRIM_CHUNK + 1 && mw_last_id(&w) == MW_CAPACITY + 1);
-    // Survivors' strings were moved to the other arena intact.
-    CHECK(str_equals(w.items[0].body, str_from_cstr("message 251")));
+    // Survivors' slices were moved to the other arena intact.
+    CHECK(str_equals(mw_msg_body(&w, &w.items[0]), str_from_cstr("message 251")));
     CHECK(is_sorted(&w));
     mw_destroy(&w);
 }
@@ -131,12 +132,58 @@ static void test_reactions_replace_and_cap(void) {
     mw_destroy(&w);
 }
 
+static void test_optimistic_send_and_ack_reconcile(void) {
+    MessageWindow w = {0};
+    CHECK(mw_init(&w) == ERR_OK);
+    mw_reset(&w, 1);
+    CHECK(put(&w, 10, MW_TRIM_OLDEST) == MW_INSERTED);
+
+    // Send two optimistic messages before server ACKs arrive.
+    ChatMessageInput p1 = {.author_id = 1, .author = str_from_cstr("alice"),
+                           .body = str_from_cstr("first optimistic"), .sent_at_ms = 1000};
+    ChatMessageInput p2 = {.author_id = 1, .author = str_from_cstr("alice"),
+                           .body = str_from_cstr("second optimistic"), .sent_at_ms = 1001};
+    CHECK(mw_insert_pending(&w, 1001u, &p1) == MW_INSERTED);
+    CHECK(mw_insert_pending(&w, 1001u, &p1) == MW_DUPLICATE);
+    CHECK(mw_insert_pending(&w, 1002u, &p2) == MW_INSERTED);
+    CHECK(w.count == 3);
+    CHECK(mw_last_id(&w) == 10);  // Confirmed watermark ignores pending items.
+    CHECK(w.items[1].delivery == MSG_DELIVERY_PENDING && w.items[1].client_nonce == 1001u);
+
+    // A peer's confirmed message (id 11) arrives while ours are still in flight.
+    CHECK(put(&w, 11, MW_TRIM_OLDEST) == MW_INSERTED);
+    CHECK(w.count == 4 && w.items[1].id == 11 && mw_last_id(&w) == 11);
+
+    // Reconcile first optimistic send -> authoritative id 12.
+    CHECK(mw_reconcile_ack(&w, 1001u, 12u, 2000));
+    CHECK(w.count == 4 && is_sorted(&w));
+    CHECK(w.items[2].id == 12u && w.items[2].delivery == MSG_DELIVERY_CONFIRMED);
+    CHECK(w.items[2].client_nonce == 0 && w.items[2].sent_at_ms == 2000);
+    CHECK(str_equals(mw_msg_body(&w, &w.items[2]), str_from_cstr("first optimistic")));
+    // Echoed PACKET_MESSAGE for id 12 must deduplicate cleanly.
+    CHECK(put(&w, 12u, MW_TRIM_OLDEST) == MW_DUPLICATE);
+
+    // If PACKET_MESSAGE for id 13 arrives BEFORE ACK for nonce 1002, reconcile drops duplicate.
+    CHECK(put(&w, 13u, MW_TRIM_OLDEST) == MW_INSERTED);
+    CHECK(w.count == 5);
+    CHECK(mw_reconcile_ack(&w, 1002u, 13u, 2001));
+    CHECK(w.count == 4 && is_sorted(&w) && mw_last_id(&w) == 13u);
+
+    // Pending send failure marks entry MSG_DELIVERY_FAILED.
+    CHECK(mw_insert_pending(&w, 1003u, &p1) == MW_INSERTED);
+    CHECK(mw_fail_pending(&w, 1003u));
+    int64_t fidx = mw_find_nonce(&w, 1003u);
+    CHECK(fidx >= 0 && w.items[fidx].delivery == MSG_DELIVERY_FAILED);
+    mw_destroy(&w);
+}
+
 static void test_rejects_invalid(void) {
     MessageWindow w = {0};
     CHECK(mw_init(&w) == ERR_OK);
-    ChatMessage m = {0};
+    ChatMessageInput m = {0};
     CHECK(mw_insert(&w, &m, MW_TRIM_OLDEST) == MW_FAILED);  // id 0, empty body.
     CHECK(mw_insert(NULL, &m, MW_TRIM_OLDEST) == MW_FAILED);
+    CHECK(mw_insert_pending(&w, 0, &m) == MW_FAILED);
     mw_destroy(&w);
 }
 
@@ -147,6 +194,7 @@ int main(void) {
     RUN_TEST(test_trim_newest_when_prepending);
     RUN_TEST(test_many_trims_stay_bounded);
     RUN_TEST(test_reactions_replace_and_cap);
+    RUN_TEST(test_optimistic_send_and_ack_reconcile);
     RUN_TEST(test_rejects_invalid);
     return test_finish("message_window");
 }

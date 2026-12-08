@@ -150,6 +150,9 @@ static ErrCode player_open_audio(MediaPlayer *p) {
         swr_init(p->swr) < 0) {
         return ERR_UNSUPPORTED_FORMAT;
     }
+    if ((SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) == 0) {
+        SDL_InitSubSystem(SDL_INIT_AUDIO);
+    }
     SDL_AudioSpec spec = {.format = SDL_AUDIO_S16, .channels = 2, .freq = PLAYER_RATE};
     p->audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     if (p->audio == NULL) {

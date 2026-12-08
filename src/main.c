@@ -5,6 +5,11 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <time.h>
+
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
 
 #include "cli.h"
 #include "core/arena.h"
@@ -25,7 +30,9 @@
 #define CLAY_MAX_ELEMENTS      8192
 #define CLAY_MAX_MEASURE_WORDS 32768
 #define SCROLL_SPEED           40.0f
-#define IDLE_WAIT_MS           1000
+// True event-driven sleep: block indefinitely until SDL input or SDL_PushEvent
+// from network/storage/media threads arrives (0.0% idle CPU, Part 7).
+#define IDLE_WAIT_MS           (-1)
 // While a video plays: often enough for 60 fps pictures and a smooth bar.
 #define PLAYBACK_WAIT_MS       5
 // Emoji still waiting for the per-frame rasterization budget.
@@ -57,6 +64,7 @@ typedef struct {
     Uint64 last_frame_ns;
     Uint64 screenshot_at_ms;  // 0 = no screenshot requested.
     uint32_t frames_rendered;
+    int64_t startup_start_ns;  // Monotonic clock captured at entry of main().
     Uint64 bench_start_ns;
     Uint64 bench_work_ns;  // Layout + draw submission, excluding present.
     bool has_glyph_backlog;  // The last frame skipped emoji (raster budget).
@@ -311,8 +319,35 @@ static void main_handle_event(MainCtx *m, const SDL_Event *event) {
     app_handle_sdl_event(m->app, event);
 }
 
-// --bench-frames: report once the requested number of frames is drawn.
+static int64_t main_monotonic_ns(void) {
+    struct timespec ts = {0};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+}
+
+static double main_rss_mb(void) {
+#if defined(__APPLE__)
+    struct mach_task_basic_info info = {0};
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) {
+        return (double)info.resident_size / (1024.0 * 1024.0);
+    }
+#endif
+    return 0.0;
+}
+
+// --bench-frames / --bench-startup: report timings and exit.
 static void main_bench_tick(MainCtx *m) {
+    if (m->app->config.bench_startup && m->frames_rendered == 1) {
+        double startup_ms = (double)(main_monotonic_ns() - m->startup_start_ns) / 1e6;
+        GlyphAtlasStats atlas = glyph_atlas_stats(ui_text_atlas(m->text));
+        LOG_INFO("bench-startup: cold-start to interactive UI = %.2f ms, RSS = %.2f MB, "
+                 "atlas draw_calls=%llu quads=%llu text_glyphs=%llu",
+                 startup_ms, main_rss_mb(), (unsigned long long)atlas.draw_calls,
+                 (unsigned long long)atlas.quads, (unsigned long long)atlas.text_glyphs_baked);
+        m->app->should_quit = true;
+        return;
+    }
     uint32_t target = m->app->config.bench_frames;
     if (target == 0) {
         return;
@@ -334,8 +369,9 @@ static void main_bench_tick(MainCtx *m) {
              (unsigned long long)stats.hits, (unsigned long long)stats.misses,
              (unsigned long long)stats.evictions, stats.count);
     GlyphAtlasStats atlas = glyph_atlas_stats(ui_text_atlas(m->text));
-    LOG_INFO("bench: glyph atlas rasterized=%llu cells=%u, %.1f draw calls and %.1f quads per frame",
-             (unsigned long long)atlas.rasterized, (unsigned)atlas.cells_used,
+    LOG_INFO("bench: glyph atlas rasterized=%llu text_glyphs=%llu cells=%u, %.1f draw calls and %.1f quads per frame",
+             (unsigned long long)atlas.rasterized, (unsigned long long)atlas.text_glyphs_baked,
+             (unsigned)atlas.cells_used,
              (double)atlas.draw_calls / (double)m->frames_rendered,
              (double)atlas.quads / (double)m->frames_rendered);
     const MessageWindow *window = &m->app->window;
@@ -344,30 +380,43 @@ static void main_bench_tick(MainCtx *m) {
     m->app->should_quit = true;
 }
 
+static int main_min_wait_ms(int current, int candidate) {
+    if (candidate < 0) {
+        return current;
+    }
+    if (current < 0 || candidate < current) {
+        return candidate;
+    }
+    return current;
+}
+
 static void main_run_loop(MainCtx *m) {
     m->last_frame_ns = SDL_GetTicksNS();
     while (!m->app->should_quit) {
-        // Sleep until input or network activity: an idle chat costs ~0% CPU.
+        // Pure event-driven sleep (Part 7): block indefinitely (-1) when idle
+        // so the process sits at 0.0% CPU, waking immediately via SDL_PushEvent
+        // when the network/storage/media threads enqueue frames or input occurs.
         int wait_ms = (m->screenshot_at_ms != 0) ? 50 : IDLE_WAIT_MS;
         bool has_work = m->app->needs_redraw || m->app->has_backlog;
         if (app_media_is_animating(m->app) || app_call_is_animating(m->app)) {
-            wait_ms = PLAYBACK_WAIT_MS;  // Keep the clock and pictures moving.
+            wait_ms = main_min_wait_ms(wait_ms, PLAYBACK_WAIT_MS);
         }
         // Animated emotes on screen: sleep exactly until the next frame of
         // the soonest one changes (still emotes cost nothing).
         uint32_t emote_wait = app_emoji_next_frame_ms(m->app);
         Uint64 emote_due_ms = (emote_wait == UINT32_MAX) ? UINT64_MAX : SDL_GetTicks() + emote_wait;
-        if (emote_wait < (uint32_t)wait_ms) {
-            wait_ms = (int)emote_wait;
+        if (emote_wait != UINT32_MAX) {
+            int bounded = (emote_wait > 60000u) ? 60000 : (int)emote_wait;
+            wait_ms = main_min_wait_ms(wait_ms, bounded);
         }
         if (m->has_glyph_backlog) {
-            wait_ms = GLYPH_BACKLOG_WAIT_MS;
+            wait_ms = main_min_wait_ms(wait_ms, GLYPH_BACKLOG_WAIT_MS);
         }
         bool is_drag_scrolling = main_update_drag(m);
-        if (is_drag_scrolling && wait_ms > DRAG_SCROLL_WAIT_MS) {
-            wait_ms = DRAG_SCROLL_WAIT_MS;
+        if (is_drag_scrolling) {
+            wait_ms = main_min_wait_ms(wait_ms, DRAG_SCROLL_WAIT_MS);
         }
-        if (m->app->config.bench_frames > 0 || has_work) {
+        if (m->app->config.bench_frames > 0 || m->app->config.bench_startup || has_work) {
             wait_ms = 0;
         }
         SDL_Event event;
@@ -377,6 +426,9 @@ static void main_run_loop(MainCtx *m) {
                 main_handle_event(m, &event);
             }
         }
+        // Clear wake coalescing BEFORE draining queues (seq_cst): any frame
+        // pushed by the network thread after we inspect the queue is guaranteed
+        // to see g_wake_pending == false and push a fresh SDL_PushEvent.
         atomic_store(&g_wake_pending, false);
         app_drain_events(m->app);
         bool is_animation_due = m->has_glyph_backlog || SDL_GetTicks() >= emote_due_ms ||
@@ -394,13 +446,9 @@ static void main_run_loop(MainCtx *m) {
 }
 
 static ErrCode main_init(MainCtx *m, AppConfig *config) {
-    if (crypto_init() != ERR_OK || !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) || !TTF_Init()) {
+    if (crypto_init() != ERR_OK || !SDL_Init(SDL_INIT_VIDEO) || !TTF_Init()) {
         LOG_ERROR("initialisation failed: %s", SDL_GetError());
         return ERR_IO;
-    }
-    // Camera is optional so headless / webcam-less machines still launch cleanly.
-    if (!SDL_InitSubSystem(SDL_INIT_CAMERA)) {
-        LOG_WARN("camera subsystem unavailable: %s", SDL_GetError());
     }
     media_init();
     g_wake_event_type = SDL_RegisterEvents(1);
@@ -460,12 +508,14 @@ static void main_shutdown(MainCtx *m) {
 }
 
 int main(int argc, char **argv) {
+    int64_t startup_start_ns = main_monotonic_ns();
     AppConfig config = {0};
     CliResult cli = cli_parse(argc, argv, &config);
     if (cli != CLI_RUN) {
         return (cli == CLI_EXIT_OK) ? EXIT_SUCCESS : 2;
     }
     MainCtx ctx = {0};
+    ctx.startup_start_ns = startup_start_ns;
     ErrCode err = main_init(&ctx, &config);
     if (err == ERR_OK) {
         main_run_loop(&ctx);

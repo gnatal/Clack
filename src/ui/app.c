@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/endian.h"
 #include "core/log.h"
 #include "core/unicode.h"
 #include "db/db.h"
@@ -206,7 +207,7 @@ static void app_show_message(AppState *state, const NetEvent *evt, bool was_at_b
         return;
     }
     static char display[PROTO_MAX_TEXT_BYTES];  // UI thread only.
-    ChatMessage msg = {0};
+    ChatMessageInput msg = {0};
     msg.id = evt->data.message.message_id;
     msg.author_id = evt->data.message.author_id;
     msg.author = app_user_name(state, msg.author_id);
@@ -218,6 +219,14 @@ static void app_show_message(AppState *state, const NetEvent *evt, bool was_at_b
     if (mw_insert(window, &msg, MW_TRIM_OLDEST) == MW_INSERTED && was_at_bottom) {
         state->should_scroll_to_bottom = true;
     }
+}
+
+static void app_on_message_ack(AppState *state, const NetEvent *evt) {
+    if (evt->data.message_ack.channel_id != state->active_channel_id) {
+        return;
+    }
+    mw_reconcile_ack(&state->window, evt->data.message_ack.client_nonce,
+                     evt->data.message_ack.message_id, evt->data.message_ack.sent_at_ms);
 }
 
 static void app_on_message(AppState *state, const NetEvent *evt) {
@@ -306,6 +315,7 @@ static void app_on_disconnected(AppState *state, const NetEvent *evt) {
     for (size_t i = 0; i < state->dir.user_count; i++) {
         state->dir.users[i].is_online = false;
     }
+    mw_fail_all_pending(&state->window);
     if (will_retry) {
         app_notice(state, "Connection lost (%s). Reconnecting...", err_str(evt->data.disconnected.reason));
     }
@@ -345,9 +355,13 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
                                              evt->data.member.user_id));
         break;
     case NET_EVT_MESSAGE:      app_on_message(state, evt); break;
+    case NET_EVT_MESSAGE_ACK:  app_on_message_ack(state, evt); break;
     case NET_EVT_SYNC_DONE:    app_on_sync_done(state, evt); break;
     case NET_EVT_SERVER_ERROR: app_on_server_error(state, evt); break;
     case NET_EVT_SEND_FAILED:
+        if (evt->data.send_failed.client_nonce != 0) {
+            mw_fail_pending(&state->window, evt->data.send_failed.client_nonce);
+        }
         app_notice(state, "Not sent: %s.", err_str(evt->data.send_failed.reason));
         break;
     case NET_EVT_DISCONNECTED:
@@ -378,7 +392,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
 static void app_merge_page(AppState *state, const StorePage *page, MwTrimSide side) {
     static char display[PROTO_MAX_TEXT_BYTES];  // UI thread only.
     for (uint32_t i = 0; i < page->count; i++) {
-        ChatMessage msg = {0};
+        ChatMessageInput msg = {0};
         msg.id = page->rows[i].id;
         msg.author_id = page->rows[i].author_id;
         msg.author = store_page_author(page, i);
@@ -686,6 +700,15 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
     ErrCode err = dir_init(&state->dir);
     if (err == ERR_OK) {
         err = mw_init(&state->window);
+    }
+    if (err == ERR_OK) {
+        uint8_t seed[8] = {0};
+        crypto_random_bytes(seed, sizeof(seed));
+        // Keep top bits clear so increments never wrap to 0 in practice.
+        state->next_client_nonce = clack_read_u64_le(seed) & ((1ull << 48) - 1ull);
+        if (state->next_client_nonce == 0) {
+            state->next_client_nonce = 1u;
+        }
     }
     if (err == ERR_OK) {
         err = app_emoji_init(state);

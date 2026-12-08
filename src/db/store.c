@@ -9,8 +9,10 @@
 #include "core/emoji_data.h"
 #include "core/log.h"
 #include "core/queue.h"
+#include "core/slab_ring.h"
 
 #define STORE_QUEUE_CAPACITY 4096u
+#define STORE_TEXT_SLAB_BYTES (256u * 1024u)
 #define STORE_RESULT_CAPACITY 16u
 #define STORE_POP_WAIT_MS    250u
 #define STORE_PUSH_WAIT_MS   100u
@@ -52,8 +54,10 @@ typedef struct {
             uint64_t channel_id;
             uint64_t author_id;
             int64_t sent_at_ms;
-            char *body;  // Owned heap copy (may be empty with an attachment).
+            char *body;  // Slab-backed (preferred) or heap copy.
             size_t body_len;
+            SlabRing *slab;
+            uint32_t slab_offset;
             bool has_attachment;
             Attachment attachment;
         } message;
@@ -92,6 +96,7 @@ struct Store {
     DbContext *db;
     Queue *commands;
     Queue *results;  // StorePage * items.
+    SlabRing *text_slab;  // Zero-malloc ring slab for queued message bodies.
     pthread_t thread;
     bool has_thread;
     atomic_bool should_stop;
@@ -262,7 +267,13 @@ static void store_deliver_page(Store *store, StorePage *page) {
 static void store_command_release(StoreCommand *cmd) {
     switch (cmd->type) {
     case STORE_CMD_INSERT_MESSAGE:
-        free(cmd->data.message.body);
+        if (cmd->data.message.slab != NULL) {
+            slab_ring_release(cmd->data.message.slab, cmd->data.message.slab_offset);
+            cmd->data.message.slab = NULL;
+            cmd->data.message.slab_offset = SLAB_RING_INVALID_OFFSET;
+        } else {
+            free(cmd->data.message.body);
+        }
         cmd->data.message.body = NULL;
         break;
     case STORE_CMD_SAVE_SESSION:
@@ -415,6 +426,9 @@ ErrCode store_start(DbContext **db, StoreWakeFn wake_fn, void *wake_userdata, St
     if (err == ERR_OK) {
         err = queue_create(STORE_RESULT_CAPACITY, sizeof(StorePage *), &store->results);
     }
+    if (err == ERR_OK) {
+        err = slab_ring_create(STORE_TEXT_SLAB_BYTES, &store->text_slab);
+    }
     store->db = *db;
     if (err == ERR_OK && pthread_create(&store->thread, NULL, store_thread_main, store) != 0) {
         err = ERR_THREAD;
@@ -422,6 +436,7 @@ ErrCode store_start(DbContext **db, StoreWakeFn wake_fn, void *wake_userdata, St
     if (err != ERR_OK) {
         queue_destroy(&store->commands);
         queue_destroy(&store->results);
+        slab_ring_destroy(&store->text_slab);
         free(store);
         return err;
     }
@@ -450,6 +465,7 @@ void store_stop(Store **store) {
     }
     queue_destroy(&s->commands);
     queue_destroy(&s->results);
+    slab_ring_destroy(&s->text_slab);
     db_close(&s->db);
     free(s);
     *store = NULL;
@@ -516,18 +532,25 @@ ErrCode store_insert_message(Store *store, const DbMessage *msg) {
     }
     StoreCommand cmd = {0};
     cmd.type = STORE_CMD_INSERT_MESSAGE;
-    cmd.data.message.body = malloc(msg->body.len + 1);
-    if (cmd.data.message.body == NULL) {
-        return ERR_OUT_OF_MEMORY;
-    }
-    if (msg->body.len > 0) {
-        memcpy(cmd.data.message.body, msg->body.ptr, msg->body.len);
+    cmd.data.message.slab_offset = SLAB_RING_INVALID_OFFSET;
+    if (store->text_slab != NULL &&
+        slab_ring_alloc_str(store->text_slab, msg->body, &cmd.data.message.body,
+                            &cmd.data.message.slab_offset) == ERR_OK) {
+        cmd.data.message.slab = store->text_slab;
+    } else {
+        cmd.data.message.body = malloc(msg->body.len + 1);
+        if (cmd.data.message.body == NULL) {
+            return ERR_OUT_OF_MEMORY;
+        }
+        if (msg->body.len > 0) {
+            memcpy(cmd.data.message.body, msg->body.ptr, msg->body.len);
+        }
+        cmd.data.message.body[msg->body.len] = '\0';
     }
     cmd.data.message.has_attachment = msg->has_attachment;
     if (msg->has_attachment) {
         cmd.data.message.attachment = msg->attachment;
     }
-    cmd.data.message.body[msg->body.len] = '\0';
     cmd.data.message.body_len = msg->body.len;
     cmd.data.message.id = msg->id;
     cmd.data.message.channel_id = msg->channel_id;

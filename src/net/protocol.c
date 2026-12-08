@@ -198,42 +198,199 @@ static bool proto_call_end_is_known(uint8_t reason) {
     return reason <= (uint8_t)PROTO_CALL_END_DROPPED;
 }
 
-// --- Frames -----------------------------------------------------------------
+// --- Frames (24-byte fixed little-endian binary header, Part 7) -------------
 
-ErrCode proto_frame_parse(ByteSlice buffer, ByteSlice *out_payload, size_t *out_consumed) {
-    if (out_payload == NULL || out_consumed == NULL || (buffer.ptr == NULL && buffer.len > 0)) {
+ErrCode proto_frame_encode_header(const ProtoFrameHeader *hdr,
+                                  uint8_t out_header[PROTO_FRAME_HEADER_BYTES]) {
+    if (hdr == NULL || out_header == NULL || hdr->payload_len == 0) {
+        return ERR_INVALID_ARG;
+    }
+    if (hdr->payload_len > CLACK_MAX_FRAME_SIZE) {
+        return ERR_FRAME_TOO_LARGE;
+    }
+    if ((hdr->flags & ~(uint8_t)PROTO_FLAG_KNOWN_MASK) != 0 || hdr->reserved != 0) {
+        return ERR_INVALID_ARG;
+    }
+    clack_write_u32_le(&out_header[0], hdr->payload_len);
+    out_header[4] = hdr->opcode;
+    out_header[5] = hdr->flags;
+    clack_write_u16_le(&out_header[6], 0u);
+    clack_write_u64_le(&out_header[8], hdr->channel_id);
+    clack_write_u64_le(&out_header[16], hdr->message_id);
+    return ERR_OK;
+}
+
+ErrCode proto_frame_decode_header(const uint8_t in_header[PROTO_FRAME_HEADER_BYTES],
+                                  ProtoFrameHeader *out_hdr) {
+    if (in_header == NULL || out_hdr == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    // Decode using explicit byte readers (never cast raw bytes to a struct).
+    uint32_t declared = clack_read_u32_le(&in_header[0]);
+    if (declared == 0) {
+        return ERR_FRAME_EMPTY;
+    }
+    if (declared > CLACK_MAX_FRAME_SIZE) {
+        return ERR_FRAME_TOO_LARGE;
+    }
+    uint8_t flags = in_header[5];
+    uint16_t reserved = clack_read_u16_le(&in_header[6]);
+    if ((flags & ~(uint8_t)PROTO_FLAG_KNOWN_MASK) != 0 || reserved != 0) {
+        return ERR_MALFORMED_PACKET;
+    }
+    ProtoFrameHeader hdr = {0};
+    hdr.payload_len = declared;
+    hdr.opcode = in_header[4];
+    hdr.flags = flags;
+    hdr.reserved = 0;
+    hdr.channel_id = clack_read_u64_le(&in_header[8]);
+    hdr.message_id = clack_read_u64_le(&in_header[16]);
+    *out_hdr = hdr;
+    return ERR_OK;
+}
+
+ErrCode proto_frame_parse(ByteSlice buffer, ProtoFrameHeader *out_hdr, ByteSlice *out_payload,
+                          size_t *out_consumed) {
+    if (out_hdr == NULL || out_payload == NULL || out_consumed == NULL ||
+        (buffer.ptr == NULL && buffer.len > 0)) {
         return ERR_INVALID_ARG;
     }
     *out_consumed = 0;
     if (buffer.len < PROTO_FRAME_HEADER_BYTES) {
         return ERR_OK;
     }
-    // Validate the declared length before waiting for (or buffering) the body.
-    uint32_t declared = be_get_u32(buffer.ptr);
-    if (declared == 0) {
-        return ERR_FRAME_EMPTY;
+    // Validate payload_len <= CLACK_MAX_FRAME_SIZE before adding header size,
+    // so malicious lengths can never wrap size_t arithmetic.
+    ProtoFrameHeader hdr = {0};
+    ErrCode err = proto_frame_decode_header(buffer.ptr, &hdr);
+    if (err != ERR_OK) {
+        return err;
     }
-    if (declared > PROTO_MAX_FRAME_BYTES) {
-        return ERR_FRAME_TOO_LARGE;
-    }
-    size_t total = PROTO_FRAME_HEADER_BYTES + (size_t)declared;
+    size_t total = PROTO_FRAME_HEADER_BYTES + (size_t)hdr.payload_len;
     if (buffer.len < total) {
         return ERR_OK;
     }
-    *out_payload = bytes_make(&buffer.ptr[PROTO_FRAME_HEADER_BYTES], declared);
+    *out_hdr = hdr;
+    *out_payload = bytes_make(&buffer.ptr[PROTO_FRAME_HEADER_BYTES], hdr.payload_len);
     *out_consumed = total;
     return ERR_OK;
 }
 
-ErrCode proto_frame_write_header(size_t payload_len, uint8_t out_header[PROTO_FRAME_HEADER_BYTES]) {
-    if (out_header == NULL || payload_len == 0) {
+ErrCode proto_ringbuf_read_frame(RingBuf *rb, ProtoFrameHeader *out_hdr, uint8_t *wrap_scratch,
+                                 size_t scratch_cap, ByteSlice *out_payload, bool *out_ready) {
+    if (rb == NULL || out_hdr == NULL || out_payload == NULL || out_ready == NULL) {
         return ERR_INVALID_ARG;
     }
-    if (payload_len > PROTO_MAX_FRAME_BYTES) {
-        return ERR_FRAME_TOO_LARGE;
+    *out_ready = false;
+    size_t avail = ringbuf_readable(rb);
+    if (avail < PROTO_FRAME_HEADER_BYTES) {
+        return ERR_OK;
     }
-    be_put_u32(out_header, (uint32_t)payload_len);
+    uint8_t raw[PROTO_FRAME_HEADER_BYTES];
+    ringbuf_peek(rb, raw, PROTO_FRAME_HEADER_BYTES);
+    ProtoFrameHeader hdr = {0};
+    ErrCode err = proto_frame_decode_header(raw, &hdr);
+    if (err != ERR_OK) {
+        // Invalid header: never advance ring-buffer read pointer.
+        return err;
+    }
+    // Safe addition: hdr.payload_len <= CLACK_MAX_FRAME_SIZE (65536).
+    size_t total = PROTO_FRAME_HEADER_BYTES + (size_t)hdr.payload_len;
+    if (avail < total) {
+        return ERR_OK;
+    }
+    ringbuf_consume(rb, PROTO_FRAME_HEADER_BYTES);
+    if (!ringbuf_take_slice(rb, hdr.payload_len, wrap_scratch, scratch_cap, out_payload)) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    *out_hdr = hdr;
+    *out_ready = true;
     return ERR_OK;
+}
+
+ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_payload_len,
+                                           uint8_t flags) {
+    ProtoFrameHeader hdr = {0};
+    hdr.payload_len = (uint32_t)wire_payload_len;
+    hdr.opcode = (uint8_t)packet->type;
+    hdr.flags = flags;
+    switch (packet->type) {
+    case PACKET_SEND_TEXT:
+        hdr.channel_id = packet->data.send_text.channel_id;
+        hdr.message_id = packet->data.send_text.client_nonce;
+        break;
+    case PACKET_SEND_ATTACHMENT:
+        hdr.channel_id = packet->data.send_attachment.channel_id;
+        break;
+    case PACKET_MESSAGE:
+        hdr.channel_id = packet->data.message.channel_id;
+        hdr.message_id = packet->data.message.message_id;
+        break;
+    case PACKET_MESSAGE_ACK:
+        hdr.channel_id = packet->data.message_ack.channel_id;
+        hdr.message_id = packet->data.message_ack.message_id;
+        break;
+    case PACKET_SYNC:
+        hdr.channel_id = packet->data.sync.channel_id;
+        hdr.message_id = packet->data.sync.after_id;
+        break;
+    case PACKET_SYNC_DONE:
+        hdr.channel_id = packet->data.sync_done.channel_id;
+        hdr.message_id = packet->data.sync_done.up_to_id;
+        break;
+    case PACKET_CHANNEL:
+        hdr.channel_id = packet->data.channel.channel_id;
+        break;
+    case PACKET_MEMBER:
+        hdr.channel_id = packet->data.member.channel_id;
+        break;
+    case PACKET_INVITE:
+        hdr.channel_id = packet->data.invite.channel_id;
+        break;
+    case PACKET_REACT:
+        hdr.channel_id = packet->data.react.channel_id;
+        hdr.message_id = packet->data.react.message_id;
+        break;
+    case PACKET_REACTION:
+        hdr.channel_id = packet->data.reaction.channel_id;
+        hdr.message_id = packet->data.reaction.message_id;
+        break;
+    case PACKET_ERROR:
+        hdr.channel_id = packet->data.error.channel_id;
+        break;
+    case PACKET_CALL_START:
+        hdr.channel_id = packet->data.call_start.channel_id;
+        break;
+    case PACKET_CALL_RING:
+        hdr.channel_id = packet->data.call_ring.channel_id;
+        break;
+    case PACKET_AUTH:
+    case PACKET_CREATE_CHANNEL:
+    case PACKET_BLOB_PUT:
+    case PACKET_BLOB_CHUNK:
+    case PACKET_BLOB_GET:
+    case PACKET_EMOTE_ADD:
+    case PACKET_SET_PROFILE:
+    case PACKET_SET_AVATAR:
+    case PACKET_SIGN_OUT:
+    case PACKET_OPEN_DM:
+    case PACKET_CALL_ACCEPT:
+    case PACKET_CALL_HANGUP:
+    case PACKET_CALL_MEDIA_STATE:
+    case PACKET_WELCOME:
+    case PACKET_USER:
+    case PACKET_BLOB_PUT_READY:
+    case PACKET_BLOB_PUT_DONE:
+    case PACKET_BLOB_DATA:
+    case PACKET_BLOB_ERROR:
+    case PACKET_EMOTE:
+    case PACKET_PROFILE:
+    case PACKET_CALL_ANSWERED:
+    case PACKET_CALL_ENDED:
+    case PACKET_CALL_STATE:
+        break;
+    }
+    return hdr;
 }
 
 // --- Handshake --------------------------------------------------------------
@@ -582,6 +739,9 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_CALL_ENDED:
     case PACKET_CALL_STATE:
         return proto_call_packet_is_encodable(p);
+    case PACKET_MESSAGE_ACK:
+        return p->data.message_ack.channel_id != 0 && p->data.message_ack.client_nonce != 0 &&
+               p->data.message_ack.message_id != 0;
     }
     return false;
 }
@@ -845,6 +1005,7 @@ static void proto_write_body(Writer *w, const Packet *p) {
         break;
     case PACKET_SEND_TEXT:
         writer_u64(w, p->data.send_text.channel_id);
+        writer_u64(w, p->data.send_text.client_nonce);
         writer_u16(w, (uint16_t)p->data.send_text.text.len);
         writer_bytes(w, p->data.send_text.text.ptr, p->data.send_text.text.len);
         break;
@@ -894,6 +1055,12 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_CALL_ENDED:
     case PACKET_CALL_STATE:
         proto_write_call_body(w, p);
+        break;
+    case PACKET_MESSAGE_ACK:
+        writer_u64(w, p->data.message_ack.channel_id);
+        writer_u64(w, p->data.message_ack.client_nonce);
+        writer_u64(w, p->data.message_ack.message_id);
+        writer_u64(w, (uint64_t)p->data.message_ack.sent_at_ms);
         break;
     }
 }
@@ -1040,7 +1207,7 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
     bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_CALL_MEDIA_STATE;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_CALL_STATE;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_MESSAGE_ACK;
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
 }
 
@@ -1244,7 +1411,8 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
              proto_user_name_is_valid(p->data.invite.user_name);
         break;
     case PACKET_SEND_TEXT:
-        if (!reader_id(r, &p->data.send_text.channel_id)) {
+        if (!reader_id(r, &p->data.send_text.channel_id) ||
+            !reader_u64(r, &p->data.send_text.client_nonce)) {
             return ERR_MALFORMED_PACKET;
         }
         return reader_text(r, &p->data.send_text.text);
@@ -1484,6 +1652,16 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
     case PACKET_CALL_STATE:
         ok = reader_call_to_client(r, p);
         break;
+    case PACKET_MESSAGE_ACK: {
+        uint64_t sent_at = 0;
+        ok = reader_id(r, &p->data.message_ack.channel_id) &&
+             reader_id(r, &p->data.message_ack.client_nonce) &&
+             reader_id(r, &p->data.message_ack.message_id) && reader_u64(r, &sent_at);
+        if (ok) {
+            p->data.message_ack.sent_at_ms = (int64_t)sent_at;
+        }
+        break;
+    }
     default:
         break;
     }

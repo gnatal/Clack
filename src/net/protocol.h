@@ -6,23 +6,56 @@
 #include <stdint.h>
 
 #include "core/attachment.h"
+#include "core/endian.h"
 #include "core/err.h"
 #include "core/profile.h"
+#include "core/ringbuf.h"
 #include "core/str.h"
 
-// Wire protocol v7: extends v6 with real-time voice & video call signaling
-// (see documentation/protocol_v7.md and documentation/realtime_media.md).
-// v3 added file attachments, v4 reactions and custom emotes, v5 accounts and
-// profiles, v6 direct messages, v7 call signaling (X25519 media keys, UDP
-// endpoint exchange, relay tokens for IP-private TURN-style relaying).
+// Wire protocol v8 (Part 7 / wire protocol v2): extends v7 with packed 24-byte
+// fixed binary frame headers (payload_len, opcode, flags, channel_id,
+// message_id) read directly from socket ring buffers, plus optimistic send
+// client_nonce and asynchronous PACKET_MESSAGE_ACK reconciliation (see
+// documentation/wire_protocol_v2.md).
 // Every function here is pure: no sockets, no allocation, no globals.
-// All multi-byte integers are big-endian.
+// Frame headers are little-endian via explicit alignment-safe readers; packet
+// bodies preserve big-endian encoding.
 
-#define PROTO_VERSION              7u
+#define PROTO_VERSION              8u
 #define PROTO_RELAY_TOKEN_BYTES    16u
-#define PROTO_FRAME_HEADER_BYTES   4u
-// Hard cap checked BEFORE any buffering of the payload (CLAUDE.md §1).
-#define PROTO_MAX_FRAME_BYTES      65536u
+#define PROTO_FRAME_HEADER_BYTES   24u
+// Hard cap checked BEFORE advancing ring-buffer read pointers or buffering
+// payload bytes (CLAUDE.md §1, Part 7 Security Risks).
+#define CLACK_MAX_FRAME_SIZE       65536u
+#define PROTO_MAX_FRAME_BYTES      CLACK_MAX_FRAME_SIZE
+// Handshake frame opcodes (outside PacketType ranges 0x01..0x5F).
+#define PROTO_OP_HELLO             0x00u
+#define PROTO_OP_STREAM_HEADER     0xFEu
+
+// Bit flags carried in ProtoFrameHeader.flags (wire protocol v2).
+typedef enum {
+    PROTO_FLAG_NONE       = 0x00u,
+    PROTO_FLAG_E2EE       = 0x01u,
+    PROTO_FLAG_COMPRESSED = 0x02u,
+    PROTO_FLAG_EPHEMERAL  = 0x04u,
+    PROTO_FLAG_KNOWN_MASK = 0x07u,
+} ProtoFrameFlags;
+
+// Packed 24-byte fixed binary frame header decoded with explicit byte readers:
+//   [0..3]   uint32_t payload_len  (1..CLACK_MAX_FRAME_SIZE)
+//   [4]      uint8_t  opcode       (PacketType or handshake opcode)
+//   [5]      uint8_t  flags        (ProtoFrameFlags bitmask)
+//   [6..7]   uint16_t reserved     (must be 0)
+//   [8..15]  uint64_t channel_id   (routing channel id, or 0)
+//   [16..23] uint64_t message_id   (server message id or client_nonce, or 0)
+typedef struct {
+    uint32_t payload_len;
+    uint8_t opcode;
+    uint8_t flags;
+    uint16_t reserved;
+    uint64_t channel_id;
+    uint64_t message_id;
+} ProtoFrameHeader;
 #define PROTO_MAX_TEXT_BYTES       8192u
 // User names and channel names share this cap.
 #define PROTO_MAX_NAME_BYTES       32u
@@ -98,6 +131,7 @@ typedef enum {
     PACKET_CALL_ANSWERED   = 0x50,  // Callee accepted; carries peer key and UDP/relay info (v7).
     PACKET_CALL_ENDED      = 0x51,  // Call ended, declined, timed out or peer disconnected (v7).
     PACKET_CALL_STATE      = 0x52,  // Peer mute/video/speaking update (v7).
+    PACKET_MESSAGE_ACK     = 0x53,  // Reconciles optimistic client_nonce -> server message_id (v8).
 } PacketType;
 
 // Why a call ended. Values are part of the wire format.
@@ -200,6 +234,7 @@ typedef struct {
         } invite;
         struct {
             uint64_t channel_id;
+            uint64_t client_nonce;  // 0 = no optimistic ACK requested; non-zero echoed in MESSAGE_ACK.
             StrSlice text;
         } send_text;
         struct {
@@ -374,17 +409,43 @@ typedef struct {
             bool has_video;
             bool is_speaking;
         } call_state;
+        // Part 7 (v8): async ACK for optimistic local send.
+        struct {
+            uint64_t channel_id;
+            uint64_t client_nonce;  // Non-zero nonce from SEND_TEXT.
+            uint64_t message_id;    // Server-assigned authoritative message id.
+            int64_t sent_at_ms;     // Server clock.
+        } message_ack;
     } data;
 } Packet;
 
 // Frame layer -------------------------------------------------------------
 
+// Encodes/decodes the fixed 24-byte binary header using explicit little-endian
+// byte access (no unaligned struct casts). Validates payload_len against
+// CLACK_MAX_FRAME_SIZE and rejects unknown flags / non-zero reserved bytes.
+ErrCode proto_frame_encode_header(const ProtoFrameHeader *hdr,
+                                  uint8_t out_header[PROTO_FRAME_HEADER_BYTES]);
+ErrCode proto_frame_decode_header(const uint8_t in_header[PROTO_FRAME_HEADER_BYTES],
+                                  ProtoFrameHeader *out_hdr);
+
 // Inspects buffered bytes for one complete frame.
 //   * ERR_OK with *out_consumed == 0  -> need more bytes.
-//   * ERR_OK with *out_consumed  > 0  -> *out_payload is the frame body.
-//   * ERR_FRAME_TOO_LARGE / ERR_FRAME_EMPTY -> peer is misbehaving; drop it.
-ErrCode proto_frame_parse(ByteSlice buffer, ByteSlice *out_payload, size_t *out_consumed);
-ErrCode proto_frame_write_header(size_t payload_len, uint8_t out_header[PROTO_FRAME_HEADER_BYTES]);
+//   * ERR_OK with *out_consumed  > 0  -> *out_hdr and *out_payload are populated.
+//   * ERR_FRAME_TOO_LARGE / ERR_FRAME_EMPTY / ERR_MALFORMED_PACKET -> drop peer.
+ErrCode proto_frame_parse(ByteSlice buffer, ProtoFrameHeader *out_hdr, ByteSlice *out_payload,
+                          size_t *out_consumed);
+
+// Reads one complete frame directly from a socket RingBuf. Validates
+// payload_len <= CLACK_MAX_FRAME_SIZE BEFORE advancing the read pointer.
+// Zero-copy when the payload does not wrap; uses wrap_scratch only on wrap.
+ErrCode proto_ringbuf_read_frame(RingBuf *rb, ProtoFrameHeader *out_hdr, uint8_t *wrap_scratch,
+                                 size_t scratch_cap, ByteSlice *out_payload, bool *out_ready);
+
+// Builds a routing ProtoFrameHeader for a packet (extracts opcode, channel_id,
+// message_id / client_nonce).
+ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_payload_len,
+                                           uint8_t flags);
 
 // Handshake ---------------------------------------------------------------
 

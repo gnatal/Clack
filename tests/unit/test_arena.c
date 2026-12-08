@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "core/arena.h"
@@ -92,6 +93,34 @@ static void test_destroy_is_idempotent(void) {
     CHECK(arena_alloc(&arena, 1, 1) == NULL);
 }
 
+static void test_growable_arena_slices(void) {
+    Arena arena = {0};
+    CHECK(arena_init_growable(&arena, 64, 4096) == ERR_OK);
+    ArenaSlice slices[128];
+    for (uint32_t i = 0; i < 128; i++) {
+        char buf[32];
+        int n = snprintf(buf, sizeof(buf), "slice-entry-%u", (unsigned)i);
+        CHECK(n > 0);
+        slices[i] = arena_push_str(&arena, str_make(buf, (size_t)n));
+        CHECK(arena_slice_is_valid(slices[i]));
+    }
+    // Growth via realloc must never invalidate previously issued ArenaSlices.
+    CHECK(arena.capacity > 64 && arena.capacity <= 4096);
+    for (uint32_t i = 0; i < 128; i++) {
+        char expected[32];
+        int n = snprintf(expected, sizeof(expected), "slice-entry-%u", (unsigned)i);
+        StrSlice got = arena_slice_str(&arena, slices[i]);
+        CHECK(got.len == (size_t)n && memcmp(got.ptr, expected, (size_t)n) == 0);
+        CHECK(got.ptr[got.len] == '\0');
+    }
+    // Out-of-bounds or invalid slices return empty safely.
+    CHECK(arena_slice_str(&arena, ARENA_SLICE_INVALID).len == 0);
+    CHECK(arena_slice_str(&arena, (ArenaSlice){999999u, 10u}).len == 0);
+    arena_reset(&arena);
+    CHECK(arena.used == 0);
+    arena_destroy(&arena);
+}
+
 int main(void) {
     RUN_TEST(test_init_rejects_bad_args);
     RUN_TEST(test_alloc_is_aligned_and_zeroed);
@@ -100,6 +129,7 @@ int main(void) {
     RUN_TEST(test_reset_reuses_memory);
     RUN_TEST(test_overflow_and_bad_alignment);
     RUN_TEST(test_copy_str);
+    RUN_TEST(test_growable_arena_slices);
     RUN_TEST(test_destroy_is_idempotent);
     return test_finish("arena");
 }

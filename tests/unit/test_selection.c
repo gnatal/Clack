@@ -23,7 +23,7 @@ static RichStyle body_style(void) {
 }
 
 static void put(MessageWindow *w, uint64_t id, const char *body) {
-    ChatMessage m = {0};
+    ChatMessageInput m = {0};
     m.id = id;
     m.author_id = 1;
     m.author = str_from_cstr("alice");

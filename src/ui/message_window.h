@@ -16,20 +16,28 @@
 // messages, sorted by id, paged in and out of the local database as the user
 // scrolls. Pure logic (no SDL), unit tested.
 //
-// Invariant: the window is a CONTIGUOUS range of the channel's history.
-// has_older / has_newer say whether the database holds messages beyond either
-// edge. A message that would land outside the range (and so leave a gap) is
-// refused; it is in the database and will be paged in when scrolled to.
+// Invariant: confirmed messages form a CONTIGUOUS range of channel history.
+// Pending optimistic sends sit at the tail with synthetic ids >= MW_PENDING_ID_BASE
+// until reconciled asynchronously by a server MESSAGE_ACK frame (Part 7).
 //
-// Memory (the "View / Channel arena" tier): every string lives in one of two
-// arenas sized for the exact worst case of MW_CAPACITY maximum-size messages.
-// Trimming copies the survivors into the other arena and resets the old one,
-// so dropping messages is one bulk reset, never per-message free().
+// Memory (the "View / Channel arena" tier, Part 7):
+//   * Message author and body strings live in contiguous growable arena blocks
+//     referenced by ArenaSlice (uint32_t offset, uint32_t len), never individual
+//     malloc() allocations or raw pointers that break on growth.
+//   * Arenas start small (64 KiB each) and grow only if needed up to
+//     MW_ARENA_MAX_BYTES, keeping idle & active client RAM well below 15 MB.
+//   * Trimming copies survivors into the spare arena and resets the old one in
+//     one O(1) bulk reset; channel switching resets both arenas in nanoseconds.
 
-#define MW_CAPACITY   1000u
-#define MW_TRIM_CHUNK (MW_CAPACITY / 4u)
-#define MW_MAX_MESSAGE_BYTES ((size_t)PROTO_MAX_TEXT_BYTES + 1u + PROTO_MAX_NAME_BYTES + 1u)
-#define MW_ARENA_BYTES ((size_t)MW_CAPACITY * MW_MAX_MESSAGE_BYTES + 4096u)
+#define MW_CAPACITY            1000u
+#define MW_TRIM_CHUNK          (MW_CAPACITY / 4u)
+#define MW_MAX_MESSAGE_BYTES   ((size_t)PROTO_MAX_TEXT_BYTES + 1u + PROTO_MAX_NAME_BYTES + 1u)
+#define MW_ARENA_INITIAL_BYTES (64u * 1024u)
+#define MW_ARENA_BYTES         ((size_t)MW_CAPACITY * MW_MAX_MESSAGE_BYTES + 4096u)
+
+// Synthetic id range for optimistic local messages not yet ACKed by the server.
+// Strictly above any real SQLite autoincrement id so items[] stays sorted.
+#define MW_PENDING_ID_BASE     (1ull << 62)
 
 // Distinct reaction names shown under one message (the hub enforces the same
 // cap, HUB_MAX_REACTIONS_PER_MESSAGE).
@@ -41,11 +49,30 @@ typedef struct {
     bool is_mine;
 } MsgReaction;
 
+typedef enum {
+    MSG_DELIVERY_CONFIRMED = 0,
+    MSG_DELIVERY_PENDING   = 1,  // Optimistically rendered; awaiting server MESSAGE_ACK.
+    MSG_DELIVERY_FAILED    = 2,  // Local send failed or disconnected before ACK.
+} MsgDeliveryState;
+
+// Input descriptor passed to mw_insert / mw_insert_pending.
+typedef struct {
+    uint64_t id;  // Confirmed server id (ignored / 0 for mw_insert_pending).
+    uint64_t author_id;
+    StrSlice author;
+    StrSlice body;
+    int64_t sent_at_ms;
+    bool has_attachment;
+    Attachment attachment;
+} ChatMessageInput;
+
 typedef struct {
     uint64_t id;
+    uint64_t client_nonce;      // Non-zero while pending or failed; 0 once reconciled.
+    MsgDeliveryState delivery;
     uint64_t author_id;
-    StrSlice author;  // In the window's arena.
-    StrSlice body;    // In the window's arena.
+    ArenaSlice author_slice;    // (offset, len) in the active window arena.
+    ArenaSlice body_slice;      // (offset, len) in the active window arena.
     int64_t sent_at_ms;
     bool has_attachment;
     Attachment attachment;  // Value type: no arena needed.
@@ -62,6 +89,7 @@ typedef struct {
     ChatMessage *items;  // MW_CAPACITY slots (heap).
     size_t count;
     uint64_t channel_id;
+    uint64_t pending_seq;  // Monotonic suffix for MW_PENDING_ID_BASE ids.
     bool has_older;
     bool has_newer;
 } MessageWindow;
@@ -74,22 +102,52 @@ typedef enum {
 
 typedef enum {
     MW_INSERTED,
-    MW_DUPLICATE,     // Same id already present.
+    MW_DUPLICATE,     // Same id (or client_nonce) already present.
     MW_OUT_OF_RANGE,  // Would break contiguity; the database still has it.
     MW_FAILED,        // Invalid input or out of memory.
 } MwInsertResult;
 
+static inline bool mw_id_is_pending(uint64_t id) {
+    return id >= MW_PENDING_ID_BASE;
+}
+
+static inline StrSlice mw_msg_author(const MessageWindow *window, const ChatMessage *msg) {
+    return arena_slice_str(&window->arenas[window->active_arena], msg->author_slice);
+}
+
+static inline StrSlice mw_msg_body(const MessageWindow *window, const ChatMessage *msg) {
+    return arena_slice_str(&window->arenas[window->active_arena], msg->body_slice);
+}
+
 ErrCode mw_init(MessageWindow *window);
 void mw_destroy(MessageWindow *window);
-// Empties the window and points it at another channel.
+// Empties the window and points it at another channel in O(1).
 void mw_reset(MessageWindow *window, uint64_t channel_id);
 
-// Copies msg's strings. Layout fields start unmeasured.
-MwInsertResult mw_insert(MessageWindow *window, const ChatMessage *msg, MwTrimSide trim_side);
-// Index of `id`, or -1.
+// Copies msg's strings into the active arena as ArenaSlices. Layout fields start unmeasured.
+MwInsertResult mw_insert(MessageWindow *window, const ChatMessageInput *msg, MwTrimSide trim_side);
+
+// Optimistic local send (Part 7): appends a pending message immediately using
+// `client_nonce` (must be non-zero). Reconciled asynchronously via mw_reconcile_ack.
+MwInsertResult mw_insert_pending(MessageWindow *window, uint64_t client_nonce,
+                                 const ChatMessageInput *msg);
+// Reconciles a pending message matching `client_nonce` to the authoritative
+// server `message_id` and `sent_at_ms`, preserving sorted order and deduplicating
+// if the confirmed message already arrived. Returns true if a pending entry matched.
+bool mw_reconcile_ack(MessageWindow *window, uint64_t client_nonce, uint64_t message_id,
+                      int64_t sent_at_ms);
+// Marks a pending optimistic message as failed. Returns true if found.
+bool mw_fail_pending(MessageWindow *window, uint64_t client_nonce);
+// Marks all still-pending optimistic messages as failed (e.g. on disconnect).
+void mw_fail_all_pending(MessageWindow *window);
+
+// Index of `id` (confirmed or synthetic pending), or -1.
 int64_t mw_find(const MessageWindow *window, uint64_t id);
-uint64_t mw_first_id(const MessageWindow *window);  // 0 when empty.
-uint64_t mw_last_id(const MessageWindow *window);   // 0 when empty.
+// Index of pending/failed message with `client_nonce`, or -1.
+int64_t mw_find_nonce(const MessageWindow *window, uint64_t client_nonce);
+// Confirmed message id bounds (ignores pending optimistic sends); 0 when none.
+uint64_t mw_first_id(const MessageWindow *window);
+uint64_t mw_last_id(const MessageWindow *window);
 
 // Reactions come from the database (store pages), never from counting live
 // events, so a refresh replaces them. Both invalidate the row's height.

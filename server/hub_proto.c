@@ -379,6 +379,15 @@ static ErrCode hub_handle_send_text(Hub *hub, HubConn *conn, const Packet *p) {
     if (err != ERR_OK) {
         return err;
     }
+    if (p->data.send_text.client_nonce != 0) {
+        Packet ack = {0};
+        ack.type = PACKET_MESSAGE_ACK;
+        ack.data.message_ack.channel_id = channel_id;
+        ack.data.message_ack.client_nonce = p->data.send_text.client_nonce;
+        ack.data.message_ack.message_id = msg.data.message.message_id;
+        ack.data.message_ack.sent_at_ms = msg.data.message.sent_at_ms;
+        hub_send(conn, &ack);
+    }
     hub_fan_out_message(hub, ch, &msg);
     return ERR_OK;
 }
@@ -542,6 +551,7 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_CALL_ANSWERED:
     case PACKET_CALL_ENDED:
     case PACKET_CALL_STATE:
+    case PACKET_MESSAGE_ACK:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

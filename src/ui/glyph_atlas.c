@@ -1,6 +1,5 @@
 #include "ui/glyph_atlas.h"
 
-#include <SDL3_ttf/SDL_ttf.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,17 +7,31 @@
 #include "core/log.h"
 #include "ui/atlas_cache.h"
 
-#define GLYPH_CELL_PX     64
-#define GLYPH_PAD_PX      1   // Transparent border: no bleeding with linear filtering.
-#define GLYPH_PAGE_PX     2048
-#define GLYPH_PAGE_CELLS  ((GLYPH_PAGE_PX / GLYPH_CELL_PX) * (GLYPH_PAGE_PX / GLYPH_CELL_PX))
-#define GLYPH_PAGES       2
+#define GLYPH_CELL_PX        64
+#define GLYPH_PAD_PX         1   // Transparent border: no bleeding with linear filtering.
+#define GLYPH_PAGE_PX        1024
+// Page 0 layout (1024 x 1024 RGBA32 = 4 MiB GPU texture):
+//   * Top 512 px reserved for shelf-packed ASCII text glyphs across UI fonts.
+//   * Bottom 512 px (8 rows x 16 cols = 128 cells) for color emoji.
+//   * Page 1 (256 overflow cells) is allocated lazily only if needed.
+#define GLYPH_TEXT_REGION_H  512
+#define GLYPH_PAGE0_EMOJI_Y  GLYPH_TEXT_REGION_H
+#define GLYPH_COLS_PER_PAGE  (GLYPH_PAGE_PX / GLYPH_CELL_PX)
+#define GLYPH_PAGE0_CELLS    (GLYPH_COLS_PER_PAGE * ((GLYPH_PAGE_PX - GLYPH_PAGE0_EMOJI_Y) / GLYPH_CELL_PX))
+#define GLYPH_PAGE1_CELLS    (GLYPH_COLS_PER_PAGE * (GLYPH_PAGE_PX / GLYPH_CELL_PX))
+#define GLYPH_TOTAL_CELLS    (GLYPH_PAGE0_CELLS + GLYPH_PAGE1_CELLS)
+#define GLYPH_PAGES          2
+
+#define GLYPH_ASCII_FIRST    32u
+#define GLYPH_ASCII_LAST     126u
+#define GLYPH_ASCII_COUNT    (GLYPH_ASCII_LAST - GLYPH_ASCII_FIRST + 1u)
+
 // Point size the emoji font is opened at. Apple's font has a 64 px strike;
 // other color fonts are scaled by FreeType to about this height.
-#define GLYPH_RASTER_PT   64.0f
-#define GLYPH_RASTER_BUDGET 24
-// Quads queued before the batch is drawn anyway (bounds the buffers).
-#define GLYPH_BATCH_QUADS 4096
+#define GLYPH_RASTER_PT      64.0f
+#define GLYPH_RASTER_BUDGET  24
+// Quads queued before the batch is drawn anyway (bounds vertex scratch memory).
+#define GLYPH_BATCH_QUADS    2048
 
 static const char *const EMOJI_FONT_CANDIDATES[] = {
     "/System/Library/Fonts/Apple Color Emoji.ttc",
@@ -28,24 +41,50 @@ static const char *const EMOJI_FONT_CANDIDATES[] = {
     "C:/Windows/Fonts/seguiemj.ttf",
 };
 
-// One queued picture. The batch is a single pool, sorted by texture when
-// drawn: any number of distinct textures (atlas pages, one strip per custom
-// emote) costs one draw call each per flush. Quads never overlap one
-// another (they are separate glyphs), so reordering them across textures
-// cannot change the picture.
+typedef enum {
+    GLYPH_UNBAKED = 0,
+    GLYPH_EMPTY   = 1,
+    GLYPH_BAKED   = 2,
+} BakedGlyphState;
+
+typedef struct {
+    BakedGlyphState state;
+    SDL_FRect src;    // Tight pixel rect inside Page 0.
+    float offset_x;   // Offset from pen x to top-left of tight glyph rect.
+    float offset_y;   // Offset from line top y to top-left of tight glyph rect.
+    float advance;    // Pen advance in physical pixels.
+} BakedGlyph;
+
+typedef struct {
+    bool bake_failed;
+    TTF_Font *font;
+    BakedGlyph glyphs[GLYPH_ASCII_COUNT];
+} BakedFont;
+
+// One queued textured quad. Sorted by texture on flush so text glyphs and
+// color emoji on Page 0 collapse into a single SDL_RenderGeometry call.
 typedef struct {
     SDL_Texture *texture;
-    uint32_t seq;  // Queue order: kept within one texture.
+    uint32_t seq;  // Queue order: preserved within each texture.
     SDL_Vertex verts[4];
 } GlyphQuad;
 
 struct GlyphAtlas {
     SDL_Renderer *renderer;
-    TTF_Font *font;  // NULL: no color emoji font on this system.
+    const char *emoji_font_path;  // Static candidate; opened lazily on first emoji.
+    bool emoji_font_tried;
+    TTF_Font *font;  // NULL until first emoji rasterization (avoids mapping 180 MB on boot).
     SDL_Texture *pages[GLYPH_PAGES];
     AtlasCache *cache;
-    bool *is_blank;  // Per cell: the font has no glyph (draw a placeholder).
+    bool *is_blank;  // Per emoji cell: the font has no glyph (draw placeholder).
     int raster_left;
+
+    // Shelf packer state for Page 0's top text region [0..GLYPH_TEXT_REGION_H).
+    int shelf_x;
+    int shelf_y;
+    int shelf_h;
+    BakedFont fonts[GLYPH_MAX_FONTS];
+
     GlyphQuad *quads;          // GLYPH_BATCH_QUADS, heap.
     uint32_t quad_count;
     SDL_Vertex *draw_verts;    // Scratch for one texture's run of quads.
@@ -75,7 +114,7 @@ ErrCode glyph_atlas_create(SDL_Renderer *renderer, GlyphAtlas **out_atlas) {
     atlas->quads = calloc(GLYPH_BATCH_QUADS, sizeof(GlyphQuad));
     atlas->draw_verts = calloc((size_t)GLYPH_BATCH_QUADS * 4u, sizeof(SDL_Vertex));
     atlas->draw_indices = calloc((size_t)GLYPH_BATCH_QUADS * 6u, sizeof(int));
-    atlas->is_blank = calloc((size_t)GLYPH_PAGES * GLYPH_PAGE_CELLS, sizeof(bool));
+    atlas->is_blank = calloc(GLYPH_TOTAL_CELLS, sizeof(bool));
     bool has_memory = atlas->quads != NULL && atlas->draw_verts != NULL && atlas->draw_indices != NULL &&
                       atlas->is_blank != NULL;
     ErrCode err = has_memory ? ERR_OK : ERR_OUT_OF_MEMORY;
@@ -86,18 +125,15 @@ ErrCode glyph_atlas_create(SDL_Renderer *renderer, GlyphAtlas **out_atlas) {
         }
     }
     if (err == ERR_OK) {
-        err = atlas_cache_create(GLYPH_PAGES * GLYPH_PAGE_CELLS, &atlas->cache);
+        err = atlas_cache_create(GLYPH_TOTAL_CELLS, &atlas->cache);
     }
     if (err != ERR_OK) {
         glyph_atlas_destroy(&atlas);
         return err;
     }
-    const char *path = glyph_pick_font();
-    atlas->font = (path != NULL) ? TTF_OpenFont(path, GLYPH_RASTER_PT) : NULL;
-    if (atlas->font == NULL) {
+    atlas->emoji_font_path = glyph_pick_font();
+    if (atlas->emoji_font_path == NULL) {
         LOG_WARN("no color emoji font found: emoji are drawn as text");
-    } else {
-        LOG_INFO("emoji font %s", path);
     }
     *out_atlas = atlas;
     return ERR_OK;
@@ -130,12 +166,38 @@ void glyph_atlas_destroy(GlyphAtlas **atlas) {
 }
 
 bool glyph_atlas_has_font(const GlyphAtlas *atlas) {
-    return atlas != NULL && atlas->font != NULL;
+    return atlas != NULL && (atlas->font != NULL || (!atlas->emoji_font_tried && atlas->emoji_font_path != NULL));
+}
+
+static TTF_Font *glyph_ensure_emoji_font(GlyphAtlas *atlas) {
+    if (atlas->font != NULL) {
+        return atlas->font;
+    }
+    if (atlas->emoji_font_tried || atlas->emoji_font_path == NULL) {
+        return NULL;
+    }
+    atlas->emoji_font_tried = true;
+    atlas->font = TTF_OpenFont(atlas->emoji_font_path, GLYPH_RASTER_PT);
+    if (atlas->font != NULL) {
+        LOG_INFO("emoji font %s", atlas->emoji_font_path);
+    }
+    return atlas->font;
 }
 
 void glyph_atlas_begin_frame(GlyphAtlas *atlas) {
     atlas->raster_left = GLYPH_RASTER_BUDGET;
     atlas_cache_begin_frame(atlas->cache);
+}
+
+void glyph_atlas_clear_fonts(GlyphAtlas *atlas) {
+    if (atlas == NULL) {
+        return;
+    }
+    glyph_atlas_flush(atlas);
+    memset(atlas->fonts, 0, sizeof(atlas->fonts));
+    atlas->shelf_x = 0;
+    atlas->shelf_y = 0;
+    atlas->shelf_h = 0;
 }
 
 GlyphAtlasStats glyph_atlas_stats(const GlyphAtlas *atlas) {
@@ -145,19 +207,13 @@ GlyphAtlasStats glyph_atlas_stats(const GlyphAtlas *atlas) {
 }
 
 // ===========================================================================
-// Rasterizing
+// Atlas pages & alpha bounds
 // ===========================================================================
 
-static SDL_Rect glyph_cell_rect(uint32_t cell) {
-    uint32_t in_page = cell % GLYPH_PAGE_CELLS;
-    uint32_t per_row = GLYPH_PAGE_PX / GLYPH_CELL_PX;
-    SDL_Rect r = {(int)(in_page % per_row) * GLYPH_CELL_PX, (int)(in_page / per_row) * GLYPH_CELL_PX,
-                  GLYPH_CELL_PX, GLYPH_CELL_PX};
-    return r;
-}
-
-static SDL_Texture *glyph_page(GlyphAtlas *atlas, uint32_t cell) {
-    uint32_t page = cell / GLYPH_PAGE_CELLS;
+static SDL_Texture *glyph_ensure_page(GlyphAtlas *atlas, uint32_t page) {
+    if (page >= GLYPH_PAGES) {
+        return NULL;
+    }
     if (atlas->pages[page] == NULL) {
         SDL_Texture *tex = SDL_CreateTexture(atlas->renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC,
                                              GLYPH_PAGE_PX, GLYPH_PAGE_PX);
@@ -171,9 +227,26 @@ static SDL_Texture *glyph_page(GlyphAtlas *atlas, uint32_t cell) {
     return atlas->pages[page];
 }
 
-// Bounding box of the non-transparent pixels (the font's surface includes
-// line spacing and side bearings, which would shrink the emoji).
-static SDL_Rect glyph_alpha_bounds(SDL_Surface *s) {
+static SDL_Rect glyph_cell_rect(uint32_t cell) {
+    if (cell < GLYPH_PAGE0_CELLS) {
+        uint32_t col = cell % GLYPH_COLS_PER_PAGE;
+        uint32_t row = cell / GLYPH_COLS_PER_PAGE;
+        return (SDL_Rect){(int)col * GLYPH_CELL_PX, GLYPH_PAGE0_EMOJI_Y + (int)row * GLYPH_CELL_PX,
+                          GLYPH_CELL_PX, GLYPH_CELL_PX};
+    }
+    uint32_t in_page = cell - GLYPH_PAGE0_CELLS;
+    uint32_t col = in_page % GLYPH_COLS_PER_PAGE;
+    uint32_t row = in_page / GLYPH_COLS_PER_PAGE;
+    return (SDL_Rect){(int)col * GLYPH_CELL_PX, (int)row * GLYPH_CELL_PX, GLYPH_CELL_PX, GLYPH_CELL_PX};
+}
+
+static SDL_Texture *glyph_cell_page(GlyphAtlas *atlas, uint32_t cell) {
+    uint32_t page = (cell < GLYPH_PAGE0_CELLS) ? 0u : 1u;
+    return glyph_ensure_page(atlas, page);
+}
+
+// Bounding box of the non-transparent pixels.
+static SDL_Rect glyph_alpha_bounds(SDL_Surface *s, Uint8 threshold) {
     int min_x = s->w;
     int min_y = s->h;
     int max_x = -1;
@@ -181,7 +254,7 @@ static SDL_Rect glyph_alpha_bounds(SDL_Surface *s) {
     for (int y = 0; y < s->h; y++) {
         const Uint8 *row = (const Uint8 *)s->pixels + (size_t)y * (size_t)s->pitch;
         for (int x = 0; x < s->w; x++) {
-            if (row[x * 4 + 3] > 8) {
+            if (row[x * 4 + 3] > threshold) {
                 min_x = SDL_min(min_x, x);
                 max_x = SDL_max(max_x, x);
                 min_y = SDL_min(min_y, y);
@@ -196,6 +269,151 @@ static SDL_Rect glyph_alpha_bounds(SDL_Surface *s) {
     return r;
 }
 
+// ===========================================================================
+// Pre-rasterized ASCII text glyphs (Page 0 shelf)
+// ===========================================================================
+
+static bool glyph_shelf_alloc(GlyphAtlas *atlas, int w, int h, int *out_x, int *out_y) {
+    int padded_w = w + 2 * GLYPH_PAD_PX;
+    int padded_h = h + 2 * GLYPH_PAD_PX;
+    if (atlas->shelf_x + padded_w > GLYPH_PAGE_PX) {
+        atlas->shelf_y += atlas->shelf_h;
+        atlas->shelf_x = 0;
+        atlas->shelf_h = 0;
+    }
+    if (atlas->shelf_y + padded_h > GLYPH_TEXT_REGION_H) {
+        return false;
+    }
+    *out_x = atlas->shelf_x + GLYPH_PAD_PX;
+    *out_y = atlas->shelf_y + GLYPH_PAD_PX;
+    atlas->shelf_x += padded_w;
+    if (padded_h > atlas->shelf_h) {
+        atlas->shelf_h = padded_h;
+    }
+    return true;
+}
+
+static bool glyph_bake_one_ascii(GlyphAtlas *atlas, BakedFont *bf, TTF_Font *font, uint32_t cp) {
+    SDL_Texture *page0 = glyph_ensure_page(atlas, 0u);
+    if (page0 == NULL) {
+        bf->bake_failed = true;
+        return false;
+    }
+    int advance = 0;
+    if (!TTF_GetGlyphMetrics(font, cp, NULL, NULL, NULL, NULL, &advance)) {
+        bf->bake_failed = true;
+        return false;
+    }
+    BakedGlyph *g = &bf->glyphs[cp - GLYPH_ASCII_FIRST];
+    g->advance = (float)advance;
+    if (cp == ' ') {
+        g->state = GLYPH_EMPTY;
+        return true;
+    }
+    SDL_Color white = {255, 255, 255, 255};
+    char ch = (char)cp;
+    SDL_Surface *raw = TTF_RenderText_Blended(font, &ch, 1u, white);
+    SDL_Surface *rgba = (raw != NULL) ? SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32) : NULL;
+    SDL_DestroySurface(raw);
+    if (rgba == NULL) {
+        bf->bake_failed = true;
+        return false;
+    }
+    SDL_Rect bounds = glyph_alpha_bounds(rgba, 0);
+    if (bounds.w > 0 && bounds.h > 0) {
+        int ax = 0;
+        int ay = 0;
+        if (!glyph_shelf_alloc(atlas, bounds.w, bounds.h, &ax, &ay)) {
+            SDL_DestroySurface(rgba);
+            bf->bake_failed = true;
+            return false;
+        }
+        SDL_Surface *padded = SDL_CreateSurface(bounds.w + 2 * GLYPH_PAD_PX,
+                                                bounds.h + 2 * GLYPH_PAD_PX,
+                                                SDL_PIXELFORMAT_RGBA32);
+        if (padded == NULL) {
+            SDL_DestroySurface(rgba);
+            bf->bake_failed = true;
+            return false;
+        }
+        SDL_FillSurfaceRect(padded, NULL, 0);
+        SDL_SetSurfaceBlendMode(rgba, SDL_BLENDMODE_NONE);
+        SDL_Rect dst_pad = {GLYPH_PAD_PX, GLYPH_PAD_PX, bounds.w, bounds.h};
+        SDL_BlitSurface(rgba, &bounds, padded, &dst_pad);
+        SDL_Rect upload = {ax - GLYPH_PAD_PX, ay - GLYPH_PAD_PX, padded->w, padded->h};
+        bool ok = SDL_UpdateTexture(page0, &upload, padded->pixels, padded->pitch);
+        SDL_DestroySurface(padded);
+        if (!ok) {
+            SDL_DestroySurface(rgba);
+            bf->bake_failed = true;
+            return false;
+        }
+        g->state = GLYPH_BAKED;
+        g->src = (SDL_FRect){(float)ax, (float)ay, (float)bounds.w, (float)bounds.h};
+        g->offset_x = (float)bounds.x;
+        g->offset_y = (float)bounds.y;
+        atlas->stats.text_glyphs_baked++;
+    } else {
+        g->state = GLYPH_EMPTY;
+    }
+    SDL_DestroySurface(rgba);
+    return true;
+}
+
+static bool glyph_str_is_printable_ascii(StrSlice text) {
+    for (size_t i = 0; i < text.len; i++) {
+        uint8_t c = (uint8_t)text.ptr[i];
+        if (c < GLYPH_ASCII_FIRST || c > GLYPH_ASCII_LAST) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool glyph_atlas_queue_ascii_text(GlyphAtlas *atlas, uint16_t font_id, TTF_Font *font,
+                                  StrSlice text, SDL_FColor color, float x, float y) {
+    if (atlas == NULL || font == NULL || font_id >= GLYPH_MAX_FONTS || text.len == 0) {
+        return false;
+    }
+    if (!glyph_str_is_printable_ascii(text)) {
+        return false;
+    }
+    BakedFont *bf = &atlas->fonts[font_id];
+    if (bf->bake_failed) {
+        return false;
+    }
+    if (bf->font != font) {
+        memset(bf, 0, sizeof(*bf));
+        bf->font = font;
+    }
+    float pen_x = x;
+    uint32_t prev_cp = 0;
+    for (size_t i = 0; i < text.len; i++) {
+        uint32_t cp = (uint8_t)text.ptr[i];
+        BakedGlyph *g = &bf->glyphs[cp - GLYPH_ASCII_FIRST];
+        if (g->state == GLYPH_UNBAKED && !glyph_bake_one_ascii(atlas, bf, font, cp)) {
+            return false;
+        }
+        if (prev_cp != 0) {
+            int kern = 0;
+            if (TTF_GetGlyphKerning(font, prev_cp, cp, &kern)) {
+                pen_x += (float)kern;
+            }
+        }
+        if (g->state == GLYPH_BAKED) {
+            SDL_FRect dst = {pen_x + g->offset_x, y + g->offset_y, g->src.w, g->src.h};
+            glyph_atlas_queue_texture_tinted(atlas, atlas->pages[0], g->src, dst, color);
+        }
+        pen_x += g->advance;
+        prev_cp = cp;
+    }
+    return true;
+}
+
+// ===========================================================================
+// Emoji rasterizing
+// ===========================================================================
+
 // Renders the cluster and scales it into a cleared cell-sized surface.
 static SDL_Surface *glyph_render_cell(GlyphAtlas *atlas, StrSlice cluster) {
     SDL_Color white = {255, 255, 255, 255};
@@ -209,7 +427,7 @@ static SDL_Surface *glyph_render_cell(GlyphAtlas *atlas, StrSlice cluster) {
         return NULL;
     }
     SDL_FillSurfaceRect(cell, NULL, 0);
-    SDL_Rect src = glyph_alpha_bounds(rgba);
+    SDL_Rect src = glyph_alpha_bounds(rgba, 8);
     if (src.w > 0) {
         float inner = (float)(GLYPH_CELL_PX - 2 * GLYPH_PAD_PX);
         float scale = SDL_min(inner / (float)src.w, inner / (float)src.h);
@@ -237,7 +455,7 @@ static bool glyph_rasterize(GlyphAtlas *atlas, StrSlice cluster, uint32_t *out_c
     atlas->raster_left--;
     atlas->stats.rasterized++;
     SDL_Surface *surface = glyph_render_cell(atlas, cluster);
-    SDL_Texture *page = glyph_page(atlas, cell);
+    SDL_Texture *page = glyph_cell_page(atlas, cell);
     SDL_Rect r = glyph_cell_rect(cell);
     bool is_ok = surface != NULL && page != NULL && SDL_UpdateTexture(page, &r, surface->pixels, surface->pitch);
     atlas->is_blank[cell] = !is_ok;
@@ -247,10 +465,11 @@ static bool glyph_rasterize(GlyphAtlas *atlas, StrSlice cluster, uint32_t *out_c
 }
 
 // ===========================================================================
-// Batching
+// Batching (SDL_RenderGeometry)
 // ===========================================================================
 
-void glyph_atlas_queue_texture(GlyphAtlas *atlas, SDL_Texture *texture, SDL_FRect src, SDL_FRect dst) {
+void glyph_atlas_queue_texture_tinted(GlyphAtlas *atlas, SDL_Texture *texture, SDL_FRect src,
+                                      SDL_FRect dst, SDL_FColor color) {
     float tw = 0.0f;
     float th = 0.0f;
     if (texture == NULL || !SDL_GetTextureSize(texture, &tw, &th) || tw <= 0.0f || th <= 0.0f) {
@@ -263,20 +482,24 @@ void glyph_atlas_queue_texture(GlyphAtlas *atlas, SDL_Texture *texture, SDL_FRec
     float v0 = src.y / th;
     float u1 = (src.x + src.w) / tw;
     float v1 = (src.y + src.h) / th;
-    SDL_FColor white = {1.0f, 1.0f, 1.0f, 1.0f};
     GlyphQuad *q = &atlas->quads[atlas->quad_count];
     q->texture = texture;
     q->seq = atlas->quad_count;
-    q->verts[0] = (SDL_Vertex){{dst.x, dst.y}, white, {u0, v0}};
-    q->verts[1] = (SDL_Vertex){{dst.x + dst.w, dst.y}, white, {u1, v0}};
-    q->verts[2] = (SDL_Vertex){{dst.x + dst.w, dst.y + dst.h}, white, {u1, v1}};
-    q->verts[3] = (SDL_Vertex){{dst.x, dst.y + dst.h}, white, {u0, v1}};
+    q->verts[0] = (SDL_Vertex){{dst.x, dst.y}, color, {u0, v0}};
+    q->verts[1] = (SDL_Vertex){{dst.x + dst.w, dst.y}, color, {u1, v0}};
+    q->verts[2] = (SDL_Vertex){{dst.x + dst.w, dst.y + dst.h}, color, {u1, v1}};
+    q->verts[3] = (SDL_Vertex){{dst.x, dst.y + dst.h}, color, {u0, v1}};
     atlas->quad_count++;
     atlas->stats.quads++;
 }
 
+void glyph_atlas_queue_texture(GlyphAtlas *atlas, SDL_Texture *texture, SDL_FRect src, SDL_FRect dst) {
+    SDL_FColor white = {1.0f, 1.0f, 1.0f, 1.0f};
+    glyph_atlas_queue_texture_tinted(atlas, texture, src, dst, white);
+}
+
 bool glyph_atlas_queue_emoji(GlyphAtlas *atlas, StrSlice cluster, SDL_FRect dst, bool *out_needs_frame) {
-    if (atlas == NULL || atlas->font == NULL || cluster.len == 0) {
+    if (atlas == NULL || cluster.len == 0 || glyph_ensure_emoji_font(atlas) == NULL) {
         return false;
     }
     uint32_t cell = 0;
@@ -289,7 +512,7 @@ bool glyph_atlas_queue_emoji(GlyphAtlas *atlas, StrSlice cluster, SDL_FRect dst,
     }
     SDL_Rect r = glyph_cell_rect(cell);
     SDL_FRect src = {(float)r.x, (float)r.y, (float)r.w, (float)r.h};
-    glyph_atlas_queue_texture(atlas, glyph_page(atlas, cell), src, dst);
+    glyph_atlas_queue_texture(atlas, glyph_cell_page(atlas, cell), src, dst);
     return true;
 }
 

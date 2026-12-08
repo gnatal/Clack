@@ -196,6 +196,11 @@ typedef struct {
     uint8_t call_relay_token[PROTO_RELAY_TOKEN_BYTES];
     bool call_peer_muted;
     ProtoCallEndReason call_end_reason;
+    // Optimistic send ACK (Part 7).
+    uint32_t acks_seen;
+    uint64_t last_ack_nonce;
+    uint64_t last_ack_message_id;
+    uint64_t last_ack_channel_id;
 } Client;
 
 static int64_t now_ms(void) {
@@ -361,6 +366,12 @@ static void client_on_event(Client *c, NetEvent *evt) {
     case NET_EVT_CALL_STATE:
         c->call_states++;
         c->call_peer_muted = evt->data.call_state.is_muted;
+        break;
+    case NET_EVT_MESSAGE_ACK:
+        c->acks_seen++;
+        c->last_ack_nonce = evt->data.message_ack.client_nonce;
+        c->last_ack_message_id = evt->data.message_ack.message_id;
+        c->last_ack_channel_id = evt->data.message_ack.channel_id;
         break;
     case NET_EVT_USER:
         if (evt->data.user.user_id == c->watch_user_id) {
@@ -1314,14 +1325,20 @@ static void test_packets_before_auth_are_rejected(uint16_t port) {
 static void test_hostile_clients_are_dropped(void) {
     HubRunner hub = {0};
     CHECK(runner_start(&hub, 100, 100));
-    const uint8_t huge[] = {0xFF, 0xFF, 0xFF, 0xFF, 'A', 'A'};  // 4 GiB length prefix.
+    uint8_t huge[PROTO_FRAME_HEADER_BYTES + 2] = {0};
+    clack_write_u32_le(huge, UINT32_MAX);  // 4 GiB length prefix.
     hostile_case(hub.port, huge, sizeof(huge));
-    const uint8_t empty[] = {0, 0, 0, 0};
+    uint8_t empty[PROTO_FRAME_HEADER_BYTES] = {0};
     hostile_case(hub.port, empty, sizeof(empty));
-    uint8_t bad_hello[4 + PROTO_HELLO_BYTES] = {0, 0, 0, PROTO_HELLO_BYTES, 'H', 'T', 'T', 'P'};
+    uint8_t bad_hello[PROTO_FRAME_HEADER_BYTES + PROTO_HELLO_BYTES] = {0};
+    ProtoFrameHeader h = {.payload_len = PROTO_HELLO_BYTES, .opcode = PROTO_OP_HELLO};
+    CHECK(proto_frame_encode_header(&h, bad_hello) == ERR_OK);
+    memcpy(&bad_hello[PROTO_FRAME_HEADER_BYTES], "HTTP", 4);
     hostile_case(hub.port, bad_hello, sizeof(bad_hello));
-    uint8_t weak_key[4 + PROTO_HELLO_BYTES] = {0, 0, 0, PROTO_HELLO_BYTES, 'C', 'L', 'K', '1',
-                                               PROTO_VERSION};
+    uint8_t weak_key[PROTO_FRAME_HEADER_BYTES + PROTO_HELLO_BYTES] = {0};
+    CHECK(proto_frame_encode_header(&h, weak_key) == ERR_OK);
+    memcpy(&weak_key[PROTO_FRAME_HEADER_BYTES], "CLK1", 4);
+    weak_key[PROTO_FRAME_HEADER_BYTES + 4] = (uint8_t)PROTO_VERSION;
     hostile_case(hub.port, weak_key, sizeof(weak_key));  // All-zero (low-order) X25519 key.
     test_packets_before_auth_are_rejected(hub.port);
 
@@ -2097,11 +2114,44 @@ static void test_call_signaling_and_encrypted_relay(void) {
     runner_stop(&hub);
 }
 
+static bool cond_ack_received(Client *cs, size_t n, const void *ctx) {
+    uint32_t expected = *(const uint32_t *)ctx;
+    return n >= 1 && cs[0].acks_seen >= expected && cs[0].channels[0].received >= expected;
+}
+
+static void test_optimistic_send_and_ack(void) {
+    HubRunner hub = {0};
+    CHECK(runner_start(&hub, 100, 100));
+    Client cs[2] = {0};
+    client_init(&cs[0], "alice");
+    client_init(&cs[1], "bob");
+    client_connect(&cs[0], hub.port);
+    client_connect(&cs[1], hub.port);
+    size_t one_ch = 1;
+    CHECK(wait_for(cs, 2, cond_all_synced, &one_ch));
+
+    uint64_t ch_id = cs[0].channels[0].id;
+    uint64_t nonce = 0x1122334455667788ull;
+    CHECK(transport_send_text(cs[0].transport, ch_id, nonce, str_from_cstr("zero latency!")) == ERR_OK);
+    uint32_t want = 1;
+    CHECK(wait_for(cs, 2, cond_ack_received, &want));
+    CHECK(cs[0].last_ack_nonce == nonce);
+    CHECK(cs[0].last_ack_channel_id == ch_id);
+    CHECK(cs[0].last_ack_message_id != 0 && cs[0].last_ack_message_id == cs[0].last_message_id);
+    // Peer receives the broadcast message without a private ACK.
+    CHECK(cs[1].acks_seen == 0);
+
+    client_stop(&cs[0]);
+    client_stop(&cs[1]);
+    runner_stop(&hub);
+}
+
 int main(void) {
     if (crypto_init() != ERR_OK) {
         return 1;
     }
     RUN_TEST(test_register_and_login);
+    RUN_TEST(test_optimistic_send_and_ack);
     RUN_TEST(test_login_lockout);
     RUN_TEST(test_tokens_tampered_and_expired);
     RUN_TEST(test_sign_out_revokes_session);

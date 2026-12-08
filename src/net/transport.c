@@ -22,6 +22,9 @@
 #define EVENT_PUSH_WAIT_MS     100u
 #define POLL_MAX_WAIT_MS       1000
 #define TX_BUFFER_BYTES        (256u * 1024u)
+// Contiguous arena slabs for cross-thread message text (zero per-message malloc).
+#define CMD_SLAB_BYTES         (128u * 1024u)
+#define EVENT_SLAB_BYTES       (256u * 1024u)
 
 
 // ===========================================================================
@@ -37,7 +40,8 @@ static char *net_copy_text(StrSlice text) {
     return copy;
 }
 
-ErrCode net_command_make_send_text(uint64_t channel_id, StrSlice text, NetCommand *out_cmd) {
+ErrCode net_command_make_send_text_nonce(uint64_t channel_id, uint64_t client_nonce, StrSlice text,
+                                         NetCommand *out_cmd) {
     if (out_cmd == NULL || channel_id == 0 || !proto_text_is_valid(text)) {
         return ERR_INVALID_ARG;
     }
@@ -48,10 +52,16 @@ ErrCode net_command_make_send_text(uint64_t channel_id, StrSlice text, NetComman
     NetCommand cmd = {0};
     cmd.type = NET_CMD_SEND_TEXT;
     cmd.data.send_text.channel_id = channel_id;
+    cmd.data.send_text.client_nonce = client_nonce;
     cmd.data.send_text.text = copy;
     cmd.data.send_text.text_len = text.len;
+    cmd.data.send_text.slab_offset = SLAB_RING_INVALID_OFFSET;
     *out_cmd = cmd;
     return ERR_OK;
+}
+
+ErrCode net_command_make_send_text(uint64_t channel_id, StrSlice text, NetCommand *out_cmd) {
+    return net_command_make_send_text_nonce(channel_id, 0u, text, out_cmd);
 }
 
 ErrCode net_command_make_upload(uint64_t channel_id, const Attachment *attachment, uint8_t **bytes,
@@ -133,7 +143,13 @@ void net_command_release(NetCommand *cmd) {
         return;
     }
     if (cmd->type == NET_CMD_SEND_TEXT) {
-        free(cmd->data.send_text.text);
+        if (cmd->data.send_text.slab != NULL) {
+            slab_ring_release(cmd->data.send_text.slab, cmd->data.send_text.slab_offset);
+            cmd->data.send_text.slab = NULL;
+            cmd->data.send_text.slab_offset = SLAB_RING_INVALID_OFFSET;
+        } else {
+            free(cmd->data.send_text.text);
+        }
         cmd->data.send_text.text = NULL;
         cmd->data.send_text.text_len = 0;
     } else if (cmd->type == NET_CMD_UPLOAD) {
@@ -147,7 +163,13 @@ void net_event_release(NetEvent *evt) {
         return;
     }
     if (evt->type == NET_EVT_MESSAGE) {
-        free(evt->data.message.text);
+        if (evt->data.message.slab != NULL) {
+            slab_ring_release(evt->data.message.slab, evt->data.message.slab_offset);
+            evt->data.message.slab = NULL;
+            evt->data.message.slab_offset = SLAB_RING_INVALID_OFFSET;
+        } else {
+            free(evt->data.message.text);
+        }
         evt->data.message.text = NULL;
         evt->data.message.text_len = 0;
     } else if (evt->type == NET_EVT_WELCOME) {
@@ -179,11 +201,13 @@ void net_emit(Transport *t, NetEvent *evt) {
     net_event_release(evt);
 }
 
-static void net_emit_send_failed(Transport *t, NetCommandType command, ErrCode reason) {
+static void net_emit_send_failed(Transport *t, NetCommandType command, uint64_t client_nonce,
+                                 ErrCode reason) {
     NetEvent evt = {0};
     evt.type = NET_EVT_SEND_FAILED;
     evt.data.send_failed.command = command;
     evt.data.send_failed.reason = reason;
+    evt.data.send_failed.client_nonce = client_nonce;
     net_emit(t, &evt);
 }
 
@@ -384,10 +408,18 @@ static void net_copy_name(char out[PROTO_MAX_NAME_BYTES + 1], StrSlice name) {
     out[name.len] = '\0';
 }
 
-static ErrCode on_message(const Packet *p, NetEvent *evt) {
-    char *copy = net_copy_text(p->data.message.text);
-    if (copy == NULL) {
-        return ERR_OUT_OF_MEMORY;
+static ErrCode on_message(Transport *t, const Packet *p, NetEvent *evt) {
+    char *copy = NULL;
+    uint32_t slab_offset = SLAB_RING_INVALID_OFFSET;
+    SlabRing *slab = NULL;
+    if (t->event_slab != NULL &&
+        slab_ring_alloc_str(t->event_slab, p->data.message.text, &copy, &slab_offset) == ERR_OK) {
+        slab = t->event_slab;
+    } else {
+        copy = net_copy_text(p->data.message.text);
+        if (copy == NULL) {
+            return ERR_OUT_OF_MEMORY;
+        }
     }
     evt->type = NET_EVT_MESSAGE;
     evt->data.message.message_id = p->data.message.message_id;
@@ -396,6 +428,8 @@ static ErrCode on_message(const Packet *p, NetEvent *evt) {
     evt->data.message.sent_at_ms = p->data.message.sent_at_ms;
     evt->data.message.text = copy;
     evt->data.message.text_len = p->data.message.text.len;
+    evt->data.message.slab = slab;
+    evt->data.message.slab_offset = slab_offset;
     evt->data.message.has_attachment = p->data.message.has_attachment;
     if (p->data.message.has_attachment) {
         evt->data.message.attachment = p->data.message.attachment;
@@ -514,12 +548,19 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         evt.data.member.user_id = p->data.member.user_id;
         break;
     case PACKET_MESSAGE: {
-        ErrCode err = on_message(p, &evt);
+        ErrCode err = on_message(t, p, &evt);
         if (err != ERR_OK) {
             return err;
         }
         break;
     }
+    case PACKET_MESSAGE_ACK:
+        evt.type = NET_EVT_MESSAGE_ACK;
+        evt.data.message_ack.channel_id = p->data.message_ack.channel_id;
+        evt.data.message_ack.client_nonce = p->data.message_ack.client_nonce;
+        evt.data.message_ack.message_id = p->data.message_ack.message_id;
+        evt.data.message_ack.sent_at_ms = p->data.message_ack.sent_at_ms;
+        break;
     case PACKET_SYNC_DONE:
         evt.type = NET_EVT_SYNC_DONE;
         evt.data.sync_done.channel_id = p->data.sync_done.channel_id;
@@ -588,6 +629,7 @@ static Packet command_to_packet(const NetCommand *cmd) {
     case NET_CMD_SEND_TEXT:
         p.type = PACKET_SEND_TEXT;
         p.data.send_text.channel_id = cmd->data.send_text.channel_id;
+        p.data.send_text.client_nonce = cmd->data.send_text.client_nonce;
         p.data.send_text.text = str_make(cmd->data.send_text.text, cmd->data.send_text.text_len);
         break;
     case NET_CMD_CREATE_CHANNEL:
@@ -677,7 +719,8 @@ static void command_send_packet(Transport *t, const NetCommand *cmd) {
     // A lost SYNC is harmless: every reconnect re-announces channels and the
     // app syncs them again. Everything else is reported.
     if (err != ERR_OK && cmd->type != NET_CMD_SYNC) {
-        net_emit_send_failed(t, cmd->type, err);
+        uint64_t nonce = (cmd->type == NET_CMD_SEND_TEXT) ? cmd->data.send_text.client_nonce : 0u;
+        net_emit_send_failed(t, cmd->type, nonce, err);
     }
 }
 
@@ -886,6 +929,8 @@ static void transport_free(Transport *t) {
     }
     queue_destroy(&t->commands);
     queue_destroy(&t->events);
+    slab_ring_destroy(&t->cmd_slab);
+    slab_ring_destroy(&t->event_slab);
     transport_close_fd(&t->wake_read_fd);
     transport_close_fd(&t->wake_write_fd);
     transport_close_fd(&t->connect_fd);
@@ -932,6 +977,12 @@ ErrCode transport_start(const NetCredentials *credentials, NetWakeFn wake_fn, vo
         err = queue_create(EVENT_QUEUE_CAPACITY, sizeof(NetEvent), &t->events);
     }
     if (err == ERR_OK) {
+        err = slab_ring_create(CMD_SLAB_BYTES, &t->cmd_slab);
+    }
+    if (err == ERR_OK) {
+        err = slab_ring_create(EVENT_SLAB_BYTES, &t->event_slab);
+    }
+    if (err == ERR_OK) {
         err = transport_open_wake_pipe(t);
     }
     if (err == ERR_OK && pthread_create(&t->thread, NULL, net_thread_main, t) != 0) {
@@ -958,6 +1009,34 @@ void transport_stop(Transport **transport) {
     }
     transport_free(t);
     *transport = NULL;
+}
+
+ErrCode transport_send_text(Transport *transport, uint64_t channel_id, uint64_t client_nonce,
+                            StrSlice text) {
+    if (transport == NULL || channel_id == 0 || !proto_text_is_valid(text)) {
+        return ERR_INVALID_ARG;
+    }
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_SEND_TEXT;
+    cmd.data.send_text.channel_id = channel_id;
+    cmd.data.send_text.client_nonce = client_nonce;
+    cmd.data.send_text.text_len = text.len;
+    cmd.data.send_text.slab_offset = SLAB_RING_INVALID_OFFSET;
+    if (transport->cmd_slab != NULL &&
+        slab_ring_alloc_str(transport->cmd_slab, text, &cmd.data.send_text.text,
+                            &cmd.data.send_text.slab_offset) == ERR_OK) {
+        cmd.data.send_text.slab = transport->cmd_slab;
+    } else {
+        cmd.data.send_text.text = net_copy_text(text);
+        if (cmd.data.send_text.text == NULL) {
+            return ERR_OUT_OF_MEMORY;
+        }
+    }
+    ErrCode err = transport_send(transport, &cmd);
+    if (err != ERR_OK) {
+        net_command_release(&cmd);
+    }
+    return err;
 }
 
 ErrCode transport_send(Transport *transport, NetCommand *cmd) {

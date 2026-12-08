@@ -91,10 +91,11 @@ ErrCode selection_copy_text(const FeedSelection *sel, const MessageWindow *windo
     size_t total = 0;
     for (size_t i = 0; i < window->count; i++) {
         const ChatMessage *msg = &window->items[i];
+        StrSlice body = mw_msg_body(window, msg);
         size_t a = 0;
         size_t b = 0;
-        if (selection_range(sel, msg->id, msg->body.len, &a, &b)) {
-            total += rich_text_copy_plain(msg->body, a, b, style, NULL, 0) + 1u;  // Plus '\n' or NUL.
+        if (selection_range(sel, msg->id, body.len, &a, &b)) {
+            total += rich_text_copy_plain(body, a, b, style, NULL, 0) + 1u;  // Plus '\n' or NUL.
         }
     }
     if (total == 0) {
@@ -107,15 +108,16 @@ ErrCode selection_copy_text(const FeedSelection *sel, const MessageWindow *windo
     size_t used = 0;
     for (size_t i = 0; i < window->count; i++) {
         const ChatMessage *msg = &window->items[i];
+        StrSlice body = mw_msg_body(window, msg);
         size_t a = 0;
         size_t b = 0;
-        if (!selection_range(sel, msg->id, msg->body.len, &a, &b)) {
+        if (!selection_range(sel, msg->id, body.len, &a, &b)) {
             continue;
         }
         if (used > 0) {
             text[used++] = '\n';
         }
-        used += rich_text_copy_plain(msg->body, a, b, style, &text[used], total - 1u - used);
+        used += rich_text_copy_plain(body, a, b, style, &text[used], total - 1u - used);
     }
     text[used] = '\0';
     *out_text = text;

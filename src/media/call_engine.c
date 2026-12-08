@@ -306,6 +306,9 @@ static void call_close_camera_locked(CallEngine *e) {
 
 static void call_open_mic_locked(CallEngine *e) {
     call_close_mic_locked(e);
+    if ((SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) == 0) {
+        SDL_InitSubSystem(SDL_INIT_AUDIO);
+    }
     SDL_AudioSpec spec = {
         .format = SDL_AUDIO_S16,
         .channels = (int)CALL_AUDIO_CHANNELS,
@@ -328,6 +331,9 @@ static void call_open_mic_locked(CallEngine *e) {
 
 static void call_open_speaker_locked(CallEngine *e) {
     call_close_speaker_locked(e);
+    if ((SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) == 0) {
+        SDL_InitSubSystem(SDL_INIT_AUDIO);
+    }
     SDL_AudioSpec spec = {
         .format = SDL_AUDIO_S16,
         .channels = (int)CALL_AUDIO_CHANNELS,
@@ -352,6 +358,9 @@ static void call_open_camera_locked(CallEngine *e) {
     call_close_camera_locked(e);
     if (!e->cam_desired) {
         return;
+    }
+    if ((SDL_WasInit(SDL_INIT_CAMERA) & SDL_INIT_CAMERA) == 0) {
+        SDL_InitSubSystem(SDL_INIT_CAMERA);
     }
     SDL_CameraID target = (SDL_CameraID)e->pref_cam_id;
     int count = 0;
@@ -1107,6 +1116,12 @@ void call_engine_list_devices(CallDeviceList *out) {
     call_add_device(out->speakers, &out->speaker_count, 0u, "System Default Speaker");
     call_add_device(out->cameras, &out->camera_count, 0u, "System Default Camera");
 
+    if ((SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) == 0) {
+        SDL_InitSubSystem(SDL_INIT_AUDIO);
+    }
+    if ((SDL_WasInit(SDL_INIT_CAMERA) & SDL_INIT_CAMERA) == 0) {
+        SDL_InitSubSystem(SDL_INIT_CAMERA);
+    }
     int count = 0;
     SDL_AudioDeviceID *mics = SDL_GetAudioRecordingDevices(&count);
     for (int i = 0; mics != NULL && i < count; i++) {

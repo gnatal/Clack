@@ -534,7 +534,7 @@ static void app_emoji_use_text(AppState *state, StrSlice text) {
 static void app_emoji_use_visible(AppState *state, const FeedLayoutInfo *info) {
     for (size_t i = info->first; i < info->end && i < state->window.count; i++) {
         const ChatMessage *msg = &state->window.items[i];
-        app_emoji_use_text(state, msg->body);
+        app_emoji_use_text(state, mw_msg_body(&state->window, msg));
         for (uint32_t r = 0; r < msg->reaction_count; r++) {
             app_emoji_use(state, str_from_cstr(msg->reactions[r].name));
         }

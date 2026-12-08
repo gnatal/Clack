@@ -38,12 +38,14 @@ typedef struct {
 
 typedef struct {
     TTF_Font *primary;
-    TTF_Font *fallback;  // May be NULL.
+    TTF_Font *fallback;  // Opened lazily on first non-ASCII text to keep cold start < 150 ms.
     float point_size;
+    bool fallback_tried;
 } UiFont;
 
 struct UiText {
     TTF_TextEngine *engine;
+    const char *fallback_path;  // Static candidate path; may be NULL.
     UiFont fonts[FONT_ID_COUNT];
     TextCache *cache;  // Shaped TTF_Text objects; must die before engine/fonts.
     WidthSlot *widths;  // WIDTH_CACHE_SLOTS (heap).
@@ -66,7 +68,7 @@ static const char *ui_text_pick_existing(const char *const *candidates, size_t c
     return NULL;
 }
 
-static ErrCode ui_font_open(UiFont *font, const char *path, const char *fallback_path,
+static ErrCode ui_font_open(UiFont *font, const char *path,
                             float point_size, float density, bool is_bold) {
     font->point_size = point_size;
     font->primary = TTF_OpenFont(path, point_size * density);
@@ -77,13 +79,31 @@ static ErrCode ui_font_open(UiFont *font, const char *path, const char *fallback
     if (is_bold) {
         TTF_SetFontStyle(font->primary, TTF_STYLE_BOLD);
     }
-    if (fallback_path != NULL) {
-        font->fallback = TTF_OpenFont(fallback_path, point_size * density);
-        if (font->fallback != NULL) {
-            TTF_AddFallbackFont(font->primary, font->fallback);
+    return ERR_OK;
+}
+
+static bool ui_str_has_non_ascii(StrSlice s) {
+    for (size_t i = 0; i < s.len; i++) {
+        if ((uint8_t)s.ptr[i] >= 0x80u) {
+            return true;
         }
     }
-    return ERR_OK;
+    return false;
+}
+
+static void ui_font_ensure_fallback(UiText *text, uint16_t font_id) {
+    if (font_id >= FONT_ID_COUNT || text->fallback_path == NULL) {
+        return;
+    }
+    UiFont *font = &text->fonts[font_id];
+    if (font->fallback_tried) {
+        return;
+    }
+    font->fallback_tried = true;
+    font->fallback = TTF_OpenFont(text->fallback_path, font->point_size * text->density);
+    if (font->fallback != NULL) {
+        TTF_AddFallbackFont(font->primary, font->fallback);
+    }
 }
 
 static void ui_font_close(UiFont *font) {
@@ -117,6 +137,7 @@ ErrCode ui_text_create(SDL_Renderer *renderer, const char *font_path, float dens
         return ERR_OUT_OF_MEMORY;
     }
     text->density = density;
+    text->fallback_path = fallback;
     ErrCode err = ERR_OK;
     text->engine = TTF_CreateRendererTextEngine(renderer);
     if (text->engine == NULL) {
@@ -136,18 +157,18 @@ ErrCode ui_text_create(SDL_Renderer *renderer, const char *font_path, float dens
     if (err != ERR_OK) {
         goto cleanup;
     }
-    err = ui_font_open(&text->fonts[FONT_ID_BODY], path, fallback, FONT_SIZE_BODY, density, false);
+    err = ui_font_open(&text->fonts[FONT_ID_BODY], path, FONT_SIZE_BODY, density, false);
     if (err == ERR_OK) {
-        err = ui_font_open(&text->fonts[FONT_ID_BOLD], path, fallback, FONT_SIZE_BODY, density, true);
+        err = ui_font_open(&text->fonts[FONT_ID_BOLD], path, FONT_SIZE_BODY, density, true);
     }
     if (err == ERR_OK) {
-        err = ui_font_open(&text->fonts[FONT_ID_SMALL], path, fallback, FONT_SIZE_SMALL, density, false);
+        err = ui_font_open(&text->fonts[FONT_ID_SMALL], path, FONT_SIZE_SMALL, density, false);
     }
     if (err == ERR_OK) {
-        err = ui_font_open(&text->fonts[FONT_ID_TITLE], path, fallback, FONT_SIZE_TITLE, density, true);
+        err = ui_font_open(&text->fonts[FONT_ID_TITLE], path, FONT_SIZE_TITLE, density, true);
     }
     if (err == ERR_OK) {
-        err = ui_font_open(&text->fonts[FONT_ID_HEADING], path, fallback, FONT_SIZE_HEADING, density, true);
+        err = ui_font_open(&text->fonts[FONT_ID_HEADING], path, FONT_SIZE_HEADING, density, true);
     }
     LOG_INFO("using font %s", path);
 
@@ -192,6 +213,7 @@ ErrCode ui_text_set_density(UiText *text, float density) {
     // Cached texts would re-shape themselves lazily, but at the old metrics
     // until then; dropping them keeps measurement and drawing consistent.
     text_cache_clear(text->cache);
+    glyph_atlas_clear_fonts(text->atlas);
     memset(text->widths, 0, WIDTH_CACHE_SLOTS * sizeof(WidthSlot));
     for (size_t i = 0; i < FONT_ID_COUNT; i++) {
         UiFont *font = &text->fonts[i];
@@ -215,7 +237,11 @@ static TTF_Font *ui_text_font(UiText *text, uint16_t font_id) {
 }
 
 void ui_text_measure_px(UiText *text, uint16_t font_id, StrSlice str, float *out_w, float *out_h) {
-    TTF_Font *font = ui_text_font(text, font_id);
+    uint16_t font_key = (font_id < FONT_ID_COUNT) ? font_id : FONT_ID_BODY;
+    if (ui_str_has_non_ascii(str)) {
+        ui_font_ensure_fallback(text, font_key);
+    }
+    TTF_Font *font = ui_text_font(text, font_key);
     int w = 0;
     if (str.len > 0) {
         TTF_GetStringSize(font, str.ptr, str.len, &w, NULL);
@@ -251,15 +277,23 @@ void ui_text_draw_px(UiText *text, uint16_t font_id, StrSlice str, Clay_Color co
     if (str.len == 0) {
         return;
     }
-    // Reuse the shaped TTF_Text for unchanged strings: creating one re-runs
-    // shaping and rebuilds draw sequences. Glyph bitmaps are cached by
-    // SDL_ttf's atlas either way. Color is applied at draw time, so it is
-    // not part of the key.
     uint16_t font_key = (font_id < FONT_ID_COUNT) ? font_id : FONT_ID_BODY;
+    TTF_Font *font = ui_text_font(text, font_key);
+    SDL_FColor fc = {color.r / 255.0f, color.g / 255.0f, color.b / 255.0f, color.a / 255.0f};
+    // Fast path (Part 7): batch printable ASCII runs directly into the unified
+    // GPU glyph atlas so message headers, timestamps, bodies, and emoji submit
+    // together via minimal SDL_RenderGeometry calls.
+    if (glyph_atlas_queue_ascii_text(text->atlas, font_key, font, str, fc, x, y)) {
+        return;
+    }
+    // Fallback for complex Unicode / RTL / CJK shaping: flush the atlas first
+    // to preserve draw order, then render via cached TTF_Text.
+    glyph_atlas_flush(text->atlas);
+    ui_font_ensure_fallback(text, font_key);
     TTF_Text *line = text_cache_get(text->cache, font_key, str);
     bool is_cached = (line != NULL);
     if (!is_cached) {
-        line = TTF_CreateText(text->engine, ui_text_font(text, font_key), str.ptr, str.len);
+        line = TTF_CreateText(text->engine, font, str.ptr, str.len);
         if (line == NULL) {
             return;
         }
