@@ -107,6 +107,7 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
     if (channel == NULL || channel_id == state->active_channel_id) {
         return;
     }
+    app_media_on_channel_switch(state);
     state->active_channel_id = channel_id;
     mw_reset(&state->window, channel_id);  // The "View / Channel arena" reset.
     selection_clear(&state->selection);

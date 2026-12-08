@@ -409,6 +409,8 @@ void app_media_save(AppState *state, uint32_t row);
 // The full-window viewer for a feed row's picture or video.
 void app_media_open_viewer(AppState *state, uint32_t row);
 void app_media_close_viewer(AppState *state);
+// Stops audio/video playback and closes the viewer when leaving a chat.
+void app_media_on_channel_switch(AppState *state);
 void app_media_viewer_toggle_play(AppState *state);
 void app_media_viewer_scrub(AppState *state, float fraction);
 void app_media_viewer_seek_by(AppState *state, int32_t delta_ms);

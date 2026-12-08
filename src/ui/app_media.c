@@ -334,6 +334,14 @@ static void app_media_tick_playback(AppState *state) {
     }
 }
 
+// Playback and the viewer belong to the chat they were opened from: leaving
+// it must silence them, since their feed row is no longer on screen.
+void app_media_on_channel_switch(AppState *state) {
+    app_media_close_viewer(state);
+    app_media_stop_playback(state);
+    state->needs_redraw = true;
+}
+
 bool app_media_is_animating(const AppState *state) {
     const AppPlayback *pb = &state->playback;
     bool is_playing = pb->player != NULL && !pb->status.is_paused &&

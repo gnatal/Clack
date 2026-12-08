@@ -7,4 +7,5 @@ build-*/
 
 # Runtime data from running a hub or client in the repo root
 clack-server-blobs/
+clack-server-segments/
 *.db-media/
