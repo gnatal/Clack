@@ -113,6 +113,9 @@ typedef struct {
     // upload reservations, enforced prior to disk append.
     uint64_t stored_bytes;
     uint64_t pending_upload_bytes;
+    // Part 9: published signed E2EE identity bundle.
+    bool has_e2ee_key;
+    E2eePublicBundle e2ee_key;
 } HubUser;
 
 typedef struct {
@@ -137,11 +140,12 @@ typedef struct {
 // After AUTH the hub streams the initial state in phases, a little at a time
 // as the transmit buffer drains (a large directory never blocks the loop).
 typedef enum {
-    BOOT_USERS,     // Every user, with presence.
-    BOOT_PROFILES,  // Every profile that was ever changed (revision > 1).
-    BOOT_CHANNELS,  // Channels this user belongs to.
-    BOOT_MEMBERS,   // Members of those channels.
-    BOOT_EMOTES,    // Custom emotes (hub-wide).
+    BOOT_USERS,       // Every user, with presence.
+    BOOT_PROFILES,    // Every profile that was ever changed (revision > 1).
+    BOOT_IDENTITIES,  // Every published signed E2EE public key bundle (Part 9).
+    BOOT_CHANNELS,    // Channels this user belongs to.
+    BOOT_MEMBERS,     // Members of those channels.
+    BOOT_EMOTES,      // Custom emotes (hub-wide).
     BOOT_DONE,
 } BootPhase;
 

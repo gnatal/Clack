@@ -65,6 +65,8 @@ typedef struct {
     AttachKind kind;                      // How to present it (LOAD/STORE).
     uint32_t max_side;                    // Thumbnail bound (LOAD/STORE).
     bool is_full_size;                    // LOAD for the full-window viewer (echoed in the result).
+    bool encrypt_e2ee;                    // PREPARE_UPLOAD: encrypt blob client-side (Part 9).
+    AttachmentCrypto e2ee;                // STORE: decrypt downloaded E2EE blob before caching.
     uint64_t channel_id;                  // PREPARE_UPLOAD: where to post it.
     char emote_name[EMOJI_MAX_NAME_BYTES + 1];  // PREPARE_EMOTE.
     uint8_t *bytes;                       // STORE: owned (bigbuf), `size` bytes.

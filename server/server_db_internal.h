@@ -56,6 +56,8 @@ typedef enum {
     SDB_STMT_INSERT_CHANNEL_BLOB,
     SDB_STMT_MAX_MESSAGE_ID,
     SDB_STMT_LOAD_USER_BLOB_BYTES,
+    // Part 9: E2EE public identity key directory.
+    SDB_STMT_SET_USER_E2EE_KEY,
     SDB_STMT_COUNT,
 } SdbStmt;
 

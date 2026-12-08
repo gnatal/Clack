@@ -319,12 +319,22 @@ ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_pay
         hdr.channel_id = packet->data.send_text.channel_id;
         hdr.message_id = packet->data.send_text.client_nonce;
         break;
+    case PACKET_SEND_E2EE:
+        hdr.channel_id = packet->data.send_e2ee.channel_id;
+        hdr.message_id = packet->data.send_e2ee.client_nonce;
+        hdr.flags |= (uint8_t)PROTO_FLAG_E2EE;
+        break;
     case PACKET_SEND_ATTACHMENT:
         hdr.channel_id = packet->data.send_attachment.channel_id;
         break;
     case PACKET_MESSAGE:
         hdr.channel_id = packet->data.message.channel_id;
         hdr.message_id = packet->data.message.message_id;
+        break;
+    case PACKET_E2EE_MESSAGE:
+        hdr.channel_id = packet->data.e2ee_message.channel_id;
+        hdr.message_id = packet->data.e2ee_message.message_id;
+        hdr.flags |= (uint8_t)PROTO_FLAG_E2EE;
         break;
     case PACKET_MESSAGE_ACK:
         hdr.channel_id = packet->data.message_ack.channel_id;
@@ -388,6 +398,8 @@ ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_pay
     case PACKET_CALL_ANSWERED:
     case PACKET_CALL_ENDED:
     case PACKET_CALL_STATE:
+    case PACKET_PUBLISH_IDENTITY:
+    case PACKET_IDENTITY_KEY:
         break;
     }
     return hdr;
@@ -742,6 +754,24 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_MESSAGE_ACK:
         return p->data.message_ack.channel_id != 0 && p->data.message_ack.client_nonce != 0 &&
                p->data.message_ack.message_id != 0;
+    case PACKET_PUBLISH_IDENTITY:
+        return true;
+    case PACKET_IDENTITY_KEY:
+        return p->data.identity_key.user_id != 0;
+    case PACKET_SEND_E2EE:
+        return p->data.send_e2ee.channel_id != 0 && p->data.send_e2ee.ciphertext.ptr != NULL &&
+               p->data.send_e2ee.ciphertext.len >= 1 &&
+               p->data.send_e2ee.ciphertext.len <= PROTO_MAX_E2EE_BYTES &&
+               (!p->data.send_e2ee.has_blob ||
+                (p->data.send_e2ee.blob_size >= 1 && p->data.send_e2ee.blob_size <= ATTACH_MAX_BYTES));
+    case PACKET_E2EE_MESSAGE:
+        return p->data.e2ee_message.message_id != 0 && p->data.e2ee_message.channel_id != 0 &&
+               p->data.e2ee_message.author_id != 0 && p->data.e2ee_message.ciphertext.ptr != NULL &&
+               p->data.e2ee_message.ciphertext.len >= 1 &&
+               p->data.e2ee_message.ciphertext.len <= PROTO_MAX_E2EE_BYTES &&
+               (!p->data.e2ee_message.has_blob ||
+                (p->data.e2ee_message.blob_size >= 1 &&
+                 p->data.e2ee_message.blob_size <= ATTACH_MAX_BYTES));
     }
     return false;
 }
@@ -1062,6 +1092,41 @@ static void proto_write_body(Writer *w, const Packet *p) {
         writer_u64(w, p->data.message_ack.message_id);
         writer_u64(w, (uint64_t)p->data.message_ack.sent_at_ms);
         break;
+    case PACKET_PUBLISH_IDENTITY:
+        writer_bytes(w, p->data.publish_identity.ed25519_pk, PROTO_IDENTITY_BYTES);
+        writer_bytes(w, p->data.publish_identity.x25519_pk, PROTO_KEY_BYTES);
+        writer_bytes(w, p->data.publish_identity.signature, PROTO_SIGNATURE_BYTES);
+        break;
+    case PACKET_IDENTITY_KEY:
+        writer_u64(w, p->data.identity_key.user_id);
+        writer_bytes(w, p->data.identity_key.ed25519_pk, PROTO_IDENTITY_BYTES);
+        writer_bytes(w, p->data.identity_key.x25519_pk, PROTO_KEY_BYTES);
+        writer_bytes(w, p->data.identity_key.signature, PROTO_SIGNATURE_BYTES);
+        break;
+    case PACKET_SEND_E2EE:
+        writer_u64(w, p->data.send_e2ee.channel_id);
+        writer_u64(w, p->data.send_e2ee.client_nonce);
+        writer_u8(w, p->data.send_e2ee.has_blob ? 1u : 0u);
+        if (p->data.send_e2ee.has_blob) {
+            writer_bytes(w, p->data.send_e2ee.blob_sha256, PROTO_SHA256_BYTES);
+            writer_u64(w, p->data.send_e2ee.blob_size);
+        }
+        writer_u16(w, (uint16_t)p->data.send_e2ee.ciphertext.len);
+        writer_bytes(w, p->data.send_e2ee.ciphertext.ptr, p->data.send_e2ee.ciphertext.len);
+        break;
+    case PACKET_E2EE_MESSAGE:
+        writer_u64(w, p->data.e2ee_message.message_id);
+        writer_u64(w, p->data.e2ee_message.channel_id);
+        writer_u64(w, p->data.e2ee_message.author_id);
+        writer_u64(w, (uint64_t)p->data.e2ee_message.sent_at_ms);
+        writer_u8(w, p->data.e2ee_message.has_blob ? 1u : 0u);
+        if (p->data.e2ee_message.has_blob) {
+            writer_bytes(w, p->data.e2ee_message.blob_sha256, PROTO_SHA256_BYTES);
+            writer_u64(w, p->data.e2ee_message.blob_size);
+        }
+        writer_u16(w, (uint16_t)p->data.e2ee_message.ciphertext.len);
+        writer_bytes(w, p->data.e2ee_message.ciphertext.ptr, p->data.e2ee_message.ciphertext.len);
+        break;
     }
 }
 
@@ -1206,8 +1271,8 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_CALL_MEDIA_STATE;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_MESSAGE_ACK;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_SEND_E2EE;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_E2EE_MESSAGE;
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
 }
 
@@ -1444,6 +1509,32 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
     case PACKET_CALL_MEDIA_STATE:
         ok = reader_call_to_server(r, p);
         break;
+    case PACKET_PUBLISH_IDENTITY:
+        ok = reader_fixed_bytes(r, p->data.publish_identity.ed25519_pk, PROTO_IDENTITY_BYTES) &&
+             reader_fixed_bytes(r, p->data.publish_identity.x25519_pk, PROTO_KEY_BYTES) &&
+             reader_fixed_bytes(r, p->data.publish_identity.signature, PROTO_SIGNATURE_BYTES);
+        break;
+    case PACKET_SEND_E2EE: {
+        uint16_t clen = 0;
+        const uint8_t *cbytes = NULL;
+        ok = reader_id(r, &p->data.send_e2ee.channel_id) &&
+             reader_u64(r, &p->data.send_e2ee.client_nonce) &&
+             reader_bool(r, &p->data.send_e2ee.has_blob);
+        if (ok && p->data.send_e2ee.has_blob) {
+            ok = reader_sha(r, p->data.send_e2ee.blob_sha256) &&
+                 reader_u64(r, &p->data.send_e2ee.blob_size) &&
+                 p->data.send_e2ee.blob_size >= 1 &&
+                 p->data.send_e2ee.blob_size <= ATTACH_MAX_BYTES;
+        }
+        if (ok) {
+            ok = reader_u16(r, &clen) && clen >= 1 && clen <= PROTO_MAX_E2EE_BYTES &&
+                 reader_take(r, clen, &cbytes);
+            if (ok) {
+                p->data.send_e2ee.ciphertext = bytes_make(cbytes, clen);
+            }
+        }
+        break;
+    }
     default:
         break;
     }
@@ -1659,6 +1750,39 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
              reader_id(r, &p->data.message_ack.message_id) && reader_u64(r, &sent_at);
         if (ok) {
             p->data.message_ack.sent_at_ms = (int64_t)sent_at;
+        }
+        break;
+    }
+    case PACKET_IDENTITY_KEY:
+        ok = reader_id(r, &p->data.identity_key.user_id) &&
+             reader_fixed_bytes(r, p->data.identity_key.ed25519_pk, PROTO_IDENTITY_BYTES) &&
+             reader_fixed_bytes(r, p->data.identity_key.x25519_pk, PROTO_KEY_BYTES) &&
+             reader_fixed_bytes(r, p->data.identity_key.signature, PROTO_SIGNATURE_BYTES);
+        break;
+    case PACKET_E2EE_MESSAGE: {
+        uint64_t sent_at = 0;
+        uint16_t clen = 0;
+        const uint8_t *cbytes = NULL;
+        ok = reader_id(r, &p->data.e2ee_message.message_id) &&
+             reader_id(r, &p->data.e2ee_message.channel_id) &&
+             reader_id(r, &p->data.e2ee_message.author_id) &&
+             reader_u64(r, &sent_at) &&
+             reader_bool(r, &p->data.e2ee_message.has_blob);
+        if (ok) {
+            p->data.e2ee_message.sent_at_ms = (int64_t)sent_at;
+        }
+        if (ok && p->data.e2ee_message.has_blob) {
+            ok = reader_sha(r, p->data.e2ee_message.blob_sha256) &&
+                 reader_u64(r, &p->data.e2ee_message.blob_size) &&
+                 p->data.e2ee_message.blob_size >= 1 &&
+                 p->data.e2ee_message.blob_size <= ATTACH_MAX_BYTES;
+        }
+        if (ok) {
+            ok = reader_u16(r, &clen) && clen >= 1 && clen <= PROTO_MAX_E2EE_BYTES &&
+                 reader_take(r, clen, &cbytes);
+            if (ok) {
+                p->data.e2ee_message.ciphertext = bytes_make(cbytes, clen);
+            }
         }
         break;
     }

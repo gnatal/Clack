@@ -21,9 +21,10 @@
 // Frame headers are little-endian via explicit alignment-safe readers; packet
 // bodies preserve big-endian encoding.
 
-#define PROTO_VERSION              8u
+#define PROTO_VERSION              9u
 #define PROTO_RELAY_TOKEN_BYTES    16u
 #define PROTO_FRAME_HEADER_BYTES   24u
+#define PROTO_MAX_E2EE_BYTES       16384u
 // Hard cap checked BEFORE advancing ring-buffer read pointers or buffering
 // payload bytes (CLAUDE.md §1, Part 7 Security Risks).
 #define CLACK_MAX_FRAME_SIZE       65536u
@@ -112,6 +113,8 @@ typedef enum {
     PACKET_CALL_ACCEPT     = 0x11,  // Accept an incoming ringing call (v7).
     PACKET_CALL_HANGUP     = 0x12,  // End or decline a call (v7).
     PACKET_CALL_MEDIA_STATE = 0x13, // Report mute/video/speaking state to peer (v7).
+    PACKET_PUBLISH_IDENTITY = 0x14, // Publish user's signed Ed25519+X25519 public bundle (v9).
+    PACKET_SEND_E2EE        = 0x15, // Send opaque E2EE ciphertext frame (v9).
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -132,6 +135,8 @@ typedef enum {
     PACKET_CALL_ENDED      = 0x51,  // Call ended, declined, timed out or peer disconnected (v7).
     PACKET_CALL_STATE      = 0x52,  // Peer mute/video/speaking update (v7).
     PACKET_MESSAGE_ACK     = 0x53,  // Reconciles optimistic client_nonce -> server message_id (v8).
+    PACKET_IDENTITY_KEY    = 0x54,  // User's signed Ed25519+X25519 public bundle (v9).
+    PACKET_E2EE_MESSAGE    = 0x55,  // Stored/fanned-out opaque E2EE ciphertext message (v9).
 } PacketType;
 
 // Why a call ended. Values are part of the wire format.
@@ -416,6 +421,36 @@ typedef struct {
             uint64_t message_id;    // Server-assigned authoritative message id.
             int64_t sent_at_ms;     // Server clock.
         } message_ack;
+        // Part 9 (v9): E2EE identity directory & opaque ciphertext messages.
+        struct {
+            uint8_t ed25519_pk[PROTO_IDENTITY_BYTES];
+            uint8_t x25519_pk[PROTO_KEY_BYTES];
+            uint8_t signature[PROTO_SIGNATURE_BYTES];
+        } publish_identity;
+        struct {
+            uint64_t user_id;
+            uint8_t ed25519_pk[PROTO_IDENTITY_BYTES];
+            uint8_t x25519_pk[PROTO_KEY_BYTES];
+            uint8_t signature[PROTO_SIGNATURE_BYTES];
+        } identity_key;
+        struct {
+            uint64_t channel_id;
+            uint64_t client_nonce;  // 0 = no ACK; non-zero echoed in MESSAGE_ACK.
+            bool has_blob;
+            uint8_t blob_sha256[PROTO_SHA256_BYTES];
+            uint64_t blob_size;     // 1..ATTACH_MAX_BYTES when has_blob.
+            ByteSlice ciphertext;   // 1..PROTO_MAX_E2EE_BYTES opaque bytes.
+        } send_e2ee;
+        struct {
+            uint64_t message_id;
+            uint64_t channel_id;
+            uint64_t author_id;
+            int64_t sent_at_ms;
+            bool has_blob;
+            uint8_t blob_sha256[PROTO_SHA256_BYTES];
+            uint64_t blob_size;
+            ByteSlice ciphertext;   // 1..PROTO_MAX_E2EE_BYTES opaque bytes.
+        } e2ee_message;
     } data;
 } Packet;
 

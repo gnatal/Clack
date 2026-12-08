@@ -8,6 +8,7 @@
 #include "core/err.h"
 #include "core/profile.h"
 #include "core/str.h"
+#include "crypto/e2ee.h"
 
 // The hub's authoritative store (schema in documentation/db_schema.md). Every query is
 // a prepared statement with bound parameters. Used only by the hub thread.
@@ -32,6 +33,9 @@ typedef struct {
     StrSlice bio;
     uint64_t profile_rev;
     AvatarPair avatar;  // has_avatar false when the columns are absent or malformed.
+    // Part 9: published signed E2EE identity bundle.
+    bool has_e2ee_key;
+    E2eePublicBundle e2ee_key;
 } SdbUser;
 
 typedef struct {
@@ -202,5 +206,8 @@ ErrCode sdb_max_message_id(ServerDb *db, uint64_t *out_id);
 typedef void (*SdbUserBytesVisitor)(uint64_t user_id, uint64_t total_bytes, void *userdata);
 // Sums owned blob bytes per user for per-user storage quota initialization.
 ErrCode sdb_load_user_blob_bytes(ServerDb *db, SdbUserBytesVisitor visit, void *userdata);
+
+// --- E2EE Key Directory (Part 9) ---
+ErrCode sdb_set_user_e2ee_key(ServerDb *db, uint64_t user_id, const E2eePublicBundle *bundle);
 
 #endif

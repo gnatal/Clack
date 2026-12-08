@@ -9,6 +9,7 @@
 #include "core/log.h"
 #include "core/queue.h"
 #include "crypto/crypto.h"
+#include "crypto/e2ee.h"
 #include "media/avatar.h"
 #include "media/cache.h"
 #include "core/profile.h"
@@ -101,6 +102,30 @@ static ErrCode worker_prepare_upload(MediaWorker *w, const MediaJob *job, MediaR
     if (err != ERR_OK) {
         LOG_WARN("could not cache an upload: %s", err_str(err));  // Not fatal.
     }
+    if (job->encrypt_e2ee) {
+        size_t cipher_cap = e2ee_file_encrypted_size(len);
+        if (cipher_cap == 0 || cipher_cap > ATTACH_MAX_BYTES) {
+            bigbuf_free(bytes);
+            return ERR_TOO_LARGE;
+        }
+        uint8_t *cipher = bigbuf_alloc(cipher_cap);
+        if (cipher == NULL) {
+            bigbuf_free(bytes);
+            return ERR_OUT_OF_MEMORY;
+        }
+        size_t cipher_len = 0;
+        err = e2ee_file_encrypt(bytes_make(bytes, len), att.e2ee.file_key, att.e2ee.file_header,
+                                cipher, cipher_cap, &cipher_len);
+        bigbuf_free(bytes);
+        if (err != ERR_OK) {
+            bigbuf_free(cipher);
+            return err;
+        }
+        att.e2ee.is_encrypted = true;
+        att.e2ee.cipher_size = cipher_len;
+        crypto_sha256(bytes_make(cipher, cipher_len), att.e2ee.cipher_sha256);
+        bytes = cipher;
+    }
     memcpy(out->sha256, att.sha256, sizeof(out->sha256));
     out->data.prepared.channel_id = job->channel_id;
     out->data.prepared.attachment = att;
@@ -144,6 +169,35 @@ static ErrCode worker_load(MediaWorker *w, const MediaJob *job, MediaResult *out
 static ErrCode worker_store(MediaWorker *w, const MediaJob *job, MediaResult *out) {
     if (job->bytes == NULL || job->size == 0 || job->size > ATTACH_MAX_BYTES) {
         return ERR_INVALID_ARG;
+    }
+    if (job->e2ee.is_encrypted) {
+        if (job->e2ee.cipher_size == 0 || job->e2ee.cipher_size > ATTACH_MAX_BYTES) {
+            return ERR_INVALID_ARG;
+        }
+        uint8_t got_sha[ATTACH_SHA256_BYTES];
+        crypto_sha256(bytes_make(job->bytes, (size_t)job->e2ee.cipher_size), got_sha);
+        if (!attachment_sha_equal(got_sha, job->e2ee.cipher_sha256)) {
+            return ERR_INTEGRITY;
+        }
+        uint8_t *plain = bigbuf_alloc((size_t)job->size);
+        if (plain == NULL) {
+            return ERR_OUT_OF_MEMORY;
+        }
+        size_t plain_len = 0;
+        ErrCode err = e2ee_file_decrypt(bytes_make(job->bytes, (size_t)job->e2ee.cipher_size),
+                                        job->e2ee.file_key, job->e2ee.file_header,
+                                        plain, (size_t)job->size, &plain_len);
+        if (err == ERR_OK && plain_len != (size_t)job->size) {
+            err = ERR_INTEGRITY;
+        }
+        if (err == ERR_OK) {
+            err = media_cache_put(w->cache, job->sha256, bytes_make(plain, plain_len));
+        }
+        if (err == ERR_OK) {
+            err = worker_present(bytes_make(plain, plain_len), job->kind, job->max_side, out);
+        }
+        bigbuf_free(plain);
+        return err;
     }
     ByteSlice data = {job->bytes, (size_t)job->size};
     // Downloads are untrusted until their digest matches (media_cache_put).

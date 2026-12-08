@@ -113,6 +113,83 @@ const char *dir_user_label(const DirUser *user) {
     return (user->display_name[0] != '\0') ? user->display_name : user->name;
 }
 
+ErrCode dir_set_e2ee_key(Directory *dir, uint64_t user_id, const E2eePublicBundle *bundle,
+                         bool *out_key_changed) {
+    if (out_key_changed != NULL) {
+        *out_key_changed = false;
+    }
+    if (dir == NULL || user_id == 0 || bundle == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    if (!e2ee_bundle_verify(bundle)) {
+        return ERR_CRYPTO;
+    }
+    DirUser *user = dir_find_user(dir, user_id);
+    if (user == NULL) {
+        return ERR_NOT_FOUND;
+    }
+    user->has_e2ee_key = true;
+    user->e2ee_key = *bundle;
+    if (!user->has_pinned_e2ee_key) {
+        memcpy(user->pinned_ed25519_pk, bundle->ed25519_pk, E2EE_ED25519_PK_BYTES);
+        user->has_pinned_e2ee_key = true;
+        user->e2ee_key_changed = false;
+    } else if (memcmp(user->pinned_ed25519_pk, bundle->ed25519_pk, E2EE_ED25519_PK_BYTES) != 0) {
+        user->e2ee_key_changed = true;
+        if (out_key_changed != NULL) {
+            *out_key_changed = true;
+        }
+    } else {
+        user->e2ee_key_changed = false;
+    }
+    return ERR_OK;
+}
+
+ErrCode dir_restore_e2ee_key(Directory *dir, uint64_t user_id, bool has_key,
+                             const E2eePublicBundle *bundle, bool has_pin,
+                             const uint8_t pinned_ed25519_pk[E2EE_ED25519_PK_BYTES],
+                             bool key_changed) {
+    if (dir == NULL || user_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    DirUser *user = dir_find_user(dir, user_id);
+    if (user == NULL) {
+        return ERR_NOT_FOUND;
+    }
+    user->has_e2ee_key = false;
+    memset(&user->e2ee_key, 0, sizeof(user->e2ee_key));
+    if (has_key && bundle != NULL && e2ee_bundle_verify(bundle)) {
+        user->has_e2ee_key = true;
+        user->e2ee_key = *bundle;
+    }
+    user->has_pinned_e2ee_key = false;
+    memset(user->pinned_ed25519_pk, 0, sizeof(user->pinned_ed25519_pk));
+    if (has_pin && pinned_ed25519_pk != NULL) {
+        user->has_pinned_e2ee_key = true;
+        memcpy(user->pinned_ed25519_pk, pinned_ed25519_pk, E2EE_ED25519_PK_BYTES);
+    }
+    user->e2ee_key_changed = key_changed;
+    if (user->has_e2ee_key && user->has_pinned_e2ee_key &&
+        memcmp(user->pinned_ed25519_pk, user->e2ee_key.ed25519_pk, E2EE_ED25519_PK_BYTES) != 0) {
+        user->e2ee_key_changed = true;
+    }
+    return ERR_OK;
+}
+
+ErrCode dir_trust_e2ee_key(Directory *dir, uint64_t user_id) {
+    if (dir == NULL || user_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    DirUser *user = dir_find_user(dir, user_id);
+    if (user == NULL || !user->has_e2ee_key) {
+        return ERR_NOT_FOUND;
+    }
+    memcpy(user->pinned_ed25519_pk, user->e2ee_key.ed25519_pk, E2EE_ED25519_PK_BYTES);
+    user->has_pinned_e2ee_key = true;
+    user->e2ee_key_changed = false;
+    return ERR_OK;
+}
+
 ErrCode dir_upsert_user(Directory *dir, uint64_t id, StrSlice name, bool is_online) {
     if (dir == NULL || id == 0 || name.len == 0 || name.len > PROTO_MAX_NAME_BYTES) {
         return ERR_INVALID_ARG;

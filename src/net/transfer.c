@@ -60,6 +60,7 @@ static void transfer_emit_progress(Transport *t, bool is_upload, const uint8_t *
 
 static void upload_release(UploadJob *job) {
     bigbuf_free(job->bytes);
+    free(job->e2ee_envelope);
     memset(job, 0, sizeof(*job));
 }
 
@@ -137,6 +138,11 @@ void transfer_queue_upload(Transport *t, NetCommand *cmd) {
     memcpy(slot->emote_name, cmd->data.upload.emote_name, sizeof(slot->emote_name));
     slot->emote_name[PROTO_MAX_NAME_BYTES] = '\0';
     slot->is_avatar = cmd->data.upload.is_avatar;
+    slot->is_e2ee = cmd->data.upload.is_e2ee;
+    slot->e2ee_envelope = cmd->data.upload.e2ee_envelope;
+    slot->e2ee_envelope_len = cmd->data.upload.e2ee_envelope_len;
+    cmd->data.upload.e2ee_envelope = NULL;
+    cmd->data.upload.e2ee_envelope_len = 0;
     slot->attachment = cmd->data.upload.attachment;
     slot->bytes = cmd->data.upload.bytes;
     cmd->data.upload.bytes = NULL;  // Ownership moved into the job.
@@ -462,6 +468,16 @@ static Packet upload_post_packet(const UploadJob *job) {
         p.data.emote_add.name = str_from_cstr(job->emote_name);
         memcpy(p.data.emote_add.sha256, job->attachment.sha256, ATTACH_SHA256_BYTES);
         p.data.emote_add.size = job->attachment.size;
+        return p;
+    }
+    if (job->is_e2ee) {
+        p.type = PACKET_SEND_E2EE;
+        p.data.send_e2ee.channel_id = job->channel_id;
+        p.data.send_e2ee.client_nonce = 0u;
+        p.data.send_e2ee.has_blob = true;
+        memcpy(p.data.send_e2ee.blob_sha256, job->attachment.sha256, ATTACH_SHA256_BYTES);
+        p.data.send_e2ee.blob_size = job->attachment.size;
+        p.data.send_e2ee.ciphertext = bytes_make(job->e2ee_envelope, job->e2ee_envelope_len);
         return p;
     }
     p.type = PACKET_SEND_ATTACHMENT;

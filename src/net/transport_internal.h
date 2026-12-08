@@ -29,6 +29,9 @@ typedef struct {
     uint64_t channel_id;
     char emote_name[PROTO_MAX_NAME_BYTES + 1];  // Non-empty: EMOTE_ADD, not a post.
     bool is_avatar;                             // SET_AVATAR, not a post.
+    bool is_e2ee;                               // SEND_E2EE, not plaintext SEND_ATTACHMENT.
+    uint8_t *e2ee_envelope;                     // Owned (malloc), e2ee_envelope_len bytes.
+    size_t e2ee_envelope_len;
     Attachment attachment;
     uint8_t *bytes;  // Owned.
     uint64_t sent;

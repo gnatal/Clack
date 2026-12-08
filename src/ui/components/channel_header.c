@@ -63,11 +63,36 @@ static void channel_header_dm_title(const AppState *state, const DirChannel *cha
             avatar_view(state, peer, 30.0f, false, frame);
         }
         CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 1}}) {
-            CLAY_TEXT(clay_str(ui_channel_title(state, channel, frame)), CLAY_TEXT_CONFIG({
-                .fontId = FONT_ID_BOLD,
-                .fontSize = FONT_SIZE_BODY,
-                .textColor = THEME_TEXT,
-            }));
+            CLAY({.layout = {.childGap = 8, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+                CLAY_TEXT(clay_str(ui_channel_title(state, channel, frame)), CLAY_TEXT_CONFIG({
+                    .fontId = FONT_ID_BOLD,
+                    .fontSize = FONT_SIZE_BODY,
+                    .textColor = THEME_TEXT,
+                }));
+                if (peer != NULL && peer->e2ee_key_changed) {
+                    CLAY({.layout = {.padding = {6, 6, 2, 2}},
+                          .backgroundColor = THEME_STATUS_ERROR,
+                          .cornerRadius = CLAY_CORNER_RADIUS(4)}) {
+                        CLAY_TEXT(clay_str(str_from_cstr("KEY CHANGED")), CLAY_TEXT_CONFIG({
+                            .fontId = FONT_ID_BOLD,
+                            .fontSize = FONT_SIZE_SMALL,
+                            .textColor = THEME_TEXT,
+                            .wrapMode = CLAY_TEXT_WRAP_NONE,
+                        }));
+                    }
+                } else if (peer != NULL && peer->has_e2ee_key && state->e2ee.has_identity) {
+                    CLAY({.layout = {.padding = {6, 6, 2, 2}},
+                          .backgroundColor = THEME_BUTTON_QUIET,
+                          .cornerRadius = CLAY_CORNER_RADIUS(4)}) {
+                        CLAY_TEXT(clay_str(str_from_cstr("E2EE")), CLAY_TEXT_CONFIG({
+                            .fontId = FONT_ID_BOLD,
+                            .fontSize = FONT_SIZE_SMALL,
+                            .textColor = THEME_STATUS_OK,
+                            .wrapMode = CLAY_TEXT_WRAP_NONE,
+                        }));
+                    }
+                }
+            }
             // No `return` in here: CLAY() blocks must run to their end.
             if (peer != NULL && peer->status[0] != '\0') {
                 channel_header_small(str_from_cstr(peer->status));
@@ -116,5 +141,38 @@ void channel_header_layout(const AppState *state, Arena *frame) {
         if (channel != NULL && channel->dm_peer_id == 0) {
             channel_header_invite_button();  // DMs stay between two people.
         }
+    }
+}
+
+void channel_header_e2ee_banner_layout(const AppState *state, Arena *frame) {
+    const DirChannel *channel = app_active_channel(state);
+    const DirUser *peer = ui_dm_peer(state, channel);
+    if (peer == NULL || !peer->e2ee_key_changed) {
+        return;
+    }
+    CLAY({
+        .id = CLAY_ID("E2eeKeyWarningBanner"),
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+            .padding = {THEME_PAD_L, THEME_PAD_L, THEME_PAD_S, THEME_PAD_S},
+            .childGap = THEME_PAD_M,
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = (Clay_Color){120, 32, 36, 255},
+        .border = {.color = THEME_STATUS_ERROR, .width = {.bottom = 1}},
+    }) {
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
+            StrSlice msg = ui_frame_format(
+                frame,
+                "SECURITY WARNING: @%s's E2EE identity key changed. Verify their Safety Number "
+                "in the DM info pane before accepting.",
+                peer->name);
+            CLAY_TEXT(clay_str(msg), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_BOLD,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_TEXT,
+            }));
+        }
+        channel_header_button(CHANNEL_HEADER_TRUST_KEY_ID, "Accept New Key", true);
     }
 }

@@ -155,13 +155,17 @@ static void app_send_input(AppState *state) {
         app_notice(state, "Not connected: your message was kept in the input box.");
         return;
     }
-    // Optimistic local send (Part 7): assign a client_nonce, send via zero-malloc
-    // SlabRing, and render locally immediately. The server MESSAGE_ACK frame
-    // reconciles the authoritative server message_id and timestamp asynchronously.
+    // Optimistic local send (Part 7) + 1:1 DM E2EE (Part 9): direct messages
+    // are sealed end-to-end with XChaCha20-Poly1305 + Ed25519 before hitting
+    // the server; named channels send plaintext until Part 10 Sender Keys.
     uint64_t nonce = app_next_nonce(state);
-    ErrCode err = transport_send_text(state->transport, channel->id, nonce, text);
+    ErrCode err = (channel->dm_peer_id != 0)
+                      ? app_e2ee_send_dm_text(state, channel, nonce, text)
+                      : transport_send_text(state->transport, channel->id, nonce, text);
     if (err != ERR_OK) {
-        app_notice(state, "Could not send message (%s).", err_str(err));
+        if (channel->dm_peer_id == 0) {
+            app_notice(state, "Could not send message (%s).", err_str(err));
+        }
         return;
     }
     if (!state->window.has_newer) {
@@ -635,6 +639,7 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_CALL_PICK_MIC:  app_call_select_mic(state, hit->index); break;
     case UI_HIT_CALL_PICK_SPEAKER: app_call_select_speaker(state, hit->index); break;
     case UI_HIT_CALL_PICK_CAMERA:  app_call_select_camera(state, hit->index); break;
+    case UI_HIT_E2EE_TRUST_KEY:    app_e2ee_trust_active_dm_peer(state); break;
     case UI_HIT_NONE:           break;
     }
     state->needs_redraw = true;

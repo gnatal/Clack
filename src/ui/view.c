@@ -72,6 +72,7 @@ static void ui_chat_pane(const AppState *state, Arena *frame) {
         },
     }) {
         channel_header_layout(state, frame);
+        channel_header_e2ee_banner_layout(state, frame);
         call_bar_layout(state, frame);
         chat_feed_layout(state, frame);
         input_bar_layout(state, frame);
@@ -243,6 +244,8 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
         hit.kind = UI_HIT_NEW_CHANNEL;
     } else if (ui_id_is(id, CHANNEL_HEADER_INVITE_ID)) {
         hit.kind = UI_HIT_INVITE;
+    } else if (ui_id_is(id, CHANNEL_HEADER_TRUST_KEY_ID)) {
+        hit.kind = UI_HIT_E2EE_TRUST_KEY;
     } else if (ui_id_is(id, MODAL_SUBMIT_ID)) {
         hit.kind = UI_HIT_MODAL_SUBMIT;
     } else if (ui_id_is(id, MODAL_CANCEL_ID)) {
@@ -333,7 +336,8 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_CALL_RELAY:
     case UI_HIT_CALL_PICK_MIC:
     case UI_HIT_CALL_PICK_SPEAKER:
-    case UI_HIT_CALL_PICK_CAMERA: return 3;
+    case UI_HIT_CALL_PICK_CAMERA:
+    case UI_HIT_E2EE_TRUST_KEY: return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
     case UI_HIT_MODAL_BACKDROP: return 1;

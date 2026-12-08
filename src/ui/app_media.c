@@ -97,11 +97,17 @@ static void app_media_request_fetch(AppState *state, MediaEntry *entry) {
     }
     NetCommand cmd = {0};
     cmd.type = NET_CMD_FETCH_BLOB;
-    memcpy(cmd.data.fetch_blob.sha256, entry->sha256, sizeof(cmd.data.fetch_blob.sha256));
-    cmd.data.fetch_blob.size = entry->size;
+    if (entry->e2ee.is_encrypted) {
+        memcpy(cmd.data.fetch_blob.sha256, entry->e2ee.cipher_sha256,
+               sizeof(cmd.data.fetch_blob.sha256));
+        cmd.data.fetch_blob.size = entry->e2ee.cipher_size;
+    } else {
+        memcpy(cmd.data.fetch_blob.sha256, entry->sha256, sizeof(cmd.data.fetch_blob.sha256));
+        cmd.data.fetch_blob.size = entry->size;
+    }
     entry->state = MEDIA_ENTRY_FETCHING;
     entry->transfer_done = 0;
-    entry->transfer_total = entry->size;
+    entry->transfer_total = cmd.data.fetch_blob.size;
     app_send_command(state, &cmd);
 }
 
@@ -151,16 +157,42 @@ static void app_media_on_prepared(AppState *state, MediaResult *result) {
         return;
     }
     NetCommand cmd = {0};
-    ErrCode err = net_command_make_upload(channel->id, att, &result->data.prepared.bytes, &cmd);
+    ErrCode err = ERR_OK;
+    if (att->e2ee.is_encrypted) {
+        uint8_t *env = malloc(E2EE_MAX_ENVELOPE_BYTES);
+        size_t env_len = 0;
+        if (env == NULL) {
+            err = ERR_OUT_OF_MEMORY;
+        } else {
+            err = app_e2ee_seal_attachment(state, channel, att, env, E2EE_MAX_ENVELOPE_BYTES,
+                                           &env_len);
+            if (err == ERR_OK) {
+                err = net_command_make_e2ee_upload(channel->id, att->e2ee.cipher_sha256,
+                                                   att->e2ee.cipher_size,
+                                                   bytes_make(env, env_len),
+                                                   &result->data.prepared.bytes, &cmd);
+            }
+            free(env);
+        }
+    } else {
+        err = net_command_make_upload(channel->id, att, &result->data.prepared.bytes, &cmd);
+    }
     if (err == ERR_OK) {
         err = transport_send(state->transport, &cmd);
     }
     if (err != ERR_OK) {
         net_command_release(&cmd);
-        app_notice(state, "Could not send %s (%s).", att->name, err_str(err));
+        if (!att->e2ee.is_encrypted || (err != ERR_IDENTITY_CHANGED && err != ERR_NOT_FOUND)) {
+            app_notice(state, "Could not send %s (%s).", att->name, err_str(err));
+        }
         return;
     }
-    app_media_track_upload(state, att);
+    Attachment tracked = *att;
+    if (att->e2ee.is_encrypted) {
+        memcpy(tracked.sha256, att->e2ee.cipher_sha256, ATTACH_SHA256_BYTES);
+        tracked.size = att->e2ee.cipher_size;
+    }
+    app_media_track_upload(state, &tracked);
 }
 
 static SDL_Texture *app_media_make_texture(AppState *state, const MediaImage *img) {
@@ -573,9 +605,11 @@ static void app_media_prepare_emote(AppState *state, const AppPick *pick) {
 }
 
 static void app_media_prepare(AppState *state, uint64_t channel_id, const char *path) {
+    const DirChannel *channel = dir_find_channel(&state->dir, channel_id);
     MediaJob job = {0};
     job.type = MEDIA_JOB_PREPARE_UPLOAD;
     job.channel_id = channel_id;
+    job.encrypt_e2ee = (channel != NULL && channel->dm_peer_id != 0);
     int n = snprintf(job.path, sizeof(job.path), "%s", path);
     if (n <= 0 || (size_t)n >= sizeof(job.path)) {
         app_notice(state, "That file path is too long.");
@@ -662,6 +696,9 @@ static void app_media_on_progress(AppState *state, const NetEvent *evt) {
         return;
     }
     MediaEntry *entry = media_table_find(&state->media, evt->data.progress.sha256);
+    if (entry == NULL) {
+        entry = media_table_find_by_cipher(&state->media, evt->data.progress.sha256);
+    }
     if (entry != NULL && entry->state == MEDIA_ENTRY_FETCHING) {
         entry->transfer_done = evt->data.progress.done;
         entry->transfer_total = evt->data.progress.total;
@@ -670,7 +707,12 @@ static void app_media_on_progress(AppState *state, const NetEvent *evt) {
 
 static void app_media_on_fetched(AppState *state, NetEvent *evt) {
     MediaEntry *entry = media_table_find(&state->media, evt->data.blob.sha256);
-    if (entry == NULL || entry->state != MEDIA_ENTRY_FETCHING || evt->data.blob.size != entry->size) {
+    if (entry == NULL) {
+        entry = media_table_find_by_cipher(&state->media, evt->data.blob.sha256);
+    }
+    uint64_t expected_size = (entry != NULL && entry->e2ee.is_encrypted) ? entry->e2ee.cipher_size
+                                                                          : ((entry != NULL) ? entry->size : 0u);
+    if (entry == NULL || entry->state != MEDIA_ENTRY_FETCHING || evt->data.blob.size != expected_size) {
         return;  // net_event_release frees the bytes.
     }
     MediaJob job = {0};
@@ -678,6 +720,7 @@ static void app_media_on_fetched(AppState *state, NetEvent *evt) {
     memcpy(job.sha256, entry->sha256, sizeof(job.sha256));
     job.size = entry->size;
     job.kind = entry->kind;
+    job.e2ee = entry->e2ee;
     job.max_side = app_media_box_max_side(state);
     job.bytes = evt->data.blob.bytes;
     evt->data.blob.bytes = NULL;  // Moves into the job (freed by submit on failure).
@@ -708,6 +751,9 @@ void app_media_on_net_event(AppState *state, NetEvent *evt) {
     }
     case NET_EVT_BLOB_FAILED: {
         MediaEntry *entry = media_table_find(&state->media, evt->data.transfer.sha256);
+        if (entry == NULL) {
+            entry = media_table_find_by_cipher(&state->media, evt->data.transfer.sha256);
+        }
         if (entry != NULL && entry->state == MEDIA_ENTRY_FETCHING) {
             entry->state = MEDIA_ENTRY_FAILED;
             entry->error = evt->data.transfer.reason;

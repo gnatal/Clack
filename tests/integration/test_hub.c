@@ -373,6 +373,9 @@ static void client_on_event(Client *c, NetEvent *evt) {
         c->last_ack_message_id = evt->data.message_ack.message_id;
         c->last_ack_channel_id = evt->data.message_ack.channel_id;
         break;
+    case NET_EVT_IDENTITY_KEY:
+    case NET_EVT_E2EE_MESSAGE:
+        break;
     case NET_EVT_USER:
         if (evt->data.user.user_id == c->watch_user_id) {
             c->watch_online = evt->data.user.is_online ? 1 : 0;

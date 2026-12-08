@@ -10,6 +10,7 @@
 
 #include "core/log.h"
 #include "crypto/crypto.h"
+#include "crypto/e2ee.h"
 #include "hub_internal.h"
 
 int64_t hub_wall_clock_ms(void) {
@@ -205,17 +206,43 @@ static void hub_boot_members(Hub *hub, HubConn *conn) {
     }
 }
 
+static Packet hub_identity_packet(const HubUser *user) {
+    Packet p = {0};
+    p.type = PACKET_IDENTITY_KEY;
+    p.data.identity_key.user_id = user->id;
+    memcpy(p.data.identity_key.ed25519_pk, user->e2ee_key.ed25519_pk, PROTO_IDENTITY_BYTES);
+    memcpy(p.data.identity_key.x25519_pk, user->e2ee_key.x25519_pk, PROTO_KEY_BYTES);
+    memcpy(p.data.identity_key.signature, user->e2ee_key.signature, PROTO_SIGNATURE_BYTES);
+    return p;
+}
+
+static void hub_boot_identities(Hub *hub, HubConn *conn) {
+    while (conn->boot_i < hub->user_count && hub_boot_has_room(conn)) {
+        const HubUser *user = &hub->users[conn->boot_i];
+        if (user->has_e2ee_key) {
+            Packet p = hub_identity_packet(user);
+            hub_send(conn, &p);
+        }
+        conn->boot_i++;
+    }
+    if (conn->boot_i >= hub->user_count) {
+        conn->boot_phase = BOOT_CHANNELS;
+        conn->boot_i = 0;
+    }
+}
+
 void hub_pump_bootstrap(Hub *hub, HubConn *conn) {
     if (conn->user_index < 0) {
         return;
     }
     switch (conn->boot_phase) {
-    case BOOT_USERS:    hub_boot_users(hub, conn); break;
-    case BOOT_PROFILES: hub_boot_profiles(hub, conn); break;
-    case BOOT_CHANNELS: hub_boot_channels(hub, conn); break;
-    case BOOT_MEMBERS:  hub_boot_members(hub, conn); break;
-    case BOOT_EMOTES:   hub_boot_emotes(hub, conn); break;
-    case BOOT_DONE:     break;
+    case BOOT_USERS:      hub_boot_users(hub, conn); break;
+    case BOOT_PROFILES:   hub_boot_profiles(hub, conn); break;
+    case BOOT_IDENTITIES: hub_boot_identities(hub, conn); break;
+    case BOOT_CHANNELS:   hub_boot_channels(hub, conn); break;
+    case BOOT_MEMBERS:    hub_boot_members(hub, conn); break;
+    case BOOT_EMOTES:     hub_boot_emotes(hub, conn); break;
+    case BOOT_DONE:       break;
     }
 }
 
@@ -379,6 +406,117 @@ static ErrCode hub_handle_open_dm(Hub *hub, HubConn *conn, const Packet *p) {
 // ===========================================================================
 // Messages and backfill
 // ===========================================================================
+
+static ErrCode hub_handle_publish_identity(Hub *hub, HubConn *conn, const Packet *p) {
+    if (!hub_take_token(hub, conn, 0)) {
+        return ERR_OK;
+    }
+    E2eePublicBundle bundle = {0};
+    memcpy(bundle.ed25519_pk, p->data.publish_identity.ed25519_pk, E2EE_ED25519_PK_BYTES);
+    memcpy(bundle.x25519_pk, p->data.publish_identity.x25519_pk, E2EE_X25519_PK_BYTES);
+    memcpy(bundle.signature, p->data.publish_identity.signature, E2EE_SIG_BYTES);
+    if (!e2ee_bundle_verify(&bundle)) {
+        return ERR_MALFORMED_PACKET;
+    }
+    HubUser *user = &hub->users[conn->user_index];
+    if (user->has_e2ee_key &&
+        memcmp(&user->e2ee_key, &bundle, sizeof(bundle)) == 0) {
+        return ERR_OK;  // Idempotent republish on reconnect.
+    }
+    ErrCode err = sdb_set_user_e2ee_key(hub->db, user->id, &bundle);
+    if (err != ERR_OK) {
+        return err;
+    }
+    user->has_e2ee_key = true;
+    user->e2ee_key = bundle;
+    Packet announced = hub_identity_packet(user);
+    hub_broadcast(hub, &announced);
+    return ERR_OK;
+}
+
+static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
+    uint64_t channel_id = p->data.send_e2ee.channel_id;
+    int32_t ch = hub_find_channel_by_id(hub, channel_id);
+    if (ch < 0 || !hub_is_member(hub, conn->user_index, ch)) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
+        return ERR_OK;
+    }
+    if (!hub_take_token(hub, conn, channel_id)) {
+        return ERR_OK;
+    }
+    uint64_t author_id = hub->users[conn->user_index].id;
+    if (p->data.send_e2ee.has_blob) {
+        bool is_owned = false;
+        uint64_t size = 0;
+        ErrCode err = sdb_blob_owned(hub->db, p->data.send_e2ee.blob_sha256, author_id,
+                                     &is_owned, &size);
+        if (err != ERR_OK) {
+            return err;
+        }
+        if (!is_owned || size != p->data.send_e2ee.blob_size) {
+            hub_send_error(conn, PROTO_ERR_NO_SUCH_BLOB, channel_id);
+            return ERR_OK;
+        }
+    }
+
+    uint64_t next_id = hub->next_message_id + 1u;
+    int64_t sent_at = hub_wall_clock_ms();
+    Packet msg = {0};
+    msg.type = PACKET_E2EE_MESSAGE;
+    msg.data.e2ee_message.message_id = next_id;
+    msg.data.e2ee_message.channel_id = channel_id;
+    msg.data.e2ee_message.author_id = author_id;
+    msg.data.e2ee_message.sent_at_ms = sent_at;
+    msg.data.e2ee_message.has_blob = p->data.send_e2ee.has_blob;
+    if (p->data.send_e2ee.has_blob) {
+        memcpy(msg.data.e2ee_message.blob_sha256, p->data.send_e2ee.blob_sha256,
+               PROTO_SHA256_BYTES);
+        msg.data.e2ee_message.blob_size = p->data.send_e2ee.blob_size;
+    }
+    msg.data.e2ee_message.ciphertext = p->data.send_e2ee.ciphertext;
+
+    size_t encoded_len = 0;
+    ErrCode err = proto_packet_encode(&msg, hub->fanout_buf, PROTO_MAX_PACKET_BYTES, &encoded_len);
+    if (err != ERR_OK) {
+        return err;
+    }
+    uint64_t rec_bytes = (uint64_t)seglog_record_size(encoded_len);
+    if (!hub_quota_allows(hub, conn->user_index, rec_bytes)) {
+        hub_send_error(conn, PROTO_ERR_LIMIT_REACHED, channel_id);
+        return ERR_OK;
+    }
+    ByteSlice payload = bytes_make(hub->fanout_buf, encoded_len);
+    err = seglog_append(hub->seglog, channel_id, next_id, author_id, sent_at,
+                        (uint8_t)PACKET_E2EE_MESSAGE, (uint8_t)PROTO_FLAG_E2EE, payload);
+    if (err != ERR_OK) {
+        return err;
+    }
+    hub->next_message_id = next_id;
+    hub->users[conn->user_index].stored_bytes += rec_bytes;
+    if (p->data.send_e2ee.has_blob) {
+        err = sdb_record_channel_blob(hub->db, channel_id, p->data.send_e2ee.blob_sha256);
+        if (err != ERR_OK) {
+            return err;
+        }
+    }
+    if (p->data.send_e2ee.client_nonce != 0u) {
+        Packet ack = {0};
+        ack.type = PACKET_MESSAGE_ACK;
+        ack.data.message_ack.channel_id = channel_id;
+        ack.data.message_ack.client_nonce = p->data.send_e2ee.client_nonce;
+        ack.data.message_ack.message_id = next_id;
+        ack.data.message_ack.sent_at_ms = sent_at;
+        hub_send(conn, &ack);
+    }
+    ProtoFrameHeader hdr = {
+        .opcode = (uint8_t)PACKET_E2EE_MESSAGE,
+        .flags = (uint8_t)PROTO_FLAG_E2EE,
+        .channel_id = channel_id,
+        .message_id = next_id,
+    };
+    hub_fan_out_raw(hub, ch, &hdr, payload);
+    return ERR_OK;
+}
 
 static ErrCode hub_handle_send_text(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t channel_id = p->data.send_text.channel_id;
@@ -581,6 +719,8 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_CALL_ACCEPT:    return hub_handle_call_accept(hub, conn, packet);
     case PACKET_CALL_HANGUP:    return hub_handle_call_hangup(hub, conn, packet);
     case PACKET_CALL_MEDIA_STATE: return hub_handle_call_media_state(hub, conn, packet);
+    case PACKET_PUBLISH_IDENTITY: return hub_handle_publish_identity(hub, conn, packet);
+    case PACKET_SEND_E2EE:        return hub_handle_send_e2ee(hub, conn, packet);
     case PACKET_BLOB_PUT:
     case PACKET_BLOB_CHUNK:
     case PACKET_BLOB_GET:
@@ -604,6 +744,8 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_CALL_ENDED:
     case PACKET_CALL_STATE:
     case PACKET_MESSAGE_ACK:
+    case PACKET_IDENTITY_KEY:
+    case PACKET_E2EE_MESSAGE:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

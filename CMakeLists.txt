@@ -79,7 +79,7 @@ target_include_directories(clack_core PUBLIC src)
 target_link_libraries(clack_core PUBLIC Threads::Threads)
 clack_strict(clack_core)
 
-add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c src/crypto/media_crypto.c)
+add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c src/crypto/media_crypto.c src/crypto/e2ee.c)
 target_link_libraries(clack_crypto PUBLIC clack_core PRIVATE PkgConfig::SODIUM)
 clack_strict(clack_crypto)
 
@@ -218,6 +218,7 @@ add_executable(clack
     src/ui/app_auth.c
     src/ui/app_profile.c
     src/ui/app_call.c
+    src/ui/app_e2ee.c
     src/ui/glyph_atlas.c
     src/ui/rich_view.c
     src/ui/components/avatar.c
@@ -263,6 +264,7 @@ clack_test(test_unicode    tests/unit/test_unicode.c    clack_core)
 clack_test(test_attachment tests/unit/test_attachment.c clack_core)
 clack_test(test_protocol   tests/unit/test_protocol.c   clack_net PkgConfig::SODIUM)
 clack_test(test_crypto     tests/unit/test_crypto.c     clack_crypto)
+clack_test(test_e2ee       tests/unit/test_e2ee.c       clack_crypto clack_net clack_db clack_ui_logic PkgConfig::SODIUM)
 clack_test(test_auth       tests/unit/test_auth.c       clack_crypto)
 clack_test(test_keychain   tests/unit/test_keychain.c   clack_keychain clack_crypto)
 clack_test(test_avatar_table tests/unit/test_avatar_table.c clack_ui_logic)
@@ -285,6 +287,8 @@ set_tests_properties(test_hub PROPERTIES TIMEOUT 120)
 clack_test(test_part8      tests/integration/test_part8.c clack_hub clack_net clack_crypto)
 target_compile_definitions(test_part8 PRIVATE CLACK_SERVER_BIN="$<TARGET_FILE:clack_server>")
 set_tests_properties(test_part8 PROPERTIES TIMEOUT 120)
+clack_test(test_part9      tests/integration/test_part9.c clack_hub clack_net clack_crypto)
+set_tests_properties(test_part9 PROPERTIES TIMEOUT 120)
 clack_test(test_media_decode tests/unit/test_media_decode.c clack_media clack_media_codec PkgConfig::SODIUM)
 target_compile_definitions(test_media_decode PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 set_tests_properties(test_media_decode PROPERTIES TIMEOUT 300)

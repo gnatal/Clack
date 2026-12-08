@@ -35,6 +35,7 @@ typedef enum {
     STORE_CMD_SET_PROFILE,
     STORE_CMD_FORGET_IDENTITY,
     STORE_CMD_UPSERT_DM,
+    STORE_CMD_SET_PEER_IDENTITY,
 } StoreCommandType;
 
 typedef struct {
@@ -74,6 +75,9 @@ typedef struct {
         struct {
             DbProfile *profile;  // Owned (large: kept out of the queue slots).
         } profile;
+        struct {
+            DbPeerIdentity *peer;  // Owned.
+        } peer_id;
         struct {
             uint64_t id;
             uint64_t creator_id;
@@ -290,6 +294,10 @@ static void store_command_release(StoreCommand *cmd) {
         free(cmd->data.profile.profile);
         cmd->data.profile.profile = NULL;
         break;
+    case STORE_CMD_SET_PEER_IDENTITY:
+        free(cmd->data.peer_id.peer);
+        cmd->data.peer_id.peer = NULL;
+        break;
     case STORE_CMD_FORGET_IDENTITY:
     case STORE_CMD_UPSERT_USER:
     case STORE_CMD_UPSERT_CHANNEL:
@@ -352,6 +360,8 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
                                 cmd->data.last_read.message_id);
     case STORE_CMD_SAVE_SESSION:   return db_save_session(store->db, cmd->data.session.session);
     case STORE_CMD_SET_PROFILE:    return db_set_profile(store->db, cmd->data.profile.profile);
+    case STORE_CMD_SET_PEER_IDENTITY:
+        return db_set_peer_identity(store->db, cmd->data.peer_id.peer);
     case STORE_CMD_FORGET_IDENTITY: return db_forget_hub_identity(store->db);
     case STORE_CMD_UPSERT_EMOTE:   return store_apply_emote(store, cmd);
     case STORE_CMD_APPLY_REACTION:
@@ -604,6 +614,20 @@ ErrCode store_forget_hub_identity(Store *store) {
     }
     StoreCommand cmd = {0};
     cmd.type = STORE_CMD_FORGET_IDENTITY;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_set_peer_identity(Store *store, const DbPeerIdentity *peer) {
+    if (store == NULL || peer == NULL || peer->user_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_SET_PEER_IDENTITY;
+    cmd.data.peer_id.peer = malloc(sizeof(DbPeerIdentity));
+    if (cmd.data.peer_id.peer == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    *cmd.data.peer_id.peer = *peer;
     return store_push(store, &cmd);
 }
 

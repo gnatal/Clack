@@ -10,6 +10,7 @@
 #include "core/err.h"
 #include "core/profile.h"
 #include "crypto/auth.h"
+#include "crypto/e2ee.h"
 #include "media/call_engine.h"
 #include "media/player.h"
 #include "media/worker.h"
@@ -217,6 +218,15 @@ typedef struct {
     bool did_set_fullscreen;  // We made the window fullscreen: undo on close.
 } AppViewer;
 
+// Calls (Part 6, app_call.c).
+typedef struct {
+    bool has_identity;
+    E2eeIdentity identity;  // SECRET: wiped on shutdown.
+    char self_fingerprint[E2EE_FINGERPRINT_CHARS];
+    bool has_sealed_backup;
+    uint8_t sealed_identity[E2EE_SEALED_IDENTITY_BYTES];
+} AppE2ee;
+
 // Voice & video call state (Part 6, app_call.c).
 typedef struct {
     CallEngine *engine;
@@ -319,6 +329,9 @@ typedef struct {
 
     // Calls (Part 6, app_call.c).
     AppCall call;
+
+    // E2EE identity & 1:1 DM encryption (Part 9, app_e2ee.c).
+    AppE2ee e2ee;
 
     FeedSelection selection;  // Text selected in the feed (app_input.c).
     bool is_input_dragging;      // Mouse held after pressing in the focused field.
@@ -515,5 +528,18 @@ void app_call_refresh_devices(AppState *state);
 void app_call_select_mic(AppState *state, uint32_t index);
 void app_call_select_speaker(AppState *state, uint32_t index);
 void app_call_select_camera(AppState *state, uint32_t index);
+
+// E2EE (app_e2ee.c, Part 9): device identity, key directory, 1:1 DM AEAD & Safety Numbers.
+void app_e2ee_shutdown(AppState *state);
+void app_e2ee_publish_identity(AppState *state);
+void app_e2ee_on_identity_key(AppState *state, const NetEvent *evt);
+void app_e2ee_on_message(AppState *state, const NetEvent *evt);
+void app_e2ee_trust_active_dm_peer(AppState *state);
+ErrCode app_e2ee_send_dm_text(AppState *state, const DirChannel *channel, uint64_t client_nonce,
+                              StrSlice text);
+ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, const Attachment *att,
+                                 uint8_t *out_env, size_t out_cap, size_t *out_len);
+bool app_e2ee_dm_safety_number(const AppState *state, uint64_t peer_user_id,
+                               char out[E2EE_SAFETY_NUMBER_CHARS]);
 
 #endif

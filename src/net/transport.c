@@ -80,6 +80,55 @@ ErrCode net_command_make_upload(uint64_t channel_id, const Attachment *attachmen
     return ERR_OK;
 }
 
+ErrCode net_command_make_e2ee_upload(uint64_t channel_id,
+                                     const uint8_t cipher_sha256[ATTACH_SHA256_BYTES],
+                                     uint64_t cipher_size, ByteSlice envelope, uint8_t **bytes,
+                                     NetCommand *out_cmd) {
+    if (out_cmd == NULL || channel_id == 0 || cipher_sha256 == NULL || cipher_size == 0 ||
+        cipher_size > ATTACH_MAX_BYTES || envelope.ptr == NULL || envelope.len == 0 ||
+        envelope.len > PROTO_MAX_E2EE_BYTES || bytes == NULL || *bytes == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    uint8_t *env_copy = malloc(envelope.len);
+    if (env_copy == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    memcpy(env_copy, envelope.ptr, envelope.len);
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_UPLOAD;
+    cmd.data.upload.channel_id = channel_id;
+    cmd.data.upload.is_e2ee = true;
+    cmd.data.upload.e2ee_envelope = env_copy;
+    cmd.data.upload.e2ee_envelope_len = envelope.len;
+    memcpy(cmd.data.upload.attachment.sha256, cipher_sha256, ATTACH_SHA256_BYTES);
+    cmd.data.upload.attachment.size = cipher_size;
+    cmd.data.upload.bytes = *bytes;
+    *bytes = NULL;
+    *out_cmd = cmd;
+    return ERR_OK;
+}
+
+ErrCode net_command_make_send_e2ee(uint64_t channel_id, uint64_t client_nonce, ByteSlice ciphertext,
+                                   NetCommand *out_cmd) {
+    if (out_cmd == NULL || channel_id == 0 || ciphertext.ptr == NULL || ciphertext.len == 0 ||
+        ciphertext.len > PROTO_MAX_E2EE_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    uint8_t *copy = malloc(ciphertext.len);
+    if (copy == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    memcpy(copy, ciphertext.ptr, ciphertext.len);
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_SEND_E2EE;
+    cmd.data.send_e2ee.channel_id = channel_id;
+    cmd.data.send_e2ee.client_nonce = client_nonce;
+    cmd.data.send_e2ee.ciphertext = copy;
+    cmd.data.send_e2ee.ciphertext_len = ciphertext.len;
+    *out_cmd = cmd;
+    return ERR_OK;
+}
+
 ErrCode net_command_make_emote_upload(StrSlice name, const Attachment *attachment, uint8_t **bytes,
                                       NetCommand *out_cmd) {
     if (out_cmd == NULL || bytes == NULL || *bytes == NULL || !emote_name_is_valid(name) ||
@@ -155,6 +204,13 @@ void net_command_release(NetCommand *cmd) {
     } else if (cmd->type == NET_CMD_UPLOAD) {
         bigbuf_free(cmd->data.upload.bytes);
         cmd->data.upload.bytes = NULL;
+        free(cmd->data.upload.e2ee_envelope);
+        cmd->data.upload.e2ee_envelope = NULL;
+        cmd->data.upload.e2ee_envelope_len = 0;
+    } else if (cmd->type == NET_CMD_SEND_E2EE) {
+        free(cmd->data.send_e2ee.ciphertext);
+        cmd->data.send_e2ee.ciphertext = NULL;
+        cmd->data.send_e2ee.ciphertext_len = 0;
     }
 }
 
@@ -182,6 +238,10 @@ void net_event_release(NetEvent *evt) {
         crypto_wipe(evt->data.call_ring.relay_token, sizeof(evt->data.call_ring.relay_token));
     } else if (evt->type == NET_EVT_CALL_ANSWERED) {
         crypto_wipe(evt->data.call_answered.relay_token, sizeof(evt->data.call_answered.relay_token));
+    } else if (evt->type == NET_EVT_E2EE_MESSAGE) {
+        free(evt->data.e2ee_message.ciphertext);
+        evt->data.e2ee_message.ciphertext = NULL;
+        evt->data.e2ee_message.ciphertext_len = 0;
     }
 }
 
@@ -561,6 +621,34 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         evt.data.message_ack.message_id = p->data.message_ack.message_id;
         evt.data.message_ack.sent_at_ms = p->data.message_ack.sent_at_ms;
         break;
+    case PACKET_IDENTITY_KEY:
+        evt.type = NET_EVT_IDENTITY_KEY;
+        evt.data.identity_key.user_id = p->data.identity_key.user_id;
+        memcpy(evt.data.identity_key.ed25519_pk, p->data.identity_key.ed25519_pk, PROTO_IDENTITY_BYTES);
+        memcpy(evt.data.identity_key.x25519_pk, p->data.identity_key.x25519_pk, PROTO_KEY_BYTES);
+        memcpy(evt.data.identity_key.signature, p->data.identity_key.signature, PROTO_SIGNATURE_BYTES);
+        break;
+    case PACKET_E2EE_MESSAGE: {
+        uint8_t *copy = malloc(p->data.e2ee_message.ciphertext.len);
+        if (copy == NULL) {
+            return ERR_OUT_OF_MEMORY;
+        }
+        memcpy(copy, p->data.e2ee_message.ciphertext.ptr, p->data.e2ee_message.ciphertext.len);
+        evt.type = NET_EVT_E2EE_MESSAGE;
+        evt.data.e2ee_message.message_id = p->data.e2ee_message.message_id;
+        evt.data.e2ee_message.channel_id = p->data.e2ee_message.channel_id;
+        evt.data.e2ee_message.author_id = p->data.e2ee_message.author_id;
+        evt.data.e2ee_message.sent_at_ms = p->data.e2ee_message.sent_at_ms;
+        evt.data.e2ee_message.has_blob = p->data.e2ee_message.has_blob;
+        if (evt.data.e2ee_message.has_blob) {
+            memcpy(evt.data.e2ee_message.blob_sha256, p->data.e2ee_message.blob_sha256,
+                   PROTO_SHA256_BYTES);
+            evt.data.e2ee_message.blob_size = p->data.e2ee_message.blob_size;
+        }
+        evt.data.e2ee_message.ciphertext = copy;
+        evt.data.e2ee_message.ciphertext_len = p->data.e2ee_message.ciphertext.len;
+        break;
+    }
     case PACKET_SYNC_DONE:
         evt.type = NET_EVT_SYNC_DONE;
         evt.data.sync_done.channel_id = p->data.sync_done.channel_id;
@@ -592,6 +680,8 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_CALL_ACCEPT:
     case PACKET_CALL_HANGUP:
     case PACKET_CALL_MEDIA_STATE:
+    case PACKET_PUBLISH_IDENTITY:
+    case PACKET_SEND_E2EE:
     case PACKET_REACT:
     case PACKET_EMOTE_ADD:
     case PACKET_AUTH:
@@ -701,6 +791,28 @@ static Packet command_to_packet(const NetCommand *cmd) {
         p.data.call_media_state.has_video = cmd->data.call_media_state.has_video;
         p.data.call_media_state.is_speaking = cmd->data.call_media_state.is_speaking;
         break;
+    case NET_CMD_PUBLISH_IDENTITY:
+        p.type = PACKET_PUBLISH_IDENTITY;
+        memcpy(p.data.publish_identity.ed25519_pk, cmd->data.publish_identity.ed25519_pk,
+               PROTO_IDENTITY_BYTES);
+        memcpy(p.data.publish_identity.x25519_pk, cmd->data.publish_identity.x25519_pk,
+               PROTO_KEY_BYTES);
+        memcpy(p.data.publish_identity.signature, cmd->data.publish_identity.signature,
+               PROTO_SIGNATURE_BYTES);
+        break;
+    case NET_CMD_SEND_E2EE:
+        p.type = PACKET_SEND_E2EE;
+        p.data.send_e2ee.channel_id = cmd->data.send_e2ee.channel_id;
+        p.data.send_e2ee.client_nonce = cmd->data.send_e2ee.client_nonce;
+        p.data.send_e2ee.has_blob = cmd->data.send_e2ee.has_blob;
+        if (p.data.send_e2ee.has_blob) {
+            memcpy(p.data.send_e2ee.blob_sha256, cmd->data.send_e2ee.blob_sha256,
+                   PROTO_SHA256_BYTES);
+            p.data.send_e2ee.blob_size = cmd->data.send_e2ee.blob_size;
+        }
+        p.data.send_e2ee.ciphertext =
+            bytes_make(cmd->data.send_e2ee.ciphertext, cmd->data.send_e2ee.ciphertext_len);
+        break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
@@ -719,7 +831,9 @@ static void command_send_packet(Transport *t, const NetCommand *cmd) {
     // A lost SYNC is harmless: every reconnect re-announces channels and the
     // app syncs them again. Everything else is reported.
     if (err != ERR_OK && cmd->type != NET_CMD_SYNC) {
-        uint64_t nonce = (cmd->type == NET_CMD_SEND_TEXT) ? cmd->data.send_text.client_nonce : 0u;
+        uint64_t nonce = (cmd->type == NET_CMD_SEND_TEXT)   ? cmd->data.send_text.client_nonce
+                         : (cmd->type == NET_CMD_SEND_E2EE) ? cmd->data.send_e2ee.client_nonce
+                                                            : 0u;
         net_emit_send_failed(t, cmd->type, nonce, err);
     }
 }
@@ -745,6 +859,8 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_CALL_ACCEPT:
     case NET_CMD_CALL_HANGUP:
     case NET_CMD_CALL_MEDIA_STATE:
+    case NET_CMD_PUBLISH_IDENTITY:
+    case NET_CMD_SEND_E2EE:
         command_send_packet(t, cmd);
         break;
     case NET_CMD_SIGN_OUT:

@@ -11,7 +11,7 @@
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 7
+#define SDB_SCHEMA_VERSION 8
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -178,11 +178,19 @@ static const char *const SDB_SCHEMA_V7 =
     "CREATE INDEX reactions_by_channel_seq ON reactions(channel_id, seq);"
     "PRAGMA user_version = 7;";
 
+// Part 9: E2EE public key directory (signed Ed25519 + X25519 bundles per user).
+static const char *const SDB_SCHEMA_V8 =
+    "ALTER TABLE users ADD COLUMN e2ee_ed25519_pk BLOB;"
+    "ALTER TABLE users ADD COLUMN e2ee_x25519_pk BLOB;"
+    "ALTER TABLE users ADD COLUMN e2ee_bundle_sig BLOB;"
+    "PRAGMA user_version = 8;";
+
 
 static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LOAD_USERS] =
         "SELECT id, name, token_hash, password_hash IS NOT NULL, display_name, status, bio, profile_rev,"
-        " avatar_small_sha, avatar_small_size, avatar_large_sha, avatar_large_size FROM users ORDER BY id;",
+        " avatar_small_sha, avatar_small_size, avatar_large_sha, avatar_large_size,"
+        " e2ee_ed25519_pk, e2ee_x25519_pk, e2ee_bundle_sig FROM users ORDER BY id;",
     [SDB_STMT_LOAD_CHANNELS] = "SELECT id, name, dm_user_lo, dm_user_hi FROM channels ORDER BY id;",
     [SDB_STMT_LOAD_MEMBERS] = "SELECT channel_id, user_id FROM channel_members;",
     [SDB_STMT_INSERT_USER] =
@@ -279,6 +287,9 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LOAD_USER_BLOB_BYTES] =
         "SELECT o.user_id, SUM(b.size) FROM blob_owners o JOIN blobs b ON b.sha = o.sha "
         "GROUP BY o.user_id;",
+    [SDB_STMT_SET_USER_E2EE_KEY] =
+        "UPDATE users SET e2ee_ed25519_pk = ?2, e2ee_x25519_pk = ?3, e2ee_bundle_sig = ?4 "
+        "WHERE id = ?1;",
 };
 
 
@@ -347,6 +358,9 @@ static ErrCode sdb_migrate(ServerDb *db) {
     }
     if (err == ERR_OK && version < 7) {
         err = sdb_migrate_step(db, SDB_SCHEMA_V7);
+    }
+    if (err == ERR_OK && version < 8) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V8);
     }
     return err;
 }

@@ -194,6 +194,10 @@ static void hub_load_user_row(const SdbUser *row, void *userdata) {
         return;
     }
     hub_user_load_profile(&hub->users[index], row);
+    if (row->has_e2ee_key) {
+        hub->users[index].has_e2ee_key = true;
+        hub->users[index].e2ee_key = row->e2ee_key;
+    }
 }
 
 static void hub_load_channel_row(const SdbChannel *row, void *userdata) {

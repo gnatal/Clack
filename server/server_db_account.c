@@ -43,6 +43,42 @@ void sdb_read_user_profile(sqlite3_stmt *stmt, SdbUser *user) {
     user->bio = sdb_column_text(stmt, 6);
     user->profile_rev = sdb_column_id(stmt, 7);
     sdb_read_avatar(stmt, &user->avatar);
+    // Part 9: columns 12..14 carry the signed E2EE public bundle (if published).
+    user->has_e2ee_key = false;
+    const void *ed = sqlite3_column_blob(stmt, 12);
+    const void *x = sqlite3_column_blob(stmt, 13);
+    const void *sig = sqlite3_column_blob(stmt, 14);
+    if (ed != NULL && x != NULL && sig != NULL &&
+        sqlite3_column_bytes(stmt, 12) == (int)E2EE_ED25519_PK_BYTES &&
+        sqlite3_column_bytes(stmt, 13) == (int)E2EE_X25519_PK_BYTES &&
+        sqlite3_column_bytes(stmt, 14) == (int)E2EE_SIG_BYTES) {
+        memcpy(user->e2ee_key.ed25519_pk, ed, E2EE_ED25519_PK_BYTES);
+        memcpy(user->e2ee_key.x25519_pk, x, E2EE_X25519_PK_BYTES);
+        memcpy(user->e2ee_key.signature, sig, E2EE_SIG_BYTES);
+        if (e2ee_bundle_verify(&user->e2ee_key)) {
+            user->has_e2ee_key = true;
+        } else {
+            memset(&user->e2ee_key, 0, sizeof(user->e2ee_key));
+        }
+    }
+}
+
+ErrCode sdb_set_user_e2ee_key(ServerDb *db, uint64_t user_id, const E2eePublicBundle *bundle) {
+    if (db == NULL || bundle == NULL || !sdb_id_fits(user_id) || !e2ee_bundle_verify(bundle)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_SET_USER_E2EE_KEY);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)user_id);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_blob(stmt, 2, bundle->ed25519_pk, E2EE_ED25519_PK_BYTES, SQLITE_TRANSIENT);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_blob(stmt, 3, bundle->x25519_pk, E2EE_X25519_PK_BYTES, SQLITE_TRANSIENT);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_blob(stmt, 4, bundle->signature, E2EE_SIG_BYTES, SQLITE_TRANSIENT);
+    }
+    return sdb_step_write(db, stmt, rc, NULL);
 }
 
 // ===========================================================================

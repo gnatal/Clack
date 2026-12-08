@@ -116,6 +116,11 @@ static void app_auth_save_session(AppState *state) {
     memcpy(session.legacy_token, state->account.legacy_token, sizeof(session.legacy_token));
     session.has_hub_identity = state->account.has_hub_identity;
     memcpy(session.hub_identity, state->account.hub_identity, sizeof(session.hub_identity));
+    session.has_e2ee_sealed_identity = state->e2ee.has_sealed_backup;
+    if (state->e2ee.has_sealed_backup) {
+        memcpy(session.e2ee_sealed_identity, state->e2ee.sealed_identity,
+               sizeof(session.e2ee_sealed_identity));
+    }
     ErrCode err = store_save_session(state->store, &session);
     if (err != ERR_OK) {
         LOG_ERROR("could not queue the session record: %s", err_str(err));

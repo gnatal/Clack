@@ -46,6 +46,7 @@ typedef struct {
     uint64_t last_used_ms;
     uint64_t transfer_done;   // Download progress while FETCHING.
     uint64_t transfer_total;
+    AttachmentCrypto e2ee;    // Part 9: encrypted DM blob fetch & decryption info.
 } MediaEntry;
 
 typedef void (*MediaTextureFreeFn)(void *texture, void *userdata);
@@ -64,6 +65,8 @@ ErrCode media_table_init(MediaTable *table, size_t budget_bytes, MediaTextureFre
 void media_table_destroy(MediaTable *table);
 
 MediaEntry *media_table_find(MediaTable *table, const uint8_t sha256[ATTACH_SHA256_BYTES]);
+MediaEntry *media_table_find_by_cipher(MediaTable *table,
+                                       const uint8_t cipher_sha256[ATTACH_SHA256_BYTES]);
 const MediaEntry *media_table_find_const(const MediaTable *table, const uint8_t sha256[ATTACH_SHA256_BYTES]);
 // Finds or creates the entry for an attachment. When the table is full the
 // least recently used idle entry is recycled; NULL if every entry is busy.

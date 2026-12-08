@@ -10,7 +10,7 @@
 
 // Bump DB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define DB_SCHEMA_VERSION 6
+#define DB_SCHEMA_VERSION 7
 
 // v1 (Part 1): one peer-to-peer history table.
 static const char *const DB_SCHEMA_V1 =
@@ -119,6 +119,21 @@ static const char *const DB_SCHEMA_V6 =
     "ALTER TABLE channels ADD COLUMN dm_peer_id INTEGER NOT NULL DEFAULT 0;"
     "PRAGMA user_version = 6;";
 
+// v7 (Part 9): E2EE peer public key bundles + TOFU pin state, Argon2id-sealed
+// device identity backup in session, and encrypted DM attachment metadata.
+static const char *const DB_SCHEMA_V7 =
+    "ALTER TABLE users ADD COLUMN e2ee_ed25519_pk BLOB;"
+    "ALTER TABLE users ADD COLUMN e2ee_x25519_pk BLOB;"
+    "ALTER TABLE users ADD COLUMN e2ee_sig BLOB;"
+    "ALTER TABLE users ADD COLUMN e2ee_pinned_ed25519_pk BLOB;"
+    "ALTER TABLE users ADD COLUMN e2ee_key_changed INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE session ADD COLUMN e2ee_sealed_identity BLOB;"
+    "ALTER TABLE messages ADD COLUMN att_cipher_sha BLOB;"
+    "ALTER TABLE messages ADD COLUMN att_cipher_size INTEGER;"
+    "ALTER TABLE messages ADD COLUMN att_file_key BLOB;"
+    "ALTER TABLE messages ADD COLUMN att_file_header BLOB;"
+    "PRAGMA user_version = 7;";
+
 typedef enum {
     DB_STMT_UPSERT_USER,
     DB_STMT_UPSERT_CHANNEL,
@@ -140,12 +155,14 @@ typedef enum {
     DB_STMT_LOAD_REACTIONS,
     DB_STMT_SET_PROFILE,
     DB_STMT_FORGET_IDENTITY,
+    DB_STMT_SET_PEER_IDENTITY,
     DB_STMT_COUNT,
 } DbStmt;
 
 #define DB_PAGE_COLUMNS \
     "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms, m.att_sha," \
-    " m.att_size, m.att_kind, m.att_width, m.att_height, m.att_duration_ms, m.att_name " \
+    " m.att_size, m.att_kind, m.att_width, m.att_height, m.att_duration_ms, m.att_name," \
+    " m.att_cipher_sha, m.att_cipher_size, m.att_file_key, m.att_file_header " \
     "FROM messages m LEFT JOIN users u ON u.id = m.author_id WHERE m.channel_id = ?1 "
 
 static const char *const DB_SQL[DB_STMT_COUNT] = {
@@ -160,13 +177,15 @@ static const char *const DB_SQL[DB_STMT_COUNT] = {
     [DB_STMT_INSERT_MESSAGE] =
         "INSERT OR IGNORE INTO messages "
         "(id, channel_id, author_id, body, sent_at_ms, received_at_ms, att_sha, att_size,"
-        " att_kind, att_width, att_height, att_duration_ms, att_name) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13);",
+        " att_kind, att_width, att_height, att_duration_ms, att_name,"
+        " att_cipher_sha, att_cipher_size, att_file_key, att_file_header) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17);",
     [DB_STMT_SET_LAST_READ] = "UPDATE channels SET last_read_message_id = ?2 "
                               "WHERE id = ?1 AND last_read_message_id < ?2;",
     [DB_STMT_LOAD_USERS] =
         "SELECT id, name, profile_rev, display_name, status, bio, avatar_small_sha, avatar_small_size,"
-        " avatar_large_sha, avatar_large_size FROM users ORDER BY id;",
+        " avatar_large_sha, avatar_large_size, e2ee_ed25519_pk, e2ee_x25519_pk, e2ee_sig,"
+        " e2ee_pinned_ed25519_pk, e2ee_key_changed FROM users ORDER BY id;",
     [DB_STMT_LOAD_CHANNELS] =
         "SELECT c.id, c.name, c.last_read_message_id,"
         "  COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.channel_id = c.id), 0),"
@@ -183,13 +202,14 @@ static const char *const DB_SQL[DB_STMT_COUNT] = {
                             "AND m.id < ?2 ORDER BY m.id DESC LIMIT ?3) ORDER BY 1 ASC;",
     [DB_STMT_PAGE_AFTER] = DB_PAGE_COLUMNS "AND m.id > ?2 ORDER BY m.id ASC LIMIT ?3;",
     [DB_STMT_LOAD_SESSION] =
-        "SELECT server, user_name, user_id, token, hub_identity FROM session WHERE id = 1;",
+        "SELECT server, user_name, user_id, token, hub_identity, e2ee_sealed_identity FROM session WHERE id = 1;",
     [DB_STMT_SAVE_SESSION] =
-        "INSERT INTO session (id, server, user_name, user_id, token, hub_identity) "
-        "VALUES (1, ?1, ?2, ?3, ?4, ?5) "
+        "INSERT INTO session (id, server, user_name, user_id, token, hub_identity, e2ee_sealed_identity) "
+        "VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6) "
         "ON CONFLICT(id) DO UPDATE SET server = excluded.server, user_name = excluded.user_name,"
         "  user_id = excluded.user_id, token = excluded.token,"
-        "  hub_identity = COALESCE(excluded.hub_identity, session.hub_identity);",
+        "  hub_identity = COALESCE(excluded.hub_identity, session.hub_identity),"
+        "  e2ee_sealed_identity = COALESCE(excluded.e2ee_sealed_identity, session.e2ee_sealed_identity);",
     [DB_STMT_UPSERT_EMOTE] =
         "INSERT INTO emotes (id, name, sha, size, creator_id) VALUES (?1, ?2, ?3, ?4, ?5) "
         "ON CONFLICT(id) DO UPDATE SET name = excluded.name, sha = excluded.sha, size = excluded.size,"
@@ -209,6 +229,9 @@ static const char *const DB_SQL[DB_STMT_COUNT] = {
         " avatar_small_sha = ?6, avatar_small_size = ?7, avatar_large_sha = ?8, avatar_large_size = ?9 "
         "WHERE id = ?1 AND profile_rev < ?2;",
     [DB_STMT_FORGET_IDENTITY] = "UPDATE session SET hub_identity = NULL WHERE id = 1;",
+    [DB_STMT_SET_PEER_IDENTITY] =
+        "UPDATE users SET e2ee_ed25519_pk = ?2, e2ee_x25519_pk = ?3, e2ee_sig = ?4,"
+        " e2ee_pinned_ed25519_pk = ?5, e2ee_key_changed = ?6 WHERE id = ?1;",
 };
 
 struct DbContext {
@@ -286,6 +309,9 @@ static ErrCode db_migrate(DbContext *db) {
     }
     if (err == ERR_OK && version < 6) {
         err = db_apply_step(db, DB_SCHEMA_V6);
+    }
+    if (err == ERR_OK && version < 7) {
+        err = db_apply_step(db, DB_SCHEMA_V7);
     }
     return err;
 }
@@ -491,11 +517,11 @@ ErrCode db_insert_member(DbContext *db, uint64_t channel_id, uint64_t user_id) {
     return db_step_write(db, stmt, err, NULL);
 }
 
-// Parameters first..first+6: the attachment columns, or NULLs.
+// Parameters first..first+10: the 7 attachment columns + 4 E2EE columns, or NULLs.
 static ErrCode db_bind_attachment(sqlite3_stmt *stmt, int first, const DbMessage *msg) {
     int rc = SQLITE_OK;
     if (!msg->has_attachment) {
-        for (int i = first; i < first + 7 && rc == SQLITE_OK; i++) {
+        for (int i = first; i < first + 11 && rc == SQLITE_OK; i++) {
             rc = sqlite3_bind_null(stmt, i);
         }
         return (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
@@ -519,6 +545,27 @@ static ErrCode db_bind_attachment(sqlite3_stmt *stmt, int first, const DbMessage
     }
     if (rc == SQLITE_OK) {
         rc = sqlite3_bind_text(stmt, first + 6, att->name, (int)att->name_len, SQLITE_TRANSIENT);
+    }
+    if (rc == SQLITE_OK) {
+        if (att->e2ee.is_encrypted) {
+            rc = sqlite3_bind_blob(stmt, first + 7, att->e2ee.cipher_sha256,
+                                   (int)ATTACH_SHA256_BYTES, SQLITE_TRANSIENT);
+            if (rc == SQLITE_OK) {
+                rc = sqlite3_bind_int64(stmt, first + 8, (sqlite3_int64)att->e2ee.cipher_size);
+            }
+            if (rc == SQLITE_OK) {
+                rc = sqlite3_bind_blob(stmt, first + 9, att->e2ee.file_key,
+                                       (int)ATTACH_FILE_KEY_BYTES, SQLITE_TRANSIENT);
+            }
+            if (rc == SQLITE_OK) {
+                rc = sqlite3_bind_blob(stmt, first + 10, att->e2ee.file_header,
+                                       (int)ATTACH_FILE_HEADER_BYTES, SQLITE_TRANSIENT);
+            }
+        } else {
+            for (int i = first + 7; i < first + 11 && rc == SQLITE_OK; i++) {
+                rc = sqlite3_bind_null(stmt, i);
+            }
+        }
     }
     return (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
 }
@@ -610,6 +657,26 @@ static void db_read_user_profile(sqlite3_stmt *stmt, DbUser *user) {
     if (db_read_avatar_ref(stmt, 6, &pair.small) && db_read_avatar_ref(stmt, 8, &pair.large)) {
         user->avatar = pair;
     }
+    // Part 9: columns 10..14 carry peer E2EE identity bundle and TOFU pin.
+    user->e2ee.user_id = user->id;
+    const void *ed = sqlite3_column_blob(stmt, 10);
+    const void *x = sqlite3_column_blob(stmt, 11);
+    const void *sig = sqlite3_column_blob(stmt, 12);
+    if (ed != NULL && x != NULL && sig != NULL &&
+        sqlite3_column_bytes(stmt, 10) == (int)DB_E2EE_PK_BYTES &&
+        sqlite3_column_bytes(stmt, 11) == (int)DB_E2EE_PK_BYTES &&
+        sqlite3_column_bytes(stmt, 12) == (int)DB_E2EE_SIG_BYTES) {
+        user->e2ee.has_key = true;
+        memcpy(user->e2ee.ed25519_pk, ed, DB_E2EE_PK_BYTES);
+        memcpy(user->e2ee.x25519_pk, x, DB_E2EE_PK_BYTES);
+        memcpy(user->e2ee.signature, sig, DB_E2EE_SIG_BYTES);
+    }
+    const void *pin = sqlite3_column_blob(stmt, 13);
+    if (pin != NULL && sqlite3_column_bytes(stmt, 13) == (int)DB_E2EE_PK_BYTES) {
+        user->e2ee.has_pin = true;
+        memcpy(user->e2ee.pinned_ed25519_pk, pin, DB_E2EE_PK_BYTES);
+    }
+    user->e2ee.key_changed = sqlite3_column_int(stmt, 14) != 0;
 }
 
 ErrCode db_load_users(DbContext *db, DbUserVisitor visit, void *userdata) {
@@ -707,6 +774,22 @@ static bool db_read_attachment(sqlite3_stmt *stmt, int first, Attachment *out) {
     if (!attachment_set_name(&att, db_column_text(stmt, first + 6)) || !attachment_is_valid(&att)) {
         return false;
     }
+    // Part 9: optional encrypted DM attachment columns (first + 7..10).
+    const void *csha = sqlite3_column_blob(stmt, first + 7);
+    uint64_t csize = db_column_id(stmt, first + 8);
+    const void *fkey = sqlite3_column_blob(stmt, first + 9);
+    const void *fhdr = sqlite3_column_blob(stmt, first + 10);
+    if (csha != NULL && fkey != NULL && fhdr != NULL &&
+        sqlite3_column_bytes(stmt, first + 7) == (int)ATTACH_SHA256_BYTES &&
+        sqlite3_column_bytes(stmt, first + 9) == (int)ATTACH_FILE_KEY_BYTES &&
+        sqlite3_column_bytes(stmt, first + 10) == (int)ATTACH_FILE_HEADER_BYTES &&
+        csize >= 1 && csize <= ATTACH_MAX_BYTES) {
+        att.e2ee.is_encrypted = true;
+        memcpy(att.e2ee.cipher_sha256, csha, ATTACH_SHA256_BYTES);
+        att.e2ee.cipher_size = csize;
+        memcpy(att.e2ee.file_key, fkey, ATTACH_FILE_KEY_BYTES);
+        memcpy(att.e2ee.file_header, fhdr, ATTACH_FILE_HEADER_BYTES);
+    }
     *out = att;
     return true;
 }
@@ -780,6 +863,8 @@ ErrCode db_load_session(DbContext *db, DbSession *out_session) {
         int token_len = sqlite3_column_bytes(stmt, 3);
         const void *identity = sqlite3_column_blob(stmt, 4);
         int identity_len = sqlite3_column_bytes(stmt, 4);
+        const void *sealed = sqlite3_column_blob(stmt, 5);
+        int sealed_len = sqlite3_column_bytes(stmt, 5);
         bool is_ok = db_copy_cstr(s.server, sizeof(s.server), db_column_text(stmt, 0)) &&
                      db_copy_cstr(s.user_name, sizeof(s.user_name), db_column_text(stmt, 1));
         s.user_id = db_column_id(stmt, 2);
@@ -790,6 +875,10 @@ ErrCode db_load_session(DbContext *db, DbSession *out_session) {
         if (identity != NULL && identity_len == (int)DB_IDENTITY_BYTES) {
             memcpy(s.hub_identity, identity, DB_IDENTITY_BYTES);
             s.has_hub_identity = true;
+        }
+        if (sealed != NULL && sealed_len == (int)DB_E2EE_SEALED_ID_BYTES) {
+            memcpy(s.e2ee_sealed_identity, sealed, DB_E2EE_SEALED_ID_BYTES);
+            s.has_e2ee_sealed_identity = true;
         }
         err = is_ok ? ERR_OK : ERR_DB;
         if (is_ok) {
@@ -819,6 +908,10 @@ ErrCode db_save_session(DbContext *db, const DbSession *session) {
     if (err == ERR_OK) {
         // NULL keeps the pinned identity (COALESCE in the SQL).
         err = db_bind_optional_blob(stmt, 5, session->has_hub_identity, session->hub_identity, DB_IDENTITY_BYTES);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_optional_blob(stmt, 6, session->has_e2ee_sealed_identity,
+                                    session->e2ee_sealed_identity, DB_E2EE_SEALED_ID_BYTES);
     }
     return db_step_write(db, stmt, err, NULL);
 }
@@ -867,6 +960,30 @@ ErrCode db_set_profile(DbContext *db, const DbProfile *profile) {
     }
     if (err == ERR_OK) {
         err = db_bind_avatar_ref(stmt, 8, profile->avatar.has_avatar, &profile->avatar.large);
+    }
+    return db_step_write(db, stmt, err, NULL);
+}
+
+ErrCode db_set_peer_identity(DbContext *db, const DbPeerIdentity *peer) {
+    if (db == NULL || peer == NULL || peer->user_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_SET_PEER_IDENTITY);
+    ErrCode err = db_bind_id(stmt, 1, peer->user_id);
+    if (err == ERR_OK) {
+        err = db_bind_optional_blob(stmt, 2, peer->has_key, peer->ed25519_pk, DB_E2EE_PK_BYTES);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_optional_blob(stmt, 3, peer->has_key, peer->x25519_pk, DB_E2EE_PK_BYTES);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_optional_blob(stmt, 4, peer->has_key, peer->signature, DB_E2EE_SIG_BYTES);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_optional_blob(stmt, 5, peer->has_pin, peer->pinned_ed25519_pk, DB_E2EE_PK_BYTES);
+    }
+    if (err == ERR_OK && sqlite3_bind_int(stmt, 6, peer->key_changed ? 1 : 0) != SQLITE_OK) {
+        err = ERR_DB;
     }
     return db_step_write(db, stmt, err, NULL);
 }

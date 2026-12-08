@@ -327,6 +327,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_SECURED:      app_auth_on_secured(state, evt); break;
     case NET_EVT_WELCOME:
         app_auth_on_welcome(state, evt);
+        app_e2ee_publish_identity(state);
         app_media_on_connection_change(state, true);
         app_emoji_on_connection_change(state, true);
         app_profile_on_connection_change(state, true);
@@ -356,6 +357,8 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
                                              evt->data.member.user_id));
         break;
     case NET_EVT_MESSAGE:      app_on_message(state, evt); break;
+    case NET_EVT_E2EE_MESSAGE: app_e2ee_on_message(state, evt); break;
+    case NET_EVT_IDENTITY_KEY: app_e2ee_on_identity_key(state, evt); break;
     case NET_EVT_MESSAGE_ACK:  app_on_message_ack(state, evt); break;
     case NET_EVT_SYNC_DONE:    app_on_sync_done(state, evt); break;
     case NET_EVT_SERVER_ERROR: app_on_server_error(state, evt); break;
@@ -538,7 +541,23 @@ void app_feed_after_layout(AppState *state, const FeedLayoutInfo *info) {
 
 static void app_on_stored_user(const DbUser *user, void *userdata) {
     AppState *state = userdata;
-    if (dir_upsert_user(&state->dir, user->id, user->name, false) != ERR_OK || user->profile_rev == 0) {
+    if (dir_upsert_user(&state->dir, user->id, user->name, false) != ERR_OK) {
+        return;
+    }
+    if (user->e2ee.has_key || user->e2ee.has_pin) {
+        E2eePublicBundle bundle = {0};
+        if (user->e2ee.has_key) {
+            memcpy(bundle.ed25519_pk, user->e2ee.ed25519_pk, E2EE_ED25519_PK_BYTES);
+            memcpy(bundle.x25519_pk, user->e2ee.x25519_pk, E2EE_X25519_PK_BYTES);
+            memcpy(bundle.signature, user->e2ee.signature, E2EE_SIG_BYTES);
+        }
+        dir_restore_e2ee_key(&state->dir, user->id, user->e2ee.has_key,
+                             user->e2ee.has_key ? &bundle : NULL,
+                             user->e2ee.has_pin,
+                             user->e2ee.has_pin ? user->e2ee.pinned_ed25519_pk : NULL,
+                             user->e2ee.key_changed);
+    }
+    if (user->profile_rev == 0) {
         return;
     }
     DirProfile profile = {
@@ -725,6 +744,9 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
 static ErrCode app_open_account(AppState *state, NetCredentials *creds) {
     DbSession session = {0};
     ErrCode err = app_open_storage(state, &session, state->wake_fn, state->wake_userdata);
+    if (err == ERR_OK) {
+        err = app_e2ee_init(state, &session);
+    }
     crypto_wipe(&session, sizeof(session));
     if (err == ERR_OK) {
         err = app_media_init(state, state->wake_fn, state->wake_userdata);
@@ -769,6 +791,7 @@ void app_shutdown(AppState *state) {
     app_media_shutdown(state);
     store_stop(&state->store);
     app_emoji_shutdown(state);
+    app_e2ee_shutdown(state);
     app_auth_shutdown(state);
     mw_destroy(&state->window);
     dir_destroy(&state->dir);

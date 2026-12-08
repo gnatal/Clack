@@ -62,6 +62,18 @@ MediaEntry *media_table_find(MediaTable *table, const uint8_t sha256[ATTACH_SHA2
     return (i < MEDIA_TABLE_CAPACITY) ? &table->entries[i] : NULL;
 }
 
+MediaEntry *media_table_find_by_cipher(MediaTable *table,
+                                       const uint8_t cipher_sha256[ATTACH_SHA256_BYTES]) {
+    for (size_t i = 0; table->entries != NULL && i < MEDIA_TABLE_CAPACITY; i++) {
+        MediaEntry *entry = &table->entries[i];
+        if (entry->is_used && entry->e2ee.is_encrypted &&
+            attachment_sha_equal(entry->e2ee.cipher_sha256, cipher_sha256)) {
+            return entry;
+        }
+    }
+    return NULL;
+}
+
 const MediaEntry *media_table_find_const(const MediaTable *table, const uint8_t sha256[ATTACH_SHA256_BYTES]) {
     size_t i = media_table_index(table, sha256);
     return (i < MEDIA_TABLE_CAPACITY) ? &table->entries[i] : NULL;
@@ -97,6 +109,9 @@ MediaEntry *media_table_get(MediaTable *table, const Attachment *att) {
     }
     MediaEntry *entry = media_table_find(table, att->sha256);
     if (entry != NULL) {
+        if (att->e2ee.is_encrypted && !entry->e2ee.is_encrypted) {
+            entry->e2ee = att->e2ee;
+        }
         return entry;
     }
     entry = media_table_free_slot(table);
@@ -107,6 +122,7 @@ MediaEntry *media_table_get(MediaTable *table, const Attachment *att) {
     memcpy(entry->sha256, att->sha256, sizeof(entry->sha256));
     entry->size = att->size;
     entry->kind = att->kind;
+    entry->e2ee = att->e2ee;
     entry->state = MEDIA_ENTRY_NONE;
     entry->last_used_frame = table->frame;
     return entry;

@@ -319,7 +319,9 @@ static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt
     case NET_EVT_CALL_ANSWERED:
     case NET_EVT_CALL_ENDED:
     case NET_EVT_CALL_STATE:
-    case NET_EVT_MESSAGE_ACK:  break;
+    case NET_EVT_MESSAGE_ACK:
+    case NET_EVT_IDENTITY_KEY:
+    case NET_EVT_E2EE_MESSAGE: break;
     }
 }
 

@@ -25,6 +25,8 @@
 // videos. Real dimensions are re-checked when the file is decoded.
 #define ATTACH_MAX_DIMENSION  16384u
 #define ATTACH_MAX_DURATION_MS (24u * 60u * 60u * 1000u)
+#define ATTACH_FILE_KEY_BYTES    32u
+#define ATTACH_FILE_HEADER_BYTES 24u
 
 // Wire values: never renumber.
 typedef enum {
@@ -33,6 +35,17 @@ typedef enum {
     ATTACH_KIND_AUDIO = 2,  // Inline player.
     ATTACH_KIND_VIDEO = 3,  // Inline player with thumbnail.
 } AttachKind;
+
+// Client-side E2EE decryption metadata for encrypted DM attachments (Part 9).
+// Carried only inside encrypted E2EE message payloads and local client storage,
+// never transmitted in plaintext packets.
+typedef struct {
+    bool is_encrypted;
+    uint8_t cipher_sha256[ATTACH_SHA256_BYTES];
+    uint64_t cipher_size;
+    uint8_t file_key[ATTACH_FILE_KEY_BYTES];        // SECRET: 256-bit symmetric file key.
+    uint8_t file_header[ATTACH_FILE_HEADER_BYTES];  // 192-bit secretstream header.
+} AttachmentCrypto;
 
 typedef struct {
     uint8_t sha256[ATTACH_SHA256_BYTES];
@@ -43,6 +56,7 @@ typedef struct {
     uint32_t duration_ms;   // Audio/video hint from the sender; 0 = unknown.
     uint8_t name_len;       // 1..ATTACH_MAX_NAME_BYTES.
     char name[ATTACH_MAX_NAME_BYTES + 1];  // NUL-terminated, validated.
+    AttachmentCrypto e2ee;  // Part 9: zeroed for plaintext channel attachments.
 } Attachment;
 
 bool attach_kind_is_valid(uint8_t value);

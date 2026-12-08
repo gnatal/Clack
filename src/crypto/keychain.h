@@ -17,9 +17,11 @@
 // ERR_UNAVAILABLE and the client keeps the token in memory only (sign in on
 // each launch).
 
-#define KEYCHAIN_SERVICE          "app.clack.session"
+#define KEYCHAIN_SERVICE           "app.clack.session"
+#define KEYCHAIN_E2EE_SERVICE      "app.clack.e2ee.identity"
+#define KEYCHAIN_E2EE_WRAP_SERVICE "app.clack.e2ee.wrap"
 #define KEYCHAIN_MAX_ACCOUNT_BYTES 320u
-#define KEYCHAIN_MAX_SECRET_BYTES 256u
+#define KEYCHAIN_MAX_SECRET_BYTES  512u
 
 bool keychain_is_available(void);
 // Creates or replaces the item.

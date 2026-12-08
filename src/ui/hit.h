@@ -64,6 +64,8 @@ typedef enum {
     UI_HIT_CALL_PICK_MIC,      // index = device index in CallDeviceList.mics
     UI_HIT_CALL_PICK_SPEAKER,  // index = device index in CallDeviceList.speakers
     UI_HIT_CALL_PICK_CAMERA,   // index = device index in CallDeviceList.cameras
+    // Part 9: E2EE key change warning acceptance.
+    UI_HIT_E2EE_TRUST_KEY,
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.

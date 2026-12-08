@@ -8,6 +8,7 @@
 #include "core/err.h"
 #include "core/profile.h"
 #include "core/str.h"
+#include "crypto/e2ee.h"
 #include "net/protocol.h"
 
 // The client's in-memory view of users, channels and memberships. Pure logic
@@ -31,6 +32,12 @@ typedef struct {
     char status[PROFILE_MAX_STATUS_BYTES + 1];
     char bio[PROFILE_MAX_BIO_BYTES + 1];
     AvatarPair avatar;
+    // Part 9: peer E2EE public key bundle and TOFU pin state.
+    bool has_e2ee_key;
+    E2eePublicBundle e2ee_key;
+    bool has_pinned_e2ee_key;
+    uint8_t pinned_ed25519_pk[E2EE_ED25519_PK_BYTES];
+    bool e2ee_key_changed;
 } DirUser;
 
 // A profile to apply (texts validated by the caller, NUL-terminated).
@@ -95,6 +102,20 @@ DirUser *dir_find_user(const Directory *dir, uint64_t id);
 ErrCode dir_set_profile(Directory *dir, const DirProfile *profile, uint32_t *out_change);
 // The name to show: the display name when set, else the user name.
 const char *dir_user_label(const DirUser *user);
+
+// Part 9: applies a verified signed E2EE public bundle with TOFU pinning.
+// First valid key is pinned automatically. A different Ed25519 key later sets
+// user->e2ee_key_changed = true and *out_key_changed = true (never silently
+// overwrites the pin).
+ErrCode dir_set_e2ee_key(Directory *dir, uint64_t user_id, const E2eePublicBundle *bundle,
+                         bool *out_key_changed);
+// Restores persisted E2EE key + TOFU pin state from local storage on startup.
+ErrCode dir_restore_e2ee_key(Directory *dir, uint64_t user_id, bool has_key,
+                             const E2eePublicBundle *bundle, bool has_pin,
+                             const uint8_t pinned_ed25519_pk[E2EE_ED25519_PK_BYTES],
+                             bool key_changed);
+// Explicitly trusts the peer's current announced Ed25519 key (clears warning).
+ErrCode dir_trust_e2ee_key(Directory *dir, uint64_t user_id);
 
 // Inserts or renames; existing counters and sync state are kept.
 ErrCode dir_upsert_channel(Directory *dir, uint64_t id, StrSlice name, DirChannel **out_channel);

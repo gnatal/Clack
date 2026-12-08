@@ -62,6 +62,9 @@ typedef enum {
     NET_CMD_CALL_ACCEPT,
     NET_CMD_CALL_HANGUP,
     NET_CMD_CALL_MEDIA_STATE,
+    // Part 9: E2EE identity directory & opaque DM ciphertext.
+    NET_CMD_PUBLISH_IDENTITY,
+    NET_CMD_SEND_E2EE,
 } NetCommandType;
 
 typedef enum {
@@ -125,6 +128,11 @@ typedef struct {
             char emote_name[PROTO_MAX_NAME_BYTES + 1];
             // Use the blob as our avatar source (SET_AVATAR) instead.
             bool is_avatar;
+            // Part 9: post an opaque E2EE DM envelope (PACKET_SEND_E2EE) instead
+            // of plaintext SEND_ATTACHMENT once the encrypted blob is uploaded.
+            bool is_e2ee;
+            uint8_t *e2ee_envelope;  // Owned (malloc), e2ee_envelope_len bytes.
+            size_t e2ee_envelope_len;
             Attachment attachment;
             uint8_t *bytes;  // Owned (bigbuf); attachment.size bytes whose SHA-256 is attachment.sha256.
         } upload;
@@ -170,6 +178,20 @@ typedef struct {
             bool has_video;
             bool is_speaking;
         } call_media_state;
+        struct {
+            uint8_t ed25519_pk[PROTO_IDENTITY_BYTES];
+            uint8_t x25519_pk[PROTO_KEY_BYTES];
+            uint8_t signature[PROTO_SIGNATURE_BYTES];
+        } publish_identity;
+        struct {
+            uint64_t channel_id;
+            uint64_t client_nonce;
+            bool has_blob;
+            uint8_t blob_sha256[PROTO_SHA256_BYTES];
+            uint64_t blob_size;
+            uint8_t *ciphertext;  // Owned (malloc), ciphertext_len bytes.
+            size_t ciphertext_len;
+        } send_e2ee;
     } data;
 } NetCommand;
 
@@ -199,6 +221,9 @@ typedef enum {
     NET_EVT_CALL_STATE,
     // Part 7: async optimistic send acknowledgement.
     NET_EVT_MESSAGE_ACK,
+    // Part 9: E2EE identity directory & opaque DM ciphertext messages.
+    NET_EVT_IDENTITY_KEY,
+    NET_EVT_E2EE_MESSAGE,
 } NetEventType;
 
 typedef struct {
@@ -342,6 +367,23 @@ typedef struct {
             uint64_t message_id;
             int64_t sent_at_ms;
         } message_ack;
+        struct {
+            uint64_t user_id;
+            uint8_t ed25519_pk[PROTO_IDENTITY_BYTES];
+            uint8_t x25519_pk[PROTO_KEY_BYTES];
+            uint8_t signature[PROTO_SIGNATURE_BYTES];
+        } identity_key;
+        struct {
+            uint64_t message_id;
+            uint64_t channel_id;
+            uint64_t author_id;
+            int64_t sent_at_ms;
+            bool has_blob;
+            uint8_t blob_sha256[PROTO_SHA256_BYTES];
+            uint64_t blob_size;
+            uint8_t *ciphertext;  // Owned (malloc), ciphertext_len bytes.
+            size_t ciphertext_len;
+        } e2ee_message;
     } data;
 } NetEvent;
 
@@ -376,6 +418,14 @@ ErrCode net_command_make_send_text_nonce(uint64_t channel_id, uint64_t client_no
 // Takes ownership of *bytes (from bigbuf_alloc) on success (and sets it to NULL).
 ErrCode net_command_make_upload(uint64_t channel_id, const Attachment *attachment, uint8_t **bytes,
                                 NetCommand *out_cmd);
+// Part 9: upload an encrypted blob (whose SHA-256 and size are in `cipher_sha256`
+// and `cipher_size`), then post `envelope` via PACKET_SEND_E2EE on the chat link.
+ErrCode net_command_make_e2ee_upload(uint64_t channel_id,
+                                     const uint8_t cipher_sha256[ATTACH_SHA256_BYTES],
+                                     uint64_t cipher_size, ByteSlice envelope, uint8_t **bytes,
+                                     NetCommand *out_cmd);
+ErrCode net_command_make_send_e2ee(uint64_t channel_id, uint64_t client_nonce, ByteSlice ciphertext,
+                                   NetCommand *out_cmd);
 // Upload, then register as custom emote `name` (emote_name_is_valid, at most
 // EMOTE_MAX_BYTES). Same ownership rule for *bytes.
 ErrCode net_command_make_emote_upload(StrSlice name, const Attachment *attachment, uint8_t **bytes,

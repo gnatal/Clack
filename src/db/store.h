@@ -82,6 +82,8 @@ ErrCode store_save_session(Store *store, const DbSession *session);
 // Part 5.
 ErrCode store_set_profile(Store *store, const DbProfile *profile);
 ErrCode store_forget_hub_identity(Store *store);
+// Part 9: peer E2EE identity & TOFU pin persistence.
+ErrCode store_set_peer_identity(Store *store, const DbPeerIdentity *peer);
 // self_user_id marks reactions as "mine" in the result.
 ErrCode store_request_page(Store *store, uint32_t request_id, uint64_t channel_id, DbPageKind kind,
                            uint64_t anchor_id, uint32_t limit, uint64_t self_user_id);

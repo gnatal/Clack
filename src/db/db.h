@@ -22,10 +22,25 @@
 #define DB_MAX_NAME_BYTES   32u    // Matches PROTO_MAX_NAME_BYTES.
 #define DB_MAX_BODY_BYTES   8192u  // Matches PROTO_MAX_TEXT_BYTES.
 #define DB_MAX_SERVER_BYTES 300u   // "host:port".
-#define DB_LEGACY_TOKEN_BYTES 32u   // Matches PROTO_LEGACY_TOKEN_BYTES.
-#define DB_IDENTITY_BYTES   32u    // Matches AUTH_IDENTITY_PUBLIC_BYTES.
+#define DB_LEGACY_TOKEN_BYTES   32u   // Matches PROTO_LEGACY_TOKEN_BYTES.
+#define DB_IDENTITY_BYTES       32u   // Matches AUTH_IDENTITY_PUBLIC_BYTES.
+#define DB_E2EE_PK_BYTES        32u   // Matches E2EE_ED25519_PK_BYTES / E2EE_X25519_PK_BYTES.
+#define DB_E2EE_SIG_BYTES       64u   // Matches E2EE_SIG_BYTES.
+#define DB_E2EE_SEALED_ID_BYTES 154u  // Matches E2EE_SEALED_IDENTITY_BYTES.
 
 typedef struct DbContext DbContext;
+
+// Peer E2EE identity bundle + TOFU pin state persisted per user (Part 9).
+typedef struct {
+    uint64_t user_id;
+    bool has_key;
+    uint8_t ed25519_pk[DB_E2EE_PK_BYTES];
+    uint8_t x25519_pk[DB_E2EE_PK_BYTES];
+    uint8_t signature[DB_E2EE_SIG_BYTES];
+    bool has_pin;
+    uint8_t pinned_ed25519_pk[DB_E2EE_PK_BYTES];
+    bool key_changed;
+} DbPeerIdentity;
 
 typedef struct {
     uint64_t id;
@@ -36,6 +51,8 @@ typedef struct {
     StrSlice status;
     StrSlice bio;
     AvatarPair avatar;
+    // Part 9: peer E2EE identity & TOFU pin.
+    DbPeerIdentity e2ee;
 } DbUser;
 
 // A user's profile as the hub announced it (PACKET_PROFILE).
@@ -91,6 +108,9 @@ typedef struct {
     // The hub's identity key, pinned on first contact (trust on first use).
     bool has_hub_identity;
     uint8_t hub_identity[DB_IDENTITY_BYTES];
+    // Part 9: Argon2id + XChaCha20-Poly1305 encrypted device identity blob (never plaintext).
+    bool has_e2ee_sealed_identity;
+    uint8_t e2ee_sealed_identity[DB_E2EE_SEALED_ID_BYTES];
 } DbSession;
 
 // A custom emote (Part 4). Names are validated with emote_name_is_valid.
@@ -139,6 +159,8 @@ ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_
 ErrCode db_set_last_read(DbContext *db, uint64_t channel_id, uint64_t message_id);
 // Applied only if newer than the stored revision (and the user row exists).
 ErrCode db_set_profile(DbContext *db, const DbProfile *profile);
+// Part 9: stores peer E2EE public bundle and TOFU pin state.
+ErrCode db_set_peer_identity(DbContext *db, const DbPeerIdentity *peer);
 
 // --- Reads ---
 ErrCode db_load_users(DbContext *db, DbUserVisitor visit, void *userdata);

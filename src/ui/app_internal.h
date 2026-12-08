@@ -12,5 +12,7 @@
 void app_emoji_apply_reactions(AppState *state, const StorePage *page);
 // Text as it is shown: bidi controls removed, combining marks capped.
 StrSlice app_display_text(StrSlice text, char *buf, size_t cap);
+// Part 9: initialize/unlock device E2EE identity from OS keychain or DB backup.
+ErrCode app_e2ee_init(AppState *state, const DbSession *session);
 
 #endif

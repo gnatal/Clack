@@ -39,7 +39,7 @@ void hub_boot_profiles(Hub *hub, HubConn *conn) {
         conn->boot_i++;
     }
     if (conn->boot_i >= hub->user_count) {
-        conn->boot_phase = BOOT_CHANNELS;
+        conn->boot_phase = BOOT_IDENTITIES;
         conn->boot_i = 0;
     }
 }

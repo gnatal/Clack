@@ -1,5 +1,7 @@
 #include "ui/components/member_list.h"
 
+#include <string.h>
+
 #include "ui/clay_util.h"
 #include "ui/components/avatar.h"
 #include "ui/theme.h"
@@ -77,7 +79,86 @@ static size_t member_list_online_count(const AppState *state, size_t first, size
     return online;
 }
 
+// Part 9: DM info pane card showing comparable 60-digit Safety Number and
+// Ed25519 key verification status.
+static void member_list_dm_e2ee_info(const AppState *state, const DirChannel *channel,
+                                     Arena *frame) {
+    const DirUser *peer = ui_dm_peer(state, channel);
+    if (peer == NULL) {
+        return;
+    }
+    char safety[E2EE_SAFETY_NUMBER_CHARS] = {0};
+    bool has_safety = app_e2ee_dm_safety_number(state, peer->id, safety);
+
+    CLAY({
+        .id = CLAY_ID("DmE2eeInfoCard"),
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .padding = {THEME_PAD_M, THEME_PAD_M, THEME_PAD_M, THEME_PAD_M},
+            .childGap = 6,
+        },
+        .backgroundColor = THEME_PANEL,
+        .cornerRadius = CLAY_CORNER_RADIUS(8),
+        .border = {
+            .color = peer->e2ee_key_changed ? THEME_STATUS_ERROR : THEME_DIVIDER,
+            .width = {1, 1, 1, 1, 0},
+        },
+    }) {
+        Clay_Color title_color = peer->e2ee_key_changed ? THEME_STATUS_ERROR
+                                 : has_safety           ? THEME_STATUS_OK
+                                                        : THEME_TEXT_DIM;
+        const char *title = peer->e2ee_key_changed ? "IDENTITY KEY CHANGED"
+                            : has_safety           ? "END-TO-END ENCRYPTED"
+                                                   : "AWAITING E2EE KEY";
+        CLAY_TEXT(clay_str(str_from_cstr(title)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = title_color,
+        }));
+        if (has_safety) {
+            CLAY_TEXT(clay_str(str_from_cstr("Safety Number (compare out-of-band):")), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_TEXT_DIM,
+            }));
+            // 12 groups of 5 digits: 3 rows of 4 groups (23 chars each).
+            for (size_t row = 0; row < 3u; row++) {
+                size_t start = row * 24u;
+                size_t total = strlen(safety);
+                size_t len = (start < total) ? ((total - start > 23u) ? 23u : (total - start)) : 0u;
+                if (len > 0) {
+                    StrSlice line = ui_frame_format(frame, "%.*s", (int)len, safety + start);
+                    CLAY_TEXT(clay_str(line), CLAY_TEXT_CONFIG({
+                        .fontId = FONT_ID_BOLD,
+                        .fontSize = FONT_SIZE_SMALL,
+                        .textColor = THEME_TEXT,
+                        .wrapMode = CLAY_TEXT_WRAP_NONE,
+                    }));
+                }
+            }
+            char fp[E2EE_FINGERPRINT_CHARS] = {0};
+            e2ee_key_fingerprint(peer->e2ee_key.ed25519_pk, fp);
+            StrSlice fp_line = ui_frame_format(frame, "Peer key: %.19s", fp);
+            CLAY_TEXT(clay_str(fp_line), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_TEXT_DIM,
+                .wrapMode = CLAY_TEXT_WRAP_NONE,
+            }));
+        } else {
+            CLAY_TEXT(clay_str(str_from_cstr("Peer has not published an E2EE identity key yet.")),
+                      CLAY_TEXT_CONFIG({
+                          .fontId = FONT_ID_SMALL,
+                          .fontSize = FONT_SIZE_SMALL,
+                          .textColor = THEME_TEXT_DIM,
+                      }));
+        }
+    }
+}
+
 void member_list_layout(const AppState *state, Arena *frame) {
+    const DirChannel *active = app_active_channel(state);
     size_t first = 0;
     size_t count = dir_channel_members(&state->dir, state->active_channel_id, &first);
     CLAY({
@@ -86,12 +167,15 @@ void member_list_layout(const AppState *state, Arena *frame) {
             .sizing = {CLAY_SIZING_FIXED(THEME_MEMBERS_WIDTH), CLAY_SIZING_GROW(0)},
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
             .padding = {THEME_PAD_S, THEME_PAD_S, THEME_PAD_M, THEME_PAD_M},
-            .childGap = 1,
+            .childGap = 6,
         },
         .backgroundColor = THEME_SIDEBAR,
         .border = {.color = THEME_DIVIDER, .width = {.left = 1}},
         .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()},
     }) {
+        if (active != NULL && active->dm_peer_id != 0) {
+            member_list_dm_e2ee_info(state, active, frame);
+        }
         size_t online = member_list_online_count(state, first, count);
         StrSlice title = ui_frame_format(frame, "MEMBERS  %zu online / %zu", online, count);
         CLAY({.layout = {.padding = {THEME_PAD_M, THEME_PAD_M, 0, THEME_PAD_S}}}) {
