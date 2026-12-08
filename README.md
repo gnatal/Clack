@@ -7,7 +7,25 @@ libsodium), built as an alternative to Electron chat apps.
 - **Source:** <https://github.com/gnatal/Clack>
 - **Issues:** <https://github.com/gnatal/Clack/issues>
 
-**Status:** Part 5 is done: accounts with Argon2id-hashed passwords,
+**Status:** Part 7 is done: fixed 24-byte little-endian binary framing
+(`payload_len`, `opcode`, `flags`, `channel_id`, `message_id`) read directly
+from power-of-two socket `RingBuf`s, offset-based `ArenaSlice` storage on
+growable 64 KiB `MessageWindow` arenas, zero-malloc `SlabRing` cross-thread
+text passing, true event-driven `SDL_WaitEventTimeout(-1)` idle sleeping
+(`0.0%` CPU / `0` idle wakeups), unified Page 0 GPU glyph + emoji
+`SDL_RenderGeometry` batching, and optimistic local send with asynchronous
+`PACKET_MESSAGE_ACK` reconciliation. See
+[`documentation/wire_protocol_v2.md`](documentation/wire_protocol_v2.md) and
+[`documentation/memory_arenas.md`](documentation/memory_arenas.md).
+
+Part 6: real-time encrypted voice and video calls (Opus VoIP audio, NLMS echo
+cancellation, noise suppression, adaptive jitter buffer, VP8 video grid,
+per-datagram X25519 + XChaCha20-Poly1305 AEAD, Relay-Only IP privacy mode, and
+mid-call device hot-plug recovery). See
+[`documentation/realtime_media.md`](documentation/realtime_media.md) and
+[`documentation/protocol_v7.md`](documentation/protocol_v7.md).
+
+Part 5: accounts with Argon2id-hashed passwords,
 signed session tokens kept in the macOS Keychain, hub identity pinning,
 and profiles (display name, status, bio and an avatar that the hub
 re-encodes at 64 and 256 px, dropping EXIF). Profile changes reach every
@@ -43,7 +61,7 @@ See [`documentation/architecture.md`](documentation/architecture.md),
 ## Dependencies (macOS / Homebrew)
 
 ```sh
-brew install cmake pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg
+brew install cmake pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus
 ```
 
 Clay v0.14 is vendored in `third_party/clay.h`.
@@ -121,6 +139,13 @@ To chat across a LAN, start the hub without `--local` and use its IP address.
 
 # Measure frame cost while it runs (scrolls through history as it goes)
 ./build/release/clack --name alice --channel <prefix>-0 --bench-frames 3000
+
+# Part 7 wire framing throughput (> 6M frames/sec) & 10k switches / 50k messages stress test
+./build/release/test_bench_part7
+./build/debug/test_bench_part7   # same stress test under ASan + UBSan
+
+# Measure cold-start to first interactive frame and RSS
+./build/release/clack --bench-startup --no-keychain
 ```
 
 ### Controls
@@ -169,6 +194,8 @@ becomes `my-team`.
 --screenshot <file.bmp>  Render ~1.5 s, save a screenshot and exit (headless smoke test)
 --bench-frames <n>       Profiling: redraw n frames non-stop while scrolling the feed,
                          log frame timing and text-cache stats, exit
+--bench-startup          Measure cold-start to first interactive frame, log RSS and atlas
+                         batch stats, exit
 --no-keychain            Keep the session in memory only (password asked every start)
 --forget-hub-key         Trust a new hub identity key once (after a confirmed reinstall)
 ```
@@ -212,7 +239,7 @@ A database belongs to one account on one server: opening it with a different
 
 Part 2 databases (client and hub) are migrated in place to add attachment
 columns, and Part 3 databases gain the `emotes` and `reactions` tables.
-Each Part speaks a new protocol version (v5 for Part 5), so upgrade the hub
+Each Part speaks a new protocol version (v8 for Part 7), so upgrade the hub
 and the clients together.
 
 Part 5 adds passwords. An account created before Part 5 keeps its user id,

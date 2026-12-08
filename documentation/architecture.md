@@ -1,14 +1,15 @@
-# Clack Client Architecture (Part 5: Accounts and Profiles)
+# Clack Client Architecture (Part 7: Binary Wire Protocol & Arena Pipeline)
 
 The hub is described in [`server_architecture.md`](server_architecture.md),
-the wire format in [`protocol_v2.md`](protocol_v2.md) and
-[`protocol_v3.md`](protocol_v3.md), [`protocol_v4.md`](protocol_v4.md),
-[`protocol_v5.md`](protocol_v5.md) and [`protocol_v6.md`](protocol_v6.md)
-(direct messages), accounts, the keychain, hub identity
+the wire format in [`wire_protocol_v2.md`](wire_protocol_v2.md) (Protocol v8,
+extending [`protocol_v2.md`](protocol_v2.md)–[`protocol_v7.md`](protocol_v7.md)),
+the arena and ring-buffer pipeline in [`memory_arenas.md`](memory_arenas.md),
+accounts, the keychain, hub identity
 pinning and avatar caching in [`auth_and_profiles.md`](auth_and_profiles.md),
+real-time voice/video calls in [`realtime_media.md`](realtime_media.md),
 both databases in [`db_schema.md`](db_schema.md), attachments (worker
 decoding, caches, playback, codecs) in [`media_pipeline.md`](media_pipeline.md),
-and emoji, emotes, bidi and the glyph atlas in
+and emoji, emotes, bidi and the unified GPU glyph atlas in
 [`text_rendering.md`](text_rendering.md).
 
 Part 4 adds `app_emoji.c` to the wiring layer (emotes, reactions, picker,
@@ -57,9 +58,9 @@ carries changes owner with it.
 
 | Thread  | Owns | Blocks on |
 | ------- | ---- | --------- |
-| Main    | `AppState`, SDL window and renderer, fonts, Clay, arenas | `SDL_WaitEventTimeout` only |
-| Network | Socket, `Link` (keys, 64 KiB RX and 256 KiB TX buffers), session token | `poll()` (woken by a self-pipe) |
-| Store   | `DbContext` (SQLite handle and prepared statements) | `queue_pop_wait` |
+| Main    | `AppState`, SDL window and renderer, fonts, Clay, arenas | `SDL_WaitEventTimeout(-1)` when idle (woken by `SDL_PushEvent`) |
+| Network | Socket, `Link` (keys, power-of-two 128 KiB RX and 256 KiB TX `RingBuf`s), `SlabRing` text slabs, session token | `poll()` (woken by a self-pipe) |
+| Store   | `DbContext` (SQLite handle and prepared statements), `SlabRing` text slab | `queue_pop_wait` |
 | Media workers (2) | Nothing long-lived; each job's buffers | `queue_pop_wait` (jobs), file I/O |
 | Player  | FFmpeg contexts of the playing file, picture slots | Its own mutex/condition variable |
 
@@ -108,6 +109,10 @@ the store thread for good.
   persisted. In the active channel it is appended to the window (only if the
   window reaches the newest message) and marked read. In other channels it
   bumps the unread count, unless we wrote it.
+* **MESSAGE_ACK (Part 7):** reconciles an optimistically rendered outgoing
+  message (`client_nonce`) to its authoritative server `message_id` and
+  `sent_at_ms` in `MessageWindow`, re-sorting in place and deduplicating if the
+  broadcast `MESSAGE` arrived first.
 * **SYNC_DONE:** `has_more` means request the next page; otherwise the
   channel is in sync.
 * **DISCONNECTED:** every channel goes back to "not synced" and every user to
@@ -150,9 +155,10 @@ history (`--bench-frames 3000`, macOS, 120 Hz display):
 | ---- | -------------- | ---------------- | ----- |
 | Persistent | `MainCtx.persistent` (`Arena`) | Whole run | Clay's internal memory |
 | Directory | `Directory` tables, one `calloc` each at full capacity | Whole run | Users (4,096), channels (256), memberships (32,768) |
-| View / Channel | `MessageWindow`: two arenas sized for 1,000 maximum-size messages | `mw_reset` on channel switch. On trim, survivors are copied to the other arena and the old one is reset in one call | `ChatMessage[]`, every author and body string |
-| Frame | `MainCtx.frame` (1 MiB) | `arena_reset` after each rendered frame | Formatted strings, row-height arrays, `UiCustom` payloads |
-| Explicit heap | `malloc`/`free`, single owner | Ownership moves with the queue item | `NetCommand`/`NetEvent` text, `StorePage` results (freed by the UI after merging) |
+| View / Channel | `MessageWindow`: two growable arenas (`64 KiB` initial each, up to worst-case cap) referenced via `ArenaSlice (offset, len)` | `mw_reset` on channel switch (`O(1)`). On trim, survivor slices compact into the spare arena and the old arena resets in one call | `ChatMessage[]`, every author and body string |
+| Frame | `MainCtx.frame` (4 MiB lazy-committed) | `arena_reset` after each rendered frame | Formatted strings, row-height arrays, rich-text runs, `UiCustom` payloads |
+| Cross-thread slabs | `SlabRing` (`Transport.cmd_slab` 128 KiB, `Transport.event_slab` 256 KiB, `Store.text_slab` 256 KiB) | Single contiguous block per queue; entries reclaimed O(1) on release | Outbound/inbound message text without per-message `malloc`/`free` |
+| Explicit heap | `malloc`/`free`, single owner | Ownership moves with the queue item | `StorePage` results (freed by the UI after merging), fallback if a slab saturates |
 | Big buffers | `bigbuf_alloc`/`bigbuf_free` (`core/bigbuf.c`), single owner | Ownership moves with the queue item; pages return to the OS on free | Attachment bytes (uploads, downloads, cache reads, ≤ 25 MB each), decoded thumbnails, video picture slots, queue ring storage |
 | Explicit heap / LRU | `MediaTable` (textures), `MediaPlayer` | 96 MiB texture budget, idle textures dropped after 30 s; player freed as soon as playback ends | GPU textures of thumbnails, the playing file and its decoders |
 | SQLite | Owned by the store thread | Whole run | Durable cache (WAL mode) |

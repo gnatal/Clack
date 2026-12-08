@@ -33,8 +33,9 @@ network / disk ──► utf8_is_valid (protocol, db: invalid text never stored)
                Clay custom element (fixed size = layout width × height)
                        │
                        ▼
-               render.c: TEXT runs → SDL_ttf (HarfBuzz shapes inside a run)
-                         EMOJI runs → glyph atlas quad
+               render.c: TEXT runs → unified Page 0 GPU glyph atlas (ASCII fast path)
+                                     or SDL_ttf / HarfBuzz (complex Unicode / RTL)
+                         EMOJI runs → glyph atlas quad (Page 0 / Page 1)
                          EMOTE runs → emote strip frame quad
 ```
 
@@ -104,25 +105,32 @@ runs every frame is slow. So emoji are separate runs drawn from an atlas.
   result is cropped to its alpha bounds, scaled to fit, and copied into a
   64 px cell with a 1 px transparent border, so linear filtering never
   bleeds between neighbours.
-* **Packing**: fixed cells, not a skyline packer. All emoji are square, so
-  fixed cells waste nothing and allocate in O(1). There are 2 pages of
-  2048 × 2048 RGBA, 32 × 32 cells each, for 2048 emoji (32 MiB of GPU
-  memory at most).
+* **Unified Page 0 packing (Part 7)**: Page 0 is a `1024 × 1024` RGBA32 GPU
+  texture (`4 MiB`). The top half (`y = 0..511`) shelf-packs lazily
+  rasterized white printable ASCII text glyphs (`0x20..0x7E`) for all UI fonts
+  with a `1 px` transparent border, tinted per-vertex via `SDL_FColor` at draw
+  time; the bottom half (`y = 512..1023`) holds `128` fixed `64 × 64` color
+  emoji cells. Page 1 (`1024 × 1024`, `256` overflow cells) is allocated
+  lazily only when needed, and both the color emoji font (`Apple Color
+  Emoji.ttc`) and wide-coverage fallback fonts open lazily on first use to
+  keep cold start fast.
 * **Cache** (`atlas_cache.c`, pure and unit tested): the key is the cluster
   UTF-8 (at most 64 bytes), hashed with FNV-1a into chained buckets. When
   the atlas is full, the least recently drawn cell not used this frame is
   reused. If every cell is in use this frame, the emoji falls back to text
   for that frame.
-* **Budget**: at most 24 new rasterizations per frame. A burst of new emoji
-  (opening the picker) spreads over a few frames instead of stalling one,
-  and the main loop redraws until the backlog is empty.
-* **Batching**: every emoji and emote quad goes into one pool of up to
-  4096 quads. On flush, the pool is sorted by texture and each texture is
-  one `SDL_RenderGeometry` call. Glyph quads never overlap one another, so
-  reordering them is invisible. The renderer flushes before anything that
-  could cover a glyph or change the clip: rectangles, borders, images,
-  scissor changes and the composer's caret. Message rows therefore have no
-  background unless hovered.
+* **Budget**: at most 24 new emoji rasterizations per frame. A burst of new
+  emoji (opening the picker) spreads over a few frames instead of stalling
+  one, and the main loop redraws until the backlog is empty.
+* **Batching**: ASCII text, color emoji, and emote quads share one pool of up
+  to `2048` quads. On flush, the pool is sorted by texture and each texture is
+  submitted in one `SDL_RenderGeometry` call—so message headers, timestamps,
+  ASCII bodies, and inline emoji on Page 0 collapse into minimal draw calls.
+  Non-ASCII / RTL runs flush the batch first to preserve draw order, then
+  render through cached `TTF_Text` (HarfBuzz). The renderer also flushes
+  before anything that could cover a glyph or change the clip: rectangles,
+  borders, images, scissor changes and the composer's caret. Message rows
+  therefore have no background unless hovered.
 
 ## 5. Custom emotes
 

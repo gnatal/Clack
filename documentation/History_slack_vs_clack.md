@@ -42,6 +42,62 @@ which sets `MallocNanoZone=0` and changes the allocator):
 
 ## Entries
 
+### 2026-12-08: Part 7 done — Binary wire protocol, arena slices & event-driven loop
+
+**Clack state:** Parts 1–7 complete (channels, DMs, media, emoji/emotes,
+accounts/profiles, encrypted voice/video calls, 24-byte fixed binary framing
+over `RingBuf`, growable `ArenaSlice` `MessageWindow`, zero-malloc `SlabRing`,
+unified GPU glyph/emoji atlas, optimistic send + async `MESSAGE_ACK`, and
+`SDL_WaitEventTimeout(-1)` idle loop).
+**Slack:** Live desktop instance signed into a real workspace on the same
+machine (Apple M3 Pro, macOS 27.0.1, 2× Retina display).
+
+| Idle (after Metal drain) | Slack | Clack |
+| ---- | ----- | ----- |
+| Memory (`top` `MEM` / `phys_footprint`) | **~800.3 MB** | **87 MB** |
+| RSS (`ps`) | **536.3 MB** | **101.9 MB** (startup peak) |
+| Non-GPU / App CPU heap | **~514 MB** | **~26 MB** (`DefaultMallocZone`, `0%` frag) |
+| Processes | 6 | 1 |
+| Threads | ~134 | 8 |
+| CPU | ~3.2% (main) | **0.0%** |
+| Idle wakeups (`IDLEW`) | ~67/s | **0** (`SDL_WaitEventTimeout(-1)`) |
+| On disk | 503 MB app bundle | 651 KB `clack` + 240 KB `clack_server` |
+
+Slack's live memory by process (`top` `MEM` / `phys_footprint`):
+
+| Process | RSS (`ps`) | `phys_footprint` (`MEM`) |
+| ------- | ---------: | -----------------------: |
+| Renderer (JS/DOM) | 239.1 MB | **363 MB** |
+| GPU Helper | 61.0 MB | **286 MB** |
+| Main | 136.5 MB | **117 MB** |
+| Network / other helpers (3) | 99.7 MB | **34.3 MB** |
+
+**Part 7 microbenchmarks & stress tests (Release & ASan/UBSan):**
+
+| Benchmark | Result | Target |
+| --------- | ------ | ------ |
+| Wire framing encode + RingBuf + decode (Release, single-threaded) | **6,495,953 frames/sec** (1M frames in 153.94 ms) | `> 1,000,000 frames/sec` |
+| 10,000 rapid channel switches (`mw_reset`, Release / Debug ASan) | **0.37 ms** (`0.037 µs`/sw) / **3.94 ms** (`0.394 µs`/sw) | `< 1 ms`/switch |
+| 50,000 incoming messages + optimistic ACK (Release / Debug ASan) | **12.82 ms** / **74.45 ms**; **128 KiB** window arenas | Zero leaks/UB, `< 15 MB` |
+| 50 concurrent clients, 125,000 hub deliveries (`test_hub`, Release) | **81 ms** (`282 ms` under ASan) | Deterministic order |
+| Cold start to interactive UI (`--bench-startup`, macOS) | **~180 ms** (down from 801 ms; 11 draw calls / 400 quads) | `< 150 ms` (see Part 13) |
+
+**What changed:**
+* **Lazy subsystem init:** deferred `SDL_INIT_AUDIO`, `SDL_INIT_CAMERA`,
+  fallback fonts, and the 187 MB `Apple Color Emoji.ttc` font until first use,
+  cutting cold start from 801 ms to ~180 ms and idle footprint to **87 MB**.
+* **True event-driven sleep:** `IDLE_WAIT_MS = -1` eliminates the 1 Hz idle
+  timer so an idle window hits `0` wakeups and `0.0%` CPU.
+* **Growable `ArenaSlice` arenas:** `MessageWindow` starts at `64 KiB × 2`
+  (`128 KiB`) instead of pre-reserving `16.46 MiB` upfront.
+* **macOS unified-memory note:** Both Slack's GPU Helper (`286 MB`) and Clack's
+  initial Metal draw spike (`~220 MB` before draining to `87 MB` idle) reflect
+  Apple Silicon's unified-memory GPU + 2× Retina `IOSurface` floor. See Part 13
+  in `roadmap.md` for remaining CPU heap optimizations (`TTF_CopyFont`,
+  dynamic `Directory`, lazy `dlopen` FFmpeg).
+
+---
+
 ### 2026-12-06: Part 3 done, first memory pass (commit `e5bc888`)
 
 **Clack state:** text, channels, images, audio and video (roadmap Part 3).

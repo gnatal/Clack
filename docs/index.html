@@ -37,12 +37,13 @@
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <p class="pill">6 of 6 core roadmap parts done · macOS</p>
+        <p class="pill">Part 7 done · Binary wire protocol &amp; arena pipeline · macOS</p>
         <h1>A chat client that doesn't ship a browser.</h1>
         <p class="lede">
           Clack is a native desktop chat app written in C11 with SDL3. It has accounts and profiles, channels, direct
-          messages, files, audio and video, color emoji, animated custom emotes, and encrypted voice and video calls,
-          in one binary of about 630&nbsp;KB. There is no Electron, no Chromium and no JavaScript runtime.
+          messages, files, audio and video, color emoji, animated custom emotes, encrypted voice and video calls,
+          and a zero-allocation binary wire &amp; arena memory pipeline, in one binary of about 651&nbsp;KB. There is
+          no Electron, no Chromium and no JavaScript runtime.
         </p>
         <div class="actions">
           <a class="btn btn--primary" href="https://github.com/gnatal/Clack">View the source</a>
@@ -67,19 +68,19 @@
         </p>
         <div class="stats">
           <div class="stat">
-            <span class="stat__value">91–98&nbsp;MB</span>
-            <span class="stat__label">Clack's memory at idle</span>
-            <span class="stat__vs">Slack: 538&nbsp;MB</span>
+            <span class="stat__value">87&nbsp;MB</span>
+            <span class="stat__label">Clack's memory at idle (~26&nbsp;MB CPU heap)</span>
+            <span class="stat__vs">Slack: ~800&nbsp;MB (6 processes)</span>
           </div>
           <div class="stat">
-            <span class="stat__value">1 process</span>
-            <span class="stat__label">8 threads</span>
-            <span class="stat__vs">Slack: 6 processes, ~134 threads</span>
+            <span class="stat__value">0&nbsp;wakeups</span>
+            <span class="stat__label">0.0% CPU at idle, 1 process · 8 threads</span>
+            <span class="stat__vs">Slack: ~67 wakeups/s, ~134 threads</span>
           </div>
           <div class="stat">
-            <span class="stat__value">~15</span>
-            <span class="stat__label">wakeups per second at idle</span>
-            <span class="stat__vs">Slack: ~67</span>
+            <span class="stat__value">6.5M/s</span>
+            <span class="stat__label">binary frames serialized &amp; decoded per second</span>
+            <span class="stat__vs">0.037&nbsp;&micro;s channel switch · 128&nbsp;KiB window</span>
           </div>
           <div class="stat">
             <span class="stat__value">0.75&nbsp;ms</span>
@@ -88,10 +89,10 @@
           </div>
         </div>
         <p class="fineprint">
-          Memory, process and wakeup figures: 2026-12-06, after roadmap Part 3, Slack 4.53 signed into a real
-          workspace. Frame time: the Part 4 emote-wall benchmark. See
+          Memory, process, wakeup and wire-framing figures: 2026-12-08, after roadmap Part 7, measured against a live
+          Slack workspace on the same Apple M3 Pro Mac. Frame time: the Part 4 emote-wall benchmark. See
           <a href="https://github.com/gnatal/Clack/blob/main/documentation/History_slack_vs_clack.md">the measurement log</a>
-          for the method and caveats. For example, a blank SDL window on macOS already costs about 35&nbsp;MB.
+          for the method and caveats (including Apple Silicon's Metal + Retina GPU floor).
         </p>
       </div>
     </section>
@@ -183,6 +184,14 @@
               IP address hidden from peers.
             </p>
           </article>
+          <article class="card">
+            <h3>Zero-allocation wire &amp; arena pipeline</h3>
+            <p>
+              Fixed 24-byte little-endian binary frames stream through power-of-two socket ring buffers at 6.5M
+              frames/sec. Messages live as offset slices in growable 64&nbsp;KiB arenas, outgoing messages render
+              optimistically with async server ACKs, and an idle window blocks at 0.0% CPU and 0 wakeups.
+            </p>
+          </article>
         </div>
 
         <figure class="shot shot--inline">
@@ -223,7 +232,7 @@
             close immediately on hangup or Cam Off, and drive the live <code>MIC LIVE</code> / <code>CAM LIVE</code>
             indicators directly.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 32 test suites, plus
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 36 test suites, plus
             2 fuzz targets for the protocol and media parsers.</li>
         </ul>
       </div>
@@ -266,6 +275,13 @@
             <p>Opus VoIP audio, NLMS echo cancellation, noise suppression, an adaptive jitter buffer with PLC,
               VP8 video grid, end-to-end encrypted UDP transport with replay protection, zero-knowledge Relay-Only
               IP privacy mode, device selection and mid-call hot-plug recovery.</p>
+          </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 7 · Binary wire protocol &amp; arena memory pipeline</h3>
+            <p>Packed 24-byte binary headers over socket ring buffers, offset-based arena string slices, zero-malloc
+              cross-thread text slabs, unified GPU glyph &amp; emoji atlas batching, true event-driven idle sleep, and
+              optimistic local send with asynchronous server ACK reconciliation.</p>
           </li>
         </ol>
 
@@ -351,7 +367,8 @@ cmake --build --preset release</code></pre>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/media_pipeline.md">Media pipeline</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/auth_and_profiles.md">Accounts and profiles</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/realtime_media.md">Real-time calls</a>
-        <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v7.md">Protocol</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/wire_protocol_v2.md">Wire protocol v2</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/memory_arenas.md">Memory arenas</a>
         <a href="https://github.com/gnatal/Clack">Source</a>
       </nav>
     </div>
