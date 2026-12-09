@@ -17,12 +17,7 @@
 #include "ui/app_internal.h"
 
 static StrSlice app_storage_account(const AppState *state, char *buf, size_t cap) {
-    int n = snprintf(buf, cap, "%s@%s:%u", state->config.user_name, state->config.server_host,
-                     (unsigned)state->config.server_port);
-    if (n <= 0 || (size_t)n >= cap) {
-        return (StrSlice){0};
-    }
-    return str_make(buf, (size_t)n);
+    return app_account_namespace(&state->config, buf, cap);
 }
 
 // Loads the master secret, creating it on first use. A keychain error other

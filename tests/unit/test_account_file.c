@@ -27,8 +27,36 @@ static void test_endpoint_parse(void) {
     CHECK(!endpoint("host", host, &port));
     CHECK(!endpoint("a/b:80", host, &port));     // No path separators, ever.
     CHECK(!endpoint("a b:80", host, &port));
-    CHECK(!endpoint("[::1]:80", host, &port));
+    // Part 13: IPv6 needs brackets; hostile shapes are refused.
+    CHECK(!endpoint("::1:80", host, &port));
+    CHECK(!endpoint("[::1]", host, &port));
+    CHECK(!endpoint("[::1]80", host, &port));
+    CHECK(!endpoint("[::1:80", host, &port));
+    CHECK(!endpoint("[host]:80", host, &port));
+    CHECK(!endpoint("[::1%en0]:80", host, &port));   // No zone ids.
+    CHECK(!endpoint("[::g]:80", host, &port));
+    CHECK(!endpoint("[1:2:3:4:5:6:7:8:9]:80", host, &port));
+    CHECK(!endpoint("[::1/../x]:80", host, &port));
     CHECK(port == 42);  // Failures leave the output alone.
+
+    CHECK(endpoint("[::1]:7200", host, &port) && strcmp(host, "::1") == 0 && port == 7200);
+    CHECK(endpoint("[2001:db8::42]:443", host, &port) && strcmp(host, "2001:db8::42") == 0 && port == 443);
+    char text[ACCOUNT_ENDPOINT_MAX_BYTES];
+    CHECK(account_endpoint_format("::1", 7200, text, sizeof(text)) == ERR_OK && strcmp(text, "[::1]:7200") == 0);
+    CHECK(account_endpoint_format("h", 9, text, sizeof(text)) == ERR_OK && strcmp(text, "h:9") == 0);
+    CHECK(account_endpoint_format("a/b", 9, text, sizeof(text)) != ERR_OK);
+}
+
+static void test_ipv6_db_path(void) {
+    AccountRef ref = {0};
+    CHECK(account_file_parse(str_from_cstr("alice\n[::1]:7200\n"), &ref) && strcmp(ref.host, "::1") == 0);
+    char path[256];
+    CHECK(account_db_path("/d/", &ref, path, sizeof(path)) == ERR_OK);
+    CHECK(strcmp(path, "/d/clack-alice@__1-7200.db") == 0);  // No ':' in file names.
+    char contents[128];
+    size_t len = 0;
+    CHECK(account_file_format(&ref, contents, sizeof(contents), &len) == ERR_OK);
+    CHECK(strcmp(contents, "alice\n[::1]:7200\n") == 0);
 }
 
 static void test_file_parse_and_format(void) {
@@ -104,6 +132,7 @@ static void test_file_save_and_load(void) {
 
 int main(void) {
     RUN_TEST(test_endpoint_parse);
+    RUN_TEST(test_ipv6_db_path);
     RUN_TEST(test_file_parse_and_format);
     RUN_TEST(test_db_path);
     RUN_TEST(test_file_save_and_load);

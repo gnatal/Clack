@@ -43,6 +43,9 @@ const char *err_str(ErrCode code) {
     case ERR_CALL_BUSY:           return "user is already on a call";
     case ERR_NO_SUCH_CALL:        return "that call has already ended";
     case ERR_PEER_OFFLINE:        return "user is offline";
+    case ERR_INVALID_INVITE:      return "invalid, expired or used-up invite code";
+    case ERR_REGISTRATION_CLOSED: return "this workspace is not accepting new accounts";
+    case ERR_CONFIG:              return "invalid configuration";
     }
     return "unknown error";
 }

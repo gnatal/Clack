@@ -9,3 +9,6 @@ build-*/
 clack-server-blobs/
 clack-server-segments/
 *.db-media/
+
+# Local compose settings (deploy/.env.example is the template)
+deploy/.env

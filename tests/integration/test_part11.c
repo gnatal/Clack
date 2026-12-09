@@ -63,7 +63,7 @@ static void live_hub_start_in(LiveHub *lh, bool create_dir) {
     cfg.db_path = lh->db_path;
     cfg.blob_dir = lh->blob_dir;
     cfg.seg_dir = lh->seg_dir;
-    cfg.user_rate = (RateLimit){.burst = 200u, .per_second = 200u};
+    cfg.live.user_rate = (RateLimit){.burst = 200u, .per_second = 200u};
     cfg.password_cost = AUTH_COST_MIN;
     CHECK(hub_create(&cfg, &lh->hub) == ERR_OK);
     lh->port = hub_port(lh->hub);

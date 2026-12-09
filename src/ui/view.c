@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "ui/clay_util.h"
+#include "ui/components/activity_bar.h"
 #include "ui/components/call_bar.h"
 #include "ui/components/channel_header.h"
 #include "ui/components/chat_feed.h"
@@ -91,6 +92,9 @@ Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Are
         .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}},
         .backgroundColor = THEME_BG,
     }) {
+        if (state->rail.count > 0) {
+            activity_bar_layout(state, frame);  // Part 13: one tile per workspace.
+        }
         if (state->modal == MODAL_SIGN_IN) {
             // Signed out: the welcome screen alone. The chat panes are not
             // built at all, so nothing of the local cache shows.
@@ -365,6 +369,13 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
     if (ui_id_is(id, SIDEBAR_ROW_ID)) {
         hit.kind = UI_HIT_CHANNEL;
         hit.index = id.offset;
+    } else if (ui_id_is(id, ACTIVITY_BAR_TILE_ID)) {
+        hit.kind = UI_HIT_WORKSPACE_TILE;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, ACTIVITY_BAR_ADD_ID)) {
+        hit.kind = UI_HIT_WORKSPACE_ADD;
+    } else if (ui_id_is(id, SETTINGS_INVITE_LINK_ID)) {
+        hit.kind = UI_HIT_WORKSPACE_INVITE_CREATE;
     } else if (ui_id_is(id, SIDEBAR_NEW_CHANNEL_ID)) {
         hit.kind = UI_HIT_NEW_CHANNEL;
     } else if (ui_id_is(id, CHANNEL_HEADER_INVITE_ID)) {
@@ -504,7 +515,10 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_THREAD_STAGE_REMOVE:
     case UI_HIT_THREAD_MEDIA_PLAY:
     case UI_HIT_THREAD_MEDIA_SCRUB:
-    case UI_HIT_THREAD_MEDIA_SAVE: return 3;
+    case UI_HIT_THREAD_MEDIA_SAVE:
+    case UI_HIT_WORKSPACE_TILE:
+    case UI_HIT_WORKSPACE_ADD:
+    case UI_HIT_WORKSPACE_INVITE_CREATE: return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
     case UI_HIT_MODAL_BACKDROP: return 1;

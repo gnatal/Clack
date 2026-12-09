@@ -17,6 +17,16 @@ set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(CLACK_SANITIZE "Enable ASan + UBSan (on by default for Debug)" ON)
+# Part 13: self-hosting builds. SERVER_ONLY skips the desktop client (no SDL,
+# Opus or fonts needed); STATIC links clack_server as one static binary
+# (meant for a musl toolchain, e.g. Alpine; see CMakePresets.json).
+option(CLACK_SERVER_ONLY "Build only clack_server and its tests" OFF)
+option(CLACK_STATIC "Link clack_server statically (musl)" OFF)
+if(CLACK_STATIC)
+    set(CMAKE_FIND_LIBRARY_SUFFIXES .a)
+    set(OPENSSL_USE_STATIC_LIBS TRUE)
+    set(PKG_CONFIG_ARGN --static)
+endif()
 
 set(CLACK_WARNINGS
     -Wall -Wextra -Werror -Wshadow -Wconversion -Wswitch
@@ -47,17 +57,26 @@ endfunction()
 # ---------------------------------------------------------------------------
 find_package(Threads REQUIRED)
 find_package(SQLite3 REQUIRED)
-find_package(SDL3 CONFIG REQUIRED)
-find_package(SDL3_ttf CONFIG REQUIRED)
+if(NOT CLACK_SERVER_ONLY)
+    find_package(SDL3 CONFIG REQUIRED)
+    find_package(SDL3_ttf CONFIG REQUIRED)
+endif()
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
 # FFmpeg decodes images, audio and video (Part 3). Imported targets make its
 # headers SYSTEM includes, so they cannot trip -Werror in our code.
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
     libavformat libavcodec libavutil libswscale libswresample)
-pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
-# Optional OpenSSL for HTTPS client-side link unfurling (Part 12).
-find_package(OpenSSL QUIET)
+if(NOT CLACK_SERVER_ONLY)
+    pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
+endif()
+# OpenSSL: HTTPS link unfurling (Part 12) and native TLS 1.3 (Part 13).
+# Without it the hub and client build, but TLS reports ERR_UNAVAILABLE.
+if(CLACK_SERVER_ONLY)
+    find_package(OpenSSL REQUIRED)  # A self-hosted server should offer TLS.
+else()
+    find_package(OpenSSL QUIET)
+endif()
 
 # ---------------------------------------------------------------------------
 # Libraries (one per module, mirroring the dependency rules in CLAUDE.md §2)
@@ -101,6 +120,7 @@ clack_strict(clack_keychain)
 add_library(clack_net STATIC
     src/net/protocol.c
     src/net/link.c
+    src/net/tls.c
     src/net/transport.c
     src/net/transfer.c
     src/net/jitter.c
@@ -134,6 +154,7 @@ if(NOT APPLE)
 endif()
 clack_strict(clack_media_codec)
 
+if(NOT CLACK_SERVER_ONLY)
 add_library(clack_media STATIC
     src/media/cache.c
     src/media/worker.c
@@ -148,11 +169,13 @@ target_link_libraries(clack_media PUBLIC clack_core clack_crypto clack_net clack
 target_include_directories(clack_media SYSTEM PRIVATE
     $<TARGET_PROPERTY:SDL3::SDL3,INTERFACE_INCLUDE_DIRECTORIES>)
 clack_strict(clack_media)
+endif()
 
 add_library(clack_db STATIC src/db/db.c src/db/db_secure.c src/db/db_search.c src/db/crypt_vfs.c src/db/store.c)
 target_link_libraries(clack_db PUBLIC clack_core PRIVATE SQLite3::SQLite3)
 clack_strict(clack_db)
 
+if(NOT CLACK_SERVER_ONLY)
 # Pure (SDL-free) UI logic, split out so it can be unit tested headlessly.
 add_library(clack_ui_logic STATIC
     src/ui/input_edit.c
@@ -169,6 +192,7 @@ add_library(clack_ui_logic STATIC
     src/ui/avatar_table.c
     src/ui/selection.c
     src/ui/account_file.c
+    src/ui/workspace.c
     src/ui/theme.c
     src/ui/theme_json.c
     src/ui/prefs.c
@@ -182,6 +206,7 @@ clack_strict(clack_ui_logic)
 add_library(clay STATIC src/ui/clay_impl.c)
 target_include_directories(clay SYSTEM PUBLIC third_party)
 target_compile_options(clay PRIVATE -w)
+endif()
 
 # ---------------------------------------------------------------------------
 # Hub server (Part 2). Uses core, crypto, net and SQLite; never the UI.
@@ -202,6 +227,13 @@ add_library(clack_hub STATIC
     server/server_db_account.c
     server/server_db_e2ee.c
     server/blob_store.c
+    server/server_db_invite.c
+    server/hub_metrics.c
+    server/hub_admin.c
+    server/hub_ops.c
+    server/hub_invite.c
+    server/backup.c
+    server/config.c
 )
 target_include_directories(clack_hub PUBLIC server)
 target_link_libraries(clack_hub PUBLIC clack_core clack_crypto clack_net clack_media_codec PRIVATE SQLite3::SQLite3)
@@ -210,11 +242,29 @@ clack_strict(clack_hub)
 add_executable(clack_server server/main.c)
 target_link_libraries(clack_server PRIVATE clack_hub)
 clack_strict(clack_server)
+if(CLACK_STATIC)
+    target_link_options(clack_server PRIVATE -static)
+endif()
+install(TARGETS clack_server RUNTIME DESTINATION bin)
 
 # Mock clients for load testing a running hub (see README).
 add_executable(clack_loadgen tools/loadgen.c)
 target_link_libraries(clack_loadgen PRIVATE clack_net)
 clack_strict(clack_loadgen)
+
+if(CLACK_SERVER_ONLY)
+    # Server-only builds still run the server's own tests.
+    enable_testing()
+    foreach(t test_server_config test_invite_codes)
+        add_executable(${t} tests/unit/${t}.c)
+        target_include_directories(${t} PRIVATE tests)
+        target_link_libraries(${t} PRIVATE clack_hub clack_net clack_crypto)
+        clack_strict(${t})
+        add_test(NAME ${t} COMMAND ${t})
+    endforeach()
+    target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
+    return()
+endif()
 
 # ---------------------------------------------------------------------------
 # Application
@@ -222,6 +272,7 @@ clack_strict(clack_loadgen)
 add_executable(clack
     src/main.c
     src/cli.c
+    src/workspaces.c
     src/ui/app.c
     src/ui/render.c
     src/ui/text.c
@@ -238,8 +289,10 @@ add_executable(clack
     src/ui/app_storage.c
     src/ui/app_prefs.c
     src/ui/app_messaging.c
+    src/ui/app_workspace.c
     src/ui/glyph_atlas.c
     src/ui/rich_view.c
+    src/ui/components/activity_bar.c
     src/ui/components/avatar.c
     src/ui/components/call_bar.c
     src/ui/components/chat_feed.c
@@ -327,6 +380,19 @@ clack_test(test_part10     tests/integration/test_part10.c clack_hub clack_net c
 set_tests_properties(test_part10 PROPERTIES TIMEOUT 120)
 clack_test(test_part11     tests/integration/test_part11.c clack_hub clack_net clack_crypto clack_db)
 set_tests_properties(test_part11 PROPERTIES TIMEOUT 120)
+
+# Part 13: self-hosting kit & multi-workspace client.
+clack_test(test_server_config     tests/unit/test_server_config.c     clack_hub)
+target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
+clack_test(test_invite_codes      tests/unit/test_invite_codes.c      clack_hub clack_net clack_crypto)
+clack_test(test_workspace_manager tests/unit/test_workspace_manager.c clack_ui_logic)
+if(TARGET OpenSSL::SSL)
+    clack_test(test_part12 tests/integration/test_part12.c
+               clack_hub clack_net clack_crypto clack_ui_logic OpenSSL::SSL OpenSSL::Crypto)
+    target_compile_definitions(test_part12 PRIVATE CLACK_SERVER_BIN="$<TARGET_FILE:clack_server>")
+    add_dependencies(test_part12 clack_server)
+    set_tests_properties(test_part12 PROPERTIES TIMEOUT 180)
+endif()
 clack_test(test_media_decode tests/unit/test_media_decode.c clack_media clack_media_codec PkgConfig::SODIUM)
 target_compile_definitions(test_media_decode PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 set_tests_properties(test_media_decode PROPERTIES TIMEOUT 300)

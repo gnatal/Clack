@@ -231,13 +231,13 @@ static void data_finish_connect(Transport *t) {
         data_close(t, ERR_NET);
         return;
     }
-    ErrCode err = link_create(d->connect_fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, NULL,
-                              DATA_TX_BUFFER_BYTES, link_now_ms(), &d->link);
+    int fd = d->connect_fd;
+    d->connect_fd = -1;  // net_link_open owns (or closes) it from here.
+    ErrCode err = net_link_open(t, fd, &d->link);
     if (err != ERR_OK) {
         data_close(t, err);
         return;
     }
-    d->connect_fd = -1;  // Owned by the link now.
 }
 
 // Dial only while there is work, the chat link has signed in (so the account
@@ -558,7 +558,8 @@ nfds_t transfer_poll_fds(const Transport *t, struct pollfd *out) {
         return 1;
     }
     if (d->link != NULL) {
-        short events = link_has_pending_tx(d->link) ? (POLLIN | POLLOUT) : POLLIN;
+        bool wants_out = link_has_pending_tx(d->link) || link_wants_write(d->link);
+        short events = wants_out ? (POLLIN | POLLOUT) : POLLIN;
         *out = (struct pollfd){.fd = link_fd(d->link), .events = events};
         return 1;
     }
@@ -567,7 +568,11 @@ nfds_t transfer_poll_fds(const Transport *t, struct pollfd *out) {
 
 void transfer_on_poll(Transport *t, const struct pollfd *pfd) {
     DataLink *d = &t->data;
-    if (pfd->revents == 0) {
+    short revents = pfd->revents;
+    if (d->link != NULL && link_has_buffered_rx(d->link)) {
+        revents |= POLLIN;  // TLS holds decrypted bytes poll() cannot see.
+    }
+    if (revents == 0) {
         return;
     }
     if (d->connect_fd >= 0 && pfd->fd == d->connect_fd) {
@@ -579,7 +584,7 @@ void transfer_on_poll(Transport *t, const struct pollfd *pfd) {
     }
     LinkHandlers handlers = {.on_secured = data_on_secured, .on_packet = data_on_packet, .ctx = t};
     ErrCode err = ERR_OK;
-    if ((pfd->revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
+    if ((revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
         err = link_read(d->link, &handlers);
     }
     if (err != ERR_OK) {
@@ -625,6 +630,9 @@ int64_t transfer_wait_ms(const Transport *t, int64_t now) {
     const DataLink *d = &t->data;
     if (d->link == NULL && d->connect_fd < 0 && t->is_authenticated && transfer_has_work(t)) {
         return d->next_connect_ms - now;
+    }
+    if (d->link != NULL && link_has_buffered_rx(d->link)) {
+        return 0;
     }
     if (d->link != NULL && !link_is_secure(d->link)) {
         return link_handshake_deadline(d->link) - now;

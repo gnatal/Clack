@@ -284,6 +284,9 @@ void net_event_release(NetEvent *evt) {
         evt->data.message.text_len = 0;
     } else if (evt->type == NET_EVT_WELCOME) {
         crypto_wipe(evt->data.welcome.token, sizeof(evt->data.welcome.token));
+    } else if (evt->type == NET_EVT_INVITE_LINK) {
+        crypto_wipe(evt->data.invite_link.code, sizeof(evt->data.invite_link.code));
+        evt->data.invite_link.has_code = false;
     } else if (evt->type == NET_EVT_BLOB_FETCHED) {
         bigbuf_free(evt->data.blob.bytes);
         evt->data.blob.bytes = NULL;
@@ -354,36 +357,72 @@ static void conn_close(Transport *t, ErrCode reason) {
     net_emit(t, &evt);
 }
 
-// Resolves the host (IPv4) and starts a non-blocking connect. Used for both
-// the chat link and the data link.
+// One non-blocking connect attempt to one resolved address.
+static int net_dial_one(const struct addrinfo *ai) {
+    int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    if (fd < 0) {
+        return -1;
+    }
+    if (link_configure_socket(fd) != ERR_OK ||
+        (connect(fd, ai->ai_addr, ai->ai_addrlen) < 0 && errno != EINPROGRESS)) {
+        LOG_DEBUG("connect failed immediately (errno %d)", errno);
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+// Resolves the host (dual-stack: AF_UNSPEC, IPv6 and IPv4 literals or names)
+// and starts a non-blocking connect to the first address that accepts one.
+// Used for both the chat link and the data link.
 int net_dial(const Transport *t) {
     char port_text[8];
     snprintf(port_text, sizeof(port_text), "%u", (unsigned)t->remote_port);
     struct addrinfo hints = {0};
-    hints.ai_family = AF_INET;
+    hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_ADDRCONFIG;
     struct addrinfo *addrs = NULL;
-    if (getaddrinfo(t->remote_host, port_text, &hints, &addrs) != 0 || addrs == NULL) {
+    int rc = getaddrinfo(t->remote_host, port_text, &hints, &addrs);
+    if (rc != 0 || addrs == NULL) {
+        // AI_ADDRCONFIG hides ::1 on hosts without a global IPv6 address.
+        hints.ai_flags = 0;
+        rc = getaddrinfo(t->remote_host, port_text, &hints, &addrs);
+    }
+    if (rc != 0 || addrs == NULL) {
         LOG_WARN("could not resolve host '%s'", t->remote_host);
         return -1;
     }
-    int fd = socket(addrs->ai_family, addrs->ai_socktype, addrs->ai_protocol);
-    if (fd < 0 || link_configure_socket(fd) != ERR_OK) {
-        goto fail;
-    }
-    if (connect(fd, addrs->ai_addr, addrs->ai_addrlen) < 0 && errno != EINPROGRESS) {
-        LOG_DEBUG("connect failed immediately (errno %d)", errno);
-        goto fail;
+    int fd = -1;
+    for (const struct addrinfo *ai = addrs; ai != NULL && fd < 0; ai = ai->ai_next) {
+        fd = net_dial_one(ai);
     }
     freeaddrinfo(addrs);
     return fd;
+}
 
-fail:
-    if (fd >= 0) {
+ErrCode net_link_open(Transport *t, int fd, Link **out_link) {
+    Link *link = NULL;
+    ErrCode err = link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, NULL, TX_BUFFER_BYTES,
+                              link_now_ms(), &link);
+    if (err != ERR_OK) {
         close(fd);
+        return err;
     }
-    freeaddrinfo(addrs);
-    return -1;
+    if (t->tls_ctx != NULL) {
+        TlsConn *tls = NULL;
+        err = tls_conn_create(t->tls_ctx, fd, false, t->remote_host, &tls);
+        if (err == ERR_OK) {
+            err = link_attach_tls(link, &tls);
+        }
+        tls_conn_destroy(&tls);  // NULL after a successful attach.
+    }
+    if (err != ERR_OK) {
+        link_destroy(&link);  // Closes fd.
+        return err;
+    }
+    *out_link = link;
+    return ERR_OK;
 }
 
 static void conn_start_connect(Transport *t) {
@@ -400,15 +439,15 @@ static void conn_finish_connect(Transport *t) {
         conn_close(t, ERR_NET);
         return;
     }
-    ErrCode err = link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, NULL, TX_BUFFER_BYTES,
-                              link_now_ms(), &t->link);
+    t->connect_fd = -1;  // net_link_open owns (or closes) it from here.
+    ErrCode err = net_link_open(t, fd, &t->link);
     if (err != ERR_OK) {
         LOG_ERROR("could not start link: %s", err_str(err));
-        conn_close(t, err);
+        t->next_connect_ms = link_now_ms() + RECONNECT_DELAY_MS;
         return;
     }
-    t->connect_fd = -1;  // Now owned by the link.
-    LOG_INFO("TCP connected to %s:%u", t->remote_host, (unsigned)t->remote_port);
+    LOG_INFO("TCP connected to %s port %u%s", t->remote_host, (unsigned)t->remote_port,
+             (t->tls_ctx != NULL) ? " (TLS 1.3)" : "");
 }
 
 // ===========================================================================
@@ -440,6 +479,8 @@ ErrCode net_send_auth(Transport *t, Link *link, ProtoAuthPurpose purpose) {
     auth.data.auth.has_legacy_token = c->has_legacy_token;
     memcpy(auth.data.auth.legacy_token, c->legacy_token, sizeof(c->legacy_token));
     memcpy(auth.data.auth.reset_code, c->reset_code, sizeof(c->reset_code));
+    auth.data.auth.has_invite = c->method == NET_AUTH_REGISTER && c->has_invite;
+    memcpy(auth.data.auth.invite_code, c->invite_code, sizeof(c->invite_code));
     ErrCode err = link_send_packet(link, &auth);
     crypto_wipe(&auth, sizeof(auth));
     if (err != ERR_OK) {
@@ -494,6 +535,8 @@ static void net_forget_password(Transport *t) {
     crypto_wipe(t->creds.legacy_token, sizeof(t->creds.legacy_token));
     t->creds.has_legacy_token = false;
     crypto_wipe(t->creds.reset_code, sizeof(t->creds.reset_code));
+    crypto_wipe(t->creds.invite_code, sizeof(t->creds.invite_code));
+    t->creds.has_invite = false;
 }
 
 static void on_welcome(Transport *t, const Packet *p, NetEvent *evt) {
@@ -635,6 +678,47 @@ static void on_call_packet(const Packet *p, NetEvent *evt) {
     }
 }
 
+static void net_copy_bounded(char *out, size_t cap, StrSlice text) {
+    size_t len = (text.len < cap) ? text.len : cap - 1u;
+    memcpy(out, text.ptr, len);
+    out[len] = '\0';
+}
+
+// Part 13 (v12): workspace metadata and invite links.
+static void on_workspace_packet(const Packet *p, NetEvent *evt) {
+    if (p->type == PACKET_WORKSPACE_INFO) {
+        evt->type = NET_EVT_WORKSPACE_INFO;
+        net_copy_bounded(evt->data.workspace_info.name, sizeof(evt->data.workspace_info.name),
+                         p->data.workspace_info.name);
+        net_copy_bounded(evt->data.workspace_info.server_version, sizeof(evt->data.workspace_info.server_version),
+                         p->data.workspace_info.server_version);
+        evt->data.workspace_info.has_icon = p->data.workspace_info.has_icon;
+        memcpy(evt->data.workspace_info.icon_sha256, p->data.workspace_info.icon_sha256, PROTO_SHA256_BYTES);
+        evt->data.workspace_info.icon_size = p->data.workspace_info.icon_size;
+        evt->data.workspace_info.registration = p->data.workspace_info.registration;
+        evt->data.workspace_info.features = p->data.workspace_info.features;
+        return;
+    }
+    if (p->type == PACKET_INVITE_LINK_LIST_DONE) {
+        evt->type = NET_EVT_INVITE_LIST_DONE;
+        evt->data.invite_list_done.count = p->data.invite_link_list_done.count;
+        return;
+    }
+    evt->type = NET_EVT_INVITE_LINK;
+    evt->data.invite_link.invite_id = p->data.invite_link.invite_id;
+    evt->data.invite_link.creator_id = p->data.invite_link.creator_id;
+    evt->data.invite_link.created_at_ms = p->data.invite_link.created_at_ms;
+    evt->data.invite_link.expires_at_ms = p->data.invite_link.expires_at_ms;
+    evt->data.invite_link.max_uses = p->data.invite_link.max_uses;
+    evt->data.invite_link.uses_count = p->data.invite_link.uses_count;
+    evt->data.invite_link.is_revoked = p->data.invite_link.is_revoked;
+    evt->data.invite_link.has_code = p->data.invite_link.has_code;
+    if (p->data.invite_link.has_code) {
+        memcpy(evt->data.invite_link.code, p->data.invite_link.code, PROTO_INVITE_CODE_CHARS);
+        evt->data.invite_link.code[PROTO_INVITE_CODE_CHARS] = '\0';
+    }
+}
+
 static ErrCode on_packet(void *ctx, const Packet *p) {
     Transport *t = ctx;
     NetEvent evt = {0};
@@ -754,6 +838,14 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_CALL_STATE:
         on_call_packet(p, &evt);
         break;
+    case PACKET_WORKSPACE_INFO:
+    case PACKET_INVITE_LINK:
+    case PACKET_INVITE_LINK_LIST_DONE:
+        on_workspace_packet(p, &evt);
+        break;
+    case PACKET_INVITE_LINK_CREATE:
+    case PACKET_INVITE_LINK_REVOKE:
+    case PACKET_INVITE_LINK_LIST:
     case PACKET_SET_PROFILE:
     case PACKET_SET_AVATAR:
     case PACKET_SIGN_OUT:
@@ -785,8 +877,10 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_BLOB_ERROR:
         return ERR_MALFORMED_PACKET;  // Blob traffic belongs on the data link only.
     }
-    // Only ERROR may arrive before WELCOME (which sets is_authenticated).
-    if (!t->is_authenticated && p->type != PACKET_ERROR) {
+    // Only ERROR and WORKSPACE_INFO (public metadata the hub sends as soon
+    // as the link is secured) may arrive before WELCOME.
+    bool is_pre_auth_ok = p->type == PACKET_ERROR || p->type == PACKET_WORKSPACE_INFO;
+    if (!t->is_authenticated && !is_pre_auth_ok) {
         net_event_release(&evt);
         return ERR_MALFORMED_PACKET;
     }
@@ -919,6 +1013,18 @@ static Packet command_to_packet(const NetCommand *cmd) {
         p.data.send_sender_key.ciphertext =
             bytes_make(cmd->data.send_sender_key.ciphertext, cmd->data.send_sender_key.ciphertext_len);
         break;
+    case NET_CMD_INVITE_LINK_CREATE:
+        p.type = PACKET_INVITE_LINK_CREATE;
+        p.data.invite_link_create.expires_in_ms = cmd->data.invite_link_create.expires_in_ms;
+        p.data.invite_link_create.max_uses = cmd->data.invite_link_create.max_uses;
+        break;
+    case NET_CMD_INVITE_LINK_REVOKE:
+        p.type = PACKET_INVITE_LINK_REVOKE;
+        p.data.invite_link_revoke.invite_id = cmd->data.invite_link_revoke.invite_id;
+        break;
+    case NET_CMD_INVITE_LINK_LIST:
+        p.type = PACKET_INVITE_LINK_LIST;
+        break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
@@ -944,14 +1050,34 @@ static void command_send_packet(Transport *t, const NetCommand *cmd) {
     }
 }
 
+// A CONNECT names the hub and how to reach it. A TLS setup failure (no
+// OpenSSL, unreadable CA file) is reported and the transport stays idle:
+// it never silently falls back to plaintext.
+static void command_connect(Transport *t, const NetCommand *cmd) {
+    memcpy(t->remote_host, cmd->data.connect.host, sizeof(t->remote_host));
+    t->remote_host[NET_MAX_HOST_BYTES] = '\0';
+    t->remote_port = cmd->data.connect.port;
+    tls_context_destroy(&t->tls_ctx);
+    if (cmd->data.connect.use_tls) {
+        char ca_file[NET_MAX_TLS_CA_PATH_BYTES];
+        memcpy(ca_file, cmd->data.connect.tls_ca_file, sizeof(ca_file));
+        ca_file[sizeof(ca_file) - 1u] = '\0';
+        ErrCode err = tls_client_context_create(ca_file[0] != '\0' ? ca_file : NULL, &t->tls_ctx);
+        if (err != ERR_OK) {
+            LOG_ERROR("could not set up TLS: %s", err_str(err));
+            t->should_reconnect = false;
+            net_emit_send_failed(t, NET_CMD_CONNECT, 0, err);
+            return;
+        }
+    }
+    t->should_reconnect = true;
+    t->next_connect_ms = link_now_ms();
+}
+
 static void command_handle(Transport *t, NetCommand *cmd) {
     switch (cmd->type) {
     case NET_CMD_CONNECT:
-        memcpy(t->remote_host, cmd->data.connect.host, sizeof(t->remote_host));
-        t->remote_host[NET_MAX_HOST_BYTES] = '\0';
-        t->remote_port = cmd->data.connect.port;
-        t->should_reconnect = true;
-        t->next_connect_ms = link_now_ms();
+        command_connect(t, cmd);
         break;
     case NET_CMD_SEND_TEXT:
     case NET_CMD_CREATE_CHANNEL:
@@ -970,6 +1096,9 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_LEAVE_CHANNEL:
     case NET_CMD_KICK:
     case NET_CMD_SEND_SENDER_KEY:
+    case NET_CMD_INVITE_LINK_CREATE:
+    case NET_CMD_INVITE_LINK_REVOKE:
+    case NET_CMD_INVITE_LINK_LIST:
         command_send_packet(t, cmd);
         break;
     case NET_CMD_SIGN_OUT:
@@ -1020,6 +1149,9 @@ static int loop_poll_timeout(const Transport *t) {
     } else if (t->link != NULL && !link_is_secure(t->link)) {
         wait = link_handshake_deadline(t->link) - now;
     }
+    if (link_has_buffered_rx(t->link)) {
+        wait = 0;  // TLS holds decrypted bytes poll() cannot see.
+    }
     int64_t transfer_wait = transfer_wait_ms(t, now);
     if (transfer_wait < wait) {
         wait = transfer_wait;
@@ -1068,7 +1200,8 @@ static void loop_iterate(Transport *t) {
     if (t->connect_fd >= 0) {
         fds[count++] = (struct pollfd){.fd = t->connect_fd, .events = POLLOUT};
     } else if (t->link != NULL) {
-        short events = link_has_pending_tx(t->link) ? (POLLIN | POLLOUT) : POLLIN;
+        bool wants_out = link_has_pending_tx(t->link) || link_wants_write(t->link);
+        short events = wants_out ? (POLLIN | POLLOUT) : POLLIN;
         fds[count++] = (struct pollfd){.fd = link_fd(t->link), .events = events};
     }
     nfds_t chat_count = count;
@@ -1086,6 +1219,8 @@ static void loop_iterate(Transport *t) {
         } else if (t->link != NULL && fds[1].fd == link_fd(t->link)) {
             loop_handle_link(t, fds[1].revents);
         }
+    } else if (t->link != NULL && link_has_buffered_rx(t->link)) {
+        loop_handle_link(t, POLLIN);
     }
     if (count > chat_count) {
         transfer_on_poll(t, &fds[chat_count]);
@@ -1161,6 +1296,7 @@ static void transport_free(Transport *t) {
     transport_close_fd(&t->connect_fd);
     link_destroy(&t->link);
     transfer_free(t);
+    tls_context_destroy(&t->tls_ctx);
     net_credentials_wipe(&t->creds);
     free(t);
 }

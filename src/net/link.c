@@ -20,6 +20,11 @@ _Static_assert(PROTO_SIGNATURE_BYTES == AUTH_SIGNATURE_BYTES, "signature size mi
 // Power-of-two ingress ring buffer per connection (128 KiB): holds one max
 // frame plus pipelined frames without memmove.
 #define LINK_RX_RING_BYTES (128u * 1024u)
+// TLS hands back one record (<= 16 KiB) per read: allow more passes per
+// readiness event so one poll() drains a burst, but stay bounded so a fast
+// sender cannot starve every other connection of the hub.
+#define LINK_MAX_READ_PASSES_PLAIN 2
+#define LINK_MAX_READ_PASSES_TLS   32
 
 #if defined(MSG_NOSIGNAL)
 #define LINK_SEND_FLAGS MSG_NOSIGNAL
@@ -35,6 +40,7 @@ typedef enum {
 
 struct Link {
     int fd;
+    TlsConn *tls;  // Optional outer TLS 1.3 layer (Part 13); owned.
     LinkState state;
     ProtoDirection inbound;
     CryptoSession *crypto;
@@ -214,7 +220,37 @@ ErrCode link_send_packet(Link *link, const Packet *packet) {
     return err;
 }
 
+// TLS path: one span at a time (OpenSSL takes a single buffer).
+static ErrCode link_flush_tls(Link *link) {
+    if (!tls_conn_handshake_done(link->tls)) {
+        ErrCode err = tls_conn_handshake(link->tls);
+        if (err != ERR_OK || !tls_conn_handshake_done(link->tls)) {
+            return err;  // Waiting for the peer, or a handshake failure.
+        }
+    }
+    while (ringbuf_readable(&link->tx) > 0) {
+        const uint8_t *p1 = NULL;
+        const uint8_t *p2 = NULL;
+        size_t l1 = 0;
+        size_t l2 = 0;
+        ringbuf_read_spans(&link->tx, &p1, &l1, &p2, &l2);
+        size_t written = 0;
+        ErrCode err = tls_conn_write(link->tls, p1, l1, &written);
+        if (err != ERR_OK) {
+            return (err == ERR_PEER_CLOSED) ? ERR_NET : err;
+        }
+        if (written == 0) {
+            break;  // Would block.
+        }
+        ringbuf_consume(&link->tx, written);
+    }
+    return ERR_OK;
+}
+
 ErrCode link_flush(Link *link) {
+    if (link->tls != NULL) {
+        return link_flush_tls(link);
+    }
     while (ringbuf_readable(&link->tx) > 0) {
         const uint8_t *p1 = NULL;
         const uint8_t *p2 = NULL;
@@ -367,35 +403,55 @@ static ErrCode link_process_rx(Link *link, const LinkHandlers *handlers) {
     return err;
 }
 
+// ERR_OK with *out_n == 0: would block. ERR_PEER_CLOSED on EOF.
+static ErrCode link_io_recv(Link *link, uint8_t *dst, size_t room, size_t *out_n) {
+    *out_n = 0;
+    if (link->tls != NULL) {
+        return tls_conn_read(link->tls, dst, room, out_n);
+    }
+    ssize_t n = recv(link->fd, dst, room, 0);
+    if (n == 0) {
+        return ERR_PEER_CLOSED;
+    }
+    if (n < 0) {
+        bool is_retry = errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+        return is_retry ? ERR_OK : ERR_NET;
+    }
+    *out_n = (size_t)n;
+    return ERR_OK;
+}
+
 ErrCode link_read(Link *link, const LinkHandlers *handlers) {
     if (link == NULL || handlers == NULL || handlers->on_packet == NULL) {
         return ERR_INVALID_ARG;
     }
-    // Read directly into up to two contiguous spans of the RX ring buffer
-    // (handles wrap boundary without memmove).
-    for (int pass = 0; pass < 2; pass++) {
+    int max_passes = (link->tls != NULL) ? LINK_MAX_READ_PASSES_TLS : LINK_MAX_READ_PASSES_PLAIN;
+    // Read directly into contiguous spans of the RX ring buffer (handles the
+    // wrap boundary without memmove).
+    for (int pass = 0; pass < max_passes; pass++) {
         uint8_t *dst = NULL;
         size_t room = 0;
         ringbuf_write_span(&link->rx, &dst, &room);
         if (room == 0) {
             break;
         }
-        ssize_t n = recv(link->fd, dst, room, 0);
-        if (n == 0) {
+        size_t n = 0;
+        ErrCode err = link_io_recv(link, dst, room, &n);
+        if (err == ERR_PEER_CLOSED) {
             return (pass == 0) ? ERR_PEER_CLOSED : link_process_rx(link, handlers);
         }
-        if (n < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
-                break;
-            }
-            return ERR_NET;
-        }
-        ringbuf_commit_write(&link->rx, (size_t)n);
-        ErrCode err = link_process_rx(link, handlers);
         if (err != ERR_OK) {
             return err;
         }
-        if ((size_t)n < room) {
+        if (n == 0) {
+            break;  // Would block.
+        }
+        ringbuf_commit_write(&link->rx, n);
+        err = link_process_rx(link, handlers);
+        if (err != ERR_OK) {
+            return err;
+        }
+        if (n < room && link->tls == NULL) {
             break;
         }
     }
@@ -456,11 +512,38 @@ ErrCode link_create(int fd, CryptoRole role, ProtoDirection inbound, const LinkI
     return ERR_OK;
 }
 
+ErrCode link_attach_tls(Link *link, TlsConn **tls) {
+    if (link == NULL || tls == NULL || *tls == NULL || link->tls != NULL) {
+        return ERR_INVALID_ARG;
+    }
+    link->tls = *tls;
+    *tls = NULL;
+    return ERR_OK;
+}
+
+bool link_uses_tls(const Link *link) {
+    return link != NULL && link->tls != NULL;
+}
+
+bool link_has_buffered_rx(const Link *link) {
+    return link != NULL && link->tls != NULL && tls_conn_has_pending(link->tls);
+}
+
+bool link_wants_write(const Link *link) {
+    if (link == NULL || link->tls == NULL) {
+        return false;
+    }
+    // Only an explicit WANT_WRITE: an unfinished handshake that waits for
+    // the peer must not ask for POLLOUT (a writable socket would spin).
+    return tls_conn_wants_write(link->tls);
+}
+
 void link_destroy(Link **link) {
     if (link == NULL || *link == NULL) {
         return;
     }
     Link *l = *link;
+    tls_conn_destroy(&l->tls);  // Before the fd it wraps is closed.
     if (l->fd >= 0) {
         close(l->fd);
         l->fd = -1;

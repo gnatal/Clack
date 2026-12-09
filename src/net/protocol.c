@@ -135,6 +135,29 @@ bool proto_caption_is_valid(StrSlice text) {
     return text.len == 0 || proto_text_is_valid(text);
 }
 
+bool proto_workspace_name_is_valid(StrSlice name) {
+    if (name.ptr == NULL || name.len == 0 || name.len > PROTO_MAX_WORKSPACE_NAME_BYTES) {
+        return false;
+    }
+    if (name.ptr[0] == ' ' || name.ptr[name.len - 1] == ' ') {
+        return false;
+    }
+    return utf8_is_valid(name.ptr, name.len) && !str_has_control_chars(name, false);
+}
+
+bool proto_server_version_is_valid(StrSlice version) {
+    if (version.ptr == NULL || version.len == 0 || version.len > PROTO_MAX_SERVER_VERSION_BYTES) {
+        return false;
+    }
+    for (size_t i = 0; i < version.len; i++) {
+        unsigned char c = (unsigned char)version.ptr[i];
+        if (c <= 0x20u || c >= 0x7Fu) {
+            return false;
+        }
+    }
+    return true;
+}
+
 size_t proto_message_packet_bytes(size_t text_len, const Attachment *attachment_or_null) {
     size_t bytes = 1u + 8u * 4u + 2u + text_len + 1u;
     if (attachment_or_null != NULL) {
@@ -163,6 +186,8 @@ ErrCode proto_error_to_err(ProtoError code) {
     case PROTO_ERR_CALL_BUSY:      return ERR_CALL_BUSY;
     case PROTO_ERR_NO_SUCH_CALL:   return ERR_NO_SUCH_CALL;
     case PROTO_ERR_PEER_OFFLINE:   return ERR_PEER_OFFLINE;
+    case PROTO_ERR_INVALID_INVITE: return ERR_INVALID_INVITE;
+    case PROTO_ERR_REGISTRATION_CLOSED: return ERR_REGISTRATION_CLOSED;
     }
     return ERR_MALFORMED_PACKET;
 }
@@ -186,12 +211,14 @@ ProtoError proto_error_from_err(ErrCode err) {
     case ERR_CALL_BUSY:      return PROTO_ERR_CALL_BUSY;
     case ERR_NO_SUCH_CALL:   return PROTO_ERR_NO_SUCH_CALL;
     case ERR_PEER_OFFLINE:   return PROTO_ERR_PEER_OFFLINE;
+    case ERR_INVALID_INVITE: return PROTO_ERR_INVALID_INVITE;
+    case ERR_REGISTRATION_CLOSED: return PROTO_ERR_REGISTRATION_CLOSED;
     default:                 return PROTO_ERR_FORBIDDEN;
     }
 }
 
 static bool proto_error_is_known(uint8_t code) {
-    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_PEER_OFFLINE;
+    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_REGISTRATION_CLOSED;
 }
 
 static bool proto_call_end_is_known(uint8_t reason) {
@@ -417,6 +444,12 @@ ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_pay
     case PACKET_CALL_STATE:
     case PACKET_PUBLISH_IDENTITY:
     case PACKET_IDENTITY_KEY:
+    case PACKET_INVITE_LINK_CREATE:
+    case PACKET_INVITE_LINK_REVOKE:
+    case PACKET_INVITE_LINK_LIST:
+    case PACKET_WORKSPACE_INFO:
+    case PACKET_INVITE_LINK:
+    case PACKET_INVITE_LINK_LIST_DONE:
         break;
     }
     return hdr;
@@ -640,8 +673,11 @@ static bool proto_auth_is_encodable(const Packet *p) {
     case PROTO_AUTH_TOKEN:
         return p->data.auth.purpose == PROTO_AUTH_CHAT || p->data.auth.purpose == PROTO_AUTH_DATA;
     case PROTO_AUTH_LOGIN:
-    case PROTO_AUTH_REGISTER:
         return p->data.auth.purpose == PROTO_AUTH_CHAT && password_is_valid(p->data.auth.password);
+    case PROTO_AUTH_REGISTER:
+        return p->data.auth.purpose == PROTO_AUTH_CHAT && password_is_valid(p->data.auth.password) &&
+               (!p->data.auth.has_invite ||
+                reset_code_is_valid(str_make(p->data.auth.invite_code, PROTO_INVITE_CODE_CHARS)));
     case PROTO_AUTH_RESET:
         return p->data.auth.purpose == PROTO_AUTH_CHAT && password_is_valid(p->data.auth.password) &&
                reset_code_is_valid(str_make(p->data.auth.reset_code, RESET_CODE_CHARS));
@@ -756,6 +792,41 @@ static bool proto_msg_kind_is_known(uint8_t raw) {
            raw == (uint8_t)PROTO_MSG_DELETE;
 }
 
+static bool proto_registration_is_known(uint8_t raw) {
+    return raw <= (uint8_t)PROTO_REGISTRATION_CLOSED;
+}
+
+static bool proto_invite_limits_are_valid(uint64_t expires_in_ms, uint32_t max_uses) {
+    return expires_in_ms <= PROTO_MAX_INVITE_TTL_MS && max_uses <= PROTO_MAX_INVITE_USES;
+}
+
+// Part 13 (v12) workspace and invite packets.
+static bool proto_workspace_packet_is_encodable(const Packet *p) {
+    switch (p->type) {
+    case PACKET_INVITE_LINK_CREATE:
+        return proto_invite_limits_are_valid(p->data.invite_link_create.expires_in_ms,
+                                             p->data.invite_link_create.max_uses);
+    case PACKET_INVITE_LINK_REVOKE:
+        return p->data.invite_link_revoke.invite_id != 0;
+    case PACKET_INVITE_LINK_LIST:
+    case PACKET_INVITE_LINK_LIST_DONE:
+        return true;
+    case PACKET_WORKSPACE_INFO:
+        return proto_workspace_name_is_valid(p->data.workspace_info.name) &&
+               proto_server_version_is_valid(p->data.workspace_info.server_version) &&
+               proto_registration_is_known((uint8_t)p->data.workspace_info.registration) &&
+               (!p->data.workspace_info.has_icon || (p->data.workspace_info.icon_size >= 1 &&
+                                                     p->data.workspace_info.icon_size <= AVATAR_MAX_SOURCE_BYTES));
+    case PACKET_INVITE_LINK:
+        return p->data.invite_link.invite_id != 0 && p->data.invite_link.max_uses <= PROTO_MAX_INVITE_USES &&
+               p->data.invite_link.created_at_ms >= 0 && p->data.invite_link.expires_at_ms >= 0 &&
+               (!p->data.invite_link.has_code ||
+                reset_code_is_valid(str_make(p->data.invite_link.code, PROTO_INVITE_CODE_CHARS)));
+    default:
+        return false;
+    }
+}
+
 // Checks the semantic rules (valid names, non-zero ids, text bounds) before
 // anything is written, so we never emit a packet our own decoder would reject.
 static bool proto_packet_is_encodable(const Packet *p) {
@@ -845,6 +916,13 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_MEMBER_LEFT:
     case PACKET_SENDER_KEY:
         return proto_membership_packet_is_encodable(p);
+    case PACKET_INVITE_LINK_CREATE:
+    case PACKET_INVITE_LINK_REVOKE:
+    case PACKET_INVITE_LINK_LIST:
+    case PACKET_WORKSPACE_INFO:
+    case PACKET_INVITE_LINK:
+    case PACKET_INVITE_LINK_LIST_DONE:
+        return proto_workspace_packet_is_encodable(p);
     }
     return false;
 }
@@ -936,6 +1014,10 @@ static void proto_write_auth(Writer *w, const Packet *p) {
         writer_u8(w, p->data.auth.has_legacy_token ? 1u : 0u);
         if (p->data.auth.has_legacy_token) {
             writer_bytes(w, p->data.auth.legacy_token, PROTO_LEGACY_TOKEN_BYTES);
+        }
+        writer_u8(w, p->data.auth.has_invite ? 1u : 0u);
+        if (p->data.auth.has_invite) {
+            writer_bytes(w, (const uint8_t *)p->data.auth.invite_code, PROTO_INVITE_CODE_CHARS);
         }
         break;
     case PROTO_AUTH_RESET:
@@ -1101,6 +1183,47 @@ static void proto_write_membership_body(Writer *w, const Packet *p) {
     }
 }
 
+static void proto_write_workspace_body(Writer *w, const Packet *p) {
+    switch (p->type) {
+    case PACKET_INVITE_LINK_CREATE:
+        writer_u64(w, p->data.invite_link_create.expires_in_ms);
+        writer_u32(w, p->data.invite_link_create.max_uses);
+        break;
+    case PACKET_INVITE_LINK_REVOKE:
+        writer_u64(w, p->data.invite_link_revoke.invite_id);
+        break;
+    case PACKET_WORKSPACE_INFO:
+        writer_short_text(w, p->data.workspace_info.name);
+        writer_u8(w, p->data.workspace_info.has_icon ? 1u : 0u);
+        if (p->data.workspace_info.has_icon) {
+            writer_bytes(w, p->data.workspace_info.icon_sha256, PROTO_SHA256_BYTES);
+            writer_u64(w, p->data.workspace_info.icon_size);
+        }
+        writer_short_text(w, p->data.workspace_info.server_version);
+        writer_u8(w, (uint8_t)p->data.workspace_info.registration);
+        writer_u32(w, p->data.workspace_info.features);
+        break;
+    case PACKET_INVITE_LINK:
+        writer_u64(w, p->data.invite_link.invite_id);
+        writer_u64(w, p->data.invite_link.creator_id);
+        writer_u64(w, (uint64_t)p->data.invite_link.created_at_ms);
+        writer_u64(w, (uint64_t)p->data.invite_link.expires_at_ms);
+        writer_u32(w, p->data.invite_link.max_uses);
+        writer_u32(w, p->data.invite_link.uses_count);
+        writer_u8(w, p->data.invite_link.is_revoked ? 1u : 0u);
+        writer_u8(w, p->data.invite_link.has_code ? 1u : 0u);
+        if (p->data.invite_link.has_code) {
+            writer_bytes(w, (const uint8_t *)p->data.invite_link.code, PROTO_INVITE_CODE_CHARS);
+        }
+        break;
+    case PACKET_INVITE_LINK_LIST_DONE:
+        writer_u32(w, p->data.invite_link_list_done.count);
+        break;
+    default:
+        break;  // INVITE_LINK_LIST has no body.
+    }
+}
+
 static void proto_write_body(Writer *w, const Packet *p) {
     switch (p->type) {
     case PACKET_AUTH:
@@ -1248,6 +1371,14 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_SENDER_KEY:
         proto_write_membership_body(w, p);
         break;
+    case PACKET_INVITE_LINK_CREATE:
+    case PACKET_INVITE_LINK_REVOKE:
+    case PACKET_INVITE_LINK_LIST:
+    case PACKET_WORKSPACE_INFO:
+    case PACKET_INVITE_LINK:
+    case PACKET_INVITE_LINK_LIST_DONE:
+        proto_write_workspace_body(w, p);
+        break;
     }
 }
 
@@ -1392,8 +1523,8 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_SEND_SENDER_KEY;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_SENDER_KEY;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_INVITE_LINK_LIST;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_INVITE_LINK_LIST_DONE;
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
 }
 
@@ -1445,6 +1576,17 @@ static bool reader_password_method(Reader *r, Packet *p) {
             return false;
         }
         memcpy(p->data.auth.legacy_token, bytes, PROTO_LEGACY_TOKEN_BYTES);
+    }
+    // v12: an optional invite code, validated before it is copied anywhere.
+    if (!reader_bool(r, &p->data.auth.has_invite)) {
+        return false;
+    }
+    if (p->data.auth.has_invite) {
+        if (!reader_take(r, PROTO_INVITE_CODE_CHARS, &bytes) ||
+            !reset_code_is_valid(str_make((const char *)bytes, PROTO_INVITE_CODE_CHARS))) {
+            return false;
+        }
+        memcpy(p->data.auth.invite_code, bytes, PROTO_INVITE_CODE_CHARS);
     }
     return true;
 }
@@ -1692,10 +1834,69 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
              reader_sender_key_body(r, &p->data.send_sender_key.epoch,
                                     &p->data.send_sender_key.ciphertext);
         break;
+    case PACKET_INVITE_LINK_CREATE:
+        ok = reader_u64(r, &p->data.invite_link_create.expires_in_ms) &&
+             reader_u32(r, &p->data.invite_link_create.max_uses) &&
+             proto_invite_limits_are_valid(p->data.invite_link_create.expires_in_ms,
+                                           p->data.invite_link_create.max_uses);
+        break;
+    case PACKET_INVITE_LINK_REVOKE:
+        ok = reader_id(r, &p->data.invite_link_revoke.invite_id);
+        break;
+    case PACKET_INVITE_LINK_LIST:
+        ok = true;  // No body.
+        break;
     default:
         break;
     }
     return ok ? ERR_OK : ERR_MALFORMED_PACKET;
+}
+
+// v12: every field is bounded and validated before the slice is kept.
+static bool reader_workspace_info(Reader *r, Packet *p) {
+    uint8_t registration = 0;
+    if (!reader_short_text(r, PROTO_MAX_WORKSPACE_NAME_BYTES, &p->data.workspace_info.name) ||
+        !proto_workspace_name_is_valid(p->data.workspace_info.name) ||
+        !reader_bool(r, &p->data.workspace_info.has_icon)) {
+        return false;
+    }
+    if (p->data.workspace_info.has_icon &&
+        (!reader_sha(r, p->data.workspace_info.icon_sha256) ||
+         !reader_u64(r, &p->data.workspace_info.icon_size) || p->data.workspace_info.icon_size == 0 ||
+         p->data.workspace_info.icon_size > AVATAR_MAX_SOURCE_BYTES)) {
+        return false;
+    }
+    if (!reader_short_text(r, PROTO_MAX_SERVER_VERSION_BYTES, &p->data.workspace_info.server_version) ||
+        !proto_server_version_is_valid(p->data.workspace_info.server_version) ||
+        !reader_u8(r, &registration) || !proto_registration_is_known(registration)) {
+        return false;
+    }
+    p->data.workspace_info.registration = (ProtoRegistration)registration;
+    return reader_u32(r, &p->data.workspace_info.features);
+}
+
+static bool reader_invite_link(Reader *r, Packet *p) {
+    uint64_t created = 0;
+    uint64_t expires = 0;
+    if (!reader_id(r, &p->data.invite_link.invite_id) || !reader_u64(r, &p->data.invite_link.creator_id) ||
+        !reader_u64(r, &created) || !reader_u64(r, &expires) || created > (uint64_t)INT64_MAX ||
+        expires > (uint64_t)INT64_MAX || !reader_u32(r, &p->data.invite_link.max_uses) ||
+        p->data.invite_link.max_uses > PROTO_MAX_INVITE_USES || !reader_u32(r, &p->data.invite_link.uses_count) ||
+        !reader_bool(r, &p->data.invite_link.is_revoked) || !reader_bool(r, &p->data.invite_link.has_code)) {
+        return false;
+    }
+    p->data.invite_link.created_at_ms = (int64_t)created;
+    p->data.invite_link.expires_at_ms = (int64_t)expires;
+    if (!p->data.invite_link.has_code) {
+        return true;
+    }
+    const uint8_t *bytes = NULL;
+    if (!reader_take(r, PROTO_INVITE_CODE_CHARS, &bytes) ||
+        !reset_code_is_valid(str_make((const char *)bytes, PROTO_INVITE_CODE_CHARS))) {
+        return false;
+    }
+    memcpy(p->data.invite_link.code, bytes, PROTO_INVITE_CODE_CHARS);
+    return true;
 }
 
 static bool proto_decode_error_body(Reader *r, Packet *p) {
@@ -1960,6 +2161,15 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
     case PACKET_SENDER_KEY:
         ok = reader_id(r, &p->data.sender_key.channel_id) && reader_id(r, &p->data.sender_key.sender_id) &&
              reader_sender_key_body(r, &p->data.sender_key.epoch, &p->data.sender_key.ciphertext);
+        break;
+    case PACKET_WORKSPACE_INFO:
+        ok = reader_workspace_info(r, p);
+        break;
+    case PACKET_INVITE_LINK:
+        ok = reader_invite_link(r, p);
+        break;
+    case PACKET_INVITE_LINK_LIST_DONE:
+        ok = reader_u32(r, &p->data.invite_link_list_done.count);
         break;
     default:
         break;

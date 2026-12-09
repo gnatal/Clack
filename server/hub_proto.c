@@ -254,7 +254,7 @@ void hub_pump_bootstrap(Hub *hub, HubConn *conn) {
 
 bool hub_take_token(Hub *hub, HubConn *conn, uint64_t channel_id) {
     HubUser *user = &hub->users[conn->user_index];
-    if (rate_bucket_take(&user->bucket, &hub->config.user_rate, link_now_ms())) {
+    if (rate_bucket_take(&user->bucket, &hub->config.live.user_rate, link_now_ms())) {
         return true;
     }
     hub_send_error(conn, PROTO_ERR_RATE_LIMITED, channel_id);
@@ -618,8 +618,15 @@ static ErrCode hub_handle_send_text(Hub *hub, HubConn *conn, const Packet *p) {
                                            p->data.send_text.client_nonce);
 }
 
+static uint64_t hub_monotonic_us(void) {
+    struct timespec ts = {0};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
 void hub_fan_out_raw(Hub *hub, int32_t channel_index, const ProtoFrameHeader *hdr,
                      ByteSlice encoded_payload) {
+    uint64_t start_us = hub_monotonic_us();
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         HubConn *other = hub->conns[i];
         if (hub_conn_is_authed(other) && hub_is_member(hub, other->user_index, channel_index) &&
@@ -627,6 +634,8 @@ void hub_fan_out_raw(Hub *hub, int32_t channel_index, const ProtoFrameHeader *hd
             hub_send_raw(other, hdr, encoded_payload);
         }
     }
+    // Part 13: /metrics fan-out latency histogram (encrypt + queue for all).
+    hub_metrics_observe_fanout(&hub->metrics, hub_monotonic_us() - start_us);
 }
 
 void hub_fan_out_message(Hub *hub, int32_t channel_index, const Packet *message) {
@@ -811,6 +820,9 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_LEAVE_CHANNEL:    return hub_handle_leave_channel(hub, conn, packet);
     case PACKET_KICK:             return hub_handle_kick(hub, conn, packet);
     case PACKET_SEND_SENDER_KEY:  return hub_handle_send_sender_key(hub, conn, packet);
+    case PACKET_INVITE_LINK_CREATE: return hub_handle_invite_link_create(hub, conn, packet);
+    case PACKET_INVITE_LINK_REVOKE: return hub_handle_invite_link_revoke(hub, conn, packet);
+    case PACKET_INVITE_LINK_LIST:   return hub_handle_invite_link_list(hub, conn);
     case PACKET_BLOB_PUT:
     case PACKET_BLOB_CHUNK:
     case PACKET_BLOB_GET:
@@ -838,6 +850,9 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_E2EE_MESSAGE:
     case PACKET_MEMBER_LEFT:
     case PACKET_SENDER_KEY:
+    case PACKET_WORKSPACE_INFO:
+    case PACKET_INVITE_LINK:
+    case PACKET_INVITE_LINK_LIST_DONE:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

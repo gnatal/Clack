@@ -30,9 +30,16 @@ typedef struct {
     uint16_t port;
 } AccountRef;
 
-// "host:port": a hostname or IPv4 literal (letters, digits, '.', '-') and a
-// port 1-65535. Whitespace around it is ignored. False leaves outputs alone.
+// "host:port" (a hostname or IPv4 literal: letters, digits, '.', '-') or
+// "[v6]:port" (an IPv6 literal in brackets), with a port 1-65535. Whitespace
+// around it is ignored. The host is stored without brackets. False leaves
+// outputs alone.
 bool account_endpoint_parse(StrSlice text, char host[NET_MAX_HOST_BYTES + 1], uint16_t *out_port);
+// The canonical text of an endpoint: "host:port" or "[v6]:port".
+#define ACCOUNT_ENDPOINT_MAX_BYTES (NET_MAX_HOST_BYTES + 9u)
+ErrCode account_endpoint_format(const char *host, uint16_t port, char *out, size_t cap);
+// The host alone (as account_endpoint_parse stores it).
+bool account_host_text_is_valid(StrSlice host);
 
 // The file's contents. Parse is strict: exactly two valid lines (a final
 // newline is optional). Format writes the canonical form.

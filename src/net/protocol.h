@@ -12,7 +12,9 @@
 #include "core/ringbuf.h"
 #include "core/str.h"
 
-// Wire protocol v8 (Part 7 / wire protocol v2): extends v7 with packed 24-byte
+// Wire protocol v12 (Part 13) adds workspace metadata, invite links and an
+// invite code on REGISTER (documentation/protocol_v12.md). It builds on
+// wire protocol v8 (Part 7 / wire protocol v2): extends v7 with packed 24-byte
 // fixed binary frame headers (payload_len, opcode, flags, channel_id,
 // message_id) read directly from socket ring buffers, plus optimistic send
 // client_nonce and asynchronous PACKET_MESSAGE_ACK reconciliation (see
@@ -21,7 +23,7 @@
 // Frame headers are little-endian via explicit alignment-safe readers; packet
 // bodies preserve big-endian encoding.
 
-#define PROTO_VERSION              11u
+#define PROTO_VERSION              12u
 #define PROTO_RELAY_TOKEN_BYTES    16u
 #define PROTO_FRAME_HEADER_BYTES   24u
 #define PROTO_MAX_E2EE_BYTES       16384u
@@ -60,6 +62,13 @@ typedef struct {
     uint64_t message_id;
 } ProtoFrameHeader;
 #define PROTO_MAX_TEXT_BYTES       8192u
+// Workspace metadata and invites (v12).
+#define PROTO_MAX_WORKSPACE_NAME_BYTES 64u
+#define PROTO_MAX_SERVER_VERSION_BYTES 32u
+// Invite codes share the reset-code alphabet and length (100 random bits).
+#define PROTO_INVITE_CODE_CHARS    RESET_CODE_CHARS
+#define PROTO_MAX_INVITE_USES      100000u
+#define PROTO_MAX_INVITE_TTL_MS    (366ull * 24ull * 60ull * 60ull * 1000ull)
 // User names and channel names share this cap.
 #define PROTO_MAX_NAME_BYTES       32u
 #define PROTO_KEY_BYTES            32u
@@ -120,6 +129,9 @@ typedef enum {
     PACKET_LEAVE_CHANNEL    = 0x16, // Leave a named channel (v10).
     PACKET_KICK             = 0x17, // Remove a member from a channel you created (v10).
     PACKET_SEND_SENDER_KEY  = 0x18, // Relay a pairwise-sealed Sender Key to one member (v10).
+    PACKET_INVITE_LINK_CREATE = 0x19, // Create a workspace invite code (v12).
+    PACKET_INVITE_LINK_REVOKE = 0x1A, // Revoke an invite you created (v12).
+    PACKET_INVITE_LINK_LIST   = 0x1B, // List the invites you created (v12).
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -144,7 +156,27 @@ typedef enum {
     PACKET_E2EE_MESSAGE    = 0x55,  // Stored/fanned-out opaque E2EE ciphertext message (v9).
     PACKET_MEMBER_LEFT     = 0x56,  // A user left or was removed from a channel (v10).
     PACKET_SENDER_KEY      = 0x57,  // A pairwise-sealed Sender Key addressed to you (v10).
+    PACKET_WORKSPACE_INFO  = 0x58,  // Workspace name, policy, features; sent once secured (v12).
+    PACKET_INVITE_LINK     = 0x59,  // One invite (created: carries its code once; listed: never) (v12).
+    PACKET_INVITE_LINK_LIST_DONE = 0x5A,  // End of an INVITE_LINK_LIST answer (v12).
 } PacketType;
+
+// Who may create an account on the hub (v12). Values are part of the wire
+// format. The hub library's zero value is OPEN (explicit tests); the shipped
+// clack_server binary defaults to INVITE_ONLY (server/config.c).
+typedef enum {
+    PROTO_REGISTRATION_OPEN        = 0,
+    PROTO_REGISTRATION_INVITE_ONLY = 1,
+    PROTO_REGISTRATION_CLOSED      = 2,
+} ProtoRegistration;
+
+// WORKSPACE_INFO feature bits (v12). Unknown bits are ignored by clients.
+typedef enum {
+    PROTO_FEATURE_E2EE    = 0x01u,
+    PROTO_FEATURE_CALLS   = 0x02u,
+    PROTO_FEATURE_TLS     = 0x04u,  // The hub also listens with native TLS 1.3.
+    PROTO_FEATURE_INVITES = 0x08u,  // Members may create invite links in-app.
+} ProtoFeature;
 
 // Why a call ended. Values are part of the wire format.
 typedef enum {
@@ -210,6 +242,8 @@ typedef enum {
     PROTO_ERR_CALL_BUSY      = 16, // Caller or callee is already in a call.
     PROTO_ERR_NO_SUCH_CALL   = 17, // Call id unknown or already ended.
     PROTO_ERR_PEER_OFFLINE   = 18, // Target user is not currently online.
+    PROTO_ERR_INVALID_INVITE = 19, // v12: unknown, expired, used-up or revoked invite code.
+    PROTO_ERR_REGISTRATION_CLOSED = 20, // v12: the hub accepts no new accounts.
 } ProtoError;
 
 // Decoded packets hold slices that point INTO the decoded buffer; copy them
@@ -226,6 +260,9 @@ typedef struct {
             bool has_legacy_token;             // REGISTER only.
             uint8_t legacy_token[PROTO_LEGACY_TOKEN_BYTES];
             char reset_code[RESET_CODE_CHARS]; // RESET only: canonical, not NUL-terminated. SECRET.
+            // v12, REGISTER only: a workspace invite code (canonical). SECRET.
+            bool has_invite;
+            char invite_code[PROTO_INVITE_CODE_CHARS];
         } auth;
         struct {
             StrSlice display_name;  // profile_display_name_is_valid; may be empty.
@@ -499,6 +536,37 @@ typedef struct {
             uint32_t epoch;
             ByteSlice ciphertext;   // 1..PROTO_MAX_SENDER_KEY_BYTES opaque bytes.
         } sender_key;
+        // Part 13 (v12): workspace metadata and invite links.
+        struct {
+            uint64_t expires_in_ms;  // 0 = never; else 1..PROTO_MAX_INVITE_TTL_MS.
+            uint32_t max_uses;       // 0 = unlimited; else 1..PROTO_MAX_INVITE_USES.
+        } invite_link_create;
+        struct {
+            uint64_t invite_id;
+        } invite_link_revoke;
+        struct {
+            StrSlice name;            // proto_workspace_name_is_valid.
+            bool has_icon;
+            uint8_t icon_sha256[PROTO_SHA256_BYTES];
+            uint64_t icon_size;       // 1..AVATAR_MAX_SOURCE_BYTES when has_icon.
+            StrSlice server_version;  // proto_server_version_is_valid.
+            ProtoRegistration registration;
+            uint32_t features;        // ProtoFeature bits.
+        } workspace_info;
+        struct {
+            uint64_t invite_id;
+            uint64_t creator_id;      // 0 = created by the operator (CLI).
+            int64_t created_at_ms;
+            int64_t expires_at_ms;    // 0 = never.
+            uint32_t max_uses;        // 0 = unlimited.
+            uint32_t uses_count;
+            bool is_revoked;
+            bool has_code;            // Only in the answer to CREATE. SECRET.
+            char code[PROTO_INVITE_CODE_CHARS];
+        } invite_link;
+        struct {
+            uint32_t count;
+        } invite_link_list_done;
     } data;
 } Packet;
 
@@ -560,6 +628,11 @@ bool proto_channel_name_is_valid(StrSlice name);
 bool proto_text_is_valid(StrSlice text);
 // Like proto_text_is_valid, but the empty string is allowed (captions).
 bool proto_caption_is_valid(StrSlice text);
+// v12: 1..PROTO_MAX_WORKSPACE_NAME_BYTES of valid UTF-8 without control
+// characters, not starting or ending with a space.
+bool proto_workspace_name_is_valid(StrSlice name);
+// v12: 1..PROTO_MAX_SERVER_VERSION_BYTES of printable ASCII (no spaces).
+bool proto_server_version_is_valid(StrSlice version);
 
 // Exact encoded size of a MESSAGE packet (for send budgets).
 size_t proto_message_packet_bytes(size_t text_len, const Attachment *attachment_or_null);

@@ -42,7 +42,8 @@ bool app_modal_field_is_secret(const AppState *state, uint32_t field) {
     case AUTH_FIELD_NEW_PASSWORD: return true;
     case AUTH_FIELD_SERVER:
     case AUTH_FIELD_NAME:
-    case AUTH_FIELD_RESET_CODE:   return false;
+    case AUTH_FIELD_RESET_CODE:
+    case AUTH_FIELD_INVITE:       return false;
     }
     return false;
 }
@@ -120,6 +121,12 @@ static void app_modal_open(AppState *state, ModalKind kind) {
 // The sign-in dialog cannot be dismissed: without it the app has no account.
 static void app_modal_close(AppState *state) {
     if (state->modal == MODAL_SIGN_IN) {
+        // A workspace added with "+" that never signed in can be dropped
+        // (main.c closes it); the first one cannot: the app needs an account.
+        if (state->is_added_workspace && !state->has_account) {
+            transport_stop(&state->transport);
+            state->wants_close_workspace = true;
+        }
         return;
     }
     if (state->modal == MODAL_PROFILE) {
@@ -797,6 +804,17 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         app_emoji_close_picker(state);  // A click anywhere else dismisses it.
     }
     switch (hit->kind) {
+    case UI_HIT_WORKSPACE_TILE:
+        if (hit->index < state->rail.count) {
+            state->requested_workspace = hit->index + 1u;  // main.c switches.
+        }
+        break;
+    case UI_HIT_WORKSPACE_ADD:
+        state->wants_add_workspace = true;
+        break;
+    case UI_HIT_WORKSPACE_INVITE_CREATE:
+        app_workspace_create_invite(state);
+        break;
     case UI_HIT_CHANNEL:
         if (hit->index < state->dir.channel_count) {
             app_switch_channel(state, state->dir.channels[hit->index].id);

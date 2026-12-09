@@ -12,6 +12,7 @@
 #include "core/queue.h"
 #include "core/slab_ring.h"
 #include "net/link.h"
+#include "net/tls.h"
 #include "net/transport.h"
 
 typedef enum {
@@ -88,14 +89,19 @@ struct Transport {
     bool should_reconnect;
     char remote_host[NET_MAX_HOST_BYTES + 1];
     uint16_t remote_port;
+    TlsContext *tls_ctx;  // Non-NULL when the hub is reached over TLS 1.3 (Part 13).
     int64_t next_connect_ms;
     DataLink data;
 };
 
 // --- transport.c ---
 void net_emit(Transport *t, NetEvent *evt);
-// Starts a non-blocking TCP connect to the hub. Returns -1 on failure.
+// Starts a non-blocking TCP connect to the hub (IPv6 or IPv4, whichever
+// the name resolves to first). Returns -1 on failure.
 int net_dial(const Transport *t);
+// Wraps a freshly connected socket in a Link (and TLS when configured).
+// On failure the fd is closed.
+ErrCode net_link_open(Transport *t, int fd, Link **out_link);
 // Queues AUTH on a freshly secured link (data links: token only).
 ErrCode net_send_auth(Transport *t, Link *link, ProtoAuthPurpose purpose);
 // The pin check both links run in on_secured before sending AUTH.

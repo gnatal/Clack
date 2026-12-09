@@ -7,7 +7,24 @@ libsodium), built as an alternative to Electron chat apps.
 - **Source:** <https://github.com/gnatal/Clack>
 - **Issues:** <https://github.com/gnatal/Clack/issues>
 
-**Status:** Part 10 is done: group channels are end-to-end encrypted with
+**Status:** Part 13 is done: a production self-hosting kit and a
+multi-workspace client. `clack_server` reads a strict TOML file, `CLACK_*`
+environment and flags (in that order of precedence, reloaded on SIGHUP). It
+serves native TLS 1.3 and dual-stack IPv6, and exposes `/healthz` and
+Prometheus `/metrics` on an admin port. Registration is **invite-only by
+default**, with single- or multi-use, expiring and revocable invite codes
+(stored only as hashes). The first start prints a one-time bootstrap invite.
+`--backup` and `--verify-backup` take consistent, hash-checked backups while
+the server runs. [`deploy/`](deploy) ships a TOML example, a non-root Docker
+image with a health check, a Compose file with an optional Caddy certificate
+profile, and a hardened systemd unit. The client keeps up to nine
+workspaces side by side in an activity bar (**Cmd/Ctrl+1..9**), each with
+its own connection, encrypted cache, keys and search index. Paste a
+`clack://invite/…` link into the server field to join one. See
+[`documentation/self_hosting.md`](documentation/self_hosting.md) and
+[`documentation/protocol_v12.md`](documentation/protocol_v12.md).
+
+Part 10: group channels are end-to-end encrypted with
 Sender Keys. Each member has a BLAKE2b hash ratchet; chain keys are handed out
 pairwise over the Part 9 X25519 keys, and every message key is wiped after use.
 Up to 64 skipped keys are kept for 24 h for out-of-order delivery. Every
@@ -219,7 +236,9 @@ becomes `my-team`.
 ```
 --name <user>            1-32 of A-Z a-z 0-9 . _ - (optional: without it, the last
                          account that signed in, or the welcome screen)
---server <host:port>     Hub address (default 127.0.0.1:7200)
+--server <host:port>     Hub address (default 127.0.0.1:7200; IPv6 as [::1]:7200)
+--tls                    Connect with TLS 1.3 (certificate checked against the system store)
+--tls-ca <file>          TLS with this CA bundle instead (self-signed hubs; implies --tls)
 --channel <name>         Channel to open at startup (default general)
 --db <path>              Local cache, requires --name (default: clack-<name>@<host>-<port>.db
                          in the data directory; one file per account and server).
@@ -240,18 +259,32 @@ becomes `my-team`.
 
 ### Hub options
 
+`clack_server --help` lists every setting; each one is a flag, a `CLACK_*`
+environment variable and a TOML key (see
+[`deploy/clack-server.toml.example`](deploy/clack-server.toml.example)). The
+most used:
+
 ```
---port <n>          Listen port (default 7200)
---db <path>         Hub database (default clack-server.db, created with mode 0600)
---blob-dir <path>   Attachment storage (default clack-server-blobs, mode 0700)
---local             Bind 127.0.0.1 only
---rate-burst <n>    Per-user token bucket size (default 20)
---rate-per-sec <n>  Per-user refill rate (default 5)
---register-burst <n>    Hub-wide new accounts, burst (default 10)
---register-per-sec <n>  Hub-wide new accounts per second (default 2)
---reset-code <name>     Print a one-time password reset code for <name> (valid
-                        1 hour) and exit. Safe while the hub is running.
+--config <file.toml>    Read settings from a TOML file (or CLACK_CONFIG)
+--port <n>              Listen port (default 7200)
+--bind <addr>           Listen address (default :: = IPv4 + IPv6)
+--local                 Bind loopback only
+--registration <mode>   open | invite_only | closed (default invite_only)
+--tls-cert/--tls-key    Serve TLS 1.3 with these PEM files
+--admin-port <n>        Serve /healthz and /metrics on 127.0.0.1:<n>
+--db / --blob-dir / --seg-dir   Storage paths
 ```
+
+Commands (each runs and exits; safe while the hub is running):
+
+```
+--create-invite [--expires 7d] [--max-uses 1]   Print a new invite code and link
+--list-invites / --revoke-invite <code>
+--reset-code <name>     One-time password reset code (valid 1 hour)
+--backup <dir> / --verify-backup <dir>
+```
+
+`./run.sh` starts its hub with `--registration open` for local testing.
 
 ### Emoji load test (Part 4)
 
@@ -277,8 +310,12 @@ A database belongs to one account on one server: opening it with a different
 
 Part 2 databases (client and hub) are migrated in place to add attachment
 columns, and Part 3 databases gain the `emotes` and `reactions` tables.
-Each Part speaks a new protocol version (v10 for Part 10), so upgrade the hub
+Each Part speaks a new protocol version (v12 for Part 13), so upgrade the hub
 and the clients together.
+
+Part 13 changes the hub's default registration to **invite-only**. To keep
+an existing hub open, start it with `--registration open` (or set it in the
+TOML file). Otherwise, create invites with `clack_server --create-invite`.
 
 Part 5 adds passwords. An account created before Part 5 keeps its user id,
 channels and history: the first time you start the upgraded client, choose
@@ -304,7 +341,7 @@ group history sent before Part 10 stays readable.
 * No password change or account deletion yet. Avatar crops are always
   centered.
 * Channels cannot be deleted yet (they can be left, and creators can
-  remove members). IPv4 only.
+  remove members). The UDP call relay is IPv4-only (chat works over IPv6).
 * The encrypted cache does not detect a whole-file rollback to an older
   copy, and the hub still accepts plaintext messages in named channels from
   older clients and `loadgen`. See

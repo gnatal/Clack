@@ -4,6 +4,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -11,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "core/log.h"
@@ -114,7 +116,7 @@ ErrCode hub_append_user(Hub *hub, uint64_t id, StrSlice name, const uint8_t *tok
     memcpy(user->name, name.ptr, name.len);
     user->name_len = name.len;
     memcpy(user->token_hash, token_hash, SDB_TOKEN_HASH_BYTES);
-    rate_bucket_init(&user->bucket, &hub->config.user_rate, link_now_ms());
+    rate_bucket_init(&user->bucket, &hub->config.live.user_rate, link_now_ms());
     RateLimit key_rate = {.burst = HUB_SENDER_KEY_BURST, .per_second = HUB_SENDER_KEY_PER_SECOND};
     rate_bucket_init(&user->sender_key_bucket, &key_rate, link_now_ms());
     *out_index = (int32_t)hub->user_count;
@@ -314,12 +316,27 @@ static void hub_accept_one(Hub *hub, int fd) {
         free(conn);
         return;
     }
+    if (hub->tls_ctx != NULL) {
+        // TLS 1.3 outside, the signed Clack handshake inside (Part 13).
+        TlsConn *tls = NULL;
+        err = tls_conn_create(hub->tls_ctx, fd, true, NULL, &tls);
+        if (err == ERR_OK) {
+            err = link_attach_tls(conn->link, &tls);
+        }
+        tls_conn_destroy(&tls);
+        if (err != ERR_OK) {
+            link_destroy(&conn->link);  // Closes fd.
+            free(conn);
+            return;
+        }
+    }
+    hub->metrics.connections_accepted_total++;
     hub->conns[hub->conn_count++] = conn;
 }
 
-static void hub_accept_pending(Hub *hub) {
+static void hub_accept_pending(Hub *hub, int listen_fd) {
     for (uint32_t i = 0; i < HUB_MAX_ACCEPTS_PER_ITERATION; i++) {
-        int fd = accept(hub->listen_fd, NULL, NULL);
+        int fd = accept(listen_fd, NULL, NULL);
         if (fd < 0) {
             return;  // EAGAIN: nothing more to accept.
         }
@@ -342,12 +359,18 @@ static void hub_service_conn(Hub *hub, HubConn *conn, short revents) {
         return;
     }
     ErrCode err = ERR_OK;
+    if (!conn->is_auth_pending && link_has_buffered_rx(conn->link)) {
+        revents |= POLLIN;  // TLS holds decrypted bytes poll() cannot see.
+    }
     if ((revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
         HubDispatch dispatch = {.hub = hub, .conn = conn};
         LinkHandlers handlers = {.on_secured = NULL, .on_packet = hub_on_packet, .ctx = &dispatch};
         err = link_read(conn->link, &handlers);
     }
     if (err != ERR_OK) {
+        if (err == ERR_CRYPTO && link_uses_tls(conn->link) && !link_is_secure(conn->link)) {
+            hub->metrics.tls_handshake_failures_total++;
+        }
         hub_close_conn_later(conn, err);
     }
 }
@@ -415,7 +438,7 @@ static short hub_conn_poll_events(const HubConn *conn) {
         link_tx_free(conn->link) >= HUB_LIVE_RESERVE_BYTES + LINK_MAX_WIRE_PACKET_BYTES) {
         events |= POLLIN;
     }
-    if (link_has_pending_tx(conn->link)) {
+    if (link_has_pending_tx(conn->link) || link_wants_write(conn->link)) {
         events |= POLLOUT;
     }
     return events;
@@ -440,6 +463,13 @@ static int hub_poll_timeout(const Hub *hub, int64_t now) {
             link_tx_free(conn->link) >= LINK_MAX_WIRE_PACKET_BYTES) {
             wait = 0;  // More of a download fits in the buffer now.
         }
+        if (!conn->is_auth_pending && link_has_buffered_rx(conn->link)) {
+            wait = 0;  // TLS already decrypted more input.
+        }
+    }
+    int64_t admin_deadline = hub_admin_next_deadline(hub);
+    if (admin_deadline != INT64_MAX && admin_deadline - now < wait) {
+        wait = admin_deadline - now;
     }
     return (wait < 0) ? 0 : (int)wait;
 }
@@ -461,11 +491,19 @@ static void hub_iterate(Hub *hub, struct pollfd *fds, HubConn **polled) {
     nfds_t count = 0;
     fds[count++] = (struct pollfd){.fd = hub->wake_read_fd, .events = POLLIN};
     fds[count++] = (struct pollfd){.fd = hub->listen_fd, .events = POLLIN};
+    nfds_t v6_slot = (nfds_t)-1;
+    if (hub->listen_fd_v6 >= 0) {
+        v6_slot = count;
+        fds[count++] = (struct pollfd){.fd = hub->listen_fd_v6, .events = POLLIN};
+    }
     nfds_t udp_slot = (nfds_t)-1;
     if (hub->udp_fd >= 0) {
         udp_slot = count;
         fds[count++] = (struct pollfd){.fd = hub->udp_fd, .events = POLLIN};
     }
+    nfds_t admin_start = count;
+    nfds_t admin_count = hub_admin_poll_fds(hub, &fds[count]);
+    count += admin_count;
     nfds_t conn_start = count;
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         polled[count] = hub->conns[i];
@@ -488,31 +526,41 @@ static void hub_iterate(Hub *hub, struct pollfd *fds, HubConn **polled) {
     // Connections accepted below are appended after the polled range, so the
     // fds <-> polled mapping stays valid for this iteration.
     for (nfds_t i = conn_start; i < count; i++) {
-        if (fds[i].revents != 0) {
+        if (fds[i].revents != 0 || link_has_buffered_rx(polled[i]->link)) {
             hub_service_conn(hub, polled[i], fds[i].revents);
         }
     }
+    hub_admin_on_poll(hub, &fds[admin_start], admin_count, link_now_ms());
     if ((fds[1].revents & POLLIN) != 0) {
-        hub_accept_pending(hub);
+        hub_accept_pending(hub, hub->listen_fd);
+    }
+    if (v6_slot != (nfds_t)-1 && (fds[v6_slot].revents & POLLIN) != 0) {
+        hub_accept_pending(hub, hub->listen_fd_v6);
     }
     hub_flush_all(hub);
     hub_check_deadlines(hub, link_now_ms());
     hub_sweep_closed(hub);
+    if (atomic_exchange(&hub->should_reload, false)) {
+        hub_reload(hub);
+    }
+    hub_maintenance(hub, link_now_ms());
 }
 
 ErrCode hub_run(Hub *hub) {
     if (hub == NULL) {
         return ERR_INVALID_ARG;
     }
-    // +3 for the wake pipe, TCP listener, and UDP call relay.
-    struct pollfd *fds = calloc(HUB_MAX_CONNS + 3u, sizeof(*fds));
-    HubConn **polled = calloc(HUB_MAX_CONNS + 3u, sizeof(*polled));
+    // +3 for the wake pipe, TCP listener, and UDP call relay; then the admin
+    // listener and its connections.
+    size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS;
+    struct pollfd *fds = calloc(slots, sizeof(*fds));
+    HubConn **polled = calloc(slots, sizeof(*polled));
     if (fds == NULL || polled == NULL) {
         free(fds);
         free(polled);
         return ERR_OUT_OF_MEMORY;
     }
-    LOG_INFO("hub listening on port %u", (unsigned)hub->port);
+    LOG_INFO("hub listening on port %u%s", (unsigned)hub->port, (hub->tls_ctx != NULL) ? " (TLS 1.3)" : "");
     while (!atomic_load(&hub->should_stop)) {
         hub_iterate(hub, fds, polled);
     }
@@ -525,31 +573,99 @@ ErrCode hub_run(Hub *hub) {
 // Lifecycle
 // ===========================================================================
 
-static ErrCode hub_open_listener(Hub *hub) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+static uint16_t hub_sockaddr_port(const struct sockaddr_storage *addr) {
+    if (addr->ss_family == AF_INET6) {
+        return ntohs(((const struct sockaddr_in6 *)(const void *)addr)->sin6_port);
+    }
+    return ntohs(((const struct sockaddr_in *)(const void *)addr)->sin_port);
+}
+
+// Binds and listens on one resolved address. Returns the fd or -1 (errno set).
+static int hub_listen_on(const struct addrinfo *ai, int backlog) {
+    int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
     if (fd < 0) {
-        return ERR_NET;
+        return -1;
     }
     int one = 1;
+    int zero = 0;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     // Inherit TCP_NODELAY on accepted connections right away (Part 8).
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-    struct sockaddr_in addr = {0};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(hub->config.is_loopback_only ? INADDR_LOOPBACK : INADDR_ANY);
-    addr.sin_port = htons(hub->config.port);
-    socklen_t addr_len = sizeof(addr);
-    if (bind(fd, (struct sockaddr *)&addr, addr_len) < 0 || listen(fd, HUB_LISTEN_BACKLOG) < 0 ||
-        link_set_nonblocking(fd) != ERR_OK ||
-        getsockname(fd, (struct sockaddr *)&addr, &addr_len) < 0) {
-        int saved_errno = errno;
-        LOG_ERROR("could not listen on port %u (errno %d)", (unsigned)hub->config.port, saved_errno);
-        close(fd);
-        return (saved_errno == EADDRINUSE) ? ERR_ADDRESS_IN_USE : ERR_NET;
+    if (ai->ai_family == AF_INET6) {
+        // Dual-stack: "::" also accepts IPv4 (as ::ffff:a.b.c.d).
+        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof(zero));
     }
-    hub->listen_fd = fd;
-    hub->port = ntohs(addr.sin_port);
+    if (bind(fd, ai->ai_addr, ai->ai_addrlen) < 0 || listen(fd, backlog) < 0 ||
+        link_set_nonblocking(fd) != ERR_OK) {
+        int saved_errno = errno;
+        close(fd);
+        errno = saved_errno;
+        return -1;
+    }
+    return fd;
+}
+
+ErrCode hub_open_tcp_listener(const char *host, uint16_t port, int backlog, int *out_fd, uint16_t *out_port) {
+    char port_text[8];
+    snprintf(port_text, sizeof(port_text), "%u", (unsigned)port);
+    struct addrinfo hints = {0};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_PASSIVE | AI_NUMERICSERV;
+    struct addrinfo *addrs = NULL;
+    if (getaddrinfo(host, port_text, &hints, &addrs) != 0 || addrs == NULL) {
+        LOG_ERROR("cannot resolve listen address '%s'", host);
+        return ERR_CONFIG;
+    }
+    int fd = -1;
+    int last_errno = 0;
+    for (const struct addrinfo *ai = addrs; ai != NULL && fd < 0; ai = ai->ai_next) {
+        fd = hub_listen_on(ai, backlog);
+        last_errno = (fd < 0) ? errno : 0;
+    }
+    freeaddrinfo(addrs);
+    struct sockaddr_storage bound = {0};
+    socklen_t bound_len = sizeof(bound);
+    if (fd >= 0 && getsockname(fd, (struct sockaddr *)&bound, &bound_len) < 0) {
+        last_errno = errno;
+        close(fd);
+        fd = -1;
+    }
+    if (fd < 0) {
+        LOG_ERROR("could not listen on %s port %u (errno %d)", host, (unsigned)port, last_errno);
+        return (last_errno == EADDRINUSE) ? ERR_ADDRESS_IN_USE : ERR_NET;
+    }
+    *out_fd = fd;
+    *out_port = hub_sockaddr_port(&bound);
     return ERR_OK;
+}
+
+// The chat listener. Every interface by default: "::" with IPv6 dual-stack
+// (a host without IPv6 falls back to 0.0.0.0). --local binds 127.0.0.1 and,
+// best effort, ::1 on the same port (a v6 loopback socket never accepts v4).
+static ErrCode hub_open_listener(Hub *hub) {
+    const char *host = hub->config.bind_host;
+    bool is_default = host == NULL || host[0] == '\0';
+    if (is_default && hub->config.is_loopback_only) {
+        ErrCode err = hub_open_tcp_listener("127.0.0.1", hub->config.port, HUB_LISTEN_BACKLOG, &hub->listen_fd,
+                                            &hub->port);
+        uint16_t v6_port = 0;
+        if (err == ERR_OK &&
+            hub_open_tcp_listener("::1", hub->port, HUB_LISTEN_BACKLOG, &hub->listen_fd_v6, &v6_port) != ERR_OK) {
+            hub->listen_fd_v6 = -1;
+            LOG_WARN("could not also listen on [::1]:%u; IPv4 loopback only", (unsigned)hub->port);
+        }
+        return err;
+    }
+    if (is_default) {
+        host = "::";
+    }
+    ErrCode err = hub_open_tcp_listener(host, hub->config.port, HUB_LISTEN_BACKLOG, &hub->listen_fd, &hub->port);
+    if (err != ERR_OK && err != ERR_ADDRESS_IN_USE && is_default) {
+        LOG_WARN("IPv6 unavailable; listening on 0.0.0.0 only");
+        err = hub_open_tcp_listener("0.0.0.0", hub->config.port, HUB_LISTEN_BACKLOG, &hub->listen_fd, &hub->port);
+    }
+    return err;
 }
 
 static ErrCode hub_open_wake_pipe(Hub *hub) {
@@ -658,6 +774,7 @@ static ErrCode hub_open_segments(Hub *hub) {
         }
         seg_dir = derived_dir;
     }
+    snprintf(hub->seg_dir, sizeof(hub->seg_dir), "%s", seg_dir);
     SegLogConfig scfg = {
         .dir = seg_dir,
         .max_segment_bytes = hub->config.max_segment_bytes,
@@ -675,6 +792,7 @@ static ErrCode hub_open_segments(Hub *hub) {
         err = hub_migrate_legacy_messages(hub);
     }
     if (err == ERR_OK) {
+        hub->boot_segment_records = seglog_total_records(hub->seglog);
         uint64_t seg_max = seglog_max_message_id(hub->seglog);
         hub->next_message_id = (seg_max > legacy_max_id) ? seg_max : legacy_max_id;
         LOG_INFO("segment log: %llu records (%llu bytes, max_id %llu, recovered %u tails)",
@@ -688,7 +806,7 @@ static ErrCode hub_open_segments(Hub *hub) {
 
 ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     if (config == NULL || out_hub == NULL || config->db_path == NULL || config->blob_dir == NULL ||
-        config->user_rate.burst == 0 || config->user_rate.per_second == 0) {
+        config->live.user_rate.burst == 0 || config->live.user_rate.per_second == 0) {
         return ERR_INVALID_ARG;
     }
     Hub *hub = calloc(1, sizeof(*hub));
@@ -696,18 +814,21 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
         return ERR_OUT_OF_MEMORY;
     }
     hub->config = *config;
-    if (hub->config.register_rate.burst == 0 || hub->config.register_rate.per_second == 0) {
-        hub->config.register_rate = (RateLimit){.burst = HUB_REGISTER_BURST, .per_second = HUB_REGISTER_PER_SECOND};
+    if (hub->config.live.register_rate.burst == 0 || hub->config.live.register_rate.per_second == 0) {
+        hub->config.live.register_rate = (RateLimit){.burst = HUB_REGISTER_BURST, .per_second = HUB_REGISTER_PER_SECOND};
     }
     if (hub->config.user_byte_quota == 0) {
         hub->config.user_byte_quota = HUB_DEFAULT_USER_BYTE_QUOTA;
     }
     hub->listen_fd = -1;
+    hub->listen_fd_v6 = -1;
+    hub->admin_fd = -1;
     hub->udp_fd = -1;
     hub->wake_read_fd = -1;
     hub->wake_write_fd = -1;
     atomic_init(&hub->should_stop, false);
-    rate_bucket_init(&hub->register_bucket, &hub->config.register_rate, link_now_ms());
+    atomic_init(&hub->should_reload, false);
+    rate_bucket_init(&hub->register_bucket, &hub->config.live.register_rate, link_now_ms());
     // Fixed tables: pages are only committed as rows are actually used.
     hub->users = calloc(HUB_MAX_USERS, sizeof(HubUser));
     hub->channels = calloc(HUB_MAX_CHANNELS, sizeof(HubChannel));
@@ -717,6 +838,9 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     bool is_allocated = hub->users != NULL && hub->channels != NULL && hub->emotes != NULL &&
                         hub->calls != NULL && hub->fanout_buf != NULL;
     ErrCode err = is_allocated ? ERR_OK : ERR_OUT_OF_MEMORY;
+    if (err == ERR_OK) {
+        err = hub_ops_init(hub);  // Workspace name, TLS: fail before any I/O.
+    }
     if (err == ERR_OK) {
         err = sdb_open(config->db_path, &hub->db);
     }
@@ -737,6 +861,9 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     }
     if (err == ERR_OK) {
         err = hub_open_listener(hub);
+    }
+    if (err == ERR_OK) {
+        err = hub_admin_open(hub);
     }
     if (err == ERR_OK) {
         err = hub_call_open_udp(hub);
@@ -790,6 +917,9 @@ void hub_destroy(Hub **hub_ptr) {
     }
     hub->conn_count = 0;
     hub_close_fd(&hub->listen_fd);
+    hub_close_fd(&hub->listen_fd_v6);
+    hub_admin_close(hub);
+    tls_context_destroy(&hub->tls_ctx);
     hub_close_fd(&hub->udp_fd);
     hub_close_fd(&hub->wake_read_fd);
     hub_close_fd(&hub->wake_write_fd);

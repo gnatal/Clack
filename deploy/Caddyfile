@@ -1,0 +1,14 @@
+# Caddy obtains and renews the TLS certificate for CLACK_DOMAIN; clack_server
+# reads it from Caddy's data volume and terminates TLS 1.3 on port 7200
+# itself. Caddy does not see chat traffic.
+{
+	admin off
+}
+
+{$CLACK_DOMAIN} {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+	respond "This is a Clack server. Add it in the app as tls://{$CLACK_DOMAIN}:7200" 200
+}

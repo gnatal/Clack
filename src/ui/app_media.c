@@ -34,6 +34,7 @@ typedef enum {
 typedef struct {
     AppPickKind kind;
     uint32_t event_type;
+    const AppState *owner;                // The workspace that opened the dialog (Part 13).
     uint64_t channel_id;                  // Upload target.
     uint64_t thread_root_id;              // Non-zero when picking for a thread reply.
     bool in_thread;
@@ -728,6 +729,7 @@ static AppPick *app_media_new_pick(const AppState *state, AppPickKind kind) {
     if (pick != NULL) {
         pick->kind = kind;
         pick->event_type = state->media_event_type;
+        pick->owner = state;
     }
     return pick;
 }
@@ -887,6 +889,15 @@ void app_media_viewer_save(AppState *state) {
     if (state->viewer.is_open) {
         app_media_save_attachment(state, &state->viewer.attachment);
     }
+}
+
+bool app_media_event_is_for(const AppState *state, const SDL_Event *event) {
+    const AppPick *pick = event->user.data1;
+    return pick != NULL && pick->owner == state;
+}
+
+void app_media_drop_user_event(const SDL_Event *event) {
+    free(event->user.data1);  // The workspace that asked is gone.
 }
 
 void app_media_on_user_event(AppState *state, const SDL_Event *event) {

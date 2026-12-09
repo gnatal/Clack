@@ -1,126 +1,183 @@
-// clack_server: the Part 2 hub. Parses flags, runs the hub until SIGINT/SIGTERM.
+// clack_server: the hub. Loads the configuration (flags > CLACK_* env >
+// --config TOML > defaults), runs the hub until SIGINT/SIGTERM, reloads live
+// settings on SIGHUP, and offers a few operator subcommands.
 
-#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
 
+#include "config.h"
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "hub.h"
 #include "net/protocol.h"
 
-#define DEFAULT_PORT       7200u
-#define DEFAULT_DB_PATH    "clack-server.db"
-#define DEFAULT_BLOB_DIR   "clack-server-blobs"
-#define DEFAULT_SEG_DIR    "clack-server-segments"
-#define DEFAULT_RATE_BURST 20u
-#define DEFAULT_RATE_PER_S 5u
+typedef enum {
+    SERVER_RUN,
+    SERVER_HELP,
+    SERVER_VERSION,
+    SERVER_RESET_CODE,
+    SERVER_CREATE_INVITE,
+    SERVER_REVOKE_INVITE,
+    SERVER_LIST_INVITES,
+    SERVER_BACKUP,
+    SERVER_VERIFY_BACKUP,
+} ServerCommand;
+
+typedef struct {
+    ServerCommand command;
+    const char *argument;      // Name, code or directory for the command.
+    const char *expires;       // --expires (create-invite)
+    const char *max_uses;      // --max-uses (create-invite)
+    ServerConfigSource source; // Settings flags only.
+} ServerArgs;
 
 // Set once before signals are installed; read by the handler only.
 static Hub *g_hub = NULL;
 
 static void server_on_signal(int signo) {
-    (void)signo;
-    if (g_hub != NULL) {
+    if (g_hub == NULL) {
+        return;
+    }
+    if (signo == SIGHUP) {
+        hub_request_reload(g_hub);  // Async-signal-safe.
+    } else {
         hub_request_stop(g_hub);  // Async-signal-safe.
     }
 }
 
 static void server_print_usage(const char *program) {
     fprintf(stderr,
-            "Usage: %s [options]\n"
+            "Usage: %s [--config <file.toml>] [settings...]\n"
+            "       %s [--config <file>] <command>\n"
             "\n"
-            "Options:\n"
-            "  --port <n>             TCP port (default %u; 0 = any free port)\n"
-            "  --db <path>            Server database (default %s)\n"
-            "  --blob-dir <path>      Attachment storage directory (default %s)\n"
-            "  --seg-dir <path>       Append-only segment log directory (default %s)\n"
-            "  --max-seg-bytes <n>    Segment rotation threshold in bytes (default 16 MiB)\n"
-            "  --user-byte-quota <n>  Per-user storage quota in bytes (default 100 MiB)\n"
-            "  --local                Listen on 127.0.0.1 only\n"
-            "  --rate-burst <n>       Per-user burst of posts/invites/creates (default %u)\n"
-            "  --rate-per-sec <n>     Per-user sustained rate (default %u)\n"
-            "  --register-burst <n>   Hub-wide burst of new accounts (default 10)\n"
-            "  --register-per-sec <n> Hub-wide sustained new accounts per second (default 2)\n"
-            "  --reset-code <name>    Print a one-time password reset code for <name> (valid\n"
-            "                         1 hour; works while the hub runs) and exit\n"
-            "  --help                 Show this help\n",
-            program, DEFAULT_PORT, DEFAULT_DB_PATH, DEFAULT_BLOB_DIR, DEFAULT_SEG_DIR,
-            DEFAULT_RATE_BURST, DEFAULT_RATE_PER_S);
+            "Commands (safe while the hub runs):\n"
+            "  --create-invite [--expires 24h|7d|never] [--max-uses 1|10|unlimited]\n"
+            "                         Print a new invite code (defaults: 7d, 1 use)\n"
+            "  --revoke-invite <code> Revoke an invite\n"
+            "  --list-invites         List invites (never their codes)\n"
+            "  --reset-code <name>    Print a one-time password reset code (1 hour)\n"
+            "  --backup <dir>         Consistent backup of database, blobs, segments\n"
+            "  --verify-backup <dir>  Check a backup against its MANIFEST\n"
+            "  --version | --help\n"
+            "\n"
+            "Signals: SIGHUP reloads rate limits, registration and the TLS certificate.\n\n",
+            program, program);
+    server_config_print_help(stderr);
 }
 
-static bool server_parse_u32(const char *text, uint32_t min, uint32_t max, uint32_t *out) {
-    errno = 0;
-    char *end = NULL;
-    long long value = strtoll(text, &end, 10);
-    if (errno != 0 || end == text || *end != '\0' || value < (long long)min ||
-        value > (long long)max) {
+static void server_print_code(const char *code) {
+    for (size_t i = 0; i < PROTO_INVITE_CODE_CHARS; i++) {
+        if (i > 0 && i % RESET_CODE_GROUP == 0) {
+            putchar('-');
+        }
+        putchar(code[i]);
+    }
+}
+
+// ===========================================================================
+// Arguments
+// ===========================================================================
+
+typedef struct {
+    const char *flag;
+    ServerCommand command;
+    bool has_argument;
+} CommandFlag;
+
+static const CommandFlag COMMAND_FLAGS[] = {
+    {"--help", SERVER_HELP, false},
+    {"-h", SERVER_HELP, false},
+    {"--version", SERVER_VERSION, false},
+    {"--reset-code", SERVER_RESET_CODE, true},
+    {"--create-invite", SERVER_CREATE_INVITE, false},
+    {"--revoke-invite", SERVER_REVOKE_INVITE, true},
+    {"--list-invites", SERVER_LIST_INVITES, false},
+    {"--backup", SERVER_BACKUP, true},
+    {"--verify-backup", SERVER_VERIFY_BACKUP, true},
+};
+
+// Returns how many argv entries were consumed (0 = not a command flag, -1 =
+// bad usage).
+static int server_take_command(ServerArgs *args, int argc, char **argv, int i) {
+    for (size_t k = 0; k < sizeof(COMMAND_FLAGS) / sizeof(COMMAND_FLAGS[0]); k++) {
+        const CommandFlag *c = &COMMAND_FLAGS[k];
+        if (strcmp(argv[i], c->flag) != 0) {
+            continue;
+        }
+        if (args->command != SERVER_RUN || (c->has_argument && i + 1 >= argc)) {
+            return -1;  // Two commands, or a missing argument.
+        }
+        args->command = c->command;
+        args->argument = c->has_argument ? argv[i + 1] : NULL;
+        return c->has_argument ? 2 : 1;
+    }
+    const char **slot = NULL;
+    if (strcmp(argv[i], "--config") == 0) {
+        slot = &args->source.toml_path;
+    } else if (strcmp(argv[i], "--expires") == 0) {
+        slot = &args->expires;
+    } else if (strcmp(argv[i], "--max-uses") == 0) {
+        slot = &args->max_uses;
+    }
+    if (slot == NULL) {
+        return 0;
+    }
+    if (i + 1 >= argc || *slot != NULL) {
+        return -1;
+    }
+    *slot = argv[i + 1];
+    return 2;
+}
+
+// Splits argv into the command and the settings flags (copied into
+// `settings`, which has argc slots and lives as long as the process).
+static bool server_parse_args(int argc, char **argv, char **settings, ServerArgs *out) {
+    ServerArgs args = {0};
+    args.command = SERVER_RUN;
+    args.source.argv = settings;
+    int i = 1;
+    while (i < argc) {
+        int used = server_take_command(&args, argc, argv, i);
+        if (used < 0) {
+            fprintf(stderr, "invalid use of %s\n", argv[i]);
+            return false;
+        }
+        if (used > 0) {
+            i += used;
+            continue;
+        }
+        // A settings flag and (unless it is a switch) its value.
+        int n = server_config_flag_is_switch(argv[i]) ? 1 : 2;
+        for (int k = 0; k < n && i + k < argc; k++) {
+            settings[args.source.argc] = argv[i + k];
+            args.source.argc++;
+        }
+        i += n;
+    }
+    bool has_invite_options = args.expires != NULL || args.max_uses != NULL;
+    if (has_invite_options && args.command != SERVER_CREATE_INVITE) {
+        fprintf(stderr, "--expires and --max-uses go with --create-invite\n");
         return false;
     }
-    *out = (uint32_t)value;
+    if (args.source.toml_path == NULL) {
+        args.source.toml_path = getenv("CLACK_CONFIG");
+    }
+    *out = args;
     return true;
 }
 
-static bool server_parse_u64(const char *text, uint64_t min, uint64_t max, uint64_t *out) {
-    if (text == NULL || text[0] == '\0' || text[0] == '-') {
-        return false;
-    }
-    errno = 0;
-    char *end = NULL;
-    unsigned long long value = strtoull(text, &end, 10);
-    if (errno != 0 || end == text || *end != '\0' || value < min || value > max) {
-        return false;
-    }
-    *out = (uint64_t)value;
-    return true;
-}
+// ===========================================================================
+// Commands
+// ===========================================================================
 
-static bool server_apply_option(const char *flag, const char *value, HubConfig *config) {
-    uint32_t number = 0;
-    if (strcmp(flag, "--port") == 0 && server_parse_u32(value, 0, 65535, &number)) {
-        config->port = (uint16_t)number;
-        return true;
+static int server_reset_code(const ServerConfig *config, const char *user_name) {
+    if (!proto_user_name_is_valid(str_from_cstr(user_name))) {
+        fprintf(stderr, "not a valid user name\n");
+        return 2;
     }
-    if (strcmp(flag, "--db") == 0 && value[0] != '\0') {
-        config->db_path = value;
-        return true;
-    }
-    if (strcmp(flag, "--blob-dir") == 0 && value[0] != '\0') {
-        config->blob_dir = value;
-        return true;
-    }
-    if (strcmp(flag, "--seg-dir") == 0 && value[0] != '\0') {
-        config->seg_dir = value;
-        return true;
-    }
-    if (strcmp(flag, "--max-seg-bytes") == 0) {
-        return server_parse_u64(value, 4096u, 1024ull * 1024ull * 1024ull,
-                                &config->max_segment_bytes);
-    }
-    if (strcmp(flag, "--user-byte-quota") == 0) {
-        return server_parse_u64(value, 1u, UINT64_MAX / 2u, &config->user_byte_quota);
-    }
-    if (strcmp(flag, "--rate-burst") == 0) {
-        return server_parse_u32(value, 1, 1000000, &config->user_rate.burst);
-    }
-    if (strcmp(flag, "--rate-per-sec") == 0) {
-        return server_parse_u32(value, 1, 1000000, &config->user_rate.per_second);
-    }
-    if (strcmp(flag, "--register-burst") == 0) {
-        return server_parse_u32(value, 1, 1000000, &config->register_rate.burst);
-    }
-    if (strcmp(flag, "--register-per-sec") == 0) {
-        return server_parse_u32(value, 1, 1000000, &config->register_rate.per_second);
-    }
-    return false;
-}
-
-// --reset-code: the operator hands this code to the person (out of band);
-// they enter it in Clack's "Forgot password?" screen with a new password.
-static int server_issue_reset_code(const HubConfig *config, const char *user_name) {
     char code[RESET_CODE_CHARS + 1];
     ErrCode err = hub_issue_reset_code(config->db_path, str_from_cstr(user_name), code);
     if (err == ERR_NOT_FOUND) {
@@ -131,48 +188,101 @@ static int server_issue_reset_code(const HubConfig *config, const char *user_nam
         fprintf(stderr, "could not issue a reset code: %s\n", err_str(err));
         return EXIT_FAILURE;
     }
-    // Printed in groups so it can be read out loud or typed back easily.
     printf("Password reset code for %s (valid for 1 hour, works once):\n\n    ", user_name);
-    for (size_t i = 0; i < RESET_CODE_CHARS; i++) {
-        if (i > 0 && i % RESET_CODE_GROUP == 0) {
-            putchar('-');
-        }
-        putchar(code[i]);
-    }
+    server_print_code(code);
     printf("\n\nIssuing another code replaces this one. Using it signs the account out everywhere.\n");
     crypto_wipe(code, sizeof(code));
     return EXIT_SUCCESS;
 }
 
-// Returns 0 to run, 1 to exit successfully (--help), 2 on bad arguments.
-static int server_parse_args(int argc, char **argv, HubConfig *config, const char **out_reset_name) {
-    const char *program = (argc > 0) ? argv[0] : "clack_server";
-    int i = 1;
-    while (i < argc) {
-        if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            server_print_usage(program);
-            return 1;
-        }
-        if (strcmp(argv[i], "--local") == 0) {
-            config->is_loopback_only = true;
-            i++;
-            continue;
-        }
-        if (strcmp(argv[i], "--reset-code") == 0 && i + 1 < argc &&
-            proto_user_name_is_valid(str_from_cstr(argv[i + 1]))) {
-            *out_reset_name = argv[i + 1];
-            i += 2;
-            continue;
-        }
-        if (i + 1 >= argc || !server_apply_option(argv[i], argv[i + 1], config)) {
-            fprintf(stderr, "invalid or missing value for %s\n", argv[i]);
-            server_print_usage(program);
-            return 2;
-        }
-        i += 2;
+static int server_create_invite(const ServerConfig *config, const ServerArgs *args) {
+    uint64_t expires_ms = 7ull * 86400ull * 1000ull;
+    uint32_t max_uses = 1;
+    bool is_valid = (args->expires == NULL ||
+                     server_config_parse_duration_ms(str_from_cstr(args->expires), &expires_ms)) &&
+                    (args->max_uses == NULL || server_config_parse_max_uses(str_from_cstr(args->max_uses), &max_uses));
+    if (!is_valid) {
+        fprintf(stderr, "--expires takes e.g. 24h, 7d or never; --max-uses 1..%u or unlimited\n",
+                PROTO_MAX_INVITE_USES);
+        return 2;
     }
-    return 0;
+    char code[PROTO_INVITE_CODE_CHARS + 1];
+    uint64_t id = 0;
+    ErrCode err = hub_create_invite(config->db_path, expires_ms, max_uses, code, &id);
+    if (err != ERR_OK) {
+        fprintf(stderr, "could not create an invite: %s\n", err_str(err));
+        return EXIT_FAILURE;
+    }
+    printf("Invite %llu (%s, %s). Shown once; only its hash is stored:\n\n    ", (unsigned long long)id,
+           (expires_ms == 0) ? "never expires" : (args->expires != NULL ? args->expires : "expires in 7d"),
+           (max_uses == 0) ? "unlimited uses" : (max_uses == 1 ? "1 use" : "limited uses"));
+    server_print_code(code);
+    printf("\n\nShare as: clack://invite/<host>:%u/", config->port);
+    server_print_code(code);
+    printf("%s\n", config->live.tls_cert_path[0] != '\0' ? "?tls=1" : "");
+    crypto_wipe(code, sizeof(code));
+    return EXIT_SUCCESS;
 }
+
+static int server_revoke_invite(const ServerConfig *config, const char *code) {
+    ErrCode err = hub_revoke_invite(config->db_path, str_from_cstr(code));
+    if (err == ERR_INVALID_ARG || err == ERR_NOT_FOUND) {
+        fprintf(stderr, "no invite has that code\n");
+        return EXIT_FAILURE;
+    }
+    if (err != ERR_OK) {
+        fprintf(stderr, "could not revoke the invite: %s\n", err_str(err));
+        return EXIT_FAILURE;
+    }
+    printf("Invite revoked.\n");
+    return EXIT_SUCCESS;
+}
+
+static void server_print_invite(const HubInviteInfo *inv, void *userdata) {
+    (void)userdata;
+    char uses[24];
+    if (inv->max_uses == 0) {
+        snprintf(uses, sizeof(uses), "%u/unlimited", inv->uses_count);
+    } else {
+        snprintf(uses, sizeof(uses), "%u/%u", inv->uses_count, inv->max_uses);
+    }
+    const char *state = inv->is_revoked ? "revoked" : (inv->is_usable ? "active" : "expired/used");
+    printf("%6llu  %-12s %-16s created %lld  expires %lld  by %llu\n", (unsigned long long)inv->id, state, uses,
+           (long long)(inv->created_at_ms / 1000), (long long)(inv->expires_at_ms / 1000),
+           (unsigned long long)inv->creator_id);
+}
+
+static int server_list_invites(const ServerConfig *config) {
+    printf("    id  state        uses             (unix seconds; expires 0 = never; by 0 = operator)\n");
+    ErrCode err = hub_list_invites(config->db_path, server_print_invite, NULL);
+    if (err != ERR_OK) {
+        fprintf(stderr, "could not list invites: %s\n", err_str(err));
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
+}
+
+static void server_print_report(const char *verb, const HubBackupReport *r) {
+    printf("%s: database %llu bytes, %u blobs (%llu bytes), %u segments (%llu bytes)\n", verb,
+           (unsigned long long)r->db_bytes, r->blob_files, (unsigned long long)r->blob_bytes, r->segment_files,
+           (unsigned long long)r->segment_bytes);
+}
+
+static int server_backup(const ServerConfig *config, const char *dir, bool is_verify_only) {
+    HubBackupReport report = {0};
+    ErrCode err = is_verify_only ? hub_verify_backup(dir, &report)
+                                 : hub_backup(config->db_path, config->blob_dir, config->seg_dir, dir, &report);
+    if (err != ERR_OK) {
+        fprintf(stderr, "%s failed: %s\n", is_verify_only ? "verification" : "backup", err_str(err));
+        return EXIT_FAILURE;
+    }
+    server_print_report(is_verify_only ? "Verified" : "Backed up and verified", &report);
+    return EXIT_SUCCESS;
+}
+
+// ===========================================================================
+// Running the hub
+// ===========================================================================
 
 static void server_install_signals(void) {
     struct sigaction action = {0};
@@ -180,6 +290,7 @@ static void server_install_signals(void) {
     sigemptyset(&action.sa_mask);
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
+    sigaction(SIGHUP, &action, NULL);
     // A client vanishing mid-write must not kill the server.
     signal(SIGPIPE, SIG_IGN);
 }
@@ -196,33 +307,39 @@ static void server_raise_nofile(void) {
     }
 }
 
-int main(int argc, char **argv) {
-    server_raise_nofile();
-    HubConfig config = {0};
-    config.port = DEFAULT_PORT;
-    config.db_path = DEFAULT_DB_PATH;
-    config.blob_dir = DEFAULT_BLOB_DIR;
-    config.seg_dir = DEFAULT_SEG_DIR;
-    config.user_rate.burst = DEFAULT_RATE_BURST;
-    config.user_rate.per_second = DEFAULT_RATE_PER_S;
-    const char *reset_name = NULL;
-    int parse = server_parse_args(argc, argv, &config, &reset_name);
-    if (parse != 0) {
-        return (parse == 1) ? EXIT_SUCCESS : 2;
+static void server_announce(Hub *hub, const ServerConfig *config) {
+    char fp[AUTH_FINGERPRINT_CHARS];
+    hub_identity_fingerprint(hub, fp);
+    LOG_INFO("clack_server %s listening on port %u (%s, registration %s)", CLACK_SERVER_VERSION, hub_port(hub),
+             hub_uses_tls(hub) ? "TLS 1.3" : "no TLS", server_config_registration_name(config->live.registration));
+    LOG_INFO("hub identity fingerprint: %.*s", (int)AUTH_FINGERPRINT_CHARS, fp);
+    if (hub_admin_port(hub) != 0) {
+        LOG_INFO("admin listener (healthz, metrics) on port %u", hub_admin_port(hub));
     }
-    if (crypto_init() != ERR_OK) {
-        LOG_ERROR("libsodium initialisation failed");
-        return EXIT_FAILURE;
+    char code[PROTO_INVITE_CODE_CHARS + 1];
+    bool is_created = false;
+    if (hub_bootstrap_invite(hub, code, &is_created) == ERR_OK && is_created) {
+        // Printed (not logged) once, so the first admin can join.
+        printf("\nNo accounts yet. First invite (1 use, valid 7 days, shown only now):\n\n    ");
+        server_print_code(code);
+        printf("\n\nRevoke it with --revoke-invite if it leaks.\n\n");
+        fflush(stdout);
+        crypto_wipe(code, sizeof(code));
     }
-    if (reset_name != NULL) {
-        return server_issue_reset_code(&config, reset_name);
-    }
+}
+
+static int server_run(ServerArgs *args, const ServerConfig *config) {
+    HubConfig hub_config = {0};
+    server_config_to_hub(config, &hub_config);
+    hub_config.reload_fn = server_config_reload;
+    hub_config.reload_ctx = &args->source;
     Hub *hub = NULL;
-    ErrCode err = hub_create(&config, &hub);
+    ErrCode err = hub_create(&hub_config, &hub);
     if (err != ERR_OK) {
         LOG_ERROR("could not start the hub: %s", err_str(err));
         return EXIT_FAILURE;
     }
+    server_announce(hub, config);
     g_hub = hub;
     server_install_signals();
     err = hub_run(hub);
@@ -230,6 +347,67 @@ int main(int argc, char **argv) {
     // Restore default handlers before freeing what the handler points at.
     signal(SIGINT, SIG_DFL);
     signal(SIGTERM, SIG_DFL);
+    signal(SIGHUP, SIG_DFL);
+    g_hub = NULL;
     hub_destroy(&hub);
     return (err == ERR_OK) ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+static int server_dispatch(ServerArgs *args, const ServerConfig *config) {
+    switch (args->command) {
+    case SERVER_RUN: return server_run(args, config);
+    case SERVER_HELP:
+    case SERVER_VERSION: return EXIT_SUCCESS;  // Handled before loading.
+    case SERVER_RESET_CODE: return server_reset_code(config, args->argument);
+    case SERVER_CREATE_INVITE: return server_create_invite(config, args);
+    case SERVER_REVOKE_INVITE: return server_revoke_invite(config, args->argument);
+    case SERVER_LIST_INVITES: return server_list_invites(config);
+    case SERVER_BACKUP: return server_backup(config, args->argument, false);
+    case SERVER_VERIFY_BACKUP: return server_backup(config, args->argument, true);
+    }
+    return EXIT_FAILURE;
+}
+
+int main(int argc, char **argv) {
+    const char *program = (argc > 0) ? argv[0] : "clack_server";
+    char **settings = calloc((argc > 0) ? (size_t)argc : 1u, sizeof(char *));
+    if (settings == NULL) {
+        return EXIT_FAILURE;
+    }
+    ServerArgs args = {0};
+    int status = EXIT_FAILURE;
+    ServerConfig *config = calloc(1, sizeof(*config));  // Outlives the hub (borrowed paths).
+    if (config == NULL || !server_parse_args(argc, argv, settings, &args)) {
+        server_print_usage(program);
+        status = 2;
+        goto cleanup;
+    }
+    if (args.command == SERVER_HELP || args.command == SERVER_VERSION) {
+        if (args.command == SERVER_HELP) {
+            server_print_usage(program);
+        } else {
+            printf("clack_server %s (protocol v%u)\n", CLACK_SERVER_VERSION, PROTO_VERSION);
+        }
+        status = EXIT_SUCCESS;
+        goto cleanup;
+    }
+    char error[CONFIG_MAX_ERROR_BYTES] = {0};
+    if (server_config_load(&args.source, config, error) != ERR_OK) {
+        fprintf(stderr, "configuration error: %s\n", error);
+        status = 2;
+        goto cleanup;
+    }
+    log_set_level(config->log_level);
+    server_raise_nofile();
+    if (crypto_init() != ERR_OK) {
+        LOG_ERROR("libsodium initialisation failed");
+        goto cleanup;
+    }
+    status = server_dispatch(&args, config);
+cleanup:
+    free(config);
+    config = NULL;
+    free(settings);
+    settings = NULL;
+    return status;
 }

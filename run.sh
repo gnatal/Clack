@@ -157,7 +157,7 @@ if [ "$USE_KEYCHAIN" -eq 0 ]; then
 fi
 
 echo "==> starting hub on 127.0.0.1:$PORT  (log: build/run-logs/server.log)"
-"$BIN/clack_server" --port "$PORT" --local ${HUB_FLAGS[@]+"${HUB_FLAGS[@]}"} \
+"$BIN/clack_server" --port "$PORT" --local --registration open ${HUB_FLAGS[@]+"${HUB_FLAGS[@]}"} \
     >"$LOGS/server.log" 2>&1 &
 SERVER_PID=$!
 PIDS+=("$SERVER_PID")

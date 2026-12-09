@@ -402,6 +402,11 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_MESSAGE_ACK:  app_on_message_ack(state, evt); break;
     case NET_EVT_SYNC_DONE:    app_on_sync_done(state, evt); break;
     case NET_EVT_SERVER_ERROR: app_on_server_error(state, evt); break;
+    case NET_EVT_WORKSPACE_INFO:
+    case NET_EVT_INVITE_LINK:
+    case NET_EVT_INVITE_LIST_DONE:
+        app_workspace_on_net_event(state, evt);
+        break;
     case NET_EVT_SEND_FAILED:
         if (evt->data.send_failed.client_nonce != 0) {
             mw_fail_pending(&state->window, evt->data.send_failed.client_nonce);
@@ -700,8 +705,7 @@ static ErrCode app_check_session(AppState *state, DbContext *db, DbSession *out_
         return err;
     }
     char server[DB_MAX_SERVER_BYTES + 1];
-    snprintf(server, sizeof(server), "%s:%u", state->config.server_host,
-             (unsigned)state->config.server_port);
+    app_server_label(&state->config, server, sizeof(server));
     if (strcmp(out_session->server, server) != 0 ||
         strcmp(out_session->user_name, state->config.user_name) != 0) {
         LOG_ERROR("%s belongs to %s on %s; pass a different --db", state->config.db_path,
@@ -786,11 +790,7 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
     state->renderer = renderer;
     state->wake_fn = wake_fn;
     state->wake_userdata = wake_userdata;
-    static uint32_t s_media_event_type = 0;
-    if (s_media_event_type == 0) {
-        s_media_event_type = SDL_RegisterEvents(1);
-    }
-    state->media_event_type = s_media_event_type;
+    state->media_event_type = app_media_user_event_type();
     app_prefs_init(state);
     input_edit_clear(&state->input);
     state->input.multiline = true;
@@ -902,6 +902,34 @@ void app_shutdown(AppState *state) {
     state->has_account = false;
 }
 
+// One SDL event type for every workspace's file dialogs (registered once).
+uint32_t app_media_user_event_type(void) {
+    static uint32_t s_media_event_type = 0;
+    if (s_media_event_type == 0) {
+        s_media_event_type = SDL_RegisterEvents(1);
+    }
+    return s_media_event_type;
+}
+
+// What ties an AppState to main.c's workspace list survives an account
+// switch inside the same workspace (the state itself is reset).
+typedef struct {
+    bool is_added_workspace;
+    bool (*is_account_open_elsewhere)(const AppState *self, const AppConfig *next, void *ctx);
+    void *workspace_ctx;
+} AppWorkspaceLink;
+
+static AppWorkspaceLink app_workspace_link_save(const AppState *state) {
+    AppWorkspaceLink link = {state->is_added_workspace, state->is_account_open_elsewhere, state->workspace_ctx};
+    return link;
+}
+
+static void app_workspace_link_restore(AppState *state, const AppWorkspaceLink *link) {
+    state->is_added_workspace = link->is_added_workspace;
+    state->is_account_open_elsewhere = link->is_account_open_elsewhere;
+    state->workspace_ctx = link->workspace_ctx;
+}
+
 // Removes `path` if it exists (an empty directory, or a file).
 static void app_remove_if_present(const char *path, const char *suffix) {
     char full[APP_MAX_PATH_BYTES + 16];
@@ -925,9 +953,11 @@ bool app_discard_unused_account(AppState *state) {
     AppWakeFn wake_fn = state->wake_fn;
     void *wake_userdata = state->wake_userdata;
     uint32_t media_event_type = state->media_event_type;
+    AppWorkspaceLink link = app_workspace_link_save(state);
     app_shutdown(state);  // Closes the database first.
     ErrCode err = app_init_base(state, &config, renderer, wake_fn, wake_userdata);
     state->media_event_type = media_event_type;
+    app_workspace_link_restore(state, &link);
     if (err != ERR_OK) {
         LOG_ERROR("could not reset the app state: %s", err_str(err));
     }
@@ -947,9 +977,11 @@ void app_switch_account(AppState *state, const AppConfig *config, NetCredentials
     AppWakeFn wake_fn = state->wake_fn;
     void *wake_userdata = state->wake_userdata;
     uint32_t media_event_type = state->media_event_type;  // SDL event types are never freed.
+    AppWorkspaceLink link = app_workspace_link_save(state);
     app_shutdown(state);
     ErrCode err = app_init_base(state, &next, renderer, wake_fn, wake_userdata);
     state->media_event_type = media_event_type;
+    app_workspace_link_restore(state, &link);
     if (err == ERR_OK) {
         LOG_INFO("local database: %s", next.db_path);
         err = app_open_account(state, creds);

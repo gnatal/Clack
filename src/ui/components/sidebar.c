@@ -46,8 +46,11 @@ static void sidebar_header(const AppState *state, Arena *frame) {
         },
         .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
     }) {
-        StrSlice server = ui_frame_format(frame, "%s:%u", state->config.server_host,
-                                          (unsigned)state->config.server_port);
+        char server_buf[ACCOUNT_ENDPOINT_MAX_BYTES];
+        app_server_label(&state->config, server_buf, sizeof(server_buf));
+        StrSlice server = (state->workspace.name[0] != '\0')
+                              ? ui_frame_format(frame, "%s", state->workspace.name)
+                              : ui_frame_format(frame, "%s", server_buf);
         CLAY_TEXT(clay_str(server), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_BOLD,
             .fontSize = FONT_SIZE_BODY,

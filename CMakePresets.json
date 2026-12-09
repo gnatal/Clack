@@ -12,14 +12,52 @@
       "displayName": "Release",
       "binaryDir": "${sourceDir}/build/release",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "release-macos",
+      "displayName": "Release (macOS, Apple silicon, client + server)",
+      "binaryDir": "${sourceDir}/build/release-macos",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0"
+      }
+    },
+    {
+      "name": "linux-musl-static",
+      "displayName": "clack_server only, static musl binary (run on Alpine)",
+      "binaryDir": "${sourceDir}/build/linux-musl-static",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CLACK_SERVER_ONLY": "ON",
+        "CLACK_STATIC": "ON",
+        "CLACK_SANITIZE": "OFF"
+      }
+    },
+    {
+      "name": "linux-server",
+      "displayName": "clack_server only, dynamically linked (Docker image)",
+      "binaryDir": "${sourceDir}/build/linux-server",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CLACK_SERVER_ONLY": "ON",
+        "CLACK_SANITIZE": "OFF"
+      }
     }
   ],
   "buildPresets": [
     { "name": "debug", "configurePreset": "debug" },
-    { "name": "release", "configurePreset": "release" }
+    { "name": "release", "configurePreset": "release" },
+    { "name": "release-macos", "configurePreset": "release-macos" },
+    { "name": "linux-musl-static", "configurePreset": "linux-musl-static", "targets": ["clack_server"] },
+    { "name": "linux-server", "configurePreset": "linux-server" }
   ],
   "testPresets": [
     { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } },
-    { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } }
+    { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },
+    { "name": "linux-server", "configurePreset": "linux-server", "output": { "outputOnFailure": true } }
   ]
 }

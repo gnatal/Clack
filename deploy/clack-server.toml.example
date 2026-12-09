@@ -1,0 +1,70 @@
+# clack_server configuration (Part 13 self-hosting kit).
+#
+# Copy to /etc/clack/clack-server.toml and start the server with
+#   clack_server --config /etc/clack/clack-server.toml
+# (or set CLACK_CONFIG). Precedence, highest first:
+#   command-line flags  >  CLACK_* environment  >  this file  >  defaults
+#
+# Format: a strict TOML subset. Unknown sections or keys, and keys given
+# twice, are errors. The file is capped at 64 KiB and each line at 1024 bytes.
+#
+# Never put passwords, tokens or private key material in this file. The TLS
+# key is referenced by path only; keep that file readable by the server alone.
+#
+# SIGHUP (systemctl reload clack-server) re-reads this file and applies
+# registration, member_invites, handle_suffixes, [tls], the rate limits and
+# [log] live (the certificate is also re-read when its file changes). The
+# workspace name, [server], [admin], [storage] and user_byte_quota need a
+# restart.
+
+[server]
+# Listen address. "::" means every interface, IPv4 and IPv6 (dual-stack).
+# Use "127.0.0.1" or "::1" behind a reverse proxy on the same host.
+bind = "::"
+# TCP port. The UDP call relay tries the same port number (IPv4 only).
+port = 7200
+
+[workspace]
+# Name shown in clients' activity bar and sign-in screen.
+name = "Clack"
+# open | invite_only | closed. Keep invite_only unless you really want anyone
+# who can reach the port to create an account. On first start of an empty
+# database the server prints a one-time bootstrap invite to stdout.
+registration = "invite_only"
+# Let signed-in members create invite links from the app (Settings > Account).
+member_invites = false
+# Optional: new handles must end with one of these suffixes.
+# handle_suffixes = [".acme"]
+
+[admin]
+# Plain-HTTP GET /healthz and GET /metrics (Prometheus text format).
+# No secrets are exposed, but keep it on loopback or a private network.
+enabled = true
+bind = "127.0.0.1"
+port = 9200
+
+[tls]
+# TLS 1.3 on the chat port. Both are required together. Certificates from
+# Caddy / certbot work as-is; reload with SIGHUP after renewal.
+# cert = "/etc/clack/tls/fullchain.pem"
+# key = "/etc/clack/tls/privkey.pem"
+
+[storage]
+db = "/var/lib/clack/clack-server.db"
+blob_dir = "/var/lib/clack/blobs"
+segment_dir = "/var/lib/clack/segments"
+max_segment_bytes = 16777216
+
+[limits]
+# Per-user storage quota for attachments, in bytes (100 MiB).
+user_byte_quota = 104857600
+# Per-user packet rate: burst, then sustained per second.
+rate_burst = 20
+rate_per_sec = 5
+# Hub-wide sign-up rate (password hashing is expensive).
+register_burst = 10
+register_per_sec = 2
+
+[log]
+# debug | info | warn | error
+level = "info"

@@ -143,6 +143,16 @@ void auth_reset_code_hash(StrSlice code, uint8_t out_hash[AUTH_SECRET_HASH_BYTES
     crypto_generichash(out_hash, AUTH_SECRET_HASH_BYTES, (const unsigned char *)code.ptr, code.len, NULL, 0);
 }
 
+// --- Workspace invite codes (Part 13) ---------------------------------------
+
+void auth_invite_code_hash(StrSlice code, uint8_t out_hash[AUTH_SECRET_HASH_BYTES]) {
+    // Keyed by a fixed context so an invite hash can never equal the hash of
+    // the same string used as a reset code (different tables, same alphabet).
+    static const unsigned char context[] = "clack-invite-code-v1";
+    crypto_generichash(out_hash, AUTH_SECRET_HASH_BYTES, (const unsigned char *)code.ptr, code.len, context,
+                       sizeof(context) - 1u);
+}
+
 // --- Hub identity ------------------------------------------------------------
 
 void auth_identity_generate(uint8_t out_public[AUTH_IDENTITY_PUBLIC_BYTES],

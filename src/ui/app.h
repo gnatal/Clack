@@ -18,6 +18,7 @@
 #include "media/worker.h"
 #include "net/transport.h"
 #include "net/unfurl.h"
+#include "ui/account_file.h"
 #include "ui/avatar_table.h"
 #include "ui/directory.h"
 #include "ui/emoji_search.h"
@@ -84,7 +85,20 @@ typedef struct {
     // every start asks for the password again.
     bool use_keychain;
     bool should_forget_hub_key;   // --forget-hub-key: trust a new hub identity once.
+    // Part 13: native TLS 1.3 under the pinned-identity handshake. The CA
+    // file is optional (system roots otherwise); never a secret.
+    bool use_tls;
+    char tls_ca_file[NET_MAX_TLS_CA_PATH_BYTES];
 } AppConfig;
+
+
+// A workspace tile's status dot (the Activity Bar).
+typedef enum {
+    STATUS_DOT_ONLINE,
+    STATUS_DOT_CONNECTING,
+    STATUS_DOT_OFFLINE,
+    STATUS_DOT_ERROR,
+} ConnStatusDot;
 
 typedef enum {
     CONN_STATUS_CONNECTING,      // Dialling (or waiting to retry).
@@ -93,6 +107,31 @@ typedef enum {
     CONN_STATUS_REFUSED,         // The hub rejected our name or token; no retries.
     CONN_STATUS_SIGNED_OUT,      // No session: waiting for a password (not connected).
 } ConnStatus;
+
+// Part 13: what the hub says about itself (WORKSPACE_INFO), and the
+// Activity Bar model main.c fills in for the window's active workspace.
+#define APP_MAX_WORKSPACES 9u
+
+typedef struct {
+    bool has_info;
+    char name[PROTO_MAX_WORKSPACE_NAME_BYTES + 1];
+    ProtoRegistration registration;
+    uint32_t features;  // ProtoFeature bits.
+} AppWorkspaceInfo;
+
+typedef struct {
+    char initials[8];  // One or two characters (UTF-8) for the tile.
+    char name[PROTO_MAX_WORKSPACE_NAME_BYTES + 1];
+    ConnStatusDot status;
+    uint32_t unread;
+} ActivityTile;
+
+typedef struct {
+    ActivityTile tiles[APP_MAX_WORKSPACES];
+    uint32_t count;
+    uint32_t active;
+    bool can_add;  // Fewer than APP_MAX_WORKSPACES open.
+} ActivityRail;
 
 typedef enum {
     MODAL_NONE,
@@ -138,6 +177,7 @@ typedef enum {
     AUTH_FIELD_CONFIRM,
     AUTH_FIELD_RESET_CODE,
     AUTH_FIELD_NEW_PASSWORD,
+    AUTH_FIELD_INVITE,  // Part 13: optional invite code when creating an account.
 } AuthField;
 
 // Our avatar in the profile dialog, before "Save" sends it.
@@ -440,7 +480,7 @@ typedef struct {
     UnfurlMetadata meta;
 } AppUnfurlEntry;
 
-typedef struct {
+typedef struct AppState {
     AppConfig config;
 
     ConnStatus conn_status;
@@ -546,6 +586,20 @@ typedef struct {
     AppUnfurlEntry *unfurl_cache;  // Heap array of APP_UNFURL_CACHE_CAP.
     size_t unfurl_cache_next;
 
+    // Part 13: multi-workspace. Each AppState is one workspace session;
+    // main.c owns the list, the rail model and switching.
+    AppWorkspaceInfo workspace;
+    ActivityRail rail;              // Filled by main before every layout.
+    uint32_t requested_workspace;   // 1-based tile index clicked; 0 = none.
+    bool wants_add_workspace;       // The rail's "+".
+    bool wants_close_workspace;     // Esc on an added workspace's welcome screen.
+    bool is_added_workspace;        // Opened with "+" (closing it is allowed).
+    FeedAnchor saved_feed_anchor;   // Where the feed was when switched away.
+    // Set by main.c: true when another open workspace already uses this
+    // account (same user and server), so two sessions never share files.
+    bool (*is_account_open_elsewhere)(const struct AppState *self, const AppConfig *next, void *ctx);
+    void *workspace_ctx;
+
     Transport *transport;
     Store *store;
     // Part 10: seals every page of the local database (app_storage.c).
@@ -557,6 +611,20 @@ typedef struct {
 } AppState;
 
 typedef void (*AppWakeFn)(void *userdata);
+
+// Part 13: "host:port" or "[v6]:port" for display and records.
+void app_server_label(const AppConfig *config, char *out, size_t cap);
+// The keychain namespace of an account: "user@host:port" ("user@[v6]:port").
+// Every secret of one workspace is stored under it, so workspaces never share
+// tokens or keys.
+StrSlice app_account_namespace(const AppConfig *config, char *buf, size_t cap);
+// Total unread messages over every channel (the rail's badge).
+uint32_t app_unread_total(const AppState *state);
+// Members may create invite links here (WORKSPACE_INFO features, online).
+bool app_workspace_can_invite(const AppState *state);
+// Asks the hub for a 7-day, 10-use invite; the link is copied when it arrives.
+void app_workspace_create_invite(AppState *state);
+void app_workspace_on_net_event(AppState *state, NetEvent *evt);
 
 // With an account in config: opens its local database (directory + unread
 // counts), then starts the storage, media and network threads. Without one:
@@ -636,6 +704,11 @@ void app_media_clear_staged(AppState *state, bool in_thread);
 bool app_media_send_staged(AppState *state, const DirChannel *channel, uint64_t parent_id,
                            bool broadcast, StrSlice text, bool in_thread);
 void app_media_on_user_event(AppState *state, const SDL_Event *event);
+// Part 13: file dialog results belong to the workspace that opened the
+// dialog; main.c routes them (or drops them when it was closed).
+bool app_media_event_is_for(const AppState *state, const SDL_Event *event);
+void app_media_drop_user_event(const SDL_Event *event);
+uint32_t app_media_user_event_type(void);
 void app_media_toggle_play(AppState *state, uint32_t row);
 void app_media_scrub(AppState *state, uint32_t row, float fraction);
 void app_media_save(AppState *state, uint32_t row);

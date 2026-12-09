@@ -481,8 +481,9 @@ static void settings_tab_account(const AppState *state, Arena *frame) {
           .cornerRadius = CLAY_CORNER_RADIUS(6),
           .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)}}) {
         settings_small(ui_frame_format(frame, "Account: @%s", state->config.user_name), THEME_TEXT);
-        settings_small(ui_frame_format(frame, "Server: %s:%u", state->config.server_host,
-                                       (unsigned)state->config.server_port),
+        char server[ACCOUNT_ENDPOINT_MAX_BYTES];
+        app_server_label(&state->config, server, sizeof(server));
+        settings_small(ui_frame_format(frame, "Server: %s%s", server, state->config.use_tls ? " (TLS)" : ""),
                        THEME_TEXT_DIM);
         if (state->e2ee.has_identity) {
             settings_small(ui_frame_format(frame, "E2EE Identity: %.*s",
@@ -495,6 +496,12 @@ static void settings_tab_account(const AppState *state, Arena *frame) {
                                            (int)AUTH_FINGERPRINT_CHARS,
                                            state->account.hub_fingerprint),
                            THEME_TEXT_DIM);
+        }
+    }
+    if (app_workspace_can_invite(state)) {
+        // Part 13: a one-week, ten-use invite; the link goes to the clipboard.
+        CLAY({.layout = {.padding = {0, 0, 6, 0}}}) {
+            settings_button(SETTINGS_INVITE_LINK_ID, str_from_cstr("Copy a new invite link"), true);
         }
     }
     CLAY({.layout = {.padding = {0, 0, 6, 0}}}) {

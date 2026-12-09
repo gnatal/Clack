@@ -8,7 +8,9 @@
 #include "core/profile.h"
 #include "core/str.h"
 #include "crypto/auth.h"
+#include "net/protocol.h"
 #include "rate_limit.h"
+#include "version.h"
 
 // The central relay ("hub"): one thread, one poll() loop, many encrypted
 // client connections. See documentation/server_architecture.md.
@@ -16,16 +18,50 @@
 // Threading: hub_run blocks on the calling thread. hub_request_stop is the
 // only function that may be called from another thread (or a signal handler).
 
+#define HUB_MAX_HANDLE_SUFFIXES    8u
+#define HUB_MAX_HANDLE_SUFFIX_BYTES PROTO_MAX_NAME_BYTES
+#define HUB_MAX_PATH_BYTES         1024u
+#define HUB_DEFAULT_WORKSPACE_NAME "Clack"
+
+// Settings that may change while the hub runs (SIGHUP, Part 13). Everything
+// is owned (no borrowed pointers), so a reload can hand over a fresh copy.
+typedef struct {
+    RateLimit user_rate;          // Per-user budget for posts, channel creation, invites.
+    RateLimit register_rate;      // Hub-wide new accounts; burst 0 = defaults.
+    ProtoRegistration registration;
+    bool allow_member_invites;    // Members may create invite links in-app.
+    // New handles must end with one of these (e.g. ".acme"); none = any name.
+    char handle_suffixes[HUB_MAX_HANDLE_SUFFIXES][HUB_MAX_HANDLE_SUFFIX_BYTES + 1];
+    uint32_t handle_suffix_count;
+    // Native TLS 1.3 (both or neither). Reloaded on SIGHUP or when the
+    // files change on disk (certificate renewal).
+    char tls_cert_path[HUB_MAX_PATH_BYTES];
+    char tls_key_path[HUB_MAX_PATH_BYTES];
+} HubLiveSettings;
+
+// Fills *out with the settings to apply; called on the hub thread after
+// hub_request_reload. A non-OK return keeps the current settings.
+typedef ErrCode (*HubReloadFn)(void *ctx, HubLiveSettings *out);
+
 typedef struct {
     uint16_t port;           // 0 = let the OS choose (see hub_port).
-    bool is_loopback_only;   // Bind 127.0.0.1 instead of every interface.
+    bool is_loopback_only;   // Bind loopback (::1 and 127.0.0.1) instead of every interface.
+    // Part 13: listen address. NULL/"" = every interface, IPv6 dual-stack
+    // ("::" with IPV6_V6ONLY off; falls back to 0.0.0.0 without IPv6).
+    const char *bind_host;
+    // Optional HTTP admin listener for GET /healthz and GET /metrics.
+    bool has_admin_listener;
+    const char *admin_host;  // NULL = 127.0.0.1 (keep it private).
+    uint16_t admin_port;     // 0 = any free port (see hub_admin_port).
+    const char *workspace_name;  // NULL = HUB_DEFAULT_WORKSPACE_NAME (validated).
+    HubLiveSettings live;    // Registration policy, rate limits, TLS (see above).
+    HubReloadFn reload_fn;   // NULL: SIGHUP re-applies `live` unchanged.
+    void *reload_ctx;
     const char *db_path;     // ":memory:" for tests.
     const char *blob_dir;    // Attachment storage directory (created if missing).
-    RateLimit user_rate;     // Per-user budget for posts, channel creation, invites.
     // Accounts (Part 5). Zero values mean the production defaults.
     AuthCost password_cost;  // Tests use AUTH_COST_MIN.
     int64_t session_ttl_ms;  // 0 = 30 days.
-    RateLimit register_rate; // Hub-wide new accounts; burst 0 = 10 burst, 2 per second.
     // Append-only segment storage & quotas (Part 8). Zero/NULL = defaults.
     const char *seg_dir;        // NULL -> "<db>-segments" or "<blob_dir>/segments".
     uint64_t max_segment_bytes; // 0 = 16 MiB per segment file.
@@ -45,6 +81,21 @@ bool hub_listener_has_nodelay(const Hub *hub);
 ErrCode hub_run(Hub *hub);
 // Async-signal-safe and thread-safe.
 void hub_request_stop(Hub *hub);
+// Async-signal-safe and thread-safe (SIGHUP): the hub thread calls the
+// config's reload_fn and applies the result between two loop iterations.
+void hub_request_reload(Hub *hub);
+// Applies live settings now (hub thread only). On a TLS error the previous
+// certificate stays in use and the error is returned.
+ErrCode hub_apply_live_settings(Hub *hub, const HubLiveSettings *settings);
+// Part 13: the admin listener's port (0 when it is off), whether the hub also
+// speaks TLS, and its identity fingerprint (AUTH_FINGERPRINT_CHARS).
+uint16_t hub_admin_port(const Hub *hub);
+bool hub_uses_tls(const Hub *hub);
+void hub_identity_fingerprint(const Hub *hub, char out[AUTH_FINGERPRINT_CHARS]);
+// The first start of an invite-only hub with no accounts: creates a single-
+// use, 7-day invite and returns its code once (*out_created). Later calls,
+// or once accounts exist, create nothing.
+ErrCode hub_bootstrap_invite(Hub *hub, char out_code[PROTO_INVITE_CODE_CHARS + 1], bool *out_created);
 // Closes every connection and the database. Call after hub_run returned.
 void hub_destroy(Hub **hub);
 
@@ -53,5 +104,49 @@ void hub_destroy(Hub **hub);
 // one-time password reset code valid for an hour, replacing any earlier
 // one. ERR_NOT_FOUND when there is no such account.
 ErrCode hub_issue_reset_code(const char *db_path, StrSlice user_name, char out_code[RESET_CODE_CHARS + 1]);
+
+// --- Operator tools for invites (Part 13, safe while the hub runs) ---
+typedef struct {
+    uint64_t id;
+    uint64_t creator_id;   // 0 = operator.
+    int64_t created_at_ms;
+    int64_t expires_at_ms; // 0 = never.
+    uint32_t max_uses;     // 0 = unlimited.
+    uint32_t uses_count;
+    bool is_revoked;
+    bool is_usable;        // Not revoked, not expired, not used up (now).
+} HubInviteInfo;
+
+typedef void (*HubInviteVisitor)(const HubInviteInfo *invite, void *userdata);
+
+// expires_in_ms 0 = never (else <= PROTO_MAX_INVITE_TTL_MS); max_uses 0 =
+// unlimited (else <= PROTO_MAX_INVITE_USES). The code is returned once and
+// never stored or logged.
+ErrCode hub_create_invite(const char *db_path, uint64_t expires_in_ms, uint32_t max_uses,
+                          char out_code[PROTO_INVITE_CODE_CHARS + 1], uint64_t *out_id);
+// `code` as typed (dashes, lower case and look-alikes are normalized).
+// ERR_NOT_FOUND when no invite has that code.
+ErrCode hub_revoke_invite(const char *db_path, StrSlice code);
+ErrCode hub_list_invites(const char *db_path, HubInviteVisitor visit, void *userdata);
+
+// --- Backups (Part 13, server/backup.c) ---
+typedef struct {
+    uint64_t db_bytes;
+    uint32_t segment_files;
+    uint64_t segment_bytes;
+    uint32_t blob_files;
+    uint64_t blob_bytes;
+} HubBackupReport;
+
+// Consistent online copy into out_dir (created; must not exist or be empty):
+// SQLite online backup of the database, then the blobs (verified against
+// their SHA-256 names), then the segment logs up to their current length.
+// Writes MANIFEST (SHA-256 of every file) and verifies the result. Safe while
+// the hub runs. seg_dir NULL = the hub's default next to the database.
+ErrCode hub_backup(const char *db_path, const char *blob_dir, const char *seg_dir, const char *out_dir,
+                   HubBackupReport *out_report);
+// Re-checks a backup: every file against MANIFEST, plus SQLite's
+// integrity_check on the database copy.
+ErrCode hub_verify_backup(const char *backup_dir, HubBackupReport *out_report);
 
 #endif

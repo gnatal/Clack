@@ -1,0 +1,77 @@
+# systemd unit for clack_server (Part 13).
+#
+#   install -Dm755 clack_server /usr/local/bin/clack_server
+#   install -Dm644 deploy/clack-server.toml.example /etc/clack/clack-server.toml
+#   install -Dm644 deploy/clack-server.service /etc/systemd/system/clack-server.service
+#   systemctl daemon-reload && systemctl enable --now clack-server
+#   journalctl -u clack-server        # the one-time bootstrap invite
+#   systemctl reload clack-server     # SIGHUP: re-read the configuration
+#
+# Operator commands run as the same dynamic user ("clack" names share a uid
+# while both units run) against the same state directory, e.g.
+#   systemd-run --pty -p DynamicUser=yes -p User=clack -p StateDirectory=clack \
+#       -p WorkingDirectory=/var/lib/clack \
+#       /usr/local/bin/clack_server --config /etc/clack/clack-server.toml --list-invites
+#
+# TLS files: point [tls] at copies readable by this unit, e.g. via
+# LoadCredential= below, which also hides them from every other process.
+# Credentials are copied at start, so restart (not reload) after renewal.
+
+[Unit]
+Description=Clack chat server
+Documentation=file:///usr/share/doc/clack/self_hosting.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/clack_server --config /etc/clack/clack-server.toml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2s
+
+# State lives in /var/lib/clack (owned by the dynamic user, 0700).
+DynamicUser=yes
+User=clack
+Group=clack
+StateDirectory=clack
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/clack
+UMask=0077
+
+# Optional TLS via credentials (uncomment, then set in the TOML
+#   cert = "/run/credentials/clack-server.service/tls.crt"
+#   key  = "/run/credentials/clack-server.service/tls.key"):
+#LoadCredential=tls.crt:/etc/letsencrypt/live/chat.example.com/fullchain.pem
+#LoadCredential=tls.key:/etc/letsencrypt/live/chat.example.com/privkey.pem
+
+# Hardening.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

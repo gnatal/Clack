@@ -1,0 +1,889 @@
+// clack_server configuration: one table of settings, three ways to set
+// them (TOML file, CLACK_* environment, command-line flags). See config.h.
+
+#include "config.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#define CONFIG_MAX_ARRAY_ITEMS HUB_MAX_HANDLE_SUFFIXES
+#define CONFIG_MAX_KEY_BYTES   48u
+#define CONFIG_MAX_UINT_DIGITS 19u
+
+// ===========================================================================
+// Settings table
+// ===========================================================================
+
+typedef enum {
+    VALUE_STRING,
+    VALUE_INTEGER,
+    VALUE_BOOL,
+    VALUE_STRING_ARRAY,
+} ValueType;
+
+typedef enum {
+    SET_BIND,
+    SET_PORT,
+    SET_WORKSPACE_NAME,
+    SET_REGISTRATION,
+    SET_MEMBER_INVITES,
+    SET_HANDLE_SUFFIXES,
+    SET_ADMIN_ENABLED,
+    SET_ADMIN_BIND,
+    SET_ADMIN_PORT,
+    SET_TLS_CERT,
+    SET_TLS_KEY,
+    SET_DB,
+    SET_BLOB_DIR,
+    SET_SEG_DIR,
+    SET_MAX_SEG_BYTES,
+    SET_USER_BYTE_QUOTA,
+    SET_RATE_BURST,
+    SET_RATE_PER_SEC,
+    SET_REGISTER_BURST,
+    SET_REGISTER_PER_SEC,
+    SET_LOG_LEVEL,
+    SET_COUNT,
+} SettingId;
+
+typedef struct {
+    SettingId id;
+    ValueType type;
+    const char *section;  // TOML [section]
+    const char *key;      // TOML key
+    const char *env;      // Environment variable
+    const char *flag;     // Command-line flag
+    const char *alias;    // Second flag name, or NULL
+    const char *help;
+} Setting;
+
+static const Setting SETTINGS[SET_COUNT] = {
+    {SET_BIND, VALUE_STRING, "server", "bind", "CLACK_BIND", "--bind", NULL,
+     "Listen address (default every interface, IPv6 dual-stack)"},
+    {SET_PORT, VALUE_INTEGER, "server", "port", "CLACK_PORT", "--port", NULL, "TCP port (default 7200; 0 = any)"},
+    {SET_WORKSPACE_NAME, VALUE_STRING, "workspace", "name", "CLACK_WORKSPACE_NAME", "--workspace-name", NULL,
+     "Name shown in clients (default Clack)"},
+    {SET_REGISTRATION, VALUE_STRING, "workspace", "registration", "CLACK_REGISTRATION", "--registration", NULL,
+     "open | invite_only | closed (default invite_only)"},
+    {SET_MEMBER_INVITES, VALUE_BOOL, "workspace", "member_invites", "CLACK_MEMBER_INVITES", "--member-invites",
+     NULL, "Members may create invite links in-app (default false)"},
+    {SET_HANDLE_SUFFIXES, VALUE_STRING_ARRAY, "workspace", "handle_suffixes", "CLACK_HANDLE_SUFFIXES",
+     "--handle-suffixes", NULL, "New handles must end with one of these (comma list)"},
+    {SET_ADMIN_ENABLED, VALUE_BOOL, "admin", "enabled", "CLACK_ADMIN_ENABLED", "--admin-enabled", NULL,
+     "Serve GET /healthz and GET /metrics (default false)"},
+    {SET_ADMIN_BIND, VALUE_STRING, "admin", "bind", "CLACK_ADMIN_BIND", "--admin-bind", NULL,
+     "Admin listen address (default 127.0.0.1)"},
+    {SET_ADMIN_PORT, VALUE_INTEGER, "admin", "port", "CLACK_ADMIN_PORT", "--admin-port", "--metrics-port",
+     "Admin port (default 9200; setting it enables the listener)"},
+    {SET_TLS_CERT, VALUE_STRING, "tls", "cert", "CLACK_TLS_CERT", "--tls-cert", NULL,
+     "PEM certificate chain (TLS 1.3; needs --tls-key)"},
+    {SET_TLS_KEY, VALUE_STRING, "tls", "key", "CLACK_TLS_KEY", "--tls-key", NULL, "PEM private key file"},
+    {SET_DB, VALUE_STRING, "storage", "db", "CLACK_DB", "--db", NULL, "Server database (default clack-server.db)"},
+    {SET_BLOB_DIR, VALUE_STRING, "storage", "blob_dir", "CLACK_BLOB_DIR", "--blob-dir", NULL,
+     "Attachment directory (default clack-server-blobs)"},
+    {SET_SEG_DIR, VALUE_STRING, "storage", "segment_dir", "CLACK_SEGMENT_DIR", "--seg-dir", NULL,
+     "Message segment directory (default clack-server-segments)"},
+    {SET_MAX_SEG_BYTES, VALUE_INTEGER, "storage", "max_segment_bytes", "CLACK_MAX_SEGMENT_BYTES",
+     "--max-seg-bytes", NULL, "Segment rotation size (default 16 MiB)"},
+    {SET_USER_BYTE_QUOTA, VALUE_INTEGER, "limits", "user_byte_quota", "CLACK_USER_BYTE_QUOTA",
+     "--user-byte-quota", NULL, "Per-user storage quota in bytes (default 100 MiB)"},
+    {SET_RATE_BURST, VALUE_INTEGER, "limits", "rate_burst", "CLACK_RATE_BURST", "--rate-burst", NULL,
+     "Per-user burst (default 20)"},
+    {SET_RATE_PER_SEC, VALUE_INTEGER, "limits", "rate_per_sec", "CLACK_RATE_PER_SEC", "--rate-per-sec", NULL,
+     "Per-user sustained rate (default 5)"},
+    {SET_REGISTER_BURST, VALUE_INTEGER, "limits", "register_burst", "CLACK_REGISTER_BURST", "--register-burst",
+     NULL, "Hub-wide burst of sign-ups (default 10)"},
+    {SET_REGISTER_PER_SEC, VALUE_INTEGER, "limits", "register_per_sec", "CLACK_REGISTER_PER_SEC",
+     "--register-per-sec", NULL, "Hub-wide sustained sign-ups per second (default 2)"},
+    {SET_LOG_LEVEL, VALUE_STRING, "log", "level", "CLACK_LOG_LEVEL", "--log-level", NULL,
+     "debug | info | warn | error (default info)"},
+};
+
+// A parsed value, whatever its source. Strings are copied (bounded).
+typedef struct {
+    ValueType type;
+    char text[CONFIG_MAX_LINE_BYTES];
+    size_t len;
+    uint64_t integer;
+    bool boolean;
+    char items[CONFIG_MAX_ARRAY_ITEMS][HUB_MAX_HANDLE_SUFFIX_BYTES + 1];
+    uint32_t item_count;
+} ConfigValue;
+
+static void config_error(char error[CONFIG_MAX_ERROR_BYTES], const char *what, const char *name) {
+    if (error != NULL) {
+        snprintf(error, CONFIG_MAX_ERROR_BYTES, "%s: %s", name, what);
+    }
+}
+
+// ===========================================================================
+// Defaults
+// ===========================================================================
+
+void server_config_defaults(ServerConfig *out) {
+    ServerConfig c = {0};
+    c.port = CONFIG_DEFAULT_PORT;
+    c.admin_port = CONFIG_DEFAULT_ADMIN_PORT;
+    snprintf(c.db_path, sizeof(c.db_path), "%s", CONFIG_DEFAULT_DB_PATH);
+    snprintf(c.blob_dir, sizeof(c.blob_dir), "%s", CONFIG_DEFAULT_BLOB_DIR);
+    snprintf(c.seg_dir, sizeof(c.seg_dir), "%s", CONFIG_DEFAULT_SEG_DIR);
+    snprintf(c.workspace_name, sizeof(c.workspace_name), "%s", HUB_DEFAULT_WORKSPACE_NAME);
+    c.log_level = LOG_LEVEL_INFO;
+    c.live.user_rate.burst = 20u;
+    c.live.user_rate.per_second = 5u;
+    c.live.register_rate.burst = 10u;
+    c.live.register_rate.per_second = 2u;
+    // Secure by default: a fresh server is not open to the whole internet.
+    c.live.registration = PROTO_REGISTRATION_INVITE_ONLY;
+    *out = c;
+}
+
+const char *server_config_registration_name(ProtoRegistration mode) {
+    switch (mode) {
+    case PROTO_REGISTRATION_OPEN: return "open";
+    case PROTO_REGISTRATION_INVITE_ONLY: return "invite_only";
+    case PROTO_REGISTRATION_CLOSED: return "closed";
+    }
+    return "unknown";
+}
+
+// ===========================================================================
+// Value checks
+// ===========================================================================
+
+static bool config_text_is_clean(StrSlice text) {
+    return text.len > 0 && utf8_is_valid(text.ptr, text.len) && !str_has_control_chars(text, false);
+}
+
+// Host names and IP literals only: letters, digits, '.', '-', ':' and '%'
+// (IPv6 zone). Brackets around an IPv6 literal are accepted and removed.
+static bool config_copy_host(StrSlice text, char out[CONFIG_MAX_HOST_BYTES + 1]) {
+    if (text.len >= 2 && text.ptr[0] == '[' && text.ptr[text.len - 1] == ']') {
+        text = str_make(text.ptr + 1, text.len - 2);
+    }
+    if (text.len == 0 || text.len > CONFIG_MAX_HOST_BYTES) {
+        return false;
+    }
+    for (size_t i = 0; i < text.len; i++) {
+        char c = text.ptr[i];
+        bool is_alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        if (!is_alnum && c != '.' && c != '-' && c != ':' && c != '%') {
+            return false;
+        }
+    }
+    memcpy(out, text.ptr, text.len);
+    out[text.len] = '\0';
+    return true;
+}
+
+static bool config_copy_path(StrSlice text, char out[HUB_MAX_PATH_BYTES]) {
+    if (!config_text_is_clean(text) || text.len >= HUB_MAX_PATH_BYTES) {
+        return false;
+    }
+    memcpy(out, text.ptr, text.len);
+    out[text.len] = '\0';
+    return true;
+}
+
+static bool config_parse_uint(StrSlice text, uint64_t *out) {
+    if (text.len == 0 || text.len > CONFIG_MAX_UINT_DIGITS) {
+        return false;
+    }
+    uint64_t value = 0;
+    for (size_t i = 0; i < text.len; i++) {
+        char c = text.ptr[i];
+        if (c < '0' || c > '9') {
+            return false;
+        }
+        value = value * 10u + (uint64_t)(c - '0');  // 19 digits cannot overflow.
+    }
+    *out = value;
+    return true;
+}
+
+static bool config_parse_bool(StrSlice text, bool *out) {
+    if (str_equals(text, str_from_cstr("true")) || str_equals(text, str_from_cstr("1")) ||
+        str_equals(text, str_from_cstr("yes"))) {
+        *out = true;
+        return true;
+    }
+    if (str_equals(text, str_from_cstr("false")) || str_equals(text, str_from_cstr("0")) ||
+        str_equals(text, str_from_cstr("no"))) {
+        *out = false;
+        return true;
+    }
+    return false;
+}
+
+static bool config_parse_registration(StrSlice text, ProtoRegistration *out) {
+    static const ProtoRegistration modes[] = {PROTO_REGISTRATION_OPEN, PROTO_REGISTRATION_INVITE_ONLY,
+                                              PROTO_REGISTRATION_CLOSED};
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+        if (str_equals(text, str_from_cstr(server_config_registration_name(modes[i])))) {
+            *out = modes[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool config_parse_log_level(StrSlice text, LogLevel *out) {
+    static const char *const names[] = {"debug", "info", "warn", "error"};
+    static const LogLevel levels[] = {LOG_LEVEL_DEBUG, LOG_LEVEL_INFO, LOG_LEVEL_WARN, LOG_LEVEL_ERROR};
+    for (size_t i = 0; i < sizeof(levels) / sizeof(levels[0]); i++) {
+        if (str_equals(text, str_from_cstr(names[i]))) {
+            *out = levels[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool config_store_u32(uint64_t value, uint32_t min, uint32_t max, uint32_t *out) {
+    if (value < min || value > max) {
+        return false;
+    }
+    *out = (uint32_t)value;
+    return true;
+}
+
+static bool config_store_port(uint64_t value, uint16_t *out) {
+    if (value > 65535u) {
+        return false;
+    }
+    *out = (uint16_t)value;
+    return true;
+}
+
+static bool config_store_suffixes(const ConfigValue *v, HubLiveSettings *live) {
+    for (uint32_t i = 0; i < v->item_count; i++) {
+        if (!proto_user_name_is_valid(str_from_cstr(v->items[i]))) {
+            return false;
+        }
+    }
+    memset(live->handle_suffixes, 0, sizeof(live->handle_suffixes));
+    memcpy(live->handle_suffixes, v->items, sizeof(v->items[0]) * v->item_count);
+    live->handle_suffix_count = v->item_count;
+    return true;
+}
+
+// ===========================================================================
+// Storing a value
+// ===========================================================================
+
+static bool config_store_string(SettingId id, StrSlice s, ServerConfig *c) {
+    switch (id) {
+    case SET_BIND: return config_copy_host(s, c->bind_host);
+    case SET_ADMIN_BIND: return config_copy_host(s, c->admin_host);
+    case SET_TLS_CERT: return config_copy_path(s, c->live.tls_cert_path);
+    case SET_TLS_KEY: return config_copy_path(s, c->live.tls_key_path);
+    case SET_DB: return config_copy_path(s, c->db_path);
+    case SET_BLOB_DIR: return config_copy_path(s, c->blob_dir);
+    case SET_SEG_DIR: return config_copy_path(s, c->seg_dir);
+    case SET_REGISTRATION: return config_parse_registration(s, &c->live.registration);
+    case SET_LOG_LEVEL: return config_parse_log_level(s, &c->log_level);
+    case SET_WORKSPACE_NAME:
+        if (!proto_workspace_name_is_valid(s)) {
+            return false;
+        }
+        memcpy(c->workspace_name, s.ptr, s.len);
+        c->workspace_name[s.len] = '\0';
+        return true;
+    default: return false;
+    }
+}
+
+static bool config_store_integer(SettingId id, uint64_t n, ServerConfig *c) {
+    switch (id) {
+    case SET_PORT: return config_store_port(n, &c->port);
+    case SET_ADMIN_PORT:
+        c->has_admin_listener = true;
+        return config_store_port(n, &c->admin_port);
+    case SET_MAX_SEG_BYTES:
+        c->max_segment_bytes = n;
+        return n >= 4096u && n <= 1024ull * 1024ull * 1024ull;
+    case SET_USER_BYTE_QUOTA:
+        c->user_byte_quota = n;
+        return n >= 1u && n <= UINT64_MAX / 2u;
+    case SET_RATE_BURST: return config_store_u32(n, 1u, 1000000u, &c->live.user_rate.burst);
+    case SET_RATE_PER_SEC: return config_store_u32(n, 1u, 1000000u, &c->live.user_rate.per_second);
+    case SET_REGISTER_BURST: return config_store_u32(n, 1u, 1000000u, &c->live.register_rate.burst);
+    case SET_REGISTER_PER_SEC: return config_store_u32(n, 1u, 1000000u, &c->live.register_rate.per_second);
+    default: return false;
+    }
+}
+
+static bool config_store(const Setting *s, const ConfigValue *v, ServerConfig *c) {
+    if (v->type != s->type) {
+        return false;
+    }
+    switch (v->type) {
+    case VALUE_STRING: return config_store_string(s->id, str_make(v->text, v->len), c);
+    case VALUE_INTEGER: return config_store_integer(s->id, v->integer, c);
+    case VALUE_BOOL:
+        if (s->id == SET_MEMBER_INVITES) {
+            c->live.allow_member_invites = v->boolean;
+            return true;
+        }
+        if (s->id == SET_ADMIN_ENABLED) {
+            c->has_admin_listener = v->boolean;
+            return true;
+        }
+        return false;
+    case VALUE_STRING_ARRAY: return s->id == SET_HANDLE_SUFFIXES && config_store_suffixes(v, &c->live);
+    }
+    return false;
+}
+
+// ===========================================================================
+// Environment and command line: raw text, typed by the setting
+// ===========================================================================
+
+static bool config_split_list(StrSlice text, ConfigValue *v) {
+    size_t start = 0;
+    for (size_t i = 0; i <= text.len; i++) {
+        if (i < text.len && text.ptr[i] != ',') {
+            continue;
+        }
+        size_t len = i - start;
+        if (len == 0 || len > HUB_MAX_HANDLE_SUFFIX_BYTES || v->item_count >= CONFIG_MAX_ARRAY_ITEMS) {
+            return false;
+        }
+        memcpy(v->items[v->item_count], text.ptr + start, len);
+        v->items[v->item_count][len] = '\0';
+        v->item_count++;
+        start = i + 1;
+    }
+    return true;
+}
+
+static bool config_value_from_text(ValueType type, const char *raw, ConfigValue *v) {
+    StrSlice text = str_from_cstr(raw);
+    v->type = type;
+    switch (type) {
+    case VALUE_STRING:
+        if (text.len >= sizeof(v->text)) {
+            return false;
+        }
+        memcpy(v->text, text.ptr, text.len);
+        v->text[text.len] = '\0';
+        v->len = text.len;
+        return true;
+    case VALUE_INTEGER: return config_parse_uint(text, &v->integer);
+    case VALUE_BOOL: return config_parse_bool(text, &v->boolean);
+    case VALUE_STRING_ARRAY: return text.len == 0 || config_split_list(text, v);
+    }
+    return false;
+}
+
+static ErrCode config_apply_raw(const Setting *s, const char *raw, ServerConfig *config) {
+    ConfigValue *v = calloc(1, sizeof(*v));  // ~1.3 KiB; keep it off the stack.
+    if (v == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    bool is_ok = raw != NULL && config_value_from_text(s->type, raw, v) && config_store(s, v, config);
+    free(v);
+    v = NULL;
+    return is_ok ? ERR_OK : ERR_CONFIG;
+}
+
+bool server_config_flag_is_switch(const char *flag) {
+    return flag != NULL && strcmp(flag, "--local") == 0;
+}
+
+ErrCode server_config_apply_flag(const char *flag, const char *value, ServerConfig *config, bool *out_is_known) {
+    *out_is_known = false;
+    for (size_t i = 0; i < SET_COUNT; i++) {
+        const Setting *s = &SETTINGS[i];
+        if (strcmp(flag, s->flag) == 0 || (s->alias != NULL && strcmp(flag, s->alias) == 0)) {
+            *out_is_known = true;
+            return config_apply_raw(s, value, config);
+        }
+    }
+    return ERR_CONFIG;
+}
+
+ErrCode server_config_apply_env(const char *name, const char *value, ServerConfig *config, bool *out_is_known) {
+    *out_is_known = false;
+    for (size_t i = 0; i < SET_COUNT; i++) {
+        if (strcmp(name, SETTINGS[i].env) == 0) {
+            *out_is_known = true;
+            return config_apply_raw(&SETTINGS[i], value, config);
+        }
+    }
+    return ERR_CONFIG;
+}
+
+// ===========================================================================
+// TOML subset
+// ===========================================================================
+
+typedef struct {
+    StrSlice rest;  // Unparsed remainder of the current line.
+    uint32_t line_no;
+    char section[CONFIG_MAX_KEY_BYTES + 1];
+    uint32_t seen_sections;  // Bit per distinct section name in SETTINGS order.
+    bool seen_settings[SET_COUNT];
+    char *error;
+} TomlParser;
+
+static void toml_skip_ws(StrSlice *s) {
+    while (s->len > 0 && (s->ptr[0] == ' ' || s->ptr[0] == '\t')) {
+        s->ptr++;
+        s->len--;
+    }
+}
+
+// After a value: only spaces and an optional comment may follow.
+static bool toml_at_line_end(StrSlice s) {
+    toml_skip_ws(&s);
+    return s.len == 0 || s.ptr[0] == '#';
+}
+
+static bool toml_is_key_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+
+static StrSlice toml_take_key(StrSlice *s) {
+    size_t n = 0;
+    while (n < s->len && toml_is_key_char(s->ptr[n])) {
+        n++;
+    }
+    StrSlice key = str_make(s->ptr, n);
+    s->ptr += n;
+    s->len -= n;
+    return key;
+}
+
+static void toml_fail(TomlParser *p, const char *what) {
+    if (p->error != NULL) {
+        snprintf(p->error, CONFIG_MAX_ERROR_BYTES, "line %u: %s", p->line_no, what);
+    }
+}
+
+// "basic" strings with \" and \\ escapes, or 'literal' strings. No other
+// escape is accepted (unknown escapes are errors in TOML too).
+static bool toml_take_string(StrSlice *s, char *out, size_t cap, size_t *out_len) {
+    char quote = s->ptr[0];
+    size_t n = 0;
+    size_t i = 1;
+    while (i < s->len && s->ptr[i] != quote) {
+        char c = s->ptr[i];
+        if (quote == '"' && c == '\\') {
+            if (i + 1 >= s->len || (s->ptr[i + 1] != '"' && s->ptr[i + 1] != '\\')) {
+                return false;
+            }
+            i++;
+            c = s->ptr[i];
+        }
+        if (n + 1 >= cap) {
+            return false;
+        }
+        out[n] = c;
+        n++;
+        i++;
+    }
+    if (i >= s->len) {
+        return false;  // Unterminated.
+    }
+    out[n] = '\0';
+    *out_len = n;
+    s->ptr += i + 1;
+    s->len -= i + 1;
+    return utf8_is_valid(out, n) && !str_has_control_chars(str_make(out, n), false);
+}
+
+static bool toml_take_array(StrSlice *s, ConfigValue *v) {
+    s->ptr++;
+    s->len--;
+    v->type = VALUE_STRING_ARRAY;
+    for (;;) {
+        toml_skip_ws(s);
+        if (s->len > 0 && s->ptr[0] == ']') {
+            s->ptr++;
+            s->len--;
+            return true;
+        }
+        bool is_quote = s->len > 0 && (s->ptr[0] == '"' || s->ptr[0] == '\'');
+        if (!is_quote || v->item_count >= CONFIG_MAX_ARRAY_ITEMS) {
+            return false;
+        }
+        size_t len = 0;
+        if (!toml_take_string(s, v->items[v->item_count], sizeof(v->items[0]), &len) || len == 0) {
+            return false;
+        }
+        v->item_count++;
+        toml_skip_ws(s);
+        if (s->len > 0 && s->ptr[0] == ',') {
+            s->ptr++;
+            s->len--;
+        } else if (s->len == 0 || s->ptr[0] != ']') {
+            return false;
+        }
+    }
+}
+
+static bool toml_take_value(StrSlice *s, ConfigValue *v) {
+    if (s->len == 0) {
+        return false;
+    }
+    char c = s->ptr[0];
+    if (c == '"' || c == '\'') {
+        v->type = VALUE_STRING;
+        return toml_take_string(s, v->text, sizeof(v->text), &v->len);
+    }
+    if (c == '[') {
+        return toml_take_array(s, v);
+    }
+    StrSlice word = toml_take_key(s);  // Bare token: integer or boolean.
+    if (config_parse_uint(word, &v->integer)) {
+        v->type = VALUE_INTEGER;
+        return true;
+    }
+    v->type = VALUE_BOOL;
+    return (str_equals(word, str_from_cstr("true")) || str_equals(word, str_from_cstr("false"))) &&
+           config_parse_bool(word, &v->boolean);
+}
+
+static int32_t toml_section_index(StrSlice name) {
+    for (size_t i = 0; i < SET_COUNT; i++) {
+        if (str_equals(name, str_from_cstr(SETTINGS[i].section))) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
+}
+
+static bool toml_parse_header(TomlParser *p, StrSlice s) {
+    s.ptr++;
+    s.len--;
+    toml_skip_ws(&s);
+    StrSlice name = toml_take_key(&s);
+    toml_skip_ws(&s);
+    int32_t index = toml_section_index(name);
+    if (s.len == 0 || s.ptr[0] != ']' || index < 0) {
+        toml_fail(p, "unknown or malformed [section]");
+        return false;
+    }
+    s.ptr++;
+    s.len--;
+    // Sections share a bit by their first setting's position (< 32 rows).
+    uint32_t bit = 1u << (uint32_t)index;
+    if ((p->seen_sections & bit) != 0 || !toml_at_line_end(s)) {
+        toml_fail(p, "duplicate or malformed [section]");
+        return false;
+    }
+    p->seen_sections |= bit;
+    memcpy(p->section, name.ptr, name.len);
+    p->section[name.len] = '\0';
+    return true;
+}
+
+static const Setting *toml_find_setting(const char *section, StrSlice key) {
+    for (size_t i = 0; i < SET_COUNT; i++) {
+        if (strcmp(section, SETTINGS[i].section) == 0 && str_equals(key, str_from_cstr(SETTINGS[i].key))) {
+            return &SETTINGS[i];
+        }
+    }
+    return NULL;
+}
+
+static bool toml_parse_assignment(TomlParser *p, StrSlice s, ServerConfig *config, ConfigValue *v) {
+    StrSlice key = toml_take_key(&s);
+    const Setting *setting = toml_find_setting(p->section, key);
+    if (key.len == 0 || setting == NULL) {
+        toml_fail(p, "unknown key");
+        return false;
+    }
+    toml_skip_ws(&s);
+    if (s.len == 0 || s.ptr[0] != '=') {
+        toml_fail(p, "expected '='");
+        return false;
+    }
+    s.ptr++;
+    s.len--;
+    toml_skip_ws(&s);
+    memset(v, 0, sizeof(*v));
+    if (!toml_take_value(&s, v) || !toml_at_line_end(s)) {
+        toml_fail(p, "malformed value");
+        return false;
+    }
+    if (p->seen_settings[setting->id]) {
+        toml_fail(p, "duplicate key");
+        return false;
+    }
+    p->seen_settings[setting->id] = true;
+    if (!config_store(setting, v, config)) {
+        toml_fail(p, "invalid value (wrong type or out of range)");
+        return false;
+    }
+    return true;
+}
+
+static bool toml_parse_line(TomlParser *p, StrSlice line, ServerConfig *config, ConfigValue *v) {
+    if (line.len > 0 && line.ptr[line.len - 1] == '\r') {
+        line.len--;
+    }
+    if (line.len > CONFIG_MAX_LINE_BYTES) {
+        toml_fail(p, "line too long");
+        return false;
+    }
+    toml_skip_ws(&line);
+    if (line.len == 0 || line.ptr[0] == '#') {
+        return true;
+    }
+    if (line.ptr[0] == '[') {
+        return toml_parse_header(p, line);
+    }
+    return toml_parse_assignment(p, line, config, v);
+}
+
+ErrCode server_config_apply_toml(StrSlice text, ServerConfig *config, char error[CONFIG_MAX_ERROR_BYTES]) {
+    if (config == NULL || text.len > CONFIG_MAX_FILE_BYTES || (text.ptr == NULL && text.len > 0)) {
+        config_error(error, "file too large", "config");
+        return ERR_CONFIG;
+    }
+    if (!utf8_is_valid(text.ptr, text.len)) {
+        config_error(error, "not valid UTF-8", "config");
+        return ERR_CONFIG;
+    }
+    TomlParser p = {.error = error};
+    ConfigValue *v = calloc(1, sizeof(*v));
+    if (v == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    ErrCode err = ERR_OK;
+    size_t start = 0;
+    for (size_t i = 0; i <= text.len && err == ERR_OK; i++) {
+        if (i < text.len && text.ptr[i] != '\n') {
+            continue;
+        }
+        p.line_no++;
+        if (!toml_parse_line(&p, str_make(text.ptr + start, i - start), config, v)) {
+            err = ERR_CONFIG;
+        }
+        start = i + 1;
+    }
+    free(v);
+    v = NULL;
+    return err;
+}
+
+// Reads at most CONFIG_MAX_FILE_BYTES: the size is checked before allocating.
+static ErrCode config_read_file(const char *path, char **out_text, size_t *out_len) {
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) {
+        return ERR_IO;
+    }
+    ErrCode err = ERR_OK;
+    char *buf = NULL;
+    struct stat st = {0};
+    if (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+        (uint64_t)st.st_size > CONFIG_MAX_FILE_BYTES) {
+        err = ERR_CONFIG;
+        goto cleanup;
+    }
+    buf = malloc((size_t)st.st_size + 1u);
+    if (buf == NULL) {
+        err = ERR_OUT_OF_MEMORY;
+        goto cleanup;
+    }
+    size_t len = fread(buf, 1, (size_t)st.st_size + 1u, f);
+    if (len > (size_t)st.st_size || ferror(f)) {
+        err = ERR_CONFIG;  // Grew while reading, or unreadable.
+        goto cleanup;
+    }
+    *out_text = buf;
+    *out_len = len;
+    buf = NULL;
+cleanup:
+    free(buf);
+    fclose(f);
+    return err;
+}
+
+// ===========================================================================
+// Loading: defaults < TOML < environment < flags
+// ===========================================================================
+
+static ErrCode config_load_toml(const char *path, ServerConfig *config, char error[CONFIG_MAX_ERROR_BYTES]) {
+    char *text = NULL;
+    size_t len = 0;
+    ErrCode err = config_read_file(path, &text, &len);
+    if (err != ERR_OK) {
+        config_error(error, "cannot read (missing, not a file, or over 64 KiB)", "--config");
+        return ERR_CONFIG;
+    }
+    err = server_config_apply_toml(str_make(text, len), config, error);
+    free(text);
+    text = NULL;
+    return err;
+}
+
+static ErrCode config_load_env(ServerConfig *config, char error[CONFIG_MAX_ERROR_BYTES]) {
+    for (size_t i = 0; i < SET_COUNT; i++) {
+        const char *value = getenv(SETTINGS[i].env);
+        // Empty counts as unset, so compose files and unit files can pass
+        // optional settings through (e.g. CLACK_TLS_CERT=${CLACK_TLS_CERT:-}).
+        if (value == NULL || value[0] == '\0') {
+            continue;
+        }
+        bool is_known = false;
+        if (server_config_apply_env(SETTINGS[i].env, value, config, &is_known) != ERR_OK) {
+            config_error(error, "invalid value", SETTINGS[i].env);
+            return ERR_CONFIG;
+        }
+    }
+    return ERR_OK;
+}
+
+static ErrCode config_load_flags(const ServerConfigSource *source, ServerConfig *config,
+                                 char error[CONFIG_MAX_ERROR_BYTES]) {
+    int i = 0;
+    while (i < source->argc) {
+        const char *flag = source->argv[i];
+        if (server_config_flag_is_switch(flag)) {
+            config->is_loopback_only = true;
+            i++;
+            continue;
+        }
+        bool is_known = false;
+        const char *value = (i + 1 < source->argc) ? source->argv[i + 1] : NULL;
+        ErrCode err = (value != NULL) ? server_config_apply_flag(flag, value, config, &is_known) : ERR_CONFIG;
+        if (err != ERR_OK) {
+            config_error(error, is_known ? "invalid or missing value" : "unknown option", flag);
+            return ERR_CONFIG;
+        }
+        i += 2;
+    }
+    return ERR_OK;
+}
+
+static ErrCode config_check(const ServerConfig *c, char error[CONFIG_MAX_ERROR_BYTES]) {
+    bool has_cert = c->live.tls_cert_path[0] != '\0';
+    bool has_key = c->live.tls_key_path[0] != '\0';
+    if (has_cert != has_key) {
+        config_error(error, "set both the certificate and the key, or neither", "tls");
+        return ERR_CONFIG;
+    }
+    return ERR_OK;
+}
+
+ErrCode server_config_load(const ServerConfigSource *source, ServerConfig *out,
+                           char error[CONFIG_MAX_ERROR_BYTES]) {
+    if (source == NULL || out == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    ServerConfig c;
+    server_config_defaults(&c);
+    ErrCode err = ERR_OK;
+    if (source->toml_path != NULL) {
+        err = config_load_toml(source->toml_path, &c, error);
+    }
+    if (err == ERR_OK) {
+        err = config_load_env(&c, error);
+    }
+    if (err == ERR_OK) {
+        err = config_load_flags(source, &c, error);
+    }
+    if (err == ERR_OK) {
+        err = config_check(&c, error);
+    }
+    if (err == ERR_OK) {
+        *out = c;
+    }
+    return err;
+}
+
+void server_config_to_hub(const ServerConfig *config, HubConfig *out) {
+    HubConfig h = {0};
+    h.port = config->port;
+    h.is_loopback_only = config->is_loopback_only;
+    h.bind_host = (config->bind_host[0] != '\0') ? config->bind_host : NULL;
+    h.has_admin_listener = config->has_admin_listener;
+    h.admin_host = (config->admin_host[0] != '\0') ? config->admin_host : NULL;
+    h.admin_port = config->admin_port;
+    h.workspace_name = config->workspace_name;
+    h.live = config->live;
+    h.db_path = config->db_path;
+    h.blob_dir = config->blob_dir;
+    h.seg_dir = config->seg_dir;
+    h.max_segment_bytes = config->max_segment_bytes;
+    h.user_byte_quota = config->user_byte_quota;
+    *out = h;
+}
+
+ErrCode server_config_reload(void *ctx, HubLiveSettings *out) {
+    const ServerConfigSource *source = ctx;
+    char error[CONFIG_MAX_ERROR_BYTES] = {0};
+    ServerConfig *c = calloc(1, sizeof(*c));
+    if (c == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    ErrCode err = server_config_load(source, c, error);
+    if (err == ERR_OK) {
+        *out = c->live;
+        log_set_level(c->log_level);
+        LOG_INFO("configuration reloaded (registration %s)",
+                 server_config_registration_name(c->live.registration));
+    } else {
+        LOG_WARN("configuration reload rejected, keeping the current settings: %s", error);
+    }
+    free(c);
+    c = NULL;
+    return err;
+}
+
+// ===========================================================================
+// Small parsers for the invite subcommands
+// ===========================================================================
+
+bool server_config_parse_duration_ms(StrSlice text, uint64_t *out_ms) {
+    if (str_equals(text, str_from_cstr("never"))) {
+        *out_ms = 0;
+        return true;
+    }
+    if (text.len < 2) {
+        return false;
+    }
+    uint64_t unit_ms = 0;
+    switch (text.ptr[text.len - 1]) {
+    case 'm': unit_ms = 60ull * 1000ull; break;
+    case 'h': unit_ms = 3600ull * 1000ull; break;
+    case 'd': unit_ms = 86400ull * 1000ull; break;
+    default: return false;
+    }
+    uint64_t count = 0;
+    if (!config_parse_uint(str_make(text.ptr, text.len - 1), &count) || count == 0 ||
+        count > PROTO_MAX_INVITE_TTL_MS / unit_ms) {
+        return false;  // Also rules out overflow of count * unit_ms.
+    }
+    *out_ms = count * unit_ms;
+    return true;
+}
+
+bool server_config_parse_max_uses(StrSlice text, uint32_t *out_uses) {
+    if (str_equals(text, str_from_cstr("unlimited"))) {
+        *out_uses = 0;
+        return true;
+    }
+    uint64_t n = 0;
+    if (!config_parse_uint(text, &n) || n == 0 || n > PROTO_MAX_INVITE_USES) {
+        return false;
+    }
+    *out_uses = (uint32_t)n;
+    return true;
+}
+
+void server_config_print_help(void *out_file) {
+    FILE *out = out_file;
+    fprintf(out, "Settings (flag | environment | TOML [section] key):\n");
+    for (size_t i = 0; i < SET_COUNT; i++) {
+        const Setting *s = &SETTINGS[i];
+        fprintf(out, "  %-20s %-24s [%s] %s\n      %s\n", s->flag, s->env, s->section, s->key, s->help);
+    }
+    fprintf(out, "  %-20s %-24s %s\n      %s\n", "--local", "-", "-", "Listen on loopback only");
+}

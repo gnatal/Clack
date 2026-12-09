@@ -204,8 +204,8 @@ static bool runner_start(HubRunner *r, uint64_t user_byte_quota, uint64_t max_se
     cfg.seg_dir = r->seg_dir;
     cfg.max_segment_bytes = max_seg_bytes;
     cfg.user_byte_quota = user_byte_quota;
-    cfg.user_rate = (RateLimit){.burst = 100000u, .per_second = 100000u};
-    cfg.register_rate = (RateLimit){.burst = 10000u, .per_second = 10000u};
+    cfg.live.user_rate = (RateLimit){.burst = 100000u, .per_second = 100000u};
+    cfg.live.register_rate = (RateLimit){.burst = 10000u, .per_second = 10000u};
     cfg.password_cost = AUTH_COST_MIN;
     if (hub_create(&cfg, &r->hub) != ERR_OK) {
         return false;
@@ -576,6 +576,7 @@ static pid_t spawn_clack_server(uint16_t port, const char *db_path, const char *
             "--rate-per-sec", "10000",
             "--register-burst", "1000",
             "--register-per-sec", "1000",
+            "--registration", "open",  // v12 binaries default to invite_only.
             NULL,
         };
         execv(CLACK_SERVER_BIN, argv);

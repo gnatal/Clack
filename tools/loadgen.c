@@ -323,7 +323,10 @@ static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt
     case NET_EVT_IDENTITY_KEY:
     case NET_EVT_E2EE_MESSAGE:
     case NET_EVT_MEMBER_LEFT:
-    case NET_EVT_SENDER_KEY: break;
+    case NET_EVT_SENDER_KEY:
+    case NET_EVT_WORKSPACE_INFO:
+    case NET_EVT_INVITE_LINK:
+    case NET_EVT_INVITE_LIST_DONE: break;
     }
 }
 

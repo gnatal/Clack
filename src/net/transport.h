@@ -38,6 +38,8 @@
 // the hub answers, whatever the answer.
 
 #define NET_MAX_HOST_BYTES 255u
+// Optional TLS trust anchor file for a hub with a private CA (Part 13).
+#define NET_MAX_TLS_CA_PATH_BYTES 512u
 // Transfers the transport holds at once (queued + active). Further requests
 // are refused with ERR_BUSY and can be retried later.
 #define NET_MAX_UPLOADS    16u
@@ -69,6 +71,10 @@ typedef enum {
     NET_CMD_LEAVE_CHANNEL,
     NET_CMD_KICK,
     NET_CMD_SEND_SENDER_KEY,
+    // Part 13: workspace invite links.
+    NET_CMD_INVITE_LINK_CREATE,
+    NET_CMD_INVITE_LINK_REVOKE,
+    NET_CMD_INVITE_LINK_LIST,
 } NetCommandType;
 
 typedef enum {
@@ -89,6 +95,10 @@ typedef struct {
     char reset_code[RESET_CODE_CHARS];        // RESET: canonical (reset_code_is_valid).
     bool has_legacy_token;                    // REGISTER: claim a pre-v5 account.
     uint8_t legacy_token[PROTO_LEGACY_TOKEN_BYTES];
+    // Part 13, REGISTER only: a workspace invite code (canonical, see
+    // reset_code_normalize). Wiped with the password once the hub answers.
+    bool has_invite;
+    char invite_code[PROTO_INVITE_CODE_CHARS];
     // The hub identity seen before. Without one, the first hub to answer
     // is trusted and reported in NET_EVT_SECURED for the app to pin.
     bool has_pinned_identity;
@@ -99,9 +109,22 @@ typedef struct {
     NetCommandType type;
     union {
         struct {
+            // A DNS name, an IPv4 literal or an IPv6 literal (no brackets).
             char host[NET_MAX_HOST_BYTES + 1];
             uint16_t port;
+            // Part 13: wrap the link in TLS 1.3 (verified against the system
+            // roots, or only tls_ca_file when non-empty). The inner hub-key
+            // pinning still applies.
+            bool use_tls;
+            char tls_ca_file[NET_MAX_TLS_CA_PATH_BYTES];
         } connect;
+        struct {
+            uint64_t expires_in_ms;  // 0 = never.
+            uint32_t max_uses;       // 0 = unlimited.
+        } invite_link_create;
+        struct {
+            uint64_t invite_id;
+        } invite_link_revoke;
         struct {
             uint64_t channel_id;
             uint64_t client_nonce;  // 0 = no ACK requested; non-zero reconciled via NET_EVT_MESSAGE_ACK.
@@ -251,6 +274,10 @@ typedef enum {
     // Part 10: membership removal & Sender Key distribution.
     NET_EVT_MEMBER_LEFT,
     NET_EVT_SENDER_KEY,
+    // Part 13: workspace metadata (may arrive before WELCOME) and invites.
+    NET_EVT_WORKSPACE_INFO,
+    NET_EVT_INVITE_LINK,
+    NET_EVT_INVITE_LIST_DONE,
 } NetEventType;
 
 typedef struct {
@@ -427,6 +454,29 @@ typedef struct {
             uint8_t *ciphertext;  // Owned (malloc), ciphertext_len bytes (<= PROTO_MAX_SENDER_KEY_BYTES).
             size_t ciphertext_len;
         } sender_key;
+        struct {
+            char name[PROTO_MAX_WORKSPACE_NAME_BYTES + 1];  // Validated.
+            bool has_icon;
+            uint8_t icon_sha256[PROTO_SHA256_BYTES];
+            uint64_t icon_size;
+            char server_version[PROTO_MAX_SERVER_VERSION_BYTES + 1];
+            ProtoRegistration registration;
+            uint32_t features;
+        } workspace_info;
+        struct {
+            uint64_t invite_id;
+            uint64_t creator_id;
+            int64_t created_at_ms;
+            int64_t expires_at_ms;
+            uint32_t max_uses;
+            uint32_t uses_count;
+            bool is_revoked;
+            bool has_code;  // SECRET when set: show once, then wipe (net_event_release does).
+            char code[PROTO_INVITE_CODE_CHARS + 1];
+        } invite_link;
+        struct {
+            uint32_t count;
+        } invite_list_done;
     } data;
 } NetEvent;
 

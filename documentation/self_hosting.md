@@ -1,0 +1,180 @@
+# Self-Hosting a Clack Workspace
+
+One `clack_server` process is one workspace. It is a single binary with a SQLite database and two data directories. It needs no other services. This guide covers configuration, TLS, invites, backups, monitoring and the three shipped deployment recipes in [`deploy/`](../deploy).
+
+The hub is **zero-knowledge**: messages, attachments, sender keys and profile secrets reach it already end-to-end encrypted. A full server compromise exposes metadata (who is in which channel, sizes, timestamps), never message content. TLS protects that metadata in transit.
+
+---
+
+## 1. Quick start
+
+| Recipe | Command | Notes |
+| --- | --- | --- |
+| systemd | see [§8](#8-systemd) | Hardened unit, `DynamicUser`, state in `/var/lib/clack`. |
+| Docker Compose | `cd deploy && cp .env.example .env && docker compose up -d` | Add `--profile caddy` for an automatic Let's Encrypt certificate. |
+| By hand | `clack_server --config deploy/clack-server.toml.example` | Fine for a LAN or a test. |
+
+On the **first start with an empty database** the server prints a one-time **bootstrap invite** to stdout (`journalctl -u clack-server` or `docker compose logs clack`). It is valid for one account and 7 days. Use it to create the first account. It is never printed again.
+
+---
+
+## 2. Configuration
+
+Every setting can come from four places. Higher rows win:
+
+1. command-line flags (`--port 7300`);
+2. `CLACK_*` environment variables (`CLACK_PORT=7300`); an **empty** value counts as unset;
+3. the TOML file given by `--config <file>` or `CLACK_CONFIG`;
+4. built-in defaults.
+
+`clack_server --help` lists every setting with its three spellings. [`deploy/clack-server.toml.example`](../deploy/clack-server.toml.example) documents all of them, and a unit test checks that it parses and stays invite-only.
+
+The TOML reader is a deliberately strict subset:
+
+- strings, integers, booleans and string arrays only;
+- unknown sections or keys and duplicate keys are errors;
+- the file is capped at 64 KiB and each line at 1024 bytes;
+- error messages name the key and line, never the value.
+
+**No secret ever goes in the file.** TLS keys are referenced by path, and passwords and tokens are never configured.
+
+| Section | Keys |
+| --- | --- |
+| `[server]` | `bind` (default `::`, dual-stack), `port` (7200) |
+| `[workspace]` | `name`, `registration` (`open` \| `invite_only` \| `closed`, default **invite_only**), `member_invites`, `handle_suffixes` |
+| `[admin]` | `enabled`, `bind` (127.0.0.1), `port` (9200) |
+| `[tls]` | `cert`, `key` (both or neither) |
+| `[storage]` | `db`, `blob_dir`, `segment_dir`, `max_segment_bytes` |
+| `[limits]` | `user_byte_quota`, `rate_burst`, `rate_per_sec`, `register_burst`, `register_per_sec` |
+| `[log]` | `level` (`debug` \| `info` \| `warn` \| `error`) |
+
+### Live reload (SIGHUP)
+
+`systemctl reload clack-server`, `docker compose kill -s HUP clack` or `kill -HUP <pid>` re-reads every source. These settings change without dropping a connection:
+
+- `registration`, `member_invites`, `handle_suffixes`;
+- the TLS certificate and key;
+- the rate limits and the log level.
+
+A file with an error is rejected as a whole and the running settings stay. The bind address, ports, workspace name, storage paths and quota need a restart.
+
+---
+
+## 3. TLS 1.3
+
+Set `[tls] cert` (PEM chain) and `key`. Every connection on the chat port must then use TLS 1.3, with no fallback. The Clack handshake with its pinned identity still runs inside it. The server notices when the certificate file changes (renewal) and reloads it, and SIGHUP does the same.
+
+Clients connect with `tls://chat.example.com:7200` in the server field (or `--tls`). They verify the certificate against the system trust store and the host name. For a self-signed test hub use `--tls-ca ca.pem`.
+
+**Getting a certificate:**
+
+- **Caddy profile** (`docker compose --profile caddy up -d`): Caddy obtains and renews the certificate and only serves a small page on 80/443. Set `CLACK_DOMAIN`, `CLACK_TLS_CERT` and `CLACK_TLS_KEY` in `.env` (the paths are in `.env.example`). Caddy runs as the same unprivileged uid as `clack_server`, so the key stays mode 0600. The `clack` container restarts until the first certificate exists.
+- **certbot**: point `cert`/`key` at `fullchain.pem`/`privkey.pem`. With the systemd unit, pass them in with `LoadCredential=` (see the unit file) and restart after renewal.
+- **nginx `stream` / HAProxy TCP passthrough**: also fine. Clack is not HTTP, so do not use an HTTP reverse proxy. Terminating TLS at a proxy and forwarding plain TCP works, but then the server sees the proxy's address for rate limiting.
+
+---
+
+## 4. Invites and registration
+
+| Mode | Who can create an account |
+| --- | --- |
+| `invite_only` (default) | Holders of a valid invite code. |
+| `open` | Anyone who can reach the port (rate-limited). Avoid on the public internet. |
+| `closed` | Nobody; existing accounts still sign in. |
+
+Operator commands run against the same database. They are safe while the server runs:
+
+```sh
+clack_server --config /etc/clack/clack-server.toml --create-invite --expires 7d --max-uses 1
+clack_server --config … --list-invites            # never shows codes
+clack_server --config … --revoke-invite ABCD-EFGH-…
+clack_server --config … --reset-code alice        # one-time password reset (1 hour)
+```
+
+`--expires` takes `30m`, `24h`, `7d` or `never`. `--max-uses` takes `1..100000` or `unlimited`. The code is shown **once**, because the database keeps only a keyed hash, together with a link in the form `clack://invite/<host>:7200/<CODE>`. Fill in your public host name and share it. Pasting the link into the app's server field fills in everything.
+
+With `member_invites = true`, members can make links in the app (*Settings → Account → Copy a new invite link*, 7 days, 10 uses). Each member sees and revokes only their own. Redemption is atomic with account creation, so an invite can never be spent more often than allowed.
+
+---
+
+## 5. Backups
+
+```sh
+clack_server --config … --backup /srv/backups/clack-2026-12-09
+clack_server --verify-backup /srv/backups/clack-2026-12-09
+```
+
+`--backup` writes a consistent copy while the server runs:
+
+- the database, through the SQLite online-backup API;
+- every attachment blob, checked against its SHA-256 name;
+- the message segment logs;
+- a `MANIFEST` of SHA-256 hashes and sizes.
+
+The target must be a new or empty directory. Files are created exclusively without following symlinks and are fsync'd, and the backup is verified before the command reports success. `--verify-backup` re-hashes everything and runs SQLite's integrity check, so restore drills and off-site copies can be checked anywhere. To restore, stop the server and copy the database and the two directories back to the configured paths.
+
+Backups contain only what the server holds, and that is ciphertext. Users' identity keys live on their devices and in their OS keychains.
+
+---
+
+## 6. Monitoring
+
+With `[admin] enabled = true`, a small plain-HTTP listener (default `127.0.0.1:9200`) serves two endpoints:
+
+- `GET /healthz`: `200` with a small JSON status when the database and segment log are healthy, otherwise `503`;
+- `GET /metrics`: Prometheus text format, including `clack_up`, `clack_connections_active`, `clack_users_online`, `clack_users_total`, `clack_messages_total`, `clack_blob_bytes`, `clack_tls_enabled`, `clack_registrations_total`, `clack_invites_redeemed_total`, `clack_auth_refusals_total`, `clack_tls_handshake_failures_total`, `clack_config_reloads_total` and a `clack_fanout_latency_seconds` histogram.
+
+The listener accepts only `GET` with a small request (anything else gets 405 or 431) and has a short timeout. It exposes no secrets or user names, but keep it on loopback or a private network anyway. In Docker it stays on the container's loopback, which is where the image's `HEALTHCHECK` calls it. Set `CLACK_ADMIN_BIND` to a private address to let Prometheus scrape it.
+
+---
+
+## 7. Networking
+
+- **IPv6:** the default bind `::` is dual-stack (IPv4-mapped addresses are accepted). It falls back to `0.0.0.0` on hosts without IPv6. Clients write IPv6 literals in brackets: `[2001:db8::5]:7200`.
+- **Ports:** 7200/tcp for chat and data, and 7200/udp for the call relay (it uses the TCP port number when free, otherwise an OS-chosen port that clients learn in-band).
+- **Known limitation:** the UDP call relay is **IPv4-only** in this release. Clients reaching the hub over IPv6 can chat normally, but call setup needs IPv4 reachability to the relay.
+
+---
+
+## 8. systemd
+
+```sh
+install -Dm755 clack_server /usr/local/bin/clack_server
+install -Dm644 deploy/clack-server.toml.example /etc/clack/clack-server.toml
+install -Dm644 deploy/clack-server.service /etc/systemd/system/clack-server.service
+systemctl daemon-reload && systemctl enable --now clack-server
+journalctl -u clack-server | grep -A2 -i invite    # bootstrap invite
+```
+
+The unit runs as a `DynamicUser` with these restrictions:
+
+- `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices` and `NoNewPrivileges`;
+- an empty capability set and a `@system-service` syscall filter;
+- `MemoryDenyWriteExecute` and `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`;
+- `UMask=0077`.
+
+Its only writable path is `/var/lib/clack`. `ExecReload` sends SIGHUP.
+
+---
+
+## 9. Building the server
+
+| Target | Command |
+| --- | --- |
+| Server only, any Unix (no SDL) | `cmake -B build/server -DCLACK_SERVER_ONLY=ON -DCMAKE_BUILD_TYPE=Release && cmake --build build/server` |
+| Docker image (Alpine) | `docker build -f deploy/Dockerfile -t clack-server .` (uses the `linux-server` preset and runs the server tests) |
+| Static musl binary | `cmake --preset linux-musl-static && cmake --build --preset linux-musl-static` on Alpine |
+| macOS release (arm64) | `cmake --preset release-macos && cmake --build --preset release-macos` |
+
+The static musl preset needs static archives of SQLite, libsodium, OpenSSL and **FFmpeg** (the server re-encodes uploaded avatars to fixed sizes), which Alpine does not ship for FFmpeg. Build FFmpeg statically first or use the Docker image.
+
+---
+
+## 10. Hardening checklist
+
+- [ ] `registration = "invite_only"` (or `closed`) and the bootstrap invite used or revoked.
+- [ ] TLS configured, and clients use `tls://`.
+- [ ] Admin listener on loopback or a private network.
+- [ ] `/var/lib/clack` mode 0700, and the TLS key readable only by the server.
+- [ ] Scheduled `--backup` plus `--verify-backup` of the copies.
+- [ ] Firewall allows only 7200/tcp, 7200/udp (and 80/443 for Caddy).

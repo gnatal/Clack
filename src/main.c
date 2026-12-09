@@ -20,6 +20,7 @@
 #include "ui/text.h"
 #include "ui/theme.h"
 #include "ui/view.h"
+#include "workspaces.h"
 
 // Rich text layouts (runs for every visible message) live in the frame
 // arena next to Clay's strings.
@@ -58,7 +59,8 @@ typedef struct {
     UiText *text;
     Arena persistent;  // Lives for the whole run (Clay's memory).
     Arena frame;       // Reset after every rendered frame.
-    AppState *app;
+    Workspaces workspaces;  // Part 13: every open workspace of this window.
+    AppState *app;          // The active one (workspaces_active), refreshed each event.
     float wheel_x;
     float wheel_y;
     Uint64 last_frame_ns;
@@ -338,7 +340,8 @@ static void main_handle_event(MainCtx *m, const SDL_Event *event) {
         }
         m->app->needs_redraw = true;
     }
-    app_handle_sdl_event(m->app, event);
+    workspaces_handle_event(&m->workspaces, event, &m->frame);
+    m->app = workspaces_active(&m->workspaces);
 }
 
 static int64_t main_monotonic_ns(void) {
@@ -414,12 +417,12 @@ static int main_min_wait_ms(int current, int candidate) {
 
 static void main_run_loop(MainCtx *m) {
     m->last_frame_ns = SDL_GetTicksNS();
-    while (!m->app->should_quit) {
+    while (!workspaces_should_quit(&m->workspaces)) {
         // Pure event-driven sleep (Part 7): block indefinitely (-1) when idle
         // so the process sits at 0.0% CPU, waking immediately via SDL_PushEvent
         // when the network/storage/media threads enqueue frames or input occurs.
         int wait_ms = (m->screenshot_at_ms != 0) ? 50 : IDLE_WAIT_MS;
-        bool has_work = m->app->needs_redraw || m->app->has_backlog;
+        bool has_work = m->app->needs_redraw || workspaces_has_backlog(&m->workspaces);
         if (app_media_is_animating(m->app) || app_call_is_animating(m->app)) {
             wait_ms = main_min_wait_ms(wait_ms, PLAYBACK_WAIT_MS);
         }
@@ -452,7 +455,9 @@ static void main_run_loop(MainCtx *m) {
         // pushed by the network thread after we inspect the queue is guaranteed
         // to see g_wake_pending == false and push a fresh SDL_PushEvent.
         atomic_store(&g_wake_pending, false);
-        app_drain_events(m->app);
+        workspaces_drain(&m->workspaces);
+        workspaces_update(&m->workspaces, &m->frame);  // Rail clicks, "+", new sign-ins.
+        m->app = workspaces_active(&m->workspaces);
         bool is_animation_due = m->has_glyph_backlog || SDL_GetTicks() >= emote_due_ms ||
                                 app_call_is_animating(m->app);
         if (is_animation_due || (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms)) {
@@ -468,6 +473,8 @@ static void main_run_loop(MainCtx *m) {
 }
 
 static ErrCode main_init(MainCtx *m, AppConfig *config) {
+    // Named on the command line: that one account, as before workspaces.
+    bool is_explicit_account = config->user_name[0] != '\0' || config->has_explicit_server || config->has_explicit_db;
     if (crypto_init() != ERR_OK || !SDL_Init(SDL_INIT_VIDEO) || !TTF_Init()) {
         LOG_ERROR("initialisation failed: %s", SDL_GetError());
         return ERR_IO;
@@ -487,14 +494,15 @@ static ErrCode main_init(MainCtx *m, AppConfig *config) {
     if (err != ERR_OK) {
         return err;
     }
-    m->app = calloc(1, sizeof(*m->app));
-    if (m->app == NULL) {
-        return ERR_OUT_OF_MEMORY;
-    }
     if (config->user_name[0] != '\0') {
         LOG_INFO("local database: %s", config->db_path);
     }
-    err = app_init(m->app, config, m->renderer, main_wake_ui, NULL);
+    err = workspaces_open(&m->workspaces, config, is_explicit_account, m->window, m->renderer, main_wake_ui, NULL);
+    m->app = workspaces_active(&m->workspaces);
+    if (m->app == NULL) {
+        return (err != ERR_OK) ? err : ERR_IO;
+    }
+    workspaces_update(&m->workspaces, &m->frame);  // The rail, before the first frame.
     if (config->screenshot_path != NULL) {
         m->screenshot_at_ms = SDL_GetTicks() + SCREENSHOT_DELAY_MS;
     }
@@ -505,11 +513,8 @@ static ErrCode main_init(MainCtx *m, AppConfig *config) {
 }
 
 static void main_shutdown(MainCtx *m) {
-    if (m->app != NULL) {
-        app_shutdown(m->app);
-        free(m->app);
-        m->app = NULL;
-    }
+    workspaces_close(&m->workspaces);
+    m->app = NULL;
     SDL_DestroyCursor(m->text_cursor);
     m->text_cursor = NULL;
     SDL_DestroyCursor(m->default_cursor);

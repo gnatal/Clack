@@ -51,6 +51,10 @@ typedef enum {
     ERR_CALL_BUSY,           // Caller or callee is already in a call.
     ERR_NO_SUCH_CALL,        // Call id unknown or already ended.
     ERR_PEER_OFFLINE,        // Target peer is not currently connected.
+    // Self-hosting & workspaces (Part 13).
+    ERR_INVALID_INVITE,      // Unknown, expired, used-up or revoked invite code.
+    ERR_REGISTRATION_CLOSED, // The hub accepts no new accounts (or not this name).
+    ERR_CONFIG,              // A configuration file or value was rejected.
 } ErrCode;
 
 // Human-readable name for logs and UI notices. Never returns NULL.

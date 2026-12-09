@@ -92,13 +92,13 @@ static bool runner_start(HubRunner *r, uint32_t burst, uint32_t per_second) {
     config.is_loopback_only = true;
     config.db_path = (r->db_path != NULL) ? r->db_path : ":memory:";
     config.blob_dir = r->blob_dir;
-    config.user_rate.burst = burst;
-    config.user_rate.per_second = per_second;
+    config.live.user_rate.burst = burst;
+    config.live.user_rate.per_second = per_second;
     // Cheap Argon2id and no registration throttle: tests create many accounts.
     config.password_cost = AUTH_COST_MIN;
     config.session_ttl_ms = r->session_ttl_ms;
-    config.register_rate.burst = 1000;
-    config.register_rate.per_second = 1000;
+    config.live.register_rate.burst = 1000;
+    config.live.register_rate.per_second = 1000;
     if (hub_create(&config, &r->hub) != ERR_OK) {
         return false;
     }
@@ -377,6 +377,9 @@ static void client_on_event(Client *c, NetEvent *evt) {
     case NET_EVT_E2EE_MESSAGE:
     case NET_EVT_MEMBER_LEFT:
     case NET_EVT_SENDER_KEY:
+    case NET_EVT_WORKSPACE_INFO:
+    case NET_EVT_INVITE_LINK:
+    case NET_EVT_INVITE_LIST_DONE:
         break;
     case NET_EVT_USER:
         if (evt->data.user.user_id == c->watch_user_id) {

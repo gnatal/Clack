@@ -36,12 +36,7 @@ static int64_t app_e2ee_wall_clock_ms(void) {
 }
 
 static StrSlice app_e2ee_account_key(const AppState *state, char *buf, size_t cap) {
-    int n = snprintf(buf, cap, "%s@%s:%u", state->config.user_name, state->config.server_host,
-                     (unsigned)state->config.server_port);
-    if (n <= 0 || (size_t)n >= cap) {
-        return (StrSlice){0};
-    }
-    return str_make(buf, (size_t)n);
+    return app_account_namespace(&state->config, buf, cap);
 }
 
 static bool app_e2ee_uses_keychain(const AppState *state) {

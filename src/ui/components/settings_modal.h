@@ -14,6 +14,7 @@
 #define SETTINGS_DENSITY_ID         "SettingsDensity"
 #define SETTINGS_REDUCED_MOTION_ID  "SettingsReducedMotion"
 #define SETTINGS_LINK_UNFURL_ID     "SettingsLinkUnfurl"
+#define SETTINGS_INVITE_LINK_ID     "SettingsInviteLink"  // Part 13.
 
 // Tabbed Preferences / Settings panel (Part 11): Appearance (VS Code themes +
 // JSON importer + live syntax preview), Display (zoom, density, reduced

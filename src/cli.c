@@ -21,7 +21,7 @@ static void cli_print_usage(const char *program) {
             "welcome screen (sign in, create an account, reset a password).\n"
             "\n"
             "  --name <user>        Account name on the hub: 1-32 of A-Z a-z 0-9 . _ -\n"
-            "  --server <host:port> Hub address (default 127.0.0.1:7200)\n"
+            "  --server <host:port> Hub address (default 127.0.0.1:7200; IPv6 as [::1]:7200)\n"
             "\n"
             "Options:\n"
             "  --channel <name>     Channel to open at startup (default general)\n"
@@ -29,6 +29,8 @@ static void cli_print_usage(const char *program) {
             "                       per account and server in the user data directory)\n"
             "  --data-dir <dir>     Use this directory instead of the user data directory\n"
             "                       (history files and the remembered account)\n"
+            "  --tls                Connect with TLS 1.3 (the hub's key is still pinned)\n"
+            "  --tls-ca <file.pem>  Trust only this CA for TLS (default: system roots)\n"
             "  --font <path.ttf>    Font to use instead of the system default\n"
             "  --screenshot <file>  Render ~1.5 s, save a BMP screenshot and exit\n"
             "  --bench-frames <n>   Profiling: redraw n frames non-stop, log timings, exit\n"
@@ -89,6 +91,10 @@ static bool cli_apply_option(const char *flag, const char *value, AppConfig *con
         snprintf(config->data_dir, sizeof(config->data_dir), "%s%s", value, has_slash ? "" : "/");
         return true;
     }
+    if (strcmp(flag, "--tls-ca") == 0) {
+        config->use_tls = true;
+        return cli_copy_bounded(config->tls_ca_file, sizeof(config->tls_ca_file), value);
+    }
     if (strcmp(flag, "--font") == 0) {
         config->font_path = value;
         return true;
@@ -116,6 +122,10 @@ static bool cli_apply_switch(const char *flag, AppConfig *config) {
     }
     if (strcmp(flag, "--bench-startup") == 0) {
         config->bench_startup = true;
+        return true;
+    }
+    if (strcmp(flag, "--tls") == 0) {
+        config->use_tls = true;
         return true;
     }
     return false;

@@ -41,7 +41,7 @@ static uint64_t hub_conn_user_id(const Hub *hub, const HubConn *conn) {
 // cannot start uploads faster than it may post.
 static bool hub_blob_take_token(Hub *hub, HubConn *conn, const uint8_t *sha256) {
     HubUser *user = &hub->users[conn->user_index];
-    if (rate_bucket_take(&user->bucket, &hub->config.user_rate, link_now_ms())) {
+    if (rate_bucket_take(&user->bucket, &hub->config.live.user_rate, link_now_ms())) {
         return true;
     }
     hub_send_blob_error(conn, sha256, PROTO_ERR_RATE_LIMITED);

@@ -9,6 +9,7 @@
 #include "crypto/auth.h"
 #include "crypto/crypto.h"
 #include "net/protocol.h"
+#include "net/tls.h"
 
 // One encrypted, framed connection over a connected, non-blocking TCP socket.
 // Shared by the client transport and the hub server, so both ends run the
@@ -62,6 +63,15 @@ typedef struct {
 ErrCode link_create(int fd, CryptoRole role, ProtoDirection inbound, const LinkIdentity *identity,
                     size_t tx_capacity, int64_t now_ms, Link **out_link);
 void link_destroy(Link **link);
+// Part 13: runs the link over TLS 1.3 (the Clack handshake then happens
+// inside it). Call right after link_create, before any read or flush.
+// Takes ownership of *tls (destroyed with the link) and sets it to NULL.
+ErrCode link_attach_tls(Link *link, TlsConn **tls);
+bool link_uses_tls(const Link *link);
+// TLS already decrypted bytes the socket will not signal again: read now.
+bool link_has_buffered_rx(const Link *link);
+// TLS needs the socket writable to make progress even with no queued data.
+bool link_wants_write(const Link *link);
 
 int link_fd(const Link *link);
 bool link_is_secure(const Link *link);

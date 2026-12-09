@@ -72,6 +72,13 @@ void auth_reset_code_generate(char out_code[RESET_CODE_CHARS + 1]);
 // 100 random bits, and the hub locks the account after repeated misses.
 void auth_reset_code_hash(StrSlice code, uint8_t out_hash[AUTH_SECRET_HASH_BYTES]);
 
+// --- Workspace invite codes (Part 13) ---------------------------------------
+//
+// Same alphabet and length as reset codes (generate them with
+// auth_reset_code_generate); hashed under a separate context so the two kinds
+// of code can never be confused. The hub stores only this hash.
+void auth_invite_code_hash(StrSlice code, uint8_t out_hash[AUTH_SECRET_HASH_BYTES]);
+
 // --- Hub identity: Ed25519 ---------------------------------------------------
 //
 // The hub signs its ephemeral key-exchange key with a long-term identity key.

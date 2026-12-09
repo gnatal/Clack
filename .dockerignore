@@ -1,0 +1,10 @@
+.git
+build
+build-*
+*.db
+*.db-wal
+*.db-shm
+clack-server-blobs
+clack-server-segments
+deploy/.env
+docs

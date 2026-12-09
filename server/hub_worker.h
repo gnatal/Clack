@@ -45,6 +45,9 @@ typedef struct {
     char password[PASSWORD_MAX_BYTES + 1];
     size_t password_len;
     char hash[AUTH_PASSWORD_HASH_CHARS];  // VERIFY input, HASH output.
+    // New account through an invite (Part 13): only the code's hash.
+    bool has_invite;
+    uint8_t invite_hash[AUTH_SECRET_HASH_BYTES];
     // Avatars.
     uint8_t source_sha[ATTACH_SHA256_BYTES];
     uint8_t *bytes;  // NORMALIZE input: owned (bigbuf).

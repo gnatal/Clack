@@ -1,0 +1,84 @@
+# clack_server with Docker Compose (Part 13).
+#
+#   cd deploy && cp .env.example .env    # edit it
+#   docker compose up -d                  # plain TCP (put TLS in front yourself)
+#   docker compose --profile caddy up -d  # + Caddy obtains a Let's Encrypt cert
+#   docker compose logs clack             # the one-time bootstrap invite
+#
+# Registration defaults to invite_only. Create more invites with
+#   docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
+
+name: clack
+
+services:
+  clack:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: clack-server:latest
+    restart: unless-stopped
+    environment:
+      CLACK_WORKSPACE_NAME: ${CLACK_WORKSPACE_NAME:-Clack}
+      CLACK_REGISTRATION: ${CLACK_REGISTRATION:-invite_only}
+      CLACK_MEMBER_INVITES: ${CLACK_MEMBER_INVITES:-false}
+      CLACK_LOG_LEVEL: ${CLACK_LOG_LEVEL:-info}
+      # Empty = no TLS. With the caddy profile, point these at Caddy's files
+      # (see .env.example). The server re-reads them when Caddy renews.
+      CLACK_TLS_CERT: ${CLACK_TLS_CERT:-}
+      CLACK_TLS_KEY: ${CLACK_TLS_KEY:-}
+    ports:
+      - "7200:7200/tcp"
+      - "7200:7200/udp"
+    volumes:
+      - clack_data:/var/lib/clack
+      # Caddy's certificate store, read-only. Empty unless the profile runs.
+      - caddy_data:/certs:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+
+  # --- Optional: Caddy obtains and renews the certificate ------------------
+  # Caddy only serves a small page on 80/443; it does not proxy chat
+  # traffic. clack_server terminates TLS 1.3 itself with Caddy's files.
+
+  caddy-perms:
+    # Caddy runs as the same unprivileged uid as clack_server so the private
+    # key it writes (mode 0600) is readable by clack and nobody else.
+    profiles: [caddy]
+    image: alpine:3.21
+    command: ["chown", "-R", "10001:10001", "/data", "/config"]
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+  caddy:
+    profiles: [caddy]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    user: "10001:10001"
+    depends_on:
+      caddy-perms:
+        condition: service_completed_successfully
+    environment:
+      CLACK_DOMAIN: ${CLACK_DOMAIN:-}   # Required with this profile (.env).
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    # Non-root and no capabilities: let this network namespace bind 80/443.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  clack_data:
+  caddy_data:
+  caddy_config:

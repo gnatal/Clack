@@ -149,6 +149,7 @@ static void hub_accept_chat(Hub *hub, HubConn *conn, int32_t index, uint64_t ses
     conn->session_id = session_id;
     conn->boot_phase = BOOT_USERS;
     conn->boot_i = 0;
+    hub_send_workspace_info(hub, conn);  // v12: name and policy before WELCOME.
     Packet welcome = {0};
     welcome.type = PACKET_WELCOME;
     welcome.data.welcome.user_id = user->id;
@@ -177,8 +178,12 @@ static void hub_accept_with_password(Hub *hub, HubConn *conn, int32_t index) {
     crypto_wipe(token, sizeof(token));
 }
 
-static void hub_refuse(HubConn *conn, ErrCode err) {
-    LOG_INFO("auth refused: %s", err_str(err));
+static void hub_refuse(Hub *hub, HubConn *conn, ErrCode err) {
+    LOG_INFO("auth refused: %s", err_str(err));  // Never the name, password or invite.
+    hub->metrics.auth_refusals_total++;
+    if (err == ERR_INVALID_INVITE || err == ERR_REGISTRATION_CLOSED) {
+        hub_send_workspace_info(hub, conn);  // Tells the client what this hub wants.
+    }
     hub_send_error(conn, proto_error_from_err(err), 0);
     hub_close_conn_later(conn, err);  // After a best-effort flush.
 }
@@ -293,7 +298,7 @@ static ErrCode hub_handle_data_auth(Hub *hub, HubConn *conn, const Packet *p) {
         err = ERR_LIMIT_REACHED;
     }
     if (err != ERR_OK) {
-        hub_refuse(conn, err);
+        hub_refuse(hub, conn, err);
         return ERR_OK;
     }
     conn->user_index = index;
@@ -321,6 +326,11 @@ static ErrCode hub_submit_password_job(Hub *hub, HubConn *conn, const Packet *p,
     job.cost = hub->config.password_cost;
     memcpy(job.password, p->data.auth.password.ptr, p->data.auth.password.len);
     job.password_len = p->data.auth.password.len;
+    if (type == HUB_JOB_HASH_PASSWORD && user_id == 0 && p->data.auth.has_invite) {
+        // Only the hash travels with the job; it is spent with the insert.
+        job.has_invite = true;
+        auth_invite_code_hash(str_make(p->data.auth.invite_code, PROTO_INVITE_CODE_CHARS), job.invite_hash);
+    }
     ErrCode err = ERR_OK;
     if (type == HUB_JOB_VERIFY_PASSWORD) {
         bool has = false;
@@ -375,8 +385,13 @@ static ErrCode hub_start_register(Hub *hub, HubConn *conn, const Packet *p) {
     if (hub->user_count >= HUB_MAX_USERS) {
         return ERR_LIMIT_REACHED;
     }
-    if (!rate_bucket_take(&hub->register_bucket, &hub->config.register_rate, link_now_ms())) {
+    // The token is taken first so invite guessing is rate limited too.
+    if (!rate_bucket_take(&hub->register_bucket, &hub->config.live.register_rate, link_now_ms())) {
         return ERR_RATE_LIMITED;
+    }
+    ErrCode err = hub_check_registration(hub, p->data.auth.name, p->data.auth.has_invite, p->data.auth.invite_code);
+    if (err != ERR_OK) {
+        return err;
     }
     return hub_submit_password_job(hub, conn, p, HUB_JOB_HASH_PASSWORD, 0);
 }
@@ -428,7 +443,7 @@ ErrCode hub_handle_auth(Hub *hub, HubConn *conn, const Packet *p) {
         break;
     }
     if (err != ERR_OK) {
-        hub_refuse(conn, err);
+        hub_refuse(hub, conn, err);
     }
     return ERR_OK;  // Refusals close the connection themselves.
 }
@@ -436,6 +451,33 @@ ErrCode hub_handle_auth(Hub *hub, HubConn *conn, const Packet *p) {
 // ===========================================================================
 // Worker results
 // ===========================================================================
+
+// The user row and the invite use commit together: a full invite or a
+// failed insert leaves neither behind.
+static ErrCode hub_insert_account_row(Hub *hub, const HubJob *job, StrSlice name, const uint8_t *unusable,
+                                      int64_t now, uint64_t *out_id) {
+    ErrCode err = sdb_begin(hub->db);
+    if (err != ERR_OK) {
+        return err;
+    }
+    err = sdb_insert_user(hub->db, name, unusable, job->hash, now, out_id);
+    if (err == ERR_OK && job->has_invite) {
+        bool is_redeemed = false;
+        err = sdb_redeem_invite(hub->db, job->invite_hash, *out_id, now, &is_redeemed);
+        err = (err == ERR_OK && !is_redeemed) ? ERR_INVALID_INVITE : err;
+    }
+    if (err == ERR_OK) {
+        err = sdb_commit(hub->db);
+    }
+    if (err != ERR_OK) {
+        sdb_rollback(hub->db);
+        return err;
+    }
+    if (job->has_invite) {
+        hub->metrics.invites_redeemed_total++;
+    }
+    return ERR_OK;
+}
 
 // Creates the account (its token_hash column is random: unusable) and
 // joins it to #general.
@@ -448,13 +490,14 @@ static ErrCode hub_create_account(Hub *hub, const HubJob *job, int32_t *out_inde
     crypto_random_bytes(unusable, sizeof(unusable));
     int64_t now = hub_wall_clock_ms();
     uint64_t id = 0;
-    ErrCode err = sdb_insert_user(hub->db, name, unusable, job->hash, now, &id);
+    ErrCode err = hub_insert_account_row(hub, job, name, unusable, now, &id);
     if (err == ERR_OK) {
         err = hub_append_user(hub, id, name, unusable, out_index);
     }
     if (err != ERR_OK) {
         return err;
     }
+    hub->metrics.registrations_total++;
     hub->users[*out_index].has_password = true;
     hub->users[*out_index].profile.revision = 1;
     int32_t general = hub_find_channel_by_name(hub, str_from_cstr(HUB_DEFAULT_CHANNEL));
@@ -566,7 +609,7 @@ void hub_auth_on_result(Hub *hub, HubJob *job) {
         break;
     }
     if (err != ERR_OK) {
-        hub_refuse(conn, err);
+        hub_refuse(hub, conn, err);
         return;
     }
     hub_accept_with_password(hub, conn, index);

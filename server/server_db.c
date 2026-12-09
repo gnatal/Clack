@@ -11,7 +11,7 @@
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 10
+#define SDB_SCHEMA_VERSION 11
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -224,6 +224,28 @@ static const char *const SDB_SCHEMA_V10 =
     "CREATE INDEX message_meta_by_target ON message_meta(target_message_id);"
     "PRAGMA user_version = 10;";
 
+// Part 13 (protocol v12): workspace invite codes. Only a domain-separated
+// BLAKE2b hash of each code is stored (like reset codes): a leaked database
+// yields no usable invites. creator_id 0 = the operator (CLI).
+static const char *const SDB_SCHEMA_V11 =
+    "CREATE TABLE invites ("
+    "  id            INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "  code_hash     BLOB NOT NULL UNIQUE,"
+    "  creator_id    INTEGER NOT NULL DEFAULT 0,"
+    "  created_at_ms INTEGER NOT NULL,"
+    "  expires_at_ms INTEGER NOT NULL DEFAULT 0,"
+    "  max_uses      INTEGER NOT NULL DEFAULT 0,"
+    "  uses_count    INTEGER NOT NULL DEFAULT 0,"
+    "  revoked       INTEGER NOT NULL DEFAULT 0"
+    ");"
+    "CREATE INDEX invites_by_creator ON invites(creator_id, id);"
+    "CREATE TABLE invite_redemptions ("
+    "  invite_id      INTEGER NOT NULL REFERENCES invites(id),"
+    "  user_id        INTEGER NOT NULL REFERENCES users(id),"
+    "  redeemed_at_ms INTEGER NOT NULL"
+    ");"
+    "PRAGMA user_version = 11;";
+
 
 static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LOAD_USERS] =
@@ -376,6 +398,30 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
         "    SELECT 1 FROM message_meta t WHERE t.message_id = m.target_message_id AND t.deleted = 1"
         "  ))"
         ") LIMIT 1;",
+    // --- Part 13 (protocol v12): invites ---
+    [SDB_STMT_INSERT_INVITE] =
+        "INSERT INTO invites (code_hash, creator_id, created_at_ms, expires_at_ms, max_uses)"
+        " VALUES (?1, ?2, ?3, ?4, ?5);",
+    [SDB_STMT_FIND_INVITE] =
+        "SELECT id, code_hash, creator_id, created_at_ms, expires_at_ms, max_uses, uses_count, revoked"
+        " FROM invites WHERE code_hash = ?1;",
+    // One statement: SQLite applies it atomically, so two registrations can
+    // never both take the last use of an invite.
+    [SDB_STMT_REDEEM_INVITE] =
+        "UPDATE invites SET uses_count = uses_count + 1"
+        " WHERE code_hash = ?1 AND revoked = 0 AND (expires_at_ms = 0 OR expires_at_ms > ?2)"
+        " AND (max_uses = 0 OR uses_count < max_uses);",
+    [SDB_STMT_INSERT_REDEMPTION] =
+        "INSERT INTO invite_redemptions (invite_id, user_id, redeemed_at_ms) VALUES (?1, ?2, ?3);",
+    [SDB_STMT_REVOKE_INVITE] =
+        "UPDATE invites SET revoked = 1 WHERE id = ?1 AND (?2 = 0 OR creator_id = ?2);",
+    [SDB_STMT_REVOKE_INVITE_BY_HASH] = "UPDATE invites SET revoked = 1 WHERE code_hash = ?1;",
+    [SDB_STMT_LIST_INVITES] =
+        "SELECT id, code_hash, creator_id, created_at_ms, expires_at_ms, max_uses, uses_count, revoked"
+        " FROM invites WHERE (?1 = 0 OR creator_id = ?1) AND id > ?2 ORDER BY id LIMIT ?3;",
+    [SDB_STMT_COUNT_USERS] = "SELECT COUNT(*) FROM users;",
+    [SDB_STMT_PING] = "SELECT 1;",
+    [SDB_STMT_BLOB_TOTALS] = "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM blobs;",
 };
 
 
@@ -453,6 +499,9 @@ static ErrCode sdb_migrate(ServerDb *db) {
     }
     if (err == ERR_OK && version < 10) {
         err = sdb_migrate_step(db, SDB_SCHEMA_V10);
+    }
+    if (err == ERR_OK && version < 11) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V11);
     }
     return err;
 }

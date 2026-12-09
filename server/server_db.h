@@ -261,4 +261,54 @@ ErrCode sdb_mark_message_deleted(ServerDb *db, uint64_t target_message_id);
 // so the hub stops serving old ciphertext on sync.
 ErrCode sdb_record_is_redacted(ServerDb *db, uint64_t message_id, bool *out_redacted);
 
+// --- Part 13 (protocol v12): workspace invites (server_db_invite.c) ---------
+#define SDB_INVITE_HASH_BYTES 32u
+
+typedef struct {
+    uint64_t id;
+    uint8_t code_hash[SDB_INVITE_HASH_BYTES];
+    uint64_t creator_id;   // 0 = operator (CLI).
+    int64_t created_at_ms;
+    int64_t expires_at_ms; // 0 = never.
+    uint32_t max_uses;     // 0 = unlimited.
+    uint32_t uses_count;
+    bool is_revoked;
+} SdbInvite;
+
+// Return false to stop early. Rows arrive in ascending id order.
+typedef bool (*SdbInviteVisitor)(const SdbInvite *invite, void *userdata);
+
+// Usable = not revoked, not expired at now_ms, and not used up.
+bool sdb_invite_is_usable(const SdbInvite *invite, int64_t now_ms);
+ErrCode sdb_insert_invite(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], uint64_t creator_id,
+                          int64_t now_ms, int64_t expires_at_ms, uint32_t max_uses, uint64_t *out_id);
+// *out_found false when no invite has this hash. The stored hash is compared
+// in constant time before a row counts as found.
+ErrCode sdb_find_invite(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], bool *out_found,
+                        SdbInvite *out_invite);
+// Spends one use if (and only if) the invite is usable at now_ms, in a single
+// atomic statement; records who redeemed it. *out_redeemed false otherwise.
+ErrCode sdb_redeem_invite(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], uint64_t user_id,
+                          int64_t now_ms, bool *out_redeemed);
+// creator_id 0: any invite (operator). Otherwise only that creator's.
+ErrCode sdb_revoke_invite(ServerDb *db, uint64_t invite_id, uint64_t creator_id, bool *out_found);
+ErrCode sdb_revoke_invite_by_hash(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], bool *out_found);
+// creator_id 0: every invite. At most `limit` rows with id > after_id.
+ErrCode sdb_visit_invites(ServerDb *db, uint64_t creator_id, uint64_t after_id, uint32_t limit,
+                          SdbInviteVisitor visit, void *userdata);
+ErrCode sdb_count_users(ServerDb *db, uint64_t *out_count);
+// Stored blobs and their total size (/metrics).
+ErrCode sdb_blob_totals(ServerDb *db, uint64_t *out_files, uint64_t *out_bytes);
+// Health check (/healthz): the database answers a trivial query.
+ErrCode sdb_ping(ServerDb *db);
+// Groups several writes atomically (only compile-time constant SQL inside).
+ErrCode sdb_begin(ServerDb *db);
+ErrCode sdb_commit(ServerDb *db);
+void sdb_rollback(ServerDb *db);
+// The underlying file path is needed by --backup; NULL for ":memory:".
+// Online snapshot of the whole database into dest_path (SQLite backup API).
+ErrCode sdb_backup_to(ServerDb *db, const char *dest_path);
+// PRAGMA integrity_check on a database file, opened read-only.
+ErrCode sdb_check_integrity(const char *path);
+
 #endif

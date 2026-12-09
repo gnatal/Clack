@@ -1,0 +1,246 @@
+// Part 13: clack_server configuration (server/config.c): the strict TOML
+// subset, precedence (flags > CLACK_* env > TOML > defaults), and the
+// hostile-input limits.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "config.h"
+#include "test_util.h"
+
+static ErrCode toml(const char *text, ServerConfig *c) {
+    char error[CONFIG_MAX_ERROR_BYTES] = {0};
+    server_config_defaults(c);
+    return server_config_apply_toml(str_from_cstr(text), c, error);
+}
+
+static void test_defaults_are_safe(void) {
+    ServerConfig c;
+    server_config_defaults(&c);
+    CHECK(c.live.registration == PROTO_REGISTRATION_INVITE_ONLY);  // Not open by default.
+    CHECK(!c.has_admin_listener);
+    CHECK(c.port == CONFIG_DEFAULT_PORT);
+    CHECK(c.live.tls_cert_path[0] == '\0');
+    CHECK(strcmp(c.workspace_name, "Clack") == 0);
+}
+
+static void test_valid_file(void) {
+    const char *text =
+        "# Example\n"
+        "[server]\n"
+        "bind = \"[::]\"   # dual-stack\n"
+        "port = 7300\n"
+        "\n"
+        "[workspace]\n"
+        "name = \"Acme \\\"Corp\\\"\"\n"
+        "registration = \"open\"\n"
+        "member_invites = true\n"
+        "handle_suffixes = [\".acme\", '-ops']\n"
+        "[admin]\n"
+        "port = 9300\n"
+        "[tls]\n"
+        "cert = '/etc/clack/fullchain.pem'\n"
+        "key = \"/etc/clack/privkey.pem\"\n"
+        "[storage]\n"
+        "db = \"/var/lib/clack/clack-server.db\"\n"
+        "max_segment_bytes = 1048576\n"
+        "[limits]\n"
+        "rate_burst = 50\r\n"
+        "register_per_sec = 3\n"
+        "[log]\n"
+        "level = \"warn\"\n";
+    ServerConfig c;
+    CHECK(toml(text, &c) == ERR_OK);
+    CHECK(strcmp(c.bind_host, "::") == 0 && c.port == 7300);
+    CHECK(strcmp(c.workspace_name, "Acme \"Corp\"") == 0);
+    CHECK(c.live.registration == PROTO_REGISTRATION_OPEN && c.live.allow_member_invites);
+    CHECK(c.live.handle_suffix_count == 2 && strcmp(c.live.handle_suffixes[1], "-ops") == 0);
+    CHECK(c.has_admin_listener && c.admin_port == 9300);
+    CHECK(strcmp(c.live.tls_cert_path, "/etc/clack/fullchain.pem") == 0);
+    CHECK(c.max_segment_bytes == 1048576u && c.live.user_rate.burst == 50u);
+    CHECK(c.live.register_rate.per_second == 3u && c.log_level == LOG_LEVEL_WARN);
+}
+
+static void test_rejects_hostile_or_mistyped(void) {
+    ServerConfig c;
+    const char *bad[] = {
+        "[server]\nprot = 7200\n",                 // Unknown key (typo).
+        "[sever]\nport = 7200\n",                  // Unknown section.
+        "port = 7200\n",                           // Key outside a section.
+        "[server]\nport = 7200\nport = 7201\n",    // Duplicate key.
+        "[server]\n[server]\n",                    // Duplicate section.
+        "[server]\nport = \"7200\"\n",             // Wrong type.
+        "[server]\nport = 70000\n",                // Out of range.
+        "[server]\nport = -1\n",
+        "[server]\nport = 0x1C20\n",
+        "[server]\nport = 7200 extra\n",           // Trailing junk.
+        "[server]\nbind = \"a/b\"\n",              // Not a host.
+        "[server]\nbind = \"unterminated\n",
+        "[workspace]\nregistration = \"anyone\"\n",
+        "[workspace]\nmember_invites = yes\n",     // TOML booleans only.
+        "[workspace]\nname = \"bad\\x\"\n",        // Unknown escape.
+        "[workspace]\nname = \"\"\n",
+        "[workspace]\nhandle_suffixes = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\"]\n",
+        "[workspace]\nhandle_suffixes = [\"../x\"]\n",
+        "[storage]\nmax_segment_bytes = 12\n",
+        "[limits]\nrate_burst = 0\n",
+        "[log]\nlevel = \"loud\"\n",
+        "[[server]]\n",
+        "[server]\nport = 99999999999999999999999\n",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        ErrCode err = toml(bad[i], &c);
+        if (err != ERR_CONFIG) {
+            fprintf(stderr, "    accepted case %zu\n", i);
+        }
+        CHECK(err == ERR_CONFIG);
+    }
+    // Invalid UTF-8 and control characters inside strings.
+    CHECK(toml("[workspace]\nname = \"\xff\xfe\"\n", &c) == ERR_CONFIG);
+    CHECK(toml("[workspace]\nname = \"a\x01" "b\"\n", &c) == ERR_CONFIG);
+    // An over-long line.
+    char long_line[CONFIG_MAX_LINE_BYTES + 64];
+    memset(long_line, '#', sizeof(long_line) - 1);
+    long_line[sizeof(long_line) - 1] = '\0';
+    CHECK(toml(long_line, &c) == ERR_CONFIG);
+    // An oversized file is refused before parsing.
+    size_t big = CONFIG_MAX_FILE_BYTES + 2u;
+    char *huge = malloc(big);
+    CHECK(huge != NULL);
+    if (huge != NULL) {
+        memset(huge, '\n', big - 1);
+        huge[big - 1] = '\0';
+        CHECK(toml(huge, &c) == ERR_CONFIG);
+        free(huge);
+    }
+}
+
+static void test_error_never_echoes_values(void) {
+    ServerConfig c;
+    server_config_defaults(&c);
+    char error[CONFIG_MAX_ERROR_BYTES] = {0};
+    const char *text = "[tls]\nkey = \"/secret/SHOULD_NOT_APPEAR\x01\"\n";
+    CHECK(server_config_apply_toml(str_from_cstr(text), &c, error) == ERR_CONFIG);
+    CHECK(strstr(error, "SHOULD_NOT_APPEAR") == NULL);
+    CHECK(strstr(error, "line 2") != NULL);
+}
+
+static void test_precedence(void) {
+    char dir[] = "/tmp/clack-config-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL);
+    char path[128];
+    snprintf(path, sizeof(path), "%s/clack-server.toml", dir);
+    FILE *f = fopen(path, "w");
+    CHECK(f != NULL);
+    if (f == NULL) {
+        return;
+    }
+    fputs("[server]\nport = 7001\n[workspace]\nname = \"From TOML\"\nregistration = \"closed\"\n"
+          "[limits]\nrate_burst = 11\n",
+          f);
+    fclose(f);
+    setenv("CLACK_PORT", "7002", 1);
+    setenv("CLACK_WORKSPACE_NAME", "From Env", 1);
+    char *argv[] = {"--port", "7003", "--local"};
+    ServerConfigSource source = {.argc = 3, .argv = argv, .toml_path = path};
+    ServerConfig c;
+    char error[CONFIG_MAX_ERROR_BYTES] = {0};
+    CHECK(server_config_load(&source, &c, error) == ERR_OK);
+    CHECK(c.port == 7003);                                  // Flag beats env and TOML.
+    CHECK(strcmp(c.workspace_name, "From Env") == 0);       // Env beats TOML.
+    CHECK(c.live.registration == PROTO_REGISTRATION_CLOSED); // TOML beats defaults.
+    CHECK(c.live.user_rate.burst == 11u && c.is_loopback_only);
+
+    // Malformed environment values are errors, not silently ignored.
+    setenv("CLACK_PORT", "seven", 1);
+    CHECK(server_config_load(&source, &c, error) == ERR_CONFIG);
+    // Empty means unset (compose pass-through): the TOML value stands.
+    setenv("CLACK_PORT", "", 1);
+    setenv("CLACK_REGISTRATION", "", 1);
+    ServerConfigSource no_flags = {.argc = 0, .argv = NULL, .toml_path = path};
+    CHECK(server_config_load(&no_flags, &c, error) == ERR_OK);
+    CHECK(c.port == 7001 && c.live.registration == PROTO_REGISTRATION_CLOSED);
+    unsetenv("CLACK_REGISTRATION");
+    unsetenv("CLACK_PORT");
+    unsetenv("CLACK_WORKSPACE_NAME");
+
+    char *bad_flag[] = {"--prot", "1"};
+    ServerConfigSource bad = {.argc = 2, .argv = bad_flag, .toml_path = NULL};
+    CHECK(server_config_load(&bad, &c, error) == ERR_CONFIG);
+    char *half_tls[] = {"--tls-cert", "/x.pem"};
+    ServerConfigSource half = {.argc = 2, .argv = half_tls, .toml_path = NULL};
+    CHECK(server_config_load(&half, &c, error) == ERR_CONFIG);  // Cert without key.
+    ServerConfigSource missing = {.argc = 0, .argv = NULL, .toml_path = "/nonexistent/clack.toml"};
+    CHECK(server_config_load(&missing, &c, error) == ERR_CONFIG);
+    unlink(path);
+    rmdir(dir);
+}
+
+static void test_reload_returns_live_settings(void) {
+    char *argv[] = {"--registration", "open", "--rate-burst", "77"};
+    ServerConfigSource source = {.argc = 4, .argv = argv, .toml_path = NULL};
+    HubLiveSettings live = {0};
+    CHECK(server_config_reload(&source, &live) == ERR_OK);
+    CHECK(live.registration == PROTO_REGISTRATION_OPEN && live.user_rate.burst == 77u);
+    char *bad[] = {"--registration", "wide-open"};
+    ServerConfigSource bad_source = {.argc = 2, .argv = bad, .toml_path = NULL};
+    HubLiveSettings untouched = live;
+    CHECK(server_config_reload(&bad_source, &untouched) == ERR_CONFIG);
+    CHECK(untouched.registration == PROTO_REGISTRATION_OPEN);  // Kept on error.
+}
+
+static void test_invite_option_parsers(void) {
+    uint64_t ms = 1;
+    CHECK(server_config_parse_duration_ms(str_from_cstr("24h"), &ms) && ms == 86400000ull);
+    CHECK(server_config_parse_duration_ms(str_from_cstr("7d"), &ms) && ms == 7ull * 86400000ull);
+    CHECK(server_config_parse_duration_ms(str_from_cstr("never"), &ms) && ms == 0);
+    CHECK(server_config_parse_duration_ms(str_from_cstr("30m"), &ms) && ms == 1800000ull);
+    CHECK(!server_config_parse_duration_ms(str_from_cstr("0h"), &ms));
+    CHECK(!server_config_parse_duration_ms(str_from_cstr("400d"), &ms));  // Over the cap.
+    CHECK(!server_config_parse_duration_ms(str_from_cstr("99999999999999999d"), &ms));
+    CHECK(!server_config_parse_duration_ms(str_from_cstr("7w"), &ms));
+    CHECK(!server_config_parse_duration_ms(str_from_cstr("h"), &ms));
+    uint32_t uses = 5;
+    CHECK(server_config_parse_max_uses(str_from_cstr("1"), &uses) && uses == 1);
+    CHECK(server_config_parse_max_uses(str_from_cstr("10"), &uses) && uses == 10);
+    CHECK(server_config_parse_max_uses(str_from_cstr("unlimited"), &uses) && uses == 0);
+    CHECK(!server_config_parse_max_uses(str_from_cstr("0"), &uses));
+    CHECK(!server_config_parse_max_uses(str_from_cstr("100001"), &uses));
+    CHECK(!server_config_parse_max_uses(str_from_cstr("-1"), &uses));
+}
+
+static void test_hub_config_view(void) {
+    ServerConfig c;
+    server_config_defaults(&c);
+    HubConfig h = {0};
+    server_config_to_hub(&c, &h);
+    CHECK(h.bind_host == NULL && h.admin_host == NULL);  // "" means the defaults.
+    CHECK(h.db_path == c.db_path && h.live.registration == PROTO_REGISTRATION_INVITE_ONLY);
+}
+
+// The shipped deploy/clack-server.toml.example must parse and stay invite-only.
+static void test_shipped_example(void) {
+    ServerConfigSource source = {.argc = 0, .argv = NULL, .toml_path = CLACK_DEPLOY_DIR "/clack-server.toml.example"};
+    ServerConfig c;
+    char error[CONFIG_MAX_ERROR_BYTES] = {0};
+    CHECK(server_config_load(&source, &c, error) == ERR_OK);
+    CHECK(c.live.registration == PROTO_REGISTRATION_INVITE_ONLY);
+    CHECK(!c.live.allow_member_invites && c.live.tls_cert_path[0] == '\0');
+    CHECK(c.has_admin_listener && strcmp(c.admin_host, "127.0.0.1") == 0);
+    CHECK(strcmp(c.bind_host, "::") == 0 && c.port == CONFIG_DEFAULT_PORT);
+}
+
+int main(void) {
+    RUN_TEST(test_defaults_are_safe);
+    RUN_TEST(test_valid_file);
+    RUN_TEST(test_rejects_hostile_or_mistyped);
+    RUN_TEST(test_error_never_echoes_values);
+    RUN_TEST(test_precedence);
+    RUN_TEST(test_reload_returns_live_settings);
+    RUN_TEST(test_invite_option_parsers);
+    RUN_TEST(test_hub_config_view);
+    RUN_TEST(test_shipped_example);
+    return test_finish("server_config");
+}

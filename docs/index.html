@@ -39,7 +39,7 @@
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <p class="pill">Part 11 done · VS Code themes, JSON import &amp; self-hosted Slack parity · macOS</p>
+        <p class="pill">Part 13 done · Self-hosting kit, invite links &amp; multi-workspace client · macOS</p>
         <h1>Slack-class team chat. VS Code themes. Self-hosted in C.</h1>
         <p class="lede">
           Clack is a native desktop chat app written in C11 with SDL3, designed for full Slack functionality with two
@@ -320,6 +320,24 @@
         <h2>What works today</h2>
         <div class="grid">
           <article class="card">
+            <h3>Many workspaces, one window</h3>
+            <p>
+              An activity bar keeps up to nine self-hosted workspaces side by side, with unread badges and
+              connection dots. Switch with <kbd>Cmd/Ctrl+1</kbd>&ndash;<kbd>9</kbd>. Each workspace has its own
+              connection, encrypted cache, keys and search index, and nothing crosses between them. Paste a
+              <code>clack://invite/&hellip;</code> link to join.
+            </p>
+          </article>
+          <article class="card">
+            <h3>A production self-hosting kit</h3>
+            <p>
+              One binary, one TOML file (plus <code>CLACK_*</code> env and flags, reloaded on <code>SIGHUP</code>).
+              Native TLS 1.3, dual-stack IPv6, <code>/healthz</code> and Prometheus <code>/metrics</code>, and
+              hot, hash-verified <code>--backup</code>. It ships as a non-root Docker image, Compose with an
+              optional Caddy certificate profile, and a hardened <code>systemd</code> unit.
+            </p>
+          </article>
+          <article class="card">
             <h3>VS Code themes &amp; JSON import</h3>
             <p>
               Switch live between 12 built-in VS Code themes (Dark+, Light+, One Dark Pro, Monokai, Dracula, Solarized,
@@ -520,8 +538,12 @@
           <li><strong>Hardened VS Code theme importer.</strong> Custom <code>*-color-theme.json</code> files are
             capped at 512&nbsp;KiB, validated as UTF-8, parsed with a strict 32-level nesting bound, saved under
             sanitized alphanumeric IDs, and covered by a dedicated fuzz target (<code>fuzz_theme_json</code>).</li>
+          <li><strong>Invite-only by default.</strong> A new server accepts accounts only with an invite code:
+            single- or multi-use, expiring and revocable. Codes are stored only as keyed hashes and redeemed in the
+            same transaction that creates the account, so a code can't be spent twice. The TOML parser rejects
+            unknown keys, caps file and line sizes, and never echoes a value in its errors.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 46 test suites, plus
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 50 test suites, plus
             3 fuzz targets for the protocol, media, and theme JSON parsers.</li>
         </ul>
       </div>
@@ -601,19 +623,26 @@
               live text zoom, Comfortable/Compact density, Reduced Motion, color emoji in names, and full UAX #9
               character-level bidi layout.</p>
           </li>
-          <li class="step step--next">
-            <span class="step__tag">Next</span>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
             <h3>Part 12 · Messaging core (threads, edit/delete, markdown &amp; links)</h3>
             <p>E2EE threads with a side panel and Threads view, author-authenticated edit and delete tombstones,
               multi-line composer with formatting toolbar, Markdown and VS Code syntax-highlighted code blocks,
               clickable links with opt-in unfurling, persistent drafts, and offline compose queue.</p>
           </li>
-          <li class="step">
-            <span class="step__tag">Planned</span>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
             <h3>Part 13 · Production self-hosting kit &amp; multi-workspace client</h3>
             <p><code>clack-server.toml</code> config with <code>SIGHUP</code> reload, native TLS 1.3 &amp; IPv6
-              dual-stack, Docker Compose &amp; <code>systemd</code> packaging, workspace invite links, and a VS
-              Code-style Activity Bar switcher to connect to multiple self-hosted hubs simultaneously.</p>
+              dual-stack, health and Prometheus endpoints, hot verified backups, Docker Compose &amp;
+              <code>systemd</code> packaging, invite-only registration with invite links, and an Activity Bar to
+              stay connected to several self-hosted workspaces at once.</p>
+          </li>
+          <li class="step step--next">
+            <span class="step__tag">Next</span>
+            <h3>Part 14 · Messaging productivity</h3>
+            <p>Pins, Later, reminders, scheduled messages, forward and quote, <code>clack://</code> permalinks, mark
+              as unread with a "new messages" divider, typing indicators and read receipts.</p>
           </li>
         </ol>
 
@@ -667,7 +696,7 @@ cmake --build --preset release</code></pre>
         </div>
         <div class="code">
           <p class="code__label">Start a hub and two users (three terminals)</p>
-<pre><code>./build/release/clack_server --port 7200 --local
+<pre><code>./build/release/clack_server --port 7200 --local --registration open
 
 ./build/release/clack
 ./build/release/clack --data-dir /tmp/clack-bob   # a second user on the same machine</code></pre>
@@ -683,6 +712,19 @@ cmake --build --preset release</code></pre>
           and <strong>Audio/Cam</strong> in the header to start calls, choose devices and toggle Relay-Only privacy.
           <strong>Search</strong> (<kbd>Cmd/Ctrl+F</kbd>) and <strong>Members</strong> in the header search your
           history and let you leave a channel or, as its creator, remove someone.
+        </p>
+        <div class="code">
+          <p class="code__label">Run a real workspace (invite-only, TLS via Caddy)</p>
+<pre><code>cd deploy &amp;&amp; cp .env.example .env      # set CLACK_DOMAIN and the TLS paths
+docker compose --profile caddy up -d
+docker compose logs clack                # one-time bootstrap invite
+docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1</code></pre>
+        </div>
+        <p class="fineprint">
+          Paste the printed <code>clack://invite/&hellip;</code> link into the app's server field, and the server,
+          TLS and invite fields fill themselves. A hardened <code>systemd</code> unit and a commented
+          <code>clack-server.toml.example</code> live next to the Compose file. See the
+          <a href="https://github.com/gnatal/Clack/blob/main/documentation/self_hosting.md">self-hosting guide</a>.
         </p>
         <p class="fineprint">
           To chat across a LAN, start the hub without <code>--local</code> and connect to its IP address. On
@@ -708,6 +750,8 @@ cmake --build --preset release</code></pre>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/e2ee_protocol.md">E2EE protocol</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/sender_keys.md">Sender Keys &amp; search</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/theming.md">VS Code themes</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/self_hosting.md">Self-hosting</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v12.md">Protocol v12</a>
         <a href="https://github.com/gnatal/Clack/blob/main/roadmap.md">Roadmap</a>
         <a href="https://github.com/gnatal/Clack">Source</a>
       </nav>

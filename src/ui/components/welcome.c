@@ -18,12 +18,13 @@ typedef struct {
 
 static WelcomeField welcome_field_text(AuthField kind) {
     switch (kind) {
-    case AUTH_FIELD_SERVER:       return (WelcomeField){"Server", "host:port, e.g. chat.example.org:7200"};
+    case AUTH_FIELD_SERVER:       return (WelcomeField){"Server", "host:port, [v6]:port, tls://... or a clack://invite link"};
     case AUTH_FIELD_NAME:         return (WelcomeField){"User name", "e.g. alice"};
     case AUTH_FIELD_PASSWORD:     return (WelcomeField){"Password", "8 or more characters"};
     case AUTH_FIELD_CONFIRM:      return (WelcomeField){"Confirm password", "the same password again"};
     case AUTH_FIELD_RESET_CODE:   return (WelcomeField){"Reset code", "XXXXX-XXXXX-XXXXX-XXXXX"};
     case AUTH_FIELD_NEW_PASSWORD: return (WelcomeField){"New password", "8 or more characters"};
+    case AUTH_FIELD_INVITE:       return (WelcomeField){"Invite code (if the server asks)", "XXXXX-XXXXX-XXXXX-XXXXX"};
     }
     return (WelcomeField){"", ""};
 }
@@ -124,8 +125,9 @@ static StrSlice welcome_status(const AppState *state, Arena *frame) {
         return (StrSlice){0};
     }
     if (state->conn_status == CONN_STATUS_CONNECTING) {
-        return ui_frame_format(frame, "Connecting to %s:%u...", state->config.server_host,
-                               (unsigned)state->config.server_port);
+        char server[ACCOUNT_ENDPOINT_MAX_BYTES];
+        app_server_label(&state->config, server, sizeof(server));
+        return ui_frame_format(frame, "Connecting to %s...", server);
     }
     switch (state->auth_mode) {
     case AUTH_MODE_SIGN_IN:  return str_from_cstr("Signing in...");

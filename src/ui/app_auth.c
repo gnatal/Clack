@@ -28,6 +28,7 @@
 #include "crypto/crypto.h"
 #include "crypto/keychain.h"
 #include "ui/account_file.h"
+#include "ui/workspace.h"
 #include "ui/app_internal.h"
 
 // ===========================================================================
@@ -36,12 +37,7 @@
 
 // One keychain item per account and server: "alice@chat.example:7200".
 static StrSlice app_auth_account_key(const AppState *state, char *buf, size_t cap) {
-    int n = snprintf(buf, cap, "%s@%s:%u", state->config.user_name, state->config.server_host,
-                     (unsigned)state->config.server_port);
-    if (n <= 0 || (size_t)n >= cap) {
-        return (StrSlice){0};
-    }
-    return str_make(buf, (size_t)n);
+    return app_account_namespace(&state->config, buf, cap);
 }
 
 static bool app_auth_uses_keychain(const AppState *state) {
@@ -108,8 +104,7 @@ static void app_auth_forget_token(AppState *state) {
 
 static void app_auth_save_session(AppState *state) {
     DbSession session = {0};
-    snprintf(session.server, sizeof(session.server), "%s:%u", state->config.server_host,
-             (unsigned)state->config.server_port);
+    app_server_label(&state->config, session.server, sizeof(session.server));
     snprintf(session.user_name, sizeof(session.user_name), "%s", state->config.user_name);
     session.user_id = state->self_user_id;
     session.has_legacy_token = state->account.has_legacy_token;
@@ -160,6 +155,8 @@ static ErrCode app_auth_connect(AppState *state, NetCredentials *creds) {
     cmd.type = NET_CMD_CONNECT;
     memcpy(cmd.data.connect.host, state->config.server_host, sizeof(cmd.data.connect.host));
     cmd.data.connect.port = state->config.server_port;
+    cmd.data.connect.use_tls = state->config.use_tls;
+    memcpy(cmd.data.connect.tls_ca_file, state->config.tls_ca_file, sizeof(cmd.data.connect.tls_ca_file));
     state->conn_status = CONN_STATUS_CONNECTING;
     return transport_send(state->transport, &cmd);
 }
@@ -170,7 +167,7 @@ static ErrCode app_auth_connect(AppState *state, NetCredentials *creds) {
 
 static const AuthField AUTH_FIELDS_SIGN_IN[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME, AUTH_FIELD_PASSWORD};
 static const AuthField AUTH_FIELDS_REGISTER[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME, AUTH_FIELD_PASSWORD,
-                                                 AUTH_FIELD_CONFIRM};
+                                                 AUTH_FIELD_CONFIRM, AUTH_FIELD_INVITE};
 static const AuthField AUTH_FIELDS_RESET[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME, AUTH_FIELD_RESET_CODE,
                                               AUTH_FIELD_NEW_PASSWORD, AUTH_FIELD_CONFIRM};
 
@@ -207,18 +204,29 @@ static InputEdit *app_auth_field(AppState *state, AuthField kind) {
 }
 
 // Passwords and codes never outlive the form: wiped on every mode change
-// and submit. Server and name stay (fields 0 and 1 in every mode).
-static void app_auth_wipe_secrets(AppState *state) {
-    for (size_t i = 2; i < APP_MODAL_MAX_FIELDS; i++) {
+// and submit. Server and name stay (fields 0 and 1 in every mode), and so
+// does an invite code across a failed sign-up (it is typed once, from a link).
+static void app_auth_wipe_fields(AppState *state, bool should_keep_invite) {
+    for (uint32_t i = 2; i < APP_MODAL_MAX_FIELDS; i++) {
+        bool is_invite = i < app_auth_field_count(state) && app_auth_field_kind(state, i) == AUTH_FIELD_INVITE;
+        if (should_keep_invite && is_invite) {
+            continue;
+        }
         crypto_wipe(&state->modal_inputs[i], sizeof(state->modal_inputs[i]));
         input_edit_clear(&state->modal_inputs[i]);
     }
 }
 
+static void app_auth_wipe_secrets(AppState *state) {
+    app_auth_wipe_fields(state, false);
+}
+
 // Server and name from the account in config; focus where typing starts.
 static void app_auth_prefill(AppState *state) {
-    char server[NET_MAX_HOST_BYTES + 8];
-    snprintf(server, sizeof(server), "%s:%u", state->config.server_host, (unsigned)state->config.server_port);
+    char endpoint[ACCOUNT_ENDPOINT_MAX_BYTES];
+    char server[ACCOUNT_ENDPOINT_MAX_BYTES + 8];
+    app_server_label(&state->config, endpoint, sizeof(endpoint));
+    snprintf(server, sizeof(server), "%s%s", state->config.use_tls ? "tls://" : "", endpoint);
     for (size_t i = 0; i < APP_MODAL_MAX_FIELDS; i++) {
         crypto_wipe(&state->modal_inputs[i], sizeof(state->modal_inputs[i]));
         input_edit_clear(&state->modal_inputs[i]);
@@ -252,6 +260,11 @@ ErrCode app_auth_start(AppState *state, NetCredentials *creds) {
                            : (creds->method == NET_AUTH_RESET)  ? AUTH_MODE_RESET
                                                                 : AUTH_MODE_SIGN_IN;
         app_auth_prefill(state);
+        InputEdit *invite = app_auth_field(state, AUTH_FIELD_INVITE);
+        if (invite != NULL && creds->has_invite) {
+            // Kept visible in the form, so a refused sign-up can be retried.
+            input_edit_insert(invite, str_make(creds->invite_code, RESET_CODE_CHARS));
+        }
         return app_auth_connect(state, creds);
     }
     NetCredentials saved = {0};
@@ -292,12 +305,64 @@ static bool app_auth_fail(AppState *state, const char *message) {
     return false;
 }
 
+// The server field: "host:port", "[v6]:port", "tls://host:port", or a
+// clack://invite link (its code is used when creating an account).
+static bool app_auth_read_server(StrSlice server, AppConfig *next, WorkspaceInvite *out_invite, bool *out_has_invite) {
+    *out_has_invite = false;
+    if (workspace_invite_link_parse(server, out_invite)) {
+        memcpy(next->server_host, out_invite->host, sizeof(next->server_host));
+        next->server_port = out_invite->port;
+        next->use_tls = out_invite->use_tls;
+        *out_has_invite = true;
+        return true;
+    }
+    StrSlice tls_prefix = str_from_cstr("tls://");
+    bool has_tls = server.len > tls_prefix.len && memcmp(server.ptr, tls_prefix.ptr, tls_prefix.len) == 0;
+    if (has_tls) {
+        server = str_make(server.ptr + tls_prefix.len, server.len - tls_prefix.len);
+    }
+    if (!account_endpoint_parse(server, next->server_host, &next->server_port)) {
+        return false;
+    }
+    next->use_tls = has_tls;
+    return true;
+}
+
+// The invite for a new account: the field, else the link's code. Optional.
+static bool app_auth_read_invite(AppState *state, const WorkspaceInvite *link, bool has_link,
+                                 NetCredentials *creds) {
+    const InputEdit *field = app_auth_field(state, AUTH_FIELD_INVITE);
+    StrSlice typed = (field != NULL) ? input_edit_trimmed(field) : (StrSlice){0};
+    char code[RESET_CODE_CHARS + 1] = {0};
+    bool is_ok = true;
+    if (typed.len > 0) {
+        is_ok = reset_code_normalize(typed, code);
+    } else if (has_link) {
+        memcpy(code, link->code, sizeof(code));
+    }
+    if (is_ok && code[0] != '\0') {
+        creds->has_invite = true;
+        memcpy(creds->invite_code, code, RESET_CODE_CHARS);
+    }
+    crypto_wipe(code, sizeof(code));
+    return is_ok ? true : app_auth_fail(state, "An invite code has 20 letters and digits, like ABCDE-FGHJK-MNPQR-STVWX.");
+}
+
 // Server and name into `next` (a copy of the config for that account).
-static bool app_auth_read_account(AppState *state, AppConfig *next) {
+static bool app_auth_read_account(AppState *state, AppConfig *next, NetCredentials *creds) {
     *next = state->config;
     StrSlice server = input_edit_trimmed(&state->modal_inputs[0]);
-    if (!account_endpoint_parse(server, next->server_host, &next->server_port)) {
-        return app_auth_fail(state, "Enter the server as host:port, for example 127.0.0.1:7200.");
+    WorkspaceInvite link = {0};
+    bool has_link = false;
+    bool is_server_ok = app_auth_read_server(server, next, &link, &has_link);
+    bool is_invite_ok = !is_server_ok || state->auth_mode != AUTH_MODE_REGISTER ||
+                        app_auth_read_invite(state, &link, has_link, creds);
+    crypto_wipe(&link, sizeof(link));
+    if (!is_server_ok) {
+        return app_auth_fail(state, "Enter the server as host:port (or [v6]:port), for example 127.0.0.1:7200.");
+    }
+    if (!is_invite_ok) {
+        return false;
     }
     StrSlice name = input_edit_trimmed(&state->modal_inputs[1]);
     if (!proto_user_name_is_valid(name)) {
@@ -342,12 +407,12 @@ static bool app_auth_read_reset_code(AppState *state, NetCredentials *creds) {
 static bool app_auth_is_same_account(const AppState *state, const AppConfig *next) {
     return state->has_account && strcmp(next->user_name, state->config.user_name) == 0 &&
            strcmp(next->server_host, state->config.server_host) == 0 &&
-           next->server_port == state->config.server_port;
+           next->server_port == state->config.server_port && next->use_tls == state->config.use_tls;
 }
 
 // Fills creds and next from the form; false with modal_error set.
 static bool app_auth_read_form(AppState *state, AppConfig *next, NetCredentials *creds) {
-    if (!app_auth_read_account(state, next) || !app_auth_read_password(state, creds)) {
+    if (!app_auth_read_account(state, next, creds) || !app_auth_read_password(state, creds)) {
         return false;
     }
     switch (state->auth_mode) {
@@ -398,11 +463,22 @@ static void app_auth_back_to_form(AppState *state, const char *message) {
     AuthMode mode = state->auth_mode;
     InputEdit server = state->modal_inputs[0];
     InputEdit name = state->modal_inputs[1];
+    InputEdit *invite_field = app_auth_field(state, AUTH_FIELD_INVITE);
+    InputEdit invite = {0};
+    if (invite_field != NULL) {
+        invite = *invite_field;
+    }
     if (app_discard_unused_account(state)) {
         state->modal = MODAL_SIGN_IN;
         state->modal_inputs[0] = server;
         state->modal_inputs[1] = name;
+        state->auth_mode = mode;
+        invite_field = app_auth_field(state, AUTH_FIELD_INVITE);
+        if (invite_field != NULL) {
+            *invite_field = invite;
+        }
     }
+    crypto_wipe(&invite, sizeof(invite));
     state->auth_mode = mode;
     state->conn_status = CONN_STATUS_SIGNED_OUT;
     snprintf(state->modal_error, sizeof(state->modal_error), "%s", message);
@@ -423,13 +499,20 @@ void app_auth_submit(AppState *state) {
     NetCredentials creds = {0};
     state->modal_error[0] = '\0';
     bool is_ok = app_auth_read_form(state, &next, &creds);
-    app_auth_wipe_secrets(state);
+    app_auth_wipe_fields(state, true);
     if (!is_ok) {
         net_credentials_wipe(&creds);
         state->modal_focus = 2;
         return;
     }
     if (!app_auth_is_same_account(state, &next)) {
+        bool is_elsewhere = state->is_account_open_elsewhere != NULL &&
+                            state->is_account_open_elsewhere(state, &next, state->workspace_ctx);
+        if (is_elsewhere) {
+            net_credentials_wipe(&creds);
+            app_auth_fail(state, "This account is already open in another workspace of this window.");
+            return;
+        }
         app_auth_open_other(state, &next, &creds);
         return;
     }
@@ -516,6 +599,12 @@ static const char *app_auth_refusal_text(const AppState *state, ErrCode code) {
     case ERR_NAME_TAKEN:      return "This name is already taken. Pick another, or sign in.";
     case ERR_RATE_LIMITED:    return "Too many attempts. Wait a few minutes, then try again.";
     case ERR_LIMIT_REACHED:   return "The server cannot take more accounts.";
+    case ERR_INVALID_INVITE:
+        return (state->workspace.registration == PROTO_REGISTRATION_INVITE_ONLY)
+                   ? "This server is invite-only. The invite code is missing, wrong, used up, expired or revoked."
+                   : "That invite code is wrong, used up, expired or revoked.";
+    case ERR_REGISTRATION_CLOSED:
+        return "This server is not accepting new accounts (or not with that name).";
     default:                  return NULL;
     }
 }

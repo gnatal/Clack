@@ -112,6 +112,10 @@ typedef enum {
     UI_HIT_THREAD_MEDIA_SCRUB,
     UI_HIT_THREAD_MEDIA_SAVE,
     UI_HIT_THREAD_MEDIA_EXPAND,
+    // Part 13: the Activity Bar.
+    UI_HIT_WORKSPACE_TILE,        // index = workspace position.
+    UI_HIT_WORKSPACE_ADD,
+    UI_HIT_WORKSPACE_INVITE_CREATE,  // Settings: copy a new invite link.
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.

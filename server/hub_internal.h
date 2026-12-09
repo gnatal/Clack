@@ -5,6 +5,7 @@
 // handlers, fan-out). Not part of the public hub API.
 
 #include <netinet/in.h>
+#include <poll.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -13,9 +14,11 @@
 #include "core/emoji_data.h"
 #include "core/profile.h"
 #include "hub.h"
+#include "hub_metrics.h"
 #include "hub_worker.h"
 #include "net/link.h"
 #include "net/protocol.h"
+#include "net/tls.h"
 #include "segment_log.h"
 #include "server_db.h"
 
@@ -63,6 +66,17 @@
 #define HUB_SENDER_KEY_BURST       512u
 #define HUB_SENDER_KEY_PER_SECOND  64u
 #define HUB_SENDER_KEY_KEEP_EPOCHS 32u
+// Self-hosting (Part 13). Invites a member may list at once, and how often
+// the hub checks whether its TLS certificate files were renewed on disk.
+#define HUB_MAX_LISTED_INVITES     100u
+#define HUB_BOOTSTRAP_INVITE_TTL_MS (7ll * 24 * 60 * 60 * 1000)
+#define HUB_MAINTENANCE_INTERVAL_MS 60000ll
+// Admin HTTP listener (/healthz, /metrics): a handful of short-lived
+// connections with fixed buffers and a hard deadline (no slowloris).
+#define HUB_ADMIN_MAX_CONNS        8u
+#define HUB_ADMIN_REQUEST_BYTES    2048u
+#define HUB_ADMIN_RESPONSE_BYTES   16384u
+#define HUB_ADMIN_TIMEOUT_MS       3000ll
 
 typedef struct {
     bool is_active;
@@ -164,6 +178,17 @@ typedef enum {
 } BootPhase;
 
 typedef struct {
+    int fd;               // -1 = free slot.
+    int64_t deadline_ms;  // Monotonic: the whole exchange must finish by then.
+    size_t request_len;
+    char request[HUB_ADMIN_REQUEST_BYTES];
+    bool is_responding;
+    size_t response_len;
+    size_t response_sent;
+    char response[HUB_ADMIN_RESPONSE_BYTES];
+} HubAdminConn;
+
+typedef struct {
     Link *link;
     uint64_t serial;     // Unique per connection: how worker results find it again.
     int32_t user_index;  // -1 until AUTH succeeds. Identity comes ONLY from here.
@@ -198,6 +223,7 @@ struct Hub {
     ServerDb *db;
     BlobStore *blobs;
     int listen_fd;
+    int listen_fd_v6;  // Part 13: ::1 next to 127.0.0.1 for --local (-1 = none).
     uint16_t port;
     int udp_fd;          // Part 6: encrypted UDP media relay & STUN-lite socket.
     uint16_t udp_port;
@@ -230,6 +256,20 @@ struct Hub {
     SegmentLog *seglog;
     uint64_t next_message_id;
     uint8_t *fanout_buf;  // PROTO_MAX_PACKET_BYTES, allocated once at startup.
+
+    // Self-hosting (Part 13).
+    char workspace_name[PROTO_MAX_WORKSPACE_NAME_BYTES + 1];
+    TlsContext *tls_ctx;           // Non-NULL: every connection is TLS 1.3.
+    int64_t tls_cert_mtime_s;      // Renewal detection (maintenance tick).
+    int64_t tls_key_mtime_s;
+    int64_t next_maintenance_ms;
+    atomic_bool should_reload;     // Set by hub_request_reload (SIGHUP).
+    int admin_fd;                  // -1 when there is no admin listener.
+    uint16_t admin_port;
+    HubAdminConn *admin_conns;     // HUB_ADMIN_MAX_CONNS slots.
+    HubMetrics metrics;
+    uint64_t boot_segment_records;     // messages_stored_total = now - this.
+    char seg_dir[HUB_MAX_PATH_BYTES];  // Resolved segment directory (health, backup).
 };
 
 // --- Bit sets ---
@@ -347,5 +387,39 @@ int64_t hub_call_next_deadline(const Hub *hub);
 void hub_call_cleanup_all(Hub *hub);
 
 int64_t hub_wall_clock_ms(void);
+
+// --- Workspace info & invites (hub_invite.c, Part 13) ---
+void hub_send_workspace_info(Hub *hub, HubConn *conn);
+ErrCode hub_handle_invite_link_create(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_invite_link_revoke(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_invite_link_list(Hub *hub, HubConn *conn);
+// Registration policy for a new account named `name` with an optional
+// invite (canonical code). ERR_OK, ERR_REGISTRATION_CLOSED or
+// ERR_INVALID_INVITE. Read-only: the invite is spent in hub_create_account.
+ErrCode hub_check_registration(Hub *hub, StrSlice name, bool has_invite, const char *invite_code);
+
+// --- Live settings, TLS, maintenance (hub_ops.c, Part 13) ---
+// Validates the workspace name and loads TLS (no silent plaintext fallback).
+ErrCode hub_ops_init(Hub *hub);
+// SIGHUP: asks the config's reload_fn for new live settings and applies them.
+void hub_reload(Hub *hub);
+// Once a minute: picks up renewed TLS certificate files.
+void hub_maintenance(Hub *hub, int64_t now_ms);
+
+// --- Listening sockets (hub.c, Part 13) ---
+// Binds host:port ("::" = IPv6 dual-stack with IPV6_V6ONLY off; IPv4, IPv6
+// literals and names resolved with getaddrinfo), non-blocking, listening.
+ErrCode hub_open_tcp_listener(const char *host, uint16_t port, int backlog, int *out_fd, uint16_t *out_port);
+
+// --- Admin HTTP listener (hub_admin.c, Part 13) ---
+ErrCode hub_admin_open(Hub *hub);
+void hub_admin_close(Hub *hub);
+// Appends the admin listener and live admin connections to fds; returns the count.
+nfds_t hub_admin_poll_fds(const Hub *hub, struct pollfd *fds);
+// Handles readiness for the fds hub_admin_poll_fds filled in.
+void hub_admin_on_poll(Hub *hub, const struct pollfd *fds, nfds_t count, int64_t now_ms);
+int64_t hub_admin_next_deadline(const Hub *hub);
+// Live gauges for /metrics and /healthz.
+void hub_collect_gauges(Hub *hub, HubGauges *out);
 
 #endif
