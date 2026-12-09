@@ -116,6 +116,12 @@ typedef enum {
     UI_HIT_WORKSPACE_TILE,        // index = workspace position.
     UI_HIT_WORKSPACE_ADD,
     UI_HIT_WORKSPACE_INVITE_CREATE,  // Settings: copy a new invite link.
+    // Slack-style composer toolbar actions.
+    UI_HIT_MENTION_INSERT,
+    UI_HIT_INPUT_VIDEO,
+    UI_HIT_INPUT_MIC,
+    UI_HIT_INPUT_CODE,
+    UI_HIT_THREAD_MENTION_INSERT,
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.

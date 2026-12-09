@@ -10,6 +10,7 @@
 #define THREAD_PANEL_ATTACH_ID     "ThreadAttachButton"
 #define THREAD_PANEL_EMOJI_ID      "ThreadEmojiButton"
 #define THREAD_PANEL_FORMAT_TOGGLE_ID "ThreadFormatToggle"
+#define THREAD_PANEL_MENTION_ID    "ThreadMentionBtn"
 #define THREAD_PANEL_FORMAT_BTN_ID "ThreadFormatBtn"    // CLAY_IDI(.., InputFormatKind)
 #define THREAD_PANEL_SEND_ID       "ThreadSendBtn"
 #define THREAD_PANEL_STAGE_REMOVE_ID "ThreadStageRemove"  // CLAY_IDI(.., index)

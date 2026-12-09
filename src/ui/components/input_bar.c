@@ -6,13 +6,16 @@
 
 #include "core/emoji_data.h"
 #include "ui/clay_util.h"
+#include "ui/components/icon.h"
 #include "ui/render.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
 
-#define INPUT_BAR_MAX_HEIGHT 150.0f
-#define INPUT_BAR_VPAD       8.0f
+#define INPUT_BAR_MAX_HEIGHT     150.0f
+#define INPUT_BAR_VPAD           8.0f
+#define INPUT_BAR_CARD_RADIUS    10.0f
+#define INPUT_BAR_EMBEDDED_MIN_H 38.0f
 
 // ===========================================================================
 // Masked fields (passwords): one bullet per code point
@@ -88,8 +91,25 @@ static InputBarShown input_bar_shown(const InputEdit *edit, bool is_secret, Aren
 // Fields
 // ===========================================================================
 
-void input_bar_field(const AppState *state, const InputEdit *edit, StrSlice placeholder, bool has_focus,
-                     InputFieldIndex field, bool is_secret, Arena *frame) {
+static Clay_Color input_bar_with_alpha(Clay_Color c, float alpha) {
+    c.a = alpha;
+    return c;
+}
+
+static Clay_Color input_bar_hairline(void) {
+    return input_bar_with_alpha(THEME_TEXT_DIM, 55.0f);
+}
+
+Clay_Color input_bar_card_border(bool has_focus) {
+    if (ui_theme_active()->is_high_contrast) {
+        return has_focus ? THEME_FOCUS_BORDER : THEME_DIVIDER;
+    }
+    return input_bar_with_alpha(THEME_TEXT_DIM, has_focus ? 125.0f : 70.0f);
+}
+
+static void input_bar_field_inner(const AppState *state, const InputEdit *edit, StrSlice placeholder,
+                                  bool has_focus, InputFieldIndex field, bool is_secret,
+                                  bool is_embedded, Arena *frame) {
     UiCustom *custom = arena_alloc(frame, sizeof(UiCustom), alignof(UiCustom));
     if (custom == NULL) {
         return;
@@ -100,7 +120,7 @@ void input_bar_field(const AppState *state, const InputEdit *edit, StrSlice plac
     custom->data.input_line.multiline = multiline;
     InputBarShown shown = input_bar_shown(edit, is_secret, frame);
 
-    float box_height = THEME_INPUT_HEIGHT;
+    float box_height = is_embedded ? INPUT_BAR_EMBEDDED_MIN_H : (float)THEME_INPUT_HEIGHT;
     if (shown.text.len == 0) {
         custom->data.input_line.text = placeholder;
         custom->data.input_line.is_placeholder = true;
@@ -127,22 +147,39 @@ void input_bar_field(const AppState *state, const InputEdit *edit, StrSlice plac
         custom->data.input_line.sel_start = shown.sel_start;
         custom->data.input_line.sel_end = shown.sel_end;
     }
-    CLAY({
+    Clay_ElementDeclaration decl = {
         .id = CLAY_IDI(INPUT_BAR_FIELD_ID, (uint32_t)field),
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(box_height)},
-            .padding = {THEME_PAD_M, THEME_PAD_M, 0, 0},
+            .padding = {is_embedded ? 14u : (uint16_t)THEME_PAD_M,
+                        is_embedded ? 14u : (uint16_t)THEME_PAD_M, 0, 0},
         },
-        .backgroundColor = THEME_INPUT_BG,
-        .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
-        .border = {.color = has_focus ? THEME_FOCUS_BORDER : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
-    }) {
+    };
+    if (!is_embedded) {
+        decl.backgroundColor = THEME_INPUT_BG;
+        decl.cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS);
+        decl.border = (Clay_BorderElementConfig){
+            .color = has_focus ? THEME_FOCUS_BORDER : THEME_DIVIDER,
+            .width = CLAY_BORDER_OUTSIDE(1),
+        };
+    }
+    CLAY(decl) {
         CLAY({
             .id = CLAY_IDI(INPUT_BAR_TEXT_ID, (uint32_t)field),
             .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}},
             .custom = {.customData = custom},
         }) {}
     }
+}
+
+void input_bar_embedded_field(const AppState *state, const InputEdit *edit, StrSlice placeholder,
+                              bool has_focus, InputFieldIndex field, Arena *frame) {
+    input_bar_field_inner(state, edit, placeholder, has_focus, field, false, true, frame);
+}
+
+void input_bar_field(const AppState *state, const InputEdit *edit, StrSlice placeholder, bool has_focus,
+                     InputFieldIndex field, bool is_secret, Arena *frame) {
+    input_bar_field_inner(state, edit, placeholder, has_focus, field, is_secret, false, frame);
 }
 
 static StrSlice input_bar_placeholder(const AppState *state, Arena *frame) {
@@ -161,7 +198,7 @@ static StrSlice input_bar_placeholder(const AppState *state, Arena *frame) {
         return ui_frame_format(frame, "Message %.*s (offline: queued until reconnect)", (int)title.len,
                                title.ptr);
     }
-    return ui_frame_format(frame, "Message %.*s (Shift+Enter for newline)", (int)title.len, title.ptr);
+    return ui_frame_format(frame, "Message %.*s", (int)title.len, title.ptr);
 }
 
 static Clay_TextElementConfig *input_bar_small_text(Clay_Color color) {
@@ -332,48 +369,102 @@ void input_bar_staged_tray(const AppAttachmentTray *tray, const char *remove_btn
     }
 }
 
-void input_bar_send_button(const char *id, bool has_content, float height) {
+static void input_bar_vdivider(void) {
+    CLAY({
+        .layout = {
+            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(28)},
+            .padding = {4, 4, 0, 0},
+            .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+        },
+    }) {
+        CLAY({
+            .layout = {.sizing = {CLAY_SIZING_FIXED(1), CLAY_SIZING_FIXED(16)}},
+            .backgroundColor = input_bar_hairline(),
+        }) {}
+    }
+}
+
+void input_bar_attach_button(const char *id, bool is_active, Arena *frame) {
     Clay_ElementId eid = Clay_GetElementId(clay_str(str_from_cstr(id)));
     bool hovered = Clay_PointerOver(eid);
-    Clay_Color bg = hovered ? THEME_BUTTON_HOVER : (has_content ? THEME_BUTTON : THEME_INPUT_BG);
-    Clay_Color fg = (hovered || has_content) ? THEME_TEXT_ON_ACCENT : THEME_TEXT_DIM;
+    Clay_Color bg = is_active ? THEME_ROW_ACTIVE
+                              : (hovered ? THEME_ICON_BUTTON_HOVER : THEME_ICON_BUTTON);
+    Clay_Color fg = is_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT;
     CLAY({
         .id = eid,
         .layout = {
-            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(height)},
-            .padding = {12, 12, 0, 0},
+            .sizing = {CLAY_SIZING_FIXED(28), CLAY_SIZING_FIXED(28)},
             .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
         },
         .backgroundColor = bg,
-        .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
-        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+        .cornerRadius = CLAY_CORNER_RADIUS(14),
     }) {
-        CLAY_TEXT(CLAY_STRING("Send"), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_SMALL_BOLD,
-            .fontSize = FONT_SIZE_SMALL,
+        icon_view(UI_ICON_PLUS, 14.0f, fg, frame);
+    }
+}
+
+void input_bar_icon_tool(const char *id, UiIconKind kind, float icon_size, bool is_active,
+                         bool is_alert, Arena *frame) {
+    Clay_ElementId eid = Clay_GetElementId(clay_str(str_from_cstr(id)));
+    bool hovered = Clay_PointerOver(eid);
+    Clay_Color bg = hovered ? THEME_ICON_BUTTON_HOVER
+                            : (is_active ? THEME_ICON_BUTTON : (Clay_Color){0});
+    Clay_Color fg = is_alert ? THEME_STATUS_ERROR
+                             : ((hovered || is_active) ? THEME_TEXT : THEME_TEXT_DIM);
+    CLAY({
+        .id = eid,
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(28), CLAY_SIZING_FIXED(28)},
+            .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = bg,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        icon_view(kind, icon_size, fg, frame);
+    }
+}
+
+void input_bar_text_tool(const char *id, Clay_String label, bool is_active) {
+    Clay_ElementId eid = Clay_GetElementId(clay_str(str_from_cstr(id)));
+    bool hovered = Clay_PointerOver(eid);
+    Clay_Color bg = hovered ? THEME_ICON_BUTTON_HOVER
+                            : (is_active ? THEME_ICON_BUTTON : (Clay_Color){0});
+    Clay_Color fg = (hovered || is_active) ? THEME_TEXT : THEME_TEXT_DIM;
+    CLAY({
+        .id = eid,
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(28), CLAY_SIZING_FIXED(28)},
+            .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = bg,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        CLAY_TEXT(label, CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_BODY,
+            .fontSize = FONT_SIZE_BODY,
             .textColor = fg,
             .wrapMode = CLAY_TEXT_WRAP_NONE,
         }));
     }
 }
 
-static void input_bar_square_button(const char *id, Clay_String label, bool is_active) {
-    bool lit = Clay_Hovered() || is_active;
+void input_bar_send_button(const char *id, bool has_content, Arena *frame) {
+    Clay_ElementId eid = Clay_GetElementId(clay_str(str_from_cstr(id)));
+    bool hovered = Clay_PointerOver(eid);
+    Clay_Color bg = has_content ? (hovered ? THEME_BUTTON_HOVER : THEME_BUTTON)
+                                : (Clay_Color){0};
+    Clay_Color fg = has_content ? THEME_TEXT_ON_ACCENT
+                                : input_bar_with_alpha(THEME_TEXT_DIM, hovered ? 200.0f : 115.0f);
     CLAY({
-        .id = Clay_GetElementId(clay_str(str_from_cstr(id))),
+        .id = eid,
         .layout = {
-            .sizing = {CLAY_SIZING_FIXED(THEME_INPUT_HEIGHT), CLAY_SIZING_FIXED(THEME_INPUT_HEIGHT)},
+            .sizing = {CLAY_SIZING_FIXED(34), CLAY_SIZING_FIXED(28)},
             .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = lit ? THEME_BUTTON_HOVER : THEME_INPUT_BG,
-        .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
-        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+        .backgroundColor = bg,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
-        CLAY_TEXT(label, CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_BOLD,
-            .fontSize = FONT_SIZE_BODY,
-            .textColor = lit ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
-        }));
+        icon_view(UI_ICON_SEND, 16.0f, fg, frame);
     }
 }
 
@@ -397,10 +488,11 @@ void input_bar_format_bar(const char *btn_id, bool show_hint) {
     CLAY({
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-            .childGap = show_hint ? 4u : 3u,
-            .padding = {2, 2, 2, 2},
+            .childGap = 2u,
+            .padding = {8, 8, 5, 5},
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
+        .border = {.color = input_bar_hairline(), .width = {.bottom = 1}},
     }) {
         for (uint32_t i = 0; i < (uint32_t)INPUT_FMT_COUNT; i++) {
             Clay_ElementId eid =
@@ -412,21 +504,34 @@ void input_bar_format_bar(const char *btn_id, bool show_hint) {
                     .padding = {hpad, hpad, vpad, vpad},
                     .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
                 },
-                .backgroundColor = hovered ? THEME_BUTTON_HOVER : THEME_BUTTON_QUIET,
-                .cornerRadius = CLAY_CORNER_RADIUS(4),
-                .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+                .backgroundColor = hovered ? THEME_ICON_BUTTON_HOVER : (Clay_Color){0},
+                .cornerRadius = CLAY_CORNER_RADIUS(5),
             }) {
                 CLAY_TEXT(clay_str(str_from_cstr(BUTTONS[i].label)), CLAY_TEXT_CONFIG({
                     .fontId = BUTTONS[i].font_id,
                     .fontSize = FONT_SIZE_SMALL,
-                    .textColor = hovered ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
+                    .textColor = hovered ? THEME_TEXT : THEME_TEXT_DIM,
                     .wrapMode = CLAY_TEXT_WRAP_NONE,
                 }));
+            }
+            if (i == 2u || i == 5u) {
+                CLAY({
+                    .layout = {
+                        .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(18)},
+                        .padding = {3, 3, 0, 0},
+                        .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+                    },
+                }) {
+                    CLAY({
+                        .layout = {.sizing = {CLAY_SIZING_FIXED(1), CLAY_SIZING_FIXED(14)}},
+                        .backgroundColor = input_bar_hairline(),
+                    }) {}
+                }
             }
         }
         if (show_hint) {
             CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
-            CLAY_TEXT(CLAY_STRING("Cmd/Ctrl+B/I  Shift+X/C/K"), input_bar_small_text(THEME_TEXT_DIM));
+            CLAY_TEXT(CLAY_STRING("Cmd/Ctrl+B/I"), input_bar_small_text(THEME_TEXT_DIM));
         }
     }
 }
@@ -512,7 +617,7 @@ static void input_bar_autocomplete(const AppState *state, Arena *frame) {
         .floating = {
             .attachTo = CLAY_ATTACH_TO_PARENT,
             .attachPoints = {.element = CLAY_ATTACH_POINT_LEFT_BOTTOM, .parent = CLAY_ATTACH_POINT_LEFT_TOP},
-            .offset = {THEME_PAD_L + THEME_INPUT_HEIGHT * 3 + THEME_PAD_S * 3, 0},
+            .offset = {THEME_PAD_L, 0},
             .zIndex = 5,
         },
     }) {
@@ -525,12 +630,17 @@ static void input_bar_autocomplete(const AppState *state, Arena *frame) {
 void input_bar_layout(const AppState *state, Arena *frame) {
     Clay_ElementData bar_data = Clay_GetElementData(CLAY_ID(INPUT_BAR_ID));
     float bar_w = (bar_data.found && bar_data.boundingBox.width > 0.0f) ? bar_data.boundingBox.width : 600.0f;
-    float tray_w = fmaxf(bar_w - 2.0f * (float)THEME_PAD_L, 120.0f);
+    float tray_w = fmaxf(bar_w - 2.0f * (float)THEME_PAD_L - 24.0f, 120.0f);
+    bool has_focus = state->modal == MODAL_NONE && !state->thread.has_focus;
+    bool is_composer_picker = state->is_picker_open && state->picker_message_id == 0 &&
+                              !state->picker_in_thread;
+    bool has_content = state->input.len > 0 || state->attachments.count > 0;
+    bool in_call = state->call.state != CALL_STATE_IDLE;
     CLAY({
         .id = CLAY_ID(INPUT_BAR_ID),
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-            .padding = {THEME_PAD_L, THEME_PAD_L, THEME_PAD_S, THEME_PAD_L},
+            .padding = {THEME_PAD_L, THEME_PAD_L, THEME_PAD_S, 14},
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
             .childGap = THEME_PAD_S,
         },
@@ -539,27 +649,50 @@ void input_bar_layout(const AppState *state, Arena *frame) {
         input_bar_autocomplete(state, frame);
         input_bar_transfers_for(state, 0u, frame);
         input_bar_edit_banner(state);
-        if (state->editing_message_id == 0) {
-            input_bar_staged_tray(&state->attachments, INPUT_BAR_STAGE_REMOVE_ID, tray_w, frame);
-        }
-        if (state->show_format_toolbar) {
-            input_bar_format_bar(INPUT_BAR_FORMAT_BTN_ID, true);
-        }
-        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-                         .childGap = THEME_PAD_S,
-                         .childAlignment = {.y = CLAY_ALIGN_Y_BOTTOM}}}) {
-            input_bar_square_button(INPUT_BAR_ATTACH_ID, CLAY_STRING("+"),
-                                    state->attachments.count > 0);
-            bool is_composer_picker = state->is_picker_open && state->picker_message_id == 0 &&
-                                      !state->picker_in_thread;
-            input_bar_square_button(INPUT_BAR_EMOJI_ID, CLAY_STRING(":)"), is_composer_picker);
-            input_bar_square_button(INPUT_BAR_FORMAT_TOGGLE_ID, CLAY_STRING("Aa"),
+        CLAY({
+            .layout = {
+                .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            },
+            .backgroundColor = THEME_INPUT_BG,
+            .cornerRadius = CLAY_CORNER_RADIUS(INPUT_BAR_CARD_RADIUS),
+            .border = {.color = input_bar_card_border(has_focus), .width = CLAY_BORDER_OUTSIDE(1)},
+        }) {
+            if (state->show_format_toolbar) {
+                input_bar_format_bar(INPUT_BAR_FORMAT_BTN_ID, true);
+            }
+            if (state->editing_message_id == 0 && state->attachments.count > 0) {
+                CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                                 .padding = {12, 12, 8, 2}}}) {
+                    input_bar_staged_tray(&state->attachments, INPUT_BAR_STAGE_REMOVE_ID, tray_w, frame);
+                }
+            }
+            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                             .padding = {0, 0, 2, 0}}}) {
+                input_bar_embedded_field(state, &state->input, input_bar_placeholder(state, frame),
+                                         has_focus, INPUT_FIELD_COMPOSER, frame);
+            }
+            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                             .padding = {8, 8, 4, 8},
+                             .childGap = 2,
+                             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+                input_bar_attach_button(INPUT_BAR_ATTACH_ID, state->attachments.count > 0, frame);
+                input_bar_text_tool(INPUT_BAR_FORMAT_TOGGLE_ID, CLAY_STRING("Aa"),
                                     state->show_format_toolbar);
-            bool has_focus = state->modal == MODAL_NONE && !state->thread.has_focus;
-            input_bar_field(state, &state->input, input_bar_placeholder(state, frame), has_focus,
-                            INPUT_FIELD_COMPOSER, false, frame);
-            bool has_content = state->input.len > 0 || state->attachments.count > 0;
-            input_bar_send_button(INPUT_BAR_SEND_ID, has_content, THEME_INPUT_HEIGHT);
+                input_bar_icon_tool(INPUT_BAR_EMOJI_ID, UI_ICON_SMILE, 17.0f, is_composer_picker,
+                                    false, frame);
+                input_bar_text_tool(INPUT_BAR_MENTION_ID, CLAY_STRING("@"), false);
+                input_bar_vdivider();
+                input_bar_icon_tool(INPUT_BAR_VIDEO_ID, UI_ICON_VIDEO, 18.0f,
+                                    in_call && state->call.snap.cam_enabled, false, frame);
+                input_bar_icon_tool(INPUT_BAR_MIC_ID, UI_ICON_MIC, 17.0f,
+                                    in_call && !state->call.snap.is_muted,
+                                    in_call && state->call.snap.is_muted, frame);
+                input_bar_vdivider();
+                input_bar_icon_tool(INPUT_BAR_CODE_ID, UI_ICON_CODE, 17.0f, false, false, frame);
+                CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
+                input_bar_send_button(INPUT_BAR_SEND_ID, has_content, frame);
+            }
         }
     }
 }

@@ -890,6 +890,42 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         state->thread.has_focus = false;
         app_send_input(state);
         break;
+    case UI_HIT_MENTION_INSERT:
+        state->thread.has_focus = false;
+        if (state->modal == MODAL_NONE && input_edit_insert(&state->input, str_from_cstr("@"))) {
+            app_draft_save_active(state);
+        }
+        break;
+    case UI_HIT_THREAD_MENTION_INSERT:
+        if (state->thread.is_open && state->modal == MODAL_NONE) {
+            state->thread.has_focus = true;
+            if (input_edit_insert(&state->thread.input, str_from_cstr("@"))) {
+                app_draft_save_active(state);
+            }
+        }
+        break;
+    case UI_HIT_INPUT_VIDEO:
+        if (state->call.state == CALL_STATE_IDLE) {
+            app_call_start(state, true);
+        } else {
+            app_call_toggle_camera(state);
+        }
+        break;
+    case UI_HIT_INPUT_MIC:
+        if (state->call.state == CALL_STATE_IDLE) {
+            app_call_start(state, false);
+        } else {
+            app_call_toggle_mute(state);
+        }
+        break;
+    case UI_HIT_INPUT_CODE:
+        if (state->modal == MODAL_NONE) {
+            state->thread.has_focus = false;
+            if (input_edit_apply_format(&state->input, INPUT_FMT_CODE_BLOCK)) {
+                app_draft_save_active(state);
+            }
+        }
+        break;
     case UI_HIT_STAGE_REMOVE:
         app_media_remove_staged(state, false, hit->index);
         break;

@@ -196,28 +196,6 @@ static void thread_attachment_view(const AppState *state, const Attachment *att,
     }
 }
 
-static void thread_tool_button(const char *id, Clay_String label, bool is_active) {
-    Clay_ElementId eid = Clay_GetElementId(clay_str(str_from_cstr(id)));
-    bool lit = Clay_PointerOver(eid) || is_active;
-    CLAY({
-        .id = eid,
-        .layout = {
-            .sizing = {CLAY_SIZING_FIXED(32), CLAY_SIZING_FIXED(32)},
-            .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
-        },
-        .backgroundColor = lit ? THEME_BUTTON_HOVER : THEME_INPUT_BG,
-        .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
-        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
-    }) {
-        CLAY_TEXT(label, CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_SMALL_BOLD,
-            .fontSize = FONT_SIZE_SMALL,
-            .textColor = lit ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
-            .wrapMode = CLAY_TEXT_WRAP_NONE,
-        }));
-    }
-}
-
 static void thread_reply_reactions(const AppState *state, const ChatMessage *msg, uint32_t index,
                                    Arena *frame) {
     if (msg->reaction_count == 0) {
@@ -538,8 +516,7 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
             }
         }
 
-        // Thread composer: transfers, staged tray, formatting bar, input field,
-        // action toolbar (+, :), Aa, Send), and "Also send to #channel" checkbox.
+        // Thread composer: unified Slack-style rounded card + "Also send to #channel" checkbox.
         CLAY({
             .id = CLAY_ID(THREAD_PANEL_COMPOSER_ID),
             .layout = {
@@ -552,32 +529,52 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
         }) {
             thread_panel_autocomplete(state, frame);
             input_bar_transfers_for(state, th->root_id, frame);
-            input_bar_staged_tray(&th->attachments, THREAD_PANEL_STAGE_REMOVE_ID,
-                                  THREAD_PANEL_WIDTH - 2.0f * (float)THEME_PAD_M, frame);
-            if (th->show_format_toolbar) {
-                input_bar_format_bar(THREAD_PANEL_FORMAT_BTN_ID, false);
-            }
             bool has_focus = state->modal == MODAL_NONE && th->has_focus;
             bool is_thread_picker = state->is_picker_open && state->picker_message_id == 0 &&
                                     state->picker_in_thread;
-            StrSlice ph = str_from_cstr("Reply in thread... (Shift+Enter for newline)");
+            bool has_content = th->input.len > 0 || th->attachments.count > 0;
+            StrSlice ph = str_from_cstr("Reply...");
             if (th->attachments.count > 0) {
                 ph = str_from_cstr("Add a caption or press Enter to reply...");
             } else if (state->conn_status != CONN_STATUS_ONLINE) {
                 ph = str_from_cstr("Reply (offline: queued until reconnect)");
             }
-            input_bar_field(state, &th->input, ph, has_focus, INPUT_FIELD_THREAD, false, frame);
-            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-                             .childGap = THEME_PAD_S,
-                             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-                thread_tool_button(THREAD_PANEL_ATTACH_ID, CLAY_STRING("+"),
-                                   th->attachments.count > 0);
-                thread_tool_button(THREAD_PANEL_EMOJI_ID, CLAY_STRING(":)"), is_thread_picker);
-                thread_tool_button(THREAD_PANEL_FORMAT_TOGGLE_ID, CLAY_STRING("Aa"),
-                                   th->show_format_toolbar);
-                CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
-                bool has_content = th->input.len > 0 || th->attachments.count > 0;
-                input_bar_send_button(THREAD_PANEL_SEND_ID, has_content, 32.0f);
+            CLAY({
+                .layout = {
+                    .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                },
+                .backgroundColor = THEME_INPUT_BG,
+                .cornerRadius = CLAY_CORNER_RADIUS(10),
+                .border = {.color = input_bar_card_border(has_focus), .width = CLAY_BORDER_OUTSIDE(1)},
+            }) {
+                if (th->show_format_toolbar) {
+                    input_bar_format_bar(THREAD_PANEL_FORMAT_BTN_ID, false);
+                }
+                if (th->attachments.count > 0) {
+                    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                                     .padding = {12, 12, 8, 2}}}) {
+                        input_bar_staged_tray(&th->attachments, THREAD_PANEL_STAGE_REMOVE_ID,
+                                              THREAD_PANEL_WIDTH - 2.0f * (float)THEME_PAD_M - 24.0f, frame);
+                    }
+                }
+                CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                                 .padding = {0, 0, 2, 0}}}) {
+                    input_bar_embedded_field(state, &th->input, ph, has_focus, INPUT_FIELD_THREAD, frame);
+                }
+                CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                                 .padding = {6, 6, 4, 6},
+                                 .childGap = 2,
+                                 .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+                    input_bar_attach_button(THREAD_PANEL_ATTACH_ID, th->attachments.count > 0, frame);
+                    input_bar_text_tool(THREAD_PANEL_FORMAT_TOGGLE_ID, CLAY_STRING("Aa"),
+                                        th->show_format_toolbar);
+                    input_bar_icon_tool(THREAD_PANEL_EMOJI_ID, UI_ICON_SMILE, 17.0f,
+                                        is_thread_picker, false, frame);
+                    input_bar_text_tool(THREAD_PANEL_MENTION_ID, CLAY_STRING("@"), false);
+                    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
+                    input_bar_send_button(THREAD_PANEL_SEND_ID, has_content, frame);
+                }
             }
 
             bool bc = th->broadcast_to_channel;

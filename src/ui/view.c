@@ -202,6 +202,14 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
         hit.kind = UI_HIT_EDIT_CANCEL;
     } else if (ui_id_is(id, INPUT_BAR_SEND_ID)) {
         hit.kind = UI_HIT_INPUT_SEND;
+    } else if (ui_id_is(id, INPUT_BAR_MENTION_ID)) {
+        hit.kind = UI_HIT_MENTION_INSERT;
+    } else if (ui_id_is(id, INPUT_BAR_VIDEO_ID)) {
+        hit.kind = UI_HIT_INPUT_VIDEO;
+    } else if (ui_id_is(id, INPUT_BAR_MIC_ID)) {
+        hit.kind = UI_HIT_INPUT_MIC;
+    } else if (ui_id_is(id, INPUT_BAR_CODE_ID)) {
+        hit.kind = UI_HIT_INPUT_CODE;
     } else if (ui_id_is(id, INPUT_BAR_STAGE_REMOVE_ID)) {
         hit.kind = UI_HIT_STAGE_REMOVE;
         hit.index = id.offset;
@@ -229,6 +237,8 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
         hit.index = id.offset;
     } else if (ui_id_is(id, THREAD_PANEL_SEND_ID)) {
         hit.kind = UI_HIT_THREAD_SEND;
+    } else if (ui_id_is(id, THREAD_PANEL_MENTION_ID)) {
+        hit.kind = UI_HIT_THREAD_MENTION_INSERT;
     } else if (ui_id_is(id, THREAD_PANEL_STAGE_REMOVE_ID)) {
         hit.kind = UI_HIT_THREAD_STAGE_REMOVE;
         hit.index = id.offset;
@@ -507,11 +517,16 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_THREADS_VIEW:
     case UI_HIT_THREADS_ITEM:
     case UI_HIT_INPUT_SEND:
+    case UI_HIT_MENTION_INSERT:
+    case UI_HIT_INPUT_VIDEO:
+    case UI_HIT_INPUT_MIC:
+    case UI_HIT_INPUT_CODE:
     case UI_HIT_STAGE_REMOVE:
     case UI_HIT_THREAD_ATTACH:
     case UI_HIT_THREAD_FORMAT_TOGGLE:
     case UI_HIT_THREAD_FORMAT_APPLY:
     case UI_HIT_THREAD_SEND:
+    case UI_HIT_THREAD_MENTION_INSERT:
     case UI_HIT_THREAD_STAGE_REMOVE:
     case UI_HIT_THREAD_MEDIA_PLAY:
     case UI_HIT_THREAD_MEDIA_SCRUB:

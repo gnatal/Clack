@@ -7,9 +7,12 @@
 // cover them or changes the clip flushes the batch first, so batching never
 // changes what ends up on top.
 
-#define CORNER_SEGMENTS 6
-#define ROUNDED_VERTS   (1 + 4 * (CORNER_SEGMENTS + 1))
-#define ROUNDED_INDICES (3 * 4 * (CORNER_SEGMENTS + 1))
+#define CORNER_SEGMENTS   10
+#define ROUNDED_PERIMETER (4 * (CORNER_SEGMENTS + 1))
+#define ROUNDED_VERTS     (1 + ROUNDED_PERIMETER)
+#define ROUNDED_INDICES   (3 * ROUNDED_PERIMETER)
+#define BORDER_VERTS      (2 * ROUNDED_PERIMETER)
+#define BORDER_INDICES    (6 * ROUNDED_PERIMETER)
 
 #define RENDER_CLIP_STACK_MAX 16
 
@@ -86,17 +89,75 @@ static void render_rectangle(const RenderCtx *ctx, const Clay_RenderCommand *cmd
     SDL_RenderFillRect(ctx->renderer, &r);
 }
 
+static void render_rounded_border(SDL_Renderer *renderer, SDL_FRect r, float radius, float thickness,
+                                  Clay_Color color) {
+    if (r.w <= 0.0f || r.h <= 0.0f || thickness <= 0.0f) {
+        return;
+    }
+    float max_radius = SDL_min(r.w, r.h) / 2.0f;
+    float outer_r = SDL_min(radius, max_radius);
+    if (r.w <= 2.0f * thickness || r.h <= 2.0f * thickness) {
+        render_rounded_rect(renderer, r, outer_r, color);
+        return;
+    }
+    float inner_r = SDL_max(0.0f, outer_r - thickness);
+    SDL_FRect ir = {r.x + thickness, r.y + thickness, r.w - 2.0f * thickness, r.h - 2.0f * thickness};
+    SDL_Vertex verts[BORDER_VERTS];
+    int indices[BORDER_INDICES];
+    SDL_FColor fc = render_fcolor(color);
+
+    const float ocx[4] = {r.x + r.w - outer_r, r.x + r.w - outer_r, r.x + outer_r, r.x + outer_r};
+    const float ocy[4] = {r.y + outer_r, r.y + r.h - outer_r, r.y + r.h - outer_r, r.y + outer_r};
+    const float icx[4] = {ir.x + ir.w - inner_r, ir.x + ir.w - inner_r, ir.x + inner_r, ir.x + inner_r};
+    const float icy[4] = {ir.y + inner_r, ir.y + ir.h - inner_r, ir.y + ir.h - inner_r, ir.y + inner_r};
+    const float start_angle[4] = {-SDL_PI_F / 2.0f, 0.0f, SDL_PI_F / 2.0f, SDL_PI_F};
+
+    int v = 0;
+    for (int corner = 0; corner < 4; corner++) {
+        for (int s = 0; s <= CORNER_SEGMENTS; s++) {
+            float a = start_angle[corner] + (SDL_PI_F / 2.0f) * ((float)s / (float)CORNER_SEGMENTS);
+            float ca = SDL_cosf(a);
+            float sa = SDL_sinf(a);
+            verts[v++] = (SDL_Vertex){.position = {ocx[corner] + ca * outer_r, ocy[corner] + sa * outer_r},
+                                      .color = fc};
+            verts[v++] = (SDL_Vertex){.position = {icx[corner] + ca * inner_r, icy[corner] + sa * inner_r},
+                                      .color = fc};
+        }
+    }
+    for (int i = 0; i < ROUNDED_PERIMETER; i++) {
+        int next = (i + 1) % ROUNDED_PERIMETER;
+        int o0 = i * 2;
+        int i0 = i * 2 + 1;
+        int o1 = next * 2;
+        int i1 = next * 2 + 1;
+        int k = i * 6;
+        indices[k + 0] = o0;
+        indices[k + 1] = o1;
+        indices[k + 2] = i0;
+        indices[k + 3] = i0;
+        indices[k + 4] = o1;
+        indices[k + 5] = i1;
+    }
+    SDL_RenderGeometry(renderer, NULL, verts, BORDER_VERTS, indices, BORDER_INDICES);
+}
+
 static void render_border(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     const Clay_BorderRenderData *data = &cmd->renderData.border;
     glyph_atlas_flush(ctx->atlas);
     SDL_FRect r = render_to_px(ctx, cmd->boundingBox);
     float d = ctx->density;
+    float radius = data->cornerRadius.topLeft * d;
+    if (radius > 0.5f && data->width.top > 0 && data->width.top == data->width.bottom &&
+        data->width.top == data->width.left && data->width.top == data->width.right) {
+        render_rounded_border(ctx->renderer, r, radius, (float)data->width.top * d, data->color);
+        return;
+    }
     render_set_color(ctx->renderer, data->color);
     SDL_FRect edges[4] = {
-        {r.x, r.y, r.w, data->width.top * d},
-        {r.x, r.y + r.h - data->width.bottom * d, r.w, data->width.bottom * d},
-        {r.x, r.y, data->width.left * d, r.h},
-        {r.x + r.w - data->width.right * d, r.y, data->width.right * d, r.h},
+        {r.x, r.y, r.w, (float)data->width.top * d},
+        {r.x, r.y + r.h - (float)data->width.bottom * d, r.w, (float)data->width.bottom * d},
+        {r.x, r.y, (float)data->width.left * d, r.h},
+        {r.x + r.w - (float)data->width.right * d, r.y, (float)data->width.right * d, r.h},
     };
     SDL_RenderFillRects(ctx->renderer, edges, 4);
 }
@@ -482,6 +543,131 @@ static void render_icon_close(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor co
     render_thick_line(renderer, (SDL_FPoint){b.x, a.y}, (SDL_FPoint){a.x, b.y}, t, color);
 }
 
+static void render_arc(SDL_Renderer *renderer, float cx, float cy, float radius, float a0, float a1,
+                       float thickness, int segments, SDL_FColor color) {
+    if (segments < 2) {
+        segments = 2;
+    }
+    if (segments > 16) {
+        segments = 16;
+    }
+    float r_out = radius + thickness * 0.5f;
+    float r_in = SDL_max(0.0f, radius - thickness * 0.5f);
+    SDL_Vertex verts[34];
+    int indices[96];
+    for (int i = 0; i <= segments; i++) {
+        float a = a0 + (a1 - a0) * ((float)i / (float)segments);
+        float ca = SDL_cosf(a);
+        float sa = SDL_sinf(a);
+        verts[i * 2 + 0] = (SDL_Vertex){.position = {cx + ca * r_out, cy + sa * r_out}, .color = color};
+        verts[i * 2 + 1] = (SDL_Vertex){.position = {cx + ca * r_in, cy + sa * r_in}, .color = color};
+    }
+    for (int i = 0; i < segments; i++) {
+        int v = i * 2;
+        int k = i * 6;
+        indices[k + 0] = v + 0;
+        indices[k + 1] = v + 2;
+        indices[k + 2] = v + 1;
+        indices[k + 3] = v + 1;
+        indices[k + 4] = v + 2;
+        indices[k + 5] = v + 3;
+    }
+    SDL_RenderGeometry(renderer, NULL, verts, (segments + 1) * 2, indices, segments * 6);
+}
+
+static void render_icon_plus(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
+    float span = r.w * 0.56f;
+    float t = SDL_max(1.5f, r.w * 0.11f);
+    float cx = r.x + r.w * 0.5f;
+    float cy = r.y + r.h * 0.5f;
+    render_rounded_rect(renderer, (SDL_FRect){cx - span * 0.5f, cy - t * 0.5f, span, t}, t * 0.5f, color);
+    render_rounded_rect(renderer, (SDL_FRect){cx - t * 0.5f, cy - span * 0.5f, t, span}, t * 0.5f, color);
+}
+
+static void render_icon_smile(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
+    float pad = r.w * 0.08f;
+    float side = r.w - 2.0f * pad;
+    float t = SDL_max(1.4f, r.w * 0.09f);
+    float cx = r.x + r.w * 0.5f;
+    float cy = r.y + r.h * 0.5f;
+    render_rounded_border(renderer, (SDL_FRect){r.x + pad, r.y + pad, side, side}, side * 0.5f, t, color);
+    float eye = SDL_max(1.6f, side * 0.11f);
+    float ex = side * 0.16f;
+    float ey = cy - side * 0.09f;
+    render_rounded_rect(renderer, (SDL_FRect){cx - ex - eye * 0.5f, ey - eye * 0.5f, eye, eye},
+                        eye * 0.5f, color);
+    render_rounded_rect(renderer, (SDL_FRect){cx + ex - eye * 0.5f, ey - eye * 0.5f, eye, eye},
+                        eye * 0.5f, color);
+    render_arc(renderer, cx, cy + side * 0.02f, side * 0.24f, 0.18f * SDL_PI_F, 0.82f * SDL_PI_F,
+               t * 0.9f, 10, fc);
+}
+
+static void render_icon_video(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
+    float t = SDL_max(1.4f, r.w * 0.085f);
+    float bx = r.x + r.w * 0.08f;
+    float by = r.y + r.h * 0.23f;
+    float bw = r.w * 0.54f;
+    float bh = r.h * 0.54f;
+    float cy = r.y + r.h * 0.5f;
+    render_rounded_border(renderer, (SDL_FRect){bx, by, bw, bh}, r.w * 0.12f, t, color);
+    float lx0 = bx + bw - t * 0.5f;
+    float lx1 = r.x + r.w * 0.91f;
+    SDL_FPoint p0 = {lx0, cy - r.h * 0.10f};
+    SDL_FPoint p1 = {lx1, cy - r.h * 0.21f};
+    SDL_FPoint p2 = {lx1, cy + r.h * 0.21f};
+    SDL_FPoint p3 = {lx0, cy + r.h * 0.10f};
+    render_thick_line(renderer, p0, p1, t, fc);
+    render_thick_line(renderer, p1, p2, t, fc);
+    render_thick_line(renderer, p2, p3, t, fc);
+}
+
+static void render_icon_mic(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
+    float t = SDL_max(1.4f, r.w * 0.085f);
+    float cx = r.x + r.w * 0.5f;
+    float pw = r.w * 0.30f;
+    float ph = r.h * 0.46f;
+    render_rounded_border(renderer, (SDL_FRect){cx - pw * 0.5f, r.y + r.h * 0.09f, pw, ph},
+                          pw * 0.5f, t, color);
+    render_arc(renderer, cx, r.y + r.h * 0.43f, r.w * 0.27f, 0.0f, SDL_PI_F, t, 10, fc);
+    float stem_top = r.y + r.h * 0.70f;
+    float base_y = r.y + r.h * 0.88f;
+    render_thick_line(renderer, (SDL_FPoint){cx, stem_top}, (SDL_FPoint){cx, base_y}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){cx - r.w * 0.17f, base_y},
+                      (SDL_FPoint){cx + r.w * 0.17f, base_y}, t, fc);
+}
+
+static void render_icon_code(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
+    float t = SDL_max(1.4f, r.w * 0.09f);
+    float cy = r.y + r.h * 0.5f;
+    float dy = r.h * 0.26f;
+    float lx0 = r.x + r.w * 0.12f;
+    float lx1 = r.x + r.w * 0.38f;
+    render_thick_line(renderer, (SDL_FPoint){lx0, cy}, (SDL_FPoint){lx1, cy - dy}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){lx0, cy}, (SDL_FPoint){lx1, cy + dy}, t, fc);
+    float rx0 = r.x + r.w * 0.88f;
+    float rx1 = r.x + r.w * 0.62f;
+    render_thick_line(renderer, (SDL_FPoint){rx0, cy}, (SDL_FPoint){rx1, cy - dy}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){rx0, cy}, (SDL_FPoint){rx1, cy + dy}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.45f, r.y + r.h * 0.76f},
+                      (SDL_FPoint){r.x + r.w * 0.55f, r.y + r.h * 0.24f}, t, fc);
+}
+
+static void render_icon_send(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
+    float cy = r.y + r.h * 0.5f;
+    float x_back = r.x + r.w * 0.12f;
+    float x_notch = r.x + r.w * 0.24f;
+    float x_tip = r.x + r.w * 0.90f;
+    SDL_Vertex verts[6] = {
+        {.position = {x_back, r.y + r.h * 0.14f}, .color = fc},
+        {.position = {x_tip, cy}, .color = fc},
+        {.position = {x_notch, cy - r.h * 0.05f}, .color = fc},
+        {.position = {x_notch, cy + r.h * 0.05f}, .color = fc},
+        {.position = {x_tip, cy}, .color = fc},
+        {.position = {x_back, r.y + r.h * 0.86f}, .color = fc},
+    };
+    SDL_RenderGeometry(renderer, NULL, verts, 6, NULL, 0);
+}
+
 static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     glyph_atlas_flush(ctx->atlas);
     Clay_Color color = custom->data.icon.color;
@@ -492,6 +678,12 @@ static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     case UI_ICON_EXPAND:   render_icon_corners(ctx->renderer, box, true, fc); break;
     case UI_ICON_COLLAPSE: render_icon_corners(ctx->renderer, box, false, fc); break;
     case UI_ICON_CLOSE:    render_icon_close(ctx->renderer, box, fc); break;
+    case UI_ICON_PLUS:     render_icon_plus(ctx->renderer, box, color); break;
+    case UI_ICON_SMILE:    render_icon_smile(ctx->renderer, box, color, fc); break;
+    case UI_ICON_VIDEO:    render_icon_video(ctx->renderer, box, color, fc); break;
+    case UI_ICON_MIC:      render_icon_mic(ctx->renderer, box, color, fc); break;
+    case UI_ICON_CODE:     render_icon_code(ctx->renderer, box, fc); break;
+    case UI_ICON_SEND:     render_icon_send(ctx->renderer, box, fc); break;
     }
 }
 

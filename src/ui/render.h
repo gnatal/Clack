@@ -42,6 +42,12 @@ typedef enum {
     UI_ICON_EXPAND,    // Four corners pointing out: open full screen.
     UI_ICON_COLLAPSE,  // Four corners pointing in: leave full screen.
     UI_ICON_CLOSE,     // An X.
+    UI_ICON_PLUS,      // Attach +.
+    UI_ICON_SMILE,     // Emoji smiley face.
+    UI_ICON_VIDEO,     // Video camera outline.
+    UI_ICON_MIC,       // Microphone outline.
+    UI_ICON_CODE,      // Code block chevrons < / >.
+    UI_ICON_SEND,      // Paper plane send icon.
 } UiIconKind;
 
 typedef struct {
