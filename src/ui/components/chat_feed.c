@@ -236,11 +236,31 @@ static void chat_feed_header(const AppState *state, const ChatMessage *msg, Aren
                 .fontSize = FONT_SIZE_SMALL,
                 .textColor = THEME_TEXT_DIM,
             }));
+        } else if (msg->delivery == MSG_DELIVERY_QUEUED) {
+            CLAY_TEXT(CLAY_STRING("Sending when reconnected..."), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_STATUS_WAIT,
+            }));
         } else if (msg->delivery == MSG_DELIVERY_FAILED) {
             CLAY_TEXT(CLAY_STRING("Failed to send"), CLAY_TEXT_CONFIG({
                 .fontId = FONT_ID_SMALL,
                 .fontSize = FONT_SIZE_SMALL,
                 .textColor = THEME_STATUS_ERROR,
+            }));
+        }
+        if (msg->edited_at_ms > 0 && !msg->is_deleted) {
+            CLAY_TEXT(CLAY_STRING("(edited)"), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_TEXT_DIM,
+            }));
+        }
+        if (msg->parent_id != 0 && msg->broadcast_to_channel) {
+            CLAY_TEXT(CLAY_STRING("replied to a thread"), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_LINK,
             }));
         }
     }
@@ -451,19 +471,34 @@ static void chat_feed_reactions(const AppState *state, const ChatMessage *msg, u
     }
 }
 
-// Shown over the row's top-right corner while hovered. It floats, so the
-// row's height (and the feed) never changes on hover; it lets the pointer
-// through so the row stays hovered underneath it.
-static void chat_feed_add_reaction(uint32_t index) {
+static void chat_feed_action_btn(Clay_ElementId id, const char *label, bool is_danger) {
     bool hovered = Clay_Hovered();
     CLAY({
-        .id = CLAY_IDI(CHAT_FEED_ADD_REACTION_ID, index),
+        .id = id,
         .layout = {
             .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
-            .padding = {10, 10, 0, 0},
+            .padding = {8, 8, 0, 0},
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = hovered ? THEME_BUTTON_HOVER : THEME_MODAL,
+        .backgroundColor = hovered ? (is_danger ? THEME_STATUS_ERROR : THEME_BUTTON_HOVER) : THEME_MODAL,
+        .cornerRadius = CLAY_CORNER_RADIUS(5),
+    }) {
+        CLAY_TEXT(clay_str(str_from_cstr(label)),
+                  chat_feed_small_text(hovered ? THEME_TEXT_ON_ACCENT : THEME_TEXT));
+    }
+}
+
+// Shown over the row's top-right corner while hovered. Floats so row height
+// never changes on hover. Includes Reply, + React, and for own messages Edit & Delete.
+static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_reply) {
+    CLAY({
+        .layout = {
+            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)},
+            .padding = {2, 2, 2, 2},
+            .childGap = 2,
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = THEME_MODAL,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
         .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
         .floating = {
@@ -475,7 +510,78 @@ static void chat_feed_add_reaction(uint32_t index) {
             .clipTo = CLAY_CLIP_TO_ATTACHED_PARENT,
         },
     }) {
-        CLAY_TEXT(CLAY_STRING("+ React"), chat_feed_small_text(hovered ? THEME_TEXT_ON_ACCENT : THEME_TEXT));
+        if (allow_reply) {
+            chat_feed_action_btn(CLAY_IDI(CHAT_FEED_REPLY_ID, index), "Reply", false);
+        }
+        chat_feed_action_btn(CLAY_IDI(CHAT_FEED_ADD_REACTION_ID, index), "+ React", false);
+        if (is_own) {
+            chat_feed_action_btn(CLAY_IDI(CHAT_FEED_EDIT_ID, index), "Edit", false);
+            chat_feed_action_btn(CLAY_IDI(CHAT_FEED_DELETE_ID, index), "Delete", true);
+        }
+    }
+}
+
+static void chat_feed_unfurl_card(const AppUnfurlEntry *entry, float width) {
+    if (entry == NULL || entry->status != UNFURL_ENTRY_READY || !entry->meta.has_metadata) {
+        return;
+    }
+    float card_w = fminf(440.0f, fmaxf(width - 4.0f * FEED_PAD, 180.0f));
+    CLAY({
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(card_w), CLAY_SIZING_FIT(0)},
+            .padding = {10, 10, 8, 8},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .childGap = 3,
+        },
+        .backgroundColor = THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = THEME_LINK, .width = {.left = 3, .top = 1, .right = 1, .bottom = 1}},
+    }) {
+        if (entry->meta.site_name[0] != '\0') {
+            CLAY_TEXT(clay_str(str_from_cstr(entry->meta.site_name)), chat_feed_small_text(THEME_TEXT_DIM));
+        }
+        if (entry->meta.title[0] != '\0') {
+            CLAY_TEXT(clay_str(str_from_cstr(entry->meta.title)), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL_BOLD,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_LINK,
+                .wrapMode = CLAY_TEXT_WRAP_WORDS,
+            }));
+        }
+        if (entry->meta.description[0] != '\0') {
+            CLAY_TEXT(clay_str(str_from_cstr(entry->meta.description)), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_TEXT_DIM,
+                .wrapMode = CLAY_TEXT_WRAP_WORDS,
+            }));
+        }
+    }
+}
+
+static void chat_feed_thread_bar(uint32_t index, uint32_t reply_count, Arena *frame) {
+    if (reply_count == 0) {
+        return;
+    }
+    StrSlice label = ui_frame_format(frame, "%u %s  |  View thread",
+                                     (unsigned)reply_count, reply_count == 1u ? "reply" : "replies");
+    CLAY({
+        .id = CLAY_IDI(CHAT_FEED_THREAD_BAR_ID, index),
+        .layout = {
+            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(24)},
+            .padding = {8, 8, 0, 0},
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = Clay_Hovered() ? THEME_ROW_ACTIVE : THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = Clay_Hovered() ? THEME_ROW_ACTIVE_TEXT : THEME_LINK,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
     }
 }
 
@@ -508,25 +614,50 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
         if (has_header) {
             chat_feed_header(state, msg, frame);
         }
-        StrSlice body = mw_msg_body(&state->window, msg);
-        if (body.len > 0) {
-            size_t sel_start = 0;
-            size_t sel_end = 0;
-            selection_range(&state->selection, msg->id, body.len, &sel_start, &sel_end);
-            Clay_Color body_color = (msg->delivery == MSG_DELIVERY_PENDING) ? THEME_TEXT_DIM : THEME_TEXT;
-            rich_view_body(state, CLAY_IDI(CHAT_FEED_BODY_ID, (uint32_t)index), body,
-                           chat_feed_text_width(width), body_color, sel_start, sel_end, frame);
+        if (msg->is_deleted) {
+            CLAY_TEXT(CLAY_STRING("This message was deleted."), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_ITALIC,
+                .fontSize = FONT_SIZE_BODY,
+                .textColor = THEME_TEXT_DIM,
+            }));
+        } else {
+            StrSlice body = mw_msg_body(&state->window, msg);
+            if (body.len > 0) {
+                size_t sel_start = 0;
+                size_t sel_end = 0;
+                selection_range(&state->selection, msg->id, body.len, &sel_start, &sel_end);
+                Clay_Color body_color = (msg->delivery == MSG_DELIVERY_PENDING ||
+                                         msg->delivery == MSG_DELIVERY_QUEUED)
+                                            ? THEME_TEXT_DIM
+                                            : THEME_TEXT;
+                rich_view_body(state, CLAY_IDI(CHAT_FEED_BODY_ID, (uint32_t)index), body,
+                               chat_feed_text_width(width), body_color, sel_start, sel_end, frame);
+                if (!has_header && msg->edited_at_ms > 0) {
+                    CLAY_TEXT(CLAY_STRING("(edited)"), chat_feed_small_text(THEME_TEXT_DIM));
+                }
+                if (state->prefs.link_unfurling) {
+                    StrSlice first_url = {0};
+                    if (rich_text_first_url(body, &first_url)) {
+                        chat_feed_unfurl_card(app_unfurl_lookup(state, first_url), width);
+                    }
+                }
+            }
+            if (msg->has_attachment) {
+                chat_feed_attachment(state, msg, (uint32_t)index, width, frame);
+            }
         }
-        if (msg->has_attachment) {
-            chat_feed_attachment(state, msg, (uint32_t)index, width, frame);
+        if (msg->reply_count > 0) {
+            chat_feed_thread_bar((uint32_t)index, msg->reply_count, frame);
         }
         if (msg->reaction_count > 0) {
             chat_feed_reactions(state, msg, (uint32_t)index, width, frame);
         }
         bool is_reacting_here = state->is_picker_open && state->picker_message_id == msg->id;
         if ((is_hovered || is_reacting_here) && state->modal == MODAL_NONE &&
-            msg->delivery == MSG_DELIVERY_CONFIRMED) {
-            chat_feed_add_reaction((uint32_t)index);
+            msg->delivery == MSG_DELIVERY_CONFIRMED && !msg->is_deleted) {
+            bool is_own = msg->author_id == state->self_user_id;
+            bool allow_reply = msg->parent_id == 0;
+            chat_feed_hover_actions((uint32_t)index, is_own, allow_reply);
         }
     }
 }
@@ -786,4 +917,56 @@ bool ui_feed_bounds(float *out_top, float *out_bottom) {
     *out_top = feed.boundingBox.y;
     *out_bottom = feed.boundingBox.y + feed.boundingBox.height;
     return true;
+}
+
+bool ui_feed_rich_click(const AppState *state, float x, float y, Arena *frame, StrSlice *out_link,
+                        StrSlice *out_code_copy) {
+    if (out_link != NULL) {
+        *out_link = (StrSlice){0};
+    }
+    if (out_code_copy != NULL) {
+        *out_code_copy = (StrSlice){0};
+    }
+    Clay_ElementData feed = Clay_GetElementData(chat_feed_id());
+    if (!feed.found || x < feed.boundingBox.x || x >= feed.boundingBox.x + feed.boundingBox.width ||
+        y < feed.boundingBox.y || y >= feed.boundingBox.y + feed.boundingBox.height ||
+        g_last.end <= g_last.first || g_last.end > state->window.count) {
+        return false;
+    }
+    size_t row = chat_feed_row_at(y);
+    const ChatMessage *msg = &state->window.items[row];
+    if (msg->is_deleted) {
+        return false;
+    }
+    bool has_body = false;
+    Clay_BoundingBox body = chat_feed_row_box(CHAT_FEED_BODY_ID, row, &has_body);
+    if (!has_body || x < body.x || x >= body.x + body.width || y < body.y || y >= body.y + body.height) {
+        return false;
+    }
+    StrSlice msg_body = mw_msg_body(&state->window, msg);
+    if (msg_body.len == 0) {
+        return false;
+    }
+    const RichLayout *layout = rich_view_layout(state, msg_body, chat_feed_text_width(chat_feed_width()), true,
+                                                frame);
+    if (layout == NULL) {
+        return false;
+    }
+    float lx = x - body.x;
+    float ly = y - body.y;
+    const RichBlock *code_blk = rich_text_code_copy_at(layout, lx, ly);
+    if (code_blk != NULL && (size_t)code_blk->code_start + code_blk->code_len <= msg_body.len) {
+        if (out_code_copy != NULL) {
+            *out_code_copy = str_make(&msg_body.ptr[code_blk->code_start], code_blk->code_len);
+        }
+        return true;
+    }
+    const RichRun *link_run = rich_text_link_at(layout, lx, ly);
+    if (link_run != NULL) {
+        if (out_link != NULL) {
+            *out_link = link_run->link_url;
+        }
+        return true;
+    }
+    return false;
 }

@@ -117,7 +117,10 @@ The quick way: `./run.sh` builds the debug preset, starts a hub on
 cache in `<name>.db` in the repository root. Logs go to `build/run-logs/`.
 Close every window or press Ctrl+C to stop everything. Other forms:
 `./run.sh carol dave` (other users), `./run.sh --release`,
-`./run.sh --no-build --port 7300`.
+`./run.sh --no-build --port 7300`. For quick tests without keychain popups, use
+`./run.sh --no-keychain`. Clients then ask for the password at each launch
+and get a new E2EE identity every run. Their caches go to
+`build/run-nokeychain/`, leaving your normal `<name>.db` files alone.
 
 On macOS, run `tools/dev-codesign-setup.sh` once. It creates a self-signed
 code-signing identity so each build keeps the same signature. Without it,

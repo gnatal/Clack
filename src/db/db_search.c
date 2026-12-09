@@ -27,7 +27,8 @@ ErrCode db_delete_channel(DbContext *db, uint64_t channel_id) {
     // Children first; the messages delete also empties the FTS index (trigger).
     static const DbStmt steps[] = {
         DB_STMT_DELETE_CHANNEL_REACTIONS, DB_STMT_DELETE_CHANNEL_MESSAGES, DB_STMT_DELETE_CHANNEL_MEMBERS,
-        DB_STMT_DELETE_CHANNEL_SENDER_KEYS, DB_STMT_DELETE_CHANNEL,
+        DB_STMT_DELETE_CHANNEL_SENDER_KEYS, DB_STMT_DELETE_CHANNEL_DRAFTS, DB_STMT_DELETE_CHANNEL_OUTBOX,
+        DB_STMT_DELETE_CHANNEL_FOLLOWS, DB_STMT_DELETE_CHANNEL,
     };
     ErrCode err = ERR_OK;
     for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]) && err == ERR_OK; i++) {
@@ -236,4 +237,258 @@ ErrCode db_search_messages(DbContext *db, StrSlice query, uint32_t limit, DbMess
         err = ERR_DB;
     }
     return err;
+}
+
+// ===========================================================================
+// Part 12: threads, edit/delete, drafts, and offline outbox
+// ===========================================================================
+
+ErrCode db_edit_message(DbContext *db, uint64_t message_id, uint64_t author_id, StrSlice new_body,
+                        int64_t edited_at_ms, bool *out_updated) {
+    if (db == NULL || message_id == 0 || author_id == 0 ||
+        !db_text_is_sane(new_body, DB_MAX_BODY_BYTES, false)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_EDIT_MESSAGE);
+    ErrCode err = db_bind_id(stmt, 1, message_id);
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 2, author_id);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_text(stmt, 3, new_body);
+    }
+    if (err == ERR_OK && sqlite3_bind_int64(stmt, 4, edited_at_ms) != SQLITE_OK) {
+        err = ERR_DB;
+    }
+    return db_step_write(db, stmt, err, out_updated);
+}
+
+ErrCode db_get_message_info(DbContext *db, uint64_t message_id, bool *out_found,
+                            uint64_t *out_author_id, uint64_t *out_parent_id, bool *out_deleted) {
+    if (db == NULL || message_id == 0 || out_found == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    *out_found = false;
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_GET_MESSAGE_INFO);
+    ErrCode err = db_bind_id(stmt, 1, message_id);
+    if (err != ERR_OK) {
+        return err;
+    }
+    int rc = sqlite3_step(stmt);
+    if (rc == SQLITE_ROW) {
+        *out_found = true;
+        if (out_author_id != NULL) {
+            *out_author_id = db_column_id(stmt, 0);
+        }
+        if (out_parent_id != NULL) {
+            *out_parent_id = db_column_id(stmt, 1);
+        }
+        if (out_deleted != NULL) {
+            *out_deleted = sqlite3_column_int(stmt, 2) != 0;
+        }
+        sqlite3_reset(stmt);
+        return ERR_OK;
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode db_delete_message(DbContext *db, uint64_t message_id, uint64_t author_id, bool *out_deleted) {
+    if (db == NULL || message_id == 0 || author_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    bool found = false;
+    uint64_t stored_author = 0;
+    uint64_t parent_id = 0;
+    bool already_deleted = false;
+    ErrCode err = db_get_message_info(db, message_id, &found, &stored_author, &parent_id,
+                                      &already_deleted);
+    if (err != ERR_OK) {
+        return err;
+    }
+    if (!found || stored_author != author_id) {
+        if (out_deleted != NULL) {
+            *out_deleted = false;
+        }
+        return ERR_OK;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_DELETE_MESSAGE);
+    err = db_bind_id(stmt, 1, message_id);
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 2, author_id);
+    }
+    bool changed = false;
+    err = db_step_write(db, stmt, err, &changed);
+    if (err == ERR_OK && changed && !already_deleted && parent_id != 0) {
+        sqlite3_stmt *dec = db_stmt(db, DB_STMT_DEC_PARENT_REPLY);
+        err = db_step_write(db, dec, db_bind_id(dec, 1, parent_id), NULL);
+    }
+    if (out_deleted != NULL) {
+        *out_deleted = changed;
+    }
+    return err;
+}
+
+ErrCode db_load_thread_replies(DbContext *db, uint64_t channel_id, uint64_t parent_id,
+                               uint32_t limit, DbMessageVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL || channel_id == 0 || parent_id == 0 || limit == 0) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_LOAD_THREAD_REPLIES);
+    ErrCode err = db_bind_id(stmt, 1, channel_id);
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 2, parent_id);
+    }
+    if (err == ERR_OK && sqlite3_bind_int64(stmt, 3, (sqlite3_int64)limit) != SQLITE_OK) {
+        err = ERR_DB;
+    }
+    if (err != ERR_OK) {
+        return err;
+    }
+    int rc = SQLITE_ROW;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        db_visit_message_row(stmt, channel_id, visit, userdata);
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode db_load_threads(DbContext *db, uint64_t self_user_id, uint32_t limit,
+                        DbMessageVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL || self_user_id == 0 || limit == 0) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_LOAD_THREADS);
+    ErrCode err = db_bind_id(stmt, 1, self_user_id);
+    if (err == ERR_OK && sqlite3_bind_int64(stmt, 2, (sqlite3_int64)limit) != SQLITE_OK) {
+        err = ERR_DB;
+    }
+    if (err != ERR_OK) {
+        return err;
+    }
+    int rc = SQLITE_ROW;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        db_visit_message_row(stmt, 0u, visit, userdata);
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode db_follow_thread(DbContext *db, uint64_t channel_id, uint64_t parent_id, bool follow) {
+    if (db == NULL || channel_id == 0 || parent_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, follow ? DB_STMT_FOLLOW_THREAD : DB_STMT_UNFOLLOW_THREAD);
+    return db_step_write(db, stmt, db_bind_pair(stmt, channel_id, parent_id), NULL);
+}
+
+ErrCode db_save_draft(DbContext *db, uint64_t channel_id, uint64_t parent_id, StrSlice body,
+                      int64_t updated_at_ms) {
+    if (db == NULL || channel_id == 0 || !db_text_is_sane(body, DB_MAX_BODY_BYTES, true)) {
+        return ERR_INVALID_ARG;
+    }
+    if (body.len == 0) {
+        sqlite3_stmt *stmt = db_stmt(db, DB_STMT_DELETE_DRAFT);
+        return db_step_write(db, stmt, db_bind_pair(stmt, channel_id, parent_id), NULL);
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_SAVE_DRAFT);
+    ErrCode err = db_bind_pair(stmt, channel_id, parent_id);
+    if (err == ERR_OK) {
+        err = db_bind_text(stmt, 3, body);
+    }
+    if (err == ERR_OK && sqlite3_bind_int64(stmt, 4, updated_at_ms) != SQLITE_OK) {
+        err = ERR_DB;
+    }
+    return db_step_write(db, stmt, err, NULL);
+}
+
+ErrCode db_load_drafts(DbContext *db, DbDraftVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_LOAD_DRAFTS);
+    int rc = SQLITE_ROW;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        DbDraft d = {
+            .channel_id = db_column_id(stmt, 0),
+            .parent_id = db_column_id(stmt, 1),
+            .body = db_column_text(stmt, 2),
+            .updated_at_ms = sqlite3_column_int64(stmt, 3),
+        };
+        if (d.channel_id != 0 && db_text_is_sane(d.body, DB_MAX_BODY_BYTES, false)) {
+            visit(&d, userdata);
+        }
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode db_outbox_enqueue(DbContext *db, const DbOutboxItem *item, uint64_t *out_id) {
+    if (db == NULL || item == NULL || item->channel_id == 0 || item->client_nonce == 0 ||
+        !db_text_is_sane(item->body, DB_MAX_BODY_BYTES, true)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_OUTBOX_ENQUEUE);
+    ErrCode err = db_bind_id(stmt, 1, item->channel_id);
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 2, item->parent_id);
+    }
+    if (err == ERR_OK && (sqlite3_bind_int(stmt, 3, item->broadcast_to_channel ? 1 : 0) != SQLITE_OK ||
+                          sqlite3_bind_int(stmt, 4, (int)item->msg_kind) != SQLITE_OK)) {
+        err = ERR_DB;
+    }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 5, item->target_message_id);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 6, item->client_nonce);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_text(stmt, 7, item->body);
+    }
+    if (err == ERR_OK && sqlite3_bind_int64(stmt, 8, item->created_at_ms) != SQLITE_OK) {
+        err = ERR_DB;
+    }
+    err = db_step_write(db, stmt, err, NULL);
+    if (err == ERR_OK && out_id != NULL) {
+        sqlite3_int64 rowid = sqlite3_last_insert_rowid(db->handle);
+        *out_id = (rowid > 0) ? (uint64_t)rowid : 0u;
+    }
+    return err;
+}
+
+ErrCode db_outbox_load(DbContext *db, DbOutboxVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_OUTBOX_LOAD);
+    int rc = SQLITE_ROW;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        int kind = sqlite3_column_int(stmt, 4);
+        DbOutboxItem item = {
+            .id = db_column_id(stmt, 0),
+            .channel_id = db_column_id(stmt, 1),
+            .parent_id = db_column_id(stmt, 2),
+            .broadcast_to_channel = sqlite3_column_int(stmt, 3) != 0,
+            .msg_kind = (kind >= 0 && kind <= 255) ? (uint8_t)kind : 0u,
+            .target_message_id = db_column_id(stmt, 5),
+            .client_nonce = db_column_id(stmt, 6),
+            .body = db_column_text(stmt, 7),
+            .created_at_ms = sqlite3_column_int64(stmt, 8),
+        };
+        if (item.id != 0 && item.channel_id != 0 && item.client_nonce != 0 &&
+            db_text_is_sane(item.body, DB_MAX_BODY_BYTES, true)) {
+            visit(&item, userdata);
+        }
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode db_outbox_remove(DbContext *db, uint64_t client_nonce) {
+    if (db == NULL || client_nonce == 0) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_OUTBOX_REMOVE);
+    return db_step_write(db, stmt, db_bind_id(stmt, 1, client_nonce), NULL);
 }

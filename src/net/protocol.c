@@ -739,6 +739,23 @@ static bool proto_membership_packet_is_encodable(const Packet *p) {
     }
 }
 
+static bool proto_e2ee_meta_is_valid(ProtoMsgKind kind, uint64_t parent_id, uint64_t target_id,
+                                     bool broadcast, bool has_blob) {
+    switch (kind) {
+    case PROTO_MSG_POST:
+        return target_id == 0 && (!broadcast || parent_id != 0);
+    case PROTO_MSG_EDIT:
+    case PROTO_MSG_DELETE:
+        return target_id != 0 && parent_id == 0 && !broadcast && !has_blob;
+    }
+    return false;
+}
+
+static bool proto_msg_kind_is_known(uint8_t raw) {
+    return raw == (uint8_t)PROTO_MSG_POST || raw == (uint8_t)PROTO_MSG_EDIT ||
+           raw == (uint8_t)PROTO_MSG_DELETE;
+}
+
 // Checks the semantic rules (valid names, non-zero ids, text bounds) before
 // anything is written, so we never emit a packet our own decoder would reject.
 static bool proto_packet_is_encodable(const Packet *p) {
@@ -799,14 +816,24 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_IDENTITY_KEY:
         return p->data.identity_key.user_id != 0;
     case PACKET_SEND_E2EE:
-        return p->data.send_e2ee.channel_id != 0 && p->data.send_e2ee.ciphertext.ptr != NULL &&
+        return p->data.send_e2ee.channel_id != 0 &&
+               proto_e2ee_meta_is_valid(p->data.send_e2ee.msg_kind, p->data.send_e2ee.parent_id,
+                                        p->data.send_e2ee.target_message_id,
+                                        p->data.send_e2ee.broadcast_to_channel,
+                                        p->data.send_e2ee.has_blob) &&
+               p->data.send_e2ee.ciphertext.ptr != NULL &&
                p->data.send_e2ee.ciphertext.len >= 1 &&
                p->data.send_e2ee.ciphertext.len <= PROTO_MAX_E2EE_BYTES &&
                (!p->data.send_e2ee.has_blob ||
                 (p->data.send_e2ee.blob_size >= 1 && p->data.send_e2ee.blob_size <= ATTACH_MAX_BYTES));
     case PACKET_E2EE_MESSAGE:
         return p->data.e2ee_message.message_id != 0 && p->data.e2ee_message.channel_id != 0 &&
-               p->data.e2ee_message.author_id != 0 && p->data.e2ee_message.ciphertext.ptr != NULL &&
+               p->data.e2ee_message.author_id != 0 &&
+               proto_e2ee_meta_is_valid(p->data.e2ee_message.msg_kind, p->data.e2ee_message.parent_id,
+                                        p->data.e2ee_message.target_message_id,
+                                        p->data.e2ee_message.broadcast_to_channel,
+                                        p->data.e2ee_message.has_blob) &&
+               p->data.e2ee_message.ciphertext.ptr != NULL &&
                p->data.e2ee_message.ciphertext.len >= 1 &&
                p->data.e2ee_message.ciphertext.len <= PROTO_MAX_E2EE_BYTES &&
                (!p->data.e2ee_message.has_blob ||
@@ -1185,6 +1212,10 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_SEND_E2EE:
         writer_u64(w, p->data.send_e2ee.channel_id);
         writer_u64(w, p->data.send_e2ee.client_nonce);
+        writer_u8(w, (uint8_t)p->data.send_e2ee.msg_kind);
+        writer_u64(w, p->data.send_e2ee.parent_id);
+        writer_u64(w, p->data.send_e2ee.target_message_id);
+        writer_u8(w, p->data.send_e2ee.broadcast_to_channel ? 1u : 0u);
         writer_u8(w, p->data.send_e2ee.has_blob ? 1u : 0u);
         if (p->data.send_e2ee.has_blob) {
             writer_bytes(w, p->data.send_e2ee.blob_sha256, PROTO_SHA256_BYTES);
@@ -1198,6 +1229,10 @@ static void proto_write_body(Writer *w, const Packet *p) {
         writer_u64(w, p->data.e2ee_message.channel_id);
         writer_u64(w, p->data.e2ee_message.author_id);
         writer_u64(w, (uint64_t)p->data.e2ee_message.sent_at_ms);
+        writer_u8(w, (uint8_t)p->data.e2ee_message.msg_kind);
+        writer_u64(w, p->data.e2ee_message.parent_id);
+        writer_u64(w, p->data.e2ee_message.target_message_id);
+        writer_u8(w, p->data.e2ee_message.broadcast_to_channel ? 1u : 0u);
         writer_u8(w, p->data.e2ee_message.has_blob ? 1u : 0u);
         if (p->data.e2ee_message.has_blob) {
             writer_bytes(w, p->data.e2ee_message.blob_sha256, PROTO_SHA256_BYTES);
@@ -1613,11 +1648,23 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
              reader_fixed_bytes(r, p->data.publish_identity.signature, PROTO_SIGNATURE_BYTES);
         break;
     case PACKET_SEND_E2EE: {
+        uint8_t kind_raw = 0;
         uint16_t clen = 0;
         const uint8_t *cbytes = NULL;
         ok = reader_id(r, &p->data.send_e2ee.channel_id) &&
              reader_u64(r, &p->data.send_e2ee.client_nonce) &&
+             reader_u8(r, &kind_raw) && proto_msg_kind_is_known(kind_raw) &&
+             reader_u64(r, &p->data.send_e2ee.parent_id) &&
+             reader_u64(r, &p->data.send_e2ee.target_message_id) &&
+             reader_bool(r, &p->data.send_e2ee.broadcast_to_channel) &&
              reader_bool(r, &p->data.send_e2ee.has_blob);
+        if (ok) {
+            p->data.send_e2ee.msg_kind = (ProtoMsgKind)kind_raw;
+            ok = proto_e2ee_meta_is_valid(p->data.send_e2ee.msg_kind, p->data.send_e2ee.parent_id,
+                                          p->data.send_e2ee.target_message_id,
+                                          p->data.send_e2ee.broadcast_to_channel,
+                                          p->data.send_e2ee.has_blob);
+        }
         if (ok && p->data.send_e2ee.has_blob) {
             ok = reader_sha(r, p->data.send_e2ee.blob_sha256) &&
                  reader_u64(r, &p->data.send_e2ee.blob_size) &&
@@ -1871,15 +1918,25 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
         break;
     case PACKET_E2EE_MESSAGE: {
         uint64_t sent_at = 0;
+        uint8_t kind_raw = 0;
         uint16_t clen = 0;
         const uint8_t *cbytes = NULL;
         ok = reader_id(r, &p->data.e2ee_message.message_id) &&
              reader_id(r, &p->data.e2ee_message.channel_id) &&
              reader_id(r, &p->data.e2ee_message.author_id) &&
              reader_u64(r, &sent_at) &&
+             reader_u8(r, &kind_raw) && proto_msg_kind_is_known(kind_raw) &&
+             reader_u64(r, &p->data.e2ee_message.parent_id) &&
+             reader_u64(r, &p->data.e2ee_message.target_message_id) &&
+             reader_bool(r, &p->data.e2ee_message.broadcast_to_channel) &&
              reader_bool(r, &p->data.e2ee_message.has_blob);
         if (ok) {
             p->data.e2ee_message.sent_at_ms = (int64_t)sent_at;
+            p->data.e2ee_message.msg_kind = (ProtoMsgKind)kind_raw;
+            ok = proto_e2ee_meta_is_valid(p->data.e2ee_message.msg_kind, p->data.e2ee_message.parent_id,
+                                          p->data.e2ee_message.target_message_id,
+                                          p->data.e2ee_message.broadcast_to_channel,
+                                          p->data.e2ee_message.has_blob);
         }
         if (ok && p->data.e2ee_message.has_blob) {
             ok = reader_sha(r, p->data.e2ee_message.blob_sha256) &&

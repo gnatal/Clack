@@ -5,6 +5,7 @@
 #include "core/emoji_data.h"
 #include "ui/clay_util.h"
 #include "ui/components/input_bar.h"
+#include "ui/components/thread_panel.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
@@ -155,7 +156,10 @@ void emoji_picker_layout(const AppState *state, Arena *frame) {
     if (!state->is_picker_open || state->modal != MODAL_NONE) {
         return;
     }
-    // Opens above the composer's right side, over the feed.
+    bool in_thread = state->picker_in_thread && state->thread.is_open;
+    Clay_ElementId anchor = in_thread ? Clay_GetElementId(CLAY_STRING(THREAD_PANEL_COMPOSER_ID))
+                                      : Clay_GetElementId(CLAY_STRING(INPUT_BAR_ID));
+    // Opens above the active composer's right side.
     CLAY({
         .id = CLAY_ID(EMOJI_PICKER_ID),
         .layout = {
@@ -169,9 +173,9 @@ void emoji_picker_layout(const AppState *state, Arena *frame) {
         .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
         .floating = {
             .attachTo = CLAY_ATTACH_TO_ELEMENT_WITH_ID,
-            .parentId = Clay_GetElementId(CLAY_STRING(INPUT_BAR_ID)).id,
+            .parentId = anchor.id,
             .attachPoints = {.element = CLAY_ATTACH_POINT_RIGHT_BOTTOM, .parent = CLAY_ATTACH_POINT_RIGHT_TOP},
-            .offset = {-THEME_PAD_L, 0},
+            .offset = {in_thread ? -THEME_PAD_S : -THEME_PAD_L, 0},
             .zIndex = 6,
         },
     }) {

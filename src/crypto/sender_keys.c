@@ -6,27 +6,35 @@
 
 #include "core/endian.h"
 
-#define SK_DIST_VERSION     1u
-#define SK_DIST_MAX_SEALED  512u  // PROTO_MAX_SENDER_KEY_BYTES
-// Distinct from the DM envelope version (1) so the two can never be confused.
-#define SK_ENVELOPE_VERSION 0x10u
+#define SK_DIST_VERSION        1u
+#define SK_DIST_MAX_SEALED     512u  // PROTO_MAX_SENDER_KEY_BYTES
+// Distinct from the DM envelope versions (1, 2) so the two can never be confused.
+#define SK_ENVELOPE_VERSION    0x10u
+#define SK_ENVELOPE_VERSION_V2 0x11u
 
-static const uint8_t SK_MSG_DOMAIN[]   = "clack-sk-msg-v1";
-static const uint8_t SK_CHAIN_DOMAIN[] = "clack-sk-chain-v1";
-static const uint8_t SK_DIST_DOMAIN[]  = "clack-skdm-key-v1";
-static const uint8_t SK_AAD_DOMAIN[]   = "clack-grp-v1";
-static const uint8_t SK_SIG_DOMAIN[]   = "clack-grp-sig-v1";
+static const uint8_t SK_MSG_DOMAIN[]    = "clack-sk-msg-v1";
+static const uint8_t SK_CHAIN_DOMAIN[]  = "clack-sk-chain-v1";
+static const uint8_t SK_DIST_DOMAIN[]   = "clack-skdm-key-v1";
+static const uint8_t SK_AAD_DOMAIN[]    = "clack-grp-v1";
+static const uint8_t SK_AAD_V2_DOMAIN[] = "clack-grp-v2";
+static const uint8_t SK_SIG_DOMAIN[]    = "clack-grp-sig-v1";
+static const uint8_t SK_SIG_V2_DOMAIN[] = "clack-grp-sig-v2";
 
 _Static_assert(sizeof(SK_AAD_DOMAIN) - 1u + 40u == SK_AAD_BYTES, "group aad size");
+_Static_assert(sizeof(SK_AAD_V2_DOMAIN) - 1u + 49u == SK_AAD_V2_BYTES, "group aad v2 size");
 _Static_assert(SK_DIST_SEALED_BYTES <= 512u, "sealed sender key fits PROTO_MAX_SENDER_KEY_BYTES");
 
-// Envelope field offsets.
-#define SK_OFF_EPOCH     2u
-#define SK_OFF_ITERATION 6u
-#define SK_OFF_MSG_ID    10u
-#define SK_OFF_TS        18u
-#define SK_OFF_NONCE     26u
-#define SK_OFF_SIG       (SK_OFF_NONCE + E2EE_NONCE_BYTES)
+// Envelope field offsets (v1 & shared prefix).
+#define SK_OFF_EPOCH        2u
+#define SK_OFF_ITERATION    6u
+#define SK_OFF_MSG_ID       10u
+#define SK_OFF_TS           18u
+#define SK_OFF_NONCE        26u
+#define SK_OFF_SIG          (SK_OFF_NONCE + E2EE_NONCE_BYTES)
+// Envelope v2 additional offsets.
+#define SK_V2_OFF_TARGET    26u
+#define SK_V2_OFF_NONCE     34u
+#define SK_V2_OFF_SIG       (SK_V2_OFF_NONCE + E2EE_NONCE_BYTES)
 
 // ===========================================================================
 // Chains
@@ -333,13 +341,22 @@ ErrCode sk_group_peek(ByteSlice envelope, uint32_t *out_epoch, uint32_t *out_ite
     if (envelope.ptr == NULL || out_epoch == NULL || out_iteration == NULL) {
         return ERR_INVALID_ARG;
     }
-    if (envelope.len <= SK_ENVELOPE_OVERHEAD || envelope.len > SK_MAX_ENVELOPE_BYTES ||
-        envelope.ptr[0] != SK_ENVELOPE_VERSION || envelope.ptr[1] != 0u) {
+    if (envelope.len > SK_MAX_ENVELOPE_BYTES) {
         return ERR_CRYPTO;
     }
-    *out_epoch = clack_read_u32_le(envelope.ptr + SK_OFF_EPOCH);
-    *out_iteration = clack_read_u32_le(envelope.ptr + SK_OFF_ITERATION);
-    return (*out_epoch != 0) ? ERR_OK : ERR_CRYPTO;
+    if (envelope.len > SK_ENVELOPE_OVERHEAD && envelope.ptr[0] == SK_ENVELOPE_VERSION &&
+        envelope.ptr[1] == 0u) {
+        *out_epoch = clack_read_u32_le(envelope.ptr + SK_OFF_EPOCH);
+        *out_iteration = clack_read_u32_le(envelope.ptr + SK_OFF_ITERATION);
+        return (*out_epoch != 0) ? ERR_OK : ERR_CRYPTO;
+    }
+    if (envelope.len > SK_ENVELOPE_V2_OVERHEAD && envelope.ptr[0] == SK_ENVELOPE_VERSION_V2 &&
+        envelope.ptr[1] <= (uint8_t)E2EE_MSG_DELETE) {
+        *out_epoch = clack_read_u32_le(envelope.ptr + SK_OFF_EPOCH);
+        *out_iteration = clack_read_u32_le(envelope.ptr + SK_OFF_ITERATION);
+        return (*out_epoch != 0) ? ERR_OK : ERR_CRYPTO;
+    }
+    return ERR_CRYPTO;
 }
 
 // Ed25519 over the envelope's AAD, nonce and ciphertext; fills `aad`.
@@ -370,6 +387,10 @@ ErrCode sk_group_open(const E2eePublicBundle *sender_bundle, SkReceiver *rx, uin
         sender_id == 0 || rx->channel_id != channel_id || rx->sender_id != sender_id) {
         return ERR_INVALID_ARG;
     }
+    if (envelope.ptr == NULL || envelope.len <= SK_ENVELOPE_OVERHEAD ||
+        envelope.ptr[0] != SK_ENVELOPE_VERSION || envelope.ptr[1] != 0u) {
+        return ERR_CRYPTO;
+    }
     uint32_t epoch = 0;
     uint32_t iteration = 0;
     ErrCode err = sk_group_peek(envelope, &epoch, &iteration);
@@ -393,6 +414,147 @@ ErrCode sk_group_open(const E2eePublicBundle *sender_bundle, SkReceiver *rx, uin
         ByteSlice ct = bytes_make(envelope.ptr + SK_ENVELOPE_HEADER_BYTES,
                                   envelope.len - SK_ENVELOPE_HEADER_BYTES);
         err = e2ee_aead_open(message_key, envelope.ptr + SK_OFF_NONCE, bytes_make(aad, sizeof(aad)), ct,
+                             out_plain, out_cap, out_len);
+    }
+    if (err == ERR_OK) {
+        *rx = *work;
+    }
+    sodium_memzero(message_key, sizeof(message_key));
+    sodium_memzero(work, sizeof(*work));
+    free(work);
+    work = NULL;
+    return err;
+}
+
+static bool sk_kind_is_valid(uint8_t kind) {
+    return kind == (uint8_t)E2EE_MSG_POST || kind == (uint8_t)E2EE_MSG_EDIT ||
+           kind == (uint8_t)E2EE_MSG_DELETE;
+}
+
+static void sk_aad_v2_build(uint64_t channel_id, uint64_t author_id, uint32_t epoch, uint32_t iteration,
+                            uint64_t msg_id, int64_t ts_ms, E2eeMsgKind kind, uint64_t target_id,
+                            uint8_t out[SK_AAD_V2_BYTES]) {
+    size_t pos = sizeof(SK_AAD_V2_DOMAIN) - 1u;
+    memcpy(out, SK_AAD_V2_DOMAIN, pos);
+    clack_write_u64_le(out + pos + 0u, channel_id);
+    clack_write_u64_le(out + pos + 8u, author_id);
+    clack_write_u32_le(out + pos + 16u, epoch);
+    clack_write_u32_le(out + pos + 20u, iteration);
+    clack_write_u64_le(out + pos + 24u, msg_id);
+    clack_write_u64_le(out + pos + 32u, (uint64_t)ts_ms);
+    out[pos + 40u] = (uint8_t)kind;
+    clack_write_u64_le(out + pos + 41u, target_id);
+}
+
+static void sk_sig_digest_v2(const uint8_t aad[SK_AAD_V2_BYTES], const uint8_t nonce[E2EE_NONCE_BYTES],
+                             ByteSlice ciphertext, uint8_t out[64]) {
+    crypto_generichash_state st;
+    crypto_generichash_init(&st, NULL, 0, 64u);
+    crypto_generichash_update(&st, SK_SIG_V2_DOMAIN, sizeof(SK_SIG_V2_DOMAIN) - 1u);
+    crypto_generichash_update(&st, aad, SK_AAD_V2_BYTES);
+    crypto_generichash_update(&st, nonce, E2EE_NONCE_BYTES);
+    crypto_generichash_update(&st, ciphertext.ptr, ciphertext.len);
+    crypto_generichash_final(&st, out, 64u);
+}
+
+ErrCode sk_group_seal_v2(const E2eeIdentity *sender_keys, SkChain *chain, uint64_t channel_id,
+                         uint64_t author_id, uint64_t sender_msg_id, int64_t sender_ts_ms,
+                         E2eeMsgKind kind, uint64_t target_message_id, ByteSlice plain,
+                         uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (sender_keys == NULL || chain == NULL || out == NULL || out_len == NULL || plain.ptr == NULL ||
+        plain.len == 0 || plain.len > E2EE_MAX_INNER_PAYLOAD || channel_id == 0 || author_id == 0 ||
+        sender_msg_id == 0 || chain->epoch == 0 || !sk_kind_is_valid((uint8_t)kind)) {
+        return ERR_INVALID_ARG;
+    }
+    if ((kind == E2EE_MSG_POST && target_message_id != 0) ||
+        (kind != E2EE_MSG_POST && target_message_id == 0)) {
+        return ERR_INVALID_ARG;
+    }
+    if (out_cap < plain.len + SK_ENVELOPE_V2_OVERHEAD) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    uint8_t message_key[E2EE_KEY_BYTES];
+    uint32_t iteration = 0;
+    ErrCode err = sk_chain_next_key(chain, message_key, &iteration);
+    if (err != ERR_OK) {
+        return err;
+    }
+    uint8_t aad[SK_AAD_V2_BYTES];
+    sk_aad_v2_build(channel_id, author_id, chain->epoch, iteration, sender_msg_id, sender_ts_ms,
+                    kind, target_message_id, aad);
+    uint8_t nonce[E2EE_NONCE_BYTES];
+    randombytes_buf(nonce, sizeof(nonce));
+    uint8_t *ct = out + SK_ENVELOPE_V2_HEADER_BYTES;
+    size_t ct_len = 0;
+    err = e2ee_aead_seal(message_key, nonce, bytes_make(aad, sizeof(aad)), plain, ct,
+                         out_cap - SK_ENVELOPE_V2_HEADER_BYTES, &ct_len);
+    sodium_memzero(message_key, sizeof(message_key));
+    if (err != ERR_OK) {
+        return err;
+    }
+    out[0] = SK_ENVELOPE_VERSION_V2;
+    out[1] = (uint8_t)kind;
+    clack_write_u32_le(out + SK_OFF_EPOCH, chain->epoch);
+    clack_write_u32_le(out + SK_OFF_ITERATION, iteration);
+    clack_write_u64_le(out + SK_OFF_MSG_ID, sender_msg_id);
+    clack_write_u64_le(out + SK_OFF_TS, (uint64_t)sender_ts_ms);
+    clack_write_u64_le(out + SK_V2_OFF_TARGET, target_message_id);
+    memcpy(out + SK_V2_OFF_NONCE, nonce, E2EE_NONCE_BYTES);
+    uint8_t digest[64];
+    sk_sig_digest_v2(aad, nonce, bytes_make(ct, ct_len), digest);
+    crypto_sign_detached(out + SK_V2_OFF_SIG, NULL, digest, sizeof(digest), sender_keys->ed25519_sk);
+    *out_len = SK_ENVELOPE_V2_HEADER_BYTES + ct_len;
+    return ERR_OK;
+}
+
+ErrCode sk_group_open_v2(const E2eePublicBundle *sender_bundle, SkReceiver *rx, uint64_t channel_id,
+                         uint64_t author_id, E2eeMsgKind expected_kind, uint64_t expected_target_id,
+                         ByteSlice envelope, int64_t now_ms,
+                         uint8_t *out_plain, size_t out_cap, size_t *out_len) {
+    if (sender_bundle == NULL || rx == NULL || out_plain == NULL || out_len == NULL || channel_id == 0 ||
+        author_id == 0 || rx->channel_id != channel_id || rx->sender_id != author_id ||
+        envelope.ptr == NULL || !sk_kind_is_valid((uint8_t)expected_kind)) {
+        return ERR_INVALID_ARG;
+    }
+    if (envelope.len > 0 && envelope.ptr[0] == SK_ENVELOPE_VERSION) {
+        if (expected_kind != E2EE_MSG_POST || expected_target_id != 0) {
+            return ERR_CRYPTO;
+        }
+        return sk_group_open(sender_bundle, rx, channel_id, author_id, envelope, now_ms,
+                             out_plain, out_cap, out_len);
+    }
+    if (envelope.len <= SK_ENVELOPE_V2_OVERHEAD || envelope.len > SK_MAX_ENVELOPE_BYTES ||
+        envelope.ptr[0] != SK_ENVELOPE_VERSION_V2 || envelope.ptr[1] != (uint8_t)expected_kind) {
+        return ERR_CRYPTO;
+    }
+    uint32_t epoch = clack_read_u32_le(envelope.ptr + SK_OFF_EPOCH);
+    uint32_t iteration = clack_read_u32_le(envelope.ptr + SK_OFF_ITERATION);
+    uint64_t msg_id = clack_read_u64_le(envelope.ptr + SK_OFF_MSG_ID);
+    int64_t ts_ms = (int64_t)clack_read_u64_le(envelope.ptr + SK_OFF_TS);
+    uint64_t target_id = clack_read_u64_le(envelope.ptr + SK_V2_OFF_TARGET);
+    if (epoch == 0 || epoch != rx->chain.epoch || msg_id == 0 || target_id != expected_target_id) {
+        return ERR_CRYPTO;
+    }
+    uint8_t aad[SK_AAD_V2_BYTES];
+    sk_aad_v2_build(channel_id, author_id, epoch, iteration, msg_id, ts_ms, expected_kind,
+                    expected_target_id, aad);
+    ByteSlice ct = bytes_make(envelope.ptr + SK_ENVELOPE_V2_HEADER_BYTES,
+                              envelope.len - SK_ENVELOPE_V2_HEADER_BYTES);
+    uint8_t digest[64];
+    sk_sig_digest_v2(aad, envelope.ptr + SK_V2_OFF_NONCE, ct, digest);
+    if (crypto_sign_verify_detached(envelope.ptr + SK_V2_OFF_SIG, digest, sizeof(digest),
+                                    sender_bundle->ed25519_pk) != 0) {
+        return ERR_CRYPTO;
+    }
+    SkReceiver *work = malloc(sizeof(SkReceiver));
+    if (work == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    *work = *rx;
+    uint8_t message_key[E2EE_KEY_BYTES];
+    ErrCode err = sk_receiver_message_key(work, iteration, now_ms, message_key);
+    if (err == ERR_OK) {
+        err = e2ee_aead_open(message_key, envelope.ptr + SK_V2_OFF_NONCE, bytes_make(aad, sizeof(aad)), ct,
                              out_plain, out_cap, out_len);
     }
     if (err == ERR_OK) {

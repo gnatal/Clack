@@ -108,10 +108,16 @@ ErrCode net_command_make_e2ee_upload(uint64_t channel_id,
     return ERR_OK;
 }
 
-ErrCode net_command_make_send_e2ee(uint64_t channel_id, uint64_t client_nonce, ByteSlice ciphertext,
-                                   NetCommand *out_cmd) {
+ErrCode net_command_make_send_e2ee_ex(uint64_t channel_id, uint64_t client_nonce,
+                                      ProtoMsgKind msg_kind, uint64_t parent_id,
+                                      uint64_t target_message_id, bool broadcast_to_channel,
+                                      ByteSlice ciphertext, NetCommand *out_cmd) {
     if (out_cmd == NULL || channel_id == 0 || ciphertext.ptr == NULL || ciphertext.len == 0 ||
         ciphertext.len > PROTO_MAX_E2EE_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    if ((msg_kind == PROTO_MSG_POST && (target_message_id != 0 || (broadcast_to_channel && parent_id == 0))) ||
+        (msg_kind != PROTO_MSG_POST && (target_message_id == 0 || parent_id != 0 || broadcast_to_channel))) {
         return ERR_INVALID_ARG;
     }
     uint8_t *copy = malloc(ciphertext.len);
@@ -123,10 +129,20 @@ ErrCode net_command_make_send_e2ee(uint64_t channel_id, uint64_t client_nonce, B
     cmd.type = NET_CMD_SEND_E2EE;
     cmd.data.send_e2ee.channel_id = channel_id;
     cmd.data.send_e2ee.client_nonce = client_nonce;
+    cmd.data.send_e2ee.msg_kind = msg_kind;
+    cmd.data.send_e2ee.parent_id = parent_id;
+    cmd.data.send_e2ee.target_message_id = target_message_id;
+    cmd.data.send_e2ee.broadcast_to_channel = broadcast_to_channel;
     cmd.data.send_e2ee.ciphertext = copy;
     cmd.data.send_e2ee.ciphertext_len = ciphertext.len;
     *out_cmd = cmd;
     return ERR_OK;
+}
+
+ErrCode net_command_make_send_e2ee(uint64_t channel_id, uint64_t client_nonce, ByteSlice ciphertext,
+                                   NetCommand *out_cmd) {
+    return net_command_make_send_e2ee_ex(channel_id, client_nonce, PROTO_MSG_POST, 0u, 0u, false,
+                                         ciphertext, out_cmd);
 }
 
 ErrCode net_command_make_send_sender_key(uint64_t channel_id, uint64_t recipient_id, uint32_t epoch,
@@ -669,6 +685,10 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         evt.data.e2ee_message.channel_id = p->data.e2ee_message.channel_id;
         evt.data.e2ee_message.author_id = p->data.e2ee_message.author_id;
         evt.data.e2ee_message.sent_at_ms = p->data.e2ee_message.sent_at_ms;
+        evt.data.e2ee_message.msg_kind = p->data.e2ee_message.msg_kind;
+        evt.data.e2ee_message.parent_id = p->data.e2ee_message.parent_id;
+        evt.data.e2ee_message.target_message_id = p->data.e2ee_message.target_message_id;
+        evt.data.e2ee_message.broadcast_to_channel = p->data.e2ee_message.broadcast_to_channel;
         evt.data.e2ee_message.has_blob = p->data.e2ee_message.has_blob;
         if (evt.data.e2ee_message.has_blob) {
             memcpy(evt.data.e2ee_message.blob_sha256, p->data.e2ee_message.blob_sha256,
@@ -857,6 +877,10 @@ static Packet command_to_packet(const NetCommand *cmd) {
         p.type = PACKET_SEND_E2EE;
         p.data.send_e2ee.channel_id = cmd->data.send_e2ee.channel_id;
         p.data.send_e2ee.client_nonce = cmd->data.send_e2ee.client_nonce;
+        p.data.send_e2ee.msg_kind = cmd->data.send_e2ee.msg_kind;
+        p.data.send_e2ee.parent_id = cmd->data.send_e2ee.parent_id;
+        p.data.send_e2ee.target_message_id = cmd->data.send_e2ee.target_message_id;
+        p.data.send_e2ee.broadcast_to_channel = cmd->data.send_e2ee.broadcast_to_channel;
         p.data.send_e2ee.has_blob = cmd->data.send_e2ee.has_blob;
         if (p.data.send_e2ee.has_blob) {
             memcpy(p.data.send_e2ee.blob_sha256, cmd->data.send_e2ee.blob_sha256,

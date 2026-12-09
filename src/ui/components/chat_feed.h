@@ -15,6 +15,10 @@
 // Reaction chips: CLAY_IDI(.., row * UI_HIT_REACTION_STRIDE + slot).
 #define CHAT_FEED_REACTION_ID     "Reaction"
 #define CHAT_FEED_ADD_REACTION_ID "AddReaction"  // CLAY_IDI(.., row), on hover.
+#define CHAT_FEED_REPLY_ID        "MsgReply"     // CLAY_IDI(.., row), on hover.
+#define CHAT_FEED_EDIT_ID         "MsgEdit"      // CLAY_IDI(.., row), on hover (own messages).
+#define CHAT_FEED_DELETE_ID       "MsgDelete"    // CLAY_IDI(.., row), on hover (own messages).
+#define CHAT_FEED_THREAD_BAR_ID   "MsgThreadBar" // CLAY_IDI(.., row): "N replies • View thread".
 #define CHAT_FEED_BODY_ID         "MsgBody"      // CLAY_IDI(.., row): selectable text.
 
 // Virtualized, scrollable message list for the loaded MessageWindow.

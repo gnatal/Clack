@@ -56,6 +56,8 @@ pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
     libavformat libavcodec libavutil libswscale libswresample)
 pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
+# Optional OpenSSL for HTTPS client-side link unfurling (Part 12).
+find_package(OpenSSL QUIET)
 
 # ---------------------------------------------------------------------------
 # Libraries (one per module, mirroring the dependency rules in CLAUDE.md §2)
@@ -102,8 +104,13 @@ add_library(clack_net STATIC
     src/net/transport.c
     src/net/transfer.c
     src/net/jitter.c
+    src/net/unfurl.c
 )
 target_link_libraries(clack_net PUBLIC clack_core clack_crypto)
+if(OpenSSL_FOUND)
+    target_link_libraries(clack_net PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+    target_compile_definitions(clack_net PRIVATE CLACK_HAVE_OPENSSL=1)
+endif()
 clack_strict(clack_net)
 
 # Media (Part 3): sniffing, the content-addressed cache, FFmpeg decoding, the
@@ -155,6 +162,7 @@ add_library(clack_ui_logic STATIC
     src/ui/virtual_list.c
     src/ui/media_table.c
     src/ui/rich_text.c
+    src/ui/syntax_hl.c
     src/ui/atlas_cache.c
     src/ui/emoji_search.c
     src/ui/emote_table.c
@@ -229,6 +237,7 @@ add_executable(clack
     src/ui/app_search.c
     src/ui/app_storage.c
     src/ui/app_prefs.c
+    src/ui/app_messaging.c
     src/ui/glyph_atlas.c
     src/ui/rich_view.c
     src/ui/components/avatar.c
@@ -244,6 +253,7 @@ add_executable(clack
     src/ui/components/modals.c
     src/ui/components/settings_modal.c
     src/ui/components/sidebar.c
+    src/ui/components/thread_panel.c
     src/ui/components/welcome.c
 )
 target_link_libraries(clack PRIVATE
@@ -296,6 +306,8 @@ clack_test(test_directory  tests/unit/test_directory.c  clack_ui_logic)
 clack_test(test_message_window tests/unit/test_message_window.c clack_ui_logic)
 clack_test(test_virtual_list   tests/unit/test_virtual_list.c   clack_ui_logic)
 clack_test(test_rich_text      tests/unit/test_rich_text.c      clack_ui_logic)
+clack_test(test_syntax_hl      tests/unit/test_syntax_hl.c      clack_ui_logic)
+clack_test(test_unfurl         tests/unit/test_unfurl.c         clack_net)
 clack_test(test_atlas_cache    tests/unit/test_atlas_cache.c    clack_ui_logic)
 clack_test(test_emoji_search   tests/unit/test_emoji_search.c   clack_ui_logic)
 clack_test(test_emote_table    tests/unit/test_emote_table.c    clack_ui_logic)
@@ -313,6 +325,8 @@ clack_test(test_part9      tests/integration/test_part9.c clack_hub clack_net cl
 set_tests_properties(test_part9 PROPERTIES TIMEOUT 120)
 clack_test(test_part10     tests/integration/test_part10.c clack_hub clack_net clack_crypto)
 set_tests_properties(test_part10 PROPERTIES TIMEOUT 120)
+clack_test(test_part11     tests/integration/test_part11.c clack_hub clack_net clack_crypto clack_db)
+set_tests_properties(test_part11 PROPERTIES TIMEOUT 120)
 clack_test(test_media_decode tests/unit/test_media_decode.c clack_media clack_media_codec PkgConfig::SODIUM)
 target_compile_definitions(test_media_decode PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 set_tests_properties(test_media_decode PROPERTIES TIMEOUT 300)

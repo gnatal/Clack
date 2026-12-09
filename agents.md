@@ -1,0 +1,191 @@
+# CLAUDE.md — Anti-Electron Native Chat Client (C11)
+
+## Project Overview
+This repository is a lightweight, native desktop chat client written in **C11** designed to replace Electron-based chat apps with low memory usage and high frame rates.
+
+- **Core Stack:** C11, SDL3 (windowing, input, audio, camera), Clay (single-header UI layout), SQLite (local storage), libsodium / mbedTLS (crypto & TLS), Arena Allocators (frame-level UI memory).
+- **Execution Rule:** Follow the Phased Roadmap (Section 6) strictly. Complete one Part at a time; do not build features from future Parts unless explicitly requested.
+
+---
+
+## 1. Security-First Rules (Highest Priority)
+Security overrides convenience, speed of implementation, and cleverness. If a change introduces ambiguity around memory safety or untrusted input, stop and redesign it.
+
+### Memory & String Safety
+- **Banned functions:** Never use `strcpy`, `strcat`, `sprintf`, `vsprintf`, `gets`, `scanf("%s")`, `atoi`, or `atol`.
+- **Safe replacements:** Use length-bounded operations (`snprintf`, `memcpy` with explicit bounds checks, `strtol`/`strtoll` with `errno` checks) and length-tracked slices (`StrSlice` / `ByteSlice`).
+- **Explicit initialization:** Zero-initialize structs on creation (`MyStruct s = {0};`).
+- **Ownership & cleanup:** Every heap allocation must have a single, obvious owner. Set pointers to `NULL` immediately after `free()`. Prefer Arena Allocators for UI and view data to minimize manual `free()` bugs.
+- **Integer overflow:** Check for overflow before computing buffer sizes (e.g., `count * sizeof(T)` or `width * height * 4` for images).
+
+### Untrusted Input & Network Boundaries
+- **Treat all network packets, files, and media as hostile.**
+- **Frame caps:** Validate length prefixes against a strict maximum constant (e.g., `MAX_TEXT_FRAME_BYTES = 65536`) *before* allocating memory.
+- **UTF-8 validation:** Validate all incoming text as well-formed UTF-8 before storing or passing to the renderer.
+- **Path traversal:** Never use remote filenames when writing to disk. Store cached media/avatars using their SHA-256 hex digest.
+- **Media bombs:** Check image/video dimensions before allocating pixel buffers. Cap maximum resolution and file size.
+
+### Database & Cryptography
+- **SQLite:** Strictly use parameterized prepared statements (`sqlite3_prepare_v2` + `sqlite3_bind_*`). Never build SQL strings with `snprintf`.
+- **No custom crypto:** Never roll custom encryption, hashing, or PRNGs. Use `libsodium` or `mbedTLS` exclusively.
+- **Secrets:** Never log passwords, session tokens, or private keys. Never store plaintext credentials in config files.
+
+### Mandatory Verification
+- Every build and test run during development must pass with:
+  `-Wall -Wextra -Werror -Wshadow -Wconversion -Wswitch -fsanitize=address,undefined`
+- Do not silence compiler warnings with blind casts; fix the underlying type mismatch.
+
+---
+
+## 2. Architecture & Memory Model
+
+### Unidirectional Event Loop (Threading & Ownership)
+Eliminate shared mutable state across threads. A single `AppState` is owned exclusively by the Main Thread; background threads communicate only via thread-safe queues.
+
+1. **Main Thread (UI + State Controller):** Owns `AppState`, runs the SDL3 event loop, lays out Clay UI, and renders to the GPU. **Never** blocks on network or disk I/O.
+2. **Network Thread (I/O Loop):** Runs a blocking `poll`/`epoll`/`kqueue` loop over TLS sockets, validates packet framing, and pushes parsed `AppEvent` items to the inbound queue.
+3. **Worker Thread Pool (Part 3+):** Handles heavy CPU work (image/video decoding, SHA-256 hashing, large SQLite queries) off the UI thread.
+
+**Per-Frame Data Flow:**
+1. **Drain `EventQueue`:** Pull completed `AppEvent` items from Network/Worker threads.
+2. **Reduce State:** A single `app_apply_event(&state, &evt)` function mutates `AppState`.
+3. **Render:** SDL3 + Clay read `AppState` (read-only) to draw the frame.
+4. **Push `CommandQueue`:** User actions push `NetCommand` / `WorkerCommand` items to outbound queues and wake the relevant thread.
+
+### 3-Tier Arena Memory Strategy
+Split allocations by lifetime instead of calling `malloc`/`free` per UI node or string:
+
+| Tier | Lifetime | Reset Trigger | Typical Usage |
+| :--- | :--- | :--- | :--- |
+| **Persistent Arena** | Entire app run | App shutdown | Config, font handles, ring buffers, core module contexts. |
+| **View / Channel Arena** | Active channel | Switching channels | Loaded message list for the active view, member list cache. |
+| **Frame Arena** | Single frame (~8–16ms) | End of every frame | Clay layout strings, formatted timestamps, temporary UI state. |
+| **Explicit Heap / LRU** | Variable | Eviction / Ref-count | Decoded GPU textures, audio buffers, large file chunks (Part 3+). |
+
+### Strict Module Dependency Rules
+Enforce a one-way dependency graph so modules stay independently testable:
+- **`core/`** (`arena`, `str`, `queue`, `log`, `err`) — depends on **nothing** (C11 stdlib only).
+- **`crypto/`**, **`db/`**, **`net/`**, **`media/`** — may depend on `core/`, **never** on `ui/` or each other (except `net/` using `crypto/` for TLS).
+- **`ui/`** — may read `AppState` and `core/`, **never** `#include`s `db.h`, `sqlite3.h`, or socket headers.
+- **`main.c` / `app.c`** — the only layer allowed to wire all subsystems together.
+
+---
+
+## 3. Human Readability & C11 Coding Patterns
+The author reviews all code rather than writing it by hand. Optimize for **effortless human reading**.
+
+### Tagged Unions (Events, Commands, Packets)
+Use tagged unions for all cross-thread messages and protocol frames. Combined with `-Wswitch`, the compiler catches unhandled enum cases at build time.
+
+```c
+typedef enum {
+    CMD_CONNECT,
+    CMD_SEND_TEXT,
+    CMD_DISCONNECT,
+} NetCommandType;
+
+typedef struct {
+    NetCommandType type;
+    union {
+        struct { char host[256]; uint16_t port; } connect;
+        struct { uint64_t channel_id; StrSlice text; } send_text;
+    } data;
+} NetCommand;
+```
+
+### Explicit Error Handling (`ErrCode` + `goto cleanup`)
+Never return magic `-1` integers or silently ignore failures. Fallible functions return a typed `ErrCode` enum, write results via out-pointers, handle invalid arguments with guard clauses at the top, and release resources at a single `cleanup:` label.
+
+```c
+typedef enum {
+    ERR_OK = 0,
+    ERR_INVALID_ARG,
+    ERR_OUT_OF_MEMORY,
+    ERR_FRAME_TOO_LARGE,
+    ERR_INVALID_UTF8,
+    ERR_IO,
+} ErrCode;
+```
+
+### Opaque Pointers for Encapsulation
+Keep headers minimal so implementation details (`sqlite3 *`, `mbedtls_ssl_context`) never leak across module boundaries. Destructors take a double pointer (`T **`) and null out the caller's pointer automatically.
+
+```c
+// In db.h
+typedef struct DbContext DbContext;
+ErrCode db_open(const char *path, DbContext **out_db);
+void    db_close(DbContext **db); // Frees and sets *db = NULL
+```
+
+### Length-Tracked Slices
+Avoid raw null-terminated `char *` across module boundaries. Use non-owning slices for bounds-safe, zero-copy parsing:
+
+```c
+typedef struct { const char *ptr;    size_t len; } StrSlice;
+typedef struct { const uint8_t *ptr; size_t len; } ByteSlice;
+```
+
+### Clean Code & Naming Conventions
+- **Small functions:** Aim for under 40–50 lines per function. Split functions that do two distinct jobs.
+- **No clever C tricks:** Avoid complex multi-line macros, nested ternaries, pointer arithmetic where indexing is clearer, and side effects inside `if (...)`.
+- **Explicit types:** Use `<stdint.h>` (`uint8_t`, `int32_t`, `uint64_t`), `size_t`, and `<stdbool.h>`.
+- **Naming:**
+  - Functions: `module_action_subject()` (e.g., `net_send_frame()`, `db_insert_message()`).
+  - Types: `PascalCase` (`ChatMessage`, `FrameArena`).
+  - Constants & Enums: `UPPER_SNAKE_CASE` (`NET_ERR_TIMEOUT`, `MAX_CHANNEL_NAME`).
+  - Booleans: clear predicates (`is_connected`, `has_unread`, `should_quit`).
+- **Comments & headers:** Comment *why* (invariants, security assumptions), not *what*. Keep internal helpers `static` inside `.c` files.
+
+---
+
+## 4. Project Directory Structure
+Keep files strictly organized by responsibility. Do not dump unrelated logic into `main.c`.
+
+```text
+.
+├── CLAUDE.md               # This file (rules, architecture, roadmap, workflow)
+├── CMakeLists.txt          # Build config with Debug (ASan/UBSan) & Release profiles
+├── src/
+│   ├── main.c              # Entry point only: init subsystems, run loop, shutdown
+│   ├── core/               # Foundational utilities (zero UI/network dependencies)
+│   │   ├── arena.h/.c      # Persistent, View, and Frame arena allocators
+│   │   ├── err.h           # Shared ErrCode enum
+│   │   ├── str.h/.c        # StrSlice, ByteSlice, and UTF-8 validation
+│   │   ├── log.h/.c        # Structured, thread-safe logging
+│   │   └── queue.h/.c      # Thread-safe ring buffer (UI <-> Network/Worker)
+│   ├── crypto/             # Encryption, hashing, and session tokens
+│   │   ├── crypto.h/.c     # libsodium/mbedTLS wrappers
+│   │   └── auth.h/.c       # Auth tokens & OS keychain hooks (Part 5)
+│   ├── net/                # Networking & wire protocol
+│   │   ├── protocol.h/.c   # Packet framing, serialization, strict bounds checks
+│   │   ├── transport.h/.c  # TLS/TCP socket abstraction & background I/O thread
+│   │   └── calls.h/.c      # Real-time audio/video transport (Part 6)
+│   ├── db/                 # Local persistence
+│   │   ├── db.h/.c         # SQLite opaque context, migrations, prepared statements
+│   │   └── schema.sql      # Embedded or loaded SQLite schema
+│   ├── media/              # Asset decoding & caching (Parts 3–5)
+│   │   ├── cache.h/.c      # SHA-256 disk cache & LRU GPU texture cache
+│   │   ├── image.h/.c      # Worker-thread image decoding
+│   │   ├── audio.h/.c      # Audio clip playback & mic capture
+│   │   └── video.h/.c      # Video thumbnail & frame decoding
+│   └── ui/                 # SDL3 + Clay presentation layer
+│       ├── app.h/.c        # AppState, event reducer, and top-level dispatch
+│       ├── theme.h         # Colors, spacing, font sizes
+│       ├── text.h/.c       # Text measurement, HarfBuzz/emoji shaping (Part 4)
+│       └── components/     # Modular Clay UI widgets
+│           ├── sidebar.h/.c
+│           ├── chat_feed.h/.c
+│           ├── input_bar.h/.c
+│           └── modals.h/.c
+├── server/                 # Lightweight C relay/hub server (Part 2+)
+│   └── main.c
+├── tests/
+│   ├── unit/               # Pure unit tests (arena, protocol, str, db)
+│   ├── integration/        # Multi-client local network tests
+│   └── fuzz/               # Fuzz targets for protocol & media parsers
+├── documentation/          # Knowledge documentation
+│   ├── architecture.md
+│   └── protocol_v1.md
+├── docs/                   # GitHub Pages project site (static HTML/CSS)
+└── third_party/            # Vendored single-header libs (e.g., clay.h)
+```

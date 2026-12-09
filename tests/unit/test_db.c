@@ -421,6 +421,144 @@ static void test_invalid_args(void) {
     db_close(&db);
 }
 
+typedef struct {
+    int count;
+    uint64_t ids[8];
+    uint32_t reply_counts[8];
+    bool is_deleted[8];
+    int64_t edited_at[8];
+    char bodies[8][64];
+} MsgList;
+
+static void collect_msg_list(const DbMessage *m, void *userdata) {
+    MsgList *l = userdata;
+    if (l->count < 8) {
+        l->ids[l->count] = m->id;
+        l->reply_counts[l->count] = m->reply_count;
+        l->is_deleted[l->count] = m->is_deleted;
+        l->edited_at[l->count] = m->edited_at_ms;
+        snprintf(l->bodies[l->count], sizeof(l->bodies[0]), "%.*s", (int)m->body.len, m->body.ptr);
+    }
+    l->count++;
+}
+
+typedef struct {
+    int count;
+    uint64_t ch[4];
+    uint64_t parent[4];
+    char body[4][64];
+} DraftList;
+
+static void collect_draft_list(const DbDraft *d, void *userdata) {
+    DraftList *l = userdata;
+    if (l->count < 4) {
+        l->ch[l->count] = d->channel_id;
+        l->parent[l->count] = d->parent_id;
+        snprintf(l->body[l->count], sizeof(l->body[0]), "%.*s", (int)d->body.len, d->body.ptr);
+    }
+    l->count++;
+}
+
+typedef struct {
+    int count;
+    uint64_t nonces[8];
+    char body[8][64];
+} OutboxList;
+
+static void collect_outbox_list(const DbOutboxItem *it, void *userdata) {
+    OutboxList *l = userdata;
+    if (l->count < 8) {
+        l->nonces[l->count] = it->client_nonce;
+        snprintf(l->body[l->count], sizeof(l->body[0]), "%.*s", (int)it->body.len, it->body.ptr);
+    }
+    l->count++;
+}
+
+static void count_search_hit(const DbMessage *hit, void *userdata) {
+    (void)hit;
+    (*(int *)userdata)++;
+}
+
+static void test_part12_threads_edit_delete_fts_drafts_outbox(void) {
+    DbContext *db = NULL;
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+    CHECK(db_upsert_user(db, 1, str_from_cstr("alice")) == ERR_OK);
+    CHECK(db_upsert_user(db, 2, str_from_cstr("bob")) == ERR_OK);
+    CHECK(db_upsert_channel(db, 10, str_from_cstr("general")) == ERR_OK);
+
+    // Root message + 1 hidden reply + 1 broadcast reply.
+    DbMessage root = make_msg(100, 10, 1, "original secret alpha");
+    CHECK(db_insert_message(db, &root, 0, NULL) == ERR_OK);
+    DbMessage r1 = make_msg(101, 10, 2, "thread only reply");
+    r1.parent_id = 100;
+    CHECK(db_insert_message(db, &r1, 0, NULL) == ERR_OK);
+    DbMessage r2 = make_msg(102, 10, 1, "broadcast reply beta");
+    r2.parent_id = 100;
+    r2.broadcast_to_channel = true;
+    CHECK(db_insert_message(db, &r2, 0, NULL) == ERR_OK);
+
+    // Main channel page shows root + broadcast reply (skips thread-only r1) and tracks reply_count=2.
+    MsgList main_page = {0};
+    CHECK(db_load_page(db, 10, DB_PAGE_LATEST, 0, 10, collect_msg_list, &main_page) == ERR_OK);
+    CHECK(main_page.count == 2);
+    CHECK(main_page.ids[0] == 100 && main_page.reply_counts[0] == 2u);
+    CHECK(main_page.ids[1] == 102);
+
+    // Thread replies load root + replies in ascending order [100, 101, 102].
+    MsgList replies = {0};
+    CHECK(db_load_thread_replies(db, 10, 100, 10, collect_msg_list, &replies) == ERR_OK);
+    CHECK(replies.count == 3 && replies.ids[0] == 100 && replies.ids[1] == 101 && replies.ids[2] == 102);
+
+    // Threads view lists root 100 for both alice and bob.
+    MsgList threads = {0};
+    CHECK(db_load_threads(db, 2, 10, collect_msg_list, &threads) == ERR_OK);
+    CHECK(threads.count == 1 && threads.ids[0] == 100 && threads.reply_counts[0] == 2u);
+
+    // Non-author edit/delete MUST be rejected.
+    bool updated = false;
+    CHECK(db_edit_message(db, 100, 2, str_from_cstr("forged"), 9999, &updated) == ERR_OK && !updated);
+    CHECK(db_delete_message(db, 100, 2, &updated) == ERR_OK && !updated);
+
+    // Author edit updates body + edited_at_ms AND updates FTS5 immediately.
+    CHECK(db_edit_message(db, 100, 1, str_from_cstr("edited gamma"), 5555, &updated) == ERR_OK && updated);
+    int hits = 0;
+    CHECK(db_search_messages(db, str_from_cstr("alpha"), 10, count_search_hit, &hits) == ERR_OK && hits == 0);
+    CHECK(db_search_messages(db, str_from_cstr("gamma"), 10, count_search_hit, &hits) == ERR_OK && hits == 1);
+
+    // Author delete purges body & FTS5 immediately and decrements parent reply_count.
+    CHECK(db_delete_message(db, 102, 1, &updated) == ERR_OK && updated);
+    hits = 0;
+    CHECK(db_search_messages(db, str_from_cstr("beta"), 10, count_search_hit, &hits) == ERR_OK && hits == 0);
+    memset(&main_page, 0, sizeof(main_page));
+    CHECK(db_load_page(db, 10, DB_PAGE_LATEST, 0, 10, collect_msg_list, &main_page) == ERR_OK);
+    CHECK(main_page.count == 2 && main_page.reply_counts[0] == 1u);
+    CHECK(main_page.ids[1] == 102 && main_page.is_deleted[1] && main_page.bodies[1][0] == '\0');
+
+    // Persistent drafts (channel + thread) survive load and delete on empty save.
+    CHECK(db_save_draft(db, 10, 0, str_from_cstr("wip channel draft"), 1000) == ERR_OK);
+    CHECK(db_save_draft(db, 10, 100, str_from_cstr("wip thread draft"), 2000) == ERR_OK);
+    DraftList dl = {0};
+    CHECK(db_load_drafts(db, collect_draft_list, &dl) == ERR_OK && dl.count == 2);
+    CHECK(db_save_draft(db, 10, 0, str_make("", 0), 3000) == ERR_OK);
+    memset(&dl, 0, sizeof(dl));
+    CHECK(db_load_drafts(db, collect_draft_list, &dl) == ERR_OK && dl.count == 1 && dl.parent[0] == 100);
+
+    // Offline outbox FIFO order + removal.
+    DbOutboxItem o1 = {.channel_id = 10, .client_nonce = 501, .msg_kind = 0, .body = str_from_cstr("first"), .created_at_ms = 1000};
+    DbOutboxItem o2 = {.channel_id = 10, .client_nonce = 502, .msg_kind = 0, .body = str_from_cstr("second"), .created_at_ms = 2000};
+    CHECK(db_outbox_enqueue(db, &o1, NULL) == ERR_OK);
+    CHECK(db_outbox_enqueue(db, &o2, NULL) == ERR_OK);
+    OutboxList ol = {0};
+    CHECK(db_outbox_load(db, collect_outbox_list, &ol) == ERR_OK);
+    CHECK(ol.count == 2 && ol.nonces[0] == 501 && ol.nonces[1] == 502);
+    CHECK(strcmp(ol.body[0], "first") == 0 && strcmp(ol.body[1], "second") == 0);
+    CHECK(db_outbox_remove(db, 501) == ERR_OK);
+    memset(&ol, 0, sizeof(ol));
+    CHECK(db_outbox_load(db, collect_outbox_list, &ol) == ERR_OK && ol.count == 1 && ol.nonces[0] == 502);
+
+    db_close(&db);
+}
+
 int main(void) {
     RUN_TEST(test_duplicate_ids_are_ignored);
     RUN_TEST(test_pages_are_ascending_and_bounded);
@@ -434,5 +572,6 @@ int main(void) {
     RUN_TEST(test_reactions_aggregate_and_respect_seq);
     RUN_TEST(test_emotes_roundtrip);
     RUN_TEST(test_invalid_args);
+    RUN_TEST(test_part12_threads_edit_delete_fts_drafts_outbox);
     return test_finish("db");
 }

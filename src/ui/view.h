@@ -40,6 +40,10 @@ typedef struct {
 FeedTextHit ui_feed_text_hit(const AppState *state, float x, float y, bool should_clamp, Arena *frame);
 // True when the pointer is over message text (I-beam cursor).
 bool ui_feed_pointer_over_text(void);
+// Checks if a click in the feed landed on a clickable link or a code block's
+// Copy button (Part 12).
+bool ui_feed_rich_click(const AppState *state, float x, float y, Arena *frame, StrSlice *out_link,
+                        StrSlice *out_code_copy);
 
 // The byte offset in the focused text field (the dialog's when one is open,
 // else the composer's) under (x, y). Without should_clamp, false when the

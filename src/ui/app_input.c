@@ -48,22 +48,34 @@ bool app_modal_field_is_secret(const AppState *state, uint32_t field) {
 }
 
 InputEdit *app_focused_input(AppState *state) {
-    if (state->modal == MODAL_NONE) {
-        return &state->input;
+    if (state->modal != MODAL_NONE) {
+        return &state->modal_inputs[state->modal_focus % APP_MODAL_MAX_FIELDS];
     }
-    return &state->modal_inputs[state->modal_focus % APP_MODAL_MAX_FIELDS];
+    if (state->thread.is_open && state->thread.has_focus) {
+        return &state->thread.input;
+    }
+    return &state->input;
 }
 
 const InputEdit *app_focused_input_const(const AppState *state) {
-    if (state->modal == MODAL_NONE) {
-        return &state->input;
+    if (state->modal != MODAL_NONE) {
+        return &state->modal_inputs[state->modal_focus % APP_MODAL_MAX_FIELDS];
     }
-    return &state->modal_inputs[state->modal_focus % APP_MODAL_MAX_FIELDS];
+    if (state->thread.is_open && state->thread.has_focus) {
+        return &state->thread.input;
+    }
+    return &state->input;
 }
 
 uint32_t app_focus_field(const AppState *state) {
-    // INPUT_FIELD_COMPOSER = 0; dialog field i is INPUT_FIELD_MODAL + i (input_bar.h).
-    return (state->modal == MODAL_NONE) ? 0u : 1u + state->modal_focus % APP_MODAL_MAX_FIELDS;
+    // INPUT_FIELD_COMPOSER = 0, INPUT_FIELD_THREAD = 1, dialog field i = INPUT_FIELD_MODAL + i.
+    if (state->modal != MODAL_NONE) {
+        return 2u + state->modal_focus % APP_MODAL_MAX_FIELDS;
+    }
+    if (state->thread.is_open && state->thread.has_focus) {
+        return 1u;
+    }
+    return 0u;
 }
 
 // Passwords typed into the sign-in dialog never outlive it.
@@ -161,14 +173,61 @@ static void app_send_input(AppState *state) {
     if (text.len == 0 || channel == NULL) {
         return;
     }
+    uint64_t nonce = app_next_nonce(state);
+    if (state->editing_message_id != 0) {
+        uint64_t target_id = state->editing_message_id;
+        if (state->conn_status != CONN_STATUS_ONLINE) {
+            AppOutboxItem item = {0};
+            item.client_nonce = nonce;
+            item.channel_id = channel->id;
+            item.target_message_id = target_id;
+            item.msg_kind = (uint8_t)PROTO_MSG_EDIT;
+            item.created_at_ms = app_input_wall_clock_ms();
+            size_t n = (text.len <= PROTO_MAX_TEXT_BYTES) ? text.len : PROTO_MAX_TEXT_BYTES;
+            memcpy(item.body, text.ptr, n);
+            item.body[n] = '\0';
+            item.body_len = n;
+            app_outbox_enqueue_local(state, &item);
+            app_edit_cancel(state);
+            app_notice(state, "Offline: message edit queued and will send on reconnect.");
+            return;
+        }
+        ErrCode err = (channel->dm_peer_id != 0)
+                          ? app_e2ee_send_dm_action(state, channel, nonce, PROTO_MSG_EDIT, 0,
+                                                    target_id, false, text)
+                          : app_group_send_action(state, channel, nonce, PROTO_MSG_EDIT, 0,
+                                                  target_id, false, text);
+        if (err != ERR_OK) {
+            app_notice(state, "Could not edit message (%s).", err_str(err));
+            return;
+        }
+        state->editing_message_id = 0;
+        state->editing_channel_id = 0;
+        app_draft_restore_channel(state, channel->id);
+        return;
+    }
+
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        app_notice(state, "Not connected: your message was kept in the input box.");
+        AppOutboxItem item = {0};
+        item.client_nonce = nonce;
+        item.channel_id = channel->id;
+        item.msg_kind = (uint8_t)PROTO_MSG_POST;
+        item.created_at_ms = app_input_wall_clock_ms();
+        size_t n = (text.len <= PROTO_MAX_TEXT_BYTES) ? text.len : PROTO_MAX_TEXT_BYTES;
+        memcpy(item.body, text.ptr, n);
+        item.body[n] = '\0';
+        item.body_len = n;
+        app_outbox_enqueue_local(state, &item);
+        input_edit_clear(&state->input);
+        app_draft_save_active(state);
+        state->autocomplete_dismissed_at = SIZE_MAX;
+        state->autocomplete_index = 0;
+        app_notice(state, "Offline: message queued and will send on reconnect.");
         return;
     }
     // Optimistic local send (Part 7). Everything is end-to-end encrypted
     // before it reaches the hub: direct messages pairwise (Part 9), #channels
     // with Sender Keys (Part 10). The hub only ever stores ciphertext.
-    uint64_t nonce = app_next_nonce(state);
     ErrCode err = (channel->dm_peer_id != 0) ? app_e2ee_send_dm_text(state, channel, nonce, text)
                                              : app_group_send_text(state, channel, nonce, text);
     if (err != ERR_OK) {
@@ -189,6 +248,7 @@ static void app_send_input(AppState *state) {
         mw_insert_pending(&state->window, nonce, &pending);
     }
     input_edit_clear(&state->input);
+    app_draft_save_active(state);
     state->autocomplete_dismissed_at = SIZE_MAX;
     state->autocomplete_index = 0;
     state->should_scroll_to_bottom = true;
@@ -345,9 +405,14 @@ static void app_modal_submit(AppState *state) {
 static void app_paste(AppState *state) {
     char *clip = SDL_GetClipboardText();
     if (clip != NULL) {
-        // input_edit_insert validates UTF-8 and strips control characters.
+        // input_edit_insert validates UTF-8 and preserves newlines in multi-line composers.
         InputEdit *input = app_focused_input(state);
-        state->needs_redraw |= input_edit_insert(input, str_from_cstr(clip));
+        if (input_edit_insert(input, str_from_cstr(clip))) {
+            state->needs_redraw = true;
+            if (state->modal == MODAL_NONE) {
+                app_draft_save_active(state);
+            }
+        }
         SDL_free(clip);
     }
 }
@@ -412,7 +477,36 @@ static void app_step_channel(AppState *state, int32_t step) {
     app_switch_channel(state, state->dir.channels[next].id);
 }
 
-static bool app_handle_shortcut(AppState *state, SDL_Keycode key) {
+static bool app_handle_shortcut(AppState *state, SDL_Keycode key, SDL_Keymod mod) {
+    bool is_shift = (mod & SDL_KMOD_SHIFT) != 0;
+    if (state->modal == MODAL_NONE) {
+        InputEdit *focused = app_focused_input(state);
+        if (key == SDLK_B && !is_shift) {
+            state->needs_redraw |= input_edit_apply_format(focused, INPUT_FMT_BOLD);
+            app_draft_save_active(state);
+            return true;
+        }
+        if (key == SDLK_I && !is_shift) {
+            state->needs_redraw |= input_edit_apply_format(focused, INPUT_FMT_ITALIC);
+            app_draft_save_active(state);
+            return true;
+        }
+        if (key == SDLK_X && is_shift) {
+            state->needs_redraw |= input_edit_apply_format(focused, INPUT_FMT_STRIKE);
+            app_draft_save_active(state);
+            return true;
+        }
+        if (key == SDLK_C && is_shift) {
+            state->needs_redraw |= input_edit_apply_format(focused, INPUT_FMT_CODE_BLOCK);
+            app_draft_save_active(state);
+            return true;
+        }
+        if (key == SDLK_K && is_shift) {
+            state->needs_redraw |= input_edit_apply_format(focused, INPUT_FMT_LINK);
+            app_draft_save_active(state);
+            return true;
+        }
+    }
     switch (key) {
     case SDLK_V: app_paste(state); return true;
     case SDLK_C: app_copy(state, false); return true;
@@ -439,7 +533,9 @@ static bool app_handle_shortcut(AppState *state, SDL_Keycode key) {
     case SDLK_KP_0:
         app_prefs_set_zoom(state, UI_ZOOM_DEFAULT_PCT);
         return true;
-    case SDLK_E: app_emoji_open_picker(state, 0); return true;
+    case SDLK_E:
+        app_emoji_open_picker_in(state, 0, state->thread.is_open && state->thread.has_focus);
+        return true;
     case SDLK_F: app_modal_open(state, MODAL_SEARCH); return true;  // Part 10: local search.
     default:     return false;
     }
@@ -448,6 +544,8 @@ static bool app_handle_shortcut(AppState *state, SDL_Keycode key) {
 static void app_handle_enter(AppState *state) {
     if (state->modal != MODAL_NONE) {
         app_modal_submit(state);
+    } else if (state->thread.is_open && state->thread.has_focus) {
+        app_send_thread_input(state);
     } else {
         app_send_input(state);
     }
@@ -460,6 +558,8 @@ static bool app_handle_shift_key(InputEdit *input, SDL_Keycode key, bool *needs_
     switch (key) {
     case SDLK_LEFT:  changed = input_edit_select_left(input); break;
     case SDLK_RIGHT: changed = input_edit_select_right(input); break;
+    case SDLK_UP:    changed = input_edit_select_up(input); break;
+    case SDLK_DOWN:  changed = input_edit_select_down(input); break;
     case SDLK_HOME:  changed = input_edit_select_home(input); break;
     case SDLK_END:   changed = input_edit_select_end(input); break;
     default:         return false;
@@ -489,7 +589,7 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
     // Cmd on macOS, Ctrl elsewhere.
     bool is_primary_mod = (key->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
     bool is_alt = (key->mod & SDL_KMOD_ALT) != 0;
-    if (is_primary_mod && app_handle_shortcut(state, key->key)) {
+    if (is_primary_mod && app_handle_shortcut(state, key->key, key->mod)) {
         return;
     }
     if (is_alt && state->modal == MODAL_NONE && (key->key == SDLK_UP || key->key == SDLK_DOWN)) {
@@ -516,27 +616,53 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
         return;
     }
     InputEdit *input = app_focused_input(state);
-    if ((key->mod & SDL_KMOD_SHIFT) != 0 && app_handle_shift_key(input, key->key, &state->needs_redraw)) {
+    bool is_shift = (key->mod & SDL_KMOD_SHIFT) != 0;
+    if (is_shift && (key->key == SDLK_RETURN || key->key == SDLK_KP_ENTER) &&
+        state->modal == MODAL_NONE && input->multiline) {
+        if (input_edit_insert_newline(input)) {
+            state->needs_redraw = true;
+            app_draft_save_active(state);
+        }
+        return;
+    }
+    if (is_shift && app_handle_shift_key(input, key->key, &state->needs_redraw)) {
         return;
     }
     bool changed = false;
+    bool text_edited = false;
     switch (key->key) {
     case SDLK_RETURN:
     case SDLK_KP_ENTER:  app_handle_enter(state); break;
     case SDLK_ESCAPE:
         if (state->modal != MODAL_NONE) {
             app_modal_close(state);
+        } else if (state->editing_message_id != 0) {
+            app_edit_cancel(state);
+        } else if (state->thread.is_open && state->thread.has_focus) {
+            app_thread_close(state);
         } else {
             changed = input_edit_select_range(input, input->cursor, input->cursor);
         }
         break;
-    case SDLK_BACKSPACE: changed = input_edit_backspace(input); break;
-    case SDLK_DELETE:    changed = input_edit_delete(input); break;
+    case SDLK_BACKSPACE: changed = input_edit_backspace(input); text_edited = changed; break;
+    case SDLK_DELETE:    changed = input_edit_delete(input); text_edited = changed; break;
     case SDLK_LEFT:      changed = input_edit_move_left(input); break;
     case SDLK_RIGHT:     changed = input_edit_move_right(input); break;
+    case SDLK_UP:
+        if (state->modal == MODAL_NONE && !state->thread.has_focus &&
+            state->editing_message_id == 0 && state->input.len == 0) {
+            app_edit_begin_last_own(state);
+        } else {
+            changed = input_edit_move_up(input);
+        }
+        break;
+    case SDLK_DOWN:      changed = input_edit_move_down(input); break;
     case SDLK_HOME:      changed = input_edit_move_home(input); break;
     case SDLK_END:       changed = input_edit_move_end(input); break;
     default:             break;
+    }
+    if (text_edited && state->modal == MODAL_NONE) {
+        app_draft_save_active(state);
     }
     state->needs_redraw |= changed;
 }
@@ -550,8 +676,12 @@ static void app_dispatch_sdl_event(AppState *state, const SDL_Event *event) {
         if (state->viewer.is_open) {
             break;  // Its keys (Space, F) are commands, not typing.
         }
-        state->needs_redraw |= input_edit_insert(app_focused_input(state),
-                                                 str_from_cstr(event->text.text));
+        if (input_edit_insert(app_focused_input(state), str_from_cstr(event->text.text))) {
+            state->needs_redraw = true;
+            if (state->modal == MODAL_NONE) {
+                app_draft_save_active(state);
+            }
+        }
         break;
     case SDL_EVENT_KEY_DOWN:
         app_handle_key(state, &event->key);
@@ -593,8 +723,10 @@ void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
 }
 
 static bool app_hit_is_picker(UiHitKind kind) {
-    return kind == UI_HIT_EMOJI_BUTTON || kind == UI_HIT_PICKER_PANEL || kind == UI_HIT_PICKER_TAB ||
-           kind == UI_HIT_PICKER_ITEM || kind == UI_HIT_PICKER_ADD_EMOTE || kind == UI_HIT_ADD_REACTION;
+    return kind == UI_HIT_EMOJI_BUTTON || kind == UI_HIT_THREAD_EMOJI_BUTTON ||
+           kind == UI_HIT_PICKER_PANEL || kind == UI_HIT_PICKER_TAB ||
+           kind == UI_HIT_PICKER_ITEM || kind == UI_HIT_PICKER_ADD_EMOTE ||
+           kind == UI_HIT_ADD_REACTION || kind == UI_HIT_THREAD_ADD_REACTION;
 }
 
 // A click on a picture opens it full size; on a video or audio control it
@@ -687,6 +819,82 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         }
         break;
     case UI_HIT_REDUCED_MOTION_TOGGLE: app_prefs_toggle_reduced_motion(state); break;
+    case UI_HIT_LINK_UNFURL_TOGGLE:
+        app_prefs_toggle_link_unfurling(state);
+        if (state->prefs.link_unfurling) {
+            app_unfurl_scan_window(state);
+        }
+        break;
+    case UI_HIT_FORMAT_TOGGLE:
+        state->show_format_toolbar = !state->show_format_toolbar;
+        break;
+    case UI_HIT_FORMAT_APPLY:
+        if (hit->index < (uint32_t)INPUT_FMT_COUNT && state->modal == MODAL_NONE) {
+            if (input_edit_apply_format(app_focused_input(state), (InputFormatKind)hit->index)) {
+                app_draft_save_active(state);
+            }
+        }
+        break;
+    case UI_HIT_EDIT_CANCEL:
+        app_edit_cancel(state);
+        break;
+    case UI_HIT_COMPOSER_FIELD:
+        state->thread.has_focus = false;
+        break;
+    case UI_HIT_THREAD_FIELD:
+        if (state->thread.is_open) {
+            state->thread.has_focus = true;
+        }
+        break;
+    case UI_HIT_MSG_REPLY:
+        if (hit->index < state->window.count) {
+            const ChatMessage *m = &state->window.items[hit->index];
+            uint64_t root = (m->parent_id != 0) ? m->parent_id : m->id;
+            app_thread_open(state, state->active_channel_id, root);
+        }
+        break;
+    case UI_HIT_MSG_EDIT:
+        if (hit->index < state->window.count) {
+            app_edit_begin(state, state->window.items[hit->index].id);
+        }
+        break;
+    case UI_HIT_MSG_DELETE:
+        if (hit->index < state->window.count) {
+            app_delete_message(state, state->window.items[hit->index].id);
+        }
+        break;
+    case UI_HIT_THREAD_CLOSE:
+        app_thread_close(state);
+        break;
+    case UI_HIT_THREAD_BROADCAST_TOGGLE:
+        if (state->thread.is_open) {
+            state->thread.broadcast_to_channel = !state->thread.broadcast_to_channel;
+        }
+        break;
+    case UI_HIT_THREAD_EMOJI_BUTTON:
+        if (state->thread.is_open) {
+            state->thread.has_focus = true;
+            app_emoji_open_picker_in(state, 0, true);
+        }
+        break;
+    case UI_HIT_THREAD_REACTION:
+        app_emoji_toggle_thread_reaction(state, hit->index / UI_HIT_REACTION_STRIDE,
+                                         hit->index % UI_HIT_REACTION_STRIDE);
+        break;
+    case UI_HIT_THREAD_ADD_REACTION:
+        if (state->thread.is_open && hit->index < state->thread.window.count) {
+            app_emoji_open_picker_in(state, state->thread.window.items[hit->index].id, true);
+        }
+        break;
+    case UI_HIT_THREADS_VIEW:
+        app_threads_view_open(state);
+        break;
+    case UI_HIT_THREADS_ITEM:
+        if (hit->index < state->threads_view.count) {
+            const AppThreadSummary *sum = &state->threads_view.items[hit->index];
+            app_thread_open(state, sum->channel_id, sum->message_id);
+        }
+        break;
     case UI_HIT_AVATAR_PICK:    app_profile_pick_avatar(state); break;
     case UI_HIT_AVATAR_REMOVE:  app_profile_remove_avatar(state); break;
     case UI_HIT_SIGN_OUT:

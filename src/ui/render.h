@@ -21,6 +21,10 @@ static inline float render_input_scroll(float caret_x, float caret_w, float box_
     return (caret_x + caret_w > box_w) ? caret_x + caret_w - box_w : 0.0f;
 }
 
+static inline float render_input_scroll_y(float caret_y, float line_h, float box_h) {
+    return (caret_y + line_h > box_h) ? caret_y + line_h - box_h : 0.0f;
+}
+
 // Payload for Clay "custom" elements: things Clay cannot express itself.
 // Allocated from the frame arena by the components.
 typedef enum {
@@ -48,6 +52,8 @@ typedef struct {
             StrSlice text;
             const RichLayout *layout;  // NULL: draw `text` plainly (placeholder).
             float caret_x;             // Points from the line start.
+            float caret_y;             // Points from the top of the text (Part 12 multi-line).
+            bool multiline;            // Top-aligned with vertical scroll when true.
             size_t sel_start;          // Selected bytes of `text`; equal = none.
             size_t sel_end;
             bool is_placeholder;

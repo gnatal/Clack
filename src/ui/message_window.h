@@ -53,9 +53,10 @@ typedef enum {
     MSG_DELIVERY_CONFIRMED = 0,
     MSG_DELIVERY_PENDING   = 1,  // Optimistically rendered; awaiting server MESSAGE_ACK.
     MSG_DELIVERY_FAILED    = 2,  // Local send failed or disconnected before ACK.
+    MSG_DELIVERY_QUEUED    = 3,  // Persisted in pending_outbox; flushes on reconnect (Part 12).
 } MsgDeliveryState;
 
-// Input descriptor passed to mw_insert / mw_insert_pending.
+// Input descriptor passed to mw_insert / mw_insert_pending / mw_insert_queued.
 typedef struct {
     uint64_t id;  // Confirmed server id (ignored / 0 for mw_insert_pending).
     uint64_t author_id;
@@ -64,11 +65,17 @@ typedef struct {
     int64_t sent_at_ms;
     bool has_attachment;
     Attachment attachment;
+    uint64_t parent_id;
+    bool broadcast_to_channel;
+    uint32_t reply_count;
+    int64_t last_reply_at_ms;
+    int64_t edited_at_ms;
+    bool is_deleted;
 } ChatMessageInput;
 
 typedef struct {
     uint64_t id;
-    uint64_t client_nonce;      // Non-zero while pending or failed; 0 once reconciled.
+    uint64_t client_nonce;      // Non-zero while pending, queued, or failed; 0 once reconciled.
     MsgDeliveryState delivery;
     uint64_t author_id;
     ArenaSlice author_slice;    // (offset, len) in the active window arena.
@@ -76,6 +83,12 @@ typedef struct {
     int64_t sent_at_ms;
     bool has_attachment;
     Attachment attachment;  // Value type: no arena needed.
+    uint64_t parent_id;
+    bool broadcast_to_channel;
+    uint32_t reply_count;
+    int64_t last_reply_at_ms;
+    int64_t edited_at_ms;
+    bool is_deleted;
     MsgReaction reactions[MSG_MAX_REACTIONS];  // In first-used order.
     uint32_t reaction_count;
     // Layout cache, filled in after the row is drawn. 0 = never measured.
@@ -131,6 +144,15 @@ MwInsertResult mw_insert(MessageWindow *window, const ChatMessageInput *msg, MwT
 // `client_nonce` (must be non-zero). Reconciled asynchronously via mw_reconcile_ack.
 MwInsertResult mw_insert_pending(MessageWindow *window, uint64_t client_nonce,
                                  const ChatMessageInput *msg);
+// Offline compose queue entry (Part 12): rendered with MSG_DELIVERY_QUEUED.
+MwInsertResult mw_insert_queued(MessageWindow *window, uint64_t client_nonce,
+                                const ChatMessageInput *msg);
+// In-place message edit / deletion tombstone / thread reply counter updates (Part 12).
+bool mw_apply_edit(MessageWindow *window, uint64_t message_id, StrSlice new_body, int64_t edited_at_ms);
+bool mw_apply_delete(MessageWindow *window, uint64_t message_id);
+bool mw_bump_reply_count(MessageWindow *window, uint64_t parent_id, int64_t reply_at_ms);
+bool mw_dec_reply_count(MessageWindow *window, uint64_t parent_id);
+const ChatMessage *mw_last_own_editable(const MessageWindow *window, uint64_t self_user_id);
 // Reconciles a pending message matching `client_nonce` to the authoritative
 // server `message_id` and `sent_at_ms`, preserving sorted order and deduplicating
 // if the confirmed message already arrived. Returns true if a pending entry matched.

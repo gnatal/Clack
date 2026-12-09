@@ -85,6 +85,7 @@ RichStyle rich_view_style(const AppState *state, bool is_message) {
         .jumbo_size = RICH_VIEW_JUMBO_PT,
         .resolve_shortcodes = is_message,
         .allow_jumbo = is_message,
+        .parse_markdown = is_message,
     };
     return style;
 }

@@ -145,3 +145,133 @@ ErrCode sdb_next_sender_key(ServerDb *db, uint64_t recipient_id, uint64_t after_
         cursor = row_id;
     }
 }
+
+// ===========================================================================
+// Part 12 (protocol v11): zero-knowledge message metadata
+// ===========================================================================
+
+ErrCode sdb_record_message_meta(ServerDb *db, const SdbMessageMeta *meta) {
+    if (db == NULL || meta == NULL || meta->message_id == 0 || meta->channel_id == 0 ||
+        meta->author_id == 0 || !sdb_id_fits(meta->message_id) || !sdb_id_fits(meta->channel_id) ||
+        !sdb_id_fits(meta->author_id) || !sdb_id_fits(meta->parent_id) ||
+        !sdb_id_fits(meta->target_message_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_INSERT_MSG_META);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)meta->message_id);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)meta->channel_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 3, (sqlite3_int64)meta->author_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int(stmt, 4, (int)meta->msg_kind);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 5, (sqlite3_int64)meta->parent_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 6, (sqlite3_int64)meta->target_message_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int(stmt, 7, meta->broadcast_to_channel ? 1 : 0);
+    }
+    return sdb_step_write(db, stmt, rc, NULL);
+}
+
+ErrCode sdb_get_message_meta(ServerDb *db, uint64_t message_id, bool *out_found,
+                             SdbMessageMeta *out_meta) {
+    if (db == NULL || out_found == NULL || out_meta == NULL || message_id == 0 ||
+        !sdb_id_fits(message_id)) {
+        return ERR_INVALID_ARG;
+    }
+    *out_found = false;
+    memset(out_meta, 0, sizeof(*out_meta));
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_GET_MSG_META);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)message_id);
+    rc = (rc == SQLITE_OK) ? sqlite3_step(stmt) : rc;
+    if (rc == SQLITE_ROW) {
+        out_meta->message_id = sdb_column_id(stmt, 0);
+        out_meta->channel_id = sdb_column_id(stmt, 1);
+        out_meta->author_id = sdb_column_id(stmt, 2);
+        int kind = sqlite3_column_int(stmt, 3);
+        out_meta->msg_kind = (kind >= 0 && kind <= 255) ? (uint8_t)kind : 0u;
+        out_meta->parent_id = sdb_column_id(stmt, 4);
+        out_meta->target_message_id = sdb_column_id(stmt, 5);
+        out_meta->broadcast_to_channel = sqlite3_column_int(stmt, 6) != 0;
+        sqlite3_int64 rc_count = sqlite3_column_int64(stmt, 7);
+        out_meta->reply_count = (rc_count > 0 && rc_count <= (sqlite3_int64)UINT32_MAX)
+                                    ? (uint32_t)rc_count : 0u;
+        out_meta->last_reply_at_ms = sqlite3_column_int64(stmt, 8);
+        out_meta->edited_at_ms = sqlite3_column_int64(stmt, 9);
+        out_meta->deleted = sqlite3_column_int(stmt, 10) != 0;
+        *out_found = true;
+        sqlite3_reset(stmt);
+        return ERR_OK;
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode sdb_bump_thread_reply(ServerDb *db, uint64_t parent_id, int64_t reply_at_ms) {
+    if (db == NULL || parent_id == 0 || !sdb_id_fits(parent_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_BUMP_THREAD_REPLY);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)parent_id);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 2, reply_at_ms);
+    }
+    return sdb_step_write(db, stmt, rc, NULL);
+}
+
+ErrCode sdb_mark_message_edited(ServerDb *db, uint64_t target_message_id, int64_t edited_at_ms) {
+    if (db == NULL || target_message_id == 0 || !sdb_id_fits(target_message_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_MARK_MSG_EDITED);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)target_message_id);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 2, edited_at_ms);
+    }
+    return sdb_step_write(db, stmt, rc, NULL);
+}
+
+ErrCode sdb_mark_message_deleted(ServerDb *db, uint64_t target_message_id) {
+    if (db == NULL || target_message_id == 0 || !sdb_id_fits(target_message_id)) {
+        return ERR_INVALID_ARG;
+    }
+    bool found = false;
+    SdbMessageMeta meta = {0};
+    ErrCode err = sdb_get_message_meta(db, target_message_id, &found, &meta);
+    if (err != ERR_OK) {
+        return err;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_MARK_MSG_DELETED);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)target_message_id);
+    err = sdb_step_write(db, stmt, rc, NULL);
+    if (err == ERR_OK && found && !meta.deleted && meta.parent_id != 0) {
+        sqlite3_stmt *dec = sdb_stmt(db, SDB_STMT_DEC_THREAD_REPLY);
+        int drc = sqlite3_bind_int64(dec, 1, (sqlite3_int64)meta.parent_id);
+        err = sdb_step_write(db, dec, drc, NULL);
+    }
+    return err;
+}
+
+ErrCode sdb_record_is_redacted(ServerDb *db, uint64_t message_id, bool *out_redacted) {
+    if (db == NULL || out_redacted == NULL || message_id == 0 || !sdb_id_fits(message_id)) {
+        return ERR_INVALID_ARG;
+    }
+    *out_redacted = false;
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_RECORD_REDACTED);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)message_id);
+    rc = (rc == SQLITE_OK) ? sqlite3_step(stmt) : rc;
+    if (rc == SQLITE_ROW) {
+        *out_redacted = true;
+        sqlite3_reset(stmt);
+        return ERR_OK;
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}

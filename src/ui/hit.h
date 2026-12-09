@@ -83,6 +83,23 @@ typedef enum {
     UI_HIT_ZOOM_RESET,
     UI_HIT_DENSITY_SET,           // index = UiDensity (0 comfortable, 1 compact).
     UI_HIT_REDUCED_MOTION_TOGGLE,
+    // Part 12: Threads, Edit/Delete, Formatting toolbar, Opt-in Link Unfurling.
+    UI_HIT_LINK_UNFURL_TOGGLE,
+    UI_HIT_FORMAT_TOGGLE,
+    UI_HIT_FORMAT_APPLY,          // index = InputFormatKind.
+    UI_HIT_EDIT_CANCEL,
+    UI_HIT_COMPOSER_FIELD,
+    UI_HIT_THREAD_FIELD,
+    UI_HIT_MSG_REPLY,             // index = feed row.
+    UI_HIT_MSG_EDIT,              // index = feed row.
+    UI_HIT_MSG_DELETE,            // index = feed row.
+    UI_HIT_THREAD_CLOSE,
+    UI_HIT_THREAD_BROADCAST_TOGGLE,
+    UI_HIT_THREAD_EMOJI_BUTTON,
+    UI_HIT_THREAD_REACTION,       // index = row * UI_HIT_REACTION_STRIDE + reaction slot.
+    UI_HIT_THREAD_ADD_REACTION,   // index = thread reply row.
+    UI_HIT_THREADS_VIEW,
+    UI_HIT_THREADS_ITEM,          // index = AppThreadsView.items index.
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.

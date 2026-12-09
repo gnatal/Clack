@@ -7,20 +7,28 @@
 #   ./run.sh carol dave erin      other users (any number)
 #   ./run.sh --release            optimised build
 #   ./run.sh --no-build --port 7300
+#   ./run.sh --no-keychain        no keychain popups (throwaway sessions, see below)
 #
 # Each user keeps their local cache in <name>.db in the repository root, so
 # history survives between runs. The hub keeps clack-server.db. Logs go to
 # build/run-logs/.
+#
+# --no-keychain is for quick tests. Clients never touch the macOS keychain,
+# so there are no popups, but each launch asks for the password, re-downloads
+# history and creates a new E2EE identity (peers see "KEY CHANGED"). Caches
+# then live in build/run-nokeychain/, so your normal <name>.db files are
+# left alone.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 PRESET="debug"
 PORT=7200
 SHOULD_BUILD=1
+USE_KEYCHAIN=1
 USERS=()
 
 usage() {
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -29,6 +37,7 @@ while [ $# -gt 0 ]; do
         --release)  PRESET="release" ;;
         --debug)    PRESET="debug" ;;
         --no-build) SHOULD_BUILD=0 ;;
+        --no-keychain) USE_KEYCHAIN=0 ;;
         --port)
             [ $# -ge 2 ] || { echo "--port needs a value" >&2; exit 2; }
             PORT="$2"; shift ;;
@@ -67,7 +76,7 @@ for exe in clack clack_server; do
 done
 mkdir -p "$LOGS"
 
-if [ "$(uname -s)" = "Darwin" ] && [ -z "${CLACK_CODESIGN_IDENTITY:-}" ] &&
+if [ "$USE_KEYCHAIN" -eq 1 ] && [ "$(uname -s)" = "Darwin" ] && [ -z "${CLACK_CODESIGN_IDENTITY:-}" ] &&
    ! security find-identity -v -p codesigning 2>/dev/null | grep -q '"Clack Dev Signing"'; then
     echo "tip: run tools/dev-codesign-setup.sh once to stop the keychain prompt after every rebuild."
 fi
@@ -126,11 +135,24 @@ done
 port_is_open || { echo "the hub did not start listening within 10 s" >&2; exit 1; }
 
 # --- clients ---------------------------------------------------------------
+# Without the keychain a client cannot read its previous cache and deletes
+# it, so those runs get their own folder instead of the real <name>.db.
+CLIENT_FLAGS=()
+CACHE_DIR="$ROOT"
+CACHE_LABEL=""
+if [ "$USE_KEYCHAIN" -eq 0 ]; then
+    CLIENT_FLAGS+=(--no-keychain)
+    CACHE_DIR="$ROOT/build/run-nokeychain"
+    CACHE_LABEL="build/run-nokeychain/"
+    mkdir -p "$CACHE_DIR"
+    echo "==> --no-keychain: no keychain popups; password asked each launch, new E2EE identity each run"
+fi
+
 CLIENT_PIDS=()
 for user in "${USERS[@]}"; do
-    echo "==> starting $user  (cache: $user.db, log: build/run-logs/$user.log)"
-    "$BIN/clack" --name "$user" --server "127.0.0.1:$PORT" --db "$ROOT/$user.db" \
-        >"$LOGS/$user.log" 2>&1 &
+    echo "==> starting $user  (cache: $CACHE_LABEL$user.db, log: build/run-logs/$user.log)"
+    "$BIN/clack" --name "$user" --server "127.0.0.1:$PORT" --db "$CACHE_DIR/$user.db" \
+        ${CLIENT_FLAGS[@]+"${CLIENT_FLAGS[@]}"} >"$LOGS/$user.log" 2>&1 &
     CLIENT_PIDS+=($!)
     PIDS+=($!)
 done

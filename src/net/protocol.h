@@ -21,7 +21,7 @@
 // Frame headers are little-endian via explicit alignment-safe readers; packet
 // bodies preserve big-endian encoding.
 
-#define PROTO_VERSION              10u
+#define PROTO_VERSION              11u
 #define PROTO_RELAY_TOKEN_BYTES    16u
 #define PROTO_FRAME_HEADER_BYTES   24u
 #define PROTO_MAX_E2EE_BYTES       16384u
@@ -160,6 +160,14 @@ typedef enum {
     PROTO_CHANNEL_NAMED = 0,  // A #channel: has a name, members are invited.
     PROTO_CHANNEL_DM    = 1,  // Direct messages: no name, exactly the two users it names.
 } ProtoChannelKind;
+
+// Operation carried by an E2EE message envelope (protocol v11, Part 12).
+// Values are part of the wire format and bound into AEAD AAD.
+typedef enum {
+    PROTO_MSG_POST   = 0,  // New post or thread reply (optional parent_id + broadcast).
+    PROTO_MSG_EDIT   = 1,  // Author edit replacing target_message_id's body.
+    PROTO_MSG_DELETE = 2,  // Author deletion tombstone for target_message_id.
+} ProtoMsgKind;
 
 // What an authenticated connection is for. A user's chat connection carries
 // everything except blob bytes; a data connection carries ONLY blob packets,
@@ -443,6 +451,10 @@ typedef struct {
         struct {
             uint64_t channel_id;
             uint64_t client_nonce;  // 0 = no ACK; non-zero echoed in MESSAGE_ACK.
+            ProtoMsgKind msg_kind;  // v11: POST, EDIT, or DELETE.
+            uint64_t parent_id;     // v11: 0 = top-level; non-zero = thread reply (POST only).
+            uint64_t target_message_id;  // v11: non-zero for EDIT/DELETE; 0 for POST.
+            bool broadcast_to_channel;   // v11: "Also send to #channel" (POST reply only).
             bool has_blob;
             uint8_t blob_sha256[PROTO_SHA256_BYTES];
             uint64_t blob_size;     // 1..ATTACH_MAX_BYTES when has_blob.
@@ -453,6 +465,10 @@ typedef struct {
             uint64_t channel_id;
             uint64_t author_id;
             int64_t sent_at_ms;
+            ProtoMsgKind msg_kind;  // v11: POST, EDIT, or DELETE.
+            uint64_t parent_id;
+            uint64_t target_message_id;
+            bool broadcast_to_channel;
             bool has_blob;
             uint8_t blob_sha256[PROTO_SHA256_BYTES];
             uint64_t blob_size;

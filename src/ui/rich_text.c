@@ -5,6 +5,7 @@
 
 #include "core/emoji_data.h"
 #include "core/unicode.h"
+#include "ui/syntax_hl.h"
 
 typedef enum {
     TOK_WORD,
@@ -12,6 +13,8 @@ typedef enum {
     TOK_NEWLINE,
     TOK_EMOJI,
     TOK_EMOTE,
+    TOK_LINK,
+    TOK_CODE_TOKEN,
 } TokKind;
 
 // A token, and after wrapping a "piece" (a token or a slice of a long word).
@@ -19,9 +22,12 @@ typedef struct {
     TokKind kind;
     uint8_t level;        // Resolved UAX #9 bidi embedding level.
     uint8_t base;         // Paragraph level (0 = LTR, 1 = RTL).
+    uint8_t syntax_kind;  // SyntaxTokenKind for TOK_CODE_TOKEN.
     bool is_plain_space;  // Only U+0020: safe to draw merged with words.
     bool joins_prev;      // Split from the previous token by bidi level (keep together when wrapping).
+    uint32_t style_flags; // RichStyleFlags bitmask (Part 12).
     StrSlice text;
+    StrSlice link_url;    // TOK_LINK only.
     uint32_t emote_ref;
     uint32_t src_start;
     uint32_t src_len;
@@ -815,7 +821,11 @@ static void rt_measure_tokens(const RtCtx *ctx, TokVec *tokens) {
     for (size_t i = 0; i < tokens->count; i++) {
         Token *t = &tokens->items[i];
         switch (t->kind) {
-        case TOK_WORD:    t->w = style->measure(style->userdata, t->text); break;
+        case TOK_WORD:
+        case TOK_LINK:
+        case TOK_CODE_TOKEN:
+            t->w = style->measure(style->userdata, t->text);
+            break;
         case TOK_SPACE:   t->w = rt_space_width(ctx, t->text); break;
         case TOK_NEWLINE: t->w = 0.0f; break;
         case TOK_EMOJI:
@@ -831,7 +841,8 @@ static bool rt_is_jumbo(const RichStyle *style, const TokVec *tokens) {
     size_t glyphs = 0;
     for (size_t i = 0; i < tokens->count; i++) {
         TokKind kind = tokens->items[i].kind;
-        if (kind == TOK_WORD) {
+        if (kind == TOK_WORD || kind == TOK_LINK || kind == TOK_CODE_TOKEN ||
+            tokens->items[i].style_flags != RICH_STYLE_NONE) {
             return false;
         }
         if (kind == TOK_EMOJI || kind == TOK_EMOTE) {
@@ -949,6 +960,8 @@ static ErrCode rt_wrap_token(const RtCtx *ctx, RtWrap *wrap, const Token *t) {
         }
         return rt_place(ctx, wrap, t);
     case TOK_WORD:
+    case TOK_LINK:
+    case TOK_CODE_TOKEN:
     case TOK_EMOJI:
     case TOK_EMOTE:
         break;
@@ -959,7 +972,8 @@ static ErrCode rt_wrap_token(const RtCtx *ctx, RtWrap *wrap, const Token *t) {
             return err;
         }
     }
-    if (t->kind == TOK_WORD && t->w > ctx->max_width) {
+    if ((t->kind == TOK_WORD || t->kind == TOK_LINK || t->kind == TOK_CODE_TOKEN) &&
+        t->w > ctx->max_width) {
         return rt_place_split(ctx, wrap, t);
     }
     return rt_place(ctx, wrap, t);
@@ -1044,11 +1058,13 @@ static void rt_reorder_line(Token *pieces, size_t first, size_t end, size_t *ord
 
 static RichRunKind rt_run_kind(TokKind kind) {
     switch (kind) {
-    case TOK_EMOJI:   return RICH_RUN_EMOJI;
-    case TOK_EMOTE:   return RICH_RUN_EMOTE;
-    case TOK_SPACE:   return RICH_RUN_SPACE;
+    case TOK_EMOJI:      return RICH_RUN_EMOJI;
+    case TOK_EMOTE:      return RICH_RUN_EMOTE;
+    case TOK_SPACE:      return RICH_RUN_SPACE;
+    case TOK_LINK:       return RICH_RUN_LINK;
+    case TOK_CODE_TOKEN: return RICH_RUN_CODE_TOKEN;
     case TOK_WORD:
-    case TOK_NEWLINE: return RICH_RUN_TEXT;
+    case TOK_NEWLINE:    return RICH_RUN_TEXT;
     }
     return RICH_RUN_TEXT;
 }
@@ -1056,6 +1072,13 @@ static RichRunKind rt_run_kind(TokKind kind) {
 // Left-to-right words and plain spaces adjacent in the source draw as one
 // string: fewer draw calls and shaped-text cache entries.
 static bool rt_can_merge(const RichRun *run, const Token *piece) {
+    if (run->style_flags != piece->style_flags || run->syntax_kind != piece->syntax_kind) {
+        return false;
+    }
+    if (piece->kind == TOK_LINK || run->kind == RICH_RUN_LINK ||
+        piece->kind == TOK_CODE_TOKEN || run->kind == RICH_RUN_CODE_TOKEN) {
+        return false;
+    }
     bool is_textlike = piece->kind == TOK_WORD || (piece->kind == TOK_SPACE && piece->is_plain_space);
     bool run_is_textlike = run->kind == RICH_RUN_TEXT || run->kind == RICH_RUN_SPACE;
     if (run_is_textlike && memchr(run->text.ptr, '\t', run->text.len) != NULL) {
@@ -1082,6 +1105,9 @@ static void rt_append_run(RichLayout *out, const Token *piece, float x, float y,
     *run = (RichRun){
         .kind = rt_run_kind(piece->kind),
         .text = piece->text,
+        .link_url = piece->link_url,
+        .style_flags = piece->style_flags,
+        .syntax_kind = piece->syntax_kind,
         .emote_ref = piece->emote_ref,
         .src_start = piece->src_start,
         .src_len = piece->src_len,
@@ -1135,6 +1161,741 @@ static ErrCode rt_emit_runs(const RtCtx *ctx, RtWrap *wrap, RichLayout *out) {
 }
 
 // ===========================================================================
+// URL safety, Markdown block & inline parser (Part 12)
+// ===========================================================================
+
+#define RT_CODE_PAD_X        10.0f
+#define RT_CODE_PAD_Y        6.0f
+#define RT_CODE_HEADER_H     24.0f
+#define RT_CODE_COPY_W       52.0f
+#define RT_CODE_COPY_H       18.0f
+#define RT_BLOCK_GAP         6.0f
+#define RT_QUOTE_INDENT      14.0f
+#define RT_LIST_INDENT       22.0f
+#define RT_MAX_SYNTAX_TOKENS 4096u
+
+typedef struct {
+    RichRun *items;
+    size_t count;
+    size_t cap;
+} RunVec;
+
+typedef struct {
+    RichBlock *items;
+    size_t count;
+    size_t cap;
+} BlockVec;
+
+static RichRun *run_push(RunVec *vec, Arena *arena) {
+    if (vec->count == vec->cap) {
+        RichRun *grown = rt_grow(arena, vec->items, vec->count, &vec->cap, sizeof(RichRun), alignof(RichRun));
+        if (grown == NULL) {
+            return NULL;
+        }
+        vec->items = grown;
+    }
+    RichRun *r = &vec->items[vec->count++];
+    memset(r, 0, sizeof(*r));
+    return r;
+}
+
+static RichBlock *block_push(BlockVec *vec, Arena *arena) {
+    if (vec->count == vec->cap) {
+        RichBlock *grown = rt_grow(arena, vec->items, vec->count, &vec->cap, sizeof(RichBlock),
+                                   alignof(RichBlock));
+        if (grown == NULL) {
+            return NULL;
+        }
+        vec->items = grown;
+    }
+    RichBlock *b = &vec->items[vec->count++];
+    memset(b, 0, sizeof(*b));
+    return b;
+}
+
+static bool rt_url_char_ok(unsigned char c) {
+    return c > 0x20u && c != 0x7Fu && c != '<' && c != '>' && c != '"' && c != '\'' && c != '`';
+}
+
+bool rich_url_is_safe_scheme(StrSlice url) {
+    if (url.ptr == NULL) {
+        return false;
+    }
+    size_t host_start = 0;
+    if (url.len > 8u && memcmp(url.ptr, "https://", 8u) == 0) {
+        host_start = 8u;
+    } else if (url.len > 7u && memcmp(url.ptr, "http://", 7u) == 0) {
+        host_start = 7u;
+    } else {
+        return false;
+    }
+    if (host_start >= url.len) {
+        return false;
+    }
+    // Extract host up to '/', '?', '#', or ':' (reject embedded whitespace/control).
+    size_t host_end = host_start;
+    for (size_t i = host_start; i < url.len; i++) {
+        unsigned char c = (unsigned char)url.ptr[i];
+        if (!rt_url_char_ok(c)) {
+            return false;
+        }
+        if (host_end == host_start && (c == '/' || c == '?' || c == '#')) {
+            host_end = i;
+        }
+    }
+    if (host_end == host_start) {
+        host_end = url.len;
+    }
+    // Must have at least one non-dot host character before any port/path.
+    size_t host_len = host_end - host_start;
+    if (host_len == 0) {
+        return false;
+    }
+    // Reject empty host or userinfo '@' tricks like http://@evil.
+    if (url.ptr[host_start] == '@' || url.ptr[host_start] == ':' || url.ptr[host_start] == '.') {
+        return false;
+    }
+    return true;
+}
+
+bool rich_url_is_idn_or_punycode(StrSlice url) {
+    if (!rich_url_is_safe_scheme(url)) {
+        return false;
+    }
+    size_t pos = (url.ptr[4] == 's') ? 8u : 7u;
+    size_t end = pos;
+    while (end < url.len && url.ptr[end] != '/' && url.ptr[end] != '?' && url.ptr[end] != '#' &&
+           url.ptr[end] != ':') {
+        if ((unsigned char)url.ptr[end] >= 0x80u) {
+            return true;
+        }
+        end++;
+    }
+    // Check for any punycode label "xn--" (case-insensitive).
+    for (size_t i = pos; i + 4u <= end; i++) {
+        if ((i == pos || url.ptr[i - 1u] == '.') &&
+            (url.ptr[i] == 'x' || url.ptr[i] == 'X') &&
+            (url.ptr[i + 1u] == 'n' || url.ptr[i + 1u] == 'N') &&
+            url.ptr[i + 2u] == '-' && url.ptr[i + 3u] == '-') {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Length of a raw http(s):// URL starting at `pos` in `text`, or 0.
+static size_t rt_scan_url(StrSlice text, size_t pos) {
+    if (pos + 8u > text.len) {
+        return 0;
+    }
+    bool is_https = (pos + 8u <= text.len && memcmp(text.ptr + pos, "https://", 8u) == 0);
+    bool is_http = (!is_https && pos + 7u <= text.len && memcmp(text.ptr + pos, "http://", 7u) == 0);
+    if (!is_https && !is_http) {
+        return 0;
+    }
+    size_t end = pos + (is_https ? 8u : 7u);
+    int parens = 0;
+    while (end < text.len && rt_url_char_ok((unsigned char)text.ptr[end])) {
+        char c = text.ptr[end];
+        if (c == '(') {
+            parens++;
+        } else if (c == ')') {
+            if (parens == 0) {
+                break;
+            }
+            parens--;
+        }
+        end++;
+    }
+    // Trim trailing sentence punctuation.
+    while (end > pos) {
+        char last = text.ptr[end - 1u];
+        if (last == '.' || last == ',' || last == ';' || last == ':' || last == '!' ||
+            last == '?' || last == ']' || last == '}') {
+            end--;
+        } else {
+            break;
+        }
+    }
+    StrSlice candidate = str_make(text.ptr + pos, end - pos);
+    return rich_url_is_safe_scheme(candidate) ? (end - pos) : 0u;
+}
+
+bool rich_text_first_url(StrSlice text, StrSlice *out_url) {
+    if (text.ptr == NULL || out_url == NULL) {
+        return false;
+    }
+    for (size_t i = 0; i + 7u < text.len; i++) {
+        if (text.ptr[i] == 'h') {
+            size_t ulen = rt_scan_url(text, i);
+            if (ulen > 0) {
+                *out_url = str_make(text.ptr + i, ulen);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool rt_is_word_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+}
+
+// Finds closing delimiter `delim` (len 1..3) starting at `from` before `end`,
+// skipping inline backtick spans. Returns SIZE_MAX if unmatched.
+static size_t rt_find_delim(StrSlice text, size_t from, size_t end, const char *delim, size_t dlen) {
+    bool in_code = false;
+    for (size_t i = from; i + dlen <= end; i++) {
+        if (text.ptr[i] == '`') {
+            in_code = !in_code;
+            continue;
+        }
+        if (in_code) {
+            continue;
+        }
+        if (memcmp(text.ptr + i, delim, dlen) == 0) {
+            // For '_' delimiters, don't close inside a word like foo_bar_baz.
+            if (delim[0] == '_' && i + dlen < end && rt_is_word_char(text.ptr[i + dlen])) {
+                continue;
+            }
+            if (i > from && text.ptr[i - 1u] != ' ') {
+                return i;
+            }
+        }
+    }
+    return SIZE_MAX;
+}
+
+static ErrCode rt_emit_inline_plain(const RtCtx *ctx, TokVec *tokens, size_t seg_start, size_t seg_end,
+                                    uint32_t style_flags) {
+    RtCtx sub = *ctx;
+    sub.text = str_make(ctx->text.ptr, seg_end);
+    RtTokenizer tz = {.tokens = tokens};
+    size_t before = tokens->count;
+    size_t pos = seg_start;
+    while (pos < seg_end) {
+        size_t next = unicode_next_grapheme(ctx->text.ptr, seg_end, pos);
+        if (next <= pos) {
+            break;
+        }
+        ErrCode err = rt_tokenize_cluster(&sub, &tz, pos, &next);
+        if (err != ERR_OK) {
+            return err;
+        }
+        pos = next;
+    }
+    ErrCode err = rt_flush_word(&sub, &tz, seg_end);
+    for (size_t i = before; i < tokens->count; i++) {
+        tokens->items[i].style_flags |= style_flags;
+    }
+    return err;
+}
+
+// Iterative single-pass inline markdown tokenizer over ctx->text[start..end).
+static ErrCode rt_tokenize_inline_md(const RtCtx *ctx, TokVec *tokens, size_t start, size_t end,
+                                     uint32_t base_style) {
+    // Small explicit close-stack (no recursion) supporting bold/italic/strike nesting.
+    struct {
+        size_t close_pos;
+        size_t delim_len;
+        uint32_t flag;
+    } stack[8];
+    size_t sp = 0;
+    uint32_t cur_style = base_style;
+    size_t plain_start = start;
+    size_t pos = start;
+
+    while (pos < end) {
+        // Pop any active style whose closing delimiter begins here.
+        if (sp > 0 && pos == stack[sp - 1u].close_pos) {
+            if (pos > plain_start) {
+                ErrCode err = rt_emit_inline_plain(ctx, tokens, plain_start, pos, cur_style);
+                if (err != ERR_OK) { return err; }
+            }
+            sp--;
+            cur_style &= ~stack[sp].flag;
+            pos += stack[sp].delim_len;
+            plain_start = pos;
+            continue;
+        }
+        size_t limit = (sp > 0) ? stack[sp - 1u].close_pos : end;
+        char c = ctx->text.ptr[pos];
+
+        // 1. Inline code: `...`
+        if (c == '`') {
+            size_t close = pos + 1u;
+            while (close < limit && ctx->text.ptr[close] != '`') {
+                close++;
+            }
+            if (close < limit && close > pos + 1u) {
+                if (pos > plain_start) {
+                    ErrCode err = rt_emit_inline_plain(ctx, tokens, plain_start, pos, cur_style);
+                    if (err != ERR_OK) { return err; }
+                }
+                Token *t = tok_push(tokens, ctx->arena);
+                if (t == NULL) { return ERR_OUT_OF_MEMORY; }
+                t->kind = TOK_WORD;
+                t->text = str_make(ctx->text.ptr + pos + 1u, close - pos - 1u);
+                t->src_start = (uint32_t)(pos + 1u);
+                t->src_len = (uint32_t)(close - pos - 1u);
+                t->style_flags = cur_style | RICH_STYLE_INLINE_CODE;
+                pos = close + 1u;
+                plain_start = pos;
+                continue;
+            }
+        }
+
+        // 2. Markdown link: [label](https://...)
+        if (c == '[') {
+            size_t rb = pos + 1u;
+            while (rb < limit && ctx->text.ptr[rb] != ']' && ctx->text.ptr[rb] != '[') {
+                rb++;
+            }
+            if (rb < limit && rb > pos + 1u && ctx->text.ptr[rb] == ']' &&
+                rb + 2u < limit && ctx->text.ptr[rb + 1u] == '(') {
+                size_t rp = rb + 2u;
+                while (rp < limit && ctx->text.ptr[rp] != ')') {
+                    rp++;
+                }
+                if (rp < limit) {
+                    StrSlice url = str_make(ctx->text.ptr + rb + 2u, rp - (rb + 2u));
+                    if (rich_url_is_safe_scheme(url)) {
+                        if (pos > plain_start) {
+                            ErrCode err = rt_emit_inline_plain(ctx, tokens, plain_start, pos, cur_style);
+                            if (err != ERR_OK) { return err; }
+                        }
+                        Token *t = tok_push(tokens, ctx->arena);
+                        if (t == NULL) { return ERR_OUT_OF_MEMORY; }
+                        t->kind = TOK_LINK;
+                        t->text = str_make(ctx->text.ptr + pos + 1u, rb - (pos + 1u));
+                        t->link_url = url;
+                        t->src_start = (uint32_t)pos;
+                        t->src_len = (uint32_t)(rp + 1u - pos);
+                        t->style_flags = cur_style | RICH_STYLE_LINK;
+                        pos = rp + 1u;
+                        plain_start = pos;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // 3. Auto-detected http:// or https:// URL
+        if (c == 'h') {
+            size_t ulen = rt_scan_url(str_make(ctx->text.ptr, limit), pos);
+            if (ulen > 0) {
+                if (pos > plain_start) {
+                    ErrCode err = rt_emit_inline_plain(ctx, tokens, plain_start, pos, cur_style);
+                    if (err != ERR_OK) { return err; }
+                }
+                Token *t = tok_push(tokens, ctx->arena);
+                if (t == NULL) { return ERR_OUT_OF_MEMORY; }
+                t->kind = TOK_LINK;
+                t->text = str_make(ctx->text.ptr + pos, ulen);
+                t->link_url = t->text;
+                t->src_start = (uint32_t)pos;
+                t->src_len = (uint32_t)ulen;
+                t->style_flags = cur_style | RICH_STYLE_LINK;
+                pos += ulen;
+                plain_start = pos;
+                continue;
+            }
+        }
+
+        // 4. Inline emphasis / strikethrough: ***, **, ~~, *, _
+        if (sp < 8u && (c == '*' || c == '~' || c == '_')) {
+            const char *delim = NULL;
+            size_t dlen = 0;
+            uint32_t flag = 0;
+            if (c == '*' && pos + 2u < limit && ctx->text.ptr[pos + 1u] == '*' &&
+                ctx->text.ptr[pos + 2u] == '*') {
+                delim = "***"; dlen = 3u; flag = RICH_STYLE_BOLD | RICH_STYLE_ITALIC;
+            } else if (c == '*' && pos + 1u < limit && ctx->text.ptr[pos + 1u] == '*') {
+                delim = "**"; dlen = 2u; flag = RICH_STYLE_BOLD;
+            } else if (c == '~' && pos + 1u < limit && ctx->text.ptr[pos + 1u] == '~') {
+                delim = "~~"; dlen = 2u; flag = RICH_STYLE_STRIKE;
+            } else if (c == '*') {
+                delim = "*"; dlen = 1u; flag = RICH_STYLE_ITALIC;
+            } else if (c == '_' && (pos == start || !rt_is_word_char(ctx->text.ptr[pos - 1u]))) {
+                if (pos + 1u < limit && ctx->text.ptr[pos + 1u] == '_') {
+                    delim = "__"; dlen = 2u; flag = RICH_STYLE_BOLD;
+                } else {
+                    delim = "_"; dlen = 1u; flag = RICH_STYLE_ITALIC;
+                }
+            }
+            if (delim != NULL && (cur_style & flag) != flag &&
+                pos + dlen < limit && ctx->text.ptr[pos + dlen] != ' ') {
+                size_t close = rt_find_delim(ctx->text, pos + dlen, limit, delim, dlen);
+                if (close != SIZE_MAX) {
+                    if (pos > plain_start) {
+                        ErrCode err = rt_emit_inline_plain(ctx, tokens, plain_start, pos, cur_style);
+                        if (err != ERR_OK) { return err; }
+                    }
+                    stack[sp].close_pos = close;
+                    stack[sp].delim_len = dlen;
+                    stack[sp].flag = flag & ~cur_style;
+                    sp++;
+                    cur_style |= flag;
+                    pos += dlen;
+                    plain_start = pos;
+                    continue;
+                }
+            }
+        }
+        pos++;
+    }
+    if (end > plain_start) {
+        return rt_emit_inline_plain(ctx, tokens, plain_start, end, cur_style);
+    }
+    return ERR_OK;
+}
+
+static size_t rt_line_end(StrSlice text, size_t pos) {
+    while (pos < text.len && text.ptr[pos] != '\n') {
+        pos++;
+    }
+    return pos;
+}
+
+static bool rt_is_fence_line(StrSlice text, size_t start, size_t end, StrSlice *out_tag) {
+    size_t p = start;
+    while (p < end && p - start < 3u && text.ptr[p] == ' ') { p++; }
+    if (end - p < 3u || memcmp(text.ptr + p, "```", 3u) != 0) {
+        return false;
+    }
+    p += 3u;
+    while (p < end && text.ptr[p] == ' ') { p++; }
+    size_t t_end = p;
+    while (t_end < end && text.ptr[t_end] != ' ' && text.ptr[t_end] != '\r') { t_end++; }
+    if (out_tag != NULL) {
+        *out_tag = str_make(text.ptr + p, t_end - p);
+    }
+    return true;
+}
+
+static bool rt_is_quote_line(StrSlice text, size_t start, size_t end, size_t *out_content_start) {
+    size_t p = start;
+    while (p < end && p - start < 3u && text.ptr[p] == ' ') { p++; }
+    if (p < end && text.ptr[p] == '>') {
+        p++;
+        if (p < end && text.ptr[p] == ' ') { p++; }
+        *out_content_start = p;
+        return true;
+    }
+    return false;
+}
+
+static bool rt_is_unordered_list(StrSlice text, size_t start, size_t end, size_t *out_content_start) {
+    size_t p = start;
+    while (p < end && p - start < 4u && text.ptr[p] == ' ') { p++; }
+    if (p + 2u <= end && (text.ptr[p] == '-' || text.ptr[p] == '*') && text.ptr[p + 1u] == ' ') {
+        *out_content_start = p + 2u;
+        return true;
+    }
+    return false;
+}
+
+static bool rt_is_ordered_list(StrSlice text, size_t start, size_t end, size_t *out_num_start,
+                               size_t *out_num_len, size_t *out_content_start) {
+    size_t p = start;
+    while (p < end && p - start < 4u && text.ptr[p] == ' ') { p++; }
+    size_t d0 = p;
+    while (p < end && p - d0 < 3u && text.ptr[p] >= '0' && text.ptr[p] <= '9') { p++; }
+    if (p > d0 && p + 2u <= end && text.ptr[p] == '.' && text.ptr[p + 1u] == ' ') {
+        *out_num_start = d0;
+        *out_num_len = (p + 1u) - d0;
+        *out_content_start = p + 2u;
+        return true;
+    }
+    return false;
+}
+
+// Lays out one logical inline segment (paragraph/quote/list line) at (indent_x, *y_io).
+static ErrCode rt_layout_inline_segment(const RtCtx *ctx, size_t start, size_t end,
+                                        uint32_t base_style, float indent_x,
+                                        StrSlice prefix_marker, RunVec *runs_out,
+                                        float *y_io, float *max_w_io, uint32_t *lines_io) {
+    float avail = ctx->max_width - indent_x;
+    if (avail < 40.0f) { avail = 40.0f; }
+
+    if (prefix_marker.len > 0) {
+        RichRun *m = run_push(runs_out, ctx->arena);
+        if (m == NULL) { return ERR_OUT_OF_MEMORY; }
+        float mw = ctx->style->measure(ctx->style->userdata, prefix_marker);
+        *m = (RichRun){
+            .kind = RICH_RUN_TEXT,
+            .text = prefix_marker,
+            .style_flags = base_style,
+            .src_start = (uint32_t)start,
+            .src_len = 0u,
+            .x = (indent_x > mw + 4.0f) ? indent_x - mw - 4.0f : 0.0f,
+            .y = *y_io,
+            .w = mw,
+            .line_h = ctx->style->line_height,
+        };
+    }
+
+    TokVec tokens = {0};
+    ErrCode err = rt_tokenize_inline_md(ctx, &tokens, start, end, base_style);
+    if (err != ERR_OK) { return err; }
+
+    if (tokens.count == 0) {
+        *y_io += ctx->style->line_height;
+        (*lines_io)++;
+        return ERR_OK;
+    }
+
+    RtCtx sub_ctx = *ctx;
+    sub_ctx.max_width = avail;
+    TokVec resolved = {0};
+    err = rt_resolve_bidi(&sub_ctx, &tokens, &resolved);
+    if (err != ERR_OK) { return err; }
+    rt_measure_tokens(&sub_ctx, &resolved);
+    RtWrap wrap = {0};
+    err = rt_wrap(&sub_ctx, &resolved, &wrap);
+    if (err != ERR_OK) { return err; }
+
+    RichLayout seg_layout = {0};
+    err = rt_emit_runs(&sub_ctx, &wrap, &seg_layout);
+    if (err != ERR_OK) { return err; }
+
+    for (size_t i = 0; i < seg_layout.count; i++) {
+        RichRun *dst = run_push(runs_out, ctx->arena);
+        if (dst == NULL) { return ERR_OUT_OF_MEMORY; }
+        *dst = seg_layout.runs[i];
+        dst->x += indent_x;
+        dst->y += *y_io;
+    }
+    float total_w = indent_x + seg_layout.width;
+    if (total_w > *max_w_io) {
+        *max_w_io = total_w;
+    }
+    *y_io += seg_layout.height;
+    *lines_io += seg_layout.line_count;
+    return ERR_OK;
+}
+
+// Lays out a syntax-highlighted fenced code block with header + Copy button.
+static ErrCode rt_layout_code_block(const RtCtx *ctx, size_t code_start, size_t code_end,
+                                    StrSlice lang_tag, RunVec *runs_out, BlockVec *blocks_out,
+                                    float *y_io, float *max_w_io, uint32_t *lines_io) {
+    SyntaxLang lang = syntax_hl_lang_from_tag(lang_tag);
+    StrSlice code = str_make(ctx->text.ptr + code_start, code_end - code_start);
+    SyntaxToken *toks = arena_alloc_array(ctx->arena, RT_MAX_SYNTAX_TOKENS,
+                                          sizeof(SyntaxToken), alignof(SyntaxToken));
+    if (toks == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    size_t tok_count = syntax_hl_tokenize(lang, code, toks, RT_MAX_SYNTAX_TOKENS);
+
+    float block_top = *y_io;
+    float code_y = block_top + RT_CODE_HEADER_H + RT_CODE_PAD_Y;
+    float x = RT_CODE_PAD_X;
+    float max_line_w = RT_CODE_COPY_W + 80.0f;
+    float line_h = ctx->style->line_height;
+    float avail_w = (ctx->max_width < RICH_NO_WRAP) ? (ctx->max_width - 2.0f * RT_CODE_PAD_X) : RICH_NO_WRAP;
+    uint32_t code_lines = 1u;
+
+    for (size_t i = 0; i < tok_count; i++) {
+        size_t t_pos = toks[i].start;
+        size_t t_end = t_pos + toks[i].len;
+        while (t_pos < t_end) {
+            if (code.ptr[t_pos] == '\n') {
+                if (x > max_line_w) { max_line_w = x; }
+                x = RT_CODE_PAD_X;
+                code_y += line_h;
+                code_lines++;
+                t_pos++;
+                continue;
+            }
+            size_t seg_end = t_pos;
+            while (seg_end < t_end && code.ptr[seg_end] != '\n') {
+                seg_end++;
+            }
+            StrSlice piece = str_make(code.ptr + t_pos, seg_end - t_pos);
+            float pw = ctx->style->measure(ctx->style->userdata, piece);
+            if (x > RT_CODE_PAD_X && avail_w < RICH_NO_WRAP && x - RT_CODE_PAD_X + pw > avail_w) {
+                if (x > max_line_w) { max_line_w = x; }
+                x = RT_CODE_PAD_X;
+                code_y += line_h;
+                code_lines++;
+            }
+            RichRun *r = run_push(runs_out, ctx->arena);
+            if (r == NULL) { return ERR_OUT_OF_MEMORY; }
+            *r = (RichRun){
+                .kind = RICH_RUN_CODE_TOKEN,
+                .text = piece,
+                .style_flags = RICH_STYLE_CODE_BLOCK,
+                .syntax_kind = (uint8_t)toks[i].kind,
+                .src_start = (uint32_t)(code_start + t_pos),
+                .src_len = (uint32_t)(seg_end - t_pos),
+                .x = x,
+                .y = code_y,
+                .w = pw,
+                .line_h = line_h,
+            };
+            x += pw;
+            t_pos = seg_end;
+        }
+    }
+    if (x > max_line_w) { max_line_w = x; }
+    float block_w = (ctx->max_width < RICH_NO_WRAP) ? ctx->max_width : (max_line_w + RT_CODE_PAD_X);
+    float block_h = RT_CODE_HEADER_H + RT_CODE_PAD_Y + (float)code_lines * line_h + RT_CODE_PAD_Y;
+
+    RichBlock *blk = block_push(blocks_out, ctx->arena);
+    if (blk == NULL) { return ERR_OUT_OF_MEMORY; }
+    *blk = (RichBlock){
+        .x = 0.0f,
+        .y = block_top,
+        .w = block_w,
+        .h = block_h,
+        .copy_x = (block_w > RT_CODE_COPY_W + 6.0f) ? (block_w - RT_CODE_COPY_W - 6.0f) : 0.0f,
+        .copy_y = block_top + (RT_CODE_HEADER_H - RT_CODE_COPY_H) / 2.0f,
+        .copy_w = RT_CODE_COPY_W,
+        .copy_h = RT_CODE_COPY_H,
+        .code_start = (uint32_t)code_start,
+        .code_len = (uint32_t)(code_end - code_start),
+        .lang_label = str_from_cstr(syntax_hl_lang_name(lang)),
+        .is_quote = false,
+    };
+    if (block_w > *max_w_io) {
+        *max_w_io = block_w;
+    }
+    *y_io = block_top + block_h;
+    *lines_io += code_lines;
+    return ERR_OK;
+}
+
+static ErrCode rt_layout_markdown(const RtCtx *ctx, RichLayout *out) {
+    RunVec runs = {0};
+    BlockVec blocks = {0};
+    float y = 0.0f;
+    float max_w = 0.0f;
+    uint32_t total_lines = 0;
+
+    // Check emoji-only jumbo fast path before block parsing (no markdown syntax).
+    if (ctx->style->allow_jumbo &&
+        memchr(ctx->text.ptr, '`', ctx->text.len) == NULL &&
+        memchr(ctx->text.ptr, '*', ctx->text.len) == NULL &&
+        memchr(ctx->text.ptr, '>', ctx->text.len) == NULL &&
+        memchr(ctx->text.ptr, '[', ctx->text.len) == NULL) {
+        TokVec check = {0};
+        if (rt_tokenize(ctx, &check) == ERR_OK && rt_is_jumbo(ctx->style, &check)) {
+            RtCtx jumbo_ctx = *ctx;
+            out->is_jumbo = true;
+            jumbo_ctx.glyph_side = ctx->style->jumbo_size;
+            TokVec resolved = {0};
+            ErrCode err = rt_resolve_bidi(&jumbo_ctx, &check, &resolved);
+            if (err != ERR_OK) { return err; }
+            rt_measure_tokens(&jumbo_ctx, &resolved);
+            RtWrap wrap = {0};
+            err = rt_wrap(&jumbo_ctx, &resolved, &wrap);
+            if (err != ERR_OK) { return err; }
+            return rt_emit_runs(&jumbo_ctx, &wrap, out);
+        }
+    }
+
+    size_t pos = 0;
+    while (pos < ctx->text.len) {
+        size_t lend = rt_line_end(ctx->text, pos);
+        size_t next_line = (lend < ctx->text.len) ? lend + 1u : lend;
+
+        // 1. Fenced code block: ```lang ... ```
+        StrSlice lang_tag = {0};
+        if (rt_is_fence_line(ctx->text, pos, lend, &lang_tag)) {
+            if (y > 0.0f) { y += RT_BLOCK_GAP; }
+            size_t code_start = next_line;
+            size_t scan = next_line;
+            size_t code_end = ctx->text.len;
+            while (scan < ctx->text.len) {
+                size_t sl_end = rt_line_end(ctx->text, scan);
+                if (rt_is_fence_line(ctx->text, scan, sl_end, NULL)) {
+                    code_end = (scan > code_start && ctx->text.ptr[scan - 1u] == '\n') ? scan - 1u : scan;
+                    pos = (sl_end < ctx->text.len) ? sl_end + 1u : sl_end;
+                    goto emit_code;
+                }
+                scan = (sl_end < ctx->text.len) ? sl_end + 1u : sl_end;
+            }
+            pos = ctx->text.len;
+        emit_code:;
+            if (code_end < code_start) { code_end = code_start; }
+            ErrCode err = rt_layout_code_block(ctx, code_start, code_end, lang_tag, &runs, &blocks,
+                                               &y, &max_w, &total_lines);
+            if (err != ERR_OK) { return err; }
+            if (pos < ctx->text.len) { y += RT_BLOCK_GAP; }
+            continue;
+        }
+
+        // 2. Blockquote: > ...
+        size_t q_start = 0;
+        if (rt_is_quote_line(ctx->text, pos, lend, &q_start)) {
+            float q_top = y;
+            while (pos < ctx->text.len) {
+                lend = rt_line_end(ctx->text, pos);
+                if (!rt_is_quote_line(ctx->text, pos, lend, &q_start)) {
+                    break;
+                }
+                ErrCode err = rt_layout_inline_segment(ctx, q_start, lend, RICH_STYLE_QUOTE,
+                                                       RT_QUOTE_INDENT, str_make("", 0), &runs,
+                                                       &y, &max_w, &total_lines);
+                if (err != ERR_OK) { return err; }
+                pos = (lend < ctx->text.len) ? lend + 1u : lend;
+            }
+            RichBlock *qb = block_push(&blocks, ctx->arena);
+            if (qb == NULL) { return ERR_OUT_OF_MEMORY; }
+            *qb = (RichBlock){
+                .x = 0.0f,
+                .y = q_top + 1.0f,
+                .w = 3.0f,
+                .h = (y - q_top > 2.0f) ? (y - q_top - 2.0f) : 2.0f,
+                .is_quote = true,
+            };
+            continue;
+        }
+
+        // 3. Unordered list: - item / * item
+        size_t ul_start = 0;
+        if (rt_is_unordered_list(ctx->text, pos, lend, &ul_start)) {
+            ErrCode err = rt_layout_inline_segment(ctx, ul_start, lend, RICH_STYLE_LIST_ITEM,
+                                                   RT_LIST_INDENT, str_from_cstr("\xE2\x80\xA2"),
+                                                   &runs, &y, &max_w, &total_lines);
+            if (err != ERR_OK) { return err; }
+            pos = next_line;
+            continue;
+        }
+
+        // 4. Ordered list: 1. item
+        size_t ol_num = 0, ol_len = 0, ol_start = 0;
+        if (rt_is_ordered_list(ctx->text, pos, lend, &ol_num, &ol_len, &ol_start)) {
+            StrSlice num_slice = str_make(ctx->text.ptr + ol_num, ol_len);
+            float num_w = ctx->style->measure(ctx->style->userdata, num_slice);
+            float indent = (num_w + 10.0f > RT_LIST_INDENT) ? (num_w + 10.0f) : RT_LIST_INDENT;
+            ErrCode err = rt_layout_inline_segment(ctx, ol_start, lend, RICH_STYLE_LIST_ITEM,
+                                                   indent, num_slice, &runs,
+                                                   &y, &max_w, &total_lines);
+            if (err != ERR_OK) { return err; }
+            pos = next_line;
+            continue;
+        }
+
+        // 5. Normal line
+        ErrCode err = rt_layout_inline_segment(ctx, pos, lend, RICH_STYLE_NONE, 0.0f,
+                                               str_make("", 0), &runs, &y, &max_w, &total_lines);
+        if (err != ERR_OK) { return err; }
+        pos = next_line;
+    }
+
+    out->runs = runs.items;
+    out->count = runs.count;
+    out->blocks = blocks.items;
+    out->block_count = blocks.count;
+    out->width = max_w;
+    out->height = (y > 0.0f) ? y : ctx->style->line_height;
+    out->line_count = (total_lines > 0) ? total_lines : 1u;
+    return ERR_OK;
+}
+
+// ===========================================================================
 // Public API
 // ===========================================================================
 
@@ -1147,6 +1908,10 @@ ErrCode rich_text_layout(StrSlice text, float max_width, const RichStyle *style,
     *out = (RichLayout){0};
     RtCtx ctx = {.text = text, .max_width = max_width, .style = style, .arena = arena};
     ctx.space_w = style->measure(style->userdata, str_from_cstr(" "));
+    ctx.glyph_side = style->emoji_size;
+    if (style->parse_markdown && text.len > 0) {
+        return rt_layout_markdown(&ctx, out);
+    }
     TokVec tokens = {0};
     ErrCode err = rt_tokenize(&ctx, &tokens);
     if (err != ERR_OK) {
@@ -1199,6 +1964,81 @@ float rich_text_caret_x(const RichLayout *layout, StrSlice text, size_t offset, 
         return rt_caret_in_run(at_end, text, offset, style);
     }
     return layout->width;
+}
+
+void rich_text_caret_pos(const RichLayout *layout, StrSlice text, size_t offset, const RichStyle *style,
+                         float *out_x, float *out_y) {
+    float x = 0.0f;
+    float y = 0.0f;
+    if (layout == NULL || style == NULL || style->measure == NULL) {
+        if (out_x != NULL) { *out_x = 0.0f; }
+        if (out_y != NULL) { *out_y = 0.0f; }
+        return;
+    }
+    if (offset > text.len) {
+        offset = text.len;
+    }
+    // Check if offset lies inside or at the end of a laid-out run.
+    const RichRun *at_end = NULL;
+    for (size_t i = 0; i < layout->count; i++) {
+        const RichRun *run = &layout->runs[i];
+        size_t start = run->src_start;
+        size_t end = start + run->src_len;
+        if (offset >= start && offset < end) {
+            x = rt_caret_in_run(run, text, offset, style);
+            y = run->y;
+            if (out_x != NULL) { *out_x = x; }
+            if (out_y != NULL) { *out_y = y; }
+            return;
+        }
+        if (offset == end && (offset == 0 || text.ptr[offset - 1u] != '\n')) {
+            at_end = run;
+        }
+    }
+    if (at_end != NULL) {
+        x = rt_caret_in_run(at_end, text, offset, style);
+        y = at_end->y;
+    } else {
+        // Caret sits on an empty line: count preceding newlines to determine y.
+        uint32_t line = 0;
+        for (size_t i = 0; i < offset; i++) {
+            if (text.ptr[i] == '\n') {
+                line++;
+            }
+        }
+        x = 0.0f;
+        y = (float)line * style->line_height;
+    }
+    if (out_x != NULL) { *out_x = x; }
+    if (out_y != NULL) { *out_y = y; }
+}
+
+const RichRun *rich_text_link_at(const RichLayout *layout, float x, float y) {
+    if (layout == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < layout->count; i++) {
+        const RichRun *r = &layout->runs[i];
+        if (r->kind == RICH_RUN_LINK && x >= r->x && x <= r->x + r->w &&
+            y >= r->y && y <= r->y + r->line_h) {
+            return r;
+        }
+    }
+    return NULL;
+}
+
+const RichBlock *rich_text_code_copy_at(const RichLayout *layout, float x, float y) {
+    if (layout == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < layout->block_count; i++) {
+        const RichBlock *b = &layout->blocks[i];
+        if (!b->is_quote && x >= b->copy_x && x <= b->copy_x + b->copy_w &&
+            y >= b->copy_y && y <= b->copy_y + b->copy_h) {
+            return b;
+        }
+    }
+    return NULL;
 }
 
 // ===========================================================================

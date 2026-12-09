@@ -14,6 +14,7 @@
 #include "ui/components/modals.h"
 #include "ui/components/settings_modal.h"
 #include "ui/components/sidebar.h"
+#include "ui/components/thread_panel.h"
 #include "ui/components/welcome.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
@@ -97,8 +98,17 @@ Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Are
             welcome_layout(state, frame);
         } else {
             sidebar_layout(state, frame);
-            ui_chat_pane(state, frame);
-            member_list_layout(state, frame);
+            if (state->threads_view.is_active) {
+                chat_feed_forget_layout();
+                threads_view_layout(state, frame);
+            } else {
+                ui_chat_pane(state, frame);
+            }
+            if (state->thread.is_open) {
+                thread_panel_layout(state, frame);
+            } else {
+                member_list_layout(state, frame);
+            }
             emoji_picker_layout(state, frame);
             modals_layout(state, frame);
             media_viewer_layout(state, frame);
@@ -173,6 +183,45 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
     if (ui_id_is(id, INPUT_BAR_FIELD_ID) && id.offset >= (uint32_t)INPUT_FIELD_MODAL) {
         hit.kind = UI_HIT_MODAL_FIELD;
         hit.index = id.offset - (uint32_t)INPUT_FIELD_MODAL;
+    } else if (ui_id_is(id, INPUT_BAR_FIELD_ID) && id.offset == (uint32_t)INPUT_FIELD_THREAD) {
+        hit.kind = UI_HIT_THREAD_FIELD;
+    } else if (ui_id_is(id, INPUT_BAR_FIELD_ID) && id.offset == (uint32_t)INPUT_FIELD_COMPOSER) {
+        hit.kind = UI_HIT_COMPOSER_FIELD;
+    } else if (ui_id_is(id, SETTINGS_LINK_UNFURL_ID)) {
+        hit.kind = UI_HIT_LINK_UNFURL_TOGGLE;
+    } else if (ui_id_is(id, INPUT_BAR_FORMAT_TOGGLE_ID)) {
+        hit.kind = UI_HIT_FORMAT_TOGGLE;
+    } else if (ui_id_is(id, INPUT_BAR_FORMAT_BTN_ID)) {
+        hit.kind = UI_HIT_FORMAT_APPLY;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, INPUT_BAR_EDIT_CANCEL_ID)) {
+        hit.kind = UI_HIT_EDIT_CANCEL;
+    } else if (ui_id_is(id, CHAT_FEED_REPLY_ID) || ui_id_is(id, CHAT_FEED_THREAD_BAR_ID)) {
+        hit.kind = UI_HIT_MSG_REPLY;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, CHAT_FEED_EDIT_ID)) {
+        hit.kind = UI_HIT_MSG_EDIT;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, CHAT_FEED_DELETE_ID)) {
+        hit.kind = UI_HIT_MSG_DELETE;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, THREAD_PANEL_CLOSE_ID)) {
+        hit.kind = UI_HIT_THREAD_CLOSE;
+    } else if (ui_id_is(id, THREAD_PANEL_BROADCAST_ID)) {
+        hit.kind = UI_HIT_THREAD_BROADCAST_TOGGLE;
+    } else if (ui_id_is(id, THREAD_PANEL_EMOJI_ID)) {
+        hit.kind = UI_HIT_THREAD_EMOJI_BUTTON;
+    } else if (ui_id_is(id, THREAD_PANEL_REACTION_ID)) {
+        hit.kind = UI_HIT_THREAD_REACTION;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, THREAD_PANEL_ADD_REACT_ID)) {
+        hit.kind = UI_HIT_THREAD_ADD_REACTION;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, SIDEBAR_THREADS_ID)) {
+        hit.kind = UI_HIT_THREADS_VIEW;
+    } else if (ui_id_is(id, THREADS_VIEW_ITEM_ID)) {
+        hit.kind = UI_HIT_THREADS_ITEM;
+        hit.index = id.offset;
     } else if (ui_id_is(id, MODAL_ALT_ID)) {
         hit.kind = UI_HIT_MODAL_ALT;
     } else if (ui_id_is(id, MODAL_SIGN_OUT_ID)) {
@@ -399,7 +448,23 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_ZOOM_IN:
     case UI_HIT_ZOOM_RESET:
     case UI_HIT_DENSITY_SET:
-    case UI_HIT_REDUCED_MOTION_TOGGLE: return 3;
+    case UI_HIT_REDUCED_MOTION_TOGGLE:
+    case UI_HIT_LINK_UNFURL_TOGGLE:
+    case UI_HIT_FORMAT_TOGGLE:
+    case UI_HIT_FORMAT_APPLY:
+    case UI_HIT_EDIT_CANCEL:
+    case UI_HIT_COMPOSER_FIELD:
+    case UI_HIT_THREAD_FIELD:
+    case UI_HIT_MSG_REPLY:
+    case UI_HIT_MSG_EDIT:
+    case UI_HIT_MSG_DELETE:
+    case UI_HIT_THREAD_CLOSE:
+    case UI_HIT_THREAD_BROADCAST_TOGGLE:
+    case UI_HIT_THREAD_EMOJI_BUTTON:
+    case UI_HIT_THREAD_REACTION:
+    case UI_HIT_THREAD_ADD_REACTION:
+    case UI_HIT_THREADS_VIEW:
+    case UI_HIT_THREADS_ITEM:    return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
     case UI_HIT_MODAL_BACKDROP: return 1;

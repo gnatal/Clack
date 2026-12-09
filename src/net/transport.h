@@ -190,6 +190,10 @@ typedef struct {
         struct {
             uint64_t channel_id;
             uint64_t client_nonce;
+            ProtoMsgKind msg_kind;
+            uint64_t parent_id;
+            uint64_t target_message_id;
+            bool broadcast_to_channel;
             bool has_blob;
             uint8_t blob_sha256[PROTO_SHA256_BYTES];
             uint64_t blob_size;
@@ -399,6 +403,10 @@ typedef struct {
             uint64_t channel_id;
             uint64_t author_id;
             int64_t sent_at_ms;
+            ProtoMsgKind msg_kind;
+            uint64_t parent_id;
+            uint64_t target_message_id;
+            bool broadcast_to_channel;
             bool has_blob;
             uint8_t blob_sha256[PROTO_SHA256_BYTES];
             uint64_t blob_size;
@@ -459,6 +467,11 @@ ErrCode net_command_make_e2ee_upload(uint64_t channel_id,
                                      NetCommand *out_cmd);
 ErrCode net_command_make_send_e2ee(uint64_t channel_id, uint64_t client_nonce, ByteSlice ciphertext,
                                    NetCommand *out_cmd);
+// Part 12 (v11): E2EE post with thread metadata, edit, or delete tombstone.
+ErrCode net_command_make_send_e2ee_ex(uint64_t channel_id, uint64_t client_nonce,
+                                      ProtoMsgKind msg_kind, uint64_t parent_id,
+                                      uint64_t target_message_id, bool broadcast_to_channel,
+                                      ByteSlice ciphertext, NetCommand *out_cmd);
 // Part 10: relay one pairwise-sealed Sender Key (1..PROTO_MAX_SENDER_KEY_BYTES) to a member.
 ErrCode net_command_make_send_sender_key(uint64_t channel_id, uint64_t recipient_id, uint32_t epoch,
                                          ByteSlice ciphertext, NetCommand *out_cmd);

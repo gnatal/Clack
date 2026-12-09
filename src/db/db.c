@@ -11,7 +11,7 @@
 
 // Bump DB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define DB_SCHEMA_VERSION 8
+#define DB_SCHEMA_VERSION 9
 
 // v1 (Part 1): one peer-to-peer history table.
 static const char *const DB_SCHEMA_V1 =
@@ -166,12 +166,52 @@ static const char *const DB_SCHEMA_V8 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 8;";
 
+// v9 (Part 12): threads, edit/delete metadata, persistent per-channel/per-thread
+// drafts, thread follows, and persistent offline compose queue (pending_outbox).
+static const char *const DB_SCHEMA_V9 =
+    "ALTER TABLE messages ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE messages ADD COLUMN broadcast_to_channel INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE messages ADD COLUMN reply_count INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE messages ADD COLUMN last_reply_at_ms INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE messages ADD COLUMN edited_at_ms INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE messages ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;"
+    "CREATE INDEX messages_by_parent ON messages(channel_id, parent_id, id);"
+    "CREATE TABLE drafts ("
+    "  channel_id    INTEGER NOT NULL,"
+    "  parent_id     INTEGER NOT NULL DEFAULT 0,"
+    "  body          TEXT    NOT NULL,"
+    "  updated_at_ms INTEGER NOT NULL,"
+    "  PRIMARY KEY (channel_id, parent_id)"
+    ") WITHOUT ROWID;"
+    "CREATE TABLE pending_outbox ("
+    "  id                   INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "  channel_id           INTEGER NOT NULL,"
+    "  parent_id            INTEGER NOT NULL DEFAULT 0,"
+    "  broadcast_to_channel INTEGER NOT NULL DEFAULT 0,"
+    "  msg_kind             INTEGER NOT NULL DEFAULT 0,"
+    "  target_message_id    INTEGER NOT NULL DEFAULT 0,"
+    "  client_nonce         INTEGER NOT NULL,"
+    "  body                 TEXT    NOT NULL,"
+    "  created_at_ms        INTEGER NOT NULL"
+    ");"
+    "CREATE TABLE thread_follows ("
+    "  channel_id INTEGER NOT NULL,"
+    "  parent_id  INTEGER NOT NULL,"
+    "  PRIMARY KEY (channel_id, parent_id)"
+    ") WITHOUT ROWID;"
+    "PRAGMA user_version = 9;";
 
-#define DB_PAGE_COLUMNS \
+
+#define DB_MESSAGE_SELECT_COLS \
     "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms, m.att_sha," \
     " m.att_size, m.att_kind, m.att_width, m.att_height, m.att_duration_ms, m.att_name," \
-    " m.att_cipher_sha, m.att_cipher_size, m.att_file_key, m.att_file_header " \
-    "FROM messages m LEFT JOIN users u ON u.id = m.author_id WHERE m.channel_id = ?1 "
+    " m.att_cipher_sha, m.att_cipher_size, m.att_file_key, m.att_file_header," \
+    " m.parent_id, m.broadcast_to_channel, m.reply_count, m.last_reply_at_ms," \
+    " m.edited_at_ms, m.is_deleted, m.channel_id " \
+    "FROM messages m LEFT JOIN users u ON u.id = m.author_id "
+
+#define DB_PAGE_COLUMNS \
+    DB_MESSAGE_SELECT_COLS "WHERE m.channel_id = ?1 AND (m.parent_id = 0 OR m.broadcast_to_channel = 1) "
 
 const char *const DB_SQL[DB_STMT_COUNT] = {
     [DB_STMT_UPSERT_USER] = "INSERT INTO users (id, name) VALUES (?1, ?2) "
@@ -186,8 +226,10 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "INSERT OR IGNORE INTO messages "
         "(id, channel_id, author_id, body, sent_at_ms, received_at_ms, att_sha, att_size,"
         " att_kind, att_width, att_height, att_duration_ms, att_name,"
-        " att_cipher_sha, att_cipher_size, att_file_key, att_file_header) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17);",
+        " att_cipher_sha, att_cipher_size, att_file_key, att_file_header,"
+        " parent_id, broadcast_to_channel, edited_at_ms, is_deleted) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,"
+        "        ?18, ?19, ?20, ?21);",
     [DB_STMT_SET_LAST_READ] = "UPDATE channels SET last_read_message_id = ?2 "
                               "WHERE id = ?1 AND last_read_message_id < ?2;",
     [DB_STMT_LOAD_USERS] =
@@ -247,6 +289,7 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "FROM (SELECT rowid AS rid FROM messages_fts WHERE messages_fts MATCH ?1"
         "      ORDER BY rowid DESC LIMIT ?2) hit "
         "JOIN messages m ON m.id = hit.rid LEFT JOIN users u ON u.id = m.author_id "
+        "WHERE m.is_deleted = 0 "
         "ORDER BY m.id DESC;",
     [DB_STMT_DELETE_MEMBER] = "DELETE FROM channel_members WHERE channel_id = ?1 AND user_id = ?2;",
     [DB_STMT_DELETE_CHANNEL_REACTIONS] = "DELETE FROM reactions WHERE channel_id = ?1;",
@@ -268,6 +311,57 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "SELECT channel_id, sender_id, epoch, iteration, chain_key, installed_at_ms FROM sender_keys "
         "ORDER BY installed_at_ms ASC, epoch ASC;",
     [DB_STMT_DELETE_SENDER_KEYS] = "DELETE FROM sender_keys WHERE channel_id = ?1 AND sender_id = ?2;",
+    // Part 12: threads, edit/delete, drafts, and offline outbox.
+    [DB_STMT_BUMP_PARENT_REPLY] =
+        "UPDATE messages SET reply_count = reply_count + 1,"
+        " last_reply_at_ms = CASE WHEN ?2 > last_reply_at_ms THEN ?2 ELSE last_reply_at_ms END "
+        "WHERE id = ?1;",
+    [DB_STMT_DEC_PARENT_REPLY] =
+        "UPDATE messages SET reply_count = CASE WHEN reply_count > 0 THEN reply_count - 1 ELSE 0 END "
+        "WHERE id = ?1;",
+    [DB_STMT_EDIT_MESSAGE] =
+        "UPDATE messages SET body = ?3, edited_at_ms = ?4 "
+        "WHERE id = ?1 AND author_id = ?2 AND is_deleted = 0;",
+    [DB_STMT_DELETE_MESSAGE] =
+        "UPDATE messages SET body = '', is_deleted = 1, att_sha = NULL, att_size = NULL,"
+        " att_kind = NULL, att_width = NULL, att_height = NULL, att_duration_ms = NULL,"
+        " att_name = NULL, att_cipher_sha = NULL, att_cipher_size = NULL,"
+        " att_file_key = NULL, att_file_header = NULL "
+        "WHERE id = ?1 AND author_id = ?2;",
+    [DB_STMT_GET_MESSAGE_INFO] =
+        "SELECT author_id, parent_id, is_deleted FROM messages WHERE id = ?1;",
+    [DB_STMT_LOAD_THREAD_REPLIES] =
+        DB_MESSAGE_SELECT_COLS
+        "WHERE m.channel_id = ?1 AND (m.id = ?2 OR m.parent_id = ?2) ORDER BY m.id ASC LIMIT ?3;",
+    [DB_STMT_LOAD_THREADS] =
+        DB_MESSAGE_SELECT_COLS
+        "WHERE m.parent_id = 0 AND m.reply_count > 0 AND ("
+        "  m.author_id = ?1 OR"
+        "  EXISTS (SELECT 1 FROM messages r WHERE r.parent_id = m.id AND r.author_id = ?1) OR"
+        "  EXISTS (SELECT 1 FROM thread_follows f WHERE f.channel_id = m.channel_id AND f.parent_id = m.id)"
+        ") ORDER BY m.last_reply_at_ms DESC, m.id DESC LIMIT ?2;",
+    [DB_STMT_FOLLOW_THREAD] =
+        "INSERT OR IGNORE INTO thread_follows (channel_id, parent_id) VALUES (?1, ?2);",
+    [DB_STMT_UNFOLLOW_THREAD] =
+        "DELETE FROM thread_follows WHERE channel_id = ?1 AND parent_id = ?2;",
+    [DB_STMT_SAVE_DRAFT] =
+        "INSERT INTO drafts (channel_id, parent_id, body, updated_at_ms) VALUES (?1, ?2, ?3, ?4) "
+        "ON CONFLICT (channel_id, parent_id) DO UPDATE SET body = excluded.body,"
+        " updated_at_ms = excluded.updated_at_ms;",
+    [DB_STMT_DELETE_DRAFT] = "DELETE FROM drafts WHERE channel_id = ?1 AND parent_id = ?2;",
+    [DB_STMT_LOAD_DRAFTS] =
+        "SELECT channel_id, parent_id, body, updated_at_ms FROM drafts ORDER BY updated_at_ms DESC;",
+    [DB_STMT_OUTBOX_ENQUEUE] =
+        "INSERT INTO pending_outbox (channel_id, parent_id, broadcast_to_channel, msg_kind,"
+        " target_message_id, client_nonce, body, created_at_ms) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8);",
+    [DB_STMT_OUTBOX_LOAD] =
+        "SELECT id, channel_id, parent_id, broadcast_to_channel, msg_kind, target_message_id,"
+        " client_nonce, body, created_at_ms FROM pending_outbox ORDER BY id ASC;",
+    [DB_STMT_OUTBOX_REMOVE] = "DELETE FROM pending_outbox WHERE client_nonce = ?1;",
+    [DB_STMT_DELETE_CHANNEL_DRAFTS] = "DELETE FROM drafts WHERE channel_id = ?1;",
+    [DB_STMT_DELETE_CHANNEL_OUTBOX] = "DELETE FROM pending_outbox WHERE channel_id = ?1;",
+    [DB_STMT_DELETE_CHANNEL_FOLLOWS] = "DELETE FROM thread_follows WHERE channel_id = ?1;",
 };
 
 
@@ -347,6 +441,9 @@ ErrCode db_migrate(DbContext *db) {
     }
     if (err == ERR_OK && version < 8) {
         err = db_apply_step(db, DB_SCHEMA_V8);
+    }
+    if (err == ERR_OK && version < 9) {
+        err = db_apply_step(db, DB_SCHEMA_V9);
     }
     return err;
 }
@@ -606,8 +703,11 @@ static ErrCode db_bind_attachment(sqlite3_stmt *stmt, int first, const DbMessage
     return (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
 }
 
-// A message is text, an attachment, or both; never empty.
+// A message is text, an attachment, both, or a deletion tombstone.
 static bool db_message_is_sane(const DbMessage *msg) {
+    if (msg->is_deleted) {
+        return !msg->has_attachment && msg->body.len == 0;
+    }
     if (msg->has_attachment) {
         return attachment_is_valid(&msg->attachment) &&
                db_text_is_sane(msg->body, DB_MAX_BODY_BYTES, true);
@@ -639,8 +739,24 @@ ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_
     if (err == ERR_OK) {
         err = db_bind_attachment(stmt, 7, msg);
     }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 18, msg->parent_id);
+    }
+    if (err == ERR_OK && (sqlite3_bind_int(stmt, 19, msg->broadcast_to_channel ? 1 : 0) != SQLITE_OK ||
+                          sqlite3_bind_int64(stmt, 20, msg->edited_at_ms) != SQLITE_OK ||
+                          sqlite3_bind_int(stmt, 21, msg->is_deleted ? 1 : 0) != SQLITE_OK)) {
+        err = ERR_DB;
+    }
     bool is_new = false;
     err = db_step_write(db, stmt, err, &is_new);
+    if (err == ERR_OK && is_new && msg->parent_id != 0 && !msg->is_deleted) {
+        sqlite3_stmt *bump = db_stmt(db, DB_STMT_BUMP_PARENT_REPLY);
+        ErrCode berr = db_bind_id(bump, 1, msg->parent_id);
+        if (berr == ERR_OK && sqlite3_bind_int64(bump, 2, msg->sent_at_ms) != SQLITE_OK) {
+            berr = ERR_DB;
+        }
+        err = db_step_write(db, bump, berr, NULL);
+    }
     if (out_is_new != NULL) {
         *out_is_new = is_new;
     }
@@ -830,17 +946,24 @@ static bool db_read_attachment(sqlite3_stmt *stmt, int first, Attachment *out) {
     return true;
 }
 
-static void db_visit_page_row(sqlite3_stmt *stmt, uint64_t channel_id, DbMessageVisitor visit,
-                              void *userdata) {
+void db_visit_message_row(sqlite3_stmt *stmt, uint64_t channel_id_override, DbMessageVisitor visit,
+                          void *userdata) {
+    sqlite3_int64 rcount = sqlite3_column_int64(stmt, 18);
     DbMessage msg = {
         .id = db_column_id(stmt, 0),
-        .channel_id = channel_id,
+        .channel_id = (channel_id_override != 0) ? channel_id_override : db_column_id(stmt, 22),
         .author_id = db_column_id(stmt, 1),
         .author_name = db_column_text(stmt, 2),
         .body = db_column_text(stmt, 3),
         .sent_at_ms = sqlite3_column_int64(stmt, 4),
+        .parent_id = db_column_id(stmt, 16),
+        .broadcast_to_channel = sqlite3_column_int(stmt, 17) != 0,
+        .reply_count = (rcount > 0 && rcount <= (sqlite3_int64)UINT32_MAX) ? (uint32_t)rcount : 0u,
+        .last_reply_at_ms = sqlite3_column_int64(stmt, 19),
+        .edited_at_ms = sqlite3_column_int64(stmt, 20),
+        .is_deleted = sqlite3_column_int(stmt, 21) != 0,
     };
-    msg.has_attachment = db_read_attachment(stmt, 5, &msg.attachment);
+    msg.has_attachment = !msg.is_deleted && db_read_attachment(stmt, 5, &msg.attachment);
     if (msg.id == 0 || !db_message_is_sane(&msg) ||
         !db_text_is_sane(msg.author_name, DB_MAX_NAME_BYTES, true)) {
         LOG_WARN("skipping stored message that fails validation");
@@ -867,7 +990,7 @@ ErrCode db_load_page(DbContext *db, uint64_t channel_id, DbPageKind kind, uint64
     }
     int rc = SQLITE_ROW;
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-        db_visit_page_row(stmt, channel_id, visit, userdata);
+        db_visit_message_row(stmt, channel_id, visit, userdata);
     }
     sqlite3_reset(stmt);
     return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;

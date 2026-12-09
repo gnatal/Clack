@@ -158,6 +158,109 @@ static void test_select_range_clamps(void) {
     CHECK(g_edit.anchor == 0 && g_edit.cursor == 0);
 }
 
+static void test_multiline_and_vertical_nav(void) {
+    input_edit_clear(&g_edit);
+    g_edit.multiline = true;
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("first line\r\nsecond\nthird line")));
+    CHECK(text_is("first line\nsecond\nthird line"));
+    CHECK(input_edit_line_count(&g_edit) == 3u);
+
+    size_t line = 0, col = 0;
+    input_edit_line_col(&g_edit, &line, &col);
+    CHECK(line == 2u && col == 10u);
+
+    // Move up from col 10 on line 2 -> clamps to col 6 on line 1 ("second").
+    CHECK(input_edit_move_up(&g_edit));
+    input_edit_line_col(&g_edit, &line, &col);
+    CHECK(line == 1u && col == 6u);
+
+    // Move up again -> col 6 on line 0 ("first ").
+    CHECK(input_edit_move_up(&g_edit));
+    input_edit_line_col(&g_edit, &line, &col);
+    CHECK(line == 0u && col == 6u);
+    CHECK(!input_edit_move_up(&g_edit));  // Already on top line.
+
+    // Home/End stay on current line in multi-line mode.
+    CHECK(input_edit_move_home(&g_edit) && g_edit.cursor == 0u);
+    CHECK(input_edit_move_end(&g_edit) && g_edit.cursor == 10u);
+
+    // Shift+Down extends selection across lines.
+    CHECK(input_edit_select_down(&g_edit));
+    CHECK(selection_is(10u, 17u));  // "\nsecond"
+    CHECK(input_edit_move_down(&g_edit));
+    input_edit_line_col(&g_edit, &line, &col);
+    CHECK(line == 2u);
+
+    // Shift+Enter inserts newline; trimmed strips leading/trailing newlines.
+    input_edit_clear(&g_edit);
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("a")));
+    CHECK(input_edit_insert_newline(&g_edit));
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("b")));
+    CHECK(text_is("a\nb"));
+    input_edit_clear(&g_edit);
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("\n  hi\n ")));
+    CHECK(str_equals(input_edit_trimmed(&g_edit), str_from_cstr("hi")));
+    g_edit.multiline = false;
+}
+
+static void test_format_toolbar_actions(void) {
+    input_edit_clear(&g_edit);
+    g_edit.multiline = true;
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("hello")));
+    CHECK(input_edit_select_all(&g_edit));
+    CHECK(input_edit_apply_format(&g_edit, INPUT_FMT_BOLD));
+    CHECK(text_is("**hello**"));
+
+    input_edit_clear(&g_edit);
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("hi")));
+    CHECK(input_edit_select_all(&g_edit));
+    CHECK(input_edit_apply_format(&g_edit, INPUT_FMT_ITALIC));
+    CHECK(text_is("*hi*"));
+
+    input_edit_clear(&g_edit);
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("old")));
+    CHECK(input_edit_select_all(&g_edit));
+    CHECK(input_edit_apply_format(&g_edit, INPUT_FMT_STRIKE));
+    CHECK(text_is("~~old~~"));
+
+    input_edit_clear(&g_edit);
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("x=1")));
+    CHECK(input_edit_select_all(&g_edit));
+    CHECK(input_edit_apply_format(&g_edit, INPUT_FMT_INLINE_CODE));
+    CHECK(text_is("`x=1`"));
+
+    input_edit_clear(&g_edit);
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("int x;")));
+    CHECK(input_edit_select_all(&g_edit));
+    CHECK(input_edit_apply_format(&g_edit, INPUT_FMT_CODE_BLOCK));
+    CHECK(text_is("```\nint x;\n```"));
+
+    input_edit_clear(&g_edit);
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("one\ntwo")));
+    CHECK(input_edit_select_all(&g_edit));
+    CHECK(input_edit_apply_format(&g_edit, INPUT_FMT_QUOTE));
+    CHECK(text_is("> one\n> two"));
+
+    input_edit_clear(&g_edit);
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("a\nb")));
+    CHECK(input_edit_select_all(&g_edit));
+    CHECK(input_edit_apply_format(&g_edit, INPUT_FMT_BULLET_LIST));
+    CHECK(text_is("- a\n- b"));
+
+    input_edit_clear(&g_edit);
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("a\nb")));
+    CHECK(input_edit_select_all(&g_edit));
+    CHECK(input_edit_apply_format(&g_edit, INPUT_FMT_NUMBER_LIST));
+    CHECK(text_is("1. a\n2. b"));
+
+    input_edit_clear(&g_edit);
+    CHECK(input_edit_insert(&g_edit, str_from_cstr("https://example.com")));
+    CHECK(input_edit_select_all(&g_edit));
+    CHECK(input_edit_apply_format(&g_edit, INPUT_FMT_LINK));
+    CHECK(text_is("[link](https://example.com)"));
+    g_edit.multiline = false;
+}
+
 int main(void) {
     RUN_TEST(test_shift_select_and_collapse);
     RUN_TEST(test_typing_replaces_selection);
@@ -171,5 +274,7 @@ int main(void) {
     RUN_TEST(test_graphemes_are_never_split);
     RUN_TEST(test_bidi_controls_are_dropped);
     RUN_TEST(test_delete_range);
+    RUN_TEST(test_multiline_and_vertical_nav);
+    RUN_TEST(test_format_toolbar_actions);
     return test_finish("input_edit");
 }

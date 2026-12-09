@@ -42,6 +42,25 @@ typedef enum {
     DB_STMT_PRUNE_SENDER_KEYS,
     DB_STMT_LOAD_SENDER_KEYS,
     DB_STMT_DELETE_SENDER_KEYS,
+    // Part 12: threads, edit/delete, drafts, and offline outbox.
+    DB_STMT_BUMP_PARENT_REPLY,
+    DB_STMT_DEC_PARENT_REPLY,
+    DB_STMT_EDIT_MESSAGE,
+    DB_STMT_DELETE_MESSAGE,
+    DB_STMT_GET_MESSAGE_INFO,
+    DB_STMT_LOAD_THREAD_REPLIES,
+    DB_STMT_LOAD_THREADS,
+    DB_STMT_FOLLOW_THREAD,
+    DB_STMT_UNFOLLOW_THREAD,
+    DB_STMT_SAVE_DRAFT,
+    DB_STMT_DELETE_DRAFT,
+    DB_STMT_LOAD_DRAFTS,
+    DB_STMT_OUTBOX_ENQUEUE,
+    DB_STMT_OUTBOX_LOAD,
+    DB_STMT_OUTBOX_REMOVE,
+    DB_STMT_DELETE_CHANNEL_DRAFTS,
+    DB_STMT_DELETE_CHANNEL_OUTBOX,
+    DB_STMT_DELETE_CHANNEL_FOLLOWS,
     DB_STMT_COUNT,
 } DbStmt;
 
@@ -70,5 +89,7 @@ ErrCode db_bind_id(sqlite3_stmt *stmt, int index, uint64_t id);
 ErrCode db_bind_text(sqlite3_stmt *stmt, int index, StrSlice text);
 ErrCode db_bind_optional_blob(sqlite3_stmt *stmt, int index, bool is_set, const uint8_t *bytes, size_t len);
 ErrCode db_step_write(DbContext *db, sqlite3_stmt *stmt, ErrCode bind_err, bool *out_changed);
+void db_visit_message_row(sqlite3_stmt *stmt, uint64_t channel_id_override, DbMessageVisitor visit,
+                          void *userdata);
 
 #endif

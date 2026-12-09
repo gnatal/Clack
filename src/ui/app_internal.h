@@ -21,5 +21,14 @@ void app_group_on_stored_key(const DbSenderKey *key, void *userdata);
 ErrCode app_storage_open(AppState *state, DbContext **out_db);
 // Part 10: a search page from the store thread (app_search.c).
 void app_search_on_page(AppState *state, StorePage *page);
+// Part 12 (app_messaging.c): drafts, offline outbox, threads, unfurl worker.
+void app_draft_on_loaded(const DbDraft *draft, void *userdata);
+void app_outbox_on_loaded(const DbOutboxItem *entry, void *userdata);
+void app_draft_restore_channel(AppState *state, uint64_t channel_id);
+void app_outbox_enqueue_local(AppState *state, const AppOutboxItem *item);
+void app_outbox_repopulate_window(AppState *state, uint64_t channel_id, uint64_t parent_id);
+bool app_messaging_on_page(AppState *state, const StorePage *page);
+void app_unfurl_drain(AppState *state);
+void app_unfurl_scan_window(AppState *state);
 
 #endif

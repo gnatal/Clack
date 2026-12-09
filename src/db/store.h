@@ -22,7 +22,7 @@ typedef void (*StoreWakeFn)(void *userdata);
 
 typedef struct {
     uint64_t id;
-    uint64_t channel_id;  // Search results span channels (Part 10).
+    uint64_t channel_id;  // Search & Threads results span channels (Parts 10, 12).
     uint64_t author_id;
     int64_t sent_at_ms;
     uint32_t author_offset;  // Into StorePage.text.
@@ -31,6 +31,13 @@ typedef struct {
     uint32_t body_len;
     bool has_attachment;
     Attachment attachment;
+    // Part 12: threads, edit/delete metadata.
+    uint64_t parent_id;
+    bool broadcast_to_channel;
+    uint32_t reply_count;
+    int64_t last_reply_at_ms;
+    int64_t edited_at_ms;
+    bool is_deleted;
 } StorePageRow;
 
 // Aggregated reactions on one message of a page (Part 4).
@@ -54,6 +61,9 @@ typedef struct {
     uint32_t request_id;
     bool is_reactions_only;
     bool is_search;
+    bool is_thread;        // Part 12: replies to `parent_id` in `channel_id`.
+    bool is_threads_list;  // Part 12: Threads sidebar view across all channels.
+    uint64_t parent_id;
     char query[DB_SEARCH_MAX_QUERY + 1];  // Search pages: what was asked.
     size_t query_len;
     uint64_t first_id;  // Reactions-only pages: the id range covered.
@@ -105,6 +115,19 @@ ErrCode store_save_sender_key(Store *store, const DbSenderKey *key);
 ErrCode store_delete_sender_keys(Store *store, uint64_t channel_id, uint64_t sender_id);
 // Delivered through store_poll_page as a page with is_search set.
 ErrCode store_request_search(Store *store, uint32_t request_id, StrSlice query, uint32_t limit);
+
+// --- Threads, edit/delete, drafts, and offline outbox (Part 12) ---
+ErrCode store_edit_message(Store *store, uint64_t message_id, uint64_t author_id, StrSlice new_body,
+                           int64_t edited_at_ms);
+ErrCode store_delete_message(Store *store, uint64_t message_id, uint64_t author_id);
+ErrCode store_request_thread(Store *store, uint32_t request_id, uint64_t channel_id,
+                             uint64_t parent_id, uint32_t limit, uint64_t self_user_id);
+ErrCode store_request_threads_list(Store *store, uint32_t request_id, uint64_t self_user_id,
+                                   uint32_t limit);
+ErrCode store_follow_thread(Store *store, uint64_t channel_id, uint64_t parent_id, bool follow);
+ErrCode store_save_draft(Store *store, uint64_t channel_id, uint64_t parent_id, StrSlice body);
+ErrCode store_outbox_enqueue(Store *store, const DbOutboxItem *item);
+ErrCode store_outbox_remove(Store *store, uint64_t client_nonce);
 
 // --- Emotes and reactions (Part 4) ---
 ErrCode store_upsert_emote(Store *store, const DbEmote *emote);

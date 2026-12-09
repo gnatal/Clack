@@ -20,17 +20,22 @@ _Static_assert(E2EE_FILE_HEADER_BYTES == crypto_secretstream_xchacha20poly1305_H
 _Static_assert(E2EE_FILE_CHUNK_ABYTES == crypto_secretstream_xchacha20poly1305_ABYTES,
                "file stream chunk overhead");
 
-#define E2EE_SEALED_VERSION   1u
-#define E2EE_ENVELOPE_VERSION 1u
-#define E2EE_PAYLOAD_VERSION  1u
-#define E2EE_PAYLOAD_FLAG_ATT 0x01u
+#define E2EE_SEALED_VERSION      1u
+#define E2EE_ENVELOPE_VERSION    1u
+#define E2EE_ENVELOPE_VERSION_V2 2u
+#define E2EE_PAYLOAD_VERSION     1u
+#define E2EE_PAYLOAD_VERSION_V2  2u
+#define E2EE_PAYLOAD_FLAG_ATT    0x01u
+#define E2EE_PAYLOAD_FLAG_BCAST  0x02u
 
 static const uint8_t E2EE_BUNDLE_DOMAIN[] = "clack-e2ee-id-v1";
 static const uint8_t E2EE_DM_KEY_DOMAIN[] = "clack-dm-key-v1";
 static const uint8_t E2EE_AAD_DOMAIN[]    = "clack-dm-v1";
+static const uint8_t E2EE_AAD_V2_DOMAIN[] = "clack-dm-v2";
 static const uint8_t E2EE_SAFETY_DOMAIN[] = "clack-safety-number-v1";
 
 _Static_assert(sizeof(E2EE_AAD_DOMAIN) - 1u + 32u == E2EE_AAD_BYTES, "aad byte size");
+_Static_assert(sizeof(E2EE_AAD_V2_DOMAIN) - 1u + 41u == E2EE_AAD_V2_BYTES, "aad v2 byte size");
 
 // ===========================================================================
 // Helpers
@@ -376,6 +381,19 @@ void e2ee_aad_build(uint64_t channel_id, uint64_t sender_id, uint64_t message_id
     clack_write_u64_le(out_aad + dlen + 24u, (uint64_t)timestamp_ms);
 }
 
+void e2ee_aad_v2_build(uint64_t channel_id, uint64_t author_id, uint64_t message_id,
+                       int64_t timestamp_ms, E2eeMsgKind kind, uint64_t target_message_id,
+                       uint8_t out_aad[E2EE_AAD_V2_BYTES]) {
+    size_t dlen = sizeof(E2EE_AAD_V2_DOMAIN) - 1u;
+    memcpy(out_aad, E2EE_AAD_V2_DOMAIN, dlen);
+    clack_write_u64_le(out_aad + dlen + 0u, channel_id);
+    clack_write_u64_le(out_aad + dlen + 8u, author_id);
+    clack_write_u64_le(out_aad + dlen + 16u, message_id);
+    clack_write_u64_le(out_aad + dlen + 24u, (uint64_t)timestamp_ms);
+    out_aad[dlen + 32u] = (uint8_t)kind;
+    clack_write_u64_le(out_aad + dlen + 33u, target_message_id);
+}
+
 ErrCode e2ee_aead_seal(const uint8_t key[E2EE_KEY_BYTES], const uint8_t nonce[E2EE_NONCE_BYTES],
                        ByteSlice aad, ByteSlice plain,
                        uint8_t *out, size_t out_cap, size_t *out_len) {
@@ -426,6 +444,160 @@ ErrCode e2ee_aead_open(const uint8_t key[E2EE_KEY_BYTES], const uint8_t nonce[E2
 // Inner DM Plaintext Payload Serialization
 // ===========================================================================
 
+static bool e2ee_msg_kind_is_valid(uint8_t raw) {
+    return raw == (uint8_t)E2EE_MSG_POST || raw == (uint8_t)E2EE_MSG_EDIT ||
+           raw == (uint8_t)E2EE_MSG_DELETE;
+}
+
+static size_t e2ee_write_attachment_inner(uint8_t *dst, const Attachment *a) {
+    size_t pos = 0;
+    memcpy(dst + pos, a->e2ee.file_key, ATTACH_FILE_KEY_BYTES);
+    pos += ATTACH_FILE_KEY_BYTES;
+    memcpy(dst + pos, a->e2ee.file_header, ATTACH_FILE_HEADER_BYTES);
+    pos += ATTACH_FILE_HEADER_BYTES;
+    memcpy(dst + pos, a->e2ee.cipher_sha256, ATTACH_SHA256_BYTES);
+    pos += ATTACH_SHA256_BYTES;
+    memcpy(dst + pos, a->sha256, ATTACH_SHA256_BYTES);
+    pos += ATTACH_SHA256_BYTES;
+    clack_write_u64_le(dst + pos, a->e2ee.cipher_size);
+    pos += 8u;
+    clack_write_u64_le(dst + pos, a->size);
+    pos += 8u;
+    dst[pos++] = (uint8_t)a->kind;
+    clack_write_u16_le(dst + pos, a->width);
+    pos += 2u;
+    clack_write_u16_le(dst + pos, a->height);
+    pos += 2u;
+    clack_write_u32_le(dst + pos, a->duration_ms);
+    pos += 4u;
+    dst[pos++] = a->name_len;
+    memcpy(dst + pos, a->name, a->name_len);
+    pos += a->name_len;
+    return pos;
+}
+
+static ErrCode e2ee_read_attachment_inner(ByteSlice data, size_t *pos_io, Attachment *out_att) {
+    size_t pos = *pos_io;
+    size_t fixed_att = E2EE_ATTACHMENT_INNER_MAX - ATTACH_MAX_NAME_BYTES;
+    if (data.len - pos < fixed_att) {
+        return ERR_MALFORMED_PACKET;
+    }
+    Attachment att = {0};
+    att.e2ee.is_encrypted = true;
+    memcpy(att.e2ee.file_key, data.ptr + pos, ATTACH_FILE_KEY_BYTES);
+    pos += ATTACH_FILE_KEY_BYTES;
+    memcpy(att.e2ee.file_header, data.ptr + pos, ATTACH_FILE_HEADER_BYTES);
+    pos += ATTACH_FILE_HEADER_BYTES;
+    memcpy(att.e2ee.cipher_sha256, data.ptr + pos, ATTACH_SHA256_BYTES);
+    pos += ATTACH_SHA256_BYTES;
+    memcpy(att.sha256, data.ptr + pos, ATTACH_SHA256_BYTES);
+    pos += ATTACH_SHA256_BYTES;
+    att.e2ee.cipher_size = clack_read_u64_le(data.ptr + pos);
+    pos += 8u;
+    att.size = clack_read_u64_le(data.ptr + pos);
+    pos += 8u;
+    uint8_t kind = data.ptr[pos++];
+    att.width = clack_read_u16_le(data.ptr + pos);
+    pos += 2u;
+    att.height = clack_read_u16_le(data.ptr + pos);
+    pos += 2u;
+    att.duration_ms = clack_read_u32_le(data.ptr + pos);
+    pos += 4u;
+    uint8_t name_len = data.ptr[pos++];
+    if (!attach_kind_is_valid(kind) || name_len == 0 || name_len > ATTACH_MAX_NAME_BYTES ||
+        data.len - pos != (size_t)name_len) {
+        return ERR_MALFORMED_PACKET;
+    }
+    att.kind = (AttachKind)kind;
+    StrSlice name = str_make((const char *)(data.ptr + pos), name_len);
+    pos += name_len;
+    if (!attachment_set_name(&att, name) || !attachment_is_valid(&att) ||
+        att.e2ee.cipher_size == 0 || att.e2ee.cipher_size > ATTACH_MAX_BYTES) {
+        return ERR_MALFORMED_PACKET;
+    }
+    *out_att = att;
+    *pos_io = pos;
+    return ERR_OK;
+}
+
+ErrCode e2ee_payload_encode_v2(const E2eePayloadInput *input,
+                               uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (input == NULL || out == NULL || out_len == NULL ||
+        (input->text.ptr == NULL && input->text.len > 0) ||
+        !e2ee_msg_kind_is_valid((uint8_t)input->kind)) {
+        return ERR_INVALID_ARG;
+    }
+    if (input->text.len > E2EE_MAX_TEXT_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    if (input->text.len > 0 &&
+        (!utf8_is_valid(input->text.ptr, input->text.len) || str_has_control_chars(input->text, true))) {
+        return ERR_INVALID_UTF8;
+    }
+    switch (input->kind) {
+    case E2EE_MSG_POST:
+        if (input->target_message_id != 0 ||
+            (input->broadcast_to_channel && input->parent_id == 0) ||
+            (input->text.len == 0 && input->attachment == NULL)) {
+            return ERR_INVALID_ARG;
+        }
+        break;
+    case E2EE_MSG_EDIT:
+        if (input->target_message_id == 0 || input->parent_id != 0 ||
+            input->broadcast_to_channel || input->attachment != NULL || input->text.len == 0) {
+            return ERR_INVALID_ARG;
+        }
+        break;
+    case E2EE_MSG_DELETE:
+        if (input->target_message_id == 0 || input->parent_id != 0 ||
+            input->broadcast_to_channel || input->attachment != NULL || input->text.len != 0) {
+            return ERR_INVALID_ARG;
+        }
+        break;
+    }
+    if (input->attachment != NULL) {
+        if (!attachment_is_valid(input->attachment) ||
+            !input->attachment->e2ee.is_encrypted ||
+            input->attachment->e2ee.cipher_size == 0 ||
+            input->attachment->e2ee.cipher_size > ATTACH_MAX_BYTES) {
+            return ERR_INVALID_ARG;
+        }
+    }
+    size_t needed = 21u + input->text.len;
+    if (input->attachment != NULL) {
+        needed += (E2EE_ATTACHMENT_INNER_MAX - ATTACH_MAX_NAME_BYTES) + input->attachment->name_len;
+    }
+    if (out_cap < needed) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    size_t pos = 0;
+    uint8_t flags = 0;
+    if (input->attachment != NULL) {
+        flags |= E2EE_PAYLOAD_FLAG_ATT;
+    }
+    if (input->broadcast_to_channel) {
+        flags |= E2EE_PAYLOAD_FLAG_BCAST;
+    }
+    out[pos++] = E2EE_PAYLOAD_VERSION_V2;
+    out[pos++] = (uint8_t)input->kind;
+    out[pos++] = flags;
+    clack_write_u64_le(out + pos, input->parent_id);
+    pos += 8u;
+    clack_write_u64_le(out + pos, input->target_message_id);
+    pos += 8u;
+    clack_write_u16_le(out + pos, (uint16_t)input->text.len);
+    pos += 2u;
+    if (input->text.len > 0) {
+        memcpy(out + pos, input->text.ptr, input->text.len);
+        pos += input->text.len;
+    }
+    if (input->attachment != NULL) {
+        pos += e2ee_write_attachment_inner(out + pos, input->attachment);
+    }
+    *out_len = pos;
+    return ERR_OK;
+}
+
 ErrCode e2ee_dm_payload_encode(StrSlice text, const Attachment *encrypted_att_or_null,
                                uint8_t *out, size_t out_cap, size_t *out_len) {
     if (out == NULL || out_len == NULL || (text.ptr == NULL && text.len > 0)) {
@@ -466,32 +638,67 @@ ErrCode e2ee_dm_payload_encode(StrSlice text, const Attachment *encrypted_att_or
         pos += text.len;
     }
     if (encrypted_att_or_null != NULL) {
-        const Attachment *a = encrypted_att_or_null;
-        memcpy(out + pos, a->e2ee.file_key, ATTACH_FILE_KEY_BYTES);
-        pos += ATTACH_FILE_KEY_BYTES;
-        memcpy(out + pos, a->e2ee.file_header, ATTACH_FILE_HEADER_BYTES);
-        pos += ATTACH_FILE_HEADER_BYTES;
-        memcpy(out + pos, a->e2ee.cipher_sha256, ATTACH_SHA256_BYTES);
-        pos += ATTACH_SHA256_BYTES;
-        memcpy(out + pos, a->sha256, ATTACH_SHA256_BYTES);
-        pos += ATTACH_SHA256_BYTES;
-        clack_write_u64_le(out + pos, a->e2ee.cipher_size);
-        pos += 8u;
-        clack_write_u64_le(out + pos, a->size);
-        pos += 8u;
-        out[pos++] = (uint8_t)a->kind;
-        clack_write_u16_le(out + pos, a->width);
-        pos += 2u;
-        clack_write_u16_le(out + pos, a->height);
-        pos += 2u;
-        clack_write_u32_le(out + pos, a->duration_ms);
-        pos += 4u;
-        out[pos++] = a->name_len;
-        memcpy(out + pos, a->name, a->name_len);
-        pos += a->name_len;
+        pos += e2ee_write_attachment_inner(out + pos, encrypted_att_or_null);
     }
     *out_len = pos;
     return ERR_OK;
+}
+
+static ErrCode e2ee_dm_payload_decode_v2(ByteSlice data, E2eeDmPayload *out_payload) {
+    if (data.len < 21u) {
+        return ERR_MALFORMED_PACKET;
+    }
+    uint8_t kind_raw = data.ptr[1];
+    uint8_t flags = data.ptr[2];
+    if (!e2ee_msg_kind_is_valid(kind_raw) ||
+        (flags & ~(E2EE_PAYLOAD_FLAG_ATT | E2EE_PAYLOAD_FLAG_BCAST)) != 0u) {
+        return ERR_MALFORMED_PACKET;
+    }
+    E2eeMsgKind kind = (E2eeMsgKind)kind_raw;
+    bool has_att = (flags & E2EE_PAYLOAD_FLAG_ATT) != 0u;
+    bool broadcast = (flags & E2EE_PAYLOAD_FLAG_BCAST) != 0u;
+    uint64_t parent_id = clack_read_u64_le(data.ptr + 3u);
+    uint64_t target_id = clack_read_u64_le(data.ptr + 11u);
+    uint16_t text_len = clack_read_u16_le(data.ptr + 19u);
+    if (text_len > E2EE_MAX_TEXT_BYTES || (size_t)text_len > data.len - 21u) {
+        return ERR_MALFORMED_PACKET;
+    }
+    size_t pos = 21u;
+    StrSlice text = str_make((const char *)(data.ptr + pos), text_len);
+    pos += text_len;
+    if (text_len > 0 && (!utf8_is_valid(text.ptr, text.len) || str_has_control_chars(text, true))) {
+        return ERR_INVALID_UTF8;
+    }
+    switch (kind) {
+    case E2EE_MSG_POST:
+        if (target_id != 0 || (broadcast && parent_id == 0) || (text_len == 0 && !has_att)) {
+            return ERR_MALFORMED_PACKET;
+        }
+        break;
+    case E2EE_MSG_EDIT:
+        if (target_id == 0 || parent_id != 0 || broadcast || has_att || text_len == 0) {
+            return ERR_MALFORMED_PACKET;
+        }
+        break;
+    case E2EE_MSG_DELETE:
+        if (target_id == 0 || parent_id != 0 || broadcast || has_att || text_len != 0) {
+            return ERR_MALFORMED_PACKET;
+        }
+        break;
+    }
+    out_payload->kind = kind;
+    out_payload->parent_id = parent_id;
+    out_payload->broadcast_to_channel = broadcast;
+    out_payload->target_message_id = target_id;
+    out_payload->text = text;
+    if (has_att) {
+        ErrCode err = e2ee_read_attachment_inner(data, &pos, &out_payload->attachment);
+        if (err != ERR_OK) {
+            return err;
+        }
+        out_payload->has_attachment = true;
+    }
+    return (pos == data.len) ? ERR_OK : ERR_MALFORMED_PACKET;
 }
 
 ErrCode e2ee_dm_payload_decode(ByteSlice data, E2eeDmPayload *out_payload) {
@@ -499,7 +706,13 @@ ErrCode e2ee_dm_payload_decode(ByteSlice data, E2eeDmPayload *out_payload) {
         return ERR_INVALID_ARG;
     }
     memset(out_payload, 0, sizeof(*out_payload));
-    if (data.len < 4u || data.ptr[0] != E2EE_PAYLOAD_VERSION) {
+    if (data.len < 4u) {
+        return ERR_MALFORMED_PACKET;
+    }
+    if (data.ptr[0] == E2EE_PAYLOAD_VERSION_V2) {
+        return e2ee_dm_payload_decode_v2(data, out_payload);
+    }
+    if (data.ptr[0] != E2EE_PAYLOAD_VERSION) {
         return ERR_MALFORMED_PACKET;
     }
     uint8_t flags = data.ptr[1];
@@ -520,47 +733,14 @@ ErrCode e2ee_dm_payload_decode(ByteSlice data, E2eeDmPayload *out_payload) {
     if (text_len > 0 && (!utf8_is_valid(text.ptr, text.len) || str_has_control_chars(text, true))) {
         return ERR_INVALID_UTF8;
     }
+    out_payload->kind = E2EE_MSG_POST;
     out_payload->text = text;
     if (has_att) {
-        size_t fixed_att = E2EE_ATTACHMENT_INNER_MAX - ATTACH_MAX_NAME_BYTES;
-        if (data.len - pos < fixed_att) {
-            return ERR_MALFORMED_PACKET;
-        }
-        Attachment att = {0};
-        att.e2ee.is_encrypted = true;
-        memcpy(att.e2ee.file_key, data.ptr + pos, ATTACH_FILE_KEY_BYTES);
-        pos += ATTACH_FILE_KEY_BYTES;
-        memcpy(att.e2ee.file_header, data.ptr + pos, ATTACH_FILE_HEADER_BYTES);
-        pos += ATTACH_FILE_HEADER_BYTES;
-        memcpy(att.e2ee.cipher_sha256, data.ptr + pos, ATTACH_SHA256_BYTES);
-        pos += ATTACH_SHA256_BYTES;
-        memcpy(att.sha256, data.ptr + pos, ATTACH_SHA256_BYTES);
-        pos += ATTACH_SHA256_BYTES;
-        att.e2ee.cipher_size = clack_read_u64_le(data.ptr + pos);
-        pos += 8u;
-        att.size = clack_read_u64_le(data.ptr + pos);
-        pos += 8u;
-        uint8_t kind = data.ptr[pos++];
-        att.width = clack_read_u16_le(data.ptr + pos);
-        pos += 2u;
-        att.height = clack_read_u16_le(data.ptr + pos);
-        pos += 2u;
-        att.duration_ms = clack_read_u32_le(data.ptr + pos);
-        pos += 4u;
-        uint8_t name_len = data.ptr[pos++];
-        if (!attach_kind_is_valid(kind) || name_len == 0 || name_len > ATTACH_MAX_NAME_BYTES ||
-            data.len - pos != (size_t)name_len) {
-            return ERR_MALFORMED_PACKET;
-        }
-        att.kind = (AttachKind)kind;
-        StrSlice name = str_make((const char *)(data.ptr + pos), name_len);
-        pos += name_len;
-        if (!attachment_set_name(&att, name) || !attachment_is_valid(&att) ||
-            att.e2ee.cipher_size == 0 || att.e2ee.cipher_size > ATTACH_MAX_BYTES) {
-            return ERR_MALFORMED_PACKET;
+        ErrCode err = e2ee_read_attachment_inner(data, &pos, &out_payload->attachment);
+        if (err != ERR_OK) {
+            return err;
         }
         out_payload->has_attachment = true;
-        out_payload->attachment = att;
     }
     if (pos != data.len) {
         return ERR_MALFORMED_PACKET;
@@ -663,6 +843,126 @@ ErrCode e2ee_dm_open(const E2eePublicBundle *sender_bundle, const uint8_t dm_key
     }
 
     // 2. Decrypt and authenticate XChaCha20-Poly1305 AEAD bound to AAD.
+    ErrCode err = e2ee_aead_open(dm_key, nonce, bytes_make(aad, sizeof(aad)), ciphertext,
+                                 out_plain, out_cap, out_len);
+    if (err != ERR_OK) {
+        return err;
+    }
+    if (out_sender_msg_id != NULL) {
+        *out_sender_msg_id = sender_msg_id;
+    }
+    if (out_sender_ts_ms != NULL) {
+        *out_sender_ts_ms = sender_ts_ms;
+    }
+    return ERR_OK;
+}
+
+static void dm_sig_hash_v2(const uint8_t aad[E2EE_AAD_V2_BYTES],
+                           const uint8_t nonce[E2EE_NONCE_BYTES], ByteSlice ciphertext,
+                           uint8_t out_digest[64]) {
+    crypto_generichash_state st;
+    crypto_generichash_init(&st, NULL, 0, 64u);
+    crypto_generichash_update(&st, (const uint8_t *)"clack-dm-sig-v2", 15u);
+    crypto_generichash_update(&st, aad, E2EE_AAD_V2_BYTES);
+    crypto_generichash_update(&st, nonce, E2EE_NONCE_BYTES);
+    crypto_generichash_update(&st, ciphertext.ptr, ciphertext.len);
+    crypto_generichash_final(&st, out_digest, 64u);
+}
+
+ErrCode e2ee_dm_seal_v2(const E2eeIdentity *sender_keys, const uint8_t dm_key[E2EE_KEY_BYTES],
+                        uint64_t channel_id, uint64_t author_id, uint64_t sender_msg_id,
+                        int64_t sender_ts_ms, E2eeMsgKind kind, uint64_t target_message_id,
+                        ByteSlice plain_payload, uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (sender_keys == NULL || dm_key == NULL || out == NULL || out_len == NULL ||
+        plain_payload.ptr == NULL || plain_payload.len == 0 ||
+        plain_payload.len > E2EE_MAX_INNER_PAYLOAD || channel_id == 0 || author_id == 0 ||
+        sender_msg_id == 0 || !e2ee_msg_kind_is_valid((uint8_t)kind)) {
+        return ERR_INVALID_ARG;
+    }
+    if ((kind == E2EE_MSG_POST && target_message_id != 0) ||
+        (kind != E2EE_MSG_POST && target_message_id == 0)) {
+        return ERR_INVALID_ARG;
+    }
+    if (out_cap < plain_payload.len + E2EE_ENVELOPE_V2_OVERHEAD) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+
+    uint8_t aad[E2EE_AAD_V2_BYTES];
+    e2ee_aad_v2_build(channel_id, author_id, sender_msg_id, sender_ts_ms, kind, target_message_id,
+                      aad);
+
+    uint8_t nonce[E2EE_NONCE_BYTES];
+    randombytes_buf(nonce, sizeof(nonce));
+
+    uint8_t *ct_dst = out + E2EE_ENVELOPE_V2_HEADER_BYTES;
+    size_t ct_len = 0;
+    ErrCode err = e2ee_aead_seal(dm_key, nonce, bytes_make(aad, sizeof(aad)), plain_payload,
+                                 ct_dst, out_cap - E2EE_ENVELOPE_V2_HEADER_BYTES, &ct_len);
+    if (err != ERR_OK) {
+        return err;
+    }
+
+    out[0] = E2EE_ENVELOPE_VERSION_V2;
+    out[1] = (uint8_t)kind;
+    clack_write_u64_le(out + 2u, sender_msg_id);
+    clack_write_u64_le(out + 10u, (uint64_t)sender_ts_ms);
+    clack_write_u64_le(out + 18u, target_message_id);
+    memcpy(out + 26u, nonce, E2EE_NONCE_BYTES);
+
+    uint8_t sig_digest[64];
+    dm_sig_hash_v2(aad, nonce, bytes_make(ct_dst, ct_len), sig_digest);
+    crypto_sign_detached(out + 50u, NULL, sig_digest, sizeof(sig_digest), sender_keys->ed25519_sk);
+
+    *out_len = E2EE_ENVELOPE_V2_HEADER_BYTES + ct_len;
+    return ERR_OK;
+}
+
+ErrCode e2ee_dm_open_v2(const E2eePublicBundle *sender_bundle, const uint8_t dm_key[E2EE_KEY_BYTES],
+                        uint64_t channel_id, uint64_t author_id, E2eeMsgKind expected_kind,
+                        uint64_t expected_target_id, ByteSlice envelope,
+                        uint8_t *out_plain, size_t out_cap, size_t *out_len,
+                        uint64_t *out_sender_msg_id, int64_t *out_sender_ts_ms) {
+    if (sender_bundle == NULL || dm_key == NULL || out_plain == NULL || out_len == NULL ||
+        envelope.ptr == NULL || channel_id == 0 || author_id == 0 ||
+        !e2ee_msg_kind_is_valid((uint8_t)expected_kind)) {
+        return ERR_INVALID_ARG;
+    }
+    if (envelope.len > 0 && envelope.ptr[0] == E2EE_ENVELOPE_VERSION) {
+        if (expected_kind != E2EE_MSG_POST || expected_target_id != 0) {
+            return ERR_CRYPTO;
+        }
+        return e2ee_dm_open(sender_bundle, dm_key, channel_id, author_id, envelope,
+                            out_plain, out_cap, out_len, out_sender_msg_id, out_sender_ts_ms);
+    }
+    if (envelope.len <= E2EE_ENVELOPE_V2_OVERHEAD || envelope.len > E2EE_MAX_ENVELOPE_BYTES) {
+        return ERR_CRYPTO;
+    }
+    if (envelope.ptr[0] != E2EE_ENVELOPE_VERSION_V2 ||
+        envelope.ptr[1] != (uint8_t)expected_kind) {
+        return ERR_CRYPTO;
+    }
+    uint64_t sender_msg_id = clack_read_u64_le(envelope.ptr + 2u);
+    int64_t sender_ts_ms = (int64_t)clack_read_u64_le(envelope.ptr + 10u);
+    uint64_t target_id = clack_read_u64_le(envelope.ptr + 18u);
+    if (sender_msg_id == 0 || target_id != expected_target_id) {
+        return ERR_CRYPTO;
+    }
+    const uint8_t *nonce = envelope.ptr + 26u;
+    const uint8_t *sig = envelope.ptr + 50u;
+    ByteSlice ciphertext = bytes_make(envelope.ptr + E2EE_ENVELOPE_V2_HEADER_BYTES,
+                                      envelope.len - E2EE_ENVELOPE_V2_HEADER_BYTES);
+
+    uint8_t aad[E2EE_AAD_V2_BYTES];
+    e2ee_aad_v2_build(channel_id, author_id, sender_msg_id, sender_ts_ms, expected_kind,
+                      expected_target_id, aad);
+
+    uint8_t sig_digest[64];
+    dm_sig_hash_v2(aad, nonce, ciphertext, sig_digest);
+    if (crypto_sign_verify_detached(sig, sig_digest, sizeof(sig_digest),
+                                    sender_bundle->ed25519_pk) != 0) {
+        return ERR_CRYPTO;
+    }
+
     ErrCode err = e2ee_aead_open(dm_key, nonce, bytes_make(aad, sizeof(aad)), ciphertext,
                                  out_plain, out_cap, out_len);
     if (err != ERR_OK) {

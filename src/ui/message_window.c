@@ -136,9 +136,9 @@ static bool mw_is_out_of_range(const MessageWindow *window, uint64_t id) {
     return (is_older && window->has_older) || (is_newer && window->has_newer);
 }
 
-// A message is text, an attachment, or both.
+// A message is text, an attachment, both, or a deletion tombstone.
 static bool mw_input_is_valid(const ChatMessageInput *msg, bool require_id) {
-    bool has_content = msg->body.len > 0 || msg->has_attachment;
+    bool has_content = msg->body.len > 0 || msg->has_attachment || msg->is_deleted;
     bool id_ok = !require_id || (msg->id != 0 && !mw_id_is_pending(msg->id));
     return id_ok && has_content && msg->body.len <= PROTO_MAX_TEXT_BYTES &&
            msg->author.len <= PROTO_MAX_NAME_BYTES &&
@@ -155,10 +155,16 @@ static bool mw_build_item(Arena *arena, const ChatMessageInput *in, uint64_t id,
     copy.author_slice = arena_push_str(arena, in->author);
     copy.body_slice = arena_push_str(arena, in->body);
     copy.sent_at_ms = in->sent_at_ms;
-    copy.has_attachment = in->has_attachment;
-    if (in->has_attachment) {
+    copy.has_attachment = in->has_attachment && !in->is_deleted;
+    if (copy.has_attachment) {
         copy.attachment = in->attachment;
     }
+    copy.parent_id = in->parent_id;
+    copy.broadcast_to_channel = in->broadcast_to_channel;
+    copy.reply_count = in->reply_count;
+    copy.last_reply_at_ms = in->last_reply_at_ms;
+    copy.edited_at_ms = in->edited_at_ms;
+    copy.is_deleted = in->is_deleted;
     if (!arena_slice_is_valid(copy.author_slice) || !arena_slice_is_valid(copy.body_slice)) {
         return false;
     }
@@ -194,8 +200,8 @@ MwInsertResult mw_insert(MessageWindow *window, const ChatMessageInput *msg, MwT
     return MW_INSERTED;
 }
 
-MwInsertResult mw_insert_pending(MessageWindow *window, uint64_t client_nonce,
-                                 const ChatMessageInput *msg) {
+static MwInsertResult mw_insert_tail_state(MessageWindow *window, uint64_t client_nonce,
+                                           MsgDeliveryState delivery, const ChatMessageInput *msg) {
     if (window == NULL || msg == NULL || client_nonce == 0 || !mw_input_is_valid(msg, false)) {
         return MW_FAILED;
     }
@@ -208,13 +214,114 @@ MwInsertResult mw_insert_pending(MessageWindow *window, uint64_t client_nonce,
     uint64_t pending_id = MW_PENDING_ID_BASE + (++window->pending_seq);
     Arena *arena = &window->arenas[window->active_arena];
     ChatMessage item = {0};
-    if (!mw_build_item(arena, msg, pending_id, client_nonce, MSG_DELIVERY_PENDING, &item)) {
+    if (!mw_build_item(arena, msg, pending_id, client_nonce, delivery, &item)) {
         return MW_FAILED;
     }
-    // pending_id is strictly larger than every existing id: append at tail.
     window->items[window->count] = item;
     window->count++;
     return MW_INSERTED;
+}
+
+MwInsertResult mw_insert_pending(MessageWindow *window, uint64_t client_nonce,
+                                 const ChatMessageInput *msg) {
+    return mw_insert_tail_state(window, client_nonce, MSG_DELIVERY_PENDING, msg);
+}
+
+MwInsertResult mw_insert_queued(MessageWindow *window, uint64_t client_nonce,
+                                const ChatMessageInput *msg) {
+    return mw_insert_tail_state(window, client_nonce, MSG_DELIVERY_QUEUED, msg);
+}
+
+bool mw_apply_edit(MessageWindow *window, uint64_t message_id, StrSlice new_body, int64_t edited_at_ms) {
+    if (window == NULL || message_id == 0 || new_body.len == 0 || new_body.len > PROTO_MAX_TEXT_BYTES) {
+        return false;
+    }
+    int64_t idx = mw_find(window, message_id);
+    if (idx < 0) {
+        return false;
+    }
+    ChatMessage *msg = &window->items[idx];
+    if (msg->is_deleted) {
+        return false;
+    }
+    Arena *arena = &window->arenas[window->active_arena];
+    ArenaSlice slice = arena_push_str(arena, new_body);
+    if (!arena_slice_is_valid(slice)) {
+        return false;
+    }
+    msg->body_slice = slice;
+    msg->edited_at_ms = (edited_at_ms > 0) ? edited_at_ms : 1;
+    msg->height = 0.0f;
+    msg->height_width = 0.0f;
+    return true;
+}
+
+bool mw_apply_delete(MessageWindow *window, uint64_t message_id) {
+    if (window == NULL || message_id == 0) {
+        return false;
+    }
+    int64_t idx = mw_find(window, message_id);
+    if (idx < 0) {
+        return false;
+    }
+    ChatMessage *msg = &window->items[idx];
+    msg->is_deleted = true;
+    msg->body_slice = arena_push_str(&window->arenas[window->active_arena], str_make("", 0));
+    msg->has_attachment = false;
+    memset(&msg->attachment, 0, sizeof(msg->attachment));
+    msg->height = 0.0f;
+    msg->height_width = 0.0f;
+    return true;
+}
+
+bool mw_bump_reply_count(MessageWindow *window, uint64_t parent_id, int64_t reply_at_ms) {
+    if (window == NULL || parent_id == 0) {
+        return false;
+    }
+    int64_t idx = mw_find(window, parent_id);
+    if (idx < 0) {
+        return false;
+    }
+    ChatMessage *msg = &window->items[idx];
+    msg->reply_count++;
+    if (reply_at_ms > msg->last_reply_at_ms) {
+        msg->last_reply_at_ms = reply_at_ms;
+    }
+    msg->height = 0.0f;
+    msg->height_width = 0.0f;
+    return true;
+}
+
+bool mw_dec_reply_count(MessageWindow *window, uint64_t parent_id) {
+    if (window == NULL || parent_id == 0) {
+        return false;
+    }
+    int64_t idx = mw_find(window, parent_id);
+    if (idx < 0) {
+        return false;
+    }
+    ChatMessage *msg = &window->items[idx];
+    if (msg->reply_count > 0) {
+        msg->reply_count--;
+        msg->height = 0.0f;
+        msg->height_width = 0.0f;
+        return true;
+    }
+    return false;
+}
+
+const ChatMessage *mw_last_own_editable(const MessageWindow *window, uint64_t self_user_id) {
+    if (window == NULL || self_user_id == 0) {
+        return NULL;
+    }
+    for (size_t i = window->count; i > 0; i--) {
+        const ChatMessage *msg = &window->items[i - 1u];
+        if (msg->delivery == MSG_DELIVERY_CONFIRMED && !msg->is_deleted &&
+            msg->author_id == self_user_id && !mw_id_is_pending(msg->id)) {
+            return msg;
+        }
+    }
+    return NULL;
 }
 
 bool mw_reconcile_ack(MessageWindow *window, uint64_t client_nonce, uint64_t message_id,

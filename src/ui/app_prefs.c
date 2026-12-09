@@ -262,3 +262,10 @@ void app_prefs_toggle_reduced_motion(AppState *state) {
     app_prefs_save_disk(state);
     state->needs_redraw = true;
 }
+
+void app_prefs_toggle_link_unfurling(AppState *state) {
+    state->prefs.link_unfurling = !state->prefs.link_unfurling;
+    mw_invalidate_heights(&state->window);
+    app_prefs_save_disk(state);
+    state->needs_redraw = true;
+}

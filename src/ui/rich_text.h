@@ -31,15 +31,33 @@
 // should already be sanitized (unicode_sanitize), so no bidi controls remain.
 
 typedef enum {
-    RICH_RUN_TEXT,   // Plain glyphs: draw `text` with the body font.
-    RICH_RUN_EMOJI,  // One color emoji cluster: `text` is its UTF-8.
-    RICH_RUN_EMOTE,  // A custom emote: `emote_ref` from the resolver.
-    RICH_RUN_SPACE,  // Whitespace that is not drawn (kept for caret mapping).
+    RICH_RUN_TEXT,       // Plain or styled glyphs: draw `text`.
+    RICH_RUN_EMOJI,      // One color emoji cluster: `text` is its UTF-8.
+    RICH_RUN_EMOTE,      // A custom emote: `emote_ref` from the resolver.
+    RICH_RUN_SPACE,      // Whitespace that is not drawn (kept for caret mapping).
+    RICH_RUN_LINK,       // Clickable http:// or https:// link (Part 12).
+    RICH_RUN_CODE_TOKEN, // Syntax-highlighted token inside a fenced code block (Part 12).
 } RichRunKind;
+
+// Markdown run style bitflags (Part 12).
+typedef enum {
+    RICH_STYLE_NONE        = 0u,
+    RICH_STYLE_BOLD        = 1u << 0,
+    RICH_STYLE_ITALIC      = 1u << 1,
+    RICH_STYLE_STRIKE      = 1u << 2,
+    RICH_STYLE_INLINE_CODE = 1u << 3,
+    RICH_STYLE_CODE_BLOCK  = 1u << 4,
+    RICH_STYLE_QUOTE       = 1u << 5,
+    RICH_STYLE_LIST_ITEM   = 1u << 6,
+    RICH_STYLE_LINK        = 1u << 7,
+} RichStyleFlags;
 
 typedef struct {
     RichRunKind kind;
     StrSlice text;       // Glyphs / emoji cluster (may point at static data).
+    StrSlice link_url;   // RICH_RUN_LINK only: validated http(s):// target URL.
+    uint32_t style_flags;// RichStyleFlags bitmask (Part 12).
+    uint8_t syntax_kind; // SyntaxTokenKind for RICH_RUN_CODE_TOKEN.
     uint32_t emote_ref;  // RICH_RUN_EMOTE only.
     uint32_t src_start;  // Source byte range this run came from.
     uint32_t src_len;
@@ -51,13 +69,32 @@ typedef struct {
     bool is_rtl;         // Odd bidi level: glyphs read right to left.
 } RichRun;
 
+// Block-level decoration box (fenced code card or blockquote bar), allocated in
+// the same frame arena as RichLayout.runs (Part 12).
 typedef struct {
-    RichRun *runs;  // Visual order, line by line.
+    float x;
+    float y;
+    float w;
+    float h;
+    float copy_x;        // Hit box for one-click "Copy" button (code blocks only).
+    float copy_y;
+    float copy_w;
+    float copy_h;
+    uint32_t code_start; // Byte offset of inner code text in source message.
+    uint32_t code_len;   // Byte length of inner code text.
+    StrSlice lang_label; // Canonical language label (e.g. "c", "py", "text").
+    bool is_quote;       // True = blockquote left accent bar; false = fenced code block.
+} RichBlock;
+
+typedef struct {
+    RichRun *runs;       // Visual order, line by line.
     size_t count;
-    float width;    // Widest line (max_width if any line is right-aligned).
+    RichBlock *blocks;   // Block backgrounds (code blocks, quotes).
+    size_t block_count;
+    float width;         // Widest line (max_width if any line is right-aligned).
     float height;
     uint32_t line_count;
-    bool is_jumbo;  // Only emoji: drawn large.
+    bool is_jumbo;       // Only emoji: drawn large.
 } RichLayout;
 
 // Width of `text` in the layout's units (the body font).
@@ -74,6 +111,7 @@ typedef struct {
     float jumbo_size;    // Side for emoji-only messages.
     bool resolve_shortcodes;  // Substitute `:name:` (off for the composer).
     bool allow_jumbo;
+    bool parse_markdown;      // Part 12: markdown, code blocks, and clickable URLs.
 } RichStyle;
 
 // max_width for text that never wraps (the composer line).
@@ -92,6 +130,23 @@ ErrCode rich_text_layout(StrSlice text, float max_width, const RichStyle *style,
 // X position of a caret at source byte offset `offset` (a grapheme
 // boundary) in a laid-out single line. Needs the same style.
 float rich_text_caret_x(const RichLayout *layout, StrSlice text, size_t offset, const RichStyle *style);
+
+// (x, y) position of a caret in a possibly multi-line laid-out text (composer).
+void rich_text_caret_pos(const RichLayout *layout, StrSlice text, size_t offset, const RichStyle *style,
+                         float *out_x, float *out_y);
+
+// --- Links, code blocks & URL safety (Part 12) -----------------------------
+
+// Returns the RICH_RUN_LINK at (x, y) relative to the layout origin, or NULL.
+const RichRun *rich_text_link_at(const RichLayout *layout, float x, float y);
+// Returns the fenced code RichBlock whose Copy button contains (x, y), or NULL.
+const RichBlock *rich_text_code_copy_at(const RichLayout *layout, float x, float y);
+// First http:// or https:// URL found in `text` (for opt-in link unfurling).
+bool rich_text_first_url(StrSlice text, StrSlice *out_url);
+// True only for well-formed http:// or https:// URLs with a non-empty host.
+bool rich_url_is_safe_scheme(StrSlice url);
+// True if the URL host contains non-ASCII or punycode (`xn--`) labels (IDN/homograph alert).
+bool rich_url_is_idn_or_punycode(StrSlice url);
 
 // --- Text selection (the feed) ---------------------------------------------
 

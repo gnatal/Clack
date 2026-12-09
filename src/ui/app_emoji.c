@@ -92,9 +92,12 @@ static void app_emoji_on_reaction(AppState *state, const NetEvent *evt) {
     if (is_live && evt->data.reaction.seq > channel->last_reaction_seq) {
         channel->last_reaction_seq = evt->data.reaction.seq;
     }
-    bool is_loaded = channel->id == state->active_channel_id && mw_find(&state->window,
-                                                                        evt->data.reaction.message_id) >= 0;
+    bool is_loaded = channel->id == state->active_channel_id &&
+                     mw_find(&state->window, evt->data.reaction.message_id) >= 0;
     state->needs_reaction_refresh |= is_loaded;
+    bool is_thread_loaded = state->thread.is_open && channel->id == state->thread.channel_id &&
+                            mw_find(&state->thread.window, evt->data.reaction.message_id) >= 0;
+    state->needs_thread_reaction_refresh |= is_thread_loaded;
 }
 
 void app_emoji_on_net_event(AppState *state, NetEvent *evt) {
@@ -122,8 +125,38 @@ void app_emoji_on_connection_change(AppState *state, bool is_online) {
 // Reactions
 // ===========================================================================
 
+static void app_emoji_apply_to_window(MessageWindow *win, const StorePage *page, uint64_t first_id,
+                                      uint64_t last_id) {
+    mw_clear_reactions(win, first_id, last_id);
+    for (uint32_t i = 0; i < page->reaction_count; i++) {
+        const StoreReactionRow *r = &page->reactions[i];
+        mw_add_reaction(win, r->message_id, str_from_cstr(r->name), r->count, r->is_mine);
+    }
+}
+
 void app_emoji_apply_reactions(AppState *state, const StorePage *page) {
-    if (page->has_failed || page->channel_id != state->window.channel_id) {
+    if (page->has_failed) {
+        return;
+    }
+    bool is_thread_target = state->thread.is_open && page->channel_id == state->thread.channel_id &&
+                            (page->is_thread ||
+                             (page->is_reactions_only &&
+                              page->request_id == state->thread_reaction_request_id));
+    if (is_thread_target) {
+        uint64_t first_id = page->first_id;
+        uint64_t last_id = page->last_id;
+        if (!page->is_reactions_only) {
+            if (page->count == 0) {
+                return;
+            }
+            first_id = page->rows[0].id;
+            last_id = page->rows[page->count - 1u].id;
+        }
+        app_emoji_apply_to_window(&state->thread.window, page, first_id, last_id);
+        state->needs_redraw = true;
+        return;
+    }
+    if (page->channel_id != state->window.channel_id) {
         return;
     }
     uint64_t first_id = page->first_id;
@@ -138,17 +171,13 @@ void app_emoji_apply_reactions(AppState *state, const StorePage *page) {
     } else {
         return;
     }
-    mw_clear_reactions(&state->window, first_id, last_id);
-    for (uint32_t i = 0; i < page->reaction_count; i++) {
-        const StoreReactionRow *r = &page->reactions[i];
-        mw_add_reaction(&state->window, r->message_id, str_from_cstr(r->name), r->count, r->is_mine);
-    }
+    app_emoji_apply_to_window(&state->window, page, first_id, last_id);
     state->needs_redraw = true;
 }
 
-static void app_emoji_send_react(AppState *state, uint64_t message_id, StrSlice name, bool is_add) {
-    const DirChannel *channel = app_active_channel(state);
-    if (channel == NULL || name.len == 0 || name.len > EMOJI_MAX_NAME_BYTES) {
+static void app_emoji_send_react_in(AppState *state, uint64_t channel_id, uint64_t message_id,
+                                    StrSlice name, bool is_add) {
+    if (channel_id == 0 || name.len == 0 || name.len > EMOJI_MAX_NAME_BYTES) {
         return;
     }
     if (state->conn_status != CONN_STATUS_ONLINE) {
@@ -159,7 +188,7 @@ static void app_emoji_send_react(AppState *state, uint64_t message_id, StrSlice 
     // everyone else's, so counts never drift.
     NetCommand cmd = {0};
     cmd.type = NET_CMD_REACT;
-    cmd.data.react.channel_id = channel->id;
+    cmd.data.react.channel_id = channel_id;
     cmd.data.react.message_id = message_id;
     memcpy(cmd.data.react.name, name.ptr, name.len);
     cmd.data.react.is_add = is_add;
@@ -175,24 +204,46 @@ void app_emoji_toggle_reaction(AppState *state, uint32_t row, uint32_t slot) {
         return;
     }
     const MsgReaction *r = &msg->reactions[slot];
-    app_emoji_send_react(state, msg->id, str_from_cstr(r->name), !r->is_mine);
+    app_emoji_send_react_in(state, state->active_channel_id, msg->id, str_from_cstr(r->name), !r->is_mine);
+}
+
+void app_emoji_toggle_thread_reaction(AppState *state, uint32_t row, uint32_t slot) {
+    if (!state->thread.is_open || row >= state->thread.window.count) {
+        return;
+    }
+    const ChatMessage *msg = &state->thread.window.items[row];
+    if (slot >= msg->reaction_count) {
+        return;
+    }
+    const MsgReaction *r = &msg->reactions[slot];
+    app_emoji_send_react_in(state, state->thread.channel_id, msg->id, str_from_cstr(r->name), !r->is_mine);
 }
 
 // Adds our reaction `name` unless it is already there (then removes it,
 // like clicking the chip).
 static void app_emoji_react_with(AppState *state, uint64_t message_id, StrSlice name) {
+    uint64_t channel_id = state->active_channel_id;
+    const ChatMessage *msg = NULL;
     int64_t row = mw_find(&state->window, message_id);
-    if (row < 0) {
+    if (row >= 0) {
+        msg = &state->window.items[row];
+    } else if (state->thread.is_open) {
+        int64_t trow = mw_find(&state->thread.window, message_id);
+        if (trow >= 0) {
+            msg = &state->thread.window.items[trow];
+            channel_id = state->thread.channel_id;
+        }
+    }
+    if (msg == NULL) {
         return;
     }
-    const ChatMessage *msg = &state->window.items[row];
     bool is_mine = false;
     for (uint32_t i = 0; i < msg->reaction_count; i++) {
         if (str_equals(str_from_cstr(msg->reactions[i].name), name)) {
             is_mine = msg->reactions[i].is_mine;
         }
     }
-    app_emoji_send_react(state, message_id, name, !is_mine);
+    app_emoji_send_react_in(state, channel_id, message_id, name, !is_mine);
 }
 
 // ===========================================================================
@@ -539,6 +590,18 @@ static void app_emoji_use_visible(AppState *state, const FeedLayoutInfo *info) {
             app_emoji_use(state, str_from_cstr(msg->reactions[r].name));
         }
     }
+    if (state->thread.is_open) {
+        if (!state->thread.root_is_deleted && state->thread.root_body_len > 0) {
+            app_emoji_use_text(state, str_make(state->thread.root_body, state->thread.root_body_len));
+        }
+        for (size_t i = 0; i < state->thread.window.count; i++) {
+            const ChatMessage *msg = &state->thread.window.items[i];
+            app_emoji_use_text(state, mw_msg_body(&state->thread.window, msg));
+            for (uint32_t r = 0; r < msg->reaction_count; r++) {
+                app_emoji_use(state, str_from_cstr(msg->reactions[r].name));
+            }
+        }
+    }
     if (state->is_picker_open && state->picker_category == EMOJI_CAT_COUNT) {
         for (size_t i = 0; i < state->emotes.count; i++) {
             app_emoji_use(state, str_from_cstr(state->emotes.items[i].name));
@@ -563,6 +626,14 @@ void app_emoji_after_layout(AppState *state, const FeedLayoutInfo *info) {
         store_request_reactions(state->store, state->reaction_request_id, state->window.channel_id,
                                 mw_first_id(&state->window), mw_last_id(&state->window), state->self_user_id);
     }
+    if (state->needs_thread_reaction_refresh && state->thread.is_open &&
+        state->thread.window.count > 0 && state->store != NULL) {
+        state->needs_thread_reaction_refresh = false;
+        state->thread_reaction_request_id++;
+        store_request_reactions(state->store, state->thread_reaction_request_id,
+                                state->thread.channel_id, mw_first_id(&state->thread.window),
+                                mw_last_id(&state->thread.window), state->self_user_id);
+    }
 }
 
 uint32_t app_emoji_next_frame_ms(const AppState *state) {
@@ -585,16 +656,23 @@ uint32_t app_emoji_next_frame_ms(const AppState *state) {
 // Picker and autocomplete
 // ===========================================================================
 
-void app_emoji_open_picker(AppState *state, uint64_t react_message_id) {
-    bool is_same = state->is_picker_open && state->picker_message_id == react_message_id;
+void app_emoji_open_picker_in(AppState *state, uint64_t react_message_id, bool in_thread) {
+    bool is_same = state->is_picker_open && state->picker_message_id == react_message_id &&
+                   state->picker_in_thread == in_thread;
     state->is_picker_open = !is_same;
     state->picker_message_id = react_message_id;
+    state->picker_in_thread = in_thread;
     state->needs_redraw = true;
+}
+
+void app_emoji_open_picker(AppState *state, uint64_t react_message_id) {
+    app_emoji_open_picker_in(state, react_message_id, false);
 }
 
 void app_emoji_close_picker(AppState *state) {
     state->is_picker_open = false;
     state->picker_message_id = 0;
+    state->picker_in_thread = false;
     state->needs_redraw = true;
 }
 
@@ -625,6 +703,20 @@ static StrSlice app_emoji_item_name(const AppState *state, bool is_custom, uint3
     return (index < emoji_count()) ? str_from_cstr(emoji_at(index)->name) : str_make("", 0);
 }
 
+static InputEdit *app_emoji_active_composer(AppState *state) {
+    if (state->thread.is_open && state->thread.has_focus) {
+        return &state->thread.input;
+    }
+    return &state->input;
+}
+
+static const InputEdit *app_emoji_active_composer_const(const AppState *state) {
+    if (state->thread.is_open && state->thread.has_focus) {
+        return &state->thread.input;
+    }
+    return &state->input;
+}
+
 void app_emoji_pick_item(AppState *state, uint32_t item) {
     bool is_custom = (item & UI_PICK_ITEM_CUSTOM_BIT) != 0;
     uint32_t index = item & ~UI_PICK_ITEM_CUSTOM_BIT;
@@ -632,7 +724,14 @@ void app_emoji_pick_item(AppState *state, uint32_t item) {
         app_emoji_react_with(state, state->picker_message_id, app_emoji_item_name(state, is_custom, index));
     } else {
         char buf[EMOJI_MAX_NAME_BYTES + 8];
-        input_edit_insert(&state->input, app_emoji_item_text(state, is_custom, index, buf, sizeof(buf)));
+        InputEdit *target = (state->picker_in_thread && state->thread.is_open)
+                                ? &state->thread.input
+                                : &state->input;
+        if (state->picker_in_thread && state->thread.is_open) {
+            state->thread.has_focus = true;
+        }
+        input_edit_insert(target, app_emoji_item_text(state, is_custom, index, buf, sizeof(buf)));
+        app_draft_save_active(state);
     }
     app_emoji_close_picker(state);
 }
@@ -640,9 +739,9 @@ void app_emoji_pick_item(AppState *state, uint32_t item) {
 size_t app_emoji_suggestions(const AppState *state, EmojiMatch *out, size_t cap, size_t *out_start) {
     size_t start = 0;
     StrSlice query = {0};
+    const InputEdit *edit = app_emoji_active_composer_const(state);
     bool is_open = state->modal == MODAL_NONE && !state->is_picker_open &&
-                   emoji_search_active_query(input_edit_text(&state->input), state->input.cursor, &start,
-                                             &query);
+                   emoji_search_active_query(input_edit_text(edit), edit->cursor, &start, &query);
     if (!is_open || query.len < EMOJI_SEARCH_MIN_QUERY || start == state->autocomplete_dismissed_at) {
         return 0;
     }
@@ -666,9 +765,11 @@ void app_emoji_accept_suggestion(AppState *state, uint32_t index) {
     }
     char buf[EMOJI_MAX_NAME_BYTES + 8];
     StrSlice text = app_emoji_item_text(state, matches[index].is_custom, matches[index].index, buf, sizeof(buf));
-    // Replaces the ":partial" typed so far.
-    input_edit_delete_range(&state->input, start, state->input.cursor);
-    input_edit_insert(&state->input, text);
+    // Replaces the ":partial" typed so far in whichever composer has focus.
+    InputEdit *edit = app_emoji_active_composer(state);
+    input_edit_delete_range(edit, start, edit->cursor);
+    input_edit_insert(edit, text);
+    app_draft_save_active(state);
     state->autocomplete_index = 0;
     state->needs_redraw = true;
 }

@@ -428,6 +428,51 @@ static void test_tofu_pinning_and_wire_packets(void) {
     e2ee_identity_wipe(&id2);
 }
 
+static void test_v2_edit_delete_aad_binding(void) {
+    E2eeIdentity alice, bob;
+    CHECK(e2ee_identity_generate(&alice) == ERR_OK);
+    CHECK(e2ee_identity_generate(&bob) == ERR_OK);
+
+    uint8_t k_ab[E2EE_KEY_BYTES], k_ba[E2EE_KEY_BYTES];
+    CHECK(e2ee_derive_dm_key(&alice, 1u, &bob.pub, 2u, 42u, k_ab) == ERR_OK);
+    CHECK(e2ee_derive_dm_key(&bob, 2u, &alice.pub, 1u, 42u, k_ba) == ERR_OK);
+
+    uint8_t inner[E2EE_MAX_INNER_PAYLOAD];
+    size_t inner_len = 0;
+    E2eePayloadInput in = {
+        .kind = E2EE_MSG_EDIT,
+        .target_message_id = 777u,
+        .text = str_from_cstr("updated body"),
+    };
+    CHECK(e2ee_payload_encode_v2(&in, inner, sizeof(inner), &inner_len) == ERR_OK);
+
+    uint8_t env[E2EE_MAX_ENVELOPE_BYTES];
+    size_t env_len = 0;
+    CHECK(e2ee_dm_seal_v2(&alice, k_ab, 42u, 1u, 901u, 1700000000000LL, E2EE_MSG_EDIT, 777u,
+                          bytes_make(inner, inner_len), env, sizeof(env), &env_len) == ERR_OK);
+
+    // Valid open succeeds and decodes inner target + text.
+    uint8_t dec[E2EE_MAX_INNER_PAYLOAD];
+    size_t dec_len = 0;
+    CHECK(e2ee_dm_open_v2(&alice.pub, k_ba, 42u, 1u, E2EE_MSG_EDIT, 777u,
+                          bytes_make(env, env_len), dec, sizeof(dec), &dec_len, NULL, NULL) == ERR_OK);
+    E2eeDmPayload parsed = {0};
+    CHECK(e2ee_dm_payload_decode(bytes_make(dec, dec_len), &parsed) == ERR_OK);
+    CHECK(parsed.kind == E2EE_MSG_EDIT && parsed.target_message_id == 777u);
+    CHECK(str_equals(parsed.text, str_from_cstr("updated body")));
+
+    // Wrong target_message_id, wrong kind, or wrong author MUST fail AEAD/signature check.
+    CHECK(e2ee_dm_open_v2(&alice.pub, k_ba, 42u, 1u, E2EE_MSG_EDIT, 778u,
+                          bytes_make(env, env_len), dec, sizeof(dec), &dec_len, NULL, NULL) == ERR_CRYPTO);
+    CHECK(e2ee_dm_open_v2(&alice.pub, k_ba, 42u, 1u, E2EE_MSG_DELETE, 777u,
+                          bytes_make(env, env_len), dec, sizeof(dec), &dec_len, NULL, NULL) == ERR_CRYPTO);
+    CHECK(e2ee_dm_open_v2(&bob.pub, k_ba, 42u, 2u, E2EE_MSG_EDIT, 777u,
+                          bytes_make(env, env_len), dec, sizeof(dec), &dec_len, NULL, NULL) == ERR_CRYPTO);
+
+    e2ee_identity_wipe(&alice);
+    e2ee_identity_wipe(&bob);
+}
+
 int main(void) {
     CHECK(crypto_init() == ERR_OK);
     RUN_TEST(test_rfc7748_x25519_vector);
@@ -437,5 +482,6 @@ int main(void) {
     RUN_TEST(test_identity_seal_and_safety_numbers);
     RUN_TEST(test_encrypted_file_attachment);
     RUN_TEST(test_tofu_pinning_and_wire_packets);
+    RUN_TEST(test_v2_edit_delete_aad_binding);
     return test_finish("e2ee");
 }

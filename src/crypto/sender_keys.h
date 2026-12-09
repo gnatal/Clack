@@ -40,14 +40,19 @@
 #define SK_DIST_PLAIN_BYTES       (1u + 4u + 4u + SK_CHAIN_KEY_BYTES)
 #define SK_DIST_SEALED_BYTES      (SK_DIST_PLAIN_BYTES + E2EE_ENVELOPE_OVERHEAD)
 
-// AAD: "clack-grp-v1"(12) + channel_id(8) + sender_id(8) + epoch(4) +
+// AAD v1: "clack-grp-v1"(12) + channel_id(8) + sender_id(8) + epoch(4) +
 // iteration(4) + sender_msg_id(8) + sender_ts_ms(8) = 52 bytes.
-#define SK_AAD_BYTES              52u
-// Envelope header: version(1) + flags(1) + epoch(4) + iteration(4) +
+#define SK_AAD_BYTES                 52u
+// AAD v2 (Part 12 / protocol_v11): binds msg_kind(1) + target_message_id(8) alongside author_id.
+#define SK_AAD_V2_BYTES              61u
+// Envelope header v1: version(1) + flags(1) + epoch(4) + iteration(4) +
 // sender_msg_id(8) + sender_ts_ms(8) + nonce(24) + ed25519_sig(64) = 114 bytes.
-#define SK_ENVELOPE_HEADER_BYTES  (1u + 1u + 4u + 4u + 8u + 8u + E2EE_NONCE_BYTES + E2EE_SIG_BYTES)
-#define SK_ENVELOPE_OVERHEAD      (SK_ENVELOPE_HEADER_BYTES + E2EE_TAG_BYTES)
-#define SK_MAX_ENVELOPE_BYTES     (SK_ENVELOPE_OVERHEAD + E2EE_MAX_INNER_PAYLOAD)
+#define SK_ENVELOPE_HEADER_BYTES     (1u + 1u + 4u + 4u + 8u + 8u + E2EE_NONCE_BYTES + E2EE_SIG_BYTES)
+#define SK_ENVELOPE_OVERHEAD         (SK_ENVELOPE_HEADER_BYTES + E2EE_TAG_BYTES)
+// Envelope header v2: + target_message_id(8) = 122 bytes; + tag(16) = 138 bytes.
+#define SK_ENVELOPE_V2_HEADER_BYTES  (1u + 1u + 4u + 4u + 8u + 8u + 8u + E2EE_NONCE_BYTES + E2EE_SIG_BYTES)
+#define SK_ENVELOPE_V2_OVERHEAD      (SK_ENVELOPE_V2_HEADER_BYTES + E2EE_TAG_BYTES)
+#define SK_MAX_ENVELOPE_BYTES        (SK_ENVELOPE_V2_OVERHEAD + E2EE_MAX_INNER_PAYLOAD)
 
 // One Sender Key chain (ours to send with, or a copy of a peer's).
 typedef struct {
@@ -116,8 +121,14 @@ ErrCode sk_dist_open(const E2eeIdentity *self, uint64_t self_user_id, const E2ee
 ErrCode sk_group_seal(const E2eeIdentity *sender_keys, SkChain *chain, uint64_t channel_id,
                       uint64_t sender_id, uint64_t sender_msg_id, int64_t sender_ts_ms, ByteSlice plain,
                       uint8_t *out, size_t out_cap, size_t *out_len);
+// Part 12 (v2): binds msg_kind and target_message_id with author_id (sender_id) into AAD & signature.
+ErrCode sk_group_seal_v2(const E2eeIdentity *sender_keys, SkChain *chain, uint64_t channel_id,
+                         uint64_t author_id, uint64_t sender_msg_id, int64_t sender_ts_ms,
+                         E2eeMsgKind kind, uint64_t target_message_id, ByteSlice plain,
+                         uint8_t *out, size_t out_cap, size_t *out_len);
 // Reads the cleartext epoch/iteration so the caller can pick the receiver
-// chain. Nothing here is trusted until sk_group_open succeeds.
+// chain (works for both v1 and v2 group envelopes). Nothing here is trusted
+// until sk_group_open / sk_group_open_v2 succeeds.
 ErrCode sk_group_peek(ByteSlice envelope, uint32_t *out_epoch, uint32_t *out_iteration);
 // Verifies the Ed25519 signature first, then derives the message key on a
 // copy of rx and decrypts; rx is only updated when everything checks out, so
@@ -125,5 +136,11 @@ ErrCode sk_group_peek(ByteSlice envelope, uint32_t *out_epoch, uint32_t *out_ite
 ErrCode sk_group_open(const E2eePublicBundle *sender_bundle, SkReceiver *rx, uint64_t channel_id,
                       uint64_t sender_id, ByteSlice envelope, int64_t now_ms,
                       uint8_t *out_plain, size_t out_cap, size_t *out_len);
+// Part 12 (v2): verifies expected (kind, target_message_id, author_id) in AAD and signature.
+// Also accepts v1 envelopes when expected_kind == E2EE_MSG_POST && expected_target_id == 0.
+ErrCode sk_group_open_v2(const E2eePublicBundle *sender_bundle, SkReceiver *rx, uint64_t channel_id,
+                         uint64_t author_id, E2eeMsgKind expected_kind, uint64_t expected_target_id,
+                         ByteSlice envelope, int64_t now_ms,
+                         uint8_t *out_plain, size_t out_cap, size_t *out_len);
 
 #endif

@@ -40,6 +40,13 @@ typedef enum {
     STORE_CMD_DELETE_MEMBER,
     STORE_CMD_SAVE_SENDER_KEY,
     STORE_CMD_DELETE_SENDER_KEYS,
+    // Part 12.
+    STORE_CMD_EDIT_MESSAGE,
+    STORE_CMD_DELETE_MESSAGE,
+    STORE_CMD_FOLLOW_THREAD,
+    STORE_CMD_SAVE_DRAFT,
+    STORE_CMD_OUTBOX_ENQUEUE,
+    STORE_CMD_OUTBOX_REMOVE,
 } StoreCommandType;
 
 typedef struct {
@@ -65,7 +72,45 @@ typedef struct {
             uint32_t slab_offset;
             bool has_attachment;
             Attachment attachment;
+            uint64_t parent_id;
+            bool broadcast_to_channel;
+            int64_t edited_at_ms;
+            bool is_deleted;
         } message;
+        struct {
+            uint64_t message_id;
+            uint64_t author_id;
+            int64_t edited_at_ms;
+            char *body;  // Owned (malloc).
+            size_t body_len;
+        } edit_msg;
+        struct {
+            uint64_t message_id;
+            uint64_t author_id;
+        } delete_msg;
+        struct {
+            uint64_t channel_id;
+            uint64_t parent_id;
+            bool follow;
+        } follow_thread;
+        struct {
+            uint64_t channel_id;
+            uint64_t parent_id;
+            char *body;  // Owned (malloc), NULL when empty.
+            size_t body_len;
+            int64_t updated_at_ms;
+        } draft;
+        struct {
+            uint64_t channel_id;
+            uint64_t parent_id;
+            bool broadcast_to_channel;
+            uint8_t msg_kind;
+            uint64_t target_message_id;
+            uint64_t client_nonce;
+            char *body;  // Owned (malloc).
+            size_t body_len;
+            int64_t created_at_ms;
+        } outbox;
         struct {
             uint64_t channel_id;
             uint64_t message_id;
@@ -191,6 +236,12 @@ static void store_page_visit(const DbMessage *msg, void *userdata) {
     row->author_len = (uint32_t)msg->author_name.len;
     row->body_len = (uint32_t)msg->body.len;
     row->has_attachment = msg->has_attachment;
+    row->parent_id = msg->parent_id;
+    row->broadcast_to_channel = msg->broadcast_to_channel;
+    row->reply_count = msg->reply_count;
+    row->last_reply_at_ms = msg->last_reply_at_ms;
+    row->edited_at_ms = msg->edited_at_ms;
+    row->is_deleted = msg->is_deleted;
     if (msg->has_attachment) {
         row->attachment = msg->attachment;
     }
@@ -257,6 +308,34 @@ static void store_load_search(Store *store, StorePage *page) {
 static void store_load_page(Store *store, StorePage *page) {
     if (page->is_search) {
         store_load_search(store, page);
+        return;
+    }
+    if (page->is_threads_list) {
+        page->rows = calloc(page->limit, sizeof(StorePageRow));
+        if (page->rows == NULL) {
+            page->has_failed = true;
+            return;
+        }
+        ErrCode err = db_load_threads(store->db, page->self_user_id, page->limit,
+                                      store_page_visit, page);
+        if (err != ERR_OK) {
+            page->has_failed = true;
+        }
+        return;
+    }
+    if (page->is_thread) {
+        page->rows = calloc(page->limit, sizeof(StorePageRow));
+        if (page->rows == NULL) {
+            page->has_failed = true;
+            return;
+        }
+        ErrCode err = db_load_thread_replies(store->db, page->channel_id, page->parent_id,
+                                             page->limit, store_page_visit, page);
+        if (err != ERR_OK) {
+            page->has_failed = true;
+        } else {
+            store_load_page_reactions(store, page);
+        }
         return;
     }
     if (!page->is_reactions_only) {
@@ -327,6 +406,21 @@ static void store_command_release(StoreCommand *cmd) {
     case STORE_CMD_SAVE_SENDER_KEY:
         memset(&cmd->data.sender_key, 0, sizeof(cmd->data.sender_key));
         break;
+    case STORE_CMD_EDIT_MESSAGE:
+        free(cmd->data.edit_msg.body);
+        cmd->data.edit_msg.body = NULL;
+        break;
+    case STORE_CMD_SAVE_DRAFT:
+        free(cmd->data.draft.body);
+        cmd->data.draft.body = NULL;
+        break;
+    case STORE_CMD_OUTBOX_ENQUEUE:
+        free(cmd->data.outbox.body);
+        cmd->data.outbox.body = NULL;
+        break;
+    case STORE_CMD_DELETE_MESSAGE:
+    case STORE_CMD_FOLLOW_THREAD:
+    case STORE_CMD_OUTBOX_REMOVE:
     case STORE_CMD_DELETE_CHANNEL:
     case STORE_CMD_DELETE_MEMBER:
     case STORE_CMD_DELETE_SENDER_KEYS:
@@ -357,6 +451,10 @@ static ErrCode store_apply_message(Store *store, const StoreCommand *cmd) {
     msg.body = str_make(cmd->data.message.body, cmd->data.message.body_len);
     msg.has_attachment = cmd->data.message.has_attachment;
     msg.attachment = cmd->data.message.attachment;
+    msg.parent_id = cmd->data.message.parent_id;
+    msg.broadcast_to_channel = cmd->data.message.broadcast_to_channel;
+    msg.edited_at_ms = cmd->data.message.edited_at_ms;
+    msg.is_deleted = cmd->data.message.is_deleted;
     bool is_new = false;
     return db_insert_message(store->db, &msg, store_wall_clock_ms(), &is_new);
 }
@@ -407,6 +505,37 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
         return db_save_sender_key(store->db, &cmd->data.sender_key.key, cmd->data.sender_key.installed_at_ms);
     case STORE_CMD_DELETE_SENDER_KEYS:
         return db_delete_sender_keys(store->db, cmd->data.member.channel_id, cmd->data.member.user_id);
+    case STORE_CMD_EDIT_MESSAGE:
+        return db_edit_message(store->db, cmd->data.edit_msg.message_id, cmd->data.edit_msg.author_id,
+                               str_make(cmd->data.edit_msg.body, cmd->data.edit_msg.body_len),
+                               cmd->data.edit_msg.edited_at_ms, NULL);
+    case STORE_CMD_DELETE_MESSAGE:
+        return db_delete_message(store->db, cmd->data.delete_msg.message_id,
+                                 cmd->data.delete_msg.author_id, NULL);
+    case STORE_CMD_FOLLOW_THREAD:
+        return db_follow_thread(store->db, cmd->data.follow_thread.channel_id,
+                                cmd->data.follow_thread.parent_id, cmd->data.follow_thread.follow);
+    case STORE_CMD_SAVE_DRAFT:
+        return db_save_draft(store->db, cmd->data.draft.channel_id, cmd->data.draft.parent_id,
+                             str_make(cmd->data.draft.body != NULL ? cmd->data.draft.body : "",
+                                      cmd->data.draft.body_len),
+                             cmd->data.draft.updated_at_ms);
+    case STORE_CMD_OUTBOX_ENQUEUE: {
+        DbOutboxItem item = {
+            .channel_id = cmd->data.outbox.channel_id,
+            .parent_id = cmd->data.outbox.parent_id,
+            .broadcast_to_channel = cmd->data.outbox.broadcast_to_channel,
+            .msg_kind = cmd->data.outbox.msg_kind,
+            .target_message_id = cmd->data.outbox.target_message_id,
+            .client_nonce = cmd->data.outbox.client_nonce,
+            .body = str_make(cmd->data.outbox.body != NULL ? cmd->data.outbox.body : "",
+                             cmd->data.outbox.body_len),
+            .created_at_ms = cmd->data.outbox.created_at_ms,
+        };
+        return db_outbox_enqueue(store->db, &item, NULL);
+    }
+    case STORE_CMD_OUTBOX_REMOVE:
+        return db_outbox_remove(store->db, cmd->data.outbox.client_nonce);
     case STORE_CMD_LOAD_PAGE:
         store_load_page(store, cmd->data.page.page);
         store_deliver_page(store, cmd->data.page.page);
@@ -575,7 +704,7 @@ ErrCode store_add_member(Store *store, uint64_t channel_id, uint64_t user_id) {
 }
 
 ErrCode store_insert_message(Store *store, const DbMessage *msg) {
-    bool has_content = msg != NULL && (msg->body.len > 0 || msg->has_attachment);
+    bool has_content = msg != NULL && (msg->body.len > 0 || msg->has_attachment || msg->is_deleted);
     if (store == NULL || !has_content || msg->body.len > DB_MAX_BODY_BYTES) {
         return ERR_INVALID_ARG;
     }
@@ -605,6 +734,10 @@ ErrCode store_insert_message(Store *store, const DbMessage *msg) {
     cmd.data.message.channel_id = msg->channel_id;
     cmd.data.message.author_id = msg->author_id;
     cmd.data.message.sent_at_ms = msg->sent_at_ms;
+    cmd.data.message.parent_id = msg->parent_id;
+    cmd.data.message.broadcast_to_channel = msg->broadcast_to_channel;
+    cmd.data.message.edited_at_ms = msg->edited_at_ms;
+    cmd.data.message.is_deleted = msg->is_deleted;
     return store_push(store, &cmd);
 }
 
@@ -771,6 +904,153 @@ ErrCode store_request_search(Store *store, uint32_t request_id, StrSlice query, 
     page->limit = limit;
     memcpy(page->query, query.ptr, query.len);
     page->query_len = query.len;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_edit_message(Store *store, uint64_t message_id, uint64_t author_id, StrSlice new_body,
+                           int64_t edited_at_ms) {
+    if (store == NULL || message_id == 0 || author_id == 0 || new_body.len == 0 ||
+        new_body.len > DB_MAX_BODY_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    char *copy = malloc(new_body.len + 1u);
+    if (copy == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    memcpy(copy, new_body.ptr, new_body.len);
+    copy[new_body.len] = '\0';
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_EDIT_MESSAGE;
+    cmd.data.edit_msg.message_id = message_id;
+    cmd.data.edit_msg.author_id = author_id;
+    cmd.data.edit_msg.edited_at_ms = edited_at_ms;
+    cmd.data.edit_msg.body = copy;
+    cmd.data.edit_msg.body_len = new_body.len;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_delete_message(Store *store, uint64_t message_id, uint64_t author_id) {
+    if (store == NULL || message_id == 0 || author_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_DELETE_MESSAGE;
+    cmd.data.delete_msg.message_id = message_id;
+    cmd.data.delete_msg.author_id = author_id;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_request_thread(Store *store, uint32_t request_id, uint64_t channel_id,
+                             uint64_t parent_id, uint32_t limit, uint64_t self_user_id) {
+    if (store == NULL || channel_id == 0 || parent_id == 0 || limit == 0 ||
+        limit > STORE_MAX_PAGE_ROWS) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_LOAD_PAGE;
+    cmd.data.page.page = calloc(1, sizeof(StorePage));
+    if (cmd.data.page.page == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    StorePage *page = cmd.data.page.page;
+    page->request_id = request_id;
+    page->is_thread = true;
+    page->channel_id = channel_id;
+    page->parent_id = parent_id;
+    page->limit = limit;
+    page->self_user_id = self_user_id;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_request_threads_list(Store *store, uint32_t request_id, uint64_t self_user_id,
+                                   uint32_t limit) {
+    if (store == NULL || self_user_id == 0 || limit == 0 || limit > STORE_MAX_PAGE_ROWS) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_LOAD_PAGE;
+    cmd.data.page.page = calloc(1, sizeof(StorePage));
+    if (cmd.data.page.page == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    StorePage *page = cmd.data.page.page;
+    page->request_id = request_id;
+    page->is_threads_list = true;
+    page->self_user_id = self_user_id;
+    page->limit = limit;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_follow_thread(Store *store, uint64_t channel_id, uint64_t parent_id, bool follow) {
+    if (store == NULL || channel_id == 0 || parent_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_FOLLOW_THREAD;
+    cmd.data.follow_thread.channel_id = channel_id;
+    cmd.data.follow_thread.parent_id = parent_id;
+    cmd.data.follow_thread.follow = follow;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_save_draft(Store *store, uint64_t channel_id, uint64_t parent_id, StrSlice body) {
+    if (store == NULL || channel_id == 0 || body.len > DB_MAX_BODY_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    char *copy = NULL;
+    if (body.len > 0) {
+        copy = malloc(body.len + 1u);
+        if (copy == NULL) {
+            return ERR_OUT_OF_MEMORY;
+        }
+        memcpy(copy, body.ptr, body.len);
+        copy[body.len] = '\0';
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_SAVE_DRAFT;
+    cmd.data.draft.channel_id = channel_id;
+    cmd.data.draft.parent_id = parent_id;
+    cmd.data.draft.body = copy;
+    cmd.data.draft.body_len = body.len;
+    cmd.data.draft.updated_at_ms = store_wall_clock_ms();
+    return store_push(store, &cmd);
+}
+
+ErrCode store_outbox_enqueue(Store *store, const DbOutboxItem *item) {
+    if (store == NULL || item == NULL || item->channel_id == 0 || item->client_nonce == 0 ||
+        item->body.len > DB_MAX_BODY_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    char *copy = NULL;
+    if (item->body.len > 0) {
+        copy = malloc(item->body.len + 1u);
+        if (copy == NULL) {
+            return ERR_OUT_OF_MEMORY;
+        }
+        memcpy(copy, item->body.ptr, item->body.len);
+        copy[item->body.len] = '\0';
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_OUTBOX_ENQUEUE;
+    cmd.data.outbox.channel_id = item->channel_id;
+    cmd.data.outbox.parent_id = item->parent_id;
+    cmd.data.outbox.broadcast_to_channel = item->broadcast_to_channel;
+    cmd.data.outbox.msg_kind = item->msg_kind;
+    cmd.data.outbox.target_message_id = item->target_message_id;
+    cmd.data.outbox.client_nonce = item->client_nonce;
+    cmd.data.outbox.body = copy;
+    cmd.data.outbox.body_len = item->body.len;
+    cmd.data.outbox.created_at_ms = item->created_at_ms;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_outbox_remove(Store *store, uint64_t client_nonce) {
+    if (store == NULL || client_nonce == 0) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_OUTBOX_REMOVE;
+    cmd.data.outbox.client_nonce = client_nonce;
     return store_push(store, &cmd);
 }
 

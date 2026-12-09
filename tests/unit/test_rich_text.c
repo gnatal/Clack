@@ -351,6 +351,114 @@ static void test_uax9_character_level_bidi(void) {
     CHECK(run_is(runs[1], ar) && runs[1]->is_rtl);
 }
 
+static RichLayout layout_md(const char *text, float width) {
+    RichStyle style = style_default();
+    style.parse_markdown = true;
+    RichLayout out = {0};
+    arena_reset(&g_arena);
+    ErrCode err = rich_text_layout(str_from_cstr(text), width, &style, &g_arena, &out);
+    CHECK(err == ERR_OK);
+    return out;
+}
+
+static void test_markdown_inline_and_blocks(void) {
+    // Bold, italic, strikethrough, inline code.
+    RichLayout l = layout_md("**bold** *ital* ***both*** ~~del~~ `code`", 600.0f);
+    bool saw_bold = false, saw_ital = false, saw_both = false, saw_strike = false, saw_code = false;
+    for (size_t i = 0; i < l.count; i++) {
+        const RichRun *r = &l.runs[i];
+        if (str_equals(r->text, str_from_cstr("bold")) && (r->style_flags & RICH_STYLE_BOLD) != 0) {
+            saw_bold = true;
+        }
+        if (str_equals(r->text, str_from_cstr("ital")) && (r->style_flags & RICH_STYLE_ITALIC) != 0) {
+            saw_ital = true;
+        }
+        if (str_equals(r->text, str_from_cstr("both")) &&
+            (r->style_flags & (RICH_STYLE_BOLD | RICH_STYLE_ITALIC)) == (RICH_STYLE_BOLD | RICH_STYLE_ITALIC)) {
+            saw_both = true;
+        }
+        if (str_equals(r->text, str_from_cstr("del")) && (r->style_flags & RICH_STYLE_STRIKE) != 0) {
+            saw_strike = true;
+        }
+        if (str_equals(r->text, str_from_cstr("code")) && (r->style_flags & RICH_STYLE_INLINE_CODE) != 0) {
+            saw_code = true;
+        }
+    }
+    CHECK(saw_bold && saw_ital && saw_both && saw_strike && saw_code);
+
+    // Blockquote and list items.
+    RichLayout q = layout_md("> quoted line\n- bullet\n1. ordered", 500.0f);
+    bool saw_quote_blk = false, saw_quote_run = false, saw_list_run = false;
+    for (size_t i = 0; i < q.block_count; i++) {
+        if (q.blocks[i].is_quote) {
+            saw_quote_blk = true;
+        }
+    }
+    for (size_t i = 0; i < q.count; i++) {
+        if ((q.runs[i].style_flags & RICH_STYLE_QUOTE) != 0) { saw_quote_run = true; }
+        if ((q.runs[i].style_flags & RICH_STYLE_LIST_ITEM) != 0) { saw_list_run = true; }
+    }
+    CHECK(saw_quote_blk && saw_quote_run && saw_list_run);
+
+    // Fenced code block with syntax tokens + Copy button hit box.
+    const char *src = "```c\nint main(void) { return 0; }\n```";
+    RichLayout cb = layout_md(src, 500.0f);
+    CHECK(cb.block_count == 1u && !cb.blocks[0].is_quote);
+    CHECK(str_equals(cb.blocks[0].lang_label, str_from_cstr("c")));
+    const RichBlock *hit = rich_text_code_copy_at(&cb, cb.blocks[0].copy_x + 2.0f, cb.blocks[0].copy_y + 2.0f);
+    CHECK(hit == &cb.blocks[0]);
+    CHECK(hit->code_len > 0 && (size_t)hit->code_start + hit->code_len <= strlen(src));
+    bool saw_code_tok = false;
+    for (size_t i = 0; i < cb.count; i++) {
+        if (cb.runs[i].kind == RICH_RUN_CODE_TOKEN) {
+            saw_code_tok = true;
+            break;
+        }
+    }
+    CHECK(saw_code_tok);
+}
+
+static void test_markdown_links_and_url_safety(void) {
+    RichLayout l = layout_md("Visit https://example.com/docs and [Clack](https://clack.dev)!", 800.0f);
+    size_t link_count = 0;
+    const RichRun *first_link = NULL;
+    for (size_t i = 0; i < l.count; i++) {
+        if (l.runs[i].kind == RICH_RUN_LINK) {
+            if (first_link == NULL) {
+                first_link = &l.runs[i];
+            }
+            link_count++;
+        }
+    }
+    CHECK(link_count == 2u && first_link != NULL);
+    CHECK(str_equals(first_link->link_url, str_from_cstr("https://example.com/docs")));
+    const RichRun *hit = rich_text_link_at(&l, first_link->x + 5.0f, first_link->y + 5.0f);
+    CHECK(hit == first_link);
+
+    // Unsafe schemes must NOT become clickable links.
+    RichLayout bad = layout_md("[click](javascript:alert(1)) [file](file:///etc/passwd)", 800.0f);
+    for (size_t i = 0; i < bad.count; i++) {
+        CHECK(bad.runs[i].kind != RICH_RUN_LINK);
+    }
+    CHECK(rich_url_is_safe_scheme(str_from_cstr("https://example.com")));
+    CHECK(rich_url_is_safe_scheme(str_from_cstr("http://example.com")));
+    CHECK(!rich_url_is_safe_scheme(str_from_cstr("javascript:alert(1)")));
+    CHECK(!rich_url_is_safe_scheme(str_from_cstr("file:///etc/hosts")));
+    CHECK(rich_url_is_idn_or_punycode(str_from_cstr("https://xn--pple-43d.com/login")));
+    CHECK(!rich_url_is_idn_or_punycode(str_from_cstr("https://example.com/path")));
+
+    StrSlice found = {0};
+    CHECK(rich_text_first_url(str_from_cstr("check https://clack.dev/v11 now"), &found));
+    CHECK(str_equals(found, str_from_cstr("https://clack.dev/v11")));
+
+    // Multi-line caret positioning.
+    RichStyle st = style_default();
+    RichLayout ml = layout_of("abc\ndef", 500.0f);
+    float cx = 0.0f, cy = 0.0f;
+    rich_text_caret_pos(&ml, str_from_cstr("abc\ndef"), 5u, &st, &cx, &cy);
+    CHECK(cy == 20.0f && cx == 10.0f);  // Line 2, after 'd'.
+}
+
 int main(void) {
     if (arena_init(&g_arena, 1u << 20) != ERR_OK) {
         return 1;
@@ -371,6 +479,8 @@ int main(void) {
     RUN_TEST(test_run_span);
     RUN_TEST(test_bad_args_and_empty);
     RUN_TEST(test_uax9_character_level_bidi);
+    RUN_TEST(test_markdown_inline_and_blocks);
+    RUN_TEST(test_markdown_links_and_url_safety);
     arena_destroy(&g_arena);
     return test_finish("rich_text");
 }

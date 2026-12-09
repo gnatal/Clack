@@ -136,8 +136,9 @@ static void sidebar_row_label(const AppState *state, const DirChannel *channel, 
 
 static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *frame) {
     const DirChannel *channel = &state->dir.channels[index];
-    bool is_active = channel->id == state->active_channel_id;
+    bool is_active = !state->threads_view.is_active && channel->id == state->active_channel_id;
     bool has_unread = channel->unread_count > 0 && !is_active;
+    bool has_draft = !is_active && app_channel_has_draft_or_outbox(state, channel->id);
     float row_h = (state->prefs.density == UI_DENSITY_COMPACT) ? 25.0f : 30.0f;
     Clay_Color background = THEME_SIDEBAR;
     if (is_active) {
@@ -158,6 +159,9 @@ static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *fr
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         sidebar_row_label(state, channel, is_active, has_unread || is_active, background, frame);
+        if (has_draft && !has_unread) {
+            sidebar_small_text(str_from_cstr("draft"), THEME_TEXT_DIM);
+        }
         if (has_unread) {
             sidebar_badge(channel->unread_count, frame);
         }
@@ -205,6 +209,28 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
         },
         .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()},
     }) {
+        // Part 12: Threads inbox navigation row
+        bool threads_active = state->threads_view.is_active;
+        Clay_Color th_bg = threads_active ? THEME_ROW_ACTIVE
+                                          : (Clay_PointerOver(CLAY_ID(SIDEBAR_THREADS_ID))
+                                                 ? THEME_ROW_HOVER
+                                                 : THEME_SIDEBAR);
+        CLAY({
+            .id = CLAY_ID(SIDEBAR_THREADS_ID),
+            .layout = {
+                .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
+                .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
+                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+            },
+            .backgroundColor = th_bg,
+            .cornerRadius = CLAY_CORNER_RADIUS(6),
+        }) {
+            CLAY_TEXT(CLAY_STRING("Threads"), CLAY_TEXT_CONFIG({
+                .fontId = threads_active ? FONT_ID_BOLD : FONT_ID_BODY,
+                .fontSize = FONT_SIZE_BODY,
+                .textColor = threads_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+            }));
+        }
         sidebar_section_title("CHANNELS", SIDEBAR_NEW_CHANNEL_ID);
         sidebar_rows(state, false, frame);
         sidebar_section_title("DIRECT MESSAGES", SIDEBAR_NEW_DM_ID);

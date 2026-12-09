@@ -11,7 +11,7 @@
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 9
+#define SDB_SCHEMA_VERSION 10
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -203,6 +203,27 @@ static const char *const SDB_SCHEMA_V9 =
     "CREATE INDEX sender_key_dist_by_recipient ON sender_key_dist(recipient_id, id);"
     "PRAGMA user_version = 9;";
 
+// Part 12 (protocol v11): minimal zero-knowledge metadata for threads, edits,
+// and deletion tombstones. Stores only numeric IDs, counts, timestamps, and
+// flags — never plaintext.
+static const char *const SDB_SCHEMA_V10 =
+    "CREATE TABLE message_meta ("
+    "  message_id           INTEGER PRIMARY KEY,"
+    "  channel_id           INTEGER NOT NULL REFERENCES channels(id),"
+    "  author_id            INTEGER NOT NULL REFERENCES users(id),"
+    "  msg_kind             INTEGER NOT NULL DEFAULT 0,"
+    "  parent_id            INTEGER NOT NULL DEFAULT 0,"
+    "  target_message_id    INTEGER NOT NULL DEFAULT 0,"
+    "  broadcast_to_channel INTEGER NOT NULL DEFAULT 0,"
+    "  reply_count          INTEGER NOT NULL DEFAULT 0,"
+    "  last_reply_at_ms     INTEGER NOT NULL DEFAULT 0,"
+    "  edited_at_ms         INTEGER NOT NULL DEFAULT 0,"
+    "  deleted              INTEGER NOT NULL DEFAULT 0"
+    ");"
+    "CREATE INDEX message_meta_by_channel ON message_meta(channel_id, message_id);"
+    "CREATE INDEX message_meta_by_target ON message_meta(target_message_id);"
+    "PRAGMA user_version = 10;";
+
 
 static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LOAD_USERS] =
@@ -327,6 +348,34 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
         " WHERE recipient_id = ?1 AND id > ?2 ORDER BY id LIMIT 1;",
     [SDB_STMT_DELETE_MEMBER_SENDER_KEYS] =
         "DELETE FROM sender_key_dist WHERE channel_id = ?1 AND (sender_id = ?2 OR recipient_id = ?2);",
+    // --- Part 12 (protocol v11) ---
+    [SDB_STMT_INSERT_MSG_META] =
+        "INSERT OR REPLACE INTO message_meta"
+        " (message_id, channel_id, author_id, msg_kind, parent_id, target_message_id,"
+        "  broadcast_to_channel, reply_count, last_reply_at_ms, edited_at_ms, deleted)"
+        " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0, 0, 0);",
+    [SDB_STMT_GET_MSG_META] =
+        "SELECT message_id, channel_id, author_id, msg_kind, parent_id, target_message_id,"
+        " broadcast_to_channel, reply_count, last_reply_at_ms, edited_at_ms, deleted"
+        " FROM message_meta WHERE message_id = ?1;",
+    [SDB_STMT_BUMP_THREAD_REPLY] =
+        "UPDATE message_meta SET reply_count = reply_count + 1,"
+        " last_reply_at_ms = CASE WHEN ?2 > last_reply_at_ms THEN ?2 ELSE last_reply_at_ms END"
+        " WHERE message_id = ?1;",
+    [SDB_STMT_DEC_THREAD_REPLY] =
+        "UPDATE message_meta SET reply_count = CASE WHEN reply_count > 0 THEN reply_count - 1 ELSE 0 END"
+        " WHERE message_id = ?1;",
+    [SDB_STMT_MARK_MSG_EDITED] =
+        "UPDATE message_meta SET edited_at_ms = ?2 WHERE message_id = ?1 AND deleted = 0;",
+    [SDB_STMT_MARK_MSG_DELETED] =
+        "UPDATE message_meta SET deleted = 1 WHERE message_id = ?1;",
+    [SDB_STMT_RECORD_REDACTED] =
+        "SELECT 1 FROM message_meta m WHERE m.message_id = ?1 AND ("
+        "  m.deleted = 1 OR"
+        "  (m.msg_kind = 1 AND EXISTS ("
+        "    SELECT 1 FROM message_meta t WHERE t.message_id = m.target_message_id AND t.deleted = 1"
+        "  ))"
+        ") LIMIT 1;",
 };
 
 
@@ -401,6 +450,9 @@ static ErrCode sdb_migrate(ServerDb *db) {
     }
     if (err == ERR_OK && version < 9) {
         err = sdb_migrate_step(db, SDB_SCHEMA_V9);
+    }
+    if (err == ERR_OK && version < 10) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V10);
     }
     return err;
 }

@@ -325,6 +325,30 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
             .textColor = rm ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
         }));
     }
+
+    // Opt-in Client-Side Link Unfurling (Part 12)
+    bool unfurl = state->prefs.link_unfurling;
+    CLAY({
+        .id = CLAY_ID(SETTINGS_LINK_UNFURL_ID),
+        .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                   .padding = {12, 12, 10, 10},
+                   .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                   .childGap = 3},
+        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (unfurl ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = unfurl ? THEME_FOCUS_BORDER : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        const char *label = unfurl ? "[ON] Link Previews (Client-Side OpenGraph Unfurling)"
+                                   : "[OFF] Link Previews (Opt-in; off by default for IP privacy)";
+        CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = unfurl ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+        }));
+        settings_small(str_from_cstr("Fetches link titles directly from your device (never via the hub) "
+                                     "with no cookies and strict private-IP blocking."),
+                       unfurl ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT_DIM);
+    }
 }
 
 static void settings_avatar_preview(const AppState *state, Arena *frame) {

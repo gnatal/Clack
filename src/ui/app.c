@@ -2,6 +2,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/endian.h"
@@ -105,14 +106,29 @@ static void app_request_page(AppState *state, DbPageKind kind, uint64_t anchor_i
 
 void app_switch_channel(AppState *state, uint64_t channel_id) {
     DirChannel *channel = dir_find_channel(&state->dir, channel_id);
-    if (channel == NULL || channel_id == state->active_channel_id) {
+    if (channel == NULL) {
         return;
+    }
+    bool was_threads_view = state->threads_view.is_active;
+    state->threads_view.is_active = false;
+    if (channel_id == state->active_channel_id && !was_threads_view) {
+        return;
+    }
+    app_draft_save_active(state);
+    if (state->editing_message_id != 0) {
+        state->editing_message_id = 0;
+        state->editing_channel_id = 0;
+    }
+    if (state->thread.is_open && state->thread.channel_id != channel_id) {
+        app_thread_close(state);
     }
     app_media_on_channel_switch(state);
     state->active_channel_id = channel_id;
+    state->thread.has_focus = false;
     mw_reset(&state->window, channel_id);  // The "View / Channel arena" reset.
     selection_clear(&state->selection);
     state->feed_anchor.is_set = false;
+    app_draft_restore_channel(state, channel_id);
     app_mark_read(state, channel);
     app_request_page(state, DB_PAGE_LATEST, 0);
     state->should_scroll_to_bottom = true;
@@ -240,11 +256,14 @@ static void app_show_message(AppState *state, const NetEvent *evt, bool was_at_b
 }
 
 static void app_on_message_ack(AppState *state, const NetEvent *evt) {
-    if (evt->data.message_ack.channel_id != state->active_channel_id) {
-        return;
+    if (evt->data.message_ack.channel_id == state->active_channel_id) {
+        mw_reconcile_ack(&state->window, evt->data.message_ack.client_nonce,
+                         evt->data.message_ack.message_id, evt->data.message_ack.sent_at_ms);
     }
-    mw_reconcile_ack(&state->window, evt->data.message_ack.client_nonce,
-                     evt->data.message_ack.message_id, evt->data.message_ack.sent_at_ms);
+    if (state->thread.is_open && evt->data.message_ack.channel_id == state->thread.channel_id) {
+        mw_reconcile_ack(&state->thread.window, evt->data.message_ack.client_nonce,
+                         evt->data.message_ack.message_id, evt->data.message_ack.sent_at_ms);
+    }
 }
 
 static void app_on_message(AppState *state, const NetEvent *evt) {
@@ -286,6 +305,7 @@ static void app_on_sync_done(AppState *state, const NetEvent *evt) {
         app_request_sync(state, channel, evt->data.sync_done.up_to_id);
     } else {
         channel->sync = CHANNEL_SYNC_DONE;
+        app_outbox_flush(state);
     }
 }
 
@@ -427,6 +447,12 @@ static void app_merge_page(AppState *state, const StorePage *page, MwTrimSide si
         msg.sent_at_ms = page->rows[i].sent_at_ms;
         msg.has_attachment = page->rows[i].has_attachment;
         msg.attachment = page->rows[i].attachment;
+        msg.parent_id = page->rows[i].parent_id;
+        msg.broadcast_to_channel = page->rows[i].broadcast_to_channel;
+        msg.reply_count = page->rows[i].reply_count;
+        msg.last_reply_at_ms = page->rows[i].last_reply_at_ms;
+        msg.edited_at_ms = page->rows[i].edited_at_ms;
+        msg.is_deleted = page->rows[i].is_deleted;
         mw_insert(&state->window, &msg, side);
     }
 }
@@ -437,6 +463,7 @@ static void app_apply_page(AppState *state, const StorePage *page, Arena *scratc
     switch (page->kind) {
     case DB_PAGE_LATEST:
         app_merge_page(state, page, MW_TRIM_OLDEST);
+        app_outbox_repopulate_window(state, page->channel_id, 0);
         window->has_older = is_full_page;
         state->should_scroll_to_bottom = true;
         break;
@@ -460,6 +487,7 @@ static void app_apply_page(AppState *state, const StorePage *page, Arena *scratc
     }
     }
     app_emoji_apply_reactions(state, page);
+    app_unfurl_scan_window(state);
 }
 
 static void app_drain_pages(AppState *state, Arena *scratch) {
@@ -470,8 +498,14 @@ static void app_drain_pages(AppState *state, Arena *scratch) {
             store_page_free(&page);
             continue;
         }
+        if (app_messaging_on_page(state, page)) {
+            store_page_free(&page);
+            continue;
+        }
         if (page->is_reactions_only) {
-            if (page->channel_id == state->active_channel_id && !page->has_failed) {
+            bool for_main = page->channel_id == state->active_channel_id;
+            bool for_thread = state->thread.is_open && page->channel_id == state->thread.channel_id;
+            if ((for_main || for_thread) && !page->has_failed) {
                 app_emoji_apply_reactions(state, page);
                 state->needs_redraw = true;
             }
@@ -513,6 +547,7 @@ void app_drain_events(AppState *state) {
     arena_reset(&scratch);
     app_media_drain(state);
     app_call_drain(state);
+    app_unfurl_drain(state);
 }
 
 // ===========================================================================
@@ -704,6 +739,12 @@ static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWake
         err = db_load_sender_keys(db, app_group_on_stored_key, state);
     }
     if (err == ERR_OK) {
+        err = db_load_drafts(db, app_draft_on_loaded, state);
+    }
+    if (err == ERR_OK) {
+        err = db_outbox_load(db, app_outbox_on_loaded, state);
+    }
+    if (err == ERR_OK) {
         LOG_INFO("local cache: %zu users, %zu channels", state->dir.user_count,
                  state->dir.channel_count);
         err = store_start(&db, wake_fn, wake_userdata, &state->store);
@@ -751,12 +792,26 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
     state->media_event_type = s_media_event_type;
     app_prefs_init(state);
     input_edit_clear(&state->input);
+    state->input.multiline = true;
+    input_edit_clear(&state->thread.input);
+    state->thread.input.multiline = true;
     for (size_t i = 0; i < APP_MODAL_MAX_FIELDS; i++) {
         input_edit_clear(&state->modal_inputs[i]);
     }
     ErrCode err = dir_init(&state->dir);
     if (err == ERR_OK) {
         err = mw_init(&state->window);
+    }
+    if (err == ERR_OK) {
+        err = mw_init(&state->thread.window);
+    }
+    if (err == ERR_OK) {
+        state->drafts = calloc(APP_MAX_DRAFTS, sizeof(AppDraft));
+        state->outbox = calloc(APP_MAX_OUTBOX, sizeof(AppOutboxItem));
+        state->unfurl_cache = calloc(APP_UNFURL_CACHE_CAP, sizeof(AppUnfurlEntry));
+        if (state->drafts == NULL || state->outbox == NULL || state->unfurl_cache == NULL) {
+            err = ERR_OUT_OF_MEMORY;
+        }
     }
     if (err == ERR_OK) {
         uint8_t seed[8] = {0};
@@ -821,7 +876,9 @@ void app_shutdown(AppState *state) {
     if (state == NULL) {
         return;
     }
-    // Network first so no new messages arrive, then flush pending writes.
+    // Save active drafts before stopping storage; stop network first so no new messages arrive.
+    app_draft_save_active(state);
+    unfurl_worker_stop(&state->unfurl_worker);
     app_call_shutdown(state);
     transport_stop(&state->transport);
     app_profile_shutdown(state);  // Before the media worker its jobs use.
@@ -832,8 +889,15 @@ void app_shutdown(AppState *state) {
     app_group_shutdown(state);
     app_e2ee_shutdown(state);
     app_auth_shutdown(state);
+    mw_destroy(&state->thread.window);
     mw_destroy(&state->window);
     dir_destroy(&state->dir);
+    free(state->drafts);
+    free(state->outbox);
+    free(state->unfurl_cache);
+    state->drafts = NULL;
+    state->outbox = NULL;
+    state->unfurl_cache = NULL;
     state->has_account = false;
 }
 

@@ -29,6 +29,7 @@ typedef struct {
     uint32_t zoom_pct;
     UiDensity density;
     bool reduced_motion;
+    bool link_unfurling;  // Opt-in client-side OpenGraph previews (Part 12; off by default).
 } UiPrefs;
 
 void ui_prefs_defaults(UiPrefs *prefs);

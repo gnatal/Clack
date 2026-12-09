@@ -17,6 +17,7 @@
 #include "media/player.h"
 #include "media/worker.h"
 #include "net/transport.h"
+#include "net/unfurl.h"
 #include "ui/avatar_table.h"
 #include "ui/directory.h"
 #include "ui/emoji_search.h"
@@ -334,6 +335,83 @@ typedef struct {
     CallDeviceList devices;
 } AppCall;
 
+// Part 12: Threads, Drafts, Offline Outbox, Opt-In Link Unfurling.
+#define APP_THREADS_MAX_ITEMS 128u
+#define APP_MAX_DRAFTS        128u
+#define APP_MAX_OUTBOX        128u
+#define APP_UNFURL_CACHE_CAP  64u
+
+typedef struct {
+    bool is_open;
+    bool has_focus;  // When true (and modal == MODAL_NONE), keyboard edits thread.input.
+    uint64_t channel_id;
+    uint64_t root_id;
+    uint64_t root_author_id;
+    int64_t root_sent_at_ms;
+    int64_t root_edited_at_ms;
+    bool root_is_deleted;
+    uint32_t root_reply_count;
+    char root_author[PROTO_MAX_NAME_BYTES + 1];
+    char root_body[PROTO_MAX_TEXT_BYTES + 1];
+    size_t root_body_len;
+    MessageWindow window;
+    uint32_t page_request_id;
+    bool is_loading;
+    InputEdit input;
+    bool broadcast_to_channel;
+} AppThread;
+
+typedef struct {
+    uint64_t message_id;
+    uint64_t channel_id;
+    uint64_t author_id;
+    int64_t sent_at_ms;
+    int64_t last_reply_at_ms;
+    uint32_t reply_count;
+    char author[PROTO_MAX_NAME_BYTES + 1];
+    char preview[160];
+} AppThreadSummary;
+
+typedef struct {
+    bool is_active;  // True when viewing the sidebar "Threads" inbox.
+    uint32_t request_id;
+    bool is_loading;
+    uint32_t count;
+    AppThreadSummary items[APP_THREADS_MAX_ITEMS];
+} AppThreadsView;
+
+typedef struct {
+    uint64_t channel_id;
+    uint64_t thread_root_id;
+    char body[INPUT_EDIT_MAX_BYTES + 1];
+    size_t body_len;
+} AppDraft;
+
+typedef struct {
+    uint64_t client_nonce;
+    uint64_t channel_id;
+    uint64_t parent_id;
+    uint64_t target_message_id;
+    uint8_t msg_kind;
+    bool broadcast_to_channel;
+    int64_t created_at_ms;
+    char body[PROTO_MAX_TEXT_BYTES + 1];
+    size_t body_len;
+} AppOutboxItem;
+
+typedef enum {
+    UNFURL_ENTRY_EMPTY = 0,
+    UNFURL_ENTRY_PENDING = 1,
+    UNFURL_ENTRY_READY = 2,
+    UNFURL_ENTRY_FAILED = 3,
+} AppUnfurlStatus;
+
+typedef struct {
+    AppUnfurlStatus status;
+    char url[UNFURL_MAX_URL_BYTES];
+    UnfurlMetadata meta;
+} AppUnfurlEntry;
+
 typedef struct {
     AppConfig config;
 
@@ -382,12 +460,15 @@ typedef struct {
     // Emoji (Part 4, app_emoji.c).
     EmoteTable emotes;
     bool is_picker_open;
+    bool picker_in_thread;          // True when picker was opened from the thread panel.
     uint32_t picker_category;       // EmojiCategory, or EMOJI_CAT_COUNT for custom.
     uint64_t picker_message_id;     // != 0: the picker adds a reaction to it.
     uint32_t autocomplete_index;    // Highlighted suggestion.
     size_t autocomplete_dismissed_at;  // ':' offset Esc closed (SIZE_MAX = none).
     uint32_t reaction_request_id;
     bool needs_reaction_refresh;    // Re-read reactions of the loaded window.
+    uint32_t thread_reaction_request_id;
+    bool needs_thread_reaction_refresh;  // Re-read reactions of the open thread window.
 
     // Accounts and profiles (Part 5, app_auth.c and app_profile.c).
     AppAccount account;
@@ -420,6 +501,20 @@ typedef struct {
     char prefs_path[APP_MAX_PATH_BYTES];
     char themes_dir[APP_MAX_PATH_BYTES];
     char theme_import_error[APP_MAX_NOTICE_BYTES];
+
+    // Part 12: Threads, Edit/Delete, Formatting Toolbar, Drafts, Outbox, Unfurling.
+    bool show_format_toolbar;
+    uint64_t editing_message_id;
+    uint64_t editing_channel_id;
+    AppThread thread;
+    AppThreadsView threads_view;
+    AppDraft *drafts;          // Heap array of APP_MAX_DRAFTS.
+    size_t draft_count;
+    AppOutboxItem *outbox;     // Heap array of APP_MAX_OUTBOX.
+    size_t outbox_count;
+    UnfurlWorker *unfurl_worker;
+    AppUnfurlEntry *unfurl_cache;  // Heap array of APP_UNFURL_CACHE_CAP.
+    size_t unfurl_cache_next;
 
     Transport *transport;
     Store *store;
@@ -547,8 +642,10 @@ uint32_t app_emoji_next_frame_ms(const AppState *state);
 size_t app_emoji_suggestions(const AppState *state, EmojiMatch *out, size_t cap, size_t *out_start);
 void app_emoji_set_picker_category(AppState *state, uint32_t category);
 void app_emoji_toggle_reaction(AppState *state, uint32_t row, uint32_t slot);
+void app_emoji_toggle_thread_reaction(AppState *state, uint32_t row, uint32_t slot);
 void app_emoji_pick_item(AppState *state, uint32_t item);
 void app_emoji_open_picker(AppState *state, uint64_t react_message_id);
+void app_emoji_open_picker_in(AppState *state, uint64_t react_message_id, bool in_thread);
 void app_emoji_close_picker(AppState *state);
 // Keyboard for the autocomplete popup; true when the key was used.
 bool app_emoji_handle_key(AppState *state, SDL_Keycode key);
@@ -628,6 +725,9 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt);
 void app_e2ee_trust_active_dm_peer(AppState *state);
 ErrCode app_e2ee_send_dm_text(AppState *state, const DirChannel *channel, uint64_t client_nonce,
                               StrSlice text);
+ErrCode app_e2ee_send_dm_action(AppState *state, const DirChannel *channel, uint64_t client_nonce,
+                                ProtoMsgKind kind, uint64_t parent_id, uint64_t target_message_id,
+                                bool broadcast, StrSlice text);
 ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, const Attachment *att,
                                  uint8_t *out_env, size_t out_cap, size_t *out_len);
 bool app_e2ee_dm_safety_number(const AppState *state, uint64_t peer_user_id,
@@ -639,12 +739,18 @@ void app_group_on_sender_key(AppState *state, const NetEvent *evt);
 void app_group_on_member_left(AppState *state, const NetEvent *evt);
 void app_group_on_connection_change(AppState *state, bool is_online);
 ErrCode app_group_send_text(AppState *state, const DirChannel *channel, uint64_t client_nonce, StrSlice text);
+ErrCode app_group_send_action(AppState *state, const DirChannel *channel, uint64_t client_nonce,
+                              ProtoMsgKind kind, uint64_t parent_id, uint64_t target_message_id,
+                              bool broadcast, StrSlice text);
 ErrCode app_group_seal_attachment(AppState *state, const DirChannel *channel, const Attachment *att,
                                   uint8_t *out_env, size_t out_cap, size_t *out_len);
 // Decrypts one group envelope into `plain`. On failure *out_fallback says
 // what to show instead (never NULL then).
 ErrCode app_group_open(AppState *state, const DirChannel *channel, uint64_t author_id, ByteSlice envelope,
                        uint8_t *plain, size_t plain_cap, size_t *out_len, const char **out_fallback);
+ErrCode app_group_open_ex(AppState *state, const DirChannel *channel, uint64_t author_id,
+                          ProtoMsgKind msg_kind, uint64_t target_message_id, ByteSlice envelope,
+                          uint8_t *plain, size_t plain_cap, size_t *out_len, const char **out_fallback);
 // Leave the active channel / remove a member from it (creator only; the hub decides).
 void app_group_leave_active(AppState *state);
 void app_group_kick(AppState *state, uint64_t user_id);
@@ -665,5 +771,23 @@ void app_prefs_set_zoom(AppState *state, uint32_t zoom_pct);
 void app_prefs_step_zoom(AppState *state, int32_t delta_pct);
 void app_prefs_set_density(AppState *state, UiDensity density);
 void app_prefs_toggle_reduced_motion(AppState *state);
+void app_prefs_toggle_link_unfurling(AppState *state);
+
+// Part 12: Threads, Edit/Delete, Drafts, Offline Outbox, Links & Unfurling.
+void app_thread_open(AppState *state, uint64_t channel_id, uint64_t root_id);
+void app_thread_close(AppState *state);
+void app_threads_view_open(AppState *state);
+void app_edit_begin(AppState *state, uint64_t message_id);
+void app_edit_begin_last_own(AppState *state);
+void app_edit_cancel(AppState *state);
+void app_delete_message(AppState *state, uint64_t message_id);
+void app_draft_save_active(AppState *state);
+bool app_channel_has_draft_or_outbox(const AppState *state, uint64_t channel_id);
+void app_outbox_flush(AppState *state);
+const AppUnfurlEntry *app_unfurl_lookup(const AppState *state, StrSlice url);
+void app_unfurl_request(AppState *state, StrSlice url);
+void app_open_link(AppState *state, StrSlice url);
+void app_copy_code_block(AppState *state, StrSlice code);
+void app_send_thread_input(AppState *state);
 
 #endif

@@ -156,7 +156,10 @@ typedef enum {
     FONT_ID_TITLE = 3,       // Bold, large: the welcome screen's headline.
     FONT_ID_HEADING = 4,     // Bold: the welcome screen's form title.
     FONT_ID_SMALL_BOLD = 5,  // Bold at FONT_SIZE_SMALL: buttons, badges, card headings.
-    FONT_ID_COUNT = 6,
+    FONT_ID_ITALIC = 6,      // Part 12: italic body text.
+    FONT_ID_BOLD_ITALIC = 7, // Part 12: bold italic body text.
+    FONT_ID_MONO = 8,        // Part 12: monospace inline code and fenced code blocks.
+    FONT_ID_COUNT = 9,
 } FontId;
 
 #define FONT_SIZE_BODY    15

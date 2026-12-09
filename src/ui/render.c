@@ -1,5 +1,6 @@
 #include "ui/render.h"
 
+#include "ui/syntax_hl.h"
 #include "ui/theme.h"
 
 // Emoji and emote quads are batched (glyph_atlas.h). Anything that could
@@ -184,6 +185,58 @@ static void render_emoji(RenderCtx *ctx, StrSlice cluster, SDL_FRect dst, Clay_C
     }
 }
 
+static uint16_t render_rich_font(uint16_t base_font, const RichRun *run) {
+    if (run->kind == RICH_RUN_CODE_TOKEN || (run->style_flags & RICH_STYLE_INLINE_CODE) != 0u) {
+        return FONT_ID_MONO;
+    }
+    bool bold = (run->style_flags & RICH_STYLE_BOLD) != 0u;
+    bool italic = (run->style_flags & RICH_STYLE_ITALIC) != 0u;
+    if (bold && italic) {
+        return FONT_ID_BOLD_ITALIC;
+    }
+    if (bold) {
+        return FONT_ID_BOLD;
+    }
+    if (italic) {
+        return FONT_ID_ITALIC;
+    }
+    return base_font;
+}
+
+static void render_rich_blocks(RenderCtx *ctx, const RichLayout *layout, float ox, float oy) {
+    if (layout->block_count == 0) {
+        return;
+    }
+    float d = ctx->density;
+    const UiTheme *theme = ui_theme_active();
+    for (size_t i = 0; i < layout->block_count; i++) {
+        const RichBlock *b = &layout->blocks[i];
+        glyph_atlas_flush(ctx->atlas);
+        if (b->is_quote) {
+            SDL_FRect bar = {ox + b->x * d, oy + b->y * d, b->w * d, b->h * d};
+            render_rounded_rect(ctx->renderer, bar, 1.5f * d, theme->focus_border);
+            continue;
+        }
+        SDL_FRect card = {ox + b->x * d, oy + b->y * d, b->w * d, b->h * d};
+        render_rounded_rect(ctx->renderer, card, 6.0f * d, theme->code_bg);
+        // Header divider line inside code block
+        SDL_FRect div = {card.x, card.y + 24.0f * d, card.w, 1.0f * d};
+        render_set_color(ctx->renderer, theme->divider);
+        SDL_RenderFillRect(ctx->renderer, &div);
+        // Language tag
+        if (b->lang_label.len > 0) {
+            ui_text_draw_px(ctx->text, FONT_ID_SMALL_BOLD, b->lang_label, theme->text_dim,
+                            card.x + 10.0f * d, card.y + 5.0f * d);
+        }
+        // Copy code button pill
+        glyph_atlas_flush(ctx->atlas);
+        SDL_FRect btn = {ox + b->copy_x * d, oy + b->copy_y * d, b->copy_w * d, b->copy_h * d};
+        render_rounded_rect(ctx->renderer, btn, 4.0f * d, theme->button_quiet);
+        ui_text_draw_px(ctx->text, FONT_ID_SMALL, str_from_cstr("Copy"), theme->text,
+                        btn.x + 10.0f * d, btn.y + 2.0f * d);
+    }
+}
+
 // One run of a rich layout; (ox, oy) is the layout origin in pixels.
 static void render_rich_run(RenderCtx *ctx, const UiCustom *custom, const RichRun *run, float ox, float oy,
                             uint16_t font_id, Clay_Color color) {
@@ -191,10 +244,37 @@ static void render_rich_run(RenderCtx *ctx, const UiCustom *custom, const RichRu
     if (run->kind == RICH_RUN_SPACE) {
         return;
     }
-    if (run->kind == RICH_RUN_TEXT) {
-        float text_h = ui_text_line_height_pt(ctx->text, font_id);
+    if (run->kind == RICH_RUN_TEXT || run->kind == RICH_RUN_LINK || run->kind == RICH_RUN_CODE_TOKEN) {
+        uint16_t run_font = render_rich_font(font_id, run);
+        float text_h = ui_text_line_height_pt(ctx->text, run_font);
         float y = run->y + (run->line_h - text_h) / 2.0f;
-        ui_text_draw_px(ctx->text, font_id, run->text, color, ox + run->x * d, oy + y * d);
+        Clay_Color draw_color = color;
+        if (run->kind == RICH_RUN_CODE_TOKEN) {
+            draw_color = syntax_hl_color((SyntaxTokenKind)run->syntax_kind, ui_theme_active());
+        } else if (run->kind == RICH_RUN_LINK) {
+            draw_color = THEME_LINK;
+        } else if ((run->style_flags & RICH_STYLE_QUOTE) != 0u) {
+            draw_color = THEME_TEXT_DIM;
+        }
+        if ((run->style_flags & RICH_STYLE_INLINE_CODE) != 0u) {
+            glyph_atlas_flush(ctx->atlas);
+            SDL_FRect pill = {ox + (run->x - 2.0f) * d, oy + (run->y + 1.0f) * d,
+                              (run->w + 4.0f) * d, (run->line_h - 2.0f) * d};
+            render_rounded_rect(ctx->renderer, pill, 3.0f * d, THEME_CODE_BG);
+        }
+        ui_text_draw_px(ctx->text, run_font, run->text, draw_color, ox + run->x * d, oy + y * d);
+        if (run->kind == RICH_RUN_LINK) {
+            glyph_atlas_flush(ctx->atlas);
+            SDL_FRect ul = {ox + run->x * d, oy + (y + text_h - 1.5f) * d, run->w * d, 1.0f * d};
+            render_set_color(ctx->renderer, draw_color);
+            SDL_RenderFillRect(ctx->renderer, &ul);
+        }
+        if ((run->style_flags & RICH_STYLE_STRIKE) != 0u) {
+            glyph_atlas_flush(ctx->atlas);
+            SDL_FRect st = {ox + run->x * d, oy + (y + text_h * 0.52f) * d, run->w * d, 1.2f * d};
+            render_set_color(ctx->renderer, draw_color);
+            SDL_RenderFillRect(ctx->renderer, &st);
+        }
         return;
     }
     float side = run->glyph_h;
@@ -242,6 +322,7 @@ static void render_rich_selection(RenderCtx *ctx, const RichLayout *layout, StrS
 
 static void render_rich_layout(RenderCtx *ctx, const UiCustom *custom, const RichLayout *layout, float ox,
                                float oy, uint16_t font_id, Clay_Color color) {
+    render_rich_blocks(ctx, layout, ox, oy);
     for (size_t i = 0; i < layout->count; i++) {
         render_rich_run(ctx, custom, &layout->runs[i], ox, oy, font_id, color);
     }
@@ -263,15 +344,27 @@ static void render_glyph(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) 
     render_emoji(ctx, cluster, box, THEME_TEXT);
 }
 
-// Draws text with a caret, scrolling horizontally so the caret stays visible.
+// Draws text with a caret, scrolling horizontally (and vertically for multi-line)
+// so the caret stays visible.
 static void render_input_line(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     const RichLayout *layout = custom->data.input_line.layout;
     float d = ctx->density;
-    float line_h = ui_text_line_height_pt(ctx->text, FONT_ID_BODY) * d;
+    float line_h_pt = ui_text_line_height_pt(ctx->text, FONT_ID_BODY);
+    float line_h = line_h_pt * d;
     float caret_x = custom->data.input_line.caret_x * d;
     float caret_w = THEME_CURSOR_WIDTH * d;
-    float scroll = render_input_scroll(custom->data.input_line.caret_x, THEME_CURSOR_WIDTH, box.w / d) * d;
-    float y = box.y + (box.h - line_h) / 2.0f;
+    float scroll_x = render_input_scroll(custom->data.input_line.caret_x, THEME_CURSOR_WIDTH, box.w / d) * d;
+    float scroll_y = 0.0f;
+    float base_y = box.y + (box.h - line_h) / 2.0f;
+    if (custom->data.input_line.multiline) {
+        float top_pad = 8.0f * d;
+        float avail_h_pt = (box.h - 2.0f * top_pad) / d;
+        if (avail_h_pt < line_h_pt) {
+            avail_h_pt = line_h_pt;
+        }
+        scroll_y = render_input_scroll_y(custom->data.input_line.caret_y, line_h_pt, avail_h_pt) * d;
+        base_y = box.y + top_pad - scroll_y;
+    }
 
     glyph_atlas_flush(ctx->atlas);
     SDL_Rect previous_clip = {0};
@@ -281,17 +374,22 @@ static void render_input_line(RenderCtx *ctx, SDL_FRect box, const UiCustom *cus
     SDL_SetRenderClipRect(ctx->renderer, &clip);
 
     if (layout != NULL) {
-        float layout_y = box.y + (box.h - layout->height * d) / 2.0f;
+        float layout_y = custom->data.input_line.multiline
+                             ? base_y
+                             : (box.y + (box.h - layout->height * d) / 2.0f);
         render_rich_selection(ctx, layout, custom->data.input_line.text, custom->data.input_line.sel_start,
-                              custom->data.input_line.sel_end, box.x - scroll, layout_y);
-        render_rich_layout(ctx, custom, layout, box.x - scroll, layout_y, FONT_ID_BODY, THEME_TEXT);
+                              custom->data.input_line.sel_end, box.x - scroll_x, layout_y);
+        render_rich_layout(ctx, custom, layout, box.x - scroll_x, layout_y, FONT_ID_BODY, THEME_TEXT);
     } else {
         Clay_Color color = custom->data.input_line.is_placeholder ? THEME_TEXT_DIM : THEME_TEXT;
-        ui_text_draw_px(ctx->text, FONT_ID_BODY, custom->data.input_line.text, color, box.x, y);
+        ui_text_draw_px(ctx->text, FONT_ID_BODY, custom->data.input_line.text, color, box.x, base_y);
     }
     glyph_atlas_flush(ctx->atlas);
     if (custom->data.input_line.has_focus) {
-        SDL_FRect caret = {box.x + caret_x - scroll, y, caret_w, line_h};
+        float caret_draw_y = custom->data.input_line.multiline
+                                 ? (base_y + custom->data.input_line.caret_y * d)
+                                 : base_y;
+        SDL_FRect caret = {box.x + caret_x - scroll_x, caret_draw_y, caret_w, line_h};
         render_set_color(ctx->renderer, THEME_CURSOR);
         SDL_RenderFillRect(ctx->renderer, &caret);
     }

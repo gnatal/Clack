@@ -23,6 +23,16 @@ static const char *const FALLBACK_CANDIDATES[] = {
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
 };
 
+// Monospace font for inline code and fenced code blocks (Part 12).
+static const char *const MONO_CANDIDATES[] = {
+    "/System/Library/Fonts/SFNSMono.ttf",
+    "/System/Library/Fonts/Menlo.ttc",
+    "/System/Library/Fonts/Monaco.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "C:/Windows/Fonts/consola.ttf",
+};
+
 // Direct-mapped cache of word widths (physical pixels). Keys are compared in
 // full; longer strings are measured every time.
 #define WIDTH_CACHE_SLOTS     8192u
@@ -70,15 +80,15 @@ static const char *ui_text_pick_existing(const char *const *candidates, size_t c
 }
 
 static ErrCode ui_font_open(UiFont *font, const char *path,
-                            float point_size, float density, bool is_bold) {
+                            float point_size, float density, TTF_FontStyleFlags style) {
     font->point_size = point_size;
     font->primary = TTF_OpenFont(path, point_size * density);
     if (font->primary == NULL) {
         LOG_ERROR("could not open font '%s': %s", path, SDL_GetError());
         return ERR_IO;
     }
-    if (is_bold) {
-        TTF_SetFontStyle(font->primary, TTF_STYLE_BOLD);
+    if (style != TTF_STYLE_NORMAL) {
+        TTF_SetFontStyle(font->primary, style);
     }
     return ERR_OK;
 }
@@ -159,21 +169,36 @@ ErrCode ui_text_create(SDL_Renderer *renderer, const char *font_path, float dens
     if (err != ERR_OK) {
         goto cleanup;
     }
-    err = ui_font_open(&text->fonts[FONT_ID_BODY], path, FONT_SIZE_BODY, density, false);
+    const char *mono = ui_text_pick_existing(MONO_CANDIDATES, SDL_arraysize(MONO_CANDIDATES));
+    if (mono == NULL) {
+        mono = path;
+    }
+    err = ui_font_open(&text->fonts[FONT_ID_BODY], path, FONT_SIZE_BODY, density, TTF_STYLE_NORMAL);
     if (err == ERR_OK) {
-        err = ui_font_open(&text->fonts[FONT_ID_BOLD], path, FONT_SIZE_BODY, density, true);
+        err = ui_font_open(&text->fonts[FONT_ID_BOLD], path, FONT_SIZE_BODY, density, TTF_STYLE_BOLD);
     }
     if (err == ERR_OK) {
-        err = ui_font_open(&text->fonts[FONT_ID_SMALL], path, FONT_SIZE_SMALL, density, false);
+        err = ui_font_open(&text->fonts[FONT_ID_SMALL], path, FONT_SIZE_SMALL, density, TTF_STYLE_NORMAL);
     }
     if (err == ERR_OK) {
-        err = ui_font_open(&text->fonts[FONT_ID_TITLE], path, FONT_SIZE_TITLE, density, true);
+        err = ui_font_open(&text->fonts[FONT_ID_TITLE], path, FONT_SIZE_TITLE, density, TTF_STYLE_BOLD);
     }
     if (err == ERR_OK) {
-        err = ui_font_open(&text->fonts[FONT_ID_HEADING], path, FONT_SIZE_HEADING, density, true);
+        err = ui_font_open(&text->fonts[FONT_ID_HEADING], path, FONT_SIZE_HEADING, density, TTF_STYLE_BOLD);
     }
     if (err == ERR_OK) {
-        err = ui_font_open(&text->fonts[FONT_ID_SMALL_BOLD], path, FONT_SIZE_SMALL, density, true);
+        err = ui_font_open(&text->fonts[FONT_ID_SMALL_BOLD], path, FONT_SIZE_SMALL, density, TTF_STYLE_BOLD);
+    }
+    if (err == ERR_OK) {
+        err = ui_font_open(&text->fonts[FONT_ID_ITALIC], path, FONT_SIZE_BODY, density, TTF_STYLE_ITALIC);
+    }
+    if (err == ERR_OK) {
+        err = ui_font_open(&text->fonts[FONT_ID_BOLD_ITALIC], path, FONT_SIZE_BODY, density,
+                           TTF_STYLE_BOLD | TTF_STYLE_ITALIC);
+    }
+    if (err == ERR_OK) {
+        err = ui_font_open(&text->fonts[FONT_ID_MONO], mono, FONT_SIZE_BODY - 1.0f, density,
+                           TTF_STYLE_NORMAL);
     }
     LOG_INFO("using font %s", path);
 

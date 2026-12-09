@@ -437,6 +437,51 @@ static ErrCode hub_handle_publish_identity(Hub *hub, HubConn *conn, const Packet
     return ERR_OK;
 }
 
+static ErrCode hub_validate_e2ee_action(Hub *hub, HubConn *conn, const Packet *p, uint64_t author_id,
+                                        bool *out_allowed) {
+    *out_allowed = false;
+    uint64_t channel_id = p->data.send_e2ee.channel_id;
+    switch (p->data.send_e2ee.msg_kind) {
+    case PROTO_MSG_POST:
+        if (p->data.send_e2ee.parent_id != 0) {
+            bool found = false;
+            SdbMessageMeta parent = {0};
+            ErrCode err = sdb_get_message_meta(hub->db, p->data.send_e2ee.parent_id, &found, &parent);
+            if (err != ERR_OK) {
+                return err;
+            }
+            // Single-level threads: parent must exist in this channel, be a root POST, and not deleted.
+            if (!found || parent.channel_id != channel_id || parent.msg_kind != PROTO_MSG_POST ||
+                parent.parent_id != 0 || parent.deleted) {
+                hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
+                return ERR_OK;
+            }
+        }
+        *out_allowed = true;
+        return ERR_OK;
+    case PROTO_MSG_EDIT:
+    case PROTO_MSG_DELETE: {
+        bool found = false;
+        SdbMessageMeta target = {0};
+        ErrCode err = sdb_get_message_meta(hub->db, p->data.send_e2ee.target_message_id, &found, &target);
+        if (err != ERR_OK) {
+            return err;
+        }
+        // Strictly author-only: only the original message author may edit or delete it.
+        bool is_edit = (p->data.send_e2ee.msg_kind == PROTO_MSG_EDIT);
+        if (!found || target.channel_id != channel_id || target.msg_kind != PROTO_MSG_POST ||
+            target.author_id != author_id || (is_edit && target.deleted)) {
+            hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
+            return ERR_OK;
+        }
+        *out_allowed = true;
+        return ERR_OK;
+    }
+    }
+    hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
+    return ERR_OK;
+}
+
 static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t channel_id = p->data.send_e2ee.channel_id;
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
@@ -448,11 +493,15 @@ static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
         return ERR_OK;
     }
     uint64_t author_id = hub->users[conn->user_index].id;
+    bool allowed = false;
+    ErrCode err = hub_validate_e2ee_action(hub, conn, p, author_id, &allowed);
+    if (err != ERR_OK || !allowed) {
+        return err;
+    }
     if (p->data.send_e2ee.has_blob) {
         bool is_owned = false;
         uint64_t size = 0;
-        ErrCode err = sdb_blob_owned(hub->db, p->data.send_e2ee.blob_sha256, author_id,
-                                     &is_owned, &size);
+        err = sdb_blob_owned(hub->db, p->data.send_e2ee.blob_sha256, author_id, &is_owned, &size);
         if (err != ERR_OK) {
             return err;
         }
@@ -470,6 +519,10 @@ static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
     msg.data.e2ee_message.channel_id = channel_id;
     msg.data.e2ee_message.author_id = author_id;
     msg.data.e2ee_message.sent_at_ms = sent_at;
+    msg.data.e2ee_message.msg_kind = p->data.send_e2ee.msg_kind;
+    msg.data.e2ee_message.parent_id = p->data.send_e2ee.parent_id;
+    msg.data.e2ee_message.target_message_id = p->data.send_e2ee.target_message_id;
+    msg.data.e2ee_message.broadcast_to_channel = p->data.send_e2ee.broadcast_to_channel;
     msg.data.e2ee_message.has_blob = p->data.send_e2ee.has_blob;
     if (p->data.send_e2ee.has_blob) {
         memcpy(msg.data.e2ee_message.blob_sha256, p->data.send_e2ee.blob_sha256,
@@ -479,7 +532,7 @@ static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
     msg.data.e2ee_message.ciphertext = p->data.send_e2ee.ciphertext;
 
     size_t encoded_len = 0;
-    ErrCode err = proto_packet_encode(&msg, hub->fanout_buf, PROTO_MAX_PACKET_BYTES, &encoded_len);
+    err = proto_packet_encode(&msg, hub->fanout_buf, PROTO_MAX_PACKET_BYTES, &encoded_len);
     if (err != ERR_OK) {
         return err;
     }
@@ -491,6 +544,27 @@ static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
     ByteSlice payload = bytes_make(hub->fanout_buf, encoded_len);
     err = seglog_append(hub->seglog, channel_id, next_id, author_id, sent_at,
                         (uint8_t)PACKET_E2EE_MESSAGE, (uint8_t)PROTO_FLAG_E2EE, payload);
+    if (err != ERR_OK) {
+        return err;
+    }
+    SdbMessageMeta meta = {
+        .message_id = next_id,
+        .channel_id = channel_id,
+        .author_id = author_id,
+        .msg_kind = (uint8_t)p->data.send_e2ee.msg_kind,
+        .parent_id = p->data.send_e2ee.parent_id,
+        .target_message_id = p->data.send_e2ee.target_message_id,
+        .broadcast_to_channel = p->data.send_e2ee.broadcast_to_channel,
+    };
+    err = sdb_record_message_meta(hub->db, &meta);
+    if (err == ERR_OK && p->data.send_e2ee.msg_kind == PROTO_MSG_POST &&
+        p->data.send_e2ee.parent_id != 0) {
+        err = sdb_bump_thread_reply(hub->db, p->data.send_e2ee.parent_id, sent_at);
+    } else if (err == ERR_OK && p->data.send_e2ee.msg_kind == PROTO_MSG_EDIT) {
+        err = sdb_mark_message_edited(hub->db, p->data.send_e2ee.target_message_id, sent_at);
+    } else if (err == ERR_OK && p->data.send_e2ee.msg_kind == PROTO_MSG_DELETE) {
+        err = sdb_mark_message_deleted(hub->db, p->data.send_e2ee.target_message_id);
+    }
     if (err != ERR_OK) {
         return err;
     }
@@ -609,6 +683,7 @@ ErrCode hub_persist_and_fan_out_message(Hub *hub, HubConn *sender, int32_t chann
 }
 
 typedef struct {
+    Hub *hub;
     HubConn *conn;
     size_t budget_bytes;
     size_t used_bytes;
@@ -619,6 +694,15 @@ typedef struct {
 
 static bool hub_sync_seg_visit(const SegRecordView *rec, void *userdata) {
     SyncPage *page = userdata;
+    // Part 12: never serve ciphertext for deleted messages (or edits to them).
+    if (rec->opcode == (uint8_t)PACKET_E2EE_MESSAGE) {
+        bool redacted = false;
+        if (sdb_record_is_redacted(page->hub->db, rec->message_id, &redacted) == ERR_OK &&
+            redacted) {
+            page->last_id = rec->message_id;
+            return true;
+        }
+    }
     size_t wire = PROTO_FRAME_HEADER_BYTES + rec->payload.len + CRYPTO_STREAM_ABYTES;
     if (page->sent >= HUB_SYNC_PAGE_MESSAGES || page->used_bytes + wire > page->budget_bytes) {
         page->has_more = true;
@@ -656,7 +740,7 @@ static ErrCode hub_handle_sync(Hub *hub, HubConn *conn, const Packet *p) {
     }
     // Hold live messages back until this sync completes (ordering guarantee).
     hub_bit_set(conn->synced_bits, (uint32_t)ch, false);
-    SyncPage page = {.conn = conn, .budget_bytes = hub_sync_budget(conn),
+    SyncPage page = {.hub = hub, .conn = conn, .budget_bytes = hub_sync_budget(conn),
                      .last_id = p->data.sync.after_id};
     // One extra record tells us whether more remain after a full page.
     ErrCode err = seglog_visit_after(hub->seglog, channel_id, p->data.sync.after_id,

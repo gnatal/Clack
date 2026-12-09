@@ -99,11 +99,39 @@ typedef struct {
     uint64_t channel_id;
     uint64_t author_id;
     StrSlice author_name;  // From the users table; empty if unknown.
-    StrSlice body;         // May be empty only when has_attachment.
+    StrSlice body;         // May be empty when has_attachment or is_deleted.
     int64_t sent_at_ms;
     bool has_attachment;
     Attachment attachment;
+    // Part 12 (protocol v11): threads, edits, and tombstones.
+    uint64_t parent_id;          // 0 = top-level; non-zero = thread reply.
+    bool broadcast_to_channel;   // Thread reply also shown in main channel feed.
+    uint32_t reply_count;        // Direct replies to this root message.
+    int64_t last_reply_at_ms;    // Timestamp of newest reply (0 when none).
+    int64_t edited_at_ms;        // 0 when never edited.
+    bool is_deleted;             // True = tombstone (body and FTS5 purged).
 } DbMessage;
+
+// Part 12: persisted composer draft per (channel_id, parent_id).
+typedef struct {
+    uint64_t channel_id;
+    uint64_t parent_id;  // 0 = channel composer; non-zero = thread composer.
+    StrSlice body;
+    int64_t updated_at_ms;
+} DbDraft;
+
+// Part 12: offline compose queue item persisted in encrypted local SQLite.
+typedef struct {
+    uint64_t id;
+    uint64_t channel_id;
+    uint64_t parent_id;
+    bool broadcast_to_channel;
+    uint8_t msg_kind;            // ProtoMsgKind (0=POST, 1=EDIT, 2=DELETE).
+    uint64_t target_message_id;
+    uint64_t client_nonce;
+    StrSlice body;
+    int64_t created_at_ms;
+} DbOutboxItem;
 
 // Which slice of a channel a page query returns.
 typedef enum {
@@ -156,6 +184,8 @@ typedef void (*DbMemberVisitor)(uint64_t channel_id, uint64_t user_id, void *use
 typedef void (*DbMessageVisitor)(const DbMessage *msg, void *userdata);
 typedef void (*DbEmoteVisitor)(const DbEmote *emote, void *userdata);
 typedef void (*DbReactionVisitor)(const DbReactionSummary *reaction, void *userdata);
+typedef void (*DbDraftVisitor)(const DbDraft *draft, void *userdata);
+typedef void (*DbOutboxVisitor)(const DbOutboxItem *item, void *userdata);
 
 // Opens (or creates) the database file, applies migrations and restricts the
 // file to the current user (it holds the session token). Plaintext: used by
@@ -245,6 +275,34 @@ ErrCode db_delete_sender_keys(DbContext *db, uint64_t channel_id, uint64_t sende
 // ERR_INVALID_ARG for an empty, oversized or non-UTF-8 query.
 ErrCode db_search_messages(DbContext *db, StrSlice query, uint32_t limit, DbMessageVisitor visit,
                            void *userdata);
+
+// --- Threads, edit/delete, drafts, and offline outbox (Part 12) ---
+// Updates body & edited_at_ms ONLY if author_id matches and not deleted.
+// Updates the FTS5 index immediately via trigger.
+ErrCode db_edit_message(DbContext *db, uint64_t message_id, uint64_t author_id, StrSlice new_body,
+                        int64_t edited_at_ms, bool *out_updated);
+// Replaces message with a deletion tombstone ONLY if author_id matches,
+// purging body & attachment plaintext from both `messages` and `messages_fts`.
+ErrCode db_delete_message(DbContext *db, uint64_t message_id, uint64_t author_id, bool *out_deleted);
+// Looks up a stored message's author_id and parent_id (for client-side edit/delete auth).
+ErrCode db_get_message_info(DbContext *db, uint64_t message_id, bool *out_found,
+                            uint64_t *out_author_id, uint64_t *out_parent_id, bool *out_deleted);
+// Loads a root message and its thread replies in ascending id order.
+ErrCode db_load_thread_replies(DbContext *db, uint64_t channel_id, uint64_t parent_id,
+                               uint32_t limit, DbMessageVisitor visit, void *userdata);
+// Loads root messages of threads the user started, replied to, or followed,
+// ordered by latest reply descending.
+ErrCode db_load_threads(DbContext *db, uint64_t self_user_id, uint32_t limit,
+                        DbMessageVisitor visit, void *userdata);
+ErrCode db_follow_thread(DbContext *db, uint64_t channel_id, uint64_t parent_id, bool follow);
+// Saves (or deletes when body.len == 0) a per-channel / per-thread draft.
+ErrCode db_save_draft(DbContext *db, uint64_t channel_id, uint64_t parent_id, StrSlice body,
+                      int64_t updated_at_ms);
+ErrCode db_load_drafts(DbContext *db, DbDraftVisitor visit, void *userdata);
+// Persists an offline composed message for deterministic FIFO flush on reconnect.
+ErrCode db_outbox_enqueue(DbContext *db, const DbOutboxItem *item, uint64_t *out_id);
+ErrCode db_outbox_load(DbContext *db, DbOutboxVisitor visit, void *userdata);
+ErrCode db_outbox_remove(DbContext *db, uint64_t client_nonce);
 
 // --- Session ---
 // ERR_NOT_FOUND when the file has no session yet.

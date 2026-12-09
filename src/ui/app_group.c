@@ -330,33 +330,48 @@ static ErrCode app_group_prepare_send(AppState *state, const DirChannel *channel
 // Sending
 // ===========================================================================
 
-static ErrCode app_group_seal_payload(AppState *state, const DirChannel *channel, uint64_t msg_id,
-                                      ByteSlice inner, uint8_t *out, size_t cap, size_t *out_len) {
+static ErrCode app_group_seal_payload_v2(AppState *state, const DirChannel *channel, uint64_t msg_id,
+                                         E2eeMsgKind kind, uint64_t target_message_id,
+                                         ByteSlice inner, uint8_t *out, size_t cap, size_t *out_len) {
     AppOwnSenderKey *own = NULL;
     ErrCode err = app_group_prepare_send(state, channel, &own);
     if (err != ERR_OK) {
         return err;
     }
-    return sk_group_seal(&state->e2ee.identity, &own->chain, channel->id, state->self_user_id,
-                         (msg_id != 0u) ? msg_id : 1u, app_group_clock_ms(), inner, out, cap, out_len);
+    return sk_group_seal_v2(&state->e2ee.identity, &own->chain, channel->id, state->self_user_id,
+                            (msg_id != 0u) ? msg_id : 1u, app_group_clock_ms(), kind,
+                            target_message_id, inner, out, cap, out_len);
 }
 
-ErrCode app_group_send_text(AppState *state, const DirChannel *channel, uint64_t client_nonce, StrSlice text) {
+ErrCode app_group_send_action(AppState *state, const DirChannel *channel, uint64_t client_nonce,
+                              ProtoMsgKind kind, uint64_t parent_id, uint64_t target_message_id,
+                              bool broadcast, StrSlice text) {
     uint8_t *inner = malloc(E2EE_MAX_INNER_PAYLOAD);
     uint8_t *envelope = malloc(SK_MAX_ENVELOPE_BYTES);
     ErrCode err = (inner == NULL || envelope == NULL) ? ERR_OUT_OF_MEMORY : ERR_OK;
     size_t inner_len = 0;
     size_t env_len = 0;
     if (err == ERR_OK) {
-        err = e2ee_dm_payload_encode(text, NULL, inner, E2EE_MAX_INNER_PAYLOAD, &inner_len);
+        E2eePayloadInput in = {
+            .kind = (E2eeMsgKind)kind,
+            .parent_id = parent_id,
+            .broadcast_to_channel = broadcast,
+            .target_message_id = target_message_id,
+            .text = text,
+            .attachment = NULL,
+        };
+        err = e2ee_payload_encode_v2(&in, inner, E2EE_MAX_INNER_PAYLOAD, &inner_len);
     }
     if (err == ERR_OK) {
-        err = app_group_seal_payload(state, channel, client_nonce, bytes_make(inner, inner_len), envelope,
-                                     SK_MAX_ENVELOPE_BYTES, &env_len);
+        err = app_group_seal_payload_v2(state, channel, client_nonce, (E2eeMsgKind)kind,
+                                        target_message_id, bytes_make(inner, inner_len), envelope,
+                                        SK_MAX_ENVELOPE_BYTES, &env_len);
     }
     NetCommand cmd = {0};
     if (err == ERR_OK) {
-        err = net_command_make_send_e2ee(channel->id, client_nonce, bytes_make(envelope, env_len), &cmd);
+        err = net_command_make_send_e2ee_ex(channel->id, client_nonce, kind, parent_id,
+                                            target_message_id, broadcast,
+                                            bytes_make(envelope, env_len), &cmd);
     }
     if (err == ERR_OK) {
         err = transport_send(state->transport, &cmd);
@@ -372,6 +387,10 @@ ErrCode app_group_send_text(AppState *state, const DirChannel *channel, uint64_t
     return err;
 }
 
+ErrCode app_group_send_text(AppState *state, const DirChannel *channel, uint64_t client_nonce, StrSlice text) {
+    return app_group_send_action(state, channel, client_nonce, PROTO_MSG_POST, 0, 0, false, text);
+}
+
 ErrCode app_group_seal_attachment(AppState *state, const DirChannel *channel, const Attachment *att,
                                   uint8_t *out_env, size_t out_cap, size_t *out_len) {
     uint8_t *inner = malloc(E2EE_MAX_INNER_PAYLOAD);
@@ -385,8 +404,8 @@ ErrCode app_group_seal_attachment(AppState *state, const DirChannel *channel, co
         crypto_random_bytes(id_bytes, sizeof(id_bytes));
         uint64_t msg_id = 0;
         memcpy(&msg_id, id_bytes, sizeof(msg_id));
-        err = app_group_seal_payload(state, channel, msg_id, bytes_make(inner, inner_len), out_env, out_cap,
-                                     out_len);
+        err = app_group_seal_payload_v2(state, channel, msg_id, E2EE_MSG_POST, 0,
+                                        bytes_make(inner, inner_len), out_env, out_cap, out_len);
     }
     crypto_wipe(inner, E2EE_MAX_INNER_PAYLOAD);
     free(inner);
@@ -415,8 +434,9 @@ static ErrCode app_group_author_bundle(const AppState *state, uint64_t author_id
     return ERR_OK;
 }
 
-ErrCode app_group_open(AppState *state, const DirChannel *channel, uint64_t author_id, ByteSlice envelope,
-                       uint8_t *plain, size_t plain_cap, size_t *out_len, const char **out_fallback) {
+ErrCode app_group_open_ex(AppState *state, const DirChannel *channel, uint64_t author_id,
+                          ProtoMsgKind msg_kind, uint64_t target_message_id, ByteSlice envelope,
+                          uint8_t *plain, size_t plain_cap, size_t *out_len, const char **out_fallback) {
     *out_fallback = "[Unable to decrypt E2EE message]";
     const E2eePublicBundle *bundle = NULL;
     ErrCode err = app_group_author_bundle(state, author_id, &bundle);
@@ -436,8 +456,8 @@ ErrCode app_group_open(AppState *state, const DirChannel *channel, uint64_t auth
                  (unsigned long long)author_id, (unsigned)epoch);
         return ERR_NOT_FOUND;
     }
-    err = sk_group_open(bundle, &receiver->rx, channel->id, author_id, envelope, app_group_clock_ms(),
-                        plain, plain_cap, out_len);
+    err = sk_group_open_v2(bundle, &receiver->rx, channel->id, author_id, (E2eeMsgKind)msg_kind,
+                           target_message_id, envelope, app_group_clock_ms(), plain, plain_cap, out_len);
     if (err != ERR_OK) {
         LOG_WARN("group message rejected (epoch %08x iteration %u): %s", (unsigned)epoch, (unsigned)iteration,
                  err_str(err));
@@ -446,6 +466,12 @@ ErrCode app_group_open(AppState *state, const DirChannel *channel, uint64_t auth
     app_group_persist_receiver(state, &receiver->rx);
     *out_fallback = NULL;
     return ERR_OK;
+}
+
+ErrCode app_group_open(AppState *state, const DirChannel *channel, uint64_t author_id, ByteSlice envelope,
+                       uint8_t *plain, size_t plain_cap, size_t *out_len, const char **out_fallback) {
+    return app_group_open_ex(state, channel, author_id, PROTO_MSG_POST, 0, envelope, plain, plain_cap,
+                             out_len, out_fallback);
 }
 
 void app_group_on_sender_key(AppState *state, const NetEvent *evt) {

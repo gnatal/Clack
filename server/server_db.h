@@ -234,4 +234,31 @@ ErrCode sdb_put_sender_key(ServerDb *db, uint64_t channel_id, uint64_t sender_id
 ErrCode sdb_next_sender_key(ServerDb *db, uint64_t recipient_id, uint64_t after_row_id, bool *out_found,
                             SdbSenderKey *out_key);
 
+// --- Part 12 (protocol v11): zero-knowledge message metadata ----------------
+// Tracks ONLY numeric IDs, timestamps, counts, and flags — never plaintext.
+typedef struct {
+    uint64_t message_id;
+    uint64_t channel_id;
+    uint64_t author_id;
+    uint8_t msg_kind;              // ProtoMsgKind: 0=POST, 1=EDIT, 2=DELETE
+    uint64_t parent_id;            // 0 = top-level; non-zero = thread reply
+    uint64_t target_message_id;    // non-zero for EDIT/DELETE
+    bool broadcast_to_channel;
+    uint32_t reply_count;
+    int64_t last_reply_at_ms;
+    int64_t edited_at_ms;
+    bool deleted;
+} SdbMessageMeta;
+
+ErrCode sdb_record_message_meta(ServerDb *db, const SdbMessageMeta *meta);
+ErrCode sdb_get_message_meta(ServerDb *db, uint64_t message_id, bool *out_found,
+                             SdbMessageMeta *out_meta);
+ErrCode sdb_bump_thread_reply(ServerDb *db, uint64_t parent_id, int64_t reply_at_ms);
+ErrCode sdb_mark_message_edited(ServerDb *db, uint64_t target_message_id, int64_t edited_at_ms);
+// Marks target_message_id deleted (and decrements parent's reply_count if it was a reply).
+ErrCode sdb_mark_message_deleted(ServerDb *db, uint64_t target_message_id);
+// True if `message_id` is a deleted POST or an EDIT targeting a deleted POST,
+// so the hub stops serving old ciphertext on sync.
+ErrCode sdb_record_is_redacted(ServerDb *db, uint64_t message_id, bool *out_redacted);
+
 #endif
