@@ -1,5 +1,7 @@
 #include "ui/components/modals.h"
 
+#include <string.h>
+
 #include "ui/clay_util.h"
 #include "ui/components/avatar.h"
 #include "ui/components/icon.h"
@@ -70,6 +72,20 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
                                            state->config.user_name);
         text.submit_label = str_from_cstr("Save");
         break;
+    case MODAL_SEARCH:
+        text.title = str_from_cstr("Search messages");
+        text.description = str_from_cstr("Searches the history stored on this computer. Nothing you type "
+                                         "here is sent to the server.");
+        text.placeholder = str_from_cstr("words to find");
+        break;
+    case MODAL_MEMBERS: {
+        const DirChannel *channel = app_active_channel(state);
+        text.title = ui_frame_format(frame, "Members of #%s", (channel != NULL) ? channel->name : "");
+        text.description = str_from_cstr("Messages here are end-to-end encrypted. When someone leaves or is "
+                                         "removed, everyone switches to new keys, so they cannot read what "
+                                         "follows. Only the channel's creator can remove people.");
+        break;
+    }
     case MODAL_CALL_DEVICES:
         text.title = str_from_cstr("Call Devices & Privacy");
         text.description = str_from_cstr("Choose microphone, speaker, and camera, or enable "
@@ -141,6 +157,8 @@ static const ModalField *modals_fields(const AppState *state) {
     case MODAL_NEW_DM:
     case MODAL_ADD_EMOTE:
     case MODAL_CALL_DEVICES:
+    case MODAL_SEARCH:
+    case MODAL_MEMBERS:
     case MODAL_NONE:    return NULL;
     }
     return NULL;
@@ -246,13 +264,116 @@ static void modals_call_devices(const AppState *state) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Part 10: search results and channel members
+// ---------------------------------------------------------------------------
+
+static void modals_list_row_text(StrSlice text, uint16_t font, Clay_Color color) {
+    CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({
+        .fontId = font,
+        .fontSize = FONT_SIZE_SMALL,
+        .textColor = color,
+        .wrapMode = CLAY_TEXT_WRAP_NONE,
+    }));
+}
+
+static void modals_search_hit(const AppState *state, uint32_t index, Arena *frame) {
+    const AppSearchHit *hit = &state->search.hits[index];
+    const DirChannel *channel = dir_find_channel(&state->dir, hit->channel_id);
+    bool is_selected = index == state->search.selected;
+    CLAY({
+        .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(MODAL_SEARCH_HIT_ID)), index),
+        .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                   .padding = {THEME_PAD_M, THEME_PAD_M, 6, 6}, .childGap = 2},
+        .backgroundColor = (is_selected || Clay_Hovered()) ? THEME_ROW_HOVER : THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        StrSlice where = (channel != NULL) ? ui_channel_title(state, channel, frame) : str_from_cstr("(gone)");
+        modals_list_row_text(ui_frame_format(frame, "%.*s  -  @%s", (int)where.len, where.ptr, hit->author),
+                             FONT_ID_BOLD, THEME_TEXT_DIM);
+        modals_list_row_text(str_from_cstr(hit->snippet), FONT_ID_SMALL, THEME_TEXT);
+    }
+}
+
+#define MODALS_SEARCH_SHOWN 8u  // Rows that fit the dialog; arrows move within them.
+
+static void modals_search_results(const AppState *state, Arena *frame) {
+    const AppSearch *search = &state->search;
+    if (search->is_pending && search->hit_count == 0) {
+        modals_small(str_from_cstr("Searching..."), THEME_TEXT_DIM);
+    } else if (search->has_failed) {
+        modals_small(str_from_cstr("Search failed."), THEME_STATUS_ERROR);
+    } else if (search->hit_count == 0 && search->last_query_len > 0) {
+        modals_small(str_from_cstr("No messages found."), THEME_TEXT_DIM);
+    }
+    uint32_t first = (search->selected >= MODALS_SEARCH_SHOWN) ? search->selected + 1u - MODALS_SEARCH_SHOWN : 0u;
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                     .childGap = 4}}) {
+        for (uint32_t i = first; i < search->hit_count && i < first + MODALS_SEARCH_SHOWN; i++) {
+            modals_search_hit(state, i, frame);
+        }
+    }
+}
+
+static void modals_member_row(const AppState *state, uint64_t user_id, uint32_t position, Arena *frame) {
+    const DirUser *user = dir_find_user(&state->dir, user_id);
+    bool is_self = user_id == state->self_user_id;
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = THEME_PAD_S,
+                     .padding = {THEME_PAD_M, THEME_PAD_S, 4, 4},
+                     .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+          .backgroundColor = THEME_INPUT_BG,
+          .cornerRadius = CLAY_CORNER_RADIUS(6)}) {
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
+            StrSlice label = (user != NULL) ? ui_frame_format(frame, "%s  @%s%s", dir_user_label(user), user->name,
+                                                              is_self ? "  (you)" : "")
+                                            : str_from_cstr("unknown user");
+            modals_list_row_text(label, FONT_ID_SMALL, THEME_TEXT);
+        }
+        if (!is_self) {
+            CLAY({
+                .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(MODAL_MEMBER_REMOVE_ID)), position),
+                .layout = {.padding = {THEME_PAD_S, THEME_PAD_S, 3, 3}},
+                .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_BUTTON_QUIET,
+                .cornerRadius = CLAY_CORNER_RADIUS(5),
+            }) {
+                modals_list_row_text(str_from_cstr("Remove"), FONT_ID_BOLD, THEME_TEXT);
+            }
+        }
+    }
+}
+
+#define MODALS_MEMBERS_SHOWN 12u
+
+static void modals_members(const AppState *state, Arena *frame) {
+    const DirChannel *channel = app_active_channel(state);
+    if (channel == NULL) {
+        return;
+    }
+    size_t first = 0;
+    size_t count = dir_channel_members(&state->dir, channel->id, &first);
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                     .childGap = 4}}) {
+        for (size_t i = 0; i < count && i < MODALS_MEMBERS_SHOWN; i++) {
+            modals_member_row(state, state->dir.members[first + i].user_id, (uint32_t)i, frame);
+        }
+    }
+    if (count > MODALS_MEMBERS_SHOWN) {
+        modals_small(ui_frame_format(frame, "and %zu more", count - MODALS_MEMBERS_SHOWN), THEME_TEXT_DIM);
+    }
+}
+
 static void modals_buttons(const AppState *state, const ModalText *text, bool is_busy) {
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = THEME_PAD_S}}) {
         if (state->modal == MODAL_PROFILE) {
             modals_button(MODAL_SIGN_OUT_ID, str_from_cstr("Sign out"), false);
         }
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
-        if (state->modal == MODAL_CALL_DEVICES) {
+        const DirChannel *channel = app_active_channel(state);
+        bool can_leave = channel != NULL && channel->dm_peer_id == 0 && strcmp(channel->name, "general") != 0;
+        if (state->modal == MODAL_MEMBERS && can_leave) {
+            modals_button(MODAL_LEAVE_ID, str_from_cstr("Leave channel"), false);
+        }
+        if (state->modal == MODAL_CALL_DEVICES || state->modal == MODAL_SEARCH || state->modal == MODAL_MEMBERS) {
             modals_button(MODAL_CANCEL_ID, str_from_cstr("Close"), true);
         } else {
             modals_button(MODAL_CANCEL_ID, str_from_cstr("Cancel"), false);
@@ -298,6 +419,11 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
             modals_call_devices(state);
         }
         modals_text_fields(state, text, frame);
+        if (state->modal == MODAL_SEARCH) {
+            modals_search_results(state, frame);
+        } else if (state->modal == MODAL_MEMBERS) {
+            modals_members(state, frame);
+        }
         StrSlice status = modals_status(state, frame);
         if (status.len > 0) {
             modals_small(status, THEME_TEXT_DIM);

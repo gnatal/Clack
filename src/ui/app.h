@@ -11,6 +11,8 @@
 #include "core/profile.h"
 #include "crypto/auth.h"
 #include "crypto/e2ee.h"
+#include "crypto/page_cipher.h"
+#include "crypto/sender_keys.h"
 #include "media/call_engine.h"
 #include "media/player.h"
 #include "media/worker.h"
@@ -96,6 +98,8 @@ typedef enum {
     MODAL_SIGN_IN,    // The full-window welcome screen: sign in, create an account, reset.
     MODAL_PROFILE,    // Our display name, status, bio and avatar.
     MODAL_CALL_DEVICES,  // Microphone, speaker, webcam & Relay-Only privacy settings (Part 6).
+    MODAL_SEARCH,        // Local full-text search over every stored message (Part 10).
+    MODAL_MEMBERS,       // Channel members: leave, or remove someone (creator).
 } ModalKind;
 
 // Text fields a dialog can hold (the welcome screen's reset form has the most).
@@ -227,6 +231,61 @@ typedef struct {
     uint8_t sealed_identity[E2EE_SEALED_IDENTITY_BYTES];
 } AppE2ee;
 
+// Group channel E2EE (Part 10, app_group.c): Sender Keys.
+#define APP_GROUP_MAX_RECEIVERS 4096u  // Peer chains held in memory (~3 KiB each).
+// Per (channel, sender). Equal to the hub's mailbox depth
+// (HUB_SENDER_KEY_KEEP_EPOCHS) and DB_SENDER_KEEP_EPOCHS: the hub re-sends its
+// stored keys at every bootstrap, so a smaller client window would evict and
+// re-install the same epochs over and over.
+#define APP_GROUP_KEEP_EPOCHS   32u
+
+// Our outgoing chain in one channel and who already holds it. Not persisted:
+// every launch starts a new epoch (and so does any member leaving).
+typedef struct {
+    uint64_t channel_id;   // 0: free slot.
+    SkChain chain;         // SECRET. epoch 0: none yet (generate on next send).
+    uint64_t *recipients;  // Heap; user ids that were sent this epoch.
+    uint32_t recipient_count;
+    uint32_t recipient_cap;
+} AppOwnSenderKey;
+
+typedef struct {
+    SkReceiver rx;           // SECRET.
+    uint64_t installed_seq;  // Lower = older; the oldest epoch is evicted first.
+} AppGroupReceiver;
+
+typedef struct {
+    AppOwnSenderKey own[DIR_MAX_CHANNELS];
+    AppGroupReceiver *receivers;  // Heap.
+    uint32_t receiver_count;
+    uint32_t receiver_cap;
+    uint64_t next_install_seq;
+} AppGroup;
+
+// Local search (Part 10, app_search.c): Ctrl/Cmd+F.
+#define APP_SEARCH_MAX_HITS      50u
+#define APP_SEARCH_SNIPPET_BYTES 160u
+
+typedef struct {
+    uint64_t message_id;
+    uint64_t channel_id;
+    uint64_t author_id;
+    int64_t sent_at_ms;
+    char author[PROTO_MAX_NAME_BYTES + 1];
+    char snippet[APP_SEARCH_SNIPPET_BYTES];  // UTF-8, cut on a character boundary.
+} AppSearchHit;
+
+typedef struct {
+    uint32_t request_id;   // Newest request; older answers are dropped.
+    bool is_pending;
+    bool has_failed;
+    uint32_t hit_count;
+    AppSearchHit hits[APP_SEARCH_MAX_HITS];
+    uint32_t selected;     // Keyboard highlight.
+    char last_query[256 + 1];  // DB_SEARCH_MAX_QUERY: what the hits answer.
+    size_t last_query_len;
+} AppSearch;
+
 // Voice & video call state (Part 6, app_call.c).
 typedef struct {
     CallEngine *engine;
@@ -332,12 +391,20 @@ typedef struct {
 
     // E2EE identity & 1:1 DM encryption (Part 9, app_e2ee.c).
     AppE2ee e2ee;
+    // Group E2EE (Part 10, app_group.c) and local search (app_search.c).
+    AppGroup group;
+    AppSearch search;
+    // Ask the hub to re-send a page around this message once it is loaded.
+    uint64_t jump_to_message_id;
 
     FeedSelection selection;  // Text selected in the feed (app_input.c).
     bool is_input_dragging;      // Mouse held after pressing in the focused field.
 
     Transport *transport;
     Store *store;
+    // Part 10: seals every page of the local database (app_storage.c).
+    // SECRET. Must outlive the store thread, which uses it until store_stop.
+    PageCipherKey db_key;
     // Kept for restarting the network after a sign-in (app_auth.c).
     void (*wake_fn)(void *userdata);
     void *wake_userdata;
@@ -395,6 +462,8 @@ uint32_t app_modal_field_count(const AppState *state);
 __attribute__((format(printf, 2, 3)))
 void app_notice(AppState *state, const char *fmt, ...);
 void app_switch_channel(AppState *state, uint64_t channel_id);
+// Opens a channel scrolled to one message (a search result, Part 10).
+void app_jump_to_message(AppState *state, uint64_t channel_id, uint64_t message_id);
 // Shows the direct messages with a user, asking the hub to create them the
 // first time (our own id opens notes to self).
 void app_open_dm(AppState *state, uint64_t user_id);
@@ -541,5 +610,28 @@ ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, con
                                  uint8_t *out_env, size_t out_cap, size_t *out_len);
 bool app_e2ee_dm_safety_number(const AppState *state, uint64_t peer_user_id,
                                char out[E2EE_SAFETY_NUMBER_CHARS]);
+
+// Group E2EE (app_group.c, Part 10): Sender Keys distribution, ratchet, rotation.
+void app_group_shutdown(AppState *state);
+void app_group_on_sender_key(AppState *state, const NetEvent *evt);
+void app_group_on_member_left(AppState *state, const NetEvent *evt);
+void app_group_on_connection_change(AppState *state, bool is_online);
+ErrCode app_group_send_text(AppState *state, const DirChannel *channel, uint64_t client_nonce, StrSlice text);
+ErrCode app_group_seal_attachment(AppState *state, const DirChannel *channel, const Attachment *att,
+                                  uint8_t *out_env, size_t out_cap, size_t *out_len);
+// Decrypts one group envelope into `plain`. On failure *out_fallback says
+// what to show instead (never NULL then).
+ErrCode app_group_open(AppState *state, const DirChannel *channel, uint64_t author_id, ByteSlice envelope,
+                       uint8_t *plain, size_t plain_cap, size_t *out_len, const char **out_fallback);
+// Leave the active channel / remove a member from it (creator only; the hub decides).
+void app_group_leave_active(AppState *state);
+void app_group_kick(AppState *state, uint64_t user_id);
+
+// Search (app_search.c, Part 10).
+void app_search_open(AppState *state);
+// The query field changed: asks the store thread (never the network).
+void app_search_on_query_changed(AppState *state);
+void app_search_activate(AppState *state, uint32_t hit);
+bool app_search_handle_key(AppState *state, SDL_Keycode key);
 
 #endif

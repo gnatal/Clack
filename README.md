@@ -7,7 +7,22 @@ libsodium), built as an alternative to Electron chat apps.
 - **Source:** <https://github.com/gnatal/Clack>
 - **Issues:** <https://github.com/gnatal/Clack/issues>
 
-**Status:** Part 7 is done: fixed 24-byte little-endian binary framing
+**Status:** Part 10 is done: group channels are end-to-end encrypted with
+Sender Keys. Each member has a BLAKE2b hash ratchet; chain keys are handed out
+pairwise over the Part 9 X25519 keys, and every message key is wiped after use.
+Up to 64 skipped keys are kept for 24 h for out-of-order delivery. Every
+remaining member rotates to a fresh epoch when someone leaves or is kicked.
+The local cache is now encrypted page by page (XChaCha20-Poly1305 inside a
+custom SQLite VFS, key in the OS keychain), and an FTS5 index inside it powers
+**Cmd/Ctrl+F** search. Queries never leave the machine and answer in about
+1 ms over 100k messages. See
+[`documentation/sender_keys.md`](documentation/sender_keys.md).
+
+Part 9: an Ed25519 + X25519 identity per user, TOFU-pinned keys with safety
+numbers, and end-to-end encrypted DMs and attachments. See
+[`documentation/e2ee_protocol.md`](documentation/e2ee_protocol.md).
+
+Part 7: fixed 24-byte little-endian binary framing
 (`payload_len`, `opcode`, `flags`, `channel_id`, `message_id`) read directly
 from power-of-two socket `RingBuf`s, offset-based `ArenaSlice` storage on
 growable 64 KiB `MessageWindow` arenas, zero-malloc `SlabRing` cross-thread
@@ -97,7 +112,19 @@ CLACK_BACKFILL_GAP_S=60 ./build/debug/test_hub
 
 ## Run a hub and two clients on one machine
 
-Open three terminals in the repository root.
+The quick way: `./run.sh` builds the debug preset, starts a hub on
+`127.0.0.1:7200` and opens two clients, `alice` and `bob`. Each keeps its
+cache in `<name>.db` in the repository root. Logs go to `build/run-logs/`.
+Close every window or press Ctrl+C to stop everything. Other forms:
+`./run.sh carol dave` (other users), `./run.sh --release`,
+`./run.sh --no-build --port 7300`.
+
+On macOS, run `tools/dev-codesign-setup.sh` once. It creates a self-signed
+code-signing identity so each build keeps the same signature. Without it,
+every rebuild looks like a new app to the keychain, which then asks for your
+password again. After the setup, answer the next prompt with **Always Allow**.
+
+To run the pieces by hand, open three terminals in the repository root.
 
 ```sh
 # Terminal 1: the hub (messages in clack-server.db, files in clack-server-blobs/)
@@ -174,6 +201,8 @@ To chat across a LAN, start the hub without `--local` and use its IP address.
 | Cmd/Ctrl+E, or `:)` next to the input | Emoji picker (the last tab holds custom emotes and **Add emote...**) |
 | Type `:` and 2+ letters | Shortcode suggestions: ↑ / ↓, Tab or Enter to insert, Escape to dismiss |
 | Hover a message, **+ React** | React with the picker; click a reaction chip to toggle yours |
+| Cmd/Ctrl+F, or **Search** in the header | Search the local history: ↑ / ↓ to pick, Enter or click to jump to the message |
+| **Members** in the header | List members; the creator can **Remove** one; anyone can **Leave channel** (not DMs or #general) |
 
 Channel names are normalized as you type them in the dialog: `#My Team`
 becomes `my-team`.
@@ -196,7 +225,9 @@ becomes `my-team`.
                          log frame timing and text-cache stats, exit
 --bench-startup          Measure cold-start to first interactive frame, log RSS and atlas
                          batch stats, exit
---no-keychain            Keep the session in memory only (password asked every start)
+--no-keychain            Keep the session in memory only (password asked every start).
+                         The local cache is then encrypted with a per-launch key, so
+                         it is rebuilt from the hub at every start
 --forget-hub-key         Trust a new hub identity key once (after a confirmed reinstall)
 ```
 
@@ -239,13 +270,17 @@ A database belongs to one account on one server: opening it with a different
 
 Part 2 databases (client and hub) are migrated in place to add attachment
 columns, and Part 3 databases gain the `emotes` and `reactions` tables.
-Each Part speaks a new protocol version (v8 for Part 7), so upgrade the hub
+Each Part speaks a new protocol version (v10 for Part 10), so upgrade the hub
 and the clients together.
 
 Part 5 adds passwords. An account created before Part 5 keeps its user id,
 channels and history: the first time you start the upgraded client, choose
 a password in the dialog. The client proves it owns the account with its
 old token, which is then deleted from the local database.
+
+Part 10 encrypts the local cache. The first start after upgrading converts
+an existing plaintext cache in place (`VACUUM INTO` the encrypting VFS);
+group history sent before Part 10 stays readable.
 
 ## Known limitations
 
@@ -261,7 +296,12 @@ old token, which is then deleted from the local database.
   that very first connection. A later change is refused.
 * No password change or account deletion yet. Avatar crops are always
   centered.
-* Channels cannot be left or deleted yet. IPv4 only.
+* Channels cannot be deleted yet (they can be left, and creators can
+  remove members). IPv4 only.
+* The encrypted cache does not detect a whole-file rollback to an older
+  copy, and the hub still accepts plaintext messages in named channels from
+  older clients and `loadgen`. See
+  [`documentation/sender_keys.md`](documentation/sender_keys.md#known-limitations).
 * Attachments: the hub has no storage quota or garbage collection, and
   neither does the client cache. Transfers restart from zero after a
   dropped connection. One file plays at a time. See

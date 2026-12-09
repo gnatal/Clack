@@ -17,6 +17,9 @@
 #define MODAL_CALL_SPEAKER_ID  "ModalCallSpeaker"
 #define MODAL_CALL_CAMERA_ID   "ModalCallCamera"
 #define MODAL_CALL_RELAY_ID    "ModalCallRelay"
+#define MODAL_SEARCH_HIT_ID    "ModalSearchHit"     // Part 10: offset = hit index.
+#define MODAL_MEMBER_REMOVE_ID "ModalMemberRemove"  // Part 10: offset = member position.
+#define MODAL_LEAVE_ID         "ModalLeaveChannel"
 
 // The open dialog (create channel, invite, new message, add emote, profile),
 // floating above everything. Signing in is not a dialog: see welcome.h.

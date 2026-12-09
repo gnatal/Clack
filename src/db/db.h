@@ -2,6 +2,7 @@
 #define CLACK_DB_DB_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "core/attachment.h"
@@ -29,6 +30,24 @@
 #define DB_E2EE_SEALED_ID_BYTES 154u  // Matches E2EE_SEALED_IDENTITY_BYTES.
 
 typedef struct DbContext DbContext;
+
+// --- Encryption at rest (Part 10) ---
+// The page transform comes from crypto/ through these callbacks so db/
+// never depends on crypto/ (CLAUDE.md §2); app.c wires them together.
+// Both run in place over one whole page; `seal` writes its nonce and tag
+// into the last DB_CIPHER_RESERVE_BYTES, `open` verifies and zeroes them.
+// Return false on any failure (wrong key, tampering).
+#define DB_CIPHER_PAGE_BYTES    4096u
+#define DB_CIPHER_RESERVE_BYTES 40u  // Matches PAGE_CIPHER_RESERVE_BYTES.
+
+typedef bool (*DbPageTransform)(void *ctx, const uint8_t *aad, size_t aad_len, uint8_t *page,
+                                size_t page_len);
+
+typedef struct {
+    DbPageTransform seal;
+    DbPageTransform open;
+    void *ctx;  // Must outlive every DbContext opened with it.
+} DbCipher;
 
 // Peer E2EE identity bundle + TOFU pin state persisted per user (Part 9).
 typedef struct {
@@ -139,8 +158,17 @@ typedef void (*DbEmoteVisitor)(const DbEmote *emote, void *userdata);
 typedef void (*DbReactionVisitor)(const DbReactionSummary *reaction, void *userdata);
 
 // Opens (or creates) the database file, applies migrations and restricts the
-// file to the current user (it holds the session token).
+// file to the current user (it holds the session token). Plaintext: used by
+// tests and tools; the app uses db_open_encrypted.
 ErrCode db_open(const char *path, DbContext **out_db);
+// Part 10: every page of the file, its WAL and its journal is sealed by
+// `cipher`; temp files never touch the disk. A pre-Part-10 plaintext file at
+// `path` is converted first (the original is left untouched on failure).
+// ERR_CRYPTO: the file exists but this key cannot open it.
+ErrCode db_open_encrypted(const char *path, const DbCipher *cipher, DbContext **out_db);
+// Removes the file and its -wal/-shm (a cache whose key is gone is useless;
+// the hub resends history). Missing files are not an error.
+ErrCode db_delete_files(const char *path);
 void db_close(DbContext **db);
 
 ErrCode db_begin(DbContext *db);
@@ -182,6 +210,41 @@ ErrCode db_apply_reaction(DbContext *db, uint64_t channel_id, uint64_t message_i
 // (message, name), messages ascending, names in the order first used.
 ErrCode db_load_reactions(DbContext *db, uint64_t channel_id, uint64_t first_id, uint64_t last_id,
                           uint64_t self_user_id, DbReactionVisitor visit, void *userdata);
+
+// --- Group channels and local search (Part 10) ---
+#define DB_SENDER_CHAIN_BYTES  32u   // Matches SK_CHAIN_KEY_BYTES.
+#define DB_SENDER_KEEP_EPOCHS  32u   // Receiver chains kept per (channel, sender); = hub mailbox depth.
+#define DB_SEARCH_MAX_QUERY    256u  // Bytes of user input.
+#define DB_SEARCH_MAX_RESULTS  200u
+
+// One receiver chain of a group sender: the next message key to derive.
+// SECRET: chain_key decrypts that sender's later messages in this epoch.
+typedef struct {
+    uint64_t channel_id;
+    uint64_t sender_id;
+    uint32_t epoch;
+    uint32_t iteration;
+    uint8_t chain_key[DB_SENDER_CHAIN_BYTES];
+} DbSenderKey;
+
+typedef void (*DbSenderKeyVisitor)(const DbSenderKey *key, void *userdata);
+
+// We were removed from (or left) a channel: drops it with its history,
+// reactions, members and group keys.
+ErrCode db_delete_channel(DbContext *db, uint64_t channel_id);
+// Someone else left: drops their membership and their receiver chains there.
+ErrCode db_delete_member(DbContext *db, uint64_t channel_id, uint64_t user_id);
+// Stores or advances one chain (never moves it backwards), then keeps only
+// the DB_SENDER_KEEP_EPOCHS most recently installed epochs of that sender.
+ErrCode db_save_sender_key(DbContext *db, const DbSenderKey *key, int64_t installed_at_ms);
+ErrCode db_load_sender_keys(DbContext *db, DbSenderKeyVisitor visit, void *userdata);
+ErrCode db_delete_sender_keys(DbContext *db, uint64_t channel_id, uint64_t sender_id);
+// Full-text search over every stored message, newest first; msg->channel_id
+// is set, attachments are not loaded. The query is plain words (each matched
+// as a token, the last also as a prefix): never FTS syntax, never SQL.
+// ERR_INVALID_ARG for an empty, oversized or non-UTF-8 query.
+ErrCode db_search_messages(DbContext *db, StrSlice query, uint32_t limit, DbMessageVisitor visit,
+                           void *userdata);
 
 // --- Session ---
 // ERR_NOT_FOUND when the file has no session yet.

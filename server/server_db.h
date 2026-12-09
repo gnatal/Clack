@@ -44,6 +44,7 @@ typedef struct {
     // Direct messages only: the two users, lower id first. {0, 0} for a
     // named channel. NOT validated here (the hub checks them on load).
     uint64_t dm_user_ids[2];
+    uint64_t creator_id;  // 0: created by the server (#general). Part 10: may remove members.
 } SdbChannel;
 
 typedef struct {
@@ -209,5 +210,28 @@ ErrCode sdb_load_user_blob_bytes(ServerDb *db, SdbUserBytesVisitor visit, void *
 
 // --- E2EE Key Directory (Part 9) ---
 ErrCode sdb_set_user_e2ee_key(ServerDb *db, uint64_t user_id, const E2eePublicBundle *bundle);
+
+// --- Membership removal & Sender Key mailbox (Part 10, server_db_e2ee.c) ---
+#define SDB_MAX_SENDER_KEY_BYTES 512u  // Matches PROTO_MAX_SENDER_KEY_BYTES.
+
+typedef struct {
+    uint64_t row_id;  // Bootstrap cursor: strictly increasing per recipient.
+    uint64_t channel_id;
+    uint64_t sender_id;
+    uint32_t epoch;
+    uint8_t ciphertext[SDB_MAX_SENDER_KEY_BYTES];
+    size_t ciphertext_len;
+} SdbSenderKey;
+
+// Removes the membership row and every Sender Key the user sent or received
+// in that channel, atomically.
+ErrCode sdb_remove_member(ServerDb *db, uint64_t channel_id, uint64_t user_id);
+// Stores one opaque Sender Key for a recipient, keeping only the newest
+// `keep_epochs` per (channel, sender, recipient).
+ErrCode sdb_put_sender_key(ServerDb *db, uint64_t channel_id, uint64_t sender_id, uint64_t recipient_id,
+                           uint32_t epoch, ByteSlice ciphertext, int64_t now_ms, uint32_t keep_epochs);
+// The recipient's next stored Sender Key after `after_row_id` (*out_found false at the end).
+ErrCode sdb_next_sender_key(ServerDb *db, uint64_t recipient_id, uint64_t after_row_id, bool *out_found,
+                            SdbSenderKey *out_key);
 
 #endif

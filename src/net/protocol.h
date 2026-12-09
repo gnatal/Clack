@@ -21,10 +21,12 @@
 // Frame headers are little-endian via explicit alignment-safe readers; packet
 // bodies preserve big-endian encoding.
 
-#define PROTO_VERSION              9u
+#define PROTO_VERSION              10u
 #define PROTO_RELAY_TOKEN_BYTES    16u
 #define PROTO_FRAME_HEADER_BYTES   24u
 #define PROTO_MAX_E2EE_BYTES       16384u
+// Part 10: one pairwise-sealed Sender Key distribution (SKDM) ciphertext.
+#define PROTO_MAX_SENDER_KEY_BYTES 512u
 // Hard cap checked BEFORE advancing ring-buffer read pointers or buffering
 // payload bytes (CLAUDE.md §1, Part 7 Security Risks).
 #define CLACK_MAX_FRAME_SIZE       65536u
@@ -115,6 +117,9 @@ typedef enum {
     PACKET_CALL_MEDIA_STATE = 0x13, // Report mute/video/speaking state to peer (v7).
     PACKET_PUBLISH_IDENTITY = 0x14, // Publish user's signed Ed25519+X25519 public bundle (v9).
     PACKET_SEND_E2EE        = 0x15, // Send opaque E2EE ciphertext frame (v9).
+    PACKET_LEAVE_CHANNEL    = 0x16, // Leave a named channel (v10).
+    PACKET_KICK             = 0x17, // Remove a member from a channel you created (v10).
+    PACKET_SEND_SENDER_KEY  = 0x18, // Relay a pairwise-sealed Sender Key to one member (v10).
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -137,6 +142,8 @@ typedef enum {
     PACKET_MESSAGE_ACK     = 0x53,  // Reconciles optimistic client_nonce -> server message_id (v8).
     PACKET_IDENTITY_KEY    = 0x54,  // User's signed Ed25519+X25519 public bundle (v9).
     PACKET_E2EE_MESSAGE    = 0x55,  // Stored/fanned-out opaque E2EE ciphertext message (v9).
+    PACKET_MEMBER_LEFT     = 0x56,  // A user left or was removed from a channel (v10).
+    PACKET_SENDER_KEY      = 0x57,  // A pairwise-sealed Sender Key addressed to you (v10).
 } PacketType;
 
 // Why a call ended. Values are part of the wire format.
@@ -451,6 +458,31 @@ typedef struct {
             uint64_t blob_size;
             ByteSlice ciphertext;   // 1..PROTO_MAX_E2EE_BYTES opaque bytes.
         } e2ee_message;
+        // Part 10 (v10): membership removal and Sender Key distribution.
+        struct {
+            uint64_t channel_id;
+        } leave_channel;
+        struct {
+            uint64_t channel_id;
+            uint64_t user_id;
+        } kick;
+        struct {
+            uint64_t channel_id;
+            uint64_t recipient_id;
+            uint32_t epoch;         // Non-zero; must match the epoch sealed inside.
+            ByteSlice ciphertext;   // 1..PROTO_MAX_SENDER_KEY_BYTES opaque bytes.
+        } send_sender_key;
+        struct {
+            uint64_t channel_id;
+            uint64_t user_id;
+            uint64_t by_user_id;    // 0 when the user left on their own.
+        } member_left;
+        struct {
+            uint64_t channel_id;
+            uint64_t sender_id;
+            uint32_t epoch;
+            ByteSlice ciphertext;   // 1..PROTO_MAX_SENDER_KEY_BYTES opaque bytes.
+        } sender_key;
     } data;
 } Packet;
 

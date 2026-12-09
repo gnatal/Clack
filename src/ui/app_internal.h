@@ -14,5 +14,12 @@ void app_emoji_apply_reactions(AppState *state, const StorePage *page);
 StrSlice app_display_text(StrSlice text, char *buf, size_t cap);
 // Part 9: initialize/unlock device E2EE identity from OS keychain or DB backup.
 ErrCode app_e2ee_init(AppState *state, const DbSession *session);
+// Part 10: visitor for db_load_sender_keys at startup (app_group.c).
+void app_group_on_stored_key(const DbSenderKey *key, void *userdata);
+// Part 10 (app_storage.c): opens the account's database encrypted at rest,
+// with its master key from the OS keychain (an in-memory key without one).
+ErrCode app_storage_open(AppState *state, DbContext **out_db);
+// Part 10: a search page from the store thread (app_search.c).
+void app_search_on_page(AppState *state, StorePage *page);
 
 #endif

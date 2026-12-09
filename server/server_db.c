@@ -11,7 +11,7 @@
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 8
+#define SDB_SCHEMA_VERSION 9
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -185,13 +185,32 @@ static const char *const SDB_SCHEMA_V8 =
     "ALTER TABLE users ADD COLUMN e2ee_bundle_sig BLOB;"
     "PRAGMA user_version = 8;";
 
+// Part 10: Sender Key distribution mailbox. Each row is one opaque,
+// pairwise-sealed Sender Key addressed to one recipient; the hub never sees
+// a chain key. Rows outlive a recipient's absence so an offline member can
+// still decrypt the history of every epoch it was a member for.
+static const char *const SDB_SCHEMA_V9 =
+    "CREATE TABLE sender_key_dist ("
+    "  id            INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "  channel_id    INTEGER NOT NULL REFERENCES channels(id),"
+    "  sender_id     INTEGER NOT NULL REFERENCES users(id),"
+    "  recipient_id  INTEGER NOT NULL REFERENCES users(id),"
+    "  epoch         INTEGER NOT NULL CHECK (epoch > 0),"
+    "  ciphertext    BLOB    NOT NULL CHECK (length(ciphertext) BETWEEN 1 AND 512),"
+    "  created_at_ms INTEGER NOT NULL,"
+    "  UNIQUE (channel_id, sender_id, recipient_id, epoch)"
+    ");"
+    "CREATE INDEX sender_key_dist_by_recipient ON sender_key_dist(recipient_id, id);"
+    "PRAGMA user_version = 9;";
+
 
 static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LOAD_USERS] =
         "SELECT id, name, token_hash, password_hash IS NOT NULL, display_name, status, bio, profile_rev,"
         " avatar_small_sha, avatar_small_size, avatar_large_sha, avatar_large_size,"
         " e2ee_ed25519_pk, e2ee_x25519_pk, e2ee_bundle_sig FROM users ORDER BY id;",
-    [SDB_STMT_LOAD_CHANNELS] = "SELECT id, name, dm_user_lo, dm_user_hi FROM channels ORDER BY id;",
+    [SDB_STMT_LOAD_CHANNELS] =
+        "SELECT id, name, dm_user_lo, dm_user_hi, created_by FROM channels ORDER BY id;",
     [SDB_STMT_LOAD_MEMBERS] = "SELECT channel_id, user_id FROM channel_members;",
     [SDB_STMT_INSERT_USER] =
         "INSERT INTO users (name, token_hash, created_at_ms, password_hash) VALUES (?1, ?2, ?3, ?4);",
@@ -290,6 +309,24 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_SET_USER_E2EE_KEY] =
         "UPDATE users SET e2ee_ed25519_pk = ?2, e2ee_x25519_pk = ?3, e2ee_bundle_sig = ?4 "
         "WHERE id = ?1;",
+    // --- Part 10 ---
+    [SDB_STMT_DELETE_MEMBER] = "DELETE FROM channel_members WHERE channel_id = ?1 AND user_id = ?2;",
+    // A re-sent epoch replaces the old row (and gets a new id, so it is
+    // delivered again on the next bootstrap).
+    [SDB_STMT_PUT_SENDER_KEY] =
+        "INSERT OR REPLACE INTO sender_key_dist"
+        " (channel_id, sender_id, recipient_id, epoch, ciphertext, created_at_ms)"
+        " VALUES (?1, ?2, ?3, ?4, ?5, ?6);",
+    // Keeps only the newest ?4 epochs per (channel, sender, recipient).
+    [SDB_STMT_PRUNE_SENDER_KEYS] =
+        "DELETE FROM sender_key_dist WHERE channel_id = ?1 AND sender_id = ?2 AND recipient_id = ?3"
+        " AND id NOT IN (SELECT id FROM sender_key_dist WHERE channel_id = ?1 AND sender_id = ?2"
+        " AND recipient_id = ?3 ORDER BY id DESC LIMIT ?4);",
+    [SDB_STMT_NEXT_SENDER_KEY] =
+        "SELECT id, channel_id, sender_id, epoch, ciphertext FROM sender_key_dist"
+        " WHERE recipient_id = ?1 AND id > ?2 ORDER BY id LIMIT 1;",
+    [SDB_STMT_DELETE_MEMBER_SENDER_KEYS] =
+        "DELETE FROM sender_key_dist WHERE channel_id = ?1 AND (sender_id = ?2 OR recipient_id = ?2);",
 };
 
 
@@ -361,6 +398,9 @@ static ErrCode sdb_migrate(ServerDb *db) {
     }
     if (err == ERR_OK && version < 8) {
         err = sdb_migrate_step(db, SDB_SCHEMA_V8);
+    }
+    if (err == ERR_OK && version < 9) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V9);
     }
     return err;
 }
@@ -506,7 +546,8 @@ ErrCode sdb_load_channels(ServerDb *db, SdbChannelVisitor visit, void *userdata)
     int rc = SQLITE_ROW;
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         SdbChannel channel = {.id = sdb_column_id(stmt, 0), .name = sdb_column_text(stmt, 1),
-                              .dm_user_ids = {sdb_column_id(stmt, 2), sdb_column_id(stmt, 3)}};
+                              .dm_user_ids = {sdb_column_id(stmt, 2), sdb_column_id(stmt, 3)},
+                              .creator_id = sdb_column_id(stmt, 4)};
         visit(&channel, userdata);
     }
     sqlite3_reset(stmt);

@@ -1,4 +1,5 @@
 #include "db/db.h"
+#include "db/db_internal.h"
 
 #include <sqlite3.h>
 #include <stdlib.h>
@@ -10,7 +11,7 @@
 
 // Bump DB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define DB_SCHEMA_VERSION 7
+#define DB_SCHEMA_VERSION 8
 
 // v1 (Part 1): one peer-to-peer history table.
 static const char *const DB_SCHEMA_V1 =
@@ -134,30 +135,37 @@ static const char *const DB_SCHEMA_V7 =
     "ALTER TABLE messages ADD COLUMN att_file_header BLOB;"
     "PRAGMA user_version = 7;";
 
-typedef enum {
-    DB_STMT_UPSERT_USER,
-    DB_STMT_UPSERT_CHANNEL,
-    DB_STMT_UPSERT_DM,
-    DB_STMT_INSERT_MEMBER,
-    DB_STMT_INSERT_MESSAGE,
-    DB_STMT_SET_LAST_READ,
-    DB_STMT_LOAD_USERS,
-    DB_STMT_LOAD_CHANNELS,
-    DB_STMT_LOAD_MEMBERS,
-    DB_STMT_PAGE_LATEST,
-    DB_STMT_PAGE_BEFORE,
-    DB_STMT_PAGE_AFTER,
-    DB_STMT_LOAD_SESSION,
-    DB_STMT_SAVE_SESSION,
-    DB_STMT_UPSERT_EMOTE,
-    DB_STMT_LOAD_EMOTES,
-    DB_STMT_APPLY_REACTION,
-    DB_STMT_LOAD_REACTIONS,
-    DB_STMT_SET_PROFILE,
-    DB_STMT_FORGET_IDENTITY,
-    DB_STMT_SET_PEER_IDENTITY,
-    DB_STMT_COUNT,
-} DbStmt;
+// v8 (Part 10): a full-text index over decrypted message bodies, so search
+// never leaves this computer, and the group (Sender Keys) receiver chains.
+// The index is external-content (bodies are not stored twice), kept in step
+// by triggers and rebuilt once here for existing history. Both tables live in
+// the encrypted file: see documentation/sender_keys.md.
+static const char *const DB_SCHEMA_V8 =
+    "CREATE VIRTUAL TABLE messages_fts USING fts5("
+    "  body, content = 'messages', content_rowid = 'id',"
+    "  tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3');"
+    "CREATE TRIGGER messages_fts_insert AFTER INSERT ON messages BEGIN"
+    "  INSERT INTO messages_fts (rowid, body) VALUES (new.id, new.body);"
+    "END;"
+    "CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN"
+    "  INSERT INTO messages_fts (messages_fts, rowid, body) VALUES ('delete', old.id, old.body);"
+    "END;"
+    "CREATE TRIGGER messages_fts_update AFTER UPDATE OF body ON messages BEGIN"
+    "  INSERT INTO messages_fts (messages_fts, rowid, body) VALUES ('delete', old.id, old.body);"
+    "  INSERT INTO messages_fts (rowid, body) VALUES (new.id, new.body);"
+    "END;"
+    "INSERT INTO messages_fts (messages_fts) VALUES ('rebuild');"
+    "CREATE TABLE sender_keys ("
+    "  channel_id      INTEGER NOT NULL,"
+    "  sender_id       INTEGER NOT NULL,"
+    "  epoch           INTEGER NOT NULL CHECK (epoch > 0),"
+    "  iteration       INTEGER NOT NULL CHECK (iteration >= 0),"
+    "  chain_key       BLOB    NOT NULL CHECK (length(chain_key) = 32),"
+    "  installed_at_ms INTEGER NOT NULL,"
+    "  PRIMARY KEY (channel_id, sender_id, epoch)"
+    ") WITHOUT ROWID;"
+    "PRAGMA user_version = 8;";
+
 
 #define DB_PAGE_COLUMNS \
     "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms, m.att_sha," \
@@ -165,7 +173,7 @@ typedef enum {
     " m.att_cipher_sha, m.att_cipher_size, m.att_file_key, m.att_file_header " \
     "FROM messages m LEFT JOIN users u ON u.id = m.author_id WHERE m.channel_id = ?1 "
 
-static const char *const DB_SQL[DB_STMT_COUNT] = {
+const char *const DB_SQL[DB_STMT_COUNT] = {
     [DB_STMT_UPSERT_USER] = "INSERT INTO users (id, name) VALUES (?1, ?2) "
                             "ON CONFLICT(id) DO UPDATE SET name = excluded.name;",
     [DB_STMT_UPSERT_CHANNEL] = "INSERT INTO channels (id, name) VALUES (?1, ?2) "
@@ -232,22 +240,46 @@ static const char *const DB_SQL[DB_STMT_COUNT] = {
     [DB_STMT_SET_PEER_IDENTITY] =
         "UPDATE users SET e2ee_ed25519_pk = ?2, e2ee_x25519_pk = ?3, e2ee_sig = ?4,"
         " e2ee_pinned_ed25519_pk = ?5, e2ee_key_changed = ?6 WHERE id = ?1;",
+    // Part 10. Search walks the FTS index newest-first and stops at the
+    // limit, so a common word costs the same as a rare one.
+    [DB_STMT_SEARCH] =
+        "SELECT m.id, m.channel_id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms "
+        "FROM (SELECT rowid AS rid FROM messages_fts WHERE messages_fts MATCH ?1"
+        "      ORDER BY rowid DESC LIMIT ?2) hit "
+        "JOIN messages m ON m.id = hit.rid LEFT JOIN users u ON u.id = m.author_id "
+        "ORDER BY m.id DESC;",
+    [DB_STMT_DELETE_MEMBER] = "DELETE FROM channel_members WHERE channel_id = ?1 AND user_id = ?2;",
+    [DB_STMT_DELETE_CHANNEL_REACTIONS] = "DELETE FROM reactions WHERE channel_id = ?1;",
+    [DB_STMT_DELETE_CHANNEL_MESSAGES] = "DELETE FROM messages WHERE channel_id = ?1;",
+    [DB_STMT_DELETE_CHANNEL_MEMBERS] = "DELETE FROM channel_members WHERE channel_id = ?1;",
+    [DB_STMT_DELETE_CHANNEL_SENDER_KEYS] = "DELETE FROM sender_keys WHERE channel_id = ?1;",
+    [DB_STMT_DELETE_CHANNEL] = "DELETE FROM channels WHERE id = ?1;",
+    // A chain only moves forward: an older copy never overwrites a newer one.
+    [DB_STMT_SAVE_SENDER_KEY] =
+        "INSERT INTO sender_keys (channel_id, sender_id, epoch, iteration, chain_key, installed_at_ms) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6) "
+        "ON CONFLICT (channel_id, sender_id, epoch) DO UPDATE SET iteration = excluded.iteration,"
+        "  chain_key = excluded.chain_key WHERE excluded.iteration >= sender_keys.iteration;",
+    [DB_STMT_PRUNE_SENDER_KEYS] =
+        "DELETE FROM sender_keys WHERE channel_id = ?1 AND sender_id = ?2 AND epoch NOT IN ("
+        "  SELECT epoch FROM sender_keys WHERE channel_id = ?1 AND sender_id = ?2"
+        "  ORDER BY installed_at_ms DESC, epoch DESC LIMIT ?3);",
+    [DB_STMT_LOAD_SENDER_KEYS] =
+        "SELECT channel_id, sender_id, epoch, iteration, chain_key, installed_at_ms FROM sender_keys "
+        "ORDER BY installed_at_ms ASC, epoch ASC;",
+    [DB_STMT_DELETE_SENDER_KEYS] = "DELETE FROM sender_keys WHERE channel_id = ?1 AND sender_id = ?2;",
 };
 
-struct DbContext {
-    sqlite3 *handle;
-    sqlite3_stmt *stmts[DB_STMT_COUNT];
-};
 
 // ===========================================================================
 // Open / migrate
 // ===========================================================================
 
-static ErrCode db_exec(DbContext *db, const char *sql) {
+ErrCode db_exec(DbContext *db, const char *sql) {
     // Only ever called with the compile-time constant strings above.
     char *message = NULL;
     if (sqlite3_exec(db->handle, sql, NULL, NULL, &message) != SQLITE_OK) {
-        LOG_ERROR("sqlite exec failed: %s", message != NULL ? message : "?");
+        LOG_ERROR("sqlite exec failed: %s (%d)", message != NULL ? message : "?", sqlite3_extended_errcode(db->handle));
         sqlite3_free(message);
         return ERR_DB;
     }
@@ -282,7 +314,7 @@ static ErrCode db_apply_step(DbContext *db, const char *sql) {
     return db_exec(db, "COMMIT;");
 }
 
-static ErrCode db_migrate(DbContext *db) {
+ErrCode db_migrate(DbContext *db) {
     int version = 0;
     ErrCode err = db_get_user_version(db, &version);
     if (err != ERR_OK) {
@@ -313,10 +345,13 @@ static ErrCode db_migrate(DbContext *db) {
     if (err == ERR_OK && version < 7) {
         err = db_apply_step(db, DB_SCHEMA_V7);
     }
+    if (err == ERR_OK && version < 8) {
+        err = db_apply_step(db, DB_SCHEMA_V8);
+    }
     return err;
 }
 
-static ErrCode db_configure(DbContext *db) {
+ErrCode db_configure(DbContext *db) {
     // WAL keeps readers and the writer from blocking each other and makes
     // small inserts cheap; NORMAL sync is durable across app crashes.
     ErrCode err = db_exec(db, "PRAGMA journal_mode = WAL;");
@@ -326,7 +361,7 @@ static ErrCode db_configure(DbContext *db) {
     return err;
 }
 
-static ErrCode db_prepare_statements(DbContext *db) {
+ErrCode db_prepare_statements(DbContext *db) {
     for (size_t i = 0; i < DB_STMT_COUNT; i++) {
         if (sqlite3_prepare_v2(db->handle, DB_SQL[i], -1, &db->stmts[i], NULL) != SQLITE_OK) {
             LOG_ERROR("sqlite prepare failed: %s", sqlite3_errmsg(db->handle));
@@ -382,6 +417,7 @@ void db_close(DbContext **db) {
         sqlite3_finalize(ctx->stmts[i]);  // NULL-safe.
     }
     sqlite3_close(ctx->handle);
+    crypt_vfs_destroy(&ctx->vfs);  // After the last file using it is closed.
     free(ctx);
     *db = NULL;
 }
@@ -398,14 +434,14 @@ ErrCode db_commit(DbContext *db) {
 // Helpers
 // ===========================================================================
 
-static sqlite3_stmt *db_stmt(DbContext *db, DbStmt which) {
+sqlite3_stmt *db_stmt(DbContext *db, DbStmt which) {
     sqlite3_stmt *stmt = db->stmts[which];
     sqlite3_reset(stmt);
     sqlite3_clear_bindings(stmt);
     return stmt;
 }
 
-static StrSlice db_column_text(sqlite3_stmt *stmt, int column) {
+StrSlice db_column_text(sqlite3_stmt *stmt, int column) {
     const unsigned char *text = sqlite3_column_text(stmt, column);
     int bytes = sqlite3_column_bytes(stmt, column);
     if (text == NULL || bytes < 0) {
@@ -414,31 +450,31 @@ static StrSlice db_column_text(sqlite3_stmt *stmt, int column) {
     return str_make((const char *)text, (size_t)bytes);
 }
 
-static uint64_t db_column_id(sqlite3_stmt *stmt, int column) {
+uint64_t db_column_id(sqlite3_stmt *stmt, int column) {
     sqlite3_int64 value = sqlite3_column_int64(stmt, column);
     return (value > 0) ? (uint64_t)value : 0u;
 }
 
-static bool db_id_fits(uint64_t id) {
+bool db_id_fits(uint64_t id) {
     return id <= (uint64_t)INT64_MAX;
 }
 
 // Names and bodies from disk must look exactly like what the protocol allows.
-static bool db_text_is_sane(StrSlice s, size_t max_len, bool allow_empty) {
+bool db_text_is_sane(StrSlice s, size_t max_len, bool allow_empty) {
     if (s.len > max_len || (!allow_empty && s.len == 0)) {
         return false;
     }
     return utf8_is_valid(s.ptr, s.len);
 }
 
-static ErrCode db_bind_id(sqlite3_stmt *stmt, int index, uint64_t id) {
+ErrCode db_bind_id(sqlite3_stmt *stmt, int index, uint64_t id) {
     if (!db_id_fits(id)) {
         return ERR_INVALID_ARG;
     }
     return (sqlite3_bind_int64(stmt, index, (sqlite3_int64)id) == SQLITE_OK) ? ERR_OK : ERR_DB;
 }
 
-static ErrCode db_bind_text(sqlite3_stmt *stmt, int index, StrSlice text) {
+ErrCode db_bind_text(sqlite3_stmt *stmt, int index, StrSlice text) {
     if (text.len > (size_t)INT32_MAX) {
         return ERR_INVALID_ARG;
     }
@@ -448,13 +484,13 @@ static ErrCode db_bind_text(sqlite3_stmt *stmt, int index, StrSlice text) {
 }
 
 // A blob of exactly `len` bytes, or NULL when !is_set.
-static ErrCode db_bind_optional_blob(sqlite3_stmt *stmt, int index, bool is_set, const uint8_t *bytes, size_t len) {
+ErrCode db_bind_optional_blob(sqlite3_stmt *stmt, int index, bool is_set, const uint8_t *bytes, size_t len) {
     int rc = is_set ? sqlite3_bind_blob(stmt, index, bytes, (int)len, SQLITE_TRANSIENT) : sqlite3_bind_null(stmt, index);
     return (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
 }
 
 // Steps a write whose parameters are bound; reports whether a row changed.
-static ErrCode db_step_write(DbContext *db, sqlite3_stmt *stmt, ErrCode bind_err, bool *out_changed) {
+ErrCode db_step_write(DbContext *db, sqlite3_stmt *stmt, ErrCode bind_err, bool *out_changed) {
     int rc = (bind_err == ERR_OK) ? sqlite3_step(stmt) : SQLITE_MISUSE;
     sqlite3_reset(stmt);
     if (rc != SQLITE_DONE) {

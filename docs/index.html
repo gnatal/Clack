@@ -38,11 +38,12 @@
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <p class="pill">Part 8 done · Append-only mmap storage &amp; zero-copy fan-out · macOS</p>
+        <p class="pill">Part 10 done · End-to-end encrypted groups &amp; local search · macOS</p>
         <h1>A chat client that doesn't ship a browser.</h1>
         <p class="lede">
           Clack is a native desktop chat app written in C11 with SDL3. It has accounts and profiles, channels, direct
           messages, files, audio and video, color emoji, animated custom emotes, encrypted voice and video calls,
+          end-to-end encrypted DMs and group channels, private on-device search,
           a zero-allocation binary wire &amp; arena pipeline, and an append-only <code>mmap</code> server in a
           651&nbsp;KB client and 258&nbsp;KB server binary. There is no Electron, no Chromium and no JavaScript runtime.
         </p>
@@ -304,6 +305,30 @@
               <code>TCP_NODELAY</code> sockets.
             </p>
           </article>
+          <article class="card">
+            <h3>End-to-end encrypted DMs</h3>
+            <p>
+              Every user has an Ed25519 + X25519 identity. Keys are pinned on first use and can be checked with
+              60-digit safety numbers. DMs and their attachments are sealed with XChaCha20-Poly1305 before they
+              leave the device, so the hub only relays ciphertext.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Encrypted group channels</h3>
+            <p>
+              Channels use Sender Keys: each member runs a hash ratchet that wipes every message key once it is
+              used, and the keys are handed out pairwise. When someone leaves or is removed, everyone rotates to a
+              fresh epoch the removed member never sees.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Private, instant search</h3>
+            <p>
+              <kbd>Cmd/Ctrl+F</kbd> searches your history through a SQLite FTS5 index that never leaves your
+              machine, in about 1&nbsp;ms over 100k messages. The whole local database is encrypted page by page
+              with a key kept in the OS keychain.
+            </p>
+          </article>
         </div>
 
         <figure class="shot shot--inline">
@@ -347,8 +372,15 @@
             overflow-safe per-user byte quotas (<code>--user-byte-quota</code>) are enforced before any message or
             blob hits disk and rebuilt on boot. Every segment record carries an IEEE CRC-32 checksum so abrupt
             <code>SIGKILL</code> crashes truncate torn tails cleanly without corrupting committed history.</li>
+          <li><strong>A hub that cannot read your messages.</strong> DMs and channels are end-to-end encrypted
+            and signed, so the hub can neither read nor forge them. Group keys ratchet forward and are wiped after
+            use. At most 64 skipped keys are kept, each for 24&nbsp;h. Keys rotate on every leave or kick, and the
+            ratchet only advances once a message's signature and tag check out.</li>
+          <li><strong>Encrypted at rest.</strong> The local cache, including the search index, goes through an
+            encrypting SQLite VFS: each 4&nbsp;KB page is sealed with XChaCha20-Poly1305 and bound to its file and
+            offset. The key lives in the OS keychain, and a tampered page fails to open.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 38 test suites, plus
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 42 test suites, plus
             2 fuzz targets for the protocol and media parsers.</li>
         </ul>
       </div>
@@ -407,6 +439,19 @@
               tail recovery, zero-copy single-encode fan-out with scatter-gather <code>sendmsg</code> flushes, and
               per-user storage byte quotas enforced prior to disk append.</p>
           </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 9 · Cryptographic identity &amp; 1:1 DM E2EE</h3>
+            <p>Ed25519 + X25519 identities sealed at rest, a signed key directory with TOFU pinning and safety
+              numbers, and end-to-end encrypted direct messages and attachments.</p>
+          </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 10 · Group E2EE (Sender Keys) &amp; client-side search</h3>
+            <p>A per-sender hash ratchet with pairwise key distribution and a bounded out-of-order window, key
+              rotation on leave and kick, an encrypted local database, and FTS5 search that answers in under
+              15&nbsp;ms over 100k messages.</p>
+          </li>
         </ol>
 
         <h3 class="later__title">After that</h3>
@@ -417,7 +462,6 @@
               <li>Threads and replies</li>
               <li>Markdown and code blocks</li>
               <li>Editing, deleting, pinning</li>
-              <li>Full-text search (SQLite FTS5)</li>
               <li>Link previews</li>
             </ul>
           </div>
@@ -433,7 +477,7 @@
           <div>
             <h4>Production</h4>
             <ul>
-              <li>End-to-end encryption (MLS)</li>
+              <li>Import from Slack</li>
               <li>Keyboard quick-switcher</li>
               <li>Themes and HiDPI polish</li>
               <li>Signed installers and auto-update</li>
@@ -472,6 +516,8 @@ cmake --build --preset release</code></pre>
           <code>clack_server --reset-code &lt;name&gt;</code>. Click your name at the bottom of the sidebar to edit
           your profile and picture, or use <strong>Call</strong>, <strong>Video</strong> and
           <strong>Audio/Cam</strong> in the header to start calls, choose devices and toggle Relay-Only privacy.
+          <strong>Search</strong> (<kbd>Cmd/Ctrl+F</kbd>) and <strong>Members</strong> in the header search your
+          history and let you leave a channel or, as its creator, remove someone.
         </p>
         <p class="fineprint">
           To chat across a LAN, start the hub without <code>--local</code> and connect to its IP address. On
@@ -494,6 +540,8 @@ cmake --build --preset release</code></pre>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/wire_protocol_v2.md">Wire protocol v2</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/memory_arenas.md">Memory arenas</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/storage_engine.md">Storage engine</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/e2ee_protocol.md">E2EE protocol</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/sender_keys.md">Sender Keys &amp; search</a>
         <a href="https://github.com/gnatal/Clack">Source</a>
       </nav>
     </div>

@@ -8,6 +8,11 @@ original filenames, media dimensions, or file contents.
 All cryptographic primitives are implemented strictly through `libsodium` with
 zero custom crypto (`src/crypto/e2ee.h`, `src/crypto/e2ee.c`).
 
+> **Part 10:** group channels are now end-to-end encrypted too, using Sender
+> Keys distributed over the pairwise keys described here, and the local cache is
+> encrypted at rest. See [sender_keys.md](sender_keys.md). The DM format below
+> is unchanged.
+
 ---
 
 ## 1. Key Hierarchy
@@ -234,6 +239,15 @@ Offset  Len  Field
 | `0x15` | C → S | `PACKET_SEND_E2EE` | `PROTO_FLAG_E2EE (0x01)` |
 | `0x54` | S → C | `PACKET_IDENTITY_KEY` | `0x00` |
 | `0x55` | S → C | `PACKET_E2EE_MESSAGE` | `PROTO_FLAG_E2EE (0x01)` |
+
+---
+
+### Wire Protocol v10 (Part 10)
+
+`PROTO_VERSION` is `10`. It adds `LEAVE_CHANNEL 0x16`, `KICK 0x17`,
+`SEND_SENDER_KEY 0x18`, `MEMBER_LEFT 0x56` and `SENDER_KEY 0x57`. Group
+envelopes (version byte `0x10`) reuse `0x15` / `0x55`. Full details are in
+[sender_keys.md §3](sender_keys.md#3-wire-formats).
 
 ---
 

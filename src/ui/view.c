@@ -200,6 +200,25 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
     return hit;
 }
 
+// Part 10: search and channel membership.
+static UiHit ui_hit_classify_group(Clay_ElementId id) {
+    UiHit hit = {0};
+    if (ui_id_is(id, CHANNEL_HEADER_SEARCH_ID)) {
+        hit.kind = UI_HIT_SEARCH_OPEN;
+    } else if (ui_id_is(id, MODAL_SEARCH_HIT_ID)) {
+        hit.kind = UI_HIT_SEARCH_RESULT;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, CHANNEL_HEADER_MEMBERS_ID)) {
+        hit.kind = UI_HIT_MEMBERS_OPEN;
+    } else if (ui_id_is(id, MODAL_MEMBER_REMOVE_ID)) {
+        hit.kind = UI_HIT_MEMBER_REMOVE;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, MODAL_LEAVE_ID)) {
+        hit.kind = UI_HIT_LEAVE_CHANNEL;
+    }
+    return hit;
+}
+
 static UiHit ui_hit_classify_call(Clay_ElementId id) {
     UiHit hit = {0};
     if (ui_id_is(id, CHANNEL_HEADER_CALL_ID)) {
@@ -231,6 +250,8 @@ static UiHit ui_hit_classify_call(Clay_ElementId id) {
     } else if (ui_id_is(id, MODAL_CALL_CAMERA_ID)) {
         hit.kind = UI_HIT_CALL_PICK_CAMERA;
         hit.index = id.offset;
+    } else {
+        hit = ui_hit_classify_group(id);
     }
     return hit;
 }
@@ -337,7 +358,12 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_CALL_PICK_MIC:
     case UI_HIT_CALL_PICK_SPEAKER:
     case UI_HIT_CALL_PICK_CAMERA:
-    case UI_HIT_E2EE_TRUST_KEY: return 3;
+    case UI_HIT_E2EE_TRUST_KEY:
+    case UI_HIT_SEARCH_OPEN:
+    case UI_HIT_SEARCH_RESULT:
+    case UI_HIT_MEMBERS_OPEN:
+    case UI_HIT_MEMBER_REMOVE:
+    case UI_HIT_LEAVE_CHANNEL:  return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
     case UI_HIT_MODAL_BACKDROP: return 1;

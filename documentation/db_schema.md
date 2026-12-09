@@ -1,4 +1,4 @@
-# Clack Database Schemas (Part 5 + direct messages)
+# Clack Database Schemas (Parts 1–10)
 
 There are two SQLite databases. The **hub's** database is the source of truth.
 Each **client** keeps a local cache, so history shows instantly at startup and
@@ -161,7 +161,40 @@ password_resets  user_id INTEGER PK → users(id), code_hash BLOB (32 bytes),
 * The hub sets `PRAGMA busy_timeout = 1000` so `clack_server --reset-code`
   can write while the hub runs.
 
-## 2. Client: `src/db/db.c` (`user_version = 6`)
+### Part 8 (`user_version = 7`)
+
+```
+channel_blobs  (channel_id → channels, sha → blobs)  PK (channel_id, sha)
+reactions      rebuilt WITHOUT ROWID, PK (message_id, user_id, name)
+```
+
+* `channel_blobs` records which channel each blob was posted in, so blob
+  access can be checked per channel. It is backfilled from `messages.att_sha`.
+
+### Part 9: E2EE key directory (`user_version = 8`)
+
+```
+users + e2ee_ed25519_pk BLOB, e2ee_x25519_pk BLOB, e2ee_bundle_sig BLOB
+```
+
+Signed public bundles only. The hub never holds a private key.
+
+### Part 10: Sender Key mailbox (`user_version = 9`)
+
+```
+sender_key_dist  id PK AUTOINCREMENT, channel_id → channels, sender_id → users,
+                 recipient_id → users, epoch (> 0), ciphertext BLOB (1..512 bytes),
+                 created_at_ms, UNIQUE (channel_id, sender_id, recipient_id, epoch)
+index sender_key_dist_by_recipient (recipient_id, id)
+```
+
+* Each row is one pairwise-sealed SKDM, opaque to the hub.
+* The last 32 epochs per (channel, sender, recipient) are kept. Rows are
+  delivered at login (before channels and backfill), and only while the
+  recipient is still a member. Leaving or being kicked deletes the rows
+  addressed to that user. See [sender_keys.md](sender_keys.md).
+
+## 2. Client: `src/db/db.c` (`user_version = 8`)
 
 ```
 ┌──────────────────┐   ┌───────────────────────────────┐   ┌──────────────────────┐
@@ -273,5 +306,34 @@ channels + dm_peer_id INTEGER NOT NULL DEFAULT 0   (0 = named channel)
 * `db_upsert_dm` writes DM rows and `db_upsert_channel` named ones. The
   app routes each `CHANNEL` by its kind, and the Directory refuses to turn
   a DM into a named channel or back, so a hostile hub cannot relabel one.
+
+### Part 9 (v6 → v7)
+
+```
+users    + e2ee_ed25519_pk, e2ee_x25519_pk, e2ee_sig, e2ee_pinned_ed25519_pk,
+           e2ee_key_changed INTEGER DEFAULT 0          (TOFU pinning)
+session  + e2ee_sealed_identity BLOB                    (identity sealed at rest)
+messages + att_cipher_sha, att_cipher_size, att_file_key, att_file_header
+```
+
+### Part 10 (v7 → v8)
+
+```
+messages_fts  FTS5, external content = messages(body), content_rowid = id,
+              tokenize 'unicode61 remove_diacritics 2', prefix '2 3'
+              + insert / delete / update-of-body triggers; rebuilt once on migrate
+sender_keys   (channel_id, sender_id, epoch) PK WITHOUT ROWID,
+              iteration, chain_key BLOB(32), installed_at_ms
+```
+
+* `sender_keys` holds receiver chain heads (and our own chain). Updates only
+  move a chain forward, and at most 32 epochs are kept per (channel, sender).
+  Skipped message keys are never written to disk.
+* `messages_fts` holds decrypted text. That is acceptable only because, from
+  Part 10 on, **the whole client database is encrypted page by page**
+  (`src/db/crypt_vfs.c`, key in the OS keychain). The file starts with random
+  bytes, not `SQLite format 3`. A pre-Part-10 plaintext cache is migrated with
+  `VACUUM INTO` the encrypting VFS. See
+  [sender_keys.md §6](sender_keys.md#6-local-storage-at-rest-encrypting-vfs).
 
 A database with a `user_version` newer than the client knows is refused.

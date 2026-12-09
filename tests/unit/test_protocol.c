@@ -839,6 +839,82 @@ static void test_optimistic_nonce_and_ack_roundtrip(void) {
 
 // Deterministic garbage: whatever the bytes, decoding must fail cleanly or
 // return slices that lie inside the input (ASan verifies no OOB reads).
+// Part 10 (v10): group membership and Sender Key distribution.
+static void test_group_packets_roundtrip(void) {
+    uint8_t buf[PROTO_MAX_PACKET_BYTES];
+    Packet out = {0};
+    Packet p = {0};
+    p.type = PACKET_LEAVE_CHANNEL;
+    p.data.leave_channel.channel_id = 5;
+    CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)) && out.data.leave_channel.channel_id == 5);
+
+    p = (Packet){0};
+    p.type = PACKET_KICK;
+    p.data.kick.channel_id = 5;
+    p.data.kick.user_id = 9;
+    CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)) && out.data.kick.user_id == 9);
+
+    p = (Packet){0};
+    p.type = PACKET_MEMBER_LEFT;
+    p.data.member_left.channel_id = 5;
+    p.data.member_left.user_id = 9;
+    p.data.member_left.by_user_id = 1;
+    CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)) && out.data.member_left.by_user_id == 1);
+
+    uint8_t sealed[163];
+    for (size_t i = 0; i < sizeof(sealed); i++) {
+        sealed[i] = (uint8_t)i;
+    }
+    p = (Packet){0};
+    p.type = PACKET_SEND_SENDER_KEY;
+    p.data.send_sender_key.channel_id = 5;
+    p.data.send_sender_key.recipient_id = 9;
+    p.data.send_sender_key.epoch = 0xDEADBEEFu;
+    p.data.send_sender_key.ciphertext = bytes_make(sealed, sizeof(sealed));
+    CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.send_sender_key.epoch == 0xDEADBEEFu && out.data.send_sender_key.recipient_id == 9);
+    CHECK(out.data.send_sender_key.ciphertext.len == sizeof(sealed) &&
+          memcmp(out.data.send_sender_key.ciphertext.ptr, sealed, sizeof(sealed)) == 0);
+
+    p = (Packet){0};
+    p.type = PACKET_SENDER_KEY;
+    p.data.sender_key.channel_id = 5;
+    p.data.sender_key.sender_id = 1;
+    p.data.sender_key.epoch = 7;
+    p.data.sender_key.ciphertext = bytes_make(sealed, sizeof(sealed));
+    CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)) && out.data.sender_key.sender_id == 1);
+    // Wrong direction is refused: clients never receive SEND_SENDER_KEY.
+    p.type = PACKET_SEND_SENDER_KEY;
+    p.data.send_sender_key.channel_id = 5;
+    p.data.send_sender_key.recipient_id = 9;
+    p.data.send_sender_key.epoch = 7;
+    p.data.send_sender_key.ciphertext = bytes_make(sealed, sizeof(sealed));
+    CHECK(!roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+}
+
+static void test_group_packets_reject_bad_fields(void) {
+    uint8_t buf[PROTO_MAX_PACKET_BYTES];
+    size_t len = 0;
+    uint8_t big[PROTO_MAX_SENDER_KEY_BYTES + 1u] = {0};
+    Packet p = {0};
+    p.type = PACKET_SEND_SENDER_KEY;
+    p.data.send_sender_key.channel_id = 5;
+    p.data.send_sender_key.recipient_id = 9;
+    p.data.send_sender_key.epoch = 0;  // Epoch 0 means "none".
+    p.data.send_sender_key.ciphertext = bytes_make(big, 16);
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
+    p.data.send_sender_key.epoch = 1;
+    p.data.send_sender_key.ciphertext = bytes_make(big, sizeof(big));  // Over the cap.
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
+    p.data.send_sender_key.ciphertext = bytes_make(big, 0);
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
+    p = (Packet){0};
+    p.type = PACKET_KICK;
+    p.data.kick.channel_id = 0;
+    p.data.kick.user_id = 9;
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
+}
+
 static void test_decode_random_garbage(void) {
     uint8_t seed[randombytes_SEEDBYTES] = {42};
     static uint8_t noise[1 << 20];
@@ -898,6 +974,8 @@ int main(void) {
     RUN_TEST(test_optimistic_nonce_and_ack_roundtrip);
     RUN_TEST(test_encode_rejects_invalid_input);
     RUN_TEST(test_decode_rejects_malformed);
+    RUN_TEST(test_group_packets_roundtrip);
+    RUN_TEST(test_group_packets_reject_bad_fields);
     RUN_TEST(test_decode_random_garbage);
     return test_finish("protocol");
 }

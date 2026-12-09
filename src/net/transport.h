@@ -65,6 +65,10 @@ typedef enum {
     // Part 9: E2EE identity directory & opaque DM ciphertext.
     NET_CMD_PUBLISH_IDENTITY,
     NET_CMD_SEND_E2EE,
+    // Part 10: membership removal & Sender Key distribution.
+    NET_CMD_LEAVE_CHANNEL,
+    NET_CMD_KICK,
+    NET_CMD_SEND_SENDER_KEY,
 } NetCommandType;
 
 typedef enum {
@@ -192,6 +196,20 @@ typedef struct {
             uint8_t *ciphertext;  // Owned (malloc), ciphertext_len bytes.
             size_t ciphertext_len;
         } send_e2ee;
+        struct {
+            uint64_t channel_id;
+        } leave_channel;
+        struct {
+            uint64_t channel_id;
+            uint64_t user_id;
+        } kick;
+        struct {
+            uint64_t channel_id;
+            uint64_t recipient_id;
+            uint32_t epoch;
+            uint8_t *ciphertext;  // Owned (malloc), ciphertext_len bytes.
+            size_t ciphertext_len;
+        } send_sender_key;
     } data;
 } NetCommand;
 
@@ -224,6 +242,9 @@ typedef enum {
     // Part 9: E2EE identity directory & opaque DM ciphertext messages.
     NET_EVT_IDENTITY_KEY,
     NET_EVT_E2EE_MESSAGE,
+    // Part 10: membership removal & Sender Key distribution.
+    NET_EVT_MEMBER_LEFT,
+    NET_EVT_SENDER_KEY,
 } NetEventType;
 
 typedef struct {
@@ -384,6 +405,18 @@ typedef struct {
             uint8_t *ciphertext;  // Owned (malloc), ciphertext_len bytes.
             size_t ciphertext_len;
         } e2ee_message;
+        struct {
+            uint64_t channel_id;
+            uint64_t user_id;
+            uint64_t by_user_id;  // 0: left on their own.
+        } member_left;
+        struct {
+            uint64_t channel_id;
+            uint64_t sender_id;
+            uint32_t epoch;
+            uint8_t *ciphertext;  // Owned (malloc), ciphertext_len bytes (<= PROTO_MAX_SENDER_KEY_BYTES).
+            size_t ciphertext_len;
+        } sender_key;
     } data;
 } NetEvent;
 
@@ -426,6 +459,9 @@ ErrCode net_command_make_e2ee_upload(uint64_t channel_id,
                                      NetCommand *out_cmd);
 ErrCode net_command_make_send_e2ee(uint64_t channel_id, uint64_t client_nonce, ByteSlice ciphertext,
                                    NetCommand *out_cmd);
+// Part 10: relay one pairwise-sealed Sender Key (1..PROTO_MAX_SENDER_KEY_BYTES) to a member.
+ErrCode net_command_make_send_sender_key(uint64_t channel_id, uint64_t recipient_id, uint32_t epoch,
+                                         ByteSlice ciphertext, NetCommand *out_cmd);
 // Upload, then register as custom emote `name` (emote_name_is_valid, at most
 // EMOTE_MAX_BYTES). Same ownership rule for *bytes.
 ErrCode net_command_make_emote_upload(StrSlice name, const Attachment *attachment, uint8_t **bytes,

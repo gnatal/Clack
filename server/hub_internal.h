@@ -57,6 +57,12 @@
 #define HUB_CALL_RING_TIMEOUT_MS   45000ll
 // Storage quotas (Part 8): default 100 MiB per user across messages + blobs.
 #define HUB_DEFAULT_USER_BYTE_QUOTA (100ull * 1024ull * 1024ull)
+// Sender Keys (Part 10). A rotation sends one key per member, so these get
+// their own (larger) bucket instead of the per-message one. The mailbox keeps
+// the newest epochs per (channel, sender, recipient) for offline members.
+#define HUB_SENDER_KEY_BURST       512u
+#define HUB_SENDER_KEY_PER_SECOND  64u
+#define HUB_SENDER_KEY_KEEP_EPOCHS 32u
 
 typedef struct {
     bool is_active;
@@ -116,6 +122,8 @@ typedef struct {
     // Part 9: published signed E2EE identity bundle.
     bool has_e2ee_key;
     E2eePublicBundle e2ee_key;
+    // Part 10: Sender Key relays (separate from the message bucket).
+    TokenBucket sender_key_bucket;
 } HubUser;
 
 typedef struct {
@@ -126,6 +134,9 @@ typedef struct {
     // for notes to self) are its members, forever. Nobody can be invited.
     bool is_dm;
     uint64_t dm_user_ids[2];
+    // Part 10: who created the #channel (0 = the server, e.g. #general).
+    // Only the creator may remove other members.
+    uint64_t creator_id;
 } HubChannel;
 
 typedef struct {
@@ -143,6 +154,9 @@ typedef enum {
     BOOT_USERS,       // Every user, with presence.
     BOOT_PROFILES,    // Every profile that was ever changed (revision > 1).
     BOOT_IDENTITIES,  // Every published signed E2EE public key bundle (Part 9).
+    // Sender Keys addressed to this user (Part 10). Before BOOT_CHANNELS so
+    // every key arrives before the client can SYNC the channel it decrypts.
+    BOOT_SENDER_KEYS,
     BOOT_CHANNELS,    // Channels this user belongs to.
     BOOT_MEMBERS,     // Members of those channels.
     BOOT_EMOTES,      // Custom emotes (hub-wide).
@@ -163,6 +177,7 @@ typedef struct {
     BootPhase boot_phase;
     uint32_t boot_i;
     uint32_t boot_j;
+    uint64_t boot_sender_key_row;  // BOOT_SENDER_KEYS cursor (mailbox row id).
     // Bit i: this connection finished SYNC for channels[i] and now receives
     // live messages for it. Until then live messages are held back, so every
     // client sees each channel's ids strictly increasing (see docs).
@@ -250,6 +265,8 @@ void hub_broadcast_user(Hub *hub, int32_t user_index);
 // Sends a packet to every authenticated chat connection.
 void hub_broadcast(Hub *hub, const Packet *packet);
 HubConn *hub_find_conn_by_serial(Hub *hub, uint64_t serial);
+// True while bootstrap may queue another packet without eating the live reserve.
+bool hub_boot_has_room(const HubConn *conn);
 // Streams the next part of the initial state, if any, while buffer room lasts.
 void hub_pump_bootstrap(Hub *hub, HubConn *conn);
 // Dispatches one packet from an established connection.
@@ -268,6 +285,17 @@ void hub_fan_out_message(Hub *hub, int32_t channel_index, const Packet *message)
 // sends optional MESSAGE_ACK, and fans out zero-copy to synced channel members.
 ErrCode hub_persist_and_fan_out_message(Hub *hub, HubConn *sender, int32_t channel_index,
                                         Packet *msg, uint8_t frame_flags, uint64_t client_nonce);
+
+// --- Membership removal & Sender Keys (hub_group.c, Part 10) ---
+ErrCode hub_handle_leave_channel(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_kick(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_send_sender_key(Hub *hub, HubConn *conn, const Packet *packet);
+// Bootstrap phase BOOT_SENDER_KEYS.
+void hub_boot_sender_keys(Hub *hub, HubConn *conn);
+// Sends to every authenticated chat connection of one user.
+void hub_send_to_user(Hub *hub, int32_t user_index, const Packet *p);
+// Sends to every authenticated chat connection of the channel's members.
+void hub_send_to_members(Hub *hub, int32_t channel_index, const Packet *p);
 
 // --- Emotes and reactions (hub_emoji.c) ---
 ErrCode hub_load_emotes(Hub *hub);

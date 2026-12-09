@@ -9,6 +9,8 @@
 #define CHANNEL_HEADER_VIDEO_ID     "CallVideoButton"
 #define CHANNEL_HEADER_DEVICES_ID   "CallDevicesHeaderButton"
 #define CHANNEL_HEADER_TRUST_KEY_ID "E2eeTrustKeyButton"
+#define CHANNEL_HEADER_SEARCH_ID    "SearchButton"    // Part 10: Ctrl/Cmd+F.
+#define CHANNEL_HEADER_MEMBERS_ID   "MembersButton"   // Part 10: leave / remove.
 
 // Top of the chat pane: channel name, member count, notices, Invite button.
 void channel_header_layout(const AppState *state, Arena *frame);

@@ -132,5 +132,10 @@ int32_t dir_channel_index(const Directory *dir, uint64_t id);
 ErrCode dir_add_member(Directory *dir, uint64_t channel_id, uint64_t user_id);
 // Members of a channel are members[*out_first .. *out_first + return).
 size_t dir_channel_members(const Directory *dir, uint64_t channel_id, size_t *out_first);
+bool dir_is_member(const Directory *dir, uint64_t channel_id, uint64_t user_id);
+// Part 10: someone left or was removed. Removing a non-member is not an error.
+void dir_remove_member(Directory *dir, uint64_t channel_id, uint64_t user_id);
+// Part 10: we left or were removed: the channel and its memberships go.
+void dir_remove_channel(Directory *dir, uint64_t channel_id);
 
 #endif

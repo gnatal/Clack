@@ -115,6 +115,8 @@ ErrCode hub_append_user(Hub *hub, uint64_t id, StrSlice name, const uint8_t *tok
     user->name_len = name.len;
     memcpy(user->token_hash, token_hash, SDB_TOKEN_HASH_BYTES);
     rate_bucket_init(&user->bucket, &hub->config.user_rate, link_now_ms());
+    RateLimit key_rate = {.burst = HUB_SENDER_KEY_BURST, .per_second = HUB_SENDER_KEY_PER_SECOND};
+    rate_bucket_init(&user->sender_key_bucket, &key_rate, link_now_ms());
     *out_index = (int32_t)hub->user_count;
     hub->user_count++;
     return ERR_OK;
@@ -203,8 +205,12 @@ static void hub_load_user_row(const SdbUser *row, void *userdata) {
 static void hub_load_channel_row(const SdbChannel *row, void *userdata) {
     int32_t index = -1;
     bool is_dm = row->dm_user_ids[0] != 0 || row->dm_user_ids[1] != 0;
-    ErrCode err = is_dm ? hub_append_dm_channel(userdata, row->id, row->dm_user_ids[0], row->dm_user_ids[1], &index)
-                        : hub_append_channel(userdata, row->id, row->name, &index);
+    Hub *hub = userdata;
+    ErrCode err = is_dm ? hub_append_dm_channel(hub, row->id, row->dm_user_ids[0], row->dm_user_ids[1], &index)
+                        : hub_append_channel(hub, row->id, row->name, &index);
+    if (err == ERR_OK && !is_dm) {
+        hub->channels[index].creator_id = row->creator_id;
+    }
     if (err != ERR_OK) {
         LOG_WARN("skipping invalid stored channel (id %llu)", (unsigned long long)row->id);
     }

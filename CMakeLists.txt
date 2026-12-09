@@ -79,7 +79,8 @@ target_include_directories(clack_core PUBLIC src)
 target_link_libraries(clack_core PUBLIC Threads::Threads)
 clack_strict(clack_core)
 
-add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c src/crypto/media_crypto.c src/crypto/e2ee.c)
+add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c src/crypto/media_crypto.c src/crypto/e2ee.c
+    src/crypto/sender_keys.c src/crypto/page_cipher.c)
 target_link_libraries(clack_crypto PUBLIC clack_core PRIVATE PkgConfig::SODIUM)
 clack_strict(clack_crypto)
 
@@ -141,7 +142,7 @@ target_include_directories(clack_media SYSTEM PRIVATE
     $<TARGET_PROPERTY:SDL3::SDL3,INTERFACE_INCLUDE_DIRECTORIES>)
 clack_strict(clack_media)
 
-add_library(clack_db STATIC src/db/db.c src/db/store.c)
+add_library(clack_db STATIC src/db/db.c src/db/db_secure.c src/db/db_search.c src/db/crypt_vfs.c src/db/store.c)
 target_link_libraries(clack_db PUBLIC clack_core PRIVATE SQLite3::SQLite3)
 clack_strict(clack_db)
 
@@ -185,8 +186,10 @@ add_library(clack_hub STATIC
     server/hub_auth.c
     server/hub_profile.c
     server/hub_call.c
+    server/hub_group.c
     server/hub_worker.c
     server/server_db_account.c
+    server/server_db_e2ee.c
     server/blob_store.c
 )
 target_include_directories(clack_hub PUBLIC server)
@@ -219,6 +222,9 @@ add_executable(clack
     src/ui/app_profile.c
     src/ui/app_call.c
     src/ui/app_e2ee.c
+    src/ui/app_group.c
+    src/ui/app_search.c
+    src/ui/app_storage.c
     src/ui/glyph_atlas.c
     src/ui/rich_view.c
     src/ui/components/avatar.c
@@ -240,6 +246,13 @@ target_link_libraries(clack PRIVATE
     SDL3::SDL3 SDL3_ttf::SDL3_ttf
 )
 clack_strict(clack)
+if(APPLE)
+    # Re-sign with a stable identity when one is set up, so the keychain
+    # does not prompt again after every rebuild (tools/dev-codesign-setup.sh).
+    add_custom_command(TARGET clack POST_BUILD
+        COMMAND sh ${CMAKE_SOURCE_DIR}/tools/dev-codesign.sh $<TARGET_FILE:clack>
+        VERBATIM)
+endif()
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -265,10 +278,13 @@ clack_test(test_attachment tests/unit/test_attachment.c clack_core)
 clack_test(test_protocol   tests/unit/test_protocol.c   clack_net PkgConfig::SODIUM)
 clack_test(test_crypto     tests/unit/test_crypto.c     clack_crypto)
 clack_test(test_e2ee       tests/unit/test_e2ee.c       clack_crypto clack_net clack_db clack_ui_logic PkgConfig::SODIUM)
+clack_test(test_sender_keys tests/unit/test_sender_keys.c clack_crypto)
 clack_test(test_auth       tests/unit/test_auth.c       clack_crypto)
 clack_test(test_keychain   tests/unit/test_keychain.c   clack_keychain clack_crypto)
 clack_test(test_avatar_table tests/unit/test_avatar_table.c clack_ui_logic)
 clack_test(test_db         tests/unit/test_db.c         clack_db)
+clack_test(test_db_crypt   tests/unit/test_db_crypt.c   clack_db clack_crypto)
+clack_test(test_bench_search tests/unit/test_bench_search.c clack_db clack_crypto)
 clack_test(test_input_edit tests/unit/test_input_edit.c clack_ui_logic)
 clack_test(test_text_cache tests/unit/test_text_cache.c clack_ui_logic)
 clack_test(test_directory  tests/unit/test_directory.c  clack_ui_logic)
@@ -289,6 +305,8 @@ target_compile_definitions(test_part8 PRIVATE CLACK_SERVER_BIN="$<TARGET_FILE:cl
 set_tests_properties(test_part8 PROPERTIES TIMEOUT 120)
 clack_test(test_part9      tests/integration/test_part9.c clack_hub clack_net clack_crypto)
 set_tests_properties(test_part9 PROPERTIES TIMEOUT 120)
+clack_test(test_part10     tests/integration/test_part10.c clack_hub clack_net clack_crypto)
+set_tests_properties(test_part10 PROPERTIES TIMEOUT 120)
 clack_test(test_media_decode tests/unit/test_media_decode.c clack_media clack_media_codec PkgConfig::SODIUM)
 target_compile_definitions(test_media_decode PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 set_tests_properties(test_media_decode PROPERTIES TIMEOUT 300)

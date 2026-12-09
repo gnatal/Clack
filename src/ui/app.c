@@ -7,6 +7,7 @@
 #include "core/endian.h"
 #include "core/log.h"
 #include "core/unicode.h"
+#include "crypto/crypto.h"
 #include "db/db.h"
 #include "db/store.h"
 #include "ui/app_internal.h"
@@ -114,6 +115,22 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
     state->feed_anchor.is_set = false;
     app_mark_read(state, channel);
     app_request_page(state, DB_PAGE_LATEST, 0);
+    state->should_scroll_to_bottom = true;
+    state->needs_redraw = true;
+}
+
+void app_jump_to_message(AppState *state, uint64_t channel_id, uint64_t message_id) {
+    DirChannel *channel = dir_find_channel(&state->dir, channel_id);
+    if (channel == NULL || message_id == 0) {
+        return;
+    }
+    app_switch_channel(state, channel_id);  // Its LATEST request is superseded below.
+    mw_reset(&state->window, channel_id);
+    selection_clear(&state->selection);
+    state->feed_anchor.is_set = false;
+    // The page that ends with the message; newer ones load as the feed scrolls.
+    state->window.has_newer = channel->last_message_id > message_id;
+    app_request_page(state, DB_PAGE_BEFORE, message_id + 1u);
     state->should_scroll_to_bottom = true;
     state->needs_redraw = true;
 }
@@ -359,6 +376,8 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_MESSAGE:      app_on_message(state, evt); break;
     case NET_EVT_E2EE_MESSAGE: app_e2ee_on_message(state, evt); break;
     case NET_EVT_IDENTITY_KEY: app_e2ee_on_identity_key(state, evt); break;
+    case NET_EVT_SENDER_KEY:   app_group_on_sender_key(state, evt); break;
+    case NET_EVT_MEMBER_LEFT:  app_group_on_member_left(state, evt); break;
     case NET_EVT_MESSAGE_ACK:  app_on_message_ack(state, evt); break;
     case NET_EVT_SYNC_DONE:    app_on_sync_done(state, evt); break;
     case NET_EVT_SERVER_ERROR: app_on_server_error(state, evt); break;
@@ -374,6 +393,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         app_emoji_on_connection_change(state, false);
         app_profile_on_connection_change(state, false);
         app_call_on_connection_change(state, false);
+        app_group_on_connection_change(state, false);
         break;
     case NET_EVT_TRANSFER_PROGRESS:
     case NET_EVT_UPLOAD_DONE:
@@ -421,6 +441,9 @@ static void app_apply_page(AppState *state, const StorePage *page, Arena *scratc
         state->should_scroll_to_bottom = true;
         break;
     case DB_PAGE_BEFORE:
+        if (window->count == 0) {
+            state->should_scroll_to_bottom = true;  // A search jump: the hit is the last row.
+        }
         state->feed_anchor = ui_feed_capture_anchor(state, scratch);
         window->has_older = false;  // Allow rows below the current first id.
         app_merge_page(state, page, MW_TRIM_NEWEST);
@@ -442,6 +465,11 @@ static void app_apply_page(AppState *state, const StorePage *page, Arena *scratc
 static void app_drain_pages(AppState *state, Arena *scratch) {
     StorePage *page = NULL;
     while (store_poll_page(state->store, &page)) {
+        if (page->is_search) {
+            app_search_on_page(state, page);
+            store_page_free(&page);
+            continue;
+        }
         if (page->is_reactions_only) {
             if (page->channel_id == state->active_channel_id && !page->has_failed) {
                 app_emoji_apply_reactions(state, page);
@@ -656,7 +684,7 @@ static ErrCode app_check_session(AppState *state, DbContext *db, DbSession *out_
 static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWakeFn wake_fn,
                                 void *wake_userdata) {
     DbContext *db = NULL;
-    ErrCode err = db_open(state->config.db_path, &db);
+    ErrCode err = app_storage_open(state, &db);  // Encrypted at rest (Part 10).
     if (err == ERR_OK) {
         err = app_check_session(state, db, out_session);
     }
@@ -671,6 +699,9 @@ static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWake
     }
     if (err == ERR_OK) {
         err = db_load_emotes(db, app_on_stored_emote, state);
+    }
+    if (err == ERR_OK) {
+        err = db_load_sender_keys(db, app_group_on_stored_key, state);
     }
     if (err == ERR_OK) {
         LOG_INFO("local cache: %zu users, %zu channels", state->dir.user_count,
@@ -790,7 +821,9 @@ void app_shutdown(AppState *state) {
     app_profile_shutdown(state);  // Before the media worker its jobs use.
     app_media_shutdown(state);
     store_stop(&state->store);
+    crypto_wipe(&state->db_key, sizeof(state->db_key));  // The store no longer reads pages.
     app_emoji_shutdown(state);
+    app_group_shutdown(state);
     app_e2ee_shutdown(state);
     app_auth_shutdown(state);
     mw_destroy(&state->window);

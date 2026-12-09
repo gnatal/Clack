@@ -128,7 +128,7 @@ HubConn *hub_find_conn_by_serial(Hub *hub, uint64_t serial) {
 }
 
 // Sends to every open connection of one user (they may have several).
-static void hub_send_to_user(Hub *hub, int32_t user_index, const Packet *p) {
+void hub_send_to_user(Hub *hub, int32_t user_index, const Packet *p) {
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         HubConn *conn = hub->conns[i];
         if (hub_conn_is_authed(conn) && conn->user_index == user_index) {
@@ -138,7 +138,7 @@ static void hub_send_to_user(Hub *hub, int32_t user_index, const Packet *p) {
 }
 
 // Sends to every connection whose user belongs to the channel.
-static void hub_send_to_members(Hub *hub, int32_t channel_index, const Packet *p) {
+void hub_send_to_members(Hub *hub, int32_t channel_index, const Packet *p) {
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         HubConn *conn = hub->conns[i];
         if (hub_conn_is_authed(conn) && hub_is_member(hub, conn->user_index, channel_index)) {
@@ -151,7 +151,7 @@ static void hub_send_to_members(Hub *hub, int32_t channel_index, const Packet *p
 // Bootstrap (initial state after AUTH)
 // ===========================================================================
 
-static bool hub_boot_has_room(const HubConn *conn) {
+bool hub_boot_has_room(const HubConn *conn) {
     return !conn->should_close &&
            link_tx_free(conn->link) >= HUB_LIVE_RESERVE_BYTES + LINK_MAX_WIRE_PACKET_BYTES;
 }
@@ -226,8 +226,9 @@ static void hub_boot_identities(Hub *hub, HubConn *conn) {
         conn->boot_i++;
     }
     if (conn->boot_i >= hub->user_count) {
-        conn->boot_phase = BOOT_CHANNELS;
+        conn->boot_phase = BOOT_SENDER_KEYS;
         conn->boot_i = 0;
+        conn->boot_sender_key_row = 0;
     }
 }
 
@@ -239,6 +240,7 @@ void hub_pump_bootstrap(Hub *hub, HubConn *conn) {
     case BOOT_USERS:      hub_boot_users(hub, conn); break;
     case BOOT_PROFILES:   hub_boot_profiles(hub, conn); break;
     case BOOT_IDENTITIES: hub_boot_identities(hub, conn); break;
+    case BOOT_SENDER_KEYS: hub_boot_sender_keys(hub, conn); break;
     case BOOT_CHANNELS:   hub_boot_channels(hub, conn); break;
     case BOOT_MEMBERS:    hub_boot_members(hub, conn); break;
     case BOOT_EMOTES:     hub_boot_emotes(hub, conn); break;
@@ -303,6 +305,7 @@ static ErrCode hub_handle_create_channel(Hub *hub, HubConn *conn, const Packet *
         err = hub_append_channel(hub, id, name, &index);
     }
     if (err == ERR_OK) {
+        hub->channels[index].creator_id = hub->users[conn->user_index].id;
         err = hub_add_member(hub, index, conn->user_index);
     }
     if (err != ERR_OK) {
@@ -721,6 +724,9 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_CALL_MEDIA_STATE: return hub_handle_call_media_state(hub, conn, packet);
     case PACKET_PUBLISH_IDENTITY: return hub_handle_publish_identity(hub, conn, packet);
     case PACKET_SEND_E2EE:        return hub_handle_send_e2ee(hub, conn, packet);
+    case PACKET_LEAVE_CHANNEL:    return hub_handle_leave_channel(hub, conn, packet);
+    case PACKET_KICK:             return hub_handle_kick(hub, conn, packet);
+    case PACKET_SEND_SENDER_KEY:  return hub_handle_send_sender_key(hub, conn, packet);
     case PACKET_BLOB_PUT:
     case PACKET_BLOB_CHUNK:
     case PACKET_BLOB_GET:
@@ -746,6 +752,8 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_MESSAGE_ACK:
     case PACKET_IDENTITY_KEY:
     case PACKET_E2EE_MESSAGE:
+    case PACKET_MEMBER_LEFT:
+    case PACKET_SENDER_KEY:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

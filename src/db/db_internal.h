@@ -1,0 +1,74 @@
+#ifndef CLACK_DB_DB_INTERNAL_H
+#define CLACK_DB_DB_INTERNAL_H
+
+// Shared by db.c, db_secure.c and db_search.c only; never included outside db/.
+
+#include <sqlite3.h>
+
+#include "db/crypt_vfs.h"
+#include "db/db.h"
+
+typedef enum {
+    DB_STMT_UPSERT_USER,
+    DB_STMT_UPSERT_CHANNEL,
+    DB_STMT_UPSERT_DM,
+    DB_STMT_INSERT_MEMBER,
+    DB_STMT_INSERT_MESSAGE,
+    DB_STMT_SET_LAST_READ,
+    DB_STMT_LOAD_USERS,
+    DB_STMT_LOAD_CHANNELS,
+    DB_STMT_LOAD_MEMBERS,
+    DB_STMT_PAGE_LATEST,
+    DB_STMT_PAGE_BEFORE,
+    DB_STMT_PAGE_AFTER,
+    DB_STMT_LOAD_SESSION,
+    DB_STMT_SAVE_SESSION,
+    DB_STMT_UPSERT_EMOTE,
+    DB_STMT_LOAD_EMOTES,
+    DB_STMT_APPLY_REACTION,
+    DB_STMT_LOAD_REACTIONS,
+    DB_STMT_SET_PROFILE,
+    DB_STMT_FORGET_IDENTITY,
+    DB_STMT_SET_PEER_IDENTITY,
+    // Part 10.
+    DB_STMT_SEARCH,
+    DB_STMT_DELETE_MEMBER,
+    DB_STMT_DELETE_CHANNEL_REACTIONS,
+    DB_STMT_DELETE_CHANNEL_MESSAGES,
+    DB_STMT_DELETE_CHANNEL_MEMBERS,
+    DB_STMT_DELETE_CHANNEL_SENDER_KEYS,
+    DB_STMT_DELETE_CHANNEL,
+    DB_STMT_SAVE_SENDER_KEY,
+    DB_STMT_PRUNE_SENDER_KEYS,
+    DB_STMT_LOAD_SENDER_KEYS,
+    DB_STMT_DELETE_SENDER_KEYS,
+    DB_STMT_COUNT,
+} DbStmt;
+
+struct DbContext {
+    sqlite3 *handle;
+    sqlite3_stmt *stmts[DB_STMT_COUNT];
+    CryptVfs *vfs;  // Part 10: NULL for a plaintext file. Freed after handle.
+};
+
+// SQL text for every statement (db.c), prepared once at open.
+extern const char *const DB_SQL[DB_STMT_COUNT];
+
+// Only ever called with compile-time constant SQL.
+ErrCode db_exec(DbContext *db, const char *sql);
+ErrCode db_configure(DbContext *db);
+ErrCode db_migrate(DbContext *db);
+ErrCode db_prepare_statements(DbContext *db);
+
+// Reset + cleared bindings, ready to bind.
+sqlite3_stmt *db_stmt(DbContext *db, DbStmt which);
+StrSlice db_column_text(sqlite3_stmt *stmt, int column);
+uint64_t db_column_id(sqlite3_stmt *stmt, int column);
+bool db_id_fits(uint64_t id);
+bool db_text_is_sane(StrSlice s, size_t max_len, bool allow_empty);
+ErrCode db_bind_id(sqlite3_stmt *stmt, int index, uint64_t id);
+ErrCode db_bind_text(sqlite3_stmt *stmt, int index, StrSlice text);
+ErrCode db_bind_optional_blob(sqlite3_stmt *stmt, int index, bool is_set, const uint8_t *bytes, size_t len);
+ErrCode db_step_write(DbContext *db, sqlite3_stmt *stmt, ErrCode bind_err, bool *out_changed);
+
+#endif

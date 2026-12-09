@@ -66,6 +66,12 @@ typedef enum {
     UI_HIT_CALL_PICK_CAMERA,   // index = device index in CallDeviceList.cameras
     // Part 9: E2EE key change warning acceptance.
     UI_HIT_E2EE_TRUST_KEY,
+    // Part 10: local search and group membership.
+    UI_HIT_SEARCH_OPEN,
+    UI_HIT_SEARCH_RESULT,   // index = hit in AppSearch.hits.
+    UI_HIT_MEMBERS_OPEN,
+    UI_HIT_MEMBER_REMOVE,   // index = position in the active channel's member list.
+    UI_HIT_LEAVE_CHANNEL,
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.

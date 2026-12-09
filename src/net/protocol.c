@@ -374,6 +374,23 @@ ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_pay
     case PACKET_CALL_RING:
         hdr.channel_id = packet->data.call_ring.channel_id;
         break;
+    case PACKET_LEAVE_CHANNEL:
+        hdr.channel_id = packet->data.leave_channel.channel_id;
+        break;
+    case PACKET_KICK:
+        hdr.channel_id = packet->data.kick.channel_id;
+        break;
+    case PACKET_SEND_SENDER_KEY:
+        hdr.channel_id = packet->data.send_sender_key.channel_id;
+        hdr.flags |= (uint8_t)PROTO_FLAG_E2EE;
+        break;
+    case PACKET_MEMBER_LEFT:
+        hdr.channel_id = packet->data.member_left.channel_id;
+        break;
+    case PACKET_SENDER_KEY:
+        hdr.channel_id = packet->data.sender_key.channel_id;
+        hdr.flags |= (uint8_t)PROTO_FLAG_E2EE;
+        break;
     case PACKET_AUTH:
     case PACKET_CREATE_CHANNEL:
     case PACKET_BLOB_PUT:
@@ -699,6 +716,29 @@ static bool proto_call_packet_is_encodable(const Packet *p) {
     }
 }
 
+static bool proto_sender_key_ct_is_valid(ByteSlice ct) {
+    return ct.ptr != NULL && ct.len >= 1 && ct.len <= PROTO_MAX_SENDER_KEY_BYTES;
+}
+
+// Part 10 membership and Sender Key packets.
+static bool proto_membership_packet_is_encodable(const Packet *p) {
+    switch (p->type) {
+    case PACKET_LEAVE_CHANNEL: return p->data.leave_channel.channel_id != 0;
+    case PACKET_KICK:          return p->data.kick.channel_id != 0 && p->data.kick.user_id != 0;
+    case PACKET_SEND_SENDER_KEY:
+        return p->data.send_sender_key.channel_id != 0 && p->data.send_sender_key.recipient_id != 0 &&
+               p->data.send_sender_key.epoch != 0 &&
+               proto_sender_key_ct_is_valid(p->data.send_sender_key.ciphertext);
+    case PACKET_MEMBER_LEFT:
+        return p->data.member_left.channel_id != 0 && p->data.member_left.user_id != 0;
+    case PACKET_SENDER_KEY:
+        return p->data.sender_key.channel_id != 0 && p->data.sender_key.sender_id != 0 &&
+               p->data.sender_key.epoch != 0 && proto_sender_key_ct_is_valid(p->data.sender_key.ciphertext);
+    default:
+        return false;
+    }
+}
+
 // Checks the semantic rules (valid names, non-zero ids, text bounds) before
 // anything is written, so we never emit a packet our own decoder would reject.
 static bool proto_packet_is_encodable(const Packet *p) {
@@ -772,6 +812,12 @@ static bool proto_packet_is_encodable(const Packet *p) {
                (!p->data.e2ee_message.has_blob ||
                 (p->data.e2ee_message.blob_size >= 1 &&
                  p->data.e2ee_message.blob_size <= ATTACH_MAX_BYTES));
+    case PACKET_LEAVE_CHANNEL:
+    case PACKET_KICK:
+    case PACKET_SEND_SENDER_KEY:
+    case PACKET_MEMBER_LEFT:
+    case PACKET_SENDER_KEY:
+        return proto_membership_packet_is_encodable(p);
     }
     return false;
 }
@@ -995,6 +1041,39 @@ static void proto_write_call_body(Writer *w, const Packet *p) {
     }
 }
 
+static void proto_write_membership_body(Writer *w, const Packet *p) {
+    switch (p->type) {
+    case PACKET_LEAVE_CHANNEL:
+        writer_u64(w, p->data.leave_channel.channel_id);
+        break;
+    case PACKET_KICK:
+        writer_u64(w, p->data.kick.channel_id);
+        writer_u64(w, p->data.kick.user_id);
+        break;
+    case PACKET_SEND_SENDER_KEY:
+        writer_u64(w, p->data.send_sender_key.channel_id);
+        writer_u64(w, p->data.send_sender_key.recipient_id);
+        writer_u32(w, p->data.send_sender_key.epoch);
+        writer_u16(w, (uint16_t)p->data.send_sender_key.ciphertext.len);
+        writer_bytes(w, p->data.send_sender_key.ciphertext.ptr, p->data.send_sender_key.ciphertext.len);
+        break;
+    case PACKET_MEMBER_LEFT:
+        writer_u64(w, p->data.member_left.channel_id);
+        writer_u64(w, p->data.member_left.user_id);
+        writer_u64(w, p->data.member_left.by_user_id);
+        break;
+    case PACKET_SENDER_KEY:
+        writer_u64(w, p->data.sender_key.channel_id);
+        writer_u64(w, p->data.sender_key.sender_id);
+        writer_u32(w, p->data.sender_key.epoch);
+        writer_u16(w, (uint16_t)p->data.sender_key.ciphertext.len);
+        writer_bytes(w, p->data.sender_key.ciphertext.ptr, p->data.sender_key.ciphertext.len);
+        break;
+    default:
+        break;
+    }
+}
+
 static void proto_write_body(Writer *w, const Packet *p) {
     switch (p->type) {
     case PACKET_AUTH:
@@ -1126,6 +1205,13 @@ static void proto_write_body(Writer *w, const Packet *p) {
         }
         writer_u16(w, (uint16_t)p->data.e2ee_message.ciphertext.len);
         writer_bytes(w, p->data.e2ee_message.ciphertext.ptr, p->data.e2ee_message.ciphertext.len);
+        break;
+    case PACKET_LEAVE_CHANNEL:
+    case PACKET_KICK:
+    case PACKET_SEND_SENDER_KEY:
+    case PACKET_MEMBER_LEFT:
+    case PACKET_SENDER_KEY:
+        proto_write_membership_body(w, p);
         break;
     }
 }
@@ -1271,8 +1357,8 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_SEND_E2EE;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_E2EE_MESSAGE;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_SEND_SENDER_KEY;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_SENDER_KEY;
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
 }
 
@@ -1449,6 +1535,18 @@ static bool reader_call_to_server(Reader *r, Packet *p) {
     }
 }
 
+// epoch (non-zero u32) + u16 length + 1..PROTO_MAX_SENDER_KEY_BYTES bytes.
+static bool reader_sender_key_body(Reader *r, uint32_t *out_epoch, ByteSlice *out_ct) {
+    uint16_t clen = 0;
+    const uint8_t *cbytes = NULL;
+    if (!reader_u32(r, out_epoch) || *out_epoch == 0 || !reader_u16(r, &clen) || clen == 0 ||
+        clen > PROTO_MAX_SENDER_KEY_BYTES || !reader_take(r, clen, &cbytes)) {
+        return false;
+    }
+    *out_ct = bytes_make(cbytes, clen);
+    return true;
+}
+
 static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
     bool ok = false;
     switch (p->type) {
@@ -1535,6 +1633,18 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
         }
         break;
     }
+    case PACKET_LEAVE_CHANNEL:
+        ok = reader_id(r, &p->data.leave_channel.channel_id);
+        break;
+    case PACKET_KICK:
+        ok = reader_id(r, &p->data.kick.channel_id) && reader_id(r, &p->data.kick.user_id);
+        break;
+    case PACKET_SEND_SENDER_KEY:
+        ok = reader_id(r, &p->data.send_sender_key.channel_id) &&
+             reader_id(r, &p->data.send_sender_key.recipient_id) &&
+             reader_sender_key_body(r, &p->data.send_sender_key.epoch,
+                                    &p->data.send_sender_key.ciphertext);
+        break;
     default:
         break;
     }
@@ -1786,6 +1896,14 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
         }
         break;
     }
+    case PACKET_MEMBER_LEFT:
+        ok = reader_id(r, &p->data.member_left.channel_id) && reader_id(r, &p->data.member_left.user_id) &&
+             reader_u64(r, &p->data.member_left.by_user_id);
+        break;
+    case PACKET_SENDER_KEY:
+        ok = reader_id(r, &p->data.sender_key.channel_id) && reader_id(r, &p->data.sender_key.sender_id) &&
+             reader_sender_key_body(r, &p->data.sender_key.epoch, &p->data.sender_key.ciphertext);
+        break;
     default:
         break;
     }

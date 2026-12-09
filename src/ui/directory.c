@@ -372,3 +372,37 @@ size_t dir_channel_members(const Directory *dir, uint64_t channel_id, size_t *ou
     *out_first = first;
     return end - first;
 }
+
+bool dir_is_member(const Directory *dir, uint64_t channel_id, uint64_t user_id) {
+    if (dir == NULL) {
+        return false;
+    }
+    size_t i = dir_member_lower_bound(dir, channel_id, user_id);
+    return i < dir->member_count && dir->members[i].channel_id == channel_id && dir->members[i].user_id == user_id;
+}
+
+void dir_remove_member(Directory *dir, uint64_t channel_id, uint64_t user_id) {
+    if (!dir_is_member(dir, channel_id, user_id)) {
+        return;
+    }
+    size_t i = dir_member_lower_bound(dir, channel_id, user_id);
+    memmove(&dir->members[i], &dir->members[i + 1], (dir->member_count - i - 1) * sizeof(DirMembership));
+    dir->member_count--;
+}
+
+void dir_remove_channel(Directory *dir, uint64_t channel_id) {
+    if (dir == NULL) {
+        return;
+    }
+    size_t first = 0;
+    size_t count = dir_channel_members(dir, channel_id, &first);
+    if (count > 0) {
+        memmove(&dir->members[first], &dir->members[first + count],
+                (dir->member_count - first - count) * sizeof(DirMembership));
+        dir->member_count -= count;
+    }
+    int32_t index = dir_channel_index(dir, channel_id);
+    if (index >= 0) {
+        dir_remove_channel_at(dir, (size_t)index);
+    }
+}

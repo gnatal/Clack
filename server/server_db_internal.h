@@ -58,6 +58,12 @@ typedef enum {
     SDB_STMT_LOAD_USER_BLOB_BYTES,
     // Part 9: E2EE public identity key directory.
     SDB_STMT_SET_USER_E2EE_KEY,
+    // Part 10: membership removal & Sender Key distribution mailbox.
+    SDB_STMT_DELETE_MEMBER,
+    SDB_STMT_PUT_SENDER_KEY,
+    SDB_STMT_PRUNE_SENDER_KEYS,
+    SDB_STMT_NEXT_SENDER_KEY,
+    SDB_STMT_DELETE_MEMBER_SENDER_KEYS,
     SDB_STMT_COUNT,
 } SdbStmt;
 

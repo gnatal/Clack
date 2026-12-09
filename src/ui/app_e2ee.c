@@ -372,6 +372,22 @@ ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, con
     return err;
 }
 
+// The hub's blob reference must be the one the sender authenticated, or a
+// hostile hub could swap the file under a genuine message.
+static bool app_e2ee_blob_ref_matches(const NetEvent *evt, const E2eeDmPayload *payload) {
+    if (!payload->has_attachment) {
+        return true;
+    }
+    bool matches = evt->data.e2ee_message.has_blob &&
+                   attachment_sha_equal(payload->attachment.e2ee.cipher_sha256, evt->data.e2ee_message.blob_sha256) &&
+                   payload->attachment.e2ee.cipher_size == evt->data.e2ee_message.blob_size;
+    if (!matches) {
+        LOG_WARN("E2EE attachment blob ref mismatch on msg %llu",
+                 (unsigned long long)evt->data.e2ee_message.message_id);
+    }
+    return matches;
+}
+
 void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
     DirChannel *channel = dir_find_channel(&state->dir, evt->data.e2ee_message.channel_id);
     uint64_t id = evt->data.e2ee_message.message_id;
@@ -389,35 +405,31 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
     const char *fallback = "[Unable to decrypt E2EE message]";
 
     const DirUser *author = dir_find_user(&state->dir, evt->data.e2ee_message.author_id);
-    if (channel->dm_peer_id != 0 && author != NULL && author->has_e2ee_key) {
+    ByteSlice envelope = bytes_make(evt->data.e2ee_message.ciphertext, evt->data.e2ee_message.ciphertext_len);
+    size_t plain_len = 0;
+    ErrCode err = ERR_CRYPTO;
+    if (channel->dm_peer_id == 0) {
+        // Part 10: #channels are Sender Keys groups.
+        const char *group_fallback = NULL;
+        err = app_group_open(state, channel, evt->data.e2ee_message.author_id, envelope, plain_buf,
+                             E2EE_MAX_INNER_PAYLOAD, &plain_len, &group_fallback);
+        if (group_fallback != NULL) {
+            fallback = group_fallback;
+        }
+    } else if (author != NULL && author->has_e2ee_key) {
         if (author->e2ee_key_changed) {
             fallback = "[E2EE message locked: peer's identity key changed]";
         } else if (app_e2ee_derive_for_dm(state, channel, false, dm_key, NULL) == ERR_OK) {
-            size_t plain_len = 0;
-            ErrCode err = e2ee_dm_open(&author->e2ee_key, dm_key, channel->id, author->id,
-                                       bytes_make(evt->data.e2ee_message.ciphertext,
-                                                  evt->data.e2ee_message.ciphertext_len),
-                                       plain_buf, E2EE_MAX_INNER_PAYLOAD, &plain_len, NULL, NULL);
-            if (err == ERR_OK) {
-                err = e2ee_dm_payload_decode(bytes_make(plain_buf, plain_len), &payload);
-            }
-            if (err == ERR_OK) {
-                // Verify outer blob reference matches the authenticated inner payload.
-                if (payload.has_attachment &&
-                    (!evt->data.e2ee_message.has_blob ||
-                     !attachment_sha_equal(payload.attachment.e2ee.cipher_sha256,
-                                           evt->data.e2ee_message.blob_sha256) ||
-                     payload.attachment.e2ee.cipher_size != evt->data.e2ee_message.blob_size)) {
-                    LOG_WARN("E2EE attachment blob ref mismatch on msg %llu",
-                             (unsigned long long)id);
-                } else {
-                    decrypted = true;
-                }
-            } else {
-                LOG_WARN("E2EE decrypt/auth failed on msg %llu (%s)",
-                         (unsigned long long)id, err_str(err));
-            }
+            err = e2ee_dm_open(&author->e2ee_key, dm_key, channel->id, author->id, envelope, plain_buf,
+                               E2EE_MAX_INNER_PAYLOAD, &plain_len, NULL, NULL);
             crypto_wipe(dm_key, sizeof(dm_key));
+        }
+    }
+    if (err == ERR_OK) {
+        err = e2ee_dm_payload_decode(bytes_make(plain_buf, plain_len), &payload);
+        decrypted = err == ERR_OK && app_e2ee_blob_ref_matches(evt, &payload);
+        if (err != ERR_OK) {
+            LOG_WARN("E2EE payload malformed on msg %llu", (unsigned long long)id);
         }
     }
 

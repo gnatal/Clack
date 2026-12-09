@@ -22,6 +22,7 @@ typedef void (*StoreWakeFn)(void *userdata);
 
 typedef struct {
     uint64_t id;
+    uint64_t channel_id;  // Search results span channels (Part 10).
     uint64_t author_id;
     int64_t sent_at_ms;
     uint32_t author_offset;  // Into StorePage.text.
@@ -46,9 +47,15 @@ typedef struct {
 // A "reactions only" page (store_request_reactions) carries no messages: it
 // refreshes the reactions of messages first_id..last_id after a change, so
 // the database stays the single source of truth for counts.
+//
+// A search page (store_request_search, Part 10) holds full-text matches
+// across all channels, newest first, without attachments or reactions.
 typedef struct {
     uint32_t request_id;
     bool is_reactions_only;
+    bool is_search;
+    char query[DB_SEARCH_MAX_QUERY + 1];  // Search pages: what was asked.
+    size_t query_len;
     uint64_t first_id;  // Reactions-only pages: the id range covered.
     uint64_t last_id;
     uint64_t self_user_id;
@@ -89,6 +96,15 @@ ErrCode store_request_page(Store *store, uint32_t request_id, uint64_t channel_i
                            uint64_t anchor_id, uint32_t limit, uint64_t self_user_id);
 ErrCode store_request_reactions(Store *store, uint32_t request_id, uint64_t channel_id, uint64_t first_id,
                                 uint64_t last_id, uint64_t self_user_id);
+
+// --- Group channels and search (Part 10) ---
+ErrCode store_delete_channel(Store *store, uint64_t channel_id);
+ErrCode store_delete_member(Store *store, uint64_t channel_id, uint64_t user_id);
+// The key is copied into the queue and wiped once written.
+ErrCode store_save_sender_key(Store *store, const DbSenderKey *key);
+ErrCode store_delete_sender_keys(Store *store, uint64_t channel_id, uint64_t sender_id);
+// Delivered through store_poll_page as a page with is_search set.
+ErrCode store_request_search(Store *store, uint32_t request_id, StrSlice query, uint32_t limit);
 
 // --- Emotes and reactions (Part 4) ---
 ErrCode store_upsert_emote(Store *store, const DbEmote *emote);

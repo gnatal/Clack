@@ -375,6 +375,8 @@ static void client_on_event(Client *c, NetEvent *evt) {
         break;
     case NET_EVT_IDENTITY_KEY:
     case NET_EVT_E2EE_MESSAGE:
+    case NET_EVT_MEMBER_LEFT:
+    case NET_EVT_SENDER_KEY:
         break;
     case NET_EVT_USER:
         if (evt->data.user.user_id == c->watch_user_id) {

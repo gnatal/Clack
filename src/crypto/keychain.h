@@ -20,6 +20,7 @@
 #define KEYCHAIN_SERVICE           "app.clack.session"
 #define KEYCHAIN_E2EE_SERVICE      "app.clack.e2ee.identity"
 #define KEYCHAIN_E2EE_WRAP_SERVICE "app.clack.e2ee.wrap"
+#define KEYCHAIN_DB_SERVICE        "app.clack.db"  // Part 10: local cache master key.
 #define KEYCHAIN_MAX_ACCOUNT_BYTES 320u
 #define KEYCHAIN_MAX_SECRET_BYTES  512u
 

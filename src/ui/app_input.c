@@ -21,10 +21,12 @@ uint32_t app_modal_field_count(const AppState *state) {
     case MODAL_CREATE_CHANNEL:
     case MODAL_INVITE:
     case MODAL_NEW_DM:
-    case MODAL_ADD_EMOTE: return 1;
+    case MODAL_ADD_EMOTE:
+    case MODAL_SEARCH:    return 1;
     case MODAL_SIGN_IN:   return app_auth_field_count(state);  // The welcome screen's form.
     case MODAL_PROFILE:   return 3;  // Display name, status, bio.
     case MODAL_CALL_DEVICES:
+    case MODAL_MEMBERS:
     case MODAL_NONE:      return 0;
     }
     return 0;
@@ -74,7 +76,10 @@ static void app_modal_clear_fields(AppState *state) {
 }
 
 static void app_modal_open(AppState *state, ModalKind kind) {
-    if (kind == MODAL_INVITE && app_active_channel(state) == NULL) {
+    if ((kind == MODAL_INVITE || kind == MODAL_MEMBERS) && app_active_channel(state) == NULL) {
+        return;
+    }
+    if (kind == MODAL_SEARCH && !state->has_account) {
         return;
     }
     if (state->modal == MODAL_SIGN_IN) {
@@ -89,6 +94,8 @@ static void app_modal_open(AppState *state, ModalKind kind) {
         app_profile_open(state);
     } else if (kind == MODAL_CALL_DEVICES) {
         app_call_refresh_devices(state);
+    } else if (kind == MODAL_SEARCH) {
+        app_search_open(state);
     }
     state->needs_redraw = true;
 }
@@ -155,13 +162,12 @@ static void app_send_input(AppState *state) {
         app_notice(state, "Not connected: your message was kept in the input box.");
         return;
     }
-    // Optimistic local send (Part 7) + 1:1 DM E2EE (Part 9): direct messages
-    // are sealed end-to-end with XChaCha20-Poly1305 + Ed25519 before hitting
-    // the server; named channels send plaintext until Part 10 Sender Keys.
+    // Optimistic local send (Part 7). Everything is end-to-end encrypted
+    // before it reaches the hub: direct messages pairwise (Part 9), #channels
+    // with Sender Keys (Part 10). The hub only ever stores ciphertext.
     uint64_t nonce = app_next_nonce(state);
-    ErrCode err = (channel->dm_peer_id != 0)
-                      ? app_e2ee_send_dm_text(state, channel, nonce, text)
-                      : transport_send_text(state->transport, channel->id, nonce, text);
+    ErrCode err = (channel->dm_peer_id != 0) ? app_e2ee_send_dm_text(state, channel, nonce, text)
+                                             : app_group_send_text(state, channel, nonce, text);
     if (err != ERR_OK) {
         if (channel->dm_peer_id == 0) {
             app_notice(state, "Could not send message (%s).", err_str(err));
@@ -281,8 +287,24 @@ static void app_submit_new_dm(AppState *state, StrSlice name) {
     app_open_dm(state, user_id);
 }
 
+// Enter on a search result opens it where it was said.
+static void app_search_open_selected(AppState *state, uint32_t hit) {
+    if (hit < state->search.hit_count) {
+        app_search_activate(state, hit);
+        app_modal_close(state);
+    }
+}
+
 static void app_modal_submit(AppState *state) {
     char name[PROTO_MAX_NAME_BYTES + 2];  // One spare byte detects "too long".
+    if (state->modal == MODAL_SEARCH) {
+        app_search_open_selected(state, state->search.selected);
+        return;
+    }
+    if (state->modal == MODAL_MEMBERS) {
+        app_modal_close(state);
+        return;
+    }
     if (state->modal == MODAL_ADD_EMOTE) {
         // Emote names are case-sensitive shortcodes: validated as typed.
         app_emoji_submit_emote_name(state, input_edit_trimmed(&state->modal_inputs[0]));
@@ -310,6 +332,8 @@ static void app_modal_submit(AppState *state) {
     case MODAL_SIGN_IN:
     case MODAL_PROFILE:
     case MODAL_CALL_DEVICES:
+    case MODAL_SEARCH:
+    case MODAL_MEMBERS:
     case MODAL_NONE:           break;
     }
     state->needs_redraw = true;
@@ -397,6 +421,7 @@ static bool app_handle_shortcut(AppState *state, SDL_Keycode key) {
     case SDLK_O: app_media_pick_file(state); return true;
     case SDLK_COMMA: app_modal_open(state, MODAL_PROFILE); return true;
     case SDLK_E: app_emoji_open_picker(state, 0); return true;
+    case SDLK_F: app_modal_open(state, MODAL_SEARCH); return true;  // Part 10: local search.
     default:     return false;
     }
 }
@@ -464,6 +489,9 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
         state->needs_redraw = true;
         return;
     }
+    if (state->modal == MODAL_SEARCH && app_search_handle_key(state, key->key)) {
+        return;
+    }
     if (key->key == SDLK_TAB && state->modal != MODAL_NONE) {
         app_modal_cycle_focus(state, (key->mod & SDL_KMOD_SHIFT) != 0);
         return;
@@ -494,7 +522,7 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
     state->needs_redraw |= changed;
 }
 
-void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
+static void app_dispatch_sdl_event(AppState *state, const SDL_Event *event) {
     switch (event->type) {
     case SDL_EVENT_QUIT:
         state->should_quit = true;
@@ -538,6 +566,13 @@ void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
     }
 }
 
+void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
+    app_dispatch_sdl_event(state, event);
+    if (state->modal == MODAL_SEARCH) {
+        app_search_on_query_changed(state);  // Search as you type; unchanged text is a no-op.
+    }
+}
+
 static bool app_hit_is_picker(UiHitKind kind) {
     return kind == UI_HIT_EMOJI_BUTTON || kind == UI_HIT_PICKER_PANEL || kind == UI_HIT_PICKER_TAB ||
            kind == UI_HIT_PICKER_ITEM || kind == UI_HIT_PICKER_ADD_EMOTE || kind == UI_HIT_ADD_REACTION;
@@ -558,6 +593,19 @@ static void app_click_media(AppState *state, uint32_t row) {
 static void app_click_add_reaction(AppState *state, uint32_t row) {
     if (row < state->window.count) {
         app_emoji_open_picker(state, state->window.items[row].id);
+    }
+}
+
+// The Members dialog lists the active channel's members in Directory order.
+static void app_click_remove_member(AppState *state, uint32_t position) {
+    const DirChannel *channel = app_active_channel(state);
+    if (channel == NULL) {
+        return;
+    }
+    size_t first = 0;
+    size_t count = dir_channel_members(&state->dir, channel->id, &first);
+    if (position < count) {
+        app_group_kick(state, state->dir.members[first + position].user_id);
     }
 }
 
@@ -640,6 +688,14 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_CALL_PICK_SPEAKER: app_call_select_speaker(state, hit->index); break;
     case UI_HIT_CALL_PICK_CAMERA:  app_call_select_camera(state, hit->index); break;
     case UI_HIT_E2EE_TRUST_KEY:    app_e2ee_trust_active_dm_peer(state); break;
+    case UI_HIT_SEARCH_OPEN:       app_modal_open(state, MODAL_SEARCH); break;
+    case UI_HIT_SEARCH_RESULT:     app_search_open_selected(state, hit->index); break;
+    case UI_HIT_MEMBERS_OPEN:      app_modal_open(state, MODAL_MEMBERS); break;
+    case UI_HIT_MEMBER_REMOVE:     app_click_remove_member(state, hit->index); break;
+    case UI_HIT_LEAVE_CHANNEL:
+        app_group_leave_active(state);
+        app_modal_close(state);
+        break;
     case UI_HIT_NONE:           break;
     }
     state->needs_redraw = true;

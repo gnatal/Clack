@@ -36,6 +36,10 @@ typedef enum {
     STORE_CMD_FORGET_IDENTITY,
     STORE_CMD_UPSERT_DM,
     STORE_CMD_SET_PEER_IDENTITY,
+    STORE_CMD_DELETE_CHANNEL,
+    STORE_CMD_DELETE_MEMBER,
+    STORE_CMD_SAVE_SENDER_KEY,
+    STORE_CMD_DELETE_SENDER_KEYS,
 } StoreCommandType;
 
 typedef struct {
@@ -49,7 +53,7 @@ typedef struct {
         struct {
             uint64_t channel_id;
             uint64_t user_id;
-        } member;  // ADD_MEMBER, and UPSERT_DM (user_id = the peer).
+        } member;  // ADD_MEMBER, UPSERT_DM (user_id = the peer), DELETE_*.
         struct {
             uint64_t id;
             uint64_t channel_id;
@@ -78,6 +82,10 @@ typedef struct {
         struct {
             DbPeerIdentity *peer;  // Owned.
         } peer_id;
+        struct {
+            DbSenderKey key;  // SECRET: wiped on release.
+            int64_t installed_at_ms;
+        } sender_key;
         struct {
             uint64_t id;
             uint64_t creator_id;
@@ -177,6 +185,7 @@ static void store_page_visit(const DbMessage *msg, void *userdata) {
     }
     StorePageRow *row = &page->rows[page->count];
     row->id = msg->id;
+    row->channel_id = msg->channel_id;
     row->author_id = msg->author_id;
     row->sent_at_ms = msg->sent_at_ms;
     row->author_len = (uint32_t)msg->author_name.len;
@@ -232,7 +241,24 @@ static void store_load_page_reactions(Store *store, StorePage *page) {
     }
 }
 
+static void store_load_search(Store *store, StorePage *page) {
+    page->rows = calloc(page->limit, sizeof(StorePageRow));
+    if (page->rows == NULL) {
+        page->has_failed = true;
+        return;
+    }
+    ErrCode err = db_search_messages(store->db, str_make(page->query, page->query_len), page->limit,
+                                     store_page_visit, page);
+    if (err != ERR_OK) {
+        page->has_failed = true;
+    }
+}
+
 static void store_load_page(Store *store, StorePage *page) {
+    if (page->is_search) {
+        store_load_search(store, page);
+        return;
+    }
     if (!page->is_reactions_only) {
         page->rows = calloc(page->limit, sizeof(StorePageRow));
         if (page->rows == NULL) {
@@ -298,6 +324,12 @@ static void store_command_release(StoreCommand *cmd) {
         free(cmd->data.peer_id.peer);
         cmd->data.peer_id.peer = NULL;
         break;
+    case STORE_CMD_SAVE_SENDER_KEY:
+        memset(&cmd->data.sender_key, 0, sizeof(cmd->data.sender_key));
+        break;
+    case STORE_CMD_DELETE_CHANNEL:
+    case STORE_CMD_DELETE_MEMBER:
+    case STORE_CMD_DELETE_SENDER_KEYS:
     case STORE_CMD_FORGET_IDENTITY:
     case STORE_CMD_UPSERT_USER:
     case STORE_CMD_UPSERT_CHANNEL:
@@ -368,6 +400,13 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
         return db_apply_reaction(store->db, cmd->data.reaction.channel_id, cmd->data.reaction.message_id,
                                  cmd->data.reaction.user_id, str_from_cstr(cmd->data.reaction.name),
                                  cmd->data.reaction.is_active, cmd->data.reaction.seq);
+    case STORE_CMD_DELETE_CHANNEL: return db_delete_channel(store->db, cmd->data.member.channel_id);
+    case STORE_CMD_DELETE_MEMBER:
+        return db_delete_member(store->db, cmd->data.member.channel_id, cmd->data.member.user_id);
+    case STORE_CMD_SAVE_SENDER_KEY:
+        return db_save_sender_key(store->db, &cmd->data.sender_key.key, cmd->data.sender_key.installed_at_ms);
+    case STORE_CMD_DELETE_SENDER_KEYS:
+        return db_delete_sender_keys(store->db, cmd->data.member.channel_id, cmd->data.member.user_id);
     case STORE_CMD_LOAD_PAGE:
         store_load_page(store, cmd->data.page.page);
         store_deliver_page(store, cmd->data.page.page);
@@ -670,6 +709,68 @@ ErrCode store_request_reactions(Store *store, uint32_t request_id, uint64_t chan
     page->first_id = first_id;
     page->last_id = last_id;
     page->self_user_id = self_user_id;
+    return store_push(store, &cmd);
+}
+
+static ErrCode store_push_pair(Store *store, StoreCommandType type, uint64_t channel_id, uint64_t user_id) {
+    StoreCommand cmd = {0};
+    cmd.type = type;
+    cmd.data.member.channel_id = channel_id;
+    cmd.data.member.user_id = user_id;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_delete_channel(Store *store, uint64_t channel_id) {
+    if (store == NULL || channel_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    return store_push_pair(store, STORE_CMD_DELETE_CHANNEL, channel_id, 0);
+}
+
+ErrCode store_delete_member(Store *store, uint64_t channel_id, uint64_t user_id) {
+    if (store == NULL || channel_id == 0 || user_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    return store_push_pair(store, STORE_CMD_DELETE_MEMBER, channel_id, user_id);
+}
+
+ErrCode store_delete_sender_keys(Store *store, uint64_t channel_id, uint64_t sender_id) {
+    if (store == NULL || channel_id == 0 || sender_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    return store_push_pair(store, STORE_CMD_DELETE_SENDER_KEYS, channel_id, sender_id);
+}
+
+ErrCode store_save_sender_key(Store *store, const DbSenderKey *key) {
+    if (store == NULL || key == NULL || key->channel_id == 0 || key->sender_id == 0 || key->epoch == 0) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_SAVE_SENDER_KEY;
+    cmd.data.sender_key.key = *key;
+    cmd.data.sender_key.installed_at_ms = store_wall_clock_ms();
+    ErrCode err = store_push(store, &cmd);
+    memset(&cmd, 0, sizeof(cmd));  // The queue holds its own copy.
+    return err;
+}
+
+ErrCode store_request_search(Store *store, uint32_t request_id, StrSlice query, uint32_t limit) {
+    if (store == NULL || query.ptr == NULL || query.len == 0 || query.len > DB_SEARCH_MAX_QUERY || limit == 0 ||
+        limit > DB_SEARCH_MAX_RESULTS) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_LOAD_PAGE;
+    cmd.data.page.page = calloc(1, sizeof(StorePage));
+    if (cmd.data.page.page == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    StorePage *page = cmd.data.page.page;
+    page->request_id = request_id;
+    page->is_search = true;
+    page->limit = limit;
+    memcpy(page->query, query.ptr, query.len);
+    page->query_len = query.len;
     return store_push(store, &cmd);
 }
 

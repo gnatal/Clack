@@ -49,7 +49,8 @@ static void channel_header_title(const AppState *state, const DirChannel *channe
             .fontSize = FONT_SIZE_BODY,
             .textColor = THEME_TEXT,
         }));
-        channel_header_small(ui_frame_format(frame, "%zu member%s", members,
+        // Part 10: every #channel is end-to-end encrypted with Sender Keys.
+        channel_header_small(ui_frame_format(frame, "%zu member%s  -  end-to-end encrypted", members,
                                              (members == 1) ? "" : "s"));
     }
 }
@@ -125,9 +126,9 @@ void channel_header_layout(const AppState *state, Arena *frame) {
         }
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
         channel_header_small(str_from_cstr(state->notice));
-        if (state->safety_code[0] != '\0') {
-            channel_header_small(ui_frame_format(frame, "Safety %s", state->safety_code));
-        }
+        // The hub link's session code is not shown here: it looked like the DM
+        // safety number, and the hub's pinned identity (sign-in dialog) is
+        // what actually authenticates the link.
         bool can_call = channel != NULL && state->conn_status == CONN_STATUS_ONLINE &&
                         state->call.state == CALL_STATE_IDLE &&
                         channel->dm_peer_id != state->self_user_id;
@@ -138,7 +139,11 @@ void channel_header_layout(const AppState *state, Arena *frame) {
         if (state->has_account && state->call.state == CALL_STATE_IDLE) {
             channel_header_button(CHANNEL_HEADER_DEVICES_ID, "Audio/Cam", false);
         }
+        if (state->has_account) {
+            channel_header_button(CHANNEL_HEADER_SEARCH_ID, "Search", false);
+        }
         if (channel != NULL && channel->dm_peer_id == 0) {
+            channel_header_button(CHANNEL_HEADER_MEMBERS_ID, "Members", false);
             channel_header_invite_button();  // DMs stay between two people.
         }
     }

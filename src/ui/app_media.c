@@ -159,13 +159,17 @@ static void app_media_on_prepared(AppState *state, MediaResult *result) {
     NetCommand cmd = {0};
     ErrCode err = ERR_OK;
     if (att->e2ee.is_encrypted) {
-        uint8_t *env = malloc(E2EE_MAX_ENVELOPE_BYTES);
+        // Sized for the larger of the two envelope formats.
+        uint8_t *env = malloc(SK_MAX_ENVELOPE_BYTES);
         size_t env_len = 0;
         if (env == NULL) {
             err = ERR_OUT_OF_MEMORY;
+        } else if (channel->dm_peer_id != 0) {
+            err = app_e2ee_seal_attachment(state, channel, att, env, SK_MAX_ENVELOPE_BYTES, &env_len);
         } else {
-            err = app_e2ee_seal_attachment(state, channel, att, env, E2EE_MAX_ENVELOPE_BYTES,
-                                           &env_len);
+            err = app_group_seal_attachment(state, channel, att, env, SK_MAX_ENVELOPE_BYTES, &env_len);
+        }
+        if (env != NULL) {
             if (err == ERR_OK) {
                 err = net_command_make_e2ee_upload(channel->id, att->e2ee.cipher_sha256,
                                                    att->e2ee.cipher_size,
@@ -609,7 +613,7 @@ static void app_media_prepare(AppState *state, uint64_t channel_id, const char *
     MediaJob job = {0};
     job.type = MEDIA_JOB_PREPARE_UPLOAD;
     job.channel_id = channel_id;
-    job.encrypt_e2ee = (channel != NULL && channel->dm_peer_id != 0);
+    job.encrypt_e2ee = channel != NULL;  // Every file is end-to-end encrypted (Part 9 DMs, Part 10 groups).
     int n = snprintf(job.path, sizeof(job.path), "%s", path);
     if (n <= 0 || (size_t)n >= sizeof(job.path)) {
         app_notice(state, "That file path is too long.");

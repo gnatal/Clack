@@ -79,6 +79,27 @@ static size_t member_list_online_count(const AppState *state, size_t first, size
     return online;
 }
 
+// The 60-digit safety number ("ddddd ddddd ... ", 12 groups) as 4 rows of 3
+// groups, so each row (17 chars) fits the narrow side panel.
+static void member_list_safety_rows(const char *safety, Arena *frame) {
+    const size_t group_chars = 6u;  // 5 digits + separator.
+    const size_t groups_per_row = 3u;
+    size_t total = strlen(safety);
+    for (size_t start = 0; start < total; start += group_chars * groups_per_row) {
+        size_t len = total - start;
+        if (len > group_chars * groups_per_row - 1u) {
+            len = group_chars * groups_per_row - 1u;
+        }
+        StrSlice line = ui_frame_format(frame, "%.*s", (int)len, safety + start);
+        CLAY_TEXT(clay_str(line), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
+    }
+}
+
 // Part 9: DM info pane card showing comparable 60-digit Safety Number and
 // Ed25519 key verification status.
 static void member_list_dm_e2ee_info(const AppState *state, const DirChannel *channel,
@@ -104,39 +125,28 @@ static void member_list_dm_e2ee_info(const AppState *state, const DirChannel *ch
             .color = peer->e2ee_key_changed ? THEME_STATUS_ERROR : THEME_DIVIDER,
             .width = {1, 1, 1, 1, 0},
         },
+        .clip = {.horizontal = true},  // Never spill past the side panel.
     }) {
         Clay_Color title_color = peer->e2ee_key_changed ? THEME_STATUS_ERROR
                                  : has_safety           ? THEME_STATUS_OK
                                                         : THEME_TEXT_DIM;
-        const char *title = peer->e2ee_key_changed ? "IDENTITY KEY CHANGED"
-                            : has_safety           ? "END-TO-END ENCRYPTED"
-                                                   : "AWAITING E2EE KEY";
+        // Short titles: the card is ~170 px wide inside its padding.
+        const char *title = peer->e2ee_key_changed ? "KEY CHANGED"
+                            : has_safety           ? "ENCRYPTED DM"
+                                                   : "AWAITING KEY";
         CLAY_TEXT(clay_str(str_from_cstr(title)), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_BOLD,
             .fontSize = FONT_SIZE_SMALL,
             .textColor = title_color,
         }));
         if (has_safety) {
-            CLAY_TEXT(clay_str(str_from_cstr("Safety Number (compare out-of-band):")), CLAY_TEXT_CONFIG({
+            CLAY_TEXT(clay_str(str_from_cstr("Compare this safety number with them in person:")),
+                      CLAY_TEXT_CONFIG({
                 .fontId = FONT_ID_SMALL,
                 .fontSize = FONT_SIZE_SMALL,
                 .textColor = THEME_TEXT_DIM,
             }));
-            // 12 groups of 5 digits: 3 rows of 4 groups (23 chars each).
-            for (size_t row = 0; row < 3u; row++) {
-                size_t start = row * 24u;
-                size_t total = strlen(safety);
-                size_t len = (start < total) ? ((total - start > 23u) ? 23u : (total - start)) : 0u;
-                if (len > 0) {
-                    StrSlice line = ui_frame_format(frame, "%.*s", (int)len, safety + start);
-                    CLAY_TEXT(clay_str(line), CLAY_TEXT_CONFIG({
-                        .fontId = FONT_ID_BOLD,
-                        .fontSize = FONT_SIZE_SMALL,
-                        .textColor = THEME_TEXT,
-                        .wrapMode = CLAY_TEXT_WRAP_NONE,
-                    }));
-                }
-            }
+            member_list_safety_rows(safety, frame);
             char fp[E2EE_FINGERPRINT_CHARS] = {0};
             e2ee_key_fingerprint(peer->e2ee_key.ed25519_pk, fp);
             StrSlice fp_line = ui_frame_format(frame, "Peer key: %.19s", fp);
