@@ -11,6 +11,7 @@
 #define SIDEBAR_NEW_CHANNEL_ID  "NewChannelButton"
 #define SIDEBAR_NEW_DM_ID       "NewDmButton"
 #define SIDEBAR_PROFILE_ID      "ProfileButton"  // Our name at the bottom: profile settings.
+#define SIDEBAR_SETTINGS_ID     "SettingsButton" // Opens Preferences (VS Code themes & display).
 
 void sidebar_layout(const AppState *state, Arena *frame);
 

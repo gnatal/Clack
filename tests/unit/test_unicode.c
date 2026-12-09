@@ -215,6 +215,33 @@ static void test_emoji_lookup(void) {
     CHECK(strcmp(emoji_category_label(EMOJI_CAT_FLAGS), "Flags") == 0);
 }
 
+static void test_uax9_bidi_types_and_mirrors(void) {
+    CHECK(unicode_bidi_type('A') == BIDI_T_L);
+    CHECK(unicode_bidi_type(0x05D0) == BIDI_T_R);   // Hebrew Alef.
+    CHECK(unicode_bidi_type(0x0627) == BIDI_T_AL);  // Arabic Alef.
+    CHECK(unicode_bidi_type('5') == BIDI_T_EN);
+    CHECK(unicode_bidi_type(0x0665) == BIDI_T_AN);  // Arabic-Indic 5.
+    CHECK(unicode_bidi_type('-') == BIDI_T_ES);
+    CHECK(unicode_bidi_type('$') == BIDI_T_ET);
+    CHECK(unicode_bidi_type('.') == BIDI_T_CS);
+    CHECK(unicode_bidi_type(0x0301) == BIDI_T_NSM);
+    CHECK(unicode_bidi_type(' ') == BIDI_T_WS);
+    CHECK(unicode_bidi_type('\t') == BIDI_T_S);
+    CHECK(unicode_bidi_type('\n') == BIDI_T_B);
+    CHECK(unicode_bidi_type('(') == BIDI_T_ON);
+
+    CHECK(unicode_bidi_mirror('(') == ')');
+    CHECK(unicode_bidi_mirror(')') == '(');
+    CHECK(unicode_bidi_mirror('[') == ']');
+    CHECK(unicode_bidi_mirror('a') == 0u);
+
+    uint32_t match = 0;
+    bool is_open = false;
+    CHECK(unicode_bidi_bracket_pair('(', &match, &is_open) && match == ')' && is_open);
+    CHECK(unicode_bidi_bracket_pair(']', &match, &is_open) && match == '[' && !is_open);
+    CHECK(!unicode_bidi_bracket_pair('x', &match, &is_open));
+}
+
 int main(void) {
     RUN_TEST(test_decode_encode);
     RUN_TEST(test_emoji_sequences_are_single_clusters);
@@ -229,5 +256,6 @@ int main(void) {
     RUN_TEST(test_break_anywhere);
     RUN_TEST(test_emoji_table_entries_are_valid);
     RUN_TEST(test_emoji_lookup);
+    RUN_TEST(test_uax9_bidi_types_and_mirrors);
     return test_finish("unicode");
 }

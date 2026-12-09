@@ -25,6 +25,7 @@ typedef enum {
     APP_PICK_SAVE = 2,
     APP_PICK_EMOTE = 3,
     APP_PICK_AVATAR = 4,
+    APP_PICK_THEME = 5,
 } AppPickKind;
 
 // Travels from a dialog callback (any thread) to the UI thread in an SDL
@@ -600,6 +601,16 @@ void app_media_pick_avatar_file(AppState *state) {
                            false);
 }
 
+void app_media_pick_theme_file(AppState *state) {
+    AppPick *pick = app_media_new_pick(state, APP_PICK_THEME);
+    if (pick == NULL) {
+        return;
+    }
+    static const SDL_DialogFileFilter filters[] = {{"VS Code Theme JSON", "json"}};
+    SDL_ShowOpenFileDialog(app_media_dialog_done, pick, SDL_GetRenderWindow(state->renderer), filters, 1, NULL,
+                           false);
+}
+
 static void app_media_prepare_emote(AppState *state, const AppPick *pick) {
     MediaJob job = {0};
     job.type = MEDIA_JOB_PREPARE_EMOTE;
@@ -676,6 +687,10 @@ void app_media_on_user_event(AppState *state, const SDL_Event *event) {
         }
     } else if (pick->kind == APP_PICK_AVATAR) {
         app_profile_on_avatar_file(state, pick->has_path, pick->path);
+    } else if (pick->kind == APP_PICK_THEME) {
+        if (pick->has_path) {
+            app_prefs_import_theme_file(state, pick->path);
+        }
     } else if (pick->has_path && pick->kind == APP_PICK_SAVE) {
         MediaJob job = {0};
         job.type = MEDIA_JOB_EXPORT;

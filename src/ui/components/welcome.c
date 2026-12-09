@@ -41,7 +41,7 @@ static void welcome_logo(float side, uint16_t font_id) {
                      .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
           .backgroundColor = THEME_BUTTON,
           .cornerRadius = CLAY_CORNER_RADIUS(side * 0.28f)}) {
-        CLAY_TEXT(CLAY_STRING("C"), CLAY_TEXT_CONFIG({.fontId = font_id, .textColor = THEME_TEXT}));
+        CLAY_TEXT(CLAY_STRING("C"), CLAY_TEXT_CONFIG({.fontId = font_id, .textColor = THEME_TEXT_ON_ACCENT}));
     }
 }
 
@@ -181,7 +181,8 @@ static void welcome_submit(const AppState *state) {
         .backgroundColor = Clay_Hovered() ? hover : idle,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
-        CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({.fontId = FONT_ID_BOLD, .textColor = THEME_TEXT}));
+        CLAY_TEXT(clay_str(str_from_cstr(label)),
+                  CLAY_TEXT_CONFIG({.fontId = FONT_ID_BOLD, .textColor = is_busy ? THEME_TEXT : THEME_TEXT_ON_ACCENT}));
     }
 }
 

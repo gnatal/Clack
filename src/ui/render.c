@@ -18,6 +18,7 @@ typedef struct {
     GlyphAtlas *atlas;
     float density;
     uint64_t now_ms;     // One clock for every animated emote this frame.
+    bool reduced_motion; // Freeze animated emotes on frame 0 (Part 11).
     bool needs_frame;    // Some emoji waited for the raster budget.
     SDL_Rect clip_stack[RENDER_CLIP_STACK_MAX];
     int clip_depth;
@@ -164,7 +165,7 @@ static bool render_emote(RenderCtx *ctx, const EmoteTable *emotes, int32_t index
     if (emote == NULL || emote->texture == NULL || emote->frame_count == 0) {
         return false;
     }
-    uint32_t frame = emote_frame_at(emote, ctx->now_ms, NULL);
+    uint32_t frame = ctx->reduced_motion ? 0u : emote_frame_at(emote, ctx->now_ms, NULL);
     float px = (float)emote->frame_px;
     SDL_FRect src = {px * (float)frame, 0.0f, px, px};
     glyph_atlas_queue_texture(ctx->atlas, emote->texture, src, dst);
@@ -185,15 +186,15 @@ static void render_emoji(RenderCtx *ctx, StrSlice cluster, SDL_FRect dst, Clay_C
 
 // One run of a rich layout; (ox, oy) is the layout origin in pixels.
 static void render_rich_run(RenderCtx *ctx, const UiCustom *custom, const RichRun *run, float ox, float oy,
-                            Clay_Color color) {
+                            uint16_t font_id, Clay_Color color) {
     float d = ctx->density;
     if (run->kind == RICH_RUN_SPACE) {
         return;
     }
     if (run->kind == RICH_RUN_TEXT) {
-        float text_h = ui_text_line_height_pt(ctx->text, FONT_ID_BODY);
+        float text_h = ui_text_line_height_pt(ctx->text, font_id);
         float y = run->y + (run->line_h - text_h) / 2.0f;
-        ui_text_draw_px(ctx->text, FONT_ID_BODY, run->text, color, ox + run->x * d, oy + y * d);
+        ui_text_draw_px(ctx->text, font_id, run->text, color, ox + run->x * d, oy + y * d);
         return;
     }
     float side = run->glyph_h;
@@ -240,9 +241,9 @@ static void render_rich_selection(RenderCtx *ctx, const RichLayout *layout, StrS
 }
 
 static void render_rich_layout(RenderCtx *ctx, const UiCustom *custom, const RichLayout *layout, float ox,
-                               float oy, Clay_Color color) {
+                               float oy, uint16_t font_id, Clay_Color color) {
     for (size_t i = 0; i < layout->count; i++) {
-        render_rich_run(ctx, custom, &layout->runs[i], ox, oy, color);
+        render_rich_run(ctx, custom, &layout->runs[i], ox, oy, font_id, color);
     }
 }
 
@@ -283,7 +284,7 @@ static void render_input_line(RenderCtx *ctx, SDL_FRect box, const UiCustom *cus
         float layout_y = box.y + (box.h - layout->height * d) / 2.0f;
         render_rich_selection(ctx, layout, custom->data.input_line.text, custom->data.input_line.sel_start,
                               custom->data.input_line.sel_end, box.x - scroll, layout_y);
-        render_rich_layout(ctx, custom, layout, box.x - scroll, layout_y, THEME_TEXT);
+        render_rich_layout(ctx, custom, layout, box.x - scroll, layout_y, FONT_ID_BODY, THEME_TEXT);
     } else {
         Clay_Color color = custom->data.input_line.is_placeholder ? THEME_TEXT_DIM : THEME_TEXT;
         ui_text_draw_px(ctx->text, FONT_ID_BODY, custom->data.input_line.text, color, box.x, y);
@@ -411,7 +412,7 @@ static void render_custom(RenderCtx *ctx, const Clay_RenderCommand *cmd) {
             render_rich_selection(ctx, custom->data.rich_text.layout, custom->data.rich_text.source,
                                   custom->data.rich_text.sel_start, custom->data.rich_text.sel_end, box.x, box.y);
             render_rich_layout(ctx, custom, custom->data.rich_text.layout, box.x, box.y,
-                               custom->data.rich_text.color);
+                               custom->data.rich_text.font_id, custom->data.rich_text.color);
         }
         break;
     case UI_CUSTOM_GLYPH:
@@ -423,13 +424,15 @@ static void render_custom(RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     }
 }
 
-bool ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray commands) {
+bool ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray commands,
+               bool reduced_motion) {
     RenderCtx ctx = {
         .renderer = renderer,
         .text = text,
         .atlas = ui_text_atlas(text),
         .density = ui_text_density(text),
         .now_ms = SDL_GetTicks(),
+        .reduced_motion = reduced_motion,
     };
     glyph_atlas_begin_frame(ctx.atlas);
     g_measure_text = text;

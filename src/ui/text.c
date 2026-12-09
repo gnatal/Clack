@@ -51,6 +51,7 @@ struct UiText {
     WidthSlot *widths;  // WIDTH_CACHE_SLOTS (heap).
     GlyphAtlas *atlas;
     float density;
+    float zoom;         // Logical UI text scale (Part 11: 0.75..1.50).
 };
 
 static void ui_text_destroy_cached(void *value, void *userdata) {
@@ -100,7 +101,7 @@ static void ui_font_ensure_fallback(UiText *text, uint16_t font_id) {
         return;
     }
     font->fallback_tried = true;
-    font->fallback = TTF_OpenFont(text->fallback_path, font->point_size * text->density);
+    font->fallback = TTF_OpenFont(text->fallback_path, font->point_size * text->zoom * text->density);
     if (font->fallback != NULL) {
         TTF_AddFallbackFont(font->primary, font->fallback);
     }
@@ -137,6 +138,7 @@ ErrCode ui_text_create(SDL_Renderer *renderer, const char *font_path, float dens
         return ERR_OUT_OF_MEMORY;
     }
     text->density = density;
+    text->zoom = 1.0f;
     text->fallback_path = fallback;
     ErrCode err = ERR_OK;
     text->engine = TTF_CreateRendererTextEngine(renderer);
@@ -205,6 +207,20 @@ void ui_text_destroy(UiText **text) {
     *text = NULL;
 }
 
+static void ui_text_resize_fonts(UiText *text) {
+    text_cache_clear(text->cache);
+    glyph_atlas_clear_fonts(text->atlas);
+    memset(text->widths, 0, WIDTH_CACHE_SLOTS * sizeof(WidthSlot));
+    float scale = text->zoom * text->density;
+    for (size_t i = 0; i < FONT_ID_COUNT; i++) {
+        UiFont *font = &text->fonts[i];
+        TTF_SetFontSize(font->primary, font->point_size * scale);
+        if (font->fallback != NULL) {
+            TTF_SetFontSize(font->fallback, font->point_size * scale);
+        }
+    }
+}
+
 ErrCode ui_text_set_density(UiText *text, float density) {
     if (text == NULL || density <= 0.0f) {
         return ERR_INVALID_ARG;
@@ -215,21 +231,28 @@ ErrCode ui_text_set_density(UiText *text, float density) {
     text->density = density;
     // Cached texts would re-shape themselves lazily, but at the old metrics
     // until then; dropping them keeps measurement and drawing consistent.
-    text_cache_clear(text->cache);
-    glyph_atlas_clear_fonts(text->atlas);
-    memset(text->widths, 0, WIDTH_CACHE_SLOTS * sizeof(WidthSlot));
-    for (size_t i = 0; i < FONT_ID_COUNT; i++) {
-        UiFont *font = &text->fonts[i];
-        TTF_SetFontSize(font->primary, font->point_size * density);
-        if (font->fallback != NULL) {
-            TTF_SetFontSize(font->fallback, font->point_size * density);
-        }
-    }
+    ui_text_resize_fonts(text);
     return ERR_OK;
 }
 
 float ui_text_density(const UiText *text) {
     return text->density;
+}
+
+ErrCode ui_text_set_zoom(UiText *text, float zoom) {
+    if (text == NULL || zoom <= 0.0f) {
+        return ERR_INVALID_ARG;
+    }
+    if (zoom == text->zoom) {
+        return ERR_OK;
+    }
+    text->zoom = zoom;
+    ui_text_resize_fonts(text);
+    return ERR_OK;
+}
+
+float ui_text_zoom(const UiText *text) {
+    return text->zoom;
 }
 
 static TTF_Font *ui_text_font(UiText *text, uint16_t font_id) {

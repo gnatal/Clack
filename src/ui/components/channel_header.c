@@ -2,6 +2,7 @@
 
 #include "ui/clay_util.h"
 #include "ui/components/avatar.h"
+#include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
 
@@ -29,7 +30,7 @@ static void channel_header_button(const char *id, const char *label, bool is_pri
         CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_SMALL_BOLD,
             .fontSize = FONT_SIZE_SMALL,
-            .textColor = THEME_TEXT,
+            .textColor = is_primary ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
             .wrapMode = CLAY_TEXT_WRAP_NONE,
         }));
     }
@@ -44,12 +45,8 @@ static void channel_header_title(const AppState *state, const DirChannel *channe
     size_t first = 0;
     size_t members = dir_channel_members(&state->dir, channel->id, &first);
     CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 1}}) {
-        CLAY_TEXT(clay_str(ui_frame_format(frame, "# %s", channel->name)), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_BOLD,
-            .fontSize = FONT_SIZE_BODY,
-            .textColor = THEME_TEXT,
-            .wrapMode = CLAY_TEXT_WRAP_NONE,
-        }));
+        rich_view_inline(state, ui_frame_format(frame, "# %s", channel->name), FONT_ID_BOLD,
+                         THEME_TEXT, frame);
         // Part 10: every #channel is end-to-end encrypted with Sender Keys.
         channel_header_small(ui_frame_format(frame, "%zu member%s  -  end-to-end encrypted", members,
                                              (members == 1) ? "" : "s"));
@@ -66,12 +63,8 @@ static void channel_header_dm_title(const AppState *state, const DirChannel *cha
         }
         CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 1}}) {
             CLAY({.layout = {.childGap = 8, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-                CLAY_TEXT(clay_str(ui_channel_title(state, channel, frame)), CLAY_TEXT_CONFIG({
-                    .fontId = FONT_ID_BOLD,
-                    .fontSize = FONT_SIZE_BODY,
-                    .textColor = THEME_TEXT,
-                    .wrapMode = CLAY_TEXT_WRAP_NONE,
-                }));
+                rich_view_inline(state, ui_channel_title(state, channel, frame), FONT_ID_BOLD,
+                                 THEME_TEXT, frame);
                 if (peer != NULL && peer->e2ee_key_changed) {
                     CLAY({.layout = {.padding = {6, 6, 2, 2}},
                           .backgroundColor = THEME_STATUS_ERROR,
@@ -79,7 +72,7 @@ static void channel_header_dm_title(const AppState *state, const DirChannel *cha
                         CLAY_TEXT(clay_str(str_from_cstr("KEY CHANGED")), CLAY_TEXT_CONFIG({
                             .fontId = FONT_ID_SMALL_BOLD,
                             .fontSize = FONT_SIZE_SMALL,
-                            .textColor = THEME_TEXT,
+                            .textColor = THEME_TEXT_ON_ACCENT,
                             .wrapMode = CLAY_TEXT_WRAP_NONE,
                         }));
                     }
@@ -98,7 +91,7 @@ static void channel_header_dm_title(const AppState *state, const DirChannel *cha
             }
             // No `return` in here: CLAY() blocks must run to their end.
             if (peer != NULL && peer->status[0] != '\0') {
-                channel_header_small(str_from_cstr(peer->status));
+                rich_view_inline(state, str_from_cstr(peer->status), FONT_ID_SMALL, THEME_TEXT_DIM, frame);
             } else if (peer != NULL) {
                 channel_header_small(
                     ui_frame_format(frame, "@%s  -  %s", peer->name, peer->is_online ? "online" : "offline"));

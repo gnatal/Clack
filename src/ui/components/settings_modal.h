@@ -1,0 +1,22 @@
+#ifndef CLACK_UI_COMPONENTS_SETTINGS_MODAL_H
+#define CLACK_UI_COMPONENTS_SETTINGS_MODAL_H
+
+#include "core/arena.h"
+#include "ui/app.h"
+
+#define SETTINGS_TAB_ID             "SettingsTab"
+#define SETTINGS_THEME_PRESET_ID    "SettingsThemePreset"
+#define SETTINGS_THEME_CUSTOM_ID    "SettingsThemeCustom"
+#define SETTINGS_THEME_IMPORT_ID    "SettingsThemeImport"
+#define SETTINGS_ZOOM_OUT_ID        "SettingsZoomOut"
+#define SETTINGS_ZOOM_IN_ID         "SettingsZoomIn"
+#define SETTINGS_ZOOM_RESET_ID      "SettingsZoomReset"
+#define SETTINGS_DENSITY_ID         "SettingsDensity"
+#define SETTINGS_REDUCED_MOTION_ID  "SettingsReducedMotion"
+
+// Tabbed Preferences / Settings panel (Part 11): Appearance (VS Code themes +
+// JSON importer + live syntax preview), Display (zoom, density, reduced
+// motion), Profile, Audio & Video devices, and Account.
+void settings_modal_panel(const AppState *state, Arena *frame);
+
+#endif

@@ -4,6 +4,7 @@
 
 #include "ui/clay_util.h"
 #include "ui/components/avatar.h"
+#include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
 
@@ -95,7 +96,7 @@ static void sidebar_badge(uint32_t unread, Arena *frame) {
         .backgroundColor = THEME_BADGE,
         .cornerRadius = CLAY_CORNER_RADIUS(8),
     }) {
-        sidebar_small_text(text, THEME_TEXT);
+        sidebar_small_text(text, THEME_TEXT_ON_ACCENT);
     }
 }
 
@@ -115,24 +116,21 @@ static void sidebar_presence_dot(bool is_online, Clay_Color ring) {
     }
 }
 
-static void sidebar_row_label(const AppState *state, const DirChannel *channel, bool is_strong,
-                              Clay_Color row_color, Arena *frame) {
+static void sidebar_row_label(const AppState *state, const DirChannel *channel, bool is_active,
+                              bool is_strong, Clay_Color row_color, Arena *frame) {
     const DirUser *peer = ui_dm_peer(state, channel);
     StrSlice label = (channel->dm_peer_id == 0) ? ui_frame_format(frame, "# %s", channel->name)
                                                 : ui_channel_title(state, channel, frame);
     if (peer != NULL) {
-        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(22), CLAY_SIZING_FIXED(22)}}}) {
-            avatar_view(state, peer, 22.0f, false, frame);
+        float av = (state->prefs.density == UI_DENSITY_COMPACT) ? 18.0f : 22.0f;
+        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(av), CLAY_SIZING_FIXED(av)}}}) {
+            avatar_view(state, peer, av, false, frame);
             sidebar_presence_dot(peer->is_online, row_color);
         }
     }
+    Clay_Color fg = is_active ? THEME_ROW_ACTIVE_TEXT : (is_strong ? THEME_TEXT : THEME_TEXT_DIM);
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}, .clip = {.horizontal = true}}) {
-        CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
-            .fontId = is_strong ? FONT_ID_BOLD : FONT_ID_BODY,
-            .fontSize = FONT_SIZE_BODY,
-            .textColor = is_strong ? THEME_TEXT : THEME_TEXT_DIM,
-            .wrapMode = CLAY_TEXT_WRAP_NONE,
-        }));
+        rich_view_inline(state, label, is_strong ? FONT_ID_BOLD : FONT_ID_BODY, fg, frame);
     }
 }
 
@@ -140,6 +138,7 @@ static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *fr
     const DirChannel *channel = &state->dir.channels[index];
     bool is_active = channel->id == state->active_channel_id;
     bool has_unread = channel->unread_count > 0 && !is_active;
+    float row_h = (state->prefs.density == UI_DENSITY_COMPACT) ? 25.0f : 30.0f;
     Clay_Color background = THEME_SIDEBAR;
     if (is_active) {
         background = THEME_ROW_ACTIVE;
@@ -150,7 +149,7 @@ static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *fr
     CLAY({
         .id = CLAY_IDI(SIDEBAR_ROW_ID, index),
         .layout = {
-            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(row_h)},
             .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
             .childGap = 8,
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
@@ -158,7 +157,7 @@ static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *fr
         .backgroundColor = background,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
-        sidebar_row_label(state, channel, has_unread || is_active, background, frame);
+        sidebar_row_label(state, channel, is_active, has_unread || is_active, background, frame);
         if (has_unread) {
             sidebar_badge(channel->unread_count, frame);
         }
@@ -216,41 +215,62 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
     }
 }
 
-// Our avatar and name; clicking opens the profile settings.
+// Our avatar and name (opens Profile), plus a Themes/Settings shortcut button.
 static void sidebar_footer(const AppState *state, Arena *frame) {
     const DirUser *self = dir_find_user(&state->dir, state->self_user_id);
     CLAY({
-        .id = CLAY_ID(SIDEBAR_PROFILE_ID),
         .layout = {
             .sizing = {.width = CLAY_SIZING_GROW(0)},
-            .padding = CLAY_PADDING_ALL(THEME_PAD_M),
-            .childGap = 8,
+            .padding = {THEME_PAD_S, THEME_PAD_S, THEME_PAD_S, THEME_PAD_S},
+            .childGap = 4,
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_SIDEBAR,
         .border = {.color = THEME_DIVIDER, .width = {.top = 1}},
     }) {
-        bool is_online = state->conn_status == CONN_STATUS_ONLINE;
-        DirUser placeholder = {0};  // Before the first sign-in: our initial, no picture.
-        snprintf(placeholder.name, sizeof(placeholder.name), "%s", state->config.user_name);
-        avatar_view(state, (self != NULL) ? self : &placeholder, 30.0f, false, frame);
-        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
-                         .childGap = 2},
-              .clip = {.horizontal = true}}) {
-            const char *label = (self != NULL) ? dir_user_label(self) : state->config.user_name;
-            CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
-                .fontId = FONT_ID_BOLD,
+        CLAY({
+            .id = CLAY_ID(SIDEBAR_PROFILE_ID),
+            .layout = {
+                .sizing = {.width = CLAY_SIZING_GROW(0)},
+                .padding = {THEME_PAD_S, THEME_PAD_S, THEME_PAD_S, THEME_PAD_S},
+                .childGap = 8,
+                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+            },
+            .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_SIDEBAR,
+            .cornerRadius = CLAY_CORNER_RADIUS(6),
+        }) {
+            bool is_online = state->conn_status == CONN_STATUS_ONLINE;
+            DirUser placeholder = {0};  // Before the first sign-in: our initial, no picture.
+            snprintf(placeholder.name, sizeof(placeholder.name), "%s", state->config.user_name);
+            avatar_view(state, (self != NULL) ? self : &placeholder, 30.0f, false, frame);
+            CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                             .childGap = 2},
+                  .clip = {.horizontal = true}}) {
+                const char *label = (self != NULL) ? dir_user_label(self) : state->config.user_name;
+                rich_view_inline(state, str_from_cstr(label), FONT_ID_BOLD, THEME_TEXT, frame);
+                CLAY({.layout = {.childGap = 5, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+                    sidebar_dot(is_online ? THEME_STATUS_OK : THEME_OFFLINE, 7.0f);
+                    bool has_status = self != NULL && self->status[0] != '\0';
+                    StrSlice line = has_status ? str_from_cstr(self->status)
+                                               : ui_frame_format(frame, "@%s", state->config.user_name);
+                    rich_view_inline(state, line, FONT_ID_SMALL, THEME_TEXT_DIM, frame);
+                }
+            }
+        }
+        CLAY({
+            .id = CLAY_ID(SIDEBAR_SETTINGS_ID),
+            .layout = {
+                .padding = {8, 8, 6, 6},
+                .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+            },
+            .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_BUTTON_QUIET,
+            .cornerRadius = CLAY_CORNER_RADIUS(6),
+        }) {
+            CLAY_TEXT(CLAY_STRING("Themes"), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL_BOLD,
                 .fontSize = FONT_SIZE_SMALL,
                 .textColor = THEME_TEXT,
                 .wrapMode = CLAY_TEXT_WRAP_NONE,
             }));
-            CLAY({.layout = {.childGap = 5, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-                sidebar_dot(is_online ? THEME_STATUS_OK : THEME_OFFLINE, 7.0f);
-                bool has_status = self != NULL && self->status[0] != '\0';
-                StrSlice line = has_status ? str_from_cstr(self->status)
-                                           : ui_frame_format(frame, "@%s", state->config.user_name);
-                sidebar_small_text(line, THEME_TEXT_DIM);
-            }
         }
     }
 }

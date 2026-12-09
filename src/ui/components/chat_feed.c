@@ -207,16 +207,14 @@ static StrSlice chat_feed_format_time(Arena *frame, int64_t sent_at_ms) {
 // Looked up at draw time, so a renamed user's past messages update too.
 static void chat_feed_header(const AppState *state, const ChatMessage *msg, Arena *frame) {
     bool is_self = msg->author_id == state->self_user_id;
+    bool is_compact = state->prefs.density == UI_DENSITY_COMPACT;
     const DirUser *user = dir_find_user(&state->dir, msg->author_id);
     StrSlice label = (user != NULL) ? str_from_cstr(dir_user_label(user))
                                     : mw_msg_author(&state->window, msg);
-    CLAY({.layout = {.childGap = 8, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-        avatar_view(state, user, FEED_AVATAR_SIZE, false, frame);
-        CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_BOLD,
-            .fontSize = FONT_SIZE_BODY,
-            .textColor = is_self ? THEME_ACCENT_SELF : THEME_ACCENT_PEER,
-        }));
+    float av_size = is_compact ? 18.0f : FEED_AVATAR_SIZE;
+    CLAY({.layout = {.childGap = is_compact ? 6 : 8, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+        avatar_view(state, user, av_size, false, frame);
+        rich_view_inline(state, label, FONT_ID_BOLD, is_self ? THEME_ACCENT_SELF : THEME_ACCENT_PEER, frame);
         if (user != NULL && user->display_name[0] != '\0') {
             CLAY_TEXT(clay_str(ui_frame_format(frame, "@%s", user->name)), CLAY_TEXT_CONFIG({
                 .fontId = FONT_ID_SMALL,
@@ -296,6 +294,7 @@ static bool chat_feed_is_playing(const AppState *state, const Attachment *att) {
 }
 
 static void chat_feed_button(Clay_ElementId id, StrSlice label, bool is_primary) {
+    bool hovered = Clay_Hovered();
     CLAY({
         .id = id,
         .layout = {
@@ -303,10 +302,10 @@ static void chat_feed_button(Clay_ElementId id, StrSlice label, bool is_primary)
             .padding = {10, 10, 0, 0},
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = Clay_Hovered() ? THEME_BUTTON_HOVER : (is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET),
+        .backgroundColor = hovered ? THEME_BUTTON_HOVER : (is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET),
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
-        CLAY_TEXT(clay_str(label), chat_feed_small_text(THEME_TEXT));
+        CLAY_TEXT(clay_str(label), chat_feed_small_text((hovered || is_primary) ? THEME_TEXT_ON_ACCENT : THEME_TEXT));
     }
 }
 
@@ -412,7 +411,7 @@ static float chat_feed_chip_width(StrSlice count_text) {
 
 static void chat_feed_chip(const AppState *state, const MsgReaction *r, uint32_t id_index, StrSlice count_text,
                            Arena *frame) {
-    Clay_Color idle = r->is_mine ? (Clay_Color){40, 62, 110, 255} : THEME_INPUT_BG;
+    Clay_Color idle = r->is_mine ? THEME_ROW_ACTIVE : THEME_INPUT_BG;
     CLAY({
         .id = CLAY_IDI(CHAT_FEED_REACTION_ID, id_index),
         .layout = {
@@ -425,7 +424,8 @@ static void chat_feed_chip(const AppState *state, const MsgReaction *r, uint32_t
         .cornerRadius = CLAY_CORNER_RADIUS(CHIP_H / 2.0f),
     }) {
         rich_view_glyph(state, str_from_cstr(r->name), CHIP_GLYPH, frame);
-        CLAY_TEXT(clay_str(count_text), chat_feed_small_text(r->is_mine ? THEME_TEXT : THEME_TEXT_DIM));
+        CLAY_TEXT(clay_str(count_text),
+                  chat_feed_small_text(r->is_mine ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT_DIM));
     }
 }
 
@@ -455,6 +455,7 @@ static void chat_feed_reactions(const AppState *state, const ChatMessage *msg, u
 // row's height (and the feed) never changes on hover; it lets the pointer
 // through so the row stays hovered underneath it.
 static void chat_feed_add_reaction(uint32_t index) {
+    bool hovered = Clay_Hovered();
     CLAY({
         .id = CLAY_IDI(CHAT_FEED_ADD_REACTION_ID, index),
         .layout = {
@@ -462,7 +463,7 @@ static void chat_feed_add_reaction(uint32_t index) {
             .padding = {10, 10, 0, 0},
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = Clay_Hovered() ? THEME_BUTTON_HOVER : THEME_MODAL,
+        .backgroundColor = hovered ? THEME_BUTTON_HOVER : THEME_MODAL,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
         .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
         .floating = {
@@ -474,7 +475,7 @@ static void chat_feed_add_reaction(uint32_t index) {
             .clipTo = CLAY_CLIP_TO_ATTACHED_PARENT,
         },
     }) {
-        CLAY_TEXT(CLAY_STRING("+ React"), chat_feed_small_text(THEME_TEXT));
+        CLAY_TEXT(CLAY_STRING("+ React"), chat_feed_small_text(hovered ? THEME_TEXT_ON_ACCENT : THEME_TEXT));
     }
 }
 
@@ -486,7 +487,10 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
     const ChatMessage *msg = &state->window.items[index];
     const ChatMessage *prev = (index > 0) ? &state->window.items[index - 1] : NULL;
     bool has_header = chat_feed_starts_group(prev, msg);
-    uint16_t top_pad = has_header ? 8 : 1;
+    bool is_compact = state->prefs.density == UI_DENSITY_COMPACT;
+    uint16_t top_pad = has_header ? (is_compact ? 4 : 8) : (is_compact ? 0 : 1);
+    uint16_t bot_pad = is_compact ? 1 : 2;
+    uint16_t gap = is_compact ? 1 : (uint16_t)FEED_ROW_GAP;
     // No background unless hovered: every rectangle splits the emoji batch
     // (render.c), and the feed background is already THEME_BG.
     CLAY({
@@ -494,8 +498,8 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
         .layout = {
             .sizing = {.width = CLAY_SIZING_GROW(0)},
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
-            .padding = {THEME_PAD_M, THEME_PAD_M, top_pad, 2},
-            .childGap = (uint16_t)FEED_ROW_GAP,
+            .padding = {THEME_PAD_M, THEME_PAD_M, top_pad, bot_pad},
+            .childGap = gap,
         },
         .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (Clay_Color){0},
         .cornerRadius = CLAY_CORNER_RADIUS(6),

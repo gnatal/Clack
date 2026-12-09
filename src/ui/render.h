@@ -57,6 +57,7 @@ typedef struct {
             const RichLayout *layout;
             StrSlice source;    // The text laid out (selection measuring).
             Clay_Color color;
+            uint16_t font_id;   // FONT_ID_BODY (0) for messages; bold/small for names (Part 11).
             size_t sel_start;   // Selected source bytes; equal = none.
             size_t sel_end;
         } rich_text;
@@ -74,6 +75,8 @@ typedef struct {
 
 // Draws one frame. Returns true when something could not be drawn yet
 // (emoji waiting for the per-frame rasterization budget): draw again soon.
-bool ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray commands);
+// `reduced_motion`: freeze animated emotes on frame 0 (Part 11).
+bool ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray commands,
+               bool reduced_motion);
 
 #endif

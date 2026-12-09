@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Clack: a native chat client in C</title>
-  <meta name="description" content="Clack is a native desktop chat client written in C11 with SDL3. Accounts, profiles, channels, media, color emoji, custom emotes, and encrypted voice and video calls in a single small binary, without a browser engine.">
-  <meta property="og:title" content="Clack: a native chat client in C">
-  <meta property="og:description" content="Channels, media, color emoji, custom emotes, and encrypted voice and video calls in a single small binary, without a browser engine.">
+  <title>Clack: a native Slack-class chat client in C with VS Code themes</title>
+  <meta name="description" content="Clack is a self-hosted, end-to-end encrypted native desktop chat client written in C11 with SDL3. Built for full Slack parity with VS Code color themes, .json theme import, channels, media, calls, and instant local search — without Electron.">
+  <meta property="og:title" content="Clack: a native Slack-class chat client in C">
+  <meta property="og:description" content="Self-hosted, end-to-end encrypted native team chat with VS Code themes, channels, media, calls, and instant local search in a tiny C11 binary.">
   <meta property="og:image" content="assets/clack-feed.jpg">
-  <meta name="theme-color" content="#1b1d22">
+  <meta name="theme-color" content="#1e1e1e">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233860be'/%3E%3Cpath d='M9 10h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8l-5 4v-4H9a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z' fill='%23fff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -25,11 +25,12 @@
         Clack
       </a>
       <nav aria-label="Sections">
+        <a href="#themes">VS Code Themes</a>
         <a href="#features">Features</a>
         <a href="#performance">Performance</a>
         <a href="#compare">vs. Slack</a>
         <a href="#roadmap">Roadmap</a>
-        <a href="#build">Build</a>
+        <a href="#build">Self-Host</a>
         <a class="nav__gh" href="https://github.com/gnatal/Clack">GitHub</a>
       </nav>
     </div>
@@ -38,18 +39,19 @@
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <p class="pill">Part 10 done · End-to-end encrypted groups &amp; local search · macOS</p>
-        <h1>A chat client that doesn't ship a browser.</h1>
+        <p class="pill">Part 11 done · VS Code themes, JSON import &amp; self-hosted Slack parity · macOS</p>
+        <h1>Slack-class team chat. VS Code themes. Self-hosted in C.</h1>
         <p class="lede">
-          Clack is a native desktop chat app written in C11 with SDL3. It has accounts and profiles, channels, direct
-          messages, files, audio and video, color emoji, animated custom emotes, encrypted voice and video calls,
-          end-to-end encrypted DMs and group channels, private on-device search,
-          a zero-allocation binary wire &amp; arena pipeline, and an append-only <code>mmap</code> server in a
-          651&nbsp;KB client and 258&nbsp;KB server binary. There is no Electron, no Chromium and no JavaScript runtime.
+          Clack is a native desktop chat app written in C11 with SDL3, designed for full Slack functionality with two
+          deliberate upgrades: <strong>VS Code color themes</strong> (12 built-in presets plus direct
+          <code>*-color-theme.json</code> import) and a <strong>self-hosted zero-knowledge C server</strong> you own
+          and run with $0 seat tax. End-to-end encrypted DMs and groups, voice &amp; video calls, media, color emoji,
+          and 1&nbsp;ms on-device search — with zero Electron, zero Chromium, and zero JavaScript runtime.
         </p>
         <div class="actions">
           <a class="btn btn--primary" href="https://github.com/gnatal/Clack">View the source</a>
-          <a class="btn" href="#build">Build it yourself</a>
+          <a class="btn" href="#themes">Try VS Code themes live</a>
+          <a class="btn" href="#build">Self-host it</a>
         </div>
       </div>
       <div class="wrap wrap--wide">
@@ -61,7 +63,99 @@
       </div>
     </section>
 
-    <section id="performance" class="band">
+    <section id="themes" class="band">
+      <div class="wrap">
+        <h2>Styled like your editor, not a web portal</h2>
+        <p class="section-lede">
+          Clack ships <strong>12 built-in Visual Studio Code color themes</strong> and imports any standard VS Code
+          <code>*-color-theme.json</code> file at runtime — including workbench surfaces, focus borders, and
+          <code>tokenColors</code> for syntax highlighting. Click any preset below to preview its real Clack palette.
+        </p>
+
+        <div class="theme-bar" id="theme-picker" role="group" aria-label="VS Code theme presets"></div>
+
+        <div class="theme-controls">
+          <span id="theme-active-label">Active preset: <strong>Dark+ (VS Code)</strong></span>
+          <div class="theme-toggles" role="group" aria-label="Message density">
+            <button type="button" class="theme-toggle" data-density="comfortable" aria-pressed="true">Comfortable</button>
+            <button type="button" class="theme-toggle" data-density="compact" aria-pressed="false">Compact</button>
+          </div>
+        </div>
+
+        <div class="preview-app" id="theme-preview" data-density="comfortable">
+          <aside class="preview-side" aria-label="Preview sidebar">
+            <div class="preview-hub">
+              chat.acme.dev:7200
+              <span><i class="preview-dot"></i> Online · Self-hosted</span>
+            </div>
+            <div class="preview-sec">CHANNELS</div>
+            <div class="preview-row preview-row--active"><span># engineering</span></div>
+            <div class="preview-row preview-row--unread"><span># releases</span><span class="preview-badge">4</span></div>
+            <div class="preview-row"><span># general</span></div>
+            <div class="preview-sec">DIRECT MESSAGES</div>
+            <div class="preview-row"><span>Alice 🚀</span></div>
+            <div class="preview-row"><span>Bob</span></div>
+          </aside>
+          <div class="preview-main">
+            <div class="preview-head">
+              <div>
+                <strong># engineering</strong>
+                <small>12 members · end-to-end encrypted (Sender Keys)</small>
+              </div>
+              <span class="preview-btn">Invite</span>
+            </div>
+            <div class="preview-feed">
+              <div class="preview-msg">
+                <div class="preview-msg__meta">
+                  <span class="preview-author--peer">Alice 🚀</span>
+                  <time>09:41</time>
+                </div>
+                <p>Switched Clack to our team's VS Code theme via <kbd>Cmd/Ctrl+,</kbd> — imported straight from <code>~/.vscode/extensions/</code>. Full guide in <span class="preview-link">documentation/theming.md</span>.</p>
+              </div>
+              <div class="preview-msg">
+                <div class="preview-msg__meta">
+                  <span class="preview-author--self">You</span>
+                  <time>09:42</time>
+                </div>
+                <p>And the self-hosted hub is sitting at 11&nbsp;MiB RSS with zero idle wakeups:</p>
+<pre class="preview-code"><span class="syn-cmt">// Live tokenColors syntax palette from active VS Code theme</span>
+<span class="syn-kw">static</span> <span class="syn-type">ErrCode</span> <span class="syn-fn">theme_json_parse</span>(<span class="syn-type">StrSlice</span> doc, <span class="syn-type">UiTheme</span> *out) {
+    <span class="syn-kw">return</span> doc.len &lt;= <span class="syn-num">524288u</span> ? <span class="syn-fn">parse_jsonc</span>(doc, out) : <span class="syn-str">"ERR_FRAME_TOO_LARGE"</span>;
+}</pre>
+              </div>
+            </div>
+            <div class="preview-composer">Message #engineering — Cmd/Ctrl + / - / 0 to zoom text</div>
+          </div>
+        </div>
+
+        <div class="theme-meta">
+          <article class="card">
+            <h3>12 VS Code presets built in</h3>
+            <p>
+              Dark+, Light+, One Dark Pro, Monokai, Dracula, Solarized Dark &amp; Light, GitHub Dark &amp; Light,
+              Tokyo Night, and High Contrast Dark &amp; Light — instant runtime switching with auto-contrast text.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Import any VS Code <code>.json</code> theme</h3>
+            <p>
+              Bounded C11 JSONC parser handles <code>//</code> and <code>/* */</code> comments, trailing commas,
+              workbench <code>colors</code>, and TextMate <code>tokenColors</code>. Drop themes in
+              <code>&lt;data-dir&gt;/themes/</code> or pick via Preferences.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Display &amp; accessibility controls</h3>
+            <p>
+              5-tab Preferences (<kbd>Cmd/Ctrl+,</kbd>) with live text zoom (<kbd>Cmd/Ctrl +</kbd>/<kbd>-</kbd>/<kbd>0</kbd>,
+              75%–150%), Comfortable vs. Compact density, Reduced Motion, and persisted <code>prefs.json</code>.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="performance">
       <div class="wrap">
         <h2>Measured, not promised</h2>
         <p class="section-lede">
@@ -183,6 +277,26 @@
                   <span class="compare__sub"><b>p50 1.41&nbsp;ms · max 4.71&nbsp;ms</b> on one 258&nbsp;KB binary on a $5 VPS</span>
                 </td>
               </tr>
+
+              <tr class="compare__group">
+                <td colspan="3">UI Theming, Privacy &amp; Hosting Ownership</td>
+              </tr>
+              <tr>
+                <td class="compare__metric">UI themes &amp; customization<span class="compare__sub">Colors, syntax, zoom &amp; density</span></td>
+                <td class="compare__slack"><span class="compare__slack-val">Sidebar color tweaks only</span><span class="compare__sub">Fixed web-app chrome; no editor theme import</span></td>
+                <td class="compare__clack">
+                  <div class="compare__win-row"><strong>12 VS Code themes + JSON import</strong><span class="compare__badge">Editor-grade UI</span></div>
+                  <span class="compare__sub">Dark+, Light+, Dracula, Monokai, Tokyo Night, Solarized, GitHub &amp; custom <code>*-color-theme.json</code></span>
+                </td>
+              </tr>
+              <tr>
+                <td class="compare__metric">Server hosting &amp; message privacy<span class="compare__sub">Who owns the hub &amp; can read history</span></td>
+                <td class="compare__slack"><span class="compare__slack-val">Vendor cloud only</span><span class="compare__sub">Plaintext on vendor servers; no self-hosting option</span></td>
+                <td class="compare__clack">
+                  <div class="compare__win-row"><strong>Self-hosted C binary + E2EE</strong><span class="compare__badge">Zero-knowledge</span></div>
+                  <span class="compare__sub">Run <code>clack_server</code> on LAN or VPS; <b>Sender Keys + X25519 E2EE</b> + encrypted local FTS5</span>
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -201,10 +315,34 @@
       </div>
     </section>
 
-    <section id="features">
+    <section id="features" class="band">
       <div class="wrap">
         <h2>What works today</h2>
         <div class="grid">
+          <article class="card">
+            <h3>VS Code themes &amp; JSON import</h3>
+            <p>
+              Switch live between 12 built-in VS Code themes (Dark+, Light+, One Dark Pro, Monokai, Dracula, Solarized,
+              GitHub, Tokyo Night, High Contrast) or import any VS Code <code>*-color-theme.json</code> file with full
+              workbench and syntax color mapping.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Tabbed Preferences, zoom &amp; density</h3>
+            <p>
+              Press <kbd>Cmd/Ctrl+,</kbd> (or click <strong>Themes</strong>) for Appearance, Display, Profile, Audio
+              &amp; Video, and Account tabs. Scale text 75%–150% (<kbd>Cmd/Ctrl +</kbd>/<kbd>-</kbd>/<kbd>0</kbd>),
+              switch Comfortable/Compact density, or pause animations with Reduced Motion.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Full UAX #9 bidi &amp; color emoji everywhere</h3>
+            <p>
+              Character-level bidirectional resolution handles mixed RTL/LTR inside words, Arabic-Indic numbers, and
+              mirrored paired brackets cleanly — while user display names, channel names, and statuses render full
+              color emoji via the GPU atlas.
+            </p>
+          </article>
           <article class="card">
             <h3>Channels on your own hub</h3>
             <p>
@@ -339,7 +477,7 @@
       </div>
     </section>
 
-    <section class="band">
+    <section>
       <div class="wrap">
         <h2>Built to survive hostile input</h2>
         <p class="section-lede">
@@ -379,17 +517,20 @@
           <li><strong>Encrypted at rest.</strong> The local cache, including the search index, goes through an
             encrypting SQLite VFS: each 4&nbsp;KB page is sealed with XChaCha20-Poly1305 and bound to its file and
             offset. The key lives in the OS keychain, and a tampered page fails to open.</li>
+          <li><strong>Hardened VS Code theme importer.</strong> Custom <code>*-color-theme.json</code> files are
+            capped at 512&nbsp;KiB, validated as UTF-8, parsed with a strict 32-level nesting bound, saved under
+            sanitized alphanumeric IDs, and covered by a dedicated fuzz target (<code>fuzz_theme_json</code>).</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 42 test suites, plus
-            2 fuzz targets for the protocol and media parsers.</li>
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 46 test suites, plus
+            3 fuzz targets for the protocol, media, and theme JSON parsers.</li>
         </ul>
       </div>
     </section>
 
-    <section id="roadmap">
+    <section id="roadmap" class="band">
       <div class="wrap">
         <h2>Roadmap</h2>
-        <p class="section-lede">Built one part at a time. Each part ships with tests, docs and a security review.</p>
+        <p class="section-lede">Full Slack parity on top of a native C11 engine — built one part at a time, each with tests, docs and a security review.</p>
         <ol class="timeline">
           <li class="step step--done">
             <span class="step__tag">Done</span>
@@ -452,44 +593,66 @@
               rotation on leave and kick, an encrypted local database, and FTS5 search that answers in under
               15&nbsp;ms over 100k messages.</p>
           </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 11 · VS Code theme engine, Preferences &amp; UI polish</h3>
+            <p>Runtime <code>UiTheme</code> with 12 built-in VS Code presets, bounded VS Code
+              <code>*-color-theme.json</code> JSONC importer with syntax palette preview, 5-tab Preferences modal,
+              live text zoom, Comfortable/Compact density, Reduced Motion, color emoji in names, and full UAX #9
+              character-level bidi layout.</p>
+          </li>
+          <li class="step step--next">
+            <span class="step__tag">Next</span>
+            <h3>Part 12 · Messaging core (threads, edit/delete, markdown &amp; links)</h3>
+            <p>E2EE threads with a side panel and Threads view, author-authenticated edit and delete tombstones,
+              multi-line composer with formatting toolbar, Markdown and VS Code syntax-highlighted code blocks,
+              clickable links with opt-in unfurling, persistent drafts, and offline compose queue.</p>
+          </li>
+          <li class="step">
+            <span class="step__tag">Planned</span>
+            <h3>Part 13 · Production self-hosting kit &amp; multi-workspace client</h3>
+            <p><code>clack-server.toml</code> config with <code>SIGHUP</code> reload, native TLS 1.3 &amp; IPv6
+              dual-stack, Docker Compose &amp; <code>systemd</code> packaging, workspace invite links, and a VS
+              Code-style Activity Bar switcher to connect to multiple self-hosted hubs simultaneously.</p>
+          </li>
         </ol>
 
-        <h3 class="later__title">After that</h3>
+        <h3 class="later__title">Full Slack Parity (Parts 14&ndash;21)</h3>
         <div class="later">
           <div>
-            <h4>Messaging</h4>
+            <h4>Productivity &amp; Mentions</h4>
             <ul>
-              <li>Threads and replies</li>
-              <li>Markdown and code blocks</li>
-              <li>Editing, deleting, pinning</li>
-              <li>Link previews</li>
+              <li>Pins, Later bookmarks, reminders &amp; scheduled sends</li>
+              <li><code>@mentions</code>, native OS notifications, tray &amp; DND</li>
+              <li>Away presence, emoji status expiry, 2FA &amp; multi-device E2EE</li>
+              <li>Permalinks (<code>clack://</code>), typing &amp; unread divider</li>
             </ul>
           </div>
           <div>
-            <h4>Collaboration</h4>
+            <h4>Channels, Search &amp; Huddles</h4>
             <ul>
-              <li>Screen sharing</li>
-              <li>Roles and permissions</li>
-              <li>Mentions and native notifications</li>
-              <li>Webhooks and a bot API</li>
+              <li>Public/private browser, group DMs, sidebar sections, Canvases &amp; Lists</li>
+              <li>Full <kbd>Cmd+K</kbd> command palette &amp; search modifiers</li>
+              <li>Multi-file uploads, clipboard paste, voice/video clips &amp; PDF previews</li>
+              <li>Group Huddles (SFU relay) &amp; screen sharing with annotation</li>
             </ul>
           </div>
           <div>
-            <h4>Production</h4>
+            <h4>Integrations &amp; Enterprise Self-Hosting</h4>
             <ul>
-              <li>Import from Slack</li>
-              <li>Keyboard quick-switcher</li>
-              <li>Themes and HiDPI polish</li>
-              <li>Signed installers and auto-update</li>
+              <li>Slack-compatible webhooks, bots, Socket Mode &amp; <code>clack-import</code></li>
+              <li>Slash commands, Block Kit, polls &amp; Workflow Builder</li>
+              <li>In-app Admin Console, RBAC, retention GC, audit logs &amp; OIDC/SAML</li>
+              <li>Signed installers, auto-update, accessibility &amp; mobile companion FFI</li>
             </ul>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="build" class="band">
+    <section id="build">
       <div class="wrap">
-        <h2>Build and run</h2>
+        <h2>Self-host &amp; build</h2>
         <p class="section-lede">
           Developed on macOS with Homebrew. Clay, the layout library, is vendored. Everything else is one
           <code>brew install</code> away.
@@ -512,10 +675,12 @@ cmake --build --preset release</code></pre>
         <p class="fineprint">
           Each client opens on its welcome screen: enter the server (<code>127.0.0.1:7200</code>), a name and a
           password, then <strong>Create an account</strong> or <strong>Sign in</strong>. Later starts open
-          straight into your chats. A forgotten password is reset with a one-time code from
-          <code>clack_server --reset-code &lt;name&gt;</code>. Click your name at the bottom of the sidebar to edit
-          your profile and picture, or use <strong>Call</strong>, <strong>Video</strong> and
-          <strong>Audio/Cam</strong> in the header to start calls, choose devices and toggle Relay-Only privacy.
+          straight into your chats. Press <kbd>Cmd/Ctrl+,</kbd> (or click <strong>Themes</strong> in the sidebar) to
+          pick a VS Code theme, import a <code>*-color-theme.json</code> file, or toggle Compact density and Reduced
+          Motion; press <kbd>Cmd/Ctrl +</kbd>, <kbd>-</kbd>, or <kbd>0</kbd> to zoom text. A forgotten password is
+          reset with a one-time code from <code>clack_server --reset-code &lt;name&gt;</code>. Click your name at the
+          bottom of the sidebar to edit your profile and picture, or use <strong>Call</strong>, <strong>Video</strong>
+          and <strong>Audio/Cam</strong> in the header to start calls, choose devices and toggle Relay-Only privacy.
           <strong>Search</strong> (<kbd>Cmd/Ctrl+F</kbd>) and <strong>Members</strong> in the header search your
           history and let you leave a channel or, as its creator, remove someone.
         </p>
@@ -542,9 +707,92 @@ cmake --build --preset release</code></pre>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/storage_engine.md">Storage engine</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/e2ee_protocol.md">E2EE protocol</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/sender_keys.md">Sender Keys &amp; search</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/theming.md">VS Code themes</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/roadmap.md">Roadmap</a>
         <a href="https://github.com/gnatal/Clack">Source</a>
       </nav>
     </div>
   </footer>
+  <script>
+    (function () {
+      var THEMES = [
+        { id: "dark-plus", name: "Dark+", bg: "#1e1e1e", sidebar: "#252526", panel: "#181818", input: "#3c3c3c", hover: "#2a2d2e", active: "#04395e", activeText: "#ffffff", divider: "#3e3e42", focus: "#007fd4", text: "#d4d4d4", dim: "#919191", onAccent: "#ffffff", self: "#4ec9b0", peer: "#569cd6", link: "#3794ff", ok: "#73c991", badge: "#007acc", button: "#0e639c", codeBg: "#141414", kw: "#569cd6", str: "#ce9178", cmt: "#6a9955", num: "#b5cea8", fn: "#dcdcaa", type: "#4ec9b0" },
+        { id: "light-plus", name: "Light+", bg: "#ffffff", sidebar: "#f3f3f3", panel: "#f3f3f3", input: "#eeeeee", hover: "#e8e8e8", active: "#0060c0", activeText: "#ffffff", divider: "#dadada", focus: "#0090f1", text: "#333333", dim: "#6c6c6c", onAccent: "#ffffff", self: "#008066", peer: "#005ab5", link: "#006ab1", ok: "#2d8a4e", badge: "#007acc", button: "#007acc", codeBg: "#f3f3f3", kw: "#0000ff", str: "#a31515", cmt: "#008000", num: "#098658", fn: "#795e26", type: "#267f99" },
+        { id: "one-dark-pro", name: "One Dark Pro", bg: "#282c34", sidebar: "#21252b", panel: "#21252b", input: "#1d1f23", hover: "#2c313a", active: "#323842", activeText: "#f0f4f8", divider: "#181a1f", focus: "#528bff", text: "#abb2bf", dim: "#7f848e", onAccent: "#ffffff", self: "#98c379", peer: "#61afef", link: "#61afef", ok: "#98c379", badge: "#4d78cc", button: "#4d78cc", codeBg: "#1e2127", kw: "#c678dd", str: "#98c379", cmt: "#7f848e", num: "#d19a66", fn: "#61afef", type: "#e5c07b" },
+        { id: "monokai", name: "Monokai", bg: "#272822", sidebar: "#1e1f1c", panel: "#1e1f1c", input: "#414339", hover: "#3e3d32", active: "#75715e", activeText: "#f8f8f2", divider: "#414339", focus: "#75715e", text: "#f8f8f2", dim: "#a5a294", onAccent: "#ffffff", self: "#a6e22e", peer: "#66d9ef", link: "#66d9ef", ok: "#a6e22e", badge: "#f92672", button: "#75715e", codeBg: "#1a1b17", kw: "#f92672", str: "#e6db74", cmt: "#88846f", num: "#ae81ff", fn: "#a6e22e", type: "#66d9ef" },
+        { id: "dracula", name: "Dracula", bg: "#282a36", sidebar: "#21222c", panel: "#21222c", input: "#44475a", hover: "#383b4d", active: "#44475a", activeText: "#f8f8f2", divider: "#191a21", focus: "#bd93f9", text: "#f8f8f2", dim: "#949fc4", onAccent: "#ffffff", self: "#50fa7b", peer: "#8be9fd", link: "#8be9fd", ok: "#50fa7b", badge: "#ff79c6", button: "#8a5cd2", codeBg: "#1d1e27", kw: "#ff79c6", str: "#f1fa8c", cmt: "#6272a4", num: "#bd93f9", fn: "#50fa7b", type: "#8be9fd" },
+        { id: "solarized-dark", name: "Solarized Dark", bg: "#002b36", sidebar: "#073642", panel: "#00212b", input: "#003847", hover: "#004454", active: "#005a6f", activeText: "#fdf6e3", divider: "#003847", focus: "#2aa198", text: "#a5b6b8", dim: "#657b83", onAccent: "#fdf6e3", self: "#2aa198", peer: "#268bd2", link: "#268bd2", ok: "#859900", badge: "#2aa198", button: "#2aa198", codeBg: "#00212b", kw: "#859900", str: "#2aa198", cmt: "#657b83", num: "#d33682", fn: "#268bd2", type: "#b58900" },
+        { id: "solarized-light", name: "Solarized Light", bg: "#fdf6e3", sidebar: "#eee8d5", panel: "#eee8d5", input: "#ddd6c1", hover: "#dfdac8", active: "#b58900", activeText: "#fdf6e3", divider: "#d3cbb7", focus: "#b49471", text: "#586e75", dim: "#839496", onAccent: "#fdf6e3", self: "#2aa198", peer: "#268bd2", link: "#268bd2", ok: "#738800", badge: "#b58900", button: "#268bd2", codeBg: "#eee8d5", kw: "#859900", str: "#2aa198", cmt: "#93a1a1", num: "#d33682", fn: "#268bd2", type: "#b58900" },
+        { id: "github-dark", name: "GitHub Dark", bg: "#0d1117", sidebar: "#010409", panel: "#010409", input: "#161b22", hover: "#161b22", active: "#1f6feb", activeText: "#ffffff", divider: "#30363d", focus: "#1f6feb", text: "#e6edf3", dim: "#8b949e", onAccent: "#ffffff", self: "#3fb950", peer: "#58a6ff", link: "#58a6ff", ok: "#3fb950", badge: "#1f6feb", button: "#238636", codeBg: "#161b22", kw: "#ff7b72", str: "#a5d6ff", cmt: "#8b949e", num: "#79c0ff", fn: "#d2a8ff", type: "#ffa657" },
+        { id: "github-light", name: "GitHub Light", bg: "#ffffff", sidebar: "#f6f8fa", panel: "#f6f8fa", input: "#f6f8fa", hover: "#eaeef2", active: "#0969da", activeText: "#ffffff", divider: "#d0d7de", focus: "#0969da", text: "#1f2328", dim: "#656d76", onAccent: "#ffffff", self: "#1a7f37", peer: "#0969da", link: "#0969da", ok: "#1a7f37", badge: "#0969da", button: "#1f883d", codeBg: "#f6f8fa", kw: "#cf222e", str: "#0a3069", cmt: "#6e7781", num: "#0550ae", fn: "#8250df", type: "#953800" },
+        { id: "tokyo-night", name: "Tokyo Night", bg: "#1a1b26", sidebar: "#16161e", panel: "#16161e", input: "#24283b", hover: "#202333", active: "#292e42", activeText: "#c0caf5", divider: "#292e42", focus: "#7aa2f7", text: "#c0caf5", dim: "#787c99", onAccent: "#ffffff", self: "#9ece6a", peer: "#7aa2f7", link: "#7aa2f7", ok: "#9ece6a", badge: "#f7768e", button: "#3d59a1", codeBg: "#13141c", kw: "#bb9af7", str: "#9ece6a", cmt: "#565f89", num: "#ff9e64", fn: "#7aa2f7", type: "#2ac3de" },
+        { id: "hc-dark", name: "HC Dark", bg: "#000000", sidebar: "#000000", panel: "#000000", input: "#0c0c0c", hover: "#202020", active: "#005fb8", activeText: "#ffffff", divider: "#6fc3df", focus: "#f38518", text: "#ffffff", dim: "#d2d2d2", onAccent: "#ffffff", self: "#76ffa3", peer: "#6fc3df", link: "#3794ff", ok: "#76ffa3", badge: "#007acc", button: "#0066cc", codeBg: "#101010", kw: "#569cd6", str: "#ce9178", cmt: "#7ca668", num: "#b5cea8", fn: "#dcdcaa", type: "#4ec9b0" },
+        { id: "hc-light", name: "HC Light", bg: "#ffffff", sidebar: "#ffffff", panel: "#ffffff", input: "#f5f5f5", hover: "#e4ecf5", active: "#0f4a85", activeText: "#ffffff", divider: "#0f4a85", focus: "#0f4a85", text: "#141414", dim: "#404040", onAccent: "#ffffff", self: "#006633", peer: "#0f4a85", link: "#0f4a85", ok: "#006633", badge: "#0f4a85", button: "#0f4a85", codeBg: "#f2f2f2", kw: "#0000cc", str: "#a31515", cmt: "#006600", num: "#09734a", fn: "#5e4200", type: "#185c73" }
+      ];
+      var picker = document.getElementById("theme-picker");
+      var preview = document.getElementById("theme-preview");
+      var label = document.getElementById("theme-active-label");
+      if (!picker || !preview || !label) return;
+
+      function applyTheme(t) {
+        var s = preview.style;
+        s.setProperty("--t-bg", t.bg);
+        s.setProperty("--t-sidebar", t.sidebar);
+        s.setProperty("--t-panel", t.panel);
+        s.setProperty("--t-input", t.input);
+        s.setProperty("--t-hover", t.hover);
+        s.setProperty("--t-active", t.active);
+        s.setProperty("--t-active-text", t.activeText);
+        s.setProperty("--t-divider", t.divider);
+        s.setProperty("--t-focus", t.focus);
+        s.setProperty("--t-text", t.text);
+        s.setProperty("--t-dim", t.dim);
+        s.setProperty("--t-on-accent", t.onAccent);
+        s.setProperty("--t-self", t.self);
+        s.setProperty("--t-peer", t.peer);
+        s.setProperty("--t-link", t.link);
+        s.setProperty("--t-ok", t.ok);
+        s.setProperty("--t-badge", t.badge);
+        s.setProperty("--t-button", t.button);
+        s.setProperty("--t-code-bg", t.codeBg);
+        s.setProperty("--t-syn-kw", t.kw);
+        s.setProperty("--t-syn-str", t.str);
+        s.setProperty("--t-syn-cmt", t.cmt);
+        s.setProperty("--t-syn-num", t.num);
+        s.setProperty("--t-syn-fn", t.fn);
+        s.setProperty("--t-syn-type", t.type);
+        label.innerHTML = "Active preset: <strong>" + t.name + "</strong> (<code>" + t.id + "</code>)";
+        picker.querySelectorAll(".theme-chip").forEach(function (btn) {
+          btn.setAttribute("aria-pressed", btn.dataset.id === t.id ? "true" : "false");
+        });
+      }
+
+      THEMES.forEach(function (t, idx) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "theme-chip";
+        btn.dataset.id = t.id;
+        btn.setAttribute("aria-pressed", idx === 0 ? "true" : "false");
+        btn.innerHTML =
+          '<span class="theme-chip__dots">' +
+          '<i style="background:' + t.bg + '"></i>' +
+          '<i style="background:' + t.button + '"></i>' +
+          '<i style="background:' + t.kw + '"></i>' +
+          '</span>' + t.name;
+        btn.addEventListener("click", function () { applyTheme(t); });
+        picker.appendChild(btn);
+      });
+      applyTheme(THEMES[0]);
+
+      document.querySelectorAll(".theme-toggle").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          preview.setAttribute("data-density", btn.dataset.density);
+          document.querySelectorAll(".theme-toggle").forEach(function (other) {
+            other.setAttribute("aria-pressed", other === btn ? "true" : "false");
+          });
+        });
+      });
+    })();
+  </script>
 </body>
 </html>

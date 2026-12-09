@@ -275,6 +275,109 @@ BidiClass unicode_bidi_class_of(StrSlice text) {
     return has_number ? BIDI_NUMBER : BIDI_NEUTRAL;
 }
 
+static bool unicode_is_arabic_letter(uint32_t cp) {
+    return (cp >= 0x0600u && cp <= 0x06FFu && !(cp >= 0x0660u && cp <= 0x0669u) &&
+            !(cp >= 0x06F0u && cp <= 0x06F9u) && !unicode_is_mark(cp)) ||
+           (cp >= 0x0750u && cp <= 0x077Fu) || (cp >= 0x08A0u && cp <= 0x08FFu) ||
+           (cp >= 0xFB50u && cp <= 0xFDFFu) || (cp >= 0xFE70u && cp <= 0xFEFFu);
+}
+
+BidiType unicode_bidi_type(uint32_t cp) {
+    if (cp == '\n' || cp == '\r' || cp == 0x2029u) {
+        return BIDI_T_B;
+    }
+    if (cp == '\t') {
+        return BIDI_T_S;
+    }
+    if (cp == ' ' || cp == 0x00A0u || (cp >= 0x2000u && cp <= 0x200Au) || cp == 0x3000u) {
+        return BIDI_T_WS;
+    }
+    if (unicode_is_mark(cp)) {
+        return BIDI_T_NSM;
+    }
+    if (cp >= '0' && cp <= '9') {
+        return BIDI_T_EN;
+    }
+    if ((cp >= 0x0660u && cp <= 0x0669u) || (cp >= 0x06F0u && cp <= 0x06F9u)) {
+        return BIDI_T_AN;
+    }
+    if (cp == '+' || cp == '-') {
+        return BIDI_T_ES;
+    }
+    if (cp == '#' || cp == '$' || cp == '%' || cp == 0x00A3u || cp == 0x00A4u || cp == 0x00A5u ||
+        cp == 0x00B0u || cp == 0x00B1u || cp == 0x20ACu) {
+        return BIDI_T_ET;
+    }
+    if (cp == ',' || cp == '.' || cp == ':' || cp == '/') {
+        return BIDI_T_CS;
+    }
+    if (unicode_is_arabic_letter(cp)) {
+        return BIDI_T_AL;
+    }
+    switch (unicode_bidi_class(cp)) {
+    case BIDI_LTR:     return BIDI_T_L;
+    case BIDI_RTL:     return BIDI_T_R;
+    case BIDI_NUMBER:  return BIDI_T_EN;
+    case BIDI_NEUTRAL: return BIDI_T_ON;
+    }
+    return BIDI_T_ON;
+}
+
+uint32_t unicode_bidi_mirror(uint32_t cp) {
+    switch (cp) {
+    case '(':      return ')';
+    case ')':      return '(';
+    case '[':      return ']';
+    case ']':      return '[';
+    case '{':      return '}';
+    case '}':      return '{';
+    case '<':      return '>';
+    case '>':      return '<';
+    case 0x00ABu:  return 0x00BBu;  // « »
+    case 0x00BBu:  return 0x00ABu;
+    case 0x2039u:  return 0x203Au;  // ‹ ›
+    case 0x203Au:  return 0x2039u;
+    case 0xFF08u:  return 0xFF09u;  // （ ）
+    case 0xFF09u:  return 0xFF08u;
+    case 0x300Cu:  return 0x300Du;  // 「 」
+    case 0x300Du:  return 0x300Cu;
+    case 0x300Eu:  return 0x300Fu;  // 『 』
+    case 0x300Fu:  return 0x300Eu;
+    case 0x3010u:  return 0x3011u;  // 【 】
+    case 0x3011u:  return 0x3010u;
+    default:       return 0u;
+    }
+}
+
+bool unicode_bidi_bracket_pair(uint32_t cp, uint32_t *out_match, bool *out_is_open) {
+    uint32_t match = 0u;
+    bool is_open = false;
+    switch (cp) {
+    case '(':      match = ')'; is_open = true; break;
+    case ')':      match = '('; is_open = false; break;
+    case '[':      match = ']'; is_open = true; break;
+    case ']':      match = '['; is_open = false; break;
+    case '{':      match = '}'; is_open = true; break;
+    case '}':      match = '{'; is_open = false; break;
+    case 0xFF08u:  match = 0xFF09u; is_open = true; break;
+    case 0xFF09u:  match = 0xFF08u; is_open = false; break;
+    case 0x300Cu:  match = 0x300Du; is_open = true; break;
+    case 0x300Du:  match = 0x300Cu; is_open = false; break;
+    case 0x300Eu:  match = 0x300Fu; is_open = true; break;
+    case 0x300Fu:  match = 0x300Eu; is_open = false; break;
+    case 0x3010u:  match = 0x3011u; is_open = true; break;
+    case 0x3011u:  match = 0x3010u; is_open = false; break;
+    default:       return false;
+    }
+    if (out_match != NULL) {
+        *out_match = match;
+    }
+    if (out_is_open != NULL) {
+        *out_is_open = is_open;
+    }
+    return true;
+}
+
 // ===========================================================================
 // Grapheme clusters
 // ===========================================================================

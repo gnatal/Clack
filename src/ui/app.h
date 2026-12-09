@@ -25,7 +25,9 @@
 #include "ui/input_edit.h"
 #include "ui/media_table.h"
 #include "ui/message_window.h"
+#include "ui/prefs.h"
 #include "ui/selection.h"
+#include "ui/theme.h"
 
 // AppState is owned by the main thread. Other threads never touch it: the
 // network and storage threads only exchange messages through queues, which
@@ -101,6 +103,16 @@ typedef enum {
     MODAL_SEARCH,        // Local full-text search over every stored message (Part 10).
     MODAL_MEMBERS,       // Channel members: leave, or remove someone (creator).
 } ModalKind;
+
+// Tabs inside the Preferences / Settings dialog (Part 11, MODAL_PROFILE).
+typedef enum {
+    SETTINGS_TAB_APPEARANCE = 0,
+    SETTINGS_TAB_DISPLAY    = 1,
+    SETTINGS_TAB_PROFILE    = 2,
+    SETTINGS_TAB_DEVICES    = 3,
+    SETTINGS_TAB_ACCOUNT    = 4,
+    SETTINGS_TAB_COUNT      = 5,
+} SettingsTab;
 
 // Text fields a dialog can hold (the welcome screen's reset form has the most).
 #define APP_MODAL_MAX_FIELDS 5u
@@ -400,6 +412,15 @@ typedef struct {
     FeedSelection selection;  // Text selected in the feed (app_input.c).
     bool is_input_dragging;      // Mouse held after pressing in the focused field.
 
+    // Part 11: VS Code theme engine & Preferences.
+    UiPrefs prefs;
+    SettingsTab settings_tab;
+    UiTheme custom_themes[UI_THEME_MAX_CUSTOM];
+    size_t custom_theme_count;
+    char prefs_path[APP_MAX_PATH_BYTES];
+    char themes_dir[APP_MAX_PATH_BYTES];
+    char theme_import_error[APP_MAX_NOTICE_BYTES];
+
     Transport *transport;
     Store *store;
     // Part 10: seals every page of the local database (app_storage.c).
@@ -503,6 +524,7 @@ void app_media_viewer_save(AppState *state);
 bool app_media_is_animating(const AppState *state);
 void app_media_pick_emote_file(AppState *state, StrSlice name);
 void app_media_pick_avatar_file(AppState *state);
+void app_media_pick_theme_file(AppState *state);
 // Registers an upload in the composer's progress list (NULL when full).
 AppUpload *app_media_track_upload(AppState *state, const Attachment *att);
 bool app_media_submit_job(AppState *state, MediaJob *job);
@@ -633,5 +655,15 @@ void app_search_open(AppState *state);
 void app_search_on_query_changed(AppState *state);
 void app_search_activate(AppState *state, uint32_t hit);
 bool app_search_handle_key(AppState *state, SDL_Keycode key);
+
+// Preferences & VS Code themes (app_prefs.c, Part 11).
+void app_prefs_init(AppState *state);
+void app_prefs_select_preset(AppState *state, size_t preset_index);
+void app_prefs_select_custom(AppState *state, size_t custom_index);
+void app_prefs_import_theme_file(AppState *state, const char *path);
+void app_prefs_set_zoom(AppState *state, uint32_t zoom_pct);
+void app_prefs_step_zoom(AppState *state, int32_t delta_pct);
+void app_prefs_set_density(AppState *state, UiDensity density);
+void app_prefs_toggle_reduced_motion(AppState *state);
 
 #endif

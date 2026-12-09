@@ -38,6 +38,12 @@ const RichLayout *rich_view_layout(const AppState *state, StrSlice text, float m
 void rich_view_body(const AppState *state, Clay_ElementId id, StrSlice text, float max_width, Clay_Color color,
                     size_t sel_start, size_t sel_end, Arena *frame);
 
+// Single-line UI label (user name, channel name, status) that automatically
+// uses the color emoji atlas path when `text` contains emoji clusters, and
+// falls back to fast plain CLAY_TEXT for ASCII/non-emoji strings (Part 11).
+void rich_view_inline(const AppState *state, StrSlice text, uint16_t font_id, Clay_Color color,
+                      Arena *frame);
+
 // One emoji or custom emote in a side x side box. `name` is a shortcode
 // or emote name; unknown names draw as text.
 void rich_view_glyph(const AppState *state, StrSlice name, float side, Arena *frame);

@@ -24,16 +24,17 @@ static void call_pill(StrSlice label, Clay_Color bg, Clay_Color fg) {
 }
 
 static void call_button(const char *id, StrSlice label, Clay_Color idle, Clay_Color hover) {
+    Clay_Color bg = Clay_Hovered() ? hover : idle;
     CLAY({
         .id = Clay_GetElementId(clay_str(str_from_cstr(id))),
         .layout = {.padding = {THEME_PAD_M, THEME_PAD_M, 6, 6}},
-        .backgroundColor = Clay_Hovered() ? hover : idle,
+        .backgroundColor = bg,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_BOLD,
             .fontSize = FONT_SIZE_SMALL,
-            .textColor = THEME_TEXT,
+            .textColor = ui_theme_contrast_text(bg),
             .wrapMode = CLAY_TEXT_WRAP_NONE,
         }));
     }
@@ -147,7 +148,7 @@ static void call_banner_incoming(const AppState *state, Arena *frame) {
         CLAY_TEXT(clay_str(msg), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_BOLD,
             .fontSize = FONT_SIZE_BODY,
-            .textColor = THEME_TEXT,
+            .textColor = THEME_ROW_ACTIVE_TEXT,
             .wrapMode = CLAY_TEXT_WRAP_NONE,
         }));
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
@@ -174,7 +175,7 @@ static void call_banner_outgoing(const AppState *state, Arena *frame) {
         CLAY_TEXT(clay_str(msg), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_BOLD,
             .fontSize = FONT_SIZE_BODY,
-            .textColor = THEME_TEXT,
+            .textColor = THEME_ROW_ACTIVE_TEXT,
             .wrapMode = CLAY_TEXT_WRAP_NONE,
         }));
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}

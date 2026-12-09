@@ -12,6 +12,7 @@
 #include "ui/components/media_viewer.h"
 #include "ui/components/member_list.h"
 #include "ui/components/modals.h"
+#include "ui/components/settings_modal.h"
 #include "ui/components/sidebar.h"
 #include "ui/components/welcome.h"
 #include "ui/rich_view.h"
@@ -182,6 +183,30 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
         hit.kind = UI_HIT_AVATAR_REMOVE;
     } else if (ui_id_is(id, SIDEBAR_PROFILE_ID)) {
         hit.kind = UI_HIT_PROFILE_OPEN;
+    } else if (ui_id_is(id, SIDEBAR_SETTINGS_ID)) {
+        hit.kind = UI_HIT_SETTINGS_OPEN;
+    } else if (ui_id_is(id, SETTINGS_TAB_ID)) {
+        hit.kind = UI_HIT_SETTINGS_TAB;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, SETTINGS_THEME_PRESET_ID)) {
+        hit.kind = UI_HIT_THEME_SELECT_PRESET;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, SETTINGS_THEME_CUSTOM_ID)) {
+        hit.kind = UI_HIT_THEME_SELECT_CUSTOM;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, SETTINGS_THEME_IMPORT_ID)) {
+        hit.kind = UI_HIT_THEME_IMPORT;
+    } else if (ui_id_is(id, SETTINGS_ZOOM_OUT_ID)) {
+        hit.kind = UI_HIT_ZOOM_OUT;
+    } else if (ui_id_is(id, SETTINGS_ZOOM_IN_ID)) {
+        hit.kind = UI_HIT_ZOOM_IN;
+    } else if (ui_id_is(id, SETTINGS_ZOOM_RESET_ID)) {
+        hit.kind = UI_HIT_ZOOM_RESET;
+    } else if (ui_id_is(id, SETTINGS_DENSITY_ID)) {
+        hit.kind = UI_HIT_DENSITY_SET;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, SETTINGS_REDUCED_MOTION_ID)) {
+        hit.kind = UI_HIT_REDUCED_MOTION_TOGGLE;
     } else if (ui_id_is(id, MODAL_CLOSE_ID)) {
         hit.kind = UI_HIT_MODAL_CLOSE;
     } else if (ui_id_is(id, WELCOME_MODE_ID)) {
@@ -364,7 +389,17 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_SEARCH_RESULT:
     case UI_HIT_MEMBERS_OPEN:
     case UI_HIT_MEMBER_REMOVE:
-    case UI_HIT_LEAVE_CHANNEL:  return 3;
+    case UI_HIT_LEAVE_CHANNEL:
+    case UI_HIT_SETTINGS_OPEN:
+    case UI_HIT_SETTINGS_TAB:
+    case UI_HIT_THEME_SELECT_PRESET:
+    case UI_HIT_THEME_SELECT_CUSTOM:
+    case UI_HIT_THEME_IMPORT:
+    case UI_HIT_ZOOM_OUT:
+    case UI_HIT_ZOOM_IN:
+    case UI_HIT_ZOOM_RESET:
+    case UI_HIT_DENSITY_SET:
+    case UI_HIT_REDUCED_MOTION_TOGGLE: return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
     case UI_HIT_MODAL_BACKDROP: return 1;

@@ -53,7 +53,7 @@ bool unicode_is_emoji_presentation(uint32_t cp);
 // line may break between any two of their clusters.
 bool unicode_is_break_anywhere(uint32_t cp);
 
-// Simplified bidi classes, enough for implicit (word-level) reordering.
+// Simplified bidi classes, kept for quick classification.
 typedef enum {
     BIDI_NEUTRAL,      // Spaces, punctuation, symbols, emoji.
     BIDI_LTR,          // Strong left-to-right (Latin, CJK, ...).
@@ -65,6 +65,29 @@ BidiClass unicode_bidi_class(uint32_t cp);
 // The class of a word: its first strong character, else NUMBER if it has
 // digits, else NEUTRAL.
 BidiClass unicode_bidi_class_of(StrSlice text);
+
+// Full UAX #9 character-level implicit bidi types (Part 11).
+typedef enum {
+    BIDI_T_L,    // Strong Left-to-Right
+    BIDI_T_R,    // Strong Right-to-Left (Hebrew, NKo, Thaana...)
+    BIDI_T_AL,   // Strong Arabic Letter (Arabic, Syriac)
+    BIDI_T_EN,   // European Number (0-9)
+    BIDI_T_ES,   // European Separator (+, -)
+    BIDI_T_ET,   // European Terminator (#, $, %, €, £, ¥, °)
+    BIDI_T_AN,   // Arabic-Indic Number (U+0660..0669, U+06F0..06F9)
+    BIDI_T_CS,   // Common Separator (,, ., :, /)
+    BIDI_T_NSM,  // Non-Spacing Mark
+    BIDI_T_WS,   // Whitespace
+    BIDI_T_S,    // Segment Separator (\t)
+    BIDI_T_B,    // Paragraph Separator (\n, \r)
+    BIDI_T_ON,   // Other Neutral (brackets, punctuation, emoji)
+} BidiType;
+
+BidiType unicode_bidi_type(uint32_t cp);
+// UAX #9 L4 mirrored glyph for RTL runs (e.g. '(' <-> ')', '[' <-> ']'), or 0.
+uint32_t unicode_bidi_mirror(uint32_t cp);
+// UAX #9 BD16 paired bracket lookup (N0). Returns true for paired brackets.
+bool unicode_bidi_bracket_pair(uint32_t cp, uint32_t *out_match, bool *out_is_open);
 
 // --- Grapheme clusters ----------------------------------------------------
 

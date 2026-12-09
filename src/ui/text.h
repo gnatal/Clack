@@ -25,6 +25,10 @@ void ui_text_destroy(UiText **text);
 ErrCode ui_text_set_density(UiText *text, float density);
 float ui_text_density(const UiText *text);
 
+// Scales logical font sizes (Part 11 zoom, e.g. 0.75..1.50).
+ErrCode ui_text_set_zoom(UiText *text, float zoom);
+float ui_text_zoom(const UiText *text);
+
 // Clay measure callback; userdata must be the UiText.
 Clay_Dimensions ui_text_measure(Clay_StringSlice text, Clay_TextElementConfig *config, void *userdata);
 

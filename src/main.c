@@ -68,6 +68,7 @@ typedef struct {
     Uint64 bench_start_ns;
     Uint64 bench_work_ns;  // Layout + draw submission, excluding present.
     bool has_glyph_backlog;  // The last frame skipped emoji (raster budget).
+    uint32_t applied_zoom_pct;
     SDL_Cursor *text_cursor;     // I-beam over message text.
     SDL_Cursor *default_cursor;
     bool is_text_cursor;
@@ -171,6 +172,11 @@ static void main_render_frame(MainCtx *m) {
     m->wheel_y = 0.0f;
 
     AppState *app = m->app;
+    if (app->prefs.zoom_pct != m->applied_zoom_pct && app->prefs.zoom_pct > 0) {
+        ui_text_set_zoom(m->text, (float)app->prefs.zoom_pct / 100.0f);
+        Clay_ResetMeasureTextCache();
+        m->applied_zoom_pct = app->prefs.zoom_pct;
+    }
     if (app->feed_anchor.is_set && !app->should_scroll_to_bottom) {
         // Rows above the viewport changed height or a page was prepended:
         // put the message the reader was looking at back in place.
@@ -187,7 +193,7 @@ static void main_render_frame(MainCtx *m) {
     Clay_Color bg = THEME_BG;
     SDL_SetRenderDrawColor(m->renderer, (Uint8)bg.r, (Uint8)bg.g, (Uint8)bg.b, 255);
     SDL_RenderClear(m->renderer);
-    m->has_glyph_backlog = ui_render(m->renderer, m->text, commands);
+    m->has_glyph_backlog = ui_render(m->renderer, m->text, commands, app->prefs.reduced_motion);
     if (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms) {
         main_save_screenshot(m);
     }
@@ -402,8 +408,8 @@ static void main_run_loop(MainCtx *m) {
             wait_ms = main_min_wait_ms(wait_ms, PLAYBACK_WAIT_MS);
         }
         // Animated emotes on screen: sleep exactly until the next frame of
-        // the soonest one changes (still emotes cost nothing).
-        uint32_t emote_wait = app_emoji_next_frame_ms(m->app);
+        // the soonest one changes (still emotes and reduced motion cost nothing).
+        uint32_t emote_wait = m->app->prefs.reduced_motion ? UINT32_MAX : app_emoji_next_frame_ms(m->app);
         Uint64 emote_due_ms = (emote_wait == UINT32_MAX) ? UINT64_MAX : SDL_GetTicks() + emote_wait;
         if (emote_wait != UINT32_MAX) {
             int bounded = (emote_wait > 60000u) ? 60000 : (int)emote_wait;

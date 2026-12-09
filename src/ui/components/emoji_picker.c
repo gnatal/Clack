@@ -47,7 +47,7 @@ static void emoji_picker_tab(const AppState *state, uint32_t category, Arena *fr
             uint32_t icon = emoji_picker_first_of((EmojiCategory)category);
             rich_view_glyph_item(state, false, icon, PICKER_TAB_GLYPH, frame);
         } else {
-            CLAY_TEXT(CLAY_STRING("+:"), emoji_picker_small(THEME_TEXT));
+            CLAY_TEXT(CLAY_STRING("+:"), emoji_picker_small(is_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT));
         }
     }
 }
@@ -100,7 +100,7 @@ static void emoji_picker_add_button(void) {
         .backgroundColor = Clay_Hovered() ? THEME_BUTTON_HOVER : THEME_BUTTON,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
-        CLAY_TEXT(CLAY_STRING("Add emote..."), emoji_picker_small(THEME_TEXT));
+        CLAY_TEXT(CLAY_STRING("Add emote..."), emoji_picker_small(THEME_TEXT_ON_ACCENT));
     }
 }
 

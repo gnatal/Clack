@@ -117,6 +117,7 @@ void input_bar_field(const AppState *state, const InputEdit *edit, StrSlice plac
         },
         .backgroundColor = THEME_INPUT_BG,
         .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
+        .border = {.color = has_focus ? THEME_FOCUS_BORDER : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
         CLAY({
             .id = CLAY_IDI(INPUT_BAR_TEXT_ID, (uint32_t)field),
@@ -173,19 +174,21 @@ static void input_bar_transfers(const AppState *state, Arena *frame) {
 }
 
 static void input_bar_square_button(const char *id, Clay_String label, bool is_active) {
+    bool lit = Clay_Hovered() || is_active;
     CLAY({
         .id = Clay_GetElementId(clay_str(str_from_cstr(id))),
         .layout = {
             .sizing = {CLAY_SIZING_FIXED(THEME_INPUT_HEIGHT), CLAY_SIZING_FIXED(THEME_INPUT_HEIGHT)},
             .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = (Clay_Hovered() || is_active) ? THEME_BUTTON_HOVER : THEME_INPUT_BG,
+        .backgroundColor = lit ? THEME_BUTTON_HOVER : THEME_INPUT_BG,
         .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
         CLAY_TEXT(label, CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_BOLD,
             .fontSize = FONT_SIZE_BODY,
-            .textColor = THEME_TEXT,
+            .textColor = lit ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
         }));
     }
 }
@@ -194,6 +197,7 @@ static void input_bar_suggestion(const AppState *state, const EmojiMatch *match,
                                  bool is_selected, Arena *frame) {
     StrSlice name = match->is_custom ? str_from_cstr(state->emotes.items[match->index].name)
                                      : str_from_cstr(emoji_at(match->index)->name);
+    bool highlighted = is_selected || Clay_Hovered();
     CLAY({
         .id = CLAY_IDI(INPUT_BAR_SUGGESTION_ID, index),
         .layout = {
@@ -202,14 +206,16 @@ static void input_bar_suggestion(const AppState *state, const EmojiMatch *match,
             .childGap = 10,
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = (is_selected || Clay_Hovered()) ? THEME_ROW_ACTIVE : THEME_MODAL,
+        .backgroundColor = highlighted ? THEME_ROW_ACTIVE : THEME_MODAL,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         rich_view_glyph_item(state, match->is_custom, match->index, 20.0f, frame);
         CLAY_TEXT(clay_str(ui_frame_format(frame, ":%.*s:", (int)name.len, name.ptr)),
-                  CLAY_TEXT_CONFIG({.fontId = FONT_ID_BODY, .fontSize = FONT_SIZE_BODY, .textColor = THEME_TEXT}));
+                  CLAY_TEXT_CONFIG({.fontId = FONT_ID_BODY, .fontSize = FONT_SIZE_BODY,
+                                    .textColor = highlighted ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT}));
         if (match->is_custom) {
-            CLAY_TEXT(CLAY_STRING("custom"), input_bar_small_text(THEME_TEXT_DIM));
+            CLAY_TEXT(CLAY_STRING("custom"),
+                      input_bar_small_text(highlighted ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT_DIM));
         }
     }
 }

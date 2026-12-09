@@ -6,14 +6,6 @@
 #include "core/emoji_data.h"
 #include "core/unicode.h"
 
-// Resolved bidi types of a token (UAX #9 after the W and N rules).
-typedef enum {
-    RT_DIR_NEUTRAL,
-    RT_DIR_L,
-    RT_DIR_R,
-    RT_DIR_EN,  // A number after right-to-left text: keeps its digits in order.
-} RtDir;
-
 typedef enum {
     TOK_WORD,
     TOK_SPACE,
@@ -25,10 +17,10 @@ typedef enum {
 // A token, and after wrapping a "piece" (a token or a slice of a long word).
 typedef struct {
     TokKind kind;
-    RtDir dir;
-    uint8_t level;      // Resolved bidi embedding level.
-    uint8_t base;       // Paragraph level (0 = LTR, 1 = RTL).
+    uint8_t level;        // Resolved UAX #9 bidi embedding level.
+    uint8_t base;         // Paragraph level (0 = LTR, 1 = RTL).
     bool is_plain_space;  // Only U+0020: safe to draw merged with words.
+    bool joins_prev;      // Split from the previous token by bidi level (keep together when wrapping).
     StrSlice text;
     uint32_t emote_ref;
     uint32_t src_start;
@@ -311,89 +303,499 @@ static ErrCode rt_tokenize(const RtCtx *ctx, TokVec *tokens) {
 }
 
 // ===========================================================================
-// Bidi (word level)
+// Full UAX #9 character-level implicit bidi (Part 11)
 // ===========================================================================
 
-static RtDir rt_strong_dir(const Token *t) {
+#define RT_BIDI_MAX_ITEMS     4096u
+#define RT_BIDI_BRACKET_STACK 63u
+#define RT_BIDI_MAX_PAIRS     256u
+
+typedef struct {
+    BidiType orig;
+    BidiType type;
+    uint32_t cp;
+    uint32_t src_start;
+    uint32_t src_len;
+    size_t tok_idx;
+    uint8_t level;
+} BidiItem;
+
+typedef struct {
+    size_t open_idx;
+    size_t close_idx;
+} BidiPair;
+
+static bool rt_token_has_rtl(const Token *t) {
     if (t->kind != TOK_WORD) {
-        return RT_DIR_NEUTRAL;  // Spaces, emoji and emotes have no direction.
+        return false;
     }
-    switch (unicode_bidi_class_of(t->text)) {
-    case BIDI_LTR:     return RT_DIR_L;
-    case BIDI_RTL:     return RT_DIR_R;
-    case BIDI_NUMBER:  return RT_DIR_EN;
-    case BIDI_NEUTRAL: return RT_DIR_NEUTRAL;
+    size_t pos = 0;
+    while (pos < t->text.len) {
+        uint32_t cp = 0;
+        size_t n = utf8_decode(t->text.ptr, t->text.len, pos, &cp);
+        if (n == 0) {
+            break;
+        }
+        BidiType bt = unicode_bidi_type(cp);
+        if (bt == BIDI_T_R || bt == BIDI_T_AL) {
+            return true;
+        }
+        pos += n;
     }
-    return RT_DIR_NEUTRAL;
+    return false;
 }
 
-// Direction a resolved type pushes its neighbours towards (N1: EN acts as R).
-static RtDir rt_neutral_pull(RtDir dir) {
-    return (dir == RT_DIR_EN) ? RT_DIR_R : dir;
+static bool rt_bidi_is_neutral(BidiType t) {
+    return t == BIDI_T_ON || t == BIDI_T_WS || t == BIDI_T_S || t == BIDI_T_B;
 }
 
-static uint8_t rt_level_of(RtDir dir, uint8_t base) {
-    if (base == 0) {
-        return (dir == RT_DIR_R) ? 1u : ((dir == RT_DIR_EN) ? 2u : 0u);
+// Direction an item pulls surrounding neutrals/brackets towards (N0/N1).
+static BidiType rt_bidi_strong_for_neutral(BidiType t) {
+    if (t == BIDI_T_L) {
+        return BIDI_T_L;
     }
-    return (dir == RT_DIR_R) ? 1u : 2u;
+    if (t == BIDI_T_R || t == BIDI_T_EN || t == BIDI_T_AN) {
+        return BIDI_T_R;
+    }
+    return BIDI_T_ON;
 }
 
-// W7 + N1/N2 + I1/I2 over the paragraph tokens [first, end).
-static void rt_resolve_paragraph(Token *tokens, size_t first, size_t end) {
+// UAX #9 N0 (BD16): resolve matching paired brackets in items[0..count).
+static void rt_bidi_resolve_brackets(BidiItem *items, size_t count, BidiType e) {
+    size_t stack_idx[RT_BIDI_BRACKET_STACK];
+    uint32_t stack_match[RT_BIDI_BRACKET_STACK];
+    size_t sp = 0;
+    BidiPair pairs[RT_BIDI_MAX_PAIRS];
+    size_t pair_count = 0;
+
+    for (size_t i = 0; i < count; i++) {
+        if (items[i].type != BIDI_T_ON) {
+            continue;
+        }
+        uint32_t match = 0;
+        bool is_open = false;
+        if (!unicode_bidi_bracket_pair(items[i].cp, &match, &is_open)) {
+            continue;
+        }
+        if (is_open) {
+            if (sp >= RT_BIDI_BRACKET_STACK) {
+                break;  // BD16 overflow rule: stop processing brackets.
+            }
+            stack_idx[sp] = i;
+            stack_match[sp] = match;
+            sp++;
+        } else {
+            for (size_t k = sp; k > 0; k--) {
+                if (stack_match[k - 1] == items[i].cp) {
+                    if (pair_count < RT_BIDI_MAX_PAIRS) {
+                        pairs[pair_count++] = (BidiPair){stack_idx[k - 1], i};
+                    }
+                    sp = k - 1;
+                    break;
+                }
+            }
+        }
+    }
+
+    // Sort pairs by opening bracket index (BD16).
+    for (size_t i = 1; i < pair_count; i++) {
+        BidiPair cur = pairs[i];
+        size_t j = i;
+        while (j > 0 && pairs[j - 1].open_idx > cur.open_idx) {
+            pairs[j] = pairs[j - 1];
+            j--;
+        }
+        pairs[j] = cur;
+    }
+
+    BidiType opp = (e == BIDI_T_L) ? BIDI_T_R : BIDI_T_L;
+    for (size_t p = 0; p < pair_count; p++) {
+        size_t lo = pairs[p].open_idx;
+        size_t hi = pairs[p].close_idx;
+        bool has_e = false;
+        bool has_opp = false;
+        for (size_t k = lo + 1; k < hi; k++) {
+            BidiType s = rt_bidi_strong_for_neutral(items[k].type);
+            if (s == e) {
+                has_e = true;
+                break;
+            }
+            if (s == opp) {
+                has_opp = true;
+            }
+        }
+        BidiType chosen = BIDI_T_ON;
+        if (has_e) {
+            chosen = e;
+        } else if (has_opp) {
+            BidiType context = e;
+            for (size_t k = lo; k > 0; k--) {
+                BidiType s = rt_bidi_strong_for_neutral(items[k - 1].type);
+                if (s == BIDI_T_L || s == BIDI_T_R) {
+                    context = s;
+                    break;
+                }
+            }
+            chosen = (context == opp) ? opp : e;
+        }
+        if (chosen != BIDI_T_ON) {
+            items[lo].type = chosen;
+            items[hi].type = chosen;
+            // N0: NSMs immediately following a resolved bracket take its type.
+            for (size_t k = lo + 1; k < count && items[k].orig == BIDI_T_NSM; k++) {
+                items[k].type = chosen;
+            }
+            for (size_t k = hi + 1; k < count && items[k].orig == BIDI_T_NSM; k++) {
+                items[k].type = chosen;
+            }
+        }
+    }
+}
+
+// Runs UAX #9 P2/P3, W1-W7, N0-N2, I1-I2 over `items[0..count)`.
+static uint8_t rt_bidi_run_uax9(BidiItem *items, size_t count) {
+    // P2/P3: paragraph embedding level from first strong character.
     uint8_t base = 0;
-    for (size_t i = first; i < end; i++) {
-        RtDir d = rt_strong_dir(&tokens[i]);
-        if (d == RT_DIR_L || d == RT_DIR_R) {
-            base = (d == RT_DIR_R) ? 1u : 0u;
+    for (size_t i = 0; i < count; i++) {
+        if (items[i].type == BIDI_T_L) {
+            base = 0;
+            break;
+        }
+        if (items[i].type == BIDI_T_R || items[i].type == BIDI_T_AL) {
+            base = 1;
             break;
         }
     }
-    RtDir sos = base ? RT_DIR_R : RT_DIR_L;
-    RtDir last_strong = sos;
-    for (size_t i = first; i < end; i++) {
-        RtDir d = rt_strong_dir(&tokens[i]);
-        if (d == RT_DIR_EN && last_strong == RT_DIR_L) {
-            d = RT_DIR_L;  // W7: digits after Latin text are Latin.
+    BidiType e = base ? BIDI_T_R : BIDI_T_L;
+
+    // W1: NSM takes preceding type (or sos).
+    BidiType prev = e;
+    for (size_t i = 0; i < count; i++) {
+        if (items[i].type == BIDI_T_NSM) {
+            items[i].type = prev;
+        } else {
+            prev = items[i].type;
         }
-        if (d == RT_DIR_L || d == RT_DIR_R) {
-            last_strong = d;
-        }
-        tokens[i].dir = d;
-        tokens[i].base = base;
     }
-    // N1/N2: a neutral run takes its neighbours' direction when they agree,
-    // else the paragraph direction.
-    size_t i = first;
-    while (i < end) {
-        if (tokens[i].dir != RT_DIR_NEUTRAL) {
-            tokens[i].level = rt_level_of(tokens[i].dir, base);
+
+    // W2: EN -> AN when previous strong type is AL.
+    BidiType last_strong = e;
+    for (size_t i = 0; i < count; i++) {
+        BidiType t = items[i].type;
+        if (t == BIDI_T_L || t == BIDI_T_R || t == BIDI_T_AL) {
+            last_strong = t;
+        } else if (t == BIDI_T_EN && last_strong == BIDI_T_AL) {
+            items[i].type = BIDI_T_AN;
+        }
+    }
+
+    // W3: AL -> R.
+    for (size_t i = 0; i < count; i++) {
+        if (items[i].type == BIDI_T_AL) {
+            items[i].type = BIDI_T_R;
+        }
+    }
+
+    // W4: single ES between EN, or single CS between EN or AN.
+    for (size_t i = 1; i + 1 < count; i++) {
+        BidiType t = items[i].type;
+        BidiType before = items[i - 1].type;
+        BidiType after = items[i + 1].type;
+        if (t == BIDI_T_ES && before == BIDI_T_EN && after == BIDI_T_EN) {
+            items[i].type = BIDI_T_EN;
+        } else if (t == BIDI_T_CS && ((before == BIDI_T_EN && after == BIDI_T_EN) ||
+                                      (before == BIDI_T_AN && after == BIDI_T_AN))) {
+            items[i].type = before;
+        }
+    }
+
+    // W5: ET sequences adjacent to EN become EN.
+    for (size_t i = 0; i < count; ) {
+        if (items[i].type != BIDI_T_ET) {
             i++;
             continue;
         }
-        size_t run_end = i;
-        while (run_end < end && tokens[run_end].dir == RT_DIR_NEUTRAL) {
-            run_end++;
+        size_t j = i;
+        while (j < count && items[j].type == BIDI_T_ET) {
+            j++;
         }
-        RtDir before = (i > first) ? rt_neutral_pull(tokens[i - 1].dir) : sos;
-        RtDir after = (run_end < end) ? rt_neutral_pull(tokens[run_end].dir) : sos;
-        RtDir chosen = (before == after) ? before : sos;
-        for (size_t k = i; k < run_end; k++) {
-            tokens[k].level = rt_level_of(chosen, base);
+        bool adj_en = (i > 0 && items[i - 1].type == BIDI_T_EN) ||
+                      (j < count && items[j].type == BIDI_T_EN);
+        if (adj_en) {
+            for (size_t k = i; k < j; k++) {
+                items[k].type = BIDI_T_EN;
+            }
         }
-        i = run_end;
+        i = j;
     }
+
+    // W6: remaining ES, ET, CS become ON.
+    for (size_t i = 0; i < count; i++) {
+        if (items[i].type == BIDI_T_ES || items[i].type == BIDI_T_ET || items[i].type == BIDI_T_CS) {
+            items[i].type = BIDI_T_ON;
+        }
+    }
+
+    // W7: EN -> L when previous strong type is L.
+    last_strong = e;
+    for (size_t i = 0; i < count; i++) {
+        BidiType t = items[i].type;
+        if (t == BIDI_T_L || t == BIDI_T_R) {
+            last_strong = t;
+        } else if (t == BIDI_T_EN && last_strong == BIDI_T_L) {
+            items[i].type = BIDI_T_L;
+        }
+    }
+
+    // N0: paired brackets (BD16).
+    rt_bidi_resolve_brackets(items, count, e);
+
+    // N1/N2: resolve neutral runs.
+    for (size_t i = 0; i < count; ) {
+        if (!rt_bidi_is_neutral(items[i].type)) {
+            i++;
+            continue;
+        }
+        size_t j = i;
+        while (j < count && rt_bidi_is_neutral(items[j].type)) {
+            j++;
+        }
+        BidiType before = (i > 0) ? rt_bidi_strong_for_neutral(items[i - 1].type) : e;
+        BidiType after = (j < count) ? rt_bidi_strong_for_neutral(items[j].type) : e;
+        BidiType chosen = (before == after && (before == BIDI_T_L || before == BIDI_T_R)) ? before : e;
+        for (size_t k = i; k < j; k++) {
+            items[k].type = chosen;
+        }
+        i = j;
+    }
+
+    // I1/I2: compute final embedding levels.
+    for (size_t i = 0; i < count; i++) {
+        BidiType t = items[i].type;
+        if (base == 0) {
+            if (t == BIDI_T_R) {
+                items[i].level = 1u;
+            } else if (t == BIDI_T_AN || t == BIDI_T_EN) {
+                items[i].level = 2u;
+            } else {
+                items[i].level = 0u;
+            }
+        } else {
+            items[i].level = (t == BIDI_T_R) ? 1u : 2u;
+        }
+    }
+    return base;
 }
 
-static void rt_resolve_bidi(TokVec *tokens) {
-    size_t first = 0;
-    for (size_t i = 0; i <= tokens->count; i++) {
-        bool is_break = (i == tokens->count) || tokens->items[i].kind == TOK_NEWLINE;
-        if (is_break) {
-            rt_resolve_paragraph(tokens->items, first, i);
-            first = i + 1;
+// UAX #9 L4: mirror paired brackets in an odd-level (RTL) run into an arena
+// display string, leaving `src_start`/`src_len` unchanged for copy/selection.
+static StrSlice rt_bidi_mirror_rtl(const RtCtx *ctx, StrSlice text) {
+    bool needs_mirror = false;
+    size_t pos = 0;
+    while (pos < text.len) {
+        uint32_t cp = 0;
+        size_t n = utf8_decode(text.ptr, text.len, pos, &cp);
+        if (n == 0) {
+            break;
+        }
+        if (unicode_bidi_mirror(cp) != 0u) {
+            needs_mirror = true;
+            break;
+        }
+        pos += n;
+    }
+    if (!needs_mirror) {
+        return text;
+    }
+    // Every mirrored glyph in unicode_bidi_mirror has the same UTF-8 length as
+    // its partner, so `text.len` bytes always suffice.
+    char *buf = arena_alloc(ctx->arena, text.len + 1u, 1);
+    if (buf == NULL) {
+        return text;
+    }
+    size_t out_len = 0;
+    pos = 0;
+    while (pos < text.len) {
+        uint32_t cp = 0;
+        size_t n = utf8_decode(text.ptr, text.len, pos, &cp);
+        if (n == 0) {
+            break;
+        }
+        uint32_t m = unicode_bidi_mirror(cp);
+        if (m != 0u) {
+            char tmp[4];
+            size_t mn = utf8_encode(m, tmp);
+            if (out_len + mn <= text.len) {
+                memcpy(buf + out_len, tmp, mn);
+                out_len += mn;
+            }
+        } else if (out_len + n <= text.len) {
+            memcpy(buf + out_len, text.ptr + pos, n);
+            out_len += n;
+        }
+        pos += n;
+    }
+    buf[out_len] = '\0';
+    return str_make(buf, out_len);
+}
+
+static ErrCode rt_resolve_paragraph_uax9(const RtCtx *ctx, const Token *tokens, size_t first,
+                                         size_t end, TokVec *out) {
+    bool has_rtl = false;
+    for (size_t i = first; i < end; i++) {
+        if (rt_token_has_rtl(&tokens[i])) {
+            has_rtl = true;
+            break;
         }
     }
+    if (!has_rtl) {
+        for (size_t i = first; i < end; i++) {
+            Token *dst = tok_push(out, ctx->arena);
+            if (dst == NULL) {
+                return ERR_OUT_OF_MEMORY;
+            }
+            *dst = tokens[i];
+            dst->base = 0;
+            dst->level = 0;
+        }
+        return ERR_OK;
+    }
+
+    // Count items for this paragraph (grapheme clusters in words + 1 per non-word).
+    size_t item_count = 0;
+    for (size_t i = first; i < end && item_count < RT_BIDI_MAX_ITEMS; i++) {
+        if (tokens[i].kind != TOK_WORD) {
+            item_count++;
+            continue;
+        }
+        size_t pos = 0;
+        while (pos < tokens[i].text.len && item_count < RT_BIDI_MAX_ITEMS) {
+            size_t next = unicode_next_grapheme(tokens[i].text.ptr, tokens[i].text.len, pos);
+            pos = (next > pos) ? next : (pos + 1u);
+            item_count++;
+        }
+    }
+    BidiItem *items = arena_alloc_array(ctx->arena, (item_count > 0) ? item_count : 1u,
+                                        sizeof(BidiItem), alignof(BidiItem));
+    if (items == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+
+    size_t idx = 0;
+    for (size_t i = first; i < end && idx < item_count; i++) {
+        const Token *t = &tokens[i];
+        if (t->kind != TOK_WORD) {
+            BidiType bt = BIDI_T_ON;
+            if (t->kind == TOK_SPACE) {
+                bt = (t->text.len > 0 && t->text.ptr[0] == '\t') ? BIDI_T_S : BIDI_T_WS;
+            }
+            items[idx++] = (BidiItem){
+                .orig = bt,
+                .type = bt,
+                .cp = 0,
+                .src_start = t->src_start,
+                .src_len = t->src_len,
+                .tok_idx = i,
+            };
+            continue;
+        }
+        size_t pos = 0;
+        while (pos < t->text.len && idx < item_count) {
+            size_t next = unicode_next_grapheme(t->text.ptr, t->text.len, pos);
+            if (next <= pos) {
+                break;
+            }
+            uint32_t cp = 0;
+            utf8_decode(t->text.ptr, t->text.len, pos, &cp);
+            BidiType bt = unicode_bidi_type(cp);
+            items[idx++] = (BidiItem){
+                .orig = bt,
+                .type = bt,
+                .cp = cp,
+                .src_start = t->src_start + (uint32_t)pos,
+                .src_len = (uint32_t)(next - pos),
+                .tok_idx = i,
+            };
+            pos = next;
+        }
+    }
+
+    uint8_t base = rt_bidi_run_uax9(items, idx);
+
+    // Emit tokens, splitting TOK_WORD whenever the resolved bidi level changes.
+    size_t k = 0;
+    for (size_t i = first; i < end; i++) {
+        const Token *orig = &tokens[i];
+        if (k >= idx || items[k].tok_idx != i) {
+            Token *dst = tok_push(out, ctx->arena);
+            if (dst == NULL) {
+                return ERR_OUT_OF_MEMORY;
+            }
+            *dst = *orig;
+            dst->base = base;
+            dst->level = base;
+            continue;
+        }
+        if (orig->kind != TOK_WORD) {
+            Token *dst = tok_push(out, ctx->arena);
+            if (dst == NULL) {
+                return ERR_OUT_OF_MEMORY;
+            }
+            *dst = *orig;
+            dst->base = base;
+            dst->level = items[k].level;
+            k++;
+            continue;
+        }
+        bool is_first_piece = true;
+        while (k < idx && items[k].tok_idx == i) {
+            uint8_t lvl = items[k].level;
+            uint32_t run_start = items[k].src_start;
+            uint32_t run_end = run_start + items[k].src_len;
+            k++;
+            while (k < idx && items[k].tok_idx == i && items[k].level == lvl) {
+                run_end = items[k].src_start + items[k].src_len;
+                k++;
+            }
+            Token *dst = tok_push(out, ctx->arena);
+            if (dst == NULL) {
+                return ERR_OUT_OF_MEMORY;
+            }
+            *dst = *orig;
+            dst->base = base;
+            dst->level = lvl;
+            dst->joins_prev = !is_first_piece;
+            dst->src_start = run_start;
+            dst->src_len = run_end - run_start;
+            StrSlice raw = str_make(ctx->text.ptr + run_start, run_end - run_start);
+            dst->text = (lvl & 1u) ? rt_bidi_mirror_rtl(ctx, raw) : raw;
+            is_first_piece = false;
+        }
+    }
+    return ERR_OK;
+}
+
+static ErrCode rt_resolve_bidi(const RtCtx *ctx, const TokVec *in, TokVec *out) {
+    size_t first = 0;
+    for (size_t i = 0; i <= in->count; i++) {
+        bool is_break = (i == in->count) || in->items[i].kind == TOK_NEWLINE;
+        if (!is_break) {
+            continue;
+        }
+        ErrCode err = rt_resolve_paragraph_uax9(ctx, in->items, first, i, out);
+        if (err != ERR_OK) {
+            return err;
+        }
+        if (i < in->count) {
+            Token *nl = tok_push(out, ctx->arena);
+            if (nl == NULL) {
+                return ERR_OUT_OF_MEMORY;
+            }
+            *nl = in->items[i];
+        }
+        first = i + 1;
+    }
+    return ERR_OK;
 }
 
 // ===========================================================================
@@ -573,9 +975,22 @@ static ErrCode rt_wrap(const RtCtx *ctx, const TokVec *tokens, RtWrap *wrap) {
             // The new line belongs to the paragraph after the newline.
             uint8_t next_base = (i + 1 < tokens->count) ? tokens->items[i + 1].base : 0u;
             err = rt_new_line(ctx, wrap, next_base, false);
-        } else {
-            err = rt_wrap_token(ctx, wrap, t);
+            continue;
         }
+        // Keep bidi-split pieces of one word together on a line when they fit.
+        if (t->kind == TOK_WORD && !t->joins_prev && wrap->x > 0.0f) {
+            float group_w = t->w;
+            for (size_t j = i + 1; j < tokens->count && tokens->items[j].joins_prev; j++) {
+                group_w += tokens->items[j].w;
+            }
+            if (group_w <= ctx->max_width && wrap->x + group_w > ctx->max_width) {
+                err = rt_new_line(ctx, wrap, t->base, true);
+                if (err != ERR_OK) {
+                    break;
+                }
+            }
+        }
+        err = rt_wrap_token(ctx, wrap, t);
     }
     return err;
 }
@@ -739,10 +1154,14 @@ ErrCode rich_text_layout(StrSlice text, float max_width, const RichStyle *style,
     }
     out->is_jumbo = rt_is_jumbo(style, &tokens);
     ctx.glyph_side = out->is_jumbo ? style->jumbo_size : style->emoji_size;
-    rt_resolve_bidi(&tokens);
-    rt_measure_tokens(&ctx, &tokens);
+    TokVec resolved = {0};
+    err = rt_resolve_bidi(&ctx, &tokens, &resolved);
+    if (err != ERR_OK) {
+        return err;
+    }
+    rt_measure_tokens(&ctx, &resolved);
     RtWrap wrap = {0};
-    err = rt_wrap(&ctx, &tokens, &wrap);
+    err = rt_wrap(&ctx, &resolved, &wrap);
     if (err != ERR_OK) {
         return err;
     }

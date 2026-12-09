@@ -156,5 +156,7 @@ void mw_clear_reactions(MessageWindow *window, uint64_t first_id, uint64_t last_
 // Appends one aggregated reaction to message `id` (ignored when the message
 // is not loaded, the name is invalid or the message is at its cap).
 void mw_add_reaction(MessageWindow *window, uint64_t id, StrSlice name, uint32_t count, bool is_mine);
+// Clears cached row heights after a zoom or message-density change (Part 11).
+void mw_invalidate_heights(MessageWindow *window);
 
 #endif

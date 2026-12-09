@@ -72,6 +72,17 @@ typedef enum {
     UI_HIT_MEMBERS_OPEN,
     UI_HIT_MEMBER_REMOVE,   // index = position in the active channel's member list.
     UI_HIT_LEAVE_CHANNEL,
+    // Part 11: VS Code theme engine & Preferences modal.
+    UI_HIT_SETTINGS_OPEN,
+    UI_HIT_SETTINGS_TAB,          // index = SettingsTab.
+    UI_HIT_THEME_SELECT_PRESET,   // index = built-in VS Code preset index.
+    UI_HIT_THEME_SELECT_CUSTOM,   // index = AppState.custom_themes index.
+    UI_HIT_THEME_IMPORT,          // Pick a VS Code *-color-theme.json file.
+    UI_HIT_ZOOM_OUT,
+    UI_HIT_ZOOM_IN,
+    UI_HIT_ZOOM_RESET,
+    UI_HIT_DENSITY_SET,           // index = UiDensity (0 comfortable, 1 compact).
+    UI_HIT_REDUCED_MOTION_TOGGLE,
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.

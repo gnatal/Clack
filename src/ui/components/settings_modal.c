@@ -1,0 +1,591 @@
+#include "ui/components/settings_modal.h"
+
+#include <string.h>
+
+#include "ui/clay_util.h"
+#include "ui/components/avatar.h"
+#include "ui/components/icon.h"
+#include "ui/components/input_bar.h"
+#include "ui/components/modals.h"
+#include "ui/theme.h"
+#include "ui/view.h"
+
+#define SETTINGS_MODAL_WIDTH  640.0f
+#define SETTINGS_MODAL_HEIGHT 510.0f
+#define SETTINGS_NAV_WIDTH    148.0f
+
+static const char *const SETTINGS_TAB_LABELS[SETTINGS_TAB_COUNT] = {
+    "Appearance",
+    "Display",
+    "Profile",
+    "Audio & Video",
+    "Account",
+};
+
+static const struct {
+    const char *label;
+    const char *placeholder;
+} SETTINGS_PROFILE_FIELDS[] = {
+    {"Display name", "shown instead of your @name (optional)"},
+    {"Status", "what you are up to (optional)"},
+    {"Bio", "a few words about you (optional)"},
+};
+
+static void settings_small(StrSlice text, Clay_Color color) {
+    CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({
+        .fontId = FONT_ID_SMALL,
+        .fontSize = FONT_SIZE_SMALL,
+        .textColor = color,
+        .wrapMode = CLAY_TEXT_WRAP_WORDS,
+    }));
+}
+
+static void settings_heading(const char *text) {
+    CLAY_TEXT(clay_str(str_from_cstr(text)), CLAY_TEXT_CONFIG({
+        .fontId = FONT_ID_BOLD,
+        .fontSize = FONT_SIZE_BODY,
+        .textColor = THEME_TEXT,
+    }));
+}
+
+static void settings_button(const char *id, StrSlice label, bool is_primary) {
+    bool hovered = Clay_Hovered();
+    Clay_Color idle = is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET;
+    Clay_Color hover = is_primary ? THEME_BUTTON_HOVER : THEME_ROW_HOVER;
+    CLAY({
+        .id = Clay_GetElementId(clay_str(str_from_cstr(id))),
+        .layout = {.padding = {THEME_PAD_M, THEME_PAD_M, 7, 7}},
+        .backgroundColor = hovered ? hover : idle,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = is_primary ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
+    }
+}
+
+static void settings_swatch_dot(Clay_Color c) {
+    CLAY({
+        .layout = {.sizing = {CLAY_SIZING_FIXED(12), CLAY_SIZING_FIXED(12)}},
+        .backgroundColor = c,
+        .cornerRadius = CLAY_CORNER_RADIUS(3),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {}
+}
+
+static void settings_theme_card(const char *id_prefix, uint32_t index, const UiTheme *theme,
+                                bool is_active) {
+    bool hovered = Clay_Hovered();
+    Clay_Color bg = is_active ? THEME_ROW_ACTIVE : (hovered ? THEME_ROW_HOVER : THEME_INPUT_BG);
+    Clay_Color fg = is_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT;
+    Clay_Color dim = is_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT_DIM;
+    CLAY({
+        .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id_prefix)), index),
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+            .padding = {10, 10, 8, 8},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .childGap = 6,
+        },
+        .backgroundColor = bg,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = is_active ? THEME_FOCUS_BORDER : THEME_DIVIDER,
+                   .width = CLAY_BORDER_OUTSIDE(is_active ? 2 : 1)},
+    }) {
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                         .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+                         .childGap = 6}}) {
+            CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}, .clip = {.horizontal = true}}) {
+                CLAY_TEXT(clay_str(str_from_cstr(theme->name)), CLAY_TEXT_CONFIG({
+                    .fontId = FONT_ID_SMALL_BOLD,
+                    .fontSize = FONT_SIZE_SMALL,
+                    .textColor = fg,
+                    .wrapMode = CLAY_TEXT_WRAP_NONE,
+                }));
+            }
+            CLAY_TEXT(clay_str(str_from_cstr(theme->is_light ? "Light" : "Dark")), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = dim,
+                .wrapMode = CLAY_TEXT_WRAP_NONE,
+            }));
+        }
+        CLAY({.layout = {.childGap = 4, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+            settings_swatch_dot(theme->bg);
+            settings_swatch_dot(theme->sidebar);
+            settings_swatch_dot(theme->button);
+            settings_swatch_dot(theme->syntax.keyword);
+            settings_swatch_dot(theme->syntax.string);
+            settings_swatch_dot(theme->syntax.function);
+        }
+    }
+}
+
+static void settings_syntax_tok(const char *text, Clay_Color color) {
+    CLAY_TEXT(clay_str(str_from_cstr(text)), CLAY_TEXT_CONFIG({
+        .fontId = FONT_ID_SMALL,
+        .fontSize = FONT_SIZE_SMALL,
+        .textColor = color,
+        .wrapMode = CLAY_TEXT_WRAP_NONE,
+    }));
+}
+
+// Live preview of the active VS Code theme's `tokenColors` syntax palette.
+static void settings_syntax_preview(void) {
+    const UiSyntaxColors *syn = &ui_theme_active()->syntax;
+    CLAY({
+        .layout = {
+            .sizing = {.width = CLAY_SIZING_GROW(0)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .padding = {10, 10, 8, 8},
+            .childGap = 3,
+        },
+        .backgroundColor = THEME_CODE_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        settings_syntax_tok("// VS Code syntax preview", syn->comment);
+        CLAY({.layout = {.childGap = 0}}) {
+            settings_syntax_tok("static ", syn->keyword);
+            settings_syntax_tok("ErrCode ", syn->type);
+            settings_syntax_tok("send_msg", syn->function);
+            settings_syntax_tok("(", syn->operator_tok);
+            settings_syntax_tok("int ", syn->keyword);
+            settings_syntax_tok("n", syn->variable);
+            settings_syntax_tok(") { ", syn->operator_tok);
+            settings_syntax_tok("return ", syn->keyword);
+            settings_syntax_tok("n == ", syn->variable);
+            settings_syntax_tok("42", syn->number);
+            settings_syntax_tok(" ? ", syn->operator_tok);
+            settings_syntax_tok("\"ok\"", syn->string);
+            settings_syntax_tok(" : NULL; }", syn->operator_tok);
+        }
+    }
+}
+
+static void settings_tab_appearance(const AppState *state) {
+    const UiTheme *active = ui_theme_active();
+    settings_heading("VS Code Color Themes");
+    settings_small(str_from_cstr("Pick a built-in VS Code preset or import any VS Code "
+                                 "*-color-theme.json file."),
+                   THEME_TEXT_DIM);
+
+    // 2-column grid of built-in VS Code presets.
+    size_t count = ui_theme_preset_count();
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                     .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                     .childGap = 6}}) {
+        for (size_t i = 0; i < count; i += 2) {
+            CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = 6}}) {
+                const UiTheme *left = ui_theme_preset_at(i);
+                bool left_active = !active->is_custom && strcmp(active->id, left->id) == 0;
+                settings_theme_card(SETTINGS_THEME_PRESET_ID, (uint32_t)i, left, left_active);
+                if (i + 1 < count) {
+                    const UiTheme *right = ui_theme_preset_at(i + 1);
+                    bool right_active = !active->is_custom && strcmp(active->id, right->id) == 0;
+                    settings_theme_card(SETTINGS_THEME_PRESET_ID, (uint32_t)(i + 1), right,
+                                        right_active);
+                } else {
+                    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
+                }
+            }
+        }
+    }
+
+    if (state->custom_theme_count > 0) {
+        settings_small(str_from_cstr("Imported VS Code themes"), THEME_TEXT_DIM);
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                         .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                         .childGap = 6}}) {
+            for (size_t i = 0; i < state->custom_theme_count; i += 2) {
+                CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = 6}}) {
+                    const UiTheme *left = &state->custom_themes[i];
+                    bool left_active = active->is_custom && strcmp(active->id, left->id) == 0;
+                    settings_theme_card(SETTINGS_THEME_CUSTOM_ID, (uint32_t)i, left, left_active);
+                    if (i + 1 < state->custom_theme_count) {
+                        const UiTheme *right = &state->custom_themes[i + 1];
+                        bool right_active = active->is_custom && strcmp(active->id, right->id) == 0;
+                        settings_theme_card(SETTINGS_THEME_CUSTOM_ID, (uint32_t)(i + 1), right,
+                                            right_active);
+                    } else {
+                        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
+                    }
+                }
+            }
+        }
+    }
+
+    settings_syntax_preview();
+
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                     .childGap = 8,
+                     .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+        settings_button(SETTINGS_THEME_IMPORT_ID, str_from_cstr("Import VS Code Theme (.json)..."), true);
+    }
+    if (state->theme_import_error[0] != '\0') {
+        settings_small(str_from_cstr(state->theme_import_error), THEME_STATUS_ERROR);
+    }
+}
+
+static void settings_choice_button(const char *id_prefix, uint32_t index, const char *label,
+                                   bool is_selected) {
+    bool hovered = Clay_Hovered();
+    Clay_Color bg = is_selected ? THEME_ROW_ACTIVE : (hovered ? THEME_ROW_HOVER : THEME_BUTTON_QUIET);
+    Clay_Color fg = is_selected ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT;
+    CLAY({
+        .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id_prefix)), index),
+        .layout = {.padding = {12, 12, 7, 7}},
+        .backgroundColor = bg,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = is_selected ? THEME_FOCUS_BORDER : THEME_DIVIDER,
+                   .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = fg,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
+    }
+}
+
+static void settings_tab_display(const AppState *state, Arena *frame) {
+    settings_heading("Display & Accessibility");
+    settings_small(str_from_cstr("Adjust text scale, message density, and motion preferences. "
+                                 "Changes apply immediately and are saved automatically."),
+                   THEME_TEXT_DIM);
+
+    // Font Zoom
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                     .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                     .padding = CLAY_PADDING_ALL(10),
+                     .childGap = 8},
+          .backgroundColor = THEME_INPUT_BG,
+          .cornerRadius = CLAY_CORNER_RADIUS(6),
+          .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)}}) {
+        CLAY_TEXT(CLAY_STRING("Text Zoom (Cmd/Ctrl +, -, 0)"), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT,
+        }));
+        CLAY({.layout = {.childGap = 8, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+            settings_button(SETTINGS_ZOOM_OUT_ID, str_from_cstr(" - "), false);
+            CLAY_TEXT(clay_str(ui_frame_format(frame, "%u%%", (unsigned)state->prefs.zoom_pct)),
+                      CLAY_TEXT_CONFIG({
+                          .fontId = FONT_ID_BOLD,
+                          .fontSize = FONT_SIZE_BODY,
+                          .textColor = THEME_TEXT,
+                          .wrapMode = CLAY_TEXT_WRAP_NONE,
+                      }));
+            settings_button(SETTINGS_ZOOM_IN_ID, str_from_cstr(" + "), false);
+            settings_button(SETTINGS_ZOOM_RESET_ID, str_from_cstr("Reset 100%"), false);
+        }
+    }
+
+    // Message Density
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                     .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                     .padding = CLAY_PADDING_ALL(10),
+                     .childGap = 8},
+          .backgroundColor = THEME_INPUT_BG,
+          .cornerRadius = CLAY_CORNER_RADIUS(6),
+          .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)}}) {
+        CLAY_TEXT(CLAY_STRING("Message Density"), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT,
+        }));
+        CLAY({.layout = {.childGap = 8}}) {
+            settings_choice_button(SETTINGS_DENSITY_ID, (uint32_t)UI_DENSITY_COMFORTABLE,
+                                   "Comfortable", state->prefs.density == UI_DENSITY_COMFORTABLE);
+            settings_choice_button(SETTINGS_DENSITY_ID, (uint32_t)UI_DENSITY_COMPACT,
+                                   "Compact", state->prefs.density == UI_DENSITY_COMPACT);
+        }
+    }
+
+    // Reduced Motion
+    bool rm = state->prefs.reduced_motion;
+    CLAY({
+        .id = CLAY_ID(SETTINGS_REDUCED_MOTION_ID),
+        .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                   .padding = {12, 12, 10, 10},
+                   .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (rm ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = rm ? THEME_FOCUS_BORDER : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        const char *label = rm ? "[ON] Reduced Motion (animated emotes paused on frame 0)"
+                               : "[OFF] Reduced Motion (click to pause animated emotes)";
+        CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = rm ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+        }));
+    }
+}
+
+static void settings_avatar_preview(const AppState *state, Arena *frame) {
+    const float size = 84.0f;
+    const DirUser *self = dir_find_user(&state->dir, state->self_user_id);
+    if (state->avatar_edit.stage == AVATAR_EDIT_NEW && state->avatar_edit.preview != NULL) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(size), CLAY_SIZING_FIXED(size)}},
+              .image = {.imageData = state->avatar_edit.preview}}) {}
+        return;
+    }
+    if (state->avatar_edit.stage == AVATAR_EDIT_REMOVE && self != NULL) {
+        DirUser without = *self;
+        without.avatar.has_avatar = false;
+        avatar_view(state, &without, size, true, frame);
+        return;
+    }
+    avatar_view(state, self, size, true, frame);
+}
+
+static void settings_tab_profile(const AppState *state, Arena *frame) {
+    settings_heading("Profile");
+    settings_small(ui_frame_format(frame, "Everyone on this server sees these next to @%s.",
+                                   state->config.user_name),
+                   THEME_TEXT_DIM);
+
+    CLAY({.layout = {.childGap = THEME_PAD_M, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+        settings_avatar_preview(state, frame);
+        CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = THEME_PAD_S}}) {
+            settings_button(MODAL_AVATAR_PICK_ID, str_from_cstr("Upload photo..."), false);
+            settings_button(MODAL_AVATAR_REMOVE_ID, str_from_cstr("Remove photo"), false);
+            settings_small(str_from_cstr("Cropped to a square from the center."), THEME_TEXT_DIM);
+        }
+    }
+
+    for (uint32_t i = 0; i < 3u; i++) {
+        settings_small(str_from_cstr(SETTINGS_PROFILE_FIELDS[i].label), THEME_TEXT_DIM);
+        InputFieldIndex index = (InputFieldIndex)(INPUT_FIELD_MODAL + i);
+        input_bar_field(state, &state->modal_inputs[i],
+                        str_from_cstr(SETTINGS_PROFILE_FIELDS[i].placeholder),
+                        i == state->modal_focus, index, false, frame);
+    }
+
+    const char *status = NULL;
+    if (state->avatar_edit.stage == AVATAR_EDIT_CHOOSING) {
+        status = "Choose a photo...";
+    } else if (state->avatar_edit.stage == AVATAR_EDIT_PREPARING) {
+        status = "Cropping the photo...";
+    }
+    if (status != NULL) {
+        settings_small(str_from_cstr(status), THEME_TEXT_DIM);
+    } else if (state->modal_error[0] != '\0') {
+        settings_small(str_from_cstr(state->modal_error), THEME_STATUS_ERROR);
+    }
+}
+
+static void settings_device_list(const char *heading, const char *id_prefix,
+                                 const CallDeviceInfo *items, uint32_t count,
+                                 uint32_t selected_id) {
+    settings_small(str_from_cstr(heading), THEME_TEXT_DIM);
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                     .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                     .childGap = 4}}) {
+        uint32_t shown = (count > 4u) ? 4u : count;
+        if (shown == 0) {
+            settings_small(str_from_cstr("No devices detected."), THEME_OFFLINE);
+        }
+        for (uint32_t i = 0; i < shown; i++) {
+            bool is_sel = items[i].id == selected_id;
+            Clay_Color bg = is_sel ? THEME_ROW_ACTIVE : THEME_INPUT_BG;
+            CLAY({
+                .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id_prefix)), i),
+                .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                           .padding = {THEME_PAD_M, THEME_PAD_M, 6, 6}},
+                .backgroundColor = (Clay_Hovered() && !is_sel) ? THEME_ROW_HOVER : bg,
+                .cornerRadius = CLAY_CORNER_RADIUS(6),
+            }) {
+                CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}},
+                      .clip = {.horizontal = true}}) {
+                    CLAY_TEXT(clay_str(str_from_cstr(items[i].name)), CLAY_TEXT_CONFIG({
+                        .fontId = is_sel ? FONT_ID_SMALL_BOLD : FONT_ID_SMALL,
+                        .fontSize = FONT_SIZE_SMALL,
+                        .textColor = is_sel ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+                        .wrapMode = CLAY_TEXT_WRAP_NONE,
+                    }));
+                }
+            }
+        }
+    }
+}
+
+static void settings_tab_devices(const AppState *state) {
+    settings_heading("Audio & Video Devices");
+    settings_small(str_from_cstr("Select default call hardware and IP privacy mode."), THEME_TEXT_DIM);
+    uint32_t sel_mic = 0, sel_spk = 0, sel_cam = 0;
+    if (state->call.engine != NULL) {
+        call_engine_selected_devices(state->call.engine, &sel_mic, &sel_spk, &sel_cam);
+    }
+    settings_device_list("Microphone", MODAL_CALL_MIC_ID, state->call.devices.mics,
+                         state->call.devices.mic_count, sel_mic);
+    settings_device_list("Speaker", MODAL_CALL_SPEAKER_ID, state->call.devices.speakers,
+                         state->call.devices.speaker_count, sel_spk);
+    settings_device_list("Camera", MODAL_CALL_CAMERA_ID, state->call.devices.cameras,
+                         state->call.devices.camera_count, sel_cam);
+
+    bool relay = state->call.relay_only_pref;
+    CLAY({
+        .id = CLAY_ID(MODAL_CALL_RELAY_ID),
+        .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                   .padding = {THEME_PAD_M, THEME_PAD_M, 8, 8}},
+        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (relay ? THEME_ROW_ACTIVE : THEME_BUTTON_QUIET),
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        const char *label = relay ? "[ON] Relay-Only Privacy Mode (IP hidden from peers)"
+                                  : "[OFF] Relay-Only Privacy Mode (click to hide your IP)";
+        CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = relay ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+        }));
+    }
+}
+
+static void settings_tab_account(const AppState *state, Arena *frame) {
+    settings_heading("Account & Security");
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                     .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                     .padding = CLAY_PADDING_ALL(12),
+                     .childGap = 6},
+          .backgroundColor = THEME_INPUT_BG,
+          .cornerRadius = CLAY_CORNER_RADIUS(6),
+          .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)}}) {
+        settings_small(ui_frame_format(frame, "Account: @%s", state->config.user_name), THEME_TEXT);
+        settings_small(ui_frame_format(frame, "Server: %s:%u", state->config.server_host,
+                                       (unsigned)state->config.server_port),
+                       THEME_TEXT_DIM);
+        if (state->e2ee.has_identity) {
+            settings_small(ui_frame_format(frame, "E2EE Identity: %.*s",
+                                           (int)E2EE_FINGERPRINT_CHARS,
+                                           state->e2ee.self_fingerprint),
+                           THEME_TEXT_DIM);
+        }
+        if (state->account.has_hub_identity) {
+            settings_small(ui_frame_format(frame, "Pinned Hub Key: %.*s",
+                                           (int)AUTH_FINGERPRINT_CHARS,
+                                           state->account.hub_fingerprint),
+                           THEME_TEXT_DIM);
+        }
+    }
+    CLAY({.layout = {.padding = {0, 0, 6, 0}}}) {
+        settings_button(MODAL_SIGN_OUT_ID, str_from_cstr("Sign out"), false);
+    }
+}
+
+void settings_modal_panel(const AppState *state, Arena *frame) {
+    bool is_profile_busy = state->avatar_edit.stage == AVATAR_EDIT_CHOOSING ||
+                           state->avatar_edit.stage == AVATAR_EDIT_PREPARING;
+    CLAY({
+        .id = CLAY_ID(MODAL_PANEL_ID),
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(SETTINGS_MODAL_WIDTH),
+                       CLAY_SIZING_FIXED(SETTINGS_MODAL_HEIGHT)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+        },
+        .backgroundColor = THEME_MODAL,
+        .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        // Header bar
+        CLAY({
+            .layout = {
+                .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(46)},
+                .padding = {THEME_PAD_L, THEME_PAD_M, 0, 0},
+                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+            },
+            .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
+        }) {
+            CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
+                CLAY_TEXT(CLAY_STRING("Preferences"), CLAY_TEXT_CONFIG({
+                    .fontId = FONT_ID_BOLD,
+                    .fontSize = FONT_SIZE_BODY,
+                    .textColor = THEME_TEXT,
+                }));
+            }
+            icon_button(CLAY_ID(MODAL_CLOSE_ID), UI_ICON_CLOSE, 26.0f, false, frame);
+        }
+
+        // Body: left tab rail + scrollable content pane
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {
+            CLAY({
+                .layout = {
+                    .sizing = {CLAY_SIZING_FIXED(SETTINGS_NAV_WIDTH), CLAY_SIZING_GROW(0)},
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .padding = CLAY_PADDING_ALL(THEME_PAD_S),
+                    .childGap = 3,
+                },
+                .backgroundColor = THEME_SIDEBAR,
+                .border = {.color = THEME_DIVIDER, .width = {.right = 1}},
+            }) {
+                for (uint32_t i = 0; i < (uint32_t)SETTINGS_TAB_COUNT; i++) {
+                    bool active = (uint32_t)state->settings_tab == i;
+                    Clay_Color bg = active ? THEME_ROW_ACTIVE
+                                           : (Clay_Hovered() ? THEME_ROW_HOVER : THEME_SIDEBAR);
+                    CLAY({
+                        .id = Clay_GetElementIdWithIndex(CLAY_STRING(SETTINGS_TAB_ID), i),
+                        .layout = {
+                            .sizing = {.width = CLAY_SIZING_GROW(0)},
+                            .padding = {10, 10, 8, 8},
+                        },
+                        .backgroundColor = bg,
+                        .cornerRadius = CLAY_CORNER_RADIUS(6),
+                    }) {
+                        CLAY_TEXT(clay_str(str_from_cstr(SETTINGS_TAB_LABELS[i])), CLAY_TEXT_CONFIG({
+                            .fontId = active ? FONT_ID_SMALL_BOLD : FONT_ID_SMALL,
+                            .fontSize = FONT_SIZE_SMALL,
+                            .textColor = active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+                            .wrapMode = CLAY_TEXT_WRAP_NONE,
+                        }));
+                    }
+                }
+            }
+
+            CLAY({
+                .id = CLAY_ID("SettingsBodyScroll"),
+                .layout = {
+                    .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)},
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .padding = CLAY_PADDING_ALL(THEME_PAD_L),
+                    .childGap = THEME_PAD_M,
+                },
+                .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()},
+            }) {
+                switch (state->settings_tab) {
+                case SETTINGS_TAB_APPEARANCE: settings_tab_appearance(state); break;
+                case SETTINGS_TAB_DISPLAY:    settings_tab_display(state, frame); break;
+                case SETTINGS_TAB_PROFILE:    settings_tab_profile(state, frame); break;
+                case SETTINGS_TAB_DEVICES:    settings_tab_devices(state); break;
+                case SETTINGS_TAB_ACCOUNT:    settings_tab_account(state, frame); break;
+                case SETTINGS_TAB_COUNT:      break;
+                }
+            }
+        }
+
+        // Footer bar
+        CLAY({
+            .layout = {
+                .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(50)},
+                .padding = {THEME_PAD_L, THEME_PAD_L, 0, 0},
+                .childGap = THEME_PAD_S,
+                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+            },
+            .border = {.color = THEME_DIVIDER, .width = {.top = 1}},
+        }) {
+            settings_small(ui_frame_format(frame, "Theme: %s", ui_theme_active()->name),
+                           THEME_TEXT_DIM);
+            CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
+            if (state->settings_tab == SETTINGS_TAB_PROFILE) {
+                settings_button(MODAL_CANCEL_ID, str_from_cstr("Cancel"), false);
+                settings_button(MODAL_SUBMIT_ID, str_from_cstr("Save"), !is_profile_busy);
+            } else {
+                settings_button(MODAL_CANCEL_ID, str_from_cstr("Done"), true);
+            }
+        }
+    }
+}

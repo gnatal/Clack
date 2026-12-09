@@ -161,9 +161,12 @@ add_library(clack_ui_logic STATIC
     src/ui/avatar_table.c
     src/ui/selection.c
     src/ui/account_file.c
+    src/ui/theme.c
+    src/ui/theme_json.c
+    src/ui/prefs.c
 )
-# SDL is used only for SDL_murmur3_32 (no window/video code in this library).
-target_link_libraries(clack_ui_logic PUBLIC clack_core clack_net SDL3::SDL3)
+# SDL is used only for SDL_murmur3_32 and file I/O (no window/video code in this library).
+target_link_libraries(clack_ui_logic PUBLIC clack_core clack_net clay SDL3::SDL3)
 clack_strict(clack_ui_logic)
 
 # Clay is third-party: compiled in its own TU with warnings silenced, and its
@@ -225,6 +228,7 @@ add_executable(clack
     src/ui/app_group.c
     src/ui/app_search.c
     src/ui/app_storage.c
+    src/ui/app_prefs.c
     src/ui/glyph_atlas.c
     src/ui/rich_view.c
     src/ui/components/avatar.c
@@ -238,6 +242,7 @@ add_executable(clack
     src/ui/components/input_bar.c
     src/ui/components/member_list.c
     src/ui/components/modals.c
+    src/ui/components/settings_modal.c
     src/ui/components/sidebar.c
     src/ui/components/welcome.c
 )
@@ -296,6 +301,7 @@ clack_test(test_emoji_search   tests/unit/test_emoji_search.c   clack_ui_logic)
 clack_test(test_emote_table    tests/unit/test_emote_table.c    clack_ui_logic)
 clack_test(test_selection      tests/unit/test_selection.c      clack_ui_logic)
 clack_test(test_account_file   tests/unit/test_account_file.c   clack_ui_logic)
+clack_test(test_theme          tests/unit/test_theme.c          clack_ui_logic)
 clack_test(test_rate_limit tests/unit/test_rate_limit.c clack_hub)
 clack_test(test_segment_log tests/unit/test_segment_log.c clack_hub)
 clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net clack_crypto)
@@ -341,8 +347,10 @@ function(clack_fuzz name source)
     endif()
 endfunction()
 
-clack_fuzz(fuzz_media    tests/fuzz/fuzz_media.c    clack_media)
-clack_fuzz(fuzz_protocol tests/fuzz/fuzz_protocol.c clack_net)
-add_test(NAME fuzz_media_replay COMMAND fuzz_media_replay ${CMAKE_SOURCE_DIR}/tests/fixtures/media)
-add_test(NAME fuzz_protocol_replay COMMAND fuzz_protocol_replay ${CMAKE_SOURCE_DIR}/tests/fixtures/protocol)
+clack_fuzz(fuzz_media      tests/fuzz/fuzz_media.c      clack_media)
+clack_fuzz(fuzz_protocol   tests/fuzz/fuzz_protocol.c   clack_net)
+clack_fuzz(fuzz_theme_json tests/fuzz/fuzz_theme_json.c clack_ui_logic)
+add_test(NAME fuzz_media_replay      COMMAND fuzz_media_replay      ${CMAKE_SOURCE_DIR}/tests/fixtures/media)
+add_test(NAME fuzz_protocol_replay   COMMAND fuzz_protocol_replay   ${CMAKE_SOURCE_DIR}/tests/fixtures/protocol)
+add_test(NAME fuzz_theme_json_replay COMMAND fuzz_theme_json_replay ${CMAKE_SOURCE_DIR}/tests/fixtures/theme)
 set_tests_properties(fuzz_media_replay PROPERTIES TIMEOUT 300)

@@ -24,7 +24,7 @@ uint32_t app_modal_field_count(const AppState *state) {
     case MODAL_ADD_EMOTE:
     case MODAL_SEARCH:    return 1;
     case MODAL_SIGN_IN:   return app_auth_field_count(state);  // The welcome screen's form.
-    case MODAL_PROFILE:   return 3;  // Display name, status, bio.
+    case MODAL_PROFILE:   return (state->settings_tab == SETTINGS_TAB_PROFILE) ? 3u : 0u;
     case MODAL_CALL_DEVICES:
     case MODAL_MEMBERS:
     case MODAL_NONE:      return 0;
@@ -92,6 +92,9 @@ static void app_modal_open(AppState *state, ModalKind kind) {
     state->add_emote_stage = ADD_EMOTE_NAMING;
     if (kind == MODAL_PROFILE) {
         app_profile_open(state);
+        if (state->settings_tab == SETTINGS_TAB_DEVICES) {
+            app_call_refresh_devices(state);
+        }
     } else if (kind == MODAL_CALL_DEVICES) {
         app_call_refresh_devices(state);
     } else if (kind == MODAL_SEARCH) {
@@ -314,7 +317,7 @@ static void app_modal_submit(AppState *state) {
     if (state->modal == MODAL_SIGN_IN || state->modal == MODAL_PROFILE) {
         if (state->modal == MODAL_SIGN_IN) {
             app_auth_submit(state);
-        } else {
+        } else if (state->settings_tab == SETTINGS_TAB_PROFILE) {
             app_profile_submit(state);
         }
         state->needs_redraw = true;
@@ -419,7 +422,23 @@ static bool app_handle_shortcut(AppState *state, SDL_Keycode key) {
     case SDLK_K: app_modal_open(state, MODAL_NEW_DM); return true;
     case SDLK_I: app_modal_open(state, MODAL_INVITE); return true;
     case SDLK_O: app_media_pick_file(state); return true;
-    case SDLK_COMMA: app_modal_open(state, MODAL_PROFILE); return true;
+    case SDLK_COMMA:
+        state->settings_tab = SETTINGS_TAB_APPEARANCE;
+        app_modal_open(state, MODAL_PROFILE);
+        return true;
+    case SDLK_EQUALS:
+    case SDLK_PLUS:
+    case SDLK_KP_PLUS:
+        app_prefs_step_zoom(state, (int32_t)UI_ZOOM_STEP_PCT);
+        return true;
+    case SDLK_MINUS:
+    case SDLK_KP_MINUS:
+        app_prefs_step_zoom(state, -(int32_t)UI_ZOOM_STEP_PCT);
+        return true;
+    case SDLK_0:
+    case SDLK_KP_0:
+        app_prefs_set_zoom(state, UI_ZOOM_DEFAULT_PCT);
+        return true;
     case SDLK_E: app_emoji_open_picker(state, 0); return true;
     case SDLK_F: app_modal_open(state, MODAL_SEARCH); return true;  // Part 10: local search.
     default:     return false;
@@ -640,7 +659,34 @@ void app_handle_click(AppState *state, const UiHit *hit) {
             app_auth_set_mode(state, (AuthMode)hit->index);
         }
         break;
-    case UI_HIT_PROFILE_OPEN:   app_modal_open(state, MODAL_PROFILE); break;
+    case UI_HIT_PROFILE_OPEN:
+        state->settings_tab = SETTINGS_TAB_PROFILE;
+        app_modal_open(state, MODAL_PROFILE);
+        break;
+    case UI_HIT_SETTINGS_OPEN:
+        state->settings_tab = SETTINGS_TAB_APPEARANCE;
+        app_modal_open(state, MODAL_PROFILE);
+        break;
+    case UI_HIT_SETTINGS_TAB:
+        if (hit->index < (uint32_t)SETTINGS_TAB_COUNT) {
+            state->settings_tab = (SettingsTab)hit->index;
+            if (state->settings_tab == SETTINGS_TAB_DEVICES) {
+                app_call_refresh_devices(state);
+            }
+        }
+        break;
+    case UI_HIT_THEME_SELECT_PRESET:  app_prefs_select_preset(state, hit->index); break;
+    case UI_HIT_THEME_SELECT_CUSTOM:  app_prefs_select_custom(state, hit->index); break;
+    case UI_HIT_THEME_IMPORT:         app_media_pick_theme_file(state); break;
+    case UI_HIT_ZOOM_OUT:             app_prefs_step_zoom(state, -(int32_t)UI_ZOOM_STEP_PCT); break;
+    case UI_HIT_ZOOM_IN:              app_prefs_step_zoom(state, (int32_t)UI_ZOOM_STEP_PCT); break;
+    case UI_HIT_ZOOM_RESET:           app_prefs_set_zoom(state, UI_ZOOM_DEFAULT_PCT); break;
+    case UI_HIT_DENSITY_SET:
+        if (hit->index <= (uint32_t)UI_DENSITY_COMPACT) {
+            app_prefs_set_density(state, (UiDensity)hit->index);
+        }
+        break;
+    case UI_HIT_REDUCED_MOTION_TOGGLE: app_prefs_toggle_reduced_motion(state); break;
     case UI_HIT_AVATAR_PICK:    app_profile_pick_avatar(state); break;
     case UI_HIT_AVATAR_REMOVE:  app_profile_remove_avatar(state); break;
     case UI_HIT_SIGN_OUT:

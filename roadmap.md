@@ -1,261 +1,615 @@
-# Clack — Performance, End-to-End Encryption & Slack Replacement Roadmap
+# Clack — Full Slack Parity Roadmap (VS Code Themes + Self-Hosting)
 
-## Updated Baseline Architecture
-- **Language:** C99 / C11 (`-Wall -Wextra -Werror`)
-- **Windowing, Input, Audio & Camera:** SDL3 (Event-driven loop via `SDL_WaitEventTimeout` + GPU glyph/emote atlas)
-- **UI Layout Engine:** Clay (single-header flexbox layout)
-- **Wire Protocol:** Fixed-header, length-prefixed binary frames over `TCP_NODELAY` sockets
-- **Storage & Indexing:** Encrypted SQLite (`FTS5` local search) + append-only `mmap` binary log segments on server
-- **Cryptography:** `libsodium` / `Monocypher` (Ed25519 identity, X25519 key exchange, XChaCha20-Poly1305 AEAD, Argon2id, Sender Keys Ratchet)
-- **Memory Management:** Per-frame scratch arenas on client, per-connection ring-buffer arenas on server, zero per-message heap allocations
+> **Vision:** 100% functional parity with Slack on top of Clack's lightweight, native **C11 + SDL3 + Clay + SQLite + libsodium** engine (Parts 1–10), with two deliberate differentiators:
+> 1. **VS Code-Style UI & Theming:** Developer-grade visual design modeled after Visual Studio Code themes — built-in presets (**Dark+**, **Light+**, **Monokai**, **One Dark Pro**, **Dracula**, **Solarized Dark/Light**, **GitHub Dark/Light**, **Tokyo Night**, **High Contrast**) plus direct **VS Code `*-color-theme.json` import** (including `tokenColors` for syntax-highlighted code blocks) and a VS Code-style Activity Bar rail for workspace switching.
+> 2. **First-Class Self-Hosting Option:** A turnkey, production-ready self-hosting kit for `clack_server` (`clack-server.toml`, built-in TLS 1.3 + IPv6, Docker & `docker-compose.yml`, `systemd` unit, static binaries, workspace invite links, in-app Admin Console, backup/export) paired with a **Multi-Workspace Server Switcher** in the client so teams can run their own zero-knowledge hub on any VPS or LAN — or connect to multiple self-hosted hubs simultaneously.
 
 ---
 
-## Phase 4: Zero-Bloat Performance & Sub-Millisecond Latency
+## Completed Foundation (Parts 1–10, Protocol v10)
 
-### Part 7: Binary Wire Protocol & Arena Memory Pipeline
+Everything below is already built, tested under ASan/UBSan, and forms the baseline for Parts 11–21:
 
-#### Goals
-- Eliminate JSON/text parsing overhead and per-message heap allocations across both client and server.
-- Achieve sub-millisecond channel switching and `< 15 MB` client RAM footprint even with 50,000+ cached messages.
-
-#### Tests
-- **Benchmarks:** Measure frame serialization/deserialization throughput (target: `> 1,000,000` frames/sec single-threaded) and cold-start to interactive UI time (`< 150 ms`).
-- **Memory & Sanitizers:** Run 10,000 rapid channel switches and 50,000 incoming messages under AddressSanitizer (`-fsanitize=address,undefined`) with zero heap fragmentation or leaks.
-
-#### Tasks
-1. **Fixed-Header Binary Framing:** Replace any delimited/text framing with packed binary headers (`payload_len`, `opcode`, `flags`, `channel_id`, `message_id`) read directly from socket ring buffers.
-2. **Arena-Backed String Slices:** Store channel message text and metadata in contiguous arena blocks referenced by `(uint32_t offset, uint32_t len)` slices instead of individual `malloc` strings.
-3. **Event-Driven SDL3 Render Loop:** Replace busy-polling with `SDL_WaitEventTimeout`, waking the UI thread via `SDL_PushEvent` from the network I/O thread only when new frames arrive or input occurs.
-4. **Batched GPU Glyph Atlas & `SDL_RenderGeometry`:** Pack pre-rasterized glyphs and emotes into a single GPU texture atlas and batch visible message rows into minimal draw calls.
-5. **Optimistic Local Send:** Render outgoing messages immediately using a client-generated `uint64_t client_nonce`, reconciling the server ACK frame asynchronously for zero perceived send latency.
-
-#### Knowledge Documentation
-- `documentation/wire_protocol_v2.md`: Binary header byte layout, opcodes, flags (`E2EE`, `COMPRESSED`, `EPHEMERAL`), and nonce reconciliation rules.
-- `documentation/memory_arenas.md`: Client scratch arena lifecycle and server ring-buffer sizing guidelines.
-
-#### Security Risks Assessment
-- **Integer Overflows in Frame Length:** Malicious `payload_len` values wrapping buffer calculations.
-  - *Mitigation:* Validate `payload_len <= CLACK_MAX_FRAME_SIZE` before advancing ring-buffer read pointers.
-- **Unaligned Memory Access:** Casting raw network bytes directly to structs on strict-alignment architectures.
-  - *Mitigation:* Use explicit `memcpy` or endian-safe byte readers (`clack_read_u64_le`) when decoding headers.
-
-#### Next Steps
-- *Observation:* Profile idle CPU usage before and after switching to `SDL_WaitEventTimeout`—an idle Clack window should sit at `0.0%` CPU and `< 15 MB` RSS.
+- **Core & Performance (Parts 1, 7, 8):** C11 strict builds (`-Wall -Wextra -Werror -Wshadow -Wconversion -Wswitch`), 3-tier Arena allocators, fixed 24-byte binary framing over `TCP_NODELAY` socket ring buffers, event-driven `SDL_WaitEventTimeout(-1)` idle loop (`0.0%` idle CPU), unified GPU glyph/emoji atlas with `SDL_RenderGeometry` batching, optimistic local send (`PACKET_MESSAGE_ACK`), and server append-only `mmap` segment logs with CRC32 crash recovery.
+- **Messaging, Media & Calls (Parts 2, 3, 4, 6):** Named channels, 1:1 DMs & self-DM, online/offline presence, unread counts, offline backfill, 25 MB image/audio/video/file attachments with inline playback and full-screen viewer, Unicode color emoji (ZWJ, skin tones, flags), custom animated emotes, emoji picker, `:shortcode:` autocomplete, reactions, and encrypted 1:1 Opus/VP8 voice & video calls with NLMS echo cancellation and Relay-Only IP privacy.
+- **Auth, E2EE & Local Search (Parts 5, 9, 10):** Argon2id password auth, signed session tokens (macOS Keychain), TOFU hub identity pinning, profiles & server-normalized avatars, Ed25519 + X25519 per-user identity keys with safety numbers, E2EE DMs & attachments, Sender Keys hash-ratchet E2EE for group channels with automatic leave/kick key rotation, page-encrypted local SQLite cache (`XChaCha20-Poly1305` VFS), and ~1 ms local `FTS5` search (`Cmd/Ctrl+F`).
 
 ---
 
-### Part 8: Append-Only `mmap` Storage & Server Fan-Out
+## Slack Parity Coverage Matrix
 
-#### Goals
-- Enable the central server (`clackd`) to run as a single static binary on a minimal `$5` VPS while serving hundreds of concurrent users with deterministic ordering.
-- Serve historical channel scrollback in microseconds without heavyweight database query overhead.
+Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
-#### Tests
-- **Load/Concurrency:** Simulate 250 concurrent clients across 20 active channels; verify `p99` message fan-out latency stays under `5 ms`.
-- **Crash Recovery:** Kill `clackd` with `SIGKILL` mid-burst and verify append-only segment CRC32 checksums recover cleanly without corrupting history.
-
-#### Tasks
-1. **Socket Tuning:** Enable `TCP_NODELAY` on all client and server sockets to eliminate Nagle's algorithm buffering delays.
-2. **Append-Only Segment Logs:** Persist opaque encrypted frames in append-only binary segment files paired with an in-memory sparse index (`message_id -> file_offset`) for `mmap` range reads.
-3. **Zero-Copy Fan-Out:** Broadcast incoming ciphertext frames to online channel members directly from the ingress ring buffer without re-allocating per recipient.
-
-#### Knowledge Documentation
-- `documentation/storage_engine.md`: Segment file layout, sparse index rebuild on boot, and CRC32 tail recovery.
-
-#### Security Risks Assessment
-- **Disk Exhaustion (Storage DoS):** Malicious users flooding large encrypted blobs.
-  - *Mitigation:* Enforce per-user byte quotas and token-bucket rate limits prior to disk append.
-
-#### Next Steps
-- *Observation:* Keep `clackd` completely agnostic to message contents—it only routes and persists authenticated ciphertext frames.
-
----
-
-## Phase 5: 100% End-to-End Encryption (Zero-Knowledge Server)
-
-### Part 9: Cryptographic Identity & 1:1 Direct Message E2EE
-
-#### Goals
-- Guarantee that the server (`clackd`) only ever sees opaque ciphertext, nonces, and routing headers—never plaintext messages, usernames in payloads, or file contents.
-- Provide cryptographic sender authenticity so the server cannot spoof or tamper with messages.
-
-#### Tests
-- **Cryptographic Vectors:** Verify X25519 shared secret derivation, Argon2id key stretching, and XChaCha20-Poly1305 AEAD seal/open against official RFC/test vectors.
-- **Tamper & Replay Rejection:** Flip single bits in ciphertext, nonce, or AAD (`channel_id || sender_id || timestamp`) and verify `crypto_aead_unlock` rejects 100% of tampered frames.
-
-#### Tasks
-1. **Device Identity Generation:** On first launch, generate a long-term **Ed25519** signing keypair and an **X25519** key-exchange keypair; encrypt private keys at rest using **Argon2id** (`crypto_argon2` / `crypto_pwhash`) and store in the OS keychain.
-2. **Key Directory & Safety Numbers:** Publish public identity keys via `clackd` signed by the user's Ed25519 key, and render scannable/comparable Safety Number fingerprints in the DM info pane.
-3. **1:1 AEAD Encryption:** Derive pairwise session keys via X25519 + Blake2b, encrypting every DM payload with **XChaCha20-Poly1305** (`192-bit` random nonces) and binding `channel_id || sender_id || message_id` as Associated Authenticated Data (AAD).
-4. **Encrypted File Attachments:** Encrypt media files client-side with a random 256-bit symmetric file key before upload, sending only the file hash and decryption key inside the E2EE message payload.
-
-#### Knowledge Documentation
-- `documentation/e2ee_protocol.md`: Key hierarchy, AAD binding format, safety number verification, and encrypted attachment lifecycle.
-
-#### Security Risks Assessment
-- **Key Substitution (MITM by Compromised Server):** A malicious server swapping a recipient's public key.
-  - *Mitigation:* Pin peer identity keys on first contact (TOFU) and display an unmistakable warning banner if a peer's Ed25519 identity key ever changes.
-- **Nonce Reuse:** Reusing a nonce under the same symmetric key breaks stream cipher confidentiality.
-  - *Mitigation:* Use 192-bit random nonces (`XChaCha20`) generated from the OS CSPRNG (`arc4random_buf` / `BCryptGenRandom` / `getrandom`), making collision probability negligible.
-
-#### Next Steps
-- *Observation:* Once 1:1 E2EE is active, inspect `clackd` database/segment files with `strings` or a hex editor to confirm zero plaintext leakage.
-
----
-
-### Part 10: Group Channel E2EE (Sender Keys Ratchet) & Client-Side Search
-
-#### Goals
-- Scale E2EE to multi-user channels without `O(N)` encryption overhead per message.
-- Deliver instant full-text search across all channels entirely on the client while keeping the server blind.
-
-#### Tests
-- **Forward Secrecy & Membership Revocation:** Remove a user from a private channel, post a new message, and verify the removed user's old `chain_key` cannot decrypt subsequent messages.
-- **Search Speed:** Benchmark local SQLite `FTS5` search across 100,000 decrypted local messages (target: `< 15 ms` query time).
-
-#### Tasks
-1. **Sender Keys Distribution:** Have each channel member generate a 32-byte random `chain_key` and distribute it to active channel members encrypted via pairwise X25519 boxes.
-2. **Symmetric Hash Ratchet:** Derive a single-use `message_key` for each message and immediately ratchet forward (`chain_key = Blake2b(chain_key)`), securely zeroing (`sodium_memzero` / `crypto_wipe`) used message keys from RAM.
-3. **Automatic Key Rotation on Member Leave:** Trigger immediate Sender Key regeneration across remaining members whenever a user leaves or is kicked from a channel.
-4. **Local Encrypted `FTS5` Index:** Index decrypted messages locally in a SQLCipher / encrypted SQLite `FTS5` virtual table on the client so `Ctrl+F` search is faster than Slack's cloud search without sending queries to the server.
-
-#### Knowledge Documentation
-- `documentation/sender_keys.md`: Ratchet state machine, out-of-order message key caching window, and member-eviction rotation flow.
-
-#### Security Risks Assessment
-- **Out-of-Order UDP/Reconnect Decryption:** Ratcheting past skipped messages permanently deletes old keys.
-  - *Mitigation:* Maintain a bounded sliding window (e.g., last 64 skipped `message_key`s) in memory with expiration timers.
-- **Plaintext Search Index Leakage on Disk:** Storing the local search index unencrypted on the user's machine.
-  - *Mitigation:* Encrypt the local SQLite database file using a key derived from the OS keychain / user passphrase.
-
-#### Next Steps
-- *Observation:* Keep the key rotation protocol state machine small and deterministic; log key epoch IDs in frame headers so clients know immediately which Sender Key epoch decrypts an incoming packet.
-
----
-
-## Phase 6: Slack Replacement & Developer Adoption Playbook
-
-### Part 11: Frictionless Migration Tools (`clack-import` & Webhooks)
-
-#### Goals
-- Remove the #1 switching barrier for engineering teams: losing years of Slack workspace history and breaking existing CI/CD alert pipelines.
-- Enable a team to migrate from Slack to a self-hosted Clack server in under 10 minutes.
-
-#### Tests
-- **Migration Fidelity:** Import a multi-year Slack workspace export `.zip` (users, public/private channels, threads, attachments, custom emotes) and verify 100% message and channel parity in Clack.
-- **Webhook Compatibility:** Point standard GitHub, Sentry, and `curl` Slack webhook payloads at `clackd` and verify formatted messages appear in target channels.
-
-#### Tasks
-1. **One-Command Slack Export Importer (`clack-import`):** Build a standalone C CLI tool that parses Slack's standard export `.zip` (`users.json`, `channels.json`, per-day channel JSON logs), encrypts the imported history under the workspace's E2EE keys, and writes Clack segment files.
-2. **Slack-Compatible Incoming Webhooks:** Add a lightweight HTTP endpoint (`POST /services/<token>`) on `clackd` accepting Slack's `{"text": "...", "username": "..."}` JSON format so teams keep existing GitHub, GitLab, Sentry, and Prometheus alerts without changing URLs or payloads.
-3. **Keyboard-First Command Palette (`Ctrl+K`):** Implement fuzzy quick-switching across channels, DMs, and unread mentions so power users never need the mouse.
-4. **Single-Command Docker & Static Binary Deploy:** Ship statically linked musl binaries (`clackd-linux-x86_64`, `clackd-macos-arm64`, `clack.exe`) plus a 5-line `docker-compose.yml` for instant deployment.
-
-#### Knowledge Documentation
-- `documentation/migrating_from_slack.md`: Step-by-step guide for exporting Slack data, running `clack-import`, and re-pointing webhooks.
-
-#### Security Risks Assessment
-- **Webhook Endpoint Abuse:** Unauthenticated HTTP POST requests flooding channels.
-  - *Mitigation:* Require high-entropy 256-bit bearer tokens per webhook, enforce strict payload size caps (`32 KB`), and isolate webhook bot identities from E2EE user keys.
-
-#### Next Steps
-- *Observation:* Highlight the **Slack-compatible webhook endpoint** and **`clack-import`** prominently in the README—teams adopt tools that respect their existing workflows.
-
----
-
-### Part 12: Positioning, Benchmarks & Go-To-Market Strategy
-
-#### Goals
-- Position Clack not as "a toy chat app in C," but as the **high-speed, zero-trust, zero-seat-tax Slack replacement** for engineering teams.
-- Convert technical curiosity (Hacker News, GitHub, Reddit) into real team deployments.
-
-#### Value Proposition Matrix (Slack vs. Clack)
-| Metric | Slack (Electron + Cloud) | Clack (Native C11 + E2EE) |
+| `slack_roadmap.md` Section | Covered In | Protocol Version |
 | :--- | :--- | :--- |
-| **Client RAM Usage** | `800 MB – 2.5 GB` | `~8 – 15 MB` |
-| **Cold Startup Time** | `2 – 5 seconds` | `< 150 milliseconds` |
-| **Message Privacy** | Vendor-readable + AI training opt-outs | `100% E2EE` (Zero-knowledge server) |
-| **Hosting & Licensing** | `$8.75 – $15+ / user / month` | `$0` (Single static binary on any `$5` VPS) |
-| **Offline & Search Speed** | Cloud-dependent | Instant local `FTS5` search, offline-first |
+| **11. Client platform & polish** (VS themes, settings, zoom, density, emoji names, full bidi) | **Part 11** | v10 (client-only) |
+| **1. Messaging core** (threads, edit/delete, multi-line, markdown, toolbar, links, unfurls, drafts, offline queue) | **Part 12** | `protocol_v11` |
+| **Self-Hosting Kit v1 & Multi-Workspace Client** (config, TLS, IPv6, Docker/systemd, invites, workspace rail) | **Part 13** | `protocol_v12` |
+| **1. Messaging productivity** (pins, Later, reminders, scheduled, forward, quote, permalinks, unreads, typing, read receipts, snippets, translation) | **Part 14** | `protocol_v13` |
+| **2. Mentions & notifications + 4. Users, presence & profiles** (`@mentions`, OS notifications, tray, DND, away, rich status/profile, 2FA, multi-device E2EE) | **Part 15** | `protocol_v14` |
+| **3. Channels & workspace structure** (public/private, browser, topic, rename/archive, group DMs, sidebar sections, bookmarks, canvases, lists, federation, guests) | **Part 16** | `protocol_v15` |
+| **5. Search + 6. Files & media + 8. Navigation & keyboard** (`Cmd+K`, multi-window, search filters, multi-file, paste image, voice/video clips, PDF, GIF, resumable uploads) | **Part 17** | `protocol_v16` |
+| **7. Calls (Huddles)** (group huddles, drop-in channels, screen share + annotation, huddle thread, recording, blur, local captions, default devices, calendar) | **Part 18** | `protocol_v17` |
+| **9. Integrations, bots & automation** (slash commands, webhooks, bots, Socket Mode, Block Kit, polls, Workflow Builder, apps, `clack-import`, opt-in local AI) | **Part 19** | `protocol_v18` |
+| **10. Administration, moderation & compliance** (roles, Admin Console UI, retention/GC, audit logs, export, moderation, SSO/SCIM, EKM, legal hold) | **Part 20** | `protocol_v19` |
+| **11. Release polish, performance & companions** (`< 10 MB` heap, Win/Linux keychain & builds, signed installers, auto-update, screen readers, i18n, mobile/web path) | **Part 21** | v19+ |
 
-#### Go-To-Market Tasks
-1. **Side-by-Side Demo Media:** Record a 20-second split-screen video comparing cold launch, RAM usage (`htop` / Activity Monitor), and searching 50,000 messages in Slack vs. Clack.
-2. **Interactive Public Demo Server:** Host a public, ephemeral Clack instance (`demo.clack.chat`) with downloadable one-click client binaries so visitors can test sub-millisecond chat within 30 seconds of landing on GitHub.
-3. **Target High-Conviction Beachhead Communities:**
-   - **Systems, Game & Embedded Engineering Teams:** Teams already frustrated by Electron resource consumption during heavy local builds.
-   - **Security-First Startups (Fintech, Legal, Crypto, Defense):** Organizations requiring verifiable, auditable E2EE without paying Slack Enterprise Grid pricing.
-   - **Open-Source Maintainers & Self-Hosters:** Communities outgrowing Discord/Slack free-tier message history limits (`90-day` deletion).
-4. **Launch Narrative ("Why We Built an Anti-Electron Chat Client in C"):** Publish a technical launch post detailing the binary wire protocol, Clay UI layout, Monocypher/libsodium E2EE, and real benchmark numbers.
-
-#### Knowledge Documentation
-- `README.md`: Hero benchmark table, 10-second quickstart (`./clackd` + `./clack`), E2EE security guarantees, and Slack migration guide.
-- `SECURITY.md`: Threat model, cryptographic primitives summary, and responsible disclosure policy.
+> **Execution Rule (from `claude.md`):** Complete one Part at a time. Every Part that modifies wire packets ships with a `documentation/protocol_vN.md`, preserves zero-knowledge E2EE invariants, and passes `ctest --preset debug` under `-Wall -Wextra -Werror -Wshadow -Wconversion -Wswitch -fsanitize=address,undefined`.
 
 ---
 
-### Part 13: OS Memory Footprint & Cold-Start Polish
+## Phase 6: Signature Differentiators & Daily-Driver Messaging Core
+
+### Part 11: VS Code Theme Engine, Preferences & UI Polish
 
 #### Goals
-- Push Clack's own CPU heap (`DefaultMallocZone` / private dirty RAM) down from `~26 MB` to `< 10 MB` and trim macOS cold-start latency below `< 150 ms`.
-- Document honest, reproducible per-OS memory metrics (separating OS/GPU unified-memory driver overhead from Clack's own CPU heap) across macOS (Apple Silicon), Linux (Wayland/X11), and Windows (Win32/D3D11).
-
-#### Observed Baseline (macOS Apple Silicon — Measured Live)
-| Metric | Slack (6 processes) | Clack (1 process) | Notes |
-| :--- | :--- | :--- | :--- |
-| **Total RSS (`ps`)** | `536.3 MB` | `101.9 MB` | `5.3×` smaller; includes shared OS frameworks |
-| **Activity Monitor `MEM` (`phys_footprint`)** | `~800.3 MB` | `~293 MB` | Includes `~220–286 MB` Apple Silicon Metal + Retina `IOSurface` GPU tax on both apps |
-| **Non-GPU / App CPU Heap** | `~514 MB` (Chromium + V8 + DOM) | `~26 MB` (`DefaultMallocZone`, `0%` frag) | **`~20×` smaller**; Clack `MessageWindow` arenas use `128 KiB` for 50k messages |
-| **Idle CPU** | `~3.2%` | `0.0%` | Event-driven `SDL_WaitEventTimeout(-1)` |
-| **Cold Start to Interactive UI** | `2 – 5 seconds` | `~180 ms` | Cocoa + Metal init floor on macOS; `< 70 ms` expected on Linux |
+- Replace Clack's single hard-coded palette in `src/ui/theme.h` with a runtime **VS Code-compatible Theme Engine** featuring curated VS Code presets and direct `.json` VS Code theme import.
+- Introduce a dedicated **Preferences / Settings** screen (`Cmd/Ctrl+,`) for themes, font zoom, message density, and accessibility options.
+- Fix the remaining text-rendering limitations from `slack_roadmap.md`: color emoji in user/channel names and full UAX #9 bidirectional layout.
 
 #### Tests
-- **Memory Profiling:** Run `vmmap --summary` / `footprint` (macOS), `/proc/self/smaps_rollup` PSS/RSS (Linux), and Process Working Set / Private Bytes (Windows) after loading 50,000 messages; verify Clack's own CPU heap stays `< 10 MB` on all platforms and total RSS stays `< 15 MB` on Linux.
-- **Cold-Start Benchmark:** Run `./clack --bench-startup --no-keychain` across macOS, Linux, and Windows and verify cold start stays `< 150 ms` (target `< 70 ms` on Linux).
+- **Unit (`test_theme`):** Parse valid, malformed, deeply nested, and oversized VS Code `*-color-theme.json` files (with `//` comments and trailing commas as VS Code allows); verify hex parsing (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`), fallback derivation for omitted keys, and `tokenColors` scope mapping.
+- **Unit (`test_rich_text`, `test_unicode`):** Verify full UAX #9 paragraph/run bidi ordering (nested LTR/RTL numbers and punctuation) and color emoji rendering in sidebar/header names.
+- **Fuzz (`fuzz_theme_json`):** Fuzz the VS Code JSON theme parser against untrusted theme files under ASan/UBSan.
+- **Visual / Smoke:** Switch between Dark+, Light+, Monokai, Dracula, and an imported VS Code `.json` theme at runtime with zero restart and verify contrast & zero leaks.
 
 #### Tasks
-1. **Shared Font Handles (`TTF_CopyFont`):** Replace 5 separate `TTF_OpenFont` calls on the system font (e.g., `7.5 MB` `SFNS.ttf` × 5) with a single opened base font cloned via `TTF_CopyFont` for each UI size/weight.
-2. **Dynamic `Directory` Tables:** Replace fixed upfront allocations (`DIR_MAX_USERS = 4096`, `DIR_MAX_MEMBERSHIPS = 32768`, `~3.5 MB` at startup) with small initial growable arrays so small workspaces consume kilobytes instead of megabytes.
-3. **Compact Reaction Storage & Right-Sized Clay Caps:** Move `MsgReaction reactions[20]` out of inline `ChatMessage` structs (`~880 KB` saved per 1,000-message window) into an on-demand reaction pool, and tune `CLAY_MAX_ELEMENTS` / `CLAY_MAX_MEASURE_WORDS` to match virtualized viewport needs.
-4. **Lazy FFmpeg Loading (`dlopen` / `LoadLibrary`):** Defer loading `libavformat`, `libavcodec`, `libswscale`, `libswresample`, and their ~20+ transitive codec dylibs until the user first views media or joins a call, cutting dyld launch overhead and idle RSS.
-5. **Per-OS Benchmark Harness:** Extend `--bench-startup` to report both `RSS` and `phys_footprint` / private dirty CPU heap (`task_vm_info` on macOS, `smaps_rollup` on Linux, `GetProcessMemoryInfo` on Windows) for transparent README comparisons.
+1. **Runtime `UiTheme` Architecture (`src/ui/theme.h/.c`):**
+   - Replace the 30+ compile-time `THEME_*` macros across `src/ui/` with a runtime `UiTheme` struct carrying semantic UI tokens (window/editor bg, sidebar, activity bar, header, input, borders, hover/active rows, text/dim, accent/self/peer, badges, status colors, selection, links, code block bg) plus a **Syntax Palette** (`UiSyntaxColors`: keyword, string, comment, number, function, type, operator, variable, diff add/del) for Part 12 code blocks.
+   - Persist selected theme, zoom level, and density in a local JSON/INI user preferences file (`prefs.json` in `--data-dir`).
+2. **Built-in VS Code Theme Presets:**
+   - Ship built-in palettes modeled directly on VS Code themes:
+     - **Dark+ (Default)**, **Light+**
+     - **One Dark Pro**, **Monokai**, **Dracula**
+     - **Solarized Dark**, **Solarized Light**
+     - **GitHub Dark**, **GitHub Light**
+     - **Tokyo Night**
+     - **High Contrast Dark**, **High Contrast Light**
+3. **VS Code Theme JSON Importer (`src/ui/theme_json.c`):**
+   - Implement a strict, bounded C11 JSONC parser (max file size 512 KiB, max nesting depth 32, zero dynamic recursion).
+   - Map standard VS Code `colors` keys (`editor.background`, `sideBar.background`, `activityBar.background`, `titleBar.activeBackground`, `input.background`, `list.activeSelectionBackground`, `list.hoverBackground`, `focusBorder`, `badge.background`, `textLink.foreground`, `editor.selectionBackground`, `statusBar.background`, etc.) to `UiTheme`, with automatic contrast-safe fallback derivation for missing keys.
+   - Map VS Code `tokenColors` TextMate scopes (`comment`, `string`, `keyword`, `constant.numeric`, `entity.name.function`, `entity.name.type`, `variable`) to `UiSyntaxColors`.
+   - Allow loading custom `.json` themes via file picker or dropping them into `<data-dir>/themes/`.
+4. **Preferences / Settings Modal (`src/ui/components/settings_modal.c`):**
+   - Upgrade `Cmd/Ctrl+,` from a profile-only modal into a tabbed Settings dialog: **Appearance (Theme Picker + Import VS Code JSON + Live Swatch Preview)**, **Display (Font Zoom `Cmd/Ctrl +`/`-`/`0`, Compact vs. Comfortable message density, Reduced Motion)**, **Profile**, and placeholders for Notifications, Audio/Video, and Account.
+5. **Text & Emoji Polish:**
+   - Route user display names and channel names in the sidebar, header, and member list through the color emoji glyph atlas path.
+   - Upgrade `src/ui/rich_text.c` from word-level bidi to full UAX #9 character-level bidirectional resolution (within bounded line limits).
 
 #### Knowledge Documentation
-- `documentation/benchmarks.md`: Reproducible methodology and side-by-side macOS, Linux, and Windows measurements separating CPU heap, shared libraries, and unified GPU swapchain memory.
+- `documentation/theming.md`: `UiTheme` token catalog, VS Code color/scope mapping table, and guide to importing any VS Code theme.
+
+#### Security Risks Assessment
+- **Untrusted VS Code Theme Files:** Malicious `.json` files with deep nesting, huge strings, or invalid UTF-8 could exhaust memory or crash the UI.
+  - *Mitigation:* Enforce a hard `512 KiB` file cap, iterative parser with `max_depth = 32`, strict UTF-8 validation, and fuzz testing (`fuzz_theme_json`).
 
 #### Next Steps
-- *Observation:* On Apple Silicon macOS, Metal + 2× Retina `IOSurface` buffers impose an unavoidable `~220 MB` GPU `phys_footprint` floor on every GPU-accelerated window (as seen in Slack's `286 MB` GPU Helper alone). Always report **both** CPU heap / Linux RSS and macOS `phys_footprint` in public benchmarks so systems engineers can verify every number themselves.
+- Once Clack looks and feels unmistakably like a VS Code-themed native app with live theme switching, build the daily-driver messaging core (Part 12) so code blocks immediately leverage `UiSyntaxColors`.
 
 ---
 
-### Part 13: OS Memory Footprint & Cold-Start Polish
+### Part 12: Messaging Core — Threads, Edit/Delete, Multi-Line Composer, Markdown & Links
 
 #### Goals
-- Push Clack's own CPU heap (`DefaultMallocZone` / private dirty RAM) down from `~26 MB` to `< 10 MB` and trim macOS cold-start latency below `< 150 ms`.
-- Document honest, reproducible per-OS memory metrics (separating OS/GPU unified-memory driver overhead from Clack's own CPU heap) across macOS (Apple Silicon), Linux (Wayland/X11), and Windows (Win32/D3D11).
+- Close the single biggest day-to-day Slack usability gap: **Threads**, **Edit/Delete**, **Multi-line composer**, **Markdown formatting with VS Code syntax-highlighted code blocks**, **Clickable links & privacy-preserving unfurling**, **Drafts**, and an **Offline compose queue**.
+- Keep 100% of message bodies, edits, thread replies, and drafts end-to-end encrypted (`protocol_v11`).
 
-#### Observed Baseline (macOS Apple Silicon — Measured Live)
-| Metric | Slack (6 processes) | Clack (1 process) | Notes |
-| :--- | :--- | :--- | :--- |
-| **Total RSS (`ps`)** | `536.3 MB` | `101.9 MB` | `5.3×` smaller; includes shared OS frameworks |
-| **Activity Monitor `MEM` (`phys_footprint`)** | `~800.3 MB` | `~293 MB` | Includes `~220–286 MB` Apple Silicon Metal + Retina `IOSurface` GPU tax on both apps |
-| **Non-GPU / App CPU Heap** | `~514 MB` (Chromium + V8 + DOM) | `~26 MB` (`DefaultMallocZone`, `0%` frag) | **`~20×` smaller**; Clack `MessageWindow` arenas use `128 KiB` for 50k messages |
-| **Idle CPU** | `~3.2%` | `0.0%` | Event-driven `SDL_WaitEventTimeout(-1)` |
-| **Cold Start to Interactive UI** | `2 – 5 seconds` | `~180 ms` | Cocoa + Metal init floor on macOS; `< 70 ms` expected on Linux |
+#### Protocol & Data Model (`documentation/protocol_v11.md`)
+- Bump `PROTO_VERSION` to `11`.
+- Extend encrypted message envelope (`e2ee.c` / `sender_keys.c`) with inner payload type tag:
+  - `MSG_POST` (carries optional `parent_id` + `broadcast_to_channel` flag),
+  - `MSG_EDIT` (references `target_message_id`, carries new ciphertext body; verified sender == original author),
+  - `MSG_DELETE` (references `target_message_id`; hub stores tombstone and stops serving old ciphertext).
+- Server `segment_log` & `server_db` track lightweight metadata (`parent_id`, `reply_count`, `last_reply_at`, `edited_at`, `deleted`) without reading plaintext.
 
 #### Tests
-- **Memory Profiling:** Run `vmmap --summary` / `footprint` (macOS), `/proc/self/smaps_rollup` PSS/RSS (Linux), and Process Working Set / Private Bytes (Windows) after loading 50,000 messages; verify Clack's own CPU heap stays `< 10 MB` on all platforms and total RSS stays `< 15 MB` on Linux.
-- **Cold-Start Benchmark:** Run `./clack --bench-startup --no-keychain` across macOS, Linux, and Windows and verify cold start stays `< 150 ms` (target `< 70 ms` on Linux).
+- **Unit (`test_rich_text`, `test_markdown`, `test_syntax_hl`, `test_input_edit`):** Nested markdown parsing, code block tokenization, URL detection, multi-line cursor/selection/up-down arrow editing, and edit/delete tombstone application.
+- **Integration (`test_part11`):** Multi-client E2EE thread replies, "also send to channel" broadcasts, edit authorization (rejecting edits from non-authors), delete tombstone sync & FTS5 purge, and offline queue flush after hub restart.
 
 #### Tasks
-1. **Shared Font Handles (`TTF_CopyFont`):** Replace 5 separate `TTF_OpenFont` calls on the system font (e.g., `7.5 MB` `SFNS.ttf` × 5) with a single opened base font cloned via `TTF_CopyFont` for each UI size/weight.
-2. **Dynamic `Directory` Tables:** Replace fixed upfront allocations (`DIR_MAX_USERS = 4096`, `DIR_MAX_MEMBERSHIPS = 32768`, `~3.5 MB` at startup) with small initial growable arrays so small workspaces consume kilobytes instead of megabytes.
-3. **Compact Reaction Storage & Right-Sized Clay Caps:** Move `MsgReaction reactions[20]` out of inline `ChatMessage` structs (`~880 KB` saved per 1,000-message window) into an on-demand reaction pool, and tune `CLAY_MAX_ELEMENTS` / `CLAY_MAX_MEASURE_WORDS` to match virtualized viewport needs.
-4. **Lazy FFmpeg Loading (`dlopen` / `LoadLibrary`):** Defer loading `libavformat`, `libavcodec`, `libswscale`, `libswresample`, and their ~20+ transitive codec dylibs until the user first views media or joins a call, cutting dyld launch overhead and idle RSS.
-5. **Per-OS Benchmark Harness:** Extend `--bench-startup` to report both `RSS` and `phys_footprint` / private dirty CPU heap (`task_vm_info` on macOS, `smaps_rollup` on Linux, `GetProcessMemoryInfo` on Windows) for transparent README comparisons.
+1. **Threads & Threads View:**
+   - Add `parent_id`, `reply_count`, and participant preview to `ChatMessage`, `db.c`, and `hub_proto.c`.
+   - Build a collapsible **Thread Side Panel** (`src/ui/components/thread_panel.c`) on the right side of the feed with its own virtualized list, composer, and "Also send to `#channel`" checkbox.
+   - Add a **Threads** view in the sidebar showing all threads the user started, replied to, or followed, ordered by latest reply.
+2. **Edit & Delete Messages (E2EE):**
+   - Add hover/context actions **Edit** and **Delete** (plus pressing `↑` in an empty composer to edit your last message in the channel).
+   - Render `(edited)` marker on edited messages; replace deleted messages with a clean removal/tombstone and purge deleted text from encrypted local SQLite + `FTS5`.
+   - Enforce author-only edit/delete on both hub and clients (cryptographically bound to sender identity).
+3. **Multi-Line Composer & Formatting Toolbar (`src/ui/input_edit.c`, `src/ui/components/input_bar.c`):**
+   - Support `Shift+Enter` for newlines, `↑`/`↓` multi-line cursor navigation, preserving newlines on paste, and an auto-expanding composer up to a max height with internal scroll.
+   - Add a collapsible **Formatting Toolbar** (`B`, `I`, `S`, `<>`, code block, quote, bullet/numbered list, link) with standard shortcuts (`Cmd/Ctrl+B`, `I`, `Shift+X`, `Shift+C`, `Shift+K`).
+4. **Rich Text Markdown & VS Code Syntax Highlighting (`src/ui/rich_text.c`, `src/ui/syntax_hl.c`):**
+   - Expand `RichRunKind` with style bitflags (`BOLD`, `ITALIC`, `STRIKE`, `INLINE_CODE`, `CODE_BLOCK`, `QUOTE`, `LIST_ITEM`, `LINK`).
+   - Add a fast, zero-alloc single-pass syntax highlighter for fenced code blocks (` ```c `, `js`, `ts`, `py`, `rs`, `go`, `sh`, `json`, `sql`, `diff`, `html`, `css`) colored directly by the active VS Code theme's `UiSyntaxColors`, with a one-click **Copy code** button.
+5. **Clickable Links & Privacy-Preserving Link Unfurling:**
+   - Detect `https://` and `http://` URLs as `RICH_RUN_LINK`, styled with `theme->link`, opening via `SDL_OpenURL` with homograph/punycode display safety.
+   - Add **opt-in client-side Link Unfurling** (disabled or prompt-first toggle in Settings so users control IP exposure; never fetched by the hub to preserve zero-knowledge): worker thread fetches `<meta property="og:*">` + thumbnail with strict 5 s timeout, 2 MiB body cap, no cookies, and SSRF protection (reject private/loopback IPs).
+6. **Persistent Drafts & Offline Compose Queue:**
+   - Persist per-channel and per-thread unsent drafts in encrypted local SQLite so they survive restarts, with a sidebar **Drafts & Sent** badge/view.
+   - Queue messages composed while disconnected in local SQLite (`pending_outbox`) with a subtle "Sending when reconnected…" state and deterministic replay upon reconnection.
 
 #### Knowledge Documentation
-- `documentation/benchmarks.md`: Reproducible methodology and side-by-side macOS, Linux, and Windows measurements separating CPU heap, shared libraries, and unified GPU swapchain memory.
+- `documentation/protocol_v11.md`: E2EE envelope extensions for threads, edits, and tombstones.
+- `documentation/markdown_and_unfurling.md`: Parser grammar, syntax highlighter architecture, and SSRF/privacy model for unfurling.
+
+#### Security Risks Assessment
+- **Unauthorized Edit / Delete Spoofing:** A malicious peer or compromised hub forging an edit to someone else's message.
+  - *Mitigation:* Bind `target_message_id` and `author_user_id` into AEAD associated data (AAD); clients reject edits/deletes whose authenticated sender differs from the original author.
+- **Link Unfurl SSRF & Tracker Pixels:** Fetching untrusted URLs could probe LAN services (`127.0.0.1`, `169.254.169.254`) or leak user IP to trackers.
+  - *Mitigation:* Make unfurling strictly opt-in, block RFC1918/loopback/link-local targets after DNS resolution, strip referrers/cookies, and cap redirects/bytes.
 
 #### Next Steps
-- *Observation:* On Apple Silicon macOS, Metal + 2× Retina `IOSurface` buffers impose an unavoidable `~220 MB` GPU `phys_footprint` floor on every GPU-accelerated window (as seen in Slack's `286 MB` GPU Helper alone). Always report **both** CPU heap / Linux RSS and macOS `phys_footprint` in public benchmarks so systems engineers can verify every number themselves.
+- With themes and core messaging complete, make self-hosting effortless and enable multi-workspace switching in Part 13.
+
+---
+
+### Part 13: Production Self-Hosting Kit v1 & Multi-Workspace Client
+
+#### Goals
+- Turn `clack_server` into a **production-grade, 5-minute self-hosted Slack server** with a config file, built-in TLS 1.3, IPv6 dual-stack, Docker/Compose, `systemd`, health/metrics endpoints, and workspace invite links.
+- Add a **Multi-Workspace / Server Switcher** (VS Code-style Activity Bar on the far left of Clack) so one client instance seamlessly stays connected to multiple self-hosted hubs or workspaces simultaneously.
+
+#### Protocol & Data Model (`documentation/protocol_v12.md`)
+- Bump `PROTO_VERSION` to `12`.
+- Add `PACKET_WORKSPACE_INFO` (workspace name, icon hash, server version, registration policy, feature flags), `PACKET_INVITE_LINK_CREATE` / `PACKET_INVITE_LINK_REVOKE` / `PACKET_INVITE_LINK_LIST`, and invite-code field in `PROTO_AUTH_REGISTER`.
+
+#### Tests
+- **Unit (`test_server_config`, `test_invite_codes`, `test_workspace_manager`):** TOML config parsing, CLI/env precedence, invalid config rejection, invite link expiry & max-use accounting, and multi-workspace DB isolation.
+- **Integration (`test_part12`):** Connect a single client process to 2 simultaneous TLS-enabled `clack_server` instances (IPv4 + IPv6), register via invite link, reject uninvited registration when `registration = "invite_only"`, and switch workspaces with independent unread/mention badges.
+- **Deploy Smoke Test:** Build and boot `docker compose up` with healthcheck passing on `/healthz`.
+
+#### Tasks
+1. **Unified Server Configuration (`server/config.h/.c`):**
+   - Support `clack-server.toml` (with `CLACK_*` environment variable overrides and CLI flag precedence) covering bind host/port, TLS cert/key paths, data/blob/segment directories, workspace name, registration mode (`open` | `invite_only` | `closed`), rate limits, quotas, and log level.
+   - Support live reload of safe settings (rate limits, registration mode, TLS certs) on `SIGHUP`.
+2. **Built-In TLS 1.3 & IPv6 Dual-Stack (`src/net/link.c`, `server/hub.c`):**
+   - Add optional native TLS 1.3 listener (`--tls-cert` / `--tls-key` via `mbedTLS` or OpenSSL) alongside Clack's Noise/Ed25519 hub-pinning layer so `clack_server` can sit directly on the internet or behind Caddy/Nginx TLS termination.
+   - Upgrade socket binding & client resolution to dual-stack IPv6/IPv4 (`getaddrinfo`, `AF_INET6` with `IPV6_V6ONLY=0`).
+   - Expose lightweight HTTP operational endpoints on an optional admin/loopback port: `GET /healthz` and Prometheus `GET /metrics` (active connections, fan-out latency histogram, segment/blob bytes).
+3. **Self-Hosting Packaging (`deploy/`):**
+   - Multi-stage `Dockerfile` (distroless/scratch or Alpine, non-root user, healthcheck) and ready-to-run `docker-compose.yml` (with optional Caddy reverse-proxy profile for automatic Let's Encrypt TLS).
+   - Hardened `clack-server.service` (`systemd` unit with `DynamicUser`, `ProtectSystem=strict`, `NoNewPrivileges`).
+   - Static Linux (`musl`) & macOS release build presets in `CMakePresets.json`.
+   - CLI backup & verify subcommand (`clack_server --backup <dir>` using SQLite online backup API + consistent segment/blob snapshot).
+4. **Workspace Invite Links & Registration Controls:**
+   - Add server-side invite tokens with optional expiry (`24h`, `7d`, `never`) and max uses (`1`, `10`, unlimited), managed via CLI (`clack_server --create-invite`) and protocol packets.
+   - Enforce `open` / `invite_only` / `closed` registration modes and optional email-domain allowlists.
+5. **Client Multi-Workspace Switcher (VS Code Activity Bar):**
+   - Refactor client `AppState` to hold an array of `WorkspaceSession`s (each owning its own `Transport`, encrypted SQLite `DbContext`, `Directory`, `MessageWindow`, `AccountFile` entry, and OS Keychain item).
+   - Render a slim VS Code-style **Activity Bar** on the far left showing workspace icons, connection status dots, unread/mention badges, `+ Add Workspace` (enter self-hosted URL / paste invite link), and `Cmd/Ctrl+1..9` instant workspace switching.
+
+#### Knowledge Documentation
+- `documentation/self_hosting.md`: Complete self-hosting guide (Docker Compose, Caddy/Nginx TLS, bare-metal systemd, firewall/UDP ports for calls, backups, upgrades).
+- `documentation/protocol_v12.md`: Workspace metadata and invite-link wire packets.
+
+#### Security Risks Assessment
+- **Open Registration Spam on Public Self-Hosted Hubs:** Defaulting a public internet hub to open registration invites abuse.
+  - *Mitigation:* Ship `docker-compose.yml` and sample `clack-server.toml` defaulting to `registration = "invite_only"`, printing a bootstrap admin invite code on first startup.
+- **Cross-Workspace Data / Key Leakage:** Connecting one client to multiple hubs must never mix E2EE keys, session tokens, or FTS5 results.
+  - *Mitigation:* Strictly partition local SQLite files, media caches, Keychain service/account keys, and in-memory `WorkspaceSession` structs per `(server_identity_fp, user_id)`.
+
+#### Next Steps
+- Now that Clack has VS Code themes, core messaging, and turnkey self-hosting with multi-workspace switching, build out full Slack day-to-day productivity (Parts 14–17).
+
+---
+
+## Phase 7: Slack Day-to-Day Parity — Productivity, Mentions, Channels & Search
+
+### Part 14: Messaging Productivity — Pins, Later, Reminders, Scheduled Messages, Unreads & Typing
+
+#### Goals
+- Match Slack's daily workflow features around messages: **Pins**, **Saved Items ("Later")**, **Reminders**, **Scheduled Messages**, **Forward/Quote**, **Permalinks (`clack://`)**, **Mark as Unread & "New Messages" Divider**, **Typing Indicators**, **Read Receipts**, **Snippets**, and **Opt-in Message Translation**.
+
+#### Protocol & Data Model (`documentation/protocol_v13.md`)
+- Bump `PROTO_VERSION` to `13`.
+- Add opcodes for `PACKET_PIN_SET` / `PACKET_PIN_UPDATE`, `PACKET_SCHEDULED_CREATE` / `CANCEL` / `LIST` (stores E2EE ciphertext on hub until `deliver_at`), `PACKET_TYPING` (`PROTO_FLAG_EPHEMERAL`, never persisted), `PACKET_READ_CURSOR` (per-channel read watermark for cross-device unread sync & optional "seen by"), and `PACKET_BOOKMARK_SYNC` (encrypted personal blob for Later/Reminders).
+
+#### Tests
+- **Unit (`test_reminders`, `test_permalink`, `test_unread_divider`):** Natural time parsing (`/remind me in 30m`, `tomorrow at 9am`), `clack://` deep-link parsing/validation, and unread divider positioning.
+- **Integration (`test_part13`):** Pinning sync, scheduled message delivery on hub timer tick, ephemeral typing indicator fan-out & timeout, read cursor sync across 2 clients, and message forwarding across E2EE channels.
+
+#### Tasks
+1. **Pinned Messages:** Pin/unpin messages in any channel or DM; show pin count badge in header and a **Pinned Messages** side panel.
+2. **Saved Items / Bookmarks ("Later"):** Bookmark any message with optional due state (`In Progress`, `Archived`, `Completed`), stored in encrypted local SQLite and synced via E2EE self-channel/blob; dedicated **Later** sidebar view.
+3. **Reminders (`/remind` & "Remind me about this"):** Context menu ("Remind me in 20m / 1h / 3h / Tomorrow / Custom") + `/remind` parser; local timer + encrypted hub reminder queue triggers a native notification and a private reminder card.
+4. **Scheduled Messages ("Send Later"):** Dropdown next to Send button to pick delivery time; client pre-encrypts the message frame (using current epoch or scheduled queue) and uploads to hub's scheduled queue; **Scheduled** sidebar view lets users edit or cancel before delivery.
+5. **Forward / Share & Inline Quote Reply:** "Forward message" modal re-encrypts selected text/attachment reference into target channel/DM with attribution; "Quote" inserts a linked quote block in the composer.
+6. **Permalinks & OS Deep Links (`clack://`):** "Copy link" produces `clack://<server_id>/<channel_id>/<message_id>`; register `clack://` URL scheme handler on macOS (`Info.plist`), Linux (`.desktop`), and Windows (Registry) to jump straight to the message.
+7. **Mark as Unread, "New Messages" Divider & All Unreads View:**
+   - Context menu "Mark unread from here" moves the channel read cursor back.
+   - Render a red **"New messages"** divider line inside the feed and a floating **"Jump to first unread"** banner.
+   - Add **All Unreads** sidebar view and `Alt+Shift+↑`/`↓` unread-channel cycling.
+8. **Typing Indicators & Opt-In Read Receipts:**
+   - Send throttled `PACKET_TYPING` (every 3 s while typing, 5 s auto-expire); show *"Alice and Bob are typing…"* below the composer.
+   - Optional workspace/DM setting for **"Seen by"** read receipts driven by `PACKET_READ_CURSOR`.
+9. **Snippets / Long Text Posts:** Create collapsible, syntax-highlighted text snippets (language selector + title + full-screen/download view) stored as encrypted text attachments.
+10. **Message-Level Translation (Opt-In):** Context menu "Translate message" via user-configured local/self-hosted translator (e.g., LibreTranslate or local model) with explicit notice whenever plaintext leaves the device.
+
+#### Knowledge Documentation
+- `documentation/protocol_v13.md`: Pins, scheduled encrypted frames, ephemeral typing, read cursors, and `clack://` URI specification.
+
+#### Security Risks Assessment
+- **Deep Link Injection (`clack://`):** Crafted URLs clicked in a browser could attempt to connect to malicious hubs or trigger unintended actions.
+  - *Mitigation:* Only open already-configured workspaces by pinned hub fingerprint; never auto-connect or auto-send from a URI without explicit user confirmation.
+- **Typing Indicator Flooding:** High-rate `PACKET_TYPING` frames causing fan-out amplification.
+  - *Mitigation:* Rate-limit typing packets per connection (max 1 per 2 s) and drop silently on overflow.
+
+#### Next Steps
+- Add full mentions, native OS notifications, rich presence/profiles, and multi-device E2EE sync in Part 15.
+
+---
+
+### Part 15: Mentions, Native Notifications, Presence, Profiles & Multi-Device Auth
+
+#### Goals
+- Ensure users never miss important messages: full **`@mentions`**, **`#channel` links**, **Activity feed**, **Native OS desktop notifications**, **Tray/Dock badges**, **Notification sounds**, **Mute/DND**, and **Keyword alerts**.
+- Complete Slack's user/profile/account stack: **Away presence**, **Emoji status with expiry**, **Rich profile fields & clickable profile cards**, **Free-form avatar crop**, **Change password**, **2FA (TOTP)**, and **Multi-device E2EE key sync**.
+
+#### Protocol & Data Model (`documentation/protocol_v14.md`)
+- Bump `PROTO_VERSION` to `14`.
+- Extend `PACKET_PROFILE` with `status_emoji`, `status_expires_at`, `pronouns`, `title`, `timezone`, and admin-defined `custom_fields` (bounded key/value array).
+- Extend `PACKET_USER` presence enum: `ONLINE`, `AWAY`, `DND`, `OFFLINE`.
+- Add `PACKET_USER_GROUP_*` (`@backend-team`), `PACKET_CHANGE_PASSWORD`, `PACKET_DELETE_ACCOUNT`, `PACKET_TOTP_ENROLL` / `VERIFY`, and `PACKET_DEVICE_LINK_*` (encrypted multi-device identity & Sender Key history backup).
+- Add lightweight encrypted-safe notification metadata hint (optional per-recipient `mention_hint` bitmask in envelope header, or client-side decryption trigger for background daemon/active connection).
+
+#### Tests
+- **Unit (`test_mentions`, `test_totp`, `test_dnd_schedule`, `test_device_sync`):** `@user`/`@here`/`@channel`/`@group`/`#channel` tokenizer & autocomplete, RFC 6238 TOTP verification with clock-skew window, DND quiet-hours evaluation, and X25519 device-pairing key transfer.
+- **Integration (`test_part14`):** Multi-device login syncing identity + Sender Keys, 2FA login challenge, password change revoking old sessions, status expiry auto-clear, and mention/keyword notification routing.
+
+#### Tasks
+1. **Mentions, User Groups & `#channel` Links:**
+   - Type `@` for fuzzy autocomplete of users, `@here`, `@channel`, `@everyone`, and **User Groups** (`@backend-team`); type `#` for clickable `#channel` links.
+   - Highlight mentions using VS Code theme accent tokens; track a **numeric red Mention Badge** separately from the subtle bold Unread indicator.
+   - Build the **Activity (Mentions & Reactions)** sidebar view aggregating all mentions, thread replies, and reactions directed at you.
+2. **Native OS Notifications, Dock Badge, System Tray & Sounds (`src/platform/notify_*.c`):**
+   - Implement native OS notifications: macOS (`UNUserNotificationCenter` / Obj-C bridge), Linux (`libnotify` / D-Bus), Windows (WinRT Toast). Clicking a notification focuses Clack and jumps to the channel/message.
+   - Update OS **Dock / Taskbar unread & mention badge** and optional window flash/bounce.
+   - Add a **System Tray / Menu Bar icon** (show unread state, quick status toggle, open/quit, minimize-to-tray option).
+   - Bundle crisp, lightweight notification sounds (played via SDL3 audio, selectable or mutable in Settings).
+3. **Granular Notification Preferences & Keyword Alerts:**
+   - Per-channel preferences: **All messages**, **Mentions only**, **Nothing**, plus **Mute channel** (dims channel in sidebar).
+   - **Do Not Disturb (DND)**: manual snooze (`30m`, `1h`, `2h`, `Until tomorrow`), recurring quiet-hours schedule, and DND icon next to user's name.
+   - **Keyword notifications**: user-defined comma-separated phrases evaluated locally after E2EE decryption (zero server knowledge).
+4. **Presence & Rich Profiles:**
+   - Automatic **Away** after configurable idle timeout (OS idle input timer) + manual **Set yourself as Away / Active** toggle.
+   - **Status with emoji & expiry** ("🗓 In a meeting — clears in 1 hour"), automatically cleared by timer & hub expiry timestamp.
+   - Add **Pronouns, Title, Time Zone (with live local time)**, and **admin-defined Custom Profile Fields**.
+   - **Clickable Profile Card**: clicking any username or avatar in the feed opens a floating card with avatar, live local time, status, bio, **Message**, **Call**, and **View full profile**.
+   - **Free-form Avatar Crop**: interactive drag/zoom square cropper in Profile Settings before upload.
+5. **Account Security & Multi-Device E2EE:**
+   - **Change password** modal (re-hashes via Argon2id on hub, rotates session tokens).
+   - **Self-service account deactivation / deletion** (with confirmation & password re-entry).
+   - **Two-Factor Authentication (TOTP)**: RFC 6238 enrollment with QR code rendered in Clay + one-time recovery codes.
+   - **Multi-Device E2EE Key Sync**: link a second desktop device via short-lived SAS/QR pairing code or passphrase-encrypted key backup (`Argon2id` + `XChaCha20-Poly1305`) stored as an opaque blob on the hub so history & identity keys sync cleanly across devices.
+
+#### Knowledge Documentation
+- `documentation/protocol_v14.md`: Rich profiles, user groups, TOTP auth flow, and multi-device E2EE key sync protocol.
+- `documentation/notifications.md`: Native OS notification/tray backends and zero-knowledge keyword alerting.
+
+#### Security Risks Assessment
+- **Multi-Device Key Backup Compromise:** An encrypted key backup stored on the hub could be offline-brute-forced if protected by a weak password.
+  - *Mitigation:* Use high-entropy generated 24-word/base32 recovery keys (or Argon2id high-memory KDF) to wrap the identity/history backup blob, and require explicit SAS verification when pairing live devices.
+- **TOTP Replay & Brute Force:** Repeated 6-digit code guesses.
+  - *Mitigation:* Strictly rate-limit TOTP attempts (max 5 per 15 min) and record last accepted time-step to prevent code reuse.
+
+#### Next Steps
+- Expand channels, workspace organization, Canvases, Lists, and optional hub-to-hub federation in Part 16.
+
+---
+
+### Part 16: Channels, Group DMs, Sidebar Sections, Canvases, Lists & Federation
+
+#### Goals
+- Achieve full Slack workspace-structure parity: **Public vs. Private channels**, **Channel Browser**, **Topics & Descriptions**, **Rename/Archive/Delete**, **Group DMs (MPIMs)**, **Custom Sidebar Sections & Starred channels**, **Channel Bookmarks Bar**, **Canvases**, **Lists**, **Guest accounts**, and **Federated Shared Channels (Slack Connect equivalent)**.
+
+#### Protocol & Data Model (`documentation/protocol_v15.md`)
+- Bump `PROTO_VERSION` to `15`.
+- Extend `PACKET_CHANNEL` with `visibility` (`PUBLIC` | `PRIVATE`), `kind` (`NAMED` | `DM` | `GROUP_DM` | `FEDERATED`), `topic`, `description`, `is_archived`, `bookmarks_rev`.
+- Add opcodes for `PACKET_CHANNEL_LIST_PUBLIC`, `PACKET_CHANNEL_JOIN`, `PACKET_CHANNEL_UPDATE` (rename, topic, description, visibility, archive/delete), `PACKET_OPEN_GROUP_DM`, `PACKET_CONVERT_GROUP_DM`, `PACKET_SIDEBAR_PREFS_SYNC` (encrypted personal layout), `PACKET_BOOKMARK_BAR_*`, `PACKET_CANVAS_OP` (E2EE CRDT/patch operations), `PACKET_LIST_OP`, and server-to-server `FED_*` signed relay frames.
+
+#### Tests
+- **Unit (`test_sidebar_sections`, `test_canvas_crdt`, `test_lists_table`, `test_federation_sig`):** Drag-and-drop section ordering, concurrent Canvas edit merge convergence (CRDT/OT), List column filtering/sorting, and Ed25519 hub-to-hub envelope signature verification.
+- **Integration (`test_part15`):** Public channel discovery & self-join (with automatic Sender Key exchange), rename/archive enforcement (blocking posts to archived channels), Group DM creation & conversion to private channel, guest channel-isolation checks, and 2-hub federated shared channel message delivery.
+
+#### Tasks
+1. **Public/Private Channels, Browser & Lifecycle:**
+   - Add visibility flag (`#` public vs. lock icon private) when creating channels.
+   - Build **Channel Browser / Directory** modal (search, sort by members/newest, preview & one-click **Join**).
+   - Display **Channel Topic** inline in header (clickable to edit) and **Description** in channel details modal.
+   - Implement **Rename channel**, **Archive channel** (read-only history preserved), and **Delete channel** (creator/admin confirmation).
+2. **Group DMs (Multi-Person DMs):**
+   - Extend `OPEN_DM` to 2–9 participants (`PROTO_CHANNEL_GROUP_DM`) using Part 10 Sender Keys E2EE.
+   - Support **Convert Group DM to Private Channel** (assigns name, preserves history and members).
+3. **Sidebar Sections, Starred Channels & Filters:**
+   - Custom collapsible **Sidebar Sections** (e.g., *Starred*, *Engineering*, *Channels*, *Direct Messages*), drag-and-drop channel reordering, and right-click "Star / Move to section".
+   - Sidebar filter toggles: **Unreads only**, sort **Alphabetically** or by **Recent activity**.
+4. **Channel Bookmarks Bar / Tabs:**
+   - Slim bar beneath the channel header holding pinned URLs, files, Canvases, and Lists with icons & folders (editable by channel members/managers).
+5. **Canvases (Collaborative E2EE Channel Docs):**
+   - Each channel has an attached **Canvas** tab (plus standalone Canvases) built on Clack's markdown editor with E2EE operational/CRDT delta sync, headings, checklists, code blocks, and embedded messages/files.
+6. **Lists (Lightweight Project Tables):**
+   - Structured tabular views per channel/workspace with typed columns (Text, Status Pill, Person, Date, Checkbox, Priority), sorting, filtering, and row-level comment threads — stored as E2EE state updates.
+7. **Guest Accounts & Federated Shared Channels (Slack Connect Equivalent):**
+   - Support **Single-Channel** and **Multi-Channel Guests** (strictly scoped directory visibility: guests only see members of their shared channels).
+   - Implement optional **Hub-to-Hub Federation**: two self-hosted `clack_server` admins exchange signed invite tokens (`hub-a.example:7200` <-> `hub-b.example:7200`) to bridge a shared channel; messages remain E2EE end-to-end via Sender Keys across both hubs while servers relay signed opaque envelopes.
+
+#### Knowledge Documentation
+- `documentation/protocol_v15.md`: Channel lifecycle, Group DMs, Canvases/Lists sync, and Hub-to-Hub Federation protocol.
+
+#### Security Risks Assessment
+- **Guest Directory Enumeration:** A guest probing `PACKET_USER` or `OPEN_DM` to discover non-shared workspace members.
+  - *Mitigation:* Enforce server-side visibility graphs so guests only receive `PACKET_USER` / `PACKET_PROFILE` and DM routing for users sharing an active channel.
+- **Federated Hub Impersonation:** A rogue server injecting forged messages into a shared channel.
+  - *Mitigation:* Pin remote hub Ed25519 identity keys on pairing, sign all server-to-server frames, and authenticate every message end-to-end with sender Ed25519 + Sender Keys.
+
+#### Next Steps
+- Complete keyboard-first navigation, power search, and full media/files parity in Part 17.
+
+---
+
+### Part 17: Quick Switcher (`Cmd+K`), Multi-Window, Power Search & Rich Media/Files
+
+#### Goals
+- Deliver Slack's keyboard speed (`Cmd/Ctrl+K`, history back/forward, shortcut sheet, pop-out windows), full structured Search (`from:`, `in:`, `before:`, `after:`, `has:`), and complete Files & Media parity (multi-file messages, clipboard paste, voice/video clips, PDF preview, GIF search, resumable uploads, cache eviction).
+
+#### Protocol & Data Model (`documentation/protocol_v16.md`)
+- Bump `PROTO_VERSION` to `16`.
+- Extend encrypted message attachment schema to support **1–10 attachments + caption** in a single message.
+- Extend `PACKET_BLOB_PUT` / `PACKET_BLOB_PUT_READY` with `resume_offset` so interrupted uploads resume from the last verified chunk.
+- Add `PACKET_BACKFILL_ALL` / paginated history-fetch cursors for optional full-history local FTS5 indexing.
+
+#### Tests
+- **Unit (`test_search_query`, `test_quick_switcher`, `test_resumable_blob`, `test_cache_lru`):** Search modifier parser (`from:@alice in:#dev after:2026-01-01 has:file`), fuzzy scorer for `Cmd+K`, resumable upload chunk recovery, and disk LRU cache eviction.
+- **Integration (`test_part16`):** Multi-file E2EE message upload/download, mid-upload disconnect & resume from offset, full-history backfill into encrypted FTS5, and multi-window state sync.
+
+#### Tasks
+1. **Full `Cmd/Ctrl+K` Quick Switcher & Navigation:**
+   - Replace the DM-only `Cmd/Ctrl+K` picker with a VS Code Command Palette-style **Quick Switcher**: fuzzy-search channels, DMs, Group DMs, people, threads, recent files, and `>` commands (`>Theme`, `>Settings`, `>Unread`, `>New Channel`).
+   - Add **Back / Forward navigation history** (`Cmd/Ctrl+[` and `]`, plus mouse back/forward buttons).
+   - Add **Keyboard Shortcut Cheat Sheet** (`Cmd/Ctrl+/`).
+   - Support **Multi-Window / Pop-Out Conversations**: detach any channel, DM, or thread into a secondary SDL3 window sharing the main thread's event loop and `AppState`.
+2. **Power Search (`src/db/db_search.c`, `src/ui/app_search.c`):**
+   - Implement structured query parser supporting `from:@user`, `in:#channel`, `before:YYYY-MM-DD`, `after:YYYY-MM-DD`, `has:link`, `has:file`, `has:reaction`, `is:pinned`, and quoted exact phrases.
+   - Add tabbed search results (**Messages**, **Files**, **Channels**, **People**) with **Relevance vs. Most Recent** sorting and channel grouping.
+   - Add **"Index All History"** action in Search/Settings to background-backfill uncached server history into the encrypted local FTS5 index.
+3. **Rich Files & Media Parity:**
+   - **Multiple files per message with caption**: attachment tray above the composer supporting up to 10 files + text caption, rendered as a clean media grid/list in the feed.
+   - **Paste image from clipboard** (`SDL_GetClipboardData` for PNG/TIFF/BMP).
+   - **Files Browser**: sidebar/channel view listing all shared files filterable by type (Images, Videos, Audio, Documents, Snippets), uploader, and channel.
+   - **Voice Clips & Video Clips**: inline composer recorder buttons (reusing Part 6 SDL3 mic/camera + Opus/VP8 pipelines) with live waveform/preview before sending.
+   - **PDF / Document Previews**: render first-page thumbnails and multi-page preview in the full-screen viewer (via lightweight worker-thread PDF renderer such as `MuPDF`/`pdfium` optional build or OS native preview bridge on macOS PDFKit / WinRT / Poppler).
+   - **GIF Picker Tab**: opt-in GIF search tab in the emoji picker (configurable provider or self-hosted GIF library, off by default for privacy).
+   - **Resumable Uploads, Concurrent Media & Cache Eviction**: offset-resumed `BLOB_PUT`, allow independent audio/video playback controls where sensible, enforce configurable client disk cache LRU cap (`--cache-max-mb`, default 1 GiB) and server per-user/workspace blob quota reporting.
+
+#### Knowledge Documentation
+- `documentation/protocol_v16.md`: Multi-attachment envelopes and resumable chunked transfers.
+- `documentation/search_and_navigation.md`: FTS5 modifier grammar, fuzzy switcher scoring, and multi-window SDL3 loop architecture.
+
+#### Security Risks Assessment
+- **PDF Parser Attack Surface:** PDFs are notoriously complex untrusted files.
+  - *Mitigation:* Decode strictly on isolated worker threads with strict page/pixel dimension caps, memory ceilings, and fuzz targets (`fuzz_pdf`).
+- **Resumable Upload Tampering:** Swapping bytes between disconnected upload sessions.
+  - *Mitigation:* Hub verifies full SHA-256 across all resumed chunks before committing to `blob_store` and binds chunk encryption keys to the E2EE envelope.
+
+#### Next Steps
+- Upgrade real-time calls from 1:1 to full Slack-style group Huddles with screen sharing in Part 18.
+
+---
+
+## Phase 8: Real-Time Collaboration & Extensibility
+
+### Part 18: Group Huddles, Screen Sharing & Call Polish
+
+#### Goals
+- Upgrade Part 6's encrypted 1:1 calls into full **Slack-style Group Huddles** (3+ participants, drop-in always-joinable channel rooms), **Screen Sharing with live annotation**, **Huddle threads**, **Default device preferences**, **Local recording**, **Background blur**, **Optional on-device live captions**, and **Calendar meeting links**.
+
+#### Protocol & Data Model (`documentation/protocol_v17.md`)
+- Bump `PROTO_VERSION` to `17`.
+- Extend `hub_call.c` from 2-party call state to an **SFU-style encrypted media relay** for rooms (`PACKET_HUDDLE_START` / `JOIN` / `LEAVE` / `STATE` / `PARTICIPANTS`).
+- Extend `media_crypto.c` with **Group Media Keys** (per-participant SRTP-style XChaCha20-Poly1305 frame keys distributed over pairwise X25519 channels and rotated immediately on participant join/leave, matching Part 10 Sender Keys).
+- Add screen-share video track flag and ephemeral drawing/annotation vector packets (`CALL_WIRE_ANNOTATE`).
+
+#### Tests
+- **Unit (`test_group_media_crypto`, `test_screen_annotate`, `test_jitter`):** Group media key rotation on join/leave, multi-stream jitter buffers, and annotation vector serialization.
+- **Integration (`test_part17`):** 6-participant encrypted huddle over hub SFU relay with active-speaker switching, participant drop/rejoin key rotation, and screen-share track handoff under simulated 5% packet loss.
+
+#### Tasks
+1. **Group Calls & Drop-In Channel Huddles:**
+   - Any channel or Group DM shows a **Huddle** toggle in the header and a live huddle indicator pill in the sidebar showing active participants; members drop in/out with one click.
+   - Hub relays encrypted Opus audio and VP8/H.264 simulcast/scaled video packets to room members without decrypting media payloads (zero-knowledge SFU).
+   - Responsive Clay participant video grid with active-speaker border highlight and audio-level meters.
+2. **Screen Sharing & Live Annotation (`src/media/screen_capture_*.c`):**
+   - Native capture backends: **ScreenCaptureKit** (macOS), **PipeWire / XDG Desktop Portal** (Linux), **DXGI Desktop Duplication** (Windows), with window/display picker modal.
+   - Interactive **Drawing / Annotation overlay** letting viewers draw temporary fading strokes/arrows on the shared screen (synchronized via encrypted data packets).
+3. **Huddle Chat Thread & Shared Links:**
+   - Starting a huddle optionally creates/links an in-channel **Huddle Thread** accessible inside the huddle pane for dropping links, code snippets, and notes.
+4. **Audio/Video Settings & Call Polish:**
+   - **Default Mic, Speaker & Camera** selection in Settings (outside a call) with live mic test meter and camera preview.
+   - **Local Call Recording**: record mixed audio + video grid locally to encrypted/user-chosen `.mkv`/`.mp4` with a mandatory visible **"Recording"** banner broadcast to all huddle participants.
+   - **Background Blur / Virtual Backgrounds**: lightweight CPU/GPU segmentation filter on outgoing camera frames.
+   - **On-Device Live Captions / Transcription (Opt-In)**: optional local `whisper.cpp` / OS speech recognition pipeline running strictly on-device so zero audio ever leaves to a cloud API.
+   - **Calendar Integration**: import `.ics` / CalDAV schedule to show upcoming meetings, auto-set *"In a meeting"* status, and open Zoom/Meet/Clack Huddle links.
+
+#### Knowledge Documentation
+- `documentation/protocol_v17.md`: Group Huddle SFU relay, group media key rotation, and annotation wire format.
+- `documentation/screen_sharing.md`: Per-OS capture permissions and security boundaries.
+
+#### Security Risks Assessment
+- **Secret Recording / Undisclosed Capture:** Recording or screen capture without participant awareness.
+  - *Mitigation:* Broadcast signed recording-active state in `PACKET_HUDDLE_STATE` and render an unmistakable hardware/recording indicator whenever mic, camera, screen share, or recording is active.
+- **SFU Bandwidth Amplification:** One compromised client sending huge video streams multiplied across 20 peers.
+  - *Mitigation:* Enforce per-sender bitrate/packet-rate caps on `hub_call.c` and drop excess video frames cleanly.
+
+#### Next Steps
+- Unlock the full automation, bot, webhook, and Slack migration ecosystem in Part 19.
+
+---
+
+### Part 19: Integrations, Bots, Slash Commands, Webhooks, Workflow Builder & `clack-import`
+
+#### Goals
+- Eliminate the migration barrier from Slack: **`clack-import`** for Slack workspace `.zip` exports, **Slack-compatible Incoming & Outgoing Webhooks**, **Bot Users & Socket Mode Events API**, **Built-in & Custom Slash Commands**, **Interactive Messages (Block Kit subset)**, **Native Polls**, **Workflow Builder**, **Self-Hostable App Connectors**, and **Opt-in On-Device/Self-Hosted AI**.
+
+#### Protocol & Data Model (`documentation/protocol_v18.md`)
+- Bump `PROTO_VERSION` to `18`.
+- Add `PACKET_SLASH_CMD`, `PACKET_INTERACTIVE_ACTION` (button/menu/modal submit), `PACKET_POLL_CREATE` / `PACKET_POLL_VOTE`, `PACKET_BOT_AUTH` (scoped bot token), and `PACKET_WORKFLOW_*`.
+- Extend `clack_server` HTTP listener (Part 13) with:
+  - `POST /services/<webhook_token>` (Slack-compatible Incoming Webhooks JSON),
+  - `POST /api/<method>` (Bot REST API subset: `chat.postMessage`, `chat.update`, `reactions.add`, `files.upload`, `channels.list`),
+  - Socket Mode / real-time event stream for bots & apps (no public inbound port required on bot hosts).
+
+#### Tests
+- **Unit (`test_slash_cmd`, `test_webhook_json`, `test_block_kit`, `test_slack_import`):** Slash command parser, Slack webhook JSON & Block Kit sanitizer/renderer, poll tallying, and Slack export JSON parser.
+- **Integration (`test_part18`):** End-to-end `curl` Slack webhook delivery into channel, bot connecting via Socket Mode and replying with interactive buttons, workflow trigger executing on channel join, and importing a sample Slack `.zip` export with `clack-import` verifying users, channels, threads, attachments, and emotes.
+
+#### Tasks
+1. **Built-In & Custom Slash Commands:**
+   - Built-in commands: `/invite`, `/leave`, `/kick`, `/topic`, `/rename`, `/archive`, `/remind`, `/status`, `/dnd`, `/mute`, `/shrug`, `/poll`, `/huddle`, `/theme`, `/shortcuts`.
+   - Command autocomplete popup when typing `/`.
+   - Custom slash commands registered by bots/apps on the hub, routed via Socket Mode or signed HTTP callback.
+2. **Slack-Compatible Incoming & Outgoing Webhooks:**
+   - `POST /services/<token>` accepting Slack JSON (`text`, `username`, `icon_emoji`, `blocks`, `attachments`), verifying 256-bit bearer token, and posting into the bound channel (with clear bot/webhook badge and documented E2EE model: webhook bots hold their own channel Sender Key or post to bot-enabled channels).
+   - **Outgoing Webhooks**: trigger-word or channel-event signed HMAC-SHA256 HTTP POSTs to self-hosted endpoints.
+3. **Bot Users, Bot API & Socket Mode Events API:**
+   - Create scoped Bot accounts in Admin Console / CLI with granular permissions (`channels:read`, `chat:write`, `reactions:write`, `files:write`).
+   - Provide a real-time **Socket Mode** event stream (plus lightweight C/Python SDK examples) so bots can participate in channels, including an optional E2EE-capable bot client library.
+4. **Interactive Messages (Block Kit Equivalent), Polls & App Shortcuts:**
+   - Render structured interactive message cards in Clay: sections, dividers, buttons (primary/danger/default), static select menus, date pickers, and app-triggered modal forms.
+   - Native **`/poll`** command built on interactive messages (single/multi-choice, anonymous mode, live progress bars).
+   - **Message shortcuts** (in message context menu) and **Global shortcuts** (in `Cmd+K` / `+` menu) for installed apps.
+5. **Workflow Builder & Self-Hostable App Directory:**
+   - No-code **Workflow Builder** UI: Trigger (*On channel join*, *Webhook received*, *Emoji reaction*, *Scheduled cron*, *Shortcut*) -> Steps (*Collect form inputs*, *Send message*, *Invite to channel*, *HTTP request*) stored in `server_db`.
+   - Ship official, lightweight **Self-Hostable Connectors** (webhook/bot adapters) for **GitHub**, **GitLab**, **Jira**, **Linear**, **Sentry**, **Prometheus/Alertmanager**, and **Nextcloud / Google Drive**.
+6. **Slack Export Importer (`tools/clack_import.c` -> `clack-import`):**
+   - Standalone C CLI tool that reads Slack workspace export `.zip` archives (`users.json`, `channels.json`, `groups.json`, `dms.json`, daily JSON logs, threads, reactions, custom emoji, and downloaded files) and imports them cleanly into `clack-server.db` + segment logs + blob store.
+7. **Opt-In Local / Self-Hosted AI Features:**
+   - Optional **"Summarize thread"**, **"Channel recap (last 24h)"**, and **"Ask workspace"** actions backed strictly by a user-configured local/self-hosted OpenAI-compatible or Ollama endpoint (`http://127.0.0.1:11434`). Off by default; never sends decrypted messages to any third-party cloud unless explicitly configured by the user.
+
+#### Knowledge Documentation
+- `documentation/protocol_v18.md`: Slash commands, Block Kit schema, Bot API, and Socket Mode framing.
+- `documentation/migrating_from_slack.md`: Step-by-step guide for `clack-import` and re-pointing CI/CD Slack webhooks.
+- `documentation/bots_and_webhooks.md`: Security model for bots in E2EE channels and example integrations.
+
+#### Security Risks Assessment
+- **Webhook & Bot E2EE Boundary:** External HTTP webhooks cannot run Sender Key ratchets themselves.
+  - *Mitigation:* Explicitly distinguish **E2EE-strict channels** (no server-side plaintext webhooks allowed; bots must run the E2EE client library) from **Integration-enabled channels** (clearly badged in the channel header when a hub-side webhook posts into it).
+- **Outgoing Webhook / Workflow SSRF:** User-defined workflow HTTP actions targeting internal cloud metadata or localhost ports.
+  - *Mitigation:* Restrict outgoing HTTP hooks to admin-approved domains/CIDRs and block loopback/link-local addresses by default.
+
+#### Next Steps
+- Complete the self-hosted enterprise administration, moderation, and compliance suite in Part 20.
+
+---
+
+## Phase 9: Enterprise Self-Hosting, Administration & Cross-Platform Release
+
+### Part 20: Self-Hosted Admin Console, Roles, Moderation, SSO/SCIM & Compliance
+
+#### Goals
+- Give self-hosters a complete **In-App Admin Console** so managing a team never requires SSHing into the server for routine operations.
+- Implement Slack's full **Roles & Permissions**, **Moderation**, **Retention & Garbage Collection**, **Audit Logs**, **Workspace Data Export**, **SSO (OIDC/SAML) & SCIM**, and optional enterprise compliance features.
+
+#### Protocol & Data Model (`documentation/protocol_v19.md`)
+- Bump `PROTO_VERSION` to `19`.
+- Add RBAC role column (`OWNER`, `ADMIN`, `MEMBER`, `MULTI_GUEST`, `SINGLE_GUEST`) plus per-channel `CHANNEL_MANAGER` and `posting_policy` (`EVERYONE` | `MANAGERS_ONLY`).
+- Add `PACKET_ADMIN_*` opcodes (user management, role assignment, ban/deactivate, channel management, emote delete/rename/permissions, retention rules, audit log query, report queue, workspace settings).
+- Add `PACKET_REPORT_MESSAGE` and `audit_logs` append-only table in `server_db`.
+
+#### Tests
+- **Unit (`test_rbac`, `test_retention_gc`, `test_audit_log`, `test_oidc_jwt`):** Role permission matrix (ensuring non-admins cannot invoke any `PACKET_ADMIN_*`), segment/blob retention GC without deleting active references, tamper-evident audit log chaining, and OIDC JWT/JWKS signature verification.
+- **Integration (`test_part19`):** Owner promotes Admin, Admin bans user (immediately disconnects active sessions & triggers Sender Key rotation in all shared channels), posting-restricted announcement channel blocks regular member, retention GC reclaims expired segments & orphaned blobs, and full workspace export round-trips cleanly.
+
+#### Tasks
+1. **Roles, Channel Managers & Posting Permissions:**
+   - Workspace roles: **Owner**, **Admin**, **Member**, **Multi-Channel Guest**, **Single-Channel Guest**.
+   - Per-channel **Channel Managers** and **Announcement-Only / Posting Permissions** (e.g., only Admins/Managers may post in `#announcements`, optionally allowing thread replies).
+   - **Custom Emoji Management**: delete, rename, view uploader, and restrict who can add workspace emotes.
+2. **In-App Admin Console (`src/ui/components/admin_console.c`):**
+   - Dedicated view accessible to Owners & Admins directly inside Clack:
+     - **Users:** search, change role, deactivate/ban hub-wide, issue password reset code, revoke sessions, view 2FA status.
+     - **Channels:** view all public/archived channels, toggle posting permissions, archive/delete.
+     - **Invites & Sign-Up:** create/revoke invite links, send email invites (optional SMTP config in `clack-server.toml`), configure email-domain allowlists.
+     - **Custom Emotes, Bots & Webhooks:** create/revoke tokens, audit usage.
+     - **Storage & Quotas:** live disk usage dashboard (DB, segments, blobs) and per-user/workspace caps.
+3. **Retention Policies, Storage GC & Data Export:**
+   - Configurable **Message & File Retention Policies** (global or per-channel, e.g., purge after 90 days) with background segment compaction and reference-counted blob garbage collection.
+   - **Workspace & Per-User Data Export** (`clack-export` CLI + Admin Console trigger): exports Slack-compatible JSON/ZIP archives so self-hosters always own their data with zero lock-in.
+4. **Moderation & Audit Logs:**
+   - **Report Message**: users can flag a message (attaching a decrypted copy encrypted to workspace Admins' public keys if in an E2EE channel), feeding a **Moderation Queue** in the Admin Console (delete, warn, kick, ban).
+   - **Audit Logs**: tamper-evident hash-chained log of all auth, admin, role, channel, invite, webhook, and export events, searchable in Admin Console and streamable as JSONL for SIEM ingestion.
+5. **Enterprise Self-Host Auth & Compliance (Opt-In):**
+   - **SSO (OIDC & SAML 2.0)** integration (Authentik, Keycloak, Okta, Google Workspace, Entra ID) with browser-callback login flow (`127.0.0.1` loopback redirect).
+   - **SCIM 2.0 Provisioning** HTTP endpoint for automated user/group provisioning & deprovisioning.
+   - **Information Barriers** (admin-defined groups that cannot DM or join shared channels).
+   - **Enterprise Key Management (EKM) & Opt-In Legal Hold / eDiscovery**: explicitly documented enterprise compliance mode where organizations can configure an org-held escrow/KMS key; any workspace with Legal Hold/EKM enabled displays a permanent, non-dismissible shield badge so users always know whether chats are pure zero-knowledge E2EE or org-escrowed.
+
+#### Knowledge Documentation
+- `documentation/protocol_v19.md`: RBAC model, Admin Console packets, Moderation reports, and Audit Log schema.
+- `documentation/enterprise_self_hosting.md`: OIDC/SAML setup (Keycloak/Authentik), SCIM, retention/GC tuning, and E2EE vs. Compliance escrow disclosure model.
+
+#### Security Risks Assessment
+- **Privilege Escalation via Admin Opcodes:** Regular users crafting `PACKET_ADMIN_*` frames directly on the wire.
+  - *Mitigation:* Check authenticated session role from `server_db` on every single admin handler; Admins cannot modify or demote Owners; log every authorization denial to `audit_logs`.
+- **Silent E2EE Downgrade:** Enabling Legal Hold without users knowing.
+  - *Mitigation:* Bind the workspace compliance mode into the signed hub identity/policy announcement (`PACKET_WORKSPACE_INFO`) and display a prominent, verifiable indicator in every channel header.
+
+#### Next Steps
+- Polish performance, cross-platform builds, packaging, accessibility, localization, and companion clients in Part 21.
+
+---
+
+### Part 21: Performance Polish, Cross-Platform Packaging, Accessibility, i18n & Companions
+
+#### Goals
+- Achieve the signature Clack performance bar even after full Slack parity: **`< 10 MB` app CPU heap**, **`< 150 ms` cold start**, **`0.0%` idle CPU**, and reproducible benchmarks across macOS, Linux, and Windows.
+- Ship verified, signed installers with Ed25519-verified auto-updates, full OS keychain parity, accessibility (screen readers), localization, and define the clean companion path for Mobile & Web.
+
+#### Tests
+- **Memory & Cold-Start Benchmarks:** Run `vmmap`/`footprint` (macOS), `/proc/self/smaps_rollup` (Linux), and Working Set / Private Bytes (Windows) on a 50,000-message workspace; verify `< 10 MB` Clack CPU heap and `< 150 ms` cold start.
+- **Cross-Platform CI Matrix:** Automated GitHub Actions builds & full `ctest` runs on macOS (arm64), Linux (x86_64/arm64, Wayland & X11), and Windows (x86_64, MSVC/MinGW + D3D11).
+- **Updater Security Test:** Verify tampered or downgraded release manifests fail Ed25519 signature verification before touching disk.
+
+#### Tasks
+1. **OS Memory Footprint & Cold-Start Optimization:**
+   - **Shared Font Handles (`TTF_CopyFont`):** Clone one opened base system font for all UI sizes/weights instead of opening 5 separate font instances.
+   - **Dynamic `Directory` Tables:** Growable user/channel/membership arrays instead of fixed 3.5 MB upfront tables.
+   - **Compact On-Demand Reaction & Thread Pools:** Move inline reaction arrays out of `ChatMessage` into sparse pools.
+   - **Lazy FFmpeg / Codec Loading (`dlopen` / `LoadLibrary`):** Defer loading FFmpeg dylibs until first media view or call.
+   - **Per-OS Benchmark Harness:** Extend `--bench-startup` to report RSS, `phys_footprint` / private dirty CPU heap, and cold-start timing.
+2. **Cross-Platform Keychain & OS Parity:**
+   - Implement **Windows Credential Manager** (`src/crypto/keychain_win32.c`) and **Linux Secret Service / `libsecret`** (`src/crypto/keychain_linux.c`) alongside macOS Keychain.
+   - Verify HiDPI fractional scaling, native file dialogs, clipboard image paste, notifications, and screen capture on Windows and Linux.
+3. **Signed Installers & Auto-Update:**
+   - Package signed & notarized macOS `.dmg`, Authenticode-signed Windows `.msi`/`.exe`, and Linux `.AppImage` + Flatpak + `.deb`/`.rpm`.
+   - Build a lightweight **Ed25519-signed Auto-Updater** checking release manifests (configurable to self-hosted update servers for air-gapped/enterprise teams).
+4. **Accessibility & Localization (i18n):**
+   - Implement native **Screen-Reader Accessibility Bridges** exposing semantic UI trees (channels, messages, composer, buttons, focus) via **NSAccessibility** (macOS), **UI Automation** (Windows), and **AT-SPI2** (Linux).
+   - Full keyboard focus navigation (`Tab` / `Shift+Tab` / `F6` pane cycling) with visible VS Code `focusBorder` focus rings.
+   - Externalize UI strings into compact compile-time/runtime **Localization Catalogs** (`locales/*.json`) with RTL UI mirroring and language picker in Settings.
+5. **Mobile & Web Companion Architecture (Post-Desktop Expansion):**
+   - Package `clack_core` + `clack_crypto` + `clack_net` + `clack_db` as a clean C ABI library (`libclack_client`) with a thin FFI header for:
+     - **iOS (SwiftUI) & Android (Kotlin/Compose)** native companion apps + **Mobile Push Relay** (zero-knowledge wake-up push carrying only opaque notification IDs; device fetches and decrypts message locally).
+     - **Optional Web Companion** (Emscripten/WASM client or WebSocket bridge on `clack_server` for environments where desktop installs are restricted, opt-in per self-hosted hub).
+
+#### Knowledge Documentation
+- `documentation/benchmarks.md`: Reproducible side-by-side Slack vs. Clack benchmarks across macOS, Linux, and Windows.
+- `documentation/packaging_and_updates.md`: Release signing, Ed25519 update manifest format, and self-hosted update mirrors.
+- `documentation/accessibility_and_i18n.md`: Platform accessibility tree architecture and translator guide.
+
+#### Security Risks Assessment
+- **Supply-Chain Compromise via Auto-Updater:** A compromised CDN serving a malicious update binary.
+  - *Mitigation:* Pin offline Ed25519 release-signing public keys inside the binary, verify SHA-256 + signature + monotonic version number before extracting or executing any update.
+- **Mobile Push Notification Leakage:** Sending plaintext message previews through Apple APNs or Google FCM breaks E2EE.
+  - *Mitigation:* Send only content-free wake-up payloads (`workspace_id`, `channel_id`, `msg_id`); the mobile Notification Service Extension decrypts locally before rendering the banner.
+
+---
+
+## Summary of Differentiators vs. Slack
+
+| Dimension | Slack | Clack (Parts 11–21 Complete) |
+| :--- | :--- | :--- |
+| **Feature Parity** | Full team chat, threads, huddles, search, workflows, apps, admin | **100% functional parity** across all 11 areas of `slack_roadmap.md` |
+| **UI & Aesthetic** | Fixed Slack purple/aubergine web UI | **VS Code-inspired native UI**: Dark+, Light+, Monokai, One Dark, Dracula, Solarized, GitHub, Tokyo Night + **VS Code `.json` theme import** & syntax highlighting |
+| **Hosting Model** | Proprietary cloud-only SaaS (`$8.75–$15+/user/mo`) | **First-class Self-Hosting**: single C binary, `clack-server.toml`, TLS 1.3 + IPv6, Docker Compose / `systemd`, in-app Admin Console, multi-workspace Activity Bar switcher |
+| **Privacy & Crypto** | Server-readable plaintext | **Zero-knowledge E2EE** (X25519 + Sender Keys + encrypted local SQLite/FTS5), with optional badged compliance escrow for enterprise self-hosters |
+| **Performance** | Electron (`500 MB–2.5 GB` RAM, `2–5 s` launch) | Native C11 + SDL3 + Clay (`< 10 MB` app heap, `< 150 ms` launch, `0.0%` idle CPU) |

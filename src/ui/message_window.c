@@ -309,3 +309,13 @@ void mw_add_reaction(MessageWindow *window, uint64_t id, StrSlice name, uint32_t
     r->is_mine = is_mine;
     msg->height = 0.0f;
 }
+
+void mw_invalidate_heights(MessageWindow *window) {
+    if (window == NULL || window->items == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < window->count; i++) {
+        window->items[i].height = 0.0f;
+        window->items[i].height_width = 0.0f;
+    }
+}

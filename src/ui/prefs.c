@@ -1,0 +1,293 @@
+#include "ui/prefs.h"
+
+#include <SDL3/SDL.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void ui_prefs_defaults(UiPrefs *prefs) {
+    if (prefs == NULL) {
+        return;
+    }
+    memset(prefs, 0, sizeof(*prefs));
+    snprintf(prefs->theme_id, sizeof(prefs->theme_id), "%s", "dark-plus");
+    prefs->zoom_pct = UI_ZOOM_DEFAULT_PCT;
+    prefs->density = UI_DENSITY_COMFORTABLE;
+    prefs->reduced_motion = false;
+}
+
+uint32_t ui_prefs_clamp_zoom(uint32_t pct) {
+    if (pct < UI_ZOOM_MIN_PCT) {
+        return UI_ZOOM_MIN_PCT;
+    }
+    if (pct > UI_ZOOM_MAX_PCT) {
+        return UI_ZOOM_MAX_PCT;
+    }
+    return pct;
+}
+
+static bool prefs_is_safe_id_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+           c == '-' || c == '_' || c == ':';
+}
+
+static void prefs_skip_ws(const char *s, size_t len, size_t *pos) {
+    while (*pos < len && (s[*pos] == ' ' || s[*pos] == '\t' || s[*pos] == '\r' || s[*pos] == '\n')) {
+        (*pos)++;
+    }
+}
+
+static bool prefs_read_string(const char *s, size_t len, size_t *pos, char *out, size_t cap) {
+    prefs_skip_ws(s, len, pos);
+    if (*pos >= len || s[*pos] != '"') {
+        return false;
+    }
+    (*pos)++;
+    size_t n = 0;
+    while (*pos < len) {
+        char c = s[(*pos)++];
+        if (c == '"') {
+            if (out != NULL && cap > 0) {
+                out[n] = '\0';
+            }
+            return true;
+        }
+        if ((unsigned char)c < 0x20u) {
+            return false;
+        }
+        if (c == '\\') {
+            if (*pos >= len) {
+                return false;
+            }
+            c = s[(*pos)++];
+        }
+        if (out != NULL && n + 1 < cap) {
+            out[n++] = c;
+        }
+    }
+    return false;
+}
+
+static bool prefs_read_u32(const char *s, size_t len, size_t *pos, uint32_t *out) {
+    prefs_skip_ws(s, len, pos);
+    size_t start = *pos;
+    uint32_t v = 0;
+    while (*pos < len && s[*pos] >= '0' && s[*pos] <= '9') {
+        uint32_t digit = (uint32_t)(s[*pos] - '0');
+        if (v > (UINT32_MAX - digit) / 10u) {
+            return false;
+        }
+        v = v * 10u + digit;
+        (*pos)++;
+    }
+    if (*pos == start) {
+        return false;
+    }
+    *out = v;
+    return true;
+}
+
+static bool prefs_read_bool(const char *s, size_t len, size_t *pos, bool *out) {
+    prefs_skip_ws(s, len, pos);
+    if (*pos + 4 <= len && memcmp(s + *pos, "true", 4) == 0) {
+        *pos += 4;
+        *out = true;
+        return true;
+    }
+    if (*pos + 5 <= len && memcmp(s + *pos, "false", 5) == 0) {
+        *pos += 5;
+        *out = false;
+        return true;
+    }
+    return false;
+}
+
+static bool prefs_skip_token(const char *s, size_t len, size_t *pos) {
+    prefs_skip_ws(s, len, pos);
+    if (*pos >= len) {
+        return false;
+    }
+    if (s[*pos] == '"') {
+        return prefs_read_string(s, len, pos, NULL, 0);
+    }
+    size_t start = *pos;
+    while (*pos < len && s[*pos] != ',' && s[*pos] != '}' && s[*pos] != ' ' && s[*pos] != '\n' &&
+           s[*pos] != '\r' && s[*pos] != '\t') {
+        (*pos)++;
+    }
+    return *pos > start;
+}
+
+bool ui_prefs_parse(StrSlice json, UiPrefs *out_prefs) {
+    if (json.ptr == NULL || out_prefs == NULL || json.len == 0 || json.len > PREFS_MAX_BYTES ||
+        !utf8_is_valid(json.ptr, json.len)) {
+        return false;
+    }
+    UiPrefs prefs;
+    ui_prefs_defaults(&prefs);
+    size_t pos = 0;
+    prefs_skip_ws(json.ptr, json.len, &pos);
+    if (pos >= json.len || json.ptr[pos] != '{') {
+        return false;
+    }
+    pos++;
+    for (;;) {
+        prefs_skip_ws(json.ptr, json.len, &pos);
+        if (pos >= json.len) {
+            return false;
+        }
+        if (json.ptr[pos] == '}') {
+            pos++;
+            break;
+        }
+        char key[48];
+        if (!prefs_read_string(json.ptr, json.len, &pos, key, sizeof(key))) {
+            return false;
+        }
+        prefs_skip_ws(json.ptr, json.len, &pos);
+        if (pos >= json.len || json.ptr[pos] != ':') {
+            return false;
+        }
+        pos++;
+        StrSlice k = str_from_cstr(key);
+        if (str_equals(k, str_from_cstr("theme"))) {
+            char id[UI_THEME_ID_MAX];
+            if (!prefs_read_string(json.ptr, json.len, &pos, id, sizeof(id))) {
+                return false;
+            }
+            size_t id_len = strlen(id);
+            bool valid = id_len > 0;
+            for (size_t i = 0; i < id_len; i++) {
+                valid &= prefs_is_safe_id_char(id[i]);
+            }
+            if (valid) {
+                snprintf(prefs.theme_id, sizeof(prefs.theme_id), "%s", id);
+            }
+        } else if (str_equals(k, str_from_cstr("zoom_pct"))) {
+            uint32_t pct = UI_ZOOM_DEFAULT_PCT;
+            if (!prefs_read_u32(json.ptr, json.len, &pos, &pct)) {
+                return false;
+            }
+            prefs.zoom_pct = ui_prefs_clamp_zoom(pct);
+        } else if (str_equals(k, str_from_cstr("density"))) {
+            char val[24];
+            if (!prefs_read_string(json.ptr, json.len, &pos, val, sizeof(val))) {
+                return false;
+            }
+            prefs.density = str_equals(str_from_cstr(val), str_from_cstr("compact"))
+                                ? UI_DENSITY_COMPACT
+                                : UI_DENSITY_COMFORTABLE;
+        } else if (str_equals(k, str_from_cstr("reduced_motion"))) {
+            bool rm = false;
+            if (!prefs_read_bool(json.ptr, json.len, &pos, &rm)) {
+                return false;
+            }
+            prefs.reduced_motion = rm;
+        } else if (!prefs_skip_token(json.ptr, json.len, &pos)) {
+            return false;
+        }
+        prefs_skip_ws(json.ptr, json.len, &pos);
+        if (pos < json.len && json.ptr[pos] == ',') {
+            pos++;
+            continue;
+        }
+        if (pos < json.len && json.ptr[pos] == '}') {
+            pos++;
+            break;
+        }
+        return false;
+    }
+    prefs_skip_ws(json.ptr, json.len, &pos);
+    if (pos != json.len) {
+        return false;
+    }
+    *out_prefs = prefs;
+    return true;
+}
+
+ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out_len) {
+    if (prefs == NULL || out == NULL || out_len == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    char safe_id[UI_THEME_ID_MAX];
+    size_t n = 0;
+    for (size_t i = 0; prefs->theme_id[i] != '\0' && n + 1 < sizeof(safe_id); i++) {
+        if (prefs_is_safe_id_char(prefs->theme_id[i])) {
+            safe_id[n++] = prefs->theme_id[i];
+        }
+    }
+    if (n == 0) {
+        snprintf(safe_id, sizeof(safe_id), "dark-plus");
+    } else {
+        safe_id[n] = '\0';
+    }
+    const char *density_str = (prefs->density == UI_DENSITY_COMPACT) ? "compact" : "comfortable";
+    int written = snprintf(out, cap,
+                           "{\n"
+                           "  \"theme\": \"%s\",\n"
+                           "  \"zoom_pct\": %u,\n"
+                           "  \"density\": \"%s\",\n"
+                           "  \"reduced_motion\": %s\n"
+                           "}\n",
+                           safe_id, (unsigned)ui_prefs_clamp_zoom(prefs->zoom_pct), density_str,
+                           prefs->reduced_motion ? "true" : "false");
+    if (written <= 0 || (size_t)written >= cap) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    *out_len = (size_t)written;
+    return ERR_OK;
+}
+
+ErrCode ui_prefs_load(const char *path, UiPrefs *out_prefs) {
+    if (path == NULL || out_prefs == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(path, &info)) {
+        return ERR_NOT_FOUND;
+    }
+    if (info.type != SDL_PATHTYPE_FILE || info.size <= 0 || info.size > PREFS_MAX_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    SDL_IOStream *io = SDL_IOFromFile(path, "rb");
+    if (io == NULL) {
+        return ERR_IO;
+    }
+    char buf[PREFS_MAX_BYTES];
+    size_t got = SDL_ReadIO(io, buf, (size_t)info.size);
+    SDL_CloseIO(io);
+    return ui_prefs_parse(str_make(buf, got), out_prefs) ? ERR_OK : ERR_MALFORMED_PACKET;
+}
+
+ErrCode ui_prefs_save(const char *path, const UiPrefs *prefs) {
+    if (path == NULL || prefs == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    char contents[512];
+    size_t len = 0;
+    ErrCode err = ui_prefs_format(prefs, contents, sizeof(contents), &len);
+    if (err != ERR_OK) {
+        return err;
+    }
+    char tmp_path[1040];
+    int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+    if (n <= 0 || (size_t)n >= sizeof(tmp_path)) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    SDL_IOStream *io = SDL_IOFromFile(tmp_path, "wb");
+    if (io == NULL) {
+        return ERR_IO;
+    }
+    size_t wrote = SDL_WriteIO(io, contents, len);
+    bool closed = SDL_CloseIO(io);
+    if (wrote != len || !closed) {
+        SDL_RemovePath(tmp_path);
+        return ERR_IO;
+    }
+    if (!SDL_RenamePath(tmp_path, path)) {
+        SDL_RemovePath(tmp_path);
+        return ERR_IO;
+    }
+    return ERR_OK;
+}

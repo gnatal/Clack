@@ -1,0 +1,43 @@
+#ifndef CLACK_UI_PREFS_H
+#define CLACK_UI_PREFS_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core/err.h"
+#include "core/str.h"
+#include "ui/theme.h"
+
+// Local user preferences (Part 11): selected VS Code theme, font zoom,
+// message density, and reduced-motion accessibility setting.
+// Stored as a small bounded JSON file (`prefs.json`) in `--data-dir`.
+
+#define UI_ZOOM_MIN_PCT     75u
+#define UI_ZOOM_MAX_PCT     150u
+#define UI_ZOOM_DEFAULT_PCT 100u
+#define UI_ZOOM_STEP_PCT    10u
+#define PREFS_MAX_BYTES     8192u
+
+typedef enum {
+    UI_DENSITY_COMFORTABLE = 0,
+    UI_DENSITY_COMPACT     = 1,
+} UiDensity;
+
+typedef struct {
+    char theme_id[UI_THEME_ID_MAX];
+    uint32_t zoom_pct;
+    UiDensity density;
+    bool reduced_motion;
+} UiPrefs;
+
+void ui_prefs_defaults(UiPrefs *prefs);
+uint32_t ui_prefs_clamp_zoom(uint32_t pct);
+
+bool ui_prefs_parse(StrSlice json, UiPrefs *out_prefs);
+ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out_len);
+
+ErrCode ui_prefs_load(const char *path, UiPrefs *out_prefs);
+ErrCode ui_prefs_save(const char *path, const UiPrefs *prefs);
+
+#endif

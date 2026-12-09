@@ -4,30 +4,25 @@
 
 #include "ui/clay_util.h"
 #include "ui/components/avatar.h"
+#include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
 
 // Bounds the per-frame element count; the header still shows the full total.
 #define MEMBER_LIST_MAX_ROWS 200u
 
-static void member_list_line(StrSlice text, uint16_t font, Clay_Color color) {
-    CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({
-        .fontId = font,
-        .fontSize = FONT_SIZE_SMALL,
-        .textColor = color,
-        .wrapMode = CLAY_TEXT_WRAP_NONE,
-    }));
-}
-
 // Avatar with a presence dot, the display name (or @name) and the status.
 // Clicking it opens the direct messages with that person.
 static void member_list_row(const AppState *state, const DirUser *user, Arena *frame) {
     // Directory index: DIR_MAX_USERS (4096) fits the id offset.
     uint32_t index = (uint32_t)(user - state->dir.users);
+    bool is_compact = state->prefs.density == UI_DENSITY_COMPACT;
+    float row_h = is_compact ? 28.0f : 36.0f;
+    float av_size = is_compact ? 20.0f : 26.0f;
     CLAY({
         .id = CLAY_IDI(MEMBER_LIST_ROW_ID, index),
         .layout = {
-            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(36)},
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(row_h)},
             .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
             .childGap = 8,
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
@@ -40,14 +35,14 @@ static void member_list_row(const AppState *state, const DirUser *user, Arena *f
             .backgroundColor = user->is_online ? THEME_STATUS_OK : THEME_OFFLINE,
             .cornerRadius = CLAY_CORNER_RADIUS(4),
         }) {}
-        avatar_view(state, user, 26.0f, false, frame);
+        avatar_view(state, user, av_size, false, frame);
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
                          .childGap = 1},
               .clip = {.horizontal = true}}) {
             Clay_Color color = user->is_online ? THEME_TEXT : THEME_TEXT_DIM;
-            member_list_line(str_from_cstr(dir_user_label(user)), FONT_ID_BODY, color);
-            if (user->status[0] != '\0') {
-                member_list_line(str_from_cstr(user->status), FONT_ID_SMALL, THEME_TEXT_DIM);
+            rich_view_inline(state, str_from_cstr(dir_user_label(user)), FONT_ID_BODY, color, frame);
+            if (!is_compact && user->status[0] != '\0') {
+                rich_view_inline(state, str_from_cstr(user->status), FONT_ID_SMALL, THEME_TEXT_DIM, frame);
             }
         }
     }

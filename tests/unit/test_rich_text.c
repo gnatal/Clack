@@ -306,6 +306,51 @@ static void test_bad_args_and_empty(void) {
     CHECK(empty.count == 0 && empty.line_count == 1);
 }
 
+static void test_uax9_character_level_bidi(void) {
+    // 1. RTL letters immediately adjacent to European digits (no space):
+    //    must split into RTL Hebrew + LTR digits, ordered [123][SHALOM] visually.
+    RichLayout adj = layout_of(HE_SHALOM "123", 200.0f);
+    const RichRun *runs[8];
+    size_t n = drawn_runs(&adj, runs, 8);
+    CHECK(n == 2);
+    CHECK(run_is(runs[0], "123") && !runs[0]->is_rtl);
+    CHECK(run_is(runs[1], HE_SHALOM) && runs[1]->is_rtl);
+    CHECK(runs[1]->x + runs[1]->w == 200.0f);
+
+    // 2. LTR word with embedded RTL inside parentheses: "foo(SHALOM)".
+    RichLayout emb = layout_of("foo(" HE_SHALOM ")", 500.0f);
+    n = drawn_runs(&emb, runs, 8);
+    CHECK(n == 3);
+    CHECK(run_is(runs[0], "foo(") && !runs[0]->is_rtl);
+    CHECK(run_is(runs[1], HE_SHALOM) && runs[1]->is_rtl);
+    CHECK(run_is(runs[2], ")") && !runs[2]->is_rtl);
+
+    // 3. Paired brackets in RTL paragraph (UAX #9 N0 + L4 mirroring):
+    //    "(" + HE_SHALOM + ")" resolves to RTL and mirrors '(' <-> ')'.
+    RichLayout br = layout_of("(" HE_SHALOM ")", 200.0f);
+    n = drawn_runs(&br, runs, 8);
+    CHECK(n == 1 && br.runs[0].is_rtl);
+    // Display string has mirrored brackets while logical source bytes stay intact.
+    CHECK(run_is(runs[0], ")" HE_SHALOM "("));
+    CHECK(runs[0]->src_start == 0 && runs[0]->src_len == strlen("(" HE_SHALOM ")"));
+
+    // 4. UAX #9 W4/W5: currency terminator and decimal/hyphen inside numbers in RTL.
+    RichLayout price = layout_of(HE_SHALOM " $12.50 " HE_OLAM, 500.0f);
+    n = drawn_runs(&price, runs, 8);
+    CHECK(n == 3);
+    CHECK(run_is(runs[0], HE_OLAM) && runs[0]->is_rtl);
+    CHECK(run_is(runs[1], "$12.50") && !runs[1]->is_rtl);
+    CHECK(run_is(runs[2], HE_SHALOM) && runs[2]->is_rtl);
+
+    // 5. Arabic Letter (AL) + European digits (W2: EN -> AN, W3: AL -> R).
+    const char *ar = "\xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7";  // "مرحبا"
+    RichLayout ar_num = layout_of("\xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7 42", 200.0f);
+    n = drawn_runs(&ar_num, runs, 8);
+    CHECK(n == 2);
+    CHECK(run_is(runs[0], "42") && !runs[0]->is_rtl);
+    CHECK(run_is(runs[1], ar) && runs[1]->is_rtl);
+}
+
 int main(void) {
     if (arena_init(&g_arena, 1u << 20) != ERR_OK) {
         return 1;
@@ -325,6 +370,7 @@ int main(void) {
     RUN_TEST(test_offset_at_rtl_and_emoji);
     RUN_TEST(test_run_span);
     RUN_TEST(test_bad_args_and_empty);
+    RUN_TEST(test_uax9_character_level_bidi);
     arena_destroy(&g_arena);
     return test_finish("rich_text");
 }

@@ -1,0 +1,26 @@
+// Sample VS Code Dark Theme fixture for fuzz_theme_json_replay
+{
+  "name": "Nordic Sample",
+  "type": "dark",
+  "colors": {
+    "editor.background": "#2E3440",
+    "sideBar.background": "#272C36",
+    "editor.foreground": "#ECEFF4",
+    "button.background": "#5E81AC",
+    "textLink.foreground": "#88C0D0",
+  },
+  "tokenColors": [
+    {
+      "scope": ["comment", "punctuation.definition.comment"],
+      "settings": { "foreground": "#616E88" }
+    },
+    {
+      "scope": "keyword",
+      "settings": { "foreground": "#81A1C1" }
+    },
+    {
+      "scope": "string",
+      "settings": { "foreground": "#A3BE8C" }
+    }
+  ]
+}

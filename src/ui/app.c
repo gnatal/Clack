@@ -744,6 +744,12 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
     state->renderer = renderer;
     state->wake_fn = wake_fn;
     state->wake_userdata = wake_userdata;
+    static uint32_t s_media_event_type = 0;
+    if (s_media_event_type == 0) {
+        s_media_event_type = SDL_RegisterEvents(1);
+    }
+    state->media_event_type = s_media_event_type;
+    app_prefs_init(state);
     input_edit_clear(&state->input);
     for (size_t i = 0; i < APP_MODAL_MAX_FIELDS; i++) {
         input_edit_clear(&state->modal_inputs[i]);
