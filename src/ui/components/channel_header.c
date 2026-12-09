@@ -22,12 +22,12 @@ static void channel_header_button(const char *id, const char *label, bool is_pri
     Clay_Color hover = is_primary ? THEME_BUTTON_HOVER : THEME_ROW_HOVER;
     CLAY({
         .id = Clay_GetElementId(clay_str(str_from_cstr(id))),
-        .layout = {.padding = {THEME_PAD_M, THEME_PAD_M, 5, 5}},
+        .layout = {.padding = {8, 8, 5, 5}},
         .backgroundColor = Clay_Hovered() ? hover : idle,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_BOLD,
+            .fontId = FONT_ID_SMALL_BOLD,
             .fontSize = FONT_SIZE_SMALL,
             .textColor = THEME_TEXT,
             .wrapMode = CLAY_TEXT_WRAP_NONE,
@@ -48,6 +48,7 @@ static void channel_header_title(const AppState *state, const DirChannel *channe
             .fontId = FONT_ID_BOLD,
             .fontSize = FONT_SIZE_BODY,
             .textColor = THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
         }));
         // Part 10: every #channel is end-to-end encrypted with Sender Keys.
         channel_header_small(ui_frame_format(frame, "%zu member%s  -  end-to-end encrypted", members,
@@ -69,13 +70,14 @@ static void channel_header_dm_title(const AppState *state, const DirChannel *cha
                     .fontId = FONT_ID_BOLD,
                     .fontSize = FONT_SIZE_BODY,
                     .textColor = THEME_TEXT,
+                    .wrapMode = CLAY_TEXT_WRAP_NONE,
                 }));
                 if (peer != NULL && peer->e2ee_key_changed) {
                     CLAY({.layout = {.padding = {6, 6, 2, 2}},
                           .backgroundColor = THEME_STATUS_ERROR,
                           .cornerRadius = CLAY_CORNER_RADIUS(4)}) {
                         CLAY_TEXT(clay_str(str_from_cstr("KEY CHANGED")), CLAY_TEXT_CONFIG({
-                            .fontId = FONT_ID_BOLD,
+                            .fontId = FONT_ID_SMALL_BOLD,
                             .fontSize = FONT_SIZE_SMALL,
                             .textColor = THEME_TEXT,
                             .wrapMode = CLAY_TEXT_WRAP_NONE,
@@ -86,7 +88,7 @@ static void channel_header_dm_title(const AppState *state, const DirChannel *cha
                           .backgroundColor = THEME_BUTTON_QUIET,
                           .cornerRadius = CLAY_CORNER_RADIUS(4)}) {
                         CLAY_TEXT(clay_str(str_from_cstr("E2EE")), CLAY_TEXT_CONFIG({
-                            .fontId = FONT_ID_BOLD,
+                            .fontId = FONT_ID_SMALL_BOLD,
                             .fontSize = FONT_SIZE_SMALL,
                             .textColor = THEME_STATUS_OK,
                             .wrapMode = CLAY_TEXT_WRAP_NONE,
@@ -111,41 +113,69 @@ void channel_header_layout(const AppState *state, Arena *frame) {
         .id = CLAY_ID("ChannelHeader"),
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(THEME_HEADER_HEIGHT)},
-            .padding = {THEME_PAD_L, THEME_PAD_L, 0, 0},
-            .childGap = THEME_PAD_M,
+            .padding = {THEME_PAD_M, THEME_PAD_M, 0, 0},
+            .childGap = THEME_PAD_S,
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
         .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
     }) {
-        if (channel != NULL && channel->dm_peer_id != 0) {
-            channel_header_dm_title(state, channel, frame);
-        } else if (channel != NULL) {
-            channel_header_title(state, channel, frame);
-        } else {
-            channel_header_small(str_from_cstr("Waiting for channels from the server..."));
+        // Clipped GROW container so long titles shrink instead of pushing the
+        // action buttons and member list past the window edge.
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                         .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+              .clip = {.horizontal = true}}) {
+            if (channel != NULL && channel->dm_peer_id != 0) {
+                channel_header_dm_title(state, channel, frame);
+            } else if (channel != NULL) {
+                channel_header_title(state, channel, frame);
+            } else {
+                channel_header_small(str_from_cstr("Waiting for channels from the server..."));
+            }
         }
-        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
-        channel_header_small(str_from_cstr(state->notice));
         // The hub link's session code is not shown here: it looked like the DM
         // safety number, and the hub's pinned identity (sign-in dialog) is
         // what actually authenticates the link.
         bool can_call = channel != NULL && state->conn_status == CONN_STATUS_ONLINE &&
                         state->call.state == CALL_STATE_IDLE &&
                         channel->dm_peer_id != state->self_user_id;
-        if (can_call) {
-            channel_header_button(CHANNEL_HEADER_CALL_ID, "Call", false);
-            channel_header_button(CHANNEL_HEADER_VIDEO_ID, "Video", false);
+        CLAY({.layout = {.childGap = 4, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+            if (can_call) {
+                channel_header_button(CHANNEL_HEADER_CALL_ID, "Call", false);
+                channel_header_button(CHANNEL_HEADER_VIDEO_ID, "Video", false);
+            }
+            if (state->has_account && state->call.state == CALL_STATE_IDLE) {
+                channel_header_button(CHANNEL_HEADER_DEVICES_ID, "Audio/Cam", false);
+            }
+            if (state->has_account) {
+                channel_header_button(CHANNEL_HEADER_SEARCH_ID, "Search", false);
+            }
+            if (channel != NULL && channel->dm_peer_id == 0) {
+                channel_header_button(CHANNEL_HEADER_MEMBERS_ID, "Members", false);
+                channel_header_invite_button();  // DMs stay between two people.
+            }
         }
-        if (state->has_account && state->call.state == CALL_STATE_IDLE) {
-            channel_header_button(CHANNEL_HEADER_DEVICES_ID, "Audio/Cam", false);
-        }
-        if (state->has_account) {
-            channel_header_button(CHANNEL_HEADER_SEARCH_ID, "Search", false);
-        }
-        if (channel != NULL && channel->dm_peer_id == 0) {
-            channel_header_button(CHANNEL_HEADER_MEMBERS_ID, "Members", false);
-            channel_header_invite_button();  // DMs stay between two people.
-        }
+    }
+}
+
+void channel_header_notice_layout(const AppState *state) {
+    if (state->notice[0] == '\0') {
+        return;
+    }
+    CLAY({
+        .id = CLAY_ID("ChannelNoticeBar"),
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+            .padding = {THEME_PAD_M, THEME_PAD_M, 5, 5},
+        },
+        .backgroundColor = THEME_PANEL,
+        .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
+    }) {
+        CLAY_TEXT(clay_str(str_from_cstr(state->notice)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT_DIM,
+            .wrapMode = CLAY_TEXT_WRAP_WORDS,
+        }));
     }
 }
 
@@ -173,7 +203,7 @@ void channel_header_e2ee_banner_layout(const AppState *state, Arena *frame) {
                 "in the DM info pane before accepting.",
                 peer->name);
             CLAY_TEXT(clay_str(msg), CLAY_TEXT_CONFIG({
-                .fontId = FONT_ID_BOLD,
+                .fontId = FONT_ID_SMALL_BOLD,
                 .fontSize = FONT_SIZE_SMALL,
                 .textColor = THEME_TEXT,
             }));

@@ -170,6 +170,9 @@ ErrCode ui_text_create(SDL_Renderer *renderer, const char *font_path, float dens
     if (err == ERR_OK) {
         err = ui_font_open(&text->fonts[FONT_ID_HEADING], path, FONT_SIZE_HEADING, density, true);
     }
+    if (err == ERR_OK) {
+        err = ui_font_open(&text->fonts[FONT_ID_SMALL_BOLD], path, FONT_SIZE_SMALL, density, true);
+    }
     LOG_INFO("using font %s", path);
 
 cleanup:

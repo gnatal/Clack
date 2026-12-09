@@ -12,8 +12,10 @@
 #define CHANNEL_HEADER_SEARCH_ID    "SearchButton"    // Part 10: Ctrl/Cmd+F.
 #define CHANNEL_HEADER_MEMBERS_ID   "MembersButton"   // Part 10: leave / remove.
 
-// Top of the chat pane: channel name, member count, notices, Invite button.
+// Top of the chat pane: channel name, member count, action buttons.
 void channel_header_layout(const AppState *state, Arena *frame);
+// Slim wrapped status notice strip beneath the header (when state->notice is non-empty).
+void channel_header_notice_layout(const AppState *state);
 // Unmistakable TOFU warning banner when a DM peer's Ed25519 identity key changes.
 void channel_header_e2ee_banner_layout(const AppState *state, Arena *frame);
 

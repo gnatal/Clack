@@ -73,6 +73,7 @@ static void ui_chat_pane(const AppState *state, Arena *frame) {
     }) {
         channel_header_layout(state, frame);
         channel_header_e2ee_banner_layout(state, frame);
+        channel_header_notice_layout(state);
         call_bar_layout(state, frame);
         chat_feed_layout(state, frame);
         input_bar_layout(state, frame);

@@ -85,23 +85,28 @@ static void member_list_safety_rows(const char *safety, Arena *frame) {
     const size_t group_chars = 6u;  // 5 digits + separator.
     const size_t groups_per_row = 3u;
     size_t total = strlen(safety);
-    for (size_t start = 0; start < total; start += group_chars * groups_per_row) {
-        size_t len = total - start;
-        if (len > group_chars * groups_per_row - 1u) {
-            len = group_chars * groups_per_row - 1u;
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                     .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                     .childGap = 2}}) {
+        for (size_t start = 0; start < total; start += group_chars * groups_per_row) {
+            size_t len = total - start;
+            if (len > group_chars * groups_per_row - 1u) {
+                len = group_chars * groups_per_row - 1u;
+            }
+            StrSlice line = ui_frame_format(frame, "%.*s", (int)len, safety + start);
+            CLAY_TEXT(clay_str(line), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL_BOLD,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_TEXT,
+                .wrapMode = CLAY_TEXT_WRAP_NONE,
+            }));
         }
-        StrSlice line = ui_frame_format(frame, "%.*s", (int)len, safety + start);
-        CLAY_TEXT(clay_str(line), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_BOLD,
-            .fontSize = FONT_SIZE_SMALL,
-            .textColor = THEME_TEXT,
-            .wrapMode = CLAY_TEXT_WRAP_NONE,
-        }));
     }
 }
 
 // Part 9: DM info pane card showing comparable 60-digit Safety Number and
-// Ed25519 key verification status.
+// Ed25519 key verification status. Do not set .clip.horizontal on the card:
+// Clay treats horizontal clip as a scroll container and stops wrapping text.
 static void member_list_dm_e2ee_info(const AppState *state, const DirChannel *channel,
                                      Arena *frame) {
     const DirUser *peer = ui_dm_peer(state, channel);
@@ -125,19 +130,18 @@ static void member_list_dm_e2ee_info(const AppState *state, const DirChannel *ch
             .color = peer->e2ee_key_changed ? THEME_STATUS_ERROR : THEME_DIVIDER,
             .width = {1, 1, 1, 1, 0},
         },
-        .clip = {.horizontal = true},  // Never spill past the side panel.
     }) {
         Clay_Color title_color = peer->e2ee_key_changed ? THEME_STATUS_ERROR
                                  : has_safety           ? THEME_STATUS_OK
                                                         : THEME_TEXT_DIM;
-        // Short titles: the card is ~170 px wide inside its padding.
         const char *title = peer->e2ee_key_changed ? "KEY CHANGED"
                             : has_safety           ? "ENCRYPTED DM"
                                                    : "AWAITING KEY";
         CLAY_TEXT(clay_str(str_from_cstr(title)), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_BOLD,
+            .fontId = FONT_ID_SMALL_BOLD,
             .fontSize = FONT_SIZE_SMALL,
             .textColor = title_color,
+            .wrapMode = CLAY_TEXT_WRAP_WORDS,
         }));
         if (has_safety) {
             CLAY_TEXT(clay_str(str_from_cstr("Compare this safety number with them in person:")),
@@ -145,6 +149,7 @@ static void member_list_dm_e2ee_info(const AppState *state, const DirChannel *ch
                 .fontId = FONT_ID_SMALL,
                 .fontSize = FONT_SIZE_SMALL,
                 .textColor = THEME_TEXT_DIM,
+                .wrapMode = CLAY_TEXT_WRAP_WORDS,
             }));
             member_list_safety_rows(safety, frame);
             char fp[E2EE_FINGERPRINT_CHARS] = {0};
@@ -154,7 +159,7 @@ static void member_list_dm_e2ee_info(const AppState *state, const DirChannel *ch
                 .fontId = FONT_ID_SMALL,
                 .fontSize = FONT_SIZE_SMALL,
                 .textColor = THEME_TEXT_DIM,
-                .wrapMode = CLAY_TEXT_WRAP_NONE,
+                .wrapMode = CLAY_TEXT_WRAP_WORDS,
             }));
         } else {
             CLAY_TEXT(clay_str(str_from_cstr("Peer has not published an E2EE identity key yet.")),
@@ -162,6 +167,7 @@ static void member_list_dm_e2ee_info(const AppState *state, const DirChannel *ch
                           .fontId = FONT_ID_SMALL,
                           .fontSize = FONT_SIZE_SMALL,
                           .textColor = THEME_TEXT_DIM,
+                          .wrapMode = CLAY_TEXT_WRAP_WORDS,
                       }));
         }
     }
@@ -169,6 +175,7 @@ static void member_list_dm_e2ee_info(const AppState *state, const DirChannel *ch
 
 void member_list_layout(const AppState *state, Arena *frame) {
     const DirChannel *active = app_active_channel(state);
+    bool has_dm_card = active != NULL && active->dm_peer_id != 0;
     size_t first = 0;
     size_t count = dir_channel_members(&state->dir, state->active_channel_id, &first);
     CLAY({
@@ -177,18 +184,19 @@ void member_list_layout(const AppState *state, Arena *frame) {
             .sizing = {CLAY_SIZING_FIXED(THEME_MEMBERS_WIDTH), CLAY_SIZING_GROW(0)},
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
             .padding = {THEME_PAD_S, THEME_PAD_S, THEME_PAD_M, THEME_PAD_M},
-            .childGap = 6,
+            .childGap = 2,
         },
         .backgroundColor = THEME_SIDEBAR,
         .border = {.color = THEME_DIVIDER, .width = {.left = 1}},
         .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()},
     }) {
-        if (active != NULL && active->dm_peer_id != 0) {
+        if (has_dm_card) {
             member_list_dm_e2ee_info(state, active, frame);
         }
         size_t online = member_list_online_count(state, first, count);
         StrSlice title = ui_frame_format(frame, "MEMBERS  %zu online / %zu", online, count);
-        CLAY({.layout = {.padding = {THEME_PAD_M, THEME_PAD_M, 0, THEME_PAD_S}}}) {
+        uint16_t top_pad = has_dm_card ? THEME_PAD_M : 0u;
+        CLAY({.layout = {.padding = {THEME_PAD_M, THEME_PAD_M, top_pad, THEME_PAD_S}}}) {
             CLAY_TEXT(clay_str(title), CLAY_TEXT_CONFIG({
                 .fontId = FONT_ID_SMALL,
                 .fontSize = FONT_SIZE_SMALL,

@@ -10,6 +10,8 @@
 #define ROUNDED_VERTS   (1 + 4 * (CORNER_SEGMENTS + 1))
 #define ROUNDED_INDICES (3 * 4 * (CORNER_SEGMENTS + 1))
 
+#define RENDER_CLIP_STACK_MAX 16
+
 typedef struct {
     SDL_Renderer *renderer;
     UiText *text;
@@ -17,6 +19,8 @@ typedef struct {
     float density;
     uint64_t now_ms;     // One clock for every animated emote this frame.
     bool needs_frame;    // Some emoji waited for the raster budget.
+    SDL_Rect clip_stack[RENDER_CLIP_STACK_MAX];
+    int clip_depth;
 } RenderCtx;
 
 static SDL_FRect render_to_px(const RenderCtx *ctx, Clay_BoundingBox box) {
@@ -117,11 +121,37 @@ static void render_image(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     SDL_RenderTexture(ctx->renderer, texture, NULL, &r);
 }
 
-static void render_scissor_start(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
+static void render_scissor_start(RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     glyph_atlas_flush(ctx->atlas);
     SDL_FRect r = render_to_px(ctx, cmd->boundingBox);
     SDL_Rect clip = {(int)SDL_floorf(r.x), (int)SDL_floorf(r.y), (int)SDL_ceilf(r.w), (int)SDL_ceilf(r.h)};
+    if (ctx->clip_depth > 0) {
+        int parent = (ctx->clip_depth <= RENDER_CLIP_STACK_MAX) ? (ctx->clip_depth - 1) : (RENDER_CLIP_STACK_MAX - 1);
+        SDL_Rect merged = {0};
+        if (SDL_GetRectIntersection(&ctx->clip_stack[parent], &clip, &merged)) {
+            clip = merged;
+        } else {
+            clip = (SDL_Rect){0, 0, 0, 0};
+        }
+    }
+    if (ctx->clip_depth < RENDER_CLIP_STACK_MAX) {
+        ctx->clip_stack[ctx->clip_depth] = clip;
+    }
+    ctx->clip_depth++;
     SDL_SetRenderClipRect(ctx->renderer, &clip);
+}
+
+static void render_scissor_end(RenderCtx *ctx) {
+    glyph_atlas_flush(ctx->atlas);
+    if (ctx->clip_depth > 0) {
+        ctx->clip_depth--;
+    }
+    if (ctx->clip_depth > 0) {
+        int top = (ctx->clip_depth <= RENDER_CLIP_STACK_MAX) ? (ctx->clip_depth - 1) : (RENDER_CLIP_STACK_MAX - 1);
+        SDL_SetRenderClipRect(ctx->renderer, &ctx->clip_stack[top]);
+    } else {
+        SDL_SetRenderClipRect(ctx->renderer, NULL);
+    }
 }
 
 // ===========================================================================
@@ -410,10 +440,7 @@ bool ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray com
         case CLAY_RENDER_COMMAND_TYPE_BORDER:        render_border(&ctx, cmd); break;
         case CLAY_RENDER_COMMAND_TYPE_TEXT:          render_text(&ctx, cmd); break;
         case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START: render_scissor_start(&ctx, cmd); break;
-        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END:
-            glyph_atlas_flush(ctx.atlas);
-            SDL_SetRenderClipRect(renderer, NULL);
-            break;
+        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END:   render_scissor_end(&ctx); break;
         case CLAY_RENDER_COMMAND_TYPE_CUSTOM:        render_custom(&ctx, cmd); break;
         case CLAY_RENDER_COMMAND_TYPE_IMAGE:         render_image(&ctx, cmd); break;
         case CLAY_RENDER_COMMAND_TYPE_NONE:          break;

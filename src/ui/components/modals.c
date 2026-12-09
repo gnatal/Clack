@@ -108,7 +108,7 @@ static void modals_button(const char *id, StrSlice label, bool is_primary) {
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_BOLD,
+            .fontId = FONT_ID_SMALL_BOLD,
             .fontSize = FONT_SIZE_SMALL,
             .textColor = THEME_TEXT,
         }));
@@ -225,12 +225,15 @@ static void modals_device_section(const char *heading, const char *id_prefix,
                 .backgroundColor = Clay_Hovered() && !is_sel ? THEME_ROW_HOVER : bg,
                 .cornerRadius = CLAY_CORNER_RADIUS(6),
             }) {
-                CLAY_TEXT(clay_str(str_from_cstr(items[i].name)), CLAY_TEXT_CONFIG({
-                    .fontId = is_sel ? FONT_ID_BOLD : FONT_ID_SMALL,
-                    .fontSize = FONT_SIZE_SMALL,
-                    .textColor = THEME_TEXT,
-                    .wrapMode = CLAY_TEXT_WRAP_NONE,
-                }));
+                CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}},
+                      .clip = {.horizontal = true}}) {
+                    CLAY_TEXT(clay_str(str_from_cstr(items[i].name)), CLAY_TEXT_CONFIG({
+                        .fontId = is_sel ? FONT_ID_SMALL_BOLD : FONT_ID_SMALL,
+                        .fontSize = FONT_SIZE_SMALL,
+                        .textColor = THEME_TEXT,
+                        .wrapMode = CLAY_TEXT_WRAP_NONE,
+                    }));
+                }
             }
         }
     }
@@ -257,7 +260,7 @@ static void modals_call_devices(const AppState *state) {
                                 ? "[ON] Relay-Only Privacy Mode (IP hidden from peers)"
                                 : "[OFF] Relay-Only Privacy Mode (click to hide your IP)";
         CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_BOLD,
+            .fontId = FONT_ID_SMALL_BOLD,
             .fontSize = FONT_SIZE_SMALL,
             .textColor = THEME_TEXT,
         }));
@@ -284,14 +287,18 @@ static void modals_search_hit(const AppState *state, uint32_t index, Arena *fram
     CLAY({
         .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(MODAL_SEARCH_HIT_ID)), index),
         .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
-                   .padding = {THEME_PAD_M, THEME_PAD_M, 6, 6}, .childGap = 2},
+                   .padding = {THEME_PAD_M, THEME_PAD_M, 6, 6}},
         .backgroundColor = (is_selected || Clay_Hovered()) ? THEME_ROW_HOVER : THEME_INPUT_BG,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
-        StrSlice where = (channel != NULL) ? ui_channel_title(state, channel, frame) : str_from_cstr("(gone)");
-        modals_list_row_text(ui_frame_format(frame, "%.*s  -  @%s", (int)where.len, where.ptr, hit->author),
-                             FONT_ID_BOLD, THEME_TEXT_DIM);
-        modals_list_row_text(str_from_cstr(hit->snippet), FONT_ID_SMALL, THEME_TEXT);
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                         .childGap = 2},
+              .clip = {.horizontal = true}}) {
+            StrSlice where = (channel != NULL) ? ui_channel_title(state, channel, frame) : str_from_cstr("(gone)");
+            modals_list_row_text(ui_frame_format(frame, "%.*s  -  @%s", (int)where.len, where.ptr, hit->author),
+                                 FONT_ID_SMALL_BOLD, THEME_TEXT_DIM);
+            modals_list_row_text(str_from_cstr(hit->snippet), FONT_ID_SMALL, THEME_TEXT);
+        }
     }
 }
 
@@ -323,10 +330,15 @@ static void modals_member_row(const AppState *state, uint64_t user_id, uint32_t 
                      .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
           .backgroundColor = THEME_INPUT_BG,
           .cornerRadius = CLAY_CORNER_RADIUS(6)}) {
-        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
-            StrSlice label = (user != NULL) ? ui_frame_format(frame, "%s  @%s%s", dir_user_label(user), user->name,
-                                                              is_self ? "  (you)" : "")
-                                            : str_from_cstr("unknown user");
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}},
+              .clip = {.horizontal = true}}) {
+            const char *suffix = is_self ? "  (you)" : "";
+            StrSlice label = str_from_cstr("unknown user");
+            if (user != NULL && user->display_name[0] != '\0') {
+                label = ui_frame_format(frame, "%s  @%s%s", user->display_name, user->name, suffix);
+            } else if (user != NULL) {
+                label = ui_frame_format(frame, "@%s%s", user->name, suffix);
+            }
             modals_list_row_text(label, FONT_ID_SMALL, THEME_TEXT);
         }
         if (!is_self) {
@@ -336,7 +348,7 @@ static void modals_member_row(const AppState *state, uint64_t user_id, uint32_t 
                 .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_BUTTON_QUIET,
                 .cornerRadius = CLAY_CORNER_RADIUS(5),
             }) {
-                modals_list_row_text(str_from_cstr("Remove"), FONT_ID_BOLD, THEME_TEXT);
+                modals_list_row_text(str_from_cstr("Remove"), FONT_ID_SMALL_BOLD, THEME_TEXT);
             }
         }
     }
