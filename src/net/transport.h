@@ -75,6 +75,11 @@ typedef enum {
     NET_CMD_INVITE_LINK_CREATE,
     NET_CMD_INVITE_LINK_REVOKE,
     NET_CMD_INVITE_LINK_LIST,
+    // Part 14A: pins, typing and read cursors (best-effort; no send-failed
+    // event for TYPING or READ_CURSOR: both are resent on the next change).
+    NET_CMD_PIN_SET,
+    NET_CMD_TYPING,
+    NET_CMD_READ_CURSOR,
 } NetCommandType;
 
 typedef enum {
@@ -239,6 +244,19 @@ typedef struct {
             uint8_t *ciphertext;  // Owned (malloc), ciphertext_len bytes.
             size_t ciphertext_len;
         } send_sender_key;
+        struct {
+            uint64_t channel_id;
+            uint64_t message_id;
+            bool is_pinned;
+        } pin_set;
+        struct {
+            uint64_t channel_id;
+        } typing;
+        struct {
+            uint64_t channel_id;
+            uint64_t last_read_message_id;
+            bool share_receipt;  // Opt-in read receipts preference.
+        } read_cursor;
     } data;
 } NetCommand;
 
@@ -278,6 +296,10 @@ typedef enum {
     NET_EVT_WORKSPACE_INFO,
     NET_EVT_INVITE_LINK,
     NET_EVT_INVITE_LIST_DONE,
+    // Part 14A.
+    NET_EVT_PIN_UPDATE,
+    NET_EVT_TYPING,
+    NET_EVT_READ_CURSOR,
 } NetEventType;
 
 typedef struct {
@@ -477,6 +499,23 @@ typedef struct {
         struct {
             uint32_t count;
         } invite_list_done;
+        struct {
+            uint64_t channel_id;
+            uint64_t message_id;
+            uint64_t pinned_by;
+            int64_t pinned_at_ms;
+            bool is_pinned;
+        } pin_update;
+        struct {
+            uint64_t channel_id;
+            uint64_t user_id;
+        } typing;
+        struct {
+            uint64_t channel_id;
+            uint64_t user_id;
+            uint64_t last_read_message_id;
+            int64_t read_at_ms;
+        } read_cursor;
     } data;
 } NetEvent;
 

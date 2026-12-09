@@ -39,6 +39,9 @@ static void cli_print_usage(const char *program) {
             "                       on every start) instead of the OS keychain\n"
             "  --forget-hub-key     Trust a new server identity key once (only after its\n"
             "                       operator confirms the server was reinstalled)\n"
+            "  --open <clack://...> Open a message permalink in a workspace already set up\n"
+            "                       here (a bare clack:// argument works too; never connects\n"
+            "                       to a new hub)\n"
             "  --help               Show this help\n",
             program);
 }
@@ -61,6 +64,20 @@ static bool cli_copy_bounded(char *dst, size_t dst_cap, const char *src) {
     }
     memcpy(dst, src, len + 1);
     return true;
+}
+
+// Part 14A: a clack:// permalink to open at startup. A malformed one is
+// ignored with a warning (the OS URL handler may pass anything); it never
+// stops the app from starting and is validated again before use.
+static void cli_take_link(const char *text, AppConfig *config) {
+    Permalink link = {0};
+    size_t len = strnlen(text, PERMALINK_MAX_URI_BYTES + 1u);
+    if (len > PERMALINK_MAX_URI_BYTES || permalink_parse(str_make(text, len), &link) != ERR_OK) {
+        fprintf(stderr, "ignoring an invalid clack:// link\n");
+        return;
+    }
+    memcpy(config->open_link, text, len);
+    config->open_link[len] = '\0';
 }
 
 // Applies one "--flag value" pair. Returns false on an invalid value.
@@ -106,6 +123,10 @@ static bool cli_apply_option(const char *flag, const char *value, AppConfig *con
         config->screenshot_path = value;
         return true;
     }
+    if (strcmp(flag, "--open") == 0) {
+        cli_take_link(value, config);
+        return true;
+    }
     fprintf(stderr, "unknown option: %s\n", flag);
     return false;
 }
@@ -145,6 +166,11 @@ CliResult cli_parse(int argc, char **argv, AppConfig *out_config) {
             return CLI_EXIT_OK;
         }
         if (cli_apply_switch(argv[i], &config)) {
+            i += 1;
+            continue;
+        }
+        if (permalink_has_scheme(str_from_cstr(argv[i]))) {
+            cli_take_link(argv[i], &config);  // Linux .desktop "%u" passes the URI bare.
             i += 1;
             continue;
         }

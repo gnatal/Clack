@@ -180,6 +180,7 @@ static void app_send_input(AppState *state) {
     if (channel == NULL) {
         return;
     }
+    app_prod_on_own_send(state);  // Part 14A: the next keystroke may announce typing again.
     if (state->editing_message_id == 0 && state->attachments.count > 0) {
         if (app_media_send_staged(state, channel, 0u, false, text, false)) {
             input_edit_clear(&state->input);
@@ -613,7 +614,11 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
         return;
     }
     if (is_alt && state->modal == MODAL_NONE && (key->key == SDLK_UP || key->key == SDLK_DOWN)) {
-        app_step_channel(state, (key->key == SDLK_UP) ? -1 : 1);
+        if ((key->mod & SDL_KMOD_SHIFT) != 0) {
+            app_prod_cycle_unread(state, key->key == SDLK_DOWN);  // Part 14A: unread channels only.
+        } else {
+            app_step_channel(state, (key->key == SDLK_UP) ? -1 : 1);
+        }
         return;
     }
     if (state->modal == MODAL_NONE && app_emoji_handle_key(state, key->key)) {
@@ -683,6 +688,7 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
     }
     if (text_edited && state->modal == MODAL_NONE) {
         app_draft_save_active(state);
+        app_prod_on_composer_edit(state);
     }
     state->needs_redraw |= changed;
 }
@@ -700,6 +706,7 @@ static void app_dispatch_sdl_event(AppState *state, const SDL_Event *event) {
             state->needs_redraw = true;
             if (state->modal == MODAL_NONE) {
                 app_draft_save_active(state);
+                app_prod_on_composer_edit(state);
             }
         }
         break;
@@ -1093,6 +1100,20 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         app_group_leave_active(state);
         app_modal_close(state);
         break;
+    case UI_HIT_MSG_PIN:              app_prod_toggle_pin(state, hit->index); break;
+    case UI_HIT_MSG_MARK_UNREAD:      app_prod_mark_unread(state, hit->index); break;
+    case UI_HIT_MSG_COPY_LINK:        app_prod_copy_link(state, hit->index); break;
+    case UI_HIT_PINS_OPEN:            app_prod_toggle_pins_panel(state); break;
+    case UI_HIT_PINS_CLOSE:
+        if (state->prod.is_pins_open) {
+            app_prod_toggle_pins_panel(state);
+        }
+        break;
+    case UI_HIT_PIN_JUMP:             app_prod_pin_jump(state, hit->index); break;
+    case UI_HIT_PIN_UNPIN:            app_prod_pin_unpin(state, hit->index); break;
+    case UI_HIT_UNREADS_FILTER:       app_prod_toggle_unreads_filter(state); break;
+    case UI_HIT_JUMP_UNREAD:          app_prod_jump_to_unread(state); break;
+    case UI_HIT_READ_RECEIPTS_TOGGLE: app_prefs_toggle_read_receipts(state); break;
     case UI_HIT_NONE:           break;
     }
     state->needs_redraw = true;

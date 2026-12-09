@@ -30,6 +30,10 @@ typedef struct {
     UiDensity density;
     bool reduced_motion;
     bool link_unfurling;  // Opt-in client-side OpenGraph previews (Part 12; off by default).
+    // Part 14A: send our read cursor to channel members and show theirs
+    // ("Seen by"). Off by default: without it the hub only relays our
+    // cursor to our own devices.
+    bool read_receipts;
 } UiPrefs;
 
 void ui_prefs_defaults(UiPrefs *prefs);

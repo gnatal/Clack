@@ -63,6 +63,12 @@ typedef struct {
     bool is_search;
     bool is_thread;        // Part 12: replies to `parent_id` in `channel_id`.
     bool is_threads_list;  // Part 12: Threads sidebar view across all channels.
+    // Part 14A: the channel's pinned messages (newest pin first), or the
+    // answer to store_set_read_cursor (no rows: unread_count only).
+    bool is_pins;
+    bool is_read_cursor;
+    uint64_t last_read_id;
+    uint32_t unread_count;
     uint64_t parent_id;
     char query[DB_SEARCH_MAX_QUERY + 1];  // Search pages: what was asked.
     size_t query_len;
@@ -133,6 +139,16 @@ ErrCode store_outbox_remove(Store *store, uint64_t client_nonce);
 ErrCode store_upsert_emote(Store *store, const DbEmote *emote);
 ErrCode store_apply_reaction(Store *store, uint64_t channel_id, uint64_t message_id, uint64_t user_id,
                              StrSlice name, bool is_active, uint64_t seq);
+
+// --- Pins and read cursors (Part 14A) ---
+ErrCode store_set_pin(Store *store, const DbPin *pin, bool is_pinned);
+ErrCode store_clear_pins(Store *store);
+// Delivered as a page with is_pins set.
+ErrCode store_request_pins(Store *store, uint32_t request_id, uint64_t channel_id, uint32_t limit);
+// Sets the cursor exactly, then delivers a page with is_read_cursor set and
+// the channel's recounted unread_count.
+ErrCode store_set_read_cursor(Store *store, uint32_t request_id, uint64_t channel_id, uint64_t last_read_id,
+                              uint64_t self_user_id);
 
 // UI thread: returns false when no page is ready. The caller owns *out_page.
 bool store_poll_page(Store *store, StorePage **out_page);

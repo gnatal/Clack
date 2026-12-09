@@ -88,11 +88,15 @@ static void app_log_store_error(ErrCode err) {
 }
 
 // Marks everything in the active channel as read, in memory and on disk.
-static void app_mark_read(AppState *state, DirChannel *channel) {
+void app_mark_read(AppState *state, DirChannel *channel) {
+    if (state->prod.is_holding_unread && channel->id == state->active_channel_id) {
+        return;  // "Mark unread from here" keeps it unread while it stays open.
+    }
     channel->unread_count = 0;
     if (channel->last_message_id > channel->last_read_id) {
         channel->last_read_id = channel->last_message_id;
         app_log_store_error(store_set_last_read(state->store, channel->id, channel->last_read_id));
+        app_prod_queue_cursor(state, channel->id);
     }
 }
 
@@ -130,6 +134,7 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
     selection_clear(&state->selection);
     state->feed_anchor.is_set = false;
     app_draft_restore_channel(state, channel_id);
+    app_prod_on_channel_switch(state, channel);  // Divider watermark, before reading.
     app_mark_read(state, channel);
     app_request_page(state, DB_PAGE_LATEST, 0);
     state->should_scroll_to_bottom = true;
@@ -276,6 +281,7 @@ static void app_on_message(AppState *state, const NetEvent *evt) {
         return;
     }
     channel->last_message_id = id;
+    app_prod_on_message(state, channel->id, evt->data.message.author_id);
     DbMessage row = {0};
     row.id = id;
     row.channel_id = channel->id;
@@ -370,6 +376,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         app_emoji_on_connection_change(state, true);
         app_profile_on_connection_change(state, true);
         app_call_on_connection_change(state, true);
+        app_prod_on_welcome(state);
         break;
     case NET_EVT_PROFILE:      app_profile_on_net_event(state, evt); break;
     case NET_EVT_CALL_RING:
@@ -407,6 +414,11 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_INVITE_LIST_DONE:
         app_workspace_on_net_event(state, evt);
         break;
+    case NET_EVT_PIN_UPDATE:
+    case NET_EVT_TYPING:
+    case NET_EVT_READ_CURSOR:
+        app_prod_on_net_event(state, evt);
+        break;
     case NET_EVT_SEND_FAILED:
         if (evt->data.send_failed.client_nonce != 0) {
             mw_fail_pending(&state->window, evt->data.send_failed.client_nonce);
@@ -420,6 +432,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         app_profile_on_connection_change(state, false);
         app_call_on_connection_change(state, false);
         app_group_on_connection_change(state, false);
+        app_prod_on_disconnected(state);
         break;
     case NET_EVT_TRANSFER_PROGRESS:
     case NET_EVT_UPLOAD_DONE:
@@ -504,7 +517,7 @@ static void app_drain_pages(AppState *state, Arena *scratch) {
             store_page_free(&page);
             continue;
         }
-        if (app_messaging_on_page(state, page)) {
+        if (app_prod_on_page(state, page) || app_messaging_on_page(state, page)) {
             store_page_free(&page);
             continue;
         }
@@ -748,6 +761,9 @@ static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWake
     }
     if (err == ERR_OK) {
         err = db_outbox_load(db, app_outbox_on_loaded, state);
+    }
+    if (err == ERR_OK) {
+        err = db_load_pins(db, app_prod_on_stored_pin, state);  // Part 14A: offline pin badge.
     }
     if (err == ERR_OK) {
         LOG_INFO("local cache: %zu users, %zu channels", state->dir.user_count,

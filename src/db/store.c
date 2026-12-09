@@ -47,6 +47,9 @@ typedef enum {
     STORE_CMD_SAVE_DRAFT,
     STORE_CMD_OUTBOX_ENQUEUE,
     STORE_CMD_OUTBOX_REMOVE,
+    // Part 14A.
+    STORE_CMD_SET_PIN,
+    STORE_CMD_CLEAR_PINS,
 } StoreCommandType;
 
 typedef struct {
@@ -115,6 +118,10 @@ typedef struct {
             uint64_t channel_id;
             uint64_t message_id;
         } last_read;
+        struct {
+            DbPin pin;
+            bool is_pinned;
+        } pin;
         struct {
             DbSession *session;  // Owned; holds a secret, wiped on release.
         } session;
@@ -305,7 +312,29 @@ static void store_load_search(Store *store, StorePage *page) {
     }
 }
 
+// Part 14A: pinned messages, or an exact cursor write plus a recount.
+static void store_load_pin_or_cursor(Store *store, StorePage *page) {
+    if (page->is_read_cursor) {
+        ErrCode err = db_set_read_cursor(store->db, page->channel_id, page->last_read_id);
+        if (err == ERR_OK) {
+            err = db_count_unread(store->db, page->channel_id, page->last_read_id, page->self_user_id,
+                                  &page->unread_count);
+        }
+        page->has_failed = (err != ERR_OK);
+        return;
+    }
+    page->rows = calloc(page->limit, sizeof(StorePageRow));
+    if (page->rows == NULL ||
+        db_load_pinned_messages(store->db, page->channel_id, page->limit, store_page_visit, page) != ERR_OK) {
+        page->has_failed = true;
+    }
+}
+
 static void store_load_page(Store *store, StorePage *page) {
+    if (page->is_pins || page->is_read_cursor) {
+        store_load_pin_or_cursor(store, page);
+        return;
+    }
     if (page->is_search) {
         store_load_search(store, page);
         return;
@@ -432,6 +461,8 @@ static void store_command_release(StoreCommand *cmd) {
     case STORE_CMD_SET_LAST_READ:
     case STORE_CMD_UPSERT_EMOTE:
     case STORE_CMD_APPLY_REACTION:
+    case STORE_CMD_SET_PIN:
+    case STORE_CMD_CLEAR_PINS:
         break;
     }
 }
@@ -536,6 +567,10 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
     }
     case STORE_CMD_OUTBOX_REMOVE:
         return db_outbox_remove(store->db, cmd->data.outbox.client_nonce);
+    case STORE_CMD_SET_PIN:
+        return db_set_pin(store->db, &cmd->data.pin.pin, cmd->data.pin.is_pinned);
+    case STORE_CMD_CLEAR_PINS:
+        return db_clear_pins(store->db);
     case STORE_CMD_LOAD_PAGE:
         store_load_page(store, cmd->data.page.page);
         store_deliver_page(store, cmd->data.page.page);
@@ -979,6 +1014,63 @@ ErrCode store_request_threads_list(Store *store, uint32_t request_id, uint64_t s
     page->self_user_id = self_user_id;
     page->limit = limit;
     return store_push(store, &cmd);
+}
+
+ErrCode store_set_pin(Store *store, const DbPin *pin, bool is_pinned) {
+    if (store == NULL || pin == NULL || pin->channel_id == 0 || pin->message_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_SET_PIN;
+    cmd.data.pin.pin = *pin;
+    cmd.data.pin.is_pinned = is_pinned;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_clear_pins(Store *store) {
+    if (store == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_CLEAR_PINS;
+    return store_push(store, &cmd);
+}
+
+static ErrCode store_push_page(Store *store, const StorePage *request) {
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_LOAD_PAGE;
+    cmd.data.page.page = calloc(1, sizeof(StorePage));
+    if (cmd.data.page.page == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    *cmd.data.page.page = *request;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_request_pins(Store *store, uint32_t request_id, uint64_t channel_id, uint32_t limit) {
+    if (store == NULL || channel_id == 0 || limit == 0 || limit > STORE_MAX_PAGE_ROWS) {
+        return ERR_INVALID_ARG;
+    }
+    StorePage request = {0};
+    request.request_id = request_id;
+    request.is_pins = true;
+    request.channel_id = channel_id;
+    request.limit = limit;
+    return store_push_page(store, &request);
+}
+
+ErrCode store_set_read_cursor(Store *store, uint32_t request_id, uint64_t channel_id, uint64_t last_read_id,
+                              uint64_t self_user_id) {
+    if (store == NULL || channel_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    StorePage request = {0};
+    request.request_id = request_id;
+    request.is_read_cursor = true;
+    request.channel_id = channel_id;
+    request.last_read_id = last_read_id;
+    request.self_user_id = self_user_id;
+    return store_push_page(store, &request);
 }
 
 ErrCode store_follow_thread(Store *store, uint64_t channel_id, uint64_t parent_id, bool follow) {

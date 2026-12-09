@@ -71,6 +71,17 @@
 #define HUB_MAX_LISTED_INVITES     100u
 #define HUB_BOOTSTRAP_INVITE_TTL_MS (7ll * 24 * 60 * 60 * 1000)
 #define HUB_MAINTENANCE_INTERVAL_MS 60000ll
+// Messaging productivity (Part 14A). Pins per channel are capped so the
+// bootstrap and the client's pin panel stay bounded. Typing indicators are
+// ephemeral: at most one per connection per interval, extra ones are dropped
+// silently (never an error, never stored). Read cursors get their own small
+// per-connection bucket (clients coalesce them to about one a second).
+#define HUB_MAX_PINS_PER_CHANNEL   100u
+#define HUB_TYPING_INTERVAL_MS     2000ll
+#define HUB_READ_CURSOR_BURST      10u
+#define HUB_READ_CURSOR_PER_SECOND 2u
+// Rows fetched per database call while bootstrapping pins / read cursors.
+#define HUB_BOOT_ROW_BATCH         32u
 // Admin HTTP listener (/healthz, /metrics): a handful of short-lived
 // connections with fixed buffers and a hard deadline (no slowloris).
 #define HUB_ADMIN_MAX_CONNS        8u
@@ -173,6 +184,8 @@ typedef enum {
     BOOT_SENDER_KEYS,
     BOOT_CHANNELS,    // Channels this user belongs to.
     BOOT_MEMBERS,     // Members of those channels.
+    BOOT_PINS,        // Pinned messages of those channels (Part 14A).
+    BOOT_READ_CURSORS, // Own read cursors, plus members' shared ones (Part 14A).
     BOOT_EMOTES,      // Custom emotes (hub-wide).
     BOOT_DONE,
 } BootPhase;
@@ -203,6 +216,10 @@ typedef struct {
     uint32_t boot_i;
     uint32_t boot_j;
     uint64_t boot_sender_key_row;  // BOOT_SENDER_KEYS cursor (mailbox row id).
+    uint64_t boot_after_id;  // BOOT_PINS / BOOT_READ_CURSORS cursor within boot_i's channel.
+    // Part 14A: per-connection limits for ephemeral and cursor traffic.
+    int64_t last_typing_ms;   // Monotonic; 0 = never.
+    TokenBucket read_cursor_bucket;
     // Bit i: this connection finished SYNC for channels[i] and now receives
     // live messages for it. Until then live messages are held back, so every
     // client sees each channel's ids strictly increasing (see docs).
@@ -336,6 +353,16 @@ void hub_boot_sender_keys(Hub *hub, HubConn *conn);
 void hub_send_to_user(Hub *hub, int32_t user_index, const Packet *p);
 // Sends to every authenticated chat connection of the channel's members.
 void hub_send_to_members(Hub *hub, int32_t channel_index, const Packet *p);
+
+// --- Pins, typing and read cursors (hub_productivity.c, Part 14A) ---
+ErrCode hub_handle_pin_set(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_typing(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_read_cursor(Hub *hub, HubConn *conn, const Packet *packet);
+// Bootstrap phases BOOT_PINS and BOOT_READ_CURSORS.
+void hub_boot_pins(Hub *hub, HubConn *conn);
+void hub_boot_read_cursors(Hub *hub, HubConn *conn);
+// Starts a connection's read-cursor bucket full.
+void hub_productivity_init_conn(HubConn *conn, int64_t now_ms);
 
 // --- Emotes and reactions (hub_emoji.c) ---
 ErrCode hub_load_emotes(Hub *hub);

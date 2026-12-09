@@ -415,6 +415,21 @@ static int main_min_wait_ms(int current, int candidate) {
     return current;
 }
 
+// Part 14A: milliseconds until the soonest typing expiry or read-cursor
+// flush in any workspace; -1 (block forever) when there is none, so an idle
+// window still costs 0% CPU.
+static int main_prod_wait_ms(const MainCtx *m) {
+    int64_t due = workspaces_next_deadline_ms(&m->workspaces);
+    if (due < 0) {
+        return -1;
+    }
+    int64_t left = due - (int64_t)SDL_GetTicks();
+    if (left <= 0) {
+        return 0;
+    }
+    return (left > 60000) ? 60000 : (int)left;
+}
+
 static void main_run_loop(MainCtx *m) {
     m->last_frame_ns = SDL_GetTicksNS();
     while (!workspaces_should_quit(&m->workspaces)) {
@@ -437,6 +452,7 @@ static void main_run_loop(MainCtx *m) {
         if (m->has_glyph_backlog) {
             wait_ms = main_min_wait_ms(wait_ms, GLYPH_BACKLOG_WAIT_MS);
         }
+        wait_ms = main_min_wait_ms(wait_ms, main_prod_wait_ms(m));
         bool is_drag_scrolling = main_update_drag(m);
         if (is_drag_scrolling) {
             wait_ms = main_min_wait_ms(wait_ms, DRAG_SCROLL_WAIT_MS);
@@ -456,6 +472,7 @@ static void main_run_loop(MainCtx *m) {
         // to see g_wake_pending == false and push a fresh SDL_PushEvent.
         atomic_store(&g_wake_pending, false);
         workspaces_drain(&m->workspaces);
+        workspaces_tick(&m->workspaces, (int64_t)SDL_GetTicks());
         workspaces_update(&m->workspaces, &m->frame);  // Rail clicks, "+", new sign-ins.
         m->app = workspaces_active(&m->workspaces);
         bool is_animation_due = m->has_glyph_backlog || SDL_GetTicks() >= emote_due_ms ||
@@ -503,6 +520,11 @@ static ErrCode main_init(MainCtx *m, AppConfig *config) {
         return (err != ERR_OK) ? err : ERR_IO;
     }
     workspaces_update(&m->workspaces, &m->frame);  // The rail, before the first frame.
+    if (config->open_link[0] != '\0') {
+        // Part 14A: a clack:// permalink from the command line / URL handler.
+        workspaces_open_link(&m->workspaces, str_from_cstr(config->open_link), &m->frame);
+        m->app = workspaces_active(&m->workspaces);
+    }
     if (config->screenshot_path != NULL) {
         m->screenshot_at_ms = SDL_GetTicks() + SCREENSHOT_DELAY_MS;
     }

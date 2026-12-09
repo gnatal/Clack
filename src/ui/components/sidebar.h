@@ -8,6 +8,7 @@
 // badges, a "+" button each), and our profile at the bottom.
 // Rows of both lists use CLAY_IDI(SIDEBAR_ROW_ID, Directory index).
 #define SIDEBAR_THREADS_ID      "SidebarThreads" // Opens the Threads inbox view (Part 12).
+#define SIDEBAR_UNREADS_ID      "SidebarUnreads" // Part 14A: show only channels with unreads.
 #define SIDEBAR_ROW_ID          "ChannelRow"
 #define SIDEBAR_NEW_CHANNEL_ID  "NewChannelButton"
 #define SIDEBAR_NEW_DM_ID       "NewDmButton"

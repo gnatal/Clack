@@ -1,0 +1,21 @@
+# Clack desktop entry with clack:// URL scheme registration (Part 14A).
+#
+# Install for the current user:
+#   install -Dm644 clack.desktop ~/.local/share/applications/clack.desktop
+#   update-desktop-database ~/.local/share/applications
+#   xdg-mime default clack.desktop x-scheme-handler/clack
+#
+# %u passes a single link as a bare clack:// argument. Clack validates it
+# strictly and opens it only in a workspace already set up on this machine
+# whose pinned hub fingerprint matches. It never connects to a new hub or
+# sends anything because of a link.
+[Desktop Entry]
+Type=Application
+Name=Clack
+GenericName=Chat
+Comment=Lightweight native chat client
+Exec=clack %u
+Terminal=false
+Categories=Network;Chat;InstantMessaging;
+MimeType=x-scheme-handler/clack;
+StartupNotify=true

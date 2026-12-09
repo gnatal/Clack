@@ -418,6 +418,23 @@ ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_pay
         hdr.channel_id = packet->data.sender_key.channel_id;
         hdr.flags |= (uint8_t)PROTO_FLAG_E2EE;
         break;
+    case PACKET_PIN_SET:
+        hdr.channel_id = packet->data.pin_set.channel_id;
+        hdr.message_id = packet->data.pin_set.message_id;
+        break;
+    case PACKET_PIN_UPDATE:
+        hdr.channel_id = packet->data.pin_update.channel_id;
+        hdr.message_id = packet->data.pin_update.message_id;
+        break;
+    case PACKET_TYPING:
+        // Ephemeral: relays must never persist it (v13).
+        hdr.channel_id = packet->data.typing.channel_id;
+        hdr.flags |= (uint8_t)PROTO_FLAG_EPHEMERAL;
+        break;
+    case PACKET_READ_CURSOR:
+        hdr.channel_id = packet->data.read_cursor.channel_id;
+        hdr.message_id = packet->data.read_cursor.last_read_message_id;
+        break;
     case PACKET_AUTH:
     case PACKET_CREATE_CHANNEL:
     case PACKET_BLOB_PUT:
@@ -827,6 +844,24 @@ static bool proto_workspace_packet_is_encodable(const Packet *p) {
     }
 }
 
+// Part 14A (v13) pin, typing and read-cursor packets. TYPING and READ_CURSOR
+// travel both ways: a non-zero user_id selects the server->client layout.
+static bool proto_productivity_packet_is_encodable(const Packet *p) {
+    switch (p->type) {
+    case PACKET_PIN_SET:
+        return p->data.pin_set.channel_id != 0 && p->data.pin_set.message_id != 0;
+    case PACKET_PIN_UPDATE:
+        return p->data.pin_update.channel_id != 0 && p->data.pin_update.message_id != 0 &&
+               p->data.pin_update.pinned_by != 0 && p->data.pin_update.pinned_at_ms >= 0;
+    case PACKET_TYPING:
+        return p->data.typing.channel_id != 0;
+    case PACKET_READ_CURSOR:
+        return p->data.read_cursor.channel_id != 0 && p->data.read_cursor.read_at_ms >= 0;
+    default:
+        return false;
+    }
+}
+
 // Checks the semantic rules (valid names, non-zero ids, text bounds) before
 // anything is written, so we never emit a packet our own decoder would reject.
 static bool proto_packet_is_encodable(const Packet *p) {
@@ -923,6 +958,11 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_INVITE_LINK:
     case PACKET_INVITE_LINK_LIST_DONE:
         return proto_workspace_packet_is_encodable(p);
+    case PACKET_PIN_SET:
+    case PACKET_PIN_UPDATE:
+    case PACKET_TYPING:
+    case PACKET_READ_CURSOR:
+        return proto_productivity_packet_is_encodable(p);
     }
     return false;
 }
@@ -1224,6 +1264,41 @@ static void proto_write_workspace_body(Writer *w, const Packet *p) {
     }
 }
 
+static void proto_write_productivity_body(Writer *w, const Packet *p) {
+    switch (p->type) {
+    case PACKET_PIN_SET:
+        writer_u64(w, p->data.pin_set.channel_id);
+        writer_u64(w, p->data.pin_set.message_id);
+        writer_u8(w, p->data.pin_set.is_pinned ? 1u : 0u);
+        break;
+    case PACKET_PIN_UPDATE:
+        writer_u64(w, p->data.pin_update.channel_id);
+        writer_u64(w, p->data.pin_update.message_id);
+        writer_u64(w, p->data.pin_update.pinned_by);
+        writer_u64(w, (uint64_t)p->data.pin_update.pinned_at_ms);
+        writer_u8(w, p->data.pin_update.is_pinned ? 1u : 0u);
+        break;
+    case PACKET_TYPING:
+        writer_u64(w, p->data.typing.channel_id);
+        if (p->data.typing.user_id != 0) {
+            writer_u64(w, p->data.typing.user_id);
+        }
+        break;
+    case PACKET_READ_CURSOR:
+        writer_u64(w, p->data.read_cursor.channel_id);
+        writer_u64(w, p->data.read_cursor.last_read_message_id);
+        if (p->data.read_cursor.user_id != 0) {
+            writer_u64(w, p->data.read_cursor.user_id);
+            writer_u64(w, (uint64_t)p->data.read_cursor.read_at_ms);
+        } else {
+            writer_u8(w, p->data.read_cursor.share_receipt ? 1u : 0u);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 static void proto_write_body(Writer *w, const Packet *p) {
     switch (p->type) {
     case PACKET_AUTH:
@@ -1379,6 +1454,12 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_INVITE_LINK_LIST_DONE:
         proto_write_workspace_body(w, p);
         break;
+    case PACKET_PIN_SET:
+    case PACKET_PIN_UPDATE:
+    case PACKET_TYPING:
+    case PACKET_READ_CURSOR:
+        proto_write_productivity_body(w, p);
+        break;
     }
 }
 
@@ -1523,8 +1604,12 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_INVITE_LINK_LIST;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_INVITE_LINK_LIST_DONE;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_READ_CURSOR;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_PIN_UPDATE;
+    // v13: TYPING and READ_CURSOR are the only opcodes valid in both directions.
+    if (type == (uint8_t)PACKET_TYPING || type == (uint8_t)PACKET_READ_CURSOR) {
+        return true;
+    }
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
 }
 
@@ -1846,6 +1931,18 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
     case PACKET_INVITE_LINK_LIST:
         ok = true;  // No body.
         break;
+    case PACKET_PIN_SET:
+        ok = reader_id(r, &p->data.pin_set.channel_id) && reader_id(r, &p->data.pin_set.message_id) &&
+             reader_bool(r, &p->data.pin_set.is_pinned);
+        break;
+    case PACKET_TYPING:
+        ok = reader_id(r, &p->data.typing.channel_id);
+        break;
+    case PACKET_READ_CURSOR:
+        ok = reader_id(r, &p->data.read_cursor.channel_id) &&
+             reader_u64(r, &p->data.read_cursor.last_read_message_id) &&
+             reader_bool(r, &p->data.read_cursor.share_receipt);
+        break;
     default:
         break;
     }
@@ -2054,6 +2151,36 @@ static bool reader_call_to_client(Reader *r, Packet *p) {
     }
 }
 
+// Hub timestamps are non-negative i64 carried as u64.
+static bool reader_time_ms(Reader *r, int64_t *out) {
+    uint64_t raw = 0;
+    if (!reader_u64(r, &raw) || raw > (uint64_t)INT64_MAX) {
+        return false;
+    }
+    *out = (int64_t)raw;
+    return true;
+}
+
+// v13 server->client pins, typing and read cursors.
+static bool reader_productivity_to_client(Reader *r, Packet *p) {
+    switch (p->type) {
+    case PACKET_PIN_UPDATE:
+        return reader_id(r, &p->data.pin_update.channel_id) && reader_id(r, &p->data.pin_update.message_id) &&
+               reader_id(r, &p->data.pin_update.pinned_by) &&
+               reader_time_ms(r, &p->data.pin_update.pinned_at_ms) &&
+               reader_bool(r, &p->data.pin_update.is_pinned);
+    case PACKET_TYPING:
+        return reader_id(r, &p->data.typing.channel_id) && reader_id(r, &p->data.typing.user_id);
+    case PACKET_READ_CURSOR:
+        return reader_id(r, &p->data.read_cursor.channel_id) &&
+               reader_u64(r, &p->data.read_cursor.last_read_message_id) &&
+               reader_id(r, &p->data.read_cursor.user_id) &&
+               reader_time_ms(r, &p->data.read_cursor.read_at_ms);
+    default:
+        return false;
+    }
+}
+
 static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
     bool ok = false;
     switch (p->type) {
@@ -2170,6 +2297,11 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
         break;
     case PACKET_INVITE_LINK_LIST_DONE:
         ok = reader_u32(r, &p->data.invite_link_list_done.count);
+        break;
+    case PACKET_PIN_UPDATE:
+    case PACKET_TYPING:
+    case PACKET_READ_CURSOR:
+        ok = reader_productivity_to_client(r, p);
         break;
     default:
         break;

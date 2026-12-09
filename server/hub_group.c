@@ -33,6 +33,9 @@ static ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_i
     HubChannel *channel = &hub->channels[channel_index];
     HubUser *user = &hub->users[user_index];
     ErrCode err = sdb_remove_member(hub->db, channel->id, user->id);
+    if (err == ERR_OK) {
+        err = sdb_delete_member_cursor(hub->db, channel->id, user->id);  // Part 14A.
+    }
     if (err != ERR_OK) {
         return err;
     }

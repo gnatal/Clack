@@ -263,6 +263,19 @@ void app_prefs_toggle_reduced_motion(AppState *state) {
     state->needs_redraw = true;
 }
 
+// Part 14A: turning receipts on shares our cursor from the next read on;
+// turning them off stops sharing at once (the hub keeps our cursor private
+// from then on) and hides other people's.
+void app_prefs_toggle_read_receipts(AppState *state) {
+    state->prefs.read_receipts = !state->prefs.read_receipts;
+    mw_invalidate_heights(&state->window);
+    app_prefs_save_disk(state);
+    if (state->active_channel_id != 0) {
+        app_prod_queue_cursor(state, state->active_channel_id);
+    }
+    state->needs_redraw = true;
+}
+
 void app_prefs_toggle_link_unfurling(AppState *state) {
     state->prefs.link_unfurling = !state->prefs.link_unfurling;
     mw_invalidate_heights(&state->window);

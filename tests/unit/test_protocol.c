@@ -947,6 +947,151 @@ static void test_decode_random_garbage(void) {
     fprintf(stderr, "    garbage packets accepted as valid: %d (expected ~0)\n", accepted);
 }
 
+// --- Part 14A (v13): pins, typing, read cursors -----------------------------
+
+static size_t encode_len(const Packet *p, uint8_t *buf, size_t cap) {
+    size_t len = 0;
+    return (proto_packet_encode(p, buf, cap, &len) == ERR_OK) ? len : 0u;
+}
+
+static void test_v13_packets_roundtrip(void) {
+    uint8_t buf[256];
+    Packet in = {0};
+    Packet out = {0};
+    in.type = PACKET_PIN_SET;
+    in.data.pin_set.channel_id = 7;
+    in.data.pin_set.message_id = 99;
+    in.data.pin_set.is_pinned = true;
+    CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.pin_set.channel_id == 7 && out.data.pin_set.message_id == 99 && out.data.pin_set.is_pinned);
+
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_PIN_UPDATE;
+    in.data.pin_update.channel_id = 7;
+    in.data.pin_update.message_id = 99;
+    in.data.pin_update.pinned_by = 3;
+    in.data.pin_update.pinned_at_ms = 1700000000000;
+    in.data.pin_update.is_pinned = false;
+    CHECK(roundtrip(&in, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.pin_update.pinned_by == 3 && out.data.pin_update.pinned_at_ms == 1700000000000 &&
+          !out.data.pin_update.is_pinned);
+
+    // TYPING: the to-server form has no user; the to-client form names one.
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_TYPING;
+    in.data.typing.channel_id = 7;
+    CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.typing.channel_id == 7 && out.data.typing.user_id == 0);
+    in.data.typing.user_id = 5;
+    CHECK(roundtrip(&in, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.typing.user_id == 5);
+
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_READ_CURSOR;
+    in.data.read_cursor.channel_id = 7;
+    in.data.read_cursor.last_read_message_id = 0;  // Nothing read is legal.
+    in.data.read_cursor.share_receipt = true;
+    CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.read_cursor.share_receipt && out.data.read_cursor.last_read_message_id == 0);
+    in.data.read_cursor.last_read_message_id = 42;
+    in.data.read_cursor.user_id = 5;
+    in.data.read_cursor.read_at_ms = 123;
+    CHECK(roundtrip(&in, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.read_cursor.user_id == 5 && out.data.read_cursor.read_at_ms == 123 &&
+          out.data.read_cursor.last_read_message_id == 42);
+}
+
+static void test_v13_typing_is_ephemeral(void) {
+    Packet p = {0};
+    p.type = PACKET_TYPING;
+    p.data.typing.channel_id = 9;
+    ProtoFrameHeader hdr = proto_packet_frame_header(&p, 10, PROTO_FLAG_NONE);
+    CHECK((hdr.flags & PROTO_FLAG_EPHEMERAL) != 0 && hdr.channel_id == 9);
+    p.type = PACKET_PIN_SET;
+    p.data.pin_set.channel_id = 9;
+    p.data.pin_set.message_id = 4;
+    hdr = proto_packet_frame_header(&p, 10, PROTO_FLAG_NONE);
+    CHECK((hdr.flags & PROTO_FLAG_EPHEMERAL) == 0 && hdr.message_id == 4);
+}
+
+static void test_v13_direction_rejection(void) {
+    uint8_t buf[256];
+    Packet in = {0};
+    Packet out = {0};
+    in.type = PACKET_PIN_SET;
+    in.data.pin_set.channel_id = 1;
+    in.data.pin_set.message_id = 2;
+    size_t len = encode_len(&in, buf, sizeof(buf));
+    CHECK(len > 0 && proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
+
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_PIN_UPDATE;
+    in.data.pin_update.channel_id = 1;
+    in.data.pin_update.message_id = 2;
+    in.data.pin_update.pinned_by = 3;
+    len = encode_len(&in, buf, sizeof(buf));
+    CHECK(len > 0 && proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+
+    // A to-client TYPING (with user) is too long for the server, and the
+    // to-server form is too short for a client.
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_TYPING;
+    in.data.typing.channel_id = 1;
+    in.data.typing.user_id = 2;
+    len = encode_len(&in, buf, sizeof(buf));
+    CHECK(len > 0 && proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+    in.data.typing.user_id = 0;
+    len = encode_len(&in, buf, sizeof(buf));
+    CHECK(len > 0 && proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
+
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_READ_CURSOR;
+    in.data.read_cursor.channel_id = 1;
+    len = encode_len(&in, buf, sizeof(buf));
+    CHECK(len > 0 && proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
+}
+
+static void test_v13_truncation_and_bad_fields(void) {
+    uint8_t buf[256];
+    Packet in = {0};
+    Packet out = {0};
+    in.type = PACKET_PIN_UPDATE;
+    in.data.pin_update.channel_id = 1;
+    in.data.pin_update.message_id = 2;
+    in.data.pin_update.pinned_by = 3;
+    in.data.pin_update.pinned_at_ms = 4;
+    size_t len = encode_len(&in, buf, sizeof(buf));
+    CHECK(len > 0);
+    for (size_t cut = 1; cut < len; cut++) {
+        CHECK(proto_packet_decode(bytes_make(buf, cut), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
+    }
+    // Trailing junk.
+    buf[len] = 0;
+    CHECK(proto_packet_decode(bytes_make(buf, len + 1), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
+    // Bool other than 0/1.
+    buf[len - 1] = 2;
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
+    // Timestamp past INT64_MAX (overflow): bytes 25..32 hold pinned_at_ms.
+    buf[len - 1] = 1;
+    memset(&buf[25], 0xFF, 8);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
+
+    // Zero ids are refused both ways.
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_PIN_SET;
+    in.data.pin_set.channel_id = 1;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
+    uint8_t zero_msg[18] = {(uint8_t)PACKET_PIN_SET, 0, 0, 0, 0, 0, 0, 0, 1};
+    CHECK(proto_packet_decode(bytes_make(zero_msg, sizeof(zero_msg)), PROTO_DIR_TO_SERVER, &out) ==
+          ERR_MALFORMED_PACKET);
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_TYPING;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
+    // Buffer too small.
+    in.data.typing.channel_id = 1;
+    CHECK(proto_packet_encode(&in, buf, 4, &len) == ERR_BUFFER_TOO_SMALL);
+}
+
 int main(void) {
     if (sodium_init() < 0) {
         return 1;
@@ -977,5 +1122,9 @@ int main(void) {
     RUN_TEST(test_group_packets_roundtrip);
     RUN_TEST(test_group_packets_reject_bad_fields);
     RUN_TEST(test_decode_random_garbage);
+    RUN_TEST(test_v13_packets_roundtrip);
+    RUN_TEST(test_v13_typing_is_ephemeral);
+    RUN_TEST(test_v13_direction_rejection);
+    RUN_TEST(test_v13_truncation_and_bad_fields);
     return test_finish("protocol");
 }

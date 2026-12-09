@@ -18,8 +18,10 @@
 #include "ui/components/avatar.h"
 #include "ui/components/icon.h"
 #include "ui/components/media_controls.h"
+#include "ui/receipts.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
+#include "ui/unread.h"
 #include "ui/view.h"
 #include "ui/virtual_list.h"
 
@@ -69,6 +71,16 @@ typedef struct {
 } FeedLastLayout;
 
 static FeedLastLayout g_last = {0};
+static bool g_show_jump_pill = false;
+
+// Part 14A: per-frame markers computed once in chat_feed_rows.
+#define FEED_SEEN_MAX_NAMES 4u
+typedef struct {
+    size_t divider;      // Row the "New messages" divider sits above (UNREAD_NO_DIVIDER: none).
+    size_t seen_row;     // Row that shows "Seen by" (SIZE_MAX: none).
+    StrSlice seen_text;
+    bool show_jump_pill; // The first unread row is above the viewport.
+} FeedMarks;
 
 // ===========================================================================
 // Geometry
@@ -490,7 +502,7 @@ static void chat_feed_action_btn(Clay_ElementId id, const char *label, bool is_d
 
 // Shown over the row's top-right corner while hovered. Floats so row height
 // never changes on hover. Includes Reply, + React, and for own messages Edit & Delete.
-static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_reply) {
+static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_reply, bool is_pinned) {
     CLAY({
         .layout = {
             .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)},
@@ -514,6 +526,9 @@ static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_repl
             chat_feed_action_btn(CLAY_IDI(CHAT_FEED_REPLY_ID, index), "Reply", false);
         }
         chat_feed_action_btn(CLAY_IDI(CHAT_FEED_ADD_REACTION_ID, index), "+ React", false);
+        chat_feed_action_btn(CLAY_IDI(CHAT_FEED_PIN_ID, index), is_pinned ? "Unpin" : "Pin", false);
+        chat_feed_action_btn(CLAY_IDI(CHAT_FEED_MARK_UNREAD_ID, index), "Mark unread", false);
+        chat_feed_action_btn(CLAY_IDI(CHAT_FEED_COPY_LINK_ID, index), "Copy link", false);
         if (is_own) {
             chat_feed_action_btn(CLAY_IDI(CHAT_FEED_EDIT_ID, index), "Edit", false);
             chat_feed_action_btn(CLAY_IDI(CHAT_FEED_DELETE_ID, index), "Delete", true);
@@ -589,7 +604,24 @@ static void chat_feed_thread_bar(uint32_t index, uint32_t reply_count, Arena *fr
 // Message rows
 // ===========================================================================
 
-static void chat_feed_message_row(const AppState *state, size_t index, float width, Arena *frame) {
+// The red "New messages" line above the first unread message.
+static void chat_feed_unread_divider(void) {
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(18)},
+                     .childGap = 8,
+                     .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1)}},
+              .backgroundColor = THEME_STATUS_ERROR}) {}
+        CLAY_TEXT(CLAY_STRING("New messages"), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_STATUS_ERROR,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
+    }
+}
+
+static void chat_feed_message_row(const AppState *state, size_t index, float width, const FeedMarks *marks,
+                                  Arena *frame) {
     const ChatMessage *msg = &state->window.items[index];
     const ChatMessage *prev = (index > 0) ? &state->window.items[index - 1] : NULL;
     bool has_header = chat_feed_starts_group(prev, msg);
@@ -611,6 +643,9 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         bool is_hovered = Clay_Hovered();
+        if (index == marks->divider) {
+            chat_feed_unread_divider();
+        }
         if (has_header) {
             chat_feed_header(state, msg, frame);
         }
@@ -652,12 +687,16 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
         if (msg->reaction_count > 0) {
             chat_feed_reactions(state, msg, (uint32_t)index, width, frame);
         }
+        if (index == marks->seen_row) {
+            CLAY_TEXT(clay_str(marks->seen_text), chat_feed_small_text(THEME_TEXT_DIM));
+        }
         bool is_reacting_here = state->is_picker_open && state->picker_message_id == msg->id;
         if ((is_hovered || is_reacting_here) && state->modal == MODAL_NONE &&
             msg->delivery == MSG_DELIVERY_CONFIRMED && !msg->is_deleted) {
             bool is_own = msg->author_id == state->self_user_id;
             bool allow_reply = msg->parent_id == 0;
-            chat_feed_hover_actions((uint32_t)index, is_own, allow_reply);
+            bool is_pinned = pins_contains(&state->prod.pins, state->active_channel_id, msg->id);
+            chat_feed_hover_actions((uint32_t)index, is_own, allow_reply, is_pinned);
         }
     }
 }
@@ -692,6 +731,74 @@ static void chat_feed_empty_state(const AppState *state, Arena *frame) {
     }
 }
 
+// "Seen by Alice, Bob" under our newest message, when read receipts are on.
+static void chat_feed_seen_by(const AppState *state, FeedMarks *marks, Arena *frame) {
+    const MessageWindow *window = &state->window;
+    if (!state->prefs.read_receipts || window->has_newer) {
+        return;
+    }
+    size_t row = window->count;
+    while (row > 0 && (window->items[row - 1u].author_id != state->self_user_id ||
+                       mw_id_is_pending(window->items[row - 1u].id))) {
+        row--;
+    }
+    if (row == 0) {
+        return;
+    }
+    uint64_t ids[FEED_SEEN_MAX_NAMES + 1u];
+    uint32_t n = receipts_seen_by(&state->prod.receipts, state->active_channel_id, window->items[row - 1u].id,
+                                  state->self_user_id, ids, FEED_SEEN_MAX_NAMES + 1u);
+    if (n == 0) {
+        return;
+    }
+    StrSlice text = str_from_cstr("Seen by");
+    for (uint32_t i = 0; i < n && i < FEED_SEEN_MAX_NAMES; i++) {
+        const char *name = dir_user_label(dir_find_user(&state->dir, ids[i]));
+        text = ui_frame_format(frame, "%.*s%s %s", (int)text.len, text.ptr, i == 0 ? "" : ",", name);
+    }
+    if (n > FEED_SEEN_MAX_NAMES) {
+        text = ui_frame_format(frame, "%.*s and others", (int)text.len, text.ptr);
+    }
+    marks->seen_row = row - 1u;
+    marks->seen_text = text;
+}
+
+static FeedMarks chat_feed_marks(const AppState *state, const float *heights, float scroll, Arena *frame) {
+    FeedMarks marks = {.divider = UNREAD_NO_DIVIDER, .seen_row = SIZE_MAX};
+    const MessageWindow *window = &state->window;
+    if (state->prod.has_divider) {
+        marks.divider = unread_divider_index(window, state->prod.divider_read_id, state->self_user_id);
+        if (marks.divider != UNREAD_NO_DIVIDER) {
+            float bottom = virtual_list_offset_of(heights, window->count, marks.divider) + heights[marks.divider];
+            marks.show_jump_pill = bottom < scroll - FEED_PAD;
+        } else {
+            // Unread messages exist above the loaded slice.
+            marks.show_jump_pill = window->has_older && state->prod.divider_read_id + 1u < mw_first_id(window);
+        }
+    }
+    chat_feed_seen_by(state, &marks, frame);
+    return marks;
+}
+
+static void chat_feed_jump_pill(void) {
+    CLAY({
+        .id = CLAY_ID(CHAT_FEED_JUMP_UNREAD_ID),
+        .layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(26)},
+                   .padding = {12, 12, 0, 0},
+                   .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+        .backgroundColor = Clay_Hovered() ? THEME_BUTTON_HOVER : THEME_STATUS_ERROR,
+        .cornerRadius = CLAY_CORNER_RADIUS(13),
+        .floating = {
+            .attachTo = CLAY_ATTACH_TO_PARENT,
+            .attachPoints = {.element = CLAY_ATTACH_POINT_CENTER_TOP, .parent = CLAY_ATTACH_POINT_CENTER_TOP},
+            .offset = {0.0f, 8.0f},
+            .zIndex = 3,
+        },
+    }) {
+        CLAY_TEXT(CLAY_STRING("Jump to first unread"), chat_feed_small_text(THEME_TEXT_ON_ACCENT));
+    }
+}
+
 // Lays out only the visible band of rows between two spacers.
 static void chat_feed_rows(const AppState *state, Arena *frame) {
     const MessageWindow *window = &state->window;
@@ -709,9 +816,11 @@ static void chat_feed_rows(const AppState *state, Arena *frame) {
     }
     VirtualRange range = virtual_list_range(heights, window->count, scroll - FEED_PAD, viewport,
                                             FEED_OVERSCAN);
+    FeedMarks marks = chat_feed_marks(state, heights, scroll, frame);
+    g_show_jump_pill = marks.show_jump_pill;
     chat_feed_spacer(range.top_pad);
     for (size_t i = range.first; i < range.end; i++) {
-        chat_feed_message_row(state, i, width, frame);
+        chat_feed_message_row(state, i, width, &marks, frame);
     }
     chat_feed_spacer(range.bottom_pad);
     g_last = (FeedLastLayout){range.first, range.end, window->count, heights};
@@ -719,19 +828,26 @@ static void chat_feed_rows(const AppState *state, Arena *frame) {
 
 void chat_feed_layout(const AppState *state, Arena *frame) {
     g_last = (FeedLastLayout){0};
-    CLAY({
-        .id = CLAY_ID(CHAT_FEED_ID),
-        .layout = {
-            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)},
-            .layoutDirection = CLAY_TOP_TO_BOTTOM,
-            .padding = {THEME_PAD_M, THEME_PAD_M, THEME_PAD_M, THEME_PAD_M},
-        },
-        .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()},
-    }) {
-        if (state->window.count == 0) {
-            chat_feed_empty_state(state, frame);
-        } else {
-            chat_feed_rows(state, frame);
+    g_show_jump_pill = false;
+    // A still outer box: the jump pill floats over it, not over the scrolled content.
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {
+        CLAY({
+            .id = CLAY_ID(CHAT_FEED_ID),
+            .layout = {
+                .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)},
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .padding = {THEME_PAD_M, THEME_PAD_M, THEME_PAD_M, THEME_PAD_M},
+            },
+            .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()},
+        }) {
+            if (state->window.count == 0) {
+                chat_feed_empty_state(state, frame);
+            } else {
+                chat_feed_rows(state, frame);
+            }
+        }
+        if (g_show_jump_pill) {
+            chat_feed_jump_pill();
         }
     }
 }

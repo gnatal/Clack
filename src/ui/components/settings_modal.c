@@ -252,6 +252,32 @@ static void settings_choice_button(const char *id_prefix, uint32_t index, const 
     }
 }
 
+// Part 14A: opt-in read receipts (off by default).
+static void settings_read_receipts_toggle(const AppState *state) {
+    bool is_on = state->prefs.read_receipts;
+    CLAY({
+        .id = CLAY_ID(SETTINGS_READ_RECEIPTS_ID),
+        .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                   .padding = {12, 12, 10, 10},
+                   .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                   .childGap = 3},
+        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (is_on ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = is_on ? THEME_FOCUS_BORDER : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        const char *label = is_on ? "[ON] Send & show read receipts (Seen by)"
+                                  : "[OFF] Send & show read receipts (Seen by)";
+        CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = is_on ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+        }));
+        settings_small(str_from_cstr("When on, channel members can see how far you have read, and you see "
+                                     "\"Seen by\" under your messages. Off: your read position stays private."),
+                       is_on ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT_DIM);
+    }
+}
+
 static void settings_tab_display(const AppState *state, Arena *frame) {
     settings_heading("Display & Accessibility");
     settings_small(str_from_cstr("Adjust text scale, message density, and motion preferences. "
@@ -349,6 +375,7 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
                                      "with no cookies and strict private-IP blocking."),
                        unfurl ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT_DIM);
     }
+    settings_read_receipts_toggle(state);
 }
 
 static void settings_avatar_preview(const AppState *state, Arena *frame) {

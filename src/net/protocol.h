@@ -12,6 +12,8 @@
 #include "core/ringbuf.h"
 #include "core/str.h"
 
+// Wire protocol v13 (Part 14A) adds channel pins, ephemeral typing
+// indicators and read cursors (documentation/protocol_v13.md).
 // Wire protocol v12 (Part 13) adds workspace metadata, invite links and an
 // invite code on REGISTER (documentation/protocol_v12.md). It builds on
 // wire protocol v8 (Part 7 / wire protocol v2): extends v7 with packed 24-byte
@@ -23,7 +25,7 @@
 // Frame headers are little-endian via explicit alignment-safe readers; packet
 // bodies preserve big-endian encoding.
 
-#define PROTO_VERSION              12u
+#define PROTO_VERSION              13u
 #define PROTO_RELAY_TOKEN_BYTES    16u
 #define PROTO_FRAME_HEADER_BYTES   24u
 #define PROTO_MAX_E2EE_BYTES       16384u
@@ -132,6 +134,11 @@ typedef enum {
     PACKET_INVITE_LINK_CREATE = 0x19, // Create a workspace invite code (v12).
     PACKET_INVITE_LINK_REVOKE = 0x1A, // Revoke an invite you created (v12).
     PACKET_INVITE_LINK_LIST   = 0x1B, // List the invites you created (v12).
+    PACKET_PIN_SET            = 0x1C, // Pin or unpin a message in a channel (v13).
+    // TYPING and READ_CURSOR travel both ways (v13): the server->client form
+    // adds the user it is about. TYPING always carries PROTO_FLAG_EPHEMERAL.
+    PACKET_TYPING             = 0x1D, // Someone is typing in a channel (v13).
+    PACKET_READ_CURSOR        = 0x1E, // Read watermark of a (user, channel) (v13).
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -159,6 +166,7 @@ typedef enum {
     PACKET_WORKSPACE_INFO  = 0x58,  // Workspace name, policy, features; sent once secured (v12).
     PACKET_INVITE_LINK     = 0x59,  // One invite (created: carries its code once; listed: never) (v12).
     PACKET_INVITE_LINK_LIST_DONE = 0x5A,  // End of an INVITE_LINK_LIST answer (v12).
+    PACKET_PIN_UPDATE      = 0x5B,  // A message was pinned or unpinned (bootstrap and live) (v13).
 } PacketType;
 
 // Who may create an account on the hub (v12). Values are part of the wire
@@ -567,6 +575,30 @@ typedef struct {
         struct {
             uint32_t count;
         } invite_link_list_done;
+        // Part 14A (v13): pins, typing and read cursors.
+        struct {
+            uint64_t channel_id;
+            uint64_t message_id;
+            bool is_pinned;
+        } pin_set;
+        struct {
+            uint64_t channel_id;
+            uint64_t message_id;
+            uint64_t pinned_by;      // Who pinned (or unpinned) it.
+            int64_t pinned_at_ms;    // Hub clock.
+            bool is_pinned;
+        } pin_update;
+        struct {
+            uint64_t channel_id;
+            uint64_t user_id;        // 0 on the wire to the server; non-zero to clients.
+        } typing;
+        struct {
+            uint64_t channel_id;
+            uint64_t last_read_message_id;  // 0 = nothing read. May move backward.
+            bool share_receipt;      // To server only: show this cursor to members.
+            uint64_t user_id;        // 0 to the server; non-zero to clients.
+            int64_t read_at_ms;      // To clients only (hub clock).
+        } read_cursor;
     } data;
 } Packet;
 

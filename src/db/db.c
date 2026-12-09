@@ -11,7 +11,7 @@
 
 // Bump DB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define DB_SCHEMA_VERSION 9
+#define DB_SCHEMA_VERSION 10
 
 // v1 (Part 1): one peer-to-peer history table.
 static const char *const DB_SCHEMA_V1 =
@@ -201,6 +201,18 @@ static const char *const DB_SCHEMA_V9 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 9;";
 
+// v10 (Part 14A): pinned messages mirrored from the hub (rebuilt on every
+// bootstrap, so the hub stays the source of truth).
+static const char *const DB_SCHEMA_V10 =
+    "CREATE TABLE pins ("
+    "  channel_id   INTEGER NOT NULL,"
+    "  message_id   INTEGER NOT NULL,"
+    "  pinned_by    INTEGER NOT NULL,"
+    "  pinned_at_ms INTEGER NOT NULL,"
+    "  PRIMARY KEY (channel_id, message_id)"
+    ") WITHOUT ROWID;"
+    "PRAGMA user_version = 10;";
+
 
 #define DB_MESSAGE_SELECT_COLS \
     "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms, m.att_sha," \
@@ -232,6 +244,22 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "        ?18, ?19, ?20, ?21);",
     [DB_STMT_SET_LAST_READ] = "UPDATE channels SET last_read_message_id = ?2 "
                               "WHERE id = ?1 AND last_read_message_id < ?2;",
+    // Part 14A: "Mark unread" and cursors synced from our other devices may
+    // move the cursor backward, so this one sets it exactly.
+    [DB_STMT_SET_READ_CURSOR] = "UPDATE channels SET last_read_message_id = ?2 WHERE id = ?1;",
+    [DB_STMT_COUNT_UNREAD] =
+        "SELECT COUNT(*) FROM messages WHERE channel_id = ?1 AND id > ?2 AND author_id != ?3;",
+    [DB_STMT_UPSERT_PIN] =
+        "INSERT INTO pins (channel_id, message_id, pinned_by, pinned_at_ms) VALUES (?1, ?2, ?3, ?4)"
+        " ON CONFLICT (channel_id, message_id) DO UPDATE SET pinned_by = excluded.pinned_by,"
+        " pinned_at_ms = excluded.pinned_at_ms;",
+    [DB_STMT_DELETE_PIN] = "DELETE FROM pins WHERE channel_id = ?1 AND message_id = ?2;",
+    [DB_STMT_CLEAR_PINS] = "DELETE FROM pins;",
+    [DB_STMT_LOAD_PINS] = "SELECT channel_id, message_id, pinned_by, pinned_at_ms FROM pins;",
+    [DB_STMT_LOAD_PINNED_MESSAGES] =
+        DB_MESSAGE_SELECT_COLS
+        "JOIN pins p ON p.channel_id = m.channel_id AND p.message_id = m.id "
+        "WHERE m.channel_id = ?1 ORDER BY p.pinned_at_ms DESC, m.id DESC LIMIT ?2;",
     [DB_STMT_LOAD_USERS] =
         "SELECT id, name, profile_rev, display_name, status, bio, avatar_small_sha, avatar_small_size,"
         " avatar_large_sha, avatar_large_size, e2ee_ed25519_pk, e2ee_x25519_pk, e2ee_sig,"
@@ -444,6 +472,9 @@ ErrCode db_migrate(DbContext *db) {
     }
     if (err == ERR_OK && version < 9) {
         err = db_apply_step(db, DB_SCHEMA_V9);
+    }
+    if (err == ERR_OK && version < 10) {
+        err = db_apply_step(db, DB_SCHEMA_V10);
     }
     return err;
 }

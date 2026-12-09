@@ -11,6 +11,7 @@
 #define CHANNEL_HEADER_TRUST_KEY_ID "E2eeTrustKeyButton"
 #define CHANNEL_HEADER_SEARCH_ID    "SearchButton"    // Part 10: Ctrl/Cmd+F.
 #define CHANNEL_HEADER_MEMBERS_ID   "MembersButton"   // Part 10: leave / remove.
+#define CHANNEL_HEADER_PINS_ID      "PinsButton"      // Part 14A: pin count; toggles the panel.
 
 // Top of the chat pane: channel name, member count, action buttons.
 void channel_header_layout(const AppState *state, Arena *frame);

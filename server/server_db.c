@@ -11,7 +11,7 @@
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 11
+#define SDB_SCHEMA_VERSION 12
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -246,6 +246,27 @@ static const char *const SDB_SCHEMA_V11 =
     ");"
     "PRAGMA user_version = 11;";
 
+// Part 14A (protocol v13): channel pins (capped per channel by the hub) and
+// per-(user, channel) read cursors. Ids only: message bodies stay ciphertext
+// in the segment log. Typing indicators are ephemeral and never stored.
+static const char *const SDB_SCHEMA_V12 =
+    "CREATE TABLE pins ("
+    "  channel_id   INTEGER NOT NULL,"
+    "  message_id   INTEGER NOT NULL,"
+    "  pinned_by    INTEGER NOT NULL,"
+    "  pinned_at_ms INTEGER NOT NULL,"
+    "  PRIMARY KEY (channel_id, message_id)"
+    ") WITHOUT ROWID;"
+    "CREATE TABLE read_cursors ("
+    "  channel_id   INTEGER NOT NULL,"
+    "  user_id      INTEGER NOT NULL,"
+    "  last_read_id INTEGER NOT NULL,"
+    "  read_at_ms   INTEGER NOT NULL,"
+    "  shared       INTEGER NOT NULL DEFAULT 0,"
+    "  PRIMARY KEY (channel_id, user_id)"
+    ") WITHOUT ROWID;"
+    "PRAGMA user_version = 12;";
+
 
 static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LOAD_USERS] =
@@ -422,6 +443,22 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_COUNT_USERS] = "SELECT COUNT(*) FROM users;",
     [SDB_STMT_PING] = "SELECT 1;",
     [SDB_STMT_BLOB_TOTALS] = "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM blobs;",
+    [SDB_STMT_COUNT_PINS] = "SELECT COUNT(*) FROM pins WHERE channel_id = ?1;",
+    [SDB_STMT_INSERT_PIN] =
+        "INSERT INTO pins (channel_id, message_id, pinned_by, pinned_at_ms) VALUES (?1, ?2, ?3, ?4)"
+        " ON CONFLICT (channel_id, message_id) DO NOTHING;",
+    [SDB_STMT_DELETE_PIN] = "DELETE FROM pins WHERE channel_id = ?1 AND message_id = ?2;",
+    [SDB_STMT_PINS_AFTER] =
+        "SELECT message_id, pinned_by, pinned_at_ms FROM pins WHERE channel_id = ?1 AND message_id > ?2"
+        " ORDER BY message_id LIMIT ?3;",
+    [SDB_STMT_SET_READ_CURSOR] =
+        "INSERT INTO read_cursors (channel_id, user_id, last_read_id, read_at_ms, shared)"
+        " VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (channel_id, user_id) DO UPDATE SET"
+        " last_read_id = excluded.last_read_id, read_at_ms = excluded.read_at_ms, shared = excluded.shared;",
+    [SDB_STMT_READ_CURSORS_AFTER] =
+        "SELECT user_id, last_read_id, read_at_ms, shared FROM read_cursors WHERE channel_id = ?1"
+        " AND user_id > ?2 AND (user_id = ?3 OR shared = 1) ORDER BY user_id LIMIT ?4;",
+    [SDB_STMT_DELETE_MEMBER_CURSOR] = "DELETE FROM read_cursors WHERE channel_id = ?1 AND user_id = ?2;",
 };
 
 
@@ -502,6 +539,9 @@ static ErrCode sdb_migrate(ServerDb *db) {
     }
     if (err == ERR_OK && version < 11) {
         err = sdb_migrate_step(db, SDB_SCHEMA_V11);
+    }
+    if (err == ERR_OK && version < 12) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V12);
     }
     return err;
 }

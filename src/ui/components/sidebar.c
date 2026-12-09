@@ -173,10 +173,48 @@ static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *fr
 
 // Rows of one kind (channels or DMs), in Directory order. DIR_MAX_CHANNELS
 // (256) bounds the loop and the uint32 index.
+// With "All Unreads" on, only channels with unread messages (and the open
+// one, so it does not vanish while it is being read) are listed.
+static bool sidebar_row_is_listed(const AppState *state, const DirChannel *channel) {
+    return !state->prod.is_unreads_filter || channel->unread_count > 0 ||
+           channel->id == state->active_channel_id;
+}
+
 static void sidebar_rows(const AppState *state, bool is_dm, Arena *frame) {
     for (uint32_t i = 0; i < (uint32_t)state->dir.channel_count; i++) {
-        if ((state->dir.channels[i].dm_peer_id != 0) == is_dm) {
+        const DirChannel *channel = &state->dir.channels[i];
+        if ((channel->dm_peer_id != 0) == is_dm && sidebar_row_is_listed(state, channel)) {
             sidebar_channel_row(state, i, frame);
+        }
+    }
+}
+
+// Part 14A: "All Unreads" toggles the unread-only filter; its badge is the total.
+static void sidebar_unreads_row(const AppState *state, Arena *frame) {
+    bool is_on = state->prod.is_unreads_filter;
+    Clay_Color bg = is_on ? THEME_ROW_ACTIVE
+                          : (Clay_PointerOver(CLAY_ID(SIDEBAR_UNREADS_ID)) ? THEME_ROW_HOVER : THEME_SIDEBAR);
+    uint32_t total = app_unread_total(state);
+    CLAY({
+        .id = CLAY_ID(SIDEBAR_UNREADS_ID),
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
+            .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
+            .childGap = 8,
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = bg,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
+            CLAY_TEXT(CLAY_STRING("All Unreads"), CLAY_TEXT_CONFIG({
+                .fontId = (is_on || total > 0) ? FONT_ID_BOLD : FONT_ID_BODY,
+                .fontSize = FONT_SIZE_BODY,
+                .textColor = is_on ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+            }));
+        }
+        if (total > 0) {
+            sidebar_badge(total, frame);
         }
     }
 }
@@ -233,6 +271,10 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
                 .fontSize = FONT_SIZE_BODY,
                 .textColor = threads_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
             }));
+        }
+        sidebar_unreads_row(state, frame);
+        if (state->prod.is_unreads_filter && app_unread_total(state) == 0) {
+            sidebar_hint(str_from_cstr("You're all caught up."));
         }
         sidebar_section_title("CHANNELS", SIDEBAR_NEW_CHANNEL_ID);
         sidebar_rows(state, false, frame);

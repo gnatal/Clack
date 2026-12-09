@@ -306,6 +306,7 @@ static void hub_accept_one(Hub *hub, int fd) {
     conn->serial = ++hub->next_conn_serial;
     conn->user_index = -1;
     conn->download_fd = -1;
+    hub_productivity_init_conn(conn, now);
     // The whole handshake plus AUTH must finish in this window, so idle
     // sockets cannot hold connection slots.
     conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;

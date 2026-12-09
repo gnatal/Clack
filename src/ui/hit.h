@@ -122,6 +122,17 @@ typedef enum {
     UI_HIT_INPUT_MIC,
     UI_HIT_INPUT_CODE,
     UI_HIT_THREAD_MENTION_INSERT,
+    // Part 14A: pins, unreads, receipts and permalinks.
+    UI_HIT_MSG_PIN,               // index = feed row: pin or unpin.
+    UI_HIT_MSG_MARK_UNREAD,       // index = feed row.
+    UI_HIT_MSG_COPY_LINK,         // index = feed row.
+    UI_HIT_PINS_OPEN,             // The header's pin badge: toggles the panel.
+    UI_HIT_PINS_CLOSE,
+    UI_HIT_PIN_JUMP,              // index = AppProductivity.pin_rows index.
+    UI_HIT_PIN_UNPIN,             // index = AppProductivity.pin_rows index.
+    UI_HIT_UNREADS_FILTER,        // The sidebar's "All Unreads" row.
+    UI_HIT_JUMP_UNREAD,           // The feed's "Jump to first unread" pill.
+    UI_HIT_READ_RECEIPTS_TOGGLE,  // Settings: opt-in read receipts.
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.

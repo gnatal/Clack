@@ -36,6 +36,26 @@ static void channel_header_button(const char *id, const char *label, bool is_pri
     }
 }
 
+// Part 14A: "Pinned N" badge; highlighted while the panel is open.
+static void channel_header_pins_button(const AppState *state, const DirChannel *channel, Arena *frame) {
+    uint32_t count = pins_count_in(&state->prod.pins, channel->id);
+    bool is_open = state->prod.is_pins_open;
+    StrSlice label = (count > 0) ? ui_frame_format(frame, "Pinned %u", (unsigned)count) : str_from_cstr("Pins");
+    CLAY({
+        .id = CLAY_ID(CHANNEL_HEADER_PINS_ID),
+        .layout = {.padding = {8, 8, 5, 5}},
+        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (is_open ? THEME_ROW_ACTIVE : THEME_BUTTON_QUIET),
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = is_open ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
+    }
+}
+
 static void channel_header_invite_button(void) {
     channel_header_button(CHANNEL_HEADER_INVITE_ID, "Invite", true);
 }
@@ -141,6 +161,9 @@ void channel_header_layout(const AppState *state, Arena *frame) {
             }
             if (state->has_account) {
                 channel_header_button(CHANNEL_HEADER_SEARCH_ID, "Search", false);
+            }
+            if (channel != NULL) {
+                channel_header_pins_button(state, channel, frame);
             }
             if (channel != NULL && channel->dm_peer_id == 0) {
                 channel_header_button(CHANNEL_HEADER_MEMBERS_ID, "Members", false);

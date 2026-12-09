@@ -461,6 +461,9 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
     }
 
     channel->last_message_id = id;
+    if (msg_kind == PROTO_MSG_POST) {
+        app_prod_on_message(state, channel->id, evt->data.e2ee_message.author_id);  // Stopped typing.
+    }
 
     // Part 12: MSG_EDIT & MSG_DELETE require verified AEAD + matching inner target & author.
     if (msg_kind == PROTO_MSG_EDIT || msg_kind == PROTO_MSG_DELETE) {
@@ -606,11 +609,7 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
                 window->has_newer = true;
             }
         }
-        channel->unread_count = 0;
-        if (channel->last_message_id > channel->last_read_id) {
-            channel->last_read_id = channel->last_message_id;
-            store_set_last_read(state->store, channel->id, channel->last_read_id);
-        }
+        app_mark_read(state, channel);
     } else if (row.author_id != state->self_user_id) {
         channel->unread_count++;
     }

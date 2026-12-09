@@ -256,8 +256,58 @@ static bool ws_handle_switch_key(Workspaces *ws, const SDL_Event *event, Arena *
     return true;
 }
 
+int64_t workspaces_next_deadline_ms(const Workspaces *ws) {
+    int64_t due = -1;
+    for (uint32_t i = 0; i < ws->count; i++) {
+        int64_t d = app_prod_next_deadline_ms(ws->apps[i]);
+        if (d >= 0 && (due < 0 || d < due)) {
+            due = d;
+        }
+    }
+    return due;
+}
+
+void workspaces_tick(Workspaces *ws, int64_t now_ms) {
+    for (uint32_t i = 0; i < ws->count; i++) {
+        app_prod_tick(ws->apps[i], now_ms);
+        if (i != ws->active && ws->apps[i]->needs_redraw) {
+            ws->apps[i]->needs_redraw = false;  // Not drawn.
+        }
+    }
+}
+
+void workspaces_open_link(Workspaces *ws, StrSlice uri, Arena *frame) {
+    if (ws->count == 0) {
+        return;
+    }
+    // Drops and OS URL events may end with a newline; nothing else is trimmed.
+    while (uri.len > 0 && (uri.ptr[uri.len - 1u] == '\n' || uri.ptr[uri.len - 1u] == '\r')) {
+        uri.len--;
+    }
+    Permalink link = {0};
+    if (permalink_parse(uri, &link) != ERR_OK) {
+        app_notice(ws->apps[ws->active], "Ignored an invalid clack:// link.");
+        return;
+    }
+    for (uint32_t i = 0; i < ws->count; i++) {
+        if (app_permalink_is_ours(ws->apps[i], &link)) {
+            ws_switch(ws, i, frame);
+            app_open_permalink(ws->apps[i], &link);
+            return;
+        }
+    }
+    app_notice(ws->apps[ws->active], "Ignored a link to a hub that is not set up in this window.");
+}
+
 void workspaces_handle_event(Workspaces *ws, const SDL_Event *event, Arena *frame) {
     if (ws->count == 0 || ws_handle_switch_key(ws, event, frame)) {
+        return;
+    }
+    // Part 14A: a dropped clack:// link (or, on macOS, the URL handler,
+    // which SDL delivers as a dropped file) is a permalink, never a path.
+    bool is_drop = event->type == SDL_EVENT_DROP_TEXT || event->type == SDL_EVENT_DROP_FILE;
+    if (is_drop && event->drop.data != NULL && permalink_has_scheme(str_from_cstr(event->drop.data))) {
+        workspaces_open_link(ws, str_from_cstr(event->drop.data), frame);
         return;
     }
     if (event->type == app_media_user_event_type()) {

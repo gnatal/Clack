@@ -16,6 +16,7 @@ void ui_prefs_defaults(UiPrefs *prefs) {
     prefs->density = UI_DENSITY_COMFORTABLE;
     prefs->reduced_motion = false;
     prefs->link_unfurling = false;
+    prefs->read_receipts = false;
 }
 
 uint32_t ui_prefs_clamp_zoom(uint32_t pct) {
@@ -191,6 +192,12 @@ bool ui_prefs_parse(StrSlice json, UiPrefs *out_prefs) {
                 return false;
             }
             prefs.link_unfurling = unfurl;
+        } else if (str_equals(k, str_from_cstr("read_receipts"))) {
+            bool receipts = false;
+            if (!prefs_read_bool(json.ptr, json.len, &pos, &receipts)) {
+                return false;
+            }
+            prefs.read_receipts = receipts;
         } else if (!prefs_skip_token(json.ptr, json.len, &pos)) {
             return false;
         }
@@ -236,11 +243,13 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
                            "  \"zoom_pct\": %u,\n"
                            "  \"density\": \"%s\",\n"
                            "  \"reduced_motion\": %s,\n"
-                           "  \"link_unfurling\": %s\n"
+                           "  \"link_unfurling\": %s,\n"
+                           "  \"read_receipts\": %s\n"
                            "}\n",
                            safe_id, (unsigned)ui_prefs_clamp_zoom(prefs->zoom_pct), density_str,
                            prefs->reduced_motion ? "true" : "false",
-                           prefs->link_unfurling ? "true" : "false");
+                           prefs->link_unfurling ? "true" : "false",
+                           prefs->read_receipts ? "true" : "false");
     if (written <= 0 || (size_t)written >= cap) {
         return ERR_BUFFER_TOO_SMALL;
     }

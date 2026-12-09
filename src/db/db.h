@@ -304,6 +304,28 @@ ErrCode db_outbox_enqueue(DbContext *db, const DbOutboxItem *item, uint64_t *out
 ErrCode db_outbox_load(DbContext *db, DbOutboxVisitor visit, void *userdata);
 ErrCode db_outbox_remove(DbContext *db, uint64_t client_nonce);
 
+// --- Pins & read cursors (Part 14A, db_pins.c) ---
+typedef struct {
+    uint64_t channel_id;
+    uint64_t message_id;
+    uint64_t pinned_by;
+    int64_t pinned_at_ms;
+} DbPin;
+typedef void (*DbPinVisitor)(const DbPin *pin, void *userdata);
+
+ErrCode db_set_pin(DbContext *db, const DbPin *pin, bool is_pinned);
+// Before a bootstrap re-sends every pin.
+ErrCode db_clear_pins(DbContext *db);
+ErrCode db_load_pins(DbContext *db, DbPinVisitor visit, void *userdata);
+// The channel's pinned messages that are stored locally, newest pin first.
+ErrCode db_load_pinned_messages(DbContext *db, uint64_t channel_id, uint32_t limit, DbMessageVisitor visit,
+                                void *userdata);
+// Sets the read cursor exactly (it may move backward: "Mark unread").
+ErrCode db_set_read_cursor(DbContext *db, uint64_t channel_id, uint64_t last_read_id);
+// Messages after `last_read_id` written by someone other than self.
+ErrCode db_count_unread(DbContext *db, uint64_t channel_id, uint64_t last_read_id, uint64_t self_user_id,
+                        uint32_t *out_count);
+
 // --- Session ---
 // ERR_NOT_FOUND when the file has no session yet.
 ErrCode db_load_session(DbContext *db, DbSession *out_session);

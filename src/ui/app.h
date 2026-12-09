@@ -27,7 +27,11 @@
 #include "ui/input_edit.h"
 #include "ui/media_table.h"
 #include "ui/message_window.h"
+#include "ui/permalink.h"
+#include "ui/pins.h"
 #include "ui/prefs.h"
+#include "ui/receipts.h"
+#include "ui/typing.h"
 #include "ui/selection.h"
 #include "ui/theme.h"
 
@@ -89,6 +93,10 @@ typedef struct {
     // file is optional (system roots otherwise); never a secret.
     bool use_tls;
     char tls_ca_file[NET_MAX_TLS_CA_PATH_BYTES];
+    // Part 14A: a clack:// permalink to open once the window is up (--open
+    // or a bare clack:// argument). Validated again before use; never
+    // causes a connection to a hub that is not already configured.
+    char open_link[PERMALINK_MAX_URI_BYTES + 1];
 } AppConfig;
 
 
@@ -480,6 +488,48 @@ typedef struct {
     UnfurlMetadata meta;
 } AppUnfurlEntry;
 
+// Part 14A (app_productivity.c): pins, unreads, typing and read receipts.
+// Read cursors we send are coalesced to one per APP_CURSOR_SEND_INTERVAL_MS
+// (the hub drops floods silently).
+#define APP_CURSOR_SEND_INTERVAL_MS 1000
+#define APP_PIN_PREVIEW_BYTES       160u
+
+typedef struct {
+    uint64_t message_id;
+    uint64_t author_id;
+    int64_t sent_at_ms;
+    char author[PROTO_MAX_NAME_BYTES + 1];
+    char preview[APP_PIN_PREVIEW_BYTES];  // Sanitized, single line.
+} AppPinRow;
+
+typedef struct {
+    PinTable pins;
+    TypingTable typing;
+    ReceiptTable receipts;
+    // The Pinned Messages side panel for the active channel.
+    bool is_pins_open;
+    bool is_pins_loading;
+    bool needs_pins_refresh;
+    uint32_t pins_request_id;
+    uint32_t pin_row_count;
+    AppPinRow pin_rows[PINS_MAX_PER_CHANNEL];
+    // "All Unreads": the sidebar lists only channels with unread messages.
+    bool is_unreads_filter;
+    // The red "New messages" divider: the read watermark captured when the
+    // channel was opened (before it was marked read).
+    bool has_divider;
+    uint64_t divider_read_id;
+    // After "Mark unread from here" the channel stays unread while it is
+    // open; switching away and back reads it again.
+    bool is_holding_unread;
+    uint32_t cursor_request_id;
+    // Coalesced READ_CURSOR send (0 = nothing pending).
+    uint64_t cursor_pending_channel_id;
+    int64_t cursor_last_sent_ms;   // Monotonic.
+    int64_t cursor_deadline_ms;    // Monotonic; 0 = none.
+    int64_t connected_wall_ms;     // Wall clock at WELCOME (stale bootstrap cursors).
+} AppProductivity;
+
 typedef struct AppState {
     AppConfig config;
 
@@ -589,6 +639,8 @@ typedef struct AppState {
     // Part 13: multi-workspace. Each AppState is one workspace session;
     // main.c owns the list, the rail model and switching.
     AppWorkspaceInfo workspace;
+    // Part 14A: pins, unreads, typing, receipts.
+    AppProductivity prod;
     ActivityRail rail;              // Filled by main before every layout.
     uint32_t requested_workspace;   // 1-based tile index clicked; 0 = none.
     bool wants_add_workspace;       // The rail's "+".
@@ -903,5 +955,40 @@ void app_unfurl_request(AppState *state, StrSlice url);
 void app_open_link(AppState *state, StrSlice url);
 void app_copy_code_block(AppState *state, StrSlice code);
 void app_send_thread_input(AppState *state);
+
+// Part 14A (app_productivity.c): pins, unreads, typing, receipts, permalinks.
+void app_prod_on_net_event(AppState *state, const NetEvent *evt);
+void app_prod_on_welcome(AppState *state);
+void app_prod_on_disconnected(AppState *state);
+// A message from `author_id` arrived in a channel: they stopped typing.
+void app_prod_on_message(AppState *state, uint64_t channel_id, uint64_t author_id);
+// The composer changed in the active channel (throttled TYPING send).
+void app_prod_on_composer_edit(AppState *state);
+void app_prod_on_own_send(AppState *state);
+// Channel switch: capture the divider watermark (before marking read).
+void app_prod_on_channel_switch(AppState *state, const DirChannel *channel);
+// Our read cursor for a channel moved forward (mark read): sync it.
+void app_prod_queue_cursor(AppState *state, uint64_t channel_id);
+// Monotonic deadline for the next app_prod_tick, or -1 when none (idle).
+int64_t app_prod_next_deadline_ms(const AppState *state);
+// Expires typing indicators and flushes a coalesced read cursor.
+void app_prod_tick(AppState *state, int64_t now_ms);
+void app_prod_toggle_pin(AppState *state, uint32_t row);
+void app_prod_mark_unread(AppState *state, uint32_t row);
+void app_prod_copy_link(AppState *state, uint32_t row);
+void app_prod_toggle_pins_panel(AppState *state);
+void app_prod_pin_jump(AppState *state, uint32_t pin_row);
+void app_prod_pin_unpin(AppState *state, uint32_t pin_row);
+void app_prod_toggle_unreads_filter(AppState *state);
+void app_prod_jump_to_unread(AppState *state);
+// Alt+Shift+Up/Down: the next / previous channel with unread messages.
+void app_prod_cycle_unread(AppState *state, bool is_forward);
+void app_prefs_toggle_read_receipts(AppState *state);
+// Opens a clack:// permalink if it names this workspace's pinned hub and a
+// channel we already know. True when it was handled (opened or refused with
+// a notice); false when the hub is not this workspace's.
+bool app_open_permalink(AppState *state, const Permalink *link);
+// True when this workspace's pinned hub is the one the permalink names.
+bool app_permalink_is_ours(const AppState *state, const Permalink *link);
 
 #endif

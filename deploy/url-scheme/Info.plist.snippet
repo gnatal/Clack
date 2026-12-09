@@ -1,0 +1,29 @@
+<!--
+  Clack clack:// URL scheme registration for macOS (Part 14A).
+
+  Merge this CFBundleURLTypes entry into Clack.app/Contents/Info.plist when
+  packaging the client as an app bundle. Launch Services then routes
+  clack://<hub_fingerprint>/<channel_id>/<message_id> links to Clack. SDL3
+  delivers them to the running app as a drop event, and Clack treats any drop
+  that starts with clack:// as a link, never as a file path.
+
+  A link never connects to a hub or sends anything. It only opens a
+  workspace that is already configured on this machine and whose pinned hub
+  fingerprint matches the one in the link. Anything else is rejected.
+
+  After changing the bundle, re-register it with Launch Services:
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f Clack.app
+-->
+<key>CFBundleURLTypes</key>
+<array>
+    <dict>
+        <key>CFBundleURLName</key>
+        <string>dev.clack.permalink</string>
+        <key>CFBundleTypeRole</key>
+        <string>Viewer</string>
+        <key>CFBundleURLSchemes</key>
+        <array>
+            <string>clack</string>
+        </array>
+    </dict>
+</array>

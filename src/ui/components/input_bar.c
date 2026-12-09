@@ -627,6 +627,34 @@ static void input_bar_autocomplete(const AppState *state, Arena *frame) {
     }
 }
 
+// Part 14A: "Alice is typing..." under the composer card. Always present at
+// a fixed height (empty when nobody types), so the layout never jumps.
+#define INPUT_BAR_TYPING_H 16.0f
+
+static void input_bar_typing_line(const AppState *state, Arena *frame) {
+    uint64_t ids[4];
+    const char *names[4];
+    uint32_t n = typing_users_in(&state->prod.typing, state->active_channel_id, ids, 4u);
+    for (uint32_t i = 0; i < n; i++) {
+        names[i] = dir_user_label(dir_find_user(&state->dir, ids[i]));
+    }
+    char *line = arena_alloc(frame, TYPING_LINE_BYTES, 1);
+    size_t len = (line != NULL) ? typing_format_line(names, n, line, TYPING_LINE_BYTES) : 0u;
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(INPUT_BAR_TYPING_H)},
+                     .padding = {4, 4, 0, 0},
+                     .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+          .clip = {.horizontal = true}}) {
+        if (len > 0) {
+            CLAY_TEXT(clay_str(str_make(line, len)), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_ITALIC,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = THEME_TEXT_DIM,
+                .wrapMode = CLAY_TEXT_WRAP_NONE,
+            }));
+        }
+    }
+}
+
 void input_bar_layout(const AppState *state, Arena *frame) {
     Clay_ElementData bar_data = Clay_GetElementData(CLAY_ID(INPUT_BAR_ID));
     float bar_w = (bar_data.found && bar_data.boundingBox.width > 0.0f) ? bar_data.boundingBox.width : 600.0f;
@@ -640,7 +668,7 @@ void input_bar_layout(const AppState *state, Arena *frame) {
         .id = CLAY_ID(INPUT_BAR_ID),
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-            .padding = {THEME_PAD_L, THEME_PAD_L, THEME_PAD_S, 14},
+            .padding = {THEME_PAD_L, THEME_PAD_L, THEME_PAD_S, 2},
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
             .childGap = THEME_PAD_S,
         },
@@ -694,6 +722,7 @@ void input_bar_layout(const AppState *state, Arena *frame) {
                 input_bar_send_button(INPUT_BAR_SEND_ID, has_content, frame);
             }
         }
+        input_bar_typing_line(state, frame);
     }
 }
 

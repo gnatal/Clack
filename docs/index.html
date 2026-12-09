@@ -45,7 +45,7 @@
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <p class="pill">Part 13 done · Self-hosting kit, invite links &amp; multi-workspace client · macOS</p>
+        <p class="pill">Part 14A done · Pins, unreads, typing, read receipts &amp; <code>clack://</code> permalinks · macOS</p>
         <h1>Slack-class team chat. VS Code themes. Self-hosted in C.</h1>
         <p class="lede">
           Clack is a native desktop chat app written in C11 with SDL3, designed for full Slack functionality with two
@@ -338,6 +338,16 @@
             </p>
           </article>
           <article class="card">
+            <h3>Pins, unreads &amp; permalinks</h3>
+            <p>
+              Pin messages to a channel and browse them in a side panel. Mark a message unread to bring back the
+              red <strong>New messages</strong> divider, filter the sidebar to <strong>All Unreads</strong>, and
+              hop between unread channels with <kbd>Alt+Shift+&uarr;/&darr;</kbd>. A quiet &ldquo;typing&hellip;&rdquo;
+              line sits under the composer, read receipts are strictly opt-in, and <strong>Copy link</strong>
+              makes a <code>clack://</code> permalink that jumps straight to the message.
+            </p>
+          </article>
+          <article class="card">
             <h3>A production self-hosting kit</h3>
             <p>
               One binary, one TOML file (plus <code>CLACK_*</code> env and flags, reloaded on <code>SIGHUP</code>).
@@ -557,8 +567,13 @@
             single- or multi-use, expiring and revocable. Codes are stored only as keyed hashes and redeemed in the
             same transaction that creates the account, so a code can't be spent twice. The TOML parser rejects
             unknown keys, caps file and line sizes, and never echoes a value in its errors.</li>
+          <li><strong>Deep links that can't steer you.</strong> A <code>clack://</code> permalink is parsed by a
+            strict, SDL-free parser and opens only in a workspace you already have, whose pinned hub fingerprint
+            matches. It never connects to a new hub and never sends anything. Typing indicators are capped at one
+            per connection every 2&nbsp;s and are never stored, and every pin, typing and read-cursor packet is
+            checked against channel membership, with a hard cap of 100 pins per channel.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 50 test suites, plus
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 53 test suites, plus
             3 fuzz targets for the protocol, media, and theme JSON parsers.</li>
         </ul>
       </div>
@@ -653,11 +668,17 @@
               <code>systemd</code> packaging, invite-only registration with invite links, and an Activity Bar to
               stay connected to several self-hosted workspaces at once.</p>
           </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 14A · Pins, unreads, typing &amp; permalinks</h3>
+            <p>Protocol v13 with pinned messages and a pins panel, mark as unread with a "New messages" divider,
+              an All Unreads view and unread cycling, rate-limited ephemeral typing indicators, opt-in read
+              receipts synced across devices, and verified <code>clack://</code> message permalinks.</p>
+          </li>
           <li class="step step--next">
             <span class="step__tag">Next</span>
-            <h3>Part 14 · Messaging productivity</h3>
-            <p>Pins, Later, reminders, scheduled messages, forward and quote, <code>clack://</code> permalinks, mark
-              as unread with a "new messages" divider, typing indicators and read receipts.</p>
+            <h3>Part 14B · Later, reminders &amp; scheduled messages</h3>
+            <p>Later bookmarks, reminders, scheduled messages, forward and quote, snippets and translation.</p>
           </li>
         </ol>
 
@@ -666,10 +687,10 @@
           <div>
             <h4>Productivity &amp; Mentions</h4>
             <ul>
-              <li>Pins, Later bookmarks, reminders &amp; scheduled sends</li>
+              <li>Later bookmarks, reminders &amp; scheduled sends</li>
               <li><code>@mentions</code>, native OS notifications, tray &amp; DND</li>
               <li>Away presence, emoji status expiry, 2FA &amp; multi-device E2EE</li>
-              <li>Permalinks (<code>clack://</code>), typing &amp; unread divider</li>
+              <li>Forward, quote, snippets &amp; translation</li>
             </ul>
           </div>
           <div>
@@ -767,6 +788,7 @@ docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/theming.md">VS Code themes</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/self_hosting.md">Self-hosting</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v12.md">Protocol v12</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v13.md">Protocol v13</a>
         <a href="https://github.com/gnatal/Clack/blob/main/roadmap.md">Roadmap</a>
         <a href="https://github.com/gnatal/Clack">Source</a>
       </nav>

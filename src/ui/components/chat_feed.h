@@ -20,6 +20,11 @@
 #define CHAT_FEED_DELETE_ID       "MsgDelete"    // CLAY_IDI(.., row), on hover (own messages).
 #define CHAT_FEED_THREAD_BAR_ID   "MsgThreadBar" // CLAY_IDI(.., row): "N replies • View thread".
 #define CHAT_FEED_BODY_ID         "MsgBody"      // CLAY_IDI(.., row): selectable text.
+// Part 14A hover actions, CLAY_IDI(.., row).
+#define CHAT_FEED_PIN_ID          "MsgPin"
+#define CHAT_FEED_MARK_UNREAD_ID  "MsgMarkUnread"
+#define CHAT_FEED_COPY_LINK_ID    "MsgCopyLink"
+#define CHAT_FEED_JUMP_UNREAD_ID  "FeedJumpUnread"  // Floating "Jump to first unread" pill.
 
 // Virtualized, scrollable message list for the loaded MessageWindow.
 // Consecutive messages from the same author within a few minutes share one

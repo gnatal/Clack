@@ -13,6 +13,7 @@
 #include "ui/components/media_viewer.h"
 #include "ui/components/member_list.h"
 #include "ui/components/modals.h"
+#include "ui/components/pins_panel.h"
 #include "ui/components/settings_modal.h"
 #include "ui/components/sidebar.h"
 #include "ui/components/thread_panel.h"
@@ -110,6 +111,8 @@ Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Are
             }
             if (state->thread.is_open) {
                 thread_panel_layout(state, frame);
+            } else if (state->prod.is_pins_open && !state->threads_view.is_active) {
+                pins_panel_layout(state, frame);  // Part 14A.
             } else {
                 member_list_layout(state, frame);
             }
@@ -304,6 +307,8 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
     } else if (ui_id_is(id, WELCOME_MODE_ID)) {
         hit.kind = UI_HIT_AUTH_MODE;
         hit.index = id.offset;
+    } else if (ui_id_is(id, SETTINGS_READ_RECEIPTS_ID)) {
+        hit.kind = UI_HIT_READ_RECEIPTS_TOGGLE;
     } else if (ui_id_is(id, MEMBER_LIST_ROW_ID)) {
         hit.kind = UI_HIT_MEMBER;
         hit.index = id.offset;
@@ -334,6 +339,32 @@ static UiHit ui_hit_classify_group(Clay_ElementId id) {
     } else if (ui_id_is(id, MODAL_LEAVE_ID)) {
         hit.kind = UI_HIT_LEAVE_CHANNEL;
     }
+    return hit;
+}
+
+// Part 14A: pins, unreads and permalinks.
+static UiHit ui_hit_classify_productivity(Clay_ElementId id) {
+    UiHit hit = {0};
+    if (ui_id_is(id, CHAT_FEED_PIN_ID)) {
+        hit.kind = UI_HIT_MSG_PIN;
+    } else if (ui_id_is(id, CHAT_FEED_MARK_UNREAD_ID)) {
+        hit.kind = UI_HIT_MSG_MARK_UNREAD;
+    } else if (ui_id_is(id, CHAT_FEED_COPY_LINK_ID)) {
+        hit.kind = UI_HIT_MSG_COPY_LINK;
+    } else if (ui_id_is(id, CHAT_FEED_JUMP_UNREAD_ID)) {
+        hit.kind = UI_HIT_JUMP_UNREAD;
+    } else if (ui_id_is(id, CHANNEL_HEADER_PINS_ID)) {
+        hit.kind = UI_HIT_PINS_OPEN;
+    } else if (ui_id_is(id, PINS_PANEL_CLOSE_ID)) {
+        hit.kind = UI_HIT_PINS_CLOSE;
+    } else if (ui_id_is(id, PINS_PANEL_JUMP_ID)) {
+        hit.kind = UI_HIT_PIN_JUMP;
+    } else if (ui_id_is(id, PINS_PANEL_UNPIN_ID)) {
+        hit.kind = UI_HIT_PIN_UNPIN;
+    } else if (ui_id_is(id, SIDEBAR_UNREADS_ID)) {
+        hit.kind = UI_HIT_UNREADS_FILTER;
+    }
+    hit.index = id.offset;
     return hit;
 }
 
@@ -370,6 +401,9 @@ static UiHit ui_hit_classify_call(Clay_ElementId id) {
         hit.index = id.offset;
     } else {
         hit = ui_hit_classify_group(id);
+    }
+    if (hit.kind == UI_HIT_NONE) {
+        hit = ui_hit_classify_productivity(id);
     }
     return hit;
 }
@@ -533,7 +567,17 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_THREAD_MEDIA_SAVE:
     case UI_HIT_WORKSPACE_TILE:
     case UI_HIT_WORKSPACE_ADD:
-    case UI_HIT_WORKSPACE_INVITE_CREATE: return 3;
+    case UI_HIT_WORKSPACE_INVITE_CREATE:
+    case UI_HIT_MSG_PIN:
+    case UI_HIT_MSG_MARK_UNREAD:
+    case UI_HIT_MSG_COPY_LINK:
+    case UI_HIT_PINS_OPEN:
+    case UI_HIT_PINS_CLOSE:
+    case UI_HIT_PIN_JUMP:
+    case UI_HIT_PIN_UNPIN:
+    case UI_HIT_UNREADS_FILTER:
+    case UI_HIT_JUMP_UNREAD:
+    case UI_HIT_READ_RECEIPTS_TOGGLE: return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
     case UI_HIT_MODAL_BACKDROP: return 1;

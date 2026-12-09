@@ -53,4 +53,13 @@ void workspaces_handle_event(Workspaces *ws, const SDL_Event *event, Arena *fram
 // signed-in workspaces, and fills the active workspace's rail model.
 void workspaces_update(Workspaces *ws, Arena *frame);
 
+// Part 14A: monotonic deadline (SDL_GetTicks ms) of the soonest typing
+// expiry or coalesced read cursor in any workspace; -1 when idle.
+int64_t workspaces_next_deadline_ms(const Workspaces *ws);
+void workspaces_tick(Workspaces *ws, int64_t now_ms);
+// Opens a clack:// permalink in the workspace whose pinned hub fingerprint
+// it names, switching to it. Malformed links and unknown hubs are refused
+// with a notice: nothing connects, joins or sends because of a link.
+void workspaces_open_link(Workspaces *ws, StrSlice uri, Arena *frame);
+
 #endif

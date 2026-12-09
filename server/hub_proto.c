@@ -201,8 +201,9 @@ static void hub_boot_members(Hub *hub, HubConn *conn) {
         conn->boot_j++;
     }
     if (conn->boot_i >= hub->channel_count) {
-        conn->boot_phase = BOOT_EMOTES;
+        conn->boot_phase = BOOT_PINS;
         conn->boot_i = 0;
+        conn->boot_after_id = 0;
     }
 }
 
@@ -243,6 +244,8 @@ void hub_pump_bootstrap(Hub *hub, HubConn *conn) {
     case BOOT_SENDER_KEYS: hub_boot_sender_keys(hub, conn); break;
     case BOOT_CHANNELS:   hub_boot_channels(hub, conn); break;
     case BOOT_MEMBERS:    hub_boot_members(hub, conn); break;
+    case BOOT_PINS:       hub_boot_pins(hub, conn); break;
+    case BOOT_READ_CURSORS: hub_boot_read_cursors(hub, conn); break;
     case BOOT_EMOTES:     hub_boot_emotes(hub, conn); break;
     case BOOT_DONE:       break;
     }
@@ -823,6 +826,9 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_INVITE_LINK_CREATE: return hub_handle_invite_link_create(hub, conn, packet);
     case PACKET_INVITE_LINK_REVOKE: return hub_handle_invite_link_revoke(hub, conn, packet);
     case PACKET_INVITE_LINK_LIST:   return hub_handle_invite_link_list(hub, conn);
+    case PACKET_PIN_SET:            return hub_handle_pin_set(hub, conn, packet);
+    case PACKET_TYPING:             return hub_handle_typing(hub, conn, packet);
+    case PACKET_READ_CURSOR:        return hub_handle_read_cursor(hub, conn, packet);
     case PACKET_BLOB_PUT:
     case PACKET_BLOB_CHUNK:
     case PACKET_BLOB_GET:
@@ -853,6 +859,7 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_WORKSPACE_INFO:
     case PACKET_INVITE_LINK:
     case PACKET_INVITE_LINK_LIST_DONE:
+    case PACKET_PIN_UPDATE:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

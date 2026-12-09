@@ -311,4 +311,37 @@ ErrCode sdb_backup_to(ServerDb *db, const char *dest_path);
 // PRAGMA integrity_check on a database file, opened read-only.
 ErrCode sdb_check_integrity(const char *path);
 
+// --- Part 14A (protocol v13): pins & read cursors (server_db_pins.c) -------
+
+typedef struct {
+    uint64_t channel_id;
+    uint64_t message_id;
+    uint64_t pinned_by;
+    int64_t pinned_at_ms;
+} SdbPin;
+
+typedef struct {
+    uint64_t channel_id;
+    uint64_t user_id;
+    uint64_t last_read_id;  // 0 = nothing read.
+    int64_t read_at_ms;
+    bool is_shared;         // Opted in to read receipts for this cursor.
+} SdbReadCursor;
+
+ErrCode sdb_count_pins(ServerDb *db, uint64_t channel_id, uint32_t *out_count);
+// *out_added is false when the message was already pinned.
+ErrCode sdb_add_pin(ServerDb *db, const SdbPin *pin, bool *out_added);
+// *out_removed is false when the message was not pinned.
+ErrCode sdb_remove_pin(ServerDb *db, uint64_t channel_id, uint64_t message_id, bool *out_removed);
+// Up to `cap` pins of a channel with message_id > after_message_id, ascending.
+ErrCode sdb_list_pins(ServerDb *db, uint64_t channel_id, uint64_t after_message_id, SdbPin *out,
+                      uint32_t cap, uint32_t *out_count);
+ErrCode sdb_set_read_cursor(ServerDb *db, const SdbReadCursor *cursor);
+// Cursors of a channel visible to `viewer_id` (their own, plus shared ones)
+// with user_id > after_user_id, ascending by user id.
+ErrCode sdb_list_read_cursors(ServerDb *db, uint64_t channel_id, uint64_t viewer_id, uint64_t after_user_id,
+                              SdbReadCursor *out, uint32_t cap, uint32_t *out_count);
+// A member left or was removed: their cursor goes with them.
+ErrCode sdb_delete_member_cursor(ServerDb *db, uint64_t channel_id, uint64_t user_id);
+
 #endif

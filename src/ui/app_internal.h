@@ -30,5 +30,11 @@ void app_outbox_repopulate_window(AppState *state, uint64_t channel_id, uint64_t
 bool app_messaging_on_page(AppState *state, const StorePage *page);
 void app_unfurl_drain(AppState *state);
 void app_unfurl_scan_window(AppState *state);
+// Part 14A (app_productivity.c).
+// Marks everything in a channel read (unless "Mark unread" holds the open
+// channel), in memory and on disk, and syncs the cursor to the hub.
+void app_mark_read(AppState *state, DirChannel *channel);
+bool app_prod_on_page(AppState *state, const StorePage *page);
+void app_prod_on_stored_pin(const DbPin *pin, void *userdata);
 
 #endif

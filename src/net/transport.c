@@ -719,6 +719,28 @@ static void on_workspace_packet(const Packet *p, NetEvent *evt) {
     }
 }
 
+// Part 14A (v13): pins, typing and read cursors.
+static void on_productivity_packet(const Packet *p, NetEvent *evt) {
+    if (p->type == PACKET_PIN_UPDATE) {
+        evt->type = NET_EVT_PIN_UPDATE;
+        evt->data.pin_update.channel_id = p->data.pin_update.channel_id;
+        evt->data.pin_update.message_id = p->data.pin_update.message_id;
+        evt->data.pin_update.pinned_by = p->data.pin_update.pinned_by;
+        evt->data.pin_update.pinned_at_ms = p->data.pin_update.pinned_at_ms;
+        evt->data.pin_update.is_pinned = p->data.pin_update.is_pinned;
+    } else if (p->type == PACKET_TYPING) {
+        evt->type = NET_EVT_TYPING;
+        evt->data.typing.channel_id = p->data.typing.channel_id;
+        evt->data.typing.user_id = p->data.typing.user_id;
+    } else {
+        evt->type = NET_EVT_READ_CURSOR;
+        evt->data.read_cursor.channel_id = p->data.read_cursor.channel_id;
+        evt->data.read_cursor.user_id = p->data.read_cursor.user_id;
+        evt->data.read_cursor.last_read_message_id = p->data.read_cursor.last_read_message_id;
+        evt->data.read_cursor.read_at_ms = p->data.read_cursor.read_at_ms;
+    }
+}
+
 static ErrCode on_packet(void *ctx, const Packet *p) {
     Transport *t = ctx;
     NetEvent evt = {0};
@@ -843,6 +865,12 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_INVITE_LINK_LIST_DONE:
         on_workspace_packet(p, &evt);
         break;
+    case PACKET_PIN_UPDATE:
+    case PACKET_TYPING:
+    case PACKET_READ_CURSOR:
+        on_productivity_packet(p, &evt);
+        break;
+    case PACKET_PIN_SET:
     case PACKET_INVITE_LINK_CREATE:
     case PACKET_INVITE_LINK_REVOKE:
     case PACKET_INVITE_LINK_LIST:
@@ -1025,6 +1053,22 @@ static Packet command_to_packet(const NetCommand *cmd) {
     case NET_CMD_INVITE_LINK_LIST:
         p.type = PACKET_INVITE_LINK_LIST;
         break;
+    case NET_CMD_PIN_SET:
+        p.type = PACKET_PIN_SET;
+        p.data.pin_set.channel_id = cmd->data.pin_set.channel_id;
+        p.data.pin_set.message_id = cmd->data.pin_set.message_id;
+        p.data.pin_set.is_pinned = cmd->data.pin_set.is_pinned;
+        break;
+    case NET_CMD_TYPING:
+        p.type = PACKET_TYPING;
+        p.data.typing.channel_id = cmd->data.typing.channel_id;
+        break;
+    case NET_CMD_READ_CURSOR:
+        p.type = PACKET_READ_CURSOR;
+        p.data.read_cursor.channel_id = cmd->data.read_cursor.channel_id;
+        p.data.read_cursor.last_read_message_id = cmd->data.read_cursor.last_read_message_id;
+        p.data.read_cursor.share_receipt = cmd->data.read_cursor.share_receipt;
+        break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
@@ -1041,8 +1085,11 @@ static void command_send_packet(Transport *t, const NetCommand *cmd) {
         err = link_send_packet(t->link, &packet);
     }
     // A lost SYNC is harmless: every reconnect re-announces channels and the
-    // app syncs them again. Everything else is reported.
-    if (err != ERR_OK && cmd->type != NET_CMD_SYNC) {
+    // app syncs them again. TYPING is ephemeral and READ_CURSOR is resent on
+    // the next change. Everything else is reported.
+    bool is_best_effort = cmd->type == NET_CMD_SYNC || cmd->type == NET_CMD_TYPING ||
+                          cmd->type == NET_CMD_READ_CURSOR;
+    if (err != ERR_OK && !is_best_effort) {
         uint64_t nonce = (cmd->type == NET_CMD_SEND_TEXT)   ? cmd->data.send_text.client_nonce
                          : (cmd->type == NET_CMD_SEND_E2EE) ? cmd->data.send_e2ee.client_nonce
                                                             : 0u;
@@ -1099,6 +1146,9 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_INVITE_LINK_CREATE:
     case NET_CMD_INVITE_LINK_REVOKE:
     case NET_CMD_INVITE_LINK_LIST:
+    case NET_CMD_PIN_SET:
+    case NET_CMD_TYPING:
+    case NET_CMD_READ_CURSOR:
         command_send_packet(t, cmd);
         break;
     case NET_CMD_SIGN_OUT:
