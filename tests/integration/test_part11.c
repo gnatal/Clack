@@ -11,6 +11,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "core/bigbuf.h"
 #include "crypto/crypto.h"
 #include "crypto/e2ee.h"
 #include "crypto/page_cipher.h"
@@ -105,6 +106,9 @@ typedef struct {
     uint64_t parent_id;
     uint64_t target_message_id;
     bool broadcast_to_channel;
+    bool has_blob;
+    uint8_t blob_sha256[PROTO_SHA256_BYTES];
+    uint64_t blob_size;
     int64_t sent_at_ms;
     uint8_t ct[PROTO_MAX_E2EE_BYTES];
     size_t ct_len;
@@ -187,6 +191,11 @@ static void client_handle(Client *c, const NetEvent *evt) {
             m->parent_id = evt->data.e2ee_message.parent_id;
             m->target_message_id = evt->data.e2ee_message.target_message_id;
             m->broadcast_to_channel = evt->data.e2ee_message.broadcast_to_channel;
+            m->has_blob = evt->data.e2ee_message.has_blob;
+            if (m->has_blob) {
+                memcpy(m->blob_sha256, evt->data.e2ee_message.blob_sha256, PROTO_SHA256_BYTES);
+                m->blob_size = evt->data.e2ee_message.blob_size;
+            }
             m->sent_at_ms = evt->data.e2ee_message.sent_at_ms;
             m->ct_len = evt->data.e2ee_message.ciphertext_len;
             memcpy(m->ct, evt->data.e2ee_message.ciphertext, m->ct_len);
@@ -674,8 +683,160 @@ static void test_part12_end_to_end(void) {
     live_hub_cleanup(&lh);
 }
 
+static void upload_v2(Client *from, SkChain *chain, uint64_t parent_id, bool broadcast,
+                      const char *text, const char *filename, uint8_t fill_byte, Attachment *out_att) {
+    uint8_t plain[96];
+    memset(plain, fill_byte, sizeof(plain));
+    size_t cipher_cap = e2ee_file_encrypted_size(sizeof(plain));
+    uint8_t *cipher = bigbuf_alloc(cipher_cap);
+    CHECK(cipher != NULL);
+    Attachment att = {0};
+    crypto_sha256(bytes_make(plain, sizeof(plain)), att.sha256);
+    att.size = sizeof(plain);
+    att.kind = ATTACH_KIND_IMAGE;
+    att.width = 64u;
+    att.height = 64u;
+    CHECK(attachment_set_name(&att, str_from_cstr(filename)));
+    size_t cipher_len = 0;
+    CHECK(e2ee_file_encrypt(bytes_make(plain, sizeof(plain)), att.e2ee.file_key, att.e2ee.file_header,
+                            cipher, cipher_cap, &cipher_len) == ERR_OK);
+    att.e2ee.is_encrypted = true;
+    att.e2ee.cipher_size = cipher_len;
+    crypto_sha256(bytes_make(cipher, cipher_len), att.e2ee.cipher_sha256);
+
+    uint8_t inner[E2EE_MAX_INNER_PAYLOAD];
+    size_t inner_len = 0;
+    E2eePayloadInput in = {
+        .kind = E2EE_MSG_POST,
+        .parent_id = parent_id,
+        .broadcast_to_channel = broadcast,
+        .text = str_from_cstr(text),
+        .attachment = &att,
+    };
+    CHECK(e2ee_payload_encode_v2(&in, inner, sizeof(inner), &inner_len) == ERR_OK);
+    uint8_t env[SK_MAX_ENVELOPE_BYTES];
+    size_t env_len = 0;
+    CHECK(sk_group_seal_v2(&from->id, chain, from->channel_id, from->user_id, 1u, 1700000000000LL,
+                           E2EE_MSG_POST, 0u, bytes_make(inner, inner_len),
+                           env, sizeof(env), &env_len) == ERR_OK);
+    NetCommand cmd = {0};
+    CHECK(net_command_make_e2ee_upload_ex(from->channel_id, parent_id, broadcast,
+                                          att.e2ee.cipher_sha256, att.e2ee.cipher_size,
+                                          bytes_make(env, env_len), &cipher, &cmd) == ERR_OK);
+    CHECK(transport_send(from->t, &cmd) == ERR_OK);
+    if (out_att != NULL) {
+        *out_att = att;
+    }
+}
+
+static void test_part12_text_media_and_threads(void) {
+    LiveHub lh = {0};
+    live_hub_start_in(&lh, true);
+
+    Client alice = {.name = "alice"};
+    Client bob = {.name = "bob"};
+    CHECK(e2ee_identity_generate(&alice.id) == ERR_OK);
+    CHECK(e2ee_identity_generate(&bob.id) == ERR_OK);
+    client_connect(&alice, lh.port, false);
+    client_connect(&bob, lh.port, false);
+    Client *all[2] = {&alice, &bob};
+    for (int i = 0; i < 400 && (alice.user_id == 0 || bob.user_id == 0); i++) {
+        pump(all, 2, 1);
+    }
+    CHECK(alice.user_id != 0 && bob.user_id != 0);
+    client_publish(&alice);
+    client_publish(&bob);
+    for (int i = 0; i < 400 && (!alice.has_bundle[bob.user_id] || !bob.has_bundle[alice.user_id]); i++) {
+        pump(all, 2, 1);
+    }
+    CHECK(alice.has_bundle[bob.user_id] && bob.has_bundle[alice.user_id]);
+
+    NetCommand create = {.type = NET_CMD_CREATE_CHANNEL};
+    snprintf(create.data.create_channel.name, sizeof(create.data.create_channel.name), "%s", CHANNEL_NAME);
+    CHECK(transport_send(alice.t, &create) == ERR_OK);
+    for (int i = 0; i < 400 && alice.channel_id == 0; i++) {
+        pump(all, 2, 1);
+    }
+    CHECK(alice.channel_id != 0);
+
+    NetCommand inv = {.type = NET_CMD_INVITE};
+    inv.data.invite.channel_id = alice.channel_id;
+    snprintf(inv.data.invite.user_name, sizeof(inv.data.invite.user_name), "bob");
+    CHECK(transport_send(alice.t, &inv) == ERR_OK);
+    for (int i = 0; i < 400 && bob.channel_id == 0; i++) {
+        pump(all, 2, 1);
+    }
+    CHECK(bob.channel_id == alice.channel_id);
+
+    SkChain alice_chain = {0};
+    CHECK(sk_chain_generate(&alice_chain) == ERR_OK);
+    send_sk(&alice, &bob, &alice_chain);
+    for (int i = 0; i < 400 && bob.key_count < 1; i++) {
+        pump(all, 2, 1);
+    }
+    CHECK(bob.key_count >= 1);
+    SkChain alice_copy = {0};
+    CHECK(sk_dist_open(&bob.id, bob.user_id, &alice.id.pub, alice.user_id, bob.channel_id,
+                       bob.keys[0].epoch, bytes_make(bob.keys[0].ct, bob.keys[0].ct_len),
+                       &alice_copy) == ERR_OK);
+    SkReceiver bob_rx_alice = {0};
+    sk_receiver_init(&bob_rx_alice, bob.channel_id, alice.user_id, &alice_copy);
+
+    // 1. Multi-image batch + text: img1 carries caption, img2 has empty text, FIFO order.
+    Attachment att1 = {0}, att2 = {0}, att_thread = {0};
+    upload_v2(&alice, &alice_chain, 0u, false, "Batch caption!", "one.png", 0x11u, &att1);
+    upload_v2(&alice, &alice_chain, 0u, false, "", "two.png", 0x22u, &att2);
+    for (int i = 0; i < 800 && bob.msg_count < 2u; i++) {
+        pump(all, 2, 1);
+    }
+    CHECK(bob.msg_count == 2u);
+    uint64_t root_id = bob.msgs[0].message_id;
+    CHECK(root_id != 0 && bob.msgs[0].has_blob && bob.msgs[1].has_blob);
+    CHECK(attachment_sha_equal(bob.msgs[0].blob_sha256, att1.e2ee.cipher_sha256));
+    CHECK(attachment_sha_equal(bob.msgs[1].blob_sha256, att2.e2ee.cipher_sha256));
+
+    // 2. Thread reply with text + attachment + broadcast=true.
+    upload_v2(&alice, &alice_chain, root_id, true, "Thread reply w/ image", "reply.png", 0x33u, &att_thread);
+    for (int i = 0; i < 800 && bob.msg_count < 3u; i++) {
+        pump(all, 2, 1);
+    }
+    CHECK(bob.msg_count == 3u);
+    CHECK(bob.msgs[2].parent_id == root_id && bob.msgs[2].broadcast_to_channel && bob.msgs[2].has_blob);
+    CHECK(attachment_sha_equal(bob.msgs[2].blob_sha256, att_thread.e2ee.cipher_sha256));
+
+    const char *exp_texts[3] = {"Batch caption!", "", "Thread reply w/ image"};
+    const Attachment *exp_atts[3] = {&att1, &att2, &att_thread};
+    const uint64_t exp_parents[3] = {0u, 0u, root_id};
+    const bool exp_bcast[3] = {false, false, true};
+    for (size_t i = 0; i < 3; i++) {
+        const RecvMsg *m = &bob.msgs[i];
+        uint8_t plain[E2EE_MAX_INNER_PAYLOAD];
+        size_t plen = 0;
+        CHECK(sk_group_open_v2(&alice.id.pub, &bob_rx_alice, bob.channel_id, alice.user_id,
+                               E2EE_MSG_POST, 0u, bytes_make(m->ct, m->ct_len),
+                               1700000005000LL, plain, sizeof(plain), &plen) == ERR_OK);
+        E2eeDmPayload dec = {0};
+        CHECK(e2ee_dm_payload_decode(bytes_make(plain, plen), &dec) == ERR_OK);
+        CHECK(dec.parent_id == exp_parents[i] && dec.broadcast_to_channel == exp_bcast[i]);
+        CHECK(str_equals(dec.text, str_from_cstr(exp_texts[i])));
+        CHECK(dec.has_attachment && strcmp(dec.attachment.name, exp_atts[i]->name) == 0);
+        CHECK(attachment_sha_equal(dec.attachment.sha256, exp_atts[i]->sha256));
+    }
+
+    transport_stop(&alice.t);
+    transport_stop(&bob.t);
+    live_hub_stop_only(&lh);
+    sk_chain_wipe(&alice_chain);
+    sk_chain_wipe(&alice_copy);
+    sk_receiver_wipe(&bob_rx_alice);
+    e2ee_identity_wipe(&alice.id);
+    e2ee_identity_wipe(&bob.id);
+    live_hub_cleanup(&lh);
+}
+
 int main(void) {
     CHECK(crypto_init() == ERR_OK);
     RUN_TEST(test_part12_end_to_end);
+    RUN_TEST(test_part12_text_media_and_threads);
     return test_finish("part11");
 }

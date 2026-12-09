@@ -391,14 +391,23 @@ ErrCode app_group_send_text(AppState *state, const DirChannel *channel, uint64_t
     return app_group_send_action(state, channel, client_nonce, PROTO_MSG_POST, 0, 0, false, text);
 }
 
-ErrCode app_group_seal_attachment(AppState *state, const DirChannel *channel, const Attachment *att,
+ErrCode app_group_seal_attachment(AppState *state, const DirChannel *channel, uint64_t parent_id,
+                                  bool broadcast, StrSlice text, const Attachment *att,
                                   uint8_t *out_env, size_t out_cap, size_t *out_len) {
     uint8_t *inner = malloc(E2EE_MAX_INNER_PAYLOAD);
     if (inner == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
     size_t inner_len = 0;
-    ErrCode err = e2ee_dm_payload_encode(str_make("", 0), att, inner, E2EE_MAX_INNER_PAYLOAD, &inner_len);
+    E2eePayloadInput in = {
+        .kind = E2EE_MSG_POST,
+        .parent_id = parent_id,
+        .broadcast_to_channel = broadcast,
+        .target_message_id = 0u,
+        .text = text,
+        .attachment = att,
+    };
+    ErrCode err = e2ee_payload_encode_v2(&in, inner, E2EE_MAX_INNER_PAYLOAD, &inner_len);
     if (err == ERR_OK) {
         uint8_t id_bytes[8];
         crypto_random_bytes(id_bytes, sizeof(id_bytes));

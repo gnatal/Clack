@@ -122,6 +122,7 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
     if (state->thread.is_open && state->thread.channel_id != channel_id) {
         app_thread_close(state);
     }
+    app_media_clear_staged(state, false);
     app_media_on_channel_switch(state);
     state->active_channel_id = channel_id;
     state->thread.has_focus = false;

@@ -283,6 +283,7 @@ void app_thread_open(AppState *state, uint64_t channel_id, uint64_t root_id) {
         app_switch_channel(state, channel_id);
     }
 
+    app_media_clear_staged(state, true);
     AppThread *th = &state->thread;
     th->is_open = true;
     th->has_focus = true;
@@ -297,6 +298,8 @@ void app_thread_open(AppState *state, uint64_t channel_id, uint64_t root_id) {
     th->root_author[0] = '\0';
     th->root_body[0] = '\0';
     th->root_body_len = 0;
+    th->root_has_attachment = false;
+    memset(&th->root_attachment, 0, sizeof(th->root_attachment));
 
     int64_t idx = mw_find(&state->window, root_id);
     if (idx >= 0) {
@@ -315,6 +318,10 @@ void app_thread_open(AppState *state, uint64_t channel_id, uint64_t root_id) {
         memcpy(th->root_body, body.ptr, blen);
         th->root_body[blen] = '\0';
         th->root_body_len = blen;
+        th->root_has_attachment = root->has_attachment;
+        if (root->has_attachment) {
+            th->root_attachment = root->attachment;
+        }
     }
 
     mw_reset(&th->window, channel_id);
@@ -334,6 +341,7 @@ void app_thread_close(AppState *state) {
         return;
     }
     app_draft_save_active(state);
+    app_media_clear_staged(state, true);
     state->thread.is_open = false;
     state->thread.has_focus = false;
     mw_reset(&state->thread.window, 0);
@@ -378,6 +386,12 @@ bool app_messaging_on_page(AppState *state, const StorePage *page) {
                         memcpy(th->root_body, disp.ptr, blen);
                         th->root_body[blen] = '\0';
                         th->root_body_len = blen;
+                        th->root_has_attachment = page->rows[i].has_attachment;
+                        if (page->rows[i].has_attachment) {
+                            th->root_attachment = page->rows[i].attachment;
+                        } else {
+                            memset(&th->root_attachment, 0, sizeof(th->root_attachment));
+                        }
                         continue;
                     }
                     ChatMessageInput msg = {0};
@@ -423,6 +437,9 @@ bool app_messaging_on_page(AppState *state, const StorePage *page) {
                     StrSlice body = store_page_body(page, i);
                     if (page->rows[i].is_deleted) {
                         snprintf(sum->preview, sizeof(sum->preview), "This message was deleted.");
+                    } else if (body.len == 0 && page->rows[i].has_attachment) {
+                        snprintf(sum->preview, sizeof(sum->preview), "[Attachment] %s",
+                                 page->rows[i].attachment.name);
                     } else {
                         size_t plen = utf8_floor_boundary(body.ptr, body.len, sizeof(sum->preview) - 1u);
                         memcpy(sum->preview, body.ptr, plen);
@@ -444,7 +461,21 @@ void app_send_thread_input(AppState *state) {
     }
     StrSlice text = input_edit_trimmed(&th->input);
     const DirChannel *ch = dir_find_channel(&state->dir, th->channel_id);
-    if (text.len == 0 || ch == NULL) {
+    if (ch == NULL) {
+        return;
+    }
+    if (th->attachments.count > 0) {
+        if (app_media_send_staged(state, ch, th->root_id, th->broadcast_to_channel, text, true)) {
+            input_edit_clear(&th->input);
+            th->broadcast_to_channel = false;
+            app_draft_save_active(state);
+            state->autocomplete_dismissed_at = SIZE_MAX;
+            state->autocomplete_index = 0;
+            state->needs_redraw = true;
+        }
+        return;
+    }
+    if (text.len == 0) {
         return;
     }
     uint64_t nonce = app_msg_next_nonce(state);

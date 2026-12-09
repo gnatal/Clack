@@ -139,6 +139,8 @@ void transfer_queue_upload(Transport *t, NetCommand *cmd) {
     slot->emote_name[PROTO_MAX_NAME_BYTES] = '\0';
     slot->is_avatar = cmd->data.upload.is_avatar;
     slot->is_e2ee = cmd->data.upload.is_e2ee;
+    slot->parent_id = cmd->data.upload.parent_id;
+    slot->broadcast_to_channel = cmd->data.upload.broadcast_to_channel;
     slot->e2ee_envelope = cmd->data.upload.e2ee_envelope;
     slot->e2ee_envelope_len = cmd->data.upload.e2ee_envelope_len;
     cmd->data.upload.e2ee_envelope = NULL;
@@ -474,6 +476,10 @@ static Packet upload_post_packet(const UploadJob *job) {
         p.type = PACKET_SEND_E2EE;
         p.data.send_e2ee.channel_id = job->channel_id;
         p.data.send_e2ee.client_nonce = 0u;
+        p.data.send_e2ee.msg_kind = PROTO_MSG_POST;
+        p.data.send_e2ee.parent_id = job->parent_id;
+        p.data.send_e2ee.target_message_id = 0u;
+        p.data.send_e2ee.broadcast_to_channel = job->broadcast_to_channel;
         p.data.send_e2ee.has_blob = true;
         memcpy(p.data.send_e2ee.blob_sha256, job->attachment.sha256, ATTACH_SHA256_BYTES);
         p.data.send_e2ee.blob_size = job->attachment.size;
@@ -487,16 +493,27 @@ static Packet upload_post_packet(const UploadJob *job) {
     return p;
 }
 
-// Verified uploads are posted on the CHAT link, which keeps channel
-// membership checks and message ordering in one place on the hub.
+// Verified uploads are posted on the CHAT link in strict FIFO `seq` order,
+// which keeps channel membership checks and message ordering in one place on the hub.
+static UploadJob *upload_next_posting(Transport *t) {
+    UploadJob *best = NULL;
+    for (size_t i = 0; i < NET_MAX_UPLOADS; i++) {
+        UploadJob *job = &t->data.uploads[i];
+        if (job->is_used && job->stage == UPLOAD_POSTING && (best == NULL || job->seq < best->seq)) {
+            best = job;
+        }
+    }
+    return best;
+}
+
 static void data_post_uploads(Transport *t) {
     if (t->link == NULL || !t->is_authenticated) {
         return;  // Posted once the chat link is back.
     }
-    for (size_t i = 0; i < NET_MAX_UPLOADS; i++) {
-        UploadJob *job = &t->data.uploads[i];
-        if (!job->is_used || job->stage != UPLOAD_POSTING) {
-            continue;
+    for (;;) {
+        UploadJob *job = upload_next_posting(t);
+        if (job == NULL) {
+            return;
         }
         Packet p = upload_post_packet(job);
         ErrCode err = link_send_packet(t->link, &p);

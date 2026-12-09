@@ -7,28 +7,32 @@
 #   ./run.sh carol dave erin      other users (any number)
 #   ./run.sh --release            optimised build
 #   ./run.sh --no-build --port 7300
-#   ./run.sh --no-keychain        no keychain popups (throwaway sessions, see below)
+#   ./run.sh --no-keychain        sandbox: no keychain popups (see below)
+#   ./run.sh --no-keychain --fresh   the same, with the sandbox emptied first
 #
 # Each user keeps their local cache in <name>.db in the repository root, so
 # history survives between runs. The hub keeps clack-server.db. Logs go to
 # build/run-logs/.
 #
-# --no-keychain is for quick tests. Clients never touch the macOS keychain,
-# so there are no popups, but each launch asks for the password, re-downloads
-# history and creates a new E2EE identity (peers see "KEY CHANGED"). Caches
-# then live in build/run-nokeychain/, so your normal <name>.db files are
-# left alone.
+# --no-keychain runs a sandbox: clients never touch the macOS keychain (no
+# popups), so each launch has new E2EE identities and asks for the password.
+# To keep those keys away from your real accounts, the sandbox has its own
+# hub on port 7201 with data in build/sandbox/. Accounts persist there:
+# create them on the first sandbox run, then sign in. Encrypted messages from
+# earlier runs cannot be read (their keys are gone); --fresh empties the
+# sandbox. Your normal hub and <name>.db files are never touched.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 PRESET="debug"
-PORT=7200
+PORT=""
 SHOULD_BUILD=1
 USE_KEYCHAIN=1
+IS_FRESH=0
 USERS=()
 
 usage() {
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -38,6 +42,7 @@ while [ $# -gt 0 ]; do
         --debug)    PRESET="debug" ;;
         --no-build) SHOULD_BUILD=0 ;;
         --no-keychain) USE_KEYCHAIN=0 ;;
+        --fresh)    IS_FRESH=1 ;;
         --port)
             [ $# -ge 2 ] || { echo "--port needs a value" >&2; exit 2; }
             PORT="$2"; shift ;;
@@ -49,6 +54,13 @@ while [ $# -gt 0 ]; do
 done
 [ ${#USERS[@]} -gt 0 ] || USERS=(alice bob)
 
+# The sandbox gets its own port so it can run next to the normal hub.
+if [ "$IS_FRESH" -eq 1 ] && [ "$USE_KEYCHAIN" -eq 1 ]; then
+    echo "--fresh only applies to the sandbox (--no-keychain)" >&2; exit 2
+fi
+if [ -z "$PORT" ]; then
+    if [ "$USE_KEYCHAIN" -eq 1 ]; then PORT=7200; else PORT=7201; fi
+fi
 case "$PORT" in
     ''|*[!0-9]*) echo "port must be a number: $PORT" >&2; exit 2 ;;
 esac
@@ -118,8 +130,35 @@ if port_is_open; then
     exit 1
 fi
 
+# Sandbox mode: a separate hub, so the per-launch E2EE identities never
+# replace the keys of your real accounts.
+HUB_FLAGS=()
+CACHE_DIR="$ROOT"
+CACHE_LABEL=""
+CLIENT_FLAGS=()
+if [ "$USE_KEYCHAIN" -eq 0 ]; then
+    SANDBOX="$ROOT/build/sandbox"
+    if [ "$IS_FRESH" -eq 1 ]; then
+        rm -rf "$SANDBOX"
+    fi
+    IS_NEW_SANDBOX=0
+    [ -f "$SANDBOX/server.db" ] || IS_NEW_SANDBOX=1
+    mkdir -p "$SANDBOX"
+    HUB_FLAGS=(--db "$SANDBOX/server.db" --blob-dir "$SANDBOX/blobs" --seg-dir "$SANDBOX/segments")
+    CACHE_DIR="$SANDBOX"
+    CACHE_LABEL="build/sandbox/"
+    CLIENT_FLAGS=(--no-keychain)
+    if [ "$IS_NEW_SANDBOX" -eq 1 ]; then
+        echo "==> sandbox (--no-keychain): new and empty. Choose 'Create an account' in each window."
+    else
+        echo "==> sandbox (--no-keychain): sign in with the passwords you chose for the sandbox."
+        echo "    (forgot them? ./run.sh --no-keychain --fresh starts over)"
+    fi
+fi
+
 echo "==> starting hub on 127.0.0.1:$PORT  (log: build/run-logs/server.log)"
-"$BIN/clack_server" --port "$PORT" --local >"$LOGS/server.log" 2>&1 &
+"$BIN/clack_server" --port "$PORT" --local ${HUB_FLAGS[@]+"${HUB_FLAGS[@]}"} \
+    >"$LOGS/server.log" 2>&1 &
 SERVER_PID=$!
 PIDS+=("$SERVER_PID")
 
@@ -135,19 +174,6 @@ done
 port_is_open || { echo "the hub did not start listening within 10 s" >&2; exit 1; }
 
 # --- clients ---------------------------------------------------------------
-# Without the keychain a client cannot read its previous cache and deletes
-# it, so those runs get their own folder instead of the real <name>.db.
-CLIENT_FLAGS=()
-CACHE_DIR="$ROOT"
-CACHE_LABEL=""
-if [ "$USE_KEYCHAIN" -eq 0 ]; then
-    CLIENT_FLAGS+=(--no-keychain)
-    CACHE_DIR="$ROOT/build/run-nokeychain"
-    CACHE_LABEL="build/run-nokeychain/"
-    mkdir -p "$CACHE_DIR"
-    echo "==> --no-keychain: no keychain popups; password asked each launch, new E2EE identity each run"
-fi
-
 CLIENT_PIDS=()
 for user in "${USERS[@]}"; do
     echo "==> starting $user  (cache: $CACHE_LABEL$user.db, log: build/run-logs/$user.log)"
@@ -158,7 +184,6 @@ for user in "${USERS[@]}"; do
 done
 
 echo "==> running. Close all client windows or press Ctrl+C to stop."
-echo "    first run: choose 'Create an account' in each window."
 
 # Wait for every client to exit, then the trap stops the hub. (macOS ships
 # bash 3.2, which has no `wait -n`, so we wait for each in turn.)

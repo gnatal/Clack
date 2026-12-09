@@ -40,7 +40,7 @@
 #define NET_MAX_HOST_BYTES 255u
 // Transfers the transport holds at once (queued + active). Further requests
 // are refused with ERR_BUSY and can be retried later.
-#define NET_MAX_UPLOADS    4u
+#define NET_MAX_UPLOADS    16u
 #define NET_MAX_DOWNLOADS  32u
 
 typedef enum {
@@ -135,6 +135,8 @@ typedef struct {
             // Part 9: post an opaque E2EE DM envelope (PACKET_SEND_E2EE) instead
             // of plaintext SEND_ATTACHMENT once the encrypted blob is uploaded.
             bool is_e2ee;
+            uint64_t parent_id;
+            bool broadcast_to_channel;
             uint8_t *e2ee_envelope;  // Owned (malloc), e2ee_envelope_len bytes.
             size_t e2ee_envelope_len;
             Attachment attachment;
@@ -465,6 +467,12 @@ ErrCode net_command_make_e2ee_upload(uint64_t channel_id,
                                      const uint8_t cipher_sha256[ATTACH_SHA256_BYTES],
                                      uint64_t cipher_size, ByteSlice envelope, uint8_t **bytes,
                                      NetCommand *out_cmd);
+// Part 12 (v11): E2EE upload with optional thread parent_id and broadcast flag.
+ErrCode net_command_make_e2ee_upload_ex(uint64_t channel_id, uint64_t parent_id,
+                                        bool broadcast_to_channel,
+                                        const uint8_t cipher_sha256[ATTACH_SHA256_BYTES],
+                                        uint64_t cipher_size, ByteSlice envelope, uint8_t **bytes,
+                                        NetCommand *out_cmd);
 ErrCode net_command_make_send_e2ee(uint64_t channel_id, uint64_t client_nonce, ByteSlice ciphertext,
                                    NetCommand *out_cmd);
 // Part 12 (v11): E2EE post with thread metadata, edit, or delete tombstone.

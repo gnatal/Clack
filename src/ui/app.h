@@ -56,7 +56,9 @@ typedef struct Store Store;
 // tall (chat_feed.c's ATT_MAX_W). They are decoded at that size times the
 // display density, never larger: extra pixels would only cost memory.
 #define APP_MEDIA_BOX_MAX_POINTS 400u
-#define APP_MAX_UPLOADS    4u
+#define APP_MAX_UPLOADS             16u
+#define APP_MAX_STAGED_ATTACHMENTS  8u
+#define APP_THREAD_ROOT_MEDIA_INDEX 0xFFFFFFFEu
 // Rows in the `:shortcode` autocomplete popup.
 #define APP_EMOJI_MAX_SUGGESTIONS 8u
 
@@ -203,11 +205,33 @@ typedef struct {
 // An attachment being sent: shown in the composer with its progress.
 typedef struct {
     bool is_active;
+    uint64_t parent_id;
     uint8_t sha256[ATTACH_SHA256_BYTES];
     char name[ATTACH_MAX_NAME_BYTES + 1];
     uint64_t done;
     uint64_t total;
 } AppUpload;
+
+// A file staged in a composer tray before sending (may be paired with text or
+// batched with other files).
+typedef struct {
+    bool is_used;
+    bool is_ready;
+    uint32_t token;
+    uint64_t channel_id;
+    uint64_t parent_id;
+    Attachment attachment;
+    uint8_t *bytes;        // Owned (bigbuf); ready once is_ready.
+    SDL_Texture *preview;  // Owned; NULL while loading or for non-visual files.
+    uint32_t preview_w;
+    uint32_t preview_h;
+    char display_name[ATTACH_MAX_NAME_BYTES + 1];
+} AppStagedAttachment;
+
+typedef struct {
+    AppStagedAttachment items[APP_MAX_STAGED_ATTACHMENTS];
+    size_t count;
+} AppAttachmentTray;
 
 // The one audio or video attachment currently playing (or paused).
 typedef struct {
@@ -354,11 +378,15 @@ typedef struct {
     char root_author[PROTO_MAX_NAME_BYTES + 1];
     char root_body[PROTO_MAX_TEXT_BYTES + 1];
     size_t root_body_len;
+    bool root_has_attachment;
+    Attachment root_attachment;
     MessageWindow window;
     uint32_t page_request_id;
     bool is_loading;
     InputEdit input;
     bool broadcast_to_channel;
+    bool show_format_toolbar;
+    AppAttachmentTray attachments;
 } AppThread;
 
 typedef struct {
@@ -506,6 +534,8 @@ typedef struct {
     bool show_format_toolbar;
     uint64_t editing_message_id;
     uint64_t editing_channel_id;
+    AppAttachmentTray attachments;
+    uint32_t next_stage_token;
     AppThread thread;
     AppThreadsView threads_view;
     AppDraft *drafts;          // Heap array of APP_MAX_DRAFTS.
@@ -599,13 +629,22 @@ void app_media_on_connection_change(AppState *state, bool is_online);
 // Requests thumbnails for the rows just drawn; protects their textures.
 void app_media_after_layout(AppState *state, const FeedLayoutInfo *info);
 void app_media_pick_file(AppState *state);
+void app_media_pick_file_in(AppState *state, bool in_thread);
 void app_media_attach_path(AppState *state, const char *path);
+void app_media_remove_staged(AppState *state, bool in_thread, uint32_t index);
+void app_media_clear_staged(AppState *state, bool in_thread);
+bool app_media_send_staged(AppState *state, const DirChannel *channel, uint64_t parent_id,
+                           bool broadcast, StrSlice text, bool in_thread);
 void app_media_on_user_event(AppState *state, const SDL_Event *event);
 void app_media_toggle_play(AppState *state, uint32_t row);
 void app_media_scrub(AppState *state, uint32_t row, float fraction);
 void app_media_save(AppState *state, uint32_t row);
 // The full-window viewer for a feed row's picture or video.
 void app_media_open_viewer(AppState *state, uint32_t row);
+void app_media_thread_toggle_play(AppState *state, uint32_t index);
+void app_media_thread_scrub(AppState *state, uint32_t index, float fraction);
+void app_media_thread_save(AppState *state, uint32_t index);
+void app_media_thread_open_viewer(AppState *state, uint32_t index);
 void app_media_close_viewer(AppState *state);
 // Stops audio/video playback and closes the viewer when leaving a chat.
 void app_media_on_channel_switch(AppState *state);
@@ -728,7 +767,8 @@ ErrCode app_e2ee_send_dm_text(AppState *state, const DirChannel *channel, uint64
 ErrCode app_e2ee_send_dm_action(AppState *state, const DirChannel *channel, uint64_t client_nonce,
                                 ProtoMsgKind kind, uint64_t parent_id, uint64_t target_message_id,
                                 bool broadcast, StrSlice text);
-ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, const Attachment *att,
+ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, uint64_t parent_id,
+                                 bool broadcast, StrSlice text, const Attachment *att,
                                  uint8_t *out_env, size_t out_cap, size_t *out_len);
 bool app_e2ee_dm_safety_number(const AppState *state, uint64_t peer_user_id,
                                char out[E2EE_SAFETY_NUMBER_CHARS]);
@@ -742,7 +782,8 @@ ErrCode app_group_send_text(AppState *state, const DirChannel *channel, uint64_t
 ErrCode app_group_send_action(AppState *state, const DirChannel *channel, uint64_t client_nonce,
                               ProtoMsgKind kind, uint64_t parent_id, uint64_t target_message_id,
                               bool broadcast, StrSlice text);
-ErrCode app_group_seal_attachment(AppState *state, const DirChannel *channel, const Attachment *att,
+ErrCode app_group_seal_attachment(AppState *state, const DirChannel *channel, uint64_t parent_id,
+                                  bool broadcast, StrSlice text, const Attachment *att,
                                   uint8_t *out_env, size_t out_cap, size_t *out_len);
 // Decrypts one group envelope into `plain`. On failure *out_fallback says
 // what to show instead (never NULL then).

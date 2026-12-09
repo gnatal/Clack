@@ -68,6 +68,7 @@ typedef struct {
     bool encrypt_e2ee;                    // PREPARE_UPLOAD: encrypt blob client-side (Part 9).
     AttachmentCrypto e2ee;                // STORE: decrypt downloaded E2EE blob before caching.
     uint64_t channel_id;                  // PREPARE_UPLOAD: where to post it.
+    uint32_t stage_token;                 // PREPARE_UPLOAD: staged tray slot identifier.
     char emote_name[EMOJI_MAX_NAME_BYTES + 1];  // PREPARE_EMOTE.
     uint8_t *bytes;                       // STORE: owned (bigbuf), `size` bytes.
     char path[MEDIA_MAX_PATH_BYTES];      // PREPARE_UPLOAD source / EXPORT target.
@@ -81,10 +82,13 @@ typedef struct {
     union {
         struct {
             uint64_t channel_id;
+            uint32_t stage_token;
             char emote_name[EMOJI_MAX_NAME_BYTES + 1];  // PREPARE_EMOTE only.
             EmoteReject reject;  // PREPARE_EMOTE failures: which limit was broken.
             Attachment attachment;
             uint8_t *bytes;  // Owned (bigbuf), attachment.size bytes.
+            bool has_preview;
+            MediaImage preview;  // Owned when has_preview (PREPARE_UPLOAD).
         } prepared;  // PREPARE_UPLOAD and PREPARE_EMOTE.
         struct {
             MediaEmote frames;  // Owned.

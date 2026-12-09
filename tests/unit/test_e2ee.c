@@ -4,6 +4,7 @@
 
 #include "crypto/crypto.h"
 #include "crypto/e2ee.h"
+#include "crypto/sender_keys.h"
 #include "db/db.h"
 #include "net/protocol.h"
 #include "test_util.h"
@@ -473,6 +474,106 @@ static void test_v2_edit_delete_aad_binding(void) {
     e2ee_identity_wipe(&bob);
 }
 
+static void test_v2_text_and_attachment_in_post_and_thread(void) {
+    E2eeIdentity alice, bob;
+    CHECK(e2ee_identity_generate(&alice) == ERR_OK);
+    CHECK(e2ee_identity_generate(&bob) == ERR_OK);
+
+    uint8_t k_ab[E2EE_KEY_BYTES], k_ba[E2EE_KEY_BYTES];
+    CHECK(e2ee_derive_dm_key(&alice, 1u, &bob.pub, 2u, 42u, k_ab) == ERR_OK);
+    CHECK(e2ee_derive_dm_key(&bob, 2u, &alice.pub, 1u, 42u, k_ba) == ERR_OK);
+
+    uint8_t plain_bytes[128];
+    crypto_random_bytes(plain_bytes, sizeof(plain_bytes));
+    size_t cipher_cap = e2ee_file_encrypted_size(sizeof(plain_bytes));
+    uint8_t *cipher_bytes = malloc(cipher_cap);
+    CHECK(cipher_bytes != NULL);
+    uint8_t file_key[E2EE_KEY_BYTES];
+    uint8_t file_hdr[E2EE_FILE_HEADER_BYTES];
+    size_t cipher_len = 0;
+    CHECK(e2ee_file_encrypt(bytes_make(plain_bytes, sizeof(plain_bytes)), file_key, file_hdr,
+                            cipher_bytes, cipher_cap, &cipher_len) == ERR_OK);
+
+    Attachment att = {0};
+    crypto_sha256(bytes_make(plain_bytes, sizeof(plain_bytes)), att.sha256);
+    att.size = sizeof(plain_bytes);
+    att.kind = ATTACH_KIND_IMAGE;
+    att.width = 640u;
+    att.height = 480u;
+    CHECK(attachment_set_name(&att, str_from_cstr("photo.png")));
+    att.e2ee.is_encrypted = true;
+    crypto_sha256(bytes_make(cipher_bytes, cipher_len), att.e2ee.cipher_sha256);
+    att.e2ee.cipher_size = cipher_len;
+    memcpy(att.e2ee.file_key, file_key, E2EE_KEY_BYTES);
+    memcpy(att.e2ee.file_header, file_hdr, E2EE_FILE_HEADER_BYTES);
+
+    // 1. DM top-level POST with both text and attachment.
+    uint8_t inner[E2EE_MAX_INNER_PAYLOAD];
+    size_t inner_len = 0;
+    E2eePayloadInput post_in = {
+        .kind = E2EE_MSG_POST,
+        .parent_id = 0u,
+        .broadcast_to_channel = false,
+        .text = str_from_cstr("Look at this photo!"),
+        .attachment = &att,
+    };
+    CHECK(e2ee_payload_encode_v2(&post_in, inner, sizeof(inner), &inner_len) == ERR_OK);
+    uint8_t env[SK_MAX_ENVELOPE_BYTES];
+    size_t env_len = 0;
+    CHECK(e2ee_dm_seal_v2(&alice, k_ab, 42u, 1u, 101u, 1700000001000LL, E2EE_MSG_POST, 0u,
+                          bytes_make(inner, inner_len), env, sizeof(env), &env_len) == ERR_OK);
+    uint8_t dec[E2EE_MAX_INNER_PAYLOAD];
+    size_t dec_len = 0;
+    CHECK(e2ee_dm_open_v2(&alice.pub, k_ba, 42u, 1u, E2EE_MSG_POST, 0u,
+                          bytes_make(env, env_len), dec, sizeof(dec), &dec_len, NULL, NULL) == ERR_OK);
+    E2eeDmPayload parsed = {0};
+    CHECK(e2ee_dm_payload_decode(bytes_make(dec, dec_len), &parsed) == ERR_OK);
+    CHECK(parsed.kind == E2EE_MSG_POST && parsed.parent_id == 0u && !parsed.broadcast_to_channel);
+    CHECK(str_equals(parsed.text, str_from_cstr("Look at this photo!")));
+    CHECK(parsed.has_attachment && parsed.attachment.kind == ATTACH_KIND_IMAGE);
+    CHECK(strcmp(parsed.attachment.name, "photo.png") == 0);
+
+    // 2. DM thread reply with both text, attachment, parent_id, and broadcast_to_channel.
+    E2eePayloadInput thread_in = {
+        .kind = E2EE_MSG_POST,
+        .parent_id = 123u,
+        .broadcast_to_channel = true,
+        .text = str_from_cstr("Thread caption"),
+        .attachment = &att,
+    };
+    CHECK(e2ee_payload_encode_v2(&thread_in, inner, sizeof(inner), &inner_len) == ERR_OK);
+    CHECK(e2ee_dm_seal_v2(&alice, k_ab, 42u, 1u, 102u, 1700000002000LL, E2EE_MSG_POST, 0u,
+                          bytes_make(inner, inner_len), env, sizeof(env), &env_len) == ERR_OK);
+    CHECK(e2ee_dm_open_v2(&alice.pub, k_ba, 42u, 1u, E2EE_MSG_POST, 0u,
+                          bytes_make(env, env_len), dec, sizeof(dec), &dec_len, NULL, NULL) == ERR_OK);
+    CHECK(e2ee_dm_payload_decode(bytes_make(dec, dec_len), &parsed) == ERR_OK);
+    CHECK(parsed.kind == E2EE_MSG_POST && parsed.parent_id == 123u && parsed.broadcast_to_channel);
+    CHECK(str_equals(parsed.text, str_from_cstr("Thread caption")));
+    CHECK(parsed.has_attachment && strcmp(parsed.attachment.name, "photo.png") == 0);
+
+    // 3. Group Sender Keys thread reply with text + attachment.
+    SkChain tx = {0};
+    CHECK(sk_chain_generate(&tx) == ERR_OK);
+    SkReceiver rx = {0};
+    sk_receiver_init(&rx, 77u, 1u, &tx);
+    thread_in.parent_id = 456u;
+    CHECK(e2ee_payload_encode_v2(&thread_in, inner, sizeof(inner), &inner_len) == ERR_OK);
+    CHECK(sk_group_seal_v2(&alice, &tx, 77u, 1u, 201u, 1700000003000LL, E2EE_MSG_POST, 0u,
+                           bytes_make(inner, inner_len), env, sizeof(env), &env_len) == ERR_OK);
+    CHECK(sk_group_open_v2(&alice.pub, &rx, 77u, 1u, E2EE_MSG_POST, 0u,
+                           bytes_make(env, env_len), 1700000003000LL, dec, sizeof(dec), &dec_len) == ERR_OK);
+    CHECK(e2ee_dm_payload_decode(bytes_make(dec, dec_len), &parsed) == ERR_OK);
+    CHECK(parsed.kind == E2EE_MSG_POST && parsed.parent_id == 456u && parsed.broadcast_to_channel);
+    CHECK(str_equals(parsed.text, str_from_cstr("Thread caption")));
+    CHECK(parsed.has_attachment && attachment_sha_equal(parsed.attachment.sha256, att.sha256));
+
+    sk_chain_wipe(&tx);
+    sk_receiver_wipe(&rx);
+    free(cipher_bytes);
+    e2ee_identity_wipe(&alice);
+    e2ee_identity_wipe(&bob);
+}
+
 int main(void) {
     CHECK(crypto_init() == ERR_OK);
     RUN_TEST(test_rfc7748_x25519_vector);
@@ -483,5 +584,6 @@ int main(void) {
     RUN_TEST(test_encrypted_file_attachment);
     RUN_TEST(test_tofu_pinning_and_wire_packets);
     RUN_TEST(test_v2_edit_delete_aad_binding);
+    RUN_TEST(test_v2_text_and_attachment_in_post_and_thread);
     return test_finish("e2ee");
 }

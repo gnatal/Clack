@@ -170,7 +170,20 @@ static uint64_t app_next_nonce(AppState *state) {
 static void app_send_input(AppState *state) {
     StrSlice text = input_edit_trimmed(&state->input);
     const DirChannel *channel = app_active_channel(state);
-    if (text.len == 0 || channel == NULL) {
+    if (channel == NULL) {
+        return;
+    }
+    if (state->editing_message_id == 0 && state->attachments.count > 0) {
+        if (app_media_send_staged(state, channel, 0u, false, text, false)) {
+            input_edit_clear(&state->input);
+            app_draft_save_active(state);
+            state->autocomplete_dismissed_at = SIZE_MAX;
+            state->autocomplete_index = 0;
+            state->should_scroll_to_bottom = true;
+        }
+        return;
+    }
+    if (text.len == 0) {
         return;
     }
     uint64_t nonce = app_next_nonce(state);
@@ -515,7 +528,7 @@ static bool app_handle_shortcut(AppState *state, SDL_Keycode key, SDL_Keymod mod
     case SDLK_N: app_modal_open(state, MODAL_CREATE_CHANNEL); return true;
     case SDLK_K: app_modal_open(state, MODAL_NEW_DM); return true;
     case SDLK_I: app_modal_open(state, MODAL_INVITE); return true;
-    case SDLK_O: app_media_pick_file(state); return true;
+    case SDLK_O: app_media_pick_file_in(state, state->thread.is_open && state->thread.has_focus); return true;
     case SDLK_COMMA:
         state->settings_tab = SETTINGS_TAB_APPEARANCE;
         app_modal_open(state, MODAL_PROFILE);
@@ -741,6 +754,24 @@ static void app_click_media(AppState *state, uint32_t row) {
     }
 }
 
+static void app_click_thread_media(AppState *state, uint32_t index) {
+    if (!state->thread.is_open) {
+        return;
+    }
+    bool is_image = false;
+    if (index == APP_THREAD_ROOT_MEDIA_INDEX) {
+        is_image = state->thread.root_has_attachment &&
+                   state->thread.root_attachment.kind == ATTACH_KIND_IMAGE;
+    } else if (index < state->thread.window.count && state->thread.window.items[index].has_attachment) {
+        is_image = state->thread.window.items[index].attachment.kind == ATTACH_KIND_IMAGE;
+    }
+    if (is_image) {
+        app_media_thread_open_viewer(state, index);
+    } else {
+        app_media_thread_toggle_play(state, index);
+    }
+}
+
 static void app_click_add_reaction(AppState *state, uint32_t row) {
     if (row < state->window.count) {
         app_emoji_open_picker(state, state->window.items[row].id);
@@ -826,14 +857,23 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         }
         break;
     case UI_HIT_FORMAT_TOGGLE:
+        state->thread.has_focus = false;
         state->show_format_toolbar = !state->show_format_toolbar;
         break;
     case UI_HIT_FORMAT_APPLY:
         if (hit->index < (uint32_t)INPUT_FMT_COUNT && state->modal == MODAL_NONE) {
-            if (input_edit_apply_format(app_focused_input(state), (InputFormatKind)hit->index)) {
+            state->thread.has_focus = false;
+            if (input_edit_apply_format(&state->input, (InputFormatKind)hit->index)) {
                 app_draft_save_active(state);
             }
         }
+        break;
+    case UI_HIT_INPUT_SEND:
+        state->thread.has_focus = false;
+        app_send_input(state);
+        break;
+    case UI_HIT_STAGE_REMOVE:
+        app_media_remove_staged(state, false, hit->index);
         break;
     case UI_HIT_EDIT_CANCEL:
         app_edit_cancel(state);
@@ -886,6 +926,49 @@ void app_handle_click(AppState *state, const UiHit *hit) {
             app_emoji_open_picker_in(state, state->thread.window.items[hit->index].id, true);
         }
         break;
+    case UI_HIT_THREAD_ATTACH:
+        if (state->thread.is_open) {
+            state->thread.has_focus = true;
+            app_media_pick_file_in(state, true);
+        }
+        break;
+    case UI_HIT_THREAD_FORMAT_TOGGLE:
+        if (state->thread.is_open) {
+            state->thread.has_focus = true;
+            state->thread.show_format_toolbar = !state->thread.show_format_toolbar;
+        }
+        break;
+    case UI_HIT_THREAD_FORMAT_APPLY:
+        if (state->thread.is_open && hit->index < (uint32_t)INPUT_FMT_COUNT && state->modal == MODAL_NONE) {
+            state->thread.has_focus = true;
+            if (input_edit_apply_format(&state->thread.input, (InputFormatKind)hit->index)) {
+                app_draft_save_active(state);
+            }
+        }
+        break;
+    case UI_HIT_THREAD_SEND:
+        if (state->thread.is_open) {
+            state->thread.has_focus = true;
+            app_send_thread_input(state);
+        }
+        break;
+    case UI_HIT_THREAD_STAGE_REMOVE:
+        if (state->thread.is_open) {
+            app_media_remove_staged(state, true, hit->index);
+        }
+        break;
+    case UI_HIT_THREAD_MEDIA_PLAY:
+        app_click_thread_media(state, hit->index);
+        break;
+    case UI_HIT_THREAD_MEDIA_SCRUB:
+        app_media_thread_scrub(state, hit->index, hit->fraction);
+        break;
+    case UI_HIT_THREAD_MEDIA_SAVE:
+        app_media_thread_save(state, hit->index);
+        break;
+    case UI_HIT_THREAD_MEDIA_EXPAND:
+        app_media_thread_open_viewer(state, hit->index);
+        break;
     case UI_HIT_THREADS_VIEW:
         app_threads_view_open(state);
         break;
@@ -903,7 +986,10 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         app_modal_clear_fields(state);
         app_auth_sign_out(state);
         break;
-    case UI_HIT_ATTACH:         app_media_pick_file(state); break;
+    case UI_HIT_ATTACH:
+        state->thread.has_focus = false;
+        app_media_pick_file_in(state, false);
+        break;
     case UI_HIT_MEDIA_PLAY:     app_click_media(state, hit->index); break;
     case UI_HIT_MEDIA_EXPAND:   app_media_open_viewer(state, hit->index); break;
     case UI_HIT_VIEWER_BACKDROP:
@@ -916,7 +1002,10 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_VIEWER_SAVE:    app_media_viewer_save(state); break;
     case UI_HIT_MEDIA_SCRUB:    app_media_scrub(state, hit->index, hit->fraction); break;
     case UI_HIT_MEDIA_SAVE:     app_media_save(state, hit->index); break;
-    case UI_HIT_EMOJI_BUTTON:   app_emoji_open_picker(state, 0); break;
+    case UI_HIT_EMOJI_BUTTON:
+        state->thread.has_focus = false;
+        app_emoji_open_picker_in(state, 0, false);
+        break;
     case UI_HIT_PICKER_PANEL:   break;
     case UI_HIT_PICKER_TAB:     app_emoji_set_picker_category(state, hit->index); break;
     case UI_HIT_PICKER_ITEM:    app_emoji_pick_item(state, hit->index); break;

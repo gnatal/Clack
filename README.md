@@ -118,9 +118,13 @@ cache in `<name>.db` in the repository root. Logs go to `build/run-logs/`.
 Close every window or press Ctrl+C to stop everything. Other forms:
 `./run.sh carol dave` (other users), `./run.sh --release`,
 `./run.sh --no-build --port 7300`. For quick tests without keychain popups, use
-`./run.sh --no-keychain`. Clients then ask for the password at each launch
-and get a new E2EE identity every run. Their caches go to
-`build/run-nokeychain/`, leaving your normal `<name>.db` files alone.
+`./run.sh --no-keychain`. It starts a sandbox: a separate hub on port 7201
+with its data in `build/sandbox/`. Create the accounts on the first sandbox
+run, then sign in with those passwords. Without the keychain, clients get new
+E2EE identities each launch, so encrypted messages from earlier sandbox runs
+can't be read. The sandbox keeps those keys away from your real accounts, and
+your normal hub and `<name>.db` files are never touched.
+`./run.sh --no-keychain --fresh` empties the sandbox first.
 
 On macOS, run `tools/dev-codesign-setup.sh` once. It creates a self-signed
 code-signing identity so each build keeps the same signature. Without it,

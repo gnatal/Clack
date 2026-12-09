@@ -100,6 +100,18 @@ typedef enum {
     UI_HIT_THREAD_ADD_REACTION,   // index = thread reply row.
     UI_HIT_THREADS_VIEW,
     UI_HIT_THREADS_ITEM,          // index = AppThreadsView.items index.
+    // Part 12 fixes: composer send/staged tray + thread attachments & toolbar.
+    UI_HIT_INPUT_SEND,
+    UI_HIT_STAGE_REMOVE,          // index = staged attachment slot.
+    UI_HIT_THREAD_ATTACH,
+    UI_HIT_THREAD_FORMAT_TOGGLE,
+    UI_HIT_THREAD_FORMAT_APPLY,   // index = InputFormatKind.
+    UI_HIT_THREAD_SEND,
+    UI_HIT_THREAD_STAGE_REMOVE,   // index = thread staged attachment slot.
+    UI_HIT_THREAD_MEDIA_PLAY,     // index = thread reply row or APP_THREAD_ROOT_MEDIA_INDEX.
+    UI_HIT_THREAD_MEDIA_SCRUB,
+    UI_HIT_THREAD_MEDIA_SAVE,
+    UI_HIT_THREAD_MEDIA_EXPAND,
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.

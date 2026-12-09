@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/bigbuf.h"
 #include "core/log.h"
 #include "media/cache.h"
 #include "ui/app.h"
@@ -34,10 +35,12 @@ typedef struct {
     AppPickKind kind;
     uint32_t event_type;
     uint64_t channel_id;                  // Upload target.
+    uint64_t thread_root_id;              // Non-zero when picking for a thread reply.
+    bool in_thread;
     uint8_t sha256[ATTACH_SHA256_BYTES];  // Blob to save.
     char emote_name[EMOJI_MAX_NAME_BYTES + 1];  // APP_PICK_EMOTE.
-    char path[MEDIA_MAX_PATH_BYTES];
-    bool has_path;
+    char paths[APP_MAX_STAGED_ATTACHMENTS][MEDIA_MAX_PATH_BYTES];
+    size_t path_count;
 } AppPick;
 
 // ===========================================================================
@@ -54,6 +57,56 @@ static const Attachment *app_media_row_attachment(const AppState *state, uint32_
         return NULL;
     }
     return &state->window.items[row].attachment;
+}
+
+static const Attachment *app_media_thread_attachment(const AppState *state, uint32_t index) {
+    if (!state->thread.is_open) {
+        return NULL;
+    }
+    if (index == APP_THREAD_ROOT_MEDIA_INDEX) {
+        return state->thread.root_has_attachment ? &state->thread.root_attachment : NULL;
+    }
+    if (index >= state->thread.window.count || !state->thread.window.items[index].has_attachment) {
+        return NULL;
+    }
+    return &state->thread.window.items[index].attachment;
+}
+
+static AppAttachmentTray *app_media_tray(AppState *state, bool in_thread) {
+    return in_thread ? &state->thread.attachments : &state->attachments;
+}
+
+static void app_media_release_staged_slot(AppStagedAttachment *slot) {
+    if (slot->preview != NULL) {
+        SDL_DestroyTexture(slot->preview);
+        slot->preview = NULL;
+    }
+    bigbuf_free(slot->bytes);
+    slot->bytes = NULL;
+    memset(slot, 0, sizeof(*slot));
+}
+
+void app_media_remove_staged(AppState *state, bool in_thread, uint32_t index) {
+    AppAttachmentTray *tray = app_media_tray(state, in_thread);
+    if (index >= tray->count) {
+        return;
+    }
+    app_media_release_staged_slot(&tray->items[index]);
+    for (size_t i = index; i + 1u < tray->count; i++) {
+        tray->items[i] = tray->items[i + 1u];
+    }
+    tray->count--;
+    memset(&tray->items[tray->count], 0, sizeof(tray->items[tray->count]));
+    state->needs_redraw = true;
+}
+
+void app_media_clear_staged(AppState *state, bool in_thread) {
+    AppAttachmentTray *tray = app_media_tray(state, in_thread);
+    for (size_t i = 0; i < tray->count; i++) {
+        app_media_release_staged_slot(&tray->items[i]);
+    }
+    tray->count = 0;
+    state->needs_redraw = true;
 }
 
 bool app_media_submit_job(AppState *state, MediaJob *job) {
@@ -139,65 +192,36 @@ AppUpload *app_media_track_upload(AppState *state, const Attachment *att) {
     return slot;
 }
 
-static bool app_media_has_upload_slot(const AppState *state) {
+static size_t app_media_free_upload_slots(const AppState *state) {
+    size_t count = 0;
     for (size_t i = 0; i < APP_MAX_UPLOADS; i++) {
         if (!state->uploads[i].is_active) {
-            return true;
+            count++;
         }
     }
-    return false;
+    return count;
 }
 
-static void app_media_on_prepared(AppState *state, MediaResult *result) {
-    const DirChannel *channel = dir_find_channel(&state->dir, result->data.prepared.channel_id);
-    const Attachment *att = &result->data.prepared.attachment;
-    bool has_slot = app_media_has_upload_slot(state);
-    if (channel == NULL || !has_slot || state->conn_status != CONN_STATUS_ONLINE) {
-        app_notice(state, !has_slot ? "Too many uploads at once; try again shortly."
-                                         : "Not connected: the file was not sent.");
-        return;
+static AppStagedAttachment *app_media_find_staged(AppState *state, uint32_t token, bool *out_in_thread,
+                                                  uint32_t *out_index) {
+    if (token == 0) {
+        return NULL;
     }
-    NetCommand cmd = {0};
-    ErrCode err = ERR_OK;
-    if (att->e2ee.is_encrypted) {
-        // Sized for the larger of the two envelope formats.
-        uint8_t *env = malloc(SK_MAX_ENVELOPE_BYTES);
-        size_t env_len = 0;
-        if (env == NULL) {
-            err = ERR_OUT_OF_MEMORY;
-        } else if (channel->dm_peer_id != 0) {
-            err = app_e2ee_seal_attachment(state, channel, att, env, SK_MAX_ENVELOPE_BYTES, &env_len);
-        } else {
-            err = app_group_seal_attachment(state, channel, att, env, SK_MAX_ENVELOPE_BYTES, &env_len);
+    for (size_t i = 0; i < state->attachments.count; i++) {
+        if (state->attachments.items[i].is_used && state->attachments.items[i].token == token) {
+            *out_in_thread = false;
+            *out_index = (uint32_t)i;
+            return &state->attachments.items[i];
         }
-        if (env != NULL) {
-            if (err == ERR_OK) {
-                err = net_command_make_e2ee_upload(channel->id, att->e2ee.cipher_sha256,
-                                                   att->e2ee.cipher_size,
-                                                   bytes_make(env, env_len),
-                                                   &result->data.prepared.bytes, &cmd);
-            }
-            free(env);
+    }
+    for (size_t i = 0; i < state->thread.attachments.count; i++) {
+        if (state->thread.attachments.items[i].is_used && state->thread.attachments.items[i].token == token) {
+            *out_in_thread = true;
+            *out_index = (uint32_t)i;
+            return &state->thread.attachments.items[i];
         }
-    } else {
-        err = net_command_make_upload(channel->id, att, &result->data.prepared.bytes, &cmd);
     }
-    if (err == ERR_OK) {
-        err = transport_send(state->transport, &cmd);
-    }
-    if (err != ERR_OK) {
-        net_command_release(&cmd);
-        if (!att->e2ee.is_encrypted || (err != ERR_IDENTITY_CHANGED && err != ERR_NOT_FOUND)) {
-            app_notice(state, "Could not send %s (%s).", att->name, err_str(err));
-        }
-        return;
-    }
-    Attachment tracked = *att;
-    if (att->e2ee.is_encrypted) {
-        memcpy(tracked.sha256, att->e2ee.cipher_sha256, ATTACH_SHA256_BYTES);
-        tracked.size = att->e2ee.cipher_size;
-    }
-    app_media_track_upload(state, &tracked);
+    return NULL;
 }
 
 static SDL_Texture *app_media_make_texture(AppState *state, const MediaImage *img) {
@@ -209,6 +233,135 @@ static SDL_Texture *app_media_make_texture(AppState *state, const MediaImage *im
     }
     SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
     return tex;
+}
+
+static void app_media_on_prepared_staged(AppState *state, MediaResult *result) {
+    bool in_thread = false;
+    uint32_t idx = 0;
+    AppStagedAttachment *slot =
+        app_media_find_staged(state, result->data.prepared.stage_token, &in_thread, &idx);
+    if (slot == NULL) {
+        return;  // Tray was cleared or item removed while worker was preparing.
+    }
+    if (result->err != ERR_OK) {
+        app_media_remove_staged(state, in_thread, idx);
+        if (result->err == ERR_TOO_LARGE) {
+            app_notice(state, "Files over %u MB cannot be attached.", ATTACH_MAX_BYTES / (1024u * 1024u));
+        } else {
+            app_notice(state, "Could not read that file (%s).", err_str(result->err));
+        }
+        return;
+    }
+    bool still_valid = in_thread ? (state->thread.is_open && slot->channel_id == state->thread.channel_id &&
+                                    slot->parent_id == state->thread.root_id)
+                                 : (slot->channel_id == state->active_channel_id);
+    if (!still_valid) {
+        app_media_remove_staged(state, in_thread, idx);
+        return;
+    }
+    slot->attachment = result->data.prepared.attachment;
+    slot->bytes = result->data.prepared.bytes;
+    result->data.prepared.bytes = NULL;
+    memcpy(slot->display_name, slot->attachment.name, sizeof(slot->display_name));
+    if (result->data.prepared.has_preview) {
+        slot->preview = app_media_make_texture(state, &result->data.prepared.preview);
+        if (slot->preview != NULL) {
+            slot->preview_w = result->data.prepared.preview.width;
+            slot->preview_h = result->data.prepared.preview.height;
+        }
+    }
+    slot->is_ready = true;
+}
+
+bool app_media_send_staged(AppState *state, const DirChannel *channel, uint64_t parent_id,
+                           bool broadcast, StrSlice text, bool in_thread) {
+    AppAttachmentTray *tray = app_media_tray(state, in_thread);
+    if (tray->count == 0 || channel == NULL) {
+        return false;
+    }
+    for (size_t i = 0; i < tray->count; i++) {
+        if (!tray->items[i].is_ready || tray->items[i].bytes == NULL) {
+            app_notice(state, "Still preparing attachments; please wait a moment.");
+            return false;
+        }
+    }
+    if (state->conn_status != CONN_STATUS_ONLINE) {
+        app_notice(state, "Not connected: attachments can only be sent while online.");
+        return false;
+    }
+    if (app_media_free_upload_slots(state) < tray->count) {
+        app_notice(state, "Too many uploads in progress; try again shortly.");
+        return false;
+    }
+    uint8_t *env = malloc(SK_MAX_ENVELOPE_BYTES);
+    if (env == NULL) {
+        app_notice(state, "Out of memory.");
+        return false;
+    }
+    size_t sent_count = 0;
+    for (size_t i = 0; i < tray->count; i++) {
+        AppStagedAttachment *slot = &tray->items[i];
+        const Attachment *att = &slot->attachment;
+        StrSlice msg_text = (i == 0) ? text : str_make("", 0);
+        NetCommand cmd = {0};
+        ErrCode err = ERR_OK;
+        if (att->e2ee.is_encrypted) {
+            size_t env_len = 0;
+            err = (channel->dm_peer_id != 0)
+                      ? app_e2ee_seal_attachment(state, channel, parent_id, broadcast, msg_text,
+                                                 att, env, SK_MAX_ENVELOPE_BYTES, &env_len)
+                      : app_group_seal_attachment(state, channel, parent_id, broadcast, msg_text,
+                                                  att, env, SK_MAX_ENVELOPE_BYTES, &env_len);
+            if (err == ERR_OK) {
+                err = net_command_make_e2ee_upload_ex(channel->id, parent_id, broadcast,
+                                                      att->e2ee.cipher_sha256,
+                                                      att->e2ee.cipher_size,
+                                                      bytes_make(env, env_len), &slot->bytes, &cmd);
+            }
+        } else {
+            err = net_command_make_upload(channel->id, att, &slot->bytes, &cmd);
+        }
+        if (err == ERR_OK) {
+            err = transport_send(state->transport, &cmd);
+        }
+        if (err != ERR_OK) {
+            net_command_release(&cmd);
+            if (!att->e2ee.is_encrypted || (err != ERR_IDENTITY_CHANGED && err != ERR_NOT_FOUND)) {
+                app_notice(state, "Could not send %s (%s).", att->name, err_str(err));
+            }
+            break;
+        }
+        Attachment tracked = *att;
+        if (att->e2ee.is_encrypted) {
+            memcpy(tracked.sha256, att->e2ee.cipher_sha256, ATTACH_SHA256_BYTES);
+            tracked.size = att->e2ee.cipher_size;
+        }
+        AppUpload *up = app_media_track_upload(state, &tracked);
+        if (up != NULL) {
+            up->parent_id = parent_id;
+        }
+        if (slot->preview != NULL) {
+            SDL_DestroyTexture(slot->preview);
+            slot->preview = NULL;
+        }
+        bigbuf_free(slot->bytes);
+        slot->bytes = NULL;
+        sent_count++;
+    }
+    free(env);
+    if (sent_count == 0) {
+        return false;
+    }
+    size_t remaining = tray->count - sent_count;
+    for (size_t i = 0; i < remaining; i++) {
+        tray->items[i] = tray->items[sent_count + i];
+    }
+    for (size_t i = remaining; i < tray->count; i++) {
+        memset(&tray->items[i], 0, sizeof(tray->items[i]));
+    }
+    tray->count = remaining;
+    state->needs_redraw = true;
+    return true;
 }
 
 // The viewer's full-size picture. Dropped if the viewer closed or moved on.
@@ -285,13 +438,7 @@ static void app_media_apply_result(AppState *state, MediaResult *result) {
         if (state->preparing_uploads > 0) {
             state->preparing_uploads--;
         }
-        if (result->err == ERR_OK) {
-            app_media_on_prepared(state, result);
-        } else if (result->err == ERR_TOO_LARGE) {
-            app_notice(state, "Files over %u MB cannot be attached.", ATTACH_MAX_BYTES / (1024u * 1024u));
-        } else {
-            app_notice(state, "Could not read that file (%s).", err_str(result->err));
-        }
+        app_media_on_prepared_staged(state, result);
         break;
     case MEDIA_JOB_LOAD:
     case MEDIA_JOB_STORE:  app_media_on_loaded(state, result); break;
@@ -420,6 +567,10 @@ void app_media_toggle_play(AppState *state, uint32_t row) {
     app_media_toggle_attachment(state, app_media_row_attachment(state, row));
 }
 
+void app_media_thread_toggle_play(AppState *state, uint32_t index) {
+    app_media_toggle_attachment(state, app_media_thread_attachment(state, index));
+}
+
 static void app_media_scrub_attachment(AppState *state, const Attachment *att, float fraction) {
     AppPlayback *pb = &state->playback;
     if (att == NULL || pb->player == NULL || !attachment_sha_equal(pb->sha256, att->sha256)) {
@@ -441,12 +592,15 @@ void app_media_scrub(AppState *state, uint32_t row, float fraction) {
     app_media_scrub_attachment(state, app_media_row_attachment(state, row), fraction);
 }
 
+void app_media_thread_scrub(AppState *state, uint32_t index, float fraction) {
+    app_media_scrub_attachment(state, app_media_thread_attachment(state, index), fraction);
+}
+
 // ===========================================================================
 // Full-window viewer
 // ===========================================================================
 
-void app_media_open_viewer(AppState *state, uint32_t row) {
-    const Attachment *att = app_media_row_attachment(state, row);
+static void app_media_open_viewer_attachment(AppState *state, const Attachment *att) {
     if (att == NULL || (att->kind != ATTACH_KIND_IMAGE && att->kind != ATTACH_KIND_VIDEO)) {
         return;
     }
@@ -476,6 +630,14 @@ void app_media_open_viewer(AppState *state, uint32_t row) {
     job.max_side = MEDIA_MAX_THUMB_SIDE;
     job.is_full_size = true;
     v->is_loading = app_media_submit_job(state, &job);
+}
+
+void app_media_open_viewer(AppState *state, uint32_t row) {
+    app_media_open_viewer_attachment(state, app_media_row_attachment(state, row));
+}
+
+void app_media_thread_open_viewer(AppState *state, uint32_t index) {
+    app_media_open_viewer_attachment(state, app_media_thread_attachment(state, index));
 }
 
 void app_media_close_viewer(AppState *state) {
@@ -543,9 +705,14 @@ void app_media_viewer_toggle_fullscreen(AppState *state) {
 static void SDLCALL app_media_dialog_done(void *userdata, const char *const *filelist, int filter) {
     (void)filter;
     AppPick *pick = userdata;
-    if (filelist != NULL && filelist[0] != NULL) {
-        int n = snprintf(pick->path, sizeof(pick->path), "%s", filelist[0]);
-        pick->has_path = n > 0 && (size_t)n < sizeof(pick->path);
+    if (filelist != NULL) {
+        for (size_t i = 0; filelist[i] != NULL && pick->path_count < APP_MAX_STAGED_ATTACHMENTS; i++) {
+            int n = snprintf(pick->paths[pick->path_count], sizeof(pick->paths[pick->path_count]), "%s",
+                             filelist[i]);
+            if (n > 0 && (size_t)n < sizeof(pick->paths[pick->path_count])) {
+                pick->path_count++;
+            }
+        }
     }
     SDL_Event event = {0};
     event.type = pick->event_type;
@@ -565,15 +732,29 @@ static AppPick *app_media_new_pick(const AppState *state, AppPickKind kind) {
     return pick;
 }
 
-void app_media_pick_file(AppState *state) {
-    const DirChannel *channel = app_active_channel(state);
+void app_media_pick_file_in(AppState *state, bool in_thread) {
+    if (!in_thread && state->editing_message_id != 0) {
+        app_notice(state, "Finish or cancel editing before attaching files.");
+        return;
+    }
+    if (in_thread && (!state->thread.is_open || state->thread.root_id == 0)) {
+        return;
+    }
+    uint64_t channel_id = in_thread ? state->thread.channel_id : state->active_channel_id;
+    const DirChannel *channel = dir_find_channel(&state->dir, channel_id);
     AppPick *pick = (channel != NULL) ? app_media_new_pick(state, APP_PICK_UPLOAD) : NULL;
     if (pick == NULL) {
         return;
     }
     pick->channel_id = channel->id;
+    pick->in_thread = in_thread;
+    pick->thread_root_id = in_thread ? state->thread.root_id : 0u;
     SDL_ShowOpenFileDialog(app_media_dialog_done, pick, SDL_GetRenderWindow(state->renderer), NULL, 0, NULL,
-                           false);
+                           true);
+}
+
+void app_media_pick_file(AppState *state) {
+    app_media_pick_file_in(state, false);
 }
 
 void app_media_pick_emote_file(AppState *state, StrSlice name) {
@@ -615,33 +796,64 @@ static void app_media_prepare_emote(AppState *state, const AppPick *pick) {
     MediaJob job = {0};
     job.type = MEDIA_JOB_PREPARE_EMOTE;
     memcpy(job.emote_name, pick->emote_name, sizeof(job.emote_name));
-    memcpy(job.path, pick->path, sizeof(job.path));
+    memcpy(job.path, pick->paths[0], sizeof(job.path));
     app_media_submit_job(state, &job);
 }
 
-static void app_media_prepare(AppState *state, uint64_t channel_id, const char *path) {
+static void app_media_stage_path(AppState *state, bool in_thread, const char *path) {
+    if (path == NULL) {
+        return;
+    }
+    if (!in_thread && state->editing_message_id != 0) {
+        app_notice(state, "Finish or cancel editing before attaching files.");
+        return;
+    }
+    uint64_t channel_id = in_thread ? state->thread.channel_id : state->active_channel_id;
+    uint64_t parent_id = in_thread ? state->thread.root_id : 0u;
     const DirChannel *channel = dir_find_channel(&state->dir, channel_id);
+    if (channel == NULL || (in_thread && (!state->thread.is_open || parent_id == 0))) {
+        return;
+    }
+    AppAttachmentTray *tray = app_media_tray(state, in_thread);
+    if (tray->count >= APP_MAX_STAGED_ATTACHMENTS) {
+        app_notice(state, "At most %u attachments can be queued at once.",
+                   (unsigned)APP_MAX_STAGED_ATTACHMENTS);
+        return;
+    }
     MediaJob job = {0};
     job.type = MEDIA_JOB_PREPARE_UPLOAD;
     job.channel_id = channel_id;
-    job.encrypt_e2ee = channel != NULL;  // Every file is end-to-end encrypted (Part 9 DMs, Part 10 groups).
+    job.encrypt_e2ee = true;  // Every file is end-to-end encrypted (Part 9 DMs, Part 10 groups).
     int n = snprintf(job.path, sizeof(job.path), "%s", path);
     if (n <= 0 || (size_t)n >= sizeof(job.path)) {
         app_notice(state, "That file path is too long.");
         return;
     }
-    if (app_media_submit_job(state, &job)) {
-        state->preparing_uploads++;
-        state->needs_redraw = true;
+    state->next_stage_token++;
+    if (state->next_stage_token == 0) {
+        state->next_stage_token = 1u;
     }
+    uint32_t token = state->next_stage_token;
+    job.stage_token = token;
+    if (!app_media_submit_job(state, &job)) {
+        return;
+    }
+    AppStagedAttachment *slot = &tray->items[tray->count++];
+    memset(slot, 0, sizeof(*slot));
+    slot->is_used = true;
+    slot->token = token;
+    slot->channel_id = channel_id;
+    slot->parent_id = parent_id;
+    Attachment tmp = {0};
+    attachment_set_name_from_path(&tmp, str_from_cstr(path));
+    memcpy(slot->display_name, tmp.name, sizeof(slot->display_name));
+    state->preparing_uploads++;
+    state->needs_redraw = true;
 }
 
 void app_media_attach_path(AppState *state, const char *path) {
-    const DirChannel *channel = app_active_channel(state);
-    if (channel == NULL || path == NULL) {
-        return;
-    }
-    app_media_prepare(state, channel->id, path);
+    bool in_thread = state->thread.is_open && state->thread.has_focus;
+    app_media_stage_path(state, in_thread, path);
 }
 
 static void app_media_save_attachment(AppState *state, const Attachment *att) {
@@ -667,6 +879,10 @@ void app_media_save(AppState *state, uint32_t row) {
     app_media_save_attachment(state, app_media_row_attachment(state, row));
 }
 
+void app_media_thread_save(AppState *state, uint32_t index) {
+    app_media_save_attachment(state, app_media_thread_attachment(state, index));
+}
+
 void app_media_viewer_save(AppState *state) {
     if (state->viewer.is_open) {
         app_media_save_attachment(state, &state->viewer.attachment);
@@ -678,24 +894,33 @@ void app_media_on_user_event(AppState *state, const SDL_Event *event) {
     if (pick == NULL) {
         return;
     }
-    if (pick->has_path && pick->kind == APP_PICK_UPLOAD) {
-        app_media_prepare(state, pick->channel_id, pick->path);
+    bool has_path = pick->path_count > 0;
+    if (has_path && pick->kind == APP_PICK_UPLOAD) {
+        bool target_ok = pick->in_thread
+                             ? (state->thread.is_open && state->thread.channel_id == pick->channel_id &&
+                                state->thread.root_id == pick->thread_root_id)
+                             : (state->active_channel_id == pick->channel_id);
+        if (target_ok) {
+            for (size_t i = 0; i < pick->path_count; i++) {
+                app_media_stage_path(state, pick->in_thread, pick->paths[i]);
+            }
+        }
     } else if (pick->kind == APP_PICK_EMOTE) {
-        app_emoji_on_emote_file(state, pick->has_path);
-        if (state->modal == MODAL_ADD_EMOTE && state->add_emote_stage == ADD_EMOTE_CHECKING) {
+        app_emoji_on_emote_file(state, has_path);
+        if (has_path && state->modal == MODAL_ADD_EMOTE && state->add_emote_stage == ADD_EMOTE_CHECKING) {
             app_media_prepare_emote(state, pick);
         }
     } else if (pick->kind == APP_PICK_AVATAR) {
-        app_profile_on_avatar_file(state, pick->has_path, pick->path);
+        app_profile_on_avatar_file(state, has_path, has_path ? pick->paths[0] : NULL);
     } else if (pick->kind == APP_PICK_THEME) {
-        if (pick->has_path) {
-            app_prefs_import_theme_file(state, pick->path);
+        if (has_path) {
+            app_prefs_import_theme_file(state, pick->paths[0]);
         }
-    } else if (pick->has_path && pick->kind == APP_PICK_SAVE) {
+    } else if (has_path && pick->kind == APP_PICK_SAVE) {
         MediaJob job = {0};
         job.type = MEDIA_JOB_EXPORT;
         memcpy(job.sha256, pick->sha256, sizeof(job.sha256));
-        memcpy(job.path, pick->path, sizeof(job.path));
+        memcpy(job.path, pick->paths[0], sizeof(job.path));
         app_media_submit_job(state, &job);
     }
     free(pick);
@@ -802,28 +1027,41 @@ void app_media_on_connection_change(AppState *state, bool is_online) {
 // Per frame
 // ===========================================================================
 
+static void app_media_touch_attachment(AppState *state, const Attachment *att, uint64_t now_ms) {
+    MediaEntry *entry = (att != NULL) ? media_table_get(&state->media, att) : NULL;
+    if (entry == NULL) {
+        return;
+    }
+    media_table_touch(&state->media, entry, now_ms);
+    if (entry->state == MEDIA_ENTRY_NONE) {
+        app_media_request_load(state, entry);
+    }
+}
+
 void app_media_after_layout(AppState *state, const FeedLayoutInfo *info) {
     media_table_begin_frame(&state->media);
     uint64_t now_ms = SDL_GetTicks();
     for (size_t i = info->first; i < info->end && i < state->window.count; i++) {
         const ChatMessage *msg = &state->window.items[i];
-        MediaEntry *entry = msg->has_attachment ? media_table_get(&state->media, &msg->attachment) : NULL;
-        if (entry == NULL) {
-            continue;
+        if (msg->has_attachment) {
+            app_media_touch_attachment(state, &msg->attachment, now_ms);
         }
-        media_table_touch(&state->media, entry, now_ms);
-        if (entry->state == MEDIA_ENTRY_NONE) {
-            app_media_request_load(state, entry);
+    }
+    if (state->thread.is_open) {
+        if (state->thread.root_has_attachment) {
+            app_media_touch_attachment(state, &state->thread.root_attachment, now_ms);
+        }
+        for (size_t i = 0; i < state->thread.window.count; i++) {
+            const ChatMessage *msg = &state->thread.window.items[i];
+            if (msg->has_attachment) {
+                app_media_touch_attachment(state, &msg->attachment, now_ms);
+            }
         }
     }
     // The viewer shows this thumbnail until its full-size picture arrives
     // (and for a video, until playback starts), even if its row scrolled away.
-    MediaEntry *viewed = state->viewer.is_open ? media_table_get(&state->media, &state->viewer.attachment) : NULL;
-    if (viewed != NULL) {
-        media_table_touch(&state->media, viewed, now_ms);
-        if (viewed->state == MEDIA_ENTRY_NONE) {
-            app_media_request_load(state, viewed);
-        }
+    if (state->viewer.is_open) {
+        app_media_touch_attachment(state, &state->viewer.attachment, now_ms);
     }
 }
 
@@ -871,6 +1109,8 @@ ErrCode app_media_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata) 
 }
 
 void app_media_shutdown(AppState *state) {
+    app_media_clear_staged(state, false);
+    app_media_clear_staged(state, true);
     app_media_close_viewer(state);
     app_media_stop_playback(state);
     media_worker_stop(&state->media_worker);  // Before the cache it borrows.

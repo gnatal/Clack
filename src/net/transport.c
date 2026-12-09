@@ -80,13 +80,15 @@ ErrCode net_command_make_upload(uint64_t channel_id, const Attachment *attachmen
     return ERR_OK;
 }
 
-ErrCode net_command_make_e2ee_upload(uint64_t channel_id,
-                                     const uint8_t cipher_sha256[ATTACH_SHA256_BYTES],
-                                     uint64_t cipher_size, ByteSlice envelope, uint8_t **bytes,
-                                     NetCommand *out_cmd) {
-    if (out_cmd == NULL || channel_id == 0 || cipher_sha256 == NULL || cipher_size == 0 ||
-        cipher_size > ATTACH_MAX_BYTES || envelope.ptr == NULL || envelope.len == 0 ||
-        envelope.len > PROTO_MAX_E2EE_BYTES || bytes == NULL || *bytes == NULL) {
+ErrCode net_command_make_e2ee_upload_ex(uint64_t channel_id, uint64_t parent_id,
+                                        bool broadcast_to_channel,
+                                        const uint8_t cipher_sha256[ATTACH_SHA256_BYTES],
+                                        uint64_t cipher_size, ByteSlice envelope, uint8_t **bytes,
+                                        NetCommand *out_cmd) {
+    if (out_cmd == NULL || channel_id == 0 || (broadcast_to_channel && parent_id == 0) ||
+        cipher_sha256 == NULL || cipher_size == 0 || cipher_size > ATTACH_MAX_BYTES ||
+        envelope.ptr == NULL || envelope.len == 0 || envelope.len > PROTO_MAX_E2EE_BYTES ||
+        bytes == NULL || *bytes == NULL) {
         return ERR_INVALID_ARG;
     }
     uint8_t *env_copy = malloc(envelope.len);
@@ -98,6 +100,8 @@ ErrCode net_command_make_e2ee_upload(uint64_t channel_id,
     cmd.type = NET_CMD_UPLOAD;
     cmd.data.upload.channel_id = channel_id;
     cmd.data.upload.is_e2ee = true;
+    cmd.data.upload.parent_id = parent_id;
+    cmd.data.upload.broadcast_to_channel = broadcast_to_channel;
     cmd.data.upload.e2ee_envelope = env_copy;
     cmd.data.upload.e2ee_envelope_len = envelope.len;
     memcpy(cmd.data.upload.attachment.sha256, cipher_sha256, ATTACH_SHA256_BYTES);
@@ -106,6 +110,14 @@ ErrCode net_command_make_e2ee_upload(uint64_t channel_id,
     *bytes = NULL;
     *out_cmd = cmd;
     return ERR_OK;
+}
+
+ErrCode net_command_make_e2ee_upload(uint64_t channel_id,
+                                     const uint8_t cipher_sha256[ATTACH_SHA256_BYTES],
+                                     uint64_t cipher_size, ByteSlice envelope, uint8_t **bytes,
+                                     NetCommand *out_cmd) {
+    return net_command_make_e2ee_upload_ex(channel_id, 0u, false, cipher_sha256, cipher_size,
+                                           envelope, bytes, out_cmd);
 }
 
 ErrCode net_command_make_send_e2ee_ex(uint64_t channel_id, uint64_t client_nonce,

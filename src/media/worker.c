@@ -47,6 +47,10 @@ void media_result_release(MediaResult *result) {
     case MEDIA_JOB_PREPARE_EMOTE:
         bigbuf_free(result->data.prepared.bytes);
         result->data.prepared.bytes = NULL;
+        if (result->data.prepared.has_preview) {
+            media_image_free(&result->data.prepared.preview);
+            result->data.prepared.has_preview = false;
+        }
         break;
     case MEDIA_JOB_LOAD_EMOTE:
     case MEDIA_JOB_STORE_EMOTE:
@@ -80,6 +84,8 @@ void media_result_release(MediaResult *result) {
 // ===========================================================================
 
 static ErrCode worker_prepare_upload(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    out->data.prepared.channel_id = job->channel_id;
+    out->data.prepared.stage_token = job->stage_token;
     uint8_t *bytes = NULL;
     size_t len = 0;
     ErrCode err = media_read_file(job->path, ATTACH_MAX_BYTES, &bytes, &len);
@@ -102,15 +108,28 @@ static ErrCode worker_prepare_upload(MediaWorker *w, const MediaJob *job, MediaR
     if (err != ERR_OK) {
         LOG_WARN("could not cache an upload: %s", err_str(err));  // Not fatal.
     }
+    if (att.kind == ATTACH_KIND_IMAGE || att.kind == ATTACH_KIND_VIDEO) {
+        if (media_decode_thumbnail((ByteSlice){bytes, len}, 128u, &out->data.prepared.preview) == ERR_OK) {
+            out->data.prepared.has_preview = true;
+        }
+    }
     if (job->encrypt_e2ee) {
         size_t cipher_cap = e2ee_file_encrypted_size(len);
         if (cipher_cap == 0 || cipher_cap > ATTACH_MAX_BYTES) {
             bigbuf_free(bytes);
+            if (out->data.prepared.has_preview) {
+                media_image_free(&out->data.prepared.preview);
+                out->data.prepared.has_preview = false;
+            }
             return ERR_TOO_LARGE;
         }
         uint8_t *cipher = bigbuf_alloc(cipher_cap);
         if (cipher == NULL) {
             bigbuf_free(bytes);
+            if (out->data.prepared.has_preview) {
+                media_image_free(&out->data.prepared.preview);
+                out->data.prepared.has_preview = false;
+            }
             return ERR_OUT_OF_MEMORY;
         }
         size_t cipher_len = 0;
@@ -119,6 +138,10 @@ static ErrCode worker_prepare_upload(MediaWorker *w, const MediaJob *job, MediaR
         bigbuf_free(bytes);
         if (err != ERR_OK) {
             bigbuf_free(cipher);
+            if (out->data.prepared.has_preview) {
+                media_image_free(&out->data.prepared.preview);
+                out->data.prepared.has_preview = false;
+            }
             return err;
         }
         att.e2ee.is_encrypted = true;
@@ -127,7 +150,6 @@ static ErrCode worker_prepare_upload(MediaWorker *w, const MediaJob *job, MediaR
         bytes = cipher;
     }
     memcpy(out->sha256, att.sha256, sizeof(out->sha256));
-    out->data.prepared.channel_id = job->channel_id;
     out->data.prepared.attachment = att;
     out->data.prepared.bytes = bytes;
     return ERR_OK;

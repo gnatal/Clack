@@ -196,6 +196,11 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
         hit.index = id.offset;
     } else if (ui_id_is(id, INPUT_BAR_EDIT_CANCEL_ID)) {
         hit.kind = UI_HIT_EDIT_CANCEL;
+    } else if (ui_id_is(id, INPUT_BAR_SEND_ID)) {
+        hit.kind = UI_HIT_INPUT_SEND;
+    } else if (ui_id_is(id, INPUT_BAR_STAGE_REMOVE_ID)) {
+        hit.kind = UI_HIT_STAGE_REMOVE;
+        hit.index = id.offset;
     } else if (ui_id_is(id, CHAT_FEED_REPLY_ID) || ui_id_is(id, CHAT_FEED_THREAD_BAR_ID)) {
         hit.kind = UI_HIT_MSG_REPLY;
         hit.index = id.offset;
@@ -209,8 +214,32 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
         hit.kind = UI_HIT_THREAD_CLOSE;
     } else if (ui_id_is(id, THREAD_PANEL_BROADCAST_ID)) {
         hit.kind = UI_HIT_THREAD_BROADCAST_TOGGLE;
+    } else if (ui_id_is(id, THREAD_PANEL_ATTACH_ID)) {
+        hit.kind = UI_HIT_THREAD_ATTACH;
     } else if (ui_id_is(id, THREAD_PANEL_EMOJI_ID)) {
         hit.kind = UI_HIT_THREAD_EMOJI_BUTTON;
+    } else if (ui_id_is(id, THREAD_PANEL_FORMAT_TOGGLE_ID)) {
+        hit.kind = UI_HIT_THREAD_FORMAT_TOGGLE;
+    } else if (ui_id_is(id, THREAD_PANEL_FORMAT_BTN_ID)) {
+        hit.kind = UI_HIT_THREAD_FORMAT_APPLY;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, THREAD_PANEL_SEND_ID)) {
+        hit.kind = UI_HIT_THREAD_SEND;
+    } else if (ui_id_is(id, THREAD_PANEL_STAGE_REMOVE_ID)) {
+        hit.kind = UI_HIT_THREAD_STAGE_REMOVE;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, THREAD_PANEL_MEDIA_PLAY_ID) || ui_id_is(id, THREAD_PANEL_MEDIA_BOX_ID)) {
+        hit.kind = UI_HIT_THREAD_MEDIA_PLAY;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, THREAD_PANEL_MEDIA_SCRUB_ID)) {
+        hit.kind = UI_HIT_THREAD_MEDIA_SCRUB;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, THREAD_PANEL_MEDIA_SAVE_ID)) {
+        hit.kind = UI_HIT_THREAD_MEDIA_SAVE;
+        hit.index = id.offset;
+    } else if (ui_id_is(id, THREAD_PANEL_MEDIA_EXPAND_ID)) {
+        hit.kind = UI_HIT_THREAD_MEDIA_EXPAND;
+        hit.index = id.offset;
     } else if (ui_id_is(id, THREAD_PANEL_REACTION_ID)) {
         hit.kind = UI_HIT_THREAD_REACTION;
         hit.index = id.offset;
@@ -393,7 +422,8 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_VIEWER_PICTURE:
     case UI_HIT_VIEWER_PANEL:    return 6;
     case UI_HIT_VIEWER_BACKDROP: return 5;
-    case UI_HIT_MEDIA_EXPAND:    return 4;  // Inside the media box, which plays.
+    case UI_HIT_MEDIA_EXPAND:
+    case UI_HIT_THREAD_MEDIA_EXPAND: return 4;  // Inside the media box, which plays.
     case UI_HIT_MODAL_SUBMIT:
     case UI_HIT_MODAL_CANCEL:
     case UI_HIT_ATTACH:
@@ -464,7 +494,17 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_THREAD_REACTION:
     case UI_HIT_THREAD_ADD_REACTION:
     case UI_HIT_THREADS_VIEW:
-    case UI_HIT_THREADS_ITEM:    return 3;
+    case UI_HIT_THREADS_ITEM:
+    case UI_HIT_INPUT_SEND:
+    case UI_HIT_STAGE_REMOVE:
+    case UI_HIT_THREAD_ATTACH:
+    case UI_HIT_THREAD_FORMAT_TOGGLE:
+    case UI_HIT_THREAD_FORMAT_APPLY:
+    case UI_HIT_THREAD_SEND:
+    case UI_HIT_THREAD_STAGE_REMOVE:
+    case UI_HIT_THREAD_MEDIA_PLAY:
+    case UI_HIT_THREAD_MEDIA_SCRUB:
+    case UI_HIT_THREAD_MEDIA_SAVE: return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
     case UI_HIT_MODAL_BACKDROP: return 1;
@@ -479,7 +519,8 @@ UiHit ui_hit_test(float x, float y) {
     Clay_ElementIdArray ids = Clay_GetPointerOverIds();
     for (int32_t i = 0; i < ids.length; i++) {
         UiHit hit = ui_hit_classify(ids.internalArray[i]);
-        if (hit.kind == UI_HIT_MEDIA_SCRUB || hit.kind == UI_HIT_VIEWER_SCRUB) {
+        if (hit.kind == UI_HIT_MEDIA_SCRUB || hit.kind == UI_HIT_VIEWER_SCRUB ||
+            hit.kind == UI_HIT_THREAD_MEDIA_SCRUB) {
             hit.fraction = ui_hit_fraction(ids.internalArray[i], x);
         }
         if (ui_hit_priority(hit.kind) > ui_hit_priority(best.kind)) {

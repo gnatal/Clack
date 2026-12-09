@@ -349,7 +349,8 @@ ErrCode app_e2ee_send_dm_text(AppState *state, const DirChannel *channel, uint64
     return app_e2ee_send_dm_action(state, channel, client_nonce, PROTO_MSG_POST, 0, 0, false, text);
 }
 
-ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, const Attachment *att,
+ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, uint64_t parent_id,
+                                 bool broadcast, StrSlice text, const Attachment *att,
                                  uint8_t *out_env, size_t out_cap, size_t *out_len) {
     uint8_t dm_key[E2EE_KEY_BYTES];
     ErrCode err = app_e2ee_derive_for_dm(state, channel, false, dm_key, NULL);
@@ -371,7 +372,15 @@ ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, con
         return ERR_OUT_OF_MEMORY;
     }
     size_t inner_len = 0;
-    err = e2ee_dm_payload_encode(str_make("", 0), att, inner, E2EE_MAX_INNER_PAYLOAD, &inner_len);
+    E2eePayloadInput in = {
+        .kind = E2EE_MSG_POST,
+        .parent_id = parent_id,
+        .broadcast_to_channel = broadcast,
+        .target_message_id = 0u,
+        .text = text,
+        .attachment = att,
+    };
+    err = e2ee_payload_encode_v2(&in, inner, E2EE_MAX_INNER_PAYLOAD, &inner_len);
     if (err == ERR_OK) {
         uint8_t id_bytes[8];
         crypto_random_bytes(id_bytes, sizeof(id_bytes));
@@ -379,9 +388,9 @@ ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, con
         if (msg_id == 0u) {
             msg_id = 1u;
         }
-        err = e2ee_dm_seal(&state->e2ee.identity, dm_key, channel->id, state->self_user_id,
-                           msg_id, app_e2ee_wall_clock_ms(), bytes_make(inner, inner_len),
-                           out_env, out_cap, out_len);
+        err = e2ee_dm_seal_v2(&state->e2ee.identity, dm_key, channel->id, state->self_user_id,
+                              msg_id, app_e2ee_wall_clock_ms(), E2EE_MSG_POST, 0u,
+                              bytes_make(inner, inner_len), out_env, out_cap, out_len);
     }
     crypto_wipe(dm_key, sizeof(dm_key));
     crypto_wipe(inner, E2EE_MAX_INNER_PAYLOAD);
@@ -519,6 +528,8 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
                     state->thread.root_is_deleted = true;
                     state->thread.root_body[0] = '\0';
                     state->thread.root_body_len = 0;
+                    state->thread.root_has_attachment = false;
+                    memset(&state->thread.root_attachment, 0, sizeof(state->thread.root_attachment));
                 } else {
                     int64_t tidx = mw_find(&state->thread.window, target_id);
                     if (tidx >= 0 &&

@@ -1,5 +1,6 @@
 #include "ui/components/input_bar.h"
 
+#include <math.h>
 #include <stdalign.h>
 #include <string.h>
 
@@ -148,6 +149,9 @@ static StrSlice input_bar_placeholder(const AppState *state, Arena *frame) {
     if (state->editing_message_id != 0) {
         return str_from_cstr("Edit message... (Enter to save, Esc to cancel)");
     }
+    if (state->attachments.count > 0) {
+        return str_from_cstr("Add a caption or press Enter to send...");
+    }
     const DirChannel *channel = app_active_channel(state);
     if (channel == NULL) {
         return str_from_cstr("No channel selected");
@@ -162,6 +166,16 @@ static StrSlice input_bar_placeholder(const AppState *state, Arena *frame) {
 
 static Clay_TextElementConfig *input_bar_small_text(Clay_Color color) {
     return CLAY_TEXT_CONFIG({.fontId = FONT_ID_SMALL, .fontSize = FONT_SIZE_SMALL, .textColor = color});
+}
+
+static StrSlice input_bar_format_size(Arena *frame, uint64_t bytes) {
+    if (bytes >= 1024u * 1024u) {
+        return ui_frame_format(frame, "%.1f MB", (double)bytes / (1024.0 * 1024.0));
+    }
+    if (bytes >= 1024u) {
+        return ui_frame_format(frame, "%.0f KB", (double)bytes / 1024.0);
+    }
+    return ui_frame_format(frame, "%u B", (unsigned)bytes);
 }
 
 // One line per file being sent: "Sending cat.png  45%" with a thin bar.
@@ -181,16 +195,165 @@ static void input_bar_upload_line(const AppUpload *up, Arena *frame) {
     }
 }
 
-static void input_bar_transfers(const AppState *state, Arena *frame) {
-    if (state->preparing_uploads > 0) {
-        StrSlice text = ui_frame_format(frame, "Preparing %u file%s...", (unsigned)state->preparing_uploads,
-                                        state->preparing_uploads == 1 ? "" : "s");
+void input_bar_transfers_for(const AppState *state, uint64_t parent_id, Arena *frame) {
+    const AppAttachmentTray *tray = (parent_id != 0) ? &state->thread.attachments : &state->attachments;
+    uint32_t preparing = 0;
+    for (size_t i = 0; i < tray->count; i++) {
+        if (!tray->items[i].is_ready) {
+            preparing++;
+        }
+    }
+    if (preparing > 0) {
+        StrSlice text = ui_frame_format(frame, "Preparing %u file%s...", (unsigned)preparing,
+                                        preparing == 1 ? "" : "s");
         CLAY_TEXT(clay_str(text), input_bar_small_text(THEME_TEXT_DIM));
     }
     for (size_t i = 0; i < APP_MAX_UPLOADS; i++) {
-        if (state->uploads[i].is_active) {
+        if (state->uploads[i].is_active && state->uploads[i].parent_id == parent_id) {
             input_bar_upload_line(&state->uploads[i], frame);
         }
+    }
+}
+
+static void input_bar_staged_card(const AppStagedAttachment *slot, Clay_ElementId remove_id,
+                                  Arena *frame) {
+    CLAY({
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(96), CLAY_SIZING_FIT(0)},
+            .padding = {6, 6, 5, 5},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .childGap = 4,
+        },
+        .backgroundColor = THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        CLAY({
+            .layout = {
+                .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(16)},
+                .childGap = 4,
+                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+            },
+        }) {
+            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}},
+                  .clip = {.horizontal = true}}) {
+                CLAY_TEXT(clay_str(str_from_cstr(slot->display_name)), CLAY_TEXT_CONFIG({
+                    .fontId = FONT_ID_SMALL,
+                    .fontSize = FONT_SIZE_SMALL,
+                    .textColor = THEME_TEXT,
+                    .wrapMode = CLAY_TEXT_WRAP_NONE,
+                }));
+            }
+            bool rm_hover = Clay_PointerOver(remove_id);
+            CLAY({
+                .id = remove_id,
+                .layout = {
+                    .sizing = {CLAY_SIZING_FIXED(16), CLAY_SIZING_FIXED(16)},
+                    .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+                },
+                .backgroundColor = rm_hover ? THEME_STATUS_ERROR : THEME_BUTTON_QUIET,
+                .cornerRadius = CLAY_CORNER_RADIUS(4),
+            }) {
+                CLAY_TEXT(CLAY_STRING("x"), CLAY_TEXT_CONFIG({
+                    .fontId = FONT_ID_SMALL_BOLD,
+                    .fontSize = FONT_SIZE_SMALL,
+                    .textColor = rm_hover ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
+                    .wrapMode = CLAY_TEXT_WRAP_NONE,
+                }));
+            }
+        }
+        CLAY({
+            .layout = {
+                .sizing = {CLAY_SIZING_FIXED(84), CLAY_SIZING_FIXED(48)},
+                .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .childGap = 2,
+            },
+            .backgroundColor = THEME_BG,
+            .cornerRadius = CLAY_CORNER_RADIUS(4),
+        }) {
+            if (slot->preview != NULL && slot->preview_w > 0 && slot->preview_h > 0) {
+                float pw = (float)slot->preview_w;
+                float ph = (float)slot->preview_h;
+                float scale = fminf(84.0f / pw, 48.0f / ph);
+                float dw = fmaxf(12.0f, floorf(pw * scale));
+                float dh = fmaxf(12.0f, floorf(ph * scale));
+                CLAY({
+                    .layout = {.sizing = {CLAY_SIZING_FIXED(dw), CLAY_SIZING_FIXED(dh)}},
+                    .cornerRadius = CLAY_CORNER_RADIUS(3),
+                    .image = {.imageData = slot->preview},
+                }) {}
+            } else if (!slot->is_ready) {
+                CLAY_TEXT(CLAY_STRING("..."), input_bar_small_text(THEME_TEXT_DIM));
+            } else {
+                const char *kind_label = "FILE";
+                if (slot->attachment.kind == ATTACH_KIND_AUDIO) {
+                    kind_label = "AUDIO";
+                } else if (slot->attachment.kind == ATTACH_KIND_VIDEO) {
+                    kind_label = "VIDEO";
+                } else if (slot->attachment.kind == ATTACH_KIND_IMAGE) {
+                    kind_label = "IMAGE";
+                }
+                CLAY_TEXT(clay_str(str_from_cstr(kind_label)), CLAY_TEXT_CONFIG({
+                    .fontId = FONT_ID_SMALL_BOLD,
+                    .fontSize = FONT_SIZE_SMALL,
+                    .textColor = THEME_ACCENT_SELF,
+                    .wrapMode = CLAY_TEXT_WRAP_NONE,
+                }));
+                CLAY_TEXT(clay_str(input_bar_format_size(frame, slot->attachment.size)),
+                          input_bar_small_text(THEME_TEXT_DIM));
+            }
+        }
+    }
+}
+
+void input_bar_staged_tray(const AppAttachmentTray *tray, const char *remove_btn_id, float max_width,
+                           Arena *frame) {
+    if (tray == NULL || tray->count == 0) {
+        return;
+    }
+    size_t per_row = (max_width >= 102.0f) ? (size_t)(max_width / 102.0f) : 1u;
+    CLAY({
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .childGap = 6,
+        },
+    }) {
+        for (size_t row = 0; row < tray->count; row += per_row) {
+            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 6}}) {
+                for (size_t i = row; i < tray->count && i < row + per_row; i++) {
+                    Clay_ElementId rm_id =
+                        Clay_GetElementIdWithIndex(clay_str(str_from_cstr(remove_btn_id)), (uint32_t)i);
+                    input_bar_staged_card(&tray->items[i], rm_id, frame);
+                }
+            }
+        }
+    }
+}
+
+void input_bar_send_button(const char *id, bool has_content, float height) {
+    Clay_ElementId eid = Clay_GetElementId(clay_str(str_from_cstr(id)));
+    bool hovered = Clay_PointerOver(eid);
+    Clay_Color bg = hovered ? THEME_BUTTON_HOVER : (has_content ? THEME_BUTTON : THEME_INPUT_BG);
+    Clay_Color fg = (hovered || has_content) ? THEME_TEXT_ON_ACCENT : THEME_TEXT_DIM;
+    CLAY({
+        .id = eid,
+        .layout = {
+            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(height)},
+            .padding = {12, 12, 0, 0},
+            .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = bg,
+        .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        CLAY_TEXT(CLAY_STRING("Send"), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = fg,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
     }
 }
 
@@ -214,10 +377,7 @@ static void input_bar_square_button(const char *id, Clay_String label, bool is_a
     }
 }
 
-static void input_bar_format_toolbar(const AppState *state) {
-    if (!state->show_format_toolbar) {
-        return;
-    }
+void input_bar_format_bar(const char *btn_id, bool show_hint) {
     static const struct {
         const char *label;
         uint16_t font_id;
@@ -232,20 +392,24 @@ static void input_bar_format_toolbar(const AppState *state) {
         {"1.", FONT_ID_SMALL_BOLD},
         {"Link", FONT_ID_SMALL},
     };
+    uint16_t hpad = show_hint ? 8u : 5u;
+    uint16_t vpad = show_hint ? 4u : 3u;
     CLAY({
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-            .childGap = 4,
+            .childGap = show_hint ? 4u : 3u,
             .padding = {2, 2, 2, 2},
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
     }) {
         for (uint32_t i = 0; i < (uint32_t)INPUT_FMT_COUNT; i++) {
-            bool hovered = Clay_Hovered();
+            Clay_ElementId eid =
+                Clay_GetElementIdWithIndex(clay_str(str_from_cstr(btn_id)), i);
+            bool hovered = Clay_PointerOver(eid);
             CLAY({
-                .id = CLAY_IDI(INPUT_BAR_FORMAT_BTN_ID, i),
+                .id = eid,
                 .layout = {
-                    .padding = {8, 8, 4, 4},
+                    .padding = {hpad, hpad, vpad, vpad},
                     .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
                 },
                 .backgroundColor = hovered ? THEME_BUTTON_HOVER : THEME_BUTTON_QUIET,
@@ -260,8 +424,10 @@ static void input_bar_format_toolbar(const AppState *state) {
                 }));
             }
         }
-        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
-        CLAY_TEXT(CLAY_STRING("Cmd/Ctrl+B/I  Shift+X/C/K"), input_bar_small_text(THEME_TEXT_DIM));
+        if (show_hint) {
+            CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
+            CLAY_TEXT(CLAY_STRING("Cmd/Ctrl+B/I  Shift+X/C/K"), input_bar_small_text(THEME_TEXT_DIM));
+        }
     }
 }
 
@@ -357,6 +523,9 @@ static void input_bar_autocomplete(const AppState *state, Arena *frame) {
 }
 
 void input_bar_layout(const AppState *state, Arena *frame) {
+    Clay_ElementData bar_data = Clay_GetElementData(CLAY_ID(INPUT_BAR_ID));
+    float bar_w = (bar_data.found && bar_data.boundingBox.width > 0.0f) ? bar_data.boundingBox.width : 600.0f;
+    float tray_w = fmaxf(bar_w - 2.0f * (float)THEME_PAD_L, 120.0f);
     CLAY({
         .id = CLAY_ID(INPUT_BAR_ID),
         .layout = {
@@ -368,13 +537,19 @@ void input_bar_layout(const AppState *state, Arena *frame) {
         .backgroundColor = THEME_BG,
     }) {
         input_bar_autocomplete(state, frame);
-        input_bar_transfers(state, frame);
+        input_bar_transfers_for(state, 0u, frame);
         input_bar_edit_banner(state);
-        input_bar_format_toolbar(state);
+        if (state->editing_message_id == 0) {
+            input_bar_staged_tray(&state->attachments, INPUT_BAR_STAGE_REMOVE_ID, tray_w, frame);
+        }
+        if (state->show_format_toolbar) {
+            input_bar_format_bar(INPUT_BAR_FORMAT_BTN_ID, true);
+        }
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                          .childGap = THEME_PAD_S,
                          .childAlignment = {.y = CLAY_ALIGN_Y_BOTTOM}}}) {
-            input_bar_square_button(INPUT_BAR_ATTACH_ID, CLAY_STRING("+"), false);
+            input_bar_square_button(INPUT_BAR_ATTACH_ID, CLAY_STRING("+"),
+                                    state->attachments.count > 0);
             bool is_composer_picker = state->is_picker_open && state->picker_message_id == 0 &&
                                       !state->picker_in_thread;
             input_bar_square_button(INPUT_BAR_EMOJI_ID, CLAY_STRING(":)"), is_composer_picker);
@@ -383,6 +558,8 @@ void input_bar_layout(const AppState *state, Arena *frame) {
             bool has_focus = state->modal == MODAL_NONE && !state->thread.has_focus;
             input_bar_field(state, &state->input, input_bar_placeholder(state, frame), has_focus,
                             INPUT_FIELD_COMPOSER, false, frame);
+            bool has_content = state->input.len > 0 || state->attachments.count > 0;
+            input_bar_send_button(INPUT_BAR_SEND_ID, has_content, THEME_INPUT_HEIGHT);
         }
     }
 }

@@ -12,6 +12,8 @@
 #define INPUT_BAR_FORMAT_BTN_ID    "FormatBtn"     // CLAY_IDI(.., InputFormatKind)
 #define INPUT_BAR_EDIT_CANCEL_ID   "EditCancelBtn"
 #define INPUT_BAR_SUGGESTION_ID    "Suggestion"    // CLAY_IDI(.., index)
+#define INPUT_BAR_SEND_ID          "InputSendBtn"
+#define INPUT_BAR_STAGE_REMOVE_ID  "InputStageRemove"  // CLAY_IDI(.., index)
 #define INPUT_BAR_ID               "InputBar"
 #define INPUT_BAR_FIELD_ID         "InputField"    // CLAY_IDI(.., InputFieldIndex): the padded box.
 #define INPUT_BAR_TEXT_ID          "InputText"     // CLAY_IDI(.., InputFieldIndex): the text box.
@@ -26,6 +28,13 @@ typedef enum {
 
 // Multi-line message composer with collapsible formatting toolbar and edit banner.
 void input_bar_layout(const AppState *state, Arena *frame);
+
+// Shared composer widgets reused by both the main composer and thread panel.
+void input_bar_format_bar(const char *btn_id, bool show_hint);
+void input_bar_staged_tray(const AppAttachmentTray *tray, const char *remove_btn_id, float max_width,
+                           Arena *frame);
+void input_bar_transfers_for(const AppState *state, uint64_t parent_id, Arena *frame);
+void input_bar_send_button(const char *id, bool has_content, float height);
 
 // One text field (composer, thread composer, or modal): a custom element the
 // renderer draws with a caret. When `edit->multiline` is true the box grows

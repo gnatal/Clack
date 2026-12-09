@@ -9,6 +9,7 @@
 #include "ui/components/avatar.h"
 #include "ui/components/icon.h"
 #include "ui/components/input_bar.h"
+#include "ui/components/media_controls.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
@@ -39,6 +40,182 @@ static StrSlice thread_format_time(Arena *frame, int64_t ts_ms) {
     }
     size_t len = strftime(buf, 32, "%b %d, %H:%M", &local);
     return str_make(buf, len);
+}
+
+static StrSlice thread_format_size(Arena *frame, uint64_t bytes) {
+    if (bytes >= 1024u * 1024u) {
+        return ui_frame_format(frame, "%.1f MB", (double)bytes / (1024.0 * 1024.0));
+    }
+    if (bytes >= 1024u) {
+        return ui_frame_format(frame, "%.0f KB", (double)bytes / 1024.0);
+    }
+    return ui_frame_format(frame, "%u B", (unsigned)bytes);
+}
+
+static StrSlice thread_att_status(const MediaEntry *entry, Arena *frame) {
+    if (entry == NULL) {
+        return str_from_cstr("Loading...");
+    }
+    switch (entry->state) {
+    case MEDIA_ENTRY_NONE:
+    case MEDIA_ENTRY_LOADING: return str_from_cstr("Loading...");
+    case MEDIA_ENTRY_FETCHING: {
+        uint64_t total = (entry->transfer_total > 0) ? entry->transfer_total : 1u;
+        unsigned pct = (unsigned)((entry->transfer_done * 100u) / total);
+        return ui_frame_format(frame, "Downloading %u%%", (pct > 100u) ? 100u : pct);
+    }
+    case MEDIA_ENTRY_FAILED:
+        return str_from_cstr(entry->error == ERR_NOT_CONNECTED ? "Offline" : "Unavailable");
+    case MEDIA_ENTRY_READY: return str_from_cstr("");
+    }
+    return str_from_cstr("");
+}
+
+typedef struct {
+    bool has_box;
+    bool has_title;
+    float box_w;
+    float box_h;
+    float card_w;
+} ThreadAttGeometry;
+
+static ThreadAttGeometry thread_att_geometry(const Attachment *att, float max_w) {
+    ThreadAttGeometry g = {0};
+    float avail = fmaxf(max_w, 120.0f);
+    g.card_w = fminf(320.0f, avail);
+    g.has_box = att->kind == ATTACH_KIND_IMAGE || att->kind == ATTACH_KIND_VIDEO;
+    g.has_title = att->kind == ATTACH_KIND_AUDIO;
+    if (g.has_box) {
+        bool has_hint = att->width > 0 && att->height > 0;
+        float w = has_hint ? (float)att->width : 280.0f;
+        float h = has_hint ? (float)att->height : 160.0f;
+        float scale = fminf(1.0f, fminf(avail / w, 220.0f / h));
+        g.box_w = fmaxf(32.0f, floorf(w * scale));
+        g.box_h = fmaxf(32.0f, floorf(h * scale));
+    }
+    return g;
+}
+
+static float thread_att_est_height(const Attachment *att, float max_w) {
+    ThreadAttGeometry g = thread_att_geometry(att, max_w);
+    float h = 38.0f;
+    if (g.has_box) {
+        h += g.box_h + 4.0f;
+    }
+    if (g.has_title) {
+        h += 24.0f;
+    }
+    return h;
+}
+
+static void thread_attachment_view(const AppState *state, const Attachment *att, uint32_t id_index,
+                                   float max_w, Arena *frame) {
+    ThreadAttGeometry g = thread_att_geometry(att, max_w);
+    bool is_playable = att->kind == ATTACH_KIND_AUDIO || att->kind == ATTACH_KIND_VIDEO;
+    const MediaEntry *entry = media_table_find_const(&state->media, att->sha256);
+    bool is_playing = state->playback.is_active && attachment_sha_equal(state->playback.sha256, att->sha256);
+    CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 4}}) {
+        if (g.has_box) {
+            void *texture = (entry != NULL) ? entry->texture : NULL;
+            if (is_playing && state->playback.texture != NULL) {
+                texture = state->playback.texture;
+            }
+            Clay_ElementDeclaration box = {
+                .id = CLAY_IDI(THREAD_PANEL_MEDIA_BOX_ID, id_index),
+                .layout = {
+                    .sizing = {CLAY_SIZING_FIXED(g.box_w), CLAY_SIZING_FIXED(g.box_h)},
+                    .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+                },
+                .cornerRadius = CLAY_CORNER_RADIUS(6),
+            };
+            if (texture != NULL) {
+                box.image.imageData = texture;
+            } else {
+                box.backgroundColor = THEME_INPUT_BG;
+            }
+            CLAY(box) {
+                bool is_hovered = Clay_Hovered();
+                if (texture == NULL) {
+                    CLAY_TEXT(clay_str(thread_att_status(entry, frame)), thread_small_text(THEME_TEXT_DIM));
+                } else if (att->kind == ATTACH_KIND_VIDEO && !media_controls_is_running(state, att)) {
+                    media_controls_play_disc(44.0f, is_hovered, frame);
+                }
+            }
+        }
+        if (g.has_title) {
+            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(g.card_w), CLAY_SIZING_FIXED(18)},
+                             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+                  .clip = {.horizontal = true}}) {
+                CLAY_TEXT(clay_str(attachment_name(att)), thread_small_text(THEME_TEXT));
+            }
+        }
+        CLAY({
+            .layout = {
+                .sizing = {CLAY_SIZING_FIXED(g.card_w), CLAY_SIZING_FIXED(32)},
+                .padding = {6, 6, 0, 0},
+                .childGap = 6,
+                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+            },
+            .backgroundColor = THEME_INPUT_BG,
+            .cornerRadius = CLAY_CORNER_RADIUS(6),
+        }) {
+            if (is_playable) {
+                MediaControlsIds ids = {
+                    .play = CLAY_IDI(THREAD_PANEL_MEDIA_PLAY_ID, id_index),
+                    .scrub = CLAY_IDI(THREAD_PANEL_MEDIA_SCRUB_ID, id_index),
+                };
+                media_controls_layout(state, att, &ids, thread_att_status(entry, frame), 24.0f, frame);
+            } else {
+                CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}},
+                      .clip = {.horizontal = true}}) {
+                    CLAY_TEXT(clay_str(attachment_name(att)), thread_small_text(THEME_TEXT));
+                }
+                CLAY_TEXT(clay_str(thread_format_size(frame, att->size)),
+                          thread_small_text(THEME_TEXT_DIM));
+            }
+            if (g.has_box) {
+                icon_button(CLAY_IDI(THREAD_PANEL_MEDIA_EXPAND_ID, id_index),
+                            UI_ICON_EXPAND, 24.0f, false, frame);
+            }
+            Clay_ElementId save_id = CLAY_IDI(THREAD_PANEL_MEDIA_SAVE_ID, id_index);
+            bool save_hover = Clay_PointerOver(save_id);
+            CLAY({
+                .id = save_id,
+                .layout = {
+                    .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(24)},
+                    .padding = {8, 8, 0, 0},
+                    .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+                },
+                .backgroundColor = save_hover ? THEME_BUTTON_HOVER : THEME_BUTTON_QUIET,
+                .cornerRadius = CLAY_CORNER_RADIUS(5),
+            }) {
+                CLAY_TEXT(CLAY_STRING("Save"),
+                          thread_small_text(save_hover ? THEME_TEXT_ON_ACCENT : THEME_TEXT));
+            }
+        }
+    }
+}
+
+static void thread_tool_button(const char *id, Clay_String label, bool is_active) {
+    Clay_ElementId eid = Clay_GetElementId(clay_str(str_from_cstr(id)));
+    bool lit = Clay_PointerOver(eid) || is_active;
+    CLAY({
+        .id = eid,
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(32), CLAY_SIZING_FIXED(32)},
+            .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = lit ? THEME_BUTTON_HOVER : THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        CLAY_TEXT(label, CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = lit ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
+    }
 }
 
 static void thread_reply_reactions(const AppState *state, const ChatMessage *msg, uint32_t index,
@@ -144,6 +321,9 @@ static void thread_reply_row(const AppState *state, const MessageWindow *win, si
                                     : THEME_TEXT;
                 rich_view_body(state, CLAY_IDI("ThreadMsgBody", (uint32_t)index), body, text_w, fg,
                                0, 0, frame);
+            }
+            if (msg->has_attachment) {
+                thread_attachment_view(state, &msg->attachment, (uint32_t)index, text_w, frame);
             }
             thread_reply_reactions(state, msg, (uint32_t)index, frame);
         }
@@ -294,10 +474,16 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
                         .fontSize = FONT_SIZE_SMALL,
                         .textColor = THEME_TEXT_DIM,
                     }));
-                } else if (th->root_body_len > 0) {
-                    rich_view_body(state, CLAY_ID("ThreadRootBody"),
-                                   str_make(th->root_body, th->root_body_len),
-                                   text_w - 16.0f, THEME_TEXT, 0, 0, frame);
+                } else {
+                    if (th->root_body_len > 0) {
+                        rich_view_body(state, CLAY_ID("ThreadRootBody"),
+                                       str_make(th->root_body, th->root_body_len),
+                                       text_w - 16.0f, THEME_TEXT, 0, 0, frame);
+                    }
+                    if (th->root_has_attachment) {
+                        thread_attachment_view(state, &th->root_attachment,
+                                               APP_THREAD_ROOT_MEDIA_INDEX, text_w - 16.0f, frame);
+                    }
                 }
             }
 
@@ -327,6 +513,9 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
                 if (heights != NULL) {
                     for (size_t i = 0; i < win->count; i++) {
                         float est = THREAD_EST_ROW_H + (float)(win->items[i].body_slice.len / 36u) * 18.0f;
+                        if (win->items[i].has_attachment) {
+                            est += thread_att_est_height(&win->items[i].attachment, text_w);
+                        }
                         heights[i] = (win->items[i].height > 0.0f) ? win->items[i].height : est;
                     }
                     Clay_ScrollContainerData sdata =
@@ -349,7 +538,8 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
             }
         }
 
-        // Thread composer + emoji button + autocomplete + "Also send to #channel" checkbox
+        // Thread composer: transfers, staged tray, formatting bar, input field,
+        // action toolbar (+, :), Aa, Send), and "Also send to #channel" checkbox.
         CLAY({
             .id = CLAY_ID(THREAD_PANEL_COMPOSER_ID),
             .layout = {
@@ -361,34 +551,33 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
             .border = {.color = THEME_DIVIDER, .width = {.top = 1}},
         }) {
             thread_panel_autocomplete(state, frame);
+            input_bar_transfers_for(state, th->root_id, frame);
+            input_bar_staged_tray(&th->attachments, THREAD_PANEL_STAGE_REMOVE_ID,
+                                  THREAD_PANEL_WIDTH - 2.0f * (float)THEME_PAD_M, frame);
+            if (th->show_format_toolbar) {
+                input_bar_format_bar(THREAD_PANEL_FORMAT_BTN_ID, false);
+            }
             bool has_focus = state->modal == MODAL_NONE && th->has_focus;
             bool is_thread_picker = state->is_picker_open && state->picker_message_id == 0 &&
                                     state->picker_in_thread;
-            StrSlice ph = (state->conn_status == CONN_STATUS_ONLINE)
-                              ? str_from_cstr("Reply in thread... (Shift+Enter for newline)")
-                              : str_from_cstr("Reply (offline: queued until reconnect)");
+            StrSlice ph = str_from_cstr("Reply in thread... (Shift+Enter for newline)");
+            if (th->attachments.count > 0) {
+                ph = str_from_cstr("Add a caption or press Enter to reply...");
+            } else if (state->conn_status != CONN_STATUS_ONLINE) {
+                ph = str_from_cstr("Reply (offline: queued until reconnect)");
+            }
+            input_bar_field(state, &th->input, ph, has_focus, INPUT_FIELD_THREAD, false, frame);
             CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                              .childGap = THEME_PAD_S,
-                             .childAlignment = {.y = CLAY_ALIGN_Y_BOTTOM}}}) {
-                bool emoji_lit = Clay_PointerOver(CLAY_ID(THREAD_PANEL_EMOJI_ID)) || is_thread_picker;
-                CLAY({
-                    .id = CLAY_ID(THREAD_PANEL_EMOJI_ID),
-                    .layout = {
-                        .sizing = {CLAY_SIZING_FIXED(THEME_INPUT_HEIGHT),
-                                   CLAY_SIZING_FIXED(THEME_INPUT_HEIGHT)},
-                        .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
-                    },
-                    .backgroundColor = emoji_lit ? THEME_BUTTON_HOVER : THEME_INPUT_BG,
-                    .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
-                    .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
-                }) {
-                    CLAY_TEXT(CLAY_STRING(":)"), CLAY_TEXT_CONFIG({
-                        .fontId = FONT_ID_BOLD,
-                        .fontSize = FONT_SIZE_BODY,
-                        .textColor = emoji_lit ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
-                    }));
-                }
-                input_bar_field(state, &th->input, ph, has_focus, INPUT_FIELD_THREAD, false, frame);
+                             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+                thread_tool_button(THREAD_PANEL_ATTACH_ID, CLAY_STRING("+"),
+                                   th->attachments.count > 0);
+                thread_tool_button(THREAD_PANEL_EMOJI_ID, CLAY_STRING(":)"), is_thread_picker);
+                thread_tool_button(THREAD_PANEL_FORMAT_TOGGLE_ID, CLAY_STRING("Aa"),
+                                   th->show_format_toolbar);
+                CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
+                bool has_content = th->input.len > 0 || th->attachments.count > 0;
+                input_bar_send_button(THREAD_PANEL_SEND_ID, has_content, 32.0f);
             }
 
             bool bc = th->broadcast_to_channel;
