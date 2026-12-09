@@ -1,5 +1,7 @@
 # Clack VS Code Theme Engine & Preferences (Part 11)
 
+![Your editor's theme. Now in your chat — VS Code theme import in Clack](../docs/assets/clack-vscode-themes.jpg)
+
 Clack replaces hard-coded UI colors with a runtime **VS Code-compatible theme engine** (`src/ui/theme.h`, `src/ui/theme.c`, `src/ui/theme_json.h`, `src/ui/theme_json.c`) and a tabbed **Preferences** dialog (`Cmd/Ctrl+,` or the **Themes** button in the sidebar footer).
 
 ---
@@ -84,6 +86,12 @@ VS Code `tokenColors` entries (both string comma-separated `"scope"` and array `
 3. Clack validates the file, copies it into `<data-dir>/themes/<sanitized-id>.json`, activates it immediately, and remembers it in `<data-dir>/prefs.json`.
 
 You can also drop `.json` theme files directly into `<data-dir>/themes/` (up to `UI_THEME_MAX_CUSTOM = 32` custom themes).
+
+### Where to find VS Code theme files
+
+- **macOS / Linux installed extensions:** `~/.vscode/extensions/<publisher>.<theme>-*/themes/*.json`
+- **Windows installed extensions:** `%USERPROFILE%\.vscode\extensions\<publisher>.<theme>-*\themes\*.json`
+- **Built-in or customized VS Code theme:** open the Command Palette (`Cmd/Ctrl+Shift+P`), run **Developer: Generate Color Theme From Current Settings**, save the generated JSON as `my-theme.json`, and import it into Clack.
 
 ---
 

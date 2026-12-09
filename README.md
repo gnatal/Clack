@@ -3,9 +3,34 @@
 A lightweight native desktop chat client in C11 (SDL3 + Clay + SQLite +
 libsodium), built as an alternative to Electron chat apps.
 
+![Your editor's theme. Now in your chat. Import any VS Code color theme JSON into Clack.](docs/assets/clack-vscode-themes.jpg)
+
 - **Website:** <https://gnatal.github.io/Clack/>
 - **Source:** <https://github.com/gnatal/Clack>
 - **Issues:** <https://github.com/gnatal/Clack/issues>
+
+## VS Code Theme Engine — Your editor's theme, in your chat
+
+Import any Visual Studio Code `*-color-theme.json` file straight into Clack
+and restyle the entire client on the spot — no restart, no plugin, no Electron:
+
+* **Import any `.json` theme:** Press **Cmd/Ctrl+,** (or click **Themes** in
+  the sidebar) → **Appearance** → **Import VS Code Theme (.json)...** and pick
+  any theme from `~/.vscode/extensions/` (or export your active VS Code theme
+  via *Developer: Generate Color Theme From Current Settings*), or drop `.json`
+  files into `<data-dir>/themes/`.
+* **12 built-in VS Code presets:** Dark+, Light+, One Dark Pro, Monokai,
+  Dracula, Solarized Dark & Light, GitHub Dark & Light, Tokyo Night, High
+  Contrast Dark & Light — switch live at runtime with auto-contrast text.
+* **Full workbench + syntax mapping:** Maps VS Code `colors` (surfaces,
+  focus rings, buttons, links) and TextMate `tokenColors` (syntax-highlighted
+  fenced code blocks in chat).
+* **Hardened C11 JSONC parser:** Supports `//` and `/* */` comments and
+  trailing commas, with UTF-8 validation, a 512 KiB size cap, a 32-level
+  nesting bound, sanitized IDs, and dedicated fuzzing (`fuzz_theme_json`).
+
+Try the interactive preset switcher on the [project website](https://gnatal.github.io/Clack/#themes)
+or read the full guide in [`documentation/theming.md`](documentation/theming.md).
 
 **Status:** Part 13 is done: a production self-hosting kit and a
 multi-workspace client. `clack_server` reads a strict TOML file, `CLACK_*`
@@ -23,6 +48,19 @@ its own connection, encrypted cache, keys and search index. Paste a
 `clack://invite/…` link into the server field to join one. See
 [`documentation/self_hosting.md`](documentation/self_hosting.md) and
 [`documentation/protocol_v12.md`](documentation/protocol_v12.md).
+
+Part 12: E2EE message threads with a collapsible side panel and **Threads**
+inbox, author-authenticated message edit and delete tombstones, Slack-style
+rounded multi-line composer with a collapsible formatting toolbar, Markdown and
+VS Code syntax-highlighted code blocks, clickable links with opt-in unfurling,
+persistent per-channel drafts, and an offline compose queue. See
+[`documentation/markdown_and_unfurling.md`](documentation/markdown_and_unfurling.md).
+
+Part 11: runtime VS Code theme engine (`UiTheme`) with 12 built-in presets and
+live `*-color-theme.json` import, 5-tab **Preferences** (**Cmd/Ctrl+,**),
+live text zoom (**Cmd/Ctrl + / - / 0**, 75%–150%), Comfortable/Compact density,
+Reduced Motion, color emoji in names, and full UAX #9 character-level bidi.
+See [`documentation/theming.md`](documentation/theming.md).
 
 Part 10: group channels are end-to-end encrypted with
 Sender Keys. Each member has a BLAKE2b hash ratchet; chain keys are handed out
@@ -203,26 +241,30 @@ To chat across a LAN, start the hub without `--local` and use its IP address.
 
 | Key / action | Does |
 | ------------ | ---- |
+| Cmd/Ctrl+, or **Themes** in sidebar | Open Preferences (VS Code themes, Display, Profile, Audio/Cam, Account) |
+| Cmd/Ctrl + / Cmd/Ctrl - / Cmd/Ctrl 0 | Zoom text (75%–150%) / reset zoom |
 | Click a channel, or Alt+↑ / Alt+↓ | Switch channel |
 | Cmd/Ctrl+N, or `+` in the sidebar | Create a channel |
 | Cmd/Ctrl+I, or **Invite** in the header | Invite a user to the current channel |
-| Enter | Send (or confirm a dialog) |
+| Enter / Shift+Enter | Send (or confirm a dialog) / insert newline in composer |
 | Escape | Close the dialog, or clear the selection |
 | ← / → / Home / End, Backspace / Delete | Edit the input line |
 | Shift + ← / → / Home / End, Cmd/Ctrl+A | Select text in the input line (typing replaces it) |
 | Click / drag / double-click / triple-click in the input | Place the cursor / select / select a word / select all; Shift+click extends |
-| Cmd/Ctrl+V | Paste (newlines become spaces) |
+| Cmd/Ctrl+V | Paste (preserves newlines in multi-line composers) |
 | Drag over messages | Select text (drag past the top or bottom edge to scroll) |
 | Double-click / triple-click a message | Select a word / the whole message |
 | Cmd/Ctrl+C | Copy the selection: message text (emoji copy as emoji) or input text |
 | Cmd/Ctrl+X | Cut the selected input text |
 | Mouse wheel / trackpad | Scroll history (older pages load automatically) |
-| Cmd/Ctrl+O, or `+` next to the input | Attach a file (up to 25 MB) |
+| Cmd/Ctrl+O, or `+` in the composer | Attach a file (up to 25 MB) |
+| `Aa` / `</>` / `@` in the composer | Toggle formatting bar / insert code block / insert `@` mention |
+| Video / Mic icons in the composer | Start/toggle video or voice call / mute microphone |
 | Drag a file onto the window | Attach it to the current channel |
 | **Play** / click a video | Play or pause audio and video |
 | Click the progress bar | Seek |
 | **Save** | Save an attachment (asks where) |
-| Cmd/Ctrl+E, or `:)` next to the input | Emoji picker (the last tab holds custom emotes and **Add emote...**) |
+| Cmd/Ctrl+E, or smiley icon in the composer | Emoji picker (the last tab holds custom emotes and **Add emote...**) |
 | Type `:` and 2+ letters | Shortcode suggestions: ↑ / ↓, Tab or Enter to insert, Escape to dismiss |
 | Hover a message, **+ React** | React with the picker; click a reaction chip to toggle yours |
 | Cmd/Ctrl+F, or **Search** in the header | Search the local history: ↑ / ↓ to pick, Enter or click to jump to the message |

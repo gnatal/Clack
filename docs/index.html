@@ -5,9 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Clack: a native Slack-class chat client in C with VS Code themes</title>
   <meta name="description" content="Clack is a self-hosted, end-to-end encrypted native desktop chat client written in C11 with SDL3. Built for full Slack parity with VS Code color themes, .json theme import, channels, media, calls, and instant local search — without Electron.">
-  <meta property="og:title" content="Clack: a native Slack-class chat client in C">
-  <meta property="og:description" content="Self-hosted, end-to-end encrypted native team chat with VS Code themes, channels, media, calls, and instant local search in a tiny C11 binary.">
-  <meta property="og:image" content="assets/clack-feed.jpg">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://gnatal.github.io/Clack/">
+  <meta property="og:title" content="Clack — Your editor's theme. Now in your chat.">
+  <meta property="og:description" content="Import any VS Code color theme JSON into a native C11 + SDL3 team chat client. 87 MB idle RAM, 651 KB binary, ~180 ms cold start, E2EE, self-hosted — zero Electron.">
+  <meta property="og:image" content="https://gnatal.github.io/Clack/assets/clack-vscode-themes.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Clack — Your editor's theme. Now in your chat.">
+  <meta name="twitter:description" content="Import any VS Code color theme JSON into a native C11 + SDL3 team chat client. 87 MB idle RAM, 651 KB binary, ~180 ms cold start — zero Electron.">
+  <meta name="twitter:image" content="https://gnatal.github.io/Clack/assets/clack-vscode-themes.jpg">
   <meta name="theme-color" content="#1e1e1e">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233860be'/%3E%3Cpath d='M9 10h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8l-5 4v-4H9a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z' fill='%23fff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
@@ -56,20 +62,21 @@
       </div>
       <div class="wrap wrap--wide">
         <figure class="shot">
-          <img src="assets/clack-feed.jpg" width="1600" height="1013"
-               alt="Clack's main window: a channel sidebar, a conversation with color emoji, Hebrew text written right to left, an animated custom emote, an inline image with a Save button, and heart, fire and rocket reactions, and a member list.">
-          <figcaption>A real session, not a mockup: three users on a local hub, captured from the app.</figcaption>
+          <img src="assets/clack-vscode-themes.jpg" width="1024" height="535"
+               alt="Clack's VS Code Theme Engine: importing cyberpunk-umbra.json from VS Code restyles the native C11 + SDL3 chat client live at 87 MB idle RAM, 651 KB client binary, and ~180 ms cold start.">
+          <figcaption>Your editor's theme, now in your chat: import any VS Code <code>*-color-theme.json</code> file live — no restart, no plugin, no Electron.</figcaption>
         </figure>
       </div>
     </section>
 
     <section id="themes" class="band">
       <div class="wrap">
-        <h2>Styled like your editor, not a web portal</h2>
+        <h2>Your editor's theme. Now in your chat.</h2>
         <p class="section-lede">
-          Clack ships <strong>12 built-in Visual Studio Code color themes</strong> and imports any standard VS Code
-          <code>*-color-theme.json</code> file at runtime — including workbench surfaces, focus borders, and
-          <code>tokenColors</code> for syntax highlighting. Click any preset below to preview its real Clack palette.
+          Import any VS Code <code>*-color-theme.json</code> file — straight from <code>~/.vscode/extensions/</code> or
+          exported via VS Code's <em>Developer: Generate Color Theme From Current Settings</em> — and Clack restyles
+          every surface, focus ring, button, and syntax-highlighted code block instantaneously. No restart, no plugin,
+          no Electron. Plus <strong>12 built-in VS Code presets</strong> below: click any chip to preview its real Clack palette.
         </p>
 
         <div class="theme-bar" id="theme-picker" role="group" aria-label="VS Code theme presets"></div>
@@ -139,9 +146,11 @@
           <article class="card">
             <h3>Import any VS Code <code>.json</code> theme</h3>
             <p>
-              Bounded C11 JSONC parser handles <code>//</code> and <code>/* */</code> comments, trailing commas,
-              workbench <code>colors</code>, and TextMate <code>tokenColors</code>. Drop themes in
-              <code>&lt;data-dir&gt;/themes/</code> or pick via Preferences.
+              Open Preferences (<kbd>Cmd/Ctrl+,</kbd>) &rarr; <strong>Appearance</strong> &rarr;
+              <strong>Import VS Code Theme (.json)...</strong>, or drop files in <code>&lt;data-dir&gt;/themes/</code>.
+              Our bounded C11 JSONC parser handles <code>//</code> and <code>/* */</code> comments, trailing commas,
+              workbench <code>colors</code>, and TextMate <code>tokenColors</code>. See the
+              <a href="https://github.com/gnatal/Clack/blob/main/documentation/theming.md">theming guide</a>.
             </p>
           </article>
           <article class="card">
@@ -486,6 +495,12 @@
             </p>
           </article>
         </div>
+
+        <figure class="shot shot--inline">
+          <img src="assets/clack-feed.jpg" width="1600" height="1013" loading="lazy"
+               alt="Clack's main window: a channel sidebar, a conversation with color emoji, Hebrew text written right to left, an animated custom emote, an inline image with a Save button, and heart, fire and rocket reactions, and a member list.">
+          <figcaption>A real session, not a mockup: three users on a local hub, captured from the app.</figcaption>
+        </figure>
 
         <figure class="shot shot--inline">
           <img src="assets/clack-picker.jpg" width="1600" height="1013" loading="lazy"
