@@ -37,4 +37,20 @@ void app_mark_read(AppState *state, DirChannel *channel);
 bool app_prod_on_page(AppState *state, const StorePage *page);
 void app_prod_on_stored_pin(const DbPin *pin, void *userdata);
 
+// Part 14B (app_productivity_b.c).
+ErrCode app_prod_b_init(AppState *state);
+void app_prod_b_shutdown(AppState *state);
+void app_prod_b_on_stored_bookmark(const DbBookmark *b, void *userdata);
+void app_prod_b_on_stored_reminder(const DbReminder *r, void *userdata);
+void app_prod_b_on_stored_scheduled(const DbScheduledDraft *d, void *userdata);
+void app_prod_b_on_net_event(AppState *state, const NetEvent *evt);
+void app_prod_b_on_welcome(AppState *state);
+void app_prod_b_on_disconnected(AppState *state);
+void app_prod_b_on_channel_switch(AppState *state);
+void app_prod_b_drain_translate(AppState *state);
+int64_t app_prod_b_next_reminder_deadline_ms(const AppState *state, int64_t now_mono_ms);
+void app_prod_b_check_reminders(AppState *state);
+bool app_prod_b_on_media_prepared(AppState *state, MediaResult *result);
+bool app_prod_b_on_media_read(AppState *state, MediaResult *result);
+
 #endif

@@ -1109,3 +1109,93 @@ ErrCode e2ee_file_decrypt(ByteSlice cipher, const uint8_t key[E2EE_KEY_BYTES],
     *out_len = out_pos;
     return ERR_OK;
 }
+
+// ===========================================================================
+// Encrypted Personal Sync (Part 14B: Later bookmarks & Reminders)
+// ===========================================================================
+
+#define E2EE_PERSONAL_VERSION  1u
+#define E2EE_PERSONAL_AAD_BYTES (22u + 8u + 8u)
+
+static const uint8_t E2EE_PERSONAL_KEY_DOMAIN[] = "clack-personal-sync-v1";
+static const uint8_t E2EE_PERSONAL_AAD_DOMAIN[] = "clack-bookmark-sync-v1";
+
+static ErrCode e2ee_personal_derive_key(const E2eeIdentity *self_id, uint64_t user_id,
+                                        uint8_t out_key[E2EE_KEY_BYTES]) {
+    if (self_id == NULL || user_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    uint8_t input[sizeof(E2EE_PERSONAL_KEY_DOMAIN) - 1u + 8u];
+    memcpy(input, E2EE_PERSONAL_KEY_DOMAIN, sizeof(E2EE_PERSONAL_KEY_DOMAIN) - 1u);
+    clack_write_u64_le(input + sizeof(E2EE_PERSONAL_KEY_DOMAIN) - 1u, user_id);
+    int rc = crypto_generichash_blake2b(out_key, E2EE_KEY_BYTES, input, sizeof(input),
+                                         self_id->x25519_sk, E2EE_X25519_SK_BYTES);
+    sodium_memzero(input, sizeof(input));
+    return (rc == 0) ? ERR_OK : ERR_CRYPTO;
+}
+
+static void e2ee_personal_aad(uint64_t user_id, uint64_t sync_version,
+                              uint8_t out_aad[E2EE_PERSONAL_AAD_BYTES]) {
+    memcpy(out_aad, E2EE_PERSONAL_AAD_DOMAIN, 22u);
+    clack_write_u64_le(out_aad + 22u, user_id);
+    clack_write_u64_le(out_aad + 30u, sync_version);
+}
+
+ErrCode e2ee_personal_seal(const E2eeIdentity *self_id, uint64_t user_id, uint64_t sync_version,
+                           ByteSlice plain, uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (self_id == NULL || user_id == 0 || sync_version == 0 || plain.ptr == NULL || plain.len == 0 ||
+        out == NULL || out_len == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    if (plain.len > SIZE_MAX - E2EE_PERSONAL_OVERHEAD) {
+        return ERR_TOO_LARGE;
+    }
+    size_t needed = plain.len + E2EE_PERSONAL_OVERHEAD;
+    if (out_cap < needed) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    uint8_t key[E2EE_KEY_BYTES];
+    ErrCode err = e2ee_personal_derive_key(self_id, user_id, key);
+    if (err != ERR_OK) {
+        return err;
+    }
+    uint8_t nonce[E2EE_NONCE_BYTES];
+    randombytes_buf(nonce, sizeof(nonce));
+    uint8_t aad[E2EE_PERSONAL_AAD_BYTES];
+    e2ee_personal_aad(user_id, sync_version, aad);
+
+    out[0] = E2EE_PERSONAL_VERSION;
+    memcpy(out + 1u, nonce, E2EE_NONCE_BYTES);
+    size_t ct_len = 0;
+    err = e2ee_aead_seal(key, nonce, bytes_make(aad, sizeof(aad)), plain,
+                         out + 1u + E2EE_NONCE_BYTES, out_cap - 1u - E2EE_NONCE_BYTES, &ct_len);
+    sodium_memzero(key, sizeof(key));
+    if (err == ERR_OK) {
+        *out_len = 1u + E2EE_NONCE_BYTES + ct_len;
+    }
+    return err;
+}
+
+ErrCode e2ee_personal_open(const E2eeIdentity *self_id, uint64_t user_id, uint64_t sync_version,
+                           ByteSlice sealed, uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (self_id == NULL || user_id == 0 || sync_version == 0 || sealed.ptr == NULL ||
+        out == NULL || out_len == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    if (sealed.len <= E2EE_PERSONAL_OVERHEAD || sealed.ptr[0] != E2EE_PERSONAL_VERSION) {
+        return ERR_CRYPTO;
+    }
+    uint8_t key[E2EE_KEY_BYTES];
+    ErrCode err = e2ee_personal_derive_key(self_id, user_id, key);
+    if (err != ERR_OK) {
+        return err;
+    }
+    const uint8_t *nonce = sealed.ptr + 1u;
+    ByteSlice ct = bytes_make(sealed.ptr + 1u + E2EE_NONCE_BYTES,
+                              sealed.len - 1u - E2EE_NONCE_BYTES);
+    uint8_t aad[E2EE_PERSONAL_AAD_BYTES];
+    e2ee_personal_aad(user_id, sync_version, aad);
+    err = e2ee_aead_open(key, nonce, bytes_make(aad, sizeof(aad)), ct, out, out_cap, out_len);
+    sodium_memzero(key, sizeof(key));
+    return err;
+}

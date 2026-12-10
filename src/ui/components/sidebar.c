@@ -139,7 +139,10 @@ static void sidebar_row_label(const AppState *state, const DirChannel *channel, 
 
 static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *frame) {
     const DirChannel *channel = &state->dir.channels[index];
-    bool is_active = !state->threads_view.is_active && channel->id == state->active_channel_id;
+    bool in_alt_view = state->threads_view.is_active ||
+                       (state->prod.b != NULL &&
+                        (state->prod.b->is_later_view_open || state->prod.b->is_scheduled_view_open));
+    bool is_active = !in_alt_view && channel->id == state->active_channel_id;
     bool has_unread = channel->unread_count > 0 && !is_active;
     bool has_draft = !is_active && app_channel_has_draft_or_outbox(state, channel->id);
     float row_h = (state->prefs.density == UI_DENSITY_COMPACT) ? 25.0f : 30.0f;
@@ -273,6 +276,67 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
             }));
         }
         sidebar_unreads_row(state, frame);
+        if (state->prod.b != NULL) {
+            bool later_on = state->prod.b->is_later_view_open;
+            uint32_t later_cnt =
+                bookmarks_count_by_status(&state->prod.b->bookmarks, BOOKMARK_IN_PROGRESS) +
+                reminders_count_active(&state->prod.b->reminders);
+            Clay_Color l_bg = later_on
+                                  ? THEME_ROW_ACTIVE
+                                  : (Clay_PointerOver(CLAY_ID(SIDEBAR_LATER_ID)) ? THEME_ROW_HOVER
+                                                                                : THEME_SIDEBAR);
+            CLAY({
+                .id = CLAY_ID(SIDEBAR_LATER_ID),
+                .layout = {
+                    .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
+                    .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
+                    .childGap = 8,
+                    .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+                },
+                .backgroundColor = l_bg,
+                .cornerRadius = CLAY_CORNER_RADIUS(6),
+            }) {
+                CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
+                    CLAY_TEXT(CLAY_STRING("Later"), CLAY_TEXT_CONFIG({
+                        .fontId = (later_on || later_cnt > 0) ? FONT_ID_BOLD : FONT_ID_BODY,
+                        .fontSize = FONT_SIZE_BODY,
+                        .textColor = later_on ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+                    }));
+                }
+                if (later_cnt > 0) {
+                    sidebar_badge(later_cnt, frame);
+                }
+            }
+
+            bool sched_on = state->prod.b->is_scheduled_view_open;
+            uint32_t sched_cnt = (uint32_t)state->prod.b->scheduled_count;
+            Clay_Color s_bg = sched_on
+                                  ? THEME_ROW_ACTIVE
+                                  : (Clay_PointerOver(CLAY_ID(SIDEBAR_SCHEDULED_ID)) ? THEME_ROW_HOVER
+                                                                                    : THEME_SIDEBAR);
+            CLAY({
+                .id = CLAY_ID(SIDEBAR_SCHEDULED_ID),
+                .layout = {
+                    .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
+                    .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
+                    .childGap = 8,
+                    .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+                },
+                .backgroundColor = s_bg,
+                .cornerRadius = CLAY_CORNER_RADIUS(6),
+            }) {
+                CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
+                    CLAY_TEXT(CLAY_STRING("Scheduled"), CLAY_TEXT_CONFIG({
+                        .fontId = sched_on ? FONT_ID_BOLD : FONT_ID_BODY,
+                        .fontSize = FONT_SIZE_BODY,
+                        .textColor = sched_on ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+                    }));
+                }
+                if (sched_cnt > 0) {
+                    sidebar_badge(sched_cnt, frame);
+                }
+            }
+        }
         if (state->prod.is_unreads_filter && app_unread_total(state) == 0) {
             sidebar_hint(str_from_cstr("You're all caught up."));
         }

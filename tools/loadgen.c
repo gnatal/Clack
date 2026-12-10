@@ -329,7 +329,10 @@ static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt
     case NET_EVT_SENDER_KEY:
     case NET_EVT_WORKSPACE_INFO:
     case NET_EVT_INVITE_LINK:
-    case NET_EVT_INVITE_LIST_DONE: break;
+    case NET_EVT_INVITE_LIST_DONE:
+    case NET_EVT_SCHEDULED_ITEM:
+    case NET_EVT_SCHEDULED_LIST_DONE:
+    case NET_EVT_BOOKMARK_SYNC: break;
     }
 }
 

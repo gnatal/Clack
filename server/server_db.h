@@ -344,4 +344,40 @@ ErrCode sdb_list_read_cursors(ServerDb *db, uint64_t channel_id, uint64_t viewer
 // A member left or was removed: their cursor goes with them.
 ErrCode sdb_delete_member_cursor(ServerDb *db, uint64_t channel_id, uint64_t user_id);
 
+// --- Part 14B (protocol v13): scheduled E2EE messages & personal bookmarks ---
+#define SDB_MAX_E2EE_BYTES          16384u  // Matches PROTO_MAX_E2EE_BYTES.
+#define SDB_MAX_BOOKMARK_BLOB_BYTES 32000u  // Matches PROTO_MAX_BOOKMARK_BLOB_BYTES.
+
+typedef struct {
+    uint64_t id;
+    uint64_t user_id;
+    uint64_t channel_id;
+    int64_t deliver_at_ms;
+    int64_t created_at_ms;
+    uint64_t parent_id;
+    bool broadcast_to_channel;
+    bool has_blob;
+    uint8_t blob_sha256[ATTACH_SHA256_BYTES];
+    uint64_t blob_size;
+    size_t ciphertext_len;
+} SdbScheduledMeta;
+
+ErrCode sdb_count_user_scheduled(ServerDb *db, uint64_t user_id, uint32_t *out_count);
+ErrCode sdb_insert_scheduled(ServerDb *db, const SdbScheduledMeta *meta, ByteSlice ciphertext,
+                             uint64_t *out_id);
+ErrCode sdb_delete_scheduled_own(ServerDb *db, uint64_t scheduled_id, uint64_t user_id, bool *out_deleted);
+ErrCode sdb_delete_scheduled_by_id(ServerDb *db, uint64_t scheduled_id);
+ErrCode sdb_list_user_scheduled(ServerDb *db, uint64_t user_id, SdbScheduledMeta *out, uint32_t cap,
+                                uint32_t *out_count);
+// Returns 0 in *out_due_ms when there are no pending scheduled messages.
+ErrCode sdb_next_scheduled_due_ms(ServerDb *db, int64_t *out_due_ms);
+// Fetches the earliest scheduled message with deliver_at_ms <= now_ms.
+ErrCode sdb_next_due_scheduled(ServerDb *db, int64_t now_ms, SdbScheduledMeta *out_meta, uint8_t *out_ct,
+                               size_t ct_cap, bool *out_found);
+ErrCode sdb_get_user_bookmarks(ServerDb *db, uint64_t user_id, uint64_t *out_version,
+                               int64_t *out_updated_at_ms, uint8_t *out_blob, size_t blob_cap,
+                               size_t *out_len, bool *out_found);
+ErrCode sdb_set_user_bookmarks(ServerDb *db, uint64_t user_id, uint64_t version, int64_t updated_at_ms,
+                               ByteSlice blob);
+
 #endif

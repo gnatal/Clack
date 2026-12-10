@@ -82,6 +82,9 @@
 #define HUB_READ_CURSOR_PER_SECOND 2u
 // Rows fetched per database call while bootstrapping pins / read cursors.
 #define HUB_BOOT_ROW_BATCH         32u
+// Messaging productivity (Part 14B): scheduled E2EE messages & personal sync.
+#define HUB_MAX_SCHEDULED_PER_USER 64u
+#define HUB_SCHEDULED_TICK_BATCH   16u
 // Admin HTTP listener (/healthz, /metrics): a handful of short-lived
 // connections with fixed buffers and a hard deadline (no slowloris).
 #define HUB_ADMIN_MAX_CONNS        8u
@@ -186,6 +189,7 @@ typedef enum {
     BOOT_MEMBERS,     // Members of those channels.
     BOOT_PINS,        // Pinned messages of those channels (Part 14A).
     BOOT_READ_CURSORS, // Own read cursors, plus members' shared ones (Part 14A).
+    BOOT_BOOKMARKS,   // User's own encrypted Later/Reminders sync blob (Part 14B).
     BOOT_EMOTES,      // Custom emotes (hub-wide).
     BOOT_DONE,
 } BootPhase;
@@ -287,6 +291,10 @@ struct Hub {
     HubMetrics metrics;
     uint64_t boot_segment_records;     // messages_stored_total = now - this.
     char seg_dir[HUB_MAX_PATH_BYTES];  // Resolved segment directory (health, backup).
+    // Messaging productivity (Part 14B).
+    int64_t next_scheduled_wall_ms;    // 0 when no scheduled messages are pending.
+    uint8_t *scratch_blob_buf;         // PROTO_MAX_BOOKMARK_BLOB_BYTES, allocated once.
+    uint8_t *scratch_ct_buf;           // PROTO_MAX_E2EE_BYTES, allocated once.
 };
 
 // --- Bit sets ---
@@ -354,13 +362,21 @@ void hub_send_to_user(Hub *hub, int32_t user_index, const Packet *p);
 // Sends to every authenticated chat connection of the channel's members.
 void hub_send_to_members(Hub *hub, int32_t channel_index, const Packet *p);
 
-// --- Pins, typing and read cursors (hub_productivity.c, Part 14A) ---
+// --- Pins, typing, read cursors, scheduled messages & bookmarks (hub_productivity.c, Part 14) ---
 ErrCode hub_handle_pin_set(Hub *hub, HubConn *conn, const Packet *packet);
 ErrCode hub_handle_typing(Hub *hub, HubConn *conn, const Packet *packet);
 ErrCode hub_handle_read_cursor(Hub *hub, HubConn *conn, const Packet *packet);
-// Bootstrap phases BOOT_PINS and BOOT_READ_CURSORS.
+ErrCode hub_handle_scheduled_create(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_scheduled_cancel(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_scheduled_list(Hub *hub, HubConn *conn);
+ErrCode hub_handle_bookmark_sync(Hub *hub, HubConn *conn, const Packet *packet);
+// Bootstrap phases BOOT_PINS, BOOT_READ_CURSORS, and BOOT_BOOKMARKS.
 void hub_boot_pins(Hub *hub, HubConn *conn);
 void hub_boot_read_cursors(Hub *hub, HubConn *conn);
+void hub_boot_bookmarks(Hub *hub, HubConn *conn);
+// Scheduled delivery timer tick & startup refresh.
+void hub_scheduled_refresh_next(Hub *hub);
+void hub_scheduled_tick(Hub *hub);
 // Starts a connection's read-cursor bucket full.
 void hub_productivity_init_conn(HubConn *conn, int64_t now_ms);
 

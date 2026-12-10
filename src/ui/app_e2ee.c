@@ -344,6 +344,11 @@ ErrCode app_e2ee_send_dm_text(AppState *state, const DirChannel *channel, uint64
     return app_e2ee_send_dm_action(state, channel, client_nonce, PROTO_MSG_POST, 0, 0, false, text);
 }
 
+ErrCode app_e2ee_seal_dm_text(AppState *state, const DirChannel *channel, StrSlice text,
+                              uint8_t *out_env, size_t out_cap, size_t *out_len) {
+    return app_e2ee_seal_attachment(state, channel, 0, false, text, NULL, out_env, out_cap, out_len);
+}
+
 ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, uint64_t parent_id,
                                  bool broadcast, StrSlice text, const Attachment *att,
                                  uint8_t *out_env, size_t out_cap, size_t *out_len) {

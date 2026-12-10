@@ -17,6 +17,11 @@ void ui_prefs_defaults(UiPrefs *prefs) {
     prefs->reduced_motion = false;
     prefs->link_unfurling = false;
     prefs->read_receipts = false;
+    prefs->translate_enabled = false;
+    prefs->translate_consented = false;
+    snprintf(prefs->translate_url, sizeof(prefs->translate_url), "%s",
+             "http://127.0.0.1:5000/translate");
+    snprintf(prefs->translate_lang, sizeof(prefs->translate_lang), "%s", "en");
 }
 
 uint32_t ui_prefs_clamp_zoom(uint32_t pct) {
@@ -198,6 +203,30 @@ bool ui_prefs_parse(StrSlice json, UiPrefs *out_prefs) {
                 return false;
             }
             prefs.read_receipts = receipts;
+        } else if (str_equals(k, str_from_cstr("translate_enabled"))) {
+            bool tr_on = false;
+            if (!prefs_read_bool(json.ptr, json.len, &pos, &tr_on)) {
+                return false;
+            }
+            prefs.translate_enabled = tr_on;
+        } else if (str_equals(k, str_from_cstr("translate_consented"))) {
+            bool tr_ok = false;
+            if (!prefs_read_bool(json.ptr, json.len, &pos, &tr_ok)) {
+                return false;
+            }
+            prefs.translate_consented = tr_ok;
+        } else if (str_equals(k, str_from_cstr("translate_url"))) {
+            char url_buf[UI_TRANSLATE_URL_MAX];
+            if (!prefs_read_string(json.ptr, json.len, &pos, url_buf, sizeof(url_buf))) {
+                return false;
+            }
+            snprintf(prefs.translate_url, sizeof(prefs.translate_url), "%s", url_buf);
+        } else if (str_equals(k, str_from_cstr("translate_lang"))) {
+            char lang_buf[UI_TRANSLATE_LANG_MAX];
+            if (!prefs_read_string(json.ptr, json.len, &pos, lang_buf, sizeof(lang_buf))) {
+                return false;
+            }
+            snprintf(prefs.translate_lang, sizeof(prefs.translate_lang), "%s", lang_buf);
         } else if (!prefs_skip_token(json.ptr, json.len, &pos)) {
             return false;
         }
@@ -236,6 +265,30 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
     } else {
         safe_id[n] = '\0';
     }
+    char safe_url[UI_TRANSLATE_URL_MAX];
+    size_t un = 0;
+    for (size_t i = 0; prefs->translate_url[i] != '\0' && un + 1 < sizeof(safe_url); i++) {
+        unsigned char uc = (unsigned char)prefs->translate_url[i];
+        if (uc >= 0x20u && uc != '"' && uc != '\\') {
+            safe_url[un++] = (char)uc;
+        }
+    }
+    safe_url[un] = '\0';
+
+    char safe_lang[UI_TRANSLATE_LANG_MAX];
+    size_t ln = 0;
+    for (size_t i = 0; prefs->translate_lang[i] != '\0' && ln + 1 < sizeof(safe_lang); i++) {
+        char c = prefs->translate_lang[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+            safe_lang[ln++] = c;
+        }
+    }
+    if (ln == 0) {
+        snprintf(safe_lang, sizeof(safe_lang), "en");
+    } else {
+        safe_lang[ln] = '\0';
+    }
+
     const char *density_str = (prefs->density == UI_DENSITY_COMPACT) ? "compact" : "comfortable";
     int written = snprintf(out, cap,
                            "{\n"
@@ -244,12 +297,19 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
                            "  \"density\": \"%s\",\n"
                            "  \"reduced_motion\": %s,\n"
                            "  \"link_unfurling\": %s,\n"
-                           "  \"read_receipts\": %s\n"
+                           "  \"read_receipts\": %s,\n"
+                           "  \"translate_enabled\": %s,\n"
+                           "  \"translate_consented\": %s,\n"
+                           "  \"translate_url\": \"%s\",\n"
+                           "  \"translate_lang\": \"%s\"\n"
                            "}\n",
                            safe_id, (unsigned)ui_prefs_clamp_zoom(prefs->zoom_pct), density_str,
                            prefs->reduced_motion ? "true" : "false",
                            prefs->link_unfurling ? "true" : "false",
-                           prefs->read_receipts ? "true" : "false");
+                           prefs->read_receipts ? "true" : "false",
+                           prefs->translate_enabled ? "true" : "false",
+                           prefs->translate_consented ? "true" : "false",
+                           safe_url, safe_lang);
     if (written <= 0 || (size_t)written >= cap) {
         return ERR_BUFFER_TOO_SMALL;
     }

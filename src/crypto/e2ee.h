@@ -226,6 +226,15 @@ ErrCode e2ee_dm_open_v2(const E2eePublicBundle *sender_bundle, const uint8_t dm_
 // Returns true if sender_msg_id is fresh (and records it), false if replayed/0.
 bool e2ee_replay_check(E2eeReplayWindow *win, uint64_t sender_msg_id);
 
+// --- Encrypted Personal Sync (Part 14B: Later bookmarks & Reminders) -------
+// Sealed blob: version(1) + nonce(24) + ciphertext + tag(16).
+#define E2EE_PERSONAL_OVERHEAD (1u + E2EE_NONCE_BYTES + E2EE_TAG_BYTES)
+
+ErrCode e2ee_personal_seal(const E2eeIdentity *self_id, uint64_t user_id, uint64_t sync_version,
+                           ByteSlice plain, uint8_t *out, size_t out_cap, size_t *out_len);
+ErrCode e2ee_personal_open(const E2eeIdentity *self_id, uint64_t user_id, uint64_t sync_version,
+                           ByteSlice sealed, uint8_t *out, size_t out_cap, size_t *out_len);
+
 // --- Client-Side Encrypted File Attachments --------------------------------
 
 // Exact ciphertext length produced by e2ee_file_encrypt for `plain_len` bytes.

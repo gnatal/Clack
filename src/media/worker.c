@@ -44,6 +44,7 @@ void media_result_release(MediaResult *result) {
     }
     switch (result->type) {
     case MEDIA_JOB_PREPARE_UPLOAD:
+    case MEDIA_JOB_PREPARE_MEMORY:
     case MEDIA_JOB_PREPARE_EMOTE:
         bigbuf_free(result->data.prepared.bytes);
         result->data.prepared.bytes = NULL;
@@ -83,15 +84,10 @@ void media_result_release(MediaResult *result) {
 // Jobs (run on worker threads)
 // ===========================================================================
 
-static ErrCode worker_prepare_upload(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+static ErrCode worker_prepare_bytes(MediaWorker *w, const MediaJob *job, uint8_t *bytes, size_t len,
+                                    MediaResult *out) {
     out->data.prepared.channel_id = job->channel_id;
     out->data.prepared.stage_token = job->stage_token;
-    uint8_t *bytes = NULL;
-    size_t len = 0;
-    ErrCode err = media_read_file(job->path, ATTACH_MAX_BYTES, &bytes, &len);
-    if (err != ERR_OK) {
-        return err;
-    }
     Attachment att = {0};
     att.size = len;
     crypto_sha256((ByteSlice){bytes, len}, att.sha256);
@@ -104,7 +100,7 @@ static ErrCode worker_prepare_upload(MediaWorker *w, const MediaJob *job, MediaR
     att.duration_ms = (att.kind == ATTACH_KIND_AUDIO || att.kind == ATTACH_KIND_VIDEO) ? info.duration_ms : 0;
     attachment_set_name_from_path(&att, str_from_cstr(job->path));
     // The sender sees its own attachment from the cache without downloading it.
-    err = media_cache_put_trusted(w->cache, att.sha256, (ByteSlice){bytes, len});
+    ErrCode err = media_cache_put_trusted(w->cache, att.sha256, (ByteSlice){bytes, len});
     if (err != ERR_OK) {
         LOG_WARN("could not cache an upload: %s", err_str(err));  // Not fatal.
     }
@@ -153,6 +149,26 @@ static ErrCode worker_prepare_upload(MediaWorker *w, const MediaJob *job, MediaR
     out->data.prepared.attachment = att;
     out->data.prepared.bytes = bytes;
     return ERR_OK;
+}
+
+static ErrCode worker_prepare_upload(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ErrCode err = media_read_file(job->path, ATTACH_MAX_BYTES, &bytes, &len);
+    if (err != ERR_OK) {
+        return err;
+    }
+    return worker_prepare_bytes(w, job, bytes, len, out);
+}
+
+static ErrCode worker_prepare_memory(MediaWorker *w, MediaJob *job, MediaResult *out) {
+    if (job->bytes == NULL || job->size == 0 || job->size > ATTACH_MAX_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    uint8_t *bytes = job->bytes;
+    size_t len = (size_t)job->size;
+    job->bytes = NULL;
+    return worker_prepare_bytes(w, job, bytes, len, out);
 }
 
 // Thumbnails for pictures; audio and plain files only need to be present.
@@ -392,12 +408,13 @@ static ErrCode worker_store_avatar(MediaWorker *w, const MediaJob *job, MediaRes
     return worker_decode_avatar(data, job->max_side, out);
 }
 
-static void worker_run_job(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+static void worker_run_job(MediaWorker *w, MediaJob *job, MediaResult *out) {
     out->type = job->type;
     out->is_full_size = job->is_full_size;
     memcpy(out->sha256, job->sha256, sizeof(out->sha256));
     switch (job->type) {
     case MEDIA_JOB_PREPARE_UPLOAD: out->err = worker_prepare_upload(w, job, out); break;
+    case MEDIA_JOB_PREPARE_MEMORY: out->err = worker_prepare_memory(w, job, out); break;
     case MEDIA_JOB_LOAD:           out->err = worker_load(w, job, out); break;
     case MEDIA_JOB_STORE:          out->err = worker_store(w, job, out); break;
     case MEDIA_JOB_READ:           out->err = worker_read(w, job, out); break;

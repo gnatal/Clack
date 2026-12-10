@@ -32,6 +32,9 @@ typedef enum {
     // Read a file the user picked, hash and classify it, copy it into the
     // cache, and return an Attachment plus the bytes to upload.
     MEDIA_JOB_PREPARE_UPLOAD,
+    // Hash, classify, cache, and optionally E2EE-encrypt an in-memory buffer
+    // (used for snippets and forwarding cached attachments).
+    MEDIA_JOB_PREPARE_MEMORY,
     // Make a cached blob displayable: a thumbnail for images and videos,
     // just "present" for audio and other files. ERR_NOT_FOUND when the blob
     // is not cached yet (the caller then fetches it from the hub).
@@ -89,7 +92,7 @@ typedef struct {
             uint8_t *bytes;  // Owned (bigbuf), attachment.size bytes.
             bool has_preview;
             MediaImage preview;  // Owned when has_preview (PREPARE_UPLOAD).
-        } prepared;  // PREPARE_UPLOAD and PREPARE_EMOTE.
+        } prepared;  // PREPARE_UPLOAD, PREPARE_MEMORY, and PREPARE_EMOTE.
         struct {
             MediaEmote frames;  // Owned.
         } emote;  // LOAD_EMOTE and STORE_EMOTE.

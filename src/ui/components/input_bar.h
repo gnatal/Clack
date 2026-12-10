@@ -17,8 +17,11 @@
 #define INPUT_BAR_FORMAT_BTN_ID    "FormatBtn"     // CLAY_IDI(.., InputFormatKind)
 #define INPUT_BAR_EDIT_CANCEL_ID   "EditCancelBtn"
 #define INPUT_BAR_SUGGESTION_ID    "Suggestion"    // CLAY_IDI(.., index)
-#define INPUT_BAR_SEND_ID          "InputSendBtn"
-#define INPUT_BAR_STAGE_REMOVE_ID  "InputStageRemove"  // CLAY_IDI(.., index)
+#define INPUT_BAR_SEND_ID               "InputSendBtn"
+#define INPUT_BAR_SEND_LATER_ID         "InputSendLaterBtn"     // Part 14B: chevron dropdown.
+#define INPUT_BAR_SEND_LATER_PRESET_ID  "InputSendLaterPreset"  // CLAY_IDI(.., 0..3)
+#define INPUT_BAR_SNIPPET_ID            "InputSnippetBtn"       // Part 14B: Create Snippet modal.
+#define INPUT_BAR_STAGE_REMOVE_ID       "InputStageRemove"      // CLAY_IDI(.., index)
 #define INPUT_BAR_ID               "InputBar"
 #define INPUT_BAR_FIELD_ID         "InputField"    // CLAY_IDI(.., InputFieldIndex): the padded box.
 #define INPUT_BAR_TEXT_ID          "InputText"     // CLAY_IDI(.., InputFieldIndex): the text box.

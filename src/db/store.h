@@ -150,6 +150,18 @@ ErrCode store_request_pins(Store *store, uint32_t request_id, uint64_t channel_i
 ErrCode store_set_read_cursor(Store *store, uint32_t request_id, uint64_t channel_id, uint64_t last_read_id,
                               uint64_t self_user_id);
 
+// --- Bookmarks, reminders, scheduled drafts, personal sync (Part 14B) ---
+ErrCode store_upsert_bookmark(Store *store, const DbBookmark *bookmark);
+ErrCode store_delete_bookmark(Store *store, uint64_t message_id);
+ErrCode store_clear_bookmarks(Store *store);
+ErrCode store_upsert_reminder(Store *store, const DbReminder *reminder);
+ErrCode store_delete_reminder(Store *store, uint64_t id);
+ErrCode store_clear_reminders(Store *store);
+ErrCode store_upsert_scheduled_draft(Store *store, const DbScheduledDraft *draft);
+ErrCode store_delete_scheduled_draft(Store *store, uint64_t scheduled_id);
+ErrCode store_clear_scheduled_drafts(Store *store);
+ErrCode store_set_personal_sync_version(Store *store, uint64_t version);
+
 // UI thread: returns false when no page is ready. The caller owns *out_page.
 bool store_poll_page(Store *store, StorePage **out_page);
 void store_page_free(StorePage **page);

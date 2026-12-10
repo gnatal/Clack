@@ -71,6 +71,9 @@ typedef struct {
 #define PROTO_INVITE_CODE_CHARS    RESET_CODE_CHARS
 #define PROTO_MAX_INVITE_USES      100000u
 #define PROTO_MAX_INVITE_TTL_MS    (366ull * 24ull * 60ull * 60ull * 1000ull)
+// Scheduled messages & personal bookmark/reminder sync (v13, Part 14B).
+#define PROTO_MAX_SCHEDULED_AHEAD_MS  (366ll * 24ll * 60ll * 60ll * 1000ll)
+#define PROTO_MAX_BOOKMARK_BLOB_BYTES 32000u
 // User names and channel names share this cap.
 #define PROTO_MAX_NAME_BYTES       32u
 #define PROTO_KEY_BYTES            32u
@@ -139,6 +142,10 @@ typedef enum {
     // adds the user it is about. TYPING always carries PROTO_FLAG_EPHEMERAL.
     PACKET_TYPING             = 0x1D, // Someone is typing in a channel (v13).
     PACKET_READ_CURSOR        = 0x1E, // Read watermark of a (user, channel) (v13).
+    PACKET_SCHEDULED_CREATE   = 0x1F, // Queue an E2EE frame for future delivery (v13, Part 14B).
+    PACKET_SCHEDULED_CANCEL   = 0x20, // Cancel a pending scheduled message (v13, Part 14B).
+    PACKET_SCHEDULED_LIST     = 0x21, // List your pending scheduled messages (v13, Part 14B).
+    PACKET_BOOKMARK_SYNC      = 0x22, // Bidirectional encrypted personal Later/Reminders blob (v13, Part 14B).
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -167,7 +174,16 @@ typedef enum {
     PACKET_INVITE_LINK     = 0x59,  // One invite (created: carries its code once; listed: never) (v12).
     PACKET_INVITE_LINK_LIST_DONE = 0x5A,  // End of an INVITE_LINK_LIST answer (v12).
     PACKET_PIN_UPDATE      = 0x5B,  // A message was pinned or unpinned (bootstrap and live) (v13).
+    PACKET_SCHEDULED_ITEM  = 0x5C,  // Metadata for a scheduled message (pending/delivered/cancelled) (v13, Part 14B).
+    PACKET_SCHEDULED_LIST_DONE = 0x5D, // End of a SCHEDULED_LIST answer (v13, Part 14B).
 } PacketType;
+
+// Status values carried by PACKET_SCHEDULED_ITEM (v13, Part 14B).
+typedef enum {
+    PROTO_SCHED_PENDING   = 0,
+    PROTO_SCHED_DELIVERED = 1,
+    PROTO_SCHED_CANCELLED = 2,
+} ProtoScheduledStatus;
 
 // Who may create an account on the hub (v12). Values are part of the wire
 // format. The hub library's zero value is OPEN (explicit tests); the shipped
@@ -599,6 +615,36 @@ typedef struct {
             uint64_t user_id;        // 0 to the server; non-zero to clients.
             int64_t read_at_ms;      // To clients only (hub clock).
         } read_cursor;
+        // Part 14B (v13): scheduled messages and encrypted personal bookmark/reminder sync.
+        struct {
+            uint64_t channel_id;
+            int64_t deliver_at_ms;
+            uint64_t parent_id;
+            bool broadcast_to_channel;
+            bool has_blob;
+            uint8_t blob_sha256[PROTO_SHA256_BYTES];
+            uint64_t blob_size;
+            ByteSlice ciphertext;   // 1..PROTO_MAX_E2EE_BYTES opaque bytes.
+        } scheduled_create;
+        struct {
+            uint64_t scheduled_id;
+        } scheduled_cancel;
+        struct {
+            uint64_t scheduled_id;
+            uint64_t channel_id;
+            int64_t deliver_at_ms;
+            int64_t created_at_ms;
+            ProtoScheduledStatus status;
+        } scheduled_item;
+        struct {
+            uint32_t count;
+        } scheduled_list_done;
+        struct {
+            bool is_from_server;     // False: client->server layout; true: server->client layout.
+            uint64_t version;        // >= 1.
+            int64_t updated_at_ms;   // Server->client only (hub clock).
+            ByteSlice blob;          // 1..PROTO_MAX_BOOKMARK_BLOB_BYTES opaque ciphertext.
+        } bookmark_sync;
     } data;
 } Packet;
 

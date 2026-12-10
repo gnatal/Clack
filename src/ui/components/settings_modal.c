@@ -376,6 +376,41 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
                        unfurl ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT_DIM);
     }
     settings_read_receipts_toggle(state);
+
+    // Opt-in Message Translation (Part 14B; disabled by default)
+    bool tr_on = state->prefs.translate_enabled;
+    CLAY({
+        .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                   .padding = {12, 12, 10, 10},
+                   .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                   .childGap = 6},
+        .backgroundColor = THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = tr_on ? THEME_FOCUS_BORDER : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        CLAY({
+            .id = CLAY_ID(SETTINGS_TRANSLATE_TOGGLE_ID),
+            .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+            .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_INPUT_BG,
+            .cornerRadius = CLAY_CORNER_RADIUS(4),
+        }) {
+            const char *tr_lbl = tr_on
+                                     ? "[ON] Message Translation (Opt-in LibreTranslate)"
+                                     : "[OFF] Message Translation (Disabled by default for E2EE privacy)";
+            CLAY_TEXT(clay_str(str_from_cstr(tr_lbl)), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_SMALL_BOLD,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = tr_on ? THEME_BUTTON : THEME_TEXT,
+            }));
+        }
+        settings_small(ui_frame_format(frame, "Endpoint: %s  |  Target: %s",
+                                       state->prefs.translate_url, state->prefs.translate_lang),
+                       THEME_TEXT_DIM);
+        CLAY({.layout = {.childGap = 8}}) {
+            settings_button(SETTINGS_TRANSLATE_CONFIG_ID, str_from_cstr("Configure endpoint & language..."),
+                            false);
+        }
+    }
 }
 
 static void settings_avatar_preview(const AppState *state, Arena *frame) {

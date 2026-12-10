@@ -14,6 +14,7 @@
 #include "ui/components/member_list.h"
 #include "ui/components/modals.h"
 #include "ui/components/pins_panel.h"
+#include "ui/components/productivity_views.h"
 #include "ui/components/settings_modal.h"
 #include "ui/components/sidebar.h"
 #include "ui/components/thread_panel.h"
@@ -79,6 +80,7 @@ static void ui_chat_pane(const AppState *state, Arena *frame) {
         channel_header_e2ee_banner_layout(state, frame);
         channel_header_notice_layout(state);
         call_bar_layout(state, frame);
+        ui_reminder_banner(state, frame);
         chat_feed_layout(state, frame);
         input_bar_layout(state, frame);
     }
@@ -103,15 +105,24 @@ Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Are
             welcome_layout(state, frame);
         } else {
             sidebar_layout(state, frame);
+            bool alt_view = state->threads_view.is_active ||
+                            (state->prod.b != NULL &&
+                             (state->prod.b->is_later_view_open || state->prod.b->is_scheduled_view_open));
             if (state->threads_view.is_active) {
                 chat_feed_forget_layout();
                 threads_view_layout(state, frame);
+            } else if (state->prod.b != NULL && state->prod.b->is_later_view_open) {
+                chat_feed_forget_layout();
+                ui_later_view_layout(state, frame);
+            } else if (state->prod.b != NULL && state->prod.b->is_scheduled_view_open) {
+                chat_feed_forget_layout();
+                ui_scheduled_view_layout(state, frame);
             } else {
                 ui_chat_pane(state, frame);
             }
             if (state->thread.is_open) {
                 thread_panel_layout(state, frame);
-            } else if (state->prod.is_pins_open && !state->threads_view.is_active) {
+            } else if (state->prod.is_pins_open && !alt_view) {
                 pins_panel_layout(state, frame);  // Part 14A.
             } else {
                 member_list_layout(state, frame);
@@ -363,6 +374,70 @@ static UiHit ui_hit_classify_productivity(Clay_ElementId id) {
         hit.kind = UI_HIT_PIN_UNPIN;
     } else if (ui_id_is(id, SIDEBAR_UNREADS_ID)) {
         hit.kind = UI_HIT_UNREADS_FILTER;
+    } else if (ui_id_is(id, SIDEBAR_LATER_ID)) {
+        hit.kind = UI_HIT_LATER_VIEW;
+    } else if (ui_id_is(id, SIDEBAR_SCHEDULED_ID)) {
+        hit.kind = UI_HIT_SCHEDULED_VIEW;
+    } else if (ui_id_is(id, PROD_LATER_TAB_ID)) {
+        hit.kind = UI_HIT_LATER_TAB;
+    } else if (ui_id_is(id, PROD_BOOKMARK_JUMP_ID)) {
+        hit.kind = UI_HIT_BOOKMARK_JUMP;
+    } else if (ui_id_is(id, PROD_BOOKMARK_STATUS_ID)) {
+        hit.kind = UI_HIT_BOOKMARK_STATUS;
+    } else if (ui_id_is(id, PROD_BOOKMARK_REMOVE_ID)) {
+        hit.kind = UI_HIT_BOOKMARK_REMOVE;
+    } else if (ui_id_is(id, PROD_REMINDER_SNOOZE_ID)) {
+        hit.kind = UI_HIT_REMINDER_SNOOZE;
+    } else if (ui_id_is(id, PROD_REMINDER_COMPLETE_ID)) {
+        hit.kind = UI_HIT_REMINDER_COMPLETE;
+    } else if (ui_id_is(id, PROD_REMINDER_REMOVE_ID)) {
+        hit.kind = UI_HIT_REMINDER_REMOVE;
+    } else if (ui_id_is(id, PROD_REMINDER_JUMP_ID)) {
+        hit.kind = UI_HIT_REMINDER_JUMP;
+    } else if (ui_id_is(id, PROD_SCHEDULED_EDIT_ID)) {
+        hit.kind = UI_HIT_SCHEDULED_EDIT;
+    } else if (ui_id_is(id, PROD_SCHEDULED_SEND_NOW_ID)) {
+        hit.kind = UI_HIT_SCHEDULED_SEND_NOW;
+    } else if (ui_id_is(id, PROD_SCHEDULED_CANCEL_ID)) {
+        hit.kind = UI_HIT_SCHEDULED_CANCEL;
+    } else if (ui_id_is(id, CHAT_FEED_SAVE_LATER_ID)) {
+        hit.kind = UI_HIT_MSG_SAVE_LATER;
+    } else if (ui_id_is(id, CHAT_FEED_REMIND_ID)) {
+        hit.kind = UI_HIT_MSG_REMIND;
+    } else if (ui_id_is(id, CHAT_FEED_FORWARD_ID)) {
+        hit.kind = UI_HIT_MSG_FORWARD;
+    } else if (ui_id_is(id, CHAT_FEED_QUOTE_ID)) {
+        hit.kind = UI_HIT_MSG_QUOTE;
+    } else if (ui_id_is(id, CHAT_FEED_TRANSLATE_ID)) {
+        hit.kind = UI_HIT_MSG_TRANSLATE;
+    } else if (ui_id_is(id, CHAT_FEED_MORE_ID)) {
+        hit.kind = UI_HIT_MSG_MORE;
+    } else if (ui_id_is(id, INPUT_BAR_SEND_LATER_ID)) {
+        hit.kind = UI_HIT_SEND_LATER_MENU;
+    } else if (ui_id_is(id, INPUT_BAR_SEND_LATER_PRESET_ID)) {
+        hit.kind = UI_HIT_SEND_LATER_PRESET;
+    } else if (ui_id_is(id, INPUT_BAR_SNIPPET_ID)) {
+        hit.kind = UI_HIT_SNIPPET_OPEN;
+    } else if (ui_id_is(id, CHAT_FEED_SNIPPET_TOGGLE_ID)) {
+        hit.kind = UI_HIT_SNIPPET_TOGGLE;
+    } else if (ui_id_is(id, CHAT_FEED_SNIPPET_COPY_ID)) {
+        hit.kind = UI_HIT_SNIPPET_COPY;
+    } else if (ui_id_is(id, CHAT_FEED_SNIPPET_SAVE_ID)) {
+        hit.kind = UI_HIT_SNIPPET_SAVE;
+    } else if (ui_id_is(id, CHAT_FEED_TRANSLATE_DISMISS_ID)) {
+        hit.kind = UI_HIT_TRANSLATE_DISMISS;
+    } else if (ui_id_is(id, MODAL_REMIND_PRESET_ID)) {
+        hit.kind = UI_HIT_REMIND_PRESET;
+    } else if (ui_id_is(id, MODAL_FORWARD_TARGET_ID)) {
+        hit.kind = UI_HIT_FORWARD_TARGET;
+    } else if (ui_id_is(id, MODAL_SNIPPET_LANG_PREV_ID)) {
+        hit.kind = UI_HIT_SNIPPET_LANG_PREV;
+    } else if (ui_id_is(id, MODAL_SNIPPET_LANG_NEXT_ID)) {
+        hit.kind = UI_HIT_SNIPPET_LANG_NEXT;
+    } else if (ui_id_is(id, SETTINGS_TRANSLATE_TOGGLE_ID)) {
+        hit.kind = UI_HIT_TRANSLATE_TOGGLE;
+    } else if (ui_id_is(id, SETTINGS_TRANSLATE_CONFIG_ID)) {
+        hit.kind = UI_HIT_TRANSLATE_CONFIGURE;
     }
     hit.index = id.offset;
     return hit;
@@ -478,7 +553,8 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_VIEWER_PANEL:    return 6;
     case UI_HIT_VIEWER_BACKDROP: return 5;
     case UI_HIT_MEDIA_EXPAND:
-    case UI_HIT_THREAD_MEDIA_EXPAND: return 4;  // Inside the media box, which plays.
+    case UI_HIT_THREAD_MEDIA_EXPAND:
+    case UI_HIT_SEND_LATER_PRESET: return 4;  // Inside floating popover / box.
     case UI_HIT_MODAL_SUBMIT:
     case UI_HIT_MODAL_CANCEL:
     case UI_HIT_ATTACH:
@@ -577,7 +653,38 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_PIN_UNPIN:
     case UI_HIT_UNREADS_FILTER:
     case UI_HIT_JUMP_UNREAD:
-    case UI_HIT_READ_RECEIPTS_TOGGLE: return 3;
+    case UI_HIT_READ_RECEIPTS_TOGGLE:
+    case UI_HIT_LATER_VIEW:
+    case UI_HIT_SCHEDULED_VIEW:
+    case UI_HIT_LATER_TAB:
+    case UI_HIT_BOOKMARK_JUMP:
+    case UI_HIT_BOOKMARK_STATUS:
+    case UI_HIT_BOOKMARK_REMOVE:
+    case UI_HIT_REMINDER_SNOOZE:
+    case UI_HIT_REMINDER_COMPLETE:
+    case UI_HIT_REMINDER_REMOVE:
+    case UI_HIT_REMINDER_JUMP:
+    case UI_HIT_SCHEDULED_EDIT:
+    case UI_HIT_SCHEDULED_SEND_NOW:
+    case UI_HIT_SCHEDULED_CANCEL:
+    case UI_HIT_MSG_SAVE_LATER:
+    case UI_HIT_MSG_REMIND:
+    case UI_HIT_MSG_FORWARD:
+    case UI_HIT_MSG_QUOTE:
+    case UI_HIT_MSG_TRANSLATE:
+    case UI_HIT_MSG_MORE:
+    case UI_HIT_SEND_LATER_MENU:
+    case UI_HIT_SNIPPET_OPEN:
+    case UI_HIT_SNIPPET_TOGGLE:
+    case UI_HIT_SNIPPET_COPY:
+    case UI_HIT_SNIPPET_SAVE:
+    case UI_HIT_TRANSLATE_DISMISS:
+    case UI_HIT_REMIND_PRESET:
+    case UI_HIT_FORWARD_TARGET:
+    case UI_HIT_SNIPPET_LANG_PREV:
+    case UI_HIT_SNIPPET_LANG_NEXT:
+    case UI_HIT_TRANSLATE_TOGGLE:
+    case UI_HIT_TRANSLATE_CONFIGURE: return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
     case UI_HIT_MODAL_BACKDROP: return 1;

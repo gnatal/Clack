@@ -20,6 +20,7 @@
 #include "ui/components/media_controls.h"
 #include "ui/receipts.h"
 #include "ui/rich_view.h"
+#include "ui/syntax_hl.h"
 #include "ui/theme.h"
 #include "ui/unread.h"
 #include "ui/view.h"
@@ -326,18 +327,20 @@ static bool chat_feed_is_playing(const AppState *state, const Attachment *att) {
 }
 
 static void chat_feed_button(Clay_ElementId id, StrSlice label, bool is_primary) {
-    bool hovered = Clay_Hovered();
-    CLAY({
-        .id = id,
-        .layout = {
-            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
-            .padding = {10, 10, 0, 0},
-            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
-        },
-        .backgroundColor = hovered ? THEME_BUTTON_HOVER : (is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET),
-        .cornerRadius = CLAY_CORNER_RADIUS(6),
-    }) {
-        CLAY_TEXT(clay_str(label), chat_feed_small_text((hovered || is_primary) ? THEME_TEXT_ON_ACCENT : THEME_TEXT));
+    CLAY({.id = id}) {
+        bool hovered = Clay_Hovered();  // Inside the wrapper: this button, not its parent.
+        CLAY({
+            .layout = {
+                .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
+                .padding = {10, 10, 0, 0},
+                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+            },
+            .backgroundColor = hovered ? THEME_BUTTON_HOVER : (is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET),
+            .cornerRadius = CLAY_CORNER_RADIUS(6),
+        }) {
+            CLAY_TEXT(clay_str(label),
+                      chat_feed_small_text((hovered || is_primary) ? THEME_TEXT_ON_ACCENT : THEME_TEXT));
+        }
     }
 }
 
@@ -484,54 +487,290 @@ static void chat_feed_reactions(const AppState *state, const ChatMessage *msg, u
 }
 
 static void chat_feed_action_btn(Clay_ElementId id, const char *label, bool is_danger) {
-    bool hovered = Clay_Hovered();
-    CLAY({
-        .id = id,
-        .layout = {
-            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
-            .padding = {8, 8, 0, 0},
-            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
-        },
-        .backgroundColor = hovered ? (is_danger ? THEME_STATUS_ERROR : THEME_BUTTON_HOVER) : THEME_MODAL,
-        .cornerRadius = CLAY_CORNER_RADIUS(5),
-    }) {
-        CLAY_TEXT(clay_str(str_from_cstr(label)),
-                  chat_feed_small_text(hovered ? THEME_TEXT_ON_ACCENT : THEME_TEXT));
+    CLAY({.id = id}) {
+        bool hovered = Clay_Hovered();  // Inside the wrapper: this button, not its parent.
+        CLAY({
+            .layout = {
+                .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
+                .padding = {8, 8, 0, 0},
+                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+            },
+            .backgroundColor = hovered ? (is_danger ? THEME_STATUS_ERROR : THEME_BUTTON_HOVER) : THEME_MODAL,
+            .cornerRadius = CLAY_CORNER_RADIUS(5),
+        }) {
+            CLAY_TEXT(clay_str(str_from_cstr(label)),
+                      chat_feed_small_text(hovered ? THEME_TEXT_ON_ACCENT : THEME_TEXT));
+        }
     }
 }
 
-// Shown over the row's top-right corner while hovered. Floats so row height
-// never changes on hover. Includes Reply, + React, and for own messages Edit & Delete.
-static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_reply, bool is_pinned) {
+// A square hover-bar button holding an icon (Slack-style quick action).
+static void chat_feed_icon_btn(Clay_ElementId id, UiIconKind kind, Arena *frame) {
+    CLAY({.id = id}) {
+        bool hovered = Clay_Hovered();
+        CLAY({
+            .layout = {
+                .sizing = {CLAY_SIZING_FIXED(ATT_BUTTON_H), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
+                .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+            },
+            .backgroundColor = hovered ? THEME_BUTTON_QUIET : THEME_MODAL,
+            .cornerRadius = CLAY_CORNER_RADIUS(5),
+        }) {
+            icon_view(kind, ATT_BUTTON_H * 0.62f, hovered ? THEME_TEXT : THEME_TEXT_DIM, frame);
+        }
+    }
+}
+
+// A full-width row of the overflow dropdown: left-aligned label, hover tint.
+static void chat_feed_menu_item(Clay_ElementId id, const char *label, bool is_danger) {
+    // Clay_Hovered() reports on the currently open element, so it must be
+    // asked inside this item's own wrapper, not before it (that would be the
+    // whole menu, lighting every row at once).
+    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
+        bool hovered = Clay_Hovered();
+        Clay_Color idle_text = is_danger ? THEME_STATUS_ERROR : THEME_TEXT;
+        CLAY({
+            .layout = {
+                .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
+                .padding = {10, 10, 0, 0},
+                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+            },
+            .backgroundColor = hovered ? (is_danger ? THEME_STATUS_ERROR : THEME_BUTTON_HOVER) : THEME_MODAL,
+            .cornerRadius = CLAY_CORNER_RADIUS(5),
+        }) {
+            CLAY_TEXT(clay_str(str_from_cstr(label)),
+                      chat_feed_small_text(hovered ? THEME_TEXT_ON_ACCENT : idle_text));
+        }
+    }
+}
+
+// Everything that is not one of the four quick actions lives here.
+static void chat_feed_more_menu(uint32_t index, bool is_own, bool is_pinned, bool is_saved) {
     CLAY({
         .layout = {
-            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)},
-            .padding = {2, 2, 2, 2},
+            .sizing = {CLAY_SIZING_FIT(.min = 160), CLAY_SIZING_FIT(0)},
+            .padding = {4, 4, 4, 4},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
             .childGap = 2,
-            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
         .backgroundColor = THEME_MODAL,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
         .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        chat_feed_menu_item(CLAY_IDI(CHAT_FEED_PIN_ID, index), is_pinned ? "Unpin" : "Pin", false);
+        chat_feed_menu_item(CLAY_IDI(CHAT_FEED_SAVE_LATER_ID, index),
+                            is_saved ? "Saved for later" : "Save for later", false);
+        chat_feed_menu_item(CLAY_IDI(CHAT_FEED_REMIND_ID, index), "Remind me", false);
+        chat_feed_menu_item(CLAY_IDI(CHAT_FEED_MARK_UNREAD_ID, index), "Mark unread", false);
+        chat_feed_menu_item(CLAY_IDI(CHAT_FEED_COPY_LINK_ID, index), "Copy link", false);
+        chat_feed_menu_item(CLAY_IDI(CHAT_FEED_QUOTE_ID, index), "Quote", false);
+        chat_feed_menu_item(CLAY_IDI(CHAT_FEED_TRANSLATE_ID, index), "Translate", false);
+        if (is_own) {
+            chat_feed_menu_item(CLAY_IDI(CHAT_FEED_EDIT_ID, index), "Edit", false);
+            chat_feed_menu_item(CLAY_IDI(CHAT_FEED_DELETE_ID, index), "Delete", true);
+        }
+    }
+}
+
+// Shown over the row's top-right corner while hovered. Floats so row height
+// never changes on hover. Four icon quick actions (React, Thread, Forward,
+// vertical dots);
+// the rest open in a dropdown under the bar.
+static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_reply, bool is_pinned,
+                                    bool is_saved, bool show_more, Arena *frame) {
+    CLAY({
+        .layout = {
+            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .childGap = 4,
+            .childAlignment = {.x = CLAY_ALIGN_X_RIGHT},
+        },
         .floating = {
             .attachTo = CLAY_ATTACH_TO_PARENT,
             .attachPoints = {.element = CLAY_ATTACH_POINT_RIGHT_TOP, .parent = CLAY_ATTACH_POINT_RIGHT_TOP},
             .offset = {-8.0f, 2.0f},
-            .zIndex = 2,
+            .zIndex = show_more ? 4 : 2,
             .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH,
             .clipTo = CLAY_CLIP_TO_ATTACHED_PARENT,
         },
     }) {
-        if (allow_reply) {
-            chat_feed_action_btn(CLAY_IDI(CHAT_FEED_REPLY_ID, index), "Reply", false);
+        CLAY({
+            .layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)},
+                       .padding = {2, 2, 2, 2},
+                       .childGap = 2,
+                       .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+            .backgroundColor = THEME_MODAL,
+            .cornerRadius = CLAY_CORNER_RADIUS(6),
+            .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+        }) {
+            chat_feed_icon_btn(CLAY_IDI(CHAT_FEED_ADD_REACTION_ID, index), UI_ICON_ADD_REACTION, frame);
+            if (allow_reply) {
+                chat_feed_icon_btn(CLAY_IDI(CHAT_FEED_REPLY_ID, index), UI_ICON_THREAD, frame);
+            }
+            chat_feed_icon_btn(CLAY_IDI(CHAT_FEED_FORWARD_ID, index), UI_ICON_FORWARD, frame);
+            chat_feed_icon_btn(CLAY_IDI(CHAT_FEED_MORE_ID, index), UI_ICON_MORE_VERTICAL, frame);
         }
-        chat_feed_action_btn(CLAY_IDI(CHAT_FEED_ADD_REACTION_ID, index), "+ React", false);
-        chat_feed_action_btn(CLAY_IDI(CHAT_FEED_PIN_ID, index), is_pinned ? "Unpin" : "Pin", false);
-        chat_feed_action_btn(CLAY_IDI(CHAT_FEED_MARK_UNREAD_ID, index), "Mark unread", false);
-        chat_feed_action_btn(CLAY_IDI(CHAT_FEED_COPY_LINK_ID, index), "Copy link", false);
-        if (is_own) {
-            chat_feed_action_btn(CLAY_IDI(CHAT_FEED_EDIT_ID, index), "Edit", false);
-            chat_feed_action_btn(CLAY_IDI(CHAT_FEED_DELETE_ID, index), "Delete", true);
+        if (show_more) {
+            chat_feed_more_menu(index, is_own, is_pinned, is_saved);
+        }
+    }
+}
+
+static void chat_feed_snippet_line(SyntaxLang lang, StrSlice line, const UiTheme *theme) {
+    SyntaxToken tokens[64];
+    size_t count = syntax_hl_tokenize(lang, line, tokens, 64u);
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = 0},
+          .clip = {.horizontal = true}}) {
+        if (count == 0 || line.len == 0) {
+            CLAY_TEXT(CLAY_STRING(" "), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_MONO,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = theme->text,
+                .wrapMode = CLAY_TEXT_WRAP_NONE,
+            }));
+            return;
+        }
+        for (size_t i = 0; i < count; i++) {
+            StrSlice slice = str_make(line.ptr + tokens[i].start, tokens[i].len);
+            CLAY_TEXT(clay_str(slice), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_MONO,
+                .fontSize = FONT_SIZE_SMALL,
+                .textColor = syntax_hl_color(tokens[i].kind, theme),
+                .wrapMode = CLAY_TEXT_WRAP_NONE,
+            }));
+        }
+    }
+}
+
+static void chat_feed_snippet_card(const AppState *state, const ChatMessage *msg,
+                                   const SnippetMeta *meta, uint32_t index, float width,
+                                   Arena *frame) {
+    const AppSnippetCacheEntry *entry = app_prod_snippet_lookup(state, msg->attachment.sha256);
+    bool is_expanded = (entry != NULL) && entry->is_expanded;
+    float card_w = fminf(560.0f, fmaxf(width - 4.0f * FEED_PAD, 220.0f));
+    const UiTheme *theme = ui_theme_active();
+    StrSlice title = (meta->title[0] != '\0') ? str_from_cstr(meta->title)
+                                              : str_from_cstr(msg->attachment.name);
+    StrSlice meta_lbl = ui_frame_format(frame, "[%s]  %u lines",
+                                        syntax_hl_lang_name(meta->lang),
+                                        (unsigned)meta->line_count);
+    CLAY({
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(card_w), CLAY_SIZING_FIT(0)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+        },
+        .backgroundColor = THEME_CODE_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(8),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        // Header bar
+        CLAY({
+            .layout = {
+                .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                .padding = {10, 10, 6, 6},
+                .childGap = 8,
+                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+            },
+            .backgroundColor = THEME_INPUT_BG,
+            .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
+        }) {
+            CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                             .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                             .childGap = 1},
+                  .clip = {.horizontal = true}}) {
+                CLAY_TEXT(clay_str(title), CLAY_TEXT_CONFIG({
+                    .fontId = FONT_ID_SMALL_BOLD,
+                    .fontSize = FONT_SIZE_SMALL,
+                    .textColor = THEME_TEXT,
+                    .wrapMode = CLAY_TEXT_WRAP_NONE,
+                }));
+                CLAY_TEXT(clay_str(meta_lbl), chat_feed_small_text(THEME_TEXT_DIM));
+            }
+            chat_feed_button(CLAY_IDI(CHAT_FEED_SNIPPET_TOGGLE_ID, index),
+                             str_from_cstr(is_expanded ? "Collapse" : "Expand"), false);
+            chat_feed_button(CLAY_IDI(CHAT_FEED_SNIPPET_COPY_ID, index),
+                             str_from_cstr("Copy"), false);
+            chat_feed_button(CLAY_IDI(CHAT_FEED_SNIPPET_SAVE_ID, index),
+                             str_from_cstr("Save"), false);
+        }
+        // Body
+        CLAY({
+            .layout = {
+                .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                .padding = {10, 10, 8, 8},
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .childGap = 2,
+            },
+        }) {
+            if (entry == NULL || entry->is_loading) {
+                CLAY_TEXT(CLAY_STRING("Decrypting snippet..."), chat_feed_small_text(THEME_TEXT_DIM));
+            } else if (entry->has_failed || entry->text == NULL) {
+                CLAY_TEXT(CLAY_STRING("Could not load snippet contents."),
+                          chat_feed_small_text(THEME_TEXT_DIM));
+            } else {
+                uint32_t max_lines = is_expanded ? SNIPPET_EXPANDED_MAX_LINES : SNIPPET_COLLAPSED_LINES;
+                const char *p = entry->text;
+                const char *end = entry->text + entry->text_len;
+                uint32_t shown = 0;
+                while (p < end && shown < max_lines) {
+                    const char *nl = memchr(p, '\n', (size_t)(end - p));
+                    size_t llen = (nl != NULL) ? (size_t)(nl - p) : (size_t)(end - p);
+                    if (llen > 0 && p[llen - 1u] == '\r') {
+                        llen--;
+                    }
+                    chat_feed_snippet_line(meta->lang, str_make(p, llen), theme);
+                    shown++;
+                    p = (nl != NULL) ? (nl + 1) : end;
+                }
+                if (p < end) {
+                    CLAY_TEXT(CLAY_STRING("... (click Expand to view more)"),
+                              chat_feed_small_text(THEME_TEXT_DIM));
+                }
+            }
+        }
+    }
+}
+
+static void chat_feed_translation_card(const AppTranslationEntry *tr, uint32_t index, float width,
+                                       Arena *frame) {
+    if (tr == NULL || !tr->is_used) {
+        return;
+    }
+    float card_w = fminf(480.0f, fmaxf(width - 4.0f * FEED_PAD, 200.0f));
+    CLAY({
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(card_w), CLAY_SIZING_FIT(0)},
+            .padding = {10, 10, 6, 6},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .childGap = 4,
+        },
+        .backgroundColor = THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = THEME_BUTTON, .width = {.left = 3, .top = 1, .right = 1, .bottom = 1}},
+    }) {
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                         .childGap = 8,
+                         .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+            StrSlice hdr = tr->is_pending
+                               ? ui_frame_format(frame, "Translating to %s...", tr->lang)
+                               : (tr->is_error
+                                      ? str_from_cstr("Translation failed (check endpoint in Settings)")
+                                      : ui_frame_format(frame, "Translated (%s)", tr->lang));
+            CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
+                CLAY_TEXT(clay_str(hdr), chat_feed_small_text(
+                    tr->is_error ? THEME_STATUS_ERROR : THEME_TEXT_DIM));
+            }
+            if (!tr->is_pending) {
+                chat_feed_action_btn(CLAY_IDI(CHAT_FEED_TRANSLATE_DISMISS_ID, index), "Dismiss", false);
+            }
+        }
+        if (!tr->is_pending && !tr->is_error && tr->text != NULL && tr->text_len > 0) {
+            CLAY_TEXT(clay_str(str_make(tr->text, tr->text_len)), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_BODY,
+                .fontSize = FONT_SIZE_BODY,
+                .textColor = THEME_TEXT,
+                .wrapMode = CLAY_TEXT_WRAP_WORDS,
+            }));
         }
     }
 }
@@ -657,7 +896,10 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
             }));
         } else {
             StrSlice body = mw_msg_body(&state->window, msg);
-            if (body.len > 0) {
+            SnippetMeta s_meta = {0};
+            bool is_snippet = msg->has_attachment && !msg->is_deleted &&
+                              snippet_parse_caption(body, &s_meta);
+            if (!is_snippet && body.len > 0) {
                 size_t sel_start = 0;
                 size_t sel_end = 0;
                 selection_range(&state->selection, msg->id, body.len, &sel_start, &sel_end);
@@ -677,8 +919,14 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
                     }
                 }
             }
-            if (msg->has_attachment) {
+            if (is_snippet) {
+                chat_feed_snippet_card(state, msg, &s_meta, (uint32_t)index, width, frame);
+            } else if (msg->has_attachment) {
                 chat_feed_attachment(state, msg, (uint32_t)index, width, frame);
+            }
+            const AppTranslationEntry *tr = app_prod_translation_lookup(state, msg->id);
+            if (tr != NULL) {
+                chat_feed_translation_card(tr, (uint32_t)index, width, frame);
             }
         }
         if (msg->reply_count > 0) {
@@ -691,12 +939,15 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
             CLAY_TEXT(clay_str(marks->seen_text), chat_feed_small_text(THEME_TEXT_DIM));
         }
         bool is_reacting_here = state->is_picker_open && state->picker_message_id == msg->id;
-        if ((is_hovered || is_reacting_here) && state->modal == MODAL_NONE &&
+        bool show_more = state->prod.b != NULL && state->prod.b->msg_menu_message_id == msg->id;
+        if ((is_hovered || is_reacting_here || show_more) && state->modal == MODAL_NONE &&
             msg->delivery == MSG_DELIVERY_CONFIRMED && !msg->is_deleted) {
             bool is_own = msg->author_id == state->self_user_id;
             bool allow_reply = msg->parent_id == 0;
             bool is_pinned = pins_contains(&state->prod.pins, state->active_channel_id, msg->id);
-            chat_feed_hover_actions((uint32_t)index, is_own, allow_reply, is_pinned);
+            bool is_saved = state->prod.b != NULL &&
+                            bookmarks_contains(&state->prod.b->bookmarks, state->active_channel_id, msg->id);
+            chat_feed_hover_actions((uint32_t)index, is_own, allow_reply, is_pinned, is_saved, show_more, frame);
         }
     }
 }

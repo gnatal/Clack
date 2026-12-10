@@ -391,6 +391,11 @@ ErrCode app_group_send_text(AppState *state, const DirChannel *channel, uint64_t
     return app_group_send_action(state, channel, client_nonce, PROTO_MSG_POST, 0, 0, false, text);
 }
 
+ErrCode app_group_seal_text(AppState *state, const DirChannel *channel, StrSlice text,
+                            uint8_t *out_env, size_t out_cap, size_t *out_len) {
+    return app_group_seal_attachment(state, channel, 0, false, text, NULL, out_env, out_cap, out_len);
+}
+
 ErrCode app_group_seal_attachment(AppState *state, const DirChannel *channel, uint64_t parent_id,
                                   bool broadcast, StrSlice text, const Attachment *att,
                                   uint8_t *out_env, size_t out_cap, size_t *out_len) {

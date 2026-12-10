@@ -11,7 +11,7 @@
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 12
+#define SDB_SCHEMA_VERSION 13
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -267,6 +267,32 @@ static const char *const SDB_SCHEMA_V12 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 12;";
 
+// Part 14B (protocol v13): scheduled E2EE message queue and per-user
+// encrypted personal bookmark/reminder sync blob.
+static const char *const SDB_SCHEMA_V13 =
+    "CREATE TABLE scheduled_messages ("
+    "  id                   INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "  user_id              INTEGER NOT NULL REFERENCES users(id),"
+    "  channel_id           INTEGER NOT NULL REFERENCES channels(id),"
+    "  deliver_at_ms        INTEGER NOT NULL,"
+    "  created_at_ms        INTEGER NOT NULL,"
+    "  parent_id            INTEGER NOT NULL DEFAULT 0,"
+    "  broadcast_to_channel INTEGER NOT NULL DEFAULT 0,"
+    "  has_blob             INTEGER NOT NULL DEFAULT 0,"
+    "  blob_sha             BLOB,"
+    "  blob_size            INTEGER NOT NULL DEFAULT 0,"
+    "  ciphertext           BLOB    NOT NULL CHECK (length(ciphertext) BETWEEN 1 AND 16384)"
+    ");"
+    "CREATE INDEX scheduled_by_due ON scheduled_messages(deliver_at_ms, id);"
+    "CREATE INDEX scheduled_by_user ON scheduled_messages(user_id, deliver_at_ms, id);"
+    "CREATE TABLE user_bookmarks ("
+    "  user_id       INTEGER PRIMARY KEY REFERENCES users(id),"
+    "  version       INTEGER NOT NULL,"
+    "  updated_at_ms INTEGER NOT NULL,"
+    "  blob          BLOB    NOT NULL CHECK (length(blob) BETWEEN 1 AND 32000)"
+    ") WITHOUT ROWID;"
+    "PRAGMA user_version = 13;";
+
 
 static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LOAD_USERS] =
@@ -459,6 +485,33 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
         "SELECT user_id, last_read_id, read_at_ms, shared FROM read_cursors WHERE channel_id = ?1"
         " AND user_id > ?2 AND (user_id = ?3 OR shared = 1) ORDER BY user_id LIMIT ?4;",
     [SDB_STMT_DELETE_MEMBER_CURSOR] = "DELETE FROM read_cursors WHERE channel_id = ?1 AND user_id = ?2;",
+    // --- Part 14B (protocol v13): scheduled messages & user bookmarks ---
+    [SDB_STMT_COUNT_USER_SCHEDULED] = "SELECT COUNT(*) FROM scheduled_messages WHERE user_id = ?1;",
+    [SDB_STMT_INSERT_SCHEDULED] =
+        "INSERT INTO scheduled_messages"
+        " (user_id, channel_id, deliver_at_ms, created_at_ms, parent_id, broadcast_to_channel,"
+        "  has_blob, blob_sha, blob_size, ciphertext)"
+        " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10);",
+    [SDB_STMT_DELETE_SCHEDULED_OWN] =
+        "DELETE FROM scheduled_messages WHERE id = ?1 AND user_id = ?2;",
+    [SDB_STMT_DELETE_SCHEDULED_BY_ID] = "DELETE FROM scheduled_messages WHERE id = ?1;",
+    [SDB_STMT_LIST_USER_SCHEDULED] =
+        "SELECT id, channel_id, deliver_at_ms, created_at_ms, parent_id, broadcast_to_channel,"
+        " has_blob, blob_sha, blob_size FROM scheduled_messages"
+        " WHERE user_id = ?1 ORDER BY deliver_at_ms, id LIMIT ?2;",
+    [SDB_STMT_NEXT_SCHEDULED_DUE] =
+        "SELECT COALESCE(MIN(deliver_at_ms), 0) FROM scheduled_messages;",
+    [SDB_STMT_NEXT_DUE_SCHEDULED] =
+        "SELECT id, user_id, channel_id, deliver_at_ms, created_at_ms, parent_id,"
+        " broadcast_to_channel, has_blob, blob_sha, blob_size, ciphertext"
+        " FROM scheduled_messages WHERE deliver_at_ms <= ?1 ORDER BY deliver_at_ms, id LIMIT 1;",
+    [SDB_STMT_GET_USER_BOOKMARKS] =
+        "SELECT version, updated_at_ms, blob FROM user_bookmarks WHERE user_id = ?1;",
+    [SDB_STMT_SET_USER_BOOKMARKS] =
+        "INSERT INTO user_bookmarks (user_id, version, updated_at_ms, blob)"
+        " VALUES (?1, ?2, ?3, ?4)"
+        " ON CONFLICT (user_id) DO UPDATE SET"
+        " version = excluded.version, updated_at_ms = excluded.updated_at_ms, blob = excluded.blob;",
 };
 
 
@@ -542,6 +595,9 @@ static ErrCode sdb_migrate(ServerDb *db) {
     }
     if (err == ERR_OK && version < 12) {
         err = sdb_migrate_step(db, SDB_SCHEMA_V12);
+    }
+    if (err == ERR_OK && version < 13) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V13);
     }
     return err;
 }

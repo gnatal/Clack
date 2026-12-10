@@ -282,3 +282,26 @@ void app_prefs_toggle_link_unfurling(AppState *state) {
     app_prefs_save_disk(state);
     state->needs_redraw = true;
 }
+
+void app_prefs_toggle_translate(AppState *state) {
+    state->prefs.translate_enabled = !state->prefs.translate_enabled;
+    app_prefs_save_disk(state);
+    state->needs_redraw = true;
+}
+
+void app_prefs_set_translate_config(AppState *state, StrSlice url, StrSlice lang, bool consented) {
+    if (url.len > 0 && url.len < sizeof(state->prefs.translate_url)) {
+        memcpy(state->prefs.translate_url, url.ptr, url.len);
+        state->prefs.translate_url[url.len] = '\0';
+    }
+    if (lang.len > 0 && lang.len < sizeof(state->prefs.translate_lang)) {
+        memcpy(state->prefs.translate_lang, lang.ptr, lang.len);
+        state->prefs.translate_lang[lang.len] = '\0';
+    }
+    if (consented) {
+        state->prefs.translate_consented = true;
+        state->prefs.translate_enabled = true;
+    }
+    app_prefs_save_disk(state);
+    state->needs_redraw = true;
+}

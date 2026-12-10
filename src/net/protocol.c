@@ -435,6 +435,23 @@ ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_pay
         hdr.channel_id = packet->data.read_cursor.channel_id;
         hdr.message_id = packet->data.read_cursor.last_read_message_id;
         break;
+    case PACKET_SCHEDULED_CREATE:
+        hdr.channel_id = packet->data.scheduled_create.channel_id;
+        hdr.flags |= (uint8_t)PROTO_FLAG_E2EE;
+        break;
+    case PACKET_SCHEDULED_CANCEL:
+        hdr.message_id = packet->data.scheduled_cancel.scheduled_id;
+        break;
+    case PACKET_SCHEDULED_ITEM:
+        hdr.channel_id = packet->data.scheduled_item.channel_id;
+        hdr.message_id = packet->data.scheduled_item.scheduled_id;
+        break;
+    case PACKET_BOOKMARK_SYNC:
+        hdr.message_id = packet->data.bookmark_sync.version;
+        hdr.flags |= (uint8_t)PROTO_FLAG_E2EE;
+        break;
+    case PACKET_SCHEDULED_LIST:
+    case PACKET_SCHEDULED_LIST_DONE:
     case PACKET_AUTH:
     case PACKET_CREATE_CHANNEL:
     case PACKET_BLOB_PUT:
@@ -844,8 +861,12 @@ static bool proto_workspace_packet_is_encodable(const Packet *p) {
     }
 }
 
-// Part 14A (v13) pin, typing and read-cursor packets. TYPING and READ_CURSOR
-// travel both ways: a non-zero user_id selects the server->client layout.
+static bool proto_sched_status_is_known(uint8_t raw) {
+    return raw <= (uint8_t)PROTO_SCHED_CANCELLED;
+}
+
+// Part 14A/B (v13) productivity packets. TYPING, READ_CURSOR, and BOOKMARK_SYNC
+// travel both ways.
 static bool proto_productivity_packet_is_encodable(const Packet *p) {
     switch (p->type) {
     case PACKET_PIN_SET:
@@ -857,6 +878,35 @@ static bool proto_productivity_packet_is_encodable(const Packet *p) {
         return p->data.typing.channel_id != 0;
     case PACKET_READ_CURSOR:
         return p->data.read_cursor.channel_id != 0 && p->data.read_cursor.read_at_ms >= 0;
+    case PACKET_SCHEDULED_CREATE:
+        return p->data.scheduled_create.channel_id != 0 &&
+               p->data.scheduled_create.deliver_at_ms > 0 &&
+               (!p->data.scheduled_create.broadcast_to_channel ||
+                p->data.scheduled_create.parent_id != 0) &&
+               p->data.scheduled_create.ciphertext.ptr != NULL &&
+               p->data.scheduled_create.ciphertext.len >= 1 &&
+               p->data.scheduled_create.ciphertext.len <= PROTO_MAX_E2EE_BYTES &&
+               (!p->data.scheduled_create.has_blob ||
+                (p->data.scheduled_create.blob_size >= 1 &&
+                 p->data.scheduled_create.blob_size <= ATTACH_MAX_BYTES));
+    case PACKET_SCHEDULED_CANCEL:
+        return p->data.scheduled_cancel.scheduled_id != 0;
+    case PACKET_SCHEDULED_LIST:
+    case PACKET_SCHEDULED_LIST_DONE:
+        return true;
+    case PACKET_SCHEDULED_ITEM:
+        return p->data.scheduled_item.scheduled_id != 0 &&
+               p->data.scheduled_item.channel_id != 0 &&
+               p->data.scheduled_item.deliver_at_ms > 0 &&
+               p->data.scheduled_item.created_at_ms >= 0 &&
+               proto_sched_status_is_known((uint8_t)p->data.scheduled_item.status);
+    case PACKET_BOOKMARK_SYNC:
+        return p->data.bookmark_sync.version >= 1 &&
+               (!p->data.bookmark_sync.is_from_server ||
+                p->data.bookmark_sync.updated_at_ms >= 0) &&
+               p->data.bookmark_sync.blob.ptr != NULL &&
+               p->data.bookmark_sync.blob.len >= 1 &&
+               p->data.bookmark_sync.blob.len <= PROTO_MAX_BOOKMARK_BLOB_BYTES;
     default:
         return false;
     }
@@ -962,6 +1012,12 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_PIN_UPDATE:
     case PACKET_TYPING:
     case PACKET_READ_CURSOR:
+    case PACKET_SCHEDULED_CREATE:
+    case PACKET_SCHEDULED_CANCEL:
+    case PACKET_SCHEDULED_LIST:
+    case PACKET_SCHEDULED_ITEM:
+    case PACKET_SCHEDULED_LIST_DONE:
+    case PACKET_BOOKMARK_SYNC:
         return proto_productivity_packet_is_encodable(p);
     }
     return false;
@@ -1294,6 +1350,42 @@ static void proto_write_productivity_body(Writer *w, const Packet *p) {
             writer_u8(w, p->data.read_cursor.share_receipt ? 1u : 0u);
         }
         break;
+    case PACKET_SCHEDULED_CREATE:
+        writer_u64(w, p->data.scheduled_create.channel_id);
+        writer_u64(w, (uint64_t)p->data.scheduled_create.deliver_at_ms);
+        writer_u64(w, p->data.scheduled_create.parent_id);
+        writer_u8(w, p->data.scheduled_create.broadcast_to_channel ? 1u : 0u);
+        writer_u8(w, p->data.scheduled_create.has_blob ? 1u : 0u);
+        if (p->data.scheduled_create.has_blob) {
+            writer_bytes(w, p->data.scheduled_create.blob_sha256, PROTO_SHA256_BYTES);
+            writer_u64(w, p->data.scheduled_create.blob_size);
+        }
+        writer_u16(w, (uint16_t)p->data.scheduled_create.ciphertext.len);
+        writer_bytes(w, p->data.scheduled_create.ciphertext.ptr, p->data.scheduled_create.ciphertext.len);
+        break;
+    case PACKET_SCHEDULED_CANCEL:
+        writer_u64(w, p->data.scheduled_cancel.scheduled_id);
+        break;
+    case PACKET_SCHEDULED_LIST:
+        break;  // Empty body.
+    case PACKET_SCHEDULED_ITEM:
+        writer_u64(w, p->data.scheduled_item.scheduled_id);
+        writer_u64(w, p->data.scheduled_item.channel_id);
+        writer_u64(w, (uint64_t)p->data.scheduled_item.deliver_at_ms);
+        writer_u64(w, (uint64_t)p->data.scheduled_item.created_at_ms);
+        writer_u8(w, (uint8_t)p->data.scheduled_item.status);
+        break;
+    case PACKET_SCHEDULED_LIST_DONE:
+        writer_u32(w, p->data.scheduled_list_done.count);
+        break;
+    case PACKET_BOOKMARK_SYNC:
+        writer_u64(w, p->data.bookmark_sync.version);
+        if (p->data.bookmark_sync.is_from_server) {
+            writer_u64(w, (uint64_t)p->data.bookmark_sync.updated_at_ms);
+        }
+        writer_u16(w, (uint16_t)p->data.bookmark_sync.blob.len);
+        writer_bytes(w, p->data.bookmark_sync.blob.ptr, p->data.bookmark_sync.blob.len);
+        break;
     default:
         break;
     }
@@ -1458,6 +1550,12 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_PIN_UPDATE:
     case PACKET_TYPING:
     case PACKET_READ_CURSOR:
+    case PACKET_SCHEDULED_CREATE:
+    case PACKET_SCHEDULED_CANCEL:
+    case PACKET_SCHEDULED_LIST:
+    case PACKET_SCHEDULED_ITEM:
+    case PACKET_SCHEDULED_LIST_DONE:
+    case PACKET_BOOKMARK_SYNC:
         proto_write_productivity_body(w, p);
         break;
     }
@@ -1604,10 +1702,11 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_READ_CURSOR;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_PIN_UPDATE;
-    // v13: TYPING and READ_CURSOR are the only opcodes valid in both directions.
-    if (type == (uint8_t)PACKET_TYPING || type == (uint8_t)PACKET_READ_CURSOR) {
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_BOOKMARK_SYNC;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_SCHEDULED_LIST_DONE;
+    // v13: TYPING, READ_CURSOR and BOOKMARK_SYNC are valid in both directions.
+    if (type == (uint8_t)PACKET_TYPING || type == (uint8_t)PACKET_READ_CURSOR ||
+        type == (uint8_t)PACKET_BOOKMARK_SYNC) {
         return true;
     }
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
@@ -1943,6 +2042,53 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
              reader_u64(r, &p->data.read_cursor.last_read_message_id) &&
              reader_bool(r, &p->data.read_cursor.share_receipt);
         break;
+    case PACKET_SCHEDULED_CREATE: {
+        uint64_t deliver_at = 0;
+        uint16_t clen = 0;
+        const uint8_t *cbytes = NULL;
+        ok = reader_id(r, &p->data.scheduled_create.channel_id) &&
+             reader_u64(r, &deliver_at) && deliver_at > 0 && deliver_at <= (uint64_t)INT64_MAX &&
+             reader_u64(r, &p->data.scheduled_create.parent_id) &&
+             reader_bool(r, &p->data.scheduled_create.broadcast_to_channel) &&
+             (!p->data.scheduled_create.broadcast_to_channel ||
+              p->data.scheduled_create.parent_id != 0) &&
+             reader_bool(r, &p->data.scheduled_create.has_blob);
+        if (ok) {
+            p->data.scheduled_create.deliver_at_ms = (int64_t)deliver_at;
+        }
+        if (ok && p->data.scheduled_create.has_blob) {
+            ok = reader_sha(r, p->data.scheduled_create.blob_sha256) &&
+                 reader_u64(r, &p->data.scheduled_create.blob_size) &&
+                 p->data.scheduled_create.blob_size >= 1 &&
+                 p->data.scheduled_create.blob_size <= ATTACH_MAX_BYTES;
+        }
+        if (ok) {
+            ok = reader_u16(r, &clen) && clen >= 1 && clen <= PROTO_MAX_E2EE_BYTES &&
+                 reader_take(r, clen, &cbytes);
+            if (ok) {
+                p->data.scheduled_create.ciphertext = bytes_make(cbytes, clen);
+            }
+        }
+        break;
+    }
+    case PACKET_SCHEDULED_CANCEL:
+        ok = reader_id(r, &p->data.scheduled_cancel.scheduled_id);
+        break;
+    case PACKET_SCHEDULED_LIST:
+        ok = true;
+        break;
+    case PACKET_BOOKMARK_SYNC: {
+        uint16_t blen = 0;
+        const uint8_t *bbytes = NULL;
+        p->data.bookmark_sync.is_from_server = false;
+        ok = reader_id(r, &p->data.bookmark_sync.version) &&
+             reader_u16(r, &blen) && blen >= 1 && blen <= PROTO_MAX_BOOKMARK_BLOB_BYTES &&
+             reader_take(r, blen, &bbytes);
+        if (ok) {
+            p->data.bookmark_sync.blob = bytes_make(bbytes, blen);
+        }
+        break;
+    }
     default:
         break;
     }
@@ -2176,6 +2322,34 @@ static bool reader_productivity_to_client(Reader *r, Packet *p) {
                reader_u64(r, &p->data.read_cursor.last_read_message_id) &&
                reader_id(r, &p->data.read_cursor.user_id) &&
                reader_time_ms(r, &p->data.read_cursor.read_at_ms);
+    case PACKET_SCHEDULED_ITEM: {
+        uint8_t status_raw = 0;
+        if (!reader_id(r, &p->data.scheduled_item.scheduled_id) ||
+            !reader_id(r, &p->data.scheduled_item.channel_id) ||
+            !reader_time_ms(r, &p->data.scheduled_item.deliver_at_ms) ||
+            p->data.scheduled_item.deliver_at_ms <= 0 ||
+            !reader_time_ms(r, &p->data.scheduled_item.created_at_ms) ||
+            !reader_u8(r, &status_raw) || !proto_sched_status_is_known(status_raw)) {
+            return false;
+        }
+        p->data.scheduled_item.status = (ProtoScheduledStatus)status_raw;
+        return true;
+    }
+    case PACKET_SCHEDULED_LIST_DONE:
+        return reader_u32(r, &p->data.scheduled_list_done.count);
+    case PACKET_BOOKMARK_SYNC: {
+        uint16_t blen = 0;
+        const uint8_t *bbytes = NULL;
+        p->data.bookmark_sync.is_from_server = true;
+        if (!reader_id(r, &p->data.bookmark_sync.version) ||
+            !reader_time_ms(r, &p->data.bookmark_sync.updated_at_ms) ||
+            !reader_u16(r, &blen) || blen == 0 || blen > PROTO_MAX_BOOKMARK_BLOB_BYTES ||
+            !reader_take(r, blen, &bbytes)) {
+            return false;
+        }
+        p->data.bookmark_sync.blob = bytes_make(bbytes, blen);
+        return true;
+    }
     default:
         return false;
     }
@@ -2301,6 +2475,9 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
     case PACKET_PIN_UPDATE:
     case PACKET_TYPING:
     case PACKET_READ_CURSOR:
+    case PACKET_SCHEDULED_ITEM:
+    case PACKET_SCHEDULED_LIST_DONE:
+    case PACKET_BOOKMARK_SYNC:
         ok = reader_productivity_to_client(r, p);
         break;
     default:

@@ -125,6 +125,7 @@ add_library(clack_net STATIC
     src/net/transfer.c
     src/net/jitter.c
     src/net/unfurl.c
+    src/net/translate.c
 )
 target_link_libraries(clack_net PUBLIC clack_core clack_crypto)
 if(OpenSSL_FOUND)
@@ -171,7 +172,7 @@ target_include_directories(clack_media SYSTEM PRIVATE
 clack_strict(clack_media)
 endif()
 
-add_library(clack_db STATIC src/db/db.c src/db/db_secure.c src/db/db_search.c src/db/db_pins.c src/db/crypt_vfs.c src/db/store.c)
+add_library(clack_db STATIC src/db/db.c src/db/db_secure.c src/db/db_search.c src/db/db_pins.c src/db/db_productivity.c src/db/crypt_vfs.c src/db/store.c)
 target_link_libraries(clack_db PUBLIC clack_core PRIVATE SQLite3::SQLite3)
 clack_strict(clack_db)
 
@@ -201,6 +202,9 @@ add_library(clack_ui_logic STATIC
     src/ui/typing.c
     src/ui/pins.c
     src/ui/receipts.c
+    src/ui/reminders.c
+    src/ui/bookmarks.c
+    src/ui/snippet.c
 )
 # SDL is used only for SDL_murmur3_32 and file I/O (no window/video code in this library).
 target_link_libraries(clack_ui_logic PUBLIC clack_core clack_net clay SDL3::SDL3)
@@ -297,6 +301,7 @@ add_executable(clack
     src/ui/app_prefs.c
     src/ui/app_messaging.c
     src/ui/app_productivity.c
+    src/ui/app_productivity_b.c
     src/ui/app_workspace.c
     src/ui/glyph_atlas.c
     src/ui/rich_view.c
@@ -316,6 +321,7 @@ add_executable(clack
     src/ui/components/sidebar.c
     src/ui/components/thread_panel.c
     src/ui/components/pins_panel.c
+    src/ui/components/productivity_views.c
     src/ui/components/welcome.c
 )
 target_link_libraries(clack PRIVATE
@@ -373,6 +379,7 @@ clack_test(test_unfurl         tests/unit/test_unfurl.c         clack_net)
 clack_test(test_atlas_cache    tests/unit/test_atlas_cache.c    clack_ui_logic)
 clack_test(test_permalink      tests/unit/test_permalink.c      clack_ui_logic)
 clack_test(test_unread_divider tests/unit/test_unread_divider.c clack_ui_logic)
+clack_test(test_reminders      tests/unit/test_reminders.c      clack_ui_logic clack_net clack_crypto)
 clack_test(test_emoji_search   tests/unit/test_emoji_search.c   clack_ui_logic)
 clack_test(test_emote_table    tests/unit/test_emote_table.c    clack_ui_logic)
 clack_test(test_selection      tests/unit/test_selection.c      clack_ui_logic)
@@ -391,7 +398,7 @@ clack_test(test_part10     tests/integration/test_part10.c clack_hub clack_net c
 set_tests_properties(test_part10 PROPERTIES TIMEOUT 120)
 clack_test(test_part11     tests/integration/test_part11.c clack_hub clack_net clack_crypto clack_db)
 set_tests_properties(test_part11 PROPERTIES TIMEOUT 120)
-clack_test(test_part14     tests/integration/test_part14.c clack_hub clack_net clack_crypto)
+clack_test(test_part14     tests/integration/test_part14.c clack_hub clack_net clack_crypto clack_ui_logic)
 set_tests_properties(test_part14 PROPERTIES TIMEOUT 120)
 
 # Part 13: self-hosting kit & multi-workspace client.

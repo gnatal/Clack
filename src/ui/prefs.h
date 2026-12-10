@@ -13,11 +13,13 @@
 // message density, and reduced-motion accessibility setting.
 // Stored as a small bounded JSON file (`prefs.json`) in `--data-dir`.
 
-#define UI_ZOOM_MIN_PCT     75u
-#define UI_ZOOM_MAX_PCT     150u
-#define UI_ZOOM_DEFAULT_PCT 100u
-#define UI_ZOOM_STEP_PCT    10u
-#define PREFS_MAX_BYTES     8192u
+#define UI_ZOOM_MIN_PCT       75u
+#define UI_ZOOM_MAX_PCT       150u
+#define UI_ZOOM_DEFAULT_PCT   100u
+#define UI_ZOOM_STEP_PCT      10u
+#define PREFS_MAX_BYTES       8192u
+#define UI_TRANSLATE_URL_MAX  256u
+#define UI_TRANSLATE_LANG_MAX 16u
 
 typedef enum {
     UI_DENSITY_COMFORTABLE = 0,
@@ -34,6 +36,11 @@ typedef struct {
     // ("Seen by"). Off by default: without it the hub only relays our
     // cursor to our own devices.
     bool read_receipts;
+    // Part 14B: strictly opt-in message-level translation (off by default).
+    bool translate_enabled;
+    bool translate_consented;
+    char translate_url[UI_TRANSLATE_URL_MAX];
+    char translate_lang[UI_TRANSLATE_LANG_MAX];
 } UiPrefs;
 
 void ui_prefs_defaults(UiPrefs *prefs);

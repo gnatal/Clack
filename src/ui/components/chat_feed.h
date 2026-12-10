@@ -21,10 +21,21 @@
 #define CHAT_FEED_THREAD_BAR_ID   "MsgThreadBar" // CLAY_IDI(.., row): "N replies • View thread".
 #define CHAT_FEED_BODY_ID         "MsgBody"      // CLAY_IDI(.., row): selectable text.
 // Part 14A hover actions, CLAY_IDI(.., row).
-#define CHAT_FEED_PIN_ID          "MsgPin"
-#define CHAT_FEED_MARK_UNREAD_ID  "MsgMarkUnread"
-#define CHAT_FEED_COPY_LINK_ID    "MsgCopyLink"
-#define CHAT_FEED_JUMP_UNREAD_ID  "FeedJumpUnread"  // Floating "Jump to first unread" pill.
+#define CHAT_FEED_PIN_ID               "MsgPin"
+#define CHAT_FEED_MARK_UNREAD_ID       "MsgMarkUnread"
+#define CHAT_FEED_COPY_LINK_ID         "MsgCopyLink"
+#define CHAT_FEED_JUMP_UNREAD_ID       "FeedJumpUnread"  // Floating "Jump to first unread" pill.
+// Part 14B message actions, snippet card, translation card.
+#define CHAT_FEED_SAVE_LATER_ID        "MsgSaveLater"
+#define CHAT_FEED_REMIND_ID            "MsgRemind"
+#define CHAT_FEED_FORWARD_ID           "MsgForward"
+#define CHAT_FEED_QUOTE_ID             "MsgQuote"
+#define CHAT_FEED_TRANSLATE_ID         "MsgTranslate"
+#define CHAT_FEED_MORE_ID              "MsgMore"
+#define CHAT_FEED_SNIPPET_TOGGLE_ID    "SnippetToggle"
+#define CHAT_FEED_SNIPPET_COPY_ID      "SnippetCopy"
+#define CHAT_FEED_SNIPPET_SAVE_ID      "SnippetSave"
+#define CHAT_FEED_TRANSLATE_DISMISS_ID "TranslateDismiss"
 
 // Virtualized, scrollable message list for the loaded MessageWindow.
 // Consecutive messages from the same author within a few minutes share one

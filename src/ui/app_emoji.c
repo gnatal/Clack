@@ -513,6 +513,7 @@ void app_emoji_on_media_result(AppState *state, MediaResult *result) {
     case MEDIA_JOB_LOAD_EMOTE:
     case MEDIA_JOB_STORE_EMOTE:   app_emoji_on_decoded(state, result); break;
     case MEDIA_JOB_PREPARE_UPLOAD:
+    case MEDIA_JOB_PREPARE_MEMORY:
     case MEDIA_JOB_LOAD:
     case MEDIA_JOB_STORE:
     case MEDIA_JOB_READ:

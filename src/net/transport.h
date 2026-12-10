@@ -80,6 +80,11 @@ typedef enum {
     NET_CMD_PIN_SET,
     NET_CMD_TYPING,
     NET_CMD_READ_CURSOR,
+    // Part 14B: scheduled E2EE messages and encrypted personal bookmark sync.
+    NET_CMD_SCHEDULED_CREATE,
+    NET_CMD_SCHEDULED_CANCEL,
+    NET_CMD_SCHEDULED_LIST,
+    NET_CMD_BOOKMARK_SYNC,
 } NetCommandType;
 
 typedef enum {
@@ -257,6 +262,26 @@ typedef struct {
             uint64_t last_read_message_id;
             bool share_receipt;  // Opt-in read receipts preference.
         } read_cursor;
+        // Part 14B: scheduled messages and personal bookmark/reminder sync.
+        struct {
+            uint64_t channel_id;
+            int64_t deliver_at_ms;
+            uint64_t parent_id;
+            bool broadcast_to_channel;
+            bool has_blob;
+            uint8_t blob_sha256[PROTO_SHA256_BYTES];
+            uint64_t blob_size;
+            uint8_t *ciphertext;  // Owned (malloc), ciphertext_len bytes.
+            size_t ciphertext_len;
+        } scheduled_create;
+        struct {
+            uint64_t scheduled_id;
+        } scheduled_cancel;
+        struct {
+            uint64_t version;
+            uint8_t *blob;  // Owned (malloc), blob_len bytes.
+            size_t blob_len;
+        } bookmark_sync;
     } data;
 } NetCommand;
 
@@ -300,6 +325,10 @@ typedef enum {
     NET_EVT_PIN_UPDATE,
     NET_EVT_TYPING,
     NET_EVT_READ_CURSOR,
+    // Part 14B.
+    NET_EVT_SCHEDULED_ITEM,
+    NET_EVT_SCHEDULED_LIST_DONE,
+    NET_EVT_BOOKMARK_SYNC,
 } NetEventType;
 
 typedef struct {
@@ -516,6 +545,23 @@ typedef struct {
             uint64_t last_read_message_id;
             int64_t read_at_ms;
         } read_cursor;
+        // Part 14B.
+        struct {
+            uint64_t scheduled_id;
+            uint64_t channel_id;
+            int64_t deliver_at_ms;
+            int64_t created_at_ms;
+            ProtoScheduledStatus status;
+        } scheduled_item;
+        struct {
+            uint32_t count;
+        } scheduled_list_done;
+        struct {
+            uint64_t version;
+            int64_t updated_at_ms;
+            uint8_t *blob;  // Owned (malloc), blob_len bytes.
+            size_t blob_len;
+        } bookmark_sync;
     } data;
 } NetEvent;
 
@@ -580,6 +626,11 @@ ErrCode net_command_make_emote_upload(StrSlice name, const Attachment *attachmen
 // the hub crops and re-encodes it). Same ownership rule for *bytes.
 ErrCode net_command_make_avatar_upload(const Attachment *attachment, uint8_t **bytes, NetCommand *out_cmd);
 ErrCode net_command_make_set_profile(StrSlice display_name, StrSlice status, StrSlice bio, NetCommand *out_cmd);
+// Part 14B: scheduled E2EE messages and encrypted personal bookmark sync.
+ErrCode net_command_make_scheduled_create(uint64_t channel_id, int64_t deliver_at_ms, uint64_t parent_id,
+                                          bool broadcast_to_channel, ByteSlice ciphertext,
+                                          NetCommand *out_cmd);
+ErrCode net_command_make_bookmark_sync(uint64_t version, ByteSlice blob, NetCommand *out_cmd);
 void net_command_release(NetCommand *cmd);
 void net_event_release(NetEvent *evt);
 

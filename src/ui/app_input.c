@@ -22,11 +22,16 @@ uint32_t app_modal_field_count(const AppState *state) {
     case MODAL_INVITE:
     case MODAL_NEW_DM:
     case MODAL_ADD_EMOTE:
-    case MODAL_SEARCH:    return 1;
+    case MODAL_SEARCH:
+    case MODAL_REMIND:
+    case MODAL_SCHEDULE_CUSTOM:  return 1;
+    case MODAL_CREATE_SNIPPET:
+    case MODAL_TRANSLATE_NOTICE: return 2;
     case MODAL_SIGN_IN:   return app_auth_field_count(state);  // The welcome screen's form.
     case MODAL_PROFILE:   return (state->settings_tab == SETTINGS_TAB_PROFILE) ? 3u : 0u;
     case MODAL_CALL_DEVICES:
     case MODAL_MEMBERS:
+    case MODAL_FORWARD:
     case MODAL_NONE:      return 0;
     }
     return 0;
@@ -192,6 +197,11 @@ static void app_send_input(AppState *state) {
         return;
     }
     if (text.len == 0) {
+        return;
+    }
+    if (state->editing_message_id == 0 && app_prod_try_remind_command(state, text)) {
+        state->autocomplete_dismissed_at = SIZE_MAX;
+        state->autocomplete_index = 0;
         return;
     }
     uint64_t nonce = app_next_nonce(state);
@@ -409,16 +419,21 @@ static void app_modal_submit(AppState *state) {
                                     sizeof(name));
     StrSlice slice = str_make(name, len);
     switch (state->modal) {
-    case MODAL_CREATE_CHANNEL: app_submit_create_channel(state, slice); break;
-    case MODAL_INVITE:         app_submit_invite(state, slice); break;
-    case MODAL_NEW_DM:         app_submit_new_dm(state, slice); break;
+    case MODAL_CREATE_CHANNEL:   app_submit_create_channel(state, slice); break;
+    case MODAL_INVITE:           app_submit_invite(state, slice); break;
+    case MODAL_NEW_DM:           app_submit_new_dm(state, slice); break;
+    case MODAL_REMIND:           app_prod_remind_submit_custom(state); break;
+    case MODAL_SCHEDULE_CUSTOM:  app_prod_schedule_submit_custom(state); break;
+    case MODAL_CREATE_SNIPPET:   app_prod_snippet_submit(state); break;
+    case MODAL_TRANSLATE_NOTICE: app_prod_translate_notice_confirm(state); break;
+    case MODAL_FORWARD:
     case MODAL_ADD_EMOTE:
     case MODAL_SIGN_IN:
     case MODAL_PROFILE:
     case MODAL_CALL_DEVICES:
     case MODAL_SEARCH:
     case MODAL_MEMBERS:
-    case MODAL_NONE:           break;
+    case MODAL_NONE:             break;
     }
     state->needs_redraw = true;
 }
@@ -810,6 +825,16 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     if (state->is_picker_open && !app_hit_is_picker(hit->kind)) {
         app_emoji_close_picker(state);  // A click anywhere else dismisses it.
     }
+    if (state->prod.b != NULL && state->prod.b->is_send_later_menu_open &&
+        hit->kind != UI_HIT_SEND_LATER_MENU && hit->kind != UI_HIT_SEND_LATER_PRESET) {
+        state->prod.b->is_send_later_menu_open = false;
+    }
+    // The "•••" message menu is one-shot: any click (including picking one
+    // of its items, which acts on hit->index, not on the menu) dismisses it.
+    if (state->prod.b != NULL && state->prod.b->msg_menu_message_id != 0 && hit->kind != UI_HIT_MSG_MORE) {
+        state->prod.b->msg_menu_message_id = 0;
+        state->needs_redraw = true;
+    }
     switch (hit->kind) {
     case UI_HIT_WORKSPACE_TILE:
         if (hit->index < state->rail.count) {
@@ -1031,6 +1056,10 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         app_media_thread_open_viewer(state, hit->index);
         break;
     case UI_HIT_THREADS_VIEW:
+        if (state->prod.b != NULL) {
+            state->prod.b->is_later_view_open = false;
+            state->prod.b->is_scheduled_view_open = false;
+        }
         app_threads_view_open(state);
         break;
     case UI_HIT_THREADS_ITEM:
@@ -1114,7 +1143,45 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_UNREADS_FILTER:       app_prod_toggle_unreads_filter(state); break;
     case UI_HIT_JUMP_UNREAD:          app_prod_jump_to_unread(state); break;
     case UI_HIT_READ_RECEIPTS_TOGGLE: app_prefs_toggle_read_receipts(state); break;
-    case UI_HIT_NONE:           break;
+    case UI_HIT_LATER_VIEW:           app_prod_open_later_view(state); break;
+    case UI_HIT_SCHEDULED_VIEW:       app_prod_open_scheduled_view(state); break;
+    case UI_HIT_LATER_TAB:
+        if (hit->index <= (uint32_t)BOOKMARK_ARCHIVED) {
+            app_prod_set_later_tab(state, (BookmarkStatus)hit->index);
+        }
+        break;
+    case UI_HIT_BOOKMARK_JUMP:        app_prod_bookmark_jump(state, hit->index); break;
+    case UI_HIT_BOOKMARK_STATUS:
+        app_prod_bookmark_set_status(state, hit->index / 4u, (BookmarkStatus)(hit->index % 4u));
+        break;
+    case UI_HIT_BOOKMARK_REMOVE:      app_prod_bookmark_remove(state, hit->index); break;
+    case UI_HIT_REMINDER_SNOOZE:      app_prod_reminder_snooze(state, hit->index); break;
+    case UI_HIT_REMINDER_COMPLETE:    app_prod_reminder_complete(state, hit->index); break;
+    case UI_HIT_REMINDER_REMOVE:      app_prod_reminder_remove(state, hit->index); break;
+    case UI_HIT_REMINDER_JUMP:        app_prod_reminder_jump(state); break;
+    case UI_HIT_SCHEDULED_EDIT:       app_prod_scheduled_edit(state, hit->index); break;
+    case UI_HIT_SCHEDULED_SEND_NOW:   app_prod_scheduled_send_now(state, hit->index); break;
+    case UI_HIT_SCHEDULED_CANCEL:     app_prod_scheduled_cancel(state, hit->index); break;
+    case UI_HIT_MSG_SAVE_LATER:       app_prod_save_later(state, hit->index); break;
+    case UI_HIT_MSG_REMIND:           app_prod_open_remind_modal(state, hit->index); break;
+    case UI_HIT_MSG_FORWARD:          app_prod_open_forward_modal(state, hit->index); break;
+    case UI_HIT_MSG_QUOTE:            app_prod_quote_message(state, hit->index); break;
+    case UI_HIT_MSG_TRANSLATE:        app_prod_translate_message(state, hit->index); break;
+    case UI_HIT_MSG_MORE:             app_prod_toggle_msg_menu(state, hit->index); break;
+    case UI_HIT_SEND_LATER_MENU:      app_prod_toggle_send_later_menu(state); break;
+    case UI_HIT_SEND_LATER_PRESET:    app_prod_schedule_preset(state, hit->index); break;
+    case UI_HIT_SNIPPET_OPEN:         app_prod_open_snippet_modal(state); break;
+    case UI_HIT_SNIPPET_TOGGLE:       app_prod_snippet_toggle_expand(state, hit->index); break;
+    case UI_HIT_SNIPPET_COPY:         app_prod_snippet_copy(state, hit->index); break;
+    case UI_HIT_SNIPPET_SAVE:         app_media_save(state, hit->index); break;
+    case UI_HIT_TRANSLATE_DISMISS:    app_prod_translate_dismiss(state, hit->index); break;
+    case UI_HIT_REMIND_PRESET:        app_prod_remind_preset(state, hit->index); break;
+    case UI_HIT_FORWARD_TARGET:       app_prod_forward_to_channel(state, hit->index); break;
+    case UI_HIT_SNIPPET_LANG_PREV:    app_prod_snippet_cycle_lang(state, -1); break;
+    case UI_HIT_SNIPPET_LANG_NEXT:    app_prod_snippet_cycle_lang(state, 1); break;
+    case UI_HIT_TRANSLATE_TOGGLE:     app_prefs_toggle_translate(state); break;
+    case UI_HIT_TRANSLATE_CONFIGURE:  app_prod_open_translate_config(state); break;
+    case UI_HIT_NONE:                 break;
     }
     state->needs_redraw = true;
 }

@@ -383,6 +383,9 @@ static void client_on_event(Client *c, NetEvent *evt) {
     case NET_EVT_PIN_UPDATE:
     case NET_EVT_TYPING:
     case NET_EVT_READ_CURSOR:
+    case NET_EVT_SCHEDULED_ITEM:
+    case NET_EVT_SCHEDULED_LIST_DONE:
+    case NET_EVT_BOOKMARK_SYNC:
         break;
     case NET_EVT_USER:
         if (evt->data.user.user_id == c->watch_user_id) {

@@ -433,7 +433,8 @@ void input_bar_text_tool(const char *id, Clay_String label, bool is_active) {
     CLAY({
         .id = eid,
         .layout = {
-            .sizing = {CLAY_SIZING_FIXED(28), CLAY_SIZING_FIXED(28)},
+            .sizing = {CLAY_SIZING_FIT(28, 120), CLAY_SIZING_FIXED(28)},
+            .padding = {6, 6, 0, 0},
             .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
         },
         .backgroundColor = bg,
@@ -655,6 +656,79 @@ static void input_bar_typing_line(const AppState *state, Arena *frame) {
     }
 }
 
+static void input_bar_send_later_popover(const AppState *state, Arena *frame) {
+    if (state->prod.b == NULL || !state->prod.b->is_send_later_menu_open) {
+        return;
+    }
+    static const char *const OPTIONS[4] = {
+        "In 30 minutes",
+        "In 1 hour",
+        "Tomorrow at 9:00 AM",
+        "Custom date & time...",
+    };
+    CLAY({
+        .id = CLAY_ID("SendLaterPopover"),
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(210), CLAY_SIZING_FIT(0)},
+            .padding = CLAY_PADDING_ALL(4),
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .childGap = 2,
+        },
+        .backgroundColor = THEME_MODAL,
+        .cornerRadius = CLAY_CORNER_RADIUS(8),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+        .floating = {
+            .attachTo = CLAY_ATTACH_TO_PARENT,
+            .attachPoints = {.element = CLAY_ATTACH_POINT_RIGHT_BOTTOM,
+                             .parent = CLAY_ATTACH_POINT_RIGHT_TOP},
+            .offset = {-(float)THEME_PAD_L, 0},
+            .zIndex = 6,
+        },
+    }) {
+        CLAY({.layout = {.padding = {8, 8, 4, 4}}}) {
+            CLAY_TEXT(CLAY_STRING("Schedule message"), input_bar_small_text(THEME_TEXT_DIM));
+        }
+        for (uint32_t i = 0; i < 4u; i++) {
+            Clay_ElementId eid = CLAY_IDI(INPUT_BAR_SEND_LATER_PRESET_ID, i);
+            bool hovered = Clay_PointerOver(eid);
+            CLAY({
+                .id = eid,
+                .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .padding = {8, 8, 6, 6}},
+                .backgroundColor = hovered ? THEME_ROW_ACTIVE : THEME_MODAL,
+                .cornerRadius = CLAY_CORNER_RADIUS(5),
+            }) {
+                CLAY_TEXT(clay_str(str_from_cstr(OPTIONS[i])), CLAY_TEXT_CONFIG({
+                    .fontId = FONT_ID_SMALL,
+                    .fontSize = FONT_SIZE_SMALL,
+                    .textColor = hovered ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+                    .wrapMode = CLAY_TEXT_WRAP_NONE,
+                }));
+            }
+        }
+    }
+    (void)frame;
+}
+
+static void input_bar_send_later_chevron(bool has_content, bool is_open, Arena *frame) {
+    Clay_ElementId eid = CLAY_ID(INPUT_BAR_SEND_LATER_ID);
+    bool hovered = Clay_PointerOver(eid);
+    Clay_Color bg = has_content ? (hovered || is_open ? THEME_BUTTON_HOVER : THEME_BUTTON)
+                                : (hovered || is_open ? THEME_ICON_BUTTON_HOVER : (Clay_Color){0});
+    Clay_Color fg = has_content ? THEME_TEXT_ON_ACCENT
+                                : input_bar_with_alpha(THEME_TEXT_DIM, hovered ? 210.0f : 130.0f);
+    CLAY({
+        .id = eid,
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(22), CLAY_SIZING_FIXED(28)},
+            .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = bg,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        icon_view(UI_ICON_CHEVRON_DOWN, 11.0f, fg, frame);
+    }
+}
+
 void input_bar_layout(const AppState *state, Arena *frame) {
     Clay_ElementData bar_data = Clay_GetElementData(CLAY_ID(INPUT_BAR_ID));
     float bar_w = (bar_data.found && bar_data.boundingBox.width > 0.0f) ? bar_data.boundingBox.width : 600.0f;
@@ -675,6 +749,7 @@ void input_bar_layout(const AppState *state, Arena *frame) {
         .backgroundColor = THEME_BG,
     }) {
         input_bar_autocomplete(state, frame);
+        input_bar_send_later_popover(state, frame);
         input_bar_transfers_for(state, 0u, frame);
         input_bar_edit_banner(state);
         CLAY({
@@ -718,8 +793,15 @@ void input_bar_layout(const AppState *state, Arena *frame) {
                                     in_call && state->call.snap.is_muted, frame);
                 input_bar_vdivider();
                 input_bar_icon_tool(INPUT_BAR_CODE_ID, UI_ICON_CODE, 17.0f, false, false, frame);
+                input_bar_text_tool(INPUT_BAR_SNIPPET_ID, CLAY_STRING("Snippet"),
+                                    state->modal == MODAL_CREATE_SNIPPET);
                 CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
-                input_bar_send_button(INPUT_BAR_SEND_ID, has_content, frame);
+                CLAY({.layout = {.childGap = 2, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+                    input_bar_send_button(INPUT_BAR_SEND_ID, has_content, frame);
+                    input_bar_send_later_chevron(has_content,
+                                                 state->prod.b != NULL && state->prod.b->is_send_later_menu_open,
+                                                 frame);
+                }
             }
         }
         input_bar_typing_line(state, frame);

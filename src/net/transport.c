@@ -231,6 +231,50 @@ ErrCode net_command_make_set_profile(StrSlice display_name, StrSlice status, Str
     return ERR_OK;
 }
 
+ErrCode net_command_make_scheduled_create(uint64_t channel_id, int64_t deliver_at_ms, uint64_t parent_id,
+                                          bool broadcast_to_channel, ByteSlice ciphertext,
+                                          NetCommand *out_cmd) {
+    if (out_cmd == NULL || channel_id == 0 || deliver_at_ms <= 0 ||
+        (broadcast_to_channel && parent_id == 0) ||
+        ciphertext.ptr == NULL || ciphertext.len == 0 || ciphertext.len > PROTO_MAX_E2EE_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    uint8_t *copy = malloc(ciphertext.len);
+    if (copy == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    memcpy(copy, ciphertext.ptr, ciphertext.len);
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_SCHEDULED_CREATE;
+    cmd.data.scheduled_create.channel_id = channel_id;
+    cmd.data.scheduled_create.deliver_at_ms = deliver_at_ms;
+    cmd.data.scheduled_create.parent_id = parent_id;
+    cmd.data.scheduled_create.broadcast_to_channel = broadcast_to_channel;
+    cmd.data.scheduled_create.ciphertext = copy;
+    cmd.data.scheduled_create.ciphertext_len = ciphertext.len;
+    *out_cmd = cmd;
+    return ERR_OK;
+}
+
+ErrCode net_command_make_bookmark_sync(uint64_t version, ByteSlice blob, NetCommand *out_cmd) {
+    if (out_cmd == NULL || version == 0 || blob.ptr == NULL || blob.len == 0 ||
+        blob.len > PROTO_MAX_BOOKMARK_BLOB_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    uint8_t *copy = malloc(blob.len);
+    if (copy == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    memcpy(copy, blob.ptr, blob.len);
+    NetCommand cmd = {0};
+    cmd.type = NET_CMD_BOOKMARK_SYNC;
+    cmd.data.bookmark_sync.version = version;
+    cmd.data.bookmark_sync.blob = copy;
+    cmd.data.bookmark_sync.blob_len = blob.len;
+    *out_cmd = cmd;
+    return ERR_OK;
+}
+
 void net_credentials_wipe(NetCredentials *credentials) {
     if (credentials != NULL) {
         crypto_wipe(credentials, sizeof(*credentials));
@@ -265,6 +309,14 @@ void net_command_release(NetCommand *cmd) {
         free(cmd->data.send_sender_key.ciphertext);
         cmd->data.send_sender_key.ciphertext = NULL;
         cmd->data.send_sender_key.ciphertext_len = 0;
+    } else if (cmd->type == NET_CMD_SCHEDULED_CREATE) {
+        free(cmd->data.scheduled_create.ciphertext);
+        cmd->data.scheduled_create.ciphertext = NULL;
+        cmd->data.scheduled_create.ciphertext_len = 0;
+    } else if (cmd->type == NET_CMD_BOOKMARK_SYNC) {
+        free(cmd->data.bookmark_sync.blob);
+        cmd->data.bookmark_sync.blob = NULL;
+        cmd->data.bookmark_sync.blob_len = 0;
     }
 }
 
@@ -303,6 +355,10 @@ void net_event_release(NetEvent *evt) {
         free(evt->data.sender_key.ciphertext);
         evt->data.sender_key.ciphertext = NULL;
         evt->data.sender_key.ciphertext_len = 0;
+    } else if (evt->type == NET_EVT_BOOKMARK_SYNC) {
+        free(evt->data.bookmark_sync.blob);
+        evt->data.bookmark_sync.blob = NULL;
+        evt->data.bookmark_sync.blob_len = 0;
     }
 }
 
@@ -719,8 +775,8 @@ static void on_workspace_packet(const Packet *p, NetEvent *evt) {
     }
 }
 
-// Part 14A (v13): pins, typing and read cursors.
-static void on_productivity_packet(const Packet *p, NetEvent *evt) {
+// Part 14A/B (v13): pins, typing, read cursors, scheduled metadata and bookmark sync.
+static ErrCode on_productivity_packet(const Packet *p, NetEvent *evt) {
     if (p->type == PACKET_PIN_UPDATE) {
         evt->type = NET_EVT_PIN_UPDATE;
         evt->data.pin_update.channel_id = p->data.pin_update.channel_id;
@@ -732,13 +788,35 @@ static void on_productivity_packet(const Packet *p, NetEvent *evt) {
         evt->type = NET_EVT_TYPING;
         evt->data.typing.channel_id = p->data.typing.channel_id;
         evt->data.typing.user_id = p->data.typing.user_id;
-    } else {
+    } else if (p->type == PACKET_READ_CURSOR) {
         evt->type = NET_EVT_READ_CURSOR;
         evt->data.read_cursor.channel_id = p->data.read_cursor.channel_id;
         evt->data.read_cursor.user_id = p->data.read_cursor.user_id;
         evt->data.read_cursor.last_read_message_id = p->data.read_cursor.last_read_message_id;
         evt->data.read_cursor.read_at_ms = p->data.read_cursor.read_at_ms;
+    } else if (p->type == PACKET_SCHEDULED_ITEM) {
+        evt->type = NET_EVT_SCHEDULED_ITEM;
+        evt->data.scheduled_item.scheduled_id = p->data.scheduled_item.scheduled_id;
+        evt->data.scheduled_item.channel_id = p->data.scheduled_item.channel_id;
+        evt->data.scheduled_item.deliver_at_ms = p->data.scheduled_item.deliver_at_ms;
+        evt->data.scheduled_item.created_at_ms = p->data.scheduled_item.created_at_ms;
+        evt->data.scheduled_item.status = p->data.scheduled_item.status;
+    } else if (p->type == PACKET_SCHEDULED_LIST_DONE) {
+        evt->type = NET_EVT_SCHEDULED_LIST_DONE;
+        evt->data.scheduled_list_done.count = p->data.scheduled_list_done.count;
+    } else if (p->type == PACKET_BOOKMARK_SYNC) {
+        uint8_t *copy = malloc(p->data.bookmark_sync.blob.len);
+        if (copy == NULL) {
+            return ERR_OUT_OF_MEMORY;
+        }
+        memcpy(copy, p->data.bookmark_sync.blob.ptr, p->data.bookmark_sync.blob.len);
+        evt->type = NET_EVT_BOOKMARK_SYNC;
+        evt->data.bookmark_sync.version = p->data.bookmark_sync.version;
+        evt->data.bookmark_sync.updated_at_ms = p->data.bookmark_sync.updated_at_ms;
+        evt->data.bookmark_sync.blob = copy;
+        evt->data.bookmark_sync.blob_len = p->data.bookmark_sync.blob.len;
     }
+    return ERR_OK;
 }
 
 static ErrCode on_packet(void *ctx, const Packet *p) {
@@ -868,9 +946,19 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_PIN_UPDATE:
     case PACKET_TYPING:
     case PACKET_READ_CURSOR:
-        on_productivity_packet(p, &evt);
+    case PACKET_SCHEDULED_ITEM:
+    case PACKET_SCHEDULED_LIST_DONE:
+    case PACKET_BOOKMARK_SYNC: {
+        ErrCode err = on_productivity_packet(p, &evt);
+        if (err != ERR_OK) {
+            return err;
+        }
         break;
+    }
     case PACKET_PIN_SET:
+    case PACKET_SCHEDULED_CREATE:
+    case PACKET_SCHEDULED_CANCEL:
+    case PACKET_SCHEDULED_LIST:
     case PACKET_INVITE_LINK_CREATE:
     case PACKET_INVITE_LINK_REVOKE:
     case PACKET_INVITE_LINK_LIST:
@@ -1069,6 +1157,35 @@ static Packet command_to_packet(const NetCommand *cmd) {
         p.data.read_cursor.last_read_message_id = cmd->data.read_cursor.last_read_message_id;
         p.data.read_cursor.share_receipt = cmd->data.read_cursor.share_receipt;
         break;
+    case NET_CMD_SCHEDULED_CREATE:
+        p.type = PACKET_SCHEDULED_CREATE;
+        p.data.scheduled_create.channel_id = cmd->data.scheduled_create.channel_id;
+        p.data.scheduled_create.deliver_at_ms = cmd->data.scheduled_create.deliver_at_ms;
+        p.data.scheduled_create.parent_id = cmd->data.scheduled_create.parent_id;
+        p.data.scheduled_create.broadcast_to_channel = cmd->data.scheduled_create.broadcast_to_channel;
+        p.data.scheduled_create.has_blob = cmd->data.scheduled_create.has_blob;
+        if (p.data.scheduled_create.has_blob) {
+            memcpy(p.data.scheduled_create.blob_sha256, cmd->data.scheduled_create.blob_sha256,
+                   PROTO_SHA256_BYTES);
+            p.data.scheduled_create.blob_size = cmd->data.scheduled_create.blob_size;
+        }
+        p.data.scheduled_create.ciphertext =
+            bytes_make(cmd->data.scheduled_create.ciphertext, cmd->data.scheduled_create.ciphertext_len);
+        break;
+    case NET_CMD_SCHEDULED_CANCEL:
+        p.type = PACKET_SCHEDULED_CANCEL;
+        p.data.scheduled_cancel.scheduled_id = cmd->data.scheduled_cancel.scheduled_id;
+        break;
+    case NET_CMD_SCHEDULED_LIST:
+        p.type = PACKET_SCHEDULED_LIST;
+        break;
+    case NET_CMD_BOOKMARK_SYNC:
+        p.type = PACKET_BOOKMARK_SYNC;
+        p.data.bookmark_sync.is_from_server = false;
+        p.data.bookmark_sync.version = cmd->data.bookmark_sync.version;
+        p.data.bookmark_sync.blob =
+            bytes_make(cmd->data.bookmark_sync.blob, cmd->data.bookmark_sync.blob_len);
+        break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
@@ -1149,6 +1266,10 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_PIN_SET:
     case NET_CMD_TYPING:
     case NET_CMD_READ_CURSOR:
+    case NET_CMD_SCHEDULED_CREATE:
+    case NET_CMD_SCHEDULED_CANCEL:
+    case NET_CMD_SCHEDULED_LIST:
+    case NET_CMD_BOOKMARK_SYNC:
         command_send_packet(t, cmd);
         break;
     case NET_CMD_SIGN_OUT:

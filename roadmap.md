@@ -195,7 +195,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 ## Phase 7: Slack Day-to-Day Parity — Productivity, Mentions, Channels & Search
 
-### Part 14: Messaging Productivity — Pins, Later, Reminders, Scheduled Messages, Unreads & Typing
+### Part 14: Messaging Productivity — Pins, Later, Reminders, Scheduled Messages, Unreads & Typing (Complete)
 
 #### Goals
 - Match Slack's daily workflow features around messages: **Pins**, **Saved Items ("Later")**, **Reminders**, **Scheduled Messages**, **Forward/Quote**, **Permalinks (`clack://`)**, **Mark as Unread & "New Messages" Divider**, **Typing Indicators**, **Read Receipts**, **Snippets**, and **Opt-in Message Translation**.

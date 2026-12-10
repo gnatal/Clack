@@ -133,6 +133,39 @@ typedef enum {
     UI_HIT_UNREADS_FILTER,        // The sidebar's "All Unreads" row.
     UI_HIT_JUMP_UNREAD,           // The feed's "Jump to first unread" pill.
     UI_HIT_READ_RECEIPTS_TOGGLE,  // Settings: opt-in read receipts.
+    // Part 14B: Later, Reminders, Scheduled, Forward/Quote, Snippets, Translation.
+    UI_HIT_LATER_VIEW,
+    UI_HIT_SCHEDULED_VIEW,
+    UI_HIT_LATER_TAB,             // index = BookmarkStatus.
+    UI_HIT_BOOKMARK_JUMP,         // index = BookmarkTable index.
+    UI_HIT_BOOKMARK_STATUS,       // index = item_idx * 4 + next_status.
+    UI_HIT_BOOKMARK_REMOVE,       // index = BookmarkTable index.
+    UI_HIT_REMINDER_SNOOZE,       // index = minutes (e.g. 20 or 60).
+    UI_HIT_REMINDER_COMPLETE,     // index = ReminderTable index (UINT32_MAX = active due banner).
+    UI_HIT_REMINDER_REMOVE,       // index = ReminderTable index.
+    UI_HIT_REMINDER_JUMP,
+    UI_HIT_SCHEDULED_EDIT,        // index = AppProdB.scheduled index.
+    UI_HIT_SCHEDULED_SEND_NOW,    // index = AppProdB.scheduled index.
+    UI_HIT_SCHEDULED_CANCEL,      // index = AppProdB.scheduled index.
+    UI_HIT_MSG_SAVE_LATER,        // index = feed row.
+    UI_HIT_MSG_REMIND,            // index = feed row.
+    UI_HIT_MSG_FORWARD,           // index = feed row.
+    UI_HIT_MSG_QUOTE,             // index = feed row.
+    UI_HIT_MSG_TRANSLATE,         // index = feed row.
+    UI_HIT_MSG_MORE,              // index = feed row.
+    UI_HIT_SEND_LATER_MENU,
+    UI_HIT_SEND_LATER_PRESET,     // index = preset (0..3).
+    UI_HIT_SNIPPET_OPEN,
+    UI_HIT_SNIPPET_TOGGLE,        // index = feed row.
+    UI_HIT_SNIPPET_COPY,          // index = feed row.
+    UI_HIT_SNIPPET_SAVE,          // index = feed row.
+    UI_HIT_TRANSLATE_DISMISS,     // index = feed row.
+    UI_HIT_REMIND_PRESET,         // index = preset (0..3).
+    UI_HIT_FORWARD_TARGET,        // index = Directory channel index.
+    UI_HIT_SNIPPET_LANG_PREV,
+    UI_HIT_SNIPPET_LANG_NEXT,
+    UI_HIT_TRANSLATE_TOGGLE,
+    UI_HIT_TRANSLATE_CONFIGURE,
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.

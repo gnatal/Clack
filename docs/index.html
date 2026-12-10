@@ -573,7 +573,7 @@
             per connection every 2&nbsp;s and are never stored, and every pin, typing and read-cursor packet is
             checked against channel membership, with a hard cap of 100 pins per channel.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 53 test suites, plus
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 54 test suites, plus
             3 fuzz targets for the protocol, media, and theme JSON parsers.</li>
         </ul>
       </div>
@@ -675,22 +675,30 @@
               an All Unreads view and unread cycling, rate-limited ephemeral typing indicators, opt-in read
               receipts synced across devices, and verified <code>clack://</code> message permalinks.</p>
           </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 14B · Later, reminders &amp; scheduled messages</h3>
+            <p>Later bookmarks synced via E2EE, <code>/remind</code> &amp; low-power reminders, pre-encrypted
+              scheduled sends with membership checks, forward &amp; quote, syntax-highlighted snippets, and
+              opt-in translation.</p>
+          </li>
           <li class="step step--next">
             <span class="step__tag">Next</span>
-            <h3>Part 14B · Later, reminders &amp; scheduled messages</h3>
-            <p>Later bookmarks, reminders, scheduled messages, forward and quote, snippets and translation.</p>
+            <h3>Part 15 · Mentions, notifications, presence &amp; multi-device E2EE</h3>
+            <p>Full <code>@mentions</code>, native OS notifications, tray/dock badges, Away/DND presence, rich
+              profiles, 2FA (TOTP), and multi-device E2EE sync.</p>
           </li>
         </ol>
 
-        <h3 class="later__title">Full Slack Parity (Parts 14&ndash;21)</h3>
+        <h3 class="later__title">Full Slack Parity (Parts 15&ndash;21)</h3>
         <div class="later">
           <div>
-            <h4>Productivity &amp; Mentions</h4>
+            <h4>Mentions, Presence &amp; Multi-Device</h4>
             <ul>
-              <li>Later bookmarks, reminders &amp; scheduled sends</li>
-              <li><code>@mentions</code>, native OS notifications, tray &amp; DND</li>
-              <li>Away presence, emoji status expiry, 2FA &amp; multi-device E2EE</li>
-              <li>Forward, quote, snippets &amp; translation</li>
+              <li><code>@mentions</code>, <code>#channel</code> links &amp; Activity feed</li>
+              <li>Native OS notifications, dock/tray badges &amp; DND</li>
+              <li>Away presence, emoji status expiry &amp; profile cards</li>
+              <li>Change password, 2FA (TOTP) &amp; multi-device E2EE sync</li>
             </ul>
           </div>
           <div>

@@ -50,6 +50,17 @@ typedef enum {
     // Part 14A.
     STORE_CMD_SET_PIN,
     STORE_CMD_CLEAR_PINS,
+    // Part 14B.
+    STORE_CMD_UPSERT_BOOKMARK,
+    STORE_CMD_DELETE_BOOKMARK,
+    STORE_CMD_CLEAR_BOOKMARKS,
+    STORE_CMD_UPSERT_REMINDER,
+    STORE_CMD_DELETE_REMINDER,
+    STORE_CMD_CLEAR_REMINDERS,
+    STORE_CMD_UPSERT_SCHEDULED_DRAFT,
+    STORE_CMD_DELETE_SCHEDULED_DRAFT,
+    STORE_CMD_CLEAR_SCHEDULED_DRAFTS,
+    STORE_CMD_SET_PERSONAL_SYNC_VER,
 } StoreCommandType;
 
 typedef struct {
@@ -153,6 +164,18 @@ typedef struct {
             char name[DB_MAX_NAME_BYTES + 1];
             bool is_active;
         } reaction;
+        struct {
+            DbBookmark *bookmark;  // Owned (malloc).
+        } bookmark;
+        struct {
+            DbReminder *reminder;  // Owned (malloc).
+        } reminder;
+        struct {
+            DbScheduledDraft *draft;  // Owned (malloc).
+        } scheduled_draft;
+        struct {
+            uint64_t id;  // Also holds personal_sync version.
+        } prod_id;
     } data;
 } StoreCommand;
 
@@ -447,6 +470,18 @@ static void store_command_release(StoreCommand *cmd) {
         free(cmd->data.outbox.body);
         cmd->data.outbox.body = NULL;
         break;
+    case STORE_CMD_UPSERT_BOOKMARK:
+        free(cmd->data.bookmark.bookmark);
+        cmd->data.bookmark.bookmark = NULL;
+        break;
+    case STORE_CMD_UPSERT_REMINDER:
+        free(cmd->data.reminder.reminder);
+        cmd->data.reminder.reminder = NULL;
+        break;
+    case STORE_CMD_UPSERT_SCHEDULED_DRAFT:
+        free(cmd->data.scheduled_draft.draft);
+        cmd->data.scheduled_draft.draft = NULL;
+        break;
     case STORE_CMD_DELETE_MESSAGE:
     case STORE_CMD_FOLLOW_THREAD:
     case STORE_CMD_OUTBOX_REMOVE:
@@ -463,6 +498,13 @@ static void store_command_release(StoreCommand *cmd) {
     case STORE_CMD_APPLY_REACTION:
     case STORE_CMD_SET_PIN:
     case STORE_CMD_CLEAR_PINS:
+    case STORE_CMD_DELETE_BOOKMARK:
+    case STORE_CMD_CLEAR_BOOKMARKS:
+    case STORE_CMD_DELETE_REMINDER:
+    case STORE_CMD_CLEAR_REMINDERS:
+    case STORE_CMD_DELETE_SCHEDULED_DRAFT:
+    case STORE_CMD_CLEAR_SCHEDULED_DRAFTS:
+    case STORE_CMD_SET_PERSONAL_SYNC_VER:
         break;
     }
 }
@@ -571,6 +613,26 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
         return db_set_pin(store->db, &cmd->data.pin.pin, cmd->data.pin.is_pinned);
     case STORE_CMD_CLEAR_PINS:
         return db_clear_pins(store->db);
+    case STORE_CMD_UPSERT_BOOKMARK:
+        return db_upsert_bookmark(store->db, cmd->data.bookmark.bookmark);
+    case STORE_CMD_DELETE_BOOKMARK:
+        return db_delete_bookmark(store->db, cmd->data.prod_id.id);
+    case STORE_CMD_CLEAR_BOOKMARKS:
+        return db_clear_bookmarks(store->db);
+    case STORE_CMD_UPSERT_REMINDER:
+        return db_upsert_reminder(store->db, cmd->data.reminder.reminder);
+    case STORE_CMD_DELETE_REMINDER:
+        return db_delete_reminder(store->db, cmd->data.prod_id.id);
+    case STORE_CMD_CLEAR_REMINDERS:
+        return db_clear_reminders(store->db);
+    case STORE_CMD_UPSERT_SCHEDULED_DRAFT:
+        return db_upsert_scheduled_draft(store->db, cmd->data.scheduled_draft.draft);
+    case STORE_CMD_DELETE_SCHEDULED_DRAFT:
+        return db_delete_scheduled_draft(store->db, cmd->data.prod_id.id);
+    case STORE_CMD_CLEAR_SCHEDULED_DRAFTS:
+        return db_clear_scheduled_drafts(store->db);
+    case STORE_CMD_SET_PERSONAL_SYNC_VER:
+        return db_set_personal_sync_version(store->db, cmd->data.prod_id.id);
     case STORE_CMD_LOAD_PAGE:
         store_load_page(store, cmd->data.page.page);
         store_deliver_page(store, cmd->data.page.page);
@@ -1181,4 +1243,97 @@ bool store_poll_page(Store *store, StorePage **out_page) {
         return false;
     }
     return queue_try_pop(store->results, out_page) == ERR_OK;
+}
+
+static ErrCode store_push_prod_id(Store *store, StoreCommandType type, uint64_t id) {
+    if (store == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = type;
+    cmd.data.prod_id.id = id;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_upsert_bookmark(Store *store, const DbBookmark *bookmark) {
+    if (store == NULL || bookmark == NULL || bookmark->message_id == 0 || bookmark->channel_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    DbBookmark *copy = malloc(sizeof(DbBookmark));
+    if (copy == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    *copy = *bookmark;
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_UPSERT_BOOKMARK;
+    cmd.data.bookmark.bookmark = copy;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_delete_bookmark(Store *store, uint64_t message_id) {
+    if (message_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    return store_push_prod_id(store, STORE_CMD_DELETE_BOOKMARK, message_id);
+}
+
+ErrCode store_clear_bookmarks(Store *store) {
+    return store_push_prod_id(store, STORE_CMD_CLEAR_BOOKMARKS, 0);
+}
+
+ErrCode store_upsert_reminder(Store *store, const DbReminder *reminder) {
+    if (store == NULL || reminder == NULL || reminder->id == 0 || reminder->remind_at_ms <= 0) {
+        return ERR_INVALID_ARG;
+    }
+    DbReminder *copy = malloc(sizeof(DbReminder));
+    if (copy == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    *copy = *reminder;
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_UPSERT_REMINDER;
+    cmd.data.reminder.reminder = copy;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_delete_reminder(Store *store, uint64_t id) {
+    if (id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    return store_push_prod_id(store, STORE_CMD_DELETE_REMINDER, id);
+}
+
+ErrCode store_clear_reminders(Store *store) {
+    return store_push_prod_id(store, STORE_CMD_CLEAR_REMINDERS, 0);
+}
+
+ErrCode store_upsert_scheduled_draft(Store *store, const DbScheduledDraft *draft) {
+    if (store == NULL || draft == NULL || draft->scheduled_id == 0 || draft->channel_id == 0 ||
+        draft->deliver_at_ms <= 0 || draft->body_len > DB_SCHEDULED_BODY_MAX) {
+        return ERR_INVALID_ARG;
+    }
+    DbScheduledDraft *copy = malloc(sizeof(DbScheduledDraft));
+    if (copy == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    *copy = *draft;
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_UPSERT_SCHEDULED_DRAFT;
+    cmd.data.scheduled_draft.draft = copy;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_delete_scheduled_draft(Store *store, uint64_t scheduled_id) {
+    if (scheduled_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    return store_push_prod_id(store, STORE_CMD_DELETE_SCHEDULED_DRAFT, scheduled_id);
+}
+
+ErrCode store_clear_scheduled_drafts(Store *store) {
+    return store_push_prod_id(store, STORE_CMD_CLEAR_SCHEDULED_DRAFTS, 0);
+}
+
+ErrCode store_set_personal_sync_version(Store *store, uint64_t version) {
+    return store_push_prod_id(store, STORE_CMD_SET_PERSONAL_SYNC_VER, version);
 }

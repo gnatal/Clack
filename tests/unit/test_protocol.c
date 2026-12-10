@@ -1092,6 +1092,109 @@ static void test_v13_truncation_and_bad_fields(void) {
     CHECK(proto_packet_encode(&in, buf, 4, &len) == ERR_BUFFER_TOO_SMALL);
 }
 
+static void test_v13_part14b_packets(void) {
+    uint8_t buf[PROTO_MAX_PACKET_BYTES];
+    uint8_t ct[64];
+    for (size_t i = 0; i < sizeof(ct); i++) {
+        ct[i] = (uint8_t)(i ^ 0x5Au);
+    }
+
+    // PACKET_SCHEDULED_CREATE round-trip + direction rejection.
+    Packet in = {0};
+    Packet out = {0};
+    in.type = PACKET_SCHEDULED_CREATE;
+    in.data.scheduled_create.channel_id = 42u;
+    in.data.scheduled_create.deliver_at_ms = 1796900000123ll;
+    in.data.scheduled_create.parent_id = 77u;
+    in.data.scheduled_create.broadcast_to_channel = true;
+    in.data.scheduled_create.has_blob = false;
+    in.data.scheduled_create.ciphertext = bytes_make(ct, sizeof(ct));
+    size_t len = encode_len(&in, buf, sizeof(buf));
+    CHECK(len > 0);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_OK);
+    CHECK(out.type == PACKET_SCHEDULED_CREATE);
+    CHECK(out.data.scheduled_create.channel_id == 42u);
+    CHECK(out.data.scheduled_create.deliver_at_ms == 1796900000123ll);
+    CHECK(out.data.scheduled_create.parent_id == 77u);
+    CHECK(out.data.scheduled_create.broadcast_to_channel);
+    CHECK(out.data.scheduled_create.ciphertext.len == sizeof(ct));
+    CHECK(memcmp(out.data.scheduled_create.ciphertext.ptr, ct, sizeof(ct)) == 0);
+    for (size_t cut = 1; cut < len; cut++) {
+        CHECK(proto_packet_decode(bytes_make(buf, cut), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+    }
+
+    // PACKET_SCHEDULED_CANCEL & PACKET_SCHEDULED_LIST.
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_SCHEDULED_CANCEL;
+    in.data.scheduled_cancel.scheduled_id = 9001u;
+    len = encode_len(&in, buf, sizeof(buf));
+    CHECK(len > 0);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_OK);
+    CHECK(out.data.scheduled_cancel.scheduled_id == 9001u);
+
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_SCHEDULED_LIST;
+    len = encode_len(&in, buf, sizeof(buf));
+    CHECK(len == 1u);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_OK);
+
+    // PACKET_SCHEDULED_ITEM & PACKET_SCHEDULED_LIST_DONE.
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_SCHEDULED_ITEM;
+    in.data.scheduled_item.scheduled_id = 55u;
+    in.data.scheduled_item.channel_id = 42u;
+    in.data.scheduled_item.deliver_at_ms = 1796900000123ll;
+    in.data.scheduled_item.created_at_ms = 1796800000000ll;
+    in.data.scheduled_item.status = PROTO_SCHED_PENDING;
+    len = encode_len(&in, buf, sizeof(buf));
+    CHECK(len > 0);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_OK);
+    CHECK(out.data.scheduled_item.scheduled_id == 55u);
+    CHECK(out.data.scheduled_item.status == PROTO_SCHED_PENDING);
+
+    // Invalid status rejected.
+    buf[len - 1u] = 9u;
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
+
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_SCHEDULED_LIST_DONE;
+    in.data.scheduled_list_done.count = 3u;
+    len = encode_len(&in, buf, sizeof(buf));
+    CHECK(len == 5u);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_OK);
+    CHECK(out.data.scheduled_list_done.count == 3u);
+
+    // PACKET_BOOKMARK_SYNC is bidirectional; client->server omits updated_at_ms,
+    // server->client includes updated_at_ms.
+    memset(&in, 0, sizeof(in));
+    in.type = PACKET_BOOKMARK_SYNC;
+    in.data.bookmark_sync.is_from_server = false;
+    in.data.bookmark_sync.version = 12u;
+    in.data.bookmark_sync.blob = bytes_make(ct, sizeof(ct));
+    len = encode_len(&in, buf, sizeof(buf));
+    CHECK(len > 0);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_OK);
+    CHECK(out.data.bookmark_sync.version == 12u && out.data.bookmark_sync.blob.len == sizeof(ct));
+    in.data.bookmark_sync.is_from_server = true;
+    in.data.bookmark_sync.updated_at_ms = 1796800000111ll;
+    len = encode_len(&in, buf, sizeof(buf));
+    CHECK(len > 0);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_OK);
+    CHECK(out.data.bookmark_sync.updated_at_ms == 1796800000111ll);
+
+    // Zero version or oversized blob refused.
+    in.data.bookmark_sync.version = 0;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
+    in.data.bookmark_sync.version = 1u;
+    in.data.bookmark_sync.blob = bytes_make(ct, PROTO_MAX_BOOKMARK_BLOB_BYTES + 1u);
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
+}
+
 int main(void) {
     if (sodium_init() < 0) {
         return 1;
@@ -1126,5 +1229,6 @@ int main(void) {
     RUN_TEST(test_v13_typing_is_ephemeral);
     RUN_TEST(test_v13_direction_rejection);
     RUN_TEST(test_v13_truncation_and_bad_fields);
+    RUN_TEST(test_v13_part14b_packets);
     return test_finish("protocol");
 }

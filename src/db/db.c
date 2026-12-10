@@ -11,7 +11,7 @@
 
 // Bump DB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define DB_SCHEMA_VERSION 10
+#define DB_SCHEMA_VERSION 11
 
 // v1 (Part 1): one peer-to-peer history table.
 static const char *const DB_SCHEMA_V1 =
@@ -213,6 +213,39 @@ static const char *const DB_SCHEMA_V10 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 10;";
 
+// v11 (Part 14B): saved items ("Later"), reminders, local previews for
+// scheduled E2EE messages, and personal sync version counter.
+static const char *const DB_SCHEMA_V11 =
+    "CREATE TABLE bookmarks ("
+    "  message_id  INTEGER PRIMARY KEY,"
+    "  channel_id  INTEGER NOT NULL,"
+    "  author_id   INTEGER NOT NULL,"
+    "  saved_at_ms INTEGER NOT NULL,"
+    "  due_at_ms   INTEGER NOT NULL DEFAULT 0,"
+    "  status      INTEGER NOT NULL DEFAULT 0,"
+    "  preview     TEXT    NOT NULL DEFAULT ''"
+    ");"
+    "CREATE TABLE reminders ("
+    "  id            INTEGER PRIMARY KEY,"
+    "  channel_id    INTEGER NOT NULL DEFAULT 0,"
+    "  message_id    INTEGER NOT NULL DEFAULT 0,"
+    "  remind_at_ms  INTEGER NOT NULL,"
+    "  created_at_ms INTEGER NOT NULL,"
+    "  state         INTEGER NOT NULL DEFAULT 0,"
+    "  text          TEXT    NOT NULL DEFAULT ''"
+    ");"
+    "CREATE TABLE scheduled_drafts ("
+    "  scheduled_id  INTEGER PRIMARY KEY,"
+    "  channel_id    INTEGER NOT NULL,"
+    "  deliver_at_ms INTEGER NOT NULL,"
+    "  body          TEXT    NOT NULL DEFAULT ''"
+    ");"
+    "CREATE TABLE personal_sync_meta ("
+    "  id      INTEGER PRIMARY KEY CHECK (id = 1),"
+    "  version INTEGER NOT NULL DEFAULT 0"
+    ");"
+    "PRAGMA user_version = 11;";
+
 
 #define DB_MESSAGE_SELECT_COLS \
     "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms, m.att_sha," \
@@ -390,6 +423,46 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
     [DB_STMT_DELETE_CHANNEL_DRAFTS] = "DELETE FROM drafts WHERE channel_id = ?1;",
     [DB_STMT_DELETE_CHANNEL_OUTBOX] = "DELETE FROM pending_outbox WHERE channel_id = ?1;",
     [DB_STMT_DELETE_CHANNEL_FOLLOWS] = "DELETE FROM thread_follows WHERE channel_id = ?1;",
+    [DB_STMT_UPSERT_BOOKMARK] =
+        "INSERT INTO bookmarks (message_id, channel_id, author_id, saved_at_ms, due_at_ms, status, preview) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) "
+        "ON CONFLICT(message_id) DO UPDATE SET "
+        "channel_id = excluded.channel_id, author_id = excluded.author_id, "
+        "saved_at_ms = excluded.saved_at_ms, due_at_ms = excluded.due_at_ms, "
+        "status = excluded.status, preview = excluded.preview;",
+    [DB_STMT_DELETE_BOOKMARK] = "DELETE FROM bookmarks WHERE message_id = ?1;",
+    [DB_STMT_CLEAR_BOOKMARKS] = "DELETE FROM bookmarks;",
+    [DB_STMT_LOAD_BOOKMARKS] =
+        "SELECT message_id, channel_id, author_id, saved_at_ms, due_at_ms, status, preview "
+        "FROM bookmarks ORDER BY saved_at_ms DESC LIMIT ?1;",
+    [DB_STMT_UPSERT_REMINDER] =
+        "INSERT INTO reminders (id, channel_id, message_id, remind_at_ms, created_at_ms, state, text) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) "
+        "ON CONFLICT(id) DO UPDATE SET "
+        "channel_id = excluded.channel_id, message_id = excluded.message_id, "
+        "remind_at_ms = excluded.remind_at_ms, created_at_ms = excluded.created_at_ms, "
+        "state = excluded.state, text = excluded.text;",
+    [DB_STMT_DELETE_REMINDER] = "DELETE FROM reminders WHERE id = ?1;",
+    [DB_STMT_CLEAR_REMINDERS] = "DELETE FROM reminders;",
+    [DB_STMT_LOAD_REMINDERS] =
+        "SELECT id, channel_id, message_id, remind_at_ms, created_at_ms, state, text "
+        "FROM reminders ORDER BY remind_at_ms ASC LIMIT ?1;",
+    [DB_STMT_UPSERT_SCHEDULED_DRAFT] =
+        "INSERT INTO scheduled_drafts (scheduled_id, channel_id, deliver_at_ms, body) "
+        "VALUES (?1, ?2, ?3, ?4) "
+        "ON CONFLICT(scheduled_id) DO UPDATE SET "
+        "channel_id = excluded.channel_id, deliver_at_ms = excluded.deliver_at_ms, "
+        "body = excluded.body;",
+    [DB_STMT_DELETE_SCHEDULED_DRAFT] = "DELETE FROM scheduled_drafts WHERE scheduled_id = ?1;",
+    [DB_STMT_CLEAR_SCHEDULED_DRAFTS] = "DELETE FROM scheduled_drafts;",
+    [DB_STMT_LOAD_SCHEDULED_DRAFTS] =
+        "SELECT scheduled_id, channel_id, deliver_at_ms, body "
+        "FROM scheduled_drafts ORDER BY deliver_at_ms ASC LIMIT ?1;",
+    [DB_STMT_GET_PERSONAL_SYNC_VER] =
+        "SELECT version FROM personal_sync_meta WHERE id = 1;",
+    [DB_STMT_SET_PERSONAL_SYNC_VER] =
+        "INSERT INTO personal_sync_meta (id, version) VALUES (1, ?1) "
+        "ON CONFLICT(id) DO UPDATE SET version = excluded.version;",
 };
 
 
@@ -475,6 +548,9 @@ ErrCode db_migrate(DbContext *db) {
     }
     if (err == ERR_OK && version < 10) {
         err = db_apply_step(db, DB_SCHEMA_V10);
+    }
+    if (err == ERR_OK && version < 11) {
+        err = db_apply_step(db, DB_SCHEMA_V11);
     }
     return err;
 }

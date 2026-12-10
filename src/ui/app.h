@@ -17,9 +17,11 @@
 #include "media/player.h"
 #include "media/worker.h"
 #include "net/transport.h"
+#include "net/translate.h"
 #include "net/unfurl.h"
 #include "ui/account_file.h"
 #include "ui/avatar_table.h"
+#include "ui/bookmarks.h"
 #include "ui/directory.h"
 #include "ui/emoji_search.h"
 #include "ui/emote_table.h"
@@ -31,8 +33,10 @@
 #include "ui/pins.h"
 #include "ui/prefs.h"
 #include "ui/receipts.h"
+#include "ui/reminders.h"
 #include "ui/typing.h"
 #include "ui/selection.h"
+#include "ui/snippet.h"
 #include "ui/theme.h"
 
 // AppState is owned by the main thread. Other threads never touch it: the
@@ -150,8 +154,13 @@ typedef enum {
     MODAL_SIGN_IN,    // The full-window welcome screen: sign in, create an account, reset.
     MODAL_PROFILE,    // Our display name, status, bio and avatar.
     MODAL_CALL_DEVICES,  // Microphone, speaker, webcam & Relay-Only privacy settings (Part 6).
-    MODAL_SEARCH,        // Local full-text search over every stored message (Part 10).
-    MODAL_MEMBERS,       // Channel members: leave, or remove someone (creator).
+    MODAL_SEARCH,            // Local full-text search over every stored message (Part 10).
+    MODAL_MEMBERS,           // Channel members: leave, or remove someone (creator).
+    MODAL_REMIND,            // Part 14B: remind me presets + custom time.
+    MODAL_SCHEDULE_CUSTOM,   // Part 14B: custom "Send Later" delivery time.
+    MODAL_FORWARD,           // Part 14B: forward message to channel / DM.
+    MODAL_CREATE_SNIPPET,    // Part 14B: syntax-highlighted code/text snippet.
+    MODAL_TRANSLATE_NOTICE,  // Part 14B: opt-in privacy notice & LibreTranslate config.
 } ModalKind;
 
 // Tabs inside the Preferences / Settings dialog (Part 11, MODAL_PROFILE).
@@ -503,6 +512,87 @@ typedef struct {
 } AppPinRow;
 
 typedef struct {
+    uint64_t scheduled_id;
+    uint64_t channel_id;
+    int64_t deliver_at_ms;
+    bool is_delivered;
+    char preview[4096 + 1];
+    size_t preview_len;
+} AppScheduledEntry;
+
+typedef struct {
+    bool is_used;
+    uint8_t sha256[ATTACH_SHA256_BYTES];
+    bool is_loading;
+    bool is_loaded;
+    bool has_failed;
+    bool is_expanded;
+    char *text;
+    size_t text_len;
+} AppSnippetCacheEntry;
+
+typedef struct {
+    bool is_used;
+    uint64_t message_id;
+    bool is_pending;
+    bool is_error;
+    char lang[TRANSLATE_MAX_LANG_BYTES];
+    char *text;
+    size_t text_len;
+} AppTranslationEntry;
+
+#define APP_MAX_SCHEDULED       64u
+#define APP_SNIPPET_CACHE_CAP   16u
+#define APP_TRANSLATE_CACHE_CAP 32u
+
+typedef struct AppProdB {
+    BookmarkTable bookmarks;
+    BookmarkStatus later_tab;
+    bool is_later_view_open;
+
+    ReminderTable reminders;
+    uint64_t personal_sync_version;
+    uint64_t next_local_reminder_id;
+    uint64_t active_due_reminder_id;
+
+    AppScheduledEntry scheduled[APP_MAX_SCHEDULED];
+    size_t scheduled_count;
+    bool is_scheduled_view_open;
+    bool is_send_later_menu_open;
+    uint64_t pending_sched_channel_id;
+    int64_t pending_sched_deliver_ms;
+    char pending_sched_body[4096 + 1];
+    size_t pending_sched_body_len;
+
+    uint64_t msg_menu_message_id;
+
+    uint64_t remind_channel_id;
+    uint64_t remind_message_id;
+    char remind_preview[160];
+
+    uint64_t forward_channel_id;
+    uint64_t forward_message_id;
+    char forward_author[PROTO_MAX_NAME_BYTES + 1];
+    char forward_source_chan[PROTO_MAX_NAME_BYTES + 1];
+    char forward_body[PROTO_MAX_TEXT_BYTES + 1];
+    size_t forward_body_len;
+    bool forward_has_att;
+    Attachment forward_att;
+    uint64_t forward_pending_target_channel_id;
+
+    SyntaxLang snippet_lang;
+    char pending_snippet_caption[256];
+    uint64_t pending_snippet_channel_id;
+    uint32_t pending_snippet_stage_token;
+    AppSnippetCacheEntry snippet_cache[APP_SNIPPET_CACHE_CAP];
+
+    TranslateWorker *translate_worker;
+    uint64_t translate_pending_msg_id;
+    char translate_pending_text[4096];
+    AppTranslationEntry translations[APP_TRANSLATE_CACHE_CAP];
+} AppProdB;
+
+typedef struct {
     PinTable pins;
     TypingTable typing;
     ReceiptTable receipts;
@@ -528,6 +618,7 @@ typedef struct {
     int64_t cursor_last_sent_ms;   // Monotonic.
     int64_t cursor_deadline_ms;    // Monotonic; 0 = none.
     int64_t connected_wall_ms;     // Wall clock at WELCOME (stale bootstrap cursors).
+    AppProdB *b;                   // Part 14B state (heap-owned; NULL after shutdown).
 } AppProductivity;
 
 typedef struct AppState {
@@ -892,6 +983,8 @@ ErrCode app_e2ee_send_dm_text(AppState *state, const DirChannel *channel, uint64
 ErrCode app_e2ee_send_dm_action(AppState *state, const DirChannel *channel, uint64_t client_nonce,
                                 ProtoMsgKind kind, uint64_t parent_id, uint64_t target_message_id,
                                 bool broadcast, StrSlice text);
+ErrCode app_e2ee_seal_dm_text(AppState *state, const DirChannel *channel, StrSlice text,
+                               uint8_t *out_env, size_t out_cap, size_t *out_len);
 ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, uint64_t parent_id,
                                  bool broadcast, StrSlice text, const Attachment *att,
                                  uint8_t *out_env, size_t out_cap, size_t *out_len);
@@ -907,6 +1000,8 @@ ErrCode app_group_send_text(AppState *state, const DirChannel *channel, uint64_t
 ErrCode app_group_send_action(AppState *state, const DirChannel *channel, uint64_t client_nonce,
                               ProtoMsgKind kind, uint64_t parent_id, uint64_t target_message_id,
                               bool broadcast, StrSlice text);
+ErrCode app_group_seal_text(AppState *state, const DirChannel *channel, StrSlice text,
+                            uint8_t *out_env, size_t out_cap, size_t *out_len);
 ErrCode app_group_seal_attachment(AppState *state, const DirChannel *channel, uint64_t parent_id,
                                   bool broadcast, StrSlice text, const Attachment *att,
                                   uint8_t *out_env, size_t out_cap, size_t *out_len);
@@ -938,6 +1033,8 @@ void app_prefs_step_zoom(AppState *state, int32_t delta_pct);
 void app_prefs_set_density(AppState *state, UiDensity density);
 void app_prefs_toggle_reduced_motion(AppState *state);
 void app_prefs_toggle_link_unfurling(AppState *state);
+void app_prefs_toggle_translate(AppState *state);
+void app_prefs_set_translate_config(AppState *state, StrSlice url, StrSlice lang, bool consented);
 
 // Part 12: Threads, Edit/Delete, Drafts, Offline Outbox, Links & Unfurling.
 void app_thread_open(AppState *state, uint64_t channel_id, uint64_t root_id);
@@ -990,5 +1087,52 @@ void app_prefs_toggle_read_receipts(AppState *state);
 bool app_open_permalink(AppState *state, const Permalink *link);
 // True when this workspace's pinned hub is the one the permalink names.
 bool app_permalink_is_ours(const AppState *state, const Permalink *link);
+
+// Part 14B (app_productivity_b.c): Later, Reminders, Scheduled, Forward/Quote,
+// Snippets, and Opt-in Message Translation.
+void app_prod_save_later(AppState *state, uint32_t row);
+void app_prod_bookmark_set_status(AppState *state, uint32_t index, BookmarkStatus status);
+void app_prod_bookmark_remove(AppState *state, uint32_t index);
+void app_prod_bookmark_jump(AppState *state, uint32_t index);
+void app_prod_open_later_view(AppState *state);
+void app_prod_set_later_tab(AppState *state, BookmarkStatus status);
+
+bool app_prod_try_remind_command(AppState *state, StrSlice text);
+void app_prod_open_remind_modal(AppState *state, uint32_t row);
+void app_prod_remind_preset(AppState *state, uint32_t preset_index);
+void app_prod_remind_submit_custom(AppState *state);
+void app_prod_reminder_snooze(AppState *state, uint32_t snooze_mins);
+void app_prod_reminder_complete(AppState *state, uint32_t index_or_active);
+void app_prod_reminder_remove(AppState *state, uint32_t index);
+void app_prod_reminder_jump(AppState *state);
+
+void app_prod_toggle_send_later_menu(AppState *state);
+void app_prod_schedule_preset(AppState *state, uint32_t preset_index);
+void app_prod_open_schedule_custom(AppState *state);
+void app_prod_schedule_submit_custom(AppState *state);
+void app_prod_open_scheduled_view(AppState *state);
+void app_prod_scheduled_cancel(AppState *state, uint32_t index);
+void app_prod_scheduled_edit(AppState *state, uint32_t index);
+void app_prod_scheduled_send_now(AppState *state, uint32_t index);
+
+void app_prod_quote_message(AppState *state, uint32_t row);
+void app_prod_open_forward_modal(AppState *state, uint32_t row);
+void app_prod_forward_to_channel(AppState *state, uint32_t channel_index);
+
+void app_prod_open_snippet_modal(AppState *state);
+void app_prod_snippet_cycle_lang(AppState *state, int32_t delta);
+void app_prod_snippet_submit(AppState *state);
+const AppSnippetCacheEntry *app_prod_snippet_lookup(const AppState *state, const uint8_t *sha256);
+void app_prod_snippet_request_load(AppState *state, const uint8_t *sha256, uint64_t size);
+void app_prod_snippet_toggle_expand(AppState *state, uint32_t row);
+void app_prod_snippet_copy(AppState *state, uint32_t row);
+
+void app_prod_translate_message(AppState *state, uint32_t row);
+void app_prod_open_translate_config(AppState *state);
+void app_prod_translate_notice_confirm(AppState *state);
+void app_prod_translate_dismiss(AppState *state, uint32_t row);
+const AppTranslationEntry *app_prod_translation_lookup(const AppState *state, uint64_t message_id);
+
+void app_prod_toggle_msg_menu(AppState *state, uint32_t row);
 
 #endif

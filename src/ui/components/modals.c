@@ -76,6 +76,41 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
                                          "Relay-Only mode to hide your IP address from peers.");
         text.submit_label = str_from_cstr("Done");
         break;
+    case MODAL_REMIND:
+        text.title = str_from_cstr("Remind me about this");
+        text.description = str_from_cstr("Pick a preset or enter a custom time (e.g. 'in 45m', "
+                                         "'tomorrow at 9am', '2026-12-10 14:30').");
+        text.placeholder = str_from_cstr("custom time, e.g. in 45m");
+        text.submit_label = str_from_cstr("Set Reminder");
+        break;
+    case MODAL_SCHEDULE_CUSTOM:
+        text.title = str_from_cstr("Schedule message");
+        text.description = str_from_cstr("Enter when to deliver this pre-encrypted message "
+                                         "(e.g. 'in 2h', 'tomorrow at 9am', 'YYYY-MM-DD HH:MM').");
+        text.placeholder = str_from_cstr("YYYY-MM-DD HH:MM or in 2h");
+        text.submit_label = str_from_cstr("Schedule");
+        break;
+    case MODAL_FORWARD:
+        text.title = str_from_cstr("Forward message");
+        text.description = str_from_cstr("Choose a channel or DM. The message will be "
+                                         "re-encrypted with attribution for the target conversation.");
+        break;
+    case MODAL_CREATE_SNIPPET:
+        text.title = str_from_cstr("Create Snippet");
+        text.description = str_from_cstr("Share a syntax-highlighted code or text snippet as an "
+                                         "end-to-end encrypted attachment.");
+        text.placeholder = str_from_cstr("Snippet title (optional)");
+        text.submit_label = str_from_cstr("Post Snippet");
+        break;
+    case MODAL_TRANSLATE_NOTICE:
+        text.title = str_from_cstr("Opt-In Message Translation");
+        text.description = str_from_cstr(
+            "Privacy notice: Translation is disabled by default. Continuing sends only the "
+            "messages you explicitly translate in plaintext from this device to the configured "
+            "LibreTranslate-compatible endpoint (never through the Clack hub).");
+        text.placeholder = str_from_cstr("http://127.0.0.1:5000/translate");
+        text.submit_label = str_from_cstr("Enable & Translate");
+        break;
     case MODAL_NONE:
         break;
     }
@@ -126,8 +161,58 @@ static void modals_text_fields(const AppState *state, const ModalText *text, Are
     uint32_t count = app_modal_field_count(state);
     for (uint32_t i = 0; i < count && i < APP_MODAL_MAX_FIELDS; i++) {
         InputFieldIndex index = (InputFieldIndex)(INPUT_FIELD_MODAL + i);
-        input_bar_field(state, &state->modal_inputs[i], text->placeholder, i == state->modal_focus, index,
+        StrSlice ph = text->placeholder;
+        if (state->modal == MODAL_CREATE_SNIPPET && i == 1u) {
+            SyntaxLang lang = (state->prod.b != NULL) ? state->prod.b->snippet_lang : SYNTAX_LANG_PLAIN;
+            CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                             .childGap = 8,
+                             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+                CLAY_TEXT(CLAY_STRING("Language:"), CLAY_TEXT_CONFIG({
+                    .fontId = FONT_ID_SMALL_BOLD,
+                    .fontSize = FONT_SIZE_SMALL,
+                    .textColor = THEME_TEXT_DIM,
+                }));
+                modals_button(MODAL_SNIPPET_LANG_PREV_ID, str_from_cstr("<"), false);
+                CLAY_TEXT(clay_str(str_from_cstr(snippet_lang_tag(lang))), CLAY_TEXT_CONFIG({
+                    .fontId = FONT_ID_SMALL_BOLD,
+                    .fontSize = FONT_SIZE_SMALL,
+                    .textColor = THEME_TEXT,
+                }));
+                modals_button(MODAL_SNIPPET_LANG_NEXT_ID, str_from_cstr(">"), false);
+            }
+            ph = str_from_cstr("Paste or type snippet code/text here...");
+        } else if (state->modal == MODAL_TRANSLATE_NOTICE && i == 1u) {
+            ph = str_from_cstr("Target language code (e.g. en, es, fr, de)");
+        }
+        input_bar_field(state, &state->modal_inputs[i], ph, i == state->modal_focus, index,
                         app_modal_field_is_secret(state, i), frame);
+    }
+}
+
+static void modals_remind_presets(void) {
+    static const char *const PRESETS[4] = {
+        "In 20m",
+        "In 1h",
+        "In 3h",
+        "Tomorrow 9am",
+    };
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = 6}}) {
+        for (uint32_t i = 0; i < 4u; i++) {
+            Clay_ElementId eid = CLAY_IDI(MODAL_REMIND_PRESET_ID, i);
+            CLAY({
+                .id = eid,
+                .layout = {.padding = {10, 10, 6, 6}},
+                .backgroundColor = Clay_PointerOver(eid) ? THEME_ROW_HOVER : THEME_BUTTON_QUIET,
+                .cornerRadius = CLAY_CORNER_RADIUS(6),
+            }) {
+                CLAY_TEXT(clay_str(str_from_cstr(PRESETS[i])), CLAY_TEXT_CONFIG({
+                    .fontId = FONT_ID_SMALL_BOLD,
+                    .fontSize = FONT_SIZE_SMALL,
+                    .textColor = THEME_TEXT,
+                    .wrapMode = CLAY_TEXT_WRAP_NONE,
+                }));
+            }
+        }
     }
 }
 
@@ -201,6 +286,41 @@ static void modals_list_row_text(StrSlice text, uint16_t font, Clay_Color color)
         .textColor = color,
         .wrapMode = CLAY_TEXT_WRAP_NONE,
     }));
+}
+
+static void modals_forward_targets(const AppState *state, Arena *frame) {
+    CLAY({
+        .layout = {
+            .sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_FIT(0)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .childGap = 4,
+        },
+    }) {
+        size_t shown = 0;
+        for (size_t i = 0; i < state->dir.channel_count && shown < 10u; i++) {
+            const DirChannel *ch = &state->dir.channels[i];
+            if (ch->id == state->active_channel_id) {
+                continue;
+            }
+            shown++;
+            Clay_ElementId eid = CLAY_IDI(MODAL_FORWARD_TARGET_ID, (uint32_t)i);
+            bool hovered = Clay_PointerOver(eid);
+            StrSlice label = ui_channel_title(state, ch, frame);
+            CLAY({
+                .id = eid,
+                .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                           .padding = {THEME_PAD_M, THEME_PAD_M, 7, 7}},
+                .backgroundColor = hovered ? THEME_ROW_ACTIVE : THEME_INPUT_BG,
+                .cornerRadius = CLAY_CORNER_RADIUS(6),
+            }) {
+                modals_list_row_text(label, FONT_ID_SMALL_BOLD,
+                                     hovered ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT);
+            }
+        }
+        if (shown == 0) {
+            modals_small(str_from_cstr("No other channels or DMs available yet."), THEME_TEXT_DIM);
+        }
+    }
 }
 
 static void modals_search_hit(const AppState *state, uint32_t index, Arena *frame) {
@@ -308,7 +428,8 @@ static void modals_buttons(const AppState *state, const ModalText *text, bool is
         if (state->modal == MODAL_MEMBERS && can_leave) {
             modals_button(MODAL_LEAVE_ID, str_from_cstr("Leave channel"), false);
         }
-        if (state->modal == MODAL_CALL_DEVICES || state->modal == MODAL_SEARCH || state->modal == MODAL_MEMBERS) {
+        if (state->modal == MODAL_CALL_DEVICES || state->modal == MODAL_SEARCH ||
+            state->modal == MODAL_MEMBERS || state->modal == MODAL_FORWARD) {
             modals_button(MODAL_CANCEL_ID, str_from_cstr("Close"), true);
         } else {
             modals_button(MODAL_CANCEL_ID, str_from_cstr("Cancel"), false);
@@ -350,12 +471,16 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
         modals_small(text->description, THEME_TEXT_DIM);
         if (state->modal == MODAL_CALL_DEVICES) {
             modals_call_devices(state);
+        } else if (state->modal == MODAL_REMIND) {
+            modals_remind_presets();
         }
         modals_text_fields(state, text, frame);
         if (state->modal == MODAL_SEARCH) {
             modals_search_results(state, frame);
         } else if (state->modal == MODAL_MEMBERS) {
             modals_members(state, frame);
+        } else if (state->modal == MODAL_FORWARD) {
+            modals_forward_targets(state, frame);
         }
         StrSlice status = modals_status(state, frame);
         if (status.len > 0) {

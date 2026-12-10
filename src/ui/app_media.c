@@ -16,7 +16,7 @@
 #include "core/bigbuf.h"
 #include "core/log.h"
 #include "media/cache.h"
-#include "ui/app.h"
+#include "ui/app_internal.h"
 
 // Textures not drawn for this long are released (memory back to baseline).
 #define APP_MEDIA_IDLE_MS 30000u
@@ -416,6 +416,9 @@ static void app_media_on_loaded(AppState *state, MediaResult *result) {
 }
 
 static void app_media_on_read(AppState *state, MediaResult *result) {
+    if (app_prod_b_on_media_read(state, result)) {
+        return;
+    }
     AppPlayback *pb = &state->playback;
     bool is_wanted = pb->is_active && pb->is_loading && attachment_sha_equal(pb->sha256, result->sha256);
     if (!is_wanted) {
@@ -440,6 +443,9 @@ static void app_media_apply_result(AppState *state, MediaResult *result) {
             state->preparing_uploads--;
         }
         app_media_on_prepared_staged(state, result);
+        break;
+    case MEDIA_JOB_PREPARE_MEMORY:
+        app_prod_b_on_media_prepared(state, result);
         break;
     case MEDIA_JOB_LOAD:
     case MEDIA_JOB_STORE:  app_media_on_loaded(state, result); break;
@@ -1056,6 +1062,13 @@ void app_media_after_layout(AppState *state, const FeedLayoutInfo *info) {
         const ChatMessage *msg = &state->window.items[i];
         if (msg->has_attachment) {
             app_media_touch_attachment(state, &msg->attachment, now_ms);
+            SnippetMeta meta = {0};
+            if (snippet_parse_caption(mw_msg_body(&state->window, msg), &meta)) {
+                const MediaEntry *me = media_table_find(&state->media, msg->attachment.sha256);
+                if (me != NULL && me->state == MEDIA_ENTRY_READY) {
+                    app_prod_snippet_request_load(state, msg->attachment.sha256, msg->attachment.size);
+                }
+            }
         }
     }
     if (state->thread.is_open) {

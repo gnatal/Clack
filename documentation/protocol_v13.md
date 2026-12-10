@@ -150,3 +150,43 @@ alice                         hub                          bob
   READ_CURSOR(ch, m, 0) ───▶
   ◀── READ_CURSOR(ch, m, alice, t)   (own devices only)
 ```
+
+---
+
+## 7. Part 14B additions: Scheduled E2EE messages & encrypted personal sync
+
+Part 14B completes Protocol v13 with six opcodes for pre-encrypted scheduled messages and client-sealed personal state (Later bookmarks and Reminders). Neither feature exposes plaintext to the hub.
+
+### Scheduled message & personal sync packets
+
+| Code | Name | Direction | Body | Notes |
+| --- | --- | --- | --- | --- |
+| `0x1F` | `SCHEDULED_CREATE` | Client → hub | `u64 channel_id`, `i64 deliver_at_ms`, `u64 parent_id`, `u8 broadcast`, `u8 has_blob`, `[u8*32 blob_sha256, u64 blob_size]`, `u16 ct_len`, `u8[ct_len] ciphertext` | `channel_id != 0`, `1 <= ct_len <= PROTO_MAX_E2EE_BYTES`. |
+| `0x20` | `SCHEDULED_CANCEL` | Client → hub | `u64 scheduled_id` | Cancels user's own queued scheduled item. |
+| `0x21` | `SCHEDULED_LIST` | Client → hub | *(empty)* | Requests all pending scheduled items owned by sender. |
+| `0x22` | `BOOKMARK_SYNC` | Bidirectional | C→S: `u64 version`, `u16 blob_len`, `u8[blob_len]`; S→C: `u64 version`, `i64 updated_at_ms`, `u16 blob_len`, `u8[blob_len]` | `version >= 1`, `1 <= blob_len <= PROTO_MAX_BOOKMARK_BLOB_BYTES` (32,000 bytes). Carries `PROTO_FLAG_E2EE`. |
+| `0x5C` | `SCHEDULED_ITEM` | Hub → client | `u64 scheduled_id`, `u64 channel_id`, `i64 deliver_at_ms`, `i64 created_at_ms`, `u8 status` | `status`: `0` pending, `1` delivered, `2` cancelled, `3` dropped. |
+| `0x5D` | `SCHEDULED_LIST_DONE` | Hub → client | `u32 count` | Sent after replying to `SCHEDULED_LIST`. |
+
+### Hub scheduling rules & delivery-time verification
+
+1. **Creation (`SCHEDULED_CREATE`)**:
+   - Hub checks that the sender is currently a member of `channel_id` (`ERROR(FORBIDDEN)` otherwise).
+   - `deliver_at_ms` must be strictly in the future and at most `PROTO_MAX_SCHEDULED_AHEAD_MS` (366 days) ahead (`ERROR(INVALID_ARG)` otherwise).
+   - Per-user pending queue is capped at `HUB_MAX_SCHEDULED_PER_USER` (64) (`ERROR(LIMIT_REACHED)` otherwise).
+   - Stored in SQLite schema v13 table `scheduled_messages` as opaque E2EE ciphertext bytes.
+   - Replied with `SCHEDULED_ITEM(status = PENDING)` containing the assigned `scheduled_id`.
+2. **Non-blocking timer tick & delivery**:
+   - The hub computes `next_scheduled_wall_ms` so `poll`/`kqueue`/`epoll` sleeps with zero idle polling until the earliest due message.
+   - When `deliver_at_ms <= now_wall_ms` (`hub_scheduled_tick`, bounded to `HUB_SCHEDULED_TICK_BATCH = 16` items per tick):
+     - Hub deletes the row first and **re-verifies `hub_is_member(channel_id, sender_user_id)`** at delivery time.
+     - If the sender left or was kicked before `deliver_at_ms`, the hub **silently drops** the ciphertext and notifies the sender with `SCHEDULED_ITEM(status = DROPPED)`.
+     - Otherwise, the hub assigns a fresh channel message id, appends the E2EE frame to the channel `SegmentLog`, fans out `PACKET_E2EE_MESSAGE` to online members, and notifies the sender with `SCHEDULED_ITEM(status = DELIVERED)`.
+
+### Encrypted personal sync (`BOOKMARK_SYNC`)
+
+- Clients pack their `BookmarkTable` ("Later") and `ReminderTable` via `personal_sync_encode` and seal the payload using `e2ee_personal_seal`:
+  - Subkey derived with BLAKE2b (`libsodium` `crypto_generichash_blake2b`) from the user's secret `x25519_sk` + domain `"clack-personal-v1"`.
+  - Authenticated encryption via `crypto_aead_xchacha20poly1305_ietf` binding `(user_id, sync_version)` in AAD.
+- The hub stores the sealed blob per user in `user_bookmarks(user_id, version, updated_at_ms, blob)` (SQLite schema v13) without ever possessing decryption keys, echoes updates to the user's other active sessions, and replays the latest blob during `BOOT_BOOKMARKS` (right after `BOOT_READ_CURSORS`).
+

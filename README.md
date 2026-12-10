@@ -32,21 +32,27 @@ and restyle the entire client on the spot — no restart, no plugin, no Electron
 Try the interactive preset switcher on the [project website](https://gnatal.github.io/Clack/#themes)
 or read the full guide in [`documentation/theming.md`](documentation/theming.md).
 
-**Status:** Part 13 is done: a production self-hosting kit and a
-multi-workspace client. `clack_server` reads a strict TOML file, `CLACK_*`
-environment and flags (in that order of precedence, reloaded on SIGHUP). It
-serves native TLS 1.3 and dual-stack IPv6, and exposes `/healthz` and
-Prometheus `/metrics` on an admin port. Registration is **invite-only by
-default**, with single- or multi-use, expiring and revocable invite codes
-(stored only as hashes). The first start prints a one-time bootstrap invite.
-`--backup` and `--verify-backup` take consistent, hash-checked backups while
-the server runs. [`deploy/`](deploy) ships a TOML example, a non-root Docker
-image with a health check, a Compose file with an optional Caddy certificate
-profile, and a hardened systemd unit. The client keeps up to nine
-workspaces side by side in an activity bar (**Cmd/Ctrl+1..9**), each with
-its own connection, encrypted cache, keys and search index. Paste a
-`clack://invite/…` link into the server field to join one. See
-[`documentation/self_hosting.md`](documentation/self_hosting.md) and
+**Status:** Part 14 is done: full daily messaging productivity on top of
+zero-knowledge E2EE (`PROTO_VERSION = 13`). Includes **Pinned messages** + pins
+panel, **Saved Items ("Later")** (`In Progress` / `Completed` / `Archived`)
+persisted in encrypted SQLite and synced via E2EE `PACKET_BOOKMARK_SYNC`,
+**Reminders** (`/remind me in 20m|in 1h|tomorrow at 9am|YYYY-MM-DD HH:MM <text>`
+and *"Remind me about this"* presets + low-power due banner with Snooze/Complete),
+**Scheduled Messages** ("Send Later" chevron dropdown beside Send, hub timer
+delivery with delivery-time membership verification, and **Scheduled** view),
+**Forward & Inline Quote**, syntax-highlighted collapsible **Code/Text Snippets**
+(`Create Snippet` modal + encrypted attachment cards), **Opt-In Message
+Translation** (off by default, explicit privacy consent modal, LibreTranslate
+compatible endpoint run off-thread), **Mark Unread** / *"New messages"* divider
++ **All Unreads** (`Alt+Shift+Up/Down`), **Typing indicators**, **Opt-in Read
+Receipts**, and hardened `clack://` permalinks. See
+[`documentation/protocol_v13.md`](documentation/protocol_v13.md).
+
+Part 13: production self-hosting kit and multi-workspace client (`clack_server`
+TOML config, `SIGHUP` reload, native TLS 1.3 & IPv6 dual-stack, `/healthz`,
+Prometheus `/metrics`, invite-only registration & `clack://invite/…` links,
+hot backups, Docker/systemd deployment, and up to 9 simultaneous workspaces).
+See [`documentation/self_hosting.md`](documentation/self_hosting.md) and
 [`documentation/protocol_v12.md`](documentation/protocol_v12.md).
 
 Part 12: E2EE message threads with a collapsible side panel and **Threads**

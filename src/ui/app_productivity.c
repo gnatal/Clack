@@ -183,6 +183,11 @@ void app_prod_on_net_event(AppState *state, const NetEvent *evt) {
             app_prod_on_receipt(state, evt);
         }
         break;
+    case NET_EVT_SCHEDULED_ITEM:
+    case NET_EVT_SCHEDULED_LIST_DONE:
+    case NET_EVT_BOOKMARK_SYNC:
+        app_prod_b_on_net_event(state, evt);
+        break;
     default:
         break;
     }
@@ -203,12 +208,14 @@ void app_prod_on_welcome(AppState *state) {
     if (state->active_channel_id != 0) {
         app_prod_queue_cursor(state, state->active_channel_id);
     }
+    app_prod_b_on_welcome(state);
 }
 
 void app_prod_on_disconnected(AppState *state) {
     typing_clear(&state->prod.typing);
     state->prod.cursor_pending_channel_id = 0;
     state->prod.cursor_deadline_ms = 0;
+    app_prod_b_on_disconnected(state);
 }
 
 void app_prod_on_message(AppState *state, uint64_t channel_id, uint64_t author_id) {
@@ -248,6 +255,10 @@ int64_t app_prod_next_deadline_ms(const AppState *state) {
     if (cursor_due != 0 && (due < 0 || cursor_due < due)) {
         due = cursor_due;
     }
+    int64_t rem_due = app_prod_b_next_reminder_deadline_ms(state, app_prod_now_ms());
+    if (rem_due >= 0 && (due < 0 || rem_due < due)) {
+        due = rem_due;
+    }
     return due;
 }
 
@@ -258,6 +269,7 @@ void app_prod_tick(AppState *state, int64_t now_ms) {
     if (state->prod.cursor_deadline_ms != 0 && now_ms >= state->prod.cursor_deadline_ms) {
         app_prod_flush_cursor(state);
     }
+    app_prod_b_check_reminders(state);
 }
 
 // ===========================================================================

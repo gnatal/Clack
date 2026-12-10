@@ -9,6 +9,8 @@
 // Rows of both lists use CLAY_IDI(SIDEBAR_ROW_ID, Directory index).
 #define SIDEBAR_THREADS_ID      "SidebarThreads" // Opens the Threads inbox view (Part 12).
 #define SIDEBAR_UNREADS_ID      "SidebarUnreads" // Part 14A: show only channels with unreads.
+#define SIDEBAR_LATER_ID        "SidebarLater"   // Part 14B: Later bookmarks & reminders.
+#define SIDEBAR_SCHEDULED_ID    "SidebarSched"   // Part 14B: Scheduled messages.
 #define SIDEBAR_ROW_ID          "ChannelRow"
 #define SIDEBAR_NEW_CHANNEL_ID  "NewChannelButton"
 #define SIDEBAR_NEW_DM_ID       "NewDmButton"

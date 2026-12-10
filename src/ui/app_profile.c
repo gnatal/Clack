@@ -318,6 +318,7 @@ void app_profile_on_media_result(AppState *state, MediaResult *result) {
     case MEDIA_JOB_LOAD_AVATAR:
     case MEDIA_JOB_STORE_AVATAR:   app_profile_on_decoded(state, result); break;
     case MEDIA_JOB_PREPARE_UPLOAD:
+    case MEDIA_JOB_PREPARE_MEMORY:
     case MEDIA_JOB_LOAD:
     case MEDIA_JOB_STORE:
     case MEDIA_JOB_READ:

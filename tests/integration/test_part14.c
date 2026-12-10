@@ -17,9 +17,14 @@
 #include <unistd.h>
 
 #include "crypto/crypto.h"
+#include "crypto/e2ee.h"
+#include "crypto/sender_keys.h"
 #include "hub.h"
 #include "net/transport.h"
 #include "test_util.h"
+#include "ui/bookmarks.h"
+#include "ui/reminders.h"
+#include "ui/snippet.h"
 
 #define TEST_PASSWORD "part14-test-password"
 #define CHANNEL_NAME  "productivity-room"
@@ -103,6 +108,7 @@ typedef struct {
     uint8_t token[PROTO_TOKEN_BYTES];
     bool has_token;
     uint64_t channel_id;
+    uint64_t channel2_id;
     uint64_t msg_ids[MAX_RECORDS];
     uint32_t msg_count;
     Record pins[MAX_RECORDS];
@@ -111,6 +117,18 @@ typedef struct {
     uint32_t typing_count;
     Record cursors[MAX_RECORDS];
     uint32_t cursor_count;
+    uint64_t sched_ids[MAX_RECORDS];
+    ProtoScheduledStatus sched_statuses[MAX_RECORDS];
+    uint32_t sched_count;
+    uint32_t sched_list_done_count;
+    uint32_t e2ee_count;
+    uint64_t e2ee_channel_ids[MAX_RECORDS];
+    uint8_t e2ee_last_ct[4096];
+    size_t e2ee_last_ct_len;
+    uint32_t bsync_count;
+    uint64_t bsync_version;
+    uint8_t bsync_blob[4096];
+    size_t bsync_blob_len;
     uint32_t forbidden_count;
     uint32_t limit_count;
 } Client;
@@ -149,6 +167,11 @@ static void client_handle(Client *c, const NetEvent *evt) {
             NetCommand sync = {.type = NET_CMD_SYNC};
             sync.data.sync.channel_id = c->channel_id;
             CHECK(transport_send(c->t, &sync) == ERR_OK);
+        } else if (!evt->data.channel.is_dm && strcmp(evt->data.channel.name, "forward-dst") == 0) {
+            c->channel2_id = evt->data.channel.channel_id;
+            NetCommand sync = {.type = NET_CMD_SYNC};
+            sync.data.sync.channel_id = c->channel2_id;
+            CHECK(transport_send(c->t, &sync) == ERR_OK);
         }
         break;
     case NET_EVT_MESSAGE:
@@ -175,6 +198,37 @@ static void client_handle(Client *c, const NetEvent *evt) {
         rec.user_id = evt->data.read_cursor.user_id;
         rec.at_ms = evt->data.read_cursor.read_at_ms;
         record_push(c->cursors, &c->cursor_count, rec);
+        break;
+    case NET_EVT_SCHEDULED_ITEM:
+        if (c->sched_count < MAX_RECORDS) {
+            c->sched_ids[c->sched_count] = evt->data.scheduled_item.scheduled_id;
+            c->sched_statuses[c->sched_count] = evt->data.scheduled_item.status;
+            c->sched_count++;
+        }
+        break;
+    case NET_EVT_SCHEDULED_LIST_DONE:
+        c->sched_list_done_count++;
+        break;
+    case NET_EVT_BOOKMARK_SYNC:
+        c->bsync_version = evt->data.bookmark_sync.version;
+        if (evt->data.bookmark_sync.blob != NULL &&
+            evt->data.bookmark_sync.blob_len <= sizeof(c->bsync_blob)) {
+            memcpy(c->bsync_blob, evt->data.bookmark_sync.blob, evt->data.bookmark_sync.blob_len);
+            c->bsync_blob_len = evt->data.bookmark_sync.blob_len;
+        }
+        c->bsync_count++;
+        break;
+    case NET_EVT_E2EE_MESSAGE:
+        if (c->e2ee_count < MAX_RECORDS) {
+            c->e2ee_channel_ids[c->e2ee_count] = evt->data.e2ee_message.channel_id;
+        }
+        if (evt->data.e2ee_message.ciphertext != NULL &&
+            evt->data.e2ee_message.ciphertext_len <= sizeof(c->e2ee_last_ct)) {
+            memcpy(c->e2ee_last_ct, evt->data.e2ee_message.ciphertext,
+                   evt->data.e2ee_message.ciphertext_len);
+            c->e2ee_last_ct_len = evt->data.e2ee_message.ciphertext_len;
+        }
+        c->e2ee_count++;
         break;
     case NET_EVT_SERVER_ERROR:
         client_on_error(c, evt->data.server_error.code);
@@ -543,11 +597,238 @@ static void test_read_cursor_sync(void) {
     fixture_teardown(&f);
 }
 
+// --- Part 14B: Scheduled E2EE, Bookmark/Reminder Sync & Forwarding ---------
+
+static int64_t test_wall_now_ms(void) {
+    struct timespec ts = {0};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000ll + (int64_t)(ts.tv_nsec / 1000000ll);
+}
+
+static void test_scheduled_e2ee_lifecycle_and_delivery(void) {
+    Fixture f;
+    fixture_setup(&f);
+    Client *all[] = {&f.alice, &f.bob, &f.carol};
+
+    uint8_t ct_keep[64];
+    uint8_t ct_cancel[64];
+    memset(ct_keep, 0xA1, sizeof(ct_keep));
+    memset(ct_cancel, 0xB2, sizeof(ct_cancel));
+    int64_t now = test_wall_now_ms();
+
+    NetCommand s1 = {0};
+    CHECK(net_command_make_scheduled_create(f.channel_id, now + 5000ll, 0u, false,
+                                            bytes_make(ct_cancel, sizeof(ct_cancel)), &s1) == ERR_OK);
+    send_cmd(&f.alice, &s1);
+
+    NetCommand s2 = {0};
+    CHECK(net_command_make_scheduled_create(f.channel_id, now + 260ll, 0u, false,
+                                            bytes_make(ct_keep, sizeof(ct_keep)), &s2) == ERR_OK);
+    send_cmd(&f.alice, &s2);
+
+    pump_until(all, 3, &f.alice.sched_count, 2u);
+    CHECK(f.alice.sched_count == 2u);
+    CHECK(f.alice.sched_statuses[0] == PROTO_SCHED_PENDING);
+    CHECK(f.alice.sched_statuses[1] == PROTO_SCHED_PENDING);
+    uint64_t cancel_id = f.alice.sched_ids[0];
+
+    // List confirms both items.
+    NetCommand list_cmd = {.type = NET_CMD_SCHEDULED_LIST};
+    send_cmd(&f.alice, &list_cmd);
+    pump_until(all, 3, &f.alice.sched_list_done_count, 1u);
+    CHECK(f.alice.sched_count >= 4u);
+
+    // Cancel s1 before delivery; wait past s2's deliver_at_ms for timer tick.
+    NetCommand cancel_cmd = {.type = NET_CMD_SCHEDULED_CANCEL};
+    cancel_cmd.data.scheduled_cancel.scheduled_id = cancel_id;
+    send_cmd(&f.alice, &cancel_cmd);
+
+    pump_until(all, 3, &f.bob.e2ee_count, 1u);
+    pump(all, 3, 25);
+    CHECK(f.bob.e2ee_count == 1u);
+    CHECK(f.alice.e2ee_count == 1u);
+    CHECK(f.bob.e2ee_last_ct_len == sizeof(ct_keep));
+    CHECK(memcmp(f.bob.e2ee_last_ct, ct_keep, sizeof(ct_keep)) == 0);
+    // Non-member carol never receives the scheduled frame.
+    CHECK(f.carol.e2ee_count == 0u);
+
+    fixture_teardown(&f);
+}
+
+static void test_scheduled_dropped_on_leave_or_kick(void) {
+    Fixture f;
+    fixture_setup(&f);
+    Client *all[] = {&f.alice, &f.bob, &f.carol};
+
+    uint8_t ct[48];
+    memset(ct, 0xC3, sizeof(ct));
+    int64_t now = test_wall_now_ms();
+    NetCommand sc = {0};
+    CHECK(net_command_make_scheduled_create(f.channel_id, now + 350ll, 0u, false,
+                                            bytes_make(ct, sizeof(ct)), &sc) == ERR_OK);
+    send_cmd(&f.bob, &sc);
+    pump_until(all, 3, &f.bob.sched_count, 1u);
+    CHECK(f.bob.sched_count == 1u);
+
+    // Alice kicks Bob BEFORE deliver_at_ms expires.
+    NetCommand kick = {.type = NET_CMD_KICK};
+    kick.data.kick.channel_id = f.channel_id;
+    kick.data.kick.user_id = f.bob.user_id;
+    send_cmd(&f.alice, &kick);
+
+    // Pump well past deliver_at_ms (~550ms total).
+    pump(all, 3, 110);
+    CHECK(f.alice.e2ee_count == 0u);
+    CHECK(f.carol.e2ee_count == 0u);
+
+    fixture_teardown(&f);
+}
+
+static void test_bookmark_sync_encrypted_roundtrip(void) {
+    Fixture f;
+    fixture_setup(&f);
+    Client *all[] = {&f.alice, &f.bob, &f.carol};
+
+    BookmarkTable bm = {0};
+    ReminderTable rem = {0};
+    BookmarkItem b1 = {
+        .channel_id = f.channel_id,
+        .message_id = 777u,
+        .author_id = f.alice.user_id,
+        .saved_at_ms = 1796800000100ll,
+        .status = BOOKMARK_IN_PROGRESS,
+    };
+    snprintf(b1.preview, sizeof(b1.preview), "Secret saved message");
+    CHECK(bookmarks_upsert(&bm, &b1));
+    ReminderItem r1 = {
+        .id = 123u,
+        .channel_id = f.channel_id,
+        .message_id = 777u,
+        .fire_at_ms = 1796900000000ll,
+        .created_at_ms = 1796800000100ll,
+        .status = REMINDER_PENDING,
+    };
+    snprintf(r1.text, sizeof(r1.text), "Private reminder");
+    CHECK(reminders_upsert(&rem, &r1));
+
+    uint8_t plain[2048];
+    size_t plain_len = 0;
+    CHECK(personal_sync_encode(&bm, &rem, plain, sizeof(plain), &plain_len) == ERR_OK);
+
+    E2eeIdentity id = {0};
+    CHECK(e2ee_identity_generate(&id) == ERR_OK);
+    uint8_t sealed[2048];
+    size_t sealed_len = 0;
+    CHECK(e2ee_personal_seal(&id, f.alice.user_id, 5u, bytes_make(plain, plain_len),
+                             sealed, sizeof(sealed), &sealed_len) == ERR_OK);
+
+    NetCommand sync_cmd = {0};
+    CHECK(net_command_make_bookmark_sync(5u, bytes_make(sealed, sealed_len), &sync_cmd) == ERR_OK);
+    send_cmd(&f.alice, &sync_cmd);
+    pump(all, 3, 20);
+    // Other users never receive Alice's personal sync blob.
+    CHECK(f.bob.bsync_count == 0u && f.carol.bsync_count == 0u);
+
+    // Second device / reconnect receives sealed blob on bootstrap and opens it.
+    Client alice2;
+    client_reconnect_as(&alice2, &f.alice, f.lh.port);
+    Client *after[] = {&f.alice, &f.bob, &alice2};
+    pump_until(after, 3, &alice2.bsync_count, 1u);
+    CHECK(alice2.bsync_count == 1u && alice2.bsync_version == 5u);
+    CHECK(alice2.bsync_blob_len == sealed_len);
+
+    uint8_t opened[2048];
+    size_t opened_len = 0;
+    CHECK(e2ee_personal_open(&id, f.alice.user_id, alice2.bsync_version,
+                             bytes_make(alice2.bsync_blob, alice2.bsync_blob_len),
+                             opened, sizeof(opened), &opened_len) == ERR_OK);
+    BookmarkTable bm_out = {0};
+    ReminderTable rem_out = {0};
+    CHECK(personal_sync_decode(bytes_make(opened, opened_len), &bm_out, &rem_out) == ERR_OK);
+    CHECK(bm_out.count == 1u && bm_out.items[0].message_id == 777u);
+    CHECK(strcmp(bm_out.items[0].preview, "Secret saved message") == 0);
+    CHECK(rem_out.count == 1u && strcmp(rem_out.items[0].text, "Private reminder") == 0);
+
+    crypto_wipe(&id, sizeof(id));
+    client_stop(&alice2);
+    fixture_teardown(&f);
+}
+
+static void test_e2ee_forward_across_channels(void) {
+    Fixture f;
+    fixture_setup(&f);
+    Client *all[] = {&f.alice, &f.bob, &f.carol};
+
+    // Create destination channel and invite Bob.
+    NetCommand create2 = {.type = NET_CMD_CREATE_CHANNEL};
+    snprintf(create2.data.create_channel.name, sizeof(create2.data.create_channel.name),
+             "forward-dst");
+    send_cmd(&f.alice, &create2);
+    for (int i = 0; i < 800 && f.alice.channel2_id == 0; i++) {
+        pump(all, 3, 1);
+    }
+    CHECK(f.alice.channel2_id != 0);
+    NetCommand inv2 = {.type = NET_CMD_INVITE};
+    inv2.data.invite.channel_id = f.alice.channel2_id;
+    snprintf(inv2.data.invite.user_name, sizeof(inv2.data.invite.user_name), "bob");
+    send_cmd(&f.alice, &inv2);
+    for (int i = 0; i < 800 && f.bob.channel2_id == 0; i++) {
+        pump(all, 3, 1);
+    }
+    CHECK(f.bob.channel2_id == f.alice.channel2_id);
+
+    // Format forwarded message and seal with Sender Keys for forward-dst.
+    E2eeIdentity alice_id = {0};
+    CHECK(e2ee_identity_generate(&alice_id) == ERR_OK);
+    SkChain alice_chain = {0};
+    CHECK(sk_chain_generate(&alice_chain) == ERR_OK);
+    SkReceiver bob_rx = {0};
+    sk_receiver_init(&bob_rx, f.alice.channel2_id, f.alice.user_id, &alice_chain);
+
+    char fwd_body[512];
+    size_t fwd_len = prod_format_forward(str_from_cstr(CHANNEL_NAME), str_from_cstr("alice"),
+                                         str_from_cstr("Launch at noon"), str_make("", 0),
+                                         fwd_body, sizeof(fwd_body));
+    uint8_t env[SK_MAX_ENVELOPE_BYTES];
+    size_t env_len = 0;
+    CHECK(sk_group_seal_v2(&alice_id, &alice_chain, f.alice.channel2_id, f.alice.user_id,
+                           101u, test_wall_now_ms(), E2EE_MSG_POST, 0u,
+                           bytes_make((const uint8_t *)fwd_body, fwd_len),
+                           env, sizeof(env), &env_len) == ERR_OK);
+
+    NetCommand send_fwd = {0};
+    CHECK(net_command_make_send_e2ee(f.alice.channel2_id, 555u, bytes_make(env, env_len),
+                                     &send_fwd) == ERR_OK);
+    send_cmd(&f.alice, &send_fwd);
+    pump_until(all, 3, &f.bob.e2ee_count, 1u);
+    CHECK(f.bob.e2ee_count == 1u && f.bob.e2ee_channel_ids[0] == f.bob.channel2_id);
+
+    uint8_t opened[1024];
+    size_t opened_len = 0;
+    CHECK(sk_group_open_v2(&alice_id.pub, &bob_rx, f.bob.channel2_id, f.alice.user_id,
+                           E2EE_MSG_POST, 0u,
+                           bytes_make(f.bob.e2ee_last_ct, f.bob.e2ee_last_ct_len),
+                           test_wall_now_ms(), opened, sizeof(opened) - 1u,
+                           &opened_len) == ERR_OK);
+    opened[opened_len] = '\0';
+    CHECK(strstr((const char *)opened, "Forwarded from alice") != NULL);
+    CHECK(strstr((const char *)opened, "Launch at noon") != NULL);
+
+    crypto_wipe(&alice_id, sizeof(alice_id));
+    crypto_wipe(&alice_chain, sizeof(alice_chain));
+    crypto_wipe(&bob_rx, sizeof(bob_rx));
+    fixture_teardown(&f);
+}
+
 int main(void) {
     CHECK(crypto_init() == ERR_OK);
     RUN_TEST(test_pins_sync_and_reconnect);
     RUN_TEST(test_pin_cap);
     RUN_TEST(test_typing_fanout_rate_limit_and_ephemeral);
     RUN_TEST(test_read_cursor_sync);
+    RUN_TEST(test_scheduled_e2ee_lifecycle_and_delivery);
+    RUN_TEST(test_scheduled_dropped_on_leave_or_kick);
+    RUN_TEST(test_bookmark_sync_encrypted_roundtrip);
+    RUN_TEST(test_e2ee_forward_across_channels);
     return test_finish("part14");
 }

@@ -135,6 +135,7 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
     state->feed_anchor.is_set = false;
     app_draft_restore_channel(state, channel_id);
     app_prod_on_channel_switch(state, channel);  // Divider watermark, before reading.
+    app_prod_b_on_channel_switch(state);
     app_mark_read(state, channel);
     app_request_page(state, DB_PAGE_LATEST, 0);
     state->should_scroll_to_bottom = true;
@@ -417,6 +418,9 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_PIN_UPDATE:
     case NET_EVT_TYPING:
     case NET_EVT_READ_CURSOR:
+    case NET_EVT_SCHEDULED_ITEM:
+    case NET_EVT_SCHEDULED_LIST_DONE:
+    case NET_EVT_BOOKMARK_SYNC:
         app_prod_on_net_event(state, evt);
         break;
     case NET_EVT_SEND_FAILED:
@@ -567,6 +571,7 @@ void app_drain_events(AppState *state) {
     app_media_drain(state);
     app_call_drain(state);
     app_unfurl_drain(state);
+    app_prod_b_drain_translate(state);
 }
 
 // ===========================================================================
@@ -766,6 +771,18 @@ static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWake
         err = db_load_pins(db, app_prod_on_stored_pin, state);  // Part 14A: offline pin badge.
     }
     if (err == ERR_OK) {
+        err = db_load_bookmarks(db, DB_MAX_BOOKMARKS, app_prod_b_on_stored_bookmark, state);
+    }
+    if (err == ERR_OK) {
+        err = db_load_reminders(db, DB_MAX_REMINDERS, app_prod_b_on_stored_reminder, state);
+    }
+    if (err == ERR_OK) {
+        err = db_load_scheduled_drafts(db, DB_MAX_SCHEDULED_DRAFTS, app_prod_b_on_stored_scheduled, state);
+    }
+    if (err == ERR_OK && state->prod.b != NULL) {
+        err = db_get_personal_sync_version(db, &state->prod.b->personal_sync_version);
+    }
+    if (err == ERR_OK) {
         LOG_INFO("local cache: %zu users, %zu channels", state->dir.user_count,
                  state->dir.channel_count);
         err = store_start(&db, wake_fn, wake_userdata, &state->store);
@@ -840,6 +857,9 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
         }
     }
     if (err == ERR_OK) {
+        err = app_prod_b_init(state);
+    }
+    if (err == ERR_OK) {
         err = app_emoji_init(state);
     }
     if (err == ERR_OK) {
@@ -906,6 +926,7 @@ void app_shutdown(AppState *state) {
     app_group_shutdown(state);
     app_e2ee_shutdown(state);
     app_auth_shutdown(state);
+    app_prod_b_shutdown(state);
     mw_destroy(&state->thread.window);
     mw_destroy(&state->window);
     dir_destroy(&state->dir);

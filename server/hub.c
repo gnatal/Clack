@@ -406,6 +406,7 @@ static void hub_check_deadlines(Hub *hub, int64_t now) {
         }
     }
     hub_call_check_deadlines(hub, now);
+    hub_scheduled_tick(hub);
 }
 
 // Flushes output and streams pending bootstrap state for every connection.
@@ -471,6 +472,12 @@ static int hub_poll_timeout(const Hub *hub, int64_t now) {
     int64_t admin_deadline = hub_admin_next_deadline(hub);
     if (admin_deadline != INT64_MAX && admin_deadline - now < wait) {
         wait = admin_deadline - now;
+    }
+    if (hub->next_scheduled_wall_ms > 0) {
+        int64_t sched_left = hub->next_scheduled_wall_ms - hub_wall_clock_ms();
+        if (sched_left < wait) {
+            wait = sched_left;
+        }
     }
     return (wait < 0) ? 0 : (int)wait;
 }
@@ -836,8 +843,11 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     hub->emotes = calloc(EMOTE_MAX_COUNT, sizeof(HubEmote));
     hub->calls = calloc(HUB_MAX_CALLS, sizeof(HubCall));
     hub->fanout_buf = malloc(PROTO_MAX_PACKET_BYTES);
+    hub->scratch_blob_buf = malloc(PROTO_MAX_BOOKMARK_BLOB_BYTES);
+    hub->scratch_ct_buf = malloc(PROTO_MAX_E2EE_BYTES);
     bool is_allocated = hub->users != NULL && hub->channels != NULL && hub->emotes != NULL &&
-                        hub->calls != NULL && hub->fanout_buf != NULL;
+                        hub->calls != NULL && hub->fanout_buf != NULL &&
+                        hub->scratch_blob_buf != NULL && hub->scratch_ct_buf != NULL;
     ErrCode err = is_allocated ? ERR_OK : ERR_OUT_OF_MEMORY;
     if (err == ERR_OK) {
         err = hub_ops_init(hub);  // Workspace name, TLS: fail before any I/O.
@@ -868,6 +878,9 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     }
     if (err == ERR_OK) {
         err = hub_call_open_udp(hub);
+    }
+    if (err == ERR_OK) {
+        hub_scheduled_refresh_next(hub);
     }
     if (err != ERR_OK) {
         hub_destroy(&hub);
@@ -930,6 +943,10 @@ void hub_destroy(Hub **hub_ptr) {
     seglog_close(&hub->seglog);
     free(hub->fanout_buf);
     hub->fanout_buf = NULL;
+    free(hub->scratch_blob_buf);
+    hub->scratch_blob_buf = NULL;
+    free(hub->scratch_ct_buf);
+    hub->scratch_ct_buf = NULL;
     sdb_close(&hub->db);
     blob_store_close(&hub->blobs);
     free(hub->users);

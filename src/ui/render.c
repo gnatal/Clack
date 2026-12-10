@@ -668,22 +668,88 @@ static void render_icon_send(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc)
     SDL_RenderGeometry(renderer, NULL, verts, 6, NULL, 0);
 }
 
+static void render_icon_chevron_down(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
+    float scaled = r.w * 0.13f;
+    float t = (scaled > 1.3f) ? scaled : 1.3f;
+    float mx = r.x + r.w * 0.50f;
+    float lx = r.x + r.w * 0.20f;
+    float rx = r.x + r.w * 0.80f;
+    float ty = r.y + r.h * 0.34f;
+    float by = r.y + r.h * 0.68f;
+    render_thick_line(renderer, (SDL_FPoint){lx, ty}, (SDL_FPoint){mx, by}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){mx, by}, (SDL_FPoint){rx, ty}, t, fc);
+}
+
+// The smiley shrinks toward the bottom-left so the + has room top-right.
+static void render_icon_add_reaction(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
+    float face = r.w * 0.84f;
+    render_icon_smile(renderer, (SDL_FRect){r.x, r.y + r.h - face, face, face}, color, fc);
+    float plus = r.w * 0.44f;
+    render_icon_plus(renderer, (SDL_FRect){r.x + r.w - plus, r.y, plus, plus}, color);
+}
+
+static void render_icon_thread(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
+    float t = SDL_max(1.4f, r.w * 0.085f);
+    SDL_FRect bubble = {r.x + r.w * 0.10f, r.y + r.h * 0.14f, r.w * 0.80f, r.h * 0.58f};
+    render_rounded_border(renderer, bubble, r.w * 0.16f, t, color);
+    float tail_top = bubble.y + bubble.h - t * 0.5f;
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.26f, tail_top},
+                      (SDL_FPoint){r.x + r.w * 0.22f, r.y + r.h * 0.90f}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.22f, r.y + r.h * 0.90f},
+                      (SDL_FPoint){r.x + r.w * 0.46f, tail_top}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.30f, r.y + r.h * 0.36f},
+                      (SDL_FPoint){r.x + r.w * 0.70f, r.y + r.h * 0.36f}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.30f, r.y + r.h * 0.51f},
+                      (SDL_FPoint){r.x + r.w * 0.56f, r.y + r.h * 0.51f}, t, fc);
+}
+
+// A quarter arc rising from the bottom-left into a right-pointing arrow.
+static void render_icon_forward(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
+    float t = SDL_max(1.4f, r.w * 0.09f);
+    float radius = r.w * 0.42f;
+    float cx = r.x + r.w * 0.58f;
+    float cy = r.y + r.h * 0.80f;
+    float top_y = cy - radius;
+    render_arc(renderer, cx, cy, radius, SDL_PI_F, 1.5f * SDL_PI_F, t, 10, fc);
+    float tip_x = r.x + r.w * 0.88f;
+    render_thick_line(renderer, (SDL_FPoint){cx, top_y}, (SDL_FPoint){tip_x, top_y}, t, fc);
+    float head = r.w * 0.20f;
+    render_thick_line(renderer, (SDL_FPoint){tip_x - head, top_y - head},
+                      (SDL_FPoint){tip_x, top_y}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){tip_x - head, top_y + head},
+                      (SDL_FPoint){tip_x, top_y}, t, fc);
+}
+
+static void render_icon_more_vertical(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
+    float dot = SDL_max(2.0f, r.w * 0.15f);
+    float cx = r.x + r.w * 0.5f;
+    for (int i = 0; i < 3; i++) {
+        float cy = r.y + r.h * (0.20f + 0.30f * (float)i);
+        render_rounded_rect(renderer, (SDL_FRect){cx - dot * 0.5f, cy - dot * 0.5f, dot, dot}, dot * 0.5f, color);
+    }
+}
+
 static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     glyph_atlas_flush(ctx->atlas);
     Clay_Color color = custom->data.icon.color;
     SDL_FColor fc = render_fcolor(color);
     switch (custom->data.icon.kind) {
-    case UI_ICON_PLAY:     render_icon_play(ctx->renderer, box, fc); break;
-    case UI_ICON_PAUSE:    render_icon_pause(ctx->renderer, box, color); break;
-    case UI_ICON_EXPAND:   render_icon_corners(ctx->renderer, box, true, fc); break;
-    case UI_ICON_COLLAPSE: render_icon_corners(ctx->renderer, box, false, fc); break;
-    case UI_ICON_CLOSE:    render_icon_close(ctx->renderer, box, fc); break;
-    case UI_ICON_PLUS:     render_icon_plus(ctx->renderer, box, color); break;
-    case UI_ICON_SMILE:    render_icon_smile(ctx->renderer, box, color, fc); break;
-    case UI_ICON_VIDEO:    render_icon_video(ctx->renderer, box, color, fc); break;
-    case UI_ICON_MIC:      render_icon_mic(ctx->renderer, box, color, fc); break;
-    case UI_ICON_CODE:     render_icon_code(ctx->renderer, box, fc); break;
-    case UI_ICON_SEND:     render_icon_send(ctx->renderer, box, fc); break;
+    case UI_ICON_PLAY:         render_icon_play(ctx->renderer, box, fc); break;
+    case UI_ICON_PAUSE:        render_icon_pause(ctx->renderer, box, color); break;
+    case UI_ICON_EXPAND:       render_icon_corners(ctx->renderer, box, true, fc); break;
+    case UI_ICON_COLLAPSE:     render_icon_corners(ctx->renderer, box, false, fc); break;
+    case UI_ICON_CLOSE:        render_icon_close(ctx->renderer, box, fc); break;
+    case UI_ICON_PLUS:         render_icon_plus(ctx->renderer, box, color); break;
+    case UI_ICON_SMILE:        render_icon_smile(ctx->renderer, box, color, fc); break;
+    case UI_ICON_VIDEO:        render_icon_video(ctx->renderer, box, color, fc); break;
+    case UI_ICON_MIC:          render_icon_mic(ctx->renderer, box, color, fc); break;
+    case UI_ICON_CODE:         render_icon_code(ctx->renderer, box, fc); break;
+    case UI_ICON_SEND:         render_icon_send(ctx->renderer, box, fc); break;
+    case UI_ICON_CHEVRON_DOWN: render_icon_chevron_down(ctx->renderer, box, fc); break;
+    case UI_ICON_ADD_REACTION:  render_icon_add_reaction(ctx->renderer, box, color, fc); break;
+    case UI_ICON_THREAD:        render_icon_thread(ctx->renderer, box, color, fc); break;
+    case UI_ICON_FORWARD:       render_icon_forward(ctx->renderer, box, fc); break;
+    case UI_ICON_MORE_VERTICAL: render_icon_more_vertical(ctx->renderer, box, color); break;
     }
 }
 

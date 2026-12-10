@@ -326,6 +326,66 @@ ErrCode db_set_read_cursor(DbContext *db, uint64_t channel_id, uint64_t last_rea
 ErrCode db_count_unread(DbContext *db, uint64_t channel_id, uint64_t last_read_id, uint64_t self_user_id,
                         uint32_t *out_count);
 
+// --- Part 14B: Bookmarks ("Later"), Reminders, Scheduled Drafts, Personal Sync ---
+
+#define DB_BOOKMARK_PREVIEW_MAX  256u
+#define DB_REMINDER_TEXT_MAX     256u
+#define DB_SCHEDULED_BODY_MAX    4096u
+#define DB_MAX_BOOKMARKS         256u
+#define DB_MAX_REMINDERS         128u
+#define DB_MAX_SCHEDULED_DRAFTS  64u
+
+typedef struct {
+    uint64_t message_id;
+    uint64_t channel_id;
+    uint64_t author_id;
+    int64_t saved_at_ms;
+    int64_t due_at_ms;
+    uint8_t status;  // 0=in_progress, 1=completed, 2=archived
+    char preview[DB_BOOKMARK_PREVIEW_MAX + 1];
+} DbBookmark;
+
+typedef struct {
+    uint64_t id;
+    uint64_t channel_id;
+    uint64_t message_id;
+    int64_t remind_at_ms;
+    int64_t created_at_ms;
+    uint8_t state;  // 0=pending, 1=done
+    char text[DB_REMINDER_TEXT_MAX + 1];
+} DbReminder;
+
+typedef struct {
+    uint64_t scheduled_id;
+    uint64_t channel_id;
+    int64_t deliver_at_ms;
+    char body[DB_SCHEDULED_BODY_MAX + 1];
+    size_t body_len;
+} DbScheduledDraft;
+
+typedef void (*DbBookmarkVisitor)(const DbBookmark *bookmark, void *userdata);
+typedef void (*DbReminderVisitor)(const DbReminder *reminder, void *userdata);
+typedef void (*DbScheduledDraftVisitor)(const DbScheduledDraft *draft, void *userdata);
+
+ErrCode db_upsert_bookmark(DbContext *db, const DbBookmark *b);
+ErrCode db_delete_bookmark(DbContext *db, uint64_t message_id);
+ErrCode db_clear_bookmarks(DbContext *db);
+ErrCode db_load_bookmarks(DbContext *db, uint32_t limit, DbBookmarkVisitor visit, void *userdata);
+
+ErrCode db_upsert_reminder(DbContext *db, const DbReminder *r);
+ErrCode db_delete_reminder(DbContext *db, uint64_t id);
+ErrCode db_clear_reminders(DbContext *db);
+ErrCode db_load_reminders(DbContext *db, uint32_t limit, DbReminderVisitor visit, void *userdata);
+
+ErrCode db_upsert_scheduled_draft(DbContext *db, const DbScheduledDraft *d);
+ErrCode db_delete_scheduled_draft(DbContext *db, uint64_t scheduled_id);
+ErrCode db_clear_scheduled_drafts(DbContext *db);
+ErrCode db_load_scheduled_drafts(DbContext *db, uint32_t limit, DbScheduledDraftVisitor visit,
+                                 void *userdata);
+
+ErrCode db_get_personal_sync_version(DbContext *db, uint64_t *out_version);
+ErrCode db_set_personal_sync_version(DbContext *db, uint64_t version);
+
 // --- Session ---
 // ERR_NOT_FOUND when the file has no session yet.
 ErrCode db_load_session(DbContext *db, DbSession *out_session);

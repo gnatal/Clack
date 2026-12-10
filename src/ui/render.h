@@ -46,8 +46,13 @@ typedef enum {
     UI_ICON_SMILE,     // Emoji smiley face.
     UI_ICON_VIDEO,     // Video camera outline.
     UI_ICON_MIC,       // Microphone outline.
-    UI_ICON_CODE,      // Code block chevrons < / >.
-    UI_ICON_SEND,      // Paper plane send icon.
+    UI_ICON_CODE,          // Code block chevrons < / >.
+    UI_ICON_SEND,          // Paper plane send icon.
+    UI_ICON_CHEVRON_DOWN,  // Small downward chevron v.
+    UI_ICON_ADD_REACTION,  // Smiley with a small + at its top-right.
+    UI_ICON_THREAD,        // Speech bubble with two text lines.
+    UI_ICON_FORWARD,       // Arrow curving up and to the right.
+    UI_ICON_MORE_VERTICAL, // Three stacked dots (overflow menu).
 } UiIconKind;
 
 typedef struct {
