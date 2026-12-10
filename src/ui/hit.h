@@ -30,7 +30,6 @@ typedef enum {
     UI_HIT_AUTOCOMPLETE,    // index = suggestion.
     // Part 5: accounts and profiles.
     UI_HIT_MODAL_FIELD,     // index = dialog field: focus it.
-    UI_HIT_MODAL_ALT,       // The dialog's secondary action ("Create account").
     UI_HIT_PROFILE_OPEN,    // Our own name in the sidebar: profile settings.
     UI_HIT_AVATAR_PICK,     // "Upload photo..." in the profile dialog.
     UI_HIT_AVATAR_REMOVE,

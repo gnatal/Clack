@@ -37,10 +37,7 @@ typedef struct {
     uint32_t count;
 } BookmarkTable;
 
-void bookmarks_clear(BookmarkTable *table);
 bool bookmarks_upsert(BookmarkTable *table, const BookmarkItem *item);
-bool bookmarks_set_status(BookmarkTable *table, uint64_t channel_id, uint64_t message_id,
-                          BookmarkStatus status);
 bool bookmarks_remove(BookmarkTable *table, uint64_t channel_id, uint64_t message_id);
 BookmarkItem *bookmarks_find(BookmarkTable *table, uint64_t channel_id, uint64_t message_id);
 const BookmarkItem *bookmarks_find_const(const BookmarkTable *table, uint64_t channel_id,

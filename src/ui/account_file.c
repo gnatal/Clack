@@ -265,7 +265,3 @@ ErrCode account_endpoint_format(const char *host, uint16_t port, char *out, size
     int n = is_v6 ? snprintf(out, cap, "[%s]:%u", host, (unsigned)port) : snprintf(out, cap, "%s:%u", host, (unsigned)port);
     return (n > 0 && (size_t)n < cap) ? ERR_OK : ERR_BUFFER_TOO_SMALL;
 }
-
-bool account_host_text_is_valid(StrSlice host) {
-    return account_host_is_valid(host);
-}

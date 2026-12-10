@@ -86,9 +86,6 @@ ErrCode sdb_insert_member(ServerDb *db, uint64_t channel_id, uint64_t user_id, i
 // ERR_DB when that pair already has one (unique index).
 ErrCode sdb_insert_dm_channel(ServerDb *db, uint64_t lo, uint64_t hi, uint64_t creator_id, int64_t now_ms,
                               uint64_t *out_id);
-// attachment may be NULL (plain text message).
-ErrCode sdb_insert_message(ServerDb *db, uint64_t channel_id, uint64_t author_id, StrSlice body,
-                           const Attachment *attachment, int64_t sent_at_ms, uint64_t *out_id);
 
 // --- Blobs (Part 3) ---
 // Records that the store holds `sha256` and that `owner_id` uploaded it
@@ -134,8 +131,6 @@ ErrCode sdb_load_emotes(ServerDb *db, SdbEmoteVisitor visit, void *userdata);
 ErrCode sdb_insert_emote(ServerDb *db, StrSlice name, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t size,
                          uint64_t creator_id, int64_t now_ms, uint64_t *out_id);
 
-// The channel a message belongs to (*out_found false if no such message).
-ErrCode sdb_message_channel(ServerDb *db, uint64_t message_id, bool *out_found, uint64_t *out_channel_id);
 // Whether user_id currently reacts to the message with `name`.
 ErrCode sdb_reaction_is_active(ServerDb *db, uint64_t message_id, uint64_t user_id, StrSlice name,
                                bool *out_active);
@@ -300,7 +295,6 @@ ErrCode sdb_revoke_invite_by_hash(ServerDb *db, const uint8_t code_hash[SDB_INVI
 // creator_id 0: every invite. At most `limit` rows with id > after_id.
 ErrCode sdb_visit_invites(ServerDb *db, uint64_t creator_id, uint64_t after_id, uint32_t limit,
                           SdbInviteVisitor visit, void *userdata);
-ErrCode sdb_count_users(ServerDb *db, uint64_t *out_count);
 // Stored blobs and their total size (/metrics).
 ErrCode sdb_blob_totals(ServerDb *db, uint64_t *out_files, uint64_t *out_bytes);
 // Health check (/healthz): the database answers a trivial query.

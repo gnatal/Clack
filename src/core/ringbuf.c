@@ -45,19 +45,6 @@ ErrCode ringbuf_init(RingBuf *rb, size_t min_capacity) {
     return ERR_OK;
 }
 
-ErrCode ringbuf_init_external(RingBuf *rb, uint8_t *buf, size_t capacity) {
-    if (rb == NULL || buf == NULL || !ringbuf_is_pow2(capacity)) {
-        return ERR_INVALID_ARG;
-    }
-    RingBuf fresh = {0};
-    fresh.buf = buf;
-    fresh.capacity = capacity;
-    fresh.mask = capacity - 1u;
-    fresh.owns_buf = false;
-    *rb = fresh;
-    return ERR_OK;
-}
-
 void ringbuf_destroy(RingBuf *rb) {
     if (rb == NULL) {
         return;
@@ -66,14 +53,6 @@ void ringbuf_destroy(RingBuf *rb) {
         free(rb->buf);
     }
     memset(rb, 0, sizeof(*rb));
-}
-
-void ringbuf_reset(RingBuf *rb) {
-    if (rb == NULL) {
-        return;
-    }
-    rb->head = 0;
-    rb->tail = 0;
 }
 
 size_t ringbuf_readable(const RingBuf *rb) {
@@ -140,14 +119,6 @@ bool ringbuf_read(RingBuf *rb, uint8_t *out, size_t len) {
 void ringbuf_consume(RingBuf *rb, size_t len) {
     size_t avail = ringbuf_readable(rb);
     rb->head += (len <= avail) ? len : avail;
-}
-
-void ringbuf_read_span(const RingBuf *rb, const uint8_t **out_ptr, size_t *out_len) {
-    size_t avail = ringbuf_readable(rb);
-    size_t pos = rb->head & rb->mask;
-    size_t to_end = rb->capacity - pos;
-    *out_ptr = &rb->buf[pos];
-    *out_len = (avail < to_end) ? avail : to_end;
 }
 
 void ringbuf_read_spans(const RingBuf *rb, const uint8_t **p1, size_t *l1, const uint8_t **p2,

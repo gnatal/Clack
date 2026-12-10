@@ -41,7 +41,6 @@ typedef struct {
     StrSlice text;  // Slice into original input buffer (trimmed, valid UTF-8).
 } ReminderParsed;
 
-void reminders_clear(ReminderTable *table);
 bool reminders_add(ReminderTable *table, const ReminderItem *item);
 bool reminders_upsert(ReminderTable *table, const ReminderItem *item);
 ReminderItem *reminders_find(ReminderTable *table, uint64_t id);
@@ -56,7 +55,6 @@ uint32_t reminders_check_due(ReminderTable *table, int64_t now_wall_ms);
 
 // Earliest fire_at_ms among REMINDER_PENDING entries, or 0 when none are pending.
 int64_t reminders_next_fire_wall_ms(const ReminderTable *table);
-uint32_t reminders_count_due(const ReminderTable *table);
 uint32_t reminders_count_active(const ReminderTable *table);
 
 // Returns tomorrow at 09:00:00 local time in wall-clock milliseconds.

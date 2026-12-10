@@ -349,10 +349,6 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_INSERT_MEMBER] =
         "INSERT OR IGNORE INTO channel_members (channel_id, user_id, joined_at_ms) "
         "VALUES (?1, ?2, ?3);",
-    [SDB_STMT_INSERT_MESSAGE] =
-        "INSERT INTO messages (channel_id, author_id, body, sent_at_ms, att_sha, att_size, att_kind,"
-        " att_width, att_height, att_duration_ms, att_name)"
-        " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11);",
     [SDB_STMT_MESSAGES_AFTER] =
         "SELECT id, author_id, body, sent_at_ms, att_sha, att_size, att_kind, att_width,"
         " att_height, att_duration_ms, att_name FROM messages "
@@ -379,7 +375,6 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LOAD_EMOTES] = "SELECT id, name, sha, size, creator_id FROM emotes ORDER BY id;",
     [SDB_STMT_INSERT_EMOTE] =
         "INSERT INTO emotes (name, sha, size, creator_id, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5);",
-    [SDB_STMT_MESSAGE_CHANNEL] = "SELECT channel_id FROM messages WHERE id = ?1;",
     [SDB_STMT_REACTION_ACTIVE] =
         "SELECT is_active FROM reactions WHERE message_id = ?1 AND user_id = ?2 AND name = ?3;",
     [SDB_STMT_REACTION_NAMES] =
@@ -503,7 +498,6 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LIST_INVITES] =
         "SELECT id, code_hash, creator_id, created_at_ms, expires_at_ms, max_uses, uses_count, revoked"
         " FROM invites WHERE (?1 = 0 OR creator_id = ?1) AND id > ?2 ORDER BY id LIMIT ?3;",
-    [SDB_STMT_COUNT_USERS] = "SELECT COUNT(*) FROM users;",
     [SDB_STMT_PING] = "SELECT 1;",
     [SDB_STMT_BLOB_TOTALS] = "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM blobs;",
     [SDB_STMT_COUNT_PINS] = "SELECT COUNT(*) FROM pins WHERE channel_id = ?1;",
@@ -950,60 +944,6 @@ ErrCode sdb_insert_member(ServerDb *db, uint64_t channel_id, uint64_t user_id, i
     return sdb_step_write(db, stmt, rc, NULL);
 }
 
-// Binds parameters 5..11 (the attachment columns), or NULLs for text messages.
-static int sdb_bind_attachment(sqlite3_stmt *stmt, const Attachment *att) {
-    if (att == NULL) {
-        int rc = SQLITE_OK;
-        for (int i = 5; i <= 11 && rc == SQLITE_OK; i++) {
-            rc = sqlite3_bind_null(stmt, i);
-        }
-        return rc;
-    }
-    int rc = sqlite3_bind_blob(stmt, 5, att->sha256, (int)ATTACH_SHA256_BYTES, SQLITE_TRANSIENT);
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 6, (sqlite3_int64)att->size);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int(stmt, 7, (int)att->kind);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int(stmt, 8, (int)att->width);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int(stmt, 9, (int)att->height);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 10, (sqlite3_int64)att->duration_ms);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_text(stmt, 11, att->name, (int)att->name_len, SQLITE_TRANSIENT);
-    }
-    return rc;
-}
-
-ErrCode sdb_insert_message(ServerDb *db, uint64_t channel_id, uint64_t author_id, StrSlice body,
-                           const Attachment *attachment, int64_t sent_at_ms, uint64_t *out_id) {
-    if (db == NULL || out_id == NULL || !sdb_id_fits(channel_id) || !sdb_id_fits(author_id) ||
-        !sdb_text_fits(body) || (attachment != NULL && !attachment_is_valid(attachment))) {
-        return ERR_INVALID_ARG;
-    }
-    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_INSERT_MESSAGE);
-    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)channel_id);
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)author_id);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_text(stmt, 3, body.ptr, (int)body.len, SQLITE_TRANSIENT);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 4, sent_at_ms);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sdb_bind_attachment(stmt, attachment);
-    }
-    return sdb_step_write(db, stmt, rc, out_id);
-}
-
 static int sdb_bind_sha_user(sqlite3_stmt *stmt, const uint8_t sha256[ATTACH_SHA256_BYTES],
                              uint64_t user_id) {
     int rc = sqlite3_bind_blob(stmt, 1, sha256, (int)ATTACH_SHA256_BYTES, SQLITE_TRANSIENT);
@@ -1192,21 +1132,6 @@ ErrCode sdb_insert_emote(ServerDb *db, StrSlice name, const uint8_t sha256[ATTAC
         rc = sqlite3_bind_int64(stmt, 5, now_ms);
     }
     return sdb_step_write(db, stmt, rc, out_id);
-}
-
-ErrCode sdb_message_channel(ServerDb *db, uint64_t message_id, bool *out_found, uint64_t *out_channel_id) {
-    if (db == NULL || out_found == NULL || out_channel_id == NULL || !sdb_id_fits(message_id)) {
-        return ERR_INVALID_ARG;
-    }
-    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_MESSAGE_CHANNEL);
-    if (sqlite3_bind_int64(stmt, 1, (sqlite3_int64)message_id) != SQLITE_OK) {
-        return ERR_DB;
-    }
-    int rc = sqlite3_step(stmt);
-    *out_found = (rc == SQLITE_ROW);
-    *out_channel_id = *out_found ? sdb_column_id(stmt, 0) : 0u;
-    sqlite3_reset(stmt);
-    return (rc == SQLITE_ROW || rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
 }
 
 ErrCode sdb_reaction_is_active(ServerDb *db, uint64_t message_id, uint64_t user_id, StrSlice name,

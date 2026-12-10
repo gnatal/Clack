@@ -33,13 +33,11 @@ typedef enum {
     STORE_CMD_UPSERT_EMOTE,
     STORE_CMD_APPLY_REACTION,
     STORE_CMD_SET_PROFILE,
-    STORE_CMD_FORGET_IDENTITY,
     STORE_CMD_UPSERT_DM,
     STORE_CMD_SET_PEER_IDENTITY,
     STORE_CMD_DELETE_CHANNEL,
     STORE_CMD_DELETE_MEMBER,
     STORE_CMD_SAVE_SENDER_KEY,
-    STORE_CMD_DELETE_SENDER_KEYS,
     // Part 12.
     STORE_CMD_EDIT_MESSAGE,
     STORE_CMD_DELETE_MESSAGE,
@@ -59,7 +57,6 @@ typedef enum {
     STORE_CMD_CLEAR_REMINDERS,
     STORE_CMD_UPSERT_SCHEDULED_DRAFT,
     STORE_CMD_DELETE_SCHEDULED_DRAFT,
-    STORE_CMD_CLEAR_SCHEDULED_DRAFTS,
     STORE_CMD_SET_PERSONAL_SYNC_VER,
     STORE_CMD_SET_CHANNEL_PREFS,   // Part 15.
     STORE_CMD_ADD_ACTIVITY,
@@ -498,8 +495,6 @@ static void store_command_release(StoreCommand *cmd) {
     case STORE_CMD_OUTBOX_REMOVE:
     case STORE_CMD_DELETE_CHANNEL:
     case STORE_CMD_DELETE_MEMBER:
-    case STORE_CMD_DELETE_SENDER_KEYS:
-    case STORE_CMD_FORGET_IDENTITY:
     case STORE_CMD_UPSERT_USER:
     case STORE_CMD_UPSERT_CHANNEL:
     case STORE_CMD_ADD_MEMBER:
@@ -514,7 +509,6 @@ static void store_command_release(StoreCommand *cmd) {
     case STORE_CMD_DELETE_REMINDER:
     case STORE_CMD_CLEAR_REMINDERS:
     case STORE_CMD_DELETE_SCHEDULED_DRAFT:
-    case STORE_CMD_CLEAR_SCHEDULED_DRAFTS:
     case STORE_CMD_SET_PERSONAL_SYNC_VER:
     case STORE_CMD_SET_CHANNEL_PREFS:
     case STORE_CMD_MARK_ACTIVITY_READ:
@@ -578,7 +572,6 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
     case STORE_CMD_SET_PROFILE:    return db_set_profile(store->db, cmd->data.profile.profile);
     case STORE_CMD_SET_PEER_IDENTITY:
         return db_set_peer_identity(store->db, cmd->data.peer_id.peer);
-    case STORE_CMD_FORGET_IDENTITY: return db_forget_hub_identity(store->db);
     case STORE_CMD_UPSERT_EMOTE:   return store_apply_emote(store, cmd);
     case STORE_CMD_APPLY_REACTION:
         return db_apply_reaction(store->db, cmd->data.reaction.channel_id, cmd->data.reaction.message_id,
@@ -589,8 +582,6 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
         return db_delete_member(store->db, cmd->data.member.channel_id, cmd->data.member.user_id);
     case STORE_CMD_SAVE_SENDER_KEY:
         return db_save_sender_key(store->db, &cmd->data.sender_key.key, cmd->data.sender_key.installed_at_ms);
-    case STORE_CMD_DELETE_SENDER_KEYS:
-        return db_delete_sender_keys(store->db, cmd->data.member.channel_id, cmd->data.member.user_id);
     case STORE_CMD_EDIT_MESSAGE:
         return db_edit_message(store->db, cmd->data.edit_msg.message_id, cmd->data.edit_msg.author_id,
                                str_make(cmd->data.edit_msg.body, cmd->data.edit_msg.body_len),
@@ -642,8 +633,6 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
         return db_upsert_scheduled_draft(store->db, cmd->data.scheduled_draft.draft);
     case STORE_CMD_DELETE_SCHEDULED_DRAFT:
         return db_delete_scheduled_draft(store->db, cmd->data.prod_id.id);
-    case STORE_CMD_CLEAR_SCHEDULED_DRAFTS:
-        return db_clear_scheduled_drafts(store->db);
     case STORE_CMD_SET_PERSONAL_SYNC_VER:
         return db_set_personal_sync_version(store->db, cmd->data.prod_id.id);
     case STORE_CMD_SET_CHANNEL_PREFS:
@@ -896,15 +885,6 @@ ErrCode store_set_profile(Store *store, const DbProfile *profile) {
     return store_push(store, &cmd);
 }
 
-ErrCode store_forget_hub_identity(Store *store) {
-    if (store == NULL) {
-        return ERR_INVALID_ARG;
-    }
-    StoreCommand cmd = {0};
-    cmd.type = STORE_CMD_FORGET_IDENTITY;
-    return store_push(store, &cmd);
-}
-
 ErrCode store_set_peer_identity(Store *store, const DbPeerIdentity *peer) {
     if (store == NULL || peer == NULL || peer->user_id == 0) {
         return ERR_INVALID_ARG;
@@ -981,13 +961,6 @@ ErrCode store_delete_member(Store *store, uint64_t channel_id, uint64_t user_id)
         return ERR_INVALID_ARG;
     }
     return store_push_pair(store, STORE_CMD_DELETE_MEMBER, channel_id, user_id);
-}
-
-ErrCode store_delete_sender_keys(Store *store, uint64_t channel_id, uint64_t sender_id) {
-    if (store == NULL || channel_id == 0 || sender_id == 0) {
-        return ERR_INVALID_ARG;
-    }
-    return store_push_pair(store, STORE_CMD_DELETE_SENDER_KEYS, channel_id, sender_id);
 }
 
 ErrCode store_save_sender_key(Store *store, const DbSenderKey *key) {
@@ -1347,10 +1320,6 @@ ErrCode store_delete_scheduled_draft(Store *store, uint64_t scheduled_id) {
         return ERR_INVALID_ARG;
     }
     return store_push_prod_id(store, STORE_CMD_DELETE_SCHEDULED_DRAFT, scheduled_id);
-}
-
-ErrCode store_clear_scheduled_drafts(Store *store) {
-    return store_push_prod_id(store, STORE_CMD_CLEAR_SCHEDULED_DRAFTS, 0);
 }
 
 ErrCode store_set_personal_sync_version(Store *store, uint64_t version) {

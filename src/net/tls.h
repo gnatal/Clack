@@ -23,8 +23,6 @@
 // Threading: a TlsContext may be shared by connections on one thread; each
 // TlsConn belongs to the single thread that polls its socket.
 
-#define TLS_MAX_PATH_BYTES 1024u
-
 typedef struct TlsContext TlsContext;
 typedef struct TlsConn TlsConn;
 

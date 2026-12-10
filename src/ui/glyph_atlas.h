@@ -26,11 +26,9 @@
 
 typedef struct GlyphAtlas GlyphAtlas;
 
-// Never fails for a missing emoji font: glyph_atlas_has_font() is then false
-// and callers draw emoji as plain text.
+// Never fails for a missing emoji font: emoji are then drawn as plain text.
 ErrCode glyph_atlas_create(SDL_Renderer *renderer, GlyphAtlas **out_atlas);
 void glyph_atlas_destroy(GlyphAtlas **atlas);
-bool glyph_atlas_has_font(const GlyphAtlas *atlas);
 
 // Starts a frame: resets the emoji raster budget and LRU stamps.
 void glyph_atlas_begin_frame(GlyphAtlas *atlas);

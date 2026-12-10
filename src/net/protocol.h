@@ -37,7 +37,6 @@
 // Hard cap checked BEFORE advancing ring-buffer read pointers or buffering
 // payload bytes (CLAUDE.md §1, Part 7 Security Risks).
 #define CLACK_MAX_FRAME_SIZE       65536u
-#define PROTO_MAX_FRAME_BYTES      CLACK_MAX_FRAME_SIZE
 // Handshake frame opcodes (outside PacketType ranges 0x01..0x5F).
 #define PROTO_OP_HELLO             0x00u
 #define PROTO_OP_STREAM_HEADER     0xFEu
@@ -105,9 +104,6 @@ typedef struct {
 #define PROTO_BLOB_CHUNK_BYTES     32768u
 // Attachment on the wire: sha + size + kind + width + height + duration + name.
 #define PROTO_ATTACHMENT_MAX_BYTES (PROTO_SHA256_BYTES + 8u + 1u + 2u + 2u + 4u + 1u + ATTACH_MAX_NAME_BYTES)
-// MESSAGE: type + 3 ids + sent_at + text_len + text + has_attachment + attachment.
-#define PROTO_MAX_MESSAGE_BYTES \
-    (1u + 8u * 4u + 2u + PROTO_MAX_TEXT_BYTES + 1u + PROTO_ATTACHMENT_MAX_BYTES)
 // BLOB_DATA: type + sha + total + offset + len + data. The largest packet.
 #define PROTO_MAX_BLOB_DATA_BYTES  (1u + PROTO_SHA256_BYTES + 8u + 8u + 2u + PROTO_BLOB_CHUNK_BYTES)
 #define PROTO_MAX_PACKET_BYTES     PROTO_MAX_BLOB_DATA_BYTES

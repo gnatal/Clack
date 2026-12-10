@@ -203,8 +203,10 @@ static uint64_t sk_random_nonzero_u64(void) {
 ErrCode sk_dist_seal(const E2eeIdentity *self, uint64_t self_user_id, const E2eePublicBundle *recipient,
                      uint64_t recipient_user_id, uint64_t channel_id, const SkChain *chain,
                      uint8_t *out, size_t out_cap, size_t *out_len) {
+    // recipient_user_id may be our own id (Part 15): the epoch is sealed to our
+    // own identity so our other devices, which share it, can read our posts.
     if (self == NULL || recipient == NULL || chain == NULL || out == NULL || out_len == NULL ||
-        chain->epoch == 0 || self_user_id == recipient_user_id) {
+        chain->epoch == 0) {
         return ERR_INVALID_ARG;
     }
     if (out_cap < SK_DIST_SEALED_BYTES) {
@@ -232,8 +234,8 @@ ErrCode sk_dist_seal(const E2eeIdentity *self, uint64_t self_user_id, const E2ee
 ErrCode sk_dist_open(const E2eeIdentity *self, uint64_t self_user_id, const E2eePublicBundle *sender,
                      uint64_t sender_user_id, uint64_t channel_id, uint32_t outer_epoch, ByteSlice sealed,
                      SkChain *out_chain) {
-    if (self == NULL || sender == NULL || out_chain == NULL || sealed.ptr == NULL || outer_epoch == 0 ||
-        self_user_id == sender_user_id) {
+    // sender_user_id may be our own id: a key from another of our devices.
+    if (self == NULL || sender == NULL || out_chain == NULL || sealed.ptr == NULL || outer_epoch == 0) {
         return ERR_INVALID_ARG;
     }
     memset(out_chain, 0, sizeof(*out_chain));

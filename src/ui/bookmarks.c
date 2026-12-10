@@ -7,12 +7,6 @@
 
 #define PERSONAL_SYNC_FORMAT_V1 1u
 
-void bookmarks_clear(BookmarkTable *table) {
-    if (table != NULL) {
-        memset(table, 0, sizeof(*table));
-    }
-}
-
 static bool bookmark_status_is_valid(uint8_t raw) {
     return raw <= (uint8_t)BOOKMARK_ARCHIVED;
 }
@@ -72,16 +66,6 @@ bool bookmarks_upsert(BookmarkTable *table, const BookmarkItem *item) {
         return false;
     }
     table->items[table->count++] = *item;
-    return true;
-}
-
-bool bookmarks_set_status(BookmarkTable *table, uint64_t channel_id, uint64_t message_id,
-                          BookmarkStatus status) {
-    BookmarkItem *item = bookmarks_find(table, channel_id, message_id);
-    if (item == NULL || !bookmark_status_is_valid((uint8_t)status)) {
-        return false;
-    }
-    item->status = status;
     return true;
 }
 

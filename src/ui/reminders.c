@@ -9,12 +9,6 @@
 // Table management
 // ===========================================================================
 
-void reminders_clear(ReminderTable *table) {
-    if (table != NULL) {
-        memset(table, 0, sizeof(*table));
-    }
-}
-
 static bool reminder_status_is_valid(uint8_t raw) {
     return raw <= (uint8_t)REMINDER_COMPLETED;
 }
@@ -144,19 +138,6 @@ int64_t reminders_next_fire_wall_ms(const ReminderTable *table) {
         }
     }
     return soonest;
-}
-
-uint32_t reminders_count_due(const ReminderTable *table) {
-    if (table == NULL) {
-        return 0;
-    }
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < table->count; i++) {
-        if (table->items[i].status == REMINDER_DUE) {
-            n++;
-        }
-    }
-    return n;
 }
 
 uint32_t reminders_count_active(const ReminderTable *table) {

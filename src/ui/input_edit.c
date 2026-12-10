@@ -497,14 +497,6 @@ StrSlice input_edit_text(const InputEdit *edit) {
     return str_make(edit->text, edit->len);
 }
 
-StrSlice input_edit_before_cursor(const InputEdit *edit) {
-    return str_make(edit->text, edit->cursor);
-}
-
-StrSlice input_edit_after_cursor(const InputEdit *edit) {
-    return str_make(&edit->text[edit->cursor], edit->len - edit->cursor);
-}
-
 StrSlice input_edit_trimmed(const InputEdit *edit) {
     size_t start = 0;
     size_t end = edit->len;

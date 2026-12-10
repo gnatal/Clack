@@ -213,13 +213,6 @@ ErrCode db_delete_scheduled_draft(DbContext *db, uint64_t scheduled_id) {
     return db_step_write(db, stmt, db_bind_id(stmt, 1, scheduled_id), NULL);
 }
 
-ErrCode db_clear_scheduled_drafts(DbContext *db) {
-    if (db == NULL) {
-        return ERR_INVALID_ARG;
-    }
-    return db_step_write(db, db_stmt(db, DB_STMT_CLEAR_SCHEDULED_DRAFTS), ERR_OK, NULL);
-}
-
 ErrCode db_load_scheduled_drafts(DbContext *db, uint32_t limit, DbScheduledDraftVisitor visit,
                                  void *userdata) {
     if (db == NULL || visit == NULL || limit == 0) {

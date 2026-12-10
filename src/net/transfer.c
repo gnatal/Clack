@@ -19,7 +19,6 @@
 #include "core/log.h"
 #include "net/transport_internal.h"
 
-#define DATA_TX_BUFFER_BYTES   (256u * 1024u)
 #define DATA_RECONNECT_MS      2000
 #define DATA_IDLE_CLOSE_MS     15000
 #define DATA_PROGRESS_EVERY_MS 100

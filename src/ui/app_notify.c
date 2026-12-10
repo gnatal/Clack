@@ -126,10 +126,6 @@ static uint32_t app_notify_hits(const AppState *state, StrSlice body) {
     return mention_hits_self(body, &self);
 }
 
-bool app_notify_mentions_self(const AppState *state, StrSlice body) {
-    return app_notify_hits(state, body) != MENTION_HIT_NONE || keyword_list_matches(&state->notify.keywords, body);
-}
-
 // ===========================================================================
 // Activity
 // ===========================================================================

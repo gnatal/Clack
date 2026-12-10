@@ -9,7 +9,6 @@
 #define MODAL_SUBMIT_ID   "ModalSubmit"
 #define MODAL_CANCEL_ID   "ModalCancel"
 #define MODAL_CLOSE_ID    "ModalClose"         // The X in the corner.
-#define MODAL_ALT_ID      "ModalAlt"           // Unused since the welcome screen (v6); kept for hit ids.
 #define MODAL_SIGN_OUT_ID "ModalSignOut"
 #define MODAL_AVATAR_PICK_ID   "ModalAvatarPick"
 #define MODAL_AVATAR_REMOVE_ID "ModalAvatarRemove"

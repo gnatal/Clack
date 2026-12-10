@@ -1004,7 +1004,6 @@ void app_media_on_net_event(AppState *state, NetEvent *evt);
 void app_media_on_connection_change(AppState *state, bool is_online);
 // Requests thumbnails for the rows just drawn; protects their textures.
 void app_media_after_layout(AppState *state, const FeedLayoutInfo *info);
-void app_media_pick_file(AppState *state);
 void app_media_pick_file_in(AppState *state, bool in_thread);
 void app_media_attach_path(AppState *state, const char *path);
 void app_media_remove_staged(AppState *state, bool in_thread, uint32_t index);
@@ -1170,10 +1169,6 @@ ErrCode app_group_seal_text(AppState *state, const DirChannel *channel, StrSlice
 ErrCode app_group_seal_attachment(AppState *state, const DirChannel *channel, uint64_t parent_id,
                                   bool broadcast, StrSlice text, const Attachment *att,
                                   uint8_t *out_env, size_t out_cap, size_t *out_len);
-// Decrypts one group envelope into `plain`. On failure *out_fallback says
-// what to show instead (never NULL then).
-ErrCode app_group_open(AppState *state, const DirChannel *channel, uint64_t author_id, ByteSlice envelope,
-                       uint8_t *plain, size_t plain_cap, size_t *out_len, const char **out_fallback);
 ErrCode app_group_open_ex(AppState *state, const DirChannel *channel, uint64_t author_id,
                           ProtoMsgKind msg_kind, uint64_t target_message_id, ByteSlice envelope,
                           uint8_t *plain, size_t plain_cap, size_t *out_len, const char **out_fallback);
@@ -1421,8 +1416,6 @@ uint32_t app_notify_unread_activity(const AppState *state);
 void app_notify_open_activity(AppState *state, bool is_open);
 void app_notify_open_activity_item(AppState *state, size_t index);
 void app_notify_mark_all_read(AppState *state);
-// A message's text mentions us (feed highlight).
-bool app_notify_mentions_self(const AppState *state, StrSlice body);
 
 // Part 15 buttons (components/account_views.c): one hit kind carries the
 // action and its parameter (account_action_index).

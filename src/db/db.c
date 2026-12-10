@@ -475,7 +475,6 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "channel_id = excluded.channel_id, deliver_at_ms = excluded.deliver_at_ms, "
         "body = excluded.body;",
     [DB_STMT_DELETE_SCHEDULED_DRAFT] = "DELETE FROM scheduled_drafts WHERE scheduled_id = ?1;",
-    [DB_STMT_CLEAR_SCHEDULED_DRAFTS] = "DELETE FROM scheduled_drafts;",
     [DB_STMT_LOAD_SCHEDULED_DRAFTS] =
         "SELECT scheduled_id, channel_id, deliver_at_ms, body "
         "FROM scheduled_drafts ORDER BY deliver_at_ms ASC LIMIT ?1;",

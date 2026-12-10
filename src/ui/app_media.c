@@ -761,10 +761,6 @@ void app_media_pick_file_in(AppState *state, bool in_thread) {
                            true);
 }
 
-void app_media_pick_file(AppState *state) {
-    app_media_pick_file_in(state, false);
-}
-
 void app_media_pick_emote_file(AppState *state, StrSlice name) {
     if (name.len == 0 || name.len > EMOJI_MAX_NAME_BYTES) {
         return;

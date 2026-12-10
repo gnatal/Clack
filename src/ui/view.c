@@ -283,8 +283,6 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
     } else if (ui_id_is(id, THREADS_VIEW_ITEM_ID)) {
         hit.kind = UI_HIT_THREADS_ITEM;
         hit.index = id.offset;
-    } else if (ui_id_is(id, MODAL_ALT_ID)) {
-        hit.kind = UI_HIT_MODAL_ALT;
     } else if (ui_id_is(id, MODAL_SIGN_OUT_ID)) {
         hit.kind = UI_HIT_SIGN_OUT;
     } else if (ui_id_is(id, MODAL_AVATAR_PICK_ID)) {
@@ -582,7 +580,6 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_ADD_REACTION:
     case UI_HIT_AUTOCOMPLETE:
     case UI_HIT_MODAL_FIELD:
-    case UI_HIT_MODAL_ALT:
     case UI_HIT_PROFILE_OPEN:
     case UI_HIT_AVATAR_PICK:
     case UI_HIT_AVATAR_REMOVE:

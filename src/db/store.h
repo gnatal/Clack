@@ -104,7 +104,6 @@ ErrCode store_set_last_read(Store *store, uint64_t channel_id, uint64_t message_
 ErrCode store_save_session(Store *store, const DbSession *session);
 // Part 5.
 ErrCode store_set_profile(Store *store, const DbProfile *profile);
-ErrCode store_forget_hub_identity(Store *store);
 // Part 9: peer E2EE identity & TOFU pin persistence.
 ErrCode store_set_peer_identity(Store *store, const DbPeerIdentity *peer);
 // self_user_id marks reactions as "mine" in the result.
@@ -118,7 +117,6 @@ ErrCode store_delete_channel(Store *store, uint64_t channel_id);
 ErrCode store_delete_member(Store *store, uint64_t channel_id, uint64_t user_id);
 // The key is copied into the queue and wiped once written.
 ErrCode store_save_sender_key(Store *store, const DbSenderKey *key);
-ErrCode store_delete_sender_keys(Store *store, uint64_t channel_id, uint64_t sender_id);
 // Delivered through store_poll_page as a page with is_search set.
 ErrCode store_request_search(Store *store, uint32_t request_id, StrSlice query, uint32_t limit);
 
@@ -159,7 +157,6 @@ ErrCode store_delete_reminder(Store *store, uint64_t id);
 ErrCode store_clear_reminders(Store *store);
 ErrCode store_upsert_scheduled_draft(Store *store, const DbScheduledDraft *draft);
 ErrCode store_delete_scheduled_draft(Store *store, uint64_t scheduled_id);
-ErrCode store_clear_scheduled_drafts(Store *store);
 ErrCode store_set_personal_sync_version(Store *store, uint64_t version);
 
 // --- Notification settings and the Activity feed (Part 15) ---

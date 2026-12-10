@@ -276,10 +276,6 @@ ErrCode ui_text_set_zoom(UiText *text, float zoom) {
     return ERR_OK;
 }
 
-float ui_text_zoom(const UiText *text) {
-    return text->zoom;
-}
-
 static TTF_Font *ui_text_font(UiText *text, uint16_t font_id) {
     if (font_id >= FONT_ID_COUNT) {
         font_id = FONT_ID_BODY;

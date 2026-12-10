@@ -26,10 +26,7 @@ typedef struct {
 
 // Allocates a power-of-two ring buffer of at least `min_capacity` bytes.
 ErrCode ringbuf_init(RingBuf *rb, size_t min_capacity);
-// Wraps a caller-owned buffer whose capacity must be a power of two.
-ErrCode ringbuf_init_external(RingBuf *rb, uint8_t *buf, size_t capacity);
 void ringbuf_destroy(RingBuf *rb);
-void ringbuf_reset(RingBuf *rb);
 
 size_t ringbuf_readable(const RingBuf *rb);
 size_t ringbuf_writable(const RingBuf *rb);
@@ -48,9 +45,6 @@ bool ringbuf_read(RingBuf *rb, uint8_t *out, size_t len);
 // Advances head by `len` bytes (must be <= ringbuf_readable(rb)).
 void ringbuf_consume(RingBuf *rb, size_t len);
 
-// Contiguous readable span starting at head (up to wrap boundary).
-// Useful for send() or zero-copy frame inspection.
-void ringbuf_read_span(const RingBuf *rb, const uint8_t **out_ptr, size_t *out_len);
 // Returns both readable spans (second span is len 0 when data does not wrap)
 // for single-syscall scatter-gather sendmsg() flushes.
 void ringbuf_read_spans(const RingBuf *rb, const uint8_t **p1, size_t *l1, const uint8_t **p2,

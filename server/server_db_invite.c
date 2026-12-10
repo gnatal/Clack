@@ -188,21 +188,6 @@ ErrCode sdb_visit_invites(ServerDb *db, uint64_t creator_id, uint64_t after_id, 
     return err;
 }
 
-ErrCode sdb_count_users(ServerDb *db, uint64_t *out_count) {
-    if (db == NULL || out_count == NULL) {
-        return ERR_INVALID_ARG;
-    }
-    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_COUNT_USERS);
-    ErrCode err = ERR_DB;
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
-        sqlite3_int64 n = sqlite3_column_int64(stmt, 0);
-        *out_count = (n > 0) ? (uint64_t)n : 0u;
-        err = ERR_OK;
-    }
-    sqlite3_reset(stmt);
-    return err;
-}
-
 ErrCode sdb_blob_totals(ServerDb *db, uint64_t *out_files, uint64_t *out_bytes) {
     if (db == NULL || out_files == NULL || out_bytes == NULL) {
         return ERR_INVALID_ARG;

@@ -262,6 +262,26 @@ static void test_distribution_epoch_binding(void) {
     sk_chain_wipe(&chain);
 }
 
+// Part 15: an epoch sealed to our own identity opens on our other devices
+// (same identity) and on no one else's.
+static void test_distribution_to_self(void) {
+    SkChain chain;
+    CHECK(sk_chain_generate(&chain) == ERR_OK);
+    uint8_t sealed[SK_DIST_SEALED_BYTES];
+    size_t sealed_len = 0;
+    CHECK(sk_dist_seal(&g_alice, ALICE, &g_alice.pub, ALICE, CHANNEL, &chain, sealed, sizeof(sealed), &sealed_len) ==
+          ERR_OK);
+    SkChain out = {0};
+    CHECK(sk_dist_open(&g_alice, ALICE, &g_alice.pub, ALICE, CHANNEL, chain.epoch, bytes_make(sealed, sealed_len),
+                       &out) == ERR_OK);
+    CHECK(out.epoch == chain.epoch && out.iteration == chain.iteration);
+    CHECK(memcmp(out.chain_key, chain.chain_key, SK_CHAIN_KEY_BYTES) == 0);
+    CHECK(sk_dist_open(&g_bob, BOB, &g_alice.pub, ALICE, CHANNEL, chain.epoch, bytes_make(sealed, sealed_len),
+                       &out) != ERR_OK);
+    sk_chain_wipe(&out);
+    sk_chain_wipe(&chain);
+}
+
 static void test_peek(void) {
     SkChain chain;
     CHECK(sk_chain_generate(&chain) == ERR_OK);
@@ -290,6 +310,7 @@ int main(void) {
     RUN_TEST(test_max_forward_skip);
     RUN_TEST(test_tamper_and_forgery);
     RUN_TEST(test_distribution_epoch_binding);
+    RUN_TEST(test_distribution_to_self);
     RUN_TEST(test_peek);
     e2ee_identity_wipe(&g_alice);
     e2ee_identity_wipe(&g_bob);

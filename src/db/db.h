@@ -379,7 +379,6 @@ ErrCode db_load_reminders(DbContext *db, uint32_t limit, DbReminderVisitor visit
 
 ErrCode db_upsert_scheduled_draft(DbContext *db, const DbScheduledDraft *d);
 ErrCode db_delete_scheduled_draft(DbContext *db, uint64_t scheduled_id);
-ErrCode db_clear_scheduled_drafts(DbContext *db);
 ErrCode db_load_scheduled_drafts(DbContext *db, uint32_t limit, DbScheduledDraftVisitor visit,
                                  void *userdata);
 

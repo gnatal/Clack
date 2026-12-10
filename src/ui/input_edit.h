@@ -83,8 +83,6 @@ size_t input_edit_line_count(const InputEdit *edit);
 void input_edit_line_col(const InputEdit *edit, size_t *out_line, size_t *out_col);
 
 StrSlice input_edit_text(const InputEdit *edit);
-StrSlice input_edit_before_cursor(const InputEdit *edit);
-StrSlice input_edit_after_cursor(const InputEdit *edit);
 // The text with surrounding whitespace (spaces/newlines) removed.
 StrSlice input_edit_trimmed(const InputEdit *edit);
 

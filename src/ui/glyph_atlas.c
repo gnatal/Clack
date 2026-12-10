@@ -165,10 +165,6 @@ void glyph_atlas_destroy(GlyphAtlas **atlas) {
     *atlas = NULL;
 }
 
-bool glyph_atlas_has_font(const GlyphAtlas *atlas) {
-    return atlas != NULL && (atlas->font != NULL || (!atlas->emoji_font_tried && atlas->emoji_font_path != NULL));
-}
-
 static TTF_Font *glyph_ensure_emoji_font(GlyphAtlas *atlas) {
     if (atlas->font != NULL) {
         return atlas->font;

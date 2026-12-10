@@ -501,12 +501,6 @@ ErrCode app_group_open_ex(AppState *state, const DirChannel *channel, uint64_t a
     return ERR_OK;
 }
 
-ErrCode app_group_open(AppState *state, const DirChannel *channel, uint64_t author_id, ByteSlice envelope,
-                       uint8_t *plain, size_t plain_cap, size_t *out_len, const char **out_fallback) {
-    return app_group_open_ex(state, channel, author_id, PROTO_MSG_POST, 0, envelope, plain, plain_cap,
-                             out_len, out_fallback);
-}
-
 void app_group_on_sender_key(AppState *state, const NetEvent *evt) {
     uint64_t channel_id = evt->data.sender_key.channel_id;
     uint64_t sender_id = evt->data.sender_key.sender_id;

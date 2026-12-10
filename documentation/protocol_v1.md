@@ -17,7 +17,7 @@ Every message on the wire, including the handshake, is a frame:
 
 | Offset | Size | Field     | Rules                                         |
 | -----: | ---: | --------- | --------------------------------------------- |
-|      0 |    4 | `length`  | `1 ≤ length ≤ 65536` (`PROTO_MAX_FRAME_BYTES`) |
+|      0 |    4 | `length`  | `1 ≤ length ≤ 65536` (`CLACK_MAX_FRAME_SIZE`) |
 |      4 |  `length` | `payload` | Meaning depends on the connection state |
 
 * The length is validated as soon as its 4 bytes arrive. `0` gives

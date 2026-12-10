@@ -931,7 +931,6 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_MODAL_BACKDROP: app_modal_close(state); break;
     case UI_HIT_MODAL_PANEL:    break;
     case UI_HIT_MODAL_FIELD:    app_modal_focus(state, hit->index); break;
-    case UI_HIT_MODAL_ALT:      break;
     case UI_HIT_AUTH_MODE:
         if (state->modal == MODAL_SIGN_IN && hit->index <= (uint32_t)AUTH_MODE_RESET) {
             app_auth_set_mode(state, (AuthMode)hit->index);
