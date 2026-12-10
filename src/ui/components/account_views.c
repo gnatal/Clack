@@ -7,6 +7,7 @@
 #include "ui/clay_util.h"
 #include "ui/components/avatar.h"
 #include "ui/components/input_bar.h"
+#include "ui/components/side_panel.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
@@ -591,30 +592,9 @@ void account_activity_view(const AppState *state, Arena *frame) {
 }
 
 void account_sidebar_activity_row(const AppState *state, Arena *frame) {
-    bool is_open = state->notify.is_activity_open;
     uint32_t unread = app_notify_unread_activity(state);
     Clay_ElementId id = CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(ACCT_ACT_ACTIVITY_TOGGLE, 0));
-    CLAY({
-        .id = id,
-        .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)}, .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
-                   .childGap = 8, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-        .backgroundColor = is_open ? THEME_ROW_ACTIVE : (Clay_PointerOver(id) ? THEME_ROW_HOVER : THEME_SIDEBAR),
-        .cornerRadius = CLAY_CORNER_RADIUS(6),
-    }) {
-        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
-            CLAY_TEXT(CLAY_STRING("Activity"), CLAY_TEXT_CONFIG({
-                .fontId = (is_open || unread > 0) ? FONT_ID_BOLD : FONT_ID_BODY,
-                .fontSize = FONT_SIZE_BODY,
-                .textColor = is_open ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
-            }));
-        }
-        if (unread > 0) {
-            CLAY({.layout = {.padding = {6, 6, 1, 1}}, .backgroundColor = THEME_BADGE,
-                  .cornerRadius = CLAY_CORNER_RADIUS(8)}) {
-                av_text(ui_frame_format(frame, "%u", unread), FONT_ID_SMALL_BOLD, THEME_TEXT_ON_ACCENT);
-            }
-        }
-    }
+    side_panel_nav_row(id, UI_ICON_BELL, "Activity", state->notify.is_activity_open, unread > 0, unread, frame);
 }
 
 void account_header_notify_button(const AppState *state, const DirChannel *channel) {

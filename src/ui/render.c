@@ -729,6 +729,62 @@ static void render_icon_more_vertical(SDL_Renderer *renderer, SDL_FRect r, Clay_
     }
 }
 
+// Outline through points given as fractions of `r`. Each corner gets a
+// round dot as wide as the line so thick segments join without notches.
+static void render_polyline(SDL_Renderer *renderer, SDL_FRect r, const SDL_FPoint *pts, int count, bool is_closed,
+                            float t, Clay_Color color) {
+    SDL_FColor fc = render_fcolor(color);
+    for (int i = 0; i < count; i++) {
+        SDL_FPoint a = {r.x + r.w * pts[i].x, r.y + r.h * pts[i].y};
+        render_rounded_rect(renderer, (SDL_FRect){a.x - t * 0.5f, a.y - t * 0.5f, t, t}, t * 0.5f, color);
+        bool has_next = (i + 1 < count) || is_closed;
+        if (has_next) {
+            int j = (i + 1) % count;
+            SDL_FPoint b = {r.x + r.w * pts[j].x, r.y + r.h * pts[j].y};
+            render_thick_line(renderer, a, b, t, fc);
+        }
+    }
+}
+
+static void render_icon_bell(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
+    float t = SDL_max(1.4f, r.w * 0.085f);
+    float cx = r.x + r.w * 0.5f;
+    render_arc(renderer, cx, r.y + r.h * 0.42f, r.w * 0.26f, SDL_PI_F, 2.0f * SDL_PI_F, t, 10, fc);
+    static const SDL_FPoint body[4] = {{0.24f, 0.42f}, {0.20f, 0.72f}, {0.80f, 0.72f}, {0.76f, 0.42f}};
+    render_polyline(renderer, r, body, 4, false, t, color);
+    float clapper = SDL_max(2.0f, r.w * 0.16f);
+    render_rounded_rect(renderer, (SDL_FRect){cx - clapper * 0.5f, r.y + r.h * 0.78f, clapper, clapper},
+                        clapper * 0.5f, color);
+}
+
+static void render_icon_bookmark(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
+    float t = SDL_max(1.4f, r.w * 0.085f);
+    static const SDL_FPoint ribbon[5] = {
+        {0.28f, 0.14f}, {0.72f, 0.14f}, {0.72f, 0.86f}, {0.50f, 0.66f}, {0.28f, 0.86f},
+    };
+    render_polyline(renderer, r, ribbon, 5, true, t, color);
+}
+
+static void render_icon_unreads(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
+    float t = SDL_max(1.4f, r.w * 0.085f);
+    float dot = SDL_max(2.2f, r.w * 0.15f);
+    for (int i = 0; i < 3; i++) {
+        float cy = r.y + r.h * (0.26f + 0.24f * (float)i);
+        render_rounded_rect(renderer, (SDL_FRect){r.x + r.w * 0.18f - dot * 0.5f, cy - dot * 0.5f, dot, dot},
+                            dot * 0.5f, color);
+        render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.38f, cy}, (SDL_FPoint){r.x + r.w * 0.86f, cy}, t, fc);
+    }
+}
+
+// Outline of a paper plane with its centre fold.
+static void render_icon_plane(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
+    float t = SDL_max(1.4f, r.w * 0.085f);
+    static const SDL_FPoint outline[4] = {{0.12f, 0.16f}, {0.88f, 0.50f}, {0.12f, 0.84f}, {0.26f, 0.50f}};
+    static const SDL_FPoint fold[2] = {{0.26f, 0.50f}, {0.88f, 0.50f}};
+    render_polyline(renderer, r, outline, 4, true, t, color);
+    render_polyline(renderer, r, fold, 2, false, t, color);
+}
+
 static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     glyph_atlas_flush(ctx->atlas);
     Clay_Color color = custom->data.icon.color;
@@ -750,6 +806,10 @@ static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     case UI_ICON_THREAD:        render_icon_thread(ctx->renderer, box, color, fc); break;
     case UI_ICON_FORWARD:       render_icon_forward(ctx->renderer, box, fc); break;
     case UI_ICON_MORE_VERTICAL: render_icon_more_vertical(ctx->renderer, box, color); break;
+    case UI_ICON_BELL:          render_icon_bell(ctx->renderer, box, color, fc); break;
+    case UI_ICON_BOOKMARK:      render_icon_bookmark(ctx->renderer, box, color); break;
+    case UI_ICON_UNREADS:       render_icon_unreads(ctx->renderer, box, color, fc); break;
+    case UI_ICON_PLANE:         render_icon_plane(ctx->renderer, box, color); break;
     }
 }
 

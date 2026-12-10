@@ -2,6 +2,8 @@
 
 #include "ui/components/account_views.h"
 #include "ui/components/avatar.h"
+#include "ui/components/icon.h"
+#include "ui/view.h"
 #include "ui/theme.h"
 
 static void side_panel_dot(Clay_Color color, float size) {
@@ -107,6 +109,52 @@ void side_panel_avatar(const AppState *state, const DirUser *user, Clay_Color ri
                                             .parent = CLAY_ATTACH_POINT_RIGHT_BOTTOM},
                            .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH}}) {
             side_panel_dot(account_presence_color(user->presence), 7.0f);
+        }
+    }
+}
+
+static void side_panel_badge(uint32_t count, Arena *frame) {
+    StrSlice text = (count > 99u) ? str_from_cstr("99+") : ui_frame_format(frame, "%u", count);
+    CLAY({
+        .layout = {.padding = {7, 7, 1, 1}},
+        .backgroundColor = THEME_BADGE,
+        .cornerRadius = CLAY_CORNER_RADIUS(8),
+    }) {
+        side_panel_small_text(text, THEME_TEXT_ON_ACCENT);
+    }
+}
+
+void side_panel_nav_row(Clay_ElementId id, UiIconKind icon, const char *label, bool is_active, bool is_bold,
+                        uint32_t badge, Arena *frame) {
+    Clay_Color background = THEME_SIDEBAR;
+    if (is_active) {
+        background = THEME_ROW_ACTIVE;
+    } else if (Clay_PointerOver(id)) {
+        background = THEME_ROW_HOVER;
+    }
+    Clay_Color fg = is_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT;
+    CLAY({
+        .id = id,
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
+            .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
+            .childGap = 10,
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = background,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        icon_view(icon, 16.0f, is_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT_DIM, frame);
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}, .clip = {.horizontal = true}}) {
+            CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
+                .fontId = (is_active || is_bold) ? FONT_ID_BOLD : FONT_ID_BODY,
+                .fontSize = FONT_SIZE_BODY,
+                .textColor = fg,
+                .wrapMode = CLAY_TEXT_WRAP_NONE,
+            }));
+        }
+        if (badge > 0u) {
+            side_panel_badge(badge, frame);
         }
     }
 }

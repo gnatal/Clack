@@ -53,6 +53,10 @@ typedef enum {
     UI_ICON_THREAD,        // Speech bubble with two text lines.
     UI_ICON_FORWARD,       // Arrow curving up and to the right.
     UI_ICON_MORE_VERTICAL, // Three stacked dots (overflow menu).
+    UI_ICON_BELL,          // Bell outline (Activity).
+    UI_ICON_BOOKMARK,      // Bookmark ribbon outline (Later / saved).
+    UI_ICON_UNREADS,       // Bulleted list (All Unreads).
+    UI_ICON_PLANE,         // Paper plane outline (Scheduled / sent).
 } UiIconKind;
 
 typedef struct {

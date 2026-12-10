@@ -133,32 +133,23 @@ static void sidebar_rows(const AppState *state, bool is_dm, Arena *frame) {
 
 // Part 14A: "All Unreads" toggles the unread-only filter; its badge is the total.
 static void sidebar_unreads_row(const AppState *state, Arena *frame) {
-    bool is_on = state->prod.is_unreads_filter;
-    Clay_Color bg = is_on ? THEME_ROW_ACTIVE
-                          : (Clay_PointerOver(CLAY_ID(SIDEBAR_UNREADS_ID)) ? THEME_ROW_HOVER : THEME_SIDEBAR);
     uint32_t total = app_unread_total(state);
-    CLAY({
-        .id = CLAY_ID(SIDEBAR_UNREADS_ID),
-        .layout = {
-            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
-            .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
-            .childGap = 8,
-            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
-        },
-        .backgroundColor = bg,
-        .cornerRadius = CLAY_CORNER_RADIUS(6),
-    }) {
-        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
-            CLAY_TEXT(CLAY_STRING("All Unreads"), CLAY_TEXT_CONFIG({
-                .fontId = (is_on || total > 0) ? FONT_ID_BOLD : FONT_ID_BODY,
-                .fontSize = FONT_SIZE_BODY,
-                .textColor = is_on ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
-            }));
-        }
-        if (total > 0) {
-            sidebar_badge(total, frame);
-        }
+    side_panel_nav_row(CLAY_ID(SIDEBAR_UNREADS_ID), UI_ICON_UNREADS, "All Unreads", state->prod.is_unreads_filter,
+                       total > 0, total, frame);
+}
+
+// Part 14B: Later (bookmarks + active reminders) and Scheduled messages.
+static void sidebar_later_rows(const AppState *state, Arena *frame) {
+    if (state->prod.b == NULL) {
+        return;
     }
+    uint32_t later_cnt = bookmarks_count_by_status(&state->prod.b->bookmarks, BOOKMARK_IN_PROGRESS) +
+                         reminders_count_active(&state->prod.b->reminders);
+    side_panel_nav_row(CLAY_ID(SIDEBAR_LATER_ID), UI_ICON_BOOKMARK, "Later", state->prod.b->is_later_view_open,
+                       later_cnt > 0, later_cnt, frame);
+    uint32_t sched_cnt = (uint32_t)state->prod.b->scheduled_count;
+    side_panel_nav_row(CLAY_ID(SIDEBAR_SCHEDULED_ID), UI_ICON_PLANE, "Scheduled",
+                       state->prod.b->is_scheduled_view_open, false, sched_cnt, frame);
 }
 
 static void sidebar_hint(StrSlice text) {
@@ -192,91 +183,12 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
         },
         .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()},
     }) {
-        // Part 12: Threads inbox navigation row
-        bool threads_active = state->threads_view.is_active;
-        Clay_Color th_bg = threads_active ? THEME_ROW_ACTIVE
-                                          : (Clay_PointerOver(CLAY_ID(SIDEBAR_THREADS_ID))
-                                                 ? THEME_ROW_HOVER
-                                                 : THEME_SIDEBAR);
-        CLAY({
-            .id = CLAY_ID(SIDEBAR_THREADS_ID),
-            .layout = {
-                .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
-                .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
-                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
-            },
-            .backgroundColor = th_bg,
-            .cornerRadius = CLAY_CORNER_RADIUS(6),
-        }) {
-            CLAY_TEXT(CLAY_STRING("Threads"), CLAY_TEXT_CONFIG({
-                .fontId = threads_active ? FONT_ID_BOLD : FONT_ID_BODY,
-                .fontSize = FONT_SIZE_BODY,
-                .textColor = threads_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
-            }));
-        }
-        account_sidebar_activity_row(state, frame);  // Part 15: mentions and keywords.
+        // Part 12: Threads inbox; Part 15: Activity (mentions and keywords).
+        side_panel_nav_row(CLAY_ID(SIDEBAR_THREADS_ID), UI_ICON_THREAD, "Threads", state->threads_view.is_active,
+                           false, 0, frame);
+        account_sidebar_activity_row(state, frame);
         sidebar_unreads_row(state, frame);
-        if (state->prod.b != NULL) {
-            bool later_on = state->prod.b->is_later_view_open;
-            uint32_t later_cnt =
-                bookmarks_count_by_status(&state->prod.b->bookmarks, BOOKMARK_IN_PROGRESS) +
-                reminders_count_active(&state->prod.b->reminders);
-            Clay_Color l_bg = later_on
-                                  ? THEME_ROW_ACTIVE
-                                  : (Clay_PointerOver(CLAY_ID(SIDEBAR_LATER_ID)) ? THEME_ROW_HOVER
-                                                                                : THEME_SIDEBAR);
-            CLAY({
-                .id = CLAY_ID(SIDEBAR_LATER_ID),
-                .layout = {
-                    .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
-                    .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
-                    .childGap = 8,
-                    .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
-                },
-                .backgroundColor = l_bg,
-                .cornerRadius = CLAY_CORNER_RADIUS(6),
-            }) {
-                CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
-                    CLAY_TEXT(CLAY_STRING("Later"), CLAY_TEXT_CONFIG({
-                        .fontId = (later_on || later_cnt > 0) ? FONT_ID_BOLD : FONT_ID_BODY,
-                        .fontSize = FONT_SIZE_BODY,
-                        .textColor = later_on ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
-                    }));
-                }
-                if (later_cnt > 0) {
-                    sidebar_badge(later_cnt, frame);
-                }
-            }
-
-            bool sched_on = state->prod.b->is_scheduled_view_open;
-            uint32_t sched_cnt = (uint32_t)state->prod.b->scheduled_count;
-            Clay_Color s_bg = sched_on
-                                  ? THEME_ROW_ACTIVE
-                                  : (Clay_PointerOver(CLAY_ID(SIDEBAR_SCHEDULED_ID)) ? THEME_ROW_HOVER
-                                                                                    : THEME_SIDEBAR);
-            CLAY({
-                .id = CLAY_ID(SIDEBAR_SCHEDULED_ID),
-                .layout = {
-                    .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
-                    .padding = {THEME_PAD_M, THEME_PAD_S, 0, 0},
-                    .childGap = 8,
-                    .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
-                },
-                .backgroundColor = s_bg,
-                .cornerRadius = CLAY_CORNER_RADIUS(6),
-            }) {
-                CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
-                    CLAY_TEXT(CLAY_STRING("Scheduled"), CLAY_TEXT_CONFIG({
-                        .fontId = sched_on ? FONT_ID_BOLD : FONT_ID_BODY,
-                        .fontSize = FONT_SIZE_BODY,
-                        .textColor = sched_on ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
-                    }));
-                }
-                if (sched_cnt > 0) {
-                    sidebar_badge(sched_cnt, frame);
-                }
-            }
-        }
+        sidebar_later_rows(state, frame);
         if (state->prod.is_unreads_filter && app_unread_total(state) == 0) {
             sidebar_hint(str_from_cstr("You're all caught up."));
         }

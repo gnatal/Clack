@@ -9,6 +9,7 @@
 #include "core/str.h"
 #include "ui/app.h"
 #include "ui/clay_util.h"
+#include "ui/render.h"
 
 // Header bar, as tall as the channel header so their dividers line up:
 // a bold title and, under it, a coloured dot with a dim subtitle.
@@ -25,5 +26,10 @@ float side_panel_avatar_size(const AppState *state);
 // The user's avatar with their presence dot cut into its bottom-right
 // corner; `ring` must be the row's background colour.
 void side_panel_avatar(const AppState *state, const DirUser *user, Clay_Color ring, Arena *frame);
+
+// A navigation row (Threads, Activity, Later...): icon, label, and a red
+// count badge when `badge` > 0. `id` is used for hit testing.
+void side_panel_nav_row(Clay_ElementId id, UiIconKind icon, const char *label, bool is_active, bool is_bold,
+                        uint32_t badge, Arena *frame);
 
 #endif
