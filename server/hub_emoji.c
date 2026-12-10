@@ -88,7 +88,8 @@ void hub_boot_emotes(Hub *hub, HubConn *conn) {
         conn->boot_i++;
     }
     if (conn->boot_i >= hub->emote_count) {
-        conn->boot_phase = BOOT_DONE;
+        conn->boot_phase = BOOT_USER_GROUPS;
+        conn->boot_i = 0;
     }
 }
 

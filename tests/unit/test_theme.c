@@ -214,7 +214,7 @@ static void test_prefs_round_trip(void) {
     p.density = UI_DENSITY_COMPACT;
     p.reduced_motion = true;
 
-    char buf[512];
+    char buf[PREFS_MAX_BYTES];
     size_t len = 0;
     CHECK(ui_prefs_format(&p, buf, sizeof(buf), &len) == ERR_OK);
 

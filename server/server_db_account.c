@@ -61,6 +61,12 @@ void sdb_read_user_profile(sqlite3_stmt *stmt, SdbUser *user) {
             memset(&user->e2ee_key, 0, sizeof(user->e2ee_key));
         }
     }
+    // Part 15: the extras blob is checked by the hub like wire input.
+    const void *extras = sqlite3_column_blob(stmt, 15);
+    int extras_len = sqlite3_column_bytes(stmt, 15);
+    user->profile_extras = (extras != NULL && extras_len > 0) ? bytes_make(extras, (size_t)extras_len)
+                                                              : bytes_make(NULL, 0);
+    user->is_deactivated = sqlite3_column_type(stmt, 16) != SQLITE_NULL;
 }
 
 ErrCode sdb_set_user_e2ee_key(ServerDb *db, uint64_t user_id, const E2eePublicBundle *bundle) {

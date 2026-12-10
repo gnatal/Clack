@@ -12,6 +12,9 @@
 #include "core/ringbuf.h"
 #include "core/str.h"
 
+// Wire protocol v14 (Part 15) adds presence (away / do not disturb), rich
+// profiles, user groups, password change, account deletion, TOTP 2FA,
+// encrypted key backup and device linking (documentation/protocol_v14.md).
 // Wire protocol v13 (Part 14A) adds channel pins, ephemeral typing
 // indicators and read cursors (documentation/protocol_v13.md).
 // Wire protocol v12 (Part 13) adds workspace metadata, invite links and an
@@ -25,7 +28,7 @@
 // Frame headers are little-endian via explicit alignment-safe readers; packet
 // bodies preserve big-endian encoding.
 
-#define PROTO_VERSION              13u
+#define PROTO_VERSION              14u
 #define PROTO_RELAY_TOKEN_BYTES    16u
 #define PROTO_FRAME_HEADER_BYTES   24u
 #define PROTO_MAX_E2EE_BYTES       16384u
@@ -74,6 +77,14 @@ typedef struct {
 // Scheduled messages & personal bookmark/reminder sync (v13, Part 14B).
 #define PROTO_MAX_SCHEDULED_AHEAD_MS  (366ll * 24ll * 60ll * 60ll * 1000ll)
 #define PROTO_MAX_BOOKMARK_BLOB_BYTES 32000u
+// Part 15 (v14): user groups, TOTP, key backup and device linking.
+#define PROTO_MAX_GROUP_MEMBERS       256u
+#define PROTO_TOTP_SECRET_BYTES       20u   // RFC 4226 recommends 160 bits.
+#define PROTO_TOTP_RECOVERY_CODES     8u    // Each RESET_CODE_CHARS symbols (100 bits).
+#define PROTO_TOTP_MAX_CODE           99999999u  // At most 8 digits.
+#define PROTO_MAX_KEY_BACKUP_BYTES    1024u
+#define PROTO_MAX_DEVICE_LINK_BYTES   512u
+#define PROTO_DEVICE_LINK_KEY_BYTES   32u
 // User names and channel names share this cap.
 #define PROTO_MAX_NAME_BYTES       32u
 #define PROTO_KEY_BYTES            32u
@@ -146,6 +157,17 @@ typedef enum {
     PACKET_SCHEDULED_CANCEL   = 0x20, // Cancel a pending scheduled message (v13, Part 14B).
     PACKET_SCHEDULED_LIST     = 0x21, // List your pending scheduled messages (v13, Part 14B).
     PACKET_BOOKMARK_SYNC      = 0x22, // Bidirectional encrypted personal Later/Reminders blob (v13, Part 14B).
+    // Part 15 (v14). Every one from CHANGE_PASSWORD on travels both ways:
+    // the server->client form is the answer (or, for TOTP_VERIFY, the
+    // challenge, and for DEVICE_LINK the relay).
+    PACKET_SET_PRESENCE       = 0x23, // Manual away / active / do-not-disturb.
+    PACKET_USER_GROUP_SET     = 0x24, // Create, replace or delete an @group.
+    PACKET_CHANGE_PASSWORD    = 0x25, // Old + new password; answered with a new token.
+    PACKET_DELETE_ACCOUNT     = 0x26, // Deactivate your account (password re-entry).
+    PACKET_TOTP               = 0x27, // Enroll, confirm or disable TOTP two-factor auth.
+    PACKET_TOTP_VERIFY        = 0x28, // Second factor during sign-in (before WELCOME).
+    PACKET_KEY_BACKUP         = 0x29, // Store / fetch / delete the sealed identity backup.
+    PACKET_DEVICE_LINK        = 0x2A, // SAS device pairing, relayed between your devices.
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -176,7 +198,56 @@ typedef enum {
     PACKET_PIN_UPDATE      = 0x5B,  // A message was pinned or unpinned (bootstrap and live) (v13).
     PACKET_SCHEDULED_ITEM  = 0x5C,  // Metadata for a scheduled message (pending/delivered/cancelled) (v13, Part 14B).
     PACKET_SCHEDULED_LIST_DONE = 0x5D, // End of a SCHEDULED_LIST answer (v13, Part 14B).
+    PACKET_USER_GROUP      = 0x5E,  // An @group's name and members (bootstrap and live) (v14).
 } PacketType;
+
+// Presence (v14). Values are part of the wire format. OFFLINE is only ever
+// sent by the hub: a client sets ONLINE, AWAY or DND.
+typedef enum {
+    PROTO_PRESENCE_OFFLINE = 0,
+    PROTO_PRESENCE_ONLINE  = 1,
+    PROTO_PRESENCE_AWAY    = 2,
+    PROTO_PRESENCE_DND     = 3,
+} ProtoPresence;
+
+// USER flags (v14).
+typedef enum {
+    PROTO_USER_DEACTIVATED = 0x01u,  // The account was deleted; its name stays reserved.
+} ProtoUserFlags;
+
+// WELCOME account flags (v14): what this account already has on the hub.
+typedef enum {
+    PROTO_ACCOUNT_HAS_IDENTITY   = 0x01u,  // An E2EE identity is published (link, do not replace).
+    PROTO_ACCOUNT_TOTP_ENABLED   = 0x02u,
+    PROTO_ACCOUNT_HAS_KEY_BACKUP = 0x04u,
+} ProtoAccountFlags;
+
+typedef enum {
+    PROTO_TOTP_BEGIN   = 0,  // Password -> a fresh pending secret.
+    PROTO_TOTP_CONFIRM = 1,  // First code from the authenticator -> enabled + recovery codes.
+    PROTO_TOTP_DISABLE = 2,  // Password + a current code -> disabled.
+} ProtoTotpAction;
+
+typedef enum {
+    PROTO_TOTP_STATE_PENDING  = 0,  // Carries the secret to show as a QR code.
+    PROTO_TOTP_STATE_ENABLED  = 1,  // Carries the one-time recovery codes.
+    PROTO_TOTP_STATE_DISABLED = 2,
+} ProtoTotpState;
+
+typedef enum {
+    PROTO_KEY_BACKUP_PUT    = 0,
+    PROTO_KEY_BACKUP_GET    = 1,
+    PROTO_KEY_BACKUP_DELETE = 2,
+} ProtoKeyBackupOp;
+
+// SAS device pairing steps (documentation/protocol_v14.md section 6).
+typedef enum {
+    PROTO_LINK_REQUEST = 1,  // New device: commitment H(pk_new).
+    PROTO_LINK_OFFER   = 2,  // Existing device: pk_old.
+    PROTO_LINK_REVEAL  = 3,  // New device: pk_new.
+    PROTO_LINK_PAYLOAD = 4,  // Existing device: identity sealed under the SAS key.
+    PROTO_LINK_CANCEL  = 5,
+} ProtoDeviceLinkStep;
 
 // Status values carried by PACKET_SCHEDULED_ITEM (v13, Part 14B).
 typedef enum {
@@ -200,6 +271,7 @@ typedef enum {
     PROTO_FEATURE_CALLS   = 0x02u,
     PROTO_FEATURE_TLS     = 0x04u,  // The hub also listens with native TLS 1.3.
     PROTO_FEATURE_INVITES = 0x08u,  // Members may create invite links in-app.
+    PROTO_FEATURE_TOTP    = 0x10u,  // v14: the hub can verify TOTP codes (2FA).
 } ProtoFeature;
 
 // Why a call ended. Values are part of the wire format.
@@ -292,6 +364,7 @@ typedef struct {
             StrSlice display_name;  // profile_display_name_is_valid; may be empty.
             StrSlice status;
             StrSlice bio;
+            ProfileExtras extras;   // v14.
         } set_profile;
         struct {
             bool has_avatar;  // false: remove the avatar.
@@ -305,6 +378,7 @@ typedef struct {
             StrSlice status;
             StrSlice bio;
             AvatarPair avatar;
+            ProfileExtras extras;   // v14.
         } profile;
         struct {
             StrSlice name;
@@ -354,10 +428,12 @@ typedef struct {
             uint64_t user_id;
             bool has_token;  // After a LOGIN or REGISTER: the new session token.
             uint8_t token[PROTO_TOKEN_BYTES];
+            uint8_t account_flags;  // v14: ProtoAccountFlags.
         } welcome;
         struct {
             uint64_t user_id;
-            bool is_online;
+            ProtoPresence presence;  // v14 (was a bool).
+            bool is_deactivated;     // v14.
             StrSlice name;
         } user;
         struct {
@@ -576,6 +652,9 @@ typedef struct {
             StrSlice server_version;  // proto_server_version_is_valid.
             ProtoRegistration registration;
             uint32_t features;        // ProtoFeature bits.
+            // v14: admin-defined profile field labels (profile_field_label_is_valid).
+            uint8_t profile_field_count;
+            StrSlice profile_fields[PROFILE_MAX_CUSTOM_FIELDS];
         } workspace_info;
         struct {
             uint64_t invite_id;
@@ -645,6 +724,64 @@ typedef struct {
             int64_t updated_at_ms;   // Server->client only (hub clock).
             ByteSlice blob;          // 1..PROTO_MAX_BOOKMARK_BLOB_BYTES opaque ciphertext.
         } bookmark_sync;
+        // Part 15 (v14).
+        struct {
+            ProtoPresence presence;  // ONLINE, AWAY or DND.
+        } set_presence;
+        struct {
+            uint64_t group_id;       // 0 = create.
+            bool is_delete;          // Then name and members are empty.
+            StrSlice name;           // proto_group_name_is_valid.
+            // count * 8 bytes of big-endian user ids, strictly increasing
+            // (read with proto_ids_at). 1..PROTO_MAX_GROUP_MEMBERS ids.
+            ByteSlice member_ids;
+        } user_group_set;
+        struct {
+            uint64_t group_id;
+            uint64_t creator_id;
+            StrSlice name;
+            bool is_deleted;         // Then member_ids is empty.
+            ByteSlice member_ids;    // As in user_group_set.
+        } user_group;
+        struct {
+            bool is_from_server;
+            StrSlice old_password;   // To server. SECRET.
+            StrSlice new_password;   // To server. SECRET.
+            uint8_t token[PROTO_TOKEN_BYTES];  // To client: the new session. SECRET.
+        } change_password;
+        struct {
+            bool is_from_server;     // To client: done; the hub closes the link next.
+            StrSlice password;       // To server. SECRET.
+        } delete_account;
+        struct {
+            bool is_from_server;
+            ProtoTotpAction action;  // To server.
+            StrSlice password;       // To server: BEGIN and DISABLE. SECRET.
+            uint32_t code;           // To server: CONFIRM and DISABLE.
+            ProtoTotpState state;    // To client.
+            uint8_t secret[PROTO_TOTP_SECRET_BYTES];  // To client, PENDING. SECRET.
+            uint8_t recovery_count;  // To client, ENABLED: 0..PROTO_TOTP_RECOVERY_CODES.
+            char recovery_codes[PROTO_TOTP_RECOVERY_CODES][RESET_CODE_CHARS];  // SECRET.
+        } totp;
+        struct {
+            bool is_from_server;
+            bool is_retry;           // To client: the last code was wrong.
+            bool is_recovery;        // To server: a recovery code instead of a TOTP code.
+            uint32_t code;
+            char recovery_code[RESET_CODE_CHARS];  // Canonical. SECRET.
+        } totp_verify;
+        struct {
+            bool is_from_server;
+            ProtoKeyBackupOp op;     // To server.
+            bool has_backup;         // To client.
+            int64_t updated_at_ms;   // To client (hub clock).
+            ByteSlice blob;          // PUT and a client answer with has_backup: opaque.
+        } key_backup;
+        struct {
+            uint64_t link_id;        // Random, chosen by the new device.
+            ProtoDeviceLinkStep step;
+            ByteSlice data;          // Step-specific size (see protocol_v14.md).
+        } device_link;
     } data;
 } Packet;
 
@@ -711,6 +848,20 @@ bool proto_caption_is_valid(StrSlice text);
 bool proto_workspace_name_is_valid(StrSlice name);
 // v12: 1..PROTO_MAX_SERVER_VERSION_BYTES of printable ASCII (no spaces).
 bool proto_server_version_is_valid(StrSlice version);
+// v14: a channel-style name ([a-z0-9_-], 1..32) that is not one of the
+// broadcast mentions (here, channel, everyone).
+bool proto_group_name_is_valid(StrSlice name);
+// v14: profile extras in their wire form, for storage (the hub keeps them as
+// one blob and re-validates it on load exactly like wire input).
+#define PROTO_MAX_PROFILE_EXTRAS_BYTES 1280u
+ErrCode proto_profile_extras_encode(const ProfileExtras *extras, uint8_t *out, size_t out_cap, size_t *out_len);
+// Rejects anything profile_extras_is_valid would, and trailing bytes.
+ErrCode proto_profile_extras_decode(ByteSlice in, ProfileExtras *out);
+// v14: the i-th id of a big-endian id list (user_group*.member_ids).
+uint64_t proto_ids_at(ByteSlice ids, size_t index);
+size_t proto_ids_count(ByteSlice ids);
+// Writes ids[0..count) big-endian into out (count * 8 bytes).
+void proto_ids_write(const uint64_t *ids, size_t count, uint8_t *out);
 
 // Exact encoded size of a MESSAGE packet (for send budgets).
 size_t proto_message_packet_bytes(size_t text_len, const Attachment *attachment_or_null);

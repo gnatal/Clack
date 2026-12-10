@@ -11,7 +11,7 @@
 
 // Bump DB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define DB_SCHEMA_VERSION 11
+#define DB_SCHEMA_VERSION 12
 
 // v1 (Part 1): one peer-to-peer history table.
 static const char *const DB_SCHEMA_V1 =
@@ -246,6 +246,27 @@ static const char *const DB_SCHEMA_V11 =
     ");"
     "PRAGMA user_version = 11;";
 
+// v12 (Part 15): per-channel notification settings and the Activity feed
+// (mentions, keyword alerts and replies). Both are local only: the hub never
+// learns who was mentioned or what a person muted.
+static const char *const DB_SCHEMA_V12 =
+    "CREATE TABLE channel_prefs ("
+    "  channel_id   INTEGER PRIMARY KEY,"
+    "  notify_level INTEGER NOT NULL DEFAULT 0,"
+    "  is_muted     INTEGER NOT NULL DEFAULT 0"
+    ");"
+    "CREATE TABLE activity ("
+    "  message_id INTEGER PRIMARY KEY,"
+    "  channel_id INTEGER NOT NULL,"
+    "  author_id  INTEGER NOT NULL,"
+    "  kind       INTEGER NOT NULL,"
+    "  at_ms      INTEGER NOT NULL,"
+    "  is_read    INTEGER NOT NULL DEFAULT 0,"
+    "  preview    TEXT    NOT NULL DEFAULT ''"
+    ");"
+    "CREATE INDEX activity_by_time ON activity (at_ms DESC);"
+    "PRAGMA user_version = 12;";
+
 
 #define DB_MESSAGE_SELECT_COLS \
     "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms, m.att_sha," \
@@ -458,6 +479,22 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
     [DB_STMT_LOAD_SCHEDULED_DRAFTS] =
         "SELECT scheduled_id, channel_id, deliver_at_ms, body "
         "FROM scheduled_drafts ORDER BY deliver_at_ms ASC LIMIT ?1;",
+    [DB_STMT_UPSERT_CHANNEL_PREFS] =
+        "INSERT INTO channel_prefs (channel_id, notify_level, is_muted) VALUES (?1, ?2, ?3) "
+        "ON CONFLICT(channel_id) DO UPDATE SET "
+        "notify_level = excluded.notify_level, is_muted = excluded.is_muted;",
+    [DB_STMT_LOAD_CHANNEL_PREFS] = "SELECT channel_id, notify_level, is_muted FROM channel_prefs;",
+    [DB_STMT_INSERT_ACTIVITY] =
+        "INSERT OR IGNORE INTO activity (message_id, channel_id, author_id, kind, at_ms, is_read, preview) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);",
+    [DB_STMT_TRIM_ACTIVITY] =
+        "DELETE FROM activity WHERE message_id NOT IN "
+        "(SELECT message_id FROM activity ORDER BY at_ms DESC LIMIT ?1);",
+    [DB_STMT_MARK_ACTIVITY_READ] = "UPDATE activity SET is_read = 1 WHERE message_id = ?1;",
+    [DB_STMT_MARK_ALL_ACTIVITY_READ] = "UPDATE activity SET is_read = 1;",
+    [DB_STMT_LOAD_ACTIVITY] =
+        "SELECT message_id, channel_id, author_id, kind, at_ms, is_read, preview "
+        "FROM activity ORDER BY at_ms DESC LIMIT ?1;",
     [DB_STMT_GET_PERSONAL_SYNC_VER] =
         "SELECT version FROM personal_sync_meta WHERE id = 1;",
     [DB_STMT_SET_PERSONAL_SYNC_VER] =
@@ -551,6 +588,9 @@ ErrCode db_migrate(DbContext *db) {
     }
     if (err == ERR_OK && version < 11) {
         err = db_apply_step(db, DB_SCHEMA_V11);
+    }
+    if (err == ERR_OK && version < 12) {
+        err = db_apply_step(db, DB_SCHEMA_V12);
     }
     return err;
 }

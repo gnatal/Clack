@@ -13,6 +13,7 @@
 #include "blob_store.h"
 #include "core/emoji_data.h"
 #include "core/profile.h"
+#include "crypto/totp.h"
 #include "hub.h"
 #include "hub_metrics.h"
 #include "hub_worker.h"
@@ -91,6 +92,16 @@
 #define HUB_ADMIN_REQUEST_BYTES    2048u
 #define HUB_ADMIN_RESPONSE_BYTES   16384u
 #define HUB_ADMIN_TIMEOUT_MS       3000ll
+// Part 15 (protocol v14). User groups are hub-wide and few; device links
+// are short-lived pairings between two connections of one account. 2FA
+// allows HUB_TOTP_MAX_FAILURES wrong codes per window and gives a person
+// HUB_TOTP_CHALLENGE_MS to type one after the password was accepted.
+#define HUB_MAX_USER_GROUPS        256u
+#define HUB_MAX_DEVICE_LINKS       64u
+#define HUB_DEVICE_LINK_TTL_MS     (5ll * 60 * 1000)
+#define HUB_TOTP_MAX_FAILURES      5u
+#define HUB_TOTP_FAIL_WINDOW_MS    (15ll * 60 * 1000)
+#define HUB_TOTP_CHALLENGE_MS      (3ll * 60 * 1000)
 
 typedef struct {
     bool is_active;
@@ -127,6 +138,11 @@ typedef struct {
     char bio[PROFILE_MAX_BIO_BYTES + 1];
     size_t bio_len;
     AvatarPair avatar;
+    // Part 15: the extras in validated wire form (heap-owned; NULL = all
+    // defaults) and the status expiry they carry (wall clock, 0 = never).
+    uint8_t *extras_wire;
+    size_t extras_len;
+    int64_t status_expires_at_ms;
 } HubProfile;
 
 typedef struct {
@@ -152,7 +168,30 @@ typedef struct {
     E2eePublicBundle e2ee_key;
     // Part 10: Sender Key relays (separate from the message bucket).
     TokenBucket sender_key_bucket;
+    // Part 15: aggregated presence of the user's chat connections, and
+    // account deletion (the row and name stay; nobody can sign in).
+    ProtoPresence presence;
+    bool is_deactivated;
 } HubUser;
+
+// Part 15: a named set of users (@group mentions). Only its creator edits it.
+typedef struct {
+    uint64_t id;
+    uint64_t creator_id;
+    char name[PROTO_MAX_NAME_BYTES + 1];
+    size_t name_len;
+    uint32_t member_count;
+    uint64_t member_ids[PROTO_MAX_GROUP_MEMBERS];  // Strictly ascending.
+} HubUserGroup;
+
+// Part 15: one pairing in flight between two connections of one account.
+typedef struct {
+    uint64_t link_id;           // 0 = free slot.
+    int32_t user_index;
+    uint64_t requester_serial;  // The new device.
+    uint64_t responder_serial;  // 0 until a device OFFERs.
+    int64_t deadline_ms;        // Monotonic.
+} HubDeviceLink;
 
 typedef struct {
     uint64_t id;
@@ -191,6 +230,7 @@ typedef enum {
     BOOT_READ_CURSORS, // Own read cursors, plus members' shared ones (Part 14A).
     BOOT_BOOKMARKS,   // User's own encrypted Later/Reminders sync blob (Part 14B).
     BOOT_EMOTES,      // Custom emotes (hub-wide).
+    BOOT_USER_GROUPS, // User groups (hub-wide, Part 15).
     BOOT_DONE,
 } BootPhase;
 
@@ -224,6 +264,13 @@ typedef struct {
     // Part 14A: per-connection limits for ephemeral and cursor traffic.
     int64_t last_typing_ms;   // Monotonic; 0 = never.
     TokenBucket read_cursor_bucket;
+    // Part 15: what this device asked for (ONLINE until it says otherwise),
+    // one password check at a time, and the sign-in 2FA challenge (the
+    // password was right; user_index stays -1 until the code is too).
+    ProtoPresence presence;
+    bool is_account_job_pending;
+    bool is_totp_pending;
+    int32_t totp_user_index;
     // Bit i: this connection finished SYNC for channels[i] and now receives
     // live messages for it. Until then live messages are held back, so every
     // client sees each channel's ids strictly increasing (see docs).
@@ -295,6 +342,11 @@ struct Hub {
     int64_t next_scheduled_wall_ms;    // 0 when no scheduled messages are pending.
     uint8_t *scratch_blob_buf;         // PROTO_MAX_BOOKMARK_BLOB_BYTES, allocated once.
     uint8_t *scratch_ct_buf;           // PROTO_MAX_E2EE_BYTES, allocated once.
+    // Part 15 (protocol v14).
+    HubUserGroup *user_groups;  // Sorted by id, HUB_MAX_USER_GROUPS capacity.
+    uint32_t user_group_count;
+    HubDeviceLink device_links[HUB_MAX_DEVICE_LINKS];
+    int64_t next_status_expiry_ms;  // Wall clock; 0 = no status expires.
 };
 
 // --- Bit sets ---
@@ -400,9 +452,54 @@ ErrCode hub_handle_sign_out(Hub *hub, HubConn *conn);
 void hub_auth_on_result(Hub *hub, HubJob *job);
 // Applies a pending profile change for the appended user (startup).
 void hub_user_load_profile(HubUser *user, const SdbUser *row);
+// Signs `index` in on `conn` after its password (and 2FA code) were accepted.
+void hub_accept_with_password(Hub *hub, HubConn *conn, int32_t index);
+// Revokes the session-holding connections of a user except `keep`.
+void hub_close_user_conns(Hub *hub, int32_t index, const HubConn *keep);
+// A new session row and its signed token.
+ErrCode hub_issue_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_BYTES], uint64_t *out_session_id);
+void hub_note_failed_login(Hub *hub, uint64_t user_id);
+// Refuses a sign-in: ERROR, then close.
+void hub_refuse(Hub *hub, HubConn *conn, ErrCode err);
+
+// --- Presence, groups and account security (hub_account.c, Part 15) ---
+ErrCode hub_handle_set_presence(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_user_group_set(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_change_password(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_delete_account(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_totp(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_key_backup(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_device_link(Hub *hub, HubConn *conn, const Packet *packet);
+// A sign-in that passed the password: TOTP_VERIFY from a parked connection.
+ErrCode hub_handle_totp_verify(Hub *hub, HubConn *conn, const Packet *packet);
+// After a correct password: true when the account needs a 2FA code first
+// (the challenge has been sent and the connection is parked).
+bool hub_totp_challenge_if_enabled(Hub *hub, HubConn *conn, int32_t index);
+// ProtoAccountFlags for WELCOME.
+uint8_t hub_account_flags(Hub *hub, int32_t index);
+// Recomputes a user's presence from their chat connections, counting
+// `joining` (not yet signed in) and ignoring `leaving` (either may be NULL);
+// broadcasts USER when it changed.
+void hub_refresh_presence(Hub *hub, int32_t index, const HubConn *joining, const HubConn *leaving);
+ErrCode hub_load_user_groups(Hub *hub);
+void hub_boot_user_groups(Hub *hub, HubConn *conn);
+// A group with this name exists (user names and group names never collide).
+bool hub_user_group_name_taken(const Hub *hub, StrSlice name);
+// Account-scoped worker jobs (CHANGE_PASSWORD, VERIFY_FOR_ACTION).
+void hub_account_on_result(Hub *hub, HubJob *job);
+// Clears statuses whose time has come (maintenance tick) and frees links past their deadline.
+void hub_account_tick(Hub *hub, int64_t now_mono_ms);
+void hub_account_on_conn_close(Hub *hub, const HubConn *conn);
+// Recomputes hub->next_status_expiry_ms after a profile change.
+void hub_note_status_expiry(Hub *hub, int64_t expires_at_ms);
+void hub_account_free(Hub *hub);
+// A deleted account leaves every group; groups it created are deleted.
+void hub_user_groups_forget_user(Hub *hub, uint64_t user_id);
 
 // --- Profiles (hub_profile.c) ---
 ErrCode hub_handle_set_profile(Hub *hub, HubConn *conn, const Packet *packet);
+// Stores and broadcasts a SET_PROFILE-shaped change for `user` (no rate limit).
+ErrCode hub_profile_apply(Hub *hub, HubUser *user, const Packet *packet);
 ErrCode hub_handle_set_avatar(Hub *hub, HubConn *conn, const Packet *packet);
 void hub_profile_on_result(Hub *hub, HubJob *job);
 void hub_boot_profiles(Hub *hub, HubConn *conn);

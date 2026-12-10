@@ -37,6 +37,9 @@ typedef struct {
     // files change on disk (certificate renewal).
     char tls_cert_path[HUB_MAX_PATH_BYTES];
     char tls_key_path[HUB_MAX_PATH_BYTES];
+    // Part 15: admin-defined profile fields (labels, in display order).
+    char profile_fields[PROFILE_MAX_CUSTOM_FIELDS][PROFILE_MAX_FIELD_LABEL_BYTES + 1];
+    uint32_t profile_field_count;
 } HubLiveSettings;
 
 // Fills *out with the settings to apply; called on the hub thread after

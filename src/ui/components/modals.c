@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "ui/clay_util.h"
+#include "ui/components/account_views.h"
 #include "ui/components/icon.h"
 #include "ui/components/input_bar.h"
 #include "ui/components/settings_modal.h"
@@ -111,6 +112,17 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
         text.placeholder = str_from_cstr("http://127.0.0.1:5000/translate");
         text.submit_label = str_from_cstr("Enable & Translate");
         break;
+    case MODAL_STATUS:          // Part 15: account_views.c draws these bodies.
+    case MODAL_USER_CARD:
+    case MODAL_DEVICE_LINK:
+    case MODAL_CHANNEL_NOTIFY: {
+        text.title = str_from_cstr(account_modal_title(state));
+        const char *label = account_modal_submit_label(state);
+        if (label != NULL) {
+            text.submit_label = str_from_cstr(label);
+        }
+        break;
+    }
     case MODAL_NONE:
         break;
     }
@@ -428,8 +440,9 @@ static void modals_buttons(const AppState *state, const ModalText *text, bool is
         if (state->modal == MODAL_MEMBERS && can_leave) {
             modals_button(MODAL_LEAVE_ID, str_from_cstr("Leave channel"), false);
         }
+        bool has_submit = text->submit_label.len > 0;
         if (state->modal == MODAL_CALL_DEVICES || state->modal == MODAL_SEARCH ||
-            state->modal == MODAL_MEMBERS || state->modal == MODAL_FORWARD) {
+            state->modal == MODAL_MEMBERS || state->modal == MODAL_FORWARD || !has_submit) {
             modals_button(MODAL_CANCEL_ID, str_from_cstr("Close"), true);
         } else {
             modals_button(MODAL_CANCEL_ID, str_from_cstr("Cancel"), false);
@@ -454,6 +467,11 @@ static void modals_header(StrSlice title, Arena *frame) {
     }
 }
 
+static bool modals_is_account(ModalKind kind) {
+    return kind == MODAL_STATUS || kind == MODAL_USER_CARD || kind == MODAL_DEVICE_LINK ||
+           kind == MODAL_CHANNEL_NOTIFY;
+}
+
 static void modals_panel(const AppState *state, const ModalText *text, Arena *frame) {
     CLAY({
         .id = CLAY_ID(MODAL_PANEL_ID),
@@ -474,7 +492,11 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
         } else if (state->modal == MODAL_REMIND) {
             modals_remind_presets();
         }
-        modals_text_fields(state, text, frame);
+        if (modals_is_account(state->modal)) {
+            account_modal_body(state, frame);  // Draws its own fields.
+        } else {
+            modals_text_fields(state, text, frame);
+        }
         if (state->modal == MODAL_SEARCH) {
             modals_search_results(state, frame);
         } else if (state->modal == MODAL_MEMBERS) {

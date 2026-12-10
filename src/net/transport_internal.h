@@ -107,6 +107,13 @@ ErrCode net_send_auth(Transport *t, Link *link, ProtoAuthPurpose purpose);
 // The pin check both links run in on_secured before sending AUTH.
 ErrCode net_check_identity(Transport *t, const LinkPeer *peer, bool *out_is_new);
 
+// --- transport_v14.c (Part 15) ---
+// Fills *evt for a v14 server-to-client packet (may update t's credentials).
+ErrCode net_v14_on_packet(Transport *t, const Packet *p, NetEvent *evt);
+void net_v14_command_to_packet(const NetCommand *cmd, Packet *p);
+void net_v14_command_release(NetCommand *cmd);
+void net_v14_event_release(NetEvent *evt);
+
 // --- transfer.c ---
 void transfer_init(Transport *t);
 void transfer_free(Transport *t);  // Closes the data link, frees every job.

@@ -25,13 +25,18 @@
 typedef struct {
     uint64_t id;
     char name[PROTO_MAX_NAME_BYTES + 1];
-    bool is_online;
+    bool is_online;  // presence != PROTO_PRESENCE_OFFLINE.
+    ProtoPresence presence;
+    bool is_deactivated;  // Part 15: the account was deleted; the name stays reserved.
     // Part 5. Revision 0: no profile known; the UI shows the @name alone.
     uint64_t profile_rev;
     char display_name[PROFILE_MAX_DISPLAY_NAME_BYTES + 1];
     char status[PROFILE_MAX_STATUS_BYTES + 1];
     char bio[PROFILE_MAX_BIO_BYTES + 1];
     AvatarPair avatar;
+    // Part 15: emoji status, pronouns, title, time zone, custom fields.
+    bool has_extras;
+    ProfileExtrasText extras;
     // Part 9: peer E2EE public key bundle and TOFU pin state.
     bool has_e2ee_key;
     E2eePublicBundle e2ee_key;
@@ -48,6 +53,7 @@ typedef struct {
     StrSlice status;
     StrSlice bio;
     AvatarPair avatar;
+    const ProfileExtrasText *extras;  // Part 15; NULL = none known (e.g. from the local DB).
 } DirProfile;
 
 // What dir_set_profile changed, so the app only refetches what it must.
@@ -75,6 +81,10 @@ typedef struct {
     uint64_t last_read_id;
     uint32_t unread_count;
     ChannelSyncState sync;
+    // Part 15 (local only): NotifyLevel, mute, and unread mentions (red badge).
+    uint8_t notify_level;
+    bool is_muted;
+    uint32_t mention_count;
 } DirChannel;
 
 typedef struct {
@@ -94,8 +104,11 @@ typedef struct {
 ErrCode dir_init(Directory *dir);
 void dir_destroy(Directory *dir);
 
-ErrCode dir_upsert_user(Directory *dir, uint64_t id, StrSlice name, bool is_online);
+ErrCode dir_upsert_user(Directory *dir, uint64_t id, StrSlice name, ProtoPresence presence);
 DirUser *dir_find_user(const Directory *dir, uint64_t id);
+// Part 15: by exact @name (names are unique on a hub). Linear: for typed
+// input and mentions, never per frame per row.
+DirUser *dir_find_user_by_name(const Directory *dir, StrSlice name);
 // Applies a profile only if its revision is newer than the one held, so a
 // late bootstrap copy never undoes a live change. *out_change (may be NULL)
 // is a DirProfileChange mask. ERR_NOT_FOUND for an unknown user.

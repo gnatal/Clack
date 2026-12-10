@@ -139,6 +139,10 @@ ErrCode e2ee_argon2id_derive(ByteSlice passphrase, const uint8_t salt[E2EE_SALT_
 ErrCode e2ee_identity_seal(const E2eeIdentity *id, ByteSlice passphrase, E2eeKdfCost cost,
                            uint8_t *out, size_t out_cap, size_t *out_len);
 ErrCode e2ee_identity_open(ByteSlice sealed, ByteSlice passphrase, E2eeIdentity *out_id);
+// Rebuilds a full identity (public bundle re-derived and re-signed) from its
+// secret halves: ed25519_sk(64) || x25519_sk(32). Part 15 device linking.
+#define E2EE_IDENTITY_SECRETS_BYTES (E2EE_ED25519_SK_BYTES + E2EE_X25519_SK_BYTES)
+ErrCode e2ee_identity_from_secrets(const uint8_t secrets[E2EE_IDENTITY_SECRETS_BYTES], E2eeIdentity *out_id);
 
 // --- Key Exchange & Safety Numbers -----------------------------------------
 

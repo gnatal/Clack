@@ -239,7 +239,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 ---
 
-### Part 15: Mentions, Native Notifications, Presence, Profiles & Multi-Device Auth
+### Part 15: Mentions, Native Notifications, Presence, Profiles & Multi-Device Auth (Complete)
 
 #### Goals
 - Ensure users never miss important messages: full **`@mentions`**, **`#channel` links**, **Activity feed**, **Native OS desktop notifications**, **Tray/Dock badges**, **Notification sounds**, **Mute/DND**, and **Keyword alerts**.
@@ -254,7 +254,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 #### Tests
 - **Unit (`test_mentions`, `test_totp`, `test_dnd_schedule`, `test_device_sync`):** `@user`/`@here`/`@channel`/`@group`/`#channel` tokenizer & autocomplete, RFC 6238 TOTP verification with clock-skew window, DND quiet-hours evaluation, and X25519 device-pairing key transfer.
-- **Integration (`test_part14`):** Multi-device login syncing identity + Sender Keys, 2FA login challenge, password change revoking old sessions, status expiry auto-clear, and mention/keyword notification routing.
+- **Integration (`test_part15`):** Multi-device login syncing identity + Sender Keys, 2FA login challenge, password change revoking old sessions, status expiry auto-clear, and mention/keyword notification routing.
 
 #### Tasks
 1. **Mentions, User Groups & `#channel` Links:**
@@ -291,6 +291,12 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
   - *Mitigation:* Use high-entropy generated 24-word/base32 recovery keys (or Argon2id high-memory KDF) to wrap the identity/history backup blob, and require explicit SAS verification when pairing live devices.
 - **TOTP Replay & Brute Force:** Repeated 6-digit code guesses.
   - *Mitigation:* Strictly rate-limit TOTP attempts (max 5 per 15 min) and record last accepted time-step to prevent code reuse.
+
+#### Implementation Notes
+- **Mention hints rejected:** no per-recipient `mention_hint` on the wire; every client decides after decryption (`documentation/notifications.md`), so the hub never learns who was mentioned.
+- **Banners** use `osascript` (macOS) / `notify-send` (Linux) via `posix_spawnp` with an argv array instead of a `UNUserNotificationCenter` bridge (which needs a signed app bundle); the Dock badge uses the Objective-C runtime. Windows toasts arrive with the Windows build (Part 21).
+- **Multi-device** shares one identity per account (SAS pairing with a commitment, or a 160-bit recovery-key backup); each device seals its Sender Key epochs to its own user id so the account's other devices can read group channels.
+- **Deferred:** accent highlighting of mentions inside the feed and clickable `#channel` links in rendered messages (the composer autocompletes them; Activity entries jump to the message), the interactive drag/zoom avatar cropper (avatars are still center-cropped), Activity entries for thread replies and reactions, and jump-to-message from a banner click.
 
 #### Next Steps
 - Expand channels, workspace organization, Canvases, Lists, and optional hub-to-hub federation in Part 16.

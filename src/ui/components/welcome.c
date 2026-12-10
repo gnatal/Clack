@@ -25,6 +25,7 @@ static WelcomeField welcome_field_text(AuthField kind) {
     case AUTH_FIELD_RESET_CODE:   return (WelcomeField){"Reset code", "XXXXX-XXXXX-XXXXX-XXXXX"};
     case AUTH_FIELD_NEW_PASSWORD: return (WelcomeField){"New password", "8 or more characters"};
     case AUTH_FIELD_INVITE:       return (WelcomeField){"Invite code (if the server asks)", "XXXXX-XXXXX-XXXXX-XXXXX"};
+    case AUTH_FIELD_TOTP_CODE:    return (WelcomeField){"Authentication code", "123456, or a recovery code"};
     }
     return (WelcomeField){"", ""};
 }
@@ -95,6 +96,7 @@ static const char *welcome_title(AuthMode mode) {
     case AUTH_MODE_SIGN_IN:  return "Sign in";
     case AUTH_MODE_REGISTER: return "Create your account";
     case AUTH_MODE_RESET:    return "Reset your password";
+    case AUTH_MODE_TOTP:     return "Two-factor authentication";
     }
     return "";
 }
@@ -106,6 +108,8 @@ static const char *welcome_subtitle(AuthMode mode) {
     case AUTH_MODE_RESET:
         return "Ask the server's operator for a reset code (they run clack_server --reset-code with your "
                "name). It works once, for an hour, and signs you out on every other device.";
+    case AUTH_MODE_TOTP:
+        return "Enter the 6-digit code from your authenticator app. Lost it? Type one of your recovery codes.";
     }
     return "";
 }
@@ -115,14 +119,15 @@ static const char *welcome_submit_label(AuthMode mode) {
     case AUTH_MODE_SIGN_IN:  return "Sign in";
     case AUTH_MODE_REGISTER: return "Create account";
     case AUTH_MODE_RESET:    return "Set new password";
+    case AUTH_MODE_TOTP:     return "Verify";
     }
     return "";
 }
 
 // Progress while connecting (empty when idle).
 static StrSlice welcome_status(const AppState *state, Arena *frame) {
-    if (!app_auth_is_busy(state)) {
-        return (StrSlice){0};
+    if (!app_auth_is_busy(state) || state->auth_mode == AUTH_MODE_TOTP) {
+        return (StrSlice){0};  // The 2FA prompt waits for the person, not the network.
     }
     if (state->conn_status == CONN_STATUS_CONNECTING) {
         char server[ACCOUNT_ENDPOINT_MAX_BYTES];
@@ -133,6 +138,7 @@ static StrSlice welcome_status(const AppState *state, Arena *frame) {
     case AUTH_MODE_SIGN_IN:  return str_from_cstr("Signing in...");
     case AUTH_MODE_REGISTER: return str_from_cstr("Creating your account...");
     case AUTH_MODE_RESET:    return str_from_cstr("Setting your new password...");
+    case AUTH_MODE_TOTP:     return (StrSlice){0};
     }
     return (StrSlice){0};
 }
@@ -140,7 +146,11 @@ static StrSlice welcome_status(const AppState *state, Arena *frame) {
 static void welcome_fields(const AppState *state, Arena *frame) {
     uint32_t count = app_auth_field_count(state);
     for (uint32_t i = 0; i < count && i < APP_MODAL_MAX_FIELDS; i++) {
-        WelcomeField text = welcome_field_text(app_auth_field_kind(state, i));
+        AuthField kind = app_auth_field_kind(state, i);
+        if (state->auth_mode == AUTH_MODE_TOTP && kind != AUTH_FIELD_TOTP_CODE) {
+            continue;  // Server and name were typed already.
+        }
+        WelcomeField text = welcome_field_text(kind);
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
                          .childGap = 6}}) {
             welcome_text(str_from_cstr(text.label), FONT_ID_SMALL, THEME_TEXT_DIM);
@@ -170,7 +180,7 @@ static void welcome_link_line(const char *prompt, AuthMode mode, const char *lab
 }
 
 static void welcome_submit(const AppState *state) {
-    bool is_busy = app_auth_is_busy(state);
+    bool is_busy = app_auth_is_busy(state) && state->auth_mode != AUTH_MODE_TOTP;
     Clay_Color idle = is_busy ? THEME_BUTTON_QUIET : THEME_BUTTON;
     Clay_Color hover = is_busy ? THEME_ROW_HOVER : THEME_BUTTON_HOVER;
     // While connecting the button cancels (a typo in the server address
@@ -207,6 +217,9 @@ static void welcome_links(const AppState *state) {
         break;
     case AUTH_MODE_RESET:
         welcome_link_line("Remembered it?", AUTH_MODE_SIGN_IN, "Back to sign in");
+        break;
+    case AUTH_MODE_TOTP:
+        welcome_link_line("Wrong account?", AUTH_MODE_SIGN_IN, "Cancel");
         break;
     }
 }

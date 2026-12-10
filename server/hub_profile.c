@@ -7,6 +7,7 @@
 // metadata). The uploaded original is then deleted, unless something else
 // uses the same bytes, so the hub never keeps a photo's metadata around.
 
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -24,6 +25,11 @@ Packet hub_profile_packet(const HubUser *user) {
     packet.data.profile.status = str_make(p->status, p->status_len);
     packet.data.profile.bio = str_make(p->bio, p->bio_len);
     packet.data.profile.avatar = p->avatar;
+    // Stored extras were validated when set (and again on load): decoding
+    // them cannot fail, and a failure would only mean "defaults".
+    if (p->extras_len > 0) {
+        proto_profile_extras_decode(bytes_make(p->extras_wire, p->extras_len), &packet.data.profile.extras);
+    }
     return packet;
 }
 
@@ -52,18 +58,87 @@ static void hub_copy_text(char *out, size_t *out_len, StrSlice text) {
     *out_len = text.len;
 }
 
+// Custom fields the workspace no longer defines are dropped, so a profile
+// never carries a value nobody can label.
+static ProfileExtras hub_profile_filter_fields(const Hub *hub, const ProfileExtras *in) {
+    ProfileExtras out = *in;
+    out.field_count = 0;
+    for (uint8_t i = 0; i < in->field_count; i++) {
+        if (in->fields[i].index < hub->config.live.profile_field_count) {
+            out.fields[out.field_count++] = in->fields[i];
+        }
+    }
+    return out;
+}
+
+// Encodes the extras (empty when everything is default) and stores text
+// and extras in one transaction.
+static ErrCode hub_profile_store(Hub *hub, const HubUser *user, const Packet *p, const ProfileExtras *extras,
+                                 uint64_t revision, uint8_t *wire, size_t *wire_len) {
+    *wire_len = 0;
+    bool is_default = extras->status_emoji.len == 0 && extras->status_expires_at_ms == 0 &&
+                      extras->pronouns.len == 0 && extras->title.len == 0 && extras->timezone.len == 0 &&
+                      extras->utc_offset_min == 0 && extras->field_count == 0;
+    ErrCode err = is_default ? ERR_OK
+                             : proto_profile_extras_encode(extras, wire, PROTO_MAX_PROFILE_EXTRAS_BYTES, wire_len);
+    if (err == ERR_OK) {
+        err = sdb_begin(hub->db);
+    }
+    if (err != ERR_OK) {
+        return err;
+    }
+    err = sdb_set_profile(hub->db, user->id, p->data.set_profile.display_name, p->data.set_profile.status,
+                          p->data.set_profile.bio, revision);
+    if (err == ERR_OK) {
+        err = sdb_set_profile_extras(hub->db, user->id, bytes_make(wire, *wire_len), revision);
+    }
+    if (err == ERR_OK) {
+        err = sdb_commit(hub->db);
+    }
+    if (err != ERR_OK) {
+        sdb_rollback(hub->db);
+    }
+    return err;
+}
+
+static ErrCode hub_profile_keep_extras(HubProfile *profile, const uint8_t *wire, size_t wire_len,
+                                       int64_t expires_at_ms) {
+    uint8_t *copy = NULL;
+    if (wire_len > 0) {
+        copy = malloc(wire_len);
+        if (copy == NULL) {
+            return ERR_OUT_OF_MEMORY;
+        }
+        memcpy(copy, wire, wire_len);
+    }
+    free(profile->extras_wire);
+    profile->extras_wire = copy;
+    profile->extras_len = wire_len;
+    profile->status_expires_at_ms = expires_at_ms;
+    return ERR_OK;
+}
+
 ErrCode hub_handle_set_profile(Hub *hub, HubConn *conn, const Packet *p) {
     if (!hub_take_token(hub, conn, 0)) {
         return ERR_OK;
     }
-    HubUser *user = &hub->users[conn->user_index];
+    return hub_profile_apply(hub, &hub->users[conn->user_index], p);
+}
+
+ErrCode hub_profile_apply(Hub *hub, HubUser *user, const Packet *p) {
     uint64_t revision = user->profile.revision + 1u;
     // The decoder already validated every field.
-    ErrCode err = sdb_set_profile(hub->db, user->id, p->data.set_profile.display_name, p->data.set_profile.status,
-                                  p->data.set_profile.bio, revision);
+    ProfileExtras extras = hub_profile_filter_fields(hub, &p->data.set_profile.extras);
+    uint8_t wire[PROTO_MAX_PROFILE_EXTRAS_BYTES];
+    size_t wire_len = 0;
+    ErrCode err = hub_profile_store(hub, user, p, &extras, revision, wire, &wire_len);
+    if (err == ERR_OK) {
+        err = hub_profile_keep_extras(&user->profile, wire, wire_len, extras.status_expires_at_ms);
+    }
     if (err != ERR_OK) {
         return err;
     }
+    hub_note_status_expiry(hub, extras.status_expires_at_ms);
     HubProfile *profile = &user->profile;
     hub_copy_text(profile->display_name, &profile->display_name_len, p->data.set_profile.display_name);
     hub_copy_text(profile->status, &profile->status_len, p->data.set_profile.status);

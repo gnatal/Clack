@@ -37,6 +37,10 @@ void app_mark_read(AppState *state, DirChannel *channel);
 bool app_prod_on_page(AppState *state, const StorePage *page);
 void app_prod_on_stored_pin(const DbPin *pin, void *userdata);
 
+// Part 15 (app_notify.c): DB visitors at startup.
+void app_notify_on_stored_prefs(const DbChannelPrefs *prefs, void *userdata);
+void app_notify_on_stored_activity(const DbActivity *activity, void *userdata);
+
 // Part 14B (app_productivity_b.c).
 ErrCode app_prod_b_init(AppState *state);
 void app_prod_b_shutdown(AppState *state);

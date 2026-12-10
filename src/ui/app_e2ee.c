@@ -180,6 +180,12 @@ void app_e2ee_publish_identity(AppState *state) {
     if (state == NULL || !state->e2ee.has_identity || state->transport == NULL) {
         return;
     }
+    // Part 15: never replace the identity another of our devices published
+    // (that would lock every device out of past messages). Linking, a
+    // recovery key, or an explicit reset lifts this.
+    if (state->sec.is_identity_deferred || state->sec.needs_link) {
+        return;
+    }
     NetCommand cmd = {0};
     cmd.type = NET_CMD_PUBLISH_IDENTITY;
     memcpy(cmd.data.publish_identity.ed25519_pk, state->e2ee.identity.pub.ed25519_pk,
@@ -212,7 +218,16 @@ void app_e2ee_on_identity_key(AppState *state, const NetEvent *evt) {
                  (unsigned long long)evt->data.identity_key.user_id, err_str(err));
         return;
     }
-    const DirUser *user = dir_find_user(&state->dir, evt->data.identity_key.user_id);
+    DirUser *user = dir_find_user(&state->dir, evt->data.identity_key.user_id);
+    if (user != NULL && user->id == state->self_user_id) {
+        // Our own account's key: only our signed-in sessions can publish it,
+        // so it is trusted as is (and decides whether this device links).
+        user->e2ee_key_changed = false;
+        user->has_pinned_e2ee_key = true;
+        memcpy(user->pinned_ed25519_pk, bundle.ed25519_pk, E2EE_ED25519_PK_BYTES);
+        key_changed = false;
+        app_sec_on_self_identity(state, &bundle);
+    }
     app_e2ee_persist_peer(state, user);
     if (key_changed && user != NULL) {
         LOG_WARN("SECURITY: E2EE identity key changed for @%s!", user->name);
@@ -619,6 +634,42 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
         channel->unread_count++;
     }
 
+    // Part 15: mentions and keywords can only be found after decryption, so
+    // notifications are decided here, on this device, never by the hub.
+    if (decrypted && msg_kind == PROTO_MSG_POST) {
+        AppIncoming incoming = {
+            .channel = channel,
+            .message_id = id,
+            .author_id = row.author_id,
+            .body = body,
+            .sent_at_ms = row.sent_at_ms,
+            .has_attachment = row.has_attachment,
+            .parent_id = parent_id,
+        };
+        app_notify_on_message(state, &incoming);
+    }
+
     crypto_wipe(plain_buf, E2EE_MAX_INNER_PAYLOAD);
     free(plain_buf);
+}
+
+// Part 15: this device takes the account's identity (from a linked device
+// or a recovery-key backup). It replaces ours in memory, in the keychain
+// and in the session record; then the (identical) key is published.
+void app_e2ee_adopt_identity(AppState *state, const E2eeIdentity *id) {
+    if (state == NULL || id == NULL) {
+        return;
+    }
+    e2ee_identity_wipe(&state->e2ee.identity);
+    state->e2ee.identity = *id;
+    state->e2ee.has_identity = true;
+    e2ee_key_fingerprint(state->e2ee.identity.pub.ed25519_pk, state->e2ee.self_fingerprint);
+    if (app_e2ee_uses_keychain(state)) {
+        app_e2ee_save_keychain(state);
+    }
+    app_auth_persist_session(state);
+    state->sec.needs_link = false;
+    state->sec.is_identity_deferred = false;
+    app_e2ee_publish_identity(state);
+    LOG_INFO("this device now uses the account's E2EE identity %s", state->e2ee.self_fingerprint);
 }

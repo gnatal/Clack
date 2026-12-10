@@ -305,3 +305,65 @@ void app_prefs_set_translate_config(AppState *state, StrSlice url, StrSlice lang
     app_prefs_save_disk(state);
     state->needs_redraw = true;
 }
+
+// ===========================================================================
+// Part 15: notification preferences
+// ===========================================================================
+
+void app_prefs_toggle_notify(AppState *state, AppNotifyToggle which) {
+    switch (which) {
+    case APP_NOTIFY_TOGGLE_DESKTOP:  state->prefs.notify_desktop = !state->prefs.notify_desktop; break;
+    case APP_NOTIFY_TOGGLE_SOUNDS:   state->prefs.notify_sounds = !state->prefs.notify_sounds; break;
+    case APP_NOTIFY_TOGGLE_BADGE:    state->prefs.notify_badge = !state->prefs.notify_badge; break;
+    case APP_NOTIFY_TOGGLE_PREVIEWS: state->prefs.notify_previews = !state->prefs.notify_previews; break;
+    case APP_NOTIFY_TOGGLE_QUIET:    state->prefs.quiet_hours = !state->prefs.quiet_hours; break;
+    }
+    app_prefs_save_disk(state);
+    state->needs_redraw = true;
+}
+
+bool app_prefs_set_quiet_hours(AppState *state, StrSlice start, StrSlice end) {
+    uint16_t start_min = 0;
+    uint16_t end_min = 0;
+    if (!dnd_parse_time(start, &start_min) || !dnd_parse_time(end, &end_min)) {
+        return false;
+    }
+    state->prefs.quiet_start_min = start_min;
+    state->prefs.quiet_end_min = end_min;
+    app_prefs_save_disk(state);
+    state->needs_redraw = true;
+    return true;
+}
+
+bool app_prefs_set_keywords(AppState *state, StrSlice csv) {
+    KeywordList parsed = {0};
+    if (csv.len >= sizeof(state->prefs.notify_keywords) || !keyword_list_parse(csv, &parsed)) {
+        return false;
+    }
+    memcpy(state->prefs.notify_keywords, csv.ptr, csv.len);
+    state->prefs.notify_keywords[csv.len] = '\0';
+    state->notify.keywords = parsed;
+    app_prefs_save_disk(state);
+    state->needs_redraw = true;
+    return true;
+}
+
+void app_prefs_cycle_idle_minutes(AppState *state) {
+    static const uint32_t CHOICES[] = {5u, 10u, 15u, 30u, 60u, 0u};
+    size_t count = sizeof(CHOICES) / sizeof(CHOICES[0]);
+    size_t next = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (CHOICES[i] == state->prefs.idle_minutes) {
+            next = (i + 1u) % count;
+        }
+    }
+    state->prefs.idle_minutes = CHOICES[next];
+    app_prefs_save_disk(state);
+    state->needs_redraw = true;
+}
+
+void app_prefs_set_dnd_until(AppState *state, uint32_t until_s) {
+    state->prefs.dnd_until_s = until_s;
+    app_prefs_save_disk(state);
+    state->needs_redraw = true;
+}

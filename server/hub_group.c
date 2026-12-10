@@ -125,7 +125,10 @@ ErrCode hub_handle_send_sender_key(Hub *hub, HubConn *conn, const Packet *p) {
     int32_t recipient = hub_find_user_by_id(hub, p->data.send_sender_key.recipient_id);
     // A key for someone who just left (or never was a member) is dropped
     // quietly: the sender's view of the member list may lag by one event.
-    if (recipient < 0 || recipient == conn->user_index || !hub_is_member(hub, recipient, ch)) {
+    // Part 15: a key addressed to oneself reaches the account's other
+    // devices (they share the identity) and waits in the mailbox for a
+    // device linked later.
+    if (recipient < 0 || !hub_is_member(hub, recipient, ch)) {
         return ERR_OK;
     }
     ByteSlice ct = p->data.send_sender_key.ciphertext;

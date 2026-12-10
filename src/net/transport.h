@@ -85,6 +85,15 @@ typedef enum {
     NET_CMD_SCHEDULED_CANCEL,
     NET_CMD_SCHEDULED_LIST,
     NET_CMD_BOOKMARK_SYNC,
+    // Part 15 (v14): presence, user groups and account security.
+    NET_CMD_SET_PRESENCE,     // Best-effort: re-sent after every WELCOME.
+    NET_CMD_USER_GROUP_SET,
+    NET_CMD_CHANGE_PASSWORD,  // SECRET payload.
+    NET_CMD_DELETE_ACCOUNT,   // SECRET payload.
+    NET_CMD_TOTP,             // SECRET payload.
+    NET_CMD_TOTP_VERIFY,      // SECRET. Answers the hub's sign-in challenge (sent before WELCOME).
+    NET_CMD_KEY_BACKUP,
+    NET_CMD_DEVICE_LINK,
 } NetCommandType;
 
 typedef enum {
@@ -180,6 +189,7 @@ typedef struct {
             char display_name[PROFILE_MAX_DISPLAY_NAME_BYTES + 1];
             char status[PROFILE_MAX_STATUS_BYTES + 1];
             char bio[PROFILE_MAX_BIO_BYTES + 1];
+            ProfileExtrasText extras;  // v14 (profile_extras_is_valid on its view).
         } set_profile;
         struct {
             uint8_t sha256[ATTACH_SHA256_BYTES];
@@ -282,6 +292,50 @@ typedef struct {
             uint8_t *blob;  // Owned (malloc), blob_len bytes.
             size_t blob_len;
         } bookmark_sync;
+        // Part 15 (v14).
+        struct {
+            ProtoPresence presence;  // ONLINE, AWAY or DND.
+        } set_presence;
+        struct {
+            uint64_t group_id;  // 0 = create.
+            bool is_delete;
+            char name[PROTO_MAX_NAME_BYTES + 1];
+            uint8_t *member_ids_be;  // Owned (malloc): member_count big-endian u64s, strictly ascending.
+            size_t member_count;     // 0 (and NULL) when deleting.
+        } user_group_set;
+        struct {
+            // SECRET: wiped by net_command_release.
+            char old_password[PASSWORD_MAX_BYTES + 1];
+            size_t old_len;
+            char new_password[PASSWORD_MAX_BYTES + 1];
+            size_t new_len;
+        } change_password;
+        struct {
+            char password[PASSWORD_MAX_BYTES + 1];  // SECRET.
+            size_t password_len;
+        } delete_account;
+        struct {
+            ProtoTotpAction action;
+            char password[PASSWORD_MAX_BYTES + 1];  // SECRET. BEGIN and DISABLE.
+            size_t password_len;
+            uint32_t code;  // CONFIRM and DISABLE.
+        } totp;
+        struct {
+            bool is_recovery;
+            uint32_t code;
+            char recovery_code[RESET_CODE_CHARS];  // SECRET. Canonical (reset_code_normalize).
+        } totp_verify;
+        struct {
+            ProtoKeyBackupOp op;
+            uint8_t *blob;  // Owned (malloc), PUT only.
+            size_t blob_len;
+        } key_backup;
+        struct {
+            uint64_t link_id;
+            ProtoDeviceLinkStep step;
+            uint8_t data[PROTO_MAX_DEVICE_LINK_BYTES];
+            size_t data_len;
+        } device_link;
     } data;
 } NetCommand;
 
@@ -329,6 +383,14 @@ typedef enum {
     NET_EVT_SCHEDULED_ITEM,
     NET_EVT_SCHEDULED_LIST_DONE,
     NET_EVT_BOOKMARK_SYNC,
+    // Part 15 (v14).
+    NET_EVT_USER_GROUP,
+    NET_EVT_PASSWORD_CHANGED,  // A fresh token (the others were revoked).
+    NET_EVT_ACCOUNT_DELETED,   // The hub closes the link next; no reconnect.
+    NET_EVT_TOTP,              // 2FA enrollment state (SECRET when PENDING or ENABLED).
+    NET_EVT_TOTP_CHALLENGE,    // Before WELCOME: the hub wants a 2FA code.
+    NET_EVT_KEY_BACKUP,
+    NET_EVT_DEVICE_LINK,
 } NetEventType;
 
 typedef struct {
@@ -346,10 +408,13 @@ typedef struct {
             bool has_new_token;
             // SECRET: persist, then wipe with net_event_release.
             uint8_t token[PROTO_TOKEN_BYTES];
+            uint8_t account_flags;  // v14: ProtoAccountFlags.
         } welcome;
         struct {
             uint64_t user_id;
-            bool is_online;
+            ProtoPresence presence;
+            bool is_online;  // presence != PROTO_PRESENCE_OFFLINE, kept for convenience.
+            bool is_deactivated;
             char name[PROTO_MAX_NAME_BYTES + 1];
         } user;
         struct {
@@ -402,6 +467,7 @@ typedef struct {
             char status[PROFILE_MAX_STATUS_BYTES + 1];
             char bio[PROFILE_MAX_BIO_BYTES + 1];
             AvatarPair avatar;
+            ProfileExtrasText extras;  // v14.
         } profile;
         struct {
             ErrCode code;
@@ -513,6 +579,8 @@ typedef struct {
             char server_version[PROTO_MAX_SERVER_VERSION_BYTES + 1];
             ProtoRegistration registration;
             uint32_t features;
+            uint8_t profile_field_count;  // v14: admin-defined custom profile fields.
+            char profile_fields[PROFILE_MAX_CUSTOM_FIELDS][PROFILE_MAX_FIELD_LABEL_BYTES + 1];
         } workspace_info;
         struct {
             uint64_t invite_id;
@@ -562,6 +630,39 @@ typedef struct {
             uint8_t *blob;  // Owned (malloc), blob_len bytes.
             size_t blob_len;
         } bookmark_sync;
+        // Part 15 (v14).
+        struct {
+            uint64_t group_id;
+            uint64_t creator_id;
+            char name[PROTO_MAX_NAME_BYTES + 1];
+            bool is_deleted;
+            uint64_t *member_ids;  // Owned (malloc), ascending; NULL when empty.
+            size_t member_count;
+        } user_group;
+        struct {
+            uint8_t token[PROTO_TOKEN_BYTES];  // SECRET: persist, then wipe with net_event_release.
+        } password_changed;
+        struct {
+            ProtoTotpState state;
+            uint8_t secret[PROTO_TOTP_SECRET_BYTES];  // SECRET, PENDING only.
+            uint8_t recovery_count;                   // ENABLED: codes to show once.
+            char recovery_codes[PROTO_TOTP_RECOVERY_CODES][RESET_CODE_CHARS];  // SECRET.
+        } totp;
+        struct {
+            bool is_retry;  // The last code was wrong.
+        } totp_challenge;
+        struct {
+            bool has_backup;
+            int64_t updated_at_ms;
+            uint8_t *blob;  // Owned (malloc), blob_len bytes.
+            size_t blob_len;
+        } key_backup;
+        struct {
+            uint64_t link_id;
+            ProtoDeviceLinkStep step;
+            uint8_t data[PROTO_MAX_DEVICE_LINK_BYTES];
+            size_t data_len;
+        } device_link;
     } data;
 } NetEvent;
 
@@ -631,6 +732,19 @@ ErrCode net_command_make_scheduled_create(uint64_t channel_id, int64_t deliver_a
                                           bool broadcast_to_channel, ByteSlice ciphertext,
                                           NetCommand *out_cmd);
 ErrCode net_command_make_bookmark_sync(uint64_t version, ByteSlice blob, NetCommand *out_cmd);
+// Part 15 (v14). Each validates its input as the encoder would.
+ErrCode net_command_make_set_profile_ex(StrSlice display_name, StrSlice status, StrSlice bio,
+                                        const ProfileExtras *extras, NetCommand *out_cmd);
+ErrCode net_command_make_user_group_set(uint64_t group_id, bool is_delete, StrSlice name,
+                                        const uint64_t *member_ids, size_t member_count, NetCommand *out_cmd);
+ErrCode net_command_make_change_password(StrSlice old_password, StrSlice new_password, NetCommand *out_cmd);
+ErrCode net_command_make_delete_account(StrSlice password, NetCommand *out_cmd);
+ErrCode net_command_make_totp(ProtoTotpAction action, StrSlice password, uint32_t code, NetCommand *out_cmd);
+// `recovery_code` is any user spelling (normalized here); empty for a code.
+ErrCode net_command_make_totp_verify(uint32_t code, StrSlice recovery_code, NetCommand *out_cmd);
+ErrCode net_command_make_key_backup(ProtoKeyBackupOp op, ByteSlice blob, NetCommand *out_cmd);
+ErrCode net_command_make_device_link(uint64_t link_id, ProtoDeviceLinkStep step, ByteSlice data,
+                                     NetCommand *out_cmd);
 void net_command_release(NetCommand *cmd);
 void net_event_release(NetEvent *evt);
 

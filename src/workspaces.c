@@ -16,6 +16,7 @@
 
 #include "core/log.h"
 #include "ui/components/chat_feed.h"
+#include "ui/os_notify.h"
 #include "ui/view.h"
 
 // ===========================================================================
@@ -68,6 +69,7 @@ static ErrCode ws_open_session(Workspaces *ws, const AppConfig *config, bool is_
         return err;
     }
     app->is_added_workspace = is_added;
+    app->notify.os = ws->os;  // Borrowed: workspaces_close() destroys it.
     app->is_account_open_elsewhere = ws_is_account_open_elsewhere;
     app->workspace_ctx = ws;
     ws->apps[ws->count] = app;
@@ -156,8 +158,11 @@ ErrCode workspaces_open(Workspaces *ws, const AppConfig *config, bool is_explici
     ws->base.initial_channel[0] = '\0';
     ws_load_list(ws);
     // Benchmarks and screenshots measure one workspace, as before Part 13.
-    bool is_single = is_explicit_account || config->bench_frames > 0 || config->bench_startup ||
-                     config->screenshot_path != NULL;
+    bool is_headless_run = config->bench_frames > 0 || config->bench_startup || config->screenshot_path != NULL;
+    bool is_single = is_explicit_account || is_headless_run;
+    if (!is_headless_run && os_notify_create(window, wake_fn, wake_userdata, &ws->os) != ERR_OK) {
+        ws->os = NULL;  // Best effort: the app works without banners or a tray.
+    }
     if (!is_single) {
         ws_open_saved(ws);
     }
@@ -178,6 +183,7 @@ void workspaces_close(Workspaces *ws) {
         ws->apps[i] = NULL;
     }
     ws->count = 0;
+    os_notify_destroy(&ws->os);
 }
 
 AppState *workspaces_active(Workspaces *ws) {
@@ -259,16 +265,66 @@ static bool ws_handle_switch_key(Workspaces *ws, const SDL_Event *event, Arena *
 int64_t workspaces_next_deadline_ms(const Workspaces *ws) {
     int64_t due = -1;
     for (uint32_t i = 0; i < ws->count; i++) {
-        int64_t d = app_prod_next_deadline_ms(ws->apps[i]);
-        if (d >= 0 && (due < 0 || d < due)) {
-            due = d;
+        int64_t deadlines[2] = {app_prod_next_deadline_ms(ws->apps[i]),
+                                app_account_next_deadline_ms(ws->apps[i])};
+        for (size_t k = 0; k < 2u; k++) {
+            if (deadlines[k] >= 0 && (due < 0 || deadlines[k] < due)) {
+                due = deadlines[k];
+            }
         }
     }
     return due;
 }
 
-void workspaces_tick(Workspaces *ws, int64_t now_ms) {
+// Tray menu actions apply to the whole window (every workspace).
+static void ws_apply_tray(Workspaces *ws, OsNotifyAction action) {
+    switch (action) {
+    case OS_NOTIFY_ACTION_SHOW:
+        SDL_ShowWindow(ws->window);
+        SDL_RaiseWindow(ws->window);
+        break;
+    case OS_NOTIFY_ACTION_TOGGLE_DND: {
+        bool is_dnd = app_notify_is_dnd(ws->apps[ws->active]);
+        for (uint32_t i = 0; i < ws->count; i++) {
+            app_notify_snooze(ws->apps[i], is_dnd ? 0u : 60u);
+            ws->apps[i]->needs_redraw = true;
+        }
+        break;
+    }
+    case OS_NOTIFY_ACTION_QUIT:
+        ws->apps[ws->active]->should_quit = true;
+        break;
+    case OS_NOTIFY_ACTION_NONE:
+        break;
+    }
+}
+
+// The Dock badge: unread mentions and direct messages across workspaces.
+static void ws_update_badge(Workspaces *ws) {
+    uint64_t total = 0;
     for (uint32_t i = 0; i < ws->count; i++) {
+        if (ws->apps[i]->prefs.notify_badge) {
+            total += app_notify_badge_count(ws->apps[i]);
+        }
+    }
+    uint32_t badge = (total > UINT32_MAX) ? UINT32_MAX : (uint32_t)total;
+    if (badge != ws->last_badge) {
+        ws->last_badge = badge;
+        os_notify_set_badge(ws->os, badge);
+    }
+}
+
+void workspaces_tick(Workspaces *ws, int64_t now_ms) {
+    if (ws->os != NULL && ws->count > 0) {
+        OsNotifyAction action = os_notify_poll(ws->os);
+        while (action != OS_NOTIFY_ACTION_NONE) {
+            ws_apply_tray(ws, action);
+            action = os_notify_poll(ws->os);
+        }
+        ws_update_badge(ws);
+    }
+    for (uint32_t i = 0; i < ws->count; i++) {
+        app_account_tick(ws->apps[i], now_ms);
         app_prod_tick(ws->apps[i], now_ms);
         if (i != ws->active && ws->apps[i]->needs_redraw) {
             ws->apps[i]->needs_redraw = false;  // Not drawn.

@@ -16,6 +16,7 @@
 //
 // Passwords and tokens are never logged; every copy is wiped after use.
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/log.h"
@@ -26,8 +27,6 @@ _Static_assert(PROTO_TOKEN_BYTES == AUTH_TOKEN_BYTES, "token size mismatch");
 _Static_assert(PROTO_LEGACY_TOKEN_BYTES == CRYPTO_TOKEN_BYTES, "legacy token size mismatch");
 _Static_assert(SDB_PASSWORD_HASH_CHARS == AUTH_PASSWORD_HASH_CHARS, "password hash size mismatch");
 _Static_assert(SDB_SECRET_HASH_BYTES == AUTH_SECRET_HASH_BYTES, "secret hash size mismatch");
-
-static void hub_note_failed_login(Hub *hub, uint64_t user_id);
 
 static const char META_IDENTITY_PUBLIC[] = "identity_public";
 static const char META_IDENTITY_SECRET[] = "identity_secret";
@@ -102,6 +101,18 @@ void hub_user_load_profile(HubUser *user, const SdbUser *row) {
     p->status_len = hub_copy_valid(p->status, sizeof(p->status), row->status, profile_status_is_valid);
     p->bio_len = hub_copy_valid(p->bio, sizeof(p->bio), row->bio, profile_bio_is_valid);
     p->avatar = row->avatar;
+    // Part 15: extras are kept in wire form, and only if they decode.
+    user->is_deactivated = row->is_deactivated;
+    ProfileExtras extras = {0};
+    if (row->profile_extras.len > 0 && proto_profile_extras_decode(row->profile_extras, &extras) == ERR_OK) {
+        uint8_t *copy = malloc(row->profile_extras.len);
+        if (copy != NULL) {
+            memcpy(copy, row->profile_extras.ptr, row->profile_extras.len);
+            p->extras_wire = copy;
+            p->extras_len = row->profile_extras.len;
+            p->status_expires_at_ms = extras.status_expires_at_ms;
+        }
+    }
 }
 
 // ===========================================================================
@@ -114,8 +125,7 @@ static uint64_t hub_session_ttl(const Hub *hub) {
 }
 
 // A new session row and its signed token.
-static ErrCode hub_issue_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_BYTES],
-                                 uint64_t *out_session_id) {
+ErrCode hub_issue_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_BYTES], uint64_t *out_session_id) {
     AuthTokenClaims claims = {0};
     uint8_t secret_hash[AUTH_SECRET_HASH_BYTES];
     int64_t now = hub_wall_clock_ms();
@@ -142,9 +152,8 @@ static void hub_accept_chat(Hub *hub, HubConn *conn, int32_t index, uint64_t ses
                             const uint8_t *token_or_null) {
     HubUser *user = &hub->users[index];
     user->online_count++;
-    if (user->online_count == 1) {
-        hub_broadcast_user(hub, index);  // Before this conn is authed: it gets bootstrap.
-    }
+    conn->presence = PROTO_PRESENCE_ONLINE;
+    hub_refresh_presence(hub, index, conn, NULL);  // Before this conn is authed: it gets bootstrap.
     conn->user_index = index;
     conn->session_id = session_id;
     conn->boot_phase = BOOT_USERS;
@@ -154,6 +163,7 @@ static void hub_accept_chat(Hub *hub, HubConn *conn, int32_t index, uint64_t ses
     welcome.type = PACKET_WELCOME;
     welcome.data.welcome.user_id = user->id;
     welcome.data.welcome.has_token = (token_or_null != NULL);
+    welcome.data.welcome.account_flags = hub_account_flags(hub, index);
     if (token_or_null != NULL) {
         memcpy(welcome.data.welcome.token, token_or_null, AUTH_TOKEN_BYTES);
     }
@@ -163,7 +173,7 @@ static void hub_accept_chat(Hub *hub, HubConn *conn, int32_t index, uint64_t ses
 }
 
 // A password was accepted: open a session and let the connection in.
-static void hub_accept_with_password(Hub *hub, HubConn *conn, int32_t index) {
+void hub_accept_with_password(Hub *hub, HubConn *conn, int32_t index) {
     uint8_t token[AUTH_TOKEN_BYTES];
     uint64_t session_id = 0;
     ErrCode err = hub_issue_session(hub, index, token, &session_id);
@@ -178,7 +188,7 @@ static void hub_accept_with_password(Hub *hub, HubConn *conn, int32_t index) {
     crypto_wipe(token, sizeof(token));
 }
 
-static void hub_refuse(Hub *hub, HubConn *conn, ErrCode err) {
+void hub_refuse(Hub *hub, HubConn *conn, ErrCode err) {
     LOG_INFO("auth refused: %s", err_str(err));  // Never the name, password or invite.
     hub->metrics.auth_refusals_total++;
     if (err == ERR_INVALID_INVITE || err == ERR_REGISTRATION_CLOSED) {
@@ -371,7 +381,7 @@ static ErrCode hub_start_register(Hub *hub, HubConn *conn, const Packet *p) {
     if (index >= 0) {
         // Only a pre-v5 account, claimed with the token it was issued.
         const HubUser *user = &hub->users[index];
-        if (user->has_password || !p->data.auth.has_legacy_token) {
+        if (user->has_password || user->is_deactivated || !p->data.auth.has_legacy_token) {
             return ERR_NAME_TAKEN;
         }
         if (!hub_legacy_token_matches(user, p->data.auth.legacy_token)) {
@@ -381,6 +391,9 @@ static ErrCode hub_start_register(Hub *hub, HubConn *conn, const Packet *p) {
     }
     if (p->data.auth.has_legacy_token) {
         return ERR_AUTH_FAILED;  // A stale client: never silently re-register.
+    }
+    if (hub_user_group_name_taken(hub, p->data.auth.name)) {
+        return ERR_NAME_TAKEN;  // @mentions must stay unambiguous (Part 15).
     }
     if (hub->user_count >= HUB_MAX_USERS) {
         return ERR_LIMIT_REACHED;
@@ -400,8 +413,8 @@ static ErrCode hub_start_register(Hub *hub, HubConn *conn, const Packet *p) {
 // Wrong codes count as failed sign-ins, so the usual lockout applies.
 static ErrCode hub_start_reset(Hub *hub, HubConn *conn, const Packet *p) {
     int32_t index = hub_find_user_by_name(hub, p->data.auth.name);
-    if (index < 0) {
-        return ERR_AUTH_FAILED;
+    if (index < 0 || hub->users[index].is_deactivated) {
+        return ERR_AUTH_FAILED;  // A deleted account can never be brought back.
     }
     uint64_t user_id = hub->users[index].id;
     if (link_now_ms() < hub->users[index].locked_until_ms) {
@@ -528,7 +541,7 @@ static ErrCode hub_finish_register(Hub *hub, const HubJob *job, int32_t *out_ind
     return err;
 }
 
-static void hub_note_failed_login(Hub *hub, uint64_t user_id) {
+void hub_note_failed_login(Hub *hub, uint64_t user_id) {
     int32_t index = hub_find_user_by_id(hub, user_id);
     if (index < 0) {
         return;
@@ -548,7 +561,7 @@ static void hub_note_failed_login(Hub *hub, uint64_t user_id) {
 
 // Every connection of the user except `keep` (the one that reset): their
 // sessions are gone, so their reconnects will be refused.
-static void hub_close_user_conns(Hub *hub, int32_t index, const HubConn *keep) {
+void hub_close_user_conns(Hub *hub, int32_t index, const HubConn *keep) {
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         HubConn *other = hub->conns[i];
         if (other != keep && other->user_index == index) {
@@ -605,12 +618,17 @@ void hub_auth_on_result(Hub *hub, HubJob *job) {
         err = hub_finish_reset(hub, job, conn, &index);
         break;
     case HUB_JOB_NORMALIZE_AVATAR:
-        err = ERR_INVALID_ARG;  // Routed to hub_profile.c, never here.
+    case HUB_JOB_CHANGE_PASSWORD:
+    case HUB_JOB_VERIFY_FOR_ACTION:
+        err = ERR_INVALID_ARG;  // Routed to hub_profile.c / hub_account.c, never here.
         break;
     }
     if (err != ERR_OK) {
         hub_refuse(hub, conn, err);
         return;
+    }
+    if (hub_totp_challenge_if_enabled(hub, conn, index)) {
+        return;  // Parked until the 2FA code arrives (Part 15).
     }
     hub_accept_with_password(hub, conn, index);
 }

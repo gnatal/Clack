@@ -61,6 +61,9 @@ typedef enum {
     STORE_CMD_DELETE_SCHEDULED_DRAFT,
     STORE_CMD_CLEAR_SCHEDULED_DRAFTS,
     STORE_CMD_SET_PERSONAL_SYNC_VER,
+    STORE_CMD_SET_CHANNEL_PREFS,   // Part 15.
+    STORE_CMD_ADD_ACTIVITY,
+    STORE_CMD_MARK_ACTIVITY_READ,
 } StoreCommandType;
 
 typedef struct {
@@ -176,6 +179,10 @@ typedef struct {
         struct {
             uint64_t id;  // Also holds personal_sync version.
         } prod_id;
+        DbChannelPrefs channel_prefs;
+        struct {
+            DbActivity *activity;  // Owned (malloc).
+        } activity;
     } data;
 } StoreCommand;
 
@@ -478,6 +485,10 @@ static void store_command_release(StoreCommand *cmd) {
         free(cmd->data.reminder.reminder);
         cmd->data.reminder.reminder = NULL;
         break;
+    case STORE_CMD_ADD_ACTIVITY:
+        free(cmd->data.activity.activity);
+        cmd->data.activity.activity = NULL;
+        break;
     case STORE_CMD_UPSERT_SCHEDULED_DRAFT:
         free(cmd->data.scheduled_draft.draft);
         cmd->data.scheduled_draft.draft = NULL;
@@ -505,6 +516,8 @@ static void store_command_release(StoreCommand *cmd) {
     case STORE_CMD_DELETE_SCHEDULED_DRAFT:
     case STORE_CMD_CLEAR_SCHEDULED_DRAFTS:
     case STORE_CMD_SET_PERSONAL_SYNC_VER:
+    case STORE_CMD_SET_CHANNEL_PREFS:
+    case STORE_CMD_MARK_ACTIVITY_READ:
         break;
     }
 }
@@ -633,6 +646,12 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
         return db_clear_scheduled_drafts(store->db);
     case STORE_CMD_SET_PERSONAL_SYNC_VER:
         return db_set_personal_sync_version(store->db, cmd->data.prod_id.id);
+    case STORE_CMD_SET_CHANNEL_PREFS:
+        return db_set_channel_prefs(store->db, &cmd->data.channel_prefs);
+    case STORE_CMD_ADD_ACTIVITY:
+        return db_add_activity(store->db, cmd->data.activity.activity);
+    case STORE_CMD_MARK_ACTIVITY_READ:
+        return db_mark_activity_read(store->db, cmd->data.prod_id.id);
     case STORE_CMD_LOAD_PAGE:
         store_load_page(store, cmd->data.page.page);
         store_deliver_page(store, cmd->data.page.page);
@@ -1336,4 +1355,33 @@ ErrCode store_clear_scheduled_drafts(Store *store) {
 
 ErrCode store_set_personal_sync_version(Store *store, uint64_t version) {
     return store_push_prod_id(store, STORE_CMD_SET_PERSONAL_SYNC_VER, version);
+}
+
+ErrCode store_set_channel_prefs(Store *store, const DbChannelPrefs *prefs) {
+    if (store == NULL || prefs == NULL || prefs->channel_id == 0 || prefs->notify_level > DB_NOTIFY_LEVEL_MAX) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_SET_CHANNEL_PREFS;
+    cmd.data.channel_prefs = *prefs;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_add_activity(Store *store, const DbActivity *activity) {
+    if (store == NULL || activity == NULL || activity->message_id == 0 || activity->channel_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    DbActivity *copy = malloc(sizeof(DbActivity));
+    if (copy == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    *copy = *activity;
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_ADD_ACTIVITY;
+    cmd.data.activity.activity = copy;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_mark_activity_read(Store *store, uint64_t message_id) {
+    return store_push_prod_id(store, STORE_CMD_MARK_ACTIVITY_READ, message_id);
 }

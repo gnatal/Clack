@@ -386,6 +386,48 @@ ErrCode db_load_scheduled_drafts(DbContext *db, uint32_t limit, DbScheduledDraft
 ErrCode db_get_personal_sync_version(DbContext *db, uint64_t *out_version);
 ErrCode db_set_personal_sync_version(DbContext *db, uint64_t version);
 
+// --- Part 15: notification settings and the Activity feed ---
+
+#define DB_ACTIVITY_PREVIEW_MAX 200u
+#define DB_MAX_ACTIVITY         200u  // Older entries are trimmed on insert.
+#define DB_NOTIFY_LEVEL_MAX     3u    // NotifyLevel (ui/notify_rules.h) is 0..3.
+
+typedef struct {
+    uint64_t channel_id;
+    uint8_t notify_level;  // 0..DB_NOTIFY_LEVEL_MAX.
+    bool is_muted;
+} DbChannelPrefs;
+
+typedef enum {
+    DB_ACTIVITY_MENTION = 0,  // @name, @group, @here/@channel.
+    DB_ACTIVITY_KEYWORD = 1,
+    DB_ACTIVITY_DM      = 2,
+    DB_ACTIVITY_REPLY   = 3,  // In a followed thread.
+} DbActivityKind;
+#define DB_ACTIVITY_KIND_MAX 3u
+
+typedef struct {
+    uint64_t message_id;
+    uint64_t channel_id;
+    uint64_t author_id;
+    uint8_t kind;  // DbActivityKind.
+    int64_t at_ms;
+    bool is_read;
+    char preview[DB_ACTIVITY_PREVIEW_MAX + 1];  // UTF-8; decrypted text for E2EE channels.
+} DbActivity;
+
+typedef void (*DbChannelPrefsVisitor)(const DbChannelPrefs *prefs, void *userdata);
+typedef void (*DbActivityVisitor)(const DbActivity *activity, void *userdata);
+
+ErrCode db_set_channel_prefs(DbContext *db, const DbChannelPrefs *prefs);
+ErrCode db_load_channel_prefs(DbContext *db, DbChannelPrefsVisitor visit, void *userdata);
+// Keeps the newest DB_MAX_ACTIVITY entries.
+ErrCode db_add_activity(DbContext *db, const DbActivity *activity);
+// message_id 0 marks everything read.
+ErrCode db_mark_activity_read(DbContext *db, uint64_t message_id);
+// Newest first.
+ErrCode db_load_activity(DbContext *db, uint32_t limit, DbActivityVisitor visit, void *userdata);
+
 // --- Session ---
 // ERR_NOT_FOUND when the file has no session yet.
 ErrCode db_load_session(DbContext *db, DbSession *out_session);

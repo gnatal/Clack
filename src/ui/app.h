@@ -9,7 +9,9 @@
 #include "core/emoji_data.h"
 #include "core/err.h"
 #include "core/profile.h"
+#include "core/qr.h"
 #include "crypto/auth.h"
+#include "crypto/device_link.h"
 #include "crypto/e2ee.h"
 #include "crypto/page_cipher.h"
 #include "crypto/sender_keys.h"
@@ -28,7 +30,9 @@
 #include "ui/hit.h"
 #include "ui/input_edit.h"
 #include "ui/media_table.h"
+#include "ui/mentions.h"
 #include "ui/message_window.h"
+#include "ui/notify_rules.h"
 #include "ui/permalink.h"
 #include "ui/pins.h"
 #include "ui/prefs.h"
@@ -129,6 +133,9 @@ typedef struct {
     char name[PROTO_MAX_WORKSPACE_NAME_BYTES + 1];
     ProtoRegistration registration;
     uint32_t features;  // ProtoFeature bits.
+    // Part 15: admin-defined profile fields (labels, in order).
+    uint8_t profile_field_count;
+    char profile_fields[PROFILE_MAX_CUSTOM_FIELDS][PROFILE_MAX_FIELD_LABEL_BYTES + 1];
 } AppWorkspaceInfo;
 
 typedef struct {
@@ -161,6 +168,10 @@ typedef enum {
     MODAL_FORWARD,           // Part 14B: forward message to channel / DM.
     MODAL_CREATE_SNIPPET,    // Part 14B: syntax-highlighted code/text snippet.
     MODAL_TRANSLATE_NOTICE,  // Part 14B: opt-in privacy notice & LibreTranslate config.
+    MODAL_STATUS,            // Part 15: emoji status, text and when it clears.
+    MODAL_USER_CARD,         // Part 15: someone's profile card.
+    MODAL_DEVICE_LINK,       // Part 15: link this device / approve a new one (SAS).
+    MODAL_CHANNEL_NOTIFY,    // Part 15: this channel's notification level and mute.
 } ModalKind;
 
 // Tabs inside the Preferences / Settings dialog (Part 11, MODAL_PROFILE).
@@ -170,17 +181,61 @@ typedef enum {
     SETTINGS_TAB_PROFILE    = 2,
     SETTINGS_TAB_DEVICES    = 3,
     SETTINGS_TAB_ACCOUNT    = 4,
-    SETTINGS_TAB_COUNT      = 5,
+    SETTINGS_TAB_NOTIFICATIONS = 5,  // Part 15.
+    SETTINGS_TAB_SECURITY   = 6,     // Part 15: password, 2FA, key backup, devices.
+    SETTINGS_TAB_COUNT      = 7,
 } SettingsTab;
 
 // Text fields a dialog can hold (the welcome screen's reset form has the most).
-#define APP_MODAL_MAX_FIELDS 5u
+#define APP_MODAL_MAX_FIELDS 16u
+
+// Part 15: the Profile tab's fields, then one per admin-defined field.
+typedef enum {
+    PROFILE_FIELD_NAME     = 0,
+    PROFILE_FIELD_STATUS   = 1,
+    PROFILE_FIELD_BIO      = 2,
+    PROFILE_FIELD_PRONOUNS = 3,
+    PROFILE_FIELD_TITLE    = 4,
+    PROFILE_FIELD_TIMEZONE = 5,
+    PROFILE_FIELD_CUSTOM   = 6,  // + i for workspace.profile_fields[i].
+} ProfileFieldSlot;
+
+// Part 15: the Notifications tab's fields.
+typedef enum {
+    NOTIFY_FIELD_KEYWORDS    = 0,
+    NOTIFY_FIELD_QUIET_START = 1,
+    NOTIFY_FIELD_QUIET_END   = 2,
+    NOTIFY_FIELD_GROUP_NAME  = 3,
+    NOTIFY_FIELD_GROUP_MEMBERS = 4,
+    NOTIFY_FIELD_COUNT       = 5,
+} NotifyFieldSlot;
+
+// Part 15: the Security tab's fields (each button uses the ones it needs).
+typedef enum {
+    SECURITY_FIELD_PASSWORD     = 0,  // Current password.
+    SECURITY_FIELD_NEW_PASSWORD = 1,
+    SECURITY_FIELD_CONFIRM      = 2,
+    SECURITY_FIELD_CODE         = 3,  // 2FA code, or the user name to delete.
+    SECURITY_FIELD_COUNT        = 4,
+} SecurityFieldSlot;
+
+// Part 15: when an emoji status clears itself.
+typedef enum {
+    STATUS_CLEAR_NEVER = 0,
+    STATUS_CLEAR_30_MIN,
+    STATUS_CLEAR_1_HOUR,
+    STATUS_CLEAR_4_HOURS,
+    STATUS_CLEAR_TODAY,
+    STATUS_CLEAR_WEEK,
+    STATUS_CLEAR_COUNT,
+} StatusClearChoice;
 
 // What the welcome screen's form does.
 typedef enum {
     AUTH_MODE_SIGN_IN,
     AUTH_MODE_REGISTER,  // Create an account.
     AUTH_MODE_RESET,     // New password with a reset code from the server's operator.
+    AUTH_MODE_TOTP,      // Part 15: the hub asked for a 2FA code (or a recovery code).
 } AuthMode;
 
 // The welcome screen's fields, in order:
@@ -195,6 +250,7 @@ typedef enum {
     AUTH_FIELD_RESET_CODE,
     AUTH_FIELD_NEW_PASSWORD,
     AUTH_FIELD_INVITE,  // Part 13: optional invite code when creating an account.
+    AUTH_FIELD_TOTP_CODE,  // Part 15: 6 digits, or a recovery code.
 } AuthField;
 
 // Our avatar in the profile dialog, before "Save" sends it.
@@ -621,6 +677,112 @@ typedef struct {
     AppProdB *b;                   // Part 14B state (heap-owned; NULL after shutdown).
 } AppProductivity;
 
+// ===========================================================================
+// Part 15: presence, @groups, notifications, Activity, account security
+// ===========================================================================
+
+#define APP_MAX_USER_GROUPS      256u
+#define APP_ACTIVITY_MAX         200u
+#define APP_ACTIVITY_PREVIEW_MAX 200u
+
+typedef struct {
+    uint64_t id;
+    uint64_t creator_id;
+    char name[PROTO_MAX_NAME_BYTES + 1];
+    uint64_t *member_ids;  // Owned (malloc), ascending; NULL when empty.
+    size_t member_count;
+} AppUserGroup;
+
+// Values match DbActivityKind (db.h), which the UI may not include.
+typedef enum {
+    APP_ACTIVITY_MENTION = 0,
+    APP_ACTIVITY_KEYWORD = 1,
+    APP_ACTIVITY_DM      = 2,
+    APP_ACTIVITY_REPLY   = 3,
+} AppActivityKind;
+
+typedef struct {
+    uint64_t message_id;
+    uint64_t channel_id;
+    uint64_t author_id;
+    AppActivityKind kind;
+    int64_t at_ms;  // Wall clock.
+    bool is_read;
+    char preview[APP_ACTIVITY_PREVIEW_MAX + 1];
+} AppActivityItem;
+
+typedef struct OsNotify OsNotify;  // ui/os_notify.h
+
+typedef struct {
+    ProtoPresence chosen;    // ONLINE, AWAY or DND as the person set it.
+    ProtoPresence sent;      // Last sent this connection (OFFLINE = nothing yet).
+    int64_t last_input_ms;   // Monotonic: last key or mouse activity.
+    bool is_idle;            // Away automatically after prefs.notify_idle_minutes.
+    AppUserGroup *groups;    // Heap array of APP_MAX_USER_GROUPS.
+    size_t group_count;
+    AppActivityItem *activity;  // Heap array of APP_ACTIVITY_MAX, newest first.
+    size_t activity_count;
+    bool is_activity_open;      // The Activity view replaces the feed.
+    KeywordList keywords;       // Parsed from prefs.notify_keywords.
+    OsNotify *os;               // Banners, badge, tray, sound. NULL headless.
+    uint32_t last_badge;
+    int64_t last_alert_ms;      // Monotonic: banners are rate limited.
+    uint64_t card_user_id;      // MODAL_USER_CARD.
+    uint64_t notify_channel_id; // MODAL_CHANNEL_NOTIFY.
+    StatusClearChoice status_clear;  // MODAL_STATUS.
+    uint32_t mention_index;     // Highlighted @/# suggestion.
+    size_t mention_dismissed_at;  // Sigil offset Esc closed (SIZE_MAX = none).
+} AppNotify;
+
+typedef enum {
+    TOTP_SETUP_IDLE,
+    TOTP_SETUP_WAITING,  // BEGIN or CONFIRM or DISABLE sent.
+    TOTP_SETUP_SCAN,     // QR shown; waiting for the first code.
+    TOTP_SETUP_CODES,    // Enabled: recovery codes shown once.
+} AppTotpSetup;
+
+typedef enum {
+    LINK_STAGE_IDLE,
+    LINK_STAGE_REQUESTED,  // New device: REQUEST sent, waiting for an OFFER.
+    LINK_STAGE_PROMPT,     // Existing device: a new device asks; Approve or Decline.
+    LINK_STAGE_OFFERED,    // Existing device: OFFER sent, waiting for REVEAL.
+    LINK_STAGE_COMPARE,    // Both: compare the 6 digits (the existing device confirms).
+    LINK_STAGE_SENT,       // Existing device: PAYLOAD sent.
+} AppLinkStage;
+
+typedef enum {
+    SEC_PENDING_NONE,
+    SEC_PENDING_PASSWORD,
+    SEC_PENDING_DELETE,
+    SEC_PENDING_TOTP,
+    SEC_PENDING_BACKUP_PUT,
+    SEC_PENDING_BACKUP_GET,
+} AppSecPending;
+
+typedef struct {
+    uint8_t account_flags;   // ProtoAccountFlags from WELCOME (kept current).
+    // The account's identity on the hub is another device's: ours is not
+    // published until this device is linked, restored, or reset.
+    bool needs_link;
+    bool is_identity_deferred;  // WELCOME said HAS_IDENTITY; waiting for our IDENTITY_KEY.
+    AppSecPending pending;
+    char result[APP_MAX_NOTICE_BYTES];  // The Security tab's last outcome.
+    bool is_result_error;
+    AppTotpSetup totp_setup;
+    uint8_t totp_secret[PROTO_TOTP_SECRET_BYTES];  // SECRET (SCAN only).
+    char totp_secret_b32[40];                       // SECRET (SCAN only).
+    QrCode *qr;                                     // Heap (SCAN only).
+    uint8_t recovery_count;
+    char recovery_codes[PROTO_TOTP_RECOVERY_CODES][RESET_CODE_CHARS + 1];  // SECRET, shown once.
+    bool is_totp_retry;      // The sign-in code was wrong.
+    char new_recovery_key[DLINK_RECOVERY_KEY_CHARS];  // SECRET: shown once after a backup.
+    char restore_key[DLINK_RECOVERY_CANON_CHARS + 1];  // SECRET: typed, until the GET answers.
+    AppLinkStage link_stage;
+    DeviceLink link;         // SECRET.
+    char link_sas[DLINK_SAS_CHARS];
+    int64_t link_deadline_ms;  // Monotonic.
+} AppSecurity;
+
 typedef struct AppState {
     AppConfig config;
 
@@ -732,6 +894,9 @@ typedef struct AppState {
     AppWorkspaceInfo workspace;
     // Part 14A: pins, unreads, typing, receipts.
     AppProductivity prod;
+    // Part 15: notifications, presence, groups, Activity; account security.
+    AppNotify notify;
+    AppSecurity sec;
     ActivityRail rail;              // Filled by main before every layout.
     uint32_t requested_workspace;   // 1-based tile index clicked; 0 = none.
     bool wants_add_workspace;       // The rail's "+".
@@ -1134,5 +1299,192 @@ void app_prod_translate_dismiss(AppState *state, uint32_t row);
 const AppTranslationEntry *app_prod_translation_lookup(const AppState *state, uint64_t message_id);
 
 void app_prod_toggle_msg_menu(AppState *state, uint32_t row);
+
+// ===========================================================================
+// Part 15: presence and @groups (app_account.c)
+// ===========================================================================
+
+// A new message as the notification rules see it (after decryption).
+typedef struct {
+    DirChannel *channel;
+    uint64_t message_id;
+    uint64_t author_id;
+    StrSlice body;  // Plain text; empty when it could not be decrypted.
+    int64_t sent_at_ms;
+    bool has_attachment;
+    uint64_t parent_id;  // Thread reply: its root.
+} AppIncoming;
+
+ErrCode app_account_init(AppState *state);
+void app_account_shutdown(AppState *state);
+void app_account_on_welcome(AppState *state, const NetEvent *evt);
+void app_account_on_disconnected(AppState *state);
+void app_account_on_net_event(AppState *state, NetEvent *evt);
+// Monotonic deadline of the next idle check or device-link expiry; -1 = none.
+int64_t app_account_next_deadline_ms(const AppState *state);
+void app_account_tick(AppState *state, int64_t now_ms);
+// What others see: AWAY while idle unless DND was chosen.
+ProtoPresence app_presence_effective(const AppState *state);
+void app_presence_set(AppState *state, ProtoPresence presence);
+void app_presence_note_input(AppState *state);
+const AppUserGroup *app_group_by_name(const AppState *state, StrSlice name);
+bool app_group_has_member(const AppUserGroup *group, uint64_t user_id);
+// Creates (group_id 0) or replaces a group from "ana, bo"; false with a
+// reason in `error` when a member is unknown or the name is invalid.
+bool app_group_save(AppState *state, uint64_t group_id, StrSlice name, StrSlice members_csv, char *error,
+                    size_t error_cap);
+void app_group_delete(AppState *state, uint64_t group_id);
+
+// ===========================================================================
+// Part 15: account security (app_security.c)
+// ===========================================================================
+
+void app_sec_shutdown(AppState *state);
+void app_sec_tick(AppState *state, int64_t now_ms);
+void app_sec_on_net_event(AppState *state, NetEvent *evt);
+// Refusals of a Security-tab request (password, 2FA, backup, linking).
+bool app_sec_on_server_error(AppState *state, ErrCode code);
+// Our own IDENTITY_KEY from the hub: decides whether this device must link.
+void app_sec_on_self_identity(AppState *state, const E2eePublicBundle *bundle);
+void app_sec_link_reset(AppState *state);
+void app_sec_change_password(AppState *state, StrSlice old_password, StrSlice new_password, StrSlice confirm);
+void app_sec_delete_account(AppState *state, StrSlice password, StrSlice typed_name);
+void app_sec_totp_begin(AppState *state, StrSlice password);
+void app_sec_totp_confirm(AppState *state, StrSlice typed_code);
+void app_sec_totp_disable(AppState *state, StrSlice password, StrSlice typed_code);
+void app_sec_totp_done(AppState *state);  // Wipes the shown secret / recovery codes.
+// The sign-in 2FA prompt: 6 digits, or a recovery code.
+void app_sec_totp_submit_challenge(AppState *state, StrSlice typed);
+void app_sec_backup_create(AppState *state);
+void app_sec_backup_restore(AppState *state, StrSlice typed_key);
+void app_sec_backup_delete(AppState *state);
+void app_sec_backup_done(AppState *state);  // Wipes the shown recovery key.
+void app_sec_link_request(AppState *state);   // New device.
+void app_sec_link_approve(AppState *state);   // Existing device: start pairing.
+void app_sec_link_confirm(AppState *state);   // Existing device: the codes match.
+void app_sec_link_cancel(AppState *state);
+// Gives up on linking: publishes this device's own new identity (messages
+// encrypted to the old one stay unreadable here).
+void app_sec_identity_reset(AppState *state);
+// The pending 2FA secret as a QR code (TOTP_SETUP_SCAN only).
+bool app_sec_totp_qr(const AppState *state, const QrCode **out_qr);
+
+// app_auth.c / app_e2ee.c helpers used by the security flows.
+void app_auth_store_token(AppState *state, const uint8_t token[PROTO_TOKEN_BYTES]);
+void app_auth_persist_session(AppState *state);
+void app_auth_forget_saved_token(AppState *state);
+// The hub asked this sign-in for a second factor.
+void app_auth_enter_totp(AppState *state, bool is_retry);
+void app_e2ee_adopt_identity(AppState *state, const E2eeIdentity *id);
+
+// ===========================================================================
+// Part 15: notifications and the Activity feed (app_notify.c)
+// ===========================================================================
+
+void app_notify_reload_keywords(AppState *state);
+// Fields of the Settings tab in view (app_input.c).
+uint32_t app_settings_field_count(const AppState *state);
+// Notifications tab "Save": keywords and quiet hours (app_notify.c).
+void app_settings_notify_submit(AppState *state);
+// MODAL_STATUS (app_profile.c): emoji status, text and when it clears.
+void app_status_open(AppState *state);
+void app_status_submit(AppState *state);
+void app_status_clear(AppState *state);
+// MODAL_USER_CARD for someone (app_profile.c).
+void app_user_card_open(AppState *state, uint64_t user_id);
+
+// Notification preferences (app_prefs.c), saved at once.
+typedef enum {
+    APP_NOTIFY_TOGGLE_DESKTOP,
+    APP_NOTIFY_TOGGLE_SOUNDS,
+    APP_NOTIFY_TOGGLE_BADGE,
+    APP_NOTIFY_TOGGLE_PREVIEWS,
+    APP_NOTIFY_TOGGLE_QUIET,
+} AppNotifyToggle;
+void app_prefs_toggle_notify(AppState *state, AppNotifyToggle which);
+// "HH:MM" each; false (nothing changed) when either does not parse.
+bool app_prefs_set_quiet_hours(AppState *state, StrSlice start, StrSlice end);
+// Comma-separated; false when a keyword is too long or there are too many.
+bool app_prefs_set_keywords(AppState *state, StrSlice csv);
+void app_prefs_cycle_idle_minutes(AppState *state);  // 5, 10, 15, 30, 60, never.
+void app_prefs_set_dnd_until(AppState *state, uint32_t until_s);
+void app_notify_on_message(AppState *state, const AppIncoming *msg);
+// Opening a channel reads its mentions (badge and Activity entries).
+void app_notify_on_channel_open(AppState *state, DirChannel *channel);
+bool app_notify_is_dnd(const AppState *state);
+// Snooze banners and sounds for `minutes` (0 resumes).
+void app_notify_snooze(AppState *state, uint32_t minutes);
+void app_notify_set_channel(AppState *state, uint64_t channel_id, NotifyLevel level, bool is_muted);
+// Unread mentions plus unread direct messages (the Dock badge).
+uint32_t app_notify_badge_count(const AppState *state);
+uint32_t app_notify_unread_activity(const AppState *state);
+void app_notify_open_activity(AppState *state, bool is_open);
+void app_notify_open_activity_item(AppState *state, size_t index);
+void app_notify_mark_all_read(AppState *state);
+// A message's text mentions us (feed highlight).
+bool app_notify_mentions_self(const AppState *state, StrSlice body);
+
+// Part 15 buttons (components/account_views.c): one hit kind carries the
+// action and its parameter (account_action_index).
+typedef enum {
+    ACCT_ACT_STATUS_OPEN = 1,
+    ACCT_ACT_STATUS_CLEAR_CHOICE,  // param = StatusClearChoice.
+    ACCT_ACT_STATUS_CLEAR,
+    ACCT_ACT_PRESENCE,             // param = ProtoPresence.
+    ACCT_ACT_SNOOZE,               // param = minutes; 0 resumes.
+    ACCT_ACT_CARD_MESSAGE,
+    ACCT_ACT_CHANNEL_NOTIFY_OPEN,
+    ACCT_ACT_CHANNEL_LEVEL,        // param = NotifyLevel.
+    ACCT_ACT_CHANNEL_MUTE,
+    ACCT_ACT_ACTIVITY_TOGGLE,
+    ACCT_ACT_ACTIVITY_ITEM,        // param = activity index.
+    ACCT_ACT_ACTIVITY_MARK_ALL,
+    ACCT_ACT_NOTIFY_TOGGLE,        // param = AppNotifyToggle.
+    ACCT_ACT_IDLE_CYCLE,
+    ACCT_ACT_GROUP_SAVE,
+    ACCT_ACT_GROUP_EDIT,           // param = group index.
+    ACCT_ACT_GROUP_DELETE,         // param = group index.
+    ACCT_ACT_PASSWORD_CHANGE,
+    ACCT_ACT_TOTP_BEGIN,
+    ACCT_ACT_TOTP_CONFIRM,
+    ACCT_ACT_TOTP_DISABLE,
+    ACCT_ACT_TOTP_DONE,
+    ACCT_ACT_BACKUP_CREATE,
+    ACCT_ACT_BACKUP_DONE,
+    ACCT_ACT_BACKUP_DELETE,
+    ACCT_ACT_LINK_OPEN,
+    ACCT_ACT_LINK_REQUEST,
+    ACCT_ACT_LINK_APPROVE,
+    ACCT_ACT_LINK_CONFIRM,
+    ACCT_ACT_LINK_CANCEL,
+    ACCT_ACT_IDENTITY_RESET,
+    ACCT_ACT_DELETE_ACCOUNT,
+    ACCT_ACT_MENTION_PICK,         // param = suggestion index.
+} AccountAction;
+
+static inline uint32_t account_action_index(AccountAction action, uint32_t param) {
+    return ((uint32_t)action << 16) | (param & 0xFFFFu);
+}
+
+// Runs a Part 15 button (app_input.c dispatches here).
+void app_account_on_action(AppState *state, AccountAction action, uint32_t param);
+
+// @name / #channel autocomplete in the composer (app_notify.c).
+#define APP_MENTION_MAX_SUGGESTIONS 8u
+typedef struct {
+    uint32_t count;
+    char sigil;                       // '@' or '#'.
+    size_t start;                     // Byte offset of the sigil in the composer.
+    char labels[APP_MENTION_MAX_SUGGESTIONS][PROTO_MAX_NAME_BYTES + 2];  // Inserted text, without sigil.
+    char details[APP_MENTION_MAX_SUGGESTIONS][PROFILE_MAX_DISPLAY_NAME_BYTES + 16];
+} AppMentionSuggestions;
+// False when the cursor is not in an @ or # token (or it was dismissed).
+bool app_mention_suggestions(const AppState *state, AppMentionSuggestions *out);
+// Replaces the token with the chosen suggestion and a trailing space.
+void app_mention_accept(AppState *state, uint32_t index);
+// Up/Down/Tab/Enter/Esc while suggestions show; false otherwise.
+bool app_mention_handle_key(AppState *state, SDL_Keycode key);
+// Fills the Notifications tab's fields from the saved preferences.
+void app_settings_notify_fill(AppState *state);
 
 #endif

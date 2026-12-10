@@ -27,17 +27,40 @@ uint32_t app_modal_field_count(const AppState *state) {
     case MODAL_SCHEDULE_CUSTOM:  return 1;
     case MODAL_CREATE_SNIPPET:
     case MODAL_TRANSLATE_NOTICE: return 2;
+    case MODAL_STATUS:    return 2;  // Emoji, text.
+    case MODAL_DEVICE_LINK:  // A recovery key, only while this device still needs its keys.
+        return (state->sec.needs_link && state->sec.link_stage == LINK_STAGE_IDLE) ? 1u : 0u;
     case MODAL_SIGN_IN:   return app_auth_field_count(state);  // The welcome screen's form.
-    case MODAL_PROFILE:   return (state->settings_tab == SETTINGS_TAB_PROFILE) ? 3u : 0u;
+    case MODAL_PROFILE:   return app_settings_field_count(state);
     case MODAL_CALL_DEVICES:
     case MODAL_MEMBERS:
     case MODAL_FORWARD:
+    case MODAL_USER_CARD:
+    case MODAL_CHANNEL_NOTIFY:
     case MODAL_NONE:      return 0;
     }
     return 0;
 }
 
+uint32_t app_settings_field_count(const AppState *state) {
+    switch (state->settings_tab) {
+    case SETTINGS_TAB_PROFILE:       return (uint32_t)PROFILE_FIELD_CUSTOM + state->workspace.profile_field_count;
+    case SETTINGS_TAB_NOTIFICATIONS: return (uint32_t)NOTIFY_FIELD_COUNT;
+    case SETTINGS_TAB_SECURITY:      return (uint32_t)SECURITY_FIELD_COUNT;
+    case SETTINGS_TAB_APPEARANCE:
+    case SETTINGS_TAB_DISPLAY:
+    case SETTINGS_TAB_DEVICES:
+    case SETTINGS_TAB_ACCOUNT:
+    case SETTINGS_TAB_COUNT:         return 0;
+    }
+    return 0;
+}
+
 bool app_modal_field_is_secret(const AppState *state, uint32_t field) {
+    if (state->modal == MODAL_PROFILE && state->settings_tab == SETTINGS_TAB_SECURITY) {
+        return field == SECURITY_FIELD_PASSWORD || field == SECURITY_FIELD_NEW_PASSWORD ||
+               field == SECURITY_FIELD_CONFIRM;
+    }
     if (state->modal != MODAL_SIGN_IN || field >= app_modal_field_count(state)) {
         return false;
     }
@@ -48,7 +71,8 @@ bool app_modal_field_is_secret(const AppState *state, uint32_t field) {
     case AUTH_FIELD_SERVER:
     case AUTH_FIELD_NAME:
     case AUTH_FIELD_RESET_CODE:
-    case AUTH_FIELD_INVITE:       return false;
+    case AUTH_FIELD_INVITE:
+    case AUTH_FIELD_TOTP_CODE:    return false;  // One-time: seeing what was typed helps.
     }
     return false;
 }
@@ -108,9 +132,15 @@ static void app_modal_open(AppState *state, ModalKind kind) {
     state->modal = kind;
     state->modal_error[0] = '\0';
     state->add_emote_stage = ADD_EMOTE_NAMING;
-    if (kind == MODAL_PROFILE) {
-        app_profile_open(state);
-        if (state->settings_tab == SETTINGS_TAB_DEVICES) {
+    if (kind == MODAL_STATUS) {
+        app_status_open(state);
+    } else if (kind == MODAL_PROFILE && state->settings_tab == SETTINGS_TAB_NOTIFICATIONS) {
+        app_settings_notify_fill(state);
+    } else if (kind == MODAL_PROFILE) {
+        app_profile_discard_edit(state);
+        if (state->settings_tab == SETTINGS_TAB_PROFILE) {
+            app_profile_open(state);  // Only this tab shows our profile in the fields.
+        } else if (state->settings_tab == SETTINGS_TAB_DEVICES) {
             app_call_refresh_devices(state);
         }
     } else if (kind == MODAL_CALL_DEVICES) {
@@ -410,7 +440,20 @@ static void app_modal_submit(AppState *state) {
             app_auth_submit(state);
         } else if (state->settings_tab == SETTINGS_TAB_PROFILE) {
             app_profile_submit(state);
+        } else if (state->settings_tab == SETTINGS_TAB_NOTIFICATIONS) {
+            app_settings_notify_submit(state);
         }
+        state->needs_redraw = true;
+        return;
+    }
+    if (state->modal == MODAL_STATUS) {
+        app_status_submit(state);
+        return;
+    }
+    if (state->modal == MODAL_DEVICE_LINK) {
+        app_sec_backup_restore(state, input_edit_trimmed(&state->modal_inputs[0]));
+        crypto_wipe(&state->modal_inputs[0], sizeof(state->modal_inputs[0]));
+        input_edit_clear(&state->modal_inputs[0]);
         state->needs_redraw = true;
         return;
     }
@@ -433,6 +476,10 @@ static void app_modal_submit(AppState *state) {
     case MODAL_CALL_DEVICES:
     case MODAL_SEARCH:
     case MODAL_MEMBERS:
+    case MODAL_STATUS:
+    case MODAL_USER_CARD:
+    case MODAL_DEVICE_LINK:
+    case MODAL_CHANNEL_NOTIFY:
     case MODAL_NONE:             break;
     }
     state->needs_redraw = true;
@@ -636,6 +683,9 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
         }
         return;
     }
+    if (state->modal == MODAL_NONE && app_mention_handle_key(state, key->key)) {
+        return;  // Part 15: the @/# suggestions took it.
+    }
     if (state->modal == MODAL_NONE && app_emoji_handle_key(state, key->key)) {
         return;  // The autocomplete popup took it.
     }
@@ -758,6 +808,16 @@ static void app_dispatch_sdl_event(AppState *state, const SDL_Event *event) {
 }
 
 void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
+    switch (event->type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_WHEEL:
+        app_presence_note_input(state);  // Part 15: back from away.
+        break;
+    default:
+        break;
+    }
     app_dispatch_sdl_event(state, event);
     if (state->modal == MODAL_SEARCH) {
         app_search_on_query_changed(state);  // Search as you type; unchanged text is a no-op.
@@ -855,9 +915,14 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_NEW_CHANNEL:    app_modal_open(state, MODAL_CREATE_CHANNEL); break;
     case UI_HIT_NEW_DM:         app_modal_open(state, MODAL_NEW_DM); break;
     case UI_HIT_MEMBER:
+    case UI_HIT_USER_CARD:
+        // Part 15: a person opens their profile card ("Message" opens the DM).
         if (hit->index < state->dir.user_count) {
-            app_open_dm(state, state->dir.users[hit->index].id);
+            app_user_card_open(state, state->dir.users[hit->index].id);
         }
+        break;
+    case UI_HIT_ACCOUNT_ACTION:
+        app_account_on_action(state, (AccountAction)(hit->index >> 16), hit->index & 0xFFFFu);
         break;
     case UI_HIT_MODAL_CLOSE:    app_modal_close(state); break;
     case UI_HIT_INVITE:         app_modal_open(state, MODAL_INVITE); break;
@@ -881,10 +946,19 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         app_modal_open(state, MODAL_PROFILE);
         break;
     case UI_HIT_SETTINGS_TAB:
-        if (hit->index < (uint32_t)SETTINGS_TAB_COUNT) {
+        if (hit->index < (uint32_t)SETTINGS_TAB_COUNT && hit->index != (uint32_t)state->settings_tab) {
+            // Tabs share the dialog's fields: never carry text (or a
+            // password) from one tab into another.
+            app_modal_clear_fields(state);
+            state->modal_error[0] = '\0';
+            state->sec.result[0] = '\0';
             state->settings_tab = (SettingsTab)hit->index;
             if (state->settings_tab == SETTINGS_TAB_DEVICES) {
                 app_call_refresh_devices(state);
+            } else if (state->settings_tab == SETTINGS_TAB_PROFILE) {
+                app_profile_open(state);
+            } else if (state->settings_tab == SETTINGS_TAB_NOTIFICATIONS) {
+                app_settings_notify_fill(state);
             }
         }
         break;

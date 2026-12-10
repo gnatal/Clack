@@ -113,8 +113,10 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
     if (channel == NULL) {
         return;
     }
-    bool was_threads_view = state->threads_view.is_active;
+    bool was_threads_view = state->threads_view.is_active || state->notify.is_activity_open;
     state->threads_view.is_active = false;
+    state->notify.is_activity_open = false;
+    app_notify_on_channel_open(state, channel);  // Part 15: its mentions are read now.
     if (channel_id == state->active_channel_id && !was_threads_view) {
         return;
     }
@@ -299,6 +301,15 @@ static void app_on_message(AppState *state, const NetEvent *evt) {
     } else if (row.author_id != state->self_user_id) {
         channel->unread_count++;
     }
+    AppIncoming incoming = {
+        .channel = channel,
+        .message_id = id,
+        .author_id = row.author_id,
+        .body = row.body,
+        .sent_at_ms = row.sent_at_ms,
+        .has_attachment = row.has_attachment,
+    };
+    app_notify_on_message(state, &incoming);
 }
 
 static void app_on_sync_done(AppState *state, const NetEvent *evt) {
@@ -323,7 +334,7 @@ static void app_on_server_error(AppState *state, const NetEvent *evt) {
         return;  // Shown in the "Add emote" dialog.
     }
     if (app_auth_on_server_error(state, code) || app_profile_on_server_error(state, code) ||
-        app_call_on_server_error(state, code)) {
+        app_call_on_server_error(state, code) || app_sec_on_server_error(state, code)) {
         return;  // Sign-in refusals reopen the sign-in dialog.
     }
     switch (code) {
@@ -360,6 +371,7 @@ static void app_on_disconnected(AppState *state, const NetEvent *evt) {
     }
     for (size_t i = 0; i < state->dir.user_count; i++) {
         state->dir.users[i].is_online = false;
+        state->dir.users[i].presence = PROTO_PRESENCE_OFFLINE;
     }
     mw_fail_all_pending(&state->window);
     if (will_retry) {
@@ -372,6 +384,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_SECURED:      app_auth_on_secured(state, evt); break;
     case NET_EVT_WELCOME:
         app_auth_on_welcome(state, evt);
+        app_account_on_welcome(state, evt);  // Before publishing: may defer it.
         app_e2ee_publish_identity(state);
         app_media_on_connection_change(state, true);
         app_emoji_on_connection_change(state, true);
@@ -392,7 +405,11 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         break;
     case NET_EVT_USER: {
         StrSlice name = str_from_cstr(evt->data.user.name);
-        dir_upsert_user(&state->dir, evt->data.user.user_id, name, evt->data.user.is_online);
+        dir_upsert_user(&state->dir, evt->data.user.user_id, name, evt->data.user.presence);
+        DirUser *user = dir_find_user(&state->dir, evt->data.user.user_id);
+        if (user != NULL) {
+            user->is_deactivated = evt->data.user.is_deactivated;
+        }
         app_log_store_error(store_upsert_user(state->store, evt->data.user.user_id, name));
         break;
     }
@@ -423,6 +440,15 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_BOOKMARK_SYNC:
         app_prod_on_net_event(state, evt);
         break;
+    case NET_EVT_USER_GROUP:
+    case NET_EVT_PASSWORD_CHANGED:
+    case NET_EVT_ACCOUNT_DELETED:
+    case NET_EVT_TOTP:
+    case NET_EVT_TOTP_CHALLENGE:
+    case NET_EVT_KEY_BACKUP:
+    case NET_EVT_DEVICE_LINK:
+        app_account_on_net_event(state, evt);
+        break;
     case NET_EVT_SEND_FAILED:
         if (evt->data.send_failed.client_nonce != 0) {
             mw_fail_pending(&state->window, evt->data.send_failed.client_nonce);
@@ -437,6 +463,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         app_call_on_connection_change(state, false);
         app_group_on_connection_change(state, false);
         app_prod_on_disconnected(state);
+        app_account_on_disconnected(state);
         break;
     case NET_EVT_TRANSFER_PROGRESS:
     case NET_EVT_UPLOAD_DONE:
@@ -628,7 +655,7 @@ void app_feed_after_layout(AppState *state, const FeedLayoutInfo *info) {
 
 static void app_on_stored_user(const DbUser *user, void *userdata) {
     AppState *state = userdata;
-    if (dir_upsert_user(&state->dir, user->id, user->name, false) != ERR_OK) {
+    if (dir_upsert_user(&state->dir, user->id, user->name, PROTO_PRESENCE_OFFLINE) != ERR_OK) {
         return;
     }
     if (user->e2ee.has_key || user->e2ee.has_pin) {
@@ -783,6 +810,12 @@ static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWake
         err = db_get_personal_sync_version(db, &state->prod.b->personal_sync_version);
     }
     if (err == ERR_OK) {
+        err = db_load_channel_prefs(db, app_notify_on_stored_prefs, state);  // Part 15.
+    }
+    if (err == ERR_OK) {
+        err = db_load_activity(db, DB_MAX_ACTIVITY, app_notify_on_stored_activity, state);
+    }
+    if (err == ERR_OK) {
         LOG_INFO("local cache: %zu users, %zu channels", state->dir.user_count,
                  state->dir.channel_count);
         err = store_start(&db, wake_fn, wake_userdata, &state->store);
@@ -865,6 +898,9 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
     if (err == ERR_OK) {
         err = app_profile_init(state);
     }
+    if (err == ERR_OK) {
+        err = app_account_init(state);
+    }
     state->needs_redraw = true;
     return err;
 }
@@ -927,6 +963,7 @@ void app_shutdown(AppState *state) {
     app_e2ee_shutdown(state);
     app_auth_shutdown(state);
     app_prod_b_shutdown(state);
+    app_account_shutdown(state);
     mw_destroy(&state->thread.window);
     mw_destroy(&state->window);
     dir_destroy(&state->dir);
@@ -954,10 +991,12 @@ typedef struct {
     bool is_added_workspace;
     bool (*is_account_open_elsewhere)(const AppState *self, const AppConfig *next, void *ctx);
     void *workspace_ctx;
+    OsNotify *os;  // Part 15: the window's banners, badge and tray (borrowed).
 } AppWorkspaceLink;
 
 static AppWorkspaceLink app_workspace_link_save(const AppState *state) {
-    AppWorkspaceLink link = {state->is_added_workspace, state->is_account_open_elsewhere, state->workspace_ctx};
+    AppWorkspaceLink link = {state->is_added_workspace, state->is_account_open_elsewhere, state->workspace_ctx,
+                             state->notify.os};
     return link;
 }
 
@@ -965,6 +1004,7 @@ static void app_workspace_link_restore(AppState *state, const AppWorkspaceLink *
     state->is_added_workspace = link->is_added_workspace;
     state->is_account_open_elsewhere = link->is_account_open_elsewhere;
     state->workspace_ctx = link->workspace_ctx;
+    state->notify.os = link->os;
 }
 
 // Removes `path` if it exists (an empty directory, or a file).

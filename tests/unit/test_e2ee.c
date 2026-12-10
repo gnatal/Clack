@@ -358,7 +358,7 @@ static void test_tofu_pinning_and_wire_packets(void) {
 
     Directory dir = {0};
     CHECK(dir_init(&dir) == ERR_OK);
-    CHECK(dir_upsert_user(&dir, 7u, str_from_cstr("bob"), true) == ERR_OK);
+    CHECK(dir_upsert_user(&dir, 7u, str_from_cstr("bob"), PROTO_PRESENCE_ONLINE) == ERR_OK);
 
     bool changed = false;
     // First valid key is pinned automatically (TOFU).

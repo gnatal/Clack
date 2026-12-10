@@ -317,6 +317,8 @@ void net_command_release(NetCommand *cmd) {
         free(cmd->data.bookmark_sync.blob);
         cmd->data.bookmark_sync.blob = NULL;
         cmd->data.bookmark_sync.blob_len = 0;
+    } else {
+        net_v14_command_release(cmd);
     }
 }
 
@@ -359,6 +361,8 @@ void net_event_release(NetEvent *evt) {
         free(evt->data.bookmark_sync.blob);
         evt->data.bookmark_sync.blob = NULL;
         evt->data.bookmark_sync.blob_len = 0;
+    } else {
+        net_v14_event_release(evt);
     }
 }
 
@@ -606,6 +610,7 @@ static void on_welcome(Transport *t, const Packet *p, NetEvent *evt) {
         t->creds.method = NET_AUTH_TOKEN;
         memcpy(evt->data.welcome.token, p->data.welcome.token, sizeof(t->creds.token));
     }
+    evt->data.welcome.account_flags = p->data.welcome.account_flags;
     net_forget_password(t);
 }
 
@@ -617,6 +622,7 @@ static void on_profile(const Packet *p, NetEvent *evt) {
     net_copy_field(evt->data.profile.status, p->data.profile.status);
     net_copy_field(evt->data.profile.bio, p->data.profile.bio);
     evt->data.profile.avatar = p->data.profile.avatar;
+    profile_extras_to_text(&p->data.profile.extras, &evt->data.profile.extras);
 }
 
 // Copies a validated name slice (len <= PROTO_MAX_NAME_BYTES) into a buffer.
@@ -753,6 +759,12 @@ static void on_workspace_packet(const Packet *p, NetEvent *evt) {
         evt->data.workspace_info.icon_size = p->data.workspace_info.icon_size;
         evt->data.workspace_info.registration = p->data.workspace_info.registration;
         evt->data.workspace_info.features = p->data.workspace_info.features;
+        evt->data.workspace_info.profile_field_count = p->data.workspace_info.profile_field_count;
+        for (uint8_t i = 0; i < p->data.workspace_info.profile_field_count; i++) {
+            net_copy_bounded(evt->data.workspace_info.profile_fields[i],
+                             sizeof(evt->data.workspace_info.profile_fields[i]),
+                             p->data.workspace_info.profile_fields[i]);
+        }
         return;
     }
     if (p->type == PACKET_INVITE_LINK_LIST_DONE) {
@@ -830,7 +842,9 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_USER:
         evt.type = NET_EVT_USER;
         evt.data.user.user_id = p->data.user.user_id;
-        evt.data.user.is_online = p->data.user.is_online;
+        evt.data.user.presence = p->data.user.presence;
+        evt.data.user.is_online = p->data.user.presence != PROTO_PRESENCE_OFFLINE;
+        evt.data.user.is_deactivated = p->data.user.is_deactivated;
         net_copy_name(evt.data.user.name, p->data.user.name);
         break;
     case PACKET_CHANNEL:
@@ -955,6 +969,22 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         }
         break;
     }
+    case PACKET_USER_GROUP:
+    case PACKET_CHANGE_PASSWORD:
+    case PACKET_DELETE_ACCOUNT:
+    case PACKET_TOTP:
+    case PACKET_TOTP_VERIFY:
+    case PACKET_KEY_BACKUP:
+    case PACKET_DEVICE_LINK: {
+        ErrCode err = net_v14_on_packet(t, p, &evt);
+        if (err != ERR_OK) {
+            net_event_release(&evt);
+            return err;
+        }
+        break;
+    }
+    case PACKET_SET_PRESENCE:
+    case PACKET_USER_GROUP_SET:
     case PACKET_PIN_SET:
     case PACKET_SCHEDULED_CREATE:
     case PACKET_SCHEDULED_CANCEL:
@@ -993,9 +1023,10 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_BLOB_ERROR:
         return ERR_MALFORMED_PACKET;  // Blob traffic belongs on the data link only.
     }
-    // Only ERROR and WORKSPACE_INFO (public metadata the hub sends as soon
-    // as the link is secured) may arrive before WELCOME.
-    bool is_pre_auth_ok = p->type == PACKET_ERROR || p->type == PACKET_WORKSPACE_INFO;
+    // Only ERROR, WORKSPACE_INFO (public metadata the hub sends as soon as
+    // the link is secured) and the v14 2FA challenge may arrive before WELCOME.
+    bool is_pre_auth_ok =
+        p->type == PACKET_ERROR || p->type == PACKET_WORKSPACE_INFO || p->type == PACKET_TOTP_VERIFY;
     if (!t->is_authenticated && !is_pre_auth_ok) {
         net_event_release(&evt);
         return ERR_MALFORMED_PACKET;
@@ -1044,6 +1075,7 @@ static Packet command_to_packet(const NetCommand *cmd) {
         p.data.set_profile.display_name = str_from_cstr(cmd->data.set_profile.display_name);
         p.data.set_profile.status = str_from_cstr(cmd->data.set_profile.status);
         p.data.set_profile.bio = str_from_cstr(cmd->data.set_profile.bio);
+        p.data.set_profile.extras = profile_extras_view(&cmd->data.set_profile.extras);
         break;
     case NET_CMD_CLEAR_AVATAR:
         p.type = PACKET_SET_AVATAR;
@@ -1186,6 +1218,16 @@ static Packet command_to_packet(const NetCommand *cmd) {
         p.data.bookmark_sync.blob =
             bytes_make(cmd->data.bookmark_sync.blob, cmd->data.bookmark_sync.blob_len);
         break;
+    case NET_CMD_SET_PRESENCE:
+    case NET_CMD_USER_GROUP_SET:
+    case NET_CMD_CHANGE_PASSWORD:
+    case NET_CMD_DELETE_ACCOUNT:
+    case NET_CMD_TOTP:
+    case NET_CMD_TOTP_VERIFY:
+    case NET_CMD_KEY_BACKUP:
+    case NET_CMD_DEVICE_LINK:
+        net_v14_command_to_packet(cmd, &p);
+        break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
@@ -1197,7 +1239,9 @@ static Packet command_to_packet(const NetCommand *cmd) {
 
 static void command_send_packet(Transport *t, const NetCommand *cmd) {
     ErrCode err = ERR_NOT_CONNECTED;
-    if (t->link != NULL && t->is_authenticated) {
+    // The 2FA answer is the one command that travels before WELCOME.
+    bool is_ready = t->is_authenticated || cmd->type == NET_CMD_TOTP_VERIFY;
+    if (t->link != NULL && is_ready) {
         Packet packet = command_to_packet(cmd);
         err = link_send_packet(t->link, &packet);
     }
@@ -1205,7 +1249,7 @@ static void command_send_packet(Transport *t, const NetCommand *cmd) {
     // app syncs them again. TYPING is ephemeral and READ_CURSOR is resent on
     // the next change. Everything else is reported.
     bool is_best_effort = cmd->type == NET_CMD_SYNC || cmd->type == NET_CMD_TYPING ||
-                          cmd->type == NET_CMD_READ_CURSOR;
+                          cmd->type == NET_CMD_READ_CURSOR || cmd->type == NET_CMD_SET_PRESENCE;
     if (err != ERR_OK && !is_best_effort) {
         uint64_t nonce = (cmd->type == NET_CMD_SEND_TEXT)   ? cmd->data.send_text.client_nonce
                          : (cmd->type == NET_CMD_SEND_E2EE) ? cmd->data.send_e2ee.client_nonce
@@ -1270,6 +1314,17 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_SCHEDULED_CANCEL:
     case NET_CMD_SCHEDULED_LIST:
     case NET_CMD_BOOKMARK_SYNC:
+    case NET_CMD_SET_PRESENCE:
+    case NET_CMD_USER_GROUP_SET:
+    case NET_CMD_CHANGE_PASSWORD:
+    case NET_CMD_TOTP:
+    case NET_CMD_TOTP_VERIFY:
+    case NET_CMD_KEY_BACKUP:
+    case NET_CMD_DEVICE_LINK:
+        command_send_packet(t, cmd);
+        break;
+    case NET_CMD_DELETE_ACCOUNT:
+        // Like SIGN_OUT: the hub answers and closes the link; the token dies.
         command_send_packet(t, cmd);
         break;
     case NET_CMD_SIGN_OUT:

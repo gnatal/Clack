@@ -144,7 +144,7 @@ float ui_theme_luminance(Clay_Color c);
 #define THEME_INPUT_HEIGHT  42
 #define THEME_CURSOR_WIDTH  2
 #define THEME_SIDEBAR_WIDTH 232
-#define THEME_MEMBERS_WIDTH 210
+#define THEME_MEMBERS_WIDTH THEME_SIDEBAR_WIDTH  // Both side panels look alike.
 #define THEME_HEADER_HEIGHT 52
 #define THEME_MODAL_WIDTH   420
 

@@ -6,6 +6,7 @@
 
 #include "core/emoji_data.h"
 #include "ui/clay_util.h"
+#include "ui/components/account_views.h"
 #include "ui/components/icon.h"
 #include "ui/render.h"
 #include "ui/rich_view.h"
@@ -749,6 +750,7 @@ void input_bar_layout(const AppState *state, Arena *frame) {
         .backgroundColor = THEME_BG,
     }) {
         input_bar_autocomplete(state, frame);
+        account_mention_popup(state, frame);  // Part 15: @people, @groups, #channels.
         input_bar_send_later_popover(state, frame);
         input_bar_transfers_for(state, 0u, frame);
         input_bar_edit_banner(state);

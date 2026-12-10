@@ -33,7 +33,17 @@ typedef enum {
     HUB_JOB_VERIFY_PASSWORD,  // (hash, password) -> err OK / AUTH_FAILED.
     HUB_JOB_RESET_PASSWORD,   // new password -> hash (reset code already spent).
     HUB_JOB_NORMALIZE_AVATAR, // bytes -> renditions.
+    // Part 15: account actions of a signed-in user.
+    HUB_JOB_CHANGE_PASSWORD,   // (hash, old password) verified, then new password -> hash.
+    HUB_JOB_VERIFY_FOR_ACTION, // (hash, password) -> err; `action` says what follows.
 } HubJobType;
+
+// What a HUB_JOB_VERIFY_FOR_ACTION unlocks once the password checks out.
+typedef enum {
+    HUB_ACTION_DELETE_ACCOUNT,
+    HUB_ACTION_TOTP_BEGIN,
+    HUB_ACTION_TOTP_DISABLE,
+} HubAccountAction;
 
 typedef struct {
     HubJobType type;
@@ -45,6 +55,14 @@ typedef struct {
     char password[PASSWORD_MAX_BYTES + 1];
     size_t password_len;
     char hash[AUTH_PASSWORD_HASH_CHARS];  // VERIFY input, HASH output.
+    // Part 15. CHANGE_PASSWORD: the new password (SECRET, wiped after
+    // hashing) and its hash (output). VERIFY_FOR_ACTION: the action and,
+    // for TOTP_DISABLE, the code to check once the password is right.
+    char new_password[PASSWORD_MAX_BYTES + 1];
+    size_t new_password_len;
+    char new_hash[AUTH_PASSWORD_HASH_CHARS];
+    HubAccountAction action;
+    uint32_t totp_code;
     // New account through an invite (Part 13): only the code's hash.
     bool has_invite;
     uint8_t invite_hash[AUTH_SECRET_HASH_BYTES];

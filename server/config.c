@@ -31,6 +31,7 @@ typedef enum {
     SET_REGISTRATION,
     SET_MEMBER_INVITES,
     SET_HANDLE_SUFFIXES,
+    SET_PROFILE_FIELDS,
     SET_ADMIN_ENABLED,
     SET_ADMIN_BIND,
     SET_ADMIN_PORT,
@@ -72,6 +73,8 @@ static const Setting SETTINGS[SET_COUNT] = {
      NULL, "Members may create invite links in-app (default false)"},
     {SET_HANDLE_SUFFIXES, VALUE_STRING_ARRAY, "workspace", "handle_suffixes", "CLACK_HANDLE_SUFFIXES",
      "--handle-suffixes", NULL, "New handles must end with one of these (comma list)"},
+    {SET_PROFILE_FIELDS, VALUE_STRING_ARRAY, "workspace", "profile_fields", "CLACK_PROFILE_FIELDS",
+     "--profile-fields", NULL, "Custom profile field labels, at most 8 (comma list)"},
     {SET_ADMIN_ENABLED, VALUE_BOOL, "admin", "enabled", "CLACK_ADMIN_ENABLED", "--admin-enabled", NULL,
      "Serve GET /healthz and GET /metrics (default false)"},
     {SET_ADMIN_BIND, VALUE_STRING, "admin", "bind", "CLACK_ADMIN_BIND", "--admin-bind", NULL,
@@ -270,6 +273,25 @@ static bool config_store_suffixes(const ConfigValue *v, HubLiveSettings *live) {
     return true;
 }
 
+_Static_assert(PROFILE_MAX_FIELD_LABEL_BYTES <= HUB_MAX_HANDLE_SUFFIX_BYTES, "label longer than a config item");
+_Static_assert(PROFILE_MAX_CUSTOM_FIELDS <= CONFIG_MAX_ARRAY_ITEMS, "too many profile fields for a config array");
+
+static bool config_store_profile_fields(const ConfigValue *v, HubLiveSettings *live) {
+    if (v->item_count > PROFILE_MAX_CUSTOM_FIELDS) {
+        return false;
+    }
+    memset(live->profile_fields, 0, sizeof(live->profile_fields));
+    for (uint32_t i = 0; i < v->item_count; i++) {
+        StrSlice label = str_from_cstr(v->items[i]);
+        if (!profile_field_label_is_valid(label)) {
+            return false;
+        }
+        memcpy(live->profile_fields[i], label.ptr, label.len);
+    }
+    live->profile_field_count = v->item_count;
+    return true;
+}
+
 // ===========================================================================
 // Storing a value
 // ===========================================================================
@@ -333,7 +355,11 @@ static bool config_store(const Setting *s, const ConfigValue *v, ServerConfig *c
             return true;
         }
         return false;
-    case VALUE_STRING_ARRAY: return s->id == SET_HANDLE_SUFFIXES && config_store_suffixes(v, &c->live);
+    case VALUE_STRING_ARRAY:
+        if (s->id == SET_PROFILE_FIELDS) {
+            return config_store_profile_fields(v, &c->live);
+        }
+        return s->id == SET_HANDLE_SUFFIXES && config_store_suffixes(v, &c->live);
     }
     return false;
 }

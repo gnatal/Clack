@@ -162,6 +162,12 @@ ErrCode store_delete_scheduled_draft(Store *store, uint64_t scheduled_id);
 ErrCode store_clear_scheduled_drafts(Store *store);
 ErrCode store_set_personal_sync_version(Store *store, uint64_t version);
 
+// --- Notification settings and the Activity feed (Part 15) ---
+ErrCode store_set_channel_prefs(Store *store, const DbChannelPrefs *prefs);
+ErrCode store_add_activity(Store *store, const DbActivity *activity);
+// message_id 0 marks everything read.
+ErrCode store_mark_activity_read(Store *store, uint64_t message_id);
+
 // UI thread: returns false when no page is ready. The caller owns *out_page.
 bool store_poll_page(Store *store, StorePage **out_page);
 void store_page_free(StorePage **page);

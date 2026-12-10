@@ -166,6 +166,9 @@ typedef enum {
     UI_HIT_SNIPPET_LANG_NEXT,
     UI_HIT_TRANSLATE_TOGGLE,
     UI_HIT_TRANSLATE_CONFIGURE,
+    // Part 15.
+    UI_HIT_ACCOUNT_ACTION,        // index = account_action_index(AccountAction, param).
+    UI_HIT_USER_CARD,             // index = Directory user index: their profile card.
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.

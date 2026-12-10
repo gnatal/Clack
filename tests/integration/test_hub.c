@@ -385,6 +385,13 @@ static void client_on_event(Client *c, NetEvent *evt) {
     case NET_EVT_READ_CURSOR:
     case NET_EVT_SCHEDULED_ITEM:
     case NET_EVT_SCHEDULED_LIST_DONE:
+    case NET_EVT_USER_GROUP:
+    case NET_EVT_PASSWORD_CHANGED:
+    case NET_EVT_ACCOUNT_DELETED:
+    case NET_EVT_TOTP:
+    case NET_EVT_TOTP_CHALLENGE:
+    case NET_EVT_KEY_BACKUP:
+    case NET_EVT_DEVICE_LINK:
     case NET_EVT_BOOKMARK_SYNC:
         break;
     case NET_EVT_USER:

@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "ui/clay_util.h"
+#include "ui/components/account_views.h"
 #include "ui/components/activity_bar.h"
 #include "ui/components/call_bar.h"
 #include "ui/components/channel_header.h"
@@ -105,10 +106,13 @@ Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Are
             welcome_layout(state, frame);
         } else {
             sidebar_layout(state, frame);
-            bool alt_view = state->threads_view.is_active ||
+            bool alt_view = state->threads_view.is_active || state->notify.is_activity_open ||
                             (state->prod.b != NULL &&
                              (state->prod.b->is_later_view_open || state->prod.b->is_scheduled_view_open));
-            if (state->threads_view.is_active) {
+            if (state->notify.is_activity_open) {
+                chat_feed_forget_layout();
+                account_activity_view(state, frame);  // Part 15.
+            } else if (state->threads_view.is_active) {
                 chat_feed_forget_layout();
                 threads_view_layout(state, frame);
             } else if (state->prod.b != NULL && state->prod.b->is_later_view_open) {
@@ -520,6 +524,12 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
     } else if (ui_id_is(id, CHAT_FEED_MEDIA_SAVE_ID)) {
         hit.kind = UI_HIT_MEDIA_SAVE;
         hit.index = id.offset;
+    } else if (ui_id_is(id, ACCOUNT_ACTION_ID)) {
+        hit.kind = UI_HIT_ACCOUNT_ACTION;  // Part 15: index carries action + param.
+        hit.index = id.offset;
+    } else if (ui_id_is(id, ACCOUNT_USER_ID)) {
+        hit.kind = UI_HIT_USER_CARD;
+        hit.index = id.offset;
     } else {
         hit = ui_hit_classify_profile(id);
         if (hit.kind == UI_HIT_NONE) {
@@ -684,7 +694,9 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_SNIPPET_LANG_PREV:
     case UI_HIT_SNIPPET_LANG_NEXT:
     case UI_HIT_TRANSLATE_TOGGLE:
-    case UI_HIT_TRANSLATE_CONFIGURE: return 3;
+    case UI_HIT_TRANSLATE_CONFIGURE:
+    case UI_HIT_ACCOUNT_ACTION:
+    case UI_HIT_USER_CARD: return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
     case UI_HIT_MODAL_BACKDROP: return 1;

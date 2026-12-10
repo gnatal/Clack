@@ -36,6 +36,9 @@ static uint32_t hub_features(const Hub *hub) {
     if (hub->config.live.allow_member_invites && hub->config.live.registration != PROTO_REGISTRATION_CLOSED) {
         features |= PROTO_FEATURE_INVITES;
     }
+    if (totp_is_available()) {
+        features |= PROTO_FEATURE_TOTP;  // Part 15: needs HMAC-SHA1 (OpenSSL).
+    }
     return features;
 }
 
@@ -46,6 +49,10 @@ void hub_send_workspace_info(Hub *hub, HubConn *conn) {
     info.data.workspace_info.server_version = str_from_cstr(CLACK_SERVER_VERSION);
     info.data.workspace_info.registration = hub->config.live.registration;
     info.data.workspace_info.features = hub_features(hub);
+    info.data.workspace_info.profile_field_count = (uint8_t)hub->config.live.profile_field_count;
+    for (uint32_t i = 0; i < hub->config.live.profile_field_count; i++) {
+        info.data.workspace_info.profile_fields[i] = str_from_cstr(hub->config.live.profile_fields[i]);
+    }
     hub_send(conn, &info);
 }
 

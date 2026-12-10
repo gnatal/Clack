@@ -45,7 +45,7 @@
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <p class="pill">Part 14A done · Pins, unreads, typing, read receipts &amp; <code>clack://</code> permalinks · macOS</p>
+        <p class="pill">Part 15 done · Mentions, native notifications, presence, 2FA &amp; multi-device E2EE · macOS</p>
         <h1>Slack-class team chat. VS Code themes. Self-hosted in C.</h1>
         <p class="lede">
           Clack is a native desktop chat app written in C11 with SDL3, designed for full Slack functionality with two
@@ -328,6 +328,26 @@
       <div class="wrap">
         <h2>What works today</h2>
         <div class="grid">
+          <article class="card">
+            <h3>Mentions that stay private</h3>
+            <p>
+              Type <code>@</code> or <code>#</code> for fuzzy suggestions of people, <strong>@groups</strong>,
+              <code>@here</code> and channels. Your own device decides what mentions you, after decrypting, so
+              the server never learns who was mentioned. Mentions get a red badge and an <strong>Activity</strong>
+              view; banners, a Dock badge, a menu-bar icon and a soft chime follow your per-channel level,
+              mutes, keyword alerts, <strong>Do Not Disturb</strong> and quiet hours.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Presence, profiles &amp; safer accounts</h3>
+            <p>
+              Away from system-wide idle time, DND across all your devices, and an emoji status the hub clears
+              on time. Profile cards show pronouns, title, custom fields and the person's local time. Change
+              your password (other devices are signed out), turn on <strong>TOTP 2FA</strong> with a QR code and
+              recovery codes, and add a second computer by comparing a 6-digit code, or restore your keys from
+              a recovery key.
+            </p>
+          </article>
           <article class="card">
             <h3>Many workspaces, one window</h3>
             <p>
@@ -682,29 +702,36 @@
               scheduled sends with membership checks, forward &amp; quote, syntax-highlighted snippets, and
               opt-in translation.</p>
           </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 15 · Mentions, notifications, presence &amp; multi-device E2EE</h3>
+            <p>Protocol v14 with <code>@mentions</code>, @groups and <code>#channel</code> links decided on the
+              client after decryption, an Activity view, native banners, Dock badge, tray and sounds, DND and
+              keyword alerts, Away/DND presence across devices, expiring emoji statuses and profile cards,
+              password change and account deletion, TOTP 2FA, and SAS device linking plus recovery-key backups.</p>
+          </li>
           <li class="step step--next">
             <span class="step__tag">Next</span>
-            <h3>Part 15 · Mentions, notifications, presence &amp; multi-device E2EE</h3>
-            <p>Full <code>@mentions</code>, native OS notifications, tray/dock badges, Away/DND presence, rich
-              profiles, 2FA (TOTP), and multi-device E2EE sync.</p>
+            <h3>Part 16 · Channels, group DMs, sidebar sections &amp; Canvases</h3>
+            <p>Public and private channels with a browser, topics, rename and archive, group DMs, custom sidebar
+              sections, Canvases and Lists.</p>
           </li>
         </ol>
 
-        <h3 class="later__title">Full Slack Parity (Parts 15&ndash;21)</h3>
+        <h3 class="later__title">Full Slack Parity (Parts 16&ndash;21)</h3>
         <div class="later">
           <div>
-            <h4>Mentions, Presence &amp; Multi-Device</h4>
+            <h4>Channels &amp; Workspace Structure</h4>
             <ul>
-              <li><code>@mentions</code>, <code>#channel</code> links &amp; Activity feed</li>
-              <li>Native OS notifications, dock/tray badges &amp; DND</li>
-              <li>Away presence, emoji status expiry &amp; profile cards</li>
-              <li>Change password, 2FA (TOTP) &amp; multi-device E2EE sync</li>
+              <li>Public/private channel browser, topics, rename &amp; archive</li>
+              <li>Group DMs &amp; custom sidebar sections</li>
+              <li>Canvases &amp; Lists</li>
+              <li>Guests &amp; optional hub-to-hub federation</li>
             </ul>
           </div>
           <div>
-            <h4>Channels, Search &amp; Huddles</h4>
+            <h4>Search, Files &amp; Huddles</h4>
             <ul>
-              <li>Public/private browser, group DMs, sidebar sections, Canvases &amp; Lists</li>
               <li>Full <kbd>Cmd+K</kbd> command palette &amp; search modifiers</li>
               <li>Multi-file uploads, clipboard paste, voice/video clips &amp; PDF previews</li>
               <li>Group Huddles (SFU relay) &amp; screen sharing with annotation</li>
@@ -797,6 +824,8 @@ docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/self_hosting.md">Self-hosting</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v12.md">Protocol v12</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v13.md">Protocol v13</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v14.md">Protocol v14</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/notifications.md">Notifications</a>
         <a href="https://github.com/gnatal/Clack/blob/main/roadmap.md">Roadmap</a>
         <a href="https://github.com/gnatal/Clack">Source</a>
       </nav>

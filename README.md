@@ -32,7 +32,28 @@ and restyle the entire client on the spot — no restart, no plugin, no Electron
 Try the interactive preset switcher on the [project website](https://gnatal.github.io/Clack/#themes)
 or read the full guide in [`documentation/theming.md`](documentation/theming.md).
 
-**Status:** Part 14 is done: full daily messaging productivity on top of
+**Status:** Part 15 is done (`PROTO_VERSION = 14`): mentions, native
+notifications, presence, rich profiles and multi-device accounts, still
+zero-knowledge. **`@mentions`** with fuzzy autocomplete for people, **@groups**,
+`@here` / `@channel` / `@everyone` and **`#channel` links**, decided on your
+device after decryption (the hub never learns who was mentioned), a red mention
+badge and an **Activity** view. **Native notifications:** banners (launched
+without a shell, so message text can never become a command), Dock badge, a
+menu-bar / tray icon, a synthesized chime, per-channel *All / Mentions / Nothing*
+and **Mute**, **Do Not Disturb** snooze and quiet hours, and **keyword alerts**.
+**Presence:** automatic **Away** from system-wide idle time, manual Away / DND
+combined across devices, and an **emoji status that the hub clears at its expiry**.
+**Profiles:** pronouns, title, time zone with live local time, admin-defined
+custom fields, and clickable **profile cards**. **Account security:** change
+password (every other session is signed out), delete account, and **TOTP
+two-factor sign-in** with a QR code drawn in Clay, replay protection, lockout and
+one-time recovery codes. **Multi-device E2EE:** link a new device by comparing a
+6-digit code (SAS with a commitment, so a relaying hub cannot sit in the middle),
+or restore from a 160-bit **recovery key** backup. See
+[`documentation/protocol_v14.md`](documentation/protocol_v14.md) and
+[`documentation/notifications.md`](documentation/notifications.md).
+
+Part 14: full daily messaging productivity on top of
 zero-knowledge E2EE (`PROTO_VERSION = 13`). Includes **Pinned messages** + pins
 panel, **Saved Items ("Later")** (`In Progress` / `Completed` / `Archived`)
 persisted in encrypted SQLite and synced via E2EE `PACKET_BOOKMARK_SYNC`,

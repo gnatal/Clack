@@ -330,9 +330,10 @@ static void test_small_packets_roundtrip(void) {
     p = (Packet){0};
     p.type = PACKET_USER;
     p.data.user.user_id = 9;
-    p.data.user.is_online = true;
+    p.data.user.presence = PROTO_PRESENCE_AWAY;
     p.data.user.name = str_from_cstr("bob");
-    CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)) && out.data.user.is_online);
+    CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)) && out.data.user.presence == PROTO_PRESENCE_AWAY &&
+          !out.data.user.is_deactivated);
 
     p = (Packet){0};
     p.type = PACKET_SYNC_DONE;
@@ -1195,11 +1196,180 @@ static void test_v13_part14b_packets(void) {
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
 }
 
+
+// ---------------------------------------------------------------------------
+// Part 15 (v14): presence, @groups, account security, key sync.
+// ---------------------------------------------------------------------------
+
+static void put_ids(uint8_t *out, const uint64_t *ids, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        for (size_t b = 0; b < 8u; b++) {
+            out[i * 8u + b] = (uint8_t)(ids[i] >> (56u - 8u * b));
+        }
+    }
+}
+
+static void test_v14_presence_and_groups(void) {
+    uint8_t buf[4096];
+    Packet out = {0};
+    Packet p = {0};
+    p.type = PACKET_SET_PRESENCE;
+    p.data.set_presence.presence = PROTO_PRESENCE_DND;
+    CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)) &&
+          out.data.set_presence.presence == PROTO_PRESENCE_DND);
+    p.data.set_presence.presence = PROTO_PRESENCE_OFFLINE;  // Only the hub decides "offline".
+    size_t len = 0;
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
+
+    uint64_t ids[3] = {2, 9, 300};
+    uint8_t raw[24];
+    put_ids(raw, ids, 3);
+    p = (Packet){0};
+    p.type = PACKET_USER_GROUP_SET;
+    p.data.user_group_set.name = str_from_cstr("design");
+    p.data.user_group_set.member_ids = bytes_make(raw, sizeof(raw));
+    CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(str_equals(out.data.user_group_set.name, str_from_cstr("design")));
+    CHECK(out.data.user_group_set.member_ids.len == 24u);
+    CHECK(proto_ids_at(out.data.user_group_set.member_ids, 2) == 300u);
+    // Ids must be strictly increasing (no duplicates), and the name valid.
+    uint64_t unsorted[2] = {9, 2};
+    put_ids(raw, unsorted, 2);
+    p.data.user_group_set.member_ids = bytes_make(raw, 16);
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
+    put_ids(raw, ids, 3);
+    p.data.user_group_set.member_ids = bytes_make(raw, 24);
+    p.data.user_group_set.name = str_from_cstr("here");  // Reserved: @here is a broadcast.
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
+    CHECK(proto_group_name_is_valid(str_from_cstr("on-call_2")));
+    CHECK(!proto_group_name_is_valid(str_from_cstr("Has Space")));
+    CHECK(!proto_group_name_is_valid(str_from_cstr("everyone")));
+
+    p = (Packet){0};
+    p.type = PACKET_USER_GROUP;
+    p.data.user_group.group_id = 5;
+    p.data.user_group.creator_id = 2;
+    p.data.user_group.name = str_from_cstr("design");
+    p.data.user_group.member_ids = bytes_make(raw, 24);
+    CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.user_group.group_id == 5u && out.data.user_group.creator_id == 2u &&
+          !out.data.user_group.is_deleted && proto_ids_at(out.data.user_group.member_ids, 0) == 2u);
+}
+
+static void test_v14_account_security(void) {
+    uint8_t buf[4096];
+    Packet out = {0};
+    Packet p = {0};
+    p.type = PACKET_CHANGE_PASSWORD;
+    p.data.change_password.old_password = str_from_cstr("correct horse");
+    p.data.change_password.new_password = str_from_cstr("battery staple!");
+    CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(str_equals(out.data.change_password.new_password, str_from_cstr("battery staple!")));
+    p = (Packet){0};
+    p.type = PACKET_CHANGE_PASSWORD;
+    p.data.change_password.is_from_server = true;
+    memset(p.data.change_password.token, 0xAB, PROTO_TOKEN_BYTES);
+    CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.change_password.token[PROTO_TOKEN_BYTES - 1u] == 0xABu);
+
+    p = (Packet){0};
+    p.type = PACKET_TOTP;
+    p.data.totp.action = PROTO_TOTP_CONFIRM;
+    p.data.totp.code = 123456;
+    CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.totp.action == PROTO_TOTP_CONFIRM && out.data.totp.code == 123456u);
+    p.data.totp.code = PROTO_TOTP_MAX_CODE + 1u;
+    size_t len = 0;
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
+
+    p = (Packet){0};
+    p.type = PACKET_TOTP;
+    p.data.totp.is_from_server = true;
+    p.data.totp.state = PROTO_TOTP_STATE_PENDING;
+    memset(p.data.totp.secret, 0x5A, PROTO_TOTP_SECRET_BYTES);
+    CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.totp.state == PROTO_TOTP_STATE_PENDING && out.data.totp.secret[0] == 0x5Au);
+
+    p = (Packet){0};
+    p.type = PACKET_TOTP_VERIFY;
+    p.data.totp_verify.code = 654321;
+    CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(!out.data.totp_verify.is_recovery && out.data.totp_verify.code == 654321u);
+    p = (Packet){0};
+    p.type = PACKET_TOTP_VERIFY;
+    p.data.totp_verify.is_from_server = true;
+    p.data.totp_verify.is_retry = true;
+    CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)) && out.data.totp_verify.is_retry);
+}
+
+static void test_v14_key_sync(void) {
+    uint8_t buf[4096];
+    Packet out = {0};
+    uint8_t blob[64];
+    memset(blob, 7, sizeof(blob));
+    Packet p = {0};
+    p.type = PACKET_KEY_BACKUP;
+    p.data.key_backup.op = PROTO_KEY_BACKUP_PUT;
+    p.data.key_backup.blob = bytes_make(blob, sizeof(blob));
+    CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.key_backup.op == PROTO_KEY_BACKUP_PUT && out.data.key_backup.blob.len == sizeof(blob));
+    p.data.key_backup.blob = (ByteSlice){0};  // PUT needs the blob.
+    size_t len = 0;
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
+
+    uint8_t key[PROTO_DEVICE_LINK_KEY_BYTES];
+    memset(key, 3, sizeof(key));
+    p = (Packet){0};
+    p.type = PACKET_DEVICE_LINK;
+    p.data.device_link.link_id = 77;
+    p.data.device_link.step = PROTO_LINK_OFFER;
+    p.data.device_link.data = bytes_make(key, sizeof(key));
+    CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.device_link.link_id == 77u && out.data.device_link.step == PROTO_LINK_OFFER);
+    p.data.device_link.data = bytes_make(key, sizeof(key) - 1u);  // Keys are exactly 32 bytes.
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
+    p.data.device_link.step = PROTO_LINK_CANCEL;                  // CANCEL carries nothing.
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
+    p.data.device_link.data = (ByteSlice){0};
+    CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    p.data.device_link.link_id = 0;
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
+}
+
+static void test_v14_profile_extras(void) {
+    ProfileExtras in = {0};
+    in.status_emoji = str_from_cstr("palm_tree");
+    in.status_expires_at_ms = 1800000000000;
+    in.pronouns = str_from_cstr("they/them");
+    in.title = str_from_cstr("Engineer");
+    in.timezone = str_from_cstr("Europe/Lisbon");
+    in.utc_offset_min = 60;
+    in.field_count = 1;
+    in.fields[0] = (ProfileField){.index = 2, .value = str_from_cstr("Platform")};
+    uint8_t buf[PROTO_MAX_PROFILE_EXTRAS_BYTES];
+    size_t len = 0;
+    CHECK(proto_profile_extras_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
+    ProfileExtras out = {0};
+    CHECK(proto_profile_extras_decode(bytes_make(buf, len), &out) == ERR_OK);
+    CHECK(str_equals(out.status_emoji, in.status_emoji) && out.status_expires_at_ms == in.status_expires_at_ms);
+    CHECK(str_equals(out.timezone, in.timezone) && out.utc_offset_min == 60);
+    CHECK(out.field_count == 1u && out.fields[0].index == 2u && str_equals(out.fields[0].value, in.fields[0].value));
+    // Trailing bytes and truncation are rejected.
+    CHECK(proto_profile_extras_decode(bytes_make(buf, len - 1u), &out) != ERR_OK);
+    buf[len] = 0;
+    CHECK(proto_profile_extras_decode(bytes_make(buf, len + 1u), &out) != ERR_OK);
+}
+
 int main(void) {
     if (sodium_init() < 0) {
         return 1;
     }
     RUN_TEST(test_frame_needs_more_bytes);
+    RUN_TEST(test_v14_presence_and_groups);
+    RUN_TEST(test_v14_account_security);
+    RUN_TEST(test_v14_key_sync);
+    RUN_TEST(test_v14_profile_extras);
     RUN_TEST(test_frame_rejects_empty_and_oversized);
     RUN_TEST(test_frame_two_back_to_back);
     RUN_TEST(test_hello_roundtrip_and_rejects);

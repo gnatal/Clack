@@ -36,6 +36,10 @@ typedef struct {
     // Part 9: published signed E2EE identity bundle.
     bool has_e2ee_key;
     E2eePublicBundle e2ee_key;
+    // Part 15: profile extras in wire form (NOT validated here; may be empty)
+    // and whether the account was deleted.
+    ByteSlice profile_extras;
+    bool is_deactivated;
 } SdbUser;
 
 typedef struct {
@@ -379,5 +383,59 @@ ErrCode sdb_get_user_bookmarks(ServerDb *db, uint64_t user_id, uint64_t *out_ver
                                size_t *out_len, bool *out_found);
 ErrCode sdb_set_user_bookmarks(ServerDb *db, uint64_t user_id, uint64_t version, int64_t updated_at_ms,
                                ByteSlice blob);
+
+// --- Part 15 (protocol v14): accounts, groups, 2FA, key backups (server_db_v14.c) ---
+#define SDB_TOTP_SECRET_BYTES     20u
+#define SDB_MAX_GROUP_MEMBER_IDS  256u
+#define SDB_MAX_KEY_BACKUP_BYTES  1024u
+
+// Empty `extras` clears the column (the default extras).
+ErrCode sdb_set_profile_extras(ServerDb *db, uint64_t user_id, ByteSlice extras, uint64_t revision);
+// Deletes the account: password, profile, keys, sessions, memberships,
+// cursors, scheduled messages, bookmarks, Sender Keys, 2FA and backup, in one
+// transaction. The row (id and name) stays: names are never reused.
+ErrCode sdb_deactivate_user(ServerDb *db, uint64_t user_id, const uint8_t new_token_hash[SDB_TOKEN_HASH_BYTES],
+                            uint64_t revision, int64_t now_ms);
+
+typedef struct {
+    uint64_t id;
+    StrSlice name;          // NOT validated here.
+    uint64_t creator_id;
+    ByteSlice member_ids;   // Big-endian u64s; NOT validated here.
+} SdbUserGroup;
+typedef void (*SdbUserGroupVisitor)(const SdbUserGroup *group, void *userdata);
+
+ErrCode sdb_load_user_groups(ServerDb *db, SdbUserGroupVisitor visit, void *userdata);
+// ERR_ALREADY_EXISTS when the name is taken.
+ErrCode sdb_insert_user_group(ServerDb *db, StrSlice name, uint64_t creator_id, int64_t now_ms,
+                              ByteSlice member_ids, uint64_t *out_id);
+ErrCode sdb_update_user_group(ServerDb *db, uint64_t group_id, StrSlice name, ByteSlice member_ids);
+ErrCode sdb_delete_user_group(ServerDb *db, uint64_t group_id);
+
+typedef struct {
+    uint8_t secret[SDB_TOTP_SECRET_BYTES];  // SECRET.
+    bool is_enabled;
+    uint64_t last_step;      // Highest step accepted so far (replay guard).
+    uint32_t fail_count;     // Wrong codes in the current window.
+    int64_t fail_window_ms;  // Wall clock start of that window (0 = none).
+} SdbTotp;
+
+ErrCode sdb_get_totp(ServerDb *db, uint64_t user_id, bool *out_found, SdbTotp *out_totp);
+// Stores a new pending (not yet enabled) secret; never replaces an enabled one.
+ErrCode sdb_set_totp_pending(ServerDb *db, uint64_t user_id, const uint8_t secret[SDB_TOTP_SECRET_BYTES]);
+ErrCode sdb_update_totp_state(ServerDb *db, uint64_t user_id, const SdbTotp *state);
+// Removes the secret and every recovery code.
+ErrCode sdb_delete_totp(ServerDb *db, uint64_t user_id);
+// Replaces every recovery code of the user with these hashes.
+ErrCode sdb_set_recovery_codes(ServerDb *db, uint64_t user_id, const uint8_t (*hashes)[SDB_SECRET_HASH_BYTES],
+                               uint32_t count);
+// Spends a recovery code: *out_matched true when it existed (now deleted).
+ErrCode sdb_take_recovery_code(ServerDb *db, uint64_t user_id, const uint8_t hash[SDB_SECRET_HASH_BYTES],
+                               bool *out_matched);
+
+ErrCode sdb_get_key_backup(ServerDb *db, uint64_t user_id, bool *out_found, int64_t *out_updated_at_ms,
+                           uint8_t *out_blob, size_t blob_cap, size_t *out_len);
+ErrCode sdb_set_key_backup(ServerDb *db, uint64_t user_id, int64_t updated_at_ms, ByteSlice blob);
+ErrCode sdb_delete_key_backup(ServerDb *db, uint64_t user_id);
 
 #endif

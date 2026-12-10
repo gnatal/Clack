@@ -82,7 +82,10 @@ ErrCode dir_set_profile(Directory *dir, const DirProfile *profile, uint32_t *out
     if (user == NULL) {
         return ERR_NOT_FOUND;
     }
-    if (profile->revision <= user->profile_rev) {
+    // The local DB keeps no extras, so the hub's copy of the same revision
+    // still fills them in once after a restart.
+    bool is_extras_fill = profile->revision == user->profile_rev && profile->extras != NULL && !user->has_extras;
+    if (profile->revision < user->profile_rev || (profile->revision == user->profile_rev && !is_extras_fill)) {
         return ERR_OK;  // Stale or repeated: nothing to do.
     }
     DirUser next = *user;
@@ -97,6 +100,12 @@ ErrCode dir_set_profile(Directory *dir, const DirProfile *profile, uint32_t *out
     uint32_t change = DIR_PROFILE_UNCHANGED;
     change |= is_text_same ? 0u : (uint32_t)DIR_PROFILE_TEXT_CHANGED;
     change |= avatar_pair_equal(&user->avatar, &profile->avatar) ? 0u : (uint32_t)DIR_PROFILE_AVATAR_CHANGED;
+    if (profile->extras != NULL) {
+        bool is_extras_same = user->has_extras && profile_extras_text_equal(&user->extras, profile->extras);
+        change |= is_extras_same ? 0u : (uint32_t)DIR_PROFILE_TEXT_CHANGED;
+        next.extras = *profile->extras;
+        next.has_extras = true;
+    }
     next.avatar = profile->avatar;
     next.profile_rev = profile->revision;
     *user = next;
@@ -190,14 +199,15 @@ ErrCode dir_trust_e2ee_key(Directory *dir, uint64_t user_id) {
     return ERR_OK;
 }
 
-ErrCode dir_upsert_user(Directory *dir, uint64_t id, StrSlice name, bool is_online) {
+ErrCode dir_upsert_user(Directory *dir, uint64_t id, StrSlice name, ProtoPresence presence) {
     if (dir == NULL || id == 0 || name.len == 0 || name.len > PROTO_MAX_NAME_BYTES) {
         return ERR_INVALID_ARG;
     }
     size_t i = dir_user_lower_bound(dir, id);
     if (i < dir->user_count && dir->users[i].id == id) {
         dir_copy_name(dir->users[i].name, name);
-        dir->users[i].is_online = is_online;
+        dir->users[i].presence = presence;
+        dir->users[i].is_online = presence != PROTO_PRESENCE_OFFLINE;
         return ERR_OK;
     }
     if (dir->user_count >= DIR_MAX_USERS) {
@@ -208,7 +218,8 @@ ErrCode dir_upsert_user(Directory *dir, uint64_t id, StrSlice name, bool is_onli
     memset(user, 0, sizeof(*user));
     user->id = id;
     dir_copy_name(user->name, name);
-    user->is_online = is_online;
+    user->presence = presence;
+    user->is_online = presence != PROTO_PRESENCE_OFFLINE;
     dir->user_count++;
     return ERR_OK;
 }
@@ -405,4 +416,16 @@ void dir_remove_channel(Directory *dir, uint64_t channel_id) {
     if (index >= 0) {
         dir_remove_channel_at(dir, (size_t)index);
     }
+}
+
+DirUser *dir_find_user_by_name(const Directory *dir, StrSlice name) {
+    if (dir == NULL || name.len == 0) {
+        return NULL;
+    }
+    for (size_t i = 0; i < dir->user_count; i++) {
+        if (str_equals(str_from_cstr(dir->users[i].name), name)) {
+            return &dir->users[i];
+        }
+    }
+    return NULL;
 }

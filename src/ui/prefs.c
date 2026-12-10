@@ -22,6 +22,14 @@ void ui_prefs_defaults(UiPrefs *prefs) {
     snprintf(prefs->translate_url, sizeof(prefs->translate_url), "%s",
              "http://127.0.0.1:5000/translate");
     snprintf(prefs->translate_lang, sizeof(prefs->translate_lang), "%s", "en");
+    prefs->notify_desktop = true;
+    prefs->notify_sounds = true;
+    prefs->notify_badge = true;
+    prefs->notify_previews = true;
+    prefs->quiet_hours = false;
+    prefs->quiet_start_min = 22u * 60u;
+    prefs->quiet_end_min = 8u * 60u;
+    prefs->idle_minutes = UI_IDLE_MINUTES_DEFAULT;
 }
 
 uint32_t ui_prefs_clamp_zoom(uint32_t pct) {
@@ -126,6 +134,67 @@ static bool prefs_skip_token(const char *s, size_t len, size_t *pos) {
     return *pos > start;
 }
 
+static bool prefs_read_minute(const char *s, size_t len, size_t *pos, uint16_t *out) {
+    uint32_t minute = 0;
+    if (!prefs_read_u32(s, len, pos, &minute)) {
+        return false;
+    }
+    if (minute < 1440u) {
+        *out = (uint16_t)minute;
+    }
+    return true;
+}
+
+static bool prefs_read_flag(const char *s, size_t len, size_t *pos, bool *out) {
+    bool value = false;
+    if (!prefs_read_bool(s, len, pos, &value)) {
+        return false;
+    }
+    *out = value;
+    return true;
+}
+
+// Part 15 keys. *out_handled is false for a key this does not know.
+static bool prefs_parse_notify_key(StrSlice k, StrSlice json, size_t *pos, UiPrefs *prefs, bool *out_handled) {
+    *out_handled = true;
+    if (str_equals(k, str_from_cstr("notify_desktop"))) {
+        return prefs_read_flag(json.ptr, json.len, pos, &prefs->notify_desktop);
+    }
+    if (str_equals(k, str_from_cstr("notify_sounds"))) {
+        return prefs_read_flag(json.ptr, json.len, pos, &prefs->notify_sounds);
+    }
+    if (str_equals(k, str_from_cstr("notify_badge"))) {
+        return prefs_read_flag(json.ptr, json.len, pos, &prefs->notify_badge);
+    }
+    if (str_equals(k, str_from_cstr("notify_previews"))) {
+        return prefs_read_flag(json.ptr, json.len, pos, &prefs->notify_previews);
+    }
+    if (str_equals(k, str_from_cstr("quiet_hours"))) {
+        return prefs_read_flag(json.ptr, json.len, pos, &prefs->quiet_hours);
+    }
+    if (str_equals(k, str_from_cstr("quiet_start_min"))) {
+        return prefs_read_minute(json.ptr, json.len, pos, &prefs->quiet_start_min);
+    }
+    if (str_equals(k, str_from_cstr("quiet_end_min"))) {
+        return prefs_read_minute(json.ptr, json.len, pos, &prefs->quiet_end_min);
+    }
+    if (str_equals(k, str_from_cstr("dnd_until_s"))) {
+        return prefs_read_u32(json.ptr, json.len, pos, &prefs->dnd_until_s);
+    }
+    if (str_equals(k, str_from_cstr("idle_minutes"))) {
+        bool is_ok = prefs_read_u32(json.ptr, json.len, pos, &prefs->idle_minutes);
+        if (prefs->idle_minutes > UI_IDLE_MINUTES_MAX) {
+            prefs->idle_minutes = UI_IDLE_MINUTES_MAX;
+        }
+        return is_ok;
+    }
+    if (str_equals(k, str_from_cstr("notify_keywords"))) {
+        return prefs_read_string(json.ptr, json.len, pos, prefs->notify_keywords, sizeof(prefs->notify_keywords));
+    }
+    *out_handled = false;
+    return true;
+}
+
 bool ui_prefs_parse(StrSlice json, UiPrefs *out_prefs) {
     if (json.ptr == NULL || out_prefs == NULL || json.len == 0 || json.len > PREFS_MAX_BYTES ||
         !utf8_is_valid(json.ptr, json.len)) {
@@ -158,7 +227,13 @@ bool ui_prefs_parse(StrSlice json, UiPrefs *out_prefs) {
         }
         pos++;
         StrSlice k = str_from_cstr(key);
-        if (str_equals(k, str_from_cstr("theme"))) {
+        bool is_notify_key = false;
+        if (!prefs_parse_notify_key(k, json, &pos, &prefs, &is_notify_key)) {
+            return false;
+        }
+        if (is_notify_key) {
+            // Parsed above.
+        } else if (str_equals(k, str_from_cstr("theme"))) {
             char id[UI_THEME_ID_MAX];
             if (!prefs_read_string(json.ptr, json.len, &pos, id, sizeof(id))) {
                 return false;
@@ -289,6 +364,18 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
         safe_lang[ln] = '\0';
     }
 
+    // Keywords are free text: quotes, backslashes and control characters are
+    // dropped rather than escaped (the parser never needs them back).
+    char safe_keywords[UI_NOTIFY_KEYWORDS_MAX];
+    size_t kn = 0;
+    for (size_t i = 0; prefs->notify_keywords[i] != '\0' && kn + 1 < sizeof(safe_keywords); i++) {
+        unsigned char uc = (unsigned char)prefs->notify_keywords[i];
+        if (uc >= 0x20u && uc != '"' && uc != '\\') {
+            safe_keywords[kn++] = (char)uc;
+        }
+    }
+    safe_keywords[kn] = '\0';
+
     const char *density_str = (prefs->density == UI_DENSITY_COMPACT) ? "compact" : "comfortable";
     int written = snprintf(out, cap,
                            "{\n"
@@ -301,7 +388,17 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
                            "  \"translate_enabled\": %s,\n"
                            "  \"translate_consented\": %s,\n"
                            "  \"translate_url\": \"%s\",\n"
-                           "  \"translate_lang\": \"%s\"\n"
+                           "  \"translate_lang\": \"%s\",\n"
+                           "  \"notify_desktop\": %s,\n"
+                           "  \"notify_sounds\": %s,\n"
+                           "  \"notify_badge\": %s,\n"
+                           "  \"notify_previews\": %s,\n"
+                           "  \"quiet_hours\": %s,\n"
+                           "  \"quiet_start_min\": %u,\n"
+                           "  \"quiet_end_min\": %u,\n"
+                           "  \"dnd_until_s\": %u,\n"
+                           "  \"idle_minutes\": %u,\n"
+                           "  \"notify_keywords\": \"%s\"\n"
                            "}\n",
                            safe_id, (unsigned)ui_prefs_clamp_zoom(prefs->zoom_pct), density_str,
                            prefs->reduced_motion ? "true" : "false",
@@ -309,7 +406,11 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
                            prefs->read_receipts ? "true" : "false",
                            prefs->translate_enabled ? "true" : "false",
                            prefs->translate_consented ? "true" : "false",
-                           safe_url, safe_lang);
+                           safe_url, safe_lang, prefs->notify_desktop ? "true" : "false",
+                           prefs->notify_sounds ? "true" : "false", prefs->notify_badge ? "true" : "false",
+                           prefs->notify_previews ? "true" : "false", prefs->quiet_hours ? "true" : "false",
+                           (unsigned)prefs->quiet_start_min, (unsigned)prefs->quiet_end_min,
+                           (unsigned)prefs->dnd_until_s, (unsigned)prefs->idle_minutes, safe_keywords);
     if (written <= 0 || (size_t)written >= cap) {
         return ERR_BUFFER_TOO_SMALL;
     }
@@ -342,7 +443,8 @@ ErrCode ui_prefs_save(const char *path, const UiPrefs *prefs) {
     if (path == NULL || prefs == NULL) {
         return ERR_INVALID_ARG;
     }
-    char contents[512];
+    // Sized for the longest possible file (URL and keywords at their caps).
+    char contents[PREFS_MAX_BYTES];
     size_t len = 0;
     ErrCode err = ui_prefs_format(prefs, contents, sizeof(contents), &len);
     if (err != ERR_OK) {

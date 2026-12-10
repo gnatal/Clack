@@ -3,7 +3,9 @@
 #include <stdio.h>
 
 #include "ui/clay_util.h"
+#include "ui/components/account_views.h"
 #include "ui/components/avatar.h"
+#include "ui/components/side_panel.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
@@ -36,60 +38,12 @@ static void sidebar_small_text(StrSlice text, Clay_Color color) {
 }
 
 static void sidebar_header(const AppState *state, Arena *frame) {
-    CLAY({
-        .layout = {
-            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(THEME_HEADER_HEIGHT)},
-            .padding = {THEME_PAD_L, THEME_PAD_M, 0, 0},
-            .layoutDirection = CLAY_TOP_TO_BOTTOM,
-            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
-            .childGap = 2,
-        },
-        .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
-    }) {
-        char server_buf[ACCOUNT_ENDPOINT_MAX_BYTES];
-        app_server_label(&state->config, server_buf, sizeof(server_buf));
-        StrSlice server = (state->workspace.name[0] != '\0')
-                              ? ui_frame_format(frame, "%s", state->workspace.name)
-                              : ui_frame_format(frame, "%s", server_buf);
-        CLAY_TEXT(clay_str(server), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_BOLD,
-            .fontSize = FONT_SIZE_BODY,
-            .textColor = THEME_TEXT,
-        }));
-        CLAY({.layout = {.childGap = 6, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-            sidebar_dot(sidebar_status_color(state->conn_status), 8.0f);
-            sidebar_small_text(str_from_cstr(app_status_label(state)), THEME_TEXT_DIM);
-        }
-    }
-}
-
-// A section heading with its "+" button (button_id: what it creates).
-static void sidebar_section_title(const char *title, const char *button_id) {
-    CLAY({
-        .layout = {
-            .sizing = {.width = CLAY_SIZING_GROW(0)},
-            .padding = {THEME_PAD_M, THEME_PAD_S, THEME_PAD_M, THEME_PAD_S},
-            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
-        },
-    }) {
-        sidebar_small_text(str_from_cstr(title), THEME_TEXT_DIM);
-        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
-        CLAY({
-            .id = Clay_GetElementId(clay_str(str_from_cstr(button_id))),
-            .layout = {
-                .sizing = {CLAY_SIZING_FIXED(22), CLAY_SIZING_FIXED(22)},
-                .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
-            },
-            .backgroundColor = Clay_Hovered() ? THEME_BUTTON_QUIET : THEME_SIDEBAR,
-            .cornerRadius = CLAY_CORNER_RADIUS(4),
-        }) {
-            CLAY_TEXT(CLAY_STRING("+"), CLAY_TEXT_CONFIG({
-                .fontId = FONT_ID_BOLD,
-                .fontSize = FONT_SIZE_BODY,
-                .textColor = THEME_TEXT,
-            }));
-        }
-    }
+    char server_buf[ACCOUNT_ENDPOINT_MAX_BYTES];
+    app_server_label(&state->config, server_buf, sizeof(server_buf));
+    StrSlice server = (state->workspace.name[0] != '\0')
+                          ? ui_frame_format(frame, "%s", state->workspace.name)
+                          : ui_frame_format(frame, "%s", server_buf);
+    side_panel_header(server, sidebar_status_color(state->conn_status), str_from_cstr(app_status_label(state)));
 }
 
 static void sidebar_badge(uint32_t unread, Arena *frame) {
@@ -104,32 +58,13 @@ static void sidebar_badge(uint32_t unread, Arena *frame) {
 }
 
 // "# name", or for a DM the person's avatar with a presence dot and name.
-// The ring is a circle in the row's own colour (Clay borders are drawn
-// square here), so it cuts the dot cleanly out of the avatar on any row.
-static void sidebar_presence_dot(bool is_online, Clay_Color ring) {
-    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(11), CLAY_SIZING_FIXED(11)},
-                     .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-          .backgroundColor = ring,
-          .cornerRadius = CLAY_CORNER_RADIUS(5.5f),
-          .floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .offset = {2, 2},
-                       .attachPoints = {.element = CLAY_ATTACH_POINT_RIGHT_BOTTOM,
-                                        .parent = CLAY_ATTACH_POINT_RIGHT_BOTTOM},
-                       .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH}}) {
-        sidebar_dot(is_online ? THEME_STATUS_OK : THEME_OFFLINE, 7.0f);
-    }
-}
-
 static void sidebar_row_label(const AppState *state, const DirChannel *channel, bool is_active,
                               bool is_strong, Clay_Color row_color, Arena *frame) {
     const DirUser *peer = ui_dm_peer(state, channel);
     StrSlice label = (channel->dm_peer_id == 0) ? ui_frame_format(frame, "# %s", channel->name)
                                                 : ui_channel_title(state, channel, frame);
     if (peer != NULL) {
-        float av = (state->prefs.density == UI_DENSITY_COMPACT) ? 18.0f : 22.0f;
-        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(av), CLAY_SIZING_FIXED(av)}}}) {
-            avatar_view(state, peer, av, false, frame);
-            sidebar_presence_dot(peer->is_online, row_color);
-        }
+        side_panel_avatar(state, peer, row_color, frame);
     }
     Clay_Color fg = is_active ? THEME_ROW_ACTIVE_TEXT : (is_strong ? THEME_TEXT : THEME_TEXT_DIM);
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}, .clip = {.horizontal = true}}) {
@@ -139,13 +74,15 @@ static void sidebar_row_label(const AppState *state, const DirChannel *channel, 
 
 static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *frame) {
     const DirChannel *channel = &state->dir.channels[index];
-    bool in_alt_view = state->threads_view.is_active ||
+    bool in_alt_view = state->threads_view.is_active || state->notify.is_activity_open ||
                        (state->prod.b != NULL &&
                         (state->prod.b->is_later_view_open || state->prod.b->is_scheduled_view_open));
     bool is_active = !in_alt_view && channel->id == state->active_channel_id;
-    bool has_unread = channel->unread_count > 0 && !is_active;
+    // Part 15: a muted channel shows no unread badge; mentions still count.
+    bool has_unread = channel->unread_count > 0 && !is_active && !channel->is_muted;
+    bool has_mention = channel->mention_count > 0 && !is_active;
     bool has_draft = !is_active && app_channel_has_draft_or_outbox(state, channel->id);
-    float row_h = (state->prefs.density == UI_DENSITY_COMPACT) ? 25.0f : 30.0f;
+    float row_h = side_panel_row_height(state);
     Clay_Color background = THEME_SIDEBAR;
     if (is_active) {
         background = THEME_ROW_ACTIVE;
@@ -168,7 +105,9 @@ static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *fr
         if (has_draft && !has_unread) {
             sidebar_small_text(str_from_cstr("draft"), THEME_TEXT_DIM);
         }
-        if (has_unread) {
+        if (has_mention) {
+            sidebar_badge(channel->mention_count, frame);
+        } else if (has_unread) {
             sidebar_badge(channel->unread_count, frame);
         }
     }
@@ -275,6 +214,7 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
                 .textColor = threads_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
             }));
         }
+        account_sidebar_activity_row(state, frame);  // Part 15: mentions and keywords.
         sidebar_unreads_row(state, frame);
         if (state->prod.b != NULL) {
             bool later_on = state->prod.b->is_later_view_open;
@@ -340,9 +280,9 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
         if (state->prod.is_unreads_filter && app_unread_total(state) == 0) {
             sidebar_hint(str_from_cstr("You're all caught up."));
         }
-        sidebar_section_title("CHANNELS", SIDEBAR_NEW_CHANNEL_ID);
+        side_panel_section_title(str_from_cstr("CHANNELS"), SIDEBAR_NEW_CHANNEL_ID);
         sidebar_rows(state, false, frame);
-        sidebar_section_title("DIRECT MESSAGES", SIDEBAR_NEW_DM_ID);
+        side_panel_section_title(str_from_cstr("DIRECT MESSAGES"), SIDEBAR_NEW_DM_ID);
         sidebar_rows(state, true, frame);
         if (!sidebar_has_dms(state)) {
             sidebar_hint(str_from_cstr("Click someone in the member list, or +, to message them."));
@@ -351,6 +291,43 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
 }
 
 // Our avatar and name (opens Profile), plus a Themes/Settings shortcut button.
+// Our own line under the name: ":emoji: status", or the @name without one.
+static StrSlice sidebar_self_status(const AppState *state, const DirUser *self, Arena *frame) {
+    if (self == NULL) {
+        return ui_frame_format(frame, "@%s", state->config.user_name);
+    }
+    bool has_emoji = self->has_extras && self->extras.status_emoji[0] != '\0';
+    bool has_text = self->status[0] != '\0';
+    if (has_emoji && has_text) {
+        return ui_frame_format(frame, ":%s: %s", self->extras.status_emoji, self->status);
+    }
+    if (has_emoji) {
+        return ui_frame_format(frame, ":%s:", self->extras.status_emoji);
+    }
+    if (has_text) {
+        return str_from_cstr(self->status);
+    }
+    return ui_frame_format(frame, "@%s", state->config.user_name);
+}
+
+// Part 15: opens the status dialog (presence, emoji status, DND snooze).
+static void sidebar_status_button(void) {
+    Clay_ElementId eid = CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(ACCT_ACT_STATUS_OPEN, 0));
+    CLAY({
+        .id = eid,
+        .layout = {.padding = {8, 8, 6, 6}, .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+        .backgroundColor = Clay_PointerOver(eid) ? THEME_ROW_HOVER : THEME_BUTTON_QUIET,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        CLAY_TEXT(CLAY_STRING("Status"), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
+    }
+}
+
 static void sidebar_footer(const AppState *state, Arena *frame) {
     const DirUser *self = dir_find_user(&state->dir, state->self_user_id);
     CLAY({
@@ -383,14 +360,15 @@ static void sidebar_footer(const AppState *state, Arena *frame) {
                 const char *label = (self != NULL) ? dir_user_label(self) : state->config.user_name;
                 rich_view_inline(state, str_from_cstr(label), FONT_ID_BOLD, THEME_TEXT, frame);
                 CLAY({.layout = {.childGap = 5, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-                    sidebar_dot(is_online ? THEME_STATUS_OK : THEME_OFFLINE, 7.0f);
-                    bool has_status = self != NULL && self->status[0] != '\0';
-                    StrSlice line = has_status ? str_from_cstr(self->status)
-                                               : ui_frame_format(frame, "@%s", state->config.user_name);
+                    Clay_Color dot = is_online ? account_presence_color(app_presence_effective(state))
+                                               : THEME_OFFLINE;
+                    sidebar_dot(dot, 7.0f);
+                    StrSlice line = sidebar_self_status(state, self, frame);
                     rich_view_inline(state, line, FONT_ID_SMALL, THEME_TEXT_DIM, frame);
                 }
             }
         }
+        sidebar_status_button();
         CLAY({
             .id = CLAY_ID(SIDEBAR_SETTINGS_ID),
             .layout = {

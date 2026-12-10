@@ -29,6 +29,10 @@ typedef struct {
     SDL_Window *window;
     AppWakeFn wake_fn;
     void *wake_userdata;
+    // Part 15: banners, Dock badge, tray. One per window, lent to every
+    // workspace (app->notify.os); NULL when headless or unavailable.
+    struct OsNotify *os;
+    uint32_t last_badge;
 } Workspaces;
 
 // Opens the saved workspaces, or the one account in `config` when the

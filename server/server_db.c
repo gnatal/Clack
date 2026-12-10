@@ -11,7 +11,7 @@
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 13
+#define SDB_SCHEMA_VERSION 14
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -293,12 +293,49 @@ static const char *const SDB_SCHEMA_V13 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 13;";
 
+// Part 15 (protocol v14): rich profile extras (stored in their validated wire
+// form and re-checked on load), account deletion (the row and its name stay
+// so ids and history remain consistent), user groups (members as big-endian
+// u64 ids, at most 256), TOTP 2FA (recovery codes hashed, the last accepted
+// step and the failure window persisted so a restart forgives nothing) and
+// the opaque recovery-key identity backup.
+static const char *const SDB_SCHEMA_V14 =
+    "ALTER TABLE users ADD COLUMN profile_extras BLOB;"
+    "ALTER TABLE users ADD COLUMN deactivated_at_ms INTEGER;"
+    "CREATE TABLE user_groups ("
+    "  id            INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "  name          TEXT    NOT NULL UNIQUE,"
+    "  creator_id    INTEGER NOT NULL REFERENCES users(id),"
+    "  created_at_ms INTEGER NOT NULL,"
+    "  members       BLOB    NOT NULL CHECK (length(members) % 8 = 0 AND length(members) <= 2048)"
+    ");"
+    "CREATE TABLE user_totp ("
+    "  user_id        INTEGER PRIMARY KEY REFERENCES users(id),"
+    "  secret         BLOB    NOT NULL CHECK (length(secret) = 20),"
+    "  is_enabled     INTEGER NOT NULL DEFAULT 0,"
+    "  last_step      INTEGER NOT NULL DEFAULT 0,"
+    "  fail_count     INTEGER NOT NULL DEFAULT 0,"
+    "  fail_window_ms INTEGER NOT NULL DEFAULT 0"
+    ") WITHOUT ROWID;"
+    "CREATE TABLE totp_recovery_codes ("
+    "  user_id   INTEGER NOT NULL REFERENCES users(id),"
+    "  code_hash BLOB    NOT NULL CHECK (length(code_hash) = 32),"
+    "  PRIMARY KEY (user_id, code_hash)"
+    ") WITHOUT ROWID;"
+    "CREATE TABLE key_backups ("
+    "  user_id       INTEGER PRIMARY KEY REFERENCES users(id),"
+    "  updated_at_ms INTEGER NOT NULL,"
+    "  blob          BLOB    NOT NULL CHECK (length(blob) BETWEEN 1 AND 1024)"
+    ") WITHOUT ROWID;"
+    "PRAGMA user_version = 14;";
+
 
 static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LOAD_USERS] =
         "SELECT id, name, token_hash, password_hash IS NOT NULL, display_name, status, bio, profile_rev,"
         " avatar_small_sha, avatar_small_size, avatar_large_sha, avatar_large_size,"
-        " e2ee_ed25519_pk, e2ee_x25519_pk, e2ee_bundle_sig FROM users ORDER BY id;",
+        " e2ee_ed25519_pk, e2ee_x25519_pk, e2ee_bundle_sig, profile_extras, deactivated_at_ms"
+        " FROM users ORDER BY id;",
     [SDB_STMT_LOAD_CHANNELS] =
         "SELECT id, name, dm_user_lo, dm_user_hi, created_by FROM channels ORDER BY id;",
     [SDB_STMT_LOAD_MEMBERS] = "SELECT channel_id, user_id FROM channel_members;",
@@ -512,6 +549,43 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
         " VALUES (?1, ?2, ?3, ?4)"
         " ON CONFLICT (user_id) DO UPDATE SET"
         " version = excluded.version, updated_at_ms = excluded.updated_at_ms, blob = excluded.blob;",
+    // Part 15 (protocol v14).
+    [SDB_STMT_SET_PROFILE_EXTRAS] = "UPDATE users SET profile_extras = ?2, profile_rev = ?3 WHERE id = ?1;",
+    [SDB_STMT_DEACTIVATE_USER] =
+        "UPDATE users SET password_hash = NULL, token_hash = ?2, display_name = '', status = '', bio = '',"
+        " profile_extras = NULL, avatar_small_sha = NULL, avatar_small_size = NULL, avatar_large_sha = NULL,"
+        " avatar_large_size = NULL, e2ee_ed25519_pk = NULL, e2ee_x25519_pk = NULL, e2ee_bundle_sig = NULL,"
+        " profile_rev = ?3, deactivated_at_ms = ?4 WHERE id = ?1;",
+    [SDB_STMT_DELETE_USER_MEMBERSHIPS] = "DELETE FROM channel_members WHERE user_id = ?1;",
+    [SDB_STMT_DELETE_USER_CURSORS] = "DELETE FROM read_cursors WHERE user_id = ?1;",
+    [SDB_STMT_DELETE_USER_SCHEDULED] = "DELETE FROM scheduled_messages WHERE user_id = ?1;",
+    [SDB_STMT_DELETE_USER_BOOKMARKS] = "DELETE FROM user_bookmarks WHERE user_id = ?1;",
+    [SDB_STMT_DELETE_USER_SENDER_KEYS] = "DELETE FROM sender_key_dist WHERE sender_id = ?1 OR recipient_id = ?1;",
+    [SDB_STMT_LOAD_USER_GROUPS] = "SELECT id, name, creator_id, members FROM user_groups ORDER BY id;",
+    [SDB_STMT_INSERT_USER_GROUP] =
+        "INSERT INTO user_groups (name, creator_id, created_at_ms, members) VALUES (?1, ?2, ?3, ?4);",
+    [SDB_STMT_UPDATE_USER_GROUP] = "UPDATE user_groups SET name = ?2, members = ?3 WHERE id = ?1;",
+    [SDB_STMT_DELETE_USER_GROUP] = "DELETE FROM user_groups WHERE id = ?1;",
+    [SDB_STMT_GET_TOTP] =
+        "SELECT secret, is_enabled, last_step, fail_count, fail_window_ms FROM user_totp WHERE user_id = ?1;",
+    [SDB_STMT_SET_TOTP_PENDING] =
+        "INSERT INTO user_totp (user_id, secret, is_enabled, last_step, fail_count, fail_window_ms)"
+        " VALUES (?1, ?2, 0, 0, 0, 0)"
+        " ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret, last_step = 0"
+        " WHERE user_totp.is_enabled = 0;",
+    [SDB_STMT_UPDATE_TOTP_STATE] =
+        "UPDATE user_totp SET is_enabled = ?2, last_step = ?3, fail_count = ?4, fail_window_ms = ?5"
+        " WHERE user_id = ?1;",
+    [SDB_STMT_DELETE_TOTP] = "DELETE FROM user_totp WHERE user_id = ?1;",
+    [SDB_STMT_DELETE_RECOVERY_CODES] = "DELETE FROM totp_recovery_codes WHERE user_id = ?1;",
+    [SDB_STMT_INSERT_RECOVERY_CODE] =
+        "INSERT OR IGNORE INTO totp_recovery_codes (user_id, code_hash) VALUES (?1, ?2);",
+    [SDB_STMT_TAKE_RECOVERY_CODE] = "DELETE FROM totp_recovery_codes WHERE user_id = ?1 AND code_hash = ?2;",
+    [SDB_STMT_GET_KEY_BACKUP] = "SELECT updated_at_ms, blob FROM key_backups WHERE user_id = ?1;",
+    [SDB_STMT_SET_KEY_BACKUP] =
+        "INSERT INTO key_backups (user_id, updated_at_ms, blob) VALUES (?1, ?2, ?3)"
+        " ON CONFLICT (user_id) DO UPDATE SET updated_at_ms = excluded.updated_at_ms, blob = excluded.blob;",
+    [SDB_STMT_DELETE_KEY_BACKUP] = "DELETE FROM key_backups WHERE user_id = ?1;",
 };
 
 
@@ -598,6 +672,9 @@ static ErrCode sdb_migrate(ServerDb *db) {
     }
     if (err == ERR_OK && version < 13) {
         err = sdb_migrate_step(db, SDB_SCHEMA_V13);
+    }
+    if (err == ERR_OK && version < 14) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V14);
     }
     return err;
 }

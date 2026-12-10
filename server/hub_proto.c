@@ -68,7 +68,8 @@ static Packet hub_user_packet(const HubUser *user) {
     Packet p = {0};
     p.type = PACKET_USER;
     p.data.user.user_id = user->id;
-    p.data.user.is_online = user->online_count > 0;
+    p.data.user.presence = (user->online_count > 0) ? user->presence : PROTO_PRESENCE_OFFLINE;
+    p.data.user.is_deactivated = user->is_deactivated;
     p.data.user.name = str_make(user->name, user->name_len);
     return p;
 }
@@ -248,6 +249,7 @@ void hub_pump_bootstrap(Hub *hub, HubConn *conn) {
     case BOOT_READ_CURSORS: hub_boot_read_cursors(hub, conn); break;
     case BOOT_BOOKMARKS:  hub_boot_bookmarks(hub, conn); break;
     case BOOT_EMOTES:     hub_boot_emotes(hub, conn); break;
+    case BOOT_USER_GROUPS: hub_boot_user_groups(hub, conn); break;
     case BOOT_DONE:       break;
     }
 }
@@ -792,6 +794,11 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     if (conn->should_close) {
         return ERR_OK;  // Already leaving; ignore anything else it sent.
     }
+    if (conn->is_totp_pending) {
+        // Password accepted, 2FA code outstanding: nothing else is allowed.
+        return (packet->type == PACKET_TOTP_VERIFY) ? hub_handle_totp_verify(hub, conn, packet)
+                                                    : ERR_MALFORMED_PACKET;
+    }
     bool is_auth = (packet->type == PACKET_AUTH);
     // Exactly one AUTH, and it must come first. Nothing may follow it while
     // its password is being checked (the connection is not polled for
@@ -834,6 +841,15 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_SCHEDULED_CANCEL:   return hub_handle_scheduled_cancel(hub, conn, packet);
     case PACKET_SCHEDULED_LIST:     return hub_handle_scheduled_list(hub, conn);
     case PACKET_BOOKMARK_SYNC:      return hub_handle_bookmark_sync(hub, conn, packet);
+    case PACKET_SET_PRESENCE:       return hub_handle_set_presence(hub, conn, packet);
+    case PACKET_USER_GROUP_SET:     return hub_handle_user_group_set(hub, conn, packet);
+    case PACKET_CHANGE_PASSWORD:    return hub_handle_change_password(hub, conn, packet);
+    case PACKET_DELETE_ACCOUNT:     return hub_handle_delete_account(hub, conn, packet);
+    case PACKET_TOTP:               return hub_handle_totp(hub, conn, packet);
+    case PACKET_KEY_BACKUP:         return hub_handle_key_backup(hub, conn, packet);
+    case PACKET_DEVICE_LINK:        return hub_handle_device_link(hub, conn, packet);
+    case PACKET_TOTP_VERIFY:
+        break;  // Only valid while a sign-in waits for its 2FA code (above).
     case PACKET_BLOB_PUT:
     case PACKET_BLOB_CHUNK:
     case PACKET_BLOB_GET:
@@ -867,6 +883,7 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_PIN_UPDATE:
     case PACKET_SCHEDULED_ITEM:
     case PACKET_SCHEDULED_LIST_DONE:
+    case PACKET_USER_GROUP:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

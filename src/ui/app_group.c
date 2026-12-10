@@ -252,14 +252,15 @@ static ErrCode app_group_own_rotate(AppState *state, AppOwnSenderKey *own) {
 // Distribution
 // ===========================================================================
 
-static ErrCode app_group_send_key_to(AppState *state, const AppOwnSenderKey *own, const DirUser *member) {
+static ErrCode app_group_send_key_to(AppState *state, const AppOwnSenderKey *own, uint64_t recipient_id,
+                                     const E2eePublicBundle *recipient_key) {
     uint8_t sealed[SK_DIST_SEALED_BYTES];
     size_t sealed_len = 0;
-    ErrCode err = sk_dist_seal(&state->e2ee.identity, state->self_user_id, &member->e2ee_key, member->id,
+    ErrCode err = sk_dist_seal(&state->e2ee.identity, state->self_user_id, recipient_key, recipient_id,
                                own->channel_id, &own->chain, sealed, sizeof(sealed), &sealed_len);
     NetCommand cmd = {0};
     if (err == ERR_OK) {
-        err = net_command_make_send_sender_key(own->channel_id, member->id, own->chain.epoch,
+        err = net_command_make_send_sender_key(own->channel_id, recipient_id, own->chain.epoch,
                                                bytes_make(sealed, sealed_len), &cmd);
     }
     if (err == ERR_OK) {
@@ -272,9 +273,27 @@ static ErrCode app_group_send_key_to(AppState *state, const AppOwnSenderKey *own
     return err;
 }
 
+// Part 15: our other devices share our identity but not this device's
+// chain, so the epoch is also sealed to ourselves; the hub hands it to
+// every session of the account (and keeps it for a device linked later).
+static ErrCode app_group_send_key_to_self(AppState *state, AppOwnSenderKey *own) {
+    if (app_group_own_has_recipient(own, state->self_user_id)) {
+        return ERR_OK;
+    }
+    ErrCode err = app_group_send_key_to(state, own, state->self_user_id, &state->e2ee.identity.pub);
+    if (err == ERR_OK && !app_group_own_add_recipient(own, state->self_user_id)) {
+        err = ERR_OUT_OF_MEMORY;
+    }
+    return err;
+}
+
 // Hands the current epoch to every member who lacks it. Members without a
 // published key, or whose key changed, are skipped (and told about once).
 static ErrCode app_group_distribute(AppState *state, AppOwnSenderKey *own) {
+    ErrCode self_err = app_group_send_key_to_self(state, own);
+    if (self_err != ERR_OK) {
+        return self_err;
+    }
     size_t first = 0;
     size_t count = dir_channel_members(&state->dir, own->channel_id, &first);
     uint32_t skipped = 0;
@@ -288,7 +307,7 @@ static ErrCode app_group_distribute(AppState *state, AppOwnSenderKey *own) {
             skipped++;
             continue;
         }
-        ErrCode err = app_group_send_key_to(state, own, member);
+        ErrCode err = app_group_send_key_to(state, own, member->id, &member->e2ee_key);
         if (err != ERR_OK) {
             return err;
         }
@@ -491,9 +510,10 @@ ErrCode app_group_open(AppState *state, const DirChannel *channel, uint64_t auth
 void app_group_on_sender_key(AppState *state, const NetEvent *evt) {
     uint64_t channel_id = evt->data.sender_key.channel_id;
     uint64_t sender_id = evt->data.sender_key.sender_id;
-    const DirUser *sender = dir_find_user(&state->dir, sender_id);
-    if (!state->e2ee.has_identity || sender == NULL || !sender->has_e2ee_key || sender->e2ee_key_changed ||
-        sender_id == state->self_user_id) {
+    // Part 15: a key from ourselves comes from another of our devices; it is
+    // verified against the identity this device holds (the same one).
+    const E2eePublicBundle *sender_key = NULL;
+    if (app_group_author_bundle(state, sender_id, &sender_key) != ERR_OK || !state->e2ee.has_identity) {
         LOG_WARN("ignoring a sender key from user %llu (no trusted identity)", (unsigned long long)sender_id);
         return;
     }
@@ -501,7 +521,7 @@ void app_group_on_sender_key(AppState *state, const NetEvent *evt) {
         return;  // Already installed (re-sent at bootstrap).
     }
     SkChain chain = {0};
-    ErrCode err = sk_dist_open(&state->e2ee.identity, state->self_user_id, &sender->e2ee_key, sender_id,
+    ErrCode err = sk_dist_open(&state->e2ee.identity, state->self_user_id, sender_key, sender_id,
                                channel_id, evt->data.sender_key.epoch,
                                bytes_make(evt->data.sender_key.ciphertext, evt->data.sender_key.ciphertext_len),
                                &chain);

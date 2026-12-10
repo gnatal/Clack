@@ -52,6 +52,16 @@ static void app_workspace_on_info(AppState *state, const NetEvent *evt) {
     info.name[sizeof(info.name) - 1u] = '\0';
     info.registration = evt->data.workspace_info.registration;
     info.features = evt->data.workspace_info.features;
+    // Part 15: the admin's custom profile field labels (validated by transport).
+    uint8_t field_count = evt->data.workspace_info.profile_field_count;
+    if (field_count > PROFILE_MAX_CUSTOM_FIELDS) {
+        field_count = PROFILE_MAX_CUSTOM_FIELDS;
+    }
+    for (uint8_t i = 0; i < field_count; i++) {
+        memcpy(info.profile_fields[i], evt->data.workspace_info.profile_fields[i], sizeof(info.profile_fields[i]));
+        info.profile_fields[i][sizeof(info.profile_fields[i]) - 1u] = '\0';
+    }
+    info.profile_field_count = field_count;
     state->workspace = info;
 }
 

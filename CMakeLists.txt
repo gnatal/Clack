@@ -89,6 +89,7 @@ add_library(clack_core STATIC
     src/core/err.c
     src/core/log.c
     src/core/profile.c
+    src/core/qr.c
     src/core/queue.c
     src/core/ringbuf.c
     src/core/slab_ring.c
@@ -101,8 +102,13 @@ target_link_libraries(clack_core PUBLIC Threads::Threads)
 clack_strict(clack_core)
 
 add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c src/crypto/media_crypto.c src/crypto/e2ee.c
-    src/crypto/sender_keys.c src/crypto/page_cipher.c)
+    src/crypto/sender_keys.c src/crypto/page_cipher.c src/crypto/totp.c src/crypto/device_link.c)
 target_link_libraries(clack_crypto PUBLIC clack_core PRIVATE PkgConfig::SODIUM)
+if(OpenSSL_FOUND)
+    # HMAC-SHA1 for TOTP (Part 15): libsodium has no SHA-1.
+    target_link_libraries(clack_crypto PRIVATE OpenSSL::Crypto)
+    target_compile_definitions(clack_crypto PRIVATE CLACK_HAVE_OPENSSL=1)
+endif()
 clack_strict(clack_crypto)
 
 # OS keychain for session tokens (Part 5). Client only: the hub never holds
@@ -119,9 +125,11 @@ clack_strict(clack_keychain)
 
 add_library(clack_net STATIC
     src/net/protocol.c
+    src/net/protocol_v14.c
     src/net/link.c
     src/net/tls.c
     src/net/transport.c
+    src/net/transport_v14.c
     src/net/transfer.c
     src/net/jitter.c
     src/net/unfurl.c
@@ -172,7 +180,7 @@ target_include_directories(clack_media SYSTEM PRIVATE
 clack_strict(clack_media)
 endif()
 
-add_library(clack_db STATIC src/db/db.c src/db/db_secure.c src/db/db_search.c src/db/db_pins.c src/db/db_productivity.c src/db/crypt_vfs.c src/db/store.c)
+add_library(clack_db STATIC src/db/db.c src/db/db_secure.c src/db/db_search.c src/db/db_pins.c src/db/db_productivity.c src/db/db_notify.c src/db/crypt_vfs.c src/db/store.c)
 target_link_libraries(clack_db PUBLIC clack_core PRIVATE SQLite3::SQLite3)
 clack_strict(clack_db)
 
@@ -205,6 +213,8 @@ add_library(clack_ui_logic STATIC
     src/ui/reminders.c
     src/ui/bookmarks.c
     src/ui/snippet.c
+    src/ui/mentions.c
+    src/ui/notify_rules.c
 )
 # SDL is used only for SDL_murmur3_32 and file I/O (no window/video code in this library).
 target_link_libraries(clack_ui_logic PUBLIC clack_core clack_net clay SDL3::SDL3)
@@ -238,6 +248,9 @@ add_library(clack_hub STATIC
     server/blob_store.c
     server/server_db_invite.c
     server/server_db_pins.c
+    server/server_db_v14.c
+    server/hub_account.c
+    server/hub_security.c
     server/hub_metrics.c
     server/hub_admin.c
     server/hub_ops.c
@@ -303,6 +316,11 @@ add_executable(clack
     src/ui/app_productivity.c
     src/ui/app_productivity_b.c
     src/ui/app_workspace.c
+    src/ui/app_account.c
+    src/ui/app_security.c
+    src/ui/app_notify.c
+    src/ui/app_account_actions.c
+    src/ui/os_notify.c
     src/ui/glyph_atlas.c
     src/ui/rich_view.c
     src/ui/components/activity_bar.c
@@ -318,11 +336,13 @@ add_executable(clack
     src/ui/components/member_list.c
     src/ui/components/modals.c
     src/ui/components/settings_modal.c
+    src/ui/components/side_panel.c
     src/ui/components/sidebar.c
     src/ui/components/thread_panel.c
     src/ui/components/pins_panel.c
     src/ui/components/productivity_views.c
     src/ui/components/welcome.c
+    src/ui/components/account_views.c
 )
 target_link_libraries(clack PRIVATE
     clack_core clack_crypto clack_keychain clack_net clack_db clack_media clack_ui_logic clay
@@ -330,6 +350,8 @@ target_link_libraries(clack PRIVATE
 )
 clack_strict(clack)
 if(APPLE)
+    # Part 15: Dock badge (Objective-C runtime) and system idle time.
+    target_link_libraries(clack PRIVATE objc "-framework ApplicationServices")
     # Re-sign with a stable identity when one is set up, so the keychain
     # does not prompt again after every rebuild (tools/dev-codesign-setup.sh).
     add_custom_command(TARGET clack POST_BUILD
@@ -385,6 +407,11 @@ clack_test(test_emote_table    tests/unit/test_emote_table.c    clack_ui_logic)
 clack_test(test_selection      tests/unit/test_selection.c      clack_ui_logic)
 clack_test(test_account_file   tests/unit/test_account_file.c   clack_ui_logic)
 clack_test(test_theme          tests/unit/test_theme.c          clack_ui_logic)
+# Part 15: mentions, notifications, 2FA, multi-device key sync.
+clack_test(test_mentions       tests/unit/test_mentions.c       clack_ui_logic)
+clack_test(test_dnd_schedule   tests/unit/test_dnd_schedule.c   clack_ui_logic)
+clack_test(test_totp           tests/unit/test_totp.c           clack_crypto clack_core)
+clack_test(test_device_sync    tests/unit/test_device_sync.c    clack_crypto PkgConfig::SODIUM)
 clack_test(test_rate_limit tests/unit/test_rate_limit.c clack_hub)
 clack_test(test_segment_log tests/unit/test_segment_log.c clack_hub)
 clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net clack_crypto)
@@ -400,6 +427,8 @@ clack_test(test_part11     tests/integration/test_part11.c clack_hub clack_net c
 set_tests_properties(test_part11 PROPERTIES TIMEOUT 120)
 clack_test(test_part14     tests/integration/test_part14.c clack_hub clack_net clack_crypto clack_ui_logic)
 set_tests_properties(test_part14 PROPERTIES TIMEOUT 120)
+clack_test(test_part15     tests/integration/test_part15.c clack_hub clack_net clack_crypto clack_ui_logic)
+set_tests_properties(test_part15 PROPERTIES TIMEOUT 180)
 
 # Part 13: self-hosting kit & multi-workspace client.
 clack_test(test_server_config     tests/unit/test_server_config.c     clack_hub)

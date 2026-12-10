@@ -256,6 +256,9 @@ static ErrCode hub_load_state(Hub *hub) {
         err = hub_load_emotes(hub);
     }
     if (err == ERR_OK) {
+        err = hub_load_user_groups(hub);  // Part 15; also finds the next status expiry.
+    }
+    if (err == ERR_OK) {
         err = hub_load_keys(hub);
     }
     if (err == ERR_OK) {
@@ -284,10 +287,9 @@ static void hub_conn_destroy(Hub *hub, HubConn **conn_ptr) {
     if (conn->user_index >= 0 && !conn->is_data) {
         HubUser *user = &hub->users[conn->user_index];
         user->online_count--;
-        if (user->online_count == 0) {
-            hub_broadcast_user(hub, conn->user_index);
-        }
+        hub_refresh_presence(hub, conn->user_index, NULL, conn);
     }
+    hub_account_on_conn_close(hub, conn);
     free(conn);
     *conn_ptr = NULL;
 }
@@ -305,6 +307,7 @@ static void hub_accept_one(Hub *hub, int fd) {
     int64_t now = link_now_ms();
     conn->serial = ++hub->next_conn_serial;
     conn->user_index = -1;
+    conn->totp_user_index = -1;
     conn->download_fd = -1;
     hub_productivity_init_conn(conn, now);
     // The whole handshake plus AUTH must finish in this window, so idle
@@ -405,6 +408,7 @@ static void hub_check_deadlines(Hub *hub, int64_t now) {
             hub_close_conn_later(conn, ERR_TIMEOUT);
         }
     }
+    hub_account_tick(hub, now);
     hub_call_check_deadlines(hub, now);
     hub_scheduled_tick(hub);
 }
@@ -479,6 +483,12 @@ static int hub_poll_timeout(const Hub *hub, int64_t now) {
             wait = sched_left;
         }
     }
+    if (hub->next_status_expiry_ms > 0) {
+        int64_t status_left = hub->next_status_expiry_ms - hub_wall_clock_ms();
+        if (status_left < wait) {
+            wait = status_left;
+        }
+    }
     return (wait < 0) ? 0 : (int)wait;
 }
 
@@ -488,6 +498,8 @@ static void hub_drain_worker(Hub *hub) {
     while (hub_worker_poll(hub->worker, &job)) {
         if (job.type == HUB_JOB_NORMALIZE_AVATAR) {
             hub_profile_on_result(hub, &job);
+        } else if (job.type == HUB_JOB_CHANGE_PASSWORD || job.type == HUB_JOB_VERIFY_FOR_ACTION) {
+            hub_account_on_result(hub, &job);
         } else {
             hub_auth_on_result(hub, &job);
         }
@@ -845,9 +857,10 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     hub->fanout_buf = malloc(PROTO_MAX_PACKET_BYTES);
     hub->scratch_blob_buf = malloc(PROTO_MAX_BOOKMARK_BLOB_BYTES);
     hub->scratch_ct_buf = malloc(PROTO_MAX_E2EE_BYTES);
+    hub->user_groups = calloc(HUB_MAX_USER_GROUPS, sizeof(HubUserGroup));
     bool is_allocated = hub->users != NULL && hub->channels != NULL && hub->emotes != NULL &&
                         hub->calls != NULL && hub->fanout_buf != NULL &&
-                        hub->scratch_blob_buf != NULL && hub->scratch_ct_buf != NULL;
+                        hub->scratch_blob_buf != NULL && hub->scratch_ct_buf != NULL && hub->user_groups != NULL;
     ErrCode err = is_allocated ? ERR_OK : ERR_OUT_OF_MEMORY;
     if (err == ERR_OK) {
         err = hub_ops_init(hub);  // Workspace name, TLS: fail before any I/O.
@@ -949,6 +962,7 @@ void hub_destroy(Hub **hub_ptr) {
     hub->scratch_ct_buf = NULL;
     sdb_close(&hub->db);
     blob_store_close(&hub->blobs);
+    hub_account_free(hub);
     free(hub->users);
     hub->users = NULL;
     free(hub->channels);

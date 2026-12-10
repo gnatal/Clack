@@ -1,6 +1,7 @@
 #include "ui/components/channel_header.h"
 
 #include "ui/clay_util.h"
+#include "ui/components/account_views.h"
 #include "ui/components/avatar.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
@@ -164,6 +165,7 @@ void channel_header_layout(const AppState *state, Arena *frame) {
             }
             if (channel != NULL) {
                 channel_header_pins_button(state, channel, frame);
+                account_header_notify_button(state, channel);  // Part 15: per-channel level, mute.
             }
             if (channel != NULL && channel->dm_peer_id == 0) {
                 channel_header_button(CHANNEL_HEADER_MEMBERS_ID, "Members", false);

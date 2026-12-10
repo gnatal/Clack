@@ -1,4 +1,5 @@
 #include "net/protocol.h"
+#include "net/protocol_internal.h"
 
 #include <string.h>
 
@@ -31,14 +32,7 @@ static uint32_t be_get_u32(const uint8_t *in) {
            (uint32_t)in[3];
 }
 
-// Bounds-checked sequential reader: every read verifies the remaining length,
-// so a short or lying payload can never cause an out-of-bounds access.
-typedef struct {
-    ByteSlice data;
-    size_t pos;
-} Reader;
-
-static bool reader_take(Reader *r, size_t count, const uint8_t **out) {
+bool reader_take(Reader *r, size_t count, const uint8_t **out) {
     if (count > r->data.len - r->pos) {
         return false;
     }
@@ -47,7 +41,7 @@ static bool reader_take(Reader *r, size_t count, const uint8_t **out) {
     return true;
 }
 
-static bool reader_u8(Reader *r, uint8_t *out) {
+bool reader_u8(Reader *r, uint8_t *out) {
     const uint8_t *p = NULL;
     if (!reader_take(r, 1, &p)) {
         return false;
@@ -56,7 +50,7 @@ static bool reader_u8(Reader *r, uint8_t *out) {
     return true;
 }
 
-static bool reader_u16(Reader *r, uint16_t *out) {
+bool reader_u16(Reader *r, uint16_t *out) {
     const uint8_t *p = NULL;
     if (!reader_take(r, 2, &p)) {
         return false;
@@ -65,7 +59,7 @@ static bool reader_u16(Reader *r, uint16_t *out) {
     return true;
 }
 
-static bool reader_u32(Reader *r, uint32_t *out) {
+bool reader_u32(Reader *r, uint32_t *out) {
     const uint8_t *p = NULL;
     if (!reader_take(r, 4, &p)) {
         return false;
@@ -74,7 +68,7 @@ static bool reader_u32(Reader *r, uint32_t *out) {
     return true;
 }
 
-static bool reader_u64(Reader *r, uint64_t *out) {
+bool reader_u64(Reader *r, uint64_t *out) {
     const uint8_t *p = NULL;
     if (!reader_take(r, 8, &p)) {
         return false;
@@ -156,6 +150,36 @@ bool proto_server_version_is_valid(StrSlice version) {
         }
     }
     return true;
+}
+
+bool proto_group_name_is_valid(StrSlice name) {
+    if (!proto_channel_name_is_valid(name)) {
+        return false;
+    }
+    // @here, @channel and @everyone are broadcast mentions, never groups.
+    return !str_equals(name, str_from_cstr("here")) && !str_equals(name, str_from_cstr("channel")) &&
+           !str_equals(name, str_from_cstr("everyone"));
+}
+
+size_t proto_ids_count(ByteSlice ids) {
+    return ids.len / 8u;
+}
+
+uint64_t proto_ids_at(ByteSlice ids, size_t index) {
+    if (ids.ptr == NULL || index >= ids.len / 8u) {
+        return 0;
+    }
+    uint64_t value = 0;
+    for (size_t i = 0; i < 8u; i++) {
+        value = (value << 8) | ids.ptr[index * 8u + i];
+    }
+    return value;
+}
+
+void proto_ids_write(const uint64_t *ids, size_t count, uint8_t *out) {
+    for (size_t i = 0; i < count; i++) {
+        be_put_u64(&out[i * 8u], ids[i]);
+    }
 }
 
 size_t proto_message_packet_bytes(size_t text_len, const Attachment *attachment_or_null) {
@@ -450,6 +474,17 @@ ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_pay
         hdr.message_id = packet->data.bookmark_sync.version;
         hdr.flags |= (uint8_t)PROTO_FLAG_E2EE;
         break;
+    case PACKET_SET_PRESENCE:
+    case PACKET_USER_GROUP_SET:
+    case PACKET_USER_GROUP:
+    case PACKET_CHANGE_PASSWORD:
+    case PACKET_DELETE_ACCOUNT:
+    case PACKET_TOTP:
+    case PACKET_TOTP_VERIFY:
+    case PACKET_KEY_BACKUP:
+    case PACKET_DEVICE_LINK:
+        proto_v14_frame_header(packet, &hdr);
+        break;
     case PACKET_SCHEDULED_LIST:
     case PACKET_SCHEDULED_LIST_DONE:
     case PACKET_AUTH:
@@ -538,16 +573,6 @@ ErrCode proto_hello_decode(ByteSlice payload, ProtoHello *out_hello) {
 
 // --- Packets: writer --------------------------------------------------------
 
-// Bounds-checked sequential writer. A write that would overflow sets
-// `has_overflowed` and writes nothing, so encoders can emit every field and
-// check once at the end.
-typedef struct {
-    uint8_t *out;
-    size_t cap;
-    size_t pos;
-    bool has_overflowed;
-} Writer;
-
 static uint8_t *writer_claim(Writer *w, size_t count) {
     if (w->has_overflowed || count > w->cap - w->pos) {
         w->has_overflowed = true;
@@ -558,35 +583,35 @@ static uint8_t *writer_claim(Writer *w, size_t count) {
     return slot;
 }
 
-static void writer_u8(Writer *w, uint8_t value) {
+void writer_u8(Writer *w, uint8_t value) {
     uint8_t *slot = writer_claim(w, 1);
     if (slot != NULL) {
         slot[0] = value;
     }
 }
 
-static void writer_u16(Writer *w, uint16_t value) {
+void writer_u16(Writer *w, uint16_t value) {
     uint8_t *slot = writer_claim(w, 2);
     if (slot != NULL) {
         be_put_u16(slot, value);
     }
 }
 
-static void writer_u32(Writer *w, uint32_t value) {
+void writer_u32(Writer *w, uint32_t value) {
     uint8_t *slot = writer_claim(w, 4);
     if (slot != NULL) {
         be_put_u32(slot, value);
     }
 }
 
-static void writer_u64(Writer *w, uint64_t value) {
+void writer_u64(Writer *w, uint64_t value) {
     uint8_t *slot = writer_claim(w, 8);
     if (slot != NULL) {
         be_put_u64(slot, value);
     }
 }
 
-static void writer_bytes(Writer *w, const void *data, size_t len) {
+void writer_bytes(Writer *w, const void *data, size_t len) {
     uint8_t *slot = writer_claim(w, len);
     if (slot != NULL && len > 0) {
         memcpy(slot, data, len);
@@ -594,13 +619,13 @@ static void writer_bytes(Writer *w, const void *data, size_t len) {
 }
 
 // Names are length-prefixed with one byte (callers validated len <= 32).
-static void writer_name(Writer *w, StrSlice name) {
+void writer_name(Writer *w, StrSlice name) {
     writer_u8(w, (uint8_t)name.len);
     writer_bytes(w, name.ptr, name.len);
 }
 
 // Short text (profile fields, passwords): u8 length; the caller validated it.
-static void writer_short_text(Writer *w, StrSlice text) {
+void writer_short_text(Writer *w, StrSlice text) {
     writer_u8(w, (uint8_t)text.len);
     writer_bytes(w, text.ptr, text.len);
 }
@@ -728,7 +753,8 @@ static bool proto_profile_packet_is_encodable(const Packet *p) {
     switch (p->type) {
     case PACKET_SET_PROFILE:
         return proto_profile_texts_are_valid(p->data.set_profile.display_name, p->data.set_profile.status,
-                                             p->data.set_profile.bio);
+                                             p->data.set_profile.bio) &&
+               profile_extras_is_valid(&p->data.set_profile.extras);
     case PACKET_SET_AVATAR:
         return !p->data.set_avatar.has_avatar ||
                (p->data.set_avatar.size >= 1 && p->data.set_avatar.size <= AVATAR_MAX_SOURCE_BYTES);
@@ -738,7 +764,8 @@ static bool proto_profile_packet_is_encodable(const Packet *p) {
         return p->data.profile.user_id != 0 && p->data.profile.revision != 0 &&
                proto_profile_texts_are_valid(p->data.profile.display_name, p->data.profile.status,
                                              p->data.profile.bio) &&
-               avatar_pair_is_valid(&p->data.profile.avatar);
+               avatar_pair_is_valid(&p->data.profile.avatar) &&
+               profile_extras_is_valid(&p->data.profile.extras);
     default:
         return false;
     }
@@ -850,7 +877,9 @@ static bool proto_workspace_packet_is_encodable(const Packet *p) {
                proto_server_version_is_valid(p->data.workspace_info.server_version) &&
                proto_registration_is_known((uint8_t)p->data.workspace_info.registration) &&
                (!p->data.workspace_info.has_icon || (p->data.workspace_info.icon_size >= 1 &&
-                                                     p->data.workspace_info.icon_size <= AVATAR_MAX_SOURCE_BYTES));
+                                                     p->data.workspace_info.icon_size <= AVATAR_MAX_SOURCE_BYTES)) &&
+               proto_profile_field_labels_are_valid(p->data.workspace_info.profile_field_count,
+                                                    p->data.workspace_info.profile_fields);
     case PACKET_INVITE_LINK:
         return p->data.invite_link.invite_id != 0 && p->data.invite_link.max_uses <= PROTO_MAX_INVITE_USES &&
                p->data.invite_link.created_at_ms >= 0 && p->data.invite_link.expires_at_ms >= 0 &&
@@ -930,7 +959,8 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_SYNC:           return p->data.sync.channel_id != 0;
     case PACKET_WELCOME:        return p->data.welcome.user_id != 0;
     case PACKET_USER:
-        return p->data.user.user_id != 0 && proto_user_name_is_valid(p->data.user.name);
+        return p->data.user.user_id != 0 && proto_user_name_is_valid(p->data.user.name) &&
+               (uint32_t)p->data.user.presence <= (uint32_t)PROTO_PRESENCE_DND;
     case PACKET_CHANNEL:        return proto_channel_is_encodable(p);
     case PACKET_OPEN_DM:        return p->data.open_dm.user_id != 0;
     case PACKET_MEMBER:
@@ -1019,6 +1049,16 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_SCHEDULED_LIST_DONE:
     case PACKET_BOOKMARK_SYNC:
         return proto_productivity_packet_is_encodable(p);
+    case PACKET_SET_PRESENCE:
+    case PACKET_USER_GROUP_SET:
+    case PACKET_USER_GROUP:
+    case PACKET_CHANGE_PASSWORD:
+    case PACKET_DELETE_ACCOUNT:
+    case PACKET_TOTP:
+    case PACKET_TOTP_VERIFY:
+    case PACKET_KEY_BACKUP:
+    case PACKET_DEVICE_LINK:
+        return proto_v14_is_encodable(p);
     }
     return false;
 }
@@ -1129,6 +1169,7 @@ static void proto_write_profile_body(Writer *w, const Packet *p) {
         writer_short_text(w, p->data.set_profile.display_name);
         writer_short_text(w, p->data.set_profile.status);
         writer_text(w, p->data.set_profile.bio);
+        proto_write_profile_extras(w, &p->data.set_profile.extras);
         break;
     case PACKET_SET_AVATAR:
         writer_u8(w, p->data.set_avatar.has_avatar ? 1u : 0u);
@@ -1148,6 +1189,7 @@ static void proto_write_profile_body(Writer *w, const Packet *p) {
             writer_avatar_ref(w, &p->data.profile.avatar.small);
             writer_avatar_ref(w, &p->data.profile.avatar.large);
         }
+        proto_write_profile_extras(w, &p->data.profile.extras);
         break;
     default:
         break;  // SIGN_OUT has no body.
@@ -1298,6 +1340,8 @@ static void proto_write_workspace_body(Writer *w, const Packet *p) {
         writer_short_text(w, p->data.workspace_info.server_version);
         writer_u8(w, (uint8_t)p->data.workspace_info.registration);
         writer_u32(w, p->data.workspace_info.features);
+        proto_write_profile_field_labels(w, p->data.workspace_info.profile_field_count,
+                                         p->data.workspace_info.profile_fields);
         break;
     case PACKET_INVITE_LINK:
         writer_u64(w, p->data.invite_link.invite_id);
@@ -1443,10 +1487,12 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_WELCOME:
         writer_u64(w, p->data.welcome.user_id);
         writer_token(w, p->data.welcome.has_token, p->data.welcome.token);
+        writer_u8(w, p->data.welcome.account_flags);
         break;
     case PACKET_USER:
         writer_u64(w, p->data.user.user_id);
-        writer_u8(w, p->data.user.is_online ? 1u : 0u);
+        writer_u8(w, (uint8_t)p->data.user.presence);
+        writer_u8(w, p->data.user.is_deactivated ? (uint8_t)PROTO_USER_DEACTIVATED : 0u);
         writer_name(w, p->data.user.name);
         break;
     case PACKET_CHANNEL:
@@ -1558,6 +1604,17 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_BOOKMARK_SYNC:
         proto_write_productivity_body(w, p);
         break;
+    case PACKET_SET_PRESENCE:
+    case PACKET_USER_GROUP_SET:
+    case PACKET_USER_GROUP:
+    case PACKET_CHANGE_PASSWORD:
+    case PACKET_DELETE_ACCOUNT:
+    case PACKET_TOTP:
+    case PACKET_TOTP_VERIFY:
+    case PACKET_KEY_BACKUP:
+    case PACKET_DEVICE_LINK:
+        proto_v14_write_body(w, p);
+        break;
     }
 }
 
@@ -1580,7 +1637,7 @@ ErrCode proto_packet_encode(const Packet *packet, uint8_t *out, size_t out_cap, 
 
 // --- Packets: decoding ------------------------------------------------------
 
-static bool reader_bool(Reader *r, bool *out) {
+bool reader_bool(Reader *r, bool *out) {
     uint8_t value = 0;
     if (!reader_u8(r, &value) || value > 1) {
         return false;  // Only 0 and 1 are legal: no "truthy" garbage.
@@ -1589,11 +1646,11 @@ static bool reader_bool(Reader *r, bool *out) {
     return true;
 }
 
-static bool reader_id(Reader *r, uint64_t *out) {
+bool reader_id(Reader *r, uint64_t *out) {
     return reader_u64(r, out) && *out != 0;
 }
 
-static bool reader_name(Reader *r, StrSlice *out) {
+bool reader_name(Reader *r, StrSlice *out) {
     uint8_t len = 0;
     const uint8_t *bytes = NULL;
     if (!reader_u8(r, &len) || len == 0 || len > PROTO_MAX_NAME_BYTES ||
@@ -1702,11 +1759,12 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_BOOKMARK_SYNC;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_SCHEDULED_LIST_DONE;
-    // v13: TYPING, READ_CURSOR and BOOKMARK_SYNC are valid in both directions.
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_DEVICE_LINK;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_USER_GROUP;
+    // v13: TYPING, READ_CURSOR and BOOKMARK_SYNC are valid in both directions
+    // (v14 adds the account packets; see proto_v14_is_bidirectional).
     if (type == (uint8_t)PACKET_TYPING || type == (uint8_t)PACKET_READ_CURSOR ||
-        type == (uint8_t)PACKET_BOOKMARK_SYNC) {
+        type == (uint8_t)PACKET_BOOKMARK_SYNC || proto_v14_is_bidirectional(type)) {
         return true;
     }
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
@@ -1714,7 +1772,7 @@ static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
 
 // Short text: u8 length (<= max_len, may be 0), then bytes. Validation of
 // the content is the caller's (each field has its own rules).
-static bool reader_short_text(Reader *r, size_t max_len, StrSlice *out) {
+bool reader_short_text(Reader *r, size_t max_len, StrSlice *out) {
     uint8_t len = 0;
     const uint8_t *bytes = NULL;
     if (!reader_u8(r, &len) || len > max_len || !reader_take(r, len, &bytes)) {
@@ -1809,7 +1867,8 @@ static bool reader_set_profile(Reader *r, Packet *p) {
     return reader_short_text(r, PROFILE_MAX_DISPLAY_NAME_BYTES, &p->data.set_profile.display_name) &&
            profile_display_name_is_valid(p->data.set_profile.display_name) &&
            reader_short_text(r, PROFILE_MAX_STATUS_BYTES, &p->data.set_profile.status) &&
-           profile_status_is_valid(p->data.set_profile.status) && reader_bio(r, &p->data.set_profile.bio);
+           profile_status_is_valid(p->data.set_profile.status) && reader_bio(r, &p->data.set_profile.bio) &&
+           proto_read_profile_extras(r, &p->data.set_profile.extras);
 }
 
 static bool reader_set_avatar(Reader *r, Packet *p) {
@@ -1852,7 +1911,7 @@ static bool reader_emote_add(Reader *r, Packet *p) {
            p->data.emote_add.size >= 1 && p->data.emote_add.size <= EMOTE_MAX_BYTES;
 }
 
-static bool reader_fixed_bytes(Reader *r, uint8_t *out, size_t count) {
+bool reader_fixed_bytes(Reader *r, uint8_t *out, size_t count) {
     const uint8_t *bytes = NULL;
     if (!reader_take(r, count, &bytes)) {
         return false;
@@ -2090,6 +2149,7 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
         break;
     }
     default:
+        ok = proto_v14_owns(p->type) && proto_v14_decode_to_server(r, p);
         break;
     }
     return ok ? ERR_OK : ERR_MALFORMED_PACKET;
@@ -2115,7 +2175,9 @@ static bool reader_workspace_info(Reader *r, Packet *p) {
         return false;
     }
     p->data.workspace_info.registration = (ProtoRegistration)registration;
-    return reader_u32(r, &p->data.workspace_info.features);
+    return reader_u32(r, &p->data.workspace_info.features) &&
+           proto_read_profile_field_labels(r, &p->data.workspace_info.profile_field_count,
+                                           p->data.workspace_info.profile_fields);
 }
 
 static bool reader_invite_link(Reader *r, Packet *p) {
@@ -2228,11 +2290,26 @@ static bool reader_profile(Reader *r, Packet *p) {
         !reader_bool(r, &p->data.profile.avatar.has_avatar)) {
         return false;
     }
-    if (!p->data.profile.avatar.has_avatar) {
-        return true;
+    if (p->data.profile.avatar.has_avatar &&
+        (!reader_avatar_ref(r, &p->data.profile.avatar.small) ||
+         !reader_avatar_ref(r, &p->data.profile.avatar.large))) {
+        return false;
     }
-    return reader_avatar_ref(r, &p->data.profile.avatar.small) &&
-           reader_avatar_ref(r, &p->data.profile.avatar.large);
+    return proto_read_profile_extras(r, &p->data.profile.extras);
+}
+
+// v14: presence (never above DND) and flags (only known bits).
+static bool reader_user(Reader *r, Packet *p) {
+    uint8_t presence = 0;
+    uint8_t flags = 0;
+    if (!reader_id(r, &p->data.user.user_id) || !reader_u8(r, &presence) ||
+        presence > (uint8_t)PROTO_PRESENCE_DND || !reader_u8(r, &flags) ||
+        (flags & ~(uint8_t)PROTO_USER_DEACTIVATED) != 0) {
+        return false;
+    }
+    p->data.user.presence = (ProtoPresence)presence;
+    p->data.user.is_deactivated = (flags & (uint8_t)PROTO_USER_DEACTIVATED) != 0;
+    return reader_name(r, &p->data.user.name) && proto_user_name_is_valid(p->data.user.name);
 }
 
 static bool reader_channel(Reader *r, Packet *p) {
@@ -2298,7 +2375,7 @@ static bool reader_call_to_client(Reader *r, Packet *p) {
 }
 
 // Hub timestamps are non-negative i64 carried as u64.
-static bool reader_time_ms(Reader *r, int64_t *out) {
+bool reader_time_ms(Reader *r, int64_t *out) {
     uint64_t raw = 0;
     if (!reader_u64(r, &raw) || raw > (uint64_t)INT64_MAX) {
         return false;
@@ -2360,11 +2437,11 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
     switch (p->type) {
     case PACKET_WELCOME:
         ok = reader_id(r, &p->data.welcome.user_id) &&
-             reader_token(r, &p->data.welcome.has_token, p->data.welcome.token);
+             reader_token(r, &p->data.welcome.has_token, p->data.welcome.token) &&
+             reader_u8(r, &p->data.welcome.account_flags);
         break;
     case PACKET_USER:
-        ok = reader_id(r, &p->data.user.user_id) && reader_bool(r, &p->data.user.is_online) &&
-             reader_name(r, &p->data.user.name) && proto_user_name_is_valid(p->data.user.name);
+        ok = reader_user(r, p);
         break;
     case PACKET_CHANNEL:
         ok = reader_channel(r, p);
@@ -2481,6 +2558,7 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
         ok = reader_productivity_to_client(r, p);
         break;
     default:
+        ok = proto_v14_owns(p->type) && proto_v14_decode_to_client(r, p);
         break;
     }
     return ok ? ERR_OK : ERR_MALFORMED_PACKET;

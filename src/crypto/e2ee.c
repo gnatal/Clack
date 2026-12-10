@@ -181,6 +181,28 @@ cleanup:
     return err;
 }
 
+ErrCode e2ee_identity_from_secrets(const uint8_t secrets[E2EE_IDENTITY_SECRETS_BYTES], E2eeIdentity *out_id) {
+    if (secrets == NULL || out_id == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    memset(out_id, 0, sizeof(*out_id));
+    memcpy(out_id->ed25519_sk, secrets, E2EE_ED25519_SK_BYTES);
+    memcpy(out_id->x25519_sk, secrets + E2EE_ED25519_SK_BYTES, E2EE_X25519_SK_BYTES);
+    if (crypto_sign_ed25519_sk_to_pk(out_id->pub.ed25519_pk, out_id->ed25519_sk) != 0 ||
+        crypto_scalarmult_curve25519_base(out_id->pub.x25519_pk, out_id->x25519_sk) != 0) {
+        e2ee_identity_wipe(out_id);
+        return ERR_CRYPTO;
+    }
+    uint8_t msg[sizeof(E2EE_BUNDLE_DOMAIN) - 1u + E2EE_ED25519_PK_BYTES + E2EE_X25519_PK_BYTES];
+    bundle_sign_msg(out_id->pub.ed25519_pk, out_id->pub.x25519_pk, msg);
+    crypto_sign_detached(out_id->pub.signature, NULL, msg, sizeof(msg), out_id->ed25519_sk);
+    if (!e2ee_bundle_verify(&out_id->pub)) {
+        e2ee_identity_wipe(out_id);
+        return ERR_CRYPTO;
+    }
+    return ERR_OK;
+}
+
 ErrCode e2ee_identity_open(ByteSlice sealed, ByteSlice passphrase, E2eeIdentity *out_id) {
     if (out_id == NULL || sealed.ptr == NULL || (passphrase.ptr == NULL && passphrase.len > 0)) {
         return ERR_INVALID_ARG;
@@ -217,19 +239,7 @@ ErrCode e2ee_identity_open(ByteSlice sealed, ByteSlice passphrase, E2eeIdentity 
         goto cleanup;
     }
 
-    memcpy(out_id->ed25519_sk, secret_plain, E2EE_ED25519_SK_BYTES);
-    memcpy(out_id->x25519_sk, secret_plain + E2EE_ED25519_SK_BYTES, E2EE_X25519_SK_BYTES);
-    if (crypto_sign_ed25519_sk_to_pk(out_id->pub.ed25519_pk, out_id->ed25519_sk) != 0 ||
-        crypto_scalarmult_curve25519_base(out_id->pub.x25519_pk, out_id->x25519_sk) != 0) {
-        err = ERR_CRYPTO;
-        goto cleanup;
-    }
-    uint8_t msg[sizeof(E2EE_BUNDLE_DOMAIN) - 1u + E2EE_ED25519_PK_BYTES + E2EE_X25519_PK_BYTES];
-    bundle_sign_msg(out_id->pub.ed25519_pk, out_id->pub.x25519_pk, msg);
-    crypto_sign_detached(out_id->pub.signature, NULL, msg, sizeof(msg), out_id->ed25519_sk);
-    if (!e2ee_bundle_verify(&out_id->pub)) {
-        err = ERR_CRYPTO;
-    }
+    err = e2ee_identity_from_secrets(secret_plain, out_id);
 
 cleanup:
     sodium_memzero(kek, sizeof(kek));

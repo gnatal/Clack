@@ -170,12 +170,15 @@ static const AuthField AUTH_FIELDS_REGISTER[] = {AUTH_FIELD_SERVER, AUTH_FIELD_N
                                                  AUTH_FIELD_CONFIRM, AUTH_FIELD_INVITE};
 static const AuthField AUTH_FIELDS_RESET[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME, AUTH_FIELD_RESET_CODE,
                                               AUTH_FIELD_NEW_PASSWORD, AUTH_FIELD_CONFIRM};
+// Server and name stay in slots 0 and 1 (kept, not shown) like every form.
+static const AuthField AUTH_FIELDS_TOTP[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME, AUTH_FIELD_TOTP_CODE};
 
 uint32_t app_auth_field_count(const AppState *state) {
     switch (state->auth_mode) {
     case AUTH_MODE_SIGN_IN:  return (uint32_t)(sizeof(AUTH_FIELDS_SIGN_IN) / sizeof(AUTH_FIELDS_SIGN_IN[0]));
     case AUTH_MODE_REGISTER: return (uint32_t)(sizeof(AUTH_FIELDS_REGISTER) / sizeof(AUTH_FIELDS_REGISTER[0]));
     case AUTH_MODE_RESET:    return (uint32_t)(sizeof(AUTH_FIELDS_RESET) / sizeof(AUTH_FIELDS_RESET[0]));
+    case AUTH_MODE_TOTP:     return (uint32_t)(sizeof(AUTH_FIELDS_TOTP) / sizeof(AUTH_FIELDS_TOTP[0]));
     }
     return 0;
 }
@@ -188,6 +191,7 @@ AuthField app_auth_field_kind(const AppState *state, uint32_t index) {
     case AUTH_MODE_SIGN_IN:  return AUTH_FIELDS_SIGN_IN[index];
     case AUTH_MODE_REGISTER: return AUTH_FIELDS_REGISTER[index];
     case AUTH_MODE_RESET:    return AUTH_FIELDS_RESET[index];
+    case AUTH_MODE_TOTP:     return AUTH_FIELDS_TOTP[index];
     }
     return AUTH_FIELD_SERVER;
 }
@@ -285,7 +289,15 @@ bool app_auth_is_busy(const AppState *state) {
                                          state->conn_status == CONN_STATUS_AUTHENTICATING);
 }
 
+static void app_auth_back_to_form(AppState *state, const char *message);
+
 void app_auth_set_mode(AppState *state, AuthMode mode) {
+    if (state->auth_mode == AUTH_MODE_TOTP && mode != AUTH_MODE_TOTP) {
+        // "Cancel" on the 2FA prompt: drop the half-signed-in connection.
+        state->auth_mode = AUTH_MODE_SIGN_IN;
+        app_auth_back_to_form(state, "");
+        return;
+    }
     if (app_auth_is_busy(state) || mode == state->auth_mode) {
         return;
     }
@@ -424,6 +436,8 @@ static bool app_auth_read_form(AppState *state, AppConfig *next, NetCredentials 
             return false;
         }
         break;
+    case AUTH_MODE_TOTP:
+        return false;  // Answered by app_auth_submit, never read as a form.
     }
     bool is_same = app_auth_is_same_account(state, next);
     if (!is_same && state->config.has_explicit_db && state->has_account) {
@@ -488,6 +502,16 @@ static void app_auth_back_to_form(AppState *state, const char *message) {
 
 void app_auth_submit(AppState *state) {
     if (state->modal != MODAL_SIGN_IN) {
+        return;
+    }
+    if (state->auth_mode == AUTH_MODE_TOTP) {
+        // The connection is waiting for the second factor: answer it.
+        InputEdit *code = app_auth_field(state, AUTH_FIELD_TOTP_CODE);
+        if (code != NULL) {
+            app_sec_totp_submit_challenge(state, input_edit_trimmed(code));
+            crypto_wipe(code, sizeof(*code));
+            input_edit_clear(code);
+        }
         return;
     }
     if (app_auth_is_busy(state)) {
@@ -645,4 +669,30 @@ void app_auth_on_disconnected(AppState *state, const NetEvent *evt) {
         return;
     }
     app_notice(state, "%s", message);
+}
+
+// ===========================================================================
+// Part 15: used by the account security flows (app_security.c)
+// ===========================================================================
+
+void app_auth_store_token(AppState *state, const uint8_t token[PROTO_TOKEN_BYTES]) {
+    app_auth_save_token(state, token);
+    state->account.last_method = NET_AUTH_TOKEN;
+}
+
+void app_auth_persist_session(AppState *state) {
+    app_auth_save_session(state);
+}
+
+void app_auth_forget_saved_token(AppState *state) {
+    app_auth_forget_token(state);
+}
+
+void app_auth_enter_totp(AppState *state, bool is_retry) {
+    state->modal = MODAL_SIGN_IN;
+    state->auth_mode = AUTH_MODE_TOTP;
+    state->modal_focus = 2;  // AUTH_FIELDS_TOTP: the code.
+    snprintf(state->modal_error, sizeof(state->modal_error), "%s",
+             is_retry ? "That code did not work. Check your authenticator's clock, or use a recovery code." : "");
+    state->needs_redraw = true;
 }

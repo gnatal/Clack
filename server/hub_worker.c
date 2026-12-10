@@ -46,7 +46,20 @@ static void hub_job_run(HubJob *job) {
         bigbuf_free(job->bytes);  // The source is not needed any more.
         job->bytes = NULL;
         break;
+    case HUB_JOB_VERIFY_FOR_ACTION:
+        job->err = auth_password_verify(job->hash, password);
+        break;
+    case HUB_JOB_CHANGE_PASSWORD:
+        // The new password is hashed only once the old one is proven.
+        job->err = auth_password_verify(job->hash, password);
+        if (job->err == ERR_OK) {
+            job->err = auth_password_hash(str_make(job->new_password, job->new_password_len), job->cost,
+                                          job->new_hash);
+        }
+        break;
     }
+    crypto_wipe(job->new_password, sizeof(job->new_password));
+    job->new_password_len = 0;
     // The password has been used: it never travels back to the hub thread.
     crypto_wipe(job->password, sizeof(job->password));
     job->password_len = 0;

@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "core/bigbuf.h"
 #include "core/log.h"
@@ -79,6 +80,7 @@ void app_profile_on_net_event(AppState *state, const NetEvent *evt) {
         .status = str_from_cstr(evt->data.profile.status),
         .bio = str_from_cstr(evt->data.profile.bio),
         .avatar = evt->data.profile.avatar,
+        .extras = &evt->data.profile.extras,
     };
     uint32_t change = DIR_PROFILE_UNCHANGED;
     ErrCode err = dir_set_profile(&state->dir, &profile, &change);
@@ -248,11 +250,80 @@ static void app_profile_fill(InputEdit *edit, const char *text) {
 void app_profile_open(AppState *state) {
     app_profile_discard_edit(state);
     const DirUser *self = dir_find_user(&state->dir, state->self_user_id);
-    if (self != NULL) {
-        app_profile_fill(&state->modal_inputs[0], self->display_name);
-        app_profile_fill(&state->modal_inputs[1], self->status);
-        app_profile_fill(&state->modal_inputs[2], self->bio);
+    if (self == NULL) {
+        return;
     }
+    app_profile_fill(&state->modal_inputs[PROFILE_FIELD_NAME], self->display_name);
+    app_profile_fill(&state->modal_inputs[PROFILE_FIELD_STATUS], self->status);
+    app_profile_fill(&state->modal_inputs[PROFILE_FIELD_BIO], self->bio);
+    app_profile_fill(&state->modal_inputs[PROFILE_FIELD_PRONOUNS], self->extras.pronouns);
+    app_profile_fill(&state->modal_inputs[PROFILE_FIELD_TITLE], self->extras.title);
+    app_profile_fill(&state->modal_inputs[PROFILE_FIELD_TIMEZONE], self->extras.timezone);
+    for (uint32_t i = 0; i < state->workspace.profile_field_count && i < PROFILE_MAX_CUSTOM_FIELDS; i++) {
+        app_profile_fill(&state->modal_inputs[PROFILE_FIELD_CUSTOM + i], self->extras.field_values[i]);
+    }
+}
+
+// This computer's offset from UTC now, in minutes (shown as the person's
+// local time on their profile card).
+static int16_t app_profile_local_offset_min(void) {
+    time_t now = time(NULL);
+    struct tm local = {0};
+    if (localtime_r(&now, &local) == NULL) {
+        return 0;
+    }
+    long minutes = local.tm_gmtoff / 60;
+    if (minutes < PROFILE_MIN_UTC_OFFSET_MIN || minutes > PROFILE_MAX_UTC_OFFSET_MIN) {
+        return 0;
+    }
+    return (int16_t)minutes;
+}
+
+static bool app_profile_copy_field(char *dst, size_t cap, StrSlice text) {
+    if (text.len >= cap) {
+        return false;
+    }
+    if (text.len > 0) {
+        memcpy(dst, text.ptr, text.len);
+    }
+    dst[text.len] = '\0';
+    return true;
+}
+
+// Our extras as the Profile tab has them (status emoji and expiry kept).
+static bool app_profile_read_extras(AppState *state, const DirUser *self, ProfileExtrasText *out) {
+    memset(out, 0, sizeof(*out));
+    if (self != NULL) {
+        *out = self->extras;
+    }
+    bool is_ok = app_profile_copy_field(out->pronouns, sizeof(out->pronouns),
+                                        input_edit_trimmed(&state->modal_inputs[PROFILE_FIELD_PRONOUNS])) &&
+                 app_profile_copy_field(out->title, sizeof(out->title),
+                                        input_edit_trimmed(&state->modal_inputs[PROFILE_FIELD_TITLE])) &&
+                 app_profile_copy_field(out->timezone, sizeof(out->timezone),
+                                        input_edit_trimmed(&state->modal_inputs[PROFILE_FIELD_TIMEZONE]));
+    for (uint32_t i = 0; is_ok && i < PROFILE_MAX_CUSTOM_FIELDS; i++) {
+        StrSlice value = (i < state->workspace.profile_field_count)
+                             ? input_edit_trimmed(&state->modal_inputs[PROFILE_FIELD_CUSTOM + i])
+                             : (StrSlice){0};
+        is_ok = app_profile_copy_field(out->field_values[i], sizeof(out->field_values[i]), value);
+    }
+    out->utc_offset_min = app_profile_local_offset_min();
+    ProfileExtras view = profile_extras_view(out);
+    return is_ok && profile_extras_is_valid(&view);
+}
+
+// Sends the whole profile: v14 SET_PROFILE replaces the extras too, so they
+// always travel together.
+static bool app_profile_send(AppState *state, StrSlice name, StrSlice status, StrSlice bio,
+                             const ProfileExtrasText *extras) {
+    ProfileExtras view = profile_extras_view(extras);
+    NetCommand cmd = {0};
+    if (net_command_make_set_profile_ex(name, status, bio, &view, &cmd) != ERR_OK) {
+        return false;
+    }
+    app_send_command(state, &cmd);
+    return true;
 }
 
 void app_profile_pick_avatar(AppState *state) {
@@ -364,9 +435,9 @@ void app_profile_submit(AppState *state) {
     if (stage == AVATAR_EDIT_CHOOSING || stage == AVATAR_EDIT_PREPARING) {
         return;  // Wait for the picture.
     }
-    StrSlice name = input_edit_trimmed(&state->modal_inputs[0]);
-    StrSlice status = input_edit_trimmed(&state->modal_inputs[1]);
-    StrSlice bio = input_edit_trimmed(&state->modal_inputs[2]);
+    StrSlice name = input_edit_trimmed(&state->modal_inputs[PROFILE_FIELD_NAME]);
+    StrSlice status = input_edit_trimmed(&state->modal_inputs[PROFILE_FIELD_STATUS]);
+    StrSlice bio = input_edit_trimmed(&state->modal_inputs[PROFILE_FIELD_BIO]);
     if (!app_profile_check_texts(state, name, status, bio)) {
         return;
     }
@@ -375,11 +446,17 @@ void app_profile_submit(AppState *state) {
         return;
     }
     const DirUser *self = dir_find_user(&state->dir, state->self_user_id);
+    ProfileExtrasText extras;
+    if (!app_profile_read_extras(state, self, &extras)) {
+        snprintf(state->modal_error, sizeof(state->modal_error),
+                 "Pronouns are up to 32 bytes, title 64, time zone 48 and each field 128, as plain text.");
+        return;
+    }
     bool is_same = self != NULL && str_equals(name, str_from_cstr(self->display_name)) &&
-                   str_equals(status, str_from_cstr(self->status)) && str_equals(bio, str_from_cstr(self->bio));
-    NetCommand cmd = {0};
-    if (!is_same && net_command_make_set_profile(name, status, bio, &cmd) == ERR_OK) {
-        app_send_command(state, &cmd);
+                   str_equals(status, str_from_cstr(self->status)) && str_equals(bio, str_from_cstr(self->bio)) &&
+                   profile_extras_text_equal(&extras, &self->extras);
+    if (!is_same) {
+        app_profile_send(state, name, status, bio, &extras);
     }
     app_profile_send_avatar(state);
     for (size_t i = 0; i < APP_MODAL_MAX_FIELDS; i++) {
@@ -397,4 +474,104 @@ bool app_profile_on_server_error(AppState *state, ErrCode code) {
     }
     app_notice(state, "The server could not use that picture as an avatar.");
     return true;
+}
+
+// ===========================================================================
+// Part 15: emoji status (MODAL_STATUS) and profile cards
+// ===========================================================================
+
+static const char *const STATUS_DEFAULT_EMOJI = "speech_balloon";
+
+void app_status_open(AppState *state) {
+    const DirUser *self = dir_find_user(&state->dir, state->self_user_id);
+    state->notify.status_clear = STATUS_CLEAR_NEVER;
+    if (self != NULL) {
+        app_profile_fill(&state->modal_inputs[0], self->extras.status_emoji);
+        app_profile_fill(&state->modal_inputs[1], self->status);
+    }
+    state->modal_focus = 1;
+}
+
+// Wall-clock time a status set now clears at (0 = never).
+static int64_t app_status_expiry_ms(StatusClearChoice choice) {
+    time_t now = time(NULL);
+    int64_t now_ms = (int64_t)now * 1000;
+    struct tm local = {0};
+    switch (choice) {
+    case STATUS_CLEAR_NEVER:   return 0;
+    case STATUS_CLEAR_30_MIN:  return now_ms + 30 * 60 * 1000;
+    case STATUS_CLEAR_1_HOUR:  return now_ms + 60 * 60 * 1000;
+    case STATUS_CLEAR_4_HOURS: return now_ms + 4 * 60 * 60 * 1000;
+    case STATUS_CLEAR_TODAY:
+    case STATUS_CLEAR_WEEK:
+        if (localtime_r(&now, &local) == NULL) {
+            return now_ms + 24 * 60 * 60 * 1000;
+        }
+        local.tm_hour = 23;
+        local.tm_min = 59;
+        local.tm_sec = 59;
+        if (choice == STATUS_CLEAR_WEEK) {
+            local.tm_mday += (7 - local.tm_wday) % 7;  // Through Sunday night.
+        }
+        return (int64_t)mktime(&local) * 1000;
+    case STATUS_CLEAR_COUNT:   return 0;
+    }
+    return 0;
+}
+
+static void app_status_send(AppState *state, StrSlice emoji, StrSlice text, int64_t expires_at_ms) {
+    const DirUser *self = dir_find_user(&state->dir, state->self_user_id);
+    if (self == NULL || state->conn_status != CONN_STATUS_ONLINE) {
+        snprintf(state->modal_error, sizeof(state->modal_error), "Not connected to the server.");
+        return;
+    }
+    ProfileExtrasText extras = self->extras;
+    if (!profile_status_is_valid(text) || !app_profile_copy_field(extras.status_emoji, sizeof(extras.status_emoji), emoji)) {
+        snprintf(state->modal_error, sizeof(state->modal_error), "Statuses are up to 128 bytes of plain text.");
+        return;
+    }
+    bool is_empty = emoji.len == 0 && text.len == 0;
+    extras.status_expires_at_ms = is_empty ? 0 : expires_at_ms;
+    ProfileExtras view = profile_extras_view(&extras);
+    if (!profile_extras_is_valid(&view)) {
+        snprintf(state->modal_error, sizeof(state->modal_error), "Use an emoji shortcode such as palm_tree.");
+        return;
+    }
+    if (!app_profile_send(state, str_from_cstr(self->display_name), text, str_from_cstr(self->bio), &extras)) {
+        snprintf(state->modal_error, sizeof(state->modal_error), "That status cannot be sent.");
+        return;
+    }
+    for (size_t i = 0; i < 2; i++) {
+        input_edit_clear(&state->modal_inputs[i]);
+    }
+    state->modal = MODAL_NONE;
+    state->modal_error[0] = '\0';
+    state->needs_redraw = true;
+}
+
+void app_status_submit(AppState *state) {
+    StrSlice emoji = input_edit_trimmed(&state->modal_inputs[0]);
+    StrSlice text = input_edit_trimmed(&state->modal_inputs[1]);
+    // ":palm_tree:" and "palm_tree" mean the same shortcode.
+    if (emoji.len >= 2 && emoji.ptr[0] == ':' && emoji.ptr[emoji.len - 1] == ':') {
+        emoji = str_make(emoji.ptr + 1, emoji.len - 2);
+    }
+    if (emoji.len == 0 && text.len > 0) {
+        emoji = str_from_cstr(STATUS_DEFAULT_EMOJI);
+    }
+    app_status_send(state, emoji, text, app_status_expiry_ms(state->notify.status_clear));
+}
+
+void app_status_clear(AppState *state) {
+    app_status_send(state, (StrSlice){0}, (StrSlice){0}, 0);
+}
+
+void app_user_card_open(AppState *state, uint64_t user_id) {
+    if (dir_find_user(&state->dir, user_id) == NULL || state->modal == MODAL_SIGN_IN) {
+        return;
+    }
+    state->notify.card_user_id = user_id;
+    state->modal = MODAL_USER_CARD;
+    state->modal_error[0] = '\0';
+    state->needs_redraw = true;
 }

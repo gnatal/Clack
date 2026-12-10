@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "core/emoji_data.h"
 #include "core/unicode.h"
 
 bool password_is_valid(StrSlice password) {
@@ -116,6 +117,118 @@ bool profile_bio_is_valid(StrSlice text) {
     return profile_text_is_valid(text, PROFILE_MAX_BIO_BYTES, true);
 }
 
+// --- Part 15 rich profile fields ---------------------------------------------
+
+bool profile_status_emoji_is_valid(StrSlice name) {
+    return name.len == 0 || (name.len <= PROFILE_MAX_STATUS_EMOJI_BYTES && emoji_name_is_valid(name));
+}
+
+bool profile_pronouns_is_valid(StrSlice text) {
+    return profile_text_is_valid(text, PROFILE_MAX_PRONOUNS_BYTES, false);
+}
+
+bool profile_title_is_valid(StrSlice text) {
+    return profile_text_is_valid(text, PROFILE_MAX_TITLE_BYTES, false);
+}
+
+static bool profile_zone_char_is_valid(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
+           c == '+' || c == '-' || c == '/';
+}
+
+bool profile_timezone_is_valid(StrSlice zone) {
+    if (zone.len == 0) {
+        return true;
+    }
+    if (zone.ptr == NULL || zone.len > PROFILE_MAX_TIMEZONE_BYTES || zone.ptr[0] == '/' ||
+        zone.ptr[zone.len - 1] == '/') {
+        return false;
+    }
+    for (size_t i = 0; i < zone.len; i++) {
+        if (!profile_zone_char_is_valid(zone.ptr[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool profile_utc_offset_is_valid(int32_t minutes) {
+    return minutes >= PROFILE_MIN_UTC_OFFSET_MIN && minutes <= PROFILE_MAX_UTC_OFFSET_MIN;
+}
+
+bool profile_field_label_is_valid(StrSlice label) {
+    return label.len > 0 && profile_text_is_valid(label, PROFILE_MAX_FIELD_LABEL_BYTES, false);
+}
+
+bool profile_field_value_is_valid(StrSlice value) {
+    return value.len > 0 && profile_text_is_valid(value, PROFILE_MAX_FIELD_VALUE_BYTES, false);
+}
+
+bool profile_extras_is_valid(const ProfileExtras *extras) {
+    if (extras == NULL || extras->status_expires_at_ms < 0 || extras->field_count > PROFILE_MAX_CUSTOM_FIELDS) {
+        return false;
+    }
+    if (!profile_status_emoji_is_valid(extras->status_emoji) || !profile_pronouns_is_valid(extras->pronouns) ||
+        !profile_title_is_valid(extras->title) || !profile_timezone_is_valid(extras->timezone) ||
+        !profile_utc_offset_is_valid(extras->utc_offset_min)) {
+        return false;
+    }
+    // One canonical order (strictly increasing index) so a value can never
+    // appear twice and two equal profiles always encode alike.
+    for (uint8_t i = 0; i < extras->field_count; i++) {
+        const ProfileField *field = &extras->fields[i];
+        bool is_ordered = (i == 0) || field->index > extras->fields[i - 1].index;
+        if (field->index >= PROFILE_MAX_CUSTOM_FIELDS || !is_ordered ||
+            !profile_field_value_is_valid(field->value)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void profile_copy_text(char *out, size_t cap, StrSlice text) {
+    size_t len = (text.len < cap) ? text.len : cap - 1u;
+    if (len > 0) {
+        memcpy(out, text.ptr, len);
+    }
+    out[len] = '\0';
+}
+
+void profile_extras_to_text(const ProfileExtras *extras, ProfileExtrasText *out) {
+    ProfileExtrasText text = {0};
+    profile_copy_text(text.status_emoji, sizeof(text.status_emoji), extras->status_emoji);
+    text.status_expires_at_ms = extras->status_expires_at_ms;
+    profile_copy_text(text.pronouns, sizeof(text.pronouns), extras->pronouns);
+    profile_copy_text(text.title, sizeof(text.title), extras->title);
+    profile_copy_text(text.timezone, sizeof(text.timezone), extras->timezone);
+    text.utc_offset_min = extras->utc_offset_min;
+    for (uint8_t i = 0; i < extras->field_count && i < PROFILE_MAX_CUSTOM_FIELDS; i++) {
+        uint8_t index = extras->fields[i].index;
+        if (index < PROFILE_MAX_CUSTOM_FIELDS) {
+            profile_copy_text(text.field_values[index], sizeof(text.field_values[index]), extras->fields[i].value);
+        }
+    }
+    *out = text;
+}
+
+ProfileExtras profile_extras_view(const ProfileExtrasText *text) {
+    ProfileExtras extras = {0};
+    extras.status_emoji = str_from_cstr(text->status_emoji);
+    extras.status_expires_at_ms = text->status_expires_at_ms;
+    extras.pronouns = str_from_cstr(text->pronouns);
+    extras.title = str_from_cstr(text->title);
+    extras.timezone = str_from_cstr(text->timezone);
+    extras.utc_offset_min = text->utc_offset_min;
+    for (uint8_t i = 0; i < PROFILE_MAX_CUSTOM_FIELDS; i++) {
+        if (text->field_values[i][0] != '\0') {
+            extras.fields[extras.field_count].index = i;
+            extras.fields[extras.field_count].value = str_from_cstr(text->field_values[i]);
+            extras.field_count++;
+        }
+    }
+    return extras;
+}
+
 bool avatar_ref_is_valid(const AvatarRef *ref) {
     return ref != NULL && ref->size >= 1 && ref->size <= AVATAR_MAX_BYTES;
 }
@@ -140,4 +253,17 @@ bool avatar_pair_equal(const AvatarPair *a, const AvatarPair *b) {
     return a->small.size == b->small.size && a->large.size == b->large.size &&
            memcmp(a->small.sha256, b->small.sha256, ATTACH_SHA256_BYTES) == 0 &&
            memcmp(a->large.sha256, b->large.sha256, ATTACH_SHA256_BYTES) == 0;
+}
+
+bool profile_extras_text_equal(const ProfileExtrasText *a, const ProfileExtrasText *b) {
+    if (a == NULL || b == NULL) {
+        return a == b;
+    }
+    bool is_equal = a->status_expires_at_ms == b->status_expires_at_ms && a->utc_offset_min == b->utc_offset_min &&
+                    strcmp(a->status_emoji, b->status_emoji) == 0 && strcmp(a->pronouns, b->pronouns) == 0 &&
+                    strcmp(a->title, b->title) == 0 && strcmp(a->timezone, b->timezone) == 0;
+    for (size_t i = 0; is_equal && i < PROFILE_MAX_CUSTOM_FIELDS; i++) {
+        is_equal = strcmp(a->field_values[i], b->field_values[i]) == 0;
+    }
+    return is_equal;
 }

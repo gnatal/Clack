@@ -6,14 +6,14 @@
 static void test_users_sorted_and_upserted(void) {
     Directory dir = {0};
     CHECK(dir_init(&dir) == ERR_OK);
-    CHECK(dir_upsert_user(&dir, 30, str_from_cstr("carol"), false) == ERR_OK);
-    CHECK(dir_upsert_user(&dir, 10, str_from_cstr("alice"), true) == ERR_OK);
-    CHECK(dir_upsert_user(&dir, 20, str_from_cstr("bob"), false) == ERR_OK);
+    CHECK(dir_upsert_user(&dir, 30, str_from_cstr("carol"), PROTO_PRESENCE_OFFLINE) == ERR_OK);
+    CHECK(dir_upsert_user(&dir, 10, str_from_cstr("alice"), PROTO_PRESENCE_ONLINE) == ERR_OK);
+    CHECK(dir_upsert_user(&dir, 20, str_from_cstr("bob"), PROTO_PRESENCE_OFFLINE) == ERR_OK);
     CHECK(dir.user_count == 3 && dir.users[0].id == 10 && dir.users[2].id == 30);
-    CHECK(dir_upsert_user(&dir, 20, str_from_cstr("bob"), true) == ERR_OK);  // Presence update.
+    CHECK(dir_upsert_user(&dir, 20, str_from_cstr("bob"), PROTO_PRESENCE_ONLINE) == ERR_OK);  // Presence update.
     CHECK(dir.user_count == 3 && dir_find_user(&dir, 20)->is_online);
     CHECK(dir_find_user(&dir, 99) == NULL);
-    CHECK(dir_upsert_user(&dir, 0, str_from_cstr("zero"), false) == ERR_INVALID_ARG);
+    CHECK(dir_upsert_user(&dir, 0, str_from_cstr("zero"), PROTO_PRESENCE_OFFLINE) == ERR_INVALID_ARG);
     dir_destroy(&dir);
 }
 
@@ -86,7 +86,7 @@ static DirProfile profile_of(uint64_t id, uint64_t rev, const char *name, uint8_
 static void test_profiles_and_change_flags(void) {
     Directory dir = {0};
     CHECK(dir_init(&dir) == ERR_OK);
-    CHECK(dir_upsert_user(&dir, 5, str_from_cstr("alice"), true) == ERR_OK);
+    CHECK(dir_upsert_user(&dir, 5, str_from_cstr("alice"), PROTO_PRESENCE_ONLINE) == ERR_OK);
     DirUser *alice = dir_find_user(&dir, 5);
     CHECK(strcmp(dir_user_label(alice), "alice") == 0);  // No display name yet.
 
@@ -109,7 +109,7 @@ static void test_profiles_and_change_flags(void) {
     CHECK(strcmp(alice->display_name, "Alice") == 0 && alice->avatar.small.sha256[0] == 0x22);
 
     // A presence update keeps the profile.
-    CHECK(dir_upsert_user(&dir, 5, str_from_cstr("alice"), false) == ERR_OK);
+    CHECK(dir_upsert_user(&dir, 5, str_from_cstr("alice"), PROTO_PRESENCE_OFFLINE) == ERR_OK);
     CHECK(alice->profile_rev == 4 && strcmp(alice->status, "busy") == 0);
 
     p = profile_of(99, 2, "Ghost", 0);

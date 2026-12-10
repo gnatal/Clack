@@ -101,6 +101,28 @@ typedef enum {
     SDB_STMT_NEXT_DUE_SCHEDULED,
     SDB_STMT_GET_USER_BOOKMARKS,
     SDB_STMT_SET_USER_BOOKMARKS,
+    // Part 15 (protocol v14): profile extras, deletion, groups, TOTP, key backups.
+    SDB_STMT_SET_PROFILE_EXTRAS,
+    SDB_STMT_DEACTIVATE_USER,
+    SDB_STMT_DELETE_USER_MEMBERSHIPS,
+    SDB_STMT_DELETE_USER_CURSORS,
+    SDB_STMT_DELETE_USER_SCHEDULED,
+    SDB_STMT_DELETE_USER_BOOKMARKS,
+    SDB_STMT_DELETE_USER_SENDER_KEYS,
+    SDB_STMT_LOAD_USER_GROUPS,
+    SDB_STMT_INSERT_USER_GROUP,
+    SDB_STMT_UPDATE_USER_GROUP,
+    SDB_STMT_DELETE_USER_GROUP,
+    SDB_STMT_GET_TOTP,
+    SDB_STMT_SET_TOTP_PENDING,
+    SDB_STMT_UPDATE_TOTP_STATE,
+    SDB_STMT_DELETE_TOTP,
+    SDB_STMT_DELETE_RECOVERY_CODES,
+    SDB_STMT_INSERT_RECOVERY_CODE,
+    SDB_STMT_TAKE_RECOVERY_CODE,
+    SDB_STMT_GET_KEY_BACKUP,
+    SDB_STMT_SET_KEY_BACKUP,
+    SDB_STMT_DELETE_KEY_BACKUP,
     SDB_STMT_COUNT,
 } SdbStmt;
 
@@ -122,5 +144,7 @@ bool sdb_text_fits(StrSlice s);
 
 // Fills the Part 5 fields of a LOAD_USERS row (columns 3..11).
 void sdb_read_user_profile(sqlite3_stmt *stmt, SdbUser *user);
+// Binds a blob, or NULL when empty (server_db_v14.c).
+int sdb_bind_blob_or_null(sqlite3_stmt *stmt, int index, ByteSlice bytes);
 
 #endif

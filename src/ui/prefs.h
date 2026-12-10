@@ -20,6 +20,9 @@
 #define PREFS_MAX_BYTES       8192u
 #define UI_TRANSLATE_URL_MAX  256u
 #define UI_TRANSLATE_LANG_MAX 16u
+#define UI_NOTIFY_KEYWORDS_MAX 400u   // Comma-separated (ui/notify_rules.h caps the list).
+#define UI_IDLE_MINUTES_DEFAULT 10u
+#define UI_IDLE_MINUTES_MAX     240u
 
 typedef enum {
     UI_DENSITY_COMFORTABLE = 0,
@@ -41,6 +44,17 @@ typedef struct {
     bool translate_consented;
     char translate_url[UI_TRANSLATE_URL_MAX];
     char translate_lang[UI_TRANSLATE_LANG_MAX];
+    // Part 15: notifications (all local).
+    bool notify_desktop;       // OS banners.
+    bool notify_sounds;
+    bool notify_badge;         // Dock / taskbar badge and the tray count.
+    bool notify_previews;      // Message text inside banners (off: "New message").
+    bool quiet_hours;
+    uint16_t quiet_start_min;  // Minute of the day (local time).
+    uint16_t quiet_end_min;
+    uint32_t dnd_until_s;      // Manual snooze, Unix seconds; 0 = none.
+    uint32_t idle_minutes;     // Away after this long without input; 0 = never.
+    char notify_keywords[UI_NOTIFY_KEYWORDS_MAX];
 } UiPrefs;
 
 void ui_prefs_defaults(UiPrefs *prefs);

@@ -101,7 +101,8 @@ static const char *hub_registration_name(ProtoRegistration mode) {
 ErrCode hub_apply_live_settings(Hub *hub, const HubLiveSettings *settings) {
     if (hub == NULL || settings == NULL || settings->user_rate.burst == 0 || settings->user_rate.per_second == 0 ||
         settings->registration > PROTO_REGISTRATION_CLOSED ||
-        settings->handle_suffix_count > HUB_MAX_HANDLE_SUFFIXES) {
+        settings->handle_suffix_count > HUB_MAX_HANDLE_SUFFIXES ||
+        settings->profile_field_count > PROFILE_MAX_CUSTOM_FIELDS) {
         return ERR_INVALID_ARG;
     }
     ErrCode tls_err = hub_install_tls(hub, settings);  // Re-reads renewed files too.

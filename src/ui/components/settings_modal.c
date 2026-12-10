@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "ui/clay_util.h"
+#include "ui/components/account_views.h"
 #include "ui/components/avatar.h"
 #include "ui/components/icon.h"
 #include "ui/components/input_bar.h"
@@ -20,6 +21,8 @@ static const char *const SETTINGS_TAB_LABELS[SETTINGS_TAB_COUNT] = {
     "Profile",
     "Audio & Video",
     "Account",
+    "Notifications",
+    "Security",
 };
 
 static const struct {
@@ -452,6 +455,7 @@ static void settings_tab_profile(const AppState *state, Arena *frame) {
                         str_from_cstr(SETTINGS_PROFILE_FIELDS[i].placeholder),
                         i == state->modal_focus, index, false, frame);
     }
+    account_settings_profile_extras(state, frame);  // Part 15: pronouns, title, custom fields.
 
     const char *status = NULL;
     if (state->avatar_edit.stage == AVATAR_EDIT_CHOOSING) {
@@ -655,6 +659,8 @@ void settings_modal_panel(const AppState *state, Arena *frame) {
                 case SETTINGS_TAB_PROFILE:    settings_tab_profile(state, frame); break;
                 case SETTINGS_TAB_DEVICES:    settings_tab_devices(state); break;
                 case SETTINGS_TAB_ACCOUNT:    settings_tab_account(state, frame); break;
+                case SETTINGS_TAB_NOTIFICATIONS: account_settings_notifications(state, frame); break;
+                case SETTINGS_TAB_SECURITY:   account_settings_security(state, frame); break;
                 case SETTINGS_TAB_COUNT:      break;
                 }
             }
@@ -676,6 +682,9 @@ void settings_modal_panel(const AppState *state, Arena *frame) {
             if (state->settings_tab == SETTINGS_TAB_PROFILE) {
                 settings_button(MODAL_CANCEL_ID, str_from_cstr("Cancel"), false);
                 settings_button(MODAL_SUBMIT_ID, str_from_cstr("Save"), !is_profile_busy);
+            } else if (state->settings_tab == SETTINGS_TAB_NOTIFICATIONS) {
+                settings_button(MODAL_CANCEL_ID, str_from_cstr("Done"), false);
+                settings_button(MODAL_SUBMIT_ID, str_from_cstr("Save"), true);
             } else {
                 settings_button(MODAL_CANCEL_ID, str_from_cstr("Done"), true);
             }
