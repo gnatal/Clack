@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Clack: a native Slack-class chat client in C with VS Code themes</title>
-  <meta name="description" content="Clack is a self-hosted, end-to-end encrypted native desktop chat client written in C11 with SDL3. Built for full Slack parity with VS Code color themes, .json theme import, channels, media, calls, and instant local search — without Electron.">
+  <title>Clack — Stop paying $8.75/seat to send text. Native C11 team chat.</title>
+  <meta name="description" content="Chat is not a $5,000-a-year problem. Clack is a free, open-source native desktop chat client in C11 and SDL3 with a self-hosted C hub server, end-to-end encryption, and VS Code color themes — zero Electron, $0 per seat.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://gnatal.github.io/Clack/">
-  <meta property="og:title" content="Clack — Your editor's theme. Now in your chat.">
-  <meta property="og:description" content="Import any VS Code color theme JSON into a native C11 + SDL3 team chat client. 87 MB idle RAM, 651 KB binary, ~180 ms cold start, E2EE, self-hosted — zero Electron.">
+  <meta property="og:title" content="Clack — Chat is not a $5,000-a-year problem.">
+  <meta property="og:description" content="Stop paying $8.75/seat/month to send text. Native C11 + SDL3 desktop chat and a 258 KB C hub that runs on a $5 VPS. E2EE, VS Code themes, 87 MB idle RAM, 0 wakeups — zero Electron.">
   <meta property="og:image" content="https://gnatal.github.io/Clack/assets/clack-vscode-themes.jpg">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Clack — Your editor's theme. Now in your chat.">
-  <meta name="twitter:description" content="Import any VS Code color theme JSON into a native C11 + SDL3 team chat client. 87 MB idle RAM, 651 KB binary, ~180 ms cold start — zero Electron.">
+  <meta name="twitter:title" content="Clack — Chat is not a $5,000-a-year problem.">
+  <meta name="twitter:description" content="Stop paying $8.75/seat/month to send text. Native C11 + SDL3 desktop chat and a 258 KB C hub that runs on a $5 VPS. E2EE, VS Code themes, zero Electron.">
   <meta name="twitter:image" content="https://gnatal.github.io/Clack/assets/clack-vscode-themes.jpg">
   <meta name="theme-color" content="#1e1e1e">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233860be'/%3E%3Cpath d='M9 10h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8l-5 4v-4H9a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z' fill='%23fff'/%3E%3C/svg%3E">
@@ -31,10 +31,11 @@
         Clack
       </a>
       <nav aria-label="Sections">
+        <a href="#why">Why Clack</a>
         <a href="#themes">VS Code Themes</a>
-        <a href="#features">Features</a>
         <a href="#performance">Performance</a>
         <a href="#compare">vs. Slack</a>
+        <a href="#features">Features</a>
         <a href="#roadmap">Roadmap</a>
         <a href="#build">Self-Host</a>
         <a class="nav__gh" href="https://github.com/gnatal/Clack">GitHub</a>
@@ -45,18 +46,18 @@
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <p class="pill">Part 16 done · Channels, group DMs, Canvases, Lists, guests &amp; federation · macOS</p>
-        <h1>Slack-class team chat. VS Code themes. Self-hosted in C.</h1>
+        <p class="pill">Open Source (MIT) · $0 per seat · C11 + SDL3 · Part 16 done · macOS</p>
+        <h1>Chat is not a $5,000-a-year problem.</h1>
         <p class="lede">
-          Clack is a native desktop chat app written in C11 with SDL3, designed for full Slack functionality with two
-          deliberate upgrades: <strong>VS Code color themes</strong> (12 built-in presets plus direct
-          <code>*-color-theme.json</code> import) and a <strong>self-hosted zero-knowledge C server</strong> you own
-          and run with $0 seat tax. End-to-end encrypted DMs and groups, voice &amp; video calls, media, color emoji,
-          and 1&nbsp;ms on-device search — with zero Electron, zero Chromium, and zero JavaScript runtime.
+          Stop paying <strong>$8.75 a month, per human</strong>, so your team can send each other text.
+          Clack is a free, native desktop chat client written in <strong>C11 and SDL3</strong> — no Electron, no
+          browser inside — paired with a <strong>258&nbsp;KB C hub server</strong> that runs on a $5 VPS with your
+          data, zero-knowledge end-to-end encryption, and <strong>VS Code color themes</strong>.
         </p>
         <div class="actions">
           <a class="btn btn--primary" href="https://github.com/gnatal/Clack">View the source</a>
-          <a class="btn" href="#themes">Try VS Code themes live</a>
+          <a class="btn" href="#why">Do the math</a>
+          <a class="btn" href="#themes">Try VS Code themes</a>
           <a class="btn" href="#build">Self-host it</a>
         </div>
       </div>
@@ -66,6 +67,87 @@
                alt="Clack's VS Code Theme Engine: importing cyberpunk-umbra.json from VS Code restyles the native C11 + SDL3 chat client live at 87 MB idle RAM, 651 KB client binary, and ~180 ms cold start.">
           <figcaption>Your editor's theme, now in your chat: import any VS Code <code>*-color-theme.json</code> file live — no restart, no plugin, no Electron.</figcaption>
         </figure>
+      </div>
+    </section>
+
+    <section id="why" class="manifesto">
+      <div class="wrap">
+        <div class="manifesto__head">
+          <p class="compare__eyebrow">Why Clack Exists</p>
+          <h2>I am sick of paying $8.75 a month, per human, so my team can send each other text.</h2>
+          <p class="manifesto__kicker">
+            <strong>TEXT.</strong> IRC servers were moving that around in the 90s on hardware weaker than your phone.
+          </p>
+        </div>
+
+        <div class="calc" aria-label="Team chat cost calculator">
+          <div class="calc__top">
+            <label for="team-size">Do the math for a <strong id="calc-seats">50</strong>-person team:</label>
+            <input id="team-size" type="range" min="5" max="250" step="5" value="50">
+          </div>
+          <div class="calc__grid">
+            <div class="calc__box calc__box--slack">
+              <span class="calc__tag">Slack Pro ($8.75 / user / mo)</span>
+              <strong class="calc__price" id="calc-slack-yr">$5,250 / yr</strong>
+              <span class="calc__sub"><span id="calc-slack-mo">$437.50</span> / month &middot; stop paying and anything older than 90 days vanishes</span>
+            </div>
+            <div class="calc__box calc__box--clack">
+              <span class="calc__tag">Clack on a $5&ndash;$15 VPS ($0 / seat)</span>
+              <strong class="calc__price">$60 &ndash; $180 / yr</strong>
+              <span class="calc__sub">$5 &ndash; $15 / month &middot; unlimited history, your hardware, E2EE, MIT licensed</span>
+            </div>
+            <div class="calc__box calc__box--save">
+              <span class="calc__tag">Saved every year</span>
+              <strong class="calc__price" id="calc-save-yr">$5,070+ / yr</strong>
+              <span class="calc__sub">Zero per-seat tax as your team grows</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="manifesto__body">
+          <p>
+            Do the math with me. A 50-person team on Slack Pro, billed monthly, pays <strong>$437.50 a month</strong>.
+            That's <strong>$5,250 a year</strong>. For chat.
+          </p>
+          <p>
+            Now price a VPS: <strong>$5 to $15 a month</strong>. A message is a few hundred bytes and presence is a
+            heartbeat. A 50-person team won't make a small box sweat.
+          </p>
+          <p>
+            So what is the seat actually paying for? A browser pretending to be a desktop app, an AI upsell, and a
+            pricing model that bills you per head to read your own words. Stop paying, and anything older than 90 days
+            vanishes from view.
+          </p>
+          <p>
+            I've been a CTO and a Head of Engineering. I've shipped real-time chat for streamers and queue systems on
+            Kubernetes. <strong>Chat is not a $5,000-a-year problem.</strong>
+          </p>
+          <p>
+            So I built Clack, a native desktop client in C11 and SDL3. No Electron, no browser inside. The hub server
+            is C too, and it runs on your machine with your data. I'm putting the public hub on a <strong>$5 VPS</strong>
+            to prove the point.
+          </p>
+          <p>
+            It's open source and free. I'm not selling seats. I'm giving away the tool I wanted to exist. You're not
+            alone in this, either. 37signals walked out of the cloud and published what they saved. Teams are taking
+            their stack back.
+          </p>
+          <p>
+            If you're one of us — the engineers who get annoyed when a chat app takes longer to open than the
+            conversation lasts — this is yours too. It's early, and the people who show up now get to decide what
+            Clack becomes.
+          </p>
+          <div class="manifesto__cta">
+            <p>
+              <strong>One small ask.</strong> If you've ever groaned at a Slack invoice, you already agree with me.
+              Open the repo, read the server code, and tell me if chat still looks like it needs $8.75 a head.
+            </p>
+            <div class="manifesto__links">
+              <a class="btn btn--primary" href="https://github.com/gnatal/Clack/tree/main/server">Read the C server code</a>
+              <a class="btn" href="https://github.com/gnatal/Clack">Star &amp; open the repo</a>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -943,6 +1025,29 @@ docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
           });
         });
       });
+
+      var slider = document.getElementById("team-size");
+      var seatsEl = document.getElementById("calc-seats");
+      var slackYrEl = document.getElementById("calc-slack-yr");
+      var slackMoEl = document.getElementById("calc-slack-mo");
+      var saveYrEl = document.getElementById("calc-save-yr");
+      if (slider && seatsEl && slackYrEl && slackMoEl && saveYrEl) {
+        function fmtMoney(n) {
+          return "$" + n.toLocaleString("en-US", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+        }
+        function updateCalc() {
+          var seats = parseInt(slider.value, 10) || 50;
+          var monthly = seats * 8.75;
+          var yearly = monthly * 12;
+          var saved = Math.max(0, yearly - 180);
+          seatsEl.textContent = String(seats);
+          slackMoEl.textContent = fmtMoney(monthly);
+          slackYrEl.textContent = fmtMoney(yearly) + " / yr";
+          saveYrEl.textContent = fmtMoney(saved) + "+ / yr";
+        }
+        slider.addEventListener("input", updateCalc);
+        updateCalc();
+      }
     })();
   </script>
 </body>

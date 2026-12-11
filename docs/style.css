@@ -102,6 +102,106 @@ h3 { font-size: 1.1rem; }
 .btn--primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn--primary:hover { background: #1177bb; color: #fff; }
 
+/* Manifesto & Seat-Tax Calculator */
+.manifesto__head { max-width: 72ch; margin-bottom: 32px; }
+.manifesto__head h2 {
+  font-size: clamp(1.7rem, 3.4vw, 2.35rem);
+  color: #fff;
+  margin-bottom: 14px;
+}
+.manifesto__kicker {
+  margin: 0;
+  font-size: 1.15rem;
+  color: var(--text);
+}
+.manifesto__kicker strong {
+  color: var(--accent-bright);
+  letter-spacing: 0.04em;
+}
+
+.calc {
+  padding: 24px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid #383c46;
+  box-shadow: 0 22px 60px -24px rgba(0, 0, 0, 0.7);
+  margin-bottom: 36px;
+}
+.calc__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-bottom: 20px;
+}
+.calc__top label { font-size: 1rem; color: var(--text); }
+.calc__top label strong { color: #fff; font-variant-numeric: tabular-nums; }
+.calc__top input[type="range"] {
+  flex: 1 1 220px;
+  max-width: 340px;
+  accent-color: var(--accent-bright);
+  cursor: pointer;
+}
+.calc__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 14px;
+}
+.calc__box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 20px;
+  border-radius: var(--radius);
+  background: var(--bg-deep);
+  border: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.calc__box--clack {
+  background: rgba(76, 195, 138, 0.07);
+  border-color: rgba(76, 195, 138, 0.4);
+}
+.calc__box--save {
+  background: rgba(55, 148, 255, 0.08);
+  border-color: rgba(55, 148, 255, 0.38);
+}
+.calc__tag {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--dim);
+}
+.calc__price {
+  font-size: clamp(1.5rem, 2.8vw, 1.95rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+.calc__box--clack .calc__price { color: var(--green); }
+.calc__box--save .calc__price { color: var(--accent-bright); }
+.calc__sub { font-size: 0.85rem; color: var(--dim); line-height: 1.45; }
+
+.manifesto__body {
+  max-width: 68ch;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.manifesto__body p { margin: 0; color: var(--dim); font-size: 1.05rem; }
+.manifesto__body strong { color: var(--text); }
+.manifesto__cta {
+  margin-top: 12px;
+  padding: 22px 24px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent-bright);
+}
+.manifesto__cta p { color: var(--text); margin: 0 0 16px; }
+.manifesto__links { display: flex; flex-wrap: wrap; gap: 10px; }
+
 /* Interactive VS Code Theme Showcase */
 .theme-bar {
   display: flex;

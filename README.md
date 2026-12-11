@@ -1,176 +1,122 @@
 # Clack
 
-A lightweight native desktop chat client in C11 (SDL3 + Clay + SQLite +
-libsodium), built as an alternative to Electron chat apps.
+### Chat is not a $5,000-a-year problem.
+
+**A free, open-source native desktop team chat client in C11 & SDL3 — with a self-hosted 258 KB C hub server, zero-knowledge end-to-end encryption, and VS Code color themes. No Electron. No browser inside. $0 per seat.**
+
+<p>
+  <a href="https://gnatal.github.io/Clack/"><strong>Project Website &amp; Live Theme Preview</strong></a> ·
+  <a href="#why-clack">Why Clack</a> ·
+  <a href="#slack-vs-clack">Slack vs. Clack</a> ·
+  <a href="#vs-code-theme-engine">VS Code Themes</a> ·
+  <a href="#build-and-run">Quick Start</a> ·
+  <a href="documentation/self_hosting.md">Self-Host on a $5 VPS</a> ·
+  <a href="LICENSE">MIT License</a>
+</p>
 
 ![Your editor's theme. Now in your chat. Import any VS Code color theme JSON into Clack.](docs/assets/clack-vscode-themes.jpg)
 
-- **Website:** <https://gnatal.github.io/Clack/>
-- **Source:** <https://github.com/gnatal/Clack>
-- **Issues:** <https://github.com/gnatal/Clack/issues>
+---
 
-## VS Code Theme Engine — Your editor's theme, in your chat
+## Why Clack
 
-Import any Visual Studio Code `*-color-theme.json` file straight into Clack
-and restyle the entire client on the spot — no restart, no plugin, no Electron:
+> **I am sick of paying $8.75 a month, per human, so my team can send each other text.**
+>
+> **TEXT.** IRC servers were moving that around in the 90s on hardware weaker than your phone.
 
-* **Import any `.json` theme:** Press **Cmd/Ctrl+,** (or click **Themes** in
-  the sidebar) → **Appearance** → **Import VS Code Theme (.json)...** and pick
-  any theme from `~/.vscode/extensions/` (or export your active VS Code theme
-  via *Developer: Generate Color Theme From Current Settings*), or drop `.json`
-  files into `<data-dir>/themes/`.
-* **12 built-in VS Code presets:** Dark+, Light+, One Dark Pro, Monokai,
-  Dracula, Solarized Dark & Light, GitHub Dark & Light, Tokyo Night, High
-  Contrast Dark & Light — switch live at runtime with auto-contrast text.
-* **Full workbench + syntax mapping:** Maps VS Code `colors` (surfaces,
-  focus rings, buttons, links) and TextMate `tokenColors` (syntax-highlighted
-  fenced code blocks in chat).
-* **Hardened C11 JSONC parser:** Supports `//` and `/* */` comments and
-  trailing commas, with UTF-8 validation, a 512 KiB size cap, a 32-level
-  nesting bound, sanitized IDs, and dedicated fuzzing (`fuzz_theme_json`).
+Do the math with me. A 50-person team on Slack Pro, billed monthly, pays **$437.50 a month**. That's **$5,250 a year**. For chat.
 
-Try the interactive preset switcher on the [project website](https://gnatal.github.io/Clack/#themes)
-or read the full guide in [`documentation/theming.md`](documentation/theming.md).
+Now price a VPS: **$5 to $15 a month**. A message is a few hundred bytes and presence is a heartbeat. A 50-person team won't make a small box sweat.
 
-**Status:** Part 16 is done (`PROTO_VERSION = 15`): Slack-style workspace
-structure, still zero-knowledge. **Public and private channels** with a
-**channel browser** and one-click join, **topics and descriptions**, and
-**rename / archive (read-only) / delete**. **Group DMs** of 3 to 9 people that
-can become a private channel. **Sidebar sections**, **starred channels**, an
-*unreads only* filter and A-Z / recent sorting, synced across your devices as an
-encrypted layout. A **Bookmarks bar** under the channel header, and **Canvases**
-(a CRDT markdown doc) and **Lists** (typed tables with sort, filters and row
-comments): every edit is sealed under a per-channel document key and signed by
-its author. **Guest accounts** (single- or multi-channel) only ever see the
-people they share a channel with. **Hub-to-hub federation** shares a channel
-with another self-hosted hub: the operators pin each other's hub key, the hubs
-exchange signed envelopes, and messages stay end-to-end encrypted across both
-hubs. See [`documentation/protocol_v15.md`](documentation/protocol_v15.md).
+So what is the seat actually paying for? A browser pretending to be a desktop app, an AI upsell, and a pricing model that bills you per head to read your own words. Stop paying, and anything older than 90 days vanishes from view.
 
-Part 15: mentions, native
-notifications, presence, rich profiles and multi-device accounts
-(`PROTO_VERSION = 14`). **`@mentions`** with fuzzy autocomplete for people, **@groups**,
-`@here` / `@channel` / `@everyone` and **`#channel` links**, decided on your
-device after decryption (the hub never learns who was mentioned), a red mention
-badge and an **Activity** view. **Native notifications:** banners (launched
-without a shell, so message text can never become a command), Dock badge, a
-menu-bar / tray icon, a synthesized chime, per-channel *All / Mentions / Nothing*
-and **Mute**, **Do Not Disturb** snooze and quiet hours, and **keyword alerts**.
-**Presence:** automatic **Away** from system-wide idle time, manual Away / DND
-combined across devices, and an **emoji status that the hub clears at its expiry**.
-**Profiles:** pronouns, title, time zone with live local time, admin-defined
-custom fields, and clickable **profile cards**. **Account security:** change
-password (every other session is signed out), delete account, and **TOTP
-two-factor sign-in** with a QR code drawn in Clay, replay protection, lockout and
-one-time recovery codes. **Multi-device E2EE:** link a new device by comparing a
-6-digit code (SAS with a commitment, so a relaying hub cannot sit in the middle),
-or restore from a 160-bit **recovery key** backup. See
-[`documentation/protocol_v14.md`](documentation/protocol_v14.md) and
-[`documentation/notifications.md`](documentation/notifications.md).
+I've been a CTO and a Head of Engineering. I've shipped real-time chat for streamers and queue systems on Kubernetes. **Chat is not a $5,000-a-year problem.**
 
-Part 14: full daily messaging productivity on top of
-zero-knowledge E2EE (`PROTO_VERSION = 13`). Includes **Pinned messages** + pins
-panel, **Saved Items ("Later")** (`In Progress` / `Completed` / `Archived`)
-persisted in encrypted SQLite and synced via E2EE `PACKET_BOOKMARK_SYNC`,
-**Reminders** (`/remind me in 20m|in 1h|tomorrow at 9am|YYYY-MM-DD HH:MM <text>`
-and *"Remind me about this"* presets + low-power due banner with Snooze/Complete),
-**Scheduled Messages** ("Send Later" chevron dropdown beside Send, hub timer
-delivery with delivery-time membership verification, and **Scheduled** view),
-**Forward & Inline Quote**, syntax-highlighted collapsible **Code/Text Snippets**
-(`Create Snippet` modal + encrypted attachment cards), **Opt-In Message
-Translation** (off by default, explicit privacy consent modal, LibreTranslate
-compatible endpoint run off-thread), **Mark Unread** / *"New messages"* divider
-+ **All Unreads** (`Alt+Shift+Up/Down`), **Typing indicators**, **Opt-in Read
-Receipts**, and hardened `clack://` permalinks. See
-[`documentation/protocol_v13.md`](documentation/protocol_v13.md).
+So I built **Clack**, a native desktop client in **C11 and SDL3**. No Electron, no browser inside. The hub server is **C** too, and it runs on your machine with your data. I'm putting the public hub on a **$5 VPS** to prove the point.
 
-Part 13: production self-hosting kit and multi-workspace client (`clack_server`
-TOML config, `SIGHUP` reload, native TLS 1.3 & IPv6 dual-stack, `/healthz`,
-Prometheus `/metrics`, invite-only registration & `clack://invite/…` links,
-hot backups, Docker/systemd deployment, and up to 9 simultaneous workspaces).
-See [`documentation/self_hosting.md`](documentation/self_hosting.md) and
-[`documentation/protocol_v12.md`](documentation/protocol_v12.md).
+It's open source and free. I'm not selling seats. I'm giving away the tool I wanted to exist. You're not alone in this, either — 37signals walked out of the cloud and published what they saved. Teams are taking their stack back.
 
-Part 12: E2EE message threads with a collapsible side panel and **Threads**
-inbox, author-authenticated message edit and delete tombstones, Slack-style
-rounded multi-line composer with a collapsible formatting toolbar, Markdown and
-VS Code syntax-highlighted code blocks, clickable links with opt-in unfurling,
-persistent per-channel drafts, and an offline compose queue. See
-[`documentation/markdown_and_unfurling.md`](documentation/markdown_and_unfurling.md).
+If you're one of us — the engineers who get annoyed when a chat app takes longer to open than the conversation lasts — this is yours too. It's early, and the people who show up now get to decide what Clack becomes.
 
-Part 11: runtime VS Code theme engine (`UiTheme`) with 12 built-in presets and
-live `*-color-theme.json` import, 5-tab **Preferences** (**Cmd/Ctrl+,**),
-live text zoom (**Cmd/Ctrl + / - / 0**, 75%–150%), Comfortable/Compact density,
-Reduced Motion, color emoji in names, and full UAX #9 character-level bidi.
-See [`documentation/theming.md`](documentation/theming.md).
+**One small ask.** If you've ever groaned at a Slack invoice, you already agree with me. Browse the repo, [**read the C server code**](server/), and tell me if chat still looks like it needs $8.75 a head.
 
-Part 10: group channels are end-to-end encrypted with
-Sender Keys. Each member has a BLAKE2b hash ratchet; chain keys are handed out
-pairwise over the Part 9 X25519 keys, and every message key is wiped after use.
-Up to 64 skipped keys are kept for 24 h for out-of-order delivery. Every
-remaining member rotates to a fresh epoch when someone leaves or is kicked.
-The local cache is now encrypted page by page (XChaCha20-Poly1305 inside a
-custom SQLite VFS, key in the OS keychain), and an FTS5 index inside it powers
-**Cmd/Ctrl+F** search. Queries never leave the machine and answer in about
-1 ms over 100k messages. See
-[`documentation/sender_keys.md`](documentation/sender_keys.md).
+---
 
-Part 9: an Ed25519 + X25519 identity per user, TOFU-pinned keys with safety
-numbers, and end-to-end encrypted DMs and attachments. See
-[`documentation/e2ee_protocol.md`](documentation/e2ee_protocol.md).
+## Slack vs. Clack
 
-Part 7: fixed 24-byte little-endian binary framing
-(`payload_len`, `opcode`, `flags`, `channel_id`, `message_id`) read directly
-from power-of-two socket `RingBuf`s, offset-based `ArenaSlice` storage on
-growable 64 KiB `MessageWindow` arenas, zero-malloc `SlabRing` cross-thread
-text passing, true event-driven `SDL_WaitEventTimeout(-1)` idle sleeping
-(`0.0%` CPU / `0` idle wakeups), unified Page 0 GPU glyph + emoji
-`SDL_RenderGeometry` batching, and optimistic local send with asynchronous
-`PACKET_MESSAGE_ACK` reconciliation. See
-[`documentation/wire_protocol_v2.md`](documentation/wire_protocol_v2.md) and
-[`documentation/memory_arenas.md`](documentation/memory_arenas.md).
+Measured live on the same machine (Apple M3 Pro, macOS, Release `-O2`) — full methodology in [`documentation/History_slack_vs_clack.md`](documentation/History_slack_vs_clack.md):
 
-Part 6: real-time encrypted voice and video calls (Opus VoIP audio, NLMS echo
-cancellation, noise suppression, adaptive jitter buffer, VP8 video grid,
-per-datagram X25519 + XChaCha20-Poly1305 AEAD, Relay-Only IP privacy mode, and
-mid-call device hot-plug recovery). See
-[`documentation/realtime_media.md`](documentation/realtime_media.md) and
-[`documentation/protocol_v7.md`](documentation/protocol_v7.md).
+| Metric | Slack (Electron + Cloud) | Clack (Native C11 + Self-Hosted) |
+| :--- | :--- | :--- |
+| **50-person team cost** | **$5,250 / year** ($8.75/seat/mo) | **$60–$180 / year** ($5–$15 VPS, **$0/seat**) |
+| **Message history** | 90-day cutoff if you stop paying | **Unlimited** (your disk, your server) |
+| **Client idle RAM** | ~800 MB across 6 processes (~514 MB CPU heap) | **87 MB · 1 process** (~26 MB CPU heap) |
+| **Idle CPU & wakeups** | ~3.2% CPU · ~67 wakeups/s (~134 threads) | **0.0% CPU · 0 wakeups/s** (8 threads) |
+| **Cold start to UI** | 2–5 seconds | **~180 ms** |
+| **Install / binary size** | 503 MB app bundle (client only) | **651 KB client + 258 KB server** (`11.45 MiB` RSS) |
+| **1,000 encrypted msgs** | Throttled at ~1 msg/s/channel | **48.43 ms total · 98 µs p99** (60,419 msgs/s burst) |
+| **250 clients × 20 ch** | Multi-tier SaaS fleet | **4.33 ms p99 fan-out** on one 258 KB C binary |
+| **Privacy & search** | Plaintext on vendor cloud | **Zero-knowledge E2EE** + **~1 ms** encrypted local FTS5 |
+| **UI theming** | Sidebar color tweaks only | **12 VS Code presets + `.json` theme import** |
 
-Part 5: accounts with Argon2id-hashed passwords,
-signed session tokens kept in the macOS Keychain, hub identity pinning,
-and profiles (display name, status, bio and an avatar that the hub
-re-encodes at 64 and 256 px, dropping EXIF). Profile changes reach every
-client live. See
-[`documentation/auth_and_profiles.md`](documentation/auth_and_profiles.md)
-and [`documentation/protocol_v5.md`](documentation/protocol_v5.md).
+---
 
-Direct messages: click a person in the member list (or press Ctrl/Cmd+K)
-to open a private conversation with them, or with yourself for notes.
-Pictures and videos open in a full-window viewer with an optional full
-screen mode. See [`documentation/protocol_v6.md`](documentation/protocol_v6.md).
+## VS Code Theme Engine
 
-Part 4: color emoji inline in messages (ZWJ sequences,
-skin tones, flags), right-to-left text, custom server emotes
-(`:party_parrot:`, animated GIF/APNG/WebP), an emoji picker, `:shortcode:`
-autocomplete and message reactions. See
-[`documentation/text_rendering.md`](documentation/text_rendering.md) and
-[`documentation/protocol_v4.md`](documentation/protocol_v4.md).
+Import any Visual Studio Code `*-color-theme.json` file straight into Clack and restyle the entire client live — no restart, no plugin, no Electron:
 
-Part 3: images, audio, video and files can be attached
-to messages. Attachments are sent over a separate data connection with
-progress, decoded off the UI thread, and kept in an LRU texture cache.
-Audio and video play inline. This builds on Part 2: a C hub server with
-channels, invites, presence, unread counts, offline backfill and a
-virtualized 3-pane UI.
-See [`documentation/architecture.md`](documentation/architecture.md),
-[`documentation/media_pipeline.md`](documentation/media_pipeline.md),
-[`documentation/server_architecture.md`](documentation/server_architecture.md),
-[`documentation/protocol_v3.md`](documentation/protocol_v3.md) (extends
-[`documentation/protocol_v2.md`](documentation/protocol_v2.md)) and
-[`documentation/db_schema.md`](documentation/db_schema.md).
+- **Import any `.json` theme:** Press **Cmd/Ctrl+,** (or click the gear icon in the sidebar) → **Appearance** → **Import VS Code Theme (.json)...** and pick any theme from `~/.vscode/extensions/` (or export your active VS Code theme via *Developer: Generate Color Theme From Current Settings*), or drop `.json` files into `<data-dir>/themes/`.
+- **12 built-in VS Code presets:** Dark+, Light+, One Dark Pro, Monokai, Dracula, Solarized Dark & Light, GitHub Dark & Light, Tokyo Night, High Contrast Dark & Light — switch live at runtime with auto-contrast text.
+- **Full workbench + syntax mapping:** Maps VS Code `colors` (surfaces, focus rings, buttons, links) and TextMate `tokenColors` (syntax-highlighted fenced code blocks in chat).
+- **Hardened C11 JSONC parser:** Supports `//` and `/* */` comments and trailing commas, with UTF-8 validation, a 512 KiB size cap, a 32-level nesting bound, sanitized IDs, and dedicated fuzzing (`fuzz_theme_json`).
 
-## Dependencies (macOS / Homebrew)
+Try the interactive preset switcher on the **[project website](https://gnatal.github.io/Clack/#themes)** or read [`documentation/theming.md`](documentation/theming.md).
+
+---
+
+## Screenshots
+
+| Live session: color emoji, RTL text, custom animated emotes, inline media & reactions | Emoji picker & custom server emotes |
+| :---: | :---: |
+| ![Clack main window](docs/assets/clack-feed.jpg) | ![Clack emoji picker](docs/assets/clack-picker.jpg) |
+
+---
+
+## What Works Today
+
+**Status:** **Part 16 is complete (`PROTO_VERSION = 15`).** Clack is already a daily-driver native chat stack with zero-knowledge E2EE:
+
+- **Channels, Workspace Structure & Federation:** Public & private channels with a channel browser and one-click join, topics, descriptions, rename, read-only archive, and delete. Group DMs (3–9 people) convertible to private channels. Encrypted custom sidebar sections, starred channels, *All Unreads* filter, and A–Z / recent sorting synced across devices. **Bookmarks bar**, **E2EE Canvases** (CRDT markdown docs), **E2EE Lists** (typed tables with sort, filter, and row comments), scoped **guest accounts**, and signed **hub-to-hub federation** for shared channels.
+- **Messaging Core & Productivity:** E2EE **threads** with side panel and **Threads** inbox, author-authenticated edit & delete tombstones, multi-line composer with Markdown & VS Code syntax-highlighted code blocks, clickable links with opt-in unfurling, **Pinned messages**, **Later** bookmarks, `/remind` **reminders**, **Scheduled messages**, forward & inline quote, collapsible **Code/Text Snippets**, opt-in translation, typing indicators, opt-in read receipts, `clack://` permalinks, persistent drafts, and an offline compose queue.
+- **Mentions, Native Notifications & Presence:** `@mentions`, **@groups**, `@here`/`@channel`/`@everyone`, and `#channel` links evaluated locally after decryption (the hub never learns who was mentioned), **Activity** view, native desktop banners, Dock badge, menu-bar/tray icon, sounds, per-channel notification levels & mute, **DND** snooze & quiet hours, keyword alerts, automatic idle **Away**, expiring emoji statuses, and rich clickable **profile cards**.
+- **Zero-Knowledge E2EE & Account Security:** Ed25519 + X25519 identities with TOFU pinning and 60-digit safety numbers, **Sender Keys** hash ratchet for group channels (with rotation on leave/kick), encrypted attachments, page-by-page XChaCha20-Poly1305 encrypted SQLite cache with **~1 ms local FTS5 search** (`Cmd/Ctrl+F`), Argon2id password hashing, **TOTP 2FA** with Clay-rendered QR codes & recovery codes, password change & account deletion, SAS 6-digit **multi-device linking**, and 160-bit recovery-key backups.
+- **Calls, Media & Emoji:** Real-time E2EE **voice and video calls** (Opus VoIP, NLMS echo cancellation, noise suppression, adaptive jitter buffer, VP8 video grid, Relay-Only IP privacy mode, mid-call device hot-plug). Inline images, audio, video & file attachments (up to 25 MB) decoded off the UI thread, full color emoji (ZWJ, skin tones, flags), UAX #9 character-level bidi, and custom animated emotes.
+- **Production Self-Hosting & Multi-Workspace:** One 258 KB C binary (`clack_server`) with TOML config, `SIGHUP` reload, native TLS 1.3 & IPv6 dual-stack, `/healthz`, Prometheus `/metrics`, invite-only registration (`clack://invite/…`), hot verified backups, Docker Compose + Caddy & `systemd` packaging, rolling `mmap` segment logs with CRC-32 crash recovery, and up to **9 simultaneous workspaces** in one window (`Cmd/Ctrl+1`–`9`).
+
+<details>
+<summary><strong>Part-by-part history &amp; protocol documentation (Parts 1–16)</strong></summary>
+
+- **Part 16 (`protocol_v15`):** Public/private channels, browser, topics, archive/delete, group DMs, encrypted sidebar sections & stars, Bookmarks bar, E2EE Canvases & Lists, guests, hub-to-hub federation — [`documentation/protocol_v15.md`](documentation/protocol_v15.md)
+- **Part 15 (`protocol_v14`):** Client-side `@mentions`, `@groups`, Activity view, native notifications, tray/Dock badge, DND, keyword alerts, Away/expiring emoji status, rich profile cards, password change/delete account, TOTP 2FA, SAS multi-device linking & recovery-key backup — [`documentation/protocol_v14.md`](documentation/protocol_v14.md), [`documentation/notifications.md`](documentation/notifications.md)
+- **Part 14 (`protocol_v13`):** Pinned messages, Later bookmarks, `/remind` reminders, Scheduled messages, forward/quote, snippets, opt-in translation, Mark Unread / All Unreads, typing indicators, opt-in read receipts, `clack://` permalinks — [`documentation/protocol_v13.md`](documentation/protocol_v13.md)
+- **Part 13 (`protocol_v12`):** Production self-hosting kit (TOML, `SIGHUP`, TLS 1.3, IPv6, `/healthz`, `/metrics`, invite-only registration, hot backups, Docker/systemd) & 9-workspace Activity Bar — [`documentation/self_hosting.md`](documentation/self_hosting.md), [`documentation/protocol_v12.md`](documentation/protocol_v12.md)
+- **Part 12:** E2EE threads & Threads inbox, author-authenticated edit/delete, multi-line Markdown composer with syntax highlighting, opt-in link unfurling, persistent drafts & offline queue — [`documentation/markdown_and_unfurling.md`](documentation/markdown_and_unfurling.md)
+- **Part 11:** Runtime VS Code theme engine (`UiTheme`, 12 presets, `*-color-theme.json` import), 5-tab Preferences, live zoom (75%–150%), density, Reduced Motion, color emoji in names, UAX #9 bidi — [`documentation/theming.md`](documentation/theming.md)
+- **Part 10:** Group E2EE (Sender Keys hash ratchet), page-encrypted SQLite VFS, ~1 ms local FTS5 search — [`documentation/sender_keys.md`](documentation/sender_keys.md)
+- **Part 9:** Ed25519 + X25519 identities, TOFU pinning, 60-digit safety numbers, E2EE DMs & attachments — [`documentation/e2ee_protocol.md`](documentation/e2ee_protocol.md)
+- **Part 8:** `TCP_NODELAY`, append-only `mmap` `SegmentLog` with CRC-32 crash recovery, zero-copy single-encode fan-out, per-user byte quotas — [`documentation/storage_engine.md`](documentation/storage_engine.md)
+- **Part 7:** 24-byte binary wire framing over socket `RingBuf`s, 64 KiB `MessageWindow` arenas, `SlabRing`, `SDL_WaitEventTimeout(-1)` 0-wakeup idle, Page 0 GPU glyph/emoji batching — [`documentation/wire_protocol_v2.md`](documentation/wire_protocol_v2.md), [`documentation/memory_arenas.md`](documentation/memory_arenas.md)
+- **Part 6 (`protocol_v7`):** E2EE real-time voice & video calls (Opus, NLMS AEC, VP8, Relay-Only privacy) — [`documentation/realtime_media.md`](documentation/realtime_media.md), [`documentation/protocol_v7.md`](documentation/protocol_v7.md)
+- **Part 5 (`protocol_v5`–`v6`):** Argon2id accounts, macOS Keychain tokens, hub identity pinning, profiles & EXIF-stripped avatars, DMs, full-window media viewer — [`documentation/auth_and_profiles.md`](documentation/auth_and_profiles.md), [`documentation/protocol_v5.md`](documentation/protocol_v5.md), [`documentation/protocol_v6.md`](documentation/protocol_v6.md)
+- **Parts 1–4 (`protocol_v2`–`v4`):** C hub server, channels, virtualized 3-pane UI, media pipeline, inline audio/video, color emoji, RTL, animated custom emotes & reactions — [`documentation/architecture.md`](documentation/architecture.md), [`documentation/media_pipeline.md`](documentation/media_pipeline.md), [`documentation/server_architecture.md`](documentation/server_architecture.md), [`documentation/text_rendering.md`](documentation/text_rendering.md), [`documentation/db_schema.md`](documentation/db_schema.md)
+
+</details>
+
+---
+
+## Build and Run
+
+### Dependencies (macOS / Homebrew)
 
 ```sh
 brew install cmake pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus
@@ -178,7 +124,7 @@ brew install cmake pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus
 
 Clay v0.14 is vendored in `third_party/clay.h`.
 
-## Build and test
+### Build and test
 
 ```sh
 git clone https://github.com/gnatal/Clack.git
@@ -196,69 +142,56 @@ cmake --build --preset release
 # Leak check (macOS has no LeakSanitizer; use the built-in `leaks` tool)
 for t in build/release/test_*; do leaks --atExit -- "$t" | grep "leaks for"; done
 
-# The hub integration test simulates a 1 s offline gap by default; the
-# Part 2 acceptance run uses 60 s:
-CLACK_BACKFILL_GAP_S=60 ./build/debug/test_hub
-
 # Fuzz targets: replay drivers run in ctest. With an LLVM clang that ships
 # libFuzzer (brew install llvm), CLACK_FUZZ=ON also builds real fuzzers:
 #   cmake -B build/fuzz -DCLACK_FUZZ=ON -DCMAKE_C_COMPILER="$(brew --prefix llvm)/bin/clang"
-#   cmake --build build/fuzz --target fuzz_media fuzz_protocol
+#   cmake --build build/fuzz --target fuzz_media fuzz_protocol fuzz_theme_json
 #   ./build/fuzz/fuzz_media -max_total_time=600 tests/fixtures/media
 ```
 
-## Run a hub and two clients on one machine
+### Run a hub and two clients on one machine
 
-The quick way: `./run.sh` builds the debug preset, starts a hub on
-`127.0.0.1:7200` and opens two clients, `alice` and `bob`. Each keeps its
-cache in `<name>.db` in the repository root. Logs go to `build/run-logs/`.
-Close every window or press Ctrl+C to stop everything. Other forms:
-`./run.sh carol dave` (other users), `./run.sh --release`,
-`./run.sh --no-build --port 7300`. For quick tests without keychain popups, use
-`./run.sh --no-keychain`. It starts a sandbox: a separate hub on port 7201
-with its data in `build/sandbox/`. Create the accounts on the first sandbox
-run, then sign in with those passwords. Without the keychain, clients get new
-E2EE identities each launch, so encrypted messages from earlier sandbox runs
-can't be read. The sandbox keeps those keys away from your real accounts, and
-your normal hub and `<name>.db` files are never touched.
-`./run.sh --no-keychain --fresh` empties the sandbox first.
+The quick way: `./run.sh` builds the debug preset, starts a hub on `127.0.0.1:7200`, and opens two clients (`alice` and `bob`). Close every window or press `Ctrl+C` to stop everything.
 
-On macOS, run `tools/dev-codesign-setup.sh` once. It creates a self-signed
-code-signing identity so each build keeps the same signature. Without it,
-every rebuild looks like a new app to the keychain, which then asks for your
-password again. After the setup, answer the next prompt with **Always Allow**.
+```sh
+./run.sh                         # build debug, start hub + alice & bob
+./run.sh carol dave              # other usernames
+./run.sh --release               # run release build
+./run.sh --no-keychain           # isolated sandbox on port 7201 (no keychain prompts)
+./run.sh --no-keychain --fresh   # wipe sandbox first
+```
 
-To run the pieces by hand, open three terminals in the repository root.
+On macOS, run `tools/dev-codesign-setup.sh` once so rebuilds keep the same code-signing identity and don't re-prompt the keychain.
+
+Or start the pieces by hand in three terminals:
 
 ```sh
 # Terminal 1: the hub (messages in clack-server.db, files in clack-server-blobs/)
-./build/debug/clack_server --port 7200 --local
+./build/release/clack_server --port 7200 --local --registration open
 
-# Terminal 2: the first user. Clack opens on its welcome screen.
-./build/debug/clack
+# Terminal 2: first user (opens on the welcome screen)
+./build/release/clack
 
-# Terminal 3: a second user on the same machine needs its own data folder
-./build/debug/clack --data-dir /tmp/clack-bob
+# Terminal 3: second user on the same machine
+./build/release/clack --data-dir /tmp/clack-bob
 ```
 
-The welcome screen asks for the server (`127.0.0.1:7200`), a user name
-and a password. Choose **Create an account** to register the name, or sign
-in if it already exists. The hub sends back a signed session token. The
-client keeps it in the macOS Keychain and remembers the account, so later
-starts open straight into your channels and DMs. The token is renewed as
-you use it; **Sign out** revokes it on the hub. A forgotten password is
-reset with a one-time code from the hub's operator
-(`clack_server --reset-code <name>`, see below). Everyone starts in
-`#general`. Click your name at the bottom of the sidebar (or press
-Cmd/Ctrl+,) to set a display name, status, bio and profile picture. See
-[`documentation/auth_and_profiles.md`](documentation/auth_and_profiles.md).
+> **macOS note:** avoid ports 5000 and 7000 (used by AirPlay Receiver).
 
-To chat across a LAN, start the hub without `--local` and use its IP address.
+### Self-host on a $5 VPS (Docker + TLS via Caddy)
 
-> **macOS note:** avoid ports 5000 and 7000. The AirPlay Receiver uses them by
-> default.
+```sh
+cd deploy && cp .env.example .env      # set CLACK_DOMAIN and TLS paths
+docker compose --profile caddy up -d
+docker compose logs clack              # one-time bootstrap invite
+docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
+```
 
-### Load testing
+Paste the printed `clack://invite/…` link into the client's server field to auto-fill host, TLS, and invite code. A hardened `systemd` unit and commented `clack-server.toml.example` live in [`deploy/`](deploy/). See [`documentation/self_hosting.md`](documentation/self_hosting.md).
+
+---
+
+### Load testing & benchmarks
 
 ```sh
 # Hub with limits raised for bots (the defaults are for humans)
@@ -273,7 +206,6 @@ To chat across a LAN, start the hub without `--local` and use its IP address.
 
 # Part 7 wire framing throughput (> 6M frames/sec) & 10k switches / 50k messages stress test
 ./build/release/test_bench_part7
-./build/debug/test_bench_part7   # same stress test under ASan + UBSan
 
 # Measure cold-start to first interactive frame and RSS
 ./build/release/clack --bench-startup --no-keychain
@@ -282,161 +214,85 @@ To chat across a LAN, start the hub without `--local` and use its IP address.
 ### Controls
 
 | Key / action | Does |
-| ------------ | ---- |
-| Cmd/Ctrl+, or **Themes** in sidebar | Open Preferences (VS Code themes, Display, Profile, Audio/Cam, Account) |
-| Cmd/Ctrl + / Cmd/Ctrl - / Cmd/Ctrl 0 | Zoom text (75%–150%) / reset zoom |
-| Click a channel, or Alt+↑ / Alt+↓ | Switch channel |
-| Cmd/Ctrl+N, or `+` in the sidebar | Create a channel |
-| Cmd/Ctrl+I, or **Invite** in the header | Invite a user to the current channel |
-| Enter / Shift+Enter | Send (or confirm a dialog) / insert newline in composer |
-| Escape | Close the dialog, or clear the selection |
-| ← / → / Home / End, Backspace / Delete | Edit the input line |
-| Shift + ← / → / Home / End, Cmd/Ctrl+A | Select text in the input line (typing replaces it) |
-| Click / drag / double-click / triple-click in the input | Place the cursor / select / select a word / select all; Shift+click extends |
-| Cmd/Ctrl+V | Paste (preserves newlines in multi-line composers) |
-| Drag over messages | Select text (drag past the top or bottom edge to scroll) |
-| Double-click / triple-click a message | Select a word / the whole message |
-| Cmd/Ctrl+C | Copy the selection: message text (emoji copy as emoji) or input text |
-| Cmd/Ctrl+X | Cut the selected input text |
-| Mouse wheel / trackpad | Scroll history (older pages load automatically) |
-| Cmd/Ctrl+O, or `+` in the composer | Attach a file (up to 25 MB) |
-| `Aa` / `</>` / `@` in the composer | Toggle formatting bar / insert code block / insert `@` mention |
-| Video / Mic icons in the composer | Start/toggle video or voice call / mute microphone |
-| Drag a file onto the window | Attach it to the current channel |
-| **Play** / click a video | Play or pause audio and video |
-| Click the progress bar | Seek |
-| **Save** | Save an attachment (asks where) |
-| Cmd/Ctrl+E, or smiley icon in the composer | Emoji picker (the last tab holds custom emotes and **Add emote...**) |
-| Type `:` and 2+ letters | Shortcode suggestions: ↑ / ↓, Tab or Enter to insert, Escape to dismiss |
-| Hover a message, **+ React** | React with the picker; click a reaction chip to toggle yours |
-| Cmd/Ctrl+F, or **Search** in the header | Search the local history: ↑ / ↓ to pick, Enter or click to jump to the message |
-| **Members** in the header | List members; the creator can **Remove** one; anyone can **Leave channel** (not DMs or #general) |
+| :--- | :--- |
+| `Cmd/Ctrl+,` or gear icon in sidebar | Open Preferences (VS Code themes, Display, Profile, Notifications, Security, Audio/Cam, Account) |
+| `Cmd/Ctrl +` / `Cmd/Ctrl -` / `Cmd/Ctrl 0` | Zoom text (75%–150%) / reset zoom |
+| `Cmd/Ctrl+1`–`9` | Switch between up to 9 self-hosted workspaces |
+| Click a channel, or `Alt+↑` / `Alt+↓` | Switch channel |
+| `Alt+Shift+↑` / `Alt+Shift+↓` | Jump to next / previous unread channel |
+| `Cmd/Ctrl+N`, or `+` in sidebar | Create a channel |
+| `Cmd/Ctrl+I`, or `+ Invite` in header | Invite a user to the current channel |
+| `Cmd/Ctrl+F`, or search icon in header | Search local encrypted history (`↑`/`↓`, `Enter` to jump) |
+| `Enter` / `Shift+Enter` | Send (or confirm dialog) / insert newline in composer |
+| `Escape` | Close dialog or clear selection |
+| `Cmd/Ctrl+O`, `+` in composer, or drag & drop | Attach a file (up to 25 MB) |
+| `Cmd/Ctrl+E`, or smiley icon in composer | Emoji picker (last tab holds custom emotes & **Add emote...**) |
+| Type `@`, `#`, or `:` (2+ letters) | Autocomplete mentions/groups, `#channels`, or `:emoji:` shortcodes |
+| Hover a message | React, reply in thread, forward, pin, save for Later, or copy link |
 
-Channel names are normalized as you type them in the dialog: `#My Team`
-becomes `my-team`.
+### Client & Hub CLI Options
 
-### Client options
+<details>
+<summary><strong>Client options (<code>clack --help</code>)</strong></summary>
 
-```
---name <user>            1-32 of A-Z a-z 0-9 . _ - (optional: without it, the last
-                         account that signed in, or the welcome screen)
+```text
+--name <user>            1-32 of A-Z a-z 0-9 . _ - (optional: defaults to last signed-in account)
 --server <host:port>     Hub address (default 127.0.0.1:7200; IPv6 as [::1]:7200)
---tls                    Connect with TLS 1.3 (certificate checked against the system store)
---tls-ca <file>          TLS with this CA bundle instead (self-signed hubs; implies --tls)
+--tls                    Connect with TLS 1.3 (verified against system store)
+--tls-ca <file>          TLS with custom CA bundle (self-signed hubs; implies --tls)
 --channel <name>         Channel to open at startup (default general)
---db <path>              Local cache, requires --name (default: clack-<name>@<host>-<port>.db
-                         in the data directory; one file per account and server).
-                         Attachments are cached next to it in <path>-media/
---data-dir <dir>         Data directory instead of the OS app-data folder (local
-                         histories and the remembered account)
+--db <path>              Local cache, requires --name (attachments in <path>-media/)
+--data-dir <dir>         Data directory instead of OS app-data folder
 --font <path.ttf>        Use a specific font
---screenshot <file.bmp>  Render ~1.5 s, save a screenshot and exit (headless smoke test)
---bench-frames <n>       Profiling: redraw n frames non-stop while scrolling the feed,
-                         log frame timing and text-cache stats, exit
---bench-startup          Measure cold-start to first interactive frame, log RSS and atlas
-                         batch stats, exit
---no-keychain            Keep the session in memory only (password asked every start).
-                         The local cache is then encrypted with a per-launch key, so
-                         it is rebuilt from the hub at every start
+--screenshot <file.bmp>  Render ~1.5 s, save a screenshot and exit
+--bench-frames <n>       Profile n frames while scrolling, log stats, exit
+--bench-startup          Measure cold-start to first frame, log RSS & batch stats, exit
+--no-keychain            Keep session in memory only (password asked every start)
 --forget-hub-key         Trust a new hub identity key once (after a confirmed reinstall)
 ```
 
-### Hub options
+</details>
 
-`clack_server --help` lists every setting; each one is a flag, a `CLACK_*`
-environment variable and a TOML key (see
-[`deploy/clack-server.toml.example`](deploy/clack-server.toml.example)). The
-most used:
+<details>
+<summary><strong>Hub options (<code>clack_server --help</code>)</strong></summary>
 
-```
---config <file.toml>    Read settings from a TOML file (or CLACK_CONFIG)
---port <n>              Listen port (default 7200)
---bind <addr>           Listen address (default :: = IPv4 + IPv6)
---local                 Bind loopback only
---registration <mode>   open | invite_only | closed (default invite_only)
---tls-cert/--tls-key    Serve TLS 1.3 with these PEM files
---admin-port <n>        Serve /healthz and /metrics on 127.0.0.1:<n>
+Every setting is a CLI flag, a `CLACK_*` environment variable, and a TOML key (see [`deploy/clack-server.toml.example`](deploy/clack-server.toml.example)):
+
+```text
+--config <file.toml>     Read settings from a TOML file (or CLACK_CONFIG)
+--port <n>               Listen port (default 7200)
+--bind <addr>            Listen address (default :: = IPv4 + IPv6)
+--local                  Bind loopback only
+--registration <mode>    open | invite_only | closed (default invite_only)
+--tls-cert / --tls-key   Serve TLS 1.3 with these PEM files
+--admin-port <n>         Serve /healthz and /metrics on 127.0.0.1:<n>
 --db / --blob-dir / --seg-dir   Storage paths
 ```
 
-Commands (each runs and exits; safe while the hub is running):
+Maintenance commands (safe while the hub is running):
 
-```
---create-invite [--expires 7d] [--max-uses 1]   Print a new invite code and link
+```text
+--create-invite [--expires 7d] [--max-uses 1]   Print a new invite code and clack://invite/ link
 --list-invites / --revoke-invite <code>
---reset-code <name>     One-time password reset code (valid 1 hour)
+--reset-code <name>      One-time password reset code (valid 1 hour)
 --backup <dir> / --verify-backup <dir>
 ```
 
-`./run.sh` starts its hub with `--registration open` for local testing.
+</details>
 
-### Emoji load test (Part 4)
+---
 
-```sh
-# Emoji-heavy posts (ZWJ, flags, RTL, jumbo) with reactions, plus 25
-# custom emotes registered from an image (loadgen uploads the file as is, so
-# it must already fit: <= 128x128, <= 64 frames, <= 256 KB. The app's
-# "Add emote..." accepts any PNG/JPEG/GIF/WebP up to 1 MB and resizes it.)
-./build/release/clack_loadgen --bots 6 --channels 1 --emoji 1 \
-    --emote-file party.gif --emotes 25 --invite alice
-# Walls of 60 emotes per post: the "500 emotes on screen" benchmark
-./build/release/clack_loadgen --bots 4 --channels 1 --messages 30 --emoji 2 \
-    --emote-file party.gif --emotes 30 --invite alice --prefix wall
-./build/release/clack --name alice --channel wall-0 --bench-frames 600
-```
+## Known Limitations
 
-## Upgrading from Part 1 or Part 2
+- **macOS keychain only:** On other OSes the session token lives in memory and the password is asked on each launch.
+- **Hub TOFU key:** The hub's Ed25519 identity key is trusted on first use; compare the fingerprint in the sign-in dialog with your hub operator on first connect.
+- **Avatar crop:** Profile pictures are always center-cropped.
+- **Call relay IPv4:** The UDP call relay is IPv4-only (chat works over IPv6).
+- **Encrypted cache & legacy clients:** The encrypted SQLite cache does not detect whole-file rollback to an older copy, and the hub still accepts plaintext messages in named channels from older clients/`loadgen` (see [`documentation/sender_keys.md`](documentation/sender_keys.md#known-limitations)).
+- **Attachments:** No storage garbage collection or resumable uploads yet; one audio/video file plays at a time (see [`documentation/media_pipeline.md`](documentation/media_pipeline.md#7-known-limitations)).
 
-A Part 1 history file opened with `--db` is migrated in place. The old
-peer-to-peer messages are kept in a `p2p_messages_v1` table but are not shown.
-A database belongs to one account on one server: opening it with a different
-`--name` or `--server` is refused.
-
-Part 2 databases (client and hub) are migrated in place to add attachment
-columns, and Part 3 databases gain the `emotes` and `reactions` tables.
-Each Part speaks a new protocol version (v12 for Part 13), so upgrade the hub
-and the clients together.
-
-Part 13 changes the hub's default registration to **invite-only**. To keep
-an existing hub open, start it with `--registration open` (or set it in the
-TOML file). Otherwise, create invites with `clack_server --create-invite`.
-
-Part 5 adds passwords. An account created before Part 5 keeps its user id,
-channels and history: the first time you start the upgraded client, choose
-a password in the dialog. The client proves it owns the account with its
-old token, which is then deleted from the local database.
-
-Part 10 encrypts the local cache. The first start after upgrading converts
-an existing plaintext cache in place (`VACUUM INTO` the encrypting VFS);
-group history sent before Part 10 stays readable.
-
-## Known limitations
-
-* Emoji in user and channel names show in monochrome (or as a box): only
-  message bodies, the composer, reactions, the picker and suggestions use
-  the color emoji path. Bidi is word-level (see
-  [`documentation/text_rendering.md`](documentation/text_rendering.md#8-known-limitations)).
-
-* The keychain is used on macOS only. On other systems the session lives
-  in memory and the password is asked for at every start.
-* The hub's identity key is trusted on first use. Compare the fingerprint
-  in the sign-in dialog with the hub operator to rule out interception on
-  that very first connection. A later change is refused.
-* No password change or account deletion yet. Avatar crops are always
-  centered.
-* Channels cannot be deleted yet (they can be left, and creators can
-  remove members). The UDP call relay is IPv4-only (chat works over IPv6).
-* The encrypted cache does not detect a whole-file rollback to an older
-  copy, and the hub still accepts plaintext messages in named channels from
-  older clients and `loadgen`. See
-  [`documentation/sender_keys.md`](documentation/sender_keys.md#known-limitations).
-* Attachments: the hub has no storage quota or garbage collection, and
-  neither does the client cache. Transfers restart from zero after a
-  dropped connection. One file plays at a time. See
-  [`documentation/media_pipeline.md`](documentation/media_pipeline.md#7-known-limitations).
+---
 
 ## License
 
-Clack is released under the [MIT License](LICENSE). The vendored
-[`third_party/clay.h`](third_party/clay.h) keeps its own zlib/libpng
-license, stated at the end of that file.
+Clack is released under the [MIT License](LICENSE). The vendored [`third_party/clay.h`](third_party/clay.h) keeps its own zlib/libpng license, stated at the end of that file.
