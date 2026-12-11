@@ -77,7 +77,8 @@ static void test_two_replicas_converge(void) {
     size_t len = 0;
     CHECK(canvas_text(&a, now, sizeof(now), &len) == ERR_OK && len > 2u);
     CHECK(edit(&a, 1, now + 2, &from_a));
-    snprintf(target, sizeof(target), "%s!", now);
+    int written = snprintf(target, sizeof(target), "%s!", now);
+    CHECK(written > 0 && (size_t)written < sizeof(target));
     CHECK(edit(&b, 2, target, &from_b));
     CHECK(canvas_apply(&a, bytes_make(from_b.bytes, from_b.len)) == ERR_OK);
     CHECK(canvas_apply(&b, bytes_make(from_a.bytes, from_a.len)) == ERR_OK);

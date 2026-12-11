@@ -5,7 +5,6 @@
 // uploads and downloads). Everything below "network thread only" is touched
 // exclusively by the transport's own thread.
 
-#include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
 
@@ -14,6 +13,7 @@
 #include "net/link.h"
 #include "net/tls.h"
 #include "net/transport.h"
+#include "platform/plat_net.h"
 
 typedef enum {
     UPLOAD_QUEUED,       // Waiting for the data link / its turn.
@@ -130,8 +130,8 @@ void transfer_free(Transport *t);  // Closes the data link, frees every job.
 void transfer_queue_upload(Transport *t, NetCommand *cmd);
 void transfer_queue_fetch(Transport *t, const NetCommand *cmd);
 // Adds the data link's descriptor to the poll set (0 or 1 entries).
-nfds_t transfer_poll_fds(const Transport *t, struct pollfd *out);
-void transfer_on_poll(Transport *t, const struct pollfd *pfd);
+size_t transfer_poll_fds(const Transport *t, PlatPollFd *out);
+void transfer_on_poll(Transport *t, const PlatPollFd *pfd);
 // Connects / closes on demand, starts jobs, streams chunks, posts uploads.
 void transfer_tick(Transport *t);
 // Milliseconds until the data link has timed work to do (capped by caller).

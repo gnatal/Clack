@@ -6,13 +6,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
 
 #include "config.h"
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "hub.h"
 #include "net/protocol.h"
+#include "platform/plat_proc.h"
 
 typedef enum {
     SERVER_RUN,
@@ -41,11 +41,15 @@ static void server_on_signal(int signo) {
     if (g_hub == NULL) {
         return;
     }
+#if defined(SIGHUP)
     if (signo == SIGHUP) {
         hub_request_reload(g_hub);  // Async-signal-safe.
-    } else {
-        hub_request_stop(g_hub);  // Async-signal-safe.
+        return;
     }
+#else
+    (void)signo;
+#endif
+    hub_request_stop(g_hub);  // Async-signal-safe.
 }
 
 static void server_print_usage(const char *program) {
@@ -284,6 +288,19 @@ static int server_backup(const ServerConfig *config, const char *dir, bool is_ve
 // Running the hub
 // ===========================================================================
 
+#if defined(_WIN32)
+// Windows: the C runtime turns Ctrl+C / Ctrl+Break into SIGINT/SIGTERM
+// (on its own thread). There is no SIGHUP: restart to reload settings.
+static void server_install_signals(void) {
+    signal(SIGINT, server_on_signal);
+    signal(SIGTERM, server_on_signal);
+}
+
+static void server_restore_signals(void) {
+    signal(SIGINT, SIG_DFL);
+    signal(SIGTERM, SIG_DFL);
+}
+#else
 static void server_install_signals(void) {
     struct sigaction action = {0};
     action.sa_handler = server_on_signal;
@@ -291,21 +308,14 @@ static void server_install_signals(void) {
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
     sigaction(SIGHUP, &action, NULL);
-    // A client vanishing mid-write must not kill the server.
-    signal(SIGPIPE, SIG_IGN);
 }
 
-static void server_raise_nofile(void) {
-    struct rlimit rl = {0};
-    if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < 4096u) {
-        rlim_t target = 4096u;
-        if (rl.rlim_max != RLIM_INFINITY && target > rl.rlim_max) {
-            target = rl.rlim_max;
-        }
-        rl.rlim_cur = target;
-        (void)setrlimit(RLIMIT_NOFILE, &rl);
-    }
+static void server_restore_signals(void) {
+    signal(SIGINT, SIG_DFL);
+    signal(SIGTERM, SIG_DFL);
+    signal(SIGHUP, SIG_DFL);
 }
+#endif
 
 static void server_announce(Hub *hub, const ServerConfig *config) {
     char fp[AUTH_FINGERPRINT_CHARS];
@@ -356,9 +366,7 @@ static int server_run(ServerArgs *args, const ServerConfig *config) {
     err = hub_run(hub);
     LOG_INFO("hub stopping");
     // Restore default handlers before freeing what the handler points at.
-    signal(SIGINT, SIG_DFL);
-    signal(SIGTERM, SIG_DFL);
-    signal(SIGHUP, SIG_DFL);
+    server_restore_signals();
     g_hub = NULL;
     hub_destroy(&hub);
     return (err == ERR_OK) ? EXIT_SUCCESS : EXIT_FAILURE;
@@ -402,6 +410,8 @@ int main(int argc, char **argv) {
         status = EXIT_SUCCESS;
         goto cleanup;
     }
+    // SIGPIPE, the open-file limit, Winsock (config parsing checks addresses).
+    plat_server_process_setup();
     char error[CONFIG_MAX_ERROR_BYTES] = {0};
     if (server_config_load(&args.source, config, error) != ERR_OK) {
         fprintf(stderr, "configuration error: %s\n", error);
@@ -409,7 +419,6 @@ int main(int argc, char **argv) {
         goto cleanup;
     }
     log_set_level(config->log_level);
-    server_raise_nofile();
     if (crypto_init() != ERR_OK) {
         LOG_ERROR("libsodium initialisation failed");
         goto cleanup;

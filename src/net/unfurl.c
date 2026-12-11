@@ -1,19 +1,12 @@
 #include "net/unfurl.h"
 
-#include <arpa/inet.h>
 #include <errno.h>
-#include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
 #include <time.h>
-#include <unistd.h>
 
 #ifdef CLACK_HAVE_OPENSSL
 #include <openssl/ssl.h>
@@ -22,6 +15,8 @@
 
 #include "core/queue.h"
 #include "core/unicode.h"
+#include "net/tls.h"
+#include "platform/plat_net.h"
 
 #define UNFURL_QUEUE_CAP        64u
 #define UNFURL_MAX_HEADER_BYTES 32768u
@@ -535,32 +530,28 @@ static int unfurl_connect_public(const UnfurlParsedUrl *parsed, uint64_t deadlin
             *out_err = ERR_TIMEOUT;
             break;
         }
-        int s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        int s = plat_socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (s < 0) {
             continue;
         }
-        int flags = fcntl(s, F_GETFL, 0);
-        if (flags >= 0) {
-            (void)fcntl(s, F_SETFL, flags | O_NONBLOCK);
-        }
-        int rc = connect(s, ai->ai_addr, ai->ai_addrlen);
+        (void)plat_socket_set_nonblocking(s);
+        int rc = plat_connect(s, ai->ai_addr, (socklen_t)ai->ai_addrlen);
         if (rc == 0) {
             fd = s;
             break;
         }
         if (errno == EINPROGRESS) {
-            struct pollfd pfd = {.fd = s, .events = POLLOUT};
-            int prc = poll(&pfd, 1, rem);
+            PlatPollFd pfd = plat_pollfd(s, POLLOUT);
+            int prc = plat_poll(&pfd, 1, rem);
             if (prc > 0) {
                 int so_err = 0;
-                socklen_t slen = sizeof(so_err);
-                if (getsockopt(s, SOL_SOCKET, SO_ERROR, &so_err, &slen) == 0 && so_err == 0) {
+                if (plat_getsockopt_int(s, SOL_SOCKET, SO_ERROR, &so_err) && so_err == 0) {
                     fd = s;
                     break;
                 }
             }
         }
-        close(s);
+        plat_socket_close(s);
     }
     freeaddrinfo(res);
     if (fd < 0) {
@@ -591,10 +582,8 @@ static void unfurl_conn_close(UnfurlConn *c) {
         c->ssl_ctx = NULL;
     }
 #endif
-    if (c->fd >= 0) {
-        close(c->fd);
-        c->fd = -1;
-    }
+    plat_socket_close(c->fd);
+    c->fd = -1;
 }
 
 static bool unfurl_wait_fd(int fd, short events, uint64_t deadline_ms) {
@@ -602,8 +591,8 @@ static bool unfurl_wait_fd(int fd, short events, uint64_t deadline_ms) {
     if (rem <= 0) {
         return false;
     }
-    struct pollfd pfd = {.fd = fd, .events = events};
-    return poll(&pfd, 1, rem) > 0;
+    PlatPollFd pfd = plat_pollfd(fd, events);
+    return plat_poll(&pfd, 1, rem) > 0;
 }
 
 static ErrCode unfurl_conn_write_all(UnfurlConn *c, const char *buf, size_t len, uint64_t deadline_ms) {
@@ -628,7 +617,7 @@ static ErrCode unfurl_conn_write_all(UnfurlConn *c, const char *buf, size_t len,
             return ERR_IO;
         }
 #endif
-        ssize_t n = send(c->fd, buf + sent, len - sent, 0);
+        ssize_t n = plat_send(c->fd, buf + sent, len - sent);
         if (n > 0) {
             sent += (size_t)n;
             continue;
@@ -664,7 +653,7 @@ static ssize_t unfurl_conn_read(UnfurlConn *c, char *buf, size_t cap, uint64_t d
             return -1;
         }
 #endif
-        ssize_t n = recv(c->fd, buf, cap, 0);
+        ssize_t n = plat_recv(c->fd, buf, cap);
         if (n >= 0) {
             return n;
         }
@@ -731,7 +720,7 @@ static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadlin
             unfurl_conn_close(&conn);
             return ERR_IO;
         }
-        SSL_CTX_set_default_verify_paths(conn.ssl_ctx);
+        tls_use_system_roots(conn.ssl_ctx);
         SSL_CTX_set_verify(conn.ssl_ctx, SSL_VERIFY_PEER, NULL);
         conn.ssl = SSL_new(conn.ssl_ctx);
         if (conn.ssl == NULL) {
@@ -839,13 +828,19 @@ static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadlin
         status_code == 307 || status_code == 308) {
         char loc[UNFURL_MAX_URL_BYTES];
         if (unfurl_find_header_value(headers, "Location", loc, sizeof(loc)) && loc[0] != '\0') {
+            int written = 0;
             if (loc[0] == '/') {
-                snprintf(out_redirect, redirect_cap, "%s://%s%s",
-                         parsed->is_https ? "https" : "http", parsed->host, loc);
+                written = snprintf(out_redirect, redirect_cap, "%s://%s%s",
+                                   parsed->is_https ? "https" : "http", parsed->host, loc);
             } else {
-                snprintf(out_redirect, redirect_cap, "%s", loc);
+                written = snprintf(out_redirect, redirect_cap, "%s", loc);
             }
             free(buf);
+            // Never follow a cut-short URL: it would point somewhere else.
+            if (written < 0 || (size_t)written >= redirect_cap) {
+                out_redirect[0] = '\0';
+                return ERR_IO;
+            }
             return ERR_OK;
         }
         free(buf);

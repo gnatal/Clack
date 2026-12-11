@@ -12,8 +12,6 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include "core/bigbuf.h"
 #include "core/log.h"
@@ -207,10 +205,8 @@ static void transfer_requeue_active(Transport *t) {
 
 static void data_close(Transport *t, ErrCode reason) {
     DataLink *d = &t->data;
-    if (d->connect_fd >= 0) {
-        close(d->connect_fd);
-        d->connect_fd = -1;
-    }
+    plat_socket_close(d->connect_fd);
+    d->connect_fd = -1;
     if (d->link != NULL) {
         link_destroy(&d->link);
         if (reason != ERR_OK) {
@@ -225,8 +221,7 @@ static void data_close(Transport *t, ErrCode reason) {
 static void data_finish_connect(Transport *t) {
     DataLink *d = &t->data;
     int so_error = 0;
-    socklen_t len = sizeof(so_error);
-    if (getsockopt(d->connect_fd, SOL_SOCKET, SO_ERROR, &so_error, &len) < 0 || so_error != 0) {
+    if (!plat_getsockopt_int(d->connect_fd, SOL_SOCKET, SO_ERROR, &so_error) || so_error != 0) {
         data_close(t, ERR_NET);
         return;
     }
@@ -537,10 +532,8 @@ void transfer_init(Transport *t) {
 
 void transfer_free(Transport *t) {
     DataLink *d = &t->data;
-    if (d->connect_fd >= 0) {
-        close(d->connect_fd);
-        d->connect_fd = -1;
-    }
+    plat_socket_close(d->connect_fd);
+    d->connect_fd = -1;
     link_destroy(&d->link);
     for (size_t i = 0; i < NET_MAX_UPLOADS; i++) {
         upload_release(&d->uploads[i]);
@@ -550,22 +543,22 @@ void transfer_free(Transport *t) {
     }
 }
 
-nfds_t transfer_poll_fds(const Transport *t, struct pollfd *out) {
+size_t transfer_poll_fds(const Transport *t, PlatPollFd *out) {
     const DataLink *d = &t->data;
     if (d->connect_fd >= 0) {
-        *out = (struct pollfd){.fd = d->connect_fd, .events = POLLOUT};
+        *out = plat_pollfd(d->connect_fd, POLLOUT);
         return 1;
     }
     if (d->link != NULL) {
         bool wants_out = link_has_pending_tx(d->link) || link_wants_write(d->link);
         short events = wants_out ? (POLLIN | POLLOUT) : POLLIN;
-        *out = (struct pollfd){.fd = link_fd(d->link), .events = events};
+        *out = plat_pollfd(link_fd(d->link), events);
         return 1;
     }
     return 0;
 }
 
-void transfer_on_poll(Transport *t, const struct pollfd *pfd) {
+void transfer_on_poll(Transport *t, const PlatPollFd *pfd) {
     DataLink *d = &t->data;
     short revents = pfd->revents;
     if (d->link != NULL && link_has_buffered_rx(d->link)) {
@@ -574,11 +567,11 @@ void transfer_on_poll(Transport *t, const struct pollfd *pfd) {
     if (revents == 0) {
         return;
     }
-    if (d->connect_fd >= 0 && pfd->fd == d->connect_fd) {
+    if (plat_pollfd_is(pfd, d->connect_fd)) {
         data_finish_connect(t);
         return;
     }
-    if (d->link == NULL || pfd->fd != link_fd(d->link)) {
+    if (d->link == NULL || !plat_pollfd_is(pfd, link_fd(d->link))) {
         return;
     }
     LinkHandlers handlers = {.on_secured = data_on_secured, .on_packet = data_on_packet, .ctx = t};

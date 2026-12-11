@@ -15,6 +15,7 @@
 // need the old ones to read the documents' history); one member per key
 // (the lowest-id online holder) fills such gaps after a sync.
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 

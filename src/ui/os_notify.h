@@ -12,8 +12,9 @@
 // (owned by workspaces.c, borrowed by every AppState):
 //   * banners: macOS `osascript`, Linux `notify-send`, launched with
 //     posix_spawn and an argv array (never a shell, so message text can
-//     never become a command);
-//   * the Dock / taskbar badge and attention request;
+//     never become a command); Windows: a notification-area balloon that
+//     Windows 10/11 shows as a toast (Shell_NotifyIconW, Part 17);
+//   * the Dock badge (macOS) and attention request (all: taskbar flash);
 //   * a tray icon (SDL3) with Show, Do Not Disturb and Quit;
 //   * a short synthesized alert sound (no audio files to ship or parse);
 //   * how long the whole system has been idle, where the OS tells us.
@@ -46,7 +47,8 @@ void os_notify_set_dnd(OsNotify *notify, bool is_dnd);
 // Reaps finished helper processes; returns the next tray action.
 OsNotifyAction os_notify_poll(OsNotify *notify);
 // Milliseconds since the last keyboard/mouse input anywhere; -1 when the
-// platform does not say.
+// platform does not say (see platform/plat_idle.h). May take a D-Bus round
+// trip on Linux: call it rarely.
 int64_t os_notify_system_idle_ms(void);
 
 #endif

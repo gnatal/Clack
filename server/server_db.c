@@ -4,9 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 #include "core/log.h"
+#include "platform/plat_fs.h"
 #include "server_db_internal.h"
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
@@ -795,7 +795,7 @@ ErrCode sdb_open(const char *path, ServerDb **out_db) {
     if (sqlite3_open_v2(path, &db->handle, flags, NULL) == SQLITE_OK) {
         // The file holds token hashes: keep it private to the server's user.
         if (path[0] != ':') {
-            chmod(path, S_IRUSR | S_IWUSR);
+            plat_chmod_private_file(path);
         }
         err = sdb_exec(db, "PRAGMA journal_mode = WAL;");
     } else {

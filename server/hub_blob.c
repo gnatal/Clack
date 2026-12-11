@@ -15,10 +15,10 @@
 //     ATTACH_MAX_BYTES before anything is written.
 
 #include <string.h>
-#include <unistd.h>
 
 #include "core/log.h"
 #include "hub_internal.h"
+#include "platform/plat_fs.h"
 
 // ===========================================================================
 // Helpers
@@ -67,7 +67,7 @@ void hub_conn_release_transfers(Hub *hub, HubConn *conn) {
     blob_writer_abort(&conn->upload);
     hub_release_upload_quota(hub, conn);
     if (conn->download_fd >= 0) {
-        close(conn->download_fd);
+        plat_close(conn->download_fd);
         conn->download_fd = -1;
     }
 }
@@ -202,7 +202,7 @@ static ErrCode hub_handle_blob_get(Hub *hub, HubConn *conn, const Packet *p) {
 }
 
 static void hub_end_download(HubConn *conn) {
-    close(conn->download_fd);
+    plat_close(conn->download_fd);
     conn->download_fd = -1;
 }
 

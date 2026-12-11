@@ -22,6 +22,7 @@
 
 #include "core/bigbuf.h"
 #include "core/log.h"
+#include "platform/plat_time.h"
 #include "ui/app_internal.h"
 
 // Members whose avatars are loaded per frame (the member list draws at most
@@ -267,12 +268,7 @@ void app_profile_open(AppState *state) {
 // This computer's offset from UTC now, in minutes (shown as the person's
 // local time on their profile card).
 static int16_t app_profile_local_offset_min(void) {
-    time_t now = time(NULL);
-    struct tm local = {0};
-    if (localtime_r(&now, &local) == NULL) {
-        return 0;
-    }
-    long minutes = local.tm_gmtoff / 60;
+    int32_t minutes = plat_utc_offset_seconds(time(NULL)) / 60;
     if (minutes < PROFILE_MIN_UTC_OFFSET_MIN || minutes > PROFILE_MAX_UTC_OFFSET_MIN) {
         return 0;
     }

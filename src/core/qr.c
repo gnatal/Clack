@@ -286,7 +286,8 @@ static void qr_place(QrCode *qr, const QrScratch *s, const uint8_t *codewords, u
                 if (s->is_function[at] || bit >= count * 8u) {
                     continue;
                 }
-                qr->modules[at] = (uint8_t)((codewords[bit >> 3] >> (7u - (bit & 7u))) & 1u);
+                unsigned int shift = 7u - (unsigned int)(bit & 7u);
+                qr->modules[at] = (uint8_t)(((unsigned int)codewords[bit >> 3] >> shift) & 1u);
                 bit++;
             }
         }

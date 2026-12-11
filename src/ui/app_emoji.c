@@ -29,7 +29,7 @@
 
 // Adding an emote (defined below, used by the network handlers).
 static bool app_emoji_is_adding(const AppState *state, AddEmoteStage stage);
-__attribute__((format(printf, 2, 3)))
+CLACK_PRINTF(2, 3)
 static void app_emoji_add_failed(AppState *state, const char *fmt, ...);
 static void app_emoji_on_announced(AppState *state, const NetEvent *evt);
 

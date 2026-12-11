@@ -5,19 +5,27 @@
       "name": "debug",
       "displayName": "Debug (ASan + UBSan)",
       "binaryDir": "${sourceDir}/build/debug",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
     },
     {
       "name": "release",
       "displayName": "Release",
       "binaryDir": "${sourceDir}/build/release",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
     },
     {
       "name": "release-macos",
       "displayName": "Release (macOS, Apple silicon, client + server)",
       "binaryDir": "${sourceDir}/build/release-macos",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_OSX_ARCHITECTURES": "arm64",
@@ -28,7 +36,11 @@
       "name": "linux-musl-static",
       "displayName": "clack_server only, static musl binary (run on Alpine)",
       "binaryDir": "${sourceDir}/build/linux-musl-static",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CLACK_SERVER_ONLY": "ON",
@@ -40,7 +52,96 @@
       "name": "linux-server",
       "displayName": "clack_server only, dynamically linked (Docker image)",
       "binaryDir": "${sourceDir}/build/linux-server",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CLACK_SERVER_ONLY": "ON",
+        "CLACK_SANITIZE": "OFF"
+      }
+    },
+    {
+      "name": "linux-debug",
+      "displayName": "Linux desktop, Debug (ASan + UBSan, libsecret required)",
+      "binaryDir": "${sourceDir}/build/linux-debug",
+      "generator": "Ninja",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CLACK_REQUIRE_KEYCHAIN": "ON"
+      }
+    },
+    {
+      "name": "linux-release",
+      "displayName": "Linux desktop, Release (libsecret required)",
+      "binaryDir": "${sourceDir}/build/linux-release",
+      "generator": "Ninja",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CLACK_REQUIRE_KEYCHAIN": "ON",
+        "CLACK_SANITIZE": "OFF"
+      }
+    },
+    {
+      "name": "windows-debug",
+      "displayName": "Windows x86_64, Debug (MSYS2 UCRT64 MinGW-w64 GCC)",
+      "binaryDir": "${sourceDir}/build/windows-debug",
+      "generator": "Ninja",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "gcc",
+        "CLACK_SANITIZE": "OFF"
+      }
+    },
+    {
+      "name": "windows-release",
+      "displayName": "Windows x86_64, Release (MSYS2 UCRT64 MinGW-w64 GCC)",
+      "binaryDir": "${sourceDir}/build/windows-release",
+      "generator": "Ninja",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "gcc",
+        "CLACK_SANITIZE": "OFF"
+      }
+    },
+    {
+      "name": "client-release",
+      "displayName": "Desktop client only, Release (macOS, Linux, or Windows from the MSYS2 UCRT64 shell)",
+      "binaryDir": "${sourceDir}/build/client-release",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CLACK_CLIENT_ONLY": "ON",
+        "CLACK_SANITIZE": "OFF"
+      }
+    },
+    {
+      "name": "server-release",
+      "displayName": "clack_server only, Release (macOS, Linux, or Windows from the MSYS2 UCRT64 shell)",
+      "binaryDir": "${sourceDir}/build/server-release",
+      "generator": "Ninja",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CLACK_SERVER_ONLY": "ON",
@@ -49,15 +150,117 @@
     }
   ],
   "buildPresets": [
-    { "name": "debug", "configurePreset": "debug" },
-    { "name": "release", "configurePreset": "release" },
-    { "name": "release-macos", "configurePreset": "release-macos" },
-    { "name": "linux-musl-static", "configurePreset": "linux-musl-static", "targets": ["clack_server"] },
-    { "name": "linux-server", "configurePreset": "linux-server" }
+    {
+      "name": "debug",
+      "configurePreset": "debug"
+    },
+    {
+      "name": "release",
+      "configurePreset": "release"
+    },
+    {
+      "name": "release-macos",
+      "configurePreset": "release-macos"
+    },
+    {
+      "name": "linux-musl-static",
+      "configurePreset": "linux-musl-static",
+      "targets": [
+        "clack_server"
+      ]
+    },
+    {
+      "name": "linux-server",
+      "configurePreset": "linux-server"
+    },
+    {
+      "name": "linux-debug",
+      "configurePreset": "linux-debug"
+    },
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release"
+    },
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows-debug"
+    },
+    {
+      "name": "windows-release",
+      "configurePreset": "windows-release"
+    },
+    {
+      "name": "client-release",
+      "configurePreset": "client-release"
+    },
+    {
+      "name": "server-release",
+      "configurePreset": "server-release"
+    }
   ],
   "testPresets": [
-    { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } },
-    { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },
-    { "name": "linux-server", "configurePreset": "linux-server", "output": { "outputOnFailure": true } }
+    {
+      "name": "debug",
+      "configurePreset": "debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-server",
+      "configurePreset": "linux-server",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-debug",
+      "configurePreset": "linux-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-release",
+      "configurePreset": "windows-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "client-release",
+      "configurePreset": "client-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "server-release",
+      "configurePreset": "server-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
   ]
 }

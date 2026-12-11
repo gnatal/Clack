@@ -257,7 +257,7 @@ static void pump(Client **clients, size_t n, int steps) {
         for (size_t k = 0; k < n; k++) {
             client_drain(clients[k]);
         }
-        usleep(5000);
+        test_sleep_us(5000);
     }
 }
 
@@ -336,7 +336,10 @@ static bool dir_contains_str(const char *dir, const char *needle) {
         if (ent->d_name[0] == '.') {
             continue;
         }
-        snprintf(path, sizeof(path), "%s/%s", dir, ent->d_name);
+        int written = snprintf(path, sizeof(path), "%s/%s", dir, ent->d_name);
+        if (written < 0 || (size_t)written >= sizeof(path)) {
+            continue;
+        }
         if (file_contains_str(path, needle)) {
             found = true;
             break;

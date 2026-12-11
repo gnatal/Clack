@@ -40,7 +40,8 @@ static void test_aec_reduces_speaker_echo(void) {
         }
         // Synthetic room echo: 60% amplitude delayed by 12 samples (0.25 ms).
         for (uint32_t i = 0; i < CALL_AUDIO_FRAME_SAMPLES; i++) {
-            mic[i] = (i >= 12u) ? (int16_t)((int32_t)spk[i - 12u] * 6 / 10) : 0;
+            int32_t echo = (i >= 12u) ? (int32_t)spk[i - 12u] * 6 / 10 : 0;
+            mic[i] = (int16_t)echo;
         }
         double before = frame_rms(mic);
         call_dsp_feed_speaker(&dsp, spk);

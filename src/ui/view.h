@@ -5,6 +5,7 @@
 
 #include "clay.h"
 #include "core/arena.h"
+#include "core/compat.h"
 #include "core/str.h"
 #include "ui/app.h"
 #include "ui/hit.h"
@@ -63,7 +64,7 @@ StrSlice ui_channel_title(const AppState *state, const DirChannel *channel, Aren
 const DirUser *ui_dm_peer(const AppState *state, const DirChannel *channel);
 
 // printf into the frame arena. Returns an empty slice on failure.
-__attribute__((format(printf, 2, 3)))
+CLACK_PRINTF(2, 3)
 StrSlice ui_frame_format(Arena *frame, const char *fmt, ...);
 
 #endif

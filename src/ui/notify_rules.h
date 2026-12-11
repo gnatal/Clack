@@ -74,4 +74,16 @@ typedef struct {
 NotifyDecision notify_decide(const NotifyInput *in);
 NotifyLevel notify_effective_level(NotifyLevel level, bool is_dm);
 
+// Text for an OS notification banner (Part 15, moved here in Part 17 so it
+// is unit tested). Message text is hostile, and on Linux and macOS it is
+// handed to a helper program as one argv element (never through a shell):
+//   * invalid UTF-8 gives an empty string;
+//   * unicode_sanitize() first (bidi controls, combining-mark floods);
+//   * C0/C1 control characters are dropped, newlines and tabs become spaces;
+//   * at most cap-1 bytes, cut on a character boundary, always terminated;
+//   * a leading '-' becomes U+2010 so the helper never reads an option.
+#define NOTIFY_BANNER_TITLE_BYTES 96u
+#define NOTIFY_BANNER_BODY_BYTES  240u
+void notify_clean_banner_text(StrSlice in, char *out, size_t cap);
+
 #endif

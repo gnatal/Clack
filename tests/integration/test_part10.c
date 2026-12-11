@@ -258,7 +258,7 @@ static void pump(GroupClient **clients, size_t count, int max_iterations) {
                 client_drain(clients[k]);
             }
         }
-        usleep(5000);
+        test_sleep_us(5000);
     }
 }
 

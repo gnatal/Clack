@@ -1,19 +1,12 @@
 #include "net/translate.h"
 
-#include <arpa/inet.h>
 #include <errno.h>
-#include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
 #include <time.h>
-#include <unistd.h>
 
 #ifdef CLACK_HAVE_OPENSSL
 #include <openssl/ssl.h>
@@ -22,6 +15,8 @@
 
 #include "core/queue.h"
 #include "core/unicode.h"
+#include "net/tls.h"
+#include "platform/plat_net.h"
 
 #define TRANSLATE_QUEUE_CAP        32u
 #define TRANSLATE_MAX_HEADER_BYTES 16384u
@@ -442,8 +437,8 @@ static bool tr_wait_fd(int fd, short events, uint64_t deadline_ms) {
     if (rem > 5000) {
         rem = 5000;
     }
-    struct pollfd pfd = {.fd = fd, .events = events, .revents = 0};
-    int rc = poll(&pfd, 1, rem);
+    PlatPollFd pfd = plat_pollfd(fd, events);
+    int rc = plat_poll(&pfd, 1, rem);
     return rc > 0 && (pfd.revents & (events | POLLERR | POLLHUP)) != 0;
 }
 
@@ -468,10 +463,8 @@ static void tr_conn_close(TrConn *c) {
         c->ctx = NULL;
     }
 #endif
-    if (c->fd >= 0) {
-        close(c->fd);
-        c->fd = -1;
-    }
+    plat_socket_close(c->fd);
+    c->fd = -1;
 }
 
 static ErrCode tr_conn_write_all(TrConn *c, const char *buf, size_t len, uint64_t deadline_ms) {
@@ -494,7 +487,7 @@ static ErrCode tr_conn_write_all(TrConn *c, const char *buf, size_t len, uint64_
             return ERR_IO;
         }
 #endif
-        n = send(c->fd, buf + sent, len - sent, 0);
+        n = plat_send(c->fd, buf + sent, len - sent);
         if (n > 0) {
             sent += (size_t)n;
             continue;
@@ -528,7 +521,7 @@ static ssize_t tr_conn_read(TrConn *c, char *buf, size_t cap, uint64_t deadline_
             return -1;
         }
 #endif
-        ssize_t n = recv(c->fd, buf, cap, 0);
+        ssize_t n = plat_recv(c->fd, buf, cap);
         if (n >= 0) {
             return n;
         }
@@ -555,28 +548,26 @@ static ErrCode tr_connect_safe(const UnfurlParsedUrl *parsed, uint64_t deadline_
         if (!translate_sockaddr_is_allowed(ai->ai_addr)) {
             continue;
         }
-        int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        int fd = plat_socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) {
             last_err = ERR_NET;
             continue;
         }
-        int flags = fcntl(fd, F_GETFL, 0);
-        if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-            close(fd);
+        if (!plat_socket_set_nonblocking(fd)) {
+            plat_socket_close(fd);
             last_err = ERR_IO;
             continue;
         }
-        int rc = connect(fd, ai->ai_addr, ai->ai_addrlen);
+        int rc = plat_connect(fd, ai->ai_addr, (socklen_t)ai->ai_addrlen);
         if (rc == 0 || (rc < 0 && errno == EINPROGRESS && tr_wait_fd(fd, POLLOUT, deadline_ms))) {
             int so_err = 0;
-            socklen_t slen = sizeof(so_err);
-            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) == 0 && so_err == 0) {
+            if (plat_getsockopt_int(fd, SOL_SOCKET, SO_ERROR, &so_err) && so_err == 0) {
                 freeaddrinfo(res);
                 *out_fd = fd;
                 return ERR_OK;
             }
         }
-        close(fd);
+        plat_socket_close(fd);
         last_err = ERR_NET;
     }
     freeaddrinfo(res);
@@ -707,7 +698,7 @@ ErrCode translate_fetch_sync(StrSlice url, StrSlice target_lang, StrSlice text,
             free(json_body);
             return ERR_CRYPTO;
         }
-        SSL_CTX_set_default_verify_paths(conn.ctx);
+        tls_use_system_roots(conn.ctx);
         SSL_CTX_set_verify(conn.ctx, SSL_VERIFY_PEER, NULL);
         conn.ssl = SSL_new(conn.ctx);
         if (conn.ssl == NULL) {

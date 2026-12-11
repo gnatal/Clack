@@ -203,8 +203,8 @@ static void test_max_forward_skip(void) {
         uint32_t iteration = 0;
         CHECK(sk_chain_next_key(&ahead, key, &iteration) == ERR_OK);
     }
-    Envelope far = seal_text(&ahead, "too far", 1);
-    CHECK(open_err(&bob, &far, NOW) != ERR_OK);
+    Envelope too_far = seal_text(&ahead, "too far", 1);
+    CHECK(open_err(&bob, &too_far, NOW) != ERR_OK);
     CHECK(bob.chain.iteration == 0 && sk_receiver_skipped_count(&bob) == 0);
     sk_receiver_wipe(&bob);
     sk_chain_wipe(&chain);

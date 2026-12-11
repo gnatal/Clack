@@ -5,16 +5,20 @@
 #   update-desktop-database ~/.local/share/applications
 #   xdg-mime default clack.desktop x-scheme-handler/clack
 #
-# %u passes a single link as a bare clack:// argument. Clack validates it
-# strictly and opens it only in a workspace already set up on this machine
-# whose pinned hub fingerprint matches. It never connects to a new hub or
-# sends anything because of a link.
+# Simpler: `clack --register-url-handler` writes this file with the full
+# path of the running binary (Part 17).
+#
+# --url-handler %u passes exactly one link; Clack refuses the launch if any
+# other argument comes with it. The link is validated strictly and opened
+# only in a workspace already set up on this machine whose pinned hub
+# fingerprint matches. It never connects to a new hub or sends anything
+# because of a link.
 [Desktop Entry]
 Type=Application
 Name=Clack
 GenericName=Chat
 Comment=Lightweight native chat client
-Exec=clack %u
+Exec=clack --url-handler %u
 Terminal=false
 Categories=Network;Chat;InstantMessaging;
 MimeType=x-scheme-handler/clack;

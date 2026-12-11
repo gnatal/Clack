@@ -65,7 +65,8 @@ Split allocations by lifetime instead of calling `malloc`/`free` per UI node or 
 ### Strict Module Dependency Rules
 Enforce a one-way dependency graph so modules stay independently testable:
 - **`core/`** (`arena`, `str`, `queue`, `log`, `err`) — depends on **nothing** (C11 stdlib only).
-- **`crypto/`**, **`db/`**, **`net/`**, **`media/`** — may depend on `core/`, **never** on `ui/` or each other (except `net/` using `crypto/` for TLS).
+- **`platform/`** (`plat_net`, `plat_fs`, `plat_paths`, `plat_proc`, `plat_time`, `plat_idle`, `plat_url_scheme`) — depends on `core/` only. New OS-specific code (`<windows.h>`, `<winsock2.h>`, `<sys/socket.h>`, `<sys/mman.h>`...) goes here. Outside it, only the per-OS `crypto/keychain_*.c` backends, `ui/os_notify.c`, and small `#if`-guarded fallbacks such as `core/bigbuf.c` touch OS headers. Sockets stay plain `int` everywhere; only `plat_net.c` converts to Windows `SOCKET`.
+- **`crypto/`**, **`db/`**, **`net/`**, **`media/`** — may depend on `core/` and `platform/`, **never** on `ui/` or each other (except `net/` using `crypto/` for TLS).
 - **`ui/`** — may read `AppState` and `core/`, **never** `#include`s `db.h`, `sqlite3.h`, or socket headers.
 - **`main.c` / `app.c`** — the only layer allowed to wire all subsystems together.
 
@@ -154,6 +155,8 @@ Keep files strictly organized by responsibility. Do not dump unrelated logic int
 │   │   ├── str.h/.c        # StrSlice, ByteSlice, and UTF-8 validation
 │   │   ├── log.h/.c        # Structured, thread-safe logging
 │   │   └── queue.h/.c      # Thread-safe ring buffer (UI <-> Network/Worker)
+│   ├── platform/           # OS wrappers (Part 17): sockets/WSAPoll, files/mmap, user dirs,
+│   │                       #   process spawn, time, idle time, clack:// registration
 │   ├── crypto/             # Encryption, hashing, and session tokens
 │   │   ├── crypto.h/.c     # libsodium/mbedTLS wrappers
 │   │   └── auth.h/.c       # Auth tokens & OS keychain hooks (Part 5)

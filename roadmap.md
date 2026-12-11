@@ -295,7 +295,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 #### Implementation Notes
 - **Mention hints rejected:** no per-recipient `mention_hint` on the wire; every client decides after decryption (`documentation/notifications.md`), so the hub never learns who was mentioned.
-- **Banners** use `osascript` (macOS) / `notify-send` (Linux) via `posix_spawnp` with an argv array instead of a `UNUserNotificationCenter` bridge (which needs a signed app bundle); the Dock badge uses the Objective-C runtime. Windows toasts arrive with the Windows build (Part 17).
+- **Banners** use `osascript` (macOS) / `notify-send` (Linux) via `posix_spawnp` with an argv array instead of a `UNUserNotificationCenter` bridge (which needs a signed app bundle); the Dock badge uses the Objective-C runtime. Windows banners shipped in Part 17 as `Shell_NotifyIconW` balloons.
 - **Multi-device** shares one identity per account (SAS pairing with a commitment, or a 160-bit recovery-key backup); each device seals its Sender Key epochs to its own user id so the account's other devices can read group channels.
 - **Deferred:** accent highlighting of mentions inside the feed and clickable `#channel` links in rendered messages (the composer autocompletes them; Activity entries jump to the message), the interactive drag/zoom avatar cropper (avatars are still center-cropped), Activity entries for thread replies and reactions, and jump-to-message from a banner click.
 
@@ -370,7 +370,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 ---
 
-### Part 17: Linux & Windows Desktop Support, OS Keychain & Cross-Platform CI
+### Part 17: Linux & Windows Desktop Support, OS Keychain & Cross-Platform CI (Complete)
 
 #### Goals
 - Make Clack a true cross-platform desktop client right away so teams on **Linux** (Wayland & X11) and **Windows** (x86_64, D3D11) can build, install, and daily-drive Clack alongside macOS.
@@ -406,6 +406,22 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
   - *Mitigation:* Never invoke `sh -c` or `cmd.exe /c`; use `posix_spawnp` / `CreateProcessW` with explicit argument vectors or direct Win32/D-Bus APIs, and validate `clack://` URLs with the strict parser before dispatch.
 - **Credential Exposure on Headless Linux:** Secret Service daemon unavailable in minimal window managers.
   - *Mitigation:* Detect missing Secret Service cleanly, warn the user, and fall back to memory-only sessions (`--no-keychain` behavior) — never write plaintext tokens or DB keys to disk.
+
+#### Implementation Notes
+- **`src/platform/`** (`clack_platform` for client and server, `clack_platform_desktop` for the client) wraps sockets, files, user directories, process spawn, time, idle time and URL registration. Sockets stay `int` on every OS; only `plat_net.c` sees a Windows `SOCKET`, and WSA errors are mapped onto `errno` so callers keep one error path. The poll wake-up is a pipe on POSIX and a loopback TCP pair on Windows (`WSAPoll` cannot wait on pipes).
+- **MinGW-w64 GCC (MSYS2 UCRT64) instead of MSVC:** one compiler family keeps `-Wall -Wextra -Werror -Wshadow -Wconversion` identical on all three OSes (`/W4 /WX` is not used). CMake refuses MSVC. MinGW has no ASan/UBSan, so Windows builds run without sanitizers; macOS and Linux Debug keep them.
+- **Keychains:** Windows Credential Manager (`CRED_TYPE_GENERIC`, `CRED_PERSIST_LOCAL_MACHINE`) and libsecret's binary API (schema `app.clack.Secret`). A missing Secret Service is detected once, logged as a warning, and every later call fails fast into memory-only sessions. `CLACK_REQUIRE_KEYCHAIN=ON` (set by the Linux presets) makes a build without libsecret a configure error.
+- **Windows banners** are `Shell_NotifyIconW` balloons on the SDL window (Windows 10/11 shows them as toasts), not WinRT toasts: those need an AppUserModelID from an installed shortcut and C++/WinRT. The tray is SDL3's (StatusNotifierItem on Linux, notification area on Windows). Idle time: `GetLastInputInfo`; on Linux the Mutter IdleMonitor or `org.freedesktop.ScreenSaver` over D-Bus, then X11 XScreenSaver loaded with `dlopen`. Banner text goes through `notify_clean_banner_text` (shares `unicode_sanitize` with the feed).
+- **Deep links:** `clack --register-url-handler` writes the `.desktop` file (escaped per the desktop-entry spec) or `HKCU\Software\Classes\clack`. `--url-handler` accepts exactly one `clack://` link and refuses any extra argument, so a link that broke out of its quotes cannot set `--server`, `--data-dir` or `--font`.
+- **CI** (`.github/workflows/ci.yml`): macOS arm64, Linux x86_64 + arm64 in `debian:trixie` (real libsecret round trip under `dbus-run-session` + `gnome-keyring`, and the no-Secret-Service fallback), Windows x86_64 under MSYS2 (Credential Manager round trip), plus `tools/ci/smoke.sh` (client CLI, `--url-handler` refusal, hub DB + invite + `/healthz`). `v*` tags build `.dmg`, `.deb`, `.AppImage`, portable `.zip` and an Inno Setup installer (`tools/package/`).
+- **Fixed while porting:** `memcpy`/`memcmp` with a NULL empty slice in `ui/directory.c`, a redirect URL that could be silently truncated in `net/unfurl.c`, Linux-only GCC truncation warnings, and SDL 3.2's integer camera-permission result.
+- **Deferred:**
+  - WinRT toasts, a Windows taskbar badge count, and click-to-message from a banner;
+  - MSVC and Windows on ARM64 builds; code signing and notarization of the release artifacts;
+  - the loopback hub integration tests (`test_hub`, `test_part8`–`16`) and four POSIX-only unit tests are not built on Windows yet;
+  - `clack_server` on Windows has no `SIGHUP` reload, and its files rely on the directory ACL instead of POSIX mode bits;
+  - idle time on wlroots-style Wayland compositors without `org.freedesktop.ScreenSaver` (auto-Away does not trigger there);
+  - interactive smoke checks (sign-in, calls, theme import, file dialogs, fractional HiDPI) were not automated: CI covers the headless parts.
 
 #### Next Steps
 - Complete keyboard-first navigation, power search, and full media/files parity in Part 18.

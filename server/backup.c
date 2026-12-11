@@ -13,18 +13,15 @@
 // Only names this code generated are ever read back from MANIFEST: a hostile
 // manifest cannot point outside the backup directory.
 
-#include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "core/attachment.h"
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "hub.h"
+#include "platform/plat_fs.h"
 #include "server_db.h"
 
 #define BACKUP_DB_NAME        "clack-server.db"
@@ -73,25 +70,19 @@ static ErrCode backup_join(char out[HUB_MAX_PATH_BYTES], const char *dir, const 
 
 // Creates `dir`, or accepts an existing empty one. Never mixes into old data.
 static ErrCode backup_make_empty_dir(const char *dir) {
-    if (mkdir(dir, S_IRWXU) == 0) {
+    if (plat_mkdir_private(dir) == 0) {
         return ERR_OK;
     }
     if (errno != EEXIST) {
         return ERR_IO;
     }
-    DIR *d = opendir(dir);
-    if (d == NULL) {
+    PlatDir *d = NULL;
+    if (plat_dir_open(dir, &d) != ERR_OK) {
         return ERR_IO;
     }
-    ErrCode err = ERR_OK;
-    struct dirent *entry = NULL;
-    while ((entry = readdir(d)) != NULL) {
-        if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0) {
-            err = ERR_INVALID_ARG;
-            break;
-        }
-    }
-    closedir(d);
+    // plat_dir_next skips "." and "..": any name at all means "not empty".
+    ErrCode err = (plat_dir_next(d) != NULL) ? ERR_INVALID_ARG : ERR_OK;
+    plat_dir_close(&d);
     return err;
 }
 
@@ -107,7 +98,7 @@ typedef struct {
 static ErrCode backup_write_all(int fd, const uint8_t *buf, size_t len) {
     size_t done = 0;
     while (done < len) {
-        ssize_t n = write(fd, buf + done, len - done);
+        ssize_t n = plat_write(fd, buf + done, len - done);
         if (n < 0 && errno == EINTR) {
             continue;
         }
@@ -121,8 +112,8 @@ static ErrCode backup_write_all(int fd, const uint8_t *buf, size_t len) {
 
 // Streams src (up to its size when opened) into dst_fd_or_neg (-1: hash only).
 static ErrCode backup_stream(int src_fd, int dst_fd, FileDigest *out) {
-    struct stat st = {0};
-    if (fstat(src_fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
+    PlatStat st = {0};
+    if (plat_fstat(src_fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
         return ERR_IO;
     }
     CryptoSha256 *sha = NULL;
@@ -135,7 +126,7 @@ static ErrCode backup_stream(int src_fd, int dst_fd, FileDigest *out) {
     uint64_t total = 0;
     while (remaining > 0 && err == ERR_OK) {
         size_t want = (remaining < sizeof(buf)) ? (size_t)remaining : sizeof(buf);
-        ssize_t n = read(src_fd, buf, want);
+        ssize_t n = plat_read(src_fd, buf, want);
         if (n < 0 && errno == EINTR) {
             continue;
         }
@@ -157,31 +148,32 @@ static ErrCode backup_stream(int src_fd, int dst_fd, FileDigest *out) {
 }
 
 static ErrCode backup_hash_file(const char *path, FileDigest *out) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int fd = plat_open(path, O_RDONLY | PLAT_O_CLOEXEC | PLAT_O_NOFOLLOW, 0);
     if (fd < 0) {
         return ERR_IO;
     }
     ErrCode err = backup_stream(fd, -1, out);
-    close(fd);
+    plat_close(fd);
     return err;
 }
 
 static ErrCode backup_copy_file(const char *src, const char *dst, FileDigest *out) {
-    int in = open(src, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int in = plat_open(src, O_RDONLY | PLAT_O_CLOEXEC | PLAT_O_NOFOLLOW, 0);
     if (in < 0) {
         return ERR_IO;
     }
-    int outfd = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR);
+    int outfd = plat_open(dst, O_WRONLY | O_CREAT | O_EXCL | PLAT_O_CLOEXEC | PLAT_O_NOFOLLOW,
+                          PLAT_MODE_PRIVATE_FILE);
     if (outfd < 0) {
-        close(in);
+        plat_close(in);
         return ERR_IO;
     }
     ErrCode err = backup_stream(in, outfd, out);
-    if (err == ERR_OK && fsync(outfd) != 0) {
+    if (err == ERR_OK && plat_fsync(outfd) != 0) {
         err = ERR_IO;
     }
-    close(outfd);
-    close(in);
+    plat_close(outfd);
+    plat_close(in);
     return err;
 }
 
@@ -242,7 +234,7 @@ static ErrCode backup_one(BackupRun *run, BackupKind kind, const char *src_dir, 
             // A blob that does not match its name is corrupt: leave it out
             // (and say so) instead of failing every future backup.
             LOG_WARN("backup: blob %.16s... does not match its digest; skipped", name);
-            unlink(dst);
+            plat_unlink(dst);
             return ERR_OK;
         }
     }
@@ -258,22 +250,21 @@ static ErrCode backup_one(BackupRun *run, BackupKind kind, const char *src_dir, 
 static ErrCode backup_dir(BackupRun *run, BackupKind kind, const char *src_dir, const char *sub) {
     char dst_dir[HUB_MAX_PATH_BYTES];
     ErrCode err = backup_join(dst_dir, run->out_dir, sub);
-    if (err != ERR_OK || mkdir(dst_dir, S_IRWXU) != 0) {
+    if (err != ERR_OK || plat_mkdir_private(dst_dir) != 0) {
         return (err != ERR_OK) ? err : ERR_IO;
     }
-    DIR *d = opendir(src_dir);
-    if (d == NULL) {
-        return (errno == ENOENT) ? ERR_OK : ERR_IO;  // Nothing stored yet.
+    PlatDir *d = NULL;
+    if (plat_dir_open(src_dir, &d) != ERR_OK) {
+        return plat_path_exists(src_dir) ? ERR_IO : ERR_OK;  // Missing: nothing stored yet.
     }
-    struct dirent *entry = NULL;
-    while (err == ERR_OK && (entry = readdir(d)) != NULL) {
-        bool wanted = (kind == BACKUP_KIND_BLOB) ? backup_is_blob_name(entry->d_name)
-                                                 : backup_is_segment_name(entry->d_name);
+    const char *name = NULL;
+    while (err == ERR_OK && (name = plat_dir_next(d)) != NULL) {
+        bool wanted = (kind == BACKUP_KIND_BLOB) ? backup_is_blob_name(name) : backup_is_segment_name(name);
         if (wanted) {
-            err = backup_one(run, kind, src_dir, sub, entry->d_name);
+            err = backup_one(run, kind, src_dir, sub, name);
         }
     }
-    closedir(d);
+    plat_dir_close(&d);
     return err;
 }
 
@@ -307,7 +298,7 @@ static ErrCode backup_default_seg_dir(const char *db_path, char out[HUB_MAX_PATH
 }
 
 static ErrCode backup_finish_manifest(FILE **manifest, const char *tmp_path, const char *out_dir) {
-    ErrCode err = (fflush(*manifest) == 0 && fsync(fileno(*manifest)) == 0) ? ERR_OK : ERR_IO;
+    ErrCode err = (fflush(*manifest) == 0 && plat_fsync(fileno(*manifest)) == 0) ? ERR_OK : ERR_IO;
     if (fclose(*manifest) != 0) {
         err = ERR_IO;
     }
@@ -316,7 +307,7 @@ static ErrCode backup_finish_manifest(FILE **manifest, const char *tmp_path, con
     if (err == ERR_OK) {
         err = backup_join(final_path, out_dir, BACKUP_MANIFEST);
     }
-    if (err == ERR_OK && rename(tmp_path, final_path) != 0) {
+    if (err == ERR_OK && plat_rename(tmp_path, final_path) != 0) {
         err = ERR_IO;
     }
     return err;
@@ -349,7 +340,7 @@ ErrCode hub_backup(const char *db_path, const char *blob_dir, const char *seg_di
     if (err != ERR_OK) {
         return err;
     }
-    BackupRun run = {.manifest = fopen(tmp_manifest, "wx"), .out_dir = out_dir, .report = &report};
+    BackupRun run = {.manifest = plat_fopen(tmp_manifest, "wx"), .out_dir = out_dir, .report = &report};
     if (run.manifest == NULL) {
         return ERR_IO;
     }
@@ -453,7 +444,7 @@ ErrCode hub_verify_backup(const char *backup_dir, HubBackupReport *out_report) {
     }
     char path[HUB_MAX_PATH_BYTES];
     ErrCode err = backup_join(path, backup_dir, BACKUP_MANIFEST);
-    FILE *f = (err == ERR_OK) ? fopen(path, "r") : NULL;
+    FILE *f = (err == ERR_OK) ? plat_fopen(path, "r") : NULL;
     if (f == NULL) {
         return ERR_IO;
     }

@@ -137,13 +137,28 @@ void app_prefs_select_preset(AppState *state, size_t preset_index) {
     state->needs_redraw = true;
 }
 
+// Saves "custom:<id>"; a long id that would not fit with the prefix is saved
+// bare, which the loader also accepts, instead of a truncated id that would
+// match nothing.
+static void app_prefs_set_custom_id(AppState *state, const char *id) {
+    char *out = state->prefs.theme_id;
+    size_t cap = sizeof(state->prefs.theme_id);
+    int written = snprintf(out, cap, "custom:%s", id);
+    if (written < 0 || (size_t)written >= cap) {
+        int bare = snprintf(out, cap, "%s", id);
+        if (bare < 0 || (size_t)bare >= cap) {
+            out[0] = '\0';
+        }
+    }
+}
+
 void app_prefs_select_custom(AppState *state, size_t custom_index) {
     if (custom_index >= state->custom_theme_count) {
         return;
     }
     const UiTheme *theme = &state->custom_themes[custom_index];
     ui_theme_set_active(theme);
-    snprintf(state->prefs.theme_id, sizeof(state->prefs.theme_id), "custom:%s", theme->id);
+    app_prefs_set_custom_id(state, theme->id);
     state->theme_import_error[0] = '\0';
     app_prefs_save_disk(state);
     state->needs_redraw = true;
@@ -218,7 +233,7 @@ void app_prefs_import_theme_file(AppState *state, const char *path) {
         }
     }
     ui_theme_set_active(&imported);
-    snprintf(state->prefs.theme_id, sizeof(state->prefs.theme_id), "custom:%s", imported.id);
+    app_prefs_set_custom_id(state, imported.id);
     state->theme_import_error[0] = '\0';
     app_prefs_save_disk(state);
     app_notice(state, "Imported VS Code theme \"%s\".", imported.name);

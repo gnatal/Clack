@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "core/str.h"
 #include "core/unicode.h"
 #include "ui/mentions.h"
 
@@ -182,4 +183,54 @@ NotifyDecision notify_decide(const NotifyInput *in) {
     out.should_alert = wants_alert && in->is_fresh && in->desktop_enabled && !in->is_dnd && !in->is_viewing;
     out.should_sound = out.should_alert && in->sounds_enabled;
     return out;
+}
+
+// Bytes in the UTF-8 sequence that starts with `lead` (input is valid UTF-8).
+static size_t notify_utf8_len(unsigned char lead) {
+    if (lead < 0x80u) {
+        return 1;
+    }
+    if (lead < 0xE0u) {
+        return 2;
+    }
+    return (lead < 0xF0u) ? 3u : 4u;
+}
+
+#define NOTIFY_CLEAN_SCRATCH_BYTES 512u
+
+void notify_clean_banner_text(StrSlice in, char *out, size_t cap) {
+    if (out == NULL || cap == 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (in.ptr == NULL || !utf8_is_valid(in.ptr, in.len)) {
+        return;
+    }
+    // Bidi controls (which can make a banner read differently from the
+    // message) and combining-mark floods go first, as in the chat view.
+    char text[NOTIFY_CLEAN_SCRATCH_BYTES];
+    size_t prefix = utf8_floor_boundary(in.ptr, in.len, sizeof(text));
+    size_t text_len = unicode_sanitize(str_make(in.ptr, prefix), text, sizeof(text));
+    size_t n = 0;
+    size_t start = 0;
+    if (text_len > 0 && text[0] == '-' && cap > 4) {
+        memcpy(out, "\xE2\x80\x90", 3);  // U+2010 HYPHEN
+        n = 3;
+        start = 1;
+    }
+    size_t limit = start + utf8_floor_boundary(&text[start], text_len - start, cap - 1u - n);
+    for (size_t i = start; i < limit;) {
+        const unsigned char *p = (const unsigned char *)&text[i];
+        size_t len = notify_utf8_len(p[0]);
+        bool is_c0 = len == 1 && (p[0] < 0x20u || p[0] == 0x7Fu);
+        bool is_c1 = len == 2 && p[0] == 0xC2u && p[1] <= 0x9Fu;  // U+0080..U+009F
+        if (len == 1 && (p[0] == '\n' || p[0] == '\t')) {
+            out[n++] = ' ';
+        } else if (!is_c0 && !is_c1) {
+            memcpy(&out[n], p, len);  // Fits: limit - start <= cap - 1 - (prefix bytes).
+            n += len;
+        }
+        i += len;
+    }
+    out[n] = '\0';
 }

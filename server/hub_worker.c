@@ -4,11 +4,11 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "core/bigbuf.h"
 #include "core/queue.h"
 #include "crypto/crypto.h"
+#include "platform/plat_net.h"
 
 #define HUB_WORKER_WAIT_MS 200u
 
@@ -81,9 +81,7 @@ static void *hub_worker_main(void *arg) {
             hub_job_release(&job);
             continue;
         }
-        uint8_t byte = 1;
-        ssize_t ignored = write(w->wake_fd, &byte, 1);  // A full pipe is already a wake-up.
-        (void)ignored;
+        plat_wake_signal(w->wake_fd);  // A full channel is already a wake-up.
     }
     return NULL;
 }

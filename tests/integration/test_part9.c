@@ -195,6 +195,10 @@ static void client_connect(E2eeClient *c, const char *name, uint16_t port, NetAu
 }
 
 static bool file_contains_needle(const char *path, const char *needle) {
+    struct stat st = {0};
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        return false;  // Linux lets fopen() open a directory; skip those.
+    }
     FILE *f = fopen(path, "rb");
     if (f == NULL) {
         return false;
@@ -259,7 +263,7 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     for (int i = 0; i < 400 && (alice.user_id == 0 || bob.user_id == 0); i++) {
         client_drain(&alice, alice.user_id);
         client_drain(&bob, bob.user_id);
-        usleep(5000);
+        test_sleep_us(5000);
     }
     CHECK(alice.user_id != 0 && bob.user_id != 0);
 
@@ -279,7 +283,7 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     for (int i = 0; i < 400 && (!alice.has_peer_key || !bob.has_peer_key); i++) {
         client_drain(&alice, alice.user_id);
         client_drain(&bob, bob.user_id);
-        usleep(5000);
+        test_sleep_us(5000);
     }
     CHECK(alice.has_peer_key && bob.has_peer_key);
     CHECK(e2ee_bundle_verify(&alice.peer_key) && e2ee_bundle_verify(&bob.peer_key));
@@ -300,11 +304,11 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     for (int i = 0; i < 400 && (alice.dm_channel_id == 0 || bob.dm_channel_id == 0); i++) {
         client_drain(&alice, alice.user_id);
         client_drain(&bob, bob.user_id);
-        usleep(5000);
+        test_sleep_us(5000);
     }
     CHECK(alice.dm_channel_id != 0 && alice.dm_channel_id == bob.dm_channel_id);
     // Allow SYNC_DONE to complete so both are synced on the DM.
-    usleep(50000);
+    test_sleep_us(50000);
     client_drain(&alice, alice.user_id);
     client_drain(&bob, bob.user_id);
 
@@ -332,7 +336,7 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     for (int i = 0; i < 400 && (bob.e2ee_msg_count < 1 || alice.acks < 1); i++) {
         client_drain(&alice, alice.user_id);
         client_drain(&bob, bob.user_id);
-        usleep(5000);
+        test_sleep_us(5000);
     }
     CHECK(alice.acks == 1 && bob.e2ee_msg_count == 1);
     CHECK(bob.last_author_id == alice.user_id);
@@ -381,7 +385,7 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     for (int i = 0; i < 600 && bob.e2ee_msg_count < 2; i++) {
         client_drain(&alice, alice.user_id);
         client_drain(&bob, bob.user_id);
-        usleep(5000);
+        test_sleep_us(5000);
     }
     CHECK(bob.e2ee_msg_count == 2 && bob.last_has_blob);
     CHECK(e2ee_dm_open(&bob.peer_key, bob_dm_key, bob.dm_channel_id, bob.last_author_id,
@@ -399,7 +403,7 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     CHECK(transport_send(bob.t, &fetch) == ERR_OK);
     for (int i = 0; i < 600 && !bob.got_blob; i++) {
         client_drain(&bob, bob.user_id);
-        usleep(5000);
+        test_sleep_us(5000);
     }
     CHECK(bob.got_blob && bob.fetched_blob != NULL);
     uint8_t dec_file[256] = {0};
@@ -415,7 +419,7 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     client_connect(&bob2, "bob", lh.port, NET_AUTH_TOKEN, bob.token);
     for (int i = 0; i < 600 && (!bob2.has_peer_key || bob2.e2ee_msg_count < 2); i++) {
         client_drain(&bob2, bob.user_id);
-        usleep(5000);
+        test_sleep_us(5000);
     }
     CHECK(bob2.has_peer_key && bob2.e2ee_msg_count == 2);
 
@@ -440,7 +444,7 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     CHECK(transport_send(bob2.t, &bad_pub) == ERR_OK);
     for (int i = 0; i < 400 && bob2.disconnects == 0; i++) {
         client_drain(&bob2, bob.user_id);
-        usleep(5000);
+        test_sleep_us(5000);
     }
     CHECK(bob2.disconnects >= 1);
 

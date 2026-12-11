@@ -3,6 +3,7 @@
 // backup, device linking) lives in app_security.c; notifications and the
 // Activity feed in app_notify.c.
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 

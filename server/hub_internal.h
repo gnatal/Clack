@@ -4,8 +4,6 @@
 // Shared between hub.c (event loop, connections) and hub_proto.c (packet
 // handlers, fan-out). Not part of the public hub API.
 
-#include <netinet/in.h>
-#include <poll.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -20,6 +18,7 @@
 #include "net/link.h"
 #include "net/protocol.h"
 #include "net/tls.h"
+#include "platform/plat_net.h"
 #include "segment_log.h"
 #include "server_db.h"
 
@@ -686,9 +685,9 @@ ErrCode hub_open_tcp_listener(const char *host, uint16_t port, int backlog, int 
 ErrCode hub_admin_open(Hub *hub);
 void hub_admin_close(Hub *hub);
 // Appends the admin listener and live admin connections to fds; returns the count.
-nfds_t hub_admin_poll_fds(const Hub *hub, struct pollfd *fds);
+size_t hub_admin_poll_fds(const Hub *hub, PlatPollFd *fds);
 // Handles readiness for the fds hub_admin_poll_fds filled in.
-void hub_admin_on_poll(Hub *hub, const struct pollfd *fds, nfds_t count, int64_t now_ms);
+void hub_admin_on_poll(Hub *hub, const PlatPollFd *fds, size_t count, int64_t now_ms);
 int64_t hub_admin_next_deadline(const Hub *hub);
 // Live gauges for /metrics and /healthz.
 void hub_collect_gauges(Hub *hub, HubGauges *out);
@@ -698,8 +697,8 @@ void hub_fed_init(Hub *hub);
 void hub_fed_shutdown(Hub *hub);
 ErrCode hub_fed_prepare(Hub *hub);  // Validates the peers; creates/marks the shared channels.
 // Pending outbound connects: appended to fds like the admin listener.
-nfds_t hub_fed_poll_fds(const Hub *hub, struct pollfd *fds);
-void hub_fed_on_poll(Hub *hub, const struct pollfd *fds, nfds_t count);
+size_t hub_fed_poll_fds(const Hub *hub, PlatPollFd *fds);
+void hub_fed_on_poll(Hub *hub, const PlatPollFd *fds, size_t count);
 // Starts connects that are due; the soonest redial time (INT64_MAX: none).
 void hub_fed_tick(Hub *hub, int64_t now_ms);
 int64_t hub_fed_next_deadline(const Hub *hub);

@@ -111,12 +111,12 @@ static void test_bidi_classes(void) {
 
 static void test_sanitize_strips_bidi_controls(void) {
     // "Trojan Source"-style: an RLO makes "txt.exe" look like "exe.txt".
-    const char *spoof = "invoice‮txt.exe";
+    const char *spoof = "invoice" "\xE2\x80\xAE" "txt.exe";
     char out[64];
     size_t n = unicode_sanitize(str_from_cstr(spoof), out, sizeof(out));
     CHECK(n == strlen("invoicetxt.exe") && memcmp(out, "invoicetxt.exe", n) == 0);
     CHECK(unicode_needs_sanitize(str_from_cstr(spoof)));
-    const char *isolates = "⁦a⁧b⁨c⁩‎‏؜";
+    const char *isolates = "\xE2\x81\xA6" "a" "\xE2\x81\xA7" "b" "\xE2\x81\xA8" "c" "\xE2\x81\xA9" "\xE2\x80\x8E" "\xE2\x80\x8F" "\xD8\x9C";
     n = unicode_sanitize(str_from_cstr(isolates), out, sizeof(out));
     CHECK(n == 3 && memcmp(out, "abc", 3) == 0);
     CHECK(!unicode_needs_sanitize(str_from_cstr("plain שלום text")));

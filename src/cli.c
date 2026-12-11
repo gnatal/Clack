@@ -7,6 +7,9 @@
 #include <string.h>
 
 #include "core/log.h"
+#include "platform/plat_fs.h"
+#include "platform/plat_paths.h"
+#include "platform/plat_url_scheme.h"
 #include "ui/account_file.h"
 
 #define CLI_DEFAULT_HOST "127.0.0.1"
@@ -42,6 +45,9 @@ static void cli_print_usage(const char *program) {
             "  --open <clack://...> Open a message permalink in a workspace already set up\n"
             "                       here (a bare clack:// argument works too; never connects\n"
             "                       to a new hub)\n"
+            "  --register-url-handler\n"
+            "                       Make this program open clack:// links for this user\n"
+            "                       (Windows registry / Linux .desktop file) and exit\n"
             "  --help               Show this help\n",
             program);
 }
@@ -152,12 +158,49 @@ static bool cli_apply_switch(const char *flag, AppConfig *config) {
     return false;
 }
 
+// Part 17: how the OS launches us for a clicked clack:// link. Exactly one
+// argument follows. A link that broke out of the registry's or .desktop
+// file's quotes shows up as extra arguments, and is refused whole rather
+// than letting it set --data-dir, --font, --server or any other option.
+// With no link at all (an app-menu launch, where the .desktop %u expands to
+// nothing) it starts normally with the default options.
+static CliResult cli_parse_url_handler(int argc, char **argv, AppConfig *config) {
+    if (argc == 2) {
+        return CLI_RUN;
+    }
+    if (argc != 3 || !permalink_has_scheme(str_from_cstr(argv[2]))) {
+        fprintf(stderr, "%s takes exactly one clack:// link\n", PLAT_URL_HANDLER_FLAG);
+        return CLI_EXIT_ERROR;
+    }
+    cli_take_link(argv[2], config);
+    return CLI_RUN;
+}
+
+static CliResult cli_register_url_handler(void) {
+    ErrCode err = plat_url_scheme_register();
+    if (err == ERR_OK) {
+        fprintf(stderr, "clack:// links now open in this copy of Clack.\n");
+        return CLI_EXIT_OK;
+    }
+    fprintf(stderr, "could not register the clack:// handler: %s%s\n", err_str(err),
+            (err == ERR_UNAVAILABLE) ? " (on macOS the app bundle registers it)" : "");
+    return CLI_EXIT_ERROR;
+}
+
 CliResult cli_parse(int argc, char **argv, AppConfig *out_config) {
     AppConfig config = {0};
     config.use_keychain = true;
     memcpy(config.server_host, CLI_DEFAULT_HOST, sizeof(CLI_DEFAULT_HOST));
     config.server_port = CLI_DEFAULT_PORT;
     const char *program = (argc > 0) ? argv[0] : "clack";
+    if (argc >= 2 && strcmp(argv[1], PLAT_URL_HANDLER_FLAG) == 0) {
+        CliResult result = cli_parse_url_handler(argc, argv, &config);
+        *out_config = config;
+        return result;
+    }
+    if (argc == 2 && strcmp(argv[1], "--register-url-handler") == 0) {
+        return cli_register_url_handler();
+    }
     // Options come in "--flag value" pairs, except the switches above.
     int i = 1;
     while (i < argc) {
@@ -210,22 +253,25 @@ static void cli_recall_account(AppConfig *config) {
     config->server_port = ref.port;
 }
 
+// The per-user data directory (platform/plat_paths.h: the same place
+// SDL_GetPrefPath("clack", "clack") used, on every OS). It holds the
+// encrypted history databases and the remembered account, so it is made
+// owner-only (0700) on macOS and Linux.
 static ErrCode cli_resolve_data_dir(AppConfig *config) {
     if (config->data_dir[0] != '\0') {
-        // --data-dir: created (with parents) if missing, as SDL_GetPrefPath does.
+        // --data-dir: created (with parents) if missing.
         if (!SDL_CreateDirectory(config->data_dir)) {
             LOG_ERROR("cannot create data directory %s: %s", config->data_dir, SDL_GetError());
             return ERR_IO;
         }
+        plat_chmod_private_dir(config->data_dir);
         return ERR_OK;
     }
-    char *dir = SDL_GetPrefPath("clack", "clack");
-    if (dir == NULL) {
-        return ERR_IO;
+    ErrCode err = plat_user_dir(PLAT_DIR_DATA, "clack/clack", config->data_dir, sizeof(config->data_dir));
+    if (err != ERR_OK) {
+        LOG_ERROR("cannot find or create the user data directory: %s", err_str(err));
     }
-    int n = snprintf(config->data_dir, sizeof(config->data_dir), "%s", dir);
-    SDL_free(dir);
-    return (n <= 0 || (size_t)n >= sizeof(config->data_dir)) ? ERR_BUFFER_TOO_SMALL : ERR_OK;
+    return err;
 }
 
 ErrCode cli_resolve_paths(AppConfig *config) {

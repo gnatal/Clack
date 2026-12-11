@@ -30,7 +30,9 @@ void dir_destroy(Directory *dir) {
 }
 
 static void dir_copy_name(char out[PROTO_MAX_NAME_BYTES + 1], StrSlice name) {
-    memcpy(out, name.ptr, name.len);
+    if (name.len > 0) {
+        memcpy(out, name.ptr, name.len);
+    }
     out[name.len] = '\0';
 }
 
@@ -62,13 +64,18 @@ static bool dir_copy_text(char *out, size_t cap, StrSlice text) {
     if (text.len >= cap) {
         return false;
     }
-    memcpy(out, text.ptr, text.len);
+    if (text.len > 0) {
+        memcpy(out, text.ptr, text.len);  // An empty slice may carry a NULL ptr.
+    }
     out[text.len] = '\0';
     return true;
 }
 
 static bool dir_text_equals(const char *held, StrSlice text) {
-    return strlen(held) == text.len && memcmp(held, text.ptr, text.len) == 0;
+    if (strlen(held) != text.len) {
+        return false;
+    }
+    return text.len == 0 || memcmp(held, text.ptr, text.len) == 0;  // ptr may be NULL when empty.
 }
 
 ErrCode dir_set_profile(Directory *dir, const DirProfile *profile, uint32_t *out_change) {

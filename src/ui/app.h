@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "core/attachment.h"
+#include "core/compat.h"
 #include "core/emoji_data.h"
 #include "core/err.h"
 #include "core/profile.h"
@@ -986,7 +987,7 @@ bool app_modal_field_is_secret(const AppState *state, uint32_t field);
 uint32_t app_modal_field_count(const AppState *state);
 
 // Shared by app.c and app_input.c.
-__attribute__((format(printf, 2, 3)))
+CLACK_PRINTF(2, 3)
 void app_notice(AppState *state, const char *fmt, ...);
 void app_switch_channel(AppState *state, uint64_t channel_id);
 // Opens a channel scrolled to one message (a search result, Part 10).

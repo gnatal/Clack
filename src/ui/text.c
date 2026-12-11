@@ -14,6 +14,12 @@ static const char *const FONT_CANDIDATES[] = {
     "/System/Library/Fonts/Helvetica.ttc",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    // Noto-only Linux installs (Debian/Ubuntu, Arch, Fedora layouts).
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     "C:/Windows/Fonts/segoeui.ttf",
 };
 
@@ -21,6 +27,9 @@ static const char *const FONT_CANDIDATES[] = {
 static const char *const FALLBACK_CANDIDATES[] = {
     "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+    "C:/Windows/Fonts/seguisym.ttf",  // Segoe UI Symbol: arrows, math, dingbats.
 };
 
 // Monospace font for inline code and fenced code blocks (Part 12).
@@ -30,6 +39,11 @@ static const char *const MONO_CANDIDATES[] = {
     "/System/Library/Fonts/Monaco.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
+    "/usr/share/fonts/liberation-mono/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
     "C:/Windows/Fonts/consola.ttf",
 };
 

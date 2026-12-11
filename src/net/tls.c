@@ -10,11 +10,12 @@
 
 #ifdef CLACK_HAVE_OPENSSL
 
-#include <arpa/inet.h>
 #include <limits.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
+
+#include "platform/plat_net.h"
 
 struct TlsContext {
     SSL_CTX *ctx;
@@ -25,6 +26,18 @@ struct TlsConn {
     SSL *ssl;
     bool wants_write;
 };
+
+bool tls_use_system_roots(struct ssl_ctx_st *ssl_ctx) {
+    if (ssl_ctx == NULL) {
+        return false;
+    }
+    bool is_ok = SSL_CTX_set_default_verify_paths(ssl_ctx) == 1;
+#if defined(_WIN32) && OPENSSL_VERSION_NUMBER >= 0x30200000L
+    // OpenSSL 3.2+ reads the Windows "ROOT" store through this URI.
+    is_ok = SSL_CTX_load_verify_store(ssl_ctx, "org.openssl.winstore:") == 1 || is_ok;
+#endif
+    return is_ok;
+}
 
 bool tls_is_supported(void) {
     return true;
@@ -100,7 +113,7 @@ ErrCode tls_client_context_create(const char *ca_file_or_null, TlsContext **out_
     if (err == ERR_OK) {
         int rc = (ca_file_or_null != NULL && ca_file_or_null[0] != '\0')
                      ? SSL_CTX_load_verify_locations(tc->ctx, ca_file_or_null, NULL)
-                     : SSL_CTX_set_default_verify_paths(tc->ctx);
+                     : (tls_use_system_roots(tc->ctx) ? 1 : 0);
         if (rc != 1) {
             tls_log_errors("loading trusted certificates");
             err = ERR_CONFIG;
@@ -259,6 +272,11 @@ ErrCode tls_conn_handshake(TlsConn *conn) {
 #else  // !CLACK_HAVE_OPENSSL
 
 bool tls_is_supported(void) {
+    return false;
+}
+
+bool tls_use_system_roots(struct ssl_ctx_st *ssl_ctx) {
+    (void)ssl_ctx;
     return false;
 }
 

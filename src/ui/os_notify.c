@@ -5,25 +5,25 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__APPLE__) || defined(__linux__)
-#include <spawn.h>
-#include <sys/wait.h>
-#define OS_NOTIFY_HAS_SPAWN 1
-extern char **environ;
-#endif
-
 #if defined(__APPLE__)
-#include <ApplicationServices/ApplicationServices.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#include <shellapi.h>
 #endif
 
 #include "core/log.h"
+#include "platform/plat_idle.h"
+#include "platform/plat_proc.h"
+#include "ui/notify_rules.h"
 
 #define OS_NOTIFY_MAX_CHILDREN   4
-#define OS_NOTIFY_TITLE_BYTES    96u
-#define OS_NOTIFY_BODY_BYTES     240u
 #define OS_NOTIFY_MIN_GAP_MS     1000u
+// Windows: the banner's notification-area icon is removed this long after
+// the last banner (the toast stays in the Action Center).
+#define OS_NOTIFY_WIN_ICON_MS    10000u
+#define OS_NOTIFY_WIN_ICON_ID    0xC1ACu
 #define OS_NOTIFY_SOUND_RATE     48000
 #define OS_NOTIFY_SOUND_SAMPLES  (OS_NOTIFY_SOUND_RATE / 4)  // 250 ms.
 
@@ -38,64 +38,98 @@ struct OsNotify {
     void *wake_userdata;
     uint64_t last_banner_ms;
     uint32_t badge;
-#ifdef OS_NOTIFY_HAS_SPAWN
-    pid_t children[OS_NOTIFY_MAX_CHILDREN];
-#endif
+    PlatChild children[OS_NOTIFY_MAX_CHILDREN];  // macOS / Linux banner helpers.
+    bool has_win_icon;                            // Windows banner icon is shown.
 };
 
 // ===========================================================================
-// Text cleanup
+// Helper processes (macOS, Linux)
 // ===========================================================================
 
-// Copies printable UTF-8, at most cap-1 bytes on a character boundary. A
-// leading '-' becomes U+2010 so the helper never reads it as an option.
-static void os_notify_clean(StrSlice in, char *out, size_t cap) {
-    size_t n = 0;
-    if (in.len > 0 && in.ptr[0] == '-' && cap > 4) {
-        memcpy(out, "\xE2\x80\x90", 3);
-        n = 3;
-        in = str_make(in.ptr + 1, in.len - 1);
-    }
-    size_t limit = utf8_is_valid(in.ptr, in.len) ? utf8_floor_boundary(in.ptr, in.len, cap - 1u - n) : 0;
-    for (size_t i = 0; i < limit && n + 1 < cap; i++) {
-        unsigned char c = (unsigned char)in.ptr[i];
-        if (c == '\n' || c == '\t') {
-            out[n++] = ' ';
-        } else if (c >= 0x20u && c != 0x7Fu) {
-            out[n++] = (char)c;
-        }
-    }
-    out[n] = '\0';
-}
-
-// ===========================================================================
-// Helper processes
-// ===========================================================================
-
-#ifdef OS_NOTIFY_HAS_SPAWN
 static void os_notify_reap(OsNotify *n) {
     for (int i = 0; i < OS_NOTIFY_MAX_CHILDREN; i++) {
-        if (n->children[i] > 0 && waitpid(n->children[i], NULL, WNOHANG) != 0) {
-            n->children[i] = 0;  // Exited (or already reaped).
-        }
+        (void)plat_child_reap(&n->children[i]);
     }
 }
 
-static void os_notify_spawn(OsNotify *n, char *const argv[]) {
+#if !defined(_WIN32)
+// argv goes to the helper as-is through posix_spawnp: no shell ever parses
+// it, so message text can never become a command.
+static void os_notify_spawn(OsNotify *n, const char *const argv[]) {
     os_notify_reap(n);
-    int slot = -1;
-    for (int i = 0; i < OS_NOTIFY_MAX_CHILDREN && slot < 0; i++) {
-        if (n->children[i] == 0) {
-            slot = i;
+    for (int i = 0; i < OS_NOTIFY_MAX_CHILDREN; i++) {
+        if (n->children[i].pid == 0) {
+            (void)plat_spawn(argv, &n->children[i]);  // Helper missing: no banner.
+            return;
         }
     }
-    if (slot < 0) {
-        return;  // Helpers still running: drop this banner rather than pile up.
+    // Helpers still running: drop this banner rather than pile up.
+}
+#endif
+
+// ===========================================================================
+// Windows banners: a notification-area balloon, shown by Windows 10/11 as a
+// toast. Plain Win32 (Shell_NotifyIconW): no helper process, no COM.
+// ===========================================================================
+
+#if defined(_WIN32)
+// UTF-8 -> UTF-16 into a fixed field, cut to fit without splitting a
+// surrogate pair. The input is already cleaned (valid UTF-8, no controls).
+static void os_notify_widen(const char *utf8, wchar_t *out, int cap) {
+    wchar_t wide[NOTIFY_BANNER_BODY_BYTES];
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide, (int)(sizeof(wide) / sizeof(wide[0])));
+    if (n <= 0) {
+        out[0] = L'\0';
+        return;
     }
-    pid_t pid = 0;
-    if (posix_spawnp(&pid, argv[0], NULL, NULL, argv, environ) == 0) {
-        n->children[slot] = pid;
+    int len = (n - 1 < cap - 1) ? n - 1 : cap - 1;
+    if (len > 0 && wide[len - 1] >= 0xD800 && wide[len - 1] <= 0xDBFF) {
+        len--;  // A lone high surrogate.
     }
+    memcpy(out, wide, (size_t)len * sizeof(wchar_t));
+    out[len] = L'\0';
+}
+
+static bool os_notify_win_icon(OsNotify *n, DWORD message, NOTIFYICONDATAW *nid) {
+    SDL_PropertiesID props = (n->window != NULL) ? SDL_GetWindowProperties(n->window) : 0;
+    HWND hwnd = (HWND)SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+    if (hwnd == NULL) {
+        return false;
+    }
+    nid->cbSize = sizeof(*nid);
+    nid->hWnd = hwnd;
+    nid->uID = OS_NOTIFY_WIN_ICON_ID;
+    return Shell_NotifyIconW(message, nid) != FALSE;
+}
+
+static void os_notify_win_banner(OsNotify *n, const char *title, const char *body) {
+    NOTIFYICONDATAW nid;
+    memset(&nid, 0, sizeof(nid));
+    nid.uFlags = NIF_INFO | NIF_ICON | NIF_TIP;
+    // The executable's own icon (resource 1) when it has one.
+    nid.hIcon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1));
+    if (nid.hIcon == NULL) {
+        nid.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    }
+    wcscpy_s(nid.szTip, sizeof(nid.szTip) / sizeof(nid.szTip[0]), L"Clack");
+    os_notify_widen(title, nid.szInfoTitle, (int)(sizeof(nid.szInfoTitle) / sizeof(nid.szInfoTitle[0])));
+    os_notify_widen(body, nid.szInfo, (int)(sizeof(nid.szInfo) / sizeof(nid.szInfo[0])));
+    nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;  // Clack plays its own chime.
+    if (n->has_win_icon) {
+        n->has_win_icon = os_notify_win_icon(n, NIM_MODIFY, &nid);
+    } else {
+        n->has_win_icon = os_notify_win_icon(n, NIM_ADD, &nid);
+    }
+}
+
+static void os_notify_win_remove_icon(OsNotify *n) {
+    if (!n->has_win_icon) {
+        return;
+    }
+    NOTIFYICONDATAW nid;
+    memset(&nid, 0, sizeof(nid));
+    (void)os_notify_win_icon(n, NIM_DELETE, &nid);
+    n->has_win_icon = false;
 }
 #endif
 
@@ -103,17 +137,16 @@ static void os_notify_show_banner(OsNotify *n, const char *title, const char *bo
 #if defined(__APPLE__)
     // The script reads its text from argv: nothing typed by anyone is ever
     // parsed as AppleScript.
-    char *argv[] = {"osascript", "-e", "on run argv", "-e",
-                    "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run",
-                    (char *)title, (char *)body, NULL};
+    const char *argv[] = {"osascript", "-e", "on run argv", "-e",
+                          "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run",
+                          title, body, NULL};
     os_notify_spawn(n, argv);
-#elif defined(__linux__)
-    char *argv[] = {"notify-send", "--app-name=Clack", "--", (char *)title, (char *)body, NULL};
-    os_notify_spawn(n, argv);
+#elif defined(_WIN32)
+    os_notify_win_banner(n, title, body);
 #else
-    (void)n;
-    (void)title;
-    (void)body;
+    // libnotify's helper; "--" ends its options, so text is never a flag.
+    const char *argv[] = {"notify-send", "--app-name=Clack", "--", title, body, NULL};
+    os_notify_spawn(n, argv);
 #endif
 }
 
@@ -126,10 +159,10 @@ void os_notify_banner(OsNotify *notify, StrSlice title, StrSlice body) {
         return;
     }
     notify->last_banner_ms = now;
-    char clean_title[OS_NOTIFY_TITLE_BYTES];
-    char clean_body[OS_NOTIFY_BODY_BYTES];
-    os_notify_clean(title, clean_title, sizeof(clean_title));
-    os_notify_clean(body, clean_body, sizeof(clean_body));
+    char clean_title[NOTIFY_BANNER_TITLE_BYTES];
+    char clean_body[NOTIFY_BANNER_BODY_BYTES];
+    notify_clean_banner_text(title, clean_title, sizeof(clean_title));
+    notify_clean_banner_text(body, clean_body, sizeof(clean_body));
     if (clean_title[0] == '\0') {
         snprintf(clean_title, sizeof(clean_title), "Clack");
     }
@@ -318,8 +351,11 @@ OsNotifyAction os_notify_poll(OsNotify *notify) {
     if (notify == NULL) {
         return OS_NOTIFY_ACTION_NONE;
     }
-#ifdef OS_NOTIFY_HAS_SPAWN
     os_notify_reap(notify);
+#if defined(_WIN32)
+    if (notify->has_win_icon && SDL_GetTicks() - notify->last_banner_ms >= OS_NOTIFY_WIN_ICON_MS) {
+        os_notify_win_remove_icon(notify);
+    }
 #endif
     OsNotifyAction action = notify->pending_action;
     notify->pending_action = OS_NOTIFY_ACTION_NONE;
@@ -327,15 +363,7 @@ OsNotifyAction os_notify_poll(OsNotify *notify) {
 }
 
 int64_t os_notify_system_idle_ms(void) {
-#if defined(__APPLE__)
-    double seconds = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGAnyInputEventType);
-    if (!(seconds >= 0.0) || seconds > 1.0e9) {
-        return -1;
-    }
-    return (int64_t)(seconds * 1000.0);
-#else
-    return -1;
-#endif
+    return plat_idle_ms();
 }
 
 ErrCode os_notify_create(SDL_Window *window, OsNotifyWakeFn wake_fn, void *wake_userdata, OsNotify **out) {
@@ -373,9 +401,10 @@ void os_notify_destroy(OsNotify **notify) {
     if (n->has_audio) {
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
     }
-#ifdef OS_NOTIFY_HAS_SPAWN
-    os_notify_reap(n);
+#if defined(_WIN32)
+    os_notify_win_remove_icon(n);
 #endif
+    os_notify_reap(n);
     free(n);
     *notify = NULL;
 }

@@ -1,16 +1,14 @@
 #include "media/cache.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "core/bigbuf.h"
 #include "core/log.h"
 #include "crypto/crypto.h"
+#include "platform/plat_fs.h"
 
 _Static_assert(ATTACH_SHA256_BYTES == CRYPTO_SHA256_BYTES, "digest size mismatch");
 
@@ -27,7 +25,7 @@ struct MediaCache {
 static ErrCode cache_write_all(int fd, const uint8_t *data, size_t len) {
     size_t done = 0;
     while (done < len) {
-        ssize_t n = write(fd, &data[done], len - done);
+        ssize_t n = plat_write(fd, &data[done], len - done);
         if (n < 0 && errno == EINTR) {
             continue;
         }
@@ -42,7 +40,7 @@ static ErrCode cache_write_all(int fd, const uint8_t *data, size_t len) {
 static ErrCode cache_read_all(int fd, uint8_t *out, size_t len) {
     size_t done = 0;
     while (done < len) {
-        ssize_t n = read(fd, &out[done], len - done);
+        ssize_t n = plat_read(fd, &out[done], len - done);
         if (n < 0 && errno == EINTR) {
             continue;
         }
@@ -56,8 +54,8 @@ static ErrCode cache_read_all(int fd, uint8_t *out, size_t len) {
 
 // Reads an already opened regular file of at most max_bytes.
 static ErrCode cache_read_fd(int fd, uint64_t max_bytes, uint8_t **out_bytes, size_t *out_len) {
-    struct stat st = {0};
-    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) {
+    PlatStat st = {0};
+    if (plat_fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) {
         return ERR_IO;
     }
     if (st.st_size <= 0) {
@@ -94,15 +92,15 @@ ErrCode media_cache_open(const char *dir, MediaCache **out_cache) {
         MEDIA_CACHE_PATH_BYTES) {
         return ERR_BUFFER_TOO_SMALL;
     }
-    if (mkdir(dir, S_IRWXU) < 0 && errno != EEXIST) {
+    if (plat_mkdir_private(dir) < 0 && errno != EEXIST) {
         LOG_ERROR("could not create the media cache directory (errno %d)", errno);
         return ERR_IO;
     }
-    struct stat st = {0};
-    if (stat(dir, &st) < 0 || !S_ISDIR(st.st_mode)) {
+    PlatStat st = {0};
+    if (plat_stat(dir, &st) < 0 || !S_ISDIR(st.st_mode)) {
         return ERR_IO;
     }
-    chmod(dir, S_IRWXU);
+    plat_chmod_private_dir(dir);
     MediaCache *cache = calloc(1, sizeof(*cache));
     if (cache == NULL) {
         return ERR_OUT_OF_MEMORY;
@@ -136,8 +134,8 @@ bool media_cache_has(const MediaCache *cache, const uint8_t sha256[ATTACH_SHA256
     if (media_cache_path(cache, sha256, path) != ERR_OK) {
         return false;
     }
-    struct stat st = {0};
-    return lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 &&
+    PlatStat st = {0};
+    return plat_lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 &&
            (uint64_t)st.st_size == size;
 }
 
@@ -161,19 +159,20 @@ ErrCode media_cache_put_trusted(MediaCache *cache, const uint8_t sha256[ATTACH_S
     if (n <= 0 || (size_t)n >= sizeof(tmp_path)) {
         return ERR_BUFFER_TOO_SMALL;
     }
-    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR);
+    int fd = plat_open(tmp_path, O_WRONLY | O_CREAT | O_EXCL | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC,
+                       PLAT_MODE_PRIVATE_FILE);
     if (fd < 0) {
         return ERR_IO;
     }
     err = cache_write_all(fd, bytes.ptr, bytes.len);
-    if (close(fd) < 0 && err == ERR_OK) {
+    if (plat_close(fd) < 0 && err == ERR_OK) {
         err = ERR_IO;
     }
-    if (err == ERR_OK && rename(tmp_path, final_path) < 0) {
+    if (err == ERR_OK && plat_rename(tmp_path, final_path) < 0) {
         err = ERR_IO;
     }
     if (err != ERR_OK) {
-        unlink(tmp_path);
+        plat_unlink(tmp_path);
     }
     return err;
 }
@@ -201,12 +200,12 @@ ErrCode media_cache_read(const MediaCache *cache, const uint8_t sha256[ATTACH_SH
     if (err != ERR_OK) {
         return err;
     }
-    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    int fd = plat_open(path, O_RDONLY | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC, 0);
     if (fd < 0) {
         return ERR_NOT_FOUND;
     }
     err = cache_read_fd(fd, max_bytes, out_bytes, out_len);
-    close(fd);
+    plat_close(fd);
     return err;
 }
 
@@ -223,13 +222,14 @@ ErrCode media_cache_export(const MediaCache *cache, const uint8_t sha256[ATTACH_
     }
     // The user chose this path in a save dialog (which asks before replacing
     // a file). Never follow a symlink planted at that name.
-    int fd = open(dest_path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    int fd = plat_open(dest_path, O_WRONLY | O_CREAT | O_TRUNC | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC,
+                       PLAT_MODE_PUBLIC_FILE);
     if (fd < 0) {
         bigbuf_free(bytes);
         return ERR_IO;
     }
     err = cache_write_all(fd, bytes, len);
-    if (close(fd) < 0 && err == ERR_OK) {
+    if (plat_close(fd) < 0 && err == ERR_OK) {
         err = ERR_IO;
     }
     bigbuf_free(bytes);
@@ -241,11 +241,11 @@ ErrCode media_read_file(const char *path, uint64_t max_bytes, uint8_t **out_byte
         return ERR_INVALID_ARG;
     }
     // O_NONBLOCK: opening a FIFO the user picked must not hang the worker.
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    int fd = plat_open(path, O_RDONLY | PLAT_O_CLOEXEC | PLAT_O_NONBLOCK, 0);
     if (fd < 0) {
         return ERR_NOT_FOUND;
     }
     ErrCode err = cache_read_fd(fd, max_bytes, out_bytes, out_len);
-    close(fd);
+    plat_close(fd);
     return err;
 }

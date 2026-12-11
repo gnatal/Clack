@@ -46,7 +46,7 @@
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <p class="pill">Open Source (MIT) · $0 per seat · C11 + SDL3 · Part 16 done · macOS</p>
+        <p class="pill">Open Source (MIT) · $0 per seat · C11 + SDL3 · Part 17 done · macOS · Linux · Windows</p>
         <h1>Chat is not a $5,000-a-year problem.</h1>
         <p class="lede">
           Stop paying <strong>$8.75 a month, per human</strong>, so your team can send each other text.
@@ -536,7 +536,8 @@
             <h3>Accounts and sign-in</h3>
             <p>
               A welcome screen to sign in, create an account or reset a password. The hub hashes passwords
-              with Argon2id. The signed session token is kept in the macOS Keychain and renewed as you use it,
+              with Argon2id. The signed session token is kept in the OS keychain (macOS Keychain, Windows Credential Manager or
+              the Linux Secret Service) and renewed as you use it,
               so later starts open straight into your chats. Repeated wrong passwords lock the account for a
               growing delay.
             </p>
@@ -832,12 +833,22 @@
               Bookmarks bar, E2EE Canvases and Lists, scoped guest accounts, and signed hub-to-hub federation for
               shared channels.</p>
           </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 17 · Linux &amp; Windows desktop support</h3>
+            <p>Linux (Wayland &amp; X11, x86_64 and arm64) and Windows (x86_64) builds behind a small platform
+              layer, Windows Credential Manager and Linux Secret Service keychains with a memory-only fallback,
+              Windows banners and idle detection, <code>clack://</code> link registration, a 3-OS GitHub Actions
+              CI matrix, and <code>.dmg</code>, <code>.deb</code>, AppImage, <code>.zip</code> and installer
+              packages.</p>
+          </li>
           <li class="step step--next">
             <span class="step__tag">Next</span>
-            <h3>Part 17 · Linux &amp; Windows desktop support</h3>
-            <p>Native Linux (Wayland &amp; X11) and Windows (x86_64, D3D11) builds, Windows Credential Manager and
-              Linux <code>libsecret</code> keychains, Windows toast notifications, tray &amp; idle detection,
-              <code>clack://</code> deep links, and a 3-OS GitHub Actions CI matrix with release packages.</p>
+            <h3>Part 18 · Quick switcher, power search &amp; rich files</h3>
+            <p>A <kbd>Cmd/Ctrl+K</kbd> quick switcher, history navigation and pop-out windows, structured search
+              (<code>from:</code>, <code>in:</code>, <code>before:</code>, <code>has:</code>), and full files and
+              media parity: multi-file messages, clipboard paste, voice and video clips, PDF previews and
+              resumable uploads.</p>
           </li>
         </ol>
 
@@ -868,16 +879,35 @@
       <div class="wrap">
         <h2>Self-host &amp; build</h2>
         <p class="section-lede">
-          Developed on macOS with Homebrew. Clay, the layout library, is vendored. Everything else is one
-          <code>brew install</code> away.
+          Builds on macOS, Linux and Windows from one C11 code base. Clay, the layout library, is vendored;
+          everything else comes from your package manager. Tagged
+          <a href="https://github.com/gnatal/Clack/releases">releases</a> include a <code>.dmg</code>, a
+          <code>.deb</code> and AppImage, and a Windows <code>.zip</code> and installer.
         </p>
         <div class="code">
-          <p class="code__label">Install dependencies and build</p>
-<pre><code>brew install cmake pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus
+          <p class="code__label">Install dependencies</p>
+<pre><code># macOS
+brew install cmake ninja pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus openssl@3
 
-git clone https://github.com/gnatal/Clack.git &amp;&amp; cd Clack
-cmake --preset release
-cmake --build --preset release</code></pre>
+# Debian 13 / Ubuntu 25.04+
+sudo apt install build-essential cmake ninja-build pkg-config libsdl3-dev libsdl3-ttf-dev \
+  libsqlite3-dev libsodium-dev libssl-dev libopus-dev libavcodec-dev libavformat-dev \
+  libavutil-dev libswscale-dev libswresample-dev libsecret-1-dev fonts-noto-color-emoji
+
+# Arch Linux
+sudo pacman -S --needed base-devel cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium \
+  openssl opus ffmpeg libsecret noto-fonts noto-fonts-emoji
+
+# Windows: MSYS2 UCRT64 shell
+pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,sdl3,sdl3-ttf,sqlite3,libsodium,ffmpeg,opus,openssl}</code></pre>
+        </div>
+        <div class="code">
+          <p class="code__label">Build</p>
+<pre><code>git clone https://github.com/gnatal/Clack.git &amp;&amp; cd Clack
+cmake --preset release            # or linux-release / windows-release
+cmake --build --preset release
+
+./build/release/clack --register-url-handler   # Linux &amp; Windows: open clack:// links</code></pre>
         </div>
         <div class="code">
           <p class="code__label">Start a hub and two users (three terminals)</p>
@@ -925,6 +955,7 @@ docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
       <p>Clack is a work in progress. Expect rough edges.</p>
       <nav aria-label="Documentation">
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/architecture.md">Architecture</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/building_cross_platform.md">Building on macOS, Linux &amp; Windows</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/text_rendering.md">Text rendering</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/media_pipeline.md">Media pipeline</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/auth_and_profiles.md">Accounts and profiles</a>

@@ -84,7 +84,7 @@ Try the interactive preset switcher on the **[project website](https://gnatal.gi
 
 ## What Works Today
 
-**Status:** **Part 16 is complete (`PROTO_VERSION = 15`).** Clack is already a daily-driver native chat stack with zero-knowledge E2EE:
+**Status:** **Part 17 is complete (`PROTO_VERSION = 15`).** Clack targets **macOS, Linux and Windows**, with a CI build and test job for each. It is already a daily-driver native chat stack with zero-knowledge E2EE:
 
 - **Channels, Workspace Structure & Federation:** Public & private channels with a channel browser and one-click join, topics, descriptions, rename, read-only archive, and delete. Group DMs (3–9 people) convertible to private channels. Encrypted custom sidebar sections, starred channels, *All Unreads* filter, and A–Z / recent sorting synced across devices. **Bookmarks bar**, **E2EE Canvases** (CRDT markdown docs), **E2EE Lists** (typed tables with sort, filter, and row comments), scoped **guest accounts**, and signed **hub-to-hub federation** for shared channels.
 - **Messaging Core & Productivity:** E2EE **threads** with side panel and **Threads** inbox, author-authenticated edit & delete tombstones, multi-line composer with Markdown & VS Code syntax-highlighted code blocks, clickable links with opt-in unfurling, **Pinned messages**, **Later** bookmarks, `/remind` **reminders**, **Scheduled messages**, forward & inline quote, collapsible **Code/Text Snippets**, opt-in translation, typing indicators, opt-in read receipts, `clack://` permalinks, persistent drafts, and an offline compose queue.
@@ -94,8 +94,9 @@ Try the interactive preset switcher on the **[project website](https://gnatal.gi
 - **Production Self-Hosting & Multi-Workspace:** One 258 KB C binary (`clack_server`) with TOML config, `SIGHUP` reload, native TLS 1.3 & IPv6 dual-stack, `/healthz`, Prometheus `/metrics`, invite-only registration (`clack://invite/…`), hot verified backups, Docker Compose + Caddy & `systemd` packaging, rolling `mmap` segment logs with CRC-32 crash recovery, and up to **9 simultaneous workspaces** in one window (`Cmd/Ctrl+1`–`9`).
 
 <details>
-<summary><strong>Part-by-part history &amp; protocol documentation (Parts 1–16)</strong></summary>
+<summary><strong>Part-by-part history &amp; protocol documentation (Parts 1–17)</strong></summary>
 
+- **Part 17:** Linux (Wayland/X11, x86_64 & arm64) and Windows (x86_64) builds behind a small `src/platform/` layer, Secret Service & Windows Credential Manager keychains, Windows banners & idle detection, `clack://` registration on Linux & Windows, 3-OS GitHub Actions CI, `.dmg`/`.deb`/`.AppImage`/`.zip`/installer artifacts — [`documentation/building_cross_platform.md`](documentation/building_cross_platform.md)
 - **Part 16 (`protocol_v15`):** Public/private channels, browser, topics, archive/delete, group DMs, encrypted sidebar sections & stars, Bookmarks bar, E2EE Canvases & Lists, guests, hub-to-hub federation — [`documentation/protocol_v15.md`](documentation/protocol_v15.md)
 - **Part 15 (`protocol_v14`):** Client-side `@mentions`, `@groups`, Activity view, native notifications, tray/Dock badge, DND, keyword alerts, Away/expiring emoji status, rich profile cards, password change/delete account, TOTP 2FA, SAS multi-device linking & recovery-key backup — [`documentation/protocol_v14.md`](documentation/protocol_v14.md), [`documentation/notifications.md`](documentation/notifications.md)
 - **Part 14 (`protocol_v13`):** Pinned messages, Later bookmarks, `/remind` reminders, Scheduled messages, forward/quote, snippets, opt-in translation, Mark Unread / All Unreads, typing indicators, opt-in read receipts, `clack://` permalinks — [`documentation/protocol_v13.md`](documentation/protocol_v13.md)
@@ -116,11 +117,39 @@ Try the interactive preset switcher on the **[project website](https://gnatal.gi
 
 ## Build and Run
 
-### Dependencies (macOS / Homebrew)
+Prebuilt packages for every OS are attached to each tagged [release](https://github.com/gnatal/Clack/releases). To build from source:
+
+### Dependencies
+
+**macOS (Homebrew)**
 
 ```sh
-brew install cmake pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus
+brew install cmake ninja pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus openssl@3
 ```
+
+**Debian 13 / Ubuntu 25.04+ (apt)**
+
+```sh
+sudo apt install build-essential cmake ninja-build pkg-config \
+    libsdl3-dev libsdl3-ttf-dev libsqlite3-dev libsodium-dev libssl-dev \
+    libopus-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+    libswresample-dev libsecret-1-dev fonts-noto-core fonts-noto-color-emoji
+```
+
+**Arch Linux (pacman)**
+
+```sh
+sudo pacman -S --needed base-devel cmake ninja pkgconf sdl3 sdl3_ttf sqlite \
+    libsodium openssl opus ffmpeg libsecret noto-fonts noto-fonts-emoji
+```
+
+**Windows (MSYS2 UCRT64 shell)**
+
+```sh
+pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,sdl3,sdl3-ttf,sqlite3,libsodium,ffmpeg,opus,openssl}
+```
+
+Fedora, older distributions, MSVC status and packaging are covered in [`documentation/building_cross_platform.md`](documentation/building_cross_platform.md).
 
 Clay v0.14 is vendored in `third_party/clay.h`.
 
@@ -138,6 +167,13 @@ ctest --preset debug
 # Release (optimised, hardening flags, no sanitizers)
 cmake --preset release
 cmake --build --preset release
+
+# Linux: linux-debug / linux-release (fail if libsecret is missing)
+# Windows (MSYS2 UCRT64): windows-debug / windows-release (no sanitizers)
+cmake --preset linux-debug && cmake --build --preset linux-debug && ctest --preset linux-debug
+
+# Linux & Windows: make clack:// links open this build
+./build/linux-debug/clack --register-url-handler
 
 # Leak check (macOS has no LeakSanitizer; use the built-in `leaks` tool)
 for t in build/release/test_*; do leaks --atExit -- "$t" | grep "leaks for"; done
@@ -177,6 +213,41 @@ Or start the pieces by hand in three terminals:
 ```
 
 > **macOS note:** avoid ports 5000 and 7000 (used by AirPlay Receiver).
+
+### Build only the client or only the server
+
+The client and the hub are separate programs. Build just the one a machine needs (works on macOS, Linux, and Windows from the MSYS2 UCRT64 shell):
+
+```sh
+cmake --preset client-release && cmake --build --preset client-release   # -> build/client-release/clack
+cmake --preset server-release && cmake --build --preset server-release   # -> build/server-release/clack_server
+```
+
+### Hub on this machine, client on another (ngrok)
+
+Run the hub here and expose it with an [ngrok](https://ngrok.com) TCP tunnel, then connect from any other machine (for example Windows):
+
+```sh
+# Machine A (the hub). --local: only the ngrok agent can reach it directly.
+mkdir -p ~/clack-hub && cd ~/clack-hub          # the hub keeps its database here
+/path/to/Clack/build/server-release/clack_server --port 7200 --local
+
+# Machine A, second terminal: public TCP tunnel to the hub.
+ngrok tcp 7200
+#   Forwarding  tcp://0.tcp.ngrok.io:12345 -> localhost:7200
+
+# Machine A, third terminal (same directory as the hub): one invite.
+cd ~/clack-hub && /path/to/Clack/build/server-release/clack_server --create-invite
+#   Share as: clack://invite/<host>:7200/55ZGF-7AX3W-F6E5E-0AYQD
+```
+
+On machine B, start `clack` (or `clack.exe`) and paste the invite into the server field, with `<host>:7200` replaced by the ngrok address: `clack://invite/0.tcp.ngrok.io:12345/55ZGF-7AX3W-F6E5E-0AYQD`. Then pick a name and password and **Create an account**. For a quick private test you can skip invites with `--registration open` instead, and type `0.tcp.ngrok.io:12345` as the server.
+
+Notes:
+- Use `ngrok tcp`, not `ngrok http`: Clack speaks its own binary protocol, not HTTP. ngrok asks for a verified account before it opens TCP tunnels.
+- The tunnel is plain TCP, which is fine: messages are end-to-end encrypted, and the client pins the hub's key on first connect (compare the fingerprint in the sign-in dialog with the one `clack_server` logs).
+- The ngrok address changes each time ngrok restarts unless you reserve one. After it changes, edit the server address in the client.
+- Calls will not connect through the tunnel: the call relay uses UDP, and ngrok forwards TCP only. Chat, files and everything else work.
 
 ### Self-host on a $5 VPS (Docker + TLS via Caddy)
 
@@ -284,7 +355,8 @@ Maintenance commands (safe while the hub is running):
 
 ## Known Limitations
 
-- **macOS keychain only:** On other OSes the session token lives in memory and the password is asked on each launch.
+- **Linux without a Secret Service:** On a desktop with no GNOME Keyring/KWallet/KeePassXC (or over SSH), the session stays in memory and the password is asked on each launch. Nothing is written to disk in its place.
+- **Windows:** banners are notification-area balloons (no WinRT toasts or taskbar badge yet), `clack_server` has no `SIGHUP` reload (restart it instead), and MSVC is not supported (MinGW-w64 GCC via MSYS2).
 - **Hub TOFU key:** The hub's Ed25519 identity key is trusted on first use; compare the fingerprint in the sign-in dialog with your hub operator on first connect.
 - **Avatar crop:** Profile pictures are always center-cropped.
 - **Call relay IPv4:** The UDP call relay is IPv4-only (chat works over IPv6).

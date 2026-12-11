@@ -5,7 +5,7 @@
 
 typedef enum {
     CLI_RUN,         // Arguments are valid: start the app.
-    CLI_EXIT_OK,     // --help was printed.
+    CLI_EXIT_OK,     // --help was printed (or --register-url-handler succeeded).
     CLI_EXIT_ERROR,  // Invalid arguments (usage was printed).
 } CliResult;
 

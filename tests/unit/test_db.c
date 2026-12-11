@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -250,7 +251,7 @@ static void test_store_writes_then_pages(void) {
     CHECK(store_request_page(store, 77, 3, DB_PAGE_LATEST, 0, 100, 0) == ERR_OK);
     StorePage *page = NULL;
     for (int i = 0; i < 5000 && !store_poll_page(store, &page); i++) {
-        usleep(1000);
+        test_sleep_us(1000);
     }
     CHECK(page != NULL && page->request_id == 77 && page->count == 100 && !page->has_failed);
     if (page != NULL && page->count == 100) {

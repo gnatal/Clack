@@ -9,15 +9,13 @@
 //     and forwards the end-to-end encrypted MediaCrypto datagram verbatim. The
 //     hub never has call keys and cannot inspect or forge audio/video frames.
 
-#include <arpa/inet.h>
 #include <errno.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "hub_internal.h"
+#include "platform/plat_net.h"
 #include "net/call_wire.h"
 
 #define HUB_UDP_BATCH_MAX 128u
@@ -77,8 +75,8 @@ static void hub_call_clear(HubCall *call) {
 
 static uint32_t hub_conn_observed_ip_be(const HubConn *conn) {
     struct sockaddr_in addr = {0};
-    socklen_t len = sizeof(addr);
-    if (getpeername(link_fd(conn->link), (struct sockaddr *)&addr, &len) == 0 &&
+    socklen_t len = (socklen_t)sizeof(addr);
+    if (plat_getpeername(link_fd(conn->link), (struct sockaddr *)&addr, &len) == 0 &&
         addr.sin_family == AF_INET) {
         return ntohl(addr.sin_addr.s_addr);
     }
@@ -133,28 +131,27 @@ static void hub_call_notify_ended(Hub *hub, const HubCall *call, uint64_t by_use
 // ===========================================================================
 
 ErrCode hub_call_open_udp(Hub *hub) {
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    int fd = plat_socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) {
         return ERR_NET;
     }
-    int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    plat_socket_set_listen_reuse(fd);
     struct sockaddr_in addr = {0};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(hub->config.is_loopback_only ? INADDR_LOOPBACK : INADDR_ANY);
     // Try matching the TCP port first (nice for firewalls); fall back to OS-chosen.
     addr.sin_port = htons(hub->port);
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+    if (plat_bind(fd, (struct sockaddr *)&addr, (socklen_t)sizeof(addr)) < 0) {
         addr.sin_port = 0;
-        if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-            close(fd);
+        if (plat_bind(fd, (struct sockaddr *)&addr, (socklen_t)sizeof(addr)) < 0) {
+            plat_socket_close(fd);
             return ERR_NET;
         }
     }
-    socklen_t addr_len = sizeof(addr);
+    socklen_t addr_len = (socklen_t)sizeof(addr);
     if (link_set_nonblocking(fd) != ERR_OK ||
-        getsockname(fd, (struct sockaddr *)&addr, &addr_len) < 0) {
-        close(fd);
+        plat_getsockname(fd, (struct sockaddr *)&addr, &addr_len) < 0) {
+        plat_socket_close(fd);
         return ERR_NET;
     }
     hub->udp_fd = fd;
@@ -171,8 +168,8 @@ static void hub_udp_handle_stun(Hub *hub, const uint8_t *buf, const struct socka
     uint16_t port_be = from->sin_port;
     memcpy(&resp[1 + CALL_UDP_STUN_TXN_BYTES], &ip_be, 4);
     memcpy(&resp[1 + CALL_UDP_STUN_TXN_BYTES + 4], &port_be, 2);
-    ssize_t ignored = sendto(hub->udp_fd, resp, sizeof(resp), 0, (const struct sockaddr *)from,
-                             sizeof(*from));
+    ssize_t ignored = plat_sendto(hub->udp_fd, resp, sizeof(resp), (const struct sockaddr *)from,
+                                  (socklen_t)sizeof(*from));
     (void)ignored;
 }
 
@@ -198,9 +195,8 @@ static void hub_udp_handle_relay(Hub *hub, uint8_t *buf, size_t len,
             c->has_caller_udp = true;
             if (len > CALL_UDP_RELAY_HDR_BYTES && c->has_callee_udp) {
                 memcpy(&buf[1], c->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
-                ssize_t ignored = sendto(hub->udp_fd, buf, len, 0,
-                                         (const struct sockaddr *)&c->callee_udp_addr,
-                                         sizeof(c->callee_udp_addr));
+                ssize_t ignored = plat_sendto(hub->udp_fd, buf, len, (const struct sockaddr *)&c->callee_udp_addr,
+                                              (socklen_t)sizeof(c->callee_udp_addr));
                 (void)ignored;
             }
         } else {
@@ -208,9 +204,8 @@ static void hub_udp_handle_relay(Hub *hub, uint8_t *buf, size_t len,
             c->has_callee_udp = true;
             if (len > CALL_UDP_RELAY_HDR_BYTES && c->has_caller_udp) {
                 memcpy(&buf[1], c->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
-                ssize_t ignored = sendto(hub->udp_fd, buf, len, 0,
-                                         (const struct sockaddr *)&c->caller_udp_addr,
-                                         sizeof(c->caller_udp_addr));
+                ssize_t ignored = plat_sendto(hub->udp_fd, buf, len, (const struct sockaddr *)&c->caller_udp_addr,
+                                              (socklen_t)sizeof(c->caller_udp_addr));
                 (void)ignored;
             }
         }
@@ -225,8 +220,8 @@ void hub_call_on_udp_readable(Hub *hub) {
     uint8_t buf[CALL_UDP_MAX_DATAGRAM];
     for (uint32_t i = 0; i < HUB_UDP_BATCH_MAX; i++) {
         struct sockaddr_in from = {0};
-        socklen_t from_len = sizeof(from);
-        ssize_t n = recvfrom(hub->udp_fd, buf, sizeof(buf), 0, (struct sockaddr *)&from, &from_len);
+        socklen_t from_len = (socklen_t)sizeof(from);
+        ssize_t n = plat_recvfrom(hub->udp_fd, buf, sizeof(buf), (struct sockaddr *)&from, &from_len);
         if (n < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 return;

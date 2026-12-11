@@ -9,11 +9,11 @@
 
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "core/bigbuf.h"
 #include "core/log.h"
 #include "hub_internal.h"
+#include "platform/plat_fs.h"
 
 Packet hub_profile_packet(const HubUser *user) {
     const HubProfile *p = &user->profile;
@@ -207,7 +207,7 @@ static ErrCode hub_read_blob(Hub *hub, const uint8_t sha256[ATTACH_SHA256_BYTES]
         err = (err == ERR_OK && got == 0) ? ERR_INTEGRITY : err;
         offset += got;
     }
-    close(fd);
+    plat_close(fd);
     if (err != ERR_OK) {
         bigbuf_free(bytes);
         return err;

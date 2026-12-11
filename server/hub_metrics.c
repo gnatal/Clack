@@ -4,6 +4,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+#include "core/compat.h"
 #include "version.h"
 
 const uint64_t HUB_FANOUT_BUCKET_US[HUB_FANOUT_BUCKETS] = {
@@ -33,7 +34,7 @@ typedef struct {
     bool has_overflowed;
 } TextWriter;
 
-__attribute__((format(printf, 2, 3)))
+CLACK_PRINTF(2, 3)
 static void tw_printf(TextWriter *w, const char *fmt, ...) {
     if (w->has_overflowed) {
         return;

@@ -328,7 +328,7 @@ static void pump(Client **clients, size_t count, int iterations) {
         for (size_t k = 0; k < count; k++) {
             client_drain(clients[k]);
         }
-        usleep(5000);
+        test_sleep_us(5000);
     }
 }
 

@@ -17,16 +17,14 @@
 // (such a name can never sign in: it is not a valid user name).
 
 #include <errno.h>
-#include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "hub_internal.h"
+#include "platform/plat_net.h"
 #include "net/fed.h"
 #include "segment_log.h"
 
@@ -50,10 +48,8 @@ void hub_fed_init(Hub *hub) {
 
 void hub_fed_shutdown(Hub *hub) {
     for (uint32_t i = 0; i < HUB_MAX_FED_PEERS; i++) {
-        if (hub->fed[i].dial_fd >= 0) {
-            close(hub->fed[i].dial_fd);
-            hub->fed[i].dial_fd = -1;
-        }
+        plat_socket_close(hub->fed[i].dial_fd);
+        hub->fed[i].dial_fd = -1;
         hub->fed[i].conn = NULL;  // hub_destroy frees the connections.
     }
 }
@@ -601,12 +597,12 @@ static int hub_fed_dial(const HubFedPeer *peer) {
         LOG_WARN("federation: '%s' is not a numeric address", peer->host);
         return -1;
     }
-    int fd = socket(addrs->ai_family, addrs->ai_socktype, addrs->ai_protocol);
+    int fd = plat_socket(addrs->ai_family, addrs->ai_socktype, addrs->ai_protocol);
     bool is_started = fd >= 0 && link_configure_socket(fd) == ERR_OK &&
-                      (connect(fd, addrs->ai_addr, addrs->ai_addrlen) == 0 || errno == EINPROGRESS);
+                      (plat_connect(fd, addrs->ai_addr, (socklen_t)addrs->ai_addrlen) == 0 || errno == EINPROGRESS);
     freeaddrinfo(addrs);
     if (!is_started && fd >= 0) {
-        close(fd);
+        plat_socket_close(fd);
         fd = -1;
     }
     return fd;
@@ -635,11 +631,11 @@ int64_t hub_fed_next_deadline(const Hub *hub) {
     return due;
 }
 
-nfds_t hub_fed_poll_fds(const Hub *hub, struct pollfd *fds) {
-    nfds_t count = 0;
+size_t hub_fed_poll_fds(const Hub *hub, PlatPollFd *fds) {
+    size_t count = 0;
     for (uint32_t i = 0; i < hub->config.fed_peer_count; i++) {
         if (hub->fed[i].dial_fd >= 0) {
-            fds[count++] = (struct pollfd){.fd = hub->fed[i].dial_fd, .events = POLLOUT};
+            fds[count++] = plat_pollfd(hub->fed[i].dial_fd, POLLOUT);
         }
     }
     return count;
@@ -650,7 +646,7 @@ nfds_t hub_fed_poll_fds(const Hub *hub, struct pollfd *fds) {
 static void hub_fed_open_link(Hub *hub, uint32_t peer_index, int fd) {
     HubConn *conn = (hub->conn_count < HUB_MAX_CONNS) ? calloc(1, sizeof(*conn)) : NULL;
     if (conn == NULL) {
-        close(fd);
+        plat_socket_close(fd);
         return;
     }
     int64_t now = link_now_ms();
@@ -664,7 +660,7 @@ static void hub_fed_open_link(Hub *hub, uint32_t peer_index, int fd) {
     conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;  // Until their HELLO.
     if (link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, &hub->identity, HUB_TX_BUFFER_BYTES, now,
                     &conn->link) != ERR_OK) {
-        close(fd);
+        plat_socket_close(fd);
         free(conn);
         return;
     }
@@ -678,21 +674,20 @@ static void hub_fed_finish_dial(Hub *hub, uint32_t peer_index) {
     int fd = hub->fed[peer_index].dial_fd;
     hub->fed[peer_index].dial_fd = -1;
     int so_error = 0;
-    socklen_t len = sizeof(so_error);
-    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len) < 0 || so_error != 0) {
-        close(fd);  // Retried at next_dial_ms.
+    if (!plat_getsockopt_int(fd, SOL_SOCKET, SO_ERROR, &so_error) || so_error != 0) {
+        plat_socket_close(fd);  // Retried at next_dial_ms.
         return;
     }
     hub_fed_open_link(hub, peer_index, fd);
 }
 
-void hub_fed_on_poll(Hub *hub, const struct pollfd *fds, nfds_t count) {
-    for (nfds_t k = 0; k < count; k++) {
+void hub_fed_on_poll(Hub *hub, const PlatPollFd *fds, size_t count) {
+    for (size_t k = 0; k < count; k++) {
         if ((fds[k].revents & (POLLOUT | POLLERR | POLLHUP)) == 0) {
             continue;
         }
         for (uint32_t i = 0; i < hub->config.fed_peer_count; i++) {
-            if (hub->fed[i].dial_fd == fds[k].fd) {
+            if (plat_pollfd_is(&fds[k], hub->fed[i].dial_fd)) {
                 hub_fed_finish_dial(hub, i);
             }
         }

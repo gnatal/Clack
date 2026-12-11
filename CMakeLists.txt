@@ -21,6 +21,12 @@ option(CLACK_SANITIZE "Enable ASan + UBSan (on by default for Debug)" ON)
 # Opus or fonts needed); STATIC links clack_server as one static binary
 # (meant for a musl toolchain, e.g. Alpine; see CMakePresets.json).
 option(CLACK_SERVER_ONLY "Build only clack_server and its tests" OFF)
+# The desktop client without the hub: for machines that only connect to a
+# hub running elsewhere (no server tests, no clack_server binary).
+option(CLACK_CLIENT_ONLY "Build only the clack desktop client and its tests" OFF)
+if(CLACK_SERVER_ONLY AND CLACK_CLIENT_ONLY)
+    message(FATAL_ERROR "CLACK_SERVER_ONLY and CLACK_CLIENT_ONLY cannot both be ON")
+endif()
 option(CLACK_STATIC "Link clack_server statically (musl)" OFF)
 if(CLACK_STATIC)
     set(CMAKE_FIND_LIBRARY_SUFFIXES .a)
@@ -36,6 +42,16 @@ set(CLACK_WARNINGS
 set(CLACK_SANITIZERS -fsanitize=address,undefined -fno-omit-frame-pointer
                      -fno-sanitize-recover=undefined)
 
+# Part 17: Windows builds use MinGW-w64 GCC (MSYS2 UCRT64), whose runtime
+# has no AddressSanitizer: sanitizers are a macOS/Linux Debug feature.
+if(WIN32 AND CLACK_SANITIZE)
+    message(STATUS "MinGW has no ASan/UBSan runtime: building Windows without sanitizers")
+    set(CLACK_SANITIZE OFF)
+endif()
+if(WIN32 AND NOT MINGW)
+    message(FATAL_ERROR "On Windows, build with MinGW-w64 GCC (MSYS2 UCRT64); see documentation/building_cross_platform.md")
+endif()
+
 if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND CLACK_SANITIZE)
     add_compile_options(${CLACK_SANITIZERS})
     add_link_options(-fsanitize=address,undefined)
@@ -50,6 +66,12 @@ function(clack_strict target)
     target_compile_options(${target} PRIVATE ${CLACK_WARNINGS})
     # POSIX APIs (pthreads, sockets, localtime_r, clock_gettime).
     target_compile_definitions(${target} PRIVATE _POSIX_C_SOURCE=200809L _DARWIN_C_SOURCE)
+    if(WIN32)
+        # C99 printf (%zu) from MinGW's stdio, Windows 10 APIs (WSAPoll,
+        # GetTickCount64), and no min/max macros from <windows.h>.
+        target_compile_definitions(${target} PRIVATE
+            __USE_MINGW_ANSI_STDIO=1 _WIN32_WINNT=0x0A00 WINVER=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
+    endif()
 endfunction()
 
 # ---------------------------------------------------------------------------
@@ -57,6 +79,10 @@ endfunction()
 # ---------------------------------------------------------------------------
 find_package(Threads REQUIRED)
 find_package(SQLite3 REQUIRED)
+# CMake < 4.1 names the imported target SQLite::SQLite3; 4.1+ SQLite3::SQLite3.
+if(NOT TARGET SQLite3::SQLite3 AND TARGET SQLite::SQLite3)
+    add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
+endif()
 if(NOT CLACK_SERVER_ONLY)
     find_package(SDL3 CONFIG REQUIRED)
     find_package(SDL3_ttf CONFIG REQUIRED)
@@ -81,6 +107,24 @@ endif()
 # ---------------------------------------------------------------------------
 # Libraries (one per module, mirroring the dependency rules in CLAUDE.md §2)
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Platform layer (Part 17): sockets, files, paths, time, helper processes
+# and idle time behind one small API per concern, so no other module
+# includes a POSIX- or Win32-only header. Depends on core only.
+# ---------------------------------------------------------------------------
+add_library(clack_platform STATIC
+    src/platform/plat_net.c
+    src/platform/plat_fs.c
+    src/platform/plat_paths.c
+    src/platform/plat_proc.c
+    src/platform/plat_time.c
+)
+target_link_libraries(clack_platform PUBLIC clack_core)
+if(WIN32)
+    target_link_libraries(clack_platform PUBLIC ws2_32)
+endif()
+clack_strict(clack_platform)
+
 add_library(clack_core STATIC
     src/core/arena.c
     src/core/attachment.c
@@ -112,17 +156,52 @@ if(OpenSSL_FOUND)
 endif()
 clack_strict(clack_crypto)
 
-# OS keychain for session tokens (Part 5). Client only: the hub never holds
-# a user's token. macOS uses the Security framework; elsewhere a stub reports
+# OS keychain for session tokens (Part 5, Part 17). Client only: the hub
+# never holds a user's token. macOS Keychain, Windows Credential Manager, or
+# the Linux Secret Service through libsecret; without one a stub reports
 # ERR_UNAVAILABLE and tokens are kept in memory only.
+option(CLACK_REQUIRE_KEYCHAIN "Fail the Linux build when libsecret is missing" OFF)
+if(NOT APPLE AND NOT WIN32 AND NOT CLACK_SERVER_ONLY)
+    pkg_check_modules(LIBSECRET IMPORTED_TARGET libsecret-1>=0.19)
+    # GIO (a libsecret dependency) also answers the desktop idle-time query.
+    pkg_check_modules(GIO IMPORTED_TARGET gio-2.0)
+    if(CLACK_REQUIRE_KEYCHAIN AND NOT LIBSECRET_FOUND)
+        message(FATAL_ERROR "libsecret-1 >= 0.19 not found (CLACK_REQUIRE_KEYCHAIN=ON)")
+    endif()
+endif()
 if(APPLE)
     add_library(clack_keychain STATIC src/crypto/keychain_macos.c)
     target_link_libraries(clack_keychain PUBLIC clack_core "-framework Security" "-framework CoreFoundation")
+elseif(WIN32)
+    add_library(clack_keychain STATIC src/crypto/keychain_win32.c)
+    target_link_libraries(clack_keychain PUBLIC clack_core advapi32)
+elseif(LIBSECRET_FOUND)
+    add_library(clack_keychain STATIC src/crypto/keychain_linux.c)
+    target_link_libraries(clack_keychain PUBLIC clack_core PRIVATE PkgConfig::LIBSECRET)
 else()
+    message(STATUS "libsecret not found: sessions will not persist across restarts on this build")
     add_library(clack_keychain STATIC src/crypto/keychain_none.c)
     target_link_libraries(clack_keychain PUBLIC clack_core)
 endif()
 clack_strict(clack_keychain)
+
+# System idle time (Part 15/17): desktop client only.
+if(NOT CLACK_SERVER_ONLY)
+    add_library(clack_platform_desktop STATIC src/platform/plat_idle.c src/platform/plat_url_scheme.c)
+    target_link_libraries(clack_platform_desktop PUBLIC clack_core clack_platform)
+    if(APPLE)
+        target_link_libraries(clack_platform_desktop PRIVATE "-framework ApplicationServices")
+    elseif(WIN32)
+        target_link_libraries(clack_platform_desktop PRIVATE user32 advapi32)
+    else()
+        target_link_libraries(clack_platform_desktop PRIVATE ${CMAKE_DL_LIBS})
+        if(GIO_FOUND)
+            target_link_libraries(clack_platform_desktop PRIVATE PkgConfig::GIO)
+            target_compile_definitions(clack_platform_desktop PRIVATE CLACK_HAVE_GIO=1)
+        endif()
+    endif()
+    clack_strict(clack_platform_desktop)
+endif()
 
 add_library(clack_net STATIC
     src/net/protocol.c
@@ -139,7 +218,7 @@ add_library(clack_net STATIC
     src/net/unfurl.c
     src/net/translate.c
 )
-target_link_libraries(clack_net PUBLIC clack_core clack_crypto)
+target_link_libraries(clack_net PUBLIC clack_core clack_crypto clack_platform)
 if(OpenSSL_FOUND)
     target_link_libraries(clack_net PRIVATE OpenSSL::SSL OpenSSL::Crypto)
     target_compile_definitions(clack_net PRIVATE CLACK_HAVE_OPENSSL=1)
@@ -185,7 +264,7 @@ clack_strict(clack_media)
 endif()
 
 add_library(clack_db STATIC src/db/db.c src/db/db_secure.c src/db/db_search.c src/db/db_pins.c src/db/db_productivity.c src/db/db_notify.c src/db/crypt_vfs.c src/db/store.c)
-target_link_libraries(clack_db PUBLIC clack_core PRIVATE SQLite3::SQLite3)
+target_link_libraries(clack_db PUBLIC clack_core clack_platform PRIVATE SQLite3::SQLite3)
 clack_strict(clack_db)
 
 if(NOT CLACK_SERVER_ONLY)
@@ -239,51 +318,54 @@ endif()
 # ---------------------------------------------------------------------------
 # Hub server (Part 2). Uses core, crypto, net and SQLite; never the UI.
 # ---------------------------------------------------------------------------
-add_library(clack_hub STATIC
-    server/rate_limit.c
-    server/segment_log.c
-    server/server_db.c
-    server/hub.c
-    server/hub_proto.c
-    server/hub_blob.c
-    server/hub_emoji.c
-    server/hub_auth.c
-    server/hub_profile.c
-    server/hub_call.c
-    server/hub_group.c
-    server/hub_worker.c
-    server/server_db_account.c
-    server/server_db_e2ee.c
-    server/blob_store.c
-    server/server_db_invite.c
-    server/server_db_pins.c
-    server/server_db_v14.c
-    server/server_db_v15.c
-    server/hub_account.c
-    server/hub_security.c
-    server/hub_metrics.c
-    server/hub_admin.c
-    server/hub_ops.c
-    server/hub_invite.c
-    server/hub_productivity.c
-    server/hub_channels.c
-    server/hub_fed.c
-    server/hub_docs.c
-    server/hub_guest.c
-    server/backup.c
-    server/config.c
-)
-target_include_directories(clack_hub PUBLIC server)
-target_link_libraries(clack_hub PUBLIC clack_core clack_crypto clack_net clack_media_codec PRIVATE SQLite3::SQLite3)
-clack_strict(clack_hub)
+if(NOT CLACK_CLIENT_ONLY)
+    add_library(clack_hub STATIC
+        server/rate_limit.c
+        server/segment_log.c
+        server/server_db.c
+        server/hub.c
+        server/hub_proto.c
+        server/hub_blob.c
+        server/hub_emoji.c
+        server/hub_auth.c
+        server/hub_profile.c
+        server/hub_call.c
+        server/hub_group.c
+        server/hub_worker.c
+        server/server_db_account.c
+        server/server_db_e2ee.c
+        server/blob_store.c
+        server/server_db_invite.c
+        server/server_db_pins.c
+        server/server_db_v14.c
+        server/server_db_v15.c
+        server/hub_account.c
+        server/hub_security.c
+        server/hub_metrics.c
+        server/hub_admin.c
+        server/hub_ops.c
+        server/hub_invite.c
+        server/hub_productivity.c
+        server/hub_channels.c
+        server/hub_fed.c
+        server/hub_docs.c
+        server/hub_guest.c
+        server/backup.c
+        server/config.c
+    )
+    target_include_directories(clack_hub PUBLIC server)
+    target_link_libraries(clack_hub PUBLIC clack_core clack_crypto clack_net clack_media_codec clack_platform
+        PRIVATE SQLite3::SQLite3)
+    clack_strict(clack_hub)
 
-add_executable(clack_server server/main.c)
-target_link_libraries(clack_server PRIVATE clack_hub)
-clack_strict(clack_server)
-if(CLACK_STATIC)
-    target_link_options(clack_server PRIVATE -static)
+    add_executable(clack_server server/main.c)
+    target_link_libraries(clack_server PRIVATE clack_hub)
+    clack_strict(clack_server)
+    if(CLACK_STATIC)
+        target_link_options(clack_server PRIVATE -static)
+    endif()
+    install(TARGETS clack_server RUNTIME DESTINATION bin)
 endif()
-install(TARGETS clack_server RUNTIME DESTINATION bin)
 
 # Mock clients for load testing a running hub (see README).
 add_executable(clack_loadgen tools/loadgen.c)
@@ -363,12 +445,19 @@ add_executable(clack
 )
 target_link_libraries(clack PRIVATE
     clack_core clack_crypto clack_keychain clack_net clack_db clack_media clack_ui_logic clay
+    clack_platform clack_platform_desktop
     SDL3::SDL3 SDL3_ttf::SDL3_ttf
 )
+if(WIN32)
+    # Part 17: notification banners (Shell_NotifyIconW), clack:// registration.
+    target_link_libraries(clack PRIVATE shell32 advapi32)
+    # A GUI program: no console window on double-click.
+    set_target_properties(clack PROPERTIES WIN32_EXECUTABLE ON)
+endif()
 clack_strict(clack)
 if(APPLE)
-    # Part 15: Dock badge (Objective-C runtime) and system idle time.
-    target_link_libraries(clack PRIVATE objc "-framework ApplicationServices")
+    # Part 15: Dock badge (Objective-C runtime).
+    target_link_libraries(clack PRIVATE objc)
     # Re-sign with a stable identity when one is set up, so the keychain
     # does not prompt again after every rebuild (tools/dev-codesign-setup.sh).
     add_custom_command(TARGET clack POST_BUILD
@@ -414,11 +503,15 @@ clack_test(test_message_window tests/unit/test_message_window.c clack_ui_logic)
 clack_test(test_virtual_list   tests/unit/test_virtual_list.c   clack_ui_logic)
 clack_test(test_rich_text      tests/unit/test_rich_text.c      clack_ui_logic)
 clack_test(test_syntax_hl      tests/unit/test_syntax_hl.c      clack_ui_logic)
-clack_test(test_unfurl         tests/unit/test_unfurl.c         clack_net)
+if(NOT WIN32)  # arpa/inet.h
+    clack_test(test_unfurl         tests/unit/test_unfurl.c         clack_net)
+endif()
 clack_test(test_atlas_cache    tests/unit/test_atlas_cache.c    clack_ui_logic)
 clack_test(test_permalink      tests/unit/test_permalink.c      clack_ui_logic)
 clack_test(test_unread_divider tests/unit/test_unread_divider.c clack_ui_logic)
-clack_test(test_reminders      tests/unit/test_reminders.c      clack_ui_logic clack_net clack_crypto)
+if(NOT WIN32)  # arpa/inet.h
+    clack_test(test_reminders      tests/unit/test_reminders.c      clack_ui_logic clack_net clack_crypto)
+endif()
 clack_test(test_emoji_search   tests/unit/test_emoji_search.c   clack_ui_logic)
 clack_test(test_emote_table    tests/unit/test_emote_table.c    clack_ui_logic)
 clack_test(test_selection      tests/unit/test_selection.c      clack_ui_logic)
@@ -432,34 +525,49 @@ clack_test(test_sidebar_sections tests/unit/test_sidebar_sections.c clack_ui_log
 clack_test(test_doc_keys       tests/unit/test_doc_keys.c       clack_crypto clack_core)
 clack_test(test_federation_sig tests/unit/test_federation_sig.c clack_net clack_crypto clack_core)
 clack_test(test_dnd_schedule   tests/unit/test_dnd_schedule.c   clack_ui_logic)
+# Part 17: cross-platform layer.
+clack_test(test_platform_paths tests/unit/test_platform_paths.c clack_platform clack_platform_desktop clack_crypto)
+target_compile_definitions(test_platform_paths PRIVATE CLACK_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+clack_test(test_platform_net   tests/unit/test_platform_net.c   clack_platform)
+clack_test(test_os_notify      tests/unit/test_os_notify.c      clack_ui_logic clack_platform)
 clack_test(test_totp           tests/unit/test_totp.c           clack_crypto clack_core)
 clack_test(test_device_sync    tests/unit/test_device_sync.c    clack_crypto PkgConfig::SODIUM)
-clack_test(test_rate_limit tests/unit/test_rate_limit.c clack_hub)
-clack_test(test_segment_log tests/unit/test_segment_log.c clack_hub)
-clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net clack_crypto)
-set_tests_properties(test_hub PROPERTIES TIMEOUT 120)
-clack_test(test_part8      tests/integration/test_part8.c clack_hub clack_net clack_crypto)
-target_compile_definitions(test_part8 PRIVATE CLACK_SERVER_BIN="$<TARGET_FILE:clack_server>")
-set_tests_properties(test_part8 PROPERTIES TIMEOUT 120)
-clack_test(test_part9      tests/integration/test_part9.c clack_hub clack_net clack_crypto)
-set_tests_properties(test_part9 PROPERTIES TIMEOUT 120)
-clack_test(test_part10     tests/integration/test_part10.c clack_hub clack_net clack_crypto)
-set_tests_properties(test_part10 PROPERTIES TIMEOUT 120)
-clack_test(test_part11     tests/integration/test_part11.c clack_hub clack_net clack_crypto clack_db)
-set_tests_properties(test_part11 PROPERTIES TIMEOUT 120)
-clack_test(test_part14     tests/integration/test_part14.c clack_hub clack_net clack_crypto clack_ui_logic)
-set_tests_properties(test_part14 PROPERTIES TIMEOUT 120)
-clack_test(test_part15     tests/integration/test_part15.c clack_hub clack_net clack_crypto clack_ui_logic)
-set_tests_properties(test_part15 PROPERTIES TIMEOUT 180)
-clack_test(test_part16     tests/integration/test_part16.c clack_hub clack_net clack_crypto clack_ui_logic)
-set_tests_properties(test_part16 PROPERTIES TIMEOUT 180)
+# Hub tests need clack_hub, which client-only builds leave out.
+if(NOT CLACK_CLIENT_ONLY)
+    clack_test(test_rate_limit tests/unit/test_rate_limit.c clack_hub)
+    clack_test(test_invite_codes tests/unit/test_invite_codes.c clack_hub clack_net clack_crypto)
+endif()
+# These tests use POSIX-only APIs (pread, setenv, arpa/inet.h, mkdtemp) or
+# drive a hub over loopback with POSIX process helpers; Windows CI runs the
+# portable unit tests (see documentation/building_cross_platform.md).
+if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
+    clack_test(test_segment_log tests/unit/test_segment_log.c clack_hub)
+    clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net clack_crypto)
+    set_tests_properties(test_hub PROPERTIES TIMEOUT 120)
+    clack_test(test_part8      tests/integration/test_part8.c clack_hub clack_net clack_crypto)
+    target_compile_definitions(test_part8 PRIVATE CLACK_SERVER_BIN="$<TARGET_FILE:clack_server>")
+    set_tests_properties(test_part8 PROPERTIES TIMEOUT 120)
+    clack_test(test_part9      tests/integration/test_part9.c clack_hub clack_net clack_crypto)
+    set_tests_properties(test_part9 PROPERTIES TIMEOUT 120)
+    clack_test(test_part10     tests/integration/test_part10.c clack_hub clack_net clack_crypto)
+    set_tests_properties(test_part10 PROPERTIES TIMEOUT 120)
+    clack_test(test_part11     tests/integration/test_part11.c clack_hub clack_net clack_crypto clack_db)
+    set_tests_properties(test_part11 PROPERTIES TIMEOUT 120)
+    clack_test(test_part14     tests/integration/test_part14.c clack_hub clack_net clack_crypto clack_ui_logic)
+    set_tests_properties(test_part14 PROPERTIES TIMEOUT 120)
+    clack_test(test_part15     tests/integration/test_part15.c clack_hub clack_net clack_crypto clack_ui_logic)
+    set_tests_properties(test_part15 PROPERTIES TIMEOUT 180)
+    clack_test(test_part16     tests/integration/test_part16.c clack_hub clack_net clack_crypto clack_ui_logic)
+    set_tests_properties(test_part16 PROPERTIES TIMEOUT 180)
+endif()
 
 # Part 13: self-hosting kit & multi-workspace client.
-clack_test(test_server_config     tests/unit/test_server_config.c     clack_hub)
-target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
-clack_test(test_invite_codes      tests/unit/test_invite_codes.c      clack_hub clack_net clack_crypto)
+if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
+    clack_test(test_server_config     tests/unit/test_server_config.c     clack_hub)
+    target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
+endif()
 clack_test(test_workspace_manager tests/unit/test_workspace_manager.c clack_ui_logic)
-if(TARGET OpenSSL::SSL)
+if(TARGET OpenSSL::SSL AND NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
     clack_test(test_part12 tests/integration/test_part12.c
                clack_hub clack_net clack_crypto clack_ui_logic OpenSSL::SSL OpenSSL::Crypto)
     target_compile_definitions(test_part12 PRIVATE CLACK_SERVER_BIN="$<TARGET_FILE:clack_server>")
@@ -476,6 +584,9 @@ set_tests_properties(test_media_player PROPERTIES TIMEOUT 120)
 # Part 6: real-time voice & video calls.
 clack_test(test_media_crypto tests/unit/test_media_crypto.c clack_crypto)
 clack_test(test_jitter       tests/unit/test_jitter.c       clack_net PkgConfig::OPUS)
+if(NOT APPLE)
+    target_link_libraries(test_jitter PRIVATE m)  # sin() for the synthetic tone.
+endif()
 clack_test(test_call_dsp     tests/unit/test_call_dsp.c     clack_media_codec)
 clack_test(test_call_engine  tests/unit/test_call_engine.c  clack_media SDL3::SDL3)
 

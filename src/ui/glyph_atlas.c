@@ -38,6 +38,7 @@ static const char *const EMOJI_FONT_CANDIDATES[] = {
     "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
     "/usr/share/fonts/noto/NotoColorEmoji.ttf",
     "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
+    "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf",
     "C:/Windows/Fonts/seguiemj.ttf",
 };
 

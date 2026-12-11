@@ -330,7 +330,8 @@ static void app_call_on_answered(AppState *state, const NetEvent *evt) {
     c->connected_at_ms = SDL_GetTicks();
     c->peer_has_video = evt->data.call_answered.want_video;
     c->snap = call_engine_snapshot(c->engine);
-    app_notice(state, "");
+    state->notice[0] = '\0';  // Clears the call-setup notice.
+    state->needs_redraw = true;
 }
 
 static const char *app_call_end_label(ProtoCallEndReason reason) {

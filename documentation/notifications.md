@@ -117,17 +117,20 @@ One `OsNotify` per window, owned by `workspaces.c` and lent to every workspace. 
 
 | Feature | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| Banner | `osascript` (`display notification`) | `notify-send` | — (window flash only) |
+| Banner | `osascript` (`display notification`) | `notify-send` | `Shell_NotifyIconW` balloon (shown as a toast on Windows 10/11) |
 | Dock / taskbar badge | `NSApp.dockTile.badgeLabel` via the Objective-C runtime | tray tooltip | tray tooltip |
 | Attention | Dock bounce (`SDL_FlashWindow`) | taskbar urgency hint | taskbar flash |
 | Tray / menu bar | SDL3 tray: Show Clack, Do Not Disturb (1 h), Quit | same | same |
 | Sound | synthesized two-note chime through SDL3 audio (no files) | same | same |
+| Idle (auto Away) | `CGEventSourceSecondsSinceLastEventType` | Mutter IdleMonitor or `org.freedesktop.ScreenSaver` over D-Bus, then X11 XScreenSaver (loaded with `dlopen`) | `GetLastInputInfo` |
+
+The SDL3 tray is a StatusNotifierItem on Linux (it needs a desktop with an SNI host, such as KDE or GNOME with the AppIndicator extension) and a notification-area icon on Windows. The Windows banner uses its own short-lived notification-area icon on the Clack window; it is removed 10 seconds after the last banner.
 
 **Security of the banner helper.** Message text is attacker-controlled, so the helpers are run without a shell:
-- `posix_spawnp` with an argv array: no shell, no string building.
+- `posix_spawnp` with an argv array (`plat_spawn`): no shell, no string building. Windows calls `Shell_NotifyIconW` directly, with no helper process at all.
 - The AppleScript is a fixed `on run argv … end run`. Title and body arrive as `argv` items, never as script source.
 - `notify-send` gets `--` before its positional arguments.
-- Text is cleaned first: control characters are dropped and the length is capped. A leading `-` becomes `‐` (U+2010), so it can never be read as an option.
+- Text is cleaned first (`notify_clean_banner_text`): invalid UTF-8 gives an empty banner, bidi controls and combining-mark floods are removed (`unicode_sanitize`), C0/C1 control characters are dropped and the length is capped. A leading `-` becomes `‐` (U+2010), so it can never be read as an option.
 - Banners are rate-limited to one per second. Finished helper processes are reaped every frame.
 - With **Show message previews** off, the banner says only "New message".
 
@@ -158,5 +161,5 @@ Tray callbacks run on the main thread and only record an action. They wake the e
 
 - Thread replies to your messages do not yet create Activity entries. Only mentions and keywords do.
 - Mentions are not yet highlighted inside the message feed, and `#channel` in a rendered message is plain text. The composer autocompletes both, and Activity entries jump to the message.
-- Windows has no native banner yet. That arrives with the Windows build (Part 21).
+- Windows banners are notification-area balloons, not WinRT toasts: WinRT toasts need an AppUserModelID registered by an installed Start-menu shortcut, and they bring in C++/WinRT. No taskbar badge count on Windows yet.
 - Clicking a banner focuses Clack, but cannot jump to the message: the helpers have no callback.

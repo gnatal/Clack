@@ -3,6 +3,7 @@
 // (TOTP), the recovery-key backup of the E2EE identity, and SAS pairing of
 // a new device. Every secret here is wiped as soon as it was shown or sent.
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>

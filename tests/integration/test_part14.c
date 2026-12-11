@@ -13,6 +13,7 @@
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -289,7 +290,7 @@ static void pump(Client **clients, size_t n, int steps) {
         for (size_t k = 0; k < n; k++) {
             client_drain(clients[k]);
         }
-        usleep(5000);
+        test_sleep_us(5000);
     }
 }
 
@@ -507,7 +508,7 @@ static void test_typing_fanout_rate_limit_and_ephemeral(void) {
     CHECK(f.alice.typing_count == 0 && f.bob.typing_count == 1 && f.carol.forbidden_count == 0);
 
     // After the 2 s window the next one goes through.
-    usleep(2100 * 1000);
+    test_sleep_us(2100 * 1000);
     send_typing(&f.alice, f.channel_id);
     pump_until(all, 3, &f.bob.typing_count, 2);
     CHECK(f.bob.typing_count == 2);
@@ -556,14 +557,14 @@ static void test_read_cursor_sync(void) {
     CHECK(last_cursor(&f.bob, f.alice.user_id) == NULL);
 
     // Mark unread from m1: the cursor moves backward on every device.
-    usleep(600 * 1000);  // Stay clear of the per-connection cursor bucket.
+    test_sleep_us(600 * 1000);  // Stay clear of the per-connection cursor bucket.
     send_cursor(&f.alice, f.channel_id, m1 - 1u, false);
     pump_until(all, 4, &alice2.cursor_count, base2 + 2u);
     seen = last_cursor(&alice2, f.alice.user_id);
     CHECK(seen != NULL && seen->message_id == m1 - 1u);
 
     // Shared receipts reach the other member.
-    usleep(600 * 1000);
+    test_sleep_us(600 * 1000);
     send_cursor(&f.alice, f.channel_id, m3, true);
     pump_until(all, 4, &f.bob.cursor_count, 1);
     seen = last_cursor(&f.bob, f.alice.user_id);
@@ -571,7 +572,7 @@ static void test_read_cursor_sync(void) {
 
     // Refusals: outsider, and a cursor past the newest message id.
     send_cursor(&f.carol, f.channel_id, m1, true);
-    usleep(600 * 1000);
+    test_sleep_us(600 * 1000);
     send_cursor(&f.alice, f.channel_id, m3 + 1000u, false);
     pump_until(all, 4, &f.carol.forbidden_count, 1);
     pump_until(all, 4, &f.alice.forbidden_count, 1);

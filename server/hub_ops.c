@@ -3,11 +3,11 @@
 
 #include <stdatomic.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "core/log.h"
 #include "hub_internal.h"
+#include "platform/plat_fs.h"
+#include "platform/plat_net.h"
 
 // ===========================================================================
 // TLS
@@ -18,8 +18,8 @@ static bool hub_live_has_tls(const HubLiveSettings *live) {
 }
 
 static int64_t hub_file_mtime_s(const char *path) {
-    struct stat st;
-    return (stat(path, &st) == 0) ? (int64_t)st.st_mtime : -1;
+    PlatStat st;
+    return (plat_stat(path, &st) == 0) ? (int64_t)st.st_mtime : -1;
 }
 
 // A fresh server context from the configured files. Both paths or neither:
@@ -124,11 +124,9 @@ ErrCode hub_apply_live_settings(Hub *hub, const HubLiveSettings *settings) {
 }
 
 void hub_request_reload(Hub *hub) {
-    // Only an atomic store and write(2): both async-signal-safe.
+    // Only an atomic store and write(2) / send(): async-signal-safe.
     atomic_store(&hub->should_reload, true);
-    uint8_t byte = 1;
-    ssize_t ignored = write(hub->wake_write_fd, &byte, 1);
-    (void)ignored;
+    plat_wake_signal(hub->wake_write_fd);
 }
 
 void hub_reload(Hub *hub) {
@@ -202,7 +200,7 @@ void hub_collect_gauges(Hub *hub, HubGauges *out) {
                       sdb_blob_totals(hub->db, &g.blob_files, &g.blob_bytes) == ERR_OK;
     // The log is healthy when its directory is still there and writable.
     g.is_segment_log_healthy = hub->seglog != NULL && hub->seg_dir[0] != '\0' &&
-                               access(hub->seg_dir, W_OK | X_OK) == 0;
+                               plat_dir_is_writable(hub->seg_dir);
     uint64_t boot = hub->boot_segment_records;
     hub->metrics.messages_stored_total = (g.segment_records > boot) ? g.segment_records - boot : 0u;
     *out = g;

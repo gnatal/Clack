@@ -2,22 +2,15 @@
 
 #include "hub.h"
 
-#include <arpa/inet.h>
 #include <errno.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "hub_internal.h"
+#include "platform/plat_net.h"
 
 #define HUB_POLL_MAX_WAIT_MS 1000
 #define HUB_LISTEN_BACKLOG   512
@@ -434,12 +427,12 @@ static void hub_conn_destroy(Hub *hub, HubConn **conn_ptr) {
 
 static void hub_accept_one(Hub *hub, int fd) {
     if (hub->conn_count >= HUB_MAX_CONNS || link_configure_socket(fd) != ERR_OK) {
-        close(fd);
+        plat_socket_close(fd);
         return;
     }
     HubConn *conn = calloc(1, sizeof(*conn));
     if (conn == NULL) {
-        close(fd);
+        plat_socket_close(fd);
         return;
     }
     int64_t now = link_now_ms();
@@ -454,7 +447,7 @@ static void hub_accept_one(Hub *hub, int fd) {
     ErrCode err = link_create(fd, CRYPTO_ROLE_SERVER, PROTO_DIR_TO_SERVER, &hub->identity,
                               HUB_TX_BUFFER_BYTES, now, &conn->link);
     if (err != ERR_OK) {
-        close(fd);
+        plat_socket_close(fd);
         free(conn);
         return;
     }
@@ -478,7 +471,7 @@ static void hub_accept_one(Hub *hub, int fd) {
 
 static void hub_accept_pending(Hub *hub, int listen_fd) {
     for (uint32_t i = 0; i < HUB_MAX_ACCEPTS_PER_ITERATION; i++) {
-        int fd = accept(listen_fd, NULL, NULL);
+        int fd = plat_accept(listen_fd, NULL, NULL);
         if (fd < 0) {
             return;  // EAGAIN: nothing more to accept.
         }
@@ -658,48 +651,45 @@ static void hub_drain_worker(Hub *hub) {
     }
 }
 
-static void hub_iterate(Hub *hub, struct pollfd *fds, HubConn **polled) {
-    nfds_t count = 0;
-    fds[count++] = (struct pollfd){.fd = hub->wake_read_fd, .events = POLLIN};
-    fds[count++] = (struct pollfd){.fd = hub->listen_fd, .events = POLLIN};
-    nfds_t v6_slot = (nfds_t)-1;
+static void hub_iterate(Hub *hub, PlatPollFd *fds, HubConn **polled) {
+    size_t count = 0;
+    fds[count++] = plat_pollfd(hub->wake_read_fd, POLLIN);
+    fds[count++] = plat_pollfd(hub->listen_fd, POLLIN);
+    size_t v6_slot = SIZE_MAX;
     if (hub->listen_fd_v6 >= 0) {
         v6_slot = count;
-        fds[count++] = (struct pollfd){.fd = hub->listen_fd_v6, .events = POLLIN};
+        fds[count++] = plat_pollfd(hub->listen_fd_v6, POLLIN);
     }
-    nfds_t udp_slot = (nfds_t)-1;
+    size_t udp_slot = SIZE_MAX;
     if (hub->udp_fd >= 0) {
         udp_slot = count;
-        fds[count++] = (struct pollfd){.fd = hub->udp_fd, .events = POLLIN};
+        fds[count++] = plat_pollfd(hub->udp_fd, POLLIN);
     }
-    nfds_t admin_start = count;
-    nfds_t admin_count = hub_admin_poll_fds(hub, &fds[count]);
+    size_t admin_start = count;
+    size_t admin_count = hub_admin_poll_fds(hub, &fds[count]);
     count += admin_count;
-    nfds_t fed_start = count;
-    nfds_t fed_count = hub_fed_poll_fds(hub, &fds[count]);
+    size_t fed_start = count;
+    size_t fed_count = hub_fed_poll_fds(hub, &fds[count]);
     count += fed_count;
-    nfds_t conn_start = count;
+    size_t conn_start = count;
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         polled[count] = hub->conns[i];
-        fds[count++] = (struct pollfd){.fd = link_fd(hub->conns[i]->link),
-                                       .events = hub_conn_poll_events(hub->conns[i])};
+        fds[count++] = plat_pollfd(link_fd(hub->conns[i]->link), hub_conn_poll_events(hub->conns[i]));
     }
-    if (poll(fds, count, hub_poll_timeout(hub, link_now_ms())) < 0 && errno != EINTR) {
+    if (plat_poll(fds, count, hub_poll_timeout(hub, link_now_ms())) < 0 && errno != EINTR) {
         LOG_ERROR("poll failed (errno %d)", errno);
         return;
     }
     if ((fds[0].revents & POLLIN) != 0) {
-        uint8_t sink[64];
-        while (read(hub->wake_read_fd, sink, sizeof(sink)) > 0) {
-        }
+        plat_wake_drain(hub->wake_read_fd);
     }
-    if (udp_slot != (nfds_t)-1 && (fds[udp_slot].revents & POLLIN) != 0) {
+    if (udp_slot != SIZE_MAX && (fds[udp_slot].revents & POLLIN) != 0) {
         hub_call_on_udp_readable(hub);
     }
     hub_drain_worker(hub);
     // Connections accepted below are appended after the polled range, so the
     // fds <-> polled mapping stays valid for this iteration.
-    for (nfds_t i = conn_start; i < count; i++) {
+    for (size_t i = conn_start; i < count; i++) {
         if (fds[i].revents != 0 || link_has_buffered_rx(polled[i]->link)) {
             hub_service_conn(hub, polled[i], fds[i].revents);
         }
@@ -709,7 +699,7 @@ static void hub_iterate(Hub *hub, struct pollfd *fds, HubConn **polled) {
     if ((fds[1].revents & POLLIN) != 0) {
         hub_accept_pending(hub, hub->listen_fd);
     }
-    if (v6_slot != (nfds_t)-1 && (fds[v6_slot].revents & POLLIN) != 0) {
+    if (v6_slot != SIZE_MAX && (fds[v6_slot].revents & POLLIN) != 0) {
         hub_accept_pending(hub, hub->listen_fd_v6);
     }
     hub_flush_all(hub);
@@ -728,7 +718,7 @@ ErrCode hub_run(Hub *hub) {
     // +3 for the wake pipe, TCP listener, and UDP call relay; then the admin
     // listener and its connections.
     size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS + HUB_MAX_FED_PEERS;
-    struct pollfd *fds = calloc(slots, sizeof(*fds));
+    PlatPollFd *fds = calloc(slots, sizeof(*fds));
     HubConn **polled = calloc(slots, sizeof(*polled));
     if (fds == NULL || polled == NULL) {
         free(fds);
@@ -757,23 +747,21 @@ static uint16_t hub_sockaddr_port(const struct sockaddr_storage *addr) {
 
 // Binds and listens on one resolved address. Returns the fd or -1 (errno set).
 static int hub_listen_on(const struct addrinfo *ai, int backlog) {
-    int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    int fd = plat_socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
     if (fd < 0) {
         return -1;
     }
-    int one = 1;
-    int zero = 0;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    plat_socket_set_listen_reuse(fd);
     // Inherit TCP_NODELAY on accepted connections right away (Part 8).
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    (void)plat_setsockopt_int(fd, IPPROTO_TCP, TCP_NODELAY, 1);
     if (ai->ai_family == AF_INET6) {
         // Dual-stack: "::" also accepts IPv4 (as ::ffff:a.b.c.d).
-        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof(zero));
+        (void)plat_setsockopt_int(fd, IPPROTO_IPV6, IPV6_V6ONLY, 0);
     }
-    if (bind(fd, ai->ai_addr, ai->ai_addrlen) < 0 || listen(fd, backlog) < 0 ||
+    if (plat_bind(fd, ai->ai_addr, (socklen_t)ai->ai_addrlen) < 0 || plat_listen(fd, backlog) < 0 ||
         link_set_nonblocking(fd) != ERR_OK) {
         int saved_errno = errno;
-        close(fd);
+        plat_socket_close(fd);
         errno = saved_errno;
         return -1;
     }
@@ -800,10 +788,10 @@ ErrCode hub_open_tcp_listener(const char *host, uint16_t port, int backlog, int 
     }
     freeaddrinfo(addrs);
     struct sockaddr_storage bound = {0};
-    socklen_t bound_len = sizeof(bound);
-    if (fd >= 0 && getsockname(fd, (struct sockaddr *)&bound, &bound_len) < 0) {
+    socklen_t bound_len = (socklen_t)sizeof(bound);
+    if (fd >= 0 && plat_getsockname(fd, (struct sockaddr *)&bound, &bound_len) < 0) {
         last_errno = errno;
-        close(fd);
+        plat_socket_close(fd);
         fd = -1;
     }
     if (fd < 0) {
@@ -841,19 +829,6 @@ static ErrCode hub_open_listener(Hub *hub) {
         err = hub_open_tcp_listener("0.0.0.0", hub->config.port, HUB_LISTEN_BACKLOG, &hub->listen_fd, &hub->port);
     }
     return err;
-}
-
-static ErrCode hub_open_wake_pipe(Hub *hub) {
-    int fds[2] = {-1, -1};
-    if (pipe(fds) < 0) {
-        return ERR_IO;
-    }
-    hub->wake_read_fd = fds[0];
-    hub->wake_write_fd = fds[1];
-    if (link_set_nonblocking(fds[0]) != ERR_OK || link_set_nonblocking(fds[1]) != ERR_OK) {
-        return ERR_IO;
-    }
-    return ERR_OK;
 }
 
 static void hub_add_user_stored_bytes(Hub *hub, uint64_t user_id, uint64_t bytes) {
@@ -1037,7 +1012,7 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
         err = hub_open_segments(hub);
     }
     if (err == ERR_OK) {
-        err = hub_open_wake_pipe(hub);
+        err = plat_wake_open(&hub->wake_read_fd, &hub->wake_write_fd);
     }
     if (err == ERR_OK) {
         err = hub_worker_start(hub->wake_write_fd, &hub->worker);
@@ -1075,18 +1050,14 @@ bool hub_listener_has_nodelay(const Hub *hub) {
 }
 
 void hub_request_stop(Hub *hub) {
-    // Only an atomic store and write(2): both async-signal-safe.
+    // Only an atomic store and write(2) / send(): async-signal-safe.
     atomic_store(&hub->should_stop, true);
-    uint8_t byte = 1;
-    ssize_t ignored = write(hub->wake_write_fd, &byte, 1);
-    (void)ignored;
+    plat_wake_signal(hub->wake_write_fd);
 }
 
 static void hub_close_fd(int *fd) {
-    if (*fd >= 0) {
-        close(*fd);
-        *fd = -1;
-    }
+    plat_socket_close(*fd);  // Every fd closed here is a socket.
+    *fd = -1;
 }
 
 void hub_destroy(Hub **hub_ptr) {
@@ -1108,8 +1079,7 @@ void hub_destroy(Hub **hub_ptr) {
     hub_admin_close(hub);
     tls_context_destroy(&hub->tls_ctx);
     hub_close_fd(&hub->udp_fd);
-    hub_close_fd(&hub->wake_read_fd);
-    hub_close_fd(&hub->wake_write_fd);
+    plat_wake_close(&hub->wake_read_fd, &hub->wake_write_fd);
     hub_call_cleanup_all(hub);
     free(hub->calls);
     hub->calls = NULL;

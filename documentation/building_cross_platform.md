@@ -1,0 +1,235 @@
+# Building Clack on macOS, Linux and Windows (Part 17)
+
+Clack is one C11 code base for three desktop OSes. This document covers the
+dependencies for each OS, the CMake presets, what CI runs, and where the
+platform-specific code lives.
+
+## 1. Supported targets
+
+| OS | Architectures | Toolchain | Sanitizers | Keychain backend |
+| --- | --- | --- | --- | --- |
+| macOS 13+ | arm64 | Apple clang | ASan + UBSan (Debug) | Keychain Services (`keychain_macos.c`) |
+| Linux (glibc, Wayland or X11) | x86_64, arm64 | GCC or clang | ASan + UBSan (Debug) | Secret Service through libsecret (`keychain_linux.c`) |
+| Windows 10/11 | x86_64 | MinGW-w64 GCC (MSYS2 UCRT64) | none (MinGW has no sanitizer runtime) | Credential Manager (`keychain_win32.c`) |
+
+MSVC is not supported. The code relies on GCC/clang attributes (printf
+format checks), C11 atomics and pthreads, and one GCC toolchain on Windows
+keeps the warning set identical to Linux. CMake stops with an error if it
+detects MSVC.
+
+The renderer is SDL3's GPU/2D renderer on every OS. On Windows SDL picks
+Direct3D 11 or 12; on Linux it picks Vulkan or OpenGL and runs natively on
+Wayland, falling back to X11.
+
+## 2. Dependencies
+
+### macOS (Homebrew)
+
+```sh
+brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus openssl@3
+```
+
+### Debian 13 (trixie) / Ubuntu 25.04+
+
+`tools/ci/install-deps-debian.sh` is the exact list CI uses:
+
+```sh
+sudo apt install build-essential cmake ninja-build pkg-config \
+    libsdl3-dev libsdl3-ttf-dev libsqlite3-dev libsodium-dev libssl-dev \
+    libopus-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+    libswresample-dev libsecret-1-dev \
+    fonts-noto-core fonts-noto-color-emoji
+```
+
+Older releases (Debian 12, Ubuntu 24.04) do not package SDL3; build SDL3 and
+SDL3_ttf from source first or use the AppImage.
+
+### Arch Linux
+
+```sh
+sudo pacman -S --needed base-devel cmake ninja pkgconf sdl3 sdl3_ttf sqlite \
+    libsodium openssl opus ffmpeg libsecret noto-fonts noto-fonts-emoji
+```
+
+### Fedora 42+
+
+```sh
+sudo dnf install gcc cmake ninja-build pkgconf-pkg-config SDL3-devel SDL3_ttf-devel \
+    sqlite-devel libsodium-devel openssl-devel opus-devel ffmpeg-free-devel \
+    libsecret-devel google-noto-sans-fonts google-noto-color-emoji-fonts
+```
+
+### Windows (MSYS2)
+
+1. Install MSYS2 from <https://www.msys2.org/> and open the **UCRT64** shell.
+2. Install the toolchain and libraries:
+
+```sh
+pacman -S --needed git zip \
+    mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja \
+    mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-sdl3-ttf \
+    mingw-w64-ucrt-x86_64-sqlite3 mingw-w64-ucrt-x86_64-libsodium \
+    mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-opus mingw-w64-ucrt-x86_64-openssl
+```
+
+Build from the same UCRT64 shell. To run `clack.exe` outside it, either add
+`C:\msys64\ucrt64\bin` to `PATH` or use `tools/package/windows.sh`, which
+copies the needed DLLs next to the executables.
+
+## 3. Presets
+
+| Preset | OS | Build type | Notes |
+| --- | --- | --- | --- |
+| `debug` / `release` | any | Debug / Release | The original presets; Debug has ASan + UBSan. |
+| `release-macos` | macOS | Release | arm64, macOS 13 deployment target. |
+| `linux-debug` / `linux-release` | Linux | Debug / Release | Ninja; `CLACK_REQUIRE_KEYCHAIN=ON`, so configuring fails if libsecret is missing instead of quietly building without a keychain. |
+| `windows-debug` / `windows-release` | Windows | Debug / Release | Ninja + MinGW GCC; sanitizers off. |
+| `client-release` | any | Release | The `clack` desktop client only (`CLACK_CLIENT_ONLY=ON`): no `clack_server`, no hub tests. |
+| `server-release` | any | Release | `clack_server` only (`CLACK_SERVER_ONLY=ON`): no SDL, fonts or Opus needed. |
+| `linux-server` / `linux-musl-static` | Linux | Release | `clack_server` only (Docker image / static musl binary). |
+
+```sh
+cmake --preset linux-debug
+cmake --build --preset linux-debug
+ctest --preset linux-debug
+```
+
+The client and the server are independent programs that only talk over the
+network, so each machine builds only what it runs:
+
+```sh
+cmake --preset client-release && cmake --build --preset client-release   # build/client-release/clack
+cmake --preset server-release && cmake --build --preset server-release   # build/server-release/clack_server
+```
+
+On Windows run these from the MSYS2 UCRT64 shell; the outputs are
+`clack.exe` and `clack_server.exe`.
+
+## 4. Where platform code lives
+
+All OS differences sit behind small wrappers so the rest of the code never
+includes `<windows.h>`, `<winsock2.h>` or `<sys/socket.h>` directly.
+
+| Module | Depends on | Contents |
+| --- | --- | --- |
+| `src/core/compat.h` | nothing | `CLACK_PRINTF` (format checking that matches MinGW's C99 printf). |
+| `src/platform/plat_net.*` | `core` | Sockets as plain `int` on every OS, `plat_poll` (`poll` / `WSAPoll`), send/recv/sendto/recvfrom with `errno` set from WSA errors, a wake channel (pipe on POSIX, loopback TCP pair on Windows), `SO_EXCLUSIVEADDRUSE` on Windows. |
+| `src/platform/plat_fs.*` | `core` | UTF-8 paths (converted to UTF-16 on Windows), binary-mode `open`, `pread`/`pwrite` (`OVERLAPPED` on Windows), `fsync`/`ftruncate`, private permissions, directory listing, read-only file mapping (`mmap` / `MapViewOfFile`). |
+| `src/platform/plat_paths.*` | `core` | Per-user data/config/cache directories: `~/Library/Application Support` (macOS), XDG dirs (Linux), `%APPDATA%` (Windows). `plat_resolve_dir` is pure and unit-tested for all three OSes on any host. |
+| `src/platform/plat_proc.*` | `core` | `posix_spawnp` with an argv array (`plat_spawn`), child reaping, server process setup (`SIGPIPE`, `RLIMIT_NOFILE`, Winsock start-up). |
+| `src/platform/plat_time.*` | `core` | `localtime_r`/`gmtime_r` vs `localtime_s`/`gmtime_s`, UTC offset. |
+| `src/platform/plat_idle.c` | `core` (client only) | Seconds since last input (see §6). |
+| `src/platform/plat_url_scheme.*` | `core` (client only) | `clack --register-url-handler`. |
+| `src/crypto/keychain_{macos,linux,win32}.c` | `core` | One is compiled, chosen by CMake. |
+
+`src/platform/` follows the same rule as `crypto/`, `db/`, `net/` and
+`media/`: it may use `core/` and nothing else. The library is split in two:
+`clack_platform` (used by the server too) and `clack_platform_desktop`
+(idle time and URL registration, client only).
+
+## 5. OS keychain
+
+All three backends implement `src/crypto/keychain.h`. Session tokens and the
+key of the encrypted SQLite cache are stored there; nothing secret is ever
+written to a plain file.
+
+- **Windows:** a `CRED_TYPE_GENERIC` credential named `<service>/<account>`
+  with `CRED_PERSIST_LOCAL_MACHINE` (kept for this Windows user on this
+  machine, not roamed). Buffers are wiped with `SecureZeroMemory`.
+- **Linux:** the libsecret schema `app.clack.Secret` with `service` and
+  `account` attributes, stored in the default collection (GNOME Keyring,
+  KeePassXC, KWallet 6 and other Secret Service providers).
+- **No Secret Service** (a bare window manager, SSH session, container):
+  the first keychain call logs one warning and every later call fails fast.
+  Clack then behaves as with `--no-keychain`: the session stays in memory
+  and the password is asked again on the next launch. It never falls back to
+  a file.
+
+`test_keychain` does a real round trip. CI runs it on Linux inside
+`dbus-run-session` with an unlocked `gnome-keyring-daemon`, and again with
+no session bus to check the fallback. Set `CLACK_SKIP_KEYCHAIN=1` to skip the
+round trip (macOS CI does, because its runners have no unlocked keychain).
+
+## 6. Desktop integration
+
+| Feature | Linux | Windows |
+| --- | --- | --- |
+| Banners | `notify-send` through `plat_spawn` (argv array, `--` before positional arguments) | `Shell_NotifyIconW` balloon on the Clack window, shown by Windows 10/11 as a toast |
+| Tray | SDL3 tray (StatusNotifierItem; needs an SNI host) | SDL3 tray (notification area) |
+| Idle time for auto-Away | `org.gnome.Mutter.IdleMonitor`, then `org.freedesktop.ScreenSaver` over D-Bus (250 ms timeout, needs GIO at build time), then X11 XScreenSaver loaded with `dlopen` | `GetLastInputInfo` |
+| `clack://` links | `.desktop` file + `xdg-mime` | `HKCU\Software\Classes\clack` |
+| Fonts | DejaVu, Noto Sans or Liberation; Noto Color Emoji | Segoe UI, Segoe UI Symbol, Consolas; Segoe UI Emoji |
+| HiDPI | `SDL_WINDOW_HIGH_PIXEL_DENSITY` (fractional scaling on Wayland) | same (per-monitor DPI awareness) |
+
+On a pure Wayland session that is neither GNOME nor exposes
+`org.freedesktop.ScreenSaver` (for example some wlroots compositors), idle
+time is unknown and auto-Away does not trigger; manual Away still works.
+
+### `clack://` registration
+
+Run once per user:
+
+```sh
+clack --register-url-handler
+```
+
+- **Linux** writes `~/.local/share/applications/clack.desktop` with
+  `Exec="<absolute path>" --url-handler %u` (escaped per the desktop-entry
+  spec), then runs `update-desktop-database` and
+  `xdg-mime default clack.desktop x-scheme-handler/clack` with argv arrays.
+  The `.deb` installs an equivalent entry system-wide.
+- **Windows** writes `HKCU\Software\Classes\clack\shell\open\command` =
+  `"<exe>" --url-handler "%1"`. The installer writes the same keys.
+- **macOS** uses `CFBundleURLTypes` in the app bundle's `Info.plist`
+  (`tools/package/macos.sh`), so the command reports that there is nothing to do.
+
+`--url-handler` must be the first argument and be followed by exactly one
+`clack://` link. Anything more is refused: a link that escaped the
+registry's or `.desktop` file's quotes would arrive as extra arguments, and
+must not be able to set `--server`, `--data-dir` or `--font`. With no link at
+all (an app-menu launch, where `%u` expands to nothing) Clack starts
+normally. The link is then checked by the same strict permalink parser as a
+pasted link.
+
+## 7. Server differences on Windows
+
+- `SIGHUP` does not exist. Reloading the configuration requires a restart.
+- Ctrl+C and `SIGTERM` stop the hub cleanly.
+- The data files keep their POSIX permission bits on macOS/Linux (`0600`
+  for the database, `0700` for data directories). On Windows the files
+  inherit the ACL of the directory they are in; put the server's working
+  directory inside the service account's profile.
+- The UDP call relay disables `SIO_UDP_CONNRESET`, so one client's ICMP
+  "port unreachable" does not break the relay socket for everyone.
+
+## 8. CI and release artifacts
+
+`.github/workflows/ci.yml` runs on every push and pull request:
+
+| Job | Runner | Steps |
+| --- | --- | --- |
+| macOS arm64 | `macos-14` | `debug` preset, `ctest`, smoke test |
+| Linux x86_64 / arm64 | `ubuntu-24.04(-arm)` in a `debian:trixie` container | `linux-debug`, `ctest`, libsecret round trip and fallback, smoke test |
+| Windows x86_64 | `windows-2022` + MSYS2 UCRT64 | `windows-debug`, `ctest` (includes the Credential Manager round trip), smoke test |
+
+`tools/ci/smoke.sh` checks the client's command line, refuses a smuggled
+option after `--url-handler`, creates a hub database in an empty directory,
+mints an invite and fetches `/healthz` over loopback.
+
+Some tests are POSIX-only and are not built on Windows: the loopback hub
+integration tests (`test_hub`, `test_part8`–`test_part16`), and unit tests
+that call `pread`, `setenv` or `arpa/inet.h` directly (`test_segment_log`,
+`test_server_config`, `test_unfurl`, `test_reminders`). The code they cover is
+built and smoke-tested on Windows.
+
+Pushing a `v*` tag also builds the release artifacts in `dist/` and attaches
+them to a GitHub release:
+
+| Artifact | Script |
+| --- | --- |
+| `Clack-<v>-macos-arm64.dmg` (app bundle, libraries bundled with `dylibbundler`, ad-hoc signed) | `tools/package/macos.sh` |
+| `clack_<v>_<arch>.deb` (client + server, Debian trixie dependencies) and `Clack-<v>-<arch>.AppImage` (client) | `tools/package/linux.sh` |
+| `Clack-<v>-windows-x86_64.zip` (portable) and `-setup.exe` (Inno Setup, per user, registers `clack://`) | `tools/package/windows.sh`, `tools/package/clack.iss` |
+
+None of the artifacts are code-signed or notarized by CI; that needs signing
+identities and is done separately.

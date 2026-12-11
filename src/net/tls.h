@@ -37,6 +37,13 @@ ErrCode tls_server_context_create(const char *cert_path, const char *key_path, T
 ErrCode tls_client_context_create(const char *ca_file_or_null, TlsContext **out_ctx);
 void tls_context_destroy(TlsContext **ctx);
 
+// Part 17: trusts the operating system's root certificates in a raw OpenSSL
+// context (OpenSSL's default paths, plus the Windows certificate store on
+// Windows, where a portable build has no OpenSSL certificate directory).
+// For the HTTPS clients (unfurl, translate) that build their own SSL_CTX.
+struct ssl_ctx_st;
+bool tls_use_system_roots(struct ssl_ctx_st *ssl_ctx);
+
 // Wraps a connected, non-blocking socket. The fd stays owned by the caller
 // (the Link); tls_conn_destroy never closes it. `server_name` (client only)
 // is checked against the certificate and sent as SNI; it may be a DNS name

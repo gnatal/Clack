@@ -1,20 +1,14 @@
 #include "media/call_engine.h"
 
 #include <SDL3/SDL.h>
-#include <arpa/inet.h>
 #include <errno.h>
 #include <libavutil/pixfmt.h>
-#include <netdb.h>
-#include <netinet/in.h>
 #include <opus.h>
-#include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include "core/bigbuf.h"
 #include "core/log.h"
@@ -23,6 +17,7 @@
 #include "net/call_wire.h"
 #include "net/jitter.h"
 #include "net/link.h"
+#include "platform/plat_net.h"
 
 #define CALL_OPUS_BITRATE          32000
 #define CALL_OPUS_MAX_PACKET       400u
@@ -196,7 +191,7 @@ static ErrCode call_open_udp_locked(CallEngine *e) {
     if (e->udp_fd >= 0) {
         return ERR_OK;
     }
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    int fd = plat_socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) {
         return ERR_NET;
     }
@@ -204,10 +199,10 @@ static ErrCode call_open_udp_locked(CallEngine *e) {
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
     addr.sin_port = 0;
-    socklen_t len = sizeof(addr);
-    if (bind(fd, (struct sockaddr *)&addr, len) < 0 || link_set_nonblocking(fd) != ERR_OK ||
-        getsockname(fd, (struct sockaddr *)&addr, &len) < 0) {
-        close(fd);
+    socklen_t len = (socklen_t)sizeof(addr);
+    if (plat_bind(fd, (struct sockaddr *)&addr, len) < 0 || link_set_nonblocking(fd) != ERR_OK ||
+        plat_getsockname(fd, (struct sockaddr *)&addr, &len) < 0) {
+        plat_socket_close(fd);
         return ERR_NET;
     }
     e->udp_fd = fd;
@@ -240,8 +235,8 @@ static void call_send_relay_keepalive(CallEngine *e) {
     uint8_t pkt[CALL_UDP_RELAY_HDR_BYTES];
     pkt[0] = CALL_UDP_RELAY_MAGIC;
     memcpy(&pkt[1], e->relay_token, PROTO_RELAY_TOKEN_BYTES);
-    ssize_t ignored = sendto(e->udp_fd, pkt, sizeof(pkt), 0,
-                             (const struct sockaddr *)&e->relay_addr, sizeof(e->relay_addr));
+    ssize_t ignored = plat_sendto(e->udp_fd, pkt, sizeof(pkt), (const struct sockaddr *)&e->relay_addr,
+                                  (socklen_t)sizeof(e->relay_addr));
     (void)ignored;
 }
 
@@ -263,14 +258,14 @@ static void call_send_encrypted(CallEngine *e, uint8_t flags, const uint8_t *pla
         }
         wire[0] = CALL_UDP_RELAY_MAGIC;
         memcpy(&wire[1], e->relay_token, PROTO_RELAY_TOKEN_BYTES);
-        ssize_t ignored = sendto(e->udp_fd, wire, offset + sealed_len, 0,
-                                 (const struct sockaddr *)&e->relay_addr, sizeof(e->relay_addr));
+        ssize_t ignored = plat_sendto(e->udp_fd, wire, offset + sealed_len,
+                                      (const struct sockaddr *)&e->relay_addr, (socklen_t)sizeof(e->relay_addr));
         (void)ignored;
         return;
     }
     if (e->has_direct_peer) {
-        ssize_t ignored = sendto(e->udp_fd, wire, sealed_len, 0,
-                                 (const struct sockaddr *)&e->direct_addr, sizeof(e->direct_addr));
+        ssize_t ignored = plat_sendto(e->udp_fd, wire, sealed_len, (const struct sockaddr *)&e->direct_addr,
+                                      (socklen_t)sizeof(e->direct_addr));
         (void)ignored;
     }
 }
@@ -558,12 +553,22 @@ static void call_send_video_packet(CallEngine *e, const uint8_t *vp8, size_t len
     }
 }
 
+// SDL 3.4 turned the permission result into an enum; 3.2 (Debian trixie)
+// returns 1 for approved.
+static bool call_camera_is_approved(SDL_Camera *camera) {
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    return SDL_GetCameraPermissionState(camera) == SDL_CAMERA_PERMISSION_STATE_APPROVED;
+#else
+    return SDL_GetCameraPermissionState(camera) == 1;
+#endif
+}
+
 static void call_handle_video_capture(CallEngine *e, int64_t now_ms) {
     SDL_Surface *frame = NULL;
     bool force_kf = false;
     pthread_mutex_lock(&e->lock);
     if (e->camera != NULL &&
-        SDL_GetCameraPermissionState(e->camera) == SDL_CAMERA_PERMISSION_STATE_APPROVED) {
+        call_camera_is_approved(e->camera)) {
         Uint64 ts = 0;
         frame = SDL_AcquireCameraFrame(e->camera, &ts);
     }
@@ -716,8 +721,8 @@ static void call_drain_udp(CallEngine *e, int64_t now_ms) {
     uint8_t plain[MEDIA_CRYPTO_MAX_PAYLOAD];
     for (uint32_t i = 0; i < CALL_UDP_RX_BATCH; i++) {
         struct sockaddr_in from = {0};
-        socklen_t from_len = sizeof(from);
-        ssize_t n = recvfrom(e->udp_fd, wire, sizeof(wire), 0, (struct sockaddr *)&from, &from_len);
+        socklen_t from_len = (socklen_t)sizeof(from);
+        ssize_t n = plat_recvfrom(e->udp_fd, wire, sizeof(wire), (struct sockaddr *)&from, &from_len);
         if (n <= 0) {
             return;
         }
@@ -782,9 +787,9 @@ static void *call_thread_main(void *arg) {
 
     while (!atomic_load(&e->should_stop)) {
         call_apply_device_requests(e);
-        struct pollfd pfd = {.fd = e->udp_fd, .events = POLLIN};
         if (e->udp_fd >= 0) {
-            poll(&pfd, 1, CALL_POLL_MS);
+            PlatPollFd pfd = plat_pollfd(e->udp_fd, POLLIN);
+            (void)plat_poll(&pfd, 1, CALL_POLL_MS);
         } else {
             SDL_Delay(CALL_POLL_MS);
         }
@@ -870,10 +875,8 @@ void call_engine_stop(CallEngine *e) {
     call_close_camera_locked(e);
     call_close_mic_locked(e);
     call_close_speaker_locked(e);
-    if (e->udp_fd >= 0) {
-        close(e->udp_fd);
-        e->udp_fd = -1;
-    }
+    plat_socket_close(e->udp_fd);
+    e->udp_fd = -1;
     e->local_udp_port = 0;
     media_crypto_destroy(&e->crypto);
     if (e->opus_enc != NULL) {

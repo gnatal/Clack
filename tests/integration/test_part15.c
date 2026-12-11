@@ -17,6 +17,7 @@
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -319,7 +320,7 @@ static void pump(Client **clients, size_t n, int steps) {
         for (size_t k = 0; k < n; k++) {
             client_drain(clients[k]);
         }
-        usleep(5000);
+        test_sleep_us(5000);
     }
 }
 

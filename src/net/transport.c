@@ -1,17 +1,15 @@
 #include "net/transport.h"
 
 #include <errno.h>
-#include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include "core/bigbuf.h"
 #include "core/emoji_data.h"
 #include "core/log.h"
 #include "net/transport_internal.h"
+#include "platform/plat_net.h"
 
 #define COMMAND_QUEUE_CAPACITY 1024u
 // The network thread waits when this is full (backpressure, never drops),
@@ -399,10 +397,8 @@ static void net_emit_send_failed(Transport *t, NetCommandType command, uint64_t 
 // ===========================================================================
 
 static void conn_close(Transport *t, ErrCode reason) {
-    if (t->connect_fd >= 0) {
-        close(t->connect_fd);
-        t->connect_fd = -1;
-    }
+    plat_socket_close(t->connect_fd);
+    t->connect_fd = -1;
     if (t->link == NULL) {
         return;
     }
@@ -421,14 +417,14 @@ static void conn_close(Transport *t, ErrCode reason) {
 
 // One non-blocking connect attempt to one resolved address.
 static int net_dial_one(const struct addrinfo *ai) {
-    int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    int fd = plat_socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
     if (fd < 0) {
         return -1;
     }
     if (link_configure_socket(fd) != ERR_OK ||
-        (connect(fd, ai->ai_addr, ai->ai_addrlen) < 0 && errno != EINPROGRESS)) {
+        (plat_connect(fd, ai->ai_addr, (socklen_t)ai->ai_addrlen) < 0 && errno != EINPROGRESS)) {
         LOG_DEBUG("connect failed immediately (errno %d)", errno);
-        close(fd);
+        plat_socket_close(fd);
         return -1;
     }
     return fd;
@@ -468,7 +464,7 @@ ErrCode net_link_open(Transport *t, int fd, Link **out_link) {
     ErrCode err = link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, NULL, TX_BUFFER_BYTES,
                               link_now_ms(), &link);
     if (err != ERR_OK) {
-        close(fd);
+        plat_socket_close(fd);
         return err;
     }
     if (t->tls_ctx != NULL) {
@@ -495,8 +491,7 @@ static void conn_start_connect(Transport *t) {
 static void conn_finish_connect(Transport *t) {
     int fd = t->connect_fd;
     int so_error = 0;
-    socklen_t len = sizeof(so_error);
-    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len) < 0 || so_error != 0) {
+    if (!plat_getsockopt_int(fd, SOL_SOCKET, SO_ERROR, &so_error) || so_error != 0) {
         LOG_DEBUG("connect attempt failed (errno %d); will retry", so_error);
         conn_close(t, ERR_NET);
         return;
@@ -1465,37 +1460,30 @@ static void loop_handle_timers(Transport *t) {
     }
 }
 
-static void loop_drain_wake_pipe(Transport *t) {
-    uint8_t sink[64];
-    while (read(t->wake_read_fd, sink, sizeof(sink)) > 0) {
-        // Keep draining; the bytes carry no data.
-    }
-}
-
 static void loop_iterate(Transport *t) {
-    struct pollfd fds[3] = {0};
-    nfds_t count = 0;
-    fds[count++] = (struct pollfd){.fd = t->wake_read_fd, .events = POLLIN};
+    PlatPollFd fds[3];
+    size_t count = 0;
+    fds[count++] = plat_pollfd(t->wake_read_fd, POLLIN);
     if (t->connect_fd >= 0) {
-        fds[count++] = (struct pollfd){.fd = t->connect_fd, .events = POLLOUT};
+        fds[count++] = plat_pollfd(t->connect_fd, POLLOUT);
     } else if (t->link != NULL) {
         bool wants_out = link_has_pending_tx(t->link) || link_wants_write(t->link);
         short events = wants_out ? (POLLIN | POLLOUT) : POLLIN;
-        fds[count++] = (struct pollfd){.fd = link_fd(t->link), .events = events};
+        fds[count++] = plat_pollfd(link_fd(t->link), events);
     }
-    nfds_t chat_count = count;
+    size_t chat_count = count;
     count += transfer_poll_fds(t, &fds[count]);
-    if (poll(fds, count, loop_poll_timeout(t)) < 0 && errno != EINTR) {
+    if (plat_poll(fds, count, loop_poll_timeout(t)) < 0 && errno != EINTR) {
         LOG_ERROR("poll failed (errno %d)", errno);
         return;
     }
     if ((fds[0].revents & POLLIN) != 0) {
-        loop_drain_wake_pipe(t);
+        plat_wake_drain(t->wake_read_fd);  // The bytes carry no data.
     }
     if (chat_count > 1 && fds[1].revents != 0) {
-        if (fds[1].fd == t->connect_fd) {
+        if (plat_pollfd_is(&fds[1], t->connect_fd)) {
             conn_finish_connect(t);
-        } else if (t->link != NULL && fds[1].fd == link_fd(t->link)) {
+        } else if (t->link != NULL && plat_pollfd_is(&fds[1], link_fd(t->link))) {
             loop_handle_link(t, fds[1].revents);
         }
     } else if (t->link != NULL && link_has_buffered_rx(t->link)) {
@@ -1531,30 +1519,7 @@ static void *net_thread_main(void *arg) {
 // ===========================================================================
 
 static void transport_wake(Transport *t) {
-    uint8_t byte = 1;
-    // A full pipe already guarantees a pending wake-up, so EAGAIN is fine.
-    ssize_t ignored = write(t->wake_write_fd, &byte, 1);
-    (void)ignored;
-}
-
-static ErrCode transport_open_wake_pipe(Transport *t) {
-    int fds[2] = {-1, -1};
-    if (pipe(fds) < 0) {
-        return ERR_IO;
-    }
-    t->wake_read_fd = fds[0];
-    t->wake_write_fd = fds[1];
-    if (link_set_nonblocking(fds[0]) != ERR_OK || link_set_nonblocking(fds[1]) != ERR_OK) {
-        return ERR_IO;
-    }
-    return ERR_OK;
-}
-
-static void transport_close_fd(int *fd) {
-    if (*fd >= 0) {
-        close(*fd);
-        *fd = -1;
-    }
+    plat_wake_signal(t->wake_write_fd);
 }
 
 static void transport_free(Transport *t) {
@@ -1570,9 +1535,9 @@ static void transport_free(Transport *t) {
     queue_destroy(&t->events);
     slab_ring_destroy(&t->cmd_slab);
     slab_ring_destroy(&t->event_slab);
-    transport_close_fd(&t->wake_read_fd);
-    transport_close_fd(&t->wake_write_fd);
-    transport_close_fd(&t->connect_fd);
+    plat_wake_close(&t->wake_read_fd, &t->wake_write_fd);
+    plat_socket_close(t->connect_fd);
+    t->connect_fd = -1;
     link_destroy(&t->link);
     transfer_free(t);
     tls_context_destroy(&t->tls_ctx);
@@ -1623,7 +1588,7 @@ ErrCode transport_start(const NetCredentials *credentials, NetWakeFn wake_fn, vo
         err = slab_ring_create(EVENT_SLAB_BYTES, &t->event_slab);
     }
     if (err == ERR_OK) {
-        err = transport_open_wake_pipe(t);
+        err = plat_wake_open(&t->wake_read_fd, &t->wake_write_fd);
     }
     if (err == ERR_OK && pthread_create(&t->thread, NULL, net_thread_main, t) != 0) {
         err = ERR_THREAD;

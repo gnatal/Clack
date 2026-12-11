@@ -356,7 +356,7 @@ static bool wait_for(Client *c, ClientCond cond) {
         if (cond(c)) {
             return true;
         }
-        usleep(WAIT_STEP_US);
+        test_sleep_us(WAIT_STEP_US);
     }
     return false;
 }
@@ -375,7 +375,7 @@ static ErrCode register_user(Client *c, const char *name, const Dial *base, cons
     for (int i = 0; i < WAIT_STEPS && !is_done; i++) {
         client_drain(c);
         is_done = c->user_id != 0 || c->errors > 0;
-        usleep(WAIT_STEP_US);
+        test_sleep_us(WAIT_STEP_US);
     }
     if (c->user_id != 0) {
         return ERR_OK;
@@ -451,7 +451,7 @@ static bool metrics_contain(const LiveHub *lh, const char *needle) {
         if (strstr(resp, needle) != NULL) {
             return true;
         }
-        usleep(20000);
+        test_sleep_us(20000);
     }
     return false;
 }
@@ -483,7 +483,7 @@ static void e2ee_exchange(Client *from, const E2eeIdentity *from_id, Client *to,
     for (int i = 0; i < 10; i++) {  // Let both syncs of the new DM finish.
         client_drain(from);
         client_drain(to);
-        usleep(WAIT_STEP_US);
+        test_sleep_us(WAIT_STEP_US);
     }
     uint8_t key[E2EE_KEY_BYTES];
     CHECK(e2ee_derive_dm_key(from_id, from->user_id, &from->peer_key, to->user_id, from->dm_channel_id, key) ==
@@ -504,7 +504,7 @@ static void e2ee_exchange(Client *from, const E2eeIdentity *from_id, Client *to,
     for (int i = 0; i < WAIT_STEPS && to->e2ee_received < count; i++) {
         client_drain(from);
         client_drain(to);
-        usleep(WAIT_STEP_US);
+        test_sleep_us(WAIT_STEP_US);
     }
     CHECK(to->e2ee_received == count);
     uint8_t to_key[E2EE_KEY_BYTES];
@@ -606,7 +606,8 @@ static void test_backup(const LiveHub *lh) {
     char victim[400] = {0};
     while (d != NULL && (ent = readdir(d)) != NULL) {
         if (ent->d_name[0] != '.') {
-            snprintf(victim, sizeof(victim), "%s/%s", seg_dir, ent->d_name);
+            int written = snprintf(victim, sizeof(victim), "%s/%s", seg_dir, ent->d_name);
+            CHECK(written > 0 && (size_t)written < sizeof(victim));
         }
     }
     if (d != NULL) {
@@ -708,7 +709,7 @@ static void test_member_invite_and_reload(LiveHub *a, const Dial *dial_a, const 
     for (int i = 0; i < WAIT_STEPS && !has_code; i++) {
         client_drain(&bob);
         has_code = bob.got_invite;
-        usleep(WAIT_STEP_US);
+        test_sleep_us(WAIT_STEP_US);
     }
     CHECK(has_code);
     Client frank = {0};

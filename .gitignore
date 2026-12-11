@@ -12,3 +12,6 @@ clack-server-segments/
 
 # Local compose settings (deploy/.env.example is the template)
 deploy/.env
+
+# Release artifacts from tools/package/
+dist/

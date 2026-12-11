@@ -728,6 +728,13 @@ static bool parse_token_settings(JsonScanner *s, bool *out_has_fg, Clay_Color *o
     return ok;
 }
 
+// Returns 1 if `scope` fit in the slot, 0 if it was too long to keep (a
+// truncated scope name would match the wrong tokens).
+static size_t theme_json_copy_scope(char *slot, size_t cap, const char *scope) {
+    int written = snprintf(slot, cap, "%s", scope);
+    return (written >= 0 && (size_t)written < cap) ? 1u : 0u;
+}
+
 static bool parse_token_entry(JsonScanner *s, ThemeParseAccum *a) {
     json_skip_ws(s);
     if (s->pos >= s->len || s->src[s->pos] != '{' || s->depth >= THEME_JSON_MAX_DEPTH) {
@@ -769,7 +776,7 @@ static bool parse_token_entry(JsonScanner *s, ThemeParseAccum *a) {
                     break;
                 }
                 if (scope_count < MAX_TOKEN_SCOPES) {
-                    snprintf(scopes[scope_count++], sizeof(scopes[0]), "%s", buf);
+                    scope_count += theme_json_copy_scope(scopes[scope_count], sizeof(scopes[0]), buf);
                 }
             } else if (s->pos < s->len && s->src[s->pos] == '[' && s->depth < THEME_JSON_MAX_DEPTH) {
                 s->pos++;
@@ -791,7 +798,7 @@ static bool parse_token_entry(JsonScanner *s, ThemeParseAccum *a) {
                             break;
                         }
                         if (scope_count < MAX_TOKEN_SCOPES) {
-                            snprintf(scopes[scope_count++], sizeof(scopes[0]), "%s", buf);
+                            scope_count += theme_json_copy_scope(scopes[scope_count], sizeof(scopes[0]), buf);
                         }
                     } else if (!json_skip_value(s)) {
                         break;

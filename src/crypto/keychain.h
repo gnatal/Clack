@@ -13,9 +13,11 @@
 // this user's login. Items are generic passwords keyed by (service, account);
 // the account is "user@host:port", so each identity gets its own item.
 //
-// On systems without a supported keychain every call returns
-// ERR_UNAVAILABLE and the client keeps the token in memory only (sign in on
-// each launch).
+// Backends (Part 17): macOS Keychain (keychain_macos.c), Windows Credential
+// Manager (keychain_win32.c) and the Linux Secret Service via libsecret
+// (keychain_linux.c). Where none is present (no libsecret at build time, or
+// no Secret Service running) every call returns ERR_UNAVAILABLE and the
+// client keeps the token in memory only (sign in on each launch).
 
 #define KEYCHAIN_SERVICE           "app.clack.session"
 #define KEYCHAIN_E2EE_SERVICE      "app.clack.e2ee.identity"
@@ -27,7 +29,8 @@
 bool keychain_is_available(void);
 // Creates or replaces the item.
 ErrCode keychain_save(const char *service, StrSlice account, ByteSlice secret);
-// ERR_NOT_FOUND if there is no item; ERR_BUFFER_TOO_SMALL if it does not fit.
+// ERR_NOT_FOUND if there is no item; ERR_BUFFER_TOO_SMALL if it does not fit
+// (never truncated). *out_len is 0 on every failure.
 ErrCode keychain_load(const char *service, StrSlice account, uint8_t *out, size_t out_cap, size_t *out_len);
 // Deleting an item that does not exist is not an error.
 ErrCode keychain_delete(const char *service, StrSlice account);

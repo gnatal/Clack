@@ -276,7 +276,8 @@ static void test_federation_peers(void) {
             }
         }
         expanded[out] = '\0';
-        snprintf(line, sizeof(line), "[federation]\n%s\n", expanded);
+        int written = snprintf(line, sizeof(line), "[federation]\n%s\n", expanded);
+        CHECK(written > 0 && (size_t)written < sizeof(line));
         CHECK(toml(line, &c) == ERR_CONFIG);
     }
 }

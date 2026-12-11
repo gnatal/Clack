@@ -1,17 +1,12 @@
 #include "net/link.h"
 
 #include <errno.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <sys/uio.h>
 #include <time.h>
-#include <unistd.h>
 
 #include "core/ringbuf.h"
+#include "platform/plat_net.h"
 
 _Static_assert(PROTO_KEY_BYTES == CRYPTO_PUBLIC_KEY_BYTES, "protocol/crypto key size mismatch");
 _Static_assert(PROTO_IDENTITY_BYTES == AUTH_IDENTITY_PUBLIC_BYTES, "identity key size mismatch");
@@ -25,12 +20,6 @@ _Static_assert(PROTO_SIGNATURE_BYTES == AUTH_SIGNATURE_BYTES, "signature size mi
 // sender cannot starve every other connection of the hub.
 #define LINK_MAX_READ_PASSES_PLAIN 2
 #define LINK_MAX_READ_PASSES_TLS   32
-
-#if defined(MSG_NOSIGNAL)
-#define LINK_SEND_FLAGS MSG_NOSIGNAL
-#else
-#define LINK_SEND_FLAGS 0  // macOS: SIGPIPE is suppressed per socket via SO_NOSIGPIPE.
-#endif
 
 typedef enum {
     LINK_AWAIT_HELLO,          // Our HELLO is queued; waiting for the peer's.
@@ -70,31 +59,21 @@ int64_t link_now_ms(void) {
     return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
 }
 
+// Close-on-exec is set when plat_socket/plat_accept create the socket.
 ErrCode link_set_nonblocking(int fd) {
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-        return ERR_IO;
-    }
-    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
-        return ERR_IO;
-    }
-    return ERR_OK;
+    return plat_socket_set_nonblocking(fd) ? ERR_OK : ERR_IO;
 }
 
 ErrCode link_configure_socket(int fd) {
     if (link_set_nonblocking(fd) != ERR_OK) {
         return ERR_IO;
     }
-    int one = 1;
     // Chat messages are small: disable Nagle's algorithm immediately on every
     // client and server TCP socket to avoid 40-200 ms buffering stalls.
-    if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) < 0 &&
-        errno != ENOPROTOOPT && errno != EOPNOTSUPP) {
+    // (SIGPIPE is suppressed by plat_send / plat_socket.)
+    if (!plat_setsockopt_int(fd, IPPROTO_TCP, TCP_NODELAY, 1) && errno != ENOPROTOOPT && errno != EOPNOTSUPP) {
         return ERR_IO;
     }
-#if defined(SO_NOSIGPIPE)
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-#endif
     return ERR_OK;
 }
 
@@ -103,8 +82,7 @@ bool link_socket_has_nodelay(int fd) {
         return false;
     }
     int flag = 0;
-    socklen_t len = sizeof(flag);
-    return getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &flag, &len) == 0 && flag != 0;
+    return plat_getsockopt_int(fd, IPPROTO_TCP, TCP_NODELAY, &flag) && flag != 0;
 }
 
 // ===========================================================================
@@ -260,17 +238,10 @@ ErrCode link_flush(Link *link) {
         ssize_t n = 0;
         size_t want = l1 + l2;
         if (l2 == 0u) {
-            n = send(link->fd, p1, l1, LINK_SEND_FLAGS);
+            n = plat_send(link->fd, p1, l1);
         } else {
-            // Scatter-gather sendmsg flushes a wrapped TX ring in one syscall.
-            struct iovec iov[2] = {
-                {.iov_base = (void *)(uintptr_t)p1, .iov_len = l1},
-                {.iov_base = (void *)(uintptr_t)p2, .iov_len = l2},
-            };
-            struct msghdr msg = {0};
-            msg.msg_iov = iov;
-            msg.msg_iovlen = 2;
-            n = sendmsg(link->fd, &msg, LINK_SEND_FLAGS);
+            // Scatter-gather flushes a wrapped TX ring in one syscall.
+            n = plat_send2(link->fd, p1, l1, p2, l2);
         }
         if (n < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
@@ -409,7 +380,7 @@ static ErrCode link_io_recv(Link *link, uint8_t *dst, size_t room, size_t *out_n
     if (link->tls != NULL) {
         return tls_conn_read(link->tls, dst, room, out_n);
     }
-    ssize_t n = recv(link->fd, dst, room, 0);
+    ssize_t n = plat_recv(link->fd, dst, room);
     if (n == 0) {
         return ERR_PEER_CLOSED;
     }
@@ -544,10 +515,8 @@ void link_destroy(Link **link) {
     }
     Link *l = *link;
     tls_conn_destroy(&l->tls);  // Before the fd it wraps is closed.
-    if (l->fd >= 0) {
-        close(l->fd);
-        l->fd = -1;
-    }
+    plat_socket_close(l->fd);
+    l->fd = -1;
     crypto_session_destroy(&l->crypto);
     ringbuf_destroy(&l->rx);
     ringbuf_destroy(&l->tx);

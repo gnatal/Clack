@@ -1,16 +1,13 @@
 #include "blob_store.h"
 
-#include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "core/log.h"
 #include "crypto/crypto.h"
+#include "platform/plat_fs.h"
 
 #define BLOB_PATH_BYTES 1024u
 #define BLOB_TMP_PREFIX "tmp-"
@@ -65,22 +62,22 @@ static ErrCode blob_tmp_path(const BlobStore *store, const uint8_t sha256[ATTACH
 
 // Deletes leftovers from uploads interrupted by a crash.
 static void blob_store_sweep_tmp(const BlobStore *store) {
-    DIR *dir = opendir(store->dir);
-    if (dir == NULL) {
+    PlatDir *dir = NULL;
+    if (plat_dir_open(store->dir, &dir) != ERR_OK) {
         return;
     }
-    struct dirent *entry = NULL;
-    while ((entry = readdir(dir)) != NULL) {
-        if (strncmp(entry->d_name, BLOB_TMP_PREFIX, sizeof(BLOB_TMP_PREFIX) - 1u) != 0) {
+    const char *name = NULL;
+    while ((name = plat_dir_next(dir)) != NULL) {
+        if (strncmp(name, BLOB_TMP_PREFIX, sizeof(BLOB_TMP_PREFIX) - 1u) != 0) {
             continue;
         }
         char path[BLOB_PATH_BYTES];
-        int n = snprintf(path, sizeof(path), "%s/%s", store->dir, entry->d_name);
+        int n = snprintf(path, sizeof(path), "%s/%s", store->dir, name);
         if (n > 0 && (size_t)n < sizeof(path)) {
-            unlink(path);
+            plat_unlink(path);
         }
     }
-    closedir(dir);
+    plat_dir_close(&dir);
 }
 
 ErrCode blob_store_open(const char *dir, BlobStore **out_store) {
@@ -92,15 +89,15 @@ ErrCode blob_store_open(const char *dir, BlobStore **out_store) {
     if (len + 1u + 4u + ATTACH_HEX_CHARS + 1u + BLOB_TMP_RANDOM_BYTES * 2u + 1u > BLOB_PATH_BYTES) {
         return ERR_BUFFER_TOO_SMALL;
     }
-    if (mkdir(dir, S_IRWXU) < 0 && errno != EEXIST) {
+    if (plat_mkdir_private(dir) < 0 && errno != EEXIST) {
         LOG_ERROR("could not create blob directory (errno %d)", errno);
         return ERR_IO;
     }
-    struct stat st = {0};
-    if (stat(dir, &st) < 0 || !S_ISDIR(st.st_mode)) {
+    PlatStat st = {0};
+    if (plat_stat(dir, &st) < 0 || !S_ISDIR(st.st_mode)) {
         return ERR_IO;
     }
-    chmod(dir, S_IRWXU);  // Attachments are private to the hub's account.
+    plat_chmod_private_dir(dir);  // Attachments are private to the hub's account.
     BlobStore *store = calloc(1, sizeof(*store));
     if (store == NULL) {
         return ERR_OUT_OF_MEMORY;
@@ -129,8 +126,8 @@ ErrCode blob_store_stat(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYT
     if (err != ERR_OK) {
         return err;
     }
-    struct stat st = {0};
-    if (lstat(path, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+    PlatStat st = {0};
+    if (plat_lstat(path, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
         return ERR_NOT_FOUND;
     }
     *out_size = (uint64_t)st.st_size;
@@ -161,7 +158,8 @@ ErrCode blob_writer_begin(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_B
         err = crypto_sha256_create(&w->hash);
     }
     if (err == ERR_OK) {
-        w->fd = open(w->tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR);
+        w->fd = plat_open(w->tmp_path, O_WRONLY | O_CREAT | O_EXCL | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC,
+                          PLAT_MODE_PRIVATE_FILE);
         err = (w->fd >= 0) ? ERR_OK : ERR_IO;
     }
     if (err != ERR_OK) {
@@ -175,7 +173,7 @@ ErrCode blob_writer_begin(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_B
 static ErrCode blob_write_all(int fd, const uint8_t *data, size_t len) {
     size_t done = 0;
     while (done < len) {
-        ssize_t n = write(fd, &data[done], len - done);
+        ssize_t n = plat_write(fd, &data[done], len - done);
         if (n < 0 && errno == EINTR) {
             continue;
         }
@@ -223,10 +221,10 @@ ErrCode blob_writer_finish(BlobWriter **writer) {
         err = ERR_INTEGRITY;
     }
     // Durable before visible: a crash must never publish a torn file.
-    if (err == ERR_OK && fsync(w->fd) < 0) {
+    if (err == ERR_OK && plat_fsync(w->fd) < 0) {
         err = ERR_IO;
     }
-    if (err == ERR_OK && rename(w->tmp_path, w->final_path) < 0) {
+    if (err == ERR_OK && plat_rename(w->tmp_path, w->final_path) < 0) {
         err = ERR_IO;
     }
     if (err == ERR_OK) {
@@ -242,11 +240,11 @@ void blob_writer_abort(BlobWriter **writer) {
     }
     BlobWriter *w = *writer;
     if (w->fd >= 0) {
-        close(w->fd);
+        plat_close(w->fd);
         w->fd = -1;
     }
     if (w->tmp_path[0] != '\0') {
-        unlink(w->tmp_path);
+        plat_unlink(w->tmp_path);
     }
     crypto_sha256_destroy(&w->hash);
     free(w);
@@ -267,15 +265,15 @@ ErrCode blob_store_open_read(BlobStore *store, const uint8_t sha256[ATTACH_SHA25
     if (err != ERR_OK) {
         return err;
     }
-    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    int fd = plat_open(path, O_RDONLY | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC, 0);
     if (fd < 0) {
         return ERR_NOT_FOUND;
     }
-    struct stat st = {0};
-    bool is_ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 &&
+    PlatStat st = {0};
+    bool is_ok = plat_fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 &&
                  (uint64_t)st.st_size <= ATTACH_MAX_BYTES;
     if (!is_ok) {
-        close(fd);
+        plat_close(fd);
         return ERR_NOT_FOUND;
     }
     *out_fd = fd;
@@ -288,7 +286,7 @@ ErrCode blob_store_read_at(int fd, uint64_t offset, uint8_t *buffer, size_t len,
         return ERR_INVALID_ARG;
     }
     for (;;) {
-        ssize_t n = pread(fd, buffer, len, (off_t)offset);
+        ssize_t n = plat_pread(fd, buffer, len, offset);
         if (n < 0 && errno == EINTR) {
             continue;
         }
@@ -334,7 +332,7 @@ ErrCode blob_store_remove(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_B
     if (err != ERR_OK) {
         return err;
     }
-    if (unlink(path) < 0 && errno != ENOENT) {
+    if (plat_unlink(path) < 0 && errno != ENOENT) {
         return ERR_IO;
     }
     return ERR_OK;

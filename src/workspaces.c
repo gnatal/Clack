@@ -46,7 +46,10 @@ static void ws_update_title(Workspaces *ws) {
     const char *place = (app->workspace.name[0] != '\0') ? app->workspace.name : server;
     char title[160];
     if (app->config.user_name[0] != '\0') {
-        snprintf(title, sizeof(title), "Clack - %s - %s", place, app->config.user_name);
+        int written = snprintf(title, sizeof(title), "Clack - %s - %s", place, app->config.user_name);
+        if (written < 0) {
+            title[0] = '\0';  // A long title is just cut short; that is fine.
+        }
     } else {
         snprintf(title, sizeof(title), "Clack - add a workspace");
     }

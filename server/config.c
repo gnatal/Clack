@@ -3,13 +3,13 @@
 
 #include "config.h"
 
-#include <arpa/inet.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
+
+#include "platform/plat_fs.h"
+#include "platform/plat_net.h"
 
 #define CONFIG_MAX_ARRAY_ITEMS HUB_MAX_HANDLE_SUFFIXES
 #define CONFIG_MAX_KEY_BYTES   48u
@@ -829,14 +829,14 @@ ErrCode server_config_apply_toml(StrSlice text, ServerConfig *config, char error
 
 // Reads at most CONFIG_MAX_FILE_BYTES: the size is checked before allocating.
 static ErrCode config_read_file(const char *path, char **out_text, size_t *out_len) {
-    FILE *f = fopen(path, "rb");
+    FILE *f = plat_fopen(path, "rb");
     if (f == NULL) {
         return ERR_IO;
     }
     ErrCode err = ERR_OK;
     char *buf = NULL;
-    struct stat st = {0};
-    if (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+    PlatStat st = {0};
+    if (plat_fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
         (uint64_t)st.st_size > CONFIG_MAX_FILE_BYTES) {
         err = ERR_CONFIG;
         goto cleanup;

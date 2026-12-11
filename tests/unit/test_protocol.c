@@ -465,7 +465,7 @@ static size_t make_send_text(uint8_t *buf, uint16_t declared_len, const char *te
 }
 
 static void test_decode_rejects_malformed(void) {
-    uint8_t buf[64];
+    uint8_t buf[64] = {0};
     Packet out = {0};
     const ProtoDirection up = PROTO_DIR_TO_SERVER;
     CHECK(proto_packet_decode(bytes_make(buf, 0), up, &out) == ERR_MALFORMED_PACKET);

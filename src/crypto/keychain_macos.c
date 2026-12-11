@@ -107,10 +107,12 @@ static ErrCode keychain_copy_out(CFDataRef data, uint8_t *out, size_t out_cap, s
 }
 
 ErrCode keychain_load(const char *service, StrSlice account, uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (out_len != NULL) {
+        *out_len = 0;
+    }
     if (service == NULL || !account_is_valid(account) || out == NULL || out_len == NULL) {
         return ERR_INVALID_ARG;
     }
-    *out_len = 0;
     CFMutableDictionaryRef query = keychain_query(service, account);
     if (query == NULL) {
         return ERR_OUT_OF_MEMORY;

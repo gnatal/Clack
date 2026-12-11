@@ -3,6 +3,7 @@
 // muted (ui/notify_rules.h holds the pure rules, unit tested). Also the
 // Activity feed (mentions and keyword alerts) and the Dock badge count.
 
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 

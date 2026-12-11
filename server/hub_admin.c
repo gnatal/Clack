@@ -13,11 +13,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include "core/log.h"
 #include "hub_internal.h"
+#include "platform/plat_net.h"
 
 #define HUB_ADMIN_BACKLOG 16
 
@@ -45,9 +44,7 @@ ErrCode hub_admin_open(Hub *hub) {
 }
 
 static void hub_admin_conn_close(HubAdminConn *c) {
-    if (c->fd >= 0) {
-        close(c->fd);
-    }
+    plat_socket_close(c->fd);
     c->fd = -1;
     c->request_len = 0;
     c->is_responding = false;
@@ -63,22 +60,20 @@ void hub_admin_close(Hub *hub) {
         free(hub->admin_conns);
         hub->admin_conns = NULL;
     }
-    if (hub->admin_fd >= 0) {
-        close(hub->admin_fd);
-        hub->admin_fd = -1;
-    }
+    plat_socket_close(hub->admin_fd);
+    hub->admin_fd = -1;
 }
 
-nfds_t hub_admin_poll_fds(const Hub *hub, struct pollfd *fds) {
+size_t hub_admin_poll_fds(const Hub *hub, PlatPollFd *fds) {
     if (hub->admin_fd < 0) {
         return 0;
     }
-    nfds_t count = 0;
-    fds[count++] = (struct pollfd){.fd = hub->admin_fd, .events = POLLIN};
+    size_t count = 0;
+    fds[count++] = plat_pollfd(hub->admin_fd, POLLIN);
     for (uint32_t i = 0; i < HUB_ADMIN_MAX_CONNS; i++) {
         const HubAdminConn *c = &hub->admin_conns[i];
         if (c->fd >= 0) {
-            fds[count++] = (struct pollfd){.fd = c->fd, .events = c->is_responding ? POLLOUT : POLLIN};
+            fds[count++] = plat_pollfd(c->fd, c->is_responding ? POLLOUT : POLLIN);
         }
     }
     return count;
@@ -100,7 +95,7 @@ int64_t hub_admin_next_deadline(const Hub *hub) {
 
 static void hub_admin_accept(Hub *hub, int64_t now_ms) {
     for (uint32_t tries = 0; tries < HUB_ADMIN_MAX_CONNS; tries++) {
-        int fd = accept(hub->admin_fd, NULL, NULL);
+        int fd = plat_accept(hub->admin_fd, NULL, NULL);
         if (fd < 0) {
             return;
         }
@@ -111,7 +106,7 @@ static void hub_admin_accept(Hub *hub, int64_t now_ms) {
             }
         }
         if (slot == NULL || link_configure_socket(fd) != ERR_OK) {
-            close(fd);  // Full: the scraper retries; we never queue unbounded work.
+            plat_socket_close(fd);  // Full: the scraper retries; we never queue unbounded work.
             continue;
         }
         hub_admin_conn_close(slot);
@@ -194,7 +189,7 @@ static void hub_admin_on_readable(Hub *hub, HubAdminConn *c) {
         hub_admin_respond_text(c, 431, "Request Header Fields Too Large", "request too large\n");
         return;
     }
-    ssize_t n = recv(c->fd, c->request + c->request_len, room, 0);
+    ssize_t n = plat_recv(c->fd, c->request + c->request_len, room);
     if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
         hub_admin_conn_close(c);
         return;
@@ -212,7 +207,7 @@ static void hub_admin_on_readable(Hub *hub, HubAdminConn *c) {
 
 static void hub_admin_on_writable(HubAdminConn *c) {
     while (c->response_sent < c->response_len) {
-        ssize_t n = send(c->fd, c->response + c->response_sent, c->response_len - c->response_sent, 0);
+        ssize_t n = plat_send(c->fd, c->response + c->response_sent, c->response_len - c->response_sent);
         if (n < 0) {
             if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
                 hub_admin_conn_close(c);
@@ -224,21 +219,21 @@ static void hub_admin_on_writable(HubAdminConn *c) {
     hub_admin_conn_close(c);  // Connection: close.
 }
 
-static HubAdminConn *hub_admin_find(Hub *hub, int fd) {
+static HubAdminConn *hub_admin_find(Hub *hub, const PlatPollFd *entry) {
     for (uint32_t i = 0; i < HUB_ADMIN_MAX_CONNS; i++) {
-        if (hub->admin_conns[i].fd == fd) {
+        if (plat_pollfd_is(entry, hub->admin_conns[i].fd)) {
             return &hub->admin_conns[i];
         }
     }
     return NULL;
 }
 
-void hub_admin_on_poll(Hub *hub, const struct pollfd *fds, nfds_t count, int64_t now_ms) {
+void hub_admin_on_poll(Hub *hub, const PlatPollFd *fds, size_t count, int64_t now_ms) {
     if (hub->admin_fd < 0 || count == 0) {
         return;
     }
-    for (nfds_t i = 1; i < count; i++) {
-        HubAdminConn *c = hub_admin_find(hub, fds[i].fd);
+    for (size_t i = 1; i < count; i++) {
+        HubAdminConn *c = hub_admin_find(hub, &fds[i]);
         if (c == NULL || fds[i].revents == 0) {
             continue;
         }

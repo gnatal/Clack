@@ -1,19 +1,15 @@
 #include "segment_log.h"
 
-#include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "core/crc32.h"
 #include "core/endian.h"
 #include "core/log.h"
 #include "net/protocol.h"
+#include "platform/plat_fs.h"
 
 #define SEGLOG_PATH_BYTES    1024u
 #define SEGLOG_NAME_LEN      32u  // "ch-" (3) + 16 hex + "-" (1) + 8 hex + ".seg" (4)
@@ -32,7 +28,8 @@ typedef struct {
 typedef struct {
     uint32_t seq;
     int fd;
-    uint8_t *map;
+    PlatFileMap mapping;  // Read-only view of the first mapped_bytes.
+    const uint8_t *map;   // == mapping.ptr
     size_t mapped_bytes;
     uint64_t valid_bytes;
     uint64_t min_msg_id;
@@ -127,7 +124,7 @@ static ErrCode seg_pwrite_all(int fd, const uint8_t *buf, size_t len, uint64_t o
     }
     size_t done = 0;
     while (done < len) {
-        ssize_t n = pwrite(fd, buf + done, len - done, (off_t)(offset + done));
+        ssize_t n = plat_pwrite(fd, buf + done, len - done, offset + done);
         if (n < 0 && errno == EINTR) {
             continue;
         }
@@ -140,9 +137,7 @@ static ErrCode seg_pwrite_all(int fd, const uint8_t *buf, size_t len, uint64_t o
 }
 
 static void seg_unmap(SegFile *seg) {
-    if (seg->map != NULL && seg->mapped_bytes > 0) {
-        munmap(seg->map, seg->mapped_bytes);
-    }
+    plat_unmap_file(&seg->mapping);
     seg->map = NULL;
     seg->mapped_bytes = 0;
 }
@@ -153,11 +148,10 @@ static ErrCode seg_remap(SegFile *seg, size_t new_size) {
         return ERR_OK;
     }
     seg_unmap(seg);
-    void *ptr = mmap(NULL, new_size, PROT_READ, MAP_SHARED, seg->fd, 0);
-    if (ptr == MAP_FAILED) {
+    if (plat_map_file(seg->fd, new_size, &seg->mapping) != ERR_OK) {
         return ERR_IO;
     }
-    seg->map = (uint8_t *)ptr;
+    seg->map = seg->mapping.ptr;
     seg->mapped_bytes = new_size;
     return ERR_OK;
 }
@@ -202,7 +196,7 @@ static ErrCode seg_ensure_mapped(const SegmentLog *log, SegFile *seg, uint64_t n
         target = seg_align_up((size_t)needed_bytes, log->page_size);
     }
     seg_unmap(seg);
-    if (ftruncate(seg->fd, (off_t)target) < 0) {
+    if (plat_ftruncate(seg->fd, target) < 0) {
         return ERR_IO;
     }
     return seg_remap(seg, target);
@@ -232,11 +226,11 @@ static void seg_file_destroy(SegFile *seg, bool trim_tail) {
     seg_unmap(seg);
     if (seg->fd >= 0) {
         if (trim_tail && !seg->is_sealed && seg->valid_bytes >= SEGLOG_FILE_HEADER_BYTES) {
-            if (ftruncate(seg->fd, (off_t)seg->valid_bytes) == 0) {
-                (void)fsync(seg->fd);
+            if (plat_ftruncate(seg->fd, seg->valid_bytes) == 0) {
+                (void)plat_fsync(seg->fd);
             }
         }
-        close(seg->fd);
+        plat_close(seg->fd);
         seg->fd = -1;
     }
     free(seg->index);
@@ -417,7 +411,8 @@ static ErrCode seg_create_new(SegmentLog *log, uint64_t channel_id, uint32_t seq
     if (err != ERR_OK) {
         return err;
     }
-    int fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR);
+    int fd = plat_open(path, O_RDWR | O_CREAT | O_EXCL | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC,
+                       PLAT_MODE_PRIVATE_FILE);
     if (fd < 0) {
         return ERR_IO;
     }
@@ -425,8 +420,8 @@ static ErrCode seg_create_new(SegmentLog *log, uint64_t channel_id, uint32_t seq
     seg_encode_file_header(channel_id, seq, hdr);
     err = seg_pwrite_all(fd, hdr, sizeof(hdr), 0u);
     if (err != ERR_OK) {
-        close(fd);
-        unlink(path);
+        plat_close(fd);
+        plat_unlink(path);
         return err;
     }
     SegFile seg = {
@@ -437,7 +432,7 @@ static ErrCode seg_create_new(SegmentLog *log, uint64_t channel_id, uint32_t seq
     err = seg_ensure_mapped(log, &seg, SEGLOG_FILE_HEADER_BYTES);
     if (err != ERR_OK) {
         seg_file_destroy(&seg, false);
-        unlink(path);
+        plat_unlink(path);
         return err;
     }
     *out_seg = seg;
@@ -449,7 +444,7 @@ static ErrCode seg_seal_active(SegFile *seg) {
         return ERR_OK;
     }
     seg_unmap(seg);
-    if (ftruncate(seg->fd, (off_t)seg->valid_bytes) < 0 || fsync(seg->fd) < 0) {
+    if (plat_ftruncate(seg->fd, seg->valid_bytes) < 0 || plat_fsync(seg->fd) < 0) {
         return ERR_IO;
     }
     seg->is_sealed = true;
@@ -482,21 +477,21 @@ static ErrCode seg_recover_one(SegmentLog *log, const DiscoveredSeg *disc,
     if (err != ERR_OK) {
         return err;
     }
-    int fd = open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    int fd = plat_open(path, O_RDWR | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC, 0);
     if (fd < 0) {
         return ERR_IO;
     }
-    struct stat st = {0};
-    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
-        close(fd);
+    PlatStat st = {0};
+    if (plat_fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
+        plat_close(fd);
         return ERR_IO;
     }
     uint64_t file_size = (uint64_t)st.st_size;
     if (file_size < SEGLOG_FILE_HEADER_BYTES || file_size > (uint64_t)SIZE_MAX) {
         LOG_WARN("segment recovery: removing truncated header file %s (%llu bytes)", path,
                  (unsigned long long)file_size);
-        close(fd);
-        unlink(path);
+        plat_close(fd);
+        plat_unlink(path);
         log->recovered_truncations++;
         return ERR_OK;
     }
@@ -509,7 +504,7 @@ static ErrCode seg_recover_one(SegmentLog *log, const DiscoveredSeg *disc,
     if (!seg_validate_file_header(seg.map, disc->channel_id, disc->seq)) {
         LOG_WARN("segment recovery: removing corrupt header file %s", path);
         seg_file_destroy(&seg, false);
-        unlink(path);
+        plat_unlink(path);
         log->recovered_truncations++;
         return ERR_OK;
     }
@@ -563,7 +558,7 @@ static ErrCode seg_recover_one(SegmentLog *log, const DiscoveredSeg *disc,
     seg.valid_bytes = offset;
     if (offset < file_size) {
         seg_unmap(&seg);
-        if (ftruncate(seg.fd, (off_t)offset) < 0 || fsync(seg.fd) < 0) {
+        if (plat_ftruncate(seg.fd, offset) < 0 || plat_fsync(seg.fd) < 0) {
             seg_file_destroy(&seg, false);
             return ERR_IO;
         }
@@ -578,7 +573,7 @@ static ErrCode seg_recover_one(SegmentLog *log, const DiscoveredSeg *disc,
         // Remove the empty file so every recovered segment has strictly
         // increasing [min_msg_id, max_msg_id] ranges.
         seg_file_destroy(&seg, false);
-        unlink(path);
+        plat_unlink(path);
         return ERR_OK;
     }
     if (ch->seg_count > 0) {
@@ -593,19 +588,19 @@ static ErrCode seg_recover_one(SegmentLog *log, const DiscoveredSeg *disc,
 }
 
 static ErrCode seg_scan_directory(SegmentLog *log, SegBootVisitor on_boot_record, void *boot_ctx) {
-    DIR *dir = opendir(log->dir);
-    if (dir == NULL) {
+    PlatDir *dir = NULL;
+    if (plat_dir_open(log->dir, &dir) != ERR_OK) {
         return ERR_IO;
     }
     DiscoveredSeg *list = NULL;
     size_t count = 0;
     size_t cap = 0;
     ErrCode err = ERR_OK;
-    struct dirent *ent = NULL;
-    while ((ent = readdir(dir)) != NULL) {
+    const char *name = NULL;
+    while ((name = plat_dir_next(dir)) != NULL) {
         uint64_t ch_id = 0;
         uint32_t seq = 0;
-        if (!seg_parse_filename(ent->d_name, &ch_id, &seq)) {
+        if (!seg_parse_filename(name, &ch_id, &seq)) {
             continue;
         }
         if (count == cap) {
@@ -620,7 +615,7 @@ static ErrCode seg_scan_directory(SegmentLog *log, SegBootVisitor on_boot_record
         }
         list[count++] = (DiscoveredSeg){.channel_id = ch_id, .seq = seq};
     }
-    closedir(dir);
+    plat_dir_close(&dir);
     if (err == ERR_OK && count > 1) {
         qsort(list, count, sizeof(DiscoveredSeg), seg_discovered_cmp);
     }
@@ -647,15 +642,15 @@ ErrCode seglog_open(const SegLogConfig *config, SegBootVisitor on_boot_record, v
     if (dir_len + 1u + SEGLOG_NAME_LEN + 1u > SEGLOG_PATH_BYTES) {
         return ERR_BUFFER_TOO_SMALL;
     }
-    if (mkdir(config->dir, S_IRWXU) < 0 && errno != EEXIST) {
+    if (plat_mkdir_private(config->dir) < 0 && errno != EEXIST) {
         LOG_ERROR("could not create segment directory %s (errno %d)", config->dir, errno);
         return ERR_IO;
     }
-    struct stat st = {0};
-    if (stat(config->dir, &st) < 0 || !S_ISDIR(st.st_mode)) {
+    PlatStat st = {0};
+    if (plat_stat(config->dir, &st) < 0 || !S_ISDIR(st.st_mode)) {
         return ERR_IO;
     }
-    chmod(config->dir, S_IRWXU);
+    plat_chmod_private_dir(config->dir);
 
     SegmentLog *log = calloc(1, sizeof(*log));
     if (log == NULL) {
@@ -665,8 +660,7 @@ ErrCode seglog_open(const SegLogConfig *config, SegBootVisitor on_boot_record, v
     log->max_segment_bytes = (config->max_segment_bytes != 0) ? config->max_segment_bytes
                                                               : SEGLOG_DEFAULT_MAX_BYTES;
     log->sync_on_append = config->sync_on_append;
-    long ps = sysconf(_SC_PAGESIZE);
-    log->page_size = (ps > 0) ? (size_t)ps : 4096u;
+    log->page_size = plat_page_size();
     log->write_buf = malloc(SEGLOG_WRITE_BUF_CAP);
     if (log->write_buf == NULL) {
         seglog_close(&log);
@@ -792,7 +786,7 @@ ErrCode seglog_append(SegmentLog *log, uint64_t channel_id, uint64_t message_id,
     if (err != ERR_OK) {
         return err;
     }
-    if (log->sync_on_append && fsync(active->fd) < 0) {
+    if (log->sync_on_append && plat_fsync(active->fd) < 0) {
         return ERR_IO;
     }
     if ((active->record_count % SEGLOG_INDEX_STRIDE) == 0u) {

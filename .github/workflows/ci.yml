@@ -1,0 +1,193 @@
+# Part 17: strict builds, unit tests and smoke tests on macOS, Linux and
+# Windows for every push and pull request; release artifacts for v* tags.
+#
+# Every build uses the strict warning set from CMakeLists.txt (-Werror).
+# Debug builds on macOS and Linux also run ASan + UBSan. MinGW has no
+# sanitizer runtime, so Windows builds without it.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS arm64
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus openssl@3
+      - name: Configure
+        run: cmake --preset debug -G Ninja
+      - name: Build
+        run: cmake --build build/debug
+      - name: Unit tests
+        # CI runners have no unlocked login keychain to grant access to.
+        env:
+          CLACK_SKIP_KEYCHAIN: "1"
+        run: ctest --test-dir build/debug --output-on-failure -j3
+      - name: Smoke test
+        run: tools/ci/smoke.sh build/debug
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sh tools/ci/install-deps-debian.sh
+      - name: Configure (libsecret required)
+        run: cmake --preset linux-debug
+      - name: Build
+        run: cmake --build build/linux-debug
+      - name: Unit tests
+        env:
+          CLACK_SKIP_KEYCHAIN: "1"
+        run: ctest --test-dir build/linux-debug --output-on-failure -j4
+      - name: Keychain round trip (Secret Service via gnome-keyring)
+        run: |
+          dbus-run-session -- sh -c '
+            printf "ci" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            ./build/linux-debug/test_keychain
+          '
+      - name: Keychain fallback without a Secret Service
+        # No session bus: the backend must warn and keep secrets in memory.
+        run: env -u DBUS_SESSION_BUS_ADDRESS ./build/linux-debug/test_keychain
+      - name: Smoke test
+        run: bash tools/ci/smoke.sh build/linux-debug
+
+  windows:
+    name: Windows x86_64 (MinGW-w64 UCRT64)
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-sdl3-ttf
+            mingw-w64-ucrt-x86_64-sqlite3
+            mingw-w64-ucrt-x86_64-libsodium
+            mingw-w64-ucrt-x86_64-ffmpeg
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-openssl
+      - name: Configure
+        run: cmake --preset windows-debug
+      - name: Build
+        run: cmake --build build/windows-debug
+      - name: Unit tests (Credential Manager round trip included)
+        run: ctest --test-dir build/windows-debug --output-on-failure -j4
+      - name: Smoke test
+        run: bash tools/ci/smoke.sh build/windows-debug
+
+  release:
+    name: Release artifacts (${{ matrix.name }})
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux, windows]
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            runner: macos-14
+          - name: Linux x86_64
+            runner: ubuntu-24.04
+          - name: Linux arm64
+            runner: ubuntu-24.04-arm
+          - name: Windows x86_64
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version from tag
+        shell: bash
+        run: echo "CLACK_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: macOS package
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus openssl@3 dylibbundler
+          cmake --preset release-macos -G Ninja
+          cmake --build build/release-macos
+          tools/package/macos.sh build/release-macos "$CLACK_VERSION"
+
+      - name: Linux package
+        if: runner.os == 'Linux'
+        # AppImage tooling runs best on the host; the build itself runs in
+        # Debian trixie so the .deb matches its Depends line.
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e CLACK_VERSION debian:trixie sh -c '
+            sh tools/ci/install-deps-debian.sh &&
+            cmake --preset linux-release &&
+            cmake --build build/linux-release &&
+            bash tools/package/linux.sh build/linux-release "$CLACK_VERSION"
+          '
+
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          install: >-
+            zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-sdl3-ttf
+            mingw-w64-ucrt-x86_64-sqlite3
+            mingw-w64-ucrt-x86_64-libsodium
+            mingw-w64-ucrt-x86_64-ffmpeg
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-openssl
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+      - name: Windows package
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          cmake --preset windows-release
+          cmake --build build/windows-release
+          bash tools/package/windows.sh build/windows-release "$CLACK_VERSION"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clack-${{ runner.os }}-${{ runner.arch }}
+          path: dist/*
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
