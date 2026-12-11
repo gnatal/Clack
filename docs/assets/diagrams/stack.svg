@@ -1,0 +1,222 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1263" viewBox="0 0 1600 1263" role="img" aria-label="Clack technology stack">
+<title>Clack technology stack</title>
+<defs></defs>
+<rect x="0" y="0" width="1600" height="1263" fill="#f8fafc"/>
+<text x="30" y="44" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="28" font-weight="800" fill="#0f172a" text-anchor="start">What Clack is built with</text>
+<text x="30" y="72" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">One C11 code base and a handful of native libraries. Each library is linked into the program; nothing runs as a separate service.</text>
+<rect x="30" y="92" width="1540" height="86" rx="12" fill="#fff1f2" stroke="#fda4af" stroke-width="1.5"/>
+<text x="48" y="118" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="800" fill="#9f1239" text-anchor="start">Not used</text>
+<text x="48" y="140" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#881337" text-anchor="start">Data lives in SQLite and plain files on the machine that runs each program, so there is no database server to install or operate.</text>
+<rect x="48" y="150" width="79.19999999999999" height="22" rx="11" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
+<text x="87.6" y="165" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#be123c" text-anchor="middle">MongoDB</text>
+<path d="M58,161 L117.19999999999999,161" fill="none" stroke="#be123c" stroke-width="1.3" stroke-opacity="1.0"/>
+<rect x="137.2" y="150" width="102.0" height="22" rx="11" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
+<text x="188.2" y="165" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#be123c" text-anchor="middle">PostgreSQL</text>
+<path d="M147.2,161 L229.2,161" fill="none" stroke="#be123c" stroke-width="1.3" stroke-opacity="1.0"/>
+<rect x="249.2" y="150" width="64.0" height="22" rx="11" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
+<text x="281.2" y="165" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#be123c" text-anchor="middle">MySQL</text>
+<path d="M259.2,161 L303.2,161" fill="none" stroke="#be123c" stroke-width="1.3" stroke-opacity="1.0"/>
+<rect x="323.2" y="150" width="64.0" height="22" rx="11" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
+<text x="355.2" y="165" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#be123c" text-anchor="middle">Redis</text>
+<path d="M333.2,161 L377.2,161" fill="none" stroke="#be123c" stroke-width="1.3" stroke-opacity="1.0"/>
+<rect x="397.2" y="150" width="162.79999999999998" height="22" rx="11" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
+<text x="478.59999999999997" y="165" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#be123c" text-anchor="middle">Electron / Node.js</text>
+<path d="M407.2,161 L550.0,161" fill="none" stroke="#be123c" stroke-width="1.3" stroke-opacity="1.0"/>
+<rect x="570.0" y="150" width="132.39999999999998" height="22" rx="11" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
+<text x="636.2" y="165" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#be123c" text-anchor="middle">React / web UI</text>
+<path d="M580.0,161 L692.4,161" fill="none" stroke="#be123c" stroke-width="1.3" stroke-opacity="1.0"/>
+<rect x="712.4" y="150" width="170.4" height="22" rx="11" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
+<text x="797.6" y="165" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#be123c" text-anchor="middle">REST or GraphQL API</text>
+<path d="M722.4,161 L872.8,161" fill="none" stroke="#be123c" stroke-width="1.3" stroke-opacity="1.0"/>
+<rect x="892.8" y="150" width="132.39999999999998" height="22" rx="11" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
+<text x="959.0" y="165" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#be123c" text-anchor="middle">Cloud services</text>
+<path d="M902.8,161 L1015.1999999999998,161" fill="none" stroke="#be123c" stroke-width="1.3" stroke-opacity="1.0"/>
+<text x="30" y="214" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#334155" text-anchor="start">Used by:</text>
+<rect x="100" y="200" width="122.8" height="21" rx="10.5" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<text x="161.4" y="215" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1d4ed8" text-anchor="middle">client (clack)</text>
+<rect x="234.8" y="200" width="151.6" height="21" rx="10.5" fill="#d1fae5" stroke="none" stroke-width="1.5"/>
+<text x="310.6" y="215" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#047857" text-anchor="middle">hub (clack_server)</text>
+<rect x="398.4" y="200" width="115.60000000000001" height="21" rx="10.5" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<text x="456.2" y="215" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#6d28d9" text-anchor="middle">both programs</text>
+<rect x="526.0" y="200" width="101.2" height="21" rx="10.5" fill="#f1f5f9" stroke="none" stroke-width="1.5"/>
+<text x="576.6" y="215" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#475569" text-anchor="middle">development</text>
+<rect x="639.2" y="200" width="144.4" height="21" rx="10.5" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<text x="711.4000000000001" y="215" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#92400e" text-anchor="middle">release &amp; hosting</text>
+<rect x="30.0" y="250" width="498.6666666666667" height="297.0" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.4"/>
+<rect x="30.0" y="250" width="6" height="297.0" rx="3" fill="#334155" stroke="none" stroke-width="1.5"/>
+<text x="50.0" y="280" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="800" fill="#334155" text-anchor="start">Language &amp; build</text>
+<text x="50.0" y="311" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">C11</text>
+<rect x="463.0666666666667" y="297" width="47.6" height="19" rx="9.5" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<text x="486.86666666666673" y="311" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#6d28d9" text-anchor="middle">both</text>
+<text x="50.0" y="335.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">All first-party code: client, hub and tools. No C++, no</text>
+<text x="50.0" y="352.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">scripting runtime.</text>
+<text x="50.0" y="377.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">CMake + Ninja</text>
+<rect x="470.46666666666675" y="363.0" width="40.2" height="19" rx="9.5" fill="#f1f5f9" stroke="none" stroke-width="1.5"/>
+<text x="490.5666666666667" y="377.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#475569" text-anchor="middle">dev</text>
+<text x="50.0" y="401.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Build system with presets for macOS, Linux and Windows,</text>
+<text x="50.0" y="418.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">client-only and server-only.</text>
+<text x="50.0" y="443.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">pkg-config</text>
+<rect x="470.46666666666675" y="429.0" width="40.2" height="19" rx="9.5" fill="#f1f5f9" stroke="none" stroke-width="1.5"/>
+<text x="490.5666666666667" y="443.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#475569" text-anchor="middle">dev</text>
+<text x="50.0" y="467.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Finds the system libraries on every OS.</text>
+<text x="50.0" y="492.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Clang, GCC, MinGW-w64</text>
+<rect x="470.46666666666675" y="478.0" width="40.2" height="19" rx="9.5" fill="#f1f5f9" stroke="none" stroke-width="1.5"/>
+<text x="490.5666666666667" y="492.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#475569" text-anchor="middle">dev</text>
+<text x="50.0" y="516.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Apple clang on macOS, GCC on Linux, GCC from MSYS2 on</text>
+<text x="50.0" y="533.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Windows.</text>
+<rect x="550.6666666666667" y="250" width="498.6666666666667" height="297.0" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.4"/>
+<rect x="550.6666666666667" y="250" width="6" height="297.0" rx="3" fill="#2563eb" stroke="none" stroke-width="1.5"/>
+<text x="570.6666666666667" y="280" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="800" fill="#2563eb" text-anchor="start">Desktop UI</text>
+<text x="570.6666666666667" y="311" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">SDL3</text>
+<rect x="968.9333333333335" y="297" width="62.400000000000006" height="19" rx="9.5" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<text x="1000.1333333333334" y="311" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">client</text>
+<text x="570.6666666666667" y="335.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Window, input, GPU-accelerated 2D rendering (Metal, Direct3D,</text>
+<text x="570.6666666666667" y="352.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Vulkan, OpenGL), audio, camera, tray, file dialogs.</text>
+<text x="570.6666666666667" y="377.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">SDL3_ttf</text>
+<rect x="968.9333333333335" y="363.0" width="62.400000000000006" height="19" rx="9.5" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<text x="1000.1333333333334" y="377.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">client</text>
+<text x="570.6666666666667" y="401.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Loads system fonts and draws text.</text>
+<text x="570.6666666666667" y="426.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Clay 0.14</text>
+<rect x="968.9333333333335" y="412.0" width="62.400000000000006" height="19" rx="9.5" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<text x="1000.1333333333334" y="426.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">client</text>
+<text x="570.6666666666667" y="450.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Layout engine; one vendored header in third_party/.</text>
+<text x="570.6666666666667" y="475.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">System fonts</text>
+<rect x="968.9333333333335" y="461.0" width="62.400000000000006" height="19" rx="9.5" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<text x="1000.1333333333334" y="475.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">client</text>
+<text x="570.6666666666667" y="499.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">SF / Segoe UI / Noto and the OS color emoji font; nothing</text>
+<text x="570.6666666666667" y="516.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">bundled.</text>
+<rect x="1071.3333333333335" y="250" width="498.6666666666667" height="297.0" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.4"/>
+<rect x="1071.3333333333335" y="250" width="6" height="297.0" rx="3" fill="#7c3aed" stroke="none" stroke-width="1.5"/>
+<text x="1091.3333333333335" y="280" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="800" fill="#7c3aed" text-anchor="start">Storage</text>
+<text x="1091.3333333333335" y="311" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">SQLite</text>
+<rect x="1504.4000000000003" y="297" width="47.6" height="19" rx="9.5" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<text x="1528.2000000000003" y="311" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#6d28d9" text-anchor="middle">both</text>
+<text x="1091.3333333333335" y="335.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Client: local cache with every page encrypted, FTS5 search.</text>
+<text x="1091.3333333333335" y="352.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Hub: accounts, channels, members, reactions, invites (one</text>
+<text x="1091.3333333333335" y="369.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">file, WAL mode).</text>
+<text x="1091.3333333333335" y="394.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Segment logs (own code)</text>
+<rect x="1489.6000000000001" y="380.0" width="62.400000000000006" height="19" rx="9.5" fill="#d1fae5" stroke="none" stroke-width="1.5"/>
+<text x="1520.8000000000002" y="394.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#047857" text-anchor="middle">server</text>
+<text x="1091.3333333333335" y="418.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Append-only files per channel holding every message; mmap</text>
+<text x="1091.3333333333335" y="435.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">reads, CRC-32 crash recovery.</text>
+<text x="1091.3333333333335" y="460.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Plain files by SHA-256</text>
+<rect x="1504.4000000000003" y="446.0" width="47.6" height="19" rx="9.5" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<text x="1528.2000000000003" y="460.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#6d28d9" text-anchor="middle">both</text>
+<text x="1091.3333333333335" y="484.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Hub blob store for attachments; client media cache.</text>
+<rect x="30.0" y="569.0" width="498.6666666666667" height="263.0" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.4"/>
+<rect x="30.0" y="569.0" width="6" height="263.0" rx="3" fill="#b91c1c" stroke="none" stroke-width="1.5"/>
+<text x="50.0" y="599.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="800" fill="#b91c1c" text-anchor="start">Security &amp; crypto</text>
+<text x="50.0" y="630.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">libsodium</text>
+<rect x="463.0666666666667" y="616.0" width="47.6" height="19" rx="9.5" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<text x="486.86666666666673" y="630.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#6d28d9" text-anchor="middle">both</text>
+<text x="50.0" y="654.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">X25519, Ed25519, XChaCha20-Poly1305, Argon2id, BLAKE2b: the</text>
+<text x="50.0" y="671.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">connection, end-to-end encryption and password hashing.</text>
+<text x="50.0" y="696.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">OpenSSL</text>
+<rect x="463.0666666666667" y="682.0" width="47.6" height="19" rx="9.5" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<text x="486.86666666666673" y="696.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#6d28d9" text-anchor="middle">both</text>
+<text x="50.0" y="720.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Optional TLS 1.3 on the chat link; HTTPS for opt-in link</text>
+<text x="50.0" y="737.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">previews.</text>
+<text x="50.0" y="762.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">OS keychains</text>
+<rect x="448.26666666666677" y="748.0" width="62.400000000000006" height="19" rx="9.5" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<text x="479.46666666666675" y="762.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">client</text>
+<text x="50.0" y="786.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">macOS Keychain, Windows Credential Manager, Linux Secret</text>
+<text x="50.0" y="803.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Service (libsecret).</text>
+<rect x="550.6666666666667" y="569.0" width="498.6666666666667" height="263.0" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.4"/>
+<rect x="550.6666666666667" y="569.0" width="6" height="263.0" rx="3" fill="#d97706" stroke="none" stroke-width="1.5"/>
+<text x="570.6666666666667" y="599.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="800" fill="#d97706" text-anchor="start">Media &amp; calls</text>
+<text x="570.6666666666667" y="630.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">FFmpeg</text>
+<rect x="983.7333333333335" y="616.0" width="47.6" height="19" rx="9.5" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<text x="1007.5333333333335" y="630.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#6d28d9" text-anchor="middle">both</text>
+<text x="570.6666666666667" y="654.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Decodes images, audio and video; VP8 video calls through</text>
+<text x="570.6666666666667" y="671.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">libvpx. The hub uses it for avatars.</text>
+<text x="570.6666666666667" y="696.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Opus</text>
+<rect x="968.9333333333335" y="682.0" width="62.400000000000006" height="19" rx="9.5" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<text x="1000.1333333333334" y="696.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">client</text>
+<text x="570.6666666666667" y="720.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Voice in calls.</text>
+<text x="570.6666666666667" y="745.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Own DSP code</text>
+<rect x="968.9333333333335" y="731.0" width="62.400000000000006" height="19" rx="9.5" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<text x="1000.1333333333334" y="745.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">client</text>
+<text x="570.6666666666667" y="769.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Echo cancellation, noise suppression, jitter buffer.</text>
+<rect x="1071.3333333333335" y="569.0" width="498.6666666666667" height="263.0" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.4"/>
+<rect x="1071.3333333333335" y="569.0" width="6" height="263.0" rx="3" fill="#0891b2" stroke="none" stroke-width="1.5"/>
+<text x="1091.3333333333335" y="599.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="800" fill="#0891b2" text-anchor="start">Networking</text>
+<text x="1091.3333333333335" y="630.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Own binary protocol</text>
+<rect x="1504.4000000000003" y="616.0" width="47.6" height="19" rx="9.5" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<text x="1528.2000000000003" y="630.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#6d28d9" text-anchor="middle">both</text>
+<text x="1091.3333333333335" y="654.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Over TCP: 24-byte frame headers, encrypted frames. Not HTTP,</text>
+<text x="1091.3333333333335" y="671.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">not a REST API.</text>
+<text x="1091.3333333333335" y="696.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">UDP call relay</text>
+<rect x="1489.6000000000001" y="682.0" width="62.400000000000006" height="19" rx="9.5" fill="#d1fae5" stroke="none" stroke-width="1.5"/>
+<text x="1520.8000000000002" y="696.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#047857" text-anchor="middle">server</text>
+<text x="1091.3333333333335" y="720.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Forwards encrypted call packets between participants.</text>
+<text x="1091.3333333333335" y="745.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">poll() / WSAPoll</text>
+<rect x="1504.4000000000003" y="731.0" width="47.6" height="19" rx="9.5" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<text x="1528.2000000000003" y="745.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#6d28d9" text-anchor="middle">both</text>
+<text x="1091.3333333333335" y="769.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">One event loop per program; POSIX sockets and Winsock2.</text>
+<text x="1091.3333333333335" y="794.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Tiny HTTP endpoint</text>
+<rect x="1489.6000000000001" y="780.0" width="62.400000000000006" height="19" rx="9.5" fill="#d1fae5" stroke="none" stroke-width="1.5"/>
+<text x="1520.8000000000002" y="794.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#047857" text-anchor="middle">server</text>
+<text x="1091.3333333333335" y="818.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Only /healthz and /metrics, on a separate admin port.</text>
+<rect x="30.0" y="854.0" width="498.6666666666667" height="329.0" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.4"/>
+<rect x="30.0" y="854.0" width="6" height="329.0" rx="3" fill="#4f46e5" stroke="none" stroke-width="1.5"/>
+<text x="50.0" y="884.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="800" fill="#4f46e5" text-anchor="start">Desktop integration</text>
+<text x="50.0" y="915.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Notifications</text>
+<rect x="448.26666666666677" y="901.0" width="62.400000000000006" height="19" rx="9.5" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<text x="479.46666666666675" y="915.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">client</text>
+<text x="50.0" y="939.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">osascript (macOS), notify-send (Linux), Shell_NotifyIconW</text>
+<text x="50.0" y="956.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">(Windows), always without a shell.</text>
+<text x="50.0" y="981.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Idle detection</text>
+<rect x="448.26666666666677" y="967.0" width="62.400000000000006" height="19" rx="9.5" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<text x="479.46666666666675" y="981.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">client</text>
+<text x="50.0" y="1005.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">CoreGraphics, GetLastInputInfo, D-Bus (GIO) or X11.</text>
+<text x="50.0" y="1030.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">clack:// links</text>
+<rect x="448.26666666666677" y="1016.0" width="62.400000000000006" height="19" rx="9.5" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<text x="479.46666666666675" y="1030.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">client</text>
+<text x="50.0" y="1054.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Info.plist, .desktop file + xdg-mime, Windows registry.</text>
+<rect x="550.6666666666667" y="854.0" width="498.6666666666667" height="329.0" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.4"/>
+<rect x="550.6666666666667" y="854.0" width="6" height="329.0" rx="3" fill="#0f766e" stroke="none" stroke-width="1.5"/>
+<text x="570.6666666666667" y="884.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="800" fill="#0f766e" text-anchor="start">Quality &amp; testing</text>
+<text x="570.6666666666667" y="915.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">CTest</text>
+<rect x="991.1333333333334" y="901.0" width="40.2" height="19" rx="9.5" fill="#f1f5f9" stroke="none" stroke-width="1.5"/>
+<text x="1011.2333333333335" y="915.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#475569" text-anchor="middle">dev</text>
+<text x="570.6666666666667" y="939.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">71 unit and integration tests, including a real hub on</text>
+<text x="570.6666666666667" y="956.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">loopback.</text>
+<text x="570.6666666666667" y="981.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">ASan + UBSan</text>
+<rect x="991.1333333333334" y="967.0" width="40.2" height="19" rx="9.5" fill="#f1f5f9" stroke="none" stroke-width="1.5"/>
+<text x="1011.2333333333335" y="981.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#475569" text-anchor="middle">dev</text>
+<text x="570.6666666666667" y="1005.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Every Debug build and test run on macOS and Linux.</text>
+<text x="570.6666666666667" y="1030.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">libFuzzer</text>
+<rect x="991.1333333333334" y="1016.0" width="40.2" height="19" rx="9.5" fill="#f1f5f9" stroke="none" stroke-width="1.5"/>
+<text x="1011.2333333333335" y="1030.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#475569" text-anchor="middle">dev</text>
+<text x="570.6666666666667" y="1054.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Fuzz targets for the protocol, media and theme parsers.</text>
+<text x="570.6666666666667" y="1079.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">-Werror warnings</text>
+<rect x="991.1333333333334" y="1065.0" width="40.2" height="19" rx="9.5" fill="#f1f5f9" stroke="none" stroke-width="1.5"/>
+<text x="1011.2333333333335" y="1079.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#475569" text-anchor="middle">dev</text>
+<text x="570.6666666666667" y="1103.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">-Wall -Wextra -Wshadow -Wconversion on every target.</text>
+<rect x="1071.3333333333335" y="854.0" width="498.6666666666667" height="329.0" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.4"/>
+<rect x="1071.3333333333335" y="854.0" width="6" height="329.0" rx="3" fill="#92400e" stroke="none" stroke-width="1.5"/>
+<text x="1091.3333333333335" y="884.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="800" fill="#92400e" text-anchor="start">Delivery &amp; operations</text>
+<text x="1091.3333333333335" y="915.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">GitHub Actions</text>
+<rect x="1511.8000000000002" y="901.0" width="40.2" height="19" rx="9.5" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<text x="1531.9000000000003" y="915.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#92400e" text-anchor="middle">ops</text>
+<text x="1091.3333333333335" y="939.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Builds and tests on macOS, Linux (x86_64, arm64) and Windows.</text>
+<text x="1091.3333333333335" y="964.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Docker, Caddy, systemd</text>
+<rect x="1511.8000000000002" y="950.0" width="40.2" height="19" rx="9.5" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<text x="1531.9000000000003" y="964.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#92400e" text-anchor="middle">ops</text>
+<text x="1091.3333333333335" y="988.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Self-hosting: Compose file, automatic TLS via Caddy, hardened</text>
+<text x="1091.3333333333335" y="1005.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">unit.</text>
+<text x="1091.3333333333335" y="1030.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Prometheus</text>
+<rect x="1511.8000000000002" y="1016.0" width="40.2" height="19" rx="9.5" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<text x="1531.9000000000003" y="1030.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#92400e" text-anchor="middle">ops</text>
+<text x="1091.3333333333335" y="1054.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Scrapes the hub's /metrics.</text>
+<text x="1091.3333333333335" y="1079.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Packagers</text>
+<rect x="1511.8000000000002" y="1065.0" width="40.2" height="19" rx="9.5" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<text x="1531.9000000000003" y="1079.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#92400e" text-anchor="middle">ops</text>
+<text x="1091.3333333333335" y="1103.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">dylibbundler (.dmg), linuxdeploy (AppImage), dpkg-deb (.deb),</text>
+<text x="1091.3333333333335" y="1120.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Inno Setup (.exe).</text>
+<text x="1091.3333333333335" y="1145.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">ngrok (optional)</text>
+<rect x="1511.8000000000002" y="1131.0" width="40.2" height="19" rx="9.5" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<text x="1531.9000000000003" y="1145.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#92400e" text-anchor="middle">ops</text>
+<text x="1091.3333333333335" y="1169.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">A TCP tunnel to reach a hub on your own machine.</text>
+<text x="30" y="1233" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#64748b" text-anchor="start">Versions and exact package names per OS: documentation/building_cross_platform.md</text>
+</svg>

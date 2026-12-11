@@ -1,0 +1,675 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2072" height="1193" viewBox="0 0 2072 1193" role="img" aria-label="clack_server SQLite schema: tables and relationships">
+<title>clack_server SQLite schema: tables and relationships</title>
+<defs><marker id="m-users" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker><marker id="m-channels" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#059669"/></marker><marker id="m-blobs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/></marker><marker id="m-other" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker></defs>
+<rect x="0" y="0" width="2072" height="1193" fill="#f8fafc"/>
+<path d="M628,364.5 C688,364.5 1650,193.5 1708,193.5" fill="none" stroke="#7c3aed" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-blobs)"/>
+<path d="M628,383.5 C688,383.5 1650,193.5 1708,193.5" fill="none" stroke="#7c3aed" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-blobs)"/>
+<path d="M292,212.5 C352,212.5 306,193.5 364,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M292,356.5 C352,356.5 306,193.5 364,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M292,500.5 C352,500.5 306,193.5 364,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M292,682.5 C352,682.5 306,193.5 364,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M292,788.5 C352,788.5 306,193.5 364,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M628,622.5 C708.3199999999999,622.5 708.3199999999999,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M628,766.5 C719.84,766.5 719.84,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M628,948.5 C734.4,948.5 734.4,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M702,720.5 C642,720.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" stroke-dasharray="5 4" marker-end="url(#m-users)"/>
+<path d="M964,940.5 C1030.64,940.5 1030.64,682.5 966,682.5" fill="none" stroke="#64748b" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-other)"/>
+<path d="M702,959.5 C642,959.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M1038,307.5 C978,307.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M1038,326.5 C978,326.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M1038,345.5 C978,345.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M964,193.5 C1024,193.5 978,193.5 1036,193.5" fill="none" stroke="#059669" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-channels)"/>
+<path d="M702,212.5 C642,212.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M964,519.5 C1024,519.5 978,193.5 1036,193.5" fill="none" stroke="#059669" stroke-width="1.5" stroke-opacity="0.6" stroke-dasharray="5 4" marker-end="url(#m-channels)"/>
+<path d="M702,538.5 C642,538.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" stroke-dasharray="5 4" marker-end="url(#m-users)"/>
+<path d="M964,337.5 C1024,337.5 978,193.5 1036,193.5" fill="none" stroke="#059669" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-channels)"/>
+<path d="M702,356.5 C642,356.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M702,375.5 C642,375.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M1038,527.5 C978,527.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M1300,546.5 C1374.24,546.5 1374.24,193.5 1302,193.5" fill="none" stroke="#059669" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-channels)"/>
+<path d="M1300,603.5 C1360,603.5 1650,193.5 1708,193.5" fill="none" stroke="#7c3aed" stroke-width="1.5" stroke-opacity="0.6" stroke-dasharray="5 4" marker-end="url(#m-blobs)"/>
+<path d="M1374,212.5 C1314,212.5 1360,193.5 1302,193.5" fill="none" stroke="#059669" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-channels)"/>
+<path d="M1374,231.5 C1314,231.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M1636,470.5 C1704.16,470.5 1704.16,193.5 1638,193.5" fill="none" stroke="#64748b" stroke-width="1.5" stroke-opacity="0.6" stroke-dasharray="5 4" marker-end="url(#m-other)"/>
+<path d="M1374,489.5 C1314,489.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M1374,527.5 C1314,527.5 1360,193.5 1302,193.5" fill="none" stroke="#059669" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-channels)"/>
+<path d="M1374,652.5 C1314,652.5 1360,193.5 1302,193.5" fill="none" stroke="#059669" stroke-width="1.5" stroke-opacity="0.6" stroke-dasharray="5 4" marker-end="url(#m-channels)"/>
+<path d="M1636,671.5 C1720.24,671.5 1720.24,193.5 1638,193.5" fill="none" stroke="#64748b" stroke-width="1.5" stroke-opacity="0.6" stroke-dasharray="5 4" marker-end="url(#m-other)"/>
+<path d="M1374,690.5 C1314,690.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" stroke-dasharray="5 4" marker-end="url(#m-users)"/>
+<path d="M1374,815.5 C1314,815.5 1360,193.5 1302,193.5" fill="none" stroke="#059669" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-channels)"/>
+<path d="M1374,834.5 C1314,834.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M1300,728.5 C1388.8,728.5 1388.8,193.5 1302,193.5" fill="none" stroke="#059669" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-channels)"/>
+<path d="M1038,785.5 C978,785.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M1300,929.5 C1404.88,929.5 1404.88,193.5 1302,193.5" fill="none" stroke="#059669" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-channels)"/>
+<path d="M1300,948.5 C1362.08,948.5 1362.08,747.5 1302,747.5" fill="none" stroke="#64748b" stroke-width="1.5" stroke-opacity="0.6" stroke-dasharray="5 4" marker-end="url(#m-other)"/>
+<path d="M1038,986.5 C978,986.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M1972,318.5 C2028.0,318.5 2028.0,193.5 1974,193.5" fill="none" stroke="#7c3aed" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-blobs)"/>
+<path d="M1710,337.5 C1650,337.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<path d="M1710,424.5 C1650,424.5 1360,193.5 1302,193.5" fill="none" stroke="#059669" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-channels)"/>
+<path d="M1972,443.5 C2038.0,443.5 2038.0,193.5 1974,193.5" fill="none" stroke="#7c3aed" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-blobs)"/>
+<path d="M1972,568.5 C2048.0,568.5 2048.0,193.5 1974,193.5" fill="none" stroke="#7c3aed" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-blobs)"/>
+<path d="M1710,587.5 C1650,587.5 688,193.5 630,193.5" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.6" marker-end="url(#m-users)"/>
+<rect x="366" y="150" width="262" height="399" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="366" y="150" width="262" height="30" rx="8" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<rect x="366" y="172" width="262" height="8" rx="0" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<path d="M366,180 L628,180" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="376" y="170" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">users</text>
+<text x="376" y="197" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">id</text>
+<text x="618" y="197" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="600" y="197" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="367" y="202.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="216" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">name</text>
+<text x="618" y="216" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">TEXT unique</text>
+<text x="376" y="235" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">password_hash</text>
+<text x="618" y="235" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">TEXT (Argon2id)</text>
+<rect x="367" y="240.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="254" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">token_hash</text>
+<text x="618" y="254" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<text x="376" y="273" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">display_name</text>
+<text x="618" y="273" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">TEXT</text>
+<rect x="367" y="278.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="292" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">status</text>
+<text x="618" y="292" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">TEXT</text>
+<text x="376" y="311" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">bio</text>
+<text x="618" y="311" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">TEXT</text>
+<rect x="367" y="316.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="330" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">profile_rev</text>
+<text x="618" y="330" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="376" y="349" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">profile_extras</text>
+<text x="618" y="349" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<rect x="367" y="354.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="368" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">avatar_small_sha</text>
+<text x="618" y="368" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#7c3aed" text-anchor="end">FK</text>
+<text x="600" y="368" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<text x="376" y="387" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">avatar_large_sha</text>
+<text x="618" y="387" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#7c3aed" text-anchor="end">FK</text>
+<text x="600" y="387" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<rect x="367" y="392.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="406" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">avatar_*_size</text>
+<text x="618" y="406" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER ×2</text>
+<text x="376" y="425" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">e2ee_ed25519_pk</text>
+<text x="618" y="425" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<rect x="367" y="430.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="444" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">e2ee_x25519_pk</text>
+<text x="618" y="444" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<text x="376" y="463" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">e2ee_bundle_sig</text>
+<text x="618" y="463" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<rect x="367" y="468.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="482" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">guest_kind</text>
+<text x="618" y="482" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="376" y="501" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">remote_global_id</text>
+<text x="618" y="501" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="367" y="506.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="520" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">deactivated_at_ms</text>
+<text x="618" y="520" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="376" y="539" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">created_at_ms</text>
+<text x="618" y="539" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="30" y="150" width="262" height="133" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="30" y="150" width="262" height="30" rx="8" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<rect x="30" y="172" width="262" height="8" rx="0" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<path d="M30,180 L292,180" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="40" y="170" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">sessions</text>
+<text x="40" y="197" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">id</text>
+<text x="282" y="197" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="264" y="197" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="31" y="202.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="40" y="216" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">user_id</text>
+<text x="282" y="216" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="264" y="216" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="40" y="235" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">secret_hash</text>
+<text x="282" y="235" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<rect x="31" y="240.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="40" y="254" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">created_at_ms</text>
+<text x="282" y="254" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="40" y="273" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">expires_at_ms</text>
+<text x="282" y="273" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="30" y="313" width="262" height="114" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="30" y="313" width="262" height="30" rx="8" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<rect x="30" y="335" width="262" height="8" rx="0" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<path d="M30,343 L292,343" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="40" y="333" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">password_resets</text>
+<text x="40" y="360" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">user_id</text>
+<text x="282" y="360" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">PK FK</text>
+<text x="243" y="360" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="31" y="365.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="40" y="379" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">code_hash</text>
+<text x="282" y="379" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<text x="40" y="398" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">created_at_ms</text>
+<text x="282" y="398" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="31" y="403.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="40" y="417" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">expires_at_ms</text>
+<text x="282" y="417" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="30" y="457" width="262" height="152" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="30" y="457" width="262" height="30" rx="8" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<rect x="30" y="479" width="262" height="8" rx="0" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<path d="M30,487 L292,487" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="40" y="477" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">user_totp</text>
+<text x="40" y="504" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">user_id</text>
+<text x="282" y="504" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">PK FK</text>
+<text x="243" y="504" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="31" y="509.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="40" y="523" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">secret</text>
+<text x="282" y="523" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB(20)</text>
+<text x="40" y="542" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">is_enabled</text>
+<text x="282" y="542" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="31" y="547.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="40" y="561" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">last_step</text>
+<text x="282" y="561" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="40" y="580" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">fail_count</text>
+<text x="282" y="580" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="31" y="585.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="40" y="599" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">fail_window_ms</text>
+<text x="282" y="599" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="30" y="639" width="262" height="76" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="30" y="639" width="262" height="30" rx="8" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<rect x="30" y="661" width="262" height="8" rx="0" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<path d="M30,669 L292,669" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="40" y="659" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">totp_recovery_codes</text>
+<text x="40" y="686" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">user_id</text>
+<text x="282" y="686" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">PK FK</text>
+<text x="243" y="686" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="31" y="691.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="40" y="705" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">code_hash</text>
+<text x="282" y="705" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="264" y="705" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<rect x="30" y="745" width="262" height="95" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="30" y="745" width="262" height="30" rx="8" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<rect x="30" y="767" width="262" height="8" rx="0" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<path d="M30,775 L292,775" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="40" y="765" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">key_backups</text>
+<text x="40" y="792" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">user_id</text>
+<text x="282" y="792" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">PK FK</text>
+<text x="243" y="792" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="31" y="797.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="40" y="811" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">blob</text>
+<text x="282" y="811" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB (encrypted)</text>
+<text x="40" y="830" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">updated_at_ms</text>
+<text x="282" y="830" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="366" y="579" width="262" height="114" rx="8" fill="#ffffff" stroke="#0891b2" stroke-width="1.6"/>
+<rect x="366" y="579" width="262" height="30" rx="8" fill="#cffafe" stroke="none" stroke-width="1.5"/>
+<rect x="366" y="601" width="262" height="8" rx="0" fill="#cffafe" stroke="none" stroke-width="1.5"/>
+<path d="M366,609 L628,609" fill="none" stroke="#0891b2" stroke-width="1" stroke-opacity="1.0"/>
+<text x="376" y="599" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">user_bookmarks</text>
+<text x="376" y="626" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">user_id</text>
+<text x="618" y="626" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">PK FK</text>
+<text x="579" y="626" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="367" y="631.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="645" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">blob</text>
+<text x="618" y="645" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB (encrypted)</text>
+<text x="376" y="664" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">version</text>
+<text x="618" y="664" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="367" y="669.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="683" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">updated_at_ms</text>
+<text x="618" y="683" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="366" y="723" width="262" height="114" rx="8" fill="#ffffff" stroke="#0891b2" stroke-width="1.6"/>
+<rect x="366" y="723" width="262" height="30" rx="8" fill="#cffafe" stroke="none" stroke-width="1.5"/>
+<rect x="366" y="745" width="262" height="8" rx="0" fill="#cffafe" stroke="none" stroke-width="1.5"/>
+<path d="M366,753 L628,753" fill="none" stroke="#0891b2" stroke-width="1" stroke-opacity="1.0"/>
+<text x="376" y="743" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">user_sidebar</text>
+<text x="376" y="770" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">user_id</text>
+<text x="618" y="770" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">PK FK</text>
+<text x="579" y="770" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="367" y="775.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="789" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">blob</text>
+<text x="618" y="789" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB (encrypted)</text>
+<text x="376" y="808" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">version</text>
+<text x="618" y="808" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="367" y="813.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="827" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">updated_at_ms</text>
+<text x="618" y="827" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="366" y="867" width="262" height="133" rx="8" fill="#ffffff" stroke="#0891b2" stroke-width="1.6"/>
+<rect x="366" y="867" width="262" height="30" rx="8" fill="#cffafe" stroke="none" stroke-width="1.5"/>
+<rect x="366" y="889" width="262" height="8" rx="0" fill="#cffafe" stroke="none" stroke-width="1.5"/>
+<path d="M366,897 L628,897" fill="none" stroke="#0891b2" stroke-width="1" stroke-opacity="1.0"/>
+<text x="376" y="887" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">user_groups</text>
+<text x="376" y="914" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">id</text>
+<text x="618" y="914" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="600" y="914" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="367" y="919.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="933" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">name</text>
+<text x="618" y="933" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">TEXT unique</text>
+<text x="376" y="952" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">creator_id</text>
+<text x="618" y="952" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="600" y="952" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="367" y="957.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="376" y="971" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">members</text>
+<text x="618" y="971" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB (user ids)</text>
+<text x="376" y="990" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">created_at_ms</text>
+<text x="618" y="990" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="702" y="639" width="262" height="228" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="702" y="639" width="262" height="30" rx="8" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<rect x="702" y="661" width="262" height="8" rx="0" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<path d="M702,669 L964,669" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="712" y="659" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">invites</text>
+<text x="712" y="686" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">id</text>
+<text x="954" y="686" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="936" y="686" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="703" y="691.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="712" y="705" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">code_hash</text>
+<text x="954" y="705" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB unique</text>
+<text x="712" y="724" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">creator_id</text>
+<text x="954" y="724" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">→</text>
+<text x="943" y="724" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="703" y="729.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="712" y="743" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">expires_at_ms</text>
+<text x="954" y="743" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="712" y="762" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">max_uses</text>
+<text x="954" y="762" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="703" y="767.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="712" y="781" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">uses_count</text>
+<text x="954" y="781" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="712" y="800" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">revoked</text>
+<text x="954" y="800" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="703" y="805.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="712" y="819" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">guest_kind</text>
+<text x="954" y="819" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="712" y="838" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">guest_channels</text>
+<text x="954" y="838" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<rect x="703" y="843.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="712" y="857" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">created_at_ms</text>
+<text x="954" y="857" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="702" y="897" width="262" height="95" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="702" y="897" width="262" height="30" rx="8" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<rect x="702" y="919" width="262" height="8" rx="0" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<path d="M702,927 L964,927" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="712" y="917" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">invite_redemptions</text>
+<text x="712" y="944" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">invite_id</text>
+<text x="954" y="944" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">FK</text>
+<text x="936" y="944" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="703" y="949.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="712" y="963" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">user_id</text>
+<text x="954" y="963" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="936" y="963" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="712" y="982" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">redeemed_at_ms</text>
+<text x="954" y="982" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="30" y="870" width="262" height="94" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="30" y="870" width="262" height="30" rx="8" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<rect x="30" y="892" width="262" height="8" rx="0" fill="#dbeafe" stroke="none" stroke-width="1.5"/>
+<path d="M30,900 L292,900" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="40" y="890" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">hub_meta</text>
+<text x="40" y="917" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">key</text>
+<text x="282" y="917" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="264" y="917" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">TEXT</text>
+<rect x="31" y="922.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="40" y="936" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">value</text>
+<text x="282" y="936" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<text x="40" y="955" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#64748b" text-anchor="start" font-style="italic">hub identity key, schema version</text>
+<rect x="1038" y="150" width="262" height="285" rx="8" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+<rect x="1038" y="150" width="262" height="30" rx="8" fill="#d1fae5" stroke="none" stroke-width="1.5"/>
+<rect x="1038" y="172" width="262" height="8" rx="0" fill="#d1fae5" stroke="none" stroke-width="1.5"/>
+<path d="M1038,180 L1300,180" fill="none" stroke="#059669" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1048" y="170" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">channels</text>
+<text x="1048" y="197" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">id</text>
+<text x="1290" y="197" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="1272" y="197" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="202.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="216" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">name</text>
+<text x="1290" y="216" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">TEXT unique</text>
+<text x="1048" y="235" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">kind</text>
+<text x="1290" y="235" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="240.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="254" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">visibility</text>
+<text x="1290" y="254" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1048" y="273" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">topic</text>
+<text x="1290" y="273" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">TEXT</text>
+<rect x="1039" y="278.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="292" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">description</text>
+<text x="1290" y="292" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">TEXT</text>
+<text x="1048" y="311" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">created_by</text>
+<text x="1290" y="311" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="1272" y="311" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="316.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="330" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">dm_user_lo</text>
+<text x="1290" y="330" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="1272" y="330" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1048" y="349" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">dm_user_hi</text>
+<text x="1290" y="349" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="1272" y="349" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="354.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="368" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">member_epoch</text>
+<text x="1290" y="368" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1048" y="387" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">archived_at_ms</text>
+<text x="1290" y="387" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="392.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="406" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">deleted_at_ms</text>
+<text x="1290" y="406" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1048" y="425" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">created_at_ms</text>
+<text x="1290" y="425" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="702" y="150" width="262" height="95" rx="8" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+<rect x="702" y="150" width="262" height="30" rx="8" fill="#d1fae5" stroke="none" stroke-width="1.5"/>
+<rect x="702" y="172" width="262" height="8" rx="0" fill="#d1fae5" stroke="none" stroke-width="1.5"/>
+<path d="M702,180 L964,180" fill="none" stroke="#059669" stroke-width="1" stroke-opacity="1.0"/>
+<text x="712" y="170" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">channel_members</text>
+<text x="712" y="197" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">channel_id</text>
+<text x="954" y="197" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#059669" text-anchor="end">PK FK</text>
+<text x="915" y="197" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="703" y="202.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="712" y="216" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">user_id</text>
+<text x="954" y="216" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">PK FK</text>
+<text x="915" y="216" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="712" y="235" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">joined_at_ms</text>
+<text x="954" y="235" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="702" y="476" width="262" height="133" rx="8" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+<rect x="702" y="476" width="262" height="30" rx="8" fill="#d1fae5" stroke="none" stroke-width="1.5"/>
+<rect x="702" y="498" width="262" height="8" rx="0" fill="#d1fae5" stroke="none" stroke-width="1.5"/>
+<path d="M702,506 L964,506" fill="none" stroke="#059669" stroke-width="1" stroke-opacity="1.0"/>
+<text x="712" y="496" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">read_cursors</text>
+<text x="712" y="523" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">channel_id</text>
+<text x="954" y="523" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#059669" text-anchor="end">PK →</text>
+<text x="922" y="523" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="703" y="528.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="712" y="542" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">user_id</text>
+<text x="954" y="542" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">PK →</text>
+<text x="922" y="542" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="712" y="561" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">last_read_id</text>
+<text x="954" y="561" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="703" y="566.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="712" y="580" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">read_at_ms</text>
+<text x="954" y="580" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="712" y="599" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">shared</text>
+<text x="954" y="599" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="702" y="275" width="262" height="171" rx="8" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+<rect x="702" y="275" width="262" height="30" rx="8" fill="#d1fae5" stroke="none" stroke-width="1.5"/>
+<rect x="702" y="297" width="262" height="8" rx="0" fill="#d1fae5" stroke="none" stroke-width="1.5"/>
+<path d="M702,305 L964,305" fill="none" stroke="#059669" stroke-width="1" stroke-opacity="1.0"/>
+<text x="712" y="295" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">sender_key_dist</text>
+<text x="712" y="322" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">id</text>
+<text x="954" y="322" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="936" y="322" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="703" y="327.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="712" y="341" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">channel_id</text>
+<text x="954" y="341" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#059669" text-anchor="end">FK</text>
+<text x="936" y="341" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="712" y="360" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">sender_id</text>
+<text x="954" y="360" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="936" y="360" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="703" y="365.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="712" y="379" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">recipient_id</text>
+<text x="954" y="379" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="936" y="379" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="712" y="398" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">epoch</text>
+<text x="954" y="398" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="703" y="403.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="712" y="417" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">ciphertext</text>
+<text x="954" y="417" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB ≤ 512 B</text>
+<text x="712" y="436" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">created_at_ms</text>
+<text x="954" y="436" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1038" y="465" width="262" height="190" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+<rect x="1038" y="465" width="262" height="30" rx="8" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<rect x="1038" y="487" width="262" height="8" rx="0" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<path d="M1038,495 L1300,495" fill="none" stroke="#d97706" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1048" y="485" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">scheduled_messages</text>
+<text x="1048" y="512" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">id</text>
+<text x="1290" y="512" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="1272" y="512" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="517.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="531" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">user_id</text>
+<text x="1290" y="531" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="1272" y="531" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1048" y="550" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">channel_id</text>
+<text x="1290" y="550" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#059669" text-anchor="end">FK</text>
+<text x="1272" y="550" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="555.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="569" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">deliver_at_ms</text>
+<text x="1290" y="569" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1048" y="588" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">parent_id</text>
+<text x="1290" y="588" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="593.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="607" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">blob_sha</text>
+<text x="1290" y="607" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#7c3aed" text-anchor="end">→</text>
+<text x="1279" y="607" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<text x="1048" y="626" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">ciphertext</text>
+<text x="1290" y="626" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB ≤ 16 KiB</text>
+<rect x="1039" y="631.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="645" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">…</text>
+<text x="1290" y="645" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">5 more</text>
+<rect x="1374" y="150" width="262" height="247" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+<rect x="1374" y="150" width="262" height="30" rx="8" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<rect x="1374" y="172" width="262" height="8" rx="0" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<path d="M1374,180 L1636,180" fill="none" stroke="#d97706" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1384" y="170" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">message_meta</text>
+<text x="1384" y="197" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">message_id</text>
+<text x="1626" y="197" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="1608" y="197" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1375" y="202.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1384" y="216" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">channel_id</text>
+<text x="1626" y="216" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#059669" text-anchor="end">FK</text>
+<text x="1608" y="216" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1384" y="235" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">author_id</text>
+<text x="1626" y="235" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="1608" y="235" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1375" y="240.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1384" y="254" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">msg_kind</text>
+<text x="1626" y="254" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1384" y="273" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">parent_id</text>
+<text x="1626" y="273" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1375" y="278.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1384" y="292" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">target_message_id</text>
+<text x="1626" y="292" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1384" y="311" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">broadcast_to_channel</text>
+<text x="1626" y="311" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1375" y="316.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1384" y="330" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">reply_count</text>
+<text x="1626" y="330" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1384" y="349" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">last_reply_at_ms</text>
+<text x="1626" y="349" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1375" y="354.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1384" y="368" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">edited_at_ms</text>
+<text x="1626" y="368" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1384" y="387" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">deleted</text>
+<text x="1626" y="387" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1374" y="427" width="262" height="152" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+<rect x="1374" y="427" width="262" height="30" rx="8" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<rect x="1374" y="449" width="262" height="8" rx="0" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<path d="M1374,457 L1636,457" fill="none" stroke="#d97706" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1384" y="447" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">reactions</text>
+<text x="1384" y="474" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">message_id</text>
+<text x="1626" y="474" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK →</text>
+<text x="1594" y="474" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1375" y="479.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1384" y="493" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">user_id</text>
+<text x="1626" y="493" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">PK FK</text>
+<text x="1587" y="493" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1384" y="512" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">name</text>
+<text x="1626" y="512" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="1608" y="512" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">TEXT</text>
+<rect x="1375" y="517.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1384" y="531" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">channel_id</text>
+<text x="1626" y="531" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#059669" text-anchor="end">FK</text>
+<text x="1608" y="531" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1384" y="550" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">is_active</text>
+<text x="1626" y="550" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1375" y="555.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1384" y="569" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">seq</text>
+<text x="1626" y="569" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER unique</text>
+<rect x="1374" y="609" width="262" height="114" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+<rect x="1374" y="609" width="262" height="30" rx="8" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<rect x="1374" y="631" width="262" height="8" rx="0" fill="#fef3c7" stroke="none" stroke-width="1.5"/>
+<path d="M1374,639 L1636,639" fill="none" stroke="#d97706" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1384" y="629" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">pins</text>
+<text x="1384" y="656" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">channel_id</text>
+<text x="1626" y="656" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#059669" text-anchor="end">PK →</text>
+<text x="1594" y="656" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1375" y="661.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1384" y="675" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">message_id</text>
+<text x="1626" y="675" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK →</text>
+<text x="1594" y="675" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1384" y="694" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">pinned_by</text>
+<text x="1626" y="694" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">→</text>
+<text x="1615" y="694" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1375" y="699.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1384" y="713" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">pinned_at_ms</text>
+<text x="1626" y="713" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1374" y="753" width="262" height="170" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.6"/>
+<rect x="1374" y="753" width="262" height="30" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1.5"/>
+<rect x="1374" y="775" width="262" height="8" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1.5"/>
+<path d="M1374,783 L1636,783" fill="none" stroke="#64748b" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1384" y="773" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">messages</text>
+<text x="1384" y="800" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">id</text>
+<text x="1626" y="800" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="1608" y="800" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1375" y="805.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1384" y="819" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">channel_id</text>
+<text x="1626" y="819" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#059669" text-anchor="end">FK</text>
+<text x="1608" y="819" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1384" y="838" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">author_id</text>
+<text x="1626" y="838" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="1608" y="838" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1375" y="843.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1384" y="857" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">body</text>
+<text x="1626" y="857" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">TEXT</text>
+<text x="1384" y="876" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">att_*</text>
+<text x="1626" y="876" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">7 columns</text>
+<rect x="1375" y="881.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1384" y="895" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">sent_at_ms</text>
+<text x="1626" y="895" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1384" y="914" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#64748b" text-anchor="start" font-style="italic">legacy: copied into the segment logs at startup</text>
+<rect x="1038" y="685" width="262" height="152" rx="8" fill="#ffffff" stroke="#db2777" stroke-width="1.6"/>
+<rect x="1038" y="685" width="262" height="30" rx="8" fill="#fce7f3" stroke="none" stroke-width="1.5"/>
+<rect x="1038" y="707" width="262" height="8" rx="0" fill="#fce7f3" stroke="none" stroke-width="1.5"/>
+<path d="M1038,715 L1300,715" fill="none" stroke="#db2777" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1048" y="705" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">docs</text>
+<text x="1048" y="732" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">channel_id</text>
+<text x="1290" y="732" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#059669" text-anchor="end">PK FK</text>
+<text x="1251" y="732" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="737.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="751" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">doc_id</text>
+<text x="1290" y="751" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="1272" y="751" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1048" y="770" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">doc_kind</text>
+<text x="1290" y="770" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">canvas / list / bookmarks</text>
+<rect x="1039" y="775.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="789" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">creator_id</text>
+<text x="1290" y="789" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="1272" y="789" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1048" y="808" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">op_count</text>
+<text x="1290" y="808" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="813.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="827" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">created_at_ms</text>
+<text x="1290" y="827" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1038" y="867" width="262" height="209" rx="8" fill="#ffffff" stroke="#db2777" stroke-width="1.6"/>
+<rect x="1038" y="867" width="262" height="30" rx="8" fill="#fce7f3" stroke="none" stroke-width="1.5"/>
+<rect x="1038" y="889" width="262" height="8" rx="0" fill="#fce7f3" stroke="none" stroke-width="1.5"/>
+<path d="M1038,897 L1300,897" fill="none" stroke="#db2777" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1048" y="887" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">doc_ops</text>
+<text x="1048" y="914" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">id</text>
+<text x="1290" y="914" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="1272" y="914" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="919.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="933" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">channel_id</text>
+<text x="1290" y="933" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#059669" text-anchor="end">FK</text>
+<text x="1272" y="933" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1048" y="952" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">doc_id</text>
+<text x="1290" y="952" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">→</text>
+<text x="1279" y="952" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="957.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="971" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">seq</text>
+<text x="1290" y="971" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1048" y="990" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">author_id</text>
+<text x="1290" y="990" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="1272" y="990" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="995.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="1009" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">key_id</text>
+<text x="1290" y="1009" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1048" y="1028" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">member_epoch</text>
+<text x="1290" y="1028" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1039" y="1033.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1048" y="1047" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">ciphertext</text>
+<text x="1290" y="1047" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB ≤ 16 KiB</text>
+<text x="1048" y="1066" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">…</text>
+<text x="1290" y="1066" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">4 more</text>
+<rect x="1710" y="150" width="262" height="95" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+<rect x="1710" y="150" width="262" height="30" rx="8" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<rect x="1710" y="172" width="262" height="8" rx="0" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<path d="M1710,180 L1972,180" fill="none" stroke="#7c3aed" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1720" y="170" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">blobs</text>
+<text x="1720" y="197" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">sha</text>
+<text x="1962" y="197" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="1944" y="197" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB(32)</text>
+<rect x="1711" y="202.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1720" y="216" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">size</text>
+<text x="1962" y="216" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1720" y="235" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">created_at_ms</text>
+<text x="1962" y="235" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1710" y="275" width="262" height="76" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+<rect x="1710" y="275" width="262" height="30" rx="8" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<rect x="1710" y="297" width="262" height="8" rx="0" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<path d="M1710,305 L1972,305" fill="none" stroke="#7c3aed" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1720" y="295" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">blob_owners</text>
+<text x="1720" y="322" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">sha</text>
+<text x="1962" y="322" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#7c3aed" text-anchor="end">PK FK</text>
+<text x="1923" y="322" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<rect x="1711" y="327.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1720" y="341" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">user_id</text>
+<text x="1962" y="341" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">PK FK</text>
+<text x="1923" y="341" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1710" y="381" width="262" height="76" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+<rect x="1710" y="381" width="262" height="30" rx="8" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<rect x="1710" y="403" width="262" height="8" rx="0" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<path d="M1710,411 L1972,411" fill="none" stroke="#7c3aed" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1720" y="401" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">channel_blobs</text>
+<text x="1720" y="428" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">channel_id</text>
+<text x="1962" y="428" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#059669" text-anchor="end">PK FK</text>
+<text x="1923" y="428" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1711" y="433.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1720" y="447" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">sha</text>
+<text x="1962" y="447" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#7c3aed" text-anchor="end">PK FK</text>
+<text x="1923" y="447" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<rect x="1710" y="487" width="262" height="152" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+<rect x="1710" y="487" width="262" height="30" rx="8" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<rect x="1710" y="509" width="262" height="8" rx="0" fill="#ede9fe" stroke="none" stroke-width="1.5"/>
+<path d="M1710,517 L1972,517" fill="none" stroke="#7c3aed" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1720" y="507" font-family="Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#0f172a" text-anchor="start">emotes</text>
+<text x="1720" y="534" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">id</text>
+<text x="1962" y="534" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#b45309" text-anchor="end">PK</text>
+<text x="1944" y="534" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1711" y="539.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1720" y="553" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">name</text>
+<text x="1962" y="553" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">TEXT unique</text>
+<text x="1720" y="572" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">sha</text>
+<text x="1962" y="572" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#7c3aed" text-anchor="end">FK</text>
+<text x="1944" y="572" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">BLOB</text>
+<rect x="1711" y="577.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1720" y="591" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">creator_id</text>
+<text x="1962" y="591" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="800" fill="#2563eb" text-anchor="end">FK</text>
+<text x="1944" y="591" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<text x="1720" y="610" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">size</text>
+<text x="1962" y="610" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1711" y="615.5" width="260" height="19" rx="0" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="1720" y="629" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#0f172a" text-anchor="start">created_at_ms</text>
+<text x="1962" y="629" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="end">INTEGER</text>
+<rect x="1374" y="963" width="598" height="120" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="1388" y="989" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="800" fill="#92400e" text-anchor="start">Outside SQLite: plain files next to clack-server.db</text>
+<text x="1388" y="1013" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#78350f" text-anchor="start">clack-server-segments/   one append-only log per channel</text>
+<text x="1388" y="1031" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#78350f" text-anchor="start">message_meta.message_id = record id in the channel's log</text>
+<text x="1388" y="1055" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#78350f" text-anchor="start">clack-server-blobs/   encrypted file bytes</text>
+<text x="1388" y="1073" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#78350f" text-anchor="start">blobs.sha = the file's name (SHA-256 hex)</text>
+<text x="30" y="42" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="800" fill="#0f172a" text-anchor="start">clack_server database: clack-server.db (SQLite)</text>
+<text x="30" y="68" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#475569" text-anchor="start">27 tables from server/server_db.c, including the columns added by later migrations. Everything private is stored encrypted or as a hash: the hub cannot read messages, files, sidebar/bookmark blobs or key backups.</text>
+<rect x="30" y="100" width="16" height="16" rx="4" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+<text x="52" y="113" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155" text-anchor="start">Accounts &amp; security</text>
+<rect x="214.4" y="100" width="16" height="16" rx="4" fill="#cffafe" stroke="#0891b2" stroke-width="1.4"/>
+<text x="236.4" y="113" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155" text-anchor="start">Per-user synced settings</text>
+<rect x="436.79999999999995" y="100" width="16" height="16" rx="4" fill="#d1fae5" stroke="#059669" stroke-width="1.4"/>
+<text x="458.79999999999995" y="113" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155" text-anchor="start">Channels &amp; membership</text>
+<rect x="636.4" y="100" width="16" height="16" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+<text x="658.4" y="113" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155" text-anchor="start">Messages</text>
+<rect x="737.1999999999999" y="100" width="16" height="16" rx="4" fill="#fce7f3" stroke="#db2777" stroke-width="1.4"/>
+<text x="759.1999999999999" y="113" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155" text-anchor="start">Canvases, Lists, Bookmarks</text>
+<rect x="974.8" y="100" width="16" height="16" rx="4" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="996.8" y="113" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155" text-anchor="start">Files &amp; emotes</text>
+<rect x="1121.1999999999998" y="100" width="16" height="16" rx="4" fill="#e2e8f0" stroke="#64748b" stroke-width="1.4"/>
+<text x="1143.1999999999998" y="113" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155" text-anchor="start">Legacy</text>
+<text x="30" y="1133" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#334155" text-anchor="start">Lines:</text>
+<path d="M80,1129 L114,1129" fill="none" stroke="#2563eb" stroke-width="2" stroke-opacity="1.0"/>
+<text x="120" y="1133" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">→ users.id</text>
+<path d="M210,1129 L244,1129" fill="none" stroke="#059669" stroke-width="2" stroke-opacity="1.0"/>
+<text x="250" y="1133" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">→ channels.id</text>
+<path d="M361,1129 L395,1129" fill="none" stroke="#7c3aed" stroke-width="2" stroke-opacity="1.0"/>
+<text x="401" y="1133" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">→ blobs.sha</text>
+<path d="M498,1129 L532,1129" fill="none" stroke="#64748b" stroke-width="2" stroke-opacity="1.0"/>
+<text x="538" y="1133" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">→ other table</text>
+<path d="M649,1129 L683,1129" fill="none" stroke="#64748b" stroke-width="2" stroke-opacity="1.0" stroke-dasharray="5 4"/>
+<text x="689" y="1133" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">logical link (no FOREIGN KEY constraint)</text>
+<text x="30" y="1159" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">PK = primary key (two PK rows = composite key).  FK = declared foreign key.  *_ms columns are Unix times in milliseconds. Codes and tokens are stored only as BLAKE2b hashes; passwords use Argon2id.</text>
+</svg>

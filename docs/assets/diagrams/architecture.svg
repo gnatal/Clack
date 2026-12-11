@@ -1,0 +1,300 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1640" height="1070" viewBox="0 0 1640 1070" role="img" aria-label="Clack architecture: desktop client, network protocol and hub server">
+<title>Clack architecture: desktop client, network protocol and hub server</title>
+<defs><marker id="a-grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="a-net" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker><marker id="a-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker><marker id="a-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#059669"/></marker><marker id="a-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/></marker></defs>
+<rect x="0" y="0" width="1640" height="1070" fill="#f8fafc"/>
+<text x="30" y="42" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="800" fill="#0f172a" text-anchor="start">Clack architecture: how the desktop client talks to the hub</text>
+<text x="30" y="68" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Two separate programs. The client (clack) and the hub (clack_server) only share a network protocol; either can run on macOS, Linux or Windows.</text>
+<rect x="20" y="90" width="680" height="745" rx="16" fill="#eff6ff" fill-opacity="0.6" stroke="#93c5fd" stroke-width="2"/>
+<text x="40" y="118" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="800" fill="#1e3a8a" text-anchor="start">clack  (desktop client, UI)</text>
+<text x="680" y="118" font-family="Menlo, monospace" font-size="13" font-weight="600" fill="#3b82f6" text-anchor="end">src/</text>
+<rect x="40" y="135" width="640" height="130" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="40" y="135" width="640" height="30" rx="10" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<rect x="40" y="155" width="640" height="10" rx="0" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<path d="M40,165 L680,165" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="52" y="155" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1e3a8a" text-anchor="start">Main thread  (UI + state, never blocks on I/O)</text>
+<circle cx="55" cy="181" r="2.2" fill="#2563eb"/>
+<text x="64" y="185" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">SDL3 events (keys, mouse, drops) → app_apply_event reducer → AppState, its only</text>
+<text x="64" y="202.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">owner</text>
+<circle cx="55" cy="218.0" r="2.2" fill="#2563eb"/>
+<text x="64" y="222.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Clay lays out the frame → SDL3 renderer draws it (Metal, Direct3D, Vulkan or</text>
+<text x="64" y="239.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">OpenGL)</text>
+<circle cx="55" cy="255.0" r="2.2" fill="#2563eb"/>
+<text x="64" y="259.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Seals and opens end-to-end encrypted payloads (DM envelopes, Sender Keys)</text>
+<rect x="40" y="305" width="200" height="170" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="40" y="305" width="200" height="30" rx="10" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<rect x="40" y="325" width="200" height="10" rx="0" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<path d="M40,335 L240,335" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="52" y="325" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1e3a8a" text-anchor="start">Store thread</text>
+<circle cx="55" cy="351" r="2.2" fill="#2563eb"/>
+<text x="64" y="355" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Owns the local SQLite</text>
+<text x="64" y="372.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">DB</text>
+<circle cx="55" cy="388.0" r="2.2" fill="#2563eb"/>
+<text x="64" y="392.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Batches writes</text>
+<circle cx="55" cy="407.5" r="2.2" fill="#2563eb"/>
+<text x="64" y="411.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Serves message pages</text>
+<circle cx="55" cy="427.0" r="2.2" fill="#2563eb"/>
+<text x="64" y="431.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">FTS5 search (~1 ms)</text>
+<rect x="260" y="305" width="200" height="170" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="260" y="305" width="200" height="30" rx="10" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<rect x="260" y="325" width="200" height="10" rx="0" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<path d="M260,335 L460,335" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="272" y="325" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1e3a8a" text-anchor="start">Media workers (2) + player</text>
+<circle cx="275" cy="351" r="2.2" fill="#2563eb"/>
+<text x="284" y="355" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">FFmpeg decoding</text>
+<circle cx="275" cy="370.5" r="2.2" fill="#2563eb"/>
+<text x="284" y="374.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">SHA-256 check of</text>
+<text x="284" y="392.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">downloads</text>
+<circle cx="275" cy="407.5" r="2.2" fill="#2563eb"/>
+<text x="284" y="411.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Thumbnails off the UI</text>
+<text x="284" y="429.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">thread</text>
+<rect x="480" y="305" width="200" height="170" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="480" y="305" width="200" height="30" rx="10" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<rect x="480" y="325" width="200" height="10" rx="0" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<path d="M480,335 L680,335" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="492" y="325" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1e3a8a" text-anchor="start">Network thread</text>
+<circle cx="495" cy="351" r="2.2" fill="#2563eb"/>
+<text x="504" y="355" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">poll() loop</text>
+<circle cx="495" cy="370.5" r="2.2" fill="#2563eb"/>
+<text x="504" y="374.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Chat link: frames,</text>
+<text x="504" y="392.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">crypto</text>
+<circle cx="495" cy="407.5" r="2.2" fill="#2563eb"/>
+<text x="504" y="411.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Data link: file bytes</text>
+<circle cx="495" cy="427.0" r="2.2" fill="#2563eb"/>
+<text x="504" y="431.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Sign-in, reconnect</text>
+<path d="M134.0,265 L134.0,305" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-blue)"/>
+<path d="M146.0,305 L146.0,265" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-blue)"/>
+<rect x="154.0" y="274" width="150" height="20" rx="5" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+<text x="160.0" y="288" font-family="Menlo, monospace" font-size="11" font-weight="600" fill="#1d4ed8" text-anchor="start">StoreCommand / StorePage</text>
+<path d="M354.0,265 L354.0,305" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-blue)"/>
+<path d="M366.0,305 L366.0,265" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-blue)"/>
+<rect x="374.0" y="274" width="134" height="20" rx="5" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+<text x="380.0" y="288" font-family="Menlo, monospace" font-size="11" font-weight="600" fill="#1d4ed8" text-anchor="start">media jobs / results</text>
+<path d="M574.0,265 L574.0,305" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-blue)"/>
+<path d="M586.0,305 L586.0,265" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-blue)"/>
+<rect x="594.0" y="274" width="150" height="20" rx="5" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+<text x="600.0" y="288" font-family="Menlo, monospace" font-size="11" font-weight="600" fill="#1d4ed8" text-anchor="start">NetCommand / NetEvent</text>
+<rect x="40" y="523" width="200" height="127" rx="6" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.6"/>
+<ellipse cx="140.0" cy="523" rx="100.0" ry="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="52" y="551" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#4c1d95" text-anchor="start">Local cache DB</text>
+<text x="52" y="571" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">SQLite, every page</text>
+<text x="52" y="588" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">encrypted</text>
+<text x="52" y="605" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">Messages, drafts,</text>
+<text x="52" y="622" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">settings</text>
+<rect x="260" y="523" width="200" height="127" rx="6" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.6"/>
+<ellipse cx="360.0" cy="523" rx="100.0" ry="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="272" y="551" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#4c1d95" text-anchor="start">Media cache</text>
+<text x="272" y="571" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">Files named by SHA-256,</text>
+<text x="272" y="588" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">never by the sender's</text>
+<text x="272" y="605" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">file name</text>
+<rect x="480" y="515" width="200" height="135" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="480" y="515" width="200" height="30" rx="10" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<rect x="480" y="535" width="200" height="10" rx="0" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<path d="M480,545 L680,545" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="492" y="535" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1e3a8a" text-anchor="start">Call engine thread</text>
+<circle cx="495" cy="561" r="2.2" fill="#2563eb"/>
+<text x="504" y="565" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Opus voice, VP8 video</text>
+<circle cx="495" cy="580.5" r="2.2" fill="#2563eb"/>
+<text x="504" y="584.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Echo cancel, jitter</text>
+<text x="504" y="602.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">buffer</text>
+<circle cx="495" cy="617.5" r="2.2" fill="#2563eb"/>
+<text x="504" y="621.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Encrypted, over UDP</text>
+<path d="M140.0,475 L140.0,515" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-purple)"/>
+<path d="M360.0,475 L360.0,515" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-purple)"/>
+<rect x="40" y="680" width="200" height="135" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="40" y="680" width="200" height="30" rx="10" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<rect x="40" y="700" width="200" height="10" rx="0" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<path d="M40,710 L240,710" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="52" y="700" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1e3a8a" text-anchor="start">OS integration</text>
+<circle cx="55" cy="726" r="2.2" fill="#2563eb"/>
+<text x="64" y="730" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Banners, tray, sounds</text>
+<circle cx="55" cy="745.5" r="2.2" fill="#2563eb"/>
+<text x="64" y="749.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Idle time for</text>
+<text x="64" y="767.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">auto-Away</text>
+<circle cx="55" cy="782.5" r="2.2" fill="#2563eb"/>
+<text x="64" y="786.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">clack:// link handler</text>
+<rect x="260" y="688" width="200" height="127" rx="6" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.6"/>
+<ellipse cx="360.0" cy="688" rx="100.0" ry="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="272" y="716" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#4c1d95" text-anchor="start">OS keychain</text>
+<text x="272" y="736" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">Session token, cache</text>
+<text x="272" y="753" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">key</text>
+<text x="272" y="770" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">Keychain / Credential</text>
+<text x="272" y="787" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">Manager / Secret</text>
+<text x="272" y="804" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">Service</text>
+<rect x="480" y="680" width="200" height="135" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<rect x="480" y="680" width="200" height="30" rx="10" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<rect x="480" y="700" width="200" height="10" rx="0" fill="#eff6ff" stroke="none" stroke-width="1.5"/>
+<path d="M480,710 L680,710" fill="none" stroke="#2563eb" stroke-width="1" stroke-opacity="1.0"/>
+<text x="492" y="700" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1e3a8a" text-anchor="start">Unfurl / translate</text>
+<circle cx="495" cy="726" r="2.2" fill="#2563eb"/>
+<text x="504" y="730" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Opt-in link previews</text>
+<circle cx="495" cy="745.5" r="2.2" fill="#2563eb"/>
+<text x="504" y="749.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Opt-in translation</text>
+<circle cx="495" cy="765.0" r="2.2" fill="#2563eb"/>
+<text x="504" y="769.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">HTTPS via OpenSSL</text>
+<rect x="940" y="90" width="680" height="745" rx="16" fill="#ecfdf5" fill-opacity="0.6" stroke="#6ee7b7" stroke-width="2"/>
+<text x="960" y="118" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="800" fill="#064e3b" text-anchor="start">clack_server  (the hub)</text>
+<text x="1600" y="118" font-family="Menlo, monospace" font-size="13" font-weight="600" fill="#059669" text-anchor="end">server/</text>
+<rect x="960" y="135" width="640" height="130" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+<rect x="960" y="135" width="640" height="30" rx="10" fill="#ecfdf5" stroke="none" stroke-width="1.5"/>
+<rect x="960" y="155" width="640" height="10" rx="0" fill="#ecfdf5" stroke="none" stroke-width="1.5"/>
+<path d="M960,165 L1600,165" fill="none" stroke="#059669" stroke-width="1" stroke-opacity="1.0"/>
+<text x="972" y="155" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#064e3b" text-anchor="start">Hub thread  (one thread, one poll() loop, no locks)</text>
+<circle cx="975" cy="181" r="2.2" fill="#059669"/>
+<text x="984" y="185" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Listener + wake pipe + up to 1,000 client connections, optional TLS 1.3</text>
+<circle cx="975" cy="200.5" r="2.2" fill="#059669"/>
+<text x="984" y="204.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Read frame → hub_on_packet → check rights and limits → store → fan out the same</text>
+<text x="984" y="222.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">bytes to every member</text>
+<circle cx="975" cy="237.5" r="2.2" fill="#059669"/>
+<text x="984" y="241.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Zero-knowledge: relays and stores ciphertext, never sees message text or files</text>
+<rect x="960" y="313" width="200" height="162" rx="6" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.6"/>
+<ellipse cx="1060.0" cy="313" rx="100.0" ry="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="972" y="341" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#4c1d95" text-anchor="start">clack-server.db (SQLite)</text>
+<text x="972" y="361" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">Users, sessions,</text>
+<text x="972" y="378" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">channels, members,</text>
+<text x="972" y="395" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">reactions, invites,</text>
+<text x="972" y="412" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">documents (see the</text>
+<text x="972" y="429" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">tables diagram)</text>
+<rect x="1180" y="313" width="200" height="162" rx="6" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.6"/>
+<ellipse cx="1280.0" cy="313" rx="100.0" ry="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="1192" y="341" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#4c1d95" text-anchor="start">Segment logs</text>
+<text x="1192" y="361" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">Every message,</text>
+<text x="1192" y="378" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">append-only per channel</text>
+<text x="1192" y="395" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">mmap reads, CRC-32</text>
+<text x="1192" y="412" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">crash recovery</text>
+<rect x="1400" y="313" width="200" height="162" rx="6" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.6"/>
+<ellipse cx="1500.0" cy="313" rx="100.0" ry="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="1412" y="341" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#4c1d95" text-anchor="start">Blob store</text>
+<text x="1412" y="361" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">Encrypted attachments</text>
+<text x="1412" y="378" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">and avatars</text>
+<text x="1412" y="395" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">File name = SHA-256</text>
+<text x="1412" y="412" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4c1d95" text-anchor="start">Served only to members</text>
+<path d="M1060.0,265 L1060.0,305" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-purple)"/>
+<path d="M1280.0,265 L1280.0,305" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-purple)"/>
+<path d="M1500.0,265 L1500.0,305" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-purple)"/>
+<rect x="960" y="515" width="200" height="135" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+<rect x="960" y="515" width="200" height="30" rx="10" fill="#ecfdf5" stroke="none" stroke-width="1.5"/>
+<rect x="960" y="535" width="200" height="10" rx="0" fill="#ecfdf5" stroke="none" stroke-width="1.5"/>
+<path d="M960,545 L1160,545" fill="none" stroke="#059669" stroke-width="1" stroke-opacity="1.0"/>
+<text x="972" y="535" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#064e3b" text-anchor="start">UDP call relay</text>
+<circle cx="975" cy="561" r="2.2" fill="#059669"/>
+<text x="984" y="565" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Same port number, UDP</text>
+<circle cx="975" cy="580.5" r="2.2" fill="#059669"/>
+<text x="984" y="584.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Forwards encrypted</text>
+<text x="984" y="602.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">packets</text>
+<circle cx="975" cy="617.5" r="2.2" fill="#059669"/>
+<text x="984" y="621.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Relay-only hides IPs</text>
+<rect x="1180" y="515" width="200" height="135" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+<rect x="1180" y="515" width="200" height="30" rx="10" fill="#ecfdf5" stroke="none" stroke-width="1.5"/>
+<rect x="1180" y="535" width="200" height="10" rx="0" fill="#ecfdf5" stroke="none" stroke-width="1.5"/>
+<path d="M1180,545 L1380,545" fill="none" stroke="#059669" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1192" y="535" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#064e3b" text-anchor="start">Hub workers (2)</text>
+<circle cx="1195" cy="561" r="2.2" fill="#059669"/>
+<text x="1204" y="565" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Argon2id password</text>
+<text x="1204" y="582.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">hashing</text>
+<circle cx="1195" cy="598.0" r="2.2" fill="#059669"/>
+<text x="1204" y="602.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Avatar decoding</text>
+<circle cx="1195" cy="617.5" r="2.2" fill="#059669"/>
+<text x="1204" y="621.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Results via wake pipe</text>
+<rect x="1400" y="515" width="200" height="135" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+<rect x="1400" y="515" width="200" height="30" rx="10" fill="#ecfdf5" stroke="none" stroke-width="1.5"/>
+<rect x="1400" y="535" width="200" height="10" rx="0" fill="#ecfdf5" stroke="none" stroke-width="1.5"/>
+<path d="M1400,545 L1600,545" fill="none" stroke="#059669" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1412" y="535" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#064e3b" text-anchor="start">Admin HTTP (optional)</text>
+<circle cx="1415" cy="561" r="2.2" fill="#059669"/>
+<text x="1424" y="565" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">127.0.0.1:9200 by</text>
+<text x="1424" y="582.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">default</text>
+<circle cx="1415" cy="598.0" r="2.2" fill="#059669"/>
+<text x="1424" y="602.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">GET /healthz</text>
+<circle cx="1415" cy="617.5" r="2.2" fill="#059669"/>
+<text x="1424" y="621.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">GET /metrics</text>
+<rect x="960" y="680" width="420" height="135" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+<rect x="960" y="680" width="420" height="30" rx="10" fill="#ecfdf5" stroke="none" stroke-width="1.5"/>
+<rect x="960" y="700" width="420" height="10" rx="0" fill="#ecfdf5" stroke="none" stroke-width="1.5"/>
+<path d="M960,710 L1380,710" fill="none" stroke="#059669" stroke-width="1" stroke-opacity="1.0"/>
+<text x="972" y="700" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#064e3b" text-anchor="start">Federation (optional)</text>
+<circle cx="975" cy="726" r="2.2" fill="#059669"/>
+<text x="984" y="730" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Hub-to-hub links to pinned peer hubs</text>
+<circle cx="975" cy="745.5" r="2.2" fill="#059669"/>
+<text x="984" y="749.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Ed25519-signed envelopes for shared channels</text>
+<circle cx="975" cy="765.0" r="2.2" fill="#059669"/>
+<text x="984" y="769.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Only ciphertext crosses between hubs</text>
+<rect x="1400" y="680" width="200" height="135" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+<rect x="1400" y="680" width="200" height="30" rx="10" fill="#ecfdf5" stroke="none" stroke-width="1.5"/>
+<rect x="1400" y="700" width="200" height="10" rx="0" fill="#ecfdf5" stroke="none" stroke-width="1.5"/>
+<path d="M1400,710 L1600,710" fill="none" stroke="#059669" stroke-width="1" stroke-opacity="1.0"/>
+<text x="1412" y="700" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#064e3b" text-anchor="start">Configuration</text>
+<circle cx="1415" cy="726" r="2.2" fill="#059669"/>
+<text x="1424" y="730" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">TOML, env vars or</text>
+<text x="1424" y="747.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">flags</text>
+<circle cx="1415" cy="763.0" r="2.2" fill="#059669"/>
+<text x="1424" y="767.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">SIGHUP reload</text>
+<text x="1424" y="784.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">(macOS/Linux)</text>
+<circle cx="1415" cy="800.0" r="2.2" fill="#059669"/>
+<text x="1424" y="804.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Invites, backups</text>
+<text x="820.0" y="118" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="800" fill="#b45309" text-anchor="middle">Internet / LAN</text>
+<text x="820.0" y="136" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#b45309" text-anchor="middle">(or an ngrok tcp tunnel)</text>
+<path d="M700,375 L820,375 L820,200 L940,200" fill="none" stroke="#b45309" stroke-width="3" stroke-opacity="1.0" marker-start="url(#a-net)" marker-end="url(#a-net)"/>
+<rect x="708" y="214" width="224" height="52" rx="8" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.2"/>
+<text x="820" y="236" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="800" fill="#92400e" text-anchor="middle">TCP · port 7200</text>
+<text x="820" y="254" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#92400e" text-anchor="middle">chat link + data link</text>
+<rect x="708" y="405" width="224" height="160" rx="8" fill="#ffffff" stroke="#f59e0b" stroke-width="1.2"/>
+<text x="718" y="425.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#78350f" text-anchor="start">Every connection:</text>
+<text x="718" y="441.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#78350f" text-anchor="start">• fresh X25519 key exchange</text>
+<text x="718" y="458.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#78350f" text-anchor="start">• hub signs it with its Ed25519</text>
+<text x="718" y="474.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#78350f" text-anchor="start">  key; client pins that key</text>
+<text x="718" y="491.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#78350f" text-anchor="start">• every frame: XChaCha20-</text>
+<text x="718" y="507.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#78350f" text-anchor="start">  Poly1305 (libsodium)</text>
+<text x="718" y="524.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#78350f" text-anchor="start">• 24-byte frame header,</text>
+<text x="718" y="540.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#78350f" text-anchor="start">  sizes capped before alloc</text>
+<text x="718" y="557.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#78350f" text-anchor="start">• optional TLS 1.3 around it</text>
+<path d="M700,613 L940,613" fill="none" stroke="#b45309" stroke-width="2.2" stroke-opacity="1.0" stroke-dasharray="7 5" marker-start="url(#a-net)" marker-end="url(#a-net)"/>
+<text x="820.0" y="605" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#92400e" text-anchor="middle">UDP · call media</text>
+<text x="820.0" y="635" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="500" fill="#92400e" text-anchor="middle">end-to-end encrypted</text>
+<path d="M680,750 L790,750" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-opacity="1.0" stroke-dasharray="4 4" marker-end="url(#a-grey)"/>
+<text x="796" y="746" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#475569" text-anchor="start">HTTPS to</text>
+<text x="796" y="761" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#475569" text-anchor="start">websites</text>
+<text x="30" y="875" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="800" fill="#0f172a" text-anchor="start">Sending one message, step by step</text>
+<rect x="30" y="893" width="212" height="74" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+<circle cx="52" cy="919" r="13" fill="#2563eb"/>
+<text x="52" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#ffffff" text-anchor="middle">1</text>
+<text x="72" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">You press Enter</text>
+<text x="44" y="951" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#475569" text-anchor="start">main thread</text>
+<path d="M243,930 L257,930" fill="none" stroke="#475569" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-grey)"/>
+<rect x="258" y="893" width="212" height="74" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+<circle cx="280" cy="919" r="13" fill="#2563eb"/>
+<text x="280" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#ffffff" text-anchor="middle">2</text>
+<text x="300" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">Encrypt the text</text>
+<text x="272" y="951" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#475569" text-anchor="start">Sender Keys, on your device</text>
+<path d="M471,930 L485,930" fill="none" stroke="#475569" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-grey)"/>
+<rect x="486" y="893" width="212" height="74" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+<circle cx="508" cy="919" r="13" fill="#2563eb"/>
+<text x="508" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#ffffff" text-anchor="middle">3</text>
+<text x="528" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">NetCommand queue</text>
+<text x="500" y="951" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#475569" text-anchor="start">hand-off to the network thread</text>
+<path d="M699,930 L713,930" fill="none" stroke="#475569" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-grey)"/>
+<rect x="714" y="893" width="212" height="74" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+<circle cx="736" cy="919" r="13" fill="#2563eb"/>
+<text x="736" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#ffffff" text-anchor="middle">4</text>
+<text x="756" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">Encrypt the frame</text>
+<text x="728" y="951" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#475569" text-anchor="start">send over the TCP chat link</text>
+<path d="M927,930 L941,930" fill="none" stroke="#475569" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-grey)"/>
+<rect x="942" y="893" width="212" height="74" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+<circle cx="964" cy="919" r="13" fill="#059669"/>
+<text x="964" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#ffffff" text-anchor="middle">5</text>
+<text x="984" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">Hub stores ciphertext</text>
+<text x="956" y="951" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#475569" text-anchor="start">segment log assigns the id</text>
+<path d="M1155,930 L1169,930" fill="none" stroke="#475569" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-grey)"/>
+<rect x="1170" y="893" width="212" height="74" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+<circle cx="1192" cy="919" r="13" fill="#059669"/>
+<text x="1192" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#ffffff" text-anchor="middle">6</text>
+<text x="1212" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">Fan-out</text>
+<text x="1184" y="951" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#475569" text-anchor="start">same bytes to each member</text>
+<path d="M1383,930 L1397,930" fill="none" stroke="#475569" stroke-width="1.6" stroke-opacity="1.0" marker-end="url(#a-grey)"/>
+<rect x="1398" y="893" width="212" height="74" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+<circle cx="1420" cy="919" r="13" fill="#2563eb"/>
+<text x="1420" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#ffffff" text-anchor="middle">7</text>
+<text x="1440" y="924" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">Recipient decrypts</text>
+<text x="1412" y="951" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#475569" text-anchor="start">NetEvent → reducer → screen</text>
+<text x="30" y="995" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">Blue: runs on a user's computer.  Green: runs on the hub.  Purple: stored on disk.  Orange: crosses the network.  The hub never holds the keys to read a message.</text>
+<text x="30" y="1017" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">A second copy of each message also goes to the store thread, so it is in the local cache and searchable offline.</text>
+</svg>

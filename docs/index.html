@@ -36,6 +36,7 @@
         <a href="#performance">Performance</a>
         <a href="#compare">vs. Slack</a>
         <a href="#features">Features</a>
+        <a href="#architecture">Architecture</a>
         <a href="#roadmap">Roadmap</a>
         <a href="#build">Self-Host</a>
         <a class="nav__gh" href="https://github.com/gnatal/Clack">GitHub</a>
@@ -711,6 +712,40 @@
             and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 65 test suites, plus
             3 fuzz targets for the protocol, media, and theme JSON parsers.</li>
         </ul>
+      </div>
+    </section>
+
+    <section id="architecture" class="band">
+      <div class="wrap wrap--wide">
+        <h2>How it's built</h2>
+        <p class="section-lede">
+          A native C11 client, a small C hub and one binary wire protocol between them. Click a diagram to open
+          it full size.
+        </p>
+
+        <figure class="shot shot--inline">
+          <a href="assets/diagrams/architecture.svg">
+            <img src="assets/diagrams/architecture.svg" width="1640" height="1070" loading="lazy"
+                 alt="Architecture diagram: the desktop client's UI thread, network thread and workers, the wire protocol, and the hub server.">
+          </a>
+          <figcaption>Architecture: the desktop client, the wire protocol and the hub server.</figcaption>
+        </figure>
+
+        <figure class="shot shot--inline">
+          <a href="assets/diagrams/stack.svg">
+            <img src="assets/diagrams/stack.svg" width="1600" height="1263" loading="lazy"
+                 alt="Technology stack diagram: the libraries Clack is built with, grouped by layer.">
+          </a>
+          <figcaption>The technology stack.</figcaption>
+        </figure>
+
+        <figure class="shot shot--inline">
+          <a href="assets/diagrams/database.svg">
+            <img src="assets/diagrams/database.svg" width="2072" height="1193" loading="lazy"
+                 alt="Database diagram: the hub's SQLite tables and the relationships between them.">
+          </a>
+          <figcaption>The hub's SQLite schema: tables and relationships.</figcaption>
+        </figure>
       </div>
     </section>
 
