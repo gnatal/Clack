@@ -785,6 +785,151 @@ static void render_icon_plane(SDL_Renderer *renderer, SDL_FRect r, Clay_Color co
     render_polyline(renderer, r, fold, 2, false, t, color);
 }
 
+static void render_icon_search(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
+    float t = SDL_max(1.4f, r.w * 0.09f);
+    float cx = r.x + r.w * 0.42f;
+    float cy = r.y + r.h * 0.42f;
+    float radius = r.w * 0.26f;
+    render_arc(renderer, cx, cy, radius, 0.0f, SDL_PI_F, t, 12, fc);
+    render_arc(renderer, cx, cy, radius, SDL_PI_F, 2.0f * SDL_PI_F, t, 12, fc);
+    float d = radius * 0.7071f + t * 0.3f;
+    render_thick_line(renderer, (SDL_FPoint){cx + d, cy + d}, (SDL_FPoint){r.x + r.w * 0.86f, r.y + r.h * 0.86f}, t,
+                      fc);
+}
+
+// One person: a round head and the top half of a ring for the shoulders.
+static void render_person(SDL_Renderer *renderer, float cx, float top, float scale, float t, SDL_FColor fc) {
+    float head = scale * 0.17f;
+    render_arc(renderer, cx, top + head, head, 0.0f, SDL_PI_F, t, 8, fc);
+    render_arc(renderer, cx, top + head, head, SDL_PI_F, 2.0f * SDL_PI_F, t, 8, fc);
+    render_arc(renderer, cx, top + scale * 0.78f, scale * 0.30f, SDL_PI_F, 2.0f * SDL_PI_F, t, 10, fc);
+}
+
+static void render_icon_people(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
+    float t = SDL_max(1.3f, r.w * 0.08f);
+    render_person(renderer, r.x + r.w * 0.64f, r.y + r.h * 0.12f, r.w * 0.80f, t, fc);
+    render_person(renderer, r.x + r.w * 0.34f, r.y + r.h * 0.22f, r.w * 0.80f, t, fc);
+}
+
+// Three stacked flat diamonds, like layers.
+static void render_icon_sections(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
+    float t = SDL_max(1.3f, r.w * 0.08f);
+    static const SDL_FPoint top[4] = {{0.50f, 0.14f}, {0.88f, 0.34f}, {0.50f, 0.54f}, {0.12f, 0.34f}};
+    static const SDL_FPoint mid[3] = {{0.12f, 0.52f}, {0.50f, 0.72f}, {0.88f, 0.52f}};
+    static const SDL_FPoint low[3] = {{0.12f, 0.68f}, {0.50f, 0.88f}, {0.88f, 0.68f}};
+    render_polyline(renderer, r, top, 4, true, t, color);
+    render_polyline(renderer, r, mid, 3, false, t, color);
+    render_polyline(renderer, r, low, 3, false, t, color);
+}
+
+static void render_circle_outline(SDL_Renderer *renderer, float cx, float cy, float radius, float t, SDL_FColor fc) {
+    render_arc(renderer, cx, cy, radius, 0.0f, SDL_PI_F, t, 12, fc);
+    render_arc(renderer, cx, cy, radius, SDL_PI_F, 2.0f * SDL_PI_F, t, 12, fc);
+}
+
+// A curved handset with a pad at each end.
+static void render_icon_phone(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
+    float t = SDL_max(1.6f, r.w * 0.11f);
+    float cx = r.x + r.w * 0.66f;
+    float cy = r.y + r.h * 0.34f;
+    float radius = r.w * 0.42f;
+    render_arc(renderer, cx, cy, radius, 0.55f * SDL_PI_F, 1.05f * SDL_PI_F, t, 10, fc);
+    float pad = t * 1.7f;
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.56f, r.y + r.h * 0.76f},
+                      (SDL_FPoint){r.x + r.w * 0.84f, r.y + r.h * 0.80f}, pad, fc);
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.24f, r.y + r.h * 0.44f},
+                      (SDL_FPoint){r.x + r.w * 0.20f, r.y + r.h * 0.16f}, pad, fc);
+}
+
+static void render_icon_sliders(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
+    float t = SDL_max(1.3f, r.w * 0.08f);
+    float knob = SDL_max(3.5f, r.w * 0.22f);
+    static const float KNOB_X[3] = {0.34f, 0.66f, 0.44f};
+    for (int i = 0; i < 3; i++) {
+        float cy = r.y + r.h * (0.24f + 0.26f * (float)i);
+        render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.12f, cy}, (SDL_FPoint){r.x + r.w * 0.88f, cy}, t, fc);
+        float kx = r.x + r.w * KNOB_X[i];
+        render_rounded_rect(renderer, (SDL_FRect){kx - knob * 0.5f, cy - knob * 0.5f, knob, knob}, knob * 0.5f,
+                            color);
+    }
+}
+
+// Five points; outline or filled as a fan of triangles from the centre.
+static void render_icon_star(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, bool is_filled) {
+    SDL_FPoint pts[10];
+    for (int i = 0; i < 10; i++) {
+        float radius = (i % 2 == 0) ? 0.42f : 0.18f;
+        float a = -0.5f * SDL_PI_F + (float)i * (SDL_PI_F / 5.0f);
+        pts[i] = (SDL_FPoint){0.5f + radius * SDL_cosf(a), 0.54f + radius * SDL_sinf(a)};
+    }
+    if (!is_filled) {
+        render_polyline(renderer, r, pts, 10, true, SDL_max(1.3f, r.w * 0.08f), color);
+        return;
+    }
+    SDL_FColor fc = render_fcolor(color);
+    SDL_Vertex verts[11];
+    int indices[30];
+    verts[0] = (SDL_Vertex){.position = {r.x + r.w * 0.5f, r.y + r.h * 0.54f}, .color = fc};
+    for (int i = 0; i < 10; i++) {
+        verts[i + 1] = (SDL_Vertex){.position = {r.x + r.w * pts[i].x, r.y + r.h * pts[i].y}, .color = fc};
+        indices[i * 3 + 0] = 0;
+        indices[i * 3 + 1] = i + 1;
+        indices[i * 3 + 2] = (i + 1) % 10 + 1;
+    }
+    SDL_RenderGeometry(renderer, NULL, verts, 11, indices, 30);
+}
+
+static void render_icon_info(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
+    float t = SDL_max(1.3f, r.w * 0.08f);
+    float cx = r.x + r.w * 0.5f;
+    render_circle_outline(renderer, cx, r.y + r.h * 0.5f, r.w * 0.38f, t, fc);
+    float dot = SDL_max(2.0f, r.w * 0.12f);
+    render_rounded_rect(renderer, (SDL_FRect){cx - dot * 0.5f, r.y + r.h * 0.30f - dot * 0.5f, dot, dot}, dot * 0.5f,
+                        color);
+    render_thick_line(renderer, (SDL_FPoint){cx, r.y + r.h * 0.44f}, (SDL_FPoint){cx, r.y + r.h * 0.72f}, t, fc);
+}
+
+static void render_icon_doc(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
+    float t = SDL_max(1.3f, r.w * 0.08f);
+    static const SDL_FPoint page[5] = {{0.22f, 0.10f}, {0.60f, 0.10f}, {0.78f, 0.28f}, {0.78f, 0.90f}, {0.22f, 0.90f}};
+    render_polyline(renderer, r, page, 5, true, t, color);
+    for (int i = 0; i < 3; i++) {
+        float y = r.y + r.h * (0.46f + 0.15f * (float)i);
+        render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.36f, y}, (SDL_FPoint){r.x + r.w * 0.64f, y}, t, fc);
+    }
+}
+
+static void render_icon_pin(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
+    float t = SDL_max(1.3f, r.w * 0.08f);
+    static const SDL_FPoint head[2] = {{0.30f, 0.12f}, {0.70f, 0.12f}};
+    static const SDL_FPoint body[6] = {{0.38f, 0.12f}, {0.38f, 0.40f}, {0.24f, 0.56f},
+                                       {0.76f, 0.56f}, {0.62f, 0.40f}, {0.62f, 0.12f}};
+    static const SDL_FPoint needle[2] = {{0.50f, 0.56f}, {0.50f, 0.90f}};
+    render_polyline(renderer, r, head, 2, false, t, color);
+    render_polyline(renderer, r, body, 6, false, t, color);
+    render_polyline(renderer, r, needle, 2, false, t, color);
+}
+
+static void render_icon_gear(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
+    float t = SDL_max(1.3f, r.w * 0.08f);
+    float cx = r.x + r.w * 0.5f;
+    float cy = r.y + r.h * 0.5f;
+    render_circle_outline(renderer, cx, cy, r.w * 0.13f, t, fc);
+    render_circle_outline(renderer, cx, cy, r.w * 0.28f, t, fc);
+    for (int i = 0; i < 8; i++) {
+        float a = (float)i * (SDL_PI_F / 4.0f);
+        float ca = SDL_cosf(a);
+        float sa = SDL_sinf(a);
+        render_thick_line(renderer, (SDL_FPoint){cx + ca * r.w * 0.28f, cy + sa * r.h * 0.28f},
+                          (SDL_FPoint){cx + ca * r.w * 0.42f, cy + sa * r.h * 0.42f}, t * 1.7f, fc);
+    }
+}
+
+static void render_icon_chevron_right(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
+    static const SDL_FPoint pts[3] = {{0.36f, 0.20f}, {0.66f, 0.50f}, {0.36f, 0.80f}};
+    render_polyline(renderer, r, pts, 3, false, SDL_max(1.3f, r.w * 0.13f), color);
+}
+
 static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     glyph_atlas_flush(ctx->atlas);
     Clay_Color color = custom->data.icon.color;
@@ -810,6 +955,24 @@ static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     case UI_ICON_BOOKMARK:      render_icon_bookmark(ctx->renderer, box, color); break;
     case UI_ICON_UNREADS:       render_icon_unreads(ctx->renderer, box, color, fc); break;
     case UI_ICON_PLANE:         render_icon_plane(ctx->renderer, box, color); break;
+    case UI_ICON_SEARCH:        render_icon_search(ctx->renderer, box, fc); break;
+    case UI_ICON_PEOPLE:        render_icon_people(ctx->renderer, box, fc); break;
+    case UI_ICON_SECTIONS:      render_icon_sections(ctx->renderer, box, color); break;
+    case UI_ICON_PHONE:         render_icon_phone(ctx->renderer, box, fc); break;
+    case UI_ICON_SLIDERS:       render_icon_sliders(ctx->renderer, box, color, fc); break;
+    case UI_ICON_STAR:          render_icon_star(ctx->renderer, box, color, false); break;
+    case UI_ICON_STAR_FILLED:   render_icon_star(ctx->renderer, box, color, true); break;
+    case UI_ICON_INFO:          render_icon_info(ctx->renderer, box, color, fc); break;
+    case UI_ICON_DOC:           render_icon_doc(ctx->renderer, box, color, fc); break;
+    case UI_ICON_PIN:           render_icon_pin(ctx->renderer, box, color); break;
+    case UI_ICON_BELL_OFF:
+        render_icon_bell(ctx->renderer, box, color, fc);
+        render_thick_line(ctx->renderer, (SDL_FPoint){box.x + box.w * 0.12f, box.y + box.h * 0.12f},
+                          (SDL_FPoint){box.x + box.w * 0.88f, box.y + box.h * 0.88f}, SDL_max(1.4f, box.w * 0.09f),
+                          fc);
+        break;
+    case UI_ICON_GEAR:          render_icon_gear(ctx->renderer, box, fc); break;
+    case UI_ICON_CHEVRON_RIGHT: render_icon_chevron_right(ctx->renderer, box, color); break;
     }
 }
 

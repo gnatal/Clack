@@ -6,6 +6,7 @@
 #include "ui/components/account_views.h"
 #include "ui/components/avatar.h"
 #include "ui/components/channel_views.h"
+#include "ui/components/icon.h"
 #include "ui/components/side_panel.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
@@ -158,11 +159,13 @@ static void sidebar_group_header(const AppState *state, const SidebarLayout *lay
                                  channel_action_index(CH_ACT_GROUP_TOGGLE, sidebar_group_param(layout, group)));
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
         CLAY({.id = id,
-              .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .padding = {THEME_PAD_M, THEME_PAD_S, 8, 4}},
+              .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .padding = {THEME_PAD_M, THEME_PAD_S, 8, 4},
+                         .childGap = 5, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
               .backgroundColor = Clay_PointerOver(id) ? THEME_ROW_HOVER : THEME_SIDEBAR,
               .cornerRadius = CLAY_CORNER_RADIUS(4)}) {
-            sidebar_small_text(ui_frame_format(frame, "%s %s", group->is_collapsed ? ">" : "v", group->title),
-                               THEME_TEXT_DIM);
+            icon_view(group->is_collapsed ? UI_ICON_CHEVRON_RIGHT : UI_ICON_CHEVRON_DOWN, 12.0f, THEME_TEXT_DIM,
+                      frame);
+            sidebar_small_text(str_from_cstr(group->title), THEME_TEXT_DIM);
         }
         // Guests create nothing: no "+" for channels.
         if (group->kind == SIDEBAR_GROUP_CHANNELS && !app_is_guest(state)) {
@@ -196,15 +199,19 @@ static void sidebar_groups(const AppState *state, Arena *frame) {
 }
 
 // Part 16: Browse (public channels), a group DM, and the sections dialog.
-static void sidebar_part16_controls(const AppState *state) {
-    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .padding = {THEME_PAD_S, THEME_PAD_S, 6, 2},
-                     .childGap = 4}}) {
-        if (!app_is_guest(state)) {
-            channel_action_button(CH_ACT_BROWSE_OPEN, 0, "Browse", false);
-            channel_action_button(CH_ACT_GROUP_DM_OPEN, 0, "Group DM", false);
-        }
-        channel_action_button(CH_ACT_SECTIONS_OPEN, 0, "Sections", false);
+// Icon + label rows like the rest of the navigation, not a row of buttons:
+// three buttons do not fit the sidebar width and their labels overflowed.
+static void sidebar_channel_action_row(ChannelAction action, UiIconKind icon, const char *label, Arena *frame) {
+    Clay_ElementId id = CLAY_IDI(CHANNEL_ACTION_ID, channel_action_index(action, 0));
+    side_panel_nav_row(id, icon, label, false, false, 0, frame);
+}
+
+static void sidebar_part16_controls(const AppState *state, Arena *frame) {
+    if (!app_is_guest(state)) {
+        sidebar_channel_action_row(CH_ACT_BROWSE_OPEN, UI_ICON_SEARCH, "Browse channels", frame);
+        sidebar_channel_action_row(CH_ACT_GROUP_DM_OPEN, UI_ICON_PEOPLE, "New group DM", frame);
     }
+    sidebar_channel_action_row(CH_ACT_SECTIONS_OPEN, UI_ICON_SECTIONS, "Edit sections", frame);
 }
 
 // Part 14A: "All Unreads" toggles the unread-only filter; its badge is the total.
@@ -268,7 +275,7 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
         if (state->prod.is_unreads_filter && app_unread_total(state) == 0) {
             sidebar_hint(str_from_cstr("You're all caught up."));
         }
-        sidebar_part16_controls(state);
+        sidebar_part16_controls(state, frame);
         sidebar_groups(state, frame);
         if (!sidebar_has_dms(state)) {
             sidebar_hint(str_from_cstr("Click someone in the member list, or +, to message them."));
@@ -296,22 +303,14 @@ static StrSlice sidebar_self_status(const AppState *state, const DirUser *self, 
     return ui_frame_format(frame, "@%s", state->config.user_name);
 }
 
-// Part 15: opens the status dialog (presence, emoji status, DND snooze).
-static void sidebar_status_button(void) {
-    Clay_ElementId eid = CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(ACCT_ACT_STATUS_OPEN, 0));
-    CLAY({
-        .id = eid,
-        .layout = {.padding = {8, 8, 6, 6}, .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-        .backgroundColor = Clay_PointerOver(eid) ? THEME_ROW_HOVER : THEME_BUTTON_QUIET,
-        .cornerRadius = CLAY_CORNER_RADIUS(6),
-    }) {
-        CLAY_TEXT(CLAY_STRING("Status"), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_SMALL_BOLD,
-            .fontSize = FONT_SIZE_SMALL,
-            .textColor = THEME_TEXT,
-            .wrapMode = CLAY_TEXT_WRAP_NONE,
-        }));
-    }
+// Part 15: bare icon tools for status and preferences/themes, with tooltips above.
+static void sidebar_footer_tools(Arena *frame) {
+    Clay_ElementId status_id = CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(ACCT_ACT_STATUS_OPEN, 0));
+    IconTool status_tool = {.icon = UI_ICON_SMILE, .tooltip = str_from_cstr("Set status"), .is_tip_above = true};
+    icon_tool(status_id, &status_tool, frame);
+    IconTool prefs_tool = {.icon = UI_ICON_GEAR, .tooltip = str_from_cstr("Preferences & themes"),
+                           .is_tip_above = true};
+    icon_tool(CLAY_ID(SIDEBAR_SETTINGS_ID), &prefs_tool, frame);
 }
 
 static void sidebar_footer(const AppState *state, Arena *frame) {
@@ -354,23 +353,7 @@ static void sidebar_footer(const AppState *state, Arena *frame) {
                 }
             }
         }
-        sidebar_status_button();
-        CLAY({
-            .id = CLAY_ID(SIDEBAR_SETTINGS_ID),
-            .layout = {
-                .padding = {8, 8, 6, 6},
-                .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
-            },
-            .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_BUTTON_QUIET,
-            .cornerRadius = CLAY_CORNER_RADIUS(6),
-        }) {
-            CLAY_TEXT(CLAY_STRING("Themes"), CLAY_TEXT_CONFIG({
-                .fontId = FONT_ID_SMALL_BOLD,
-                .fontSize = FONT_SIZE_SMALL,
-                .textColor = THEME_TEXT,
-                .wrapMode = CLAY_TEXT_WRAP_NONE,
-            }));
-        }
+        sidebar_footer_tools(frame);
     }
 }
 

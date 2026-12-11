@@ -57,6 +57,19 @@ typedef enum {
     UI_ICON_BOOKMARK,      // Bookmark ribbon outline (Later / saved).
     UI_ICON_UNREADS,       // Bulleted list (All Unreads).
     UI_ICON_PLANE,         // Paper plane outline (Scheduled / sent).
+    UI_ICON_SEARCH,        // Magnifying glass (Browse channels).
+    UI_ICON_PEOPLE,        // Two head-and-shoulders outlines (group DM).
+    UI_ICON_SECTIONS,      // Stacked layers (sidebar sections).
+    UI_ICON_PHONE,         // Telephone handset (audio call).
+    UI_ICON_SLIDERS,       // Three sliders (audio / camera devices).
+    UI_ICON_STAR,          // Star outline (not starred).
+    UI_ICON_STAR_FILLED,   // Solid star (starred).
+    UI_ICON_INFO,          // Circled i (details).
+    UI_ICON_DOC,           // Page with a folded corner (canvases & lists).
+    UI_ICON_PIN,           // Push pin (pinned messages).
+    UI_ICON_BELL_OFF,      // Bell with a slash (muted).
+    UI_ICON_GEAR,          // Cog (preferences).
+    UI_ICON_CHEVRON_RIGHT, // Small right chevron > (collapsed section).
 } UiIconKind;
 
 typedef struct {

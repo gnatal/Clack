@@ -4,6 +4,7 @@
 #include "ui/components/account_views.h"
 #include "ui/components/avatar.h"
 #include "ui/components/channel_views.h"
+#include "ui/components/icon.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
@@ -38,28 +39,51 @@ static void channel_header_button(const char *id, const char *label, bool is_pri
     }
 }
 
-// Part 14A: "Pinned N" badge; highlighted while the panel is open.
-static void channel_header_pins_button(const AppState *state, const DirChannel *channel, Arena *frame) {
+// Header actions are bare icons with tooltips (agents.md: icons over buttons).
+// Part 14A: pin icon with the pin count; highlighted while the panel is open.
+static void channel_header_pins_tool(const AppState *state, const DirChannel *channel, Arena *frame) {
     uint32_t count = pins_count_in(&state->prod.pins, channel->id);
-    bool is_open = state->prod.is_pins_open;
-    StrSlice label = (count > 0) ? ui_frame_format(frame, "Pinned %u", (unsigned)count) : str_from_cstr("Pins");
-    CLAY({
-        .id = CLAY_ID(CHANNEL_HEADER_PINS_ID),
-        .layout = {.padding = {8, 8, 5, 5}},
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (is_open ? THEME_ROW_ACTIVE : THEME_BUTTON_QUIET),
-        .cornerRadius = CLAY_CORNER_RADIUS(6),
-    }) {
-        CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_SMALL_BOLD,
-            .fontSize = FONT_SIZE_SMALL,
-            .textColor = is_open ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
-            .wrapMode = CLAY_TEXT_WRAP_NONE,
-        }));
+    StrSlice text = (count > 0) ? ui_frame_format(frame, "%u", (unsigned)count) : (StrSlice){0};
+    IconTool tool = {.icon = UI_ICON_PIN, .text = text, .tooltip = str_from_cstr("Pinned messages"),
+                     .is_active = state->prod.is_pins_open};
+    icon_tool(CLAY_ID(CHANNEL_HEADER_PINS_ID), &tool, frame);
+}
+
+// Calls, devices and search: the tools that do not need a channel.
+static void channel_header_call_tools(const AppState *state, bool can_call, Arena *frame) {
+    IconTool tool = {0};
+    if (can_call) {
+        tool = (IconTool){.icon = UI_ICON_PHONE, .tooltip = str_from_cstr("Start a call")};
+        icon_tool(CLAY_ID(CHANNEL_HEADER_CALL_ID), &tool, frame);
+        tool = (IconTool){.icon = UI_ICON_VIDEO, .tooltip = str_from_cstr("Start a video call")};
+        icon_tool(CLAY_ID(CHANNEL_HEADER_VIDEO_ID), &tool, frame);
+    }
+    if (state->has_account && state->call.state == CALL_STATE_IDLE) {
+        tool = (IconTool){.icon = UI_ICON_SLIDERS, .tooltip = str_from_cstr("Microphone, speaker & camera")};
+        icon_tool(CLAY_ID(CHANNEL_HEADER_DEVICES_ID), &tool, frame);
+    }
+    if (state->has_account) {
+        tool = (IconTool){.icon = UI_ICON_SEARCH, .tooltip = str_from_cstr("Search (Cmd/Ctrl+F)")};
+        icon_tool(CLAY_ID(CHANNEL_HEADER_SEARCH_ID), &tool, frame);
     }
 }
 
-static void channel_header_invite_button(void) {
-    channel_header_button(CHANNEL_HEADER_INVITE_ID, "Invite", true);
+// Members (with their count) and Invite, for channels only.
+static void channel_header_member_tools(const AppState *state, const DirChannel *channel, Arena *frame) {
+    if (channel->dm_peer_id != 0) {
+        return;
+    }
+    size_t first = 0;
+    size_t members = dir_channel_members(&state->dir, channel->id, &first);
+    IconTool tool = {.icon = UI_ICON_PEOPLE, .text = ui_frame_format(frame, "%zu", members),
+                     .tooltip = str_from_cstr("Members")};
+    icon_tool(CLAY_ID(CHANNEL_HEADER_MEMBERS_ID), &tool, frame);
+    // DMs stay between two people; group DMs are fixed; guests invite nobody.
+    if (!channel->is_group_dm && !app_is_guest(state)) {
+        tool = (IconTool){.icon = UI_ICON_PLUS, .text = str_from_cstr("Invite"),
+                          .tooltip = str_from_cstr("Invite people to this channel")};
+        icon_tool(CLAY_ID(CHANNEL_HEADER_INVITE_ID), &tool, frame);
+    }
 }
 
 // Channel name and member count, stacked.
@@ -161,28 +185,13 @@ void channel_header_layout(const AppState *state, Arena *frame) {
         bool can_call = channel != NULL && state->conn_status == CONN_STATUS_ONLINE &&
                         state->call.state == CALL_STATE_IDLE &&
                         channel->dm_peer_id != state->self_user_id;
-        CLAY({.layout = {.childGap = 4, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-            if (can_call) {
-                channel_header_button(CHANNEL_HEADER_CALL_ID, "Call", false);
-                channel_header_button(CHANNEL_HEADER_VIDEO_ID, "Video", false);
-            }
-            if (state->has_account && state->call.state == CALL_STATE_IDLE) {
-                channel_header_button(CHANNEL_HEADER_DEVICES_ID, "Audio/Cam", false);
-            }
-            if (state->has_account) {
-                channel_header_button(CHANNEL_HEADER_SEARCH_ID, "Search", false);
-            }
+        CLAY({.layout = {.childGap = 2, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+            channel_header_call_tools(state, can_call, frame);
             if (channel != NULL) {
-                channel_header_part16_buttons(state, channel);  // Star, Details, Docs.
-                channel_header_pins_button(state, channel, frame);
-                account_header_notify_button(state, channel);  // Part 15: per-channel level, mute.
-            }
-            if (channel != NULL && channel->dm_peer_id == 0) {
-                channel_header_button(CHANNEL_HEADER_MEMBERS_ID, "Members", false);
-            }
-            // DMs stay between two people; group DMs are fixed; guests invite nobody.
-            if (channel != NULL && channel->dm_peer_id == 0 && !channel->is_group_dm && !app_is_guest(state)) {
-                channel_header_invite_button();
+                channel_header_part16_buttons(state, channel, frame);  // Star, Details, Docs.
+                channel_header_pins_tool(state, channel, frame);
+                account_header_notify_button(state, channel, frame);  // Part 15: per-channel level, mute.
+                channel_header_member_tools(state, channel, frame);
             }
         }
     }

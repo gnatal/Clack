@@ -16,7 +16,7 @@ void channel_modal_body(const AppState *state, Arena *frame);
 const char *channel_modal_title(const AppState *state);
 
 // Header buttons for the open channel: star, details, documents.
-void channel_header_part16_buttons(const AppState *state, const DirChannel *channel);
+void channel_header_part16_buttons(const AppState *state, const DirChannel *channel, Arena *frame);
 // The bookmarks bar under the header (only when it has items, or a "+").
 void channel_bookmarks_bar_layout(const AppState *state, Arena *frame);
 // A small button with a channel action (sidebar group headers and controls).

@@ -135,6 +135,7 @@ typedef struct { const uint8_t *ptr; size_t len; } ByteSlice;
   - Constants & Enums: `UPPER_SNAKE_CASE` (`NET_ERR_TIMEOUT`, `MAX_CHANNEL_NAME`).
   - Booleans: clear predicates (`is_connected`, `has_unread`, `should_quit`).
 - **Comments & headers:** Comment *why* (invariants, security assumptions), not *what*. Keep internal helpers `static` inside `.c` files.
+- **UI controls:** Prefer icons and text over buttons in the UI. Navigation and actions in panels (sidebars, lists, headers) are icon + label rows or bare icons; reserve filled buttons for dialog actions (Save, Cancel, Confirm).
 
 ---
 

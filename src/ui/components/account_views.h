@@ -30,7 +30,7 @@ void account_sidebar_activity_row(const AppState *state, Arena *frame);
 // A presence dot colour for a user (green, amber, red, grey).
 Clay_Color account_presence_color(ProtoPresence presence);
 // The header's notification-settings button for the open channel.
-void account_header_notify_button(const AppState *state, const DirChannel *channel);
+void account_header_notify_button(const AppState *state, const DirChannel *channel, Arena *frame);
 // Floating @/# suggestions above the composer.
 void account_mention_popup(const AppState *state, Arena *frame);
 

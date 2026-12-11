@@ -6,6 +6,7 @@
 
 #include "ui/clay_util.h"
 #include "ui/components/avatar.h"
+#include "ui/components/icon.h"
 #include "ui/components/input_bar.h"
 #include "ui/components/side_panel.h"
 #include "ui/rich_view.h"
@@ -597,10 +598,12 @@ void account_sidebar_activity_row(const AppState *state, Arena *frame) {
     side_panel_nav_row(id, UI_ICON_BELL, "Activity", state->notify.is_activity_open, unread > 0, unread, frame);
 }
 
-void account_header_notify_button(const AppState *state, const DirChannel *channel) {
-    const char *label = channel->is_muted ? "Muted" : "Notify";
+void account_header_notify_button(const AppState *state, const DirChannel *channel, Arena *frame) {
     (void)state;
-    av_button(ACCT_ACT_CHANNEL_NOTIFY_OPEN, 0, label, false, channel->is_muted);
+    IconTool tool = {.icon = channel->is_muted ? UI_ICON_BELL_OFF : UI_ICON_BELL,
+                     .tooltip = str_from_cstr(channel->is_muted ? "Muted: notification settings" : "Notifications"),
+                     .is_active = channel->is_muted};
+    icon_tool(CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(ACCT_ACT_CHANNEL_NOTIFY_OPEN, 0)), &tool, frame);
 }
 
 // ===========================================================================

@@ -1,5 +1,7 @@
 #include "ui/components/channel_views.h"
 
+#include "ui/components/icon.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -332,15 +334,23 @@ void channel_bookmarks_bar_layout(const AppState *state, Arena *frame) {
     }
 }
 
-void channel_header_part16_buttons(const AppState *state, const DirChannel *channel) {
+static void cv_header_tool(ChannelAction action, const IconTool *tool, Arena *frame) {
+    icon_tool(CLAY_IDI(CHANNEL_ACTION_ID, channel_action_index(action, 0)), tool, frame);
+}
+
+void channel_header_part16_buttons(const AppState *state, const DirChannel *channel, Arena *frame) {
     if (state->chan == NULL || channel == NULL) {
         return;
     }
     bool is_starred = sidebar_is_starred(&state->chan->layout, channel->id);
-    cv_button_sized(CH_ACT_STAR_TOGGLE, 0, str_from_cstr(is_starred ? "Starred" : "Star"), false, is_starred, false);
-    cv_button(CH_ACT_DETAILS_OPEN, 0, "Details", false);
+    IconTool tool = {.icon = is_starred ? UI_ICON_STAR_FILLED : UI_ICON_STAR,
+                     .tooltip = str_from_cstr(is_starred ? "Unstar" : "Star")};
+    cv_header_tool(CH_ACT_STAR_TOGGLE, &tool, frame);
+    tool = (IconTool){.icon = UI_ICON_INFO, .tooltip = str_from_cstr("Details")};
+    cv_header_tool(CH_ACT_DETAILS_OPEN, &tool, frame);
     if (channel->dm_peer_id == 0) {
-        cv_button(CH_ACT_DOCS_OPEN, 0, "Docs", false);
+        tool = (IconTool){.icon = UI_ICON_DOC, .tooltip = str_from_cstr("Canvases & lists")};
+        cv_header_tool(CH_ACT_DOCS_OPEN, &tool, frame);
     }
 }
 
