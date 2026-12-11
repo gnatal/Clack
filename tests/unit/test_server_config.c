@@ -232,6 +232,55 @@ static void test_shipped_example(void) {
     CHECK(strcmp(c.bind_host, "::") == 0 && c.port == CONFIG_DEFAULT_PORT);
 }
 
+// Part 16: [federation] label and peers.
+static void test_federation_peers(void) {
+    const char *key_a = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+    char text[1024];
+    snprintf(text, sizeof(text),
+             "[federation]\nlabel = \"acme\"\n"
+             "peers = \"globex, 127.0.0.1, 7300, %s, shared-eng; initech,,,%s,partners\"\n",
+             key_a, key_a);
+    ServerConfig c;
+    CHECK(toml(text, &c) == ERR_OK);
+    CHECK(strcmp(c.fed_label, "acme") == 0 && c.fed_peer_count == 2);
+    CHECK(strcmp(c.fed_peers[0].label, "globex") == 0 && strcmp(c.fed_peers[0].host, "127.0.0.1") == 0);
+    CHECK(c.fed_peers[0].port == 7300 && c.fed_peers[0].identity[1] == 0x11 && c.fed_peers[0].identity[31] == 0xff);
+    CHECK(strcmp(c.fed_peers[0].channel, "shared-eng") == 0);
+    CHECK(c.fed_peers[1].host[0] == '\0' && c.fed_peers[1].port == 0);  // They dial us.
+    HubConfig h;
+    server_config_to_hub(&c, &h);
+    CHECK(h.fed_peer_count == 2 && strcmp(h.fed_label, "acme") == 0 && h.fed_peers[1].identity[0] == 0x00);
+
+    const char *bad[] = {
+        "peers = \"globex,example.com,7300,KEY,ch\"",       // DNS names are refused.
+        "peers = \"globex,127.0.0.1,0,KEY,ch\"",            // A dialed peer needs a port.
+        "peers = \"globex,127.0.0.1,70000,KEY,ch\"",
+        "peers = \"Globex,127.0.0.1,7300,KEY,ch\"",         // Label alphabet.
+        "peers = \"globex,127.0.0.1,7300,abcd,ch\"",        // Short key.
+        "peers = \"globex,127.0.0.1,7300,KEY,ch,extra\"",
+        "peers = \"globex,,,KEY,ch; globex,,,KEY,ch2\"",    // Duplicate label.
+        "peers = \"a,,,KEY,c; b,,,KEY,c; d,,,KEY,c; e,,,KEY,c; f,,,KEY,c\"",  // Too many.
+        "label = \"no_underscores\"",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char line[512];
+        char expanded[512];
+        size_t out = 0;
+        for (const char *p = bad[i]; *p != '\0' && out + 65u < sizeof(expanded); p++) {
+            if (strncmp(p, "KEY", 3) == 0) {
+                memcpy(&expanded[out], key_a, 64);
+                out += 64u;
+                p += 2;
+            } else {
+                expanded[out++] = *p;
+            }
+        }
+        expanded[out] = '\0';
+        snprintf(line, sizeof(line), "[federation]\n%s\n", expanded);
+        CHECK(toml(line, &c) == ERR_CONFIG);
+    }
+}
+
 int main(void) {
     RUN_TEST(test_defaults_are_safe);
     RUN_TEST(test_valid_file);
@@ -242,5 +291,6 @@ int main(void) {
     RUN_TEST(test_invite_option_parsers);
     RUN_TEST(test_hub_config_view);
     RUN_TEST(test_shipped_example);
+    RUN_TEST(test_federation_peers);
     return test_finish("server_config");
 }

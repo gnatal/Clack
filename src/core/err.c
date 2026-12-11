@@ -46,6 +46,7 @@ const char *err_str(ErrCode code) {
     case ERR_INVALID_INVITE:      return "invalid, expired or used-up invite code";
     case ERR_REGISTRATION_CLOSED: return "this workspace is not accepting new accounts";
     case ERR_CONFIG:              return "invalid configuration";
+    case ERR_ARCHIVED:            return "this channel is archived";
     }
     return "unknown error";
 }

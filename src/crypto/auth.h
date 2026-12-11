@@ -98,6 +98,13 @@ void auth_hello_sign(const uint8_t secret[AUTH_IDENTITY_SECRET_BYTES], const uin
                      uint8_t out_signature[AUTH_SIGNATURE_BYTES]);
 bool auth_hello_verify(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES], const uint8_t kx_key[32],
                        const uint8_t signature[AUTH_SIGNATURE_BYTES]);
+// Part 16: hub-to-hub federation envelopes. The hub identity signs
+// BLAKE2b-256("clack-fed-v1" || envelope bytes before the signature), so a
+// hello signature can never be replayed as an envelope and vice versa.
+void auth_fed_sign(const uint8_t secret[AUTH_IDENTITY_SECRET_BYTES], const uint8_t *signed_bytes, size_t len,
+                   uint8_t out_signature[AUTH_SIGNATURE_BYTES]);
+bool auth_fed_verify(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES], const uint8_t *signed_bytes, size_t len,
+                     const uint8_t signature[AUTH_SIGNATURE_BYTES]);
 // Short human-comparable form of an identity key (first 16 bytes of its
 // BLAKE2b hash, in hex groups).
 void auth_identity_fingerprint(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES],

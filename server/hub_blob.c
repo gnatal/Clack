@@ -261,7 +261,7 @@ ErrCode hub_handle_send_attachment(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }
-    if (!hub_take_token(hub, conn, channel_id)) {
+    if (hub_refuse_if_archived(hub, conn, ch) || !hub_take_token(hub, conn, channel_id)) {
         return ERR_OK;
     }
     bool is_owned = false;

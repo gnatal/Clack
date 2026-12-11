@@ -82,7 +82,9 @@ int32_t hub_find_user_by_name(const Hub *hub, StrSlice name) {
 
 int32_t hub_find_channel_by_name(const Hub *hub, StrSlice name) {
     for (uint32_t i = 0; i < hub->channel_count; i++) {
-        if (str_equals(str_make(hub->channels[i].name, hub->channels[i].name_len), name)) {
+        // DMs have no name; a deleted channel's name is free again (Part 16).
+        bool is_named = !hub->channels[i].is_dm && !hub->channels[i].is_group_dm && !hub->channels[i].is_deleted;
+        if (is_named && str_equals(str_make(hub->channels[i].name, hub->channels[i].name_len), name)) {
             return (int32_t)i;
         }
     }
@@ -95,6 +97,48 @@ bool hub_is_member(const Hub *hub, int32_t user_index, int32_t channel_index) {
         return false;
     }
     return hub_bit_get(hub->users[user_index].channel_bits, (uint32_t)channel_index);
+}
+
+void hub_set_membership(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member) {
+    if (user_index < 0 || channel_index < 0 || (uint32_t)user_index >= hub->user_count ||
+        (uint32_t)channel_index >= hub->channel_count) {
+        return;
+    }
+    HubChannel *channel = &hub->channels[channel_index];
+    uint8_t *bits = hub->users[user_index].channel_bits;
+    bool was_member = hub_bit_get(bits, (uint32_t)channel_index);
+    if (was_member == is_member) {
+        return;
+    }
+    hub_bit_set(bits, (uint32_t)channel_index, is_member);
+    if (is_member) {
+        channel->member_count++;
+    } else if (channel->member_count > 0) {
+        channel->member_count--;
+    }
+}
+
+// Whether the group DM's members are exactly `member_ids` (ascending).
+static bool hub_group_dm_matches(const Hub *hub, int32_t channel_index, const uint64_t *member_ids, size_t count) {
+    if (hub->channels[channel_index].member_count != count) {
+        return false;
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (!hub_is_member(hub, hub_find_user_by_id(hub, member_ids[i]), channel_index)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+int32_t hub_find_group_dm(const Hub *hub, const uint64_t *member_ids, size_t count) {
+    for (uint32_t i = 0; i < hub->channel_count; i++) {
+        const HubChannel *ch = &hub->channels[i];
+        if (ch->is_group_dm && !ch->is_deleted && hub_group_dm_matches(hub, (int32_t)i, member_ids, count)) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
 }
 
 // ===========================================================================
@@ -176,6 +220,19 @@ ErrCode hub_append_dm_channel(Hub *hub, uint64_t id, uint64_t lo, uint64_t hi, i
     return ERR_OK;
 }
 
+ErrCode hub_append_group_dm_channel(Hub *hub, uint64_t id, int32_t *out_index) {
+    ErrCode err = ERR_OK;
+    HubChannel *channel = hub_channel_slot(hub, id, &err);
+    if (channel == NULL) {
+        return err;
+    }
+    channel->is_group_dm = true;
+    channel->visibility = PROTO_VISIBILITY_PRIVATE;
+    *out_index = (int32_t)hub->channel_count;
+    hub->channel_count++;
+    return ERR_OK;
+}
+
 int32_t hub_find_dm(const Hub *hub, uint64_t user_a, uint64_t user_b) {
     uint64_t lo = (user_a < user_b) ? user_a : user_b;
     uint64_t hi = (user_a < user_b) ? user_b : user_a;
@@ -193,40 +250,99 @@ int32_t hub_find_dm(const Hub *hub, uint64_t user_a, uint64_t user_b) {
 static void hub_load_user_row(const SdbUser *row, void *userdata) {
     Hub *hub = userdata;
     int32_t index = -1;
+    if (row->remote_global_id != 0) {
+        // Part 16: a federated person; the same checks as when they arrived.
+        if (hub_append_remote_user(hub, row->id, row->name, row->remote_global_id, &index) != ERR_OK) {
+            LOG_WARN("skipping invalid stored remote user (id %llu)", (unsigned long long)row->id);
+            return;
+        }
+        if (row->has_e2ee_key && e2ee_bundle_verify(&row->e2ee_key)) {
+            hub->users[index].has_e2ee_key = true;
+            hub->users[index].e2ee_key = row->e2ee_key;
+        }
+        return;
+    }
     if (hub_append_user(hub, row->id, row->name, row->token_hash, &index) != ERR_OK) {
         LOG_WARN("skipping invalid stored user (id %llu)", (unsigned long long)row->id);
         return;
     }
     hub_user_load_profile(&hub->users[index], row);
+    // Fail closed: an unknown stored kind is the most restricted guest.
+    ProtoGuestKind kind = PROTO_GUEST_SINGLE;
+    if (row->guest_kind == (uint8_t)PROTO_GUEST_NONE) {
+        kind = PROTO_GUEST_NONE;
+    } else if (row->guest_kind == (uint8_t)PROTO_GUEST_MULTI) {
+        kind = PROTO_GUEST_MULTI;
+    }
+    hub->users[index].guest_kind = kind;
     if (row->has_e2ee_key) {
         hub->users[index].has_e2ee_key = true;
         hub->users[index].e2ee_key = row->e2ee_key;
     }
 }
 
-static void hub_load_channel_row(const SdbChannel *row, void *userdata) {
-    int32_t index = -1;
-    bool is_dm = row->dm_user_ids[0] != 0 || row->dm_user_ids[1] != 0;
-    Hub *hub = userdata;
-    ErrCode err = is_dm ? hub_append_dm_channel(hub, row->id, row->dm_user_ids[0], row->dm_user_ids[1], &index)
-                        : hub_append_channel(hub, row->id, row->name, &index);
-    if (err == ERR_OK && !is_dm) {
-        hub->channels[index].creator_id = row->creator_id;
+// Part 16: what a named channel row adds (rows from disk are untrusted).
+static void hub_load_channel_extras(HubChannel *channel, const SdbChannel *row) {
+    channel->visibility = (row->visibility == 0u) ? PROTO_VISIBILITY_PUBLIC : PROTO_VISIBILITY_PRIVATE;
+    channel->is_archived = row->is_archived;
+    if (proto_topic_is_valid(row->topic)) {
+        memcpy(channel->topic, row->topic.ptr, row->topic.len);
+        channel->topic_len = row->topic.len;
     }
+    if (proto_description_is_valid(row->description)) {
+        memcpy(channel->description, row->description.ptr, row->description.len);
+        channel->description_len = row->description.len;
+    }
+}
+
+static ErrCode hub_load_channel_kind(Hub *hub, const SdbChannel *row, int32_t *out_index) {
+    bool is_dm = row->kind == 1u || row->dm_user_ids[0] != 0 || row->dm_user_ids[1] != 0;
+    if (row->is_deleted) {
+        // Kept as a tombstone slot so ids stay sorted; it has no members.
+        ErrCode err = hub_append_group_dm_channel(hub, row->id, out_index);
+        if (err == ERR_OK) {
+            hub->channels[*out_index].is_deleted = true;
+        }
+        return err;
+    }
+    if (is_dm) {
+        return hub_append_dm_channel(hub, row->id, row->dm_user_ids[0], row->dm_user_ids[1], out_index);
+    }
+    if (row->kind == 2u) {
+        return hub_append_group_dm_channel(hub, row->id, out_index);
+    }
+    ErrCode err = hub_append_channel(hub, row->id, row->name, out_index);
+    if (err == ERR_OK) {
+        hub->channels[*out_index].creator_id = row->creator_id;
+        hub_load_channel_extras(&hub->channels[*out_index], row);
+    }
+    return err;
+}
+
+static void hub_load_channel_row(const SdbChannel *row, void *userdata) {
+    Hub *hub = userdata;
+    int32_t index = -1;
+    ErrCode err = hub_load_channel_kind(hub, row, &index);
     if (err != ERR_OK) {
         LOG_WARN("skipping invalid stored channel (id %llu)", (unsigned long long)row->id);
+        return;
     }
+    hub->channels[index].member_epoch = row->member_epoch;
+    hub->channels[index].created_at_ms = row->created_at_ms;
 }
 
 static void hub_load_member_row(uint64_t channel_id, uint64_t user_id, void *userdata) {
     Hub *hub = userdata;
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
     int32_t user = hub_find_user_by_id(hub, user_id);
+    if (ch < 0 || hub->channels[ch].is_deleted) {
+        return;
+    }
     // A DM's members are its two users and nobody else, whatever the rows say.
-    bool is_allowed = ch >= 0 && (!hub->channels[ch].is_dm || hub->channels[ch].dm_user_ids[0] == user_id ||
-                                  hub->channels[ch].dm_user_ids[1] == user_id);
+    bool is_allowed = !hub->channels[ch].is_dm || hub->channels[ch].dm_user_ids[0] == user_id ||
+                      hub->channels[ch].dm_user_ids[1] == user_id;
     if (is_allowed && user >= 0) {
-        hub_bit_set(hub->users[user].channel_bits, (uint32_t)ch, true);
+        hub_set_membership(hub, ch, user, true);
     }
 }
 
@@ -237,8 +353,23 @@ static ErrCode hub_ensure_default_channel(Hub *hub) {
     }
     uint64_t id = 0;
     int32_t index = -1;
-    ErrCode err = sdb_insert_channel(hub->db, name, 0, hub_wall_clock_ms(), &id);
-    return (err == ERR_OK) ? hub_append_channel(hub, id, name, &index) : err;
+    ErrCode err = sdb_insert_channel(hub->db, name, 0, (uint8_t)PROTO_VISIBILITY_PUBLIC, hub_wall_clock_ms(), &id);
+    if (err == ERR_OK) {
+        err = hub_append_channel(hub, id, name, &index);
+    }
+    if (err == ERR_OK) {
+        hub->channels[index].visibility = PROTO_VISIBILITY_PUBLIC;
+        hub->channels[index].created_at_ms = hub_wall_clock_ms();
+    }
+    return err;
+}
+
+static void hub_assign_global_ids(Hub *hub) {
+    for (uint32_t i = 0; i < hub->user_count; i++) {
+        if (!hub->users[i].is_remote) {  // Remote people keep their home hub's id.
+            hub->users[i].global_id = hub_global_user_id(hub->identity.public_key, hub->users[i].id);
+        }
+    }
 }
 
 static ErrCode hub_load_state(Hub *hub) {
@@ -260,6 +391,10 @@ static ErrCode hub_load_state(Hub *hub) {
     }
     if (err == ERR_OK) {
         err = hub_load_keys(hub);
+    }
+    if (err == ERR_OK) {
+        hub_assign_global_ids(hub);  // Part 16: needs the hub identity (above).
+        err = hub_load_docs(hub);
     }
     if (err == ERR_OK) {
         err = sdb_prune_sessions(hub->db, 0, hub_wall_clock_ms(), 0);  // Expired ones.
@@ -290,6 +425,9 @@ static void hub_conn_destroy(Hub *hub, HubConn **conn_ptr) {
         hub_refresh_presence(hub, conn->user_index, NULL, conn);
     }
     hub_account_on_conn_close(hub, conn);
+    if (conn->is_fed) {
+        hub_fed_on_conn_close(hub, conn);
+    }
     free(conn);
     *conn_ptr = NULL;
 }
@@ -358,6 +496,12 @@ static ErrCode hub_on_packet(void *ctx, const Packet *packet) {
     return hub_handle_packet(d->hub, d->conn, packet);
 }
 
+// Part 16: only links we dialed check the peer here (see hub_fed.c).
+static ErrCode hub_on_secured(void *ctx, const LinkPeer *peer) {
+    HubDispatch *d = ctx;
+    return hub_fed_on_secured(d->hub, d->conn, peer);
+}
+
 static void hub_service_conn(Hub *hub, HubConn *conn, short revents) {
     if (conn->should_close) {
         return;
@@ -368,7 +512,8 @@ static void hub_service_conn(Hub *hub, HubConn *conn, short revents) {
     }
     if ((revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
         HubDispatch dispatch = {.hub = hub, .conn = conn};
-        LinkHandlers handlers = {.on_secured = NULL, .on_packet = hub_on_packet, .ctx = &dispatch};
+        LinkHandlers handlers = {.on_secured = conn->is_fed ? hub_on_secured : NULL, .on_packet = hub_on_packet,
+                                 .ctx = &dispatch};
         err = link_read(conn->link, &handlers);
     }
     if (err != ERR_OK) {
@@ -409,6 +554,7 @@ static void hub_check_deadlines(Hub *hub, int64_t now) {
         }
     }
     hub_account_tick(hub, now);
+    hub_fed_tick(hub, now);
     hub_call_check_deadlines(hub, now);
     hub_scheduled_tick(hub);
 }
@@ -421,6 +567,7 @@ static void hub_flush_all(Hub *hub) {
             continue;
         }
         hub_pump_bootstrap(hub, conn);
+        hub_pump_directory(hub, conn);  // Part 16: CHANNEL_LIST_PUBLIC.
         hub_pump_download(hub, conn);
         if (link_has_pending_tx(conn->link)) {
             ErrCode err = link_flush(conn->link);
@@ -461,7 +608,7 @@ static int hub_poll_timeout(const Hub *hub, int64_t now) {
         if (conn->user_index < 0 && !conn->is_auth_pending && conn->auth_deadline_ms - now < wait) {
             wait = conn->auth_deadline_ms - now;
         }
-        bool is_booting = conn->user_index >= 0 && conn->boot_phase != BOOT_DONE;
+        bool is_booting = conn->user_index >= 0 && (conn->boot_phase != BOOT_DONE || conn->is_listing_directory);
         if (is_booting && !link_has_pending_tx(conn->link)) {
             wait = 0;  // Bootstrap can make progress right away.
         }
@@ -472,6 +619,10 @@ static int hub_poll_timeout(const Hub *hub, int64_t now) {
         if (!conn->is_auth_pending && link_has_buffered_rx(conn->link)) {
             wait = 0;  // TLS already decrypted more input.
         }
+    }
+    int64_t fed_deadline = hub_fed_next_deadline(hub);
+    if (fed_deadline != INT64_MAX && fed_deadline - now < wait) {
+        wait = fed_deadline - now;
     }
     int64_t admin_deadline = hub_admin_next_deadline(hub);
     if (admin_deadline != INT64_MAX && admin_deadline - now < wait) {
@@ -524,6 +675,9 @@ static void hub_iterate(Hub *hub, struct pollfd *fds, HubConn **polled) {
     nfds_t admin_start = count;
     nfds_t admin_count = hub_admin_poll_fds(hub, &fds[count]);
     count += admin_count;
+    nfds_t fed_start = count;
+    nfds_t fed_count = hub_fed_poll_fds(hub, &fds[count]);
+    count += fed_count;
     nfds_t conn_start = count;
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         polled[count] = hub->conns[i];
@@ -551,6 +705,7 @@ static void hub_iterate(Hub *hub, struct pollfd *fds, HubConn **polled) {
         }
     }
     hub_admin_on_poll(hub, &fds[admin_start], admin_count, link_now_ms());
+    hub_fed_on_poll(hub, &fds[fed_start], fed_count);  // Finished connects become links.
     if ((fds[1].revents & POLLIN) != 0) {
         hub_accept_pending(hub, hub->listen_fd);
     }
@@ -572,7 +727,7 @@ ErrCode hub_run(Hub *hub) {
     }
     // +3 for the wake pipe, TCP listener, and UDP call relay; then the admin
     // listener and its connections.
-    size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS;
+    size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS + HUB_MAX_FED_PEERS;
     struct pollfd *fds = calloc(slots, sizeof(*fds));
     HubConn **polled = calloc(slots, sizeof(*polled));
     if (fds == NULL || polled == NULL) {
@@ -846,6 +1001,7 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     hub->udp_fd = -1;
     hub->wake_read_fd = -1;
     hub->wake_write_fd = -1;
+    hub_fed_init(hub);  // Before any failure path: hub_destroy closes its fds.
     atomic_init(&hub->should_stop, false);
     atomic_init(&hub->should_reload, false);
     rate_bucket_init(&hub->register_bucket, &hub->config.live.register_rate, link_now_ms());
@@ -870,6 +1026,9 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     }
     if (err == ERR_OK) {
         err = hub_load_state(hub);
+    }
+    if (err == ERR_OK) {
+        err = hub_fed_prepare(hub);  // Shared channels exist before anyone joins.
     }
     if (err == ERR_OK) {
         err = blob_store_open(config->blob_dir, &hub->blobs);
@@ -945,6 +1104,7 @@ void hub_destroy(Hub **hub_ptr) {
     hub->conn_count = 0;
     hub_close_fd(&hub->listen_fd);
     hub_close_fd(&hub->listen_fd_v6);
+    hub_fed_shutdown(hub);
     hub_admin_close(hub);
     tls_context_destroy(&hub->tls_ctx);
     hub_close_fd(&hub->udp_fd);

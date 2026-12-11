@@ -303,7 +303,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 ---
 
-### Part 16: Channels, Group DMs, Sidebar Sections, Canvases, Lists & Federation
+### Part 16: Channels, Group DMs, Sidebar Sections, Canvases, Lists & Federation (Complete)
 
 #### Goals
 - Achieve full Slack workspace-structure parity: **Public vs. Private channels**, **Channel Browser**, **Topics & Descriptions**, **Rename/Archive/Delete**, **Group DMs (MPIMs)**, **Custom Sidebar Sections & Starred channels**, **Channel Bookmarks Bar**, **Canvases**, **Lists**, **Guest accounts**, and **Federated Shared Channels (Slack Connect equivalent)**.
@@ -315,7 +315,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 #### Tests
 - **Unit (`test_sidebar_sections`, `test_canvas_crdt`, `test_lists_table`, `test_federation_sig`):** Drag-and-drop section ordering, concurrent Canvas edit merge convergence (CRDT/OT), List column filtering/sorting, and Ed25519 hub-to-hub envelope signature verification.
-- **Integration (`test_part15`):** Public channel discovery & self-join (with automatic Sender Key exchange), rename/archive enforcement (blocking posts to archived channels), Group DM creation & conversion to private channel, guest channel-isolation checks, and 2-hub federated shared channel message delivery.
+- **Integration (`test_part16`):** Public channel discovery & self-join (with automatic Sender Key exchange), rename/archive enforcement (blocking posts to archived channels), Group DM creation & conversion to private channel, guest channel-isolation checks, and 2-hub federated shared channel message delivery.
 
 #### Tasks
 1. **Public/Private Channels, Browser & Lifecycle:**
@@ -348,6 +348,22 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 - **Federated Hub Impersonation:** A rogue server injecting forged messages into a shared channel.
   - *Mitigation:* Pin remote hub Ed25519 identity keys on pairing, sign all server-to-server frames, and authenticate every message end-to-end with sender Ed25519 + Sender Keys.
 
+#### Implementation Notes
+- **One document log instead of per-kind opcodes:** Canvases, Lists, the Bookmarks bar and document key shares travel in a single `DOC_OP` (`doc_kind`) with a gap-free per-channel `seq`, so `bookmarks_rev` became `docs_rev`. `SIDEBAR_PREFS_SYNC` shipped as `SIDEBAR_SYNC`.
+- **No `FEDERATED` channel kind:** a shared channel is a named channel with the `SHARED` flag and a `crypto_id`. Inside it, Sender Keys bind `crypto_id` and per-person `global_id`s (derived from the home hub's key), so the same ciphertext verifies on both hubs.
+- **Federation is configured, not invited:** operators pin each other's hub key in `[federation] peers` (the key is logged at startup) instead of exchanging signed invite tokens. Envelopes (`src/net/fed.c`) are Ed25519-signed and name both hubs. Each link direction has its own strictly increasing `seq`, and clock skew is bounded to 5 minutes. Remote people become password-less `name@label` shadow users who can never sign in.
+- **Canvas** is an RGA text CRDT over code points, edited as markdown text with an autosave after 1.5 s idle. **Lists** use last-writer-wins cells with typed columns, view sort/filter and row comments. Every op is sealed under a per-channel document key, rotated when `member_epoch` moves, and signed by its author.
+- **Guests** are enforced by a server-side visibility graph (`hub_user_can_see`): hidden users look exactly like missing ones.
+- **Deferred:**
+  - drag-and-drop and right-click in the sidebar: moving channels between sections is done in the Sections view;
+  - browser sort by members/newest: it has search only;
+  - Canvas checklists, code blocks and embedded messages/files: a canvas is markdown text, and the editor is limited to `INPUT_EDIT_MAX_BYTES`;
+  - bookmark folders and file/canvas bookmarks: links only;
+  - group DMs are not persisted locally (the hub re-announces them at sign-in);
+  - federation carries top-level posts only (no threads, edits, reactions, attachments or documents), one shared channel per peer, numeric hosts, no native TLS on federation links (the signed handshake authenticates and encrypts), and one dialer per pair;
+  - sharing a channel that already has history starts a new encryption scope;
+  - remote identity rotations propagate on the next link-up or join.
+
 #### Next Steps
 - Complete keyboard-first navigation, power search, and full media/files parity in Part 17.
 
@@ -366,7 +382,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 #### Tests
 - **Unit (`test_search_query`, `test_quick_switcher`, `test_resumable_blob`, `test_cache_lru`):** Search modifier parser (`from:@alice in:#dev after:2026-01-01 has:file`), fuzzy scorer for `Cmd+K`, resumable upload chunk recovery, and disk LRU cache eviction.
-- **Integration (`test_part16`):** Multi-file E2EE message upload/download, mid-upload disconnect & resume from offset, full-history backfill into encrypted FTS5, and multi-window state sync.
+- **Integration (`test_part17`):** Multi-file E2EE message upload/download, mid-upload disconnect & resume from offset, full-history backfill into encrypted FTS5, and multi-window state sync.
 
 #### Tasks
 1. **Full `Cmd/Ctrl+K` Quick Switcher & Navigation:**

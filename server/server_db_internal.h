@@ -120,6 +120,35 @@ typedef enum {
     SDB_STMT_GET_KEY_BACKUP,
     SDB_STMT_SET_KEY_BACKUP,
     SDB_STMT_DELETE_KEY_BACKUP,
+    // Part 16 (protocol v15): channels, group DMs, documents, sidebar, guests.
+    SDB_STMT_INSERT_GROUP_DM,
+    SDB_STMT_SET_CHANNEL_NAME,
+    SDB_STMT_SET_CHANNEL_TOPIC,
+    SDB_STMT_SET_CHANNEL_DESCRIPTION,
+    SDB_STMT_SET_CHANNEL_VISIBILITY,
+    SDB_STMT_SET_CHANNEL_ARCHIVED,
+    SDB_STMT_CONVERT_GROUP_DM,
+    SDB_STMT_MARK_CHANNEL_DELETED,
+    SDB_STMT_DELETE_CHANNEL_MEMBERS,
+    SDB_STMT_DELETE_CHANNEL_PINS,
+    SDB_STMT_DELETE_CHANNEL_CURSORS,
+    SDB_STMT_DELETE_CHANNEL_SENDER_KEYS,
+    SDB_STMT_DELETE_CHANNEL_DOCS,
+    SDB_STMT_DELETE_CHANNEL_DOC_OPS,
+    SDB_STMT_BUMP_MEMBER_EPOCH,
+    SDB_STMT_DOC_INFO,
+    SDB_STMT_INSERT_DOC,
+    SDB_STMT_BUMP_DOC_OPS,
+    SDB_STMT_INSERT_DOC_OP,
+    SDB_STMT_DOC_OPS_AFTER,
+    SDB_STMT_LOAD_CHANNEL_DOCS,
+    SDB_STMT_GET_USER_SIDEBAR,
+    SDB_STMT_SET_USER_SIDEBAR,
+    SDB_STMT_DELETE_USER_SIDEBAR,
+    SDB_STMT_SET_USER_GUEST,
+    SDB_STMT_INSERT_REMOTE_USER,
+    SDB_STMT_SET_INVITE_GUEST,
+    SDB_STMT_INVITE_GUEST,
     SDB_STMT_COUNT,
 } SdbStmt;
 
@@ -143,5 +172,7 @@ bool sdb_text_fits(StrSlice s);
 void sdb_read_user_profile(sqlite3_stmt *stmt, SdbUser *user);
 // Binds a blob, or NULL when empty (server_db_v14.c).
 int sdb_bind_blob_or_null(sqlite3_stmt *stmt, int index, ByteSlice bytes);
+// Fills the Part 16 fields of a LOAD_CHANNELS row (columns 5..12, server_db_v15.c).
+void sdb_read_channel_v15(sqlite3_stmt *stmt, SdbChannel *channel);
 
 #endif

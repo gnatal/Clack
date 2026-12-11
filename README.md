@@ -32,9 +32,24 @@ and restyle the entire client on the spot — no restart, no plugin, no Electron
 Try the interactive preset switcher on the [project website](https://gnatal.github.io/Clack/#themes)
 or read the full guide in [`documentation/theming.md`](documentation/theming.md).
 
-**Status:** Part 15 is done (`PROTO_VERSION = 14`): mentions, native
-notifications, presence, rich profiles and multi-device accounts, still
-zero-knowledge. **`@mentions`** with fuzzy autocomplete for people, **@groups**,
+**Status:** Part 16 is done (`PROTO_VERSION = 15`): Slack-style workspace
+structure, still zero-knowledge. **Public and private channels** with a
+**channel browser** and one-click join, **topics and descriptions**, and
+**rename / archive (read-only) / delete**. **Group DMs** of 3 to 9 people that
+can become a private channel. **Sidebar sections**, **starred channels**, an
+*unreads only* filter and A-Z / recent sorting, synced across your devices as an
+encrypted layout. A **Bookmarks bar** under the channel header, and **Canvases**
+(a CRDT markdown doc) and **Lists** (typed tables with sort, filters and row
+comments): every edit is sealed under a per-channel document key and signed by
+its author. **Guest accounts** (single- or multi-channel) only ever see the
+people they share a channel with. **Hub-to-hub federation** shares a channel
+with another self-hosted hub: the operators pin each other's hub key, the hubs
+exchange signed envelopes, and messages stay end-to-end encrypted across both
+hubs. See [`documentation/protocol_v15.md`](documentation/protocol_v15.md).
+
+Part 15: mentions, native
+notifications, presence, rich profiles and multi-device accounts
+(`PROTO_VERSION = 14`). **`@mentions`** with fuzzy autocomplete for people, **@groups**,
 `@here` / `@channel` / `@everyone` and **`#channel` links**, decided on your
 device after decryption (the hub never learns who was mentioned), a red mention
 badge and an **Activity** view. **Native notifications:** banners (launched

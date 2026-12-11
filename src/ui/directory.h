@@ -43,6 +43,10 @@ typedef struct {
     bool has_pinned_e2ee_key;
     uint8_t pinned_ed25519_pk[E2EE_ED25519_PK_BYTES];
     bool e2ee_key_changed;
+    // Part 16 (v15).
+    bool is_guest;
+    bool is_remote;       // A federated user ("name@peer").
+    uint64_t global_id;   // The id E2EE binds in shared channels.
 } DirUser;
 
 // A profile to apply (texts validated by the caller, NUL-terminated).
@@ -85,6 +89,17 @@ typedef struct {
     uint8_t notify_level;
     bool is_muted;
     uint32_t mention_count;
+    // Part 16 (v15), from the hub's CHANNEL (not stored locally).
+    bool is_group_dm;          // 3..9 fixed members, no name (shown by member names).
+    bool is_private;           // A #channel that is invite only (the lock icon).
+    bool is_archived;          // Read-only.
+    bool is_shared;            // Bridged with a federated hub.
+    uint64_t creator_id;       // 0 = the server (#general).
+    char topic[PROTO_MAX_TOPIC_BYTES + 1];
+    char description[PROTO_MAX_DESCRIPTION_BYTES + 1];
+    uint64_t docs_rev;         // Highest document op seq the hub has.
+    uint32_t member_epoch;     // Bumped whenever someone leaves.
+    uint64_t crypto_id;        // Shared channels: the id E2EE binds (else 0).
 } DirChannel;
 
 typedef struct {
@@ -136,6 +151,10 @@ DirChannel *dir_find_channel(const Directory *dir, uint64_t id);
 // Inserts a direct-message channel (or updates its peer); counters and sync
 // state of an existing one are kept. DMs sort before named channels.
 ErrCode dir_upsert_dm(Directory *dir, uint64_t id, uint64_t peer_id, DirChannel **out_channel);
+// Part 16: inserts a group DM (no name; it sorts with the DMs). Counters
+// and sync state of an existing one are kept; a #channel or DM never
+// becomes one.
+ErrCode dir_upsert_group_dm(Directory *dir, uint64_t id, DirChannel **out_channel);
 // The direct messages with `peer_id`, or NULL.
 DirChannel *dir_find_dm(const Directory *dir, uint64_t peer_id);
 // Index in sidebar order, or -1.

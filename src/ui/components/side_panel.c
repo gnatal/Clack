@@ -47,7 +47,7 @@ void side_panel_header(StrSlice title, Clay_Color dot, StrSlice subtitle) {
     }
 }
 
-static void side_panel_plus_button(const char *button_id) {
+void side_panel_plus_button(const char *button_id) {
     CLAY({
         .id = Clay_GetElementId(clay_str(str_from_cstr(button_id))),
         .layout = {

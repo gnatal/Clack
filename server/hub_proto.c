@@ -64,32 +64,20 @@ void hub_send_error(HubConn *conn, ProtoError code, uint64_t channel_id) {
     hub_send(conn, &p);
 }
 
-static Packet hub_user_packet(const HubUser *user) {
+Packet hub_user_packet(const HubUser *user) {
     Packet p = {0};
     p.type = PACKET_USER;
     p.data.user.user_id = user->id;
     p.data.user.presence = (user->online_count > 0) ? user->presence : PROTO_PRESENCE_OFFLINE;
     p.data.user.is_deactivated = user->is_deactivated;
+    p.data.user.is_guest = user->guest_kind != PROTO_GUEST_NONE;
+    p.data.user.global_id = user->global_id;
+    p.data.user.is_remote = user->is_remote;
     p.data.user.name = str_make(user->name, user->name_len);
     return p;
 }
 
-static Packet hub_channel_packet(const HubChannel *channel) {
-    Packet p = {0};
-    p.type = PACKET_CHANNEL;
-    p.data.channel.channel_id = channel->id;
-    if (channel->is_dm) {
-        p.data.channel.kind = PROTO_CHANNEL_DM;
-        p.data.channel.dm_user_ids[0] = channel->dm_user_ids[0];
-        p.data.channel.dm_user_ids[1] = channel->dm_user_ids[1];
-    } else {
-        p.data.channel.kind = PROTO_CHANNEL_NAMED;
-        p.data.channel.name = str_make(channel->name, channel->name_len);
-    }
-    return p;
-}
-
-static Packet hub_member_packet(const Hub *hub, int32_t channel_index, int32_t user_index) {
+Packet hub_member_packet(const Hub *hub, int32_t channel_index, int32_t user_index) {
     Packet p = {0};
     p.type = PACKET_MEMBER;
     p.data.member.channel_id = hub->channels[channel_index].id;
@@ -104,11 +92,7 @@ static bool hub_conn_is_authed(const HubConn *conn) {
 
 void hub_broadcast_user(Hub *hub, int32_t user_index) {
     Packet p = hub_user_packet(&hub->users[user_index]);
-    for (uint32_t i = 0; i < hub->conn_count; i++) {
-        if (hub_conn_is_authed(hub->conns[i])) {
-            hub_send(hub->conns[i], &p);
-        }
-    }
+    hub_broadcast_about(hub, user_index, &p);  // Part 16: guests see only some people.
 }
 
 void hub_broadcast(Hub *hub, const Packet *packet) {
@@ -159,8 +143,10 @@ bool hub_boot_has_room(const HubConn *conn) {
 
 static void hub_boot_users(Hub *hub, HubConn *conn) {
     while (conn->boot_i < hub->user_count && hub_boot_has_room(conn)) {
-        Packet p = hub_user_packet(&hub->users[conn->boot_i]);
-        hub_send(conn, &p);
+        if (hub_user_can_see(hub, conn->user_index, (int32_t)conn->boot_i)) {
+            Packet p = hub_user_packet(&hub->users[conn->boot_i]);
+            hub_send(conn, &p);
+        }
         conn->boot_i++;
     }
     if (conn->boot_i >= hub->user_count) {
@@ -173,7 +159,7 @@ static void hub_boot_channels(Hub *hub, HubConn *conn) {
     while (conn->boot_i < hub->channel_count && hub_boot_has_room(conn)) {
         int32_t ch = (int32_t)conn->boot_i;
         if (hub_is_member(hub, conn->user_index, ch)) {
-            Packet p = hub_channel_packet(&hub->channels[ch]);
+            Packet p = hub_channel_packet(hub, &hub->channels[ch]);
             hub_send(conn, &p);
         }
         conn->boot_i++;
@@ -208,7 +194,7 @@ static void hub_boot_members(Hub *hub, HubConn *conn) {
     }
 }
 
-static Packet hub_identity_packet(const HubUser *user) {
+Packet hub_identity_packet(const HubUser *user) {
     Packet p = {0};
     p.type = PACKET_IDENTITY_KEY;
     p.data.identity_key.user_id = user->id;
@@ -221,7 +207,7 @@ static Packet hub_identity_packet(const HubUser *user) {
 static void hub_boot_identities(Hub *hub, HubConn *conn) {
     while (conn->boot_i < hub->user_count && hub_boot_has_room(conn)) {
         const HubUser *user = &hub->users[conn->boot_i];
-        if (user->has_e2ee_key) {
+        if (user->has_e2ee_key && hub_user_can_see(hub, conn->user_index, (int32_t)conn->boot_i)) {
             Packet p = hub_identity_packet(user);
             hub_send(conn, &p);
         }
@@ -285,13 +271,17 @@ static ErrCode hub_add_member(Hub *hub, int32_t channel_index, int32_t user_inde
     ErrCode err = sdb_insert_member(hub->db, hub->channels[channel_index].id,
                                     hub->users[user_index].id, hub_wall_clock_ms());
     if (err == ERR_OK) {
-        hub_bit_set(hub->users[user_index].channel_bits, (uint32_t)channel_index, true);
+        hub_set_membership(hub, channel_index, user_index, true);
     }
     return err;
 }
 
 static ErrCode hub_handle_create_channel(Hub *hub, HubConn *conn, const Packet *p) {
     StrSlice name = p->data.create_channel.name;
+    if (hub_user_is_guest(hub, conn->user_index)) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);  // Part 16: guests never create.
+        return ERR_OK;
+    }
     if (!hub_take_token(hub, conn, 0)) {
         return ERR_OK;
     }
@@ -305,35 +295,27 @@ static ErrCode hub_handle_create_channel(Hub *hub, HubConn *conn, const Packet *
     }
     uint64_t id = 0;
     int32_t index = -1;
-    ErrCode err = sdb_insert_channel(hub->db, name, hub->users[conn->user_index].id,
-                                     hub_wall_clock_ms(), &id);
+    ProtoVisibility visibility = p->data.create_channel.visibility;
+    int64_t now_ms = hub_wall_clock_ms();
+    ErrCode err = sdb_insert_channel(hub->db, name, hub->users[conn->user_index].id, (uint8_t)visibility,
+                                     now_ms, &id);
     if (err == ERR_OK) {
         err = hub_append_channel(hub, id, name, &index);
     }
     if (err == ERR_OK) {
         hub->channels[index].creator_id = hub->users[conn->user_index].id;
+        hub->channels[index].visibility = visibility;
+        hub->channels[index].created_at_ms = now_ms;
         err = hub_add_member(hub, index, conn->user_index);
     }
     if (err != ERR_OK) {
         return err;  // Storage failure: drop the connection, keep serving others.
     }
-    Packet channel = hub_channel_packet(&hub->channels[index]);
+    Packet channel = hub_channel_packet(hub, &hub->channels[index]);
     hub_send_to_user(hub, conn->user_index, &channel);
     Packet member = hub_member_packet(hub, index, conn->user_index);
     hub_send_to_user(hub, conn->user_index, &member);
     return ERR_OK;
-}
-
-// Gives a newly invited user the channel and its full member list.
-static void hub_introduce_channel(Hub *hub, int32_t channel_index, int32_t user_index) {
-    Packet channel = hub_channel_packet(&hub->channels[channel_index]);
-    hub_send_to_user(hub, user_index, &channel);
-    for (uint32_t u = 0; u < hub->user_count; u++) {
-        if (hub_is_member(hub, (int32_t)u, channel_index)) {
-            Packet member = hub_member_packet(hub, channel_index, (int32_t)u);
-            hub_send_to_user(hub, user_index, &member);
-        }
-    }
 }
 
 static ErrCode hub_handle_invite(Hub *hub, HubConn *conn, const Packet *p) {
@@ -342,11 +324,14 @@ static ErrCode hub_handle_invite(Hub *hub, HubConn *conn, const Packet *p) {
     // "No such channel" and "not a member" get the same answer, so outsiders
     // cannot probe which channel ids exist.
     // A DM stays between its two users: inviting into one is refused alike.
-    if (ch < 0 || !hub_is_member(hub, conn->user_index, ch) || hub->channels[ch].is_dm) {
+    // Part 16: group DMs keep their member set and guests never invite.
+    bool is_fixed = ch >= 0 && (hub->channels[ch].is_dm || hub->channels[ch].is_group_dm);
+    if (ch < 0 || !hub_is_member(hub, conn->user_index, ch) || is_fixed ||
+        hub_user_is_guest(hub, conn->user_index)) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }
-    if (!hub_take_token(hub, conn, channel_id)) {
+    if (hub_refuse_if_archived(hub, conn, ch) || !hub_take_token(hub, conn, channel_id)) {
         return ERR_OK;
     }
     int32_t target = hub_find_user_by_name(hub, p->data.invite.user_name);
@@ -357,14 +342,15 @@ static ErrCode hub_handle_invite(Hub *hub, HubConn *conn, const Packet *p) {
     if (hub_is_member(hub, target, ch)) {
         return ERR_OK;  // Idempotent.
     }
-    ErrCode err = hub_add_member(hub, ch, target);
-    if (err != ERR_OK) {
-        return err;
+    // A single-channel guest stays in its one channel; a multi-channel guest
+    // may be added, but only by the channel's creator.
+    ProtoGuestKind guest = hub->users[target].guest_kind;
+    bool is_creator = hub->channels[ch].creator_id == hub->users[conn->user_index].id;
+    if (guest == PROTO_GUEST_SINGLE || (guest == PROTO_GUEST_MULTI && !is_creator)) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
+        return ERR_OK;
     }
-    hub_introduce_channel(hub, ch, target);
-    Packet member = hub_member_packet(hub, ch, target);
-    hub_send_to_members(hub, ch, &member);
-    return ERR_OK;
+    return hub_join_member(hub, ch, target);
 }
 
 // Direct messages: any user may open one with any other user (or with
@@ -373,14 +359,16 @@ static ErrCode hub_handle_invite(Hub *hub, HubConn *conn, const Packet *p) {
 // lets their client switch to it.
 static ErrCode hub_handle_open_dm(Hub *hub, HubConn *conn, const Packet *p) {
     int32_t target = hub_find_user_by_id(hub, p->data.open_dm.user_id);
-    if (target < 0) {
+    // Part 16: a guest may only DM people it can see (and nobody can tell
+    // a hidden user from a missing one).
+    if (target < 0 || !hub_user_can_see(hub, conn->user_index, target)) {
         hub_send_error(conn, PROTO_ERR_NO_SUCH_USER, 0);
         return ERR_OK;
     }
     uint64_t self_id = hub->users[conn->user_index].id;
     int32_t existing = hub_find_dm(hub, self_id, hub->users[target].id);
     if (existing >= 0) {
-        Packet channel = hub_channel_packet(&hub->channels[existing]);
+        Packet channel = hub_channel_packet(hub, &hub->channels[existing]);
         hub_send(conn, &channel);
         return ERR_OK;
     }
@@ -403,8 +391,9 @@ static ErrCode hub_handle_open_dm(Hub *hub, HubConn *conn, const Packet *p) {
     if (err != ERR_OK) {
         return err;  // Storage failure: drop the connection, keep serving others.
     }
-    hub_bit_set(hub->users[conn->user_index].channel_bits, (uint32_t)index, true);
-    hub_bit_set(hub->users[target].channel_bits, (uint32_t)index, true);
+    hub->channels[index].created_at_ms = hub_wall_clock_ms();
+    hub_set_membership(hub, index, conn->user_index, true);
+    hub_set_membership(hub, index, target, true);
     hub_introduce_channel(hub, index, conn->user_index);
     if (target != conn->user_index) {
         hub_introduce_channel(hub, index, target);
@@ -439,7 +428,7 @@ static ErrCode hub_handle_publish_identity(Hub *hub, HubConn *conn, const Packet
     user->has_e2ee_key = true;
     user->e2ee_key = bundle;
     Packet announced = hub_identity_packet(user);
-    hub_broadcast(hub, &announced);
+    hub_broadcast_about(hub, conn->user_index, &announced);
     return ERR_OK;
 }
 
@@ -495,7 +484,7 @@ static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }
-    if (!hub_take_token(hub, conn, channel_id)) {
+    if (hub_refuse_if_archived(hub, conn, ch) || !hub_take_token(hub, conn, channel_id)) {
         return ERR_OK;
     }
     uint64_t author_id = hub->users[conn->user_index].id;
@@ -598,6 +587,12 @@ static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
         .message_id = next_id,
     };
     hub_fan_out_raw(hub, ch, &hdr, payload);
+    // Part 16: top-level posts in a shared channel also go to its peer hub.
+    bool is_plain_post = p->data.send_e2ee.msg_kind == PROTO_MSG_POST && p->data.send_e2ee.parent_id == 0 &&
+                         !p->data.send_e2ee.has_blob;
+    if (is_plain_post && hub->channels[ch].is_shared) {
+        hub_fed_on_message(hub, ch, conn->user_index, next_id, p->data.send_e2ee.ciphertext);
+    }
     return ERR_OK;
 }
 
@@ -608,7 +603,7 @@ static ErrCode hub_handle_send_text(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }
-    if (!hub_take_token(hub, conn, channel_id)) {
+    if (hub_refuse_if_archived(hub, conn, ch) || !hub_take_token(hub, conn, channel_id)) {
         return ERR_OK;
     }
     // The server's clock and the server's id: clients cannot backdate or
@@ -794,6 +789,11 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     if (conn->should_close) {
         return ERR_OK;  // Already leaving; ignore anything else it sent.
     }
+    // Part 16: a federation link carries FED envelopes only, and only a
+    // connection that never signed in may become one (hub_fed.c checks).
+    if (packet->type == PACKET_FED || conn->is_fed) {
+        return (packet->type == PACKET_FED) ? hub_fed_on_packet(hub, conn, packet) : ERR_MALFORMED_PACKET;
+    }
     if (conn->is_totp_pending) {
         // Password accepted, 2FA code outstanding: nothing else is allowed.
         return (packet->type == PACKET_TOTP_VERIFY) ? hub_handle_totp_verify(hub, conn, packet)
@@ -848,6 +848,16 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_TOTP:               return hub_handle_totp(hub, conn, packet);
     case PACKET_KEY_BACKUP:         return hub_handle_key_backup(hub, conn, packet);
     case PACKET_DEVICE_LINK:        return hub_handle_device_link(hub, conn, packet);
+    case PACKET_CHANNEL_LIST_PUBLIC: return hub_handle_channel_list_public(hub, conn);
+    case PACKET_CHANNEL_JOIN:       return hub_handle_channel_join(hub, conn, packet);
+    case PACKET_CHANNEL_UPDATE:     return hub_handle_channel_update(hub, conn, packet);
+    case PACKET_OPEN_GROUP_DM:      return hub_handle_open_group_dm(hub, conn, packet);
+    case PACKET_CONVERT_GROUP_DM:   return hub_handle_convert_group_dm(hub, conn, packet);
+    case PACKET_GUEST_INVITE_CREATE: return hub_handle_guest_invite_create(hub, conn, packet);
+    case PACKET_DOC_SYNC:           return hub_handle_doc_sync(hub, conn, packet);
+    case PACKET_SIDEBAR_SYNC:       return hub_handle_sidebar_sync(hub, conn, packet);
+    case PACKET_DOC_OP:             return hub_handle_doc_op(hub, conn, packet);
+    case PACKET_FED:                // Handled above.
     case PACKET_TOTP_VERIFY:
         break;  // Only valid while a sign-in waits for its 2FA code (above).
     case PACKET_BLOB_PUT:
@@ -884,6 +894,10 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_SCHEDULED_ITEM:
     case PACKET_SCHEDULED_LIST_DONE:
     case PACKET_USER_GROUP:
+    case PACKET_CHANNEL_DIRECTORY:
+    case PACKET_CHANNEL_LIST_DONE:
+    case PACKET_CHANNEL_REMOVED:
+    case PACKET_DOC_SYNC_DONE:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

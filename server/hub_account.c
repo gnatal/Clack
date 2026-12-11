@@ -118,10 +118,13 @@ static Packet hub_user_group_packet(const HubUserGroup *g, bool is_deleted, uint
 static void hub_broadcast_user_group(Hub *hub, const HubUserGroup *g, bool is_deleted) {
     uint8_t wire[PROTO_MAX_GROUP_MEMBERS * 8u];
     Packet p = hub_user_group_packet(g, is_deleted, wire);
-    hub_broadcast(hub, &p);
+    hub_broadcast_to_members_only(hub, &p);  // Part 16: guests never see groups.
 }
 
 void hub_boot_user_groups(Hub *hub, HubConn *conn) {
+    if (hub_user_is_guest(hub, conn->user_index)) {
+        conn->boot_i = hub->user_group_count;  // Part 16: guests never see groups.
+    }
     while (conn->boot_i < hub->user_group_count && hub_boot_has_room(conn)) {
         uint8_t wire[PROTO_MAX_GROUP_MEMBERS * 8u];
         Packet p = hub_user_group_packet(&hub->user_groups[conn->boot_i], false, wire);
@@ -218,6 +221,10 @@ static ErrCode hub_group_update(Hub *hub, const Packet *p, int32_t gi, const Hub
 }
 
 ErrCode hub_handle_user_group_set(Hub *hub, HubConn *conn, const Packet *p) {
+    if (hub_user_is_guest(hub, conn->user_index)) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);  // Part 16.
+        return ERR_OK;
+    }
     if (!hub_take_token(hub, conn, 0)) {
         return ERR_OK;
     }

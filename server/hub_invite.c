@@ -39,6 +39,9 @@ static uint32_t hub_features(const Hub *hub) {
     if (totp_is_available()) {
         features |= PROTO_FEATURE_TOTP;  // Part 15: needs HMAC-SHA1 (OpenSSL).
     }
+    if (hub->config.fed_peer_count > 0) {
+        features |= PROTO_FEATURE_FEDERATION;  // Part 16: shared channels exist.
+    }
     return features;
 }
 
@@ -140,9 +143,12 @@ static ErrCode hub_invite_insert(ServerDb *db, uint64_t creator_id, uint64_t exp
     return err;
 }
 
+static void hub_invite_reply_with_code(HubConn *conn, const SdbInvite *inv, char code[PROTO_INVITE_CODE_CHARS + 1]);
+
 ErrCode hub_handle_invite_link_create(Hub *hub, HubConn *conn, const Packet *packet) {
     const HubLiveSettings *live = &hub->config.live;
-    if (!live->allow_member_invites || live->registration == PROTO_REGISTRATION_CLOSED) {
+    bool is_guest = hub_user_is_guest(hub, conn->user_index);  // Part 16: guests never invite.
+    if (!live->allow_member_invites || live->registration == PROTO_REGISTRATION_CLOSED || is_guest) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);
         return ERR_OK;
     }
@@ -158,15 +164,84 @@ ErrCode hub_handle_invite_link_create(Hub *hub, HubConn *conn, const Packet *pac
         hub_send_error(conn, PROTO_ERR_LIMIT_REACHED, 0);
         return ERR_OK;
     }
+    hub_invite_reply_with_code(conn, &inv, code);
+    LOG_INFO("invite %llu created by user id %llu", (unsigned long long)inv.id, (unsigned long long)creator);
+    return ERR_OK;
+}
+
+// Part 16: a guest invite names channels the creator made (and that can
+// still take people); the code and its grant are stored together, so a
+// failure can never leave a full member invite behind.
+static bool hub_guest_channels_allowed(const Hub *hub, int32_t user_index, ByteSlice ids) {
+    size_t count = proto_ids_count(ids);
+    for (size_t i = 0; i < count; i++) {
+        int32_t ch = hub_find_channel_by_id(hub, proto_ids_at(ids, i));
+        if (ch < 0) {
+            return false;
+        }
+        const HubChannel *channel = &hub->channels[ch];
+        bool is_named = !channel->is_dm && !channel->is_group_dm && !channel->is_deleted;
+        if (!is_named || channel->is_archived || channel->creator_id != hub->users[user_index].id) {
+            return false;
+        }
+    }
+    return count > 0;
+}
+
+static ErrCode hub_guest_invite_store(Hub *hub, const Packet *packet, uint64_t creator,
+                                      char out_code[PROTO_INVITE_CODE_CHARS + 1], SdbInvite *out_inv) {
+    ErrCode err = sdb_begin(hub->db);
+    if (err != ERR_OK) {
+        return err;
+    }
+    err = hub_invite_insert(hub->db, creator, packet->data.guest_invite_create.expires_in_ms,
+                            packet->data.guest_invite_create.max_uses, out_code, out_inv);
+    if (err == ERR_OK) {
+        err = sdb_set_invite_guest(hub->db, out_inv->id, (uint8_t)packet->data.guest_invite_create.guest_kind,
+                                   packet->data.guest_invite_create.channel_ids);
+    }
+    if (err == ERR_OK) {
+        err = sdb_commit(hub->db);
+    }
+    if (err != ERR_OK) {
+        sdb_rollback(hub->db);
+        crypto_wipe(out_code, PROTO_INVITE_CODE_CHARS + 1);
+    }
+    return err;
+}
+
+ErrCode hub_handle_guest_invite_create(Hub *hub, HubConn *conn, const Packet *packet) {
+    const HubLiveSettings *live = &hub->config.live;
+    bool is_guest = hub_user_is_guest(hub, conn->user_index);
+    if (!live->allow_member_invites || live->registration == PROTO_REGISTRATION_CLOSED || is_guest ||
+        !hub_guest_channels_allowed(hub, conn->user_index, packet->data.guest_invite_create.channel_ids)) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);
+        return ERR_OK;
+    }
+    if (!hub_take_token(hub, conn, 0)) {
+        return ERR_OK;
+    }
+    char code[PROTO_INVITE_CODE_CHARS + 1];
+    SdbInvite inv = {0};
+    uint64_t creator = hub->users[conn->user_index].id;
+    if (hub_guest_invite_store(hub, packet, creator, code, &inv) != ERR_OK) {
+        hub_send_error(conn, PROTO_ERR_LIMIT_REACHED, 0);
+        return ERR_OK;
+    }
+    hub_invite_reply_with_code(conn, &inv, code);
+    LOG_INFO("guest invite %llu created by user id %llu", (unsigned long long)inv.id, (unsigned long long)creator);
+    return ERR_OK;
+}
+
+// The one INVITE_LINK that carries the code; the copies are wiped after.
+static void hub_invite_reply_with_code(HubConn *conn, const SdbInvite *inv, char code[PROTO_INVITE_CODE_CHARS + 1]) {
     Packet reply = {0};
-    hub_invite_fill(&reply, &inv);
+    hub_invite_fill(&reply, inv);
     reply.data.invite_link.has_code = true;
     memcpy(reply.data.invite_link.code, code, PROTO_INVITE_CODE_CHARS);
     hub_send(conn, &reply);
     crypto_wipe(&reply, sizeof(reply));
-    crypto_wipe(code, sizeof(code));
-    LOG_INFO("invite %llu created by user id %llu", (unsigned long long)inv.id, (unsigned long long)creator);
-    return ERR_OK;
+    crypto_wipe(code, PROTO_INVITE_CODE_CHARS + 1);
 }
 
 ErrCode hub_handle_invite_link_revoke(Hub *hub, HubConn *conn, const Packet *packet) {

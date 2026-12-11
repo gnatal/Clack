@@ -51,6 +51,10 @@ typedef struct {
     char workspace_name[PROTO_MAX_WORKSPACE_NAME_BYTES + 1];
     LogLevel log_level;
     HubLiveSettings live;
+    // Part 16: federation (not reloaded by SIGHUP; a restart applies it).
+    char fed_label[PROTO_MAX_PEER_LABEL_BYTES + 1];
+    HubFedPeer fed_peers[HUB_MAX_FED_PEERS];
+    uint32_t fed_peer_count;
 } ServerConfig;
 
 // Where the configuration came from; kept so SIGHUP can rebuild it with the

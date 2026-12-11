@@ -12,6 +12,11 @@
 #include "core/ringbuf.h"
 #include "core/str.h"
 
+// Wire protocol v15 (Part 16) adds public/private channels and their
+// lifecycle (topic, description, rename, archive, delete), the channel
+// browser and self-join, group DMs, guest accounts, an encrypted personal
+// sidebar layout and E2EE channel documents (Canvases, Lists and the
+// Bookmarks bar) (documentation/protocol_v15.md).
 // Wire protocol v14 (Part 15) adds presence (away / do not disturb), rich
 // profiles, user groups, password change, account deletion, TOTP 2FA,
 // encrypted key backup and device linking (documentation/protocol_v14.md).
@@ -28,7 +33,7 @@
 // Frame headers are little-endian via explicit alignment-safe readers; packet
 // bodies preserve big-endian encoding.
 
-#define PROTO_VERSION              14u
+#define PROTO_VERSION              15u
 #define PROTO_RELAY_TOKEN_BYTES    16u
 #define PROTO_FRAME_HEADER_BYTES   24u
 #define PROTO_MAX_E2EE_BYTES       16384u
@@ -37,7 +42,7 @@
 // Hard cap checked BEFORE advancing ring-buffer read pointers or buffering
 // payload bytes (CLAUDE.md §1, Part 7 Security Risks).
 #define CLACK_MAX_FRAME_SIZE       65536u
-// Handshake frame opcodes (outside PacketType ranges 0x01..0x5F).
+// Handshake frame opcodes (outside the PacketType ranges 0x01..0x62).
 #define PROTO_OP_HELLO             0x00u
 #define PROTO_OP_STREAM_HEADER     0xFEu
 
@@ -84,6 +89,18 @@ typedef struct {
 #define PROTO_MAX_KEY_BACKUP_BYTES    1024u
 #define PROTO_MAX_DEVICE_LINK_BYTES   512u
 #define PROTO_DEVICE_LINK_KEY_BYTES   32u
+// Part 16 (v15): channel metadata, group DMs, guests, sidebar and documents.
+#define PROTO_MAX_TOPIC_BYTES         250u
+#define PROTO_MAX_DESCRIPTION_BYTES   500u
+#define PROTO_MIN_GROUP_DM_OTHERS     2u    // A group DM has 3..9 people,
+#define PROTO_MAX_GROUP_DM_OTHERS     8u    // the opener included.
+#define PROTO_MAX_GUEST_CHANNELS      16u
+#define PROTO_MAX_SIDEBAR_BLOB_BYTES  16000u
+#define PROTO_MAX_FED_BYTES           20000u  // One signed envelope (an E2EE message + headers).
+#define PROTO_MAX_DOC_OP_BYTES        16384u
+// Federated (remote) user names are "name@peer": the local part is a user
+// name, the peer label 1..15 bytes of [a-z0-9-], 32 bytes in all.
+#define PROTO_MAX_PEER_LABEL_BYTES    15u
 // User names and channel names share this cap.
 #define PROTO_MAX_NAME_BYTES       32u
 #define PROTO_KEY_BYTES            32u
@@ -164,6 +181,21 @@ typedef enum {
     PACKET_TOTP_VERIFY        = 0x28, // Second factor during sign-in (before WELCOME).
     PACKET_KEY_BACKUP         = 0x29, // Store / fetch / delete the sealed identity backup.
     PACKET_DEVICE_LINK        = 0x2A, // SAS device pairing, relayed between your devices.
+    // Part 16 (v15).
+    PACKET_CHANNEL_LIST_PUBLIC = 0x2B, // Ask for the public channel directory.
+    PACKET_CHANNEL_JOIN        = 0x2C, // Join a public channel yourself.
+    PACKET_CHANNEL_UPDATE      = 0x2D, // Rename, topic, description, visibility, archive, delete.
+    PACKET_OPEN_GROUP_DM       = 0x2E, // Open (or create) a DM with 2..8 other people.
+    PACKET_CONVERT_GROUP_DM    = 0x2F, // Turn a group DM into a private channel.
+    PACKET_GUEST_INVITE_CREATE = 0x30, // An invite that creates a guest account.
+    PACKET_DOC_SYNC            = 0x31, // Ask for a channel's document ops after a seq.
+    // SIDEBAR_SYNC and DOC_OP travel both ways: the server->client form
+    // adds what the hub stamped (version time; seq, author, time, epoch).
+    PACKET_SIDEBAR_SYNC        = 0x32, // Encrypted personal sidebar layout.
+    PACKET_DOC_OP              = 0x33, // One encrypted Canvas / List / Bookmarks / key-share op.
+    // Hub to hub only (both ways on a federation link): one signed FED_*
+    // envelope (net/fed.h). Clients never send it; a hub refuses it from them.
+    PACKET_FED                 = 0x34,
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -195,6 +227,10 @@ typedef enum {
     PACKET_SCHEDULED_ITEM  = 0x5C,  // Metadata for a scheduled message (pending/delivered/cancelled) (v13, Part 14B).
     PACKET_SCHEDULED_LIST_DONE = 0x5D, // End of a SCHEDULED_LIST answer (v13, Part 14B).
     PACKET_USER_GROUP      = 0x5E,  // An @group's name and members (bootstrap and live) (v14).
+    PACKET_CHANNEL_DIRECTORY = 0x5F, // One public channel (answer to CHANNEL_LIST_PUBLIC) (v15).
+    PACKET_CHANNEL_LIST_DONE = 0x60, // End of a CHANNEL_LIST_PUBLIC answer (v15).
+    PACKET_CHANNEL_REMOVED   = 0x61, // A channel you were in was deleted (v15).
+    PACKET_DOC_SYNC_DONE     = 0x62, // End of one DOC_SYNC page (v15).
 } PacketType;
 
 // Presence (v14). Values are part of the wire format. OFFLINE is only ever
@@ -209,6 +245,8 @@ typedef enum {
 // USER flags (v14).
 typedef enum {
     PROTO_USER_DEACTIVATED = 0x01u,  // The account was deleted; its name stays reserved.
+    PROTO_USER_GUEST       = 0x02u,  // v15: a single- or multi-channel guest.
+    PROTO_USER_REMOTE      = 0x04u,  // v15: lives on a federated hub ("name@peer").
 } ProtoUserFlags;
 
 // WELCOME account flags (v14): what this account already has on the hub.
@@ -216,6 +254,7 @@ typedef enum {
     PROTO_ACCOUNT_HAS_IDENTITY   = 0x01u,  // An E2EE identity is published (link, do not replace).
     PROTO_ACCOUNT_TOTP_ENABLED   = 0x02u,
     PROTO_ACCOUNT_HAS_KEY_BACKUP = 0x04u,
+    PROTO_ACCOUNT_GUEST          = 0x08u,  // v15: a guest; most workspace actions are refused.
 } ProtoAccountFlags;
 
 typedef enum {
@@ -268,6 +307,7 @@ typedef enum {
     PROTO_FEATURE_TLS     = 0x04u,  // The hub also listens with native TLS 1.3.
     PROTO_FEATURE_INVITES = 0x08u,  // Members may create invite links in-app.
     PROTO_FEATURE_TOTP    = 0x10u,  // v14: the hub can verify TOTP codes (2FA).
+    PROTO_FEATURE_FEDERATION = 0x20u,  // v15: shared channels with other hubs exist.
 } ProtoFeature;
 
 // Why a call ended. Values are part of the wire format.
@@ -281,9 +321,49 @@ typedef enum {
 
 // What a CHANNEL packet describes. Values are part of the wire format.
 typedef enum {
-    PROTO_CHANNEL_NAMED = 0,  // A #channel: has a name, members are invited.
-    PROTO_CHANNEL_DM    = 1,  // Direct messages: no name, exactly the two users it names.
+    PROTO_CHANNEL_NAMED    = 0,  // A #channel: has a name, members are invited (or join, if public).
+    PROTO_CHANNEL_DM       = 1,  // Direct messages: no name, exactly the two users it names.
+    PROTO_CHANNEL_GROUP_DM = 2,  // v15: no name, 3..9 fixed members (MEMBER packets).
 } ProtoChannelKind;
+
+// v15. Group DMs and DMs are always private.
+typedef enum {
+    PROTO_VISIBILITY_PUBLIC  = 0,  // Listed in the channel browser; anyone (but guests) may join.
+    PROTO_VISIBILITY_PRIVATE = 1,  // Invite only; the lock icon.
+} ProtoVisibility;
+
+// CHANNEL / CHANNEL_DIRECTORY flags (v15).
+typedef enum {
+    PROTO_CHANNEL_ARCHIVED   = 0x01u,  // Read-only: history stays, nothing new is accepted.
+    PROTO_CHANNEL_SHARED     = 0x02u,  // Bridged with a federated hub (crypto_id is set).
+    PROTO_CHANNEL_FLAGS_MASK = 0x03u,
+} ProtoChannelFlags;
+
+// What a CHANNEL_UPDATE changes (v15). Values are part of the wire format.
+typedef enum {
+    PROTO_CHUPD_RENAME      = 1,  // Creator: text is the new name.
+    PROTO_CHUPD_TOPIC       = 2,  // Any member: text is the topic (may be empty).
+    PROTO_CHUPD_DESCRIPTION = 3,  // Any member: text is the description (may be empty).
+    PROTO_CHUPD_VISIBILITY  = 4,  // Creator: public <-> private.
+    PROTO_CHUPD_ARCHIVE     = 5,  // Creator.
+    PROTO_CHUPD_UNARCHIVE   = 6,  // Creator.
+    PROTO_CHUPD_DELETE      = 7,  // Creator: removes it for everyone.
+} ProtoChannelUpdateOp;
+
+// Guest accounts (v15).
+typedef enum {
+    PROTO_GUEST_NONE   = 0,
+    PROTO_GUEST_SINGLE = 1,  // Exactly one channel, forever.
+    PROTO_GUEST_MULTI  = 2,  // The invite's channels, plus any a channel creator adds.
+} ProtoGuestKind;
+
+// What a DOC_OP belongs to (v15). Every kind shares one per-channel log.
+typedef enum {
+    PROTO_DOC_KEYS      = 0,  // A document key, sealed for one member (doc_id 0, recipient set).
+    PROTO_DOC_CANVAS    = 1,
+    PROTO_DOC_LIST      = 2,
+    PROTO_DOC_BOOKMARKS = 3,  // The channel's bookmarks bar (one per channel).
+} ProtoDocKind;
 
 // Operation carried by an E2EE message envelope (protocol v11, Part 12).
 // Values are part of the wire format and bound into AEAD AAD.
@@ -336,6 +416,7 @@ typedef enum {
     PROTO_ERR_PEER_OFFLINE   = 18, // Target user is not currently online.
     PROTO_ERR_INVALID_INVITE = 19, // v12: unknown, expired, used-up or revoked invite code.
     PROTO_ERR_REGISTRATION_CLOSED = 20, // v12: the hub accepts no new accounts.
+    PROTO_ERR_ARCHIVED       = 21, // v15: the channel is archived (read-only).
 } ProtoError;
 
 // Decoded packets hold slices that point INTO the decoded buffer; copy them
@@ -378,6 +459,7 @@ typedef struct {
         } profile;
         struct {
             StrSlice name;
+            ProtoVisibility visibility;  // v15.
         } create_channel;
         struct {
             uint64_t channel_id;
@@ -430,7 +512,12 @@ typedef struct {
             uint64_t user_id;
             ProtoPresence presence;  // v14 (was a bool).
             bool is_deactivated;     // v14.
+            bool is_guest;           // v15.
+            bool is_remote;          // v15: name is proto_remote_user_name_is_valid.
             StrSlice name;
+            // v15: the id E2EE binds in shared (federated) channels; the
+            // same on every hub that knows this user. Never 0.
+            uint64_t global_id;
         } user;
         struct {
             uint64_t channel_id;
@@ -439,6 +526,16 @@ typedef struct {
             // PROTO_CHANNEL_DM only: the two users, lower id first. Equal
             // ids are a user's notes to self.
             uint64_t dm_user_ids[2];
+            // v15 tail. DMs and group DMs are PRIVATE without topic or
+            // description.
+            ProtoVisibility visibility;
+            uint8_t flags;            // ProtoChannelFlags.
+            uint64_t creator_id;      // 0 = the server (#general).
+            StrSlice topic;           // proto_topic_is_valid.
+            StrSlice description;     // proto_description_is_valid.
+            uint64_t docs_rev;        // Highest document op seq (0 = none).
+            uint32_t member_epoch;    // Bumped whenever someone leaves or is removed.
+            uint64_t crypto_id;       // SHARED only: the id E2EE binds (else 0).
         } channel;
         struct {
             uint64_t user_id;  // Who to talk to (may be yourself).
@@ -778,6 +875,84 @@ typedef struct {
             ProtoDeviceLinkStep step;
             ByteSlice data;          // Step-specific size (see protocol_v14.md).
         } device_link;
+        // Part 16 (v15). CHANNEL_LIST_PUBLIC has an empty body.
+        struct {
+            uint64_t channel_id;
+        } channel_join;
+        struct {
+            uint64_t channel_id;
+            ProtoChannelUpdateOp op;
+            // RENAME: a channel name. TOPIC / DESCRIPTION: may be empty.
+            // Every other op: empty.
+            StrSlice text;
+            ProtoVisibility visibility;  // VISIBILITY only.
+        } channel_update;
+        struct {
+            // The other people (not yourself): big-endian ids, strictly
+            // increasing (proto_ids_at), PROTO_MIN..MAX_GROUP_DM_OTHERS.
+            ByteSlice member_ids;
+        } open_group_dm;
+        struct {
+            uint64_t channel_id;
+            StrSlice name;  // The new private channel's name.
+        } convert_group_dm;
+        struct {
+            uint64_t expires_in_ms;  // As INVITE_LINK_CREATE.
+            uint32_t max_uses;
+            ProtoGuestKind guest_kind;  // SINGLE (exactly one channel) or MULTI.
+            ByteSlice channel_ids;      // Big-endian ids, strictly increasing, 1..PROTO_MAX_GUEST_CHANNELS.
+        } guest_invite_create;
+        struct {
+            uint64_t channel_id;
+            uint64_t after_seq;  // 0 = from the beginning.
+        } doc_sync;
+        struct {
+            bool is_from_server;
+            uint64_t version;        // >= 1.
+            int64_t updated_at_ms;   // Server->client only (hub clock).
+            ByteSlice blob;          // 1..PROTO_MAX_SIDEBAR_BLOB_BYTES opaque ciphertext.
+        } sidebar_sync;
+        struct {
+            ByteSlice envelope;      // 1..PROTO_MAX_FED_BYTES: verified by net/fed.c, not here.
+        } fed;
+        struct {
+            bool is_from_server;
+            uint64_t channel_id;
+            uint64_t doc_id;         // KEYS: 0. Otherwise 1..INT64_MAX (chosen by the creator).
+            ProtoDocKind doc_kind;
+            uint64_t client_nonce;   // To server; echoed to the author (0 = none).
+            uint64_t recipient_id;   // KEYS only: who the sealed key is for.
+            uint32_t key_id;         // Non-zero: which document key sealed it.
+            ByteSlice ciphertext;    // 1..PROTO_MAX_DOC_OP_BYTES opaque bytes.
+            // To client only (stamped by the hub).
+            uint64_t seq;            // Per channel: 1, 2, 3, ... without gaps.
+            uint64_t author_id;
+            int64_t sent_at_ms;
+            uint32_t member_epoch;   // The channel's member_epoch when stored.
+        } doc_op;
+        struct {
+            uint64_t channel_id;
+            StrSlice name;
+            StrSlice topic;
+            StrSlice description;
+            uint8_t flags;           // ProtoChannelFlags.
+            bool is_member;
+            uint32_t member_count;
+            uint64_t creator_id;
+            int64_t created_at_ms;
+        } channel_directory;
+        struct {
+            uint32_t count;
+        } channel_list_done;
+        struct {
+            uint64_t channel_id;
+            uint64_t by_user_id;     // Who deleted it.
+        } channel_removed;
+        struct {
+            uint64_t channel_id;
+            uint64_t up_to_seq;      // Last seq in this page (or the request's after_seq).
+            bool has_more;
+        } doc_sync_done;
     } data;
 } Packet;
 
@@ -853,6 +1028,17 @@ bool proto_group_name_is_valid(StrSlice name);
 ErrCode proto_profile_extras_encode(const ProfileExtras *extras, uint8_t *out, size_t out_cap, size_t *out_len);
 // Rejects anything profile_extras_is_valid would, and trailing bytes.
 ErrCode proto_profile_extras_decode(ByteSlice in, ProfileExtras *out);
+// v15: a channel topic: 0..PROTO_MAX_TOPIC_BYTES of valid UTF-8 on one
+// line (no control characters).
+bool proto_topic_is_valid(StrSlice topic);
+// v15: a description: 0..PROTO_MAX_DESCRIPTION_BYTES of valid UTF-8 (new
+// lines and tabs allowed).
+bool proto_description_is_valid(StrSlice description);
+// v15: a federation peer label: 1..PROTO_MAX_PEER_LABEL_BYTES of [a-z0-9-].
+bool proto_peer_label_is_valid(StrSlice label);
+// v15: "name@peer" (a user name, '@', a peer label), at most
+// PROTO_MAX_NAME_BYTES. Never valid as a local user name.
+bool proto_remote_user_name_is_valid(StrSlice name);
 // v14: the i-th id of a big-endian id list (user_group*.member_ids).
 uint64_t proto_ids_at(ByteSlice ids, size_t index);
 size_t proto_ids_count(ByteSlice ids);

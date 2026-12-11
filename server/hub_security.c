@@ -63,6 +63,9 @@ uint8_t hub_account_flags(Hub *hub, int32_t index) {
     if (hub_has_key_backup(hub, user->id)) {
         flags |= (uint8_t)PROTO_ACCOUNT_HAS_KEY_BACKUP;
     }
+    if (user->guest_kind != PROTO_GUEST_NONE) {
+        flags |= (uint8_t)PROTO_ACCOUNT_GUEST;  // Part 16: the client hides what guests cannot do.
+    }
     return flags;
 }
 
@@ -393,12 +396,15 @@ static void hub_clear_memberships(Hub *hub, int32_t index) {
         if (!hub_bit_get(user->channel_bits, ch)) {
             continue;
         }
-        hub_bit_set(user->channel_bits, ch, false);
+        hub_set_membership(hub, (int32_t)ch, index, false);
         Packet left = {0};
         left.type = PACKET_MEMBER_LEFT;
         left.data.member_left.channel_id = hub->channels[ch].id;
         left.data.member_left.user_id = user->id;
         hub_send_to_members(hub, (int32_t)ch, &left);
+        if (hub_note_departure(hub, (int32_t)ch) != ERR_OK) {
+            LOG_WARN("could not bump the member epoch of channel %llu", (unsigned long long)hub->channels[ch].id);
+        }
     }
 }
 
@@ -435,7 +441,7 @@ static ErrCode hub_delete_account(Hub *hub, HubConn *conn) {
     hub_close_user_conns(hub, index, NULL);
     hub_broadcast_user(hub, index);
     Packet profile = hub_profile_packet(user);
-    hub_broadcast(hub, &profile);
+    hub_broadcast_about(hub, index, &profile);
     LOG_INFO("user id %llu deleted their account", (unsigned long long)user->id);
     return ERR_OK;
 }

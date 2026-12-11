@@ -265,9 +265,10 @@ static bool ws_handle_switch_key(Workspaces *ws, const SDL_Event *event, Arena *
 int64_t workspaces_next_deadline_ms(const Workspaces *ws) {
     int64_t due = -1;
     for (uint32_t i = 0; i < ws->count; i++) {
-        int64_t deadlines[2] = {app_prod_next_deadline_ms(ws->apps[i]),
-                                app_account_next_deadline_ms(ws->apps[i])};
-        for (size_t k = 0; k < 2u; k++) {
+        int64_t deadlines[3] = {app_prod_next_deadline_ms(ws->apps[i]),
+                                app_account_next_deadline_ms(ws->apps[i]),
+                                app_channels_next_deadline_ms(ws->apps[i])};
+        for (size_t k = 0; k < 3u; k++) {
             if (deadlines[k] >= 0 && (due < 0 || deadlines[k] < due)) {
                 due = deadlines[k];
             }
@@ -326,6 +327,7 @@ void workspaces_tick(Workspaces *ws, int64_t now_ms) {
     for (uint32_t i = 0; i < ws->count; i++) {
         app_account_tick(ws->apps[i], now_ms);
         app_prod_tick(ws->apps[i], now_ms);
+        app_channels_tick(ws->apps[i], now_ms);
         if (i != ws->active && ws->apps[i]->needs_redraw) {
             ws->apps[i]->needs_redraw = false;  // Not drawn.
         }

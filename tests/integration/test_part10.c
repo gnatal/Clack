@@ -141,6 +141,11 @@ static void on_channel(GroupClient *c, const NetEvent *evt) {
     if (evt->data.channel.is_dm || strcmp(evt->data.channel.name, CHANNEL_NAME) != 0) {
         return;
     }
+    // v15: the hub re-announces a channel when its member epoch changes;
+    // history is fetched once (a real client syncs from its cursor).
+    if (c->channel_id == evt->data.channel.channel_id) {
+        return;
+    }
     c->channel_id = evt->data.channel.channel_id;
     NetCommand sync = {.type = NET_CMD_SYNC};
     sync.data.sync.channel_id = c->channel_id;

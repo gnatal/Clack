@@ -18,6 +18,8 @@ void side_panel_header(StrSlice title, Clay_Color dot, StrSlice subtitle);
 // Small dim section title ("CHANNELS", "ONLINE"). With a non-NULL
 // button_id it gets a "+" button on the right whose id is button_id.
 void side_panel_section_title(StrSlice title, const char *button_id);
+// The small "+" button of a section title (Part 16: also the sidebar groups).
+void side_panel_plus_button(const char *button_id);
 
 // Row height and avatar size for one-line rows, by density.
 float side_panel_row_height(const AppState *state);

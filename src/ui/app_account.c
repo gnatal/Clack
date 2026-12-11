@@ -209,7 +209,7 @@ static void app_on_user_group(AppState *state, NetEvent *evt) {
 }
 
 // "ana, bo, @cy" -> ascending, de-duplicated ids of known users.
-static bool app_group_parse_members(const AppState *state, StrSlice csv, uint64_t *out, size_t cap,
+bool app_group_parse_members(const AppState *state, StrSlice csv, uint64_t *out, size_t cap,
                                     size_t *out_count, char *bad, size_t bad_cap) {
     size_t count = 0;
     size_t start = 0;

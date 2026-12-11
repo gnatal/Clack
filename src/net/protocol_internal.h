@@ -1,9 +1,10 @@
 #ifndef CLACK_NET_PROTOCOL_INTERNAL_H
 #define CLACK_NET_PROTOCOL_INTERNAL_H
 
-// Shared only by protocol.c and protocol_v14.c: the bounds-checked body
-// reader and writer, and the v14 (Part 15) packet hooks protocol.c's
-// dispatch switches call. Not part of the public protocol API.
+// Shared only by protocol.c, protocol_v14.c and protocol_v15.c: the
+// bounds-checked body reader and writer, and the v14 (Part 15) and v15
+// (Part 16) packet hooks protocol.c's dispatch switches call. Not part of
+// the public protocol API.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -68,5 +69,22 @@ bool proto_v14_decode_to_client(Reader *r, Packet *p);
 void proto_v14_frame_header(const Packet *p, ProtoFrameHeader *hdr);
 // Opcodes valid in both directions (v14 additions only).
 bool proto_v14_is_bidirectional(uint8_t type);
+
+// --- v15 hooks (protocol_v15.c) ---------------------------------------------
+
+bool proto_visibility_is_known(uint32_t visibility);
+// USER names: a local user name, or "name@peer" when is_remote.
+bool proto_user_packet_name_is_valid(bool is_remote, StrSlice name);
+uint8_t proto_user_flags(const Packet *p);  // ProtoUserFlags of a USER packet.
+// CHANNEL's v15 tail (after the kind-specific head).
+bool proto_v15_channel_tail_is_valid(const Packet *p);
+void proto_v15_write_channel_tail(Writer *w, const Packet *p);
+bool proto_v15_read_channel_tail(Reader *r, Packet *p);
+bool proto_v15_owns(PacketType type);
+bool proto_v15_is_encodable(const Packet *p);
+void proto_v15_write_body(Writer *w, const Packet *p);
+bool proto_v15_decode_to_server(Reader *r, Packet *p);
+bool proto_v15_decode_to_client(Reader *r, Packet *p);
+void proto_v15_frame_header(const Packet *p, ProtoFrameHeader *hdr);
 
 #endif

@@ -181,6 +181,10 @@ void hub_identity_fingerprint(const Hub *hub, char out[AUTH_FINGERPRINT_CHARS]) 
     auth_identity_fingerprint(hub->identity.public_key, out);
 }
 
+void hub_identity_public(const Hub *hub, uint8_t out[AUTH_IDENTITY_PUBLIC_BYTES]) {
+    memcpy(out, hub->identity.public_key, AUTH_IDENTITY_PUBLIC_BYTES);
+}
+
 void hub_collect_gauges(Hub *hub, HubGauges *out) {
     HubGauges g = {0};
     g.connections_active = hub->conn_count;

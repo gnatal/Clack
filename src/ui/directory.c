@@ -296,25 +296,54 @@ ErrCode dir_upsert_channel(Directory *dir, uint64_t id, StrSlice name, DirChanne
     return ERR_OK;
 }
 
+// Empty names sort first: DMs and group DMs sit at the front, in arrival order.
+static ErrCode dir_insert_unnamed(Directory *dir, uint64_t id, DirChannel **out_channel) {
+    if (dir->channel_count >= DIR_MAX_CHANNELS) {
+        return ERR_LIMIT_REACHED;
+    }
+    size_t slot = dir_channel_slot_for(dir, (StrSlice){"", 0});
+    memmove(&dir->channels[slot + 1], &dir->channels[slot], (dir->channel_count - slot) * sizeof(DirChannel));
+    memset(&dir->channels[slot], 0, sizeof(DirChannel));
+    dir->channels[slot].id = id;
+    dir->channel_count++;
+    *out_channel = &dir->channels[slot];
+    return ERR_OK;
+}
+
+ErrCode dir_upsert_group_dm(Directory *dir, uint64_t id, DirChannel **out_channel) {
+    if (dir == NULL || id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    DirChannel *channel = dir_find_channel(dir, id);
+    if (channel != NULL && (channel->name[0] != '\0' || channel->dm_peer_id != 0)) {
+        return ERR_INVALID_ARG;
+    }
+    if (channel == NULL) {
+        ErrCode err = dir_insert_unnamed(dir, id, &channel);
+        if (err != ERR_OK) {
+            return err;
+        }
+    }
+    channel->is_group_dm = true;
+    if (out_channel != NULL) {
+        *out_channel = channel;
+    }
+    return ERR_OK;
+}
+
 ErrCode dir_upsert_dm(Directory *dir, uint64_t id, uint64_t peer_id, DirChannel **out_channel) {
     if (dir == NULL || id == 0 || peer_id == 0) {
         return ERR_INVALID_ARG;
     }
     DirChannel *channel = dir_find_channel(dir, id);
-    if (channel != NULL && channel->name[0] != '\0') {
-        return ERR_INVALID_ARG;  // A #channel never turns into a DM.
+    if (channel != NULL && (channel->name[0] != '\0' || channel->is_group_dm)) {
+        return ERR_INVALID_ARG;  // A #channel or group DM never turns into a DM.
     }
     if (channel == NULL) {
-        if (dir->channel_count >= DIR_MAX_CHANNELS) {
-            return ERR_LIMIT_REACHED;
+        ErrCode err = dir_insert_unnamed(dir, id, &channel);
+        if (err != ERR_OK) {
+            return err;
         }
-        // Empty names sort first: DMs sit at the front, in arrival order.
-        size_t slot = dir_channel_slot_for(dir, (StrSlice){"", 0});
-        memmove(&dir->channels[slot + 1], &dir->channels[slot], (dir->channel_count - slot) * sizeof(DirChannel));
-        memset(&dir->channels[slot], 0, sizeof(DirChannel));
-        dir->channels[slot].id = id;
-        dir->channel_count++;
-        channel = &dir->channels[slot];
     }
     channel->dm_peer_id = peer_id;
     if (out_channel != NULL) {

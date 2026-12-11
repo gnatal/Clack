@@ -8,6 +8,7 @@
 #include "ui/components/activity_bar.h"
 #include "ui/components/call_bar.h"
 #include "ui/components/channel_header.h"
+#include "ui/components/channel_views.h"
 #include "ui/components/chat_feed.h"
 #include "ui/components/emoji_picker.h"
 #include "ui/components/input_bar.h"
@@ -52,9 +53,32 @@ const DirUser *ui_dm_peer(const AppState *state, const DirChannel *channel) {
     return dir_find_user(&state->dir, channel->dm_peer_id);
 }
 
+// Part 16: a group DM is named by its other members ("ana, bo, cy").
+static StrSlice ui_group_dm_title(const AppState *state, const DirChannel *channel, Arena *frame) {
+    char names[256] = {0};
+    size_t used = 0;
+    size_t first = 0;
+    size_t count = dir_channel_members(&state->dir, channel->id, &first);
+    for (size_t i = 0; i < count; i++) {
+        const DirUser *user = dir_find_user(&state->dir, state->dir.members[first + i].user_id);
+        if (user == NULL || user->id == state->self_user_id) {
+            continue;
+        }
+        int n = snprintf(names + used, sizeof(names) - used, "%s%s", (used > 0) ? ", " : "", dir_user_label(user));
+        if (n < 0 || (size_t)n >= sizeof(names) - used) {
+            break;  // Long lists are cut at the buffer's end (NUL kept by snprintf).
+        }
+        used += (size_t)n;
+    }
+    return ui_frame_format(frame, "%s", (used > 0) ? names : "Group DM");
+}
+
 StrSlice ui_channel_title(const AppState *state, const DirChannel *channel, Arena *frame) {
     if (channel == NULL) {
         return str_from_cstr("");
+    }
+    if (channel->is_group_dm) {
+        return ui_group_dm_title(state, channel, frame);
     }
     if (channel->dm_peer_id == 0) {
         return ui_frame_format(frame, "#%s", channel->name);
@@ -80,6 +104,7 @@ static void ui_chat_pane(const AppState *state, Arena *frame) {
         channel_header_layout(state, frame);
         channel_header_e2ee_banner_layout(state, frame);
         channel_header_notice_layout(state);
+        channel_bookmarks_bar_layout(state, frame);  // Part 16.
         call_bar_layout(state, frame);
         ui_reminder_banner(state, frame);
         chat_feed_layout(state, frame);
@@ -525,6 +550,9 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
     } else if (ui_id_is(id, ACCOUNT_ACTION_ID)) {
         hit.kind = UI_HIT_ACCOUNT_ACTION;  // Part 15: index carries action + param.
         hit.index = id.offset;
+    } else if (ui_id_is(id, CHANNEL_ACTION_ID)) {
+        hit.kind = UI_HIT_CHANNEL_ACTION;  // Part 16: index carries action + param.
+        hit.index = id.offset;
     } else if (ui_id_is(id, ACCOUNT_USER_ID)) {
         hit.kind = UI_HIT_USER_CARD;
         hit.index = id.offset;
@@ -693,6 +721,7 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_TRANSLATE_TOGGLE:
     case UI_HIT_TRANSLATE_CONFIGURE:
     case UI_HIT_ACCOUNT_ACTION:
+    case UI_HIT_CHANNEL_ACTION:
     case UI_HIT_USER_CARD: return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;

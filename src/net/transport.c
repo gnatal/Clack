@@ -319,6 +319,7 @@ void net_command_release(NetCommand *cmd) {
         cmd->data.bookmark_sync.blob_len = 0;
     } else {
         net_v14_command_release(cmd);
+        net_v15_command_release(cmd);
     }
 }
 
@@ -363,6 +364,7 @@ void net_event_release(NetEvent *evt) {
         evt->data.bookmark_sync.blob_len = 0;
     } else {
         net_v14_event_release(evt);
+        net_v15_event_release(evt);
     }
 }
 
@@ -845,6 +847,9 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         evt.data.user.presence = p->data.user.presence;
         evt.data.user.is_online = p->data.user.presence != PROTO_PRESENCE_OFFLINE;
         evt.data.user.is_deactivated = p->data.user.is_deactivated;
+        evt.data.user.is_guest = p->data.user.is_guest;
+        evt.data.user.is_remote = p->data.user.is_remote;
+        evt.data.user.global_id = p->data.user.global_id;
         net_copy_name(evt.data.user.name, p->data.user.name);
         break;
     case PACKET_CHANNEL:
@@ -854,8 +859,12 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         if (evt.data.channel.is_dm) {
             evt.data.channel.dm_user_ids[0] = p->data.channel.dm_user_ids[0];
             evt.data.channel.dm_user_ids[1] = p->data.channel.dm_user_ids[1];
-        } else {
+        } else if (p->data.channel.kind == PROTO_CHANNEL_NAMED) {
             net_copy_name(evt.data.channel.name, p->data.channel.name);
+        }
+        if (net_v15_on_channel(p, &evt) != ERR_OK) {
+            net_event_release(&evt);
+            return ERR_OUT_OF_MEMORY;
         }
         break;
     case PACKET_MEMBER:
@@ -983,6 +992,28 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         }
         break;
     }
+    case PACKET_CHANNEL_DIRECTORY:
+    case PACKET_CHANNEL_LIST_DONE:
+    case PACKET_CHANNEL_REMOVED:
+    case PACKET_DOC_SYNC_DONE:
+    case PACKET_SIDEBAR_SYNC:
+    case PACKET_DOC_OP: {
+        ErrCode err = net_v15_on_packet(p, &evt);
+        if (err != ERR_OK) {
+            net_event_release(&evt);
+            return err;
+        }
+        break;
+    }
+    case PACKET_FED:  // Hub-to-hub only: a hub never sends it to a client.
+    case PACKET_CHANNEL_LIST_PUBLIC:
+    case PACKET_CHANNEL_JOIN:
+    case PACKET_CHANNEL_UPDATE:
+    case PACKET_OPEN_GROUP_DM:
+    case PACKET_CONVERT_GROUP_DM:
+    case PACKET_GUEST_INVITE_CREATE:
+    case PACKET_DOC_SYNC:
+        return ERR_MALFORMED_PACKET;  // Unreachable: the decoder checks direction.
     case PACKET_SET_PRESENCE:
     case PACKET_USER_GROUP_SET:
     case PACKET_PIN_SET:
@@ -1051,6 +1082,7 @@ static Packet command_to_packet(const NetCommand *cmd) {
     case NET_CMD_CREATE_CHANNEL:
         p.type = PACKET_CREATE_CHANNEL;
         p.data.create_channel.name = str_from_cstr(cmd->data.create_channel.name);
+        p.data.create_channel.visibility = cmd->data.create_channel.visibility;
         break;
     case NET_CMD_INVITE:
         p.type = PACKET_INVITE;
@@ -1228,6 +1260,17 @@ static Packet command_to_packet(const NetCommand *cmd) {
     case NET_CMD_DEVICE_LINK:
         net_v14_command_to_packet(cmd, &p);
         break;
+    case NET_CMD_CHANNEL_LIST_PUBLIC:
+    case NET_CMD_CHANNEL_JOIN:
+    case NET_CMD_CHANNEL_UPDATE:
+    case NET_CMD_OPEN_GROUP_DM:
+    case NET_CMD_CONVERT_GROUP_DM:
+    case NET_CMD_GUEST_INVITE_CREATE:
+    case NET_CMD_DOC_SYNC:
+    case NET_CMD_SIDEBAR_SYNC:
+    case NET_CMD_DOC_OP:
+        net_v15_command_to_packet(cmd, &p);
+        break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
@@ -1249,7 +1292,8 @@ static void command_send_packet(Transport *t, const NetCommand *cmd) {
     // app syncs them again. TYPING is ephemeral and READ_CURSOR is resent on
     // the next change. Everything else is reported.
     bool is_best_effort = cmd->type == NET_CMD_SYNC || cmd->type == NET_CMD_TYPING ||
-                          cmd->type == NET_CMD_READ_CURSOR || cmd->type == NET_CMD_SET_PRESENCE;
+                          cmd->type == NET_CMD_READ_CURSOR || cmd->type == NET_CMD_SET_PRESENCE ||
+                          cmd->type == NET_CMD_DOC_SYNC;
     if (err != ERR_OK && !is_best_effort) {
         uint64_t nonce = (cmd->type == NET_CMD_SEND_TEXT)   ? cmd->data.send_text.client_nonce
                          : (cmd->type == NET_CMD_SEND_E2EE) ? cmd->data.send_e2ee.client_nonce
@@ -1321,6 +1365,15 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_TOTP_VERIFY:
     case NET_CMD_KEY_BACKUP:
     case NET_CMD_DEVICE_LINK:
+    case NET_CMD_CHANNEL_LIST_PUBLIC:
+    case NET_CMD_CHANNEL_JOIN:
+    case NET_CMD_CHANNEL_UPDATE:
+    case NET_CMD_OPEN_GROUP_DM:
+    case NET_CMD_CONVERT_GROUP_DM:
+    case NET_CMD_GUEST_INVITE_CREATE:
+    case NET_CMD_DOC_SYNC:
+    case NET_CMD_SIDEBAR_SYNC:
+    case NET_CMD_DOC_OP:
         command_send_packet(t, cmd);
         break;
     case NET_CMD_DELETE_ACCOUNT:

@@ -45,7 +45,7 @@
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <p class="pill">Part 15 done · Mentions, native notifications, presence, 2FA &amp; multi-device E2EE · macOS</p>
+        <p class="pill">Part 16 done · Channels, group DMs, Canvases, Lists, guests &amp; federation · macOS</p>
         <h1>Slack-class team chat. VS Code themes. Self-hosted in C.</h1>
         <p class="lede">
           Clack is a native desktop chat app written in C11 with SDL3, designed for full Slack functionality with two
@@ -524,6 +524,30 @@
               with a key kept in the OS keychain.
             </p>
           </article>
+          <article class="card">
+            <h3>Channels, group DMs &amp; your own sidebar</h3>
+            <p>
+              Public and private channels with a channel browser and one-click join, topics, descriptions, rename,
+              read-only archive and delete. Group DMs of 3&ndash;9 people can become a private channel. Custom
+              sidebar sections, starred channels and filters sync across your devices as an encrypted layout.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Canvases, Lists &amp; a Bookmarks bar</h3>
+            <p>
+              Every channel gets collaborative markdown Canvases (a CRDT), typed Lists with sorting, filters and
+              row comments, and a bar of shared links. Each edit is sealed under a per-channel document key that
+              rotates when someone leaves, and signed by its author.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Guests &amp; shared channels across hubs</h3>
+            <p>
+              Single- and multi-channel guests only ever see the people they share a channel with. Two
+              self-hosted hubs can share a channel: the operators pin each other's key, the hubs relay signed
+              envelopes, and messages stay end-to-end encrypted on both sides.
+            </p>
+          </article>
         </div>
 
         <figure class="shot shot--inline">
@@ -592,8 +616,16 @@
             matches. It never connects to a new hub and never sends anything. Typing indicators are capped at one
             per connection every 2&nbsp;s and are never stored, and every pin, typing and read-cursor packet is
             checked against channel membership, with a hard cap of 100 pins per channel.</li>
+          <li><strong>Guests see only what they share.</strong> A server-side visibility graph means a guest never
+            receives a user, profile or identity key for anyone outside its channels, and a hidden user looks
+            exactly like a missing one. Archived channels refuse every new post, edit, reaction and document
+            change on the hub.</li>
+          <li><strong>Federation without trust on first use.</strong> Hubs pin each other's Ed25519 key in their
+            config. Every hub-to-hub envelope is signed, names both hubs (no reflection or replay to a third hub),
+            carries a strictly increasing sequence number and a bounded clock skew. Remote people are password-less
+            <code>name@hub</code> shadows that can never sign in, and peers are dialed by numeric address only.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 54 test suites, plus
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 65 test suites, plus
             3 fuzz targets for the protocol, media, and theme JSON parsers.</li>
         </ul>
       </div>
@@ -710,25 +742,25 @@
               keyword alerts, Away/DND presence across devices, expiring emoji statuses and profile cards,
               password change and account deletion, TOTP 2FA, and SAS device linking plus recovery-key backups.</p>
           </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 16 · Channels, group DMs, sidebar sections &amp; Canvases</h3>
+            <p>Protocol v15 with public and private channels, a channel browser and self-join, topics, rename,
+              archive and delete, group DMs that convert to channels, encrypted sidebar sections and stars, a
+              Bookmarks bar, E2EE Canvases and Lists, scoped guest accounts, and signed hub-to-hub federation for
+              shared channels.</p>
+          </li>
           <li class="step step--next">
             <span class="step__tag">Next</span>
-            <h3>Part 16 · Channels, group DMs, sidebar sections &amp; Canvases</h3>
-            <p>Public and private channels with a browser, topics, rename and archive, group DMs, custom sidebar
-              sections, Canvases and Lists.</p>
+            <h3>Part 17 · Quick switcher, power search &amp; rich files</h3>
+            <p><kbd>Cmd/Ctrl+K</kbd>, history navigation and pop-out windows, structured search
+              (<code>from:</code>, <code>in:</code>, <code>has:</code>), multi-file messages, clipboard paste,
+              voice/video clips, PDF previews and resumable uploads.</p>
           </li>
         </ol>
 
-        <h3 class="later__title">Full Slack Parity (Parts 16&ndash;21)</h3>
+        <h3 class="later__title">Full Slack Parity (Parts 17&ndash;21)</h3>
         <div class="later">
-          <div>
-            <h4>Channels &amp; Workspace Structure</h4>
-            <ul>
-              <li>Public/private channel browser, topics, rename &amp; archive</li>
-              <li>Group DMs &amp; custom sidebar sections</li>
-              <li>Canvases &amp; Lists</li>
-              <li>Guests &amp; optional hub-to-hub federation</li>
-            </ul>
-          </div>
           <div>
             <h4>Search, Files &amp; Huddles</h4>
             <ul>
@@ -825,6 +857,7 @@ docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v12.md">Protocol v12</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v13.md">Protocol v13</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v14.md">Protocol v14</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v15.md">Protocol v15</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/notifications.md">Notifications</a>
         <a href="https://github.com/gnatal/Clack/blob/main/roadmap.md">Roadmap</a>
         <a href="https://github.com/gnatal/Clack">Source</a>

@@ -11,7 +11,7 @@
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 14
+#define SDB_SCHEMA_VERSION 15
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -329,23 +329,77 @@ static const char *const SDB_SCHEMA_V14 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 14;";
 
+// Part 16 (protocol v15): channel kind (0 named, 1 DM, 2 group DM),
+// visibility (existing channels were invite-only, so they become private;
+// the server's own #general becomes public), topic, description, archive
+// and delete marks (a deleted row keeps its id; its name is freed), the
+// member epoch (bumped on every departure), guest accounts and guest
+// invites, the per-channel E2EE document log and the sealed sidebar layout.
+static const char *const SDB_SCHEMA_V15 =
+    "ALTER TABLE channels ADD COLUMN kind INTEGER NOT NULL DEFAULT 0;"
+    "UPDATE channels SET kind = 1 WHERE dm_user_lo IS NOT NULL;"
+    "ALTER TABLE channels ADD COLUMN visibility INTEGER NOT NULL DEFAULT 1;"
+    "UPDATE channels SET visibility = 0 WHERE created_by IS NULL AND kind = 0;"
+    "ALTER TABLE channels ADD COLUMN topic TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE channels ADD COLUMN description TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE channels ADD COLUMN archived_at_ms INTEGER;"
+    "ALTER TABLE channels ADD COLUMN deleted_at_ms INTEGER;"
+    "ALTER TABLE channels ADD COLUMN member_epoch INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE users ADD COLUMN guest_kind INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE users ADD COLUMN remote_global_id INTEGER;"
+    "ALTER TABLE invites ADD COLUMN guest_kind INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE invites ADD COLUMN guest_channels BLOB;"
+    "CREATE TABLE docs ("
+    "  channel_id    INTEGER NOT NULL REFERENCES channels(id),"
+    "  doc_id        INTEGER NOT NULL,"
+    "  doc_kind      INTEGER NOT NULL,"
+    "  creator_id    INTEGER NOT NULL REFERENCES users(id),"
+    "  created_at_ms INTEGER NOT NULL,"
+    "  op_count      INTEGER NOT NULL DEFAULT 0,"
+    "  PRIMARY KEY (channel_id, doc_id)"
+    ") WITHOUT ROWID;"
+    "CREATE TABLE doc_ops ("
+    "  id            INTEGER PRIMARY KEY,"
+    "  channel_id    INTEGER NOT NULL REFERENCES channels(id),"
+    "  seq           INTEGER NOT NULL,"
+    "  doc_id        INTEGER NOT NULL,"
+    "  doc_kind      INTEGER NOT NULL,"
+    "  author_id     INTEGER NOT NULL REFERENCES users(id),"
+    "  recipient_id  INTEGER NOT NULL DEFAULT 0,"
+    "  key_id        INTEGER NOT NULL,"
+    "  client_nonce  INTEGER NOT NULL,"
+    "  sent_at_ms    INTEGER NOT NULL,"
+    "  member_epoch  INTEGER NOT NULL,"
+    "  ciphertext    BLOB    NOT NULL CHECK (length(ciphertext) BETWEEN 1 AND 16384)"
+    ");"
+    "CREATE UNIQUE INDEX doc_ops_by_channel ON doc_ops(channel_id, seq);"
+    "CREATE TABLE user_sidebar ("
+    "  user_id       INTEGER PRIMARY KEY REFERENCES users(id),"
+    "  version       INTEGER NOT NULL,"
+    "  updated_at_ms INTEGER NOT NULL,"
+    "  blob          BLOB    NOT NULL CHECK (length(blob) BETWEEN 1 AND 16000)"
+    ") WITHOUT ROWID;"
+    "PRAGMA user_version = 15;";
+
 
 static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LOAD_USERS] =
         "SELECT id, name, token_hash, password_hash IS NOT NULL, display_name, status, bio, profile_rev,"
         " avatar_small_sha, avatar_small_size, avatar_large_sha, avatar_large_size,"
-        " e2ee_ed25519_pk, e2ee_x25519_pk, e2ee_bundle_sig, profile_extras, deactivated_at_ms"
-        " FROM users ORDER BY id;",
+        " e2ee_ed25519_pk, e2ee_x25519_pk, e2ee_bundle_sig, profile_extras, deactivated_at_ms, guest_kind,"
+        " remote_global_id FROM users ORDER BY id;",
     [SDB_STMT_LOAD_CHANNELS] =
-        "SELECT id, name, dm_user_lo, dm_user_hi, created_by FROM channels ORDER BY id;",
+        "SELECT id, name, dm_user_lo, dm_user_hi, created_by, kind, visibility, topic, description,"
+        " archived_at_ms IS NOT NULL, deleted_at_ms IS NOT NULL, member_epoch, created_at_ms"
+        " FROM channels ORDER BY id;",
     [SDB_STMT_LOAD_MEMBERS] = "SELECT channel_id, user_id FROM channel_members;",
     [SDB_STMT_INSERT_USER] =
         "INSERT INTO users (name, token_hash, created_at_ms, password_hash) VALUES (?1, ?2, ?3, ?4);",
     [SDB_STMT_INSERT_CHANNEL] =
-        "INSERT INTO channels (name, created_by, created_at_ms) VALUES (?1, ?2, ?3);",
+        "INSERT INTO channels (name, created_by, created_at_ms, visibility) VALUES (?1, ?2, ?3, ?4);",
     [SDB_STMT_INSERT_DM_CHANNEL] =
-        "INSERT INTO channels (name, created_by, created_at_ms, dm_user_lo, dm_user_hi) "
-        "VALUES (?1, ?2, ?3, ?4, ?5);",
+        "INSERT INTO channels (name, created_by, created_at_ms, dm_user_lo, dm_user_hi, kind) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, 1);",
     [SDB_STMT_INSERT_MEMBER] =
         "INSERT OR IGNORE INTO channel_members (channel_id, user_id, joined_at_ms) "
         "VALUES (?1, ?2, ?3);",
@@ -579,6 +633,48 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_SET_KEY_BACKUP] =
         "INSERT INTO key_backups (user_id, updated_at_ms, blob) VALUES (?1, ?2, ?3)"
         " ON CONFLICT (user_id) DO UPDATE SET updated_at_ms = excluded.updated_at_ms, blob = excluded.blob;",
+    // --- Part 16 (protocol v15) ---
+    [SDB_STMT_INSERT_GROUP_DM] =
+        "INSERT INTO channels (name, created_by, created_at_ms, kind, visibility) VALUES (?1, ?2, ?3, 2, 1);",
+    [SDB_STMT_SET_CHANNEL_NAME] = "UPDATE channels SET name = ?2 WHERE id = ?1;",
+    [SDB_STMT_SET_CHANNEL_TOPIC] = "UPDATE channels SET topic = ?2 WHERE id = ?1;",
+    [SDB_STMT_SET_CHANNEL_DESCRIPTION] = "UPDATE channels SET description = ?2 WHERE id = ?1;",
+    [SDB_STMT_SET_CHANNEL_VISIBILITY] = "UPDATE channels SET visibility = ?2 WHERE id = ?1;",
+    [SDB_STMT_SET_CHANNEL_ARCHIVED] = "UPDATE channels SET archived_at_ms = ?2 WHERE id = ?1;",
+    [SDB_STMT_CONVERT_GROUP_DM] =
+        "UPDATE channels SET kind = 0, visibility = 1, name = ?2, created_by = ?3 WHERE id = ?1 AND kind = 2;",
+    [SDB_STMT_MARK_CHANNEL_DELETED] = "UPDATE channels SET deleted_at_ms = ?2, name = ?3 WHERE id = ?1;",
+    [SDB_STMT_DELETE_CHANNEL_MEMBERS] = "DELETE FROM channel_members WHERE channel_id = ?1;",
+    [SDB_STMT_DELETE_CHANNEL_PINS] = "DELETE FROM pins WHERE channel_id = ?1;",
+    [SDB_STMT_DELETE_CHANNEL_CURSORS] = "DELETE FROM read_cursors WHERE channel_id = ?1;",
+    [SDB_STMT_DELETE_CHANNEL_SENDER_KEYS] = "DELETE FROM sender_key_dist WHERE channel_id = ?1;",
+    [SDB_STMT_DELETE_CHANNEL_DOCS] = "DELETE FROM docs WHERE channel_id = ?1;",
+    [SDB_STMT_DELETE_CHANNEL_DOC_OPS] = "DELETE FROM doc_ops WHERE channel_id = ?1;",
+    [SDB_STMT_BUMP_MEMBER_EPOCH] = "UPDATE channels SET member_epoch = member_epoch + 1 WHERE id = ?1;",
+    [SDB_STMT_DOC_INFO] = "SELECT doc_kind, op_count FROM docs WHERE channel_id = ?1 AND doc_id = ?2;",
+    [SDB_STMT_INSERT_DOC] =
+        "INSERT INTO docs (channel_id, doc_id, doc_kind, creator_id, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5);",
+    [SDB_STMT_BUMP_DOC_OPS] = "UPDATE docs SET op_count = op_count + 1 WHERE channel_id = ?1 AND doc_id = ?2;",
+    [SDB_STMT_INSERT_DOC_OP] =
+        "INSERT INTO doc_ops (channel_id, seq, doc_id, doc_kind, author_id, recipient_id, key_id, client_nonce,"
+        " sent_at_ms, member_epoch, ciphertext) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11);",
+    [SDB_STMT_DOC_OPS_AFTER] =
+        "SELECT seq, doc_id, doc_kind, author_id, recipient_id, key_id, client_nonce, sent_at_ms, member_epoch,"
+        " ciphertext FROM doc_ops WHERE channel_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3;",
+    [SDB_STMT_LOAD_CHANNEL_DOCS] =
+        "SELECT d.channel_id, COUNT(*), COALESCE((SELECT MAX(o.seq) FROM doc_ops o"
+        " WHERE o.channel_id = d.channel_id), 0) FROM docs d GROUP BY d.channel_id;",
+    [SDB_STMT_GET_USER_SIDEBAR] = "SELECT version, updated_at_ms, blob FROM user_sidebar WHERE user_id = ?1;",
+    [SDB_STMT_SET_USER_SIDEBAR] =
+        "INSERT OR REPLACE INTO user_sidebar (user_id, version, updated_at_ms, blob) VALUES (?1, ?2, ?3, ?4);",
+    [SDB_STMT_DELETE_USER_SIDEBAR] = "DELETE FROM user_sidebar WHERE user_id = ?1;",
+    [SDB_STMT_SET_USER_GUEST] = "UPDATE users SET guest_kind = ?2 WHERE id = ?1;",
+    // A remote (federated) person: no password, so no way to sign in as them.
+    [SDB_STMT_INSERT_REMOTE_USER] =
+        "INSERT INTO users (name, token_hash, created_at_ms, password_hash, remote_global_id)"
+        " VALUES (?1, ?2, ?3, NULL, ?4);",
+    [SDB_STMT_SET_INVITE_GUEST] = "UPDATE invites SET guest_kind = ?2, guest_channels = ?3 WHERE id = ?1;",
+    [SDB_STMT_INVITE_GUEST] = "SELECT guest_kind, guest_channels FROM invites WHERE code_hash = ?1;",
     [SDB_STMT_DELETE_KEY_BACKUP] = "DELETE FROM key_backups WHERE user_id = ?1;",
 };
 
@@ -669,6 +765,9 @@ static ErrCode sdb_migrate(ServerDb *db) {
     }
     if (err == ERR_OK && version < 14) {
         err = sdb_migrate_step(db, SDB_SCHEMA_V14);
+    }
+    if (err == ERR_OK && version < 15) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V15);
     }
     return err;
 }
@@ -816,6 +915,7 @@ ErrCode sdb_load_channels(ServerDb *db, SdbChannelVisitor visit, void *userdata)
         SdbChannel channel = {.id = sdb_column_id(stmt, 0), .name = sdb_column_text(stmt, 1),
                               .dm_user_ids = {sdb_column_id(stmt, 2), sdb_column_id(stmt, 3)},
                               .creator_id = sdb_column_id(stmt, 4)};
+        sdb_read_channel_v15(stmt, &channel);  // Columns 5..12.
         visit(&channel, userdata);
     }
     sqlite3_reset(stmt);
@@ -859,9 +959,9 @@ ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SD
     return sdb_step_write(db, stmt, rc, out_id);
 }
 
-ErrCode sdb_insert_channel(ServerDb *db, StrSlice name, uint64_t creator_id, int64_t now_ms,
+ErrCode sdb_insert_channel(ServerDb *db, StrSlice name, uint64_t creator_id, uint8_t visibility, int64_t now_ms,
                            uint64_t *out_id) {
-    if (db == NULL || out_id == NULL || !sdb_text_fits(name) || !sdb_id_fits(creator_id)) {
+    if (db == NULL || out_id == NULL || !sdb_text_fits(name) || !sdb_id_fits(creator_id) || visibility > 1u) {
         return ERR_INVALID_ARG;
     }
     sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_INSERT_CHANNEL);
@@ -872,6 +972,9 @@ ErrCode sdb_insert_channel(ServerDb *db, StrSlice name, uint64_t creator_id, int
     }
     if (rc == SQLITE_OK) {
         rc = sqlite3_bind_int64(stmt, 3, now_ms);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int(stmt, 4, (int)visibility);
     }
     return sdb_step_write(db, stmt, rc, out_id);
 }

@@ -468,7 +468,7 @@ ErrCode hub_handle_auth(Hub *hub, HubConn *conn, const Packet *p) {
 // The user row and the invite use commit together: a full invite or a
 // failed insert leaves neither behind.
 static ErrCode hub_insert_account_row(Hub *hub, const HubJob *job, StrSlice name, const uint8_t *unusable,
-                                      int64_t now, uint64_t *out_id) {
+                                      int64_t now, uint64_t *out_id, HubGuestGrant *out_grant) {
     ErrCode err = sdb_begin(hub->db);
     if (err != ERR_OK) {
         return err;
@@ -478,6 +478,9 @@ static ErrCode hub_insert_account_row(Hub *hub, const HubJob *job, StrSlice name
         bool is_redeemed = false;
         err = sdb_redeem_invite(hub->db, job->invite_hash, *out_id, now, &is_redeemed);
         err = (err == ERR_OK && !is_redeemed) ? ERR_INVALID_INVITE : err;
+        if (err == ERR_OK) {
+            err = hub_guest_apply_invite(hub, job->invite_hash, *out_id, now, out_grant);  // Part 16.
+        }
     }
     if (err == ERR_OK) {
         err = sdb_commit(hub->db);
@@ -493,7 +496,7 @@ static ErrCode hub_insert_account_row(Hub *hub, const HubJob *job, StrSlice name
 }
 
 // Creates the account (its token_hash column is random: unusable) and
-// joins it to #general.
+// joins it to #general, or (Part 16) to the channels its guest invite grants.
 static ErrCode hub_create_account(Hub *hub, const HubJob *job, int32_t *out_index) {
     StrSlice name = str_from_cstr(job->user_name);
     if (hub_find_user_by_name(hub, name) >= 0) {
@@ -503,7 +506,8 @@ static ErrCode hub_create_account(Hub *hub, const HubJob *job, int32_t *out_inde
     crypto_random_bytes(unusable, sizeof(unusable));
     int64_t now = hub_wall_clock_ms();
     uint64_t id = 0;
-    ErrCode err = hub_insert_account_row(hub, job, name, unusable, now, &id);
+    HubGuestGrant grant = {0};
+    ErrCode err = hub_insert_account_row(hub, job, name, unusable, now, &id, &grant);
     if (err == ERR_OK) {
         err = hub_append_user(hub, id, name, unusable, out_index);
     }
@@ -513,9 +517,15 @@ static ErrCode hub_create_account(Hub *hub, const HubJob *job, int32_t *out_inde
     hub->metrics.registrations_total++;
     hub->users[*out_index].has_password = true;
     hub->users[*out_index].profile.revision = 1;
+    hub->users[*out_index].global_id = hub_global_user_id(hub->identity.public_key, id);
+    if (grant.kind != PROTO_GUEST_NONE) {
+        hub_guest_join_granted(hub, *out_index, &grant);
+        LOG_INFO("registered guest user id %llu", (unsigned long long)id);
+        return ERR_OK;
+    }
     int32_t general = hub_find_channel_by_name(hub, str_from_cstr(HUB_DEFAULT_CHANNEL));
     if (general >= 0 && sdb_insert_member(hub->db, hub->channels[general].id, id, now) == ERR_OK) {
-        hub_bit_set(hub->users[*out_index].channel_bits, (uint32_t)general, true);
+        hub_set_membership(hub, general, *out_index, true);
     }
     LOG_INFO("registered user id %llu", (unsigned long long)id);
     return ERR_OK;

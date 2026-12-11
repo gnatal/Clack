@@ -167,6 +167,7 @@ typedef enum {
     UI_HIT_TRANSLATE_CONFIGURE,
     // Part 15.
     UI_HIT_ACCOUNT_ACTION,        // index = account_action_index(AccountAction, param).
+    UI_HIT_CHANNEL_ACTION,        // Part 16: index = channel_action_index(ChannelAction, param).
     UI_HIT_USER_CARD,             // index = Directory user index: their profile card.
 } UiHitKind;
 

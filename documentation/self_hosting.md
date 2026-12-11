@@ -134,6 +134,31 @@ The listener accepts only `GET` with a small request (anything else gets 405 or 
 - **Ports:** 7200/tcp for chat and data, and 7200/udp for the call relay (it uses the TCP port number when free, otherwise an OS-chosen port that clients learn in-band).
 - **Known limitation:** the UDP call relay is **IPv4-only** in this release. Clients reaching the hub over IPv6 can chat normally, but call setup needs IPv4 reachability to the relay.
 
+### Federation: a channel shared with another hub (Part 16)
+
+Two operators can bridge one channel between their hubs. Messages stay end-to-end encrypted. The hubs only relay signed envelopes; see [`protocol_v15.md`](protocol_v15.md) §7.
+
+1. Each operator starts their server once and copies the `hub identity key (for federation peers): <64 hex>` line from the log. This key is public.
+2. The operators exchange keys over a channel they already trust, and compare them by voice or in person.
+3. Each operator adds the other to `[federation]`:
+
+   ```toml
+   [federation]
+   label = "acme"   # how the other hub names us; remote people show as "name@acme"
+   # label,host,port,identity-hex,channel: only ONE of the two hubs fills in host and port
+   peers = "globex,203.0.113.7,7200,<globex's key>,shared-eng"
+   ```
+
+   The accepting side writes the dialer with an empty host: `"acme,,,<acme's key>,shared-eng"`. Hosts must be numeric addresses, because the hub never does DNS lookups. Restart to apply: SIGHUP does not reload this section.
+4. `#shared-eng` appears as a public channel on both hubs, marked shared. Members join it from the channel browser.
+
+If a peer presents a different key, the hub refuses the link and logs it. The link is retried every 3 s.
+
+Limits:
+- only top-level posts cross the link;
+- guests never see remote people unless they share the channel with them;
+- remote people cannot be added to group DMs or sign in.
+
 ---
 
 ## 8. systemd

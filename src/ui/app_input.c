@@ -32,6 +32,7 @@ uint32_t app_modal_field_count(const AppState *state) {
         return (state->sec.needs_link && state->sec.link_stage == LINK_STAGE_IDLE) ? 1u : 0u;
     case MODAL_SIGN_IN:   return app_auth_field_count(state);  // The welcome screen's form.
     case MODAL_PROFILE:   return app_settings_field_count(state);
+    case MODAL_CHANNELS:  return app_channels_field_count(state);  // Part 16: per view.
     case MODAL_CALL_DEVICES:
     case MODAL_MEMBERS:
     case MODAL_FORWARD:
@@ -167,6 +168,9 @@ static void app_modal_close(AppState *state) {
     if (state->modal == MODAL_PROFILE) {
         app_profile_discard_edit(state);
     }
+    if (state->modal == MODAL_CHANNELS) {
+        app_channels_on_modal_close(state);  // Saves a canvas being edited.
+    }
     state->modal = MODAL_NONE;
     state->modal_error[0] = '\0';
     state->add_emote_stage = ADD_EMOTE_NAMING;
@@ -213,6 +217,10 @@ static void app_send_input(AppState *state) {
     StrSlice text = input_edit_trimmed(&state->input);
     const DirChannel *channel = app_active_channel(state);
     if (channel == NULL) {
+        return;
+    }
+    if (app_active_is_archived(state)) {
+        app_notice(state, "This channel is archived: it is read-only.");  // The draft stays.
         return;
     }
     app_prod_on_own_send(state);  // Part 14A: the next keystroke may announce typing again.
@@ -450,6 +458,11 @@ static void app_modal_submit(AppState *state) {
         app_status_submit(state);
         return;
     }
+    if (state->modal == MODAL_CHANNELS) {
+        app_channels_submit(state);
+        state->needs_redraw = true;
+        return;
+    }
     if (state->modal == MODAL_DEVICE_LINK) {
         app_sec_backup_restore(state, input_edit_trimmed(&state->modal_inputs[0]));
         crypto_wipe(&state->modal_inputs[0], sizeof(state->modal_inputs[0]));
@@ -480,6 +493,7 @@ static void app_modal_submit(AppState *state) {
     case MODAL_USER_CARD:
     case MODAL_DEVICE_LINK:
     case MODAL_CHANNEL_NOTIFY:
+    case MODAL_CHANNELS:
     case MODAL_NONE:             break;
     }
     state->needs_redraw = true;
@@ -707,8 +721,17 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
     }
     InputEdit *input = app_focused_input(state);
     bool is_shift = (key->mod & SDL_KMOD_SHIFT) != 0;
-    if (is_shift && (key->key == SDLK_RETURN || key->key == SDLK_KP_ENTER) &&
-        state->modal == MODAL_NONE && input->multiline) {
+    bool is_enter = key->key == SDLK_RETURN || key->key == SDLK_KP_ENTER;
+    // Part 16: a multi-line dialog field (canvas, description) takes Enter
+    // as a newline; its buttons save.
+    bool is_modal_newline = is_enter && state->modal == MODAL_CHANNELS && input->multiline;
+    if (is_modal_newline) {
+        if (input_edit_insert_newline(input)) {
+            state->needs_redraw = true;
+        }
+        return;
+    }
+    if (is_shift && is_enter && state->modal == MODAL_NONE && input->multiline) {
         if (input_edit_insert_newline(input)) {
             state->needs_redraw = true;
             app_draft_save_active(state);
@@ -923,6 +946,9 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         break;
     case UI_HIT_ACCOUNT_ACTION:
         app_account_on_action(state, (AccountAction)(hit->index >> 16), hit->index & 0xFFFFu);
+        break;
+    case UI_HIT_CHANNEL_ACTION:
+        app_channels_on_action(state, (ChannelAction)(hit->index >> 16), hit->index & 0xFFFFu);
         break;
     case UI_HIT_MODAL_CLOSE:    app_modal_close(state); break;
     case UI_HIT_INVITE:         app_modal_open(state, MODAL_INVITE); break;

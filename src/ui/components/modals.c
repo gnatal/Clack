@@ -4,6 +4,7 @@
 
 #include "ui/clay_util.h"
 #include "ui/components/account_views.h"
+#include "ui/components/channel_views.h"
 #include "ui/components/icon.h"
 #include "ui/components/input_bar.h"
 #include "ui/components/settings_modal.h"
@@ -123,6 +124,9 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
         }
         break;
     }
+    case MODAL_CHANNELS:  // Part 16: channel_views.c draws the body and its buttons.
+        text.title = str_from_cstr(channel_modal_title(state));
+        break;
     case MODAL_NONE:
         break;
     }
@@ -494,6 +498,8 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
         }
         if (modals_is_account(state->modal)) {
             account_modal_body(state, frame);  // Draws its own fields.
+        } else if (state->modal == MODAL_CHANNELS) {
+            channel_modal_body(state, frame);  // Part 16: its own fields and buttons.
         } else {
             modals_text_fields(state, text, frame);
         }

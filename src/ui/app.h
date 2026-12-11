@@ -22,6 +22,7 @@
 #include "net/translate.h"
 #include "net/unfurl.h"
 #include "ui/account_file.h"
+#include "ui/app_channels.h"
 #include "ui/avatar_table.h"
 #include "ui/bookmarks.h"
 #include "ui/directory.h"
@@ -172,6 +173,7 @@ typedef enum {
     MODAL_USER_CARD,         // Part 15: someone's profile card.
     MODAL_DEVICE_LINK,       // Part 15: link this device / approve a new one (SAS).
     MODAL_CHANNEL_NOTIFY,    // Part 15: this channel's notification level and mute.
+    MODAL_CHANNELS,          // Part 16: AppChannels.view says which (browser, details, docs...).
 } ModalKind;
 
 // Tabs inside the Preferences / Settings dialog (Part 11, MODAL_PROFILE).
@@ -809,6 +811,7 @@ typedef struct AppState {
     uint8_t add_emote_sha256[ATTACH_SHA256_BYTES];   // Its image, once uploading.
     char pending_channel[PROTO_MAX_NAME_BYTES + 1];  // Open it once the hub confirms.
     uint64_t pending_dm_user_id;  // Open the DM with this user once the hub announces it.
+    bool pending_group_dm;        // Part 16: open the next group DM the hub announces.
     char notice[APP_MAX_NOTICE_BYTES];
 
     bool needs_redraw;
@@ -897,6 +900,8 @@ typedef struct AppState {
     // Part 15: notifications, presence, groups, Activity; account security.
     AppNotify notify;
     AppSecurity sec;
+    // Part 16: channels, group DMs, guests, sidebar layout, documents.
+    AppChannels *chan;
     ActivityRail rail;              // Filled by main before every layout.
     uint32_t requested_workspace;   // 1-based tile index clicked; 0 = none.
     bool wants_add_workspace;       // The rail's "+".
@@ -1461,6 +1466,39 @@ static inline uint32_t account_action_index(AccountAction action, uint32_t param
 
 // Runs a Part 15 button (app_input.c dispatches here).
 void app_account_on_action(AppState *state, AccountAction action, uint32_t param);
+
+// --- Part 16 (app_channels.c, app_docs.c) ---
+ErrCode app_channels_init(AppState *state);
+void app_channels_shutdown(AppState *state);
+void app_channels_on_net_event(AppState *state, NetEvent *evt);
+void app_channels_on_disconnected(AppState *state);
+// A CHANNEL arrived (after the directory was updated): docs bookkeeping.
+void app_channels_on_channel(AppState *state, uint64_t channel_id);
+void app_channels_on_member_change(AppState *state, uint64_t channel_id);
+void app_channels_on_channel_switch(AppState *state);
+void app_channels_on_action(AppState *state, ChannelAction action, uint32_t param);
+uint32_t app_channels_field_count(const AppState *state);
+void app_channels_submit(AppState *state);
+// Leaving MODAL_CHANNELS (saves a canvas being edited).
+void app_channels_on_modal_close(AppState *state);
+int64_t app_channels_next_deadline_ms(const AppState *state);
+void app_channels_tick(AppState *state, int64_t now_ms);
+// Our account is a guest (WELCOME flag): member-only actions are hidden.
+bool app_is_guest(const AppState *state);
+// The open channel is read-only.
+bool app_active_is_archived(const AppState *state);
+// Document helpers used by app_channels.c (app_docs.c).
+void app_docs_open_channel(AppState *state, uint64_t channel_id);
+void app_docs_reset(AppChannels *chan);
+void app_docs_on_op(AppState *state, const NetEvent *evt);
+void app_docs_on_sync_done(AppState *state, const NetEvent *evt);
+void app_docs_fill_gaps(AppState *state);
+ErrCode app_docs_create(AppState *state, ProtoDocKind kind, StrSlice title, uint32_t *out_index);
+// Seals and sends one op for document doc_id (key rotation as needed).
+ErrCode app_docs_send(AppState *state, uint64_t doc_id, ProtoDocKind kind, ByteSlice plain);
+// Canvas editor: pushes the editor's text as ops / refreshes it from the doc.
+void app_docs_canvas_commit(AppState *state);
+void app_docs_canvas_load_editor(AppState *state);
 
 // @name / #channel autocomplete in the composer (app_notify.c).
 #define APP_MENTION_MAX_SUGGESTIONS 8u

@@ -94,6 +94,16 @@ typedef enum {
     NET_CMD_TOTP_VERIFY,      // SECRET. Answers the hub's sign-in challenge (sent before WELCOME).
     NET_CMD_KEY_BACKUP,
     NET_CMD_DEVICE_LINK,
+    // Part 16 (v15).
+    NET_CMD_CHANNEL_LIST_PUBLIC,
+    NET_CMD_CHANNEL_JOIN,
+    NET_CMD_CHANNEL_UPDATE,
+    NET_CMD_OPEN_GROUP_DM,
+    NET_CMD_CONVERT_GROUP_DM,
+    NET_CMD_GUEST_INVITE_CREATE,
+    NET_CMD_DOC_SYNC,          // Best-effort: re-requested on the next CHANNEL.
+    NET_CMD_SIDEBAR_SYNC,
+    NET_CMD_DOC_OP,
 } NetCommandType;
 
 typedef enum {
@@ -154,6 +164,7 @@ typedef struct {
         } send_text;
         struct {
             char name[PROTO_MAX_NAME_BYTES + 1];
+            ProtoVisibility visibility;  // v15.
         } create_channel;
         struct {
             uint64_t channel_id;
@@ -336,6 +347,53 @@ typedef struct {
             uint8_t data[PROTO_MAX_DEVICE_LINK_BYTES];
             size_t data_len;
         } device_link;
+        // Part 16 (v15).
+        struct {
+            uint64_t channel_id;
+        } channel_join;
+        struct {
+            uint64_t channel_id;
+            ProtoChannelUpdateOp op;
+            char text[PROTO_MAX_DESCRIPTION_BYTES + 1];  // NUL-terminated.
+            size_t text_len;
+            ProtoVisibility visibility;
+        } channel_update;
+        struct {
+            uint64_t member_ids[PROTO_MAX_GROUP_DM_OTHERS];  // Ascending; not ourselves.
+            size_t member_count;
+            uint8_t wire_ids[PROTO_MAX_GROUP_DM_OTHERS * 8u];  // The same ids, big-endian.
+        } open_group_dm;
+        struct {
+            uint64_t channel_id;
+            char name[PROTO_MAX_NAME_BYTES + 1];
+        } convert_group_dm;
+        struct {
+            uint64_t expires_in_ms;
+            uint32_t max_uses;
+            ProtoGuestKind guest_kind;
+            uint64_t channel_ids[PROTO_MAX_GUEST_CHANNELS];  // Ascending.
+            size_t channel_count;
+            uint8_t wire_ids[PROTO_MAX_GUEST_CHANNELS * 8u];  // The same ids, big-endian.
+        } guest_invite_create;
+        struct {
+            uint64_t channel_id;
+            uint64_t after_seq;
+        } doc_sync;
+        struct {
+            uint64_t version;
+            uint8_t *blob;  // Owned (malloc), blob_len bytes.
+            size_t blob_len;
+        } sidebar_sync;
+        struct {
+            uint64_t channel_id;
+            uint64_t doc_id;
+            ProtoDocKind doc_kind;
+            uint64_t client_nonce;
+            uint64_t recipient_id;
+            uint32_t key_id;
+            uint8_t *ciphertext;  // Owned (malloc), ciphertext_len bytes.
+            size_t ciphertext_len;
+        } doc_op;
     } data;
 } NetCommand;
 
@@ -391,6 +449,13 @@ typedef enum {
     NET_EVT_TOTP_CHALLENGE,    // Before WELCOME: the hub wants a 2FA code.
     NET_EVT_KEY_BACKUP,
     NET_EVT_DEVICE_LINK,
+    // Part 16 (v15).
+    NET_EVT_CHANNEL_DIRECTORY,  // One public channel (browser answer).
+    NET_EVT_CHANNEL_LIST_DONE,
+    NET_EVT_CHANNEL_REMOVED,    // A channel we were in was deleted.
+    NET_EVT_DOC_OP,             // One encrypted document op (live or backfill).
+    NET_EVT_DOC_SYNC_DONE,
+    NET_EVT_SIDEBAR_SYNC,
 } NetEventType;
 
 typedef struct {
@@ -415,13 +480,26 @@ typedef struct {
             ProtoPresence presence;
             bool is_online;  // presence != PROTO_PRESENCE_OFFLINE, kept for convenience.
             bool is_deactivated;
+            bool is_guest;   // v15.
+            bool is_remote;  // v15: a federated user ("name@peer").
+            uint64_t global_id;  // v15: the id E2EE binds in shared channels.
             char name[PROTO_MAX_NAME_BYTES + 1];
         } user;
         struct {
             uint64_t channel_id;
             bool is_dm;
-            char name[PROTO_MAX_NAME_BYTES + 1];  // Empty for a DM.
+            ProtoChannelKind kind;               // v15 (is_dm == (kind == DM)).
+            char name[PROTO_MAX_NAME_BYTES + 1];  // Empty for a DM or group DM.
             uint64_t dm_user_ids[2];             // DM only: lower id first.
+            // v15.
+            ProtoVisibility visibility;
+            uint8_t flags;                        // ProtoChannelFlags.
+            uint64_t creator_id;
+            char topic[PROTO_MAX_TOPIC_BYTES + 1];
+            char *description;                    // Owned (malloc), NUL-terminated; NULL when empty.
+            uint64_t docs_rev;
+            uint32_t member_epoch;
+            uint64_t crypto_id;
         } channel;
         struct {
             uint64_t channel_id;
@@ -663,6 +741,50 @@ typedef struct {
             uint8_t data[PROTO_MAX_DEVICE_LINK_BYTES];
             size_t data_len;
         } device_link;
+        // Part 16 (v15).
+        struct {
+            uint64_t channel_id;
+            char name[PROTO_MAX_NAME_BYTES + 1];
+            char topic[PROTO_MAX_TOPIC_BYTES + 1];
+            char *description;  // Owned (malloc); NULL when empty.
+            uint8_t flags;
+            bool is_member;
+            uint32_t member_count;
+            uint64_t creator_id;
+            int64_t created_at_ms;
+        } channel_directory;
+        struct {
+            uint32_t count;
+        } channel_list_done;
+        struct {
+            uint64_t channel_id;
+            uint64_t by_user_id;
+        } channel_removed;
+        struct {
+            uint64_t channel_id;
+            uint64_t doc_id;
+            ProtoDocKind doc_kind;
+            uint64_t client_nonce;
+            uint64_t recipient_id;
+            uint32_t key_id;
+            uint8_t *ciphertext;  // Owned (malloc), ciphertext_len bytes.
+            size_t ciphertext_len;
+            uint64_t seq;
+            uint64_t author_id;
+            int64_t sent_at_ms;
+            uint32_t member_epoch;
+        } doc_op;
+        struct {
+            uint64_t channel_id;
+            uint64_t up_to_seq;
+            bool has_more;
+        } doc_sync_done;
+        struct {
+            uint64_t version;
+            int64_t updated_at_ms;
+            uint8_t *blob;  // Owned (malloc), blob_len bytes.
+            size_t blob_len;
+        } sidebar_sync;
     } data;
 } NetEvent;
 
@@ -745,6 +867,16 @@ ErrCode net_command_make_totp_verify(uint32_t code, StrSlice recovery_code, NetC
 ErrCode net_command_make_key_backup(ProtoKeyBackupOp op, ByteSlice blob, NetCommand *out_cmd);
 ErrCode net_command_make_device_link(uint64_t link_id, ProtoDeviceLinkStep step, ByteSlice data,
                                      NetCommand *out_cmd);
+// Part 16 (v15). Each validates its input as the encoder would.
+ErrCode net_command_make_channel_update(uint64_t channel_id, ProtoChannelUpdateOp op, StrSlice text,
+                                        ProtoVisibility visibility, NetCommand *out_cmd);
+// `member_ids`: the other people, any order, no duplicates, not ourselves.
+ErrCode net_command_make_open_group_dm(const uint64_t *member_ids, size_t count, NetCommand *out_cmd);
+ErrCode net_command_make_guest_invite(uint64_t expires_in_ms, uint32_t max_uses, ProtoGuestKind kind,
+                                      const uint64_t *channel_ids, size_t count, NetCommand *out_cmd);
+ErrCode net_command_make_sidebar_sync(uint64_t version, ByteSlice blob, NetCommand *out_cmd);
+ErrCode net_command_make_doc_op(uint64_t channel_id, uint64_t doc_id, ProtoDocKind kind, uint64_t client_nonce,
+                                uint64_t recipient_id, uint32_t key_id, ByteSlice ciphertext, NetCommand *out_cmd);
 void net_command_release(NetCommand *cmd);
 void net_event_release(NetEvent *evt);
 

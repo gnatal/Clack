@@ -332,6 +332,7 @@ static void test_small_packets_roundtrip(void) {
     p.data.user.user_id = 9;
     p.data.user.presence = PROTO_PRESENCE_AWAY;
     p.data.user.name = str_from_cstr("bob");
+    p.data.user.global_id = 0x1234;  // v15: never zero.
     CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)) && out.data.user.presence == PROTO_PRESENCE_AWAY &&
           !out.data.user.is_deactivated);
 
@@ -363,6 +364,7 @@ static void test_channel_kinds_roundtrip(void) {
     CHECK(out.data.channel.kind == PROTO_CHANNEL_NAMED && str_equals(out.data.channel.name, str_from_cstr("general")));
 
     p.data.channel.kind = PROTO_CHANNEL_DM;
+    p.data.channel.visibility = PROTO_VISIBILITY_PRIVATE;  // v15: DMs are never public.
     p.data.channel.name = (StrSlice){0};
     p.data.channel.dm_user_ids[0] = 2;
     p.data.channel.dm_user_ids[1] = 9;

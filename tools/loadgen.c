@@ -338,6 +338,12 @@ static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt
     case NET_EVT_TOTP:
     case NET_EVT_TOTP_CHALLENGE:
     case NET_EVT_KEY_BACKUP:
+    case NET_EVT_CHANNEL_DIRECTORY:
+    case NET_EVT_CHANNEL_LIST_DONE:
+    case NET_EVT_CHANNEL_REMOVED:
+    case NET_EVT_DOC_OP:
+    case NET_EVT_DOC_SYNC_DONE:
+    case NET_EVT_SIDEBAR_SYNC:
     case NET_EVT_DEVICE_LINK:
     case NET_EVT_BOOKMARK_SYNC: break;
     }

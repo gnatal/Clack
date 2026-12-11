@@ -179,6 +179,30 @@ bool auth_hello_verify(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES], const
     return crypto_sign_verify_detached(signature, message, sizeof(message), identity) == 0;
 }
 
+static const char FED_DOMAIN[] = "clack-fed-v1";
+
+static void fed_digest(const uint8_t *signed_bytes, size_t len, uint8_t out[32]) {
+    crypto_generichash_state st;
+    crypto_generichash_init(&st, NULL, 0, 32);
+    crypto_generichash_update(&st, (const unsigned char *)FED_DOMAIN, sizeof(FED_DOMAIN) - 1u);
+    crypto_generichash_update(&st, signed_bytes, len);
+    crypto_generichash_final(&st, out, 32);
+}
+
+void auth_fed_sign(const uint8_t secret[AUTH_IDENTITY_SECRET_BYTES], const uint8_t *signed_bytes, size_t len,
+                   uint8_t out_signature[AUTH_SIGNATURE_BYTES]) {
+    uint8_t digest[32];
+    fed_digest(signed_bytes, len, digest);
+    crypto_sign_detached(out_signature, NULL, digest, sizeof(digest), secret);
+}
+
+bool auth_fed_verify(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES], const uint8_t *signed_bytes, size_t len,
+                     const uint8_t signature[AUTH_SIGNATURE_BYTES]) {
+    uint8_t digest[32];
+    fed_digest(signed_bytes, len, digest);
+    return crypto_sign_verify_detached(signature, digest, sizeof(digest), identity) == 0;
+}
+
 void auth_identity_fingerprint(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES],
                                char out[AUTH_FINGERPRINT_CHARS]) {
     static const char HEX[] = "0123456789abcdef";

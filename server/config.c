@@ -3,10 +3,12 @@
 
 #include "config.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 
 #define CONFIG_MAX_ARRAY_ITEMS HUB_MAX_HANDLE_SUFFIXES
@@ -47,6 +49,8 @@ typedef enum {
     SET_REGISTER_BURST,
     SET_REGISTER_PER_SEC,
     SET_LOG_LEVEL,
+    SET_FED_LABEL,
+    SET_FED_PEERS,
     SET_COUNT,
 } SettingId;
 
@@ -103,6 +107,10 @@ static const Setting SETTINGS[SET_COUNT] = {
      "--register-per-sec", NULL, "Hub-wide sustained sign-ups per second (default 2)"},
     {SET_LOG_LEVEL, VALUE_STRING, "log", "level", "CLACK_LOG_LEVEL", "--log-level", NULL,
      "debug | info | warn | error (default info)"},
+    {SET_FED_LABEL, VALUE_STRING, "federation", "label", "CLACK_FED_LABEL", "--fed-label", NULL,
+     "This hub's label as federation peers know it ([a-z0-9-], 1..15)"},
+    {SET_FED_PEERS, VALUE_STRING, "federation", "peers", "CLACK_FED_PEERS", "--fed-peers", NULL,
+     "label,host,port,identity-hex,channel; ... (empty host: they dial us)"},
 };
 
 // A parsed value, whatever its source. Strings are copied (bounded).
@@ -293,6 +301,125 @@ static bool config_store_profile_fields(const ConfigValue *v, HubLiveSettings *l
 }
 
 // ===========================================================================
+// Federation peers (Part 16)
+// ===========================================================================
+
+// Splits off the text before `sep` (or all of it) and trims spaces.
+static StrSlice config_take_field(StrSlice *rest, char sep) {
+    size_t i = 0;
+    while (i < rest->len && rest->ptr[i] != sep) {
+        i++;
+    }
+    StrSlice field = str_make(rest->ptr, i);
+    size_t skip = (i < rest->len) ? i + 1u : i;
+    *rest = str_make(rest->ptr + skip, rest->len - skip);
+    while (field.len > 0 && field.ptr[0] == ' ') {
+        field = str_make(field.ptr + 1, field.len - 1u);
+    }
+    while (field.len > 0 && field.ptr[field.len - 1u] == ' ') {
+        field.len--;
+    }
+    return field;
+}
+
+static int config_hex_value(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+static bool config_parse_key_hex(StrSlice text, uint8_t out[AUTH_IDENTITY_PUBLIC_BYTES]) {
+    if (text.len != 2u * AUTH_IDENTITY_PUBLIC_BYTES) {
+        return false;
+    }
+    for (size_t i = 0; i < AUTH_IDENTITY_PUBLIC_BYTES; i++) {
+        int hi = config_hex_value(text.ptr[2u * i]);
+        int lo = config_hex_value(text.ptr[2u * i + 1u]);
+        if (hi < 0 || lo < 0) {
+            return false;
+        }
+        out[i] = (uint8_t)((hi << 4) | lo);
+    }
+    return true;
+}
+
+// The hub dials numeric addresses only (it never blocks on DNS).
+static bool config_host_is_numeric(StrSlice host) {
+    char text[HUB_MAX_FED_HOST_BYTES];
+    if (host.len == 0 || host.len >= sizeof(text)) {
+        return false;
+    }
+    memcpy(text, host.ptr, host.len);
+    text[host.len] = '\0';
+    uint8_t addr[16];
+    return inet_pton(AF_INET, text, addr) == 1 || inet_pton(AF_INET6, text, addr) == 1;
+}
+
+// "label,host,port,identity-hex,channel": an empty host means they dial us.
+static bool config_parse_fed_peer(StrSlice text, HubFedPeer *out) {
+    HubFedPeer peer = {0};
+    StrSlice label = config_take_field(&text, ',');
+    StrSlice host = config_take_field(&text, ',');
+    StrSlice port_text = config_take_field(&text, ',');
+    StrSlice key = config_take_field(&text, ',');
+    StrSlice channel = config_take_field(&text, ',');
+    uint64_t port = 0;
+    bool is_dialed = host.len > 0;
+    if (text.len != 0 || !proto_peer_label_is_valid(label) || !proto_channel_name_is_valid(channel) ||
+        !config_parse_key_hex(key, peer.identity) ||
+        (port_text.len > 0 && !config_parse_uint(port_text, &port)) ||
+        (is_dialed && (!config_host_is_numeric(host) || port == 0 || port > UINT16_MAX))) {
+        return false;
+    }
+    memcpy(peer.label, label.ptr, label.len);
+    memcpy(peer.channel, channel.ptr, channel.len);
+    memcpy(peer.host, host.ptr, host.len);  // config_host_is_numeric bounded it.
+    peer.port = is_dialed ? (uint16_t)port : 0u;
+    *out = peer;
+    return true;
+}
+
+static bool config_store_fed_peers(StrSlice text, ServerConfig *c) {
+    HubFedPeer peers[HUB_MAX_FED_PEERS];
+    uint32_t count = 0;
+    while (text.len > 0) {
+        StrSlice item = config_take_field(&text, ';');
+        if (item.len == 0) {
+            continue;
+        }
+        if (count >= HUB_MAX_FED_PEERS || !config_parse_fed_peer(item, &peers[count])) {
+            return false;
+        }
+        for (uint32_t i = 0; i < count; i++) {
+            if (strcmp(peers[i].label, peers[count].label) == 0) {
+                return false;  // Labels name remote people: they must be unique.
+            }
+        }
+        count++;
+    }
+    memset(c->fed_peers, 0, sizeof(c->fed_peers));
+    memcpy(c->fed_peers, peers, sizeof(peers[0]) * count);
+    c->fed_peer_count = count;
+    return true;
+}
+
+static bool config_store_fed_label(StrSlice text, ServerConfig *c) {
+    if (!proto_peer_label_is_valid(text)) {
+        return false;
+    }
+    memset(c->fed_label, 0, sizeof(c->fed_label));
+    memcpy(c->fed_label, text.ptr, text.len);
+    return true;
+}
+
+// ===========================================================================
 // Storing a value
 // ===========================================================================
 
@@ -307,6 +434,8 @@ static bool config_store_string(SettingId id, StrSlice s, ServerConfig *c) {
     case SET_SEG_DIR: return config_copy_path(s, c->seg_dir);
     case SET_REGISTRATION: return config_parse_registration(s, &c->live.registration);
     case SET_LOG_LEVEL: return config_parse_log_level(s, &c->log_level);
+    case SET_FED_LABEL: return config_store_fed_label(s, c);
+    case SET_FED_PEERS: return config_store_fed_peers(s, c);
     case SET_WORKSPACE_NAME:
         if (!proto_workspace_name_is_valid(s)) {
             return false;
@@ -795,6 +924,10 @@ static ErrCode config_check(const ServerConfig *c, char error[CONFIG_MAX_ERROR_B
         config_error(error, "set both the certificate and the key, or neither", "tls");
         return ERR_CONFIG;
     }
+    if (c->fed_peer_count > 0 && c->fed_label[0] == '\0') {
+        config_error(error, "peers need this hub's own label too", "federation");
+        return ERR_CONFIG;
+    }
     return ERR_OK;
 }
 
@@ -839,6 +972,9 @@ void server_config_to_hub(const ServerConfig *config, HubConfig *out) {
     h.seg_dir = config->seg_dir;
     h.max_segment_bytes = config->max_segment_bytes;
     h.user_byte_quota = config->user_byte_quota;
+    memcpy(h.fed_label, config->fed_label, sizeof(h.fed_label));
+    memcpy(h.fed_peers, config->fed_peers, sizeof(h.fed_peers));
+    h.fed_peer_count = config->fed_peer_count;
     *out = h;
 }
 

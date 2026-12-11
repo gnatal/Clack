@@ -114,6 +114,15 @@ void net_v14_command_to_packet(const NetCommand *cmd, Packet *p);
 void net_v14_command_release(NetCommand *cmd);
 void net_v14_event_release(NetEvent *evt);
 
+// --- transport_v15.c (Part 16) ---
+// Fills *evt for a v15 server-to-client packet.
+ErrCode net_v15_on_packet(const Packet *p, NetEvent *evt);
+void net_v15_command_to_packet(const NetCommand *cmd, Packet *p);
+void net_v15_command_release(NetCommand *cmd);
+void net_v15_event_release(NetEvent *evt);
+// Fills the v15 tail of a CHANNEL event (allocates the description).
+ErrCode net_v15_on_channel(const Packet *p, NetEvent *evt);
+
 // --- transfer.c ---
 void transfer_init(Transport *t);
 void transfer_free(Transport *t);  // Closes the data link, frees every job.

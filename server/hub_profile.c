@@ -38,7 +38,7 @@ void hub_boot_profiles(Hub *hub, HubConn *conn) {
     while (conn->boot_i < hub->user_count && !conn->should_close &&
            link_tx_free(conn->link) >= HUB_LIVE_RESERVE_BYTES + LINK_MAX_WIRE_PACKET_BYTES) {
         const HubUser *user = &hub->users[conn->boot_i];
-        if (user->profile.revision > 1) {
+        if (user->profile.revision > 1 && hub_user_can_see(hub, conn->user_index, (int32_t)conn->boot_i)) {
             Packet p = hub_profile_packet(user);
             hub_send(conn, &p);
         }
@@ -145,7 +145,7 @@ ErrCode hub_profile_apply(Hub *hub, HubUser *user, const Packet *p) {
     hub_copy_text(profile->bio, &profile->bio_len, p->data.set_profile.bio);
     profile->revision = revision;
     Packet packet = hub_profile_packet(user);
-    hub_broadcast(hub, &packet);
+    hub_broadcast_about(hub, hub_find_user_by_id(hub, user->id), &packet);
     return ERR_OK;
 }
 
@@ -182,7 +182,7 @@ static ErrCode hub_apply_avatar(Hub *hub, int32_t index, const AvatarPair *avata
     user->profile.avatar = *avatar;
     user->profile.revision = revision;
     Packet packet = hub_profile_packet(user);
-    hub_broadcast(hub, &packet);
+    hub_broadcast_about(hub, index, &packet);
     if (!avatar_pair_equal(&old, avatar)) {
         hub_forget_old_avatar(hub, &old);
     }

@@ -41,6 +41,11 @@ void app_prod_on_stored_pin(const DbPin *pin, void *userdata);
 void app_notify_on_stored_prefs(const DbChannelPrefs *prefs, void *userdata);
 void app_notify_on_stored_activity(const DbActivity *activity, void *userdata);
 
+// Part 15 (app_account.c): "ana, bo, @cy" -> ascending, de-duplicated ids
+// of known users; on an unknown name, false and the name in `bad`.
+bool app_group_parse_members(const AppState *state, StrSlice csv, uint64_t *out, size_t cap, size_t *out_count,
+                             char *bad, size_t bad_cap);
+
 // Part 14B (app_productivity_b.c).
 ErrCode app_prod_b_init(AppState *state);
 void app_prod_b_shutdown(AppState *state);

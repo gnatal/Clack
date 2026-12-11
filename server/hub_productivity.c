@@ -109,7 +109,7 @@ ErrCode hub_handle_pin_set(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }
-    if (!hub_take_token(hub, conn, channel_id)) {
+    if (hub_refuse_if_archived(hub, conn, ch) || !hub_take_token(hub, conn, channel_id)) {
         return ERR_OK;
     }
     SdbPin pin = {0};
@@ -136,7 +136,8 @@ ErrCode hub_handle_typing(Hub *hub, HubConn *conn, const Packet *p) {
     int64_t now = link_now_ms();
     // Non-members and floods are dropped silently: typing is best-effort and
     // an error reply would only amplify the traffic.
-    if (ch < 0 || (conn->last_typing_ms != 0 && now - conn->last_typing_ms < HUB_TYPING_INTERVAL_MS)) {
+    if (ch < 0 || hub->channels[ch].is_archived ||
+        (conn->last_typing_ms != 0 && now - conn->last_typing_ms < HUB_TYPING_INTERVAL_MS)) {
         return ERR_OK;
     }
     conn->last_typing_ms = now;
@@ -276,6 +277,7 @@ void hub_boot_bookmarks(Hub *hub, HubConn *conn) {
         p.data.bookmark_sync.blob = bytes_make(hub->scratch_blob_buf, blob_len);
         hub_send(conn, &p);
     }
+    hub_boot_sidebar(hub, conn);  // Part 16: small, so it rides in the same step.
     conn->boot_phase = BOOT_EMOTES;
     conn->boot_i = 0;
 }
@@ -346,7 +348,7 @@ ErrCode hub_handle_scheduled_create(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }
-    if (!hub_take_token(hub, conn, channel_id)) {
+    if (hub_refuse_if_archived(hub, conn, ch) || !hub_take_token(hub, conn, channel_id)) {
         return ERR_OK;
     }
     int64_t now_wall = hub_wall_clock_ms();

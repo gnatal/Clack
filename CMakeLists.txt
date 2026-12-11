@@ -102,7 +102,8 @@ target_link_libraries(clack_core PUBLIC Threads::Threads)
 clack_strict(clack_core)
 
 add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c src/crypto/media_crypto.c src/crypto/e2ee.c
-    src/crypto/sender_keys.c src/crypto/page_cipher.c src/crypto/totp.c src/crypto/device_link.c)
+    src/crypto/sender_keys.c src/crypto/page_cipher.c src/crypto/totp.c src/crypto/device_link.c
+    src/crypto/doc_keys.c)
 target_link_libraries(clack_crypto PUBLIC clack_core PRIVATE PkgConfig::SODIUM)
 if(OpenSSL_FOUND)
     # HMAC-SHA1 for TOTP (Part 15): libsodium has no SHA-1.
@@ -126,10 +127,13 @@ clack_strict(clack_keychain)
 add_library(clack_net STATIC
     src/net/protocol.c
     src/net/protocol_v14.c
+    src/net/protocol_v15.c
+    src/net/fed.c
     src/net/link.c
     src/net/tls.c
     src/net/transport.c
     src/net/transport_v14.c
+    src/net/transport_v15.c
     src/net/transfer.c
     src/net/jitter.c
     src/net/unfurl.c
@@ -215,6 +219,11 @@ add_library(clack_ui_logic STATIC
     src/ui/snippet.c
     src/ui/mentions.c
     src/ui/notify_rules.c
+    src/ui/crdt.c
+    src/ui/canvas_crdt.c
+    src/ui/list_table.c
+    src/ui/bookmarks_bar.c
+    src/ui/sidebar_sections.c
 )
 # SDL is used only for SDL_murmur3_32 and file I/O (no window/video code in this library).
 target_link_libraries(clack_ui_logic PUBLIC clack_core clack_net clay SDL3::SDL3)
@@ -249,6 +258,7 @@ add_library(clack_hub STATIC
     server/server_db_invite.c
     server/server_db_pins.c
     server/server_db_v14.c
+    server/server_db_v15.c
     server/hub_account.c
     server/hub_security.c
     server/hub_metrics.c
@@ -256,6 +266,10 @@ add_library(clack_hub STATIC
     server/hub_ops.c
     server/hub_invite.c
     server/hub_productivity.c
+    server/hub_channels.c
+    server/hub_fed.c
+    server/hub_docs.c
+    server/hub_guest.c
     server/backup.c
     server/config.c
 )
@@ -317,6 +331,8 @@ add_executable(clack
     src/ui/app_productivity_b.c
     src/ui/app_workspace.c
     src/ui/app_account.c
+    src/ui/app_channels.c
+    src/ui/app_docs.c
     src/ui/app_security.c
     src/ui/app_notify.c
     src/ui/app_account_actions.c
@@ -332,6 +348,7 @@ add_executable(clack
     src/ui/components/media_controls.c
     src/ui/components/media_viewer.c
     src/ui/components/channel_header.c
+    src/ui/components/channel_views.c
     src/ui/components/input_bar.c
     src/ui/components/member_list.c
     src/ui/components/modals.c
@@ -409,6 +426,11 @@ clack_test(test_account_file   tests/unit/test_account_file.c   clack_ui_logic)
 clack_test(test_theme          tests/unit/test_theme.c          clack_ui_logic)
 # Part 15: mentions, notifications, 2FA, multi-device key sync.
 clack_test(test_mentions       tests/unit/test_mentions.c       clack_ui_logic)
+clack_test(test_canvas_crdt    tests/unit/test_canvas_crdt.c    clack_ui_logic)
+clack_test(test_lists_table    tests/unit/test_lists_table.c    clack_ui_logic)
+clack_test(test_sidebar_sections tests/unit/test_sidebar_sections.c clack_ui_logic)
+clack_test(test_doc_keys       tests/unit/test_doc_keys.c       clack_crypto clack_core)
+clack_test(test_federation_sig tests/unit/test_federation_sig.c clack_net clack_crypto clack_core)
 clack_test(test_dnd_schedule   tests/unit/test_dnd_schedule.c   clack_ui_logic)
 clack_test(test_totp           tests/unit/test_totp.c           clack_crypto clack_core)
 clack_test(test_device_sync    tests/unit/test_device_sync.c    clack_crypto PkgConfig::SODIUM)
@@ -429,6 +451,8 @@ clack_test(test_part14     tests/integration/test_part14.c clack_hub clack_net c
 set_tests_properties(test_part14 PROPERTIES TIMEOUT 120)
 clack_test(test_part15     tests/integration/test_part15.c clack_hub clack_net clack_crypto clack_ui_logic)
 set_tests_properties(test_part15 PROPERTIES TIMEOUT 180)
+clack_test(test_part16     tests/integration/test_part16.c clack_hub clack_net clack_crypto clack_ui_logic)
+set_tests_properties(test_part16 PROPERTIES TIMEOUT 180)
 
 # Part 13: self-hosting kit & multi-workspace client.
 clack_test(test_server_config     tests/unit/test_server_config.c     clack_hub)

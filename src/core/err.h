@@ -55,6 +55,8 @@ typedef enum {
     ERR_INVALID_INVITE,      // Unknown, expired, used-up or revoked invite code.
     ERR_REGISTRATION_CLOSED, // The hub accepts no new accounts (or not this name).
     ERR_CONFIG,              // A configuration file or value was rejected.
+    // Channels & workspace structure (Part 16).
+    ERR_ARCHIVED,            // The channel is archived: read-only.
 } ErrCode;
 
 // Human-readable name for logs and UI notices. Never returns NULL.

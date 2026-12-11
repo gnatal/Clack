@@ -102,6 +102,13 @@
 #define HUB_TOTP_MAX_FAILURES      5u
 #define HUB_TOTP_FAIL_WINDOW_MS    (15ll * 60 * 1000)
 #define HUB_TOTP_CHALLENGE_MS      (3ll * 60 * 1000)
+// Part 16 (protocol v15). Documents per channel, ops per document (key
+// shares count against their own pseudo-document 0) and ops per DOC_SYNC
+// page. Directory entries are streamed like the bootstrap.
+#define HUB_MAX_DOCS_PER_CHANNEL   64u
+#define HUB_MAX_OPS_PER_DOC        20000u
+#define HUB_DOC_SYNC_PAGE_OPS      128u
+#define HUB_DOC_SYNC_PAGE_BYTES    (96u * 1024u)
 
 typedef struct {
     bool is_active;
@@ -172,6 +179,14 @@ typedef struct {
     // account deletion (the row and name stay; nobody can sign in).
     ProtoPresence presence;
     bool is_deactivated;
+    // Part 16: guests see only the people they share a channel with.
+    ProtoGuestKind guest_kind;
+    // Part 16: the id E2EE binds in shared channels (hub_global_user_id).
+    uint64_t global_id;
+    // Part 16: a person on a federated hub ("name@label"): no password, no
+    // connections; their messages and keys arrive through fed_peer's link.
+    bool is_remote;
+    uint32_t fed_peer;
 } HubUser;
 
 // Part 15: a named set of users (@group mentions). Only its creator edits it.
@@ -204,6 +219,24 @@ typedef struct {
     // Part 10: who created the #channel (0 = the server, e.g. #general).
     // Only the creator may remove other members.
     uint64_t creator_id;
+    // Part 16 (protocol v15).
+    bool is_group_dm;          // 3..9 fixed members; no name on the wire.
+    ProtoVisibility visibility;
+    bool is_archived;          // Read-only.
+    bool is_deleted;           // Gone: no members, never announced, name freed.
+    char topic[PROTO_MAX_TOPIC_BYTES + 1];
+    size_t topic_len;
+    char description[PROTO_MAX_DESCRIPTION_BYTES + 1];
+    size_t description_len;
+    int64_t created_at_ms;
+    uint32_t member_count;     // Kept by hub_set_membership.
+    uint32_t member_epoch;     // Bumped whenever someone leaves or is removed.
+    uint64_t docs_rev;         // Highest document op seq (0 = none).
+    uint32_t doc_count;        // Documents (key shares' pseudo-document included).
+    // Federation: shared with fed_peer's hub; members bind crypto_id.
+    bool is_shared;
+    uint32_t fed_peer;
+    uint64_t crypto_id;
 } HubChannel;
 
 typedef struct {
@@ -264,6 +297,13 @@ typedef struct {
     // Part 14A: per-connection limits for ephemeral and cursor traffic.
     int64_t last_typing_ms;   // Monotonic; 0 = never.
     TokenBucket read_cursor_bucket;
+    // Part 16: a federation link to peer fed_peer (never a user session).
+    bool is_fed;
+    uint32_t fed_peer;
+    // Part 16: the public channel directory being streamed (CHANNEL_LIST_PUBLIC).
+    bool is_listing_directory;
+    uint32_t list_i;
+    uint32_t list_count;
     // Part 15: what this device asked for (ONLINE until it says otherwise),
     // one password check at a time, and the sign-in 2FA challenge (the
     // password was right; user_index stays -1 until the code is too).
@@ -285,6 +325,19 @@ typedef struct {
     uint64_t download_size;
     uint64_t download_offset;
 } HubConn;
+
+// Part 16: the state of one federation peer's link.
+typedef struct {
+    HubConn *conn;        // The live link, or NULL. Borrowed from Hub.conns.
+    int dial_fd;          // A connect in progress (-1 = none).
+    int64_t next_dial_ms; // Monotonic.
+    uint64_t tx_seq;      // Last envelope seq sent (starts at boot wall time * 1000).
+    uint64_t rx_seq;      // Last envelope seq accepted.
+    bool has_hello_in;    // Their HELLO arrived on conn.
+    bool has_hello_out;   // Ours was sent on conn.
+    int32_t channel_index;  // The shared channel here (-1 until the link is up).
+    uint64_t crypto_id;
+} HubFedLink;
 
 struct Hub {
     HubConfig config;
@@ -347,6 +400,8 @@ struct Hub {
     uint32_t user_group_count;
     HubDeviceLink device_links[HUB_MAX_DEVICE_LINKS];
     int64_t next_status_expiry_ms;  // Wall clock; 0 = no status expires.
+    // Part 16: one link per federation peer (config.fed_peers).
+    HubFedLink fed[HUB_MAX_FED_PEERS];
 };
 
 // --- Bit sets ---
@@ -359,6 +414,12 @@ int32_t hub_find_user_by_name(const Hub *hub, StrSlice name);
 int32_t hub_find_channel_by_id(const Hub *hub, uint64_t id);
 int32_t hub_find_channel_by_name(const Hub *hub, StrSlice name);
 bool hub_is_member(const Hub *hub, int32_t user_index, int32_t channel_index);
+// Part 16: the one place membership bits change (keeps member_count right).
+// Persisting the change is the caller's job.
+void hub_set_membership(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member);
+// Part 16: a group DM with exactly these members (ascending), or -1.
+int32_t hub_find_group_dm(const Hub *hub, const uint64_t *member_ids, size_t count);
+ErrCode hub_append_group_dm_channel(Hub *hub, uint64_t id, int32_t *out_index);
 
 // --- State changes shared by startup and handlers ---
 // Appends a user/channel (ids must be larger than every existing id).
@@ -496,6 +557,73 @@ void hub_account_free(Hub *hub);
 // A deleted account leaves every group; groups it created are deleted.
 void hub_user_groups_forget_user(Hub *hub, uint64_t user_id);
 
+// --- Channels (hub_channels.c, Part 16) ---
+// The CHANNEL packet announcing a channel (the topic and description borrow
+// the channel's storage).
+Packet hub_channel_packet(const Hub *hub, const HubChannel *channel);
+// Sends CHANNEL to every member's connections (after a change).
+void hub_announce_channel(Hub *hub, int32_t channel_index);
+// Gives a user (all their connections) the channel and its member list.
+void hub_introduce_channel(Hub *hub, int32_t channel_index, int32_t user_index);
+// Adds and persists a member, introduces the channel to them and tells the
+// other members (and reveals people to guests on either side).
+ErrCode hub_join_member(Hub *hub, int32_t channel_index, int32_t user_index);
+ErrCode hub_handle_channel_list_public(Hub *hub, HubConn *conn);
+ErrCode hub_handle_channel_join(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_channel_update(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_open_group_dm(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_convert_group_dm(Hub *hub, HubConn *conn, const Packet *packet);
+// Streams the public directory while the transmit buffer has room.
+void hub_pump_directory(Hub *hub, HubConn *conn);
+// True (and an ARCHIVED error sent) when the channel is read-only.
+bool hub_refuse_if_archived(Hub *hub, HubConn *conn, int32_t channel_index);
+// A member left or was removed: bump and persist the member epoch, then
+// re-announce the channel to the remaining members.
+ErrCode hub_note_departure(Hub *hub, int32_t channel_index);
+
+// --- Documents & sidebar (hub_docs.c, Part 16) ---
+ErrCode hub_handle_doc_op(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_doc_sync(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_sidebar_sync(Hub *hub, HubConn *conn, const Packet *packet);
+// Bootstrap: the user's own encrypted sidebar layout (with the bookmarks phase).
+void hub_boot_sidebar(Hub *hub, HubConn *conn);
+// Startup: per-channel document counts and revisions.
+ErrCode hub_load_docs(Hub *hub);
+
+// --- Guests (hub_guest.c, Part 16) ---
+// Whether `viewer` may learn about `subject` (directory, profile, keys,
+// DMs). Members see everyone; a guest sees themselves and the people they
+// share a (not deleted) channel with.
+bool hub_user_can_see(const Hub *hub, int32_t viewer_index, int32_t subject_index);
+bool hub_user_is_guest(const Hub *hub, int32_t user_index);
+// Sends `p` (about `subject_index`) to every chat connection allowed to see it.
+void hub_broadcast_about(Hub *hub, int32_t subject_index, const Packet *p);
+// Sends `p` to every chat connection of a non-guest account.
+void hub_broadcast_to_members_only(Hub *hub, const Packet *p);
+// After `user_index` joined a channel: guests on either side learn about the
+// people they can now see (USER, PROFILE and identity key).
+void hub_guest_reveal_channel(Hub *hub, int32_t channel_index, int32_t user_index);
+// Sends USER, PROFILE (if any) and IDENTITY_KEY (if any) of subject to viewer.
+void hub_reveal_user(Hub *hub, int32_t viewer_index, int32_t subject_index);
+ErrCode hub_handle_guest_invite_create(Hub *hub, HubConn *conn, const Packet *packet);  // hub_invite.c.
+// What a spent invite grants: nothing special (kind NONE: #general), or
+// guest access to these channels.
+typedef struct {
+    ProtoGuestKind kind;
+    uint64_t channel_ids[PROTO_MAX_GUEST_CHANNELS];
+    size_t count;
+} HubGuestGrant;
+// After a REGISTER spent an invite: a guest invite marks the account a guest
+// and stores its memberships (instead of #general). Runs inside the open
+// account transaction; memory is updated by the caller after commit.
+ErrCode hub_guest_apply_invite(Hub *hub, const uint8_t invite_hash[SDB_INVITE_HASH_BYTES], uint64_t user_id,
+                               int64_t now_ms, HubGuestGrant *out_grant);
+// Applies a committed grant to the new account in memory and tells the
+// channels' members.
+void hub_guest_join_granted(Hub *hub, int32_t user_index, const HubGuestGrant *grant);
+// The deterministic id E2EE binds for a local user in shared channels.
+uint64_t hub_global_user_id(const uint8_t hub_identity[AUTH_IDENTITY_PUBLIC_BYTES], uint64_t user_id);
+
 // --- Profiles (hub_profile.c) ---
 ErrCode hub_handle_set_profile(Hub *hub, HubConn *conn, const Packet *packet);
 // Stores and broadcasts a SET_PROFILE-shaped change for `user` (no rate limit).
@@ -504,6 +632,9 @@ ErrCode hub_handle_set_avatar(Hub *hub, HubConn *conn, const Packet *packet);
 void hub_profile_on_result(Hub *hub, HubJob *job);
 void hub_boot_profiles(Hub *hub, HubConn *conn);
 Packet hub_profile_packet(const HubUser *user);
+Packet hub_identity_packet(const HubUser *user);  // hub_proto.c (Part 9).
+Packet hub_user_packet(const HubUser *user);      // hub_proto.c.
+Packet hub_member_packet(const Hub *hub, int32_t channel_index, int32_t user_index);  // hub_proto.c.
 
 // --- Blobs (hub_blob.c) ---
 ErrCode hub_handle_blob_packet(Hub *hub, HubConn *conn, const Packet *packet);
@@ -561,5 +692,32 @@ void hub_admin_on_poll(Hub *hub, const struct pollfd *fds, nfds_t count, int64_t
 int64_t hub_admin_next_deadline(const Hub *hub);
 // Live gauges for /metrics and /healthz.
 void hub_collect_gauges(Hub *hub, HubGauges *out);
+
+// --- Federation (hub_fed.c, Part 16) ---
+void hub_fed_init(Hub *hub);
+void hub_fed_shutdown(Hub *hub);
+ErrCode hub_fed_prepare(Hub *hub);  // Validates the peers; creates/marks the shared channels.
+// Pending outbound connects: appended to fds like the admin listener.
+nfds_t hub_fed_poll_fds(const Hub *hub, struct pollfd *fds);
+void hub_fed_on_poll(Hub *hub, const struct pollfd *fds, nfds_t count);
+// Starts connects that are due; the soonest redial time (INT64_MAX: none).
+void hub_fed_tick(Hub *hub, int64_t now_ms);
+int64_t hub_fed_next_deadline(const Hub *hub);
+// PACKET_FED on any connection (only links ever accept it).
+ErrCode hub_fed_on_packet(Hub *hub, HubConn *conn, const Packet *packet);
+// The dialing side checks the peer hub's identity once the link is secure.
+ErrCode hub_fed_on_secured(Hub *hub, HubConn *conn, const LinkPeer *peer);
+void hub_fed_on_conn_close(Hub *hub, const HubConn *conn);
+// Hooks from the handlers: a local member joined / left a shared channel,
+// posted to it, or sent a Sender Key to a remote member.
+void hub_fed_on_member(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member);
+void hub_fed_on_message(Hub *hub, int32_t channel_index, int32_t author_index, uint64_t message_id,
+                        ByteSlice ciphertext);
+void hub_fed_on_sender_key(Hub *hub, int32_t channel_index, int32_t sender_index, int32_t recipient_index,
+                           uint32_t epoch, ByteSlice ciphertext);
+// Remote users load from disk with this (name "user@label").
+ErrCode hub_append_remote_user(Hub *hub, uint64_t id, StrSlice name, uint64_t global_id, int32_t *out_index);
+// hub_group.c: removes a member (any kind), tells everyone, bumps the epoch.
+ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_index, uint64_t by_user_id);
 
 #endif

@@ -212,6 +212,7 @@ ErrCode proto_error_to_err(ProtoError code) {
     case PROTO_ERR_PEER_OFFLINE:   return ERR_PEER_OFFLINE;
     case PROTO_ERR_INVALID_INVITE: return ERR_INVALID_INVITE;
     case PROTO_ERR_REGISTRATION_CLOSED: return ERR_REGISTRATION_CLOSED;
+    case PROTO_ERR_ARCHIVED:       return ERR_ARCHIVED;
     }
     return ERR_MALFORMED_PACKET;
 }
@@ -237,12 +238,13 @@ ProtoError proto_error_from_err(ErrCode err) {
     case ERR_PEER_OFFLINE:   return PROTO_ERR_PEER_OFFLINE;
     case ERR_INVALID_INVITE: return PROTO_ERR_INVALID_INVITE;
     case ERR_REGISTRATION_CLOSED: return PROTO_ERR_REGISTRATION_CLOSED;
+    case ERR_ARCHIVED:       return PROTO_ERR_ARCHIVED;
     default:                 return PROTO_ERR_FORBIDDEN;
     }
 }
 
 static bool proto_error_is_known(uint8_t code) {
-    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_REGISTRATION_CLOSED;
+    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_ARCHIVED;
 }
 
 static bool proto_call_end_is_known(uint8_t reason) {
@@ -484,6 +486,22 @@ ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_pay
     case PACKET_KEY_BACKUP:
     case PACKET_DEVICE_LINK:
         proto_v14_frame_header(packet, &hdr);
+        break;
+    case PACKET_CHANNEL_LIST_PUBLIC:
+    case PACKET_CHANNEL_JOIN:
+    case PACKET_CHANNEL_UPDATE:
+    case PACKET_OPEN_GROUP_DM:
+    case PACKET_CONVERT_GROUP_DM:
+    case PACKET_GUEST_INVITE_CREATE:
+    case PACKET_DOC_SYNC:
+    case PACKET_SIDEBAR_SYNC:
+    case PACKET_DOC_OP:
+    case PACKET_FED:
+    case PACKET_CHANNEL_DIRECTORY:
+    case PACKET_CHANNEL_LIST_DONE:
+    case PACKET_CHANNEL_REMOVED:
+    case PACKET_DOC_SYNC_DONE:
+        proto_v15_frame_header(packet, &hdr);
         break;
     case PACKET_SCHEDULED_LIST:
     case PACKET_SCHEDULED_LIST_DONE:
@@ -774,7 +792,7 @@ static bool proto_profile_packet_is_encodable(const Packet *p) {
 // A named channel carries a valid name; a DM carries its two users, lower
 // id first (one canonical form, so the same pair always encodes alike).
 static bool proto_channel_is_encodable(const Packet *p) {
-    if (p->data.channel.channel_id == 0) {
+    if (p->data.channel.channel_id == 0 || !proto_v15_channel_tail_is_valid(p)) {
         return false;
     }
     switch (p->data.channel.kind) {
@@ -783,6 +801,7 @@ static bool proto_channel_is_encodable(const Packet *p) {
         const uint64_t *ids = p->data.channel.dm_user_ids;
         return ids[0] != 0 && ids[0] <= ids[1];
     }
+    case PROTO_CHANNEL_GROUP_DM: return p->data.channel.name.len == 0;
     }
     return false;
 }
@@ -951,7 +970,9 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_SIGN_OUT:
     case PACKET_PROFILE:
         return proto_profile_packet_is_encodable(p);
-    case PACKET_CREATE_CHANNEL: return proto_channel_name_is_valid(p->data.create_channel.name);
+    case PACKET_CREATE_CHANNEL:
+        return proto_channel_name_is_valid(p->data.create_channel.name) &&
+               proto_visibility_is_known((uint32_t)p->data.create_channel.visibility);
     case PACKET_INVITE:
         return p->data.invite.channel_id != 0 && proto_user_name_is_valid(p->data.invite.user_name);
     case PACKET_SEND_TEXT:
@@ -959,7 +980,8 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_SYNC:           return p->data.sync.channel_id != 0;
     case PACKET_WELCOME:        return p->data.welcome.user_id != 0;
     case PACKET_USER:
-        return p->data.user.user_id != 0 && proto_user_name_is_valid(p->data.user.name) &&
+        return p->data.user.user_id != 0 && p->data.user.global_id != 0 &&
+               proto_user_packet_name_is_valid(p->data.user.is_remote, p->data.user.name) &&
                (uint32_t)p->data.user.presence <= (uint32_t)PROTO_PRESENCE_DND;
     case PACKET_CHANNEL:        return proto_channel_is_encodable(p);
     case PACKET_OPEN_DM:        return p->data.open_dm.user_id != 0;
@@ -1059,6 +1081,21 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_KEY_BACKUP:
     case PACKET_DEVICE_LINK:
         return proto_v14_is_encodable(p);
+    case PACKET_CHANNEL_LIST_PUBLIC:
+    case PACKET_CHANNEL_JOIN:
+    case PACKET_CHANNEL_UPDATE:
+    case PACKET_OPEN_GROUP_DM:
+    case PACKET_CONVERT_GROUP_DM:
+    case PACKET_GUEST_INVITE_CREATE:
+    case PACKET_DOC_SYNC:
+    case PACKET_SIDEBAR_SYNC:
+    case PACKET_DOC_OP:
+    case PACKET_FED:
+    case PACKET_CHANNEL_DIRECTORY:
+    case PACKET_CHANNEL_LIST_DONE:
+    case PACKET_CHANNEL_REMOVED:
+    case PACKET_DOC_SYNC_DONE:
+        return proto_v15_is_encodable(p);
     }
     return false;
 }
@@ -1215,9 +1252,10 @@ static void proto_write_channel(Writer *w, const Packet *p) {
     if (p->data.channel.kind == PROTO_CHANNEL_DM) {
         writer_u64(w, p->data.channel.dm_user_ids[0]);
         writer_u64(w, p->data.channel.dm_user_ids[1]);
-    } else {
+    } else if (p->data.channel.kind == PROTO_CHANNEL_NAMED) {
         writer_name(w, p->data.channel.name);
     }
+    proto_v15_write_channel_tail(w, p);  // GROUP_DM: the tail alone.
 }
 
 static void proto_write_call_body(Writer *w, const Packet *p) {
@@ -1468,6 +1506,7 @@ static void proto_write_body(Writer *w, const Packet *p) {
         break;
     case PACKET_CREATE_CHANNEL:
         writer_name(w, p->data.create_channel.name);
+        writer_u8(w, (uint8_t)p->data.create_channel.visibility);
         break;
     case PACKET_INVITE:
         writer_u64(w, p->data.invite.channel_id);
@@ -1492,8 +1531,9 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_USER:
         writer_u64(w, p->data.user.user_id);
         writer_u8(w, (uint8_t)p->data.user.presence);
-        writer_u8(w, p->data.user.is_deactivated ? (uint8_t)PROTO_USER_DEACTIVATED : 0u);
+        writer_u8(w, proto_user_flags(p));
         writer_name(w, p->data.user.name);
+        writer_u64(w, p->data.user.global_id);
         break;
     case PACKET_CHANNEL:
         proto_write_channel(w, p);
@@ -1614,6 +1654,22 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_KEY_BACKUP:
     case PACKET_DEVICE_LINK:
         proto_v14_write_body(w, p);
+        break;
+    case PACKET_CHANNEL_LIST_PUBLIC:
+    case PACKET_CHANNEL_JOIN:
+    case PACKET_CHANNEL_UPDATE:
+    case PACKET_OPEN_GROUP_DM:
+    case PACKET_CONVERT_GROUP_DM:
+    case PACKET_GUEST_INVITE_CREATE:
+    case PACKET_DOC_SYNC:
+    case PACKET_SIDEBAR_SYNC:
+    case PACKET_DOC_OP:
+    case PACKET_FED:
+    case PACKET_CHANNEL_DIRECTORY:
+    case PACKET_CHANNEL_LIST_DONE:
+    case PACKET_CHANNEL_REMOVED:
+    case PACKET_DOC_SYNC_DONE:
+        proto_v15_write_body(w, p);
         break;
     }
 }
@@ -1759,12 +1815,13 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_DEVICE_LINK;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_USER_GROUP;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_FED;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_DOC_SYNC_DONE;
     // v13: TYPING, READ_CURSOR and BOOKMARK_SYNC are valid in both directions
-    // (v14 adds the account packets; see proto_v14_is_bidirectional).
+    // (v14 adds the account packets, v15 SIDEBAR_SYNC and DOC_OP).
     if (type == (uint8_t)PACKET_TYPING || type == (uint8_t)PACKET_READ_CURSOR ||
-        type == (uint8_t)PACKET_BOOKMARK_SYNC || proto_v14_is_bidirectional(type)) {
+        type == (uint8_t)PACKET_BOOKMARK_SYNC || proto_v14_is_bidirectional(type) ||
+        type == (uint8_t)PACKET_SIDEBAR_SYNC || type == (uint8_t)PACKET_DOC_OP || type == (uint8_t)PACKET_FED) {
         return true;
     }
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
@@ -1985,10 +2042,14 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
     case PACKET_BLOB_GET:
         ok = reader_sha(r, p->data.blob_get.sha256);
         break;
-    case PACKET_CREATE_CHANNEL:
+    case PACKET_CREATE_CHANNEL: {
+        uint8_t visibility = 0;
         ok = reader_name(r, &p->data.create_channel.name) &&
-             proto_channel_name_is_valid(p->data.create_channel.name);
+             proto_channel_name_is_valid(p->data.create_channel.name) && reader_u8(r, &visibility) &&
+             proto_visibility_is_known(visibility);
+        p->data.create_channel.visibility = (ProtoVisibility)visibility;
         break;
+    }
     case PACKET_INVITE:
         ok = reader_id(r, &p->data.invite.channel_id) && reader_name(r, &p->data.invite.user_name) &&
              proto_user_name_is_valid(p->data.invite.user_name);
@@ -2149,7 +2210,11 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
         break;
     }
     default:
-        ok = proto_v14_owns(p->type) && proto_v14_decode_to_server(r, p);
+        if (proto_v15_owns(p->type)) {
+            ok = proto_v15_decode_to_server(r, p);
+        } else {
+            ok = proto_v14_owns(p->type) && proto_v14_decode_to_server(r, p);
+        }
         break;
     }
     return ok ? ERR_OK : ERR_MALFORMED_PACKET;
@@ -2302,17 +2367,21 @@ static bool reader_profile(Reader *r, Packet *p) {
 static bool reader_user(Reader *r, Packet *p) {
     uint8_t presence = 0;
     uint8_t flags = 0;
+    const uint8_t known = (uint8_t)(PROTO_USER_DEACTIVATED | PROTO_USER_GUEST | PROTO_USER_REMOTE);
     if (!reader_id(r, &p->data.user.user_id) || !reader_u8(r, &presence) ||
-        presence > (uint8_t)PROTO_PRESENCE_DND || !reader_u8(r, &flags) ||
-        (flags & ~(uint8_t)PROTO_USER_DEACTIVATED) != 0) {
+        presence > (uint8_t)PROTO_PRESENCE_DND || !reader_u8(r, &flags) || (flags & ~known) != 0) {
         return false;
     }
     p->data.user.presence = (ProtoPresence)presence;
     p->data.user.is_deactivated = (flags & (uint8_t)PROTO_USER_DEACTIVATED) != 0;
-    return reader_name(r, &p->data.user.name) && proto_user_name_is_valid(p->data.user.name);
+    p->data.user.is_guest = (flags & (uint8_t)PROTO_USER_GUEST) != 0;
+    p->data.user.is_remote = (flags & (uint8_t)PROTO_USER_REMOTE) != 0;
+    return reader_name(r, &p->data.user.name) &&
+           proto_user_packet_name_is_valid(p->data.user.is_remote, p->data.user.name) &&
+           reader_id(r, &p->data.user.global_id);
 }
 
-static bool reader_channel(Reader *r, Packet *p) {
+static bool reader_channel_head(Reader *r, Packet *p) {
     uint8_t kind = 0;
     if (!reader_id(r, &p->data.channel.channel_id) || !reader_u8(r, &kind)) {
         return false;
@@ -2321,6 +2390,10 @@ static bool reader_channel(Reader *r, Packet *p) {
         p->data.channel.kind = PROTO_CHANNEL_NAMED;
         return reader_name(r, &p->data.channel.name) && proto_channel_name_is_valid(p->data.channel.name);
     }
+    if (kind == (uint8_t)PROTO_CHANNEL_GROUP_DM) {
+        p->data.channel.kind = PROTO_CHANNEL_GROUP_DM;
+        return true;  // No name and no ids: its members arrive as MEMBER packets.
+    }
     if (kind != (uint8_t)PROTO_CHANNEL_DM) {
         return false;
     }
@@ -2328,6 +2401,10 @@ static bool reader_channel(Reader *r, Packet *p) {
     uint64_t *ids = p->data.channel.dm_user_ids;
     // Canonical order only: a hub that sends (b, a) is not speaking v6.
     return reader_id(r, &ids[0]) && reader_id(r, &ids[1]) && ids[0] <= ids[1];
+}
+
+static bool reader_channel(Reader *r, Packet *p) {
+    return reader_channel_head(r, p) && proto_v15_read_channel_tail(r, p);
 }
 
 static bool reader_call_to_client(Reader *r, Packet *p) {
@@ -2558,7 +2635,11 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
         ok = reader_productivity_to_client(r, p);
         break;
     default:
-        ok = proto_v14_owns(p->type) && proto_v14_decode_to_client(r, p);
+        if (proto_v15_owns(p->type)) {
+            ok = proto_v15_decode_to_client(r, p);
+        } else {
+            ok = proto_v14_owns(p->type) && proto_v14_decode_to_client(r, p);
+        }
         break;
     }
     return ok ? ERR_OK : ERR_MALFORMED_PACKET;

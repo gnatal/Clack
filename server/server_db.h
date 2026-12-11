@@ -40,6 +40,8 @@ typedef struct {
     // and whether the account was deleted.
     ByteSlice profile_extras;
     bool is_deactivated;
+    uint8_t guest_kind;  // Part 16: ProtoGuestKind (NOT validated here).
+    uint64_t remote_global_id;  // Part 16: non-zero for a federated person.
 } SdbUser;
 
 typedef struct {
@@ -49,6 +51,15 @@ typedef struct {
     // named channel. NOT validated here (the hub checks them on load).
     uint64_t dm_user_ids[2];
     uint64_t creator_id;  // 0: created by the server (#general). Part 10: may remove members.
+    // Part 16. NOT validated here (the hub checks them on load).
+    uint8_t kind;         // 0 named, 1 DM, 2 group DM.
+    uint8_t visibility;   // 0 public, 1 private.
+    StrSlice topic;
+    StrSlice description;
+    bool is_archived;
+    bool is_deleted;
+    uint32_t member_epoch;
+    int64_t created_at_ms;
 } SdbChannel;
 
 typedef struct {
@@ -78,8 +89,9 @@ ErrCode sdb_load_members(ServerDb *db, SdbMemberVisitor visit, void *userdata);
 // password_hash: an Argon2id string, or NULL (only for tests of old accounts).
 ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SDB_TOKEN_HASH_BYTES],
                         const char *password_hash, int64_t now_ms, uint64_t *out_id);
-// creator_id 0 = created by the server (e.g. #general).
-ErrCode sdb_insert_channel(ServerDb *db, StrSlice name, uint64_t creator_id, int64_t now_ms,
+// creator_id 0 = created by the server (e.g. #general). visibility: 0
+// public, 1 private (Part 16).
+ErrCode sdb_insert_channel(ServerDb *db, StrSlice name, uint64_t creator_id, uint8_t visibility, int64_t now_ms,
                            uint64_t *out_id);
 ErrCode sdb_insert_member(ServerDb *db, uint64_t channel_id, uint64_t user_id, int64_t now_ms);
 // The DM between users lo <= hi (equal: notes to self), with its members.
@@ -431,5 +443,73 @@ ErrCode sdb_get_key_backup(ServerDb *db, uint64_t user_id, bool *out_found, int6
                            uint8_t *out_blob, size_t blob_cap, size_t *out_len);
 ErrCode sdb_set_key_backup(ServerDb *db, uint64_t user_id, int64_t updated_at_ms, ByteSlice blob);
 ErrCode sdb_delete_key_backup(ServerDb *db, uint64_t user_id);
+
+// --- Part 16 (protocol v15): channels, documents, sidebar, guests (server_db_v15.c) ---
+#define SDB_MAX_DOC_OP_BYTES        16384u  // Matches PROTO_MAX_DOC_OP_BYTES.
+#define SDB_MAX_SIDEBAR_BLOB_BYTES  16000u  // Matches PROTO_MAX_SIDEBAR_BLOB_BYTES.
+#define SDB_MAX_GUEST_CHANNELS      16u     // Matches PROTO_MAX_GUEST_CHANNELS.
+
+// A group DM keyed by `key_name` (unique; derived from its member set) and
+// its members (the creator included), in one transaction.
+ErrCode sdb_insert_group_dm(ServerDb *db, StrSlice key_name, uint64_t creator_id, int64_t now_ms,
+                            const uint64_t *member_ids, size_t count, uint64_t *out_id);
+ErrCode sdb_set_channel_name(ServerDb *db, uint64_t channel_id, StrSlice name);
+ErrCode sdb_set_channel_topic(ServerDb *db, uint64_t channel_id, StrSlice topic);
+ErrCode sdb_set_channel_description(ServerDb *db, uint64_t channel_id, StrSlice description);
+ErrCode sdb_set_channel_visibility(ServerDb *db, uint64_t channel_id, uint8_t visibility);
+// archived_at_ms 0: unarchive.
+ErrCode sdb_set_channel_archived(ServerDb *db, uint64_t channel_id, int64_t archived_at_ms);
+// Group DM -> private named channel created by creator_id.
+ErrCode sdb_convert_group_dm(ServerDb *db, uint64_t channel_id, StrSlice name, uint64_t creator_id);
+// Marks the channel deleted (its name is freed) and removes its members,
+// pins, read cursors, Sender Keys and documents, in one transaction.
+ErrCode sdb_delete_channel(ServerDb *db, uint64_t channel_id, int64_t now_ms);
+ErrCode sdb_bump_member_epoch(ServerDb *db, uint64_t channel_id);
+
+typedef struct {
+    uint64_t channel_id;
+    uint64_t seq;
+    uint64_t doc_id;
+    uint8_t doc_kind;       // NOT validated when read.
+    uint64_t author_id;
+    uint64_t recipient_id;
+    uint32_t key_id;
+    uint64_t client_nonce;
+    int64_t sent_at_ms;
+    uint32_t member_epoch;
+    ByteSlice ciphertext;   // Valid only during a visit.
+} SdbDocOp;
+
+// Return false to stop early. Rows arrive in ascending seq order.
+typedef bool (*SdbDocOpVisitor)(const SdbDocOp *op, void *userdata);
+typedef void (*SdbChannelDocsVisitor)(uint64_t channel_id, uint32_t doc_count, uint64_t max_seq, void *userdata);
+
+// *out_found false when the channel has no document `doc_id` yet.
+ErrCode sdb_doc_info(ServerDb *db, uint64_t channel_id, uint64_t doc_id, bool *out_found, uint8_t *out_kind,
+                     uint32_t *out_op_count);
+// Stores one op (creating its document row first when is_new_doc), and
+// counts it against the document, in one transaction.
+ErrCode sdb_append_doc_op(ServerDb *db, const SdbDocOp *op, bool is_new_doc);
+ErrCode sdb_visit_doc_ops_after(ServerDb *db, uint64_t channel_id, uint64_t after_seq, uint32_t limit,
+                                SdbDocOpVisitor visit, void *userdata);
+// Per channel with documents: how many, and the highest op seq (startup).
+ErrCode sdb_load_channel_docs(ServerDb *db, SdbChannelDocsVisitor visit, void *userdata);
+
+ErrCode sdb_get_user_sidebar(ServerDb *db, uint64_t user_id, uint64_t *out_version, int64_t *out_updated_at_ms,
+                             uint8_t *out_blob, size_t blob_cap, size_t *out_len, bool *out_found);
+ErrCode sdb_set_user_sidebar(ServerDb *db, uint64_t user_id, uint64_t version, int64_t updated_at_ms,
+                             ByteSlice blob);
+
+ErrCode sdb_set_user_guest(ServerDb *db, uint64_t user_id, uint8_t guest_kind);
+// Part 16: a federated person's local row ("name@label"); token_hash is
+// random and no password is ever set.
+ErrCode sdb_insert_remote_user(ServerDb *db, StrSlice name, uint64_t global_id,
+                               const uint8_t token_hash[SDB_TOKEN_HASH_BYTES], int64_t now_ms, uint64_t *out_id);
+// channel_ids: big-endian u64s (at most SDB_MAX_GUEST_CHANNELS).
+ErrCode sdb_set_invite_guest(ServerDb *db, uint64_t invite_id, uint8_t guest_kind, ByteSlice channel_ids);
+// The guest grant of the invite with this hash (kind 0 and no ids for a
+// member invite). Ids are NOT validated here.
+ErrCode sdb_invite_guest(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], uint8_t *out_kind,
+                         uint64_t *out_ids, size_t cap, size_t *out_count);
 
 #endif

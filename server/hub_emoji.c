@@ -201,7 +201,7 @@ ErrCode hub_handle_react(Hub *hub, HubConn *conn, const Packet *p) {
     int32_t ch = -1;
     bool is_ok = false;
     ErrCode err = hub_react_check(hub, conn, p, &ch, &is_ok);
-    if (err != ERR_OK || !is_ok) {
+    if (err != ERR_OK || !is_ok || hub_refuse_if_archived(hub, conn, ch)) {
         return err;
     }
     uint64_t user_id = hub->users[conn->user_index].id;

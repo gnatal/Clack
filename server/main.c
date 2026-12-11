@@ -313,6 +313,17 @@ static void server_announce(Hub *hub, const ServerConfig *config) {
     LOG_INFO("clack_server %s listening on port %u (%s, registration %s)", CLACK_SERVER_VERSION, hub_port(hub),
              hub_uses_tls(hub) ? "TLS 1.3" : "no TLS", server_config_registration_name(config->live.registration));
     LOG_INFO("hub identity fingerprint: %.*s", (int)AUTH_FINGERPRINT_CHARS, fp);
+    // Part 16: the public key federation peers pin ([federation] peers).
+    uint8_t key[AUTH_IDENTITY_PUBLIC_BYTES];
+    hub_identity_public(hub, key);
+    char key_hex[2u * AUTH_IDENTITY_PUBLIC_BYTES + 1u];
+    for (size_t i = 0; i < AUTH_IDENTITY_PUBLIC_BYTES; i++) {
+        snprintf(&key_hex[2u * i], 3, "%02x", (unsigned)key[i]);
+    }
+    LOG_INFO("hub identity key (for federation peers): %s", key_hex);
+    if (config->fed_peer_count > 0) {
+        LOG_INFO("federation: %u peer(s) as '%s'", (unsigned)config->fed_peer_count, config->fed_label);
+    }
     if (hub_admin_port(hub) != 0) {
         LOG_INFO("admin listener (healthz, metrics) on port %u", hub_admin_port(hub));
     }

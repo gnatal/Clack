@@ -140,6 +140,7 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
     app_prod_b_on_channel_switch(state);
     app_mark_read(state, channel);
     app_request_page(state, DB_PAGE_LATEST, 0);
+    app_channels_on_channel_switch(state);  // Part 16: that channel's documents.
     state->should_scroll_to_bottom = true;
     state->needs_redraw = true;
 }
@@ -188,14 +189,38 @@ static DirChannel *app_store_channel(AppState *state, const NetEvent *evt, bool 
         *out_is_pending = peer == state->pending_dm_user_id;
         return channel;
     }
+    if (evt->data.channel.kind == PROTO_CHANNEL_GROUP_DM) {
+        // Part 16: kept in memory only; the hub re-announces it on connect.
+        if (dir_upsert_group_dm(&state->dir, id, &channel) != ERR_OK) {
+            LOG_WARN("ignoring a group direct-message channel");
+            return NULL;
+        }
+        *out_is_pending = state->pending_group_dm;
+        return channel;
+    }
     StrSlice name = str_from_cstr(evt->data.channel.name);
     if (dir_upsert_channel(&state->dir, id, name, &channel) != ERR_OK) {
         LOG_WARN("channel table full; ignoring a channel");
         return NULL;
     }
+    channel->is_group_dm = false;  // A converted group DM is a private #channel now.
     app_log_store_error(store_upsert_channel(state->store, id, name));
     *out_is_pending = str_equals(name, str_from_cstr(state->pending_channel));
     return channel;
+}
+
+// Part 16 fields of CHANNEL: what the header, browser and documents show.
+static void app_copy_channel_meta(DirChannel *channel, const NetEvent *evt) {
+    channel->is_private = evt->data.channel.visibility == PROTO_VISIBILITY_PRIVATE;
+    channel->is_archived = (evt->data.channel.flags & PROTO_CHANNEL_ARCHIVED) != 0;
+    channel->is_shared = (evt->data.channel.flags & PROTO_CHANNEL_SHARED) != 0;
+    channel->creator_id = evt->data.channel.creator_id;
+    snprintf(channel->topic, sizeof(channel->topic), "%s", evt->data.channel.topic);
+    const char *description = (evt->data.channel.description != NULL) ? evt->data.channel.description : "";
+    snprintf(channel->description, sizeof(channel->description), "%s", description);
+    channel->docs_rev = evt->data.channel.docs_rev;
+    channel->member_epoch = evt->data.channel.member_epoch;
+    channel->crypto_id = evt->data.channel.crypto_id;
 }
 
 static void app_on_channel(AppState *state, const NetEvent *evt) {
@@ -204,6 +229,8 @@ static void app_on_channel(AppState *state, const NetEvent *evt) {
     if (channel == NULL) {
         return;
     }
+    app_copy_channel_meta(channel, evt);
+    app_channels_on_channel(state, channel->id);
     // One backfill at a time per channel: two overlapping syncs could
     // interleave pages with live messages and break id ordering.
     if (channel->sync != CHANNEL_SYNC_IN_FLIGHT) {
@@ -212,6 +239,7 @@ static void app_on_channel(AppState *state, const NetEvent *evt) {
     if (state->active_channel_id == 0 || is_pending) {
         state->pending_channel[0] = '\0';
         state->pending_dm_user_id = 0;
+        state->pending_group_dm = false;
         app_switch_channel(state, evt->data.channel.channel_id);
     }
 }
@@ -352,6 +380,9 @@ static void app_on_server_error(AppState *state, const NetEvent *evt) {
     case ERR_UNKNOWN_EMOJI:
         app_notice(state, "The server does not know that emoji.");
         break;
+    case ERR_ARCHIVED:
+        app_notice(state, "This channel is archived: it is read-only.");
+        break;
     default:
         app_notice(state, "The server refused the request: %s.", err_str(code));
         break;
@@ -409,6 +440,9 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         DirUser *user = dir_find_user(&state->dir, evt->data.user.user_id);
         if (user != NULL) {
             user->is_deactivated = evt->data.user.is_deactivated;
+            user->is_guest = evt->data.user.is_guest;
+            user->is_remote = evt->data.user.is_remote;
+            user->global_id = evt->data.user.global_id;
         }
         app_log_store_error(store_upsert_user(state->store, evt->data.user.user_id, name));
         break;
@@ -418,6 +452,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         dir_add_member(&state->dir, evt->data.member.channel_id, evt->data.member.user_id);
         app_log_store_error(store_add_member(state->store, evt->data.member.channel_id,
                                              evt->data.member.user_id));
+        app_channels_on_member_change(state, evt->data.member.channel_id);
         break;
     case NET_EVT_MESSAGE:      app_on_message(state, evt); break;
     case NET_EVT_E2EE_MESSAGE: app_e2ee_on_message(state, evt); break;
@@ -449,6 +484,14 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_DEVICE_LINK:
         app_account_on_net_event(state, evt);
         break;
+    case NET_EVT_CHANNEL_DIRECTORY:
+    case NET_EVT_CHANNEL_LIST_DONE:
+    case NET_EVT_CHANNEL_REMOVED:
+    case NET_EVT_DOC_OP:
+    case NET_EVT_DOC_SYNC_DONE:
+    case NET_EVT_SIDEBAR_SYNC:
+        app_channels_on_net_event(state, evt);
+        break;
     case NET_EVT_SEND_FAILED:
         if (evt->data.send_failed.client_nonce != 0) {
             mw_fail_pending(&state->window, evt->data.send_failed.client_nonce);
@@ -464,6 +507,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         app_group_on_connection_change(state, false);
         app_prod_on_disconnected(state);
         app_account_on_disconnected(state);
+        app_channels_on_disconnected(state);
         break;
     case NET_EVT_TRANSFER_PROGRESS:
     case NET_EVT_UPLOAD_DONE:
@@ -901,6 +945,9 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
     if (err == ERR_OK) {
         err = app_account_init(state);
     }
+    if (err == ERR_OK) {
+        err = app_channels_init(state);
+    }
     state->needs_redraw = true;
     return err;
 }
@@ -964,6 +1011,7 @@ void app_shutdown(AppState *state) {
     app_auth_shutdown(state);
     app_prod_b_shutdown(state);
     app_account_shutdown(state);
+    app_channels_shutdown(state);
     mw_destroy(&state->thread.window);
     mw_destroy(&state->window);
     dir_destroy(&state->dir);

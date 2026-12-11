@@ -67,6 +67,9 @@ void sdb_read_user_profile(sqlite3_stmt *stmt, SdbUser *user) {
     user->profile_extras = (extras != NULL && extras_len > 0) ? bytes_make(extras, (size_t)extras_len)
                                                               : bytes_make(NULL, 0);
     user->is_deactivated = sqlite3_column_type(stmt, 16) != SQLITE_NULL;
+    user->guest_kind = (uint8_t)(sqlite3_column_int(stmt, 17) & 0xFF);  // Part 16; validated by the hub.
+    sqlite3_int64 remote = sqlite3_column_int64(stmt, 18);
+    user->remote_global_id = (remote > 0) ? (uint64_t)remote : 0u;
 }
 
 ErrCode sdb_set_user_e2ee_key(ServerDb *db, uint64_t user_id, const E2eePublicBundle *bundle) {

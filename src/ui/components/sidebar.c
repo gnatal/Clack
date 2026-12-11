@@ -5,6 +5,7 @@
 #include "ui/clay_util.h"
 #include "ui/components/account_views.h"
 #include "ui/components/avatar.h"
+#include "ui/components/channel_views.h"
 #include "ui/components/side_panel.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
@@ -61,8 +62,10 @@ static void sidebar_badge(uint32_t unread, Arena *frame) {
 static void sidebar_row_label(const AppState *state, const DirChannel *channel, bool is_active,
                               bool is_strong, Clay_Color row_color, Arena *frame) {
     const DirUser *peer = ui_dm_peer(state, channel);
-    StrSlice label = (channel->dm_peer_id == 0) ? ui_frame_format(frame, "# %s", channel->name)
-                                                : ui_channel_title(state, channel, frame);
+    StrSlice label = ui_channel_title(state, channel, frame);
+    if (channel->dm_peer_id == 0 && !channel->is_group_dm) {
+        label = ui_frame_format(frame, "%s %s", channel->is_private ? "[p]" : "#", channel->name);
+    }
     if (peer != NULL) {
         side_panel_avatar(state, peer, row_color, frame);
     }
@@ -113,21 +116,94 @@ static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *fr
     }
 }
 
-// Rows of one kind (channels or DMs), in Directory order. DIR_MAX_CHANNELS
-// (256) bounds the loop and the uint32 index.
-// With "All Unreads" on, only channels with unread messages (and the open
-// one, so it does not vanish while it is being read) are listed.
-static bool sidebar_row_is_listed(const AppState *state, const DirChannel *channel) {
-    return !state->prod.is_unreads_filter || channel->unread_count > 0 ||
-           channel->id == state->active_channel_id;
+// Part 16: the per-frame facts sidebar_build_view groups and sorts.
+// Message ids grow with time on the hub, so the newest id stands in for
+// "recent activity".
+static SidebarChannelInfo *sidebar_infos(const AppState *state, Arena *frame) {
+    size_t count = state->dir.channel_count;
+    SidebarChannelInfo *infos = arena_alloc_array(frame, (count > 0) ? count : 1u, sizeof(SidebarChannelInfo),
+                                                  _Alignof(SidebarChannelInfo));
+    if (infos == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const DirChannel *channel = &state->dir.channels[i];
+        infos[i] = (SidebarChannelInfo){
+            .id = channel->id,
+            .label = ui_channel_title(state, channel, frame),
+            .is_direct = channel->dm_peer_id != 0 || channel->is_group_dm,
+            .has_unread = channel->unread_count > 0 || channel->mention_count > 0,
+            .is_active = channel->id == state->active_channel_id,
+            .last_activity_ms = (channel->last_message_id > (uint64_t)INT64_MAX) ? INT64_MAX
+                                                                                : (int64_t)channel->last_message_id,
+        };
+    }
+    return infos;
 }
 
-static void sidebar_rows(const AppState *state, bool is_dm, Arena *frame) {
-    for (uint32_t i = 0; i < (uint32_t)state->dir.channel_count; i++) {
-        const DirChannel *channel = &state->dir.channels[i];
-        if ((channel->dm_peer_id != 0) == is_dm && sidebar_row_is_listed(state, channel)) {
-            sidebar_channel_row(state, i, frame);
+// Group headers toggle collapse: param = kind << 8 | section index.
+static uint32_t sidebar_group_param(const SidebarLayout *layout, const SidebarGroup *group) {
+    uint32_t section_index = 0;
+    for (uint32_t i = 0; i < layout->section_count; i++) {
+        if (layout->sections[i].id == group->section_id) {
+            section_index = i;
         }
+    }
+    return ((uint32_t)group->kind << 8) | section_index;
+}
+
+static void sidebar_group_header(const AppState *state, const SidebarLayout *layout, const SidebarGroup *group,
+                                 Arena *frame) {
+    Clay_ElementId id = CLAY_IDI(CHANNEL_ACTION_ID,
+                                 channel_action_index(CH_ACT_GROUP_TOGGLE, sidebar_group_param(layout, group)));
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+        CLAY({.id = id,
+              .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .padding = {THEME_PAD_M, THEME_PAD_S, 8, 4}},
+              .backgroundColor = Clay_PointerOver(id) ? THEME_ROW_HOVER : THEME_SIDEBAR,
+              .cornerRadius = CLAY_CORNER_RADIUS(4)}) {
+            sidebar_small_text(ui_frame_format(frame, "%s %s", group->is_collapsed ? ">" : "v", group->title),
+                               THEME_TEXT_DIM);
+        }
+        // Guests create nothing: no "+" for channels.
+        if (group->kind == SIDEBAR_GROUP_CHANNELS && !app_is_guest(state)) {
+            side_panel_plus_button(SIDEBAR_NEW_CHANNEL_ID);
+        } else if (group->kind == SIDEBAR_GROUP_DIRECT) {
+            side_panel_plus_button(SIDEBAR_NEW_DM_ID);
+        }
+    }
+}
+
+static void sidebar_groups(const AppState *state, Arena *frame) {
+    if (state->chan == NULL) {
+        return;
+    }
+    SidebarChannelInfo *infos = sidebar_infos(state, frame);
+    SidebarLayout *layout = arena_alloc(frame, sizeof(SidebarLayout), _Alignof(SidebarLayout));
+    SidebarView *view = arena_alloc(frame, sizeof(SidebarView), _Alignof(SidebarView));
+    if (infos == NULL || layout == NULL || view == NULL) {
+        return;
+    }
+    *layout = state->chan->layout;
+    layout->is_unreads_only = layout->is_unreads_only || state->prod.is_unreads_filter;  // Part 14A's toggle too.
+    sidebar_build_view(layout, infos, state->dir.channel_count, view);
+    for (uint32_t g = 0; g < view->group_count; g++) {
+        const SidebarGroup *group = &view->groups[g];
+        sidebar_group_header(state, layout, group, frame);
+        for (uint32_t r = 0; r < group->count && !group->is_collapsed; r++) {
+            sidebar_channel_row(state, view->rows[group->first + r], frame);
+        }
+    }
+}
+
+// Part 16: Browse (public channels), a group DM, and the sections dialog.
+static void sidebar_part16_controls(const AppState *state) {
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .padding = {THEME_PAD_S, THEME_PAD_S, 6, 2},
+                     .childGap = 4}}) {
+        if (!app_is_guest(state)) {
+            channel_action_button(CH_ACT_BROWSE_OPEN, 0, "Browse", false);
+            channel_action_button(CH_ACT_GROUP_DM_OPEN, 0, "Group DM", false);
+        }
+        channel_action_button(CH_ACT_SECTIONS_OPEN, 0, "Sections", false);
     }
 }
 
@@ -192,10 +268,8 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
         if (state->prod.is_unreads_filter && app_unread_total(state) == 0) {
             sidebar_hint(str_from_cstr("You're all caught up."));
         }
-        side_panel_section_title(str_from_cstr("CHANNELS"), SIDEBAR_NEW_CHANNEL_ID);
-        sidebar_rows(state, false, frame);
-        side_panel_section_title(str_from_cstr("DIRECT MESSAGES"), SIDEBAR_NEW_DM_ID);
-        sidebar_rows(state, true, frame);
+        sidebar_part16_controls(state);
+        sidebar_groups(state, frame);
         if (!sidebar_has_dms(state)) {
             sidebar_hint(str_from_cstr("Click someone in the member list, or +, to message them."));
         }

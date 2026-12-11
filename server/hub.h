@@ -23,6 +23,23 @@
 #define HUB_MAX_PATH_BYTES         1024u
 #define HUB_DEFAULT_WORKSPACE_NAME "Clack"
 
+// Part 16: hub-to-hub federation. Each peer is another hub whose operator
+// exchanged identity keys with ours; one channel (same name on both hubs)
+// is shared with it. Remote people appear here as "name@label".
+#define HUB_MAX_FED_PEERS      4u
+#define HUB_MAX_FED_HOST_BYTES 64u
+
+typedef struct {
+    char label[PROTO_MAX_PEER_LABEL_BYTES + 1];  // Theirs: [a-z0-9-], unique per hub.
+    // Numeric IPv4/IPv6 address to dial (no DNS: the hub thread never
+    // blocks). Empty: they dial us. Native TLS is not used on these links:
+    // the signed handshake authenticates both hubs and encrypts.
+    char host[HUB_MAX_FED_HOST_BYTES];
+    uint16_t port;
+    uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES];  // Their pinned hub key.
+    char channel[PROTO_MAX_NAME_BYTES + 1];       // The shared channel.
+} HubFedPeer;
+
 // Settings that may change while the hub runs (SIGHUP, Part 13). Everything
 // is owned (no borrowed pointers), so a reload can hand over a fresh copy.
 typedef struct {
@@ -69,6 +86,11 @@ typedef struct {
     const char *seg_dir;        // NULL -> "<db>-segments" or "<blob_dir>/segments".
     uint64_t max_segment_bytes; // 0 = 16 MiB per segment file.
     uint64_t user_byte_quota;   // 0 = 100 MiB per user (messages + blobs).
+    // Part 16: federation (none when fed_peer_count is 0). fed_label is our
+    // own label as peers know us.
+    char fed_label[PROTO_MAX_PEER_LABEL_BYTES + 1];
+    HubFedPeer fed_peers[HUB_MAX_FED_PEERS];
+    uint32_t fed_peer_count;
 } HubConfig;
 
 typedef struct Hub Hub;
@@ -95,6 +117,10 @@ ErrCode hub_apply_live_settings(Hub *hub, const HubLiveSettings *settings);
 uint16_t hub_admin_port(const Hub *hub);
 bool hub_uses_tls(const Hub *hub);
 void hub_identity_fingerprint(const Hub *hub, char out[AUTH_FINGERPRINT_CHARS]);
+// Part 16: the hub's public identity key (what federation peers pin).
+void hub_identity_public(const Hub *hub, uint8_t out[AUTH_IDENTITY_PUBLIC_BYTES]);
+// Part 16: true once the federation link to peer `index` is up (both hellos).
+bool hub_fed_is_linked(const Hub *hub, uint32_t index);
 // The first start of an invite-only hub with no accounts: creates a single-
 // use, 7-day invite and returns its code once (*out_created). Later calls,
 // or once accounts exist, create nothing.

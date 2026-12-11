@@ -68,3 +68,13 @@ register_per_sec = 2
 [log]
 # debug | info | warn | error
 level = "info"
+
+# Part 16: share a channel with another self-hosted hub (optional).
+# Each operator pins the other's identity key: the 64 hex digits clack_server
+# logs at startup as "hub identity key". Exactly one side dials (fill in
+# host and port); the other leaves host empty and accepts. Hosts must be
+# numeric addresses. Remote people appear here as "name@label".
+# Restart to apply (SIGHUP does not reload this section).
+#[federation]
+#label = "acme"
+#peers = "globex,203.0.113.7,7200,<their 64-hex identity key>,shared-eng"

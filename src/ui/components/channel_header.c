@@ -3,6 +3,7 @@
 #include "ui/clay_util.h"
 #include "ui/components/account_views.h"
 #include "ui/components/avatar.h"
+#include "ui/components/channel_views.h"
 #include "ui/rich_view.h"
 #include "ui/theme.h"
 #include "ui/view.h"
@@ -66,11 +67,19 @@ static void channel_header_title(const AppState *state, const DirChannel *channe
     size_t first = 0;
     size_t members = dir_channel_members(&state->dir, channel->id, &first);
     CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 1}}) {
-        rich_view_inline(state, ui_frame_format(frame, "# %s", channel->name), FONT_ID_BOLD,
-                         THEME_TEXT, frame);
+        // Part 16: private channels say so (a lock is text here: no icon font glyph).
+        rich_view_inline(state,
+                         ui_frame_format(frame, "%s %s%s", channel->is_private ? "[private]" : "#", channel->name,
+                                         channel->is_archived ? "  (archived: read-only)" : ""),
+                         FONT_ID_BOLD, THEME_TEXT, frame);
         // Part 10: every #channel is end-to-end encrypted with Sender Keys.
-        channel_header_small(ui_frame_format(frame, "%zu member%s  -  end-to-end encrypted", members,
-                                             (members == 1) ? "" : "s"));
+        if (channel->topic[0] != '\0') {
+            rich_view_inline(state, ui_frame_format(frame, "%zu  -  %s", members, channel->topic), FONT_ID_SMALL,
+                             THEME_TEXT_DIM, frame);
+        } else {
+            channel_header_small(ui_frame_format(frame, "%zu member%s  -  end-to-end encrypted", members,
+                                                 (members == 1) ? "" : "s"));
+        }
     }
 }
 
@@ -138,7 +147,7 @@ void channel_header_layout(const AppState *state, Arena *frame) {
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                          .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
               .clip = {.horizontal = true}}) {
-            if (channel != NULL && channel->dm_peer_id != 0) {
+            if (channel != NULL && (channel->dm_peer_id != 0 || channel->is_group_dm)) {
                 channel_header_dm_title(state, channel, frame);
             } else if (channel != NULL) {
                 channel_header_title(state, channel, frame);
@@ -164,12 +173,16 @@ void channel_header_layout(const AppState *state, Arena *frame) {
                 channel_header_button(CHANNEL_HEADER_SEARCH_ID, "Search", false);
             }
             if (channel != NULL) {
+                channel_header_part16_buttons(state, channel);  // Star, Details, Docs.
                 channel_header_pins_button(state, channel, frame);
                 account_header_notify_button(state, channel);  // Part 15: per-channel level, mute.
             }
             if (channel != NULL && channel->dm_peer_id == 0) {
                 channel_header_button(CHANNEL_HEADER_MEMBERS_ID, "Members", false);
-                channel_header_invite_button();  // DMs stay between two people.
+            }
+            // DMs stay between two people; group DMs are fixed; guests invite nobody.
+            if (channel != NULL && channel->dm_peer_id == 0 && !channel->is_group_dm && !app_is_guest(state)) {
+                channel_header_invite_button();
             }
         }
     }

@@ -29,7 +29,7 @@ static bool hub_is_default_channel(const HubChannel *channel) {
 
 // Removes the membership in the database and memory, stops live delivery to
 // the user's connections, and tells the remaining members and the user.
-static ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_index, uint64_t by_user_id) {
+ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_index, uint64_t by_user_id) {
     HubChannel *channel = &hub->channels[channel_index];
     HubUser *user = &hub->users[user_index];
     ErrCode err = sdb_remove_member(hub->db, channel->id, user->id);
@@ -39,7 +39,7 @@ static ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_i
     if (err != ERR_OK) {
         return err;
     }
-    hub_bit_set(user->channel_bits, (uint32_t)channel_index, false);
+    hub_set_membership(hub, channel_index, user_index, false);
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         HubConn *conn = hub->conns[i];
         if (conn->user_index == user_index) {
@@ -54,15 +54,21 @@ static ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_i
     hub_send_to_members(hub, channel_index, &left);  // The remaining members.
     hub_send_to_user(hub, user_index, &left);        // And the one who is gone.
     LOG_INFO("user %llu left channel %llu", (unsigned long long)user->id, (unsigned long long)channel->id);
-    return ERR_OK;
+    if (channel->is_shared && !user->is_remote) {
+        hub_fed_on_member(hub, channel_index, user_index, false);  // Part 16: their hub stops relaying.
+    }
+    // Part 16: documents written from now on need a key the departed member
+    // never saw.
+    return hub_note_departure(hub, channel_index);
 }
 
 // The #channel the connection's user may change membership in, or -1 (an
-// error has been sent). Unknown, not-a-member, DM and #general look alike.
+// error has been sent). Unknown, not-a-member, DM, group DM (Part 16: a
+// fixed set; convert it to change members) and #general look alike.
 static int32_t hub_changeable_channel(Hub *hub, HubConn *conn, uint64_t channel_id) {
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
     if (ch < 0 || !hub_is_member(hub, conn->user_index, ch) || hub->channels[ch].is_dm ||
-        hub_is_default_channel(&hub->channels[ch])) {
+        hub->channels[ch].is_group_dm || hub_is_default_channel(&hub->channels[ch])) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return -1;
     }
@@ -133,6 +139,11 @@ ErrCode hub_handle_send_sender_key(Hub *hub, HubConn *conn, const Packet *p) {
     }
     ByteSlice ct = p->data.send_sender_key.ciphertext;
     uint32_t epoch = p->data.send_sender_key.epoch;
+    if (hub->users[recipient].is_remote) {
+        // Part 16: their hub keeps the mailbox and delivers it.
+        hub_fed_on_sender_key(hub, ch, conn->user_index, recipient, epoch, ct);
+        return ERR_OK;
+    }
     ErrCode err = sdb_put_sender_key(hub->db, channel_id, sender->id, hub->users[recipient].id, epoch, ct,
                                      hub_wall_clock_ms(), HUB_SENDER_KEY_KEEP_EPOCHS);
     if (err != ERR_OK) {

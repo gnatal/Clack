@@ -39,6 +39,29 @@ static bool app_group_is_group(const DirChannel *channel) {
 }
 
 // ===========================================================================
+// Part 16: what E2EE binds. Shared (federated) channels exist on two hubs
+// under different local ids, so their ciphertext binds the channel's
+// crypto_id and everyone's global id instead; storage and lookups keep the
+// local ids.
+// ===========================================================================
+
+static uint64_t app_group_bind_channel(const DirChannel *channel) {
+    if (channel != NULL && channel->is_shared && channel->crypto_id != 0) {
+        return channel->crypto_id;
+    }
+    return (channel != NULL) ? channel->id : 0u;
+}
+
+// 0 when a shared channel's member has no global id yet (refused upstream).
+static uint64_t app_group_bind_user(const AppState *state, const DirChannel *channel, uint64_t user_id) {
+    if (channel == NULL || !channel->is_shared || channel->crypto_id == 0) {
+        return user_id;
+    }
+    const DirUser *user = dir_find_user(&state->dir, user_id);
+    return (user != NULL) ? user->global_id : 0u;
+}
+
+// ===========================================================================
 // Receiver chains
 // ===========================================================================
 
@@ -256,8 +279,14 @@ static ErrCode app_group_send_key_to(AppState *state, const AppOwnSenderKey *own
                                      const E2eePublicBundle *recipient_key) {
     uint8_t sealed[SK_DIST_SEALED_BYTES];
     size_t sealed_len = 0;
-    ErrCode err = sk_dist_seal(&state->e2ee.identity, state->self_user_id, recipient_key, recipient_id,
-                               own->channel_id, &own->chain, sealed, sizeof(sealed), &sealed_len);
+    const DirChannel *channel = dir_find_channel(&state->dir, own->channel_id);
+    uint64_t bind_self = app_group_bind_user(state, channel, state->self_user_id);
+    uint64_t bind_recipient = app_group_bind_user(state, channel, recipient_id);
+    ErrCode err = ERR_NOT_FOUND;
+    if (bind_self != 0 && bind_recipient != 0) {
+        err = sk_dist_seal(&state->e2ee.identity, bind_self, recipient_key, bind_recipient,
+                           (channel != NULL) ? app_group_bind_channel(channel) : own->channel_id, &own->chain, sealed, sizeof(sealed), &sealed_len);
+    }
     NetCommand cmd = {0};
     if (err == ERR_OK) {
         err = net_command_make_send_sender_key(own->channel_id, recipient_id, own->chain.epoch,
@@ -357,7 +386,11 @@ static ErrCode app_group_seal_payload_v2(AppState *state, const DirChannel *chan
     if (err != ERR_OK) {
         return err;
     }
-    return sk_group_seal_v2(&state->e2ee.identity, &own->chain, channel->id, state->self_user_id,
+    uint64_t bind_self = app_group_bind_user(state, channel, state->self_user_id);
+    if (bind_self == 0) {
+        return ERR_NOT_FOUND;
+    }
+    return sk_group_seal_v2(&state->e2ee.identity, &own->chain, app_group_bind_channel(channel), bind_self,
                             (msg_id != 0u) ? msg_id : 1u, app_group_clock_ms(), kind,
                             target_message_id, inner, out, cap, out_len);
 }
@@ -467,6 +500,31 @@ static ErrCode app_group_author_bundle(const AppState *state, uint64_t author_id
     return ERR_OK;
 }
 
+// Opens with the receiver rebound to the ids the ciphertext binds; the
+// advanced chain is kept under the local ids.
+static ErrCode app_group_open_bound(const AppState *state, const DirChannel *channel, AppGroupReceiver *receiver,
+                                    uint64_t author_id, const E2eePublicBundle *bundle, E2eeMsgKind kind,
+                                    uint64_t target_message_id, ByteSlice envelope, uint8_t *plain,
+                                    size_t plain_cap, size_t *out_len) {
+    uint64_t bind_channel = app_group_bind_channel(channel);
+    uint64_t bind_author = app_group_bind_user(state, channel, author_id);
+    if (bind_author == 0) {
+        return ERR_NOT_FOUND;
+    }
+    SkReceiver bound = receiver->rx;
+    bound.channel_id = bind_channel;
+    bound.sender_id = bind_author;
+    ErrCode err = sk_group_open_v2(bundle, &bound, bind_channel, bind_author, kind, target_message_id, envelope,
+                                   app_group_clock_ms(), plain, plain_cap, out_len);
+    if (err == ERR_OK) {
+        bound.channel_id = receiver->rx.channel_id;
+        bound.sender_id = receiver->rx.sender_id;
+        receiver->rx = bound;
+    }
+    crypto_wipe(&bound, sizeof(bound));
+    return err;
+}
+
 ErrCode app_group_open_ex(AppState *state, const DirChannel *channel, uint64_t author_id,
                           ProtoMsgKind msg_kind, uint64_t target_message_id, ByteSlice envelope,
                           uint8_t *plain, size_t plain_cap, size_t *out_len, const char **out_fallback) {
@@ -489,8 +547,8 @@ ErrCode app_group_open_ex(AppState *state, const DirChannel *channel, uint64_t a
                  (unsigned long long)author_id, (unsigned)epoch);
         return ERR_NOT_FOUND;
     }
-    err = sk_group_open_v2(bundle, &receiver->rx, channel->id, author_id, (E2eeMsgKind)msg_kind,
-                           target_message_id, envelope, app_group_clock_ms(), plain, plain_cap, out_len);
+    err = app_group_open_bound(state, channel, receiver, author_id, bundle, (E2eeMsgKind)msg_kind,
+                               target_message_id, envelope, plain, plain_cap, out_len);
     if (err != ERR_OK) {
         LOG_WARN("group message rejected (epoch %08x iteration %u): %s", (unsigned)epoch, (unsigned)iteration,
                  err_str(err));
@@ -514,9 +572,17 @@ void app_group_on_sender_key(AppState *state, const NetEvent *evt) {
     if (app_group_find_receiver(state, channel_id, sender_id, evt->data.sender_key.epoch) != NULL) {
         return;  // Already installed (re-sent at bootstrap).
     }
+    const DirChannel *channel = dir_find_channel(&state->dir, channel_id);
+    uint64_t bind_self = app_group_bind_user(state, channel, state->self_user_id);
+    uint64_t bind_sender = app_group_bind_user(state, channel, sender_id);
+    if (bind_self == 0 || bind_sender == 0) {
+        LOG_WARN("ignoring a shared-channel sender key from someone without a global id");
+        return;
+    }
     SkChain chain = {0};
-    ErrCode err = sk_dist_open(&state->e2ee.identity, state->self_user_id, sender_key, sender_id,
-                               channel_id, evt->data.sender_key.epoch,
+    ErrCode err = sk_dist_open(&state->e2ee.identity, bind_self, sender_key, bind_sender,
+                               (channel != NULL) ? app_group_bind_channel(channel) : channel_id,
+                               evt->data.sender_key.epoch,
                                bytes_make(evt->data.sender_key.ciphertext, evt->data.sender_key.ciphertext_len),
                                &chain);
     if (err == ERR_OK) {
