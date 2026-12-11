@@ -8,7 +8,7 @@
 
 ## Completed Foundation (Parts 1–10, Protocol v10)
 
-Everything below is already built, tested under ASan/UBSan, and forms the baseline for Parts 11–21:
+Everything below is already built, tested under ASan/UBSan, and forms the baseline for Parts 11–22:
 
 - **Core & Performance (Parts 1, 7, 8):** C11 strict builds (`-Wall -Wextra -Werror -Wshadow -Wconversion -Wswitch`), 3-tier Arena allocators, fixed 24-byte binary framing over `TCP_NODELAY` socket ring buffers, event-driven `SDL_WaitEventTimeout(-1)` idle loop (`0.0%` idle CPU), unified GPU glyph/emoji atlas with `SDL_RenderGeometry` batching, optimistic local send (`PACKET_MESSAGE_ACK`), and server append-only `mmap` segment logs with CRC32 crash recovery.
 - **Messaging, Media & Calls (Parts 2, 3, 4, 6):** Named channels, 1:1 DMs & self-DM, online/offline presence, unread counts, offline backfill, 25 MB image/audio/video/file attachments with inline playback and full-screen viewer, Unicode color emoji (ZWJ, skin tones, flags), custom animated emotes, emoji picker, `:shortcode:` autocomplete, reactions, and encrypted 1:1 Opus/VP8 voice & video calls with NLMS echo cancellation and Relay-Only IP privacy.
@@ -28,11 +28,12 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 | **1. Messaging productivity** (pins, Later, reminders, scheduled, forward, quote, permalinks, unreads, typing, read receipts, snippets, translation) | **Part 14** | `protocol_v13` |
 | **2. Mentions & notifications + 4. Users, presence & profiles** (`@mentions`, OS notifications, tray, DND, away, rich status/profile, 2FA, multi-device E2EE) | **Part 15** | `protocol_v14` |
 | **3. Channels & workspace structure** (public/private, browser, topic, rename/archive, group DMs, sidebar sections, bookmarks, canvases, lists, federation, guests) | **Part 16** | `protocol_v15` |
-| **5. Search + 6. Files & media + 8. Navigation & keyboard** (`Cmd+K`, multi-window, search filters, multi-file, paste image, voice/video clips, PDF, GIF, resumable uploads) | **Part 17** | `protocol_v16` |
-| **7. Calls (Huddles)** (group huddles, drop-in channels, screen share + annotation, huddle thread, recording, blur, local captions, default devices, calendar) | **Part 18** | `protocol_v17` |
-| **9. Integrations, bots & automation** (slash commands, webhooks, bots, Socket Mode, Block Kit, polls, Workflow Builder, apps, `clack-import`, opt-in local AI) | **Part 19** | `protocol_v18` |
-| **10. Administration, moderation & compliance** (roles, Admin Console UI, retention/GC, audit logs, export, moderation, SSO/SCIM, EKM, legal hold) | **Part 20** | `protocol_v19` |
-| **11. Release polish, performance & companions** (`< 10 MB` heap, Win/Linux keychain & builds, signed installers, auto-update, screen readers, i18n, mobile/web path) | **Part 21** | v19+ |
+| **11. Cross-platform desktop support** (Linux & Windows client/server builds, Win32/libsecret keychains, Windows toasts/tray/idle, HiDPI/fonts, GitHub Actions CI matrix, packages) | **Part 17** | v15 (client & build) |
+| **5. Search + 6. Files & media + 8. Navigation & keyboard** (`Cmd+K`, multi-window, search filters, multi-file, paste image, voice/video clips, PDF, GIF, resumable uploads) | **Part 18** | `protocol_v16` |
+| **7. Calls (Huddles)** (group huddles, drop-in channels, screen share + annotation, huddle thread, recording, blur, local captions, default devices, calendar) | **Part 19** | `protocol_v17` |
+| **9. Integrations, bots & automation** (slash commands, webhooks, bots, Socket Mode, Block Kit, polls, Workflow Builder, apps, `clack-import`, opt-in local AI) | **Part 20** | `protocol_v18` |
+| **10. Administration, moderation & compliance** (roles, Admin Console UI, retention/GC, audit logs, export, moderation, SSO/SCIM, EKM, legal hold) | **Part 21** | `protocol_v19` |
+| **11. Release polish, performance & companions** (`< 10 MB` heap, signed installers, auto-update, screen readers, i18n, mobile/web path) | **Part 22** | v19+ |
 
 > **Execution Rule (from `claude.md`):** Complete one Part at a time. Every Part that modifies wire packets ships with a `documentation/protocol_vN.md`, preserves zero-knowledge E2EE invariants, and passes `ctest --preset debug` under `-Wall -Wextra -Werror -Wshadow -Wconversion -Wswitch -fsanitize=address,undefined`.
 
@@ -294,7 +295,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 #### Implementation Notes
 - **Mention hints rejected:** no per-recipient `mention_hint` on the wire; every client decides after decryption (`documentation/notifications.md`), so the hub never learns who was mentioned.
-- **Banners** use `osascript` (macOS) / `notify-send` (Linux) via `posix_spawnp` with an argv array instead of a `UNUserNotificationCenter` bridge (which needs a signed app bundle); the Dock badge uses the Objective-C runtime. Windows toasts arrive with the Windows build (Part 21).
+- **Banners** use `osascript` (macOS) / `notify-send` (Linux) via `posix_spawnp` with an argv array instead of a `UNUserNotificationCenter` bridge (which needs a signed app bundle); the Dock badge uses the Objective-C runtime. Windows toasts arrive with the Windows build (Part 17).
 - **Multi-device** shares one identity per account (SAS pairing with a commitment, or a 160-bit recovery-key backup); each device seals its Sender Key epochs to its own user id so the account's other devices can read group channels.
 - **Deferred:** accent highlighting of mentions inside the feed and clickable `#channel` links in rendered messages (the composer autocompletes them; Activity entries jump to the message), the interactive drag/zoom avatar cropper (avatars are still center-cropped), Activity entries for thread replies and reactions, and jump-to-message from a banner click.
 
@@ -365,11 +366,53 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
   - remote identity rotations propagate on the next link-up or join.
 
 #### Next Steps
-- Complete keyboard-first navigation, power search, and full media/files parity in Part 17.
+- Deliver full Linux & Windows desktop support, OS keychain parity, and cross-platform CI in Part 17.
 
 ---
 
-### Part 17: Quick Switcher (`Cmd+K`), Multi-Window, Power Search & Rich Media/Files
+### Part 17: Linux & Windows Desktop Support, OS Keychain & Cross-Platform CI
+
+#### Goals
+- Make Clack a true cross-platform desktop client right away so teams on **Linux** (Wayland & X11) and **Windows** (x86_64, D3D11) can build, install, and daily-drive Clack alongside macOS.
+- Replace the in-memory keychain fallback on Linux and Windows with native OS secret stores, wire up Windows desktop notifications, tray/idle detection, and deep links, and lock in a 3-OS GitHub Actions CI matrix.
+
+#### Protocol & Data Model
+- No wire protocol changes (`PROTO_VERSION` remains `15`).
+
+#### Tests
+- **Unit (`test_keychain`, `test_platform_paths`, `test_os_notify`):** Round-trip save/load/delete on **Windows Credential Manager** (`CredWriteW` / `CredReadW` / `CredDeleteW`) and **Linux Secret Service** (`libsecret`), OS app-data/config path resolution, and notification argument sanitization without shell invocation.
+- **Cross-Platform CI Matrix:** Automated GitHub Actions workflow building `clack` and `clack_server` and running `ctest` on **macOS** (arm64), **Linux** (x86_64/arm64, Wayland & X11), and **Windows** (x86_64, MSVC/MinGW + D3D11).
+- **Smoke:** Verify cold launch, sign-in, E2EE channel messaging, VS Code theme import, HiDPI fractional scaling, native file dialog, and notifications on Linux and Windows.
+
+#### Tasks
+1. **Portable C11 & Win32 / POSIX Abstraction Audit:**
+   - Replace remaining POSIX-only calls in `src/` and `server/` (sockets `Winsock2` / `WSAPoll`, `mmap` / `MapViewOfFile`, `gmtime_r` / `gmtime_s`, `pread` / `OVERLAPPED`, `SIGHUP`, file permissions) behind clean, minimal platform wrappers in `src/platform/` and `src/core/`.
+   - Add `CMakePresets.json` presets for Linux (`linux-debug`, `linux-release`) and Windows (`windows-debug`, `windows-release`, vcpkg/MSYS2 dependency instructions).
+2. **Cross-Platform OS Keychain Parity:**
+   - Implement **Windows Credential Manager** (`src/crypto/keychain_win32.c`) and **Linux Secret Service / `libsecret`** (`src/crypto/keychain_linux.c`) alongside macOS Keychain so session tokens and encrypted SQLite VFS keys persist securely across restarts on all three OSes.
+3. **Linux & Windows Desktop Integration (`src/platform/`):**
+   - **Notifications & Tray:** Windows WinRT / Shell Toast notifications and system tray icon (`Shell_NotifyIconW`); Linux `libnotify` / `notify-send` + StatusNotifierItem tray; Windows `GetLastInputInfo` and Linux X11/Wayland idle-time hooks for automatic Away.
+   - **Fonts, Emoji & HiDPI:** Verify system UI font + color emoji fallback discovery on Linux (`fontconfig` / Noto Color Emoji) and Windows (`Segoe UI` / `Segoe UI Emoji`), plus fractional HiDPI scaling and native SDL3 file dialogs.
+   - **Deep Links:** Register `clack://` URL scheme via Linux `.desktop` file and Windows Registry installer hook.
+4. **GitHub Actions CI & Initial Release Artifacts:**
+   - Add `.github/workflows/ci.yml` running strict builds (`-Wall -Wextra -Werror` / `/W4 /WX`) and `ctest` on macOS, Linux, and Windows.
+   - Produce automated release artifacts: macOS `.dmg`, Linux `.AppImage` / `.deb`, and Windows portable `.zip` / installer, plus update `README.md` with Linux (`apt`/`pacman`) and Windows build & install instructions.
+
+#### Knowledge Documentation
+- `documentation/building_cross_platform.md`: Dependency setup, presets, and platform abstraction boundaries for macOS, Linux, and Windows.
+
+#### Security Risks Assessment
+- **Command Injection in Desktop Notifications / URL Openers:** Passing untrusted message text or `clack://` links through a shell on Linux or Windows.
+  - *Mitigation:* Never invoke `sh -c` or `cmd.exe /c`; use `posix_spawnp` / `CreateProcessW` with explicit argument vectors or direct Win32/D-Bus APIs, and validate `clack://` URLs with the strict parser before dispatch.
+- **Credential Exposure on Headless Linux:** Secret Service daemon unavailable in minimal window managers.
+  - *Mitigation:* Detect missing Secret Service cleanly, warn the user, and fall back to memory-only sessions (`--no-keychain` behavior) — never write plaintext tokens or DB keys to disk.
+
+#### Next Steps
+- Complete keyboard-first navigation, power search, and full media/files parity in Part 18.
+
+---
+
+### Part 18: Quick Switcher (`Cmd+K`), Multi-Window, Power Search & Rich Media/Files
 
 #### Goals
 - Deliver Slack's keyboard speed (`Cmd/Ctrl+K`, history back/forward, shortcut sheet, pop-out windows), full structured Search (`from:`, `in:`, `before:`, `after:`, `has:`), and complete Files & Media parity (multi-file messages, clipboard paste, voice/video clips, PDF preview, GIF search, resumable uploads, cache eviction).
@@ -382,7 +425,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 #### Tests
 - **Unit (`test_search_query`, `test_quick_switcher`, `test_resumable_blob`, `test_cache_lru`):** Search modifier parser (`from:@alice in:#dev after:2026-01-01 has:file`), fuzzy scorer for `Cmd+K`, resumable upload chunk recovery, and disk LRU cache eviction.
-- **Integration (`test_part17`):** Multi-file E2EE message upload/download, mid-upload disconnect & resume from offset, full-history backfill into encrypted FTS5, and multi-window state sync.
+- **Integration (`test_part18`):** Multi-file E2EE message upload/download, mid-upload disconnect & resume from offset, full-history backfill into encrypted FTS5, and multi-window state sync.
 
 #### Tasks
 1. **Full `Cmd/Ctrl+K` Quick Switcher & Navigation:**
@@ -414,13 +457,13 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
   - *Mitigation:* Hub verifies full SHA-256 across all resumed chunks before committing to `blob_store` and binds chunk encryption keys to the E2EE envelope.
 
 #### Next Steps
-- Upgrade real-time calls from 1:1 to full Slack-style group Huddles with screen sharing in Part 18.
+- Upgrade real-time calls from 1:1 to full Slack-style group Huddles with screen sharing in Part 19.
 
 ---
 
 ## Phase 8: Real-Time Collaboration & Extensibility
 
-### Part 18: Group Huddles, Screen Sharing & Call Polish
+### Part 19: Group Huddles, Screen Sharing & Call Polish
 
 #### Goals
 - Upgrade Part 6's encrypted 1:1 calls into full **Slack-style Group Huddles** (3+ participants, drop-in always-joinable channel rooms), **Screen Sharing with live annotation**, **Huddle threads**, **Default device preferences**, **Local recording**, **Background blur**, **Optional on-device live captions**, and **Calendar meeting links**.
@@ -433,7 +476,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 #### Tests
 - **Unit (`test_group_media_crypto`, `test_screen_annotate`, `test_jitter`):** Group media key rotation on join/leave, multi-stream jitter buffers, and annotation vector serialization.
-- **Integration (`test_part17`):** 6-participant encrypted huddle over hub SFU relay with active-speaker switching, participant drop/rejoin key rotation, and screen-share track handoff under simulated 5% packet loss.
+- **Integration (`test_part19`):** 6-participant encrypted huddle over hub SFU relay with active-speaker switching, participant drop/rejoin key rotation, and screen-share track handoff under simulated 5% packet loss.
 
 #### Tasks
 1. **Group Calls & Drop-In Channel Huddles:**
@@ -463,11 +506,11 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
   - *Mitigation:* Enforce per-sender bitrate/packet-rate caps on `hub_call.c` and drop excess video frames cleanly.
 
 #### Next Steps
-- Unlock the full automation, bot, webhook, and Slack migration ecosystem in Part 19.
+- Unlock the full automation, bot, webhook, and Slack migration ecosystem in Part 20.
 
 ---
 
-### Part 19: Integrations, Bots, Slash Commands, Webhooks, Workflow Builder & `clack-import`
+### Part 20: Integrations, Bots, Slash Commands, Webhooks, Workflow Builder & `clack-import`
 
 #### Goals
 - Eliminate the migration barrier from Slack: **`clack-import`** for Slack workspace `.zip` exports, **Slack-compatible Incoming & Outgoing Webhooks**, **Bot Users & Socket Mode Events API**, **Built-in & Custom Slash Commands**, **Interactive Messages (Block Kit subset)**, **Native Polls**, **Workflow Builder**, **Self-Hostable App Connectors**, and **Opt-in On-Device/Self-Hosted AI**.
@@ -482,7 +525,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 #### Tests
 - **Unit (`test_slash_cmd`, `test_webhook_json`, `test_block_kit`, `test_slack_import`):** Slash command parser, Slack webhook JSON & Block Kit sanitizer/renderer, poll tallying, and Slack export JSON parser.
-- **Integration (`test_part18`):** End-to-end `curl` Slack webhook delivery into channel, bot connecting via Socket Mode and replying with interactive buttons, workflow trigger executing on channel join, and importing a sample Slack `.zip` export with `clack-import` verifying users, channels, threads, attachments, and emotes.
+- **Integration (`test_part20`):** End-to-end `curl` Slack webhook delivery into channel, bot connecting via Socket Mode and replying with interactive buttons, workflow trigger executing on channel join, and importing a sample Slack `.zip` export with `clack-import` verifying users, channels, threads, attachments, and emotes.
 
 #### Tasks
 1. **Built-In & Custom Slash Commands:**
@@ -519,13 +562,13 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
   - *Mitigation:* Restrict outgoing HTTP hooks to admin-approved domains/CIDRs and block loopback/link-local addresses by default.
 
 #### Next Steps
-- Complete the self-hosted enterprise administration, moderation, and compliance suite in Part 20.
+- Complete the self-hosted enterprise administration, moderation, and compliance suite in Part 21.
 
 ---
 
-## Phase 9: Enterprise Self-Hosting, Administration & Cross-Platform Release
+## Phase 9: Enterprise Self-Hosting, Administration & Release Polish
 
-### Part 20: Self-Hosted Admin Console, Roles, Moderation, SSO/SCIM & Compliance
+### Part 21: Self-Hosted Admin Console, Roles, Moderation, SSO/SCIM & Compliance
 
 #### Goals
 - Give self-hosters a complete **In-App Admin Console** so managing a team never requires SSHing into the server for routine operations.
@@ -539,7 +582,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 #### Tests
 - **Unit (`test_rbac`, `test_retention_gc`, `test_audit_log`, `test_oidc_jwt`):** Role permission matrix (ensuring non-admins cannot invoke any `PACKET_ADMIN_*`), segment/blob retention GC without deleting active references, tamper-evident audit log chaining, and OIDC JWT/JWKS signature verification.
-- **Integration (`test_part19`):** Owner promotes Admin, Admin bans user (immediately disconnects active sessions & triggers Sender Key rotation in all shared channels), posting-restricted announcement channel blocks regular member, retention GC reclaims expired segments & orphaned blobs, and full workspace export round-trips cleanly.
+- **Integration (`test_part21`):** Owner promotes Admin, Admin bans user (immediately disconnects active sessions & triggers Sender Key rotation in all shared channels), posting-restricted announcement channel blocks regular member, retention GC reclaims expired segments & orphaned blobs, and full workspace export round-trips cleanly.
 
 #### Tasks
 1. **Roles, Channel Managers & Posting Permissions:**
@@ -576,19 +619,18 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
   - *Mitigation:* Bind the workspace compliance mode into the signed hub identity/policy announcement (`PACKET_WORKSPACE_INFO`) and display a prominent, verifiable indicator in every channel header.
 
 #### Next Steps
-- Polish performance, cross-platform builds, packaging, accessibility, localization, and companion clients in Part 21.
+- Polish performance, signed installers/auto-update, accessibility, localization, and companion clients in Part 22.
 
 ---
 
-### Part 21: Performance Polish, Cross-Platform Packaging, Accessibility, i18n & Companions
+### Part 22: Performance Polish, Signed Installers, Accessibility, i18n & Companions
 
 #### Goals
 - Achieve the signature Clack performance bar even after full Slack parity: **`< 10 MB` app CPU heap**, **`< 150 ms` cold start**, **`0.0%` idle CPU**, and reproducible benchmarks across macOS, Linux, and Windows.
-- Ship verified, signed installers with Ed25519-verified auto-updates, full OS keychain parity, accessibility (screen readers), localization, and define the clean companion path for Mobile & Web.
+- Ship verified, signed installers with Ed25519-verified auto-updates, screen-reader accessibility, localization, and define the clean companion path for Mobile & Web.
 
 #### Tests
 - **Memory & Cold-Start Benchmarks:** Run `vmmap`/`footprint` (macOS), `/proc/self/smaps_rollup` (Linux), and Working Set / Private Bytes (Windows) on a 50,000-message workspace; verify `< 10 MB` Clack CPU heap and `< 150 ms` cold start.
-- **Cross-Platform CI Matrix:** Automated GitHub Actions builds & full `ctest` runs on macOS (arm64), Linux (x86_64/arm64, Wayland & X11), and Windows (x86_64, MSVC/MinGW + D3D11).
 - **Updater Security Test:** Verify tampered or downgraded release manifests fail Ed25519 signature verification before touching disk.
 
 #### Tasks
@@ -598,17 +640,14 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
    - **Compact On-Demand Reaction & Thread Pools:** Move inline reaction arrays out of `ChatMessage` into sparse pools.
    - **Lazy FFmpeg / Codec Loading (`dlopen` / `LoadLibrary`):** Defer loading FFmpeg dylibs until first media view or call.
    - **Per-OS Benchmark Harness:** Extend `--bench-startup` to report RSS, `phys_footprint` / private dirty CPU heap, and cold-start timing.
-2. **Cross-Platform Keychain & OS Parity:**
-   - Implement **Windows Credential Manager** (`src/crypto/keychain_win32.c`) and **Linux Secret Service / `libsecret`** (`src/crypto/keychain_linux.c`) alongside macOS Keychain.
-   - Verify HiDPI fractional scaling, native file dialogs, clipboard image paste, notifications, and screen capture on Windows and Linux.
-3. **Signed Installers & Auto-Update:**
+2. **Signed Installers & Auto-Update:**
    - Package signed & notarized macOS `.dmg`, Authenticode-signed Windows `.msi`/`.exe`, and Linux `.AppImage` + Flatpak + `.deb`/`.rpm`.
    - Build a lightweight **Ed25519-signed Auto-Updater** checking release manifests (configurable to self-hosted update servers for air-gapped/enterprise teams).
-4. **Accessibility & Localization (i18n):**
+3. **Accessibility & Localization (i18n):**
    - Implement native **Screen-Reader Accessibility Bridges** exposing semantic UI trees (channels, messages, composer, buttons, focus) via **NSAccessibility** (macOS), **UI Automation** (Windows), and **AT-SPI2** (Linux).
    - Full keyboard focus navigation (`Tab` / `Shift+Tab` / `F6` pane cycling) with visible VS Code `focusBorder` focus rings.
    - Externalize UI strings into compact compile-time/runtime **Localization Catalogs** (`locales/*.json`) with RTL UI mirroring and language picker in Settings.
-5. **Mobile & Web Companion Architecture (Post-Desktop Expansion):**
+4. **Mobile & Web Companion Architecture (Post-Desktop Expansion):**
    - Package `clack_core` + `clack_crypto` + `clack_net` + `clack_db` as a clean C ABI library (`libclack_client`) with a thin FFI header for:
      - **iOS (SwiftUI) & Android (Kotlin/Compose)** native companion apps + **Mobile Push Relay** (zero-knowledge wake-up push carrying only opaque notification IDs; device fetches and decrypts message locally).
      - **Optional Web Companion** (Emscripten/WASM client or WebSocket bridge on `clack_server` for environments where desktop installs are restricted, opt-in per self-hosted hub).
