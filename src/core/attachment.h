@@ -21,6 +21,8 @@
 // ends of every transfer.
 #define ATTACH_MAX_BYTES      (25u * 1024u * 1024u)
 #define ATTACH_MAX_NAME_BYTES 128u
+// Part 18 (v16): maximum attachments in a single message (1..10 + optional caption).
+#define ATTACH_MAX_PER_MESSAGE 10u
 // Upper bound for the layout hints (width/height) carried with images and
 // videos. Real dimensions are re-checked when the file is decoded.
 #define ATTACH_MAX_DIMENSION  16384u

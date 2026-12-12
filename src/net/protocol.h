@@ -12,6 +12,11 @@
 #include "core/ringbuf.h"
 #include "core/str.h"
 
+// Wire protocol v16 (Part 18) adds multi-attachment E2EE messages (1..10
+// attachments + caption), resumable blob uploads (resume_offset + quota
+// reporting on BLOB_PUT / BLOB_PUT_READY), and paginated full-history
+// backfill (PACKET_BACKFILL_ALL / PACKET_BACKFILL_DONE) for local FTS5
+// indexing (documentation/protocol_v16.md).
 // Wire protocol v15 (Part 16) adds public/private channels and their
 // lifecycle (topic, description, rename, archive, delete), the channel
 // browser and self-join, group DMs, guest accounts, an encrypted personal
@@ -33,7 +38,8 @@
 // Frame headers are little-endian via explicit alignment-safe readers; packet
 // bodies preserve big-endian encoding.
 
-#define PROTO_VERSION              15u
+#define PROTO_VERSION              16u
+#define PROTO_BACKFILL_MAX_MESSAGES 200u
 #define PROTO_RELAY_TOKEN_BYTES    16u
 #define PROTO_FRAME_HEADER_BYTES   24u
 #define PROTO_MAX_E2EE_BYTES       16384u
@@ -196,6 +202,8 @@ typedef enum {
     // Hub to hub only (both ways on a federation link): one signed FED_*
     // envelope (net/fed.h). Clients never send it; a hub refuses it from them.
     PACKET_FED                 = 0x34,
+    // Part 18 (v16).
+    PACKET_BACKFILL_ALL        = 0x35, // Paginated full-history fetch across all joined channels.
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -231,6 +239,7 @@ typedef enum {
     PACKET_CHANNEL_LIST_DONE = 0x60, // End of a CHANNEL_LIST_PUBLIC answer (v15).
     PACKET_CHANNEL_REMOVED   = 0x61, // A channel you were in was deleted (v15).
     PACKET_DOC_SYNC_DONE     = 0x62, // End of one DOC_SYNC page (v15).
+    PACKET_BACKFILL_DONE     = 0x63, // End of one BACKFILL_ALL page with next cursor (v16).
 } PacketType;
 
 // Presence (v14). Values are part of the wire format. OFFLINE is only ever
@@ -552,6 +561,7 @@ typedef struct {
         struct {
             uint8_t sha256[PROTO_SHA256_BYTES];
             uint64_t size;
+            uint64_t resume_offset;  // v16: 0 for fresh/probe, or last verified byte offset.
         } blob_put;
         struct {
             uint8_t sha256[PROTO_SHA256_BYTES];
@@ -582,7 +592,10 @@ typedef struct {
         } error;
         struct {
             uint8_t sha256[PROTO_SHA256_BYTES];
-            bool need_data;  // false: the hub already holds it for you.
+            bool need_data;          // false: the hub already holds it for you.
+            uint64_t resume_offset;  // v16: byte offset the hub expects the next BLOB_CHUNK at.
+            uint64_t quota_used_bytes;  // v16: user's stored bytes on this hub.
+            uint64_t quota_limit_bytes; // v16: user's configured byte quota (0 = unlimited).
         } blob_put_ready;
         struct {
             uint8_t sha256[PROTO_SHA256_BYTES];
@@ -688,6 +701,10 @@ typedef struct {
             bool has_blob;
             uint8_t blob_sha256[PROTO_SHA256_BYTES];
             uint64_t blob_size;     // 1..ATTACH_MAX_BYTES when has_blob.
+            // v16: optional additional attachments [1..extra_blob_count] (up to 9).
+            uint8_t extra_blob_count;
+            uint8_t extra_blob_sha256[ATTACH_MAX_PER_MESSAGE - 1u][PROTO_SHA256_BYTES];
+            uint64_t extra_blob_size[ATTACH_MAX_PER_MESSAGE - 1u];
             ByteSlice ciphertext;   // 1..PROTO_MAX_E2EE_BYTES opaque bytes.
         } send_e2ee;
         struct {
@@ -702,6 +719,9 @@ typedef struct {
             bool has_blob;
             uint8_t blob_sha256[PROTO_SHA256_BYTES];
             uint64_t blob_size;
+            uint8_t extra_blob_count;
+            uint8_t extra_blob_sha256[ATTACH_MAX_PER_MESSAGE - 1u][PROTO_SHA256_BYTES];
+            uint64_t extra_blob_size[ATTACH_MAX_PER_MESSAGE - 1u];
             ByteSlice ciphertext;   // 1..PROTO_MAX_E2EE_BYTES opaque bytes.
         } e2ee_message;
         // Part 10 (v10): membership removal and Sender Key distribution.
@@ -953,6 +973,19 @@ typedef struct {
             uint64_t up_to_seq;      // Last seq in this page (or the request's after_seq).
             bool has_more;
         } doc_sync_done;
+        // Part 18 (v16): paginated full-history backfill across all joined channels.
+        struct {
+            uint64_t cursor_channel_id;  // 0 = start from first joined channel.
+            uint64_t cursor_after_id;    // 0 = from first message in cursor_channel_id.
+            uint32_t max_messages;       // 1..PROTO_BACKFILL_MAX_MESSAGES.
+        } backfill_all;
+        struct {
+            uint64_t next_channel_id;    // 0 when !has_more.
+            uint64_t next_after_id;      // 0 when moving to a new channel or !has_more.
+            bool has_more;
+            uint32_t channels_done;
+            uint32_t total_channels;
+        } backfill_done;
     } data;
 } Packet;
 

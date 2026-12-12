@@ -19,8 +19,26 @@ void app_group_on_stored_key(const DbSenderKey *key, void *userdata);
 // Part 10 (app_storage.c): opens the account's database encrypted at rest,
 // with its master key from the OS keychain (an in-memory key without one).
 ErrCode app_storage_open(AppState *state, DbContext **out_db);
-// Part 10: a search page from the store thread (app_search.c).
+// Part 10 / Part 18: search, tabs, sort, and full-history backfill (app_search.c).
 void app_search_on_page(AppState *state, StorePage *page);
+void app_search_set_tab(AppState *state, AppSearchTab tab);
+void app_search_toggle_sort(AppState *state);
+void app_search_start_backfill(AppState *state);
+void app_search_on_backfill_done(AppState *state, const NetEvent *evt);
+// Part 18: Quick Switcher, Back/Forward history, Pop-Out, Files Browser, Clipboard paste.
+void app_quick_switcher_open(AppState *state);
+void app_quick_switcher_rebuild(AppState *state);
+void app_quick_switcher_activate(AppState *state, uint32_t index);
+bool app_quick_switcher_handle_key(AppState *state, SDL_Keycode key);
+void app_nav_back(AppState *state);
+void app_nav_forward(AppState *state);
+void app_popout_current(AppState *state);
+void app_files_browser_open(AppState *state, int8_t kind_filter);
+void app_files_browser_on_page(AppState *state, StorePage *page);
+bool app_media_paste_clipboard(AppState *state);
+void app_media_stage_path(AppState *state, bool in_thread, const char *path);
+void app_modal_open(AppState *state, ModalKind kind);
+void app_modal_close(AppState *state);
 // Part 12 (app_messaging.c): drafts, offline outbox, threads, unfurl worker.
 void app_draft_on_loaded(const DbDraft *draft, void *userdata);
 void app_outbox_on_loaded(const DbOutboxItem *entry, void *userdata);

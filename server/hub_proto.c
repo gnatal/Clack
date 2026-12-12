@@ -504,6 +504,19 @@ static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
             hub_send_error(conn, PROTO_ERR_NO_SUCH_BLOB, channel_id);
             return ERR_OK;
         }
+        for (uint8_t i = 0; i < p->data.send_e2ee.extra_blob_count; i++) {
+            is_owned = false;
+            size = 0;
+            err = sdb_blob_owned(hub->db, p->data.send_e2ee.extra_blob_sha256[i], author_id,
+                                 &is_owned, &size);
+            if (err != ERR_OK) {
+                return err;
+            }
+            if (!is_owned || size != p->data.send_e2ee.extra_blob_size[i]) {
+                hub_send_error(conn, PROTO_ERR_NO_SUCH_BLOB, channel_id);
+                return ERR_OK;
+            }
+        }
     }
 
     uint64_t next_id = hub->next_message_id + 1u;
@@ -523,6 +536,12 @@ static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
         memcpy(msg.data.e2ee_message.blob_sha256, p->data.send_e2ee.blob_sha256,
                PROTO_SHA256_BYTES);
         msg.data.e2ee_message.blob_size = p->data.send_e2ee.blob_size;
+        msg.data.e2ee_message.extra_blob_count = p->data.send_e2ee.extra_blob_count;
+        for (uint8_t i = 0; i < p->data.send_e2ee.extra_blob_count; i++) {
+            memcpy(msg.data.e2ee_message.extra_blob_sha256[i],
+                   p->data.send_e2ee.extra_blob_sha256[i], PROTO_SHA256_BYTES);
+            msg.data.e2ee_message.extra_blob_size[i] = p->data.send_e2ee.extra_blob_size[i];
+        }
     }
     msg.data.e2ee_message.ciphertext = p->data.send_e2ee.ciphertext;
 
@@ -569,6 +588,13 @@ static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
         err = sdb_record_channel_blob(hub->db, channel_id, p->data.send_e2ee.blob_sha256);
         if (err != ERR_OK) {
             return err;
+        }
+        for (uint8_t i = 0; i < p->data.send_e2ee.extra_blob_count; i++) {
+            err = sdb_record_channel_blob(hub->db, channel_id,
+                                          p->data.send_e2ee.extra_blob_sha256[i]);
+            if (err != ERR_OK) {
+                return err;
+            }
         }
     }
     if (p->data.send_e2ee.client_nonce != 0u) {
@@ -697,6 +723,7 @@ typedef struct {
     HubConn *conn;
     size_t budget_bytes;
     size_t used_bytes;
+    uint32_t max_messages;
     uint32_t sent;
     uint64_t last_id;
     bool has_more;
@@ -714,7 +741,8 @@ static bool hub_sync_seg_visit(const SegRecordView *rec, void *userdata) {
         }
     }
     size_t wire = PROTO_FRAME_HEADER_BYTES + rec->payload.len + CRYPTO_STREAM_ABYTES;
-    if (page->sent >= HUB_SYNC_PAGE_MESSAGES || page->used_bytes + wire > page->budget_bytes) {
+    uint32_t cap = (page->max_messages > 0) ? page->max_messages : HUB_SYNC_PAGE_MESSAGES;
+    if (page->sent >= cap || page->used_bytes + wire > page->budget_bytes) {
         page->has_more = true;
         return false;
     }
@@ -739,6 +767,78 @@ static size_t hub_sync_budget(const HubConn *conn) {
     }
     size_t budget = free_bytes - HUB_LIVE_RESERVE_BYTES;
     return (budget < HUB_SYNC_PAGE_BYTES) ? budget : HUB_SYNC_PAGE_BYTES;
+}
+
+static ErrCode hub_handle_backfill_all(Hub *hub, HubConn *conn, const Packet *p) {
+    uint64_t cursor_ch = p->data.backfill_all.cursor_channel_id;
+    uint64_t cursor_after = p->data.backfill_all.cursor_after_id;
+    uint32_t limit = p->data.backfill_all.max_messages;
+    if (limit == 0 || limit > PROTO_BACKFILL_MAX_MESSAGES) {
+        limit = PROTO_BACKFILL_MAX_MESSAGES;
+    }
+
+    uint32_t total_channels = 0;
+    uint32_t channels_done = 0;
+    uint64_t next_ch = 0;
+    uint64_t next_after = 0;
+    bool has_more = false;
+    size_t budget = hub_sync_budget(conn);
+    size_t used = 0;
+    uint32_t sent_total = 0;
+
+    for (uint32_t i = 0; i < hub->channel_count; i++) {
+        if (!hub_is_member(hub, conn->user_index, (int32_t)i)) {
+            continue;
+        }
+        total_channels++;
+        uint64_t ch_id = hub->channels[i].id;
+        if (cursor_ch != 0 && ch_id < cursor_ch) {
+            channels_done++;
+            continue;
+        }
+        if (has_more) {
+            continue;
+        }
+        uint64_t after_id = (ch_id == cursor_ch) ? cursor_after : 0u;
+        uint32_t rem = (limit > sent_total) ? (limit - sent_total) : 0u;
+        if (rem == 0 || used >= budget) {
+            has_more = true;
+            next_ch = ch_id;
+            next_after = after_id;
+            continue;
+        }
+        SyncPage page = {
+            .hub = hub,
+            .conn = conn,
+            .budget_bytes = budget - used,
+            .max_messages = rem,
+            .last_id = after_id,
+        };
+        ErrCode err = seglog_visit_after(hub->seglog, ch_id, after_id, rem + 1u,
+                                         hub_sync_seg_visit, &page);
+        if (err != ERR_OK) {
+            return err;
+        }
+        used += page.used_bytes;
+        sent_total += page.sent;
+        if (page.has_more) {
+            has_more = true;
+            next_ch = ch_id;
+            next_after = page.last_id;
+        } else {
+            channels_done++;
+        }
+    }
+
+    Packet done = {0};
+    done.type = PACKET_BACKFILL_DONE;
+    done.data.backfill_done.next_channel_id = has_more ? next_ch : 0u;
+    done.data.backfill_done.next_after_id = has_more ? next_after : 0u;
+    done.data.backfill_done.has_more = has_more;
+    done.data.backfill_done.channels_done = channels_done;
+    done.data.backfill_done.total_channels = total_channels;
+    hub_send(conn, &done);
+    return ERR_OK;
 }
 
 static ErrCode hub_handle_sync(Hub *hub, HubConn *conn, const Packet *p) {
@@ -857,6 +957,7 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_DOC_SYNC:           return hub_handle_doc_sync(hub, conn, packet);
     case PACKET_SIDEBAR_SYNC:       return hub_handle_sidebar_sync(hub, conn, packet);
     case PACKET_DOC_OP:             return hub_handle_doc_op(hub, conn, packet);
+    case PACKET_BACKFILL_ALL:       return hub_handle_backfill_all(hub, conn, packet);
     case PACKET_FED:                // Handled above.
     case PACKET_TOTP_VERIFY:
         break;  // Only valid while a sign-in waits for its 2FA code (above).
@@ -898,6 +999,7 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_CHANNEL_LIST_DONE:
     case PACKET_CHANNEL_REMOVED:
     case PACKET_DOC_SYNC_DONE:
+    case PACKET_BACKFILL_DONE:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

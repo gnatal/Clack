@@ -15,3 +15,5 @@ deploy/.env
 
 # Release artifacts from tools/package/
 dist/
+
+.cache/

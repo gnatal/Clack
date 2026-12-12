@@ -239,6 +239,7 @@ add_library(clack_media_codec STATIC
     src/media/avatar.c
     src/media/call_dsp.c
     src/media/call_video.c
+    src/media/pdf.c
 )
 target_link_libraries(clack_media_codec PUBLIC clack_core PRIVATE PkgConfig::FFMPEG)
 if(NOT APPLE)
@@ -263,7 +264,7 @@ target_include_directories(clack_media SYSTEM PRIVATE
 clack_strict(clack_media)
 endif()
 
-add_library(clack_db STATIC src/db/db.c src/db/db_secure.c src/db/db_search.c src/db/db_pins.c src/db/db_productivity.c src/db/db_notify.c src/db/crypt_vfs.c src/db/store.c)
+add_library(clack_db STATIC src/db/db.c src/db/db_secure.c src/db/db_search.c src/db/search_query.c src/db/db_pins.c src/db/db_productivity.c src/db/db_notify.c src/db/crypt_vfs.c src/db/store.c)
 target_link_libraries(clack_db PUBLIC clack_core clack_platform PRIVATE SQLite3::SQLite3)
 clack_strict(clack_db)
 
@@ -303,6 +304,8 @@ add_library(clack_ui_logic STATIC
     src/ui/list_table.c
     src/ui/bookmarks_bar.c
     src/ui/sidebar_sections.c
+    src/ui/quick_switcher.c
+    src/ui/popout.c
 )
 # SDL is used only for SDL_murmur3_32 and file I/O (no window/video code in this library).
 target_link_libraries(clack_ui_logic PUBLIC clack_core clack_net clay SDL3::SDL3)
@@ -406,6 +409,7 @@ add_executable(clack
     src/ui/app_e2ee.c
     src/ui/app_group.c
     src/ui/app_search.c
+    src/ui/app_part18.c
     src/ui/app_storage.c
     src/ui/app_prefs.c
     src/ui/app_messaging.c
@@ -494,6 +498,7 @@ clack_test(test_auth       tests/unit/test_auth.c       clack_crypto)
 clack_test(test_keychain   tests/unit/test_keychain.c   clack_keychain clack_crypto)
 clack_test(test_avatar_table tests/unit/test_avatar_table.c clack_ui_logic)
 clack_test(test_db         tests/unit/test_db.c         clack_db)
+clack_test(test_search_query tests/unit/test_search_query.c clack_db)
 clack_test(test_db_crypt   tests/unit/test_db_crypt.c   clack_db clack_crypto)
 clack_test(test_bench_search tests/unit/test_bench_search.c clack_db clack_crypto)
 clack_test(test_input_edit tests/unit/test_input_edit.c clack_ui_logic)
@@ -536,7 +541,9 @@ clack_test(test_device_sync    tests/unit/test_device_sync.c    clack_crypto Pkg
 if(NOT CLACK_CLIENT_ONLY)
     clack_test(test_rate_limit tests/unit/test_rate_limit.c clack_hub)
     clack_test(test_invite_codes tests/unit/test_invite_codes.c clack_hub clack_net clack_crypto)
+    clack_test(test_resumable_blob tests/unit/test_resumable_blob.c clack_hub clack_crypto)
 endif()
+clack_test(test_cache_lru tests/unit/test_cache_lru.c clack_media clack_crypto)
 # These tests use POSIX-only APIs (pread, setenv, arpa/inet.h, mkdtemp) or
 # drive a hub over loopback with POSIX process helpers; Windows CI runs the
 # portable unit tests (see documentation/building_cross_platform.md).
@@ -559,6 +566,8 @@ if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
     set_tests_properties(test_part15 PROPERTIES TIMEOUT 180)
     clack_test(test_part16     tests/integration/test_part16.c clack_hub clack_net clack_crypto clack_ui_logic)
     set_tests_properties(test_part16 PROPERTIES TIMEOUT 180)
+    clack_test(test_part18     tests/integration/test_part18.c clack_hub clack_net clack_crypto clack_db clack_ui_logic)
+    set_tests_properties(test_part18 PROPERTIES TIMEOUT 180)
 endif()
 
 # Part 13: self-hosting kit & multi-workspace client.
@@ -567,6 +576,7 @@ if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
     target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
 endif()
 clack_test(test_workspace_manager tests/unit/test_workspace_manager.c clack_ui_logic)
+clack_test(test_quick_switcher tests/unit/test_quick_switcher.c clack_ui_logic)
 if(TARGET OpenSSL::SSL AND NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
     clack_test(test_part12 tests/integration/test_part12.c
                clack_hub clack_net clack_crypto clack_ui_logic OpenSSL::SSL OpenSSL::Crypto)
@@ -614,7 +624,9 @@ endfunction()
 clack_fuzz(fuzz_media      tests/fuzz/fuzz_media.c      clack_media)
 clack_fuzz(fuzz_protocol   tests/fuzz/fuzz_protocol.c   clack_net)
 clack_fuzz(fuzz_theme_json tests/fuzz/fuzz_theme_json.c clack_ui_logic)
+clack_fuzz(fuzz_pdf        tests/fuzz/fuzz_pdf.c        clack_media_codec)
 add_test(NAME fuzz_media_replay      COMMAND fuzz_media_replay      ${CMAKE_SOURCE_DIR}/tests/fixtures/media)
 add_test(NAME fuzz_protocol_replay   COMMAND fuzz_protocol_replay   ${CMAKE_SOURCE_DIR}/tests/fixtures/protocol)
 add_test(NAME fuzz_theme_json_replay COMMAND fuzz_theme_json_replay ${CMAKE_SOURCE_DIR}/tests/fixtures/theme)
+add_test(NAME fuzz_pdf_replay        COMMAND fuzz_pdf_replay        ${CMAKE_SOURCE_DIR}/tests/fixtures/pdf)
 set_tests_properties(fuzz_media_replay PROPERTIES TIMEOUT 300)

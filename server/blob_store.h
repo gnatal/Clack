@@ -32,6 +32,13 @@ ErrCode blob_store_stat(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYT
 // --- Upload ---
 ErrCode blob_writer_begin(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],
                           uint64_t size, BlobWriter **out_writer);
+// Part 18 (v16): resumable upload keyed by (owner_id, sha256). If a valid
+// partial file already exists on disk (0 < written < size), hashes its prefix
+// into the SHA-256 state, sets *out_resume_offset = written, and opens it for
+// appending. Full SHA-256 is verified before commit in blob_writer_finish.
+ErrCode blob_writer_begin_resumable(BlobStore *store, uint64_t owner_id,
+                                    const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t size,
+                                    uint64_t *out_resume_offset, BlobWriter **out_writer);
 // Chunks must arrive in order (offset == bytes written so far) and stay
 // within the declared size; anything else is ERR_INTEGRITY.
 ErrCode blob_writer_append(BlobWriter *writer, uint64_t offset, ByteSlice data);
@@ -40,6 +47,9 @@ uint64_t blob_writer_size(const BlobWriter *writer);
 // Verifies digest and size, then publishes the file. Frees the writer
 // either way. ERR_INTEGRITY when the content does not match.
 ErrCode blob_writer_finish(BlobWriter **writer);
+// Closes and frees a resumable writer while keeping its partial file on disk
+// so a reconnecting client can resume from blob_writer_written(). NULL-safe.
+void blob_writer_suspend(BlobWriter **writer);
 // Deletes the partial file and frees the writer. NULL-safe.
 void blob_writer_abort(BlobWriter **writer);
 

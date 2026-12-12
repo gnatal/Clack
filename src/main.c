@@ -74,6 +74,9 @@ typedef struct {
     SDL_Cursor *text_cursor;     // I-beam over message text.
     SDL_Cursor *default_cursor;
     bool is_text_cursor;
+    // Part 18: secondary SDL3 pop-out conversation windows sharing AppState.
+    SDL_Window *popout_win[POPOUT_MAX_WINDOWS];
+    SDL_Renderer *popout_ren[POPOUT_MAX_WINDOWS];
 } MainCtx;
 
 // Runs on the network or storage thread: must stay thread-safe and non-blocking.
@@ -310,9 +313,50 @@ static void main_update_cursor(MainCtx *m, float x, float y) {
     }
 }
 
+static void main_sync_popouts(MainCtx *m) {
+    PopoutRegistry *reg = &m->app->popouts;
+    for (uint32_t i = 0; i < POPOUT_MAX_WINDOWS; i++) {
+        PopoutSlot *slot = &reg->slots[i];
+        if (!slot->is_open && m->popout_win[i] != NULL) {
+            SDL_DestroyRenderer(m->popout_ren[i]);
+            SDL_DestroyWindow(m->popout_win[i]);
+            m->popout_ren[i] = NULL;
+            m->popout_win[i] = NULL;
+            continue;
+        }
+        if (slot->is_open && m->popout_win[i] == NULL) {
+            SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+            if (SDL_CreateWindowAndRenderer(slot->title, 540, 620, flags,
+                                            &m->popout_win[i], &m->popout_ren[i])) {
+                SDL_SetRenderDrawBlendMode(m->popout_ren[i], SDL_BLENDMODE_BLEND);
+                slot->sdl_window_id = (uint32_t)SDL_GetWindowID(m->popout_win[i]);
+                slot->needs_redraw = true;
+            } else {
+                popout_registry_close(reg, i);
+                continue;
+            }
+        }
+        if (slot->is_open && slot->needs_redraw && m->popout_ren[i] != NULL) {
+            Clay_Color bg = THEME_BG;
+            SDL_SetRenderDrawColor(m->popout_ren[i], (Uint8)bg.r, (Uint8)bg.g, (Uint8)bg.b, 255);
+            SDL_RenderClear(m->popout_ren[i]);
+            SDL_RenderPresent(m->popout_ren[i]);
+            slot->needs_redraw = false;
+        }
+    }
+}
+
 static void main_handle_event(MainCtx *m, const SDL_Event *event) {
     if (event->type == g_wake_event_type) {
         return;  // Events are drained once per loop iteration anyway.
+    }
+    if (event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+        int32_t pop = popout_registry_find_by_sdl_id(&m->app->popouts, (uint32_t)event->window.windowID);
+        if (pop >= 0) {
+            popout_registry_close(&m->app->popouts, (uint32_t)pop);
+            main_sync_popouts(m);
+            return;
+        }
     }
     if (event->type == SDL_EVENT_MOUSE_MOTION) {
         main_update_cursor(m, event->motion.x, event->motion.y);
@@ -486,6 +530,7 @@ static void main_run_loop(MainCtx *m) {
             m->frames_rendered++;
             main_bench_tick(m);
         }
+        main_sync_popouts(m);
     }
 }
 
@@ -535,6 +580,16 @@ static ErrCode main_init(MainCtx *m, AppConfig *config) {
 }
 
 static void main_shutdown(MainCtx *m) {
+    for (uint32_t i = 0; i < POPOUT_MAX_WINDOWS; i++) {
+        if (m->popout_ren[i] != NULL) {
+            SDL_DestroyRenderer(m->popout_ren[i]);
+            m->popout_ren[i] = NULL;
+        }
+        if (m->popout_win[i] != NULL) {
+            SDL_DestroyWindow(m->popout_win[i]);
+            m->popout_win[i] = NULL;
+        }
+    }
     workspaces_close(&m->workspaces);
     m->app = NULL;
     SDL_DestroyCursor(m->text_cursor);

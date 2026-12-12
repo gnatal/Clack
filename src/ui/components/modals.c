@@ -59,10 +59,11 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
     case MODAL_PROFILE:  // Tabbed Preferences modal (settings_modal.c).
         break;
     case MODAL_SEARCH:
-        text.title = str_from_cstr("Search messages");
-        text.description = str_from_cstr("Searches the history stored on this computer. Nothing you type "
-                                         "here is sent to the server.");
-        text.placeholder = str_from_cstr("words to find");
+        text.title = str_from_cstr("Power Search");
+        text.description = str_from_cstr(
+            "Local encrypted FTS5 search. Modifiers: from:@user in:#chan after:YYYY-MM-DD "
+            "before:YYYY-MM-DD has:file has:link has:reaction is:pinned \"exact phrase\". Tab cycles tabs.");
+        text.placeholder = str_from_cstr("from:@alice in:#dev \"exact phrase\"");
         break;
     case MODAL_MEMBERS: {
         const DirChannel *channel = app_active_channel(state);
@@ -126,6 +127,20 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
     }
     case MODAL_CHANNELS:  // Part 16: channel_views.c draws the body and its buttons.
         text.title = str_from_cstr(channel_modal_title(state));
+        break;
+    case MODAL_QUICK_SWITCHER:
+        text.title = str_from_cstr("Quick Switcher");
+        text.description = str_from_cstr("Jump to a channel, DM, or person, or type '>' for commands.");
+        text.placeholder = str_from_cstr("Jump to... or >Theme, >Files, >Pop Out, >Shortcuts");
+        break;
+    case MODAL_SHORTCUTS:
+        text.title = str_from_cstr("Keyboard Shortcuts");
+        text.description = str_from_cstr("Navigation, search, formatting, and window shortcuts.");
+        break;
+    case MODAL_FILES_BROWSER:
+        text.title = str_from_cstr("Files Browser");
+        text.description = str_from_cstr("All shared files indexed locally on this device.");
+        text.placeholder = str_from_cstr("Filter files (e.g. in:#dev from:@alice)");
         break;
     case MODAL_NONE:
         break;
@@ -363,8 +378,61 @@ static void modals_search_hit(const AppState *state, uint32_t index, Arena *fram
 
 #define MODALS_SEARCH_SHOWN 8u  // Rows that fit the dialog; arrows move within them.
 
+static void modals_quick_switcher_results(const AppState *state, Arena *frame) {
+    const QsResults *qs = &state->quick_switcher;
+    if (qs->count == 0) {
+        modals_small(str_from_cstr("No matching channels, people, or commands."), THEME_TEXT_DIM);
+        return;
+    }
+    uint32_t first = (qs->selected >= MODALS_SEARCH_SHOWN) ? qs->selected + 1u - MODALS_SEARCH_SHOWN : 0u;
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                     .childGap = 4}}) {
+        for (uint32_t i = first; i < qs->count && i < first + MODALS_SEARCH_SHOWN; i++) {
+            const QsItem *it = &qs->items[i];
+            bool is_selected = (i == qs->selected);
+            CLAY({
+                .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(MODAL_SEARCH_HIT_ID)), i),
+                .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                           .padding = {THEME_PAD_M, THEME_PAD_M, 6, 6}},
+                .backgroundColor = (is_selected || Clay_Hovered()) ? THEME_ROW_HOVER : THEME_INPUT_BG,
+                .cornerRadius = CLAY_CORNER_RADIUS(6),
+            }) {
+                modals_list_row_text(ui_frame_format(frame, "%s", it->label), FONT_ID_SMALL_BOLD, THEME_TEXT);
+                modals_list_row_text(ui_frame_format(frame, "%s", it->detail), FONT_ID_SMALL, THEME_TEXT_DIM);
+            }
+        }
+    }
+}
+
+static void modals_shortcuts_body(void) {
+    static const char *const k_rows[] = {
+        "Cmd/Ctrl + K        Quick Switcher & Command Palette (>commands)",
+        "Cmd/Ctrl + F        Power Search (from:, in:, before:, after:, has:, is:pinned)",
+        "Cmd/Ctrl + [ / ]    Navigate Back / Forward (also Mouse X1 / X2)",
+        "Cmd/Ctrl + /        Show this Keyboard Shortcuts sheet",
+        "Cmd/Ctrl + V        Paste text or clipboard image directly into composer",
+        "Cmd/Ctrl + N / O    New Channel / Attach Files (up to 10 + caption)",
+        "Cmd/Ctrl + E / ,    Emoji Picker / Settings & Themes",
+        "Cmd/Ctrl + +/-/0    Zoom In / Out / Reset",
+    };
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                     .childGap = 4}}) {
+        for (size_t i = 0; i < sizeof(k_rows) / sizeof(k_rows[0]); i++) {
+            modals_small(str_from_cstr(k_rows[i]), THEME_TEXT);
+        }
+    }
+}
+
 static void modals_search_results(const AppState *state, Arena *frame) {
     const AppSearch *search = &state->search;
+    static const char *const k_tabs[4] = {"Messages", "Files", "Channels", "People"};
+    const char *sort_lbl = (search->sort == APP_SEARCH_SORT_RELEVANCE) ? "Relevance" : "Recent";
+    if (state->modal == MODAL_SEARCH) {
+        modals_small(ui_frame_format(frame, "Tab: [%s]  |  Sort: %s%s",
+                                     k_tabs[(int)search->tab % 4], sort_lbl,
+                                     search->backfill_active ? "  |  Indexing history..." : ""),
+                     THEME_TEXT_DIM);
+    }
     if (search->is_pending && search->hit_count == 0) {
         modals_small(str_from_cstr("Searching..."), THEME_TEXT_DIM);
     } else if (search->has_failed) {
@@ -503,8 +571,12 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
         } else {
             modals_text_fields(state, text, frame);
         }
-        if (state->modal == MODAL_SEARCH) {
+        if (state->modal == MODAL_SEARCH || state->modal == MODAL_FILES_BROWSER) {
             modals_search_results(state, frame);
+        } else if (state->modal == MODAL_QUICK_SWITCHER) {
+            modals_quick_switcher_results(state, frame);
+        } else if (state->modal == MODAL_SHORTCUTS) {
+            modals_shortcuts_body();
         } else if (state->modal == MODAL_MEMBERS) {
             modals_members(state, frame);
         } else if (state->modal == MODAL_FORWARD) {

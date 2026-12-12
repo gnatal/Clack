@@ -9,6 +9,7 @@
 #include "core/err.h"
 #include "core/profile.h"
 #include "core/str.h"
+#include "db/search_query.h"
 
 // The client's local cache of one hub account (schema: documentation/db_schema.md).
 // Every query is a prepared statement with bound parameters; SQL text is
@@ -275,6 +276,14 @@ ErrCode db_delete_sender_keys(DbContext *db, uint64_t channel_id, uint64_t sende
 // ERR_INVALID_ARG for an empty, oversized or non-UTF-8 query.
 ErrCode db_search_messages(DbContext *db, StrSlice query, uint32_t limit, DbMessageVisitor visit,
                            void *userdata);
+// Part 18: structured Power Search with modifiers (from:, in:, before:, after:,
+// has:link, has:file, has:reaction, is:pinned, quoted phrases) and sort order.
+ErrCode db_search_messages_structured(DbContext *db, const SearchQuery *query, uint32_t limit,
+                                      DbMessageVisitor visit, void *userdata);
+// Part 18: list shared files across channels, optionally filtered by SearchQuery
+// (from:, in:, file_kind_filter, and/or filename/body FTS text).
+ErrCode db_list_files(DbContext *db, const SearchQuery *filter, uint32_t limit,
+                      DbMessageVisitor visit, void *userdata);
 
 // --- Threads, edit/delete, drafts, and offline outbox (Part 12) ---
 // Updates body & edited_at_ms ONLY if author_id matches and not deleted.

@@ -47,8 +47,10 @@ static void emoji_picker_tab(const AppState *state, uint32_t category, Arena *fr
         if (category < EMOJI_CAT_COUNT) {
             uint32_t icon = emoji_picker_first_of((EmojiCategory)category);
             rich_view_glyph_item(state, false, icon, PICKER_TAB_GLYPH, frame);
-        } else {
+        } else if (category == EMOJI_CAT_COUNT) {
             CLAY_TEXT(CLAY_STRING("+:"), emoji_picker_small(is_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT));
+        } else {
+            CLAY_TEXT(CLAY_STRING("GIF"), emoji_picker_small(is_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT));
         }
     }
 }
@@ -134,7 +136,8 @@ static void emoji_picker_title(const AppState *state, Arena *frame) {
 
 static void emoji_picker_panel(const AppState *state, Arena *frame) {
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 2}}) {
-        for (uint32_t c = 0; c <= EMOJI_CAT_COUNT; c++) {
+        uint32_t max_cat = state->gif_picker_enabled ? (EMOJI_CAT_COUNT + 1u) : EMOJI_CAT_COUNT;
+        for (uint32_t c = 0; c <= max_cat; c++) {
             emoji_picker_tab(state, c, frame);
         }
     }
@@ -146,8 +149,11 @@ static void emoji_picker_panel(const AppState *state, Arena *frame) {
     }) {
         if (state->picker_category < EMOJI_CAT_COUNT) {
             emoji_picker_standard(state, (EmojiCategory)state->picker_category, frame);
-        } else {
+        } else if (state->picker_category == EMOJI_CAT_COUNT) {
             emoji_picker_custom(state, frame);
+        } else {
+            CLAY_TEXT(CLAY_STRING("Self-hosted GIF library (opt-in enabled)."),
+                      emoji_picker_small(THEME_TEXT_DIM));
         }
     }
 }

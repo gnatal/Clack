@@ -1000,6 +1000,15 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         }
         break;
     }
+    case PACKET_BACKFILL_DONE:
+        evt.type = NET_EVT_BACKFILL_DONE;
+        evt.data.backfill_done.next_channel_id = p->data.backfill_done.next_channel_id;
+        evt.data.backfill_done.next_after_id = p->data.backfill_done.next_after_id;
+        evt.data.backfill_done.has_more = p->data.backfill_done.has_more;
+        evt.data.backfill_done.channels_done = p->data.backfill_done.channels_done;
+        evt.data.backfill_done.total_channels = p->data.backfill_done.total_channels;
+        break;
+    case PACKET_BACKFILL_ALL:
     case PACKET_FED:  // Hub-to-hub only: a hub never sends it to a client.
     case PACKET_CHANNEL_LIST_PUBLIC:
     case PACKET_CHANNEL_JOIN:
@@ -1266,6 +1275,12 @@ static Packet command_to_packet(const NetCommand *cmd) {
     case NET_CMD_DOC_OP:
         net_v15_command_to_packet(cmd, &p);
         break;
+    case NET_CMD_BACKFILL_ALL:
+        p.type = PACKET_BACKFILL_ALL;
+        p.data.backfill_all.cursor_channel_id = cmd->data.backfill_all.cursor_channel_id;
+        p.data.backfill_all.cursor_after_id = cmd->data.backfill_all.cursor_after_id;
+        p.data.backfill_all.max_messages = cmd->data.backfill_all.max_messages;
+        break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
@@ -1368,6 +1383,7 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_GUEST_INVITE_CREATE:
     case NET_CMD_DOC_SYNC:
     case NET_CMD_SIDEBAR_SYNC:
+    case NET_CMD_BACKFILL_ALL:
     case NET_CMD_DOC_OP:
         command_send_packet(t, cmd);
         break;

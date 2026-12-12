@@ -19,11 +19,23 @@
 // Blocking file I/O: call from worker threads only, never the UI thread.
 
 #define MEDIA_CACHE_PATH_BYTES 1024u
+// Part 18: default client disk cache LRU cap (1 GiB).
+#define MEDIA_CACHE_DEFAULT_MAX_MB 1024u
+#define MEDIA_CACHE_MAX_CAP_MB     65536u
 
 typedef struct MediaCache MediaCache;
 
 ErrCode media_cache_open(const char *dir, MediaCache **out_cache);
 void media_cache_close(MediaCache **cache);
+
+// Part 18: configurable LRU disk cache cap (0 = unlimited).
+void media_cache_set_max_bytes(MediaCache *cache, uint64_t max_bytes);
+uint64_t media_cache_max_bytes(const MediaCache *cache);
+// Evicts least-recently-used blobs until total cached bytes <= max_bytes.
+// Optional out-pointers receive remaining bytes and number of evicted files.
+ErrCode media_cache_evict(MediaCache *cache, uint64_t *out_bytes_after, uint32_t *out_evicted_count);
+// Computes total bytes currently stored in the cache directory.
+ErrCode media_cache_total_bytes(const MediaCache *cache, uint64_t *out_bytes);
 
 // "<dir>/<hex digest>".
 ErrCode media_cache_path(const MediaCache *cache, const uint8_t sha256[ATTACH_SHA256_BYTES],

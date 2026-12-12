@@ -332,8 +332,24 @@ static void store_load_search(Store *store, StorePage *page) {
         page->has_failed = true;
         return;
     }
-    ErrCode err = db_search_messages(store->db, str_make(page->query, page->query_len), page->limit,
-                                     store_page_visit, page);
+    SearchQuery sq = {0};
+    sq.file_kind_filter = -1;
+    ErrCode err = ERR_OK;
+    if (page->query_len > 0) {
+        err = search_query_parse(str_make(page->query, page->query_len), &sq);
+    } else if (!page->is_files_list) {
+        err = ERR_INVALID_ARG;
+    }
+    if (err == ERR_OK) {
+        sq.sort = page->search_sort;
+        if (page->search_files_only || page->is_files_list) {
+            sq.has_file = true;
+        }
+        sq.file_kind_filter = page->file_kind_filter;
+        err = page->is_files_list
+                  ? db_list_files(store->db, &sq, page->limit, store_page_visit, page)
+                  : db_search_messages_structured(store->db, &sq, page->limit, store_page_visit, page);
+    }
     if (err != ERR_OK) {
         page->has_failed = true;
     }
@@ -362,7 +378,7 @@ static void store_load_page(Store *store, StorePage *page) {
         store_load_pin_or_cursor(store, page);
         return;
     }
-    if (page->is_search) {
+    if (page->is_search || page->is_files_list) {
         store_load_search(store, page);
         return;
     }
@@ -976,9 +992,11 @@ ErrCode store_save_sender_key(Store *store, const DbSenderKey *key) {
     return err;
 }
 
-ErrCode store_request_search(Store *store, uint32_t request_id, StrSlice query, uint32_t limit) {
-    if (store == NULL || query.ptr == NULL || query.len == 0 || query.len > DB_SEARCH_MAX_QUERY || limit == 0 ||
-        limit > DB_SEARCH_MAX_RESULTS) {
+ErrCode store_request_search_ex(Store *store, uint32_t request_id, StrSlice query,
+                                SearchSort sort, bool files_only, int8_t file_kind_filter,
+                                uint32_t limit) {
+    if (store == NULL || query.ptr == NULL || query.len == 0 || query.len > DB_SEARCH_MAX_QUERY ||
+        limit == 0 || limit > DB_SEARCH_MAX_RESULTS) {
         return ERR_INVALID_ARG;
     }
     StoreCommand cmd = {0};
@@ -990,9 +1008,42 @@ ErrCode store_request_search(Store *store, uint32_t request_id, StrSlice query, 
     StorePage *page = cmd.data.page.page;
     page->request_id = request_id;
     page->is_search = true;
+    page->search_sort = sort;
+    page->search_files_only = files_only;
+    page->file_kind_filter = file_kind_filter;
     page->limit = limit;
     memcpy(page->query, query.ptr, query.len);
     page->query_len = query.len;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_request_search(Store *store, uint32_t request_id, StrSlice query, uint32_t limit) {
+    return store_request_search_ex(store, request_id, query, SEARCH_SORT_RECENT, false, -1, limit);
+}
+
+ErrCode store_request_files(Store *store, uint32_t request_id, StrSlice filter_query,
+                            int8_t file_kind_filter, uint32_t limit) {
+    if (store == NULL || filter_query.len > DB_SEARCH_MAX_QUERY || limit == 0 ||
+        limit > DB_SEARCH_MAX_RESULTS) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_LOAD_PAGE;
+    cmd.data.page.page = calloc(1, sizeof(StorePage));
+    if (cmd.data.page.page == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    StorePage *page = cmd.data.page.page;
+    page->request_id = request_id;
+    page->is_files_list = true;
+    page->search_sort = SEARCH_SORT_RECENT;
+    page->search_files_only = true;
+    page->file_kind_filter = file_kind_filter;
+    page->limit = limit;
+    if (filter_query.len > 0 && filter_query.ptr != NULL) {
+        memcpy(page->query, filter_query.ptr, filter_query.len);
+        page->query_len = filter_query.len;
+    }
     return store_push(store, &cmd);
 }
 

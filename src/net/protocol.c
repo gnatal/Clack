@@ -503,6 +503,14 @@ ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_pay
     case PACKET_DOC_SYNC_DONE:
         proto_v15_frame_header(packet, &hdr);
         break;
+    case PACKET_BACKFILL_ALL:
+        hdr.channel_id = packet->data.backfill_all.cursor_channel_id;
+        hdr.message_id = packet->data.backfill_all.cursor_after_id;
+        break;
+    case PACKET_BACKFILL_DONE:
+        hdr.channel_id = packet->data.backfill_done.next_channel_id;
+        hdr.message_id = packet->data.backfill_done.next_after_id;
+        break;
     case PACKET_SCHEDULED_LIST:
     case PACKET_SCHEDULED_LIST_DONE:
     case PACKET_AUTH:
@@ -707,7 +715,10 @@ static bool proto_message_is_encodable(const Packet *p) {
 static bool proto_blob_packet_is_encodable(const Packet *p) {
     switch (p->type) {
     case PACKET_BLOB_PUT:
-        return p->data.blob_put.size >= 1 && p->data.blob_put.size <= ATTACH_MAX_BYTES;
+        return p->data.blob_put.size >= 1 && p->data.blob_put.size <= ATTACH_MAX_BYTES &&
+               p->data.blob_put.resume_offset < p->data.blob_put.size;
+    case PACKET_BLOB_PUT_READY:
+        return p->data.blob_put_ready.need_data || p->data.blob_put_ready.resume_offset == 0;
     case PACKET_BLOB_CHUNK:
         return proto_chunk_is_valid(p->data.blob_chunk.data, p->data.blob_chunk.offset,
                                     ATTACH_MAX_BYTES);
@@ -717,8 +728,23 @@ static bool proto_blob_packet_is_encodable(const Packet *p) {
     case PACKET_BLOB_ERROR:
         return proto_error_is_known((uint8_t)p->data.blob_error.code);
     default:
-        return true;  // GET, PUT_READY, PUT_DONE: a digest is always well-formed.
+        return true;  // GET, PUT_DONE: a digest is always well-formed.
     }
+}
+
+static bool proto_extra_blobs_are_valid(bool has_blob, uint8_t count, const uint64_t *sizes) {
+    if (!has_blob) {
+        return count == 0;
+    }
+    if (count >= ATTACH_MAX_PER_MESSAGE) {
+        return false;
+    }
+    for (uint8_t i = 0; i < count; i++) {
+        if (sizes[i] < 1 || sizes[i] > ATTACH_MAX_BYTES) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool proto_emoji_packet_is_encodable(const Packet *p) {
@@ -1033,7 +1059,10 @@ static bool proto_packet_is_encodable(const Packet *p) {
                p->data.send_e2ee.ciphertext.len >= 1 &&
                p->data.send_e2ee.ciphertext.len <= PROTO_MAX_E2EE_BYTES &&
                (!p->data.send_e2ee.has_blob ||
-                (p->data.send_e2ee.blob_size >= 1 && p->data.send_e2ee.blob_size <= ATTACH_MAX_BYTES));
+                (p->data.send_e2ee.blob_size >= 1 && p->data.send_e2ee.blob_size <= ATTACH_MAX_BYTES)) &&
+               proto_extra_blobs_are_valid(p->data.send_e2ee.has_blob,
+                                           p->data.send_e2ee.extra_blob_count,
+                                           p->data.send_e2ee.extra_blob_size);
     case PACKET_E2EE_MESSAGE:
         return p->data.e2ee_message.message_id != 0 && p->data.e2ee_message.channel_id != 0 &&
                p->data.e2ee_message.author_id != 0 &&
@@ -1046,7 +1075,10 @@ static bool proto_packet_is_encodable(const Packet *p) {
                p->data.e2ee_message.ciphertext.len <= PROTO_MAX_E2EE_BYTES &&
                (!p->data.e2ee_message.has_blob ||
                 (p->data.e2ee_message.blob_size >= 1 &&
-                 p->data.e2ee_message.blob_size <= ATTACH_MAX_BYTES));
+                 p->data.e2ee_message.blob_size <= ATTACH_MAX_BYTES)) &&
+               proto_extra_blobs_are_valid(p->data.e2ee_message.has_blob,
+                                           p->data.e2ee_message.extra_blob_count,
+                                           p->data.e2ee_message.extra_blob_size);
     case PACKET_LEAVE_CHANNEL:
     case PACKET_KICK:
     case PACKET_SEND_SENDER_KEY:
@@ -1096,6 +1128,13 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_CHANNEL_REMOVED:
     case PACKET_DOC_SYNC_DONE:
         return proto_v15_is_encodable(p);
+    case PACKET_BACKFILL_ALL:
+        return p->data.backfill_all.max_messages >= 1 &&
+               p->data.backfill_all.max_messages <= PROTO_BACKFILL_MAX_MESSAGES;
+    case PACKET_BACKFILL_DONE:
+        return p->data.backfill_done.channels_done <= p->data.backfill_done.total_channels &&
+               (p->data.backfill_done.has_more ||
+                (p->data.backfill_done.next_channel_id == 0 && p->data.backfill_done.next_after_id == 0));
     }
     return false;
 }
@@ -1106,6 +1145,7 @@ static void proto_write_blob_body(Writer *w, const Packet *p) {
     case PACKET_BLOB_PUT:
         writer_bytes(w, p->data.blob_put.sha256, PROTO_SHA256_BYTES);
         writer_u64(w, p->data.blob_put.size);
+        writer_u64(w, p->data.blob_put.resume_offset);
         break;
     case PACKET_BLOB_CHUNK:
         writer_bytes(w, p->data.blob_chunk.sha256, PROTO_SHA256_BYTES);
@@ -1118,6 +1158,9 @@ static void proto_write_blob_body(Writer *w, const Packet *p) {
     case PACKET_BLOB_PUT_READY:
         writer_bytes(w, p->data.blob_put_ready.sha256, PROTO_SHA256_BYTES);
         writer_u8(w, p->data.blob_put_ready.need_data ? 1u : 0u);
+        writer_u64(w, p->data.blob_put_ready.resume_offset);
+        writer_u64(w, p->data.blob_put_ready.quota_used_bytes);
+        writer_u64(w, p->data.blob_put_ready.quota_limit_bytes);
         break;
     case PACKET_BLOB_PUT_DONE:
         writer_bytes(w, p->data.blob_put_done.sha256, PROTO_SHA256_BYTES);
@@ -1599,6 +1642,13 @@ static void proto_write_body(Writer *w, const Packet *p) {
         }
         writer_u16(w, (uint16_t)p->data.send_e2ee.ciphertext.len);
         writer_bytes(w, p->data.send_e2ee.ciphertext.ptr, p->data.send_e2ee.ciphertext.len);
+        if (p->data.send_e2ee.has_blob && p->data.send_e2ee.extra_blob_count > 0) {
+            writer_u8(w, p->data.send_e2ee.extra_blob_count);
+            for (uint8_t i = 0; i < p->data.send_e2ee.extra_blob_count; i++) {
+                writer_bytes(w, p->data.send_e2ee.extra_blob_sha256[i], PROTO_SHA256_BYTES);
+                writer_u64(w, p->data.send_e2ee.extra_blob_size[i]);
+            }
+        }
         break;
     case PACKET_E2EE_MESSAGE:
         writer_u64(w, p->data.e2ee_message.message_id);
@@ -1616,6 +1666,13 @@ static void proto_write_body(Writer *w, const Packet *p) {
         }
         writer_u16(w, (uint16_t)p->data.e2ee_message.ciphertext.len);
         writer_bytes(w, p->data.e2ee_message.ciphertext.ptr, p->data.e2ee_message.ciphertext.len);
+        if (p->data.e2ee_message.has_blob && p->data.e2ee_message.extra_blob_count > 0) {
+            writer_u8(w, p->data.e2ee_message.extra_blob_count);
+            for (uint8_t i = 0; i < p->data.e2ee_message.extra_blob_count; i++) {
+                writer_bytes(w, p->data.e2ee_message.extra_blob_sha256[i], PROTO_SHA256_BYTES);
+                writer_u64(w, p->data.e2ee_message.extra_blob_size[i]);
+            }
+        }
         break;
     case PACKET_LEAVE_CHANNEL:
     case PACKET_KICK:
@@ -1670,6 +1727,18 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_CHANNEL_REMOVED:
     case PACKET_DOC_SYNC_DONE:
         proto_v15_write_body(w, p);
+        break;
+    case PACKET_BACKFILL_ALL:
+        writer_u64(w, p->data.backfill_all.cursor_channel_id);
+        writer_u64(w, p->data.backfill_all.cursor_after_id);
+        writer_u32(w, p->data.backfill_all.max_messages);
+        break;
+    case PACKET_BACKFILL_DONE:
+        writer_u64(w, p->data.backfill_done.next_channel_id);
+        writer_u64(w, p->data.backfill_done.next_after_id);
+        writer_u8(w, p->data.backfill_done.has_more ? 1u : 0u);
+        writer_u32(w, p->data.backfill_done.channels_done);
+        writer_u32(w, p->data.backfill_done.total_channels);
         break;
     }
 }
@@ -1815,8 +1884,8 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_FED;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_DOC_SYNC_DONE;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_BACKFILL_ALL;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_BACKFILL_DONE;
     // v13: TYPING, READ_CURSOR and BOOKMARK_SYNC are valid in both directions
     // (v14 adds the account packets, v15 SIDEBAR_SYNC and DOC_OP).
     if (type == (uint8_t)PACKET_TYPING || type == (uint8_t)PACKET_READ_CURSOR ||
@@ -2034,7 +2103,9 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
         return proto_decode_send_attachment(r, p);
     case PACKET_BLOB_PUT:
         ok = reader_sha(r, p->data.blob_put.sha256) && reader_u64(r, &p->data.blob_put.size) &&
-             p->data.blob_put.size >= 1 && p->data.blob_put.size <= ATTACH_MAX_BYTES;
+             reader_u64(r, &p->data.blob_put.resume_offset) &&
+             p->data.blob_put.size >= 1 && p->data.blob_put.size <= ATTACH_MAX_BYTES &&
+             p->data.blob_put.resume_offset < p->data.blob_put.size;
         break;
     case PACKET_BLOB_CHUNK:
         ok = reader_blob_chunk(r, p);
@@ -2124,6 +2195,17 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
                 p->data.send_e2ee.ciphertext = bytes_make(cbytes, clen);
             }
         }
+        if (ok && p->data.send_e2ee.has_blob && !reader_is_done(r)) {
+            ok = reader_u8(r, &p->data.send_e2ee.extra_blob_count) &&
+                 p->data.send_e2ee.extra_blob_count >= 1 &&
+                 p->data.send_e2ee.extra_blob_count < ATTACH_MAX_PER_MESSAGE;
+            for (uint8_t i = 0; ok && i < p->data.send_e2ee.extra_blob_count; i++) {
+                ok = reader_sha(r, p->data.send_e2ee.extra_blob_sha256[i]) &&
+                     reader_u64(r, &p->data.send_e2ee.extra_blob_size[i]) &&
+                     p->data.send_e2ee.extra_blob_size[i] >= 1 &&
+                     p->data.send_e2ee.extra_blob_size[i] <= ATTACH_MAX_BYTES;
+            }
+        }
         break;
     }
     case PACKET_LEAVE_CHANNEL:
@@ -2209,6 +2291,13 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
         }
         break;
     }
+    case PACKET_BACKFILL_ALL:
+        ok = reader_u64(r, &p->data.backfill_all.cursor_channel_id) &&
+             reader_u64(r, &p->data.backfill_all.cursor_after_id) &&
+             reader_u32(r, &p->data.backfill_all.max_messages) &&
+             p->data.backfill_all.max_messages >= 1 &&
+             p->data.backfill_all.max_messages <= PROTO_BACKFILL_MAX_MESSAGES;
+        break;
     default:
         if (proto_v15_owns(p->type)) {
             ok = proto_v15_decode_to_server(r, p);
@@ -2320,7 +2409,11 @@ static bool proto_decode_blob_to_client(Reader *r, Packet *p) {
     switch (p->type) {
     case PACKET_BLOB_PUT_READY:
         return reader_sha(r, p->data.blob_put_ready.sha256) &&
-               reader_bool(r, &p->data.blob_put_ready.need_data);
+               reader_bool(r, &p->data.blob_put_ready.need_data) &&
+               reader_u64(r, &p->data.blob_put_ready.resume_offset) &&
+               reader_u64(r, &p->data.blob_put_ready.quota_used_bytes) &&
+               reader_u64(r, &p->data.blob_put_ready.quota_limit_bytes) &&
+               (p->data.blob_put_ready.need_data || p->data.blob_put_ready.resume_offset == 0);
     case PACKET_BLOB_PUT_DONE: return reader_sha(r, p->data.blob_put_done.sha256);
     case PACKET_BLOB_DATA:     return reader_blob_data(r, p);
     case PACKET_BLOB_ERROR:    return reader_blob_error(r, p);
@@ -2607,6 +2700,17 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
                 p->data.e2ee_message.ciphertext = bytes_make(cbytes, clen);
             }
         }
+        if (ok && p->data.e2ee_message.has_blob && !reader_is_done(r)) {
+            ok = reader_u8(r, &p->data.e2ee_message.extra_blob_count) &&
+                 p->data.e2ee_message.extra_blob_count >= 1 &&
+                 p->data.e2ee_message.extra_blob_count < ATTACH_MAX_PER_MESSAGE;
+            for (uint8_t i = 0; ok && i < p->data.e2ee_message.extra_blob_count; i++) {
+                ok = reader_sha(r, p->data.e2ee_message.extra_blob_sha256[i]) &&
+                     reader_u64(r, &p->data.e2ee_message.extra_blob_size[i]) &&
+                     p->data.e2ee_message.extra_blob_size[i] >= 1 &&
+                     p->data.e2ee_message.extra_blob_size[i] <= ATTACH_MAX_BYTES;
+            }
+        }
         break;
     }
     case PACKET_MEMBER_LEFT:
@@ -2633,6 +2737,16 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
     case PACKET_SCHEDULED_LIST_DONE:
     case PACKET_BOOKMARK_SYNC:
         ok = reader_productivity_to_client(r, p);
+        break;
+    case PACKET_BACKFILL_DONE:
+        ok = reader_u64(r, &p->data.backfill_done.next_channel_id) &&
+             reader_u64(r, &p->data.backfill_done.next_after_id) &&
+             reader_bool(r, &p->data.backfill_done.has_more) &&
+             reader_u32(r, &p->data.backfill_done.channels_done) &&
+             reader_u32(r, &p->data.backfill_done.total_channels) &&
+             p->data.backfill_done.channels_done <= p->data.backfill_done.total_channels &&
+             (p->data.backfill_done.has_more ||
+              (p->data.backfill_done.next_channel_id == 0 && p->data.backfill_done.next_after_id == 0));
         break;
     default:
         if (proto_v15_owns(p->type)) {

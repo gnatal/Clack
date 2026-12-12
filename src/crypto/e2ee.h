@@ -54,13 +54,14 @@
 #define E2EE_ENVELOPE_V2_HEADER_BYTES (1u + 1u + 8u + 8u + 8u + E2EE_NONCE_BYTES + E2EE_SIG_BYTES)
 #define E2EE_ENVELOPE_V2_OVERHEAD     (E2EE_ENVELOPE_V2_HEADER_BYTES + E2EE_TAG_BYTES)
 
-// Inner plaintext payload maximum size (v2):
+// Inner plaintext payload maximum size (v3, Part 18):
 // version(1) + msg_kind(1) + flags(1) + parent_id(8) + target_message_id(8) +
-// text_len(2) + text(8192) + attachment(274) = 8487 bytes.
+// text_len(2) + text(8192) + att_count(1) + 10 * attachment(274) = 10954 bytes.
 #define E2EE_MAX_TEXT_BYTES         8192u
 #define E2EE_ATTACHMENT_INNER_MAX   (32u + 24u + 32u + 32u + 8u + 8u + 1u + 2u + 2u + 4u + 1u + \
                                      ATTACH_MAX_NAME_BYTES)
-#define E2EE_MAX_INNER_PAYLOAD      (21u + E2EE_MAX_TEXT_BYTES + E2EE_ATTACHMENT_INNER_MAX)
+#define E2EE_MAX_INNER_PAYLOAD      (22u + E2EE_MAX_TEXT_BYTES + \
+                                     ATTACH_MAX_PER_MESSAGE * E2EE_ATTACHMENT_INNER_MAX)
 #define E2EE_MAX_ENVELOPE_BYTES     (E2EE_ENVELOPE_V2_OVERHEAD + E2EE_MAX_INNER_PAYLOAD)
 
 // 12 groups of 5 decimal digits separated by 11 spaces + NUL = 72 bytes.
@@ -95,17 +96,20 @@ typedef enum {
     E2EE_MSG_DELETE = 2,  // MSG_DELETE: author tombstone deleting target_message_id.
 } E2eeMsgKind;
 
-// Input descriptor for encoding a v2 inner plaintext payload.
+// Input descriptor for encoding a v2/v3 inner plaintext payload.
 typedef struct {
     E2eeMsgKind kind;
     uint64_t parent_id;             // MSG_POST only: 0 for top-level, non-zero for thread reply.
     bool broadcast_to_channel;      // MSG_POST thread reply only: "Also send to #channel".
     uint64_t target_message_id;     // MSG_EDIT / MSG_DELETE only: non-zero target message id.
     StrSlice text;                  // Required for EDIT; empty for DELETE; optional for POST w/ attachment.
-    const Attachment *attachment;   // MSG_POST only; may be NULL.
+    const Attachment *attachment;   // MSG_POST only; primary attachment, may be NULL.
+    // Part 18 (v16): optional additional attachments [1..extra_attachment_count] (requires attachment != NULL).
+    const Attachment *extra_attachments;
+    uint8_t extra_attachment_count; // 0..(ATTACH_MAX_PER_MESSAGE - 1).
 } E2eePayloadInput;
 
-// Decoded inner plaintext payload of a 1:1 DM or group E2EE message (v1 or v2).
+// Decoded inner plaintext payload of a 1:1 DM or group E2EE message (v1, v2, or v3).
 typedef struct {
     E2eeMsgKind kind;
     uint64_t parent_id;
@@ -113,8 +117,14 @@ typedef struct {
     uint64_t target_message_id;
     StrSlice text;  // Slice into caller's decode buffer (may be empty if has_attachment or DELETE).
     bool has_attachment;
-    Attachment attachment;  // Validated, with e2ee.is_encrypted == true.
+    Attachment attachment;  // Validated, with e2ee.is_encrypted == true (attachment 0).
+    // Part 18 (v16): total attachments (0..ATTACH_MAX_PER_MESSAGE) and extra attachments [1..N-1].
+    uint8_t attachment_count;
+    Attachment extra_attachments[ATTACH_MAX_PER_MESSAGE - 1u];
 } E2eeDmPayload;
+
+// Returns attachment at `index` (0..p->attachment_count-1), or NULL if out of range.
+const Attachment *e2ee_payload_attachment(const E2eeDmPayload *p, uint8_t index);
 
 // Sliding replay-rejection window for sender_msg_id values per (channel, sender).
 #define E2EE_REPLAY_WINDOW_SIZE 64u

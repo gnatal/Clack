@@ -37,7 +37,9 @@
 #include "ui/notify_rules.h"
 #include "ui/permalink.h"
 #include "ui/pins.h"
+#include "ui/popout.h"
 #include "ui/prefs.h"
+#include "ui/quick_switcher.h"
 #include "ui/receipts.h"
 #include "ui/reminders.h"
 #include "ui/typing.h"
@@ -72,7 +74,7 @@ typedef struct Store Store;
 // display density, never larger: extra pixels would only cost memory.
 #define APP_MEDIA_BOX_MAX_POINTS 400u
 #define APP_MAX_UPLOADS             16u
-#define APP_MAX_STAGED_ATTACHMENTS  8u
+#define APP_MAX_STAGED_ATTACHMENTS  ATTACH_MAX_PER_MESSAGE
 #define APP_THREAD_ROOT_MEDIA_INDEX 0xFFFFFFFEu
 // Rows in the `:shortcode` autocomplete popup.
 #define APP_EMOJI_MAX_SUGGESTIONS 8u
@@ -94,6 +96,7 @@ typedef struct {
     const char *font_path;        // Borrowed from argv; may be NULL.
     const char *screenshot_path;  // Borrowed from argv; may be NULL.
     uint32_t bench_frames;        // > 0: render this many frames back to back, report, exit.
+    uint32_t cache_max_mb;        // Part 18: --cache-max-mb (0 = default 1024 MiB).
     bool bench_startup;           // Render first frame, log cold-start latency, exit (Part 7).
     // Part 5. Without the keychain, session tokens live in memory only and
     // every start asks for the password again.
@@ -175,6 +178,9 @@ typedef enum {
     MODAL_DEVICE_LINK,       // Part 15: link this device / approve a new one (SAS).
     MODAL_CHANNEL_NOTIFY,    // Part 15: this channel's notification level and mute.
     MODAL_CHANNELS,          // Part 16: AppChannels.view says which (browser, details, docs...).
+    MODAL_QUICK_SWITCHER,    // Part 18: VS Code Command Palette-style Quick Switcher (Cmd+K).
+    MODAL_SHORTCUTS,         // Part 18: Keyboard Shortcut Cheat Sheet (Cmd+/).
+    MODAL_FILES_BROWSER,     // Part 18: Shared Files Browser filterable by kind.
 } ModalKind;
 
 // Tabs inside the Preferences / Settings dialog (Part 11, MODAL_PROFILE).
@@ -426,17 +432,41 @@ typedef struct {
     int64_t sent_at_ms;
     char author[PROTO_MAX_NAME_BYTES + 1];
     char snippet[APP_SEARCH_SNIPPET_BYTES];  // UTF-8, cut on a character boundary.
+    bool has_file;
+    AttachKind file_kind;
+    char file_name[ATTACH_MAX_NAME_BYTES + 1];
 } AppSearchHit;
+
+typedef enum {
+    APP_SEARCH_TAB_MESSAGES = 0,
+    APP_SEARCH_TAB_FILES    = 1,
+    APP_SEARCH_TAB_CHANNELS = 2,
+    APP_SEARCH_TAB_PEOPLE   = 3,
+} AppSearchTab;
+
+typedef enum {
+    APP_SEARCH_SORT_RELEVANCE = 0,
+    APP_SEARCH_SORT_RECENT    = 1,
+} AppSearchSort;
 
 typedef struct {
     uint32_t request_id;   // Newest request; older answers are dropped.
     bool is_pending;
     bool has_failed;
+    AppSearchTab tab;      // Part 18: Messages / Files / Channels / People.
+    AppSearchSort sort;    // Part 18: Relevance vs. Most Recent.
     uint32_t hit_count;
     AppSearchHit hits[APP_SEARCH_MAX_HITS];
     uint32_t selected;     // Keyboard highlight.
     char last_query[256 + 1];  // DB_SEARCH_MAX_QUERY: what the hits answer.
     size_t last_query_len;
+    // Part 18: "Index All History" background backfill state.
+    bool backfill_active;
+    uint32_t backfill_channels_done;
+    uint32_t backfill_total_channels;
+    // Part 18: server-reported storage quota from BLOB_PUT_READY.
+    uint64_t quota_used_bytes;
+    uint64_t quota_limit_bytes;
 } AppSearch;
 
 // Voice & video call state (Part 6, app_call.c).
@@ -903,6 +933,17 @@ typedef struct AppState {
     AppSecurity sec;
     // Part 16: channels, group DMs, guests, sidebar layout, documents.
     AppChannels *chan;
+    // Part 18: Quick Switcher, Back/Forward nav history, Pop-Out windows, Files Browser, Clips & GIF.
+    QsResults quick_switcher;
+    NavHistory nav_history;
+    PopoutRegistry popouts;
+    int8_t files_kind_filter;       // -1 = all; 0..3 = AttachKind.
+    uint32_t files_request_id;
+    bool gif_picker_enabled;        // Opt-in GIF picker tab (off by default for privacy).
+    bool gif_tab_active;
+    bool is_recording_clip;
+    bool is_recording_video_clip;
+    uint64_t clip_started_ms;
     ActivityRail rail;              // Filled by main before every layout.
     uint32_t requested_workspace;   // 1-based tile index clicked; 0 = none.
     bool wants_add_workspace;       // The rail's "+".

@@ -64,7 +64,13 @@ static void hub_release_upload_quota(Hub *hub, HubConn *conn) {
 }
 
 void hub_conn_release_transfers(Hub *hub, HubConn *conn) {
-    blob_writer_abort(&conn->upload);
+    if (conn->upload != NULL && blob_writer_written(conn->upload) > 0 &&
+        blob_writer_written(conn->upload) < blob_writer_size(conn->upload)) {
+        // Keep partial upload on disk so a reconnecting client can resume (Part 18).
+        blob_writer_suspend(&conn->upload);
+    } else {
+        blob_writer_abort(&conn->upload);
+    }
     hub_release_upload_quota(hub, conn);
     if (conn->download_fd >= 0) {
         plat_close(conn->download_fd);
@@ -100,10 +106,13 @@ static ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {
     Packet ready = {0};
     ready.type = PACKET_BLOB_PUT_READY;
     memcpy(ready.data.blob_put_ready.sha256, sha, ATTACH_SHA256_BYTES);
+    ready.data.blob_put_ready.quota_used_bytes = hub->users[conn->user_index].stored_bytes;
+    ready.data.blob_put_ready.quota_limit_bytes = hub->config.user_byte_quota;
     // Already proven by this user and still on disk: no need to resend.
     if (is_owned && owned_size == size && blob_store_stat(hub->blobs, sha, &stored_size) == ERR_OK &&
         stored_size == size) {
         ready.data.blob_put_ready.need_data = false;
+        ready.data.blob_put_ready.resume_offset = 0;
         hub_send(conn, &ready);
         return ERR_OK;
     }
@@ -114,7 +123,10 @@ static ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {
     }
     // Everyone else uploads the full bytes, even if the store already holds
     // the same blob from another user: that is the proof of possession.
-    err = blob_writer_begin(hub->blobs, sha, size, &conn->upload);
+    // Part 18 (v16): resume from verified partial file if this user started it before.
+    uint64_t resume_offset = 0;
+    err = blob_writer_begin_resumable(hub->blobs, hub_conn_user_id(hub, conn), sha, size,
+                                      &resume_offset, &conn->upload);
     if (err != ERR_OK) {
         LOG_ERROR("could not start a blob upload: %s", err_str(err));
         hub_send_blob_error(conn, sha, PROTO_ERR_LIMIT_REACHED);
@@ -123,6 +135,7 @@ static ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {
     hub->users[conn->user_index].pending_upload_bytes += size;
     conn->upload_reserved_bytes = size;
     ready.data.blob_put_ready.need_data = true;
+    ready.data.blob_put_ready.resume_offset = resume_offset;
     hub_send(conn, &ready);
     return ERR_OK;
 }

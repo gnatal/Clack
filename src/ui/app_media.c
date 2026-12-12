@@ -804,7 +804,7 @@ static void app_media_prepare_emote(AppState *state, const AppPick *pick) {
     app_media_submit_job(state, &job);
 }
 
-static void app_media_stage_path(AppState *state, bool in_thread, const char *path) {
+void app_media_stage_path(AppState *state, bool in_thread, const char *path) {
     if (path == NULL) {
         return;
     }
@@ -1118,6 +1118,10 @@ ErrCode app_media_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata) 
     ErrCode err = media_table_init(&state->media, MEDIA_TABLE_BUDGET_BYTES, app_media_free_texture, NULL);
     if (err == ERR_OK) {
         err = media_cache_open(dir, &state->media_cache);
+        if (err == ERR_OK && state->config.cache_max_mb > 0) {
+            media_cache_set_max_bytes(state->media_cache,
+                                      (uint64_t)state->config.cache_max_mb * 1024ull * 1024ull);
+        }
     }
     if (err == ERR_OK) {
         err = media_worker_start(state->media_cache, wake_fn, wake_userdata, &state->media_worker);

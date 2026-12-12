@@ -23,6 +23,8 @@ uint32_t app_modal_field_count(const AppState *state) {
     case MODAL_NEW_DM:
     case MODAL_ADD_EMOTE:
     case MODAL_SEARCH:
+    case MODAL_QUICK_SWITCHER:
+    case MODAL_FILES_BROWSER:
     case MODAL_REMIND:
     case MODAL_SCHEDULE_CUSTOM:  return 1;
     case MODAL_CREATE_SNIPPET:
@@ -38,6 +40,7 @@ uint32_t app_modal_field_count(const AppState *state) {
     case MODAL_FORWARD:
     case MODAL_USER_CARD:
     case MODAL_CHANNEL_NOTIFY:
+    case MODAL_SHORTCUTS:
     case MODAL_NONE:      return 0;
     }
     return 0;
@@ -118,7 +121,7 @@ static void app_modal_clear_fields(AppState *state) {
     state->modal_focus = 0;
 }
 
-static void app_modal_open(AppState *state, ModalKind kind) {
+void app_modal_open(AppState *state, ModalKind kind) {
     if ((kind == MODAL_INVITE || kind == MODAL_MEMBERS) && app_active_channel(state) == NULL) {
         return;
     }
@@ -148,6 +151,8 @@ static void app_modal_open(AppState *state, ModalKind kind) {
         app_call_refresh_devices(state);
     } else if (kind == MODAL_SEARCH) {
         app_search_open(state);
+    } else if (kind == MODAL_QUICK_SWITCHER) {
+        app_quick_switcher_open(state);
     }
     state->needs_redraw = true;
 }
@@ -155,7 +160,7 @@ static void app_modal_open(AppState *state, ModalKind kind) {
 // Closing the emote dialog abandons an add in progress: a pending check is
 // dropped, and an upload already sent may still complete (and be announced).
 // The sign-in dialog cannot be dismissed: without it the app has no account.
-static void app_modal_close(AppState *state) {
+void app_modal_close(AppState *state) {
     if (state->modal == MODAL_SIGN_IN) {
         // A workspace added with "+" that never signed in can be dropped
         // (main.c closes it); the first one cannot: the app needs an account.
@@ -433,6 +438,18 @@ static void app_modal_submit(AppState *state) {
         app_search_open_selected(state, state->search.selected);
         return;
     }
+    if (state->modal == MODAL_QUICK_SWITCHER) {
+        app_quick_switcher_activate(state, state->quick_switcher.selected);
+        return;
+    }
+    if (state->modal == MODAL_SHORTCUTS) {
+        app_modal_close(state);
+        return;
+    }
+    if (state->modal == MODAL_FILES_BROWSER) {
+        app_search_open_selected(state, state->search.selected);
+        return;
+    }
     if (state->modal == MODAL_MEMBERS) {
         app_modal_close(state);
         return;
@@ -494,12 +511,18 @@ static void app_modal_submit(AppState *state) {
     case MODAL_DEVICE_LINK:
     case MODAL_CHANNEL_NOTIFY:
     case MODAL_CHANNELS:
+    case MODAL_QUICK_SWITCHER:
+    case MODAL_SHORTCUTS:
+    case MODAL_FILES_BROWSER:
     case MODAL_NONE:             break;
     }
     state->needs_redraw = true;
 }
 
 static void app_paste(AppState *state) {
+    if (state->modal == MODAL_NONE && app_media_paste_clipboard(state)) {
+        return;
+    }
     char *clip = SDL_GetClipboardText();
     if (clip != NULL) {
         // input_edit_insert validates UTF-8 and preserves newlines in multi-line composers.
@@ -610,7 +633,10 @@ static bool app_handle_shortcut(AppState *state, SDL_Keycode key, SDL_Keymod mod
     case SDLK_X: app_copy(state, true); return true;
     case SDLK_A: app_select_all(state); return true;
     case SDLK_N: app_modal_open(state, MODAL_CREATE_CHANNEL); return true;
-    case SDLK_K: app_modal_open(state, MODAL_NEW_DM); return true;
+    case SDLK_K: app_modal_open(state, MODAL_QUICK_SWITCHER); return true;
+    case SDLK_SLASH: app_modal_open(state, MODAL_SHORTCUTS); return true;
+    case SDLK_LEFTBRACKET: app_nav_back(state); return true;
+    case SDLK_RIGHTBRACKET: app_nav_forward(state); return true;
     case SDLK_I: app_modal_open(state, MODAL_INVITE); return true;
     case SDLK_O: app_media_pick_file_in(state, state->thread.is_open && state->thread.has_focus); return true;
     case SDLK_COMMA:
@@ -715,6 +741,9 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
     if (state->modal == MODAL_SEARCH && app_search_handle_key(state, key->key)) {
         return;
     }
+    if (state->modal == MODAL_QUICK_SWITCHER && app_quick_switcher_handle_key(state, key->key)) {
+        return;
+    }
     if (key->key == SDLK_TAB && state->modal != MODAL_NONE) {
         app_modal_cycle_focus(state, (key->mod & SDL_KMOD_SHIFT) != 0);
         return;
@@ -801,6 +830,13 @@ static void app_dispatch_sdl_event(AppState *state, const SDL_Event *event) {
     case SDL_EVENT_KEY_DOWN:
         app_handle_key(state, &event->key);
         break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (event->button.button == SDL_BUTTON_X1) {
+            app_nav_back(state);
+        } else if (event->button.button == SDL_BUTTON_X2) {
+            app_nav_forward(state);
+        }
+        break;
     case SDL_EVENT_DROP_FILE:
         // The path the user dropped is only ever read; the upload is named
         // by its digest, and its display name is sanitised by the worker.
@@ -844,6 +880,8 @@ void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
     app_dispatch_sdl_event(state, event);
     if (state->modal == MODAL_SEARCH) {
         app_search_on_query_changed(state);  // Search as you type; unchanged text is a no-op.
+    } else if (state->modal == MODAL_QUICK_SWITCHER) {
+        app_quick_switcher_rebuild(state);
     }
 }
 
@@ -1221,7 +1259,13 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_CALL_PICK_CAMERA:  app_call_select_camera(state, hit->index); break;
     case UI_HIT_E2EE_TRUST_KEY:    app_e2ee_trust_active_dm_peer(state); break;
     case UI_HIT_SEARCH_OPEN:       app_modal_open(state, MODAL_SEARCH); break;
-    case UI_HIT_SEARCH_RESULT:     app_search_open_selected(state, hit->index); break;
+    case UI_HIT_SEARCH_RESULT:
+        if (state->modal == MODAL_QUICK_SWITCHER) {
+            app_quick_switcher_activate(state, hit->index);
+        } else {
+            app_search_open_selected(state, hit->index);
+        }
+        break;
     case UI_HIT_MEMBERS_OPEN:      app_modal_open(state, MODAL_MEMBERS); break;
     case UI_HIT_MEMBER_REMOVE:     app_click_remove_member(state, hit->index); break;
     case UI_HIT_LEAVE_CHANNEL:

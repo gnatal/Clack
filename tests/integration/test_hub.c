@@ -397,6 +397,8 @@ static void client_on_event(Client *c, NetEvent *evt) {
     case NET_EVT_DOC_OP:
     case NET_EVT_DOC_SYNC_DONE:
     case NET_EVT_SIDEBAR_SYNC:
+    case NET_EVT_BACKFILL_DONE:
+    case NET_EVT_BLOB_QUOTA:
     case NET_EVT_DEVICE_LINK:
     case NET_EVT_BOOKMARK_SYNC:
         break;

@@ -239,6 +239,163 @@ ErrCode db_search_messages(DbContext *db, StrSlice query, uint32_t limit, DbMess
     return err;
 }
 
+// Part 18: Structured Power Search (static SQL literals + bound parameters only).
+static const char *const SQL_SEARCH_FTS_RELEVANCE =
+    "SELECT m.id, m.channel_id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms,"
+    "       m.att_sha, m.att_size, m.att_kind, m.att_width, m.att_height, m.att_duration_ms, m.att_name"
+    "  FROM messages_fts f"
+    "  JOIN messages m ON m.id = f.rowid"
+    "  LEFT JOIN users u ON u.id = m.author_id"
+    "  LEFT JOIN channels c ON c.id = m.channel_id"
+    " WHERE messages_fts MATCH ?1"
+    "   AND m.is_deleted = 0"
+    "   AND (?2 = '' OR LOWER(COALESCE(u.name, '')) = LOWER(?2))"
+    "   AND (?3 = '' OR LOWER(COALESCE(c.name, '')) = LOWER(?3))"
+    "   AND (?4 = 0 OR m.sent_at_ms < ?5)"
+    "   AND (?6 = 0 OR m.sent_at_ms >= ?7)"
+    "   AND (?8 = 0 OR m.body LIKE '%http://%' OR m.body LIKE '%https://%')"
+    "   AND (?9 = 0 OR m.att_sha IS NOT NULL)"
+    "   AND (?10 = 0 OR EXISTS (SELECT 1 FROM reactions r WHERE r.message_id = m.id AND r.is_active = 1))"
+    "   AND (?11 = 0 OR EXISTS (SELECT 1 FROM pins p WHERE p.message_id = m.id))"
+    "   AND (?12 < 0 OR m.att_kind = ?12)"
+    " ORDER BY bm25(messages_fts), m.sent_at_ms DESC"
+    " LIMIT ?13;";
+
+static const char *const SQL_SEARCH_FTS_RECENT =
+    "SELECT m.id, m.channel_id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms,"
+    "       m.att_sha, m.att_size, m.att_kind, m.att_width, m.att_height, m.att_duration_ms, m.att_name"
+    "  FROM messages_fts f"
+    "  JOIN messages m ON m.id = f.rowid"
+    "  LEFT JOIN users u ON u.id = m.author_id"
+    "  LEFT JOIN channels c ON c.id = m.channel_id"
+    " WHERE messages_fts MATCH ?1"
+    "   AND m.is_deleted = 0"
+    "   AND (?2 = '' OR LOWER(COALESCE(u.name, '')) = LOWER(?2))"
+    "   AND (?3 = '' OR LOWER(COALESCE(c.name, '')) = LOWER(?3))"
+    "   AND (?4 = 0 OR m.sent_at_ms < ?5)"
+    "   AND (?6 = 0 OR m.sent_at_ms >= ?7)"
+    "   AND (?8 = 0 OR m.body LIKE '%http://%' OR m.body LIKE '%https://%')"
+    "   AND (?9 = 0 OR m.att_sha IS NOT NULL)"
+    "   AND (?10 = 0 OR EXISTS (SELECT 1 FROM reactions r WHERE r.message_id = m.id AND r.is_active = 1))"
+    "   AND (?11 = 0 OR EXISTS (SELECT 1 FROM pins p WHERE p.message_id = m.id))"
+    "   AND (?12 < 0 OR m.att_kind = ?12)"
+    " ORDER BY m.sent_at_ms DESC, m.id DESC"
+    " LIMIT ?13;";
+
+static const char *const SQL_SEARCH_FILTER_ONLY =
+    "SELECT m.id, m.channel_id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms,"
+    "       m.att_sha, m.att_size, m.att_kind, m.att_width, m.att_height, m.att_duration_ms, m.att_name"
+    "  FROM messages m"
+    "  LEFT JOIN users u ON u.id = m.author_id"
+    "  LEFT JOIN channels c ON c.id = m.channel_id"
+    " WHERE m.is_deleted = 0"
+    "   AND (?1 = '' OR 1 = 1)"
+    "   AND (?2 = '' OR LOWER(COALESCE(u.name, '')) = LOWER(?2))"
+    "   AND (?3 = '' OR LOWER(COALESCE(c.name, '')) = LOWER(?3))"
+    "   AND (?4 = 0 OR m.sent_at_ms < ?5)"
+    "   AND (?6 = 0 OR m.sent_at_ms >= ?7)"
+    "   AND (?8 = 0 OR m.body LIKE '%http://%' OR m.body LIKE '%https://%')"
+    "   AND (?9 = 0 OR m.att_sha IS NOT NULL)"
+    "   AND (?10 = 0 OR EXISTS (SELECT 1 FROM reactions r WHERE r.message_id = m.id AND r.is_active = 1))"
+    "   AND (?11 = 0 OR EXISTS (SELECT 1 FROM pins p WHERE p.message_id = m.id))"
+    "   AND (?12 < 0 OR m.att_kind = ?12)"
+    " ORDER BY m.sent_at_ms DESC, m.id DESC"
+    " LIMIT ?13;";
+
+static bool db_read_structured_row(sqlite3_stmt *stmt, DbMessage *out) {
+    if (!db_read_search_row(stmt, out)) {
+        return false;
+    }
+    const void *sha = sqlite3_column_blob(stmt, 6);
+    if (sha != NULL && sqlite3_column_bytes(stmt, 6) == (int)ATTACH_SHA256_BYTES) {
+        Attachment att = {0};
+        memcpy(att.sha256, sha, ATTACH_SHA256_BYTES);
+        att.size = (uint64_t)sqlite3_column_int64(stmt, 7);
+        int kind = sqlite3_column_int(stmt, 8);
+        att.width = (uint16_t)sqlite3_column_int(stmt, 9);
+        att.height = (uint16_t)sqlite3_column_int(stmt, 10);
+        att.duration_ms = (uint32_t)sqlite3_column_int64(stmt, 11);
+        StrSlice name = db_column_text(stmt, 12);
+        if (attach_kind_is_valid((uint8_t)kind) && attachment_set_name(&att, name)) {
+            att.kind = (AttachKind)kind;
+            if (attachment_is_valid(&att)) {
+                out->has_attachment = true;
+                out->attachment = att;
+            }
+        }
+    }
+    return true;
+}
+
+static ErrCode db_run_structured_query(DbContext *db, const SearchQuery *q, uint32_t limit,
+                                       DbMessageVisitor visit, void *userdata) {
+    const char *sql = SQL_SEARCH_FILTER_ONLY;
+    if (q->has_text) {
+        sql = (q->sort == SEARCH_SORT_RECENT) ? SQL_SEARCH_FTS_RECENT : SQL_SEARCH_FTS_RELEVANCE;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->handle, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        LOG_WARN("structured search prepare failed: %s", sqlite3_errmsg(db->handle));
+        return ERR_DB;
+    }
+    uint32_t capped = (limit > DB_SEARCH_MAX_RESULTS) ? DB_SEARCH_MAX_RESULTS : limit;
+    const char *fts = q->has_text ? q->fts_expr : "";
+    const char *from = q->has_from ? q->from_user : "";
+    const char *in_ch = q->has_in ? q->in_channel : "";
+    ErrCode err = ERR_OK;
+    if (sqlite3_bind_text(stmt, 1, fts, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_text(stmt, 2, from, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_text(stmt, 3, in_ch, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_int(stmt, 4, q->has_before ? 1 : 0) != SQLITE_OK ||
+        sqlite3_bind_int64(stmt, 5, q->before_ms) != SQLITE_OK ||
+        sqlite3_bind_int(stmt, 6, q->has_after ? 1 : 0) != SQLITE_OK ||
+        sqlite3_bind_int64(stmt, 7, q->after_ms) != SQLITE_OK ||
+        sqlite3_bind_int(stmt, 8, q->has_link ? 1 : 0) != SQLITE_OK ||
+        sqlite3_bind_int(stmt, 9, q->has_file ? 1 : 0) != SQLITE_OK ||
+        sqlite3_bind_int(stmt, 10, q->has_reaction ? 1 : 0) != SQLITE_OK ||
+        sqlite3_bind_int(stmt, 11, q->is_pinned ? 1 : 0) != SQLITE_OK ||
+        sqlite3_bind_int(stmt, 12, (int)q->file_kind_filter) != SQLITE_OK ||
+        sqlite3_bind_int64(stmt, 13, (sqlite3_int64)capped) != SQLITE_OK) {
+        err = ERR_DB;
+    }
+    int rc = SQLITE_DONE;
+    while (err == ERR_OK && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        DbMessage msg = {0};
+        if (db_read_structured_row(stmt, &msg)) {
+            visit(&msg, userdata);
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (err == ERR_OK && rc != SQLITE_DONE) {
+        LOG_WARN("structured search failed: %s", sqlite3_errmsg(db->handle));
+        err = ERR_DB;
+    }
+    return err;
+}
+
+ErrCode db_search_messages_structured(DbContext *db, const SearchQuery *query, uint32_t limit,
+                                      DbMessageVisitor visit, void *userdata) {
+    if (db == NULL || query == NULL || visit == NULL || limit == 0) {
+        return ERR_INVALID_ARG;
+    }
+    return db_run_structured_query(db, query, limit, visit, userdata);
+}
+
+ErrCode db_list_files(DbContext *db, const SearchQuery *filter, uint32_t limit,
+                      DbMessageVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL || limit == 0) {
+        return ERR_INVALID_ARG;
+    }
+    SearchQuery q = {0};
+    q.file_kind_filter = -1;
+    if (filter != NULL) {
+        q = *filter;
+    }
+    q.has_file = true;
+    q.sort = SEARCH_SORT_RECENT;
+    return db_run_structured_query(db, &q, limit, visit, userdata);
+}
+
 // ===========================================================================
 // Part 12: threads, edit/delete, drafts, and offline outbox
 // ===========================================================================

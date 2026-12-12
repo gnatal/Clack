@@ -11,7 +11,9 @@
 
 #define BLOB_PATH_BYTES 1024u
 #define BLOB_TMP_PREFIX "tmp-"
+#define BLOB_PART_PREFIX "part-"
 #define BLOB_TMP_RANDOM_BYTES 8u
+#define BLOB_RESUME_HASH_BUF 32768u
 
 _Static_assert(ATTACH_SHA256_BYTES == CRYPTO_SHA256_BYTES, "digest size mismatch");
 
@@ -53,6 +55,17 @@ static ErrCode blob_tmp_path(const BlobStore *store, const uint8_t sha256[ATTACH
     attachment_hex(random, random_hex);
     random_hex[BLOB_TMP_RANDOM_BYTES * 2u] = '\0';
     int n = snprintf(out, BLOB_PATH_BYTES, "%s/" BLOB_TMP_PREFIX "%s-%s", store->dir, hex, random_hex);
+    return (n > 0 && (size_t)n < BLOB_PATH_BYTES) ? ERR_OK : ERR_BUFFER_TOO_SMALL;
+}
+
+// Per-(owner, digest) partial file for resumable uploads (Part 18).
+static ErrCode blob_part_path(const BlobStore *store, uint64_t owner_id,
+                              const uint8_t sha256[ATTACH_SHA256_BYTES],
+                              char out[BLOB_PATH_BYTES]) {
+    char hex[ATTACH_HEX_CHARS + 1];
+    attachment_hex(sha256, hex);
+    int n = snprintf(out, BLOB_PATH_BYTES, "%s/" BLOB_PART_PREFIX "%llu-%s", store->dir,
+                     (unsigned long long)owner_id, hex);
     return (n > 0 && (size_t)n < BLOB_PATH_BYTES) ? ERR_OK : ERR_BUFFER_TOO_SMALL;
 }
 
@@ -170,6 +183,83 @@ ErrCode blob_writer_begin(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_B
     return ERR_OK;
 }
 
+static ErrCode blob_hash_existing_prefix(int fd, uint64_t len, CryptoSha256 *hash) {
+    uint8_t buf[BLOB_RESUME_HASH_BUF];
+    uint64_t done = 0;
+    while (done < len) {
+        size_t want = (len - done < sizeof(buf)) ? (size_t)(len - done) : sizeof(buf);
+        ssize_t n = plat_pread(fd, buf, want, done);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            return ERR_IO;
+        }
+        crypto_sha256_update(hash, bytes_make(buf, (size_t)n));
+        done += (uint64_t)n;
+    }
+    return ERR_OK;
+}
+
+ErrCode blob_writer_begin_resumable(BlobStore *store, uint64_t owner_id,
+                                    const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t size,
+                                    uint64_t *out_resume_offset, BlobWriter **out_writer) {
+    if (store == NULL || owner_id == 0 || sha256 == NULL || out_resume_offset == NULL ||
+        out_writer == NULL || size == 0 || size > ATTACH_MAX_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    BlobWriter *w = calloc(1, sizeof(*w));
+    if (w == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    w->fd = -1;
+    memcpy(w->sha256, sha256, ATTACH_SHA256_BYTES);
+    w->size = size;
+    ErrCode err = blob_path(store, sha256, w->final_path);
+    if (err == ERR_OK) {
+        err = blob_part_path(store, owner_id, sha256, w->tmp_path);
+    }
+    if (err == ERR_OK) {
+        err = crypto_sha256_create(&w->hash);
+    }
+    if (err == ERR_OK) {
+        w->fd = plat_open(w->tmp_path, O_RDWR | O_CREAT | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC,
+                          PLAT_MODE_PRIVATE_FILE);
+        err = (w->fd >= 0) ? ERR_OK : ERR_IO;
+    }
+    uint64_t resume_offset = 0;
+    if (err == ERR_OK) {
+        PlatStat st = {0};
+        if (plat_fstat(w->fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 &&
+            (uint64_t)st.st_size < size) {
+            uint64_t existing = (uint64_t)st.st_size;
+            if (blob_hash_existing_prefix(w->fd, existing, w->hash) == ERR_OK &&
+                plat_lseek(w->fd, (int64_t)existing, SEEK_SET) == (int64_t)existing) {
+                resume_offset = existing;
+                w->written = existing;
+            } else {
+                // Unreadable partial file: restart cleanly from 0.
+                crypto_sha256_destroy(&w->hash);
+                err = crypto_sha256_create(&w->hash);
+                if (err == ERR_OK && (plat_ftruncate(w->fd, 0) < 0 || plat_lseek(w->fd, 0, SEEK_SET) != 0)) {
+                    err = ERR_IO;
+                }
+            }
+        } else if (st.st_size > 0) {
+            if (plat_ftruncate(w->fd, 0) < 0 || plat_lseek(w->fd, 0, SEEK_SET) != 0) {
+                err = ERR_IO;
+            }
+        }
+    }
+    if (err != ERR_OK) {
+        blob_writer_abort(&w);
+        return err;
+    }
+    *out_resume_offset = resume_offset;
+    *out_writer = w;
+    return ERR_OK;
+}
+
 static ErrCode blob_write_all(int fd, const uint8_t *data, size_t len) {
     size_t done = 0;
     while (done < len) {
@@ -232,6 +322,20 @@ ErrCode blob_writer_finish(BlobWriter **writer) {
     }
     blob_writer_abort(writer);
     return err;
+}
+
+void blob_writer_suspend(BlobWriter **writer) {
+    if (writer == NULL || *writer == NULL) {
+        return;
+    }
+    BlobWriter *w = *writer;
+    if (w->fd >= 0) {
+        plat_close(w->fd);
+        w->fd = -1;
+    }
+    crypto_sha256_destroy(&w->hash);
+    free(w);
+    *writer = NULL;
 }
 
 void blob_writer_abort(BlobWriter **writer) {

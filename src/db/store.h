@@ -67,6 +67,10 @@ typedef struct {
     // answer to store_set_read_cursor (no rows: unread_count only).
     bool is_pins;
     bool is_read_cursor;
+    bool is_files_list;    // Part 18: Files Browser list across channels.
+    SearchSort search_sort;
+    bool search_files_only;
+    int8_t file_kind_filter;  // -1 = any; 0..3 = AttachKind.
     uint64_t last_read_id;
     uint32_t unread_count;
     uint64_t parent_id;
@@ -119,6 +123,13 @@ ErrCode store_delete_member(Store *store, uint64_t channel_id, uint64_t user_id)
 ErrCode store_save_sender_key(Store *store, const DbSenderKey *key);
 // Delivered through store_poll_page as a page with is_search set.
 ErrCode store_request_search(Store *store, uint32_t request_id, StrSlice query, uint32_t limit);
+// Part 18: structured Power Search with sort order & optional files-only filter.
+ErrCode store_request_search_ex(Store *store, uint32_t request_id, StrSlice query,
+                                SearchSort sort, bool files_only, int8_t file_kind_filter,
+                                uint32_t limit);
+// Part 18: list shared files across channels (delivered with is_files_list set).
+ErrCode store_request_files(Store *store, uint32_t request_id, StrSlice filter_query,
+                            int8_t file_kind_filter, uint32_t limit);
 
 // --- Threads, edit/delete, drafts, and offline outbox (Part 12) ---
 ErrCode store_edit_message(Store *store, uint64_t message_id, uint64_t author_id, StrSlice new_body,

@@ -120,6 +120,7 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
     if (channel_id == state->active_channel_id && !was_threads_view) {
         return;
     }
+    nav_history_push(&state->nav_history, channel_id, 0);
     app_draft_save_active(state);
     if (state->editing_message_id != 0) {
         state->editing_message_id = 0;
@@ -454,8 +455,16 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
                                              evt->data.member.user_id));
         app_channels_on_member_change(state, evt->data.member.channel_id);
         break;
-    case NET_EVT_MESSAGE:      app_on_message(state, evt); break;
-    case NET_EVT_E2EE_MESSAGE: app_e2ee_on_message(state, evt); break;
+    case NET_EVT_MESSAGE:
+        popout_registry_sync_channel(&state->popouts, evt->data.message.channel_id,
+                                     evt->data.message.message_id);
+        app_on_message(state, evt);
+        break;
+    case NET_EVT_E2EE_MESSAGE:
+        popout_registry_sync_channel(&state->popouts, evt->data.e2ee_message.channel_id,
+                                     evt->data.e2ee_message.message_id);
+        app_e2ee_on_message(state, evt);
+        break;
     case NET_EVT_IDENTITY_KEY: app_e2ee_on_identity_key(state, evt); break;
     case NET_EVT_SENDER_KEY:   app_group_on_sender_key(state, evt); break;
     case NET_EVT_MEMBER_LEFT:  app_group_on_member_left(state, evt); break;
@@ -491,6 +500,14 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_DOC_SYNC_DONE:
     case NET_EVT_SIDEBAR_SYNC:
         app_channels_on_net_event(state, evt);
+        break;
+    case NET_EVT_BACKFILL_DONE:
+        app_search_on_backfill_done(state, evt);
+        break;
+    case NET_EVT_BLOB_QUOTA:
+        state->search.quota_used_bytes = evt->data.blob_quota.used_bytes;
+        state->search.quota_limit_bytes = evt->data.blob_quota.limit_bytes;
+        state->needs_redraw = true;
         break;
     case NET_EVT_SEND_FAILED:
         if (evt->data.send_failed.client_nonce != 0) {
@@ -587,6 +604,11 @@ static void app_apply_page(AppState *state, const StorePage *page, Arena *scratc
 static void app_drain_pages(AppState *state, Arena *scratch) {
     StorePage *page = NULL;
     while (store_poll_page(state->store, &page)) {
+        if (page->is_files_list) {
+            app_files_browser_on_page(state, page);
+            store_page_free(&page);
+            continue;
+        }
         if (page->is_search) {
             app_search_on_page(state, page);
             store_page_free(&page);

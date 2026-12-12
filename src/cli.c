@@ -48,6 +48,7 @@ static void cli_print_usage(const char *program) {
             "  --register-url-handler\n"
             "                       Make this program open clack:// links for this user\n"
             "                       (Windows registry / Linux .desktop file) and exit\n"
+            "  --cache-max-mb <N>   Max disk media cache size in MiB (default 1024)\n"
             "  --help               Show this help\n",
             program);
 }
@@ -124,6 +125,14 @@ static bool cli_apply_option(const char *flag, const char *value, AppConfig *con
     }
     if (strcmp(flag, "--bench-frames") == 0) {
         return cli_parse_count(value, &config->bench_frames);
+    }
+    if (strcmp(flag, "--cache-max-mb") == 0) {
+        uint32_t mb = 0;
+        if (!cli_parse_count(value, &mb) || mb > 65536u) {
+            return false;
+        }
+        config->cache_max_mb = mb;
+        return true;
     }
     if (strcmp(flag, "--screenshot") == 0) {
         config->screenshot_path = value;

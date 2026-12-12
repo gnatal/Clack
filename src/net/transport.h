@@ -104,6 +104,8 @@ typedef enum {
     NET_CMD_DOC_SYNC,          // Best-effort: re-requested on the next CHANNEL.
     NET_CMD_SIDEBAR_SYNC,
     NET_CMD_DOC_OP,
+    // Part 18 (v16): full-history backfill across all joined channels.
+    NET_CMD_BACKFILL_ALL,
 } NetCommandType;
 
 typedef enum {
@@ -394,6 +396,12 @@ typedef struct {
             uint8_t *ciphertext;  // Owned (malloc), ciphertext_len bytes.
             size_t ciphertext_len;
         } doc_op;
+        // Part 18 (v16).
+        struct {
+            uint64_t cursor_channel_id;
+            uint64_t cursor_after_id;
+            uint32_t max_messages;
+        } backfill_all;
     } data;
 } NetCommand;
 
@@ -456,6 +464,9 @@ typedef enum {
     NET_EVT_DOC_OP,             // One encrypted document op (live or backfill).
     NET_EVT_DOC_SYNC_DONE,
     NET_EVT_SIDEBAR_SYNC,
+    // Part 18 (v16).
+    NET_EVT_BACKFILL_DONE,
+    NET_EVT_BLOB_QUOTA,
 } NetEventType;
 
 typedef struct {
@@ -785,6 +796,18 @@ typedef struct {
             uint8_t *blob;  // Owned (malloc), blob_len bytes.
             size_t blob_len;
         } sidebar_sync;
+        // Part 18 (v16).
+        struct {
+            uint64_t next_channel_id;
+            uint64_t next_after_id;
+            bool has_more;
+            uint32_t channels_done;
+            uint32_t total_channels;
+        } backfill_done;
+        struct {
+            uint64_t used_bytes;
+            uint64_t limit_bytes;
+        } blob_quota;
     } data;
 } NetEvent;
 

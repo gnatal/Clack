@@ -25,6 +25,7 @@ _Static_assert(E2EE_FILE_CHUNK_ABYTES == crypto_secretstream_xchacha20poly1305_A
 #define E2EE_ENVELOPE_VERSION_V2 2u
 #define E2EE_PAYLOAD_VERSION     1u
 #define E2EE_PAYLOAD_VERSION_V2  2u
+#define E2EE_PAYLOAD_VERSION_V3  3u
 #define E2EE_PAYLOAD_FLAG_ATT    0x01u
 #define E2EE_PAYLOAD_FLAG_BCAST  0x02u
 
@@ -515,7 +516,7 @@ static ErrCode e2ee_read_attachment_inner(ByteSlice data, size_t *pos_io, Attach
     pos += 4u;
     uint8_t name_len = data.ptr[pos++];
     if (!attach_kind_is_valid(kind) || name_len == 0 || name_len > ATTACH_MAX_NAME_BYTES ||
-        data.len - pos != (size_t)name_len) {
+        data.len - pos < (size_t)name_len) {
         return ERR_MALFORMED_PACKET;
     }
     att.kind = (AttachKind)kind;
@@ -530,6 +531,18 @@ static ErrCode e2ee_read_attachment_inner(ByteSlice data, size_t *pos_io, Attach
     return ERR_OK;
 }
 
+const Attachment *e2ee_payload_attachment(const E2eeDmPayload *p, uint8_t index) {
+    if (p == NULL || index >= p->attachment_count) {
+        return NULL;
+    }
+    return (index == 0u) ? &p->attachment : &p->extra_attachments[index - 1u];
+}
+
+static bool e2ee_att_is_encryptable(const Attachment *a) {
+    return a != NULL && attachment_is_valid(a) && a->e2ee.is_encrypted &&
+           a->e2ee.cipher_size > 0 && a->e2ee.cipher_size <= ATTACH_MAX_BYTES;
+}
+
 ErrCode e2ee_payload_encode_v2(const E2eePayloadInput *input,
                                uint8_t *out, size_t out_cap, size_t *out_len) {
     if (input == NULL || out == NULL || out_len == NULL ||
@@ -537,7 +550,10 @@ ErrCode e2ee_payload_encode_v2(const E2eePayloadInput *input,
         !e2ee_msg_kind_is_valid((uint8_t)input->kind)) {
         return ERR_INVALID_ARG;
     }
-    if (input->text.len > E2EE_MAX_TEXT_BYTES) {
+    if (input->text.len > E2EE_MAX_TEXT_BYTES ||
+        input->extra_attachment_count >= ATTACH_MAX_PER_MESSAGE ||
+        (input->extra_attachment_count > 0 &&
+         (input->attachment == NULL || input->extra_attachments == NULL))) {
         return ERR_INVALID_ARG;
     }
     if (input->text.len > 0 &&
@@ -554,28 +570,33 @@ ErrCode e2ee_payload_encode_v2(const E2eePayloadInput *input,
         break;
     case E2EE_MSG_EDIT:
         if (input->target_message_id == 0 || input->parent_id != 0 ||
-            input->broadcast_to_channel || input->attachment != NULL || input->text.len == 0) {
+            input->broadcast_to_channel || input->attachment != NULL ||
+            input->extra_attachment_count != 0 || input->text.len == 0) {
             return ERR_INVALID_ARG;
         }
         break;
     case E2EE_MSG_DELETE:
         if (input->target_message_id == 0 || input->parent_id != 0 ||
-            input->broadcast_to_channel || input->attachment != NULL || input->text.len != 0) {
+            input->broadcast_to_channel || input->attachment != NULL ||
+            input->extra_attachment_count != 0 || input->text.len != 0) {
             return ERR_INVALID_ARG;
         }
         break;
     }
+    bool is_v3 = input->extra_attachment_count > 0;
+    size_t att_fixed = E2EE_ATTACHMENT_INNER_MAX - ATTACH_MAX_NAME_BYTES;
+    size_t needed = 21u + input->text.len + (is_v3 ? 1u : 0u);
     if (input->attachment != NULL) {
-        if (!attachment_is_valid(input->attachment) ||
-            !input->attachment->e2ee.is_encrypted ||
-            input->attachment->e2ee.cipher_size == 0 ||
-            input->attachment->e2ee.cipher_size > ATTACH_MAX_BYTES) {
+        if (!e2ee_att_is_encryptable(input->attachment)) {
             return ERR_INVALID_ARG;
         }
+        needed += att_fixed + input->attachment->name_len;
     }
-    size_t needed = 21u + input->text.len;
-    if (input->attachment != NULL) {
-        needed += (E2EE_ATTACHMENT_INNER_MAX - ATTACH_MAX_NAME_BYTES) + input->attachment->name_len;
+    for (uint8_t i = 0; i < input->extra_attachment_count; i++) {
+        if (!e2ee_att_is_encryptable(&input->extra_attachments[i])) {
+            return ERR_INVALID_ARG;
+        }
+        needed += att_fixed + input->extra_attachments[i].name_len;
     }
     if (out_cap < needed) {
         return ERR_BUFFER_TOO_SMALL;
@@ -588,7 +609,7 @@ ErrCode e2ee_payload_encode_v2(const E2eePayloadInput *input,
     if (input->broadcast_to_channel) {
         flags |= E2EE_PAYLOAD_FLAG_BCAST;
     }
-    out[pos++] = E2EE_PAYLOAD_VERSION_V2;
+    out[pos++] = is_v3 ? E2EE_PAYLOAD_VERSION_V3 : E2EE_PAYLOAD_VERSION_V2;
     out[pos++] = (uint8_t)input->kind;
     out[pos++] = flags;
     clack_write_u64_le(out + pos, input->parent_id);
@@ -601,8 +622,14 @@ ErrCode e2ee_payload_encode_v2(const E2eePayloadInput *input,
         memcpy(out + pos, input->text.ptr, input->text.len);
         pos += input->text.len;
     }
+    if (is_v3) {
+        out[pos++] = (uint8_t)(1u + input->extra_attachment_count);
+    }
     if (input->attachment != NULL) {
         pos += e2ee_write_attachment_inner(out + pos, input->attachment);
+    }
+    for (uint8_t i = 0; i < input->extra_attachment_count; i++) {
+        pos += e2ee_write_attachment_inner(out + pos, &input->extra_attachments[i]);
     }
     *out_len = pos;
     return ERR_OK;
@@ -654,7 +681,7 @@ ErrCode e2ee_dm_payload_encode(StrSlice text, const Attachment *encrypted_att_or
     return ERR_OK;
 }
 
-static ErrCode e2ee_dm_payload_decode_v2(ByteSlice data, E2eeDmPayload *out_payload) {
+static ErrCode e2ee_dm_payload_decode_v2(ByteSlice data, bool is_v3, E2eeDmPayload *out_payload) {
     if (data.len < 21u) {
         return ERR_MALFORMED_PACKET;
     }
@@ -701,12 +728,33 @@ static ErrCode e2ee_dm_payload_decode_v2(ByteSlice data, E2eeDmPayload *out_payl
     out_payload->broadcast_to_channel = broadcast;
     out_payload->target_message_id = target_id;
     out_payload->text = text;
-    if (has_att) {
+    if (is_v3) {
+        if (!has_att || pos >= data.len) {
+            return ERR_MALFORMED_PACKET;
+        }
+        uint8_t count = data.ptr[pos++];
+        if (count == 0 || count > ATTACH_MAX_PER_MESSAGE) {
+            return ERR_MALFORMED_PACKET;
+        }
+        ErrCode err = e2ee_read_attachment_inner(data, &pos, &out_payload->attachment);
+        if (err != ERR_OK) {
+            return err;
+        }
+        for (uint8_t i = 1u; i < count; i++) {
+            err = e2ee_read_attachment_inner(data, &pos, &out_payload->extra_attachments[i - 1u]);
+            if (err != ERR_OK) {
+                return err;
+            }
+        }
+        out_payload->has_attachment = true;
+        out_payload->attachment_count = count;
+    } else if (has_att) {
         ErrCode err = e2ee_read_attachment_inner(data, &pos, &out_payload->attachment);
         if (err != ERR_OK) {
             return err;
         }
         out_payload->has_attachment = true;
+        out_payload->attachment_count = 1u;
     }
     return (pos == data.len) ? ERR_OK : ERR_MALFORMED_PACKET;
 }
@@ -719,8 +767,8 @@ ErrCode e2ee_dm_payload_decode(ByteSlice data, E2eeDmPayload *out_payload) {
     if (data.len < 4u) {
         return ERR_MALFORMED_PACKET;
     }
-    if (data.ptr[0] == E2EE_PAYLOAD_VERSION_V2) {
-        return e2ee_dm_payload_decode_v2(data, out_payload);
+    if (data.ptr[0] == E2EE_PAYLOAD_VERSION_V2 || data.ptr[0] == E2EE_PAYLOAD_VERSION_V3) {
+        return e2ee_dm_payload_decode_v2(data, data.ptr[0] == E2EE_PAYLOAD_VERSION_V3, out_payload);
     }
     if (data.ptr[0] != E2EE_PAYLOAD_VERSION) {
         return ERR_MALFORMED_PACKET;
@@ -751,6 +799,7 @@ ErrCode e2ee_dm_payload_decode(ByteSlice data, E2eeDmPayload *out_payload) {
             return err;
         }
         out_payload->has_attachment = true;
+        out_payload->attachment_count = 1u;
     }
     if (pos != data.len) {
         return ERR_MALFORMED_PACKET;

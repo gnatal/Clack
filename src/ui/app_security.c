@@ -546,7 +546,7 @@ void app_sec_on_self_identity(AppState *state, const E2eePublicBundle *bundle) {
                    memcmp(bundle->x25519_pk, state->e2ee.identity.pub.x25519_pk, E2EE_X25519_PK_BYTES) == 0;
     state->sec.needs_link = !is_same;
     if (state->sec.needs_link && state->modal == MODAL_NONE) {
-        state->modal = MODAL_DEVICE_LINK;
+        app_modal_open(state, MODAL_DEVICE_LINK);
     }
 }
 

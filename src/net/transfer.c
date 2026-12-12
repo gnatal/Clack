@@ -274,9 +274,18 @@ static ErrCode data_on_put_ready(Transport *t, const Packet *p) {
         !attachment_sha_equal(job->attachment.sha256, p->data.blob_put_ready.sha256)) {
         return ERR_MALFORMED_PACKET;  // The hub answered something we did not ask.
     }
-    // The hub may already hold this blob for us (e.g. a retry): skip the bytes.
+    if (p->data.blob_put_ready.resume_offset >= job->attachment.size) {
+        return ERR_MALFORMED_PACKET;
+    }
+    NetEvent quota = {0};
+    quota.type = NET_EVT_BLOB_QUOTA;
+    quota.data.blob_quota.used_bytes = p->data.blob_put_ready.quota_used_bytes;
+    quota.data.blob_quota.limit_bytes = p->data.blob_put_ready.quota_limit_bytes;
+    net_emit(t, &quota);
+    // The hub may already hold this blob for us (e.g. a retry): skip the bytes,
+    // or resume from the last verified partial offset (Part 18).
     job->stage = p->data.blob_put_ready.need_data ? UPLOAD_SENDING : UPLOAD_POSTING;
-    job->sent = 0;
+    job->sent = p->data.blob_put_ready.need_data ? p->data.blob_put_ready.resume_offset : 0u;
     return ERR_OK;
 }
 
@@ -404,6 +413,8 @@ static void data_start_jobs(Transport *t) {
             p.type = PACKET_BLOB_PUT;
             memcpy(p.data.blob_put.sha256, job->attachment.sha256, ATTACH_SHA256_BYTES);
             p.data.blob_put.size = job->attachment.size;
+            p.data.blob_put.resume_offset =
+                (job->sent < job->attachment.size) ? job->sent : 0u;
             if (link_send_packet(t->data.link, &p) == ERR_OK) {
                 job->stage = UPLOAD_AWAIT_READY;
             }
