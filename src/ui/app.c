@@ -509,6 +509,11 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         state->search.quota_limit_bytes = evt->data.blob_quota.limit_bytes;
         state->needs_redraw = true;
         break;
+    case NET_EVT_HUDDLE_PARTICIPANTS:
+    case NET_EVT_HUDDLE_STATE:
+    case NET_EVT_HUDDLE_KEY:
+        app_huddle_on_net_event(state, evt);
+        break;
     case NET_EVT_SEND_FAILED:
         if (evt->data.send_failed.client_nonce != 0) {
             mw_fail_pending(&state->window, evt->data.send_failed.client_nonce);
@@ -521,6 +526,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         app_emoji_on_connection_change(state, false);
         app_profile_on_connection_change(state, false);
         app_call_on_connection_change(state, false);
+        app_huddle_on_connection_change(state, false);
         app_group_on_connection_change(state, false);
         app_prod_on_disconnected(state);
         app_account_on_disconnected(state);
@@ -987,6 +993,9 @@ static ErrCode app_open_account(AppState *state, NetCredentials *creds) {
     }
     if (err == ERR_OK) {
         err = app_call_init(state, state->wake_fn, state->wake_userdata);
+        if (err == ERR_OK) {
+            app_huddle_init(state);
+        }
     }
     state->has_account = err == ERR_OK;
     if (err == ERR_OK) {
@@ -1021,6 +1030,7 @@ void app_shutdown(AppState *state) {
     // Save active drafts before stopping storage; stop network first so no new messages arrive.
     app_draft_save_active(state);
     unfurl_worker_stop(&state->unfurl_worker);
+    app_huddle_shutdown(state);
     app_call_shutdown(state);
     transport_stop(&state->transport);
     app_profile_shutdown(state);  // Before the media worker its jobs use.

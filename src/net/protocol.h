@@ -12,6 +12,10 @@
 #include "core/ringbuf.h"
 #include "core/str.h"
 
+// Wire protocol v17 (Part 19) adds Group Huddles (drop-in channel/group-DM
+// rooms with SFU-style encrypted media relay, pairwise X25519 group media key
+// distribution and rotation, huddle threads, screen-share track flag, and
+// recording disclosure) (documentation/protocol_v17.md).
 // Wire protocol v16 (Part 18) adds multi-attachment E2EE messages (1..10
 // attachments + caption), resumable blob uploads (resume_offset + quota
 // reporting on BLOB_PUT / BLOB_PUT_READY), and paginated full-history
@@ -38,7 +42,9 @@
 // Frame headers are little-endian via explicit alignment-safe readers; packet
 // bodies preserve big-endian encoding.
 
-#define PROTO_VERSION              16u
+#define PROTO_VERSION              17u
+#define PROTO_HUDDLE_MAX_PARTICIPANTS 16u
+#define PROTO_HUDDLE_SEALED_KEY_BYTES 92u
 #define PROTO_BACKFILL_MAX_MESSAGES 200u
 #define PROTO_RELAY_TOKEN_BYTES    16u
 #define PROTO_FRAME_HEADER_BYTES   24u
@@ -204,6 +210,12 @@ typedef enum {
     PACKET_FED                 = 0x34,
     // Part 18 (v16).
     PACKET_BACKFILL_ALL        = 0x35, // Paginated full-history fetch across all joined channels.
+    // Part 19 (v17): Group Huddles (HUDDLE_STATE and HUDDLE_KEY are bidirectional).
+    PACKET_HUDDLE_START        = 0x36, // Start (or join) a channel/group-DM huddle.
+    PACKET_HUDDLE_JOIN         = 0x37, // Join an active huddle by id.
+    PACKET_HUDDLE_LEAVE        = 0x38, // Leave an active huddle.
+    PACKET_HUDDLE_STATE        = 0x39, // Participant mute/video/speaking/screen/recording state.
+    PACKET_HUDDLE_KEY          = 0x3A, // Pairwise-sealed Group Media Key relay.
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -240,7 +252,24 @@ typedef enum {
     PACKET_CHANNEL_REMOVED   = 0x61, // A channel you were in was deleted (v15).
     PACKET_DOC_SYNC_DONE     = 0x62, // End of one DOC_SYNC page (v15).
     PACKET_BACKFILL_DONE     = 0x63, // End of one BACKFILL_ALL page with next cursor (v16).
+    PACKET_HUDDLE_PARTICIPANTS = 0x64, // Active huddle snapshot & per-receiver UDP relay token (v17).
 } PacketType;
+
+// Part 19 (v17): Huddle participant state flags (wire bitmask).
+typedef enum {
+    PROTO_HUDDLE_MUTED      = 0x01u,
+    PROTO_HUDDLE_VIDEO      = 0x02u,
+    PROTO_HUDDLE_SPEAKING   = 0x04u,
+    PROTO_HUDDLE_SCREEN     = 0x08u,
+    PROTO_HUDDLE_RECORDING  = 0x10u,
+    PROTO_HUDDLE_FLAGS_MASK = 0x1Fu,
+} ProtoHuddleStateFlags;
+
+typedef struct {
+    uint64_t user_id;
+    uint8_t state_flags;
+    uint8_t media_pubkey[PROTO_KEY_BYTES];
+} ProtoHuddleMember;
 
 // Presence (v14). Values are part of the wire format. OFFLINE is only ever
 // sent by the hub: a client sets ONLINE, AWAY or DND.
@@ -986,6 +1015,42 @@ typedef struct {
             uint32_t channels_done;
             uint32_t total_channels;
         } backfill_done;
+        // Part 19 (v17): Group Huddles.
+        struct {
+            uint64_t channel_id;
+            uint64_t thread_id;          // Optional linked in-channel huddle thread (0 = none).
+            bool want_video;
+            uint8_t media_pubkey[PROTO_KEY_BYTES];
+        } huddle_start;
+        struct {
+            uint64_t huddle_id;
+            bool want_video;
+            uint8_t media_pubkey[PROTO_KEY_BYTES];
+        } huddle_join;
+        struct {
+            uint64_t huddle_id;
+        } huddle_leave;
+        struct {
+            uint64_t huddle_id;
+            uint64_t user_id;            // 0 on C->S; sender id set by hub on S->C.
+            uint64_t thread_id;          // Optional updated thread id (0 = unchanged).
+            uint8_t state_flags;         // ProtoHuddleStateFlags bitmask.
+        } huddle_state;
+        struct {
+            uint64_t huddle_id;
+            uint64_t peer_user_id;       // Recipient on C->S; verified sender on S->C.
+            uint32_t epoch;              // Non-zero group media epoch.
+            uint8_t sealed_key[PROTO_HUDDLE_SEALED_KEY_BYTES];
+        } huddle_key;
+        struct {
+            uint64_t huddle_id;          // 0 when huddle has ended.
+            uint64_t channel_id;
+            uint64_t thread_id;
+            uint16_t relay_udp_port;     // 0 when receiver is not in this huddle.
+            uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];
+            uint8_t count;               // 0..PROTO_HUDDLE_MAX_PARTICIPANTS.
+            ProtoHuddleMember members[PROTO_HUDDLE_MAX_PARTICIPANTS];
+        } huddle_participants;
     } data;
 } Packet;
 

@@ -108,6 +108,36 @@
 #define HUB_MAX_OPS_PER_DOC        20000u
 #define HUB_DOC_SYNC_PAGE_OPS      128u
 #define HUB_DOC_SYNC_PAGE_BYTES    (96u * 1024u)
+// Part 19 (protocol v17): Group Huddles SFU relay & per-sender rate limits.
+#define HUB_MAX_HUDDLES            32u
+#define HUB_HUDDLE_MAX_BYTES_PER_SEC (512u * 1024u)  // Per-sender video/screen cap.
+#define HUB_HUDDLE_AUDIO_HEADROOM    (32u * 1024u)   // Extra headroom for audio/control.
+
+typedef struct {
+    bool is_active;
+    int32_t user_index;
+    uint64_t user_id;
+    uint64_t conn_serial;
+    uint8_t state_flags;
+    uint8_t media_pubkey[PROTO_KEY_BYTES];
+    uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];
+    bool has_udp;
+    struct sockaddr_in udp_addr;
+    // Per-sender SFU bandwidth cap (prevents 1-to-N video amplification).
+    int64_t rate_window_start_ms;
+    uint64_t rate_window_bytes;
+    uint64_t dropped_packets;
+} HubHuddleParticipant;
+
+typedef struct {
+    bool is_active;
+    uint64_t huddle_id;
+    uint64_t channel_id;
+    int32_t channel_index;
+    uint64_t thread_id;
+    uint8_t participant_count;
+    HubHuddleParticipant participants[PROTO_HUDDLE_MAX_PARTICIPANTS];
+} HubHuddle;
 
 typedef struct {
     bool is_active;
@@ -263,6 +293,7 @@ typedef enum {
     BOOT_BOOKMARKS,   // User's own encrypted Later/Reminders sync blob (Part 14B).
     BOOT_EMOTES,      // Custom emotes (hub-wide).
     BOOT_USER_GROUPS, // User groups (hub-wide, Part 15).
+    BOOT_HUDDLES,     // Active channel huddles (Part 19).
     BOOT_DONE,
 } BootPhase;
 
@@ -368,8 +399,9 @@ struct Hub {
     HubWorker *worker;
     TokenBucket register_bucket;  // Hub-wide: new accounts per second.
 
-    // Calls (Part 6).
+    // Calls (Part 6) & Group Huddles (Part 19).
     HubCall *calls;
+    HubHuddle *huddles;
     uint64_t next_call_id;
 
     // Append-only mmap segment storage & zero-copy fan-out buffer (Part 8).
@@ -655,6 +687,13 @@ void hub_call_on_conn_close(Hub *hub, const HubConn *conn);
 void hub_call_check_deadlines(Hub *hub, int64_t now);
 int64_t hub_call_next_deadline(const Hub *hub);
 void hub_call_cleanup_all(Hub *hub);
+// Part 19: Group Huddles (hub_call.c).
+ErrCode hub_handle_huddle_start(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_huddle_join(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_huddle_leave(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_huddle_state(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_huddle_key(Hub *hub, HubConn *conn, const Packet *packet);
+void hub_boot_huddles(Hub *hub, HubConn *conn);
 
 int64_t hub_wall_clock_ms(void);
 

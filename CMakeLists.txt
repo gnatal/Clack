@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 project(clack VERSION 0.1.0 LANGUAGES C)
+if(APPLE)
+    enable_language(OBJC)
+endif()
 
 # ---------------------------------------------------------------------------
 # Build profiles
@@ -129,6 +132,7 @@ add_library(clack_core STATIC
     src/core/arena.c
     src/core/attachment.c
     src/core/bigbuf.c
+    src/core/calendar.c
     src/core/crc32.c
     src/core/err.c
     src/core/log.c
@@ -207,6 +211,7 @@ add_library(clack_net STATIC
     src/net/protocol.c
     src/net/protocol_v14.c
     src/net/protocol_v15.c
+    src/net/protocol_v17.c
     src/net/fed.c
     src/net/link.c
     src/net/tls.c
@@ -240,6 +245,10 @@ add_library(clack_media_codec STATIC
     src/media/call_dsp.c
     src/media/call_video.c
     src/media/pdf.c
+    src/media/screen_annotate.c
+    src/media/video_blur.c
+    src/media/call_recorder.c
+    src/media/captions.c
 )
 target_link_libraries(clack_media_codec PUBLIC clack_core PRIVATE PkgConfig::FFMPEG)
 if(NOT APPLE)
@@ -248,14 +257,28 @@ endif()
 clack_strict(clack_media_codec)
 
 if(NOT CLACK_SERVER_ONLY)
+if(APPLE)
+    set(CLACK_SCREEN_CAPTURE_SRC src/media/screen_capture_macos.m)
+elseif(WIN32)
+    set(CLACK_SCREEN_CAPTURE_SRC src/media/screen_capture_win32.c)
+else()
+    set(CLACK_SCREEN_CAPTURE_SRC src/media/screen_capture_linux.c)
+endif()
 add_library(clack_media STATIC
     src/media/cache.c
     src/media/worker.c
     src/media/player.c
     src/media/call_engine.c
+    ${CLACK_SCREEN_CAPTURE_SRC}
 )
 target_link_libraries(clack_media PUBLIC clack_core clack_crypto clack_net clack_media_codec $<LINK_ONLY:SDL3::SDL3>
     PRIVATE PkgConfig::FFMPEG PkgConfig::OPUS)
+if(APPLE)
+    target_link_libraries(clack_media PRIVATE "-framework ScreenCaptureKit" "-framework Foundation"
+        "-framework ApplicationServices" "-framework CoreFoundation")
+elseif(WIN32)
+    target_link_libraries(clack_media PRIVATE gdi32 user32)
+endif()
 # SDL3's usage requirements add the shared Homebrew prefix as a plain -I
 # path, which would make FFmpeg's headers (found there too) trip -Wconversion.
 # Link SDL3 only, and take its headers as SYSTEM includes.
@@ -406,6 +429,7 @@ add_executable(clack
     src/ui/app_auth.c
     src/ui/app_profile.c
     src/ui/app_call.c
+    src/ui/app_huddle.c
     src/ui/app_e2ee.c
     src/ui/app_group.c
     src/ui/app_search.c
@@ -568,6 +592,8 @@ if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
     set_tests_properties(test_part16 PROPERTIES TIMEOUT 180)
     clack_test(test_part18     tests/integration/test_part18.c clack_hub clack_net clack_crypto clack_db clack_ui_logic)
     set_tests_properties(test_part18 PROPERTIES TIMEOUT 180)
+    clack_test(test_part19     tests/integration/test_part19.c clack_hub clack_net clack_crypto clack_media_codec)
+    set_tests_properties(test_part19 PROPERTIES TIMEOUT 180)
 endif()
 
 # Part 13: self-hosting kit & multi-workspace client.
@@ -591,9 +617,11 @@ clack_test(test_media_table tests/unit/test_media_table.c clack_ui_logic)
 clack_test(test_media_player tests/unit/test_media_player.c clack_media SDL3::SDL3)
 target_compile_definitions(test_media_player PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 set_tests_properties(test_media_player PROPERTIES TIMEOUT 120)
-# Part 6: real-time voice & video calls.
-clack_test(test_media_crypto tests/unit/test_media_crypto.c clack_crypto)
-clack_test(test_jitter       tests/unit/test_jitter.c       clack_net PkgConfig::OPUS)
+# Part 6 & Part 19: real-time voice/video calls & group huddles.
+clack_test(test_media_crypto       tests/unit/test_media_crypto.c       clack_crypto)
+clack_test(test_group_media_crypto tests/unit/test_group_media_crypto.c clack_net clack_crypto)
+clack_test(test_screen_annotate    tests/unit/test_screen_annotate.c    clack_media_codec clack_platform)
+clack_test(test_jitter             tests/unit/test_jitter.c             clack_net PkgConfig::OPUS)
 if(NOT APPLE)
     target_link_libraries(test_jitter PRIVATE m)  # sin() for the synthetic tone.
 endif()

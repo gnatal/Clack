@@ -106,6 +106,12 @@ typedef enum {
     NET_CMD_DOC_OP,
     // Part 18 (v16): full-history backfill across all joined channels.
     NET_CMD_BACKFILL_ALL,
+    // Part 19 (v17): Group Huddles.
+    NET_CMD_HUDDLE_START,
+    NET_CMD_HUDDLE_JOIN,
+    NET_CMD_HUDDLE_LEAVE,
+    NET_CMD_HUDDLE_STATE,
+    NET_CMD_HUDDLE_KEY,
 } NetCommandType;
 
 typedef enum {
@@ -402,6 +408,32 @@ typedef struct {
             uint64_t cursor_after_id;
             uint32_t max_messages;
         } backfill_all;
+        // Part 19 (v17): Group Huddles.
+        struct {
+            uint64_t channel_id;
+            uint64_t thread_id;
+            bool want_video;
+            uint8_t media_pubkey[PROTO_KEY_BYTES];
+        } huddle_start;
+        struct {
+            uint64_t huddle_id;
+            bool want_video;
+            uint8_t media_pubkey[PROTO_KEY_BYTES];
+        } huddle_join;
+        struct {
+            uint64_t huddle_id;
+        } huddle_leave;
+        struct {
+            uint64_t huddle_id;
+            uint64_t thread_id;
+            uint8_t state_flags;
+        } huddle_state;
+        struct {
+            uint64_t huddle_id;
+            uint64_t recipient_id;
+            uint32_t epoch;
+            uint8_t sealed_key[PROTO_HUDDLE_SEALED_KEY_BYTES];
+        } huddle_key;
     } data;
 } NetCommand;
 
@@ -467,6 +499,10 @@ typedef enum {
     // Part 18 (v16).
     NET_EVT_BACKFILL_DONE,
     NET_EVT_BLOB_QUOTA,
+    // Part 19 (v17): Group Huddles.
+    NET_EVT_HUDDLE_PARTICIPANTS,
+    NET_EVT_HUDDLE_STATE,
+    NET_EVT_HUDDLE_KEY,
 } NetEventType;
 
 typedef struct {
@@ -808,6 +844,28 @@ typedef struct {
             uint64_t used_bytes;
             uint64_t limit_bytes;
         } blob_quota;
+        // Part 19 (v17): Group Huddles.
+        struct {
+            uint64_t huddle_id;
+            uint64_t channel_id;
+            uint64_t thread_id;
+            uint16_t relay_udp_port;
+            uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];
+            uint8_t count;
+            ProtoHuddleMember members[PROTO_HUDDLE_MAX_PARTICIPANTS];
+        } huddle_participants;
+        struct {
+            uint64_t huddle_id;
+            uint64_t user_id;
+            uint64_t thread_id;
+            uint8_t state_flags;
+        } huddle_state;
+        struct {
+            uint64_t huddle_id;
+            uint64_t sender_id;
+            uint32_t epoch;
+            uint8_t sealed_key[PROTO_HUDDLE_SEALED_KEY_BYTES];
+        } huddle_key;
     } data;
 } NetEvent;
 

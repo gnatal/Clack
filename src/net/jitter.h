@@ -89,4 +89,34 @@ JitterPopResult jitter_pop(JitterBuffer *jb, uint8_t *out_buf, size_t out_cap, s
 
 JitterStats jitter_stats(const JitterBuffer *jb);
 
+// ===========================================================================
+// Part 19: Multi-Stream Jitter Pool (Group Huddles)
+// ===========================================================================
+// Manages up to MULTI_JITTER_MAX_STREAMS independent per-participant jitter
+// buffers plus active-speaker tracking with hold hysteresis.
+
+#define MULTI_JITTER_MAX_STREAMS      16u
+#define MULTI_JITTER_SPEAK_THRESHOLD  0.015f
+#define MULTI_JITTER_SPEAK_HOLD_MS    600
+
+typedef struct MultiJitterPool MultiJitterPool;
+
+ErrCode multi_jitter_create(MultiJitterPool **out_pool);
+void multi_jitter_destroy(MultiJitterPool **pool);
+void multi_jitter_reset(MultiJitterPool *pool);
+
+ErrCode multi_jitter_push(MultiJitterPool *pool, uint64_t user_id, uint32_t seq,
+                          uint32_t timestamp_ms, const uint8_t *data, size_t len, int64_t now_ms);
+JitterPopResult multi_jitter_pop(MultiJitterPool *pool, uint64_t user_id, uint8_t *out_buf,
+                                 size_t out_cap, size_t *out_len);
+void multi_jitter_remove(MultiJitterPool *pool, uint64_t user_id);
+
+void multi_jitter_set_level(MultiJitterPool *pool, uint64_t user_id, float rms_level,
+                            int64_t now_ms);
+uint64_t multi_jitter_active_speaker(MultiJitterPool *pool, int64_t now_ms);
+uint32_t multi_jitter_stream_count(const MultiJitterPool *pool);
+uint64_t multi_jitter_stream_user_id(const MultiJitterPool *pool, uint32_t index);
+bool multi_jitter_stream_stats(const MultiJitterPool *pool, uint64_t user_id,
+                               JitterStats *out_stats);
+
 #endif

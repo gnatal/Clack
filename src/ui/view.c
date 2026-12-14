@@ -472,7 +472,27 @@ static UiHit ui_hit_classify_productivity(Clay_ElementId id) {
 
 static UiHit ui_hit_classify_call(Clay_ElementId id) {
     UiHit hit = {0};
-    if (ui_id_is(id, CHANNEL_HEADER_CALL_ID)) {
+    if (ui_id_is(id, CHANNEL_HEADER_HUDDLE_ID)) {
+        hit.kind = UI_HIT_HUDDLE_TOGGLE;
+    } else if (ui_id_is(id, HUDDLE_BAR_MUTE_ID)) {
+        hit.kind = UI_HIT_HUDDLE_MUTE;
+    } else if (ui_id_is(id, HUDDLE_BAR_VIDEO_ID)) {
+        hit.kind = UI_HIT_HUDDLE_VIDEO;
+    } else if (ui_id_is(id, HUDDLE_BAR_SCREEN_ID)) {
+        hit.kind = UI_HIT_HUDDLE_SCREEN;
+    } else if (ui_id_is(id, HUDDLE_BAR_RECORD_ID)) {
+        hit.kind = UI_HIT_HUDDLE_RECORD;
+    } else if (ui_id_is(id, HUDDLE_BAR_BLUR_ID) || ui_id_is(id, SETTINGS_CALL_BLUR_ID)) {
+        hit.kind = UI_HIT_HUDDLE_BLUR;
+    } else if (ui_id_is(id, HUDDLE_BAR_CAPTIONS_ID) || ui_id_is(id, SETTINGS_CALL_CAPTIONS_ID)) {
+        hit.kind = UI_HIT_HUDDLE_CAPTIONS;
+    } else if (ui_id_is(id, HUDDLE_BAR_THREAD_ID)) {
+        hit.kind = UI_HIT_HUDDLE_THREAD;
+    } else if (ui_id_is(id, HUDDLE_BAR_LEAVE_ID)) {
+        hit.kind = UI_HIT_HUDDLE_LEAVE;
+    } else if (ui_id_is(id, HUDDLE_BAR_CLEAR_ANN_ID)) {
+        hit.kind = UI_HIT_HUDDLE_CLEAR_ANNOTATE;
+    } else if (ui_id_is(id, CHANNEL_HEADER_CALL_ID)) {
         hit.kind = UI_HIT_CALL_VOICE;
     } else if (ui_id_is(id, CHANNEL_HEADER_VIDEO_ID)) {
         hit.kind = UI_HIT_CALL_VIDEO;
@@ -488,6 +508,10 @@ static UiHit ui_hit_classify_call(Clay_ElementId id) {
         hit.kind = UI_HIT_CALL_MUTE;
     } else if (ui_id_is(id, CALL_BAR_CAM_ID)) {
         hit.kind = UI_HIT_CALL_CAMERA;
+    } else if (ui_id_is(id, CALL_BAR_SCREEN_ID)) {
+        hit.kind = UI_HIT_CALL_SCREEN;
+    } else if (ui_id_is(id, CALL_BAR_BLUR_ID)) {
+        hit.kind = UI_HIT_CALL_BLUR;
     } else if (ui_id_is(id, CALL_BAR_HANGUP_ID)) {
         hit.kind = UI_HIT_CALL_HANGUP;
     } else if (ui_id_is(id, CALL_BAR_RELAY_ID) || ui_id_is(id, MODAL_CALL_RELAY_ID)) {
@@ -623,12 +647,24 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_CALL_DECLINE:
     case UI_HIT_CALL_MUTE:
     case UI_HIT_CALL_CAMERA:
+    case UI_HIT_CALL_SCREEN:
+    case UI_HIT_CALL_BLUR:
     case UI_HIT_CALL_HANGUP:
     case UI_HIT_CALL_DEVICES:
     case UI_HIT_CALL_RELAY:
     case UI_HIT_CALL_PICK_MIC:
     case UI_HIT_CALL_PICK_SPEAKER:
     case UI_HIT_CALL_PICK_CAMERA:
+    case UI_HIT_HUDDLE_TOGGLE:
+    case UI_HIT_HUDDLE_MUTE:
+    case UI_HIT_HUDDLE_VIDEO:
+    case UI_HIT_HUDDLE_SCREEN:
+    case UI_HIT_HUDDLE_RECORD:
+    case UI_HIT_HUDDLE_BLUR:
+    case UI_HIT_HUDDLE_CAPTIONS:
+    case UI_HIT_HUDDLE_THREAD:
+    case UI_HIT_HUDDLE_LEAVE:
+    case UI_HIT_HUDDLE_CLEAR_ANNOTATE:
     case UI_HIT_E2EE_TRUST_KEY:
     case UI_HIT_SEARCH_OPEN:
     case UI_HIT_SEARCH_RESULT:

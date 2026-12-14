@@ -985,12 +985,13 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     hub->channels = calloc(HUB_MAX_CHANNELS, sizeof(HubChannel));
     hub->emotes = calloc(EMOTE_MAX_COUNT, sizeof(HubEmote));
     hub->calls = calloc(HUB_MAX_CALLS, sizeof(HubCall));
+    hub->huddles = calloc(HUB_MAX_HUDDLES, sizeof(HubHuddle));
     hub->fanout_buf = malloc(PROTO_MAX_PACKET_BYTES);
     hub->scratch_blob_buf = malloc(PROTO_MAX_BOOKMARK_BLOB_BYTES);
     hub->scratch_ct_buf = malloc(PROTO_MAX_E2EE_BYTES);
     hub->user_groups = calloc(HUB_MAX_USER_GROUPS, sizeof(HubUserGroup));
     bool is_allocated = hub->users != NULL && hub->channels != NULL && hub->emotes != NULL &&
-                        hub->calls != NULL && hub->fanout_buf != NULL &&
+                        hub->calls != NULL && hub->huddles != NULL && hub->fanout_buf != NULL &&
                         hub->scratch_blob_buf != NULL && hub->scratch_ct_buf != NULL && hub->user_groups != NULL;
     ErrCode err = is_allocated ? ERR_OK : ERR_OUT_OF_MEMORY;
     if (err == ERR_OK) {
@@ -1083,6 +1084,8 @@ void hub_destroy(Hub **hub_ptr) {
     hub_call_cleanup_all(hub);
     free(hub->calls);
     hub->calls = NULL;
+    free(hub->huddles);
+    hub->huddles = NULL;
     seglog_close(&hub->seglog);
     free(hub->fanout_buf);
     hub->fanout_buf = NULL;

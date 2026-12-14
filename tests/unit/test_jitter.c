@@ -147,8 +147,49 @@ static void test_degraded_network_opus_plc(void) {
     opus_decoder_destroy(dec);
 }
 
+static void test_multi_jitter_pool_active_speaker(void) {
+    MultiJitterPool *pool = NULL;
+    CHECK(multi_jitter_create(&pool) == ERR_OK);
+
+    const uint8_t frame[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    // Push 3 frames for 6 concurrent huddle streams.
+    for (uint64_t u = 1; u <= 6; u++) {
+        for (uint32_t seq = 1; seq <= 3; seq++) {
+            CHECK(multi_jitter_push(pool, u, seq, seq * 20u, frame, sizeof(frame),
+                                    (int64_t)(1000 + seq * 20u)) == ERR_OK);
+        }
+    }
+    CHECK(multi_jitter_stream_count(pool) == 6u);
+
+    // Pop frames from stream 3.
+    uint8_t out[32];
+    size_t out_len = 0;
+    CHECK(multi_jitter_pop(pool, 3, out, sizeof(out), &out_len) == JITTER_POP_FRAME);
+    CHECK(out_len == sizeof(frame));
+
+    // Active speaker switching with hold hysteresis.
+    multi_jitter_set_level(pool, 2, 0.20f, 1000);
+    multi_jitter_set_level(pool, 5, 0.05f, 1000);
+    CHECK(multi_jitter_active_speaker(pool, 1000) == 2u);
+    // During hold window, stream 5 speaking louder doesn't flicker immediately.
+    multi_jitter_set_level(pool, 5, 0.60f, 1200);
+    CHECK(multi_jitter_active_speaker(pool, 1200) == 2u);
+    // After hold expires, active speaker switches cleanly to stream 5.
+    multi_jitter_set_level(pool, 5, 0.60f, 1700);
+    CHECK(multi_jitter_active_speaker(pool, 1700) == 5u);
+
+    // Removing active speaker clears it immediately.
+    multi_jitter_remove(pool, 5);
+    CHECK(multi_jitter_stream_count(pool) == 5u);
+    CHECK(multi_jitter_active_speaker(pool, 1700) == 0u);
+
+    multi_jitter_destroy(&pool);
+    CHECK(pool == NULL);
+}
+
 int main(void) {
     RUN_TEST(test_reordering_and_duplicates);
     RUN_TEST(test_degraded_network_opus_plc);
+    RUN_TEST(test_multi_jitter_pool_active_speaker);
     return test_finish("jitter");
 }

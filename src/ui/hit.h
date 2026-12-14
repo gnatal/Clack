@@ -57,12 +57,25 @@ typedef enum {
     UI_HIT_CALL_DECLINE,
     UI_HIT_CALL_MUTE,
     UI_HIT_CALL_CAMERA,
+    UI_HIT_CALL_SCREEN,
+    UI_HIT_CALL_BLUR,
     UI_HIT_CALL_HANGUP,
     UI_HIT_CALL_DEVICES,
     UI_HIT_CALL_RELAY,
     UI_HIT_CALL_PICK_MIC,      // index = device index in CallDeviceList.mics
     UI_HIT_CALL_PICK_SPEAKER,  // index = device index in CallDeviceList.speakers
     UI_HIT_CALL_PICK_CAMERA,   // index = device index in CallDeviceList.cameras
+    // Part 19: Group Huddles & Call Polish.
+    UI_HIT_HUDDLE_TOGGLE,
+    UI_HIT_HUDDLE_MUTE,
+    UI_HIT_HUDDLE_VIDEO,
+    UI_HIT_HUDDLE_SCREEN,
+    UI_HIT_HUDDLE_RECORD,
+    UI_HIT_HUDDLE_BLUR,
+    UI_HIT_HUDDLE_CAPTIONS,
+    UI_HIT_HUDDLE_THREAD,
+    UI_HIT_HUDDLE_LEAVE,
+    UI_HIT_HUDDLE_CLEAR_ANNOTATE,
     // Part 9: E2EE key change warning acceptance.
     UI_HIT_E2EE_TRUST_KEY,
     // Part 10: local search and group membership.

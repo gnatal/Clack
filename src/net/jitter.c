@@ -1,5 +1,6 @@
 #include "net/jitter.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 // Wrap-safe signed comparison for 32-bit sequence numbers.
@@ -215,4 +216,214 @@ JitterStats jitter_stats(const JitterBuffer *jb) {
     s.packets_plc = jb->packets_plc;
     s.packets_dropped_overrun = jb->packets_dropped_overrun;
     return s;
+}
+
+// ===========================================================================
+// Part 19: Multi-Stream Jitter Pool
+// ===========================================================================
+
+typedef struct {
+    bool is_used;
+    uint64_t user_id;
+    JitterBuffer jb;
+    float audio_level;
+    int64_t last_speak_ms;
+    bool is_speaking;
+} MultiJitterStream;
+
+struct MultiJitterPool {
+    MultiJitterStream streams[MULTI_JITTER_MAX_STREAMS];
+    uint64_t active_speaker_id;
+    int64_t active_speaker_until_ms;
+};
+
+static MultiJitterStream *multi_find_stream(MultiJitterPool *pool, uint64_t user_id) {
+    if (pool == NULL || user_id == 0) {
+        return NULL;
+    }
+    for (uint32_t i = 0; i < MULTI_JITTER_MAX_STREAMS; i++) {
+        if (pool->streams[i].is_used && pool->streams[i].user_id == user_id) {
+            return &pool->streams[i];
+        }
+    }
+    return NULL;
+}
+
+static MultiJitterStream *multi_find_or_alloc(MultiJitterPool *pool, uint64_t user_id) {
+    MultiJitterStream *existing = multi_find_stream(pool, user_id);
+    if (existing != NULL) {
+        return existing;
+    }
+    for (uint32_t i = 0; i < MULTI_JITTER_MAX_STREAMS; i++) {
+        if (!pool->streams[i].is_used) {
+            memset(&pool->streams[i], 0, sizeof(pool->streams[i]));
+            pool->streams[i].is_used = true;
+            pool->streams[i].user_id = user_id;
+            jitter_init(&pool->streams[i].jb);
+            return &pool->streams[i];
+        }
+    }
+    return NULL;
+}
+
+ErrCode multi_jitter_create(MultiJitterPool **out_pool) {
+    if (out_pool == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    MultiJitterPool *pool = calloc(1u, sizeof(*pool));
+    if (pool == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    *out_pool = pool;
+    return ERR_OK;
+}
+
+void multi_jitter_destroy(MultiJitterPool **pool) {
+    if (pool == NULL || *pool == NULL) {
+        return;
+    }
+    free(*pool);
+    *pool = NULL;
+}
+
+void multi_jitter_reset(MultiJitterPool *pool) {
+    if (pool == NULL) {
+        return;
+    }
+    memset(pool, 0, sizeof(*pool));
+}
+
+ErrCode multi_jitter_push(MultiJitterPool *pool, uint64_t user_id, uint32_t seq,
+                          uint32_t timestamp_ms, const uint8_t *data, size_t len, int64_t now_ms) {
+    if (pool == NULL || user_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    MultiJitterStream *s = multi_find_or_alloc(pool, user_id);
+    if (s == NULL) {
+        return ERR_LIMIT_REACHED;
+    }
+    return jitter_push(&s->jb, seq, timestamp_ms, data, len, now_ms);
+}
+
+JitterPopResult multi_jitter_pop(MultiJitterPool *pool, uint64_t user_id, uint8_t *out_buf,
+                                 size_t out_cap, size_t *out_len) {
+    if (out_len != NULL) {
+        *out_len = 0;
+    }
+    MultiJitterStream *s = multi_find_stream(pool, user_id);
+    if (s == NULL) {
+        return JITTER_POP_EMPTY;
+    }
+    return jitter_pop(&s->jb, out_buf, out_cap, out_len);
+}
+
+void multi_jitter_remove(MultiJitterPool *pool, uint64_t user_id) {
+    if (pool == NULL || user_id == 0) {
+        return;
+    }
+    for (uint32_t i = 0; i < MULTI_JITTER_MAX_STREAMS; i++) {
+        if (pool->streams[i].is_used && pool->streams[i].user_id == user_id) {
+            memset(&pool->streams[i], 0, sizeof(pool->streams[i]));
+            break;
+        }
+    }
+    if (pool->active_speaker_id == user_id) {
+        pool->active_speaker_id = 0;
+        pool->active_speaker_until_ms = 0;
+    }
+}
+
+void multi_jitter_set_level(MultiJitterPool *pool, uint64_t user_id, float rms_level,
+                            int64_t now_ms) {
+    if (pool == NULL || user_id == 0) {
+        return;
+    }
+    MultiJitterStream *s = multi_find_or_alloc(pool, user_id);
+    if (s == NULL) {
+        return;
+    }
+    s->audio_level = (rms_level < 0.0f) ? 0.0f : (rms_level > 1.0f ? 1.0f : rms_level);
+    if (s->audio_level >= MULTI_JITTER_SPEAK_THRESHOLD) {
+        s->is_speaking = true;
+        s->last_speak_ms = now_ms;
+    } else if (now_ms - s->last_speak_ms >= MULTI_JITTER_SPEAK_HOLD_MS) {
+        s->is_speaking = false;
+    }
+}
+
+uint64_t multi_jitter_active_speaker(MultiJitterPool *pool, int64_t now_ms) {
+    if (pool == NULL) {
+        return 0;
+    }
+    uint64_t loudest_id = 0;
+    float loudest_level = MULTI_JITTER_SPEAK_THRESHOLD;
+    for (uint32_t i = 0; i < MULTI_JITTER_MAX_STREAMS; i++) {
+        MultiJitterStream *s = &pool->streams[i];
+        if (!s->is_used) {
+            continue;
+        }
+        if (s->is_speaking && now_ms - s->last_speak_ms >= MULTI_JITTER_SPEAK_HOLD_MS) {
+            s->is_speaking = false;
+        }
+        if (s->is_speaking && s->audio_level >= loudest_level) {
+            loudest_level = s->audio_level;
+            loudest_id = s->user_id;
+        }
+    }
+    if (loudest_id != 0) {
+        if (pool->active_speaker_id == 0 || pool->active_speaker_id == loudest_id ||
+            now_ms >= pool->active_speaker_until_ms) {
+            pool->active_speaker_id = loudest_id;
+            pool->active_speaker_until_ms = now_ms + MULTI_JITTER_SPEAK_HOLD_MS;
+        }
+        return pool->active_speaker_id;
+    }
+    if (pool->active_speaker_id != 0 && now_ms < pool->active_speaker_until_ms) {
+        return pool->active_speaker_id;
+    }
+    pool->active_speaker_id = 0;
+    return 0;
+}
+
+uint32_t multi_jitter_stream_count(const MultiJitterPool *pool) {
+    if (pool == NULL) {
+        return 0;
+    }
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < MULTI_JITTER_MAX_STREAMS; i++) {
+        if (pool->streams[i].is_used) {
+            count++;
+        }
+    }
+    return count;
+}
+
+uint64_t multi_jitter_stream_user_id(const MultiJitterPool *pool, uint32_t index) {
+    if (pool == NULL) {
+        return 0;
+    }
+    uint32_t seen = 0;
+    for (uint32_t i = 0; i < MULTI_JITTER_MAX_STREAMS; i++) {
+        if (pool->streams[i].is_used) {
+            if (seen == index) {
+                return pool->streams[i].user_id;
+            }
+            seen++;
+        }
+    }
+    return 0;
+}
+
+bool multi_jitter_stream_stats(const MultiJitterPool *pool, uint64_t user_id,
+                               JitterStats *out_stats) {
+    if (pool == NULL || user_id == 0 || out_stats == NULL) {
+        return false;
+    }
+    for (uint32_t i = 0; i < MULTI_JITTER_MAX_STREAMS; i++) {
+        if (pool->streams[i].is_used && pool->streams[i].user_id == user_id) {
+            *out_stats = jitter_stats(&pool->streams[i].jb);
+            return true;
+        }
+    }
+    return false;
 }

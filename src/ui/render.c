@@ -930,6 +930,70 @@ static void render_icon_chevron_right(SDL_Renderer *renderer, SDL_FRect r, Clay_
     render_polyline(renderer, r, pts, 3, false, SDL_max(1.3f, r.w * 0.13f), color);
 }
 
+static void render_icon_screen_share(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
+    float t = SDL_max(1.3f, r.w * 0.085f);
+    // Monitor frame
+    static const SDL_FPoint frame[4] = {{0.10f, 0.16f}, {0.90f, 0.16f}, {0.90f, 0.72f}, {0.10f, 0.72f}};
+    render_polyline(renderer, r, frame, 4, true, t, color);
+    // Stand base
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.50f, r.y + r.h * 0.72f},
+                      (SDL_FPoint){r.x + r.w * 0.50f, r.y + r.h * 0.86f}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.30f, r.y + r.h * 0.86f},
+                      (SDL_FPoint){r.x + r.w * 0.70f, r.y + r.h * 0.86f}, t, fc);
+    // Upward share arrow inside monitor
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.50f, r.y + r.h * 0.60f},
+                      (SDL_FPoint){r.x + r.w * 0.50f, r.y + r.h * 0.30f}, t, fc);
+    static const SDL_FPoint tip[3] = {{0.36f, 0.43f}, {0.50f, 0.28f}, {0.64f, 0.43f}};
+    render_polyline(renderer, r, tip, 3, false, t, color);
+}
+
+static void render_icon_record(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
+    float t = SDL_max(1.3f, r.w * 0.085f);
+    float cx = r.x + r.w * 0.5f;
+    float cy = r.y + r.h * 0.5f;
+    render_circle_outline(renderer, cx, cy, r.w * 0.38f, t, fc);
+    render_circle_outline(renderer, cx, cy, r.w * 0.14f, r.w * 0.14f, fc);
+}
+
+static void render_icon_blur(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
+    float t = SDL_max(1.2f, r.w * 0.08f);
+    float cx = r.x + r.w * 0.5f;
+    float cy = r.y + r.h * 0.5f;
+    render_circle_outline(renderer, cx, cy, r.w * 0.20f, t, fc);
+    for (int i = 0; i < 8; i++) {
+        float a = (float)i * (SDL_PI_F / 4.0f);
+        float px = cx + SDL_cosf(a) * r.w * 0.38f;
+        float py = cy + SDL_sinf(a) * r.h * 0.38f;
+        render_thick_line(renderer, (SDL_FPoint){px - t * 0.4f, py}, (SDL_FPoint){px + t * 0.4f, py}, t * 1.1f, fc);
+    }
+}
+
+static void render_icon_captions(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
+    float t = SDL_max(1.3f, r.w * 0.085f);
+    static const SDL_FPoint box[4] = {{0.10f, 0.22f}, {0.90f, 0.22f}, {0.90f, 0.78f}, {0.10f, 0.78f}};
+    render_polyline(renderer, r, box, 4, true, t, color);
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.24f, r.y + r.h * 0.44f},
+                      (SDL_FPoint){r.x + r.w * 0.54f, r.y + r.h * 0.44f}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.62f, r.y + r.h * 0.44f},
+                      (SDL_FPoint){r.x + r.w * 0.76f, r.y + r.h * 0.44f}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.24f, r.y + r.h * 0.60f},
+                      (SDL_FPoint){r.x + r.w * 0.40f, r.y + r.h * 0.60f}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.48f, r.y + r.h * 0.60f},
+                      (SDL_FPoint){r.x + r.w * 0.76f, r.y + r.h * 0.60f}, t, fc);
+}
+
+static void render_icon_shield(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
+    float t = SDL_max(1.3f, r.w * 0.085f);
+    static const SDL_FPoint shield[5] = {
+        {0.50f, 0.12f}, {0.84f, 0.24f}, {0.78f, 0.62f}, {0.50f, 0.88f}, {0.22f, 0.62f}
+    };
+    static const SDL_FPoint left[2] = {{0.22f, 0.62f}, {0.16f, 0.24f}};
+    static const SDL_FPoint top_l[2] = {{0.16f, 0.24f}, {0.50f, 0.12f}};
+    render_polyline(renderer, r, shield, 5, false, t, color);
+    render_polyline(renderer, r, left, 2, false, t, color);
+    render_polyline(renderer, r, top_l, 2, false, t, color);
+}
+
 static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     glyph_atlas_flush(ctx->atlas);
     Clay_Color color = custom->data.icon.color;
@@ -973,6 +1037,23 @@ static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
         break;
     case UI_ICON_GEAR:          render_icon_gear(ctx->renderer, box, fc); break;
     case UI_ICON_CHEVRON_RIGHT: render_icon_chevron_right(ctx->renderer, box, color); break;
+    case UI_ICON_MIC_OFF:
+        render_icon_mic(ctx->renderer, box, color, fc);
+        render_thick_line(ctx->renderer, (SDL_FPoint){box.x + box.w * 0.14f, box.y + box.h * 0.14f},
+                          (SDL_FPoint){box.x + box.w * 0.86f, box.y + box.h * 0.86f}, SDL_max(1.4f, box.w * 0.09f),
+                          fc);
+        break;
+    case UI_ICON_VIDEO_OFF:
+        render_icon_video(ctx->renderer, box, color, fc);
+        render_thick_line(ctx->renderer, (SDL_FPoint){box.x + box.w * 0.14f, box.y + box.h * 0.14f},
+                          (SDL_FPoint){box.x + box.w * 0.86f, box.y + box.h * 0.86f}, SDL_max(1.4f, box.w * 0.09f),
+                          fc);
+        break;
+    case UI_ICON_SCREEN_SHARE:  render_icon_screen_share(ctx->renderer, box, color, fc); break;
+    case UI_ICON_RECORD:        render_icon_record(ctx->renderer, box, fc); break;
+    case UI_ICON_BLUR:          render_icon_blur(ctx->renderer, box, fc); break;
+    case UI_ICON_CAPTIONS:      render_icon_captions(ctx->renderer, box, color, fc); break;
+    case UI_ICON_SHIELD:        render_icon_shield(ctx->renderer, box, color); break;
     }
 }
 

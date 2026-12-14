@@ -210,6 +210,34 @@ void app_call_toggle_camera(AppState *state) {
     state->needs_redraw = true;
 }
 
+void app_call_toggle_screen_share(AppState *state) {
+    AppCall *c = &state->call;
+    if (c->engine == NULL || c->state != CALL_STATE_ACTIVE) {
+        return;
+    }
+    bool next = !c->snap.screen_enabled;
+    call_engine_set_screen_share(c->engine, next);
+    if (!next && !c->snap.cam_enabled && c->local_tex != NULL) {
+        SDL_DestroyTexture(c->local_tex);
+        c->local_tex = NULL;
+        c->local_tex_w = 0;
+        c->local_tex_h = 0;
+    }
+    c->snap = call_engine_snapshot(c->engine);
+    state->needs_redraw = true;
+}
+
+void app_call_toggle_blur(AppState *state) {
+    AppCall *c = &state->call;
+    state->prefs.call_background_blur = !state->prefs.call_background_blur;
+    (void)ui_prefs_save(state->prefs_path, &state->prefs);
+    if (c->engine != NULL) {
+        call_engine_set_blur(c->engine, state->prefs.call_background_blur);
+        c->snap = call_engine_snapshot(c->engine);
+    }
+    state->needs_redraw = true;
+}
+
 void app_call_toggle_relay_only(AppState *state) {
     AppCall *c = &state->call;
     c->relay_only_pref = !c->relay_only_pref;

@@ -52,6 +52,18 @@ static void channel_header_pins_tool(const AppState *state, const DirChannel *ch
 // Calls, devices and search: the tools that do not need a channel.
 static void channel_header_call_tools(const AppState *state, bool can_call, Arena *frame) {
     IconTool tool = {0};
+    const DirChannel *ch = app_active_channel(state);
+    if (state->has_account && ch != NULL && ch->dm_peer_id != state->self_user_id) {
+        const AppHuddleRoom *room = app_huddle_find_channel(state, ch->id);
+        bool in_this = state->huddle.is_joined && state->huddle.channel_id == ch->id;
+        StrSlice htext = (room != NULL && room->count > 0)
+                             ? ui_frame_format(frame, "Huddle (%u)", (unsigned)room->count)
+                             : str_from_cstr(in_this ? "In Huddle" : "Huddle");
+        tool = (IconTool){.icon = UI_ICON_PHONE, .text = htext,
+                          .tooltip = str_from_cstr("Start or join channel huddle"),
+                          .is_active = in_this || (room != NULL && room->count > 0)};
+        icon_tool(CLAY_ID(CHANNEL_HEADER_HUDDLE_ID), &tool, frame);
+    }
     if (can_call) {
         tool = (IconTool){.icon = UI_ICON_PHONE, .tooltip = str_from_cstr("Start a call")};
         icon_tool(CLAY_ID(CHANNEL_HEADER_CALL_ID), &tool, frame);

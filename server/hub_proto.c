@@ -236,6 +236,7 @@ void hub_pump_bootstrap(Hub *hub, HubConn *conn) {
     case BOOT_BOOKMARKS:  hub_boot_bookmarks(hub, conn); break;
     case BOOT_EMOTES:     hub_boot_emotes(hub, conn); break;
     case BOOT_USER_GROUPS: hub_boot_user_groups(hub, conn); break;
+    case BOOT_HUDDLES:    hub_boot_huddles(hub, conn); break;
     case BOOT_DONE:       break;
     }
 }
@@ -958,6 +959,11 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_SIDEBAR_SYNC:       return hub_handle_sidebar_sync(hub, conn, packet);
     case PACKET_DOC_OP:             return hub_handle_doc_op(hub, conn, packet);
     case PACKET_BACKFILL_ALL:       return hub_handle_backfill_all(hub, conn, packet);
+    case PACKET_HUDDLE_START:       return hub_handle_huddle_start(hub, conn, packet);
+    case PACKET_HUDDLE_JOIN:        return hub_handle_huddle_join(hub, conn, packet);
+    case PACKET_HUDDLE_LEAVE:       return hub_handle_huddle_leave(hub, conn, packet);
+    case PACKET_HUDDLE_STATE:       return hub_handle_huddle_state(hub, conn, packet);
+    case PACKET_HUDDLE_KEY:         return hub_handle_huddle_key(hub, conn, packet);
     case PACKET_FED:                // Handled above.
     case PACKET_TOTP_VERIFY:
         break;  // Only valid while a sign-in waits for its 2FA code (above).
@@ -1000,6 +1006,7 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_CHANNEL_REMOVED:
     case PACKET_DOC_SYNC_DONE:
     case PACKET_BACKFILL_DONE:
+    case PACKET_HUDDLE_PARTICIPANTS:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

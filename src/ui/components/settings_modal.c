@@ -505,7 +505,7 @@ static void settings_device_list(const char *heading, const char *id_prefix,
     }
 }
 
-static void settings_tab_devices(const AppState *state) {
+static void settings_tab_devices(const AppState *state, Arena *frame) {
     settings_heading("Audio & Video Devices");
     settings_small(str_from_cstr("Select default call hardware and IP privacy mode."), THEME_TEXT_DIM);
     uint32_t sel_mic = 0, sel_spk = 0, sel_cam = 0;
@@ -534,6 +534,47 @@ static void settings_tab_devices(const AppState *state) {
             .fontSize = FONT_SIZE_SMALL,
             .textColor = relay ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
         }));
+    }
+
+    // Part 19: Background Blur, On-Device Live Captions & Calendar summary.
+    bool blur = state->prefs.call_background_blur;
+    CLAY({
+        .id = CLAY_ID(SETTINGS_CALL_BLUR_ID),
+        .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                   .padding = {THEME_PAD_M, THEME_PAD_M, 8, 8}},
+        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (blur ? THEME_ROW_ACTIVE : THEME_BUTTON_QUIET),
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        const char *blbl = blur ? "[ON] Background Blur (local CPU portrait filter)"
+                                : "[OFF] Background Blur (click to enable on outgoing camera)";
+        CLAY_TEXT(clay_str(str_from_cstr(blbl)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = blur ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+        }));
+    }
+
+    bool cc = state->prefs.call_live_captions;
+    CLAY({
+        .id = CLAY_ID(SETTINGS_CALL_CAPTIONS_ID),
+        .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                   .padding = {THEME_PAD_M, THEME_PAD_M, 8, 8}},
+        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (cc ? THEME_ROW_ACTIVE : THEME_BUTTON_QUIET),
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        const char *clbl = cc ? "[ON] On-Device Live Captions (zero cloud audio)"
+                              : "[OFF] On-Device Live Captions (opt-in local transcription)";
+        CLAY_TEXT(clay_str(str_from_cstr(clbl)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = cc ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+        }));
+    }
+
+    if (state->huddle.calendar_loaded && state->huddle.calendar.count > 0) {
+        settings_small(ui_frame_format(frame, "Calendar (.ics): %u meeting(s) loaded",
+                                       (unsigned)state->huddle.calendar.count),
+                       THEME_TEXT_DIM);
     }
 }
 
@@ -657,7 +698,7 @@ void settings_modal_panel(const AppState *state, Arena *frame) {
                 case SETTINGS_TAB_APPEARANCE: settings_tab_appearance(state); break;
                 case SETTINGS_TAB_DISPLAY:    settings_tab_display(state, frame); break;
                 case SETTINGS_TAB_PROFILE:    settings_tab_profile(state, frame); break;
-                case SETTINGS_TAB_DEVICES:    settings_tab_devices(state); break;
+                case SETTINGS_TAB_DEVICES:    settings_tab_devices(state, frame); break;
                 case SETTINGS_TAB_ACCOUNT:    settings_tab_account(state, frame); break;
                 case SETTINGS_TAB_NOTIFICATIONS: account_settings_notifications(state, frame); break;
                 case SETTINGS_TAB_SECURITY:   account_settings_security(state, frame); break;

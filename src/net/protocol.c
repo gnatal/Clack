@@ -511,6 +511,14 @@ ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_pay
         hdr.channel_id = packet->data.backfill_done.next_channel_id;
         hdr.message_id = packet->data.backfill_done.next_after_id;
         break;
+    case PACKET_HUDDLE_START:
+    case PACKET_HUDDLE_JOIN:
+    case PACKET_HUDDLE_LEAVE:
+    case PACKET_HUDDLE_STATE:
+    case PACKET_HUDDLE_KEY:
+    case PACKET_HUDDLE_PARTICIPANTS:
+        proto_v17_frame_header(packet, &hdr);
+        break;
     case PACKET_SCHEDULED_LIST:
     case PACKET_SCHEDULED_LIST_DONE:
     case PACKET_AUTH:
@@ -1135,6 +1143,13 @@ static bool proto_packet_is_encodable(const Packet *p) {
         return p->data.backfill_done.channels_done <= p->data.backfill_done.total_channels &&
                (p->data.backfill_done.has_more ||
                 (p->data.backfill_done.next_channel_id == 0 && p->data.backfill_done.next_after_id == 0));
+    case PACKET_HUDDLE_START:
+    case PACKET_HUDDLE_JOIN:
+    case PACKET_HUDDLE_LEAVE:
+    case PACKET_HUDDLE_STATE:
+    case PACKET_HUDDLE_KEY:
+    case PACKET_HUDDLE_PARTICIPANTS:
+        return proto_v17_is_encodable(p);
     }
     return false;
 }
@@ -1740,6 +1755,14 @@ static void proto_write_body(Writer *w, const Packet *p) {
         writer_u32(w, p->data.backfill_done.channels_done);
         writer_u32(w, p->data.backfill_done.total_channels);
         break;
+    case PACKET_HUDDLE_START:
+    case PACKET_HUDDLE_JOIN:
+    case PACKET_HUDDLE_LEAVE:
+    case PACKET_HUDDLE_STATE:
+    case PACKET_HUDDLE_KEY:
+    case PACKET_HUDDLE_PARTICIPANTS:
+        proto_v17_write_body(w, p);
+        break;
     }
 }
 
@@ -1884,13 +1907,14 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_BACKFILL_ALL;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_BACKFILL_DONE;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_HUDDLE_KEY;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_HUDDLE_PARTICIPANTS;
     // v13: TYPING, READ_CURSOR and BOOKMARK_SYNC are valid in both directions
-    // (v14 adds the account packets, v15 SIDEBAR_SYNC and DOC_OP).
+    // (v14 adds the account packets, v15 SIDEBAR_SYNC and DOC_OP, v17 HUDDLE_STATE/KEY).
     if (type == (uint8_t)PACKET_TYPING || type == (uint8_t)PACKET_READ_CURSOR ||
         type == (uint8_t)PACKET_BOOKMARK_SYNC || proto_v14_is_bidirectional(type) ||
-        type == (uint8_t)PACKET_SIDEBAR_SYNC || type == (uint8_t)PACKET_DOC_OP || type == (uint8_t)PACKET_FED) {
+        type == (uint8_t)PACKET_SIDEBAR_SYNC || type == (uint8_t)PACKET_DOC_OP ||
+        type == (uint8_t)PACKET_FED || proto_v17_is_bidirectional(type)) {
         return true;
     }
     return (direction == PROTO_DIR_TO_SERVER) ? is_to_server : is_to_client;
@@ -2299,7 +2323,9 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
              p->data.backfill_all.max_messages <= PROTO_BACKFILL_MAX_MESSAGES;
         break;
     default:
-        if (proto_v15_owns(p->type)) {
+        if (proto_v17_owns(p->type)) {
+            ok = proto_v17_decode_to_server(r, p);
+        } else if (proto_v15_owns(p->type)) {
             ok = proto_v15_decode_to_server(r, p);
         } else {
             ok = proto_v14_owns(p->type) && proto_v14_decode_to_server(r, p);
@@ -2749,7 +2775,9 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
               (p->data.backfill_done.next_channel_id == 0 && p->data.backfill_done.next_after_id == 0));
         break;
     default:
-        if (proto_v15_owns(p->type)) {
+        if (proto_v17_owns(p->type)) {
+            ok = proto_v17_decode_to_client(r, p);
+        } else if (proto_v15_owns(p->type)) {
             ok = proto_v15_decode_to_client(r, p);
         } else {
             ok = proto_v14_owns(p->type) && proto_v14_decode_to_client(r, p);

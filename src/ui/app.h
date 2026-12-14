@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "core/attachment.h"
+#include "core/calendar.h"
 #include "core/compat.h"
 #include "core/emoji_data.h"
 #include "core/err.h"
@@ -14,11 +15,17 @@
 #include "crypto/auth.h"
 #include "crypto/device_link.h"
 #include "crypto/e2ee.h"
+#include "crypto/media_crypto.h"
 #include "crypto/page_cipher.h"
 #include "crypto/sender_keys.h"
 #include "media/call_engine.h"
+#include "media/call_recorder.h"
+#include "media/captions.h"
 #include "media/player.h"
+#include "media/screen_annotate.h"
+#include "media/screen_capture.h"
 #include "media/worker.h"
+#include "net/jitter.h"
 #include "net/transport.h"
 #include "net/translate.h"
 #include "net/unfurl.h"
@@ -505,6 +512,44 @@ typedef struct {
     CallDeviceList devices;
 } AppCall;
 
+// Part 19: Group Huddles, Screen Sharing, Annotations, Recording, Captions & Calendar.
+#define APP_MAX_HUDDLE_ROOMS 32u
+
+typedef struct {
+    bool is_active;
+    uint64_t huddle_id;
+    uint64_t channel_id;
+    uint64_t thread_id;
+    uint8_t count;
+    ProtoHuddleMember members[PROTO_HUDDLE_MAX_PARTICIPANTS];
+} AppHuddleRoom;
+
+typedef struct {
+    AppHuddleRoom rooms[APP_MAX_HUDDLE_ROOMS];
+    bool is_joined;
+    uint64_t huddle_id;
+    uint64_t channel_id;
+    uint64_t thread_id;
+    uint16_t relay_udp_port;
+    uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];
+    uint8_t self_flags;
+    uint64_t active_speaker_id;
+    uint64_t sharing_user_id;
+    bool any_recording;
+    bool is_annotating;
+    int64_t joined_at_ms;
+    GroupMediaCrypto *crypto;
+    MultiJitterPool *jitter;
+    AnnotateCanvas annotations;
+    CaptionBuffer captions;
+    CallRecorder *recorder;
+    ScreenCapture *screen_cap;
+    ScreenSource screen_sources[SCREEN_MAX_SOURCES];
+    uint32_t screen_source_count;
+    CalendarSchedule calendar;
+    bool calendar_loaded;
+} AppHuddle;
+
 // Part 12: Threads, Drafts, Offline Outbox, Opt-In Link Unfurling.
 #define APP_THREADS_MAX_ITEMS 128u
 #define APP_MAX_DRAFTS        128u
@@ -884,8 +929,9 @@ typedef struct AppState {
     AppAvatarEdit avatar_edit;
     AvatarTable avatars;
 
-    // Calls (Part 6, app_call.c).
+    // Calls (Part 6, app_call.c) & Group Huddles (Part 19, app_huddle.c).
     AppCall call;
+    AppHuddle huddle;
 
     // E2EE identity & 1:1 DM encryption (Part 9, app_e2ee.c).
     AppE2ee e2ee;
@@ -1177,11 +1223,31 @@ void app_call_accept(AppState *state, bool want_video);
 void app_call_hangup(AppState *state, ProtoCallEndReason reason);
 void app_call_toggle_mute(AppState *state);
 void app_call_toggle_camera(AppState *state);
+void app_call_toggle_screen_share(AppState *state);
+void app_call_toggle_blur(AppState *state);
 void app_call_toggle_relay_only(AppState *state);
 void app_call_refresh_devices(AppState *state);
 void app_call_select_mic(AppState *state, uint32_t index);
 void app_call_select_speaker(AppState *state, uint32_t index);
 void app_call_select_camera(AppState *state, uint32_t index);
+
+// Group Huddles, Screen Sharing & Call Polish (app_huddle.c, Part 19).
+void app_huddle_init(AppState *state);
+void app_huddle_shutdown(AppState *state);
+void app_huddle_on_net_event(AppState *state, const NetEvent *evt);
+void app_huddle_on_connection_change(AppState *state, bool is_online);
+const AppHuddleRoom *app_huddle_find_channel(const AppState *state, uint64_t channel_id);
+void app_huddle_toggle_current(AppState *state);
+void app_huddle_leave(AppState *state);
+void app_huddle_toggle_mute(AppState *state);
+void app_huddle_toggle_video(AppState *state);
+void app_huddle_toggle_screen_share(AppState *state);
+void app_huddle_toggle_recording(AppState *state);
+void app_huddle_toggle_blur(AppState *state);
+void app_huddle_toggle_captions(AppState *state);
+void app_huddle_open_thread(AppState *state);
+void app_huddle_clear_annotations(AppState *state);
+void app_huddle_load_calendar(AppState *state, const char *ics_path);
 
 // E2EE (app_e2ee.c, Part 9): device identity, key directory, 1:1 DM AEAD & Safety Numbers.
 void app_e2ee_shutdown(AppState *state);

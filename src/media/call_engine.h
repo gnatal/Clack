@@ -62,6 +62,8 @@ typedef struct {
     CallState state;
     bool is_muted;
     bool cam_enabled;
+    bool screen_enabled;
+    bool blur_enabled;
     bool relay_only;
     bool using_relay;
     // Direct truth of whether OS capture handles are currently open.
@@ -126,6 +128,8 @@ void call_engine_stop(CallEngine *engine);
 // Mid-call controls (UI thread).
 void call_engine_set_muted(CallEngine *engine, bool is_muted);
 void call_engine_set_camera(CallEngine *engine, bool enabled);
+void call_engine_set_screen_share(CallEngine *engine, bool enabled);
+void call_engine_set_blur(CallEngine *engine, bool enabled);
 void call_engine_set_relay_only(CallEngine *engine, bool relay_only);
 
 // Device enumeration & selection (UI thread).

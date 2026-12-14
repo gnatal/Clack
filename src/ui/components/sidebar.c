@@ -106,6 +106,22 @@ static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *fr
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         sidebar_row_label(state, channel, is_active, has_unread || is_active, background, frame);
+        const AppHuddleRoom *huddle = app_huddle_find_channel(state, channel->id);
+        if (huddle != NULL && huddle->count > 0) {
+            CLAY({
+                .layout = {.padding = {6, 6, 1, 1}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+                .backgroundColor = THEME_STATUS_OK,
+                .cornerRadius = CLAY_CORNER_RADIUS(8),
+            }) {
+                CLAY_TEXT(clay_str(ui_frame_format(frame, "H:%u", (unsigned)huddle->count)),
+                          CLAY_TEXT_CONFIG({
+                              .fontId = FONT_ID_SMALL_BOLD,
+                              .fontSize = FONT_SIZE_SMALL,
+                              .textColor = THEME_PANEL,
+                              .wrapMode = CLAY_TEXT_WRAP_NONE,
+                          }));
+            }
+        }
         if (has_draft && !has_unread) {
             sidebar_small_text(str_from_cstr("draft"), THEME_TEXT_DIM);
         }

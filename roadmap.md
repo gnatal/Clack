@@ -479,7 +479,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 ## Phase 8: Real-Time Collaboration & Extensibility
 
-### Part 19: Group Huddles, Screen Sharing & Call Polish
+### Part 19: Group Huddles, Screen Sharing & Call Polish (Complete)
 
 #### Goals
 - Upgrade Part 6's encrypted 1:1 calls into full **Slack-style Group Huddles** (3+ participants, drop-in always-joinable channel rooms), **Screen Sharing with live annotation**, **Huddle threads**, **Default device preferences**, **Local recording**, **Background blur**, **Optional on-device live captions**, and **Calendar meeting links**.
@@ -520,6 +520,13 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
   - *Mitigation:* Broadcast signed recording-active state in `PACKET_HUDDLE_STATE` and render an unmistakable hardware/recording indicator whenever mic, camera, screen share, or recording is active.
 - **SFU Bandwidth Amplification:** One compromised client sending huge video streams multiplied across 20 peers.
   - *Mitigation:* Enforce per-sender bitrate/packet-rate caps on `hub_call.c` and drop excess video frames cleanly.
+
+#### Implementation Notes
+- **Protocol v17 (`src/net/protocol_v17.c`, `documentation/protocol_v17.md`):** Added `PACKET_HUDDLE_START` (`0x36`), `PACKET_HUDDLE_JOIN` (`0x37`), `PACKET_HUDDLE_LEAVE` (`0x38`), bidirectional `PACKET_HUDDLE_STATE` (`0x39`), bidirectional `PACKET_HUDDLE_KEY` (`0x3A`), and `PACKET_HUDDLE_PARTICIPANTS` (`0x64`), plus `BOOT_HUDDLES` bootstrap sync so newly connected clients immediately see active channel huddles.
+- **Group Media Keys (`src/crypto/media_crypto.c`):** Added `GroupMediaCrypto` (`GROUP_MEDIA_MAGIC = 0xC7`) using per-sender XChaCha20-Poly1305 keys distributed pairwise via authenticated X25519 (`crypto_box_easy`), with per-peer 64-packet replay windows and immediate epoch rotation on participant join/leave.
+- **Zero-Knowledge SFU Relay (`server/hub_call.c`):** Extended the UDP relay to fan out encrypted `GroupMediaCrypto` datagrams across up to 16 huddle participants per room by swapping per-recipient 16-byte relay tokens without decrypting payloads, with per-sender 512 KiB/s video/screen rate limiting and audio/control headroom.
+- **Screen Sharing, Annotations & Call Polish:** Added per-OS capture backends (`src/media/screen_capture_{macos,linux,win32}.c`), normalized fading vector annotations (`src/media/screen_annotate.c`, `CALL_MEDIA_ANNOTATE`), CPU portrait background blur (`src/media/video_blur.c`), FFmpeg `.mkv` local call recorder (`src/media/call_recorder.c`) with mandatory `PROTO_HUDDLE_RECORDING` disclosure banner, opt-in on-device live captions (`src/media/captions.c`), bounded RFC 5545 `.ics` calendar parser (`src/core/calendar.c`), and `MultiJitterPool` with active-speaker hysteresis (`src/net/jitter.c`).
+- **Deferred:** Live Linux PipeWire portal stream negotiation (currently returns `ERR_UNAVAILABLE` until portal session integration), interactive mouse-drag drawing directly onto a decoded remote screen texture, automated `whisper-cli` subprocess runner for captions, and CalDAV network sync (local `.ics` import is implemented).
 
 #### Next Steps
 - Unlock the full automation, bot, webhook, and Slack migration ecosystem in Part 20.

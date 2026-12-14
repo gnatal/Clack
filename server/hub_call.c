@@ -14,6 +14,7 @@
 
 #include "core/log.h"
 #include "crypto/crypto.h"
+#include "crypto/media_crypto.h"
 #include "hub_internal.h"
 #include "platform/plat_net.h"
 #include "net/call_wire.h"
@@ -173,44 +174,113 @@ static void hub_udp_handle_stun(Hub *hub, const uint8_t *buf, const struct socka
     (void)ignored;
 }
 
-static void hub_udp_handle_relay(Hub *hub, uint8_t *buf, size_t len,
-                                 const struct sockaddr_in *from) {
-    if (hub->calls == NULL) {
+static void hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len,
+                                        const struct sockaddr_in *from) {
+    if (hub->huddles == NULL) {
         return;
     }
     const uint8_t *tok = &buf[1];
-    for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
-        HubCall *c = &hub->calls[i];
-        if (!c->is_active) {
+    for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
+        HubHuddle *h = &hub->huddles[i];
+        if (!h->is_active) {
             continue;
         }
-        bool is_caller = crypto_bytes_equal(tok, c->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
-        bool is_callee = !is_caller &&
-                         crypto_bytes_equal(tok, c->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
-        if (!is_caller && !is_callee) {
+        int32_t sender_slot = -1;
+        for (uint8_t p = 0; p < PROTO_HUDDLE_MAX_PARTICIPANTS; p++) {
+            if (h->participants[p].is_active &&
+                crypto_bytes_equal(tok, h->participants[p].relay_token, PROTO_RELAY_TOKEN_BYTES)) {
+                sender_slot = (int32_t)p;
+                break;
+            }
+        }
+        if (sender_slot < 0) {
             continue;
         }
-        if (is_caller) {
-            c->caller_udp_addr = *from;
-            c->has_caller_udp = true;
-            if (len > CALL_UDP_RELAY_HDR_BYTES && c->has_callee_udp) {
-                memcpy(&buf[1], c->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
-                ssize_t ignored = plat_sendto(hub->udp_fd, buf, len, (const struct sockaddr *)&c->callee_udp_addr,
-                                              (socklen_t)sizeof(c->callee_udp_addr));
-                (void)ignored;
+        HubHuddleParticipant *sender = &h->participants[sender_slot];
+        sender->udp_addr = *from;
+        sender->has_udp = true;
+        if (len <= CALL_UDP_RELAY_HDR_BYTES) {
+            return;  // NAT keepalive / endpoint registration only.
+        }
+
+        // Per-sender SFU bandwidth rate limit (mitigates 1-to-N video amplification).
+        int64_t now = link_now_ms();
+        if (sender->rate_window_start_ms == 0 || now - sender->rate_window_start_ms >= 1000) {
+            sender->rate_window_start_ms = now;
+            sender->rate_window_bytes = 0;
+        }
+        bool is_video = false;
+        if (len >= CALL_UDP_RELAY_HDR_BYTES + 2u &&
+            buf[CALL_UDP_RELAY_HDR_BYTES] == GROUP_MEDIA_MAGIC) {
+            uint8_t mflags = buf[CALL_UDP_RELAY_HDR_BYTES + 1u];
+            is_video = (mflags & (MEDIA_FLAG_VIDEO | MEDIA_FLAG_SCREEN)) != 0;
+        }
+        uint64_t cap = is_video ? HUB_HUDDLE_MAX_BYTES_PER_SEC
+                                : (HUB_HUDDLE_MAX_BYTES_PER_SEC + HUB_HUDDLE_AUDIO_HEADROOM);
+        if (sender->rate_window_bytes + (uint64_t)len > cap) {
+            sender->dropped_packets++;
+            return;
+        }
+        sender->rate_window_bytes += (uint64_t)len;
+
+        // Zero-knowledge SFU fan-out: swap outer relay token per recipient and
+        // forward the end-to-end encrypted GroupMediaCrypto payload verbatim.
+        for (uint8_t d = 0; d < PROTO_HUDDLE_MAX_PARTICIPANTS; d++) {
+            if ((int32_t)d == sender_slot) {
+                continue;
             }
-        } else {
-            c->callee_udp_addr = *from;
-            c->has_callee_udp = true;
-            if (len > CALL_UDP_RELAY_HDR_BYTES && c->has_caller_udp) {
-                memcpy(&buf[1], c->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
-                ssize_t ignored = plat_sendto(hub->udp_fd, buf, len, (const struct sockaddr *)&c->caller_udp_addr,
-                                              (socklen_t)sizeof(c->caller_udp_addr));
-                (void)ignored;
+            const HubHuddleParticipant *dst = &h->participants[d];
+            if (!dst->is_active || !dst->has_udp) {
+                continue;
             }
+            memcpy(&buf[1], dst->relay_token, PROTO_RELAY_TOKEN_BYTES);
+            ssize_t ignored = plat_sendto(hub->udp_fd, buf, len,
+                                          (const struct sockaddr *)&dst->udp_addr,
+                                          (socklen_t)sizeof(dst->udp_addr));
+            (void)ignored;
         }
         return;
     }
+}
+
+static void hub_udp_handle_relay(Hub *hub, uint8_t *buf, size_t len,
+                                 const struct sockaddr_in *from) {
+    if (hub->calls != NULL) {
+        const uint8_t *tok = &buf[1];
+        for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
+            HubCall *c = &hub->calls[i];
+            if (!c->is_active) {
+                continue;
+            }
+            bool is_caller = crypto_bytes_equal(tok, c->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
+            bool is_callee = !is_caller &&
+                             crypto_bytes_equal(tok, c->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
+            if (!is_caller && !is_callee) {
+                continue;
+            }
+            if (is_caller) {
+                c->caller_udp_addr = *from;
+                c->has_caller_udp = true;
+                if (len > CALL_UDP_RELAY_HDR_BYTES && c->has_callee_udp) {
+                    memcpy(&buf[1], c->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
+                    ssize_t ignored = plat_sendto(hub->udp_fd, buf, len, (const struct sockaddr *)&c->callee_udp_addr,
+                                                  (socklen_t)sizeof(c->callee_udp_addr));
+                    (void)ignored;
+                }
+            } else {
+                c->callee_udp_addr = *from;
+                c->has_callee_udp = true;
+                if (len > CALL_UDP_RELAY_HDR_BYTES && c->has_caller_udp) {
+                    memcpy(&buf[1], c->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
+                    ssize_t ignored = plat_sendto(hub->udp_fd, buf, len, (const struct sockaddr *)&c->caller_udp_addr,
+                                                  (socklen_t)sizeof(c->caller_udp_addr));
+                    (void)ignored;
+                }
+            }
+            return;
+        }
+    }
+    hub_udp_handle_huddle_relay(hub, buf, len, from);
 }
 
 void hub_call_on_udp_readable(Hub *hub) {
@@ -496,23 +566,29 @@ ErrCode hub_handle_call_media_state(Hub *hub, HubConn *conn, const Packet *p) {
     return ERR_OK;
 }
 
+static void hub_huddle_on_conn_close(Hub *hub, const HubConn *conn);
+static void hub_huddle_cleanup_all(Hub *hub);
+
 void hub_call_on_conn_close(Hub *hub, const HubConn *conn) {
-    if (hub->calls == NULL || conn == NULL || conn->is_data) {
+    if (conn == NULL || conn->is_data) {
         return;
     }
-    for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
-        HubCall *c = &hub->calls[i];
-        if (!c->is_active) {
-            continue;
-        }
-        bool was_caller = c->caller_conn_serial == conn->serial;
-        bool was_callee = c->is_answered && c->callee_conn_serial == conn->serial;
-        if (was_caller || was_callee) {
-            uint64_t by_id = (conn->user_index >= 0) ? hub->users[conn->user_index].id : 0u;
-            hub_call_notify_ended(hub, c, by_id, PROTO_CALL_END_DROPPED, conn->serial);
-            hub_call_clear(c);
+    if (hub->calls != NULL) {
+        for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
+            HubCall *c = &hub->calls[i];
+            if (!c->is_active) {
+                continue;
+            }
+            bool was_caller = c->caller_conn_serial == conn->serial;
+            bool was_callee = c->is_answered && c->callee_conn_serial == conn->serial;
+            if (was_caller || was_callee) {
+                uint64_t by_id = (conn->user_index >= 0) ? hub->users[conn->user_index].id : 0u;
+                hub_call_notify_ended(hub, c, by_id, PROTO_CALL_END_DROPPED, conn->serial);
+                hub_call_clear(c);
+            }
         }
     }
+    hub_huddle_on_conn_close(hub, conn);
 }
 
 void hub_call_check_deadlines(Hub *hub, int64_t now) {
@@ -543,12 +619,347 @@ int64_t hub_call_next_deadline(const Hub *hub) {
 }
 
 void hub_call_cleanup_all(Hub *hub) {
-    if (hub->calls == NULL) {
+    if (hub->calls != NULL) {
+        for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
+            if (hub->calls[i].is_active) {
+                hub_call_clear(&hub->calls[i]);
+            }
+        }
+    }
+    hub_huddle_cleanup_all(hub);
+}
+
+// ===========================================================================
+// Part 19: Group Huddles (drop-in channel rooms + SFU signaling)
+// ===========================================================================
+
+static HubHuddle *hub_huddle_find_by_id(Hub *hub, uint64_t huddle_id) {
+    if (hub->huddles == NULL || huddle_id == 0) {
+        return NULL;
+    }
+    for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
+        if (hub->huddles[i].is_active && hub->huddles[i].huddle_id == huddle_id) {
+            return &hub->huddles[i];
+        }
+    }
+    return NULL;
+}
+
+static HubHuddle *hub_huddle_find_by_channel(Hub *hub, uint64_t channel_id) {
+    if (hub->huddles == NULL || channel_id == 0) {
+        return NULL;
+    }
+    for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
+        if (hub->huddles[i].is_active && hub->huddles[i].channel_id == channel_id) {
+            return &hub->huddles[i];
+        }
+    }
+    return NULL;
+}
+
+static HubHuddle *hub_huddle_alloc(Hub *hub) {
+    if (hub->huddles == NULL) {
+        return NULL;
+    }
+    for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
+        if (!hub->huddles[i].is_active) {
+            memset(&hub->huddles[i], 0, sizeof(hub->huddles[i]));
+            return &hub->huddles[i];
+        }
+    }
+    return NULL;
+}
+
+static void hub_huddle_clear(HubHuddle *h) {
+    for (uint8_t i = 0; i < PROTO_HUDDLE_MAX_PARTICIPANTS; i++) {
+        crypto_wipe(h->participants[i].relay_token, sizeof(h->participants[i].relay_token));
+    }
+    memset(h, 0, sizeof(*h));
+}
+
+static HubHuddleParticipant *hub_huddle_find_participant_by_conn(HubHuddle *h, uint64_t serial) {
+    for (uint8_t i = 0; i < PROTO_HUDDLE_MAX_PARTICIPANTS; i++) {
+        if (h->participants[i].is_active && h->participants[i].conn_serial == serial) {
+            return &h->participants[i];
+        }
+    }
+    return NULL;
+}
+
+static HubHuddleParticipant *hub_huddle_find_participant_by_user(HubHuddle *h, uint64_t user_id) {
+    for (uint8_t i = 0; i < PROTO_HUDDLE_MAX_PARTICIPANTS; i++) {
+        if (h->participants[i].is_active && h->participants[i].user_id == user_id) {
+            return &h->participants[i];
+        }
+    }
+    return NULL;
+}
+
+static void hub_huddle_fill_packet(const Hub *hub, const HubHuddle *h, const HubConn *target_conn,
+                                   Packet *out) {
+    memset(out, 0, sizeof(*out));
+    out->type = PACKET_HUDDLE_PARTICIPANTS;
+    out->data.huddle_participants.channel_id = h->channel_id;
+    out->data.huddle_participants.thread_id = h->thread_id;
+    uint8_t count = 0;
+    for (uint8_t i = 0; i < PROTO_HUDDLE_MAX_PARTICIPANTS; i++) {
+        const HubHuddleParticipant *p = &h->participants[i];
+        if (!p->is_active) {
+            continue;
+        }
+        ProtoHuddleMember *dst = &out->data.huddle_participants.members[count++];
+        dst->user_id = p->user_id;
+        dst->state_flags = p->state_flags;
+        memcpy(dst->media_pubkey, p->media_pubkey, PROTO_KEY_BYTES);
+        if (target_conn != NULL && p->conn_serial == target_conn->serial) {
+            out->data.huddle_participants.relay_udp_port = hub->udp_port;
+            memcpy(out->data.huddle_participants.relay_token, p->relay_token, PROTO_RELAY_TOKEN_BYTES);
+        }
+    }
+    out->data.huddle_participants.count = count;
+    out->data.huddle_participants.huddle_id = (count > 0) ? h->huddle_id : 0u;
+}
+
+static void hub_huddle_broadcast_participants(Hub *hub, const HubHuddle *h) {
+    for (uint32_t i = 0; i < hub->conn_count; i++) {
+        HubConn *c = hub->conns[i];
+        if (!hub_call_conn_is_chat(c) || !hub_is_member(hub, c->user_index, h->channel_index)) {
+            continue;
+        }
+        Packet pkt;
+        hub_huddle_fill_packet(hub, h, c, &pkt);
+        hub_send(c, &pkt);
+    }
+}
+
+static ErrCode hub_huddle_add_member(Hub *hub, HubHuddle *h, HubConn *conn, bool want_video,
+                                     const uint8_t media_pubkey[PROTO_KEY_BYTES]) {
+    uint64_t user_id = hub->users[conn->user_index].id;
+    // If this user is already in the huddle (e.g. re-joining from same/new tab), update slot.
+    HubHuddleParticipant *slot = hub_huddle_find_participant_by_user(h, user_id);
+    if (slot == NULL) {
+        for (uint8_t i = 0; i < PROTO_HUDDLE_MAX_PARTICIPANTS; i++) {
+            if (!h->participants[i].is_active) {
+                slot = &h->participants[i];
+                break;
+            }
+        }
+        if (slot == NULL) {
+            return ERR_LIMIT_REACHED;
+        }
+        memset(slot, 0, sizeof(*slot));
+        slot->is_active = true;
+        h->participant_count++;
+    } else {
+        crypto_wipe(slot->relay_token, sizeof(slot->relay_token));
+        slot->has_udp = false;
+    }
+    slot->user_index = conn->user_index;
+    slot->user_id = user_id;
+    slot->conn_serial = conn->serial;
+    slot->state_flags = want_video ? (uint8_t)PROTO_HUDDLE_VIDEO : 0u;
+    memcpy(slot->media_pubkey, media_pubkey, PROTO_KEY_BYTES);
+    crypto_random_bytes(slot->relay_token, PROTO_RELAY_TOKEN_BYTES);
+    slot->rate_window_start_ms = 0;
+    slot->rate_window_bytes = 0;
+    slot->dropped_packets = 0;
+    return ERR_OK;
+}
+
+static void hub_huddle_remove_participant(Hub *hub, HubHuddle *h, HubHuddleParticipant *slot) {
+    crypto_wipe(slot->relay_token, sizeof(slot->relay_token));
+    memset(slot, 0, sizeof(*slot));
+    if (h->participant_count > 0) {
+        h->participant_count--;
+    }
+    hub_huddle_broadcast_participants(hub, h);
+    if (h->participant_count == 0) {
+        hub_huddle_clear(h);
+    }
+}
+
+ErrCode hub_handle_huddle_start(Hub *hub, HubConn *conn, const Packet *p) {
+    uint64_t channel_id = p->data.huddle_start.channel_id;
+    int32_t ch = hub_find_channel_by_id(hub, channel_id);
+    if (ch < 0 || !hub_is_member(hub, conn->user_index, ch)) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
+        return ERR_OK;
+    }
+    const HubChannel *channel = &hub->channels[ch];
+    if (channel->is_dm && channel->dm_user_ids[0] == channel->dm_user_ids[1]) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
+        return ERR_OK;
+    }
+    if (hub_refuse_if_archived(hub, conn, ch) || !hub_take_token(hub, conn, channel_id)) {
+        return ERR_OK;
+    }
+    HubHuddle *h = hub_huddle_find_by_channel(hub, channel_id);
+    if (h == NULL) {
+        h = hub_huddle_alloc(hub);
+        if (h == NULL) {
+            hub_send_error(conn, PROTO_ERR_LIMIT_REACHED, channel_id);
+            return ERR_OK;
+        }
+        h->is_active = true;
+        h->huddle_id = ++hub->next_call_id;
+        h->channel_id = channel_id;
+        h->channel_index = ch;
+        h->thread_id = p->data.huddle_start.thread_id;
+    } else if (h->thread_id == 0 && p->data.huddle_start.thread_id != 0) {
+        h->thread_id = p->data.huddle_start.thread_id;
+    }
+    ErrCode err = hub_huddle_add_member(hub, h, conn, p->data.huddle_start.want_video,
+                                        p->data.huddle_start.media_pubkey);
+    if (err != ERR_OK) {
+        if (h->participant_count == 0) {
+            hub_huddle_clear(h);
+        }
+        hub_send_error(conn, PROTO_ERR_LIMIT_REACHED, channel_id);
+        return ERR_OK;
+    }
+    hub_huddle_broadcast_participants(hub, h);
+    return ERR_OK;
+}
+
+ErrCode hub_handle_huddle_join(Hub *hub, HubConn *conn, const Packet *p) {
+    HubHuddle *h = hub_huddle_find_by_id(hub, p->data.huddle_join.huddle_id);
+    if (h == NULL) {
+        hub_send_error(conn, PROTO_ERR_NO_SUCH_CALL, 0);
+        return ERR_OK;
+    }
+    if (!hub_is_member(hub, conn->user_index, h->channel_index)) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, h->channel_id);
+        return ERR_OK;
+    }
+    if (!hub_take_token(hub, conn, h->channel_id)) {
+        return ERR_OK;
+    }
+    ErrCode err = hub_huddle_add_member(hub, h, conn, p->data.huddle_join.want_video,
+                                        p->data.huddle_join.media_pubkey);
+    if (err != ERR_OK) {
+        hub_send_error(conn, PROTO_ERR_LIMIT_REACHED, h->channel_id);
+        return ERR_OK;
+    }
+    hub_huddle_broadcast_participants(hub, h);
+    return ERR_OK;
+}
+
+ErrCode hub_handle_huddle_leave(Hub *hub, HubConn *conn, const Packet *p) {
+    HubHuddle *h = hub_huddle_find_by_id(hub, p->data.huddle_leave.huddle_id);
+    if (h == NULL) {
+        return ERR_OK;  // Idempotent.
+    }
+    HubHuddleParticipant *slot = hub_huddle_find_participant_by_conn(h, conn->serial);
+    if (slot == NULL) {
+        slot = hub_huddle_find_participant_by_user(h, hub->users[conn->user_index].id);
+    }
+    if (slot == NULL) {
+        return ERR_OK;
+    }
+    hub_huddle_remove_participant(hub, h, slot);
+    return ERR_OK;
+}
+
+ErrCode hub_handle_huddle_state(Hub *hub, HubConn *conn, const Packet *p) {
+    HubHuddle *h = hub_huddle_find_by_id(hub, p->data.huddle_state.huddle_id);
+    if (h == NULL) {
+        return ERR_OK;
+    }
+    HubHuddleParticipant *slot = hub_huddle_find_participant_by_conn(h, conn->serial);
+    if (slot == NULL) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, h->channel_id);
+        return ERR_OK;
+    }
+    slot->state_flags = p->data.huddle_state.state_flags;
+    if (p->data.huddle_state.thread_id != 0 && h->thread_id == 0) {
+        h->thread_id = p->data.huddle_state.thread_id;
+    }
+    Packet st = {0};
+    st.type = PACKET_HUDDLE_STATE;
+    st.data.huddle_state.huddle_id = h->huddle_id;
+    st.data.huddle_state.user_id = slot->user_id;
+    st.data.huddle_state.thread_id = h->thread_id;
+    st.data.huddle_state.state_flags = slot->state_flags;
+    for (uint8_t i = 0; i < PROTO_HUDDLE_MAX_PARTICIPANTS; i++) {
+        if (!h->participants[i].is_active) {
+            continue;
+        }
+        HubConn *dst = hub_find_conn_by_serial(hub, h->participants[i].conn_serial);
+        if (hub_call_conn_is_chat(dst)) {
+            hub_send(dst, &st);
+        }
+    }
+    return ERR_OK;
+}
+
+ErrCode hub_handle_huddle_key(Hub *hub, HubConn *conn, const Packet *p) {
+    HubHuddle *h = hub_huddle_find_by_id(hub, p->data.huddle_key.huddle_id);
+    if (h == NULL) {
+        return ERR_OK;
+    }
+    HubHuddleParticipant *sender = hub_huddle_find_participant_by_conn(h, conn->serial);
+    if (sender == NULL) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, h->channel_id);
+        return ERR_OK;
+    }
+    HubHuddleParticipant *recipient =
+        hub_huddle_find_participant_by_user(h, p->data.huddle_key.peer_user_id);
+    if (recipient == NULL || recipient->conn_serial == conn->serial) {
+        return ERR_OK;  // Recipient may have just left.
+    }
+    HubConn *dst = hub_find_conn_by_serial(hub, recipient->conn_serial);
+    if (!hub_call_conn_is_chat(dst)) {
+        return ERR_OK;
+    }
+    Packet fwd = *p;
+    fwd.data.huddle_key.peer_user_id = sender->user_id;  // Authoritative sender id.
+    hub_send(dst, &fwd);
+    return ERR_OK;
+}
+
+void hub_boot_huddles(Hub *hub, HubConn *conn) {
+    if (hub->huddles == NULL) {
+        conn->boot_phase = BOOT_DONE;
         return;
     }
-    for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
-        if (hub->calls[i].is_active) {
-            hub_call_clear(&hub->calls[i]);
+    while (conn->boot_i < HUB_MAX_HUDDLES && hub_boot_has_room(conn)) {
+        const HubHuddle *h = &hub->huddles[conn->boot_i];
+        conn->boot_i++;
+        if (h->is_active && h->participant_count > 0 &&
+            hub_is_member(hub, conn->user_index, h->channel_index)) {
+            Packet pkt;
+            hub_huddle_fill_packet(hub, h, NULL, &pkt);
+            hub_send(conn, &pkt);
+        }
+    }
+    if (conn->boot_i >= HUB_MAX_HUDDLES) {
+        conn->boot_phase = BOOT_DONE;
+    }
+}
+
+static void hub_huddle_on_conn_close(Hub *hub, const HubConn *conn) {
+    if (hub->huddles == NULL || conn == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
+        HubHuddle *h = &hub->huddles[i];
+        if (!h->is_active) {
+            continue;
+        }
+        HubHuddleParticipant *slot = hub_huddle_find_participant_by_conn(h, conn->serial);
+        if (slot != NULL) {
+            hub_huddle_remove_participant(hub, h, slot);
+        }
+    }
+}
+
+static void hub_huddle_cleanup_all(Hub *hub) {
+    if (hub->huddles == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
+        if (hub->huddles[i].is_active) {
+            hub_huddle_clear(&hub->huddles[i]);
         }
     }
 }

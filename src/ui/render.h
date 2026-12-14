@@ -70,6 +70,13 @@ typedef enum {
     UI_ICON_BELL_OFF,      // Bell with a slash (muted).
     UI_ICON_GEAR,          // Cog (preferences).
     UI_ICON_CHEVRON_RIGHT, // Small right chevron > (collapsed section).
+    UI_ICON_MIC_OFF,       // Microphone with slash (muted).
+    UI_ICON_VIDEO_OFF,     // Camera with slash (video off).
+    UI_ICON_SCREEN_SHARE,  // Monitor with upward share arrow.
+    UI_ICON_RECORD,        // Concentric record ring + center dot.
+    UI_ICON_BLUR,          // Soft-focus concentric portrait/blur rings.
+    UI_ICON_CAPTIONS,      // Rounded caption box with subtitle bars.
+    UI_ICON_SHIELD,        // Shield outline (Relay-Only IP privacy).
 } UiIconKind;
 
 typedef struct {

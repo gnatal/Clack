@@ -191,6 +191,27 @@ static bool prefs_parse_notify_key(StrSlice k, StrSlice json, size_t *pos, UiPre
     if (str_equals(k, str_from_cstr("notify_keywords"))) {
         return prefs_read_string(json.ptr, json.len, pos, prefs->notify_keywords, sizeof(prefs->notify_keywords));
     }
+    if (str_equals(k, str_from_cstr("default_mic"))) {
+        return prefs_read_string(json.ptr, json.len, pos, prefs->default_mic, sizeof(prefs->default_mic));
+    }
+    if (str_equals(k, str_from_cstr("default_speaker"))) {
+        return prefs_read_string(json.ptr, json.len, pos, prefs->default_speaker, sizeof(prefs->default_speaker));
+    }
+    if (str_equals(k, str_from_cstr("default_camera"))) {
+        return prefs_read_string(json.ptr, json.len, pos, prefs->default_camera, sizeof(prefs->default_camera));
+    }
+    if (str_equals(k, str_from_cstr("call_background_blur"))) {
+        return prefs_read_flag(json.ptr, json.len, pos, &prefs->call_background_blur);
+    }
+    if (str_equals(k, str_from_cstr("call_live_captions"))) {
+        return prefs_read_flag(json.ptr, json.len, pos, &prefs->call_live_captions);
+    }
+    if (str_equals(k, str_from_cstr("calendar_auto_status"))) {
+        return prefs_read_flag(json.ptr, json.len, pos, &prefs->calendar_auto_status);
+    }
+    if (str_equals(k, str_from_cstr("calendar_ics_path"))) {
+        return prefs_read_string(json.ptr, json.len, pos, prefs->calendar_ics_path, sizeof(prefs->calendar_ics_path));
+    }
     *out_handled = false;
     return true;
 }
@@ -376,6 +397,25 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
     }
     safe_keywords[kn] = '\0';
 
+    char safe_mic[UI_DEVICE_NAME_MAX];
+    char safe_spk[UI_DEVICE_NAME_MAX];
+    char safe_cam[UI_DEVICE_NAME_MAX];
+    char safe_ics[UI_CALENDAR_PATH_MAX];
+    const char *raw_strs[4] = {prefs->default_mic, prefs->default_speaker, prefs->default_camera,
+                               prefs->calendar_ics_path};
+    char *dst_strs[4] = {safe_mic, safe_spk, safe_cam, safe_ics};
+    size_t dst_caps[4] = {sizeof(safe_mic), sizeof(safe_spk), sizeof(safe_cam), sizeof(safe_ics)};
+    for (int s = 0; s < 4; s++) {
+        size_t o = 0;
+        for (size_t i = 0; raw_strs[s][i] != '\0' && o + 1 < dst_caps[s]; i++) {
+            unsigned char uc = (unsigned char)raw_strs[s][i];
+            if (uc >= 0x20u && uc != '"' && uc != '\\') {
+                dst_strs[s][o++] = (char)uc;
+            }
+        }
+        dst_strs[s][o] = '\0';
+    }
+
     const char *density_str = (prefs->density == UI_DENSITY_COMPACT) ? "compact" : "comfortable";
     int written = snprintf(out, cap,
                            "{\n"
@@ -398,7 +438,14 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
                            "  \"quiet_end_min\": %u,\n"
                            "  \"dnd_until_s\": %u,\n"
                            "  \"idle_minutes\": %u,\n"
-                           "  \"notify_keywords\": \"%s\"\n"
+                           "  \"notify_keywords\": \"%s\",\n"
+                           "  \"default_mic\": \"%s\",\n"
+                           "  \"default_speaker\": \"%s\",\n"
+                           "  \"default_camera\": \"%s\",\n"
+                           "  \"call_background_blur\": %s,\n"
+                           "  \"call_live_captions\": %s,\n"
+                           "  \"calendar_auto_status\": %s,\n"
+                           "  \"calendar_ics_path\": \"%s\"\n"
                            "}\n",
                            safe_id, (unsigned)ui_prefs_clamp_zoom(prefs->zoom_pct), density_str,
                            prefs->reduced_motion ? "true" : "false",
@@ -410,7 +457,11 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
                            prefs->notify_sounds ? "true" : "false", prefs->notify_badge ? "true" : "false",
                            prefs->notify_previews ? "true" : "false", prefs->quiet_hours ? "true" : "false",
                            (unsigned)prefs->quiet_start_min, (unsigned)prefs->quiet_end_min,
-                           (unsigned)prefs->dnd_until_s, (unsigned)prefs->idle_minutes, safe_keywords);
+                           (unsigned)prefs->dnd_until_s, (unsigned)prefs->idle_minutes, safe_keywords,
+                           safe_mic, safe_spk, safe_cam,
+                           prefs->call_background_blur ? "true" : "false",
+                           prefs->call_live_captions ? "true" : "false",
+                           prefs->calendar_auto_status ? "true" : "false", safe_ics);
     if (written <= 0 || (size_t)written >= cap) {
         return ERR_BUFFER_TOO_SMALL;
     }

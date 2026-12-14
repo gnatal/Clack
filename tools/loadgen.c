@@ -345,6 +345,9 @@ static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt
     case NET_EVT_DOC_SYNC_DONE:
     case NET_EVT_BACKFILL_DONE:
     case NET_EVT_BLOB_QUOTA:
+    case NET_EVT_HUDDLE_PARTICIPANTS:
+    case NET_EVT_HUDDLE_STATE:
+    case NET_EVT_HUDDLE_KEY:
     case NET_EVT_SIDEBAR_SYNC:
     case NET_EVT_DEVICE_LINK:
     case NET_EVT_BOOKMARK_SYNC: break;

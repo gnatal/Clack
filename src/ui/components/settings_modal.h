@@ -18,6 +18,8 @@
 #define SETTINGS_TRANSLATE_TOGGLE_ID "SettingsTranslateToggle" // Part 14B.
 #define SETTINGS_TRANSLATE_CONFIG_ID "SettingsTranslateConfig" // Part 14B.
 #define SETTINGS_INVITE_LINK_ID     "SettingsInviteLink"      // Part 13.
+#define SETTINGS_CALL_BLUR_ID       "SettingsCallBlur"        // Part 19.
+#define SETTINGS_CALL_CAPTIONS_ID   "SettingsCallCaptions"    // Part 19.
 
 // Tabbed Preferences / Settings panel (Part 11): Appearance (VS Code themes +
 // JSON importer + live syntax preview), Display (zoom, density, reduced

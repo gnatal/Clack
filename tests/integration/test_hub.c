@@ -393,6 +393,9 @@ static void client_on_event(Client *c, NetEvent *evt) {
     case NET_EVT_KEY_BACKUP:
     case NET_EVT_CHANNEL_DIRECTORY:
     case NET_EVT_CHANNEL_LIST_DONE:
+    case NET_EVT_HUDDLE_PARTICIPANTS:
+    case NET_EVT_HUDDLE_STATE:
+    case NET_EVT_HUDDLE_KEY:
     case NET_EVT_CHANNEL_REMOVED:
     case NET_EVT_DOC_OP:
     case NET_EVT_DOC_SYNC_DONE:

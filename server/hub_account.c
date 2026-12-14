@@ -132,7 +132,8 @@ void hub_boot_user_groups(Hub *hub, HubConn *conn) {
         conn->boot_i++;
     }
     if (conn->boot_i >= hub->user_group_count) {
-        conn->boot_phase = BOOT_DONE;
+        conn->boot_phase = BOOT_HUDDLES;
+        conn->boot_i = 0;
     }
 }
 

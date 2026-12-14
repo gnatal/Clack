@@ -87,4 +87,14 @@ bool proto_v15_decode_to_server(Reader *r, Packet *p);
 bool proto_v15_decode_to_client(Reader *r, Packet *p);
 void proto_v15_frame_header(const Packet *p, ProtoFrameHeader *hdr);
 
+// --- v17 hooks (protocol_v17.c) ---------------------------------------------
+
+bool proto_v17_owns(PacketType type);
+bool proto_v17_is_bidirectional(uint8_t type);
+bool proto_v17_is_encodable(const Packet *p);
+void proto_v17_write_body(Writer *w, const Packet *p);
+bool proto_v17_decode_to_server(Reader *r, Packet *p);
+bool proto_v17_decode_to_client(Reader *r, Packet *p);
+void proto_v17_frame_header(const Packet *p, ProtoFrameHeader *hdr);
+
 #endif

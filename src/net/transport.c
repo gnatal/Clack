@@ -1008,7 +1008,39 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         evt.data.backfill_done.channels_done = p->data.backfill_done.channels_done;
         evt.data.backfill_done.total_channels = p->data.backfill_done.total_channels;
         break;
+    case PACKET_HUDDLE_PARTICIPANTS:
+        evt.type = NET_EVT_HUDDLE_PARTICIPANTS;
+        evt.data.huddle_participants.huddle_id = p->data.huddle_participants.huddle_id;
+        evt.data.huddle_participants.channel_id = p->data.huddle_participants.channel_id;
+        evt.data.huddle_participants.thread_id = p->data.huddle_participants.thread_id;
+        evt.data.huddle_participants.relay_udp_port = p->data.huddle_participants.relay_udp_port;
+        memcpy(evt.data.huddle_participants.relay_token, p->data.huddle_participants.relay_token,
+               PROTO_RELAY_TOKEN_BYTES);
+        evt.data.huddle_participants.count = p->data.huddle_participants.count;
+        if (p->data.huddle_participants.count > 0) {
+            memcpy(evt.data.huddle_participants.members, p->data.huddle_participants.members,
+                   sizeof(ProtoHuddleMember) * p->data.huddle_participants.count);
+        }
+        break;
+    case PACKET_HUDDLE_STATE:
+        evt.type = NET_EVT_HUDDLE_STATE;
+        evt.data.huddle_state.huddle_id = p->data.huddle_state.huddle_id;
+        evt.data.huddle_state.user_id = p->data.huddle_state.user_id;
+        evt.data.huddle_state.thread_id = p->data.huddle_state.thread_id;
+        evt.data.huddle_state.state_flags = p->data.huddle_state.state_flags;
+        break;
+    case PACKET_HUDDLE_KEY:
+        evt.type = NET_EVT_HUDDLE_KEY;
+        evt.data.huddle_key.huddle_id = p->data.huddle_key.huddle_id;
+        evt.data.huddle_key.sender_id = p->data.huddle_key.peer_user_id;
+        evt.data.huddle_key.epoch = p->data.huddle_key.epoch;
+        memcpy(evt.data.huddle_key.sealed_key, p->data.huddle_key.sealed_key,
+               PROTO_HUDDLE_SEALED_KEY_BYTES);
+        break;
     case PACKET_BACKFILL_ALL:
+    case PACKET_HUDDLE_START:
+    case PACKET_HUDDLE_JOIN:
+    case PACKET_HUDDLE_LEAVE:
     case PACKET_FED:  // Hub-to-hub only: a hub never sends it to a client.
     case PACKET_CHANNEL_LIST_PUBLIC:
     case PACKET_CHANNEL_JOIN:
@@ -1281,6 +1313,38 @@ static Packet command_to_packet(const NetCommand *cmd) {
         p.data.backfill_all.cursor_after_id = cmd->data.backfill_all.cursor_after_id;
         p.data.backfill_all.max_messages = cmd->data.backfill_all.max_messages;
         break;
+    case NET_CMD_HUDDLE_START:
+        p.type = PACKET_HUDDLE_START;
+        p.data.huddle_start.channel_id = cmd->data.huddle_start.channel_id;
+        p.data.huddle_start.thread_id = cmd->data.huddle_start.thread_id;
+        p.data.huddle_start.want_video = cmd->data.huddle_start.want_video;
+        memcpy(p.data.huddle_start.media_pubkey, cmd->data.huddle_start.media_pubkey, PROTO_KEY_BYTES);
+        break;
+    case NET_CMD_HUDDLE_JOIN:
+        p.type = PACKET_HUDDLE_JOIN;
+        p.data.huddle_join.huddle_id = cmd->data.huddle_join.huddle_id;
+        p.data.huddle_join.want_video = cmd->data.huddle_join.want_video;
+        memcpy(p.data.huddle_join.media_pubkey, cmd->data.huddle_join.media_pubkey, PROTO_KEY_BYTES);
+        break;
+    case NET_CMD_HUDDLE_LEAVE:
+        p.type = PACKET_HUDDLE_LEAVE;
+        p.data.huddle_leave.huddle_id = cmd->data.huddle_leave.huddle_id;
+        break;
+    case NET_CMD_HUDDLE_STATE:
+        p.type = PACKET_HUDDLE_STATE;
+        p.data.huddle_state.huddle_id = cmd->data.huddle_state.huddle_id;
+        p.data.huddle_state.user_id = 0;
+        p.data.huddle_state.thread_id = cmd->data.huddle_state.thread_id;
+        p.data.huddle_state.state_flags = cmd->data.huddle_state.state_flags;
+        break;
+    case NET_CMD_HUDDLE_KEY:
+        p.type = PACKET_HUDDLE_KEY;
+        p.data.huddle_key.huddle_id = cmd->data.huddle_key.huddle_id;
+        p.data.huddle_key.peer_user_id = cmd->data.huddle_key.recipient_id;
+        p.data.huddle_key.epoch = cmd->data.huddle_key.epoch;
+        memcpy(p.data.huddle_key.sealed_key, cmd->data.huddle_key.sealed_key,
+               PROTO_HUDDLE_SEALED_KEY_BYTES);
+        break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
@@ -1384,6 +1448,11 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_DOC_SYNC:
     case NET_CMD_SIDEBAR_SYNC:
     case NET_CMD_BACKFILL_ALL:
+    case NET_CMD_HUDDLE_START:
+    case NET_CMD_HUDDLE_JOIN:
+    case NET_CMD_HUDDLE_LEAVE:
+    case NET_CMD_HUDDLE_STATE:
+    case NET_CMD_HUDDLE_KEY:
     case NET_CMD_DOC_OP:
         command_send_packet(t, cmd);
         break;

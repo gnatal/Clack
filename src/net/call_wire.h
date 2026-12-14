@@ -53,7 +53,11 @@ typedef enum {
     CALL_MEDIA_PING         = 3,
     CALL_MEDIA_PONG         = 4,
     CALL_MEDIA_KEYFRAME_REQ = 5,
+    CALL_MEDIA_ANNOTATE     = 6,  // Part 19: ephemeral screen-share annotation vector.
 } CallMediaKind;
+
+// Part 19 alias matching roadmap terminology.
+#define CALL_WIRE_ANNOTATE CALL_MEDIA_ANNOTATE
 
 #define CALL_MEDIA_HDR_BYTES       5u   // kind(1) + timestamp_ms(4)
 #define CALL_MEDIA_AUDIO_HDR_BYTES (CALL_MEDIA_HDR_BYTES + 4u)  // + audio_seq(4)

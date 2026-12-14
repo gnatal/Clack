@@ -23,6 +23,8 @@
 #define UI_NOTIFY_KEYWORDS_MAX 400u   // Comma-separated (ui/notify_rules.h caps the list).
 #define UI_IDLE_MINUTES_DEFAULT 10u
 #define UI_IDLE_MINUTES_MAX     240u
+#define UI_DEVICE_NAME_MAX      96u
+#define UI_CALENDAR_PATH_MAX    256u
 
 typedef enum {
     UI_DENSITY_COMFORTABLE = 0,
@@ -55,6 +57,14 @@ typedef struct {
     uint32_t dnd_until_s;      // Manual snooze, Unix seconds; 0 = none.
     uint32_t idle_minutes;     // Away after this long without input; 0 = never.
     char notify_keywords[UI_NOTIFY_KEYWORDS_MAX];
+    // Part 19: Audio/Video defaults, background blur, opt-in local captions & calendar.
+    char default_mic[UI_DEVICE_NAME_MAX];
+    char default_speaker[UI_DEVICE_NAME_MAX];
+    char default_camera[UI_DEVICE_NAME_MAX];
+    bool call_background_blur;
+    bool call_live_captions;
+    bool calendar_auto_status;
+    char calendar_ics_path[UI_CALENDAR_PATH_MAX];
 } UiPrefs;
 
 void ui_prefs_defaults(UiPrefs *prefs);

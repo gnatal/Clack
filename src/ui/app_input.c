@@ -1251,12 +1251,24 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_CALL_DECLINE:   app_call_hangup(state, PROTO_CALL_END_DECLINED); break;
     case UI_HIT_CALL_MUTE:      app_call_toggle_mute(state); break;
     case UI_HIT_CALL_CAMERA:    app_call_toggle_camera(state); break;
+    case UI_HIT_CALL_SCREEN:    app_call_toggle_screen_share(state); break;
+    case UI_HIT_CALL_BLUR:      app_call_toggle_blur(state); break;
     case UI_HIT_CALL_HANGUP:    app_call_hangup(state, PROTO_CALL_END_NORMAL); break;
     case UI_HIT_CALL_DEVICES:   app_modal_open(state, MODAL_CALL_DEVICES); break;
     case UI_HIT_CALL_RELAY:     app_call_toggle_relay_only(state); break;
     case UI_HIT_CALL_PICK_MIC:  app_call_select_mic(state, hit->index); break;
     case UI_HIT_CALL_PICK_SPEAKER: app_call_select_speaker(state, hit->index); break;
     case UI_HIT_CALL_PICK_CAMERA:  app_call_select_camera(state, hit->index); break;
+    case UI_HIT_HUDDLE_TOGGLE:     app_huddle_toggle_current(state); break;
+    case UI_HIT_HUDDLE_MUTE:       app_huddle_toggle_mute(state); break;
+    case UI_HIT_HUDDLE_VIDEO:      app_huddle_toggle_video(state); break;
+    case UI_HIT_HUDDLE_SCREEN:     app_huddle_toggle_screen_share(state); break;
+    case UI_HIT_HUDDLE_RECORD:     app_huddle_toggle_recording(state); break;
+    case UI_HIT_HUDDLE_BLUR:       app_huddle_toggle_blur(state); break;
+    case UI_HIT_HUDDLE_CAPTIONS:   app_huddle_toggle_captions(state); break;
+    case UI_HIT_HUDDLE_THREAD:     app_huddle_open_thread(state); break;
+    case UI_HIT_HUDDLE_LEAVE:      app_huddle_leave(state); break;
+    case UI_HIT_HUDDLE_CLEAR_ANNOTATE: app_huddle_clear_annotations(state); break;
     case UI_HIT_E2EE_TRUST_KEY:    app_e2ee_trust_active_dm_peer(state); break;
     case UI_HIT_SEARCH_OPEN:       app_modal_open(state, MODAL_SEARCH); break;
     case UI_HIT_SEARCH_RESULT:
