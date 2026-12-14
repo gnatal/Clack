@@ -31,7 +31,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 | **11. Cross-platform desktop support** (Linux & Windows client/server builds, Win32/libsecret keychains, Windows toasts/tray/idle, HiDPI/fonts, GitHub Actions CI matrix, packages) | **Part 17** | v15 (client & build) |
 | **5. Search + 6. Files & media + 8. Navigation & keyboard** (`Cmd+K`, multi-window, search filters, multi-file, paste image, voice/video clips, PDF, GIF, resumable uploads) | **Part 18** | `protocol_v16` |
 | **7. Calls (Huddles)** (group huddles, drop-in channels, screen share + annotation, huddle thread, recording, blur, local captions, default devices, calendar) | **Part 19** | `protocol_v17` |
-| **9. Integrations, bots & automation** (slash commands, webhooks, bots, Socket Mode, Block Kit, polls, Workflow Builder, apps, `clack-import`, opt-in local AI) | **Part 20** | `protocol_v18` |
+| **Deferred polish & parity gaps** (Parts 15–19 deferred items: feed mentions, avatar cropper, sidebar DnD, rich canvases, full federation, Win/Linux parity, PipeWire/CalDAV/annotations) | **Part 20** | `protocol_v18` |
 | **10. Administration, moderation & compliance** (roles, Admin Console UI, retention/GC, audit logs, export, moderation, SSO/SCIM, EKM, legal hold) | **Part 21** | `protocol_v19` |
 | **11. Release polish, performance & companions** (`< 10 MB` heap, signed installers, auto-update, screen readers, i18n, mobile/web path) | **Part 22** | v19+ |
 
@@ -297,7 +297,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 - **Mention hints rejected:** no per-recipient `mention_hint` on the wire; every client decides after decryption (`documentation/notifications.md`), so the hub never learns who was mentioned.
 - **Banners** use `osascript` (macOS) / `notify-send` (Linux) via `posix_spawnp` with an argv array instead of a `UNUserNotificationCenter` bridge (which needs a signed app bundle); the Dock badge uses the Objective-C runtime. Windows banners shipped in Part 17 as `Shell_NotifyIconW` balloons.
 - **Multi-device** shares one identity per account (SAS pairing with a commitment, or a 160-bit recovery-key backup); each device seals its Sender Key epochs to its own user id so the account's other devices can read group channels.
-- **Deferred:** accent highlighting of mentions inside the feed and clickable `#channel` links in rendered messages (the composer autocompletes them; Activity entries jump to the message), the interactive drag/zoom avatar cropper (avatars are still center-cropped), Activity entries for thread replies and reactions, and jump-to-message from a banner click.
+- **Deferred (tracked in Part 20):** accent highlighting of mentions inside the feed and clickable `#channel` links in rendered messages (the composer autocompletes them; Activity entries jump to the message), the interactive drag/zoom avatar cropper (avatars are still center-cropped), Activity entries for thread replies and reactions, and jump-to-message from a banner click.
 
 #### Next Steps
 - Expand channels, workspace organization, Canvases, Lists, and optional hub-to-hub federation in Part 16.
@@ -355,7 +355,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 - **Federation is configured, not invited:** operators pin each other's hub key in `[federation] peers` (the key is logged at startup) instead of exchanging signed invite tokens. Envelopes (`src/net/fed.c`) are Ed25519-signed and name both hubs. Each link direction has its own strictly increasing `seq`, and clock skew is bounded to 5 minutes. Remote people become password-less `name@label` shadow users who can never sign in.
 - **Canvas** is an RGA text CRDT over code points, edited as markdown text with an autosave after 1.5 s idle. **Lists** use last-writer-wins cells with typed columns, view sort/filter and row comments. Every op is sealed under a per-channel document key, rotated when `member_epoch` moves, and signed by its author.
 - **Guests** are enforced by a server-side visibility graph (`hub_user_can_see`): hidden users look exactly like missing ones.
-- **Deferred:**
+- **Deferred (tracked in Part 20):**
   - drag-and-drop and right-click in the sidebar: moving channels between sections is done in the Sections view;
   - browser sort by members/newest: it has search only;
   - Canvas checklists, code blocks and embedded messages/files: a canvas is markdown text, and the editor is limited to `INPUT_EDIT_MAX_BYTES`;
@@ -415,7 +415,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 - **Deep links:** `clack --register-url-handler` writes the `.desktop` file (escaped per the desktop-entry spec) or `HKCU\Software\Classes\clack`. `--url-handler` accepts exactly one `clack://` link and refuses any extra argument, so a link that broke out of its quotes cannot set `--server`, `--data-dir` or `--font`.
 - **CI** (`.github/workflows/ci.yml`): macOS arm64, Linux x86_64 + arm64 in `debian:trixie` (real libsecret round trip under `dbus-run-session` + `gnome-keyring`, and the no-Secret-Service fallback), Windows x86_64 under MSYS2 (Credential Manager round trip), plus `tools/ci/smoke.sh` (client CLI, `--url-handler` refusal, hub DB + invite + `/healthz`). `v*` tags build `.dmg`, `.deb`, `.AppImage`, portable `.zip` and an Inno Setup installer (`tools/package/`).
 - **Fixed while porting:** `memcpy`/`memcmp` with a NULL empty slice in `ui/directory.c`, a redirect URL that could be silently truncated in `net/unfurl.c`, Linux-only GCC truncation warnings, and SDL 3.2's integer camera-permission result.
-- **Deferred:**
+- **Deferred (tracked in Part 20):**
   - WinRT toasts, a Windows taskbar badge count, and click-to-message from a banner;
   - MSVC and Windows on ARM64 builds; code signing and notarization of the release artifacts;
   - the loopback hub integration tests (`test_hub`, `test_part8`–`16`) and four POSIX-only unit tests are not built on Windows yet;
@@ -477,7 +477,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 ---
 
-## Phase 8: Real-Time Collaboration & Extensibility
+## Phase 8: Real-Time Collaboration & Deferred Polish
 
 ### Part 19: Group Huddles, Screen Sharing & Call Polish (Complete)
 
@@ -526,63 +526,66 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 - **Group Media Keys (`src/crypto/media_crypto.c`):** Added `GroupMediaCrypto` (`GROUP_MEDIA_MAGIC = 0xC7`) using per-sender XChaCha20-Poly1305 keys distributed pairwise via authenticated X25519 (`crypto_box_easy`), with per-peer 64-packet replay windows and immediate epoch rotation on participant join/leave.
 - **Zero-Knowledge SFU Relay (`server/hub_call.c`):** Extended the UDP relay to fan out encrypted `GroupMediaCrypto` datagrams across up to 16 huddle participants per room by swapping per-recipient 16-byte relay tokens without decrypting payloads, with per-sender 512 KiB/s video/screen rate limiting and audio/control headroom.
 - **Screen Sharing, Annotations & Call Polish:** Added per-OS capture backends (`src/media/screen_capture_{macos,linux,win32}.c`), normalized fading vector annotations (`src/media/screen_annotate.c`, `CALL_MEDIA_ANNOTATE`), CPU portrait background blur (`src/media/video_blur.c`), FFmpeg `.mkv` local call recorder (`src/media/call_recorder.c`) with mandatory `PROTO_HUDDLE_RECORDING` disclosure banner, opt-in on-device live captions (`src/media/captions.c`), bounded RFC 5545 `.ics` calendar parser (`src/core/calendar.c`), and `MultiJitterPool` with active-speaker hysteresis (`src/net/jitter.c`).
-- **Deferred:** Live Linux PipeWire portal stream negotiation (currently returns `ERR_UNAVAILABLE` until portal session integration), interactive mouse-drag drawing directly onto a decoded remote screen texture, automated `whisper-cli` subprocess runner for captions, and CalDAV network sync (local `.ics` import is implemented).
+- **Deferred (tracked in Part 20):** Live Linux PipeWire portal stream negotiation (currently returns `ERR_UNAVAILABLE` until portal session integration), interactive mouse-drag drawing directly onto a decoded remote screen texture, automated `whisper-cli` subprocess runner for captions, and CalDAV network sync (local `.ics` import is implemented).
 
 #### Next Steps
-- Unlock the full automation, bot, webhook, and Slack migration ecosystem in Part 20.
+- Clear all deferred items from Parts 15–19 in Part 20 before moving into enterprise administration (Part 21) and release polish (Part 22).
 
 ---
 
-### Part 20: Integrations, Bots, Slash Commands, Webhooks, Workflow Builder & `clack-import`
+### Part 20: Deferred Features & Cross-Cutting Polish (Parts 15–19 Backlog)
 
 #### Goals
-- Eliminate the migration barrier from Slack: **`clack-import`** for Slack workspace `.zip` exports, **Slack-compatible Incoming & Outgoing Webhooks**, **Bot Users & Socket Mode Events API**, **Built-in & Custom Slash Commands**, **Interactive Messages (Block Kit subset)**, **Native Polls**, **Workflow Builder**, **Self-Hostable App Connectors**, and **Opt-in On-Device/Self-Hosted AI**.
+- Close every item explicitly deferred during Parts 15, 16, 17, and 19 so all existing features—mentions/Activity, profiles, sidebar/channels, Canvases/Bookmarks, hub-to-hub federation, Windows/Linux desktop integration, and Huddles/screen sharing—reach full finish before Part 21.
 
 #### Protocol & Data Model (`documentation/protocol_v18.md`)
 - Bump `PROTO_VERSION` to `18`.
-- Add `PACKET_SLASH_CMD`, `PACKET_INTERACTIVE_ACTION` (button/menu/modal submit), `PACKET_POLL_CREATE` / `PACKET_POLL_VOTE`, `PACKET_BOT_AUTH` (scoped bot token), and `PACKET_WORKFLOW_*`.
-- Extend `clack_server` HTTP listener (Part 13) with:
-  - `POST /services/<webhook_token>` (Slack-compatible Incoming Webhooks JSON),
-  - `POST /api/<method>` (Bot REST API subset: `chat.postMessage`, `chat.update`, `reactions.add`, `files.upload`, `channels.list`),
-  - Socket Mode / real-time event stream for bots & apps (no public inbound port required on bot hosts).
+- Extend `PACKET_FED` (`src/net/fed.c`) envelopes to carry threads, edits/deletes, reactions, encrypted attachment references, and channel documents across multiple shared channels per peer hub, plus immediate remote identity-key rotation notices.
+- Extend `PACKET_DOC_OP` bookmark items to support folders and file/canvas targets alongside URL links.
+- Add local SQLite persistence for Group DMs (`channels.kind = GROUP_DM` + member rows) so Group DMs load instantly before hub sync.
 
 #### Tests
-- **Unit (`test_slash_cmd`, `test_webhook_json`, `test_block_kit`, `test_slack_import`):** Slash command parser, Slack webhook JSON & Block Kit sanitizer/renderer, poll tallying, and Slack export JSON parser.
-- **Integration (`test_part20`):** End-to-end `curl` Slack webhook delivery into channel, bot connecting via Socket Mode and replying with interactive buttons, workflow trigger executing on channel join, and importing a sample Slack `.zip` export with `clack-import` verifying users, channels, threads, attachments, and emotes.
+- **Unit (`test_mentions`, `test_canvas_crdt`, `test_federation_sig`, `test_caldav`):** Feed mention & `#channel` link tokenization, Canvas checklist/code-block/large-doc CRDT edits, multi-channel federated envelope verification (threads/edits/reactions/docs + identity rotation), and CalDAV XML/ICS response parsing.
+- **Integration (`test_part20`):** Two-hub TLS federation carrying threads, edits, reactions, and attachments across multiple shared channels; Group DM offline reload from encrypted SQLite; interactive screen-share annotation round-trip; and Windows CI running the loopback hub integration suite (`test_hub`, `test_part8`–`16`) plus the previously POSIX-only unit tests.
 
 #### Tasks
-1. **Built-In & Custom Slash Commands:**
-   - Built-in commands: `/invite`, `/leave`, `/kick`, `/topic`, `/rename`, `/archive`, `/remind`, `/status`, `/dnd`, `/mute`, `/shrug`, `/poll`, `/huddle`, `/theme`, `/shortcuts`.
-   - Command autocomplete popup when typing `/`.
-   - Custom slash commands registered by bots/apps on the hub, routed via Socket Mode or signed HTTP callback.
-2. **Slack-Compatible Incoming & Outgoing Webhooks:**
-   - `POST /services/<token>` accepting Slack JSON (`text`, `username`, `icon_emoji`, `blocks`, `attachments`), verifying 256-bit bearer token, and posting into the bound channel (with clear bot/webhook badge and documented E2EE model: webhook bots hold their own channel Sender Key or post to bot-enabled channels).
-   - **Outgoing Webhooks**: trigger-word or channel-event signed HMAC-SHA256 HTTP POSTs to self-hosted endpoints.
-3. **Bot Users, Bot API & Socket Mode Events API:**
-   - Create scoped Bot accounts in Admin Console / CLI with granular permissions (`channels:read`, `chat:write`, `reactions:write`, `files:write`).
-   - Provide a real-time **Socket Mode** event stream (plus lightweight C/Python SDK examples) so bots can participate in channels, including an optional E2EE-capable bot client library.
-4. **Interactive Messages (Block Kit Equivalent), Polls & App Shortcuts:**
-   - Render structured interactive message cards in Clay: sections, dividers, buttons (primary/danger/default), static select menus, date pickers, and app-triggered modal forms.
-   - Native **`/poll`** command built on interactive messages (single/multi-choice, anonymous mode, live progress bars).
-   - **Message shortcuts** (in message context menu) and **Global shortcuts** (in `Cmd+K` / `+` menu) for installed apps.
-5. **Workflow Builder & Self-Hostable App Directory:**
-   - No-code **Workflow Builder** UI: Trigger (*On channel join*, *Webhook received*, *Emoji reaction*, *Scheduled cron*, *Shortcut*) -> Steps (*Collect form inputs*, *Send message*, *Invite to channel*, *HTTP request*) stored in `server_db`.
-   - Ship official, lightweight **Self-Hostable Connectors** (webhook/bot adapters) for **GitHub**, **GitLab**, **Jira**, **Linear**, **Sentry**, **Prometheus/Alertmanager**, and **Nextcloud / Google Drive**.
-6. **Slack Export Importer (`tools/clack_import.c` -> `clack-import`):**
-   - Standalone C CLI tool that reads Slack workspace export `.zip` archives (`users.json`, `channels.json`, `groups.json`, `dms.json`, daily JSON logs, threads, reactions, custom emoji, and downloaded files) and imports them cleanly into `clack-server.db` + segment logs + blob store.
-7. **Opt-In Local / Self-Hosted AI Features:**
-   - Optional **"Summarize thread"**, **"Channel recap (last 24h)"**, and **"Ask workspace"** actions backed strictly by a user-configured local/self-hosted OpenAI-compatible or Ollama endpoint (`http://127.0.0.1:11434`). Off by default; never sends decrypted messages to any third-party cloud unless explicitly configured by the user.
+1. **Mentions, Activity & Profile Polish (from Part 15):**
+   - Highlight `@mentions` with VS Code theme accent tokens inside the rendered message feed and make `#channel` references clickable links that jump straight to the channel.
+   - Populate the **Activity** sidebar view with thread replies and reactions directed at you (in addition to mentions).
+   - Build the interactive drag/zoom square **Avatar Cropper** in Profile Settings before upload.
+   - Wire OS notification banner clicks (macOS, Linux, Windows) to focus Clack and jump directly to the referenced channel/message.
+2. **Channels, Sidebar, Canvases & Bookmarks Polish (from Part 16):**
+   - Add sidebar drag-and-drop channel reordering and right-click context menu (**Star / Move to section**).
+   - Add **Sort by members** and **Sort by newest** options to the Channel Browser modal.
+   - Persist **Group DMs** in the encrypted local SQLite cache so they appear immediately on launch without waiting for hub re-announcement.
+   - Upgrade **Canvases** to support checklists, fenced code blocks, embedded messages/files, and lift the `INPUT_EDIT_MAX_BYTES` editor size cap.
+   - Extend the **Channel Bookmarks Bar** to support folders and file/canvas bookmarks alongside URL links.
+3. **Full Hub-to-Hub Federation Parity (from Part 16):**
+   - Carry threads, edits/deletes, reactions, encrypted attachments, and documents over `PACKET_FED` (not just top-level posts).
+   - Support multiple shared channels per peer hub, DNS hostnames (not just numeric hosts), optional native TLS 1.3 on federation links, and symmetric/failover dialing (removing the single-dialer restriction).
+   - Define clean history-scope handling when sharing a channel that already has history, and propagate remote identity rotations immediately instead of waiting for the next reconnect/join.
+4. **Windows & Linux Platform Parity & Test Coverage (from Part 17):**
+   - Implement native Windows WinRT toast notifications (with click-to-message) and Windows taskbar unread/mention badge counts.
+   - Add Windows ARM64 (and optional MSVC) build support where practical (code signing and notarization remain in Part 22).
+   - Port and enable the loopback hub integration tests (`test_hub`, `test_part8`–`16`) and the four POSIX-only unit tests on Windows CI.
+   - Add a Windows live-reload mechanism for `clack_server` (equivalent to POSIX `SIGHUP`) and tighten Windows data-directory ACLs.
+   - Add Wayland `ext-idle-notify-v1` idle-time detection for wlroots-based compositors without `org.freedesktop.ScreenSaver`.
+   - Automate interactive desktop smoke checks (sign-in, calls, theme import, file dialogs, fractional HiDPI) in CI/harness scripts.
+5. **Huddles, Screen Sharing & Calendar Polish (from Part 19):**
+   - Implement live Linux **PipeWire + XDG Desktop Portal** stream negotiation in `src/media/screen_capture_linux.c`.
+   - Wire interactive mouse-drag drawing directly onto the decoded remote screen-share texture for live fading annotations.
+   - Add an opt-in local `whisper-cli` subprocess runner (via `plat_spawn`, no shell) for on-device live captions.
+   - Add opt-in **CalDAV** network sync alongside local `.ics` file import.
 
 #### Knowledge Documentation
-- `documentation/protocol_v18.md`: Slash commands, Block Kit schema, Bot API, and Socket Mode framing.
-- `documentation/migrating_from_slack.md`: Step-by-step guide for `clack-import` and re-pointing CI/CD Slack webhooks.
-- `documentation/bots_and_webhooks.md`: Security model for bots in E2EE channels and example integrations.
+- `documentation/protocol_v18.md`: Extended federation envelopes, bookmark folders/targets, and identity-rotation propagation.
+- Update `documentation/screen_sharing.md`, `documentation/notifications.md`, and `documentation/building_cross_platform.md` with PipeWire portal, WinRT toast, and Windows CI details.
 
 #### Security Risks Assessment
-- **Webhook & Bot E2EE Boundary:** External HTTP webhooks cannot run Sender Key ratchets themselves.
-  - *Mitigation:* Explicitly distinguish **E2EE-strict channels** (no server-side plaintext webhooks allowed; bots must run the E2EE client library) from **Integration-enabled channels** (clearly badged in the channel header when a hub-side webhook posts into it).
-- **Outgoing Webhook / Workflow SSRF:** User-defined workflow HTTP actions targeting internal cloud metadata or localhost ports.
-  - *Mitigation:* Restrict outgoing HTTP hooks to admin-approved domains/CIDRs and block loopback/link-local addresses by default.
+- **Subprocess & Portal Attack Surface (`whisper-cli`, CalDAV, PipeWire):** Passing untrusted audio/calendar data or invoking external helpers could introduce command injection or SSRF.
+  - *Mitigation:* Invoke `whisper-cli` strictly with explicit argv arrays (`plat_spawn`, never a shell) on local PCM buffers; validate CalDAV URLs with the same SSRF/TLS policy as link unfurling and bound response sizes; isolate PipeWire portal permissions via XDG Desktop Portal user consent.
+- **Federated Metadata & Attachment Spoofing:** Expanding federation to threads, edits, reactions, and attachments increases cross-hub state surface.
+  - *Mitigation:* Sign every `PACKET_FED` frame with the originating hub's pinned Ed25519 key, keep strict monotonic per-direction `seq` + 5-minute clock-skew checks, and verify author Ed25519 signatures + AEAD AAD end-to-end on clients.
 
 #### Next Steps
 - Complete the self-hosted enterprise administration, moderation, and compliance suite in Part 21.
@@ -617,14 +620,14 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
      - **Users:** search, change role, deactivate/ban hub-wide, issue password reset code, revoke sessions, view 2FA status.
      - **Channels:** view all public/archived channels, toggle posting permissions, archive/delete.
      - **Invites & Sign-Up:** create/revoke invite links, send email invites (optional SMTP config in `clack-server.toml`), configure email-domain allowlists.
-     - **Custom Emotes, Bots & Webhooks:** create/revoke tokens, audit usage.
+     - **Custom Emotes:** delete, rename, audit usage and upload permissions.
      - **Storage & Quotas:** live disk usage dashboard (DB, segments, blobs) and per-user/workspace caps.
 3. **Retention Policies, Storage GC & Data Export:**
    - Configurable **Message & File Retention Policies** (global or per-channel, e.g., purge after 90 days) with background segment compaction and reference-counted blob garbage collection.
    - **Workspace & Per-User Data Export** (`clack-export` CLI + Admin Console trigger): exports Slack-compatible JSON/ZIP archives so self-hosters always own their data with zero lock-in.
 4. **Moderation & Audit Logs:**
    - **Report Message**: users can flag a message (attaching a decrypted copy encrypted to workspace Admins' public keys if in an E2EE channel), feeding a **Moderation Queue** in the Admin Console (delete, warn, kick, ban).
-   - **Audit Logs**: tamper-evident hash-chained log of all auth, admin, role, channel, invite, webhook, and export events, searchable in Admin Console and streamable as JSONL for SIEM ingestion.
+   - **Audit Logs**: tamper-evident hash-chained log of all auth, admin, role, channel, invite, and export events, searchable in Admin Console and streamable as JSONL for SIEM ingestion.
 5. **Enterprise Self-Host Auth & Compliance (Opt-In):**
    - **SSO (OIDC & SAML 2.0)** integration (Authentik, Keycloak, Okta, Google Workspace, Entra ID) with browser-callback login flow (`127.0.0.1` loopback redirect).
    - **SCIM 2.0 Provisioning** HTTP endpoint for automated user/group provisioning & deprovisioning.
@@ -692,7 +695,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 | Dimension | Slack | Clack (Parts 11–21 Complete) |
 | :--- | :--- | :--- |
-| **Feature Parity** | Full team chat, threads, huddles, search, workflows, apps, admin | **100% functional parity** across all 11 areas of `slack_roadmap.md` |
+| **Feature Parity** | Full team chat, threads, huddles, search, canvases, admin | **Full core Slack parity** (messaging, threads, huddles, search, files, canvases, lists, federation, admin & compliance) |
 | **UI & Aesthetic** | Fixed Slack purple/aubergine web UI | **VS Code-inspired native UI**: Dark+, Light+, Monokai, One Dark, Dracula, Solarized, GitHub, Tokyo Night + **VS Code `.json` theme import** & syntax highlighting |
 | **Hosting Model** | Proprietary cloud-only SaaS (`$8.75–$15+/user/mo`) | **First-class Self-Hosting**: single C binary, `clack-server.toml`, TLS 1.3 + IPv6, Docker Compose / `systemd`, in-app Admin Console, multi-workspace Activity Bar switcher |
 | **Privacy & Crypto** | Server-readable plaintext | **Zero-knowledge E2EE** (X25519 + Sender Keys + encrypted local SQLite/FTS5), with optional badged compliance escrow for enterprise self-hosters |
