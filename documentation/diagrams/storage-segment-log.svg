@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="540" viewBox="0 0 1280 540" role="img" aria-label="The hub's message store: append-only segment logs">
+<title>The hub's message store: append-only segment logs</title>
+<defs><marker id="ah-7c3aed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/></marker></defs>
+<rect x="0" y="0" width="1280" height="540" fill="#f8fafc"/>
+<text x="40.0" y="50.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#0f172a" text-anchor="start">The hub's message store: append-only segment logs</text>
+<text x="40.0" y="76.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Every message lives in its channel's segment files, written once and never edited in place. SQLite keeps everything else: users, channels, members, reactions.</text>
+<text x="40.0" y="126.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#64748b" text-anchor="start">ONE SEGMENT FILE</text>
+<text x="1240.0" y="126.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#4c1d95" text-anchor="end">segments/ch-&lt;channel id, 16 hex&gt;-&lt;sequence, 8 hex&gt;.seg</text>
+<rect x="40.0" y="138.0" width="150.0" height="52.0" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.3"/>
+<text x="115.0" y="161.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#334155" text-anchor="middle">header · 32 B</text>
+<text x="115.0" y="178.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="500" fill="#64748b" text-anchor="middle">&quot;CSEG&quot;, ids, CRC-32</text>
+<rect x="196.0" y="138.0" width="190.0" height="52.0" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.3"/>
+<text x="291.0" y="169.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#4c1d95" text-anchor="middle">record</text>
+<rect x="392.0" y="138.0" width="190.0" height="52.0" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.3"/>
+<text x="487.0" y="169.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#4c1d95" text-anchor="middle">record</text>
+<rect x="588.0" y="138.0" width="190.0" height="52.0" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.3"/>
+<text x="683.0" y="169.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#4c1d95" text-anchor="middle">record</text>
+<rect x="784.0" y="138.0" width="190.0" height="52.0" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.3"/>
+<text x="879.0" y="169.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#4c1d95" text-anchor="middle">record</text>
+<rect x="980.0" y="138.0" width="70.0" height="52.0" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="1015.0" y="169.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#64748b" text-anchor="middle">…</text>
+<rect x="1056.0" y="138.0" width="184.0" height="52.0" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="1148.0" y="169.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#64748b" text-anchor="middle">zero tail</text>
+<rect x="40.0" y="264.0" width="70.0" height="44.0" rx="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="75.0" y="291.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">magic</text>
+<text x="75.0" y="326.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#64748b" text-anchor="middle">4 B</text>
+<rect x="121.1" y="264.0" width="74.0" height="44.0" rx="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="158.1" y="291.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">length</text>
+<text x="158.1" y="326.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#64748b" text-anchor="middle">4 B</text>
+<rect x="206.2" y="264.0" width="56.0" height="44.0" rx="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="234.2" y="291.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">type</text>
+<text x="234.2" y="326.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#64748b" text-anchor="middle">1 B</text>
+<rect x="273.3" y="264.0" width="56.0" height="44.0" rx="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="301.3" y="291.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">flags</text>
+<text x="301.3" y="326.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#64748b" text-anchor="middle">1 B</text>
+<rect x="340.4" y="264.0" width="40.0" height="44.0" rx="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="360.4" y="291.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">rsv</text>
+<text x="360.4" y="326.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#64748b" text-anchor="middle">2 B</text>
+<rect x="391.6" y="264.0" width="120.0" height="44.0" rx="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="451.6" y="291.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">message_id</text>
+<text x="451.6" y="326.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#64748b" text-anchor="middle">8 B</text>
+<rect x="522.7" y="264.0" width="110.0" height="44.0" rx="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="577.7" y="291.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">author_id</text>
+<text x="577.7" y="326.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#64748b" text-anchor="middle">8 B</text>
+<rect x="643.8" y="264.0" width="130.0" height="44.0" rx="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="708.8" y="291.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">timestamp_ms</text>
+<text x="708.8" y="326.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#64748b" text-anchor="middle">8 B</text>
+<rect x="784.9" y="264.0" width="370.0" height="44.0" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.2"/>
+<text x="969.9" y="291.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#4c1d95" text-anchor="middle">payload: the frame as sent</text>
+<text x="969.9" y="326.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#64748b" text-anchor="middle">≤ 64 KiB</text>
+<rect x="1166.0" y="264.0" width="74.0" height="44.0" rx="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="1203.0" y="291.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">crc32</text>
+<text x="1203.0" y="326.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#64748b" text-anchor="middle">4 B</text>
+<path d="M392.0,192.0 L40.0,260.0" fill="none" stroke="#7c3aed" stroke-width="1.1" stroke-dasharray="3 3"/>
+<path d="M582.0,192.0 L1240.0,260.0" fill="none" stroke="#7c3aed" stroke-width="1.1" stroke-dasharray="3 3"/>
+<text x="640.0" y="248.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">one record, zoomed in: a 36-byte header, the payload, then a CRC-32 over both</text>
+<rect x="40.0" y="360.0" width="386.7" height="121.5" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+<text x="56.0" y="388.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#064e3b" text-anchor="start">Writing</text>
+<text x="56.0" y="411.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">One pwrite per record, at the end of the channel's newest</text>
+<text x="56.0" y="429.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">segment.</text>
+<text x="56.0" y="448.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">At 16 MiB the segment is sealed (trimmed, synced) and the</text>
+<text x="56.0" y="466.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">next one starts.</text>
+<rect x="446.7" y="360.0" width="386.7" height="121.5" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="462.7" y="388.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Reading history</text>
+<text x="462.7" y="411.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Every 16th record goes into an in-memory index, about a</text>
+<text x="462.7" y="429.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">byte per message.</text>
+<text x="462.7" y="448.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">SYNC searches channel, segment and index, walks at most</text>
+<text x="462.7" y="466.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">15 records, then streams straight out of mmap.</text>
+<rect x="853.3" y="360.0" width="386.7" height="121.5" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+<text x="869.3" y="388.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#7f1d1d" text-anchor="start">After a crash</text>
+<text x="869.3" y="411.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">On start every header and record is checked: magic, length,</text>
+<text x="869.3" y="429.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">rising ids, CRC-32.</text>
+<text x="869.3" y="448.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">A torn or zeroed tail is cut back to the last good record;</text>
+<text x="869.3" y="466.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">quotas are rebuilt in the same pass.</text>
+<text x="40.0" y="513.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">The log never parses the payload: it is usually end-to-end ciphertext. File names come only from server-assigned numbers, so a name can never point outside the directory.</text>
+</svg>

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="611" viewBox="0 0 1280 611" role="img" aria-label="Channel kinds: who sees them, how people get in">
+<title>Channel kinds: who sees them, how people get in</title>
+<defs></defs>
+<rect x="0" y="0" width="1280" height="611" fill="#f8fafc"/>
+<text x="40.0" y="50.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#0f172a" text-anchor="start">Channel kinds: who sees them, how people get in</text>
+<text x="40.0" y="76.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Every conversation is a channel on the hub. They differ in who can find them and who can be added; all of them are end-to-end encrypted.</text>
+<text x="54.0" y="126.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" fill="#64748b" text-anchor="start">KIND</text>
+<text x="314.0" y="126.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" fill="#64748b" text-anchor="start">WHO CAN SEE IT</text>
+<text x="624.0" y="126.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" fill="#64748b" text-anchor="start">HOW PEOPLE GET IN</text>
+<text x="974.0" y="126.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" fill="#64748b" text-anchor="start">ENCRYPTED WITH</text>
+<rect x="40.0" y="138.0" width="1200.0" height="60.0" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="54.0" y="162.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">Public channel</text>
+<text x="54.0" y="179.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="start">#general</text>
+<text x="314.0" y="162.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Everyone except guests, in the channel</text>
+<text x="314.0" y="181.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">browser.</text>
+<text x="624.0" y="162.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Join from the browser, or be invited by any member.</text>
+<text x="974.0" y="162.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#4c1d95" text-anchor="start">Sender Keys: one chain per member</text>
+<rect x="40.0" y="206.0" width="1200.0" height="60.0" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="54.0" y="230.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">Private channel</text>
+<text x="54.0" y="247.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="start">#plans</text>
+<text x="314.0" y="230.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Its members only. To anyone else it looks</text>
+<text x="314.0" y="249.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">missing.</text>
+<text x="624.0" y="230.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Invited by a member.</text>
+<text x="974.0" y="230.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#4c1d95" text-anchor="start">Sender Keys</text>
+<rect x="40.0" y="274.0" width="1200.0" height="60.0" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="54.0" y="298.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">Direct message</text>
+<text x="54.0" y="315.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="start">alice and bob</text>
+<text x="314.0" y="298.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The two people. There is also one with</text>
+<text x="314.0" y="317.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">yourself, for notes.</text>
+<text x="624.0" y="298.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Nobody else, ever.</text>
+<text x="974.0" y="298.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#4c1d95" text-anchor="start">The pairwise DM key</text>
+<rect x="40.0" y="342.0" width="1200.0" height="79.0" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="54.0" y="366.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">Group DM</text>
+<text x="54.0" y="383.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="start">alice, bob, carol</text>
+<text x="314.0" y="366.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Its members.</text>
+<text x="624.0" y="366.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">A fixed set of 3 to 9 people. Any member who is not</text>
+<text x="624.0" y="385.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">a guest can turn it into a private channel, history</text>
+<text x="624.0" y="404.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">included.</text>
+<text x="974.0" y="366.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#4c1d95" text-anchor="start">Sender Keys</text>
+<rect x="40.0" y="429.0" width="1200.0" height="60.0" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="54.0" y="453.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">Shared channel</text>
+<text x="54.0" y="470.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="start">#shared-eng</text>
+<text x="314.0" y="453.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">A public channel on both hubs, marked</text>
+<text x="314.0" y="472.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">shared.</text>
+<text x="624.0" y="453.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Both operators list it under [federation]; people join</text>
+<text x="624.0" y="472.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">from their own hub's browser.</text>
+<text x="974.0" y="453.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#4c1d95" text-anchor="start">Sender Keys, bound to ids both hubs</text>
+<text x="974.0" y="472.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#4c1d95" text-anchor="start">agree on</text>
+<rect x="40.0" y="497.0" width="1200.0" height="60.0" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="54.0" y="521.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">Archived channel</text>
+<text x="54.0" y="538.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="start">#old-project</text>
+<text x="314.0" y="521.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The same people as before.</text>
+<text x="624.0" y="521.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Nobody new. Posts, edits and reactions are refused;</text>
+<text x="624.0" y="540.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">the history stays readable.</text>
+<text x="974.0" y="521.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#4c1d95" text-anchor="start">Unchanged</text>
+<text x="40.0" y="585.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">A channel name is 1 to 32 characters from a-z, 0-9, - and _. The creator may rename it, switch it between public and private, archive it or delete it.</text>
+</svg>

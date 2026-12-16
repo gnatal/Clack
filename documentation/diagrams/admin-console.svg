@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="624" viewBox="0 0 1280 624" role="img" aria-label="The Admin Console: eight tabs and the requests behind them">
+<title>The Admin Console: eight tabs and the requests behind them</title>
+<defs><marker id="ah-bfdbfe" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#bfdbfe"/></marker></defs>
+<rect x="0" y="0" width="1280" height="624" fill="#f8fafc"/>
+<text x="40.0" y="50.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#0f172a" text-anchor="start">The Admin Console: eight tabs and the requests behind them</text>
+<text x="40.0" y="76.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Owners and admins open it from the bottom of the sidebar. Each action is one request to the hub, which checks the sender's role before doing anything.</text>
+<rect x="40.0" y="132.0" width="285.0" height="231.5" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="56.0" y="160.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Users</text>
+<text x="56.0" y="183.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Search people; set Member, Admin or</text>
+<text x="56.0" y="201.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Owner.</text>
+<text x="56.0" y="220.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Deactivate or reactivate; sign out</text>
+<text x="56.0" y="238.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">everywhere.</text>
+<text x="56.0" y="257.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">One-time reset code, quota, export their</text>
+<text x="56.0" y="275.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">data.</text>
+<path d="M56.0,288.5 L309.0,288.5" fill="none" stroke="#bfdbfe" stroke-width="1"/>
+<text x="56.0" y="306.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4c1d95" text-anchor="start">LIST_USERS · SET_ROLE · DEACTIVATE ·</text>
+<text x="56.0" y="323.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4c1d95" text-anchor="start">REACTIVATE · RESET_CODE ·</text>
+<text x="56.0" y="340.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4c1d95" text-anchor="start">REVOKE_SESSIONS · SET_QUOTA · EXPORT</text>
+<rect x="345.0" y="132.0" width="285.0" height="231.5" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="361.0" y="160.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Channels</text>
+<text x="361.0" y="183.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Every public, private and archived channel.</text>
+<text x="361.0" y="201.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Posting policy: everyone, managers only, or</text>
+<text x="361.0" y="220.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">managers with open threads.</text>
+<text x="361.0" y="238.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Managers, retention, archive, delete.</text>
+<path d="M361.0,251.5 L614.0,251.5" fill="none" stroke="#bfdbfe" stroke-width="1"/>
+<text x="361.0" y="269.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4c1d95" text-anchor="start">LIST_CHANNELS · CHANNEL_POSTING ·</text>
+<text x="361.0" y="286.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4c1d95" text-anchor="start">CHANNEL_MANAGER · SET_RETENTION ·</text>
+<text x="361.0" y="303.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4c1d95" text-anchor="start">CHANNEL_ARCHIVE · CHANNEL_DELETE</text>
+<rect x="650.0" y="132.0" width="285.0" height="231.5" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="666.0" y="160.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Invites &amp; sign-up</text>
+<text x="666.0" y="183.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Create an invite link, copied to the</text>
+<text x="666.0" y="201.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">clipboard, when member invites are on.</text>
+<text x="666.0" y="220.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Shows the sign-up mode and SSO, which</text>
+<text x="666.0" y="238.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">are set in the config file.</text>
+<path d="M666.0,251.5 L919.0,251.5" fill="none" stroke="#bfdbfe" stroke-width="1"/>
+<text x="666.0" y="269.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#64748b" text-anchor="start">INVITE_LINK_CREATE, the same request</text>
+<text x="666.0" y="286.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#64748b" text-anchor="start">a member sends</text>
+<rect x="955.0" y="132.0" width="285.0" height="231.5" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="971.0" y="160.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Emotes</text>
+<text x="971.0" y="183.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Who may add emotes: everyone or admins</text>
+<text x="971.0" y="201.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">only.</text>
+<text x="971.0" y="220.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Rename or delete a custom emote.</text>
+<path d="M971.0,233.0 L1224.0,233.0" fill="none" stroke="#bfdbfe" stroke-width="1"/>
+<text x="971.0" y="251.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4c1d95" text-anchor="start">SET_EMOJI_POLICY · EMOTE_RENAME ·</text>
+<text x="971.0" y="268.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4c1d95" text-anchor="start">EMOTE_DELETE</text>
+<rect x="40.0" y="383.5" width="285.0" height="179.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="56.0" y="412.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Storage &amp; quotas</text>
+<text x="56.0" y="434.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Database, segment and blob sizes.</text>
+<text x="56.0" y="453.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Workspace retention rule, Run cleanup</text>
+<text x="56.0" y="471.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">now.</text>
+<text x="56.0" y="490.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Default quota; Export workspace (owners).</text>
+<path d="M56.0,503.0 L309.0,503.0" fill="none" stroke="#bfdbfe" stroke-width="1"/>
+<text x="56.0" y="521.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4c1d95" text-anchor="start">STORAGE_STATS · SET_RETENTION ·</text>
+<text x="56.0" y="538.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4c1d95" text-anchor="start">RUN_RETENTION · SET_QUOTA · EXPORT</text>
+<rect x="345.0" y="383.5" width="285.0" height="179.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="361.0" y="412.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Moderation</text>
+<text x="361.0" y="434.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Reported messages, opened with your own</text>
+<text x="361.0" y="453.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">key.</text>
+<text x="361.0" y="471.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Dismiss, delete the message, warn,</text>
+<text x="361.0" y="490.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">remove from the channel, or deactivate the</text>
+<text x="361.0" y="508.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">author.</text>
+<path d="M361.0,521.5 L614.0,521.5" fill="none" stroke="#bfdbfe" stroke-width="1"/>
+<text x="361.0" y="539.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4c1d95" text-anchor="start">REPORT_LIST · REPORT_RESOLVE</text>
+<rect x="650.0" y="383.5" width="285.0" height="179.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="666.0" y="412.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Audit log</text>
+<text x="666.0" y="434.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The newest entries first, with Older entries</text>
+<text x="666.0" y="453.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">to page back; refusals show in red.</text>
+<path d="M666.0,466.0 L919.0,466.0" fill="none" stroke="#bfdbfe" stroke-width="1"/>
+<text x="666.0" y="484.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4c1d95" text-anchor="start">AUDIT_QUERY</text>
+<rect x="955.0" y="383.5" width="285.0" height="179.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="971.0" y="412.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Compliance</text>
+<text x="971.0" y="434.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The signed compliance mode:</text>
+<text x="971.0" y="453.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">zero-knowledge, legal hold, key escrow or</text>
+<text x="971.0" y="471.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">unverified.</text>
+<text x="971.0" y="490.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Information barriers between two groups</text>
+<text x="971.0" y="508.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">(owners).</text>
+<path d="M971.0,521.5 L1224.0,521.5" fill="none" stroke="#bfdbfe" stroke-width="1"/>
+<text x="971.0" y="539.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4c1d95" text-anchor="start">LIST_BARRIERS · BARRIER_SET</text>
+<text x="40.0" y="598.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">Purple lines are PACKET_ADMIN ops (0x3B); the hub answers with ADMIN_RESULT, or with rows and then ADMIN_LIST_DONE. Invite links use the workspace invite packets instead.</text>
+</svg>

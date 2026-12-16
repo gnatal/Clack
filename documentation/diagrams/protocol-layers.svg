@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="569" viewBox="0 0 1280 569" role="img" aria-label="One packet on the wire, and who can read each layer">
+<title>One packet on the wire, and who can read each layer</title>
+<defs></defs>
+<rect x="0" y="0" width="1280" height="569" fill="#f8fafc"/>
+<text x="40.0" y="50.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#0f172a" text-anchor="start">One packet on the wire, and who can read each layer</text>
+<text x="40.0" y="76.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Every packet between a client and the hub travels in these layers. The hub opens the link layer to route a packet; the end-to-end envelope inside it stays sealed.</text>
+<rect x="40.0" y="108.0" width="1200.0" height="232.0" rx="16" fill="#fffbeb" stroke="#b45309" stroke-width="1.8"/>
+<text x="60.0" y="134.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="800" fill="#78350f" text-anchor="start">TCP connection · port 7200</text>
+<rect x="60.0" y="148.0" width="1160.0" height="176.0" rx="14" fill="#ffffff" stroke="#b45309" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="80.0" y="172.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#78350f" text-anchor="start">TLS 1.3 · optional; once configured there is no plain-TCP fallback</text>
+<rect x="80.0" y="188.0" width="430.0" height="122.0" rx="12" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
+<text x="94.0" y="212.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#78350f" text-anchor="start">Frame header · 24 bytes</text>
+<rect x="90.0" y="230.0" width="80.0" height="62.0" rx="6" fill="#ffffff" stroke="#f59e0b" stroke-width="1.2"/>
+<text x="130.0" y="256.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#78350f" text-anchor="middle">payload_len</text>
+<text x="130.0" y="276.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="middle">4 B</text>
+<rect x="174.0" y="230.0" width="58.0" height="62.0" rx="6" fill="#ffffff" stroke="#f59e0b" stroke-width="1.2"/>
+<text x="203.0" y="256.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#78350f" text-anchor="middle">opcode</text>
+<text x="203.0" y="276.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="middle">1 B</text>
+<rect x="236.0" y="230.0" width="46.0" height="62.0" rx="6" fill="#ffffff" stroke="#f59e0b" stroke-width="1.2"/>
+<text x="259.0" y="256.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#78350f" text-anchor="middle">flags</text>
+<text x="259.0" y="276.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="middle">1 B</text>
+<rect x="286.0" y="230.0" width="36.0" height="62.0" rx="6" fill="#ffffff" stroke="#f59e0b" stroke-width="1.2"/>
+<text x="304.0" y="256.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#78350f" text-anchor="middle">rsv</text>
+<text x="304.0" y="276.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="middle">2 B</text>
+<rect x="326.0" y="230.0" width="82.0" height="62.0" rx="6" fill="#ffffff" stroke="#f59e0b" stroke-width="1.2"/>
+<text x="367.0" y="256.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#78350f" text-anchor="middle">channel_id</text>
+<text x="367.0" y="276.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="middle">8 B</text>
+<rect x="412.0" y="230.0" width="84.0" height="62.0" rx="6" fill="#ffffff" stroke="#f59e0b" stroke-width="1.2"/>
+<text x="454.0" y="256.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#78350f" text-anchor="middle">message_id</text>
+<text x="454.0" y="276.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="middle">8 B</text>
+<rect x="530.0" y="188.0" width="670.0" height="122.0" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+<text x="544.0" y="212.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#064e3b" text-anchor="start">Link-encrypted packet · XChaCha20-Poly1305, + 17 B tag</text>
+<rect x="540.0" y="230.0" width="250.0" height="62.0" rx="8" fill="#ffffff" stroke="#059669" stroke-width="1.2"/>
+<text x="554.0" y="254.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#064e3b" text-anchor="start">Packet type + fields</text>
+<text x="554.0" y="275.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#334155" text-anchor="start">big-endian, strict decoder</text>
+<rect x="800.0" y="230.0" width="390.0" height="62.0" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="814.0" y="254.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#4c1d95" text-anchor="start">End-to-end envelope</text>
+<text x="814.0" y="275.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#334155" text-anchor="start">message text, file keys, file names</text>
+<path d="M90,360 L90,370 L500,370 L500,360" fill="none" stroke="#b45309" stroke-width="2"/>
+<line x1="295.0" y1="370" x2="295.0" y2="386" stroke="#b45309" stroke-width="2"/>
+<path d="M540,360 L540,370 L790,370 L790,360" fill="none" stroke="#059669" stroke-width="2"/>
+<line x1="665.0" y1="370" x2="665.0" y2="386" stroke="#059669" stroke-width="2"/>
+<path d="M800,360 L800,370 L1190,370 L1190,360" fill="none" stroke="#7c3aed" stroke-width="2"/>
+<line x1="995.0" y1="370" x2="995.0" y2="386" stroke="#7c3aed" stroke-width="2"/>
+<rect x="80.0" y="386.0" width="430.0" height="121.0" rx="12" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
+<text x="96.0" y="414.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#78350f" text-anchor="start">Readable on the network path</text>
+<text x="96.0" y="436.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Only routing numbers. Without TLS anyone on the path sees them.</text>
+<text x="96.0" y="455.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The length is checked against 64 KiB before anything is buffered.</text>
+<rect x="530.0" y="386.0" width="250.0" height="121.0" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+<text x="546.0" y="414.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#064e3b" text-anchor="start">Readable by the hub</text>
+<text x="546.0" y="436.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Fresh keys for every connection</text>
+<text x="546.0" y="455.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">(X25519), signed by the hub's pinned</text>
+<text x="546.0" y="473.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Ed25519 key. The type must match</text>
+<text x="546.0" y="492.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">the header.</text>
+<rect x="800.0" y="386.0" width="390.0" height="121.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="816.0" y="414.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#4c1d95" text-anchor="start">Readable only on members' devices</text>
+<text x="816.0" y="436.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Sealed with a DM key or a Sender Key and signed by its</text>
+<text x="816.0" y="455.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">author. The hub stores and forwards it without the keys.</text>
+<text x="40.0" y="543.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">Packets without message content (sign-in, presence, channel names and topics) carry no envelope: the link layer protects them in transit, and the hub reads them.</text>
+</svg>

@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="474" viewBox="0 0 1280 474" role="img" aria-label="On the device: an encrypted local cache">
+<title>On the device: an encrypted local cache</title>
+<defs><marker id="ah-7c3aed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/></marker></defs>
+<rect x="0" y="0" width="1280" height="474" fill="#f8fafc"/>
+<text x="40.0" y="50.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#0f172a" text-anchor="start">On the device: an encrypted local cache</text>
+<text x="40.0" y="76.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">The app keeps a local SQLite copy so history and search work instantly and offline. It holds decrypted messages, so every page of it is encrypted on disk.</text>
+<text x="40.0" y="124.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#64748b" text-anchor="start">THE LOCAL CACHE</text>
+<rect x="40.0" y="138.0" width="360.0" height="196.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="56.0" y="166.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">One SQLite file per account</text>
+<rect x="56.0" y="182.0" width="79.9" height="22.0" rx="11.0" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="96.0" y="197.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e3a8a" text-anchor="middle">messages</text>
+<rect x="141.9" y="182.0" width="142.0" height="22.0" rx="11.0" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="212.9" y="197.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e3a8a" text-anchor="middle">search index (FTS5)</text>
+<rect x="289.9" y="182.0" width="54.3" height="22.0" rx="11.0" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="317.1" y="197.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e3a8a" text-anchor="middle">drafts</text>
+<rect x="56.0" y="212.0" width="118.2" height="22.0" rx="11.0" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="115.1" y="227.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e3a8a" text-anchor="middle">scheduled drafts</text>
+<rect x="180.2" y="212.0" width="131.0" height="22.0" rx="11.0" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="245.7" y="227.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e3a8a" text-anchor="middle">Sender Key chains</text>
+<rect x="56.0" y="242.0" width="74.3" height="22.0" rx="11.0" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="93.2" y="257.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e3a8a" text-anchor="middle">reactions</text>
+<rect x="136.3" y="242.0" width="44.4" height="22.0" rx="11.0" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="158.5" y="257.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e3a8a" text-anchor="middle">pins</text>
+<rect x="186.7" y="242.0" width="84.4" height="22.0" rx="11.0" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="228.9" y="257.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e3a8a" text-anchor="middle">bookmarks</text>
+<rect x="277.1" y="242.0" width="78.3" height="22.0" rx="11.0" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="316.2" y="257.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e3a8a" text-anchor="middle">reminders</text>
+<rect x="56.0" y="272.0" width="63.8" height="22.0" rx="11.0" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="87.9" y="287.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e3a8a" text-anchor="middle">activity</text>
+<rect x="125.8" y="272.0" width="59.4" height="22.0" rx="11.0" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="155.5" y="287.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e3a8a" text-anchor="middle">outbox</text>
+<rect x="191.2" y="272.0" width="140.7" height="22.0" rx="11.0" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="261.5" y="287.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e3a8a" text-anchor="middle">people and channels</text>
+<text x="56.0" y="318.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#2563eb" text-anchor="start">No session token: that stays in the keychain.</text>
+<text x="470.0" y="124.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#64748b" text-anchor="start">ONE 4096-BYTE PAGE ON DISK</text>
+<rect x="470.0" y="138.0" width="240.0" height="46.0" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.3"/>
+<text x="590.0" y="166.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#4c1d95" text-anchor="middle">page data · 4056 B</text>
+<rect x="716.0" y="138.0" width="70.0" height="46.0" rx="7" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.3"/>
+<text x="751.0" y="166.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a" text-anchor="middle">nonce · 24</text>
+<rect x="792.0" y="138.0" width="58.0" height="46.0" rx="7" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.3"/>
+<text x="821.0" y="166.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a" text-anchor="middle">tag · 16</text>
+<text x="470.0" y="210.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Sealed with XChaCha20-Poly1305. The authenticated data is</text>
+<text x="470.0" y="229.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">the file kind (main, WAL or journal) and the page's offset,</text>
+<text x="470.0" y="248.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">so a page cannot be moved or swapped without failing.</text>
+<rect x="470.0" y="274.0" width="380.0" height="77.5" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="484.0" y="300.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">WAL frame headers stay plain, because SQLite needs them</text>
+<text x="484.0" y="319.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">to recover. Temporary files never touch disk: they live in</text>
+<text x="484.0" y="337.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">memory, up to 512 MiB.</text>
+<text x="920.0" y="124.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#64748b" text-anchor="start">THE OS KEYCHAIN, THIS DEVICE ONLY</text>
+<rect x="920.0" y="138.0" width="320.0" height="196.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<rect x="934.0" y="154.0" width="292.0" height="48.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="948.0" y="174.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#4c1d95" text-anchor="start">app.clack.db</text>
+<text x="948.0" y="192.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#334155" text-anchor="start">the cache's master key, 32 random bytes</text>
+<rect x="934.0" y="212.0" width="292.0" height="48.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="948.0" y="232.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#4c1d95" text-anchor="start">app.clack.session</text>
+<text x="948.0" y="250.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#334155" text-anchor="start">the sign-in token</text>
+<rect x="934.0" y="270.0" width="292.0" height="48.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="948.0" y="290.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#4c1d95" text-anchor="start">app.clack.e2ee.wrap</text>
+<text x="948.0" y="308.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#334155" text-anchor="start">the secret that unseals your identity</text>
+<path d="M916.0,178.0 L854.0,161.0" fill="none" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#ah-7c3aed)"/>
+<text x="885.0" y="156.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#7c3aed" text-anchor="middle">page key</text>
+<path d="M466.0,161.0 L404.0,161.0" fill="none" stroke="#7c3aed" stroke-width="1.8" marker-start="url(#ah-7c3aed)"/>
+<text x="435.0" y="153.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#7c3aed" text-anchor="middle">every page</text>
+<rect x="40.0" y="364.0" width="590.0" height="79.5" rx="10" fill="#ffffff" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="54.0" y="390.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#7f1d1d" text-anchor="start">If the cache cannot be opened</text>
+<text x="54.0" y="411.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">With a wrong or missing key, or a damaged file, the app deletes the cache and syncs again</text>
+<text x="54.0" y="429.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">from the hub, the source of truth. --no-keychain uses a key for one run only.</text>
+<rect x="650.0" y="364.0" width="590.0" height="79.5" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="664.0" y="390.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">Attachments</text>
+<text x="664.0" y="411.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">One file per attachment in a private directory, named by its SHA-256 and written only once that</text>
+<text x="664.0" y="429.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">digest matches. Least recently used files go first past the cap (1 GiB by default).</text>
+</svg>

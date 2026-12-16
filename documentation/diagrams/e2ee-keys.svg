@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="807" viewBox="0 0 1280 807" role="img" aria-label="End-to-end encryption: every key and what it protects">
+<title>End-to-end encryption: every key and what it protects</title>
+<defs><marker id="ah-7c3aed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/></marker><marker id="ah-2563eb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker></defs>
+<rect x="0" y="0" width="1280" height="807" fill="#f8fafc"/>
+<text x="40.0" y="50.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#0f172a" text-anchor="start">End-to-end encryption: every key and what it protects</text>
+<text x="40.0" y="76.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Each person has one identity key pair. Keys shared with other people travel sealed between devices; the hub only ever sees public halves and sealed copies.</text>
+<text x="40.0" y="122.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#64748b" text-anchor="start">YOUR IDENTITY</text>
+<text x="360.0" y="122.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#64748b" text-anchor="start">PAIRWISE</text>
+<text x="680.0" y="122.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#64748b" text-anchor="start">SHARED KEYS</text>
+<text x="1000.0" y="122.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#64748b" text-anchor="start">WHAT THEY PROTECT</text>
+<rect x="40.0" y="142.0" width="240.0" height="341.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="56.0" y="170.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">Identity key pair</text>
+<text x="56.0" y="193.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Ed25519 to sign, X25519 to agree</text>
+<text x="56.0" y="211.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">keys.</text>
+<text x="56.0" y="230.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The same pair on all your devices.</text>
+<text x="56.0" y="248.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">It is stored sealed; the secret that</text>
+<text x="56.0" y="267.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">opens it is in the OS keychain.</text>
+<text x="56.0" y="285.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The public half goes to the hub.</text>
+<text x="56.0" y="304.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Peers pin it and can compare</text>
+<text x="56.0" y="322.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">safety numbers.</text>
+<rect x="360.0" y="142.0" width="240.0" height="341.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="376.0" y="170.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">Pairwise key, per person and</text>
+<text x="376.0" y="190.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">channel</text>
+<text x="376.0" y="212.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">X25519 between your identity and</text>
+<text x="376.0" y="231.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">theirs, then BLAKE2b with the</text>
+<text x="376.0" y="249.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">channel id and both identities.</text>
+<text x="376.0" y="268.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Derived when needed, then wiped.</text>
+<path d="M284.0,312.5 L356.0,312.5" fill="none" stroke="#7c3aed" stroke-width="2" marker-end="url(#ah-7c3aed)"/>
+<text x="320.0" y="304.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#7c3aed" text-anchor="middle">X25519</text>
+<rect x="360.0" y="499.0" width="240.0" height="103.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="376.0" y="527.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">Call key pair</text>
+<text x="376.0" y="550.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Fresh X25519 for each call or</text>
+<text x="376.0" y="568.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">huddle; its public half is shared on</text>
+<text x="376.0" y="587.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">joining.</text>
+<rect x="680.0" y="142.0" width="240.0" height="103.0" rx="12" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="696.0" y="170.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">DM key</text>
+<text x="696.0" y="193.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The pairwise key itself, for the</text>
+<text x="696.0" y="211.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">DM's channel.</text>
+<rect x="1000.0" y="142.0" width="240.0" height="103.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="1120.0" y="198.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="middle">Direct messages</text>
+<path d="M604.0,193.5 L676.0,193.5" fill="none" stroke="#7c3aed" stroke-width="2" marker-end="url(#ah-7c3aed)"/>
+<text x="640.0" y="185.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#7c3aed" text-anchor="middle">used as</text>
+<path d="M924.0,193.5 L996.0,193.5" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-2563eb)"/>
+<text x="960.0" y="185.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#2563eb" text-anchor="middle">encrypts</text>
+<rect x="680.0" y="261.0" width="240.0" height="103.0" rx="12" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="696.0" y="289.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">Sender Key chain</text>
+<text x="696.0" y="312.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">One per sender and channel; a</text>
+<text x="696.0" y="330.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">ratchet gives each message its</text>
+<text x="696.0" y="349.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">own key.</text>
+<rect x="1000.0" y="261.0" width="240.0" height="103.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="1120.0" y="308.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="middle">Channel and group DM</text>
+<text x="1120.0" y="327.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="middle">messages</text>
+<path d="M604.0,312.5 L676.0,312.5" fill="none" stroke="#7c3aed" stroke-width="2" marker-end="url(#ah-7c3aed)"/>
+<text x="640.0" y="304.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#7c3aed" text-anchor="middle">seals</text>
+<path d="M924.0,312.5 L996.0,312.5" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-2563eb)"/>
+<text x="960.0" y="304.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#2563eb" text-anchor="middle">encrypts</text>
+<rect x="680.0" y="380.0" width="240.0" height="103.0" rx="12" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="696.0" y="408.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">Document keyring</text>
+<text x="696.0" y="431.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Random keys per channel, and a</text>
+<text x="696.0" y="449.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">new one after anyone leaves.</text>
+<rect x="1000.0" y="380.0" width="240.0" height="103.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="1120.0" y="427.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="middle">Canvases, lists, bookmarks</text>
+<text x="1120.0" y="446.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="middle">bar</text>
+<path d="M604.0,431.5 L676.0,431.5" fill="none" stroke="#7c3aed" stroke-width="2" marker-end="url(#ah-7c3aed)"/>
+<text x="640.0" y="423.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#7c3aed" text-anchor="middle">seals</text>
+<path d="M924.0,431.5 L996.0,431.5" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-2563eb)"/>
+<text x="960.0" y="423.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#2563eb" text-anchor="middle">encrypts</text>
+<rect x="680.0" y="499.0" width="240.0" height="103.0" rx="12" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="696.0" y="527.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">Call media key</text>
+<text x="696.0" y="550.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Random per person, replaced on</text>
+<text x="696.0" y="568.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">every join or leave. A 1:1 call</text>
+<text x="696.0" y="587.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">derives it from both key pairs.</text>
+<rect x="1000.0" y="499.0" width="240.0" height="103.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="1120.0" y="555.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="middle">Call audio, video, screen</text>
+<path d="M604.0,550.5 L676.0,550.5" fill="none" stroke="#7c3aed" stroke-width="2" marker-end="url(#ah-7c3aed)"/>
+<text x="640.0" y="542.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#7c3aed" text-anchor="middle">seals</text>
+<path d="M924.0,550.5 L996.0,550.5" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-2563eb)"/>
+<text x="960.0" y="542.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#2563eb" text-anchor="middle">encrypts</text>
+<text x="40.0" y="632.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#64748b" text-anchor="start">ALSO</text>
+<rect x="40.0" y="646.0" width="285.0" height="103.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="56.0" y="674.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">File key, per attachment</text>
+<text x="56.0" y="697.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Random, carried inside the message that</text>
+<text x="56.0" y="715.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">posts the file. The hub stores the file as</text>
+<text x="56.0" y="734.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">ciphertext.</text>
+<rect x="345.0" y="646.0" width="285.0" height="103.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="361.0" y="674.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">Recovery key, optional</text>
+<text x="361.0" y="697.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Shown once, never stored. Seals a copy of</text>
+<text x="361.0" y="715.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">your identity that the hub keeps for a new</text>
+<text x="361.0" y="734.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">device.</text>
+<rect x="650.0" y="646.0" width="285.0" height="103.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="666.0" y="674.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Local cache key</text>
+<text x="666.0" y="697.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Random, in the OS keychain. Encrypts the</text>
+<text x="666.0" y="715.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">local database page by page; losing it only</text>
+<text x="666.0" y="734.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">means re-syncing.</text>
+<rect x="955.0" y="646.0" width="285.0" height="103.0" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+<text x="971.0" y="674.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#064e3b" text-anchor="start">Hub identity key</text>
+<text x="971.0" y="697.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Ed25519, on the hub. Signs every hello and</text>
+<text x="971.0" y="715.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">the workspace policy; clients pin it on first</text>
+<text x="971.0" y="734.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">use.</text>
+<text x="40.0" y="781.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">Primitives are libsodium's: X25519, Ed25519, BLAKE2b, XChaCha20-Poly1305, Argon2id. Nothing here is custom cryptography.</text>
+</svg>

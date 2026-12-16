@@ -718,7 +718,8 @@
           <li><strong>Federation without trust on first use.</strong> Hubs pin each other's Ed25519 key in their
             config. Every hub-to-hub envelope is signed, names both hubs (no reflection or replay to a third hub),
             carries a strictly increasing sequence number and a bounded clock skew. Remote people are password-less
-            <code>name@hub</code> shadows that can never sign in, and peers are dialed by numeric address only.</li>
+            <code>name@hub</code> shadows that can never sign in. A peer may be dialed by host name, optionally over
+            TLS&nbsp;1.3, because the pinned key, not DNS, decides who it is.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
             and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 65 test suites, plus
             3 fuzz targets for the protocol, media, and theme JSON parsers.</li>

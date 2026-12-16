@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="704" viewBox="0 0 1280 704" role="img" aria-label="Moderation: reporting a message the hub cannot read">
+<title>Moderation: reporting a message the hub cannot read</title>
+<defs><marker id="ah-2563eb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker><marker id="ah-059669" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#059669"/></marker></defs>
+<rect x="0" y="0" width="1280" height="704" fill="#f8fafc"/>
+<text x="40.0" y="50.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#0f172a" text-anchor="start">Moderation: reporting a message the hub cannot read</text>
+<text x="40.0" y="76.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Messages are end-to-end encrypted, so the reporter's device seals a readable copy for the workspace's owners and admins. The hub stores that copy and acts on the decision.</text>
+<rect x="30.0" y="118.0" width="333.3" height="366.0" rx="16" fill="#eff6ff" fill-opacity="0.55" stroke="none" stroke-width="1.5"/>
+<rect x="40.0" y="126.0" width="313.3" height="36.0" rx="18" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="196.7" y="149.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#1e3a8a" text-anchor="middle">Reporter's device</text>
+<rect x="473.3" y="118.0" width="333.3" height="366.0" rx="16" fill="#ecfdf5" fill-opacity="0.55" stroke="none" stroke-width="1.5"/>
+<rect x="483.3" y="126.0" width="313.3" height="36.0" rx="18" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+<text x="640.0" y="149.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#064e3b" text-anchor="middle">Hub</text>
+<rect x="916.7" y="118.0" width="333.3" height="366.0" rx="16" fill="#eff6ff" fill-opacity="0.55" stroke="none" stroke-width="1.5"/>
+<rect x="926.7" y="126.0" width="313.3" height="36.0" rx="18" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="1083.3" y="149.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#1e3a8a" text-anchor="middle">Admin's device</text>
+<path d="M353.3,274.8 L480.3,274.8" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-2563eb)"/>
+<text x="418.3" y="266.8" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#2563eb" text-anchor="middle">REPORT_MESSAGE</text>
+<path d="M796.7,318.8 L923.7,318.8" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#ah-059669)"/>
+<text x="861.7" y="310.8" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#059669" text-anchor="middle">ADMIN_REPORT</text>
+<path d="M926.7,367.0 L910.7,367.0 L910.7,399.5 L799.7,399.5" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-2563eb)"/>
+<rect x="803.7" y="379.5" width="99.9" height="18.0" rx="4" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="853.7" y="391.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#2563eb" text-anchor="middle">REPORT_RESOLVE</text>
+<rect x="40.0" y="192.0" width="313.3" height="121.5" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<circle cx="62.0" cy="215.0" r="12" fill="#2563eb" stroke="none" stroke-width="1.5"/>
+<text x="62.0" y="219.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">1</text>
+<text x="84.0" y="220.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Report a message</text>
+<text x="84.0" y="243.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Pick a reason and add an optional note.</text>
+<text x="84.0" y="261.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The client seals its decrypted copy to</text>
+<text x="84.0" y="280.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">every owner's and admin's key, at most</text>
+<text x="84.0" y="298.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">16.</text>
+<rect x="483.3" y="236.0" width="313.3" height="121.5" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+<circle cx="505.3" cy="259.0" r="12" fill="#059669" stroke="none" stroke-width="1.5"/>
+<text x="505.3" y="263.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">2</text>
+<text x="527.3" y="264.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#064e3b" text-anchor="start">File the report</text>
+<text x="527.3" y="287.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Only a member of the channel may report,</text>
+<text x="527.3" y="305.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">once per message.</text>
+<text x="527.3" y="324.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The author comes from the hub's own log.</text>
+<text x="527.3" y="342.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The sealed copy is stored, unreadable.</text>
+<rect x="926.7" y="280.0" width="313.3" height="103.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<circle cx="948.7" cy="303.0" r="12" fill="#2563eb" stroke="none" stroke-width="1.5"/>
+<text x="948.7" y="307.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">3</text>
+<text x="970.7" y="308.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Open it in Moderation</text>
+<text x="970.7" y="331.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The queue updates live.</text>
+<text x="970.7" y="349.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The admin's own X25519 key opens the</text>
+<text x="970.7" y="368.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">copy.</text>
+<rect x="483.3" y="375.5" width="313.3" height="84.5" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+<circle cx="505.3" cy="398.5" r="12" fill="#059669" stroke="none" stroke-width="1.5"/>
+<text x="505.3" y="403.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">4</text>
+<text x="527.3" y="404.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#064e3b" text-anchor="start">Apply the decision</text>
+<text x="527.3" y="426.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">One of the five actions below, then an</text>
+<text x="527.3" y="445.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">entry in the audit log.</text>
+<text x="40.0" y="510.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#64748b" text-anchor="start">THE FIVE ACTIONS</text>
+<rect x="40.0" y="524.0" width="227.2" height="121.5" rx="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.6"/>
+<text x="56.0" y="552.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#334155" text-anchor="start">Dismiss</text>
+<text x="56.0" y="575.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The report closes and nothing</text>
+<text x="56.0" y="593.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">else changes.</text>
+<rect x="283.2" y="524.0" width="227.2" height="121.5" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+<text x="299.2" y="552.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#7f1d1d" text-anchor="start">Delete the message</text>
+<text x="299.2" y="575.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Redacted on the hub. Members</text>
+<text x="299.2" y="593.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">get MODERATION and delete it</text>
+<text x="299.2" y="612.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">on their devices.</text>
+<rect x="526.4" y="524.0" width="227.2" height="121.5" rx="12" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
+<text x="542.4" y="552.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#78350f" text-anchor="start">Warn the author</text>
+<text x="542.4" y="575.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The author gets MODERATION</text>
+<text x="542.4" y="593.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">with the admin's note.</text>
+<rect x="769.6" y="524.0" width="227.2" height="121.5" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+<text x="785.6" y="552.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#7f1d1d" text-anchor="start">Remove from the channel</text>
+<text x="785.6" y="575.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The author leaves the channel,</text>
+<text x="785.6" y="593.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">and the members rotate their</text>
+<text x="785.6" y="612.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Sender Keys.</text>
+<rect x="1012.8" y="524.0" width="227.2" height="121.5" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+<text x="1028.8" y="552.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#7f1d1d" text-anchor="start">Deactivate the author</text>
+<text x="1028.8" y="575.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Signed out everywhere and</text>
+<text x="1028.8" y="593.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">removed from every channel.</text>
+<text x="1028.8" y="612.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Sign-in is refused until an admin</text>
+<text x="1028.8" y="630.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">reactivates the account.</text>
+<text x="40.0" y="677.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">A deleted message is also left out of exports, unless the workspace is under legal hold.</text>
+</svg>

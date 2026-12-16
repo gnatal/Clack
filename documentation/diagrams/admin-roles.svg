@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="704" viewBox="0 0 1280 704" role="img" aria-label="Roles: who may do what">
+<title>Roles: who may do what</title>
+<defs></defs>
+<rect x="0" y="0" width="1280" height="704" fill="#f8fafc"/>
+<text x="40.0" y="50.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#0f172a" text-anchor="start">Roles: who may do what</text>
+<text x="40.0" y="76.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Five roles, stored on the hub. The hub checks every request against its own copy of the sender's role, so a modified client gains nothing.</text>
+<text x="520.0" y="128.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="800" fill="#0f172a" text-anchor="middle">Owner</text>
+<text x="610.0" y="128.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="800" fill="#0f172a" text-anchor="middle">Admin</text>
+<text x="700.0" y="128.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="800" fill="#0f172a" text-anchor="middle">Member</text>
+<text x="790.0" y="128.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="800" fill="#0f172a" text-anchor="middle">Guest</text>
+<text x="790.0" y="144.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#64748b" text-anchor="middle">multi or single channel</text>
+<text x="40.0" y="172.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" fill="#64748b" text-anchor="start">EVERYDAY</text>
+<rect x="40.0" y="184.0" width="800.0" height="30.0" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<text x="54.0" y="204.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">Create a channel</text>
+<circle cx="520.0" cy="199.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M515.5,199.5 L518.8,202.8 L524.8,195.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="610.0" cy="199.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M605.5,199.5 L608.8,202.8 L614.8,195.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="700.0" cy="199.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M695.5,199.5 L698.8,202.8 L704.8,195.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="785" y1="199" x2="795" y2="199" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="40.0" y="218.0" width="800.0" height="30.0" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<text x="54.0" y="238.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">Invite people to a channel you are in</text>
+<circle cx="520.0" cy="233.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M515.5,233.5 L518.8,236.8 L524.8,229.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="610.0" cy="233.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M605.5,233.5 L608.8,236.8 L614.8,229.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="700.0" cy="233.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M695.5,233.5 L698.8,236.8 L704.8,229.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="785" y1="233" x2="795" y2="233" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="40.0" y="252.0" width="800.0" height="30.0" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<text x="54.0" y="272.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">Create a workspace invite link, when member invites are on</text>
+<circle cx="520.0" cy="267.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M515.5,267.5 L518.8,270.8 L524.8,263.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="610.0" cy="267.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M605.5,267.5 L608.8,270.8 L614.8,263.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="700.0" cy="267.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M695.5,267.5 L698.8,270.8 L704.8,263.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="785" y1="267" x2="795" y2="267" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<text x="40.0" y="304.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" fill="#64748b" text-anchor="start">ADMIN CONSOLE</text>
+<rect x="40.0" y="316.0" width="800.0" height="30.0" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<text x="54.0" y="336.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">Deactivate people, reset codes, sign out devices, quotas</text>
+<circle cx="520.0" cy="331.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M515.5,331.5 L518.8,334.8 L524.8,327.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="610.0" cy="331.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M605.5,331.5 L608.8,334.8 L614.8,327.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="695" y1="331" x2="705" y2="331" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="785" y1="331" x2="795" y2="331" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="40.0" y="350.0" width="800.0" height="30.0" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<text x="54.0" y="370.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">Make someone a member or an admin</text>
+<circle cx="520.0" cy="365.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M515.5,365.5 L518.8,368.8 L524.8,361.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="610.0" cy="365.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M605.5,365.5 L608.8,368.8 L614.8,361.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="695" y1="365" x2="705" y2="365" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="785" y1="365" x2="795" y2="365" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="40.0" y="384.0" width="800.0" height="30.0" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<text x="54.0" y="404.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">Channel posting policy</text>
+<circle cx="520.0" cy="399.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M515.5,399.5 L518.8,402.8 L524.8,395.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="610.0" cy="399.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M605.5,399.5 L608.8,402.8 L614.8,395.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="700.0" y="403.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#059669" text-anchor="middle">if manager</text>
+<line x1="785" y1="399" x2="795" y2="399" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="40.0" y="418.0" width="800.0" height="30.0" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<text x="54.0" y="438.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">Channel managers, archive, delete, retention</text>
+<circle cx="520.0" cy="433.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M515.5,433.5 L518.8,436.8 L524.8,429.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="610.0" cy="433.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M605.5,433.5 L608.8,436.8 L614.8,429.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="695" y1="433" x2="705" y2="433" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="785" y1="433" x2="795" y2="433" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="40.0" y="452.0" width="800.0" height="30.0" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<text x="54.0" y="472.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">Emotes, storage, cleanup, moderation queue, audit log</text>
+<circle cx="520.0" cy="467.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M515.5,467.5 L518.8,470.8 L524.8,463.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="610.0" cy="467.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M605.5,467.5 L608.8,470.8 L614.8,463.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="695" y1="467" x2="705" y2="467" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="785" y1="467" x2="795" y2="467" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="40.0" y="486.0" width="800.0" height="30.0" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<text x="54.0" y="506.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">Export one person's data</text>
+<circle cx="520.0" cy="501.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M515.5,501.5 L518.8,504.8 L524.8,497.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="610.0" cy="501.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M605.5,501.5 L608.8,504.8 L614.8,497.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="695" y1="501" x2="705" y2="501" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="785" y1="501" x2="795" y2="501" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<text x="40.0" y="538.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" fill="#64748b" text-anchor="start">OWNERS ONLY</text>
+<rect x="40.0" y="550.0" width="800.0" height="30.0" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<text x="54.0" y="570.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">Grant or remove Owner, or act on an owner at all</text>
+<circle cx="520.0" cy="565.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M515.5,565.5 L518.8,568.8 L524.8,561.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="605" y1="565" x2="615" y2="565" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="695" y1="565" x2="705" y2="565" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="785" y1="565" x2="795" y2="565" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="40.0" y="584.0" width="800.0" height="30.0" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<text x="54.0" y="604.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">Export the whole workspace</text>
+<circle cx="520.0" cy="599.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M515.5,599.5 L518.8,602.8 L524.8,595.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="605" y1="599" x2="615" y2="599" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="695" y1="599" x2="705" y2="599" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="785" y1="599" x2="795" y2="599" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="40.0" y="618.0" width="800.0" height="30.0" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<text x="54.0" y="638.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">Information barriers</text>
+<circle cx="520.0" cy="633.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M515.5,633.5 L518.8,636.8 L524.8,629.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="605" y1="633" x2="615" y2="633" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="695" y1="633" x2="705" y2="633" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="785" y1="633" x2="795" y2="633" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="870.0" y="118.0" width="370.0" height="98.0" rx="10" fill="#ffffff" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="884.0" y="144.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#7f1d1d" text-anchor="start">Decided on the hub</text>
+<text x="884.0" y="165.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Every admin request is checked against the role in the</text>
+<text x="884.0" y="183.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">hub's own tables. A refusal answers FORBIDDEN and is</text>
+<text x="884.0" y="202.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">written to the audit log.</text>
+<rect x="870.0" y="230.0" width="370.0" height="79.5" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="884.0" y="256.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#064e3b" text-anchor="start">Always an owner</text>
+<text x="884.0" y="277.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The first local, non-guest account becomes the owner.</text>
+<text x="884.0" y="295.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The last owner cannot be demoted.</text>
+<rect x="870.0" y="323.5" width="370.0" height="98.0" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="884.0" y="350.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#064e3b" text-anchor="start">Channel managers</text>
+<text x="884.0" y="370.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Up to 16 per channel, named by an admin. They may post</text>
+<text x="884.0" y="389.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">when posting is restricted, and change that channel's</text>
+<text x="884.0" y="407.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">posting policy.</text>
+<rect x="870.0" y="435.5" width="370.0" height="98.0" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="884.0" y="462.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">Guests</text>
+<text x="884.0" y="482.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">They see only the people they share a channel with, and</text>
+<text x="884.0" y="501.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">cannot browse, join or create channels. A guest becomes</text>
+<text x="884.0" y="519.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">a member through an invitation, never a role change.</text>
+<text x="40.0" y="678.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">Roles can also be set from the server host with clack_server --set-role, while the hub runs or is stopped.</text>
+</svg>

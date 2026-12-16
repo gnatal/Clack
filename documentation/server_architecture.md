@@ -54,7 +54,7 @@ grows at runtime, so a client cannot make the hub allocate memory.
 | Table | Cap | Lookup | Notes |
 | ----- | --- | ------ | ----- |
 | Users | `HUB_MAX_USERS` = 16,384 | Binary search by id; linear by name (registration and invites only) | Each user has a `channel_bits` bitset of memberships |
-| Channels | `HUB_MAX_CHANNELS` = 1,024 | Binary search by id | Ids come from SQLite `AUTOINCREMENT`, so they are append-only and stay sorted |
+| Channels | `HUB_MAX_CHANNELS` = 4,096 | Binary search by id | Ids come from SQLite `AUTOINCREMENT`, so they are append-only and stay sorted |
 | Connections | `HUB_MAX_CONNS` = 1,000 | Index | Extra accepts are closed immediately |
 
 Membership checks are a single bit test: `user.channel_bits[channel_index]`.

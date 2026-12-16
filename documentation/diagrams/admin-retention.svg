@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="665" viewBox="0 0 1280 665" role="img" aria-label="Retention: how old messages and unused files are removed">
+<title>Retention: how old messages and unused files are removed</title>
+<defs><marker id="ah-64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker><marker id="ah-dc2626" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/></marker></defs>
+<rect x="0" y="0" width="1280" height="665" fill="#f8fafc"/>
+<text x="40.0" y="50.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#0f172a" text-anchor="start">Retention: how old messages and unused files are removed</text>
+<text x="40.0" y="76.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Admins set how long messages are kept. A cleanup run then removes what has expired, and the files nothing points to any more.</text>
+<rect x="40.0" y="128.0" width="590.0" height="92.0" rx="12" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="56.0" y="152.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">Workspace rule</text>
+<text x="614.0" y="152.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#64748b" text-anchor="end">Storage &amp; quotas tab</text>
+<rect x="56.0" y="170.0" width="93.8" height="22.0" rx="11.0" fill="#ffffff" stroke="#7c3aed" stroke-width="1.2"/>
+<text x="102.9" y="185.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">keep forever</text>
+<rect x="157.8" y="170.0" width="144.7" height="22.0" rx="11.0" fill="#ffffff" stroke="#7c3aed" stroke-width="1.2"/>
+<text x="230.1" y="185.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">N days, up to 36 500</text>
+<rect x="650.0" y="128.0" width="590.0" height="92.0" rx="12" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="666.0" y="152.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">Channel override</text>
+<text x="1224.0" y="152.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#64748b" text-anchor="end">Channels tab</text>
+<rect x="666.0" y="170.0" width="174.3" height="22.0" rx="11.0" fill="#ffffff" stroke="#7c3aed" stroke-width="1.2"/>
+<text x="753.1" y="185.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">follow the workspace rule</text>
+<rect x="848.3" y="170.0" width="61.1" height="22.0" rx="11.0" fill="#ffffff" stroke="#7c3aed" stroke-width="1.2"/>
+<text x="878.8" y="185.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">N days</text>
+<rect x="917.4" y="170.0" width="92.8" height="22.0" rx="11.0" fill="#ffffff" stroke="#7c3aed" stroke-width="1.2"/>
+<text x="963.8" y="185.3" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">never expire</text>
+<text x="40.0" y="256.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#64748b" text-anchor="start">ONE CLEANUP RUN</text>
+<rect x="40.0" y="272.0" width="180.0" height="141.0" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+<text x="56.0" y="300.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#064e3b" text-anchor="start">Start</text>
+<text x="56.0" y="323.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Every 6 hours, or Run</text>
+<text x="56.0" y="341.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">cleanup now.</text>
+<rect x="244.0" y="272.0" width="180.0" height="141.0" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+<text x="260.0" y="300.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#7f1d1d" text-anchor="start">Legal hold on?</text>
+<text x="260.0" y="323.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Then the run is skipped</text>
+<text x="260.0" y="341.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">and nothing is ever</text>
+<text x="260.0" y="360.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">removed.</text>
+<path d="M223.0,342.5 L241.0,342.5" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#ah-64748b)"/>
+<rect x="448.0" y="272.0" width="180.0" height="141.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<circle cx="470.0" cy="295.0" r="12" fill="#7c3aed" stroke="none" stroke-width="1.5"/>
+<text x="470.0" y="299.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">1</text>
+<text x="492.0" y="300.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">Expired</text>
+<text x="492.0" y="320.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">messages</text>
+<text x="492.0" y="342.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Each channel's</text>
+<text x="492.0" y="361.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">cutoff comes from</text>
+<text x="492.0" y="379.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">its own rule, else</text>
+<text x="492.0" y="398.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">the workspace rule.</text>
+<path d="M427.0,342.5 L445.0,342.5" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#ah-64748b)"/>
+<rect x="652.0" y="272.0" width="180.0" height="141.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<circle cx="674.0" cy="295.0" r="12" fill="#7c3aed" stroke="none" stroke-width="1.5"/>
+<text x="674.0" y="299.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">2</text>
+<text x="696.0" y="300.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">Attachment</text>
+<text x="696.0" y="320.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">references</text>
+<text x="696.0" y="342.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">References that no</text>
+<text x="696.0" y="361.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">surviving message</text>
+<text x="696.0" y="379.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">mentions are</text>
+<text x="696.0" y="398.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">removed.</text>
+<path d="M631.0,342.5 L649.0,342.5" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#ah-64748b)"/>
+<rect x="856.0" y="272.0" width="180.0" height="141.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<circle cx="878.0" cy="295.0" r="12" fill="#7c3aed" stroke="none" stroke-width="1.5"/>
+<text x="878.0" y="299.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">3</text>
+<text x="900.0" y="300.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">Orphaned files</text>
+<text x="900.0" y="323.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Blobs nothing</text>
+<text x="900.0" y="341.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">references any more</text>
+<text x="900.0" y="360.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">are deleted from</text>
+<text x="900.0" y="378.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">disk and the</text>
+<text x="900.0" y="397.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">database.</text>
+<path d="M835.0,342.5 L853.0,342.5" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#ah-64748b)"/>
+<rect x="1060.0" y="272.0" width="180.0" height="141.0" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+<text x="1076.0" y="300.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#064e3b" text-anchor="start">Afterwards</text>
+<text x="1076.0" y="323.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Freed bytes go back to</text>
+<text x="1076.0" y="341.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">their owners' quotas, and</text>
+<text x="1076.0" y="360.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">the run is audited.</text>
+<path d="M1039.0,342.5 L1057.0,342.5" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#ah-64748b)"/>
+<text x="436.0" y="334.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#dc2626" text-anchor="middle">off</text>
+<text x="40.0" y="443.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#64748b" text-anchor="start">STEP 1 IN ONE CHANNEL'S SEGMENT LOG</text>
+<text x="40.0" y="475.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155" text-anchor="start">oldest segment</text>
+<rect x="160.0" y="459.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<rect x="186.0" y="459.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<rect x="212.0" y="459.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<rect x="238.0" y="459.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<rect x="264.0" y="459.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<rect x="290.0" y="459.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<rect x="316.0" y="459.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<rect x="342.0" y="459.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<rect x="368.0" y="459.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<rect x="394.0" y="459.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<text x="434.0" y="475.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#7f1d1d" text-anchor="start">deleted whole</text>
+<text x="40.0" y="521.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155" text-anchor="start">next segment</text>
+<rect x="160.0" y="505.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<rect x="186.0" y="505.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<rect x="212.0" y="505.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<rect x="238.0" y="505.0" width="22.0" height="22.0" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="3 2"/>
+<rect x="264.0" y="505.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="290.0" y="505.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="316.0" y="505.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="342.0" y="505.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="368.0" y="505.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="394.0" y="505.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="434.0" y="521.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#4c1d95" text-anchor="start">rewritten with the survivors</text>
+<text x="40.0" y="567.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155" text-anchor="start">newest segment</text>
+<rect x="160.0" y="551.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="186.0" y="551.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="212.0" y="551.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="238.0" y="551.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="264.0" y="551.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="290.0" y="551.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="316.0" y="551.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="342.0" y="551.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="368.0" y="551.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<rect x="394.0" y="551.0" width="22.0" height="22.0" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="434.0" y="567.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#4c1d95" text-anchor="start">untouched</text>
+<path d="M262.0,500.0 L262.0,532.0" fill="none" stroke="#dc2626" stroke-width="2"/>
+<text x="262.0" y="544.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#dc2626" text-anchor="middle">cutoff</text>
+<text x="700.0" y="443.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#64748b" text-anchor="start">STEP 3: A FILE IS KEPT WHILE</text>
+<circle cx="710.0" cy="469.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M705.5,469.5 L708.8,472.8 L714.8,465.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="730.0" y="474.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">a message in any channel mentions it</text>
+<circle cx="710.0" cy="495.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M705.5,495.5 L708.8,498.8 L714.8,491.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="730.0" y="500.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">it is a custom emote</text>
+<circle cx="710.0" cy="521.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M705.5,521.5 L708.8,524.8 L714.8,517.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="730.0" y="526.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">it is someone's avatar</text>
+<circle cx="710.0" cy="547.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M705.5,547.5 L708.8,550.8 L714.8,543.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="730.0" y="552.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">a scheduled message uses it</text>
+<circle cx="710.0" cy="573.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M705.5,573.5 L708.8,576.8 L714.8,569.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="730.0" y="578.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#334155" text-anchor="start">it was uploaded in the last 24 hours</text>
+<text x="40.0" y="619.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">A rewritten segment replaces the old file atomically and is checked by CRC at the next start.</text>
+<text x="40.0" y="639.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">Run cleanup now answers with the number of records removed and the bytes reclaimed.</text>
+</svg>

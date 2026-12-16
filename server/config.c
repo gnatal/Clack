@@ -126,7 +126,7 @@ static const Setting SETTINGS[SET_COUNT] = {
     {SET_FED_LABEL, VALUE_STRING, "federation", "label", "CLACK_FED_LABEL", "--fed-label", NULL,
      "This hub's label as federation peers know it ([a-z0-9-], 1..15)"},
     {SET_FED_PEERS, VALUE_STRING, "federation", "peers", "CLACK_FED_PEERS", "--fed-peers", NULL,
-     "label,host,port,identity-hex,channel; ... (empty host: they dial us)"},
+     "label,host,port,identity-hex,chan1|chan2...[,tls]; ... (empty host: they dial us)"},
     {SET_LEGAL_HOLD, VALUE_BOOL, "compliance", "legal_hold", "CLACK_LEGAL_HOLD", "--legal-hold", NULL,
      "Legal hold / eDiscovery: nothing expires; clients show a shield badge"},
     {SET_EKM, VALUE_BOOL, "compliance", "ekm", "CLACK_EKM", "--ekm", NULL,

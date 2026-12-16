@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="766" viewBox="0 0 1280 766" role="img" aria-label="Sending a file: encrypted before it leaves the device">
+<title>Sending a file: encrypted before it leaves the device</title>
+<defs><marker id="ah-b45309" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker><marker id="ah-2563eb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker><marker id="ah-059669" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#059669"/></marker></defs>
+<rect x="0" y="0" width="1280" height="766" fill="#f8fafc"/>
+<text x="40.0" y="50.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#0f172a" text-anchor="start">Sending a file: encrypted before it leaves the device</text>
+<text x="40.0" y="76.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">File bytes travel on a separate data connection, so a big upload never holds up chat. The hub stores only ciphertext, named by its SHA-256, and serves it only to members.</text>
+<rect x="30.0" y="108.0" width="356.0" height="568.0" rx="16" fill="#eff6ff" fill-opacity="0.55" stroke="none" stroke-width="1.5"/>
+<rect x="40.0" y="116.0" width="336.0" height="36.0" rx="18" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="208.0" y="139.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#1e3a8a" text-anchor="middle">Sender's device</text>
+<rect x="462.0" y="108.0" width="356.0" height="568.0" rx="16" fill="#ecfdf5" fill-opacity="0.55" stroke="none" stroke-width="1.5"/>
+<rect x="472.0" y="116.0" width="336.0" height="36.0" rx="18" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+<text x="640.0" y="139.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#064e3b" text-anchor="middle">Hub</text>
+<rect x="894.0" y="108.0" width="356.0" height="568.0" rx="16" fill="#eff6ff" fill-opacity="0.55" stroke="none" stroke-width="1.5"/>
+<rect x="904.0" y="116.0" width="336.0" height="36.0" rx="18" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="1072.0" y="139.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#1e3a8a" text-anchor="middle">Recipient's device</text>
+<path d="M376.0,255.5 L469.0,255.5" fill="none" stroke="#b45309" stroke-width="2" marker-end="url(#ah-b45309)"/>
+<text x="424.0" y="247.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#b45309" text-anchor="middle">BLOB_PUT</text>
+<path d="M472.0,334.5 L379.0,334.5" fill="none" stroke="#b45309" stroke-width="2" marker-end="url(#ah-b45309)"/>
+<text x="424.0" y="326.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#b45309" text-anchor="middle">BLOB_PUT_DONE</text>
+<path d="M376.0,395.0 L469.0,395.0" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-2563eb)"/>
+<text x="424.0" y="387.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#2563eb" text-anchor="middle">SEND_E2EE</text>
+<path d="M808.0,457.5 L901.0,457.5" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#ah-059669)"/>
+<text x="856.0" y="449.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#059669" text-anchor="middle">E2EE_MESSAGE</text>
+<path d="M904.0,478.0 L888.0,478.0 L888.0,529.0 L811.0,529.0" fill="none" stroke="#b45309" stroke-width="2" marker-end="url(#ah-b45309)"/>
+<rect x="818.2" y="509.0" width="59.7" height="18.0" rx="4" fill="#f8fafc" stroke="none" stroke-width="1.5"/>
+<text x="848.0" y="521.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#b45309" text-anchor="middle">BLOB_GET</text>
+<path d="M808.0,587.8 L901.0,587.8" fill="none" stroke="#b45309" stroke-width="2" marker-end="url(#ah-b45309)"/>
+<text x="856.0" y="579.8" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#b45309" text-anchor="middle">BLOB_DATA</text>
+<rect x="40.0" y="182.0" width="336.0" height="103.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<circle cx="62.0" cy="205.0" r="12" fill="#2563eb" stroke="none" stroke-width="1.5"/>
+<text x="62.0" y="209.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">1</text>
+<text x="84.0" y="210.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Encrypt the file</text>
+<text x="84.0" y="233.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">A fresh random key, secretstream in 64 KiB</text>
+<text x="84.0" y="251.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">chunks. The SHA-256 of the ciphertext names</text>
+<text x="84.0" y="270.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">it.</text>
+<rect x="472.0" y="226.0" width="336.0" height="140.0" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+<circle cx="494.0" cy="249.0" r="12" fill="#059669" stroke="none" stroke-width="1.5"/>
+<text x="494.0" y="253.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">2</text>
+<text x="516.0" y="254.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#064e3b" text-anchor="start">Store the ciphertext</text>
+<text x="516.0" y="277.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#059669" text-anchor="start">BLOB_PUT → READY → CHUNK…</text>
+<text x="516.0" y="295.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">At most 25 MiB, within the sender's quota.</text>
+<text x="516.0" y="314.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Hashed as it is written; size and hash must</text>
+<text x="516.0" y="332.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">match, then fsync and rename to &lt;sha256&gt;. An</text>
+<text x="516.0" y="351.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">interrupted upload resumes.</text>
+<rect x="40.0" y="303.0" width="336.0" height="103.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<circle cx="62.0" cy="326.0" r="12" fill="#2563eb" stroke="none" stroke-width="1.5"/>
+<text x="62.0" y="330.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">3</text>
+<text x="84.0" y="331.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Post the message</text>
+<text x="84.0" y="354.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">SEND_E2EE names the blob by its hash. The</text>
+<text x="84.0" y="372.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">envelope inside holds the file key, real name</text>
+<text x="84.0" y="391.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">and size.</text>
+<rect x="472.0" y="384.0" width="336.0" height="103.0" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+<circle cx="494.0" cy="407.0" r="12" fill="#059669" stroke="none" stroke-width="1.5"/>
+<text x="494.0" y="411.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">4</text>
+<text x="516.0" y="412.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#064e3b" text-anchor="start">Check and fan out</text>
+<text x="516.0" y="435.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The sender must have uploaded that blob. It</text>
+<text x="516.0" y="453.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">becomes visible to this channel; the message</text>
+<text x="516.0" y="472.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">is stored and sent to every member.</text>
+<rect x="904.0" y="428.0" width="336.0" height="66.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<circle cx="926.0" cy="451.0" r="12" fill="#2563eb" stroke="none" stroke-width="1.5"/>
+<text x="926.0" y="455.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">5</text>
+<text x="948.0" y="456.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Open the envelope</text>
+<text x="948.0" y="479.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Gives the file key and the blob's hash.</text>
+<rect x="472.0" y="505.0" width="336.0" height="121.5" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+<circle cx="494.0" cy="528.0" r="12" fill="#059669" stroke="none" stroke-width="1.5"/>
+<text x="494.0" y="532.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">6</text>
+<text x="516.0" y="533.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#064e3b" text-anchor="start">Serve it to members only</text>
+<text x="516.0" y="556.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#059669" text-anchor="start">BLOB_GET → BLOB_DATA…</text>
+<text x="516.0" y="574.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">Members of a channel it was posted in, or its</text>
+<text x="516.0" y="593.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">owner. Read from disk in pieces as the send</text>
+<text x="516.0" y="611.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">buffer frees up.</text>
+<rect x="904.0" y="549.0" width="336.0" height="103.0" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<circle cx="926.0" cy="572.0" r="12" fill="#2563eb" stroke="none" stroke-width="1.5"/>
+<text x="926.0" y="576.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" fill="#ffffff" text-anchor="middle">7</text>
+<text x="948.0" y="577.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1e3a8a" text-anchor="start">Verify, decrypt, verify, cache</text>
+<text x="948.0" y="600.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">The download's SHA-256 must match, then the</text>
+<text x="948.0" y="618.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">decrypted file's. Cached under its hash, never</text>
+<text x="948.0" y="637.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">under the sender's file name.</text>
+<rect x="40.0" y="696.0" width="15.0" height="15.0" rx="4" fill="#fffbeb" stroke="#b45309" stroke-width="1.4"/>
+<text x="62.0" y="708.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155" text-anchor="start">data link: file bytes</text>
+<rect x="206.6" y="696.0" width="15.0" height="15.0" rx="4" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+<text x="228.6" y="708.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155" text-anchor="start">chat link, from a device</text>
+<rect x="400.2" y="696.0" width="15.0" height="15.0" rx="4" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+<text x="422.2" y="708.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155" text-anchor="start">chat link, from the hub</text>
+<text x="40.0" y="738.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">Anyone else asking for the blob gets the same answer as for one that does not exist. Once no message names a blob any more, retention deletes it (admin-retention.svg).</text>
+</svg>

@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="636" viewBox="0 0 1280 636" role="img" aria-label="Federation: channels shared between two hubs">
+<title>Federation: channels shared between two hubs</title>
+<defs><marker id="ah-b45309" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker></defs>
+<rect x="0" y="0" width="1280" height="636" fill="#f8fafc"/>
+<text x="40.0" y="50.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#0f172a" text-anchor="start">Federation: channels shared between two hubs</text>
+<text x="40.0" y="76.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Two operators pin each other's hub key and share up to 8 channels. The hubs relay signed envelopes and translate ids; messages stay end-to-end encrypted the whole way.</text>
+<rect x="40.0" y="108.0" width="400.0" height="236.0" rx="16" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+<text x="58.0" y="138.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="800" fill="#064e3b" text-anchor="start">Hub · acme</text>
+<text x="58.0" y="166.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#64748b" text-anchor="start">local people</text>
+<rect x="58.0" y="174.0" width="55.0" height="26.0" rx="13" fill="#ffffff" stroke="#2563eb" stroke-width="1.3"/>
+<text x="85.5" y="191.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#1e3a8a" text-anchor="middle">alice</text>
+<rect x="121.0" y="174.0" width="47.9" height="26.0" rx="13" fill="#ffffff" stroke="#2563eb" stroke-width="1.3"/>
+<text x="144.9" y="191.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#1e3a8a" text-anchor="middle">bob</text>
+<text x="58.0" y="224.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#64748b" text-anchor="start">shadow accounts for the other hub's people</text>
+<rect x="58.0" y="232.0" width="107.5" height="26.0" rx="13" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="4 3"/>
+<text x="111.7" y="249.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#334155" text-anchor="middle">carol@globex</text>
+<rect x="58.0" y="280.0" width="364.0" height="46.0" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.4"/>
+<text x="74.0" y="308.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#064e3b" text-anchor="start">#shared-eng</text>
+<text x="406.0" y="308.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#059669" text-anchor="end">marked SHARED</text>
+<rect x="840.0" y="108.0" width="400.0" height="236.0" rx="16" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+<text x="858.0" y="138.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="800" fill="#064e3b" text-anchor="start">Hub · globex</text>
+<text x="858.0" y="166.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#64748b" text-anchor="start">local people</text>
+<rect x="858.0" y="174.0" width="56.1" height="26.0" rx="13" fill="#ffffff" stroke="#2563eb" stroke-width="1.3"/>
+<text x="886.0" y="191.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#1e3a8a" text-anchor="middle">carol</text>
+<text x="858.0" y="224.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#64748b" text-anchor="start">shadow accounts for the other hub's people</text>
+<rect x="858.0" y="232.0" width="99.7" height="26.0" rx="13" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="4 3"/>
+<text x="907.8" y="249.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#334155" text-anchor="middle">alice@acme</text>
+<rect x="965.7" y="232.0" width="92.5" height="26.0" rx="13" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="4 3"/>
+<text x="1011.9" y="249.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#334155" text-anchor="middle">bob@acme</text>
+<rect x="858.0" y="280.0" width="364.0" height="46.0" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.4"/>
+<text x="874.0" y="308.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="14" font-weight="800" fill="#064e3b" text-anchor="start">#shared-eng</text>
+<text x="1206.0" y="308.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#059669" text-anchor="end">marked SHARED</text>
+<text x="640.0" y="126.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#78350f" text-anchor="middle">FED envelope</text>
+<rect x="500.0" y="138.0" width="280.0" height="30.0" rx="7" fill="#fffbeb" stroke="#b45309" stroke-width="1.3"/>
+<text x="640.0" y="158.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#78350f" text-anchor="middle">version · type</text>
+<rect x="500.0" y="174.0" width="280.0" height="30.0" rx="7" fill="#fffbeb" stroke="#b45309" stroke-width="1.3"/>
+<text x="640.0" y="194.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#78350f" text-anchor="middle">from_hub · to_hub</text>
+<rect x="500.0" y="210.0" width="280.0" height="30.0" rx="7" fill="#fffbeb" stroke="#b45309" stroke-width="1.3"/>
+<text x="640.0" y="230.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#78350f" text-anchor="middle">seq · sent_at_ms</text>
+<rect x="500.0" y="246.0" width="280.0" height="30.0" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.3"/>
+<text x="640.0" y="266.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#4c1d95" text-anchor="middle">body · ids + ciphertext</text>
+<rect x="500.0" y="282.0" width="280.0" height="30.0" rx="7" fill="#fffbeb" stroke="#b45309" stroke-width="1.3"/>
+<text x="640.0" y="302.0" font-family="'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#78350f" text-anchor="middle">Ed25519 signature</text>
+<path d="M444.0,208.0 L494.0,208.0" fill="none" stroke="#b45309" stroke-width="2.2" marker-end="url(#ah-b45309)" marker-start="url(#ah-b45309)"/>
+<path d="M786.0,208.0 L836.0,208.0" fill="none" stroke="#b45309" stroke-width="2.2" marker-end="url(#ah-b45309)" marker-start="url(#ah-b45309)"/>
+<text x="640.0" y="338.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#b45309" text-anchor="middle">hub-to-hub link, TLS 1.3 optional</text>
+<rect x="40.0" y="374.0" width="590.0" height="186.0" rx="12" fill="#ffffff" stroke="#dc2626" stroke-width="1.4"/>
+<text x="58.0" y="404.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#7f1d1d" text-anchor="start">An envelope is accepted only if it is</text>
+<circle cx="70.0" cy="426.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M65.5,426.5 L68.8,429.8 L74.8,422.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="90.0" y="431.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">signed by the peer's pinned hub key</text>
+<circle cx="70.0" cy="452.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M65.5,452.5 L68.8,455.8 L74.8,448.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="90.0" y="457.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">addressed to this hub, so it cannot be replayed to a third</text>
+<circle cx="70.0" cy="478.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M65.5,478.5 L68.8,481.8 L74.8,474.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="90.0" y="483.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">seq higher than the last one on this link</text>
+<circle cx="70.0" cy="504.0" r="10" fill="#059669" stroke="none" stroke-width="1.5"/>
+<path d="M65.5,504.5 L68.8,507.8 L74.8,500.4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="90.0" y="509.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">sent within 5 minutes of this hub's clock</text>
+<text x="58.0" y="544.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#dc2626" text-anchor="start">Anything else closes the link; it is redialled every 3 s.</text>
+<rect x="650.0" y="374.0" width="590.0" height="186.0" rx="12" fill="#ffffff" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="668.0" y="404.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#4c1d95" text-anchor="start">What crosses the link</text>
+<rect x="668.0" y="420.0" width="76.3" height="24.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="706.2" y="436.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">members</text>
+<rect x="752.3" y="420.0" width="143.6" height="24.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="824.1" y="436.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">people + public keys</text>
+<rect x="903.9" y="420.0" width="99.2" height="24.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="953.5" y="436.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">key rotations</text>
+<rect x="1011.1" y="420.0" width="54.4" height="24.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="1038.3" y="436.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">posts</text>
+<rect x="1073.6" y="420.0" width="102.6" height="24.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="1124.9" y="436.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">thread replies</text>
+<rect x="668.0" y="452.0" width="50.9" height="24.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="693.4" y="468.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">edits</text>
+<rect x="726.9" y="452.0" width="64.9" height="24.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="759.3" y="468.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">deletes</text>
+<rect x="799.7" y="452.0" width="76.3" height="24.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="837.9" y="468.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">reactions</text>
+<rect x="884.1" y="452.0" width="77.2" height="24.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="922.7" y="468.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">file posts</text>
+<rect x="969.3" y="452.0" width="133.2" height="24.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="1035.8" y="468.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">canvases and lists</text>
+<rect x="1110.4" y="452.0" width="97.2" height="24.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="1159.0" y="468.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">Sender Keys</text>
+<rect x="668.0" y="484.0" width="108.8" height="24.0" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+<text x="722.4" y="500.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4c1d95" text-anchor="middle">channel set-up</text>
+<text x="668.0" y="544.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#7c3aed" text-anchor="start">Not the files themselves, and nothing posted while the link is down.</text>
+<text x="40.0" y="594.0" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">The hubs give the channel and its people different local ids, so the encryption binds ids both agree on: the channel's crypto_id and each person's global_id.</text>
+<text x="40.0" y="614.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">The same ciphertext therefore verifies on both hubs, and neither hub can read it.</text>
+</svg>

@@ -134,9 +134,9 @@ The monitoring endpoints accept only `GET` with a small request (anything else g
 - **Ports:** 7200/tcp for chat and data, and 7200/udp for the call relay (it uses the TCP port number when free, otherwise an OS-chosen port that clients learn in-band).
 - **Known limitation:** the UDP call relay is **IPv4-only** in this release. Clients reaching the hub over IPv6 can chat normally, but call setup needs IPv4 reachability to the relay.
 
-### Federation: a channel shared with another hub (Part 16)
+### Federation: channels shared with another hub (Parts 16 and 20)
 
-Two operators can bridge one channel between their hubs. Messages stay end-to-end encrypted. The hubs only relay signed envelopes; see [`protocol_v15.md`](protocol_v15.md) §7.
+Two operators can share up to 8 channels between their hubs. Messages stay end-to-end encrypted. The hubs only relay signed envelopes; see [`protocol_v15.md`](protocol_v15.md) §7 and [`protocol_v18.md`](protocol_v18.md) §1.
 
 1. Each operator starts their server once and copies the `hub identity key (for federation peers): <64 hex>` line from the log. This key is public.
 2. The operators exchange keys over a channel they already trust, and compare them by voice or in person.
@@ -145,17 +145,23 @@ Two operators can bridge one channel between their hubs. Messages stay end-to-en
    ```toml
    [federation]
    label = "acme"   # how the other hub names us; remote people show as "name@acme"
-   # label,host,port,identity-hex,channel: only ONE of the two hubs fills in host and port
-   peers = "globex,203.0.113.7,7200,<globex's key>,shared-eng"
+   # label,host,port,identity-hex,chan1|chan2|...[,tls]  (up to 4 peers, separated by ";")
+   peers = "globex,chat.globex.example,7200,<globex's key>,shared-eng|shared-ops,tls"
    ```
 
-   The accepting side writes the dialer with an empty host: `"acme,,,<acme's key>,shared-eng"`. Hosts must be numeric addresses, because the hub never does DNS lookups. Restart to apply: SIGHUP does not reload this section.
-4. `#shared-eng` appears as a public channel on both hubs, marked shared. Members join it from the channel browser.
+   - **Host and port:** an IPv4 or IPv6 address, or a DNS name. Leave both empty to wait for the other hub to dial: `"acme,,,<acme's key>,shared-eng|shared-ops"`. Both hubs may fill them in; if they dial each other at the same time, they keep one link. The pinned key, not DNS, decides who the peer is, so a wrong DNS answer can break the link but cannot take it over.
+   - **Channels:** list the same channels on both hubs, with the same one first, or the link is refused or keeps dropping.
+   - **`tls`:** dial over TLS 1.3. Add it exactly when the other hub runs TLS (`[tls]` cert and key), because a hub with TLS expects it on every connection. The other hub's certificate must be valid for the host you wrote and trusted by this machine's system roots.
+
+   Restart to apply: SIGHUP does not reload this section.
+4. The listed channels appear on both hubs, marked shared; a hub creates any channel it does not have yet as a public one. Members join from the channel browser.
 
 If a peer presents a different key, the hub refuses the link and logs it. The link is retried every 3 s.
 
-Limits:
-- only top-level posts cross the link;
+Posts, thread replies, edits, deletes, reactions, file posts, documents (canvases, lists, the bookmarks bar) and key rotations cross the link. Limits:
+- a file post crosses, but the file stays on the hub it was uploaded to, so people on the other hub cannot download it;
+- nothing is queued: what is posted while the link is down never reaches the other hub;
+- calls, huddles, pins, typing and read receipts stay on each hub;
 - guests never see remote people unless they share the channel with them;
 - remote people cannot be added to group DMs or sign in.
 
