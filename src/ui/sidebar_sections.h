@@ -36,6 +36,7 @@
 typedef enum {
     SIDEBAR_SORT_ALPHA  = 0,
     SIDEBAR_SORT_RECENT = 1,
+    SIDEBAR_SORT_CUSTOM = 2,  // Part 20: drag-and-drop channel order.
 } SidebarSort;
 
 typedef struct {
@@ -56,6 +57,8 @@ typedef struct {
     uint32_t assignment_count;
     uint64_t starred[SIDEBAR_MAX_STARRED];
     uint32_t starred_count;
+    uint64_t custom_order[SIDEBAR_MAX_ASSIGNMENTS];
+    uint32_t custom_order_count;
     bool is_unreads_only;
     SidebarSort sort;
     bool is_starred_collapsed;
@@ -78,6 +81,9 @@ ErrCode sidebar_set_starred(SidebarLayout *layout, uint64_t channel_id, bool is_
 bool sidebar_is_starred(const SidebarLayout *layout, uint64_t channel_id);
 // Forgets everything about a channel that is gone (left or deleted).
 void sidebar_forget_channel(SidebarLayout *layout, uint64_t channel_id);
+// Part 20: drag-and-drop reorder: places dragged_id immediately before
+// target_id in custom_order (and moves it into target_id's section).
+ErrCode sidebar_channel_reorder(SidebarLayout *layout, uint64_t dragged_id, uint64_t target_id);
 
 ErrCode sidebar_encode(const SidebarLayout *layout, uint8_t *out, size_t cap, size_t *out_len);
 // Validates everything (names, unique non-zero ids, counts); on error

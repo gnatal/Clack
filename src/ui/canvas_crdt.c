@@ -334,3 +334,145 @@ ErrCode canvas_make_edit(CanvasDoc *doc, uint64_t replica, StrSlice target, uint
     }
     return err;
 }
+
+// ===========================================================================
+// Part 20: Canvas structured blocks (checklists, fenced code, embeds)
+// ===========================================================================
+
+static bool canvas_starts_with(StrSlice s, const char *prefix) {
+    size_t n = strlen(prefix);
+    return s.len >= n && memcmp(s.ptr, prefix, n) == 0;
+}
+
+size_t canvas_parse_blocks(StrSlice text, CanvasBlock *out, size_t cap) {
+    if (out == NULL || cap == 0 || text.len == 0) {
+        return 0;
+    }
+    size_t count = 0;
+    size_t pos = 0;
+    while (pos < text.len && count < cap) {
+        size_t line_start = pos;
+        size_t line_end = pos;
+        while (line_end < text.len && text.ptr[line_end] != '\n') {
+            line_end++;
+        }
+        size_t next_pos = (line_end < text.len) ? line_end + 1u : text.len;
+        StrSlice line = str_make(text.ptr + line_start, line_end - line_start);
+        if (line.len == 0) {
+            pos = next_pos;
+            continue;
+        }
+        CanvasBlock blk = {0};
+        blk.start = line_start;
+        blk.len = line.len;
+
+        // 1. Fenced code block: ```lang ... ```
+        if (canvas_starts_with(line, "```")) {
+            blk.kind = CANVAS_BLOCK_CODE;
+            blk.meta = str_make(line.ptr + 3u, line.len - 3u);
+            size_t body_start = next_pos;
+            size_t scan = next_pos;
+            size_t body_end = text.len;
+            while (scan < text.len) {
+                size_t ls = scan;
+                size_t le = scan;
+                while (le < text.len && text.ptr[le] != '\n') {
+                    le++;
+                }
+                StrSlice cur = str_make(text.ptr + ls, le - ls);
+                scan = (le < text.len) ? le + 1u : text.len;
+                if (canvas_starts_with(cur, "```")) {
+                    body_end = (ls > body_start && text.ptr[ls - 1u] == '\n') ? ls - 1u : ls;
+                    next_pos = scan;
+                    break;
+                }
+            }
+            blk.len = next_pos - line_start;
+            blk.content = (body_end >= body_start) ? str_make(text.ptr + body_start, body_end - body_start)
+                                                   : str_make("", 0);
+            out[count++] = blk;
+            pos = next_pos;
+            continue;
+        }
+
+        // 2. Checklist item: "- [ ] text" or "- [x] text" or "- [X] text"
+        if (line.len >= 5u && line.ptr[0] == '-' && line.ptr[1] == ' ' && line.ptr[2] == '[' &&
+            (line.ptr[3] == ' ' || line.ptr[3] == 'x' || line.ptr[3] == 'X') && line.ptr[4] == ']') {
+            blk.kind = CANVAS_BLOCK_CHECKLIST;
+            blk.is_checked = (line.ptr[3] == 'x' || line.ptr[3] == 'X');
+            size_t off = (line.len >= 6u && line.ptr[5] == ' ') ? 6u : 5u;
+            blk.content = str_make(line.ptr + off, line.len - off);
+            out[count++] = blk;
+            pos = next_pos;
+            continue;
+        }
+
+        // 3. Heading: #, ##, ###
+        if (line.ptr[0] == '#') {
+            uint8_t lvl = 0;
+            while (lvl < 3u && (size_t)lvl < line.len && line.ptr[lvl] == '#') {
+                lvl++;
+            }
+            if ((size_t)lvl < line.len && line.ptr[lvl] == ' ') {
+                blk.kind = CANVAS_BLOCK_HEADING;
+                blk.heading_level = lvl;
+                blk.content = str_make(line.ptr + lvl + 1u, line.len - (size_t)lvl - 1u);
+                out[count++] = blk;
+                pos = next_pos;
+                continue;
+            }
+        }
+
+        // 4. Embedded message or file reference
+        if (canvas_starts_with(line, "clack://msg/")) {
+            blk.kind = CANVAS_BLOCK_EMBED_MSG;
+            blk.content = line;
+            out[count++] = blk;
+            pos = next_pos;
+            continue;
+        }
+        if (canvas_starts_with(line, "clack://file/")) {
+            blk.kind = CANVAS_BLOCK_EMBED_FILE;
+            blk.content = line;
+            out[count++] = blk;
+            pos = next_pos;
+            continue;
+        }
+
+        // 5. Paragraph
+        blk.kind = CANVAS_BLOCK_PARAGRAPH;
+        blk.content = line;
+        out[count++] = blk;
+        pos = next_pos;
+    }
+    return count;
+}
+
+ErrCode canvas_toggle_checklist(CanvasDoc *doc, uint64_t replica, size_t block_start, uint8_t *out, size_t cap,
+                                size_t *out_len) {
+    if (doc == NULL || replica == 0 || out == NULL || out_len == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    size_t buf_cap = doc->visible_bytes + 2u;
+    char *buf = malloc(buf_cap);
+    if (buf == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    size_t len = 0;
+    ErrCode err = canvas_text(doc, buf, buf_cap, &len);
+    if (err != ERR_OK) {
+        free(buf);
+        return err;
+    }
+    if (block_start + 5u > len || buf[block_start] != '-' || buf[block_start + 1u] != ' ' ||
+        buf[block_start + 2u] != '[' || buf[block_start + 4u] != ']' ||
+        (buf[block_start + 3u] != ' ' && buf[block_start + 3u] != 'x' && buf[block_start + 3u] != 'X')) {
+        free(buf);
+        return ERR_INVALID_ARG;
+    }
+    buf[block_start + 3u] = (buf[block_start + 3u] == ' ') ? 'x' : ' ';
+    bool has_op = false;
+    err = canvas_make_edit(doc, replica, str_make(buf, len), out, cap, out_len, &has_op);
+    free(buf);
+    return (err == ERR_OK && !has_op) ? ERR_INVALID_ARG : err;
+}

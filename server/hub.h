@@ -23,21 +23,32 @@
 #define HUB_MAX_PATH_BYTES         1024u
 #define HUB_DEFAULT_WORKSPACE_NAME "Clack"
 
-// Part 16: hub-to-hub federation. Each peer is another hub whose operator
-// exchanged identity keys with ours; one channel (same name on both hubs)
-// is shared with it. Remote people appear here as "name@label".
+// Part 16 / Part 20 (v18): hub-to-hub federation. Each peer is another hub
+// whose operator exchanged identity keys with ours; up to HUB_MAX_FED_CHANNELS
+// channels (same name on both hubs) can be shared per peer. Remote people
+// appear here as "name@label". Supports DNS hostnames, optional native TLS 1.3,
+// symmetric/failover dialing, and clean history-scope handling.
 #define HUB_MAX_FED_PEERS      4u
-#define HUB_MAX_FED_HOST_BYTES 64u
+#define HUB_MAX_FED_CHANNELS   8u
+#define HUB_MAX_FED_HOST_BYTES 128u
 
 typedef struct {
     char label[PROTO_MAX_PEER_LABEL_BYTES + 1];  // Theirs: [a-z0-9-], unique per hub.
-    // Numeric IPv4/IPv6 address to dial (no DNS: the hub thread never
-    // blocks). Empty: they dial us. Native TLS is not used on these links:
-    // the signed handshake authenticates both hubs and encrypts.
+    // Numeric IPv4/IPv6 or DNS hostname to dial. Empty: they dial us.
+    // Both hubs may set each other's host for symmetric/failover dialing.
     char host[HUB_MAX_FED_HOST_BYTES];
     uint16_t port;
     uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES];  // Their pinned hub key.
-    char channel[PROTO_MAX_NAME_BYTES + 1];       // The shared channel.
+    char channel[PROTO_MAX_NAME_BYTES + 1];        // Primary shared channel.
+    // Part 20: additional shared channels on the same peer link.
+    char extra_channels[HUB_MAX_FED_CHANNELS - 1u][PROTO_MAX_NAME_BYTES + 1];
+    uint32_t extra_channel_count;
+    // Part 20: optional native TLS 1.3 on the federation link.
+    bool use_tls;
+    char tls_ca_file[256];
+    // Part 20: history scope when sharing a channel that already has history.
+    uint8_t history_scope;     // FedHistoryScope (0 = NEW_ONLY, 1 = SINCE).
+    int64_t history_since_ms;
 } HubFedPeer;
 
 // Settings that may change while the hub runs (SIGHUP, Part 13). Everything

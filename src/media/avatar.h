@@ -31,6 +31,11 @@ typedef struct {
 ErrCode media_avatar_crop(ByteSlice source, size_t max_bytes, uint32_t max_side, uint32_t out_px,
                           MediaImage *out_square);
 
+// Part 20: interactive avatar cropper variant with explicit zoom ([1.0..4.0])
+// and normalized pan ([-1.0..1.0]) offsets before scaling to out_px x out_px.
+ErrCode media_avatar_crop_region(ByteSlice source, size_t max_bytes, uint32_t max_side, float zoom, float pan_x,
+                                 float pan_y, uint32_t out_px, MediaImage *out_square);
+
 // Hub side: source (at most AVATAR_MAX_SOURCE_BYTES / AVATAR_MAX_SOURCE_SIDE)
 // -> both renditions as fresh PNGs, each at most AVATAR_MAX_BYTES.
 ErrCode media_avatar_normalize(ByteSlice source, AvatarRenditions *out);

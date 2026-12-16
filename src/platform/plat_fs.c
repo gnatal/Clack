@@ -6,7 +6,9 @@
 #include <string.h>
 
 #if defined(_WIN32)
+#include <aclapi.h>
 #include <direct.h>
+#include <sddl.h>
 #include <windows.h>
 #else
 #include <dirent.h>
@@ -126,13 +128,43 @@ int plat_fstat(int fd, PlatStat *out) {
     return _fstat64(fd, out);
 }
 
+// Part 20: tighten Windows data-directory and secret-file ACLs to owner +
+// SYSTEM only (protected DACL, matching POSIX 0700 / 0600).
+static void plat_win_restrict_acl(const wchar_t *wpath) {
+    PSECURITY_DESCRIPTOR sd = NULL;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;OICI;GA;;;OW)(A;OICI;GA;;;SY)", SDDL_REVISION_1, &sd, NULL) ||
+        sd == NULL) {
+        return;
+    }
+    BOOL dacl_present = FALSE;
+    BOOL dacl_defaulted = FALSE;
+    PACL dacl = NULL;
+    if (GetSecurityDescriptorDacl(sd, &dacl_present, &dacl, &dacl_defaulted) && dacl_present && dacl != NULL) {
+        (void)SetNamedSecurityInfoW((LPWSTR)wpath, SE_FILE_OBJECT,
+                                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                    NULL, NULL, dacl, NULL);
+    }
+    LocalFree(sd);
+}
+
 int plat_mkdir_private(const char *path) {
     wchar_t wpath[PLAT_WPATH_CHARS];
-    return plat_widen(path, wpath) ? _wmkdir(wpath) : -1;
+    if (!plat_widen(path, wpath)) {
+        return -1;
+    }
+    int rc = _wmkdir(wpath);
+    if (rc == 0) {
+        plat_win_restrict_acl(wpath);
+    }
+    return rc;
 }
 
 void plat_chmod_private_dir(const char *path) {
-    (void)path;
+    wchar_t wpath[PLAT_WPATH_CHARS];
+    if (plat_widen(path, wpath)) {
+        plat_win_restrict_acl(wpath);
+    }
 }
 
 bool plat_dir_is_writable(const char *path) {
@@ -144,7 +176,10 @@ bool plat_dir_is_writable(const char *path) {
 }
 
 void plat_chmod_private_file(const char *path) {
-    (void)path;
+    wchar_t wpath[PLAT_WPATH_CHARS];
+    if (plat_widen(path, wpath)) {
+        plat_win_restrict_acl(wpath);
+    }
 }
 
 int plat_unlink(const char *path) {

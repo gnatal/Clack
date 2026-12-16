@@ -199,3 +199,71 @@ ErrCode annotate_decode(ByteSlice wire, uint64_t sender_id, int64_t now_ms, Anno
     *out = s;
     return ERR_OK;
 }
+
+static uint16_t ann_clamp_norm(float v) {
+    if (v <= 0.0f) {
+        return 0u;
+    }
+    if (v >= 1.0f) {
+        return 65535u;
+    }
+    return (uint16_t)(v * 65535.0f + 0.5f);
+}
+
+void annotate_drag_begin(AnnotateDrag *drag, AnnotateCanvas *canvas, uint64_t sender_id,
+                         uint32_t color_rgba, uint8_t width_px, float norm_x, float norm_y, int64_t now_ms) {
+    if (drag == NULL || canvas == NULL) {
+        return;
+    }
+    memset(drag, 0, sizeof(*drag));
+    drag->is_drawing = true;
+    drag->active.sender_id = sender_id;
+    drag->active.stroke_id = ++canvas->next_stroke_id;
+    drag->active.kind = ANNOTATE_FREEHAND;
+    drag->active.color_rgba = (color_rgba != 0u) ? color_rgba : 0xFF5533FFu;
+    drag->active.width_px = (width_px >= 1u && width_px <= ANNOTATE_MAX_WIDTH_PX) ? width_px : 3u;
+    drag->active.point_count = 1u;
+    drag->active.points[0].x = ann_clamp_norm(norm_x);
+    drag->active.points[0].y = ann_clamp_norm(norm_y);
+    drag->active.created_ms = now_ms;
+}
+
+bool annotate_drag_move(AnnotateDrag *drag, AnnotateCanvas *canvas, float norm_x, float norm_y, int64_t now_ms) {
+    if (drag == NULL || canvas == NULL || !drag->is_drawing || drag->active.point_count == 0) {
+        return false;
+    }
+    uint16_t nx = ann_clamp_norm(norm_x);
+    uint16_t ny = ann_clamp_norm(norm_y);
+    AnnotatePoint prev = drag->active.points[drag->active.point_count - 1u];
+    int32_t dx = (int32_t)nx - (int32_t)prev.x;
+    int32_t dy = (int32_t)ny - (int32_t)prev.y;
+    if (dx * dx + dy * dy < 160000) {  // ~0.6% movement threshold to avoid point flooding.
+        return false;
+    }
+    if (drag->active.point_count < ANNOTATE_MAX_POINTS) {
+        drag->active.points[drag->active.point_count++] = (AnnotatePoint){.x = nx, .y = ny};
+    } else {
+        drag->active.points[ANNOTATE_MAX_POINTS - 1u] = (AnnotatePoint){.x = nx, .y = ny};
+    }
+    drag->active.created_ms = now_ms;
+    if (drag->active.point_count >= 2u) {
+        (void)annotate_canvas_apply(canvas, &drag->active, now_ms);
+    }
+    return true;
+}
+
+bool annotate_drag_end(AnnotateDrag *drag, AnnotateCanvas *canvas, int64_t now_ms, AnnotateStroke *out_stroke) {
+    if (drag == NULL || canvas == NULL || !drag->is_drawing) {
+        return false;
+    }
+    drag->is_drawing = false;
+    if (drag->active.point_count < 2u) {
+        return false;
+    }
+    drag->active.created_ms = now_ms;
+    (void)annotate_canvas_apply(canvas, &drag->active, now_ms);
+    if (out_stroke != NULL) {
+        *out_stroke = drag->active;
+    }
+    return true;
+}

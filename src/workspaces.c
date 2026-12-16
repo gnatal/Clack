@@ -295,6 +295,15 @@ static void ws_apply_tray(Workspaces *ws, OsNotifyAction action) {
         }
         break;
     }
+    case OS_NOTIFY_ACTION_OPEN_TARGET: {
+        SDL_ShowWindow(ws->window);
+        SDL_RaiseWindow(ws->window);
+        OsNotifyTarget target = {0};
+        if (os_notify_take_target(ws->os, &target) && target.channel_id != 0) {
+            app_jump_to_message(ws->apps[ws->active], target.channel_id, target.message_id);
+        }
+        break;
+    }
     case OS_NOTIFY_ACTION_QUIT:
         ws->apps[ws->active]->should_quit = true;
         break;

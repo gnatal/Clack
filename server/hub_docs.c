@@ -142,6 +142,9 @@ static ErrCode hub_store_doc_op(Hub *hub, HubConn *conn, int32_t ch, const Packe
     // assigned seq). Others see the author's nonce too; it is not secret.
     Packet relay = hub_doc_op_packet(&op);
     hub_send_to_members(hub, ch, &relay);
+    if (hub->channels[ch].is_shared) {
+        hub_fed_on_doc_op(hub, ch, conn->user_index, op.doc_id, op.doc_kind, op.seq, op.ciphertext);
+    }
     return ERR_OK;
 }
 

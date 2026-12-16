@@ -15,7 +15,7 @@
 //     are equal nothing is selected. Typing replaces the selection; plain
 //     cursor moves collapse it.
 
-#define INPUT_EDIT_MAX_BYTES 8192u  // Matches PROTO_MAX_TEXT_BYTES.
+#define INPUT_EDIT_MAX_BYTES 32768u  // Part 20: lifted from 8 KiB for large Canvases.
 
 typedef enum {
     INPUT_FMT_BOLD = 0,

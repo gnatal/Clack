@@ -233,3 +233,14 @@ them to a GitHub release:
 
 None of the artifacts are code-signed or notarized by CI; that needs signing
 identities and is done separately.
+
+---
+
+## Part 20 Updates: Windows ARM64, ACLs, Live Reload & Wayland Idle
+
+- **Windows ARM64 & Optional MSVC (`CMakePresets.json`, `CMakeLists.txt`):** Added `windows-arm64-debug` and `windows-arm64-release` presets (MSYS2 `CLANGARM64`) and MSVC warning flag support (`/W4 /WX`) alongside MinGW-w64 UCRT64.
+- **Tightened Windows Data-Directory ACLs (`src/platform/plat_fs.c`):** `plat_mkdir_private`, `plat_chmod_private_dir`, and `plat_chmod_private_file` now apply a protected DACL (`D:P(A;OICI;GA;;;OW)(A;OICI;GA;;;SY)`) via `SetNamedSecurityInfoW` so only the owning user and SYSTEM can access local databases and secret files.
+- **Windows `clack_server` Live Reload (`server/main.c`):** Added a named Win32 event (`Local\ClackServerReload`) and waiter thread equivalent to POSIX `SIGHUP`.
+- **Portable Unit Tests on Windows:** Ported `test_unfurl`, `test_reminders`, `test_segment_log`, and `test_server_config` away from POSIX-only headers/APIs and enabled them on Windows CI.
+- **Wayland `ext-idle-notify-v1` (`src/platform/plat_idle.c`):** Added a `dlopen("libwayland-client.so.0")` fallback for wlroots-based compositors without `org.freedesktop.ScreenSaver`.
+- **Automated Desktop Smoke Checks:** Added `tools/ci/smoke_desktop.sh` covering CLI/hub smoke, sign-in/E2EE, calls/huddles, VS Code theme import, attachments, notifications, and HiDPI text caching.

@@ -356,7 +356,15 @@ typedef struct {
     uint64_t download_offset;
 } HubConn;
 
-// Part 16: the state of one federation peer's link.
+#define HUB_FED_RELAY_MAP_CAP 256u
+
+typedef struct {
+    uint64_t crypto_id;
+    uint64_t remote_id;
+    uint64_t local_id;
+} HubFedRelayEntry;
+
+// Part 16 / Part 20: the state of one federation peer's link.
 typedef struct {
     HubConn *conn;        // The live link, or NULL. Borrowed from Hub.conns.
     int dial_fd;          // A connect in progress (-1 = none).
@@ -365,8 +373,17 @@ typedef struct {
     uint64_t rx_seq;      // Last envelope seq accepted.
     bool has_hello_in;    // Their HELLO arrived on conn.
     bool has_hello_out;   // Ours was sent on conn.
-    int32_t channel_index;  // The shared channel here (-1 until the link is up).
-    uint64_t crypto_id;
+    int32_t channel_index;  // Primary shared channel here (-1 until prepared).
+    uint64_t crypto_id;     // Primary channel crypto_id.
+    // Part 20: multi-channel table (includes primary at index 0).
+    int32_t channel_indexes[HUB_MAX_FED_CHANNELS];
+    uint64_t crypto_ids[HUB_MAX_FED_CHANNELS];
+    uint32_t channel_count;
+    // Part 20: remote <-> local message id map for threads, edits, deletes, reactions.
+    HubFedRelayEntry relay_map[HUB_FED_RELAY_MAP_CAP];
+    uint32_t relay_map_pos;
+    uint32_t relay_map_count;
+    TlsContext *tls_client_ctx;  // Non-NULL when peer->use_tls is true.
 } HubFedLink;
 
 struct Hub {
@@ -751,6 +768,17 @@ void hub_fed_on_conn_close(Hub *hub, const HubConn *conn);
 void hub_fed_on_member(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member);
 void hub_fed_on_message(Hub *hub, int32_t channel_index, int32_t author_index, uint64_t message_id,
                         ByteSlice ciphertext);
+void hub_fed_on_thread_reply(Hub *hub, int32_t channel_index, int32_t author_index, uint64_t message_id,
+                             uint64_t parent_id, ByteSlice ciphertext);
+void hub_fed_on_edit(Hub *hub, int32_t channel_index, int32_t author_index, uint64_t target_id, ByteSlice ciphertext);
+void hub_fed_on_delete(Hub *hub, int32_t channel_index, int32_t author_index, uint64_t target_id);
+void hub_fed_on_reaction(Hub *hub, int32_t channel_index, int32_t user_index, uint64_t target_id, bool is_add,
+                         StrSlice emoji);
+void hub_fed_on_attachment(Hub *hub, int32_t channel_index, int32_t author_index, uint64_t message_id,
+                           const uint8_t sha256[32], uint64_t size_bytes, ByteSlice ciphertext);
+void hub_fed_on_doc_op(Hub *hub, int32_t channel_index, int32_t author_index, uint64_t doc_id, uint8_t doc_kind,
+                       uint64_t seq, ByteSlice ciphertext);
+void hub_fed_on_key_rotate(Hub *hub, int32_t user_index);
 void hub_fed_on_sender_key(Hub *hub, int32_t channel_index, int32_t sender_index, int32_t recipient_index,
                            uint32_t epoch, ByteSlice ciphertext);
 // Remote users load from disk with this (name "user@label").

@@ -85,6 +85,12 @@ typedef struct {
     AvatarPair avatar;
 } DbProfile;
 
+typedef enum {
+    DB_CHANNEL_NORMAL   = 0,
+    DB_CHANNEL_DM       = 1,
+    DB_CHANNEL_GROUP_DM = 2,
+} DbChannelKind;
+
 typedef struct {
     uint64_t id;
     StrSlice name;
@@ -93,6 +99,7 @@ typedef struct {
     uint64_t last_reaction_seq;  // Newest reaction change stored (sync watermark).
     uint32_t unread_count;     // Messages after last_read_id not written by us.
     uint64_t dm_peer_id;       // Direct messages: the other user (0 for a #channel; empty name).
+    DbChannelKind kind;        // Part 20: NORMAL, DM, or GROUP_DM.
 } DbChannel;
 
 typedef struct {
@@ -210,6 +217,7 @@ ErrCode db_upsert_user(DbContext *db, uint64_t id, StrSlice name);
 ErrCode db_upsert_channel(DbContext *db, uint64_t id, StrSlice name);
 // A direct-message channel with `peer_id` (our own id for notes to self).
 ErrCode db_upsert_dm(DbContext *db, uint64_t id, uint64_t peer_id);
+ErrCode db_upsert_group_dm(DbContext *db, uint64_t id);
 ErrCode db_insert_member(DbContext *db, uint64_t channel_id, uint64_t user_id);
 // Duplicate ids are ignored (*out_is_new = false), never stored twice.
 ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_at_ms,
@@ -407,12 +415,13 @@ typedef struct {
 } DbChannelPrefs;
 
 typedef enum {
-    DB_ACTIVITY_MENTION = 0,  // @name, @group, @here/@channel.
-    DB_ACTIVITY_KEYWORD = 1,
-    DB_ACTIVITY_DM      = 2,
-    DB_ACTIVITY_REPLY   = 3,  // In a followed thread.
+    DB_ACTIVITY_MENTION  = 0,  // @name, @group, @here/@channel.
+    DB_ACTIVITY_KEYWORD  = 1,
+    DB_ACTIVITY_DM       = 2,
+    DB_ACTIVITY_REPLY    = 3,  // In a followed thread.
+    DB_ACTIVITY_REACTION = 4,  // Reaction added to our message (Part 20).
 } DbActivityKind;
-#define DB_ACTIVITY_KIND_MAX 3u
+#define DB_ACTIVITY_KIND_MAX 4u
 
 typedef struct {
     uint64_t message_id;

@@ -30,6 +30,26 @@
 #define CANVAS_MAX_INSERT_BYTES   8000u   // Per op (a long paste takes several ops).
 #define CANVAS_MAX_DELETE_IDS     400u    // Per op.
 #define CANVAS_MAX_OP_BYTES       16000u
+#define CANVAS_EDITOR_MAX_BYTES   65536u  // Part 20: lifted from INPUT_EDIT_MAX_BYTES (8 KiB).
+
+typedef enum {
+    CANVAS_BLOCK_PARAGRAPH  = 0,
+    CANVAS_BLOCK_HEADING    = 1,
+    CANVAS_BLOCK_CHECKLIST  = 2,  // "- [ ] item" or "- [x] item"
+    CANVAS_BLOCK_CODE       = 3,  // Fenced ```lang ... ```
+    CANVAS_BLOCK_EMBED_MSG  = 4,  // clack://msg/<channel>/<msg>
+    CANVAS_BLOCK_EMBED_FILE = 5,  // clack://file/<sha256>
+} CanvasBlockKind;
+
+typedef struct {
+    CanvasBlockKind kind;
+    size_t start;          // Byte offset in the canvas text.
+    size_t len;            // Byte length in the canvas text.
+    StrSlice content;      // Inner text (code body, checklist label, heading text, or embed URL).
+    StrSlice meta;         // Language tag for CODE, or empty.
+    uint8_t heading_level; // 1..3 for HEADING.
+    bool is_checked;       // CHECKLIST only.
+} CanvasBlock;
 
 typedef struct {
     CrdtId id;
@@ -64,5 +84,15 @@ ErrCode canvas_text(const CanvasDoc *doc, char *out, size_t cap, size_t *out_len
 // again until *out_has_op is false.
 ErrCode canvas_make_edit(CanvasDoc *doc, uint64_t replica, StrSlice target, uint8_t *out, size_t cap,
                          size_t *out_len, bool *out_has_op);
+
+// Part 20: parses canvas markdown into structured blocks (headings, checklists,
+// fenced code blocks, embedded messages/files, and paragraphs). Returns number
+// of blocks written (up to `cap`).
+size_t canvas_parse_blocks(StrSlice text, CanvasBlock *out, size_t cap);
+
+// Part 20: toggles the checklist item starting at `block_start` ("- [ ]" <->
+// "- [x]"), applies the CRDT op to `doc`, and writes the encoded op to `out`.
+ErrCode canvas_toggle_checklist(CanvasDoc *doc, uint64_t replica, size_t block_start, uint8_t *out, size_t cap,
+                                size_t *out_len);
 
 #endif

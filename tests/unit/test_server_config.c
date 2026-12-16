@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "config.h"
+#include "platform/plat_fs.h"
 #include "test_util.h"
 
 static ErrCode toml(const char *text, ServerConfig *c) {
@@ -127,10 +128,34 @@ static void test_error_never_echoes_values(void) {
     CHECK(strstr(error, "line 2") != NULL);
 }
 
+static void test_setenv(const char *k, const char *v) {
+#if defined(_WIN32)
+    (void)_putenv_s(k, v);
+#else
+    setenv(k, v, 1);
+#endif
+}
+
+static void test_unsetenv(const char *k) {
+#if defined(_WIN32)
+    (void)_putenv_s(k, "");
+#else
+    unsetenv(k);
+#endif
+}
+
 static void test_precedence(void) {
-    char dir[] = "/tmp/clack-config-XXXXXX";
-    CHECK(mkdtemp(dir) != NULL);
-    char path[128];
+    const char *tmp = getenv("TMPDIR");
+    if (tmp == NULL || tmp[0] == '\0') {
+        tmp = getenv("TEMP");
+    }
+    if (tmp == NULL || tmp[0] == '\0') {
+        tmp = "/tmp";
+    }
+    char dir[256];
+    snprintf(dir, sizeof(dir), "%s/clack-config-test-%u", tmp, (unsigned)rand());
+    CHECK(plat_mkdir_private(dir) == 0);
+    char path[300];
     snprintf(path, sizeof(path), "%s/clack-server.toml", dir);
     FILE *f = fopen(path, "w");
     CHECK(f != NULL);
@@ -141,8 +166,8 @@ static void test_precedence(void) {
           "[limits]\nrate_burst = 11\n",
           f);
     fclose(f);
-    setenv("CLACK_PORT", "7002", 1);
-    setenv("CLACK_WORKSPACE_NAME", "From Env", 1);
+    test_setenv("CLACK_PORT", "7002");
+    test_setenv("CLACK_WORKSPACE_NAME", "From Env");
     char *argv[] = {"--port", "7003", "--local"};
     ServerConfigSource source = {.argc = 3, .argv = argv, .toml_path = path};
     ServerConfig c;
@@ -154,17 +179,17 @@ static void test_precedence(void) {
     CHECK(c.live.user_rate.burst == 11u && c.is_loopback_only);
 
     // Malformed environment values are errors, not silently ignored.
-    setenv("CLACK_PORT", "seven", 1);
+    test_setenv("CLACK_PORT", "seven");
     CHECK(server_config_load(&source, &c, error) == ERR_CONFIG);
     // Empty means unset (compose pass-through): the TOML value stands.
-    setenv("CLACK_PORT", "", 1);
-    setenv("CLACK_REGISTRATION", "", 1);
+    test_setenv("CLACK_PORT", "");
+    test_setenv("CLACK_REGISTRATION", "");
     ServerConfigSource no_flags = {.argc = 0, .argv = NULL, .toml_path = path};
     CHECK(server_config_load(&no_flags, &c, error) == ERR_OK);
     CHECK(c.port == 7001 && c.live.registration == PROTO_REGISTRATION_CLOSED);
-    unsetenv("CLACK_REGISTRATION");
-    unsetenv("CLACK_PORT");
-    unsetenv("CLACK_WORKSPACE_NAME");
+    test_unsetenv("CLACK_REGISTRATION");
+    test_unsetenv("CLACK_PORT");
+    test_unsetenv("CLACK_WORKSPACE_NAME");
 
     char *bad_flag[] = {"--prot", "1"};
     ServerConfigSource bad = {.argc = 2, .argv = bad_flag, .toml_path = NULL};
@@ -252,7 +277,7 @@ static void test_federation_peers(void) {
     CHECK(h.fed_peer_count == 2 && strcmp(h.fed_label, "acme") == 0 && h.fed_peers[1].identity[0] == 0x00);
 
     const char *bad[] = {
-        "peers = \"globex,example.com,7300,KEY,ch\"",       // DNS names are refused.
+        "peers = \"globex,bad host!,7300,KEY,ch\"",         // Invalid hostname chars refused.
         "peers = \"globex,127.0.0.1,0,KEY,ch\"",            // A dialed peer needs a port.
         "peers = \"globex,127.0.0.1,70000,KEY,ch\"",
         "peers = \"Globex,127.0.0.1,7300,KEY,ch\"",         // Label alphabet.

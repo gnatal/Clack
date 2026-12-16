@@ -163,3 +163,11 @@ Tray callbacks run on the main thread and only record an action. They wake the e
 - Mentions are not yet highlighted inside the message feed, and `#channel` in a rendered message is plain text. The composer autocompletes both, and Activity entries jump to the message.
 - Windows banners are notification-area balloons, not WinRT toasts: WinRT toasts need an AppUserModelID registered by an installed Start-menu shortcut, and they bring in C++/WinRT. No taskbar badge count on Windows yet.
 - Clicking a banner focuses Clack, but cannot jump to the message: the helpers have no callback.
+
+---
+
+## Part 20 Updates: Click-to-Message Routing, Activity & Windows Taskbar Badge
+
+- **Click-to-Message Banner Routing (`src/ui/os_notify.h`):** `os_notify_banner_for()` attaches an `OsNotifyTarget` (`channel_id`, `message_id`) to each banner. Clicking a notification posts `OS_NOTIFY_ACTION_OPEN_TARGET`, raises the Clack window, and jumps directly to the referenced channel and message via `app_jump_to_message()`.
+- **Windows Notification Clicks & Taskbar Badge (`src/ui/os_notify.c`):** On Windows, `Shell_NotifyIconW` uses a subclassed `WM_APP` callback to catch `NIN_BALLOONUSERCLICK`, and `os_notify_set_badge()` updates the Windows taskbar overlay icon via `ITaskbarList3::SetOverlayIcon`.
+- **Activity View (`src/ui/app_notify.c`):** In addition to `@mentions` and keyword matches, Activity now records thread replies to your messages (`APP_ACTIVITY_REPLY`) and live reactions added to your messages (`APP_ACTIVITY_REACTION`).

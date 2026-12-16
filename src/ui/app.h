@@ -773,10 +773,11 @@ typedef struct {
 
 // Values match DbActivityKind (db.h), which the UI may not include.
 typedef enum {
-    APP_ACTIVITY_MENTION = 0,
-    APP_ACTIVITY_KEYWORD = 1,
-    APP_ACTIVITY_DM      = 2,
-    APP_ACTIVITY_REPLY   = 3,
+    APP_ACTIVITY_MENTION  = 0,
+    APP_ACTIVITY_KEYWORD  = 1,
+    APP_ACTIVITY_DM       = 2,
+    APP_ACTIVITY_REPLY    = 3,
+    APP_ACTIVITY_REACTION = 4,
 } AppActivityKind;
 
 typedef struct {
@@ -1517,6 +1518,9 @@ bool app_prefs_set_keywords(AppState *state, StrSlice csv);
 void app_prefs_cycle_idle_minutes(AppState *state);  // 5, 10, 15, 30, 60, never.
 void app_prefs_set_dnd_until(AppState *state, uint32_t until_s);
 void app_notify_on_message(AppState *state, const AppIncoming *msg);
+// Part 20: record a live reaction on our own message in the Activity view.
+void app_notify_on_reaction(AppState *state, uint64_t channel_id, uint64_t message_id, uint64_t actor_id,
+                            StrSlice emoji);
 // Opening a channel reads its mentions (badge and Activity entries).
 void app_notify_on_channel_open(AppState *state, DirChannel *channel);
 bool app_notify_is_dnd(const AppState *state);

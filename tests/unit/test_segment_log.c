@@ -8,6 +8,7 @@
 
 #include "core/crc32.h"
 #include "net/protocol.h"
+#include "platform/plat_fs.h"
 #include "segment_log.h"
 #include "test_util.h"
 
@@ -19,9 +20,15 @@ static int64_t now_ns(void) {
 
 static bool make_temp_dir(char out[256]) {
     const char *tmp = getenv("TMPDIR");
-    int n = snprintf(out, 256, "%s/clack-test-seg-XXXXXX",
-                     (tmp != NULL && tmp[0] != '\0') ? tmp : "/tmp");
-    return n > 0 && (size_t)n < 256 && mkdtemp(out) != NULL;
+    if (tmp == NULL || tmp[0] == '\0') {
+        tmp = getenv("TEMP");
+    }
+    if (tmp == NULL || tmp[0] == '\0') {
+        tmp = "/tmp";
+    }
+    static uint32_t seq = 0;
+    int n = snprintf(out, 256, "%s/clack-test-seg-%lld-%u", tmp, (long long)now_ns(), ++seq);
+    return n > 0 && (size_t)n < 256 && plat_mkdir_private(out) == 0;
 }
 
 static void remove_temp_dir(const char *dir) {
@@ -256,16 +263,16 @@ static void test_crc32_tail_recovery(void) {
 
     // Case B: Flip 1 bit inside record #51's payload -> CRC32 must catch & truncate #51,
     // leaving records #1..#50 completely intact.
-    struct stat st = {0};
-    CHECK(stat(seg_path, &st) == 0 && st.st_size > 16);
-    fd = open(seg_path, O_RDWR);
+    PlatStat st = {0};
+    CHECK(plat_stat(seg_path, &st) == 0 && st.st_size > 16);
+    fd = plat_open(seg_path, O_RDWR, 0600);
     CHECK(fd >= 0);
-    off_t flip_pos = st.st_size - 8;  // Inside record #51's payload (before 4-byte CRC).
+    uint64_t flip_pos = (uint64_t)(st.st_size - 8);  // Inside record #51's payload (before 4-byte CRC).
     uint8_t byte = 0;
-    CHECK(pread(fd, &byte, 1, flip_pos) == 1);
+    CHECK(plat_pread(fd, &byte, 1, flip_pos) == 1);
     byte ^= 0x01u;
-    CHECK(pwrite(fd, &byte, 1, flip_pos) == 1);
-    close(fd);
+    CHECK(plat_pwrite(fd, &byte, 1, flip_pos) == 1);
+    plat_close(fd);
 
     CHECK(seglog_open(&cfg, NULL, NULL, &log) == ERR_OK);
     CHECK(seglog_recovered_truncations(log) == 1u);

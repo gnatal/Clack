@@ -121,16 +121,47 @@ static void cv_browser_row(const AppState *state, uint32_t index, Arena *frame) 
     }
 }
 
+static bool cv_browser_after(BrowserSort sort, const AppDirEntry *a, const AppDirEntry *b) {
+    if (sort == BROWSE_SORT_MEMBERS && a->member_count != b->member_count) {
+        return a->member_count < b->member_count;  // Most members first.
+    }
+    if (sort == BROWSE_SORT_NEWEST && a->id != b->id) {
+        return a->id < b->id;  // Highest (newest) id first.
+    }
+    return strcmp(a->name, b->name) > 0;
+}
+
 static void cv_browser(const AppState *state, Arena *frame) {
     const AppChannels *chan = state->chan;
     cv_field(state, 0, NULL, "Search channels", frame);
+    CV_ROW {
+        cv_small(str_from_cstr("Sort:"), THEME_TEXT_DIM);
+        cv_button_sized(CH_ACT_BROWSE_SORT, BROWSE_SORT_ALPHA, str_from_cstr("A-Z"), false,
+                        chan->browse_sort == BROWSE_SORT_ALPHA, false);
+        cv_button_sized(CH_ACT_BROWSE_SORT, BROWSE_SORT_MEMBERS, str_from_cstr("Most members"), false,
+                        chan->browse_sort == BROWSE_SORT_MEMBERS, false);
+        cv_button_sized(CH_ACT_BROWSE_SORT, BROWSE_SORT_NEWEST, str_from_cstr("Newest"), false,
+                        chan->browse_sort == BROWSE_SORT_NEWEST, false);
+    }
     StrSlice filter = input_edit_trimmed(&state->modal_inputs[0]);
+    uint32_t order[APP_DIRECTORY_MAX];
     uint32_t shown = 0;
-    for (uint32_t i = 0; i < chan->directory_count; i++) {
+    for (uint32_t i = 0; i < chan->directory_count && shown < APP_DIRECTORY_MAX; i++) {
         if (cv_matches(chan->directory[i].name, filter) || cv_matches(chan->directory[i].topic, filter)) {
-            cv_browser_row(state, i, frame);
-            shown++;
+            order[shown++] = i;
         }
+    }
+    for (uint32_t i = 1; i < shown; i++) {
+        uint32_t key = order[i];
+        uint32_t j = i;
+        while (j > 0 && cv_browser_after(chan->browse_sort, &chan->directory[order[j - 1u]], &chan->directory[key])) {
+            order[j] = order[j - 1u];
+            j--;
+        }
+        order[j] = key;
+    }
+    for (uint32_t i = 0; i < shown; i++) {
+        cv_browser_row(state, order[i], frame);
     }
     if (chan->is_directory_loading) {
         cv_small(str_from_cstr("Loading channels..."), THEME_TEXT_DIM);
@@ -310,6 +341,16 @@ static void cv_bookmark_add(const AppState *state, Arena *frame) {
     cv_result(state);
 }
 
+static UiIconKind cv_bookmark_icon(BarItemKind kind) {
+    switch (kind) {
+    case BAR_KIND_FOLDER: return UI_ICON_SECTIONS;
+    case BAR_KIND_FILE:
+    case BAR_KIND_CANVAS: return UI_ICON_DOC;
+    case BAR_KIND_LINK:   return UI_ICON_BOOKMARK;
+    }
+    return UI_ICON_BOOKMARK;
+}
+
 void channel_bookmarks_bar_layout(const AppState *state, Arena *frame) {
     const DirChannel *channel = app_active_channel(state);
     if (state->chan == NULL || channel == NULL || state->chan->docs.channel_id != channel->id) {
@@ -324,12 +365,29 @@ void channel_bookmarks_bar_layout(const AppState *state, Arena *frame) {
           .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}}}) {
         for (size_t i = 0; i < count; i++) {
             const BarItem *item = &state->chan->docs.bar.items[indexes[i]];
-            cv_button_sized(CH_ACT_BOOKMARK_OPEN, indexes[i], ui_frame_format(frame, "%s", item->title), false,
-                            false, false);
-            cv_button(CH_ACT_BOOKMARK_REMOVE, indexes[i], "x", false);
+            IconTool open_tool = {
+                .icon = cv_bookmark_icon(item->kind),
+                .text = ui_frame_format(frame, "%s", item->title),
+                .tooltip = (item->url[0] != '\0') ? str_from_cstr(item->url) : str_from_cstr(item->title),
+                .is_active = item->kind == BAR_KIND_FOLDER &&
+                             crdt_id_equal(state->chan->open_bookmark_folder, item->id),
+            };
+            icon_tool(CLAY_IDI(CHANNEL_ACTION_ID, channel_action_index(CH_ACT_BOOKMARK_OPEN, indexes[i])),
+                      &open_tool, frame);
+            IconTool rm_tool = {
+                .icon = UI_ICON_CLOSE,
+                .tooltip = str_from_cstr("Remove bookmark"),
+            };
+            icon_tool(CLAY_IDI(CHANNEL_ACTION_ID, channel_action_index(CH_ACT_BOOKMARK_REMOVE, indexes[i])),
+                      &rm_tool, frame);
         }
         if (!channel->is_archived) {
-            cv_button(CH_ACT_BOOKMARK_ADD_OPEN, 0, (count == 0) ? "+ Add a bookmark" : "+", false);
+            IconTool add_tool = {
+                .icon = (count == 0) ? UI_ICON_BOOKMARK : UI_ICON_PLUS,
+                .tooltip = str_from_cstr("Add a bookmark"),
+            };
+            icon_tool(CLAY_IDI(CHANNEL_ACTION_ID, channel_action_index(CH_ACT_BOOKMARK_ADD_OPEN, 0)),
+                      &add_tool, frame);
         }
     }
 }

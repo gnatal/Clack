@@ -11,7 +11,7 @@
 
 // Bump DB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define DB_SCHEMA_VERSION 12
+#define DB_SCHEMA_VERSION 13
 
 // v1 (Part 1): one peer-to-peer history table.
 static const char *const DB_SCHEMA_V1 =
@@ -267,6 +267,13 @@ static const char *const DB_SCHEMA_V12 =
     "CREATE INDEX activity_by_time ON activity (at_ms DESC);"
     "PRAGMA user_version = 12;";
 
+// v13 (Part 20): persist Group DMs (channels.kind = 2) in local encrypted SQLite
+// so they appear immediately on launch without waiting for hub re-announcement.
+static const char *const DB_SCHEMA_V13 =
+    "ALTER TABLE channels ADD COLUMN kind INTEGER NOT NULL DEFAULT 0;"
+    "UPDATE channels SET kind = 1 WHERE dm_peer_id != 0;"
+    "PRAGMA user_version = 13;";
+
 
 #define DB_MESSAGE_SELECT_COLS \
     "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms, m.att_sha," \
@@ -282,10 +289,12 @@ static const char *const DB_SCHEMA_V12 =
 const char *const DB_SQL[DB_STMT_COUNT] = {
     [DB_STMT_UPSERT_USER] = "INSERT INTO users (id, name) VALUES (?1, ?2) "
                             "ON CONFLICT(id) DO UPDATE SET name = excluded.name;",
-    [DB_STMT_UPSERT_CHANNEL] = "INSERT INTO channels (id, name) VALUES (?1, ?2) "
-                               "ON CONFLICT(id) DO UPDATE SET name = excluded.name;",
-    [DB_STMT_UPSERT_DM] = "INSERT INTO channels (id, name, dm_peer_id) VALUES (?1, '', ?2) "
-                          "ON CONFLICT(id) DO UPDATE SET name = '', dm_peer_id = excluded.dm_peer_id;",
+    [DB_STMT_UPSERT_CHANNEL] = "INSERT INTO channels (id, name, kind) VALUES (?1, ?2, 0) "
+                               "ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = 0;",
+    [DB_STMT_UPSERT_DM] = "INSERT INTO channels (id, name, dm_peer_id, kind) VALUES (?1, '', ?2, 1) "
+                          "ON CONFLICT(id) DO UPDATE SET name = '', dm_peer_id = excluded.dm_peer_id, kind = 1;",
+    [DB_STMT_UPSERT_GROUP_DM] = "INSERT INTO channels (id, name, dm_peer_id, kind) VALUES (?1, '', 0, 2) "
+                                "ON CONFLICT(id) DO UPDATE SET name = '', dm_peer_id = 0, kind = 2;",
     [DB_STMT_INSERT_MEMBER] =
         "INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?1, ?2);",
     [DB_STMT_INSERT_MESSAGE] =
@@ -324,7 +333,8 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "  (SELECT COUNT(*) FROM messages m WHERE m.channel_id = c.id"
         "     AND m.id > c.last_read_message_id AND m.author_id != ?1),"
         "  COALESCE((SELECT MAX(r.seq) FROM reactions r WHERE r.channel_id = c.id), 0),"
-        "  c.dm_peer_id "
+        "  c.dm_peer_id,"
+        "  c.kind "
         "FROM channels c ORDER BY c.name;",
     [DB_STMT_LOAD_MEMBERS] = "SELECT channel_id, user_id FROM channel_members;",
     // Newest-first subqueries, re-sorted so callers always see ascending ids.
@@ -591,6 +601,9 @@ ErrCode db_migrate(DbContext *db) {
     if (err == ERR_OK && version < 12) {
         err = db_apply_step(db, DB_SCHEMA_V12);
     }
+    if (err == ERR_OK && version < 13) {
+        err = db_apply_step(db, DB_SCHEMA_V13);
+    }
     return err;
 }
 
@@ -781,6 +794,15 @@ ErrCode db_upsert_dm(DbContext *db, uint64_t id, uint64_t peer_id) {
     if (err == ERR_OK) {
         err = db_bind_id(stmt, 2, peer_id);
     }
+    return db_step_write(db, stmt, err, NULL);
+}
+
+ErrCode db_upsert_group_dm(DbContext *db, uint64_t id) {
+    if (db == NULL || id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_UPSERT_GROUP_DM);
+    ErrCode err = db_bind_id(stmt, 1, id);
     return db_step_write(db, stmt, err, NULL);
 }
 
@@ -1014,9 +1036,13 @@ ErrCode db_load_channels(DbContext *db, uint64_t self_user_id, DbChannelVisitor 
             .unread_count = (unread > 0 && unread < (sqlite3_int64)UINT32_MAX) ? (uint32_t)unread : 0u,
             .last_reaction_seq = db_column_id(stmt, 5),
             .dm_peer_id = db_column_id(stmt, 6),
+            .kind = (DbChannelKind)sqlite3_column_int(stmt, 7),
         };
-        bool is_dm = channel.dm_peer_id != 0;
-        bool is_name_ok = is_dm ? channel.name.len == 0 : db_text_is_sane(channel.name, DB_MAX_NAME_BYTES, false);
+        if (channel.dm_peer_id != 0) {
+            channel.kind = DB_CHANNEL_DM;
+        }
+        bool is_nameless = channel.dm_peer_id != 0 || channel.kind == DB_CHANNEL_GROUP_DM;
+        bool is_name_ok = is_nameless ? channel.name.len == 0 : db_text_is_sane(channel.name, DB_MAX_NAME_BYTES, false);
         if (channel.id != 0 && is_name_ok) {
             visit(&channel, userdata);
         }

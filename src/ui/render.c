@@ -312,12 +312,21 @@ static void render_rich_run(RenderCtx *ctx, const UiCustom *custom, const RichRu
         Clay_Color draw_color = color;
         if (run->kind == RICH_RUN_CODE_TOKEN) {
             draw_color = syntax_hl_color((SyntaxTokenKind)run->syntax_kind, ui_theme_active());
+        } else if ((run->style_flags & RICH_STYLE_MENTION) != 0u) {
+            draw_color = THEME_LINK;
         } else if (run->kind == RICH_RUN_LINK) {
             draw_color = THEME_LINK;
         } else if ((run->style_flags & RICH_STYLE_QUOTE) != 0u) {
             draw_color = THEME_TEXT_DIM;
         }
-        if ((run->style_flags & RICH_STYLE_INLINE_CODE) != 0u) {
+        if ((run->style_flags & (RICH_STYLE_MENTION | RICH_STYLE_CHANNEL_LINK)) != 0u) {
+            glyph_atlas_flush(ctx->atlas);
+            Clay_Color pill_bg = THEME_LINK;
+            pill_bg.a = 42.0f;
+            SDL_FRect pill = {ox + (run->x - 2.0f) * d, oy + (run->y + 1.0f) * d,
+                              (run->w + 4.0f) * d, (run->line_h - 2.0f) * d};
+            render_rounded_rect(ctx->renderer, pill, 3.0f * d, pill_bg);
+        } else if ((run->style_flags & RICH_STYLE_INLINE_CODE) != 0u) {
             glyph_atlas_flush(ctx->atlas);
             SDL_FRect pill = {ox + (run->x - 2.0f) * d, oy + (run->y + 1.0f) * d,
                               (run->w + 4.0f) * d, (run->line_h - 2.0f) * d};

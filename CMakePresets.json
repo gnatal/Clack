@@ -127,6 +127,38 @@
       }
     },
     {
+      "name": "windows-arm64-debug",
+      "displayName": "Windows ARM64, Debug (MSYS2 CLANGARM64)",
+      "binaryDir": "${sourceDir}/build/windows-arm64-debug",
+      "generator": "Ninja",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "clang",
+        "CLACK_SANITIZE": "OFF"
+      }
+    },
+    {
+      "name": "windows-arm64-release",
+      "displayName": "Windows ARM64, Release (MSYS2 CLANGARM64)",
+      "binaryDir": "${sourceDir}/build/windows-arm64-release",
+      "generator": "Ninja",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "clang",
+        "CLACK_SANITIZE": "OFF"
+      }
+    },
+    {
       "name": "client-release",
       "displayName": "Desktop client only, Release (macOS, Linux, or Windows from the MSYS2 UCRT64 shell)",
       "binaryDir": "${sourceDir}/build/client-release",

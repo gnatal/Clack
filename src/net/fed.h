@@ -42,13 +42,29 @@
 #define FED_HEADER_BYTES     (1u + 1u + 32u + 32u + 8u + 8u + 2u)
 #define FED_MAX_BODY_BYTES   (PROTO_MAX_FED_BYTES - FED_HEADER_BYTES - AUTH_SIGNATURE_BYTES)
 #define FED_MAX_SKEW_MS      (5 * 60 * 1000)
+#define FED_MAX_EMOJI_BYTES  32u
+
+// Part 20: history scope when sharing a channel that already has history.
+typedef enum {
+    FED_HISTORY_NEW_ONLY = 0,  // Only messages posted after federation starts.
+    FED_HISTORY_SINCE    = 1,  // Messages since history_since_ms (if permitted).
+} FedHistoryScope;
 
 typedef enum {
-    FED_HELLO      = 1,
-    FED_USER       = 2,
-    FED_MEMBER     = 3,
-    FED_MESSAGE    = 4,
-    FED_SENDER_KEY = 5,
+    FED_HELLO        = 1,
+    FED_USER         = 2,
+    FED_MEMBER       = 3,
+    FED_MESSAGE      = 4,
+    FED_SENDER_KEY   = 5,
+    // Part 20 (v18): full federation parity.
+    FED_THREAD_REPLY = 6,
+    FED_EDIT         = 7,
+    FED_DELETE       = 8,
+    FED_REACTION     = 9,
+    FED_ATTACHMENT   = 10,
+    FED_DOC_OP       = 11,
+    FED_KEY_ROTATE   = 12,
+    FED_CHANNEL_SYNC = 13,
 } FedType;
 
 typedef struct {
@@ -61,7 +77,7 @@ typedef struct {
     union {
         struct {
             StrSlice label;         // The sender's peer label ([a-z0-9-]).
-            StrSlice channel_name;  // The channel it shares with the receiver.
+            StrSlice channel_name;  // The primary channel it shares with the receiver.
         } hello;
         struct {
             uint64_t global_id;
@@ -87,6 +103,58 @@ typedef struct {
             uint32_t epoch;
             ByteSlice ciphertext;   // 1..PROTO_MAX_SENDER_KEY_BYTES.
         } sender_key;
+        struct {
+            uint64_t crypto_id;
+            uint64_t sender_global_id;
+            uint64_t relay_id;         // The reply's message id on the sending hub.
+            uint64_t parent_relay_id;  // The thread root's relay/local id.
+            ByteSlice ciphertext;      // 1..PROTO_MAX_E2EE_BYTES.
+        } thread_reply;
+        struct {
+            uint64_t crypto_id;
+            uint64_t sender_global_id;
+            uint64_t target_relay_id;  // Originating message id being edited.
+            ByteSlice ciphertext;      // 1..PROTO_MAX_E2EE_BYTES.
+        } edit;
+        struct {
+            uint64_t crypto_id;
+            uint64_t sender_global_id;
+            uint64_t target_relay_id;  // Originating message id being deleted.
+        } del;
+        struct {
+            uint64_t crypto_id;
+            uint64_t sender_global_id;
+            uint64_t target_relay_id;
+            bool is_add;
+            StrSlice emoji;            // 1..FED_MAX_EMOJI_BYTES valid UTF-8.
+        } reaction;
+        struct {
+            uint64_t crypto_id;
+            uint64_t sender_global_id;
+            uint64_t relay_id;
+            uint8_t sha256[32];        // Encrypted blob digest.
+            uint64_t size_bytes;       // Ciphertext blob size in bytes.
+            ByteSlice ciphertext;      // 1..PROTO_MAX_E2EE_BYTES.
+        } attachment;
+        struct {
+            uint64_t crypto_id;
+            uint64_t sender_global_id;
+            uint64_t doc_id;
+            uint8_t doc_kind;          // ProtoDocKind.
+            uint64_t seq;              // Document op sequence on sending hub.
+            ByteSlice ciphertext;      // 1..PROTO_MAX_DOC_OP_BYTES.
+        } doc_op;
+        struct {
+            uint64_t global_id;
+            E2eePublicBundle e2ee_key;
+            int64_t rotated_at_ms;
+        } key_rotate;
+        struct {
+            uint64_t crypto_id;
+            StrSlice channel_name;
+            uint8_t history_scope;     // FedHistoryScope.
+            int64_t history_since_ms;  // Meaningful when history_scope == FED_HISTORY_SINCE.
+        } channel_sync;
     } body;
 } FedEnvelope;
 

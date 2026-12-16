@@ -615,6 +615,20 @@ void app_delete_message(AppState *state, uint64_t message_id) {
 // ===========================================================================
 
 void app_open_link(AppState *state, StrSlice url) {
+    // Part 20: clickable #channel links jump straight to the referenced channel.
+    if (url.len > 1u && url.ptr[0] == '#') {
+        StrSlice ch_name = str_make(url.ptr + 1u, url.len - 1u);
+        for (size_t i = 0; i < state->dir.channel_count; i++) {
+            const DirChannel *ch = &state->dir.channels[i];
+            if (ch->dm_peer_id == 0 && !ch->is_group_dm &&
+                str_equals(str_from_cstr(ch->name), ch_name)) {
+                app_switch_channel(state, ch->id);
+                return;
+            }
+        }
+        app_notice(state, "Channel not found in this workspace.");
+        return;
+    }
     if (!rich_url_is_safe_scheme(url) || url.len >= UNFURL_MAX_URL_BYTES) {
         app_notice(state, "Blocked unsafe link scheme.");
         return;

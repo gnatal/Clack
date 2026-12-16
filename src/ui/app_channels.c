@@ -743,6 +743,23 @@ static void app_channels_bookmark_item(AppState *state, uint32_t index, bool is_
     }
     const BarItem *item = &bar->items[index];
     if (!is_remove) {
+        if (item->kind == BAR_KIND_FOLDER) {
+            if (crdt_id_equal(state->chan->open_bookmark_folder, item->id)) {
+                state->chan->open_bookmark_folder = (CrdtId){0};
+            } else {
+                state->chan->open_bookmark_folder = item->id;
+            }
+            state->needs_redraw = true;
+            return;
+        }
+        if (item->kind == BAR_KIND_CANVAS && item->target_id != 0) {
+            for (uint32_t i = 0; i < state->chan->docs.doc_count; i++) {
+                if (state->chan->docs.docs[i].doc_id == item->target_id) {
+                    app_channels_on_action(state, CH_ACT_DOC_OPEN, i);
+                    return;
+                }
+            }
+        }
         app_open_link(state, str_from_cstr(item->url));
         return;
     }
@@ -968,6 +985,11 @@ void app_channels_on_action(AppState *state, ChannelAction action, uint32_t para
     switch (action) {
     case CH_ACT_BROWSE_OPEN:     app_channels_browse(state); break;
     case CH_ACT_BROWSE_JOIN:     app_channels_join(state, param); break;
+    case CH_ACT_BROWSE_SORT:
+        if (param <= (uint32_t)BROWSE_SORT_NEWEST) {
+            state->chan->browse_sort = (BrowserSort)param;
+        }
+        break;
     case CH_ACT_DETAILS_OPEN:    app_channels_open_details(state); break;
     case CH_ACT_GROUP_DM_OPEN:
         if (!app_is_guest(state)) {

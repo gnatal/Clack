@@ -1502,6 +1502,50 @@ static ErrCode rt_tokenize_inline_md(const RtCtx *ctx, TokVec *tokens, size_t st
             }
         }
 
+        // 3b. Part 20: @mentions and clickable #channel links (outside inline code).
+        if ((c == '@' || c == '#') && (cur_style & RICH_STYLE_INLINE_CODE) == 0u) {
+            bool at_boundary = (pos == start) || !rt_is_word_char(ctx->text.ptr[pos - 1u]);
+            if (at_boundary && pos + 1u < limit) {
+                size_t end_m = pos + 1u;
+                while (end_m < limit) {
+                    char mc = ctx->text.ptr[end_m];
+                    bool is_mc = (mc >= 'a' && mc <= 'z') || (mc >= 'A' && mc <= 'Z') ||
+                                 (mc >= '0' && mc <= '9') || mc == '.' || mc == '_' || mc == '-';
+                    if (!is_mc) {
+                        break;
+                    }
+                    end_m++;
+                }
+                while (end_m > pos + 1u &&
+                       (ctx->text.ptr[end_m - 1u] == '.' || ctx->text.ptr[end_m - 1u] == '-')) {
+                    end_m--;
+                }
+                if (end_m > pos + 1u && end_m - (pos + 1u) <= 32u) {
+                    if (pos > plain_start) {
+                        ErrCode err = rt_emit_inline_plain(ctx, tokens, plain_start, pos, cur_style);
+                        if (err != ERR_OK) { return err; }
+                    }
+                    Token *t = tok_push(tokens, ctx->arena);
+                    if (t == NULL) { return ERR_OUT_OF_MEMORY; }
+                    StrSlice span = str_make(ctx->text.ptr + pos, end_m - pos);
+                    t->text = span;
+                    t->src_start = (uint32_t)pos;
+                    t->src_len = (uint32_t)(end_m - pos);
+                    if (c == '#') {
+                        t->kind = TOK_LINK;
+                        t->link_url = span;  // "#channel-name"
+                        t->style_flags = cur_style | RICH_STYLE_LINK | RICH_STYLE_CHANNEL_LINK;
+                    } else {
+                        t->kind = TOK_WORD;
+                        t->style_flags = cur_style | RICH_STYLE_MENTION;
+                    }
+                    pos = end_m;
+                    plain_start = pos;
+                    continue;
+                }
+            }
+        }
+
         // 4. Inline emphasis / strikethrough: ***, **, ~~, *, _
         if (sp < 8u && (c == '*' || c == '~' || c == '_')) {
             const char *delim = NULL;

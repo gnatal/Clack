@@ -430,6 +430,7 @@ static ErrCode hub_handle_publish_identity(Hub *hub, HubConn *conn, const Packet
     user->e2ee_key = bundle;
     Packet announced = hub_identity_packet(user);
     hub_broadcast_about(hub, conn->user_index, &announced);
+    hub_fed_on_key_rotate(hub, conn->user_index);
     return ERR_OK;
 }
 
@@ -614,11 +615,23 @@ static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
         .message_id = next_id,
     };
     hub_fan_out_raw(hub, ch, &hdr, payload);
-    // Part 16: top-level posts in a shared channel also go to its peer hub.
-    bool is_plain_post = p->data.send_e2ee.msg_kind == PROTO_MSG_POST && p->data.send_e2ee.parent_id == 0 &&
-                         !p->data.send_e2ee.has_blob;
-    if (is_plain_post && hub->channels[ch].is_shared) {
-        hub_fed_on_message(hub, ch, conn->user_index, next_id, p->data.send_e2ee.ciphertext);
+    // Part 20: forward posts, threads, edits, deletes, and attachments in shared channels.
+    if (hub->channels[ch].is_shared) {
+        if (p->data.send_e2ee.msg_kind == PROTO_MSG_POST) {
+            if (p->data.send_e2ee.parent_id != 0) {
+                hub_fed_on_thread_reply(hub, ch, conn->user_index, next_id, p->data.send_e2ee.parent_id,
+                                        p->data.send_e2ee.ciphertext);
+            } else if (p->data.send_e2ee.has_blob) {
+                hub_fed_on_attachment(hub, ch, conn->user_index, next_id, p->data.send_e2ee.blob_sha256,
+                                      p->data.send_e2ee.blob_size, p->data.send_e2ee.ciphertext);
+            } else {
+                hub_fed_on_message(hub, ch, conn->user_index, next_id, p->data.send_e2ee.ciphertext);
+            }
+        } else if (p->data.send_e2ee.msg_kind == PROTO_MSG_EDIT) {
+            hub_fed_on_edit(hub, ch, conn->user_index, p->data.send_e2ee.target_message_id, p->data.send_e2ee.ciphertext);
+        } else if (p->data.send_e2ee.msg_kind == PROTO_MSG_DELETE) {
+            hub_fed_on_delete(hub, ch, conn->user_index, p->data.send_e2ee.target_message_id);
+        }
     }
     return ERR_OK;
 }

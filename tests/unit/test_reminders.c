@@ -1,7 +1,7 @@
 // Part 14B unit tests: natural-time /remind parser, encrypted personal sync,
 // snippet metadata & formatting helpers, and translation client validation.
 
-#include <arpa/inet.h>
+#include "platform/plat_net.h"
 #include <netinet/in.h>
 #include <stdio.h>
 #include <string.h>

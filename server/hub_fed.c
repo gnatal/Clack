@@ -26,6 +26,7 @@
 #include "hub_internal.h"
 #include "platform/plat_net.h"
 #include "net/fed.h"
+#include "net/tls.h"
 #include "segment_log.h"
 
 #define HUB_FED_REDIAL_MS 3000
@@ -51,7 +52,48 @@ void hub_fed_shutdown(Hub *hub) {
         plat_socket_close(hub->fed[i].dial_fd);
         hub->fed[i].dial_fd = -1;
         hub->fed[i].conn = NULL;  // hub_destroy frees the connections.
+        tls_context_destroy(&hub->fed[i].tls_client_ctx);
     }
+}
+
+static int32_t hub_fed_find_channel(const Hub *hub, uint32_t peer_index, uint64_t crypto_id) {
+    const HubFedLink *link = &hub->fed[peer_index];
+    for (uint32_t i = 0; i < link->channel_count; i++) {
+        if (link->crypto_ids[i] == crypto_id) {
+            return link->channel_indexes[i];
+        }
+    }
+    return -1;
+}
+
+static void hub_fed_relay_put(HubFedLink *link, uint64_t crypto_id, uint64_t remote_id, uint64_t local_id) {
+    if (crypto_id == 0 || remote_id == 0 || local_id == 0) {
+        return;
+    }
+    link->relay_map[link->relay_map_pos] = (HubFedRelayEntry){
+        .crypto_id = crypto_id, .remote_id = remote_id, .local_id = local_id};
+    link->relay_map_pos = (link->relay_map_pos + 1u) % HUB_FED_RELAY_MAP_CAP;
+    if (link->relay_map_count < HUB_FED_RELAY_MAP_CAP) {
+        link->relay_map_count++;
+    }
+}
+
+static uint64_t hub_fed_relay_to_local(const HubFedLink *link, uint64_t crypto_id, uint64_t remote_id) {
+    for (uint32_t i = 0; i < link->relay_map_count; i++) {
+        if (link->relay_map[i].crypto_id == crypto_id && link->relay_map[i].remote_id == remote_id) {
+            return link->relay_map[i].local_id;
+        }
+    }
+    return remote_id;  // Fall back to direct id (e.g., if locally originated).
+}
+
+static uint64_t hub_fed_relay_to_remote(const HubFedLink *link, uint64_t crypto_id, uint64_t local_id) {
+    for (uint32_t i = 0; i < link->relay_map_count; i++) {
+        if (link->relay_map[i].crypto_id == crypto_id && link->relay_map[i].local_id == local_id) {
+            return link->relay_map[i].remote_id;
+        }
+    }
+    return local_id;
 }
 
 bool hub_fed_is_linked(const Hub *hub, uint32_t index) {
@@ -80,11 +122,12 @@ static uint64_t hub_fed_crypto_id(const uint8_t a[32], const uint8_t b[32], StrS
     return (id == 0) ? 1u : id;
 }
 
-// The shared channel exists from startup (public, owned by the hub), so
-// local members can join before the link first comes up.
-static ErrCode hub_fed_prepare_channel(Hub *hub, uint32_t peer_index) {
+static ErrCode hub_fed_prepare_one_channel(Hub *hub, uint32_t peer_index, StrSlice name, bool is_primary) {
     const HubFedPeer *peer = &hub->config.fed_peers[peer_index];
-    StrSlice name = str_from_cstr(peer->channel);
+    HubFedLink *link = &hub->fed[peer_index];
+    if (link->channel_count >= HUB_MAX_FED_CHANNELS) {
+        return ERR_LIMIT_REACHED;
+    }
     int32_t ch = hub_find_channel_by_name(hub, name);
     if (ch < 0) {
         uint64_t id = 0;
@@ -103,14 +146,50 @@ static ErrCode hub_fed_prepare_channel(Hub *hub, uint32_t peer_index) {
     channel->is_shared = true;
     channel->fed_peer = peer_index;
     channel->crypto_id = hub_fed_crypto_id(hub->identity.public_key, peer->identity, name);
-    hub->fed[peer_index].channel_index = ch;
-    hub->fed[peer_index].crypto_id = channel->crypto_id;
+    link->channel_indexes[link->channel_count] = ch;
+    link->crypto_ids[link->channel_count] = channel->crypto_id;
+    link->channel_count++;
+    if (is_primary) {
+        link->channel_index = ch;
+        link->crypto_id = channel->crypto_id;
+    }
+    return ERR_OK;
+}
+
+static ErrCode hub_fed_prepare_channel(Hub *hub, uint32_t peer_index) {
+    const HubFedPeer *peer = &hub->config.fed_peers[peer_index];
+    ErrCode err = hub_fed_prepare_one_channel(hub, peer_index, str_from_cstr(peer->channel), true);
+    if (err != ERR_OK) {
+        return err;
+    }
+    for (uint32_t k = 0; k < peer->extra_channel_count; k++) {
+        err = hub_fed_prepare_one_channel(hub, peer_index, str_from_cstr(peer->extra_channels[k]), false);
+        if (err != ERR_OK) {
+            return err;
+        }
+    }
+    if (peer->use_tls) {
+        const char *ca = (peer->tls_ca_file[0] != '\0') ? peer->tls_ca_file : NULL;
+        err = tls_client_context_create(ca, &hub->fed[peer_index].tls_client_ctx);
+        if (err != ERR_OK) {
+            return err;
+        }
+    }
     return ERR_OK;
 }
 
 static bool hub_fed_peer_is_valid(const HubFedPeer *peer) {
-    return proto_peer_label_is_valid(str_from_cstr(peer->label)) &&
-           proto_channel_name_is_valid(str_from_cstr(peer->channel));
+    if (!proto_peer_label_is_valid(str_from_cstr(peer->label)) ||
+        !proto_channel_name_is_valid(str_from_cstr(peer->channel)) ||
+        peer->extra_channel_count >= HUB_MAX_FED_CHANNELS) {
+        return false;
+    }
+    for (uint32_t k = 0; k < peer->extra_channel_count; k++) {
+        if (!proto_channel_name_is_valid(str_from_cstr(peer->extra_channels[k]))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 ErrCode hub_fed_prepare(Hub *hub) {
@@ -245,23 +324,38 @@ static void hub_fed_send_user(Hub *hub, uint32_t peer_index, int32_t user_index)
     hub_fed_send(hub, peer_index, &env);
 }
 
-static void hub_fed_send_member(Hub *hub, uint32_t peer_index, int32_t user_index, bool is_member) {
+static void hub_fed_send_member_ch(Hub *hub, uint32_t peer_index, uint64_t crypto_id, int32_t user_index,
+                                   bool is_member) {
     FedEnvelope env = {0};
     env.type = FED_MEMBER;
-    env.body.member.crypto_id = hub->fed[peer_index].crypto_id;
+    env.body.member.crypto_id = crypto_id;
     env.body.member.global_id = hub->users[user_index].global_id;
     env.body.member.is_member = is_member;
     hub_fed_send(hub, peer_index, &env);
 }
 
-// Link up: the peer learns every local member of the shared channel.
+// Link up: announce all shared channels (with history scope) and every local member.
 static void hub_fed_on_link_up(Hub *hub, uint32_t peer_index) {
-    int32_t ch = hub->fed[peer_index].channel_index;
-    LOG_INFO("federation link to '%s' is up", hub->config.fed_peers[peer_index].label);
-    for (uint32_t u = 0; u < hub->user_count && ch >= 0; u++) {
-        if (!hub->users[u].is_remote && hub_is_member(hub, (int32_t)u, ch)) {
-            hub_fed_send_user(hub, peer_index, (int32_t)u);
-            hub_fed_send_member(hub, peer_index, (int32_t)u, true);
+    const HubFedPeer *peer = &hub->config.fed_peers[peer_index];
+    HubFedLink *link = &hub->fed[peer_index];
+    LOG_INFO("federation link to '%s' is up (%u channel(s))", peer->label, link->channel_count);
+    for (uint32_t ci = 0; ci < link->channel_count; ci++) {
+        int32_t ch = link->channel_indexes[ci];
+        if (ch < 0) {
+            continue;
+        }
+        FedEnvelope sync = {0};
+        sync.type = FED_CHANNEL_SYNC;
+        sync.body.channel_sync.crypto_id = link->crypto_ids[ci];
+        sync.body.channel_sync.channel_name = str_make(hub->channels[ch].name, hub->channels[ch].name_len);
+        sync.body.channel_sync.history_scope = peer->history_scope;
+        sync.body.channel_sync.history_since_ms = peer->history_since_ms;
+        hub_fed_send(hub, peer_index, &sync);
+        for (uint32_t u = 0; u < hub->user_count; u++) {
+            if (!hub->users[u].is_remote && hub_is_member(hub, (int32_t)u, ch)) {
+                hub_fed_send_user(hub, peer_index, (int32_t)u);
+                hub_fed_send_member_ch(hub, peer_index, link->crypto_ids[ci], (int32_t)u, true);
+            }
         }
     }
 }
@@ -278,7 +372,7 @@ void hub_fed_on_member(Hub *hub, int32_t channel_index, int32_t user_index, bool
     if (is_member) {
         hub_fed_send_user(hub, peer, user_index);
     }
-    hub_fed_send_member(hub, peer, user_index, is_member);
+    hub_fed_send_member_ch(hub, peer, hub->channels[channel_index].crypto_id, user_index, is_member);
 }
 
 void hub_fed_on_message(Hub *hub, int32_t channel_index, int32_t author_index, uint64_t message_id,
@@ -294,6 +388,122 @@ void hub_fed_on_message(Hub *hub, int32_t channel_index, int32_t author_index, u
     env.body.message.relay_id = message_id;
     env.body.message.ciphertext = ciphertext;
     hub_fed_send(hub, peer, &env);
+}
+
+void hub_fed_on_thread_reply(Hub *hub, int32_t channel_index, int32_t author_index, uint64_t message_id,
+                             uint64_t parent_id, ByteSlice ciphertext) {
+    uint32_t peer = hub->channels[channel_index].fed_peer;
+    if (!hub_fed_is_linked(hub, peer) || hub->users[author_index].is_remote) {
+        return;
+    }
+    uint64_t crypto_id = hub->channels[channel_index].crypto_id;
+    FedEnvelope env = {0};
+    env.type = FED_THREAD_REPLY;
+    env.body.thread_reply.crypto_id = crypto_id;
+    env.body.thread_reply.sender_global_id = hub->users[author_index].global_id;
+    env.body.thread_reply.relay_id = message_id;
+    env.body.thread_reply.parent_relay_id = hub_fed_relay_to_remote(&hub->fed[peer], crypto_id, parent_id);
+    env.body.thread_reply.ciphertext = ciphertext;
+    hub_fed_send(hub, peer, &env);
+}
+
+void hub_fed_on_edit(Hub *hub, int32_t channel_index, int32_t author_index, uint64_t target_id, ByteSlice ciphertext) {
+    uint32_t peer = hub->channels[channel_index].fed_peer;
+    if (!hub_fed_is_linked(hub, peer) || hub->users[author_index].is_remote) {
+        return;
+    }
+    uint64_t crypto_id = hub->channels[channel_index].crypto_id;
+    FedEnvelope env = {0};
+    env.type = FED_EDIT;
+    env.body.edit.crypto_id = crypto_id;
+    env.body.edit.sender_global_id = hub->users[author_index].global_id;
+    env.body.edit.target_relay_id = hub_fed_relay_to_remote(&hub->fed[peer], crypto_id, target_id);
+    env.body.edit.ciphertext = ciphertext;
+    hub_fed_send(hub, peer, &env);
+}
+
+void hub_fed_on_delete(Hub *hub, int32_t channel_index, int32_t author_index, uint64_t target_id) {
+    uint32_t peer = hub->channels[channel_index].fed_peer;
+    if (!hub_fed_is_linked(hub, peer) || hub->users[author_index].is_remote) {
+        return;
+    }
+    uint64_t crypto_id = hub->channels[channel_index].crypto_id;
+    FedEnvelope env = {0};
+    env.type = FED_DELETE;
+    env.body.del.crypto_id = crypto_id;
+    env.body.del.sender_global_id = hub->users[author_index].global_id;
+    env.body.del.target_relay_id = hub_fed_relay_to_remote(&hub->fed[peer], crypto_id, target_id);
+    hub_fed_send(hub, peer, &env);
+}
+
+void hub_fed_on_reaction(Hub *hub, int32_t channel_index, int32_t user_index, uint64_t target_id, bool is_add,
+                         StrSlice emoji) {
+    uint32_t peer = hub->channels[channel_index].fed_peer;
+    if (!hub_fed_is_linked(hub, peer) || hub->users[user_index].is_remote) {
+        return;
+    }
+    uint64_t crypto_id = hub->channels[channel_index].crypto_id;
+    FedEnvelope env = {0};
+    env.type = FED_REACTION;
+    env.body.reaction.crypto_id = crypto_id;
+    env.body.reaction.sender_global_id = hub->users[user_index].global_id;
+    env.body.reaction.target_relay_id = hub_fed_relay_to_remote(&hub->fed[peer], crypto_id, target_id);
+    env.body.reaction.is_add = is_add;
+    env.body.reaction.emoji = emoji;
+    hub_fed_send(hub, peer, &env);
+}
+
+void hub_fed_on_attachment(Hub *hub, int32_t channel_index, int32_t author_index, uint64_t message_id,
+                           const uint8_t sha256[32], uint64_t size_bytes, ByteSlice ciphertext) {
+    uint32_t peer = hub->channels[channel_index].fed_peer;
+    if (!hub_fed_is_linked(hub, peer) || hub->users[author_index].is_remote || size_bytes == 0) {
+        return;
+    }
+    FedEnvelope env = {0};
+    env.type = FED_ATTACHMENT;
+    env.body.attachment.crypto_id = hub->channels[channel_index].crypto_id;
+    env.body.attachment.sender_global_id = hub->users[author_index].global_id;
+    env.body.attachment.relay_id = message_id;
+    memcpy(env.body.attachment.sha256, sha256, 32u);
+    env.body.attachment.size_bytes = size_bytes;
+    env.body.attachment.ciphertext = ciphertext;
+    hub_fed_send(hub, peer, &env);
+}
+
+void hub_fed_on_doc_op(Hub *hub, int32_t channel_index, int32_t author_index, uint64_t doc_id, uint8_t doc_kind,
+                       uint64_t seq, ByteSlice ciphertext) {
+    uint32_t peer = hub->channels[channel_index].fed_peer;
+    if (!hub_fed_is_linked(hub, peer) || hub->users[author_index].is_remote) {
+        return;
+    }
+    FedEnvelope env = {0};
+    env.type = FED_DOC_OP;
+    env.body.doc_op.crypto_id = hub->channels[channel_index].crypto_id;
+    env.body.doc_op.sender_global_id = hub->users[author_index].global_id;
+    env.body.doc_op.doc_id = doc_id;
+    env.body.doc_op.doc_kind = doc_kind;
+    env.body.doc_op.seq = seq;
+    env.body.doc_op.ciphertext = ciphertext;
+    hub_fed_send(hub, peer, &env);
+}
+
+void hub_fed_on_key_rotate(Hub *hub, int32_t user_index) {
+    if (user_index < 0 || (uint32_t)user_index >= hub->user_count || hub->users[user_index].is_remote ||
+        !hub->users[user_index].has_e2ee_key) {
+        return;
+    }
+    int64_t now_ms = hub_wall_clock_ms();
+    for (uint32_t p = 0; p < hub->config.fed_peer_count; p++) {
+        if (!hub_fed_is_linked(hub, p)) {
+            continue;
+        }
+        FedEnvelope env = {0};
+        env.type = FED_KEY_ROTATE;
+        env.body.key_rotate.global_id = hub->users[user_index].global_id;
+        env.body.key_rotate.e2ee_key = hub->users[user_index].e2ee_key;
+        env.body.key_rotate.rotated_at_ms = now_ms;
+        hub_fed_send(hub, p, &env);
+    }
 }
 
 void hub_fed_on_sender_key(Hub *hub, int32_t channel_index, int32_t sender_index, int32_t recipient_index,
@@ -378,9 +588,9 @@ static ErrCode hub_fed_on_user(Hub *hub, uint32_t peer_index, const FedEnvelope 
 }
 
 static ErrCode hub_fed_on_member_env(Hub *hub, uint32_t peer_index, const FedEnvelope *env) {
-    int32_t ch = hub->fed[peer_index].channel_index;
+    int32_t ch = hub_fed_find_channel(hub, peer_index, env->body.member.crypto_id);
     int32_t user = hub_fed_find_remote(hub, peer_index, env->body.member.global_id);
-    if (ch < 0 || env->body.member.crypto_id != hub->fed[peer_index].crypto_id || user < 0) {
+    if (ch < 0 || user < 0) {
         return ERR_MALFORMED_PACKET;
     }
     bool is_member = hub_is_member(hub, user, ch);
@@ -394,12 +604,12 @@ static ErrCode hub_fed_on_member_env(Hub *hub, uint32_t peer_index, const FedEnv
 }
 
 // ===========================================================================
-// Receiving: messages and Sender Keys
+// Receiving: messages, threads, edits, deletes, reactions, docs, keys
 // ===========================================================================
 
-// Stores a relayed post like a local one (quota, segment log, metadata)
-// and fans it out to the local members.
-static ErrCode hub_fed_store_message(Hub *hub, int32_t ch, int32_t author, ByteSlice ciphertext) {
+static ErrCode hub_fed_store_e2ee(Hub *hub, uint32_t peer_index, int32_t ch, int32_t author, ProtoMsgKind kind,
+                                  uint64_t parent_id, uint64_t target_id, uint64_t remote_relay_id,
+                                  ByteSlice ciphertext) {
     uint64_t channel_id = hub->channels[ch].id;
     uint64_t message_id = hub->next_message_id + 1u;
     int64_t sent_at = hub_wall_clock_ms();
@@ -409,7 +619,9 @@ static ErrCode hub_fed_store_message(Hub *hub, int32_t ch, int32_t author, ByteS
     msg.data.e2ee_message.channel_id = channel_id;
     msg.data.e2ee_message.author_id = hub->users[author].id;
     msg.data.e2ee_message.sent_at_ms = sent_at;
-    msg.data.e2ee_message.msg_kind = PROTO_MSG_POST;
+    msg.data.e2ee_message.msg_kind = kind;
+    msg.data.e2ee_message.parent_id = parent_id;
+    msg.data.e2ee_message.target_message_id = target_id;
     msg.data.e2ee_message.ciphertext = ciphertext;
     size_t len = 0;
     ErrCode err = proto_packet_encode(&msg, hub->fanout_buf, PROTO_MAX_PACKET_BYTES, &len);
@@ -421,7 +633,7 @@ static ErrCode hub_fed_store_message(Hub *hub, int32_t ch, int32_t author, ByteS
     err = seglog_append(hub->seglog, channel_id, message_id, hub->users[author].id, sent_at,
                         (uint8_t)PACKET_E2EE_MESSAGE, (uint8_t)PROTO_FLAG_E2EE, payload);
     SdbMessageMeta meta = {.message_id = message_id, .channel_id = channel_id, .author_id = hub->users[author].id,
-                           .msg_kind = (uint8_t)PROTO_MSG_POST};
+                           .msg_kind = (uint8_t)kind, .parent_id = parent_id, .target_message_id = target_id};
     if (err == ERR_OK) {
         err = sdb_record_message_meta(hub->db, &meta);
     }
@@ -430,6 +642,9 @@ static ErrCode hub_fed_store_message(Hub *hub, int32_t ch, int32_t author, ByteS
     }
     hub->next_message_id = message_id;
     hub->users[author].stored_bytes += record_bytes;
+    if (remote_relay_id != 0) {
+        hub_fed_relay_put(&hub->fed[peer_index], hub->channels[ch].crypto_id, remote_relay_id, message_id);
+    }
     ProtoFrameHeader hdr = {.opcode = (uint8_t)PACKET_E2EE_MESSAGE, .flags = (uint8_t)PROTO_FLAG_E2EE,
                             .channel_id = channel_id, .message_id = message_id};
     hub_fan_out_raw(hub, ch, &hdr, payload);
@@ -437,25 +652,171 @@ static ErrCode hub_fed_store_message(Hub *hub, int32_t ch, int32_t author, ByteS
 }
 
 static ErrCode hub_fed_on_message_env(Hub *hub, uint32_t peer_index, const FedEnvelope *env) {
-    int32_t ch = hub->fed[peer_index].channel_index;
+    int32_t ch = hub_fed_find_channel(hub, peer_index, env->body.message.crypto_id);
     int32_t author = hub_fed_find_remote(hub, peer_index, env->body.message.sender_global_id);
-    if (ch < 0 || env->body.message.crypto_id != hub->fed[peer_index].crypto_id || author < 0 ||
-        !hub_is_member(hub, author, ch)) {
+    if (ch < 0 || author < 0 || !hub_is_member(hub, author, ch)) {
         return ERR_MALFORMED_PACKET;
     }
     if (hub->channels[ch].is_archived ||
         !rate_bucket_take(&hub->users[author].bucket, &hub->config.live.user_rate, link_now_ms())) {
-        return ERR_OK;  // Read-only here, or too fast: dropped like a local post would be.
+        return ERR_OK;
     }
-    return hub_fed_store_message(hub, ch, author, env->body.message.ciphertext);
+    return hub_fed_store_e2ee(hub, peer_index, ch, author, PROTO_MSG_POST, 0, 0, env->body.message.relay_id,
+                              env->body.message.ciphertext);
+}
+
+static ErrCode hub_fed_on_thread_reply_env(Hub *hub, uint32_t peer_index, const FedEnvelope *env) {
+    int32_t ch = hub_fed_find_channel(hub, peer_index, env->body.thread_reply.crypto_id);
+    int32_t author = hub_fed_find_remote(hub, peer_index, env->body.thread_reply.sender_global_id);
+    if (ch < 0 || author < 0 || !hub_is_member(hub, author, ch)) {
+        return ERR_MALFORMED_PACKET;
+    }
+    if (hub->channels[ch].is_archived ||
+        !rate_bucket_take(&hub->users[author].bucket, &hub->config.live.user_rate, link_now_ms())) {
+        return ERR_OK;
+    }
+    uint64_t parent_local = hub_fed_relay_to_local(&hub->fed[peer_index], env->body.thread_reply.crypto_id,
+                                                   env->body.thread_reply.parent_relay_id);
+    return hub_fed_store_e2ee(hub, peer_index, ch, author, PROTO_MSG_POST, parent_local, 0,
+                              env->body.thread_reply.relay_id, env->body.thread_reply.ciphertext);
+}
+
+static ErrCode hub_fed_on_edit_env(Hub *hub, uint32_t peer_index, const FedEnvelope *env) {
+    int32_t ch = hub_fed_find_channel(hub, peer_index, env->body.edit.crypto_id);
+    int32_t author = hub_fed_find_remote(hub, peer_index, env->body.edit.sender_global_id);
+    if (ch < 0 || author < 0 || !hub_is_member(hub, author, ch)) {
+        return ERR_MALFORMED_PACKET;
+    }
+    if (hub->channels[ch].is_archived) {
+        return ERR_OK;
+    }
+    uint64_t target_local = hub_fed_relay_to_local(&hub->fed[peer_index], env->body.edit.crypto_id,
+                                                   env->body.edit.target_relay_id);
+    return hub_fed_store_e2ee(hub, peer_index, ch, author, PROTO_MSG_EDIT, 0, target_local, 0,
+                              env->body.edit.ciphertext);
+}
+
+static ErrCode hub_fed_on_delete_env(Hub *hub, uint32_t peer_index, const FedEnvelope *env) {
+    int32_t ch = hub_fed_find_channel(hub, peer_index, env->body.del.crypto_id);
+    int32_t author = hub_fed_find_remote(hub, peer_index, env->body.del.sender_global_id);
+    if (ch < 0 || author < 0 || !hub_is_member(hub, author, ch)) {
+        return ERR_MALFORMED_PACKET;
+    }
+    if (hub->channels[ch].is_archived) {
+        return ERR_OK;
+    }
+    uint64_t target_local = hub_fed_relay_to_local(&hub->fed[peer_index], env->body.del.crypto_id,
+                                                   env->body.del.target_relay_id);
+    static const uint8_t tomb[1] = {0};
+    return hub_fed_store_e2ee(hub, peer_index, ch, author, PROTO_MSG_DELETE, 0, target_local, 0,
+                              bytes_make(tomb, sizeof(tomb)));
+}
+
+static ErrCode hub_fed_on_reaction_env(Hub *hub, uint32_t peer_index, const FedEnvelope *env) {
+    int32_t ch = hub_fed_find_channel(hub, peer_index, env->body.reaction.crypto_id);
+    int32_t user = hub_fed_find_remote(hub, peer_index, env->body.reaction.sender_global_id);
+    if (ch < 0 || user < 0 || !hub_is_member(hub, user, ch)) {
+        return ERR_MALFORMED_PACKET;
+    }
+    uint64_t channel_id = hub->channels[ch].id;
+    uint64_t target_local = hub_fed_relay_to_local(&hub->fed[peer_index], env->body.reaction.crypto_id,
+                                                   env->body.reaction.target_relay_id);
+    uint64_t seq = hub->last_reaction_seq + 1u;
+    ErrCode err = sdb_set_reaction(hub->db, target_local, hub->users[user].id, env->body.reaction.emoji, channel_id,
+                                   env->body.reaction.is_add, seq);
+    if (err != ERR_OK) {
+        return err;
+    }
+    hub->last_reaction_seq = seq;
+    Packet out = {0};
+    out.type = PACKET_REACTION;
+    out.data.reaction.channel_id = channel_id;
+    out.data.reaction.message_id = target_local;
+    out.data.reaction.user_id = hub->users[user].id;
+    out.data.reaction.name = env->body.reaction.emoji;
+    out.data.reaction.is_active = env->body.reaction.is_add;
+    out.data.reaction.seq = seq;
+    hub_send_to_members(hub, ch, &out);
+    return ERR_OK;
+}
+
+static ErrCode hub_fed_on_attachment_env(Hub *hub, uint32_t peer_index, const FedEnvelope *env) {
+    int32_t ch = hub_fed_find_channel(hub, peer_index, env->body.attachment.crypto_id);
+    int32_t author = hub_fed_find_remote(hub, peer_index, env->body.attachment.sender_global_id);
+    if (ch < 0 || author < 0 || !hub_is_member(hub, author, ch)) {
+        return ERR_MALFORMED_PACKET;
+    }
+    if (hub->channels[ch].is_archived ||
+        !rate_bucket_take(&hub->users[author].bucket, &hub->config.live.user_rate, link_now_ms())) {
+        return ERR_OK;
+    }
+    return hub_fed_store_e2ee(hub, peer_index, ch, author, PROTO_MSG_POST, 0, 0, env->body.attachment.relay_id,
+                              env->body.attachment.ciphertext);
+}
+
+static ErrCode hub_fed_on_doc_op_env(Hub *hub, uint32_t peer_index, const FedEnvelope *env) {
+    int32_t ch = hub_fed_find_channel(hub, peer_index, env->body.doc_op.crypto_id);
+    int32_t author = hub_fed_find_remote(hub, peer_index, env->body.doc_op.sender_global_id);
+    if (ch < 0 || author < 0 || !hub_is_member(hub, author, ch)) {
+        return ERR_MALFORMED_PACKET;
+    }
+    HubChannel *channel = &hub->channels[ch];
+    int64_t now_ms = hub_wall_clock_ms();
+    SdbDocOp op = {
+        .channel_id = channel->id,
+        .seq = channel->docs_rev + 1u,
+        .doc_id = env->body.doc_op.doc_id,
+        .doc_kind = env->body.doc_op.doc_kind,
+        .author_id = hub->users[author].id,
+        .sent_at_ms = now_ms,
+        .member_epoch = channel->member_epoch,
+        .ciphertext = env->body.doc_op.ciphertext,
+    };
+    ErrCode err = sdb_append_doc_op(hub->db, &op, false);
+    if (err != ERR_OK) {
+        return err;
+    }
+    channel->docs_rev = op.seq;
+    Packet out = {0};
+    out.type = PACKET_DOC_OP;
+    out.data.doc_op.channel_id = channel->id;
+    out.data.doc_op.doc_id = op.doc_id;
+    out.data.doc_op.doc_kind = (ProtoDocKind)op.doc_kind;
+    out.data.doc_op.seq = op.seq;
+    out.data.doc_op.author_id = op.author_id;
+    out.data.doc_op.sent_at_ms = now_ms;
+    out.data.doc_op.ciphertext = op.ciphertext;
+    hub_send_to_members(hub, ch, &out);
+    return ERR_OK;
+}
+
+static ErrCode hub_fed_on_key_rotate_env(Hub *hub, uint32_t peer_index, const FedEnvelope *env) {
+    int32_t user = hub_fed_find_remote(hub, peer_index, env->body.key_rotate.global_id);
+    if (user < 0) {
+        return ERR_OK;  // Unknown remote user (not in our shared channels yet).
+    }
+    return hub_fed_update_key(hub, user, &env->body.key_rotate.e2ee_key);
+}
+
+static ErrCode hub_fed_on_channel_sync_env(Hub *hub, uint32_t peer_index, const FedEnvelope *env) {
+    int32_t ch = hub_fed_find_channel(hub, peer_index, env->body.channel_sync.crypto_id);
+    if (ch < 0) {
+        LOG_WARN("federation: peer '%s' offered unconfigured channel '%.*s'; ignoring",
+                 hub->config.fed_peers[peer_index].label,
+                 (int)env->body.channel_sync.channel_name.len, env->body.channel_sync.channel_name.ptr);
+        return ERR_OK;
+    }
+    LOG_INFO("federation: synced channel '#%.*s' (scope=%u) with '%s'",
+             (int)env->body.channel_sync.channel_name.len, env->body.channel_sync.channel_name.ptr,
+             (unsigned)env->body.channel_sync.history_scope, hub->config.fed_peers[peer_index].label);
+    return ERR_OK;
 }
 
 static ErrCode hub_fed_on_sender_key_env(Hub *hub, uint32_t peer_index, const FedEnvelope *env) {
-    int32_t ch = hub->fed[peer_index].channel_index;
+    int32_t ch = hub_fed_find_channel(hub, peer_index, env->body.sender_key.crypto_id);
     int32_t sender = hub_fed_find_remote(hub, peer_index, env->body.sender_key.sender_global_id);
     int32_t recipient = hub_fed_find_local(hub, env->body.sender_key.recipient_global_id);
-    if (ch < 0 || env->body.sender_key.crypto_id != hub->fed[peer_index].crypto_id || sender < 0 ||
-        !hub_is_member(hub, sender, ch)) {
+    if (ch < 0 || sender < 0 || !hub_is_member(hub, sender, ch)) {
         return ERR_MALFORMED_PACKET;
     }
     if (recipient < 0 || !hub_is_member(hub, recipient, ch)) {
@@ -507,7 +868,15 @@ static ErrCode hub_fed_on_hello(Hub *hub, HubConn *conn, uint32_t peer_index, co
     }
     HubFedLink *link = &hub->fed[peer_index];
     if (link->conn != NULL && link->conn != conn) {
-        hub_close_conn_later(link->conn, ERR_PEER_CLOSED);  // The newer link wins.
+        // Part 20: symmetric/failover dialing tie-breaker. When both hubs dial
+        // simultaneously, the hub with the lexicographically smaller identity
+        // key keeps its outbound connection and drops the duplicate inbound one.
+        bool keep_existing = link->has_hello_out && !link->has_hello_in &&
+                             memcmp(hub->identity.public_key, peer->identity, FED_HUB_KEY_BYTES) < 0;
+        if (keep_existing) {
+            return ERR_PEER_CLOSED;
+        }
+        hub_close_conn_later(link->conn, ERR_PEER_CLOSED);
         link->has_hello_out = false;
     }
     link->conn = conn;
@@ -530,11 +899,19 @@ static ErrCode hub_fed_dispatch(Hub *hub, HubConn *conn, uint32_t peer_index, co
         return ERR_MALFORMED_PACKET;  // HELLO comes first.
     }
     switch (env->type) {
-    case FED_USER:       return hub_fed_on_user(hub, peer_index, env);
-    case FED_MEMBER:     return hub_fed_on_member_env(hub, peer_index, env);
-    case FED_MESSAGE:    return hub_fed_on_message_env(hub, peer_index, env);
-    case FED_SENDER_KEY: return hub_fed_on_sender_key_env(hub, peer_index, env);
-    case FED_HELLO:      break;
+    case FED_USER:         return hub_fed_on_user(hub, peer_index, env);
+    case FED_MEMBER:       return hub_fed_on_member_env(hub, peer_index, env);
+    case FED_MESSAGE:      return hub_fed_on_message_env(hub, peer_index, env);
+    case FED_SENDER_KEY:   return hub_fed_on_sender_key_env(hub, peer_index, env);
+    case FED_THREAD_REPLY: return hub_fed_on_thread_reply_env(hub, peer_index, env);
+    case FED_EDIT:         return hub_fed_on_edit_env(hub, peer_index, env);
+    case FED_DELETE:       return hub_fed_on_delete_env(hub, peer_index, env);
+    case FED_REACTION:     return hub_fed_on_reaction_env(hub, peer_index, env);
+    case FED_ATTACHMENT:   return hub_fed_on_attachment_env(hub, peer_index, env);
+    case FED_DOC_OP:       return hub_fed_on_doc_op_env(hub, peer_index, env);
+    case FED_KEY_ROTATE:   return hub_fed_on_key_rotate_env(hub, peer_index, env);
+    case FED_CHANNEL_SYNC: return hub_fed_on_channel_sync_env(hub, peer_index, env);
+    case FED_HELLO:        break;
     }
     return ERR_MALFORMED_PACKET;
 }
@@ -583,18 +960,17 @@ void hub_fed_on_conn_close(Hub *hub, const HubConn *conn) {
 // Dialing
 // ===========================================================================
 
-// Numeric addresses only: getaddrinfo never touches DNS here, so the hub
-// thread cannot block on a lookup.
+// Part 20: supports both numeric IPv4/IPv6 addresses and DNS hostnames.
 static int hub_fed_dial(const HubFedPeer *peer) {
     char port_text[8];
     snprintf(port_text, sizeof(port_text), "%u", (unsigned)peer->port);
     struct addrinfo hints = {0};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
-    hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
+    hints.ai_flags = AI_NUMERICSERV;
     struct addrinfo *addrs = NULL;
     if (getaddrinfo(peer->host, port_text, &hints, &addrs) != 0 || addrs == NULL) {
-        LOG_WARN("federation: '%s' is not a numeric address", peer->host);
+        LOG_WARN("federation: could not resolve peer host '%s'", peer->host);
         return -1;
     }
     int fd = plat_socket(addrs->ai_family, addrs->ai_socktype, addrs->ai_protocol);
@@ -663,6 +1039,20 @@ static void hub_fed_open_link(Hub *hub, uint32_t peer_index, int fd) {
         plat_socket_close(fd);
         free(conn);
         return;
+    }
+    if (hub->fed[peer_index].tls_client_ctx != NULL) {
+        TlsConn *tls = NULL;
+        ErrCode err = tls_conn_create(hub->fed[peer_index].tls_client_ctx, fd, false,
+                                      hub->config.fed_peers[peer_index].host, &tls);
+        if (err == ERR_OK) {
+            err = link_attach_tls(conn->link, &tls);
+        }
+        tls_conn_destroy(&tls);
+        if (err != ERR_OK) {
+            link_destroy(&conn->link);
+            free(conn);
+            return;
+        }
     }
     hub->fed[peer_index].conn = conn;
     hub->fed[peer_index].has_hello_in = false;

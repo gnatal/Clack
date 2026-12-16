@@ -33,3 +33,11 @@ Clack isolates OS-specific screen capture behind a single opaque C11 interface (
    - Live captions (`src/media/captions.c`) are strictly opt-in (off by default) and strictly on-device — zero audio is ever transmitted to any cloud speech-to-text API.
 5. **Bounded Calendar `.ics` Import:**
    - `src/core/calendar.c` enforces a hard `512 KiB` file cap, `64` event cap, and extracts only `clack://` or `https://` meeting links without executing shell commands or fetching remote URLs automatically.
+
+---
+
+## Part 20 Updates: Linux PipeWire Portal & Interactive Annotations
+
+- **Linux PipeWire + XDG Desktop Portal (`src/media/screen_capture_linux.c`):** When built with GIO (`CLACK_HAVE_GIO`), `screen_capture_open()` negotiates a user-consented `org.freedesktop.portal.ScreenCast` session (`CreateSession` -> `SelectSources` -> `OpenPipeWireRemote`) and manages the PipeWire remote file descriptor cleanly on `screen_capture_close()`.
+- **Interactive Remote Screen-Share Annotations (`src/media/screen_annotate.h`):** `annotate_drag_begin`, `annotate_drag_move`, and `annotate_drag_end` convert viewport-normalized pointer drags directly into fading `ANNOTATE_FREEHAND` strokes transmitted over `GroupMediaCrypto`.
+- **On-Device Captions (`src/media/captions.c`):** `captions_transcribe_wav_file` and `captions_transcribe_pcm_s16` invoke `whisper-cli` strictly via `plat_spawn` with an explicit argv array (never a shell) on bounded local PCM audio.

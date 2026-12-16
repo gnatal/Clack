@@ -12,6 +12,11 @@
 #include "core/ringbuf.h"
 #include "core/str.h"
 
+// Wire protocol v18 (Part 20) extends PACKET_FED envelopes to carry threads,
+// edits/deletes, reactions, encrypted attachment references, channel documents,
+// multi-channel sync with history scope, and immediate remote identity-key
+// rotation notices, and extends Bookmarks Bar DOC_OP items with folders and
+// file/canvas targets (documentation/protocol_v18.md).
 // Wire protocol v17 (Part 19) adds Group Huddles (drop-in channel/group-DM
 // rooms with SFU-style encrypted media relay, pairwise X25519 group media key
 // distribution and rotation, huddle threads, screen-share track flag, and
@@ -42,7 +47,7 @@
 // Frame headers are little-endian via explicit alignment-safe readers; packet
 // bodies preserve big-endian encoding.
 
-#define PROTO_VERSION              17u
+#define PROTO_VERSION              18u
 #define PROTO_HUDDLE_MAX_PARTICIPANTS 16u
 #define PROTO_HUDDLE_SEALED_KEY_BYTES 92u
 #define PROTO_BACKFILL_MAX_MESSAGES 200u

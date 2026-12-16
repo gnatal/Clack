@@ -37,22 +37,23 @@ if(CLACK_STATIC)
     set(PKG_CONFIG_ARGN --static)
 endif()
 
-set(CLACK_WARNINGS
-    -Wall -Wextra -Werror -Wshadow -Wconversion -Wswitch
-    -Wstrict-prototypes -Wmissing-prototypes -Wformat=2
-)
+if(MSVC)
+    set(CLACK_WARNINGS /W4 /WX /wd4100 /wd4201 /wd4996)
+else()
+    set(CLACK_WARNINGS
+        -Wall -Wextra -Werror -Wshadow -Wconversion -Wswitch
+        -Wstrict-prototypes -Wmissing-prototypes -Wformat=2
+    )
+endif()
 
 set(CLACK_SANITIZERS -fsanitize=address,undefined -fno-omit-frame-pointer
                      -fno-sanitize-recover=undefined)
 
-# Part 17: Windows builds use MinGW-w64 GCC (MSYS2 UCRT64), whose runtime
-# has no AddressSanitizer: sanitizers are a macOS/Linux Debug feature.
+# Part 17 / Part 20: Windows builds support MinGW-w64 GCC (x86_64/ARM64) and
+# optional MSVC. MinGW has no ASan/UBSan runtime.
 if(WIN32 AND CLACK_SANITIZE)
-    message(STATUS "MinGW has no ASan/UBSan runtime: building Windows without sanitizers")
+    message(STATUS "Building Windows without sanitizers")
     set(CLACK_SANITIZE OFF)
-endif()
-if(WIN32 AND NOT MINGW)
-    message(FATAL_ERROR "On Windows, build with MinGW-w64 GCC (MSYS2 UCRT64); see documentation/building_cross_platform.md")
 endif()
 
 if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND CLACK_SANITIZE)
@@ -124,7 +125,7 @@ add_library(clack_platform STATIC
 )
 target_link_libraries(clack_platform PUBLIC clack_core)
 if(WIN32)
-    target_link_libraries(clack_platform PUBLIC ws2_32)
+    target_link_libraries(clack_platform PUBLIC ws2_32 advapi32)
 endif()
 clack_strict(clack_platform)
 
@@ -221,6 +222,7 @@ add_library(clack_net STATIC
     src/net/transfer.c
     src/net/jitter.c
     src/net/unfurl.c
+    src/net/caldav.c
     src/net/translate.c
 )
 target_link_libraries(clack_net PUBLIC clack_core clack_crypto clack_platform)
@@ -250,7 +252,7 @@ add_library(clack_media_codec STATIC
     src/media/call_recorder.c
     src/media/captions.c
 )
-target_link_libraries(clack_media_codec PUBLIC clack_core PRIVATE PkgConfig::FFMPEG)
+target_link_libraries(clack_media_codec PUBLIC clack_core clack_platform PRIVATE PkgConfig::FFMPEG)
 if(NOT APPLE)
     target_link_libraries(clack_media_codec PRIVATE m)  # sqrtf (avatar circle mask, call DSP).
 endif()
@@ -278,6 +280,9 @@ if(APPLE)
         "-framework ApplicationServices" "-framework CoreFoundation")
 elseif(WIN32)
     target_link_libraries(clack_media PRIVATE gdi32 user32)
+elseif(GIO_FOUND)
+    target_link_libraries(clack_media PRIVATE PkgConfig::GIO)
+    target_compile_definitions(clack_media PRIVATE CLACK_HAVE_GIO=1)
 endif()
 # SDL3's usage requirements add the shared Homebrew prefix as a plain -I
 # path, which would make FFmpeg's headers (found there too) trip -Wconversion.
@@ -477,8 +482,9 @@ target_link_libraries(clack PRIVATE
     SDL3::SDL3 SDL3_ttf::SDL3_ttf
 )
 if(WIN32)
-    # Part 17: notification banners (Shell_NotifyIconW), clack:// registration.
-    target_link_libraries(clack PRIVATE shell32 advapi32)
+    # Part 17 / Part 20: notification banners (Shell_NotifyIconW), taskbar
+    # badge (ITaskbarList3), clack:// registration.
+    target_link_libraries(clack PRIVATE shell32 advapi32 ole32 gdi32 user32)
     # A GUI program: no console window on double-click.
     set_target_properties(clack PROPERTIES WIN32_EXECUTABLE ON)
 endif()
@@ -532,15 +538,11 @@ clack_test(test_message_window tests/unit/test_message_window.c clack_ui_logic)
 clack_test(test_virtual_list   tests/unit/test_virtual_list.c   clack_ui_logic)
 clack_test(test_rich_text      tests/unit/test_rich_text.c      clack_ui_logic)
 clack_test(test_syntax_hl      tests/unit/test_syntax_hl.c      clack_ui_logic)
-if(NOT WIN32)  # arpa/inet.h
-    clack_test(test_unfurl         tests/unit/test_unfurl.c         clack_net)
-endif()
+clack_test(test_unfurl         tests/unit/test_unfurl.c         clack_net)
 clack_test(test_atlas_cache    tests/unit/test_atlas_cache.c    clack_ui_logic)
 clack_test(test_permalink      tests/unit/test_permalink.c      clack_ui_logic)
 clack_test(test_unread_divider tests/unit/test_unread_divider.c clack_ui_logic)
-if(NOT WIN32)  # arpa/inet.h
-    clack_test(test_reminders      tests/unit/test_reminders.c      clack_ui_logic clack_net clack_crypto)
-endif()
+clack_test(test_reminders      tests/unit/test_reminders.c      clack_ui_logic clack_net clack_crypto)
 clack_test(test_emoji_search   tests/unit/test_emoji_search.c   clack_ui_logic)
 clack_test(test_emote_table    tests/unit/test_emote_table.c    clack_ui_logic)
 clack_test(test_selection      tests/unit/test_selection.c      clack_ui_logic)
@@ -553,6 +555,7 @@ clack_test(test_lists_table    tests/unit/test_lists_table.c    clack_ui_logic)
 clack_test(test_sidebar_sections tests/unit/test_sidebar_sections.c clack_ui_logic)
 clack_test(test_doc_keys       tests/unit/test_doc_keys.c       clack_crypto clack_core)
 clack_test(test_federation_sig tests/unit/test_federation_sig.c clack_net clack_crypto clack_core)
+clack_test(test_caldav         tests/unit/test_caldav.c         clack_net clack_core)
 clack_test(test_dnd_schedule   tests/unit/test_dnd_schedule.c   clack_ui_logic)
 # Part 17: cross-platform layer.
 clack_test(test_platform_paths tests/unit/test_platform_paths.c clack_platform clack_platform_desktop clack_crypto)
@@ -568,11 +571,14 @@ if(NOT CLACK_CLIENT_ONLY)
     clack_test(test_resumable_blob tests/unit/test_resumable_blob.c clack_hub clack_crypto)
 endif()
 clack_test(test_cache_lru tests/unit/test_cache_lru.c clack_media clack_crypto)
-# These tests use POSIX-only APIs (pread, setenv, arpa/inet.h, mkdtemp) or
-# drive a hub over loopback with POSIX process helpers; Windows CI runs the
-# portable unit tests (see documentation/building_cross_platform.md).
+if(NOT CLACK_CLIENT_ONLY)
+    clack_test(test_segment_log   tests/unit/test_segment_log.c   clack_hub)
+    clack_test(test_server_config tests/unit/test_server_config.c clack_hub)
+    target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
+endif()
+# Loopback hub integration tests (POSIX process helpers for test_part8/12;
+# portable hub tests enabled on all OSes).
 if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
-    clack_test(test_segment_log tests/unit/test_segment_log.c clack_hub)
     clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net clack_crypto)
     set_tests_properties(test_hub PROPERTIES TIMEOUT 120)
     clack_test(test_part8      tests/integration/test_part8.c clack_hub clack_net clack_crypto)
@@ -595,12 +601,10 @@ if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
     clack_test(test_part19     tests/integration/test_part19.c clack_hub clack_net clack_crypto clack_media_codec)
     set_tests_properties(test_part19 PROPERTIES TIMEOUT 180)
 endif()
+clack_test(test_part20 tests/integration/test_part20.c clack_net clack_crypto clack_db clack_media_codec clack_ui_logic)
+set_tests_properties(test_part20 PROPERTIES TIMEOUT 120)
 
-# Part 13: self-hosting kit & multi-workspace client.
-if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
-    clack_test(test_server_config     tests/unit/test_server_config.c     clack_hub)
-    target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
-endif()
+# Part 13: multi-workspace client & quick switcher.
 clack_test(test_workspace_manager tests/unit/test_workspace_manager.c clack_ui_logic)
 clack_test(test_quick_switcher tests/unit/test_quick_switcher.c clack_ui_logic)
 if(TARGET OpenSSL::SSL AND NOT WIN32 AND NOT CLACK_CLIENT_ONLY)

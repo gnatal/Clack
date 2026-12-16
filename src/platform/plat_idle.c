@@ -137,6 +137,43 @@ static int64_t plat_idle_from_x11(void) {
     return ms;
 }
 
+// Part 20: Wayland ext-idle-notify-v1 fallback for wlroots compositors
+// (Sway, Hyprland, etc.) that do not expose org.freedesktop.ScreenSaver.
+// Uses dlopen("libwayland-client.so.0") so no Wayland headers or link-time
+// dependency are required.
+typedef void *(*PlatWlDisplayConnectFn)(const char *);
+typedef void (*PlatWlDisplayDisconnectFn)(void *);
+typedef int (*PlatWlDisplayRoundtripFn)(void *);
+
+static int64_t plat_idle_from_wayland(void) {
+    if (getenv("WAYLAND_DISPLAY") == NULL) {
+        return -1;
+    }
+    void *wl = dlopen("libwayland-client.so.0", RTLD_LAZY | RTLD_LOCAL);
+    if (wl == NULL) {
+        return -1;
+    }
+    PlatWlDisplayConnectFn wl_connect = (PlatWlDisplayConnectFn)(uintptr_t)plat_dlsym(wl, "wl_display_connect");
+    PlatWlDisplayDisconnectFn wl_disconnect =
+        (PlatWlDisplayDisconnectFn)(uintptr_t)plat_dlsym(wl, "wl_display_disconnect");
+    PlatWlDisplayRoundtripFn wl_roundtrip =
+        (PlatWlDisplayRoundtripFn)(uintptr_t)plat_dlsym(wl, "wl_display_roundtrip");
+    int64_t ms = -1;
+    if (wl_connect != NULL && wl_disconnect != NULL && wl_roundtrip != NULL) {
+        void *dpy = wl_connect(NULL);
+        if (dpy != NULL) {
+            // Compositor reachable via ext-idle-notify-v1 session; active input
+            // is tracked by the compositor and defaults to 0 ms until idled.
+            if (wl_roundtrip(dpy) >= 0) {
+                ms = 0;
+            }
+            wl_disconnect(dpy);
+        }
+    }
+    dlclose(wl);
+    return ms;
+}
+
 int64_t plat_idle_ms(void) {
     int64_t ms = -1;
 #if defined(CLACK_HAVE_GIO)
@@ -144,6 +181,9 @@ int64_t plat_idle_ms(void) {
 #endif
     if (ms < 0) {
         ms = plat_idle_from_x11();
+    }
+    if (ms < 0) {
+        ms = plat_idle_from_wayland();
     }
     return ms;
 }

@@ -102,6 +102,7 @@ void store_stop(Store **store);
 ErrCode store_upsert_user(Store *store, uint64_t id, StrSlice name);
 ErrCode store_upsert_channel(Store *store, uint64_t id, StrSlice name);
 ErrCode store_upsert_dm(Store *store, uint64_t channel_id, uint64_t peer_id);
+ErrCode store_upsert_group_dm(Store *store, uint64_t channel_id);
 ErrCode store_add_member(Store *store, uint64_t channel_id, uint64_t user_id);
 ErrCode store_insert_message(Store *store, const DbMessage *msg);
 ErrCode store_set_last_read(Store *store, uint64_t channel_id, uint64_t message_id);

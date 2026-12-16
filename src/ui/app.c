@@ -191,11 +191,13 @@ static DirChannel *app_store_channel(AppState *state, const NetEvent *evt, bool 
         return channel;
     }
     if (evt->data.channel.kind == PROTO_CHANNEL_GROUP_DM) {
-        // Part 16: kept in memory only; the hub re-announces it on connect.
+        // Part 20: persist Group DMs in encrypted local SQLite so they appear
+        // immediately on launch before hub sync.
         if (dir_upsert_group_dm(&state->dir, id, &channel) != ERR_OK) {
             LOG_WARN("ignoring a group direct-message channel");
             return NULL;
         }
+        app_log_store_error(store_upsert_group_dm(state->store, id));
         *out_is_pending = state->pending_group_dm;
         return channel;
     }
@@ -762,8 +764,14 @@ static void app_on_stored_user(const DbUser *user, void *userdata) {
 static void app_on_stored_channel(const DbChannel *row, void *userdata) {
     AppState *state = userdata;
     DirChannel *channel = NULL;
-    ErrCode err = (row->dm_peer_id != 0) ? dir_upsert_dm(&state->dir, row->id, row->dm_peer_id, &channel)
-                                         : dir_upsert_channel(&state->dir, row->id, row->name, &channel);
+    ErrCode err = ERR_OK;
+    if (row->dm_peer_id != 0) {
+        err = dir_upsert_dm(&state->dir, row->id, row->dm_peer_id, &channel);
+    } else if (row->kind == DB_CHANNEL_GROUP_DM) {
+        err = dir_upsert_group_dm(&state->dir, row->id, &channel);
+    } else {
+        err = dir_upsert_channel(&state->dir, row->id, row->name, &channel);
+    }
     if (err == ERR_OK) {
         channel->last_message_id = row->last_message_id;
         channel->last_read_id = row->last_read_id;

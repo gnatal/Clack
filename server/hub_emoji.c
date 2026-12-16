@@ -234,6 +234,10 @@ ErrCode hub_handle_react(Hub *hub, HubConn *conn, const Packet *p) {
     // Same delivery rule as messages: only to connections that finished
     // syncing the channel; the rest pick it up from their next SYNC.
     hub_fan_out_message(hub, ch, &out);
+    if (hub->channels[ch].is_shared) {
+        hub_fed_on_reaction(hub, ch, conn->user_index, p->data.react.message_id, p->data.react.is_add,
+                            p->data.react.name);
+    }
     return ERR_OK;
 }
 

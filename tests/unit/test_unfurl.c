@@ -1,7 +1,7 @@
 // Unit tests for Part 12 client-side link unfurling: URL validation, strict
 // SSRF IPv4/IPv6 blocking, OpenGraph HTML parsing, and entity sanitization.
 
-#include <arpa/inet.h>
+#include "platform/plat_net.h"
 #include <netinet/in.h>
 #include <string.h>
 

@@ -542,10 +542,11 @@ void account_settings_security(const AppState *state, Arena *frame) {
 
 static const char *av_activity_kind(AppActivityKind kind) {
     switch (kind) {
-    case APP_ACTIVITY_MENTION: return "mentioned you";
-    case APP_ACTIVITY_KEYWORD: return "used a keyword";
-    case APP_ACTIVITY_DM:      return "messaged you";
-    case APP_ACTIVITY_REPLY:   return "replied";
+    case APP_ACTIVITY_MENTION:  return "mentioned you";
+    case APP_ACTIVITY_KEYWORD:  return "used a keyword";
+    case APP_ACTIVITY_DM:       return "messaged you";
+    case APP_ACTIVITY_REPLY:    return "replied to your thread";
+    case APP_ACTIVITY_REACTION: return "reacted to your message";
     }
     return "";
 }

@@ -69,4 +69,17 @@ ErrCode annotate_encode(const AnnotateStroke *stroke, uint8_t *out, size_t out_c
 // Decodes and strictly validates one wire stroke; assigns sender_id and created_ms.
 ErrCode annotate_decode(ByteSlice wire, uint64_t sender_id, int64_t now_ms, AnnotateStroke *out);
 
+// Part 20: interactive mouse-drag drawing helpers for annotating directly on
+// a decoded remote screen-share texture. Maps pixel coordinates within a
+// viewport rect into normalized [0..65535] coordinates.
+typedef struct {
+    bool is_drawing;
+    AnnotateStroke active;
+} AnnotateDrag;
+
+void annotate_drag_begin(AnnotateDrag *drag, AnnotateCanvas *canvas, uint64_t sender_id,
+                         uint32_t color_rgba, uint8_t width_px, float norm_x, float norm_y, int64_t now_ms);
+bool annotate_drag_move(AnnotateDrag *drag, AnnotateCanvas *canvas, float norm_x, float norm_y, int64_t now_ms);
+bool annotate_drag_end(AnnotateDrag *drag, AnnotateCanvas *canvas, int64_t now_ms, AnnotateStroke *out_stroke);
+
 #endif

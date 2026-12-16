@@ -42,6 +42,7 @@ typedef enum {
 typedef enum {
     CH_ACT_BROWSE_OPEN = 1,
     CH_ACT_BROWSE_JOIN,        // param = directory index.
+    CH_ACT_BROWSE_SORT,        // Part 20: param = BrowserSort (0=A-Z, 1=members, 2=newest).
     CH_ACT_DETAILS_OPEN,
     CH_ACT_SAVE_TOPIC,
     CH_ACT_SAVE_DESCRIPTION,
@@ -158,6 +159,12 @@ typedef struct {
     uint64_t next_nonce;
 } AppDocState;
 
+typedef enum {
+    BROWSE_SORT_ALPHA   = 0,
+    BROWSE_SORT_MEMBERS = 1,
+    BROWSE_SORT_NEWEST  = 2,
+} BrowserSort;
+
 typedef struct AppChannels {
     ChannelView view;
     char result[160];            // A view's last outcome (shown in it).
@@ -166,6 +173,8 @@ typedef struct AppChannels {
     AppDirEntry directory[APP_DIRECTORY_MAX];
     uint32_t directory_count;
     bool is_directory_loading;
+    BrowserSort browse_sort;
+    CrdtId open_bookmark_folder; // Part 20: active folder in bookmarks bar (zero = root).
     // Guest invite being prepared.
     ProtoGuestKind guest_kind;
     uint64_t guest_channels[PROTO_MAX_GUEST_CHANNELS];

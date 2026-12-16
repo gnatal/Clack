@@ -289,14 +289,58 @@ static int server_backup(const ServerConfig *config, const char *dir, bool is_ve
 // ===========================================================================
 
 #if defined(_WIN32)
-// Windows: the C runtime turns Ctrl+C / Ctrl+Break into SIGINT/SIGTERM
-// (on its own thread). There is no SIGHUP: restart to reload settings.
+#include <windows.h>
+
+// Part 20: Windows live-reload mechanism (equivalent to POSIX SIGHUP).
+// A named event ("Local\\ClackServerReload") wakes a tiny waiter thread that
+// calls hub_request_reload(g_hub). Operators run `clack_server --reload`.
+static HANDLE g_win_reload_event = NULL;
+static HANDLE g_win_stop_event = NULL;
+static HANDLE g_win_reload_thread = NULL;
+
+static DWORD WINAPI server_win_reload_loop(LPVOID param) {
+    (void)param;
+    HANDLE handles[2] = {g_win_stop_event, g_win_reload_event};
+    for (;;) {
+        DWORD rc = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+        if (rc == WAIT_OBJECT_0 + 1u) {
+            if (g_hub != NULL) {
+                hub_request_reload(g_hub);
+            }
+            continue;
+        }
+        break;
+    }
+    return 0;
+}
+
 static void server_install_signals(void) {
     signal(SIGINT, server_on_signal);
     signal(SIGTERM, server_on_signal);
+    g_win_stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    g_win_reload_event = CreateEventW(NULL, FALSE, FALSE, L"Local\\ClackServerReload");
+    if (g_win_stop_event != NULL && g_win_reload_event != NULL) {
+        g_win_reload_thread = CreateThread(NULL, 0, server_win_reload_loop, NULL, 0, NULL);
+    }
 }
 
 static void server_restore_signals(void) {
+    if (g_win_stop_event != NULL) {
+        SetEvent(g_win_stop_event);
+    }
+    if (g_win_reload_thread != NULL) {
+        WaitForSingleObject(g_win_reload_thread, 2000);
+        CloseHandle(g_win_reload_thread);
+        g_win_reload_thread = NULL;
+    }
+    if (g_win_reload_event != NULL) {
+        CloseHandle(g_win_reload_event);
+        g_win_reload_event = NULL;
+    }
+    if (g_win_stop_event != NULL) {
+        CloseHandle(g_win_stop_event);
+        g_win_stop_event = NULL;
+    }
     signal(SIGINT, SIG_DFL);
     signal(SIGTERM, SIG_DFL);
 }

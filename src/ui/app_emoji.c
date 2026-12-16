@@ -98,6 +98,10 @@ static void app_emoji_on_reaction(AppState *state, const NetEvent *evt) {
     bool is_thread_loaded = state->thread.is_open && channel->id == state->thread.channel_id &&
                             mw_find(&state->thread.window, evt->data.reaction.message_id) >= 0;
     state->needs_thread_reaction_refresh |= is_thread_loaded;
+    if (is_live && evt->data.reaction.is_active) {
+        app_notify_on_reaction(state, channel->id, evt->data.reaction.message_id, evt->data.reaction.user_id,
+                               str_from_cstr(evt->data.reaction.name));
+    }
 }
 
 void app_emoji_on_net_event(AppState *state, NetEvent *evt) {

@@ -350,8 +350,8 @@ static bool config_parse_key_hex(StrSlice text, uint8_t out[AUTH_IDENTITY_PUBLIC
     return true;
 }
 
-// The hub dials numeric addresses only (it never blocks on DNS).
-static bool config_host_is_numeric(StrSlice host) {
+// Part 20: accepts IPv4, IPv6, or valid DNS hostnames (RFC 1123 labels).
+static bool config_host_is_valid(StrSlice host) {
     char text[HUB_MAX_FED_HOST_BYTES];
     if (host.len == 0 || host.len >= sizeof(text)) {
         return false;
@@ -359,28 +359,68 @@ static bool config_host_is_numeric(StrSlice host) {
     memcpy(text, host.ptr, host.len);
     text[host.len] = '\0';
     uint8_t addr[16];
-    return inet_pton(AF_INET, text, addr) == 1 || inet_pton(AF_INET6, text, addr) == 1;
+    if (inet_pton(AF_INET, text, addr) == 1 || inet_pton(AF_INET6, text, addr) == 1) {
+        return true;
+    }
+    // Validate DNS hostname characters: [A-Za-z0-9.-], no leading/trailing dot/hyphen.
+    if (text[0] == '.' || text[0] == '-' || text[host.len - 1u] == '.' || text[host.len - 1u] == '-') {
+        return false;
+    }
+    bool prev_dot = false;
+    for (size_t i = 0; i < host.len; i++) {
+        char c = text[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '-' || c == '.';
+        if (!ok || (c == '.' && prev_dot)) {
+            return false;
+        }
+        prev_dot = (c == '.');
+    }
+    return true;
 }
 
-// "label,host,port,identity-hex,channel": an empty host means they dial us.
+// "label,host,port,identity-hex,chan1[|chan2...][,tls]": empty host = they dial us.
 static bool config_parse_fed_peer(StrSlice text, HubFedPeer *out) {
     HubFedPeer peer = {0};
     StrSlice label = config_take_field(&text, ',');
     StrSlice host = config_take_field(&text, ',');
     StrSlice port_text = config_take_field(&text, ',');
     StrSlice key = config_take_field(&text, ',');
-    StrSlice channel = config_take_field(&text, ',');
-    uint64_t port = 0;
-    bool is_dialed = host.len > 0;
-    if (text.len != 0 || !proto_peer_label_is_valid(label) || !proto_channel_name_is_valid(channel) ||
-        !config_parse_key_hex(key, peer.identity) ||
-        (port_text.len > 0 && !config_parse_uint(port_text, &port)) ||
-        (is_dialed && (!config_host_is_numeric(host) || port == 0 || port > UINT16_MAX))) {
+    StrSlice channels = config_take_field(&text, ',');
+    StrSlice opt = (text.len > 0) ? config_take_field(&text, ',') : str_make("", 0);
+    if (text.len != 0) {
         return false;
     }
+    if (opt.len > 0) {
+        if (!str_equals(opt, str_from_cstr("tls"))) {
+            return false;
+        }
+        peer.use_tls = true;
+    }
+    uint64_t port = 0;
+    bool is_dialed = host.len > 0;
+    if (!proto_peer_label_is_valid(label) || !config_parse_key_hex(key, peer.identity) ||
+        (port_text.len > 0 && !config_parse_uint(port_text, &port)) ||
+        (is_dialed && (!config_host_is_valid(host) || port == 0 || port > UINT16_MAX))) {
+        return false;
+    }
+    // Parse one or more '|'-separated channel names (primary + extra_channels).
+    StrSlice ch_rem = channels;
+    StrSlice first_ch = config_take_field(&ch_rem, '|');
+    if (!proto_channel_name_is_valid(first_ch)) {
+        return false;
+    }
+    memcpy(peer.channel, first_ch.ptr, first_ch.len);
+    while (ch_rem.len > 0) {
+        StrSlice extra = config_take_field(&ch_rem, '|');
+        if (!proto_channel_name_is_valid(extra) || peer.extra_channel_count >= HUB_MAX_FED_CHANNELS - 1u) {
+            return false;
+        }
+        memcpy(peer.extra_channels[peer.extra_channel_count], extra.ptr, extra.len);
+        peer.extra_channel_count++;
+    }
     memcpy(peer.label, label.ptr, label.len);
-    memcpy(peer.channel, channel.ptr, channel.len);
-    memcpy(peer.host, host.ptr, host.len);  // config_host_is_numeric bounded it.
+    memcpy(peer.host, host.ptr, host.len);
     peer.port = is_dialed ? (uint16_t)port : 0u;
     *out = peer;
     return true;

@@ -11,6 +11,7 @@
 #elif defined(_WIN32)
 #include <windows.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #endif
 
 #include "core/log.h"
@@ -34,12 +35,20 @@ struct OsNotify {
     SDL_AudioStream *sound;
     bool has_audio;
     OsNotifyAction pending_action;
+    OsNotifyTarget last_target;
+    OsNotifyTarget clicked_target;
+    bool has_clicked_target;
     OsNotifyWakeFn wake_fn;
     void *wake_userdata;
     uint64_t last_banner_ms;
     uint32_t badge;
     PlatChild children[OS_NOTIFY_MAX_CHILDREN];  // macOS / Linux banner helpers.
     bool has_win_icon;                            // Windows banner icon is shown.
+#if defined(_WIN32)
+    WNDPROC prev_wndproc;
+    HWND hooked_hwnd;
+    HICON badge_icon;
+#endif
 };
 
 // ===========================================================================
@@ -73,6 +82,121 @@ static void os_notify_spawn(OsNotify *n, const char *const argv[]) {
 // ===========================================================================
 
 #if defined(_WIN32)
+#define OS_NOTIFY_WIN_CALLBACK_MSG (WM_APP + 0x41u)
+
+static OsNotify *g_win_notify = NULL;
+
+static LRESULT CALLBACK os_notify_win_subclass_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    OsNotify *n = g_win_notify;
+    if (msg == OS_NOTIFY_WIN_CALLBACK_MSG && n != NULL &&
+        (lparam == NIN_BALLOONUSERCLICK || lparam == WM_LBUTTONUP)) {
+        if (n->last_target.channel_id != 0) {
+            os_notify_on_target_clicked(n, n->last_target);
+        } else {
+            n->pending_action = OS_NOTIFY_ACTION_SHOW;
+            if (n->wake_fn != NULL) {
+                n->wake_fn(n->wake_userdata);
+            }
+        }
+        return 0;
+    }
+    if (n != NULL && n->prev_wndproc != NULL) {
+        return CallWindowProcW(n->prev_wndproc, hwnd, msg, wparam, lparam);
+    }
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static void os_notify_win_install_hook(OsNotify *n, HWND hwnd) {
+    if (n->hooked_hwnd != NULL || hwnd == NULL) {
+        return;
+    }
+    g_win_notify = n;
+    n->prev_wndproc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)os_notify_win_subclass_proc);
+    n->hooked_hwnd = hwnd;
+}
+
+static void os_notify_win_remove_hook(OsNotify *n) {
+    if (n->hooked_hwnd != NULL && n->prev_wndproc != NULL) {
+        SetWindowLongPtrW(n->hooked_hwnd, GWLP_WNDPROC, (LONG_PTR)n->prev_wndproc);
+    }
+    if (g_win_notify == n) {
+        g_win_notify = NULL;
+    }
+    n->hooked_hwnd = NULL;
+    n->prev_wndproc = NULL;
+}
+
+// Draws a 16x16 taskbar overlay badge icon with a red circle and unread dot/number.
+static HICON os_notify_win_make_badge_icon(uint32_t count) {
+    if (count == 0) {
+        return NULL;
+    }
+    BITMAPV5HEADER bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.bV5Size = sizeof(bi);
+    bi.bV5Width = 16;
+    bi.bV5Height = -16;
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask = 0x00FF0000u;
+    bi.bV5GreenMask = 0x0000FF00u;
+    bi.bV5BlueMask = 0x000000FFu;
+    bi.bV5AlphaMask = 0xFF000000u;
+    void *bits = NULL;
+    HDC hdc = GetDC(NULL);
+    HBITMAP color_bmp = CreateDIBSection(hdc, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    ReleaseDC(NULL, hdc);
+    if (color_bmp == NULL || bits == NULL) {
+        return NULL;
+    }
+    uint32_t *px = (uint32_t *)bits;
+    for (int y = 0; y < 16; y++) {
+        for (int x = 0; x < 16; x++) {
+            float dx = (float)x - 7.5f;
+            float dy = (float)y - 7.5f;
+            float r = sqrtf(dx * dx + dy * dy);
+            px[y * 16 + x] = (r <= 7.0f) ? 0xFFE03E3Eu : 0x00000000u;
+        }
+    }
+    HBITMAP mask_bmp = CreateBitmap(16, 16, 1, 1, NULL);
+    ICONINFO ii;
+    memset(&ii, 0, sizeof(ii));
+    ii.fIcon = TRUE;
+    ii.hbmMask = mask_bmp;
+    ii.hbmColor = color_bmp;
+    HICON icon = CreateIconIndirect(&ii);
+    DeleteObject(color_bmp);
+    DeleteObject(mask_bmp);
+    return icon;
+}
+
+static void os_notify_win_taskbar_badge(OsNotify *n, uint32_t count) {
+    SDL_PropertiesID props = (n->window != NULL) ? SDL_GetWindowProperties(n->window) : 0;
+    HWND hwnd = (HWND)SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+    if (hwnd == NULL) {
+        return;
+    }
+    ITaskbarList3 *tb = NULL;
+    HRESULT hr = CoCreateInstance(&CLSID_TaskbarList, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskbarList3, (void **)&tb);
+    if (FAILED(hr) || tb == NULL) {
+        return;
+    }
+    if (n->badge_icon != NULL) {
+        DestroyIcon(n->badge_icon);
+        n->badge_icon = NULL;
+    }
+    n->badge_icon = os_notify_win_make_badge_icon(count);
+    wchar_t desc[32];
+    if (count > 0) {
+        swprintf(desc, 32, L"%u unread", (unsigned)((count > 999u) ? 999u : count));
+    } else {
+        desc[0] = L'\0';
+    }
+    tb->lpVtbl->SetOverlayIcon(tb, hwnd, n->badge_icon, desc);
+    tb->lpVtbl->Release(tb);
+}
+
 // UTF-8 -> UTF-16 into a fixed field, cut to fit without splitting a
 // surrogate pair. The input is already cleaned (valid UTF-8, no controls).
 static void os_notify_widen(const char *utf8, wchar_t *out, int cap) {
@@ -103,9 +227,13 @@ static bool os_notify_win_icon(OsNotify *n, DWORD message, NOTIFYICONDATAW *nid)
 }
 
 static void os_notify_win_banner(OsNotify *n, const char *title, const char *body) {
+    SDL_PropertiesID props = (n->window != NULL) ? SDL_GetWindowProperties(n->window) : 0;
+    HWND hwnd = (HWND)SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+    os_notify_win_install_hook(n, hwnd);
     NOTIFYICONDATAW nid;
     memset(&nid, 0, sizeof(nid));
-    nid.uFlags = NIF_INFO | NIF_ICON | NIF_TIP;
+    nid.uFlags = NIF_INFO | NIF_ICON | NIF_TIP | NIF_MESSAGE;
+    nid.uCallbackMessage = OS_NOTIFY_WIN_CALLBACK_MSG;
     // The executable's own icon (resource 1) when it has one.
     nid.hIcon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1));
     if (nid.hIcon == NULL) {
@@ -150,10 +278,11 @@ static void os_notify_show_banner(OsNotify *n, const char *title, const char *bo
 #endif
 }
 
-void os_notify_banner(OsNotify *notify, StrSlice title, StrSlice body) {
+void os_notify_banner_for(OsNotify *notify, StrSlice title, StrSlice body, OsNotifyTarget target) {
     if (notify == NULL) {
         return;
     }
+    notify->last_target = target;
     uint64_t now = SDL_GetTicks();
     if (notify->last_banner_ms != 0 && now - notify->last_banner_ms < OS_NOTIFY_MIN_GAP_MS) {
         return;
@@ -167,6 +296,34 @@ void os_notify_banner(OsNotify *notify, StrSlice title, StrSlice body) {
         snprintf(clean_title, sizeof(clean_title), "Clack");
     }
     os_notify_show_banner(notify, clean_title, clean_body);
+}
+
+void os_notify_banner(OsNotify *notify, StrSlice title, StrSlice body) {
+    os_notify_banner_for(notify, title, body, (OsNotifyTarget){0});
+}
+
+void os_notify_on_target_clicked(OsNotify *notify, OsNotifyTarget target) {
+    if (notify == NULL || target.channel_id == 0) {
+        return;
+    }
+    notify->clicked_target = target;
+    notify->has_clicked_target = true;
+    notify->pending_action = OS_NOTIFY_ACTION_OPEN_TARGET;
+    if (notify->wake_fn != NULL) {
+        notify->wake_fn(notify->wake_userdata);
+    }
+}
+
+bool os_notify_take_target(OsNotify *notify, OsNotifyTarget *out_target) {
+    if (notify == NULL || !notify->has_clicked_target) {
+        return false;
+    }
+    if (out_target != NULL) {
+        *out_target = notify->clicked_target;
+    }
+    notify->has_clicked_target = false;
+    notify->clicked_target = (OsNotifyTarget){0};
+    return true;
 }
 
 // ===========================================================================
@@ -260,6 +417,8 @@ void os_notify_set_badge(OsNotify *notify, uint32_t count) {
     snprintf(label, sizeof(label), "%u", (unsigned)((count > 999u) ? 999u : count));
 #if defined(__APPLE__)
     os_notify_dock_badge((count > 0) ? label : NULL);
+#elif defined(_WIN32)
+    os_notify_win_taskbar_badge(notify, count);
 #endif
     if (notify->tray != NULL) {
         char tip[48];
@@ -403,6 +562,11 @@ void os_notify_destroy(OsNotify **notify) {
     }
 #if defined(_WIN32)
     os_notify_win_remove_icon(n);
+    os_notify_win_remove_hook(n);
+    if (n->badge_icon != NULL) {
+        DestroyIcon(n->badge_icon);
+        n->badge_icon = NULL;
+    }
 #endif
     os_notify_reap(n);
     free(n);

@@ -50,6 +50,8 @@ typedef enum {
     RICH_STYLE_QUOTE       = 1u << 5,
     RICH_STYLE_LIST_ITEM   = 1u << 6,
     RICH_STYLE_LINK        = 1u << 7,
+    RICH_STYLE_MENTION     = 1u << 8,   // Part 20: @user / @here / @channel highlight.
+    RICH_STYLE_CHANNEL_LINK = 1u << 9,  // Part 20: clickable #channel jump link.
 } RichStyleFlags;
 
 typedef struct {

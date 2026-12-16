@@ -35,4 +35,14 @@ void captions_clear(CaptionBuffer *buf);
 ErrCode captions_push(CaptionBuffer *buf, StrSlice speaker, StrSlice text, int64_t now_ms);
 void captions_prune(CaptionBuffer *buf, int64_t now_ms);
 
+// Part 20: opt-in on-device whisper-cli subprocess runner (uses plat_spawn
+// with an explicit argv array; never invokes a shell). Transcribes a local
+// 16-bit mono PCM buffer or WAV file strictly on-device.
+#define CAPTIONS_MAX_PCM_SAMPLES (48000u * 30u)  // At most 30 seconds per clip.
+
+ErrCode captions_transcribe_wav_file(const char *whisper_bin, const char *model_path, const char *wav_path,
+                                     char *out_text, size_t out_cap);
+ErrCode captions_transcribe_pcm_s16(const char *whisper_bin, const char *model_path, const int16_t *pcm,
+                                    size_t sample_count, uint32_t sample_rate, char *out_text, size_t out_cap);
+
 #endif

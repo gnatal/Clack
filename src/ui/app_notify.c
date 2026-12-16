@@ -265,11 +265,29 @@ static void app_notify_alert(AppState *state, const AppIncoming *msg, const Noti
     } else {
         snprintf(body, sizeof(body), "New message");
     }
-    os_notify_banner(state->notify.os, str_from_cstr(title), str_from_cstr(body));
+    OsNotifyTarget target = {.channel_id = msg->channel->id, .message_id = msg->message_id};
+    os_notify_banner_for(state->notify.os, str_from_cstr(title), str_from_cstr(body), target);
     os_notify_attention(state->notify.os);
     if (decision->should_sound) {
         os_notify_sound(state->notify.os);
     }
+}
+
+static bool app_notify_is_reply_to_self(const AppState *state, uint64_t parent_id) {
+    if (parent_id == 0 || state->self_user_id == 0) {
+        return false;
+    }
+    int64_t row = mw_find(&state->window, parent_id);
+    if (row >= 0 && state->window.items[row].author_id == state->self_user_id) {
+        return true;
+    }
+    if (state->thread.is_open && state->thread.root_id == parent_id) {
+        int64_t trow = mw_find(&state->thread.window, parent_id);
+        if (trow >= 0 && state->thread.window.items[trow].author_id == state->self_user_id) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static NotifyInput app_notify_input(const AppState *state, const AppIncoming *msg, uint32_t hits, bool is_keyword) {
@@ -296,17 +314,24 @@ void app_notify_on_message(AppState *state, const AppIncoming *msg) {
     }
     uint32_t hits = (msg->body.len > 0) ? app_notify_hits(state, msg->body) : 0u;
     bool is_keyword = msg->body.len > 0 && keyword_list_matches(&state->notify.keywords, msg->body);
+    bool is_thread_reply = app_notify_is_reply_to_self(state, msg->parent_id);
     NotifyInput in = app_notify_input(state, msg, hits, is_keyword);
     NotifyDecision decision = notify_decide(&in);
     // Read elsewhere already (another device moved the cursor past it).
     bool is_read = msg->message_id <= msg->channel->last_read_id || in.is_viewing;
     bool is_mention = hits != MENTION_HIT_NONE || is_keyword;
-    if (decision.counts_as_mention && is_mention) {
+    if ((decision.counts_as_mention && is_mention) || (!msg->channel->is_muted && is_thread_reply)) {
+        AppActivityKind kind = APP_ACTIVITY_REPLY;
+        if (hits != MENTION_HIT_NONE) {
+            kind = APP_ACTIVITY_MENTION;
+        } else if (is_keyword) {
+            kind = APP_ACTIVITY_KEYWORD;
+        }
         AppActivityItem item = {
             .message_id = msg->message_id,
             .channel_id = msg->channel->id,
             .author_id = msg->author_id,
-            .kind = (hits != MENTION_HIT_NONE) ? APP_ACTIVITY_MENTION : APP_ACTIVITY_KEYWORD,
+            .kind = kind,
             .at_ms = msg->sent_at_ms,
             .is_read = is_read,
         };
@@ -318,6 +343,46 @@ void app_notify_on_message(AppState *state, const AppIncoming *msg) {
     }
     if (decision.should_alert) {
         app_notify_alert(state, msg, &decision);
+    }
+    state->needs_redraw = true;
+}
+
+void app_notify_on_reaction(AppState *state, uint64_t channel_id, uint64_t message_id, uint64_t actor_id,
+                            StrSlice emoji) {
+    if (state == NULL || state->notify.activity == NULL || actor_id == 0 || actor_id == state->self_user_id ||
+        message_id == 0 || emoji.len == 0) {
+        return;
+    }
+    DirChannel *channel = dir_find_channel(&state->dir, channel_id);
+    if (channel == NULL || channel->is_muted) {
+        return;
+    }
+    // Only record reactions directed at our own messages.
+    bool is_own_msg = false;
+    int64_t row = mw_find(&state->window, message_id);
+    if (row >= 0 && state->window.items[row].author_id == state->self_user_id) {
+        is_own_msg = true;
+    } else if (state->thread.is_open && state->thread.channel_id == channel_id) {
+        int64_t trow = mw_find(&state->thread.window, message_id);
+        if (trow >= 0 && state->thread.window.items[trow].author_id == state->self_user_id) {
+            is_own_msg = true;
+        }
+    }
+    if (!is_own_msg) {
+        return;
+    }
+    AppActivityItem item = {
+        .message_id = message_id,
+        .channel_id = channel_id,
+        .author_id = actor_id,
+        .kind = APP_ACTIVITY_REACTION,
+        .at_ms = app_notify_wall_ms(),
+        .is_read = app_notify_is_viewing(state, channel),
+    };
+    snprintf(item.preview, sizeof(item.preview), "Reacted %.*s", (int)emoji.len, emoji.ptr);
+    app_activity_push(state, &item);
+    if (!item.is_read && channel->dm_peer_id == 0) {
+        channel->mention_count++;
     }
     state->needs_redraw = true;
 }

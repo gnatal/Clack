@@ -199,11 +199,70 @@ ErrCode sidebar_set_starred(SidebarLayout *layout, uint64_t channel_id, bool is_
     return ERR_OK;
 }
 
+static void sidebar_custom_remove(SidebarLayout *layout, uint64_t channel_id) {
+    for (uint32_t i = 0; i < layout->custom_order_count; i++) {
+        if (layout->custom_order[i] == channel_id) {
+            memmove(&layout->custom_order[i], &layout->custom_order[i + 1u],
+                    (layout->custom_order_count - i - 1u) * sizeof(uint64_t));
+            layout->custom_order_count--;
+            return;
+        }
+    }
+}
+
+ErrCode sidebar_channel_reorder(SidebarLayout *layout, uint64_t dragged_id, uint64_t target_id) {
+    if (layout == NULL || dragged_id == 0 || target_id == 0 || dragged_id == target_id) {
+        return ERR_INVALID_ARG;
+    }
+    // Move dragged channel into target's section (or starred state).
+    bool target_starred = sidebar_is_starred(layout, target_id);
+    if (target_starred != sidebar_is_starred(layout, dragged_id)) {
+        ErrCode err = sidebar_set_starred(layout, dragged_id, target_starred);
+        if (err != ERR_OK) {
+            return err;
+        }
+    }
+    uint32_t target_sec = sidebar_section_of(layout, target_id);
+    if (target_sec != sidebar_section_of(layout, dragged_id)) {
+        ErrCode err = sidebar_assign(layout, dragged_id, target_sec);
+        if (err != ERR_OK) {
+            return err;
+        }
+    }
+    sidebar_custom_remove(layout, dragged_id);
+    // Ensure target_id is in custom_order.
+    uint32_t pos = layout->custom_order_count;
+    for (uint32_t i = 0; i < layout->custom_order_count; i++) {
+        if (layout->custom_order[i] == target_id) {
+            pos = i;
+            break;
+        }
+    }
+    if (pos == layout->custom_order_count) {
+        if (layout->custom_order_count + 2u > SIDEBAR_MAX_ASSIGNMENTS) {
+            return ERR_LIMIT_REACHED;
+        }
+        layout->custom_order[layout->custom_order_count++] = dragged_id;
+        layout->custom_order[layout->custom_order_count++] = target_id;
+    } else {
+        if (layout->custom_order_count + 1u > SIDEBAR_MAX_ASSIGNMENTS) {
+            return ERR_LIMIT_REACHED;
+        }
+        memmove(&layout->custom_order[pos + 1u], &layout->custom_order[pos],
+                (layout->custom_order_count - pos) * sizeof(uint64_t));
+        layout->custom_order[pos] = dragged_id;
+        layout->custom_order_count++;
+    }
+    layout->sort = SIDEBAR_SORT_CUSTOM;
+    return ERR_OK;
+}
+
 void sidebar_forget_channel(SidebarLayout *layout, uint64_t channel_id) {
     if (layout == NULL) {
         return;
     }
     (void)sidebar_set_starred(layout, channel_id, false);
+    sidebar_custom_remove(layout, channel_id);
     int32_t i = sidebar_assignment_index(layout, channel_id);
     if (i >= 0) {
         sidebar_unassign_at(layout, i);
@@ -247,6 +306,12 @@ ErrCode sidebar_encode(const SidebarLayout *layout, uint8_t *out, size_t cap, si
     for (uint32_t i = 0; i < layout->starred_count; i++) {
         crdt_put_u64(&w, layout->starred[i]);
     }
+    if (layout->custom_order_count > 0) {
+        crdt_put_u16(&w, (uint16_t)layout->custom_order_count);
+        for (uint32_t i = 0; i < layout->custom_order_count; i++) {
+            crdt_put_u64(&w, layout->custom_order[i]);
+        }
+    }
     if (!w.is_ok) {
         return ERR_BUFFER_TOO_SMALL;
     }
@@ -258,7 +323,7 @@ static bool sidebar_decode_header(CrdtReader *r, SidebarLayout *l) {
     uint8_t version = crdt_get_u8(r);
     uint8_t flags = crdt_get_u8(r);
     uint8_t sort = crdt_get_u8(r);
-    if (version != SIDEBAR_BLOB_VERSION || (flags & ~SIDEBAR_FLAG_MASK) != 0 || sort > SIDEBAR_SORT_RECENT) {
+    if (version != SIDEBAR_BLOB_VERSION || (flags & ~SIDEBAR_FLAG_MASK) != 0 || sort > SIDEBAR_SORT_CUSTOM) {
         return false;
     }
     l->is_unreads_only = (flags & SIDEBAR_FLAG_UNREADS_ONLY) != 0;
@@ -313,6 +378,19 @@ static bool sidebar_decode_lists(CrdtReader *r, SidebarLayout *l) {
             return false;
         }
     }
+    if (r->is_ok && r->pos < r->data.len) {
+        uint16_t custom_n = crdt_get_u16(r);
+        if (custom_n > SIDEBAR_MAX_ASSIGNMENTS) {
+            return false;
+        }
+        for (uint16_t i = 0; i < custom_n && r->is_ok; i++) {
+            uint64_t ch_id = crdt_get_u64(r);
+            if (ch_id == 0) {
+                return false;
+            }
+            l->custom_order[l->custom_order_count++] = ch_id;
+        }
+    }
     return crdt_reader_done(r);
 }
 
@@ -352,9 +430,24 @@ static int sidebar_compare_labels(StrSlice a, StrSlice b) {
     return (a.len < b.len) ? -1 : (int)(a.len > b.len);
 }
 
+static uint32_t sidebar_custom_rank(const SidebarLayout *layout, uint64_t channel_id) {
+    for (uint32_t i = 0; i < layout->custom_order_count; i++) {
+        if (layout->custom_order[i] == channel_id) {
+            return i;
+        }
+    }
+    return UINT32_MAX;
+}
+
 // Whether infos[a] sorts after infos[b].
 static bool sidebar_after(const SidebarLayout *layout, const SidebarChannelInfo *a, const SidebarChannelInfo *b) {
-    if (layout->sort == SIDEBAR_SORT_RECENT && a->last_activity_ms != b->last_activity_ms) {
+    if (layout->sort == SIDEBAR_SORT_CUSTOM) {
+        uint32_t ra = sidebar_custom_rank(layout, a->id);
+        uint32_t rb = sidebar_custom_rank(layout, b->id);
+        if (ra != rb) {
+            return ra > rb;
+        }
+    } else if (layout->sort == SIDEBAR_SORT_RECENT && a->last_activity_ms != b->last_activity_ms) {
         return a->last_activity_ms < b->last_activity_ms;
     }
     return sidebar_compare_labels(a->label, b->label) > 0;
