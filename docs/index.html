@@ -736,36 +736,241 @@
         </p>
 
         <figure class="shot shot--inline">
-          <a href="assets/diagrams/architecture.svg">
-            <img src="assets/diagrams/architecture.svg" width="1640" height="1070" loading="lazy"
+          <a href="assets/diagrams/architecture.png">
+            <img src="assets/diagrams/architecture.png" width="1640" height="1070" loading="lazy"
                  alt="Architecture diagram: the desktop client's UI thread, network thread and workers, the wire protocol, and the hub server.">
           </a>
           <figcaption>Architecture: the desktop client, the wire protocol and the hub server.</figcaption>
         </figure>
 
         <figure class="shot shot--inline">
-          <a href="assets/diagrams/message.svg">
-            <img src="assets/diagrams/message.svg" width="1640" height="1480" loading="lazy"
+          <a href="assets/diagrams/message.png">
+            <img src="assets/diagrams/message.png" width="1640" height="1480" loading="lazy"
                  alt="Message protocol diagram: TCP handshake, authentication, E2EE encryption, optimistic ACK, and zero-knowledge hub relay.">
           </a>
           <figcaption>Message protocol: TCP handshake, E2EE send, optimistic ACK, and zero-knowledge hub relay.</figcaption>
         </figure>
 
         <figure class="shot shot--inline">
-          <a href="assets/diagrams/stack.svg">
-            <img src="assets/diagrams/stack.svg" width="1600" height="1263" loading="lazy"
+          <a href="assets/diagrams/stack.png">
+            <img src="assets/diagrams/stack.png" width="1600" height="1263" loading="lazy"
                  alt="Technology stack diagram: the libraries Clack is built with, grouped by layer.">
           </a>
           <figcaption>The technology stack.</figcaption>
         </figure>
 
         <figure class="shot shot--inline">
-          <a href="assets/diagrams/database.svg">
-            <img src="assets/diagrams/database.svg" width="2072" height="1193" loading="lazy"
+          <a href="assets/diagrams/database.png">
+            <img src="assets/diagrams/database.png" width="2072" height="1193" loading="lazy"
                  alt="Database diagram: the hub's SQLite tables and the relationships between them.">
           </a>
           <figcaption>The hub's SQLite schema: tables and relationships.</figcaption>
         </figure>
+
+        <div class="diagram-group">
+          <h3>Protocol</h3>
+          <div class="diagram-grid">
+            <figure class="diagram">
+              <a href="assets/diagrams/protocol-layers.png">
+                <img src="assets/diagrams/protocol-layers.png" width="1280" height="569" loading="lazy" decoding="async"
+                     alt="One packet on the wire, and who can read each layer">
+              </a>
+              <figcaption>One packet on the wire, and who can read each layer.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/protocol-connection.png">
+                <img src="assets/diagrams/protocol-connection.png" width="1280" height="1176" loading="lazy" decoding="async"
+                     alt="Connecting: from a TCP connection to live messages">
+              </a>
+              <figcaption>From a TCP connection to live messages.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/protocol-versions.png">
+                <img src="assets/diagrams/protocol-versions.png" width="1280" height="906" loading="lazy" decoding="async"
+                     alt="How the protocol grew: v1 to v19">
+              </a>
+              <figcaption>How the protocol grew, v1 to v19.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/protocol-files.png">
+                <img src="assets/diagrams/protocol-files.png" width="1280" height="766" loading="lazy" decoding="async"
+                     alt="Sending a file: encrypted before it leaves the device">
+              </a>
+              <figcaption>Sending and fetching an encrypted file.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/protocol-calls.png">
+                <img src="assets/diagrams/protocol-calls.png" width="1280" height="650" loading="lazy" decoding="async"
+                     alt="Calls and huddles: signalling on the chat link, media over UDP">
+              </a>
+              <figcaption>Calls and huddles: signalling and media.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/protocol-federation.png">
+                <img src="assets/diagrams/protocol-federation.png" width="1280" height="636" loading="lazy" decoding="async"
+                     alt="Federation: channels shared between two hubs">
+              </a>
+              <figcaption>Channels shared between two hubs.</figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <div class="diagram-group">
+          <h3>End-to-end encryption</h3>
+          <div class="diagram-grid">
+            <figure class="diagram">
+              <a href="assets/diagrams/e2ee-keys.png">
+                <img src="assets/diagrams/e2ee-keys.png" width="1280" height="807" loading="lazy" decoding="async"
+                     alt="End-to-end encryption: every key and what it protects">
+              </a>
+              <figcaption>Every key and what it protects.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/e2ee-sender-keys.png">
+                <img src="assets/diagrams/e2ee-sender-keys.png" width="1280" height="812" loading="lazy" decoding="async"
+                     alt="Sender Keys: how channel messages are encrypted">
+              </a>
+              <figcaption>Sender Key chains, joins and departures.</figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <div class="diagram-group">
+          <h3>People and channels</h3>
+          <div class="diagram-grid">
+            <figure class="diagram">
+              <a href="assets/diagrams/auth-sign-in.png">
+                <img src="assets/diagrams/auth-sign-in.png" width="1280" height="744" loading="lazy" decoding="async"
+                     alt="Signing in: three methods, one answer">
+              </a>
+              <figcaption>Signing in with a token, a password or SSO.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/workspace-invites.png">
+                <img src="assets/diagrams/workspace-invites.png" width="1280" height="635" loading="lazy" decoding="async"
+                     alt="Workspace invites: from a code to a new account">
+              </a>
+              <figcaption>Invite codes, links and sign-up modes.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/channel-kinds.png">
+                <img src="assets/diagrams/channel-kinds.png" width="1280" height="611" loading="lazy" decoding="async"
+                     alt="Channel kinds: who sees them, how people get in">
+              </a>
+              <figcaption>Public, private, DM, group DM, shared and archived channels.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/channel-create.png">
+                <img src="assets/diagrams/channel-create.png" width="1280" height="748" loading="lazy" decoding="async"
+                     alt="Creating a channel">
+              </a>
+              <figcaption>Creating a channel.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/channel-add-people.png">
+                <img src="assets/diagrams/channel-add-people.png" width="1280" height="623" loading="lazy" decoding="async"
+                     alt="Adding people to a channel">
+              </a>
+              <figcaption>Invites, joins from the browser, and guest links.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/notifications.png">
+                <img src="assets/diagrams/notifications.png" width="1280" height="648" loading="lazy" decoding="async"
+                     alt="Notifications: decided on your device, never on the hub">
+              </a>
+              <figcaption>How a device decides to notify.</figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <div class="diagram-group">
+          <h3>Administration</h3>
+          <div class="diagram-grid">
+            <figure class="diagram">
+              <a href="assets/diagrams/admin-surfaces.png">
+                <img src="assets/diagrams/admin-surfaces.png" width="1280" height="728" loading="lazy" decoding="async"
+                     alt="Administration: four ways to run a workspace">
+              </a>
+              <figcaption>The Admin Console, the admin HTTP listener, the config file and the command line.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/admin-console.png">
+                <img src="assets/diagrams/admin-console.png" width="1280" height="624" loading="lazy" decoding="async"
+                     alt="The Admin Console: eight tabs and the requests behind them">
+              </a>
+              <figcaption>The Admin Console's eight tabs and their requests.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/admin-roles.png">
+                <img src="assets/diagrams/admin-roles.png" width="1280" height="704" loading="lazy" decoding="async"
+                     alt="Roles: who may do what">
+              </a>
+              <figcaption>What each role may do.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/admin-moderation.png">
+                <img src="assets/diagrams/admin-moderation.png" width="1280" height="704" loading="lazy" decoding="async"
+                     alt="Moderation: reporting a message the hub cannot read">
+              </a>
+              <figcaption>Reports and the five moderation actions.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/admin-audit-log.png">
+                <img src="assets/diagrams/admin-audit-log.png" width="1280" height="568" loading="lazy" decoding="async"
+                     alt="The audit log: a hash chain that shows tampering">
+              </a>
+              <figcaption>The hash-chained audit log.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/admin-retention.png">
+                <img src="assets/diagrams/admin-retention.png" width="1280" height="665" loading="lazy" decoding="async"
+                     alt="Retention: how old messages and unused files are removed">
+              </a>
+              <figcaption>Retention rules and cleanup runs.</figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <div class="diagram-group">
+          <h3>Storage, backup and export</h3>
+          <div class="diagram-grid">
+            <figure class="diagram">
+              <a href="assets/diagrams/storage-segment-log.png">
+                <img src="assets/diagrams/storage-segment-log.png" width="1280" height="540" loading="lazy" decoding="async"
+                     alt="The hub's message store: append-only segment logs">
+              </a>
+              <figcaption>The hub's append-only message store.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/storage-client.png">
+                <img src="assets/diagrams/storage-client.png" width="1280" height="474" loading="lazy" decoding="async"
+                     alt="On the device: an encrypted local cache">
+              </a>
+              <figcaption>The device's encrypted local cache and keychain.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/backup-server.png">
+                <img src="assets/diagrams/backup-server.png" width="1280" height="613" loading="lazy" decoding="async"
+                     alt="Backing up a hub: clack_server --backup">
+              </a>
+              <figcaption><code>clack_server --backup</code>, verifying and restoring.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/backup-keys.png">
+                <img src="assets/diagrams/backup-keys.png" width="1280" height="700" loading="lazy" decoding="async"
+                     alt="Your identity on a new device: recovery key or device linking">
+              </a>
+              <figcaption>Your identity on a new device, by recovery key or device linking.</figcaption>
+            </figure>
+            <figure class="diagram">
+              <a href="assets/diagrams/backup-export.png">
+                <img src="assets/diagrams/backup-export.png" width="1280" height="528" loading="lazy" decoding="async"
+                     alt="Exporting a workspace: a Slack-shaped ZIP that stays encrypted">
+              </a>
+              <figcaption>The Slack-shaped workspace export.</figcaption>
+            </figure>
+          </div>
+        </div>
       </div>
     </section>
 

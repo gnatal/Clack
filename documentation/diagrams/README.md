@@ -5,12 +5,20 @@ One idea per diagram. Each one is a plain SVG file: edit it directly.
 Colours mean the same thing in every diagram: blue is a person's device, green is the hub, purple is
 something stored, a key, or end-to-end encrypted, orange is the network, red is a refusal, and grey is a note.
 
-The GitHub Pages site serves its own copies of `architecture.svg`, `database.svg`, `message.svg` and
-`stack.svg`. After changing one of them, copy it to the site too:
+The GitHub Pages site shows every diagram as a PNG in `docs/assets/diagrams/`, rendered at twice its size
+and reduced to 256 colours. After changing a diagram, export its PNG again (macOS, with Chrome and ImageMagick):
 
 ```sh
-cd documentation/diagrams && cp architecture.svg database.svg message.svg stack.svg ../../docs/assets/diagrams/
+cd documentation/diagrams
+name=e2ee-keys  # the diagram you changed
+size=$(sed -n 's/.*<svg[^>]* width="\([0-9]*\)" height="\([0-9]*\)".*/\1,\2/p' "$name.svg" | head -1)
+png="$PWD/../../docs/assets/diagrams/$name.png"
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --hide-scrollbars \
+  --force-device-scale-factor=2 --window-size="$size" --screenshot="$png" "file://$PWD/$name.svg"
+magick "$png" -strip +dither -colors 256 -define png:compression-level=9 "PNG8:$png"
 ```
+
+A new diagram also needs a tile in the `#architecture` section of `docs/index.html`.
 
 ## Overview
 
