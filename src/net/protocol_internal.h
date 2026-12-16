@@ -97,4 +97,25 @@ bool proto_v17_decode_to_server(Reader *r, Packet *p);
 bool proto_v17_decode_to_client(Reader *r, Packet *p);
 void proto_v17_frame_header(const Packet *p, ProtoFrameHeader *hdr);
 
+// --- v19 hooks (protocol_v19.c, Part 21) ------------------------------------
+
+bool proto_v19_owns(PacketType type);
+bool proto_v19_is_encodable(const Packet *p);
+void proto_v19_write_body(Writer *w, const Packet *p);
+bool proto_v19_decode_to_server(Reader *r, Packet *p);
+bool proto_v19_decode_to_client(Reader *r, Packet *p);
+void proto_v19_frame_header(const Packet *p, ProtoFrameHeader *hdr);
+// Tails appended to older packets.
+bool proto_role_is_known(uint32_t role);
+bool proto_v19_channel_tail_is_valid(const Packet *p);
+void proto_v19_write_channel_tail(Writer *w, const Packet *p);
+bool proto_v19_read_channel_tail(Reader *r, Packet *p);
+bool proto_v19_workspace_tail_is_valid(const Packet *p);
+void proto_v19_write_workspace_tail(Writer *w, const Packet *p);
+bool proto_v19_read_workspace_tail(Reader *r, Packet *p);
+// AUTH method SSO: nonce and ID token.
+bool proto_v19_sso_auth_is_valid(const Packet *p);
+void proto_v19_write_sso_auth(Writer *w, const Packet *p);
+bool proto_v19_read_sso_auth(Reader *r, Packet *p);
+
 #endif

@@ -182,6 +182,9 @@ typedef enum {
     UI_HIT_ACCOUNT_ACTION,        // index = account_action_index(AccountAction, param).
     UI_HIT_CHANNEL_ACTION,        // Part 16: index = channel_action_index(ChannelAction, param).
     UI_HIT_USER_CARD,             // index = Directory user index: their profile card.
+    // Part 21.
+    UI_HIT_ADMIN_ACTION,          // index = admin_action_index(AdminAction, param).
+    UI_HIT_MSG_REPORT,            // index = feed row: report it to the admins.
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.

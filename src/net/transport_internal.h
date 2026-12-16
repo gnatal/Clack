@@ -123,6 +123,16 @@ void net_v15_event_release(NetEvent *evt);
 // Fills the v15 tail of a CHANNEL event (allocates the description).
 ErrCode net_v15_on_channel(const Packet *p, NetEvent *evt);
 
+// --- transport_v19.c (Part 21) ---
+ErrCode net_v19_on_packet(const Packet *p, NetEvent *evt);
+void net_v19_command_to_packet(const NetCommand *cmd, Packet *p);
+void net_v19_command_release(NetCommand *cmd);
+void net_v19_event_release(NetEvent *evt);
+void net_v19_fill_channel(const Packet *p, NetEvent *evt);
+// Copies the compliance policy and SSO descriptor, verifying the policy
+// signature against the pinned hub identity.
+void net_v19_fill_workspace(const Transport *t, const Packet *p, NetEvent *evt);
+
 // --- transfer.c ---
 void transfer_init(Transport *t);
 void transfer_free(Transport *t);  // Closes the data link, frees every job.

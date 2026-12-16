@@ -54,6 +54,8 @@ db = "/var/lib/clack/clack-server.db"
 blob_dir = "/var/lib/clack/blobs"
 segment_dir = "/var/lib/clack/segments"
 max_segment_bytes = 16777216
+# Part 21: where Admin Console exports are written (default "<db>-exports").
+#export_dir = "/var/lib/clack/exports"
 
 [limits]
 # Per-user storage quota for attachments, in bytes (100 MiB).
@@ -78,3 +80,30 @@ level = "info"
 #[federation]
 #label = "acme"
 #peers = "globex,203.0.113.7,7200,<their 64-hex identity key>,shared-eng"
+
+# Part 21: compliance mode. Either flag is announced to every client in the
+# hub-signed workspace policy and shows a permanent shield badge in every
+# channel header. legal_hold stops retention and keeps removed messages in
+# exports. See documentation/enterprise_self_hosting.md.
+#[compliance]
+#legal_hold = false
+#ekm = false
+
+# Part 21: OpenID Connect single sign-on. The hub never fetches keys: save
+# the provider's JWKS document to jwks_file (and refresh it when they rotate).
+#[sso]
+#enabled = true
+#issuer = "https://idp.example.com"
+#client_id = "clack"
+#authorize_url = "https://idp.example.com/oauth2/v1/authorize"
+#token_url = "https://idp.example.com/oauth2/v1/token"
+#jwks_file = "/etc/clack/idp-jwks.json"
+#allowed_domains = "example.com"
+#auto_provision = true
+#disable_passwords = false
+
+# Part 21: SCIM 2.0 provisioning on the [admin] listener. Generate with
+# `clack_server --scim-token`: give the token to the identity provider and
+# put only its hash here.
+#[scim]
+#token_hash = "<64 hex digits>"

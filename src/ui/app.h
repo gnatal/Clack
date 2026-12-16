@@ -30,6 +30,7 @@
 #include "net/translate.h"
 #include "net/unfurl.h"
 #include "ui/account_file.h"
+#include "ui/app_admin.h"
 #include "ui/app_channels.h"
 #include "ui/avatar_table.h"
 #include "ui/bookmarks.h"
@@ -148,6 +149,15 @@ typedef struct {
     // Part 15: admin-defined profile fields (labels, in order).
     uint8_t profile_field_count;
     char profile_fields[PROFILE_MAX_CUSTOM_FIELDS][PROFILE_MAX_FIELD_LABEL_BYTES + 1];
+    // Part 21 (v19). Any compliance flag, or a policy whose signature did not
+    // verify, shows the permanent shield badge in every channel header.
+    uint8_t compliance_flags;
+    bool is_policy_verified;
+    ProtoEmojiPolicy emoji_policy;
+    bool has_sso;
+    char sso_authorize_url[PROTO_MAX_SSO_URL_BYTES + 1];
+    char sso_token_url[PROTO_MAX_SSO_URL_BYTES + 1];
+    char sso_client_id[PROTO_MAX_SSO_CLIENT_ID_BYTES + 1];
 } AppWorkspaceInfo;
 
 typedef struct {
@@ -188,6 +198,8 @@ typedef enum {
     MODAL_QUICK_SWITCHER,    // Part 18: VS Code Command Palette-style Quick Switcher (Cmd+K).
     MODAL_SHORTCUTS,         // Part 18: Keyboard Shortcut Cheat Sheet (Cmd+/).
     MODAL_FILES_BROWSER,     // Part 18: Shared Files Browser filterable by kind.
+    MODAL_ADMIN,             // Part 21: the Admin Console (AppAdmin.tab says which page).
+    MODAL_REPORT,            // Part 21: report a message to the workspace admins.
 } ModalKind;
 
 // Tabs inside the Preferences / Settings dialog (Part 11, MODAL_PROFILE).
@@ -980,6 +992,8 @@ typedef struct AppState {
     AppSecurity sec;
     // Part 16: channels, group DMs, guests, sidebar layout, documents.
     AppChannels *chan;
+    // Part 21: Admin Console, report dialog (heap, app_admin.c).
+    AppAdmin *admin;
     // Part 18: Quick Switcher, Back/Forward nav history, Pop-Out windows, Files Browser, Clips & GIF.
     QsResults quick_switcher;
     NavHistory nav_history;
@@ -1611,6 +1625,27 @@ ErrCode app_docs_send(AppState *state, uint64_t doc_id, ProtoDocKind kind, ByteS
 // Canvas editor: pushes the editor's text as ops / refreshes it from the doc.
 void app_docs_canvas_commit(AppState *state);
 void app_docs_canvas_load_editor(AppState *state);
+
+// --- Part 21 (app_admin.c) ---
+ErrCode app_admin_init(AppState *state);
+void app_admin_shutdown(AppState *state);
+void app_admin_on_net_event(AppState *state, NetEvent *evt);
+void app_admin_on_disconnected(AppState *state);
+// Our role on this workspace (MEMBER until the hub says otherwise).
+ProtoRole app_self_role(const AppState *state);
+bool app_is_admin(const AppState *state);
+// Shown in every channel header: the workspace can recover content, or its
+// policy announcement did not verify. Never dismissible.
+bool app_compliance_badge_shown(const AppState *state);
+// May we post a top-level message (or a thread reply) here? Mirrors the
+// hub's check so the composer can say why before the hub refuses.
+bool app_may_post(const AppState *state, const DirChannel *channel, bool is_thread_reply);
+void app_admin_open(AppState *state);
+void app_admin_on_action(AppState *state, AdminAction action, uint32_t param);
+uint32_t app_admin_field_count(const AppState *state);
+void app_admin_submit(AppState *state);
+// "Report" on a feed row: opens MODAL_REPORT for that message.
+void app_report_open(AppState *state, uint32_t row);
 
 // @name / #channel autocomplete in the composer (app_notify.c).
 #define APP_MENTION_MAX_SUGGESTIONS 8u

@@ -203,6 +203,31 @@ bool auth_fed_verify(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES], const u
     return crypto_sign_verify_detached(signature, digest, sizeof(digest), identity) == 0;
 }
 
+// Part 21: the workspace compliance policy. Its own domain, so neither a
+// hello nor a federation signature can ever be replayed as a policy.
+static void policy_digest(const uint8_t *signed_bytes, size_t len, uint8_t out[32]) {
+    static const char DOMAIN[] = "clack-policy-sig-v1";
+    crypto_generichash_state state;
+    crypto_generichash_init(&state, NULL, 0, 32);
+    crypto_generichash_update(&state, (const uint8_t *)DOMAIN, sizeof(DOMAIN) - 1u);
+    crypto_generichash_update(&state, signed_bytes, len);
+    crypto_generichash_final(&state, out, 32);
+}
+
+void auth_policy_sign(const uint8_t secret[AUTH_IDENTITY_SECRET_BYTES], const uint8_t *signed_bytes, size_t len,
+                      uint8_t out_signature[AUTH_SIGNATURE_BYTES]) {
+    uint8_t digest[32];
+    policy_digest(signed_bytes, len, digest);
+    crypto_sign_detached(out_signature, NULL, digest, sizeof(digest), secret);
+}
+
+bool auth_policy_verify(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES], const uint8_t *signed_bytes, size_t len,
+                        const uint8_t signature[AUTH_SIGNATURE_BYTES]) {
+    uint8_t digest[32];
+    policy_digest(signed_bytes, len, digest);
+    return crypto_sign_verify_detached(signature, digest, sizeof(digest), identity) == 0;
+}
+
 void auth_identity_fingerprint(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES],
                                char out[AUTH_FINGERPRINT_CHARS]) {
     static const char HEX[] = "0123456789abcdef";

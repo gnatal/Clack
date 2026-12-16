@@ -47,6 +47,9 @@ const char *err_str(ErrCode code) {
     case ERR_REGISTRATION_CLOSED: return "this workspace is not accepting new accounts";
     case ERR_CONFIG:              return "invalid configuration";
     case ERR_ARCHIVED:            return "this channel is archived";
+    case ERR_ACCOUNT_DISABLED:    return "this account was deactivated by an admin";
+    case ERR_POSTING_RESTRICTED:  return "only channel managers can post here";
+    case ERR_INFO_BARRIER:        return "an information barrier prevents this";
     }
     return "unknown error";
 }

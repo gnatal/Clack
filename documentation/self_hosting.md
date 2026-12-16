@@ -124,7 +124,7 @@ With `[admin] enabled = true`, a small plain-HTTP listener (default `127.0.0.1:9
 - `GET /healthz`: `200` with a small JSON status when the database and segment log are healthy, otherwise `503`;
 - `GET /metrics`: Prometheus text format, including `clack_up`, `clack_connections_active`, `clack_users_online`, `clack_users_total`, `clack_messages_total`, `clack_blob_bytes`, `clack_tls_enabled`, `clack_registrations_total`, `clack_invites_redeemed_total`, `clack_auth_refusals_total`, `clack_tls_handshake_failures_total`, `clack_config_reloads_total` and a `clack_fanout_latency_seconds` histogram.
 
-The listener accepts only `GET` with a small request (anything else gets 405 or 431) and has a short timeout. It exposes no secrets or user names, but keep it on loopback or a private network anyway. In Docker it stays on the container's loopback, which is where the image's `HEALTHCHECK` calls it. Set `CLACK_ADMIN_BIND` to a private address to let Prometheus scrape it.
+The monitoring endpoints accept only `GET` with a small request (anything else gets 405 or 431), and the listener has a short timeout. With `[scim] token_hash` set it also serves SCIM 2.0 under `/scim/v2/` (bearer token required; see [enterprise_self_hosting.md](enterprise_self_hosting.md)). It exposes no secrets or user names, but keep it on loopback or a private network anyway. In Docker it stays on the container's loopback, which is where the image's `HEALTHCHECK` calls it. Set `CLACK_ADMIN_BIND` to a private address to let Prometheus scrape it.
 
 ---
 

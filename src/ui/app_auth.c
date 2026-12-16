@@ -617,9 +617,11 @@ static const char *app_auth_refusal_text(const AppState *state, ErrCode code) {
         case NET_AUTH_REGISTER: return "This account already has a password: sign in instead.";
         case NET_AUTH_RESET:    return "That reset code is wrong, used or expired. Ask for a new one.";
         case NET_AUTH_LOGIN:    return "Wrong user name or password.";
+        case NET_AUTH_SSO:      return "Single sign-on was refused: ask your workspace admin.";
         }
         return "Sign-in refused.";
     case ERR_SESSION_EXPIRED: return "Your session expired. Sign in again.";
+    case ERR_ACCOUNT_DISABLED: return "A workspace admin deactivated this account.";
     case ERR_NAME_TAKEN:      return "This name is already taken. Pick another, or sign in.";
     case ERR_RATE_LIMITED:    return "Too many attempts. Wait a few minutes, then try again.";
     case ERR_LIMIT_REACHED:   return "The server cannot take more accounts.";

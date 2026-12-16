@@ -42,6 +42,13 @@ static uint32_t hub_features(const Hub *hub) {
     if (hub->config.fed_peer_count > 0) {
         features |= PROTO_FEATURE_FEDERATION;  // Part 16: shared channels exist.
     }
+    features |= PROTO_FEATURE_ADMIN;  // Part 21: roles, the Admin Console, reports.
+    if (hub_sso_is_enabled(hub)) {
+        features |= PROTO_FEATURE_SSO;
+        if (hub->config.sso.disable_passwords) {
+            features |= PROTO_FEATURE_PASSWORDS_OFF;
+        }
+    }
     return features;
 }
 
@@ -56,6 +63,7 @@ void hub_send_workspace_info(Hub *hub, HubConn *conn) {
     for (uint32_t i = 0; i < hub->config.live.profile_field_count; i++) {
         info.data.workspace_info.profile_fields[i] = str_from_cstr(hub->config.live.profile_fields[i]);
     }
+    hub_fill_policy(hub, &info);  // Part 21: signed compliance policy, emoji policy, SSO.
     hub_send(conn, &info);
 }
 

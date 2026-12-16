@@ -568,6 +568,8 @@ static void chat_feed_more_menu(uint32_t index, bool is_own, bool is_pinned, boo
         if (is_own) {
             chat_feed_menu_item(CLAY_IDI(CHAT_FEED_EDIT_ID, index), "Edit", false);
             chat_feed_menu_item(CLAY_IDI(CHAT_FEED_DELETE_ID, index), "Delete", true);
+        } else {
+            chat_feed_menu_item(CLAY_IDI(CHAT_FEED_REPORT_ID, index), "Report message", true);  // Part 21.
         }
     }
 }

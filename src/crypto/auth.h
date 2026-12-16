@@ -105,6 +105,12 @@ void auth_fed_sign(const uint8_t secret[AUTH_IDENTITY_SECRET_BYTES], const uint8
                    uint8_t out_signature[AUTH_SIGNATURE_BYTES]);
 bool auth_fed_verify(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES], const uint8_t *signed_bytes, size_t len,
                      const uint8_t signature[AUTH_SIGNATURE_BYTES]);
+// Part 21: the workspace compliance policy (net/protocol.h,
+// proto_policy_signed_bytes), under its own signature domain.
+void auth_policy_sign(const uint8_t secret[AUTH_IDENTITY_SECRET_BYTES], const uint8_t *signed_bytes, size_t len,
+                      uint8_t out_signature[AUTH_SIGNATURE_BYTES]);
+bool auth_policy_verify(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES], const uint8_t *signed_bytes, size_t len,
+                        const uint8_t signature[AUTH_SIGNATURE_BYTES]);
 // Short human-comparable form of an identity key (first 16 bytes of its
 // BLAKE2b hash, in hex groups).
 void auth_identity_fingerprint(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES],

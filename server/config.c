@@ -51,6 +51,20 @@ typedef enum {
     SET_LOG_LEVEL,
     SET_FED_LABEL,
     SET_FED_PEERS,
+    // Part 21.
+    SET_LEGAL_HOLD,
+    SET_EKM,
+    SET_EXPORT_DIR,
+    SET_SSO_ENABLED,
+    SET_SSO_ISSUER,
+    SET_SSO_CLIENT_ID,
+    SET_SSO_AUTHORIZE_URL,
+    SET_SSO_TOKEN_URL,
+    SET_SSO_JWKS,
+    SET_SSO_DOMAINS,
+    SET_SSO_AUTO_PROVISION,
+    SET_SSO_DISABLE_PASSWORDS,
+    SET_SCIM_TOKEN_HASH,
     SET_COUNT,
 } SettingId;
 
@@ -64,6 +78,8 @@ typedef struct {
     const char *alias;    // Second flag name, or NULL
     const char *help;
 } Setting;
+
+_Static_assert(SET_COUNT <= 64, "TomlParser.seen_sections holds one bit per setting row");
 
 static const Setting SETTINGS[SET_COUNT] = {
     {SET_BIND, VALUE_STRING, "server", "bind", "CLACK_BIND", "--bind", NULL,
@@ -111,6 +127,32 @@ static const Setting SETTINGS[SET_COUNT] = {
      "This hub's label as federation peers know it ([a-z0-9-], 1..15)"},
     {SET_FED_PEERS, VALUE_STRING, "federation", "peers", "CLACK_FED_PEERS", "--fed-peers", NULL,
      "label,host,port,identity-hex,channel; ... (empty host: they dial us)"},
+    {SET_LEGAL_HOLD, VALUE_BOOL, "compliance", "legal_hold", "CLACK_LEGAL_HOLD", "--legal-hold", NULL,
+     "Legal hold / eDiscovery: nothing expires; clients show a shield badge"},
+    {SET_EKM, VALUE_BOOL, "compliance", "ekm", "CLACK_EKM", "--ekm", NULL,
+     "Announce Enterprise Key Management (org-held escrow key); clients show a shield badge"},
+    {SET_EXPORT_DIR, VALUE_STRING, "storage", "export_dir", "CLACK_EXPORT_DIR", "--export-dir", NULL,
+     "Where Admin Console exports are written (default <db>-exports)"},
+    {SET_SSO_ENABLED, VALUE_BOOL, "sso", "enabled", "CLACK_SSO_ENABLED", "--sso-enabled", NULL,
+     "OpenID Connect single sign-on (needs issuer, client_id, URLs, jwks)"},
+    {SET_SSO_ISSUER, VALUE_STRING, "sso", "issuer", "CLACK_SSO_ISSUER", "--sso-issuer", NULL,
+     "The identity provider's issuer (must equal the ID token's iss)"},
+    {SET_SSO_CLIENT_ID, VALUE_STRING, "sso", "client_id", "CLACK_SSO_CLIENT_ID", "--sso-client-id", NULL,
+     "This workspace's OIDC client id (a public client: no secret)"},
+    {SET_SSO_AUTHORIZE_URL, VALUE_STRING, "sso", "authorize_url", "CLACK_SSO_AUTHORIZE_URL", "--sso-authorize-url",
+     NULL, "Authorization endpoint (https)"},
+    {SET_SSO_TOKEN_URL, VALUE_STRING, "sso", "token_url", "CLACK_SSO_TOKEN_URL", "--sso-token-url", NULL,
+     "Token endpoint (https)"},
+    {SET_SSO_JWKS, VALUE_STRING, "sso", "jwks_file", "CLACK_SSO_JWKS_FILE", "--sso-jwks-file", NULL,
+     "The provider's JWKS saved to a file (re-read when it changes)"},
+    {SET_SSO_DOMAINS, VALUE_STRING, "sso", "allowed_domains", "CLACK_SSO_ALLOWED_DOMAINS", "--sso-allowed-domains",
+     NULL, "Comma list of e-mail domains that may sign in (empty: any verified e-mail)"},
+    {SET_SSO_AUTO_PROVISION, VALUE_BOOL, "sso", "auto_provision", "CLACK_SSO_AUTO_PROVISION",
+     "--sso-auto-provision", NULL, "Create an account on a first SSO sign-in (default false: use SCIM)"},
+    {SET_SSO_DISABLE_PASSWORDS, VALUE_BOOL, "sso", "disable_passwords", "CLACK_SSO_DISABLE_PASSWORDS",
+     "--sso-disable-passwords", NULL, "Refuse password sign-in and sign-up (SSO only)"},
+    {SET_SCIM_TOKEN_HASH, VALUE_STRING, "scim", "token_hash", "CLACK_SCIM_TOKEN_HASH", "--scim-token-hash", NULL,
+     "Hash of the SCIM bearer token (from --scim-token); enables /scim/v2 on the admin listener"},
 };
 
 // A parsed value, whatever its source. Strings are copied (bounded).
@@ -463,6 +505,100 @@ static bool config_store_fed_label(StrSlice text, ServerConfig *c) {
 // Storing a value
 // ===========================================================================
 
+// Part 21 ===================================================================
+
+static bool config_copy_bounded(StrSlice text, char *out, size_t cap) {
+    if (text.len >= cap || !config_text_is_clean(text)) {
+        return false;
+    }
+    memcpy(out, text.ptr, text.len);
+    out[text.len] = '\0';
+    return true;
+}
+
+static bool config_domain_is_valid(StrSlice d) {
+    if (d.len == 0 || d.len > HUB_MAX_SSO_DOMAIN_BYTES || d.ptr[0] == '.' || d.ptr[d.len - 1u] == '.') {
+        return false;
+    }
+    for (size_t i = 0; i < d.len; i++) {
+        char ch = d.ptr[i];
+        bool is_ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '.';
+        if (!is_ok) {
+            return false;  // Lowercase ASCII only: e-mail domains compare exactly.
+        }
+    }
+    return true;
+}
+
+static bool config_store_domains(StrSlice text, HubSsoConfig *sso) {
+    sso->allowed_domain_count = 0;
+    StrSlice rest = text;
+    while (rest.len > 0) {
+        StrSlice d = config_take_field(&rest, ',');
+        if (d.len == 0) {
+            continue;
+        }
+        if (sso->allowed_domain_count >= HUB_MAX_SSO_DOMAINS || !config_domain_is_valid(d)) {
+            return false;
+        }
+        char *slot = sso->allowed_domains[sso->allowed_domain_count++];
+        memcpy(slot, d.ptr, d.len);
+        slot[d.len] = '\0';
+    }
+    return true;
+}
+
+static bool config_store_scim_hash(StrSlice text, ServerConfig *c) {
+    if (text.len == 0) {
+        c->has_scim_token = false;
+        return true;
+    }
+    if (text.len != 2u * AUTH_SECRET_HASH_BYTES) {
+        return false;
+    }
+    for (size_t i = 0; i < AUTH_SECRET_HASH_BYTES; i++) {
+        int hi = config_hex_value(text.ptr[2u * i]);
+        int lo = config_hex_value(text.ptr[2u * i + 1u]);
+        if (hi < 0 || lo < 0) {
+            return false;
+        }
+        c->scim_token_hash[i] = (uint8_t)((hi << 4) | lo);
+    }
+    c->has_scim_token = true;
+    return true;
+}
+
+static bool config_store_part21_string(SettingId id, StrSlice s, ServerConfig *c) {
+    switch (id) {
+    case SET_EXPORT_DIR:        return config_copy_path(s, c->export_dir);
+    case SET_SSO_ISSUER:        return config_copy_bounded(s, c->sso.issuer, sizeof(c->sso.issuer));
+    case SET_SSO_CLIENT_ID:     return config_copy_bounded(s, c->sso.client_id, sizeof(c->sso.client_id));
+    case SET_SSO_AUTHORIZE_URL: return config_copy_bounded(s, c->sso.authorize_url, sizeof(c->sso.authorize_url));
+    case SET_SSO_TOKEN_URL:     return config_copy_bounded(s, c->sso.token_url, sizeof(c->sso.token_url));
+    case SET_SSO_JWKS:          return config_copy_path(s, c->sso.jwks_path);
+    case SET_SSO_DOMAINS:       return config_store_domains(s, &c->sso);
+    case SET_SCIM_TOKEN_HASH:   return config_store_scim_hash(s, c);
+    default:                    return false;
+    }
+}
+
+static void config_set_flag(uint8_t *flags, uint8_t bit, bool is_on) {
+    *flags = is_on ? (uint8_t)(*flags | bit) : (uint8_t)(*flags & (uint8_t)~bit);
+}
+
+static bool config_store_bool(SettingId id, bool b, ServerConfig *c) {
+    switch (id) {
+    case SET_MEMBER_INVITES:        c->live.allow_member_invites = b; return true;
+    case SET_ADMIN_ENABLED:         c->has_admin_listener = b; return true;
+    case SET_LEGAL_HOLD:            config_set_flag(&c->compliance_flags, PROTO_COMPLIANCE_LEGAL_HOLD, b); return true;
+    case SET_EKM:                   config_set_flag(&c->compliance_flags, PROTO_COMPLIANCE_EKM, b); return true;
+    case SET_SSO_ENABLED:           c->sso.is_enabled = b; return true;
+    case SET_SSO_AUTO_PROVISION:    c->sso.auto_provision = b; return true;
+    case SET_SSO_DISABLE_PASSWORDS: c->sso.disable_passwords = b; return true;
+    default:                        return false;
+    }
+}
+
 static bool config_store_string(SettingId id, StrSlice s, ServerConfig *c) {
     switch (id) {
     case SET_BIND: return config_copy_host(s, c->bind_host);
@@ -476,6 +612,14 @@ static bool config_store_string(SettingId id, StrSlice s, ServerConfig *c) {
     case SET_LOG_LEVEL: return config_parse_log_level(s, &c->log_level);
     case SET_FED_LABEL: return config_store_fed_label(s, c);
     case SET_FED_PEERS: return config_store_fed_peers(s, c);
+    case SET_EXPORT_DIR:
+    case SET_SSO_ISSUER:
+    case SET_SSO_CLIENT_ID:
+    case SET_SSO_AUTHORIZE_URL:
+    case SET_SSO_TOKEN_URL:
+    case SET_SSO_JWKS:
+    case SET_SSO_DOMAINS:
+    case SET_SCIM_TOKEN_HASH: return config_store_part21_string(id, s, c);
     case SET_WORKSPACE_NAME:
         if (!proto_workspace_name_is_valid(s)) {
             return false;
@@ -514,16 +658,7 @@ static bool config_store(const Setting *s, const ConfigValue *v, ServerConfig *c
     switch (v->type) {
     case VALUE_STRING: return config_store_string(s->id, str_make(v->text, v->len), c);
     case VALUE_INTEGER: return config_store_integer(s->id, v->integer, c);
-    case VALUE_BOOL:
-        if (s->id == SET_MEMBER_INVITES) {
-            c->live.allow_member_invites = v->boolean;
-            return true;
-        }
-        if (s->id == SET_ADMIN_ENABLED) {
-            c->has_admin_listener = v->boolean;
-            return true;
-        }
-        return false;
+    case VALUE_BOOL: return config_store_bool(s->id, v->boolean, c);
     case VALUE_STRING_ARRAY:
         if (s->id == SET_PROFILE_FIELDS) {
             return config_store_profile_fields(v, &c->live);
@@ -620,7 +755,7 @@ typedef struct {
     StrSlice rest;  // Unparsed remainder of the current line.
     uint32_t line_no;
     char section[CONFIG_MAX_KEY_BYTES + 1];
-    uint32_t seen_sections;  // Bit per distinct section name in SETTINGS order.
+    uint64_t seen_sections;  // Bit per distinct section name, by its first setting's row.
     bool seen_settings[SET_COUNT];
     char *error;
 } TomlParser;
@@ -765,8 +900,8 @@ static bool toml_parse_header(TomlParser *p, StrSlice s) {
     }
     s.ptr++;
     s.len--;
-    // Sections share a bit by their first setting's position (< 32 rows).
-    uint32_t bit = 1u << (uint32_t)index;
+    // Sections share a bit by their first setting's row (SET_COUNT <= 64).
+    uint64_t bit = (uint64_t)1u << (uint32_t)index;
     if ((p->seen_sections & bit) != 0 || !toml_at_line_end(s)) {
         toml_fail(p, "duplicate or malformed [section]");
         return false;
@@ -1015,6 +1150,11 @@ void server_config_to_hub(const ServerConfig *config, HubConfig *out) {
     memcpy(h.fed_label, config->fed_label, sizeof(h.fed_label));
     memcpy(h.fed_peers, config->fed_peers, sizeof(h.fed_peers));
     h.fed_peer_count = config->fed_peer_count;
+    h.compliance_flags = config->compliance_flags;
+    h.export_dir = (config->export_dir[0] != '\0') ? config->export_dir : NULL;
+    h.sso = config->sso;
+    h.has_scim_token = config->has_scim_token;
+    memcpy(h.scim_token_hash, config->scim_token_hash, sizeof(h.scim_token_hash));
     *out = h;
 }
 

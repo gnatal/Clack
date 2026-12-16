@@ -348,7 +348,9 @@ ErrCode hub_handle_scheduled_create(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }
-    if (hub_refuse_if_archived(hub, conn, ch) || !hub_take_token(hub, conn, channel_id)) {
+    if (hub_refuse_if_archived(hub, conn, ch) ||
+        hub_refuse_if_cannot_post(hub, conn, ch, p->data.scheduled_create.parent_id != 0) ||
+        !hub_take_token(hub, conn, channel_id)) {
         return ERR_OK;
     }
     int64_t now_wall = hub_wall_clock_ms();
@@ -467,6 +469,11 @@ static void hub_scheduled_deliver_one(Hub *hub, const SdbScheduledMeta *row, int
     if (hub_scheduled_validate_refs(hub, row->user_id, row->channel_id, row->parent_id, row->has_blob,
                                     row->blob_sha256, row->blob_size, &refs_ok, &ignored_err) != ERR_OK ||
         !refs_ok) {
+        return;
+    }
+    // Part 21: the channel may have become announcement-only (or the author
+    // banned) since the message was scheduled.
+    if (!hub_user_may_post(hub, user_idx, ch_idx, row->parent_id != 0)) {
         return;
     }
     uint64_t next_id = hub->next_message_id + 1u;

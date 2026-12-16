@@ -31,6 +31,7 @@ typedef enum {
     STORE_CMD_SAVE_SESSION,
     STORE_CMD_LOAD_PAGE,
     STORE_CMD_UPSERT_EMOTE,
+    STORE_CMD_DELETE_EMOTE,  // Part 21: data.emote.id only.
     STORE_CMD_APPLY_REACTION,
     STORE_CMD_SET_PROFILE,
     STORE_CMD_UPSERT_DM,
@@ -42,6 +43,7 @@ typedef enum {
     // Part 12.
     STORE_CMD_EDIT_MESSAGE,
     STORE_CMD_DELETE_MESSAGE,
+    STORE_CMD_MODERATE_MESSAGE,  // Part 21: an admin removed it (data.delete_msg.message_id).
     STORE_CMD_FOLLOW_THREAD,
     STORE_CMD_SAVE_DRAFT,
     STORE_CMD_OUTBOX_ENQUEUE,
@@ -508,6 +510,7 @@ static void store_command_release(StoreCommand *cmd) {
         cmd->data.scheduled_draft.draft = NULL;
         break;
     case STORE_CMD_DELETE_MESSAGE:
+    case STORE_CMD_MODERATE_MESSAGE:
     case STORE_CMD_FOLLOW_THREAD:
     case STORE_CMD_OUTBOX_REMOVE:
     case STORE_CMD_DELETE_CHANNEL:
@@ -519,6 +522,7 @@ static void store_command_release(StoreCommand *cmd) {
     case STORE_CMD_UPSERT_GROUP_DM:
     case STORE_CMD_SET_LAST_READ:
     case STORE_CMD_UPSERT_EMOTE:
+    case STORE_CMD_DELETE_EMOTE:
     case STORE_CMD_APPLY_REACTION:
     case STORE_CMD_SET_PIN:
     case STORE_CMD_CLEAR_PINS:
@@ -557,6 +561,20 @@ static ErrCode store_apply_message(Store *store, const StoreCommand *cmd) {
     return db_insert_message(store->db, &msg, store_wall_clock_ms(), &is_new);
 }
 
+// Part 21: the hub removed a message (moderation). Our copy is blanked like
+// an author's delete; the author id comes from our own row.
+static ErrCode store_apply_moderation(Store *store, uint64_t message_id) {
+    bool found = false;
+    uint64_t author_id = 0;
+    uint64_t parent_id = 0;
+    bool is_deleted = false;
+    ErrCode err = db_get_message_info(store->db, message_id, &found, &author_id, &parent_id, &is_deleted);
+    if (err != ERR_OK || !found || is_deleted || author_id == 0) {
+        return err;
+    }
+    return db_delete_message(store->db, message_id, author_id, NULL);
+}
+
 static ErrCode store_apply_emote(Store *store, const StoreCommand *cmd) {
     DbEmote emote = {
         .id = cmd->data.emote.id,
@@ -593,6 +611,7 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
     case STORE_CMD_SET_PEER_IDENTITY:
         return db_set_peer_identity(store->db, cmd->data.peer_id.peer);
     case STORE_CMD_UPSERT_EMOTE:   return store_apply_emote(store, cmd);
+    case STORE_CMD_DELETE_EMOTE:   return db_delete_emote(store->db, cmd->data.emote.id);
     case STORE_CMD_APPLY_REACTION:
         return db_apply_reaction(store->db, cmd->data.reaction.channel_id, cmd->data.reaction.message_id,
                                  cmd->data.reaction.user_id, str_from_cstr(cmd->data.reaction.name),
@@ -609,6 +628,8 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
     case STORE_CMD_DELETE_MESSAGE:
         return db_delete_message(store->db, cmd->data.delete_msg.message_id,
                                  cmd->data.delete_msg.author_id, NULL);
+    case STORE_CMD_MODERATE_MESSAGE:
+        return store_apply_moderation(store, cmd->data.delete_msg.message_id);
     case STORE_CMD_FOLLOW_THREAD:
         return db_follow_thread(store->db, cmd->data.follow_thread.channel_id,
                                 cmd->data.follow_thread.parent_id, cmd->data.follow_thread.follow);
@@ -1083,6 +1104,16 @@ ErrCode store_edit_message(Store *store, uint64_t message_id, uint64_t author_id
     return store_push(store, &cmd);
 }
 
+ErrCode store_moderate_message(Store *store, uint64_t message_id) {
+    if (store == NULL || message_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_MODERATE_MESSAGE;
+    cmd.data.delete_msg.message_id = message_id;
+    return store_push(store, &cmd);
+}
+
 ErrCode store_delete_message(Store *store, uint64_t message_id, uint64_t author_id) {
     if (store == NULL || message_id == 0 || author_id == 0) {
         return ERR_INVALID_ARG;
@@ -1276,6 +1307,16 @@ ErrCode store_upsert_emote(Store *store, const DbEmote *emote) {
     memcpy(cmd.data.emote.name, emote->name.ptr, emote->name.len);
     memcpy(cmd.data.emote.sha256, emote->sha256, ATTACH_SHA256_BYTES);
     cmd.data.emote.size = emote->size;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_delete_emote(Store *store, uint64_t emote_id) {
+    if (store == NULL || emote_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_DELETE_EMOTE;
+    cmd.data.emote.id = emote_id;
     return store_push(store, &cmd);
 }
 

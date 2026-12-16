@@ -455,6 +455,13 @@ static void client_on_event(Client *c, NetEvent *evt) {
     case NET_EVT_MEMBER:
     case NET_EVT_SEND_FAILED:
     case NET_EVT_TRANSFER_PROGRESS:
+    case NET_EVT_ADMIN_RESULT:
+    case NET_EVT_ADMIN_USER:
+    case NET_EVT_ADMIN_AUDIT:
+    case NET_EVT_ADMIN_REPORT:
+    case NET_EVT_ADMIN_STATS:
+    case NET_EVT_ADMIN_LIST_DONE:
+    case NET_EVT_MODERATION:
         break;
     }
 }

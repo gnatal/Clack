@@ -10,6 +10,10 @@
 //   RESET     the operator's one-time code is checked (and spent) here, the
 //             worker hashes the new password, then every older session of
 //             the account is revoked (v6).
+//   SSO       (v19) an OpenID Connect ID token, verified in hub_sso.c.
+//
+// Part 21: an account an admin deactivated is refused on every path
+// (ERR_ACCOUNT_DISABLED), and a hub in SSO-only mode refuses passwords.
 //
 // Sessions slide: a token used in the second half of its life is replaced
 // by a fresh one in WELCOME (the old one stops working).
@@ -211,6 +215,9 @@ static ErrCode hub_check_token(Hub *hub, StrSlice name, const uint8_t token[AUTH
     if (err == ERR_OK && (index < 0 || hub->users[index].id != claims.user_id)) {
         err = ERR_AUTH_FAILED;  // Someone else's token.
     }
+    if (err == ERR_OK && hub->users[index].is_banned) {
+        err = ERR_ACCOUNT_DISABLED;  // Part 21 (its sessions are gone too; belt and braces).
+    }
     SdbSession session = {0};
     bool found = false;
     if (err == ERR_OK) {
@@ -234,6 +241,9 @@ static ErrCode hub_check_token(Hub *hub, StrSlice name, const uint8_t token[AUTH
     }
     crypto_wipe(&claims, sizeof(claims));
     crypto_wipe(&session, sizeof(session));
+    if (err == ERR_ACCOUNT_DISABLED) {
+        return err;
+    }
     return (err == ERR_DB) ? ERR_AUTH_FAILED : err;
 }
 
@@ -367,6 +377,9 @@ static ErrCode hub_start_login(Hub *hub, HubConn *conn, const Packet *p) {
     if (link_now_ms() < hub->users[index].locked_until_ms) {
         return ERR_RATE_LIMITED;
     }
+    if (hub->users[index].is_banned) {
+        return ERR_ACCOUNT_DISABLED;
+    }
     return hub_submit_password_job(hub, conn, p, HUB_JOB_VERIFY_PASSWORD, hub->users[index].id);
 }
 
@@ -420,6 +433,9 @@ static ErrCode hub_start_reset(Hub *hub, HubConn *conn, const Packet *p) {
     if (link_now_ms() < hub->users[index].locked_until_ms) {
         return ERR_RATE_LIMITED;
     }
+    if (hub->users[index].is_banned) {
+        return ERR_ACCOUNT_DISABLED;
+    }
     uint8_t hash[AUTH_SECRET_HASH_BYTES];
     auth_reset_code_hash(str_make(p->data.auth.reset_code, RESET_CODE_CHARS), hash);
     bool matches = false;
@@ -441,9 +457,18 @@ ErrCode hub_handle_auth(Hub *hub, HubConn *conn, const Packet *p) {
         return hub_handle_data_auth(hub, conn, p);
     }
     ErrCode err = ERR_OK;
+    bool is_password = p->data.auth.method == PROTO_AUTH_LOGIN || p->data.auth.method == PROTO_AUTH_REGISTER ||
+                       p->data.auth.method == PROTO_AUTH_RESET;
+    if (is_password && hub_sso_is_enabled(hub) && hub->config.sso.disable_passwords) {
+        hub_refuse(hub, conn, ERR_FORBIDDEN);  // Part 21: SSO-only workspace.
+        return ERR_OK;
+    }
     switch (p->data.auth.method) {
     case PROTO_AUTH_TOKEN:
         err = hub_accept_token(hub, conn, p);
+        break;
+    case PROTO_AUTH_SSO:
+        err = hub_sso_start(hub, conn, p);
         break;
     case PROTO_AUTH_RESET:
         err = hub_start_reset(hub, conn, p);
@@ -518,6 +543,9 @@ static ErrCode hub_create_account(Hub *hub, const HubJob *job, int32_t *out_inde
     hub->users[*out_index].has_password = true;
     hub->users[*out_index].profile.revision = 1;
     hub->users[*out_index].global_id = hub_global_user_id(hub->identity.public_key, id);
+    if (grant.kind == PROTO_GUEST_NONE) {
+        hub_note_new_account(hub, *out_index);  // Part 21: a new hub's first account owns it.
+    }
     if (grant.kind != PROTO_GUEST_NONE) {
         hub_guest_join_granted(hub, *out_index, &grant);
         LOG_INFO("registered guest user id %llu", (unsigned long long)id);

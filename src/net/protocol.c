@@ -213,6 +213,9 @@ ErrCode proto_error_to_err(ProtoError code) {
     case PROTO_ERR_INVALID_INVITE: return ERR_INVALID_INVITE;
     case PROTO_ERR_REGISTRATION_CLOSED: return ERR_REGISTRATION_CLOSED;
     case PROTO_ERR_ARCHIVED:       return ERR_ARCHIVED;
+    case PROTO_ERR_ACCOUNT_DISABLED: return ERR_ACCOUNT_DISABLED;
+    case PROTO_ERR_POSTING_RESTRICTED: return ERR_POSTING_RESTRICTED;
+    case PROTO_ERR_INFO_BARRIER:   return ERR_INFO_BARRIER;
     }
     return ERR_MALFORMED_PACKET;
 }
@@ -239,12 +242,15 @@ ProtoError proto_error_from_err(ErrCode err) {
     case ERR_INVALID_INVITE: return PROTO_ERR_INVALID_INVITE;
     case ERR_REGISTRATION_CLOSED: return PROTO_ERR_REGISTRATION_CLOSED;
     case ERR_ARCHIVED:       return PROTO_ERR_ARCHIVED;
+    case ERR_ACCOUNT_DISABLED: return PROTO_ERR_ACCOUNT_DISABLED;
+    case ERR_POSTING_RESTRICTED: return PROTO_ERR_POSTING_RESTRICTED;
+    case ERR_INFO_BARRIER:   return PROTO_ERR_INFO_BARRIER;
     default:                 return PROTO_ERR_FORBIDDEN;
     }
 }
 
 static bool proto_error_is_known(uint8_t code) {
-    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_ARCHIVED;
+    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_INFO_BARRIER;
 }
 
 static bool proto_call_end_is_known(uint8_t reason) {
@@ -519,6 +525,17 @@ ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_pay
     case PACKET_HUDDLE_PARTICIPANTS:
         proto_v17_frame_header(packet, &hdr);
         break;
+    case PACKET_ADMIN:
+    case PACKET_REPORT_MESSAGE:
+    case PACKET_ADMIN_RESULT:
+    case PACKET_ADMIN_USER:
+    case PACKET_ADMIN_AUDIT:
+    case PACKET_ADMIN_REPORT:
+    case PACKET_ADMIN_STATS:
+    case PACKET_ADMIN_LIST_DONE:
+    case PACKET_MODERATION:
+        proto_v19_frame_header(packet, &hdr);
+        break;
     case PACKET_SCHEDULED_LIST:
     case PACKET_SCHEDULED_LIST_DONE:
     case PACKET_AUTH:
@@ -792,6 +809,8 @@ static bool proto_auth_is_encodable(const Packet *p) {
     case PROTO_AUTH_RESET:
         return p->data.auth.purpose == PROTO_AUTH_CHAT && password_is_valid(p->data.auth.password) &&
                reset_code_is_valid(str_make(p->data.auth.reset_code, RESET_CODE_CHARS));
+    case PROTO_AUTH_SSO:
+        return proto_v19_sso_auth_is_valid(p);
     }
     return false;
 }
@@ -826,7 +845,8 @@ static bool proto_profile_packet_is_encodable(const Packet *p) {
 // A named channel carries a valid name; a DM carries its two users, lower
 // id first (one canonical form, so the same pair always encodes alike).
 static bool proto_channel_is_encodable(const Packet *p) {
-    if (p->data.channel.channel_id == 0 || !proto_v15_channel_tail_is_valid(p)) {
+    if (p->data.channel.channel_id == 0 || !proto_v15_channel_tail_is_valid(p) ||
+        !proto_v19_channel_tail_is_valid(p)) {
         return false;
     }
     switch (p->data.channel.kind) {
@@ -932,7 +952,8 @@ static bool proto_workspace_packet_is_encodable(const Packet *p) {
                (!p->data.workspace_info.has_icon || (p->data.workspace_info.icon_size >= 1 &&
                                                      p->data.workspace_info.icon_size <= AVATAR_MAX_SOURCE_BYTES)) &&
                proto_profile_field_labels_are_valid(p->data.workspace_info.profile_field_count,
-                                                    p->data.workspace_info.profile_fields);
+                                                    p->data.workspace_info.profile_fields) &&
+               proto_v19_workspace_tail_is_valid(p);
     case PACKET_INVITE_LINK:
         return p->data.invite_link.invite_id != 0 && p->data.invite_link.max_uses <= PROTO_MAX_INVITE_USES &&
                p->data.invite_link.created_at_ms >= 0 && p->data.invite_link.expires_at_ms >= 0 &&
@@ -1016,7 +1037,8 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_USER:
         return p->data.user.user_id != 0 && p->data.user.global_id != 0 &&
                proto_user_packet_name_is_valid(p->data.user.is_remote, p->data.user.name) &&
-               (uint32_t)p->data.user.presence <= (uint32_t)PROTO_PRESENCE_DND;
+               (uint32_t)p->data.user.presence <= (uint32_t)PROTO_PRESENCE_DND &&
+               proto_role_is_known((uint32_t)p->data.user.role);
     case PACKET_CHANNEL:        return proto_channel_is_encodable(p);
     case PACKET_OPEN_DM:        return p->data.open_dm.user_id != 0;
     case PACKET_MEMBER:
@@ -1150,6 +1172,16 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_HUDDLE_KEY:
     case PACKET_HUDDLE_PARTICIPANTS:
         return proto_v17_is_encodable(p);
+    case PACKET_ADMIN:
+    case PACKET_REPORT_MESSAGE:
+    case PACKET_ADMIN_RESULT:
+    case PACKET_ADMIN_USER:
+    case PACKET_ADMIN_AUDIT:
+    case PACKET_ADMIN_REPORT:
+    case PACKET_ADMIN_STATS:
+    case PACKET_ADMIN_LIST_DONE:
+    case PACKET_MODERATION:
+        return proto_v19_is_encodable(p);
     }
     return false;
 }
@@ -1215,6 +1247,7 @@ static void proto_write_emoji_body(Writer *w, const Packet *p) {
         writer_name(w, p->data.emote.name);
         writer_bytes(w, p->data.emote.sha256, PROTO_SHA256_BYTES);
         writer_u64(w, p->data.emote.size);
+        writer_u8(w, p->data.emote.is_deleted ? 1u : 0u);  // v19.
         break;
     case PACKET_REACTION:
         writer_u64(w, p->data.reaction.channel_id);
@@ -1254,6 +1287,9 @@ static void proto_write_auth(Writer *w, const Packet *p) {
     case PROTO_AUTH_RESET:
         writer_short_text(w, p->data.auth.password);
         writer_bytes(w, (const uint8_t *)p->data.auth.reset_code, RESET_CODE_CHARS);
+        break;
+    case PROTO_AUTH_SSO:
+        proto_v19_write_sso_auth(w, p);
         break;
     }
 }
@@ -1314,6 +1350,7 @@ static void proto_write_channel(Writer *w, const Packet *p) {
         writer_name(w, p->data.channel.name);
     }
     proto_v15_write_channel_tail(w, p);  // GROUP_DM: the tail alone.
+    proto_v19_write_channel_tail(w, p);
 }
 
 static void proto_write_call_body(Writer *w, const Packet *p) {
@@ -1438,6 +1475,7 @@ static void proto_write_workspace_body(Writer *w, const Packet *p) {
         writer_u32(w, p->data.workspace_info.features);
         proto_write_profile_field_labels(w, p->data.workspace_info.profile_field_count,
                                          p->data.workspace_info.profile_fields);
+        proto_v19_write_workspace_tail(w, p);
         break;
     case PACKET_INVITE_LINK:
         writer_u64(w, p->data.invite_link.invite_id);
@@ -1592,6 +1630,7 @@ static void proto_write_body(Writer *w, const Packet *p) {
         writer_u8(w, proto_user_flags(p));
         writer_name(w, p->data.user.name);
         writer_u64(w, p->data.user.global_id);
+        writer_u8(w, (uint8_t)p->data.user.role);  // v19.
         break;
     case PACKET_CHANNEL:
         proto_write_channel(w, p);
@@ -1763,6 +1802,17 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_HUDDLE_PARTICIPANTS:
         proto_v17_write_body(w, p);
         break;
+    case PACKET_ADMIN:
+    case PACKET_REPORT_MESSAGE:
+    case PACKET_ADMIN_RESULT:
+    case PACKET_ADMIN_USER:
+    case PACKET_ADMIN_AUDIT:
+    case PACKET_ADMIN_REPORT:
+    case PACKET_ADMIN_STATS:
+    case PACKET_ADMIN_LIST_DONE:
+    case PACKET_MODERATION:
+        proto_v19_write_body(w, p);
+        break;
     }
 }
 
@@ -1907,8 +1957,8 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_HUDDLE_KEY;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_HUDDLE_PARTICIPANTS;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_REPORT_MESSAGE;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_MODERATION;
     // v13: TYPING, READ_CURSOR and BOOKMARK_SYNC are valid in both directions
     // (v14 adds the account packets, v15 SIDEBAR_SYNC and DOC_OP, v17 HUDDLE_STATE/KEY).
     if (type == (uint8_t)PACKET_TYPING || type == (uint8_t)PACKET_READ_CURSOR ||
@@ -2002,6 +2052,10 @@ static bool reader_auth(Reader *r, Packet *p) {
         }
         memcpy(p->data.auth.token, bytes, PROTO_TOKEN_BYTES);
         return true;
+    }
+    if (method == (uint8_t)PROTO_AUTH_SSO) {
+        p->data.auth.method = PROTO_AUTH_SSO;
+        return proto_v19_read_sso_auth(r, p);
     }
     // Passwords only open chat connections: data links reuse the token.
     bool is_password_method = method == (uint8_t)PROTO_AUTH_LOGIN || method == (uint8_t)PROTO_AUTH_REGISTER ||
@@ -2323,7 +2377,9 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
              p->data.backfill_all.max_messages <= PROTO_BACKFILL_MAX_MESSAGES;
         break;
     default:
-        if (proto_v17_owns(p->type)) {
+        if (proto_v19_owns(p->type)) {
+            ok = proto_v19_decode_to_server(r, p);
+        } else if (proto_v17_owns(p->type)) {
             ok = proto_v17_decode_to_server(r, p);
         } else if (proto_v15_owns(p->type)) {
             ok = proto_v15_decode_to_server(r, p);
@@ -2357,7 +2413,8 @@ static bool reader_workspace_info(Reader *r, Packet *p) {
     p->data.workspace_info.registration = (ProtoRegistration)registration;
     return reader_u32(r, &p->data.workspace_info.features) &&
            proto_read_profile_field_labels(r, &p->data.workspace_info.profile_field_count,
-                                           p->data.workspace_info.profile_fields);
+                                           p->data.workspace_info.profile_fields) &&
+           proto_v19_read_workspace_tail(r, p);
 }
 
 static bool reader_invite_link(Reader *r, Packet *p) {
@@ -2451,7 +2508,8 @@ static bool reader_emote(Reader *r, Packet *p) {
     return reader_id(r, &p->data.emote.emote_id) && reader_id(r, &p->data.emote.creator_id) &&
            reader_name(r, &p->data.emote.name) && emote_name_is_valid(p->data.emote.name) &&
            reader_sha(r, p->data.emote.sha256) && reader_u64(r, &p->data.emote.size) &&
-           p->data.emote.size >= 1 && p->data.emote.size <= EMOTE_MAX_BYTES;
+           p->data.emote.size >= 1 && p->data.emote.size <= EMOTE_MAX_BYTES &&
+           reader_bool(r, &p->data.emote.is_deleted);
 }
 
 static bool reader_reaction(Reader *r, Packet *p) {
@@ -2495,9 +2553,14 @@ static bool reader_user(Reader *r, Packet *p) {
     p->data.user.is_deactivated = (flags & (uint8_t)PROTO_USER_DEACTIVATED) != 0;
     p->data.user.is_guest = (flags & (uint8_t)PROTO_USER_GUEST) != 0;
     p->data.user.is_remote = (flags & (uint8_t)PROTO_USER_REMOTE) != 0;
-    return reader_name(r, &p->data.user.name) &&
-           proto_user_packet_name_is_valid(p->data.user.is_remote, p->data.user.name) &&
-           reader_id(r, &p->data.user.global_id);
+    uint8_t role = 0;
+    if (!reader_name(r, &p->data.user.name) ||
+        !proto_user_packet_name_is_valid(p->data.user.is_remote, p->data.user.name) ||
+        !reader_id(r, &p->data.user.global_id) || !reader_u8(r, &role) || !proto_role_is_known(role)) {
+        return false;
+    }
+    p->data.user.role = (ProtoRole)role;  // v19.
+    return true;
 }
 
 static bool reader_channel_head(Reader *r, Packet *p) {
@@ -2523,7 +2586,7 @@ static bool reader_channel_head(Reader *r, Packet *p) {
 }
 
 static bool reader_channel(Reader *r, Packet *p) {
-    return reader_channel_head(r, p) && proto_v15_read_channel_tail(r, p);
+    return reader_channel_head(r, p) && proto_v15_read_channel_tail(r, p) && proto_v19_read_channel_tail(r, p);
 }
 
 static bool reader_call_to_client(Reader *r, Packet *p) {
@@ -2775,7 +2838,9 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
               (p->data.backfill_done.next_channel_id == 0 && p->data.backfill_done.next_after_id == 0));
         break;
     default:
-        if (proto_v17_owns(p->type)) {
+        if (proto_v19_owns(p->type)) {
+            ok = proto_v19_decode_to_client(r, p);
+        } else if (proto_v17_owns(p->type)) {
             ok = proto_v17_decode_to_client(r, p);
         } else if (proto_v15_owns(p->type)) {
             ok = proto_v15_decode_to_client(r, p);

@@ -6,6 +6,7 @@
 #include "ui/components/account_views.h"
 #include "ui/components/avatar.h"
 #include "ui/components/channel_views.h"
+#include "ui/components/admin_console.h"
 #include "ui/components/icon.h"
 #include "ui/components/side_panel.h"
 #include "ui/rich_view.h"
@@ -320,7 +321,13 @@ static StrSlice sidebar_self_status(const AppState *state, const DirUser *self, 
 }
 
 // Part 15: bare icon tools for status and preferences/themes, with tooltips above.
-static void sidebar_footer_tools(Arena *frame) {
+static void sidebar_footer_tools(const AppState *state, Arena *frame) {
+    if (app_is_admin(state)) {  // Part 21.
+        Clay_ElementId admin_id = CLAY_IDI(ADMIN_ACTION_ID, admin_action_index(ADM_ACT_OPEN, 0));
+        IconTool admin_tool = {.icon = UI_ICON_SLIDERS, .tooltip = str_from_cstr("Admin Console"),
+                               .is_tip_above = true};
+        icon_tool(admin_id, &admin_tool, frame);
+    }
     Clay_ElementId status_id = CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(ACCT_ACT_STATUS_OPEN, 0));
     IconTool status_tool = {.icon = UI_ICON_SMILE, .tooltip = str_from_cstr("Set status"), .is_tip_above = true};
     icon_tool(status_id, &status_tool, frame);
@@ -369,7 +376,7 @@ static void sidebar_footer(const AppState *state, Arena *frame) {
                 }
             }
         }
-        sidebar_footer_tools(frame);
+        sidebar_footer_tools(state, frame);
     }
 }
 

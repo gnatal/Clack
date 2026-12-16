@@ -307,6 +307,27 @@ static void test_federation_peers(void) {
     }
 }
 
+// Part 21 sections sit past the 32nd setting row (regression: the
+// duplicate-section bitmask was 32 bits wide).
+static void test_part21_sections(void) {
+    ServerConfig c;
+    const char *text =
+        "[compliance]\nlegal_hold = true\n"
+        "[sso]\nenabled = true\nissuer = \"https://idp.example.com\"\nclient_id = \"clack\"\n"
+        "allowed_domains = \"example.com,corp.example.org\"\nauto_provision = true\n"
+        "[scim]\ntoken_hash = \"8bfeade44eb80d88f31b95c8729bc1d540b855117bd4ba56cebe1821d50f8102\"\n";
+    CHECK(toml(text, &c) == ERR_OK);
+    CHECK((c.compliance_flags & PROTO_COMPLIANCE_LEGAL_HOLD) != 0);
+    CHECK((c.compliance_flags & PROTO_COMPLIANCE_EKM) == 0);
+    CHECK(c.sso.is_enabled && c.sso.auto_provision);
+    CHECK(c.sso.allowed_domain_count == 2);
+    CHECK(c.has_scim_token && c.scim_token_hash[0] == 0x8b);
+    CHECK(toml("[scim]\ntoken_hash = \"00\"\n[scim]\n", &c) == ERR_CONFIG);
+    CHECK(toml("[sso]\nenabled = true\n[sso]\n", &c) == ERR_CONFIG);
+    CHECK(toml("[sso]\nallowed_domains = \"Exa mple.com\"\n", &c) == ERR_CONFIG);
+    CHECK(toml("[scim]\ntoken_hash = \"not-hex\"\n", &c) == ERR_CONFIG);
+}
+
 int main(void) {
     RUN_TEST(test_defaults_are_safe);
     RUN_TEST(test_valid_file);
@@ -318,5 +339,6 @@ int main(void) {
     RUN_TEST(test_hub_config_view);
     RUN_TEST(test_shipped_example);
     RUN_TEST(test_federation_peers);
+    RUN_TEST(test_part21_sections);
     return test_finish("server_config");
 }

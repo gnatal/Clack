@@ -88,6 +88,24 @@ ErrCode seglog_visit_after(const SegmentLog *log, uint64_t channel_id, uint64_t 
 // True if `message_id` exists in `channel_id` (O(log S + stride) mmap lookup).
 bool seglog_has_message(const SegmentLog *log, uint64_t channel_id, uint64_t message_id);
 
+// --- Retention (Part 21) ---
+typedef struct {
+    uint64_t records_removed;
+    uint64_t bytes_removed;
+    uint32_t files_removed;
+    uint32_t files_compacted;
+} SegPurgeReport;
+
+// Removes every record of channel_id whose timestamp is before cutoff_ms:
+// fully expired segments are deleted, mixed ones rewritten with only their
+// survivors (atomic rename). on_removed (optional) sees each removed record
+// first; its return value is ignored. Message ids keep increasing, so later
+// appends are unaffected.
+ErrCode seglog_purge_before(SegmentLog *log, uint64_t channel_id, int64_t cutoff_ms, SegRecordVisitor on_removed,
+                            void *ctx, SegPurgeReport *out_report);
+// The channels that hold at least one segment (up to cap); returns the count.
+size_t seglog_channel_ids(const SegmentLog *log, uint64_t *out, size_t cap);
+
 uint64_t seglog_max_message_id(const SegmentLog *log);
 uint64_t seglog_total_records(const SegmentLog *log);
 uint64_t seglog_total_bytes(const SegmentLog *log);

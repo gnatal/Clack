@@ -14,11 +14,13 @@
 #include "crypto/totp.h"
 #include "hub.h"
 #include "hub_metrics.h"
+#include "audit_log.h"
 #include "hub_worker.h"
 #include "net/link.h"
 #include "net/protocol.h"
 #include "net/tls.h"
 #include "platform/plat_net.h"
+#include "retention.h"
 #include "segment_log.h"
 #include "server_db.h"
 
@@ -88,7 +90,7 @@
 // Admin HTTP listener (/healthz, /metrics): a handful of short-lived
 // connections with fixed buffers and a hard deadline (no slowloris).
 #define HUB_ADMIN_MAX_CONNS        8u
-#define HUB_ADMIN_REQUEST_BYTES    2048u
+#define HUB_ADMIN_REQUEST_BYTES    8192u   // Part 21: room for SCIM bodies.
 #define HUB_ADMIN_RESPONSE_BYTES   16384u
 #define HUB_ADMIN_TIMEOUT_MS       3000ll
 // Part 15 (protocol v14). User groups are hub-wide and few; device links
@@ -112,6 +114,12 @@
 #define HUB_MAX_HUDDLES            32u
 #define HUB_HUDDLE_MAX_BYTES_PER_SEC (512u * 1024u)  // Per-sender video/screen cap.
 #define HUB_HUDDLE_AUDIO_HEADROOM    (32u * 1024u)   // Extra headroom for audio/control.
+// Part 21 (protocol v19): administration, moderation, retention, compliance.
+#define HUB_MAX_BARRIERS           64u
+#define HUB_ADMIN_PAGE             100u    // Rows per admin listing page.
+#define HUB_AUDIT_PAGE_MAX         200u
+#define HUB_RETENTION_INTERVAL_MS  (6ll * 60 * 60 * 1000)  // Automatic runs (wall clock).
+#define HUB_SSO_REPLAY_SLOTS       256u    // Recently used ID token nonces.
 
 typedef struct {
     bool is_active;
@@ -216,6 +224,14 @@ typedef struct {
     // connections; their messages and keys arrive through fed_peer's link.
     bool is_remote;
     uint32_t fed_peer;
+    // Part 21: the stored role (MEMBER, ADMIN or OWNER; guests are told
+    // apart by guest_kind), an admin ban (reversible), the per-user quota
+    // override (0 = the hub default) and whether the account signs in via SSO.
+    ProtoRole role;
+    bool is_banned;
+    uint64_t quota_bytes;
+    bool is_sso;
+    int64_t created_at_ms;
 } HubUser;
 
 // Part 15: a named set of users (@group mentions). Only its creator edits it.
@@ -266,6 +282,10 @@ typedef struct {
     bool is_shared;
     uint32_t fed_peer;
     uint64_t crypto_id;
+    // Part 21: who may post, and the channel's managers (ascending ids).
+    ProtoPostingPolicy posting_policy;
+    uint8_t manager_count;
+    uint64_t manager_ids[PROTO_MAX_CHANNEL_MANAGERS];
 } HubChannel;
 
 typedef struct {
@@ -332,6 +352,7 @@ typedef struct {
     uint32_t fed_peer;
     // Part 16: the public channel directory being streamed (CHANNEL_LIST_PUBLIC).
     bool is_listing_directory;
+    bool is_admin_listing;  // Part 21: the listing includes private channels.
     uint32_t list_i;
     uint32_t list_count;
     // Part 15: what this device asked for (ONLINE until it says otherwise),
@@ -385,6 +406,9 @@ typedef struct {
     uint32_t relay_map_count;
     TlsContext *tls_client_ctx;  // Non-NULL when peer->use_tls is true.
 } HubFedLink;
+
+// Part 21: single sign-on state (hub_sso.c).
+typedef struct HubSso HubSso;
 
 struct Hub {
     HubConfig config;
@@ -450,6 +474,20 @@ struct Hub {
     int64_t next_status_expiry_ms;  // Wall clock; 0 = no status expires.
     // Part 16: one link per federation peer (config.fed_peers).
     HubFedLink fed[HUB_MAX_FED_PEERS];
+    // Part 21 (protocol v19).
+    ProtoEmojiPolicy emoji_policy;
+    uint32_t retention_default_days;   // 0 = keep forever.
+    RetentionRule *retention_rules;    // Per-channel overrides, HUB_MAX_CHANNELS capacity.
+    uint32_t retention_rule_count;
+    uint64_t barriers[HUB_MAX_BARRIERS][2];  // User group id pairs, lower first.
+    uint32_t barrier_count;
+    int64_t last_gc_at_ms;
+    int64_t scim_denied_audit_ms;  // Wall clock of the last audited bad SCIM token.
+    uint64_t last_gc_bytes;
+    int64_t next_retention_wall_ms;
+    int64_t policy_issued_at_ms;       // When the signed compliance policy was made.
+    uint8_t policy_signature[PROTO_SIGNATURE_BYTES];
+    HubSso *sso;                       // NULL when SSO is off (hub_sso.c).
 };
 
 // --- Bit sets ---
@@ -785,5 +823,83 @@ void hub_fed_on_sender_key(Hub *hub, int32_t channel_index, int32_t sender_index
 ErrCode hub_append_remote_user(Hub *hub, uint64_t id, StrSlice name, uint64_t global_id, int32_t *out_index);
 // hub_group.c: removes a member (any kind), tells everyone, bumps the epoch.
 ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_index, uint64_t by_user_id);
+
+// --- Roles and administration (hub_rbac.c, Part 21) ---
+// Startup: roles, bans, quotas, posting policies, managers, retention rules,
+// barriers and the emoji policy; makes sure the workspace has an owner.
+ErrCode hub_load_admin_state(Hub *hub);
+void hub_admin_free(Hub *hub);
+// The role the hub acts on (guest kinds map to the guest roles).
+ProtoRole hub_user_effective_role(const HubUser *user);
+ProtoRole hub_user_role(const Hub *hub, int32_t user_index);
+bool hub_user_is_admin(const Hub *hub, int32_t user_index);
+bool hub_is_channel_manager(const HubChannel *channel, uint64_t user_id);
+// Rename / visibility / archive (and delete when is_delete) rights over a
+// named channel: its creator, a manager (not delete) or a workspace admin.
+bool hub_may_manage_channel(const Hub *hub, int32_t user_index, int32_t channel_index, bool is_delete);
+uint64_t hub_user_quota(const Hub *hub, int32_t user_index);
+ErrCode hub_handle_admin(Hub *hub, HubConn *conn, const Packet *packet);
+// A new local account: the first one on a hub without an owner becomes it.
+void hub_note_new_account(Hub *hub, int32_t user_index);
+// Appends to the audit log; a failure is logged, never fatal.
+void hub_audit(Hub *hub, uint64_t actor_id, AuditAction action, AuditTarget target_kind, uint64_t target_id,
+               StrSlice detail);
+// The signed compliance policy for WORKSPACE_INFO (hub_rbac.c).
+void hub_fill_policy(Hub *hub, Packet *workspace_info);
+
+// --- Moderation, bans, posting, barriers, retention (hub_moderation.c, Part 21) ---
+ErrCode hub_handle_report_message(Hub *hub, HubConn *conn, const Packet *packet);
+// Signs the account out everywhere, removes it from its channels (members
+// then rotate Sender Keys) and refuses its sign-ins until reactivated.
+ErrCode hub_ban_user(Hub *hub, int32_t user_index, uint64_t by_user_id);
+ErrCode hub_unban_user(Hub *hub, int32_t user_index);
+// Removes a message for everyone (moderation) and tells the members.
+ErrCode hub_moderate_remove_message(Hub *hub, int32_t channel_index, uint64_t message_id, uint64_t author_id,
+                                    uint64_t by_user_id);
+bool hub_user_may_post(const Hub *hub, int32_t user_index, int32_t channel_index, bool is_thread_reply);
+// True (and POSTING_RESTRICTED or INFO_BARRIER sent) when the user may not post.
+bool hub_refuse_if_cannot_post(Hub *hub, HubConn *conn, int32_t channel_index, bool is_thread_reply);
+bool hub_barrier_blocks(const Hub *hub, int32_t a_index, int32_t b_index);
+// A barrier between `user_index` and any member of the channel.
+bool hub_barrier_blocks_channel(const Hub *hub, int32_t channel_index, int32_t user_index);
+// Runs retention + blob GC now (skipped under legal hold).
+ErrCode hub_run_retention(Hub *hub, RetentionReport *out_report);
+// Maintenance tick: an automatic run every HUB_RETENTION_INTERVAL_MS.
+void hub_retention_tick(Hub *hub, int64_t now_wall_ms);
+// Sends MODERATION to one user's connections.
+void hub_send_moderation(Hub *hub, int32_t user_index, const Packet *p);
+
+// --- Export (hub_export.c, Part 21) ---
+// Writes a Slack-compatible ZIP of the workspace (user_id 0) or of one
+// person's data into the export directory; *out_name is the file name.
+ErrCode hub_export_run(Hub *hub, uint64_t user_id, char *out_name, size_t name_cap, uint64_t *out_bytes);
+
+// --- Channels, Part 21 additions (hub_channels.c) ---
+ErrCode hub_channel_set_archived(Hub *hub, int32_t channel_index, bool is_archived);
+ErrCode hub_channel_delete(Hub *hub, int32_t channel_index, uint64_t by_user_id);
+
+// --- Emotes, Part 21 additions (hub_emoji.c) ---
+int32_t hub_find_emote_by_id(const Hub *hub, uint64_t emote_id);
+ErrCode hub_emote_delete(Hub *hub, int32_t emote_index);
+// ERR_ALREADY_EXISTS when the name is taken; ERR_INVALID_ARG when invalid.
+ErrCode hub_emote_rename(Hub *hub, int32_t emote_index, StrSlice name);
+
+// --- Single sign-on (hub_sso.c, Part 21) ---
+ErrCode hub_sso_init(Hub *hub);
+void hub_sso_free(Hub *hub);
+// AUTH with method SSO: verifies the ID token and signs the account in.
+ErrCode hub_sso_start(Hub *hub, HubConn *conn, const Packet *packet);
+// A password-less account bound to an identity-provider subject (OIDC "sub"
+// or a SCIM externalId), joined to #general and audited as `action`.
+ErrCode hub_provision_external_account(Hub *hub, StrSlice name, StrSlice subject, AuditAction action,
+                                       int32_t *out_index);
+// Part 21 (hub_scim.c): SCIM 2.0 on the admin listener.
+bool hub_scim_is_request(const HubAdminConn *c);
+void hub_admin_respond(HubAdminConn *c, int status, const char *reason, const char *content_type,
+                       const char *body, size_t body_len);
+void hub_admin_respond_text(HubAdminConn *c, int status, const char *reason, const char *text);
+bool hub_scim_request_complete(const HubAdminConn *c);
+void hub_scim_route(Hub *hub, HubAdminConn *c);
+bool hub_sso_is_enabled(const Hub *hub);
 
 #endif

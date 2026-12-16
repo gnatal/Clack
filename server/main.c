@@ -9,6 +9,7 @@
 
 #include "config.h"
 #include "core/log.h"
+#include "crypto/auth.h"
 #include "crypto/crypto.h"
 #include "hub.h"
 #include "net/protocol.h"
@@ -24,6 +25,13 @@ typedef enum {
     SERVER_LIST_INVITES,
     SERVER_BACKUP,
     SERVER_VERIFY_BACKUP,
+    // Part 21.
+    SERVER_SET_ROLE,
+    SERVER_AUDIT_JSONL,
+    SERVER_VERIFY_AUDIT,
+    SERVER_EXPORT,
+    SERVER_VERIFY_EXPORT,
+    SERVER_SCIM_TOKEN,
 } ServerCommand;
 
 typedef struct {
@@ -31,6 +39,8 @@ typedef struct {
     const char *argument;      // Name, code or directory for the command.
     const char *expires;       // --expires (create-invite)
     const char *max_uses;      // --max-uses (create-invite)
+    const char *role;          // --role (set-role)
+    const char *export_user;   // --export-user (export)
     ServerConfigSource source; // Settings flags only.
 } ServerArgs;
 
@@ -65,6 +75,16 @@ static void server_print_usage(const char *program) {
             "  --reset-code <name>    Print a one-time password reset code (1 hour)\n"
             "  --backup <dir>         Consistent backup of database, blobs, segments\n"
             "  --verify-backup <dir>  Check a backup against its MANIFEST\n"
+            "  --set-role <name> --role member|admin|owner\n"
+            "                         Change an account's role (audit-logged)\n"
+            "  --audit-jsonl <file|-> Verify the audit hash chain, then write it as JSON Lines\n"
+            "  --verify-audit         Verify the audit hash chain only\n"
+            "  --verify-export <zip>  Check an export archive against its manifest\n"
+            "  --scim-token           Print a new SCIM bearer token and the hash for [scim] token_hash\n"
+            "\n"
+            "Commands (stop the hub first):\n"
+            "  --export <file.zip> [--export-user <name>]\n"
+            "                         Slack-compatible JSON export (E2EE content stays encrypted)\n"
             "  --version | --help\n"
             "\n"
             "Signals: SIGHUP reloads rate limits, registration and the TLS certificate.\n\n",
@@ -101,6 +121,12 @@ static const CommandFlag COMMAND_FLAGS[] = {
     {"--list-invites", SERVER_LIST_INVITES, false},
     {"--backup", SERVER_BACKUP, true},
     {"--verify-backup", SERVER_VERIFY_BACKUP, true},
+    {"--set-role", SERVER_SET_ROLE, true},
+    {"--audit-jsonl", SERVER_AUDIT_JSONL, true},
+    {"--verify-audit", SERVER_VERIFY_AUDIT, false},
+    {"--export", SERVER_EXPORT, true},
+    {"--verify-export", SERVER_VERIFY_EXPORT, true},
+    {"--scim-token", SERVER_SCIM_TOKEN, false},
 };
 
 // Returns how many argv entries were consumed (0 = not a command flag, -1 =
@@ -125,6 +151,10 @@ static int server_take_command(ServerArgs *args, int argc, char **argv, int i) {
         slot = &args->expires;
     } else if (strcmp(argv[i], "--max-uses") == 0) {
         slot = &args->max_uses;
+    } else if (strcmp(argv[i], "--role") == 0) {
+        slot = &args->role;
+    } else if (strcmp(argv[i], "--export-user") == 0) {
+        slot = &args->export_user;
     }
     if (slot == NULL) {
         return 0;
@@ -164,6 +194,11 @@ static bool server_parse_args(int argc, char **argv, char **settings, ServerArgs
     bool has_invite_options = args.expires != NULL || args.max_uses != NULL;
     if (has_invite_options && args.command != SERVER_CREATE_INVITE) {
         fprintf(stderr, "--expires and --max-uses go with --create-invite\n");
+        return false;
+    }
+    if ((args.role != NULL) != (args.command == SERVER_SET_ROLE) ||
+        (args.export_user != NULL && args.command != SERVER_EXPORT)) {
+        fprintf(stderr, "--set-role needs --role; --export-user goes with --export\n");
         return false;
     }
     if (args.source.toml_path == NULL) {
@@ -393,6 +428,115 @@ static void server_announce(Hub *hub, const ServerConfig *config) {
     }
 }
 
+// ===========================================================================
+// Part 21 commands
+// ===========================================================================
+
+static bool server_parse_role(const char *text, ProtoRole *out) {
+    if (strcmp(text, "member") == 0) {
+        *out = PROTO_ROLE_MEMBER;
+    } else if (strcmp(text, "admin") == 0) {
+        *out = PROTO_ROLE_ADMIN;
+    } else if (strcmp(text, "owner") == 0) {
+        *out = PROTO_ROLE_OWNER;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static int server_set_role(const ServerConfig *config, const ServerArgs *args) {
+    ProtoRole role = PROTO_ROLE_MEMBER;
+    if (!server_parse_role(args->role, &role) || !proto_user_name_is_valid(str_from_cstr(args->argument))) {
+        fprintf(stderr, "usage: --set-role <name> --role member|admin|owner\n");
+        return 2;
+    }
+    ErrCode err = hub_set_role_offline(config->db_path, str_from_cstr(args->argument), role);
+    if (err == ERR_NOT_FOUND) {
+        fprintf(stderr, "no account named '%s' in %s\n", args->argument, config->db_path);
+        return EXIT_FAILURE;
+    }
+    if (err != ERR_OK) {
+        fprintf(stderr, "could not change the role: %s\n", err_str(err));
+        return EXIT_FAILURE;
+    }
+    printf("%s is now %s. Connected clients see it after their next sign-in; admin requests use it at once.\n",
+           args->argument, args->role);
+    return EXIT_SUCCESS;
+}
+
+static int server_audit(const ServerConfig *config, const char *out_path) {
+    bool is_stdout = out_path != NULL && strcmp(out_path, "-") == 0;
+    FILE *out = NULL;
+    if (out_path != NULL) {
+        out = is_stdout ? stdout : fopen(out_path, "wb");
+        if (out == NULL) {
+            fprintf(stderr, "cannot write %s\n", out_path);
+            return EXIT_FAILURE;
+        }
+    }
+    uint64_t entries = 0;
+    ErrCode err = hub_audit_export(config->db_path, out, &entries);
+    if (out != NULL && !is_stdout && fclose(out) != 0 && err == ERR_OK) {
+        err = ERR_IO;
+    }
+    if (err == ERR_INTEGRITY) {
+        fprintf(stderr, "AUDIT LOG TAMPERED: the hash chain does not verify (see the log for the entry)\n");
+        return EXIT_FAILURE;
+    }
+    if (err != ERR_OK) {
+        fprintf(stderr, "audit log: %s\n", err_str(err));
+        return EXIT_FAILURE;
+    }
+    fprintf(stderr, "audit log intact: %llu entries\n", (unsigned long long)entries);
+    return EXIT_SUCCESS;
+}
+
+static int server_export(const ServerConfig *config, const ServerArgs *args) {
+    uint64_t messages = 0;
+    uint64_t bytes = 0;
+    ErrCode err = hub_export_offline(config->db_path, config->seg_dir, args->export_user, args->argument, &messages,
+                                     &bytes);
+    if (err != ERR_OK) {
+        fprintf(stderr, "export failed: %s\n", err_str(err));
+        return EXIT_FAILURE;
+    }
+    printf("Exported %llu messages to %s (%llu bytes).\n", (unsigned long long)messages, args->argument,
+           (unsigned long long)bytes);
+    return EXIT_SUCCESS;
+}
+
+static int server_verify_export(const char *path) {
+    uint64_t messages = 0;
+    uint32_t files = 0;
+    ErrCode err = hub_export_verify_file(path, &messages, &files);
+    if (err != ERR_OK) {
+        fprintf(stderr, "export does NOT verify: %s\n", err_str(err));
+        return EXIT_FAILURE;
+    }
+    printf("Export intact: %u files, %llu messages.\n", files, (unsigned long long)messages);
+    return EXIT_SUCCESS;
+}
+
+// The token is shown once and never stored: the hub keeps only its hash.
+static int server_scim_token(void) {
+    uint8_t secret[AUTH_TOKEN_SECRET_BYTES];
+    uint8_t hash[AUTH_SECRET_HASH_BYTES];
+    crypto_random_bytes(secret, sizeof(secret));
+    auth_secret_hash(secret, hash);
+    printf("SCIM bearer token (give it to your identity provider; shown once):\n\n    clack-scim-");
+    for (size_t i = 0; i < sizeof(secret); i++) {
+        printf("%02x", (unsigned)secret[i]);
+    }
+    printf("\n\nPut this in the configuration:\n\n    [scim]\n    token_hash = \"");
+    for (size_t i = 0; i < sizeof(hash); i++) {
+        printf("%02x", (unsigned)hash[i]);
+    }
+    printf("\"\n");
+    crypto_wipe(secret, sizeof(secret));
+    return EXIT_SUCCESS;
+}
+
 static int server_run(ServerArgs *args, const ServerConfig *config) {
     HubConfig hub_config = {0};
     server_config_to_hub(config, &hub_config);
@@ -427,6 +571,12 @@ static int server_dispatch(ServerArgs *args, const ServerConfig *config) {
     case SERVER_LIST_INVITES: return server_list_invites(config);
     case SERVER_BACKUP: return server_backup(config, args->argument, false);
     case SERVER_VERIFY_BACKUP: return server_backup(config, args->argument, true);
+    case SERVER_SET_ROLE: return server_set_role(config, args);
+    case SERVER_AUDIT_JSONL: return server_audit(config, args->argument);
+    case SERVER_VERIFY_AUDIT: return server_audit(config, NULL);
+    case SERVER_EXPORT: return server_export(config, args);
+    case SERVER_VERIFY_EXPORT: return server_verify_export(args->argument);
+    case SERVER_SCIM_TOKEN: return server_scim_token();
     }
     return EXIT_FAILURE;
 }

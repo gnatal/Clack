@@ -5,7 +5,8 @@
 //     allocation per request);
 //   * the request (line + headers) must fit HUB_ADMIN_REQUEST_BYTES and the
 //     whole exchange must finish within HUB_ADMIN_TIMEOUT_MS (no slowloris);
-//   * only two exact paths answer; nothing echoes request bytes back;
+//   * only two exact paths answer (plus, with a token configured, the
+//     authenticated SCIM 2.0 API in hub_scim.c); nothing echoes request bytes;
 //   * it binds 127.0.0.1 unless the operator chooses otherwise, and serves
 //     counts only (no names, no message data, no keys).
 
@@ -116,8 +117,8 @@ static void hub_admin_accept(Hub *hub, int64_t now_ms) {
 }
 
 // Status line + headers + body into the connection's fixed response buffer.
-static void hub_admin_respond(HubAdminConn *c, int status, const char *reason, const char *content_type,
-                              const char *body, size_t body_len) {
+void hub_admin_respond(HubAdminConn *c, int status, const char *reason, const char *content_type,
+                       const char *body, size_t body_len) {
     int n = snprintf(c->response, sizeof(c->response),
                      "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
                      "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
@@ -132,12 +133,16 @@ static void hub_admin_respond(HubAdminConn *c, int status, const char *reason, c
     c->is_responding = true;
 }
 
-static void hub_admin_respond_text(HubAdminConn *c, int status, const char *reason, const char *text) {
+void hub_admin_respond_text(HubAdminConn *c, int status, const char *reason, const char *text) {
     hub_admin_respond(c, status, reason, "text/plain; charset=utf-8", text, strlen(text));
 }
 
 // "GET <path> HTTP/1.x" exactly; anything else is refused without echoing it.
 static void hub_admin_route(Hub *hub, HubAdminConn *c) {
+    if (hub_scim_is_request(c)) {
+        hub_scim_route(hub, c);  // Part 21: authenticated provisioning.
+        return;
+    }
     static const char health_line[] = "GET /healthz HTTP/1.";
     static const char metrics_line[] = "GET /metrics HTTP/1.";
     bool is_health = c->request_len > sizeof(health_line) &&
@@ -198,7 +203,8 @@ static void hub_admin_on_readable(Hub *hub, HubAdminConn *c) {
         return;
     }
     c->request_len += (size_t)n;
-    if (hub_admin_request_complete(c)) {
+    bool is_complete = hub_scim_is_request(c) ? hub_scim_request_complete(c) : hub_admin_request_complete(c);
+    if (is_complete) {
         hub_admin_route(hub, c);
     } else if (c->request_len == sizeof(c->request)) {
         hub_admin_respond_text(c, 431, "Request Header Fields Too Large", "request too large\n");

@@ -145,6 +145,7 @@ add_library(clack_core STATIC
     src/core/str.c
     src/core/unicode.c
     src/core/emoji_data.c
+    src/core/json.c
 )
 target_include_directories(clack_core PUBLIC src)
 target_link_libraries(clack_core PUBLIC Threads::Threads)
@@ -152,7 +153,7 @@ clack_strict(clack_core)
 
 add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c src/crypto/media_crypto.c src/crypto/e2ee.c
     src/crypto/sender_keys.c src/crypto/page_cipher.c src/crypto/totp.c src/crypto/device_link.c
-    src/crypto/doc_keys.c)
+    src/crypto/doc_keys.c src/crypto/oidc_jwt.c src/crypto/report_seal.c)
 target_link_libraries(clack_crypto PUBLIC clack_core PRIVATE PkgConfig::SODIUM)
 if(OpenSSL_FOUND)
     # HMAC-SHA1 for TOTP (Part 15): libsodium has no SHA-1.
@@ -213,12 +214,14 @@ add_library(clack_net STATIC
     src/net/protocol_v14.c
     src/net/protocol_v15.c
     src/net/protocol_v17.c
+    src/net/protocol_v19.c
     src/net/fed.c
     src/net/link.c
     src/net/tls.c
     src/net/transport.c
     src/net/transport_v14.c
     src/net/transport_v15.c
+    src/net/transport_v19.c
     src/net/transfer.c
     src/net/jitter.c
     src/net/unfurl.c
@@ -370,6 +373,18 @@ if(NOT CLACK_CLIENT_ONLY)
         server/server_db_pins.c
         server/server_db_v14.c
         server/server_db_v15.c
+        server/server_db_v16.c
+        server/rbac.c
+        server/audit_log.c
+        server/retention.c
+        server/hub_rbac.c
+        server/hub_admin_ops.c
+        server/hub_moderation.c
+        server/hub_sso.c
+        server/hub_export.c
+        server/hub_scim.c
+        server/export.c
+        server/export_zip.c
         server/hub_account.c
         server/hub_security.c
         server/hub_metrics.c
@@ -396,6 +411,11 @@ if(NOT CLACK_CLIENT_ONLY)
         target_link_options(clack_server PRIVATE -static)
     endif()
     install(TARGETS clack_server RUNTIME DESTINATION bin)
+    # Part 21: offline Slack-compatible export and its checker.
+    add_executable(clack_export server/export_main.c)
+    target_link_libraries(clack_export PRIVATE clack_hub)
+    clack_strict(clack_export)
+    install(TARGETS clack_export RUNTIME DESTINATION bin)
 endif()
 
 # Mock clients for load testing a running hub (see README).
@@ -447,6 +467,8 @@ add_executable(clack
     src/ui/app_workspace.c
     src/ui/app_account.c
     src/ui/app_channels.c
+    src/ui/app_admin.c
+    src/ui/app_admin_actions.c
     src/ui/app_docs.c
     src/ui/app_security.c
     src/ui/app_notify.c
@@ -464,6 +486,7 @@ add_executable(clack
     src/ui/components/media_viewer.c
     src/ui/components/channel_header.c
     src/ui/components/channel_views.c
+    src/ui/components/admin_console.c
     src/ui/components/input_bar.c
     src/ui/components/member_list.c
     src/ui/components/modals.c
@@ -575,6 +598,15 @@ if(NOT CLACK_CLIENT_ONLY)
     clack_test(test_segment_log   tests/unit/test_segment_log.c   clack_hub)
     clack_test(test_server_config tests/unit/test_server_config.c clack_hub)
     target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
+    # Part 21: roles, audit chain, retention GC.
+    clack_test(test_rbac          tests/unit/test_rbac.c          clack_hub)
+    clack_test(test_audit_log     tests/unit/test_audit_log.c     clack_hub SQLite3::SQLite3)
+    clack_test(test_retention_gc  tests/unit/test_retention_gc.c  clack_hub)
+endif()
+clack_test(test_oidc_jwt tests/unit/test_oidc_jwt.c clack_crypto PkgConfig::SODIUM)
+if(TARGET OpenSSL::Crypto)
+    target_link_libraries(test_oidc_jwt PRIVATE OpenSSL::Crypto)
+    target_compile_definitions(test_oidc_jwt PRIVATE CLACK_HAVE_OPENSSL=1)
 endif()
 # Loopback hub integration tests (POSIX process helpers for test_part8/12;
 # portable hub tests enabled on all OSes).
@@ -600,6 +632,8 @@ if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
     set_tests_properties(test_part18 PROPERTIES TIMEOUT 180)
     clack_test(test_part19     tests/integration/test_part19.c clack_hub clack_net clack_crypto clack_media_codec)
     set_tests_properties(test_part19 PROPERTIES TIMEOUT 180)
+    clack_test(test_part21     tests/integration/test_part21.c clack_hub clack_net clack_crypto)
+    set_tests_properties(test_part21 PROPERTIES TIMEOUT 180)
 endif()
 clack_test(test_part20 tests/integration/test_part20.c clack_net clack_crypto clack_db clack_media_codec clack_ui_logic)
 set_tests_properties(test_part20 PROPERTIES TIMEOUT 120)

@@ -57,6 +57,10 @@ typedef enum {
     ERR_CONFIG,              // A configuration file or value was rejected.
     // Channels & workspace structure (Part 16).
     ERR_ARCHIVED,            // The channel is archived: read-only.
+    // Administration & compliance (Part 21).
+    ERR_ACCOUNT_DISABLED,    // An admin deactivated the account.
+    ERR_POSTING_RESTRICTED,  // Only the channel's managers may post.
+    ERR_INFO_BARRIER,        // An information barrier separates these people.
 } ErrCode;
 
 // Human-readable name for logs and UI notices. Never returns NULL.

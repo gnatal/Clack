@@ -70,6 +70,10 @@ void emote_table_destroy(EmoteTable *table);
 // table is refused.
 ErrCode emote_table_add(EmoteTable *table, uint64_t id, StrSlice name, const uint8_t sha256[ATTACH_SHA256_BYTES],
                         uint64_t size, uint64_t creator_id);
+// Part 21: an admin removed or renamed an emote (by id). Remove releases its
+// texture; rename refuses a name another emote holds.
+bool emote_table_remove(EmoteTable *table, uint64_t id);
+ErrCode emote_table_rename(EmoteTable *table, uint64_t id, StrSlice name);
 // Index of an emote by name, or -1.
 int32_t emote_table_find(const EmoteTable *table, StrSlice name);
 Emote *emote_table_find_sha(EmoteTable *table, const uint8_t sha256[ATTACH_SHA256_BYTES]);

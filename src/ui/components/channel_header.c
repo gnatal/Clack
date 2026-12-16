@@ -2,6 +2,7 @@
 
 #include "ui/clay_util.h"
 #include "ui/components/account_views.h"
+#include "ui/components/admin_console.h"
 #include "ui/components/avatar.h"
 #include "ui/components/channel_views.h"
 #include "ui/components/icon.h"
@@ -197,6 +198,9 @@ void channel_header_layout(const AppState *state, Arena *frame) {
         bool can_call = channel != NULL && state->conn_status == CONN_STATUS_ONLINE &&
                         state->call.state == CALL_STATE_IDLE &&
                         channel->dm_peer_id != state->self_user_id;
+        if (channel != NULL) {
+            admin_compliance_badge(state, frame);  // Part 21: permanent while the mode is on.
+        }
         CLAY({.layout = {.childGap = 2, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
             channel_header_call_tools(state, can_call, frame);
             if (channel != NULL) {

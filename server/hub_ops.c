@@ -150,6 +150,7 @@ void hub_maintenance(Hub *hub, int64_t now_ms) {
         return;
     }
     hub->next_maintenance_ms = now_ms + HUB_MAINTENANCE_INTERVAL_MS;
+    hub_retention_tick(hub, hub_wall_clock_ms());  // Part 21: retention + blob GC.
     if (hub->tls_ctx == NULL) {
         return;
     }

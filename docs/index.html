@@ -460,6 +460,17 @@
             </p>
           </article>
           <article class="card">
+            <h3>An Admin Console inside the app</h3>
+            <p>
+              Owners and Admins manage people, roles, channels, emotes, storage and reported messages without
+              SSH. Announcement channels restrict posting, deactivating someone signs them out everywhere and
+              rotates channel keys, and retention cleanup reclaims expired segments and orphaned files. Every
+              action lands in a hash-chained audit log you can stream as JSONL. Export a Slack-compatible ZIP,
+              provision people over <strong>SCIM 2.0</strong>, and any legal-hold mode is signed by the hub and
+              shown as a shield badge that cannot be hidden.
+            </p>
+          </article>
+          <article class="card">
             <h3>VS Code themes &amp; JSON import</h3>
             <p>
               Switch live between 12 built-in VS Code themes (Dark+, Light+, One Dark Pro, Monokai, Dracula, Solarized,
@@ -885,24 +896,52 @@
               CI matrix, and <code>.dmg</code>, <code>.deb</code>, AppImage, <code>.zip</code> and installer
               packages.</p>
           </li>
-          <li class="step step--next">
-            <span class="step__tag">Next</span>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
             <h3>Part 18 · Quick switcher, power search &amp; rich files</h3>
             <p>A <kbd>Cmd/Ctrl+K</kbd> quick switcher, history navigation and pop-out windows, structured search
               (<code>from:</code>, <code>in:</code>, <code>before:</code>, <code>has:</code>), and full files and
               media parity: multi-file messages, clipboard paste, voice and video clips, PDF previews and
               resumable uploads.</p>
           </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 19 · Group Huddles &amp; screen sharing</h3>
+            <p>Protocol v17 drop-in huddles for channels and group DMs over a zero-knowledge relay, screen sharing
+              with annotation, huddle threads, local recording with a mandatory disclosure banner, background
+              blur and on-device captions.</p>
+          </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 20 · Deferred polish &amp; full federation</h3>
+            <p>Protocol v18 closes the backlog from Parts 15&ndash;19: threads, edits, reactions, files and
+              documents across federated hubs, Bookmarks bar folders, and Windows and Linux parity.</p>
+          </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Part 21 · Admin Console, roles, moderation &amp; compliance</h3>
+            <p>Protocol v19 with Owner/Admin/Member/Guest roles, channel managers and announcement-only posting,
+              an in-app Admin Console, end-to-end encrypted message reports and a moderation queue, retention
+              and blob garbage collection, a hash-chained audit log with JSONL export, Slack-compatible ZIP
+              export, OIDC token verification, SCIM 2.0, information barriers, and a signed legal-hold badge.</p>
+          </li>
+          <li class="step step--next">
+            <span class="step__tag">Next</span>
+            <h3>Part 22 · Performance, signed installers &amp; accessibility</h3>
+            <p>A &lt;10&nbsp;MB heap and &lt;150&nbsp;ms cold start on large workspaces, signed installers with
+              verified auto-update, screen-reader support, localization, and the path to mobile and web
+              companions.</p>
+          </li>
         </ol>
 
-        <h3 class="later__title">Full Slack Parity (Parts 18&ndash;22)</h3>
+        <h3 class="later__title">Still ahead</h3>
         <div class="later">
           <div>
-            <h4>Search, Files &amp; Huddles</h4>
+            <h4>Release polish</h4>
             <ul>
-              <li>Full <kbd>Cmd/Ctrl+K</kbd> command palette, pop-out windows &amp; search modifiers</li>
-              <li>Multi-file uploads, clipboard paste, voice/video clips &amp; PDF previews</li>
-              <li>Group Huddles (SFU relay) &amp; screen sharing with annotation</li>
+              <li>&lt;10&nbsp;MB heap, &lt;150&nbsp;ms cold start &amp; reproducible benchmarks</li>
+              <li>Signed installers &amp; Ed25519-verified auto-update</li>
+              <li>Screen readers, localization &amp; a mobile/web companion path</li>
             </ul>
           </div>
           <div>
@@ -910,8 +949,7 @@
             <ul>
               <li>Slack-compatible webhooks, bots, Socket Mode &amp; <code>clack-import</code></li>
               <li>Slash commands, Block Kit, polls &amp; Workflow Builder</li>
-              <li>In-app Admin Console, RBAC, retention GC, audit logs &amp; OIDC/SAML</li>
-              <li>&lt;10&nbsp;MB heap polish, signed installers, auto-update, accessibility &amp; mobile/web FFI</li>
+              <li>Browser SSO sign-in, native SAML &amp; SCIM groups</li>
             </ul>
           </div>
         </div>
@@ -1015,6 +1053,8 @@ docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v14.md">Protocol v14</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v15.md">Protocol v15</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/notifications.md">Notifications</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v19.md">Protocol v19</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/enterprise_self_hosting.md">Enterprise self-hosting</a>
         <a href="https://github.com/gnatal/Clack/blob/main/roadmap.md">Roadmap</a>
         <a href="https://github.com/gnatal/Clack">Source</a>
       </nav>

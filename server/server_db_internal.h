@@ -152,10 +152,57 @@ typedef enum {
     SDB_STMT_COUNT,
 } SdbStmt;
 
+// Part 21 (protocol v19): administration, moderation, retention and
+// compliance statements (SQL in server_db_v16.c).
+typedef enum {
+    SDB16_LOAD_USER_ADMIN,
+    SDB16_SET_ROLE,
+    SDB16_SET_BANNED,
+    SDB16_CLEAR_BANNED,
+    SDB16_SET_QUOTA,
+    SDB16_SET_SSO_SUBJECT,
+    SDB16_USER_BY_SSO_SUBJECT,
+    SDB16_COUNT_SESSIONS,
+    SDB16_LOAD_CHANNEL_POLICIES,
+    SDB16_SET_POSTING,
+    SDB16_LOAD_MANAGERS,
+    SDB16_ADD_MANAGER,
+    SDB16_REMOVE_MANAGER,
+    SDB16_DELETE_EMOTE,
+    SDB16_RENAME_EMOTE,
+    SDB16_AUDIT_LAST,
+    SDB16_AUDIT_INSERT,
+    SDB16_AUDIT_AFTER,
+    SDB16_AUDIT_BEFORE,
+    SDB16_INSERT_REPORT,
+    SDB16_REPORT_BRIEF,
+    SDB16_REPORTS_AFTER,
+    SDB16_RESOLVE_REPORT,
+    SDB16_COUNT_OPEN_REPORTS,
+    SDB16_LOAD_RETENTION,
+    SDB16_SET_RETENTION,
+    SDB16_DELETE_RETENTION,
+    SDB16_CHANNEL_BLOB_SHAS,
+    SDB16_DELETE_CHANNEL_BLOB,
+    SDB16_ORPHAN_BLOBS,
+    SDB16_BLOB_OWNERS,
+    SDB16_LOAD_BARRIERS,
+    SDB16_SET_BARRIER,
+    SDB16_CLEAR_BARRIER,
+    SDB16_REDACT_MESSAGE,
+    SDB16_GET_USER_ROLE,
+    SDB16_COUNT,
+} Sdb16Stmt;
+
 struct ServerDb {
     sqlite3 *handle;
     sqlite3_stmt *stmts[SDB_STMT_COUNT];
+    sqlite3_stmt *stmts16[SDB16_COUNT];
 };
+
+// Prepares / finalizes the Part 21 statements (server_db_v16.c).
+ErrCode sdb_v16_prepare(ServerDb *db);
+void sdb_v16_finalize(ServerDb *db);
 
 // Resets the statement and clears its bindings before handing it out.
 sqlite3_stmt *sdb_stmt(ServerDb *db, SdbStmt which);

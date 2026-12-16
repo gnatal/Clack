@@ -356,6 +356,7 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "INSERT INTO emotes (id, name, sha, size, creator_id) VALUES (?1, ?2, ?3, ?4, ?5) "
         "ON CONFLICT(id) DO UPDATE SET name = excluded.name, sha = excluded.sha, size = excluded.size,"
         "  creator_id = excluded.creator_id;",
+    [DB_STMT_DELETE_EMOTE] = "DELETE FROM emotes WHERE id = ?1;",
     [DB_STMT_LOAD_EMOTES] = "SELECT id, name, sha, size, creator_id FROM emotes ORDER BY id;",
     [DB_STMT_APPLY_REACTION] =
         "INSERT INTO reactions (message_id, user_id, name, channel_id, is_active, seq) "
@@ -1322,6 +1323,15 @@ ErrCode db_set_peer_identity(DbContext *db, const DbPeerIdentity *peer) {
 // ===========================================================================
 // Emotes and reactions (Part 4)
 // ===========================================================================
+
+ErrCode db_delete_emote(DbContext *db, uint64_t emote_id) {
+    if (db == NULL || emote_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_DELETE_EMOTE);
+    ErrCode err = db_bind_id(stmt, 1, emote_id);
+    return db_step_write(db, stmt, err, NULL);
+}
 
 ErrCode db_upsert_emote(DbContext *db, const DbEmote *emote) {
     if (db == NULL || emote == NULL || emote->id == 0 || emote->sha256 == NULL ||

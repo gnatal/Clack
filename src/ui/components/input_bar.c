@@ -194,6 +194,9 @@ static StrSlice input_bar_placeholder(const AppState *state, Arena *frame) {
     if (channel == NULL) {
         return str_from_cstr("No channel selected");
     }
+    if (!app_may_post(state, channel, false)) {
+        return str_from_cstr("Only this channel's managers can post here (reply in threads if allowed)");
+    }
     StrSlice title = ui_channel_title(state, channel, frame);
     if (state->conn_status != CONN_STATUS_ONLINE) {
         return ui_frame_format(frame, "Message %.*s (offline: queued until reconnect)", (int)title.len,

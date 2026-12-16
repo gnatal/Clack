@@ -4,6 +4,7 @@
 
 #include "ui/clay_util.h"
 #include "ui/components/account_views.h"
+#include "ui/components/admin_console.h"
 #include "ui/components/channel_views.h"
 #include "ui/components/icon.h"
 #include "ui/components/input_bar.h"
@@ -141,6 +142,13 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
         text.title = str_from_cstr("Files Browser");
         text.description = str_from_cstr("All shared files indexed locally on this device.");
         text.placeholder = str_from_cstr("Filter files (e.g. in:#dev from:@alice)");
+        break;
+    case MODAL_ADMIN:  // Part 21: admin_console.c draws the body and its controls.
+        text.title = str_from_cstr(admin_modal_title(state));
+        break;
+    case MODAL_REPORT:
+        text.title = str_from_cstr(admin_modal_title(state));
+        text.submit_label = str_from_cstr("Report");
         break;
     case MODAL_NONE:
         break;
@@ -548,7 +556,8 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
     CLAY({
         .id = CLAY_ID(MODAL_PANEL_ID),
         .layout = {
-            .sizing = {.width = CLAY_SIZING_FIXED(THEME_MODAL_WIDTH)},
+            .sizing = {.width = CLAY_SIZING_FIXED((state->modal == MODAL_ADMIN) ? ADMIN_PANEL_WIDTH
+                                                                                : THEME_MODAL_WIDTH)},
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
             .padding = {THEME_PAD_L, THEME_PAD_M, THEME_PAD_M, THEME_PAD_L},
             .childGap = THEME_PAD_M,
@@ -568,6 +577,10 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
             account_modal_body(state, frame);  // Draws its own fields.
         } else if (state->modal == MODAL_CHANNELS) {
             channel_modal_body(state, frame);  // Part 16: its own fields and buttons.
+        } else if (state->modal == MODAL_ADMIN) {
+            admin_modal_body(state, frame);  // Part 21.
+        } else if (state->modal == MODAL_REPORT) {
+            report_modal_body(state, frame);
         } else {
             modals_text_fields(state, text, frame);
         }

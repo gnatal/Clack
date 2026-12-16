@@ -1363,6 +1363,98 @@ static void test_v14_profile_extras(void) {
     CHECK(proto_profile_extras_decode(bytes_make(buf, len + 1u), &out) != ERR_OK);
 }
 
+// --- Part 21 (v19): administration and moderation ---------------------------
+
+static void test_v19_admin_roundtrip_and_rejects(void) {
+    static uint8_t buf[PROTO_MAX_PACKET_BYTES];
+    Packet in = {.type = PACKET_ADMIN};
+    in.data.admin.op = PROTO_ADMIN_SET_ROLE;
+    in.data.admin.target_id = 7;
+    in.data.admin.target2_id = 9;
+    in.data.admin.value = PROTO_ROLE_ADMIN;
+    in.data.admin.text = str_from_cstr("note");
+    Packet out = {0};
+    CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.admin.op == PROTO_ADMIN_SET_ROLE && out.data.admin.target_id == 7 &&
+          out.data.admin.target2_id == 9 && out.data.admin.value == PROTO_ROLE_ADMIN);
+    CHECK(str_equals(out.data.admin.text, in.data.admin.text));
+    // Only clients send it.
+    size_t len = 0;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) != ERR_OK);
+    // Unknown ops, control characters and oversize text are refused.
+    in.data.admin.op = (ProtoAdminOp)0;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    in.data.admin.op = (ProtoAdminOp)(PROTO_ADMIN_OP_MAX + 1);
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    in.data.admin.op = PROTO_ADMIN_EMOTE_RENAME;
+    in.data.admin.text = str_from_cstr("a\nb");
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+    char longer[PROTO_MAX_ADMIN_TEXT_BYTES + 2];
+    memset(longer, 'a', sizeof(longer));
+    in.data.admin.text = str_make(longer, sizeof(longer));
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+}
+
+static void test_v19_report_and_answers_roundtrip(void) {
+    static uint8_t buf[PROTO_MAX_PACKET_BYTES];
+    static const uint8_t sealed[100] = {1, 2, 3};
+    Packet in = {.type = PACKET_REPORT_MESSAGE};
+    in.data.report_message.channel_id = 3;
+    in.data.report_message.message_id = 44;
+    in.data.report_message.reason = PROTO_REPORT_HARASSMENT;
+    in.data.report_message.note = str_from_cstr("repeatedly");
+    in.data.report_message.sealed = bytes_make(sealed, sizeof(sealed));
+    Packet out = {0};
+    CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.report_message.message_id == 44 && out.data.report_message.reason == PROTO_REPORT_HARASSMENT);
+    CHECK(out.data.report_message.sealed.len == sizeof(sealed));
+    size_t len = 0;
+    in.data.report_message.reason = (ProtoReportReason)0;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
+
+    Packet audit = {.type = PACKET_ADMIN_AUDIT};
+    audit.data.admin_audit.entry_id = 12;
+    audit.data.admin_audit.at_ms = 1700000000000;
+    audit.data.admin_audit.action = 2;
+    audit.data.admin_audit.target_kind = 1;
+    audit.data.admin_audit.target_id = 5;
+    audit.data.admin_audit.detail = str_from_cstr("member->admin");
+    memset(audit.data.admin_audit.hash, 0xAB, sizeof(audit.data.admin_audit.hash));
+    CHECK(roundtrip(&audit, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.admin_audit.entry_id == 12 && out.data.admin_audit.action == 2);
+    CHECK(str_equals(out.data.admin_audit.detail, audit.data.admin_audit.detail));
+    CHECK(out.data.admin_audit.hash[31] == 0xAB);
+    CHECK(proto_packet_encode(&audit, buf, sizeof(buf), &len) == ERR_OK);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) != ERR_OK);
+
+    Packet result = {.type = PACKET_ADMIN_RESULT};
+    result.data.admin_result.op = PROTO_ADMIN_EXPORT;
+    result.data.admin_result.target_id = 0;
+    result.data.admin_result.value = 123456;
+    result.data.admin_result.text = str_from_cstr("clack-export-workspace-20261216-120000.zip");
+    CHECK(roundtrip(&result, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.admin_result.value == 123456 && str_equals(out.data.admin_result.text, result.data.admin_result.text));
+
+    Packet mod = {.type = PACKET_MODERATION};
+    mod.data.moderation.kind = PROTO_MODERATION_MESSAGE_REMOVED;
+    mod.data.moderation.channel_id = 3;
+    mod.data.moderation.message_id = 44;
+    mod.data.moderation.by_user_id = 1;
+    mod.data.moderation.note = str_from_cstr("");
+    CHECK(roundtrip(&mod, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.moderation.kind == PROTO_MODERATION_MESSAGE_REMOVED && out.data.moderation.message_id == 44);
+    mod.data.moderation.kind = (ProtoModerationKind)9;
+    CHECK(proto_packet_encode(&mod, buf, sizeof(buf), &len) != ERR_OK);
+
+    // Every truncation of a valid frame is refused.
+    in.data.report_message.reason = PROTO_REPORT_SPAM;
+    CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
+    for (size_t cut = 1; cut < len; cut++) {
+        CHECK(proto_packet_decode(bytes_make(buf, cut), PROTO_DIR_TO_SERVER, &out) != ERR_OK);
+    }
+}
+
 int main(void) {
     if (sodium_init() < 0) {
         return 1;
@@ -1402,5 +1494,7 @@ int main(void) {
     RUN_TEST(test_v13_direction_rejection);
     RUN_TEST(test_v13_truncation_and_bad_fields);
     RUN_TEST(test_v13_part14b_packets);
+    RUN_TEST(test_v19_admin_roundtrip_and_rejects);
+    RUN_TEST(test_v19_report_and_answers_roundtrip);
     return test_finish("protocol");
 }

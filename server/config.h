@@ -55,6 +55,13 @@ typedef struct {
     char fed_label[PROTO_MAX_PEER_LABEL_BYTES + 1];
     HubFedPeer fed_peers[HUB_MAX_FED_PEERS];
     uint32_t fed_peer_count;
+    // Part 21 (restart to apply). The SCIM bearer token is never stored:
+    // only its hash (clack_server --scim-token prints both once).
+    uint8_t compliance_flags;
+    char export_dir[HUB_MAX_PATH_BYTES];
+    HubSsoConfig sso;
+    bool has_scim_token;
+    uint8_t scim_token_hash[AUTH_SECRET_HASH_BYTES];
 } ServerConfig;
 
 // Where the configuration came from; kept so SIGHUP can rebuild it with the

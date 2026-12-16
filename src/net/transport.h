@@ -112,6 +112,9 @@ typedef enum {
     NET_CMD_HUDDLE_LEAVE,
     NET_CMD_HUDDLE_STATE,
     NET_CMD_HUDDLE_KEY,
+    // Part 21 (v19).
+    NET_CMD_ADMIN,            // One Admin Console request.
+    NET_CMD_REPORT_MESSAGE,   // Flag a message for the admins.
 } NetCommandType;
 
 typedef enum {
@@ -119,6 +122,7 @@ typedef enum {
     NET_AUTH_LOGIN,     // Password sign-in.
     NET_AUTH_REGISTER,  // New account (or first password of a pre-v5 one).
     NET_AUTH_RESET,     // New password with an operator-issued reset code.
+    NET_AUTH_SSO,       // Part 21: an OIDC ID token from the workspace's identity provider.
 } NetAuthMethod;
 
 // Who to sign in as, and which hub to trust. SECRET: wipe after
@@ -136,6 +140,11 @@ typedef struct {
     // reset_code_normalize). Wiped with the password once the hub answers.
     bool has_invite;
     char invite_code[PROTO_INVITE_CODE_CHARS];
+    // Part 21, SSO only: the nonce sent to the identity provider and the ID
+    // token it returned. Wiped with the password once the hub answers.
+    char sso_nonce[PROTO_MAX_SSO_NONCE_BYTES + 1];
+    char id_token[PROTO_MAX_ID_TOKEN_BYTES];
+    size_t id_token_len;
     // The hub identity seen before. Without one, the first hub to answer
     // is trusted and reported in NET_EVT_SECURED for the app to pin.
     bool has_pinned_identity;
@@ -434,6 +443,22 @@ typedef struct {
             uint32_t epoch;
             uint8_t sealed_key[PROTO_HUDDLE_SEALED_KEY_BYTES];
         } huddle_key;
+        // Part 21 (v19).
+        struct {
+            ProtoAdminOp op;
+            uint64_t target_id;
+            uint64_t target2_id;
+            uint32_t value;
+            char text[PROTO_MAX_ADMIN_TEXT_BYTES + 1];  // Validated, NUL-terminated.
+        } admin;
+        struct {
+            uint64_t channel_id;
+            uint64_t message_id;
+            ProtoReportReason reason;
+            char note[PROTO_MAX_REPORT_NOTE_BYTES + 1];
+            uint8_t *sealed;  // Owned (malloc), sealed_len bytes; NULL when empty.
+            size_t sealed_len;
+        } report_message;
     } data;
 } NetCommand;
 
@@ -503,6 +528,14 @@ typedef enum {
     NET_EVT_HUDDLE_PARTICIPANTS,
     NET_EVT_HUDDLE_STATE,
     NET_EVT_HUDDLE_KEY,
+    // Part 21 (v19).
+    NET_EVT_ADMIN_RESULT,
+    NET_EVT_ADMIN_USER,
+    NET_EVT_ADMIN_AUDIT,
+    NET_EVT_ADMIN_REPORT,
+    NET_EVT_ADMIN_STATS,
+    NET_EVT_ADMIN_LIST_DONE,
+    NET_EVT_MODERATION,
 } NetEventType;
 
 typedef struct {
@@ -531,6 +564,7 @@ typedef struct {
             bool is_remote;  // v15: a federated user ("name@peer").
             uint64_t global_id;  // v15: the id E2EE binds in shared channels.
             char name[PROTO_MAX_NAME_BYTES + 1];
+            ProtoRole role;      // v19.
         } user;
         struct {
             uint64_t channel_id;
@@ -547,6 +581,10 @@ typedef struct {
             uint64_t docs_rev;
             uint32_t member_epoch;
             uint64_t crypto_id;
+            // v19.
+            ProtoPostingPolicy posting_policy;
+            uint8_t manager_count;
+            uint64_t manager_ids[PROTO_MAX_CHANNEL_MANAGERS];
         } channel;
         struct {
             uint64_t channel_id;
@@ -576,6 +614,7 @@ typedef struct {
             char name[PROTO_MAX_NAME_BYTES + 1];  // Validated (emote_name_is_valid).
             uint8_t sha256[ATTACH_SHA256_BYTES];
             uint64_t size;
+            bool is_deleted;  // v19: an admin removed it.
         } emote;
         struct {
             uint64_t channel_id;
@@ -706,6 +745,17 @@ typedef struct {
             uint32_t features;
             uint8_t profile_field_count;  // v14: admin-defined custom profile fields.
             char profile_fields[PROFILE_MAX_CUSTOM_FIELDS][PROFILE_MAX_FIELD_LABEL_BYTES + 1];
+            // v19. is_policy_verified: the compliance flags carry a valid
+            // signature by the pinned hub identity. When false the app must
+            // treat the workspace as possibly escrowed (and say so).
+            uint8_t compliance_flags;
+            bool is_policy_verified;
+            int64_t policy_issued_at_ms;
+            ProtoEmojiPolicy emoji_policy;
+            bool has_sso;
+            char sso_authorize_url[PROTO_MAX_SSO_URL_BYTES + 1];
+            char sso_token_url[PROTO_MAX_SSO_URL_BYTES + 1];
+            char sso_client_id[PROTO_MAX_SSO_CLIENT_ID_BYTES + 1];
         } workspace_info;
         struct {
             uint64_t invite_id;
@@ -866,6 +916,76 @@ typedef struct {
             uint32_t epoch;
             uint8_t sealed_key[PROTO_HUDDLE_SEALED_KEY_BYTES];
         } huddle_key;
+        // Part 21 (v19).
+        struct {
+            uint8_t op;          // ProtoAdminOp (0: answer to REPORT_MESSAGE).
+            ErrCode error;       // ERR_OK when done.
+            uint64_t target_id;
+            uint64_t value;
+            char text[PROTO_MAX_ADMIN_TEXT_BYTES + 1];  // RESET_CODE: SECRET (wiped on release).
+        } admin_result;
+        struct {
+            uint64_t user_id;
+            ProtoRole role;
+            uint8_t flags;       // ProtoAdminUserFlags.
+            uint32_t session_count;
+            uint64_t stored_bytes;
+            uint64_t quota_bytes;
+            int64_t created_at_ms;
+            char name[PROTO_MAX_NAME_BYTES + 1];
+        } admin_user;
+        struct {
+            uint64_t entry_id;
+            int64_t at_ms;
+            uint64_t actor_id;
+            uint16_t action;
+            uint8_t target_kind;
+            uint64_t target_id;
+            char detail[PROTO_MAX_AUDIT_DETAIL_BYTES + 1];
+            uint8_t hash[PROTO_AUDIT_HASH_BYTES];
+        } admin_audit;
+        struct {
+            uint64_t report_id;
+            uint64_t channel_id;
+            uint64_t message_id;
+            uint64_t reporter_id;
+            uint64_t author_id;
+            ProtoReportReason reason;
+            ProtoReportStatus status;
+            int64_t created_at_ms;
+            char note[PROTO_MAX_REPORT_NOTE_BYTES + 1];
+            uint8_t *sealed;     // Owned (malloc), sealed_len bytes; NULL when empty.
+            size_t sealed_len;
+        } admin_report;
+        struct {
+            uint64_t db_bytes;
+            uint64_t segment_bytes;
+            uint64_t segment_records;
+            uint64_t blob_bytes;
+            uint32_t blob_files;
+            uint32_t user_count;
+            uint32_t channel_count;
+            uint64_t default_quota_bytes;
+            uint32_t retention_days;
+            uint32_t retention_rules;
+            ProtoEmojiPolicy emoji_policy;
+            uint32_t open_reports;
+            int64_t last_gc_at_ms;
+            uint64_t last_gc_bytes;
+        } admin_stats;
+        struct {
+            uint8_t op;
+            uint32_t count;
+            bool has_more;
+            uint64_t next_cursor;
+        } admin_list_done;
+        struct {
+            ProtoModerationKind kind;
+            uint64_t channel_id;
+            uint64_t message_id;
+            uint64_t by_user_id;
+            char note[PROTO_MAX_REPORT_NOTE_BYTES + 1];
+        } moderation;
     } data;
 } NetEvent;
 
@@ -958,6 +1078,12 @@ ErrCode net_command_make_guest_invite(uint64_t expires_in_ms, uint32_t max_uses,
 ErrCode net_command_make_sidebar_sync(uint64_t version, ByteSlice blob, NetCommand *out_cmd);
 ErrCode net_command_make_doc_op(uint64_t channel_id, uint64_t doc_id, ProtoDocKind kind, uint64_t client_nonce,
                                 uint64_t recipient_id, uint32_t key_id, ByteSlice ciphertext, NetCommand *out_cmd);
+// Part 21 (v19). Each validates its input as the encoder would.
+ErrCode net_command_make_admin(ProtoAdminOp op, uint64_t target_id, uint64_t target2_id, uint32_t value,
+                               StrSlice text, NetCommand *out_cmd);
+// `sealed`: the decrypted message sealed to the admins (may be empty).
+ErrCode net_command_make_report(uint64_t channel_id, uint64_t message_id, ProtoReportReason reason, StrSlice note,
+                                ByteSlice sealed, NetCommand *out_cmd);
 void net_command_release(NetCommand *cmd);
 void net_event_release(NetEvent *evt);
 

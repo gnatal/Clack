@@ -594,7 +594,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 ## Phase 9: Enterprise Self-Hosting, Administration & Release Polish
 
-### Part 21: Self-Hosted Admin Console, Roles, Moderation, SSO/SCIM & Compliance
+### Part 21: Self-Hosted Admin Console, Roles, Moderation, SSO/SCIM & Compliance (Complete)
 
 #### Goals
 - Give self-hosters a complete **In-App Admin Console** so managing a team never requires SSHing into the server for routine operations.
@@ -643,6 +643,21 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
   - *Mitigation:* Check authenticated session role from `server_db` on every single admin handler; Admins cannot modify or demote Owners; log every authorization denial to `audit_logs`.
 - **Silent E2EE Downgrade:** Enabling Legal Hold without users knowing.
   - *Mitigation:* Bind the workspace compliance mode into the signed hub identity/policy announcement (`PACKET_WORKSPACE_INFO`) and display a prominent, verifiable indicator in every channel header.
+
+#### Implementation Notes
+- **Protocol v19 (`src/net/protocol_v19.c`, `src/net/transport_v19.c`, `documentation/protocol_v19.md`):** `PACKET_ADMIN` (`0x3B`, 24 ops), `PACKET_REPORT_MESSAGE` (`0x3C`), and the answers `ADMIN_RESULT`/`ADMIN_USER`/`ADMIN_AUDIT`/`ADMIN_REPORT`/`ADMIN_STATS`/`ADMIN_LIST_DONE`/`MODERATION` (`0x65`–`0x6B`). `USER` gains a role; `CHANNEL` gains a posting policy (`EVERYONE`, `MANAGERS`, `MANAGERS_THREADS_OPEN`) and up to 16 managers; `EMOTE` gains `is_deleted`; `WORKSPACE_INFO` gains the compliance flags, the emoji policy, an Ed25519 policy signature and the SSO descriptor; `AUTH` gains method `SSO` (nonce + ID token).
+- **RBAC (`server/rbac.c`, `server/hub_rbac.c`):** the permission matrix is pure functions; every admin handler reads the actor's role from the hub's tables (loaded from `server_db` schema v16, `server/server_db_v16.c`), Admins never act on Owners, the last Owner cannot be demoted, and every refusal is audited. The first eligible account becomes the Owner (`owner_bootstrap`). Posting policy is enforced on the hub (`PROTO_ERR_POSTING_RESTRICTED`) and mirrored in the composer.
+- **Admin Console (`src/ui/components/admin_console.c`, `src/ui/app_admin*.c`):** an icon-and-label tab column (Users, Channels, Invites, Emotes, Storage, Moderation, Audit, Compliance) opened from the sidebar footer for Owners/Admins; reset codes go to the clipboard and are wiped. A compliance shield badge sits in every channel header whenever the signed flags are non-zero or the policy does not verify.
+- **Deactivation (`server/hub_moderation.c`):** deletes every session, closes every connection, removes the person from each channel with `MEMBER_LEFT` and a member-epoch bump (Sender Key rotation), and refuses later sign-ins (`PROTO_ERR_ACCOUNT_DISABLED`).
+- **Retention & GC (`server/retention.c`, `server/segment_log.c`):** per-workspace and per-channel rules; fully expired segments are deleted and mixed ones compacted (atomic rename); attachment rows no surviving record mentions are dropped; blobs unreferenced by any message, emote, avatar or scheduled message (one SQL query) and older than a 24 h grace are deleted; quotas are credited back. Runs every 6 hours, never under legal hold.
+- **Export (`server/export.c`, `server/export_zip.c`, `server/hub_export.c`, `clack_export`):** Slack-layout ZIP (stored, ≤ 4 GiB, safe entry names only) with a SHA-256 manifest and a strict verifier; from the Admin Console, `clack_server --export [--export-user]`, or the standalone `clack_export` tool.
+- **Reports & moderation (`src/crypto/report_seal.c`):** the reporter seals the decrypted message to every Owner's and Admin's X25519 key (XChaCha20-Poly1305 + `crypto_box_seal`, ≤ 16 recipients); the queue resolves with dismiss / delete / warn / kick / ban.
+- **Audit log (`server/audit_log.c`):** SHA-256 hash chain anchored in `hub_meta`, append-only triggers, `--verify-audit`, `--audit-jsonl` for SIEM.
+- **SSO (`src/crypto/oidc_jwt.c`, `src/core/json.c`, `server/hub_sso.c`):** RS256/ES256 (OpenSSL) and EdDSA (libsodium) ID-token verification against an operator-supplied JWKS file (no network fetches), exact `iss`, `aud`/`azp`, nonce, time and email-domain checks; `(issuer, sub)`-bound accounts with optional auto-provisioning and password sign-in off.
+- **SCIM 2.0 (`server/hub_scim.c`):** Users endpoints on the admin listener; bearer token stored only as a BLAKE2b hash (`clack_server --scim-token`), constant-time comparison, rate-limited audit of bad tokens, Owners untouchable.
+- **Information barriers:** Owner-defined pairs of user groups that cannot DM, group-DM, join or invite each other (`PROTO_ERR_INFO_BARRIER`).
+- **Tests:** `test_rbac`, `test_audit_log`, `test_retention_gc`, `test_oidc_jwt`, v19 round-trips in `test_protocol`, Part 21 sections in `test_server_config`, and `test_part21` (owner promotes admin, member/admin refusals, announcement channel, deactivation with Sender Key rotation and refused sign-in, retention of seeded expired segments and an orphaned blob, verified workspace export).
+- **Deferred (tracked in Part 22):** the desktop browser SSO flow (loopback PKCE redirect and token exchange; the hub side is done), native SAML 2.0 (use an OIDC bridge such as Keycloak/Dex/Authentik), SCIM Groups, SMTP email invites and sign-up email-domain allowlists, org-KMS key escrow behind the EKM flag (the flag is signed and badged), asynchronous exports with embedded attachments, and a segment-directory lock so the offline `--export`/`clack_export` refuses to run against a live hub (documented as "stop the hub first" for now).
 
 #### Next Steps
 - Polish performance, signed installers/auto-update, accessibility, localization, and companion clients in Part 22.

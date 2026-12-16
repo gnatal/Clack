@@ -11,7 +11,7 @@
 
 // Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
 // never edit an already-shipped step.
-#define SDB_SCHEMA_VERSION 15
+#define SDB_SCHEMA_VERSION 16
 
 static const char *const SDB_SCHEMA_V1 =
     "CREATE TABLE users ("
@@ -380,6 +380,72 @@ static const char *const SDB_SCHEMA_V15 =
     "  blob          BLOB    NOT NULL CHECK (length(blob) BETWEEN 1 AND 16000)"
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 15;";
+
+// Part 21 (protocol v19): roles (0 member, 1 admin, 2 owner; guests keep
+// guest_kind), admin bans (reversible, unlike the owner's own deletion),
+// per-user quota overrides (0 = the hub default), the identity provider
+// subject an SSO account signs in as, channel posting policy and managers,
+// the append-only hash-chained audit log (triggers refuse UPDATE and DELETE),
+// reported messages (the decrypted copy stays sealed to the admins' keys),
+// retention rules (channel 0 = the workspace default) and information
+// barriers between two user groups (lower group id first).
+static const char *const SDB_SCHEMA_V16 =
+    "ALTER TABLE users ADD COLUMN role INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE users ADD COLUMN banned_at_ms INTEGER;"
+    "ALTER TABLE users ADD COLUMN quota_bytes INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE users ADD COLUMN sso_subject TEXT;"
+    "CREATE UNIQUE INDEX users_by_sso_subject ON users(sso_subject) WHERE sso_subject IS NOT NULL;"
+    "ALTER TABLE channels ADD COLUMN posting_policy INTEGER NOT NULL DEFAULT 0;"
+    "CREATE TABLE channel_managers ("
+    "  channel_id INTEGER NOT NULL REFERENCES channels(id),"
+    "  user_id    INTEGER NOT NULL REFERENCES users(id),"
+    "  PRIMARY KEY (channel_id, user_id)"
+    ") WITHOUT ROWID;"
+    "CREATE TABLE audit_logs ("
+    "  id          INTEGER PRIMARY KEY,"
+    "  at_ms       INTEGER NOT NULL,"
+    "  actor_id    INTEGER NOT NULL,"
+    "  action      INTEGER NOT NULL,"
+    "  target_kind INTEGER NOT NULL,"
+    "  target_id   INTEGER NOT NULL,"
+    "  detail      TEXT    NOT NULL DEFAULT '' CHECK (length(CAST(detail AS BLOB)) <= 200),"
+    "  prev_hash   BLOB    NOT NULL CHECK (length(prev_hash) = 32),"
+    "  hash        BLOB    NOT NULL CHECK (length(hash) = 32)"
+    ");"
+    "CREATE INDEX audit_logs_by_actor ON audit_logs(actor_id, id);"
+    "CREATE TRIGGER audit_logs_no_update BEFORE UPDATE ON audit_logs"
+    "  BEGIN SELECT RAISE(ABORT, 'audit_logs is append-only'); END;"
+    "CREATE TRIGGER audit_logs_no_delete BEFORE DELETE ON audit_logs"
+    "  BEGIN SELECT RAISE(ABORT, 'audit_logs is append-only'); END;"
+    "CREATE TABLE reports ("
+    "  id             INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "  channel_id     INTEGER NOT NULL,"
+    "  message_id     INTEGER NOT NULL,"
+    "  reporter_id    INTEGER NOT NULL REFERENCES users(id),"
+    "  author_id      INTEGER NOT NULL,"
+    "  reason         INTEGER NOT NULL,"
+    "  note           TEXT    NOT NULL DEFAULT '',"
+    "  sealed         BLOB    CHECK (sealed IS NULL OR length(sealed) <= 16384),"
+    "  status         INTEGER NOT NULL DEFAULT 0,"
+    "  action         INTEGER NOT NULL DEFAULT 0,"
+    "  created_at_ms  INTEGER NOT NULL,"
+    "  resolved_at_ms INTEGER NOT NULL DEFAULT 0,"
+    "  resolved_by    INTEGER NOT NULL DEFAULT 0,"
+    "  UNIQUE (message_id, reporter_id)"
+    ");"
+    "CREATE INDEX reports_by_status ON reports(status, id);"
+    "CREATE TABLE retention_rules ("
+    "  channel_id INTEGER PRIMARY KEY,"
+    "  days       INTEGER NOT NULL CHECK (days >= 0)"
+    ");"
+    "CREATE TABLE info_barriers ("
+    "  group_a       INTEGER NOT NULL,"
+    "  group_b       INTEGER NOT NULL,"
+    "  created_at_ms INTEGER NOT NULL,"
+    "  PRIMARY KEY (group_a, group_b),"
+    "  CHECK (group_a < group_b)"
+    ") WITHOUT ROWID;"
+    "PRAGMA user_version = 16;";
 
 
 static const char *const SDB_SQL[SDB_STMT_COUNT] = {
@@ -769,6 +835,9 @@ static ErrCode sdb_migrate(ServerDb *db) {
     if (err == ERR_OK && version < 15) {
         err = sdb_migrate_step(db, SDB_SCHEMA_V15);
     }
+    if (err == ERR_OK && version < 16) {
+        err = sdb_migrate_step(db, SDB_SCHEMA_V16);
+    }
     return err;
 }
 
@@ -779,7 +848,7 @@ static ErrCode sdb_prepare_all(ServerDb *db) {
             return ERR_DB;
         }
     }
-    return ERR_OK;
+    return sdb_v16_prepare(db);  // Part 21 statements (server_db_v16.c).
 }
 
 ErrCode sdb_open(const char *path, ServerDb **out_db) {
@@ -828,6 +897,7 @@ void sdb_close(ServerDb **db) {
     for (size_t i = 0; i < SDB_STMT_COUNT; i++) {
         sqlite3_finalize(ctx->stmts[i]);  // NULL-safe.
     }
+    sdb_v16_finalize(ctx);
     sqlite3_close(ctx->handle);
     free(ctx);
     *db = NULL;

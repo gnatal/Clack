@@ -587,6 +587,28 @@ static ErrCode seg_recover_one(SegmentLog *log, const DiscoveredSeg *disc,
     return ERR_OK;
 }
 
+// A compaction interrupted by a crash leaves "<segment>.tmp"; the segment
+// itself is intact, so the temp file is simply removed.
+static void seg_remove_stale_tmp(const SegmentLog *log, const char *name) {
+    size_t len = strlen(name);
+    uint64_t ch_id = 0;
+    uint32_t seq = 0;
+    char base[SEGLOG_NAME_LEN + 1u];
+    if (len != SEGLOG_NAME_LEN + 4u || memcmp(name + SEGLOG_NAME_LEN, ".tmp", 4) != 0) {
+        return;
+    }
+    memcpy(base, name, SEGLOG_NAME_LEN);
+    base[SEGLOG_NAME_LEN] = '\0';
+    char path[SEGLOG_PATH_BYTES];
+    if (seg_parse_filename(base, &ch_id, &seq) && seg_build_path(log, ch_id, seq, path) == ERR_OK) {
+        size_t plen = strlen(path);
+        if (plen + 4u < sizeof(path)) {
+            memcpy(path + plen, ".tmp", 5);
+            plat_unlink(path);
+        }
+    }
+}
+
 static ErrCode seg_scan_directory(SegmentLog *log, SegBootVisitor on_boot_record, void *boot_ctx) {
     PlatDir *dir = NULL;
     if (plat_dir_open(log->dir, &dir) != ERR_OK) {
@@ -601,6 +623,7 @@ static ErrCode seg_scan_directory(SegmentLog *log, SegBootVisitor on_boot_record
         uint64_t ch_id = 0;
         uint32_t seq = 0;
         if (!seg_parse_filename(name, &ch_id, &seq)) {
+            seg_remove_stale_tmp(log, name);
             continue;
         }
         if (count == cap) {
@@ -956,4 +979,216 @@ uint64_t seglog_total_bytes(const SegmentLog *log) {
 
 uint32_t seglog_recovered_truncations(const SegmentLog *log) {
     return (log != NULL) ? log->recovered_truncations : 0u;
+}
+
+// ===========================================================================
+// Retention (Part 21): purge and compaction
+// ===========================================================================
+//
+// Expired records are removed a whole segment at a time: a segment whose
+// records have all expired is deleted; a segment holding both is rewritten
+// with only the survivors (copied byte for byte, CRCs included) into a temp
+// file that atomically replaces it. Message ids stay strictly increasing per
+// channel, so readers and boot recovery are unaffected.
+
+size_t seglog_channel_ids(const SegmentLog *log, uint64_t *out, size_t cap) {
+    if (log == NULL || out == NULL) {
+        return 0;
+    }
+    size_t n = 0;
+    for (size_t c = 0; c < log->channel_count && n < cap; c++) {
+        if (log->channels[c].seg_count > 0) {
+            out[n++] = log->channels[c].channel_id;
+        }
+    }
+    return n;
+}
+
+typedef struct {
+    uint32_t expired;
+    uint32_t surviving;
+    uint64_t expired_bytes;
+} SegPurgeScan;
+
+// Counts (and shows the visitor) the records older than the cutoff.
+static ErrCode seg_purge_scan(const SegFile *seg, uint64_t channel_id, int64_t cutoff_ms,
+                              SegRecordVisitor on_removed, void *ctx, bool should_visit, SegPurgeScan *out) {
+    uint64_t offset = SEGLOG_FILE_HEADER_BYTES;
+    while (offset < seg->valid_bytes) {
+        SegRecordView rec = {0};
+        uint64_t rec_size = 0;
+        if (!seg_decode_record(seg->map, seg->valid_bytes, offset, channel_id, false, &rec, &rec_size)) {
+            return ERR_INTEGRITY;
+        }
+        if (rec.timestamp_ms < cutoff_ms) {
+            out->expired++;
+            out->expired_bytes += rec_size;
+            if (should_visit && on_removed != NULL) {
+                (void)on_removed(&rec, ctx);  // Every removed record is shown; no early stop.
+            }
+        } else {
+            out->surviving++;
+        }
+        offset += rec_size;
+    }
+    return ERR_OK;
+}
+
+// Rebuilds a segment's counters and sparse index from its mapped bytes.
+static ErrCode seg_reindex(SegFile *seg, uint64_t channel_id) {
+    seg->index_count = 0;
+    seg->record_count = 0;
+    seg->min_msg_id = 0;
+    seg->max_msg_id = 0;
+    uint64_t offset = SEGLOG_FILE_HEADER_BYTES;
+    while (offset < seg->valid_bytes) {
+        SegRecordView rec = {0};
+        uint64_t rec_size = 0;
+        if (!seg_decode_record(seg->map, seg->valid_bytes, offset, channel_id, true, &rec, &rec_size)) {
+            return ERR_INTEGRITY;
+        }
+        if ((seg->record_count % SEGLOG_INDEX_STRIDE) == 0u) {
+            ErrCode err = seg_index_push(seg, rec.message_id, offset);
+            if (err != ERR_OK) {
+                return err;
+            }
+        }
+        if (seg->record_count == 0u) {
+            seg->min_msg_id = rec.message_id;
+        }
+        seg->max_msg_id = rec.message_id;
+        seg->record_count++;
+        offset += rec_size;
+    }
+    return ERR_OK;
+}
+
+// Writes the header and every surviving record of `seg` into a new file.
+static ErrCode seg_write_survivors(const SegFile *seg, uint64_t channel_id, int64_t cutoff_ms, int fd,
+                                   uint64_t *out_size) {
+    uint8_t hdr[SEGLOG_FILE_HEADER_BYTES];
+    seg_encode_file_header(channel_id, seg->seq, hdr);
+    ErrCode err = seg_pwrite_all(fd, hdr, sizeof(hdr), 0u);
+    uint64_t write_at = SEGLOG_FILE_HEADER_BYTES;
+    uint64_t offset = SEGLOG_FILE_HEADER_BYTES;
+    while (err == ERR_OK && offset < seg->valid_bytes) {
+        SegRecordView rec = {0};
+        uint64_t rec_size = 0;
+        if (!seg_decode_record(seg->map, seg->valid_bytes, offset, channel_id, false, &rec, &rec_size)) {
+            return ERR_INTEGRITY;
+        }
+        if (rec.timestamp_ms >= cutoff_ms) {
+            err = seg_pwrite_all(fd, seg->map + offset, (size_t)rec_size, write_at);
+            write_at += rec_size;
+        }
+        offset += rec_size;
+    }
+    if (err == ERR_OK && plat_fsync(fd) < 0) {
+        err = ERR_IO;
+    }
+    *out_size = write_at;
+    return err;
+}
+
+static ErrCode seg_compact(SegmentLog *log, uint64_t channel_id, SegFile *seg, int64_t cutoff_ms) {
+    char path[SEGLOG_PATH_BYTES];
+    char tmp[SEGLOG_PATH_BYTES];
+    ErrCode err = seg_build_path(log, channel_id, seg->seq, path);
+    int n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if (err != ERR_OK || n <= 0 || (size_t)n >= sizeof(tmp)) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    plat_unlink(tmp);  // A leftover from a crash mid-compaction.
+    int fd = plat_open(tmp, O_RDWR | O_CREAT | O_EXCL | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC, PLAT_MODE_PRIVATE_FILE);
+    if (fd < 0) {
+        return ERR_IO;
+    }
+    uint64_t new_size = 0;
+    err = seg_write_survivors(seg, channel_id, cutoff_ms, fd, &new_size);
+    plat_close(fd);
+    if (err != ERR_OK) {
+        plat_unlink(tmp);
+        return err;
+    }
+    // The old file stays valid until the rename: a crash before it loses nothing.
+    seg_unmap(seg);
+    plat_close(seg->fd);
+    seg->fd = -1;
+    if (plat_rename(tmp, path) < 0) {
+        plat_unlink(tmp);
+        seg->fd = plat_open(path, O_RDWR | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC, 0);
+        if (seg->fd >= 0) {
+            (void)seg_remap(seg, (size_t)seg->valid_bytes);  // Keep serving the old file.
+        }
+        return ERR_IO;
+    }
+    seg->fd = plat_open(path, O_RDWR | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC, 0);
+    if (seg->fd < 0) {
+        return ERR_IO;
+    }
+    seg->valid_bytes = new_size;
+    err = seg_remap(seg, (size_t)new_size);
+    return (err == ERR_OK) ? seg_reindex(seg, channel_id) : err;
+}
+
+static ErrCode seg_drop_file(SegmentLog *log, SegChannel *ch, size_t s) {
+    char path[SEGLOG_PATH_BYTES];
+    ErrCode err = seg_build_path(log, ch->channel_id, ch->segments[s].seq, path);
+    if (err != ERR_OK) {
+        return err;
+    }
+    seg_file_destroy(&ch->segments[s], false);
+    if (plat_unlink(path) < 0) {
+        LOG_WARN("retention: could not remove %s (errno %d)", path, errno);
+    }
+    if (s + 1u < ch->seg_count) {
+        memmove(&ch->segments[s], &ch->segments[s + 1u], (ch->seg_count - s - 1u) * sizeof(SegFile));
+    }
+    ch->seg_count--;
+    return ERR_OK;
+}
+
+ErrCode seglog_purge_before(SegmentLog *log, uint64_t channel_id, int64_t cutoff_ms, SegRecordVisitor on_removed,
+                            void *ctx, SegPurgeReport *out_report) {
+    if (log == NULL || channel_id == 0 || out_report == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    memset(out_report, 0, sizeof(*out_report));
+    bool found = false;
+    size_t pos = seg_find_channel_pos(log, channel_id, &found);
+    if (!found) {
+        return ERR_OK;
+    }
+    SegChannel *ch = &log->channels[pos];
+    size_t s = 0;
+    while (s < ch->seg_count) {
+        SegFile *seg = &ch->segments[s];
+        SegPurgeScan scan = {0};
+        ErrCode err = (seg->map != NULL) ? seg_purge_scan(seg, channel_id, cutoff_ms, NULL, NULL, false, &scan)
+                                         : ERR_OK;
+        if (err != ERR_OK) {
+            return err;
+        }
+        if (scan.expired == 0u) {
+            s++;
+            continue;
+        }
+        SegPurgeScan shown = {0};
+        (void)seg_purge_scan(seg, channel_id, cutoff_ms, on_removed, ctx, true, &shown);
+        err = (scan.surviving == 0u) ? seg_drop_file(log, ch, s) : seg_compact(log, channel_id, seg, cutoff_ms);
+        if (err != ERR_OK) {
+            return err;
+        }
+        out_report->records_removed += scan.expired;
+        out_report->bytes_removed += scan.expired_bytes;
+        log->total_records -= (scan.expired <= log->total_records) ? scan.expired : log->total_records;
+        log->total_bytes -= (scan.expired_bytes <= log->total_bytes) ? scan.expired_bytes : log->total_bytes;
+        if (scan.surviving == 0u) {
+            out_report->files_removed++;  // The next segment slid into slot s.
+        } else {
+            out_report->files_compacted++;
+            s++;
+        }
+    }
+    return ERR_OK;
 }

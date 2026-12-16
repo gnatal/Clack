@@ -390,6 +390,12 @@ static ErrCode hub_load_state(Hub *hub) {
         err = hub_load_docs(hub);
     }
     if (err == ERR_OK) {
+        err = hub_load_admin_state(hub);  // Part 21: roles, policies; signs with the identity.
+    }
+    if (err == ERR_OK) {
+        err = hub_sso_init(hub);  // Part 21: validates the SSO settings and loads the JWKS.
+    }
+    if (err == ERR_OK) {
         err = sdb_prune_sessions(hub->db, 0, hub_wall_clock_ms(), 0);  // Expired ones.
     }
     if (err == ERR_OK) {
@@ -1096,6 +1102,8 @@ void hub_destroy(Hub **hub_ptr) {
     sdb_close(&hub->db);
     blob_store_close(&hub->blobs);
     hub_account_free(hub);
+    hub_admin_free(hub);
+    hub_sso_free(hub);
     free(hub->users);
     hub->users = NULL;
     free(hub->channels);

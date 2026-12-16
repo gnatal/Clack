@@ -47,6 +47,8 @@ typedef struct {
     bool is_guest;
     bool is_remote;       // A federated user ("name@peer").
     uint64_t global_id;   // The id E2EE binds in shared channels.
+    // Part 21 (v19): workspace role, from USER (MEMBER until known).
+    ProtoRole role;
 } DirUser;
 
 // A profile to apply (texts validated by the caller, NUL-terminated).
@@ -100,6 +102,10 @@ typedef struct {
     uint64_t docs_rev;         // Highest document op seq the hub has.
     uint32_t member_epoch;     // Bumped whenever someone leaves.
     uint64_t crypto_id;        // Shared channels: the id E2EE binds (else 0).
+    // Part 21 (v19): who may post, and the channel's managers.
+    ProtoPostingPolicy posting_policy;
+    uint8_t manager_count;
+    uint64_t manager_ids[PROTO_MAX_CHANNEL_MANAGERS];
 } DirChannel;
 
 typedef struct {

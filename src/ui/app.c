@@ -224,6 +224,13 @@ static void app_copy_channel_meta(DirChannel *channel, const NetEvent *evt) {
     channel->docs_rev = evt->data.channel.docs_rev;
     channel->member_epoch = evt->data.channel.member_epoch;
     channel->crypto_id = evt->data.channel.crypto_id;
+    channel->posting_policy = evt->data.channel.posting_policy;
+    uint8_t managers = evt->data.channel.manager_count;
+    if (managers > PROTO_MAX_CHANNEL_MANAGERS) {
+        managers = PROTO_MAX_CHANNEL_MANAGERS;
+    }
+    memcpy(channel->manager_ids, evt->data.channel.manager_ids, (size_t)managers * sizeof(uint64_t));
+    channel->manager_count = managers;
 }
 
 static void app_on_channel(AppState *state, const NetEvent *evt) {
@@ -446,6 +453,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
             user->is_guest = evt->data.user.is_guest;
             user->is_remote = evt->data.user.is_remote;
             user->global_id = evt->data.user.global_id;
+            user->role = evt->data.user.role;
         }
         app_log_store_error(store_upsert_user(state->store, evt->data.user.user_id, name));
         break;
@@ -516,6 +524,15 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_HUDDLE_KEY:
         app_huddle_on_net_event(state, evt);
         break;
+    case NET_EVT_ADMIN_RESULT:
+    case NET_EVT_ADMIN_USER:
+    case NET_EVT_ADMIN_AUDIT:
+    case NET_EVT_ADMIN_REPORT:
+    case NET_EVT_ADMIN_STATS:
+    case NET_EVT_ADMIN_LIST_DONE:
+    case NET_EVT_MODERATION:
+        app_admin_on_net_event(state, evt);
+        break;
     case NET_EVT_SEND_FAILED:
         if (evt->data.send_failed.client_nonce != 0) {
             mw_fail_pending(&state->window, evt->data.send_failed.client_nonce);
@@ -533,6 +550,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         app_prod_on_disconnected(state);
         app_account_on_disconnected(state);
         app_channels_on_disconnected(state);
+        app_admin_on_disconnected(state);
         break;
     case NET_EVT_TRANSFER_PROGRESS:
     case NET_EVT_UPLOAD_DONE:
@@ -984,6 +1002,9 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
     if (err == ERR_OK) {
         err = app_channels_init(state);
     }
+    if (err == ERR_OK) {
+        err = app_admin_init(state);
+    }
     state->needs_redraw = true;
     return err;
 }
@@ -1052,6 +1073,7 @@ void app_shutdown(AppState *state) {
     app_prod_b_shutdown(state);
     app_account_shutdown(state);
     app_channels_shutdown(state);
+    app_admin_shutdown(state);
     mw_destroy(&state->thread.window);
     mw_destroy(&state->window);
     dir_destroy(&state->dir);

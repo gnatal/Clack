@@ -55,8 +55,40 @@ void app_emoji_shutdown(AppState *state) {
 // Network events
 // ===========================================================================
 
+// Part 21: an admin removed or renamed a known emote.
+static bool app_emoji_on_emote_change(AppState *state, const NetEvent *evt, StrSlice name) {
+    uint64_t id = evt->data.emote.emote_id;
+    if (evt->data.emote.is_deleted) {
+        emote_table_remove(&state->emotes, id);
+        store_delete_emote(state->store, id);
+        state->needs_redraw = true;
+        return true;
+    }
+    int32_t index = emote_table_find(&state->emotes, name);
+    const Emote *same_name = (index >= 0) ? emote_table_at_const(&state->emotes, (size_t)index) : NULL;
+    if (same_name != NULL && same_name->id == id) {
+        return false;  // A repeat: nothing changed.
+    }
+    if (emote_table_rename(&state->emotes, id, name) != ERR_OK) {
+        return false;  // Unknown id: a new emote.
+    }
+    DbEmote row = {
+        .id = id,
+        .creator_id = evt->data.emote.creator_id,
+        .name = name,
+        .sha256 = evt->data.emote.sha256,
+        .size = evt->data.emote.size,
+    };
+    store_upsert_emote(state->store, &row);
+    state->needs_redraw = true;
+    return true;
+}
+
 static void app_emoji_on_emote(AppState *state, const NetEvent *evt) {
     StrSlice name = str_from_cstr(evt->data.emote.name);
+    if (app_emoji_on_emote_change(state, evt, name)) {
+        return;
+    }
     ErrCode err = emote_table_add(&state->emotes, evt->data.emote.emote_id, name, evt->data.emote.sha256,
                                   evt->data.emote.size, evt->data.emote.creator_id);
     if (err != ERR_OK) {

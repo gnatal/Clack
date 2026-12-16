@@ -13,6 +13,10 @@
 //     emote bytes as hostile and enforce EMOTE_MAX_SIDE / EMOTE_MAX_FRAMES
 //     when decoding.
 //   * Every change takes a token from the user's rate-limit bucket.
+//   * Part 21: the workspace emoji policy may restrict adding to admins;
+//     admins delete and rename emotes (announced as EMOTE with is_deleted, or
+//     the same id under its new name). Deleting frees the name; the image
+//     blob is reclaimed by the next retention run once nothing uses it.
 
 #include <string.h>
 
@@ -120,6 +124,10 @@ static bool hub_emote_add_allowed(Hub *hub, HubConn *conn, const Packet *p) {
 }
 
 ErrCode hub_handle_emote_add(Hub *hub, HubConn *conn, const Packet *p) {
+    if (hub->emoji_policy == PROTO_EMOJI_POLICY_ADMINS && !hub_user_is_admin(hub, conn->user_index)) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);
+        return ERR_OK;
+    }
     if (!hub_take_token(hub, conn, 0) || !hub_emote_add_allowed(hub, conn, p)) {
         return ERR_OK;
     }
@@ -149,6 +157,64 @@ ErrCode hub_handle_emote_add(Hub *hub, HubConn *conn, const Packet *p) {
     }
     LOG_INFO("emote %llu registered by user %llu", (unsigned long long)id, (unsigned long long)user->id);
     hub_broadcast_emote(hub, &hub->emotes[hub->emote_count - 1u]);
+    return ERR_OK;
+}
+
+// ===========================================================================
+// Administration (Part 21)
+// ===========================================================================
+
+int32_t hub_find_emote_by_id(const Hub *hub, uint64_t emote_id) {
+    for (uint32_t i = 0; i < hub->emote_count; i++) {
+        if (hub->emotes[i].id == emote_id) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
+}
+
+ErrCode hub_emote_delete(Hub *hub, int32_t emote_index) {
+    HubEmote gone = hub->emotes[emote_index];
+    ErrCode err = sdb_delete_emote(hub->db, gone.id);
+    if (err != ERR_OK) {
+        return err;
+    }
+    uint32_t tail = hub->emote_count - (uint32_t)emote_index - 1u;
+    if (tail > 0) {
+        memmove(&hub->emotes[emote_index], &hub->emotes[emote_index + 1], tail * sizeof(HubEmote));
+    }
+    hub->emote_count--;
+    Packet p = hub_emote_packet(&gone);
+    p.data.emote.is_deleted = true;
+    for (uint32_t i = 0; i < hub->conn_count; i++) {
+        HubConn *conn = hub->conns[i];
+        if (conn->user_index >= 0 && !conn->should_close && !conn->is_data) {
+            hub_send(conn, &p);
+        }
+    }
+    return ERR_OK;
+}
+
+ErrCode hub_emote_rename(Hub *hub, int32_t emote_index, StrSlice name) {
+    if (!emote_name_is_valid(name)) {
+        return ERR_INVALID_ARG;
+    }
+    int32_t existing = hub_find_emote(hub, name);
+    if (existing == emote_index) {
+        return ERR_OK;
+    }
+    if (existing >= 0) {
+        return ERR_ALREADY_EXISTS;
+    }
+    HubEmote *e = &hub->emotes[emote_index];
+    ErrCode err = sdb_rename_emote(hub->db, e->id, name);
+    if (err != ERR_OK) {
+        return err;
+    }
+    memcpy(e->name, name.ptr, name.len);
+    e->name[name.len] = '\0';
+    e->name_len = name.len;
+    hub_broadcast_emote(hub, e);  // Same id, new name: clients replace it.
     return ERR_OK;
 }
 

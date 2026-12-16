@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include "core/err.h"
 #include "core/profile.h"
@@ -50,6 +51,29 @@ typedef struct {
     uint8_t history_scope;     // FedHistoryScope (0 = NEW_ONLY, 1 = SINCE).
     int64_t history_since_ms;
 } HubFedPeer;
+
+// Part 21: OpenID Connect single sign-on. The hub never fetches anything
+// from the identity provider: the operator puts the provider's JWKS in a
+// file (re-read on SIGHUP), so a hub cannot be made to send requests (SSRF).
+// Clients do the browser flow (loopback redirect, PKCE) and send the ID token.
+// SAML 2.0 providers are bridged through an OIDC broker (documentation/
+// enterprise_self_hosting.md).
+#define HUB_MAX_SSO_DOMAINS      8u
+#define HUB_MAX_SSO_DOMAIN_BYTES 63u
+
+typedef struct {
+    bool is_enabled;
+    char issuer[PROTO_MAX_SSO_URL_BYTES + 1];         // Must equal the token's "iss".
+    char client_id[PROTO_MAX_SSO_CLIENT_ID_BYTES + 1]; // Must be in the token's "aud".
+    char authorize_url[PROTO_MAX_SSO_URL_BYTES + 1];  // Told to clients (WORKSPACE_INFO).
+    char token_url[PROTO_MAX_SSO_URL_BYTES + 1];
+    char jwks_path[HUB_MAX_PATH_BYTES];
+    // Only these e-mail domains may sign in (none = any verified e-mail).
+    char allowed_domains[HUB_MAX_SSO_DOMAINS][HUB_MAX_SSO_DOMAIN_BYTES + 1];
+    uint32_t allowed_domain_count;
+    bool auto_provision;     // Unknown subjects get an account on first sign-in.
+    bool disable_passwords;  // Password sign-in and registration are refused.
+} HubSsoConfig;
 
 // Settings that may change while the hub runs (SIGHUP, Part 13). Everything
 // is owned (no borrowed pointers), so a reload can hand over a fresh copy.
@@ -102,6 +126,15 @@ typedef struct {
     char fed_label[PROTO_MAX_PEER_LABEL_BYTES + 1];
     HubFedPeer fed_peers[HUB_MAX_FED_PEERS];
     uint32_t fed_peer_count;
+    // Part 21 (protocol v19). Compliance flags are operator-only (config, never
+    // the admin console) and are signed into WORKSPACE_INFO.
+    uint8_t compliance_flags;   // ProtoComplianceFlags.
+    const char *export_dir;     // NULL -> "<db>-exports" (or "<blob_dir>/exports").
+    HubSsoConfig sso;
+    // SCIM 2.0 on the admin listener: only a BLAKE2b hash of the bearer token
+    // is kept (auth_secret_hash), never the token itself.
+    bool has_scim_token;
+    uint8_t scim_token_hash[AUTH_SECRET_HASH_BYTES];
 } HubConfig;
 
 typedef struct Hub Hub;
@@ -188,5 +221,20 @@ ErrCode hub_backup(const char *db_path, const char *blob_dir, const char *seg_di
 // Re-checks a backup: every file against MANIFEST, plus SQLite's
 // integrity_check on the database copy.
 ErrCode hub_verify_backup(const char *backup_dir, HubBackupReport *out_report);
+
+// --- Part 21 operator tools (safe while the hub runs) ---
+// Sets a local account's role (MEMBER, ADMIN or OWNER); audit-logged with
+// actor 0 (the operator). ERR_NOT_FOUND when there is no such account.
+ErrCode hub_set_role_offline(const char *db_path, StrSlice user_name, ProtoRole role);
+// Verifies the audit log's hash chain, then writes it as JSON Lines to out
+// (NULL: verify only).
+ErrCode hub_audit_export(const char *db_path, FILE *out, uint64_t *out_entries);
+// Slack-compatible export (server/export.h) written to out_path; user_name
+// NULL = the whole workspace. Run with the hub stopped (Admin Console
+// exports work while it runs).
+ErrCode hub_export_offline(const char *db_path, const char *seg_dir, const char *user_name, const char *out_path,
+                           uint64_t *out_messages, uint64_t *out_bytes);
+// Checks an export's ZIP structure and its manifest (every SHA-256).
+ErrCode hub_export_verify_file(const char *path, uint64_t *out_messages, uint32_t *out_files);
 
 #endif

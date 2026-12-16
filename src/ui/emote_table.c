@@ -121,6 +121,62 @@ ErrCode emote_table_add(EmoteTable *table, uint64_t id, StrSlice name, const uin
     return ERR_OK;
 }
 
+// Part 21: every slot again, after a removal or rename moved names.
+static void emote_rebuild_slots(EmoteTable *table) {
+    memset(table->slots, 0, EMOTE_TABLE_SLOTS * sizeof(table->slots[0]));
+    for (size_t i = 0; i < table->count; i++) {
+        size_t slot = emote_slot_for(table, str_from_cstr(table->items[i].name));
+        table->slots[slot] = (uint16_t)(i + 1u);
+    }
+}
+
+static int32_t emote_index_of_id(const EmoteTable *table, uint64_t id) {
+    for (size_t i = 0; i < table->count; i++) {
+        if (table->items[i].id == id) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
+}
+
+bool emote_table_remove(EmoteTable *table, uint64_t id) {
+    int32_t index = (table != NULL) ? emote_index_of_id(table, id) : -1;
+    if (index < 0) {
+        return false;
+    }
+    emote_release(table, &table->items[index]);
+    size_t tail = table->count - (size_t)index - 1u;
+    if (tail > 0) {
+        memmove(&table->items[index], &table->items[index + 1], tail * sizeof(Emote));
+    }
+    table->count--;
+    table->items[table->count] = (Emote){0};
+    emote_rebuild_slots(table);
+    return true;
+}
+
+ErrCode emote_table_rename(EmoteTable *table, uint64_t id, StrSlice name) {
+    if (table == NULL || !emote_name_is_valid(name)) {
+        return ERR_INVALID_ARG;
+    }
+    int32_t index = emote_index_of_id(table, id);
+    if (index < 0) {
+        return ERR_NOT_FOUND;
+    }
+    int32_t holder = emote_table_find(table, name);
+    if (holder == index) {
+        return ERR_OK;
+    }
+    if (holder >= 0) {
+        return ERR_ALREADY_EXISTS;
+    }
+    Emote *e = &table->items[index];
+    memset(e->name, 0, sizeof(e->name));
+    memcpy(e->name, name.ptr, name.len);
+    emote_rebuild_slots(table);
+    return ERR_OK;
+}
+
 Emote *emote_table_find_sha(EmoteTable *table, const uint8_t sha256[ATTACH_SHA256_BYTES]) {
     for (size_t i = 0; i < table->count; i++) {
         if (attachment_sha_equal(table->items[i].sha256, sha256)) {

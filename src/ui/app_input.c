@@ -35,6 +35,8 @@ uint32_t app_modal_field_count(const AppState *state) {
     case MODAL_SIGN_IN:   return app_auth_field_count(state);  // The welcome screen's form.
     case MODAL_PROFILE:   return app_settings_field_count(state);
     case MODAL_CHANNELS:  return app_channels_field_count(state);  // Part 16: per view.
+    case MODAL_ADMIN:
+    case MODAL_REPORT:    return app_admin_field_count(state);     // Part 21: per tab.
     case MODAL_CALL_DEVICES:
     case MODAL_MEMBERS:
     case MODAL_FORWARD:
@@ -226,6 +228,10 @@ static void app_send_input(AppState *state) {
     }
     if (app_active_is_archived(state)) {
         app_notice(state, "This channel is archived: it is read-only.");  // The draft stays.
+        return;
+    }
+    if (state->editing_message_id == 0 && !app_may_post(state, channel, false)) {
+        app_notice(state, "Only this channel's managers can post here.");  // Part 21; the draft stays.
         return;
     }
     app_prod_on_own_send(state);  // Part 14A: the next keystroke may announce typing again.
@@ -480,6 +486,11 @@ static void app_modal_submit(AppState *state) {
         state->needs_redraw = true;
         return;
     }
+    if (state->modal == MODAL_ADMIN || state->modal == MODAL_REPORT) {
+        app_admin_submit(state);  // Part 21.
+        state->needs_redraw = true;
+        return;
+    }
     if (state->modal == MODAL_DEVICE_LINK) {
         app_sec_backup_restore(state, input_edit_trimmed(&state->modal_inputs[0]));
         crypto_wipe(&state->modal_inputs[0], sizeof(state->modal_inputs[0]));
@@ -514,6 +525,8 @@ static void app_modal_submit(AppState *state) {
     case MODAL_QUICK_SWITCHER:
     case MODAL_SHORTCUTS:
     case MODAL_FILES_BROWSER:
+    case MODAL_ADMIN:
+    case MODAL_REPORT:
     case MODAL_NONE:             break;
     }
     state->needs_redraw = true;
@@ -988,6 +1001,9 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_CHANNEL_ACTION:
         app_channels_on_action(state, (ChannelAction)(hit->index >> 16), hit->index & 0xFFFFu);
         break;
+    case UI_HIT_ADMIN_ACTION:
+        app_admin_on_action(state, (AdminAction)(hit->index >> 16), hit->index & 0xFFFFu);
+        break;
     case UI_HIT_MODAL_CLOSE:    app_modal_close(state); break;
     case UI_HIT_INVITE:         app_modal_open(state, MODAL_INVITE); break;
     case UI_HIT_MODAL_SUBMIT:   app_modal_submit(state); break;
@@ -1323,6 +1339,12 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_MSG_QUOTE:            app_prod_quote_message(state, hit->index); break;
     case UI_HIT_MSG_TRANSLATE:        app_prod_translate_message(state, hit->index); break;
     case UI_HIT_MSG_MORE:             app_prod_toggle_msg_menu(state, hit->index); break;
+    case UI_HIT_MSG_REPORT:
+        if (state->prod.b != NULL) {
+            state->prod.b->msg_menu_message_id = 0;
+        }
+        app_report_open(state, hit->index);
+        break;
     case UI_HIT_SEND_LATER_MENU:      app_prod_toggle_send_later_menu(state); break;
     case UI_HIT_SEND_LATER_PRESET:    app_prod_schedule_preset(state, hit->index); break;
     case UI_HIT_SNIPPET_OPEN:         app_prod_open_snippet_modal(state); break;

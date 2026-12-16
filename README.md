@@ -91,6 +91,7 @@ Try the interactive preset switcher on the **[project website](https://gnatal.gi
 - **Mentions, Native Notifications & Presence:** `@mentions`, **@groups**, `@here`/`@channel`/`@everyone`, and `#channel` links evaluated locally after decryption (the hub never learns who was mentioned), **Activity** view, native desktop banners, Dock badge, menu-bar/tray icon, sounds, per-channel notification levels & mute, **DND** snooze & quiet hours, keyword alerts, automatic idle **Away**, expiring emoji statuses, and rich clickable **profile cards**.
 - **Zero-Knowledge E2EE & Account Security:** Ed25519 + X25519 identities with TOFU pinning and 60-digit safety numbers, **Sender Keys** hash ratchet for group channels (with rotation on leave/kick), encrypted attachments, page-by-page XChaCha20-Poly1305 encrypted SQLite cache with **~1 ms local FTS5 search** (`Cmd/Ctrl+F`), Argon2id password hashing, **TOTP 2FA** with Clay-rendered QR codes & recovery codes, password change & account deletion, SAS 6-digit **multi-device linking**, and 160-bit recovery-key backups.
 - **Calls, Media & Emoji:** Real-time E2EE **voice and video calls** (Opus VoIP, NLMS echo cancellation, noise suppression, adaptive jitter buffer, VP8 video grid, Relay-Only IP privacy mode, mid-call device hot-plug). Inline images, audio, video & file attachments (up to 25 MB) decoded off the UI thread, full color emoji (ZWJ, skin tones, flags), UAX #9 character-level bidi, and custom animated emotes.
+- **Administration & Compliance (Part 21, `protocol_v19`):** Owner/Admin/Member/Guest roles, channel managers and announcement-only channels, an in-app **Admin Console** (users, channels, invites, emotes, storage, moderation, audit), end-to-end encrypted message reports, retention with segment compaction and blob GC, a hash-chained audit log (`--verify-audit`, JSONL for SIEM), Slack-compatible ZIP export (`clack_export`), SCIM 2.0, OIDC token verification, information barriers, and a signed legal-hold shield badge — [`documentation/enterprise_self_hosting.md`](documentation/enterprise_self_hosting.md), [`documentation/protocol_v19.md`](documentation/protocol_v19.md)
 - **Production Self-Hosting & Multi-Workspace:** One 258 KB C binary (`clack_server`) with TOML config, `SIGHUP` reload, native TLS 1.3 & IPv6 dual-stack, `/healthz`, Prometheus `/metrics`, invite-only registration (`clack://invite/…`), hot verified backups, Docker Compose + Caddy & `systemd` packaging, rolling `mmap` segment logs with CRC-32 crash recovery, and up to **9 simultaneous workspaces** in one window (`Cmd/Ctrl+1`–`9`).
 
 <details>
@@ -347,6 +348,16 @@ Maintenance commands (safe while the hub is running):
 --list-invites / --revoke-invite <code>
 --reset-code <name>      One-time password reset code (valid 1 hour)
 --backup <dir> / --verify-backup <dir>
+--set-role <name> --role member|admin|owner
+--verify-audit / --audit-jsonl <file|->        Check the audit hash chain / export it for SIEM
+--verify-export <zip>    Check an export archive against its manifest
+--scim-token             Print a new SCIM bearer token and the hash for [scim] token_hash
+```
+
+With the hub stopped (a live hub exports from the Admin Console instead):
+
+```text
+--export <file.zip> [--export-user <name>]      Slack-compatible export (also: clack_export)
 ```
 
 </details>
@@ -359,6 +370,7 @@ Maintenance commands (safe while the hub is running):
 - **Windows:** banners are notification-area balloons (no WinRT toasts or taskbar badge yet), `clack_server` has no `SIGHUP` reload (restart it instead), and MSVC is not supported (MinGW-w64 GCC via MSYS2).
 - **Hub TOFU key:** The hub's Ed25519 identity key is trusted on first use; compare the fingerprint in the sign-in dialog with your hub operator on first connect.
 - **Avatar crop:** Profile pictures are always center-cropped.
+- **Single sign-on:** The hub verifies OIDC ID tokens, but the desktop client's browser sign-in flow is not built yet; people sign in with passwords (SCIM provisioning works).
 - **Call relay IPv4:** The UDP call relay is IPv4-only (chat works over IPv6).
 - **Encrypted cache & legacy clients:** The encrypted SQLite cache does not detect whole-file rollback to an older copy, and the hub still accepts plaintext messages in named channels from older clients/`loadgen` (see [`documentation/sender_keys.md`](documentation/sender_keys.md#known-limitations)).
 - **Attachments:** No storage garbage collection or resumable uploads yet; one audio/video file plays at a time (see [`documentation/media_pipeline.md`](documentation/media_pipeline.md#7-known-limitations)).

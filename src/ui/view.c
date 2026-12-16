@@ -5,6 +5,7 @@
 
 #include "ui/clay_util.h"
 #include "ui/components/account_views.h"
+#include "ui/components/admin_console.h"
 #include "ui/components/activity_bar.h"
 #include "ui/components/call_bar.h"
 #include "ui/components/channel_header.h"
@@ -439,6 +440,8 @@ static UiHit ui_hit_classify_productivity(Clay_ElementId id) {
         hit.kind = UI_HIT_MSG_TRANSLATE;
     } else if (ui_id_is(id, CHAT_FEED_MORE_ID)) {
         hit.kind = UI_HIT_MSG_MORE;
+    } else if (ui_id_is(id, CHAT_FEED_REPORT_ID)) {
+        hit.kind = UI_HIT_MSG_REPORT;  // Part 21.
     } else if (ui_id_is(id, INPUT_BAR_SEND_LATER_ID)) {
         hit.kind = UI_HIT_SEND_LATER_MENU;
     } else if (ui_id_is(id, INPUT_BAR_SEND_LATER_PRESET_ID)) {
@@ -576,6 +579,9 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
         hit.index = id.offset;
     } else if (ui_id_is(id, CHANNEL_ACTION_ID)) {
         hit.kind = UI_HIT_CHANNEL_ACTION;  // Part 16: index carries action + param.
+        hit.index = id.offset;
+    } else if (ui_id_is(id, ADMIN_ACTION_ID)) {
+        hit.kind = UI_HIT_ADMIN_ACTION;  // Part 21: index carries action + param.
         hit.index = id.offset;
     } else if (ui_id_is(id, ACCOUNT_USER_ID)) {
         hit.kind = UI_HIT_USER_CARD;
@@ -758,6 +764,8 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_TRANSLATE_CONFIGURE:
     case UI_HIT_ACCOUNT_ACTION:
     case UI_HIT_CHANNEL_ACTION:
+    case UI_HIT_ADMIN_ACTION:
+    case UI_HIT_MSG_REPORT:
     case UI_HIT_USER_CARD: return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;

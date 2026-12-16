@@ -55,6 +55,10 @@ void app_mark_read(AppState *state, DirChannel *channel);
 bool app_prod_on_page(AppState *state, const StorePage *page);
 void app_prod_on_stored_pin(const DbPin *pin, void *userdata);
 
+// Part 21 (app_admin.c, app_admin_actions.c).
+void app_admin_after_success(AppState *state, ProtoAdminOp op, const NetEvent *evt);
+void app_report_submit(AppState *state);
+
 // Part 15 (app_notify.c): DB visitors at startup.
 void app_notify_on_stored_prefs(const DbChannelPrefs *prefs, void *userdata);
 void app_notify_on_stored_activity(const DbActivity *activity, void *userdata);

@@ -512,4 +512,121 @@ ErrCode sdb_set_invite_guest(ServerDb *db, uint64_t invite_id, uint8_t guest_kin
 ErrCode sdb_invite_guest(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], uint8_t *out_kind,
                          uint64_t *out_ids, size_t cap, size_t *out_count);
 
+// --- Part 21 (protocol v19): administration, moderation, retention (server_db_v16.c) ---
+#define SDB_AUDIT_HASH_BYTES        32u
+#define SDB_MAX_AUDIT_DETAIL_BYTES  200u    // Matches PROTO_MAX_AUDIT_DETAIL_BYTES.
+#define SDB_MAX_REPORT_NOTE_BYTES   250u    // Matches PROTO_MAX_REPORT_NOTE_BYTES.
+#define SDB_MAX_REPORT_SEALED_BYTES 16384u  // Matches PROTO_MAX_REPORT_SEALED_BYTES.
+#define SDB_MAX_SSO_SUBJECT_BYTES   255u
+
+typedef struct {
+    uint64_t user_id;
+    uint8_t role;            // NOT validated when read.
+    bool is_banned;
+    uint64_t quota_bytes;    // 0 = the hub default.
+    StrSlice sso_subject;    // Empty when the account has none. Valid during a visit.
+    int64_t created_at_ms;
+} SdbUserAdmin;
+
+typedef void (*SdbUserAdminVisitor)(const SdbUserAdmin *row, void *userdata);
+ErrCode sdb_load_user_admin(ServerDb *db, SdbUserAdminVisitor visit, void *userdata);
+ErrCode sdb_set_user_role(ServerDb *db, uint64_t user_id, uint8_t role);
+// The stored role, read fresh for every admin request; *out_is_disabled when
+// the account is banned or deleted.
+ErrCode sdb_get_user_role(ServerDb *db, uint64_t user_id, bool *out_found, uint8_t *out_role, bool *out_is_disabled);
+// banned_at_ms 0 lifts the ban.
+ErrCode sdb_set_user_banned(ServerDb *db, uint64_t user_id, int64_t banned_at_ms);
+ErrCode sdb_set_user_quota(ServerDb *db, uint64_t user_id, uint64_t quota_bytes);
+ErrCode sdb_set_user_sso_subject(ServerDb *db, uint64_t user_id, StrSlice subject);
+ErrCode sdb_find_user_by_sso_subject(ServerDb *db, StrSlice subject, bool *out_found, uint64_t *out_user_id);
+ErrCode sdb_count_user_sessions(ServerDb *db, uint64_t user_id, int64_t now_ms, uint32_t *out_count);
+
+typedef void (*SdbIdPairVisitor)(uint64_t a, uint64_t b, void *userdata);
+// (channel_id, posting_policy) for every channel whose policy is not 0.
+ErrCode sdb_load_channel_policies(ServerDb *db, SdbIdPairVisitor visit, void *userdata);
+ErrCode sdb_set_channel_posting(ServerDb *db, uint64_t channel_id, uint8_t policy);
+// (channel_id, user_id), ascending.
+ErrCode sdb_load_channel_managers(ServerDb *db, SdbIdPairVisitor visit, void *userdata);
+ErrCode sdb_set_channel_manager(ServerDb *db, uint64_t channel_id, uint64_t user_id, bool is_manager);
+
+ErrCode sdb_delete_emote(ServerDb *db, uint64_t emote_id);
+ErrCode sdb_rename_emote(ServerDb *db, uint64_t emote_id, StrSlice name);
+
+typedef struct {
+    uint64_t id;
+    int64_t at_ms;
+    uint64_t actor_id;
+    uint16_t action;
+    uint8_t target_kind;
+    uint64_t target_id;
+    StrSlice detail;  // Valid during a visit.
+    uint8_t prev_hash[SDB_AUDIT_HASH_BYTES];
+    uint8_t hash[SDB_AUDIT_HASH_BYTES];
+} SdbAuditRow;
+
+// Return false to stop early.
+typedef bool (*SdbAuditVisitor)(const SdbAuditRow *row, void *userdata);
+// The newest row's id and hash (*out_found false on an empty log).
+ErrCode sdb_audit_last(ServerDb *db, bool *out_found, uint64_t *out_id, uint8_t out_hash[SDB_AUDIT_HASH_BYTES]);
+// Inserts with the explicit id row->id (the chain covers it).
+ErrCode sdb_audit_insert(ServerDb *db, const SdbAuditRow *row);
+// Ascending ids after after_id.
+ErrCode sdb_audit_visit_after(ServerDb *db, uint64_t after_id, uint32_t limit, SdbAuditVisitor visit,
+                              void *userdata);
+// Descending ids before before_id (0 = from the newest).
+ErrCode sdb_audit_visit_before(ServerDb *db, uint64_t before_id, uint32_t limit, SdbAuditVisitor visit,
+                               void *userdata);
+
+typedef struct {
+    uint64_t id;
+    uint64_t channel_id;
+    uint64_t message_id;
+    uint64_t reporter_id;
+    uint64_t author_id;
+    uint8_t reason;   // NOT validated when read.
+    uint8_t status;
+    uint8_t action;
+    int64_t created_at_ms;
+    StrSlice note;    // Valid during a visit only (empty in sdb_report_brief).
+    ByteSlice sealed;
+} SdbReport;
+
+typedef bool (*SdbReportVisitor)(const SdbReport *row, void *userdata);
+// ERR_ALREADY_EXISTS when this reporter already reported this message.
+ErrCode sdb_insert_report(ServerDb *db, const SdbReport *report, int64_t now_ms, uint64_t *out_id);
+// Numeric fields only.
+ErrCode sdb_report_brief(ServerDb *db, uint64_t report_id, bool *out_found, SdbReport *out);
+ErrCode sdb_visit_reports(ServerDb *db, bool include_resolved, uint64_t after_id, uint32_t limit,
+                          SdbReportVisitor visit, void *userdata);
+ErrCode sdb_resolve_report(ServerDb *db, uint64_t report_id, uint8_t action, uint64_t by_user_id, int64_t now_ms);
+ErrCode sdb_count_open_reports(ServerDb *db, uint32_t *out_count);
+
+// (channel_id, days); channel 0 = the workspace default.
+ErrCode sdb_load_retention(ServerDb *db, SdbIdPairVisitor visit, void *userdata);
+// Stores the rule; clear removes it.
+ErrCode sdb_set_retention(ServerDb *db, uint64_t channel_id, uint32_t days, bool clear);
+
+typedef struct {
+    uint8_t sha256[ATTACH_SHA256_BYTES];
+    uint64_t size;
+} SdbBlobRef;
+
+// Every blob recorded as attached in the channel (up to cap).
+ErrCode sdb_channel_blob_shas(ServerDb *db, uint64_t channel_id, SdbBlobRef *out, size_t cap, size_t *out_count);
+ErrCode sdb_delete_channel_blob(ServerDb *db, uint64_t channel_id, const uint8_t sha256[ATTACH_SHA256_BYTES]);
+// Blobs created before the cutoff that nothing references any more: no
+// channel attachment, emote, avatar or scheduled message (up to cap).
+ErrCode sdb_orphan_blobs(ServerDb *db, int64_t created_before_ms, SdbBlobRef *out, size_t cap, size_t *out_count);
+// The users who uploaded a blob (up to cap).
+ErrCode sdb_blob_owner_ids(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t *out, size_t cap,
+                           size_t *out_count);
+
+// (group_a, group_b) with group_a < group_b.
+ErrCode sdb_load_barriers(ServerDb *db, SdbIdPairVisitor visit, void *userdata);
+ErrCode sdb_set_barrier(ServerDb *db, uint64_t group_a, uint64_t group_b, bool is_set, int64_t now_ms);
+
+// Moderation: marks any message (plaintext or E2EE) deleted, creating its
+// metadata row when it has none. SYNC never serves it again.
+ErrCode sdb_redact_message(ServerDb *db, uint64_t channel_id, uint64_t message_id, uint64_t author_id);
+
 #endif

@@ -62,6 +62,17 @@ static void app_workspace_on_info(AppState *state, const NetEvent *evt) {
         info.profile_fields[i][sizeof(info.profile_fields[i]) - 1u] = '\0';
     }
     info.profile_field_count = field_count;
+    // Part 21: compliance mode (signed by the pinned hub identity) and SSO.
+    info.compliance_flags = evt->data.workspace_info.compliance_flags;
+    info.is_policy_verified = evt->data.workspace_info.is_policy_verified;
+    info.emoji_policy = evt->data.workspace_info.emoji_policy;
+    info.has_sso = evt->data.workspace_info.has_sso;
+    memcpy(info.sso_authorize_url, evt->data.workspace_info.sso_authorize_url, sizeof(info.sso_authorize_url));
+    memcpy(info.sso_token_url, evt->data.workspace_info.sso_token_url, sizeof(info.sso_token_url));
+    memcpy(info.sso_client_id, evt->data.workspace_info.sso_client_id, sizeof(info.sso_client_id));
+    info.sso_authorize_url[sizeof(info.sso_authorize_url) - 1u] = '\0';
+    info.sso_token_url[sizeof(info.sso_token_url) - 1u] = '\0';
+    info.sso_client_id[sizeof(info.sso_client_id) - 1u] = '\0';
     state->workspace = info;
 }
 

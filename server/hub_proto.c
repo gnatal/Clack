@@ -69,7 +69,8 @@ Packet hub_user_packet(const HubUser *user) {
     p.type = PACKET_USER;
     p.data.user.user_id = user->id;
     p.data.user.presence = (user->online_count > 0) ? user->presence : PROTO_PRESENCE_OFFLINE;
-    p.data.user.is_deactivated = user->is_deactivated;
+    p.data.user.is_deactivated = user->is_deactivated || user->is_banned;  // Part 21: bans look alike.
+    p.data.user.role = hub_user_effective_role(user);
     p.data.user.is_guest = user->guest_kind != PROTO_GUEST_NONE;
     p.data.user.global_id = user->global_id;
     p.data.user.is_remote = user->is_remote;
@@ -259,7 +260,7 @@ bool hub_quota_allows(const Hub *hub, int32_t user_index, uint64_t add_bytes) {
         return false;
     }
     const HubUser *user = &hub->users[user_index];
-    uint64_t quota = hub->config.user_byte_quota;
+    uint64_t quota = hub_user_quota(hub, user_index);  // Part 21: per-user override.
     if (user->stored_bytes > quota || user->pending_upload_bytes > quota - user->stored_bytes) {
         return false;
     }
@@ -343,6 +344,10 @@ static ErrCode hub_handle_invite(Hub *hub, HubConn *conn, const Packet *p) {
     if (hub_is_member(hub, target, ch)) {
         return ERR_OK;  // Idempotent.
     }
+    if (hub_barrier_blocks_channel(hub, ch, target)) {
+        hub_send_error(conn, PROTO_ERR_INFO_BARRIER, channel_id);  // Part 21.
+        return ERR_OK;
+    }
     // A single-channel guest stays in its one channel; a multi-channel guest
     // may be added, but only by the channel's creator.
     ProtoGuestKind guest = hub->users[target].guest_kind;
@@ -364,6 +369,10 @@ static ErrCode hub_handle_open_dm(Hub *hub, HubConn *conn, const Packet *p) {
     // a hidden user from a missing one).
     if (target < 0 || !hub_user_can_see(hub, conn->user_index, target)) {
         hub_send_error(conn, PROTO_ERR_NO_SUCH_USER, 0);
+        return ERR_OK;
+    }
+    if (target != conn->user_index && hub_barrier_blocks(hub, conn->user_index, target)) {
+        hub_send_error(conn, PROTO_ERR_INFO_BARRIER, 0);  // Part 21.
         return ERR_OK;
     }
     uint64_t self_id = hub->users[conn->user_index].id;
@@ -486,7 +495,10 @@ static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }
-    if (hub_refuse_if_archived(hub, conn, ch) || !hub_take_token(hub, conn, channel_id)) {
+    bool is_post = p->data.send_e2ee.msg_kind == PROTO_MSG_POST;
+    if (hub_refuse_if_archived(hub, conn, ch) ||
+        (is_post && hub_refuse_if_cannot_post(hub, conn, ch, p->data.send_e2ee.parent_id != 0)) ||
+        !hub_take_token(hub, conn, channel_id)) {
         return ERR_OK;
     }
     uint64_t author_id = hub->users[conn->user_index].id;
@@ -643,7 +655,8 @@ static ErrCode hub_handle_send_text(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }
-    if (hub_refuse_if_archived(hub, conn, ch) || !hub_take_token(hub, conn, channel_id)) {
+    if (hub_refuse_if_archived(hub, conn, ch) || hub_refuse_if_cannot_post(hub, conn, ch, false) ||
+        !hub_take_token(hub, conn, channel_id)) {
         return ERR_OK;
     }
     // The server's clock and the server's id: clients cannot backdate or
@@ -746,7 +759,8 @@ typedef struct {
 static bool hub_sync_seg_visit(const SegRecordView *rec, void *userdata) {
     SyncPage *page = userdata;
     // Part 12: never serve ciphertext for deleted messages (or edits to them).
-    if (rec->opcode == (uint8_t)PACKET_E2EE_MESSAGE) {
+    // Part 21: nor plaintext messages a moderator removed.
+    if (rec->opcode == (uint8_t)PACKET_E2EE_MESSAGE || rec->opcode == (uint8_t)PACKET_MESSAGE) {
         bool redacted = false;
         if (sdb_record_is_redacted(page->hub->db, rec->message_id, &redacted) == ERR_OK &&
             redacted) {
@@ -977,6 +991,8 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_HUDDLE_LEAVE:       return hub_handle_huddle_leave(hub, conn, packet);
     case PACKET_HUDDLE_STATE:       return hub_handle_huddle_state(hub, conn, packet);
     case PACKET_HUDDLE_KEY:         return hub_handle_huddle_key(hub, conn, packet);
+    case PACKET_ADMIN:              return hub_handle_admin(hub, conn, packet);
+    case PACKET_REPORT_MESSAGE:     return hub_handle_report_message(hub, conn, packet);
     case PACKET_FED:                // Handled above.
     case PACKET_TOTP_VERIFY:
         break;  // Only valid while a sign-in waits for its 2FA code (above).
@@ -1020,6 +1036,13 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     case PACKET_DOC_SYNC_DONE:
     case PACKET_BACKFILL_DONE:
     case PACKET_HUDDLE_PARTICIPANTS:
+    case PACKET_ADMIN_RESULT:
+    case PACKET_ADMIN_USER:
+    case PACKET_ADMIN_AUDIT:
+    case PACKET_ADMIN_REPORT:
+    case PACKET_ADMIN_STATS:
+    case PACKET_ADMIN_LIST_DONE:
+    case PACKET_MODERATION:
         break;  // Unreachable: the decoder rejects server->client types.
     }
     return ERR_MALFORMED_PACKET;

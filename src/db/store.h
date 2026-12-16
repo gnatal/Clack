@@ -147,6 +147,9 @@ ErrCode store_outbox_remove(Store *store, uint64_t client_nonce);
 
 // --- Emotes and reactions (Part 4) ---
 ErrCode store_upsert_emote(Store *store, const DbEmote *emote);
+ErrCode store_delete_emote(Store *store, uint64_t emote_id);
+// Part 21: blanks a message an admin removed (whoever wrote it).
+ErrCode store_moderate_message(Store *store, uint64_t message_id);  // Part 21: an admin removed it.
 ErrCode store_apply_reaction(Store *store, uint64_t channel_id, uint64_t message_id, uint64_t user_id,
                              StrSlice name, bool is_active, uint64_t seq);
 

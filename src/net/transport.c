@@ -318,6 +318,7 @@ void net_command_release(NetCommand *cmd) {
     } else {
         net_v14_command_release(cmd);
         net_v15_command_release(cmd);
+        net_v19_command_release(cmd);
     }
 }
 
@@ -363,6 +364,7 @@ void net_event_release(NetEvent *evt) {
     } else {
         net_v14_event_release(evt);
         net_v15_event_release(evt);
+        net_v19_event_release(evt);
     }
 }
 
@@ -517,6 +519,7 @@ static ProtoAuthMethod net_proto_method(NetAuthMethod method) {
     case NET_AUTH_LOGIN:    return PROTO_AUTH_LOGIN;
     case NET_AUTH_REGISTER: return PROTO_AUTH_REGISTER;
     case NET_AUTH_RESET:    return PROTO_AUTH_RESET;
+    case NET_AUTH_SSO:      return PROTO_AUTH_SSO;
     }
     return PROTO_AUTH_TOKEN;
 }
@@ -538,6 +541,10 @@ ErrCode net_send_auth(Transport *t, Link *link, ProtoAuthPurpose purpose) {
     memcpy(auth.data.auth.reset_code, c->reset_code, sizeof(c->reset_code));
     auth.data.auth.has_invite = c->method == NET_AUTH_REGISTER && c->has_invite;
     memcpy(auth.data.auth.invite_code, c->invite_code, sizeof(c->invite_code));
+    if (c->method == NET_AUTH_SSO) {
+        auth.data.auth.sso_nonce = str_from_cstr(c->sso_nonce);
+        auth.data.auth.id_token = bytes_make((const uint8_t *)c->id_token, c->id_token_len);
+    }
     ErrCode err = link_send_packet(link, &auth);
     crypto_wipe(&auth, sizeof(auth));
     if (err != ERR_OK) {
@@ -594,6 +601,9 @@ static void net_forget_password(Transport *t) {
     crypto_wipe(t->creds.reset_code, sizeof(t->creds.reset_code));
     crypto_wipe(t->creds.invite_code, sizeof(t->creds.invite_code));
     t->creds.has_invite = false;
+    crypto_wipe(t->creds.id_token, sizeof(t->creds.id_token));
+    t->creds.id_token_len = 0;
+    crypto_wipe(t->creds.sso_nonce, sizeof(t->creds.sso_nonce));
 }
 
 static void on_welcome(Transport *t, const Packet *p, NetEvent *evt) {
@@ -680,6 +690,7 @@ static void on_emoji_packet(const Packet *p, NetEvent *evt) {
         net_copy_name(evt->data.emote.name, p->data.emote.name);
         memcpy(evt->data.emote.sha256, p->data.emote.sha256, ATTACH_SHA256_BYTES);
         evt->data.emote.size = p->data.emote.size;
+        evt->data.emote.is_deleted = p->data.emote.is_deleted;
         return;
     }
     evt->type = NET_EVT_REACTION;
@@ -744,7 +755,7 @@ static void net_copy_bounded(char *out, size_t cap, StrSlice text) {
 }
 
 // Part 13 (v12): workspace metadata and invite links.
-static void on_workspace_packet(const Packet *p, NetEvent *evt) {
+static void on_workspace_packet(const Transport *t, const Packet *p, NetEvent *evt) {
     if (p->type == PACKET_WORKSPACE_INFO) {
         evt->type = NET_EVT_WORKSPACE_INFO;
         net_copy_bounded(evt->data.workspace_info.name, sizeof(evt->data.workspace_info.name),
@@ -762,6 +773,7 @@ static void on_workspace_packet(const Packet *p, NetEvent *evt) {
                              sizeof(evt->data.workspace_info.profile_fields[i]),
                              p->data.workspace_info.profile_fields[i]);
         }
+        net_v19_fill_workspace(t, p, evt);
         return;
     }
     if (p->type == PACKET_INVITE_LINK_LIST_DONE) {
@@ -846,6 +858,7 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         evt.data.user.is_remote = p->data.user.is_remote;
         evt.data.user.global_id = p->data.user.global_id;
         net_copy_name(evt.data.user.name, p->data.user.name);
+        evt.data.user.role = p->data.user.role;
         break;
     case PACKET_CHANNEL:
         evt.type = NET_EVT_CHANNEL;
@@ -861,6 +874,7 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
             net_event_release(&evt);
             return ERR_OUT_OF_MEMORY;
         }
+        net_v19_fill_channel(p, &evt);
         break;
     case PACKET_MEMBER:
         evt.type = NET_EVT_MEMBER;
@@ -959,7 +973,7 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_WORKSPACE_INFO:
     case PACKET_INVITE_LINK:
     case PACKET_INVITE_LINK_LIST_DONE:
-        on_workspace_packet(p, &evt);
+        on_workspace_packet(t, p, &evt);
         break;
     case PACKET_PIN_UPDATE:
     case PACKET_TYPING:
@@ -1037,6 +1051,22 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         memcpy(evt.data.huddle_key.sealed_key, p->data.huddle_key.sealed_key,
                PROTO_HUDDLE_SEALED_KEY_BYTES);
         break;
+    case PACKET_ADMIN_RESULT:
+    case PACKET_ADMIN_USER:
+    case PACKET_ADMIN_AUDIT:
+    case PACKET_ADMIN_REPORT:
+    case PACKET_ADMIN_STATS:
+    case PACKET_ADMIN_LIST_DONE:
+    case PACKET_MODERATION: {
+        ErrCode err = net_v19_on_packet(p, &evt);
+        if (err != ERR_OK) {
+            net_event_release(&evt);
+            return err;
+        }
+        break;
+    }
+    case PACKET_ADMIN:
+    case PACKET_REPORT_MESSAGE:
     case PACKET_BACKFILL_ALL:
     case PACKET_HUDDLE_START:
     case PACKET_HUDDLE_JOIN:
@@ -1345,6 +1375,10 @@ static Packet command_to_packet(const NetCommand *cmd) {
         memcpy(p.data.huddle_key.sealed_key, cmd->data.huddle_key.sealed_key,
                PROTO_HUDDLE_SEALED_KEY_BYTES);
         break;
+    case NET_CMD_ADMIN:
+    case NET_CMD_REPORT_MESSAGE:
+        net_v19_command_to_packet(cmd, &p);
+        break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
@@ -1454,6 +1488,8 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_HUDDLE_STATE:
     case NET_CMD_HUDDLE_KEY:
     case NET_CMD_DOC_OP:
+    case NET_CMD_ADMIN:
+    case NET_CMD_REPORT_MESSAGE:
         command_send_packet(t, cmd);
         break;
     case NET_CMD_DELETE_ACCOUNT:
@@ -1637,6 +1673,10 @@ static bool net_credentials_are_valid(const NetCredentials *c) {
     }
     if (c->method == NET_AUTH_TOKEN) {
         return true;
+    }
+    if (c->method == NET_AUTH_SSO) {
+        return c->id_token_len >= 1 && c->id_token_len <= sizeof(c->id_token) &&
+               memchr(c->sso_nonce, '\0', sizeof(c->sso_nonce)) != NULL && c->sso_nonce[0] != '\0';
     }
     if (c->method == NET_AUTH_RESET && !reset_code_is_valid(str_make(c->reset_code, RESET_CODE_CHARS))) {
         return false;

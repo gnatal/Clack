@@ -12,6 +12,11 @@
 #include "core/ringbuf.h"
 #include "core/str.h"
 
+// Wire protocol v19 (Part 21) adds workspace roles (USER), channel posting
+// policies and managers (CHANNEL), emote deletion (EMOTE), the hub-signed
+// compliance policy and SSO descriptor (WORKSPACE_INFO), OIDC sign-in
+// (AUTH method SSO), the Admin Console (PACKET_ADMIN and its ADMIN_* answers),
+// message reports and moderation notices (documentation/protocol_v19.md).
 // Wire protocol v18 (Part 20) extends PACKET_FED envelopes to carry threads,
 // edits/deletes, reactions, encrypted attachment references, channel documents,
 // multi-channel sync with history scope, and immediate remote identity-key
@@ -47,7 +52,22 @@
 // Frame headers are little-endian via explicit alignment-safe readers; packet
 // bodies preserve big-endian encoding.
 
-#define PROTO_VERSION              18u
+#define PROTO_VERSION              19u
+// Part 21 (v19): administration, moderation, compliance and SSO.
+#define PROTO_MAX_CHANNEL_MANAGERS    16u
+#define PROTO_MAX_ADMIN_TEXT_BYTES    128u
+#define PROTO_MAX_REPORT_NOTE_BYTES   250u
+#define PROTO_MAX_REPORT_SEALED_BYTES 16384u
+#define PROTO_MAX_AUDIT_DETAIL_BYTES  200u
+#define PROTO_AUDIT_HASH_BYTES        32u
+#define PROTO_MAX_ID_TOKEN_BYTES      4096u
+#define PROTO_MAX_SSO_NONCE_BYTES     64u
+#define PROTO_MAX_SSO_URL_BYTES       200u
+#define PROTO_MAX_SSO_CLIENT_ID_BYTES 128u
+// What the hub signs about its compliance mode (see proto_policy_signed_bytes).
+#define PROTO_POLICY_DOMAIN           "clack-workspace-policy-v1"
+#define PROTO_POLICY_DOMAIN_BYTES     25u
+#define PROTO_POLICY_SIGNED_MAX_BYTES (PROTO_POLICY_DOMAIN_BYTES + 32u + 1u + PROTO_MAX_WORKSPACE_NAME_BYTES + 1u + 8u)
 #define PROTO_HUDDLE_MAX_PARTICIPANTS 16u
 #define PROTO_HUDDLE_SEALED_KEY_BYTES 92u
 #define PROTO_BACKFILL_MAX_MESSAGES 200u
@@ -221,6 +241,10 @@ typedef enum {
     PACKET_HUDDLE_LEAVE        = 0x38, // Leave an active huddle.
     PACKET_HUDDLE_STATE        = 0x39, // Participant mute/video/speaking/screen/recording state.
     PACKET_HUDDLE_KEY          = 0x3A, // Pairwise-sealed Group Media Key relay.
+    // Part 21 (v19): every ADMIN op is authorized on the hub from the
+    // session's role; the client's view of its own role is never trusted.
+    PACKET_ADMIN               = 0x3B, // One Admin Console request (ProtoAdminOp).
+    PACKET_REPORT_MESSAGE      = 0x3C, // Flag a message for the workspace admins.
     // Server -> client
     PACKET_WELCOME         = 0x41,  // Auth accepted (+ newly issued token).
     PACKET_USER            = 0x42,  // Directory entry and presence.
@@ -258,7 +282,119 @@ typedef enum {
     PACKET_DOC_SYNC_DONE     = 0x62, // End of one DOC_SYNC page (v15).
     PACKET_BACKFILL_DONE     = 0x63, // End of one BACKFILL_ALL page with next cursor (v16).
     PACKET_HUDDLE_PARTICIPANTS = 0x64, // Active huddle snapshot & per-receiver UDP relay token (v17).
+    // Part 21 (v19): Admin Console answers (only ever sent to Owners/Admins,
+    // except ADMIN_RESULT, which answers whoever asked) and moderation.
+    PACKET_ADMIN_RESULT    = 0x65,  // Outcome of one PACKET_ADMIN or REPORT_MESSAGE.
+    PACKET_ADMIN_USER      = 0x66,  // One account as the admin sees it.
+    PACKET_ADMIN_AUDIT     = 0x67,  // One hash-chained audit log entry.
+    PACKET_ADMIN_REPORT    = 0x68,  // One moderation queue entry.
+    PACKET_ADMIN_STATS     = 0x69,  // Storage, quota and retention dashboard.
+    PACKET_ADMIN_LIST_DONE = 0x6A,  // End of a listing (users, channels, audit, reports).
+    PACKET_MODERATION      = 0x6B,  // A message was removed by an admin, or a warning.
 } PacketType;
+
+// Part 21 (v19): workspace roles. OWNER, ADMIN and MEMBER are stored on the
+// hub; the two guest roles follow the account's guest kind (Part 16).
+typedef enum {
+    PROTO_ROLE_MEMBER       = 0,
+    PROTO_ROLE_ADMIN        = 1,
+    PROTO_ROLE_OWNER        = 2,
+    PROTO_ROLE_MULTI_GUEST  = 3,
+    PROTO_ROLE_SINGLE_GUEST = 4,
+} ProtoRole;
+
+// Who may post top-level messages in a channel (v19).
+typedef enum {
+    PROTO_POST_EVERYONE             = 0,
+    PROTO_POST_MANAGERS             = 1,  // Announcement-only: managers, admins, owners.
+    PROTO_POST_MANAGERS_THREADS_OPEN = 2, // As MANAGERS, but anyone may reply in threads.
+} ProtoPostingPolicy;
+
+// Who may add workspace emotes (v19).
+typedef enum {
+    PROTO_EMOJI_POLICY_EVERYONE = 0,
+    PROTO_EMOJI_POLICY_ADMINS   = 1,
+} ProtoEmojiPolicy;
+
+// WORKSPACE_INFO compliance flags (v19). Zero is pure zero-knowledge E2EE.
+// Any other value means an organization can recover content: clients show a
+// permanent shield badge and refuse to hide it.
+typedef enum {
+    PROTO_COMPLIANCE_LEGAL_HOLD = 0x01u,  // Legal hold / eDiscovery is enabled.
+    PROTO_COMPLIANCE_EKM        = 0x02u,  // Org-held escrow / KMS key (Enterprise Key Management).
+    PROTO_COMPLIANCE_MASK       = 0x03u,
+} ProtoComplianceFlags;
+
+#define PROTO_MAX_RETENTION_DAYS     36500u
+#define PROTO_RETENTION_KEEP_FOREVER 0xFFFFFFFFu
+
+// What a PACKET_ADMIN asks for. Values are part of the wire format.
+typedef enum {
+    PROTO_ADMIN_LIST_USERS        = 1,  // text: name prefix; target_id: after this id.
+    PROTO_ADMIN_SET_ROLE          = 2,  // target_id user, value ProtoRole (MEMBER/ADMIN/OWNER).
+    PROTO_ADMIN_DEACTIVATE        = 3,  // Ban hub-wide: sign out, leave channels, no sign-in.
+    PROTO_ADMIN_REACTIVATE        = 4,
+    PROTO_ADMIN_RESET_CODE        = 5,  // Answer text: a one-time password reset code. SECRET.
+    PROTO_ADMIN_REVOKE_SESSIONS   = 6,
+    PROTO_ADMIN_CHANNEL_POSTING   = 7,  // target_id channel, value ProtoPostingPolicy.
+    PROTO_ADMIN_CHANNEL_MANAGER   = 8,  // target_id channel, target2_id user, value 1 add / 0 remove.
+    PROTO_ADMIN_CHANNEL_ARCHIVE   = 9,  // target_id channel, value 1 archive / 0 unarchive.
+    PROTO_ADMIN_CHANNEL_DELETE    = 10, // target_id channel.
+    PROTO_ADMIN_LIST_CHANNELS     = 11, // Every public, private and archived #channel (CHANNEL_DIRECTORY).
+    PROTO_ADMIN_EMOTE_DELETE      = 12, // target_id emote.
+    PROTO_ADMIN_EMOTE_RENAME      = 13, // target_id emote, text: the new name.
+    PROTO_ADMIN_SET_EMOJI_POLICY  = 14, // value ProtoEmojiPolicy.
+    // target_id channel (0 = workspace). value: days to keep, at most
+    // PROTO_MAX_RETENTION_DAYS. 0 = workspace: keep forever / channel: follow
+    // the workspace rule. PROTO_RETENTION_KEEP_FOREVER: this channel never expires.
+    PROTO_ADMIN_SET_RETENTION     = 15,
+    PROTO_ADMIN_AUDIT_QUERY       = 16, // target_id: before this entry (0 = newest), value: limit.
+    PROTO_ADMIN_REPORT_LIST       = 17, // value 1: include resolved reports.
+    PROTO_ADMIN_REPORT_RESOLVE    = 18, // target_id report, value ProtoReportAction, text: note.
+    PROTO_ADMIN_STORAGE_STATS     = 19, // Answered with ADMIN_STATS.
+    PROTO_ADMIN_RUN_RETENTION     = 20, // Run retention and blob GC now.
+    PROTO_ADMIN_EXPORT            = 21, // target_id user (0 = whole workspace) -> export directory.
+    PROTO_ADMIN_SET_QUOTA         = 22, // target_id user (0 = default), value MiB (0 = default).
+    PROTO_ADMIN_BARRIER_SET       = 23, // target_id, target2_id: user groups; value 1 set / 0 clear.
+    PROTO_ADMIN_LIST_BARRIERS     = 24, // Answered with ADMIN_RESULT rows (target_id, value = group b).
+    PROTO_ADMIN_OP_MAX            = 24,
+} ProtoAdminOp;
+
+// ADMIN_USER flags (v19).
+typedef enum {
+    PROTO_ADMIN_USER_DEACTIVATED = 0x01u,  // Deleted by its owner (permanent).
+    PROTO_ADMIN_USER_BANNED      = 0x02u,  // Deactivated by an admin (reversible).
+    PROTO_ADMIN_USER_TOTP        = 0x04u,  // Two-factor authentication is on.
+    PROTO_ADMIN_USER_REMOTE      = 0x08u,  // A federated person.
+    PROTO_ADMIN_USER_SSO         = 0x10u,  // Signs in through the identity provider.
+    PROTO_ADMIN_USER_FLAGS_MASK  = 0x1Fu,
+} ProtoAdminUserFlags;
+
+typedef enum {
+    PROTO_REPORT_SPAM       = 1,
+    PROTO_REPORT_HARASSMENT = 2,
+    PROTO_REPORT_ILLEGAL    = 3,
+    PROTO_REPORT_OTHER      = 4,
+} ProtoReportReason;
+
+typedef enum {
+    PROTO_REPORT_OPEN      = 0,
+    PROTO_REPORT_RESOLVED  = 1,
+} ProtoReportStatus;
+
+// What an admin does with a report (v19).
+typedef enum {
+    PROTO_REPORT_DISMISS        = 1,
+    PROTO_REPORT_DELETE_MESSAGE = 2,
+    PROTO_REPORT_WARN           = 3,  // The author gets a MODERATION warning with the note.
+    PROTO_REPORT_KICK           = 4,  // The author is removed from the channel.
+    PROTO_REPORT_BAN            = 5,  // The author is deactivated hub-wide.
+} ProtoReportAction;
+
+typedef enum {
+    PROTO_MODERATION_MESSAGE_REMOVED = 1,
+    PROTO_MODERATION_WARNING         = 2,
+} ProtoModerationKind;
 
 // Part 19 (v17): Huddle participant state flags (wire bitmask).
 typedef enum {
@@ -351,6 +487,9 @@ typedef enum {
     PROTO_FEATURE_INVITES = 0x08u,  // Members may create invite links in-app.
     PROTO_FEATURE_TOTP    = 0x10u,  // v14: the hub can verify TOTP codes (2FA).
     PROTO_FEATURE_FEDERATION = 0x20u,  // v15: shared channels with other hubs exist.
+    PROTO_FEATURE_ADMIN      = 0x40u,  // v19: the Admin Console and message reports.
+    PROTO_FEATURE_SSO        = 0x80u,  // v19: OIDC sign-in (the descriptor is in WORKSPACE_INFO).
+    PROTO_FEATURE_PASSWORDS_OFF = 0x100u,  // v19: SSO only; password sign-in is refused.
 } ProtoFeature;
 
 // Why a call ended. Values are part of the wire format.
@@ -434,6 +573,10 @@ typedef enum {
     // Choose a new password with a one-time reset code from the hub's
     // operator (v6). Revokes every other session of the account.
     PROTO_AUTH_RESET    = 3,
+    // v19: an OpenID Connect ID token from the workspace's identity provider,
+    // with the nonce the client put in its authorization request. The name
+    // is only used when the hub provisions a new account.
+    PROTO_AUTH_SSO      = 4,
 } ProtoAuthMethod;
 
 // Refusal reasons carried by PACKET_ERROR. Values are part of the wire format
@@ -460,6 +603,9 @@ typedef enum {
     PROTO_ERR_INVALID_INVITE = 19, // v12: unknown, expired, used-up or revoked invite code.
     PROTO_ERR_REGISTRATION_CLOSED = 20, // v12: the hub accepts no new accounts.
     PROTO_ERR_ARCHIVED       = 21, // v15: the channel is archived (read-only).
+    PROTO_ERR_ACCOUNT_DISABLED  = 22, // v19: an admin deactivated this account.
+    PROTO_ERR_POSTING_RESTRICTED = 23, // v19: only channel managers may post here.
+    PROTO_ERR_INFO_BARRIER   = 24, // v19: an information barrier separates these people.
 } ProtoError;
 
 // Decoded packets hold slices that point INTO the decoded buffer; copy them
@@ -479,6 +625,10 @@ typedef struct {
             // v12, REGISTER only: a workspace invite code (canonical). SECRET.
             bool has_invite;
             char invite_code[PROTO_INVITE_CODE_CHARS];
+            // v19, SSO only: the OIDC nonce (printable ASCII) and ID token
+            // (a compact JWS). The token is verified by the hub, not here. SECRET.
+            StrSlice sso_nonce;
+            ByteSlice id_token;
         } auth;
         struct {
             StrSlice display_name;  // profile_display_name_is_valid; may be empty.
@@ -536,6 +686,7 @@ typedef struct {
             StrSlice name;
             uint8_t sha256[PROTO_SHA256_BYTES];
             uint64_t size;
+            bool is_deleted;  // v19: an admin removed it (the name is free again).
         } emote;
         struct {
             uint64_t channel_id;
@@ -561,6 +712,7 @@ typedef struct {
             // v15: the id E2EE binds in shared (federated) channels; the
             // same on every hub that knows this user. Never 0.
             uint64_t global_id;
+            ProtoRole role;          // v19.
         } user;
         struct {
             uint64_t channel_id;
@@ -579,6 +731,10 @@ typedef struct {
             uint64_t docs_rev;        // Highest document op seq (0 = none).
             uint32_t member_epoch;    // Bumped whenever someone leaves or is removed.
             uint64_t crypto_id;       // SHARED only: the id E2EE binds (else 0).
+            // v19 tail: who may post, and the channel's managers (ascending).
+            ProtoPostingPolicy posting_policy;
+            uint8_t manager_count;    // 0..PROTO_MAX_CHANNEL_MANAGERS.
+            uint64_t manager_ids[PROTO_MAX_CHANNEL_MANAGERS];
         } channel;
         struct {
             uint64_t user_id;  // Who to talk to (may be yourself).
@@ -802,6 +958,17 @@ typedef struct {
             // v14: admin-defined profile field labels (profile_field_label_is_valid).
             uint8_t profile_field_count;
             StrSlice profile_fields[PROFILE_MAX_CUSTOM_FIELDS];
+            // v19: the compliance mode, signed by the hub's identity key over
+            // proto_policy_signed_bytes (clients verify it against the pin).
+            uint8_t compliance_flags;     // ProtoComplianceFlags.
+            ProtoEmojiPolicy emoji_policy;
+            int64_t policy_issued_at_ms;
+            uint8_t policy_signature[PROTO_SIGNATURE_BYTES];
+            // v19: where the client starts an OIDC sign-in (https URLs).
+            bool has_sso;
+            StrSlice sso_authorize_url;
+            StrSlice sso_token_url;
+            StrSlice sso_client_id;
         } workspace_info;
         struct {
             uint64_t invite_id;
@@ -1056,6 +1223,91 @@ typedef struct {
             uint8_t count;               // 0..PROTO_HUDDLE_MAX_PARTICIPANTS.
             ProtoHuddleMember members[PROTO_HUDDLE_MAX_PARTICIPANTS];
         } huddle_participants;
+        // Part 21 (v19): administration and moderation.
+        struct {
+            ProtoAdminOp op;
+            uint64_t target_id;          // A user, channel, emote, report or group (per op).
+            uint64_t target2_id;
+            uint32_t value;
+            StrSlice text;               // 0..PROTO_MAX_ADMIN_TEXT_BYTES, one line.
+        } admin;
+        struct {
+            uint64_t channel_id;
+            uint64_t message_id;
+            ProtoReportReason reason;
+            StrSlice note;               // 0..PROTO_MAX_REPORT_NOTE_BYTES, one line.
+            // The decrypted message sealed to the admins' X25519 keys
+            // (crypto/report_seal.h); empty for a plaintext channel.
+            ByteSlice sealed;
+        } report_message;
+        struct {
+            uint8_t op;                  // The ProtoAdminOp (or 0 for REPORT_MESSAGE).
+            uint8_t error;               // 0 = done; else a ProtoError.
+            uint64_t target_id;
+            uint64_t value;
+            StrSlice text;               // Per op (RESET_CODE: the code, SECRET).
+        } admin_result;
+        struct {
+            uint64_t user_id;
+            ProtoRole role;
+            uint8_t flags;               // ProtoAdminUserFlags.
+            uint32_t session_count;
+            uint64_t stored_bytes;
+            uint64_t quota_bytes;        // 0 = unlimited.
+            int64_t created_at_ms;
+            StrSlice name;
+        } admin_user;
+        struct {
+            uint64_t entry_id;
+            int64_t at_ms;
+            uint64_t actor_id;           // 0 = the operator (CLI) or the hub itself.
+            uint16_t action;             // AuditAction (server/audit_log.h).
+            uint8_t target_kind;         // AuditTarget.
+            uint64_t target_id;
+            StrSlice detail;             // 0..PROTO_MAX_AUDIT_DETAIL_BYTES.
+            uint8_t hash[PROTO_AUDIT_HASH_BYTES];  // This entry's chain hash.
+        } admin_audit;
+        struct {
+            uint64_t report_id;
+            uint64_t channel_id;
+            uint64_t message_id;
+            uint64_t reporter_id;
+            uint64_t author_id;
+            ProtoReportReason reason;
+            ProtoReportStatus status;
+            int64_t created_at_ms;
+            StrSlice note;
+            ByteSlice sealed;
+        } admin_report;
+        struct {
+            uint64_t db_bytes;
+            uint64_t segment_bytes;
+            uint64_t segment_records;
+            uint64_t blob_bytes;
+            uint32_t blob_files;
+            uint32_t user_count;
+            uint32_t channel_count;
+            uint64_t default_quota_bytes;
+            uint32_t retention_days;     // Workspace default (0 = keep forever).
+            uint32_t retention_rules;    // Per-channel overrides.
+            ProtoEmojiPolicy emoji_policy;
+            uint32_t open_reports;
+            int64_t last_gc_at_ms;       // 0 = never.
+            uint64_t last_gc_bytes;      // Reclaimed by the last run.
+        } admin_stats;
+        struct {
+            uint8_t op;
+            uint32_t count;
+            bool has_more;
+            uint64_t next_cursor;        // Pass back as target_id for the next page.
+        } admin_list_done;
+        struct {
+            ProtoModerationKind kind;
+            uint64_t channel_id;
+            uint64_t message_id;         // MESSAGE_REMOVED: the removed message (else 0).
+            uint64_t by_user_id;
+            StrSlice note;
+        } moderation;
     } data;
 } Packet;
 
@@ -1147,6 +1399,15 @@ uint64_t proto_ids_at(ByteSlice ids, size_t index);
 size_t proto_ids_count(ByteSlice ids);
 // Writes ids[0..count) big-endian into out (count * 8 bytes).
 void proto_ids_write(const uint64_t *ids, size_t count, uint8_t *out);
+
+// v19: the bytes the hub signs about its compliance mode:
+//   PROTO_POLICY_DOMAIN || hub identity (32) || u8 name length || name ||
+//   u8 compliance flags || u64 issued_at_ms (big-endian).
+ErrCode proto_policy_signed_bytes(const uint8_t identity[PROTO_IDENTITY_BYTES], StrSlice workspace_name,
+                                  uint8_t compliance_flags, int64_t issued_at_ms, uint8_t *out, size_t cap,
+                                  size_t *out_len);
+// v19: one line of admin/report text: valid UTF-8, no control characters.
+bool proto_admin_text_is_valid(StrSlice text, size_t max_len);
 
 // Exact encoded size of a MESSAGE packet (for send budgets).
 size_t proto_message_packet_bytes(size_t text_len, const Attachment *attachment_or_null);

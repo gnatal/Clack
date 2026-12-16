@@ -3,7 +3,9 @@
 //
 // Security model:
 //   * Every change is authorized here. Creator only: rename, visibility,
-//     archive, unarchive, delete (#general has creator 0: nobody). Topic and
+//     archive, unarchive, delete (#general has creator 0: nobody). Part 21:
+//     the channel's managers may do the same except delete; workspace admins
+//     and owners may do all of it in any channel. Topic and
 //     description: any member who is not a guest. DMs and group DMs are
 //     never updated (a group DM is converted instead).
 //   * Guests never browse, join, create or update channels.
@@ -55,6 +57,9 @@ Packet hub_channel_packet(const Hub *hub, const HubChannel *channel) {
     p.data.channel.creator_id = channel->creator_id;
     p.data.channel.topic = str_make(channel->topic, channel->topic_len);
     p.data.channel.description = str_make(channel->description, channel->description_len);
+    p.data.channel.posting_policy = channel->posting_policy;  // Part 21 (v19).
+    p.data.channel.manager_count = channel->manager_count;
+    memcpy(p.data.channel.manager_ids, channel->manager_ids, sizeof(channel->manager_ids));
     return p;
 }
 
@@ -135,13 +140,15 @@ ErrCode hub_handle_channel_list_public(Hub *hub, HubConn *conn) {
     return ERR_OK;
 }
 
-// Public channels, plus private ones the asker belongs to.
+// Public channels, plus private ones the asker belongs to (Part 21: every
+// named channel for an admin's console listing).
 static bool hub_directory_lists(const Hub *hub, const HubConn *conn, int32_t channel_index) {
     const HubChannel *channel = &hub->channels[channel_index];
     if (!hub_channel_is_named(channel)) {
         return false;
     }
-    return channel->visibility == PROTO_VISIBILITY_PUBLIC || hub_is_member(hub, conn->user_index, channel_index);
+    return conn->is_admin_listing || channel->visibility == PROTO_VISIBILITY_PUBLIC ||
+           hub_is_member(hub, conn->user_index, channel_index);
 }
 
 static Packet hub_directory_packet(const Hub *hub, const HubConn *conn, int32_t channel_index) {
@@ -179,6 +186,7 @@ void hub_pump_directory(Hub *hub, HubConn *conn) {
         done.data.channel_list_done.count = conn->list_count;
         hub_send(conn, &done);
         conn->is_listing_directory = false;
+        conn->is_admin_listing = false;
     }
 }
 
@@ -193,6 +201,10 @@ ErrCode hub_handle_channel_join(Hub *hub, HubConn *conn, const Packet *p) {
     }
     if (hub_is_member(hub, conn->user_index, ch)) {
         hub_introduce_channel(hub, ch, conn->user_index);  // Idempotent: lets the client switch.
+        return ERR_OK;
+    }
+    if (hub_barrier_blocks_channel(hub, ch, conn->user_index)) {
+        hub_send_error(conn, PROTO_ERR_INFO_BARRIER, channel_id);  // Part 21.
         return ERR_OK;
     }
     if (hub_refuse_if_archived(hub, conn, ch) || !hub_take_token(hub, conn, channel_id)) {
@@ -232,8 +244,7 @@ static int32_t hub_updatable_channel(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return -1;
     }
-    uint64_t self_id = hub->users[conn->user_index].id;
-    if (hub_update_is_creator_only(op) && hub->channels[ch].creator_id != self_id) {
+    if (hub_update_is_creator_only(op) && !hub_may_manage_channel(hub, conn->user_index, ch, op == PROTO_CHUPD_DELETE)) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return -1;
     }
@@ -283,7 +294,8 @@ static ErrCode hub_update_text(Hub *hub, HubChannel *channel, ProtoChannelUpdate
     return err;
 }
 
-static ErrCode hub_update_archived(Hub *hub, HubChannel *channel, bool is_archived) {
+ErrCode hub_channel_set_archived(Hub *hub, int32_t channel_index, bool is_archived) {
+    HubChannel *channel = &hub->channels[channel_index];
     if (channel->is_archived == is_archived) {
         return ERR_OK;
     }
@@ -296,7 +308,7 @@ static ErrCode hub_update_archived(Hub *hub, HubChannel *channel, bool is_archiv
 
 // Members are told first (while they still are members), then everything
 // in memory forgets the channel.
-static ErrCode hub_update_delete(Hub *hub, HubConn *conn, int32_t ch) {
+ErrCode hub_channel_delete(Hub *hub, int32_t ch, uint64_t by_user_id) {
     HubChannel *channel = &hub->channels[ch];
     ErrCode err = sdb_delete_channel(hub->db, channel->id, hub_wall_clock_ms());
     if (err != ERR_OK) {
@@ -305,7 +317,7 @@ static ErrCode hub_update_delete(Hub *hub, HubConn *conn, int32_t ch) {
     Packet removed = {0};
     removed.type = PACKET_CHANNEL_REMOVED;
     removed.data.channel_removed.channel_id = channel->id;
-    removed.data.channel_removed.by_user_id = hub->users[conn->user_index].id;
+    removed.data.channel_removed.by_user_id = by_user_id;
     hub_send_to_members(hub, ch, &removed);
     for (uint32_t u = 0; u < hub->user_count; u++) {
         hub_set_membership(hub, ch, (int32_t)u, false);
@@ -320,7 +332,9 @@ static ErrCode hub_update_delete(Hub *hub, HubConn *conn, int32_t ch) {
     channel->topic_len = 0;
     channel->description_len = 0;
     channel->doc_count = 0;
-    LOG_INFO("channel %llu deleted by its creator", (unsigned long long)channel->id);
+    channel->manager_count = 0;
+    channel->posting_policy = PROTO_POST_EVERYONE;
+    LOG_INFO("channel %llu deleted", (unsigned long long)channel->id);
     return ERR_OK;
 }
 
@@ -342,11 +356,11 @@ static ErrCode hub_apply_update(Hub *hub, HubConn *conn, int32_t ch, const Packe
         return err;
     }
     case PROTO_CHUPD_ARCHIVE:
-        return hub_update_archived(hub, channel, true);
+        return hub_channel_set_archived(hub, ch, true);
     case PROTO_CHUPD_UNARCHIVE:
-        return hub_update_archived(hub, channel, false);
+        return hub_channel_set_archived(hub, ch, false);
     case PROTO_CHUPD_DELETE:
-        return hub_update_delete(hub, conn, ch);
+        return hub_channel_delete(hub, ch, hub->users[conn->user_index].id);
     }
     return ERR_MALFORMED_PACKET;
 }
@@ -451,6 +465,12 @@ ErrCode hub_handle_open_group_dm(Hub *hub, HubConn *conn, const Packet *p) {
         !hub_group_dm_members(hub, conn->user_index, p->data.open_group_dm.member_ids, ids, indexes, &count)) {
         hub_send_error(conn, PROTO_ERR_NO_SUCH_USER, 0);
         return ERR_OK;
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (indexes[i] != conn->user_index && hub_barrier_blocks(hub, conn->user_index, indexes[i])) {
+            hub_send_error(conn, PROTO_ERR_INFO_BARRIER, 0);  // Part 21.
+            return ERR_OK;
+        }
     }
     int32_t existing = hub_find_group_dm(hub, ids, count);
     if (existing >= 0) {

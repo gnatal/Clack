@@ -240,6 +240,7 @@ ErrCode db_load_page(DbContext *db, uint64_t channel_id, DbPageKind kind, uint64
 
 // --- Emotes and reactions (Part 4) ---
 ErrCode db_upsert_emote(DbContext *db, const DbEmote *emote);
+ErrCode db_delete_emote(DbContext *db, uint64_t emote_id);  // Part 21.
 ErrCode db_load_emotes(DbContext *db, DbEmoteVisitor visit, void *userdata);
 // Records one reaction change. A change older than the stored one (lower
 // seq) is ignored, so live and backfilled copies can arrive in any order.
