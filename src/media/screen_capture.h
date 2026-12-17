@@ -9,7 +9,7 @@
 
 // Native screen & window capture abstraction (Part 19).
 // Backends:
-//   * macOS   : CoreGraphics / ScreenCaptureKit (screen_capture_macos.c)
+//   * macOS   : CoreGraphics / ScreenCaptureKit (screen_capture_macos.m)
 //   * Linux   : PipeWire / XDG Desktop Portal   (screen_capture_linux.c)
 //   * Windows : DXGI Desktop Duplication / GDI  (screen_capture_win32.c)
 //

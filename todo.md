@@ -1,0 +1,115 @@
+# Clack Engineering & Operations TODO
+
+Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy desktop app downloads**, and **easy VPS server deployment**.
+
+---
+
+## 1. UI Cleanup & Polish
+
+### Code Structure & Modularity
+- [ ] **Split oversized UI files** so functions stay small (~40–50 lines) and responsibilities are clear:
+  - `src/ui/app.h` (~75 KB) — extract subsystem state structs into focused headers (`app_messaging_state.h`, `app_call_state.h`, `app_admin_state.h`, etc.).
+  - `src/ui/app_productivity_b.c` (~59 KB) — split into dedicated modules (e.g., reminders/scheduled vs pins/bookmarks/snippets).
+  - `src/ui/app_input.c` (~59 KB) — separate keyboard shortcut dispatch, mouse hit-testing, and text-input editing.
+  - `src/ui/components/chat_feed.c` (~58 KB) — separate message row layout, attachment rendering, and reaction/hover toolbars.
+  - `src/ui/components/settings_modal.c` (~40 KB) — split per-tab renderers (Appearance, Account, Notifications, Audio/Video, About & Language).
+- [ ] **Enforce UI control conventions** across all panels (`claude.md` rule): audit sidebars, headers, lists, and settings panes so navigation/actions use icon + label rows or bare icons, reserving filled buttons strictly for dialog actions (Save, Cancel, Confirm).
+- [ ] **Wire or prune dormant modules:**
+  - Wire `src/media/pdf.c` into the attachment viewer for inline PDF previews (currently fuzz-tested only).
+  - Wire `src/net/caldav.c` into Settings → Calendar (see `add-ons.md`).
+- [ ] **Clean up dev launcher scripts:** update `run-admin.sh` to use CMake presets (`build/debug`) instead of legacy `build/`, or merge it into `./run.sh --admin`.
+
+### Accessibility, Layout & Performance
+- [ ] **Keyboard focus scrolling (`src/ui/a11y_focus.c`):** automatically scroll the active list/feed/modal when `Tab` or `F6` moves focus to an off-screen control.
+- [ ] **Screen-reader backends:** implement Windows (UI Automation) and Linux (AT-SPI2) backends to replace the placeholder in `src/platform/plat_a11y_none.c`.
+- [ ] **Memory & footprint pass (Part 22 gap):**
+  - Profile and reduce cold-start app heap toward the `< 10 MB` target (audit fixed arena sizes, Clay layout arena, and font shaping caches).
+  - Confirm and optimize the ~6 MB welcome-screen GPU footprint increase (likely the 4 MB glyph-atlas texture).
+- [ ] **Visual QA pass:** verify contrast, spacing, and truncation across Dark+, Light+, High Contrast, and RTL (`ar.json`) layouts, plus high-DPI scaling on macOS, Linux, and Windows.
+
+---
+
+## 2. Server Monitoring Tools
+
+`clack_server` already exposes `GET /healthz` and Prometheus `GET /metrics` on the loopback admin listener (`server/hub_metrics.c`). The goal now is turnkey observability for operators.
+
+### Ready-to-Use Observability Stack (`deploy/monitoring/`)
+- [ ] **Docker Compose monitoring profile:** add `--profile monitoring` to `deploy/docker-compose.yml` running Prometheus + Grafana with zero manual wiring.
+- [ ] **Pre-built Grafana dashboard (`deploy/monitoring/grafana-clack-dashboard.json`):**
+  - Health & uptime (`clack_up`, TLS status).
+  - Traffic & concurrency (`clack_connections_active`, `clack_users_online`, `clack_messages_stored_total` rate).
+  - Performance (`clack_fanout_latency_seconds` p50 / p95 / p99).
+  - Storage (`clack_segment_bytes`, `clack_blob_bytes`, `clack_blob_files`).
+  - Security (`clack_auth_refusals_total`, `clack_tls_handshake_failures_total`, `clack_registrations_total`, `clack_invites_redeemed_total`).
+- [ ] **Starter Prometheus alert rules (`deploy/monitoring/alerts.yml`):**
+  - Hub down (`clack_up == 0` for 1m).
+  - Fanout p99 latency > 250 ms.
+  - Spike in `clack_auth_refusals_total` or `clack_tls_handshake_failures_total`.
+  - Disk / blob storage approaching configured limit.
+  - TLS certificate expiring within 14 days.
+
+### Additional Hub Metrics & Logging (`server/hub_metrics.c`)
+- [ ] Export `clack_process_uptime_seconds` and `clack_process_resident_memory_bytes`.
+- [ ] Export `clack_tls_cert_expiry_timestamp_seconds` so alerts fire before certificates expire.
+- [ ] Export `clack_huddles_active`, `clack_udp_relay_packets_total`, and `clack_udp_relay_drops_total`.
+- [ ] Export `clack_federation_peer_up{peer="..."}` for federated hubs.
+- [ ] Export `clack_sqlite_wal_bytes` and `clack_last_backup_timestamp_seconds`.
+- [ ] Add optional structured JSON log output (`[log] format = "json"`) for `journald`, Loki, and log shippers.
+
+### Lightweight Monitoring (No Prometheus Needed)
+- [ ] **CLI status view (`clack_server --status` or `tools/clack-status.sh`):** fetches loopback `/healthz` and `/metrics` and prints a concise terminal summary (status, uptime, online users, connections, message count, storage size, fanout p95, auth refusals).
+- [ ] **Admin Console → Server Health view (`src/ui/components/admin_console.c`):** surface basic hub health, online user count, storage/blob usage, federation status, and TLS cert expiry directly inside the desktop Admin Console for workspace owners.
+
+---
+
+## 3. Easy Desktop App Downloads
+
+Packaging scripts (`tools/package/`) and CI release jobs (`.github/workflows/ci.yml`) exist; now make downloading and installing effortless for end users.
+
+### Signing, Versioning & First Official Release
+- [ ] **Unify version numbers:** align `CMakeLists.txt` (`0.1.0`) and `server/version.h` (`0.13.0`) under one release version source.
+- [ ] **Generate offline update keypair:** run `clack_release keygen` offline and set the `CLACK_RELEASE_PUBKEYS` GitHub repository variable so auto-update verification is active in official builds.
+- [ ] **Configure code-signing secrets in GitHub Actions:**
+  - macOS Developer ID certificate + Apple Notarization (`MACOS_CERT_P12`, `MACOS_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`) so `.dmg` installs without Gatekeeper warnings.
+  - Windows Authenticode certificate (`WIN_SIGN_PFX`, `WIN_CERT_PASSWORD`) so `.exe`/`.msi` installs without SmartScreen warnings.
+- [ ] **End-to-end package verification:** test every release artifact on clean VMs/machines:
+  - macOS `.dmg` (arm64; consider universal or Intel if needed)
+  - Windows `-setup.exe`, `.msi`, and portable `.zip`
+  - Linux `.AppImage`, `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL), and Flatpak (`deploy/flatpak/dev.clack.Clack.yml`)
+
+### Download UX & Package Managers
+- [ ] **Prominent Download section on the site & README:**
+  - Add an OS-detecting primary download button on `docs/index.html` pointing directly to the latest GitHub Release installers, with a clean table for all platforms and SHA-256 checksums.
+  - Add a "Download" table near the top of `README.md` (above "Build from source").
+- [ ] **macOS Homebrew Cask:** publish a Homebrew tap (`brew install --cask clack`) auto-updated on GitHub Releases.
+- [ ] **Windows Winget / Scoop:** submit manifest to `winget-pkgs` (`winget install clack`) and a Scoop bucket.
+- [ ] **Linux Flathub & AUR:** submit `deploy/flatpak/dev.clack.Clack.yml` to Flathub (`flatpak install flathub dev.clack.Clack`) and maintain an AUR `clack-bin` package.
+- [ ] **Release checklist automation:** document/script the post-tag steps (`clack_release sign` → upload `clack-update-stable.txt` → verify checksums → bump Homebrew/Winget).
+
+---
+
+## 4. Easy VPS Server Build & Run
+
+Make going from a fresh \$5 Linux VPS to a live, TLS-secured Clack workspace take under 5 minutes—without compiling C++ or FFmpeg on the server.
+
+### Prebuilt Server Distribution
+- [ ] **Publish official Docker images to GHCR:** add a CI job pushing multi-arch (`linux/amd64`, `linux/arm64`) images to `ghcr.io/gnatal/clack-server:latest` and `:vX.Y.Z` on every release, and update `deploy/docker-compose.yml` to pull the prebuilt image by default (with `build:` as an override).
+- [ ] **Publish prebuilt Linux server tarballs & packages on GitHub Releases:** ship `clack-server-<ver>-linux-x86_64.tar.gz`, `linux-arm64.tar.gz`, and server-only `.deb`/`.rpm` packages containing `clack_server`, `clack_export`, `clack-server.service`, and `clack-server.toml.example`.
+- [ ] **True zero-dependency static server binary:** replace or make optional the server's FFmpeg dependency for avatar resizing (e.g., lightweight single-header image resize or `-DCLACK_SERVER_AVATAR_FFMPEG=OFF`) so `cmake --preset linux-musl-static` builds cleanly on stock Alpine with zero external shared libraries.
+- [ ] **Fix systemd doc path:** install `documentation/self_hosting.md` to `/usr/share/doc/clack/self_hosting.md` in server packages (or point `Documentation=` in `deploy/clack-server.service` to the hosted docs URL).
+
+### Turnkey VPS Installer & Operations
+- [ ] **Interactive VPS setup script (`deploy/install-vps.sh`):**
+  - Checks OS/arch and lets the operator pick **Docker + Caddy (recommended)** or **systemd + prebuilt binary**.
+  - Prompts for domain name (e.g., `chat.example.com`) and workspace name.
+  - Generates `deploy/.env` or `/etc/clack/clack-server.toml` with hardened defaults (`registration = "invite_only"`, loopback admin port).
+  - Prints exact `ufw` / firewall commands (`7200/tcp`, `7200/udp`, `80/tcp`, `443/tcp`).
+  - Starts the server, waits for `GET /healthz == 200`, and prints the one-time bootstrap `clack://invite/...` link.
+- [ ] **Automated backup timer (`deploy/clack-backup.service` + `deploy/clack-backup.timer`):** ready-to-enable daily `clack_server --backup` + `--verify-backup` with configurable retention (e.g., keep last 14 days).
+- [ ] **"Deploy on a VPS in 5 Minutes" guide:** add a concise, step-by-step quickstart at the top of `documentation/self_hosting.md` (and link from `docs/index.html` and `README.md`) covering:
+  1. DNS A/AAAA record setup.
+  2. One-command install & start.
+  3. Opening ports (`7200/tcp`, `7200/udp`, `80/443`).
+  4. Redeeming the bootstrap invite in the desktop app.
+  5. Zero-downtime upgrades (`docker compose pull && docker compose up -d` or binary swap + `systemctl restart`).
+- [ ] **IPv6 UDP call relay:** lift the IPv4-only limitation on the UDP call relay (`documentation/self_hosting.md` §7) so IPv6-only VPS hosts work for voice/video calls too.

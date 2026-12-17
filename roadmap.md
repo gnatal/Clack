@@ -18,9 +18,9 @@ Everything below is already built, tested under ASan/UBSan, and forms the baseli
 
 ## Slack Parity Coverage Matrix
 
-Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
+Every Slack parity area is mapped to a Part below:
 
-| `slack_roadmap.md` Section | Covered In | Protocol Version |
+| Feature Area | Covered In | Protocol Version |
 | :--- | :--- | :--- |
 | **11. Client platform & polish** (VS themes, settings, zoom, density, emoji names, full bidi) | **Part 11** | v10 (client-only) |
 | **1. Messaging core** (threads, edit/delete, multi-line, markdown, toolbar, links, unfurls, drafts, offline queue) | **Part 12** | `protocol_v11` |
@@ -46,7 +46,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 #### Goals
 - Replace Clack's single hard-coded palette in `src/ui/theme.h` with a runtime **VS Code-compatible Theme Engine** featuring curated VS Code presets and direct `.json` VS Code theme import.
 - Introduce a dedicated **Preferences / Settings** screen (`Cmd/Ctrl+,`) for themes, font zoom, message density, and accessibility options.
-- Fix the remaining text-rendering limitations from `slack_roadmap.md`: color emoji in user/channel names and full UAX #9 bidirectional layout.
+- Fix the remaining text-rendering limitations: color emoji in user/channel names and full UAX #9 bidirectional layout.
 
 #### Tests
 - **Unit (`test_theme`):** Parse valid, malformed, deeply nested, and oversized VS Code `*-color-theme.json` files (with `//` comments and trailing commas as VS Code allows); verify hex parsing (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`), fallback derivation for omitted keys, and `tokenColors` scope mapping.

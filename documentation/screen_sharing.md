@@ -10,7 +10,7 @@ Clack isolates OS-specific screen capture behind a single opaque C11 interface (
 
 | Platform | Implementation | Mechanism | Permission / Consent Model |
 | :--- | :--- | :--- | :--- |
-| **macOS** | `src/media/screen_capture_macos.c` | CoreGraphics display/window enumeration + dynamic capture symbols + `libswscale` BGRA→I420 | Checks `CGPreflightScreenCaptureAccess()` before opening any capture handle. If macOS Screen Recording permission is not granted in *System Settings → Privacy & Security → Screen Recording*, `screen_capture_open()` returns `ERR_UNAVAILABLE` and surfaces a clear notice to the user. |
+| **macOS** | `src/media/screen_capture_macos.m` | `ScreenCaptureKit` (`SCScreenshotManager`) display/window capture + `libswscale` BGRA→I420 | Checks `CGPreflightScreenCaptureAccess()` before opening any capture handle. If macOS Screen Recording permission is not granted in *System Settings → Privacy & Security → Screen Recording*, `screen_capture_open()` returns `ERR_UNAVAILABLE` and surfaces a clear notice to the user. |
 | **Linux** | `src/media/screen_capture_linux.c` | PipeWire / XDG Desktop Portal abstraction | Detects active Wayland/X11 session (`WAYLAND_DISPLAY` / `DISPLAY`); never scrapes root windows silently without an explicit portal capture session. |
 | **Windows** | `src/media/screen_capture_win32.c` | DXGI Desktop Duplication / GDI capture + `libswscale` BGRA→I420 | Enumerates primary display bounds via `GetSystemMetrics` and scales captured frames to bounded I420 dimensions (`<= CALL_VIDEO_MAX_W × CALL_VIDEO_MAX_H`). |
 
