@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/grow.h"
+
 ErrCode mw_init(MessageWindow *window) {
     if (window == NULL) {
         return ERR_INVALID_ARG;
@@ -31,7 +33,55 @@ void mw_destroy(MessageWindow *window) {
     arena_destroy(&window->arenas[0]);
     arena_destroy(&window->arenas[1]);
     free(window->items);
+    free(window->reaction_blocks);
+    free(window->reaction_free);
     memset(window, 0, sizeof(*window));
+}
+
+// ---------------------------------------------------------------------------
+// Reaction pool (Part 22)
+// ---------------------------------------------------------------------------
+
+// Returns msg's block to the pool (no-op without one).
+static void mw_release_reactions(MessageWindow *window, ChatMessage *msg) {
+    uint32_t block = msg->reaction_block;
+    msg->reaction_block = 0;
+    msg->reaction_count = 0;
+    if (block == 0) {
+        return;
+    }
+    void *items = window->reaction_free;
+    // Never more free entries than blocks handed out, which is <= MW_CAPACITY + 1.
+    ErrCode err = grow_reserve(&items, &window->reaction_free_cap, window->reaction_free_count + 1u,
+                               sizeof(uint32_t), MW_CAPACITY + 1u);
+    window->reaction_free = items;
+    if (err == ERR_OK) {
+        window->reaction_free[window->reaction_free_count++] = block;
+    }
+    // On failure the block is only leaked until the next mw_reset.
+}
+
+// A cleared block for msg (reusing a returned one first); false when the
+// pool cannot grow.
+static bool mw_acquire_reactions(MessageWindow *window, ChatMessage *msg) {
+    uint32_t block = 0;
+    if (window->reaction_free_count > 0) {
+        block = window->reaction_free[--window->reaction_free_count];
+    } else {
+        void *items = window->reaction_blocks;
+        if (grow_reserve(&items, &window->reaction_block_cap, window->reaction_block_used + 1u,
+                         sizeof(MsgReactionBlock), MW_CAPACITY + 1u) != ERR_OK) {
+            window->reaction_blocks = items;
+            return false;
+        }
+        window->reaction_blocks = items;
+        window->reaction_block_used++;
+        block = (uint32_t)window->reaction_block_used;
+    }
+    memset(&window->reaction_blocks[block - 1u], 0, sizeof(MsgReactionBlock));
+    msg->reaction_block = block;
+    msg->reaction_count = 0;
+    return true;
 }
 
 void mw_reset(MessageWindow *window, uint64_t channel_id) {
@@ -39,6 +89,8 @@ void mw_reset(MessageWindow *window, uint64_t channel_id) {
     arena_reset(&window->arenas[1]);
     window->active_arena = 0;
     window->count = 0;
+    window->reaction_block_used = 0;  // Every block is free again.
+    window->reaction_free_count = 0;
     window->channel_id = channel_id;
     window->has_older = false;
     window->has_newer = false;
@@ -107,6 +159,10 @@ static void mw_trim(MessageWindow *window, MwTrimSide side) {
     size_t keep = window->count - drop;
     Arena *old_arena = &window->arenas[window->active_arena];
     Arena *new_arena = &window->arenas[1u - window->active_arena];
+    size_t drop_first = (side == MW_TRIM_OLDEST) ? 0u : keep;
+    for (size_t i = drop_first; i < drop_first + drop; i++) {
+        mw_release_reactions(window, &window->items[i]);
+    }
     arena_reset(new_arena);
     for (size_t i = 0; i < keep; i++) {
         ChatMessage msg = window->items[first + i];
@@ -343,6 +399,7 @@ bool mw_reconcile_ack(MessageWindow *window, uint64_t client_nonce, uint64_t mes
     // If the confirmed PACKET_MESSAGE already arrived, the duplicate pending
     // placeholder is simply dropped.
     if (mw_find(window, message_id) >= 0) {
+        mw_release_reactions(window, &item);
         return true;
     }
     item.id = message_id;
@@ -394,9 +451,9 @@ void mw_clear_reactions(MessageWindow *window, uint64_t first_id, uint64_t last_
     for (size_t i = mw_lower_bound(window, first_id); i < window->count && window->items[i].id <= last_id; i++) {
         ChatMessage *msg = &window->items[i];
         if (msg->reaction_count > 0) {
-            msg->reaction_count = 0;
             msg->height = 0.0f;  // The reaction row disappears.
         }
+        mw_release_reactions(window, msg);
     }
 }
 
@@ -409,7 +466,10 @@ void mw_add_reaction(MessageWindow *window, uint64_t id, StrSlice name, uint32_t
     if (msg->reaction_count >= MSG_MAX_REACTIONS) {
         return;
     }
-    MsgReaction *r = &msg->reactions[msg->reaction_count++];
+    if (msg->reaction_block == 0 && !mw_acquire_reactions(window, msg)) {
+        return;
+    }
+    MsgReaction *r = &window->reaction_blocks[msg->reaction_block - 1u].items[msg->reaction_count++];
     memset(r, 0, sizeof(*r));
     memcpy(r->name, name.ptr, name.len);
     r->count = count;

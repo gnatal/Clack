@@ -664,7 +664,7 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 
 ---
 
-### Part 22: Performance Polish, Signed Installers, Accessibility, i18n & Companions
+### Part 22: Performance Polish, Signed Installers, Accessibility, i18n & Companions (Complete)
 
 #### Goals
 - Achieve the signature Clack performance bar even after full Slack parity: **`< 10 MB` app CPU heap**, **`< 150 ms` cold start**, **`0.0%` idle CPU**, and reproducible benchmarks across macOS, Linux, and Windows.
@@ -704,11 +704,33 @@ Every item in [`slack_roadmap.md`](slack_roadmap.md) is mapped to a Part below:
 - **Mobile Push Notification Leakage:** Sending plaintext message previews through Apple APNs or Google FCM breaks E2EE.
   - *Mitigation:* Send only content-free wake-up payloads (`workspace_id`, `channel_id`, `msg_id`); the mobile Notification Service Extension decrypts locally before rendering the banner.
 
+#### Implementation Notes
+- **Benchmarks (`documentation/benchmarks.md`, `tools/bench/workspace_50k.sh`, `src/platform/plat_mem.c`):** `--bench-startup` and the new `--bench-memory <s>` report app heap (`malloc` in use), footprint (`phys_footprint` / smaps_rollup private / Private Bytes) and resident size per OS; the script seeds a throwaway hub with 50,000 messages from 50 bots and signs in with `--password-stdin`. Measured on an M3 Pro (Release, 2026-12-17): cold start **130–143 ms** signed in to the 50k workspace and 146–162 ms on the welcome screen; app heap 15–18 MB at the first frame and 29.6 MB after the full 50k sync (footprint 106 MB, RSS 115 MB). Back to back against the pre-Part 22 build (`f105f31`), Part 22 starts 20–50 ms faster with ~11 MB less `malloc`, but ~6 MB more footprint (GPU-backed, likely the batched glyph-atlas texture). An earlier session's ~122 ms / ~9.9 MB figures did not reproduce.
+- **Memory & startup work:** `TTF_CopyFont` shared base font with lazily opened faces; growable `Directory`, draft and outbox tables (`src/core/grow.c`); reactions moved into a sparse block pool in `MessageWindow`; FFmpeg loaded on first use through `dlopen`/`LoadLibrary` (`src/media/ff_lazy.c`, `src/platform/plat_dl.c`, ~17.6 ms and ~6 MB RSS saved); the first frame painted before the network pump; batched glyph-atlas uploads; no audio/camera device scan at start.
+- **Auto-updater (`src/crypto/update_manifest.c`, `src/net/updater.c`, `src/net/http_client.c`, `documentation/packaging_and_updates.md`):** an Ed25519-signed text manifest (signature over every byte before `sig`, up to 4 pinned keys compiled in with `-DCLACK_RELEASE_PUBKEYS`, keyless builds fail closed); verification order is size cap → signature → strict parse → stored monotonic `sequence` (rollback) → `expires` (freeze) → version → channel → platform artifact, all before anything touches disk; downloads stream into an `O_EXCL` partial file capped at the signed size and hashed with SHA-256, renamed to `<sha256>.<kind>` only on a match, then opened through the OS (never executed by Clack). Checks are opt-in (Settings → About & Language) and a self-hosted mirror is one `update_url` in `prefs.json`. The bounded HTTP(S) client (SSRF checks on every redirect hop, TLS ≥ 1.2 with host verification) is shared with link unfurling. `clack_release` (`keygen`/`artifact`/`sign`/`verify`) and `tools/package/manifest.sh` produce the manifest; the secret key stays offline.
+- **Installers (`tools/package/`, `deploy/flatpak/`, `.github/workflows/ci.yml`):** macOS bundle signed inside out with the hardened runtime and camera/microphone entitlements, then notarized, stapled and checked with `spctl` when the Developer ID and notary secrets exist (ad-hoc otherwise); Windows exe/dll, setup and a per-user WiX v5 MSI signed with `signtool`/`osslsigncode`; Linux `.AppImage`, `.deb`, a new `.rpm` (Fedora 42 CI job) and a Flatpak manifest. Every package ships `locales/` and the FFmpeg libraries. A `manifest` CI job uploads the unsigned manifest body.
+- **Accessibility (`src/ui/a11y.c`, `src/ui/a11y_focus.c`, `src/platform/plat_a11y_macos.m`, `documentation/accessibility_and_i18n.md`):** each frame's Clay elements (`clay_util_list_elements`) become an `A11yTree` of buttons, tabs, text fields and static text grouped into panes, built only while focus mode or a screen reader is on and re-published only when its hash changes. macOS exposes it through `NSAccessibilityElement`s with VoiceOver press support. `F6`/`Shift+F6` cycles panes, `Tab`/`Shift+Tab` moves between controls (dialogs trap focus), `Enter`/`Space` press, and a `focusBorder` ring marks the focused control.
+- **Localization (`src/core/i18n.c`, `locales/*.json`, `tools/i18n/extract.py`):** JSON catalogs (256 KiB, 2,048 entries, 512-byte strings) refused whole on control characters, bad tags or `printf` conversions that differ from the English msgid; `TR()` keeps `format_arg` checking. Five catalogs ship (en, pt-BR, es, de, ar; 77 msgids), with a language picker (System uses the OS preferred locales). An RTL catalog mirrors the pane order and draws UI labels through a two-level bidi run split.
+- **Companions (`include/clack/clack_client.h`, `src/client/clack_client.c`, `src/net/push_payload.c`, `documentation/companions.md`):** `libclack_client` is a shared library exporting only ten `clack_*` functions (ABI v1: connect with password or session token and a pinned identity, plain-text channels and DMs, history paging, poll/wait events, one-time token hand-out). The mobile wake-up push builder takes no text and pads every APNs/FCM payload to 255 bytes carrying only a random workspace ID, the channel ID and the message ID.
+- **Segment-directory lock (Part 21 deferral):** `seglog_open` takes an exclusive `flock`/`LockFileEx` lock on `<seg_dir>/.lock` (`plat_lock_exclusive`), so a second hub or an offline `--export`/`clack_export` against a live hub fails with `ERR_BUSY` instead of reading half-written segments.
+- **Tests:** `test_update_manifest`, `test_updater`, `test_i18n`, `i18n_msgids`, `test_ff_lazy`, `test_push_payload`, `test_client_abi` (the public header only, against an in-process hub), the directory-lock case in `test_segment_log`, and the updated `test_message_window` (reaction pool). 94/94 pass under ASan/UBSan on macOS.
+- **Deferred:**
+  - Windows UI Automation and Linux AT-SPI2 bridges (stubs; the tree is OS-neutral).
+  - Scrolling the focused control into view.
+  - Full UAX #9 for UI labels (message bodies already have it).
+  - Reaching the `< 10 MB` heap target, at the first frame and on a synced 50k workspace (next: a window-sized Clay arena and cached rounded-rect geometry), and finding the ~6 MB footprint increase.
+  - Re-measuring idle CPU and benchmarking on Linux/Windows hardware.
+  - Running the Flatpak, `.rpm` and MSI builds end to end (scripts written, not exercised in this pass), plus real Developer ID and Authenticode certificates.
+  - E2EE channels, files and calls in `libclack_client`.
+  - The push relay service (device-token registration and APNs/FCM delivery, which need a protocol bump).
+  - The web companion (WebSocket bridge preferred, see `documentation/companions.md`).
+  - From Part 21: the desktop SSO loopback PKCE flow, native SAML, SCIM Groups, SMTP invites and sign-up email-domain allowlists, org-KMS escrow, and asynchronous exports with attachments.
+
 ---
 
 ## Summary of Differentiators vs. Slack
 
-| Dimension | Slack | Clack (Parts 11–21 Complete) |
+| Dimension | Slack | Clack (Parts 11–22 Complete) |
 | :--- | :--- | :--- |
 | **Feature Parity** | Full team chat, threads, huddles, search, canvases, admin | **Full core Slack parity** (messaging, threads, huddles, search, files, canvases, lists, federation, admin & compliance) |
 | **UI & Aesthetic** | Fixed Slack purple/aubergine web UI | **VS Code-inspired native UI**: Dark+, Light+, Monokai, One Dark, Dracula, Solarized, GitHub, Tokyo Night + **VS Code `.json` theme import** & syntax highlighting |

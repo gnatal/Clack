@@ -236,10 +236,10 @@ void app_emoji_toggle_reaction(AppState *state, uint32_t row, uint32_t slot) {
         return;
     }
     const ChatMessage *msg = &state->window.items[row];
-    if (slot >= msg->reaction_count) {
+    const MsgReaction *r = mw_msg_reaction(&state->window, msg, slot);
+    if (r == NULL) {
         return;
     }
-    const MsgReaction *r = &msg->reactions[slot];
     app_emoji_send_react_in(state, state->active_channel_id, msg->id, str_from_cstr(r->name), !r->is_mine);
 }
 
@@ -248,10 +248,10 @@ void app_emoji_toggle_thread_reaction(AppState *state, uint32_t row, uint32_t sl
         return;
     }
     const ChatMessage *msg = &state->thread.window.items[row];
-    if (slot >= msg->reaction_count) {
+    const MsgReaction *r = mw_msg_reaction(&state->thread.window, msg, slot);
+    if (r == NULL) {
         return;
     }
-    const MsgReaction *r = &msg->reactions[slot];
     app_emoji_send_react_in(state, state->thread.channel_id, msg->id, str_from_cstr(r->name), !r->is_mine);
 }
 
@@ -260,6 +260,7 @@ void app_emoji_toggle_thread_reaction(AppState *state, uint32_t row, uint32_t sl
 static void app_emoji_react_with(AppState *state, uint64_t message_id, StrSlice name) {
     uint64_t channel_id = state->active_channel_id;
     const ChatMessage *msg = NULL;
+    const MessageWindow *window = &state->window;
     int64_t row = mw_find(&state->window, message_id);
     if (row >= 0) {
         msg = &state->window.items[row];
@@ -267,6 +268,7 @@ static void app_emoji_react_with(AppState *state, uint64_t message_id, StrSlice 
         int64_t trow = mw_find(&state->thread.window, message_id);
         if (trow >= 0) {
             msg = &state->thread.window.items[trow];
+            window = &state->thread.window;
             channel_id = state->thread.channel_id;
         }
     }
@@ -275,8 +277,9 @@ static void app_emoji_react_with(AppState *state, uint64_t message_id, StrSlice 
     }
     bool is_mine = false;
     for (uint32_t i = 0; i < msg->reaction_count; i++) {
-        if (str_equals(str_from_cstr(msg->reactions[i].name), name)) {
-            is_mine = msg->reactions[i].is_mine;
+        const MsgReaction *r = mw_msg_reaction(window, msg, i);
+        if (r != NULL && str_equals(str_from_cstr(r->name), name)) {
+            is_mine = r->is_mine;
         }
     }
     app_emoji_send_react_in(state, channel_id, message_id, name, !is_mine);
@@ -619,13 +622,20 @@ static void app_emoji_use_text(AppState *state, StrSlice text) {
     }
 }
 
+static void app_emoji_use_reactions(AppState *state, const MessageWindow *window, const ChatMessage *msg) {
+    for (uint32_t slot = 0; slot < msg->reaction_count; slot++) {
+        const MsgReaction *r = mw_msg_reaction(window, msg, slot);
+        if (r != NULL) {
+            app_emoji_use(state, str_from_cstr(r->name));
+        }
+    }
+}
+
 static void app_emoji_use_visible(AppState *state, const FeedLayoutInfo *info) {
     for (size_t i = info->first; i < info->end && i < state->window.count; i++) {
         const ChatMessage *msg = &state->window.items[i];
         app_emoji_use_text(state, mw_msg_body(&state->window, msg));
-        for (uint32_t r = 0; r < msg->reaction_count; r++) {
-            app_emoji_use(state, str_from_cstr(msg->reactions[r].name));
-        }
+        app_emoji_use_reactions(state, &state->window, msg);
     }
     if (state->thread.is_open) {
         if (!state->thread.root_is_deleted && state->thread.root_body_len > 0) {
@@ -634,9 +644,7 @@ static void app_emoji_use_visible(AppState *state, const FeedLayoutInfo *info) {
         for (size_t i = 0; i < state->thread.window.count; i++) {
             const ChatMessage *msg = &state->thread.window.items[i];
             app_emoji_use_text(state, mw_msg_body(&state->thread.window, msg));
-            for (uint32_t r = 0; r < msg->reaction_count; r++) {
-                app_emoji_use(state, str_from_cstr(msg->reactions[r].name));
-            }
+            app_emoji_use_reactions(state, &state->thread.window, msg);
         }
     }
     if (state->is_picker_open && state->picker_category == EMOJI_CAT_COUNT) {

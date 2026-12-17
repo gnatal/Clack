@@ -117,8 +117,11 @@ static void test_reactions_replace_and_cap(void) {
     mw_add_reaction(&w, 10, str_from_cstr("heart"), 2, true);
     mw_add_reaction(&w, 10, str_from_cstr("Bad Name"), 1, false);  // Invalid: ignored.
     mw_add_reaction(&w, 99, str_from_cstr("heart"), 1, false);     // Not loaded: ignored.
-    CHECK(w.items[0].reaction_count == 1 && w.items[0].reactions[0].count == 2);
-    CHECK(w.items[0].reactions[0].is_mine && w.items[0].height == 0.0f);  // Re-measured.
+    const MsgReaction *heart = mw_msg_reaction(&w, &w.items[0], 0);
+    CHECK(w.items[0].reaction_count == 1 && heart != NULL && heart->count == 2);
+    CHECK(heart != NULL && heart->is_mine && w.items[0].height == 0.0f);  // Re-measured.
+    CHECK(mw_msg_reaction(&w, &w.items[0], 1) == NULL);
+    CHECK(w.items[1].reaction_block == 0 && mw_msg_reaction(&w, &w.items[1], 0) == NULL);
     for (uint32_t i = 0; i < MSG_MAX_REACTIONS + 5u; i++) {
         char name[16];
         snprintf(name, sizeof(name), "r%u", (unsigned)i);
@@ -129,6 +132,49 @@ static void test_reactions_replace_and_cap(void) {
     CHECK(w.items[1].reaction_count == 0 && w.items[0].reaction_count == 1);
     mw_clear_reactions(&w, 0, 100);
     CHECK(w.items[0].reaction_count == 0);
+    mw_destroy(&w);
+}
+
+// Part 22: reactions sit in a sparse pool; blocks are reused after a clear,
+// after a trim drops their message, and all of them after a reset.
+static void test_reaction_pool_reuse(void) {
+    MessageWindow w = {0};
+    CHECK(mw_init(&w) == ERR_OK);
+    mw_reset(&w, 1);
+    CHECK(w.reaction_blocks == NULL);  // Nothing allocated until a reaction.
+    for (uint64_t id = 1; id <= 3; id++) {
+        CHECK(put(&w, id, MW_TRIM_OLDEST) == MW_INSERTED);
+    }
+    mw_add_reaction(&w, 1, str_from_cstr("heart"), 1, false);
+    mw_add_reaction(&w, 3, str_from_cstr("tada"), 4, true);
+    CHECK(w.reaction_block_used == 2);
+    mw_clear_reactions(&w, 1, 1);
+    CHECK(w.reaction_free_count == 1 && w.items[0].reaction_block == 0);
+    mw_add_reaction(&w, 2, str_from_cstr("eyes"), 1, false);
+    CHECK(w.reaction_block_used == 2 && w.reaction_free_count == 0);  // Reused.
+    const MsgReaction *eyes = mw_msg_reaction(&w, &w.items[1], 0);
+    CHECK(eyes != NULL && strcmp(eyes->name, "eyes") == 0 && eyes->count == 1);
+    const MsgReaction *tada = mw_msg_reaction(&w, &w.items[2], 0);
+    CHECK(tada != NULL && strcmp(tada->name, "tada") == 0 && tada->is_mine);
+
+    // Fill past capacity so trims drop reacted messages: the pool never
+    // holds more blocks than loaded messages.
+    for (uint64_t id = 4; id <= 4000; id++) {
+        CHECK(put(&w, id, MW_TRIM_OLDEST) == MW_INSERTED);
+        mw_add_reaction(&w, id, str_from_cstr("heart"), 1, false);
+    }
+    CHECK(w.reaction_block_used <= MW_CAPACITY + 1u);
+    size_t live = 0;
+    for (size_t i = 0; i < w.count; i++) {
+        if (w.items[i].reaction_block != 0) {
+            live++;
+            const MsgReaction *r = mw_msg_reaction(&w, &w.items[i], 0);
+            CHECK(r != NULL && strcmp(r->name, "heart") == 0);
+        }
+    }
+    CHECK(live + w.reaction_free_count == w.reaction_block_used);
+    mw_reset(&w, 2);
+    CHECK(w.reaction_block_used == 0 && w.reaction_free_count == 0);
     mw_destroy(&w);
 }
 
@@ -194,6 +240,7 @@ int main(void) {
     RUN_TEST(test_trim_newest_when_prepending);
     RUN_TEST(test_many_trims_stay_bounded);
     RUN_TEST(test_reactions_replace_and_cap);
+    RUN_TEST(test_reaction_pool_reuse);
     RUN_TEST(test_optimistic_send_and_ack_reconcile);
     RUN_TEST(test_rejects_invalid);
     return test_finish("message_window");

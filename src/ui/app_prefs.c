@@ -281,6 +281,11 @@ void app_prefs_toggle_reduced_motion(AppState *state) {
 // Part 14A: turning receipts on shares our cursor from the next read on;
 // turning them off stops sharing at once (the hub keeps our cursor private
 // from then on) and hides other people's.
+// Part 22: app_polish.c changes the update and language fields itself.
+void app_prefs_save(const AppState *state) {
+    app_prefs_save_disk(state);
+}
+
 void app_prefs_toggle_read_receipts(AppState *state) {
     state->prefs.read_receipts = !state->prefs.read_receipts;
     mw_invalidate_heights(&state->window);

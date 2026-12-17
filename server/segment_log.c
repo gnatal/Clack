@@ -63,6 +63,7 @@ struct SegmentLog {
     uint32_t recovered_truncations;
     // Reusable scratch buffer for atomic single-pwrite appends (zero per-append malloc).
     uint8_t *write_buf;
+    int lock_fd;  // Holds the directory's exclusive lock while open (-1 = none).
 };
 
 // ===========================================================================
@@ -653,6 +654,28 @@ static ErrCode seg_scan_directory(SegmentLog *log, SegBootVisitor on_boot_record
 // Public lifecycle
 // ===========================================================================
 
+// Part 22: only one process may own a segment directory. Two writers would
+// interleave appends and truncate each other's "torn" tails on recovery, and
+// an offline export racing a live hub would read half-written segments.
+static ErrCode seg_lock_directory(SegmentLog *log) {
+    char path[SEGLOG_PATH_BYTES];
+    int n = snprintf(path, sizeof(path), "%s/.lock", log->dir);
+    if (n < 0 || (size_t)n >= sizeof(path)) {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    int fd = plat_open(path, O_RDWR | O_CREAT | PLAT_O_CLOEXEC | PLAT_O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        return ERR_IO;
+    }
+    if (plat_lock_exclusive(fd) != 0) {
+        LOG_ERROR("segment directory %s is in use by another process (is the hub running?)", log->dir);
+        plat_close(fd);
+        return ERR_BUSY;
+    }
+    log->lock_fd = fd;
+    return ERR_OK;
+}
+
 ErrCode seglog_open(const SegLogConfig *config, SegBootVisitor on_boot_record, void *boot_ctx,
                     SegmentLog **out_log) {
     if (config == NULL || out_log == NULL || config->dir == NULL || config->dir[0] == '\0') {
@@ -680,6 +703,12 @@ ErrCode seglog_open(const SegLogConfig *config, SegBootVisitor on_boot_record, v
         return ERR_OUT_OF_MEMORY;
     }
     memcpy(log->dir, config->dir, dir_len + 1u);
+    log->lock_fd = -1;
+    ErrCode lock_err = seg_lock_directory(log);
+    if (lock_err != ERR_OK) {
+        seglog_close(&log);
+        return lock_err;
+    }
     log->max_segment_bytes = (config->max_segment_bytes != 0) ? config->max_segment_bytes
                                                               : SEGLOG_DEFAULT_MAX_BYTES;
     log->sync_on_append = config->sync_on_append;
@@ -715,6 +744,10 @@ void seglog_close(SegmentLog **log_ptr) {
     log->channels = NULL;
     free(log->write_buf);
     log->write_buf = NULL;
+    if (log->lock_fd >= 0) {
+        plat_close(log->lock_fd);  // Releases the directory lock.
+        log->lock_fd = -1;
+    }
     free(log);
     *log_ptr = NULL;
 }

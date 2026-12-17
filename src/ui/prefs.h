@@ -25,6 +25,8 @@
 #define UI_IDLE_MINUTES_MAX     240u
 #define UI_DEVICE_NAME_MAX      96u
 #define UI_CALENDAR_PATH_MAX    256u
+#define UI_UPDATE_URL_MAX       256u
+#define UI_LANGUAGE_MAX         16u
 
 typedef enum {
     UI_DENSITY_COMFORTABLE = 0,
@@ -65,6 +67,12 @@ typedef struct {
     bool call_live_captions;
     bool calendar_auto_status;
     char calendar_ics_path[UI_CALENDAR_PATH_MAX];
+    // Part 22: opt-in update checks (they reveal this IP to the update
+    // host), an optional self-hosted mirror for the signed manifest, and
+    // the UI language ("" follows the system locale).
+    bool update_checks;
+    char update_url[UI_UPDATE_URL_MAX];
+    char language[UI_LANGUAGE_MAX];
 } UiPrefs;
 
 void ui_prefs_defaults(UiPrefs *prefs);

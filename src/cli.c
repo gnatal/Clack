@@ -7,6 +7,8 @@
 #include <string.h>
 
 #include "core/log.h"
+#include "core/profile.h"
+#include "crypto/crypto.h"
 #include "platform/plat_fs.h"
 #include "platform/plat_paths.h"
 #include "platform/plat_url_scheme.h"
@@ -38,6 +40,9 @@ static void cli_print_usage(const char *program) {
             "  --screenshot <file>  Render ~1.5 s, save a BMP screenshot and exit\n"
             "  --bench-frames <n>   Profiling: redraw n frames non-stop, log timings, exit\n"
             "  --bench-startup      Measure cold-start to first interactive frame and exit\n"
+            "  --bench-memory <s>   Log memory use s seconds after start and exit\n"
+            "  --password-stdin     Read the password for --name from standard input (one\n"
+            "                       line) and sign in with it when no session is saved\n"
             "  --no-keychain        Keep the session in memory only (ask for the password\n"
             "                       on every start) instead of the OS keychain\n"
             "  --forget-hub-key     Trust a new server identity key once (only after its\n"
@@ -126,6 +131,9 @@ static bool cli_apply_option(const char *flag, const char *value, AppConfig *con
     if (strcmp(flag, "--bench-frames") == 0) {
         return cli_parse_count(value, &config->bench_frames);
     }
+    if (strcmp(flag, "--bench-memory") == 0) {
+        return cli_parse_count(value, &config->bench_memory_s) && config->bench_memory_s <= 3600u;
+    }
     if (strcmp(flag, "--cache-max-mb") == 0) {
         uint32_t mb = 0;
         if (!cli_parse_count(value, &mb) || mb > 65536u) {
@@ -164,7 +172,30 @@ static bool cli_apply_switch(const char *flag, AppConfig *config) {
         config->use_tls = true;
         return true;
     }
+    if (strcmp(flag, "--password-stdin") == 0) {
+        config->has_password_stdin_flag = true;
+        return true;
+    }
     return false;
+}
+
+// Part 22: one line from standard input, without its line ending. The
+// buffer is wiped on every failure. Never echoes or logs the password.
+static bool cli_read_stdin_password(AppConfig *config) {
+    char line[PASSWORD_MAX_BYTES + 2] = {0};
+    bool is_ok = fgets(line, (int)sizeof(line), stdin) != NULL;
+    size_t len = is_ok ? strlen(line) : 0;
+    while (len > 0 && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) {
+        line[--len] = '\0';
+    }
+    is_ok = is_ok && password_is_valid(str_make(line, len));
+    if (is_ok) {
+        memcpy(config->stdin_password, line, len);
+        config->stdin_password[len] = '\0';
+        config->stdin_password_len = len;
+    }
+    crypto_wipe(line, sizeof(line));
+    return is_ok;
 }
 
 // Part 17: how the OS launches us for a clicked clack:// link. Exactly one
@@ -232,6 +263,12 @@ CliResult cli_parse(int argc, char **argv, AppConfig *out_config) {
             return CLI_EXIT_ERROR;
         }
         i += 2;
+    }
+    if (config.has_password_stdin_flag) {
+        if (config.user_name[0] == '\0' || !cli_read_stdin_password(&config)) {
+            fprintf(stderr, "--password-stdin needs --name and one valid password line on standard input\n");
+            return CLI_EXIT_ERROR;
+        }
     }
     if (config.has_explicit_db && config.user_name[0] == '\0') {
         fprintf(stderr, "--db needs --name: a history file belongs to one account\n");

@@ -1,0 +1,72 @@
+# Part 22: Flatpak manifest for the Clack desktop client.
+#
+#   flatpak-builder --user --install --force-clean build-flatpak deploy/flatpak/dev.clack.Clack.yml
+#
+# Status: written against the freedesktop 24.08 runtime and not yet built in
+# CI. Sources are pinned by tag; pin `commit:` too before submitting to
+# Flathub. The in-app updater stays off here: Flatpak installs are updated
+# by `flatpak update` (src/net/updater.c offers no artifact kind for them).
+app-id: dev.clack.Clack
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: clack
+add-extensions:
+  # Fuller codec set than the runtime's own FFmpeg; Clack dlopen()s FFmpeg
+  # on first use (src/media/ff_lazy.c), so either one works.
+  org.freedesktop.Platform.ffmpeg-full:
+    directory: lib/ffmpeg
+    version: '24.08'
+    add-ld-path: .
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=all            # Camera for video calls.
+  - --talk-name=org.freedesktop.secrets      # Session tokens in the keyring.
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.a11y.Bus                 # Screen readers (AT-SPI2).
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - '*.a'
+modules:
+  - name: SDL3
+    buildsystem: cmake-ninja
+    config-opts: [-DCMAKE_BUILD_TYPE=Release, -DSDL_TESTS=OFF]
+    sources:
+      - type: git
+        url: https://github.com/libsdl-org/SDL.git
+        tag: release-3.2.26
+
+  - name: SDL3_ttf
+    buildsystem: cmake-ninja
+    config-opts: [-DCMAKE_BUILD_TYPE=Release, -DSDLTTF_VENDORED=ON, -DSDLTTF_HARFBUZZ=ON]
+    sources:
+      - type: git
+        url: https://github.com/libsdl-org/SDL_ttf.git
+        tag: release-3.2.2
+
+  - name: libsodium
+    config-opts: [--disable-static]
+    sources:
+      - type: git
+        url: https://github.com/jedisct1/libsodium.git
+        tag: 1.0.20-RELEASE
+
+  - name: clack
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCLACK_CLIENT_ONLY=ON
+      # Pinned release keys are public; set them for official builds.
+      # - -DCLACK_RELEASE_PUBKEYS=<hex>
+    post-install:
+      # The binary and share/clack/locales come from CMake's install rules.
+      - install -Dm644 deploy/url-scheme/clack.desktop /app/share/applications/dev.clack.Clack.desktop
+    sources:
+      - type: dir
+        path: ../..

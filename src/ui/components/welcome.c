@@ -1,5 +1,6 @@
 #include "ui/components/welcome.h"
 
+#include "core/i18n.h"
 #include "ui/clay_util.h"
 #include "ui/components/input_bar.h"
 #include "ui/components/modals.h"
@@ -82,7 +83,7 @@ static void welcome_hero(void) {
         CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 12, .padding = {0, 0, 8, 0}}}) {
             welcome_feature("Channels and private messages");
             welcome_feature("Pictures, voice and video, played right in the chat");
-            welcome_feature("Encrypted connection to a server key you can verify");
+            welcome_feature(TR("Encrypted connection to a server key you can verify"));
         }
     }
 }
@@ -93,18 +94,18 @@ static void welcome_hero(void) {
 
 static const char *welcome_title(AuthMode mode) {
     switch (mode) {
-    case AUTH_MODE_SIGN_IN:  return "Sign in";
-    case AUTH_MODE_REGISTER: return "Create your account";
-    case AUTH_MODE_RESET:    return "Reset your password";
-    case AUTH_MODE_TOTP:     return "Two-factor authentication";
+    case AUTH_MODE_SIGN_IN:  return TR("Sign in");
+    case AUTH_MODE_REGISTER: return TR("Create your account");
+    case AUTH_MODE_RESET:    return TR("Reset your password");
+    case AUTH_MODE_TOTP:     return TR("Two-factor authentication");
     }
     return "";
 }
 
 static const char *welcome_subtitle(AuthMode mode) {
     switch (mode) {
-    case AUTH_MODE_SIGN_IN:  return "Welcome back. Sign in to your Clack server.";
-    case AUTH_MODE_REGISTER: return "Pick a user name and a password for this server.";
+    case AUTH_MODE_SIGN_IN:  return TR("Welcome back. Sign in to your Clack server.");
+    case AUTH_MODE_REGISTER: return TR("Pick a user name and a password for this server.");
     case AUTH_MODE_RESET:
         return "Ask the server's operator for a reset code (they run clack_server --reset-code with your "
                "name). It works once, for an hour, and signs you out on every other device.";
@@ -116,10 +117,10 @@ static const char *welcome_subtitle(AuthMode mode) {
 
 static const char *welcome_submit_label(AuthMode mode) {
     switch (mode) {
-    case AUTH_MODE_SIGN_IN:  return "Sign in";
-    case AUTH_MODE_REGISTER: return "Create account";
-    case AUTH_MODE_RESET:    return "Set new password";
-    case AUTH_MODE_TOTP:     return "Verify";
+    case AUTH_MODE_SIGN_IN:  return TR("Sign in");
+    case AUTH_MODE_REGISTER: return TR("Create account");
+    case AUTH_MODE_RESET:    return TR("Set new password");
+    case AUTH_MODE_TOTP:     return TR("Verify");
     }
     return "";
 }
@@ -210,13 +211,13 @@ static void welcome_message(const AppState *state, Arena *frame) {
 static void welcome_links(const AppState *state) {
     switch (state->auth_mode) {
     case AUTH_MODE_SIGN_IN:
-        welcome_link_line("New to this server?", AUTH_MODE_REGISTER, "Create an account");
+        welcome_link_line(TR("New to this server?"), AUTH_MODE_REGISTER, TR("Create an account"));
         break;
     case AUTH_MODE_REGISTER:
-        welcome_link_line("Already have an account?", AUTH_MODE_SIGN_IN, "Sign in");
+        welcome_link_line(TR("Already have an account?"), AUTH_MODE_SIGN_IN, TR("Sign in"));
         break;
     case AUTH_MODE_RESET:
-        welcome_link_line("Remembered it?", AUTH_MODE_SIGN_IN, "Back to sign in");
+        welcome_link_line(TR("Remembered it?"), AUTH_MODE_SIGN_IN, TR("Back to sign in"));
         break;
     case AUTH_MODE_TOTP:
         welcome_link_line("Wrong account?", AUTH_MODE_SIGN_IN, "Cancel");

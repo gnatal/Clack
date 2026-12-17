@@ -1,0 +1,4 @@
+CLACK_CLIENT_1 {
+    global: clack_*;
+    local: *;
+};

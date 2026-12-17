@@ -185,6 +185,8 @@ typedef enum {
     // Part 21.
     UI_HIT_ADMIN_ACTION,          // index = admin_action_index(AdminAction, param).
     UI_HIT_MSG_REPORT,            // index = feed row: report it to the admins.
+    // Part 22.
+    UI_HIT_POLISH_ACTION,         // index = polish_action_index(PolishAction, param).
 } UiHitKind;
 
 // Picker items: standard emoji index, or a custom emote index with this bit.

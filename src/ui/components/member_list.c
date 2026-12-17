@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "core/i18n.h"
 #include "ui/clay_util.h"
 #include "ui/components/side_panel.h"
 #include "ui/rich_view.h"
@@ -191,7 +192,7 @@ void member_list_layout(const AppState *state, Arena *frame) {
         .backgroundColor = THEME_SIDEBAR,
         .border = {.color = THEME_DIVIDER, .width = {.left = 1}},
     }) {
-        side_panel_header(str_from_cstr(has_dm_card ? "Details" : "Members"),
+        side_panel_header(str_from_cstr(has_dm_card ? TR("Details") : TR("Members")),
                           online > 0 ? THEME_STATUS_OK : THEME_OFFLINE,
                           ui_frame_format(frame, "%zu online  \u00b7  %zu total", online, count));
         CLAY({

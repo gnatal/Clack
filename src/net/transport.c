@@ -15,7 +15,9 @@
 // The network thread waits when this is full (backpressure, never drops),
 // and the UI drains up to APP_MAX_EVENTS_PER_DRAIN per loop, so a deeper
 // queue only costs memory: every slot gets dirtied as the ring wraps.
-#define EVENT_QUEUE_CAPACITY   1024u
+// Part 22: 256 slots (NetEvent is ~2 KB, so 512 KiB) instead of 1024: a
+// 50,000-message sync dirtied all 2 MiB and the backlog drains just as fast.
+#define EVENT_QUEUE_CAPACITY   256u
 #define RECONNECT_DELAY_MS     2000
 #define EVENT_PUSH_WAIT_MS     100u
 #define POLL_MAX_WAIT_MS       1000

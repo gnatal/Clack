@@ -129,28 +129,57 @@ jobs:
           - name: Windows x86_64
             runner: windows-2022
     runs-on: ${{ matrix.runner }}
+    # Part 22: a step's own env is not visible to its `if`, so signing
+    # steps test these job-level flags.
+    env:
+      HAS_MACOS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
+      HAS_NOTARY: ${{ secrets.APPLE_ID != '' }}
+      HAS_WIN_CERT: ${{ secrets.WIN_CERT_PFX != '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Version from tag
         shell: bash
         run: echo "CLACK_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      # Part 22: the offline release keys' PUBLIC halves (repository
+      # variable), pinned into the binary. Empty: the updater fails closed.
+      - name: Pinned release keys
+        shell: bash
+        run: echo "CLACK_RELEASE_PUBKEYS=${{ vars.CLACK_RELEASE_PUBKEYS }}" >> "$GITHUB_ENV"
+
+      # Part 22: Developer ID signing and notarization, when the secrets exist.
+      - name: Import Developer ID certificate
+        if: runner.os == 'macOS' && env.HAS_MACOS_CERT == 'true'
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.MACOS_CERT_P12 }}
+          p12-password: ${{ secrets.MACOS_CERT_PASSWORD }}
+      - name: Notary credentials
+        if: runner.os == 'macOS' && env.HAS_NOTARY == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+        run: |
+          xcrun notarytool store-credentials clack-notary --apple-id "$APPLE_ID" \
+            --team-id "${{ secrets.APPLE_TEAM_ID }}" --password "${{ secrets.APPLE_APP_PASSWORD }}"
+          echo "CLACK_NOTARY_PROFILE=clack-notary" >> "$GITHUB_ENV"
 
       - name: macOS package
         if: runner.os == 'macOS'
         run: |
           brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus openssl@3 dylibbundler
-          cmake --preset release-macos -G Ninja
+          cmake --preset release-macos -G Ninja -DCLACK_RELEASE_PUBKEYS="$CLACK_RELEASE_PUBKEYS"
           cmake --build build/release-macos
           tools/package/macos.sh build/release-macos "$CLACK_VERSION"
+        env:
+          CLACK_MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
 
       - name: Linux package
         if: runner.os == 'Linux'
         # AppImage tooling runs best on the host; the build itself runs in
         # Debian trixie so the .deb matches its Depends line.
         run: |
-          docker run --rm -v "$PWD:/src" -w /src -e CLACK_VERSION debian:trixie sh -c '
+          docker run --rm -v "$PWD:/src" -w /src -e CLACK_VERSION -e CLACK_RELEASE_PUBKEYS debian:trixie sh -c '
             sh tools/ci/install-deps-debian.sh &&
-            cmake --preset linux-release &&
+            cmake --preset linux-release -DCLACK_RELEASE_PUBKEYS="$CLACK_RELEASE_PUBKEYS" &&
             cmake --build build/linux-release &&
             bash tools/package/linux.sh build/linux-release "$CLACK_VERSION"
           '
@@ -172,15 +201,28 @@ jobs:
             mingw-w64-ucrt-x86_64-ffmpeg
             mingw-w64-ucrt-x86_64-opus
             mingw-w64-ucrt-x86_64-openssl
-      - name: Install Inno Setup
+      - name: Install Inno Setup and WiX
         if: runner.os == 'Windows'
         shell: pwsh
-        run: choco install innosetup --no-progress -y
+        run: |
+          choco install innosetup --no-progress -y
+          dotnet tool install --global wix --version 5.0.2
+      - name: Authenticode certificate
+        if: runner.os == 'Windows' && env.HAS_WIN_CERT == 'true'
+        env:
+          WIN_CERT_PFX: ${{ secrets.WIN_CERT_PFX }}
+        shell: bash
+        run: |
+          echo "$WIN_CERT_PFX" | base64 -d > "$RUNNER_TEMP/clack-sign.pfx"
+          echo "CLACK_WIN_SIGN_PFX=$RUNNER_TEMP/clack-sign.pfx" >> "$GITHUB_ENV"
       - name: Windows package
         if: runner.os == 'Windows'
         shell: msys2 {0}
+        env:
+          CLACK_WIN_SIGN_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
         run: |
-          cmake --preset windows-release
+          export PATH="$PATH:$(cygpath -u "$USERPROFILE")/.dotnet/tools"
+          cmake --preset windows-release -DCLACK_RELEASE_PUBKEYS="$CLACK_RELEASE_PUBKEYS"
           cmake --build build/windows-release
           bash tools/package/windows.sh build/windows-release "$CLACK_VERSION"
 
@@ -191,3 +233,55 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+
+  # Part 22: Fedora .rpm (its library sonames differ from Debian's).
+  rpm:
+    name: Release artifacts (Fedora rpm)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux]
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    container: fedora:42
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and package
+        run: |
+          dnf install -y cmake ninja-build gcc pkgconf-pkg-config rpm-build SDL3-devel SDL3_ttf-devel \
+            sqlite-devel libsodium-devel ffmpeg-free-devel opus-devel openssl-devel libsecret-devel python3
+          export CLACK_VERSION="${GITHUB_REF_NAME#v}"
+          cmake -S . -B build/rpm -G Ninja -DCMAKE_BUILD_TYPE=Release -DCLACK_SANITIZE=OFF \
+            -DCLACK_RELEASE_PUBKEYS="${{ vars.CLACK_RELEASE_PUBKEYS }}"
+          cmake --build build/rpm --target clack clack_server
+          bash tools/package/rpm.sh build/rpm "$CLACK_VERSION"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.rpm
+
+  # Part 22: the UNSIGNED update manifest body. The release manager signs it
+  # offline with `clack_release sign` and uploads clack-update-stable.txt;
+  # the signing key never touches CI (documentation/packaging_and_updates.md).
+  manifest:
+    name: Update manifest body
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release]
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Compose
+        run: |
+          sh tools/ci/install-deps-debian.sh
+          cmake --preset linux-server
+          cmake --build build/linux-server --target clack_release
+          bash tools/package/manifest.sh build/linux-server/clack_release dist "${GITHUB_REF_NAME#v}" \
+            "${{ github.run_number }}" "Clack ${GITHUB_REF_NAME#v}"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/clack-update-stable.body

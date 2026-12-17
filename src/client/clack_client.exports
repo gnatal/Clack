@@ -1,0 +1,10 @@
+_clack_abi_version
+_clack_error_string
+_clack_client_create
+_clack_client_destroy
+_clack_client_connect
+_clack_client_send_text
+_clack_client_request_history
+_clack_client_poll
+_clack_client_wait
+_clack_client_session_token

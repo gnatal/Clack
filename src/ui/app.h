@@ -32,6 +32,7 @@
 #include "ui/account_file.h"
 #include "ui/app_admin.h"
 #include "ui/app_channels.h"
+#include "ui/app_polish.h"
 #include "ui/avatar_table.h"
 #include "ui/bookmarks.h"
 #include "ui/directory.h"
@@ -106,6 +107,14 @@ typedef struct {
     uint32_t bench_frames;        // > 0: render this many frames back to back, report, exit.
     uint32_t cache_max_mb;        // Part 18: --cache-max-mb (0 = default 1024 MiB).
     bool bench_startup;           // Render first frame, log cold-start latency, exit (Part 7).
+    // Part 22: --bench-memory <s>: log memory s seconds after start, exit.
+    uint32_t bench_memory_s;
+    // Part 22: --password-stdin (benchmarks and scripted smoke tests): the
+    // password read from standard input, used once to sign in as --name
+    // when there is no saved session, then wiped. SECRET: never logged.
+    bool has_password_stdin_flag;
+    char stdin_password[PASSWORD_MAX_BYTES + 1];
+    size_t stdin_password_len;
     // Part 5. Without the keychain, session tokens live in memory only and
     // every start asks for the password again.
     bool use_keychain;
@@ -211,7 +220,8 @@ typedef enum {
     SETTINGS_TAB_ACCOUNT    = 4,
     SETTINGS_TAB_NOTIFICATIONS = 5,  // Part 15.
     SETTINGS_TAB_SECURITY   = 6,     // Part 15: password, 2FA, key backup, devices.
-    SETTINGS_TAB_COUNT      = 7,
+    SETTINGS_TAB_ABOUT      = 7,     // Part 22: language, version, signed updates.
+    SETTINGS_TAB_COUNT      = 8,
 } SettingsTab;
 
 // Text fields a dialog can hold (the welcome screen's reset form has the most).
@@ -974,10 +984,14 @@ typedef struct AppState {
     uint32_t next_stage_token;
     AppThread thread;
     AppThreadsView threads_view;
-    AppDraft *drafts;          // Heap array of APP_MAX_DRAFTS.
+    // Part 22: both grow on demand (core/grow.h) up to their APP_MAX_* cap;
+    // NULL until the first draft / queued message.
+    AppDraft *drafts;
     size_t draft_count;
-    AppOutboxItem *outbox;     // Heap array of APP_MAX_OUTBOX.
+    size_t draft_cap;
+    AppOutboxItem *outbox;
     size_t outbox_count;
+    size_t outbox_cap;
     UnfurlWorker *unfurl_worker;
     AppUnfurlEntry *unfurl_cache;  // Heap array of APP_UNFURL_CACHE_CAP.
     size_t unfurl_cache_next;
@@ -994,6 +1008,8 @@ typedef struct AppState {
     AppChannels *chan;
     // Part 21: Admin Console, report dialog (heap, app_admin.c).
     AppAdmin *admin;
+    // Part 22: updater, languages, keyboard focus (heap, app_polish.c).
+    AppPolish *polish;
     // Part 18: Quick Switcher, Back/Forward nav history, Pop-Out windows, Files Browser, Clips & GIF.
     QsResults quick_switcher;
     NavHistory nav_history;
@@ -1369,6 +1385,7 @@ void app_prod_jump_to_unread(AppState *state);
 // Alt+Shift+Up/Down: the next / previous channel with unread messages.
 void app_prod_cycle_unread(AppState *state, bool is_forward);
 void app_prefs_toggle_read_receipts(AppState *state);
+void app_prefs_save(const AppState *state);  // Part 22.
 // Opens a clack:// permalink if it names this workspace's pinned hub and a
 // channel we already know. True when it was handled (opened or refused with
 // a notice); false when the hub is not this workspace's.
@@ -1629,6 +1646,11 @@ void app_docs_canvas_load_editor(AppState *state);
 // --- Part 21 (app_admin.c) ---
 ErrCode app_admin_init(AppState *state);
 void app_admin_shutdown(AppState *state);
+// Part 22 (app_polish.c).
+ErrCode app_polish_init(AppState *state);
+void app_polish_shutdown(AppState *state);
+void app_polish_tick(AppState *state);
+void app_polish_on_action(AppState *state, PolishAction action, uint32_t param);
 void app_admin_on_net_event(AppState *state, NetEvent *evt);
 void app_admin_on_disconnected(AppState *state);
 // Our role on this workspace (MEMBER until the hub says otherwise).

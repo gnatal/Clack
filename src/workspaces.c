@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "core/log.h"
+#include "crypto/crypto.h"
 #include "ui/components/chat_feed.h"
 #include "ui/os_notify.h"
 #include "ui/view.h"
@@ -159,9 +160,15 @@ ErrCode workspaces_open(Workspaces *ws, const AppConfig *config, bool is_explici
     ws->base.db_path[0] = '\0';
     ws->base.has_explicit_db = false;
     ws->base.initial_channel[0] = '\0';
+    // Part 22: a --password-stdin password belongs to the --name account
+    // only; workspaces opened later from `base` never see it.
+    crypto_wipe(ws->base.stdin_password, sizeof(ws->base.stdin_password));
+    ws->base.stdin_password_len = 0;
+    ws->base.has_password_stdin_flag = false;
     ws_load_list(ws);
     // Benchmarks and screenshots measure one workspace, as before Part 13.
-    bool is_headless_run = config->bench_frames > 0 || config->bench_startup || config->screenshot_path != NULL;
+    bool is_headless_run = config->bench_frames > 0 || config->bench_startup || config->bench_memory_s > 0 ||
+                           config->screenshot_path != NULL;
     bool is_single = is_explicit_account || is_headless_run;
     if (!is_headless_run && os_notify_create(window, wake_fn, wake_userdata, &ws->os) != ERR_OK) {
         ws->os = NULL;  // Best effort: the app works without banners or a tray.

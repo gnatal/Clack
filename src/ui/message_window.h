@@ -89,12 +89,21 @@ typedef struct {
     int64_t last_reply_at_ms;
     int64_t edited_at_ms;
     bool is_deleted;
-    MsgReaction reactions[MSG_MAX_REACTIONS];  // In first-used order.
-    uint32_t reaction_count;
+    // Part 22: reactions live in the window's sparse pool (most messages
+    // have none, and an inline array cost ~800 bytes per loaded message).
+    // 1-based index of this message's block, 0 = no reactions; read them
+    // with mw_msg_reaction.
+    uint32_t reaction_block;
+    uint32_t reaction_count;  // In first-used order, at most MSG_MAX_REACTIONS.
     // Layout cache, filled in after the row is drawn. 0 = never measured.
     float height;
     float height_width;  // Feed width the height was measured at.
 } ChatMessage;
+
+// One message's reactions (Part 22 reaction pool).
+typedef struct {
+    MsgReaction items[MSG_MAX_REACTIONS];
+} MsgReactionBlock;
 
 typedef struct {
     Arena arenas[2];
@@ -105,6 +114,15 @@ typedef struct {
     uint64_t pending_seq;  // Monotonic suffix for MW_PENDING_ID_BASE ids.
     bool has_older;
     bool has_newer;
+    // Part 22: reaction blocks, handed out on a message's first reaction and
+    // returned when its reactions are cleared or the message leaves the
+    // window. Grows on demand up to one block per loaded message.
+    MsgReactionBlock *reaction_blocks;
+    size_t reaction_block_cap;
+    size_t reaction_block_used;  // Blocks ever handed out since the last reset.
+    uint32_t *reaction_free;     // 1-based indexes of returned blocks.
+    size_t reaction_free_count;
+    size_t reaction_free_cap;
 } MessageWindow;
 
 // Which end to drop from when the window is full.
@@ -130,6 +148,16 @@ static inline StrSlice mw_msg_author(const MessageWindow *window, const ChatMess
 
 static inline StrSlice mw_msg_body(const MessageWindow *window, const ChatMessage *msg) {
     return arena_slice_str(&window->arenas[window->active_arena], msg->body_slice);
+}
+
+// Reaction `slot` of `msg` (a message of `window`), or NULL past the last one.
+static inline const MsgReaction *mw_msg_reaction(const MessageWindow *window, const ChatMessage *msg,
+                                                 uint32_t slot) {
+    if (slot >= msg->reaction_count || msg->reaction_block == 0 ||
+        msg->reaction_block > window->reaction_block_used) {
+        return NULL;
+    }
+    return &window->reaction_blocks[msg->reaction_block - 1u].items[slot];
 }
 
 ErrCode mw_init(MessageWindow *window);

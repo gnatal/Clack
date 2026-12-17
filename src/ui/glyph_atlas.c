@@ -85,6 +85,15 @@ struct GlyphAtlas {
     int shelf_y;
     int shelf_h;
     BakedFont fonts[GLYPH_MAX_FONTS];
+    // Part 22: newly baked text glyphs are written into this alpha-only copy
+    // of the text region (GLYPH_PAGE_PX x GLYPH_TEXT_REGION_H, calloc'd on
+    // first use, so only rows in use are ever dirty) and uploaded as one
+    // rectangle per flush. One SDL_UpdateTexture per glyph made the Metal
+    // renderer allocate a staging buffer per glyph once Page 0 was in use
+    // in the frame: ~20 MB of heap after the first frame.
+    uint8_t *text_alpha;
+    bool has_pending;
+    SDL_Rect pending;  // Bounding box of glyphs baked since the last upload.
 
     GlyphQuad *quads;          // GLYPH_BATCH_QUADS, heap.
     uint32_t quad_count;
@@ -162,6 +171,8 @@ void glyph_atlas_destroy(GlyphAtlas **atlas) {
     a->draw_indices = NULL;
     free(a->is_blank);
     a->is_blank = NULL;
+    free(a->text_alpha);
+    a->text_alpha = NULL;
     free(a);
     *atlas = NULL;
 }
@@ -195,6 +206,10 @@ void glyph_atlas_clear_fonts(GlyphAtlas *atlas) {
     atlas->shelf_x = 0;
     atlas->shelf_y = 0;
     atlas->shelf_h = 0;
+    if (atlas->text_alpha != NULL) {
+        memset(atlas->text_alpha, 0, (size_t)GLYPH_PAGE_PX * (size_t)GLYPH_TEXT_REGION_H);
+    }
+    atlas->has_pending = false;
 }
 
 GlyphAtlasStats glyph_atlas_stats(const GlyphAtlas *atlas) {
@@ -290,6 +305,73 @@ static bool glyph_shelf_alloc(GlyphAtlas *atlas, int w, int h, int *out_x, int *
     return true;
 }
 
+static void glyph_pending_include(GlyphAtlas *atlas, SDL_Rect r) {
+    if (!atlas->has_pending) {
+        atlas->pending = r;
+        atlas->has_pending = true;
+        return;
+    }
+    int x0 = SDL_min(atlas->pending.x, r.x);
+    int y0 = SDL_min(atlas->pending.y, r.y);
+    int x1 = SDL_max(atlas->pending.x + atlas->pending.w, r.x + r.w);
+    int y1 = SDL_max(atlas->pending.y + atlas->pending.h, r.y + r.h);
+    atlas->pending = (SDL_Rect){x0, y0, x1 - x0, y1 - y0};
+}
+
+// Copies the alpha of rgba's `bounds` to (ax, ay) of the text-region mirror
+// and marks the padded rect for the next upload. The shelf packer keeps
+// ax/ay inside the region, padding included.
+static bool glyph_stage_alpha(GlyphAtlas *atlas, const SDL_Surface *rgba, SDL_Rect bounds, int ax, int ay) {
+    if (atlas->text_alpha == NULL) {
+        atlas->text_alpha = calloc((size_t)GLYPH_PAGE_PX * (size_t)GLYPH_TEXT_REGION_H, 1u);
+        if (atlas->text_alpha == NULL) {
+            return false;
+        }
+    }
+    if (ax < GLYPH_PAD_PX || ay < GLYPH_PAD_PX || ax + bounds.w + GLYPH_PAD_PX > GLYPH_PAGE_PX ||
+        ay + bounds.h + GLYPH_PAD_PX > GLYPH_TEXT_REGION_H) {
+        return false;
+    }
+    for (int y = 0; y < bounds.h; y++) {
+        const Uint8 *src = (const Uint8 *)rgba->pixels + (size_t)(bounds.y + y) * (size_t)rgba->pitch;
+        uint8_t *dst = &atlas->text_alpha[(size_t)(ay + y) * GLYPH_PAGE_PX + (size_t)ax];
+        for (int x = 0; x < bounds.w; x++) {
+            dst[x] = src[(size_t)(bounds.x + x) * 4u + 3u];
+        }
+    }
+    glyph_pending_include(atlas, (SDL_Rect){ax - GLYPH_PAD_PX, ay - GLYPH_PAD_PX, bounds.w + 2 * GLYPH_PAD_PX,
+                                            bounds.h + 2 * GLYPH_PAD_PX});
+    return true;
+}
+
+// Uploads every glyph baked since the last call as one rectangle, expanding
+// the alpha mirror to white RGBA (the draw tints it). Runs before the quads
+// that use those glyphs are submitted.
+static void glyph_upload_pending(GlyphAtlas *atlas) {
+    if (!atlas->has_pending || atlas->text_alpha == NULL || atlas->pages[0] == NULL) {
+        return;
+    }
+    atlas->has_pending = false;
+    SDL_Rect r = atlas->pending;
+    size_t pixels = (size_t)r.w * (size_t)r.h;  // Bounded by the 1024 x 512 region.
+    uint8_t *rgba = malloc(pixels * 4u);
+    if (rgba == NULL) {
+        return;  // Glyphs stay blank in the texture; text is still laid out.
+    }
+    for (int y = 0; y < r.h; y++) {
+        const uint8_t *src = &atlas->text_alpha[(size_t)(r.y + y) * GLYPH_PAGE_PX + (size_t)r.x];
+        uint8_t *dst = &rgba[(size_t)y * (size_t)r.w * 4u];
+        for (int x = 0; x < r.w; x++) {
+            dst[(size_t)x * 4u + 0u] = 255u;
+            dst[(size_t)x * 4u + 1u] = 255u;
+            dst[(size_t)x * 4u + 2u] = 255u;
+            dst[(size_t)x * 4u + 3u] = src[x];
+        }
+    }
+    SDL_UpdateTexture(atlas->pages[0], &r, rgba, r.w * 4);
+    free(rgba);
+}
+
 static bool glyph_bake_one_ascii(GlyphAtlas *atlas, BakedFont *bf, TTF_Font *font, uint32_t cp) {
     SDL_Texture *page0 = glyph_ensure_page(atlas, 0u);
     if (page0 == NULL) {
@@ -325,22 +407,7 @@ static bool glyph_bake_one_ascii(GlyphAtlas *atlas, BakedFont *bf, TTF_Font *fon
             bf->bake_failed = true;
             return false;
         }
-        SDL_Surface *padded = SDL_CreateSurface(bounds.w + 2 * GLYPH_PAD_PX,
-                                                bounds.h + 2 * GLYPH_PAD_PX,
-                                                SDL_PIXELFORMAT_RGBA32);
-        if (padded == NULL) {
-            SDL_DestroySurface(rgba);
-            bf->bake_failed = true;
-            return false;
-        }
-        SDL_FillSurfaceRect(padded, NULL, 0);
-        SDL_SetSurfaceBlendMode(rgba, SDL_BLENDMODE_NONE);
-        SDL_Rect dst_pad = {GLYPH_PAD_PX, GLYPH_PAD_PX, bounds.w, bounds.h};
-        SDL_BlitSurface(rgba, &bounds, padded, &dst_pad);
-        SDL_Rect upload = {ax - GLYPH_PAD_PX, ay - GLYPH_PAD_PX, padded->w, padded->h};
-        bool ok = SDL_UpdateTexture(page0, &upload, padded->pixels, padded->pitch);
-        SDL_DestroySurface(padded);
-        if (!ok) {
+        if (!glyph_stage_alpha(atlas, rgba, bounds, ax, ay)) {
             SDL_DestroySurface(rgba);
             bf->bake_failed = true;
             return false;
@@ -528,6 +595,7 @@ void glyph_atlas_flush(GlyphAtlas *atlas) {
     if (atlas == NULL || atlas->quad_count == 0) {
         return;
     }
+    glyph_upload_pending(atlas);
     qsort(atlas->quads, atlas->quad_count, sizeof(GlyphQuad), glyph_quad_compare);
     uint32_t start = 0;
     while (start < atlas->quad_count) {

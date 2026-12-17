@@ -474,7 +474,11 @@ static void chat_feed_reactions(const AppState *state, const ChatMessage *msg, u
             CLAY({.layout = {.childGap = (uint16_t)CHIP_GAP}}) {
                 float used = 0.0f;
                 do {
-                    const MsgReaction *r = &msg->reactions[slot];
+                    const MsgReaction *r = mw_msg_reaction(&state->window, msg, slot);
+                    if (r == NULL) {
+                        slot = msg->reaction_count;
+                        break;
+                    }
                     StrSlice count_text = ui_frame_format(frame, "%u", (unsigned)r->count);
                     used += chat_feed_chip_width(count_text) + CHIP_GAP;
                     chat_feed_chip(state, r, index * UI_HIT_REACTION_STRIDE + slot, count_text, frame);

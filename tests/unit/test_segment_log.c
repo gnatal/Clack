@@ -378,12 +378,29 @@ static void test_scrollback_microsecond_benchmark(void) {
     remove_temp_dir(dir);
 }
 
+// Part 22: a second owner (another hub, or an offline export against a live
+// hub) is refused until the first one closes.
+static void test_directory_lock(void) {
+    char dir[256];
+    CHECK(make_temp_dir(dir));
+    SegLogConfig cfg = {.dir = dir};
+    SegmentLog *first = NULL;
+    SegmentLog *second = NULL;
+    CHECK(seglog_open(&cfg, NULL, NULL, &first) == ERR_OK);
+    CHECK(seglog_open(&cfg, NULL, NULL, &second) == ERR_BUSY);
+    CHECK(second == NULL);
+    seglog_close(&first);
+    CHECK(seglog_open(&cfg, NULL, NULL, &second) == ERR_OK);
+    seglog_close(&second);
+}
+
 int main(void) {
     RUN_TEST(test_crc32_vectors);
     RUN_TEST(test_append_and_mmap_scrollback);
     RUN_TEST(test_rotation_and_reopen);
     RUN_TEST(test_crc32_tail_recovery);
     RUN_TEST(test_validation_rejects_bad_inputs);
+    RUN_TEST(test_directory_lock);
     RUN_TEST(test_scrollback_microsecond_benchmark);
     return test_finish("segment_log");
 }

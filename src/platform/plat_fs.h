@@ -55,6 +55,10 @@ typedef struct stat PlatStat;
 // open(2). PLAT_O_BINARY is added automatically. -1 with errno set.
 int plat_open(const char *path, int flags, int mode);
 int plat_close(int fd);
+// Takes an advisory exclusive lock on an open file without blocking: 0, or
+// -1 with errno EWOULDBLOCK when another process (or open) holds it. The
+// lock ends when fd is closed (Part 22: one writer per segment directory).
+int plat_lock_exclusive(int fd);
 // read/write that accept any size_t (Windows takes unsigned int) and retry
 // on EINTR. They may still return short counts.
 ssize_t plat_read(int fd, void *buf, size_t len);

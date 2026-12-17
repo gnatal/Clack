@@ -4,6 +4,7 @@
 #include <stdalign.h>
 #include <string.h>
 
+#include "core/i18n.h"
 #include "core/emoji_data.h"
 #include "ui/clay_util.h"
 #include "ui/components/account_views.h"
@@ -185,24 +186,24 @@ void input_bar_field(const AppState *state, const InputEdit *edit, StrSlice plac
 
 static StrSlice input_bar_placeholder(const AppState *state, Arena *frame) {
     if (state->editing_message_id != 0) {
-        return str_from_cstr("Edit message... (Enter to save, Esc to cancel)");
+        return str_from_cstr(TR("Edit message... (Enter to save, Esc to cancel)"));
     }
     if (state->attachments.count > 0) {
-        return str_from_cstr("Add a caption or press Enter to send...");
+        return str_from_cstr(TR("Add a caption or press Enter to send..."));
     }
     const DirChannel *channel = app_active_channel(state);
     if (channel == NULL) {
-        return str_from_cstr("No channel selected");
+        return str_from_cstr(TR("No channel selected"));
     }
     if (!app_may_post(state, channel, false)) {
-        return str_from_cstr("Only this channel's managers can post here (reply in threads if allowed)");
+        return str_from_cstr(TR("Only this channel's managers can post here (reply in threads if allowed)"));
     }
     StrSlice title = ui_channel_title(state, channel, frame);
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        return ui_frame_format(frame, "Message %.*s (offline: queued until reconnect)", (int)title.len,
+        return ui_frame_format(frame, TR("Message %.*s (offline: queued until reconnect)"), (int)title.len,
                                title.ptr);
     }
-    return ui_frame_format(frame, "Message %.*s", (int)title.len, title.ptr);
+    return ui_frame_format(frame, TR("Message %.*s"), (int)title.len, title.ptr);
 }
 
 static Clay_TextElementConfig *input_bar_small_text(Clay_Color color) {

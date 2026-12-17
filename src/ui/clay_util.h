@@ -1,6 +1,7 @@
 #ifndef CLACK_UI_CLAY_UTIL_H
 #define CLACK_UI_CLAY_UTIL_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "clay.h"
@@ -15,5 +16,15 @@ static inline Clay_String clay_str(StrSlice s) {
     out.chars = s.ptr;
     return out;
 }
+
+// Part 22 (clay_impl.c): id'd elements of the current layout, unsorted;
+// `order` is the document order.
+typedef struct {
+    Clay_ElementId id;
+    Clay_BoundingBox box;
+    uint32_t order;
+} ClayElementInfo;
+
+size_t clay_util_list_elements(ClayElementInfo *out, size_t cap);
 
 #endif

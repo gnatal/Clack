@@ -8,18 +8,12 @@
 #include <string.h>
 #include <time.h>
 
-#ifdef CLACK_HAVE_OPENSSL
-#include <openssl/ssl.h>
-#include <openssl/x509v3.h>
-#endif
-
 #include "core/queue.h"
 #include "core/unicode.h"
-#include "net/tls.h"
+#include "net/http_client.h"
 #include "platform/plat_net.h"
 
 #define UNFURL_QUEUE_CAP        64u
-#define UNFURL_MAX_HEADER_BYTES 32768u
 
 // ===========================================================================
 // URL parsing
@@ -485,219 +479,6 @@ bool unfurl_parse_og_html(StrSlice html, UnfurlMetadata *out) {
 // Timed non-blocking socket / TLS fetch with strict SSRF checks
 // ===========================================================================
 
-static uint64_t unfurl_now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
-}
-
-static int unfurl_remaining_ms(uint64_t deadline_ms) {
-    uint64_t now = unfurl_now_ms();
-    if (now >= deadline_ms) {
-        return 0;
-    }
-    uint64_t diff = deadline_ms - now;
-    return (diff > 60000u) ? 60000 : (int)diff;
-}
-
-static int unfurl_connect_public(const UnfurlParsedUrl *parsed, uint64_t deadline_ms, ErrCode *out_err) {
-    char port_str[16];
-    snprintf(port_str, sizeof(port_str), "%u", (unsigned)parsed->port);
-
-    struct addrinfo hints;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_family = AF_UNSPEC;
-
-    struct addrinfo *res = NULL;
-    int gai = getaddrinfo(parsed->host, port_str, &hints, &res);
-    if (gai != 0 || res == NULL) {
-        *out_err = ERR_IO;
-        return -1;
-    }
-
-    // Strict SSRF check: reject if ANY resolved address is non-public, OR pick
-    // only a verified public address and connect directly to that sockaddr.
-    int fd = -1;
-    bool saw_private = false;
-    for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
-        if (!unfurl_sockaddr_is_public(ai->ai_addr)) {
-            saw_private = true;
-            continue;
-        }
-        int rem = unfurl_remaining_ms(deadline_ms);
-        if (rem <= 0) {
-            *out_err = ERR_TIMEOUT;
-            break;
-        }
-        int s = plat_socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (s < 0) {
-            continue;
-        }
-        (void)plat_socket_set_nonblocking(s);
-        int rc = plat_connect(s, ai->ai_addr, (socklen_t)ai->ai_addrlen);
-        if (rc == 0) {
-            fd = s;
-            break;
-        }
-        if (errno == EINPROGRESS) {
-            PlatPollFd pfd = plat_pollfd(s, POLLOUT);
-            int prc = plat_poll(&pfd, 1, rem);
-            if (prc > 0) {
-                int so_err = 0;
-                if (plat_getsockopt_int(s, SOL_SOCKET, SO_ERROR, &so_err) && so_err == 0) {
-                    fd = s;
-                    break;
-                }
-            }
-        }
-        plat_socket_close(s);
-    }
-    freeaddrinfo(res);
-    if (fd < 0) {
-        *out_err = saw_private ? ERR_INVALID_ARG : ERR_IO;
-    } else {
-        *out_err = ERR_OK;
-    }
-    return fd;
-}
-
-typedef struct {
-    int fd;
-#ifdef CLACK_HAVE_OPENSSL
-    SSL_CTX *ssl_ctx;
-    SSL *ssl;
-#endif
-} UnfurlConn;
-
-static void unfurl_conn_close(UnfurlConn *c) {
-#ifdef CLACK_HAVE_OPENSSL
-    if (c->ssl != NULL) {
-        SSL_shutdown(c->ssl);
-        SSL_free(c->ssl);
-        c->ssl = NULL;
-    }
-    if (c->ssl_ctx != NULL) {
-        SSL_CTX_free(c->ssl_ctx);
-        c->ssl_ctx = NULL;
-    }
-#endif
-    plat_socket_close(c->fd);
-    c->fd = -1;
-}
-
-static bool unfurl_wait_fd(int fd, short events, uint64_t deadline_ms) {
-    int rem = unfurl_remaining_ms(deadline_ms);
-    if (rem <= 0) {
-        return false;
-    }
-    PlatPollFd pfd = plat_pollfd(fd, events);
-    return plat_poll(&pfd, 1, rem) > 0;
-}
-
-static ErrCode unfurl_conn_write_all(UnfurlConn *c, const char *buf, size_t len, uint64_t deadline_ms) {
-    size_t sent = 0;
-    while (sent < len) {
-#ifdef CLACK_HAVE_OPENSSL
-        if (c->ssl != NULL) {
-            int n = SSL_write(c->ssl, buf + sent, (int)(len - sent));
-            if (n > 0) {
-                sent += (size_t)n;
-                continue;
-            }
-            int ssl_err = SSL_get_error(c->ssl, n);
-            if (ssl_err == SSL_ERROR_WANT_READ) {
-                if (!unfurl_wait_fd(c->fd, POLLIN, deadline_ms)) { return ERR_TIMEOUT; }
-                continue;
-            }
-            if (ssl_err == SSL_ERROR_WANT_WRITE) {
-                if (!unfurl_wait_fd(c->fd, POLLOUT, deadline_ms)) { return ERR_TIMEOUT; }
-                continue;
-            }
-            return ERR_IO;
-        }
-#endif
-        ssize_t n = plat_send(c->fd, buf + sent, len - sent);
-        if (n > 0) {
-            sent += (size_t)n;
-            continue;
-        }
-        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
-            if (!unfurl_wait_fd(c->fd, POLLOUT, deadline_ms)) {
-                return ERR_TIMEOUT;
-            }
-            continue;
-        }
-        return ERR_IO;
-    }
-    return ERR_OK;
-}
-
-static ssize_t unfurl_conn_read(UnfurlConn *c, char *buf, size_t cap, uint64_t deadline_ms) {
-    for (;;) {
-#ifdef CLACK_HAVE_OPENSSL
-        if (c->ssl != NULL) {
-            int n = SSL_read(c->ssl, buf, (int)cap);
-            if (n >= 0) {
-                return (ssize_t)n;
-            }
-            int ssl_err = SSL_get_error(c->ssl, n);
-            if (ssl_err == SSL_ERROR_WANT_READ) {
-                if (!unfurl_wait_fd(c->fd, POLLIN, deadline_ms)) { return -1; }
-                continue;
-            }
-            if (ssl_err == SSL_ERROR_WANT_WRITE) {
-                if (!unfurl_wait_fd(c->fd, POLLOUT, deadline_ms)) { return -1; }
-                continue;
-            }
-            return -1;
-        }
-#endif
-        ssize_t n = plat_recv(c->fd, buf, cap);
-        if (n >= 0) {
-            return n;
-        }
-        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
-            if (!unfurl_wait_fd(c->fd, POLLIN, deadline_ms)) {
-                return -1;
-            }
-            continue;
-        }
-        return -1;
-    }
-}
-
-static bool unfurl_find_header_value(StrSlice headers, const char *name, char *out, size_t cap) {
-    size_t nlen = strlen(name);
-    size_t pos = 0;
-    while (pos < headers.len) {
-        size_t eol = pos;
-        while (eol < headers.len && headers.ptr[eol] != '\n') {
-            eol++;
-        }
-        size_t line_len = eol - pos;
-        if (line_len > 0 && headers.ptr[pos + line_len - 1u] == '\r') {
-            line_len--;
-        }
-        if (line_len > nlen + 1u && unfurl_ci_prefix(&headers.ptr[pos], line_len, name) &&
-            headers.ptr[pos + nlen] == ':') {
-            size_t v = pos + nlen + 1u;
-            while (v < pos + line_len && (headers.ptr[v] == ' ' || headers.ptr[v] == '\t')) {
-                v++;
-            }
-            size_t vlen = (pos + line_len) - v;
-            if (vlen >= cap) {
-                vlen = cap - 1u;
-            }
-            memcpy(out, &headers.ptr[v], vlen);
-            out[vlen] = '\0';
-            return true;
-        }
-        pos = (eol < headers.len) ? (eol + 1u) : headers.len;
-    }
-    return false;
-}
-
 static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadline_ms,
                                  UnfurlMetadata *out_meta, char *out_redirect, size_t redirect_cap) {
     out_redirect[0] = '\0';
@@ -707,49 +488,11 @@ static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadlin
 #endif
     }
 
-    ErrCode err = ERR_OK;
-    UnfurlConn conn = {.fd = unfurl_connect_public(parsed, deadline_ms, &err)};
-    if (conn.fd < 0) {
-        return err;
+    HttpConn *conn = NULL;
+    ErrCode err = http_conn_open(parsed, false, deadline_ms, &conn);
+    if (err != ERR_OK) {
+        return (err == ERR_FORBIDDEN) ? ERR_INVALID_ARG : err;
     }
-
-#ifdef CLACK_HAVE_OPENSSL
-    if (parsed->is_https) {
-        conn.ssl_ctx = SSL_CTX_new(TLS_client_method());
-        if (conn.ssl_ctx == NULL) {
-            unfurl_conn_close(&conn);
-            return ERR_IO;
-        }
-        tls_use_system_roots(conn.ssl_ctx);
-        SSL_CTX_set_verify(conn.ssl_ctx, SSL_VERIFY_PEER, NULL);
-        conn.ssl = SSL_new(conn.ssl_ctx);
-        if (conn.ssl == NULL) {
-            unfurl_conn_close(&conn);
-            return ERR_IO;
-        }
-        (void)SSL_set_tlsext_host_name(conn.ssl, parsed->host);
-        X509_VERIFY_PARAM *vparam = SSL_get0_param(conn.ssl);
-        if (vparam != NULL) {
-            (void)X509_VERIFY_PARAM_set1_host(vparam, parsed->host, 0);
-        }
-        SSL_set_fd(conn.ssl, conn.fd);
-        for (;;) {
-            int rc = SSL_connect(conn.ssl);
-            if (rc == 1) {
-                break;
-            }
-            int ssl_err = SSL_get_error(conn.ssl, rc);
-            if (ssl_err == SSL_ERROR_WANT_READ && unfurl_wait_fd(conn.fd, POLLIN, deadline_ms)) {
-                continue;
-            }
-            if (ssl_err == SSL_ERROR_WANT_WRITE && unfurl_wait_fd(conn.fd, POLLOUT, deadline_ms)) {
-                continue;
-            }
-            unfurl_conn_close(&conn);
-            return ERR_IO;
-        }
-    }
-#endif
 
     // Privacy-preserving HTTP/1.1 GET: no cookies, no Referer, no auth.
     char req[2048];
@@ -762,19 +505,19 @@ static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadlin
                            "Connection: close\r\n\r\n",
                            parsed->path, parsed->host);
     if (req_len <= 0 || (size_t)req_len >= sizeof(req)) {
-        unfurl_conn_close(&conn);
+        http_conn_close(&conn);
         return ERR_INVALID_ARG;
     }
-    err = unfurl_conn_write_all(&conn, req, (size_t)req_len, deadline_ms);
+    err = http_conn_write_all(conn, req, (size_t)req_len, deadline_ms);
     if (err != ERR_OK) {
-        unfurl_conn_close(&conn);
+        http_conn_close(&conn);
         return err;
     }
 
     size_t max_buf = 131072u;  // We only need <head> for OpenGraph, while strictly capping total read <= 2 MiB.
     char *buf = malloc(max_buf + 1u);
     if (buf == NULL) {
-        unfurl_conn_close(&conn);
+        http_conn_close(&conn);
         return ERR_OUT_OF_MEMORY;
     }
 
@@ -784,7 +527,7 @@ static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadlin
     bool have_headers = false;
     while (total_read < UNFURL_MAX_BODY_BYTES) {
         char chunk[4096];
-        ssize_t n = unfurl_conn_read(&conn, chunk, sizeof(chunk), deadline_ms);
+        long n = http_conn_read(conn, chunk, sizeof(chunk), deadline_ms);
         if (n <= 0) {
             break;
         }
@@ -800,7 +543,7 @@ static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadlin
             if (sep != NULL) {
                 header_end = (size_t)(sep - buf) + 4u;
                 have_headers = true;
-            } else if (stored >= UNFURL_MAX_HEADER_BYTES) {
+            } else if (stored >= HTTP_MAX_HEADER_BYTES) {
                 break;
             }
         }
@@ -808,7 +551,7 @@ static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadlin
             break;
         }
     }
-    unfurl_conn_close(&conn);
+    http_conn_close(&conn);
 
     if (!have_headers || header_end < 12u) {
         free(buf);
@@ -827,7 +570,7 @@ static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadlin
     if (status_code == 301 || status_code == 302 || status_code == 303 ||
         status_code == 307 || status_code == 308) {
         char loc[UNFURL_MAX_URL_BYTES];
-        if (unfurl_find_header_value(headers, "Location", loc, sizeof(loc)) && loc[0] != '\0') {
+        if (http_find_header(headers, "Location", loc, sizeof(loc)) && loc[0] != '\0') {
             int written = 0;
             if (loc[0] == '/') {
                 written = snprintf(out_redirect, redirect_cap, "%s://%s%s",
@@ -853,7 +596,7 @@ static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadlin
     }
 
     char ctype[128] = {0};
-    if (unfurl_find_header_value(headers, "Content-Type", ctype, sizeof(ctype))) {
+    if (http_find_header(headers, "Content-Type", ctype, sizeof(ctype))) {
         bool is_html = false;
         size_t clen = strlen(ctype);
         for (size_t i = 0; i < clen; i++) {
@@ -887,7 +630,7 @@ ErrCode unfurl_fetch_sync(StrSlice url, UnfurlMetadata *out) {
     memcpy(current, url.ptr, url.len);
     current[url.len] = '\0';
 
-    uint64_t deadline = unfurl_now_ms() + UNFURL_TIMEOUT_MS;
+    uint64_t deadline = http_now_ms() + UNFURL_TIMEOUT_MS;
     for (uint32_t hop = 0; hop <= UNFURL_MAX_REDIRECTS; hop++) {
         UnfurlParsedUrl parsed;
         if (!unfurl_parse_url(str_from_cstr(current), &parsed)) {

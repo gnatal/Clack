@@ -12,6 +12,7 @@
 #include <windows.h>
 #else
 #include <dirent.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #endif
 
@@ -512,3 +513,33 @@ bool plat_path_exists(const char *path) {
     memset(&st, 0, sizeof(st));
     return path != NULL && plat_stat(path, &st) == 0;
 }
+
+// ===========================================================================
+// Advisory locks
+// ===========================================================================
+
+#if defined(_WIN32)
+int plat_lock_exclusive(int fd) {
+    HANDLE h = (HANDLE)_get_osfhandle(fd);
+    if (h == INVALID_HANDLE_VALUE) {
+        errno = EBADF;
+        return -1;
+    }
+    OVERLAPPED at = {0};
+    if (!LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &at)) {
+        errno = EWOULDBLOCK;
+        return -1;
+    }
+    return 0;
+}
+#else
+int plat_lock_exclusive(int fd) {
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        if (errno == EAGAIN) {
+            errno = EWOULDBLOCK;
+        }
+        return -1;
+    }
+    return 0;
+}
+#endif

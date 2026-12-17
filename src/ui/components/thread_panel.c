@@ -203,7 +203,10 @@ static void thread_reply_reactions(const AppState *state, const ChatMessage *msg
     }
     CLAY({.layout = {.childGap = 4, .padding = {0, 0, 2, 0}}}) {
         for (uint32_t slot = 0; slot < msg->reaction_count; slot++) {
-            const MsgReaction *r = &msg->reactions[slot];
+            const MsgReaction *r = mw_msg_reaction(&state->thread.window, msg, slot);
+            if (r == NULL) {
+                break;
+            }
             Clay_Color idle = r->is_mine ? THEME_ROW_ACTIVE : THEME_INPUT_BG;
             StrSlice count_text = ui_frame_format(frame, "%u", (unsigned)r->count);
             CLAY({

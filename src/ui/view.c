@@ -3,6 +3,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+#include "core/i18n.h"
+#include "ui/a11y.h"
 #include "ui/clay_util.h"
 #include "ui/components/account_views.h"
 #include "ui/components/admin_console.h"
@@ -113,6 +115,65 @@ static void ui_chat_pane(const AppState *state, Arena *frame) {
     }
 }
 
+static bool ui_is_alt_view(const AppState *state) {
+    return state->threads_view.is_active || state->notify.is_activity_open ||
+           (state->prod.b != NULL && (state->prod.b->is_later_view_open || state->prod.b->is_scheduled_view_open));
+}
+
+static void ui_center_pane(const AppState *state, Arena *frame) {
+    if (state->notify.is_activity_open) {
+        chat_feed_forget_layout();
+        account_activity_view(state, frame);  // Part 15.
+    } else if (state->threads_view.is_active) {
+        chat_feed_forget_layout();
+        threads_view_layout(state, frame);
+    } else if (state->prod.b != NULL && state->prod.b->is_later_view_open) {
+        chat_feed_forget_layout();
+        ui_later_view_layout(state, frame);
+    } else if (state->prod.b != NULL && state->prod.b->is_scheduled_view_open) {
+        chat_feed_forget_layout();
+        ui_scheduled_view_layout(state, frame);
+    } else {
+        ui_chat_pane(state, frame);
+    }
+}
+
+static void ui_side_pane(const AppState *state, Arena *frame) {
+    if (state->thread.is_open) {
+        thread_panel_layout(state, frame);
+    } else if (state->prod.is_pins_open && !ui_is_alt_view(state)) {
+        pins_panel_layout(state, frame);  // Part 14A.
+    } else {
+        member_list_layout(state, frame);
+    }
+}
+
+// Part 22: a right-to-left language mirrors the pane order (Clay lays out
+// left to right only), so the channel list sits on the reading edge.
+static void ui_panes(const AppState *state, Arena *frame) {
+    bool is_rtl = i18n_active_is_rtl();
+    if (!is_rtl && state->rail.count > 0) {
+        activity_bar_layout(state, frame);  // Part 13: one tile per workspace.
+    }
+    if (state->modal == MODAL_SIGN_IN) {
+        // Signed out: the welcome screen alone. The chat panes are not
+        // built at all, so nothing of the local cache shows.
+        chat_feed_forget_layout();
+        welcome_layout(state, frame);
+    } else if (is_rtl) {
+        ui_side_pane(state, frame);
+        ui_center_pane(state, frame);
+        sidebar_layout(state, frame);
+    } else {
+        sidebar_layout(state, frame);
+        ui_center_pane(state, frame);
+        ui_side_pane(state, frame);
+    }
+    if (is_rtl && state->rail.count > 0) {
+        activity_bar_layout(state, frame);
+    }
+}
+
 // Three panes (Slack-style): channels | chat | members, plus any modal.
 Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Arena *frame) {
     rich_view_begin_frame(text);
@@ -122,41 +183,8 @@ Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Are
         .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}},
         .backgroundColor = THEME_BG,
     }) {
-        if (state->rail.count > 0) {
-            activity_bar_layout(state, frame);  // Part 13: one tile per workspace.
-        }
-        if (state->modal == MODAL_SIGN_IN) {
-            // Signed out: the welcome screen alone. The chat panes are not
-            // built at all, so nothing of the local cache shows.
-            chat_feed_forget_layout();
-            welcome_layout(state, frame);
-        } else {
-            sidebar_layout(state, frame);
-            bool alt_view = state->threads_view.is_active || state->notify.is_activity_open ||
-                            (state->prod.b != NULL &&
-                             (state->prod.b->is_later_view_open || state->prod.b->is_scheduled_view_open));
-            if (state->notify.is_activity_open) {
-                chat_feed_forget_layout();
-                account_activity_view(state, frame);  // Part 15.
-            } else if (state->threads_view.is_active) {
-                chat_feed_forget_layout();
-                threads_view_layout(state, frame);
-            } else if (state->prod.b != NULL && state->prod.b->is_later_view_open) {
-                chat_feed_forget_layout();
-                ui_later_view_layout(state, frame);
-            } else if (state->prod.b != NULL && state->prod.b->is_scheduled_view_open) {
-                chat_feed_forget_layout();
-                ui_scheduled_view_layout(state, frame);
-            } else {
-                ui_chat_pane(state, frame);
-            }
-            if (state->thread.is_open) {
-                thread_panel_layout(state, frame);
-            } else if (state->prod.is_pins_open && !alt_view) {
-                pins_panel_layout(state, frame);  // Part 14A.
-            } else {
-                member_list_layout(state, frame);
-            }
+        ui_panes(state, frame);
+        if (state->modal != MODAL_SIGN_IN) {
             emoji_picker_layout(state, frame);
             modals_layout(state, frame);
             media_viewer_layout(state, frame);
@@ -580,6 +608,9 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
     } else if (ui_id_is(id, CHANNEL_ACTION_ID)) {
         hit.kind = UI_HIT_CHANNEL_ACTION;  // Part 16: index carries action + param.
         hit.index = id.offset;
+    } else if (ui_id_is(id, POLISH_ACTION_ID)) {
+        hit.kind = UI_HIT_POLISH_ACTION;
+        hit.index = id.offset;
     } else if (ui_id_is(id, ADMIN_ACTION_ID)) {
         hit.kind = UI_HIT_ADMIN_ACTION;  // Part 21: index carries action + param.
         hit.index = id.offset;
@@ -766,6 +797,7 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_CHANNEL_ACTION:
     case UI_HIT_ADMIN_ACTION:
     case UI_HIT_MSG_REPORT:
+    case UI_HIT_POLISH_ACTION:
     case UI_HIT_USER_CARD: return 3;
     case UI_HIT_PICKER_PANEL:
     case UI_HIT_MODAL_PANEL:    return 2;
@@ -773,6 +805,16 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_NONE:           return 0;
     }
     return 0;
+}
+
+// Part 22 (ui/a11y.c): what a keyboard or screen-reader press of an
+// element does. Only kinds a pointer could press count as actions.
+UiHit ui_hit_for_element(Clay_ElementId id) {
+    UiHit hit = ui_hit_classify(id);
+    if (ui_hit_priority(hit.kind) < 3 || hit.kind == UI_HIT_VIEWER_PANEL || hit.kind == UI_HIT_VIEWER_BACKDROP) {
+        hit.kind = UI_HIT_NONE;
+    }
+    return hit;
 }
 
 UiHit ui_hit_test(float x, float y) {

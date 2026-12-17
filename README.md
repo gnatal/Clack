@@ -52,7 +52,7 @@ Measured live on the same machine (Apple M3 Pro, macOS, Release `-O2`) — full 
 | **Message history** | 90-day cutoff if you stop paying | **Unlimited** (your disk, your server) |
 | **Client idle RAM** | ~800 MB across 6 processes (~514 MB CPU heap) | **87 MB · 1 process** (~26 MB CPU heap) |
 | **Idle CPU & wakeups** | ~3.2% CPU · ~67 wakeups/s (~134 threads) | **0.0% CPU · 0 wakeups/s** (8 threads) |
-| **Cold start to UI** | 2–5 seconds | **~180 ms** |
+| **Cold start to UI** | 2–5 seconds | **130–160 ms** (130–143 ms signed in to a 50k-message workspace) |
 | **Install / binary size** | 503 MB app bundle (client only) | **651 KB client + 258 KB server** (`11.45 MiB` RSS) |
 | **1,000 encrypted msgs** | Throttled at ~1 msg/s/channel | **48.43 ms total · 98 µs p99** (60,419 msgs/s burst) |
 | **250 clients × 20 ch** | Multi-tier SaaS fleet | **4.33 ms p99 fan-out** on one 258 KB C binary |
@@ -84,7 +84,7 @@ Try the interactive preset switcher on the **[project website](https://gnatal.gi
 
 ## What Works Today
 
-**Status:** **Part 17 is complete (`PROTO_VERSION = 15`).** Clack targets **macOS, Linux and Windows**, with a CI build and test job for each. It is already a daily-driver native chat stack with zero-knowledge E2EE:
+**Status:** **Part 22 is complete (`PROTO_VERSION = 19`).** Clack targets **macOS, Linux and Windows**, with a CI build and test job for each. It is already a daily-driver native chat stack with zero-knowledge E2EE:
 
 - **Channels, Workspace Structure & Federation:** Public & private channels with a channel browser and one-click join, topics, descriptions, rename, read-only archive, and delete. Group DMs (3–9 people) convertible to private channels. Encrypted custom sidebar sections, starred channels, *All Unreads* filter, and A–Z / recent sorting synced across devices. **Bookmarks bar**, **E2EE Canvases** (CRDT markdown docs), **E2EE Lists** (typed tables with sort, filter, and row comments), scoped **guest accounts**, and signed **hub-to-hub federation** for shared channels.
 - **Messaging Core & Productivity:** E2EE **threads** with side panel and **Threads** inbox, author-authenticated edit & delete tombstones, multi-line composer with Markdown & VS Code syntax-highlighted code blocks, clickable links with opt-in unfurling, **Pinned messages**, **Later** bookmarks, `/remind` **reminders**, **Scheduled messages**, forward & inline quote, collapsible **Code/Text Snippets**, opt-in translation, typing indicators, opt-in read receipts, `clack://` permalinks, persistent drafts, and an offline compose queue.
@@ -92,11 +92,14 @@ Try the interactive preset switcher on the **[project website](https://gnatal.gi
 - **Zero-Knowledge E2EE & Account Security:** Ed25519 + X25519 identities with TOFU pinning and 60-digit safety numbers, **Sender Keys** hash ratchet for group channels (with rotation on leave/kick), encrypted attachments, page-by-page XChaCha20-Poly1305 encrypted SQLite cache with **~1 ms local FTS5 search** (`Cmd/Ctrl+F`), Argon2id password hashing, **TOTP 2FA** with Clay-rendered QR codes & recovery codes, password change & account deletion, SAS 6-digit **multi-device linking**, and 160-bit recovery-key backups.
 - **Calls, Media & Emoji:** Real-time E2EE **voice and video calls** (Opus VoIP, NLMS echo cancellation, noise suppression, adaptive jitter buffer, VP8 video grid, Relay-Only IP privacy mode, mid-call device hot-plug). Inline images, audio, video & file attachments (up to 25 MB) decoded off the UI thread, full color emoji (ZWJ, skin tones, flags), UAX #9 character-level bidi, and custom animated emotes.
 - **Administration & Compliance (Part 21, `protocol_v19`):** Owner/Admin/Member/Guest roles, channel managers and announcement-only channels, an in-app **Admin Console** (users, channels, invites, emotes, storage, moderation, audit), end-to-end encrypted message reports, retention with segment compaction and blob GC, a hash-chained audit log (`--verify-audit`, JSONL for SIEM), Slack-compatible ZIP export (`clack_export`), SCIM 2.0, OIDC token verification, information barriers, and a signed legal-hold shield badge — [`documentation/enterprise_self_hosting.md`](documentation/enterprise_self_hosting.md), [`documentation/protocol_v19.md`](documentation/protocol_v19.md)
+- **Performance, Installers, Accessibility & i18n (Part 22):** **130–143 ms** cold start signed in to a 50k-message workspace, 20–50 ms faster and ~11 MB less heap than before Part 22 ([`documentation/benchmarks.md`](documentation/benchmarks.md)), FFmpeg loaded only on first use, signed & notarized `.dmg`, Authenticode `.exe`/`.msi`, `.AppImage`/`.deb`/`.rpm`/Flatpak, an opt-in **Ed25519-signed auto-updater** with rollback/freeze protection and self-hosted mirrors ([`documentation/packaging_and_updates.md`](documentation/packaging_and_updates.md)), VoiceOver support, `Tab`/`F6` keyboard focus with focus rings, and five UI languages including right-to-left Arabic ([`documentation/accessibility_and_i18n.md`](documentation/accessibility_and_i18n.md)). Companions get **`libclack_client`**, a 10-function C ABI, plus a content-free mobile wake-up push format ([`documentation/companions.md`](documentation/companions.md)).
 - **Production Self-Hosting & Multi-Workspace:** One 258 KB C binary (`clack_server`) with TOML config, `SIGHUP` reload, native TLS 1.3 & IPv6 dual-stack, `/healthz`, Prometheus `/metrics`, invite-only registration (`clack://invite/…`), hot verified backups, Docker Compose + Caddy & `systemd` packaging, rolling `mmap` segment logs with CRC-32 crash recovery, and up to **9 simultaneous workspaces** in one window (`Cmd/Ctrl+1`–`9`).
 
 <details>
-<summary><strong>Part-by-part history &amp; protocol documentation (Parts 1–17)</strong></summary>
+<summary><strong>Part-by-part history &amp; protocol documentation (Parts 1–22)</strong></summary>
 
+- **Part 22:** Benchmarks & memory work (shared fonts, growable tables, reaction pool, lazy FFmpeg), signed installers & Ed25519 auto-updater, accessibility tree + NSAccessibility, keyboard focus, `locales/*.json` with RTL, `libclack_client` C ABI, zero-knowledge push payloads, segment-directory lock — [`documentation/benchmarks.md`](documentation/benchmarks.md), [`documentation/packaging_and_updates.md`](documentation/packaging_and_updates.md), [`documentation/accessibility_and_i18n.md`](documentation/accessibility_and_i18n.md), [`documentation/companions.md`](documentation/companions.md)
+- **Part 21 (`protocol_v19`):** Admin Console, roles, moderation, retention, audit log, export, SCIM, OIDC — [`documentation/enterprise_self_hosting.md`](documentation/enterprise_self_hosting.md), [`documentation/protocol_v19.md`](documentation/protocol_v19.md)
 - **Part 17:** Linux (Wayland/X11, x86_64 & arm64) and Windows (x86_64) builds behind a small `src/platform/` layer, Secret Service & Windows Credential Manager keychains, Windows banners & idle detection, `clack://` registration on Linux & Windows, 3-OS GitHub Actions CI, `.dmg`/`.deb`/`.AppImage`/`.zip`/installer artifacts — [`documentation/building_cross_platform.md`](documentation/building_cross_platform.md)
 - **Part 16 (`protocol_v15`):** Public/private channels, browser, topics, archive/delete, group DMs, encrypted sidebar sections & stars, Bookmarks bar, E2EE Canvases & Lists, guests, hub-to-hub federation — [`documentation/protocol_v15.md`](documentation/protocol_v15.md)
 - **Part 15 (`protocol_v14`):** Client-side `@mentions`, `@groups`, Activity view, native notifications, tray/Dock badge, DND, keyword alerts, Away/expiring emoji status, rich profile cards, password change/delete account, TOTP 2FA, SAS multi-device linking & recovery-key backup — [`documentation/protocol_v14.md`](documentation/protocol_v14.md), [`documentation/notifications.md`](documentation/notifications.md)
@@ -281,6 +284,9 @@ Paste the printed `clack://invite/…` link into the client's server field to au
 
 # Measure cold-start to first interactive frame and RSS
 ./build/release/clack --bench-startup --no-keychain
+
+# Part 22: cold start + memory on a throwaway 50,000-message workspace
+tools/bench/workspace_50k.sh build/release
 ```
 
 ### Controls
@@ -301,6 +307,8 @@ Paste the printed `clack://invite/…` link into the client's server field to au
 | `Cmd/Ctrl+E`, or smiley icon in composer | Emoji picker (last tab holds custom emotes & **Add emote...**) |
 | Type `@`, `#`, or `:` (2+ letters) | Autocomplete mentions/groups, `#channels`, or `:emoji:` shortcodes |
 | Hover a message | React, reply in thread, forward, pin, save for Later, or copy link |
+| `F6` / `Shift+F6` | Move keyboard focus between sidebar, feed, composer and side panel |
+| `Tab` / `Shift+Tab` (empty composer or focus mode) | Move between controls; `Enter`/`Space` presses, `Escape` leaves |
 
 ### Client & Hub CLI Options
 
@@ -319,6 +327,8 @@ Paste the printed `clack://invite/…` link into the client's server field to au
 --screenshot <file.bmp>  Render ~1.5 s, save a screenshot and exit
 --bench-frames <n>       Profile n frames while scrolling, log stats, exit
 --bench-startup          Measure cold-start to first frame, log RSS & batch stats, exit
+--bench-memory <s>       Log app heap, footprint and resident size after s seconds, exit
+--password-stdin         Read the password for --name from standard input (scripts, benchmarks)
 --no-keychain            Keep session in memory only (password asked every start)
 --forget-hub-key         Trust a new hub identity key once (after a confirmed reinstall)
 ```
@@ -371,6 +381,9 @@ With the hub stopped (a live hub exports from the Admin Console instead):
 - **Hub TOFU key:** The hub's Ed25519 identity key is trusted on first use; compare the fingerprint in the sign-in dialog with your hub operator on first connect.
 - **Avatar crop:** Profile pictures are always center-cropped.
 - **Single sign-on:** The hub verifies OIDC ID tokens, but the desktop client's browser sign-in flow is not built yet; people sign in with passwords (SCIM provisioning works).
+- **Screen readers:** VoiceOver (macOS) works; the Windows UI Automation and Linux AT-SPI2 bridges are not built yet, and keyboard focus does not scroll off-screen controls into view.
+- **Memory:** the `< 10 MB` heap target is not met yet: the app heap is 15–18 MB at the first frame and ~30 MB after syncing a 50,000-message workspace (SDL internals, Clack's fixed arenas and font caches; see [`documentation/benchmarks.md`](documentation/benchmarks.md)).
+- **Companions:** `libclack_client` covers plain-text channels and DMs only; the mobile push relay service and the web companion are designed but not built ([`documentation/companions.md`](documentation/companions.md)).
 - **Call relay IPv4:** The UDP call relay is IPv4-only (chat works over IPv6).
 - **Encrypted cache & legacy clients:** The encrypted SQLite cache does not detect whole-file rollback to an older copy, and the hub still accepts plaintext messages in named channels from older clients/`loadgen` (see [`documentation/sender_keys.md`](documentation/sender_keys.md#known-limitations)).
 - **Attachments:** No storage garbage collection or resumable uploads yet; one audio/video file plays at a time (see [`documentation/media_pipeline.md`](documentation/media_pipeline.md#7-known-limitations)).

@@ -57,6 +57,7 @@ uint32_t app_settings_field_count(const AppState *state) {
     case SETTINGS_TAB_DISPLAY:
     case SETTINGS_TAB_DEVICES:
     case SETTINGS_TAB_ACCOUNT:
+    case SETTINGS_TAB_ABOUT:
     case SETTINGS_TAB_COUNT:         return 0;
     }
     return 0;
@@ -1000,6 +1001,9 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         break;
     case UI_HIT_CHANNEL_ACTION:
         app_channels_on_action(state, (ChannelAction)(hit->index >> 16), hit->index & 0xFFFFu);
+        break;
+    case UI_HIT_POLISH_ACTION:
+        app_polish_on_action(state, (PolishAction)(hit->index >> 16), hit->index & 0xFFFFu);
         break;
     case UI_HIT_ADMIN_ACTION:
         app_admin_on_action(state, (AdminAction)(hit->index >> 16), hit->index & 0xFFFFu);

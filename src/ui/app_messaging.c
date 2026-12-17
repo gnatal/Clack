@@ -6,6 +6,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "core/grow.h"
 #include "core/log.h"
 #include "ui/app_internal.h"
 #include "ui/rich_text.h"
@@ -28,6 +29,28 @@ static uint64_t app_msg_next_nonce(AppState *state) {
 // Persistent Drafts
 // ===========================================================================
 
+// One more slot at the end of the drafts array, or NULL at the cap / out of memory.
+static AppDraft *app_draft_append(AppState *state) {
+    void *items = state->drafts;
+    ErrCode err = grow_reserve(&items, &state->draft_cap, state->draft_count + 1u, sizeof(AppDraft), APP_MAX_DRAFTS);
+    state->drafts = items;
+    if (err != ERR_OK) {
+        return NULL;
+    }
+    return &state->drafts[state->draft_count++];
+}
+
+static AppOutboxItem *app_outbox_append(AppState *state) {
+    void *items = state->outbox;
+    ErrCode err = grow_reserve(&items, &state->outbox_cap, state->outbox_count + 1u, sizeof(AppOutboxItem),
+                               APP_MAX_OUTBOX);
+    state->outbox = items;
+    if (err != ERR_OK) {
+        return NULL;
+    }
+    return &state->outbox[state->outbox_count++];
+}
+
 static AppDraft *app_draft_find(AppState *state, uint64_t channel_id, uint64_t thread_root_id) {
     if (state->drafts == NULL) {
         return NULL;
@@ -43,7 +66,7 @@ static AppDraft *app_draft_find(AppState *state, uint64_t channel_id, uint64_t t
 
 static void app_draft_set_mem(AppState *state, uint64_t channel_id, uint64_t thread_root_id,
                               StrSlice body) {
-    if (state->drafts == NULL || channel_id == 0) {
+    if (channel_id == 0) {
         return;
     }
     AppDraft *slot = app_draft_find(state, channel_id, thread_root_id);
@@ -56,10 +79,10 @@ static void app_draft_set_mem(AppState *state, uint64_t channel_id, uint64_t thr
         return;
     }
     if (slot == NULL) {
-        if (state->draft_count >= APP_MAX_DRAFTS) {
+        slot = app_draft_append(state);
+        if (slot == NULL) {
             return;
         }
-        slot = &state->drafts[state->draft_count++];
     }
     memset(slot, 0, sizeof(*slot));
     slot->channel_id = channel_id;
@@ -134,10 +157,10 @@ bool app_channel_has_draft_or_outbox(const AppState *state, uint64_t channel_id)
 
 void app_outbox_on_loaded(const DbOutboxItem *entry, void *userdata) {
     AppState *state = userdata;
-    if (state->outbox == NULL || state->outbox_count >= APP_MAX_OUTBOX) {
+    AppOutboxItem *dst = app_outbox_append(state);
+    if (dst == NULL) {
         return;
     }
-    AppOutboxItem *dst = &state->outbox[state->outbox_count++];
     memset(dst, 0, sizeof(*dst));
     dst->client_nonce = entry->client_nonce;
     dst->channel_id = entry->channel_id;
@@ -190,11 +213,12 @@ void app_outbox_repopulate_window(AppState *state, uint64_t channel_id, uint64_t
 }
 
 void app_outbox_enqueue_local(AppState *state, const AppOutboxItem *item) {
-    if (state->outbox == NULL || state->outbox_count >= APP_MAX_OUTBOX) {
+    AppOutboxItem *slot = app_outbox_append(state);
+    if (slot == NULL) {
         app_notice(state, "Offline queue is full.");
         return;
     }
-    state->outbox[state->outbox_count++] = *item;
+    *slot = *item;
     if (state->store != NULL) {
         DbOutboxItem db_entry = {
             .client_nonce = item->client_nonce,

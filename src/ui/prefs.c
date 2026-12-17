@@ -212,6 +212,15 @@ static bool prefs_parse_notify_key(StrSlice k, StrSlice json, size_t *pos, UiPre
     if (str_equals(k, str_from_cstr("calendar_ics_path"))) {
         return prefs_read_string(json.ptr, json.len, pos, prefs->calendar_ics_path, sizeof(prefs->calendar_ics_path));
     }
+    if (str_equals(k, str_from_cstr("update_checks"))) {
+        return prefs_read_flag(json.ptr, json.len, pos, &prefs->update_checks);
+    }
+    if (str_equals(k, str_from_cstr("update_url"))) {
+        return prefs_read_string(json.ptr, json.len, pos, prefs->update_url, sizeof(prefs->update_url));
+    }
+    if (str_equals(k, str_from_cstr("language"))) {
+        return prefs_read_string(json.ptr, json.len, pos, prefs->language, sizeof(prefs->language));
+    }
     *out_handled = false;
     return true;
 }
@@ -401,11 +410,14 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
     char safe_spk[UI_DEVICE_NAME_MAX];
     char safe_cam[UI_DEVICE_NAME_MAX];
     char safe_ics[UI_CALENDAR_PATH_MAX];
-    const char *raw_strs[4] = {prefs->default_mic, prefs->default_speaker, prefs->default_camera,
-                               prefs->calendar_ics_path};
-    char *dst_strs[4] = {safe_mic, safe_spk, safe_cam, safe_ics};
-    size_t dst_caps[4] = {sizeof(safe_mic), sizeof(safe_spk), sizeof(safe_cam), sizeof(safe_ics)};
-    for (int s = 0; s < 4; s++) {
+    char safe_update_url[UI_UPDATE_URL_MAX];
+    char safe_language[UI_LANGUAGE_MAX];
+    const char *raw_strs[6] = {prefs->default_mic, prefs->default_speaker, prefs->default_camera,
+                               prefs->calendar_ics_path, prefs->update_url, prefs->language};
+    char *dst_strs[6] = {safe_mic, safe_spk, safe_cam, safe_ics, safe_update_url, safe_language};
+    size_t dst_caps[6] = {sizeof(safe_mic), sizeof(safe_spk), sizeof(safe_cam), sizeof(safe_ics),
+                          sizeof(safe_update_url), sizeof(safe_language)};
+    for (int s = 0; s < 6; s++) {
         size_t o = 0;
         for (size_t i = 0; raw_strs[s][i] != '\0' && o + 1 < dst_caps[s]; i++) {
             unsigned char uc = (unsigned char)raw_strs[s][i];
@@ -445,7 +457,10 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
                            "  \"call_background_blur\": %s,\n"
                            "  \"call_live_captions\": %s,\n"
                            "  \"calendar_auto_status\": %s,\n"
-                           "  \"calendar_ics_path\": \"%s\"\n"
+                           "  \"calendar_ics_path\": \"%s\",\n"
+                           "  \"update_checks\": %s,\n"
+                           "  \"update_url\": \"%s\",\n"
+                           "  \"language\": \"%s\"\n"
                            "}\n",
                            safe_id, (unsigned)ui_prefs_clamp_zoom(prefs->zoom_pct), density_str,
                            prefs->reduced_motion ? "true" : "false",
@@ -461,7 +476,8 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
                            safe_mic, safe_spk, safe_cam,
                            prefs->call_background_blur ? "true" : "false",
                            prefs->call_live_captions ? "true" : "false",
-                           prefs->calendar_auto_status ? "true" : "false", safe_ics);
+                           prefs->calendar_auto_status ? "true" : "false", safe_ics,
+                           prefs->update_checks ? "true" : "false", safe_update_url, safe_language);
     if (written <= 0 || (size_t)written >= cap) {
         return ERR_BUFFER_TOO_SMALL;
     }

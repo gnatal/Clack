@@ -7,14 +7,13 @@
 #include <stdlib.h>
 #include <time.h>
 
-#if defined(__APPLE__)
-#include <mach/mach.h>
-#endif
-
 #include "cli.h"
 #include "core/arena.h"
 #include "core/log.h"
 #include "crypto/crypto.h"
+#include "media/ff_lazy.h"
+#include "platform/plat_mem.h"
+#include "ui/a11y_focus.h"
 #include "ui/app.h"
 #include "ui/render.h"
 #include "ui/text.h"
@@ -67,6 +66,9 @@ typedef struct {
     Uint64 screenshot_at_ms;  // 0 = no screenshot requested.
     uint32_t frames_rendered;
     int64_t startup_start_ns;  // Monotonic clock captured at entry of main().
+    // Part 22: memory right after SDL created the window and renderer, so
+    // --bench-startup can tell Clack's own heap from the OS/GPU driver's.
+    PlatMemStats baseline_mem;
     Uint64 bench_start_ns;
     Uint64 bench_work_ns;  // Layout + draw submission, excluding present.
     bool has_glyph_backlog;  // The last frame skipped emoji (raster budget).
@@ -77,6 +79,7 @@ typedef struct {
     // Part 18: secondary SDL3 pop-out conversation windows sharing AppState.
     SDL_Window *popout_win[POPOUT_MAX_WINDOWS];
     SDL_Renderer *popout_ren[POPOUT_MAX_WINDOWS];
+    A11yFocus *focus;  // Part 22: keyboard focus ring and screen-reader tree.
 } MainCtx;
 
 // Runs on the network or storage thread: must stay thread-safe and non-blocking.
@@ -135,6 +138,9 @@ static ErrCode main_init_window(MainCtx *m, const AppConfig *config) {
     if (!SDL_CreateWindowAndRenderer(title, 1200, 760, flags, &m->window, &m->renderer)) {
         LOG_ERROR("could not create window: %s", SDL_GetError());
         return ERR_IO;
+    }
+    if (config->bench_startup || config->bench_memory_s > 0) {
+        plat_mem_query(&m->baseline_mem);
     }
     SDL_SetWindowMinimumSize(m->window, 760, 420);
     // The modal backdrop is translucent.
@@ -199,6 +205,7 @@ static void main_render_frame(MainCtx *m) {
     SDL_SetRenderDrawColor(m->renderer, (Uint8)bg.r, (Uint8)bg.g, (Uint8)bg.b, 255);
     SDL_RenderClear(m->renderer);
     m->has_glyph_backlog = ui_render(m->renderer, m->text, commands, app->prefs.reduced_motion);
+    a11y_focus_after_render(m->focus, app, m->renderer, m->text, commands, (float)w, (float)h);
     if (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms) {
         main_save_screenshot(m);
     }
@@ -371,7 +378,15 @@ static void main_handle_event(MainCtx *m, const SDL_Event *event) {
         m->wheel_y += event->wheel.y * direction;
     }
     if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT) {
+        a11y_focus_on_pointer(m->focus);
         main_handle_press(m, &event->button);
+    }
+    // Part 22: F6 / Tab / Enter / Space / Esc for keyboard focus come first.
+    if (event->type == SDL_EVENT_KEY_DOWN && a11y_focus_handle_key(m->focus, m->app, &event->key)) {
+        return;
+    }
+    if (event->type == SDL_EVENT_TEXT_INPUT && a11y_focus_swallows_text(m->focus, &event->text)) {
+        return;
     }
     if (event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
         event->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
@@ -394,15 +409,58 @@ static int64_t main_monotonic_ns(void) {
     return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
 }
 
-static double main_rss_mb(void) {
-#if defined(__APPLE__)
-    struct mach_task_basic_info info = {0};
-    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
-    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) {
-        return (double)info.resident_size / (1024.0 * 1024.0);
+static double main_mb(uint64_t bytes) {
+    return (double)bytes / (1024.0 * 1024.0);
+}
+
+// Part 22: the cold-start report.
+//   app heap   dirty malloc pages now minus right after SDL made the window:
+//              Clack's own CPU heap (the < 10 MB target), without what
+//              AppKit, Metal and the window server client keep.
+//   heap       all dirty malloc pages; footprint: what the OS charges the
+//              process (GPU buffers included); RSS: shared pages included.
+static void main_log_startup(const MainCtx *m, double startup_ms, const GlyphAtlasStats *atlas) {
+    PlatMemStats mem;
+    plat_mem_query(&mem);
+    uint64_t base = m->baseline_mem.heap_dirty_bytes;
+    uint64_t app_heap = (mem.heap_dirty_bytes > base) ? mem.heap_dirty_bytes - base : 0;
+    LOG_INFO("bench-startup: cold-start to interactive UI = %.2f ms, app heap = %.2f MB (heap %.2f MB, "
+             "SDL baseline %.2f MB), footprint = %.2f MB, RSS = %.2f MB, malloc in use = %.2f MB, ffmpeg %s",
+             startup_ms, main_mb(app_heap), main_mb(mem.heap_dirty_bytes), main_mb(base),
+             main_mb(mem.footprint_bytes), main_mb(mem.rss_bytes), main_mb(mem.heap_in_use_bytes),
+             ff_lazy_is_loaded() ? "loaded" : "not loaded");
+    LOG_INFO("bench-startup: atlas draw_calls=%llu quads=%llu text_glyphs=%llu",
+             (unsigned long long)atlas->draw_calls, (unsigned long long)atlas->quads,
+             (unsigned long long)atlas->text_glyphs_baked);
+}
+
+// Part 22: --bench-memory: the workspace has had bench_memory_s seconds to
+// sign in, sync and settle; report memory like --bench-startup and quit.
+static void main_bench_memory_tick(MainCtx *m) {
+    uint32_t seconds = m->app->config.bench_memory_s;
+    if (seconds == 0) {
+        return;
     }
-#endif
-    return 0.0;
+    double elapsed_ms = (double)(main_monotonic_ns() - m->startup_start_ns) / 1e6;
+    if (elapsed_ms < (double)seconds * 1000.0) {
+        return;
+    }
+    PlatMemStats mem;
+    plat_mem_query(&mem);
+    uint64_t base = m->baseline_mem.heap_dirty_bytes;
+    uint64_t app_heap = (mem.heap_dirty_bytes > base) ? mem.heap_dirty_bytes - base : 0;
+    const MessageWindow *window = &m->app->window;
+    const DirChannel *active = dir_find_channel(&m->app->dir, m->app->active_channel_id);
+    LOG_INFO("bench-memory: open channel #%s, %llu messages stored locally",
+             (active != NULL) ? active->name : "-", (unsigned long long)((active != NULL) ? active->last_message_id : 0u));
+    LOG_INFO("bench-memory: after %u s: app heap = %.2f MB (heap %.2f MB, SDL baseline %.2f MB), "
+             "footprint = %.2f MB, RSS = %.2f MB, malloc in use = %.2f MB, ffmpeg %s; "
+             "%zu users, %zu channels, feed window %zu messages",
+             (unsigned)seconds, main_mb(app_heap), main_mb(mem.heap_dirty_bytes), main_mb(base),
+             main_mb(mem.footprint_bytes), main_mb(mem.rss_bytes), main_mb(mem.heap_in_use_bytes),
+             ff_lazy_is_loaded() ? "loaded" : "not loaded", m->app->dir.user_count, m->app->dir.channel_count,
+             window->count);
+    m->app->should_quit = true;
 }
 
 // --bench-frames / --bench-startup: report timings and exit.
@@ -410,10 +468,7 @@ static void main_bench_tick(MainCtx *m) {
     if (m->app->config.bench_startup && m->frames_rendered == 1) {
         double startup_ms = (double)(main_monotonic_ns() - m->startup_start_ns) / 1e6;
         GlyphAtlasStats atlas = glyph_atlas_stats(ui_text_atlas(m->text));
-        LOG_INFO("bench-startup: cold-start to interactive UI = %.2f ms, RSS = %.2f MB, "
-                 "atlas draw_calls=%llu quads=%llu text_glyphs=%llu",
-                 startup_ms, main_rss_mb(), (unsigned long long)atlas.draw_calls,
-                 (unsigned long long)atlas.quads, (unsigned long long)atlas.text_glyphs_baked);
+        main_log_startup(m, startup_ms, &atlas);
         m->app->should_quit = true;
         return;
     }
@@ -476,11 +531,21 @@ static int main_prod_wait_ms(const MainCtx *m) {
 
 static void main_run_loop(MainCtx *m) {
     m->last_frame_ns = SDL_GetTicksNS();
+    // Part 22: paint the first frame before pumping any OS events. The
+    // first pump runs AppKit's window activation (~20 ms on macOS); the
+    // window is already on screen, so it can show content first.
+    if (m->app->needs_redraw) {
+        m->app->needs_redraw = false;
+        main_render_frame(m);
+        m->frames_rendered++;
+        main_bench_tick(m);
+    }
     while (!workspaces_should_quit(&m->workspaces)) {
         // Pure event-driven sleep (Part 7): block indefinitely (-1) when idle
         // so the process sits at 0.0% CPU, waking immediately via SDL_PushEvent
         // when the network/storage/media threads enqueue frames or input occurs.
-        int wait_ms = (m->screenshot_at_ms != 0) ? 50 : IDLE_WAIT_MS;
+        bool is_timed_bench = m->screenshot_at_ms != 0 || m->app->config.bench_memory_s > 0;
+        int wait_ms = is_timed_bench ? 50 : IDLE_WAIT_MS;
         bool has_work = m->app->needs_redraw || workspaces_has_backlog(&m->workspaces);
         if (app_media_is_animating(m->app) || app_call_is_animating(m->app)) {
             wait_ms = main_min_wait_ms(wait_ms, PLAYBACK_WAIT_MS);
@@ -515,6 +580,7 @@ static void main_run_loop(MainCtx *m) {
         // pushed by the network thread after we inspect the queue is guaranteed
         // to see g_wake_pending == false and push a fresh SDL_PushEvent.
         atomic_store(&g_wake_pending, false);
+        a11y_focus_poll_screen_reader(m->focus, m->app);
         workspaces_drain(&m->workspaces);
         workspaces_tick(&m->workspaces, (int64_t)SDL_GetTicks());
         workspaces_update(&m->workspaces, &m->frame);  // Rail clicks, "+", new sign-ins.
@@ -530,6 +596,7 @@ static void main_run_loop(MainCtx *m) {
             m->frames_rendered++;
             main_bench_tick(m);
         }
+        main_bench_memory_tick(m);
         main_sync_popouts(m);
     }
 }
@@ -552,6 +619,9 @@ static ErrCode main_init(MainCtx *m, AppConfig *config) {
     }
     if (err == ERR_OK) {
         err = main_init_clay(m);
+    }
+    if (err == ERR_OK) {
+        err = a11y_focus_create(m->window, &m->focus);
     }
     if (err != ERR_OK) {
         return err;
@@ -592,6 +662,7 @@ static void main_shutdown(MainCtx *m) {
     }
     workspaces_close(&m->workspaces);
     m->app = NULL;
+    a11y_focus_destroy(&m->focus);
     SDL_DestroyCursor(m->text_cursor);
     m->text_cursor = NULL;
     SDL_DestroyCursor(m->default_cursor);
@@ -621,6 +692,10 @@ int main(int argc, char **argv) {
     MainCtx ctx = {0};
     ctx.startup_start_ns = startup_start_ns;
     ErrCode err = main_init(&ctx, &config);
+    // The workspace took its copy of a --password-stdin password (and wipes
+    // it once used); drop this one now.
+    crypto_wipe(config.stdin_password, sizeof(config.stdin_password));
+    config.stdin_password_len = 0;
     if (err == ERR_OK) {
         main_run_loop(&ctx);
     } else {

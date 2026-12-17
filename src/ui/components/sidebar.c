@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 
+#include "core/i18n.h"
 #include "ui/clay_util.h"
 #include "ui/components/account_views.h"
 #include "ui/components/avatar.h"
@@ -245,10 +246,10 @@ static void sidebar_later_rows(const AppState *state, Arena *frame) {
     }
     uint32_t later_cnt = bookmarks_count_by_status(&state->prod.b->bookmarks, BOOKMARK_IN_PROGRESS) +
                          reminders_count_active(&state->prod.b->reminders);
-    side_panel_nav_row(CLAY_ID(SIDEBAR_LATER_ID), UI_ICON_BOOKMARK, "Later", state->prod.b->is_later_view_open,
+    side_panel_nav_row(CLAY_ID(SIDEBAR_LATER_ID), UI_ICON_BOOKMARK, TR("Later"), state->prod.b->is_later_view_open,
                        later_cnt > 0, later_cnt, frame);
     uint32_t sched_cnt = (uint32_t)state->prod.b->scheduled_count;
-    side_panel_nav_row(CLAY_ID(SIDEBAR_SCHEDULED_ID), UI_ICON_PLANE, "Scheduled",
+    side_panel_nav_row(CLAY_ID(SIDEBAR_SCHEDULED_ID), UI_ICON_PLANE, TR("Scheduled"),
                        state->prod.b->is_scheduled_view_open, false, sched_cnt, frame);
 }
 
@@ -284,18 +285,18 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
         .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()},
     }) {
         // Part 12: Threads inbox; Part 15: Activity (mentions and keywords).
-        side_panel_nav_row(CLAY_ID(SIDEBAR_THREADS_ID), UI_ICON_THREAD, "Threads", state->threads_view.is_active,
+        side_panel_nav_row(CLAY_ID(SIDEBAR_THREADS_ID), UI_ICON_THREAD, TR("Threads"), state->threads_view.is_active,
                            false, 0, frame);
         account_sidebar_activity_row(state, frame);
         sidebar_unreads_row(state, frame);
         sidebar_later_rows(state, frame);
         if (state->prod.is_unreads_filter && app_unread_total(state) == 0) {
-            sidebar_hint(str_from_cstr("You're all caught up."));
+            sidebar_hint(str_from_cstr(TR("You're all caught up.")));
         }
         sidebar_part16_controls(state, frame);
         sidebar_groups(state, frame);
         if (!sidebar_has_dms(state)) {
-            sidebar_hint(str_from_cstr("Click someone in the member list, or +, to message them."));
+            sidebar_hint(str_from_cstr(TR("Click someone in the member list, or +, to message them.")));
         }
     }
 }
@@ -324,14 +325,14 @@ static StrSlice sidebar_self_status(const AppState *state, const DirUser *self, 
 static void sidebar_footer_tools(const AppState *state, Arena *frame) {
     if (app_is_admin(state)) {  // Part 21.
         Clay_ElementId admin_id = CLAY_IDI(ADMIN_ACTION_ID, admin_action_index(ADM_ACT_OPEN, 0));
-        IconTool admin_tool = {.icon = UI_ICON_SLIDERS, .tooltip = str_from_cstr("Admin Console"),
+        IconTool admin_tool = {.icon = UI_ICON_SLIDERS, .tooltip = str_from_cstr(TR("Admin Console")),
                                .is_tip_above = true};
         icon_tool(admin_id, &admin_tool, frame);
     }
     Clay_ElementId status_id = CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(ACCT_ACT_STATUS_OPEN, 0));
-    IconTool status_tool = {.icon = UI_ICON_SMILE, .tooltip = str_from_cstr("Set status"), .is_tip_above = true};
+    IconTool status_tool = {.icon = UI_ICON_SMILE, .tooltip = str_from_cstr(TR("Set status")), .is_tip_above = true};
     icon_tool(status_id, &status_tool, frame);
-    IconTool prefs_tool = {.icon = UI_ICON_GEAR, .tooltip = str_from_cstr("Preferences & themes"),
+    IconTool prefs_tool = {.icon = UI_ICON_GEAR, .tooltip = str_from_cstr(TR("Preferences & themes")),
                            .is_tip_above = true};
     icon_tool(CLAY_ID(SIDEBAR_SETTINGS_ID), &prefs_tool, frame);
 }

@@ -65,7 +65,10 @@ ErrCode app_call_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata) {
         c->frame_copy_buf = NULL;
         return err;
     }
-    call_engine_list_devices(&c->devices);
+    // Part 22: devices are listed when a device picker opens (every one
+    // calls app_call_refresh_devices), not here: listing initializes SDL's
+    // audio and camera subsystems, which took 100-500 ms of every cold start.
+    // Calls open the system default devices until one is picked.
     return ERR_OK;
 }
 

@@ -120,4 +120,7 @@ typedef struct {
 bool ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray commands,
                bool reduced_motion);
 
+// Part 22: keyboard focus ring around a laid-out element.
+void ui_render_focus_ring(SDL_Renderer *renderer, UiText *text, Clay_BoundingBox box, Clay_Color color);
+
 #endif

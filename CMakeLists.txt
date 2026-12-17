@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
 project(clack VERSION 0.1.0 LANGUAGES C)
+# Part 22: the updater compares against this; About shows it.
+add_compile_definitions(CLACK_VERSION_STRING="${PROJECT_VERSION}")
+# Part 22: libclack_client is a shared library built from the static ones.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 if(APPLE)
     enable_language(OBJC)
 endif()
@@ -122,10 +126,13 @@ add_library(clack_platform STATIC
     src/platform/plat_paths.c
     src/platform/plat_proc.c
     src/platform/plat_time.c
+    src/platform/plat_mem.c
+    src/platform/plat_dl.c
 )
-target_link_libraries(clack_platform PUBLIC clack_core)
+target_link_libraries(clack_platform PUBLIC clack_core ${CMAKE_DL_LIBS})
 if(WIN32)
-    target_link_libraries(clack_platform PUBLIC ws2_32 advapi32)
+    # psapi: GetProcessMemoryInfo (Part 22 benchmarks).
+    target_link_libraries(clack_platform PUBLIC ws2_32 advapi32 psapi)
 endif()
 clack_strict(clack_platform)
 
@@ -133,6 +140,8 @@ add_library(clack_core STATIC
     src/core/arena.c
     src/core/attachment.c
     src/core/bigbuf.c
+    src/core/grow.c
+    src/core/i18n.c
     src/core/calendar.c
     src/core/crc32.c
     src/core/err.c
@@ -151,7 +160,7 @@ target_include_directories(clack_core PUBLIC src)
 target_link_libraries(clack_core PUBLIC Threads::Threads)
 clack_strict(clack_core)
 
-add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c src/crypto/media_crypto.c src/crypto/e2ee.c
+add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c src/crypto/update_manifest.c src/crypto/media_crypto.c src/crypto/e2ee.c
     src/crypto/sender_keys.c src/crypto/page_cipher.c src/crypto/totp.c src/crypto/device_link.c
     src/crypto/doc_keys.c src/crypto/oidc_jwt.c src/crypto/report_seal.c)
 target_link_libraries(clack_crypto PUBLIC clack_core PRIVATE PkgConfig::SODIUM)
@@ -193,10 +202,17 @@ clack_strict(clack_keychain)
 
 # System idle time (Part 15/17): desktop client only.
 if(NOT CLACK_SERVER_ONLY)
-    add_library(clack_platform_desktop STATIC src/platform/plat_idle.c src/platform/plat_url_scheme.c)
+    # Part 22: screen-reader bridge (NSAccessibility; other systems: no-op).
+    if(APPLE)
+        set(CLACK_A11Y_SRC src/platform/plat_a11y_macos.m)
+    else()
+        set(CLACK_A11Y_SRC src/platform/plat_a11y_none.c)
+    endif()
+    add_library(clack_platform_desktop STATIC src/platform/plat_idle.c src/platform/plat_url_scheme.c
+        ${CLACK_A11Y_SRC})
     target_link_libraries(clack_platform_desktop PUBLIC clack_core clack_platform)
     if(APPLE)
-        target_link_libraries(clack_platform_desktop PRIVATE "-framework ApplicationServices")
+        target_link_libraries(clack_platform_desktop PRIVATE "-framework ApplicationServices" "-framework AppKit")
     elseif(WIN32)
         target_link_libraries(clack_platform_desktop PRIVATE user32 advapi32)
     else()
@@ -224,11 +240,19 @@ add_library(clack_net STATIC
     src/net/transport_v19.c
     src/net/transfer.c
     src/net/jitter.c
+    src/net/http_client.c
+    src/net/updater.c
+    src/net/push_payload.c
     src/net/unfurl.c
     src/net/caldav.c
     src/net/translate.c
 )
 target_link_libraries(clack_net PUBLIC clack_core clack_crypto clack_platform)
+# Part 22: offline Ed25519 release keys pinned into the binary (comma-separated
+# lowercase hex from `clack_release keygen`). Empty = updates fail closed.
+set(CLACK_RELEASE_PUBKEYS "" CACHE STRING "Pinned Ed25519 release public keys (hex, comma-separated)")
+set_source_files_properties(src/net/updater.c PROPERTIES COMPILE_DEFINITIONS
+    "CLACK_RELEASE_PUBKEYS=\"${CLACK_RELEASE_PUBKEYS}\"")
 if(OpenSSL_FOUND)
     target_link_libraries(clack_net PRIVATE OpenSSL::SSL OpenSSL::Crypto)
     target_compile_definitions(clack_net PRIVATE CLACK_HAVE_OPENSSL=1)
@@ -255,7 +279,25 @@ add_library(clack_media_codec STATIC
     src/media/call_recorder.c
     src/media/captions.c
 )
-target_link_libraries(clack_media_codec PUBLIC clack_core clack_platform PRIVATE PkgConfig::FFMPEG)
+# Part 22: which FFmpeg a program gets is chosen per executable. By default
+# it links the FFmpeg libraries directly (hub, tools, tests); a target with
+# the CLACK_FFMPEG_LAZY property instead links clack_ffmpeg_lazy, which loads
+# them with dlopen/LoadLibrary on first media use (the desktop client: about
+# 17 ms and 6 MB of RSS less at cold start).
+add_library(clack_ffmpeg_lazy STATIC src/media/ff_lazy.c)
+target_include_directories(clack_ffmpeg_lazy SYSTEM PRIVATE
+    $<TARGET_PROPERTY:PkgConfig::FFMPEG,INTERFACE_INCLUDE_DIRECTORIES>)
+list(GET FFMPEG_LIBRARY_DIRS 0 CLACK_FFMPEG_LIBDIR)
+target_compile_definitions(clack_ffmpeg_lazy PRIVATE CLACK_FFMPEG_LIBDIR="${CLACK_FFMPEG_LIBDIR}")
+target_link_libraries(clack_ffmpeg_lazy PUBLIC clack_core clack_platform Threads::Threads)
+clack_strict(clack_ffmpeg_lazy)
+add_library(clack_ffmpeg INTERFACE)
+target_link_libraries(clack_ffmpeg INTERFACE
+    "$<IF:$<BOOL:$<TARGET_PROPERTY:CLACK_FFMPEG_LAZY>>,clack_ffmpeg_lazy,PkgConfig::FFMPEG>")
+
+target_include_directories(clack_media_codec SYSTEM PRIVATE
+    $<TARGET_PROPERTY:PkgConfig::FFMPEG,INTERFACE_INCLUDE_DIRECTORIES>)
+target_link_libraries(clack_media_codec PUBLIC clack_core clack_platform PRIVATE clack_ffmpeg)
 if(NOT APPLE)
     target_link_libraries(clack_media_codec PRIVATE m)  # sqrtf (avatar circle mask, call DSP).
 endif()
@@ -277,7 +319,9 @@ add_library(clack_media STATIC
     ${CLACK_SCREEN_CAPTURE_SRC}
 )
 target_link_libraries(clack_media PUBLIC clack_core clack_crypto clack_net clack_media_codec $<LINK_ONLY:SDL3::SDL3>
-    PRIVATE PkgConfig::FFMPEG PkgConfig::OPUS)
+    PRIVATE clack_ffmpeg PkgConfig::OPUS)
+target_include_directories(clack_media SYSTEM PRIVATE
+    $<TARGET_PROPERTY:PkgConfig::FFMPEG,INTERFACE_INCLUDE_DIRECTORIES>)
 if(APPLE)
     target_link_libraries(clack_media PRIVATE "-framework ScreenCaptureKit" "-framework Foundation"
         "-framework ApplicationServices" "-framework CoreFoundation")
@@ -346,6 +390,7 @@ clack_strict(clack_ui_logic)
 # header is exposed as a SYSTEM include so it cannot trip -Werror in our code.
 add_library(clay STATIC src/ui/clay_impl.c)
 target_include_directories(clay SYSTEM PUBLIC third_party)
+target_include_directories(clay PRIVATE src)  # ui/clay_util.h (Part 22 element listing).
 target_compile_options(clay PRIVATE -w)
 endif()
 
@@ -418,6 +463,30 @@ if(NOT CLACK_CLIENT_ONLY)
     install(TARGETS clack_export RUNTIME DESTINATION bin)
 endif()
 
+# Part 22: release manifest keygen / sign / verify (runs on the release machine).
+add_executable(clack_release tools/clack_release.c)
+target_link_libraries(clack_release PRIVATE clack_crypto clack_platform)
+clack_strict(clack_release)
+
+# Part 22: libclack_client, the companion C ABI (include/clack/clack_client.h).
+# Only the clack_* functions are exported; everything else stays hidden.
+add_library(clack_client SHARED src/client/clack_client.c)
+target_include_directories(clack_client PUBLIC include)
+target_link_libraries(clack_client PRIVATE clack_net clack_crypto clack_core)
+set_target_properties(clack_client PROPERTIES C_VISIBILITY_PRESET hidden VERSION 1.0.0 SOVERSION 1)
+# The static libraries inside are built with default visibility, so the
+# linker list is what keeps the ABI to the clack_* functions.
+if(APPLE)
+    target_link_options(clack_client PRIVATE
+        "LINKER:-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/client/clack_client.exports")
+elseif(UNIX)
+    target_link_options(clack_client PRIVATE
+        "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/client/clack_client.map")
+endif()
+clack_strict(clack_client)
+install(TARGETS clack_client LIBRARY DESTINATION lib RUNTIME DESTINATION bin ARCHIVE DESTINATION lib)
+install(FILES include/clack/clack_client.h DESTINATION include/clack)
+
 # Mock clients for load testing a running hub (see README).
 add_executable(clack_loadgen tools/loadgen.c)
 target_link_libraries(clack_loadgen PRIVATE clack_net)
@@ -469,6 +538,9 @@ add_executable(clack
     src/ui/app_channels.c
     src/ui/app_admin.c
     src/ui/app_admin_actions.c
+    src/ui/app_polish.c
+    src/ui/a11y.c
+    src/ui/a11y_focus.c
     src/ui/app_docs.c
     src/ui/app_security.c
     src/ui/app_notify.c
@@ -512,6 +584,13 @@ if(WIN32)
     set_target_properties(clack PROPERTIES WIN32_EXECUTABLE ON)
 endif()
 clack_strict(clack)
+# Part 22: FFmpeg is loaded on first media use, not at process start.
+set_target_properties(clack PROPERTIES CLACK_FFMPEG_LAZY ON)
+# Part 22: development builds find locales/ in the source tree; installs
+# find them as <prefix>/share/clack/locales next to <prefix>/bin/clack.
+target_compile_definitions(clack PRIVATE CLACK_SOURCE_LOCALES_DIR="${CMAKE_SOURCE_DIR}/locales")
+install(TARGETS clack RUNTIME DESTINATION bin)
+install(DIRECTORY locales/ DESTINATION share/clack/locales FILES_MATCHING PATTERN "*.json")
 if(APPLE)
     # Part 15: Dock badge (Objective-C runtime).
     target_link_libraries(clack PRIVATE objc)
@@ -634,6 +713,9 @@ if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
     set_tests_properties(test_part19 PROPERTIES TIMEOUT 180)
     clack_test(test_part21     tests/integration/test_part21.c clack_hub clack_net clack_crypto)
     set_tests_properties(test_part21 PROPERTIES TIMEOUT 180)
+    # Part 22: the companion ABI against an in-process hub.
+    clack_test(test_client_abi tests/integration/test_client_abi.c clack_client clack_hub clack_net clack_crypto)
+    set_tests_properties(test_client_abi PROPERTIES TIMEOUT 120)
 endif()
 clack_test(test_part20 tests/integration/test_part20.c clack_net clack_crypto clack_db clack_media_codec clack_ui_logic)
 set_tests_properties(test_part20 PROPERTIES TIMEOUT 120)
@@ -651,12 +733,26 @@ endif()
 clack_test(test_media_decode tests/unit/test_media_decode.c clack_media clack_media_codec PkgConfig::SODIUM)
 target_compile_definitions(test_media_decode PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 set_tests_properties(test_media_decode PROPERTIES TIMEOUT 300)
+# Part 22: the client's on-demand FFmpeg loader, linked the way clack links it.
+clack_test(test_ff_lazy tests/unit/test_ff_lazy.c clack_media_codec clack_platform)
+set_target_properties(test_ff_lazy PROPERTIES CLACK_FFMPEG_LAZY ON)
+target_compile_definitions(test_ff_lazy PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 clack_test(test_media_table tests/unit/test_media_table.c clack_ui_logic)
 clack_test(test_media_player tests/unit/test_media_player.c clack_media SDL3::SDL3)
 target_compile_definitions(test_media_player PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 set_tests_properties(test_media_player PROPERTIES TIMEOUT 120)
 # Part 6 & Part 19: real-time voice/video calls & group huddles.
 clack_test(test_media_crypto       tests/unit/test_media_crypto.c       clack_crypto)
+clack_test(test_update_manifest    tests/unit/test_update_manifest.c    clack_crypto)
+clack_test(test_updater            tests/unit/test_updater.c            clack_net)
+clack_test(test_push_payload       tests/unit/test_push_payload.c       clack_net)
+clack_test(test_i18n               tests/unit/test_i18n.c               clack_core)
+target_compile_definitions(test_i18n PRIVATE CLACK_LOCALES_DIR="${CMAKE_SOURCE_DIR}/locales")
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+    # Part 22: locales/en.json must list every TR() msgid in src/.
+    add_test(NAME i18n_msgids COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/i18n/extract.py --check)
+endif()
 clack_test(test_group_media_crypto tests/unit/test_group_media_crypto.c clack_net clack_crypto)
 clack_test(test_screen_annotate    tests/unit/test_screen_annotate.c    clack_media_codec clack_platform)
 clack_test(test_jitter             tests/unit/test_jitter.c             clack_net PkgConfig::OPUS)

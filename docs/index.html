@@ -47,7 +47,7 @@
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <p class="pill">Open Source (MIT) · $0 per seat · C11 + SDL3 · Part 17 done · macOS · Linux · Windows</p>
+        <p class="pill">Open Source (MIT) · $0 per seat · C11 + SDL3 · Part 22 done · macOS · Linux · Windows</p>
         <h1>Chat is not a $5,000-a-year problem.</h1>
         <p class="lede">
           Stop paying <strong>$8.75 a month, per human</strong>, so your team can send each other text.
@@ -321,8 +321,8 @@
                 <td class="compare__metric">Cold start to interactive UI</td>
                 <td class="compare__slack"><span class="compare__slack-val">2 – 5 seconds</span><span class="compare__sub">Electron + Chromium + JavaScript bundle init</span></td>
                 <td class="compare__clack">
-                  <div class="compare__win-row"><strong>~180&nbsp;ms</strong><span class="compare__badge">11&ndash;27&times; faster</span></div>
-                  <span class="compare__sub">Native Cocoa/Metal window &middot; 11 GPU draw calls / 400 quads</span>
+                  <div class="compare__win-row"><strong>130&ndash;160&nbsp;ms</strong><span class="compare__badge">13&ndash;33&times; faster</span></div>
+                  <span class="compare__sub">Native Cocoa/Metal window &middot; 14 GPU draw calls / 310 quads &middot; FFmpeg not loaded</span>
                 </td>
               </tr>
               <tr>
@@ -393,7 +393,10 @@
           </table>
         </div>
         <p class="fineprint">
-          Measured 2026-12-08 after roadmap Part&nbsp;8 on Apple M3 Pro (macOS, Release <code>-O2</code>). Desktop
+          Measured 2026-12-08 after roadmap Part&nbsp;8 on Apple M3 Pro (macOS, Release <code>-O2</code>); the cold-start
+          row was re-measured on 2026-12-17 after Part&nbsp;22 (130&ndash;143&nbsp;ms signed in to a 50,000-message
+          workspace, 146&ndash;162&nbsp;ms on the welcome screen; see
+          <a href="https://github.com/gnatal/Clack/blob/main/documentation/benchmarks.md">benchmarks</a>). Desktop
           memory, process, CPU and wakeup figures are direct live measurements against Slack on the same machine.
           Messaging throughput and latency compare Clack's self-hosted loopback/LAN <code>clack_server</code>
           (<code>TCP_NODELAY</code> + XChaCha20-Poly1305 + append-only <code>mmap</code> <code>SegmentLog</code>)
@@ -643,6 +646,31 @@
               envelopes, and messages stay end-to-end encrypted on both sides.
             </p>
           </article>
+          <article class="card">
+            <h3>Signed installers &amp; verified updates</h3>
+            <p>
+              A notarized <code>.dmg</code>, an Authenticode-signed <code>.exe</code> and <code>.msi</code>, and
+              <code>.AppImage</code>, <code>.deb</code>, <code>.rpm</code> and Flatpak packages. Opt-in updates
+              come from an Ed25519-signed manifest, checked against keys compiled into the app, and can be served
+              from your own mirror.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Keyboard, screen readers &amp; five languages</h3>
+            <p>
+              <kbd>F6</kbd> moves between panes and <kbd>Tab</kbd> between controls, with a visible focus ring.
+              VoiceOver reads and presses every control. The UI comes in English, Portuguese, Spanish, German and
+              Arabic, and the layout mirrors for right-to-left languages.
+            </p>
+          </article>
+          <article class="card">
+            <h3>A C library for companion apps</h3>
+            <p>
+              <code>libclack_client</code> wraps the same audited network code in ten C functions, for mobile apps,
+              bots and scripts. Its mobile push format carries only IDs, so Apple and Google never see a word of
+              your messages.
+            </p>
+          </article>
         </div>
 
         <figure class="shot shot--inline">
@@ -720,9 +748,14 @@
             carries a strictly increasing sequence number and a bounded clock skew. Remote people are password-less
             <code>name@hub</code> shadows that can never sign in. A peer may be dialed by host name, optionally over
             TLS&nbsp;1.3, because the pinned key, not DNS, decides who it is.</li>
+          <li><strong>Updates that can't be forged or rolled back.</strong> An update manifest is checked
+            against Ed25519 keys built into the app before anything is written to disk. A stored sequence number
+            refuses replays of older releases, and an expiry date refuses stale ones. The download is capped at
+            its signed size and kept only if its SHA-256 matches. Clack opens the installer with the OS and never
+            runs it itself.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 65 test suites, plus
-            3 fuzz targets for the protocol, media, and theme JSON parsers.</li>
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 90 test suites, plus
+            4 fuzz targets for the protocol, media, theme JSON and PDF parsers.</li>
         </ul>
       </div>
     </section>
@@ -1131,23 +1164,24 @@
               and blob garbage collection, a hash-chained audit log with JSONL export, Slack-compatible ZIP
               export, OIDC token verification, SCIM 2.0, information barriers, and a signed legal-hold badge.</p>
           </li>
-          <li class="step step--next">
-            <span class="step__tag">Next</span>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
             <h3>Part 22 · Performance, signed installers &amp; accessibility</h3>
-            <p>A &lt;10&nbsp;MB heap and &lt;150&nbsp;ms cold start on large workspaces, signed installers with
-              verified auto-update, screen-reader support, localization, and the path to mobile and web
-              companions.</p>
+            <p>A 130&ndash;143&nbsp;ms cold start on a 50,000-message workspace, 20&ndash;50&nbsp;ms faster and with
+              ~11&nbsp;MB less heap than before. Signed installers on every OS, an Ed25519-verified auto-updater, VoiceOver and keyboard
+              focus navigation, five languages with right-to-left layout, and <code>libclack_client</code> for
+              companion apps.</p>
           </li>
         </ol>
 
         <h3 class="later__title">Still ahead</h3>
         <div class="later">
           <div>
-            <h4>Release polish</h4>
+            <h4>Companions &amp; reach</h4>
             <ul>
-              <li>&lt;10&nbsp;MB heap, &lt;150&nbsp;ms cold start &amp; reproducible benchmarks</li>
-              <li>Signed installers &amp; Ed25519-verified auto-update</li>
-              <li>Screen readers, localization &amp; a mobile/web companion path</li>
+              <li>Screen readers on Windows (UI Automation) &amp; Linux (AT-SPI2)</li>
+              <li>iOS &amp; Android apps on <code>libclack_client</code>, with a zero-knowledge push relay</li>
+              <li>A web companion over a WebSocket bridge, plus a &lt;10&nbsp;MB app heap</li>
             </ul>
           </div>
           <div>
@@ -1169,7 +1203,8 @@
           Builds on macOS, Linux and Windows from one C11 code base. Clay, the layout library, is vendored;
           everything else comes from your package manager. Tagged
           <a href="https://github.com/gnatal/Clack/releases">releases</a> include a <code>.dmg</code>, a
-          <code>.deb</code> and AppImage, and a Windows <code>.zip</code> and installer.
+          <code>.deb</code>, <code>.rpm</code> and AppImage, and a Windows <code>.zip</code>, installer and
+          <code>.msi</code>.
         </p>
         <div class="code">
           <p class="code__label">Install dependencies</p>
@@ -1231,7 +1266,10 @@ docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
         <p class="fineprint">
           To chat across a LAN, start the hub without <code>--local</code> and connect to its IP address. On
           macOS, avoid ports 5000 and 7000, which AirPlay uses. Developer builds with sanitizers:
-          <code>cmake --preset debug</code>, then <code>ctest --preset debug</code>.
+          <code>cmake --preset debug</code>, then <code>ctest --preset debug</code>. To reproduce the memory and
+          cold-start numbers on a 50,000-message workspace, run <code>tools/bench/workspace_50k.sh build/release</code>.
+          Press <kbd>F6</kbd> to move keyboard focus between panes, and pick a language in Settings &rarr;
+          <strong>About &amp; Language</strong>.
         </p>
       </div>
     </section>
@@ -1261,6 +1299,10 @@ docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/notifications.md">Notifications</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v19.md">Protocol v19</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/enterprise_self_hosting.md">Enterprise self-hosting</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/benchmarks.md">Benchmarks</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/packaging_and_updates.md">Packaging &amp; updates</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/accessibility_and_i18n.md">Accessibility &amp; i18n</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/companions.md">Companion clients</a>
         <a href="https://github.com/gnatal/Clack/blob/main/roadmap.md">Roadmap</a>
         <a href="https://github.com/gnatal/Clack">Source</a>
       </nav>

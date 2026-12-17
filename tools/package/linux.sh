@@ -2,6 +2,8 @@
 # Builds the Linux release artifacts from a Release build (Debian trixie):
 #   dist/clack_<version>_<arch>.deb       (client + server, apt resolves libs)
 #   dist/Clack-<version>-<arch>.AppImage  (client only, libraries bundled)
+# The .rpm (tools/package/rpm.sh) and Flatpak (deploy/flatpak/) are built
+# on Fedora and by flatpak-builder: their library names differ from Debian's.
 #
 #   tools/package/linux.sh <build-dir> <version>
 #
@@ -28,6 +30,9 @@ sed 's|^Exec=.*|Exec=/usr/bin/clack --url-handler %u|' "${root}/deploy/url-schem
     | grep -v '^#' > "${stage}/clack.desktop"
 install -Dm644 "${stage}/clack.desktop" "${pkg}/usr/share/applications/clack.desktop"
 install -Dm644 "${root}/LICENSE" "${pkg}/usr/share/doc/clack/copyright"
+# Part 22: UI translations (found from /usr/bin as ../share/clack/locales).
+mkdir -p "${pkg}/usr/share/clack"
+cp -R "${root}/locales" "${pkg}/usr/share/clack/locales"
 
 # dpkg-shlibdeps would need a debian/ tree; the runtime set is small and
 # pinned to trixie's sonames through the -dev packages CI builds against.
@@ -67,6 +72,15 @@ curl -fsSL -o "${tool}" \
 chmod +x "${tool}"
 appdir="${stage}/AppDir"
 install -Dm755 "${build_dir}/clack" "${appdir}/usr/bin/clack"
+mkdir -p "${appdir}/usr/share/clack"
+cp -R "${root}/locales" "${appdir}/usr/share/clack/locales"
+# Part 22: FFmpeg is dlopen()ed on first use, so linuxdeploy cannot see it
+# through clack's DT_NEEDED: name the exact sonames it was built against.
+ff_args=()
+for lib in avcodec avformat avutil swscale swresample; do
+    major="$(pkg-config --modversion "lib${lib}" | cut -d. -f1)"
+    ff_args+=(--library "$(pkg-config --variable=libdir "lib${lib}")/lib${lib}.so.${major}")
+done
 sed 's|^Exec=.*|Exec=clack --url-handler %u|' "${root}/deploy/url-scheme/clack.desktop" \
     | grep -v '^#' > "${stage}/appimage.desktop"
 printf 'Icon=clack\n' >> "${stage}/appimage.desktop"
@@ -76,7 +90,7 @@ printf '\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\
 (
     cd "${stage}"
     APPIMAGE_EXTRACT_AND_RUN=1 OUTPUT="${dist}/Clack-${version}-${machine}.AppImage" \
-        "${tool}" --appdir "${appdir}" --desktop-file "${stage}/appimage.desktop" \
+        "${tool}" --appdir "${appdir}" --desktop-file "${stage}/appimage.desktop" "${ff_args[@]}" \
         --icon-file "${stage}/clack.png" --output appimage
 )
 echo "${dist}/Clack-${version}-${machine}.AppImage"

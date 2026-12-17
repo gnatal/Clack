@@ -256,6 +256,25 @@ void app_auth_open_welcome(AppState *state, const char *message) {
     state->needs_redraw = true;
 }
 
+ErrCode app_auth_start(AppState *state, NetCredentials *creds);
+
+// Part 22: --password-stdin signs in once with the password read at start,
+// exactly as if it had been typed on the welcome screen. Both copies of the
+// password are wiped whatever happens.
+static ErrCode app_auth_start_stdin(AppState *state) {
+    NetCredentials creds = {0};
+    creds.method = NET_AUTH_LOGIN;
+    size_t name_len = strlen(state->config.user_name);
+    memcpy(creds.user_name, state->config.user_name, name_len + 1u);  // Both PROTO_MAX_NAME_BYTES + 1.
+    memcpy(creds.password, state->config.stdin_password, state->config.stdin_password_len);
+    creds.password_len = state->config.stdin_password_len;
+    crypto_wipe(state->config.stdin_password, sizeof(state->config.stdin_password));
+    state->config.stdin_password_len = 0;
+    ErrCode err = app_auth_start(state, &creds);
+    net_credentials_wipe(&creds);
+    return err;
+}
+
 ErrCode app_auth_start(AppState *state, NetCredentials *creds) {
     if (creds != NULL) {
         // Typed on the welcome screen, which stays up until WELCOME.
@@ -273,6 +292,9 @@ ErrCode app_auth_start(AppState *state, NetCredentials *creds) {
     }
     NetCredentials saved = {0};
     if (!app_auth_load_token(state, saved.token)) {
+        if (state->config.stdin_password_len > 0) {
+            return app_auth_start_stdin(state);
+        }
         app_auth_open_welcome(state, "");
         return ERR_OK;
     }

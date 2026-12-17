@@ -247,7 +247,12 @@ static void app_on_channel(AppState *state, const NetEvent *evt) {
         app_request_sync(state, channel, channel->last_message_id);
     }
     if (state->active_channel_id == 0 || is_pending) {
-        state->pending_channel[0] = '\0';
+        // Part 22 fix: a channel shown only because nothing was open yet
+        // (#general arriving first) keeps --channel pending, so the wanted
+        // one still opens when its CHANNEL arrives on a first launch.
+        if (is_pending) {
+            state->pending_channel[0] = '\0';
+        }
         state->pending_dm_user_id = 0;
         state->pending_group_dm = false;
         app_switch_channel(state, evt->data.channel.channel_id);
@@ -691,6 +696,7 @@ void app_drain_events(AppState *state) {
     app_call_drain(state);
     app_unfurl_drain(state);
     app_prod_b_drain_translate(state);
+    app_polish_tick(state);
 }
 
 // ===========================================================================
@@ -971,10 +977,9 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
         err = mw_init(&state->thread.window);
     }
     if (err == ERR_OK) {
-        state->drafts = calloc(APP_MAX_DRAFTS, sizeof(AppDraft));
-        state->outbox = calloc(APP_MAX_OUTBOX, sizeof(AppOutboxItem));
+        // Drafts and the offline outbox grow on first use (Part 22).
         state->unfurl_cache = calloc(APP_UNFURL_CACHE_CAP, sizeof(AppUnfurlEntry));
-        if (state->drafts == NULL || state->outbox == NULL || state->unfurl_cache == NULL) {
+        if (state->unfurl_cache == NULL) {
             err = ERR_OUT_OF_MEMORY;
         }
     }
@@ -1004,6 +1009,9 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
     }
     if (err == ERR_OK) {
         err = app_admin_init(state);
+    }
+    if (err == ERR_OK) {
+        err = app_polish_init(state);
     }
     state->needs_redraw = true;
     return err;
@@ -1074,6 +1082,7 @@ void app_shutdown(AppState *state) {
     app_account_shutdown(state);
     app_channels_shutdown(state);
     app_admin_shutdown(state);
+    app_polish_shutdown(state);
     mw_destroy(&state->thread.window);
     mw_destroy(&state->window);
     dir_destroy(&state->dir);
@@ -1081,7 +1090,11 @@ void app_shutdown(AppState *state) {
     free(state->outbox);
     free(state->unfurl_cache);
     state->drafts = NULL;
+    state->draft_count = 0;
+    state->draft_cap = 0;
     state->outbox = NULL;
+    state->outbox_count = 0;
+    state->outbox_cap = 0;
     state->unfurl_cache = NULL;
     state->has_account = false;
 }

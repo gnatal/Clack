@@ -1121,3 +1121,16 @@ bool ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray com
     glyph_atlas_flush(ctx.atlas);
     return ctx.needs_frame;
 }
+
+// Part 22: the keyboard focus ring (VS Code focusBorder), drawn over the
+// frame: 2 px just outside the element so it never hides its content.
+void ui_render_focus_ring(SDL_Renderer *renderer, UiText *text, Clay_BoundingBox box, Clay_Color color) {
+    float d = ui_text_density(text);
+    float inset = 2.0f * d;
+    SDL_SetRenderDrawColor(renderer, (Uint8)color.r, (Uint8)color.g, (Uint8)color.b, 255);
+    for (int i = 0; i < 2; i++) {
+        float grow = inset - (float)i * d;
+        SDL_FRect r = {box.x * d - grow, box.y * d - grow, box.width * d + 2.0f * grow, box.height * d + 2.0f * grow};
+        SDL_RenderRect(renderer, &r);
+    }
+}

@@ -4,6 +4,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "core/i18n.h"
 #include "ui/clay_util.h"
 #include "ui/components/avatar.h"
 #include "ui/components/icon.h"
@@ -580,7 +581,7 @@ void account_activity_view(const AppState *state, Arena *frame) {
     }) {
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
             CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
-                av_heading("Activity");
+                av_heading(TR("Activity"));
             }
             av_button(ACCT_ACT_ACTIVITY_MARK_ALL, 0, "Mark all read", false, false);
         }
@@ -596,7 +597,7 @@ void account_activity_view(const AppState *state, Arena *frame) {
 void account_sidebar_activity_row(const AppState *state, Arena *frame) {
     uint32_t unread = app_notify_unread_activity(state);
     Clay_ElementId id = CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(ACCT_ACT_ACTIVITY_TOGGLE, 0));
-    side_panel_nav_row(id, UI_ICON_BELL, "Activity", state->notify.is_activity_open, unread > 0, unread, frame);
+    side_panel_nav_row(id, UI_ICON_BELL, TR("Activity"), state->notify.is_activity_open, unread > 0, unread, frame);
 }
 
 void account_header_notify_button(const AppState *state, const DirChannel *channel, Arena *frame) {

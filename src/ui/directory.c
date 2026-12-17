@@ -3,20 +3,38 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/grow.h"
+
 ErrCode dir_init(Directory *dir) {
     if (dir == NULL) {
         return ERR_INVALID_ARG;
     }
     Directory fresh = {0};
-    fresh.users = calloc(DIR_MAX_USERS, sizeof(DirUser));
-    fresh.channels = calloc(DIR_MAX_CHANNELS, sizeof(DirChannel));
-    fresh.members = calloc(DIR_MAX_MEMBERSHIPS, sizeof(DirMembership));
-    if (fresh.users == NULL || fresh.channels == NULL || fresh.members == NULL) {
-        dir_destroy(&fresh);
-        return ERR_OUT_OF_MEMORY;
-    }
-    *dir = fresh;
+    *dir = fresh;  // Tables are allocated by the first insert.
     return ERR_OK;
+}
+
+static ErrCode dir_reserve_users(Directory *dir) {
+    void *items = dir->users;
+    ErrCode err = grow_reserve(&items, &dir->user_cap, dir->user_count + 1u, sizeof(DirUser), DIR_MAX_USERS);
+    dir->users = items;
+    return err;
+}
+
+static ErrCode dir_reserve_channels(Directory *dir) {
+    void *items = dir->channels;
+    ErrCode err = grow_reserve(&items, &dir->channel_cap, dir->channel_count + 1u, sizeof(DirChannel),
+                               DIR_MAX_CHANNELS);
+    dir->channels = items;
+    return err;
+}
+
+static ErrCode dir_reserve_members(Directory *dir) {
+    void *items = dir->members;
+    ErrCode err = grow_reserve(&items, &dir->member_cap, dir->member_count + 1u, sizeof(DirMembership),
+                               DIR_MAX_MEMBERSHIPS);
+    dir->members = items;
+    return err;
 }
 
 void dir_destroy(Directory *dir) {
@@ -217,8 +235,9 @@ ErrCode dir_upsert_user(Directory *dir, uint64_t id, StrSlice name, ProtoPresenc
         dir->users[i].is_online = presence != PROTO_PRESENCE_OFFLINE;
         return ERR_OK;
     }
-    if (dir->user_count >= DIR_MAX_USERS) {
-        return ERR_LIMIT_REACHED;
+    ErrCode err = dir_reserve_users(dir);
+    if (err != ERR_OK) {
+        return err;
     }
     memmove(&dir->users[i + 1], &dir->users[i], (dir->user_count - i) * sizeof(DirUser));
     DirUser *user = &dir->users[i];
@@ -287,8 +306,11 @@ ErrCode dir_upsert_channel(Directory *dir, uint64_t id, StrSlice name, DirChanne
         }
         kept = dir->channels[existing];  // Renamed: re-insert in sorted position.
         dir_remove_channel_at(dir, (size_t)existing);
-    } else if (dir->channel_count >= DIR_MAX_CHANNELS) {
-        return ERR_LIMIT_REACHED;
+    } else {
+        ErrCode err = dir_reserve_channels(dir);
+        if (err != ERR_OK) {
+            return err;
+        }
     }
     size_t slot = dir_channel_slot_for(dir, name);
     memmove(&dir->channels[slot + 1], &dir->channels[slot],
@@ -305,8 +327,9 @@ ErrCode dir_upsert_channel(Directory *dir, uint64_t id, StrSlice name, DirChanne
 
 // Empty names sort first: DMs and group DMs sit at the front, in arrival order.
 static ErrCode dir_insert_unnamed(Directory *dir, uint64_t id, DirChannel **out_channel) {
-    if (dir->channel_count >= DIR_MAX_CHANNELS) {
-        return ERR_LIMIT_REACHED;
+    ErrCode err = dir_reserve_channels(dir);
+    if (err != ERR_OK) {
+        return err;
     }
     size_t slot = dir_channel_slot_for(dir, (StrSlice){"", 0});
     memmove(&dir->channels[slot + 1], &dir->channels[slot], (dir->channel_count - slot) * sizeof(DirChannel));
@@ -400,8 +423,9 @@ ErrCode dir_add_member(Directory *dir, uint64_t channel_id, uint64_t user_id) {
     if (is_present) {
         return ERR_OK;
     }
-    if (dir->member_count >= DIR_MAX_MEMBERSHIPS) {
-        return ERR_LIMIT_REACHED;
+    ErrCode err = dir_reserve_members(dir);
+    if (err != ERR_OK) {
+        return err;
     }
     memmove(&dir->members[i + 1], &dir->members[i], (dir->member_count - i) * sizeof(DirMembership));
     dir->members[i].channel_id = channel_id;

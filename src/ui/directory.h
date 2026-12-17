@@ -14,9 +14,10 @@
 // The client's in-memory view of users, channels and memberships. Pure logic
 // (no SDL) so it can be unit tested. Owned by AppState on the main thread.
 //
-// Tables are allocated once at their capacity; nothing grows afterwards.
-// Pointers returned by the dir_* functions stay valid only until the next
-// insert into the same table (inserts keep tables sorted and may shift rows).
+// Part 22: tables start empty and grow on demand (core/grow.h) up to the
+// DIR_MAX_* caps, instead of reserving all ~9 MB at start. Pointers returned
+// by the dir_* functions stay valid only until the next insert into the same
+// table (inserts keep tables sorted, may shift rows and may reallocate).
 
 #define DIR_MAX_USERS       4096u
 #define DIR_MAX_CHANNELS    256u
@@ -116,10 +117,13 @@ typedef struct {
 typedef struct {
     DirUser *users;  // Sorted by id.
     size_t user_count;
+    size_t user_cap;
     DirChannel *channels;  // Sorted by name (sidebar order).
     size_t channel_count;
+    size_t channel_cap;
     DirMembership *members;  // Sorted by (channel_id, user_id).
     size_t member_count;
+    size_t member_cap;
 } Directory;
 
 ErrCode dir_init(Directory *dir);
