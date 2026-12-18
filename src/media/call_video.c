@@ -267,10 +267,6 @@ ErrCode call_video_scale_to_i420(int av_pix_fmt, const uint8_t *const src_planes
     return (ok > 0) ? ERR_OK : ERR_IO;
 }
 
-// ===========================================================================
-// Fragment reassembler
-// ===========================================================================
-
 void call_video_reasm_reset(CallVideoReasm *r) {
     if (r != NULL) {
         memset(r, 0, sizeof(*r));
@@ -293,7 +289,7 @@ bool call_video_reasm_push(CallVideoReasm *r, uint32_t frame_id, uint16_t frag_i
         return false;
     }
     if (r->is_active && (int32_t)(frame_id - r->frame_id) < 0) {
-        return false;  // Stale fragment from an older frame.
+        return false;
     }
     if (!r->is_active || frame_id != r->frame_id) {
         if (r->is_active && r->received_count < r->frag_count && out_dropped_prev != NULL) {
@@ -307,11 +303,11 @@ bool call_video_reasm_push(CallVideoReasm *r, uint32_t frame_id, uint16_t frag_i
         r->height = height;
         r->is_keyframe = is_keyframe;
     } else if (frag_count != r->frag_count) {
-        return false;  // Inconsistent fragment count.
+        return false;
     }
     uint64_t bit = 1ULL << frag_idx;
     if ((r->frag_mask & bit) != 0) {
-        return false;  // Duplicate fragment.
+        return false;
     }
     r->frag_mask |= bit;
     r->frag_lens[frag_idx] = (uint16_t)len;

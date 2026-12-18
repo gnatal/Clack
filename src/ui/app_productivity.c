@@ -1,9 +1,3 @@
-// Part 14A: pinned messages, unreads ("Mark unread", the "New messages"
-// divider, All Unreads, unread cycling), typing indicators, opt-in read
-// receipts and clack:// permalinks. Wiring layer: talks to the transport
-// and the store; the pure logic lives in ui/pins, ui/unread, ui/typing,
-// ui/receipts and ui/permalink.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -34,14 +28,10 @@ static const ChatMessage *app_prod_row(const AppState *state, uint32_t row) {
     }
     const ChatMessage *msg = &state->window.items[row];
     if (mw_id_is_pending(msg->id) || msg->delivery != MSG_DELIVERY_CONFIRMED) {
-        return NULL;  // Only messages the hub has numbered can be pinned or linked.
+        return NULL;
     }
     return msg;
 }
-
-// ===========================================================================
-// Read cursors (coalesced; the hub drops floods silently)
-// ===========================================================================
 
 static void app_prod_flush_cursor(AppState *state) {
     uint64_t channel_id = state->prod.cursor_pending_channel_id;
@@ -62,10 +52,10 @@ static void app_prod_flush_cursor(AppState *state) {
 
 void app_prod_queue_cursor(AppState *state, uint64_t channel_id) {
     if (!app_prod_is_online(state) || channel_id == 0) {
-        return;  // WELCOME re-sends the active channel's cursor.
+        return;
     }
     if (state->prod.cursor_pending_channel_id != 0 && state->prod.cursor_pending_channel_id != channel_id) {
-        app_prod_flush_cursor(state);  // One pending channel at a time.
+        app_prod_flush_cursor(state);
     }
     state->prod.cursor_pending_channel_id = channel_id;
     int64_t now = app_prod_now_ms();
@@ -77,8 +67,6 @@ void app_prod_queue_cursor(AppState *state, uint64_t channel_id) {
     }
 }
 
-// Sets our cursor exactly (it may move backward) and recounts the unread
-// messages on the store thread (answered through app_prod_on_page).
 static void app_prod_set_cursor(AppState *state, DirChannel *channel, uint64_t last_read_id) {
     channel->last_read_id = last_read_id;
     state->prod.cursor_request_id++;
@@ -89,7 +77,6 @@ static void app_prod_set_cursor(AppState *state, DirChannel *channel, uint64_t l
     }
 }
 
-// Our cursor, set on another of our devices (or replayed at bootstrap).
 static void app_prod_on_own_cursor(AppState *state, const NetEvent *evt) {
     DirChannel *channel = dir_find_channel(&state->dir, evt->data.read_cursor.channel_id);
     uint64_t last_read = evt->data.read_cursor.last_read_message_id;
@@ -97,8 +84,6 @@ static void app_prod_on_own_cursor(AppState *state, const NetEvent *evt) {
         return;
     }
     bool is_backward = last_read < channel->last_read_id;
-    // A backward move older than this connection is the hub's stale copy of
-    // a cursor we advanced while offline: ours wins (and was just re-sent).
     if (is_backward && evt->data.read_cursor.read_at_ms < state->prod.connected_wall_ms) {
         return;
     }
@@ -109,10 +94,6 @@ static void app_prod_on_own_cursor(AppState *state, const NetEvent *evt) {
     }
     app_prod_set_cursor(state, channel, last_read);
 }
-
-// ===========================================================================
-// Network events
-// ===========================================================================
 
 static void app_prod_request_pins(AppState *state) {
     if (!state->prod.is_pins_open || state->active_channel_id == 0) {
@@ -143,7 +124,6 @@ static void app_prod_on_pin_update(AppState *state, const NetEvent *evt) {
         LOG_WARN("could not queue a pin: %s", err_str(err));
     }
     if (state->prod.is_pins_open && pin.channel_id == state->active_channel_id) {
-        // The store answers in queue order, so the panel sees this write.
         if (state->prod.is_pins_loading) {
             state->prod.needs_pins_refresh = true;
         } else {
@@ -195,7 +175,6 @@ void app_prod_on_net_event(AppState *state, const NetEvent *evt) {
 }
 
 void app_prod_on_welcome(AppState *state) {
-    // The bootstrap re-sends every pin and cursor: start from the hub's view.
     pins_clear(&state->prod.pins);
     receipts_clear(&state->prod.receipts);
     typing_clear(&state->prod.typing);
@@ -224,10 +203,6 @@ void app_prod_on_message(AppState *state, uint64_t channel_id, uint64_t author_i
     }
 }
 
-// ===========================================================================
-// Typing (ours)
-// ===========================================================================
-
 void app_prod_on_composer_edit(AppState *state) {
     bool is_composer = state->modal == MODAL_NONE && !(state->thread.is_open && state->thread.has_focus);
     if (!is_composer || state->input.len == 0 || state->active_channel_id == 0 || !app_prod_is_online(state)) {
@@ -244,10 +219,6 @@ void app_prod_on_composer_edit(AppState *state) {
 void app_prod_on_own_send(AppState *state) {
     typing_on_own_send(&state->prod.typing);
 }
-
-// ===========================================================================
-// Deadlines (event-driven: -1 when idle)
-// ===========================================================================
 
 int64_t app_prod_next_deadline_ms(const AppState *state) {
     int64_t due = typing_next_deadline(&state->prod.typing);
@@ -272,10 +243,6 @@ void app_prod_tick(AppState *state, int64_t now_ms) {
     app_prod_b_check_reminders(state);
 }
 
-// ===========================================================================
-// Channel switches and unreads
-// ===========================================================================
-
 void app_prod_on_channel_switch(AppState *state, const DirChannel *channel) {
     state->prod.divider_read_id = channel->last_read_id;
     state->prod.has_divider = channel->unread_count > 0;
@@ -293,7 +260,7 @@ void app_prod_mark_unread(AppState *state, uint32_t row) {
     uint64_t cursor = unread_cursor_for_mark_unread(msg->id);
     state->prod.divider_read_id = cursor;
     state->prod.has_divider = true;
-    state->prod.is_holding_unread = true;  // Until the channel is left.
+    state->prod.is_holding_unread = true;
     app_prod_set_cursor(state, channel, cursor);
     app_prod_queue_cursor(state, channel->id);
     app_notice(state, "Marked unread from here.");
@@ -307,10 +274,9 @@ void app_prod_jump_to_unread(AppState *state) {
     if (index != UNREAD_NO_DIVIDER) {
         state->feed_anchor.is_set = true;
         state->feed_anchor.message_id = state->window.items[index].id;
-        state->feed_anchor.offset = 48.0f;  // Leave the divider itself in view.
+        state->feed_anchor.offset = 48.0f;
         state->should_scroll_to_bottom = false;
     } else if (state->prod.divider_read_id != 0) {
-        // Not loaded: open the page that ends with the last read message.
         app_jump_to_message(state, state->active_channel_id, state->prod.divider_read_id);
     }
     state->needs_redraw = true;
@@ -322,7 +288,7 @@ void app_prod_toggle_unreads_filter(AppState *state) {
 }
 
 void app_prod_cycle_unread(AppState *state, bool is_forward) {
-    static uint32_t counts[DIR_MAX_CHANNELS];  // UI thread only.
+    static uint32_t counts[DIR_MAX_CHANNELS];
     size_t count = state->dir.channel_count;
     if (count > DIR_MAX_CHANNELS) {
         count = DIR_MAX_CHANNELS;
@@ -339,10 +305,6 @@ void app_prod_cycle_unread(AppState *state, bool is_forward) {
     }
     app_switch_channel(state, state->dir.channels[next].id);
 }
-
-// ===========================================================================
-// Pins
-// ===========================================================================
 
 static void app_prod_send_pin(AppState *state, uint64_t message_id, bool is_pinned) {
     if (!app_prod_is_online(state)) {
@@ -374,7 +336,7 @@ void app_prod_toggle_pins_panel(AppState *state) {
     state->prod.is_pins_open = !state->prod.is_pins_open;
     state->prod.pin_row_count = 0;
     if (state->prod.is_pins_open && state->thread.is_open) {
-        app_thread_close(state);  // One side panel at a time.
+        app_thread_close(state);
     }
     app_prod_request_pins(state);
     state->needs_redraw = true;
@@ -392,8 +354,6 @@ void app_prod_pin_unpin(AppState *state, uint32_t pin_row) {
     }
 }
 
-// One line of the body: control characters and newlines become spaces,
-// cut on a UTF-8 boundary.
 static void app_prod_preview(StrSlice body, char *out, size_t cap) {
     size_t n = (body.len < cap - 1u) ? body.len : cap - 1u;
     while (n > 0 && n < body.len && ((unsigned char)body.ptr[n] & 0xC0u) == 0x80u) {
@@ -407,7 +367,7 @@ static void app_prod_preview(StrSlice body, char *out, size_t cap) {
 }
 
 static void app_prod_fill_pin_rows(AppState *state, const StorePage *page) {
-    static char display[PROTO_MAX_TEXT_BYTES];  // UI thread only.
+    static char display[PROTO_MAX_TEXT_BYTES];
     uint32_t n = 0;
     for (uint32_t i = 0; i < page->count && n < PINS_MAX_PER_CHANNEL; i++) {
         AppPinRow *row = &state->prod.pin_rows[n];
@@ -431,7 +391,6 @@ static void app_prod_fill_pin_rows(AppState *state, const StorePage *page) {
 
 static void app_prod_on_cursor_page(AppState *state, const StorePage *page) {
     DirChannel *channel = dir_find_channel(&state->dir, page->channel_id);
-    // A later local mark-read moved the cursor again: this count is stale.
     if (channel == NULL || page->has_failed || channel->last_read_id != page->last_read_id) {
         return;
     }
@@ -469,10 +428,6 @@ void app_prod_on_stored_pin(const DbPin *pin, void *userdata) {
     pins_apply(&state->prod.pins, &entry, true);
 }
 
-// ===========================================================================
-// Permalinks
-// ===========================================================================
-
 void app_prod_copy_link(AppState *state, uint32_t row) {
     const ChatMessage *msg = app_prod_row(state, row);
     if (msg == NULL) {
@@ -505,8 +460,6 @@ bool app_open_permalink(AppState *state, const Permalink *link) {
     if (link == NULL || !app_permalink_is_ours(state, link)) {
         return false;
     }
-    // Local only: the link selects a channel we already belong to. It never
-    // joins, connects or sends a message.
     if (dir_find_channel(&state->dir, link->channel_id) == NULL) {
         app_notice(state, "That link points to a channel you are not a member of.");
         return true;

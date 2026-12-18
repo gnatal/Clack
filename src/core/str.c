@@ -35,8 +35,6 @@ static bool utf8_is_continuation(uint8_t byte) {
     return (byte & 0xC0u) == 0x80u;
 }
 
-// Returns the length (1-4) of the well-formed sequence at p, or 0 if invalid.
-// Follows the "well-formed byte sequences" table in Unicode §3.9 (Table 3-7).
 static size_t utf8_sequence_length(const uint8_t *p, size_t remaining) {
     uint8_t b0 = p[0];
     if (b0 <= 0x7Fu) {
@@ -49,12 +47,12 @@ static size_t utf8_sequence_length(const uint8_t *p, size_t remaining) {
         need = 2;
     } else if (b0 >= 0xE0u && b0 <= 0xEFu) {
         need = 3;
-        if (b0 == 0xE0u) { lo = 0xA0u; }  // overlong
-        if (b0 == 0xEDu) { hi = 0x9Fu; }  // surrogates
+        if (b0 == 0xE0u) { lo = 0xA0u; }
+        if (b0 == 0xEDu) { hi = 0x9Fu; }
     } else if (b0 >= 0xF0u && b0 <= 0xF4u) {
         need = 4;
-        if (b0 == 0xF0u) { lo = 0x90u; }  // overlong
-        if (b0 == 0xF4u) { hi = 0x8Fu; }  // > U+10FFFF
+        if (b0 == 0xF0u) { lo = 0x90u; }
+        if (b0 == 0xF4u) { hi = 0x8Fu; }
     } else {
         return 0;
     }

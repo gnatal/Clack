@@ -19,18 +19,13 @@
 #define INPUT_BAR_CARD_RADIUS    10.0f
 #define INPUT_BAR_EMBEDDED_MIN_H 38.0f
 
-// ===========================================================================
-// Masked fields (passwords): one bullet per code point
-// ===========================================================================
-
-#define INPUT_BAR_BULLET       "\xE2\x80\xA2"  // U+2022
+#define INPUT_BAR_BULLET       "\xE2\x80\xA2"
 #define INPUT_BAR_BULLET_BYTES 3u
 
 static bool input_bar_is_lead_byte(char c) {
     return ((unsigned char)c & 0xC0u) != 0x80u;
 }
 
-// Code points of `text` that start before byte `offset`.
 static size_t input_bar_code_points(StrSlice text, size_t offset) {
     size_t count = 0;
     for (size_t i = 0; i < offset && i < text.len; i++) {
@@ -39,7 +34,6 @@ static size_t input_bar_code_points(StrSlice text, size_t offset) {
     return count;
 }
 
-// Byte offset in `text` of code point number `index` (len when past the end).
 static size_t input_bar_byte_offset(StrSlice text, size_t index) {
     size_t seen = 0;
     for (size_t i = 0; i < text.len; i++) {
@@ -53,9 +47,8 @@ static size_t input_bar_byte_offset(StrSlice text, size_t index) {
     return text.len;
 }
 
-// Bullets standing in for `text`; its secret bytes are never laid out.
 static StrSlice input_bar_mask(StrSlice text, Arena *frame) {
-    size_t count = input_bar_code_points(text, text.len);  // <= INPUT_EDIT_MAX_BYTES.
+    size_t count = input_bar_code_points(text, text.len);
     char *buf = arena_alloc(frame, count * INPUT_BAR_BULLET_BYTES + 1u, 1);
     if (buf == NULL) {
         return (StrSlice){0};
@@ -67,7 +60,6 @@ static StrSlice input_bar_mask(StrSlice text, Arena *frame) {
     return str_make(buf, count * INPUT_BAR_BULLET_BYTES);
 }
 
-// What a field shows and where its caret and selection are, in shown bytes.
 typedef struct {
     StrSlice text;
     size_t cursor;
@@ -88,10 +80,6 @@ static InputBarShown input_bar_shown(const InputEdit *edit, bool is_secret, Aren
     shown.sel_end = input_bar_code_points(real, shown.sel_end) * INPUT_BAR_BULLET_BYTES;
     return shown;
 }
-
-// ===========================================================================
-// Fields
-// ===========================================================================
 
 static Clay_Color input_bar_with_alpha(Clay_Color c, float alpha) {
     c.a = alpha;
@@ -127,8 +115,6 @@ static void input_bar_field_inner(const AppState *state, const InputEdit *edit, 
         custom->data.input_line.text = placeholder;
         custom->data.input_line.is_placeholder = true;
     } else {
-        // Laid out as rich text so emoji show in color while typing; what
-        // was typed (":name:" / Markdown syntax included) is shown verbatim.
         const RichLayout *layout = rich_view_layout(state, shown.text, RICH_NO_WRAP, false, frame);
         custom->data.input_line.text = shown.text;
         custom->data.input_line.layout = layout;
@@ -220,7 +206,6 @@ static StrSlice input_bar_format_size(Arena *frame, uint64_t bytes) {
     return ui_frame_format(frame, "%u B", (unsigned)bytes);
 }
 
-// One line per file being sent: "Sending cat.png  45%" with a thin bar.
 static void input_bar_upload_line(const AppUpload *up, Arena *frame) {
     uint64_t total = (up->total > 0) ? up->total : 1u;
     float fraction = (float)up->done / (float)total;
@@ -598,10 +583,9 @@ static void input_bar_suggestion(const AppState *state, const EmojiMatch *match,
     }
 }
 
-// `:shortcode` suggestions, floating just above the main composer.
 static void input_bar_autocomplete(const AppState *state, Arena *frame) {
     if (state->thread.is_open && state->thread.has_focus) {
-        return;  // Thread panel shows autocomplete above its own composer.
+        return;
     }
     EmojiMatch matches[APP_EMOJI_MAX_SUGGESTIONS];
     size_t count = app_emoji_suggestions(state, matches, APP_EMOJI_MAX_SUGGESTIONS, NULL);
@@ -633,8 +617,6 @@ static void input_bar_autocomplete(const AppState *state, Arena *frame) {
     }
 }
 
-// Part 14A: "Alice is typing..." under the composer card. Always present at
-// a fixed height (empty when nobody types), so the layout never jumps.
 #define INPUT_BAR_TYPING_H 16.0f
 
 static void input_bar_typing_line(const AppState *state, Arena *frame) {
@@ -754,7 +736,7 @@ void input_bar_layout(const AppState *state, Arena *frame) {
         .backgroundColor = THEME_BG,
     }) {
         input_bar_autocomplete(state, frame);
-        account_mention_popup(state, frame);  // Part 15: @people, @groups, #channels.
+        account_mention_popup(state, frame);
         input_bar_send_later_popover(state, frame);
         input_bar_transfers_for(state, 0u, frame);
         input_bar_edit_banner(state);
@@ -814,10 +796,6 @@ void input_bar_layout(const AppState *state, Arena *frame) {
     }
 }
 
-// ===========================================================================
-// Text hit testing (view.h)
-// ===========================================================================
-
 static bool input_bar_box_contains(Clay_BoundingBox box, float x, float y) {
     return x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
 }
@@ -836,10 +814,9 @@ bool ui_input_text_hit(const AppState *state, float x, float y, bool should_clam
     const RichLayout *layout =
         (shown.text.len > 0) ? rich_view_layout(state, shown.text, RICH_NO_WRAP, false, frame) : NULL;
     if (layout == NULL) {
-        *out_offset = (edit->len > 0) ? edit->cursor : 0u;  // Empty, or out of frame memory.
+        *out_offset = (edit->len > 0) ? edit->cursor : 0u;
         return true;
     }
-    // Undo horizontal (and vertical for multi-line) scroll exactly as the renderer applies it.
     RichStyle style = rich_view_style(state, false);
     float caret_x = 0.0f;
     float caret_y = 0.0f;

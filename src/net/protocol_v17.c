@@ -1,8 +1,3 @@
-// Wire protocol v17 (Part 19): Group Huddles (drop-in channel rooms, SFU
-// encrypted media relay, pairwise X25519 group media key exchange, huddle
-// threads, screen-share flag, and recording disclosure).
-// See documentation/protocol_v17.md.
-
 #include <string.h>
 
 #include "net/protocol_internal.h"

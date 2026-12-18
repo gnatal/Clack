@@ -61,7 +61,6 @@ static void copy_clean(StrSlice src, char *dst, size_t cap) {
         }
     }
     dst[w] = '\0';
-    // Ensure we didn't split a multibyte UTF-8 sequence on truncation.
     while (w > 0 && !utf8_is_valid(dst, w)) {
         dst[--w] = '\0';
     }
@@ -106,10 +105,6 @@ void captions_prune(CaptionBuffer *buf, int64_t now_ms) {
     buf->count = write_idx;
 }
 
-// ===========================================================================
-// Part 20: Local whisper-cli subprocess runner (no shell, strictly on-device)
-// ===========================================================================
-
 static bool captions_path_is_safe(const char *path) {
     if (path == NULL || path[0] == '\0') {
         return false;
@@ -149,7 +144,6 @@ ErrCode captions_transcribe_wav_file(const char *whisper_bin, const char *model_
     if (err != ERR_OK) {
         return err;
     }
-    // Bounded wait up to 15 seconds for on-device transcription.
     bool done = false;
     for (int i = 0; i < 300; i++) {
         if (plat_child_reap(&child)) {

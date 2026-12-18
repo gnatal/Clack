@@ -1,5 +1,3 @@
-// Opt-in CalDAV network sync & XML/ICS response parser (Part 20).
-
 #include "net/caldav.h"
 
 #include <ctype.h>
@@ -17,10 +15,6 @@
 #include <openssl/ssl.h>
 #endif
 
-// ===========================================================================
-// URL validation (HTTPS only, SSRF-safe)
-// ===========================================================================
-
 ErrCode caldav_validate_url(StrSlice url, char out_host[256], uint16_t *out_port,
                             char out_path[512]) {
     if (url.ptr == NULL || url.len == 0 || url.len > CALDAV_MAX_URL_BYTES ||
@@ -31,14 +25,14 @@ ErrCode caldav_validate_url(StrSlice url, char out_host[256], uint16_t *out_port
         return ERR_INVALID_ARG;
     }
     if (url.len <= 8u || memcmp(url.ptr, "https://", 8u) != 0) {
-        return ERR_FORBIDDEN;  // CalDAV sync requires HTTPS.
+        return ERR_FORBIDDEN;
     }
     const char *p = url.ptr + 8u;
     const char *end = url.ptr + url.len;
     const char *slash = memchr(p, '/', (size_t)(end - p));
     const char *auth_end = (slash != NULL) ? slash : end;
     if (memchr(p, '@', (size_t)(auth_end - p)) != NULL) {
-        return ERR_FORBIDDEN;  // Never accept embedded credentials in URL.
+        return ERR_FORBIDDEN;
     }
     const char *colon = memchr(p, ':', (size_t)(auth_end - p));
     size_t host_len = (colon != NULL) ? (size_t)(colon - p) : (size_t)(auth_end - p);
@@ -92,10 +86,6 @@ ErrCode caldav_validate_url(StrSlice url, char out_host[256], uint16_t *out_port
     return ERR_OK;
 }
 
-// ===========================================================================
-// XML <calendar-data> extractor & unescaper
-// ===========================================================================
-
 static bool match_ci_prefix(const char *s, size_t rem, const char *lit) {
     size_t n = strlen(lit);
     if (rem < n) {
@@ -109,8 +99,6 @@ static bool match_ci_prefix(const char *s, size_t rem, const char *lit) {
     return true;
 }
 
-// Unescapes XML character entities (&lt;, &gt;, &amp;, &quot;, &apos;, &#13;, &#10;)
-// and strips CDATA wrappers into `out`.
 static size_t xml_unescape(StrSlice raw, char *out, size_t cap) {
     if (cap == 0) {
         return 0;
@@ -188,7 +176,6 @@ ErrCode caldav_parse_multistatus(StrSlice xml, CalendarSchedule *out_sched) {
 
     size_t pos = 0;
     while (pos < xml.len && out_sched->count < CALENDAR_MAX_EVENTS) {
-        // Find next '<...calendar-data...>' opening tag (namespace-agnostic).
         const char *lt = memchr(xml.ptr + pos, '<', xml.len - pos);
         if (lt == NULL) {
             break;
@@ -201,7 +188,6 @@ ErrCode caldav_parse_multistatus(StrSlice xml, CalendarSchedule *out_sched) {
         size_t tag_end = (size_t)(gt - xml.ptr);
         pos = tag_end + 1u;
 
-        // Check if tag name ends with "calendar-data" (e.g. C:calendar-data, calendar-data).
         bool is_open = false;
         if (tag_end > tag_start + 1u && xml.ptr[tag_start + 1u] != '/' && xml.ptr[tag_end - 1u] != '/') {
             size_t name_start = tag_start + 1u;
@@ -221,7 +207,6 @@ ErrCode caldav_parse_multistatus(StrSlice xml, CalendarSchedule *out_sched) {
             continue;
         }
 
-        // Find matching closing '</...calendar-data>'.
         size_t body_start = pos;
         size_t body_end = xml.len;
         size_t scan = body_start;
@@ -262,10 +247,6 @@ ErrCode caldav_parse_multistatus(StrSlice xml, CalendarSchedule *out_sched) {
     caldav_sort_events(out_sched);
     return ERR_OK;
 }
-
-// ===========================================================================
-// Network REPORT sync (TLS 1.3 via OpenSSL)
-// ===========================================================================
 
 #if defined(CLACK_HAVE_OPENSSL)
 static size_t base64_encode(const uint8_t *in, size_t len, char *out, size_t cap) {
@@ -315,7 +296,7 @@ ErrCode caldav_sync(const CaldavConfig *cfg, CalendarSchedule *out_sched) {
     for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
         if (!unfurl_sockaddr_is_public(ai->ai_addr)) {
             freeaddrinfo(res);
-            return ERR_FORBIDDEN;  // SSRF guard: resolved to private/loopback IP.
+            return ERR_FORBIDDEN;
         }
         fd = plat_socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd >= 0 && plat_connect(fd, ai->ai_addr, (socklen_t)ai->ai_addrlen) == 0) {

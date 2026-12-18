@@ -5,10 +5,6 @@
 
 #include "core/unicode.h"
 
-// ===========================================================================
-// Table management
-// ===========================================================================
-
 static bool reminder_status_is_valid(uint8_t raw) {
     return raw <= (uint8_t)REMINDER_COMPLETED;
 }
@@ -153,10 +149,6 @@ uint32_t reminders_count_active(const ReminderTable *table) {
     return n;
 }
 
-// ===========================================================================
-// Natural time parser (pure, strict overflow & bounds checks)
-// ===========================================================================
-
 static char rem_lower(char c) {
     return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
 }
@@ -198,7 +190,6 @@ static bool rem_ci_eq(StrSlice a, const char *lit) {
     return true;
 }
 
-// Reads a word/token ending at whitespace (advances *pos).
 static StrSlice rem_next_token(StrSlice s, size_t *pos) {
     size_t start = rem_skip_ws(s, *pos);
     size_t end = start;
@@ -312,7 +303,6 @@ static bool rem_parse_in(StrSlice s, size_t *pos, int64_t now_wall_ms, int64_t *
     return true;
 }
 
-// Parses H, H:MM, Ham, Hpm, H:MMam, H:MMpm.
 static bool rem_parse_clock_token(StrSlice tok, int *out_hour, int *out_min) {
     if (tok.len == 0 || tok.len > 7u) {
         return false;
@@ -407,7 +397,6 @@ static bool rem_parse_tomorrow(StrSlice s, size_t *pos, int64_t now_wall_ms, int
         if (time_tok.len == 0) {
             return false;
         }
-        // Handle optional space before am/pm like "9 am".
         size_t ampm_look = look;
         StrSlice maybe_ampm = rem_next_token(s, &ampm_look);
         if (rem_ci_eq(maybe_ampm, "am") || rem_ci_eq(maybe_ampm, "pm")) {
@@ -474,7 +463,6 @@ static bool rem_parse_iso_datetime(StrSlice date_tok, StrSlice s, size_t *pos, i
     if (target == (time_t)-1 || target > (time_t)(INT64_MAX / 1000)) {
         return false;
     }
-    // Reject calendar overflows like 2026-02-30 by verifying round-trip fields.
     struct tm check = {0};
     if (localtime_r(&target, &check) == NULL || check.tm_year != year - 1900 ||
         check.tm_mon != month - 1 || check.tm_mday != day ||

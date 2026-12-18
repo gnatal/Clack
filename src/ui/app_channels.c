@@ -1,11 +1,3 @@
-// Part 16: channels on the client: the channel browser, details (topic,
-// description, rename, visibility, archive, delete), group DMs, guest
-// invites, the personal sidebar layout (SIDEBAR_SYNC) and the buttons of
-// MODAL_CHANNELS. Documents live in app_docs.c.
-//
-// Everything here only asks: the hub authorizes every change and answers
-// with CHANNEL / CHANNEL_REMOVED / ERROR, which is what updates the UI.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,10 +9,6 @@
 
 #define APP_GUEST_INVITE_TTL_MS (7ull * 24u * 60u * 60u * 1000u)
 #define APP_GUEST_INVITE_USES   1u
-
-// ===========================================================================
-// Lifecycle
-// ===========================================================================
 
 ErrCode app_channels_init(AppState *state) {
     state->chan = calloc(1, sizeof(AppChannels));
@@ -52,7 +40,7 @@ void app_channels_shutdown(AppState *state) {
 
 void app_channels_on_disconnected(AppState *state) {
     if (state->chan != NULL) {
-        state->chan->docs.is_sync_in_flight = false;  // Re-asked on the next CHANNEL.
+        state->chan->docs.is_sync_in_flight = false;
         state->chan->is_directory_loading = false;
     }
 }
@@ -80,10 +68,6 @@ static bool app_channels_online(AppState *state) {
     return false;
 }
 
-// ===========================================================================
-// Views
-// ===========================================================================
-
 static void app_channels_open(AppState *state, ChannelView view) {
     if (state->chan == NULL || state->modal == MODAL_SIGN_IN) {
         return;
@@ -103,8 +87,6 @@ static void app_channels_open(AppState *state, ChannelView view) {
     state->needs_redraw = true;
 }
 
-// Topic and description for a #channel; its creator also gets the new
-// name and the delete confirmation. DMs and group DMs have none.
 static uint32_t app_channels_details_fields(const AppState *state) {
     const DirChannel *channel = app_active_channel(state);
     if (channel == NULL || channel->dm_peer_id != 0 || channel->is_group_dm) {
@@ -120,7 +102,7 @@ uint32_t app_channels_field_count(const AppState *state) {
     }
     switch (state->chan->view) {
     case CHV_DETAILS:       return app_channels_details_fields(state);
-    case CHV_BOOKMARK_ADD:  return 2;  // Title, link.
+    case CHV_BOOKMARK_ADD:  return 2;
     case CHV_BROWSER:
     case CHV_NEW_GROUP_DM:
     case CHV_CONVERT:
@@ -153,10 +135,6 @@ static void app_channels_fill_details(AppState *state) {
     (void)input_edit_insert(&state->modal_inputs[1], str_from_cstr(channel->description));
     (void)input_edit_insert(&state->modal_inputs[2], str_from_cstr(channel->name));
 }
-
-// ===========================================================================
-// Channel browser
-// ===========================================================================
 
 static void app_channels_browse(AppState *state) {
     if (app_is_guest(state)) {
@@ -205,14 +183,10 @@ static void app_channels_join(AppState *state, uint32_t index) {
     NetCommand cmd = {0};
     cmd.type = NET_CMD_CHANNEL_JOIN;
     cmd.data.channel_join.channel_id = entry->id;
-    snprintf(state->pending_channel, sizeof(state->pending_channel), "%s", entry->name);  // Opens on CHANNEL.
+    snprintf(state->pending_channel, sizeof(state->pending_channel), "%s", entry->name);
     app_send_command(state, &cmd);
     state->modal = MODAL_NONE;
 }
-
-// ===========================================================================
-// Details: topic, description, rename, visibility, archive, delete
-// ===========================================================================
 
 static void app_channels_update(AppState *state, ProtoChannelUpdateOp op, StrSlice text, ProtoVisibility visibility) {
     const DirChannel *channel = app_active_channel(state);
@@ -265,10 +239,6 @@ static void app_channels_on_removed(AppState *state, const NetEvent *evt) {
     state->needs_redraw = true;
 }
 
-// ===========================================================================
-// Group DMs and conversion
-// ===========================================================================
-
 static void app_channels_group_dm_create(AppState *state) {
     uint64_t ids[PROTO_MAX_GROUP_DM_OTHERS + 1u];
     size_t count = 0;
@@ -293,7 +263,7 @@ static void app_channels_group_dm_create(AppState *state) {
         return;
     }
     if (app_channels_online(state)) {
-        state->pending_group_dm = true;  // Opened when the hub announces it.
+        state->pending_group_dm = true;
         app_send_command(state, &cmd);
         state->modal = MODAL_NONE;
     }
@@ -320,10 +290,6 @@ static void app_channels_convert(AppState *state) {
     state->modal = MODAL_NONE;
 }
 
-// ===========================================================================
-// Guest invites
-// ===========================================================================
-
 static void app_channels_guest_toggle(AppState *state, uint32_t dir_index) {
     AppChannels *chan = state->chan;
     if (dir_index >= state->dir.channel_count) {
@@ -338,7 +304,7 @@ static void app_channels_guest_toggle(AppState *state, uint32_t dir_index) {
         }
     }
     if (chan->guest_kind == PROTO_GUEST_SINGLE) {
-        chan->guest_channel_count = 0;  // Exactly one: a click replaces it.
+        chan->guest_channel_count = 0;
     }
     if (chan->guest_channel_count < PROTO_MAX_GUEST_CHANNELS) {
         chan->guest_channels[chan->guest_channel_count] = id;
@@ -358,23 +324,19 @@ static void app_channels_guest_create(AppState *state) {
         return;
     }
     if (app_channels_online(state)) {
-        app_send_command(state, &cmd);  // INVITE_LINK copies the link (app_workspace.c).
+        app_send_command(state, &cmd);
         app_channels_result(state, false, "Creating the guest invite... the link is copied once it is ready.");
     }
 }
-
-// ===========================================================================
-// Sidebar layout (sealed for ourselves, SIDEBAR_SYNC)
-// ===========================================================================
 
 static void app_channels_push_layout(AppState *state) {
     AppChannels *chan = state->chan;
     chan->layout_version++;
     state->needs_redraw = true;
     if (!state->e2ee.has_identity || state->self_user_id == 0 || state->conn_status != CONN_STATUS_ONLINE) {
-        return;  // Kept locally; the next change after reconnecting carries it.
+        return;
     }
-    static uint8_t plain[SIDEBAR_MAX_PLAIN_BYTES];          // UI thread only.
+    static uint8_t plain[SIDEBAR_MAX_PLAIN_BYTES];
     static uint8_t sealed[PROTO_MAX_SIDEBAR_BLOB_BYTES];
     size_t plain_len = 0;
     size_t sealed_len = 0;
@@ -400,7 +362,7 @@ static void app_channels_on_sidebar_sync(AppState *state, const NetEvent *evt) {
     if (version <= chan->layout_version || !state->e2ee.has_identity || evt->data.sidebar_sync.blob == NULL) {
         return;
     }
-    static uint8_t plain[PROTO_MAX_SIDEBAR_BLOB_BYTES];  // UI thread only.
+    static uint8_t plain[PROTO_MAX_SIDEBAR_BLOB_BYTES];
     size_t len = 0;
     ByteSlice sealed = bytes_make(evt->data.sidebar_sync.blob, evt->data.sidebar_sync.blob_len);
     ErrCode err = doc_sidebar_open(&state->e2ee.identity, state->self_user_id, version, sealed, plain,
@@ -465,7 +427,6 @@ static void app_channels_section_create(AppState *state) {
     app_channels_push_layout(state);
 }
 
-// A sidebar group header click: Starred, a section, Channels or Direct messages.
 static void app_channels_group_toggle(AppState *state, uint32_t encoded) {
     SidebarLayout *layout = &state->chan->layout;
     uint32_t kind = encoded >> 8;
@@ -481,10 +442,6 @@ static void app_channels_group_toggle(AppState *state, uint32_t encoded) {
     }
     app_channels_push_layout(state);
 }
-
-// ===========================================================================
-// Network events
-// ===========================================================================
 
 void app_channels_on_net_event(AppState *state, NetEvent *evt) {
     if (state->chan == NULL) {
@@ -503,10 +460,6 @@ void app_channels_on_net_event(AppState *state, NetEvent *evt) {
     default:                        break;
     }
 }
-
-// ===========================================================================
-// Documents: list, canvas and bookmarks bar edits
-// ===========================================================================
 
 #define APP_CANVAS_AUTOSAVE_MS 1500
 
@@ -533,7 +486,6 @@ static void app_channels_doc_error(AppState *state, ErrCode err) {
     }
 }
 
-// Applies a locally built list op, then sends it (the echo is a no-op).
 static void app_channels_list_commit(AppState *state, const uint8_t *op, size_t len) {
     AppDoc *doc = app_channels_open_doc(state);
     if (doc == NULL || doc->list == NULL) {
@@ -557,7 +509,7 @@ static void app_channels_list_commit(AppState *state, const uint8_t *op, size_t 
 
 static void app_channels_list_add_row(AppState *state) {
     ListTable *list = app_channels_open_list(state);
-    static uint8_t op[LIST_MAX_OP_BYTES];  // UI thread only.
+    static uint8_t op[LIST_MAX_OP_BYTES];
     size_t len = 0;
     CrdtId zero = {0};
     if (list != NULL &&
@@ -605,7 +557,6 @@ static void app_channels_list_cell_open(AppState *state, uint32_t param) {
         return;
     }
     if (list->columns[column].type == LIST_COL_CHECKBOX) {
-        // A checkbox toggles in place: no editor.
         const char *now = list_cell_value(list, list->rows[row].id, list->columns[column].id);
         StrSlice next = (now[0] == '\0') ? str_from_cstr("1") : str_make("", 0);
         static uint8_t op[LIST_MAX_OP_BYTES];
@@ -668,7 +619,6 @@ static void app_channels_list_comment_add(AppState *state) {
     }
 }
 
-// Clicking a header cycles ascending -> descending -> off.
 static void app_channels_list_sort(AppState *state, uint32_t column) {
     ListTable *list = app_channels_open_list(state);
     AppChannels *chan = state->chan;
@@ -700,7 +650,7 @@ static void app_channels_list_filter(AppState *state, uint32_t param) {
 
 static void app_channels_bookmark_send(AppState *state, CrdtId id, StrSlice title, StrSlice url, bool is_deleted) {
     AppDocState *docs = &state->chan->docs;
-    static uint8_t op[BAR_MAX_OP_BYTES];  // UI thread only.
+    static uint8_t op[BAR_MAX_OP_BYTES];
     size_t len = 0;
     if (app_active_is_archived(state)) {
         app_channels_doc_error(state, ERR_ARCHIVED);
@@ -711,7 +661,7 @@ static void app_channels_bookmark_send(AppState *state, CrdtId id, StrSlice titl
         app_channels_result(state, true, "Give it a title and an http(s):// or clack:// link.");
         return;
     }
-    err = app_docs_send(state, 1u, PROTO_DOC_BOOKMARKS, bytes_make(op, len));  // The bar is doc 1.
+    err = app_docs_send(state, 1u, PROTO_DOC_BOOKMARKS, bytes_make(op, len));
     if (err == ERR_OK) {
         err = bar_apply(&docs->bar, bytes_make(op, len));
     }
@@ -805,10 +755,6 @@ static void app_channels_docs_open(AppState *state) {
     state->chan->open_doc = UINT32_MAX;
 }
 
-// ===========================================================================
-// Canvas autosave
-// ===========================================================================
-
 int64_t app_channels_next_deadline_ms(const AppState *state) {
     if (state->chan == NULL || state->chan->canvas_edited_ms == 0) {
         return -1;
@@ -826,10 +772,8 @@ void app_channels_tick(AppState *state, int64_t now_ms) {
     if (doc == NULL || doc->canvas == NULL) {
         return;
     }
-    // Typing makes the editor differ from the document; a pause of
-    // APP_CANVAS_AUTOSAVE_MS after that saves (commit sends only the diff).
     if (chan->canvas_edited_ms == 0) {
-        static char current[INPUT_EDIT_MAX_BYTES + 1];  // UI thread only.
+        static char current[INPUT_EDIT_MAX_BYTES + 1];
         size_t len = 0;
         bool is_same = doc->canvas->visible_bytes == text.len &&
                        canvas_text(doc->canvas, current, sizeof(current), &len) == ERR_OK &&
@@ -843,10 +787,6 @@ void app_channels_tick(AppState *state, int64_t now_ms) {
         app_docs_canvas_commit(state);
     }
 }
-
-// ===========================================================================
-// Dispatch
-// ===========================================================================
 
 static void app_channels_open_details(AppState *state) {
     if (app_active_channel(state) == NULL) {
@@ -1010,7 +950,6 @@ void app_channels_on_action(AppState *state, ChannelAction action, uint32_t para
     }
 }
 
-// Enter in a view's field: its main button.
 void app_channels_submit(AppState *state) {
     if (state->chan == NULL) {
         return;
@@ -1033,7 +972,7 @@ void app_channels_submit(AppState *state) {
     case CHV_BOOKMARK_ADD:  app_channels_bookmark_add(state); break;
     case CHV_DOCS:          break;
     case CHV_NEW_DOC:       app_channels_new_doc(state); break;
-    case CHV_CANVAS:        break;  // Enter is a newline there.
+    case CHV_CANVAS:        break;
     case CHV_LIST:          break;
     case CHV_LIST_COLUMN:   app_channels_list_add_column(state); break;
     case CHV_LIST_CELL:     app_channels_list_cell_save(state); break;

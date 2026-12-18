@@ -8,12 +8,8 @@
 #include "ui/atlas_cache.h"
 
 #define GLYPH_CELL_PX        64
-#define GLYPH_PAD_PX         1   // Transparent border: no bleeding with linear filtering.
+#define GLYPH_PAD_PX         1
 #define GLYPH_PAGE_PX        1024
-// Page 0 layout (1024 x 1024 RGBA32 = 4 MiB GPU texture):
-//   * Top 512 px reserved for shelf-packed ASCII text glyphs across UI fonts.
-//   * Bottom 512 px (8 rows x 16 cols = 128 cells) for color emoji.
-//   * Page 1 (256 overflow cells) is allocated lazily only if needed.
 #define GLYPH_TEXT_REGION_H  512
 #define GLYPH_PAGE0_EMOJI_Y  GLYPH_TEXT_REGION_H
 #define GLYPH_COLS_PER_PAGE  (GLYPH_PAGE_PX / GLYPH_CELL_PX)
@@ -26,11 +22,8 @@
 #define GLYPH_ASCII_LAST     126u
 #define GLYPH_ASCII_COUNT    (GLYPH_ASCII_LAST - GLYPH_ASCII_FIRST + 1u)
 
-// Point size the emoji font is opened at. Apple's font has a 64 px strike;
-// other color fonts are scaled by FreeType to about this height.
 #define GLYPH_RASTER_PT      64.0f
 #define GLYPH_RASTER_BUDGET  24
-// Quads queued before the batch is drawn anyway (bounds vertex scratch memory).
 #define GLYPH_BATCH_QUADS    2048
 
 static const char *const EMOJI_FONT_CANDIDATES[] = {
@@ -50,10 +43,10 @@ typedef enum {
 
 typedef struct {
     BakedGlyphState state;
-    SDL_FRect src;    // Tight pixel rect inside Page 0.
-    float offset_x;   // Offset from pen x to top-left of tight glyph rect.
-    float offset_y;   // Offset from line top y to top-left of tight glyph rect.
-    float advance;    // Pen advance in physical pixels.
+    SDL_FRect src;
+    float offset_x;
+    float offset_y;
+    float advance;
 } BakedGlyph;
 
 typedef struct {
@@ -62,43 +55,34 @@ typedef struct {
     BakedGlyph glyphs[GLYPH_ASCII_COUNT];
 } BakedFont;
 
-// One queued textured quad. Sorted by texture on flush so text glyphs and
-// color emoji on Page 0 collapse into a single SDL_RenderGeometry call.
 typedef struct {
     SDL_Texture *texture;
-    uint32_t seq;  // Queue order: preserved within each texture.
+    uint32_t seq;
     SDL_Vertex verts[4];
 } GlyphQuad;
 
 struct GlyphAtlas {
     SDL_Renderer *renderer;
-    const char *emoji_font_path;  // Static candidate; opened lazily on first emoji.
+    const char *emoji_font_path;
     bool emoji_font_tried;
-    TTF_Font *font;  // NULL until first emoji rasterization (avoids mapping 180 MB on boot).
+    TTF_Font *font;
     SDL_Texture *pages[GLYPH_PAGES];
     AtlasCache *cache;
-    bool *is_blank;  // Per emoji cell: the font has no glyph (draw placeholder).
+    bool *is_blank;
     int raster_left;
 
-    // Shelf packer state for Page 0's top text region [0..GLYPH_TEXT_REGION_H).
     int shelf_x;
     int shelf_y;
     int shelf_h;
     BakedFont fonts[GLYPH_MAX_FONTS];
-    // Part 22: newly baked text glyphs are written into this alpha-only copy
-    // of the text region (GLYPH_PAGE_PX x GLYPH_TEXT_REGION_H, calloc'd on
-    // first use, so only rows in use are ever dirty) and uploaded as one
-    // rectangle per flush. One SDL_UpdateTexture per glyph made the Metal
-    // renderer allocate a staging buffer per glyph once Page 0 was in use
-    // in the frame: ~20 MB of heap after the first frame.
     uint8_t *text_alpha;
     bool has_pending;
-    SDL_Rect pending;  // Bounding box of glyphs baked since the last upload.
+    SDL_Rect pending;
 
-    GlyphQuad *quads;          // GLYPH_BATCH_QUADS, heap.
+    GlyphQuad *quads;
     uint32_t quad_count;
-    SDL_Vertex *draw_verts;    // Scratch for one texture's run of quads.
-    int *draw_indices;         // Fixed 0,1,2,0,2,3 pattern for every quad.
+    SDL_Vertex *draw_verts;
+    int *draw_indices;
     GlyphAtlasStats stats;
 };
 
@@ -218,10 +202,6 @@ GlyphAtlasStats glyph_atlas_stats(const GlyphAtlas *atlas) {
     return stats;
 }
 
-// ===========================================================================
-// Atlas pages & alpha bounds
-// ===========================================================================
-
 static SDL_Texture *glyph_ensure_page(GlyphAtlas *atlas, uint32_t page) {
     if (page >= GLYPH_PAGES) {
         return NULL;
@@ -257,7 +237,6 @@ static SDL_Texture *glyph_cell_page(GlyphAtlas *atlas, uint32_t cell) {
     return glyph_ensure_page(atlas, page);
 }
 
-// Bounding box of the non-transparent pixels.
 static SDL_Rect glyph_alpha_bounds(SDL_Surface *s, Uint8 threshold) {
     int min_x = s->w;
     int min_y = s->h;
@@ -280,10 +259,6 @@ static SDL_Rect glyph_alpha_bounds(SDL_Surface *s, Uint8 threshold) {
     }
     return r;
 }
-
-// ===========================================================================
-// Pre-rasterized ASCII text glyphs (Page 0 shelf)
-// ===========================================================================
 
 static bool glyph_shelf_alloc(GlyphAtlas *atlas, int w, int h, int *out_x, int *out_y) {
     int padded_w = w + 2 * GLYPH_PAD_PX;
@@ -318,9 +293,6 @@ static void glyph_pending_include(GlyphAtlas *atlas, SDL_Rect r) {
     atlas->pending = (SDL_Rect){x0, y0, x1 - x0, y1 - y0};
 }
 
-// Copies the alpha of rgba's `bounds` to (ax, ay) of the text-region mirror
-// and marks the padded rect for the next upload. The shelf packer keeps
-// ax/ay inside the region, padding included.
 static bool glyph_stage_alpha(GlyphAtlas *atlas, const SDL_Surface *rgba, SDL_Rect bounds, int ax, int ay) {
     if (atlas->text_alpha == NULL) {
         atlas->text_alpha = calloc((size_t)GLYPH_PAGE_PX * (size_t)GLYPH_TEXT_REGION_H, 1u);
@@ -344,19 +316,16 @@ static bool glyph_stage_alpha(GlyphAtlas *atlas, const SDL_Surface *rgba, SDL_Re
     return true;
 }
 
-// Uploads every glyph baked since the last call as one rectangle, expanding
-// the alpha mirror to white RGBA (the draw tints it). Runs before the quads
-// that use those glyphs are submitted.
 static void glyph_upload_pending(GlyphAtlas *atlas) {
     if (!atlas->has_pending || atlas->text_alpha == NULL || atlas->pages[0] == NULL) {
         return;
     }
     atlas->has_pending = false;
     SDL_Rect r = atlas->pending;
-    size_t pixels = (size_t)r.w * (size_t)r.h;  // Bounded by the 1024 x 512 region.
+    size_t pixels = (size_t)r.w * (size_t)r.h;
     uint8_t *rgba = malloc(pixels * 4u);
     if (rgba == NULL) {
-        return;  // Glyphs stay blank in the texture; text is still laid out.
+        return;
     }
     for (int y = 0; y < r.h; y++) {
         const uint8_t *src = &atlas->text_alpha[(size_t)(r.y + y) * GLYPH_PAGE_PX + (size_t)r.x];
@@ -474,11 +443,6 @@ bool glyph_atlas_queue_ascii_text(GlyphAtlas *atlas, uint16_t font_id, TTF_Font 
     return true;
 }
 
-// ===========================================================================
-// Emoji rasterizing
-// ===========================================================================
-
-// Renders the cluster and scales it into a cleared cell-sized surface.
 static SDL_Surface *glyph_render_cell(GlyphAtlas *atlas, StrSlice cluster) {
     SDL_Color white = {255, 255, 255, 255};
     SDL_Surface *raw = TTF_RenderText_Blended(atlas->font, cluster.ptr, cluster.len, white);
@@ -505,7 +469,6 @@ static SDL_Surface *glyph_render_cell(GlyphAtlas *atlas, StrSlice cluster) {
     return cell;
 }
 
-// Draws `cluster` into a free cell. Returns false when out of budget/space.
 static bool glyph_rasterize(GlyphAtlas *atlas, StrSlice cluster, uint32_t *out_cell, bool *out_needs_frame) {
     if (atlas->raster_left <= 0) {
         *out_needs_frame = true;
@@ -527,10 +490,6 @@ static bool glyph_rasterize(GlyphAtlas *atlas, StrSlice cluster, uint32_t *out_c
     *out_cell = cell;
     return true;
 }
-
-// ===========================================================================
-// Batching (SDL_RenderGeometry)
-// ===========================================================================
 
 void glyph_atlas_queue_texture_tinted(GlyphAtlas *atlas, SDL_Texture *texture, SDL_FRect src,
                                       SDL_FRect dst, SDL_FColor color) {
@@ -572,7 +531,7 @@ bool glyph_atlas_queue_emoji(GlyphAtlas *atlas, StrSlice cluster, SDL_FRect dst,
         return false;
     }
     if (atlas->is_blank[cell]) {
-        return false;  // The font has no picture for it.
+        return false;
     }
     SDL_Rect r = glyph_cell_rect(cell);
     SDL_FRect src = {(float)r.x, (float)r.y, (float)r.w, (float)r.h};

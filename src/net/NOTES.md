@@ -1,0 +1,1358 @@
+# `src/net/` Notes
+
+Extracted code comments for `src/net/`, anchored by file and nearby symbol.
+
+## `caldav.c`
+- **File overview:** Opt-in CalDAV network sync & XML/ICS response parser (Part 20).
+- `ErrCode caldav_validate_url(StrSlice url, char out_host[256], uint16_t *out_port,` — URL validation (HTTPS only, SSRF-safe)
+- `return ERR_FORBIDDEN;` — CalDAV sync requires HTTPS.
+- `return ERR_FORBIDDEN;` — Never accept embedded credentials in URL.
+- `static bool match_ci_prefix(const char *s, size_t rem, const char *lit) {` — XML <calendar-data> extractor & unescaper
+- `static size_t xml_unescape(StrSlice raw, char *out, size_t cap) {` — Unescapes XML character entities (&lt;, &gt;, &amp;, &quot;, &apos;, &#13;, &#10;) and strips CDATA wrappers into `out`.
+- `const char *lt = memchr(xml.ptr + pos, '<', xml.len - pos);` — Find next '<...calendar-data...>' opening tag (namespace-agnostic).
+- `bool is_open = false;` — Check if tag name ends with "calendar-data" (e.g. C:calendar-data, calendar-data).
+- `size_t body_start = pos;` — Find matching closing '</...calendar-data>'.
+- `#if defined(CLACK_HAVE_OPENSSL)` — Network REPORT sync (TLS 1.3 via OpenSSL)
+- `return ERR_FORBIDDEN;` — SSRF guard: resolved to private/loopback IP.
+
+## `caldav.h`
+- `#define CALDAV_MAX_URL_BYTES      512u` — Opt-in CalDAV network sync & XML/ICS response parser (Part 20).
+- `#define CALDAV_MAX_URL_BYTES      512u` — Security boundaries: - HTTPS only (TLS 1.3 with system root verification via tls_use_system_roots). - Validates URLs against SSRF (blocks loopback, link-local, RFC 1918, and non-HTTPS schemes using the same policy as link unfurling). - Bounds HTTP response bodies to CALDAV_MAX_RESPONSE_BYTES (512 KiB). - Credentials (username / app password) are never logged or persisted in plaintext by this module.
+- `StrSlice url;` — https://host[:port]/path/to/calendar/
+- `StrSlice username;` — Optional HTTP Basic auth user.
+- `StrSlice password;` — Optional HTTP Basic auth password (SECRET: never logged).
+- `ErrCode caldav_validate_url(StrSlice url, char out_host[256], uint16_t *out_port,` — Validates a CalDAV endpoint URL (must be https://, no credentials in URL, no control chars, valid host, port in 1..65535).
+- `ErrCode caldav_parse_multistatus(StrSlice xml, CalendarSchedule *out_sched);` — Parses a CalDAV XML <multistatus> response body (containing one or more <calendar-data> elements with embedded VCALENDAR/VEVENT payloads) and merges all valid events into out_sched (sorted chronologically).
+- `ErrCode caldav_sync(const CaldavConfig *cfg, CalendarSchedule *out_sched);` — Performs a bounded HTTPS CalDAV REPORT (calendar-query) request against cfg->url and populates out_sched. Returns ERR_UNAVAILABLE if built without OpenSSL, or ERR_FORBIDDEN if the URL fails SSRF validation.
+
+## `call_wire.h`
+- `#define CALL_UDP_RELAY_MAGIC      0xC8u` — UDP datagram framing for Part 6 voice & video calls.
+- `#define CALL_UDP_RELAY_MAGIC      0xC8u` — Two outer UDP message types travel between client and hub: 1. Relay envelope (magic 0xC8): [u8 0xC8][u8 relay_token[16]][opaque encrypted MediaCrypto datagram...] A 17-byte packet (no payload) registers/refreshes the sender's NAT address with the hub relay. Any larger packet is forwarded verbatim to the peer leg with the peer's relay_token swapped in. The hub NEVER holds call keys and NEVER sees plaintext media. 2. STUN-lite reflexive address probe (magic 0xC9): Client -> Hub: [u8 0xC9][u8 txn_id[12]] Hub -> Client: [u8 0xCA][u8 txn_id[12]][u32 observed_ip_be][u16 observed_port_be]
+- `#define CALL_UDP_RELAY_MAGIC      0xC8u` — Direct P2P datagrams carry the MediaCrypto packet directly (magic 0xC6, defined in crypto/media_crypto.h), with no relay envelope.
+- `#define CALL_UDP_RELAY_MAGIC      0xC8u` — Inside the decrypted MediaCrypto payload: Common header (5 bytes): [u8 kind][u32 timestamp_ms (BE)] Followed by kind-specific body: CALL_MEDIA_AUDIO (1): [u32 audio_seq (BE)][opus_bytes...] CALL_MEDIA_VIDEO_FRAG (2): [u32 frame_id][u16 frag_idx][u16 frag_count][u16 width][u16 height][u8 is_keyframe][bytes...] CALL_MEDIA_PING (3): [u64 sent_ms (BE)][u16 rx_loss_permille][u16 rx_jitter_ms] CALL_MEDIA_PONG (4): [u64 echo_ms (BE)][u16 rx_loss_permille][u16 rx_jitter_ms] CALL_MEDIA_KEYFRAME_REQ (5): (no extra body)
+- `typedef enum {` — Inner (encrypted) media payload kinds.
+- `CALL_MEDIA_ANNOTATE     = 6,` — Part 19: ephemeral screen-share annotation vector.
+- `#define CALL_WIRE_ANNOTATE CALL_MEDIA_ANNOTATE` — Part 19 alias matching roadmap terminology.
+- `#define CALL_MEDIA_HDR_BYTES       5u` — kind(1) + timestamp_ms(4)
+- `#define CALL_MEDIA_AUDIO_HDR_BYTES (CALL_MEDIA_HDR_BYTES + 4u)` — + audio_seq(4)
+- `#define CALL_MEDIA_VIDEO_HDR_BYTES (CALL_MEDIA_HDR_BYTES + 13u)` — + frame_id(4)+idx(2)+cnt(2)+w(2)+h(2)+kf(1)
+- `#define CALL_MEDIA_PING_BYTES      (CALL_MEDIA_HDR_BYTES + 12u)` — + sent_ms(8)+loss(2)+jitter(2)
+- `#define CALL_VIDEO_MAX_FRAGS       64u` — Max ~70 KB per video frame.
+
+## `fed.c`
+- **File overview:** Part 16: signed hub-to-hub envelopes (see fed.h).
+- `static bool fed_hello_is_valid(StrSlice label, StrSlice channel_name) {` — Bodies
+- `static bool fed_body_is_valid(const FedEnvelope *env) {` — True when the body fields are in range: what seal refuses and open rejects.
+- `ErrCode fed_envelope_seal(const FedEnvelope *env, const uint8_t secret[AUTH_IDENTITY_SECRET_B...` — Envelope
+- `cap = PROTO_MAX_FED_BYTES;` — Never produce what PACKET_FED cannot carry.
+- `writer_u16(&w, 0);` — Patched below.
+- `static bool fed_parse_frame(ByteSlice wire, FedFrame *frame) {` — Framing only: fixed header, exact body length, signature at the end.
+- `if (!crypto_bytes_equal(frame.env.from_hub, expected_from, FED_HUB_KEY_BYTES) ||` — Who signed it is checked before anything else is believed.
+- `return ERR_CRYPTO;` — Meant for another hub: never reflected or relayed.
+
+## `fed.h`
+- **File overview:** Part 16: hub-to-hub federation envelopes (the body of PACKET_FED).
+- `#include <stdbool.h>` — Two hub operators pin each other's hub identity key (Ed25519). Every envelope is signed by the sending hub and names the receiving hub, so it cannot be forged by anyone else, reflected back, or replayed to a third hub. Each direction of a link carries strictly increasing sequence numbers (a replayed envelope is refused) and a send time within FED_MAX_SKEW_MS of the receiver's clock.
+- `#include <stdbool.h>` — Messages stay end-to-end encrypted: hubs relay the members' Sender Key ciphertexts unchanged; they only translate ids. Inside a shared channel everyone binds the channel's crypto_id and the members' global ids.
+- `#include <stdbool.h>` — Wire form, big-endian: u8 version (1), u8 type, u8[32] from hub, u8[32] to hub, u64 seq, i64 sent_at_ms (wall clock), u16 body length, body, u8[64] signature over everything before it (auth_fed_sign). Bodies: HELLO short text peer label (the sender's), name channel name USER u64 global_id, name local user name, u8 has_key, [bundle] MEMBER u64 crypto_id, u64 global_id, u8 is_member MESSAGE u64 crypto_id, u64 sender global_id, u64 relay id, u16 length, E2EE ciphertext (a top-level post) SENDER_KEY u64 crypto_id, u64 sender global_id, u64 recipient global_id, u32 epoch, u16 length, sealed Sender Key
+- `typedef enum {` — Part 20: history scope when sharing a channel that already has history.
+- `FED_HISTORY_NEW_ONLY = 0,` — Only messages posted after federation starts.
+- `FED_HISTORY_SINCE    = 1,` — Messages since history_since_ms (if permitted).
+- `FED_THREAD_REPLY = 6,` — Part 20 (v18): full federation parity.
+- `uint64_t seq;` — > every earlier seq on this link direction.
+- `int64_t sent_at_ms;` — Wall clock.
+- `union {` — Slices point into the wire buffer (open) or the caller's data (seal).
+- `StrSlice label;` — The sender's peer label ([a-z0-9-]).
+- `StrSlice channel_name;` — The primary channel it shares with the receiver.
+- `StrSlice name;` — Local part (a valid user name).
+- `E2eePublicBundle e2ee_key;` — Signature checked by the receiver.
+- `uint64_t relay_id;` — The sending hub's message id (dedup, logs).
+- `ByteSlice ciphertext;` — 1..PROTO_MAX_E2EE_BYTES.
+- `ByteSlice ciphertext;` — 1..PROTO_MAX_SENDER_KEY_BYTES.
+- `uint64_t relay_id;` — The reply's message id on the sending hub.
+- `uint64_t parent_relay_id;` — The thread root's relay/local id.
+- `ByteSlice ciphertext;` — 1..PROTO_MAX_E2EE_BYTES.
+- `uint64_t target_relay_id;` — Originating message id being edited.
+- `ByteSlice ciphertext;` — 1..PROTO_MAX_E2EE_BYTES.
+- `uint64_t target_relay_id;` — Originating message id being deleted.
+- `StrSlice emoji;` — 1..FED_MAX_EMOJI_BYTES valid UTF-8.
+- `uint8_t sha256[32];` — Encrypted blob digest.
+- `uint64_t size_bytes;` — Ciphertext blob size in bytes.
+- `ByteSlice ciphertext;` — 1..PROTO_MAX_E2EE_BYTES.
+- `uint8_t doc_kind;` — ProtoDocKind.
+- `uint64_t seq;` — Document op sequence on sending hub.
+- `ByteSlice ciphertext;` — 1..PROTO_MAX_DOC_OP_BYTES.
+- `uint8_t history_scope;` — FedHistoryScope.
+- `int64_t history_since_ms;` — Meaningful when history_scope == FED_HISTORY_SINCE.
+- `ErrCode fed_envelope_seal(const FedEnvelope *env, const uint8_t secret[AUTH_IDENTITY_SECRET_B...` — Encodes and signs. ERR_INVALID_ARG for an envelope that would not open (bad ids, names, lengths); ERR_BUFFER_TOO_SMALL when out is too small.
+- `ErrCode fed_envelope_open(ByteSlice wire, const uint8_t expected_from[FED_HUB_KEY_BYTES],` — Verifies and decodes, in this order: framing, the sender is expected_from (the pinned key), the signature, the receiver is self, seq > last_seq, the send time is within FED_MAX_SKEW_MS of now, and the body is well-formed. Any failure: ERR_CRYPTO (identity, signature, receiver), ERR_INTEGRITY (replay or clock) or ERR_MALFORMED_PACKET; *out untouched.
+
+## `http_client.c`
+- `static int http_try_connect(const struct addrinfo *ai, uint64_t deadline_ms) {` — Connect
+- `static ErrCode http_connect(const UnfurlParsedUrl *url, bool allow_private, uint64_t deadline...` — Connects straight to a checked sockaddr, never re-resolving the name, so DNS rebinding cannot swap in a private address after the check.
+- `#ifdef CLACK_HAVE_OPENSSL` — I/O
+- `static int http_ssl_retry(HttpConn *c, int rc, uint64_t deadline_ms) {` — 1: retry after waiting, 0: deadline passed, -1: hard error.
+- `return -2;` — Clean TLS close.
+- `static bool http_ci_prefix(const char *s, size_t len, const char *lit) {` — Headers
+- `typedef struct {` — GET
+- `char *head;` — HTTP_MAX_HEADER_BYTES + 1.
+- `size_t header_end;` — Offset just past "\r\n\r\n".
+- `static ErrCode http_read_head(HttpConn *conn, HttpResponse *resp, uint64_t deadline_ms) {` — Reads until the blank line. Bytes past it stay in resp->head.
+- `if (written < 0 || (size_t)written >= sizeof(resp->redirect)) {` — Never follow a cut-short URL: it would point somewhere else.
+- `static ErrCode http_get_once(const UnfurlParsedUrl *url, const HttpGetOptions *opts, HttpSink...` — One request. On a redirect, resp->redirect is set and nothing reaches sink.
+
+## `http_client.h`
+- **File overview:** Small bounded HTTP(S) client shared by link unfurling (Part 12) and the auto-updater (Part 22). Blocking with a hard deadline: call it from a worker thread, never the UI thread.
+- `#include <stdbool.h>` — Every connection is made to a sockaddr that was checked after DNS resolution (no rebinding window). Private, loopback and link-local addresses are refused unless the caller opts in for an admin-configured mirror. TLS verifies the chain against system roots and the host name.
+- `ErrCode http_conn_open(const UnfurlParsedUrl *url, bool allow_private, uint64_t deadline_ms,...` — Connects (and, for https, completes the TLS handshake) before deadline_ms. ERR_FORBIDDEN when the host only resolves to refused addresses.
+- `long http_conn_read(HttpConn *conn, char *buf, size_t cap, uint64_t deadline_ms);` — >0 bytes read, 0 at end of stream, -1 on error or deadline.
+- `bool http_find_header(StrSlice headers, const char *name, char *out, size_t cap);` — Case-insensitive header lookup in a raw header block. Copies at most cap - 1 bytes; false when absent.
+- `int http_parse_status(StrSlice headers);` — "HTTP/1.x NNN ..." -> NNN, or 0.
+- `typedef ErrCode (*HttpSinkFn)(void *ctx, const uint8_t *data, size_t len);` — Streams a GET response body to `sink`. Follows up to max_redirects redirects, revalidating each hop. With require_https, an http:// hop is refused. Uses HTTP/1.0 so the body is never chunked.
+- `uint32_t timeout_ms;` — Whole request, redirects included.
+- `bool allow_private;` — Only for a mirror an admin configured.
+- `const char *accept;` — Accept header value, or NULL.
+- `ErrCode http_get(StrSlice url, const HttpGetOptions *opts, HttpSinkFn sink, void *sink_ctx);` — ERR_TOO_LARGE when the body (or a declared Content-Length) is over the cap, ERR_TIMEOUT, ERR_FORBIDDEN, ERR_IO for HTTP errors.
+
+## `jitter.c`
+- `static int32_t seq_diff(uint32_t a, uint32_t b) {` — Wrap-safe signed comparison for 32-bit sequence numbers.
+- `jb->jitter_est_ms += ((double)delta - jb->jitter_est_ms) / 16.0;` — RFC 3550 §A.8 exponential moving average.
+- `double target = jb->jitter_est_ms * 2.0 + (double)JITTER_FRAME_MS;` — Target delay = 2 * jitter + 1 frame, clamped to [40, 240] ms.
+- `return ERR_OK;` — Arrived after playout already moved past it.
+- `uint32_t keep = jb->target_delay_ms / JITTER_FRAME_MS;` — Huge jump (e.g., long silence or stall): re-anchor playout near seq.
+- `return ERR_OK;` — Duplicate packet.
+- `uint32_t target_frames = (jb->target_delay_ms + JITTER_FRAME_MS - 1u) / JITTER_FRAME_MS;` — Keep latency from drifting upwards after bursts: if queued span exceeds target + 4 frames (80 ms), skip the oldest frame(s) smoothly.
+- `if (jitter_queued_count(jb) == 0) {` — If nothing at or ahead of playout_seq exists, we ran dry -> re-prime after emitting one PLC frame if we just lost the tip, or silence if idle.
+- `jb->playout_seq++;` — Expected frame missing while newer frames are buffered -> PLC!
+- `typedef struct {` — Part 19: Multi-Stream Jitter Pool
+
+## `jitter.h`
+- `#define JITTER_FRAME_MS        20u` — Adaptive jitter buffer for fixed-duration (20 ms) Opus audio frames. Pure C11 with zero per-packet heap allocation: safe to run on a real-time audio/network thread and unit-test headlessly under simulated packet loss and jitter.
+- `#define JITTER_FRAME_MS        20u` — Behaviour under degradation: Reorders out-of-order packets by monotonic audio sequence number. Tracks RFC 3550 interarrival jitter and adapts target playout depth between JITTER_MIN_DELAY_MS (40 ms) and JITTER_MAX_DELAY_MS (240 ms). Emits JITTER_POP_PLC when the next expected frame is missing so the Opus decoder synthesizes smooth Packet Loss Concealment audio. Drops excess queued frames when depth drifts above target + headroom so latency stays bounded even after severe network stalls.
+- `#define JITTER_SLOT_COUNT      32u` — 640 ms ring capacity.
+- `JITTER_POP_EMPTY,` — Still priming / no audio received yet: output silence.
+- `JITTER_POP_FRAME,` — Valid Opus frame copied to out_buf.
+- `JITTER_POP_PLC,` — Expected frame missing: invoke Opus PLC.
+- `uint32_t jitter_ms;` — Smoothed RFC 3550 interarrival jitter (ms).
+- `uint32_t target_delay_ms;` — Current adaptive playout target (ms).
+- `uint32_t buffered_frames;` — Frames currently queued >= playout_seq.
+- `uint32_t loss_permille;` — Recent packet loss in 0..1000 (100 = 10.0%).
+- `bool has_transit;` — RFC 3550 jitter tracking.
+- `uint8_t loss_ring[JITTER_LOSS_WINDOW];` — Sliding loss window: 1 = received, 0 = missing (PLC).
+- `uint64_t packets_received;` — Counters.
+- `ErrCode jitter_push(JitterBuffer *jb, uint32_t seq, uint32_t timestamp_ms,` — Inserts one received Opus frame. `now_ms` is a monotonic clock in ms. Late or duplicate frames are counted and safely ignored.
+- `JitterPopResult jitter_pop(JitterBuffer *jb, uint8_t *out_buf, size_t out_cap, size_t *out_len);` — Pops the next 20 ms playout frame. Call once every 20 ms on the audio clock.
+- `#define MULTI_JITTER_MAX_STREAMS      16u` — Part 19: Multi-Stream Jitter Pool (Group Huddles)
+- `#define MULTI_JITTER_MAX_STREAMS      16u` — Manages up to MULTI_JITTER_MAX_STREAMS independent per-participant jitter buffers plus active-speaker tracking with hold hysteresis.
+
+## `link.c`
+- `#define LINK_RX_RING_BYTES (128u * 1024u)` — Power-of-two ingress ring buffer per connection (128 KiB): holds one max frame plus pipelined frames without memmove.
+- `#define LINK_MAX_READ_PASSES_PLAIN 2` — TLS hands back one record (<= 16 KiB) per read: allow more passes per readiness event so one poll() drains a burst, but stay bounded so a fast sender cannot starve every other connection of the hub.
+- `LINK_AWAIT_HELLO,` — Our HELLO is queued; waiting for the peer's.
+- `LINK_AWAIT_STREAM_HEADER,` — Keys derived; waiting for the peer's stream header.
+- `LINK_SECURE,` — Encrypted packets flow both ways.
+- `TlsConn *tls;` — Optional outer TLS 1.3 layer (Part 13); owned.
+- `const LinkIdentity *identity;` — Hub only; borrowed.
+- `uint8_t rx_wrap[CLACK_MAX_FRAME_SIZE];` — Scratch used only when a single inbound frame straddles the RX ring wrap.
+- `uint8_t plain[CLACK_MAX_FRAME_SIZE];` — Decrypted inbound packet. Decoded slices point here until the next read, so nothing else may write to it.
+- `uint8_t tx_wrap[PROTO_MAX_PACKET_BYTES + CRYPTO_STREAM_ABYTES];` — Scratch used only when an outbound encrypted frame straddles TX ring wrap.
+- `int64_t link_now_ms(void) {` — Socket helpers
+- `ErrCode link_set_nonblocking(int fd) {` — Close-on-exec is set when plat_socket/plat_accept create the socket.
+- `if (!plat_setsockopt_int(fd, IPPROTO_TCP, TCP_NODELAY, 1) && errno != ENOPROTOOPT && errno !=...` — Chat messages are small: disable Nagle's algorithm immediately on every client and server TCP socket to avoid 40-200 ms buffering stalls. (SIGPIPE is suppressed by plat_send / plat_socket.)
+- `static ErrCode link_queue_frame(Link *link, uint8_t opcode, const uint8_t *payload, size_t le...` — Outbound (zero-memmove TX ring buffer)
+- `size_t cipher_cap = encoded_len + CRYPTO_STREAM_ABYTES;` — Check room before encrypting: a secretstream message advances the stream state and cannot be "unsent" if it then fails to fit.
+- `uint8_t *span = NULL;` — Fast path: if a contiguous writable span holds header + ciphertext, encrypt directly into the TX ring buffer without touching tx_wrap.
+- `ErrCode err = crypto_session_encrypt(link->crypto, bytes_make(encoded, encoded_len),` — Wrap path: encrypt into scratch, then split-copy into the ring buffer.
+- `if (packet->type == PACKET_AUTH) {` — An AUTH holds a password or a token: leave no plaintext copy behind.
+- `static ErrCode link_flush_tls(Link *link) {` — TLS path: one span at a time (OpenSSL takes a single buffer).
+- `return err;` — Waiting for the peer, or a handshake failure.
+- `break;` — Would block.
+- `n = plat_send2(link->fd, p1, l1, p2, l2);` — Scatter-gather flushes a wrapped TX ring in one syscall.
+- `break;` — Kernel send buffer is full for now.
+- `static ErrCode link_check_peer_identity(Link *link, const ProtoHello *hello) {` — Inbound frame handling (one function per handshake stage)
+- `static ErrCode link_check_peer_identity(Link *link, const ProtoHello *hello) {` — A client accepts only a hub hello whose key-exchange key is signed by the identity it carries. Whether that identity is the expected one is decided later, in on_secured (the pin lives with the transport).
+- `return ERR_OK;` — Hubs do not authenticate clients here: AUTH does.
+- `err = ERR_MALFORMED_PACKET;` — Outer routing opcode must match authenticated packet.
+- `if (plain_len > 0 && link->plain[0] == (uint8_t)PACKET_AUTH) {` — An AUTH holds a password or a token: the handler copied what it needs, so scrub the plaintext (and the decoded copy) now.
+- `static ErrCode link_process_rx(Link *link, const LinkHandlers *handlers) {` — Extracts and handles every complete frame currently in the RX ring buffer.
+- `static ErrCode link_io_recv(Link *link, uint8_t *dst, size_t room, size_t *out_n) {` — ERR_OK with *out_n == 0: would block. ERR_PEER_CLOSED on EOF.
+- `for (int pass = 0; pass < max_passes; pass++) {` — Read directly into contiguous spans of the RX ring buffer (handles the wrap boundary without memmove).
+- `break;` — Would block.
+- `static ErrCode link_queue_hello(Link *link) {` — Lifecycle and accessors
+- `link->fd = -1;` — The caller keeps the fd on failure.
+- `return tls_conn_wants_write(link->tls);` — Only an explicit WANT_WRITE: an unfinished handshake that waits for the peer must not ask for POLLOUT (a writable socket would spin).
+- `tls_conn_destroy(&l->tls);` — Before the fd it wraps is closed.
+
+## `link.h`
+- `#define LINK_MAX_WIRE_PACKET_BYTES \` — One encrypted, framed connection over a connected, non-blocking TCP socket. Shared by the client transport and the hub server, so both ends run the exact same handshake, framing and validation code.
+- `#define LINK_MAX_WIRE_PACKET_BYTES \` — Not thread-safe: a Link belongs to the single thread that polls its socket.
+- `#define LINK_MAX_WIRE_PACKET_BYTES \` — Memory: the receive buffer is fixed at one maximum frame (a peer cannot make us allocate by lying about lengths). The transmit buffer size is chosen by the owner; link_send_packet fails with ERR_BUFFER_TOO_SMALL when it is full, and the owner decides what back-pressure means.
+- `#define LINK_MAX_WIRE_PACKET_BYTES \` — Worst-case bytes one encrypted packet occupies in the transmit buffer.
+- `typedef struct {` — The hub's long-term signing key (Part 5). The hub signs its ephemeral key-exchange key with it in every hello; clients verify that signature before the handshake goes on, and pin the key (see transport.c).
+- `uint8_t secret_key[AUTH_IDENTITY_SECRET_BYTES];` — SECRET.
+- `typedef struct {` — What the handshake established about the peer.
+- `bool has_identity;` — Set on client links: the hub's identity, already proven by signature.
+- `ErrCode (*on_secured)(void *ctx, const LinkPeer *peer);` — Handshake finished; packets may be sent from here on. A non-OK return closes the link with that reason (e.g. the identity is not the pinned one).
+- `ErrCode (*on_packet)(void *ctx, const Packet *packet);` — One decoded packet. Slices inside are only valid during the call. A non-OK return closes the link with that reason.
+- `ErrCode link_create(int fd, CryptoRole role, ProtoDirection inbound, const LinkIdentity *iden...` — Takes ownership of fd (closed by link_destroy). `inbound` is the direction of packets this end receives. Queues our HELLO immediately.
+- `ErrCode link_create(int fd, CryptoRole role, ProtoDirection inbound, const LinkIdentity *iden...` — The hub passes its identity (borrowed: it must outlive the link) and its hello is signed. Clients pass NULL and then require a valid signed hello.
+- `ErrCode link_attach_tls(Link *link, TlsConn **tls);` — Part 13: runs the link over TLS 1.3 (the Clack handshake then happens inside it). Call right after link_create, before any read or flush. Takes ownership of *tls (destroyed with the link) and sets it to NULL.
+- `bool link_has_buffered_rx(const Link *link);` — TLS already decrypted bytes the socket will not signal again: read now.
+- `bool link_wants_write(const Link *link);` — TLS needs the socket writable to make progress even with no queued data.
+- `bool link_handshake_expired(const Link *link, int64_t now_ms);` — True while the handshake is unfinished past its deadline.
+- `ErrCode link_read(Link *link, const LinkHandlers *handlers);` — Reads what the socket has and dispatches every complete frame. Returns ERR_PEER_CLOSED on EOF, or the first protocol/handler error.
+- `ErrCode link_flush(Link *link);` — Writes as much buffered data as the socket accepts.
+- `ErrCode link_send_packet(Link *link, const Packet *packet);` — Encrypts and queues one packet. Requires a secure link.
+- `ErrCode link_send_raw_frame(Link *link, const ProtoFrameHeader *hdr, ByteSlice encoded_payload);` — Zero-copy fan-out / mmap scrollback fast path (Part 8): encrypts and queues an already-encoded packet payload directly into the TX ring buffer without re-encoding or heap allocation. `hdr` supplies opcode, flags, channel_id, and message_id; payload_len is filled with the encrypted wire length.
+- `uint8_t link_last_rx_flags(const Link *link);` — Outer ProtoFrameFlags of the frame currently being dispatched to on_packet.
+- `ErrCode link_configure_socket(int fd);` — Shared socket helpers (non-blocking + close-on-exec, no SIGPIPE, no Nagle).
+- `int64_t link_now_ms(void);` — Monotonic clock.
+
+## `protocol.c`
+- `static void be_put_u16(uint8_t *out, uint16_t value) {` — --- Big-endian helpers -----------------------------------------------------
+- `static bool proto_is_ascii_alnum(char c) {` — --- Validation -------------------------------------------------------------
+- `return !str_equals(name, str_from_cstr("here")) && !str_equals(name, str_from_cstr("channel")...` — @here, @channel and @everyone are broadcast mentions, never groups.
+- `ErrCode proto_frame_encode_header(const ProtoFrameHeader *hdr,` — --- Frames (24-byte fixed little-endian binary header, Part 7) -------------
+- `uint32_t declared = clack_read_u32_le(&in_header[0]);` — Decode using explicit byte readers (never cast raw bytes to a struct).
+- `ProtoFrameHeader hdr = {0};` — Validate payload_len <= CLACK_MAX_FRAME_SIZE before adding header size, so malicious lengths can never wrap size_t arithmetic.
+- `return err;` — Invalid header: never advance ring-buffer read pointer.
+- `size_t total = PROTO_FRAME_HEADER_BYTES + (size_t)hdr.payload_len;` — Safe addition: hdr.payload_len <= CLACK_MAX_FRAME_SIZE (65536).
+- `hdr.channel_id = packet->data.typing.channel_id;` — Ephemeral: relays must never persist it (v13).
+- `ErrCode proto_hello_encode(const ProtoHello *hello, uint8_t *out, size_t out_cap, size_t *out...` — --- Handshake --------------------------------------------------------------
+- `if (payload.len < PROTO_HELLO_BYTES || memcmp(payload.ptr, PROTO_MAGIC, sizeof(PROTO_MAGIC))...` — Check the magic and version first, so an old peer gets a clear "unsupported version" even though its hello has another length.
+- `static uint8_t *writer_claim(Writer *w, size_t count) {` — --- Packets: writer --------------------------------------------------------
+- `void writer_name(Writer *w, StrSlice name) {` — Names are length-prefixed with one byte (callers validated len <= 32).
+- `void writer_short_text(Writer *w, StrSlice text) {` — Short text (profile fields, passwords): u8 length; the caller validated it.
+- `static void writer_text(Writer *w, StrSlice text) {` — Text whose length the caller validated (<= PROTO_MAX_TEXT_BYTES); may be empty.
+- `static void writer_chunk(Writer *w, ByteSlice data) {` — Chunk payload whose length the caller validated (1..PROTO_BLOB_CHUNK_BYTES).
+- `static bool proto_chunk_is_valid(ByteSlice data, uint64_t offset, uint64_t total) {` — --- Packets: encoding ------------------------------------------------------
+- `return true;` — GET, PUT_DONE: a digest is always well-formed.
+- `static bool proto_channel_is_encodable(const Packet *p) {` — A named channel carries a valid name; a DM carries its two users, lower id first (one canonical form, so the same pair always encodes alike).
+- `static bool proto_membership_packet_is_encodable(const Packet *p) {` — Part 10 membership and Sender Key packets.
+- `static bool proto_workspace_packet_is_encodable(const Packet *p) {` — Part 13 (v12) workspace and invite packets.
+- `static bool proto_productivity_packet_is_encodable(const Packet *p) {` — Part 14A/B (v13) productivity packets. TYPING, READ_CURSOR, and BOOKMARK_SYNC travel both ways.
+- `static bool proto_packet_is_encodable(const Packet *p) {` — Checks the semantic rules (valid names, non-zero ids, text bounds) before anything is written, so we never emit a packet our own decoder would reject.
+- `static void proto_write_blob_body(Writer *w, const Packet *p) {` — Blob packets, split out to keep proto_write_body short.
+- `static void proto_write_emoji_body(Writer *w, const Packet *p) {` — Reactions and emotes, split out to keep proto_write_body short.
+- `writer_u8(w, p->data.emote.is_deleted ? 1u : 0u);` — v19.
+- `break;` — SIGN_OUT has no body.
+- `static void proto_write_channel(Writer *w, const Packet *p) {` — CHANNEL: id, kind, then the name (named) or the two user ids (DM).
+- `proto_v15_write_channel_tail(w, p);` — GROUP_DM: the tail alone.
+- `break;` — INVITE_LINK_LIST has no body.
+- `break;` — Empty body.
+- `writer_u8(w, (uint8_t)p->data.user.role);` — v19.
+- `bool reader_bool(Reader *r, bool *out) {` — --- Packets: decoding ------------------------------------------------------
+- `return false;` — Only 0 and 1 are legal: no "truthy" garbage.
+- `static ErrCode reader_text(Reader *r, StrSlice *out) {` — Text: u16 length, then bytes. UTF-8 failures are reported distinctly.
+- `static ErrCode reader_caption(Reader *r, StrSlice *out) {` — Caption text: like reader_text but the empty string is allowed.
+- `static bool reader_attachment(Reader *r, Attachment *out) {` — Every field is range-checked here; the name must be a safe display name.
+- `static bool reader_chunk(Reader *r, ByteSlice *out) {` — Chunk payload: u16 length (1..PROTO_BLOB_CHUNK_BYTES), then bytes.
+- `if (type == (uint8_t)PACKET_TYPING || type == (uint8_t)PACKET_READ_CURSOR ||` — v13: TYPING, READ_CURSOR and BOOKMARK_SYNC are valid in both directions (v14 adds the account packets, v15 SIDEBAR_SYNC and DOC_OP, v17 HUDDLE_STATE/KEY).
+- `bool reader_short_text(Reader *r, size_t max_len, StrSlice *out) {` — Short text: u8 length (<= max_len, may be 0), then bytes. Validation of the content is the caller's (each field has its own rules).
+- `static bool reader_bio(Reader *r, StrSlice *out) {` — Bio: u16 length (<= PROFILE_MAX_BIO_BYTES, may be 0), then bytes.
+- `if (!reader_bool(r, &p->data.auth.has_invite)) {` — v12: an optional invite code, validated before it is copied anywhere.
+- `bool is_password_method = method == (uint8_t)PROTO_AUTH_LOGIN || method == (uint8_t)PROTO_AUT...` — Passwords only open chat connections: data links reuse the token.
+- `static bool reader_sender_key_body(Reader *r, uint32_t *out_epoch, ByteSlice *out_ct) {` — epoch (non-zero u32) + u16 length + 1..PROTO_MAX_SENDER_KEY_BYTES bytes.
+- `ok = true;` — No body.
+- `ok = true;` — No body.
+- `static bool reader_workspace_info(Reader *r, Packet *p) {` — v12: every field is bounded and validated before the slice is kept.
+- `return (p->data.message.text.len > 0) ? ERR_OK : ERR_MALFORMED_PACKET;` — A message is text, an attachment, or both: never empty.
+- `static bool reader_user(Reader *r, Packet *p) {` — v14: presence (never above DND) and flags (only known bits).
+- `p->data.user.role = (ProtoRole)role;` — v19.
+- `return true;` — No name and no ids: its members arrive as MEMBER packets.
+- `return reader_id(r, &ids[0]) && reader_id(r, &ids[1]) && ids[0] <= ids[1];` — Canonical order only: a hub that sends (b, a) is not speaking v6.
+- `bool reader_time_ms(Reader *r, int64_t *out) {` — Hub timestamps are non-negative i64 carried as u64.
+- `static bool reader_productivity_to_client(Reader *r, Packet *p) {` — v13 server->client pins, typing and read cursors.
+- `if (!reader_is_done(&reader)) {` — Trailing garbage means the peer and we disagree on the layout.
+
+## `protocol.h`
+- `#define PROTO_VERSION              19u` — Wire protocol v19 (Part 21) adds workspace roles (USER), channel posting policies and managers (CHANNEL), emote deletion (EMOTE), the hub-signed compliance policy and SSO descriptor (WORKSPACE_INFO), OIDC sign-in (AUTH method SSO), the Admin Console (PACKET_ADMIN and its ADMIN_* answers), message reports and moderation notices (documentation/protocol_v19.md). Wire protocol v18 (Part 20) extends PACKET_FED envelopes to carry threads, edits/deletes, reactions, encrypted attachment references, channel documents, multi-channel sync with history scope, and immediate remote identity-key rotation notices, and extends Bookmarks Bar DOC_OP items with folders and file/canvas targets (documentation/protocol_v18.md). Wire protocol v17 (Part 19) adds Group Huddles (drop-in channel/group-DM rooms with SFU-style encrypted media relay, pairwise X25519 group media key distribution and rotation, huddle threads, screen-share track flag, and recording disclosure) (documentation/protocol_v17.md). Wire protocol v16 (Part 18) adds multi-attachment E2EE messages (1..10 attachments + caption), resumable blob uploads (resume_offset + quota reporting on BLOB_PUT / BLOB_PUT_READY), and paginated full-history backfill (PACKET_BACKFILL_ALL / PACKET_BACKFILL_DONE) for local FTS5 indexing (documentation/protocol_v16.md). Wire protocol v15 (Part 16) adds public/private channels and their lifecycle (topic, description, rename, archive, delete), the channel browser and self-join, group DMs, guest accounts, an encrypted personal sidebar layout and E2EE channel documents (Canvases, Lists and the Bookmarks bar) (documentation/protocol_v15.md). Wire protocol v14 (Part 15) adds presence (away / do not disturb), rich profiles, user groups, password change, account deletion, TOTP 2FA, encrypted key backup and device linking (documentation/protocol_v14.md). Wire protocol v13 (Part 14A) adds channel pins, ephemeral typing indicators and read cursors (documentation/protocol_v13.md). Wire protocol v12 (Part 13) adds workspace metadata, invite links and an invite code on REGISTER (documentation/protocol_v12.md). It builds on wire protocol v8 (Part 7 / wire protocol v2): extends v7 with packed 24-byte fixed binary frame headers (payload_len, opcode, flags, channel_id, message_id) read directly from socket ring buffers, plus optimistic send client_nonce and asynchronous PACKET_MESSAGE_ACK reconciliation (see documentation/wire_protocol_v2.md). Every function here is pure: no sockets, no allocation, no globals. Frame headers are little-endian via explicit alignment-safe readers; packet bodies preserve big-endian encoding.
+- `#define PROTO_MAX_CHANNEL_MANAGERS    16u` — Part 21 (v19): administration, moderation, compliance and SSO.
+- `#define PROTO_POLICY_DOMAIN           "clack-workspace-policy-v1"` — What the hub signs about its compliance mode (see proto_policy_signed_bytes).
+- `#define PROTO_MAX_SENDER_KEY_BYTES 512u` — Part 10: one pairwise-sealed Sender Key distribution (SKDM) ciphertext.
+- `#define CLACK_MAX_FRAME_SIZE       65536u` — Hard cap checked BEFORE advancing ring-buffer read pointers or buffering payload bytes (CLAUDE.md §1, Part 7 Security Risks).
+- `#define PROTO_OP_HELLO             0x00u` — Handshake frame opcodes (outside the PacketType ranges 0x01..0x62).
+- `typedef enum {` — Bit flags carried in ProtoFrameHeader.flags (wire protocol v2).
+- `typedef struct {` — Packed 24-byte fixed binary frame header decoded with explicit byte readers: [0..3] uint32_t payload_len (1..CLACK_MAX_FRAME_SIZE) [4] uint8_t opcode (PacketType or handshake opcode) [5] uint8_t flags (ProtoFrameFlags bitmask) [6..7] uint16_t reserved (must be 0) [8..15] uint64_t channel_id (routing channel id, or 0) [16..23] uint64_t message_id (server message id or client_nonce, or 0)
+- `#define PROTO_MAX_WORKSPACE_NAME_BYTES 64u` — Workspace metadata and invites (v12).
+- `#define PROTO_INVITE_CODE_CHARS    RESET_CODE_CHARS` — Invite codes share the reset-code alphabet and length (100 random bits).
+- `#define PROTO_MAX_SCHEDULED_AHEAD_MS  (366ll * 24ll * 60ll * 60ll * 1000ll)` — Scheduled messages & personal bookmark/reminder sync (v13, Part 14B).
+- `#define PROTO_MAX_GROUP_MEMBERS       256u` — Part 15 (v14): user groups, TOTP, key backup and device linking.
+- `#define PROTO_TOTP_SECRET_BYTES       20u` — RFC 4226 recommends 160 bits.
+- `#define PROTO_TOTP_RECOVERY_CODES     8u` — Each RESET_CODE_CHARS symbols (100 bits).
+- `#define PROTO_TOTP_MAX_CODE           99999999u` — At most 8 digits.
+- `#define PROTO_MAX_TOPIC_BYTES         250u` — Part 16 (v15): channel metadata, group DMs, guests, sidebar and documents.
+- `#define PROTO_MIN_GROUP_DM_OTHERS     2u` — A group DM has 3..9 people,
+- `#define PROTO_MAX_GROUP_DM_OTHERS     8u` — the opener included.
+- `#define PROTO_MAX_FED_BYTES           20000u` — One signed envelope (an E2EE message + headers).
+- `#define PROTO_MAX_PEER_LABEL_BYTES    15u` — Federated (remote) user names are "name@peer": the local part is a user name, the peer label 1..15 bytes of [a-z0-9-], 32 bytes in all.
+- `#define PROTO_MAX_NAME_BYTES       32u` — User names and channel names share this cap.
+- `#define PROTO_TOKEN_BYTES          73u` — A signed session token (see crypto/auth.h; the layout is opaque here).
+- `#define PROTO_LEGACY_TOKEN_BYTES   32u` — The random token pre-v5 hubs issued: only used to claim such an account.
+- `#define PROTO_HELLO_BYTES          (4u + 1u + PROTO_KEY_BYTES)` — Client hello: magic + version + key-exchange key.
+- `#define PROTO_HUB_HELLO_BYTES      (PROTO_HELLO_BYTES + PROTO_IDENTITY_BYTES + PROTO_SIGNATUR...` — Hub hello: the same, then its identity key and a signature over the key-exchange key, proving the hub holds the identity's secret key.
+- `#define PROTO_BLOB_CHUNK_BYTES     32768u` — Payload bytes per BLOB_CHUNK / BLOB_DATA packet. Small enough that one encrypted packet stays far below the frame cap.
+- `#define PROTO_ATTACHMENT_MAX_BYTES (PROTO_SHA256_BYTES + 8u + 1u + 2u + 2u + 4u + 1u + ATTACH...` — Attachment on the wire: sha + size + kind + width + height + duration + name.
+- `#define PROTO_MAX_BLOB_DATA_BYTES  (1u + PROTO_SHA256_BYTES + 8u + 8u + 2u + PROTO_BLOB_CHUNK...` — BLOB_DATA: type + sha + total + offset + len + data. The largest packet.
+- `typedef enum {` — Which side may send a packet. Decoders are told which direction they are reading, so a client cannot send server-only packets and vice versa.
+- `PACKET_AUTH            = 0x01,` — Client -> server
+- `PACKET_AUTH            = 0x01,` — First packet: token, password, or new account.
+- `PACKET_INVITE          = 0x03,` — Add a user (by name) to a channel.
+- `PACKET_SYNC            = 0x05,` — Ask for channel messages after an id.
+- `PACKET_SEND_ATTACHMENT = 0x06,` — Post a blob you uploaded (chat connection).
+- `PACKET_BLOB_PUT        = 0x07,` — Start an upload (data connection).
+- `PACKET_BLOB_CHUNK      = 0x08,` — Next piece of the upload (data connection).
+- `PACKET_BLOB_GET        = 0x09,` — Download a blob (data connection).
+- `PACKET_REACT           = 0x0A,` — Add or remove your reaction to a message.
+- `PACKET_EMOTE_ADD       = 0x0B,` — Register an uploaded image as a :name: emote.
+- `PACKET_SET_PROFILE     = 0x0C,` — Replace your display name, status and bio.
+- `PACKET_SET_AVATAR      = 0x0D,` — Use an uploaded image as your avatar (or none).
+- `PACKET_SIGN_OUT        = 0x0E,` — Revoke this connection's session token.
+- `PACKET_OPEN_DM         = 0x0F,` — Open (or create) the direct messages with a user.
+- `PACKET_CALL_START      = 0x10,` — Start a voice/video call in a channel or DM (v7).
+- `PACKET_CALL_ACCEPT     = 0x11,` — Accept an incoming ringing call (v7).
+- `PACKET_CALL_HANGUP     = 0x12,` — End or decline a call (v7).
+- `PACKET_CALL_MEDIA_STATE = 0x13,` — Report mute/video/speaking state to peer (v7).
+- `PACKET_PUBLISH_IDENTITY = 0x14,` — Publish user's signed Ed25519+X25519 public bundle (v9).
+- `PACKET_SEND_E2EE        = 0x15,` — Send opaque E2EE ciphertext frame (v9).
+- `PACKET_LEAVE_CHANNEL    = 0x16,` — Leave a named channel (v10).
+- `PACKET_KICK             = 0x17,` — Remove a member from a channel you created (v10).
+- `PACKET_SEND_SENDER_KEY  = 0x18,` — Relay a pairwise-sealed Sender Key to one member (v10).
+- `PACKET_INVITE_LINK_CREATE = 0x19,` — Create a workspace invite code (v12).
+- `PACKET_INVITE_LINK_REVOKE = 0x1A,` — Revoke an invite you created (v12).
+- `PACKET_INVITE_LINK_LIST   = 0x1B,` — List the invites you created (v12).
+- `PACKET_PIN_SET            = 0x1C,` — Pin or unpin a message in a channel (v13).
+- `PACKET_TYPING             = 0x1D,` — TYPING and READ_CURSOR travel both ways (v13): the server->client form adds the user it is about. TYPING always carries PROTO_FLAG_EPHEMERAL.
+- `PACKET_TYPING             = 0x1D,` — Someone is typing in a channel (v13).
+- `PACKET_READ_CURSOR        = 0x1E,` — Read watermark of a (user, channel) (v13).
+- `PACKET_SCHEDULED_CREATE   = 0x1F,` — Queue an E2EE frame for future delivery (v13, Part 14B).
+- `PACKET_SCHEDULED_CANCEL   = 0x20,` — Cancel a pending scheduled message (v13, Part 14B).
+- `PACKET_SCHEDULED_LIST     = 0x21,` — List your pending scheduled messages (v13, Part 14B).
+- `PACKET_BOOKMARK_SYNC      = 0x22,` — Bidirectional encrypted personal Later/Reminders blob (v13, Part 14B).
+- `PACKET_SET_PRESENCE       = 0x23,` — Part 15 (v14). Every one from CHANGE_PASSWORD on travels both ways: the server->client form is the answer (or, for TOTP_VERIFY, the challenge, and for DEVICE_LINK the relay).
+- `PACKET_SET_PRESENCE       = 0x23,` — Manual away / active / do-not-disturb.
+- `PACKET_USER_GROUP_SET     = 0x24,` — Create, replace or delete an @group.
+- `PACKET_CHANGE_PASSWORD    = 0x25,` — Old + new password; answered with a new token.
+- `PACKET_DELETE_ACCOUNT     = 0x26,` — Deactivate your account (password re-entry).
+- `PACKET_TOTP               = 0x27,` — Enroll, confirm or disable TOTP two-factor auth.
+- `PACKET_TOTP_VERIFY        = 0x28,` — Second factor during sign-in (before WELCOME).
+- `PACKET_KEY_BACKUP         = 0x29,` — Store / fetch / delete the sealed identity backup.
+- `PACKET_DEVICE_LINK        = 0x2A,` — SAS device pairing, relayed between your devices.
+- `PACKET_CHANNEL_LIST_PUBLIC = 0x2B,` — Part 16 (v15).
+- `PACKET_CHANNEL_LIST_PUBLIC = 0x2B,` — Ask for the public channel directory.
+- `PACKET_CHANNEL_JOIN        = 0x2C,` — Join a public channel yourself.
+- `PACKET_CHANNEL_UPDATE      = 0x2D,` — Rename, topic, description, visibility, archive, delete.
+- `PACKET_OPEN_GROUP_DM       = 0x2E,` — Open (or create) a DM with 2..8 other people.
+- `PACKET_CONVERT_GROUP_DM    = 0x2F,` — Turn a group DM into a private channel.
+- `PACKET_GUEST_INVITE_CREATE = 0x30,` — An invite that creates a guest account.
+- `PACKET_DOC_SYNC            = 0x31,` — Ask for a channel's document ops after a seq.
+- `PACKET_SIDEBAR_SYNC        = 0x32,` — SIDEBAR_SYNC and DOC_OP travel both ways: the server->client form adds what the hub stamped (version time; seq, author, time, epoch).
+- `PACKET_SIDEBAR_SYNC        = 0x32,` — Encrypted personal sidebar layout.
+- `PACKET_DOC_OP              = 0x33,` — One encrypted Canvas / List / Bookmarks / key-share op.
+- `PACKET_FED                 = 0x34,` — Hub to hub only (both ways on a federation link): one signed FED_* envelope (net/fed.h). Clients never send it; a hub refuses it from them.
+- `PACKET_BACKFILL_ALL        = 0x35,` — Part 18 (v16).
+- `PACKET_BACKFILL_ALL        = 0x35,` — Paginated full-history fetch across all joined channels.
+- `PACKET_HUDDLE_START        = 0x36,` — Part 19 (v17): Group Huddles (HUDDLE_STATE and HUDDLE_KEY are bidirectional).
+- `PACKET_HUDDLE_START        = 0x36,` — Start (or join) a channel/group-DM huddle.
+- `PACKET_HUDDLE_JOIN         = 0x37,` — Join an active huddle by id.
+- `PACKET_HUDDLE_LEAVE        = 0x38,` — Leave an active huddle.
+- `PACKET_HUDDLE_STATE        = 0x39,` — Participant mute/video/speaking/screen/recording state.
+- `PACKET_HUDDLE_KEY          = 0x3A,` — Pairwise-sealed Group Media Key relay.
+- `PACKET_ADMIN               = 0x3B,` — Part 21 (v19): every ADMIN op is authorized on the hub from the session's role; the client's view of its own role is never trusted.
+- `PACKET_ADMIN               = 0x3B,` — One Admin Console request (ProtoAdminOp).
+- `PACKET_REPORT_MESSAGE      = 0x3C,` — Flag a message for the workspace admins.
+- `PACKET_WELCOME         = 0x41,` — Server -> client
+- `PACKET_WELCOME         = 0x41,` — Auth accepted (+ newly issued token).
+- `PACKET_USER            = 0x42,` — Directory entry and presence.
+- `PACKET_CHANNEL         = 0x43,` — You are a member of this channel.
+- `PACKET_MEMBER          = 0x44,` — A user is a member of a channel.
+- `PACKET_MESSAGE         = 0x45,` — One stored chat message.
+- `PACKET_SYNC_DONE       = 0x46,` — End of one SYNC page.
+- `PACKET_ERROR           = 0x47,` — A request was refused.
+- `PACKET_BLOB_PUT_READY  = 0x48,` — Upload accepted; says whether bytes are needed.
+- `PACKET_BLOB_PUT_DONE   = 0x49,` — Upload stored and its digest verified.
+- `PACKET_BLOB_DATA       = 0x4A,` — One piece of a download.
+- `PACKET_BLOB_ERROR      = 0x4B,` — An upload or download was refused.
+- `PACKET_EMOTE           = 0x4C,` — A custom emote exists (bootstrap and live).
+- `PACKET_REACTION        = 0x4D,` — A reaction was added or removed.
+- `PACKET_PROFILE         = 0x4E,` — A user's profile (bootstrap and live).
+- `PACKET_CALL_RING       = 0x4F,` — Call created / incoming ring with relay info (v7).
+- `PACKET_CALL_ANSWERED   = 0x50,` — Callee accepted; carries peer key and UDP/relay info (v7).
+- `PACKET_CALL_ENDED      = 0x51,` — Call ended, declined, timed out or peer disconnected (v7).
+- `PACKET_CALL_STATE      = 0x52,` — Peer mute/video/speaking update (v7).
+- `PACKET_MESSAGE_ACK     = 0x53,` — Reconciles optimistic client_nonce -> server message_id (v8).
+- `PACKET_IDENTITY_KEY    = 0x54,` — User's signed Ed25519+X25519 public bundle (v9).
+- `PACKET_E2EE_MESSAGE    = 0x55,` — Stored/fanned-out opaque E2EE ciphertext message (v9).
+- `PACKET_MEMBER_LEFT     = 0x56,` — A user left or was removed from a channel (v10).
+- `PACKET_SENDER_KEY      = 0x57,` — A pairwise-sealed Sender Key addressed to you (v10).
+- `PACKET_WORKSPACE_INFO  = 0x58,` — Workspace name, policy, features; sent once secured (v12).
+- `PACKET_INVITE_LINK     = 0x59,` — One invite (created: carries its code once; listed: never) (v12).
+- `PACKET_INVITE_LINK_LIST_DONE = 0x5A,` — End of an INVITE_LINK_LIST answer (v12).
+- `PACKET_PIN_UPDATE      = 0x5B,` — A message was pinned or unpinned (bootstrap and live) (v13).
+- `PACKET_SCHEDULED_ITEM  = 0x5C,` — Metadata for a scheduled message (pending/delivered/cancelled) (v13, Part 14B).
+- `PACKET_SCHEDULED_LIST_DONE = 0x5D,` — End of a SCHEDULED_LIST answer (v13, Part 14B).
+- `PACKET_USER_GROUP      = 0x5E,` — An @group's name and members (bootstrap and live) (v14).
+- `PACKET_CHANNEL_DIRECTORY = 0x5F,` — One public channel (answer to CHANNEL_LIST_PUBLIC) (v15).
+- `PACKET_CHANNEL_LIST_DONE = 0x60,` — End of a CHANNEL_LIST_PUBLIC answer (v15).
+- `PACKET_CHANNEL_REMOVED   = 0x61,` — A channel you were in was deleted (v15).
+- `PACKET_DOC_SYNC_DONE     = 0x62,` — End of one DOC_SYNC page (v15).
+- `PACKET_BACKFILL_DONE     = 0x63,` — End of one BACKFILL_ALL page with next cursor (v16).
+- `PACKET_HUDDLE_PARTICIPANTS = 0x64,` — Active huddle snapshot & per-receiver UDP relay token (v17).
+- `PACKET_ADMIN_RESULT    = 0x65,` — Part 21 (v19): Admin Console answers (only ever sent to Owners/Admins, except ADMIN_RESULT, which answers whoever asked) and moderation.
+- `PACKET_ADMIN_RESULT    = 0x65,` — Outcome of one PACKET_ADMIN or REPORT_MESSAGE.
+- `PACKET_ADMIN_USER      = 0x66,` — One account as the admin sees it.
+- `PACKET_ADMIN_AUDIT     = 0x67,` — One hash-chained audit log entry.
+- `PACKET_ADMIN_REPORT    = 0x68,` — One moderation queue entry.
+- `PACKET_ADMIN_STATS     = 0x69,` — Storage, quota and retention dashboard.
+- `PACKET_ADMIN_LIST_DONE = 0x6A,` — End of a listing (users, channels, audit, reports).
+- `PACKET_MODERATION      = 0x6B,` — A message was removed by an admin, or a warning.
+- `typedef enum {` — Part 21 (v19): workspace roles. OWNER, ADMIN and MEMBER are stored on the hub; the two guest roles follow the account's guest kind (Part 16).
+- `typedef enum {` — Who may post top-level messages in a channel (v19).
+- `PROTO_POST_MANAGERS             = 1,` — Announcement-only: managers, admins, owners.
+- `PROTO_POST_MANAGERS_THREADS_OPEN = 2,` — As MANAGERS, but anyone may reply in threads.
+- `typedef enum {` — Who may add workspace emotes (v19).
+- `typedef enum {` — WORKSPACE_INFO compliance flags (v19). Zero is pure zero-knowledge E2EE. Any other value means an organization can recover content: clients show a permanent shield badge and refuse to hide it.
+- `PROTO_COMPLIANCE_LEGAL_HOLD = 0x01u,` — Legal hold / eDiscovery is enabled.
+- `PROTO_COMPLIANCE_EKM        = 0x02u,` — Org-held escrow / KMS key (Enterprise Key Management).
+- `typedef enum {` — What a PACKET_ADMIN asks for. Values are part of the wire format.
+- `PROTO_ADMIN_LIST_USERS        = 1,` — text: name prefix; target_id: after this id.
+- `PROTO_ADMIN_SET_ROLE          = 2,` — target_id user, value ProtoRole (MEMBER/ADMIN/OWNER).
+- `PROTO_ADMIN_DEACTIVATE        = 3,` — Ban hub-wide: sign out, leave channels, no sign-in.
+- `PROTO_ADMIN_RESET_CODE        = 5,` — Answer text: a one-time password reset code. SECRET.
+- `PROTO_ADMIN_CHANNEL_POSTING   = 7,` — target_id channel, value ProtoPostingPolicy.
+- `PROTO_ADMIN_CHANNEL_MANAGER   = 8,` — target_id channel, target2_id user, value 1 add / 0 remove.
+- `PROTO_ADMIN_CHANNEL_ARCHIVE   = 9,` — target_id channel, value 1 archive / 0 unarchive.
+- `PROTO_ADMIN_CHANNEL_DELETE    = 10,` — target_id channel.
+- `PROTO_ADMIN_LIST_CHANNELS     = 11,` — Every public, private and archived #channel (CHANNEL_DIRECTORY).
+- `PROTO_ADMIN_EMOTE_DELETE      = 12,` — target_id emote.
+- `PROTO_ADMIN_EMOTE_RENAME      = 13,` — target_id emote, text: the new name.
+- `PROTO_ADMIN_SET_EMOJI_POLICY  = 14,` — value ProtoEmojiPolicy.
+- `PROTO_ADMIN_SET_RETENTION     = 15,` — target_id channel (0 = workspace). value: days to keep, at most PROTO_MAX_RETENTION_DAYS. 0 = workspace: keep forever / channel: follow the workspace rule. PROTO_RETENTION_KEEP_FOREVER: this channel never expires.
+- `PROTO_ADMIN_AUDIT_QUERY       = 16,` — target_id: before this entry (0 = newest), value: limit.
+- `PROTO_ADMIN_REPORT_LIST       = 17,` — value 1: include resolved reports.
+- `PROTO_ADMIN_REPORT_RESOLVE    = 18,` — target_id report, value ProtoReportAction, text: note.
+- `PROTO_ADMIN_STORAGE_STATS     = 19,` — Answered with ADMIN_STATS.
+- `PROTO_ADMIN_RUN_RETENTION     = 20,` — Run retention and blob GC now.
+- `PROTO_ADMIN_EXPORT            = 21,` — target_id user (0 = whole workspace) -> export directory.
+- `PROTO_ADMIN_SET_QUOTA         = 22,` — target_id user (0 = default), value MiB (0 = default).
+- `PROTO_ADMIN_BARRIER_SET       = 23,` — target_id, target2_id: user groups; value 1 set / 0 clear.
+- `PROTO_ADMIN_LIST_BARRIERS     = 24,` — Answered with ADMIN_RESULT rows (target_id, value = group b).
+- `typedef enum {` — ADMIN_USER flags (v19).
+- `PROTO_ADMIN_USER_DEACTIVATED = 0x01u,` — Deleted by its owner (permanent).
+- `PROTO_ADMIN_USER_BANNED      = 0x02u,` — Deactivated by an admin (reversible).
+- `PROTO_ADMIN_USER_TOTP        = 0x04u,` — Two-factor authentication is on.
+- `PROTO_ADMIN_USER_REMOTE      = 0x08u,` — A federated person.
+- `PROTO_ADMIN_USER_SSO         = 0x10u,` — Signs in through the identity provider.
+- `typedef enum {` — What an admin does with a report (v19).
+- `PROTO_REPORT_WARN           = 3,` — The author gets a MODERATION warning with the note.
+- `PROTO_REPORT_KICK           = 4,` — The author is removed from the channel.
+- `PROTO_REPORT_BAN            = 5,` — The author is deactivated hub-wide.
+- `typedef enum {` — Part 19 (v17): Huddle participant state flags (wire bitmask).
+- `typedef enum {` — Presence (v14). Values are part of the wire format. OFFLINE is only ever sent by the hub: a client sets ONLINE, AWAY or DND.
+- `typedef enum {` — USER flags (v14).
+- `PROTO_USER_DEACTIVATED = 0x01u,` — The account was deleted; its name stays reserved.
+- `PROTO_USER_GUEST       = 0x02u,` — v15: a single- or multi-channel guest.
+- `PROTO_USER_REMOTE      = 0x04u,` — v15: lives on a federated hub ("name@peer").
+- `typedef enum {` — WELCOME account flags (v14): what this account already has on the hub.
+- `PROTO_ACCOUNT_HAS_IDENTITY   = 0x01u,` — An E2EE identity is published (link, do not replace).
+- `PROTO_ACCOUNT_GUEST          = 0x08u,` — v15: a guest; most workspace actions are refused.
+- `PROTO_TOTP_BEGIN   = 0,` — Password -> a fresh pending secret.
+- `PROTO_TOTP_CONFIRM = 1,` — First code from the authenticator -> enabled + recovery codes.
+- `PROTO_TOTP_DISABLE = 2,` — Password + a current code -> disabled.
+- `PROTO_TOTP_STATE_PENDING  = 0,` — Carries the secret to show as a QR code.
+- `PROTO_TOTP_STATE_ENABLED  = 1,` — Carries the one-time recovery codes.
+- `typedef enum {` — SAS device pairing steps (documentation/protocol_v14.md section 6).
+- `PROTO_LINK_REQUEST = 1,` — New device: commitment H(pk_new).
+- `PROTO_LINK_OFFER   = 2,` — Existing device: pk_old.
+- `PROTO_LINK_REVEAL  = 3,` — New device: pk_new.
+- `PROTO_LINK_PAYLOAD = 4,` — Existing device: identity sealed under the SAS key.
+- `typedef enum {` — Status values carried by PACKET_SCHEDULED_ITEM (v13, Part 14B).
+- `typedef enum {` — Who may create an account on the hub (v12). Values are part of the wire format. The hub library's zero value is OPEN (explicit tests); the shipped clack_server binary defaults to INVITE_ONLY (server/config.c).
+- `typedef enum {` — WORKSPACE_INFO feature bits (v12). Unknown bits are ignored by clients.
+- `PROTO_FEATURE_TLS     = 0x04u,` — The hub also listens with native TLS 1.3.
+- `PROTO_FEATURE_INVITES = 0x08u,` — Members may create invite links in-app.
+- `PROTO_FEATURE_TOTP    = 0x10u,` — v14: the hub can verify TOTP codes (2FA).
+- `PROTO_FEATURE_FEDERATION = 0x20u,` — v15: shared channels with other hubs exist.
+- `PROTO_FEATURE_ADMIN      = 0x40u,` — v19: the Admin Console and message reports.
+- `PROTO_FEATURE_SSO        = 0x80u,` — v19: OIDC sign-in (the descriptor is in WORKSPACE_INFO).
+- `PROTO_FEATURE_PASSWORDS_OFF = 0x100u,` — v19: SSO only; password sign-in is refused.
+- `typedef enum {` — Why a call ended. Values are part of the wire format.
+- `PROTO_CALL_END_NORMAL   = 0,` — User hung up.
+- `PROTO_CALL_END_DECLINED = 1,` — Callee declined the ring.
+- `PROTO_CALL_END_BUSY     = 2,` — Callee already on another call.
+- `PROTO_CALL_END_TIMEOUT  = 3,` — Unanswered ring timed out.
+- `PROTO_CALL_END_DROPPED  = 4,` — Peer disconnected from hub.
+- `typedef enum {` — What a CHANNEL packet describes. Values are part of the wire format.
+- `PROTO_CHANNEL_NAMED    = 0,` — A #channel: has a name, members are invited (or join, if public).
+- `PROTO_CHANNEL_DM       = 1,` — Direct messages: no name, exactly the two users it names.
+- `PROTO_CHANNEL_GROUP_DM = 2,` — v15: no name, 3..9 fixed members (MEMBER packets).
+- `typedef enum {` — v15. Group DMs and DMs are always private.
+- `PROTO_VISIBILITY_PUBLIC  = 0,` — Listed in the channel browser; anyone (but guests) may join.
+- `PROTO_VISIBILITY_PRIVATE = 1,` — Invite only; the lock icon.
+- `typedef enum {` — CHANNEL / CHANNEL_DIRECTORY flags (v15).
+- `PROTO_CHANNEL_ARCHIVED   = 0x01u,` — Read-only: history stays, nothing new is accepted.
+- `PROTO_CHANNEL_SHARED     = 0x02u,` — Bridged with a federated hub (crypto_id is set).
+- `typedef enum {` — What a CHANNEL_UPDATE changes (v15). Values are part of the wire format.
+- `PROTO_CHUPD_RENAME      = 1,` — Creator: text is the new name.
+- `PROTO_CHUPD_TOPIC       = 2,` — Any member: text is the topic (may be empty).
+- `PROTO_CHUPD_DESCRIPTION = 3,` — Any member: text is the description (may be empty).
+- `PROTO_CHUPD_VISIBILITY  = 4,` — Creator: public <-> private.
+- `PROTO_CHUPD_ARCHIVE     = 5,` — Creator.
+- `PROTO_CHUPD_UNARCHIVE   = 6,` — Creator.
+- `PROTO_CHUPD_DELETE      = 7,` — Creator: removes it for everyone.
+- `typedef enum {` — Guest accounts (v15).
+- `PROTO_GUEST_SINGLE = 1,` — Exactly one channel, forever.
+- `PROTO_GUEST_MULTI  = 2,` — The invite's channels, plus any a channel creator adds.
+- `typedef enum {` — What a DOC_OP belongs to (v15). Every kind shares one per-channel log.
+- `PROTO_DOC_KEYS      = 0,` — A document key, sealed for one member (doc_id 0, recipient set).
+- `PROTO_DOC_BOOKMARKS = 3,` — The channel's bookmarks bar (one per channel).
+- `typedef enum {` — Operation carried by an E2EE message envelope (protocol v11, Part 12). Values are part of the wire format and bound into AEAD AAD.
+- `PROTO_MSG_POST   = 0,` — New post or thread reply (optional parent_id + broadcast).
+- `PROTO_MSG_EDIT   = 1,` — Author edit replacing target_message_id's body.
+- `PROTO_MSG_DELETE = 2,` — Author deletion tombstone for target_message_id.
+- `typedef enum {` — What an authenticated connection is for. A user's chat connection carries everything except blob bytes; a data connection carries ONLY blob packets, so a large transfer never delays chat messages (separate TCP stream).
+- `PROTO_AUTH_DATA = 1,` — Requires a session token (PROTO_AUTH_TOKEN).
+- `typedef enum {` — How an AUTH proves who it is.
+- `PROTO_AUTH_TOKEN    = 0,` — A session token from an earlier WELCOME.
+- `PROTO_AUTH_LOGIN    = 1,` — The account's password.
+- `PROTO_AUTH_REGISTER = 2,` — Create an account with this password. With a legacy token it instead sets the first password of a pre-v5 account the token belongs to.
+- `PROTO_AUTH_RESET    = 3,` — Choose a new password with a one-time reset code from the hub's operator (v6). Revokes every other session of the account.
+- `PROTO_AUTH_SSO      = 4,` — v19: an OpenID Connect ID token from the workspace's identity provider, with the nonce the client put in its authorization request. The name is only used when the hub provisions a new account.
+- `typedef enum {` — Refusal reasons carried by PACKET_ERROR. Values are part of the wire format and must never be renumbered.
+- `PROTO_ERR_NAME_TAKEN     = 1,` — REGISTER for a name that exists.
+- `PROTO_ERR_AUTH_FAILED    = 2,` — Wrong password, or a bad/revoked token.
+- `PROTO_ERR_FORBIDDEN      = 3,` — Not a member (or no such channel: same reply).
+- `PROTO_ERR_NO_SUCH_USER   = 4,` — INVITE target does not exist.
+- `PROTO_ERR_LIMIT_REACHED  = 7,` — Server capacity (users, channels...).
+- `PROTO_ERR_BLOB_INVALID   = 8,` — Digest/size mismatch or out-of-order chunk.
+- `PROTO_ERR_TOO_LARGE      = 9,` — Blob over ATTACH_MAX_BYTES.
+- `PROTO_ERR_BUSY           = 10,` — One upload and one download per connection.
+- `PROTO_ERR_NO_SUCH_BLOB   = 11,` — Unknown, or not visible to you (same reply).
+- `PROTO_ERR_UNKNOWN_EMOJI  = 12,` — Reaction name is no standard emoji or emote.
+- `PROTO_ERR_EMOTE_EXISTS   = 13,` — Emote name already registered.
+- `PROTO_ERR_SESSION_EXPIRED = 14,` — Authentic token past its expiry.
+- `PROTO_ERR_BAD_IMAGE      = 15,` — Avatar source is no image we decode.
+- `PROTO_ERR_CALL_BUSY      = 16,` — Caller or callee is already in a call.
+- `PROTO_ERR_NO_SUCH_CALL   = 17,` — Call id unknown or already ended.
+- `PROTO_ERR_PEER_OFFLINE   = 18,` — Target user is not currently online.
+- `PROTO_ERR_INVALID_INVITE = 19,` — v12: unknown, expired, used-up or revoked invite code.
+- `PROTO_ERR_REGISTRATION_CLOSED = 20,` — v12: the hub accepts no new accounts.
+- `PROTO_ERR_ARCHIVED       = 21,` — v15: the channel is archived (read-only).
+- `PROTO_ERR_ACCOUNT_DISABLED  = 22,` — v19: an admin deactivated this account.
+- `PROTO_ERR_POSTING_RESTRICTED = 23,` — v19: only channel managers may post here.
+- `PROTO_ERR_INFO_BARRIER   = 24,` — v19: an information barrier separates these people.
+- `typedef struct {` — Decoded packets hold slices that point INTO the decoded buffer; copy them before the buffer is reused. Ids are never 0 (0 means "none").
+- `ProtoAuthPurpose purpose;` — DATA allows only PROTO_AUTH_TOKEN.
+- `uint8_t token[PROTO_TOKEN_BYTES];` — TOKEN only. SECRET.
+- `StrSlice password;` — LOGIN/REGISTER/RESET (the new one). SECRET.
+- `bool has_legacy_token;` — REGISTER only.
+- `char reset_code[RESET_CODE_CHARS];` — RESET only: canonical, not NUL-terminated. SECRET.
+- `bool has_invite;` — v12, REGISTER only: a workspace invite code (canonical). SECRET.
+- `StrSlice sso_nonce;` — v19, SSO only: the OIDC nonce (printable ASCII) and ID token (a compact JWS). The token is verified by the hub, not here. SECRET.
+- `StrSlice display_name;` — profile_display_name_is_valid; may be empty.
+- `ProfileExtras extras;` — v14.
+- `bool has_avatar;` — false: remove the avatar.
+- `uint64_t size;` — 1..AVATAR_MAX_SOURCE_BYTES
+- `uint64_t revision;` — Per user, strictly increasing.
+- `ProfileExtras extras;` — v14.
+- `ProtoVisibility visibility;` — v15.
+- `uint64_t client_nonce;` — 0 = no optimistic ACK requested; non-zero echoed in MESSAGE_ACK.
+- `uint64_t after_id;` — 0 = from the beginning.
+- `uint64_t after_reaction_seq;` — Reaction changes already seen in this channel (0 = none).
+- `StrSlice name;` — emoji_name_is_valid: a shortcode or emote name.
+- `bool is_add;` — false = remove.
+- `StrSlice name;` — emote_name_is_valid.
+- `uint64_t size;` — 1..EMOTE_MAX_BYTES
+- `bool is_deleted;` — v19: an admin removed it (the name is free again).
+- `uint64_t seq;` — Per-hub, strictly increasing: dedupe and sync watermark.
+- `bool is_active;` — false: the user removed it.
+- `bool has_token;` — After a LOGIN or REGISTER: the new session token.
+- `uint8_t account_flags;` — v14: ProtoAccountFlags.
+- `ProtoPresence presence;` — v14 (was a bool).
+- `bool is_deactivated;` — v14.
+- `bool is_guest;` — v15.
+- `bool is_remote;` — v15: name is proto_remote_user_name_is_valid.
+- `uint64_t global_id;` — v15: the id E2EE binds in shared (federated) channels; the same on every hub that knows this user. Never 0.
+- `ProtoRole role;` — v19.
+- `StrSlice name;` — PROTO_CHANNEL_NAMED only.
+- `uint64_t dm_user_ids[2];` — PROTO_CHANNEL_DM only: the two users, lower id first. Equal ids are a user's notes to self.
+- `ProtoVisibility visibility;` — v15 tail. DMs and group DMs are PRIVATE without topic or description.
+- `uint8_t flags;` — ProtoChannelFlags.
+- `uint64_t creator_id;` — 0 = the server (#general).
+- `StrSlice topic;` — proto_topic_is_valid.
+- `StrSlice description;` — proto_description_is_valid.
+- `uint64_t docs_rev;` — Highest document op seq (0 = none).
+- `uint32_t member_epoch;` — Bumped whenever someone leaves or is removed.
+- `uint64_t crypto_id;` — SHARED only: the id E2EE binds (else 0).
+- `ProtoPostingPolicy posting_policy;` — v19 tail: who may post, and the channel's managers (ascending).
+- `uint8_t manager_count;` — 0..PROTO_MAX_CHANNEL_MANAGERS.
+- `uint64_t user_id;` — Who to talk to (may be yourself).
+- `StrSlice text;` — Caption; may be empty.
+- `uint64_t resume_offset;` — v16: 0 for fresh/probe, or last verified byte offset.
+- `ByteSlice data;` — 1..PROTO_BLOB_CHUNK_BYTES
+- `int64_t sent_at_ms;` — Server clock.
+- `StrSlice text;` — May be empty only when has_attachment.
+- `uint64_t up_to_id;` — Last id in this page (or the request's after_id).
+- `uint64_t up_to_reaction_seq;` — Reactions sent up to here.
+- `uint64_t channel_id;` — Context; 0 when not channel-related.
+- `bool need_data;` — false: the hub already holds it for you.
+- `uint64_t resume_offset;` — v16: byte offset the hub expects the next BLOB_CHUNK at.
+- `uint64_t quota_used_bytes;` — v16: user's stored bytes on this hub.
+- `uint64_t quota_limit_bytes;` — v16: user's configured byte quota (0 = unlimited).
+- `uint64_t total;` — Whole blob size (1..ATTACH_MAX_BYTES).
+- `uint64_t offset;` — offset + data.len <= total.
+- `struct {` — Part 6 (v7): call signaling.
+- `bool relay_only;` — Privacy mode: hide IP; hub relays encrypted UDP.
+- `uint32_t local_ip_be;` — 0 when relay_only.
+- `uint16_t udp_port;` — 0 when relay_only.
+- `uint32_t peer_ip_be;` — 0 when either side requires relay_only.
+- `uint16_t peer_udp_port;` — 0 when either side requires relay_only.
+- `uint16_t relay_udp_port;` — Hub UDP relay port.
+- `uint64_t by_user_id;` — 0 when ended by the hub (timeout/disconnect).
+- `struct {` — Part 7 (v8): async ACK for optimistic local send.
+- `uint64_t client_nonce;` — Non-zero nonce from SEND_TEXT.
+- `uint64_t message_id;` — Server-assigned authoritative message id.
+- `int64_t sent_at_ms;` — Server clock.
+- `struct {` — Part 9 (v9): E2EE identity directory & opaque ciphertext messages.
+- `uint64_t client_nonce;` — 0 = no ACK; non-zero echoed in MESSAGE_ACK.
+- `ProtoMsgKind msg_kind;` — v11: POST, EDIT, or DELETE.
+- `uint64_t parent_id;` — v11: 0 = top-level; non-zero = thread reply (POST only).
+- `uint64_t target_message_id;` — v11: non-zero for EDIT/DELETE; 0 for POST.
+- `bool broadcast_to_channel;` — v11: "Also send to #channel" (POST reply only).
+- `uint64_t blob_size;` — 1..ATTACH_MAX_BYTES when has_blob.
+- `uint8_t extra_blob_count;` — v16: optional additional attachments [1..extra_blob_count] (up to 9).
+- `ByteSlice ciphertext;` — 1..PROTO_MAX_E2EE_BYTES opaque bytes.
+- `ProtoMsgKind msg_kind;` — v11: POST, EDIT, or DELETE.
+- `ByteSlice ciphertext;` — 1..PROTO_MAX_E2EE_BYTES opaque bytes.
+- `struct {` — Part 10 (v10): membership removal and Sender Key distribution.
+- `uint32_t epoch;` — Non-zero; must match the epoch sealed inside.
+- `ByteSlice ciphertext;` — 1..PROTO_MAX_SENDER_KEY_BYTES opaque bytes.
+- `uint64_t by_user_id;` — 0 when the user left on their own.
+- `ByteSlice ciphertext;` — 1..PROTO_MAX_SENDER_KEY_BYTES opaque bytes.
+- `struct {` — Part 13 (v12): workspace metadata and invite links.
+- `uint64_t expires_in_ms;` — 0 = never; else 1..PROTO_MAX_INVITE_TTL_MS.
+- `uint32_t max_uses;` — 0 = unlimited; else 1..PROTO_MAX_INVITE_USES.
+- `StrSlice name;` — proto_workspace_name_is_valid.
+- `uint64_t icon_size;` — 1..AVATAR_MAX_SOURCE_BYTES when has_icon.
+- `StrSlice server_version;` — proto_server_version_is_valid.
+- `uint32_t features;` — ProtoFeature bits.
+- `uint8_t profile_field_count;` — v14: admin-defined profile field labels (profile_field_label_is_valid).
+- `uint8_t compliance_flags;` — v19: the compliance mode, signed by the hub's identity key over proto_policy_signed_bytes (clients verify it against the pin).
+- `uint8_t compliance_flags;` — ProtoComplianceFlags.
+- `bool has_sso;` — v19: where the client starts an OIDC sign-in (https URLs).
+- `uint64_t creator_id;` — 0 = created by the operator (CLI).
+- `int64_t expires_at_ms;` — 0 = never.
+- `uint32_t max_uses;` — 0 = unlimited.
+- `bool has_code;` — Only in the answer to CREATE. SECRET.
+- `struct {` — Part 14A (v13): pins, typing and read cursors.
+- `uint64_t pinned_by;` — Who pinned (or unpinned) it.
+- `int64_t pinned_at_ms;` — Hub clock.
+- `uint64_t user_id;` — 0 on the wire to the server; non-zero to clients.
+- `uint64_t last_read_message_id;` — 0 = nothing read. May move backward.
+- `bool share_receipt;` — To server only: show this cursor to members.
+- `uint64_t user_id;` — 0 to the server; non-zero to clients.
+- `int64_t read_at_ms;` — To clients only (hub clock).
+- `struct {` — Part 14B (v13): scheduled messages and encrypted personal bookmark/reminder sync.
+- `ByteSlice ciphertext;` — 1..PROTO_MAX_E2EE_BYTES opaque bytes.
+- `bool is_from_server;` — False: client->server layout; true: server->client layout.
+- `uint64_t version;` — >= 1.
+- `int64_t updated_at_ms;` — Server->client only (hub clock).
+- `ByteSlice blob;` — 1..PROTO_MAX_BOOKMARK_BLOB_BYTES opaque ciphertext.
+- `struct {` — Part 15 (v14).
+- `ProtoPresence presence;` — ONLINE, AWAY or DND.
+- `uint64_t group_id;` — 0 = create.
+- `bool is_delete;` — Then name and members are empty.
+- `StrSlice name;` — proto_group_name_is_valid.
+- `ByteSlice member_ids;` — count * 8 bytes of big-endian user ids, strictly increasing (read with proto_ids_at). 1..PROTO_MAX_GROUP_MEMBERS ids.
+- `bool is_deleted;` — Then member_ids is empty.
+- `ByteSlice member_ids;` — As in user_group_set.
+- `StrSlice old_password;` — To server. SECRET.
+- `StrSlice new_password;` — To server. SECRET.
+- `uint8_t token[PROTO_TOKEN_BYTES];` — To client: the new session. SECRET.
+- `bool is_from_server;` — To client: done; the hub closes the link next.
+- `StrSlice password;` — To server. SECRET.
+- `ProtoTotpAction action;` — To server.
+- `StrSlice password;` — To server: BEGIN and DISABLE. SECRET.
+- `uint32_t code;` — To server: CONFIRM and DISABLE.
+- `ProtoTotpState state;` — To client.
+- `uint8_t secret[PROTO_TOTP_SECRET_BYTES];` — To client, PENDING. SECRET.
+- `uint8_t recovery_count;` — To client, ENABLED: 0..PROTO_TOTP_RECOVERY_CODES.
+- `char recovery_codes[PROTO_TOTP_RECOVERY_CODES][RESET_CODE_CHARS];` — SECRET.
+- `bool is_retry;` — To client: the last code was wrong.
+- `bool is_recovery;` — To server: a recovery code instead of a TOTP code.
+- `char recovery_code[RESET_CODE_CHARS];` — Canonical. SECRET.
+- `ProtoKeyBackupOp op;` — To server.
+- `bool has_backup;` — To client.
+- `int64_t updated_at_ms;` — To client (hub clock).
+- `ByteSlice blob;` — PUT and a client answer with has_backup: opaque.
+- `uint64_t link_id;` — Random, chosen by the new device.
+- `ByteSlice data;` — Step-specific size (see protocol_v14.md).
+- `struct {` — Part 16 (v15). CHANNEL_LIST_PUBLIC has an empty body.
+- `StrSlice text;` — RENAME: a channel name. TOPIC / DESCRIPTION: may be empty. Every other op: empty.
+- `ProtoVisibility visibility;` — VISIBILITY only.
+- `ByteSlice member_ids;` — The other people (not yourself): big-endian ids, strictly increasing (proto_ids_at), PROTO_MIN..MAX_GROUP_DM_OTHERS.
+- `StrSlice name;` — The new private channel's name.
+- `uint64_t expires_in_ms;` — As INVITE_LINK_CREATE.
+- `ProtoGuestKind guest_kind;` — SINGLE (exactly one channel) or MULTI.
+- `ByteSlice channel_ids;` — Big-endian ids, strictly increasing, 1..PROTO_MAX_GUEST_CHANNELS.
+- `uint64_t after_seq;` — 0 = from the beginning.
+- `uint64_t version;` — >= 1.
+- `int64_t updated_at_ms;` — Server->client only (hub clock).
+- `ByteSlice blob;` — 1..PROTO_MAX_SIDEBAR_BLOB_BYTES opaque ciphertext.
+- `ByteSlice envelope;` — 1..PROTO_MAX_FED_BYTES: verified by net/fed.c, not here.
+- `uint64_t doc_id;` — KEYS: 0. Otherwise 1..INT64_MAX (chosen by the creator).
+- `uint64_t client_nonce;` — To server; echoed to the author (0 = none).
+- `uint64_t recipient_id;` — KEYS only: who the sealed key is for.
+- `uint32_t key_id;` — Non-zero: which document key sealed it.
+- `ByteSlice ciphertext;` — 1..PROTO_MAX_DOC_OP_BYTES opaque bytes.
+- `uint64_t seq;` — To client only (stamped by the hub).
+- `uint64_t seq;` — Per channel: 1, 2, 3, ... without gaps.
+- `uint32_t member_epoch;` — The channel's member_epoch when stored.
+- `uint8_t flags;` — ProtoChannelFlags.
+- `uint64_t by_user_id;` — Who deleted it.
+- `uint64_t up_to_seq;` — Last seq in this page (or the request's after_seq).
+- `struct {` — Part 18 (v16): paginated full-history backfill across all joined channels.
+- `uint64_t cursor_channel_id;` — 0 = start from first joined channel.
+- `uint64_t cursor_after_id;` — 0 = from first message in cursor_channel_id.
+- `uint32_t max_messages;` — 1..PROTO_BACKFILL_MAX_MESSAGES.
+- `uint64_t next_channel_id;` — 0 when !has_more.
+- `uint64_t next_after_id;` — 0 when moving to a new channel or !has_more.
+- `struct {` — Part 19 (v17): Group Huddles.
+- `uint64_t thread_id;` — Optional linked in-channel huddle thread (0 = none).
+- `uint64_t user_id;` — 0 on C->S; sender id set by hub on S->C.
+- `uint64_t thread_id;` — Optional updated thread id (0 = unchanged).
+- `uint8_t state_flags;` — ProtoHuddleStateFlags bitmask.
+- `uint64_t peer_user_id;` — Recipient on C->S; verified sender on S->C.
+- `uint32_t epoch;` — Non-zero group media epoch.
+- `uint64_t huddle_id;` — 0 when huddle has ended.
+- `uint16_t relay_udp_port;` — 0 when receiver is not in this huddle.
+- `uint8_t count;` — 0..PROTO_HUDDLE_MAX_PARTICIPANTS.
+- `struct {` — Part 21 (v19): administration and moderation.
+- `uint64_t target_id;` — A user, channel, emote, report or group (per op).
+- `StrSlice text;` — 0..PROTO_MAX_ADMIN_TEXT_BYTES, one line.
+- `StrSlice note;` — 0..PROTO_MAX_REPORT_NOTE_BYTES, one line.
+- `ByteSlice sealed;` — The decrypted message sealed to the admins' X25519 keys (crypto/report_seal.h); empty for a plaintext channel.
+- `uint8_t op;` — The ProtoAdminOp (or 0 for REPORT_MESSAGE).
+- `uint8_t error;` — 0 = done; else a ProtoError.
+- `StrSlice text;` — Per op (RESET_CODE: the code, SECRET).
+- `uint8_t flags;` — ProtoAdminUserFlags.
+- `uint64_t quota_bytes;` — 0 = unlimited.
+- `uint64_t actor_id;` — 0 = the operator (CLI) or the hub itself.
+- `uint16_t action;` — AuditAction (server/audit_log.h).
+- `uint8_t target_kind;` — AuditTarget.
+- `StrSlice detail;` — 0..PROTO_MAX_AUDIT_DETAIL_BYTES.
+- `uint8_t hash[PROTO_AUDIT_HASH_BYTES];` — This entry's chain hash.
+- `uint32_t retention_days;` — Workspace default (0 = keep forever).
+- `uint32_t retention_rules;` — Per-channel overrides.
+- `int64_t last_gc_at_ms;` — 0 = never.
+- `uint64_t last_gc_bytes;` — Reclaimed by the last run.
+- `uint64_t next_cursor;` — Pass back as target_id for the next page.
+- `uint64_t message_id;` — MESSAGE_REMOVED: the removed message (else 0).
+- `ErrCode proto_frame_encode_header(const ProtoFrameHeader *hdr,` — Frame layer -------------------------------------------------------------
+- `ErrCode proto_frame_encode_header(const ProtoFrameHeader *hdr,` — Encodes/decodes the fixed 24-byte binary header using explicit little-endian byte access (no unaligned struct casts). Validates payload_len against CLACK_MAX_FRAME_SIZE and rejects unknown flags / non-zero reserved bytes.
+- `ErrCode proto_frame_parse(ByteSlice buffer, ProtoFrameHeader *out_hdr, ByteSlice *out_payload,` — Inspects buffered bytes for one complete frame. ERR_OK with *out_consumed == 0 -> need more bytes. ERR_OK with *out_consumed > 0 -> *out_hdr and *out_payload are populated. ERR_FRAME_TOO_LARGE / ERR_FRAME_EMPTY / ERR_MALFORMED_PACKET -> drop peer.
+- `ErrCode proto_ringbuf_read_frame(RingBuf *rb, ProtoFrameHeader *out_hdr, uint8_t *wrap_scratch,` — Reads one complete frame directly from a socket RingBuf. Validates payload_len <= CLACK_MAX_FRAME_SIZE BEFORE advancing the read pointer. Zero-copy when the payload does not wrap; uses wrap_scratch only on wrap.
+- `ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_payload_len,` — Builds a routing ProtoFrameHeader for a packet (extracts opcode, channel_id, message_id / client_nonce).
+- `typedef struct {` — Handshake ---------------------------------------------------------------
+- `bool has_identity;` — Hub hellos only; clients require it.
+- `ErrCode proto_hello_encode(const ProtoHello *hello, uint8_t *out, size_t out_cap, size_t *out...` — Encodes PROTO_HELLO_BYTES, or PROTO_HUB_HELLO_BYTES with an identity.
+- `ErrCode proto_hello_decode(ByteSlice payload, ProtoHello *out_hello);` — Accepts either length. Checking the signature is the caller's job (net/ link.c, through crypto/auth.h): this layer only parses.
+- `ErrCode proto_packet_encode(const Packet *packet, uint8_t *out, size_t out_cap, size_t *out_l...` — Packets (sent encrypted after the handshake) ----------------------------
+- `ErrCode proto_packet_decode(ByteSlice payload, ProtoDirection direction, Packet *out_packet);` — Rejects packets that are not allowed in `direction`.
+- `bool proto_user_name_is_valid(StrSlice name);` — Validation shared by encoder, decoder, server and UI input. User names: 1-32 bytes of [A-Za-z0-9._-]. ASCII-only so two different users can never look identical (no Unicode confusables).
+- `bool proto_channel_name_is_valid(StrSlice name);` — Channel names: 1-32 bytes of [a-z0-9_-] (Slack style).
+- `bool proto_caption_is_valid(StrSlice text);` — Like proto_text_is_valid, but the empty string is allowed (captions).
+- `bool proto_workspace_name_is_valid(StrSlice name);` — v12: 1..PROTO_MAX_WORKSPACE_NAME_BYTES of valid UTF-8 without control characters, not starting or ending with a space.
+- `bool proto_server_version_is_valid(StrSlice version);` — v12: 1..PROTO_MAX_SERVER_VERSION_BYTES of printable ASCII (no spaces).
+- `bool proto_group_name_is_valid(StrSlice name);` — v14: a channel-style name ([a-z0-9_-], 1..32) that is not one of the broadcast mentions (here, channel, everyone).
+- `#define PROTO_MAX_PROFILE_EXTRAS_BYTES 1280u` — v14: profile extras in their wire form, for storage (the hub keeps them as one blob and re-validates it on load exactly like wire input).
+- `ErrCode proto_profile_extras_decode(ByteSlice in, ProfileExtras *out);` — Rejects anything profile_extras_is_valid would, and trailing bytes.
+- `bool proto_topic_is_valid(StrSlice topic);` — v15: a channel topic: 0..PROTO_MAX_TOPIC_BYTES of valid UTF-8 on one line (no control characters).
+- `bool proto_description_is_valid(StrSlice description);` — v15: a description: 0..PROTO_MAX_DESCRIPTION_BYTES of valid UTF-8 (new lines and tabs allowed).
+- `bool proto_peer_label_is_valid(StrSlice label);` — v15: a federation peer label: 1..PROTO_MAX_PEER_LABEL_BYTES of [a-z0-9-].
+- `bool proto_remote_user_name_is_valid(StrSlice name);` — v15: "name@peer" (a user name, '@', a peer label), at most PROTO_MAX_NAME_BYTES. Never valid as a local user name.
+- `uint64_t proto_ids_at(ByteSlice ids, size_t index);` — v14: the i-th id of a big-endian id list (user_group*.member_ids).
+- `void proto_ids_write(const uint64_t *ids, size_t count, uint8_t *out);` — Writes ids[0..count) big-endian into out (count * 8 bytes).
+- `ErrCode proto_policy_signed_bytes(const uint8_t identity[PROTO_IDENTITY_BYTES], StrSlice work...` — v19: the bytes the hub signs about its compliance mode: PROTO_POLICY_DOMAIN || hub identity (32) || u8 name length || name || u8 compliance flags || u64 issued_at_ms (big-endian).
+- `bool proto_admin_text_is_valid(StrSlice text, size_t max_len);` — v19: one line of admin/report text: valid UTF-8, no control characters.
+- `size_t proto_message_packet_bytes(size_t text_len, const Attachment *attachment_or_null);` — Exact encoded size of a MESSAGE packet (for send budgets).
+- `ErrCode proto_error_to_err(ProtoError code);` — Wire error <-> ErrCode. Unknown wire values map to ERR_MALFORMED_PACKET.
+
+## `protocol_internal.h`
+- **File overview:** Shared only by protocol.c, protocol_v14.c and protocol_v15.c: the bounds-checked body reader and writer, and the v14 (Part 15) and v15 (Part 16) packet hooks protocol.c's dispatch switches call. Not part of the public protocol API.
+- `typedef struct {` — Bounds-checked sequential reader: every read verifies the remaining length, so a short or lying payload can never cause an out-of-bounds access.
+- `typedef struct {` — Bounds-checked sequential writer. A write that would overflow sets `has_overflowed` and writes nothing, so encoders can emit every field and check once at the end.
+- `bool reader_bool(Reader *r, bool *out);` — Only 0 and 1.
+- `bool reader_id(Reader *r, uint64_t *out);` — Non-zero u64.
+- `bool reader_name(Reader *r, StrSlice *out);` — u8 length, 1..PROTO_MAX_NAME_BYTES.
+- `bool reader_short_text(Reader *r, size_t max_len, StrSlice *out);` — u8 length (<= max_len, may be 0). Content validation is the caller's.
+- `bool reader_time_ms(Reader *r, int64_t *out);` — u64 <= INT64_MAX.
+- `void proto_write_profile_extras(Writer *w, const ProfileExtras *extras);` — --- v14 hooks (protocol_v14.c) ---------------------------------------------
+- `void proto_write_profile_extras(Writer *w, const ProfileExtras *extras);` — The rich profile tail shared by SET_PROFILE and PROFILE.
+- `void proto_write_profile_field_labels(Writer *w, uint8_t count, const StrSlice *labels);` — WORKSPACE_INFO's admin-defined profile field labels.
+- `bool proto_v14_owns(PacketType type);` — True for the packet types protocol_v14.c owns.
+- `bool proto_v14_is_bidirectional(uint8_t type);` — Opcodes valid in both directions (v14 additions only).
+- `bool proto_visibility_is_known(uint32_t visibility);` — --- v15 hooks (protocol_v15.c) ---------------------------------------------
+- `bool proto_user_packet_name_is_valid(bool is_remote, StrSlice name);` — USER names: a local user name, or "name@peer" when is_remote.
+- `uint8_t proto_user_flags(const Packet *p);` — ProtoUserFlags of a USER packet.
+- `bool proto_v15_channel_tail_is_valid(const Packet *p);` — CHANNEL's v15 tail (after the kind-specific head).
+- `bool proto_v17_owns(PacketType type);` — --- v17 hooks (protocol_v17.c) ---------------------------------------------
+- `bool proto_v19_owns(PacketType type);` — --- v19 hooks (protocol_v19.c, Part 21) ------------------------------------
+- `bool proto_role_is_known(uint32_t role);` — Tails appended to older packets.
+- `bool proto_v19_sso_auth_is_valid(const Packet *p);` — AUTH method SSO: nonce and ID token.
+
+## `protocol_v14.c`
+- **File overview:** Wire protocol v14 (Part 15): presence, rich profiles, user groups and the account security packets (password change, deletion, TOTP, key backup, device linking). See documentation/protocol_v14.md.
+- **File overview:** Same rules as protocol.c: decoders reject truncated bodies, trailing bytes, zero ids where an id is required, booleans other than 0/1 and unknown enum values; encoders refuse anything their own decoder would.
+- `void proto_write_profile_extras(Writer *w, const ProfileExtras *extras) {` — Shared pieces: profile extras and field labels
+- `writer_u16(w, (uint16_t)extras->utc_offset_min);` — Two's complement on the wire.
+- `static int32_t proto_offset_from_wire(uint16_t raw) {` — The wire carries the offset as a two's complement u16; convert without relying on implementation-defined narrowing.
+- `bool proto_v14_owns(PacketType type) {` — Validation
+- `static bool proto_ids_are_valid(ByteSlice ids, bool allow_empty) {` — Strictly increasing non-zero ids: no duplicates and one canonical order.
+- `static void proto_write_ids(Writer *w, ByteSlice ids) {` — Encoding
+- `hdr->flags |= (uint8_t)PROTO_FLAG_E2EE;` — The blob is opaque to the hub.
+- `static bool reader_ids(Reader *r, ByteSlice *out) {` — Decoding
+- `return true;` — Empty body.
+
+## `protocol_v15.c`
+- **File overview:** Wire protocol v15 (Part 16): channel metadata and lifecycle, the channel browser, group DMs, guest invites, the encrypted sidebar layout and the per-channel E2EE document log (Canvases, Lists, Bookmarks bar and the document key shares). See documentation/protocol_v15.md.
+- `#include <string.h>` — Same rules as protocol.c: decoders reject truncated bodies, trailing bytes, zero ids where an id is required, booleans other than 0/1 and unknown enum values; encoders refuse anything their own decoder would.
+- `bool proto_topic_is_valid(StrSlice topic) {` — Field validation (public)
+- `bool proto_visibility_is_known(uint32_t visibility) {` — Shared helpers (protocol_internal.h)
+- `static bool proto_v15_ids_are_valid(ByteSlice ids, size_t min_count, size_t max_count) {` — Strictly increasing non-zero big-endian ids, count within [min, max].
+- `bool proto_v15_channel_tail_is_valid(const Packet *p) {` — CHANNEL tail
+- `bool proto_v15_channel_tail_is_valid(const Packet *p) {` — A DM or group DM is private, unarchivable, never shared, and has neither topic nor description. A SHARED channel always names its crypto id.
+- `bool proto_v15_owns(PacketType type) {` — Validation of the v15 packets
+- `static bool proto_doc_op_is_valid(const Packet *p) {` — KEYS ops address one member and belong to no document; every other kind belongs to a document and addresses nobody.
+- `return false;` — Document ids are positive signed 64-bit (they are stored as such).
+- `static void proto_v15_write_ids(Writer *w, ByteSlice ids) {` — Encoding
+- `proto_v15_write_requests(w, p);` — CHANNEL_LIST_PUBLIC writes nothing.
+- `static bool reader_v15_ids(Reader *r, ByteSlice *out) {` — Decoding
+- `case PACKET_CHANNEL_LIST_PUBLIC: return true;` — Empty body.
+
+## `protocol_v17.c`
+- **File overview:** Wire protocol v17 (Part 19): Group Huddles (drop-in channel rooms, SFU encrypted media relay, pairwise X25519 group media key exchange, huddle threads, screen-share flag, and recording disclosure). See documentation/protocol_v17.md.
+
+## `protocol_v19.c`
+- **File overview:** Wire protocol v19 (Part 21): workspace roles, channel posting policies and managers, emote deletion, the hub-signed compliance policy, OIDC sign-in, the Admin Console packets, message reports and moderation notices. See documentation/protocol_v19.md.
+- `#include <string.h>` — Every field is bounded and validated here, before a slice is handed to the hub or the client: an Admin Console packet from the wire is as hostile as any other (the hub authorizes it separately, from the session's role).
+- `bool proto_admin_text_is_valid(StrSlice text, size_t max_len) {` — Shared validation
+- `static bool proto_result_error_is_known(uint8_t error) {` — Error 0 means "done"; anything else must be a ProtoError we know.
+- `static bool proto_is_token_text(StrSlice s, size_t min_len, size_t max_len) {` — Printable ASCII without spaces (nonces, client ids, URLs).
+- `static bool proto_sso_url_is_valid(StrSlice url) {` — https:// anywhere; plain http:// only to this machine (a local test IdP).
+- `static bool proto_id_token_is_valid(ByteSlice token) {` — A compact JWS: base64url segments separated by dots.
+- `static bool reader_u16_bytes(Reader *r, size_t max_len, ByteSlice *out) {` — u16 length (<= max), then the bytes.
+- `ErrCode proto_policy_signed_bytes(const uint8_t identity[PROTO_IDENTITY_BYTES], StrSlice work...` — Signed workspace policy
+- `bool proto_v19_channel_tail_is_valid(const Packet *p) {` — Tails on older packets
+- `bool proto_v19_owns(PacketType type) {` — New packets
+
+## `push_payload.c`
+- `static int push_format(PushProvider provider, const char *ws, const PushWakeup *w, char *out,...` — The localized banner text lives in the app ("loc-key"); APNs never sees words, only the key, and the extension replaces it after decrypting.
+- `memset(out + n, ' ', PUSH_PAYLOAD_BYTES - 1u - (size_t)n);` — Pad with JSON whitespace: every payload is the same size on the wire.
+- `static ErrCode push_read_id(const char *body, const char *key, uint64_t *out) {` — Reads `"key":"<digits>"` after the first occurrence of key.
+
+## `push_payload.h`
+- **File overview:** Part 22: the zero-knowledge mobile wake-up push. Apple APNs and Google FCM see every payload, so a payload carries only opaque IDs; the device's notification extension fetches the message over its own TLS link and decrypts it locally before it shows a banner.
+- `#include <stddef.h>` — The builder's signature takes no text at all, so a caller cannot leak a preview by mistake, and every payload has the same length so its size says nothing about the message either.
+- `#define PUSH_PAYLOAD_BYTES 256u` — Every payload is exactly this long (fits APNs' 4 KiB and FCM's 4 KiB).
+- `PUSH_PROVIDER_APNS,` — iOS: content-available + mutable-content wake-up.
+- `PUSH_PROVIDER_FCM,` — Android: high-priority data-only message.
+- `uint8_t workspace_id[PUSH_WORKSPACE_ID_BYTES];` — Random per hub, not the hub's name or host.
+- `ErrCode push_payload_build(PushProvider provider, const PushWakeup *wakeup, char out[PUSH_PAY...` — Writes a NUL-terminated JSON body of exactly PUSH_PAYLOAD_BYTES - 1 bytes (space-padded) into out[PUSH_PAYLOAD_BYTES].
+- `ErrCode push_payload_parse(const char *body, size_t len, PushWakeup *out);` — Device side: reads the IDs back. Anything but the exact shape is refused.
+
+## `tls.c`
+- **File overview:** Thin, non-blocking TLS 1.3 wrapper over OpenSSL (see tls.h). No custom crypto: OpenSSL does the handshake, records and certificate checks.
+- `is_ok = SSL_CTX_load_verify_store(ssl_ctx, "org.openssl.winstore:") == 1 || is_ok;` — OpenSSL 3.2+ reads the Windows "ROOT" store through this URI.
+- `static void tls_log_errors(const char *what) {` — Logs and clears OpenSSL's per-thread error queue (never secrets: OpenSSL error strings carry reason codes and file names only).
+- `if (SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) != 1) {` — TLS 1.3 only: no downgrade to legacy suites, no renegotiation.
+- `SSL_CTX_set_mode(ctx, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);` — The link's TX ring hands OpenSSL spans that move between retries.
+- `SSL_CTX_set_num_tickets(ctx, 0);` — Session tickets would add state for no benefit (one long-lived link).
+- `SSL_CTX_free((*ctx)->ctx);` — Connections hold their own reference (SSL_new), so they outlive this.
+- `static bool tls_set_peer_name(SSL *ssl, const char *server_name) {` — Client: SNI plus host-name (or IP-literal) verification.
+- `SSL_free((*conn)->ssl);` — Does not close the fd (owned by the Link).
+- `static ErrCode tls_map_result(TlsConn *conn, int rc, size_t *out_len, const char *what) {` — Maps an SSL_read/SSL_write result to the tls.h contract.
+- `return ERR_PEER_CLOSED;` — Abrupt EOF or a reset connection.
+- `#else` — !CLACK_HAVE_OPENSSL
+
+## `tls.h`
+- `typedef struct TlsContext TlsContext;` — Optional native TLS 1.3 under Clack's own handshake (Part 13).
+- `typedef struct TlsContext TlsContext;` — TLS here is an outer transport layer only: it lets a hub sit directly on the internet next to HTTPS-style tooling (Let's Encrypt certificates, firewalls that expect TLS) or behind a TLS-terminating proxy. It never replaces the inner Noise-style X25519 + Ed25519 hub-pinning handshake (net/link.c), so a client still refuses a hub whose identity key changed even when the certificate is valid, and the hub still never sees message plaintext.
+- `typedef struct TlsContext TlsContext;` — Built on OpenSSL when CMake found it (CLACK_HAVE_OPENSSL). Without it, tls_is_supported() is false and every constructor returns ERR_UNAVAILABLE.
+- `typedef struct TlsContext TlsContext;` — Threading: a TlsContext may be shared by connections on one thread; each TlsConn belongs to the single thread that polls its socket.
+- `ErrCode tls_server_context_create(const char *cert_path, const char *key_path, TlsContext **o...` — Server: TLS 1.3 only, certificate chain + private key in PEM files. ERR_CONFIG when the files are missing, unreadable or do not match.
+- `ErrCode tls_client_context_create(const char *ca_file_or_null, TlsContext **out_ctx);` — Client: TLS 1.3 only. Verifies the certificate chain and the host name against the system roots, or only against `ca_file` when it is non-NULL (a private CA or a self-signed hub certificate).
+- `struct ssl_ctx_st;` — Part 17: trusts the operating system's root certificates in a raw OpenSSL context (OpenSSL's default paths, plus the Windows certificate store on Windows, where a portable build has no OpenSSL certificate directory). For the HTTPS clients (unfurl, translate) that build their own SSL_CTX.
+- `ErrCode tls_conn_create(TlsContext *ctx, int fd, bool is_server, const char *server_name, Tls...` — Wraps a connected, non-blocking socket. The fd stays owned by the caller (the Link); tls_conn_destroy never closes it. `server_name` (client only) is checked against the certificate and sent as SNI; it may be a DNS name or an IPv4/IPv6 literal.
+- `ErrCode tls_conn_read(TlsConn *conn, uint8_t *buf, size_t cap, size_t *out_len);` — Non-blocking I/O. ERR_OK with *out_len == 0 means "would block": poll and try again. ERR_PEER_CLOSED on a clean or abrupt close; ERR_CRYPTO on a handshake or record failure (bad certificate, wrong protocol, tampering).
+- `bool tls_conn_has_pending(const TlsConn *conn);` — Decrypted bytes OpenSSL already holds: poll() will not report them, so the owner must read again without waiting.
+- `bool tls_conn_wants_write(const TlsConn *conn);` — The last call stopped because TLS needs to write (handshake or alert).
+- `ErrCode tls_conn_handshake(TlsConn *conn);` — Advances an unfinished handshake (e.g. when the socket became writable but no application data is queued). Same return contract as tls_conn_read.
+
+## `transfer.c`
+- **File overview:** The data link: a second encrypted connection to the hub that carries only blob uploads and downloads (Part 3), so large transfers never delay chat traffic on the main link. Runs on the transport's thread.
+- **File overview:** One upload and one download are active at a time (the hub enforces the same). Others wait in fixed-size tables, so memory is bounded by NET_MAX_UPLOADS + NET_MAX_DOWNLOADS blobs of at most ATTACH_MAX_BYTES.
+- `#include <errno.h>` — Downloaded bytes are NOT trusted here: the media worker checks them against the digest before anything is cached or decoded.
+- `static void transfer_emit_result(Transport *t, NetEventType type, const uint8_t *sha256,` — Events
+- `static void upload_release(UploadJob *job) {` — Job tables
+- `static UploadJob *upload_active(Transport *t) {` — The upload currently talking to the hub (anything past QUEUED and before POSTING), or NULL.
+- `return;` — The caller releases the command (and its bytes).
+- `cmd->data.upload.bytes = NULL;` — Ownership moved into the job.
+- `return;` — Already queued: one download per blob.
+- `static void transfer_requeue_active(Transport *t) {` — Link lifecycle
+- `static void transfer_requeue_active(Transport *t) {` — After a dropped link, active jobs start over (a few times at most).
+- `d->connect_fd = -1;` — net_link_open owns (or closes) it from here.
+- `static void data_maybe_connect(Transport *t, int64_t now) {` — Dial only while there is work, the chat link has signed in (so the account and its token exist) and no attempt is pending.
+- `static ErrCode data_on_secured(void *ctx, const LinkPeer *peer) {` — Inbound packets (data link)
+- `static ErrCode data_on_secured(void *ctx, const LinkPeer *peer) {` — The data link meets the same hub: it must present the pinned identity too, or the token is never sent.
+- `err = ERR_IDENTITY_CHANGED;` — The chat link always pins first.
+- `return ERR_MALFORMED_PACKET;` — The hub answered something we did not ask.
+- `job->stage = p->data.blob_put_ready.need_data ? UPLOAD_SENDING : UPLOAD_POSTING;` — The hub may already hold this blob for us (e.g. a retry): skip the bytes, or resume from the last verified partial offset (Part 18).
+- `static ErrCode data_on_blob_data(Transport *t, const Packet *p) {` — Copies one chunk of the active download. Chunks must arrive in order and the total must match what the message announced.
+- `job->buffer = bigbuf_alloc((size_t)job->size);` — size <= ATTACH_MAX_BYTES (checked on queue).
+- `memcpy(&job->buffer[job->received], p->data.blob_data.data.ptr, p->data.blob_data.data.len);` — Decoder guarantees offset + len <= total, and total == job->size.
+- `job->buffer = NULL;` — Ownership moves to the event.
+- `return proto_error_to_err(p->data.error.code);` — Refused (e.g. the token is no longer valid): retry later.
+- `return ERR_MALFORMED_PACKET;` — Chat traffic never comes on this link.
+- `static UploadJob *upload_next_queued(Transport *t) {` — Outbound work
+- `static void data_pump_upload(Transport *t) {` — Streams chunks while the TX buffer has room; the rest waits for POLLOUT.
+- `static Packet upload_post_packet(const UploadJob *job) {` — A message posting the file, or the registration of a custom emote.
+- `static UploadJob *upload_next_posting(Transport *t) {` — Verified uploads are posted on the CHAT link in strict FIFO `seq` order, which keeps channel membership checks and message ordering in one place on the hub.
+- `return;` — Posted once the chat link is back.
+- `return;` — Chat TX buffer full: try again next iteration.
+- `void transfer_init(Transport *t) {` — Hooks called by the transport loop
+- `revents |= POLLIN;` — TLS holds decrypted bytes poll() cannot see.
+- `data_close(t, ERR_OK);` — Idle: free the hub's connection slot.
+
+## `translate.c`
+- `bool translate_validate_url(StrSlice url, UnfurlParsedUrl *out) {` — Validation & JSON helpers
+- `return false;` — 0.0.0.0/8 ("this" network)
+- `return false;` — 169.254.0.0/16 (link-local / cloud metadata)
+- `return false;` — Multicast & reserved
+- `return true;` — Permits 127.0.0.0/8, RFC1918 (self-hosted LAN), and public IPs.
+- `return false;` — :: unspecified
+- `if (addr[0] == 0xFEu && ((addr[1] & 0xC0u) == 0x80u || (addr[1] & 0xC0u) == 0xC0u)) {` — Block link-local fe80::/10, site-local fec0::/10, and multicast ff00::/8.
+- `static void tr_skip_ws(StrSlice s, size_t *pos) {` — Response JSON parser (iterative, bounded, extracts "translatedText")
+- `return true;` — Strip unsafe control / bidi / invalid surrogate code points.
+- `static uint64_t tr_now_ms(void) {` — HTTP/HTTPS client & chunked transfer decoder
+- `typedef struct {` — Background worker
+
+## `translate.h`
+- `#define TRANSLATE_MAX_URL_BYTES   256u` — Opt-in, client-side message translation (Part 14B) for self-hosted/local LibreTranslate-compatible HTTP/HTTPS endpoints.
+- `#define TRANSLATE_MAX_URL_BYTES   256u` — Security invariants: Strictly opt-in (disabled by default, requires explicit user consent). Never runs automatically on incoming messages. Validates URL scheme/host, blocks link-local/metadata/multicast targets, follows zero redirects, and caps request/response size and UTF-8. Runs on a dedicated background worker thread (never blocks UI).
+- `char *text;` — Heap-owned NUL-terminated UTF-8 (free with translate_result_release).
+- `bool translate_validate_url(StrSlice url, UnfurlParsedUrl *out);` — Pure URL, IP, language, and JSON helpers (unit-tested).
+- `ErrCode translate_fetch_sync(StrSlice url, StrSlice target_lang, StrSlice text,` — Synchronous HTTP/HTTPS POST to LibreTranslate /translate endpoint.
+- `ErrCode translate_worker_start(TranslateWakeFn wake_fn, void *wake_ctx, TranslateWorker **out...` — Background worker API (UI thread submits & polls non-blockingly).
+
+## `transport.c`
+- `#define EVENT_QUEUE_CAPACITY   256u` — The network thread waits when this is full (backpressure, never drops), and the UI drains up to APP_MAX_EVENTS_PER_DRAIN per loop, so a deeper queue only costs memory: every slot gets dirtied as the ring wraps. Part 22: 256 slots (NetEvent is ~2 KB, so 512 KiB) instead of 1024: a 50,000-message sync dirtied all 2 MiB and the backlog drains just as fast.
+- `#define CMD_SLAB_BYTES         (128u * 1024u)` — Contiguous arena slabs for cross-thread message text (zero per-message malloc).
+- `static char *net_copy_text(StrSlice text) {` — Command / event ownership helpers
+- `void net_emit(Transport *t, NetEvent *evt) {` — Hands an event to the UI thread. Blocks (in short slices) while the event queue is full so that no message is ever dropped; gives up only on shutdown. While blocked we stop reading the socket, so TCP flow control slows the hub.
+- `static void conn_close(Transport *t, ErrCode reason) {` — Connection lifecycle
+- `static int net_dial_one(const struct addrinfo *ai) {` — One non-blocking connect attempt to one resolved address.
+- `int net_dial(const Transport *t) {` — Resolves the host (dual-stack: AF_UNSPEC, IPv6 and IPv4 literals or names) and starts a non-blocking connect to the first address that accepts one. Used for both the chat link and the data link.
+- `hints.ai_flags = 0;` — AI_ADDRCONFIG hides ::1 on hosts without a global IPv6 address.
+- `tls_conn_destroy(&tls);` — NULL after a successful attach.
+- `link_destroy(&link);` — Closes fd.
+- `t->connect_fd = -1;` — net_link_open owns (or closes) it from here.
+- `static ProtoAuthMethod net_proto_method(NetAuthMethod method) {` — Inbound packets -> events
+- `return ERR_AUTH_FAILED;` — Data links never carry the password.
+- `ErrCode net_check_identity(Transport *t, const LinkPeer *peer, bool *out_is_new) {` — Trust on first use: the first hub identity is accepted and pinned; any later handshake must present the same key, or nothing secret is sent.
+- `return ERR_CRYPTO;` — The link layer requires one; defensive.
+- `static void net_forget_password(Transport *t) {` — The password has done its job (or failed): never keep it around.
+- `memcpy(t->creds.token, p->data.welcome.token, sizeof(t->creds.token));` — Keep it for reconnects, and hand a copy to the app to persist.
+- `static void net_copy_name(char out[PROTO_MAX_NAME_BYTES + 1], StrSlice name) {` — Copies a validated name slice (len <= PROTO_MAX_NAME_BYTES) into a buffer.
+- `static ErrCode on_server_error(Transport *t, const Packet *p, NetEvent *evt) {` — Returns non-OK to drop the link (auth refusals end the session).
+- `t->should_reconnect = false;` — Retrying with the same credentials can only fail again.
+- `static void on_workspace_packet(const Transport *t, const Packet *p, NetEvent *evt) {` — Part 13 (v12): workspace metadata and invite links.
+- `static ErrCode on_productivity_packet(const Packet *p, NetEvent *evt) {` — Part 14A/B (v13): pins, typing, read cursors, scheduled metadata and bookmark sync.
+- `case PACKET_FED:` — Hub-to-hub only: a hub never sends it to a client.
+- `return ERR_MALFORMED_PACKET;` — Unreachable: the decoder checks direction.
+- `return ERR_MALFORMED_PACKET;` — Unreachable: the decoder checks direction.
+- `return ERR_MALFORMED_PACKET;` — Blob traffic belongs on the data link only.
+- `bool is_pre_auth_ok =` — Only ERROR, WORKSPACE_INFO (public metadata the hub sends as soon as the link is secured) and the v14 2FA challenge may arrive before WELCOME.
+- `static Packet command_to_packet(const NetCommand *cmd) {` — Commands from the UI thread
+- `break;` — Not chat packets; handled by command_handle.
+- `bool is_ready = t->is_authenticated || cmd->type == NET_CMD_TOTP_VERIFY;` — The 2FA answer is the one command that travels before WELCOME.
+- `bool is_best_effort = cmd->type == NET_CMD_SYNC || cmd->type == NET_CMD_TYPING ||` — A lost SYNC is harmless: every reconnect re-announces channels and the app syncs them again. TYPING is ephemeral and READ_CURSOR is resent on the next change. Everything else is reported.
+- `static void command_connect(Transport *t, const NetCommand *cmd) {` — A CONNECT names the hub and how to reach it. A TLS setup failure (no OpenSSL, unreadable CA file) is reported and the transport stays idle: it never silently falls back to plaintext.
+- `command_send_packet(t, cmd);` — Like SIGN_OUT: the hub answers and closes the link; the token dies.
+- `command_send_packet(t, cmd);` — The hub revokes the session and closes the link; we must not come back with the now-dead token.
+- `transfer_queue_upload(t, cmd);` — Takes the bytes.
+- `static void commands_drain(Transport *t) {` — Pulls commands only while the TX buffer can absorb a worst-case packet. This bounds memory and naturally applies back-pressure to the UI.
+- `static int loop_poll_timeout(const Transport *t) {` — Thread main loop
+- `wait = 0;` — TLS holds decrypted bytes poll() cannot see.
+- `plat_wake_drain(t->wake_read_fd);` — The bytes carry no data.
+- `if (t->link != NULL && link_has_pending_tx(t->link)) {` — Flush right away so freshly queued packets do not wait for POLLOUT.
+- `static void transport_wake(Transport *t) {` — Public API (UI thread)
+
+## `transport.h`
+- `#define NET_MAX_HOST_BYTES 255u` — Background network thread for the client's connection to the hub.
+- `#define NET_MAX_HOST_BYTES 255u` — Threading contract: transport_send / transport_poll_event never block: safe on the UI thread. All socket I/O happens on the transport's own thread. Text buffers inside commands/events are heap-owned. Ownership moves into the transport on a successful transport_send, and to the caller on a successful transport_poll_event. Release with net_*_release().
+- `#define NET_MAX_HOST_BYTES 255u` — Attachments (Part 3): blob bytes travel over a SECOND connection to the hub (the "data link", AUTH purpose = data), opened on demand by the same thread. Chat traffic never queues behind a large upload or download. An upload is posted to its channel (SEND_ATTACHMENT on the chat link) once the hub has verified the blob's digest.
+- `#define NET_MAX_HOST_BYTES 255u` — Authentication (Part 5): the hub signs its hello with its identity key. The transport compares that key with the pinned one (NetCredentials) before sending anything secret; a different key ends the session with ERR_IDENTITY_CHANGED. Then it sends AUTH: the session token, or the password (sign-in / new account). A token issued in WELCOME is reported in NET_EVT_WELCOME and kept for reconnects; the password is wiped as soon as the hub answers, whatever the answer.
+- `#define NET_MAX_TLS_CA_PATH_BYTES 512u` — Optional TLS trust anchor file for a hub with a private CA (Part 13).
+- `#define NET_MAX_UPLOADS    16u` — Transfers the transport holds at once (queued + active). Further requests are refused with ERR_BUSY and can be retried later.
+- `NET_CMD_CONNECT,` — Dial the hub; retries every few seconds until connected.
+- `NET_CMD_SEND_TEXT,` — Post a message to a channel.
+- `NET_CMD_SYNC,` — Request channel messages after an id (backfill).
+- `NET_CMD_DISCONNECT,` — Drop the link and stop reconnecting.
+- `NET_CMD_UPLOAD,` — Upload a blob, then post it to a channel.
+- `NET_CMD_FETCH_BLOB,` — Download a blob (verified later by the media worker).
+- `NET_CMD_REACT,` — Add or remove our reaction on a message.
+- `NET_CMD_SET_PROFILE,` — Replace our display name, status and bio.
+- `NET_CMD_CLEAR_AVATAR,` — Remove our avatar (setting one is an UPLOAD).
+- `NET_CMD_SIGN_OUT,` — Revoke our session on the hub, then disconnect.
+- `NET_CMD_OPEN_DM,` — Open (or create) direct messages with a user.
+- `NET_CMD_CALL_START,` — Part 6: voice and video call signaling.
+- `NET_CMD_PUBLISH_IDENTITY,` — Part 9: E2EE identity directory & opaque DM ciphertext.
+- `NET_CMD_LEAVE_CHANNEL,` — Part 10: membership removal & Sender Key distribution.
+- `NET_CMD_INVITE_LINK_CREATE,` — Part 13: workspace invite links.
+- `NET_CMD_PIN_SET,` — Part 14A: pins, typing and read cursors (best-effort; no send-failed event for TYPING or READ_CURSOR: both are resent on the next change).
+- `NET_CMD_SCHEDULED_CREATE,` — Part 14B: scheduled E2EE messages and encrypted personal bookmark sync.
+- `NET_CMD_SET_PRESENCE,` — Part 15 (v14): presence, user groups and account security.
+- `NET_CMD_SET_PRESENCE,` — Best-effort: re-sent after every WELCOME.
+- `NET_CMD_CHANGE_PASSWORD,` — SECRET payload.
+- `NET_CMD_DELETE_ACCOUNT,` — SECRET payload.
+- `NET_CMD_TOTP,` — SECRET payload.
+- `NET_CMD_TOTP_VERIFY,` — SECRET. Answers the hub's sign-in challenge (sent before WELCOME).
+- `NET_CMD_CHANNEL_LIST_PUBLIC,` — Part 16 (v15).
+- `NET_CMD_DOC_SYNC,` — Best-effort: re-requested on the next CHANNEL.
+- `NET_CMD_BACKFILL_ALL,` — Part 18 (v16): full-history backfill across all joined channels.
+- `NET_CMD_HUDDLE_START,` — Part 19 (v17): Group Huddles.
+- `NET_CMD_ADMIN,` — Part 21 (v19).
+- `NET_CMD_ADMIN,` — One Admin Console request.
+- `NET_CMD_REPORT_MESSAGE,` — Flag a message for the admins.
+- `NET_AUTH_TOKEN,` — A session token from an earlier WELCOME.
+- `NET_AUTH_LOGIN,` — Password sign-in.
+- `NET_AUTH_REGISTER,` — New account (or first password of a pre-v5 one).
+- `NET_AUTH_RESET,` — New password with an operator-issued reset code.
+- `NET_AUTH_SSO,` — Part 21: an OIDC ID token from the workspace's identity provider.
+- `typedef struct {` — Who to sign in as, and which hub to trust. SECRET: wipe after transport_start (which copies it) with net_credentials_wipe.
+- `uint8_t token[PROTO_TOKEN_BYTES];` — NET_AUTH_TOKEN.
+- `char password[PASSWORD_MAX_BYTES + 1];` — LOGIN / REGISTER / RESET.
+- `char reset_code[RESET_CODE_CHARS];` — RESET: canonical (reset_code_is_valid).
+- `bool has_legacy_token;` — REGISTER: claim a pre-v5 account.
+- `bool has_invite;` — Part 13, REGISTER only: a workspace invite code (canonical, see reset_code_normalize). Wiped with the password once the hub answers.
+- `char sso_nonce[PROTO_MAX_SSO_NONCE_BYTES + 1];` — Part 21, SSO only: the nonce sent to the identity provider and the ID token it returned. Wiped with the password once the hub answers.
+- `bool has_pinned_identity;` — The hub identity seen before. Without one, the first hub to answer is trusted and reported in NET_EVT_SECURED for the app to pin.
+- `char host[NET_MAX_HOST_BYTES + 1];` — A DNS name, an IPv4 literal or an IPv6 literal (no brackets).
+- `bool use_tls;` — Part 13: wrap the link in TLS 1.3 (verified against the system roots, or only tls_ca_file when non-empty). The inner hub-key pinning still applies.
+- `uint64_t expires_in_ms;` — 0 = never.
+- `uint32_t max_uses;` — 0 = unlimited.
+- `uint64_t client_nonce;` — 0 = no ACK requested; non-zero reconciled via NET_EVT_MESSAGE_ACK.
+- `char *text;` — Owned (slab or heap), NUL-terminated.
+- `SlabRing *slab;` — Non-NULL when backed by transport's zero-malloc SlabRing.
+- `ProtoVisibility visibility;` — v15.
+- `uint64_t channel_id;` — 0 for an emote upload.
+- `char emote_name[PROTO_MAX_NAME_BYTES + 1];` — Non-empty: register the blob as this custom emote (EMOTE_ADD) instead of posting it to a channel.
+- `bool is_avatar;` — Use the blob as our avatar source (SET_AVATAR) instead.
+- `bool is_e2ee;` — Part 9: post an opaque E2EE DM envelope (PACKET_SEND_E2EE) instead of plaintext SEND_ATTACHMENT once the encrypted blob is uploaded.
+- `uint8_t *e2ee_envelope;` — Owned (malloc), e2ee_envelope_len bytes.
+- `uint8_t *bytes;` — Owned (bigbuf); attachment.size bytes whose SHA-256 is attachment.sha256.
+- `char display_name[PROFILE_MAX_DISPLAY_NAME_BYTES + 1];` — Validated with profile_*_is_valid; NUL-terminated.
+- `ProfileExtrasText extras;` — v14 (profile_extras_is_valid on its view).
+- `uint64_t size;` — Expected size (from the message); a mismatch fails the fetch.
+- `char name[PROTO_MAX_NAME_BYTES + 1];` — Shortcode or emote name.
+- `uint8_t *ciphertext;` — Owned (malloc), ciphertext_len bytes.
+- `uint8_t *ciphertext;` — Owned (malloc), ciphertext_len bytes.
+- `bool share_receipt;` — Opt-in read receipts preference.
+- `struct {` — Part 14B: scheduled messages and personal bookmark/reminder sync.
+- `uint8_t *ciphertext;` — Owned (malloc), ciphertext_len bytes.
+- `uint8_t *blob;` — Owned (malloc), blob_len bytes.
+- `struct {` — Part 15 (v14).
+- `ProtoPresence presence;` — ONLINE, AWAY or DND.
+- `uint64_t group_id;` — 0 = create.
+- `uint8_t *member_ids_be;` — Owned (malloc): member_count big-endian u64s, strictly ascending.
+- `size_t member_count;` — 0 (and NULL) when deleting.
+- `char old_password[PASSWORD_MAX_BYTES + 1];` — SECRET: wiped by net_command_release.
+- `char password[PASSWORD_MAX_BYTES + 1];` — SECRET.
+- `char password[PASSWORD_MAX_BYTES + 1];` — SECRET. BEGIN and DISABLE.
+- `uint32_t code;` — CONFIRM and DISABLE.
+- `char recovery_code[RESET_CODE_CHARS];` — SECRET. Canonical (reset_code_normalize).
+- `uint8_t *blob;` — Owned (malloc), PUT only.
+- `struct {` — Part 16 (v15).
+- `char text[PROTO_MAX_DESCRIPTION_BYTES + 1];` — NUL-terminated.
+- `uint64_t member_ids[PROTO_MAX_GROUP_DM_OTHERS];` — Ascending; not ourselves.
+- `uint8_t wire_ids[PROTO_MAX_GROUP_DM_OTHERS * 8u];` — The same ids, big-endian.
+- `uint64_t channel_ids[PROTO_MAX_GUEST_CHANNELS];` — Ascending.
+- `uint8_t wire_ids[PROTO_MAX_GUEST_CHANNELS * 8u];` — The same ids, big-endian.
+- `uint8_t *blob;` — Owned (malloc), blob_len bytes.
+- `uint8_t *ciphertext;` — Owned (malloc), ciphertext_len bytes.
+- `struct {` — Part 18 (v16).
+- `struct {` — Part 19 (v17): Group Huddles.
+- `struct {` — Part 21 (v19).
+- `char text[PROTO_MAX_ADMIN_TEXT_BYTES + 1];` — Validated, NUL-terminated.
+- `uint8_t *sealed;` — Owned (malloc), sealed_len bytes; NULL when empty.
+- `NET_EVT_SECURED,` — Handshake done; AUTH has been sent.
+- `NET_EVT_WELCOME,` — Authenticated as user_id.
+- `NET_EVT_USER,` — Directory entry / presence change.
+- `NET_EVT_CHANNEL,` — We are a member of this channel.
+- `NET_EVT_MEMBER,` — A user is a member of a channel.
+- `NET_EVT_MESSAGE,` — A stored chat message (live or backfill).
+- `NET_EVT_SYNC_DONE,` — One backfill page finished.
+- `NET_EVT_SERVER_ERROR,` — The hub refused a request.
+- `NET_EVT_SEND_FAILED,` — A command could not be sent (not connected).
+- `NET_EVT_DISCONNECTED,` — The link went down (reason may be ERR_OK when requested).
+- `NET_EVT_TRANSFER_PROGRESS,` — Bytes moved so far (throttled to ~10 per second).
+- `NET_EVT_UPLOAD_DONE,` — Uploaded, verified by the hub and posted.
+- `NET_EVT_BLOB_FETCHED,` — Downloaded bytes (NOT yet verified against the digest).
+- `NET_EVT_EMOTE,` — A custom emote exists on the hub.
+- `NET_EVT_REACTION,` — Someone added or removed a reaction.
+- `NET_EVT_PROFILE,` — A user's profile (bootstrap or a change).
+- `NET_EVT_CALL_RING,` — Part 6: call signaling.
+- `NET_EVT_MESSAGE_ACK,` — Part 7: async optimistic send acknowledgement.
+- `NET_EVT_IDENTITY_KEY,` — Part 9: E2EE identity directory & opaque DM ciphertext messages.
+- `NET_EVT_MEMBER_LEFT,` — Part 10: membership removal & Sender Key distribution.
+- `NET_EVT_WORKSPACE_INFO,` — Part 13: workspace metadata (may arrive before WELCOME) and invites.
+- `NET_EVT_PIN_UPDATE,` — Part 14A.
+- `NET_EVT_SCHEDULED_ITEM,` — Part 14B.
+- `NET_EVT_USER_GROUP,` — Part 15 (v14).
+- `NET_EVT_PASSWORD_CHANGED,` — A fresh token (the others were revoked).
+- `NET_EVT_ACCOUNT_DELETED,` — The hub closes the link next; no reconnect.
+- `NET_EVT_TOTP,` — 2FA enrollment state (SECRET when PENDING or ENABLED).
+- `NET_EVT_TOTP_CHALLENGE,` — Before WELCOME: the hub wants a 2FA code.
+- `NET_EVT_CHANNEL_DIRECTORY,` — Part 16 (v15).
+- `NET_EVT_CHANNEL_DIRECTORY,` — One public channel (browser answer).
+- `NET_EVT_CHANNEL_REMOVED,` — A channel we were in was deleted.
+- `NET_EVT_DOC_OP,` — One encrypted document op (live or backfill).
+- `NET_EVT_BACKFILL_DONE,` — Part 18 (v16).
+- `NET_EVT_HUDDLE_PARTICIPANTS,` — Part 19 (v17): Group Huddles.
+- `NET_EVT_ADMIN_RESULT,` — Part 21 (v19).
+- `uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES];` — The hub's identity (matches the pin, or is newly trusted).
+- `bool is_new_identity;` — First use: the app should pin it.
+- `uint8_t token[PROTO_TOKEN_BYTES];` — SECRET: persist, then wipe with net_event_release.
+- `uint8_t account_flags;` — v14: ProtoAccountFlags.
+- `bool is_online;` — presence != PROTO_PRESENCE_OFFLINE, kept for convenience.
+- `bool is_guest;` — v15.
+- `bool is_remote;` — v15: a federated user ("name@peer").
+- `uint64_t global_id;` — v15: the id E2EE binds in shared channels.
+- `ProtoRole role;` — v19.
+- `ProtoChannelKind kind;` — v15 (is_dm == (kind == DM)).
+- `char name[PROTO_MAX_NAME_BYTES + 1];` — Empty for a DM or group DM.
+- `uint64_t dm_user_ids[2];` — DM only: lower id first.
+- `ProtoVisibility visibility;` — v15.
+- `uint8_t flags;` — ProtoChannelFlags.
+- `char *description;` — Owned (malloc), NUL-terminated; NULL when empty.
+- `ProtoPostingPolicy posting_policy;` — v19.
+- `char *text;` — Owned (slab or heap), NUL-terminated, validated UTF-8 (may be empty).
+- `SlabRing *slab;` — Non-NULL when backed by transport's zero-malloc SlabRing.
+- `Attachment attachment;` — Validated (attachment_is_valid).
+- `char name[PROTO_MAX_NAME_BYTES + 1];` — Validated (emote_name_is_valid).
+- `bool is_deleted;` — v19: an admin removed it.
+- `char name[PROTO_MAX_NAME_BYTES + 1];` — Validated (emoji_name_is_valid).
+- `char display_name[PROFILE_MAX_DISPLAY_NAME_BYTES + 1];` — Validated.
+- `ProfileExtrasText extras;` — v14.
+- `uint64_t client_nonce;` — Non-zero when a SEND_TEXT with optimistic nonce failed.
+- `ErrCode reason;` — ERR_OK for UPLOAD_DONE.
+- `} transfer;` — UPLOAD_DONE, UPLOAD_FAILED, BLOB_FAILED.
+- `uint8_t *bytes;` — Owned (bigbuf), `size` bytes.
+- `} blob;` — BLOB_FETCHED.
+- `uint8_t *ciphertext;` — Owned (malloc), ciphertext_len bytes.
+- `uint64_t by_user_id;` — 0: left on their own.
+- `uint8_t *ciphertext;` — Owned (malloc), ciphertext_len bytes (<= PROTO_MAX_SENDER_KEY_BYTES).
+- `char name[PROTO_MAX_WORKSPACE_NAME_BYTES + 1];` — Validated.
+- `uint8_t profile_field_count;` — v14: admin-defined custom profile fields.
+- `uint8_t compliance_flags;` — v19. is_policy_verified: the compliance flags carry a valid signature by the pinned hub identity. When false the app must treat the workspace as possibly escrowed (and say so).
+- `bool has_code;` — SECRET when set: show once, then wipe (net_event_release does).
+- `struct {` — Part 14B.
+- `uint8_t *blob;` — Owned (malloc), blob_len bytes.
+- `struct {` — Part 15 (v14).
+- `uint64_t *member_ids;` — Owned (malloc), ascending; NULL when empty.
+- `uint8_t token[PROTO_TOKEN_BYTES];` — SECRET: persist, then wipe with net_event_release.
+- `uint8_t secret[PROTO_TOTP_SECRET_BYTES];` — SECRET, PENDING only.
+- `uint8_t recovery_count;` — ENABLED: codes to show once.
+- `char recovery_codes[PROTO_TOTP_RECOVERY_CODES][RESET_CODE_CHARS];` — SECRET.
+- `bool is_retry;` — The last code was wrong.
+- `uint8_t *blob;` — Owned (malloc), blob_len bytes.
+- `struct {` — Part 16 (v15).
+- `char *description;` — Owned (malloc); NULL when empty.
+- `uint8_t *ciphertext;` — Owned (malloc), ciphertext_len bytes.
+- `uint8_t *blob;` — Owned (malloc), blob_len bytes.
+- `struct {` — Part 18 (v16).
+- `struct {` — Part 19 (v17): Group Huddles.
+- `struct {` — Part 21 (v19).
+- `uint8_t op;` — ProtoAdminOp (0: answer to REPORT_MESSAGE).
+- `ErrCode error;` — ERR_OK when done.
+- `char text[PROTO_MAX_ADMIN_TEXT_BYTES + 1];` — RESET_CODE: SECRET (wiped on release).
+- `uint8_t flags;` — ProtoAdminUserFlags.
+- `uint8_t *sealed;` — Owned (malloc), sealed_len bytes; NULL when empty.
+- `typedef void (*NetWakeFn)(void *userdata);` — Called from the network thread whenever new events are queued. Must be thread-safe and cheap (e.g. push an SDL user event). May be NULL.
+- `ErrCode transport_start(const NetCredentials *credentials, NetWakeFn wake_fn, void *wake_user...` — Copies the credentials (the caller wipes its own copy).
+- `void transport_stop(Transport **transport);` — Joins the thread, closes sockets and frees every pending command and event.
+- `ErrCode transport_send(Transport *transport, NetCommand *cmd);` — On ERR_OK the command (and any text it owns) now belongs to the transport and *cmd is zeroed. On failure the caller still owns it.
+- `bool transport_poll_event(Transport *transport, NetEvent *out_event);` — Returns false when no event is pending.
+- `ErrCode transport_send_text(Transport *transport, uint64_t channel_id, uint64_t client_nonce,` — Zero-malloc optimistic send helper: copies `text` into the transport's command SlabRing and queues NET_CMD_SEND_TEXT with `client_nonce`.
+- `ErrCode net_command_make_send_text(uint64_t channel_id, StrSlice text, NetCommand *out_cmd);` — Builders / destructors for the owned payloads.
+- `ErrCode net_command_make_upload(uint64_t channel_id, const Attachment *attachment, uint8_t **...` — Takes ownership of *bytes (from bigbuf_alloc) on success (and sets it to NULL).
+- `ErrCode net_command_make_e2ee_upload(uint64_t channel_id,` — Part 9: upload an encrypted blob (whose SHA-256 and size are in `cipher_sha256` and `cipher_size`), then post `envelope` via PACKET_SEND_E2EE on the chat link.
+- `ErrCode net_command_make_e2ee_upload_ex(uint64_t channel_id, uint64_t parent_id,` — Part 12 (v11): E2EE upload with optional thread parent_id and broadcast flag.
+- `ErrCode net_command_make_send_e2ee_ex(uint64_t channel_id, uint64_t client_nonce,` — Part 12 (v11): E2EE post with thread metadata, edit, or delete tombstone.
+- `ErrCode net_command_make_send_sender_key(uint64_t channel_id, uint64_t recipient_id, uint32_t...` — Part 10: relay one pairwise-sealed Sender Key (1..PROTO_MAX_SENDER_KEY_BYTES) to a member.
+- `ErrCode net_command_make_emote_upload(StrSlice name, const Attachment *attachment, uint8_t **...` — Upload, then register as custom emote `name` (emote_name_is_valid, at most EMOTE_MAX_BYTES). Same ownership rule for *bytes.
+- `ErrCode net_command_make_avatar_upload(const Attachment *attachment, uint8_t **bytes, NetComm...` — Upload, then make it our avatar source (at most AVATAR_MAX_SOURCE_BYTES; the hub crops and re-encodes it). Same ownership rule for *bytes.
+- `ErrCode net_command_make_scheduled_create(uint64_t channel_id, int64_t deliver_at_ms, uint64_...` — Part 14B: scheduled E2EE messages and encrypted personal bookmark sync.
+- `ErrCode net_command_make_set_profile_ex(StrSlice display_name, StrSlice status, StrSlice bio,` — Part 15 (v14). Each validates its input as the encoder would.
+- `ErrCode net_command_make_totp_verify(uint32_t code, StrSlice recovery_code, NetCommand *out_c...` — `recovery_code` is any user spelling (normalized here); empty for a code.
+- `ErrCode net_command_make_channel_update(uint64_t channel_id, ProtoChannelUpdateOp op, StrSlic...` — Part 16 (v15). Each validates its input as the encoder would.
+- `ErrCode net_command_make_open_group_dm(const uint64_t *member_ids, size_t count, NetCommand *...` — `member_ids`: the other people, any order, no duplicates, not ourselves.
+- `ErrCode net_command_make_admin(ProtoAdminOp op, uint64_t target_id, uint64_t target2_id, uint...` — Part 21 (v19). Each validates its input as the encoder would.
+- `ErrCode net_command_make_report(uint64_t channel_id, uint64_t message_id, ProtoReportReason r...` — `sealed`: the decrypted message sealed to the admins (may be empty).
+
+## `transport_internal.h`
+- **File overview:** Shared by transport.c (chat link, thread loop) and transfer.c (data link, uploads and downloads). Everything below "network thread only" is touched exclusively by the transport's own thread.
+- `UPLOAD_QUEUED,` — Waiting for the data link / its turn.
+- `UPLOAD_AWAIT_READY,` — BLOB_PUT sent.
+- `UPLOAD_SENDING,` — Streaming chunks as the TX buffer drains.
+- `UPLOAD_AWAIT_DONE,` — All bytes sent; waiting for the hub's digest check.
+- `UPLOAD_POSTING,` — Verified; SEND_ATTACHMENT goes out on the chat link.
+- `uint64_t seq;` — FIFO order.
+- `char emote_name[PROTO_MAX_NAME_BYTES + 1];` — Non-empty: EMOTE_ADD, not a post.
+- `bool is_avatar;` — SET_AVATAR, not a post.
+- `bool is_e2ee;` — SEND_E2EE, not plaintext SEND_ATTACHMENT.
+- `uint8_t *e2ee_envelope;` — Owned (malloc), e2ee_envelope_len bytes.
+- `uint8_t *bytes;` — Owned.
+- `uint64_t size;` — Expected size.
+- `uint8_t *buffer;` — Owned once the first chunk arrives.
+- `int connect_fd;` — >= 0 while a non-blocking connect() is in flight.
+- `int64_t idle_since_ms;` — Closed after a while with no work.
+- `Queue *commands;` — --- Shared between threads (thread-safe members only) ---
+- `SlabRing *cmd_slab;` — Zero-malloc arena slab for outbound SEND_TEXT bodies.
+- `SlabRing *event_slab;` — Zero-malloc arena slab for inbound MESSAGE bodies.
+- `int wake_read_fd;` — Self-pipe: written by transport_send to interrupt poll().
+- `NetCredentials creds;` — --- Network thread only (after start) --- SECRET: wiped on free. Once a WELCOME carries a token the method becomes NET_AUTH_TOKEN and the password is wiped.
+- `int connect_fd;` — Chat link: >= 0 while connect() is in flight.
+- `Link *link;` — Chat link: non-NULL once TCP is up.
+- `TlsContext *tls_ctx;` — Non-NULL when the hub is reached over TLS 1.3 (Part 13).
+- `void net_emit(Transport *t, NetEvent *evt);` — --- transport.c ---
+- `int net_dial(const Transport *t);` — Starts a non-blocking TCP connect to the hub (IPv6 or IPv4, whichever the name resolves to first). Returns -1 on failure.
+- `ErrCode net_link_open(Transport *t, int fd, Link **out_link);` — Wraps a freshly connected socket in a Link (and TLS when configured). On failure the fd is closed.
+- `ErrCode net_send_auth(Transport *t, Link *link, ProtoAuthPurpose purpose);` — Queues AUTH on a freshly secured link (data links: token only).
+- `ErrCode net_check_identity(Transport *t, const LinkPeer *peer, bool *out_is_new);` — The pin check both links run in on_secured before sending AUTH.
+- `ErrCode net_v14_on_packet(Transport *t, const Packet *p, NetEvent *evt);` — --- transport_v14.c (Part 15) --- Fills *evt for a v14 server-to-client packet (may update t's credentials).
+- `ErrCode net_v15_on_packet(const Packet *p, NetEvent *evt);` — --- transport_v15.c (Part 16) --- Fills *evt for a v15 server-to-client packet.
+- `ErrCode net_v15_on_channel(const Packet *p, NetEvent *evt);` — Fills the v15 tail of a CHANNEL event (allocates the description).
+- `ErrCode net_v19_on_packet(const Packet *p, NetEvent *evt);` — --- transport_v19.c (Part 21) ---
+- `void net_v19_fill_workspace(const Transport *t, const Packet *p, NetEvent *evt);` — Copies the compliance policy and SSO descriptor, verifying the policy signature against the pinned hub identity.
+- `void transfer_init(Transport *t);` — --- transfer.c ---
+- `void transfer_free(Transport *t);` — Closes the data link, frees every job.
+- `void transfer_queue_upload(Transport *t, NetCommand *cmd);` — Takes ownership of the command's bytes.
+- `size_t transfer_poll_fds(const Transport *t, PlatPollFd *out);` — Adds the data link's descriptor to the poll set (0 or 1 entries).
+- `void transfer_tick(Transport *t);` — Connects / closes on demand, starts jobs, streams chunks, posts uploads.
+- `int64_t transfer_wait_ms(const Transport *t, int64_t now);` — Milliseconds until the data link has timed work to do (capped by caller).
+
+## `transport_v14.c`
+- **File overview:** Transport plumbing for protocol v14 (Part 15): command builders, packet to event conversion and the matching release functions. Kept apart from transport.c, which only routes the new types here.
+- `static void net_v14_copy_text(char *out, size_t cap, StrSlice text) {` — Builders (UI thread)
+- `uint8_t *wire = malloc(member_count * 8u);` — count <= 256: no overflow.
+- `void net_v14_command_release(NetCommand *cmd) {` — Release
+- `void net_v14_command_to_packet(const NetCommand *cmd, Packet *p) {` — Commands -> packets (network thread)
+- `static ErrCode net_v14_on_user_group(const Packet *p, NetEvent *evt) {` — Packets -> events (network thread)
+- `ids = malloc(count * sizeof(uint64_t));` — count <= PROTO_MAX_GROUP_MEMBERS.
+- `static void net_v14_on_password_changed(Transport *t, const Packet *p, NetEvent *evt) {` — A new password revokes every session: keep the fresh token for reconnects, exactly like a token issued in WELCOME.
+- `t->should_reconnect = false;` — The account is gone: never come back with its token.
+- `return ERR_MALFORMED_PACKET;` — Client-to-server types never decode here.
+
+## `transport_v15.c`
+- **File overview:** Transport plumbing for protocol v15 (Part 16): command builders, packet to event conversion and the matching release functions. Kept apart from transport.c, which only routes the new types here.
+- `static void net_v15_copy_text(char *out, size_t cap, StrSlice text) {` — Builders (UI thread)
+- `return ERR_INVALID_ARG;` — Exactly what the encoder (and the hub) would refuse.
+- `static bool net_v15_sort_ids(uint64_t *ids, size_t count) {` — Sorts a small id list in place (insertion sort: at most 16 ids) and rejects zeros and duplicates.
+- `void net_v15_command_to_packet(const NetCommand *cmd, Packet *p) {` — Commands -> packets (network thread)
+- `void net_v15_command_to_packet(const NetCommand *cmd, Packet *p) {` — The packet borrows the command's storage (the builders wrote the id lists in wire form), and the command outlives the encode.
+- `static ErrCode net_v15_dup_text(StrSlice text, char **out) {` — Packets -> events (network thread)
+- `static ErrCode net_v15_dup_text(StrSlice text, char **out) {` — NULL for an empty text; ERR_OUT_OF_MEMORY when the copy fails.
+
+## `transport_v19.c`
+- **File overview:** Part 21 (protocol v19) on the client's network thread: Admin Console requests and answers, message reports, moderation notices, and the v19 tails of USER, CHANNEL, EMOTE and WORKSPACE_INFO.
+- **File overview:** The compliance policy is verified HERE, against the hub identity this transport pinned, before the UI ever sees it: a hub (or anyone between a misconfigured proxy and the client) cannot silently claim "pure E2EE".
+- `ErrCode net_command_make_admin(ProtoAdminOp op, uint64_t target_id, uint64_t target2_id, uint...` — Commands
+- `void net_v19_fill_channel(const Packet *p, NetEvent *evt) {` — Tails on older packets
+- `static ErrCode net_v19_on_report(const Packet *p, NetEvent *evt) {` — New packets -> events
+- `crypto_wipe(evt->data.admin_result.text, sizeof(evt->data.admin_result.text));` — May be a reset code.
+
+## `unfurl.c`
+- `static char unfurl_ascii_lower(char c) {` — URL parsing
+- `size_t auth_start = pos;` — Authority runs until '/', '?', '#', or end.
+- `return false;` — Reject userinfo to prevent credential/SSRF tricks.
+- `size_t close_b = auth_start + 1u;` — Bracketed IPv6 literal: [::1]:8080
+- `for (size_t i = auth_start; i < auth_end; i++) {` — Look for optional :port.
+- `size_t path_end = pos;` — Path + query (strip #fragment).
+- `bool unfurl_ipv4_is_public(uint32_t ip) {` — Strict SSRF IP validation
+- `if (a == 0u) { return false; }` — 0.0.0.0/8 ("this" network)
+- `if (a == 10u) { return false; }` — 10.0.0.0/8 (RFC1918)
+- `if (a == 100u && (b & 0xC0u) == 64u) { return false; }` — 100.64.0.0/10 (CGNAT RFC6598)
+- `if (a == 127u) { return false; }` — 127.0.0.0/8 (loopback)
+- `if (a == 169u && b == 254u) { return false; }` — 169.254.0.0/16 (link-local / cloud metadata)
+- `if (a == 172u && b >= 16u && b <= 31u) { return false; }` — 172.16.0.0/12 (RFC1918)
+- `if (a == 192u && b == 0u && c == 0u) { return false; }` — 192.0.0.0/24 (IETF protocol)
+- `if (a == 192u && b == 0u && c == 2u) { return false; }` — 192.0.2.0/24 (TEST-NET-1)
+- `if (a == 192u && b == 168u) { return false; }` — 192.168.0.0/16 (RFC1918)
+- `if (a == 198u && (b == 18u || b == 19u)) { return false; }` — 198.18.0.0/15 (benchmark)
+- `if (a == 198u && b == 51u && c == 100u) { return false; }` — 198.51.100.0/24 (TEST-NET-2)
+- `if (a == 203u && b == 0u && c == 113u) { return false; }` — 203.0.113.0/24 (TEST-NET-3)
+- `if (a >= 224u) { return false; }` — 224.0.0.0/4 multicast + 240/4 reserved + broadcast
+- `bool first15_zero = true;` — Check all-zero (::) and loopback (::1).
+- `bool is_v4_mapped = true;` — IPv4-mapped IPv6 ::ffff:0:0/96
+- `if (addr[0] == 0x00u && addr[1] == 0x64u && addr[2] == 0xFFu && addr[3] == 0x9Bu) {` — NAT64 well-known prefix 64:ff9b::/96 -> check embedded IPv4
+- `if ((addr[0] & 0xFEu) == 0xFCu) {` — Unique local addresses fc00::/7
+- `if (addr[0] == 0xFEu && (addr[1] & 0xC0u) == 0x80u) {` — Link-local fe80::/10 and deprecated site-local fec0::/10
+- `if (addr[0] == 0xFFu) {` — Multicast ff00::/8
+- `if (addr[0] == 0x20u && addr[1] == 0x01u && addr[2] == 0x0Du && addr[3] == 0xB8u) {` — Documentation 2001:db8::/32
+- `return (addr[0] & 0xE0u) == 0x20u;` — Only allow global unicast (2000::/3).
+- `static void unfurl_decode_copy(StrSlice src, char *out, size_t cap) {` — OpenGraph HTML parser
+- `size_t limit = (html.len < 131072u) ? html.len : 131072u;` — Scan only up to the first 128 KiB where <head> metadata lives.
+- `static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadline_ms,` — Timed non-blocking socket / TLS fetch with strict SSRF checks
+- `char req[2048];` — Privacy-preserving HTTP/1.1 GET: no cookies, no Referer, no auth.
+- `size_t max_buf = 131072u;` — We only need <head> for OpenGraph, while strictly capping total read <= 2 MiB.
+- `int status_code = 0;` — Parse HTTP status code (e.g. "HTTP/1.1 200 OK").
+- `if (written < 0 || (size_t)written >= redirect_cap) {` — Never follow a cut-short URL: it would point somewhere else.
+- `return ERR_IO;` — Too many redirects.
+- `typedef struct {` — Background worker thread
+
+## `unfurl.h`
+- `#define UNFURL_MAX_URL_BYTES    1024u` — Opt-in, client-side, privacy-preserving OpenGraph link unfurler (Part 12). Never runs on the hub. When enabled by the user in Settings, a background worker fetches HTML metadata directly from the client device with: 5 second total timeout 2 MiB maximum response body size No cookies, no credentials, no Referer header Maximum 3 HTTP redirects (re-validated at every hop) Strict SSRF protection: every resolved IP (IPv4 & IPv6) is checked against loopback, RFC1918, link-local, CGNAT, ULA, multicast, reserved, and IPv4-mapped private ranges before connecting directly to the validated sockaddr (preventing DNS rebinding).
+- `char path[UNFURL_MAX_PATH_BYTES];` — Starts with '/', includes query, excludes fragment.
+- `bool unfurl_parse_url(StrSlice url, UnfurlParsedUrl *out);` — Pure URL parser: allows only http:// and https://, rejects userinfo (@), control characters, invalid hosts, and oversized URLs.
+- `bool unfurl_ipv4_is_public(uint32_t host_order_ip);` — SSRF IP validation (pure functions, unit-tested). `host_order_ip` is an IPv4 address in host byte order (e.g. 0x7F000001 for 127.0.0.1).
+- `bool unfurl_parse_og_html(StrSlice html, UnfurlMetadata *out);` — Pure OpenGraph / <title> HTML parser. Extracts og:title, og:description, og:site_name, og:image (validated http/https), falling back to <title>. Decodes common HTML entities and strips control/bidi characters.
+- `ErrCode unfurl_fetch_sync(StrSlice url, UnfurlMetadata *out);` — Synchronous SSRF-safe fetch (primarily for worker thread and tests).
+- `ErrCode unfurl_worker_start(UnfurlWakeFn wake_fn, void *wake_ctx, UnfurlWorker **out_worker);` — Asynchronous background unfurl worker (UI thread submits & polls non-blockingly).
+
+## `updater.c`
+- `#ifndef CLACK_RELEASE_PUBKEYS` — Set by CMake (-DCLACK_RELEASE_PUBKEYS=hex[,hex]). The matching secret keys live offline with the release manager, never in this repository.
+- `const char *updater_platform(void) {` — Platform and configuration
+- `static const char *const KINDS[] = {"appimage"};` — Only an AppImage can be replaced by the user; Flatpak and distro packages update through their own manager.
+- `cfg->key_count = 0;` — Fail closed on a malformed build setting.
+- `ErrCode updater_state_load(const char *path, uint64_t *out_sequence) {` — Rollback state: "sequence N\n"
+- `ErrCode updater_check_bytes(const UpdaterConfig *cfg, ByteSlice raw, int64_t now_unix, Update...` — Check
+- `return ERR_UNAVAILABLE;` — No pinned release key: never trust anything.
+- `struct UpdaterSink {` — Download
+- `if (plat_make_dirs(dir) != ERR_OK || (plat_mkdir_private(dir) != 0 && !plat_path_exists(dir))) {` — plat_make_dirs creates the parents; the folder itself is private.
+- `if (len > sink->artifact.size - sink->written) {` — The signed size is a hard cap: a hostile server cannot fill the disk.
+- `struct UpdaterWorker {` — Worker: one job at a time
+- `pthread_join(w->thread, NULL);` — A running download finishes its current read before the deadline.
+
+## `updater.h`
+- **File overview:** Part 22: opt-in auto-updater. Fetches a signed release manifest (crypto/update_manifest.h) from the project's release page or an admin-configured mirror, and downloads the installer it names.
+- `#include <stdbool.h>` — Order of checks, none skipped: 1. The manifest is fetched into memory (16 KiB cap) and verified against the release keys pinned in this binary. Nothing is written before. 2. Policy: channel, newer version, sequence >= the highest seen (persisted in update_state), not expired, an artifact for us. 3. The installer streams into a private O_EXCL temp file with the declared size as a hard cap while SHA-256 is computed. Only an exact size + digest match is renamed to "<sha256>.<kind>"; anything else is deleted. Remote file names are never used. 4. Nothing is executed: the UI offers to open the verified installer, which the OS checks again (Developer ID / Authenticode).
+- `bool is_mirror;` — A custom URL may sit on a private network.
+- `char state_path[UPDATER_PATH_MAX];` — Holds the highest accepted sequence.
+- `char download_dir[UPDATER_PATH_MAX];` — Private; created on demand.
+- `const char *updater_platform(void);` — This build's platform id ("macos-arm64", "windows-x86_64", ...) and the artifact kinds it can install itself, most preferred first. Flatpak, .deb and .rpm installs get none: their package manager updates them.
+- `bool updater_parse_keys(const char *hex_list, UpdateKey *out_keys, size_t cap, size_t *out_co...` — Parses comma-separated lowercase hex Ed25519 public keys (the CLACK_RELEASE_PUBKEYS build setting). False on any malformed key.
+- `void updater_config_defaults(UpdaterConfig *cfg, const char *data_dir, StrSlice mirror_url);` — Fills keys from the build's pinned list and the defaults above. A build without pinned keys has key_count 0 and every check fails closed.
+- `ErrCode updater_check_bytes(const UpdaterConfig *cfg, ByteSlice raw, int64_t now_unix, Update...` — Verifies already-fetched manifest bytes and applies policy (steps 1-2). Raises the stored sequence only for an authentic, current manifest.
+- `ErrCode updater_check(const UpdaterConfig *cfg, int64_t now_unix, UpdaterCheck *out);` — Network + updater_check_bytes. Blocking: worker thread only.
+- `ErrCode updater_download(const UpdaterConfig *cfg, const UpdateArtifact *artifact, char *out_...` — Step 3. out_path receives the verified file's path.
+- `typedef struct UpdaterSink UpdaterSink;` — Shared by updater_download and tests: streams `chunks` through the same size cap / SHA-256 / rename logic without the network.
+- `ErrCode updater_sink_write(void *sink, const uint8_t *data, size_t len);` — HttpSinkFn shape.
+- `ErrCode updater_sink_finish(UpdaterSink **sink, char *out_path, size_t cap);` — Always frees.
+- `void updater_sink_abort(UpdaterSink **sink);` — Deletes the partial file.
+- `typedef enum {` — --- Background worker (UI thread submits and polls) -----------------------
+- `UpdaterCheck check;` — UPDATER_JOB_CHECK.
+- `char path[UPDATER_PATH_MAX];` — UPDATER_JOB_DOWNLOAD: the verified installer.
+- `bool updater_worker_check(UpdaterWorker *worker);` — False while a job is running (one at a time).
+

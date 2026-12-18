@@ -7,7 +7,6 @@
 static void blur_plane_separable(const uint8_t *src, uint8_t *dst, uint8_t *tmp,
                                  uint32_t w, uint32_t h, uint32_t radius) {
     uint32_t diam = radius * 2u + 1u;
-    // Horizontal pass: src -> tmp
     for (uint32_t y = 0; y < h; y++) {
         const uint8_t *row = &src[(size_t)y * (size_t)w];
         uint8_t *trow = &tmp[(size_t)y * (size_t)w];
@@ -25,7 +24,6 @@ static void blur_plane_separable(const uint8_t *src, uint8_t *dst, uint8_t *tmp,
             sum = sum - row[oidx] + row[nidx];
         }
     }
-    // Vertical pass: tmp -> dst
     for (uint32_t x = 0; x < w; x++) {
         uint32_t sum = 0;
         for (int32_t k = -(int32_t)radius; k <= (int32_t)radius; k++) {
@@ -44,8 +42,6 @@ static void blur_plane_separable(const uint8_t *src, uint8_t *dst, uint8_t *tmp,
     }
 }
 
-// Soft portrait foreground mask in [0..256]: 256 = sharp foreground (center/lower
-// torso ellipse), 0 = fully blurred background.
 static uint32_t portrait_mask_weight(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     float cx = (float)w * 0.5f;
     float cy = (float)h * 0.56f;
@@ -55,10 +51,10 @@ static uint32_t portrait_mask_weight(uint32_t x, uint32_t y, uint32_t w, uint32_
     float dy = ((float)y - cy) / ry;
     float d2 = dx * dx + dy * dy;
     if (d2 <= 0.64f) {
-        return 256u;  // Inside core portrait region: sharp.
+        return 256u;
     }
     if (d2 >= 1.32f) {
-        return 0u;    // Background: full blur.
+        return 0u;
     }
     float t = (1.32f - d2) / (1.32f - 0.64f);
     return (uint32_t)(t * 256.0f);

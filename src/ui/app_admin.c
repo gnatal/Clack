@@ -1,13 +1,3 @@
-// Part 21 on the wiring layer: the Admin Console's state and the hub's
-// answers to it, moderation notices, and the Report Message dialog.
-//
-// Nothing here is trusted by the hub: it re-reads the caller's role from its
-// database for every admin request. The client only hides what would be
-// refused, and shows the compliance badge from the signed policy.
-//
-// Secrets: a RESET_CODE answer goes to the clipboard and is wiped; decrypted
-// report copies live only in AppAdmin and are wiped with it.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,10 +8,6 @@
 #include "ui/app_internal.h"
 
 #define APP_REPORT_PLAIN_MAX 4096u
-
-// ===========================================================================
-// Lifecycle and queries
-// ===========================================================================
 
 ErrCode app_admin_init(AppState *state) {
     state->admin = calloc(1, sizeof(AppAdmin));
@@ -36,7 +22,7 @@ void app_admin_shutdown(AppState *state) {
     if (state->admin == NULL) {
         return;
     }
-    crypto_wipe(state->admin, sizeof(*state->admin));  // Report copies are plaintext.
+    crypto_wipe(state->admin, sizeof(*state->admin));
     free(state->admin);
     state->admin = NULL;
 }
@@ -64,8 +50,6 @@ bool app_compliance_badge_shown(const AppState *state) {
         return false;
     }
     bool is_v19 = (info->features & (uint32_t)PROTO_FEATURE_ADMIN) != 0;
-    // A v19 hub always signs its policy: an unverified one may be hiding a
-    // compliance mode, so it is shown as one.
     return info->compliance_flags != 0 || (is_v19 && !info->is_policy_verified);
 }
 
@@ -78,7 +62,6 @@ static bool app_is_channel_manager(const DirChannel *channel, uint64_t user_id) 
     return false;
 }
 
-// Mirrors the hub's rbac_can_post (server/rbac.c).
 bool app_may_post(const AppState *state, const DirChannel *channel, bool is_thread_reply) {
     if (channel == NULL || channel->dm_peer_id != 0 || channel->is_group_dm) {
         return true;
@@ -92,10 +75,6 @@ bool app_may_post(const AppState *state, const DirChannel *channel, bool is_thre
     }
     return is_privileged;
 }
-
-// ===========================================================================
-// Results
-// ===========================================================================
 
 static void app_admin_result(AppState *state, bool is_error, const char *text) {
     AppAdmin *admin = state->admin;
@@ -127,7 +106,6 @@ static void app_admin_on_failure(AppState *state, const NetEvent *evt) {
     app_admin_result(state, true, text);
 }
 
-// One-time reset code: to the clipboard, never into the state or a log.
 static void app_admin_on_reset_code(AppState *state, NetEvent *evt) {
     char *code = evt->data.admin_result.text;
     bool is_copied = code[0] != '\0' && SDL_SetClipboardText(code);
@@ -161,7 +139,7 @@ static void app_admin_on_result(AppState *state, NetEvent *evt) {
             admin->barriers[admin->barrier_count][1] = evt->data.admin_result.value;
             admin->barrier_count++;
         }
-        return;  // A row; LIST_DONE ends it.
+        return;
     }
     admin->is_busy = false;
     if (evt->data.admin_result.error != ERR_OK) {
@@ -174,10 +152,6 @@ static void app_admin_on_result(AppState *state, NetEvent *evt) {
     }
     app_admin_after_success(state, (ProtoAdminOp)op, evt);
 }
-
-// ===========================================================================
-// List rows
-// ===========================================================================
 
 static void app_admin_on_user(AppState *state, const NetEvent *evt) {
     AppAdmin *admin = state->admin;
@@ -224,15 +198,13 @@ static void app_admin_on_audit(AppState *state, const NetEvent *evt) {
     }
 }
 
-// Opens the copy sealed to us. Missing when the report was sealed before we
-// became an admin, or when the reporter had no admin keys.
 static void app_admin_open_copy(AppState *state, AdminReportRow *row, const NetEvent *evt) {
     row->has_copy = false;
     row->is_copy_missing = true;
     if (!state->e2ee.has_identity || evt->data.admin_report.sealed_len == 0) {
         return;
     }
-    static uint8_t plain[APP_REPORT_PLAIN_MAX];  // UI thread only; wiped below.
+    static uint8_t plain[APP_REPORT_PLAIN_MAX];
     size_t plain_len = 0;
     const E2eeIdentity *me = &state->e2ee.identity;
     ErrCode err = report_open(state->self_user_id, me->pub.x25519_pk, me->x25519_sk, row->channel_id,
@@ -330,10 +302,6 @@ static void app_admin_on_list_done(AppState *state, const NetEvent *evt) {
     }
 }
 
-// ===========================================================================
-// Moderation of our own view
-// ===========================================================================
-
 static void app_admin_on_removed(AppState *state, uint64_t channel_id, uint64_t message_id) {
     store_moderate_message(state->store, message_id);
     if (channel_id == state->active_channel_id) {
@@ -390,10 +358,6 @@ void app_admin_on_net_event(AppState *state, NetEvent *evt) {
     state->needs_redraw = true;
 }
 
-// ===========================================================================
-// Report Message
-// ===========================================================================
-
 void app_report_open(AppState *state, uint32_t row) {
     if (state->admin == NULL || row >= state->window.count) {
         return;
@@ -412,7 +376,6 @@ void app_report_open(AppState *state, uint32_t row) {
     app_modal_open(state, MODAL_REPORT);
 }
 
-// The workspace's admins with a published identity key, owners first.
 static size_t app_report_recipients(const AppState *state, ReportRecipient *out, size_t cap) {
     size_t n = 0;
     for (int pass = 0; pass < 2; pass++) {
@@ -429,7 +392,6 @@ static size_t app_report_recipients(const AppState *state, ReportRecipient *out,
     return n;
 }
 
-// "@author: text" as we see it. Only what we could read is sealed.
 static size_t app_report_plain(const AppState *state, const ChatMessage *msg, char *out, size_t cap) {
     StrSlice author = mw_msg_author(&state->window, msg);
     StrSlice body = mw_msg_body(&state->window, msg);
@@ -448,9 +410,9 @@ static ErrCode app_report_seal(const AppState *state, const ChatMessage *msg, ui
     ReportRecipient recipients[REPORT_SEAL_MAX_RECIPIENTS];
     size_t count = app_report_recipients(state, recipients, REPORT_SEAL_MAX_RECIPIENTS);
     if (count == 0) {
-        return ERR_OK;  // The hub still queues it; admins see it without a copy.
+        return ERR_OK;
     }
-    static char plain[REPORT_SEAL_MAX_PLAIN];  // UI thread only; wiped below.
+    static char plain[REPORT_SEAL_MAX_PLAIN];
     size_t plain_len = app_report_plain(state, msg, plain, sizeof(plain));
     ErrCode err = report_seal(recipients, count, state->admin->report_channel_id, msg->id,
                               bytes_make((const uint8_t *)plain, plain_len), sealed, cap, out_len);

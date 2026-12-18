@@ -9,10 +9,6 @@
 #include "core/str.h"
 #include "ui/theme.h"
 
-// Local user preferences (Part 11): selected VS Code theme, font zoom,
-// message density, and reduced-motion accessibility setting.
-// Stored as a small bounded JSON file (`prefs.json`) in `--data-dir`.
-
 #define UI_ZOOM_MIN_PCT       75u
 #define UI_ZOOM_MAX_PCT       150u
 #define UI_ZOOM_DEFAULT_PCT   100u
@@ -20,7 +16,7 @@
 #define PREFS_MAX_BYTES       8192u
 #define UI_TRANSLATE_URL_MAX  256u
 #define UI_TRANSLATE_LANG_MAX 16u
-#define UI_NOTIFY_KEYWORDS_MAX 400u   // Comma-separated (ui/notify_rules.h caps the list).
+#define UI_NOTIFY_KEYWORDS_MAX 400u
 #define UI_IDLE_MINUTES_DEFAULT 10u
 #define UI_IDLE_MINUTES_MAX     240u
 #define UI_DEVICE_NAME_MAX      96u
@@ -38,28 +34,22 @@ typedef struct {
     uint32_t zoom_pct;
     UiDensity density;
     bool reduced_motion;
-    bool link_unfurling;  // Opt-in client-side OpenGraph previews (Part 12; off by default).
-    // Part 14A: send our read cursor to channel members and show theirs
-    // ("Seen by"). Off by default: without it the hub only relays our
-    // cursor to our own devices.
+    bool link_unfurling;
     bool read_receipts;
-    // Part 14B: strictly opt-in message-level translation (off by default).
     bool translate_enabled;
     bool translate_consented;
     char translate_url[UI_TRANSLATE_URL_MAX];
     char translate_lang[UI_TRANSLATE_LANG_MAX];
-    // Part 15: notifications (all local).
-    bool notify_desktop;       // OS banners.
+    bool notify_desktop;
     bool notify_sounds;
-    bool notify_badge;         // Dock / taskbar badge and the tray count.
-    bool notify_previews;      // Message text inside banners (off: "New message").
+    bool notify_badge;
+    bool notify_previews;
     bool quiet_hours;
-    uint16_t quiet_start_min;  // Minute of the day (local time).
+    uint16_t quiet_start_min;
     uint16_t quiet_end_min;
-    uint32_t dnd_until_s;      // Manual snooze, Unix seconds; 0 = none.
-    uint32_t idle_minutes;     // Away after this long without input; 0 = never.
+    uint32_t dnd_until_s;
+    uint32_t idle_minutes;
     char notify_keywords[UI_NOTIFY_KEYWORDS_MAX];
-    // Part 19: Audio/Video defaults, background blur, opt-in local captions & calendar.
     char default_mic[UI_DEVICE_NAME_MAX];
     char default_speaker[UI_DEVICE_NAME_MAX];
     char default_camera[UI_DEVICE_NAME_MAX];
@@ -67,9 +57,6 @@ typedef struct {
     bool call_live_captions;
     bool calendar_auto_status;
     char calendar_ics_path[UI_CALENDAR_PATH_MAX];
-    // Part 22: opt-in update checks (they reveal this IP to the update
-    // host), an optional self-hosted mirror for the signed manifest, and
-    // the UI language ("" follows the system locale).
     bool update_checks;
     char update_url[UI_UPDATE_URL_MAX];
     char language[UI_LANGUAGE_MAX];

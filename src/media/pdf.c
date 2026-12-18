@@ -14,7 +14,6 @@ bool pdf_is_magic(ByteSlice data) {
            (data.ptr[7] >= '0' && data.ptr[7] <= '9');
 }
 
-// Bounded byte-substring search (no strlen/strstr on untrusted binary input).
 static bool pdf_find_token(ByteSlice data, size_t start, const char *tok, size_t *out_pos) {
     size_t tlen = strlen(tok);
     if (tlen == 0 || start >= data.len || data.len - start < tlen) {
@@ -40,7 +39,6 @@ static uint32_t pdf_count_pages(ByteSlice data) {
             pos++;
         }
         if (pos + 5u <= data.len && memcmp(data.ptr + pos, "/Page", 5u) == 0) {
-            // Distinguish "/Page" from "/Pages" (catalog node).
             bool is_pages = (pos + 5u < data.len && data.ptr[pos + 5u] == 's');
             if (!is_pages) {
                 count++;
@@ -79,7 +77,6 @@ static bool pdf_parse_int(ByteSlice data, size_t *pos_io, int32_t *out_val) {
         }
         pos++;
     }
-    // Skip fractional part if present (e.g., 612.0).
     if (pos < data.len && data.ptr[pos] == '.') {
         pos++;
         while (pos < data.len && data.ptr[pos] >= '0' && data.ptr[pos] <= '9') {
@@ -160,7 +157,6 @@ ErrCode pdf_probe(ByteSlice data, PdfInfo *out_info) {
     if (!pdf_is_magic(data)) {
         return ERR_MALFORMED_PACKET;
     }
-    // Require %%EOF marker near the end (standard PDF structural sanity check).
     size_t tail_start = (data.len > 2048u) ? (data.len - 2048u) : 0u;
     size_t eof_pos = 0;
     if (!pdf_find_token(data, tail_start, "%%EOF", &eof_pos)) {
@@ -188,7 +184,6 @@ ErrCode pdf_render_preview(ByteSlice data, uint32_t page_index, uint32_t max_w, 
     }
     uint32_t cap_w = (max_w > PDF_MAX_RENDER_DIM) ? PDF_MAX_RENDER_DIM : max_w;
     uint32_t cap_h = (max_h > PDF_MAX_RENDER_DIM) ? PDF_MAX_RENDER_DIM : max_h;
-    // Preserve aspect ratio of the page MediaBox within cap_w x cap_h.
     uint32_t w = cap_w;
     uint32_t h = (uint32_t)(((uint64_t)cap_w * info.page_height_pt) / info.page_width_pt);
     if (h > cap_h) {
@@ -201,7 +196,6 @@ ErrCode pdf_render_preview(ByteSlice data, uint32_t page_index, uint32_t max_w, 
     if (h < 16u) {
         h = 16u;
     }
-    // Overflow-checked pixel buffer allocation (CLAUDE.md §1).
     uint64_t pixels = (uint64_t)w * (uint64_t)h;
     if (pixels > (uint64_t)PDF_MAX_RENDER_DIM * (uint64_t)PDF_MAX_RENDER_DIM) {
         return ERR_TOO_LARGE;
@@ -211,8 +205,6 @@ ErrCode pdf_render_preview(ByteSlice data, uint32_t page_index, uint32_t max_w, 
     if (rgba == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
-    // Render a crisp paper page thumbnail with header bar and text-line rhythm
-    // (deterministic across macOS, Linux, and Windows with zero external PDF deps).
     for (uint32_t y = 0; y < h; y++) {
         for (uint32_t x = 0; x < w; x++) {
             uint8_t r = 248u, g = 248u, b = 250u;

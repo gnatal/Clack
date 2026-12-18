@@ -1,6 +1,3 @@
-// Group Huddles, Screen Sharing, Live Annotations, Local Recording,
-// On-Device Captions & Calendar Integration controller (Part 19).
-
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -387,14 +384,12 @@ void app_huddle_on_net_event(AppState *state, const NetEvent *evt) {
                 memcpy(h->relay_token, evt->data.huddle_participants.relay_token,
                        PROTO_RELAY_TOKEN_BYTES);
             }
-            // Recreate crypto bound to authoritative huddle_id if we started it with temp id.
             if (huddle_id_assigned && h->crypto != NULL) {
                 group_media_crypto_destroy(&h->crypto);
                 if (group_media_crypto_create(h->huddle_id, state->self_user_id, &h->crypto) == ERR_OK) {
                     huddle_distribute_keys(state, room);
                 }
             } else if (had_prev && h->crypto != NULL) {
-                // Remove departed peers and rotate Group Media Key on membership change.
                 for (uint8_t i = 0; i < prev_count; i++) {
                     bool still_here = false;
                     for (uint8_t j = 0; j < room->count; j++) {

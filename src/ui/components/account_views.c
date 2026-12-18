@@ -14,10 +14,6 @@
 #include "ui/theme.h"
 #include "ui/view.h"
 
-// ===========================================================================
-// Small building blocks
-// ===========================================================================
-
 static void av_text(StrSlice text, uint16_t font, Clay_Color color) {
     CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({
         .fontId = font,
@@ -35,9 +31,6 @@ static void av_heading(const char *text) {
     av_text(str_from_cstr(text), FONT_ID_BOLD, THEME_TEXT);
 }
 
-// One button: CLAY_IDI(ACCOUNT_ACTION_ID, action/param). A growing button
-// shares its row's width evenly with its siblings and centers its label, so
-// a row of choices lines up as a grid instead of overflowing the dialog.
 static void av_button_sized(AccountAction action, uint32_t param, const char *label, bool is_primary,
                             bool is_selected, bool is_grow) {
     Clay_ElementId id = CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(action, param));
@@ -125,10 +118,6 @@ static const char *av_presence_label(ProtoPresence presence) {
     return "";
 }
 
-// ===========================================================================
-// Status dialog
-// ===========================================================================
-
 static const char *const AV_CLEAR_LABELS[STATUS_CLEAR_COUNT] = {
     "Don't clear", "30 minutes", "1 hour", "4 hours", "Today", "This week",
 };
@@ -164,7 +153,6 @@ static void av_status_body(const AppState *state, Arena *frame) {
     av_field(state, 1, "Status", "What's happening?", frame);
     av_button(ACCT_ACT_STATUS_CLEAR, 0, "Clear status", false, false);
     av_small("Clear after", THEME_TEXT_DIM);
-    // Six choices do not fit one row of the fixed-width dialog: two rows of three.
     const uint32_t per_row = 3u;
     for (uint32_t row = 0; row * per_row < (uint32_t)STATUS_CLEAR_COUNT; row++) {
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = 6}}) {
@@ -177,10 +165,6 @@ static void av_status_body(const AppState *state, Arena *frame) {
     av_status_presence(state);
     av_status_snooze(state);
 }
-
-// ===========================================================================
-// Profile card
-// ===========================================================================
 
 static void av_card_line(const char *label, const char *value, Arena *frame) {
     if (value == NULL || value[0] == '\0') {
@@ -250,10 +234,6 @@ static void av_card_body(const AppState *state, Arena *frame) {
     }
 }
 
-// ===========================================================================
-// Device linking
-// ===========================================================================
-
 static void av_link_sas(const AppState *state) {
     av_small("Check that both devices show the same number:", THEME_TEXT_DIM);
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childAlignment = {.x = CLAY_ALIGN_X_CENTER},
@@ -317,10 +297,6 @@ static void av_link_body(const AppState *state, Arena *frame) {
     av_result(state);
 }
 
-// ===========================================================================
-// Channel notifications
-// ===========================================================================
-
 static void av_channel_notify_body(const AppState *state, Arena *frame) {
     const DirChannel *channel = dir_find_channel(&state->dir, state->notify.notify_channel_id);
     if (channel == NULL) {
@@ -342,10 +318,6 @@ static void av_channel_notify_body(const AppState *state, Arena *frame) {
     av_small(is_dm ? "Default for direct messages: every message." : "Default for channels: mentions only.",
              THEME_TEXT_DIM);
 }
-
-// ===========================================================================
-// Dialog dispatch
-// ===========================================================================
 
 void account_modal_body(const AppState *state, Arena *frame) {
     switch (state->modal) {
@@ -374,10 +346,6 @@ const char *account_modal_submit_label(const AppState *state) {
     default:                return NULL;
     }
 }
-
-// ===========================================================================
-// Settings: profile extras, notifications, security
-// ===========================================================================
 
 void account_settings_profile_extras(const AppState *state, Arena *frame) {
     av_field(state, PROFILE_FIELD_PRONOUNS, "Pronouns", "e.g. they/them (optional)", frame);
@@ -447,7 +415,7 @@ void account_settings_notifications(const AppState *state, Arena *frame) {
 
 static void av_qr(const QrCode *qr) {
     const float module = 4.0f;
-    float side = (float)(qr->size + 8u) * module;  // 4-module quiet zone.
+    float side = (float)(qr->size + 8u) * module;
     CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(side), CLAY_SIZING_FIXED(side)},
                      .layoutDirection = CLAY_TOP_TO_BOTTOM,
                      .padding = CLAY_PADDING_ALL((uint16_t)(4.0f * module))},
@@ -537,10 +505,6 @@ void account_settings_security(const AppState *state, Arena *frame) {
     av_button(ACCT_ACT_DELETE_ACCOUNT, 0, "Delete my account", false, false);
 }
 
-// ===========================================================================
-// Activity
-// ===========================================================================
-
 static const char *av_activity_kind(AppActivityKind kind) {
     switch (kind) {
     case APP_ACTIVITY_MENTION:  return "mentioned you";
@@ -607,10 +571,6 @@ void account_header_notify_button(const AppState *state, const DirChannel *chann
                      .is_active = channel->is_muted};
     icon_tool(CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(ACCT_ACT_CHANNEL_NOTIFY_OPEN, 0)), &tool, frame);
 }
-
-// ===========================================================================
-// @ / # suggestions
-// ===========================================================================
 
 void account_mention_popup(const AppState *state, Arena *frame) {
     AppMentionSuggestions s = {0};

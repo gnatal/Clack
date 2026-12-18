@@ -1,18 +1,3 @@
-// End-to-End Encryption lifecycle & 1:1 DM sealing/opening (Part 9).
-//
-// Responsibilities:
-//   * Generate or load our long-term Ed25519 + X25519 device identity on
-//     account open; encrypt private keys at rest using Argon2id +
-//     XChaCha20-Poly1305 and store in the OS keychain (with an encrypted
-//     backup in local SQLite `session.e2ee_sealed_identity`).
-//   * Publish our signed public key bundle on WELCOME.
-//   * Verify incoming peer bundles, apply TOFU pinning, persist to local DB,
-//     and alert the user if a peer's Ed25519 identity key ever changes.
-//   * Encrypt/decrypt 1:1 DM text messages and encrypted attachment payloads
-//     using X25519 + BLAKE2b pairwise keys, XChaCha20-Poly1305 (192-bit CSPRNG
-//     nonces) with AAD binding (channel_id || sender_id || msg_id || ts_ms),
-//     and Ed25519 sender signatures.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,10 +50,6 @@ static void app_e2ee_persist_peer(AppState *state, const DirUser *user) {
         LOG_WARN("could not persist peer E2EE identity: %s", err_str(err));
     }
 }
-
-// ===========================================================================
-// Device Identity Lifecycle (Argon2id + OS Keychain)
-// ===========================================================================
 
 static bool app_e2ee_try_unlock_keychain(AppState *state, const DbSession *session) {
     char key_buf[KEYCHAIN_MAX_ACCOUNT_BYTES];
@@ -180,9 +161,6 @@ void app_e2ee_publish_identity(AppState *state) {
     if (state == NULL || !state->e2ee.has_identity || state->transport == NULL) {
         return;
     }
-    // Part 15: never replace the identity another of our devices published
-    // (that would lock every device out of past messages). Linking, a
-    // recovery key, or an explicit reset lifts this.
     if (state->sec.is_identity_deferred || state->sec.needs_link) {
         return;
     }
@@ -196,10 +174,6 @@ void app_e2ee_publish_identity(AppState *state) {
            PROTO_SIGNATURE_BYTES);
     app_send_command(state, &cmd);
 }
-
-// ===========================================================================
-// Key Directory Events & TOFU Pinning
-// ===========================================================================
 
 void app_e2ee_on_identity_key(AppState *state, const NetEvent *evt) {
     if (state == NULL || evt == NULL) {
@@ -220,8 +194,6 @@ void app_e2ee_on_identity_key(AppState *state, const NetEvent *evt) {
     }
     DirUser *user = dir_find_user(&state->dir, evt->data.identity_key.user_id);
     if (user != NULL && user->id == state->self_user_id) {
-        // Our own account's key: only our signed-in sessions can publish it,
-        // so it is trusted as is (and decides whether this device links).
         user->e2ee_key_changed = false;
         user->has_pinned_e2ee_key = true;
         memcpy(user->pinned_ed25519_pk, bundle.ed25519_pk, E2EE_ED25519_PK_BYTES);
@@ -264,10 +236,6 @@ bool app_e2ee_dm_safety_number(const AppState *state, uint64_t peer_user_id,
                        peer->id, peer->e2ee_key.ed25519_pk, out);
     return true;
 }
-
-// ===========================================================================
-// 1:1 DM Sealing & Opening
-// ===========================================================================
 
 static ErrCode app_e2ee_derive_for_dm(const AppState *state, const DirChannel *channel,
                                       bool allow_untrusted, uint8_t out_key[E2EE_KEY_BYTES],
@@ -413,8 +381,6 @@ ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, uin
     return err;
 }
 
-// The hub's blob reference must be the one the sender authenticated, or a
-// hostile hub could swap the file under a genuine message.
 static bool app_e2ee_blob_ref_matches(const NetEvent *evt, const E2eeDmPayload *payload) {
     if (!payload->has_attachment) {
         return true;
@@ -454,7 +420,6 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
     size_t plain_len = 0;
     ErrCode err = ERR_CRYPTO;
     if (channel->dm_peer_id == 0) {
-        // Part 10/12: #channels are Sender Keys groups with AAD-bound kind + target_id.
         const char *group_fallback = NULL;
         err = app_group_open_ex(state, channel, evt->data.e2ee_message.author_id, msg_kind,
                                 target_id, envelope, plain_buf, E2EE_MAX_INNER_PAYLOAD,
@@ -482,10 +447,9 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
 
     channel->last_message_id = id;
     if (msg_kind == PROTO_MSG_POST) {
-        app_prod_on_message(state, channel->id, evt->data.e2ee_message.author_id);  // Stopped typing.
+        app_prod_on_message(state, channel->id, evt->data.e2ee_message.author_id);
     }
 
-    // Part 12: MSG_EDIT & MSG_DELETE require verified AEAD + matching inner target & author.
     if (msg_kind == PROTO_MSG_EDIT || msg_kind == PROTO_MSG_DELETE) {
         bool valid_action = decrypted && (ProtoMsgKind)payload.kind == msg_kind &&
                             payload.target_message_id == target_id && target_id != 0;
@@ -525,7 +489,6 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
                 }
             }
         } else {
-            // PROTO_MSG_DELETE
             if (store_delete_message(state->store, target_id,
                                      evt->data.e2ee_message.author_id) != ERR_OK) {
                 LOG_WARN("could not queue local message delete");
@@ -567,7 +530,6 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
 
     StrSlice body = decrypted ? payload.text : str_from_cstr(fallback);
     if (decrypted) {
-        // Inner authenticated fields override wire hints if present.
         parent_id = payload.parent_id;
         broadcast = payload.broadcast_to_channel;
     }
@@ -634,8 +596,6 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
         channel->unread_count++;
     }
 
-    // Part 15: mentions and keywords can only be found after decryption, so
-    // notifications are decided here, on this device, never by the hub.
     if (decrypted && msg_kind == PROTO_MSG_POST) {
         AppIncoming incoming = {
             .channel = channel,
@@ -653,9 +613,6 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
     free(plain_buf);
 }
 
-// Part 15: this device takes the account's identity (from a linked device
-// or a recovery-key backup). It replaces ours in memory, in the keychain
-// and in the session record; then the (identical) key is published.
 void app_e2ee_adopt_identity(AppState *state, const E2eeIdentity *id) {
     if (state == NULL || id == NULL) {
         return;

@@ -4,16 +4,7 @@
 #include "db/db.h"
 #include "db/db_internal.h"
 
-// Part 10: group-channel bookkeeping (membership removal, Sender Keys
-// receiver chains) and local full-text search.
-
-// Worst case per input byte: a one-byte word of `"` becomes `""""` plus a
-// separator; four bytes out per byte in, plus the final `*` and NUL.
 #define DB_SEARCH_EXPR_CAP (4u * DB_SEARCH_MAX_QUERY + 16u)
-
-// ===========================================================================
-// Membership
-// ===========================================================================
 
 static ErrCode db_run_channel_stmt(DbContext *db, DbStmt which, uint64_t channel_id) {
     sqlite3_stmt *stmt = db_stmt(db, which);
@@ -24,7 +15,6 @@ ErrCode db_delete_channel(DbContext *db, uint64_t channel_id) {
     if (db == NULL || channel_id == 0) {
         return ERR_INVALID_ARG;
     }
-    // Children first; the messages delete also empties the FTS index (trigger).
     static const DbStmt steps[] = {
         DB_STMT_DELETE_CHANNEL_REACTIONS, DB_STMT_DELETE_CHANNEL_MESSAGES, DB_STMT_DELETE_CHANNEL_MEMBERS,
         DB_STMT_DELETE_CHANNEL_SENDER_KEYS, DB_STMT_DELETE_CHANNEL_DRAFTS, DB_STMT_DELETE_CHANNEL_OUTBOX,
@@ -53,10 +43,6 @@ ErrCode db_delete_member(DbContext *db, uint64_t channel_id, uint64_t user_id) {
     }
     return err;
 }
-
-// ===========================================================================
-// Sender Keys receiver chains
-// ===========================================================================
 
 static bool db_sender_key_is_sane(const DbSenderKey *key) {
     return key->channel_id != 0 && key->sender_id != 0 && key->epoch != 0 && db_id_fits(key->channel_id) &&
@@ -93,7 +79,6 @@ ErrCode db_save_sender_key(DbContext *db, const DbSenderKey *key, int64_t instal
     return db_step_write(db, stmt, err, NULL);
 }
 
-// Rows come from a file outside our control: anything malformed is skipped.
 static bool db_read_sender_key(sqlite3_stmt *stmt, DbSenderKey *out) {
     sqlite3_int64 epoch = sqlite3_column_int64(stmt, 2);
     sqlite3_int64 iteration = sqlite3_column_int64(stmt, 3);
@@ -136,16 +121,10 @@ ErrCode db_delete_sender_keys(DbContext *db, uint64_t channel_id, uint64_t sende
     return db_step_write(db, stmt, db_bind_pair(stmt, channel_id, sender_id), NULL);
 }
 
-// ===========================================================================
-// Search
-// ===========================================================================
-
 static bool db_search_is_space(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
-// Appends `"word"`, doubling any `"` inside (FTS5 string escaping), so user
-// text is only ever a quoted token and never an operator (AND, NEAR, col:).
 static bool db_search_append_word(char *out, size_t cap, size_t *at, StrSlice word) {
     if (*at + 2u * word.len + 4u >= cap) {
         return false;
@@ -162,8 +141,6 @@ static bool db_search_append_word(char *out, size_t cap, size_t *at, StrSlice wo
     return true;
 }
 
-// "fast red ca" -> `"fast" "red" "ca"*`: every word must appear (implicit
-// AND), the last as a prefix so results follow the typing.
 static ErrCode db_search_build_expr(StrSlice query, char *out, size_t cap) {
     size_t at = 0;
     size_t words = 0;
@@ -186,7 +163,7 @@ static ErrCode db_search_build_expr(StrSlice query, char *out, size_t cap) {
     if (words == 0) {
         return ERR_INVALID_ARG;
     }
-    out[at - 1u] = '*';  // Replaces the trailing separator.
+    out[at - 1u] = '*';
     out[at] = '\0';
     return ERR_OK;
 }
@@ -239,7 +216,6 @@ ErrCode db_search_messages(DbContext *db, StrSlice query, uint32_t limit, DbMess
     return err;
 }
 
-// Part 18: Structured Power Search (static SQL literals + bound parameters only).
 static const char *const SQL_SEARCH_FTS_RELEVANCE =
     "SELECT m.id, m.channel_id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms,"
     "       m.att_sha, m.att_size, m.att_kind, m.att_width, m.att_height, m.att_duration_ms, m.att_name"
@@ -395,10 +371,6 @@ ErrCode db_list_files(DbContext *db, const SearchQuery *filter, uint32_t limit,
     q.sort = SEARCH_SORT_RECENT;
     return db_run_structured_query(db, &q, limit, visit, userdata);
 }
-
-// ===========================================================================
-// Part 12: threads, edit/delete, drafts, and offline outbox
-// ===========================================================================
 
 ErrCode db_edit_message(DbContext *db, uint64_t message_id, uint64_t author_id, StrSlice new_body,
                         int64_t edited_at_ms, bool *out_updated) {

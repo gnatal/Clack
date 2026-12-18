@@ -21,10 +21,6 @@
 #define TRANSLATE_QUEUE_CAP        32u
 #define TRANSLATE_MAX_HEADER_BYTES 16384u
 
-// ===========================================================================
-// Validation & JSON helpers
-// ===========================================================================
-
 bool translate_validate_url(StrSlice url, UnfurlParsedUrl *out) {
     if (url.ptr == NULL || url.len == 0 || url.len >= TRANSLATE_MAX_URL_BYTES) {
         return false;
@@ -36,15 +32,15 @@ static bool translate_ipv4_is_allowed(uint32_t ip) {
     uint8_t a = (uint8_t)(ip >> 24);
     uint8_t b = (uint8_t)((ip >> 16) & 0xFFu);
     if (a == 0u) {
-        return false;  // 0.0.0.0/8 ("this" network)
+        return false;
     }
     if (a == 169u && b == 254u) {
-        return false;  // 169.254.0.0/16 (link-local / cloud metadata)
+        return false;
     }
     if (a >= 224u) {
-        return false;  // Multicast & reserved
+        return false;
     }
-    return true;       // Permits 127.0.0.0/8, RFC1918 (self-hosted LAN), and public IPs.
+    return true;
 }
 
 static bool translate_ipv6_is_allowed(const uint8_t addr[16]) {
@@ -59,7 +55,7 @@ static bool translate_ipv6_is_allowed(const uint8_t addr[16]) {
         }
     }
     if (all_zero) {
-        return false;  // :: unspecified
+        return false;
     }
     bool is_v4_mapped = true;
     for (size_t i = 0; i < 10u; i++) {
@@ -73,7 +69,6 @@ static bool translate_ipv6_is_allowed(const uint8_t addr[16]) {
                       ((uint32_t)addr[14] << 8) | (uint32_t)addr[15];
         return translate_ipv4_is_allowed(v4);
     }
-    // Block link-local fe80::/10, site-local fec0::/10, and multicast ff00::/8.
     if (addr[0] == 0xFEu && ((addr[1] & 0xC0u) == 0x80u || (addr[1] & 0xC0u) == 0xC0u)) {
         return false;
     }
@@ -182,10 +177,6 @@ ErrCode translate_build_request_json(StrSlice text, StrSlice target_lang,
     return ERR_OK;
 }
 
-// ===========================================================================
-// Response JSON parser (iterative, bounded, extracts "translatedText")
-// ===========================================================================
-
 static void tr_skip_ws(StrSlice s, size_t *pos) {
     while (*pos < s.len &&
            (s.ptr[*pos] == ' ' || s.ptr[*pos] == '\t' || s.ptr[*pos] == '\r' || s.ptr[*pos] == '\n')) {
@@ -219,7 +210,7 @@ static bool tr_append_utf8(char *out, size_t cap, size_t *pos, uint32_t cp) {
     }
     if (cp < 0x20u || cp == 0x7Fu || unicode_is_bidi_control(cp) ||
         (cp >= 0xD800u && cp <= 0xDFFFu) || cp > 0x10FFFFu) {
-        return true;  // Strip unsafe control / bidi / invalid surrogate code points.
+        return true;
     }
     char buf[4];
     size_t n = 0;
@@ -417,10 +408,6 @@ bool translate_parse_response_json(StrSlice json, char *out_text, size_t out_cap
     }
     return found;
 }
-
-// ===========================================================================
-// HTTP/HTTPS client & chunked transfer decoder
-// ===========================================================================
 
 static uint64_t tr_now_ms(void) {
     struct timespec ts = {0};
@@ -814,10 +801,6 @@ ErrCode translate_fetch_sync(StrSlice url, StrSlice target_lang, StrSlice text,
     free(raw);
     return ok ? ERR_OK : ERR_MALFORMED_PACKET;
 }
-
-// ===========================================================================
-// Background worker
-// ===========================================================================
 
 typedef struct {
     uint64_t message_id;

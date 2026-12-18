@@ -10,7 +10,7 @@ ErrCode dir_init(Directory *dir) {
         return ERR_INVALID_ARG;
     }
     Directory fresh = {0};
-    *dir = fresh;  // Tables are allocated by the first insert.
+    *dir = fresh;
     return ERR_OK;
 }
 
@@ -54,11 +54,6 @@ static void dir_copy_name(char out[PROTO_MAX_NAME_BYTES + 1], StrSlice name) {
     out[name.len] = '\0';
 }
 
-// ===========================================================================
-// Users (sorted by id)
-// ===========================================================================
-
-// Index of the first user with id >= `id`.
 static size_t dir_user_lower_bound(const Directory *dir, uint64_t id) {
     size_t lo = 0;
     size_t hi = dir->user_count;
@@ -83,7 +78,7 @@ static bool dir_copy_text(char *out, size_t cap, StrSlice text) {
         return false;
     }
     if (text.len > 0) {
-        memcpy(out, text.ptr, text.len);  // An empty slice may carry a NULL ptr.
+        memcpy(out, text.ptr, text.len);
     }
     out[text.len] = '\0';
     return true;
@@ -93,7 +88,7 @@ static bool dir_text_equals(const char *held, StrSlice text) {
     if (strlen(held) != text.len) {
         return false;
     }
-    return text.len == 0 || memcmp(held, text.ptr, text.len) == 0;  // ptr may be NULL when empty.
+    return text.len == 0 || memcmp(held, text.ptr, text.len) == 0;
 }
 
 ErrCode dir_set_profile(Directory *dir, const DirProfile *profile, uint32_t *out_change) {
@@ -107,11 +102,9 @@ ErrCode dir_set_profile(Directory *dir, const DirProfile *profile, uint32_t *out
     if (user == NULL) {
         return ERR_NOT_FOUND;
     }
-    // The local DB keeps no extras, so the hub's copy of the same revision
-    // still fills them in once after a restart.
     bool is_extras_fill = profile->revision == user->profile_rev && profile->extras != NULL && !user->has_extras;
     if (profile->revision < user->profile_rev || (profile->revision == user->profile_rev && !is_extras_fill)) {
-        return ERR_OK;  // Stale or repeated: nothing to do.
+        return ERR_OK;
     }
     DirUser next = *user;
     bool is_text_same = dir_text_equals(user->display_name, profile->display_name) &&
@@ -250,10 +243,6 @@ ErrCode dir_upsert_user(Directory *dir, uint64_t id, StrSlice name, ProtoPresenc
     return ERR_OK;
 }
 
-// ===========================================================================
-// Channels (sorted by name; at most DIR_MAX_CHANNELS so scans are cheap)
-// ===========================================================================
-
 int32_t dir_channel_index(const Directory *dir, uint64_t id) {
     for (size_t i = 0; i < dir->channel_count; i++) {
         if (dir->channels[i].id == id) {
@@ -295,7 +284,7 @@ ErrCode dir_upsert_channel(Directory *dir, uint64_t id, StrSlice name, DirChanne
     DirChannel kept = {0};
     int32_t existing = dir_channel_index(dir, id);
     if (existing >= 0 && dir->channels[existing].dm_peer_id != 0) {
-        return ERR_INVALID_ARG;  // A DM never turns into a #channel.
+        return ERR_INVALID_ARG;
     }
     if (existing >= 0) {
         if (str_equals(str_from_cstr(dir->channels[existing].name), name)) {
@@ -304,7 +293,7 @@ ErrCode dir_upsert_channel(Directory *dir, uint64_t id, StrSlice name, DirChanne
             }
             return ERR_OK;
         }
-        kept = dir->channels[existing];  // Renamed: re-insert in sorted position.
+        kept = dir->channels[existing];
         dir_remove_channel_at(dir, (size_t)existing);
     } else {
         ErrCode err = dir_reserve_channels(dir);
@@ -325,7 +314,6 @@ ErrCode dir_upsert_channel(Directory *dir, uint64_t id, StrSlice name, DirChanne
     return ERR_OK;
 }
 
-// Empty names sort first: DMs and group DMs sit at the front, in arrival order.
 static ErrCode dir_insert_unnamed(Directory *dir, uint64_t id, DirChannel **out_channel) {
     ErrCode err = dir_reserve_channels(dir);
     if (err != ERR_OK) {
@@ -367,7 +355,7 @@ ErrCode dir_upsert_dm(Directory *dir, uint64_t id, uint64_t peer_id, DirChannel 
     }
     DirChannel *channel = dir_find_channel(dir, id);
     if (channel != NULL && (channel->name[0] != '\0' || channel->is_group_dm)) {
-        return ERR_INVALID_ARG;  // A #channel or group DM never turns into a DM.
+        return ERR_INVALID_ARG;
     }
     if (channel == NULL) {
         ErrCode err = dir_insert_unnamed(dir, id, &channel);
@@ -390,10 +378,6 @@ DirChannel *dir_find_dm(const Directory *dir, uint64_t peer_id) {
     }
     return NULL;
 }
-
-// ===========================================================================
-// Memberships (sorted by channel, then user)
-// ===========================================================================
 
 static bool dir_member_less(const DirMembership *m, uint64_t channel_id, uint64_t user_id) {
     return m->channel_id < channel_id || (m->channel_id == channel_id && m->user_id < user_id);

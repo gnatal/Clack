@@ -17,17 +17,16 @@ typedef enum {
     TOK_CODE_TOKEN,
 } TokKind;
 
-// A token, and after wrapping a "piece" (a token or a slice of a long word).
 typedef struct {
     TokKind kind;
-    uint8_t level;        // Resolved UAX #9 bidi embedding level.
-    uint8_t base;         // Paragraph level (0 = LTR, 1 = RTL).
-    uint8_t syntax_kind;  // SyntaxTokenKind for TOK_CODE_TOKEN.
-    bool is_plain_space;  // Only U+0020: safe to draw merged with words.
-    bool joins_prev;      // Split from the previous token by bidi level (keep together when wrapping).
-    uint32_t style_flags; // RichStyleFlags bitmask (Part 12).
+    uint8_t level;
+    uint8_t base;
+    uint8_t syntax_kind;
+    bool is_plain_space;
+    bool joins_prev;
+    uint32_t style_flags;
     StrSlice text;
-    StrSlice link_url;    // TOK_LINK only.
+    StrSlice link_url;
     uint32_t emote_ref;
     uint32_t src_start;
     uint32_t src_len;
@@ -59,15 +58,11 @@ typedef struct {
     const RichStyle *style;
     Arena *arena;
     float space_w;
-    float glyph_side;  // Emoji/emote side for this layout (inline or jumbo).
+    float glyph_side;
 } RtCtx;
 
 #define RT_TAB_SPACES 4.0f
 #define RT_INITIAL_CAP 16u
-
-// ===========================================================================
-// Growable arrays in the arena (old blocks are simply abandoned)
-// ===========================================================================
 
 static void *rt_grow(Arena *arena, void *old, size_t count, size_t *cap, size_t elem, size_t align) {
     size_t new_cap = (*cap == 0) ? RT_INITIAL_CAP : *cap * 2u;
@@ -111,15 +106,10 @@ static RtLine *line_push(LineVec *vec, Arena *arena) {
     return line;
 }
 
-// ===========================================================================
-// Tokenizer
-// ===========================================================================
-
 static bool rt_is_name_char(char c) {
     return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '+' || c == '-';
 }
 
-// Length of a `:name:` starting at `pos` (which holds ':'), or 0.
 static size_t rt_shortcode_len(StrSlice text, size_t pos) {
     size_t i = pos + 1;
     while (i < text.len && i - pos - 1 < RICH_MAX_SHORTCODE && rt_is_name_char(text.ptr[i])) {
@@ -132,7 +122,6 @@ static size_t rt_shortcode_len(StrSlice text, size_t pos) {
     return i + 1 - pos;
 }
 
-// Appends `piece` to out when it fits; always counts it.
 static size_t rt_copy_piece(StrSlice piece, char *out, size_t cap, size_t used) {
     if (out != NULL && piece.len <= cap && used <= cap - piece.len) {
         memcpy(out + used, piece.ptr, piece.len);
@@ -140,8 +129,6 @@ static size_t rt_copy_piece(StrSlice piece, char *out, size_t cap, size_t used) 
     return used + piece.len;
 }
 
-// What the shortcode at `pos` displays as: an emoji (its UTF-8), a custom
-// emote (its own `:name:` text), or nothing (returns 0: plain text).
 static size_t rt_shortcode_display(StrSlice text, size_t pos, const RichStyle *style, StrSlice *out_piece) {
     size_t len = (style->resolve_shortcodes && text.ptr[pos] == ':') ? rt_shortcode_len(text, pos) : 0;
     if (len == 0) {
@@ -165,8 +152,6 @@ size_t rich_text_copy_plain(StrSlice text, size_t start, size_t end, const RichS
     end = (end > text.len) ? text.len : end;
     size_t used = 0;
     size_t pos = 0;
-    // Scan from the start of the body: which colons begin a shortcode
-    // depends on everything before them, exactly as in the layout.
     while (pos < end) {
         StrSlice piece = {0};
         size_t len = rt_shortcode_display(text, pos, style, &piece);
@@ -185,8 +170,6 @@ size_t rich_text_copy_plain(StrSlice text, size_t start, size_t end, const RichS
     return used;
 }
 
-// Resolves `:name:` at pos into an emoji or emote token. Returns the bytes
-// consumed, or 0 when it is not a known shortcode (then ':' is plain text).
 static size_t rt_try_shortcode(const RtCtx *ctx, size_t pos, Token *out) {
     size_t len = rt_shortcode_len(ctx->text, pos);
     if (len == 0) {
@@ -233,7 +216,6 @@ static ErrCode rt_flush_word(const RtCtx *ctx, RtTokenizer *tz, size_t end) {
 }
 
 static ErrCode rt_push_simple(const RtCtx *ctx, TokVec *tokens, TokKind kind, size_t start, size_t end) {
-    // Runs of whitespace become one token.
     Token *last = (tokens->count > 0) ? &tokens->items[tokens->count - 1] : NULL;
     bool is_plain = (end - start == 1) && ctx->text.ptr[start] == ' ';
     if (kind == TOK_SPACE && last != NULL && last->kind == TOK_SPACE && last->src_start + last->src_len == start) {
@@ -254,7 +236,6 @@ static ErrCode rt_push_simple(const RtCtx *ctx, TokVec *tokens, TokKind kind, si
     return ERR_OK;
 }
 
-// Handles one cluster [pos, next). Returns the position to continue from.
 static ErrCode rt_tokenize_cluster(const RtCtx *ctx, RtTokenizer *tz, size_t pos, size_t *next) {
     uint32_t cp = 0;
     utf8_decode(ctx->text.ptr, ctx->text.len, pos, &cp);
@@ -308,10 +289,6 @@ static ErrCode rt_tokenize(const RtCtx *ctx, TokVec *tokens) {
     return rt_flush_word(ctx, &tz, ctx->text.len);
 }
 
-// ===========================================================================
-// Full UAX #9 character-level implicit bidi (Part 11)
-// ===========================================================================
-
 #define RT_BIDI_MAX_ITEMS     4096u
 #define RT_BIDI_BRACKET_STACK 63u
 #define RT_BIDI_MAX_PAIRS     256u
@@ -355,7 +332,6 @@ static bool rt_bidi_is_neutral(BidiType t) {
     return t == BIDI_T_ON || t == BIDI_T_WS || t == BIDI_T_S || t == BIDI_T_B;
 }
 
-// Direction an item pulls surrounding neutrals/brackets towards (N0/N1).
 static BidiType rt_bidi_strong_for_neutral(BidiType t) {
     if (t == BIDI_T_L) {
         return BIDI_T_L;
@@ -366,7 +342,6 @@ static BidiType rt_bidi_strong_for_neutral(BidiType t) {
     return BIDI_T_ON;
 }
 
-// UAX #9 N0 (BD16): resolve matching paired brackets in items[0..count).
 static void rt_bidi_resolve_brackets(BidiItem *items, size_t count, BidiType e) {
     size_t stack_idx[RT_BIDI_BRACKET_STACK];
     uint32_t stack_match[RT_BIDI_BRACKET_STACK];
@@ -385,7 +360,7 @@ static void rt_bidi_resolve_brackets(BidiItem *items, size_t count, BidiType e) 
         }
         if (is_open) {
             if (sp >= RT_BIDI_BRACKET_STACK) {
-                break;  // BD16 overflow rule: stop processing brackets.
+                break;
             }
             stack_idx[sp] = i;
             stack_match[sp] = match;
@@ -403,7 +378,6 @@ static void rt_bidi_resolve_brackets(BidiItem *items, size_t count, BidiType e) 
         }
     }
 
-    // Sort pairs by opening bracket index (BD16).
     for (size_t i = 1; i < pair_count; i++) {
         BidiPair cur = pairs[i];
         size_t j = i;
@@ -447,7 +421,6 @@ static void rt_bidi_resolve_brackets(BidiItem *items, size_t count, BidiType e) 
         if (chosen != BIDI_T_ON) {
             items[lo].type = chosen;
             items[hi].type = chosen;
-            // N0: NSMs immediately following a resolved bracket take its type.
             for (size_t k = lo + 1; k < count && items[k].orig == BIDI_T_NSM; k++) {
                 items[k].type = chosen;
             }
@@ -458,9 +431,7 @@ static void rt_bidi_resolve_brackets(BidiItem *items, size_t count, BidiType e) 
     }
 }
 
-// Runs UAX #9 P2/P3, W1-W7, N0-N2, I1-I2 over `items[0..count)`.
 static uint8_t rt_bidi_run_uax9(BidiItem *items, size_t count) {
-    // P2/P3: paragraph embedding level from first strong character.
     uint8_t base = 0;
     for (size_t i = 0; i < count; i++) {
         if (items[i].type == BIDI_T_L) {
@@ -474,7 +445,6 @@ static uint8_t rt_bidi_run_uax9(BidiItem *items, size_t count) {
     }
     BidiType e = base ? BIDI_T_R : BIDI_T_L;
 
-    // W1: NSM takes preceding type (or sos).
     BidiType prev = e;
     for (size_t i = 0; i < count; i++) {
         if (items[i].type == BIDI_T_NSM) {
@@ -484,7 +454,6 @@ static uint8_t rt_bidi_run_uax9(BidiItem *items, size_t count) {
         }
     }
 
-    // W2: EN -> AN when previous strong type is AL.
     BidiType last_strong = e;
     for (size_t i = 0; i < count; i++) {
         BidiType t = items[i].type;
@@ -495,14 +464,12 @@ static uint8_t rt_bidi_run_uax9(BidiItem *items, size_t count) {
         }
     }
 
-    // W3: AL -> R.
     for (size_t i = 0; i < count; i++) {
         if (items[i].type == BIDI_T_AL) {
             items[i].type = BIDI_T_R;
         }
     }
 
-    // W4: single ES between EN, or single CS between EN or AN.
     for (size_t i = 1; i + 1 < count; i++) {
         BidiType t = items[i].type;
         BidiType before = items[i - 1].type;
@@ -515,7 +482,6 @@ static uint8_t rt_bidi_run_uax9(BidiItem *items, size_t count) {
         }
     }
 
-    // W5: ET sequences adjacent to EN become EN.
     for (size_t i = 0; i < count; ) {
         if (items[i].type != BIDI_T_ET) {
             i++;
@@ -535,14 +501,12 @@ static uint8_t rt_bidi_run_uax9(BidiItem *items, size_t count) {
         i = j;
     }
 
-    // W6: remaining ES, ET, CS become ON.
     for (size_t i = 0; i < count; i++) {
         if (items[i].type == BIDI_T_ES || items[i].type == BIDI_T_ET || items[i].type == BIDI_T_CS) {
             items[i].type = BIDI_T_ON;
         }
     }
 
-    // W7: EN -> L when previous strong type is L.
     last_strong = e;
     for (size_t i = 0; i < count; i++) {
         BidiType t = items[i].type;
@@ -553,10 +517,8 @@ static uint8_t rt_bidi_run_uax9(BidiItem *items, size_t count) {
         }
     }
 
-    // N0: paired brackets (BD16).
     rt_bidi_resolve_brackets(items, count, e);
 
-    // N1/N2: resolve neutral runs.
     for (size_t i = 0; i < count; ) {
         if (!rt_bidi_is_neutral(items[i].type)) {
             i++;
@@ -575,7 +537,6 @@ static uint8_t rt_bidi_run_uax9(BidiItem *items, size_t count) {
         i = j;
     }
 
-    // I1/I2: compute final embedding levels.
     for (size_t i = 0; i < count; i++) {
         BidiType t = items[i].type;
         if (base == 0) {
@@ -593,8 +554,6 @@ static uint8_t rt_bidi_run_uax9(BidiItem *items, size_t count) {
     return base;
 }
 
-// UAX #9 L4: mirror paired brackets in an odd-level (RTL) run into an arena
-// display string, leaving `src_start`/`src_len` unchanged for copy/selection.
 static StrSlice rt_bidi_mirror_rtl(const RtCtx *ctx, StrSlice text) {
     bool needs_mirror = false;
     size_t pos = 0;
@@ -613,8 +572,6 @@ static StrSlice rt_bidi_mirror_rtl(const RtCtx *ctx, StrSlice text) {
     if (!needs_mirror) {
         return text;
     }
-    // Every mirrored glyph in unicode_bidi_mirror has the same UTF-8 length as
-    // its partner, so `text.len` bytes always suffice.
     char *buf = arena_alloc(ctx->arena, text.len + 1u, 1);
     if (buf == NULL) {
         return text;
@@ -667,7 +624,6 @@ static ErrCode rt_resolve_paragraph_uax9(const RtCtx *ctx, const Token *tokens, 
         return ERR_OK;
     }
 
-    // Count items for this paragraph (grapheme clusters in words + 1 per non-word).
     size_t item_count = 0;
     for (size_t i = first; i < end && item_count < RT_BIDI_MAX_ITEMS; i++) {
         if (tokens[i].kind != TOK_WORD) {
@@ -728,7 +684,6 @@ static ErrCode rt_resolve_paragraph_uax9(const RtCtx *ctx, const Token *tokens, 
 
     uint8_t base = rt_bidi_run_uax9(items, idx);
 
-    // Emit tokens, splitting TOK_WORD whenever the resolved bidi level changes.
     size_t k = 0;
     for (size_t i = first; i < end; i++) {
         const Token *orig = &tokens[i];
@@ -804,10 +759,6 @@ static ErrCode rt_resolve_bidi(const RtCtx *ctx, const TokVec *in, TokVec *out) 
     return ERR_OK;
 }
 
-// ===========================================================================
-// Measuring and jumbo detection
-// ===========================================================================
-
 static float rt_space_width(const RtCtx *ctx, StrSlice text) {
     float w = 0.0f;
     for (size_t i = 0; i < text.len; i++) {
@@ -829,7 +780,7 @@ static void rt_measure_tokens(const RtCtx *ctx, TokVec *tokens) {
         case TOK_SPACE:   t->w = rt_space_width(ctx, t->text); break;
         case TOK_NEWLINE: t->w = 0.0f; break;
         case TOK_EMOJI:
-        case TOK_EMOTE:   t->w = ctx->glyph_side * 1.125f; break;  // A little air between glyphs.
+        case TOK_EMOTE:   t->w = ctx->glyph_side * 1.125f; break;
         }
     }
 }
@@ -852,15 +803,11 @@ static bool rt_is_jumbo(const RichStyle *style, const TokVec *tokens) {
     return glyphs > 0 && glyphs <= RICH_JUMBO_MAX_EMOJI;
 }
 
-// ===========================================================================
-// Wrapping
-// ===========================================================================
-
 typedef struct {
     TokVec pieces;
     LineVec lines;
-    float x;            // Width used on the current line.
-    bool is_soft_wrap;  // The current line began with a wrap, not a newline.
+    float x;
+    bool is_soft_wrap;
 } RtWrap;
 
 static ErrCode rt_new_line(const RtCtx *ctx, RtWrap *wrap, uint8_t base, bool is_soft) {
@@ -890,8 +837,6 @@ static ErrCode rt_place(const RtCtx *ctx, RtWrap *wrap, const Token *piece) {
     return ERR_OK;
 }
 
-// Longest prefix of `word` (in whole grapheme clusters, at least one) that
-// fits in `avail`. Binary search over the cluster boundaries.
 static size_t rt_fit_prefix(const RtCtx *ctx, StrSlice word, float avail) {
     size_t n = 0;
     for (size_t p = 0; p < word.len; p = unicode_next_grapheme(word.ptr, word.len, p)) {
@@ -905,7 +850,7 @@ static size_t rt_fit_prefix(const RtCtx *ctx, StrSlice word, float avail) {
     for (size_t p = 0; p < word.len; p = unicode_next_grapheme(word.ptr, word.len, p)) {
         bounds[k++] = unicode_next_grapheme(word.ptr, word.len, p);
     }
-    size_t lo = 0;  // bounds[lo] always fits (one cluster is forced).
+    size_t lo = 0;
     size_t hi = n - 1;
     while (lo < hi) {
         size_t mid = lo + (hi - lo + 1) / 2;
@@ -919,7 +864,6 @@ static size_t rt_fit_prefix(const RtCtx *ctx, StrSlice word, float avail) {
     return bounds[lo];
 }
 
-// A word wider than a whole line: emit slices that each fill a line.
 static ErrCode rt_place_split(const RtCtx *ctx, RtWrap *wrap, const Token *word) {
     Token rest = *word;
     while (rest.text.len > 0) {
@@ -954,7 +898,6 @@ static ErrCode rt_wrap_token(const RtCtx *ctx, RtWrap *wrap, const Token *t) {
     case TOK_NEWLINE:
         return rt_new_line(ctx, wrap, t->base, false);
     case TOK_SPACE:
-        // Spaces may hang past the edge; they are dropped after a soft wrap.
         if (wrap->is_soft_wrap && wrap->x == 0.0f) {
             return ERR_OK;
         }
@@ -980,18 +923,15 @@ static ErrCode rt_wrap_token(const RtCtx *ctx, RtWrap *wrap, const Token *t) {
 }
 
 static ErrCode rt_wrap(const RtCtx *ctx, const TokVec *tokens, RtWrap *wrap) {
-    // The first line takes the first paragraph's direction.
     uint8_t base = (tokens->count > 0) ? tokens->items[0].base : 0u;
     ErrCode err = rt_new_line(ctx, wrap, base, false);
     for (size_t i = 0; i < tokens->count && err == ERR_OK; i++) {
         const Token *t = &tokens->items[i];
         if (t->kind == TOK_NEWLINE) {
-            // The new line belongs to the paragraph after the newline.
             uint8_t next_base = (i + 1 < tokens->count) ? tokens->items[i + 1].base : 0u;
             err = rt_new_line(ctx, wrap, next_base, false);
             continue;
         }
-        // Keep bidi-split pieces of one word together on a line when they fit.
         if (t->kind == TOK_WORD && !t->joins_prev && wrap->x > 0.0f) {
             float group_w = t->w;
             for (size_t j = i + 1; j < tokens->count && tokens->items[j].joins_prev; j++) {
@@ -1009,10 +949,6 @@ static ErrCode rt_wrap(const RtCtx *ctx, const TokVec *tokens, RtWrap *wrap) {
     return err;
 }
 
-// ===========================================================================
-// Visual order and runs
-// ===========================================================================
-
 static void rt_reverse(size_t *order, size_t first, size_t end) {
     while (first + 1 < end) {
         size_t tmp = order[first];
@@ -1023,11 +959,10 @@ static void rt_reverse(size_t *order, size_t first, size_t end) {
     }
 }
 
-// L1 + L2 for pieces [first, end) of one line: fills order[] with indices.
 static void rt_reorder_line(Token *pieces, size_t first, size_t end, size_t *order) {
     size_t n = end - first;
     for (size_t i = end; i > first && pieces[i - 1].kind == TOK_SPACE; i--) {
-        pieces[i - 1].level = pieces[i - 1].base;  // L1: trailing spaces.
+        pieces[i - 1].level = pieces[i - 1].base;
     }
     uint8_t max_level = 0;
     uint8_t min_odd = UINT8_MAX;
@@ -1069,8 +1004,6 @@ static RichRunKind rt_run_kind(TokKind kind) {
     return RICH_RUN_TEXT;
 }
 
-// Left-to-right words and plain spaces adjacent in the source draw as one
-// string: fewer draw calls and shaped-text cache entries.
 static bool rt_can_merge(const RichRun *run, const Token *piece) {
     if (run->style_flags != piece->style_flags || run->syntax_kind != piece->syntax_kind) {
         return false;
@@ -1082,7 +1015,7 @@ static bool rt_can_merge(const RichRun *run, const Token *piece) {
     bool is_textlike = piece->kind == TOK_WORD || (piece->kind == TOK_SPACE && piece->is_plain_space);
     bool run_is_textlike = run->kind == RICH_RUN_TEXT || run->kind == RICH_RUN_SPACE;
     if (run_is_textlike && memchr(run->text.ptr, '\t', run->text.len) != NULL) {
-        return false;  // Tabs are not drawable glyphs: keep them out of text runs.
+        return false;
     }
     return is_textlike && run_is_textlike && !run->is_rtl && (piece->level & 1u) == 0 &&
            run->src_start + run->src_len == piece->src_start && run->text.ptr + run->text.len == piece->text.ptr;
@@ -1119,7 +1052,7 @@ static void rt_append_run(RichLayout *out, const Token *piece, float x, float y,
         .is_rtl = (piece->level & 1u) != 0,
     };
     if (is_plain_space && !run->is_rtl) {
-        run->kind = RICH_RUN_SPACE;  // May still become TEXT when a word merges in.
+        run->kind = RICH_RUN_SPACE;
     }
 }
 
@@ -1150,7 +1083,7 @@ static ErrCode rt_emit_runs(const RtCtx *ctx, RtWrap *wrap, RichLayout *out) {
         }
         out->width = (line->w > out->width) ? line->w : out->width;
         if (line->base && is_bounded) {
-            out->width = ctx->max_width;  // Right-aligned lines span the box.
+            out->width = ctx->max_width;
         }
         y += line->h;
         first = end;
@@ -1159,10 +1092,6 @@ static ErrCode rt_emit_runs(const RtCtx *ctx, RtWrap *wrap, RichLayout *out) {
     out->line_count = (uint32_t)wrap->lines.count;
     return ERR_OK;
 }
-
-// ===========================================================================
-// URL safety, Markdown block & inline parser (Part 12)
-// ===========================================================================
 
 #define RT_CODE_PAD_X        10.0f
 #define RT_CODE_PAD_Y        6.0f
@@ -1232,7 +1161,6 @@ bool rich_url_is_safe_scheme(StrSlice url) {
     if (host_start >= url.len) {
         return false;
     }
-    // Extract host up to '/', '?', '#', or ':' (reject embedded whitespace/control).
     size_t host_end = host_start;
     for (size_t i = host_start; i < url.len; i++) {
         unsigned char c = (unsigned char)url.ptr[i];
@@ -1246,12 +1174,10 @@ bool rich_url_is_safe_scheme(StrSlice url) {
     if (host_end == host_start) {
         host_end = url.len;
     }
-    // Must have at least one non-dot host character before any port/path.
     size_t host_len = host_end - host_start;
     if (host_len == 0) {
         return false;
     }
-    // Reject empty host or userinfo '@' tricks like http://@evil.
     if (url.ptr[host_start] == '@' || url.ptr[host_start] == ':' || url.ptr[host_start] == '.') {
         return false;
     }
@@ -1271,7 +1197,6 @@ bool rich_url_is_idn_or_punycode(StrSlice url) {
         }
         end++;
     }
-    // Check for any punycode label "xn--" (case-insensitive).
     for (size_t i = pos; i + 4u <= end; i++) {
         if ((i == pos || url.ptr[i - 1u] == '.') &&
             (url.ptr[i] == 'x' || url.ptr[i] == 'X') &&
@@ -1283,7 +1208,6 @@ bool rich_url_is_idn_or_punycode(StrSlice url) {
     return false;
 }
 
-// Length of a raw http(s):// URL starting at `pos` in `text`, or 0.
 static size_t rt_scan_url(StrSlice text, size_t pos) {
     if (pos + 8u > text.len) {
         return 0;
@@ -1307,7 +1231,6 @@ static size_t rt_scan_url(StrSlice text, size_t pos) {
         }
         end++;
     }
-    // Trim trailing sentence punctuation.
     while (end > pos) {
         char last = text.ptr[end - 1u];
         if (last == '.' || last == ',' || last == ';' || last == ':' || last == '!' ||
@@ -1341,8 +1264,6 @@ static bool rt_is_word_char(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 }
 
-// Finds closing delimiter `delim` (len 1..3) starting at `from` before `end`,
-// skipping inline backtick spans. Returns SIZE_MAX if unmatched.
 static size_t rt_find_delim(StrSlice text, size_t from, size_t end, const char *delim, size_t dlen) {
     bool in_code = false;
     for (size_t i = from; i + dlen <= end; i++) {
@@ -1354,7 +1275,6 @@ static size_t rt_find_delim(StrSlice text, size_t from, size_t end, const char *
             continue;
         }
         if (memcmp(text.ptr + i, delim, dlen) == 0) {
-            // For '_' delimiters, don't close inside a word like foo_bar_baz.
             if (delim[0] == '_' && i + dlen < end && rt_is_word_char(text.ptr[i + dlen])) {
                 continue;
             }
@@ -1391,10 +1311,8 @@ static ErrCode rt_emit_inline_plain(const RtCtx *ctx, TokVec *tokens, size_t seg
     return err;
 }
 
-// Iterative single-pass inline markdown tokenizer over ctx->text[start..end).
 static ErrCode rt_tokenize_inline_md(const RtCtx *ctx, TokVec *tokens, size_t start, size_t end,
                                      uint32_t base_style) {
-    // Small explicit close-stack (no recursion) supporting bold/italic/strike nesting.
     struct {
         size_t close_pos;
         size_t delim_len;
@@ -1406,7 +1324,6 @@ static ErrCode rt_tokenize_inline_md(const RtCtx *ctx, TokVec *tokens, size_t st
     size_t pos = start;
 
     while (pos < end) {
-        // Pop any active style whose closing delimiter begins here.
         if (sp > 0 && pos == stack[sp - 1u].close_pos) {
             if (pos > plain_start) {
                 ErrCode err = rt_emit_inline_plain(ctx, tokens, plain_start, pos, cur_style);
@@ -1421,7 +1338,6 @@ static ErrCode rt_tokenize_inline_md(const RtCtx *ctx, TokVec *tokens, size_t st
         size_t limit = (sp > 0) ? stack[sp - 1u].close_pos : end;
         char c = ctx->text.ptr[pos];
 
-        // 1. Inline code: `...`
         if (c == '`') {
             size_t close = pos + 1u;
             while (close < limit && ctx->text.ptr[close] != '`') {
@@ -1445,7 +1361,6 @@ static ErrCode rt_tokenize_inline_md(const RtCtx *ctx, TokVec *tokens, size_t st
             }
         }
 
-        // 2. Markdown link: [label](https://...)
         if (c == '[') {
             size_t rb = pos + 1u;
             while (rb < limit && ctx->text.ptr[rb] != ']' && ctx->text.ptr[rb] != '[') {
@@ -1480,7 +1395,6 @@ static ErrCode rt_tokenize_inline_md(const RtCtx *ctx, TokVec *tokens, size_t st
             }
         }
 
-        // 3. Auto-detected http:// or https:// URL
         if (c == 'h') {
             size_t ulen = rt_scan_url(str_make(ctx->text.ptr, limit), pos);
             if (ulen > 0) {
@@ -1502,7 +1416,6 @@ static ErrCode rt_tokenize_inline_md(const RtCtx *ctx, TokVec *tokens, size_t st
             }
         }
 
-        // 3b. Part 20: @mentions and clickable #channel links (outside inline code).
         if ((c == '@' || c == '#') && (cur_style & RICH_STYLE_INLINE_CODE) == 0u) {
             bool at_boundary = (pos == start) || !rt_is_word_char(ctx->text.ptr[pos - 1u]);
             if (at_boundary && pos + 1u < limit) {
@@ -1533,7 +1446,7 @@ static ErrCode rt_tokenize_inline_md(const RtCtx *ctx, TokVec *tokens, size_t st
                     t->src_len = (uint32_t)(end_m - pos);
                     if (c == '#') {
                         t->kind = TOK_LINK;
-                        t->link_url = span;  // "#channel-name"
+                        t->link_url = span;
                         t->style_flags = cur_style | RICH_STYLE_LINK | RICH_STYLE_CHANNEL_LINK;
                     } else {
                         t->kind = TOK_WORD;
@@ -1546,7 +1459,6 @@ static ErrCode rt_tokenize_inline_md(const RtCtx *ctx, TokVec *tokens, size_t st
             }
         }
 
-        // 4. Inline emphasis / strikethrough: ***, **, ~~, *, _
         if (sp < 8u && (c == '*' || c == '~' || c == '_')) {
             const char *delim = NULL;
             size_t dlen = 0;
@@ -1654,7 +1566,6 @@ static bool rt_is_ordered_list(StrSlice text, size_t start, size_t end, size_t *
     return false;
 }
 
-// Lays out one logical inline segment (paragraph/quote/list line) at (indent_x, *y_io).
 static ErrCode rt_layout_inline_segment(const RtCtx *ctx, size_t start, size_t end,
                                         uint32_t base_style, float indent_x,
                                         StrSlice prefix_marker, RunVec *runs_out,
@@ -1719,7 +1630,6 @@ static ErrCode rt_layout_inline_segment(const RtCtx *ctx, size_t start, size_t e
     return ERR_OK;
 }
 
-// Lays out a syntax-highlighted fenced code block with header + Copy button.
 static ErrCode rt_layout_code_block(const RtCtx *ctx, size_t code_start, size_t code_end,
                                     StrSlice lang_tag, RunVec *runs_out, BlockVec *blocks_out,
                                     float *y_io, float *max_w_io, uint32_t *lines_io) {
@@ -1817,7 +1727,6 @@ static ErrCode rt_layout_markdown(const RtCtx *ctx, RichLayout *out) {
     float max_w = 0.0f;
     uint32_t total_lines = 0;
 
-    // Check emoji-only jumbo fast path before block parsing (no markdown syntax).
     if (ctx->style->allow_jumbo &&
         memchr(ctx->text.ptr, '`', ctx->text.len) == NULL &&
         memchr(ctx->text.ptr, '*', ctx->text.len) == NULL &&
@@ -1844,7 +1753,6 @@ static ErrCode rt_layout_markdown(const RtCtx *ctx, RichLayout *out) {
         size_t lend = rt_line_end(ctx->text, pos);
         size_t next_line = (lend < ctx->text.len) ? lend + 1u : lend;
 
-        // 1. Fenced code block: ```lang ... ```
         StrSlice lang_tag = {0};
         if (rt_is_fence_line(ctx->text, pos, lend, &lang_tag)) {
             if (y > 0.0f) { y += RT_BLOCK_GAP; }
@@ -1870,7 +1778,6 @@ static ErrCode rt_layout_markdown(const RtCtx *ctx, RichLayout *out) {
             continue;
         }
 
-        // 2. Blockquote: > ...
         size_t q_start = 0;
         if (rt_is_quote_line(ctx->text, pos, lend, &q_start)) {
             float q_top = y;
@@ -1897,7 +1804,6 @@ static ErrCode rt_layout_markdown(const RtCtx *ctx, RichLayout *out) {
             continue;
         }
 
-        // 3. Unordered list: - item / * item
         size_t ul_start = 0;
         if (rt_is_unordered_list(ctx->text, pos, lend, &ul_start)) {
             ErrCode err = rt_layout_inline_segment(ctx, ul_start, lend, RICH_STYLE_LIST_ITEM,
@@ -1908,7 +1814,6 @@ static ErrCode rt_layout_markdown(const RtCtx *ctx, RichLayout *out) {
             continue;
         }
 
-        // 4. Ordered list: 1. item
         size_t ol_num = 0, ol_len = 0, ol_start = 0;
         if (rt_is_ordered_list(ctx->text, pos, lend, &ol_num, &ol_len, &ol_start)) {
             StrSlice num_slice = str_make(ctx->text.ptr + ol_num, ol_len);
@@ -1922,7 +1827,6 @@ static ErrCode rt_layout_markdown(const RtCtx *ctx, RichLayout *out) {
             continue;
         }
 
-        // 5. Normal line
         ErrCode err = rt_layout_inline_segment(ctx, pos, lend, RICH_STYLE_NONE, 0.0f,
                                                str_make("", 0), &runs, &y, &max_w, &total_lines);
         if (err != ERR_OK) { return err; }
@@ -1938,10 +1842,6 @@ static ErrCode rt_layout_markdown(const RtCtx *ctx, RichLayout *out) {
     out->line_count = (total_lines > 0) ? total_lines : 1u;
     return ERR_OK;
 }
-
-// ===========================================================================
-// Public API
-// ===========================================================================
 
 ErrCode rich_text_layout(StrSlice text, float max_width, const RichStyle *style, Arena *arena,
                          RichLayout *out) {
@@ -2001,7 +1901,7 @@ float rich_text_caret_x(const RichLayout *layout, StrSlice text, size_t offset, 
             return rt_caret_in_run(run, text, offset, style);
         }
         if (offset == end) {
-            at_end = run;  // Caret right after this run's last character.
+            at_end = run;
         }
     }
     if (at_end != NULL) {
@@ -2022,7 +1922,6 @@ void rich_text_caret_pos(const RichLayout *layout, StrSlice text, size_t offset,
     if (offset > text.len) {
         offset = text.len;
     }
-    // Check if offset lies inside or at the end of a laid-out run.
     const RichRun *at_end = NULL;
     for (size_t i = 0; i < layout->count; i++) {
         const RichRun *run = &layout->runs[i];
@@ -2043,7 +1942,6 @@ void rich_text_caret_pos(const RichLayout *layout, StrSlice text, size_t offset,
         x = rt_caret_in_run(at_end, text, offset, style);
         y = at_end->y;
     } else {
-        // Caret sits on an empty line: count preceding newlines to determine y.
         uint32_t line = 0;
         for (size_t i = 0; i < offset; i++) {
             if (text.ptr[i] == '\n') {
@@ -2085,11 +1983,6 @@ const RichBlock *rich_text_code_copy_at(const RichLayout *layout, float x, float
     return NULL;
 }
 
-// ===========================================================================
-// Selection
-// ===========================================================================
-
-// Visual x of the boundary `into` bytes into a run.
 static float rt_boundary_x(const RichRun *run, StrSlice text, size_t into, const RichStyle *style) {
     float prefix = 0.0f;
     if (into >= run->src_len) {
@@ -2097,14 +1990,11 @@ static float rt_boundary_x(const RichRun *run, StrSlice text, size_t into, const
     } else if (into > 0 && run->kind == RICH_RUN_TEXT) {
         prefix = style->measure(style->userdata, str_make(text.ptr + run->src_start, into));
     } else if (into > 0) {
-        prefix = run->w;  // Emoji, emotes and spaces are one unit.
+        prefix = run->w;
     }
     return run->is_rtl ? run->x + run->w - prefix : run->x + prefix;
 }
 
-// Nearest grapheme boundary inside a text run. A run is at most one line,
-// so a linear scan (one measurement per cluster) is cheap enough for
-// pointer events.
 static size_t rt_offset_in_text_run(const RichRun *run, StrSlice text, float x, const RichStyle *style) {
     StrSlice src = str_make(text.ptr + run->src_start, run->src_len);
     size_t best = 0;
@@ -2146,7 +2036,7 @@ size_t rich_text_offset_at(const RichLayout *layout, StrSlice text, float x, flo
     for (size_t i = 0; i < layout->count; i++) {
         const RichRun *run = &layout->runs[i];
         if (y < run->y || y >= run->y + run->line_h) {
-            continue;  // Another line.
+            continue;
         }
         float dist = (x < run->x) ? run->x - x : ((x > run->x + run->w) ? x - (run->x + run->w) : 0.0f);
         if (best == NULL || dist < best_dist) {
@@ -2155,7 +2045,7 @@ size_t rich_text_offset_at(const RichLayout *layout, StrSlice text, float x, flo
         }
     }
     if (best == NULL) {
-        return text.len;  // Below the last line.
+        return text.len;
     }
     float clamped = (x < best->x) ? best->x : ((x > best->x + best->w) ? best->x + best->w : x);
     size_t offset = rt_offset_in_run(best, text, clamped, style);
@@ -2174,7 +2064,7 @@ bool rich_text_run_span(const RichRun *run, StrSlice text, size_t sel_start, siz
     float xa = rt_boundary_x(run, text, a - start, style);
     float xb = rt_boundary_x(run, text, b - start, style);
     if (run->kind != RICH_RUN_TEXT) {
-        xa = run->x;  // Units are selected whole.
+        xa = run->x;
         xb = run->x + run->w;
     }
     *out_x0 = (xa < xb) ? xa : xb;

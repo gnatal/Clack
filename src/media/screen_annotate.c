@@ -69,8 +69,6 @@ ErrCode annotate_canvas_apply(AnnotateCanvas *canvas, const AnnotateStroke *stro
         return ERR_OK;
     }
 
-    // Replace existing stroke with same (sender_id, stroke_id) if present,
-    // otherwise reuse a free slot or evict the oldest stroke.
     uint32_t slot = ANNOTATE_MAX_STROKES;
     uint32_t oldest_slot = 0;
     int64_t oldest_ms = INT64_MAX;
@@ -127,7 +125,6 @@ float annotate_stroke_alpha(const AnnotateStroke *stroke, int64_t now_ms) {
     if (age >= ANNOTATE_FADE_MS) {
         return 0.0f;
     }
-    // Full opacity for the first 60%, linear fade over the last 40%.
     int64_t fade_start = (ANNOTATE_FADE_MS * 3) / 5;
     if (age <= fade_start) {
         return 1.0f;
@@ -237,7 +234,7 @@ bool annotate_drag_move(AnnotateDrag *drag, AnnotateCanvas *canvas, float norm_x
     AnnotatePoint prev = drag->active.points[drag->active.point_count - 1u];
     int32_t dx = (int32_t)nx - (int32_t)prev.x;
     int32_t dy = (int32_t)ny - (int32_t)prev.y;
-    if (dx * dx + dy * dy < 160000) {  // ~0.6% movement threshold to avoid point flooding.
+    if (dx * dx + dy * dy < 160000) {
         return false;
     }
     if (drag->active.point_count < ANNOTATE_MAX_POINTS) {

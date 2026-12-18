@@ -33,7 +33,6 @@ bool page_cipher_seal(void *ctx, const uint8_t *aad, size_t aad_len, uint8_t *pa
     uint8_t *nonce = page + body;
     uint8_t *tag = nonce + crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;
     randombytes_buf(nonce, crypto_aead_xchacha20poly1305_ietf_NPUBBYTES);
-    // In-place encryption is supported by libsodium when c == m exactly.
     return crypto_aead_xchacha20poly1305_ietf_encrypt_detached(page, tag, NULL, page, body, aad, aad_len, NULL,
                                                                nonce, key->key) == 0;
 }
@@ -50,8 +49,6 @@ bool page_cipher_open(void *ctx, const uint8_t *aad, size_t aad_len, uint8_t *pa
                                                             key->key) != 0) {
         return false;
     }
-    // SQLite never uses reserved bytes, and its WAL checksums cover them as
-    // zeros: hand back exactly what it wrote.
     sodium_memzero(page + body, PAGE_CIPHER_RESERVE_BYTES);
     return true;
 }

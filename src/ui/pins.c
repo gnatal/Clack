@@ -18,7 +18,7 @@ static int32_t pins_find(const PinTable *table, uint64_t channel_id, uint64_t me
 }
 
 static void pins_remove_at(PinTable *table, uint32_t index) {
-    table->entries[index] = table->entries[table->count - 1u];  // Order is rebuilt when listing.
+    table->entries[index] = table->entries[table->count - 1u];
     table->count--;
 }
 
@@ -79,7 +79,6 @@ uint32_t pins_list(const PinTable *table, uint64_t channel_id, PinEntry *out, ui
         if (table->entries[i].channel_id != channel_id) {
             continue;
         }
-        // Insertion sort: at most PINS_MAX_PER_CHANNEL entries.
         uint32_t at = n;
         while (at > 0 && pins_is_newer(&table->entries[i], &out[at - 1u])) {
             out[at] = out[at - 1u];

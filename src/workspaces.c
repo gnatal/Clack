@@ -1,13 +1,3 @@
-// The workspaces of one window (Part 13). See workspaces.h.
-//
-// Isolation: every workspace is its own AppState, opened from its own
-// AppConfig, so its database ("clack-<user>@<host>-<port>.db"), media cache
-// ("<db>-media"), search index (inside that database) and keychain items
-// ("<user>@<host:port>") never overlap with another's. Two workspaces may
-// not be the same account: is_account_open_elsewhere() refuses a second
-// session on the same files, and ws_record() refuses a second entry with
-// the same (hub identity, user id) reached through another address.
-
 #include "workspaces.h"
 
 #include <stdio.h>
@@ -19,10 +9,6 @@
 #include "ui/components/chat_feed.h"
 #include "ui/os_notify.h"
 #include "ui/view.h"
-
-// ===========================================================================
-// Sessions
-// ===========================================================================
 
 static bool ws_same_account(const AppConfig *a, const AppConfig *b) {
     return a->server_port == b->server_port && strcmp(a->user_name, b->user_name) == 0 &&
@@ -49,7 +35,7 @@ static void ws_update_title(Workspaces *ws) {
     if (app->config.user_name[0] != '\0') {
         int written = snprintf(title, sizeof(title), "Clack - %s - %s", place, app->config.user_name);
         if (written < 0) {
-            title[0] = '\0';  // A long title is just cut short; that is fine.
+            title[0] = '\0';
         }
     } else {
         snprintf(title, sizeof(title), "Clack - add a workspace");
@@ -73,7 +59,7 @@ static ErrCode ws_open_session(Workspaces *ws, const AppConfig *config, bool is_
         return err;
     }
     app->is_added_workspace = is_added;
-    app->notify.os = ws->os;  // Borrowed: workspaces_close() destroys it.
+    app->notify.os = ws->os;
     app->is_account_open_elsewhere = ws_is_account_open_elsewhere;
     app->workspace_ctx = ws;
     ws->apps[ws->count] = app;
@@ -84,7 +70,7 @@ static ErrCode ws_open_session(Workspaces *ws, const AppConfig *config, bool is_
 
 static void ws_close_session(Workspaces *ws, uint32_t index) {
     if (index >= ws->count || ws->count <= 1) {
-        return;  // The window always keeps one workspace.
+        return;
     }
     app_shutdown(ws->apps[index]);
     free(ws->apps[index]);
@@ -116,10 +102,6 @@ static ErrCode ws_config_for_entry(const Workspaces *ws, const WorkspaceEntry *e
     }
     return err;
 }
-
-// ===========================================================================
-// Open / close
-// ===========================================================================
 
 static void ws_load_list(Workspaces *ws) {
     int n = snprintf(ws->list_path, sizeof(ws->list_path), "%s%s", ws->base.data_dir, WORKSPACE_FILE_NAME);
@@ -160,18 +142,15 @@ ErrCode workspaces_open(Workspaces *ws, const AppConfig *config, bool is_explici
     ws->base.db_path[0] = '\0';
     ws->base.has_explicit_db = false;
     ws->base.initial_channel[0] = '\0';
-    // Part 22: a --password-stdin password belongs to the --name account
-    // only; workspaces opened later from `base` never see it.
     crypto_wipe(ws->base.stdin_password, sizeof(ws->base.stdin_password));
     ws->base.stdin_password_len = 0;
     ws->base.has_password_stdin_flag = false;
     ws_load_list(ws);
-    // Benchmarks and screenshots measure one workspace, as before Part 13.
     bool is_headless_run = config->bench_frames > 0 || config->bench_startup || config->bench_memory_s > 0 ||
                            config->screenshot_path != NULL;
     bool is_single = is_explicit_account || is_headless_run;
     if (!is_headless_run && os_notify_create(window, wake_fn, wake_userdata, &ws->os) != ERR_OK) {
-        ws->os = NULL;  // Best effort: the app works without banners or a tray.
+        ws->os = NULL;
     }
     if (!is_single) {
         ws_open_saved(ws);
@@ -200,16 +179,12 @@ AppState *workspaces_active(Workspaces *ws) {
     return (ws->count > 0) ? ws->apps[ws->active] : NULL;
 }
 
-// ===========================================================================
-// Events
-// ===========================================================================
-
 void workspaces_drain(Workspaces *ws) {
     bool has_background_change = false;
     for (uint32_t i = 0; i < ws->count; i++) {
         app_drain_events(ws->apps[i]);
         if (i != ws->active && ws->apps[i]->needs_redraw) {
-            ws->apps[i]->needs_redraw = false;  // Not drawn; its tile may change.
+            ws->apps[i]->needs_redraw = false;
             has_background_change = true;
         }
     }
@@ -236,9 +211,6 @@ bool workspaces_should_quit(const Workspaces *ws) {
     return ws->count == 0;
 }
 
-// Leaves the feed where it was (Clay's scroll state is per element id, so it
-// is shared by all workspaces): the outgoing feed's anchor is saved, the
-// incoming one restored on the next frame.
 static void ws_switch(Workspaces *ws, uint32_t index, Arena *frame) {
     if (index >= ws->count || index == ws->active) {
         return;
@@ -250,7 +222,7 @@ static void ws_switch(Workspaces *ws, uint32_t index, Arena *frame) {
     ws->active = index;
     AppState *app = ws->apps[index];
     chat_feed_forget_layout();
-    app_prefs_init(app);  // Picks up a theme or zoom changed in another workspace.
+    app_prefs_init(app);
     app->feed_anchor = app->saved_feed_anchor;
     app->should_scroll_to_bottom = !app->saved_feed_anchor.is_set;
     app->needs_redraw = true;
@@ -287,7 +259,6 @@ int64_t workspaces_next_deadline_ms(const Workspaces *ws) {
     return due;
 }
 
-// Tray menu actions apply to the whole window (every workspace).
 static void ws_apply_tray(Workspaces *ws, OsNotifyAction action) {
     switch (action) {
     case OS_NOTIFY_ACTION_SHOW:
@@ -319,7 +290,6 @@ static void ws_apply_tray(Workspaces *ws, OsNotifyAction action) {
     }
 }
 
-// The Dock badge: unread mentions and direct messages across workspaces.
 static void ws_update_badge(Workspaces *ws) {
     uint64_t total = 0;
     for (uint32_t i = 0; i < ws->count; i++) {
@@ -348,7 +318,7 @@ void workspaces_tick(Workspaces *ws, int64_t now_ms) {
         app_prod_tick(ws->apps[i], now_ms);
         app_channels_tick(ws->apps[i], now_ms);
         if (i != ws->active && ws->apps[i]->needs_redraw) {
-            ws->apps[i]->needs_redraw = false;  // Not drawn.
+            ws->apps[i]->needs_redraw = false;
         }
     }
 }
@@ -357,7 +327,6 @@ void workspaces_open_link(Workspaces *ws, StrSlice uri, Arena *frame) {
     if (ws->count == 0) {
         return;
     }
-    // Drops and OS URL events may end with a newline; nothing else is trimmed.
     while (uri.len > 0 && (uri.ptr[uri.len - 1u] == '\n' || uri.ptr[uri.len - 1u] == '\r')) {
         uri.len--;
     }
@@ -380,8 +349,6 @@ void workspaces_handle_event(Workspaces *ws, const SDL_Event *event, Arena *fram
     if (ws->count == 0 || ws_handle_switch_key(ws, event, frame)) {
         return;
     }
-    // Part 14A: a dropped clack:// link (or, on macOS, the URL handler,
-    // which SDL delivers as a dropped file) is a permalink, never a path.
     bool is_drop = event->type == SDL_EVENT_DROP_TEXT || event->type == SDL_EVENT_DROP_FILE;
     if (is_drop && event->drop.data != NULL && permalink_has_scheme(str_from_cstr(event->drop.data))) {
         workspaces_open_link(ws, str_from_cstr(event->drop.data), frame);
@@ -399,10 +366,6 @@ void workspaces_handle_event(Workspaces *ws, const SDL_Event *event, Arena *fram
     }
     app_handle_sdl_event(ws->apps[ws->active], event);
 }
-
-// ===========================================================================
-// Update: rail clicks, "+", closing, recording identities, the rail model
-// ===========================================================================
 
 static void ws_save_list(Workspaces *ws) {
     if (ws->list_path[0] == '\0') {
@@ -429,7 +392,6 @@ static bool ws_entry_from_app(const AppState *app, WorkspaceEntry *out) {
     return workspace_entry_is_valid(&e);
 }
 
-// A signed-in workspace joins the saved list (or updates its name there).
 static void ws_record(Workspaces *ws, uint32_t index) {
     AppState *app = ws->apps[index];
     bool is_signed_in = app->has_account && app->conn_status == CONN_STATUS_ONLINE && app->self_user_id != 0 &&
@@ -440,17 +402,16 @@ static void ws_record(Workspaces *ws, uint32_t index) {
     }
     int32_t at = workspace_list_find_endpoint(&ws->list, entry.user_name, entry.host, entry.port);
     if (ws->is_listed[index] && at < 0) {
-        return;  // Refused once (a duplicate): not retried.
+        return;
     }
     if (ws->is_listed[index] && strcmp(ws->list.entries[at].name, entry.name) == 0 &&
         ws->list.entries[at].use_tls == entry.use_tls) {
-        return;  // Nothing new.
+        return;
     }
     uint32_t saved_at = 0;
     ErrCode err = workspace_list_upsert(&ws->list, &entry, &saved_at);
-    ws->is_listed[index] = true;  // Decided either way; not retried every frame.
+    ws->is_listed[index] = true;
     if (err == ERR_ALREADY_EXISTS) {
-        // The same account through a second address: one session is enough.
         app_notice(ws->apps[ws->active], "That account is already one of your workspaces.");
         if (app->is_added_workspace) {
             app->wants_close_workspace = true;
@@ -463,7 +424,7 @@ static void ws_record(Workspaces *ws, uint32_t index) {
     }
     ws_save_list(ws);
     if (index == ws->active) {
-        ws_update_title(ws);  // The workspace's name may have arrived.
+        ws_update_title(ws);
     }
 }
 

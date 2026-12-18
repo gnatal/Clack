@@ -20,7 +20,6 @@ static int32_t typing_find(const TypingTable *table, uint64_t channel_id, uint64
 }
 
 static void typing_remove_at(TypingTable *table, uint32_t index) {
-    // Keep arrival order (the line lists people oldest first).
     for (uint32_t i = index + 1u; i < table->count; i++) {
         table->entries[i - 1u] = table->entries[i];
     }
@@ -134,7 +133,6 @@ static size_t typing_utf8_seq_len(unsigned char lead) {
     return (lead >= 0xE0u) ? 3u : 2u;
 }
 
-// Length of `text[0..len)` without a trailing incomplete UTF-8 sequence.
 static size_t typing_utf8_floor(const char *text, size_t len) {
     size_t lead = len;
     while (lead > 0 && len - lead < 4u) {

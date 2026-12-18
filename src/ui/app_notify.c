@@ -1,8 +1,3 @@
-// Part 15: who hears about a new message, and how. Decided here, after
-// decryption, so the hub never learns who was mentioned or what anyone
-// muted (ui/notify_rules.h holds the pure rules, unit tested). Also the
-// Activity feed (mentions and keyword alerts) and the Dock badge count.
-
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -12,7 +7,7 @@
 #include "ui/app_internal.h"
 #include "ui/os_notify.h"
 
-#define APP_NOTIFY_FRESH_MS (2 * 60 * 1000)  // Older messages are history being synced.
+#define APP_NOTIFY_FRESH_MS (2 * 60 * 1000)
 #define APP_NOTIFY_MAX_SELF_GROUPS 32u
 
 static void app_notify_log_store(ErrCode err) {
@@ -42,10 +37,6 @@ void app_notify_reload_keywords(AppState *state) {
     }
 }
 
-// ===========================================================================
-// Startup (DB visitors) and settings
-// ===========================================================================
-
 void app_notify_on_stored_prefs(const DbChannelPrefs *prefs, void *userdata) {
     AppState *state = userdata;
     DirChannel *channel = dir_find_channel(&state->dir, prefs->channel_id);
@@ -60,7 +51,7 @@ void app_notify_on_stored_activity(const DbActivity *activity, void *userdata) {
     if (state->notify.activity == NULL || state->notify.activity_count >= APP_ACTIVITY_MAX) {
         return;
     }
-    AppActivityItem *item = &state->notify.activity[state->notify.activity_count++];  // Newest first already.
+    AppActivityItem *item = &state->notify.activity[state->notify.activity_count++];
     item->message_id = activity->message_id;
     item->channel_id = activity->channel_id;
     item->author_id = activity->author_id;
@@ -106,10 +97,6 @@ void app_notify_snooze(AppState *state, uint32_t minutes) {
     os_notify_set_dnd(state->notify.os, minutes > 0);
 }
 
-// ===========================================================================
-// Mentions
-// ===========================================================================
-
 static uint32_t app_notify_hits(const AppState *state, StrSlice body) {
     StrSlice groups[APP_NOTIFY_MAX_SELF_GROUPS];
     size_t group_count = 0;
@@ -127,15 +114,11 @@ static uint32_t app_notify_hits(const AppState *state, StrSlice body) {
     return mention_hits_self(body, &self);
 }
 
-// ===========================================================================
-// Activity
-// ===========================================================================
-
 static void app_activity_push(AppState *state, const AppActivityItem *item) {
     AppActivityItem *list = state->notify.activity;
     for (size_t i = 0; i < state->notify.activity_count; i++) {
         if (list[i].message_id == item->message_id) {
-            return;  // Already listed (a re-delivered message).
+            return;
         }
     }
     size_t keep = state->notify.activity_count;
@@ -240,10 +223,6 @@ uint32_t app_notify_badge_count(const AppState *state) {
     return count;
 }
 
-// ===========================================================================
-// A new message
-// ===========================================================================
-
 static bool app_notify_is_viewing(const AppState *state, const DirChannel *channel) {
     SDL_Window *window = (state->renderer != NULL) ? SDL_GetRenderWindow(state->renderer) : NULL;
     bool has_focus = window != NULL && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
@@ -317,7 +296,6 @@ void app_notify_on_message(AppState *state, const AppIncoming *msg) {
     bool is_thread_reply = app_notify_is_reply_to_self(state, msg->parent_id);
     NotifyInput in = app_notify_input(state, msg, hits, is_keyword);
     NotifyDecision decision = notify_decide(&in);
-    // Read elsewhere already (another device moved the cursor past it).
     bool is_read = msg->message_id <= msg->channel->last_read_id || in.is_viewing;
     bool is_mention = hits != MENTION_HIT_NONE || is_keyword;
     if ((decision.counts_as_mention && is_mention) || (!msg->channel->is_muted && is_thread_reply)) {
@@ -357,7 +335,6 @@ void app_notify_on_reaction(AppState *state, uint64_t channel_id, uint64_t messa
     if (channel == NULL || channel->is_muted) {
         return;
     }
-    // Only record reactions directed at our own messages.
     bool is_own_msg = false;
     int64_t row = mw_find(&state->window, message_id);
     if (row >= 0 && state->window.items[row].author_id == state->self_user_id) {

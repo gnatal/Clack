@@ -1,5 +1,3 @@
-// Part 16: the List LWW table (see list_table.h).
-
 #include "ui/list_table.h"
 
 #include <errno.h>
@@ -40,10 +38,6 @@ void list_free(ListTable *table) {
     table->cell_count = 0;
     table->comment_count = 0;
 }
-
-// ===========================================================================
-// Values
-// ===========================================================================
 
 static bool list_parse_number(StrSlice value, double *out) {
     char buf[LIST_MAX_CELL_BYTES + 1];
@@ -103,10 +97,6 @@ static void list_copy(char *out, size_t cap, StrSlice text) {
     out[n] = '\0';
 }
 
-// ===========================================================================
-// Lookup
-// ===========================================================================
-
 static ListColumn *list_column_mut(ListTable *table, CrdtId id) {
     for (uint32_t i = 0; i < table->column_count; i++) {
         if (crdt_id_equal(table->columns[i].id, id)) {
@@ -149,10 +139,6 @@ static void list_note_clock(ListTable *table, CrdtId ts) {
         table->clock = ts.counter;
     }
 }
-
-// ===========================================================================
-// Applying records (each validated before any record is applied)
-// ===========================================================================
 
 typedef struct {
     uint8_t kind;
@@ -213,7 +199,7 @@ static void list_apply_column(ListTable *table, const ListRecord *rec) {
         col->id = rec->id;
         table->column_count++;
     } else if (crdt_id_compare(rec->ts, col->ts) <= 0) {
-        return;  // An older (or the same) write loses.
+        return;
     }
     col->ts = rec->ts;
     col->type = (ListColumnType)rec->type;
@@ -237,8 +223,6 @@ static void list_apply_row(ListTable *table, const ListRecord *rec) {
     row->is_deleted = rec->is_deleted;
 }
 
-// A cell needs its row and column (causal order guarantees both arrived);
-// its value must suit the column's type at the time of writing.
 static void list_apply_cell(ListTable *table, const ListRecord *rec) {
     ListColumn *col = list_column_mut(table, rec->column_id);
     if (col == NULL || list_row_mut(table, rec->row_id) == NULL || !list_value_fits_type(col->type, rec->text)) {
@@ -267,7 +251,7 @@ static void list_apply_comment(ListTable *table, const ListRecord *rec, uint64_t
     }
     for (uint32_t i = 0; i < table->comment_count; i++) {
         if (crdt_id_equal(table->comments[i].id, rec->id)) {
-            return;  // Replayed.
+            return;
         }
     }
     ListComment *c = &table->comments[table->comment_count];
@@ -331,10 +315,6 @@ ErrCode list_apply(ListTable *table, ByteSlice op, uint64_t author_id, int64_t s
     }
     return ERR_OK;
 }
-
-// ===========================================================================
-// Builders
-// ===========================================================================
 
 static CrdtId list_next_ts(ListTable *table, uint64_t replica) {
     table->clock++;
@@ -444,10 +424,6 @@ ErrCode list_make_comment(ListTable *table, uint64_t replica, CrdtId row_id, Str
     return list_finish(&w, out_len);
 }
 
-// ===========================================================================
-// Sorted, filtered view
-// ===========================================================================
-
 static char list_lower(char c) {
     return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
 }
@@ -481,7 +457,6 @@ typedef struct {
     const char *value;
 } ListSortKey;
 
-// Empty values always sort last, whichever direction.
 static int list_compare_values(ListColumnType type, const char *a, const char *b) {
     bool a_empty = a[0] == '\0';
     bool b_empty = b[0] == '\0';
@@ -499,7 +474,6 @@ static int list_compare_values(ListColumnType type, const char *a, const char *b
     return list_compare_ci(a, b);
 }
 
-// Insertion sort: at most LIST_MAX_ROWS rows, stable (ties keep creation order).
 static void list_sort_keys(ListSortKey *keys, size_t n, ListColumnType type, bool is_descending) {
     for (size_t i = 1; i < n; i++) {
         ListSortKey k = keys[i];
@@ -521,7 +495,7 @@ static void list_sort_keys(ListSortKey *keys, size_t n, ListColumnType type, boo
 }
 
 size_t list_view(const ListTable *table, const ListViewSpec *spec, uint32_t *out_rows, size_t cap) {
-    static ListSortKey keys[LIST_MAX_ROWS];  // UI thread only.
+    static ListSortKey keys[LIST_MAX_ROWS];
     if (table == NULL || spec == NULL || out_rows == NULL) {
         return 0;
     }

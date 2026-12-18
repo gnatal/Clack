@@ -9,7 +9,6 @@
 
 #define WELCOME_CARD_WIDTH  380
 #define WELCOME_HERO_PAD    56
-// Narrower windows show the form alone: it must never be squeezed.
 #define WELCOME_HERO_MIN_WINDOW 900.0f
 
 typedef struct {
@@ -48,10 +47,6 @@ static void welcome_logo(float side, uint16_t font_id) {
     }
 }
 
-// ===========================================================================
-// Left: what Clack is
-// ===========================================================================
-
 static void welcome_feature(const char *text) {
     CLAY({.layout = {.childGap = 12, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
         CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(8)}},
@@ -88,10 +83,6 @@ static void welcome_hero(void) {
     }
 }
 
-// ===========================================================================
-// Right: the form
-// ===========================================================================
-
 static const char *welcome_title(AuthMode mode) {
     switch (mode) {
     case AUTH_MODE_SIGN_IN:  return TR("Sign in");
@@ -125,10 +116,9 @@ static const char *welcome_submit_label(AuthMode mode) {
     return "";
 }
 
-// Progress while connecting (empty when idle).
 static StrSlice welcome_status(const AppState *state, Arena *frame) {
     if (!app_auth_is_busy(state) || state->auth_mode == AUTH_MODE_TOTP) {
-        return (StrSlice){0};  // The 2FA prompt waits for the person, not the network.
+        return (StrSlice){0};
     }
     if (state->conn_status == CONN_STATUS_CONNECTING) {
         char server[ACCOUNT_ENDPOINT_MAX_BYTES];
@@ -149,7 +139,7 @@ static void welcome_fields(const AppState *state, Arena *frame) {
     for (uint32_t i = 0; i < count && i < APP_MODAL_MAX_FIELDS; i++) {
         AuthField kind = app_auth_field_kind(state, i);
         if (state->auth_mode == AUTH_MODE_TOTP && kind != AUTH_FIELD_TOTP_CODE) {
-            continue;  // Server and name were typed already.
+            continue;
         }
         WelcomeField text = welcome_field_text(kind);
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
@@ -171,7 +161,6 @@ static void welcome_link(AuthMode mode, const char *label) {
     }
 }
 
-// "New to this server?  Create an account", centered.
 static void welcome_link_line(const char *prompt, AuthMode mode, const char *label) {
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = 6,
                      .childAlignment = {.x = CLAY_ALIGN_X_CENTER}}}) {
@@ -184,8 +173,6 @@ static void welcome_submit(const AppState *state) {
     bool is_busy = app_auth_is_busy(state) && state->auth_mode != AUTH_MODE_TOTP;
     Clay_Color idle = is_busy ? THEME_BUTTON_QUIET : THEME_BUTTON;
     Clay_Color hover = is_busy ? THEME_ROW_HOVER : THEME_BUTTON_HOVER;
-    // While connecting the button cancels (a typo in the server address
-    // would otherwise retry forever).
     const char *label = is_busy ? "Cancel" : welcome_submit_label(state->auth_mode);
     CLAY({
         .id = CLAY_ID(MODAL_SUBMIT_ID),
@@ -225,7 +212,6 @@ static void welcome_links(const AppState *state) {
     }
 }
 
-// "Forgot password?" sits right under the password field.
 static void welcome_forgot_link(const AppState *state) {
     if (state->auth_mode != AUTH_MODE_SIGN_IN) {
         return;
@@ -255,7 +241,6 @@ static void welcome_card(const AppState *state, Arena *frame) {
         welcome_submit(state);
         welcome_links(state);
         if (state->account.hub_fingerprint[0] != '\0') {
-            // Compare it with the operator's on first contact (trust on first use).
             welcome_text(ui_frame_format(frame, "Server key %.*s", (int)AUTH_FINGERPRINT_CHARS,
                                          state->account.hub_fingerprint),
                          FONT_ID_SMALL, THEME_OFFLINE);

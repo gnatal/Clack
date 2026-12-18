@@ -18,8 +18,6 @@
 #define STORE_PUSH_WAIT_MS   100u
 #define STORE_MAX_BATCH      256u
 #define STORE_MAX_PAGE_ROWS  1000u
-// Reaction rows per page: every message at the per-message cap (20) would be
-// 20000; the hub enforces 20, so this only bounds a corrupted database.
 #define STORE_MAX_PAGE_REACTIONS 20000u
 
 typedef enum {
@@ -31,7 +29,7 @@ typedef enum {
     STORE_CMD_SAVE_SESSION,
     STORE_CMD_LOAD_PAGE,
     STORE_CMD_UPSERT_EMOTE,
-    STORE_CMD_DELETE_EMOTE,  // Part 21: data.emote.id only.
+    STORE_CMD_DELETE_EMOTE,
     STORE_CMD_APPLY_REACTION,
     STORE_CMD_SET_PROFILE,
     STORE_CMD_UPSERT_DM,
@@ -40,18 +38,15 @@ typedef enum {
     STORE_CMD_DELETE_CHANNEL,
     STORE_CMD_DELETE_MEMBER,
     STORE_CMD_SAVE_SENDER_KEY,
-    // Part 12.
     STORE_CMD_EDIT_MESSAGE,
     STORE_CMD_DELETE_MESSAGE,
-    STORE_CMD_MODERATE_MESSAGE,  // Part 21: an admin removed it (data.delete_msg.message_id).
+    STORE_CMD_MODERATE_MESSAGE,
     STORE_CMD_FOLLOW_THREAD,
     STORE_CMD_SAVE_DRAFT,
     STORE_CMD_OUTBOX_ENQUEUE,
     STORE_CMD_OUTBOX_REMOVE,
-    // Part 14A.
     STORE_CMD_SET_PIN,
     STORE_CMD_CLEAR_PINS,
-    // Part 14B.
     STORE_CMD_UPSERT_BOOKMARK,
     STORE_CMD_DELETE_BOOKMARK,
     STORE_CMD_CLEAR_BOOKMARKS,
@@ -61,7 +56,7 @@ typedef enum {
     STORE_CMD_UPSERT_SCHEDULED_DRAFT,
     STORE_CMD_DELETE_SCHEDULED_DRAFT,
     STORE_CMD_SET_PERSONAL_SYNC_VER,
-    STORE_CMD_SET_CHANNEL_PREFS,   // Part 15.
+    STORE_CMD_SET_CHANNEL_PREFS,
     STORE_CMD_ADD_ACTIVITY,
     STORE_CMD_MARK_ACTIVITY_READ,
 } StoreCommandType;
@@ -73,17 +68,17 @@ typedef struct {
             uint64_t id;
             char name[DB_MAX_NAME_BYTES + 1];
             size_t name_len;
-        } named;  // UPSERT_USER and UPSERT_CHANNEL.
+        } named;
         struct {
             uint64_t channel_id;
             uint64_t user_id;
-        } member;  // ADD_MEMBER, UPSERT_DM (user_id = the peer), DELETE_*.
+        } member;
         struct {
             uint64_t id;
             uint64_t channel_id;
             uint64_t author_id;
             int64_t sent_at_ms;
-            char *body;  // Slab-backed (preferred) or heap copy.
+            char *body;
             size_t body_len;
             SlabRing *slab;
             uint32_t slab_offset;
@@ -98,7 +93,7 @@ typedef struct {
             uint64_t message_id;
             uint64_t author_id;
             int64_t edited_at_ms;
-            char *body;  // Owned (malloc).
+            char *body;
             size_t body_len;
         } edit_msg;
         struct {
@@ -113,7 +108,7 @@ typedef struct {
         struct {
             uint64_t channel_id;
             uint64_t parent_id;
-            char *body;  // Owned (malloc), NULL when empty.
+            char *body;
             size_t body_len;
             int64_t updated_at_ms;
         } draft;
@@ -124,7 +119,7 @@ typedef struct {
             uint8_t msg_kind;
             uint64_t target_message_id;
             uint64_t client_nonce;
-            char *body;  // Owned (malloc).
+            char *body;
             size_t body_len;
             int64_t created_at_ms;
         } outbox;
@@ -137,19 +132,19 @@ typedef struct {
             bool is_pinned;
         } pin;
         struct {
-            DbSession *session;  // Owned; holds a secret, wiped on release.
+            DbSession *session;
         } session;
         struct {
-            StorePage *page;  // Owned; filled in by the store thread.
+            StorePage *page;
         } page;
         struct {
-            DbProfile *profile;  // Owned (large: kept out of the queue slots).
+            DbProfile *profile;
         } profile;
         struct {
-            DbPeerIdentity *peer;  // Owned.
+            DbPeerIdentity *peer;
         } peer_id;
         struct {
-            DbSenderKey key;  // SECRET: wiped on release.
+            DbSenderKey key;
             int64_t installed_at_ms;
         } sender_key;
         struct {
@@ -168,20 +163,20 @@ typedef struct {
             bool is_active;
         } reaction;
         struct {
-            DbBookmark *bookmark;  // Owned (malloc).
+            DbBookmark *bookmark;
         } bookmark;
         struct {
-            DbReminder *reminder;  // Owned (malloc).
+            DbReminder *reminder;
         } reminder;
         struct {
-            DbScheduledDraft *draft;  // Owned (malloc).
+            DbScheduledDraft *draft;
         } scheduled_draft;
         struct {
-            uint64_t id;  // Also holds personal_sync version.
+            uint64_t id;
         } prod_id;
         DbChannelPrefs channel_prefs;
         struct {
-            DbActivity *activity;  // Owned (malloc).
+            DbActivity *activity;
         } activity;
     } data;
 } StoreCommand;
@@ -189,18 +184,14 @@ typedef struct {
 struct Store {
     DbContext *db;
     Queue *commands;
-    Queue *results;  // StorePage * items.
-    SlabRing *text_slab;  // Zero-malloc ring slab for queued message bodies.
+    Queue *results;
+    SlabRing *text_slab;
     pthread_t thread;
     bool has_thread;
     atomic_bool should_stop;
     StoreWakeFn wake_fn;
     void *wake_userdata;
 };
-
-// ===========================================================================
-// Pages
-// ===========================================================================
 
 void store_page_free(StorePage **page) {
     if (page == NULL || *page == NULL) {
@@ -234,7 +225,6 @@ StrSlice store_page_body(const StorePage *page, uint32_t index) {
     return store_page_slice(page, page->rows[index].body_offset, page->rows[index].body_len);
 }
 
-// Appends bytes to the page's text block, doubling it as needed.
 static bool store_page_append(StorePage *page, StrSlice s, uint32_t *out_offset) {
     if (s.len > UINT32_MAX || page->text_len > UINT32_MAX - s.len) {
         return false;
@@ -313,7 +303,6 @@ static void store_reaction_visit(const DbReactionSummary *r, void *userdata) {
     row->is_mine = r->is_mine;
 }
 
-// Reactions for the messages the page holds (or the requested range).
 static void store_load_page_reactions(Store *store, StorePage *page) {
     if (!page->is_reactions_only) {
         if (page->count == 0) {
@@ -358,7 +347,6 @@ static void store_load_search(Store *store, StorePage *page) {
     }
 }
 
-// Part 14A: pinned messages, or an exact cursor write plus a recount.
 static void store_load_pin_or_cursor(Store *store, StorePage *page) {
     if (page->is_read_cursor) {
         ErrCode err = db_set_read_cursor(store->db, page->channel_id, page->last_read_id);
@@ -430,8 +418,6 @@ static void store_load_page(Store *store, StorePage *page) {
     }
 }
 
-// Hands a page to the UI. Waits (in slices) while the result queue is full,
-// giving up only on shutdown so no request is silently lost.
 static void store_deliver_page(Store *store, StorePage *page) {
     while (!atomic_load(&store->should_stop)) {
         if (queue_push_wait(store->results, &page, STORE_PUSH_WAIT_MS) == ERR_OK) {
@@ -443,10 +429,6 @@ static void store_deliver_page(Store *store, StorePage *page) {
     }
     store_page_free(&page);
 }
-
-// ===========================================================================
-// Command execution (store thread)
-// ===========================================================================
 
 static void store_command_release(StoreCommand *cmd) {
     switch (cmd->type) {
@@ -561,8 +543,6 @@ static ErrCode store_apply_message(Store *store, const StoreCommand *cmd) {
     return db_insert_message(store->db, &msg, store_wall_clock_ms(), &is_new);
 }
 
-// Part 21: the hub removed a message (moderation). Our copy is blanked like
-// an author's delete; the author id comes from our own row.
 static ErrCode store_apply_moderation(Store *store, uint64_t message_id) {
     bool found = false;
     uint64_t author_id = 0;
@@ -685,7 +665,7 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
     case STORE_CMD_LOAD_PAGE:
         store_load_page(store, cmd->data.page.page);
         store_deliver_page(store, cmd->data.page.page);
-        cmd->data.page.page = NULL;  // Ownership moved to the UI.
+        cmd->data.page.page = NULL;
         return ERR_OK;
     }
     return ERR_INVALID_ARG;
@@ -699,7 +679,6 @@ static void store_apply(Store *store, StoreCommand *cmd) {
     store_command_release(cmd);
 }
 
-// Runs `first` plus whatever else is already queued in one transaction.
 static void store_write_batch(Store *store, StoreCommand *first) {
     bool in_txn = (db_begin(store->db) == ERR_OK);
     store_apply(store, first);
@@ -717,8 +696,6 @@ static void store_write_batch(Store *store, StoreCommand *first) {
 
 static void *store_thread_main(void *arg) {
     Store *store = arg;
-    // Keep going after should_stop until the queue is empty: nothing the UI
-    // accepted may be lost on a clean shutdown.
     for (;;) {
         StoreCommand cmd = {0};
         ErrCode err = queue_pop_wait(store->commands, &cmd, STORE_POP_WAIT_MS);
@@ -730,10 +707,6 @@ static void *store_thread_main(void *arg) {
     }
     return NULL;
 }
-
-// ===========================================================================
-// Lifecycle
-// ===========================================================================
 
 ErrCode store_start(DbContext **db, StoreWakeFn wake_fn, void *wake_userdata, Store **out_store) {
     if (db == NULL || *db == NULL || out_store == NULL) {
@@ -794,10 +767,6 @@ void store_stop(Store **store) {
     free(s);
     *store = NULL;
 }
-
-// ===========================================================================
-// Requests (UI thread)
-// ===========================================================================
 
 static ErrCode store_push(Store *store, StoreCommand *cmd) {
     ErrCode err = queue_try_push(store->commands, cmd);
@@ -1023,7 +992,7 @@ ErrCode store_save_sender_key(Store *store, const DbSenderKey *key) {
     cmd.data.sender_key.key = *key;
     cmd.data.sender_key.installed_at_ms = store_wall_clock_ms();
     ErrCode err = store_push(store, &cmd);
-    memset(&cmd, 0, sizeof(cmd));  // The queue holds its own copy.
+    memset(&cmd, 0, sizeof(cmd));
     return err;
 }
 

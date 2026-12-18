@@ -1,5 +1,3 @@
-// Part 16: the channel Bookmarks Bar LWW map (see bookmarks_bar.h).
-
 #include "ui/bookmarks_bar.h"
 
 #include <string.h>
@@ -79,7 +77,7 @@ static bool bar_read_record(CrdtReader *r, BarRecord *rec) {
         rec->folder_id = crdt_get_id(r);
         rec->target_id = crdt_get_u64(r);
         if (rec->kind == BAR_KIND_FOLDER && !crdt_id_is_zero(rec->folder_id)) {
-            return false;  // Folders are one level deep (no cycles).
+            return false;
         }
     } else {
         rec->kind = BAR_KIND_LINK;
@@ -88,7 +86,6 @@ static bool bar_read_record(CrdtReader *r, BarRecord *rec) {
     }
     rec->title = crdt_get_text(r, BAR_MAX_TITLE_BYTES, false);
     rec->url = crdt_get_text(r, BAR_MAX_URL_BYTES, false);
-    // A deleted item keeps no link; a live one needs a valid target.
     bool is_target_ok = rec->is_deleted || bar_target_is_valid(rec->kind, rec->url, rec->target_id);
     return r->is_ok && is_target_ok && !crdt_id_is_zero(rec->id) && !crdt_id_is_zero(rec->ts);
 }

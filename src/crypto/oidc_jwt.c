@@ -16,18 +16,18 @@
 #endif
 
 #define OIDC_MAX_KID_BYTES     128u
-#define OIDC_MAX_RSA_BYTES     1024u  // 8192-bit moduli at most.
-#define OIDC_MIN_RSA_BYTES     256u   // 2048 bits at least.
+#define OIDC_MAX_RSA_BYTES     1024u
+#define OIDC_MIN_RSA_BYTES     256u
 #define OIDC_MAX_RSA_E_BYTES   8u
 #define OIDC_EC_COORD_BYTES    32u
 #define OIDC_ED25519_BYTES     32u
-#define OIDC_MAX_PART_BYTES    3072u  // A decoded header or payload.
+#define OIDC_MAX_PART_BYTES    3072u
 #define OIDC_MAX_SIG_BYTES     OIDC_MAX_RSA_BYTES
 #define OIDC_JWKS_TOKENS       1024u
 #define OIDC_JWT_TOKENS        256u
 
 typedef struct {
-    OidcAlg alg;  // Implied by kty/crv; a JWK "alg" must agree with it.
+    OidcAlg alg;
     char kid[OIDC_MAX_KID_BYTES + 1];
     uint8_t n[OIDC_MAX_RSA_BYTES];
     size_t n_len;
@@ -57,17 +57,13 @@ bool oidc_alg_is_available(OidcAlg alg) {
     return false;
 }
 
-// ===========================================================================
-// base64url
-// ===========================================================================
-
 static bool oidc_b64url_decode(const char *in, size_t len, uint8_t *out, size_t cap, size_t *out_len) {
     for (size_t i = 0; i < len; i++) {
         char c = in[i];
         bool is_b64url = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' ||
                          c == '_';
         if (!is_b64url) {
-            return false;  // Padding, whitespace and '+' '/' are not base64url.
+            return false;
         }
     }
     const char *end = NULL;
@@ -80,7 +76,6 @@ static bool oidc_b64url_decode(const char *in, size_t len, uint8_t *out, size_t 
     return true;
 }
 
-// A base64url STRING member of a JWK, decoded to exactly (or at most) a size.
 static bool oidc_jwk_bytes(const char *json, const JsonToken *t, size_t count, int32_t key, const char *name,
                            uint8_t *out, size_t cap, size_t *out_len) {
     int32_t v = json_object_find(json, t, count, key, name);
@@ -89,10 +84,6 @@ static bool oidc_jwk_bytes(const char *json, const JsonToken *t, size_t count, i
     }
     return oidc_b64url_decode(json + t[v].start, t[v].end - t[v].start, out, cap, out_len);
 }
-
-// ===========================================================================
-// JWKS
-// ===========================================================================
 
 static bool oidc_member_is(const char *json, const JsonToken *t, size_t count, int32_t obj, const char *name,
                            const char *value) {
@@ -109,7 +100,7 @@ static bool oidc_parse_rsa(const char *json, const JsonToken *t, size_t count, i
     }
     size_t lead = 0;
     while (lead < n_len && out->n[lead] == 0) {
-        lead++;  // Some providers encode a leading zero byte.
+        lead++;
     }
     if (n_len - lead < OIDC_MIN_RSA_BYTES || e_len == 0) {
         return false;
@@ -160,7 +151,7 @@ static bool oidc_parse_key(const char *json, const JsonToken *t, size_t count, i
     }
     int32_t use = json_object_find(json, t, count, key, "use");
     if (use >= 0 && !json_string_equals(json, &t[use], "sig")) {
-        return false;  // An encryption key never verifies a signature.
+        return false;
     }
     bool is_parsed = false;
     if (oidc_member_is(json, t, count, key, "kty", "RSA")) {
@@ -224,10 +215,6 @@ void oidc_jwks_free(OidcJwks **jwks) {
     *jwks = NULL;
 }
 
-// ===========================================================================
-// Signatures
-// ===========================================================================
-
 #ifdef CLACK_HAVE_OPENSSL
 static EVP_PKEY *oidc_pkey_from_params(const char *type, OSSL_PARAM_BLD *bld) {
     EVP_PKEY *pkey = NULL;
@@ -260,7 +247,7 @@ static EVP_PKEY *oidc_rsa_pkey(const OidcKey *key) {
 
 static EVP_PKEY *oidc_ec_pkey(const OidcKey *key) {
     uint8_t point[1u + 2u * OIDC_EC_COORD_BYTES];
-    point[0] = 0x04;  // Uncompressed.
+    point[0] = 0x04;
     memcpy(point + 1, key->x, OIDC_EC_COORD_BYTES);
     memcpy(point + 1 + OIDC_EC_COORD_BYTES, key->y, OIDC_EC_COORD_BYTES);
     OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
@@ -273,7 +260,6 @@ static EVP_PKEY *oidc_ec_pkey(const OidcKey *key) {
     return pkey;
 }
 
-// JWS ES256 signatures are r || s (32 bytes each); OpenSSL wants DER.
 static bool oidc_es256_der(const uint8_t *sig, size_t len, uint8_t *der, size_t cap, size_t *der_len) {
     if (len != 2u * OIDC_EC_COORD_BYTES) {
         return false;
@@ -292,7 +278,7 @@ static bool oidc_es256_der(const uint8_t *sig, size_t len, uint8_t *der, size_t 
         uint8_t *p = der;
         *der_len = (size_t)i2d_ECDSA_SIG(es, &p);
     }
-    ECDSA_SIG_free(es);  // Owns r and s once set0 succeeded.
+    ECDSA_SIG_free(es);
     return is_ok;
 }
 
@@ -334,10 +320,6 @@ static bool oidc_verify_signature(const OidcKey *key, const uint8_t *sig, size_t
 #endif
 }
 
-// ===========================================================================
-// Tokens
-// ===========================================================================
-
 typedef struct {
     const char *header;
     size_t header_len;
@@ -355,7 +337,7 @@ static bool oidc_split(const char *token, size_t len, JwtParts *out) {
     size_t rest = len - (size_t)(first - token) - 1u;
     const char *second = memchr(first + 1, '.', rest);
     if (second == NULL || memchr(second + 1, '.', len - (size_t)(second - token) - 1u) != NULL) {
-        return false;  // Exactly three parts (JWE has five).
+        return false;
     }
     out->header = token;
     out->header_len = (size_t)(first - token);
@@ -379,18 +361,16 @@ static bool oidc_header_alg(const char *json, const JsonToken *t, size_t count, 
     } else if (json_string_equals(json, &t[alg], "EdDSA")) {
         *out_alg = OIDC_ALG_EDDSA;
     } else {
-        return false;  // "none", HS256 and the rest.
+        return false;
     }
     if (json_object_find(json, t, count, 0, "crit") >= 0) {
-        return false;  // We understand no critical extensions.
+        return false;
     }
     kid[0] = '\0';
     int32_t k = json_object_find(json, t, count, 0, "kid");
     return k < 0 || json_string_decode(json, &t[k], kid, OIDC_MAX_KID_BYTES + 1u, NULL) == ERR_OK;
 }
 
-// The key a token names: by kid when it has one, else the only key of that
-// algorithm. Never a key of another type.
 static const OidcKey *oidc_select_key(const OidcJwks *jwks, OidcAlg alg, const char *kid) {
     const OidcKey *found = NULL;
     size_t matches = 0;
@@ -461,7 +441,6 @@ static bool oidc_audience_ok(const char *json, const JsonToken *t, size_t count,
         return false;
     }
     int32_t azp = json_object_find(json, t, count, 0, "azp");
-    // OIDC Core 3.1.3.7: with several audiences, azp must be us.
     return t[aud].size == 1u || (azp >= 0 && json_string_equals(json, &t[azp], client_id));
 }
 
@@ -507,7 +486,6 @@ static bool oidc_claims_ok(const char *json, const JsonToken *t, size_t count, c
     }
     int32_t verified = json_object_find(json, t, count, 0, "email_verified");
     out->is_email_verified = false;
-    // Some providers send "true" as a string; only a real boolean counts.
     return verified < 0 || json_bool(json, &t[verified], &out->is_email_verified) == ERR_OK;
 }
 
@@ -532,7 +510,7 @@ static ErrCode oidc_verify_parts(const OidcJwks *jwks, const JwtParts *parts, si
     if (key == NULL || !oidc_b64url_decode(parts->signature, parts->signature_len, s->signature,
                                            sizeof(s->signature), &sig_len) ||
         !oidc_verify_signature(key, s->signature, sig_len, parts->header, signed_len)) {
-        return ERR_AUTH_FAILED;  // The payload is not even looked at before this.
+        return ERR_AUTH_FAILED;
     }
     if (oidc_decode_json(parts->payload, parts->payload_len, s->payload, sizeof(s->payload), s->tokens, &count) !=
             ERR_OK ||
@@ -562,7 +540,7 @@ ErrCode oidc_jwt_verify(const OidcJwks *jwks, const char *token, size_t len, con
         return ERR_OUT_OF_MEMORY;
     }
     OidcClaims claims = {0};
-    size_t signed_len = parts.header_len + 1u + parts.payload_len;  // "header.payload"
+    size_t signed_len = parts.header_len + 1u + parts.payload_len;
     ErrCode err = oidc_verify_parts(jwks, &parts, signed_len, expect, scratch, &claims);
     sodium_memzero(scratch, sizeof(*scratch));
     free(scratch);

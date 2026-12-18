@@ -1,12 +1,3 @@
-// The local database's key (Part 10).
-//
-// Every page of the account's SQLite file is sealed with a key derived from
-// a random 32-byte master secret held in the OS keychain ("app.clack.db",
-// account "user@host:port"). Without a keychain (--no-keychain or an
-// unsupported platform) the master is random per launch and lives only in
-// memory, so the cache is rebuilt from the hub on every start, the same
-// trade-off as session tokens there (Part 5).
-
 #include <stdio.h>
 #include <string.h>
 
@@ -20,9 +11,6 @@ static StrSlice app_storage_account(const AppState *state, char *buf, size_t cap
     return app_account_namespace(&state->config, buf, cap);
 }
 
-// Loads the master secret, creating it on first use. A keychain error other
-// than "no such item" is returned as is: generating a new key then would
-// make the existing history unreadable.
 static ErrCode app_storage_keychain_master(const AppState *state, uint8_t master[PAGE_CIPHER_KEY_BYTES]) {
     char account_buf[KEYCHAIN_MAX_ACCOUNT_BYTES];
     StrSlice account = app_storage_account(state, account_buf, sizeof(account_buf));
@@ -35,7 +23,7 @@ static ErrCode app_storage_keychain_master(const AppState *state, uint8_t master
         return ERR_OK;
     }
     if (err != ERR_NOT_FOUND) {
-        return (err == ERR_OK) ? ERR_CRYPTO : err;  // A malformed item is not silently replaced.
+        return (err == ERR_OK) ? ERR_CRYPTO : err;
     }
     crypto_random_bytes(master, PAGE_CIPHER_KEY_BYTES);
     err = keychain_save(KEYCHAIN_DB_SERVICE, account, bytes_make(master, PAGE_CIPHER_KEY_BYTES));
@@ -72,9 +60,6 @@ ErrCode app_storage_open(AppState *state, DbContext **out_db) {
     DbCipher cipher = {.seal = page_cipher_seal, .open = page_cipher_open, .ctx = &state->db_key};
     err = db_open_encrypted(state->config.db_path, &cipher, out_db);
     if (err == ERR_CRYPTO) {
-        // The file was sealed with a key we no longer have (per-launch key,
-        // or a keychain item that was deleted). It is only a cache of what
-        // the hub holds: start a fresh one rather than lock the account out.
         LOG_WARN("the local history cannot be decrypted with this %s key; starting a new cache",
                  is_ephemeral ? "per-launch" : "keychain");
         db_delete_files(state->config.db_path);

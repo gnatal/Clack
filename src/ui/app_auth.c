@@ -1,26 +1,3 @@
-// Accounts (Part 5, welcome screen in v6), on the wiring layer: signing in,
-// where the session token lives, and which hub we trust.
-//
-// Life of a session:
-//   start: an account (--name, or the last one that signed in) with a token
-//          in the keychain -> connect with it (AUTH method TOKEN) and show
-//          the chats right away. No account, or no token -> the welcome
-//          screen (no connection yet).
-//   welcome screen: server + name + password -> connect with LOGIN,
-//          REGISTER or RESET (another account than the open one is opened
-//          first: app_switch_account) -> WELCOME carries a new signed token
-//          -> saved in the OS keychain (never in the database or a config
-//          file) -> reconnects use the token.
-//   refresh: a token in the second half of its life comes back replaced in
-//          WELCOME; the new one is saved over the old one.
-//   refusal: AUTH_FAILED / SESSION_EXPIRED -> the token is deleted and the
-//          welcome screen asks for the password again.
-//   sign out: the hub revokes the session; the token is deleted locally.
-//
-// The hub's identity key is pinned the first time we see it (stored with
-// the local database). A different key later stops the connection before
-// any credential is sent: see transport.c and documentation/auth_and_profiles.md.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -31,11 +8,6 @@
 #include "ui/workspace.h"
 #include "ui/app_internal.h"
 
-// ===========================================================================
-// Token storage: the OS keychain, or memory only
-// ===========================================================================
-
-// One keychain item per account and server: "alice@chat.example:7200".
 static StrSlice app_auth_account_key(const AppState *state, char *buf, size_t cap) {
     return app_account_namespace(&state->config, buf, cap);
 }
@@ -67,9 +39,6 @@ static bool app_auth_load_token(AppState *state, uint8_t out[PROTO_TOKEN_BYTES])
     return is_found;
 }
 
-// Without a keychain the token is kept for this run only: writing it to a
-// file would leave a credential in plaintext (CLAUDE.md §1). A refreshed
-// token replaces the old item (keychain_save overwrites).
 static void app_auth_save_token(AppState *state, const uint8_t token[PROTO_TOKEN_BYTES]) {
     if (app_auth_uses_keychain(state)) {
         char key_buf[KEYCHAIN_MAX_ACCOUNT_BYTES];
@@ -98,10 +67,6 @@ static void app_auth_forget_token(AppState *state) {
     }
 }
 
-// ===========================================================================
-// Session record (database), the remembered account, and connecting
-// ===========================================================================
-
 static void app_auth_save_session(AppState *state) {
     DbSession session = {0};
     app_server_label(&state->config, session.server, sizeof(session.server));
@@ -123,8 +88,6 @@ static void app_auth_save_session(AppState *state) {
     crypto_wipe(&session, sizeof(session));
 }
 
-// The next start opens this account (not a secret: see account_file.h).
-// A tiny synchronous write, once per sign-in, like the keychain save.
 static void app_auth_remember_account(const AppState *state) {
     if (state->config.account_file_path[0] == '\0') {
         return;
@@ -139,9 +102,8 @@ static void app_auth_remember_account(const AppState *state) {
     }
 }
 
-// Starts a fresh transport with `creds` (wiped here) and dials the hub.
 static ErrCode app_auth_connect(AppState *state, NetCredentials *creds) {
-    transport_stop(&state->transport);  // A previous attempt, if any.
+    transport_stop(&state->transport);
     snprintf(creds->user_name, sizeof(creds->user_name), "%s", state->config.user_name);
     creds->has_pinned_identity = state->account.has_hub_identity;
     memcpy(creds->pinned_identity, state->account.hub_identity, sizeof(creds->pinned_identity));
@@ -161,16 +123,11 @@ static ErrCode app_auth_connect(AppState *state, NetCredentials *creds) {
     return transport_send(state->transport, &cmd);
 }
 
-// ===========================================================================
-// The welcome screen's form
-// ===========================================================================
-
 static const AuthField AUTH_FIELDS_SIGN_IN[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME, AUTH_FIELD_PASSWORD};
 static const AuthField AUTH_FIELDS_REGISTER[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME, AUTH_FIELD_PASSWORD,
                                                  AUTH_FIELD_CONFIRM, AUTH_FIELD_INVITE};
 static const AuthField AUTH_FIELDS_RESET[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME, AUTH_FIELD_RESET_CODE,
                                               AUTH_FIELD_NEW_PASSWORD, AUTH_FIELD_CONFIRM};
-// Server and name stay in slots 0 and 1 (kept, not shown) like every form.
 static const AuthField AUTH_FIELDS_TOTP[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME, AUTH_FIELD_TOTP_CODE};
 
 uint32_t app_auth_field_count(const AppState *state) {
@@ -196,7 +153,6 @@ AuthField app_auth_field_kind(const AppState *state, uint32_t index) {
     return AUTH_FIELD_SERVER;
 }
 
-// The field of this kind in the current form, or NULL.
 static InputEdit *app_auth_field(AppState *state, AuthField kind) {
     uint32_t count = app_auth_field_count(state);
     for (uint32_t i = 0; i < count && i < APP_MODAL_MAX_FIELDS; i++) {
@@ -207,9 +163,6 @@ static InputEdit *app_auth_field(AppState *state, AuthField kind) {
     return NULL;
 }
 
-// Passwords and codes never outlive the form: wiped on every mode change
-// and submit. Server and name stay (fields 0 and 1 in every mode), and so
-// does an invite code across a failed sign-up (it is typed once, from a link).
 static void app_auth_wipe_fields(AppState *state, bool should_keep_invite) {
     for (uint32_t i = 2; i < APP_MODAL_MAX_FIELDS; i++) {
         bool is_invite = i < app_auth_field_count(state) && app_auth_field_kind(state, i) == AUTH_FIELD_INVITE;
@@ -225,7 +178,6 @@ static void app_auth_wipe_secrets(AppState *state) {
     app_auth_wipe_fields(state, false);
 }
 
-// Server and name from the account in config; focus where typing starts.
 static void app_auth_prefill(AppState *state) {
     char endpoint[ACCOUNT_ENDPOINT_MAX_BYTES];
     char server[ACCOUNT_ENDPOINT_MAX_BYTES + 8];
@@ -258,14 +210,11 @@ void app_auth_open_welcome(AppState *state, const char *message) {
 
 ErrCode app_auth_start(AppState *state, NetCredentials *creds);
 
-// Part 22: --password-stdin signs in once with the password read at start,
-// exactly as if it had been typed on the welcome screen. Both copies of the
-// password are wiped whatever happens.
 static ErrCode app_auth_start_stdin(AppState *state) {
     NetCredentials creds = {0};
     creds.method = NET_AUTH_LOGIN;
     size_t name_len = strlen(state->config.user_name);
-    memcpy(creds.user_name, state->config.user_name, name_len + 1u);  // Both PROTO_MAX_NAME_BYTES + 1.
+    memcpy(creds.user_name, state->config.user_name, name_len + 1u);
     memcpy(creds.password, state->config.stdin_password, state->config.stdin_password_len);
     creds.password_len = state->config.stdin_password_len;
     crypto_wipe(state->config.stdin_password, sizeof(state->config.stdin_password));
@@ -277,7 +226,6 @@ static ErrCode app_auth_start_stdin(AppState *state) {
 
 ErrCode app_auth_start(AppState *state, NetCredentials *creds) {
     if (creds != NULL) {
-        // Typed on the welcome screen, which stays up until WELCOME.
         state->modal = MODAL_SIGN_IN;
         state->auth_mode = (creds->method == NET_AUTH_REGISTER) ? AUTH_MODE_REGISTER
                            : (creds->method == NET_AUTH_RESET)  ? AUTH_MODE_RESET
@@ -285,7 +233,6 @@ ErrCode app_auth_start(AppState *state, NetCredentials *creds) {
         app_auth_prefill(state);
         InputEdit *invite = app_auth_field(state, AUTH_FIELD_INVITE);
         if (invite != NULL && creds->has_invite) {
-            // Kept visible in the form, so a refused sign-up can be retried.
             input_edit_insert(invite, str_make(creds->invite_code, RESET_CODE_CHARS));
         }
         return app_auth_connect(state, creds);
@@ -315,7 +262,6 @@ static void app_auth_back_to_form(AppState *state, const char *message);
 
 void app_auth_set_mode(AppState *state, AuthMode mode) {
     if (state->auth_mode == AUTH_MODE_TOTP && mode != AUTH_MODE_TOTP) {
-        // "Cancel" on the 2FA prompt: drop the half-signed-in connection.
         state->auth_mode = AUTH_MODE_SIGN_IN;
         app_auth_back_to_form(state, "");
         return;
@@ -330,17 +276,11 @@ void app_auth_set_mode(AppState *state, AuthMode mode) {
     state->needs_redraw = true;
 }
 
-// ===========================================================================
-// Submitting the form
-// ===========================================================================
-
 static bool app_auth_fail(AppState *state, const char *message) {
     snprintf(state->modal_error, sizeof(state->modal_error), "%s", message);
     return false;
 }
 
-// The server field: "host:port", "[v6]:port", "tls://host:port", or a
-// clack://invite link (its code is used when creating an account).
 static bool app_auth_read_server(StrSlice server, AppConfig *next, WorkspaceInvite *out_invite, bool *out_has_invite) {
     *out_has_invite = false;
     if (workspace_invite_link_parse(server, out_invite)) {
@@ -362,7 +302,6 @@ static bool app_auth_read_server(StrSlice server, AppConfig *next, WorkspaceInvi
     return true;
 }
 
-// The invite for a new account: the field, else the link's code. Optional.
 static bool app_auth_read_invite(AppState *state, const WorkspaceInvite *link, bool has_link,
                                  NetCredentials *creds) {
     const InputEdit *field = app_auth_field(state, AUTH_FIELD_INVITE);
@@ -382,7 +321,6 @@ static bool app_auth_read_invite(AppState *state, const WorkspaceInvite *link, b
     return is_ok ? true : app_auth_fail(state, "An invite code has 20 letters and digits, like ABCDE-FGHJK-MNPQR-STVWX.");
 }
 
-// Server and name into `next` (a copy of the config for that account).
 static bool app_auth_read_account(AppState *state, AppConfig *next, NetCredentials *creds) {
     *next = state->config;
     StrSlice server = input_edit_trimmed(&state->modal_inputs[0]);
@@ -402,7 +340,7 @@ static bool app_auth_read_account(AppState *state, AppConfig *next, NetCredentia
     if (!proto_user_name_is_valid(name)) {
         return app_auth_fail(state, "User names are 1 to 32 letters, digits, '.', '_' or '-'.");
     }
-    memcpy(next->user_name, name.ptr, name.len);  // proto_user_name_is_valid bounds it.
+    memcpy(next->user_name, name.ptr, name.len);
     next->user_name[name.len] = '\0';
     return true;
 }
@@ -421,7 +359,7 @@ static bool app_auth_read_password(AppState *state, NetCredentials *creds) {
     if (confirm != NULL && !str_equals(text, input_edit_text(confirm))) {
         return app_auth_fail(state, "The two passwords differ.");
     }
-    memcpy(creds->password, text.ptr, text.len);  // password_is_valid bounds len.
+    memcpy(creds->password, text.ptr, text.len);
     creds->password_len = text.len;
     return true;
 }
@@ -444,7 +382,6 @@ static bool app_auth_is_same_account(const AppState *state, const AppConfig *nex
            next->server_port == state->config.server_port && next->use_tls == state->config.use_tls;
 }
 
-// Fills creds and next from the form; false with modal_error set.
 static bool app_auth_read_form(AppState *state, AppConfig *next, NetCredentials *creds) {
     if (!app_auth_read_account(state, next, creds) || !app_auth_read_password(state, creds)) {
         return false;
@@ -459,7 +396,7 @@ static bool app_auth_read_form(AppState *state, AppConfig *next, NetCredentials 
         }
         break;
     case AUTH_MODE_TOTP:
-        return false;  // Answered by app_auth_submit, never read as a form.
+        return false;
     }
     bool is_same = app_auth_is_same_account(state, next);
     if (!is_same && state->config.has_explicit_db && state->has_account) {
@@ -467,13 +404,12 @@ static bool app_auth_read_form(AppState *state, AppConfig *next, NetCredentials 
                                     "without --db to use another.");
     }
     if (is_same && creds->method == NET_AUTH_REGISTER && state->account.has_legacy_token) {
-        creds->has_legacy_token = true;  // Claims a pre-v5 account (auth_and_profiles.md §3).
+        creds->has_legacy_token = true;
         memcpy(creds->legacy_token, state->account.legacy_token, sizeof(creds->legacy_token));
     }
     return true;
 }
 
-// Another account (or the first): its own history file in the data dir.
 static void app_auth_open_other(AppState *state, AppConfig *next, NetCredentials *creds) {
     if (!next->has_explicit_db) {
         AccountRef ref = {0};
@@ -487,13 +423,10 @@ static void app_auth_open_other(AppState *state, AppConfig *next, NetCredentials
             return;
         }
     }
-    next->initial_channel[0] = '\0';  // --channel was meant for the first account.
+    next->initial_channel[0] = '\0';
     app_switch_account(state, next, creds);
 }
 
-// Back to the idle form after a failed or cancelled attempt, keeping what
-// was typed (server, name) and the form in use. An account opened just for
-// this attempt that never signed in is closed and its files removed.
 static void app_auth_back_to_form(AppState *state, const char *message) {
     transport_stop(&state->transport);
     AuthMode mode = state->auth_mode;
@@ -527,7 +460,6 @@ void app_auth_submit(AppState *state) {
         return;
     }
     if (state->auth_mode == AUTH_MODE_TOTP) {
-        // The connection is waiting for the second factor: answer it.
         InputEdit *code = app_auth_field(state, AUTH_FIELD_TOTP_CODE);
         if (code != NULL) {
             app_sec_totp_submit_challenge(state, input_edit_trimmed(code));
@@ -537,7 +469,6 @@ void app_auth_submit(AppState *state) {
         return;
     }
     if (app_auth_is_busy(state)) {
-        // The button reads "Cancel" while connecting (e.g. a wrong server).
         app_auth_back_to_form(state, "");
         return;
     }
@@ -571,12 +502,10 @@ void app_auth_submit(AppState *state) {
     }
 }
 
-// Revokes this device's session on the hub (it closes our connections),
-// forgets the token, and goes back to the welcome screen.
 void app_auth_sign_out(AppState *state) {
     if (state->transport != NULL && state->conn_status == CONN_STATUS_ONLINE) {
         NetCommand cmd = {0};
-        cmd.type = NET_CMD_SIGN_OUT;  // The hub revokes the session, then we disconnect.
+        cmd.type = NET_CMD_SIGN_OUT;
         app_send_command(state, &cmd);
     } else {
         transport_stop(&state->transport);
@@ -585,16 +514,11 @@ void app_auth_sign_out(AppState *state) {
     app_auth_open_welcome(state, "You signed out.");
 }
 
-// ===========================================================================
-// Network events
-// ===========================================================================
-
 void app_auth_on_secured(AppState *state, const NetEvent *evt) {
     state->conn_status = CONN_STATUS_AUTHENTICATING;
     memcpy(state->safety_code, evt->data.secured.safety_code, sizeof(state->safety_code));
     memcpy(state->account.hub_fingerprint, evt->data.secured.fingerprint, sizeof(state->account.hub_fingerprint));
     if (evt->data.secured.is_new_identity) {
-        // Trust on first use: every later connection must show this key.
         state->account.has_hub_identity = true;
         memcpy(state->account.hub_identity, evt->data.secured.identity, sizeof(state->account.hub_identity));
         app_auth_save_session(state);
@@ -609,13 +533,11 @@ void app_auth_on_welcome(AppState *state, const NetEvent *evt) {
     state->conn_status = CONN_STATUS_ONLINE;
     state->self_user_id = evt->data.welcome.user_id;
     if (evt->data.welcome.has_new_token) {
-        // After a password, or a refreshed session: replaces the old token.
         app_auth_save_token(state, evt->data.welcome.token);
     }
-    // Signed in with v5 credentials: a pre-v5 token has nothing left to do.
     crypto_wipe(state->account.legacy_token, sizeof(state->account.legacy_token));
     state->account.has_legacy_token = false;
-    state->account.last_method = NET_AUTH_TOKEN;  // Reconnects use the token.
+    state->account.last_method = NET_AUTH_TOKEN;
     app_auth_save_session(state);
     app_auth_remember_account(state);
     if (state->modal == MODAL_SIGN_IN) {
@@ -657,8 +579,6 @@ static const char *app_auth_refusal_text(const AppState *state, ErrCode code) {
     }
 }
 
-// Refusals of the sign-in itself (never of a later request, which only
-// happen once ONLINE).
 bool app_auth_on_server_error(AppState *state, ErrCode code) {
     if (state->conn_status == CONN_STATUS_ONLINE) {
         return false;
@@ -669,7 +589,6 @@ bool app_auth_on_server_error(AppState *state, ErrCode code) {
     }
     bool was_token = state->account.last_method == NET_AUTH_TOKEN;
     if (was_token || state->modal != MODAL_SIGN_IN) {
-        // A refused token is useless now: forget it so the next start asks.
         app_auth_forget_token(state);
         transport_stop(&state->transport);
         app_auth_open_welcome(state, message);
@@ -695,10 +614,6 @@ void app_auth_on_disconnected(AppState *state, const NetEvent *evt) {
     app_notice(state, "%s", message);
 }
 
-// ===========================================================================
-// Part 15: used by the account security flows (app_security.c)
-// ===========================================================================
-
 void app_auth_store_token(AppState *state, const uint8_t token[PROTO_TOKEN_BYTES]) {
     app_auth_save_token(state, token);
     state->account.last_method = NET_AUTH_TOKEN;
@@ -715,7 +630,7 @@ void app_auth_forget_saved_token(AppState *state) {
 void app_auth_enter_totp(AppState *state, bool is_retry) {
     state->modal = MODAL_SIGN_IN;
     state->auth_mode = AUTH_MODE_TOTP;
-    state->modal_focus = 2;  // AUTH_FIELDS_TOTP: the code.
+    state->modal_focus = 2;
     snprintf(state->modal_error, sizeof(state->modal_error), "%s",
              is_retry ? "That code did not work. Check your authenticator's clock, or use a recovery code." : "");
     state->needs_redraw = true;

@@ -6,7 +6,7 @@
 #include "core/json.h"
 
 #define I18N_MAX_TOKENS (I18N_MAX_ENTRIES * 2u + 64u)
-#define I18N_MAX_SPEC   16u  // Longest printf conversion we compare ("%-08.3llu").
+#define I18N_MAX_SPEC   16u
 
 typedef struct {
     const char *key;
@@ -14,24 +14,19 @@ typedef struct {
 } I18nEntry;
 
 struct I18nCatalog {
-    I18nEntry *entries;  // Sorted by key.
+    I18nEntry *entries;
     size_t count;
-    char *strings;       // Every key and value, NUL-terminated, back to back.
+    char *strings;
     char language[I18N_LANG_MAX];
     char name[I18N_NAME_MAX];
     bool is_rtl;
 };
-
-// ---------------------------------------------------------------------------
-// Validation helpers
-// ---------------------------------------------------------------------------
 
 static bool i18n_is_alpha(char c, bool upper) {
     return upper ? (c >= 'A' && c <= 'Z') : (c >= 'a' && c <= 'z');
 }
 
 bool i18n_lang_is_valid(StrSlice tag) {
-    // primary: 2-3 lowercase; optional subtags: 2-4 letters, '-' separated.
     if (tag.ptr == NULL || tag.len < 2u || tag.len >= I18N_LANG_MAX) {
         return false;
     }
@@ -57,8 +52,6 @@ bool i18n_lang_is_valid(StrSlice tag) {
     return true;
 }
 
-// Copies the next conversion spec ("%5.2f") into out; returns the position
-// after it, or NULL at the end of the string.
 static const char *i18n_next_spec(const char *s, char out[I18N_MAX_SPEC]) {
     while (*s != '\0') {
         if (s[0] != '%') {
@@ -75,7 +68,7 @@ static const char *i18n_next_spec(const char *s, char out[I18N_MAX_SPEC]) {
             out[n++] = *s++;
         }
         if (*s != '\0') {
-            out[n++] = *s++;  // The conversion letter itself.
+            out[n++] = *s++;
         }
         out[n] = '\0';
         return s;
@@ -104,10 +97,6 @@ static bool i18n_text_is_clean(const char *s, size_t len) {
     }
     return !str_has_control_chars(str_make(s, len), true);
 }
-
-// ---------------------------------------------------------------------------
-// Parse
-// ---------------------------------------------------------------------------
 
 static ErrCode i18n_read_meta(const char *text, const JsonToken *t, size_t n, int32_t meta, I18nCatalog *cat) {
     int32_t lang = json_object_find(text, t, n, meta, "language");
@@ -140,7 +129,6 @@ static int i18n_entry_cmp(const void *a, const void *b) {
     return strcmp(((const I18nEntry *)a)->key, ((const I18nEntry *)b)->key);
 }
 
-// Decodes one string into the blob at *pos.
 static ErrCode i18n_take_string(const char *text, const JsonToken *tok, char *blob, size_t cap, size_t *pos,
                                 const char **out) {
     if (tok->type != JSON_STRING) {
@@ -166,7 +154,6 @@ static ErrCode i18n_read_messages(const char *text, size_t text_len, const JsonT
     if (t[messages].type != JSON_OBJECT || members > I18N_MAX_ENTRIES) {
         return ERR_MALFORMED_PACKET;
     }
-    // Decoded strings are never longer than their escaped source.
     cat->strings = malloc(text_len + 1u);
     cat->entries = calloc((members > 0) ? members : 1u, sizeof(*cat->entries));
     if (cat->strings == NULL || cat->entries == NULL) {
@@ -263,10 +250,6 @@ const char *i18n_catalog_name(const I18nCatalog *catalog) {
 bool i18n_catalog_is_rtl(const I18nCatalog *catalog) {
     return catalog != NULL && catalog->is_rtl;
 }
-
-// ---------------------------------------------------------------------------
-// Active catalog (main thread)
-// ---------------------------------------------------------------------------
 
 static I18nCatalog *g_active;
 

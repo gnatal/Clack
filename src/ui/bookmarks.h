@@ -9,10 +9,6 @@
 #include "core/str.h"
 #include "ui/reminders.h"
 
-// Pure, SDL-free Saved Items ("Later") table and personal sync binary codec
-// (Part 14B). Packs both BookmarkTable and ReminderTable into a bounded
-// payload that is sealed client-side before travelling via PACKET_BOOKMARK_SYNC.
-
 #define BOOKMARKS_MAX_COUNT            64u
 #define BOOKMARK_PREVIEW_BYTES         128u
 #define PERSONAL_SYNC_MAX_PLAIN_BYTES  31900u
@@ -45,8 +41,6 @@ const BookmarkItem *bookmarks_find_const(const BookmarkTable *table, uint64_t ch
 bool bookmarks_contains(const BookmarkTable *table, uint64_t channel_id, uint64_t message_id);
 uint32_t bookmarks_count_by_status(const BookmarkTable *table, BookmarkStatus status);
 
-// Encodes both tables into a compact big-endian binary blob for client-side
-// AEAD sealing (PACKET_BOOKMARK_SYNC).
 ErrCode personal_sync_encode(const BookmarkTable *bm, const ReminderTable *rem,
                              uint8_t *out, size_t out_cap, size_t *out_len);
 ErrCode personal_sync_decode(ByteSlice plain, BookmarkTable *out_bm, ReminderTable *out_rem);

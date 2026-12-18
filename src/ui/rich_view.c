@@ -8,7 +8,6 @@
 #include "ui/render.h"
 #include "ui/theme.h"
 
-// UI thread only: the layout pass runs on it, once per frame.
 static UiText *g_text = NULL;
 
 void rich_view_begin_frame(UiText *text) {
@@ -116,7 +115,6 @@ void rich_view_body(const AppState *state, Clay_ElementId id, StrSlice text, flo
     const RichLayout *layout = rich_view_layout(state, text, max_width, true, frame);
     UiCustom *custom = (layout != NULL) ? rich_view_custom(state, UI_CUSTOM_RICH_TEXT, frame) : NULL;
     if (custom == NULL) {
-        // Out of frame memory: plain text still shows the message.
         CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({.fontId = FONT_ID_BODY, .fontSize = FONT_SIZE_BODY,
                                                     .textColor = color, .wrapMode = CLAY_TEXT_WRAP_WORDS}));
         return;
@@ -226,7 +224,7 @@ void rich_view_glyph(const AppState *state, StrSlice name, float side, Arena *fr
     UiCustom *custom = rich_view_custom(state, UI_CUSTOM_GLYPH, frame);
     if (custom != NULL) {
         custom->data.glyph.emote = -1;
-        custom->data.glyph.cluster = name;  // Drawn as plain text.
+        custom->data.glyph.cluster = name;
         custom->data.glyph.is_text = true;
         rich_view_glyph_element(custom, side);
     }

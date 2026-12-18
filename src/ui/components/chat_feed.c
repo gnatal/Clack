@@ -1,13 +1,3 @@
-// Virtualized message feed.
-//
-// Only rows overlapping the viewport (plus an overscan band) become Clay
-// elements; two fixed-height spacers stand in for the rest, so a frame costs
-// the same with 20 or 1000 loaded messages. Row heights come from the last
-// time a row was laid out (ChatMessage.height) or, before that, an estimate.
-// After each frame, ui_feed_layout_info() reports the real heights, which
-// app_feed_after_layout() caches, re-laying out with an anchor when they
-// differ so the content does not jump.
-
 #include "ui/components/chat_feed.h"
 
 #include <math.h>
@@ -26,25 +16,19 @@
 #include "ui/view.h"
 #include "ui/virtual_list.h"
 
-// Messages from the same author closer together than this share one header.
 #define GROUP_WINDOW_MS (5 * 60 * 1000)
 #define FEED_PAD        ((float)THEME_PAD_M)
 #define FEED_OVERSCAN   400.0f
-// Keeps auto-scroll on when the user is within this distance of the bottom.
 #define FEED_BOTTOM_SLACK 24.0f
-// Used before the first layout reports the real feed size.
 #define FEED_DEFAULT_WIDTH    600.0f
 #define FEED_DEFAULT_VIEWPORT 2000.0f
-// Estimate inputs (points), tuned for FONT_SIZE_BODY.
 #define FEED_EST_CHAR_WIDTH 7.6f
 #define FEED_EST_LINE       20.0f
 #define FEED_EST_HEADER     32.0f
-#define FEED_AVATAR_SIZE    24.0f  // Next to the author name (Part 5).
+#define FEED_AVATAR_SIZE    24.0f
 #define FEED_ROW_GAP        3.0f
 
-// Attachments (points). Boxes are sized from the sender's width/height hints
-// so a row keeps its height while the picture loads.
-#define ATT_MAX_W      ((float)APP_MEDIA_BOX_MAX_POINTS)  // Media is decoded for this.
+#define ATT_MAX_W      ((float)APP_MEDIA_BOX_MAX_POINTS)
 #define ATT_MAX_H      300.0f
 #define ATT_DEFAULT_W  320.0f
 #define ATT_DEFAULT_H  180.0f
@@ -56,42 +40,34 @@
 #define ATT_GAP        4.0f
 #define ATT_BUTTON_H   24.0f
 
-// Reaction chips (points).
 #define CHIP_H         26.0f
 #define CHIP_GAP       4.0f
 #define CHIP_GLYPH     16.0f
 #define CHIP_PAD_X     7.0f
 #define CHIP_INNER_GAP 5.0f
 
-// What the most recent layout drew: read back by ui_feed_layout_info().
 typedef struct {
     size_t first;
     size_t end;
     size_t count;
-    const float *heights;  // Frame arena; valid until the frame is reset.
+    const float *heights;
 } FeedLastLayout;
 
 static FeedLastLayout g_last = {0};
 static bool g_show_jump_pill = false;
 
-// Part 14A: per-frame markers computed once in chat_feed_rows.
 #define FEED_SEEN_MAX_NAMES 4u
 typedef struct {
-    size_t divider;      // Row the "New messages" divider sits above (UNREAD_NO_DIVIDER: none).
-    size_t seen_row;     // Row that shows "Seen by" (SIZE_MAX: none).
+    size_t divider;
+    size_t seen_row;
     StrSlice seen_text;
-    bool show_jump_pill; // The first unread row is above the viewport.
+    bool show_jump_pill;
 } FeedMarks;
-
-// ===========================================================================
-// Geometry
-// ===========================================================================
 
 static Clay_ElementId chat_feed_id(void) {
     return Clay_GetElementId(CLAY_STRING(CHAT_FEED_ID));
 }
 
-// Width of the feed in the previous layout (rows are measured at it).
 static float chat_feed_width(void) {
     Clay_ElementData data = Clay_GetElementData(chat_feed_id());
     if (!data.found || data.boundingBox.width <= 0.0f) {
@@ -100,7 +76,6 @@ static float chat_feed_width(void) {
     return data.boundingBox.width;
 }
 
-// Width message bodies wrap at (the row's content width).
 static float chat_feed_text_width(float feed_width) {
     return fmaxf(feed_width - 4.0f * FEED_PAD, 50.0f);
 }
@@ -114,8 +89,8 @@ static bool chat_feed_starts_group(const ChatMessage *prev, const ChatMessage *m
 }
 
 typedef struct {
-    bool has_box;    // Images and videos: a picture area.
-    bool has_title;  // Audio: a name line above the controls.
+    bool has_box;
+    bool has_title;
     float box_w;
     float box_h;
     float card_w;
@@ -166,12 +141,11 @@ static float chat_feed_estimate(const ChatMessage *msg, bool has_header, float w
         height += chat_feed_att_height(&g) + ((body_len > 0) ? FEED_ROW_GAP : 0.0f);
     }
     if (msg->reaction_count > 0) {
-        height += CHIP_H + FEED_ROW_GAP;  // Usually one line of chips.
+        height += CHIP_H + FEED_ROW_GAP;
     }
     return has_header ? height + FEED_EST_HEADER : height;
 }
 
-// Heights of every loaded row at `width`: measured where known, else estimated.
 static float *chat_feed_heights(const MessageWindow *window, float width, Arena *frame) {
     size_t count = (window->count > 0) ? window->count : 1;
     float *heights = arena_alloc_array(frame, count, sizeof(float), alignof(float));
@@ -193,12 +167,7 @@ static float chat_feed_max_scroll(Clay_ScrollContainerData *data) {
     return (max_scroll > 0.0f) ? max_scroll : 0.0f;
 }
 
-// ===========================================================================
-// Rows
-// ===========================================================================
-
 static StrSlice chat_feed_format_time(Arena *frame, int64_t sent_at_ms) {
-    // sent_at comes from the hub and is untrusted: any value must be safe.
     time_t secs = (time_t)(sent_at_ms / 1000);
     struct tm local = {0};
     if (localtime_r(&secs, &local) == NULL) {
@@ -216,8 +185,6 @@ static StrSlice chat_feed_format_time(Arena *frame, int64_t sent_at_ms) {
     return str_make(buf, len);
 }
 
-// Avatar, display name (or @name), the @name when they differ, and the time.
-// Looked up at draw time, so a renamed user's past messages update too.
 static void chat_feed_header(const AppState *state, const ChatMessage *msg, Arena *frame) {
     bool is_self = msg->author_id == state->self_user_id;
     bool is_compact = state->prefs.density == UI_DENSITY_COMPACT;
@@ -279,10 +246,6 @@ static void chat_feed_header(const AppState *state, const ChatMessage *msg, Aren
     }
 }
 
-// ===========================================================================
-// Attachments
-// ===========================================================================
-
 static Clay_TextElementConfig *chat_feed_small_text(Clay_Color color) {
     return CLAY_TEXT_CONFIG({
         .fontId = FONT_ID_SMALL,
@@ -302,7 +265,6 @@ static StrSlice chat_feed_format_size(Arena *frame, uint64_t bytes) {
     return ui_frame_format(frame, "%u B", (unsigned)bytes);
 }
 
-// What to show while a picture is not displayable; empty when READY.
 static StrSlice chat_feed_att_status(const MediaEntry *entry, Arena *frame) {
     if (entry == NULL) {
         return str_from_cstr("Loading...");
@@ -328,7 +290,7 @@ static bool chat_feed_is_playing(const AppState *state, const Attachment *att) {
 
 static void chat_feed_button(Clay_ElementId id, StrSlice label, bool is_primary) {
     CLAY({.id = id}) {
-        bool hovered = Clay_Hovered();  // Inside the wrapper: this button, not its parent.
+        bool hovered = Clay_Hovered();
         CLAY({
             .layout = {
                 .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
@@ -371,12 +333,11 @@ static void chat_feed_att_box(const AppState *state, const ChatMessage *msg, uin
         if (texture == NULL) {
             CLAY_TEXT(clay_str(chat_feed_att_status(entry, frame)), chat_feed_small_text(THEME_TEXT_DIM));
         } else if (att->kind == ATTACH_KIND_VIDEO && !media_controls_is_running(state, att)) {
-            media_controls_play_disc(52.0f, is_hovered, frame);  // Click anywhere on it plays.
+            media_controls_play_disc(52.0f, is_hovered, frame);
         }
     }
 }
 
-// Play/pause, a progress bar that seeks when clicked, and the time.
 static void chat_feed_att_player(const AppState *state, const ChatMessage *msg, uint32_t index, Arena *frame) {
     const Attachment *att = &msg->attachment;
     MediaControlsIds ids = {
@@ -387,7 +348,6 @@ static void chat_feed_att_player(const AppState *state, const ChatMessage *msg, 
     media_controls_layout(state, att, &ids, chat_feed_att_status(entry, frame), 28.0f, frame);
 }
 
-// Name and size of a picture or plain file.
 static void chat_feed_att_file_info(const Attachment *att, Arena *frame) {
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}, .clip = {.horizontal = true}}) {
         CLAY_TEXT(clay_str(attachment_name(att)), chat_feed_small_text(THEME_TEXT));
@@ -435,12 +395,8 @@ static void chat_feed_attachment(const AppState *state, const ChatMessage *msg, 
     }
 }
 
-// ===========================================================================
-// Reactions
-// ===========================================================================
-
 static float chat_feed_chip_width(StrSlice count_text) {
-    float count_w = 8.0f * (float)count_text.len;  // Digits of the small font, generously.
+    float count_w = 8.0f * (float)count_text.len;
     return 2.0f * CHIP_PAD_X + CHIP_GLYPH + CHIP_INNER_GAP + count_w;
 }
 
@@ -464,7 +420,6 @@ static void chat_feed_chip(const AppState *state, const MsgReaction *r, uint32_t
     }
 }
 
-// Chips wrap onto as many lines as the row needs (Clay rows never wrap).
 static void chat_feed_reactions(const AppState *state, const ChatMessage *msg, uint32_t index, float width,
                                 Arena *frame) {
     float avail = fmaxf(width - 4.0f * FEED_PAD, 120.0f);
@@ -492,7 +447,7 @@ static void chat_feed_reactions(const AppState *state, const ChatMessage *msg, u
 
 static void chat_feed_action_btn(Clay_ElementId id, const char *label, bool is_danger) {
     CLAY({.id = id}) {
-        bool hovered = Clay_Hovered();  // Inside the wrapper: this button, not its parent.
+        bool hovered = Clay_Hovered();
         CLAY({
             .layout = {
                 .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
@@ -508,7 +463,6 @@ static void chat_feed_action_btn(Clay_ElementId id, const char *label, bool is_d
     }
 }
 
-// A square hover-bar button holding an icon (Slack-style quick action).
 static void chat_feed_icon_btn(Clay_ElementId id, UiIconKind kind, Arena *frame) {
     CLAY({.id = id}) {
         bool hovered = Clay_Hovered();
@@ -525,11 +479,7 @@ static void chat_feed_icon_btn(Clay_ElementId id, UiIconKind kind, Arena *frame)
     }
 }
 
-// A full-width row of the overflow dropdown: left-aligned label, hover tint.
 static void chat_feed_menu_item(Clay_ElementId id, const char *label, bool is_danger) {
-    // Clay_Hovered() reports on the currently open element, so it must be
-    // asked inside this item's own wrapper, not before it (that would be the
-    // whole menu, lighting every row at once).
     CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
         bool hovered = Clay_Hovered();
         Clay_Color idle_text = is_danger ? THEME_STATUS_ERROR : THEME_TEXT;
@@ -548,7 +498,6 @@ static void chat_feed_menu_item(Clay_ElementId id, const char *label, bool is_da
     }
 }
 
-// Everything that is not one of the four quick actions lives here.
 static void chat_feed_more_menu(uint32_t index, bool is_own, bool is_pinned, bool is_saved) {
     CLAY({
         .layout = {
@@ -573,15 +522,11 @@ static void chat_feed_more_menu(uint32_t index, bool is_own, bool is_pinned, boo
             chat_feed_menu_item(CLAY_IDI(CHAT_FEED_EDIT_ID, index), "Edit", false);
             chat_feed_menu_item(CLAY_IDI(CHAT_FEED_DELETE_ID, index), "Delete", true);
         } else {
-            chat_feed_menu_item(CLAY_IDI(CHAT_FEED_REPORT_ID, index), "Report message", true);  // Part 21.
+            chat_feed_menu_item(CLAY_IDI(CHAT_FEED_REPORT_ID, index), "Report message", true);
         }
     }
 }
 
-// Shown over the row's top-right corner while hovered. Floats so row height
-// never changes on hover. Four icon quick actions (React, Thread, Forward,
-// vertical dots);
-// the rest open in a dropdown under the bar.
 static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_reply, bool is_pinned,
                                     bool is_saved, bool show_more, Arena *frame) {
     CLAY({
@@ -669,7 +614,6 @@ static void chat_feed_snippet_card(const AppState *state, const ChatMessage *msg
         .cornerRadius = CLAY_CORNER_RADIUS(8),
         .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
-        // Header bar
         CLAY({
             .layout = {
                 .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
@@ -699,7 +643,6 @@ static void chat_feed_snippet_card(const AppState *state, const ChatMessage *msg
             chat_feed_button(CLAY_IDI(CHAT_FEED_SNIPPET_SAVE_ID, index),
                              str_from_cstr("Save"), false);
         }
-        // Body
         CLAY({
             .layout = {
                 .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
@@ -845,11 +788,6 @@ static void chat_feed_thread_bar(uint32_t index, uint32_t reply_count, Arena *fr
     }
 }
 
-// ===========================================================================
-// Message rows
-// ===========================================================================
-
-// The red "New messages" line above the first unread message.
 static void chat_feed_unread_divider(void) {
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(18)},
                      .childGap = 8,
@@ -874,8 +812,6 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
     uint16_t top_pad = has_header ? (is_compact ? 4 : 8) : (is_compact ? 0 : 1);
     uint16_t bot_pad = is_compact ? 1 : 2;
     uint16_t gap = is_compact ? 1 : (uint16_t)FEED_ROW_GAP;
-    // No background unless hovered: every rectangle splits the emoji batch
-    // (render.c), and the feed background is already THEME_BG.
     CLAY({
         .id = CLAY_IDI(CHAT_FEED_ROW_ID, (uint32_t)index),
         .layout = {
@@ -988,7 +924,6 @@ static void chat_feed_empty_state(const AppState *state, Arena *frame) {
     }
 }
 
-// "Seen by Alice, Bob" under our newest message, when read receipts are on.
 static void chat_feed_seen_by(const AppState *state, FeedMarks *marks, Arena *frame) {
     const MessageWindow *window = &state->window;
     if (!state->prefs.read_receipts || window->has_newer) {
@@ -1029,7 +964,6 @@ static FeedMarks chat_feed_marks(const AppState *state, const float *heights, fl
             float bottom = virtual_list_offset_of(heights, window->count, marks.divider) + heights[marks.divider];
             marks.show_jump_pill = bottom < scroll - FEED_PAD;
         } else {
-            // Unread messages exist above the loaded slice.
             marks.show_jump_pill = window->has_older && state->prod.divider_read_id + 1u < mw_first_id(window);
         }
     }
@@ -1056,7 +990,6 @@ static void chat_feed_jump_pill(void) {
     }
 }
 
-// Lays out only the visible band of rows between two spacers.
 static void chat_feed_rows(const AppState *state, Arena *frame) {
     const MessageWindow *window = &state->window;
     float width = chat_feed_width();
@@ -1086,7 +1019,6 @@ static void chat_feed_rows(const AppState *state, Arena *frame) {
 void chat_feed_layout(const AppState *state, Arena *frame) {
     g_last = (FeedLastLayout){0};
     g_show_jump_pill = false;
-    // A still outer box: the jump pill floats over it, not over the scrolled content.
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {
         CLAY({
             .id = CLAY_ID(CHAT_FEED_ID),
@@ -1109,10 +1041,6 @@ void chat_feed_layout(const AppState *state, Arena *frame) {
     }
 }
 
-// ===========================================================================
-// Scrolling (view.h)
-// ===========================================================================
-
 void chat_feed_forget_layout(void) {
     g_last = (FeedLastLayout){0};
 }
@@ -1122,7 +1050,6 @@ bool ui_feed_is_at_bottom(void) {
     if (!data.found || data.scrollPosition == NULL) {
         return true;
     }
-    // Clay scroll positions are negative offsets (content moves up).
     return -data.scrollPosition->y >= chat_feed_max_scroll(&data) - FEED_BOTTOM_SLACK;
 }
 
@@ -1217,10 +1144,6 @@ FeedLayoutInfo ui_feed_layout_info(const AppState *state, Arena *frame) {
     return info;
 }
 
-// ===========================================================================
-// Text selection hit testing (view.h)
-// ===========================================================================
-
 static Clay_BoundingBox chat_feed_row_box(const char *id, size_t row, bool *out_found) {
     Clay_ElementData data = Clay_GetElementData(Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id)),
                                                                            (uint32_t)row));
@@ -1228,7 +1151,6 @@ static Clay_BoundingBox chat_feed_row_box(const char *id, size_t row, bool *out_
     return data.boundingBox;
 }
 
-// The laid-out row under y, clamped to the first/last row drawn.
 static size_t chat_feed_row_at(float y) {
     for (size_t row = g_last.first; row < g_last.end; row++) {
         bool found = false;
@@ -1255,11 +1177,11 @@ FeedTextHit ui_feed_text_hit(const AppState *state, float x, float y, bool shoul
     bool has_body = false;
     Clay_BoundingBox body = chat_feed_row_box(CHAT_FEED_BODY_ID, row, &has_body);
     if (!has_body || y < body.y) {
-        return hit;  // Header or above the text: the start.
+        return hit;
     }
     StrSlice msg_body = mw_msg_body(&state->window, msg);
     if (y >= body.y + body.height) {
-        hit.offset = (uint32_t)msg_body.len;  // Below it (attachments, reactions): the end.
+        hit.offset = (uint32_t)msg_body.len;
         return hit;
     }
     const RichLayout *layout = rich_view_layout(state, msg_body, chat_feed_text_width(chat_feed_width()), true,

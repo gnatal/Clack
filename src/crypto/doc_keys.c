@@ -1,6 +1,3 @@
-// Part 16: document keys, key shares, sealed and signed document ops, and
-// the sealed sidebar layout. See doc_keys.h for the design.
-
 #include "crypto/doc_keys.h"
 
 #include <sodium.h>
@@ -23,10 +20,6 @@ static const uint8_t DOC_SIDEBAR_AAD_DOMAIN[] = "clack-sidebar-aad-v1";
 #define DOC_OP_AAD_BYTES      (sizeof(DOC_OP_AAD_DOMAIN) - 1u + 8u + 8u + 1u + 8u)
 #define DOC_SIDEBAR_AAD_BYTES (sizeof(DOC_SIDEBAR_AAD_DOMAIN) - 1u + 8u + 8u)
 
-// ===========================================================================
-// Keys
-// ===========================================================================
-
 void doc_key_generate(uint32_t epoch, DocKey *out_key) {
     memset(out_key, 0, sizeof(*out_key));
     out_key->epoch = epoch;
@@ -41,10 +34,6 @@ void doc_key_wipe(DocKey *key) {
         sodium_memzero(key, sizeof(*key));
     }
 }
-
-// ===========================================================================
-// Shares
-// ===========================================================================
 
 static ErrCode doc_share_key(const E2eeIdentity *self, uint64_t self_id, const E2eePublicBundle *peer,
                              uint64_t peer_id, uint64_t channel_id, uint8_t out[E2EE_KEY_BYTES]) {
@@ -136,10 +125,6 @@ ErrCode doc_share_open(const E2eeIdentity *self, uint64_t self_id, const E2eePub
     return err;
 }
 
-// ===========================================================================
-// Document ops
-// ===========================================================================
-
 static void doc_op_aad(const DocOpContext *ctx, uint8_t out[DOC_OP_AAD_BYTES]) {
     size_t at = sizeof(DOC_OP_AAD_DOMAIN) - 1u;
     memcpy(out, DOC_OP_AAD_DOMAIN, at);
@@ -149,7 +134,6 @@ static void doc_op_aad(const DocOpContext *ctx, uint8_t out[DOC_OP_AAD_BYTES]) {
     clack_write_u64_le(out + at + 17u, ctx->author_id);
 }
 
-// BLAKE2b(aad || key_id || nonce || ciphertext): what the author signs.
 static void doc_op_digest(const uint8_t aad[DOC_OP_AAD_BYTES], uint32_t key_id, const uint8_t *nonce,
                           ByteSlice ct, uint8_t out[32]) {
     uint8_t key_id_le[4];
@@ -216,10 +200,6 @@ ErrCode doc_op_open(const E2eePublicBundle *author, const DocOpContext *ctx, con
     }
     return e2ee_aead_open(key->key, nonce, bytes_make(aad, sizeof(aad)), ct, out, out_cap, out_len);
 }
-
-// ===========================================================================
-// Sidebar layout
-// ===========================================================================
 
 static ErrCode doc_sidebar_key(const E2eeIdentity *self, uint64_t self_id, uint8_t out[E2EE_KEY_BYTES]) {
     uint8_t input[sizeof(DOC_SIDEBAR_KEY_DOMAIN) - 1u + 8u];

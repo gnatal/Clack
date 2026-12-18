@@ -16,34 +16,26 @@
 
 #define PLAYER_SLOTS          4
 #define PLAYER_RATE           48000
-#define PLAYER_BYTES_PER_SAMPLE 4  // S16 stereo.
+#define PLAYER_BYTES_PER_SAMPLE 4
 #define PLAYER_AUDIO_AHEAD_MS 500u
-// Below this much queued audio, video that blocks the demuxer is decoded
-// and thrown away (frame drop) so the sound keeps going.
 #define PLAYER_AUDIO_LOW_MS   100u
-// Compressed packets read ahead per stream. Containers interleave audio and
-// video in chunks (a second or more apart is common), so reaching the next
-// audio packet can mean reading many video packets first. Packets are small
-// and the whole file is at most 25 MB, so this costs little memory.
 #define PLAYER_MAX_PACKETS    4096
 #define PLAYER_IDLE_WAIT_MS   10
-// One decoded audio frame never legitimately converts to more than this.
 #define PLAYER_MAX_OUT_SAMPLES (PLAYER_RATE * 2)
 
 typedef enum {
     SLOT_FREE,
-    SLOT_FILLING,  // Decoder thread is writing it (outside the lock).
-    SLOT_READY,    // Decoded, waiting for its time.
-    SLOT_SHOWN,    // Handed to the UI: never written until replaced.
+    SLOT_FILLING,
+    SLOT_READY,
+    SLOT_SHOWN,
 } SlotState;
 
 typedef struct {
     SlotState state;
     uint32_t pts_ms;
-    uint8_t *pixels;  // I420, PlayerShared.width x height.
+    uint8_t *pixels;
 } PictureSlot;
 
-// FIFO of compressed packets for one stream (decoder thread only).
 typedef struct {
     AVPacket *items[PLAYER_MAX_PACKETS];
     size_t head;
@@ -51,16 +43,15 @@ typedef struct {
 } PacketQueue;
 
 struct MediaPlayer {
-    uint8_t *bytes;  // The file (owned); FFmpeg reads it in place.
+    uint8_t *bytes;
     size_t len;
-    uint32_t max_side;  // Output picture bound, <= MEDIA_PLAYER_MAX_SIDE.
+    uint32_t max_side;
     pthread_t thread;
     bool has_thread;
     pthread_mutex_t lock;
     pthread_cond_t cond;
-    SDL_AudioStream *audio;  // SDL streams are thread-safe; NULL = silent.
+    SDL_AudioStream *audio;
 
-    // --- Guarded by lock ---
     bool should_stop;
     MediaPlayerState state;
     ErrCode error;
@@ -69,20 +60,19 @@ struct MediaPlayer {
     bool use_audio_clock;
     bool audio_eof;
     bool video_eof;
-    bool needs_first_frame;  // Show a picture even before its time (open, seek).
+    bool needs_first_frame;
     uint32_t width;
     uint32_t height;
     uint32_t duration_ms;
     uint32_t seek_target_ms;
     uint32_t seek_gen;
     uint32_t applied_seek_gen;
-    uint32_t audio_base_ms;   // Position of the first sample written since the last reset.
-    uint64_t audio_written;   // Samples (per channel) written since then.
+    uint32_t audio_base_ms;
+    uint64_t audio_written;
     uint32_t wall_base_ms;
     uint64_t wall_start_ns;
     PictureSlot slots[PLAYER_SLOTS];
 
-    // --- Decoder thread only ---
     FfSource *src;
     AVCodecContext *vctx;
     AVCodecContext *actx;
@@ -96,15 +86,11 @@ struct MediaPlayer {
     size_t audio_buf_cap;
     uint32_t skip_until_ms;
     bool demux_eof;
-    bool is_audio_flushed;  // End of input sent to the audio decoder.
+    bool is_audio_flushed;
     bool is_video_flushed;
     PacketQueue audio_packets;
     PacketQueue video_packets;
 };
-
-// ===========================================================================
-// Clock (lock held)
-// ===========================================================================
 
 static uint64_t player_queued_samples(const MediaPlayer *p) {
     int queued = (p->audio != NULL) ? SDL_GetAudioStreamQueued(p->audio) : 0;
@@ -113,7 +99,7 @@ static uint64_t player_queued_samples(const MediaPlayer *p) {
 
 static uint32_t player_clock_locked(const MediaPlayer *p) {
     if (p->seek_gen != p->applied_seek_gen) {
-        return p->seek_target_ms;  // Scrubbing feels immediate.
+        return p->seek_target_ms;
     }
     if (p->use_audio_clock) {
         uint64_t queued = player_queued_samples(p);
@@ -126,7 +112,6 @@ static uint32_t player_clock_locked(const MediaPlayer *p) {
     return p->wall_base_ms + (uint32_t)((SDL_GetTicksNS() - p->wall_start_ns) / 1000000u);
 }
 
-// Audio shorter than the video: keep time with the wall clock afterwards.
 static void player_maybe_leave_audio_clock(MediaPlayer *p) {
     if (p->use_audio_clock && p->audio_eof && player_queued_samples(p) == 0) {
         p->wall_base_ms = player_clock_locked(p);
@@ -134,10 +119,6 @@ static void player_maybe_leave_audio_clock(MediaPlayer *p) {
         p->use_audio_clock = false;
     }
 }
-
-// ===========================================================================
-// Opening (decoder thread)
-// ===========================================================================
 
 static ErrCode player_open_audio(MediaPlayer *p) {
     AVCodecContext *ctx = p->actx;
@@ -159,7 +140,7 @@ static ErrCode player_open_audio(MediaPlayer *p) {
         LOG_WARN("no audio output: %s", SDL_GetError());
         return ERR_IO;
     }
-    return ERR_OK;  // The device starts paused; see player_publish_ready.
+    return ERR_OK;
 }
 
 static void player_drop_audio(MediaPlayer *p) {
@@ -170,8 +151,6 @@ static void player_drop_audio(MediaPlayer *p) {
 
 static ErrCode player_open_video(MediaPlayer *p, uint32_t *out_w, uint32_t *out_h) {
     const AVCodecParameters *par = ff_source_format(p->src)->streams[p->vstream]->codecpar;
-    // One thread: frame threading keeps a set of reference pictures per
-    // thread, and pictures are small enough here for one core to keep up.
     ErrCode err = ff_open_decoder(ff_source_format(p->src)->streams[p->vstream], 1, &p->vctx);
     if (err != ERR_OK) {
         return err;
@@ -179,9 +158,9 @@ static ErrCode player_open_video(MediaPlayer *p, uint32_t *out_w, uint32_t *out_
     uint32_t w = 0;
     uint32_t h = 0;
     media_fit_size((uint32_t)par->width, (uint32_t)par->height, p->max_side, &w, &h);
-    w = (w < 2u) ? 2u : (w & ~1u);  // I420 needs even sides.
+    w = (w < 2u) ? 2u : (w & ~1u);
     h = (h < 2u) ? 2u : (h & ~1u);
-    size_t bytes = (size_t)w * h + 2u * ((size_t)(w / 2u) * (h / 2u));  // w, h <= 1280.
+    size_t bytes = (size_t)w * h + 2u * ((size_t)(w / 2u) * (h / 2u));
     for (int i = 0; i < PLAYER_SLOTS; i++) {
         p->slots[i].pixels = bigbuf_alloc(bytes);
         if (p->slots[i].pixels == NULL) {
@@ -203,7 +182,7 @@ static ErrCode player_open_streams(MediaPlayer *p, uint32_t *out_w, uint32_t *ou
     p->astream = ff_find_audio_stream(fmt);
     if (p->vstream >= 0 && player_open_video(p, out_w, out_h) != ERR_OK) {
         avcodec_free_context(&p->vctx);
-        p->vstream = -1;  // Still worth playing the sound.
+        p->vstream = -1;
     }
     if (p->astream >= 0) {
         err = ff_open_decoder(fmt->streams[p->astream], 1, &p->actx);
@@ -241,10 +220,6 @@ static void player_publish_ready(MediaPlayer *p, ErrCode err, uint32_t w, uint32
     pthread_mutex_unlock(&p->lock);
 }
 
-// ===========================================================================
-// Decoding (decoder thread)
-// ===========================================================================
-
 static uint32_t player_frame_ms(const AVFrame *frame, AVRational time_base) {
     int64_t ts = frame->best_effort_timestamp;
     if (ts == AV_NOPTS_VALUE) {
@@ -272,7 +247,7 @@ static void player_push_audio(MediaPlayer *p, const AVFrame *frame) {
     uint32_t pts = player_frame_ms(frame, tb);
     uint32_t dur = (frame->sample_rate > 0) ? (uint32_t)((int64_t)frame->nb_samples * 1000 / frame->sample_rate) : 0;
     if (pts + dur < p->skip_until_ms) {
-        return;  // Before the seek target.
+        return;
     }
     int max_out = swr_get_out_samples(p->swr, frame->nb_samples);
     if (max_out <= 0 || max_out > PLAYER_MAX_OUT_SAMPLES ||
@@ -290,10 +265,6 @@ static void player_push_audio(MediaPlayer *p, const AVFrame *frame) {
     pthread_mutex_unlock(&p->lock);
 }
 
-// ---------------------------------------------------------------------------
-// Packet queues
-// ---------------------------------------------------------------------------
-
 static bool packet_queue_push(PacketQueue *q, AVPacket *pkt) {
     if (q->count >= PLAYER_MAX_PACKETS) {
         return false;
@@ -308,7 +279,6 @@ static bool packet_queue_push(PacketQueue *q, AVPacket *pkt) {
     return true;
 }
 
-// Caller frees the packet (av_packet_free).
 static AVPacket *packet_queue_pop(PacketQueue *q) {
     if (q->count == 0) {
         return NULL;
@@ -328,10 +298,6 @@ static void packet_queue_clear(PacketQueue *q) {
     q->head = 0;
 }
 
-// ---------------------------------------------------------------------------
-// Decoding
-// ---------------------------------------------------------------------------
-
 static bool player_has_free_slot(MediaPlayer *p) {
     bool has_free = false;
     pthread_mutex_lock(&p->lock);
@@ -346,8 +312,6 @@ static uint64_t player_queued_audio_ms(MediaPlayer *p) {
     return player_queued_samples(p) * 1000u / PLAYER_RATE;
 }
 
-// Writes one picture into a free slot. Only called when a slot is free:
-// a picture that is decoded is never thrown away to make room.
 static void player_push_video(MediaPlayer *p, const AVFrame *frame) {
     AVRational tb = ff_source_format(p->src)->streams[p->vstream]->time_base;
     uint32_t pts = player_frame_ms(frame, tb);
@@ -394,8 +358,6 @@ static void player_mark_eof(MediaPlayer *p, bool is_audio) {
     pthread_mutex_unlock(&p->lock);
 }
 
-// Decodes one queued audio packet (or flushes at the end) while less than
-// PLAYER_AUDIO_AHEAD_MS is waiting in the device queue.
 static bool player_feed_audio(MediaPlayer *p) {
     if (p->actx == NULL || p->is_audio_flushed || player_queued_audio_ms(p) >= PLAYER_AUDIO_AHEAD_MS) {
         return false;
@@ -403,9 +365,9 @@ static bool player_feed_audio(MediaPlayer *p) {
     AVPacket *pkt = packet_queue_pop(&p->audio_packets);
     bool is_flush = pkt == NULL;
     if (is_flush && !p->demux_eof) {
-        return false;  // Waiting for the demuxer.
+        return false;
     }
-    avcodec_send_packet(p->actx, pkt);  // NULL = end of input. Bad packets are skipped.
+    avcodec_send_packet(p->actx, pkt);
     av_packet_free(&pkt);
     while (avcodec_receive_frame(p->actx, p->frame) == 0) {
         player_push_audio(p, p->frame);
@@ -419,7 +381,6 @@ static bool player_feed_audio(MediaPlayer *p) {
     return true;
 }
 
-// Fills free picture slots, feeding the decoder queued packets as it asks.
 static bool player_feed_video(MediaPlayer *p) {
     bool did_work = false;
     while (p->vctx != NULL && player_has_free_slot(p)) {
@@ -431,12 +392,12 @@ static bool player_feed_video(MediaPlayer *p) {
             continue;
         }
         if (rc != AVERROR(EAGAIN)) {
-            player_mark_eof(p, false);  // AVERROR_EOF after the flush, or a dead decoder.
+            player_mark_eof(p, false);
             return did_work;
         }
         AVPacket *pkt = packet_queue_pop(&p->video_packets);
         if (pkt == NULL && (!p->demux_eof || p->is_video_flushed)) {
-            return did_work;  // Waiting for the demuxer.
+            return did_work;
         }
         p->is_video_flushed |= pkt == NULL;
         avcodec_send_packet(p->vctx, pkt);
@@ -446,8 +407,6 @@ static bool player_feed_video(MediaPlayer *p) {
     return did_work;
 }
 
-// The video queue is full but audio is about to run dry: decode the oldest
-// video packet and drop its pictures, so the demuxer can reach more audio.
 static void player_drop_video_packet(MediaPlayer *p) {
     AVPacket *pkt = packet_queue_pop(&p->video_packets);
     avcodec_send_packet(p->vctx, pkt);
@@ -457,7 +416,6 @@ static void player_drop_video_packet(MediaPlayer *p) {
     }
 }
 
-// Reads one packet into its stream's queue when a decoder is waiting for one.
 static bool player_demux(MediaPlayer *p) {
     if (p->demux_eof) {
         return false;
@@ -475,10 +433,10 @@ static bool player_demux(MediaPlayer *p) {
             player_drop_video_packet(p);
             return true;
         }
-        return false;  // Let playback catch up first.
+        return false;
     }
     if (av_read_frame(ff_source_format(p->src), p->pkt) < 0) {
-        p->demux_eof = true;  // End of file, or a broken file: play what we have.
+        p->demux_eof = true;
         return true;
     }
     if (p->actx != NULL && p->pkt->stream_index == p->astream) {
@@ -486,7 +444,7 @@ static bool player_demux(MediaPlayer *p) {
     } else if (p->vctx != NULL && p->pkt->stream_index == p->vstream) {
         packet_queue_push(&p->video_packets, p->pkt);
     }
-    av_packet_unref(p->pkt);  // No-op after a successful push (the ref moved).
+    av_packet_unref(p->pkt);
     return true;
 }
 
@@ -559,8 +517,6 @@ static void *player_thread_main(void *arg) {
         did_work |= player_feed_video(p);
         did_work |= player_demux(p);
         if (!did_work) {
-            // Buffers are full (or the file is done): sleep until the UI
-            // frees a picture slot, a seek or stop arrives, or audio drains.
             pthread_mutex_lock(&p->lock);
             if (!p->should_stop && p->seek_gen == p->applied_seek_gen) {
                 player_wait_locked(p);
@@ -570,10 +526,6 @@ static void *player_thread_main(void *arg) {
     }
     return NULL;
 }
-
-// ===========================================================================
-// Public API (UI thread)
-// ===========================================================================
 
 ErrCode media_player_open(uint8_t **bytes, size_t len, uint32_t max_side, bool start_paused,
                           MediaPlayer **out_player) {
@@ -605,7 +557,7 @@ ErrCode media_player_open(uint8_t **bytes, size_t len, uint32_t max_side, bool s
     p->is_paused = start_paused;
     p->needs_first_frame = true;
     if (pthread_create(&p->thread, NULL, player_thread_main, p) != 0) {
-        p->bytes = NULL;  // Still the caller's.
+        p->bytes = NULL;
         media_player_close(&p);
         return ERR_THREAD;
     }
@@ -627,7 +579,7 @@ void media_player_close(MediaPlayer **player) {
         pthread_mutex_unlock(&p->lock);
         pthread_join(p->thread, NULL);
     }
-    SDL_DestroyAudioStream(p->audio);  // NULL-safe; also closes the device.
+    SDL_DestroyAudioStream(p->audio);
     packet_queue_clear(&p->audio_packets);
     packet_queue_clear(&p->video_packets);
     av_packet_free(&p->pkt);
@@ -715,7 +667,6 @@ void media_player_toggle_pause(MediaPlayer *player) {
     pthread_mutex_unlock(&player->lock);
 }
 
-// Shows the latest picture that is due, freeing the ones it supersedes.
 static bool player_pick_frame_locked(MediaPlayer *p, uint32_t clock_ms) {
     PictureSlot *due = NULL;
     PictureSlot *earliest = NULL;
@@ -746,7 +697,7 @@ static bool player_pick_frame_locked(MediaPlayer *p, uint32_t clock_ms) {
     }
     due->state = SLOT_SHOWN;
     p->needs_first_frame = false;
-    pthread_cond_signal(&p->cond);  // Slots were freed.
+    pthread_cond_signal(&p->cond);
     return true;
 }
 

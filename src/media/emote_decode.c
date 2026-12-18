@@ -1,18 +1,3 @@
-// Custom emote decoding (Part 4): every frame of a small still or animated
-// image, scaled into cells (one RGBA strip for display).
-//
-// Two sets of rules share one decoder:
-//   * Emotes from the hub are hostile like any attachment. On top of the
-//     ff_source hardening (memory-only input, demuxer/decoder whitelists,
-//     pixel caps) they get much tighter limits, checked before any pixel
-//     buffer is allocated: EMOTE_MAX_BYTES of input, EMOTE_MAX_SIDE pixels
-//     per side (stream header AND every decoded frame) and EMOTE_MAX_FRAMES
-//     frames. A GIF with thousands of frames is refused, not truncated, so
-//     every client shows the same thing.
-//   * An image the user picks to *add* an emote may be bigger (up to
-//     EMOTE_MAX_SOURCE_* limits): it is scaled down and, past the frame cap,
-//     thinned out, then re-encoded by emote_encode.c to fit the rules above.
-
 #include <libavutil/imgutils.h>
 #include <libswscale/swscale.h>
 #include <string.h>
@@ -31,9 +16,9 @@ _Static_assert(EMOTE_MAX_SOURCE_SIDE <= FF_MAX_SOURCE_SIDE, "source side within 
 #define EMOTE_MAX_DELAY_MS 10000u
 
 typedef struct {
-    uint32_t max_side;    // Stream header and every frame, in pixels.
-    uint32_t max_frames;  // Source frames read before refusing.
-    bool should_thin;     // Over MEDIA_EMOTE_MAX_FRAMES: thin out instead of refusing.
+    uint32_t max_side;
+    uint32_t max_frames;
+    bool should_thin;
 } EmoteRules;
 
 static const EmoteRules EMOTE_RULES_HOSTILE = {EMOTE_MAX_SIDE, EMOTE_MAX_FRAMES, false};
@@ -42,8 +27,8 @@ static const EmoteRules EMOTE_RULES_SOURCE = {EMOTE_MAX_SOURCE_SIDE, EMOTE_MAX_S
 typedef struct {
     EmoteCells cells;
     const EmoteRules *rules;
-    uint32_t stride;        // One source frame in `stride` is kept (1 until thinning).
-    uint32_t source_index;  // Source frames seen so far.
+    uint32_t stride;
+    uint32_t source_index;
     AVRational time_base;
     EmoteReject reject;
 } EmoteDecoder;
@@ -67,7 +52,7 @@ void emote_cells_free(EmoteCells *cells) {
 }
 
 static size_t emote_cell_bytes(const EmoteCells *cells) {
-    return (size_t)cells->cell_w * cells->cell_h * 4u;  // <= 128 * 128 * 4.
+    return (size_t)cells->cell_w * cells->cell_h * 4u;
 }
 
 static uint16_t emote_delay_ms(const AVFrame *frame, AVRational tb) {
@@ -82,8 +67,6 @@ static uint16_t emote_delay_ms(const AVFrame *frame, AVRational tb) {
     return (ms > (int64_t)EMOTE_MAX_DELAY_MS) ? (uint16_t)EMOTE_MAX_DELAY_MS : (uint16_t)ms;
 }
 
-// A frame that was dropped still takes its time: its delay goes to the
-// frame shown before it.
 static uint16_t emote_merge_delay(uint16_t a, uint16_t b) {
     uint32_t sum = (uint32_t)a + (uint32_t)b;
     return (sum > EMOTE_MAX_DELAY_MS) ? (uint16_t)EMOTE_MAX_DELAY_MS : (uint16_t)sum;
@@ -118,8 +101,6 @@ static bool emote_size_ok(const EmoteRules *rules, int width, int height) {
            ff_dimensions_ok(width, height);
 }
 
-// Scales one frame into cell `index` (up or down, aspect kept), centered on
-// a transparent background.
 static ErrCode emote_scale_into(EmoteCells *cells, uint32_t index, const AVFrame *frame) {
     uint32_t cw = cells->cell_w;
     uint32_t ch = cells->cell_h;
@@ -134,7 +115,6 @@ static ErrCode emote_scale_into(EmoteCells *cells, uint32_t index, const AVFrame
     }
     w = (w == 0) ? 1u : w;
     h = (h == 0) ? 1u : h;
-    // Area averaging when shrinking a big picture: bilinear would alias.
     int flags = ((uint64_t)w < fw) ? SWS_AREA : SWS_BILINEAR;
     struct SwsContext *sws = sws_getContext(frame->width, frame->height, (enum AVPixelFormat)frame->format,
                                             (int)w, (int)h, AV_PIX_FMT_RGBA, flags, NULL, NULL, NULL);
@@ -142,7 +122,7 @@ static ErrCode emote_scale_into(EmoteCells *cells, uint32_t index, const AVFrame
         return ERR_UNSUPPORTED_FORMAT;
     }
     uint8_t *cell = cells->cells + emote_cell_bytes(cells) * index;
-    memset(cell, 0, emote_cell_bytes(cells));  // Margins stay transparent.
+    memset(cell, 0, emote_cell_bytes(cells));
     size_t offset = ((size_t)((ch - h) / 2u) * cw + (size_t)((cw - w) / 2u)) * 4u;
     uint8_t *dst[4] = {cell + offset, NULL, NULL, NULL};
     int dst_pitch[4] = {(int)(cw * 4u), 0, 0, 0};
@@ -152,9 +132,6 @@ static ErrCode emote_scale_into(EmoteCells *cells, uint32_t index, const AVFrame
     return (rows > 0) ? ERR_OK : ERR_UNSUPPORTED_FORMAT;
 }
 
-// Keeps one source frame in `stride`. When the cells are full, either
-// refuses (hostile rules) or halves them and doubles the stride, so the
-// kept frames stay evenly spread over the whole animation.
 static ErrCode emote_store_frame(EmoteDecoder *dec, const AVFrame *frame) {
     if (!emote_size_ok(dec->rules, frame->width, frame->height)) {
         dec->reject = emote_reject_size(frame->width, frame->height);
@@ -176,7 +153,6 @@ static ErrCode emote_store_frame(EmoteDecoder *dec, const AVFrame *frame) {
         dec->stride *= 2u;
     }
     if (index % dec->stride != 0) {
-        // Frame 0 is always kept, so there is a previous cell.
         cells->delays_ms[cells->count - 1u] = emote_merge_delay(cells->delays_ms[cells->count - 1u], delay);
         return ERR_OK;
     }
@@ -188,13 +164,11 @@ static ErrCode emote_store_frame(EmoteDecoder *dec, const AVFrame *frame) {
     return err;
 }
 
-// Feeds packets and collects frames until the input ends.
 static ErrCode emote_decode_all(AVFormatContext *fmt, AVCodecContext *ctx, int stream, EmoteDecoder *dec) {
     AVPacket *pkt = av_packet_alloc();
     AVFrame *frame = av_frame_alloc();
     ErrCode err = (pkt != NULL && frame != NULL) ? ERR_OK : ERR_OUT_OF_MEMORY;
     bool is_draining = false;
-    // Frames plus a margin for headers and side data.
     uint32_t max_packets = dec->rules->max_frames * 4u + 16u;
     for (uint32_t packets = 0; err == ERR_OK && packets < max_packets;) {
         int rc = avcodec_receive_frame(ctx, frame);
@@ -204,7 +178,7 @@ static ErrCode emote_decode_all(AVFormatContext *fmt, AVCodecContext *ctx, int s
             continue;
         }
         if (rc != AVERROR(EAGAIN) || is_draining) {
-            break;  // End of stream (or a decoder error after some frames).
+            break;
         }
         if (av_read_frame(fmt, pkt) < 0) {
             avcodec_send_packet(ctx, NULL);
@@ -234,15 +208,13 @@ static ErrCode emote_open_stream(FfSource *src, EmoteDecoder *dec, int *out_stre
     const AVCodecParameters *par = fmt->streams[stream]->codecpar;
     if (!emote_size_ok(dec->rules, par->width, par->height)) {
         dec->reject = emote_reject_size(par->width, par->height);
-        return ERR_TOO_LARGE;  // Before the decoder allocates anything.
+        return ERR_TOO_LARGE;
     }
     dec->time_base = fmt->streams[stream]->time_base;
     *out_stream = stream;
     return ff_open_decoder(fmt->streams[stream], 1, out_ctx);
 }
 
-// Cell size: a square of `side` (display: every emote the same box), or the
-// picture fitted inside it without upscaling (source: no wasted margins).
 static void emote_pick_cell_size(EmoteDecoder *dec, const AVCodecParameters *par, uint32_t side, bool is_square) {
     if (is_square) {
         dec->cells.cell_w = side;
@@ -264,7 +236,6 @@ static ErrCode emote_decode(ByteSlice data, const EmoteRules *rules, uint32_t si
     }
     if (err == ERR_OK) {
         emote_pick_cell_size(&dec, ff_source_format(src)->streams[stream]->codecpar, side, is_square);
-        // Cells are at most 128 x 128 and 64 of them: 4 MiB, no overflow.
         dec.cells.cells = bigbuf_alloc(emote_cell_bytes(&dec.cells) * MEDIA_EMOTE_MAX_FRAMES);
         err = (dec.cells.cells != NULL) ? ERR_OK : ERR_OUT_OF_MEMORY;
     }
@@ -285,7 +256,6 @@ static ErrCode emote_decode(ByteSlice data, const EmoteRules *rules, uint32_t si
     return ERR_OK;
 }
 
-// Copies the (square) cells side by side into the display strip.
 static ErrCode emote_build_strip(const EmoteCells *cells, MediaEmote *out) {
     uint32_t px = cells->cell_w;
     size_t row_bytes = (size_t)px * 4u;

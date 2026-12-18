@@ -85,9 +85,6 @@ void selection_word_bounds(StrSlice text, size_t offset, size_t *out_start, size
 
 ErrCode selection_copy_text(const FeedSelection *sel, const MessageWindow *window, const RichStyle *style,
                             char **out_text, size_t *out_len) {
-    // First pass: size. Bodies are capped and the window holds at most
-    // MW_CAPACITY messages, and an emoji is at most a few times longer than
-    // its shortcode, so the total cannot overflow size_t.
     size_t total = 0;
     for (size_t i = 0; i < window->count; i++) {
         const ChatMessage *msg = &window->items[i];
@@ -95,7 +92,7 @@ ErrCode selection_copy_text(const FeedSelection *sel, const MessageWindow *windo
         size_t a = 0;
         size_t b = 0;
         if (selection_range(sel, msg->id, body.len, &a, &b)) {
-            total += rich_text_copy_plain(body, a, b, style, NULL, 0) + 1u;  // Plus '\n' or NUL.
+            total += rich_text_copy_plain(body, a, b, style, NULL, 0) + 1u;
         }
     }
     if (total == 0) {

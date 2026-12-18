@@ -8,8 +8,6 @@
 #include "media/ff_source.h"
 #include "media/sniff.h"
 
-// A video whose first picture is not decoded within this many packets is
-// treated as broken (bounds the work a hostile file can cause).
 #define DECODE_MAX_PACKETS 600
 
 void media_fit_size(uint32_t w, uint32_t h, uint32_t max_side, uint32_t *out_w, uint32_t *out_h) {
@@ -44,10 +42,6 @@ void media_image_free(MediaImage *image) {
     image->width = 0;
     image->height = 0;
 }
-
-// ===========================================================================
-// Probe
-// ===========================================================================
 
 ErrCode media_probe(ByteSlice data, MediaInfo *out_info) {
     if (out_info == NULL) {
@@ -95,11 +89,6 @@ AttachKind media_classify(ByteSlice data, MediaInfo *out_info) {
     return kind;
 }
 
-// ===========================================================================
-// Thumbnail
-// ===========================================================================
-
-// Pulls one decoded frame, feeding packets of `stream` as needed.
 static ErrCode decode_first_frame(AVFormatContext *fmt, AVCodecContext *ctx, int stream,
                                   AVFrame *frame) {
     AVPacket *pkt = av_packet_alloc();
@@ -115,16 +104,16 @@ static ErrCode decode_first_frame(AVFormatContext *fmt, AVCodecContext *ctx, int
             break;
         }
         if (rc != AVERROR(EAGAIN) || is_draining) {
-            break;  // Decoder error, or flushed without a picture.
+            break;
         }
         rc = av_read_frame(fmt, pkt);
         if (rc < 0) {
-            avcodec_send_packet(ctx, NULL);  // End of input: flush the decoder.
+            avcodec_send_packet(ctx, NULL);
             is_draining = true;
             continue;
         }
         if (pkt->stream_index == stream) {
-            avcodec_send_packet(ctx, pkt);  // Bad packets are reported by receive.
+            avcodec_send_packet(ctx, pkt);
         }
         av_packet_unref(pkt);
     }
@@ -139,7 +128,6 @@ static ErrCode decode_scale_to_rgba(const AVFrame *frame, uint32_t max_side, Med
     uint32_t w = 0;
     uint32_t h = 0;
     media_fit_size((uint32_t)frame->width, (uint32_t)frame->height, max_side, &w, &h);
-    // w, h <= MEDIA_MAX_THUMB_SIDE, so this cannot overflow.
     size_t bytes = (size_t)w * (size_t)h * 4u;
     uint8_t *pixels = bigbuf_alloc(bytes);
     if (pixels == NULL) {

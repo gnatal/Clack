@@ -163,7 +163,6 @@ bool ringbuf_take_slice(RingBuf *rb, size_t len, uint8_t *wrap_scratch, size_t s
     size_t pos = rb->head & rb->mask;
     size_t to_end = rb->capacity - pos;
     if (to_end >= len) {
-        // Common path: contiguous in the ring buffer (zero-copy).
         *out_slice = bytes_make(&rb->buf[pos], len);
         rb->head += len;
         return true;

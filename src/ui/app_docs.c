@@ -1,20 +1,3 @@
-// Part 16: the open channel's end-to-end encrypted documents (canvases,
-// lists, the bookmarks bar) on the client.
-//
-// The hub keeps one ordered log per channel (DOC_OP seq 1, 2, 3, ...). We
-// process it strictly in order: a gap means we missed something, so we
-// DOC_SYNC from the last op we processed. Every op is opened with the
-// channel's document keyring (doc_keys.c); key shares addressed to us add
-// keys, and ops we cannot open yet wait in a small pending queue that is
-// retried, in log order, whenever a key arrives.
-//
-// Before writing, we make sure the newest key was made for the channel's
-// current member_epoch (bumped whenever someone leaves): if not, we make a
-// fresh key and share it with every member first, so people who left never
-// read new edits. Members who joined later get every key we hold (they
-// need the old ones to read the documents' history); one member per key
-// (the lowest-id online holder) fills such gaps after a sync.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,12 +7,8 @@
 #include "ui/app.h"
 #include "ui/app_internal.h"
 
-#define APP_DOC_FILL_MAX_SHARES 32u  // Per pass: bounded work and traffic.
+#define APP_DOC_FILL_MAX_SHARES 32u
 #define APP_DOC_PLAIN_CAP       16384u
-
-// ===========================================================================
-// State
-// ===========================================================================
 
 static void app_doc_free(AppDoc *doc) {
     if (doc->canvas != NULL) {
@@ -61,7 +40,7 @@ void app_docs_reset(AppChannels *chan) {
         app_docs_drop_pending(docs, docs->pending_count - 1u);
     }
     AppDocShare *shares = docs->shares;
-    crypto_wipe(docs, sizeof(*docs));  // Keys are secrets.
+    crypto_wipe(docs, sizeof(*docs));
     docs->shares = shares;
     bar_init(&docs->bar);
 }
@@ -97,7 +76,7 @@ void app_docs_open_channel(AppState *state, uint64_t channel_id) {
     if (channel != NULL && channel->docs_rev > 0) {
         app_docs_request_sync(state);
     } else {
-        docs->is_synced = true;  // Nothing written yet.
+        docs->is_synced = true;
     }
 }
 
@@ -115,7 +94,6 @@ static void app_docs_add_key(AppDocState *docs, const DocKey *key) {
         return;
     }
     if (docs->key_count >= APP_DOC_MAX_KEYS) {
-        // Forget the oldest: documents sealed with it stop opening for us.
         crypto_wipe(&docs->keys[0], sizeof(DocKey));
         memmove(&docs->keys[0], &docs->keys[1], (APP_DOC_MAX_KEYS - 1u) * sizeof(DocKey));
         docs->key_count--;
@@ -151,7 +129,6 @@ static AppDoc *app_docs_find(AppDocState *docs, uint64_t doc_id) {
     return NULL;
 }
 
-// A document seen for the first time (its first op, ours or anyone's).
 static AppDoc *app_docs_add(AppDocState *docs, uint64_t doc_id, ProtoDocKind kind) {
     if (docs->doc_count >= APP_DOC_MAX || (kind != PROTO_DOC_CANVAS && kind != PROTO_DOC_LIST)) {
         return NULL;
@@ -179,17 +156,12 @@ static AppDoc *app_docs_add(AppDocState *docs, uint64_t doc_id, ProtoDocKind kin
     return doc;
 }
 
-// ===========================================================================
-// Applying ops
-// ===========================================================================
-
 typedef enum {
     APP_DOC_APPLIED,
-    APP_DOC_WAIT,     // No key yet, or the document waits for an earlier op.
-    APP_DOC_DROPPED,  // Forged, malformed or over a cap: never retried.
+    APP_DOC_WAIT,
+    APP_DOC_DROPPED,
 } AppDocOutcome;
 
-// Canvas title: its first non-empty line without the leading '#'s.
 static void app_doc_refresh_title(AppDoc *doc) {
     if (doc->list != NULL) {
         snprintf(doc->title, sizeof(doc->title), "%s", doc->list->title[0] != '\0' ? doc->list->title : "Untitled list");
@@ -234,7 +206,7 @@ static AppDocOutcome app_docs_apply_plain(AppDocState *docs, const AppPendingOp 
     ErrCode err = (doc->canvas != NULL) ? canvas_apply(doc->canvas, plain)
                                         : list_apply(doc->list, plain, op->author_id, op->sent_at_ms);
     if (err == ERR_NOT_FOUND) {
-        return APP_DOC_WAIT;  // A causality gap: an earlier op of this document is still pending.
+        return APP_DOC_WAIT;
     }
     app_doc_refresh_title(doc);
     return (err == ERR_OK) ? APP_DOC_APPLIED : APP_DOC_DROPPED;
@@ -247,7 +219,7 @@ static AppDocOutcome app_docs_open_op(AppState *state, const AppPendingOp *op) {
     if (key == NULL || author == NULL || !author->has_e2ee_key) {
         return APP_DOC_WAIT;
     }
-    static uint8_t plain[APP_DOC_PLAIN_CAP];  // UI thread only.
+    static uint8_t plain[APP_DOC_PLAIN_CAP];
     size_t plain_len = 0;
     DocOpContext ctx = {.channel_id = docs->channel_id, .doc_id = op->doc_id, .doc_kind = (uint8_t)op->kind,
                         .author_id = op->author_id};
@@ -278,7 +250,7 @@ static void app_docs_retry_pending(AppState *state) {
 
 static void app_docs_park(AppDocState *docs, const AppPendingOp *op) {
     if (docs->pending_count >= APP_DOC_MAX_PENDING) {
-        app_docs_drop_pending(docs, 0);  // Oldest first: bounded memory.
+        app_docs_drop_pending(docs, 0);
     }
     AppPendingOp *slot = &docs->pending[docs->pending_count];
     *slot = *op;
@@ -300,7 +272,7 @@ static void app_docs_on_key_share(AppState *state, const NetEvent *evt) {
     }
     const DirUser *sender = dir_find_user(&state->dir, evt->data.doc_op.author_id);
     if (sender == NULL || !sender->has_e2ee_key) {
-        return;  // Another member re-shares it once they see the gap.
+        return;
     }
     DocKey key = {0};
     ByteSlice sealed = bytes_make(evt->data.doc_op.ciphertext, evt->data.doc_op.ciphertext_len);
@@ -329,7 +301,6 @@ static void app_docs_process(AppState *state, const NetEvent *evt) {
         .ciphertext = evt->data.doc_op.ciphertext,
         .ciphertext_len = evt->data.doc_op.ciphertext_len,
     };
-    // Ops of a document already waiting keep their order behind it.
     bool is_doc_waiting = false;
     for (uint32_t i = 0; i < docs->pending_count; i++) {
         is_doc_waiting = is_doc_waiting || docs->pending[i].doc_id == op.doc_id;
@@ -347,19 +318,19 @@ void app_docs_on_op(AppState *state, const NetEvent *evt) {
         channel->docs_rev = evt->data.doc_op.seq;
     }
     if (docs == NULL || evt->data.doc_op.channel_id != docs->channel_id) {
-        return;  // Another channel's: read when it is opened.
+        return;
     }
     uint64_t seq = evt->data.doc_op.seq;
     if (seq <= docs->applied_seq) {
-        return;  // Already processed (a sync overlapping live ops).
+        return;
     }
     if (seq != docs->applied_seq + 1u) {
-        app_docs_request_sync(state);  // We missed something: catch up in order.
+        app_docs_request_sync(state);
         return;
     }
     bool is_canvas_open = state->modal == MODAL_CHANNELS && state->chan->view == CHV_CANVAS;
     if (is_canvas_open) {
-        app_docs_canvas_commit(state);  // Our unsent typing first, so it merges (no-op when clean).
+        app_docs_canvas_commit(state);
     }
     docs->applied_seq = seq;
     app_docs_process(state, evt);
@@ -386,10 +357,6 @@ void app_docs_on_sync_done(AppState *state, const NetEvent *evt) {
     state->needs_redraw = true;
 }
 
-// ===========================================================================
-// Writing
-// ===========================================================================
-
 static void app_docs_send_raw(AppState *state, uint64_t doc_id, ProtoDocKind kind, uint64_t recipient_id,
                               uint32_t key_id, ByteSlice sealed) {
     AppDocState *docs = &state->chan->docs;
@@ -415,8 +382,6 @@ static bool app_docs_share_key(AppState *state, const DocKey *key, const DirUser
     return true;
 }
 
-// A fresh key, shared with every member we can seal for (ourselves too:
-// our other devices).
 static const DocKey *app_docs_rotate(AppState *state, uint32_t epoch) {
     AppDocState *docs = &state->chan->docs;
     DocKey key = {0};
@@ -434,7 +399,6 @@ static const DocKey *app_docs_rotate(AppState *state, uint32_t epoch) {
     return &docs->keys[docs->key_count - 1u];
 }
 
-// The key to write with: the newest one, unless the members changed since.
 static const DocKey *app_docs_write_key(AppState *state) {
     AppDocState *docs = &state->chan->docs;
     const DirChannel *channel = dir_find_channel(&state->dir, docs->channel_id);
@@ -458,10 +422,10 @@ ErrCode app_docs_send(AppState *state, uint64_t doc_id, ProtoDocKind kind, ByteS
         return ERR_UNAVAILABLE;
     }
     if (!docs->is_synced) {
-        return ERR_UNAVAILABLE;  // Writing before we know the keys would fork them.
+        return ERR_UNAVAILABLE;
     }
     const DocKey *key = app_docs_write_key(state);
-    static uint8_t sealed[PROTO_MAX_DOC_OP_BYTES];  // UI thread only.
+    static uint8_t sealed[PROTO_MAX_DOC_OP_BYTES];
     size_t len = 0;
     DocOpContext ctx = {.channel_id = docs->channel_id, .doc_id = doc_id, .doc_kind = (uint8_t)kind,
                         .author_id = state->self_user_id};
@@ -472,7 +436,6 @@ ErrCode app_docs_send(AppState *state, uint64_t doc_id, ProtoDocKind kind, ByteS
     return err;
 }
 
-// One member per key fills the gaps: the lowest-id online holder.
 static bool app_docs_should_fill(const AppState *state, uint32_t key_id) {
     const AppDocState *docs = &state->chan->docs;
     for (uint32_t i = 0; i < docs->share_count; i++) {
@@ -482,7 +445,7 @@ static bool app_docs_should_fill(const AppState *state, uint32_t key_id) {
         }
         const DirUser *user = dir_find_user(&state->dir, holder);
         if (user != NULL && user->is_online && dir_is_member(&state->dir, docs->channel_id, holder)) {
-            return false;  // Someone before us will do it.
+            return false;
         }
     }
     return true;
@@ -510,21 +473,17 @@ void app_docs_fill_gaps(AppState *state) {
     }
 }
 
-// ===========================================================================
-// Creating documents and the canvas editor
-// ===========================================================================
-
 static uint64_t app_docs_new_id(const AppDocState *docs) {
     uint64_t id = 0;
     while (id == 0 || id == 1u || app_docs_find((AppDocState *)docs, id) != NULL) {
-        id = crdt_new_replica() & 0x7FFFFFFFFFFFFFFFull;  // 1 is the bookmarks bar.
+        id = crdt_new_replica() & 0x7FFFFFFFFFFFFFFFull;
     }
     return id;
 }
 
 static ErrCode app_docs_first_op(AppState *state, AppDoc *doc, StrSlice title) {
     AppDocState *docs = &state->chan->docs;
-    static uint8_t op[CANVAS_MAX_OP_BYTES];  // UI thread only.
+    static uint8_t op[CANVAS_MAX_OP_BYTES];
     size_t len = 0;
     if (doc->canvas != NULL) {
         char text[LIST_MAX_NAME_BYTES + 8];
@@ -579,9 +538,9 @@ void app_docs_canvas_commit(AppState *state) {
     if (doc == NULL) {
         return;
     }
-    static uint8_t op[CANVAS_MAX_OP_BYTES];  // UI thread only.
+    static uint8_t op[CANVAS_MAX_OP_BYTES];
     StrSlice target = input_edit_text(&state->modal_inputs[0]);
-    for (uint32_t guard = 0; guard < 64u; guard++) {  // A long paste takes a few ops.
+    for (uint32_t guard = 0; guard < 64u; guard++) {
         size_t len = 0;
         bool has_op = false;
         ErrCode err = canvas_make_edit(doc->canvas, state->chan->docs.replica, target, op, sizeof(op), &len, &has_op);
@@ -602,7 +561,7 @@ void app_docs_canvas_load_editor(AppState *state) {
     if (doc == NULL) {
         return;
     }
-    static char text[INPUT_EDIT_MAX_BYTES + 1];  // UI thread only.
+    static char text[INPUT_EDIT_MAX_BYTES + 1];
     size_t len = 0;
     InputEdit *edit = &state->modal_inputs[0];
     if (canvas_text(doc->canvas, text, sizeof(text), &len) != ERR_OK) {
@@ -620,10 +579,6 @@ void app_docs_canvas_load_editor(AppState *state) {
     (void)input_edit_select_range(edit, at, at);
 }
 
-// ===========================================================================
-// Hooks from the rest of the app
-// ===========================================================================
-
 void app_channels_on_channel(AppState *state, uint64_t channel_id) {
     AppDocState *docs = app_docs_of(state);
     const DirChannel *channel = dir_find_channel(&state->dir, channel_id);
@@ -632,14 +587,14 @@ void app_channels_on_channel(AppState *state, uint64_t channel_id) {
     }
     if (channel->docs_rev > docs->applied_seq) {
         docs->is_synced = false;
-        app_docs_request_sync(state);  // Reconnected, or we missed live ops.
+        app_docs_request_sync(state);
     }
 }
 
 void app_channels_on_member_change(AppState *state, uint64_t channel_id) {
     AppDocState *docs = app_docs_of(state);
     if (docs != NULL && channel_id == docs->channel_id) {
-        app_docs_fill_gaps(state);  // Someone joined: they need the keys.
+        app_docs_fill_gaps(state);
     }
 }
 

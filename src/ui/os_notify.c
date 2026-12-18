@@ -21,12 +21,10 @@
 
 #define OS_NOTIFY_MAX_CHILDREN   4
 #define OS_NOTIFY_MIN_GAP_MS     1000u
-// Windows: the banner's notification-area icon is removed this long after
-// the last banner (the toast stays in the Action Center).
 #define OS_NOTIFY_WIN_ICON_MS    10000u
 #define OS_NOTIFY_WIN_ICON_ID    0xC1ACu
 #define OS_NOTIFY_SOUND_RATE     48000
-#define OS_NOTIFY_SOUND_SAMPLES  (OS_NOTIFY_SOUND_RATE / 4)  // 250 ms.
+#define OS_NOTIFY_SOUND_SAMPLES  (OS_NOTIFY_SOUND_RATE / 4)
 
 struct OsNotify {
     SDL_Window *window;
@@ -42,18 +40,14 @@ struct OsNotify {
     void *wake_userdata;
     uint64_t last_banner_ms;
     uint32_t badge;
-    PlatChild children[OS_NOTIFY_MAX_CHILDREN];  // macOS / Linux banner helpers.
-    bool has_win_icon;                            // Windows banner icon is shown.
+    PlatChild children[OS_NOTIFY_MAX_CHILDREN];
+    bool has_win_icon;
 #if defined(_WIN32)
     WNDPROC prev_wndproc;
     HWND hooked_hwnd;
     HICON badge_icon;
 #endif
 };
-
-// ===========================================================================
-// Helper processes (macOS, Linux)
-// ===========================================================================
 
 static void os_notify_reap(OsNotify *n) {
     for (int i = 0; i < OS_NOTIFY_MAX_CHILDREN; i++) {
@@ -62,24 +56,16 @@ static void os_notify_reap(OsNotify *n) {
 }
 
 #if !defined(_WIN32)
-// argv goes to the helper as-is through posix_spawnp: no shell ever parses
-// it, so message text can never become a command.
 static void os_notify_spawn(OsNotify *n, const char *const argv[]) {
     os_notify_reap(n);
     for (int i = 0; i < OS_NOTIFY_MAX_CHILDREN; i++) {
         if (n->children[i].pid == 0) {
-            (void)plat_spawn(argv, &n->children[i]);  // Helper missing: no banner.
+            (void)plat_spawn(argv, &n->children[i]);
             return;
         }
     }
-    // Helpers still running: drop this banner rather than pile up.
 }
 #endif
-
-// ===========================================================================
-// Windows banners: a notification-area balloon, shown by Windows 10/11 as a
-// toast. Plain Win32 (Shell_NotifyIconW): no helper process, no COM.
-// ===========================================================================
 
 #if defined(_WIN32)
 #define OS_NOTIFY_WIN_CALLBACK_MSG (WM_APP + 0x41u)
@@ -126,7 +112,6 @@ static void os_notify_win_remove_hook(OsNotify *n) {
     n->prev_wndproc = NULL;
 }
 
-// Draws a 16x16 taskbar overlay badge icon with a red circle and unread dot/number.
 static HICON os_notify_win_make_badge_icon(uint32_t count) {
     if (count == 0) {
         return NULL;
@@ -197,8 +182,6 @@ static void os_notify_win_taskbar_badge(OsNotify *n, uint32_t count) {
     tb->lpVtbl->Release(tb);
 }
 
-// UTF-8 -> UTF-16 into a fixed field, cut to fit without splitting a
-// surrogate pair. The input is already cleaned (valid UTF-8, no controls).
 static void os_notify_widen(const char *utf8, wchar_t *out, int cap) {
     wchar_t wide[NOTIFY_BANNER_BODY_BYTES];
     int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide, (int)(sizeof(wide) / sizeof(wide[0])));
@@ -208,7 +191,7 @@ static void os_notify_widen(const char *utf8, wchar_t *out, int cap) {
     }
     int len = (n - 1 < cap - 1) ? n - 1 : cap - 1;
     if (len > 0 && wide[len - 1] >= 0xD800 && wide[len - 1] <= 0xDBFF) {
-        len--;  // A lone high surrogate.
+        len--;
     }
     memcpy(out, wide, (size_t)len * sizeof(wchar_t));
     out[len] = L'\0';
@@ -234,7 +217,6 @@ static void os_notify_win_banner(OsNotify *n, const char *title, const char *bod
     memset(&nid, 0, sizeof(nid));
     nid.uFlags = NIF_INFO | NIF_ICON | NIF_TIP | NIF_MESSAGE;
     nid.uCallbackMessage = OS_NOTIFY_WIN_CALLBACK_MSG;
-    // The executable's own icon (resource 1) when it has one.
     nid.hIcon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1));
     if (nid.hIcon == NULL) {
         nid.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
@@ -242,7 +224,7 @@ static void os_notify_win_banner(OsNotify *n, const char *title, const char *bod
     wcscpy_s(nid.szTip, sizeof(nid.szTip) / sizeof(nid.szTip[0]), L"Clack");
     os_notify_widen(title, nid.szInfoTitle, (int)(sizeof(nid.szInfoTitle) / sizeof(nid.szInfoTitle[0])));
     os_notify_widen(body, nid.szInfo, (int)(sizeof(nid.szInfo) / sizeof(nid.szInfo[0])));
-    nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;  // Clack plays its own chime.
+    nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
     if (n->has_win_icon) {
         n->has_win_icon = os_notify_win_icon(n, NIM_MODIFY, &nid);
     } else {
@@ -263,8 +245,6 @@ static void os_notify_win_remove_icon(OsNotify *n) {
 
 static void os_notify_show_banner(OsNotify *n, const char *title, const char *body) {
 #if defined(__APPLE__)
-    // The script reads its text from argv: nothing typed by anyone is ever
-    // parsed as AppleScript.
     const char *argv[] = {"osascript", "-e", "on run argv", "-e",
                           "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run",
                           title, body, NULL};
@@ -272,7 +252,6 @@ static void os_notify_show_banner(OsNotify *n, const char *title, const char *bo
 #elif defined(_WIN32)
     os_notify_win_banner(n, title, body);
 #else
-    // libnotify's helper; "--" ends its options, so text is never a flag.
     const char *argv[] = {"notify-send", "--app-name=Clack", "--", title, body, NULL};
     os_notify_spawn(n, argv);
 #endif
@@ -326,11 +305,6 @@ bool os_notify_take_target(OsNotify *notify, OsNotifyTarget *out_target) {
     return true;
 }
 
-// ===========================================================================
-// Sound
-// ===========================================================================
-
-// Two short sine tones with a soft attack and decay: a quiet "ding-dong".
 static void os_notify_fill_chime(float *samples, int count) {
     const float two_pi = 6.28318530718f;
     int half = count / 2;
@@ -363,7 +337,7 @@ void os_notify_sound(OsNotify *notify) {
         SDL_ResumeAudioStreamDevice(notify->sound);
     }
     if (SDL_GetAudioStreamQueued(notify->sound) > 0) {
-        return;  // Still chiming.
+        return;
     }
     static float chime[OS_NOTIFY_SOUND_SAMPLES];
     static bool is_filled = false;
@@ -374,17 +348,12 @@ void os_notify_sound(OsNotify *notify) {
     SDL_PutAudioStreamData(notify->sound, chime, (int)sizeof(chime));
 }
 
-// ===========================================================================
-// Badge, attention, tray
-// ===========================================================================
-
 #if defined(__APPLE__)
 typedef id (*OsMsgId)(id, SEL);
 typedef id (*OsMsgClassId)(Class, SEL);
 typedef id (*OsMsgIdStr)(id, SEL, const char *);
 typedef void (*OsMsgVoidId)(id, SEL, id);
 
-// [[NSApp dockTile] setBadgeLabel:label] through the Objective-C runtime.
 static void os_notify_dock_badge(const char *label) {
     Class app_class = objc_getClass("NSApplication");
     Class str_class = objc_getClass("NSString");
@@ -433,8 +402,6 @@ void os_notify_attention(OsNotify *notify) {
     }
 }
 
-// Tray callbacks run on the main thread; they only record the action and
-// wake the event loop, which applies it in workspaces_tick().
 static void os_notify_post(OsNotify *notify, OsNotifyAction action) {
     notify->pending_action = action;
     if (notify->wake_fn != NULL) {
@@ -457,7 +424,6 @@ static void SDLCALL os_notify_tray_quit(void *userdata, SDL_TrayEntry *entry) {
     os_notify_post(userdata, OS_NOTIFY_ACTION_QUIT);
 }
 
-// A 16x16 rounded "C" tile, drawn here so no image file is needed.
 static SDL_Surface *os_notify_tray_icon(void) {
     SDL_Surface *icon = SDL_CreateSurface(16, 16, SDL_PIXELFORMAT_RGBA32);
     if (icon == NULL) {
@@ -485,7 +451,7 @@ static void os_notify_create_tray(OsNotify *n) {
     n->tray = SDL_CreateTray(icon, "Clack");
     SDL_DestroySurface(icon);
     if (n->tray == NULL) {
-        return;  // No tray on this desktop.
+        return;
     }
     SDL_TrayMenu *menu = SDL_CreateTrayMenu(n->tray);
     if (menu == NULL) {
@@ -493,7 +459,7 @@ static void os_notify_create_tray(OsNotify *n) {
     }
     SDL_TrayEntry *show = SDL_InsertTrayEntryAt(menu, -1, "Show Clack", SDL_TRAYENTRY_BUTTON);
     n->dnd_entry = SDL_InsertTrayEntryAt(menu, -1, "Do Not Disturb (1 hour)", SDL_TRAYENTRY_CHECKBOX);
-    SDL_InsertTrayEntryAt(menu, -1, NULL, SDL_TRAYENTRY_BUTTON);  // Separator.
+    SDL_InsertTrayEntryAt(menu, -1, NULL, SDL_TRAYENTRY_BUTTON);
     SDL_TrayEntry *quit = SDL_InsertTrayEntryAt(menu, -1, "Quit Clack", SDL_TRAYENTRY_BUTTON);
     SDL_SetTrayEntryCallback(show, os_notify_tray_show, n);
     SDL_SetTrayEntryCallback(n->dnd_entry, os_notify_tray_dnd, n);

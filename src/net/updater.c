@@ -13,17 +13,11 @@
 #include "platform/plat_fs.h"
 #include "platform/plat_paths.h"
 
-// Set by CMake (-DCLACK_RELEASE_PUBKEYS=hex[,hex]). The matching secret keys
-// live offline with the release manager, never in this repository.
 #ifndef CLACK_RELEASE_PUBKEYS
 #define CLACK_RELEASE_PUBKEYS ""
 #endif
 
 #define UPDATER_STATE_MAX_BYTES 64u
-
-// ---------------------------------------------------------------------------
-// Platform and configuration
-// ---------------------------------------------------------------------------
 
 const char *updater_platform(void) {
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -51,8 +45,6 @@ size_t updater_kinds(const char *const **out_kinds) {
     *out_kinds = KINDS;
     return 2;
 #else
-    // Only an AppImage can be replaced by the user; Flatpak and distro
-    // packages update through their own manager.
     static const char *const KINDS[] = {"appimage"};
     const char *appimage = getenv("APPIMAGE");
     *out_kinds = KINDS;
@@ -93,7 +85,7 @@ static UpdateVersion updater_build_version(void) {
 void updater_config_defaults(UpdaterConfig *cfg, const char *data_dir, StrSlice mirror_url) {
     memset(cfg, 0, sizeof(*cfg));
     if (!updater_parse_keys(CLACK_RELEASE_PUBKEYS, cfg->keys, UPDATER_MAX_KEYS, &cfg->key_count)) {
-        cfg->key_count = 0;  // Fail closed on a malformed build setting.
+        cfg->key_count = 0;
     }
     cfg->current = updater_build_version();
     bool has_mirror = mirror_url.len > 0 && mirror_url.len < sizeof(cfg->manifest_url);
@@ -109,10 +101,6 @@ void updater_config_defaults(UpdaterConfig *cfg, const char *data_dir, StrSlice 
         snprintf(cfg->download_dir, sizeof(cfg->download_dir), "%s/updates", data_dir);
     }
 }
-
-// ---------------------------------------------------------------------------
-// Rollback state: "sequence N\n"
-// ---------------------------------------------------------------------------
 
 ErrCode updater_state_load(const char *path, uint64_t *out_sequence) {
     *out_sequence = 0;
@@ -154,10 +142,6 @@ ErrCode updater_state_save(const char *path, uint64_t sequence) {
     }
     return ERR_OK;
 }
-
-// ---------------------------------------------------------------------------
-// Check
-// ---------------------------------------------------------------------------
 
 ErrCode updater_check_bytes(const UpdaterConfig *cfg, ByteSlice raw, int64_t now_unix, UpdaterCheck *out) {
     if (cfg == NULL || out == NULL) {
@@ -215,7 +199,7 @@ ErrCode updater_check(const UpdaterConfig *cfg, int64_t now_unix, UpdaterCheck *
         return ERR_INVALID_ARG;
     }
     if (cfg->key_count == 0) {
-        return ERR_UNAVAILABLE;  // No pinned release key: never trust anything.
+        return ERR_UNAVAILABLE;
     }
     UpdaterMemSink *sink = calloc(1, sizeof(*sink));
     if (sink == NULL) {
@@ -237,10 +221,6 @@ ErrCode updater_check(const UpdaterConfig *cfg, int64_t now_unix, UpdaterCheck *
     return err;
 }
 
-// ---------------------------------------------------------------------------
-// Download
-// ---------------------------------------------------------------------------
-
 struct UpdaterSink {
     int fd;
     char dir[UPDATER_PATH_MAX];
@@ -254,7 +234,6 @@ ErrCode updater_sink_open(const char *dir, const UpdateArtifact *artifact, Updat
     if (dir == NULL || artifact == NULL || out_sink == NULL || artifact->size == 0) {
         return ERR_INVALID_ARG;
     }
-    // plat_make_dirs creates the parents; the folder itself is private.
     if (plat_make_dirs(dir) != ERR_OK || (plat_mkdir_private(dir) != 0 && !plat_path_exists(dir))) {
         return ERR_IO;
     }
@@ -286,7 +265,6 @@ ErrCode updater_sink_open(const char *dir, const UpdateArtifact *artifact, Updat
 
 ErrCode updater_sink_write(void *ctx, const uint8_t *data, size_t len) {
     UpdaterSink *sink = ctx;
-    // The signed size is a hard cap: a hostile server cannot fill the disk.
     if (len > sink->artifact.size - sink->written) {
         return ERR_TOO_LARGE;
     }
@@ -369,10 +347,6 @@ ErrCode updater_download(const UpdaterConfig *cfg, const UpdateArtifact *artifac
     }
     return updater_sink_finish(&sink, out_path, cap);
 }
-
-// ---------------------------------------------------------------------------
-// Worker: one job at a time
-// ---------------------------------------------------------------------------
 
 struct UpdaterWorker {
     pthread_t thread;
@@ -469,7 +443,6 @@ void updater_worker_stop(UpdaterWorker **worker) {
     w->should_stop = true;
     pthread_cond_signal(&w->cond);
     pthread_mutex_unlock(&w->lock);
-    // A running download finishes its current read before the deadline.
     pthread_join(w->thread, NULL);
     pthread_cond_destroy(&w->cond);
     pthread_mutex_destroy(&w->lock);

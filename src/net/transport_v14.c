@@ -1,16 +1,8 @@
-// Transport plumbing for protocol v14 (Part 15): command builders, packet to
-// event conversion and the matching release functions. Kept apart from
-// transport.c, which only routes the new types here.
-
 #include <stdlib.h>
 #include <string.h>
 
 #include "crypto/crypto.h"
 #include "net/transport_internal.h"
-
-// ===========================================================================
-// Builders (UI thread)
-// ===========================================================================
 
 static void net_v14_copy_text(char *out, size_t cap, StrSlice text) {
     size_t len = (text.len < cap) ? text.len : cap - 1u;
@@ -65,7 +57,7 @@ ErrCode net_command_make_user_group_set(uint64_t group_id, bool is_delete, StrSl
     cmd.data.user_group_set.group_id = group_id;
     cmd.data.user_group_set.is_delete = is_delete;
     if (!is_delete) {
-        uint8_t *wire = malloc(member_count * 8u);  // count <= 256: no overflow.
+        uint8_t *wire = malloc(member_count * 8u);
         if (wire == NULL) {
             return ERR_OUT_OF_MEMORY;
         }
@@ -200,10 +192,6 @@ ErrCode net_command_make_device_link(uint64_t link_id, ProtoDeviceLinkStep step,
     return ERR_OK;
 }
 
-// ===========================================================================
-// Release
-// ===========================================================================
-
 void net_v14_command_release(NetCommand *cmd) {
     switch (cmd->type) {
     case NET_CMD_USER_GROUP_SET:
@@ -262,10 +250,6 @@ void net_v14_event_release(NetEvent *evt) {
     }
 }
 
-// ===========================================================================
-// Commands -> packets (network thread)
-// ===========================================================================
-
 void net_v14_command_to_packet(const NetCommand *cmd, Packet *p) {
     switch (cmd->type) {
     case NET_CMD_SET_PRESENCE:
@@ -320,15 +304,11 @@ void net_v14_command_to_packet(const NetCommand *cmd, Packet *p) {
     }
 }
 
-// ===========================================================================
-// Packets -> events (network thread)
-// ===========================================================================
-
 static ErrCode net_v14_on_user_group(const Packet *p, NetEvent *evt) {
     size_t count = proto_ids_count(p->data.user_group.member_ids);
     uint64_t *ids = NULL;
     if (count > 0) {
-        ids = malloc(count * sizeof(uint64_t));  // count <= PROTO_MAX_GROUP_MEMBERS.
+        ids = malloc(count * sizeof(uint64_t));
         if (ids == NULL) {
             return ERR_OUT_OF_MEMORY;
         }
@@ -371,8 +351,6 @@ static ErrCode net_v14_on_key_backup(const Packet *p, NetEvent *evt) {
     return ERR_OK;
 }
 
-// A new password revokes every session: keep the fresh token for
-// reconnects, exactly like a token issued in WELCOME.
 static void net_v14_on_password_changed(Transport *t, const Packet *p, NetEvent *evt) {
     memcpy(t->creds.token, p->data.change_password.token, sizeof(t->creds.token));
     t->creds.method = NET_AUTH_TOKEN;
@@ -387,7 +365,6 @@ ErrCode net_v14_on_packet(Transport *t, const Packet *p, NetEvent *evt) {
         net_v14_on_password_changed(t, p, evt);
         return ERR_OK;
     case PACKET_DELETE_ACCOUNT:
-        // The account is gone: never come back with its token.
         t->should_reconnect = false;
         crypto_wipe(t->creds.token, sizeof(t->creds.token));
         evt->type = NET_EVT_ACCOUNT_DELETED;
@@ -410,6 +387,6 @@ ErrCode net_v14_on_packet(Transport *t, const Packet *p, NetEvent *evt) {
         evt->data.device_link.data_len = p->data.device_link.data.len;
         return ERR_OK;
     default:
-        return ERR_MALFORMED_PACKET;  // Client-to-server types never decode here.
+        return ERR_MALFORMED_PACKET;
     }
 }

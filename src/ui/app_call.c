@@ -1,6 +1,3 @@
-// Voice & video call controller (Part 6). Bridges hub signaling, the real-time
-// CallEngine, hardware hot-plug events, and UI video textures.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -65,10 +62,6 @@ ErrCode app_call_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata) {
         c->frame_copy_buf = NULL;
         return err;
     }
-    // Part 22: devices are listed when a device picker opens (every one
-    // calls app_call_refresh_devices), not here: listing initializes SDL's
-    // audio and camera subsystems, which took 100-500 ms of every cold start.
-    // Calls open the system default devices until one is picked.
     return ERR_OK;
 }
 
@@ -88,10 +81,6 @@ void app_call_shutdown(AppState *state) {
     crypto_wipe(c->incoming_relay_token, sizeof(c->incoming_relay_token));
     c->state = CALL_STATE_IDLE;
 }
-
-// ===========================================================================
-// User actions
-// ===========================================================================
 
 void app_call_start(AppState *state, bool want_video) {
     AppCall *c = &state->call;
@@ -125,7 +114,7 @@ void app_call_start(AppState *state, bool want_video) {
     }
     c->state = CALL_STATE_OUTGOING;
     c->channel_id = ch->id;
-    c->peer_user_id = ch->dm_peer_id;  // 0 for named channel until someone accepts.
+    c->peer_user_id = ch->dm_peer_id;
     c->is_caller = true;
     c->want_video = want_video;
 
@@ -291,14 +280,9 @@ void app_call_select_camera(AppState *state, uint32_t index) {
     state->needs_redraw = true;
 }
 
-// ===========================================================================
-// Network signaling events
-// ===========================================================================
-
 static void app_call_on_ring(AppState *state, const NetEvent *evt) {
     AppCall *c = &state->call;
     if (evt->data.call_ring.caller_id == state->self_user_id) {
-        // Hub confirmation of our outgoing call with its call_id.
         if (c->state == CALL_STATE_OUTGOING) {
             c->call_id = evt->data.call_ring.call_id;
             c->incoming_relay_udp_port = evt->data.call_ring.relay_udp_port;
@@ -308,7 +292,6 @@ static void app_call_on_ring(AppState *state, const NetEvent *evt) {
         return;
     }
     if (c->state != CALL_STATE_IDLE) {
-        // Already busy on another call; decline politely.
         NetCommand cmd = {0};
         cmd.type = NET_CMD_CALL_HANGUP;
         cmd.data.call_hangup.call_id = evt->data.call_ring.call_id;
@@ -361,7 +344,7 @@ static void app_call_on_answered(AppState *state, const NetEvent *evt) {
     c->connected_at_ms = SDL_GetTicks();
     c->peer_has_video = evt->data.call_answered.want_video;
     c->snap = call_engine_snapshot(c->engine);
-    state->notice[0] = '\0';  // Clears the call-setup notice.
+    state->notice[0] = '\0';
     state->needs_redraw = true;
 }
 
@@ -420,10 +403,6 @@ void app_call_on_connection_change(AppState *state, bool is_online) {
         app_notice(state, "Call ended (disconnected from server).");
     }
 }
-
-// ===========================================================================
-// Per-frame drain, video texture upload & hot-plug events
-// ===========================================================================
 
 static void app_call_upload_video(AppState *state, bool is_local) {
     AppCall *c = &state->call;
@@ -489,7 +468,6 @@ void app_call_drain(AppState *state) {
     app_call_upload_video(state, true);
     app_call_upload_video(state, false);
 
-    // Sync mute / camera / speaking badge to peer over signaling when changed.
     if (c->call_id != 0 &&
         (next.is_muted != c->sent_muted || next.cam_enabled != c->sent_video ||
          next.is_local_speaking != c->sent_speaking)) {

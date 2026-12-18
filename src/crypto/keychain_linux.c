@@ -7,14 +7,6 @@
 
 #include "core/log.h"
 
-// Linux: the freedesktop Secret Service over D-Bus (GNOME Keyring, KWallet,
-// KeePassXC), through libsecret (Part 17). Items live in the default
-// collection, which the desktop unlocks with the login password.
-//
-// Minimal window managers and headless sessions often run no Secret Service.
-// keychain_is_available() then says no, once, with a warning, and the client
-// keeps sessions in memory only. There is deliberately no file fallback.
-
 #define KEYCHAIN_MIME "application/octet-stream"
 
 static const SecretSchema g_schema = {
@@ -28,13 +20,12 @@ static const SecretSchema g_schema = {
         },
 };
 
-static atomic_int g_available;  // 0 = not probed, 1 = yes, 2 = no.
+static atomic_int g_available;
 
 static bool account_is_valid(StrSlice account) {
     return account.ptr != NULL && account.len > 0 && account.len <= KEYCHAIN_MAX_ACCOUNT_BYTES;
 }
 
-// Attribute values are NUL-terminated strings; the account is a slice.
 static bool keychain_account_cstr(StrSlice account, char out[KEYCHAIN_MAX_ACCOUNT_BYTES + 1u]) {
     if (!account_is_valid(account) || memchr(account.ptr, '\0', account.len) != NULL) {
         return false;
@@ -73,8 +64,6 @@ ErrCode keychain_delete(const char *service, StrSlice account) {
         return ERR_UNAVAILABLE;
     }
     GError *error = NULL;
-    // Returns FALSE both for "nothing matched" and for errors: only the
-    // error tells them apart.
     (void)secret_password_clear_sync(&g_schema, NULL, &error, "service", service, "account", name, NULL);
     ErrCode err = (error == NULL) ? ERR_OK : ERR_IO;
     g_clear_error(&error);
@@ -92,13 +81,11 @@ ErrCode keychain_save(const char *service, StrSlice account, ByteSlice secret) {
     }
     char label[KEYCHAIN_MAX_ACCOUNT_BYTES + 64u];
     snprintf(label, sizeof(label), "Clack (%s) %s", service, name);
-    // SecretValue copies the bytes into libsecret's non-pageable memory.
     SecretValue *value = secret_value_new((const gchar *)secret.ptr, (gssize)secret.len, KEYCHAIN_MIME);
     if (value == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
     GError *error = NULL;
-    // Storing again with the same attributes replaces the item.
     gboolean ok = secret_password_store_binary_sync(&g_schema, SECRET_COLLECTION_DEFAULT, label, value, NULL,
                                                     &error, "service", service, "account", name, NULL);
     secret_value_unref(value);
@@ -131,11 +118,11 @@ ErrCode keychain_load(const char *service, StrSlice account, uint8_t *out, size_
     if (bytes == NULL || len == 0) {
         err = ERR_NOT_FOUND;
     } else if ((size_t)len > out_cap) {
-        err = ERR_BUFFER_TOO_SMALL;  // Never truncated.
+        err = ERR_BUFFER_TOO_SMALL;
     } else {
         memcpy(out, bytes, (size_t)len);
         *out_len = (size_t)len;
     }
-    secret_value_unref(value);  // Wipes its secure memory.
+    secret_value_unref(value);
     return err;
 }

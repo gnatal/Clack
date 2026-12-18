@@ -38,11 +38,6 @@ void mw_destroy(MessageWindow *window) {
     memset(window, 0, sizeof(*window));
 }
 
-// ---------------------------------------------------------------------------
-// Reaction pool (Part 22)
-// ---------------------------------------------------------------------------
-
-// Returns msg's block to the pool (no-op without one).
 static void mw_release_reactions(MessageWindow *window, ChatMessage *msg) {
     uint32_t block = msg->reaction_block;
     msg->reaction_block = 0;
@@ -51,18 +46,14 @@ static void mw_release_reactions(MessageWindow *window, ChatMessage *msg) {
         return;
     }
     void *items = window->reaction_free;
-    // Never more free entries than blocks handed out, which is <= MW_CAPACITY + 1.
     ErrCode err = grow_reserve(&items, &window->reaction_free_cap, window->reaction_free_count + 1u,
                                sizeof(uint32_t), MW_CAPACITY + 1u);
     window->reaction_free = items;
     if (err == ERR_OK) {
         window->reaction_free[window->reaction_free_count++] = block;
     }
-    // On failure the block is only leaked until the next mw_reset.
 }
 
-// A cleared block for msg (reusing a returned one first); false when the
-// pool cannot grow.
 static bool mw_acquire_reactions(MessageWindow *window, ChatMessage *msg) {
     uint32_t block = 0;
     if (window->reaction_free_count > 0) {
@@ -89,14 +80,13 @@ void mw_reset(MessageWindow *window, uint64_t channel_id) {
     arena_reset(&window->arenas[1]);
     window->active_arena = 0;
     window->count = 0;
-    window->reaction_block_used = 0;  // Every block is free again.
+    window->reaction_block_used = 0;
     window->reaction_free_count = 0;
     window->channel_id = channel_id;
     window->has_older = false;
     window->has_newer = false;
 }
 
-// Index of the first item with id >= `id`.
 static size_t mw_lower_bound(const MessageWindow *window, uint64_t id) {
     size_t lo = 0;
     size_t hi = window->count;
@@ -120,7 +110,6 @@ int64_t mw_find_nonce(const MessageWindow *window, uint64_t client_nonce) {
     if (window == NULL || client_nonce == 0) {
         return -1;
     }
-    // Pending entries live at the tail, so scanning backwards is O(1) typically.
     for (size_t i = window->count; i > 0; i--) {
         const ChatMessage *msg = &window->items[i - 1u];
         if (msg->client_nonce == client_nonce) {
@@ -141,8 +130,6 @@ uint64_t mw_first_id(const MessageWindow *window) {
 }
 
 uint64_t mw_last_id(const MessageWindow *window) {
-    // Walk back past any pending optimistic tail entries to find the last
-    // authoritative server id.
     for (size_t i = window->count; i > 0; i--) {
         if (!mw_id_is_pending(window->items[i - 1u].id)) {
             return window->items[i - 1u].id;
@@ -151,8 +138,6 @@ uint64_t mw_last_id(const MessageWindow *window) {
     return 0u;
 }
 
-// Drops MW_TRIM_CHUNK messages from one end. Survivors' arena slices are
-// compacted into the spare arena, then the old arena is reset in one O(1) call.
 static void mw_trim(MessageWindow *window, MwTrimSide side) {
     size_t drop = (window->count < MW_TRIM_CHUNK) ? window->count : MW_TRIM_CHUNK;
     size_t first = (side == MW_TRIM_OLDEST) ? drop : 0u;
@@ -166,7 +151,6 @@ static void mw_trim(MessageWindow *window, MwTrimSide side) {
     arena_reset(new_arena);
     for (size_t i = 0; i < keep; i++) {
         ChatMessage msg = window->items[first + i];
-        // Compact slices into new_arena (max_capacity guarantees fit).
         msg.author_slice = arena_push_str(new_arena, arena_slice_str(old_arena, msg.author_slice));
         msg.body_slice = arena_push_str(new_arena, arena_slice_str(old_arena, msg.body_slice));
         window->items[i] = msg;
@@ -192,7 +176,6 @@ static bool mw_is_out_of_range(const MessageWindow *window, uint64_t id) {
     return (is_older && window->has_older) || (is_newer && window->has_newer);
 }
 
-// A message is text, an attachment, both, or a deletion tombstone.
 static bool mw_input_is_valid(const ChatMessageInput *msg, bool require_id) {
     bool has_content = msg->body.len > 0 || msg->has_attachment || msg->is_deleted;
     bool id_ok = !require_id || (msg->id != 0 && !mw_id_is_pending(msg->id));
@@ -241,7 +224,7 @@ MwInsertResult mw_insert(MessageWindow *window, const ChatMessageInput *msg, MwT
     if (window->count >= MW_CAPACITY) {
         mw_trim(window, trim_side);
         if (mw_is_out_of_range(window, msg->id)) {
-            return MW_OUT_OF_RANGE;  // It fell into the part we just dropped.
+            return MW_OUT_OF_RANGE;
         }
     }
     Arena *arena = &window->arenas[window->active_arena];
@@ -391,13 +374,10 @@ bool mw_reconcile_ack(MessageWindow *window, uint64_t client_nonce, uint64_t mes
     }
     size_t pos = (size_t)idx;
     ChatMessage item = window->items[pos];
-    // Remove from old tail slot first.
     memmove(&window->items[pos], &window->items[pos + 1u],
             (window->count - pos - 1u) * sizeof(ChatMessage));
     window->count--;
 
-    // If the confirmed PACKET_MESSAGE already arrived, the duplicate pending
-    // placeholder is simply dropped.
     if (mw_find(window, message_id) >= 0) {
         mw_release_reactions(window, &item);
         return true;
@@ -409,7 +389,6 @@ bool mw_reconcile_ack(MessageWindow *window, uint64_t client_nonce, uint64_t mes
     item.height = 0.0f;
     item.height_width = 0.0f;
 
-    // Re-insert into sorted server-id order; arena slices stay valid in place.
     size_t dst = mw_lower_bound(window, message_id);
     memmove(&window->items[dst + 1u], &window->items[dst],
             (window->count - dst) * sizeof(ChatMessage));
@@ -451,7 +430,7 @@ void mw_clear_reactions(MessageWindow *window, uint64_t first_id, uint64_t last_
     for (size_t i = mw_lower_bound(window, first_id); i < window->count && window->items[i].id <= last_id; i++) {
         ChatMessage *msg = &window->items[i];
         if (msg->reaction_count > 0) {
-            msg->height = 0.0f;  // The reaction row disappears.
+            msg->height = 0.0f;
         }
         mw_release_reactions(window, msg);
     }

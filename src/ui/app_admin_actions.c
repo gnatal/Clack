@@ -1,6 +1,3 @@
-// Part 21: Admin Console requests. Each button becomes one PACKET_ADMIN;
-// the hub answers with ADMIN_RESULT (and list rows), handled in app_admin.c.
-
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,10 +5,6 @@
 
 #include "crypto/crypto.h"
 #include "ui/app_internal.h"
-
-// ===========================================================================
-// Sending
-// ===========================================================================
 
 static bool app_admin_online(AppState *state) {
     if (state->conn_status != CONN_STATUS_ONLINE) {
@@ -44,7 +37,6 @@ static void app_admin_simple(AppState *state, ProtoAdminOp op, uint64_t target, 
     app_admin_send(state, op, target, 0, value, str_make("", 0));
 }
 
-// A whole number from a field; false (with a message) when it is not one.
 static bool app_admin_field_u32(AppState *state, uint32_t slot, uint32_t max, bool allow_empty, uint32_t *out) {
     StrSlice text = input_edit_trimmed(&state->modal_inputs[slot]);
     *out = 0;
@@ -68,10 +60,6 @@ static bool app_admin_field_u32(AppState *state, uint32_t slot, uint32_t max, bo
     *out = (uint32_t)v;
     return true;
 }
-
-// ===========================================================================
-// Tabs
-// ===========================================================================
 
 static void app_admin_load_users(AppState *state, uint64_t after_id) {
     AppAdmin *admin = state->admin;
@@ -155,15 +143,15 @@ uint32_t app_admin_field_count(const AppState *state) {
         return 0;
     }
     if (state->modal == MODAL_REPORT) {
-        return 1;  // Note.
+        return 1;
     }
     switch (state->admin->tab) {
-    case ADMIN_TAB_USERS:      return 2;  // Search, quota MiB.
-    case ADMIN_TAB_CHANNELS:   return 3;  // Filter, manager name, retention days.
-    case ADMIN_TAB_EMOTES:     return 1;  // New name.
-    case ADMIN_TAB_STORAGE:    return 2;  // Retention days, default quota MiB.
-    case ADMIN_TAB_MODERATION: return 1;  // Note to the author (warn).
-    case ADMIN_TAB_COMPLIANCE: return 2;  // Two user group names.
+    case ADMIN_TAB_USERS:      return 2;
+    case ADMIN_TAB_CHANNELS:   return 3;
+    case ADMIN_TAB_EMOTES:     return 1;
+    case ADMIN_TAB_STORAGE:    return 2;
+    case ADMIN_TAB_MODERATION: return 1;
+    case ADMIN_TAB_COMPLIANCE: return 2;
     case ADMIN_TAB_INVITES:
     case ADMIN_TAB_AUDIT:
     case ADMIN_TAB_COUNT:      return 0;
@@ -177,13 +165,9 @@ void app_admin_submit(AppState *state) {
         return;
     }
     if (state->admin->tab == ADMIN_TAB_USERS) {
-        app_admin_load_users(state, 0);  // Enter in the search field.
+        app_admin_load_users(state, 0);
     }
 }
-
-// ===========================================================================
-// After a change
-// ===========================================================================
 
 static void app_admin_format_done(AppState *state, ProtoAdminOp op, const NetEvent *evt) {
     AppAdmin *admin = state->admin;
@@ -236,12 +220,7 @@ void app_admin_after_success(AppState *state, ProtoAdminOp op, const NetEvent *e
     default:
         break;
     }
-    // A refresh started above keeps the "Done." line until its answer.
 }
-
-// ===========================================================================
-// Buttons
-// ===========================================================================
 
 static void app_admin_user_action(AppState *state, AdminAction action, uint32_t param) {
     uint64_t user = state->admin->selected_user_id;
@@ -294,7 +273,7 @@ static void app_admin_channel_action(AppState *state, AdminAction action, uint32
     case ADM_ACT_CHANNEL_RETENTION: {
         uint32_t days = 0;
         if (app_admin_field_u32(state, 2, PROTO_MAX_RETENTION_DAYS, true, &days)) {
-            app_admin_simple(state, PROTO_ADMIN_SET_RETENTION, channel, days);  // Empty: follow workspace.
+            app_admin_simple(state, PROTO_ADMIN_SET_RETENTION, channel, days);
         }
         break;
     }
@@ -320,7 +299,7 @@ static void app_admin_emote_action(AppState *state, AdminAction action) {
 static void app_admin_storage_action(AppState *state, AdminAction action) {
     uint32_t value = 0;
     if (action == ADM_ACT_RETENTION_SAVE && app_admin_field_u32(state, 0, PROTO_MAX_RETENTION_DAYS, false, &value)) {
-        app_admin_simple(state, PROTO_ADMIN_SET_RETENTION, 0, value);  // 0: keep forever.
+        app_admin_simple(state, PROTO_ADMIN_SET_RETENTION, 0, value);
     } else if (action == ADM_ACT_DEFAULT_QUOTA && app_admin_field_u32(state, 1, 1024u * 1024u, false, &value)) {
         app_admin_simple(state, PROTO_ADMIN_SET_QUOTA, 0, value);
     } else if (action == ADM_ACT_RUN_GC) {

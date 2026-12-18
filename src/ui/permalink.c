@@ -23,7 +23,6 @@ bool permalink_has_scheme(StrSlice text) {
     return true;
 }
 
-// Parses one decimal id from text[*pos] up to the next '/' or the end.
 static bool permalink_take_id(StrSlice text, size_t *pos, uint64_t *out) {
     size_t start = *pos;
     uint64_t value = 0;
@@ -35,14 +34,14 @@ static bool permalink_take_id(StrSlice text, size_t *pos, uint64_t *out) {
         }
         uint64_t digit = (uint64_t)(c - '0');
         if (value > ((uint64_t)INT64_MAX - digit) / 10u) {
-            return false;  // Would not fit the hub's signed 64-bit ids.
+            return false;
         }
         value = value * 10u + digit;
         i++;
     }
     size_t digits = i - start;
     if (digits == 0 || value == 0 || text.ptr[start] == '0') {
-        return false;  // Empty, zero, or a leading zero (one spelling per id).
+        return false;
     }
     *pos = i;
     *out = value;
@@ -85,7 +84,6 @@ ErrCode permalink_parse(StrSlice uri, Permalink *out) {
     bool ok = permalink_take_fingerprint(uri, &pos, link.hub_fp_hex) && permalink_take_slash(uri, &pos) &&
               permalink_take_id(uri, &pos, &link.channel_id) && permalink_take_slash(uri, &pos) &&
               permalink_take_id(uri, &pos, &link.message_id);
-    // Nothing may follow the message id: no '/', '?', '#', or anything else.
     if (!ok || pos != uri.len) {
         return ERR_MALFORMED_PACKET;
     }
@@ -120,7 +118,6 @@ bool permalink_matches_hub(const Permalink *link, StrSlice display) {
     return memcmp(hex, link->hub_fp_hex, PERMALINK_FP_HEX_CHARS) == 0;
 }
 
-// Appends the decimal digits of a non-zero id (at most 19).
 static size_t permalink_put_id(char *out, uint64_t id) {
     char digits[PERMALINK_MAX_ID_DIGITS];
     size_t n = 0;

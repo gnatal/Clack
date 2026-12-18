@@ -1,6 +1,3 @@
-// Part 16: Lamport ids and the bounded big-endian codec shared by the
-// document CRDTs.
-
 #include "ui/crdt.h"
 
 #include <SDL3/SDL.h>
@@ -25,7 +22,6 @@ bool crdt_id_equal(CrdtId a, CrdtId b) {
 }
 
 uint64_t crdt_new_replica(void) {
-    // Not a secret: it only has to differ between concurrent writers.
     uint64_t id = 0;
     while (id == 0) {
         uint64_t hi = (uint64_t)SDL_rand_bits();
@@ -34,10 +30,6 @@ uint64_t crdt_new_replica(void) {
     }
     return id;
 }
-
-// ===========================================================================
-// Writer
-// ===========================================================================
 
 CrdtWriter crdt_writer(uint8_t *buf, size_t cap) {
     CrdtWriter w = {.buf = buf, .cap = cap, .len = 0, .is_ok = buf != NULL};
@@ -96,10 +88,6 @@ void crdt_put_text(CrdtWriter *w, StrSlice text) {
     crdt_put_u16(w, (uint16_t)text.len);
     crdt_put_bytes(w, (const uint8_t *)text.ptr, text.len);
 }
-
-// ===========================================================================
-// Reader
-// ===========================================================================
 
 CrdtReader crdt_reader(ByteSlice data) {
     CrdtReader r = {.data = data, .pos = 0, .is_ok = data.ptr != NULL};

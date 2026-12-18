@@ -16,7 +16,7 @@ bool dnd_quiet_hours_contain(uint16_t start_min, uint16_t end_min, int32_t minut
     if (start < end) {
         return minute_of_day >= start && minute_of_day < end;
     }
-    return minute_of_day >= start || minute_of_day < end;  // Spans midnight.
+    return minute_of_day >= start || minute_of_day < end;
 }
 
 bool dnd_is_active(const DndSchedule *dnd, int64_t now_wall_ms, int32_t local_minute_of_day) {
@@ -38,7 +38,7 @@ bool dnd_parse_time(StrSlice text, uint16_t *out_minute) {
     if (out_minute == NULL || text.ptr == NULL || (text.len != 4 && text.len != 5)) {
         return false;
     }
-    size_t colon = text.len - 3u;  // "H:MM" or "HH:MM".
+    size_t colon = text.len - 3u;
     if (text.ptr[colon] != ':') {
         return false;
     }
@@ -64,7 +64,6 @@ static char notify_lower(char c) {
 }
 
 static bool notify_is_word_char(char c) {
-    // Bytes >= 0x80 belong to multi-byte UTF-8 letters: treat them as word characters.
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || notify_is_digit(c) || c == '_' ||
            (unsigned char)c >= 0x80u;
 }
@@ -167,15 +166,12 @@ NotifyDecision notify_decide(const NotifyInput *in) {
         return out;
     }
     NotifyLevel level = notify_effective_level(in->level, in->is_dm);
-    // Personal: written to us, naming us, our group, or a word we watch.
-    // These still count (badge, Activity) through a mute and "Nothing";
-    // they still alert through a mute, but "Nothing" means no alerts at all.
     bool is_personal = in->is_dm || (in->mention_hits & (MENTION_HIT_DIRECT | MENTION_HIT_GROUP)) != 0 ||
                        in->is_keyword;
     bool is_broadcast = (in->mention_hits & MENTION_HIT_BROADCAST) != 0 && !in->is_muted &&
                         level != NOTIFY_LEVEL_NOTHING;
     out.counts_as_mention = is_personal || is_broadcast;
-    bool wants_alert = in->is_muted ? (is_personal && !in->is_dm)  // A muted DM stays quiet.
+    bool wants_alert = in->is_muted ? (is_personal && !in->is_dm)
                                     : (out.counts_as_mention || level == NOTIFY_LEVEL_ALL);
     if (level == NOTIFY_LEVEL_NOTHING) {
         wants_alert = false;
@@ -185,7 +181,6 @@ NotifyDecision notify_decide(const NotifyInput *in) {
     return out;
 }
 
-// Bytes in the UTF-8 sequence that starts with `lead` (input is valid UTF-8).
 static size_t notify_utf8_len(unsigned char lead) {
     if (lead < 0x80u) {
         return 1;
@@ -206,15 +201,13 @@ void notify_clean_banner_text(StrSlice in, char *out, size_t cap) {
     if (in.ptr == NULL || !utf8_is_valid(in.ptr, in.len)) {
         return;
     }
-    // Bidi controls (which can make a banner read differently from the
-    // message) and combining-mark floods go first, as in the chat view.
     char text[NOTIFY_CLEAN_SCRATCH_BYTES];
     size_t prefix = utf8_floor_boundary(in.ptr, in.len, sizeof(text));
     size_t text_len = unicode_sanitize(str_make(in.ptr, prefix), text, sizeof(text));
     size_t n = 0;
     size_t start = 0;
     if (text_len > 0 && text[0] == '-' && cap > 4) {
-        memcpy(out, "\xE2\x80\x90", 3);  // U+2010 HYPHEN
+        memcpy(out, "\xE2\x80\x90", 3);
         n = 3;
         start = 1;
     }
@@ -223,11 +216,11 @@ void notify_clean_banner_text(StrSlice in, char *out, size_t cap) {
         const unsigned char *p = (const unsigned char *)&text[i];
         size_t len = notify_utf8_len(p[0]);
         bool is_c0 = len == 1 && (p[0] < 0x20u || p[0] == 0x7Fu);
-        bool is_c1 = len == 2 && p[0] == 0xC2u && p[1] <= 0x9Fu;  // U+0080..U+009F
+        bool is_c1 = len == 2 && p[0] == 0xC2u && p[1] <= 0x9Fu;
         if (len == 1 && (p[0] == '\n' || p[0] == '\t')) {
             out[n++] = ' ';
         } else if (!is_c0 && !is_c1) {
-            memcpy(&out[n], p, len);  // Fits: limit - start <= cap - 1 - (prefix bytes).
+            memcpy(&out[n], p, len);
             n += len;
         }
         i += len;

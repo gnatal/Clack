@@ -1,4 +1,3 @@
-// Part 22: the app side of the signed auto-updater and of UI languages.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,13 +6,7 @@
 #include "ui/app.h"
 #include "ui/app_internal.h"
 
-// One automatic check a day for the whole process, however many
-// workspaces have update checks on (main thread only).
 static uint64_t g_last_auto_check_ms;
-
-// ===========================================================================
-// Languages
-// ===========================================================================
 
 static bool polish_try_locales_dir(AppPolish *p, const char *dir) {
     char probe[UPDATER_PATH_MAX];
@@ -25,9 +18,8 @@ static bool polish_try_locales_dir(AppPolish *p, const char *dir) {
     return true;
 }
 
-// Installed layouts first; the source tree last, for development builds.
 static void polish_find_locales_dir(AppPolish *p) {
-    const char *base = SDL_GetBasePath();  // Ends with a separator.
+    const char *base = SDL_GetBasePath();
     if (base != NULL) {
         static const char *const SUFFIXES[] = {"locales/", "../Resources/locales/", "../share/clack/locales/"};
         for (size_t i = 0; i < sizeof(SUFFIXES) / sizeof(SUFFIXES[0]); i++) {
@@ -52,7 +44,7 @@ static ErrCode polish_load_catalog(const AppPolish *p, const char *tag, I18nCata
         return ERR_NOT_FOUND;
     }
     if (info.size == 0 || info.size > I18N_MAX_FILE_BYTES) {
-        return ERR_TOO_LARGE;  // Checked before reading it into memory.
+        return ERR_TOO_LARGE;
     }
     size_t len = 0;
     void *data = SDL_LoadFile(path, &len);
@@ -64,7 +56,6 @@ static ErrCode polish_load_catalog(const AppPolish *p, const char *tag, I18nCata
     return err;
 }
 
-// Fills p->locales from the folder's *.json (en.json is the msgid list).
 static void polish_scan_locales(AppPolish *p) {
     int count = 0;
     char **names = (p->locales_dir[0] != '\0') ? SDL_GlobDirectory(p->locales_dir, "*.json", 0, &count) : NULL;
@@ -89,7 +80,6 @@ static void polish_scan_locales(AppPolish *p) {
     SDL_free(names);
 }
 
-// "pt-BR" from SDL's preferred locales, falling back to "pt".
 static const PolishLocale *polish_system_locale(const AppPolish *p) {
     int count = 0;
     SDL_Locale **prefs = SDL_GetPreferredLocales(&count);
@@ -124,15 +114,11 @@ static void polish_apply_language(AppState *state) {
     if (strcmp(tag, "en") != 0 && polish_load_catalog(p, tag, &cat) != ERR_OK) {
         LOG_WARN("language %s unavailable; using English", tag);
     }
-    i18n_set_active(cat);  // NULL = English.
+    i18n_set_active(cat);
     mw_invalidate_heights(&state->window);
     mw_invalidate_heights(&state->thread.window);
     state->needs_redraw = true;
 }
-
-// ===========================================================================
-// Updates
-// ===========================================================================
 
 static void polish_start_check(AppState *state) {
     AppPolish *p = state->polish;
@@ -209,18 +195,12 @@ static void polish_open_installer(AppPolish *p) {
     if (p->update_stage != POLISH_UPDATE_READY || p->installer_path[0] == '\0') {
         return;
     }
-    // The OS opens it and checks the publisher signature again
-    // (Gatekeeper / SmartScreen); Clack never executes it directly.
     char url[UPDATER_PATH_MAX + 16u];
     int n = snprintf(url, sizeof(url), "file://%s", p->installer_path);
     if (n > 0 && (size_t)n < sizeof(url) && !SDL_OpenURL(url)) {
         LOG_WARN("could not open the installer: %s", SDL_GetError());
     }
 }
-
-// ===========================================================================
-// Lifecycle and actions
-// ===========================================================================
 
 ErrCode app_polish_init(AppState *state) {
     state->polish = calloc(1, sizeof(AppPolish));

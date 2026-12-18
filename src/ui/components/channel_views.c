@@ -10,11 +10,7 @@
 #include "ui/theme.h"
 #include "ui/view.h"
 
-#define CV_LIST_MAX_SHOWN 200u  // Rows drawn per frame (the rest scroll past a filter).
-
-// ===========================================================================
-// Small building blocks
-// ===========================================================================
+#define CV_LIST_MAX_SHOWN 200u
 
 static void cv_text(StrSlice text, uint16_t font, Clay_Color color) {
     CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({
@@ -82,12 +78,7 @@ static void cv_result(const AppState *state) {
     }
 }
 
-// A horizontal row of controls.
 #define CV_ROW CLAY({.layout = {.childGap = 6, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}})
-
-// ===========================================================================
-// Browser
-// ===========================================================================
 
 static bool cv_matches(const char *haystack, StrSlice needle) {
     size_t len = strlen(haystack);
@@ -123,10 +114,10 @@ static void cv_browser_row(const AppState *state, uint32_t index, Arena *frame) 
 
 static bool cv_browser_after(BrowserSort sort, const AppDirEntry *a, const AppDirEntry *b) {
     if (sort == BROWSE_SORT_MEMBERS && a->member_count != b->member_count) {
-        return a->member_count < b->member_count;  // Most members first.
+        return a->member_count < b->member_count;
     }
     if (sort == BROWSE_SORT_NEWEST && a->id != b->id) {
-        return a->id < b->id;  // Highest (newest) id first.
+        return a->id < b->id;
     }
     return strcmp(a->name, b->name) > 0;
 }
@@ -171,10 +162,6 @@ static void cv_browser(const AppState *state, Arena *frame) {
     }
     cv_result(state);
 }
-
-// ===========================================================================
-// Details
-// ===========================================================================
 
 static void cv_details_sections(const AppState *state, const DirChannel *channel, Arena *frame) {
     const SidebarLayout *layout = &state->chan->layout;
@@ -244,10 +231,6 @@ static void cv_details(const AppState *state, Arena *frame) {
     cv_result(state);
 }
 
-// ===========================================================================
-// Group DMs, conversion, guests
-// ===========================================================================
-
 static void cv_new_group_dm(const AppState *state, Arena *frame) {
     cv_small(str_from_cstr("Start a conversation with 2 to 8 people. Its members stay fixed; convert it to a "
                            "private channel to add more."),
@@ -299,10 +282,6 @@ static void cv_guest_invite(const AppState *state, Arena *frame) {
     cv_result(state);
 }
 
-// ===========================================================================
-// Sidebar sections
-// ===========================================================================
-
 static void cv_sections(const AppState *state, Arena *frame) {
     const SidebarLayout *layout = &state->chan->layout;
     CV_ROW {
@@ -329,10 +308,6 @@ static void cv_sections(const AppState *state, Arena *frame) {
     cv_small(str_from_cstr("Your layout is end-to-end encrypted and synced to your other devices."), THEME_TEXT_DIM);
     cv_result(state);
 }
-
-// ===========================================================================
-// Bookmarks bar
-// ===========================================================================
 
 static void cv_bookmark_add(const AppState *state, Arena *frame) {
     cv_field(state, 0, "Title", "Design spec", frame);
@@ -412,10 +387,6 @@ void channel_header_part16_buttons(const AppState *state, const DirChannel *chan
     }
 }
 
-// ===========================================================================
-// Documents
-// ===========================================================================
-
 static void cv_docs(const AppState *state, Arena *frame) {
     const AppDocState *docs = &state->chan->docs;
     if (!app_active_is_archived(state)) {
@@ -467,10 +438,6 @@ static void cv_canvas(const AppState *state, Arena *frame) {
     cv_field(state, 0, NULL, "Write here...", frame);
     cv_result(state);
 }
-
-// ===========================================================================
-// Lists
-// ===========================================================================
 
 static const char *cv_column_type_label(ListColumnType type) {
     switch (type) {
@@ -647,10 +614,6 @@ static void cv_list_comments(const AppState *state, Arena *frame) {
     cv_result(state);
 }
 
-// ===========================================================================
-// Dispatch
-// ===========================================================================
-
 static void cv_body(const AppState *state, Arena *frame) {
     switch (state->chan->view) {
     case CHV_BROWSER:       cv_browser(state, frame); break;
@@ -674,7 +637,6 @@ void channel_modal_body(const AppState *state, Arena *frame) {
     if (state->chan == NULL) {
         return;
     }
-    // Long views (lists, browser) scroll inside the dialog.
     CLAY({.id = CLAY_ID("ChannelModalScroll"),
           .layout = {.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_FIT(0, 520)},
                      .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 8},

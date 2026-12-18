@@ -5,7 +5,6 @@ size_t unread_divider_index(const MessageWindow *window, uint64_t watermark, uin
         return UNREAD_NO_DIVIDER;
     }
     uint64_t first_id = mw_first_id(window);
-    // The first unread message was not loaded: a divider here would lie.
     if (window->has_older && first_id != 0 && watermark + 1u < first_id) {
         return UNREAD_NO_DIVIDER;
     }
@@ -29,7 +28,6 @@ size_t unread_next_channel(const uint32_t *unread_counts, size_t count, size_t c
     if (unread_counts == NULL || count == 0) {
         return SIZE_MAX;
     }
-    // Start just past the open channel; with none open, at the near end.
     size_t start = (current < count) ? current : (is_forward ? count - 1u : 0u);
     for (size_t step = 1; step <= count; step++) {
         size_t i = is_forward ? (start + step) % count : (start + count - (step % count)) % count;

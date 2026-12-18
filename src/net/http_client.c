@@ -46,10 +46,6 @@ static bool http_wait_fd(int fd, short events, uint64_t deadline_ms) {
     return plat_poll(&pfd, 1, rem) > 0;
 }
 
-// ---------------------------------------------------------------------------
-// Connect
-// ---------------------------------------------------------------------------
-
 static int http_try_connect(const struct addrinfo *ai, uint64_t deadline_ms) {
     int s = plat_socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
     if (s < 0) {
@@ -69,8 +65,6 @@ static int http_try_connect(const struct addrinfo *ai, uint64_t deadline_ms) {
     return -1;
 }
 
-// Connects straight to a checked sockaddr, never re-resolving the name, so
-// DNS rebinding cannot swap in a private address after the check.
 static ErrCode http_connect(const UnfurlParsedUrl *url, bool allow_private, uint64_t deadline_ms, int *out_fd) {
     char port_str[16];
     snprintf(port_str, sizeof(port_str), "%u", (unsigned)url->port);
@@ -194,12 +188,7 @@ void http_conn_close(HttpConn **conn) {
     *conn = NULL;
 }
 
-// ---------------------------------------------------------------------------
-// I/O
-// ---------------------------------------------------------------------------
-
 #ifdef CLACK_HAVE_OPENSSL
-// 1: retry after waiting, 0: deadline passed, -1: hard error.
 static int http_ssl_retry(HttpConn *c, int rc, uint64_t deadline_ms) {
     int ssl_err = SSL_get_error(c->ssl, rc);
     if (ssl_err == SSL_ERROR_WANT_READ) {
@@ -209,7 +198,7 @@ static int http_ssl_retry(HttpConn *c, int rc, uint64_t deadline_ms) {
         return http_wait_fd(c->fd, POLLOUT, deadline_ms) ? 1 : 0;
     }
     if (ssl_err == SSL_ERROR_ZERO_RETURN) {
-        return -2;  // Clean TLS close.
+        return -2;
     }
     return -1;
 }
@@ -283,10 +272,6 @@ long http_conn_read(HttpConn *c, char *buf, size_t cap, uint64_t deadline_ms) {
         return -1;
     }
 }
-
-// ---------------------------------------------------------------------------
-// Headers
-// ---------------------------------------------------------------------------
 
 static bool http_ci_prefix(const char *s, size_t len, const char *lit) {
     size_t lit_len = strlen(lit);
@@ -363,14 +348,10 @@ int http_parse_status(StrSlice headers) {
     return code;
 }
 
-// ---------------------------------------------------------------------------
-// GET
-// ---------------------------------------------------------------------------
-
 typedef struct {
-    char *head;          // HTTP_MAX_HEADER_BYTES + 1.
+    char *head;
     size_t head_len;
-    size_t header_end;   // Offset just past "\r\n\r\n".
+    size_t header_end;
     char redirect[UNFURL_MAX_URL_BYTES];
 } HttpResponse;
 
@@ -391,7 +372,6 @@ static ErrCode http_send_get(HttpConn *conn, const UnfurlParsedUrl *url, const H
     return http_conn_write_all(conn, req, (size_t)req_len, deadline_ms);
 }
 
-// Reads until the blank line. Bytes past it stay in resp->head.
 static ErrCode http_read_head(HttpConn *conn, HttpResponse *resp, uint64_t deadline_ms) {
     while (resp->head_len < HTTP_MAX_HEADER_BYTES) {
         long n = http_conn_read(conn, &resp->head[resp->head_len], HTTP_MAX_HEADER_BYTES - resp->head_len,
@@ -422,7 +402,6 @@ static ErrCode http_take_redirect(const UnfurlParsedUrl *url, StrSlice headers, 
     } else {
         written = snprintf(resp->redirect, sizeof(resp->redirect), "%s", loc);
     }
-    // Never follow a cut-short URL: it would point somewhere else.
     if (written < 0 || (size_t)written >= sizeof(resp->redirect)) {
         resp->redirect[0] = '\0';
         return ERR_IO;
@@ -472,7 +451,6 @@ static ErrCode http_stream_body(HttpConn *conn, HttpResponse *resp, const HttpGe
     return err;
 }
 
-// One request. On a redirect, resp->redirect is set and nothing reaches sink.
 static ErrCode http_get_once(const UnfurlParsedUrl *url, const HttpGetOptions *opts, HttpSinkFn sink,
                              void *sink_ctx, uint64_t deadline_ms, HttpResponse *resp) {
     HttpConn *conn = NULL;

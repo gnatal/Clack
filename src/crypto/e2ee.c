@@ -38,10 +38,6 @@ static const uint8_t E2EE_SAFETY_DOMAIN[] = "clack-safety-number-v1";
 _Static_assert(sizeof(E2EE_AAD_DOMAIN) - 1u + 32u == E2EE_AAD_BYTES, "aad byte size");
 _Static_assert(sizeof(E2EE_AAD_V2_DOMAIN) - 1u + 41u == E2EE_AAD_V2_BYTES, "aad v2 byte size");
 
-// ===========================================================================
-// Helpers
-// ===========================================================================
-
 static bool is_all_zero(const uint8_t *buf, size_t len) {
     uint8_t acc = 0;
     for (size_t i = 0; i < len; i++) {
@@ -74,10 +70,6 @@ static void kdf_cost_params(E2eeKdfCost cost, uint64_t *out_ops, size_t *out_mem
     *out_ops = crypto_pwhash_OPSLIMIT_INTERACTIVE;
     *out_mem = crypto_pwhash_MEMLIMIT_INTERACTIVE;
 }
-
-// ===========================================================================
-// Device Identity & Argon2id At-Rest Sealing
-// ===========================================================================
 
 ErrCode e2ee_identity_generate(E2eeIdentity *out_id) {
     if (out_id == NULL) {
@@ -251,18 +243,12 @@ cleanup:
     return err;
 }
 
-// ===========================================================================
-// Key Exchange & Safety Numbers
-// ===========================================================================
-
 ErrCode e2ee_x25519_shared_secret(const uint8_t my_sk[E2EE_X25519_SK_BYTES],
                                   const uint8_t peer_pk[E2EE_X25519_PK_BYTES],
                                   uint8_t out_shared[E2EE_KEY_BYTES]) {
     if (my_sk == NULL || peer_pk == NULL || out_shared == NULL) {
         return ERR_INVALID_ARG;
     }
-    // crypto_scalarmult_curve25519 returns -1 if the resulting shared secret
-    // is all zeros (low-order / contributory-free peer point).
     if (crypto_scalarmult_curve25519(out_shared, my_sk, peer_pk) != 0) {
         sodium_memzero(out_shared, E2EE_KEY_BYTES);
         return ERR_CRYPTO;
@@ -286,8 +272,6 @@ ErrCode e2ee_derive_dm_key(const E2eeIdentity *self_id, uint64_t self_user_id,
         return err;
     }
 
-    // Order the two participants canonically by (user_id, ed25519_pk) so Alice
-    // and Bob always hash the exact same transcript.
     bool self_first = (self_user_id < peer_user_id) ||
                       (self_user_id == peer_user_id &&
                        memcmp(self_id->pub.ed25519_pk, peer_bundle->ed25519_pk,
@@ -344,7 +328,6 @@ void e2ee_safety_number(uint64_t user_a, const uint8_t ed25519_a[E2EE_ED25519_PK
     crypto_generichash_update(&st, hi_pk, E2EE_ED25519_PK_BYTES);
     crypto_generichash_final(&st, digest, sizeof(digest));
 
-    // 12 groups of 5 decimal digits (each derived from 5 bytes -> 40 bits mod 100000).
     size_t pos = 0;
     for (size_t g = 0; g < 12u; g++) {
         uint64_t val = 0;
@@ -377,10 +360,6 @@ void e2ee_key_fingerprint(const uint8_t ed25519_pk[E2EE_ED25519_PK_BYTES],
     }
     out[pos] = '\0';
 }
-
-// ===========================================================================
-// Raw XChaCha20-Poly1305 AEAD & AAD Binding
-// ===========================================================================
 
 void e2ee_aad_build(uint64_t channel_id, uint64_t sender_id, uint64_t message_id,
                     int64_t timestamp_ms, uint8_t out_aad[E2EE_AAD_BYTES]) {
@@ -450,10 +429,6 @@ ErrCode e2ee_aead_open(const uint8_t key[E2EE_KEY_BYTES], const uint8_t nonce[E2
     *out_len = (size_t)pt_len;
     return ERR_OK;
 }
-
-// ===========================================================================
-// Inner DM Plaintext Payload Serialization
-// ===========================================================================
 
 static bool e2ee_msg_kind_is_valid(uint8_t raw) {
     return raw == (uint8_t)E2EE_MSG_POST || raw == (uint8_t)E2EE_MSG_EDIT ||
@@ -807,10 +782,6 @@ ErrCode e2ee_dm_payload_decode(ByteSlice data, E2eeDmPayload *out_payload) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// 1:1 DM Envelope (XChaCha20-Poly1305 + Ed25519 Authenticity)
-// ===========================================================================
-
 static void dm_sig_hash(const uint8_t aad[E2EE_AAD_BYTES], const uint8_t nonce[E2EE_NONCE_BYTES],
                         ByteSlice ciphertext, uint8_t out_digest[64]) {
     crypto_generichash_state st;
@@ -839,7 +810,6 @@ ErrCode e2ee_dm_seal(const E2eeIdentity *sender_keys, const uint8_t dm_key[E2EE_
     uint8_t aad[E2EE_AAD_BYTES];
     e2ee_aad_build(channel_id, sender_id, sender_msg_id, sender_ts_ms, aad);
 
-    // 192-bit random nonce from OS CSPRNG: eliminates nonce-reuse risk.
     uint8_t nonce[E2EE_NONCE_BYTES];
     randombytes_buf(nonce, sizeof(nonce));
 
@@ -857,7 +827,6 @@ ErrCode e2ee_dm_seal(const E2eeIdentity *sender_keys, const uint8_t dm_key[E2EE_
     clack_write_u64_le(out + 10u, (uint64_t)sender_ts_ms);
     memcpy(out + 18u, nonce, E2EE_NONCE_BYTES);
 
-    // Authenticate (AAD || nonce || ciphertext) with sender's Ed25519 identity key.
     uint8_t sig_digest[64];
     dm_sig_hash(aad, nonce, bytes_make(ct_dst, ct_len), sig_digest);
     crypto_sign_detached(out + 42u, NULL, sig_digest, sizeof(sig_digest), sender_keys->ed25519_sk);
@@ -893,7 +862,6 @@ ErrCode e2ee_dm_open(const E2eePublicBundle *sender_bundle, const uint8_t dm_key
     uint8_t aad[E2EE_AAD_BYTES];
     e2ee_aad_build(channel_id, sender_id, sender_msg_id, sender_ts_ms, aad);
 
-    // 1. Verify Ed25519 sender signature BEFORE decrypting.
     uint8_t sig_digest[64];
     dm_sig_hash(aad, nonce, ciphertext, sig_digest);
     if (crypto_sign_verify_detached(sig, sig_digest, sizeof(sig_digest),
@@ -901,7 +869,6 @@ ErrCode e2ee_dm_open(const E2eePublicBundle *sender_bundle, const uint8_t dm_key
         return ERR_CRYPTO;
     }
 
-    // 2. Decrypt and authenticate XChaCha20-Poly1305 AEAD bound to AAD.
     ErrCode err = e2ee_aead_open(dm_key, nonce, bytes_make(aad, sizeof(aad)), ciphertext,
                                  out_plain, out_cap, out_len);
     if (err != ERR_OK) {
@@ -1053,10 +1020,6 @@ bool e2ee_replay_check(E2eeReplayWindow *win, uint64_t sender_msg_id) {
     return true;
 }
 
-// ===========================================================================
-// Client-Side Encrypted File Attachments (Streaming XChaCha20-Poly1305)
-// ===========================================================================
-
 size_t e2ee_file_encrypted_size(size_t plain_len) {
     if (plain_len == 0 || plain_len > ATTACH_MAX_BYTES) {
         return 0;
@@ -1161,17 +1124,12 @@ ErrCode e2ee_file_decrypt(ByteSlice cipher, const uint8_t key[E2EE_KEY_BYTES],
         }
     }
     sodium_memzero(&st, sizeof(st));
-    // Reject truncated streams or trailing unauthenticated bytes after TAG_FINAL.
     if (!saw_final || in_pos != cipher.len) {
         return ERR_CRYPTO;
     }
     *out_len = out_pos;
     return ERR_OK;
 }
-
-// ===========================================================================
-// Encrypted Personal Sync (Part 14B: Later bookmarks & Reminders)
-// ===========================================================================
 
 #define E2EE_PERSONAL_VERSION  1u
 #define E2EE_PERSONAL_AAD_BYTES (22u + 8u + 8u)

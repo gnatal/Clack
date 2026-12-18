@@ -3,10 +3,6 @@
 #include <stdbool.h>
 #include <string.h>
 
-// ===========================================================================
-// Helpers (ASCII classification, case-insensitive comparison)
-// ===========================================================================
-
 static char hl_lower(char c) {
     return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
 }
@@ -75,10 +71,6 @@ static bool hl_push(SyntaxToken *out, size_t cap, size_t *count, size_t start, s
     (*count)++;
     return true;
 }
-
-// ===========================================================================
-// Language identification & color mapping
-// ===========================================================================
 
 SyntaxLang syntax_hl_lang_from_tag(StrSlice tag) {
     if (tag.len == 0) {
@@ -165,10 +157,6 @@ Clay_Color syntax_hl_color(SyntaxTokenKind kind, const UiTheme *theme) {
     return theme->text;
 }
 
-// ===========================================================================
-// Keyword / type tables
-// ===========================================================================
-
 static const char *const KW_C[] = {
     "auto", "break", "case", "const", "continue", "default", "do", "else", "enum", "extern",
     "for", "goto", "if", "inline", "register", "restrict", "return", "sizeof", "static", "struct",
@@ -245,10 +233,6 @@ static const char *const TY_SQL[] = {
     "INTEGER", "INT", "BIGINT", "TEXT", "VARCHAR", "BLOB", "REAL", "FLOAT", "DOUBLE",
     "NUMERIC", "BOOLEAN", "DATE", "TIMESTAMP", NULL,
 };
-
-// ===========================================================================
-// Specialized tokenizers (DIFF, JSON, HTML, CSS)
-// ===========================================================================
 
 static size_t hl_scan_line_end(StrSlice code, size_t pos) {
     while (pos < code.len && code.ptr[pos] != '\n') {
@@ -333,7 +317,6 @@ static size_t hl_scan_number(StrSlice code, size_t pos) {
             }
         }
     }
-    // Optional integer/float suffixes (u, ll, f, etc.)
     while (i < code.len && (code.ptr[i] == 'u' || code.ptr[i] == 'U' ||
                             code.ptr[i] == 'l' || code.ptr[i] == 'L' ||
                             code.ptr[i] == 'f' || code.ptr[i] == 'F')) {
@@ -353,7 +336,6 @@ static size_t hl_tokenize_json(StrSlice code, SyntaxToken *out, size_t cap) {
             pos = end;
         } else if (c == '"') {
             size_t end = hl_scan_quoted(code, pos, '"');
-            // Peek ahead for ':' to distinguish object keys from string values.
             size_t peek = end;
             while (peek < code.len && (code.ptr[peek] == ' ' || code.ptr[peek] == '\t')) {
                 peek++;
@@ -494,10 +476,6 @@ static size_t hl_tokenize_css(StrSlice code, SyntaxToken *out, size_t cap) {
     return count;
 }
 
-// ===========================================================================
-// General C-like / Python / Shell / SQL tokenizer
-// ===========================================================================
-
 static SyntaxTokenKind hl_classify_word(SyntaxLang lang, StrSlice word, bool next_is_paren) {
     const char *const *kws = NULL;
     const char *const *tys = NULL;
@@ -522,7 +500,6 @@ static SyntaxTokenKind hl_classify_word(SyntaxLang lang, StrSlice word, bool nex
     if (next_is_paren) {
         return SYNTAX_TOK_FUNCTION;
     }
-    // PascalCase identifiers are conventionally types in C/JS/TS/Rust/Go/Py.
     if (lang != SYNTAX_LANG_SH && lang != SYNTAX_LANG_SQL &&
         word.len >= 2u && word.ptr[0] >= 'A' && word.ptr[0] <= 'Z') {
         bool has_lower = false;
@@ -555,7 +532,6 @@ static size_t hl_tokenize_code(SyntaxLang lang, StrSlice code, SyntaxToken *out,
     size_t pos = 0;
     while (pos < code.len) {
         char c = code.ptr[pos];
-        // Line comments
         if ((has_slash_comment && c == '/' && pos + 1u < code.len && code.ptr[pos + 1u] == '/') ||
             (has_hash_comment && c == '#') ||
             (has_dash_comment && c == '-' && pos + 1u < code.len && code.ptr[pos + 1u] == '-')) {
@@ -564,7 +540,6 @@ static size_t hl_tokenize_code(SyntaxLang lang, StrSlice code, SyntaxToken *out,
             pos = end;
             continue;
         }
-        // Block comments /* ... */
         if ((has_slash_comment || lang == SYNTAX_LANG_SQL) &&
             c == '/' && pos + 1u < code.len && code.ptr[pos + 1u] == '*') {
             size_t end = pos + 2u;
@@ -577,7 +552,6 @@ static size_t hl_tokenize_code(SyntaxLang lang, StrSlice code, SyntaxToken *out,
             pos = end;
             continue;
         }
-        // C preprocessor directives (#include, #define, ...)
         if (lang == SYNTAX_LANG_C && c == '#') {
             size_t end = pos + 1u;
             while (end < code.len && hl_is_alnum(code.ptr[end])) { end++; }
@@ -585,7 +559,6 @@ static size_t hl_tokenize_code(SyntaxLang lang, StrSlice code, SyntaxToken *out,
             pos = end;
             continue;
         }
-        // Shell variables ($VAR, ${VAR})
         if (lang == SYNTAX_LANG_SH && c == '$') {
             size_t end = pos + 1u;
             if (end < code.len && code.ptr[end] == '{') {
@@ -598,21 +571,18 @@ static size_t hl_tokenize_code(SyntaxLang lang, StrSlice code, SyntaxToken *out,
             pos = end;
             continue;
         }
-        // Strings
         if (c == '"' || c == '\'' || (has_backtick_str && c == '`')) {
             size_t end = hl_scan_quoted(code, pos, c);
             if (!hl_push(out, cap, &count, pos, end - pos, SYNTAX_TOK_STRING)) { break; }
             pos = end;
             continue;
         }
-        // Numbers
         if (hl_is_digit(c)) {
             size_t end = hl_scan_number(code, pos);
             if (!hl_push(out, cap, &count, pos, end - pos, SYNTAX_TOK_NUMBER)) { break; }
             pos = end;
             continue;
         }
-        // Identifiers / keywords / types / functions
         if (hl_is_alpha(c)) {
             size_t end = pos + 1u;
             while (end < code.len && hl_is_alnum(code.ptr[end])) { end++; }
@@ -623,13 +593,11 @@ static size_t hl_tokenize_code(SyntaxLang lang, StrSlice code, SyntaxToken *out,
             pos = end;
             continue;
         }
-        // Operators & punctuation
         if (hl_is_operator_char(c)) {
             if (!hl_push(out, cap, &count, pos, 1u, SYNTAX_TOK_OPERATOR)) { break; }
             pos++;
             continue;
         }
-        // Whitespace / UTF-8 / other
         if (!hl_push(out, cap, &count, pos, 1u, SYNTAX_TOK_PLAIN)) { break; }
         pos++;
     }

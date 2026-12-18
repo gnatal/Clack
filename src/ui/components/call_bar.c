@@ -24,8 +24,6 @@ static void call_pill(StrSlice label, Clay_Color bg, Clay_Color fg) {
     }
 }
 
-// Bare icon action with hover highlight & tooltip (AGENTS.md: icons over buttons).
-// Danger tint is used for Hang Up / Leave / active Recording without a filled button.
 static void call_action_icon(const char *id, UiIconKind icon, const char *label,
                              const char *tooltip, bool is_active, bool is_danger, Arena *frame) {
     Clay_ElementId eid = Clay_GetElementId(clay_str(str_from_cstr(id)));
@@ -227,7 +225,6 @@ static void call_panel_active(const AppState *state, Arena *frame) {
         .backgroundColor = THEME_SIDEBAR,
         .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
     }) {
-        // Video / participant grid (remote + local preview / screen share).
         CLAY({
             .layout = {
                 .sizing = {.width = CLAY_SIZING_GROW(0)},
@@ -245,7 +242,6 @@ static void call_panel_active(const AppState *state, Arena *frame) {
                             local_tex, snap->is_local_speaking, snap->is_muted, frame);
         }
 
-        // Status & unmistakable hardware indicators + bare icon controls bar.
         CLAY({
             .layout = {
                 .sizing = {.width = CLAY_SIZING_GROW(0)},
@@ -315,7 +311,6 @@ static void huddle_panel_active(const AppState *state, Arena *frame) {
         .backgroundColor = THEME_SIDEBAR,
         .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
     }) {
-        // Mandatory recording banner whenever any participant is recording.
         if (h->any_recording) {
             CLAY({
                 .layout = {
@@ -338,7 +333,6 @@ static void huddle_panel_active(const AppState *state, Arena *frame) {
             }
         }
 
-        // Participant tiles grid.
         CLAY({
             .layout = {
                 .sizing = {.width = CLAY_SIZING_GROW(0)},
@@ -363,7 +357,6 @@ static void huddle_panel_active(const AppState *state, Arena *frame) {
             }
         }
 
-        // Screen share indicator + live annotation clear icon.
         if (h->sharing_user_id != 0) {
             CLAY({
                 .layout = {
@@ -382,7 +375,6 @@ static void huddle_panel_active(const AppState *state, Arena *frame) {
             }
         }
 
-        // On-device live captions rolling bar (opt-in, zero cloud).
         if (h->captions.enabled) {
             CLAY({
                 .layout = {
@@ -417,7 +409,6 @@ static void huddle_panel_active(const AppState *state, Arena *frame) {
             }
         }
 
-        // Huddle status + bare icon controls bar.
         CLAY({
             .layout = {
                 .sizing = {.width = CLAY_SIZING_GROW(0)},

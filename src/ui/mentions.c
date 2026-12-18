@@ -9,8 +9,6 @@ static char mention_lower(char c) {
     return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
 }
 
-// A sigil starts a token only at the start or after a non-name character
-// (so "a@b.com" is an address, not a mention).
 static bool mention_is_boundary(StrSlice text, size_t at) {
     return at == 0 || !mention_is_name_char(text.ptr[at - 1u]);
 }
@@ -38,7 +36,6 @@ static MentionKind mention_kind_of(char sigil, StrSlice name) {
     return MENTION_KIND_NAME;
 }
 
-// Length of the name after a sigil at `at`, trailing punctuation dropped.
 static size_t mention_name_len(StrSlice text, size_t at) {
     size_t end = at + 1u;
     while (end < text.len && mention_is_name_char(text.ptr[end])) {
@@ -141,7 +138,6 @@ bool mention_query_at(StrSlice text, size_t cursor, char *out_sigil, size_t *out
     return true;
 }
 
-// Subsequence match; *out_word_starts counts matches on a word start.
 static bool mention_subsequence(StrSlice query, StrSlice candidate, uint32_t *out_word_starts) {
     size_t q = 0;
     uint32_t word_starts = 0;
@@ -164,7 +160,7 @@ int32_t mention_fuzzy_score(StrSlice query, StrSlice candidate) {
     }
     int32_t length_penalty = (int32_t)candidate.len;
     if (query.len == 0) {
-        return 100 - length_penalty;  // Everything matches; shortest first.
+        return 100 - length_penalty;
     }
     bool is_prefix = true;
     for (size_t i = 0; i < query.len; i++) {

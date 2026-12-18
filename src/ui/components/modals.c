@@ -15,7 +15,7 @@
 typedef struct {
     StrSlice title;
     StrSlice description;
-    StrSlice placeholder;  // Single-field dialogs.
+    StrSlice placeholder;
     StrSlice submit_label;
 } ModalText;
 
@@ -56,8 +56,8 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
         text.placeholder = str_from_cstr("e.g. party_parrot");
         text.submit_label = str_from_cstr("Choose image...");
         break;
-    case MODAL_SIGN_IN:  // The welcome screen (welcome.c), never a dialog.
-    case MODAL_PROFILE:  // Tabbed Preferences modal (settings_modal.c).
+    case MODAL_SIGN_IN:
+    case MODAL_PROFILE:
         break;
     case MODAL_SEARCH:
         text.title = str_from_cstr("Power Search");
@@ -115,7 +115,7 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
         text.placeholder = str_from_cstr("http://127.0.0.1:5000/translate");
         text.submit_label = str_from_cstr("Enable & Translate");
         break;
-    case MODAL_STATUS:          // Part 15: account_views.c draws these bodies.
+    case MODAL_STATUS:
     case MODAL_USER_CARD:
     case MODAL_DEVICE_LINK:
     case MODAL_CHANNEL_NOTIFY: {
@@ -126,7 +126,7 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
         }
         break;
     }
-    case MODAL_CHANNELS:  // Part 16: channel_views.c draws the body and its buttons.
+    case MODAL_CHANNELS:
         text.title = str_from_cstr(channel_modal_title(state));
         break;
     case MODAL_QUICK_SWITCHER:
@@ -143,7 +143,7 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
         text.description = str_from_cstr("All shared files indexed locally on this device.");
         text.placeholder = str_from_cstr("Filter files (e.g. in:#dev from:@alice)");
         break;
-    case MODAL_ADMIN:  // Part 21: admin_console.c draws the body and its controls.
+    case MODAL_ADMIN:
         text.title = str_from_cstr(admin_modal_title(state));
         break;
     case MODAL_REPORT:
@@ -182,7 +182,6 @@ static void modals_small(StrSlice text, Clay_Color color) {
     }));
 }
 
-// Progress shown instead of an error (empty when there is none).
 static StrSlice modals_status(const AppState *state, Arena *frame) {
     if (state->modal != MODAL_ADD_EMOTE) {
         return (StrSlice){0};
@@ -314,10 +313,6 @@ static void modals_call_devices(const AppState *state) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Part 10: search results and channel members
-// ---------------------------------------------------------------------------
-
 static void modals_list_row_text(StrSlice text, uint16_t font, Clay_Color color) {
     CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({
         .fontId = font,
@@ -384,7 +379,7 @@ static void modals_search_hit(const AppState *state, uint32_t index, Arena *fram
     }
 }
 
-#define MODALS_SEARCH_SHOWN 8u  // Rows that fit the dialog; arrows move within them.
+#define MODALS_SEARCH_SHOWN 8u
 
 static void modals_quick_switcher_results(const AppState *state, Arena *frame) {
     const QsResults *qs = &state->quick_switcher;
@@ -531,7 +526,6 @@ static void modals_buttons(const AppState *state, const ModalText *text, bool is
     }
 }
 
-// The title, and an X that closes the dialog.
 static void modals_header(StrSlice title, Arena *frame) {
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = THEME_PAD_S,
                      .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
@@ -574,11 +568,11 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
             modals_remind_presets();
         }
         if (modals_is_account(state->modal)) {
-            account_modal_body(state, frame);  // Draws its own fields.
+            account_modal_body(state, frame);
         } else if (state->modal == MODAL_CHANNELS) {
-            channel_modal_body(state, frame);  // Part 16: its own fields and buttons.
+            channel_modal_body(state, frame);
         } else if (state->modal == MODAL_ADMIN) {
-            admin_modal_body(state, frame);  // Part 21.
+            admin_modal_body(state, frame);
         } else if (state->modal == MODAL_REPORT) {
             report_modal_body(state, frame);
         } else {
@@ -607,10 +601,9 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
 
 void modals_layout(const AppState *state, Arena *frame) {
     if (state->modal == MODAL_NONE || state->modal == MODAL_SIGN_IN) {
-        return;  // The welcome screen is welcome.c's.
+        return;
     }
     ModalText text = modals_text(state, frame);
-    // Floating GROW elements take their parent's size: the whole window.
     CLAY({
         .id = CLAY_ID(MODAL_BACKDROP_ID),
         .layout = {

@@ -1,19 +1,6 @@
-// Wire protocol v19 (Part 21): workspace roles, channel posting policies and
-// managers, emote deletion, the hub-signed compliance policy, OIDC sign-in,
-// the Admin Console packets, message reports and moderation notices.
-// See documentation/protocol_v19.md.
-//
-// Every field is bounded and validated here, before a slice is handed to the
-// hub or the client: an Admin Console packet from the wire is as hostile as
-// any other (the hub authorizes it separately, from the session's role).
-
 #include <string.h>
 
 #include "net/protocol_internal.h"
-
-// ===========================================================================
-// Shared validation
-// ===========================================================================
 
 bool proto_admin_text_is_valid(StrSlice text, size_t max_len) {
     if (text.len == 0) {
@@ -53,12 +40,10 @@ static bool proto_moderation_kind_is_known(uint32_t kind) {
     return kind == (uint32_t)PROTO_MODERATION_MESSAGE_REMOVED || kind == (uint32_t)PROTO_MODERATION_WARNING;
 }
 
-// Error 0 means "done"; anything else must be a ProtoError we know.
 static bool proto_result_error_is_known(uint8_t error) {
     return error == 0 || (error >= (uint8_t)PROTO_ERR_NAME_TAKEN && error <= (uint8_t)PROTO_ERR_INFO_BARRIER);
 }
 
-// Printable ASCII without spaces (nonces, client ids, URLs).
 static bool proto_is_token_text(StrSlice s, size_t min_len, size_t max_len) {
     if (s.len < min_len || s.len > max_len || (s.len > 0 && s.ptr == NULL)) {
         return false;
@@ -77,7 +62,6 @@ static bool proto_starts_with(StrSlice s, const char *prefix) {
     return s.len >= n && memcmp(s.ptr, prefix, n) == 0;
 }
 
-// https:// anywhere; plain http:// only to this machine (a local test IdP).
 static bool proto_sso_url_is_valid(StrSlice url) {
     if (!proto_is_token_text(url, 9, PROTO_MAX_SSO_URL_BYTES)) {
         return false;
@@ -95,7 +79,6 @@ static bool proto_sso_url_is_valid(StrSlice url) {
     return false;
 }
 
-// A compact JWS: base64url segments separated by dots.
 static bool proto_id_token_is_valid(ByteSlice token) {
     if (token.len == 0 || token.len > PROTO_MAX_ID_TOKEN_BYTES || token.ptr == NULL) {
         return false;
@@ -120,7 +103,6 @@ static bool proto_ids_strictly_ascending(const uint64_t *ids, size_t count) {
     return true;
 }
 
-// u16 length (<= max), then the bytes.
 static bool reader_u16_bytes(Reader *r, size_t max_len, ByteSlice *out) {
     uint16_t len = 0;
     const uint8_t *bytes = NULL;
@@ -141,10 +123,6 @@ static void writer_u16_bytes(Writer *w, ByteSlice bytes) {
 static bool reader_line(Reader *r, size_t max_len, StrSlice *out) {
     return reader_short_text(r, max_len, out) && proto_admin_text_is_valid(*out, max_len);
 }
-
-// ===========================================================================
-// Signed workspace policy
-// ===========================================================================
 
 ErrCode proto_policy_signed_bytes(const uint8_t identity[PROTO_IDENTITY_BYTES], StrSlice workspace_name,
                                   uint8_t compliance_flags, int64_t issued_at_ms, uint8_t *out, size_t cap,
@@ -176,10 +154,6 @@ ErrCode proto_policy_signed_bytes(const uint8_t identity[PROTO_IDENTITY_BYTES], 
     *out_len = pos;
     return ERR_OK;
 }
-
-// ===========================================================================
-// Tails on older packets
-// ===========================================================================
 
 bool proto_v19_channel_tail_is_valid(const Packet *p) {
     return proto_posting_is_known((uint32_t)p->data.channel.posting_policy) &&
@@ -272,10 +246,6 @@ bool proto_v19_read_sso_auth(Reader *r, Packet *p) {
     return reader_short_text(r, PROTO_MAX_SSO_NONCE_BYTES, &p->data.auth.sso_nonce) &&
            reader_u16_bytes(r, PROTO_MAX_ID_TOKEN_BYTES, &p->data.auth.id_token) && proto_v19_sso_auth_is_valid(p);
 }
-
-// ===========================================================================
-// New packets
-// ===========================================================================
 
 bool proto_v19_owns(PacketType type) {
     switch (type) {

@@ -1,14 +1,8 @@
-// Part 22: NSAccessibility bridge. The SDL window's content view gets one
-// NSAccessibilityElement per published node, so VoiceOver can read and
-// press Clack's custom-drawn controls. Manual retain/release (no ARC), like
-// the rest of the project's Objective-C.
 #include "platform/plat_a11y.h"
 
 #import <AppKit/AppKit.h>
 #include <stdatomic.h>
 
-// VoiceOver presses arrive on the main thread inside the event pump; the
-// index is read back by the same thread.
 static atomic_long g_pending_press = -1;
 
 @interface ClackA11yElement : NSAccessibilityElement
@@ -18,7 +12,6 @@ static atomic_long g_pending_press = -1;
 @implementation ClackA11yElement
 - (BOOL)accessibilityPerformPress {
     atomic_store(&g_pending_press, (long)self.nodeIndex);
-    // Wake the event loop: the app sleeps in SDL_WaitEvent while idle.
     NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
                                        location:NSZeroPoint
                                   modifierFlags:0
@@ -59,7 +52,7 @@ static void plat_a11y_fill(ClackA11yElement *el, const PlatA11yNode *node, NSVie
     [el setAccessibilityRole:plat_a11y_role(node->role)];
     NSString *label = [NSString stringWithUTF8String:(node->label != NULL) ? node->label : ""];
     if (label == nil) {
-        label = @"";  // Invalid UTF-8 cannot reach here, but never pass nil.
+        label = @"";
     }
     if (node->role == PLAT_A11Y_STATIC_TEXT) {
         [el setAccessibilityValue:label];
@@ -67,7 +60,6 @@ static void plat_a11y_fill(ClackA11yElement *el, const PlatA11yNode *node, NSVie
     } else {
         [el setAccessibilityLabel:label];
     }
-    // The content view is not flipped: AppKit's origin is bottom-left.
     CGFloat height = view.bounds.size.height;
     NSRect frame = NSMakeRect(node->x, height - node->y - node->h, node->w, node->h);
     [el setAccessibilityFrameInParentSpace:frame];
@@ -83,7 +75,6 @@ ErrCode plat_a11y_publish(void *native_window, const PlatA11yNode *nodes, size_t
     if (g_elements == nil) {
         g_elements = [[NSMutableArray alloc] init];
     }
-    // Elements are reused by index so VoiceOver keeps its place.
     while (g_elements.count < count) {
         ClackA11yElement *el = [[ClackA11yElement alloc] init];
         [g_elements addObject:el];

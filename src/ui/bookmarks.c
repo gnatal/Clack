@@ -99,10 +99,6 @@ uint32_t bookmarks_count_by_status(const BookmarkTable *table, BookmarkStatus st
     return n;
 }
 
-// ===========================================================================
-// Personal Sync Binary Codec (v1)
-// ===========================================================================
-
 typedef struct {
     uint8_t *out;
     size_t cap;

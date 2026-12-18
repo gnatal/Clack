@@ -1,5 +1,3 @@
-// Part 16: the personal sidebar layout (see sidebar_sections.h).
-
 #include "ui/sidebar_sections.h"
 
 #include <string.h>
@@ -37,10 +35,6 @@ static void sidebar_copy_name(char *out, StrSlice name) {
     memcpy(out, name.ptr, name.len);
     out[name.len] = '\0';
 }
-
-// ===========================================================================
-// Sections
-// ===========================================================================
 
 ErrCode sidebar_section_create(SidebarLayout *layout, StrSlice name, uint32_t *out_id) {
     if (layout == NULL || !sidebar_name_is_valid(name)) {
@@ -101,7 +95,7 @@ ErrCode sidebar_section_move(SidebarLayout *layout, uint32_t section_id, int del
     }
     int32_t j = i + delta;
     if (j < 0 || (uint32_t)j >= layout->section_count) {
-        return ERR_OK;  // Already at the edge.
+        return ERR_OK;
     }
     SidebarSection tmp = layout->sections[i];
     layout->sections[i] = layout->sections[j];
@@ -117,10 +111,6 @@ ErrCode sidebar_section_toggle(SidebarLayout *layout, uint32_t section_id) {
     layout->sections[i].is_collapsed = !layout->sections[i].is_collapsed;
     return ERR_OK;
 }
-
-// ===========================================================================
-// Assignments and stars
-// ===========================================================================
 
 static int32_t sidebar_assignment_index(const SidebarLayout *layout, uint64_t channel_id) {
     for (uint32_t i = 0; i < layout->assignment_count; i++) {
@@ -214,7 +204,6 @@ ErrCode sidebar_channel_reorder(SidebarLayout *layout, uint64_t dragged_id, uint
     if (layout == NULL || dragged_id == 0 || target_id == 0 || dragged_id == target_id) {
         return ERR_INVALID_ARG;
     }
-    // Move dragged channel into target's section (or starred state).
     bool target_starred = sidebar_is_starred(layout, target_id);
     if (target_starred != sidebar_is_starred(layout, dragged_id)) {
         ErrCode err = sidebar_set_starred(layout, dragged_id, target_starred);
@@ -230,7 +219,6 @@ ErrCode sidebar_channel_reorder(SidebarLayout *layout, uint64_t dragged_id, uint
         }
     }
     sidebar_custom_remove(layout, dragged_id);
-    // Ensure target_id is in custom_order.
     uint32_t pos = layout->custom_order_count;
     for (uint32_t i = 0; i < layout->custom_order_count; i++) {
         if (layout->custom_order[i] == target_id) {
@@ -268,10 +256,6 @@ void sidebar_forget_channel(SidebarLayout *layout, uint64_t channel_id) {
         sidebar_unassign_at(layout, i);
     }
 }
-
-// ===========================================================================
-// Codec
-// ===========================================================================
 
 static uint8_t sidebar_flags(const SidebarLayout *layout) {
     uint8_t flags = 0;
@@ -398,7 +382,7 @@ ErrCode sidebar_decode(ByteSlice blob, SidebarLayout *out_layout) {
     if (out_layout == NULL || blob.ptr == NULL) {
         return ERR_INVALID_ARG;
     }
-    static SidebarLayout scratch;  // UI thread only; large enough to keep off the stack.
+    static SidebarLayout scratch;
     sidebar_init(&scratch);
     CrdtReader r = crdt_reader(blob);
     bool is_ok = sidebar_decode_header(&r, &scratch) && sidebar_decode_sections(&r, &scratch) &&
@@ -409,10 +393,6 @@ ErrCode sidebar_decode(ByteSlice blob, SidebarLayout *out_layout) {
     *out_layout = scratch;
     return ERR_OK;
 }
-
-// ===========================================================================
-// View
-// ===========================================================================
 
 static char sidebar_lower(char c) {
     return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
@@ -439,7 +419,6 @@ static uint32_t sidebar_custom_rank(const SidebarLayout *layout, uint64_t channe
     return UINT32_MAX;
 }
 
-// Whether infos[a] sorts after infos[b].
 static bool sidebar_after(const SidebarLayout *layout, const SidebarChannelInfo *a, const SidebarChannelInfo *b) {
     if (layout->sort == SIDEBAR_SORT_CUSTOM) {
         uint32_t ra = sidebar_custom_rank(layout, a->id);
@@ -503,7 +482,7 @@ static void sidebar_add_group(const SidebarLayout *layout, const SidebarChannelI
         view->groups[view->group_count] = group;
         view->group_count++;
     } else {
-        view->row_count = group.first;  // Dropped: give its rows back.
+        view->row_count = group.first;
     }
 }
 

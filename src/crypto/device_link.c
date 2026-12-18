@@ -29,8 +29,6 @@ static void dlink_keypair(DeviceLink *link) {
     crypto_scalarmult_curve25519_base(link->my_pk, link->my_sk);
 }
 
-// K and the SAS both come from one transcript hash, so the digits commit to
-// exactly the keys that will protect the payload.
 static ErrCode dlink_derive(DeviceLink *link) {
     uint8_t shared[DLINK_KEY_BYTES];
     ErrCode err = e2ee_x25519_shared_secret(link->my_sk, link->peer_pk, shared);
@@ -186,16 +184,12 @@ void dlink_wipe(DeviceLink *link) {
     }
 }
 
-// ===========================================================================
-// Recovery keys
-// ===========================================================================
-
 void dlink_recovery_key_generate(char out[DLINK_RECOVERY_KEY_CHARS]) {
     uint8_t raw[DLINK_RECOVERY_RAW_BYTES];
     char canon[DLINK_RECOVERY_CANON_CHARS + 1];
     crypto_random_bytes(raw, sizeof(raw));
     if (totp_base32_encode(raw, sizeof(raw), canon, sizeof(canon)) != ERR_OK) {
-        out[0] = '\0';  // Unreachable: the buffer is exactly sized.
+        out[0] = '\0';
         return;
     }
     size_t pos = 0;

@@ -8,7 +8,7 @@ Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy 
 
 ### Code Structure & Modularity
 - [ ] **Split oversized UI files** so functions stay small (~40–50 lines) and responsibilities are clear:
-  - `src/ui/app.h` (~75 KB) — extract subsystem state structs into focused headers (`app_messaging_state.h`, `app_call_state.h`, `app_admin_state.h`, etc.).
+  - [x] `src/ui/app.h` (~75 KB) — extracted subsystem state structs into focused headers (`app_auth_state.h`, `app_call_state.h`, `app_e2ee_state.h`, `app_media_state.h`, `app_messaging_state.h`, `app_notify_state.h`, `app_productivity_state.h`; `app_admin.h`, `app_channels.h`, and `app_polish.h` were already extracted).
   - `src/ui/app_productivity_b.c` (~59 KB) — split into dedicated modules (e.g., reminders/scheduled vs pins/bookmarks/snippets).
   - `src/ui/app_input.c` (~59 KB) — separate keyboard shortcut dispatch, mouse hit-testing, and text-input editing.
   - `src/ui/components/chat_feed.c` (~58 KB) — separate message row layout, attachment rendering, and reaction/hover toolbars.

@@ -5,27 +5,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Why a VFS shim and not SQLCipher / SEE: neither ships with the platform
-// SQLite we link, and the shim keeps crypto out of db/ (see crypt_vfs.h).
-//
-// Invariants this file relies on:
-//   * Pages are DB_CIPHER_PAGE_BYTES and SQLite leaves the reserved tail
-//     alone, so sealing a page never changes the bytes SQLite cares about.
-//   * Reads hand SQLite the reserved tail as zeros. Pages SQLite creates are
-//     zero-filled too, so the WAL checksums SQLite computes over a page match
-//     what it recomputes after a decrypting read.
-//   * We advertise SQLITE_IOCAP_POWERSAFE_OVERWRITE: the pager then pads
-//     journal headers to 512 bytes and never pads WAL frames, so offsets
-//     alone identify page images unambiguously.
-//   * io_methods version 2: no xFetch, so SQLite never memory-maps the
-//     ciphertext and reads every page through crypt_*_read.
-
 #define CRYPT_PAGE        ((sqlite3_int64)DB_CIPHER_PAGE_BYTES)
 #define CRYPT_WAL_HDR     ((sqlite3_int64)32)
 #define CRYPT_FRAME_HDR   ((sqlite3_int64)24)
 #define CRYPT_FRAME       (CRYPT_FRAME_HDR + CRYPT_PAGE)
 #define CRYPT_AAD_BYTES   9u
-#define CRYPT_MEM_MAX     ((sqlite3_int64)512 * 1024 * 1024)  // Heap temp-file cap.
+#define CRYPT_MEM_MAX     ((sqlite3_int64)512 * 1024 * 1024)
 #define CRYPT_NAME_BYTES  64u
 
 typedef enum {
@@ -35,7 +20,7 @@ typedef enum {
 } CryptKind;
 
 struct CryptVfs {
-    sqlite3_vfs base;  // First member: SQLite hands us &base.
+    sqlite3_vfs base;
     sqlite3_vfs *real;
     DbCipher cipher;
     char name[CRYPT_NAME_BYTES];
@@ -43,15 +28,14 @@ struct CryptVfs {
 };
 
 typedef struct {
-    sqlite3_file base;  // First member: SQLite hands us &base.
+    sqlite3_file base;
     CryptVfs *vfs;
     CryptKind kind;
-    sqlite3_file *real;  // The underlying VFS's file, stored right after us.
-    uint8_t page[DB_CIPHER_PAGE_BYTES];    // Decrypted page being patched.
-    uint8_t sealed[DB_CIPHER_PAGE_BYTES];  // Ciphertext on its way out.
+    sqlite3_file *real;
+    uint8_t page[DB_CIPHER_PAGE_BYTES];
+    uint8_t sealed[DB_CIPHER_PAGE_BYTES];
 } CryptFile;
 
-// Temp databases, temp journals and sort spills: heap only, never on disk.
 typedef struct {
     sqlite3_file base;
     uint8_t *data;
@@ -59,12 +43,7 @@ typedef struct {
     sqlite3_int64 cap;
 } MemFile;
 
-// Where the underlying file lives inside the block SQLite allocates for us.
 #define CRYPT_REAL_OFFSET ((sizeof(CryptFile) + 15u) & ~(size_t)15u)
-
-// ===========================================================================
-// Page sealing
-// ===========================================================================
 
 static bool crypt_is_zero(const uint8_t *bytes, size_t len) {
     uint8_t acc = 0;
@@ -74,8 +53,6 @@ static bool crypt_is_zero(const uint8_t *bytes, size_t len) {
     return acc == 0;
 }
 
-// Binds a page to its file and position: a page copied or moved elsewhere
-// fails to open.
 static void crypt_aad(CryptKind kind, sqlite3_int64 offset, uint8_t out[CRYPT_AAD_BYTES]) {
     uint64_t value = (uint64_t)offset;
     out[0] = (uint8_t)kind;
@@ -84,8 +61,6 @@ static void crypt_aad(CryptKind kind, sqlite3_int64 offset, uint8_t out[CRYPT_AA
     }
 }
 
-// An all-zero page is a hole (file extended, never written): it reads as
-// zeros. Everything we write is ciphertext, which is never all zeros.
 static bool crypt_open_page(const CryptFile *file, sqlite3_int64 offset, uint8_t *page) {
     if (crypt_is_zero(page, DB_CIPHER_PAGE_BYTES)) {
         return true;
@@ -107,8 +82,6 @@ static int crypt_write_page(CryptFile *file, const void *plain, sqlite3_int64 of
     return file->real->pMethods->xWrite(file->real, file->sealed, (int)CRYPT_PAGE, offset);
 }
 
-// Page 1 must describe the layout the cipher needs; anything else is a file
-// we did not write (or a configuration bug) and must not be trusted.
 static bool crypt_header_is_valid(const uint8_t *page) {
     static const char magic[16] = "SQLite format 3";
     uint32_t page_size = ((uint32_t)page[16] << 8) | (uint32_t)page[17];
@@ -116,12 +89,6 @@ static bool crypt_header_is_valid(const uint8_t *page) {
            page[20] == DB_CIPHER_RESERVE_BYTES;
 }
 
-// ===========================================================================
-// Main database file
-// ===========================================================================
-
-// Loads the page at page_off into file->page, decrypted. A page past the end
-// of the file reads as zeros and sets *io_is_short.
 static int crypt_main_load(CryptFile *file, sqlite3_int64 page_off, bool *io_is_short) {
     int rc = file->real->pMethods->xRead(file->real, file->page, (int)CRYPT_PAGE, page_off);
     bool is_short = rc == SQLITE_IOERR_SHORT_READ;
@@ -133,10 +100,10 @@ static int crypt_main_load(CryptFile *file, sqlite3_int64 page_off, bool *io_is_
         return SQLITE_OK;
     }
     if (is_short) {
-        return SQLITE_IOERR_READ;  // A torn ciphertext page cannot be opened.
+        return SQLITE_IOERR_READ;
     }
     if (!crypt_open_page(file, page_off, file->page)) {
-        return SQLITE_NOTADB;  // Wrong key or tampered page.
+        return SQLITE_NOTADB;
     }
     if (page_off == 0 && !crypt_header_is_valid(file->page)) {
         return SQLITE_NOTADB;
@@ -159,8 +126,6 @@ static int crypt_main_read(CryptFile *file, uint8_t *out, int amount, sqlite3_in
     return is_short ? SQLITE_IOERR_SHORT_READ : SQLITE_OK;
 }
 
-// SQLite writes whole pages; anything else is patched into the decrypted
-// enclosing page and re-sealed, so no plaintext byte ever reaches the disk.
 static int crypt_main_write(CryptFile *file, const uint8_t *in, int amount, sqlite3_int64 offset) {
     if (offset % CRYPT_PAGE == 0 && amount == (int)CRYPT_PAGE) {
         return crypt_write_page(file, in, offset);
@@ -183,12 +148,6 @@ static int crypt_main_write(CryptFile *file, const uint8_t *in, int amount, sqli
     return SQLITE_OK;
 }
 
-// ===========================================================================
-// Write-ahead log
-// ===========================================================================
-
-// Decrypts frame `index`'s page data where it overlaps the read [offset, end).
-// `out` already holds the raw bytes of the read.
 static int crypt_wal_fix_frame(CryptFile *file, uint8_t *out, sqlite3_int64 offset, sqlite3_int64 end,
                                sqlite3_int64 index) {
     sqlite3_int64 frame_off = CRYPT_WAL_HDR + index * CRYPT_FRAME;
@@ -198,16 +157,12 @@ static int crypt_wal_fix_frame(CryptFile *file, uint8_t *out, sqlite3_int64 offs
         if (crypt_open_page(file, data_off, data)) {
             return SQLITE_OK;
         }
-        // Crash recovery reads whole frames, header included: a torn or
-        // stale frame reads as zeros so its checksum fails and SQLite stops
-        // replaying there, exactly as with a plaintext WAL.
         if (frame_off >= offset) {
             memset(data, 0, DB_CIPHER_PAGE_BYTES);
             return SQLITE_OK;
         }
         return SQLITE_IOERR_READ;
     }
-    // Partial overlap: decrypt the whole page aside, copy the overlap.
     int rc = file->real->pMethods->xRead(file->real, file->page, (int)CRYPT_PAGE, data_off);
     if ((rc != SQLITE_OK && rc != SQLITE_IOERR_SHORT_READ) || !crypt_open_page(file, data_off, file->page)) {
         return SQLITE_IOERR_READ;
@@ -241,8 +196,6 @@ static int crypt_wal_read(CryptFile *file, uint8_t *out, int amount, sqlite3_int
     return rc;
 }
 
-// The WAL region containing byte `at`: the file header, a frame header
-// (both plaintext) or a frame's page data (sealed).
 static void crypt_wal_region(sqlite3_int64 at, sqlite3_int64 *out_start, sqlite3_int64 *out_end, bool *out_is_data) {
     if (at < CRYPT_WAL_HDR) {
         *out_start = 0;
@@ -256,9 +209,6 @@ static void crypt_wal_region(sqlite3_int64 at, sqlite3_int64 *out_start, sqlite3
     *out_end = *out_is_data ? frame_off + CRYPT_FRAME : frame_off + CRYPT_FRAME_HDR;
 }
 
-// SQLite writes the WAL header, then whole frames (header + page, as one
-// call or two). Headers pass through; page data must be written whole, since
-// a partial page could not be sealed: any other shape is refused, never guessed.
 static int crypt_wal_write(CryptFile *file, const uint8_t *in, int amount, sqlite3_int64 offset) {
     sqlite3_int64 end = offset + amount;
     sqlite3_int64 at = offset;
@@ -284,12 +234,6 @@ static int crypt_wal_write(CryptFile *file, const uint8_t *in, int amount, sqlit
     return SQLITE_OK;
 }
 
-// ===========================================================================
-// Rollback journal: page images are exactly one page; headers, page numbers
-// and checksums are small writes (headers are 512 bytes, see top of file).
-// (Only used before WAL mode is switched on, when a file is created.)
-// ===========================================================================
-
 static int crypt_journal_read(CryptFile *file, uint8_t *out, int amount, sqlite3_int64 offset) {
     int rc = file->real->pMethods->xRead(file->real, out, amount, offset);
     if (amount != (int)CRYPT_PAGE || (rc != SQLITE_OK && rc != SQLITE_IOERR_SHORT_READ)) {
@@ -305,14 +249,10 @@ static int crypt_journal_write(CryptFile *file, const uint8_t *in, int amount, s
     return file->real->pMethods->xWrite(file->real, in, amount, offset);
 }
 
-// ===========================================================================
-// io_methods for encrypted files
-// ===========================================================================
-
 static int crypt_io_close(sqlite3_file *base) {
     CryptFile *file = (CryptFile *)base;
     int rc = file->real->pMethods != NULL ? file->real->pMethods->xClose(file->real) : SQLITE_OK;
-    memset(file->page, 0, sizeof(file->page));  // Last decrypted page.
+    memset(file->page, 0, sizeof(file->page));
     return rc;
 }
 
@@ -384,9 +324,6 @@ static int crypt_io_sector_size(sqlite3_file *base) {
     return crypt_real(base)->pMethods->xSectorSize(crypt_real(base));
 }
 
-// Atomic-write capabilities would let the pager skip the journal or batch
-// writes in shapes this shim does not model; POWERSAFE_OVERWRITE keeps
-// journal headers small and WAL frames unpadded (see top of file).
 static int crypt_io_device_characteristics(sqlite3_file *base) {
     int caps = crypt_real(base)->pMethods->xDeviceCharacteristics(crypt_real(base));
     int atomic = SQLITE_IOCAP_ATOMIC | SQLITE_IOCAP_ATOMIC512 | SQLITE_IOCAP_ATOMIC1K | SQLITE_IOCAP_ATOMIC2K |
@@ -395,8 +332,6 @@ static int crypt_io_device_characteristics(sqlite3_file *base) {
     return (caps & ~atomic) | SQLITE_IOCAP_POWERSAFE_OVERWRITE;
 }
 
-// The shared-memory wal-index holds frame numbers and page numbers, never
-// page contents: it is passed through unencrypted.
 static int crypt_io_shm_map(sqlite3_file *base, int region, int size, int extend, void volatile **out) {
     return crypt_real(base)->pMethods->xShmMap(crypt_real(base), region, size, extend, out);
 }
@@ -414,7 +349,7 @@ static int crypt_io_shm_unmap(sqlite3_file *base, int delete_flag) {
 }
 
 static const sqlite3_io_methods CRYPT_IO_METHODS = {
-    .iVersion = 2,  // No xFetch/xUnfetch: never mmap ciphertext.
+    .iVersion = 2,
     .xClose = crypt_io_close,
     .xRead = crypt_io_read,
     .xWrite = crypt_io_write,
@@ -433,12 +368,8 @@ static const sqlite3_io_methods CRYPT_IO_METHODS = {
     .xShmUnmap = crypt_io_shm_unmap,
 };
 
-// ===========================================================================
-// Heap-backed temp files
-// ===========================================================================
-
 static void mem_wipe(uint8_t *bytes, sqlite3_int64 len) {
-    volatile uint8_t *p = bytes;  // volatile: the wipe must not be optimised out.
+    volatile uint8_t *p = bytes;
     for (sqlite3_int64 i = 0; i < len; i++) {
         p[i] = 0;
     }
@@ -585,10 +516,6 @@ static const sqlite3_io_methods MEM_IO_METHODS = {
     .xDeviceCharacteristics = mem_device_characteristics,
 };
 
-// ===========================================================================
-// VFS methods
-// ===========================================================================
-
 static sqlite3_vfs *crypt_real_vfs(sqlite3_vfs *base) {
     return ((CryptVfs *)base)->real;
 }
@@ -622,7 +549,7 @@ static int crypt_open(sqlite3_vfs *base, sqlite3_filename name, sqlite3_file *ou
     CryptKind kind = CRYPT_KIND_MAIN;
     if (!crypt_kind_for(flags, &kind)) {
         out_file->pMethods = NULL;
-        return SQLITE_CANTOPEN;  // e.g. super-journals: multi-file commits are unused.
+        return SQLITE_CANTOPEN;
     }
     CryptFile *file = (CryptFile *)out_file;
     memset(file, 0, sizeof(*file));
@@ -654,7 +581,6 @@ static int crypt_full_pathname(sqlite3_vfs *base, const char *name, int out_cap,
     return crypt_real_vfs(base)->xFullPathname(crypt_real_vfs(base), name, out_cap, out);
 }
 
-// Loading extensions through this VFS is never needed.
 static void *crypt_dl_open(sqlite3_vfs *base, const char *name) {
     (void)base;
     (void)name;
@@ -707,10 +633,6 @@ static int crypt_current_time_int64(sqlite3_vfs *base, sqlite3_int64 *out_ms) {
     return rc;
 }
 
-// ===========================================================================
-// Public API
-// ===========================================================================
-
 static void crypt_vfs_fill(CryptVfs *vfs) {
     size_t real_size = (size_t)vfs->real->szOsFile;
     size_t crypt_size = CRYPT_REAL_OFFSET + real_size;
@@ -748,7 +670,6 @@ ErrCode crypt_vfs_create(const DbCipher *cipher, CryptVfs **out_vfs) {
     }
     vfs->real = real;
     vfs->cipher = *cipher;
-    // The address is unique among live instances; names are only lookup keys.
     snprintf(vfs->name, sizeof(vfs->name), "clack-crypt-%p", (void *)vfs);
     crypt_vfs_fill(vfs);
     if (sqlite3_vfs_register(&vfs->base, 0) != SQLITE_OK) {

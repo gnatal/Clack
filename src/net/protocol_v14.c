@@ -1,19 +1,7 @@
-// Wire protocol v14 (Part 15): presence, rich profiles, user groups and the
-// account security packets (password change, deletion, TOTP, key backup,
-// device linking). See documentation/protocol_v14.md.
-//
-// Same rules as protocol.c: decoders reject truncated bodies, trailing
-// bytes, zero ids where an id is required, booleans other than 0/1 and
-// unknown enum values; encoders refuse anything their own decoder would.
-
 #include <string.h>
 
 #include "core/profile.h"
 #include "net/protocol_internal.h"
-
-// ===========================================================================
-// Shared pieces: profile extras and field labels
-// ===========================================================================
 
 void proto_write_profile_extras(Writer *w, const ProfileExtras *extras) {
     writer_short_text(w, extras->status_emoji);
@@ -21,7 +9,7 @@ void proto_write_profile_extras(Writer *w, const ProfileExtras *extras) {
     writer_short_text(w, extras->pronouns);
     writer_short_text(w, extras->title);
     writer_short_text(w, extras->timezone);
-    writer_u16(w, (uint16_t)extras->utc_offset_min);  // Two's complement on the wire.
+    writer_u16(w, (uint16_t)extras->utc_offset_min);
     writer_u8(w, extras->field_count);
     for (uint8_t i = 0; i < extras->field_count; i++) {
         writer_u8(w, extras->fields[i].index);
@@ -29,8 +17,6 @@ void proto_write_profile_extras(Writer *w, const ProfileExtras *extras) {
     }
 }
 
-// The wire carries the offset as a two's complement u16; convert without
-// relying on implementation-defined narrowing.
 static int32_t proto_offset_from_wire(uint16_t raw) {
     return (raw >= 0x8000u) ? (int32_t)raw - 0x10000 : (int32_t)raw;
 }
@@ -130,10 +116,6 @@ bool proto_read_profile_field_labels(Reader *r, uint8_t *out_count, StrSlice *ou
     return true;
 }
 
-// ===========================================================================
-// Validation
-// ===========================================================================
-
 bool proto_v14_owns(PacketType type) {
     switch (type) {
     case PACKET_SET_PRESENCE:
@@ -160,7 +142,6 @@ static bool proto_presence_is_settable(uint32_t presence) {
            presence == (uint32_t)PROTO_PRESENCE_DND;
 }
 
-// Strictly increasing non-zero ids: no duplicates and one canonical order.
 static bool proto_ids_are_valid(ByteSlice ids, bool allow_empty) {
     if (ids.len % 8u != 0) {
         return false;
@@ -293,10 +274,6 @@ bool proto_v14_is_encodable(const Packet *p) {
     }
 }
 
-// ===========================================================================
-// Encoding
-// ===========================================================================
-
 static void proto_write_ids(Writer *w, ByteSlice ids) {
     writer_u16(w, (uint16_t)(ids.len / 8u));
     writer_bytes(w, ids.ptr, ids.len);
@@ -408,7 +385,7 @@ void proto_v14_frame_header(const Packet *p, ProtoFrameHeader *hdr) {
         hdr->message_id = p->data.user_group.group_id;
         break;
     case PACKET_KEY_BACKUP:
-        hdr->flags |= (uint8_t)PROTO_FLAG_E2EE;  // The blob is opaque to the hub.
+        hdr->flags |= (uint8_t)PROTO_FLAG_E2EE;
         break;
     case PACKET_DEVICE_LINK:
         hdr->message_id = p->data.device_link.link_id;
@@ -418,10 +395,6 @@ void proto_v14_frame_header(const Packet *p, ProtoFrameHeader *hdr) {
         break;
     }
 }
-
-// ===========================================================================
-// Decoding
-// ===========================================================================
 
 static bool reader_ids(Reader *r, ByteSlice *out) {
     uint16_t count = 0;
@@ -583,7 +556,7 @@ bool proto_v14_decode_to_client(Reader *r, Packet *p) {
         return reader_fixed_bytes(r, p->data.change_password.token, PROTO_TOKEN_BYTES);
     case PACKET_DELETE_ACCOUNT:
         p->data.delete_account.is_from_server = true;
-        return true;  // Empty body.
+        return true;
     case PACKET_TOTP: return reader_totp_to_client(r, p);
     case PACKET_TOTP_VERIFY:
         p->data.totp_verify.is_from_server = true;

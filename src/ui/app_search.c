@@ -1,10 +1,3 @@
-// Local full-text & structured Power Search, Ctrl/Cmd+F (Part 10 + Part 18).
-//
-// Queries go to the store thread, which runs them against the FTS5 index
-// inside the encrypted local database: the hub never sees what is searched
-// (it could not anyway: it only holds ciphertext). Each keystroke sends a new
-// request; answers to older ones are dropped by request id.
-
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
@@ -112,7 +105,7 @@ void app_search_open(AppState *state) {
     uint64_t q_used = state->search.quota_used_bytes;
     uint64_t q_lim = state->search.quota_limit_bytes;
     memset(&state->search, 0, sizeof(state->search));
-    state->search.request_id = request_id;  // Late answers to a previous search stay stale.
+    state->search.request_id = request_id;
     state->search.backfill_active = backfill_active;
     state->search.backfill_channels_done = bf_done;
     state->search.backfill_total_channels = bf_total;
@@ -190,7 +183,6 @@ void app_search_on_query_changed(AppState *state) {
     app_search_dispatch(state, query);
 }
 
-// The start of a body, cut on a character boundary, newlines flattened.
 static void app_search_snippet(StrSlice body, char *out, size_t cap) {
     size_t len = utf8_floor_boundary(body.ptr, body.len, cap - 1u);
     memcpy(out, body.ptr, len);
@@ -204,7 +196,7 @@ static void app_search_snippet(StrSlice body, char *out, size_t cap) {
 
 void app_search_on_page(AppState *state, StorePage *page) {
     if (page->request_id != state->search.request_id || state->modal != MODAL_SEARCH) {
-        return;  // Superseded by a newer keystroke, or the dialog closed.
+        return;
     }
     AppSearch *search = &state->search;
     search->is_pending = false;

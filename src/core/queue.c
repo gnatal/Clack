@@ -15,7 +15,7 @@ struct Queue {
     uint8_t *items;
     size_t capacity;
     size_t item_size;
-    size_t head;   // Index of the oldest item.
+    size_t head;
     size_t count;
 };
 
@@ -31,7 +31,6 @@ ErrCode queue_create(size_t capacity, size_t item_size, Queue **out_queue) {
     if (queue == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
-    // Mapped lazily: only slots the ring actually reaches become resident.
     queue->items = bigbuf_alloc(capacity * item_size);
     if (queue->items == NULL) {
         err = ERR_OUT_OF_MEMORY;
@@ -67,8 +66,6 @@ void queue_destroy(Queue **queue) {
     *queue = NULL;
 }
 
-// --- Helpers below require the mutex to be held. ---
-
 static void queue_push_locked(Queue *q, const void *item) {
     size_t tail = (q->head + q->count) % q->capacity;
     memcpy(&q->items[tail * q->item_size], item, q->item_size);
@@ -79,7 +76,6 @@ static void queue_push_locked(Queue *q, const void *item) {
 static void queue_pop_locked(Queue *q, void *out_item) {
     uint8_t *slot = &q->items[q->head * q->item_size];
     memcpy(out_item, slot, q->item_size);
-    // Scrub the slot so stale owned pointers never linger in the ring.
     memset(slot, 0, q->item_size);
     q->head = (q->head + 1) % q->capacity;
     q->count--;
@@ -97,8 +93,6 @@ static struct timespec queue_deadline(uint32_t timeout_ms) {
     }
     return deadline;
 }
-
-// --- Public API ---
 
 ErrCode queue_try_push(Queue *queue, const void *item) {
     if (queue == NULL || item == NULL) {

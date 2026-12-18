@@ -1,15 +1,9 @@
-// Part 16: signed hub-to-hub envelopes (see fed.h).
-
 #include "net/fed.h"
 
 #include <string.h>
 
 #include "crypto/crypto.h"
 #include "net/protocol_internal.h"
-
-// ===========================================================================
-// Bodies
-// ===========================================================================
 
 static bool fed_hello_is_valid(StrSlice label, StrSlice channel_name) {
     return proto_peer_label_is_valid(label) && proto_channel_name_is_valid(channel_name);
@@ -20,7 +14,6 @@ static bool fed_emoji_is_valid(StrSlice s) {
            !str_has_control_chars(s, false);
 }
 
-// True when the body fields are in range: what seal refuses and open rejects.
 static bool fed_body_is_valid(const FedEnvelope *env) {
     switch (env->type) {
     case FED_HELLO:
@@ -257,10 +250,6 @@ static bool fed_type_is_known(uint8_t type) {
     return type >= (uint8_t)FED_HELLO && type <= (uint8_t)FED_CHANNEL_SYNC;
 }
 
-// ===========================================================================
-// Envelope
-// ===========================================================================
-
 ErrCode fed_envelope_seal(const FedEnvelope *env, const uint8_t secret[AUTH_IDENTITY_SECRET_BYTES], uint8_t *out,
                           size_t cap, size_t *out_len) {
     if (env == NULL || secret == NULL || out == NULL || out_len == NULL || !fed_type_is_known((uint8_t)env->type) ||
@@ -268,7 +257,7 @@ ErrCode fed_envelope_seal(const FedEnvelope *env, const uint8_t secret[AUTH_IDEN
         return ERR_INVALID_ARG;
     }
     if (cap > PROTO_MAX_FED_BYTES) {
-        cap = PROTO_MAX_FED_BYTES;  // Never produce what PACKET_FED cannot carry.
+        cap = PROTO_MAX_FED_BYTES;
     }
     Writer w = {.out = out, .cap = cap};
     writer_u8(&w, FED_VERSION);
@@ -278,7 +267,7 @@ ErrCode fed_envelope_seal(const FedEnvelope *env, const uint8_t secret[AUTH_IDEN
     writer_u64(&w, env->seq);
     writer_u64(&w, (uint64_t)env->sent_at_ms);
     size_t body_len_at = w.pos;
-    writer_u16(&w, 0);  // Patched below.
+    writer_u16(&w, 0);
     size_t body_start = w.pos;
     fed_write_body(&w, env);
     size_t body_len = w.pos - body_start;
@@ -298,7 +287,6 @@ typedef struct {
     ByteSlice body;
 } FedFrame;
 
-// Framing only: fixed header, exact body length, signature at the end.
 static bool fed_parse_frame(ByteSlice wire, FedFrame *frame) {
     Reader r = {.data = wire};
     uint8_t version = 0;
@@ -333,13 +321,12 @@ ErrCode fed_envelope_open(ByteSlice wire, const uint8_t expected_from[FED_HUB_KE
     if (!fed_parse_frame(wire, &frame)) {
         return ERR_MALFORMED_PACKET;
     }
-    // Who signed it is checked before anything else is believed.
     if (!crypto_bytes_equal(frame.env.from_hub, expected_from, FED_HUB_KEY_BYTES) ||
         !auth_fed_verify(expected_from, wire.ptr, frame.signed_len, wire.ptr + frame.signed_len)) {
         return ERR_CRYPTO;
     }
     if (!crypto_bytes_equal(frame.env.to_hub, self, FED_HUB_KEY_BYTES)) {
-        return ERR_CRYPTO;  // Meant for another hub: never reflected or relayed.
+        return ERR_CRYPTO;
     }
     if (frame.env.seq <= last_seq || !fed_time_is_fresh(frame.env.sent_at_ms, now_wall_ms)) {
         return ERR_INTEGRITY;

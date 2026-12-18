@@ -10,13 +10,6 @@
 #include "ui/theme.h"
 #include "ui/view.h"
 
-// Panels use icon + label rows and quiet text actions; filled buttons are
-// kept for the actions that change something (CLAUDE.md, UI controls).
-
-// ===========================================================================
-// Small building blocks
-// ===========================================================================
-
 static void ac_text(StrSlice text, uint16_t font, Clay_Color color) {
     CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({
         .fontId = font,
@@ -34,7 +27,6 @@ static void ac_heading(const char *text) {
     ac_text(str_from_cstr(text), FONT_ID_SMALL_BOLD, THEME_TEXT);
 }
 
-// A control: filled when it changes something, quiet text otherwise.
 static void ac_control(AdminAction action, uint32_t param, StrSlice label, bool is_filled, bool is_selected) {
     Clay_ElementId id = CLAY_IDI(ADMIN_ACTION_ID, admin_action_index(action, param));
     bool is_hover = Clay_PointerOver(id);
@@ -121,7 +113,6 @@ static bool ac_contains(const char *haystack, StrSlice needle) {
     return false;
 }
 
-// A selectable list row: the whole row is the control.
 static void ac_row_begin_end(AdminAction action, uint32_t param, bool is_selected, StrSlice title, StrSlice detail) {
     Clay_ElementId id = CLAY_IDI(ADMIN_ACTION_ID, admin_action_index(action, param));
     bool is_hover = Clay_PointerOver(id);
@@ -148,10 +139,6 @@ static void ac_result(const AppState *state) {
         ac_small(str_from_cstr("Working..."), THEME_TEXT_DIM);
     }
 }
-
-// ===========================================================================
-// Users
-// ===========================================================================
 
 static const char *ac_role_name(ProtoRole role) {
     switch (role) {
@@ -238,10 +225,6 @@ static void ac_users(const AppState *state, Arena *frame) {
     }
 }
 
-// ===========================================================================
-// Channels
-// ===========================================================================
-
 static const DirChannel *ac_known_channel(const AppState *state, uint64_t id) {
     return dir_find_channel(&state->dir, id);
 }
@@ -305,10 +288,6 @@ static void ac_channels(const AppState *state, Arena *frame) {
     }
 }
 
-// ===========================================================================
-// Invites, emotes
-// ===========================================================================
-
 static const char *ac_registration_name(ProtoRegistration mode) {
     switch (mode) {
     case PROTO_REGISTRATION_OPEN:        return "Open: anyone who can reach the server may create an account.";
@@ -361,10 +340,6 @@ static void ac_emotes(const AppState *state, Arena *frame) {
         }
     }
 }
-
-// ===========================================================================
-// Storage
-// ===========================================================================
 
 static void ac_storage_stats(const AppState *state, Arena *frame) {
     const AdminStats *s = &state->admin->stats;
@@ -423,10 +398,6 @@ static void ac_storage(const AppState *state, Arena *frame) {
     }
 }
 
-// ===========================================================================
-// Moderation
-// ===========================================================================
-
 static const char *ac_reason_name(ProtoReportReason reason) {
     switch (reason) {
     case PROTO_REPORT_SPAM:       return "Spam";
@@ -478,13 +449,8 @@ static void ac_moderation(const AppState *state, Arena *frame) {
     }
 }
 
-// ===========================================================================
-// Audit
-// ===========================================================================
+#define AC_AUDIT_AUTHZ_DENIED 24u
 
-#define AC_AUDIT_AUTHZ_DENIED 24u  // AUDIT_AUTHZ_DENIED.
-
-// Wire values of AuditAction (server/audit_log.h); index = value - 1.
 static const char *const AC_AUDIT_NAMES[] = {
     "owner bootstrap",    "role changed",        "user deactivated",  "user reactivated",
     "reset code issued",  "sessions revoked",    "posting policy",    "channel manager",
@@ -518,10 +484,6 @@ static void ac_audit(const AppState *state, Arena *frame) {
         ac_link(ADM_ACT_AUDIT_OLDER, 0, "Older entries", false);
     }
 }
-
-// ===========================================================================
-// Compliance
-// ===========================================================================
 
 static const char *ac_group_name(const AppState *state, uint64_t group_id) {
     for (size_t i = 0; i < state->notify.group_count; i++) {
@@ -584,10 +546,6 @@ static void ac_compliance(const AppState *state, Arena *frame) {
         ac_link(ADM_ACT_BARRIER_SET, 0, "Clear", false);
     }
 }
-
-// ===========================================================================
-// Layout
-// ===========================================================================
 
 typedef struct {
     UiIconKind icon;
@@ -684,10 +642,6 @@ void report_modal_body(const AppState *state, Arena *frame) {
     }
     ac_field(state, 0, "Anything the admins should know (optional)", frame);
 }
-
-// ===========================================================================
-// Shield badge
-// ===========================================================================
 
 static StrSlice ac_badge_text(const AppState *state) {
     uint8_t flags = state->workspace.compliance_flags;

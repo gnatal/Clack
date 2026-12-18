@@ -1,5 +1,3 @@
-// User preferences, VS Code theme presets, and custom JSONC theme import (Part 11).
-
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,7 +17,6 @@ static bool app_prefs_has_json_ext(const char *name) {
            (ext[3] == 'o' || ext[3] == 'O') && (ext[4] == 'n' || ext[4] == 'N');
 }
 
-// Extracts the filename stem (without directory or .json suffix) as a fallback id.
 static StrSlice app_prefs_file_stem(const char *path) {
     const char *slash = strrchr(path, '/');
     const char *bslash = strrchr(path, '\\');
@@ -74,7 +71,6 @@ static void app_prefs_apply_theme_by_id(AppState *state, StrSlice id) {
     if (ui_theme_select_preset(id)) {
         return;
     }
-    // Check custom themes by "custom:<id>" or bare "<id>".
     StrSlice bare = id;
     if (bare.len > 7u && memcmp(bare.ptr, "custom:", 7u) == 0) {
         bare = str_make(bare.ptr + 7u, bare.len - 7u);
@@ -137,9 +133,6 @@ void app_prefs_select_preset(AppState *state, size_t preset_index) {
     state->needs_redraw = true;
 }
 
-// Saves "custom:<id>"; a long id that would not fit with the prefix is saved
-// bare, which the loader also accepts, instead of a truncated id that would
-// match nothing.
 static void app_prefs_set_custom_id(AppState *state, const char *id) {
     char *out = state->prefs.theme_id;
     size_t cap = sizeof(state->prefs.theme_id);
@@ -209,7 +202,6 @@ void app_prefs_import_theme_file(AppState *state, const char *path) {
         state->needs_redraw = true;
         return;
     }
-    // Persist the validated JSON into <data-dir>/themes/<safe_id>.json.
     if (state->themes_dir[0] != '\0') {
         SDL_CreateDirectory(state->themes_dir);
         char dst[APP_MAX_PATH_BYTES];
@@ -218,7 +210,6 @@ void app_prefs_import_theme_file(AppState *state, const char *path) {
             app_prefs_copy_theme_file(path, dst);
         }
     }
-    // Replace existing custom slot with same id, or append if space remains.
     size_t slot = state->custom_theme_count;
     for (size_t i = 0; i < state->custom_theme_count; i++) {
         if (strcmp(state->custom_themes[i].id, imported.id) == 0) {
@@ -278,10 +269,6 @@ void app_prefs_toggle_reduced_motion(AppState *state) {
     state->needs_redraw = true;
 }
 
-// Part 14A: turning receipts on shares our cursor from the next read on;
-// turning them off stops sharing at once (the hub keeps our cursor private
-// from then on) and hides other people's.
-// Part 22: app_polish.c changes the update and language fields itself.
 void app_prefs_save(const AppState *state) {
     app_prefs_save_disk(state);
 }
@@ -325,10 +312,6 @@ void app_prefs_set_translate_config(AppState *state, StrSlice url, StrSlice lang
     app_prefs_save_disk(state);
     state->needs_redraw = true;
 }
-
-// ===========================================================================
-// Part 15: notification preferences
-// ===========================================================================
 
 void app_prefs_toggle_notify(AppState *state, AppNotifyToggle which) {
     switch (which) {

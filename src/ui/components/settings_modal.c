@@ -138,7 +138,6 @@ static void settings_syntax_tok(const char *text, Clay_Color color) {
     }));
 }
 
-// Live preview of the active VS Code theme's `tokenColors` syntax palette.
 static void settings_syntax_preview(void) {
     const UiSyntaxColors *syn = &ui_theme_active()->syntax;
     CLAY({
@@ -178,7 +177,6 @@ static void settings_tab_appearance(const AppState *state) {
                                  "*-color-theme.json file."),
                    THEME_TEXT_DIM);
 
-    // 2-column grid of built-in VS Code presets.
     size_t count = ui_theme_preset_count();
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                      .layoutDirection = CLAY_TOP_TO_BOTTOM,
@@ -257,7 +255,6 @@ static void settings_choice_button(const char *id_prefix, uint32_t index, const 
     }
 }
 
-// Part 14A: opt-in read receipts (off by default).
 static void settings_read_receipts_toggle(const AppState *state) {
     bool is_on = state->prefs.read_receipts;
     CLAY({
@@ -289,7 +286,6 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
                                  "Changes apply immediately and are saved automatically."),
                    THEME_TEXT_DIM);
 
-    // Font Zoom
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                      .layoutDirection = CLAY_TOP_TO_BOTTOM,
                      .padding = CLAY_PADDING_ALL(10),
@@ -316,7 +312,6 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
         }
     }
 
-    // Message Density
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                      .layoutDirection = CLAY_TOP_TO_BOTTOM,
                      .padding = CLAY_PADDING_ALL(10),
@@ -337,7 +332,6 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
         }
     }
 
-    // Reduced Motion
     bool rm = state->prefs.reduced_motion;
     CLAY({
         .id = CLAY_ID(SETTINGS_REDUCED_MOTION_ID),
@@ -357,7 +351,6 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
         }));
     }
 
-    // Opt-in Client-Side Link Unfurling (Part 12)
     bool unfurl = state->prefs.link_unfurling;
     CLAY({
         .id = CLAY_ID(SETTINGS_LINK_UNFURL_ID),
@@ -382,7 +375,6 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
     }
     settings_read_receipts_toggle(state);
 
-    // Opt-in Message Translation (Part 14B; disabled by default)
     bool tr_on = state->prefs.translate_enabled;
     CLAY({
         .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
@@ -457,7 +449,7 @@ static void settings_tab_profile(const AppState *state, Arena *frame) {
                         str_from_cstr(SETTINGS_PROFILE_FIELDS[i].placeholder),
                         i == state->modal_focus, index, false, frame);
     }
-    account_settings_profile_extras(state, frame);  // Part 15: pronouns, title, custom fields.
+    account_settings_profile_extras(state, frame);
 
     const char *status = NULL;
     if (state->avatar_edit.stage == AVATAR_EDIT_CHOOSING) {
@@ -538,7 +530,6 @@ static void settings_tab_devices(const AppState *state, Arena *frame) {
         }));
     }
 
-    // Part 19: Background Blur, On-Device Live Captions & Calendar summary.
     bool blur = state->prefs.call_background_blur;
     CLAY({
         .id = CLAY_ID(SETTINGS_CALL_BLUR_ID),
@@ -608,7 +599,6 @@ static void settings_tab_account(const AppState *state, Arena *frame) {
         }
     }
     if (app_workspace_can_invite(state)) {
-        // Part 13: a one-week, ten-use invite; the link goes to the clipboard.
         CLAY({.layout = {.padding = {0, 0, 6, 0}}}) {
             settings_button(SETTINGS_INVITE_LINK_ID, str_from_cstr("Copy a new invite link"), true);
         }
@@ -617,10 +607,6 @@ static void settings_tab_account(const AppState *state, Arena *frame) {
         settings_button(MODAL_SIGN_OUT_ID, str_from_cstr("Sign out"), false);
     }
 }
-
-// ===========================================================================
-// Part 22: About & Language
-// ===========================================================================
 
 static void settings_polish_button(PolishAction action, uint32_t param, const char *label, bool is_primary) {
     bool hovered = Clay_Hovered();
@@ -655,7 +641,6 @@ static void settings_language_section(const AppState *state) {
             settings_choice_button(POLISH_ACTION_ID, polish_action_index(POLISH_ACT_LANGUAGE_SET, 1), "English",
                                    strcmp(current, "en") == 0);
         }
-        // Four per row keeps the longest native names inside the pane.
         uint32_t count = (p != NULL) ? p->locale_count : 0u;
         for (uint32_t row = 0; row < count; row += 4u) {
             CLAY({.layout = {.childGap = 8}}) {
@@ -748,7 +733,6 @@ void settings_modal_panel(const AppState *state, Arena *frame) {
         .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
         .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
-        // Header bar
         CLAY({
             .layout = {
                 .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(46)},
@@ -767,7 +751,6 @@ void settings_modal_panel(const AppState *state, Arena *frame) {
             icon_button(CLAY_ID(MODAL_CLOSE_ID), UI_ICON_CLOSE, 26.0f, false, frame);
         }
 
-        // Body: left tab rail + scrollable content pane
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {
             CLAY({
                 .layout = {
@@ -826,7 +809,6 @@ void settings_modal_panel(const AppState *state, Arena *frame) {
             }
         }
 
-        // Footer bar
         CLAY({
             .layout = {
                 .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(50)},

@@ -4,12 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Sequences that contain invisible code points (U+FE0F variation selector,
-// U+200D zero-width joiner, U+20E3 keycap, tag characters, regional
-// indicators) are spelled with \u escapes so a reader can see them.
-// tests/unit/test_emoji_data.c checks that every entry is exactly one
-// grapheme cluster drawn as emoji, and that every name is valid and unique.
-
 #define S EMOJI_CAT_SMILEYS
 #define P EMOJI_CAT_PEOPLE
 #define N EMOJI_CAT_NATURE
@@ -21,7 +15,6 @@
 #define G EMOJI_CAT_FLAGS
 
 static const EmojiInfo EMOJI_TABLE[] = {
-    // --- Smileys & emotion ---
     {"grinning", "😀", S}, {"smiley", "😃", S}, {"smile", "😄", S}, {"grin", "😁", S},
     {"laughing", "😆", S}, {"sweat_smile", "😅", S}, {"rofl", "🤣", S}, {"joy", "😂", S},
     {"slightly_smiling_face", "🙂", S}, {"upside_down_face", "🙃", S}, {"wink", "😉", S},
@@ -59,7 +52,6 @@ static const EmojiInfo EMOJI_TABLE[] = {
     {"mending_heart", "❤️‍\U0001FA79", S}, {"100", "💯", S}, {"anger", "💢", S},
     {"boom", "💥", S}, {"dizzy", "💫", S}, {"sweat_drops", "💦", S}, {"zzz", "💤", S},
 
-    // --- People & body ---
     {"wave", "👋", P}, {"raised_back_of_hand", "🤚", P}, {"raised_hand", "✋", P},
     {"vulcan_salute", "🖖", P}, {"ok_hand", "👌", P}, {"pinched_fingers", "🤌", P},
     {"pinching_hand", "🤏", P}, {"v", "✌️", P}, {"crossed_fingers", "🤞", P},
@@ -83,7 +75,6 @@ static const EmojiInfo EMOJI_TABLE[] = {
     {"artist", "\U0001F9D1‍\U0001F3A8", P}, {"cook", "\U0001F9D1‍\U0001F373", P},
     {"firefighter", "\U0001F9D1‍\U0001F692", P},
 
-    // --- Animals & nature ---
     {"dog", "🐶", N}, {"cat", "🐱", N}, {"mouse", "🐭", N}, {"hamster", "🐹", N},
     {"rabbit", "🐰", N}, {"fox_face", "🦊", N}, {"bear", "🐻", N}, {"panda_face", "🐼", N},
     {"koala", "🐨", N}, {"tiger", "🐯", N}, {"lion", "🦁", N}, {"cow", "🐮", N}, {"pig", "🐷", N},
@@ -109,7 +100,6 @@ static const EmojiInfo EMOJI_TABLE[] = {
     {"snowflake", "❄️", N}, {"snowman", "⛄", N}, {"droplet", "💧", N},
     {"ocean", "🌊", N}, {"tornado", "\U0001F32A️", N}, {"umbrella", "☔", N},
 
-    // --- Food & drink ---
     {"apple", "🍎", F}, {"green_apple", "🍏", F}, {"pear", "🍐", F}, {"tangerine", "🍊", F},
     {"lemon", "🍋", F}, {"banana", "🍌", F}, {"watermelon", "🍉", F}, {"grapes", "🍇", F},
     {"strawberry", "🍓", F}, {"blueberries", "🫐", F}, {"cherries", "🍒", F}, {"peach", "🍑", F},
@@ -129,7 +119,6 @@ static const EmojiInfo EMOJI_TABLE[] = {
     {"clinking_glasses", "🥂", F}, {"milk_glass", "🥛", F}, {"cup_with_straw", "🥤", F},
     {"bubble_tea", "🧋", F},
 
-    // --- Activities ---
     {"soccer", "⚽", A}, {"basketball", "🏀", A}, {"football", "🏈", A}, {"baseball", "⚾", A},
     {"tennis", "🎾", A}, {"volleyball", "🏐", A}, {"rugby_football", "🏉", A}, {"8ball", "🎱", A},
     {"ping_pong", "🏓", A}, {"badminton", "🏸", A}, {"ice_hockey", "🏒", A}, {"golf", "⛳", A},
@@ -145,7 +134,6 @@ static const EmojiInfo EMOJI_TABLE[] = {
     {"jigsaw", "🧩", A}, {"chess_pawn", "♟️", A}, {"dart", "🎯", A},
     {"bowling", "🎳", A}, {"clapper", "🎬", A}, {"ticket", "🎫", A},
 
-    // --- Travel & places ---
     {"car", "🚗", T}, {"taxi", "🚕", T}, {"bus", "🚌", T}, {"racing_car", "\U0001F3CE️", T},
     {"police_car", "🚓", T}, {"ambulance", "🚑", T}, {"fire_engine", "🚒", T}, {"truck", "🚚", T},
     {"tractor", "🚜", T}, {"bike", "🚲", T}, {"motorcycle", "\U0001F3CD️", T},
@@ -162,7 +150,6 @@ static const EmojiInfo EMOJI_TABLE[] = {
     {"city_sunset", "🌆", T}, {"sunrise", "🌅", T}, {"globe_with_meridians", "🌐", T},
     {"milky_way", "🌌", T},
 
-    // --- Objects ---
     {"watch", "⌚", O}, {"iphone", "📱", O}, {"computer", "💻", O},
     {"keyboard", "⌨️", O}, {"desktop_computer", "\U0001F5A5️", O},
     {"printer", "\U0001F5A8️", O}, {"computer_mouse", "\U0001F5B1️", O},
@@ -197,7 +184,6 @@ static const EmojiInfo EMOJI_TABLE[] = {
     {"backpack", "🎒", O}, {"briefcase", "💼", O}, {"high_heel", "👠", O},
     {"mans_shoe", "👞", O}, {"tophat", "🎩", O}, {"lipstick", "💄", O}, {"ring", "💍", O},
 
-    // --- Symbols ---
     {"white_check_mark", "✅", Y}, {"heavy_check_mark", "✔️", Y},
     {"ballot_box_with_check", "☑️", Y}, {"x", "❌", Y},
     {"negative_squared_cross_mark", "❎", Y}, {"heavy_plus_sign", "➕", Y},
@@ -228,7 +214,6 @@ static const EmojiInfo EMOJI_TABLE[] = {
     {"asterisk", "*️⃣", Y}, {"abc", "🔤", Y},
     {"information_source", "ℹ️", Y}, {"musical_score", "🎼", Y},
 
-    // --- Flags (regional-indicator pairs and tag sequences) ---
     {"checkered_flag", "🏁", G}, {"triangular_flag_on_post", "🚩", G},
     {"white_flag", "\U0001F3F3️", G}, {"black_flag", "🏴", G},
     {"rainbow_flag", "\U0001F3F3️‍\U0001F308", G},
@@ -270,7 +255,6 @@ static const char *const CATEGORY_LABELS[EMOJI_CAT_COUNT] = {
     [EMOJI_CAT_FLAGS] = "Flags",
 };
 
-// Table indexes sorted by name, built once (thread-safe) for binary search.
 static uint16_t g_sorted[EMOJI_TABLE_COUNT];
 static pthread_once_t g_sorted_once = PTHREAD_ONCE_INIT;
 
@@ -295,7 +279,6 @@ const EmojiInfo *emoji_at(size_t index) {
     return (index < EMOJI_TABLE_COUNT) ? &EMOJI_TABLE[index] : NULL;
 }
 
-// strcmp-style comparison of a length-tracked slice with a C string.
 static int emoji_compare_slice(StrSlice a, const char *b) {
     size_t b_len = strlen(b);
     size_t n = (a.len < b_len) ? a.len : b_len;

@@ -3,14 +3,14 @@
 #include <math.h>
 #include <string.h>
 
-#define HP_ALPHA            0.9895f   // ~80 Hz cutoff at 48 kHz.
-#define NLMS_MU             0.35f     // Adaptation step size.
-#define NLMS_EPS            1e-4f     // Regularization floor.
-#define NLMS_MIN_REF_ENERGY 2e-4f     // Skip adapting during far-end silence.
-#define DTD_RATIO           1.6f      // Freeze AEC when near-end >> far-end.
-#define NS_MIN_GAIN         0.12f     // -18 dB noise floor attenuation.
-#define VAD_THRESHOLD       0.018f    // RMS threshold for active speech.
-#define VAD_HANGOVER        12u       // 240 ms hold so indicator stays steady.
+#define HP_ALPHA            0.9895f
+#define NLMS_MU             0.35f
+#define NLMS_EPS            1e-4f
+#define NLMS_MIN_REF_ENERGY 2e-4f
+#define DTD_RATIO           1.6f
+#define NS_MIN_GAIN         0.12f
+#define VAD_THRESHOLD       0.018f
+#define VAD_HANGOVER        12u
 
 static float clampf_unit(float v, float lo, float hi) {
     if (v < lo) {
@@ -59,7 +59,6 @@ void call_dsp_feed_speaker(CallDsp *dsp, const int16_t samples[CALL_AUDIO_FRAME_
     if (dsp == NULL || samples == NULL) {
         return;
     }
-    // 3:1 boxcar decimation (48 kHz -> 16 kHz) into the speaker reference ring.
     float energy = 0.0f;
     for (uint32_t i = 0; i < CALL_DSP_SUB_SAMPLES; i++) {
         uint32_t base = i * CALL_DSP_DECIM;
@@ -88,7 +87,6 @@ static void dsp_highpass(CallDsp *dsp, float *buf, uint32_t n) {
 }
 
 static void dsp_run_aec(CallDsp *dsp, float *mic_48k) {
-    // Compute near-end RMS for double-talk detection.
     float near_sq = 0.0f;
     for (uint32_t i = 0; i < CALL_AUDIO_FRAME_SAMPLES; i++) {
         near_sq += mic_48k[i] * mic_48k[i];
@@ -99,8 +97,6 @@ static void dsp_run_aec(CallDsp *dsp, float *mic_48k) {
     bool far_active = dsp->far_energy_ema > 0.004f;
     bool double_talk = far_active && (dsp->near_energy_ema > dsp->far_energy_ema * DTD_RATIO);
 
-    // Start index in ref_ring corresponding to the start of the most recent
-    // speaker frame (CALL_DSP_SUB_SAMPLES samples behind ref_write).
     uint32_t frame_start = (dsp->ref_write + CALL_DSP_REF_HIST - CALL_DSP_SUB_SAMPLES) %
                            CALL_DSP_REF_HIST;
     float prev_echo = dsp->prev_echo_sub;
@@ -110,7 +106,6 @@ static void dsp_run_aec(CallDsp *dsp, float *mic_48k) {
         float mic_sub = (mic_48k[base] + mic_48k[base + 1u] + mic_48k[base + 2u]) * (1.0f / 3.0f);
         uint32_t ref_now = (frame_start + i) % CALL_DSP_REF_HIST;
 
-        // FIR dot product & reference energy over CALL_DSP_AEC_TAPS.
         float echo_est = 0.0f;
         float ref_power = NLMS_EPS;
         for (uint32_t k = 0; k < CALL_DSP_AEC_TAPS; k++) {
@@ -121,7 +116,6 @@ static void dsp_run_aec(CallDsp *dsp, float *mic_48k) {
         }
         float err = mic_sub - echo_est;
 
-        // Adapt weights when far-end is active and near-end isn't shouting over it.
         if (far_active && !double_talk && ref_power > NLMS_MIN_REF_ENERGY) {
             float step = (NLMS_MU * err) / ref_power;
             for (uint32_t k = 0; k < CALL_DSP_AEC_TAPS; k++) {
@@ -130,7 +124,6 @@ static void dsp_run_aec(CallDsp *dsp, float *mic_48k) {
             }
         }
 
-        // Linearly interpolate 16 kHz echo estimate back to 48 kHz and subtract.
         mic_48k[base + 0u] -= prev_echo + (echo_est - prev_echo) * (1.0f / 3.0f);
         mic_48k[base + 1u] -= prev_echo + (echo_est - prev_echo) * (2.0f / 3.0f);
         mic_48k[base + 2u] -= echo_est;
@@ -138,7 +131,6 @@ static void dsp_run_aec(CallDsp *dsp, float *mic_48k) {
     }
     dsp->prev_echo_sub = prev_echo;
 
-    // Gentle residual echo suppression when far-end is loud and error is small.
     if (far_active && !double_talk) {
         float post_sq = 0.0f;
         for (uint32_t i = 0; i < CALL_AUDIO_FRAME_SAMPLES; i++) {
@@ -161,7 +153,6 @@ static void dsp_run_noise_suppressor(CallDsp *dsp, float *buf, uint32_t n) {
     }
     float rms = sqrtf(sq / (float)n);
 
-    // Track ambient noise floor quickly downwards, slowly upwards during quiet.
     if (rms < dsp->noise_floor) {
         dsp->noise_floor = dsp->noise_floor * 0.85f + rms * 0.15f;
     } else if (rms < dsp->noise_floor * 2.2f) {
@@ -169,7 +160,6 @@ static void dsp_run_noise_suppressor(CallDsp *dsp, float *buf, uint32_t n) {
     }
     dsp->noise_floor = clampf_unit(dsp->noise_floor, 0.0005f, 0.03f);
 
-    // Soft-knee gain based on SNR above noise floor.
     float snr = rms / (dsp->noise_floor + 1e-6f);
     float target_gain = 1.0f;
     if (snr < 1.5f) {
@@ -179,7 +169,6 @@ static void dsp_run_noise_suppressor(CallDsp *dsp, float *buf, uint32_t n) {
         target_gain = NS_MIN_GAIN + t * (1.0f - NS_MIN_GAIN);
     }
 
-    // Smooth gain attack (fast open) / release (gentle close) per sample.
     float g = dsp->ns_gain;
     float coeff = (target_gain > g) ? 0.02f : 0.003f;
     for (uint32_t i = 0; i < n; i++) {
@@ -206,7 +195,6 @@ void call_dsp_process_mic(CallDsp *dsp, int16_t samples[CALL_AUDIO_FRAME_SAMPLES
         dsp_run_noise_suppressor(dsp, buf, CALL_AUDIO_FRAME_SAMPLES);
     }
 
-    // Measure post-processed RMS for VAD and write back to S16.
     float sq = 0.0f;
     for (uint32_t i = 0; i < CALL_AUDIO_FRAME_SAMPLES; i++) {
         sq += buf[i] * buf[i];

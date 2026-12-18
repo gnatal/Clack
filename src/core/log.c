@@ -23,7 +23,6 @@ static const char *log_level_name(LogLevel level) {
     return "?????";
 }
 
-// Strips directories so logs show "transport.c" rather than an absolute path.
 static const char *log_basename(const char *path) {
     const char *slash = strrchr(path, '/');
     return (slash != NULL) ? slash + 1 : path;
@@ -33,7 +32,6 @@ void log_write(LogLevel level, const char *file, int line, const char *fmt, ...)
     if ((int)level < atomic_load(&g_log_level)) {
         return;
     }
-    // Format outside the lock so slow formatting never blocks other threads.
     char message[512];
     va_list args;
     va_start(args, fmt);

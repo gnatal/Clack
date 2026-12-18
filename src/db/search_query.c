@@ -50,7 +50,6 @@ static bool sq_is_leap(int y) {
     return (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
 }
 
-// Howard Hinnant's civil-from-days inverse: days since 1970-01-01.
 static int64_t sq_days_from_civil(int y, int m, int d) {
     y -= (m <= 2) ? 1 : 0;
     int era = (y >= 0 ? y : y - 399) / 400;
@@ -84,7 +83,6 @@ bool search_parse_date_utc_ms(StrSlice ymd, int64_t *out_ms) {
 }
 
 static bool sq_append_fts_token(char *out, size_t cap, size_t *at, StrSlice text, bool prefix_star) {
-    // Worst case: every char is '"' (doubled) + surrounding quotes + optional '*' + space + NUL.
     if (*at + 2u * text.len + 5u >= cap) {
         return false;
     }
@@ -221,7 +219,6 @@ ErrCode search_query_parse(StrSlice raw, SearchQuery *out) {
         if (sq_try_modifier(tok, out)) {
             continue;
         }
-        // Check if this is the last unquoted token for prefix matching.
         size_t look = i;
         while (look < raw.len && sq_is_space(raw.ptr[look])) {
             look++;

@@ -7,10 +7,6 @@
 
 #include "core/str.h"
 
-// Part 18: VS Code Command Palette-style Quick Switcher (Cmd/Ctrl+K) and
-// Back/Forward navigation history (Cmd/Ctrl+[ and ], mouse X1/X2).
-// Pure SDL-free logic in clack_ui_logic so it can be unit-tested headlessly.
-
 #define QS_MAX_ITEMS      32u
 #define QS_LABEL_CAP      96u
 #define QS_DETAIL_CAP     96u
@@ -41,9 +37,9 @@ typedef enum {
 
 typedef struct {
     QsItemKind kind;
-    uint64_t target_id;     // channel_id, user_id, or message_id
-    uint64_t aux_id;        // channel_id for threads/files
-    QsCommandId command_id; // QS_ITEM_COMMAND only
+    uint64_t target_id;
+    uint64_t aux_id;
+    QsCommandId command_id;
     int32_t score;
     char label[QS_LABEL_CAP];
     char detail[QS_DETAIL_CAP];
@@ -53,33 +49,24 @@ typedef struct {
     QsItem items[QS_MAX_ITEMS];
     uint32_t count;
     uint32_t selected;
-    bool is_command_mode;  // True when query starts with '>'.
+    bool is_command_mode;
 } QsResults;
 
-// Fuzzy subsequence scorer (case-insensitive).
-// Returns >= 0 on match (higher is better), or -1 if `query` is not a
-// subsequence of `candidate`. Empty `query` returns 0.
 int32_t qs_fuzzy_score(StrSlice query, StrSlice candidate);
 
-// Inserts `item` into `results` keeping the top QS_MAX_ITEMS sorted by
-// descending score (stable on tie).
 void qs_results_insert(QsResults *results, const QsItem *item);
 
-// Populates built-in '>' commands matching `query` (pass text after '>' in
-// command mode, or full query in general mode).
 void qs_add_builtin_commands(QsResults *results, StrSlice query, bool command_mode);
-
-// --- Back / Forward navigation history ------------------------------------
 
 typedef struct {
     uint64_t channel_id;
-    uint64_t thread_parent_id;  // 0 = main channel feed.
+    uint64_t thread_parent_id;
 } NavEntry;
 
 typedef struct {
     NavEntry entries[NAV_HISTORY_CAP];
-    uint32_t count;   // Total valid entries [0..count-1].
-    uint32_t cursor;  // Current position (valid when count > 0).
+    uint32_t count;
+    uint32_t cursor;
 } NavHistory;
 
 void nav_history_clear(NavHistory *h);

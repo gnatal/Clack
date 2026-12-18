@@ -11,10 +11,10 @@
 #define THREAD_PANEL_EMOJI_ID      "ThreadEmojiButton"
 #define THREAD_PANEL_FORMAT_TOGGLE_ID "ThreadFormatToggle"
 #define THREAD_PANEL_MENTION_ID    "ThreadMentionBtn"
-#define THREAD_PANEL_FORMAT_BTN_ID "ThreadFormatBtn"    // CLAY_IDI(.., InputFormatKind)
+#define THREAD_PANEL_FORMAT_BTN_ID "ThreadFormatBtn"
 #define THREAD_PANEL_SEND_ID       "ThreadSendBtn"
-#define THREAD_PANEL_STAGE_REMOVE_ID "ThreadStageRemove"  // CLAY_IDI(.., index)
-#define THREAD_PANEL_MEDIA_BOX_ID  "ThreadMediaBox"     // CLAY_IDI(.., reply index or APP_THREAD_ROOT_MEDIA_INDEX)
+#define THREAD_PANEL_STAGE_REMOVE_ID "ThreadStageRemove"
+#define THREAD_PANEL_MEDIA_BOX_ID  "ThreadMediaBox"
 #define THREAD_PANEL_MEDIA_PLAY_ID "ThreadMediaPlay"
 #define THREAD_PANEL_MEDIA_SCRUB_ID "ThreadMediaScrub"
 #define THREAD_PANEL_MEDIA_SAVE_ID "ThreadMediaSave"
@@ -24,14 +24,10 @@
 #define THREAD_PANEL_CLOSE_ID      "ThreadCloseBtn"
 #define THREAD_PANEL_BROADCAST_ID  "ThreadBroadcastToggle"
 #define THREADS_VIEW_ID            "ThreadsView"
-#define THREADS_VIEW_ITEM_ID       "ThreadsViewItem"  // CLAY_IDI(.., index)
+#define THREADS_VIEW_ITEM_ID       "ThreadsViewItem"
 
-// Collapsible right-hand Thread Side Panel with its own virtualized reply list,
-// multi-line composer, and "Also send to #channel" toggle (Part 12).
 void thread_panel_layout(const AppState *state, Arena *frame);
 
-// Full-pane "Threads" inbox showing threads the user started, replied to, or
-// followed, ordered by latest reply (Part 12).
 void threads_view_layout(const AppState *state, Arena *frame);
 
 #endif

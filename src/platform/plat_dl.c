@@ -30,8 +30,6 @@ static void *plat_dl_load(const char *path_utf8) {
     if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path_utf8, -1, wide, (int)PLAT_DL_PATH_CHARS) <= 0) {
         return NULL;
     }
-    // LOAD_LIBRARY_SEARCH_DEFAULT_DIRS keeps the current directory out of
-    // the search order (DLL planting); the application folder is included.
     DWORD flags = LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
     if (wcschr(wide, L'\\') != NULL || wcschr(wide, L'/') != NULL) {
         flags |= LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR;
@@ -40,7 +38,6 @@ static void *plat_dl_load(const char *path_utf8) {
 }
 #else
 static void *plat_dl_load(const char *path_utf8) {
-    // RTLD_LOCAL: FFmpeg's symbols do not leak into later dlsym(RTLD_DEFAULT).
     return dlopen(path_utf8, RTLD_NOW | RTLD_LOCAL);
 }
 #endif
@@ -92,12 +89,9 @@ PlatDlFn plat_dl_sym(PlatLib *lib, const char *name) {
     PlatDlFn fn = NULL;
 #if defined(_WIN32)
     FARPROC proc = GetProcAddress(lib->module, name);
-    // FARPROC and PlatDlFn are both function pointers: same representation.
     memcpy(&fn, &proc, sizeof(fn));
 #else
     void *addr = dlsym(lib->handle, name);
-    // POSIX guarantees dlsym's result converts to a function pointer; ISO C
-    // does not allow the cast, so copy the representation instead.
     _Static_assert(sizeof(addr) == sizeof(fn), "function and data pointers differ in size");
     memcpy(&fn, &addr, sizeof(fn));
 #endif

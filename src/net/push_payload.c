@@ -17,8 +17,6 @@ static void push_hex(const uint8_t *in, size_t len, char *out) {
     out[len * 2u] = '\0';
 }
 
-// The localized banner text lives in the app ("loc-key"); APNs never sees
-// words, only the key, and the extension replaces it after decrypting.
 static int push_format(PushProvider provider, const char *ws, const PushWakeup *w, char *out, size_t cap) {
     switch (provider) {
     case PUSH_PROVIDER_APNS:
@@ -46,13 +44,11 @@ ErrCode push_payload_build(PushProvider provider, const PushWakeup *wakeup, char
     if (n < 0 || (size_t)n >= PUSH_PAYLOAD_BYTES) {
         return ERR_INVALID_ARG;
     }
-    // Pad with JSON whitespace: every payload is the same size on the wire.
     memset(out + n, ' ', PUSH_PAYLOAD_BYTES - 1u - (size_t)n);
     out[PUSH_PAYLOAD_BYTES - 1u] = '\0';
     return ERR_OK;
 }
 
-// Reads `"key":"<digits>"` after the first occurrence of key.
 static ErrCode push_read_id(const char *body, const char *key, uint64_t *out) {
     const char *at = strstr(body, key);
     if (at == NULL) {

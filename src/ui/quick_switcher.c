@@ -54,7 +54,6 @@ int32_t qs_fuzzy_score(StrSlice query, StrSlice candidate) {
     if (query.len == candidate.len) {
         score += 50;
     }
-    // Gentle preference for shorter candidate names on tie.
     int32_t penalty = (int32_t)((candidate.len - query.len) > 40u ? 40u : (candidate.len - query.len));
     score -= penalty;
     return (score < 0) ? 0 : score;
@@ -102,7 +101,6 @@ void qs_add_builtin_commands(QsResults *results, StrSlice query, bool command_mo
     if (results == NULL) {
         return;
     }
-    // Strip leading '>' and whitespace when matching against command label.
     if (query.len > 0 && query.ptr[0] == '>') {
         query.ptr++;
         query.len--;
@@ -113,7 +111,6 @@ void qs_add_builtin_commands(QsResults *results, StrSlice query, bool command_mo
     }
     for (size_t i = 0; i < sizeof(k_builtin_cmds) / sizeof(k_builtin_cmds[0]); i++) {
         const QsBuiltinCmd *c = &k_builtin_cmds[i];
-        // Match against label without leading '>' so ">theme" and "theme" both score cleanly.
         StrSlice name = str_from_cstr(c->label + 1);
         int32_t s = qs_fuzzy_score(query, name);
         if (s < 0) {
@@ -128,10 +125,6 @@ void qs_add_builtin_commands(QsResults *results, StrSlice query, bool command_mo
         qs_results_insert(results, &item);
     }
 }
-
-// ===========================================================================
-// Navigation History
-// ===========================================================================
 
 void nav_history_clear(NavHistory *h) {
     if (h != NULL) {
@@ -148,7 +141,6 @@ void nav_history_push(NavHistory *h, uint64_t channel_id, uint64_t thread_parent
         if (cur->channel_id == channel_id && cur->thread_parent_id == thread_parent_id) {
             return;
         }
-        // Drop forward entries beyond current cursor.
         h->count = h->cursor + 1u;
     }
     if (h->count == NAV_HISTORY_CAP) {

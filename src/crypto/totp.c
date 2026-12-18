@@ -52,7 +52,6 @@ ErrCode totp_hotp(const uint8_t *secret, size_t secret_len, uint64_t counter, ui
     if (err != ERR_OK) {
         return err;
     }
-    // RFC 4226 section 5.3: dynamic truncation.
     size_t offset = mac[TOTP_SHA1_BYTES - 1u] & 0x0Fu;
     uint32_t binary = ((uint32_t)(mac[offset] & 0x7Fu) << 24) | ((uint32_t)mac[offset + 1u] << 16) |
                       ((uint32_t)mac[offset + 2u] << 8) | (uint32_t)mac[offset + 3u];
@@ -82,8 +81,6 @@ ErrCode totp_verify(const uint8_t secret[TOTP_SECRET_BYTES], uint32_t code, int6
     uint64_t first = (now_step > TOTP_WINDOW_STEPS) ? now_step - TOTP_WINDOW_STEPS : 0u;
     bool is_match = false;
     uint64_t matched = 0;
-    // Every candidate is computed (no early exit), and compared without
-    // branching on the digits, so timing does not reveal which step matched.
     for (uint64_t step = first; step <= now_step + TOTP_WINDOW_STEPS; step++) {
         uint32_t expected = 0;
         ErrCode err = totp_code(secret, step, &expected);
@@ -122,7 +119,7 @@ ErrCode totp_base32_encode(const uint8_t *data, size_t len, char *out, size_t ou
             out[pos++] = ALPHABET[(buffer >> (bits - 5u)) & 0x1Fu];
             bits -= 5u;
         }
-        buffer &= (1u << bits) - 1u;  // Keep only the unread bits (at most 4).
+        buffer &= (1u << bits) - 1u;
     }
     if (bits > 0) {
         out[pos++] = ALPHABET[(buffer << (5u - bits)) & 0x1Fu];

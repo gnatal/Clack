@@ -22,8 +22,6 @@ struct MediaCrypto {
     uint8_t rx_key[crypto_kx_SESSIONKEYBYTES];
     uint8_t tx_key[crypto_kx_SESSIONKEYBYTES];
     uint64_t tx_seq;
-    // Replay protection: bit 0 corresponds to rx_highest_seq, bit k to
-    // rx_highest_seq - k (for 0 <= k < 64).
     bool rx_has_packet;
     uint64_t rx_highest_seq;
     uint64_t rx_window;
@@ -77,7 +75,7 @@ void media_crypto_destroy(MediaCrypto **mc) {
     if (mc == NULL || *mc == NULL) {
         return;
     }
-    sodium_free(*mc);  // Zeroes keys before freeing.
+    sodium_free(*mc);
     *mc = NULL;
 }
 
@@ -125,7 +123,7 @@ ErrCode media_crypto_seal(MediaCrypto *mc, uint8_t flags, ByteSlice plain,
         return ERR_BUFFER_TOO_SMALL;
     }
     if (mc->tx_seq == UINT64_MAX) {
-        return ERR_CRYPTO;  // Never wrap a nonce.
+        return ERR_CRYPTO;
     }
     mc->tx_seq++;
     uint64_t seq = mc->tx_seq;
@@ -223,7 +221,6 @@ ErrCode media_crypto_open(MediaCrypto *mc, ByteSlice datagram, uint8_t *out_flag
     if (rc != 0) {
         return ERR_CRYPTO;
     }
-    // Only advance the replay window AFTER authentication succeeds.
     replay_record(mc, seq);
     if (out_flags != NULL) {
         *out_flags = flags;
@@ -263,10 +260,6 @@ void media_crypto_safety_code(const MediaCrypto *mc, char out[CRYPTO_SAFETY_CODE
         pos += (size_t)n;
     }
 }
-
-// ===========================================================================
-// Part 19: Group Media Keys (SFU-style E2EE Group Huddles)
-// ===========================================================================
 
 #define GROUP_KEY_PLAIN_BYTES (8u + 8u + 4u + crypto_aead_xchacha20poly1305_ietf_KEYBYTES)
 
@@ -469,10 +462,9 @@ ErrCode group_media_crypto_install_peer_key(GroupMediaCrypto *gmc, uint64_t send
     }
     if (peer->is_used && epoch < peer->epoch) {
         sodium_memzero(plain, sizeof(plain));
-        return ERR_CRYPTO;  // Refuse key downgrade.
+        return ERR_CRYPTO;
     }
     if (peer->is_used && epoch == peer->epoch) {
-        // Same epoch re-delivery: verify key matches, keep replay window.
         bool same = sodium_memcmp(peer->rx_key, &plain[20], sizeof(peer->rx_key)) == 0;
         sodium_memzero(plain, sizeof(plain));
         return same ? ERR_OK : ERR_CRYPTO;

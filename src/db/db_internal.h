@@ -1,8 +1,6 @@
 #ifndef CLACK_DB_DB_INTERNAL_H
 #define CLACK_DB_DB_INTERNAL_H
 
-// Shared by db.c, db_secure.c and db_search.c only; never included outside db/.
-
 #include <sqlite3.h>
 
 #include "db/crypt_vfs.h"
@@ -25,14 +23,13 @@ typedef enum {
     DB_STMT_LOAD_SESSION,
     DB_STMT_SAVE_SESSION,
     DB_STMT_UPSERT_EMOTE,
-    DB_STMT_DELETE_EMOTE,  // Part 21: an admin removed it.
+    DB_STMT_DELETE_EMOTE,
     DB_STMT_LOAD_EMOTES,
     DB_STMT_APPLY_REACTION,
     DB_STMT_LOAD_REACTIONS,
     DB_STMT_SET_PROFILE,
     DB_STMT_FORGET_IDENTITY,
     DB_STMT_SET_PEER_IDENTITY,
-    // Part 10.
     DB_STMT_SEARCH,
     DB_STMT_DELETE_MEMBER,
     DB_STMT_DELETE_CHANNEL_REACTIONS,
@@ -44,7 +41,6 @@ typedef enum {
     DB_STMT_PRUNE_SENDER_KEYS,
     DB_STMT_LOAD_SENDER_KEYS,
     DB_STMT_DELETE_SENDER_KEYS,
-    // Part 12: threads, edit/delete, drafts, and offline outbox.
     DB_STMT_BUMP_PARENT_REPLY,
     DB_STMT_DEC_PARENT_REPLY,
     DB_STMT_EDIT_MESSAGE,
@@ -63,7 +59,6 @@ typedef enum {
     DB_STMT_DELETE_CHANNEL_DRAFTS,
     DB_STMT_DELETE_CHANNEL_OUTBOX,
     DB_STMT_DELETE_CHANNEL_FOLLOWS,
-    // Part 14A: pins, exact read cursors and unread recounts.
     DB_STMT_SET_READ_CURSOR,
     DB_STMT_COUNT_UNREAD,
     DB_STMT_UPSERT_PIN,
@@ -71,7 +66,6 @@ typedef enum {
     DB_STMT_CLEAR_PINS,
     DB_STMT_LOAD_PINS,
     DB_STMT_LOAD_PINNED_MESSAGES,
-    // Part 14B: bookmarks, reminders, scheduled drafts, personal sync metadata.
     DB_STMT_UPSERT_BOOKMARK,
     DB_STMT_DELETE_BOOKMARK,
     DB_STMT_CLEAR_BOOKMARKS,
@@ -85,7 +79,6 @@ typedef enum {
     DB_STMT_LOAD_SCHEDULED_DRAFTS,
     DB_STMT_GET_PERSONAL_SYNC_VER,
     DB_STMT_SET_PERSONAL_SYNC_VER,
-    // Part 15: channel notification settings and the Activity feed.
     DB_STMT_UPSERT_CHANNEL_PREFS,
     DB_STMT_LOAD_CHANNEL_PREFS,
     DB_STMT_INSERT_ACTIVITY,
@@ -99,19 +92,16 @@ typedef enum {
 struct DbContext {
     sqlite3 *handle;
     sqlite3_stmt *stmts[DB_STMT_COUNT];
-    CryptVfs *vfs;  // Part 10: NULL for a plaintext file. Freed after handle.
+    CryptVfs *vfs;
 };
 
-// SQL text for every statement (db.c), prepared once at open.
 extern const char *const DB_SQL[DB_STMT_COUNT];
 
-// Only ever called with compile-time constant SQL.
 ErrCode db_exec(DbContext *db, const char *sql);
 ErrCode db_configure(DbContext *db);
 ErrCode db_migrate(DbContext *db);
 ErrCode db_prepare_statements(DbContext *db);
 
-// Reset + cleared bindings, ready to bind.
 sqlite3_stmt *db_stmt(DbContext *db, DbStmt which);
 StrSlice db_column_text(sqlite3_stmt *stmt, int column);
 uint64_t db_column_id(sqlite3_stmt *stmt, int column);

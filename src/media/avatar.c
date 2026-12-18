@@ -1,5 +1,3 @@
-// Profile pictures: square crop, scaling, PNG re-encode, circle mask.
-
 #include "media/avatar.h"
 
 #include <libswscale/swscale.h>
@@ -11,7 +9,6 @@
 #include "core/profile.h"
 #include "media/sniff.h"
 
-// Takes a zoom/pan square crop of `image` and scales it to out_px.
 static ErrCode avatar_scale_square_region(const MediaImage *image, float zoom, float pan_x, float pan_y,
                                           uint32_t out_px, MediaImage *out) {
     if (zoom < 1.0f) {
@@ -48,7 +45,6 @@ static ErrCode avatar_scale_square_region(const MediaImage *image, float zoom, f
         y0 = max_y;
     }
     size_t src_pitch = (size_t)image->width * 4u;
-    // out_px <= MEDIA_MAX_THUMB_SIDE: no overflow.
     size_t bytes = (size_t)out_px * (size_t)out_px * 4u;
     uint8_t *pixels = bigbuf_alloc(bytes);
     if (pixels == NULL) {
@@ -80,8 +76,6 @@ static ErrCode avatar_scale_square(const MediaImage *image, uint32_t out_px, Med
     return avatar_scale_square_region(image, 1.0f, 0.0f, 0.0f, out_px, out);
 }
 
-// Sniff and probe before decoding: only images, and only within the side
-// limit, ever reach a pixel buffer.
 static ErrCode avatar_check_source(ByteSlice source, size_t max_bytes, uint32_t max_side) {
     if (source.ptr == NULL || source.len == 0) {
         return ERR_INVALID_ARG;
@@ -139,7 +133,7 @@ static ErrCode avatar_rendition(const MediaImage *square, uint32_t px, uint8_t *
         bigbuf_free(*out_bytes);
         *out_bytes = NULL;
         *out_len = 0;
-        err = ERR_TOO_LARGE;  // Cannot happen for an RGBA PNG of this size.
+        err = ERR_TOO_LARGE;
     }
     return err;
 }
@@ -181,10 +175,9 @@ void media_image_mask_circle(MediaImage *image) {
     float radius = (float)image->width / 2.0f;
     for (uint32_t y = 0; y < image->height; y++) {
         for (uint32_t x = 0; x < image->width; x++) {
-            // Distance from the pixel centre to the circle centre.
             float dx = (float)x + 0.5f - radius;
             float dy = (float)y + 0.5f - radius;
-            float coverage = radius - sqrtf(dx * dx + dy * dy) + 0.5f;  // 1 inside, 0 outside.
+            float coverage = radius - sqrtf(dx * dx + dy * dy) + 0.5f;
             if (coverage >= 1.0f) {
                 continue;
             }

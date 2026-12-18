@@ -17,8 +17,6 @@ bool plat_gmtime(time_t t, struct tm *out) {
 }
 
 int32_t plat_tm_offset_seconds(const struct tm *local, const struct tm *utc) {
-    // Both describe one instant, so they are at most one calendar day apart:
-    // a year change means the day of year wrapped around.
     int32_t days = 0;
     if (local->tm_year != utc->tm_year) {
         days = (local->tm_year > utc->tm_year) ? 1 : -1;

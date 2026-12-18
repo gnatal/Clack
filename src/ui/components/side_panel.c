@@ -65,7 +65,6 @@ void side_panel_plus_button(const char *button_id) {
     }
 }
 
-// Fixed height whether or not there is a "+" button, so sections line up.
 void side_panel_section_title(StrSlice title, const char *button_id) {
     CLAY({
         .layout = {
@@ -76,8 +75,6 @@ void side_panel_section_title(StrSlice title, const char *button_id) {
     }) {
         side_panel_small_text(title, THEME_TEXT_DIM);
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
-        // No early return inside a CLAY() block: leaving it skips closing the
-        // element and corrupts the whole layout tree for the frame.
         if (button_id == NULL) {
             CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(22), CLAY_SIZING_FIXED(22)}}}) {}
         } else {
@@ -94,8 +91,6 @@ float side_panel_avatar_size(const AppState *state) {
     return (state->prefs.density == UI_DENSITY_COMPACT) ? 18.0f : 22.0f;
 }
 
-// The ring is a circle in the row's own colour (Clay borders are drawn
-// square here), so it cuts the dot cleanly out of the avatar on any row.
 void side_panel_avatar(const AppState *state, const DirUser *user, Clay_Color ring, Arena *frame) {
     float size = side_panel_avatar_size(state);
     CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(size), CLAY_SIZING_FIXED(size)}}}) {

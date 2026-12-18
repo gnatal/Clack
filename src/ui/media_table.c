@@ -31,7 +31,7 @@ static void media_table_drop_texture(MediaTable *table, MediaEntry *entry) {
     entry->tex_width = 0;
     entry->tex_height = 0;
     if (entry->state == MEDIA_ENTRY_READY) {
-        entry->state = MEDIA_ENTRY_NONE;  // Reload from the disk cache when shown again.
+        entry->state = MEDIA_ENTRY_NONE;
     }
 }
 
@@ -46,7 +46,6 @@ void media_table_destroy(MediaTable *table) {
     table->entries = NULL;
 }
 
-// Index of the entry for sha256, or MEDIA_TABLE_CAPACITY when absent.
 static size_t media_table_index(const MediaTable *table, const uint8_t sha256[ATTACH_SHA256_BYTES]) {
     for (size_t i = 0; table->entries != NULL && i < MEDIA_TABLE_CAPACITY; i++) {
         const MediaEntry *entry = &table->entries[i];
@@ -83,7 +82,6 @@ static bool media_entry_is_busy(const MediaEntry *entry) {
     return entry->state == MEDIA_ENTRY_LOADING || entry->state == MEDIA_ENTRY_FETCHING;
 }
 
-// A free slot, else the least recently used idle entry (recycled).
 static MediaEntry *media_table_free_slot(MediaTable *table) {
     MediaEntry *victim = NULL;
     for (size_t i = 0; i < MEDIA_TABLE_CAPACITY; i++) {
@@ -137,7 +135,6 @@ void media_table_touch(MediaTable *table, MediaEntry *entry, uint64_t now_ms) {
     entry->last_used_ms = now_ms;
 }
 
-// Evicts least recently drawn textures (never this frame's) until within budget.
 static void media_table_enforce_budget(MediaTable *table) {
     while (table->texture_bytes > table->budget_bytes) {
         MediaEntry *victim = NULL;
@@ -149,7 +146,7 @@ static void media_table_enforce_budget(MediaTable *table) {
             }
         }
         if (victim == NULL) {
-            return;  // Everything left is on screen right now.
+            return;
         }
         media_table_drop_texture(table, victim);
     }
@@ -161,10 +158,9 @@ void media_table_set_texture(MediaTable *table, MediaEntry *entry, void *texture
     entry->texture = texture;
     entry->tex_width = width;
     entry->tex_height = height;
-    entry->tex_bytes = (size_t)width * (size_t)height * 4u;  // Sides <= MEDIA_MAX_THUMB_SIDE.
+    entry->tex_bytes = (size_t)width * (size_t)height * 4u;
     table->texture_bytes += entry->tex_bytes;
     entry->state = MEDIA_ENTRY_READY;
-    // A fresh texture counts as just used, so it is not the first evicted.
     entry->last_used_frame = table->frame;
     media_table_enforce_budget(table);
 }

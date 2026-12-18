@@ -18,10 +18,6 @@
 #define URL_EXE_PATH_BYTES 1024u
 #define URL_EXEC_BYTES     2304u
 
-// ===========================================================================
-// Pure helpers
-// ===========================================================================
-
 static bool url_append(char *out, size_t cap, size_t *n, const char *text) {
     size_t len = strlen(text);
     if (*n + len >= cap) {
@@ -33,9 +29,6 @@ static bool url_append(char *out, size_t cap, size_t *n, const char *text) {
     return true;
 }
 
-// The desktop-entry spec applies two layers: the quoting rule (a backslash
-// before each of: double quote, backtick, dollar, backslash, inside double
-// quotes), then the string escape that doubles every backslash. '%' introduces field codes, so a literal one is "%%".
 static const char *url_desktop_escape(char c) {
     switch (c) {
     case '"':  return "\\\\\"";
@@ -58,7 +51,7 @@ ErrCode plat_desktop_exec_line(const char *exe, char *out, size_t cap) {
         unsigned char c = (unsigned char)exe[i];
         if (c < 0x20u || c == 0x7Fu) {
             out[0] = '\0';
-            return ERR_INVALID_ARG;  // A newline would start a new key.
+            return ERR_INVALID_ARG;
         }
         const char *escaped = url_desktop_escape((char)c);
         char plain[2] = {(char)c, '\0'};
@@ -83,10 +76,6 @@ ErrCode plat_windows_url_command(const char *exe, char *out, size_t cap) {
     }
     return ERR_OK;
 }
-
-// ===========================================================================
-// Windows: HKCU\Software\Classes\clack
-// ===========================================================================
 
 #if defined(_WIN32)
 
@@ -129,24 +118,14 @@ ErrCode plat_url_scheme_register(void) {
     return is_ok ? ERR_OK : ERR_IO;
 }
 
-// ===========================================================================
-// macOS: the bundle declares the scheme
-// ===========================================================================
-
 #elif defined(__APPLE__)
 
 ErrCode plat_url_scheme_register(void) {
     return ERR_UNAVAILABLE;
 }
 
-// ===========================================================================
-// Linux and other freedesktop systems
-// ===========================================================================
-
 #else
 
-// The program to register: the AppImage file when running from one (its
-// mount point changes every launch), else this executable.
 static bool url_exe_path(char *out, size_t cap) {
     const char *appimage = getenv("APPIMAGE");
     if (appimage != NULL && appimage[0] == '/' && strlen(appimage) < cap) {
@@ -195,7 +174,6 @@ static ErrCode url_write_desktop_file(const char *dir, const char *exec_line) {
     return ERR_OK;
 }
 
-// Runs a helper to completion; a missing helper is not an error.
 static int url_run(const char *const argv[]) {
     PlatChild child = {0};
     if (plat_spawn(argv, &child) != ERR_OK) {
@@ -227,7 +205,7 @@ ErrCode plat_url_scheme_register(void) {
         return err;
     }
     const char *update_argv[] = {"update-desktop-database", dir, NULL};
-    (void)url_run(update_argv);  // Optional: refreshes the MIME cache sooner.
+    (void)url_run(update_argv);
     const char *mime_argv[] = {"xdg-mime", "default", "clack.desktop", "x-scheme-handler/clack", NULL};
     return (url_run(mime_argv) == 0) ? ERR_OK : ERR_UNAVAILABLE;
 }

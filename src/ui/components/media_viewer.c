@@ -14,8 +14,8 @@
 #define VIEWER_CONTROLS_W 720.0f
 
 typedef struct {
-    void *texture;   // NULL: nothing to show yet.
-    float width;     // Source size (pixels), used for the aspect ratio.
+    void *texture;
+    float width;
     float height;
 } ViewerPicture;
 
@@ -28,8 +28,6 @@ static bool media_viewer_is_playing_this(const AppState *state) {
     return pb->is_active && attachment_sha_equal(pb->sha256, state->viewer.attachment.sha256);
 }
 
-// The best picture there is: full size (pictures) or the current video
-// frame, else the feed's thumbnail.
 static ViewerPicture media_viewer_picture(const AppState *state) {
     const AppViewer *v = &state->viewer;
     const Attachment *att = &v->attachment;
@@ -45,7 +43,6 @@ static ViewerPicture media_viewer_picture(const AppState *state) {
     if (media_viewer_is_playing_this(state) && pb->texture != NULL && pb->status.width > 0) {
         pic = (ViewerPicture){pb->texture, (float)pb->status.width, (float)pb->status.height};
     }
-    // The sender's dimensions are the true ones (textures may be scaled down).
     if (att->width > 0 && att->height > 0) {
         pic.width = (float)att->width;
         pic.height = (float)att->height;
@@ -53,8 +50,6 @@ static ViewerPicture media_viewer_picture(const AppState *state) {
     return pic;
 }
 
-// Fits the picture in the space left by the bars. Pictures never grow past
-// their own size (they would only blur); videos fill the space.
 static void media_viewer_fit(const AppState *state, const ViewerPicture *pic, float *out_w, float *out_h) {
     float avail_w = fmaxf(state->window_w - 2.0f * VIEWER_MARGIN, 64.0f);
     float chrome = VIEWER_TOP_H + (media_viewer_is_video(state) ? VIEWER_CONTROLS_H : 0.0f);

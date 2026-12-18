@@ -5,9 +5,6 @@
 #include <limits.h>
 #include <string.h>
 
-// macOS: generic-password items through the SecItem API. The secret is
-// never logged; error paths report only the OSStatus class.
-
 static bool account_is_valid(StrSlice account) {
     return account.ptr != NULL && account.len > 0 && account.len <= KEYCHAIN_MAX_ACCOUNT_BYTES;
 }
@@ -20,8 +17,6 @@ static CFStringRef cf_string(const char *ptr, size_t len) {
                                    false);
 }
 
-// Builds the (class, service, account) query shared by every call. The
-// caller adds its own keys and releases the dictionary.
 static CFMutableDictionaryRef keychain_query(const char *service, StrSlice account) {
     CFStringRef cf_service = cf_string(service, strlen(service));
     CFStringRef cf_account = cf_string(account.ptr, account.len);
@@ -66,7 +61,6 @@ ErrCode keychain_save(const char *service, StrSlice account, ByteSlice secret) {
         secret.len > KEYCHAIN_MAX_SECRET_BYTES) {
         return ERR_INVALID_ARG;
     }
-    // Replace, not update: simpler, and the item's attributes never change.
     ErrCode err = keychain_delete(service, account);
     if (err != ERR_OK) {
         return err;
@@ -78,8 +72,6 @@ ErrCode keychain_save(const char *service, StrSlice account, ByteSlice secret) {
         goto cleanup;
     }
     CFDictionarySetValue(query, kSecValueData, data);
-    // Readable only while this Mac is unlocked, and never synced or migrated
-    // to another device by a backup.
     CFDictionarySetValue(query, kSecAttrAccessible, kSecAttrAccessibleWhenUnlockedThisDeviceOnly);
     err = (SecItemAdd(query, NULL) == errSecSuccess) ? ERR_OK : ERR_IO;
 

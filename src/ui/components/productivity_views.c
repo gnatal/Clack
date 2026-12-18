@@ -1,6 +1,3 @@
-// Part 14B UI components: Due Reminder Banner, Later (Bookmarks & Reminders)
-// view, and Scheduled Messages view. Pure presentation layer (no DB/net includes).
-
 #include "ui/components/productivity_views.h"
 
 #include <stdio.h>
@@ -123,7 +120,6 @@ void ui_later_view_layout(const AppState *state, Arena *frame) {
     }) {
         prod_view_header("Later & Reminders",
                          str_from_cstr("Saved messages and personal reminders are end-to-end encrypted."));
-        // Status tabs
         CLAY({
             .layout = {
                 .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
@@ -153,7 +149,6 @@ void ui_later_view_layout(const AppState *state, Arena *frame) {
                 }
             }
         }
-        // Scrollable list
         CLAY({
             .id = CLAY_ID("LaterScroll"),
             .layout = {
@@ -224,7 +219,6 @@ void ui_later_view_layout(const AppState *state, Arena *frame) {
                               .textColor = THEME_TEXT_DIM,
                           }));
             }
-            // Active Reminders section
             uint32_t rem_active = reminders_count_active(&b->reminders);
             if (rem_active > 0) {
                 CLAY({.layout = {.padding = {0, 0, 10, 2}}}) {

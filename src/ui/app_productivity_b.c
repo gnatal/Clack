@@ -1,6 +1,3 @@
-// Part 14B controller: Saved Items ("Later"), Reminders, Scheduled Messages,
-// Quote/Forward, Code/Text Snippets, and Opt-In Message Translation.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,10 +83,6 @@ static ErrCode app_prod_b_send_text_direct(AppState *state, const DirChannel *ch
     uint64_t nonce = ++state->next_client_nonce;
     return app_group_send_text(state, channel, nonce, text);
 }
-
-// ===========================================================================
-// Lifecycle & DB restore
-// ===========================================================================
 
 ErrCode app_prod_b_init(AppState *state) {
     if (state == NULL) {
@@ -203,10 +196,6 @@ void app_prod_b_on_disconnected(AppState *state) {
     }
     state->prod.b->is_send_later_menu_open = false;
 }
-
-// ===========================================================================
-// Personal Encrypted Sync (Later + Reminders)
-// ===========================================================================
 
 static void app_prod_b_persist_bookmark(AppState *state, const BookmarkItem *item) {
     if (state->store == NULL || item == NULL) {
@@ -330,10 +319,6 @@ static void app_prod_b_on_bookmark_sync(AppState *state, const NetEvent *evt) {
     free(plain);
 }
 
-// ===========================================================================
-// Later (Saved Items / Bookmarks)
-// ===========================================================================
-
 void app_prod_save_later(AppState *state, uint32_t row) {
     if (state == NULL || state->prod.b == NULL) {
         return;
@@ -452,10 +437,6 @@ void app_prod_set_later_tab(AppState *state, BookmarkStatus status) {
     state->prod.b->later_tab = status;
     state->needs_redraw = true;
 }
-
-// ===========================================================================
-// Reminders (/remind, presets, low-power timer, due banner)
-// ===========================================================================
 
 static void app_prod_b_add_reminder(AppState *state, uint64_t channel_id, uint64_t message_id,
                                     int64_t fire_at_ms, StrSlice text) {
@@ -588,7 +569,7 @@ int64_t app_prod_b_next_reminder_deadline_ms(const AppState *state, int64_t now_
     }
     int64_t delta = fire_wall - now_wall;
     if (delta > 60000ll) {
-        delta = 60000ll;  // Re-evaluate minute boundary smoothly without busy-waiting.
+        delta = 60000ll;
     }
     return now_mono_ms + delta;
 }
@@ -706,10 +687,6 @@ void app_prod_reminder_jump(AppState *state) {
         app_switch_channel(state, r->channel_id);
     }
 }
-
-// ===========================================================================
-// Scheduled Messages ("Send Later")
-// ===========================================================================
 
 void app_prod_toggle_send_later_menu(AppState *state) {
     if (state == NULL || state->prod.b == NULL) {
@@ -1005,10 +982,6 @@ void app_prod_b_on_net_event(AppState *state, const NetEvent *evt) {
     }
 }
 
-// ===========================================================================
-// Quote & Forward
-// ===========================================================================
-
 void app_prod_quote_message(AppState *state, uint32_t row) {
     if (state == NULL || state->prod.b == NULL) {
         return;
@@ -1076,7 +1049,6 @@ void app_prod_forward_to_channel(AppState *state, uint32_t channel_index) {
         return;
     }
     if (b->forward_has_att) {
-        // Re-read the cached plaintext attachment off-thread and re-encrypt for target channel.
         b->forward_pending_target_channel_id = target->id;
         MediaJob job = {0};
         job.type = MEDIA_JOB_READ;
@@ -1106,10 +1078,6 @@ void app_prod_forward_to_channel(AppState *state, uint32_t channel_index) {
     }
     state->needs_redraw = true;
 }
-
-// ===========================================================================
-// Snippets (Create, Upload, Cached Load, Syntax Card, Copy)
-// ===========================================================================
 
 void app_prod_open_snippet_modal(AppState *state) {
     if (state == NULL || state->prod.b == NULL) {
@@ -1367,7 +1335,6 @@ bool app_prod_b_on_media_read(AppState *state, MediaResult *result) {
         return false;
     }
     AppProdB *b = state->prod.b;
-    // Check pending forwarded attachment re-encryption first.
     if (b->forward_pending_target_channel_id != 0 && b->forward_has_att &&
         attachment_sha_equal(b->forward_att.sha256, result->sha256)) {
         uint64_t target_ch_id = b->forward_pending_target_channel_id;
@@ -1395,7 +1362,6 @@ bool app_prod_b_on_media_read(AppState *state, MediaResult *result) {
         }
         return true;
     }
-    // Check snippet text load.
     AppSnippetCacheEntry *e = app_prod_b_find_snippet_slot(b, result->sha256, false);
     if (e == NULL || !e->is_loading) {
         return false;
@@ -1427,10 +1393,6 @@ bool app_prod_b_on_media_read(AppState *state, MediaResult *result) {
     state->needs_redraw = true;
     return true;
 }
-
-// ===========================================================================
-// Opt-in Message Translation
-// ===========================================================================
 
 static AppTranslationEntry *app_prod_b_find_translation(AppProdB *b, uint64_t message_id, bool alloc) {
     AppTranslationEntry *empty = NULL;
@@ -1597,7 +1559,7 @@ void app_prod_b_drain_translate(AppState *state) {
             if (res.status == ERR_OK && res.text != NULL) {
                 e->text = res.text;
                 e->text_len = res.text_len;
-                res.text = NULL;  // Ownership moved into cache entry.
+                res.text = NULL;
                 e->is_error = false;
             } else {
                 e->is_error = true;

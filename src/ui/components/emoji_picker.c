@@ -18,7 +18,6 @@
 #define PICKER_TAB      32.0f
 #define PICKER_TAB_GLYPH 20.0f
 
-// The first emoji of each category is its tab icon.
 static uint32_t emoji_picker_first_of(EmojiCategory category) {
     for (size_t i = 0; i < emoji_count(); i++) {
         if (emoji_at(i)->category == category) {
@@ -70,7 +69,6 @@ static void emoji_picker_cell(const AppState *state, bool is_custom, uint32_t in
     }
 }
 
-// Lays out `count` cells (from `indices`) in rows of PICKER_COLUMNS.
 static void emoji_picker_grid_rows(const AppState *state, bool is_custom, const uint32_t *indices, size_t count,
                                    Arena *frame) {
     for (size_t row = 0; row < count; row += PICKER_COLUMNS) {
@@ -165,7 +163,6 @@ void emoji_picker_layout(const AppState *state, Arena *frame) {
     bool in_thread = state->picker_in_thread && state->thread.is_open;
     Clay_ElementId anchor = in_thread ? Clay_GetElementId(CLAY_STRING(THREAD_PANEL_COMPOSER_ID))
                                       : Clay_GetElementId(CLAY_STRING(INPUT_BAR_ID));
-    // Opens above the active composer's right side.
     CLAY({
         .id = CLAY_ID(EMOJI_PICKER_ID),
         .layout = {

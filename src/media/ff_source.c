@@ -8,18 +8,11 @@
 #include "core/attachment.h"
 
 #define FF_IO_BUFFER_BYTES 32768
-// Real attachments have one or two streams. A file declaring dozens is
-// refused before FFmpeg opens a decoder for each of them.
 #define FF_MAX_STREAMS     8
 
-// Demuxers we let FFmpeg pick when it probes the bytes (names as in
-// `ffmpeg -demuxers`; "mov" covers mp4/m4a, "matroska" covers webm).
-// Notably absent: hls, concat, image2 with patterns, and anything that can
-// reference other files or URLs.
 static const char FF_FORMAT_WHITELIST[] =
     "png_pipe,jpeg_pipe,gif,webp_pipe,apng,webp_anim,mp3,aac,ogg,wav,flac,mov,matroska";
 
-// Decoders (codec->name) we let FFmpeg run.
 static const char FF_CODEC_WHITELIST[] =
     "png,mjpeg,gif,webp,apng,webp_anim,"
     "mp3float,mp3,aac,aac_fixed,vorbis,opus,libopus,flac,"
@@ -34,8 +27,6 @@ struct FfSource {
 };
 
 void ff_init_logging(void) {
-    // FFmpeg describes every malformed file it meets, including hostile ones;
-    // our ErrCodes already report failures, so its log stays silent.
     av_log_set_level(AV_LOG_QUIET);
 }
 
@@ -66,7 +57,6 @@ static int64_t ff_mem_seek(void *opaque, int64_t offset, int whence) {
     } else if (whence != SEEK_SET) {
         return AVERROR(EINVAL);
     }
-    // Overflow-safe bounds check (offset is attacker-influenced via the file).
     if ((offset > 0 && offset > size - base) || (offset < 0 && -offset > base)) {
         return AVERROR(EINVAL);
     }
@@ -74,7 +64,6 @@ static int64_t ff_mem_seek(void *opaque, int64_t offset, int whence) {
     return (int64_t)src->pos;
 }
 
-// Refuses every attempt by a demuxer to open another file or URL.
 static int ff_io_open_denied(struct AVFormatContext *s, AVIOContext **pb, const char *url, int flags,
                              AVDictionary **options) {
     (void)s;
@@ -105,8 +94,6 @@ static ErrCode ff_source_alloc_io(FfSource *src) {
     return ERR_OK;
 }
 
-// avformat_find_stream_info may decode a few frames, so every stream's
-// decoder gets the same whitelist and pixel cap as ours.
 static ErrCode ff_find_stream_info(AVFormatContext *fmt) {
     unsigned count = fmt->nb_streams;
     if (count == 0 || count > FF_MAX_STREAMS) {
@@ -122,7 +109,6 @@ static ErrCode ff_find_stream_info(AVFormatContext *fmt) {
     for (unsigned i = 0; i < count; i++) {
         av_dict_free(&opts[i]);
     }
-    // Streams discovered while probing count too.
     return (rc < 0 || fmt->nb_streams > FF_MAX_STREAMS) ? ERR_UNSUPPORTED_FORMAT : ERR_OK;
 }
 
@@ -142,7 +128,7 @@ ErrCode ff_source_open(ByteSlice data, FfSource **out_source) {
     av_dict_set(&opts, "protocol_whitelist", "none", 0);
     av_dict_set_int(&opts, "max_streams", FF_MAX_STREAMS, 0);
     if (err == ERR_OK && avformat_open_input(&src->fmt, NULL, NULL, &opts) < 0) {
-        err = ERR_UNSUPPORTED_FORMAT;  // avformat_open_input freed fmt on failure.
+        err = ERR_UNSUPPORTED_FORMAT;
     }
     av_dict_free(&opts);
     if (err == ERR_OK) {
@@ -161,7 +147,7 @@ void ff_source_close(FfSource **source) {
         return;
     }
     FfSource *src = *source;
-    avformat_close_input(&src->fmt);  // Does not free a custom pb.
+    avformat_close_input(&src->fmt);
     if (src->avio != NULL) {
         av_freep(&src->avio->buffer);
         avio_context_free(&src->avio);
@@ -204,7 +190,7 @@ bool ff_dimensions_ok(int width, int height) {
 ErrCode ff_open_decoder(const AVStream *stream, int threads, AVCodecContext **out_ctx) {
     const AVCodecParameters *par = stream->codecpar;
     if (par->codec_type == AVMEDIA_TYPE_VIDEO && !ff_dimensions_ok(par->width, par->height)) {
-        return ERR_TOO_LARGE;  // Checked before the decoder allocates anything.
+        return ERR_TOO_LARGE;
     }
     const AVCodec *codec = avcodec_find_decoder(par->codec_id);
     if (codec == NULL) {

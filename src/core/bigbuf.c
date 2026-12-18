@@ -13,23 +13,17 @@
 #define BIGBUF_IS_ASAN 1
 #endif
 
-// Under ASan, plain calloc keeps bounds checking on these buffers; mapped
-// pages are invisible to it. Windows has no mmap; it gets calloc too.
 #if !defined(BIGBUF_IS_ASAN) && !defined(_WIN32)
 #define BIGBUF_USE_MMAP 1
 #include <sys/mman.h>
 #endif
 
-// Smaller buffers are cheap for malloc to recycle; mapping each one would
-// round it up to whole pages and cost a system call.
 #define BIGBUF_MAP_MIN_BYTES ((size_t)256u * 1024u)
 #define BIGBUF_MAGIC         0xB16B0F5Eu
-// A multiple of 16, so the payload keeps malloc's 16-byte alignment (mmap
-// returns page-aligned memory, calloc 16-byte aligned).
 #define BIGBUF_HEADER_BYTES  64u
 
 typedef struct {
-    size_t total;  // Header + payload, as passed to mmap/calloc.
+    size_t total;
     uint32_t magic;
     uint32_t is_mapped;
 } BigBufHeader;
@@ -45,7 +39,7 @@ static void *bigbuf_map(size_t total, uint32_t *out_is_mapped) {
             return NULL;
         }
         *out_is_mapped = 1;
-        return base;  // Fresh anonymous pages are already zero.
+        return base;
     }
 #endif
     return calloc(1, total);
@@ -74,10 +68,10 @@ void bigbuf_free(void *ptr) {
     BigBufHeader header = {0};
     memcpy(&header, base, sizeof(header));
     if (header.magic != BIGBUF_MAGIC) {
-        abort();  // Not from bigbuf_alloc (or already freed): stop before corrupting the heap.
+        abort();
     }
     BigBufHeader dead = header;
-    dead.magic = 0;  // Catches a double free on the calloc path.
+    dead.magic = 0;
     memcpy(base, &dead, sizeof(dead));
 #ifdef BIGBUF_USE_MMAP
     if (header.is_mapped != 0) {

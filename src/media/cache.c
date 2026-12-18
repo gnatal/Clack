@@ -80,10 +80,6 @@ static uint64_t cache_lookup_touch(const MediaCache *cache, const char *hex) {
     return 0;
 }
 
-// ===========================================================================
-// Small file helpers
-// ===========================================================================
-
 static ErrCode cache_write_all(int fd, const uint8_t *data, size_t len) {
     size_t done = 0;
     while (done < len) {
@@ -107,14 +103,13 @@ static ErrCode cache_read_all(int fd, uint8_t *out, size_t len) {
             continue;
         }
         if (n <= 0) {
-            return ERR_IO;  // Shorter than fstat said: changed underneath us.
+            return ERR_IO;
         }
         done += (size_t)n;
     }
     return ERR_OK;
 }
 
-// Reads an already opened regular file of at most max_bytes.
 static ErrCode cache_read_fd(int fd, uint64_t max_bytes, uint8_t **out_bytes, size_t *out_len) {
     PlatStat st = {0};
     if (plat_fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) {
@@ -124,7 +119,7 @@ static ErrCode cache_read_fd(int fd, uint64_t max_bytes, uint8_t **out_bytes, si
         return ERR_NOT_FOUND;
     }
     if ((uint64_t)st.st_size > max_bytes) {
-        return ERR_TOO_LARGE;  // Checked before allocating.
+        return ERR_TOO_LARGE;
     }
     size_t len = (size_t)st.st_size;
     uint8_t *bytes = bigbuf_alloc(len);
@@ -140,10 +135,6 @@ static ErrCode cache_read_fd(int fd, uint64_t max_bytes, uint8_t **out_bytes, si
     *out_len = len;
     return ERR_OK;
 }
-
-// ===========================================================================
-// Cache
-// ===========================================================================
 
 ErrCode media_cache_open(const char *dir, MediaCache **out_cache) {
     if (dir == NULL || dir[0] == '\0' || out_cache == NULL) {
@@ -193,7 +184,6 @@ typedef struct {
 static int cache_evict_cmp(const void *a, const void *b) {
     const CacheEvictEntry *ea = a;
     const CacheEvictEntry *eb = b;
-    // Untouched files (touch_seq == 0) are older than touched ones; tie-break by mtime then seq.
     if (ea->touch_seq != eb->touch_seq) {
         if (ea->touch_seq == 0) {
             return -1;
@@ -410,7 +400,6 @@ ErrCode media_cache_read(const MediaCache *cache, const uint8_t sha256[ATTACH_SH
     err = cache_read_fd(fd, max_bytes, out_bytes, out_len);
     plat_close(fd);
     if (err == ERR_OK) {
-        // Logical touch for LRU eviction (cast away const for cache metadata only).
         cache_record_touch((MediaCache *)(uintptr_t)cache, sha256);
     }
     return err;
@@ -427,8 +416,6 @@ ErrCode media_cache_export(const MediaCache *cache, const uint8_t sha256[ATTACH_
     if (err != ERR_OK) {
         return err;
     }
-    // The user chose this path in a save dialog (which asks before replacing
-    // a file). Never follow a symlink planted at that name.
     int fd = plat_open(dest_path, O_WRONLY | O_CREAT | O_TRUNC | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC,
                        PLAT_MODE_PUBLIC_FILE);
     if (fd < 0) {
@@ -447,7 +434,6 @@ ErrCode media_read_file(const char *path, uint64_t max_bytes, uint8_t **out_byte
     if (path == NULL || path[0] == '\0' || out_bytes == NULL || out_len == NULL) {
         return ERR_INVALID_ARG;
     }
-    // O_NONBLOCK: opening a FIFO the user picked must not hang the worker.
     int fd = plat_open(path, O_RDONLY | PLAT_O_CLOEXEC | PLAT_O_NONBLOCK, 0);
     if (fd < 0) {
         return ERR_NOT_FOUND;

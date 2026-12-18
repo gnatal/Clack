@@ -7,17 +7,8 @@
 
 #include "core/err.h"
 
-// Local call & huddle recorder (Part 19).
-// Writes mixed 48 kHz mono PCM audio (and optional I420 video) to a local
-// Matroska (.mkv) container via FFmpeg libavformat.
-//
-// Security invariant: callers MUST broadcast PROTO_HUDDLE_RECORDING in
-// PACKET_HUDDLE_STATE whenever a CallRecorder is open so all participants see
-// an unmistakable recording indicator.
-
 typedef struct CallRecorder CallRecorder;
 
-// Opens a local .mkv recording at `path`. Set video_w = video_h = 0 for audio-only.
 ErrCode call_recorder_open(const char *path, uint32_t sample_rate, uint32_t video_w,
                            uint32_t video_h, CallRecorder **out_rec);
 

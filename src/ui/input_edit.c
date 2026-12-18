@@ -12,9 +12,6 @@ void input_edit_clear(InputEdit *edit) {
     edit->text[0] = '\0';
 }
 
-// Copies `text` into `out` normalizing line endings when `multiline` is true
-// (or replacing tabs/newlines with spaces in single-line mode) and dropping
-// other control characters, including bidi overrides and isolates.
 static size_t input_edit_sanitize(StrSlice text, bool multiline, char *out, size_t out_cap) {
     size_t written = 0;
     size_t pos = 0;
@@ -23,7 +20,6 @@ static size_t input_edit_sanitize(StrSlice text, bool multiline, char *out, size
     while (step > 0) {
         if (cp == '\r') {
             if (multiline) {
-                // Collapse CRLF into a single newline in multi-line mode.
                 if (pos + step < text.len && text.ptr[pos + step] == '\n') {
                     pos += step;
                     step = utf8_decode(text.ptr, text.len, pos, &cp);
@@ -54,14 +50,11 @@ static size_t input_edit_sanitize(StrSlice text, bool multiline, char *out, size
 
 bool input_edit_insert(InputEdit *edit, StrSlice text) {
     if (text.len == 0 || !utf8_is_valid(text.ptr, text.len)) {
-        return false;  // Rejected input leaves the selection alone.
+        return false;
     }
     bool has_removed = input_edit_delete_selection(edit);
     char clean[INPUT_EDIT_MAX_BYTES];
     size_t room = INPUT_EDIT_MAX_BYTES - edit->len;
-    // Truncate the (valid) source on a code point boundary first. Sanitizing
-    // only drops or replaces single ASCII bytes, so the result stays valid
-    // UTF-8 and can only shrink: it always fits in `room`.
     size_t source_len = utf8_floor_boundary(text.ptr, text.len, room);
     size_t take = input_edit_sanitize(str_make(text.ptr, source_len), edit->multiline, clean, sizeof(clean));
     if (take == 0) {
@@ -114,10 +107,6 @@ bool input_edit_delete(InputEdit *edit) {
     edit->text[edit->len] = '\0';
     return true;
 }
-
-// ===========================================================================
-// Line boundary helpers (multi-line navigation)
-// ===========================================================================
 
 static size_t edit_line_start(const InputEdit *edit, size_t offset) {
     size_t i = offset;
@@ -172,7 +161,7 @@ static bool edit_vertical_target(const InputEdit *edit, size_t from, int delta, 
         if (cur_start == 0) {
             return false;
         }
-        size_t prev_end = cur_start - 1u;  // The '\n' separating previous line.
+        size_t prev_end = cur_start - 1u;
         size_t prev_start = edit_line_start(edit, prev_end);
         *out_target = edit_advance_graphemes(edit, prev_start, prev_end, col);
         return true;
@@ -185,10 +174,6 @@ static bool edit_vertical_target(const InputEdit *edit, size_t from, int delta, 
     *out_target = edit_advance_graphemes(edit, next_start, next_end, col);
     return true;
 }
-
-// ===========================================================================
-// Cursor movement & selection
-// ===========================================================================
 
 bool input_edit_move_left(InputEdit *edit) {
     size_t start = 0;
@@ -338,10 +323,6 @@ bool input_edit_move_end(InputEdit *edit) {
     return input_edit_select_range(edit, target, target);
 }
 
-// ===========================================================================
-// Formatting helpers (Part 12)
-// ===========================================================================
-
 static bool edit_wrap_selection(InputEdit *edit, const char *prefix, const char *suffix) {
     size_t plen = strlen(prefix);
     size_t slen = strlen(suffix);
@@ -352,7 +333,6 @@ static bool edit_wrap_selection(InputEdit *edit, const char *prefix, const char 
     size_t end = edit->cursor;
     bool has_sel = input_edit_selection(edit, &start, &end);
 
-    // Insert suffix first so `start` remains valid.
     memmove(&edit->text[end + slen], &edit->text[end], edit->len - end);
     memcpy(&edit->text[end], suffix, slen);
     edit->len += slen;
@@ -363,11 +343,9 @@ static bool edit_wrap_selection(InputEdit *edit, const char *prefix, const char 
     edit->text[edit->len] = '\0';
 
     if (has_sel) {
-        // Keep the inner text selected.
         edit->anchor = start + plen;
         edit->cursor = end + plen;
     } else {
-        // Place caret between prefix and suffix.
         edit->anchor = start + plen;
         edit->cursor = start + plen;
     }

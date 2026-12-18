@@ -3,7 +3,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Wrap-safe signed comparison for 32-bit sequence numbers.
 static int32_t seq_diff(uint32_t a, uint32_t b) {
     return (int32_t)(a - b);
 }
@@ -56,9 +55,7 @@ static void jitter_update_estimate(JitterBuffer *jb, uint32_t timestamp_ms, int6
     if (delta < 0) {
         delta = -delta;
     }
-    // RFC 3550 §A.8 exponential moving average.
     jb->jitter_est_ms += ((double)delta - jb->jitter_est_ms) / 16.0;
-    // Target delay = 2 * jitter + 1 frame, clamped to [40, 240] ms.
     double target = jb->jitter_est_ms * 2.0 + (double)JITTER_FRAME_MS;
     if (target < (double)JITTER_MIN_DELAY_MS) {
         target = (double)JITTER_MIN_DELAY_MS;
@@ -83,12 +80,11 @@ ErrCode jitter_push(JitterBuffer *jb, uint32_t seq, uint32_t timestamp_ms,
         jb->highest_seq = seq;
     } else if (seq_diff(seq, jb->playout_seq) < 0) {
         jb->packets_late++;
-        return ERR_OK;  // Arrived after playout already moved past it.
+        return ERR_OK;
     }
 
     int32_t ahead = seq_diff(seq, jb->playout_seq);
     if (ahead >= (int32_t)JITTER_SLOT_COUNT) {
-        // Huge jump (e.g., long silence or stall): re-anchor playout near seq.
         uint32_t keep = jb->target_delay_ms / JITTER_FRAME_MS;
         if (keep < 1u) {
             keep = 1u;
@@ -112,7 +108,7 @@ ErrCode jitter_push(JitterBuffer *jb, uint32_t seq, uint32_t timestamp_ms,
 
     JitterSlot *slot = &jb->slots[seq % JITTER_SLOT_COUNT];
     if (slot->is_occupied && slot->seq == seq) {
-        return ERR_OK;  // Duplicate packet.
+        return ERR_OK;
     }
     slot->is_occupied = true;
     slot->seq = seq;
@@ -123,8 +119,6 @@ ErrCode jitter_push(JitterBuffer *jb, uint32_t seq, uint32_t timestamp_ms,
 }
 
 static void jitter_trim_overrun(JitterBuffer *jb) {
-    // Keep latency from drifting upwards after bursts: if queued span exceeds
-    // target + 4 frames (80 ms), skip the oldest frame(s) smoothly.
     uint32_t target_frames = (jb->target_delay_ms + JITTER_FRAME_MS - 1u) / JITTER_FRAME_MS;
     if (target_frames < 2u) {
         target_frames = 2u;
@@ -166,8 +160,6 @@ JitterPopResult jitter_pop(JitterBuffer *jb, uint8_t *out_buf, size_t out_cap, s
 
     jitter_trim_overrun(jb);
 
-    // If nothing at or ahead of playout_seq exists, we ran dry -> re-prime
-    // after emitting one PLC frame if we just lost the tip, or silence if idle.
     if (jitter_queued_count(jb) == 0) {
         if (seq_diff(jb->playout_seq, jb->highest_seq) > 3) {
             jb->is_priming = true;
@@ -195,7 +187,6 @@ JitterPopResult jitter_pop(JitterBuffer *jb, uint8_t *out_buf, size_t out_cap, s
         return JITTER_POP_PLC;
     }
 
-    // Expected frame missing while newer frames are buffered -> PLC!
     jb->playout_seq++;
     jb->packets_plc++;
     jitter_record_outcome(jb, false);
@@ -217,10 +208,6 @@ JitterStats jitter_stats(const JitterBuffer *jb) {
     s.packets_dropped_overrun = jb->packets_dropped_overrun;
     return s;
 }
-
-// ===========================================================================
-// Part 19: Multi-Stream Jitter Pool
-// ===========================================================================
 
 typedef struct {
     bool is_used;

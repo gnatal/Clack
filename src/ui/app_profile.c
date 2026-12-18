@@ -1,19 +1,3 @@
-// Profiles (Part 5), on the wiring layer: profile announcements, avatar
-// pictures and the profile settings dialog.
-//
-// Life of an avatar on screen (keyed by the rendition's SHA-256):
-//   drawn -> LOAD_AVATAR job (disk cache, decode, circle mask) -> texture
-//              \-> not cached: FETCH_BLOB -> STORE_AVATAR job (digest check,
-//                  cache, decode) -> texture
-// A profile change announces new digests. Entries for the old digests are
-// simply no longer drawn and age out; digests that did not change keep
-// their texture and file, so nothing is downloaded twice.
-//
-// Changing ours: dialog -> file dialog -> PREPARE_AVATAR job (crop square,
-// shrink, re-encode as PNG: EXIF and every other metadata dropped) ->
-// preview -> "Save" uploads it -> the hub re-encodes it into the 64 and
-// 256 px renditions and announces our new profile to everyone, us included.
-
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,13 +9,7 @@
 #include "platform/plat_time.h"
 #include "ui/app_internal.h"
 
-// Members whose avatars are loaded per frame (the member list draws at most
-// this many rows).
 #define APP_PROFILE_MAX_MEMBER_AVATARS 200u
-
-// ===========================================================================
-// Lifecycle
-// ===========================================================================
 
 static void app_profile_free_texture(void *texture, void *userdata) {
     (void)userdata;
@@ -47,10 +25,6 @@ void app_profile_shutdown(AppState *state) {
     avatar_table_destroy(&state->avatars);
 }
 
-// ===========================================================================
-// Profile announcements
-// ===========================================================================
-
 static void app_profile_store(AppState *state, const NetEvent *evt) {
     DbProfile *row = calloc(1, sizeof(*row));
     if (row == NULL) {
@@ -62,7 +36,7 @@ static void app_profile_store(AppState *state, const NetEvent *evt) {
     memcpy(row->status, evt->data.profile.status, sizeof(row->status));
     memcpy(row->bio, evt->data.profile.bio, sizeof(row->bio));
     row->avatar = evt->data.profile.avatar;
-    ErrCode err = store_set_profile(state->store, row);  // Copies it; keeps revisions monotonic.
+    ErrCode err = store_set_profile(state->store, row);
     free(row);
     row = NULL;
     if (err != ERR_OK) {
@@ -95,13 +69,9 @@ void app_profile_on_net_event(AppState *state, const NetEvent *evt) {
     }
 }
 
-// ===========================================================================
-// Avatar textures
-// ===========================================================================
-
 static void app_profile_request_fetch(AppState *state, AvatarEntry *entry) {
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        entry->state = AVATAR_STATE_FAILED;  // Retried on reconnect.
+        entry->state = AVATAR_STATE_FAILED;
         entry->error = ERR_NOT_CONNECTED;
         return;
     }
@@ -124,7 +94,6 @@ static void app_profile_request_load(AppState *state, AvatarEntry *entry) {
     }
 }
 
-// Marks an avatar as drawn this frame and loads it if needed.
 static void app_profile_use(AppState *state, const AvatarPair *avatar, bool is_large) {
     if (!avatar->has_avatar) {
         return;
@@ -150,7 +119,7 @@ static void app_profile_use_user(AppState *state, uint64_t user_id, bool is_larg
 
 void app_profile_after_layout(AppState *state, const FeedLayoutInfo *info) {
     avatar_table_begin_frame(&state->avatars);
-    app_profile_use_user(state, state->self_user_id, false);  // Sidebar.
+    app_profile_use_user(state, state->self_user_id, false);
     if (state->modal == MODAL_PROFILE) {
         app_profile_use_user(state, state->self_user_id, true);
     }
@@ -185,12 +154,11 @@ bool app_profile_on_blob(AppState *state, NetEvent *evt) {
     job.size = entry->ref.size;
     job.max_side = entry->px;
     job.bytes = evt->data.blob.bytes;
-    evt->data.blob.bytes = NULL;  // Moves into the job (released by submit on failure).
+    evt->data.blob.bytes = NULL;
     entry->state = app_media_submit_job(state, &job) ? AVATAR_STATE_LOADING : AVATAR_STATE_NONE;
     return true;
 }
 
-// UI thread (SDL rendering). NULL when the image cannot become a texture.
 static SDL_Texture *app_profile_texture(AppState *state, const MediaImage *image) {
     SDL_Texture *tex = SDL_CreateTexture(state->renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC,
                                          (int)image->width, (int)image->height);
@@ -198,7 +166,7 @@ static SDL_Texture *app_profile_texture(AppState *state, const MediaImage *image
         SDL_DestroyTexture(tex);
         return NULL;
     }
-    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);  // The circle mask is alpha.
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
     return tex;
 }
@@ -206,7 +174,7 @@ static SDL_Texture *app_profile_texture(AppState *state, const MediaImage *image
 static void app_profile_on_decoded(AppState *state, MediaResult *result) {
     AvatarEntry *entry = avatar_table_find(&state->avatars, result->sha256);
     if (entry == NULL || entry->state != AVATAR_STATE_LOADING) {
-        return;  // Recycled meanwhile.
+        return;
     }
     if (result->err == ERR_NOT_FOUND && result->type == MEDIA_JOB_LOAD_AVATAR) {
         app_profile_request_fetch(state, entry);
@@ -227,20 +195,16 @@ void app_profile_on_connection_change(AppState *state, bool is_online) {
         AvatarEntry *entry = &state->avatars.items[i];
         bool was_offline = entry->state == AVATAR_STATE_FAILED && entry->error == ERR_NOT_CONNECTED;
         if ((is_online && was_offline) || (!is_online && entry->state == AVATAR_STATE_FETCHING)) {
-            entry->state = AVATAR_STATE_NONE;  // Asked for again when next drawn.
+            entry->state = AVATAR_STATE_NONE;
         }
     }
 }
-
-// ===========================================================================
-// The profile dialog
-// ===========================================================================
 
 void app_profile_discard_edit(AppState *state) {
     AppAvatarEdit *edit = &state->avatar_edit;
     SDL_DestroyTexture(edit->preview);
     bigbuf_free(edit->bytes);
-    memset(edit, 0, sizeof(*edit));  // stage = AVATAR_EDIT_KEEP.
+    memset(edit, 0, sizeof(*edit));
 }
 
 static void app_profile_fill(InputEdit *edit, const char *text) {
@@ -265,8 +229,6 @@ void app_profile_open(AppState *state) {
     }
 }
 
-// This computer's offset from UTC now, in minutes (shown as the person's
-// local time on their profile card).
 static int16_t app_profile_local_offset_min(void) {
     int32_t minutes = plat_utc_offset_seconds(time(NULL)) / 60;
     if (minutes < PROFILE_MIN_UTC_OFFSET_MIN || minutes > PROFILE_MAX_UTC_OFFSET_MIN) {
@@ -286,7 +248,6 @@ static bool app_profile_copy_field(char *dst, size_t cap, StrSlice text) {
     return true;
 }
 
-// Our extras as the Profile tab has them (status emoji and expiry kept).
 static bool app_profile_read_extras(AppState *state, const DirUser *self, ProfileExtrasText *out) {
     memset(out, 0, sizeof(*out));
     if (self != NULL) {
@@ -309,8 +270,6 @@ static bool app_profile_read_extras(AppState *state, const DirUser *self, Profil
     return is_ok && profile_extras_is_valid(&view);
 }
 
-// Sends the whole profile: v14 SET_PROFILE replaces the extras too, so they
-// always travel together.
 static bool app_profile_send(AppState *state, StrSlice name, StrSlice status, StrSlice bio,
                              const ProfileExtrasText *extras) {
     ProfileExtras view = profile_extras_view(extras);
@@ -334,14 +293,14 @@ void app_profile_pick_avatar(AppState *state) {
 
 void app_profile_on_avatar_file(AppState *state, bool has_path, const char *path) {
     if (state->modal != MODAL_PROFILE || state->avatar_edit.stage != AVATAR_EDIT_CHOOSING) {
-        return;  // The dialog closed meanwhile.
+        return;
     }
     app_profile_discard_edit(state);
     MediaJob job = {0};
     job.type = MEDIA_JOB_PREPARE_AVATAR;
     int n = has_path ? snprintf(job.path, sizeof(job.path), "%s", path) : 0;
     if (n <= 0 || (size_t)n >= sizeof(job.path)) {
-        return;  // Cancelled (or an unusable path): keep the current avatar.
+        return;
     }
     if (app_media_submit_job(state, &job)) {
         state->avatar_edit.stage = AVATAR_EDIT_PREPARING;
@@ -350,7 +309,7 @@ void app_profile_on_avatar_file(AppState *state, bool has_path, const char *path
 
 static void app_profile_on_prepared(AppState *state, MediaResult *result) {
     if (state->modal != MODAL_PROFILE || state->avatar_edit.stage != AVATAR_EDIT_PREPARING) {
-        return;  // Abandoned; media_result_release frees the bytes.
+        return;
     }
     AppAvatarEdit *edit = &state->avatar_edit;
     edit->stage = AVATAR_EDIT_KEEP;
@@ -367,7 +326,7 @@ static void app_profile_on_prepared(AppState *state, MediaResult *result) {
     }
     edit->attachment = result->data.avatar_prepared.attachment;
     edit->bytes = result->data.avatar_prepared.bytes;
-    result->data.avatar_prepared.bytes = NULL;  // Ours now.
+    result->data.avatar_prepared.bytes = NULL;
     edit->stage = AVATAR_EDIT_NEW;
 }
 
@@ -396,7 +355,6 @@ void app_profile_on_media_result(AppState *state, MediaResult *result) {
     }
 }
 
-// The three texts as typed, checked; false with modal_error set.
 static bool app_profile_check_texts(AppState *state, StrSlice name, StrSlice status, StrSlice bio) {
     const char *problem = NULL;
     if (!profile_display_name_is_valid(name)) {
@@ -421,7 +379,7 @@ static void app_profile_send_avatar(AppState *state) {
         app_send_command(state, &cmd);
     } else if (edit->stage == AVATAR_EDIT_NEW &&
                net_command_make_avatar_upload(&edit->attachment, &edit->bytes, &cmd) == ERR_OK) {
-        app_send_command(state, &cmd);  // Took the bytes; released on failure.
+        app_send_command(state, &cmd);
     }
     app_profile_discard_edit(state);
 }
@@ -429,7 +387,7 @@ static void app_profile_send_avatar(AppState *state) {
 void app_profile_submit(AppState *state) {
     AvatarEditStage stage = state->avatar_edit.stage;
     if (stage == AVATAR_EDIT_CHOOSING || stage == AVATAR_EDIT_PREPARING) {
-        return;  // Wait for the picture.
+        return;
     }
     StrSlice name = input_edit_trimmed(&state->modal_inputs[PROFILE_FIELD_NAME]);
     StrSlice status = input_edit_trimmed(&state->modal_inputs[PROFILE_FIELD_STATUS]);
@@ -472,10 +430,6 @@ bool app_profile_on_server_error(AppState *state, ErrCode code) {
     return true;
 }
 
-// ===========================================================================
-// Part 15: emoji status (MODAL_STATUS) and profile cards
-// ===========================================================================
-
 static const char *const STATUS_DEFAULT_EMOJI = "speech_balloon";
 
 void app_status_open(AppState *state) {
@@ -488,7 +442,6 @@ void app_status_open(AppState *state) {
     state->modal_focus = 1;
 }
 
-// Wall-clock time a status set now clears at (0 = never).
 static int64_t app_status_expiry_ms(StatusClearChoice choice) {
     time_t now = time(NULL);
     int64_t now_ms = (int64_t)now * 1000;
@@ -507,7 +460,7 @@ static int64_t app_status_expiry_ms(StatusClearChoice choice) {
         local.tm_min = 59;
         local.tm_sec = 59;
         if (choice == STATUS_CLEAR_WEEK) {
-            local.tm_mday += (7 - local.tm_wday) % 7;  // Through Sunday night.
+            local.tm_mday += (7 - local.tm_wday) % 7;
         }
         return (int64_t)mktime(&local) * 1000;
     case STATUS_CLEAR_COUNT:   return 0;
@@ -548,7 +501,6 @@ static void app_status_send(AppState *state, StrSlice emoji, StrSlice text, int6
 void app_status_submit(AppState *state) {
     StrSlice emoji = input_edit_trimmed(&state->modal_inputs[0]);
     StrSlice text = input_edit_trimmed(&state->modal_inputs[1]);
-    // ":palm_tree:" and "palm_tree" mean the same shortcode.
     if (emoji.len >= 2 && emoji.ptr[0] == ':' && emoji.ptr[emoji.len - 1] == ':') {
         emoji = str_make(emoji.ptr + 1, emoji.len - 2);
     }

@@ -1,6 +1,3 @@
-// Part 15 persistence: per-channel notification settings and the Activity
-// feed. Local only, parameterized SQL only.
-
 #include "db/db_internal.h"
 
 #include <string.h>
@@ -32,7 +29,6 @@ ErrCode db_load_channel_prefs(DbContext *db, DbChannelPrefsVisitor visit, void *
             .channel_id = db_column_id(stmt, 0),
             .is_muted = sqlite3_column_int(stmt, 2) != 0,
         };
-        // A corrupt row is skipped, never trusted.
         if (prefs.channel_id != 0 && level >= 0 && level <= (int)DB_NOTIFY_LEVEL_MAX) {
             prefs.notify_level = (uint8_t)level;
             visit(&prefs, userdata);

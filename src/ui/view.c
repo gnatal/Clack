@@ -56,7 +56,6 @@ const DirUser *ui_dm_peer(const AppState *state, const DirChannel *channel) {
     return dir_find_user(&state->dir, channel->dm_peer_id);
 }
 
-// Part 16: a group DM is named by its other members ("ana, bo, cy").
 static StrSlice ui_group_dm_title(const AppState *state, const DirChannel *channel, Arena *frame) {
     char names[256] = {0};
     size_t used = 0;
@@ -69,7 +68,7 @@ static StrSlice ui_group_dm_title(const AppState *state, const DirChannel *chann
         }
         int n = snprintf(names + used, sizeof(names) - used, "%s%s", (used > 0) ? ", " : "", dir_user_label(user));
         if (n < 0 || (size_t)n >= sizeof(names) - used) {
-            break;  // Long lists are cut at the buffer's end (NUL kept by snprintf).
+            break;
         }
         used += (size_t)n;
     }
@@ -107,7 +106,7 @@ static void ui_chat_pane(const AppState *state, Arena *frame) {
         channel_header_layout(state, frame);
         channel_header_e2ee_banner_layout(state, frame);
         channel_header_notice_layout(state);
-        channel_bookmarks_bar_layout(state, frame);  // Part 16.
+        channel_bookmarks_bar_layout(state, frame);
         call_bar_layout(state, frame);
         ui_reminder_banner(state, frame);
         chat_feed_layout(state, frame);
@@ -123,7 +122,7 @@ static bool ui_is_alt_view(const AppState *state) {
 static void ui_center_pane(const AppState *state, Arena *frame) {
     if (state->notify.is_activity_open) {
         chat_feed_forget_layout();
-        account_activity_view(state, frame);  // Part 15.
+        account_activity_view(state, frame);
     } else if (state->threads_view.is_active) {
         chat_feed_forget_layout();
         threads_view_layout(state, frame);
@@ -142,22 +141,18 @@ static void ui_side_pane(const AppState *state, Arena *frame) {
     if (state->thread.is_open) {
         thread_panel_layout(state, frame);
     } else if (state->prod.is_pins_open && !ui_is_alt_view(state)) {
-        pins_panel_layout(state, frame);  // Part 14A.
+        pins_panel_layout(state, frame);
     } else {
         member_list_layout(state, frame);
     }
 }
 
-// Part 22: a right-to-left language mirrors the pane order (Clay lays out
-// left to right only), so the channel list sits on the reading edge.
 static void ui_panes(const AppState *state, Arena *frame) {
     bool is_rtl = i18n_active_is_rtl();
     if (!is_rtl && state->rail.count > 0) {
-        activity_bar_layout(state, frame);  // Part 13: one tile per workspace.
+        activity_bar_layout(state, frame);
     }
     if (state->modal == MODAL_SIGN_IN) {
-        // Signed out: the welcome screen alone. The chat panes are not
-        // built at all, so nothing of the local cache shows.
         chat_feed_forget_layout();
         welcome_layout(state, frame);
     } else if (is_rtl) {
@@ -174,7 +169,6 @@ static void ui_panes(const AppState *state, Arena *frame) {
     }
 }
 
-// Three panes (Slack-style): channels | chat | members, plus any modal.
 Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Arena *frame) {
     rich_view_begin_frame(text);
     Clay_BeginLayout();
@@ -193,16 +187,10 @@ Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Are
     return Clay_EndLayout();
 }
 
-// ===========================================================================
-// Hit testing
-// ===========================================================================
-
 static bool ui_id_is(Clay_ElementId id, const char *label) {
-    // baseId is the hash of the label alone, before any CLAY_IDI index.
     return id.baseId == Clay_GetElementId(clay_str(str_from_cstr(label))).baseId;
 }
 
-// Part 4 elements: picker, reactions, autocomplete.
 static UiHit ui_hit_classify_emoji(Clay_ElementId id) {
     UiHit hit = {.index = id.offset};
     if (ui_id_is(id, INPUT_BAR_EMOJI_ID)) {
@@ -227,7 +215,6 @@ static UiHit ui_hit_classify_emoji(Clay_ElementId id) {
     return hit;
 }
 
-// The full-window media viewer.
 static UiHit ui_hit_classify_viewer(Clay_ElementId id) {
     UiHit hit = {0};
     if (ui_id_is(id, VIEWER_BACKDROP_ID)) {
@@ -253,7 +240,6 @@ static UiHit ui_hit_classify_viewer(Clay_ElementId id) {
     return hit;
 }
 
-// Part 5 elements: dialog fields, sign-in and profile buttons.
 static UiHit ui_hit_classify_profile(Clay_ElementId id) {
     UiHit hit = {0};
     if (ui_id_is(id, INPUT_BAR_FIELD_ID) && id.offset >= (uint32_t)INPUT_FIELD_MODAL) {
@@ -390,7 +376,6 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
     return hit;
 }
 
-// Part 10: search and channel membership.
 static UiHit ui_hit_classify_group(Clay_ElementId id) {
     UiHit hit = {0};
     if (ui_id_is(id, CHANNEL_HEADER_SEARCH_ID)) {
@@ -409,7 +394,6 @@ static UiHit ui_hit_classify_group(Clay_ElementId id) {
     return hit;
 }
 
-// Part 14A: pins, unreads and permalinks.
 static UiHit ui_hit_classify_productivity(Clay_ElementId id) {
     UiHit hit = {0};
     if (ui_id_is(id, CHAT_FEED_PIN_ID)) {
@@ -469,7 +453,7 @@ static UiHit ui_hit_classify_productivity(Clay_ElementId id) {
     } else if (ui_id_is(id, CHAT_FEED_MORE_ID)) {
         hit.kind = UI_HIT_MSG_MORE;
     } else if (ui_id_is(id, CHAT_FEED_REPORT_ID)) {
-        hit.kind = UI_HIT_MSG_REPORT;  // Part 21.
+        hit.kind = UI_HIT_MSG_REPORT;
     } else if (ui_id_is(id, INPUT_BAR_SEND_LATER_ID)) {
         hit.kind = UI_HIT_SEND_LATER_MENU;
     } else if (ui_id_is(id, INPUT_BAR_SEND_LATER_PRESET_ID)) {
@@ -603,16 +587,16 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
         hit.kind = UI_HIT_MEDIA_SAVE;
         hit.index = id.offset;
     } else if (ui_id_is(id, ACCOUNT_ACTION_ID)) {
-        hit.kind = UI_HIT_ACCOUNT_ACTION;  // Part 15: index carries action + param.
+        hit.kind = UI_HIT_ACCOUNT_ACTION;
         hit.index = id.offset;
     } else if (ui_id_is(id, CHANNEL_ACTION_ID)) {
-        hit.kind = UI_HIT_CHANNEL_ACTION;  // Part 16: index carries action + param.
+        hit.kind = UI_HIT_CHANNEL_ACTION;
         hit.index = id.offset;
     } else if (ui_id_is(id, POLISH_ACTION_ID)) {
         hit.kind = UI_HIT_POLISH_ACTION;
         hit.index = id.offset;
     } else if (ui_id_is(id, ADMIN_ACTION_ID)) {
-        hit.kind = UI_HIT_ADMIN_ACTION;  // Part 21: index carries action + param.
+        hit.kind = UI_HIT_ADMIN_ACTION;
         hit.index = id.offset;
     } else if (ui_id_is(id, ACCOUNT_USER_ID)) {
         hit.kind = UI_HIT_USER_CARD;
@@ -626,7 +610,6 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
     return hit;
 }
 
-// Where along an element's width the pointer is, 0..1.
 static float ui_hit_fraction(Clay_ElementId id, float x) {
     Clay_ElementData data = Clay_GetElementData(id);
     if (!data.found || data.boundingBox.width <= 0.0f) {
@@ -636,9 +619,6 @@ static float ui_hit_fraction(Clay_ElementId id, float x) {
     return (f < 0.0f) ? 0.0f : ((f > 1.0f) ? 1.0f : f);
 }
 
-// Higher wins: a button inside the modal panel beats the panel, which beats
-// the backdrop behind it. The viewer sits above everything, so all of its
-// parts outrank everything else: nothing behind it can be clicked.
 static int ui_hit_priority(UiHitKind kind) {
     switch (kind) {
     case UI_HIT_VIEWER_PLAY:
@@ -651,7 +631,7 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_VIEWER_BACKDROP: return 5;
     case UI_HIT_MEDIA_EXPAND:
     case UI_HIT_THREAD_MEDIA_EXPAND:
-    case UI_HIT_SEND_LATER_PRESET: return 4;  // Inside floating popover / box.
+    case UI_HIT_SEND_LATER_PRESET: return 4;
     case UI_HIT_MODAL_SUBMIT:
     case UI_HIT_MODAL_CANCEL:
     case UI_HIT_ATTACH:
@@ -807,8 +787,6 @@ static int ui_hit_priority(UiHitKind kind) {
     return 0;
 }
 
-// Part 22 (ui/a11y.c): what a keyboard or screen-reader press of an
-// element does. Only kinds a pointer could press count as actions.
 UiHit ui_hit_for_element(Clay_ElementId id) {
     UiHit hit = ui_hit_classify(id);
     if (ui_hit_priority(hit.kind) < 3 || hit.kind == UI_HIT_VIEWER_PANEL || hit.kind == UI_HIT_VIEWER_BACKDROP) {
@@ -818,7 +796,7 @@ UiHit ui_hit_for_element(Clay_ElementId id) {
 }
 
 UiHit ui_hit_test(float x, float y) {
-    (void)y;  // Clay already resolved the pointer; only scrub bars need x.
+    (void)y;
     UiHit best = {0};
     Clay_ElementIdArray ids = Clay_GetPointerOverIds();
     for (int32_t i = 0; i < ids.length; i++) {

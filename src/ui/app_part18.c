@@ -1,6 +1,3 @@
-// Part 18 UI controllers: Quick Switcher (Cmd/Ctrl+K), Back/Forward history,
-// Pop-Out conversations, Files Browser, and Clipboard Image Paste.
-
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,10 +7,6 @@
 #include "crypto/crypto.h"
 #include "platform/plat_fs.h"
 #include "ui/app_internal.h"
-
-// ===========================================================================
-// Quick Switcher (Cmd/Ctrl+K)
-// ===========================================================================
 
 void app_quick_switcher_open(AppState *state) {
     memset(&state->quick_switcher, 0, sizeof(state->quick_switcher));
@@ -28,7 +21,6 @@ void app_quick_switcher_rebuild(AppState *state) {
     res->is_command_mode = cmd_mode;
 
     if (!cmd_mode) {
-        // Channels, DMs, Group DMs.
         for (size_t i = 0; i < state->dir.channel_count; i++) {
             const DirChannel *ch = &state->dir.channels[i];
             char title[QS_LABEL_CAP] = {0};
@@ -59,7 +51,6 @@ void app_quick_switcher_rebuild(AppState *state) {
                      : (is_named ? "Channel" : "Direct Message"));
             qs_results_insert(res, &item);
         }
-        // People (for starting a DM).
         for (size_t i = 0; i < state->dir.user_count; i++) {
             const DirUser *u = &state->dir.users[i];
             if (u->id == state->self_user_id) {
@@ -172,10 +163,6 @@ bool app_quick_switcher_handle_key(AppState *state, SDL_Keycode key) {
     return true;
 }
 
-// ===========================================================================
-// Back / Forward Navigation History
-// ===========================================================================
-
 void app_nav_back(AppState *state) {
     NavEntry entry = {0};
     if (!nav_history_back(&state->nav_history, &entry)) {
@@ -195,10 +182,6 @@ void app_nav_forward(AppState *state) {
         app_switch_channel(state, entry.channel_id);
     }
 }
-
-// ===========================================================================
-// Multi-Window Pop-Out Conversations
-// ===========================================================================
 
 void app_popout_current(AppState *state) {
     if (state->active_channel_id == 0) {
@@ -226,10 +209,6 @@ void app_popout_current(AppState *state) {
         state->needs_redraw = true;
     }
 }
-
-// ===========================================================================
-// Files Browser
-// ===========================================================================
 
 void app_files_browser_open(AppState *state, int8_t kind_filter) {
     state->files_kind_filter = kind_filter;
@@ -272,10 +251,6 @@ void app_files_browser_on_page(AppState *state, StorePage *page) {
     }
     state->needs_redraw = true;
 }
-
-// ===========================================================================
-// Clipboard Image Paste (SDL_GetClipboardData)
-// ===========================================================================
 
 bool app_media_paste_clipboard(AppState *state) {
     if (state == NULL || state->active_channel_id == 0 || state->media_worker == NULL) {

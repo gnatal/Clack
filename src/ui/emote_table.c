@@ -62,11 +62,9 @@ void emote_table_destroy(EmoteTable *table) {
     table->count = 0;
 }
 
-// Slot holding `name`, or the empty slot where it would go.
 static size_t emote_slot_for(const EmoteTable *table, StrSlice name) {
     size_t mask = EMOTE_TABLE_SLOTS - 1u;
     size_t slot = emote_hash(name) & mask;
-    // The table is never more than 1/4 full, so an empty slot always exists.
     while (table->slots[slot] != 0) {
         const Emote *e = &table->items[table->slots[slot] - 1u];
         if (str_equals(str_from_cstr(e->name), name)) {
@@ -100,7 +98,7 @@ ErrCode emote_table_add(EmoteTable *table, uint64_t id, StrSlice name, const uin
         return ERR_INVALID_ARG;
     }
     if (emote_id_known(table, id)) {
-        return ERR_OK;  // Bootstrap and live broadcasts may overlap.
+        return ERR_OK;
     }
     size_t slot = emote_slot_for(table, name);
     if (table->slots[slot] != 0) {
@@ -121,7 +119,6 @@ ErrCode emote_table_add(EmoteTable *table, uint64_t id, StrSlice name, const uin
     return ERR_OK;
 }
 
-// Part 21: every slot again, after a removal or rename moved names.
 static void emote_rebuild_slots(EmoteTable *table) {
     memset(table->slots, 0, EMOTE_TABLE_SLOTS * sizeof(table->slots[0]));
     for (size_t i = 0; i < table->count; i++) {
@@ -213,7 +210,7 @@ static void emote_evict_to_budget(EmoteTable *table, const Emote *keep) {
             }
         }
         if (victim == NULL) {
-            return;  // Everything left is on screen: allow going over briefly.
+            return;
         }
         emote_release(table, victim);
     }

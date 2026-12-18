@@ -1,19 +1,6 @@
-// Wire protocol v15 (Part 16): channel metadata and lifecycle, the channel
-// browser, group DMs, guest invites, the encrypted sidebar layout and the
-// per-channel E2EE document log (Canvases, Lists, Bookmarks bar and the
-// document key shares). See documentation/protocol_v15.md.
-//
-// Same rules as protocol.c: decoders reject truncated bodies, trailing
-// bytes, zero ids where an id is required, booleans other than 0/1 and
-// unknown enum values; encoders refuse anything their own decoder would.
-
 #include <string.h>
 
 #include "net/protocol_internal.h"
-
-// ===========================================================================
-// Field validation (public)
-// ===========================================================================
 
 bool proto_topic_is_valid(StrSlice topic) {
     if (topic.len == 0) {
@@ -68,10 +55,6 @@ bool proto_remote_user_name_is_valid(StrSlice name) {
     return proto_user_name_is_valid(local) && proto_peer_label_is_valid(label);
 }
 
-// ===========================================================================
-// Shared helpers (protocol_internal.h)
-// ===========================================================================
-
 bool proto_visibility_is_known(uint32_t visibility) {
     return visibility == (uint32_t)PROTO_VISIBILITY_PUBLIC || visibility == (uint32_t)PROTO_VISIBILITY_PRIVATE;
 }
@@ -94,7 +77,6 @@ uint8_t proto_user_flags(const Packet *p) {
     return flags;
 }
 
-// Strictly increasing non-zero big-endian ids, count within [min, max].
 static bool proto_v15_ids_are_valid(ByteSlice ids, size_t min_count, size_t max_count) {
     if (ids.len % 8u != 0 || (ids.len > 0 && ids.ptr == NULL)) {
         return false;
@@ -114,12 +96,6 @@ static bool proto_v15_ids_are_valid(ByteSlice ids, size_t min_count, size_t max_
     return true;
 }
 
-// ===========================================================================
-// CHANNEL tail
-// ===========================================================================
-
-// A DM or group DM is private, unarchivable, never shared, and has neither
-// topic nor description. A SHARED channel always names its crypto id.
 bool proto_v15_channel_tail_is_valid(const Packet *p) {
     uint8_t flags = p->data.channel.flags;
     if (!proto_visibility_is_known((uint32_t)p->data.channel.visibility) ||
@@ -177,10 +153,6 @@ bool proto_v15_read_channel_tail(Reader *r, Packet *p) {
     p->data.channel.visibility = (ProtoVisibility)visibility;
     return proto_v15_channel_tail_is_valid(p);
 }
-
-// ===========================================================================
-// Validation of the v15 packets
-// ===========================================================================
 
 bool proto_v15_owns(PacketType type) {
     switch (type) {
@@ -249,8 +221,6 @@ static bool proto_sealed_is_valid(ByteSlice bytes, size_t max_len) {
     return bytes.ptr != NULL && bytes.len >= 1 && bytes.len <= max_len;
 }
 
-// KEYS ops address one member and belong to no document; every other kind
-// belongs to a document and addresses nobody.
 static bool proto_doc_op_is_valid(const Packet *p) {
     if (p->data.doc_op.channel_id == 0 || p->data.doc_op.key_id == 0 ||
         !proto_doc_kind_is_known((uint32_t)p->data.doc_op.doc_kind) ||
@@ -260,7 +230,7 @@ static bool proto_doc_op_is_valid(const Packet *p) {
     bool is_keys = p->data.doc_op.doc_kind == PROTO_DOC_KEYS;
     if (is_keys != (p->data.doc_op.doc_id == 0) || is_keys != (p->data.doc_op.recipient_id != 0) ||
         p->data.doc_op.doc_id > (uint64_t)INT64_MAX) {
-        return false;  // Document ids are positive signed 64-bit (they are stored as such).
+        return false;
     }
     if (!p->data.doc_op.is_from_server) {
         return true;
@@ -303,10 +273,6 @@ bool proto_v15_is_encodable(const Packet *p) {
     default:                         return false;
     }
 }
-
-// ===========================================================================
-// Encoding
-// ===========================================================================
 
 static void proto_v15_write_ids(Writer *w, ByteSlice ids) {
     writer_u16(w, (uint16_t)(ids.len / 8u));
@@ -414,7 +380,7 @@ void proto_v15_write_body(Writer *w, const Packet *p) {
         writer_u8(w, p->data.doc_sync_done.has_more ? 1u : 0u);
         break;
     default:
-        proto_v15_write_requests(w, p);  // CHANNEL_LIST_PUBLIC writes nothing.
+        proto_v15_write_requests(w, p);
         break;
     }
 }
@@ -444,10 +410,6 @@ void proto_v15_frame_header(const Packet *p, ProtoFrameHeader *hdr) {
         break;
     }
 }
-
-// ===========================================================================
-// Decoding
-// ===========================================================================
 
 static bool reader_v15_ids(Reader *r, ByteSlice *out) {
     uint16_t count = 0;
@@ -540,7 +502,7 @@ static bool reader_guest_invite(Reader *r, Packet *p) {
 
 bool proto_v15_decode_to_server(Reader *r, Packet *p) {
     switch (p->type) {
-    case PACKET_CHANNEL_LIST_PUBLIC: return true;  // Empty body.
+    case PACKET_CHANNEL_LIST_PUBLIC: return true;
     case PACKET_CHANNEL_JOIN:        return reader_id(r, &p->data.channel_join.channel_id);
     case PACKET_CHANNEL_UPDATE:      return reader_channel_update(r, p);
     case PACKET_OPEN_GROUP_DM:

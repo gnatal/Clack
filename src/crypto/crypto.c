@@ -32,7 +32,6 @@ struct CryptoSession {
 };
 
 ErrCode crypto_init(void) {
-    // sodium_init is idempotent and thread-safe; -1 means unusable RNG.
     return (sodium_init() < 0) ? ERR_CRYPTO : ERR_OK;
 }
 
@@ -40,7 +39,6 @@ ErrCode crypto_session_create(CryptoRole role, CryptoSession **out_session) {
     if (out_session == NULL) {
         return ERR_INVALID_ARG;
     }
-    // sodium_malloc adds guard pages and keeps key material out of swap.
     CryptoSession *session = sodium_malloc(sizeof(*session));
     if (session == NULL) {
         return ERR_OUT_OF_MEMORY;
@@ -56,7 +54,7 @@ void crypto_session_destroy(CryptoSession **session) {
     if (session == NULL || *session == NULL) {
         return;
     }
-    sodium_free(*session);  // Zeroes the memory before releasing it.
+    sodium_free(*session);
     *session = NULL;
 }
 
@@ -77,7 +75,6 @@ static ErrCode crypto_derive_session_keys(CryptoSession *session) {
                                            session->secret_key, session->peer_key);
         break;
     }
-    // rc != 0 means the peer key was a low-order point (malicious peer).
     return (rc == 0) ? ERR_OK : ERR_CRYPTO;
 }
 
@@ -96,7 +93,6 @@ ErrCode crypto_session_derive(CryptoSession *session,
                                                         session->tx_key) != 0) {
         return ERR_CRYPTO;
     }
-    // Long-term use of the X25519 secret is over; wipe it early.
     sodium_memzero(session->secret_key, sizeof(session->secret_key));
     session->has_derived = true;
     return ERR_OK;
@@ -157,8 +153,6 @@ ErrCode crypto_session_decrypt(CryptoSession *session, ByteSlice cipher,
 }
 
 void crypto_session_safety_code(const CryptoSession *session, char out[CRYPTO_SAFETY_CODE_CHARS]) {
-    // Hash both keys in a canonical order (client key first) so both peers
-    // compute the same code.
     const uint8_t *client_key = session->public_key;
     const uint8_t *server_key = session->peer_key;
     if (session->role == CRYPTO_ROLE_SERVER) {
@@ -173,7 +167,6 @@ void crypto_session_safety_code(const CryptoSession *session, char out[CRYPTO_SA
     crypto_generichash_update(&state, server_key, CRYPTO_PUBLIC_KEY_BYTES);
     crypto_generichash_final(&state, digest, sizeof(digest));
 
-    // 6 groups of 4 decimal digits, each from 2 digest bytes (mod 10000).
     size_t pos = 0;
     for (size_t group = 0; group < 6; group++) {
         unsigned value = ((unsigned)digest[group * 2] << 8) | digest[group * 2 + 1];
@@ -194,9 +187,6 @@ void crypto_random_bytes(uint8_t *out, size_t len) {
 
 void crypto_token_hash(const uint8_t token[CRYPTO_TOKEN_BYTES],
                        uint8_t out_hash[CRYPTO_TOKEN_HASH_BYTES]) {
-    // Domain-separated key so a token hash can never collide with another
-    // BLAKE2b use in this codebase.
-    // BLAKE2b keys must be 16..64 bytes.
     static const uint8_t context[] = "clack-token-hash-v1";
     _Static_assert(sizeof(context) - 1 >= crypto_generichash_KEYBYTES_MIN, "context too short");
     crypto_generichash(out_hash, CRYPTO_TOKEN_HASH_BYTES, token, CRYPTO_TOKEN_BYTES,
@@ -215,10 +205,6 @@ void crypto_wipe(void *ptr, size_t len) {
         sodium_memzero(ptr, len);
     }
 }
-
-// ===========================================================================
-// SHA-256
-// ===========================================================================
 
 void crypto_sha256(ByteSlice data, uint8_t out[CRYPTO_SHA256_BYTES]) {
     static const uint8_t EMPTY[1] = {0};

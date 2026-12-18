@@ -6,10 +6,6 @@
 
 #define WORKSPACE_MAX_USER_ID_DIGITS 19u
 
-// ===========================================================================
-// Small parsers
-// ===========================================================================
-
 static StrSlice ws_next_line(StrSlice *rest) {
     size_t i = 0;
     while (i < rest->len && rest->ptr[i] != '\n') {
@@ -25,7 +21,6 @@ static StrSlice ws_next_line(StrSlice *rest) {
     return line;
 }
 
-// The next space-separated token (exactly one space between tokens).
 static StrSlice ws_next_token(StrSlice *rest) {
     size_t i = 0;
     while (i < rest->len && rest->ptr[i] != ' ') {
@@ -47,7 +42,7 @@ static bool ws_parse_u64(StrSlice text, uint64_t *out) {
         if (text.ptr[i] < '0' || text.ptr[i] > '9') {
             return false;
         }
-        value = value * 10u + (uint64_t)(text.ptr[i] - '0');  // 19 digits cannot overflow.
+        value = value * 10u + (uint64_t)(text.ptr[i] - '0');
     }
     *out = value;
     return true;
@@ -72,10 +67,6 @@ static bool ws_copy(char *dst, size_t cap, StrSlice src) {
     return true;
 }
 
-// ===========================================================================
-// Entries
-// ===========================================================================
-
 bool workspace_entry_is_valid(const WorkspaceEntry *e) {
     size_t name_len = strnlen(e->user_name, sizeof(e->user_name));
     size_t ws_len = strnlen(e->name, sizeof(e->name));
@@ -95,11 +86,11 @@ static bool ws_parse_entry(StrSlice line, WorkspaceEntry *out) {
     StrSlice tls = ws_next_token(&rest);
     StrSlice user_id = ws_next_token(&rest);
     StrSlice identity = ws_next_token(&rest);
-    StrSlice name = rest;  // The remainder: workspace names may hold spaces.
+    StrSlice name = rest;
     bool is_tls_ok = tls.len == 1 && (tls.ptr[0] == '0' || tls.ptr[0] == '1');
     bool has_identity = !(identity.len == 1 && identity.ptr[0] == '-');
     if (identity.len == 0 || (has_identity && identity.len != WORKSPACE_IDENTITY_HEX)) {
-        return false;  // Every field is present: "-" or the full identity.
+        return false;
     }
     if (!ws_copy(e.user_name, sizeof(e.user_name), user) || !is_tls_ok || !ws_parse_u64(user_id, &e.user_id) ||
         !account_endpoint_parse(endpoint, e.host, &e.port) || !ws_copy(e.name, sizeof(e.name), name)) {
@@ -116,10 +107,6 @@ static bool ws_parse_entry(StrSlice line, WorkspaceEntry *out) {
     return true;
 }
 
-// ===========================================================================
-// List
-// ===========================================================================
-
 int32_t workspace_list_find_endpoint(const WorkspaceList *list, const char *user_name, const char *host,
                                      uint16_t port) {
     for (uint32_t i = 0; i < list->count; i++) {
@@ -133,7 +120,7 @@ int32_t workspace_list_find_endpoint(const WorkspaceList *list, const char *user
 
 int32_t workspace_list_find_identity(const WorkspaceList *list, const char *identity_hex, uint64_t user_id) {
     if (identity_hex == NULL || identity_hex[0] == '\0' || user_id == 0) {
-        return -1;  // Not known yet: nothing to compare.
+        return -1;
     }
     for (uint32_t i = 0; i < list->count; i++) {
         const WorkspaceEntry *e = &list->entries[i];
@@ -195,7 +182,7 @@ bool workspace_list_parse(StrSlice contents, WorkspaceList *out_list) {
         if (!ws_parse_entry(line, &e) ||
             workspace_list_find_endpoint(&list, e.user_name, e.host, e.port) >= 0 ||
             workspace_list_upsert(&list, &e, &index) != ERR_OK) {
-            return false;  // Invalid, duplicate, or too many.
+            return false;
         }
     }
     *out_list = list;
@@ -236,13 +223,13 @@ ErrCode workspace_list_load(const char *path, WorkspaceList *out_list) {
         return ERR_NOT_FOUND;
     }
     if (info.type != SDL_PATHTYPE_FILE || info.size > WORKSPACE_FILE_MAX_BYTES) {
-        return ERR_INVALID_ARG;  // Checked before reading.
+        return ERR_INVALID_ARG;
     }
     SDL_IOStream *io = SDL_IOFromFile(path, "rb");
     if (io == NULL) {
         return ERR_IO;
     }
-    static char buf[WORKSPACE_FILE_MAX_BYTES];  // UI thread only.
+    static char buf[WORKSPACE_FILE_MAX_BYTES];
     size_t len = SDL_ReadIO(io, buf, sizeof(buf));
     SDL_CloseIO(io);
     return workspace_list_parse(str_make(buf, len), out_list) ? ERR_OK : ERR_INVALID_ARG;
@@ -252,7 +239,7 @@ ErrCode workspace_list_save(const char *path, const WorkspaceList *list) {
     if (path == NULL || list == NULL) {
         return ERR_INVALID_ARG;
     }
-    static char contents[WORKSPACE_FILE_MAX_BYTES];  // UI thread only.
+    static char contents[WORKSPACE_FILE_MAX_BYTES];
     size_t len = 0;
     ErrCode err = workspace_list_format(list, contents, sizeof(contents), &len);
     char temp[1024];
@@ -275,10 +262,6 @@ ErrCode workspace_list_save(const char *path, const WorkspaceList *list) {
     }
     return ERR_OK;
 }
-
-// ===========================================================================
-// Identity and tiles
-// ===========================================================================
 
 bool workspace_identity_from_fingerprint(const char *fingerprint, char out_hex[WORKSPACE_IDENTITY_HEX + 1]) {
     size_t n = 0;
@@ -309,14 +292,13 @@ static char ws_upper(char c) {
     return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
 }
 
-// Up to two initials: the first alphanumeric of each of the first two words.
 static size_t ws_take_initials(const char *text, char out[8]) {
     size_t n = 0;
     bool at_word_start = true;
     for (size_t i = 0; text != NULL && text[i] != '\0' && n < 2; i++) {
         char c = text[i];
         if (!ws_is_alnum(c)) {
-            at_word_start = true;  // Any separator (or a non-ASCII letter) starts a word.
+            at_word_start = true;
             continue;
         }
         if (at_word_start) {
@@ -336,10 +318,6 @@ void workspace_initials(const char *name, const char *fallback, char out[8]) {
     out[0] = '?';
     out[1] = '\0';
 }
-
-// ===========================================================================
-// Invite links
-// ===========================================================================
 
 bool workspace_invite_link_parse(StrSlice text, WorkspaceInvite *out_invite) {
     if (text.ptr == NULL || out_invite == NULL || text.len > WORKSPACE_INVITE_LINK_MAX_BYTES) {
@@ -367,7 +345,6 @@ bool workspace_invite_link_parse(StrSlice text, WorkspaceInvite *out_invite) {
     bool is_ok = account_endpoint_parse(str_make(rest.ptr, endpoint_len), inv.host, &inv.port) &&
                  reset_code_normalize(code, inv.code);
     if (is_ok && mark != NULL) {
-        // The only option: tls=1 (or tls=0). Anything else is not our link.
         is_ok = str_equals(query, str_from_cstr("tls=1")) || str_equals(query, str_from_cstr("tls=0"));
         inv.use_tls = str_equals(query, str_from_cstr("tls=1"));
     }

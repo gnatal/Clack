@@ -1,23 +1,3 @@
-// Group channel End-to-End Encryption with Sender Keys (Part 10).
-//
-// Protocol and state machine: documentation/sender_keys.md. In short:
-//   * Sending in a #channel uses OUR chain for it. Before each message:
-//       - no chain yet (new launch, or after a member left): generate a
-//         new epoch;
-//       - any member that left since this epoch was distributed: rotate;
-//       - any current member that does not hold the epoch yet: seal the
-//         chain to them pairwise (PACKET_SEND_SENDER_KEY).
-//     The hub delivers stored keys before history and relays them in order
-//     with messages on one TCP stream, so a key always precedes its messages.
-//   * We keep a receiver copy of our own chain: the hub echoes our messages
-//     back, and they are decrypted (and stored) like anyone else's.
-//   * MEMBER_LEFT: our chain in that channel is wiped at once (the leaver
-//     holds it) and the leaver's receiver chains are dropped.
-//   * Receiver chains persist in the encrypted local database; skipped
-//     (out-of-order) message keys live in memory only, 64 per chain, 24 h.
-//   * Peers whose identity key changed (TOFU warning) get nothing and are
-//     not trusted for signatures until the person accepts the new key.
-
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -38,13 +18,6 @@ static bool app_group_is_group(const DirChannel *channel) {
     return channel != NULL && channel->dm_peer_id == 0;
 }
 
-// ===========================================================================
-// Part 16: what E2EE binds. Shared (federated) channels exist on two hubs
-// under different local ids, so their ciphertext binds the channel's
-// crypto_id and everyone's global id instead; storage and lookups keep the
-// local ids.
-// ===========================================================================
-
 static uint64_t app_group_bind_channel(const DirChannel *channel) {
     if (channel != NULL && channel->is_shared && channel->crypto_id != 0) {
         return channel->crypto_id;
@@ -52,7 +25,6 @@ static uint64_t app_group_bind_channel(const DirChannel *channel) {
     return (channel != NULL) ? channel->id : 0u;
 }
 
-// 0 when a shared channel's member has no global id yet (refused upstream).
 static uint64_t app_group_bind_user(const AppState *state, const DirChannel *channel, uint64_t user_id) {
     if (channel == NULL || !channel->is_shared || channel->crypto_id == 0) {
         return user_id;
@@ -60,10 +32,6 @@ static uint64_t app_group_bind_user(const AppState *state, const DirChannel *cha
     const DirUser *user = dir_find_user(&state->dir, user_id);
     return (user != NULL) ? user->global_id : 0u;
 }
-
-// ===========================================================================
-// Receiver chains
-// ===========================================================================
 
 static AppGroupReceiver *app_group_find_receiver(AppState *state, uint64_t channel_id, uint64_t sender_id,
                                                  uint32_t epoch) {
@@ -84,7 +52,6 @@ static void app_group_remove_receiver_at(AppState *state, uint32_t index) {
     group->receiver_count--;
 }
 
-// Drops every receiver chain matching (channel, sender); sender 0 = anyone.
 static void app_group_drop_receivers(AppState *state, uint64_t channel_id, uint64_t sender_id) {
     uint32_t i = 0;
     while (i < state->group.receiver_count) {
@@ -97,8 +64,6 @@ static void app_group_drop_receivers(AppState *state, uint64_t channel_id, uint6
     }
 }
 
-// Keeps at most APP_GROUP_KEEP_EPOCHS per (channel, sender), dropping the
-// oldest installed: messages of a long-retired epoch stay undecryptable.
 static void app_group_evict_old_epochs(AppState *state, uint64_t channel_id, uint64_t sender_id) {
     for (;;) {
         uint32_t count = 0;
@@ -159,8 +124,6 @@ static void app_group_persist_receiver(AppState *state, const SkReceiver *rx) {
     crypto_wipe(&key, sizeof(key));
 }
 
-// Installs a chain unless that epoch is already known (a replayed key
-// distribution can never rewind a chain). Returns false when refused.
 static bool app_group_install(AppState *state, uint64_t channel_id, uint64_t sender_id, const SkChain *chain,
                               bool should_persist) {
     if (app_group_find_receiver(state, channel_id, sender_id, chain->epoch) != NULL) {
@@ -191,10 +154,6 @@ void app_group_on_stored_key(const DbSenderKey *key, void *userdata) {
     app_group_install(state, key->channel_id, key->sender_id, &chain, false);
     sk_chain_wipe(&chain);
 }
-
-// ===========================================================================
-// Our own chains
-// ===========================================================================
 
 static void app_group_own_reset(AppOwnSenderKey *own) {
     sk_chain_wipe(&own->chain);
@@ -248,17 +207,15 @@ static bool app_group_own_add_recipient(AppOwnSenderKey *own, uint64_t user_id) 
     return true;
 }
 
-// Someone who holds this epoch is no longer a member: it must not be used again.
 static bool app_group_own_is_stale(const AppState *state, const AppOwnSenderKey *own) {
     for (uint32_t i = 0; i < own->recipient_count; i++) {
         if (!dir_is_member(&state->dir, own->channel_id, own->recipients[i])) {
             return true;
         }
     }
-    return own->chain.iteration == UINT32_MAX;  // Exhausted: start a new epoch.
+    return own->chain.iteration == UINT32_MAX;
 }
 
-// A new epoch, and the receiver copy that decrypts our own echoes.
 static ErrCode app_group_own_rotate(AppState *state, AppOwnSenderKey *own) {
     app_group_own_reset(own);
     ErrCode err = sk_chain_generate(&own->chain);
@@ -270,10 +227,6 @@ static ErrCode app_group_own_rotate(AppState *state, AppOwnSenderKey *own) {
              (unsigned long long)own->channel_id);
     return ERR_OK;
 }
-
-// ===========================================================================
-// Distribution
-// ===========================================================================
 
 static ErrCode app_group_send_key_to(AppState *state, const AppOwnSenderKey *own, uint64_t recipient_id,
                                      const E2eePublicBundle *recipient_key) {
@@ -302,9 +255,6 @@ static ErrCode app_group_send_key_to(AppState *state, const AppOwnSenderKey *own
     return err;
 }
 
-// Part 15: our other devices share our identity but not this device's
-// chain, so the epoch is also sealed to ourselves; the hub hands it to
-// every session of the account (and keeps it for a device linked later).
 static ErrCode app_group_send_key_to_self(AppState *state, AppOwnSenderKey *own) {
     if (app_group_own_has_recipient(own, state->self_user_id)) {
         return ERR_OK;
@@ -316,8 +266,6 @@ static ErrCode app_group_send_key_to_self(AppState *state, AppOwnSenderKey *own)
     return err;
 }
 
-// Hands the current epoch to every member who lacks it. Members without a
-// published key, or whose key changed, are skipped (and told about once).
 static ErrCode app_group_distribute(AppState *state, AppOwnSenderKey *own) {
     ErrCode self_err = app_group_send_key_to_self(state, own);
     if (self_err != ERR_OK) {
@@ -350,7 +298,6 @@ static ErrCode app_group_distribute(AppState *state, AppOwnSenderKey *own) {
     return ERR_OK;
 }
 
-// Our chain for `channel`, rotated and distributed as needed, ready to seal.
 static ErrCode app_group_prepare_send(AppState *state, const DirChannel *channel, AppOwnSenderKey **out_own) {
     if (!state->e2ee.has_identity || state->self_user_id == 0 || !app_group_is_group(channel)) {
         return ERR_CRYPTO;
@@ -367,16 +314,12 @@ static ErrCode app_group_prepare_send(AppState *state, const DirChannel *channel
         err = app_group_distribute(state, own);
     }
     if (err != ERR_OK) {
-        app_group_own_reset(own);  // Never send under a half-distributed epoch.
+        app_group_own_reset(own);
         return err;
     }
     *out_own = own;
     return ERR_OK;
 }
-
-// ===========================================================================
-// Sending
-// ===========================================================================
 
 static ErrCode app_group_seal_payload_v2(AppState *state, const DirChannel *channel, uint64_t msg_id,
                                          E2eeMsgKind kind, uint64_t target_message_id,
@@ -478,12 +421,6 @@ ErrCode app_group_seal_attachment(AppState *state, const DirChannel *channel, ui
     return err;
 }
 
-// ===========================================================================
-// Receiving
-// ===========================================================================
-
-// Whose signature a group envelope must carry. Our own echoes are checked
-// against the identity we hold, not the directory's copy of it.
 static ErrCode app_group_author_bundle(const AppState *state, uint64_t author_id, const E2eePublicBundle **out) {
     if (author_id == state->self_user_id) {
         *out = &state->e2ee.identity.pub;
@@ -500,8 +437,6 @@ static ErrCode app_group_author_bundle(const AppState *state, uint64_t author_id
     return ERR_OK;
 }
 
-// Opens with the receiver rebound to the ids the ciphertext binds; the
-// advanced chain is kept under the local ids.
 static ErrCode app_group_open_bound(const AppState *state, const DirChannel *channel, AppGroupReceiver *receiver,
                                     uint64_t author_id, const E2eePublicBundle *bundle, E2eeMsgKind kind,
                                     uint64_t target_message_id, ByteSlice envelope, uint8_t *plain,
@@ -562,15 +497,13 @@ ErrCode app_group_open_ex(AppState *state, const DirChannel *channel, uint64_t a
 void app_group_on_sender_key(AppState *state, const NetEvent *evt) {
     uint64_t channel_id = evt->data.sender_key.channel_id;
     uint64_t sender_id = evt->data.sender_key.sender_id;
-    // Part 15: a key from ourselves comes from another of our devices; it is
-    // verified against the identity this device holds (the same one).
     const E2eePublicBundle *sender_key = NULL;
     if (app_group_author_bundle(state, sender_id, &sender_key) != ERR_OK || !state->e2ee.has_identity) {
         LOG_WARN("ignoring a sender key from user %llu (no trusted identity)", (unsigned long long)sender_id);
         return;
     }
     if (app_group_find_receiver(state, channel_id, sender_id, evt->data.sender_key.epoch) != NULL) {
-        return;  // Already installed (re-sent at bootstrap).
+        return;
     }
     const DirChannel *channel = dir_find_channel(&state->dir, channel_id);
     uint64_t bind_self = app_group_bind_user(state, channel, state->self_user_id);
@@ -592,10 +525,6 @@ void app_group_on_sender_key(AppState *state, const NetEvent *evt) {
     }
     sk_chain_wipe(&chain);
 }
-
-// ===========================================================================
-// Membership changes
-// ===========================================================================
 
 static void app_group_forget_channel(AppState *state, uint64_t channel_id) {
     AppOwnSenderKey *own = app_group_own_slot(state, channel_id, false);
@@ -628,8 +557,6 @@ static void app_group_on_self_removed(AppState *state, uint64_t channel_id, uint
     }
 }
 
-// Another member left: our chain there is retired at once (the leaver holds
-// it) and the next message starts a new epoch that they never receive.
 static void app_group_on_peer_removed(AppState *state, uint64_t channel_id, uint64_t user_id) {
     dir_remove_member(&state->dir, channel_id, user_id);
     store_delete_member(state->store, channel_id, user_id);
@@ -653,10 +580,6 @@ void app_group_on_member_left(AppState *state, const NetEvent *evt) {
     state->needs_redraw = true;
 }
 
-// Keys queued just before a disconnect may never have reached the hub, so
-// after one nobody is assumed to hold our chains: the next message re-sends
-// them (members that already have an epoch ignore the copy). The epoch itself
-// stays: rotating on every reconnect would only pile up epochs.
 void app_group_on_connection_change(AppState *state, bool is_online) {
     if (is_online) {
         return;

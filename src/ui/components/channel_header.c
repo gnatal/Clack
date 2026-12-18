@@ -40,8 +40,6 @@ static void channel_header_button(const char *id, const char *label, bool is_pri
     }
 }
 
-// Header actions are bare icons with tooltips (agents.md: icons over buttons).
-// Part 14A: pin icon with the pin count; highlighted while the panel is open.
 static void channel_header_pins_tool(const AppState *state, const DirChannel *channel, Arena *frame) {
     uint32_t count = pins_count_in(&state->prod.pins, channel->id);
     StrSlice text = (count > 0) ? ui_frame_format(frame, "%u", (unsigned)count) : (StrSlice){0};
@@ -50,7 +48,6 @@ static void channel_header_pins_tool(const AppState *state, const DirChannel *ch
     icon_tool(CLAY_ID(CHANNEL_HEADER_PINS_ID), &tool, frame);
 }
 
-// Calls, devices and search: the tools that do not need a channel.
 static void channel_header_call_tools(const AppState *state, bool can_call, Arena *frame) {
     IconTool tool = {0};
     const DirChannel *ch = app_active_channel(state);
@@ -81,7 +78,6 @@ static void channel_header_call_tools(const AppState *state, bool can_call, Aren
     }
 }
 
-// Members (with their count) and Invite, for channels only.
 static void channel_header_member_tools(const AppState *state, const DirChannel *channel, Arena *frame) {
     if (channel->dm_peer_id != 0) {
         return;
@@ -91,7 +87,6 @@ static void channel_header_member_tools(const AppState *state, const DirChannel 
     IconTool tool = {.icon = UI_ICON_PEOPLE, .text = ui_frame_format(frame, "%zu", members),
                      .tooltip = str_from_cstr("Members")};
     icon_tool(CLAY_ID(CHANNEL_HEADER_MEMBERS_ID), &tool, frame);
-    // DMs stay between two people; group DMs are fixed; guests invite nobody.
     if (!channel->is_group_dm && !app_is_guest(state)) {
         tool = (IconTool){.icon = UI_ICON_PLUS, .text = str_from_cstr("Invite"),
                           .tooltip = str_from_cstr("Invite people to this channel")};
@@ -99,17 +94,14 @@ static void channel_header_member_tools(const AppState *state, const DirChannel 
     }
 }
 
-// Channel name and member count, stacked.
 static void channel_header_title(const AppState *state, const DirChannel *channel, Arena *frame) {
     size_t first = 0;
     size_t members = dir_channel_members(&state->dir, channel->id, &first);
     CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 1}}) {
-        // Part 16: private channels say so (a lock is text here: no icon font glyph).
         rich_view_inline(state,
                          ui_frame_format(frame, "%s %s%s", channel->is_private ? "[private]" : "#", channel->name,
                                          channel->is_archived ? "  (archived: read-only)" : ""),
                          FONT_ID_BOLD, THEME_TEXT, frame);
-        // Part 10: every #channel is end-to-end encrypted with Sender Keys.
         if (channel->topic[0] != '\0') {
             rich_view_inline(state, ui_frame_format(frame, "%zu  -  %s", members, channel->topic), FONT_ID_SMALL,
                              THEME_TEXT_DIM, frame);
@@ -120,8 +112,6 @@ static void channel_header_title(const AppState *state, const DirChannel *channe
     }
 }
 
-// Direct messages: the person's avatar and name, then their status (or
-// their @name and presence).
 static void channel_header_dm_title(const AppState *state, const DirChannel *channel, Arena *frame) {
     const DirUser *peer = ui_dm_peer(state, channel);
     CLAY({.layout = {.childGap = THEME_PAD_S + 2, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
@@ -156,7 +146,6 @@ static void channel_header_dm_title(const AppState *state, const DirChannel *cha
                     }
                 }
             }
-            // No `return` in here: CLAY() blocks must run to their end.
             if (peer != NULL && peer->status[0] != '\0') {
                 rich_view_inline(state, str_from_cstr(peer->status), FONT_ID_SMALL, THEME_TEXT_DIM, frame);
             } else if (peer != NULL) {
@@ -179,8 +168,6 @@ void channel_header_layout(const AppState *state, Arena *frame) {
         },
         .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
     }) {
-        // Clipped GROW container so long titles shrink instead of pushing the
-        // action buttons and member list past the window edge.
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                          .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
               .clip = {.horizontal = true}}) {
@@ -192,21 +179,18 @@ void channel_header_layout(const AppState *state, Arena *frame) {
                 channel_header_small(str_from_cstr("Waiting for channels from the server..."));
             }
         }
-        // The hub link's session code is not shown here: it looked like the DM
-        // safety number, and the hub's pinned identity (sign-in dialog) is
-        // what actually authenticates the link.
         bool can_call = channel != NULL && state->conn_status == CONN_STATUS_ONLINE &&
                         state->call.state == CALL_STATE_IDLE &&
                         channel->dm_peer_id != state->self_user_id;
         if (channel != NULL) {
-            admin_compliance_badge(state, frame);  // Part 21: permanent while the mode is on.
+            admin_compliance_badge(state, frame);
         }
         CLAY({.layout = {.childGap = 2, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
             channel_header_call_tools(state, can_call, frame);
             if (channel != NULL) {
-                channel_header_part16_buttons(state, channel, frame);  // Star, Details, Docs.
+                channel_header_part16_buttons(state, channel, frame);
                 channel_header_pins_tool(state, channel, frame);
-                account_header_notify_button(state, channel, frame);  // Part 15: per-channel level, mute.
+                account_header_notify_button(state, channel, frame);
                 channel_header_member_tools(state, channel, frame);
             }
         }

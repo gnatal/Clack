@@ -10,7 +10,7 @@
 #define SLAB_STATE_WRAP  3u
 
 typedef struct {
-    uint32_t total_len;  // Including this 8-byte header, aligned to SLAB_ALIGN.
+    uint32_t total_len;
     uint32_t state;
 } SlabHeader;
 
@@ -20,9 +20,9 @@ struct SlabRing {
     pthread_mutex_t lock;
     uint8_t *base;
     uint32_t capacity;
-    uint32_t head;  // Write cursor in [0, capacity).
-    uint32_t tail;  // Read/reclaim cursor in [0, capacity).
-    uint32_t used;  // Bytes between tail and head (0..capacity).
+    uint32_t head;
+    uint32_t tail;
+    uint32_t used;
 };
 
 static uint32_t slab_align_up(size_t n) {
@@ -30,7 +30,6 @@ static uint32_t slab_align_up(size_t n) {
 }
 
 static SlabHeader *slab_hdr_at(SlabRing *ring, uint32_t offset) {
-    // offset is always a multiple of SLAB_ALIGN and base is calloc-aligned.
     return (SlabHeader *)(void *)&ring->base[offset];
 }
 
@@ -113,7 +112,6 @@ ErrCode slab_ring_alloc_str(SlabRing *ring, StrSlice text, char **out_ptr, uint3
             if (to_end >= need) {
                 offset = ring->head;
             } else if (ring->tail >= need) {
-                // Mark the trailing gap as wrap padding so reclaim jumps to 0.
                 SlabHeader *wrap = slab_hdr_at(ring, ring->head);
                 wrap->total_len = to_end;
                 wrap->state = SLAB_STATE_WRAP;
@@ -122,7 +120,6 @@ ErrCode slab_ring_alloc_str(SlabRing *ring, StrSlice text, char **out_ptr, uint3
                 offset = 0;
             }
         } else {
-            // head < tail: contiguous free span is [head, tail).
             if (ring->tail - ring->head >= need) {
                 offset = ring->head;
             }

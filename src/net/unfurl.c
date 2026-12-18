@@ -15,10 +15,6 @@
 
 #define UNFURL_QUEUE_CAP        64u
 
-// ===========================================================================
-// URL parsing
-// ===========================================================================
-
 static char unfurl_ascii_lower(char c) {
     return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
 }
@@ -77,11 +73,10 @@ bool unfurl_parse_url(StrSlice url, UnfurlParsedUrl *out) {
         return false;
     }
 
-    // Authority runs until '/', '?', '#', or end.
     size_t auth_start = pos;
     while (pos < url.len && url.ptr[pos] != '/' && url.ptr[pos] != '?' && url.ptr[pos] != '#') {
         if (url.ptr[pos] == '@') {
-            return false;  // Reject userinfo to prevent credential/SSRF tricks.
+            return false;
         }
         pos++;
     }
@@ -94,7 +89,6 @@ bool unfurl_parse_url(StrSlice url, UnfurlParsedUrl *out) {
     size_t host_end = auth_end;
     size_t port_start = auth_end;
     if (url.ptr[auth_start] == '[') {
-        // Bracketed IPv6 literal: [::1]:8080
         size_t close_b = auth_start + 1u;
         while (close_b < auth_end && url.ptr[close_b] != ']') {
             close_b++;
@@ -111,7 +105,6 @@ bool unfurl_parse_url(StrSlice url, UnfurlParsedUrl *out) {
             port_start = close_b + 2u;
         }
     } else {
-        // Look for optional :port.
         for (size_t i = auth_start; i < auth_end; i++) {
             if (url.ptr[i] == ':') {
                 host_end = i;
@@ -157,7 +150,6 @@ bool unfurl_parse_url(StrSlice url, UnfurlParsedUrl *out) {
         out->port = (uint16_t)port;
     }
 
-    // Path + query (strip #fragment).
     size_t path_end = pos;
     while (path_end < url.len && url.ptr[path_end] != '#') {
         path_end++;
@@ -183,28 +175,24 @@ bool unfurl_parse_url(StrSlice url, UnfurlParsedUrl *out) {
     return true;
 }
 
-// ===========================================================================
-// Strict SSRF IP validation
-// ===========================================================================
-
 bool unfurl_ipv4_is_public(uint32_t ip) {
     uint8_t a = (uint8_t)(ip >> 24);
     uint8_t b = (uint8_t)((ip >> 16) & 0xFFu);
     uint8_t c = (uint8_t)((ip >> 8) & 0xFFu);
 
-    if (a == 0u) { return false; }                                // 0.0.0.0/8 ("this" network)
-    if (a == 10u) { return false; }                               // 10.0.0.0/8 (RFC1918)
-    if (a == 100u && (b & 0xC0u) == 64u) { return false; }        // 100.64.0.0/10 (CGNAT RFC6598)
-    if (a == 127u) { return false; }                              // 127.0.0.0/8 (loopback)
-    if (a == 169u && b == 254u) { return false; }                 // 169.254.0.0/16 (link-local / cloud metadata)
-    if (a == 172u && b >= 16u && b <= 31u) { return false; }      // 172.16.0.0/12 (RFC1918)
-    if (a == 192u && b == 0u && c == 0u) { return false; }        // 192.0.0.0/24 (IETF protocol)
-    if (a == 192u && b == 0u && c == 2u) { return false; }        // 192.0.2.0/24 (TEST-NET-1)
-    if (a == 192u && b == 168u) { return false; }                 // 192.168.0.0/16 (RFC1918)
-    if (a == 198u && (b == 18u || b == 19u)) { return false; }    // 198.18.0.0/15 (benchmark)
-    if (a == 198u && b == 51u && c == 100u) { return false; }     // 198.51.100.0/24 (TEST-NET-2)
-    if (a == 203u && b == 0u && c == 113u) { return false; }      // 203.0.113.0/24 (TEST-NET-3)
-    if (a >= 224u) { return false; }                              // 224.0.0.0/4 multicast + 240/4 reserved + broadcast
+    if (a == 0u) { return false; }
+    if (a == 10u) { return false; }
+    if (a == 100u && (b & 0xC0u) == 64u) { return false; }
+    if (a == 127u) { return false; }
+    if (a == 169u && b == 254u) { return false; }
+    if (a == 172u && b >= 16u && b <= 31u) { return false; }
+    if (a == 192u && b == 0u && c == 0u) { return false; }
+    if (a == 192u && b == 0u && c == 2u) { return false; }
+    if (a == 192u && b == 168u) { return false; }
+    if (a == 198u && (b == 18u || b == 19u)) { return false; }
+    if (a == 198u && b == 51u && c == 100u) { return false; }
+    if (a == 203u && b == 0u && c == 113u) { return false; }
+    if (a >= 224u) { return false; }
     return true;
 }
 
@@ -212,7 +200,6 @@ bool unfurl_ipv6_is_public(const uint8_t addr[16]) {
     if (addr == NULL) {
         return false;
     }
-    // Check all-zero (::) and loopback (::1).
     bool first15_zero = true;
     for (size_t i = 0; i < 15u; i++) {
         if (addr[i] != 0u) {
@@ -223,7 +210,6 @@ bool unfurl_ipv6_is_public(const uint8_t addr[16]) {
     if (first15_zero && (addr[15] == 0u || addr[15] == 1u)) {
         return false;
     }
-    // IPv4-mapped IPv6 ::ffff:0:0/96
     bool is_v4_mapped = true;
     for (size_t i = 0; i < 10u; i++) {
         if (addr[i] != 0u) {
@@ -236,32 +222,26 @@ bool unfurl_ipv6_is_public(const uint8_t addr[16]) {
                       ((uint32_t)addr[14] << 8) | (uint32_t)addr[15];
         return unfurl_ipv4_is_public(v4);
     }
-    // NAT64 well-known prefix 64:ff9b::/96 -> check embedded IPv4
     if (addr[0] == 0x00u && addr[1] == 0x64u && addr[2] == 0xFFu && addr[3] == 0x9Bu) {
         uint32_t v4 = ((uint32_t)addr[12] << 24) | ((uint32_t)addr[13] << 16) |
                       ((uint32_t)addr[14] << 8) | (uint32_t)addr[15];
         return unfurl_ipv4_is_public(v4);
     }
-    // Unique local addresses fc00::/7
     if ((addr[0] & 0xFEu) == 0xFCu) {
         return false;
     }
-    // Link-local fe80::/10 and deprecated site-local fec0::/10
     if (addr[0] == 0xFEu && (addr[1] & 0xC0u) == 0x80u) {
         return false;
     }
     if (addr[0] == 0xFEu && (addr[1] & 0xC0u) == 0xC0u) {
         return false;
     }
-    // Multicast ff00::/8
     if (addr[0] == 0xFFu) {
         return false;
     }
-    // Documentation 2001:db8::/32
     if (addr[0] == 0x20u && addr[1] == 0x01u && addr[2] == 0x0Du && addr[3] == 0xB8u) {
         return false;
     }
-    // Only allow global unicast (2000::/3).
     return (addr[0] & 0xE0u) == 0x20u;
 }
 
@@ -281,10 +261,6 @@ bool unfurl_sockaddr_is_public(const struct sockaddr *sa) {
     }
     return false;
 }
-
-// ===========================================================================
-// OpenGraph HTML parser
-// ===========================================================================
 
 static void unfurl_decode_copy(StrSlice src, char *out, size_t cap) {
     if (cap == 0) {
@@ -397,7 +373,6 @@ bool unfurl_parse_og_html(StrSlice html, UnfurlMetadata *out) {
     if (html.ptr == NULL || html.len == 0) {
         return false;
     }
-    // Scan only up to the first 128 KiB where <head> metadata lives.
     size_t limit = (html.len < 131072u) ? html.len : 131072u;
     char fallback_title[UNFURL_MAX_TITLE_BYTES] = {0};
 
@@ -475,10 +450,6 @@ bool unfurl_parse_og_html(StrSlice html, UnfurlMetadata *out) {
     return out->has_metadata;
 }
 
-// ===========================================================================
-// Timed non-blocking socket / TLS fetch with strict SSRF checks
-// ===========================================================================
-
 static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadline_ms,
                                  UnfurlMetadata *out_meta, char *out_redirect, size_t redirect_cap) {
     out_redirect[0] = '\0';
@@ -494,7 +465,6 @@ static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadlin
         return (err == ERR_FORBIDDEN) ? ERR_INVALID_ARG : err;
     }
 
-    // Privacy-preserving HTTP/1.1 GET: no cookies, no Referer, no auth.
     char req[2048];
     int req_len = snprintf(req, sizeof(req),
                            "GET %s HTTP/1.1\r\n"
@@ -514,7 +484,7 @@ static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadlin
         return err;
     }
 
-    size_t max_buf = 131072u;  // We only need <head> for OpenGraph, while strictly capping total read <= 2 MiB.
+    size_t max_buf = 131072u;
     char *buf = malloc(max_buf + 1u);
     if (buf == NULL) {
         http_conn_close(&conn);
@@ -558,7 +528,6 @@ static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadlin
         return ERR_MALFORMED_PACKET;
     }
 
-    // Parse HTTP status code (e.g. "HTTP/1.1 200 OK").
     int status_code = 0;
     const char *sp = memchr(buf, ' ', header_end);
     if (sp != NULL && (size_t)(sp - buf) + 4u < header_end &&
@@ -579,7 +548,6 @@ static ErrCode unfurl_fetch_once(const UnfurlParsedUrl *parsed, uint64_t deadlin
                 written = snprintf(out_redirect, redirect_cap, "%s", loc);
             }
             free(buf);
-            // Never follow a cut-short URL: it would point somewhere else.
             if (written < 0 || (size_t)written >= redirect_cap) {
                 out_redirect[0] = '\0';
                 return ERR_IO;
@@ -646,12 +614,8 @@ ErrCode unfurl_fetch_sync(StrSlice url, UnfurlMetadata *out) {
         }
         snprintf(current, sizeof(current), "%s", next_url);
     }
-    return ERR_IO;  // Too many redirects.
+    return ERR_IO;
 }
-
-// ===========================================================================
-// Background worker thread
-// ===========================================================================
 
 typedef struct {
     char url[UNFURL_MAX_URL_BYTES];

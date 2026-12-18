@@ -1,15 +1,7 @@
-// Transport plumbing for protocol v15 (Part 16): command builders, packet to
-// event conversion and the matching release functions. Kept apart from
-// transport.c, which only routes the new types here.
-
 #include <stdlib.h>
 #include <string.h>
 
 #include "net/transport_internal.h"
-
-// ===========================================================================
-// Builders (UI thread)
-// ===========================================================================
 
 static void net_v15_copy_text(char *out, size_t cap, StrSlice text) {
     size_t len = (text.len < cap) ? text.len : cap - 1u;
@@ -41,7 +33,7 @@ ErrCode net_command_make_channel_update(uint64_t channel_id, ProtoChannelUpdateO
     uint8_t scratch[PROTO_MAX_DESCRIPTION_BYTES + 32u];
     size_t len = 0;
     if (proto_packet_encode(&probe, scratch, sizeof(scratch), &len) != ERR_OK) {
-        return ERR_INVALID_ARG;  // Exactly what the encoder (and the hub) would refuse.
+        return ERR_INVALID_ARG;
     }
     NetCommand cmd = {0};
     cmd.type = NET_CMD_CHANNEL_UPDATE;
@@ -54,8 +46,6 @@ ErrCode net_command_make_channel_update(uint64_t channel_id, ProtoChannelUpdateO
     return ERR_OK;
 }
 
-// Sorts a small id list in place (insertion sort: at most 16 ids) and
-// rejects zeros and duplicates.
 static bool net_v15_sort_ids(uint64_t *ids, size_t count) {
     for (size_t i = 1; i < count; i++) {
         uint64_t key = ids[i];
@@ -156,12 +146,6 @@ ErrCode net_command_make_doc_op(uint64_t channel_id, uint64_t doc_id, ProtoDocKi
     return ERR_OK;
 }
 
-// ===========================================================================
-// Commands -> packets (network thread)
-// ===========================================================================
-
-// The packet borrows the command's storage (the builders wrote the id lists
-// in wire form), and the command outlives the encode.
 void net_v15_command_to_packet(const NetCommand *cmd, Packet *p) {
     switch (cmd->type) {
     case NET_CMD_CHANNEL_LIST_PUBLIC:
@@ -233,11 +217,6 @@ void net_v15_command_release(NetCommand *cmd) {
     }
 }
 
-// ===========================================================================
-// Packets -> events (network thread)
-// ===========================================================================
-
-// NULL for an empty text; ERR_OUT_OF_MEMORY when the copy fails.
 static ErrCode net_v15_dup_text(StrSlice text, char **out) {
     *out = NULL;
     if (text.len == 0) {

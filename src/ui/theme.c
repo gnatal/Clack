@@ -5,10 +5,7 @@
 #define RGBA(r, g, b, a) ((Clay_Color){(float)(r), (float)(g), (float)(b), (float)(a)})
 #define RGB(r, g, b)     RGBA(r, g, b, 255)
 
-// Curated VS Code theme presets. Every palette is tuned for readable contrast
-// across workbench surfaces, active rows, primary buttons, and syntax tokens.
 static const UiTheme UI_THEME_PRESETS[] = {
-    // 0. VS Code Dark+ (Default)
     {
         .id = "dark-plus",
         .name = "Dark+ (VS Code)",
@@ -61,7 +58,6 @@ static const UiTheme UI_THEME_PRESETS[] = {
             .diff_del = RGB(241, 76, 76),
         },
     },
-    // 1. VS Code Light+
     {
         .id = "light-plus",
         .name = "Light+ (VS Code)",
@@ -114,7 +110,6 @@ static const UiTheme UI_THEME_PRESETS[] = {
             .diff_del = RGB(205, 49, 49),
         },
     },
-    // 2. One Dark Pro
     {
         .id = "one-dark-pro",
         .name = "One Dark Pro",
@@ -167,7 +162,6 @@ static const UiTheme UI_THEME_PRESETS[] = {
             .diff_del = RGB(224, 108, 117),
         },
     },
-    // 3. Monokai
     {
         .id = "monokai",
         .name = "Monokai",
@@ -220,7 +214,6 @@ static const UiTheme UI_THEME_PRESETS[] = {
             .diff_del = RGB(249, 38, 114),
         },
     },
-    // 4. Dracula
     {
         .id = "dracula",
         .name = "Dracula",
@@ -273,7 +266,6 @@ static const UiTheme UI_THEME_PRESETS[] = {
             .diff_del = RGB(255, 85, 85),
         },
     },
-    // 5. Solarized Dark
     {
         .id = "solarized-dark",
         .name = "Solarized Dark",
@@ -326,7 +318,6 @@ static const UiTheme UI_THEME_PRESETS[] = {
             .diff_del = RGB(220, 50, 47),
         },
     },
-    // 6. Solarized Light
     {
         .id = "solarized-light",
         .name = "Solarized Light",
@@ -379,7 +370,6 @@ static const UiTheme UI_THEME_PRESETS[] = {
             .diff_del = RGB(220, 50, 47),
         },
     },
-    // 7. GitHub Dark
     {
         .id = "github-dark",
         .name = "GitHub Dark",
@@ -432,7 +422,6 @@ static const UiTheme UI_THEME_PRESETS[] = {
             .diff_del = RGB(248, 81, 73),
         },
     },
-    // 8. GitHub Light
     {
         .id = "github-light",
         .name = "GitHub Light",
@@ -485,7 +474,6 @@ static const UiTheme UI_THEME_PRESETS[] = {
             .diff_del = RGB(207, 34, 46),
         },
     },
-    // 9. Tokyo Night
     {
         .id = "tokyo-night",
         .name = "Tokyo Night",
@@ -538,7 +526,6 @@ static const UiTheme UI_THEME_PRESETS[] = {
             .diff_del = RGB(247, 118, 142),
         },
     },
-    // 10. High Contrast Dark
     {
         .id = "hc-dark",
         .name = "High Contrast Dark",
@@ -591,7 +578,6 @@ static const UiTheme UI_THEME_PRESETS[] = {
             .diff_del = RGB(255, 102, 102),
         },
     },
-    // 11. High Contrast Light
     {
         .id = "hc-light",
         .name = "High Contrast Light",

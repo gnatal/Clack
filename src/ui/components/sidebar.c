@@ -61,7 +61,6 @@ static void sidebar_badge(uint32_t unread, Arena *frame) {
     }
 }
 
-// "# name", or for a DM the person's avatar with a presence dot and name.
 static void sidebar_row_label(const AppState *state, const DirChannel *channel, bool is_active,
                               bool is_strong, Clay_Color row_color, Arena *frame) {
     const DirUser *peer = ui_dm_peer(state, channel);
@@ -84,7 +83,6 @@ static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *fr
                        (state->prod.b != NULL &&
                         (state->prod.b->is_later_view_open || state->prod.b->is_scheduled_view_open));
     bool is_active = !in_alt_view && channel->id == state->active_channel_id;
-    // Part 15: a muted channel shows no unread badge; mentions still count.
     bool has_unread = channel->unread_count > 0 && !is_active && !channel->is_muted;
     bool has_mention = channel->mention_count > 0 && !is_active;
     bool has_draft = !is_active && app_channel_has_draft_or_outbox(state, channel->id);
@@ -135,9 +133,6 @@ static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *fr
     }
 }
 
-// Part 16: the per-frame facts sidebar_build_view groups and sorts.
-// Message ids grow with time on the hub, so the newest id stands in for
-// "recent activity".
 static SidebarChannelInfo *sidebar_infos(const AppState *state, Arena *frame) {
     size_t count = state->dir.channel_count;
     SidebarChannelInfo *infos = arena_alloc_array(frame, (count > 0) ? count : 1u, sizeof(SidebarChannelInfo),
@@ -160,7 +155,6 @@ static SidebarChannelInfo *sidebar_infos(const AppState *state, Arena *frame) {
     return infos;
 }
 
-// Group headers toggle collapse: param = kind << 8 | section index.
 static uint32_t sidebar_group_param(const SidebarLayout *layout, const SidebarGroup *group) {
     uint32_t section_index = 0;
     for (uint32_t i = 0; i < layout->section_count; i++) {
@@ -185,7 +179,6 @@ static void sidebar_group_header(const AppState *state, const SidebarLayout *lay
                       frame);
             sidebar_small_text(str_from_cstr(group->title), THEME_TEXT_DIM);
         }
-        // Guests create nothing: no "+" for channels.
         if (group->kind == SIDEBAR_GROUP_CHANNELS && !app_is_guest(state)) {
             side_panel_plus_button(SIDEBAR_NEW_CHANNEL_ID);
         } else if (group->kind == SIDEBAR_GROUP_DIRECT) {
@@ -205,7 +198,7 @@ static void sidebar_groups(const AppState *state, Arena *frame) {
         return;
     }
     *layout = state->chan->layout;
-    layout->is_unreads_only = layout->is_unreads_only || state->prod.is_unreads_filter;  // Part 14A's toggle too.
+    layout->is_unreads_only = layout->is_unreads_only || state->prod.is_unreads_filter;
     sidebar_build_view(layout, infos, state->dir.channel_count, view);
     for (uint32_t g = 0; g < view->group_count; g++) {
         const SidebarGroup *group = &view->groups[g];
@@ -216,9 +209,6 @@ static void sidebar_groups(const AppState *state, Arena *frame) {
     }
 }
 
-// Part 16: Browse (public channels), a group DM, and the sections dialog.
-// Icon + label rows like the rest of the navigation, not a row of buttons:
-// three buttons do not fit the sidebar width and their labels overflowed.
 static void sidebar_channel_action_row(ChannelAction action, UiIconKind icon, const char *label, Arena *frame) {
     Clay_ElementId id = CLAY_IDI(CHANNEL_ACTION_ID, channel_action_index(action, 0));
     side_panel_nav_row(id, icon, label, false, false, 0, frame);
@@ -232,14 +222,12 @@ static void sidebar_part16_controls(const AppState *state, Arena *frame) {
     sidebar_channel_action_row(CH_ACT_SECTIONS_OPEN, UI_ICON_SECTIONS, "Edit sections", frame);
 }
 
-// Part 14A: "All Unreads" toggles the unread-only filter; its badge is the total.
 static void sidebar_unreads_row(const AppState *state, Arena *frame) {
     uint32_t total = app_unread_total(state);
     side_panel_nav_row(CLAY_ID(SIDEBAR_UNREADS_ID), UI_ICON_UNREADS, "All Unreads", state->prod.is_unreads_filter,
                        total > 0, total, frame);
 }
 
-// Part 14B: Later (bookmarks + active reminders) and Scheduled messages.
 static void sidebar_later_rows(const AppState *state, Arena *frame) {
     if (state->prod.b == NULL) {
         return;
@@ -284,7 +272,6 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
         },
         .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()},
     }) {
-        // Part 12: Threads inbox; Part 15: Activity (mentions and keywords).
         side_panel_nav_row(CLAY_ID(SIDEBAR_THREADS_ID), UI_ICON_THREAD, TR("Threads"), state->threads_view.is_active,
                            false, 0, frame);
         account_sidebar_activity_row(state, frame);
@@ -301,8 +288,6 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
     }
 }
 
-// Our avatar and name (opens Profile), plus a Themes/Settings shortcut button.
-// Our own line under the name: ":emoji: status", or the @name without one.
 static StrSlice sidebar_self_status(const AppState *state, const DirUser *self, Arena *frame) {
     if (self == NULL) {
         return ui_frame_format(frame, "@%s", state->config.user_name);
@@ -321,9 +306,8 @@ static StrSlice sidebar_self_status(const AppState *state, const DirUser *self, 
     return ui_frame_format(frame, "@%s", state->config.user_name);
 }
 
-// Part 15: bare icon tools for status and preferences/themes, with tooltips above.
 static void sidebar_footer_tools(const AppState *state, Arena *frame) {
-    if (app_is_admin(state)) {  // Part 21.
+    if (app_is_admin(state)) {
         Clay_ElementId admin_id = CLAY_IDI(ADMIN_ACTION_ID, admin_action_index(ADM_ACT_OPEN, 0));
         IconTool admin_tool = {.icon = UI_ICON_SLIDERS, .tooltip = str_from_cstr(TR("Admin Console")),
                                .is_tip_above = true};
@@ -360,7 +344,7 @@ static void sidebar_footer(const AppState *state, Arena *frame) {
             .cornerRadius = CLAY_CORNER_RADIUS(6),
         }) {
             bool is_online = state->conn_status == CONN_STATUS_ONLINE;
-            DirUser placeholder = {0};  // Before the first sign-in: our initial, no picture.
+            DirUser placeholder = {0};
             snprintf(placeholder.name, sizeof(placeholder.name), "%s", state->config.user_name);
             avatar_view(state, (self != NULL) ? self : &placeholder, 30.0f, false, frame);
             CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,

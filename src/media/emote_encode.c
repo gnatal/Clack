@@ -1,13 +1,3 @@
-// Turning an image the user picked into an emote every client accepts
-// (Part 4). Runs on a media worker thread.
-//
-// The picked file is decoded under the source rules (emote_decode.c), fitted
-// into 128 x 128 (never upscaled) and re-encoded as PNG, or APNG when
-// animated, entirely in memory. If the result is over EMOTE_MAX_BYTES it is
-// redone smaller (96, then 64 pixels), then with fewer frames. The final
-// bytes go through media_decode_emote, the exact check every receiving
-// client applies, so an upload is never accepted here and refused there.
-
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/opt.h>
@@ -21,23 +11,19 @@
 #include "media/avatar.h"
 #include "media/emote_internal.h"
 
-// An encode growing past this could never be uploaded: stop it early.
 #define EMOTE_ENCODE_MAX_BYTES (4u * 1024u * 1024u)
 #define EMOTE_ENCODE_IO_BYTES 4096
-// Animations are thinned down to this many frames at most before giving up.
 #define EMOTE_MIN_FRAMES_TRIED 8u
 
 static const uint32_t EMOTE_TRY_SIDES[] = {EMOTE_MAX_SIDE, 96u, 64u};
 #define EMOTE_TRY_SIDE_COUNT (sizeof(EMOTE_TRY_SIDES) / sizeof(EMOTE_TRY_SIDES[0]))
 
-// A growable in-memory file. It must be seekable: the APNG muxer writes a
-// placeholder frame count in its header and seeks back to fix it at the end.
 typedef struct {
-    uint8_t *data;  // malloc'd.
-    size_t len;     // Bytes written (the file size).
-    size_t pos;     // Write position, <= len.
+    uint8_t *data;
+    size_t len;
+    size_t pos;
     size_t cap;
-    bool is_full;  // Passed EMOTE_ENCODE_MAX_BYTES: the encode was abandoned.
+    bool is_full;
 } EncodeBuf;
 
 static void encode_buf_reset(EncodeBuf *buf) {
@@ -53,7 +39,6 @@ static ErrCode encode_buf_write(EncodeBuf *buf, const uint8_t *bytes, size_t len
     }
     size_t end = buf->pos + len;
     if (end > buf->cap) {
-        // Bounded by EMOTE_ENCODE_MAX_BYTES * 2: no overflow.
         size_t cap = (buf->cap > 0) ? buf->cap : 64u * 1024u;
         while (cap < end) {
             cap *= 2u;
@@ -78,7 +63,6 @@ static int encode_write(void *opaque, const uint8_t *bytes, int size) {
     return (encode_buf_write(opaque, bytes, (size_t)size) == ERR_OK) ? size : AVERROR(ENOSPC);
 }
 
-// Seeks within what was written (never past the end: no holes).
 static int64_t encode_seek(void *opaque, int64_t offset, int whence) {
     EncodeBuf *buf = opaque;
     int64_t base = 0;
@@ -107,7 +91,7 @@ static ErrCode encode_open_codec(enum AVCodecID id, const EmoteCells *cells, boo
     ctx->height = (int)cells->cell_h;
     ctx->pix_fmt = AV_PIX_FMT_RGBA;
     ctx->time_base = (AVRational){1, 1000};
-    ctx->compression_level = 9;  // Smallest output: these are tiny pictures.
+    ctx->compression_level = 9;
     if (needs_global_header) {
         ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     }
@@ -119,7 +103,6 @@ static ErrCode encode_open_codec(enum AVCodecID id, const EmoteCells *cells, boo
     return ERR_OK;
 }
 
-// Cell `index` as an RGBA frame shown at `pts_ms` for its delay.
 static AVFrame *encode_make_frame(const EmoteCells *cells, uint32_t index, int64_t pts_ms) {
     AVFrame *frame = av_frame_alloc();
     if (frame == NULL) {
@@ -142,7 +125,6 @@ static AVFrame *encode_make_frame(const EmoteCells *cells, uint32_t index, int64
     return frame;
 }
 
-// A PNG encoder packet is a complete PNG file.
 static ErrCode encode_still(const EmoteCells *cells, EncodeBuf *out) {
     AVCodecContext *ctx = NULL;
     AVFrame *frame = NULL;
@@ -171,7 +153,6 @@ typedef struct {
     AVPacket *pkt;
 } ApngWriter;
 
-// Moves every packet the encoder has ready into the muxer.
 static ErrCode apng_drain(ApngWriter *w) {
     for (;;) {
         int rc = avcodec_receive_packet(w->ctx, w->pkt);
@@ -183,7 +164,7 @@ static ErrCode apng_drain(ApngWriter *w) {
         }
         w->pkt->stream_index = 0;
         av_packet_rescale_ts(w->pkt, w->ctx->time_base, w->oc->streams[0]->time_base);
-        if (av_interleaved_write_frame(w->oc, w->pkt) < 0) {  // Takes the packet.
+        if (av_interleaved_write_frame(w->oc, w->pkt) < 0) {
             return ERR_TOO_LARGE;
         }
     }
@@ -198,13 +179,13 @@ static ErrCode apng_open(ApngWriter *w, const EmoteCells *cells, EncodeBuf *out)
                              : NULL;
     w->pkt = av_packet_alloc();
     if (w->io == NULL) {
-        av_free(io_buf);  // Not owned by an AVIO context yet.
+        av_free(io_buf);
         return ERR_OUT_OF_MEMORY;
     }
     if (w->pkt == NULL) {
-        return ERR_OUT_OF_MEMORY;  // apng_close frees the AVIO buffer.
+        return ERR_OUT_OF_MEMORY;
     }
-    w->oc->pb = w->io;  // Memory only: FFmpeg never opens a file here.
+    w->oc->pb = w->io;
     bool needs_global_header = (w->oc->oformat->flags & AVFMT_GLOBALHEADER) != 0;
     ErrCode err = encode_open_codec(AV_CODEC_ID_APNG, cells, needs_global_header, &w->ctx);
     AVStream *stream = (err == ERR_OK) ? avformat_new_stream(w->oc, NULL) : NULL;
@@ -212,7 +193,6 @@ static ErrCode apng_open(ApngWriter *w, const EmoteCells *cells, EncodeBuf *out)
         return (err != ERR_OK) ? err : ERR_OUT_OF_MEMORY;
     }
     stream->time_base = (AVRational){1, 1000};
-    // Loop forever, and keep the last frame's own delay.
     av_opt_set_int(w->oc->priv_data, "plays", 0, 0);
     av_opt_set_q(w->oc->priv_data, "final_delay", (AVRational){cells->delays_ms[cells->count - 1u], 1000}, 0);
     return (avformat_write_header(w->oc, NULL) >= 0) ? ERR_OK : ERR_UNSUPPORTED_FORMAT;
@@ -225,7 +205,7 @@ static void apng_close(ApngWriter *w) {
         av_freep(&w->io->buffer);
         avio_context_free(&w->io);
     }
-    avformat_free_context(w->oc);  // Custom pb: not closed by FFmpeg.
+    avformat_free_context(w->oc);
     w->oc = NULL;
 }
 
@@ -255,18 +235,16 @@ static ErrCode encode_animated(const EmoteCells *cells, EncodeBuf *out) {
     return err;
 }
 
-// Encodes the cells; *out_fits says whether the result can be uploaded.
 static ErrCode encode_cells(const EmoteCells *cells, EncodeBuf *out, bool *out_fits) {
     encode_buf_reset(out);
     ErrCode err = (cells->count == 1) ? encode_still(cells, out) : encode_animated(cells, out);
     if (out->is_full) {
-        err = ERR_OK;  // Just too big; a smaller try may fit.
+        err = ERR_OK;
     }
     *out_fits = err == ERR_OK && !out->is_full && out->len > 0 && out->len <= EMOTE_MAX_BYTES;
     return err;
 }
 
-// One size: encode, thinning the animation if allowed, until it fits.
 static ErrCode prepare_at_side(ByteSlice source, uint32_t side, bool may_thin, EncodeBuf *out,
                                EmoteReject *out_reject, bool *out_fits) {
     EmoteCells cells = {0};
@@ -283,13 +261,12 @@ static ErrCode prepare_at_side(ByteSlice source, uint32_t side, bool may_thin, E
     return err;
 }
 
-// The same check every receiving client makes, then a bigbuf copy.
 static ErrCode prepare_finish(const EncodeBuf *buf, uint8_t **out_bytes, size_t *out_len) {
     MediaEmote check = {0};
     ErrCode err = media_decode_emote((ByteSlice){buf->data, buf->len}, EMOTE_DISPLAY_PX, &check);
     media_emote_free(&check);
     if (err != ERR_OK) {
-        return ERR_INTEGRITY;  // Our own output refused: a bug, never uploaded.
+        return ERR_INTEGRITY;
     }
     uint8_t *bytes = bigbuf_alloc(buf->len);
     if (bytes == NULL) {
@@ -301,8 +278,6 @@ static ErrCode prepare_finish(const EncodeBuf *buf, uint8_t **out_bytes, size_t 
     return ERR_OK;
 }
 
-// Any RGBA picture as a PNG (avatars, Part 5): the still encoder above, on a
-// one-cell view of the image.
 ErrCode media_encode_png(const MediaImage *image, uint8_t **out_bytes, size_t *out_len) {
     if (image == NULL || image->pixels == NULL || out_bytes == NULL || out_len == NULL || image->width == 0 ||
         image->height == 0 || image->width > MEDIA_MAX_THUMB_SIDE || image->height > MEDIA_MAX_THUMB_SIDE) {
@@ -339,7 +314,7 @@ ErrCode media_prepare_emote(ByteSlice source, uint8_t **out_bytes, size_t *out_l
     bool fits = false;
     ErrCode err = ERR_OK;
     for (size_t i = 0; i < EMOTE_TRY_SIDE_COUNT && err == ERR_OK && !fits; i++) {
-        bool is_last_side = i + 1u == EMOTE_TRY_SIDE_COUNT;  // Fewer frames only as a last resort.
+        bool is_last_side = i + 1u == EMOTE_TRY_SIDE_COUNT;
         err = prepare_at_side(source, EMOTE_TRY_SIDES[i], is_last_side, &buf, out_reject, &fits);
     }
     if (err == ERR_OK && !fits) {

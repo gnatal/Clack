@@ -8,22 +8,6 @@
 #include "core/err.h"
 #include "core/str.h"
 
-// Structured search query parser (Part 18).
-//
-// Supports Slack-style modifiers combined with free text and quoted phrases:
-//   from:@alice       filter by author name (leading '@' optional)
-//   in:#dev           filter by channel name (leading '#' optional)
-//   before:YYYY-MM-DD messages sent strictly before 00:00:00 UTC on date
-//   after:YYYY-MM-DD  messages sent at or after 00:00:00 UTC on date
-//   has:link          body contains http:// or https://
-//   has:file          message carries an attachment
-//   has:reaction      message has at least one active reaction
-//   is:pinned         message is pinned in its channel
-//   "exact phrase"    exact FTS5 phrase match
-//
-// All user text is quoted/escaped into `fts_expr` so no FTS5 operator
-// injection (AND, OR, NOT, NEAR, col:) is possible.
-
 #define SEARCH_QUERY_MAX_LEN      256u
 #define SEARCH_QUERY_NAME_CAP     64u
 #define SEARCH_QUERY_FTS_EXPR_CAP (4u * SEARCH_QUERY_MAX_LEN + 32u)
@@ -56,15 +40,11 @@ typedef struct {
     bool has_text;
     char fts_expr[SEARCH_QUERY_FTS_EXPR_CAP];
     SearchSort sort;
-    int8_t file_kind_filter;  // -1 = any; 0..3 = AttachKind.
+    int8_t file_kind_filter;
 } SearchQuery;
 
-// Parses `raw` into `*out` (zero-initialized first; `file_kind_filter` = -1).
-// Returns ERR_INVALID_ARG when `raw` is empty, invalid UTF-8, > SEARCH_QUERY_MAX_LEN,
-// or produces neither a text term nor a modifier.
 ErrCode search_query_parse(StrSlice raw, SearchQuery *out);
 
-// Converts a validated "YYYY-MM-DD" slice into UTC midnight epoch ms.
 bool search_parse_date_utc_ms(StrSlice ymd, int64_t *out_ms);
 
 #endif

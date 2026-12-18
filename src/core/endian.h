@@ -3,10 +3,6 @@
 
 #include <stdint.h>
 
-// Alignment-safe, endian-explicit byte readers and writers (little-endian).
-// Never casts raw network buffers to multi-byte integer or struct pointers,
-// avoiding undefined behavior on strict-alignment architectures.
-
 static inline uint16_t clack_read_u16_le(const uint8_t *p) {
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8u));
 }

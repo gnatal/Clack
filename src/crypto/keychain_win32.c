@@ -5,22 +5,12 @@
 #include <windows.h>
 #include <wincred.h>
 
-// Windows: generic credentials in the Credential Manager (Part 17). The
-// vault encrypts them with the user's logon secret (DPAPI); other accounts
-// on the machine cannot read them.
-//
-// One credential per (service, account), named "<service>/<account>". It is
-// kept on this machine only (CRED_PERSIST_LOCAL_MACHINE), never roamed with
-// a domain profile, matching the macOS "this device only" item.
-
 #define KEYCHAIN_TARGET_CHARS 512
 
 static bool account_is_valid(StrSlice account) {
     return account.ptr != NULL && account.len > 0 && account.len <= KEYCHAIN_MAX_ACCOUNT_BYTES;
 }
 
-// Builds the UTF-16 target name. Fails on invalid UTF-8 rather than
-// letting Windows substitute characters (two accounts must never collide).
 static bool keychain_target(const char *service, StrSlice account, wchar_t out[KEYCHAIN_TARGET_CHARS]) {
     char utf8[KEYCHAIN_TARGET_CHARS];
     int n = snprintf(utf8, sizeof(utf8), "%s/%.*s", service, (int)account.len, account.ptr);
@@ -52,8 +42,6 @@ ErrCode keychain_save(const char *service, StrSlice account, ByteSlice secret) {
         secret.len > KEYCHAIN_MAX_SECRET_BYTES || !keychain_target(service, account, target)) {
         return ERR_INVALID_ARG;
     }
-    // CredWriteW takes a non-const blob pointer but only reads it; copy into
-    // a local so no const is cast away, and wipe the copy afterwards.
     BYTE blob[KEYCHAIN_MAX_SECRET_BYTES];
     memcpy(blob, secret.ptr, secret.len);
     CREDENTIALW cred;
@@ -63,7 +51,6 @@ ErrCode keychain_save(const char *service, StrSlice account, ByteSlice secret) {
     cred.CredentialBlobSize = (DWORD)secret.len;
     cred.CredentialBlob = blob;
     cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
-    // CredWriteW replaces an existing credential with the same target.
     BOOL ok = CredWriteW(&cred, 0);
     SecureZeroMemory(blob, sizeof(blob));
     return ok ? ERR_OK : ERR_IO;
@@ -87,7 +74,7 @@ ErrCode keychain_load(const char *service, StrSlice account, uint8_t *out, size_
     if (len == 0 || cred->CredentialBlob == NULL) {
         err = ERR_NOT_FOUND;
     } else if (len > out_cap) {
-        err = ERR_BUFFER_TOO_SMALL;  // Never truncated.
+        err = ERR_BUFFER_TOO_SMALL;
     } else {
         memcpy(out, cred->CredentialBlob, len);
         *out_len = len;

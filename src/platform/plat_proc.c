@@ -49,11 +49,9 @@ ErrCode plat_spawn(const char *const argv[], PlatChild *out_child) {
     }
     out_child->pid = 0;
     pid_t pid = 0;
-    // posix_spawnp's argv is `char *const[]` for historical reasons; it
-    // never writes through it.
     char *const *args = (char *const *)argv;
     if (posix_spawnp(&pid, argv[0], NULL, NULL, args, environ) != 0) {
-        return ERR_UNAVAILABLE;  // Helper not installed.
+        return ERR_UNAVAILABLE;
     }
     out_child->pid = (int64_t)pid;
     return ERR_OK;
@@ -64,7 +62,7 @@ bool plat_child_reap(PlatChild *child) {
         return true;
     }
     if (waitpid((pid_t)child->pid, NULL, WNOHANG) != 0) {
-        child->pid = 0;  // Exited, or already reaped elsewhere.
+        child->pid = 0;
         return true;
     }
     return false;
@@ -84,7 +82,6 @@ int plat_child_wait(PlatChild *child) {
 }
 
 void plat_server_process_setup(void) {
-    // A client vanishing mid-write must not kill the server.
     signal(SIGPIPE, SIG_IGN);
     struct rlimit rl = {0};
     if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < 4096u) {

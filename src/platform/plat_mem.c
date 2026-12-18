@@ -17,10 +17,8 @@
 #include <malloc.h>
 #endif
 
-// smaps_rollup is a few hundred bytes; anything larger is not what we expect.
 #define PLAT_MEM_SMAPS_MAX_BYTES 4096u
 
-// Reads the number of kB after a "Key:" label at the start of a line.
 static bool plat_mem_kb_after(const char *text, const char *key, uint64_t *out_kb) {
     size_t key_len = strlen(key);
     const char *line = text;
@@ -54,7 +52,6 @@ bool plat_mem_parse_smaps_rollup(const char *text, uint64_t *out_private_bytes) 
     if (!has_dirty && !has_swap) {
         return false;
     }
-    // Both come from a kernel text file: cap them so the sum cannot wrap.
     const uint64_t cap_kb = UINT64_C(1) << 40;
     if (dirty_kb > cap_kb || swap_kb > cap_kb) {
         return false;
@@ -81,9 +78,6 @@ static bool plat_mem_is_malloc_tag(unsigned int tag) {
     }
 }
 
-// Walks this task's VM regions (what vmmap does) and sums dirty and swapped
-// pages of the malloc regions. Only the benchmark calls it: a few hundred
-// regions, well under a millisecond.
 static bool plat_mem_malloc_dirty(uint64_t *out_bytes) {
     mach_vm_address_t addr = 0;
     uint64_t pages = 0;
@@ -96,7 +90,7 @@ static bool plat_mem_malloc_dirty(uint64_t *out_bytes) {
         kern_return_t kr = mach_vm_region(mach_task_self(), &addr, &size, VM_REGION_EXTENDED_INFO,
                                           (vm_region_info_t)&info, &count, &object);
         if (kr != KERN_SUCCESS) {
-            break;  // KERN_INVALID_ADDRESS: past the last region.
+            break;
         }
         if (plat_mem_is_malloc_tag(info.user_tag)) {
             pages += (uint64_t)info.pages_dirtied + (uint64_t)info.pages_swapped_out;
@@ -125,7 +119,7 @@ static void plat_mem_query_os(PlatMemStats *out) {
         out->has_footprint = true;
     }
     malloc_statistics_t stats = {0};
-    malloc_zone_statistics(NULL, &stats);  // NULL: every zone.
+    malloc_zone_statistics(NULL, &stats);
     out->heap_in_use_bytes = stats.size_in_use;
     out->has_heap = true;
     out->has_heap_dirty = plat_mem_malloc_dirty(&out->heap_dirty_bytes);
@@ -140,8 +134,6 @@ static void plat_mem_query_os(PlatMemStats *out) {
         out->footprint_bytes = counters.PrivateUsage;
         out->has_footprint = true;
     }
-    // The CRT heap walk counts every block in use; it is only run by the
-    // benchmark, never per frame.
     _HEAPINFO info = {0};
     uint64_t in_use = 0;
     int status = _heapwalk(&info);

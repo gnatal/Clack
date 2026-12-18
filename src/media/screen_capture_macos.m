@@ -1,8 +1,3 @@
-// macOS screen & window capture backend (Part 19: ScreenCaptureKit).
-// Uses CGPreflightScreenCaptureAccess / CGRequestScreenCaptureAccess for OS
-// permission consent and ScreenCaptureKit (SCScreenshotManager) to capture
-// display or window frames on macOS 14–27 without deprecated CGDisplayCreateImage.
-
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>

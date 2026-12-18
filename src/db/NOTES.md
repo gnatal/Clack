@@ -1,0 +1,355 @@
+# `src/db/` Notes
+
+Extracted code comments for `src/db/`, anchored by file and nearby symbol.
+
+## `crypt_vfs.c`
+- `#define CRYPT_PAGE        ((sqlite3_int64)DB_CIPHER_PAGE_BYTES)` — Why a VFS shim and not SQLCipher / SEE: neither ships with the platform SQLite we link, and the shim keeps crypto out of db/ (see crypt_vfs.h).
+- `#define CRYPT_PAGE        ((sqlite3_int64)DB_CIPHER_PAGE_BYTES)` — Invariants this file relies on: Pages are DB_CIPHER_PAGE_BYTES and SQLite leaves the reserved tail alone, so sealing a page never changes the bytes SQLite cares about. Reads hand SQLite the reserved tail as zeros. Pages SQLite creates are zero-filled too, so the WAL checksums SQLite computes over a page match what it recomputes after a decrypting read. We advertise SQLITE_IOCAP_POWERSAFE_OVERWRITE: the pager then pads journal headers to 512 bytes and never pads WAL frames, so offsets alone identify page images unambiguously. io_methods version 2: no xFetch, so SQLite never memory-maps the ciphertext and reads every page through crypt_*_read.
+- `#define CRYPT_MEM_MAX     ((sqlite3_int64)512 * 1024 * 1024)` — Heap temp-file cap.
+- `sqlite3_vfs base;` — First member: SQLite hands us &base.
+- `sqlite3_file base;` — First member: SQLite hands us &base.
+- `sqlite3_file *real;` — The underlying VFS's file, stored right after us.
+- `uint8_t page[DB_CIPHER_PAGE_BYTES];` — Decrypted page being patched.
+- `uint8_t sealed[DB_CIPHER_PAGE_BYTES];` — Ciphertext on its way out.
+- `typedef struct {` — Temp databases, temp journals and sort spills: heap only, never on disk.
+- `#define CRYPT_REAL_OFFSET ((sizeof(CryptFile) + 15u) & ~(size_t)15u)` — Where the underlying file lives inside the block SQLite allocates for us.
+- `static bool crypt_is_zero(const uint8_t *bytes, size_t len) {` — Page sealing
+- `static void crypt_aad(CryptKind kind, sqlite3_int64 offset, uint8_t out[CRYPT_AAD_BYTES]) {` — Binds a page to its file and position: a page copied or moved elsewhere fails to open.
+- `static bool crypt_open_page(const CryptFile *file, sqlite3_int64 offset, uint8_t *page) {` — An all-zero page is a hole (file extended, never written): it reads as zeros. Everything we write is ciphertext, which is never all zeros.
+- `static bool crypt_header_is_valid(const uint8_t *page) {` — Page 1 must describe the layout the cipher needs; anything else is a file we did not write (or a configuration bug) and must not be trusted.
+- `static int crypt_main_load(CryptFile *file, sqlite3_int64 page_off, bool *io_is_short) {` — Main database file
+- `static int crypt_main_load(CryptFile *file, sqlite3_int64 page_off, bool *io_is_short) {` — Loads the page at page_off into file->page, decrypted. A page past the end of the file reads as zeros and sets *io_is_short.
+- `return SQLITE_IOERR_READ;` — A torn ciphertext page cannot be opened.
+- `return SQLITE_NOTADB;` — Wrong key or tampered page.
+- `static int crypt_main_write(CryptFile *file, const uint8_t *in, int amount, sqlite3_int64 off...` — SQLite writes whole pages; anything else is patched into the decrypted enclosing page and re-sealed, so no plaintext byte ever reaches the disk.
+- `static int crypt_wal_fix_frame(CryptFile *file, uint8_t *out, sqlite3_int64 offset, sqlite3_i...` — Write-ahead log
+- `static int crypt_wal_fix_frame(CryptFile *file, uint8_t *out, sqlite3_int64 offset, sqlite3_i...` — Decrypts frame `index`'s page data where it overlaps the read [offset, end). `out` already holds the raw bytes of the read.
+- `if (frame_off >= offset) {` — Crash recovery reads whole frames, header included: a torn or stale frame reads as zeros so its checksum fails and SQLite stops replaying there, exactly as with a plaintext WAL.
+- `int rc = file->real->pMethods->xRead(file->real, file->page, (int)CRYPT_PAGE, data_off);` — Partial overlap: decrypt the whole page aside, copy the overlap.
+- `static void crypt_wal_region(sqlite3_int64 at, sqlite3_int64 *out_start, sqlite3_int64 *out_e...` — The WAL region containing byte `at`: the file header, a frame header (both plaintext) or a frame's page data (sealed).
+- `static int crypt_wal_write(CryptFile *file, const uint8_t *in, int amount, sqlite3_int64 offs...` — SQLite writes the WAL header, then whole frames (header + page, as one call or two). Headers pass through; page data must be written whole, since a partial page could not be sealed: any other shape is refused, never guessed.
+- `static int crypt_journal_read(CryptFile *file, uint8_t *out, int amount, sqlite3_int64 offset) {` — Rollback journal: page images are exactly one page; headers, page numbers and checksums are small writes (headers are 512 bytes, see top of file). (Only used before WAL mode is switched on, when a file is created.)
+- `static int crypt_io_close(sqlite3_file *base) {` — io_methods for encrypted files
+- `memset(file->page, 0, sizeof(file->page));` — Last decrypted page.
+- `static int crypt_io_device_characteristics(sqlite3_file *base) {` — Atomic-write capabilities would let the pager skip the journal or batch writes in shapes this shim does not model; POWERSAFE_OVERWRITE keeps journal headers small and WAL frames unpadded (see top of file).
+- `static int crypt_io_shm_map(sqlite3_file *base, int region, int size, int extend, void volati...` — The shared-memory wal-index holds frame numbers and page numbers, never page contents: it is passed through unencrypted.
+- `.iVersion = 2,` — No xFetch/xUnfetch: never mmap ciphertext.
+- `static void mem_wipe(uint8_t *bytes, sqlite3_int64 len) {` — Heap-backed temp files
+- `volatile uint8_t *p = bytes;` — volatile: the wipe must not be optimised out.
+- `static sqlite3_vfs *crypt_real_vfs(sqlite3_vfs *base) {` — VFS methods
+- `return SQLITE_CANTOPEN;` — e.g. super-journals: multi-file commits are unused.
+- `static void *crypt_dl_open(sqlite3_vfs *base, const char *name) {` — Loading extensions through this VFS is never needed.
+- `static void crypt_vfs_fill(CryptVfs *vfs) {` — Public API
+- `snprintf(vfs->name, sizeof(vfs->name), "clack-crypt-%p", (void *)vfs);` — The address is unique among live instances; names are only lookup keys.
+
+## `crypt_vfs.h`
+- `typedef struct CryptVfs CryptVfs;` — An SQLite VFS shim that encrypts every page the client writes to disk (Part 10). Internal to db/: only db.c uses it. Design and threat model: documentation/sender_keys.md ("Local storage at rest").
+- `typedef struct CryptVfs CryptVfs;` — What reaches the disk: main database every 4096-byte page sealed by DbCipher (reserve tail holds nonce + tag); AAD = 'D' || byte offset. -wal 32-byte WAL header and 24-byte frame headers stay plain (salts, page numbers, checksums: SQLite needs them for crash recovery); every frame's page sealed, AAD = 'W' || offset. -journal journal headers and page numbers stay plain; page images sealed, AAD = 'J' || offset. temp files never touch the disk: served from heap memory.
+- `typedef struct CryptVfs CryptVfs;` — The page size is fixed at DB_CIPHER_PAGE_BYTES and the database must reserve DB_CIPHER_RESERVE_BYTES per page (db.c configures both before the first write; page 1 is re-checked on every read).
+- `ErrCode crypt_vfs_create(const DbCipher *cipher, CryptVfs **out_vfs);` — Registers a new VFS with a unique name. `cipher` is copied; cipher->ctx must outlive the returned VFS.
+- `const char *crypt_vfs_name(const CryptVfs *vfs);` — The name to pass to sqlite3_open_v2 or a `file:...?vfs=` URI.
+- `void crypt_vfs_destroy(CryptVfs **vfs);` — Unregisters and frees. Every connection using it must be closed first.
+
+## `db.c`
+- `#define DB_SCHEMA_VERSION 13` — Bump DB_SCHEMA_VERSION and add a migration step when the schema changes; never edit an already-shipped step.
+- `static const char *const DB_SCHEMA_V1 =` — v1 (Part 1): one peer-to-peer history table.
+- `static const char *const DB_SCHEMA_V2 =` — v2 (Part 2): a cache of one hub account. Part 1 history is kept, renamed, rather than deleted. Ids are the hub's ids, so INSERT OR IGNORE on the primary key is what de-duplicates backfilled messages.
+- `static const char *const DB_SCHEMA_V3 =` — v3 (Part 3): messages may carry one attachment (metadata only; the bytes live in the media cache directory under their SHA-256).
+- `static const char *const DB_SCHEMA_V4 =` — v4 (Part 4): custom emotes and the latest state of every reaction (message, user, name) with the hub's sequence number. Removed reactions stay as is_active = 0 rows so an older copy can never resurrect them.
+- `static const char *const DB_SCHEMA_V5 =` — v5 (Part 5): profiles (with the hub's revision, so a stale update never overwrites a newer one), and the hub identity pinned on first contact. session.token is only read now (a pre-v5 token, cleared once claimed).
+- `static const char *const DB_SCHEMA_V6 =` — v6 (protocol v6): direct messages. dm_peer_id is the other person (our own id for notes to self); 0 for a #channel. A DM row has an empty name: the sidebar shows the peer's name, which can change.
+- `static const char *const DB_SCHEMA_V7 =` — v7 (Part 9): E2EE peer public key bundles + TOFU pin state, Argon2id-sealed device identity backup in session, and encrypted DM attachment metadata.
+- `static const char *const DB_SCHEMA_V8 =` — v8 (Part 10): a full-text index over decrypted message bodies, so search never leaves this computer, and the group (Sender Keys) receiver chains. The index is external-content (bodies are not stored twice), kept in step by triggers and rebuilt once here for existing history. Both tables live in the encrypted file: see documentation/sender_keys.md.
+- `static const char *const DB_SCHEMA_V9 =` — v9 (Part 12): threads, edit/delete metadata, persistent per-channel/per-thread drafts, thread follows, and persistent offline compose queue (pending_outbox).
+- `static const char *const DB_SCHEMA_V10 =` — v10 (Part 14A): pinned messages mirrored from the hub (rebuilt on every bootstrap, so the hub stays the source of truth).
+- `static const char *const DB_SCHEMA_V11 =` — v11 (Part 14B): saved items ("Later"), reminders, local previews for scheduled E2EE messages, and personal sync version counter.
+- `static const char *const DB_SCHEMA_V12 =` — v12 (Part 15): per-channel notification settings and the Activity feed (mentions, keyword alerts and replies). Both are local only: the hub never learns who was mentioned or what a person muted.
+- `static const char *const DB_SCHEMA_V13 =` — v13 (Part 20): persist Group DMs (channels.kind = 2) in local encrypted SQLite so they appear immediately on launch without waiting for hub re-announcement.
+- `[DB_STMT_SET_READ_CURSOR] = "UPDATE channels SET last_read_message_id = ?2 WHERE id = ?1;",` — Part 14A: "Mark unread" and cursors synced from our other devices may move the cursor backward, so this one sets it exactly.
+- `[DB_STMT_PAGE_LATEST] = "SELECT * FROM (" DB_PAGE_COLUMNS` — Newest-first subqueries, re-sorted so callers always see ascending ids.
+- `[DB_STMT_SEARCH] =` — Part 10. Search walks the FTS index newest-first and stops at the limit, so a common word costs the same as a rare one.
+- `[DB_STMT_SAVE_SENDER_KEY] =` — A chain only moves forward: an older copy never overwrites a newer one.
+- `[DB_STMT_BUMP_PARENT_REPLY] =` — Part 12: threads, edit/delete, drafts, and offline outbox.
+- `ErrCode db_exec(DbContext *db, const char *sql) {` — Open / migrate
+- `char *message = NULL;` — Only ever called with the compile-time constant strings above.
+- `static ErrCode db_apply_step(DbContext *db, const char *sql) {` — Runs one migration step atomically: all of it or none of it.
+- `ErrCode err = db_exec(db, "PRAGMA journal_mode = WAL;");` — WAL keeps readers and the writer from blocking each other and makes small inserts cheap; NORMAL sync is durable across app crashes.
+- `if (path[0] != ':') {` — The file holds the session token: owner read/write only. SQLite gives the -wal and -shm files the same permissions as the main file.
+- `sqlite3_finalize(ctx->stmts[i]);` — NULL-safe.
+- `crypt_vfs_destroy(&ctx->vfs);` — After the last file using it is closed.
+- `sqlite3_stmt *db_stmt(DbContext *db, DbStmt which) {` — Helpers
+- `bool db_text_is_sane(StrSlice s, size_t max_len, bool allow_empty) {` — Names and bodies from disk must look exactly like what the protocol allows.
+- `int rc = sqlite3_bind_text(stmt, index, text.ptr, (int)text.len, SQLITE_TRANSIENT);` — SQLITE_TRANSIENT: SQLite copies, so callers' buffers may be reused.
+- `ErrCode db_bind_optional_blob(sqlite3_stmt *stmt, int index, bool is_set, const uint8_t *byte...` — A blob of exactly `len` bytes, or NULL when !is_set.
+- `ErrCode db_step_write(DbContext *db, sqlite3_stmt *stmt, ErrCode bind_err, bool *out_changed) {` — Steps a write whose parameters are bound; reports whether a row changed.
+- `static ErrCode db_upsert_named(DbContext *db, DbStmt which, uint64_t id, StrSlice name) {` — Writes
+- `static ErrCode db_bind_attachment(sqlite3_stmt *stmt, int first, const DbMessage *msg) {` — Parameters first..first+10: the 7 attachment columns + 4 E2EE columns, or NULLs.
+- `static bool db_message_is_sane(const DbMessage *msg) {` — A message is text, an attachment, both, or a deletion tombstone.
+- `static bool db_read_avatar_ref(sqlite3_stmt *stmt, int column, AvatarRef *out) {` — Reads
+- `static bool db_read_avatar_ref(sqlite3_stmt *stmt, int column, AvatarRef *out) {` — One rendition at columns (sha, size); false when absent or malformed.
+- `static void db_read_user_profile(sqlite3_stmt *stmt, DbUser *user) {` — Columns 2..9 of LOAD_USERS. Text that fails the profile rules (a tampered file) reads as "no profile", like a missing row.
+- `user->e2ee.user_id = user->id;` — Part 9: columns 10..14 carry peer E2EE identity bundle and TOFU pin.
+- `static bool db_read_attachment(sqlite3_stmt *stmt, int first, Attachment *out) {` — Reads the 7 attachment columns starting at `first`. Returns false when the row has none, or when stored values are out of range (tampered file).
+- `const void *csha = sqlite3_column_blob(stmt, first + 7);` — Part 9: optional encrypted DM attachment columns (first + 7..10).
+- `static bool db_copy_cstr(char *dst, size_t cap, StrSlice src) {` — Session
+- `memset(&s, 0, sizeof(s));` — Do not leave the token on the stack.
+- `err = db_bind_optional_blob(stmt, 5, session->has_hub_identity, session->hub_identity, DB_IDE...` — NULL keeps the pinned identity (COALESCE in the SQL).
+- `static ErrCode db_bind_avatar_ref(sqlite3_stmt *stmt, int index, bool is_set, const AvatarRef...` — Profiles (Part 5)
+- `ErrCode db_delete_emote(DbContext *db, uint64_t emote_id) {` — Emotes and reactions (Part 4)
+
+## `db.h`
+- `#define DB_MAX_NAME_BYTES   32u` — The client's local cache of one hub account (schema: documentation/db_schema.md). Every query is a prepared statement with bound parameters; SQL text is never assembled at runtime.
+- `#define DB_MAX_NAME_BYTES   32u` — Threading: a DbContext must only be used by one thread at a time. In the app it is used by the main thread during startup (directory and unread counts) and then handed to the Store thread for the rest of the run.
+- `#define DB_MAX_NAME_BYTES   32u` — Every row read back is re-validated: the file is outside our control.
+- `#define DB_MAX_NAME_BYTES   32u` — Matches PROTO_MAX_NAME_BYTES.
+- `#define DB_MAX_BODY_BYTES   8192u` — Matches PROTO_MAX_TEXT_BYTES.
+- `#define DB_MAX_SERVER_BYTES 300u` — "host:port".
+- `#define DB_LEGACY_TOKEN_BYTES   32u` — Matches PROTO_LEGACY_TOKEN_BYTES.
+- `#define DB_IDENTITY_BYTES       32u` — Matches AUTH_IDENTITY_PUBLIC_BYTES.
+- `#define DB_E2EE_PK_BYTES        32u` — Matches E2EE_ED25519_PK_BYTES / E2EE_X25519_PK_BYTES.
+- `#define DB_E2EE_SIG_BYTES       64u` — Matches E2EE_SIG_BYTES.
+- `#define DB_E2EE_SEALED_ID_BYTES 154u` — Matches E2EE_SEALED_IDENTITY_BYTES.
+- `#define DB_CIPHER_PAGE_BYTES    4096u` — --- Encryption at rest (Part 10) --- The page transform comes from crypto/ through these callbacks so db/ never depends on crypto/ (CLAUDE.md §2); app.c wires them together. Both run in place over one whole page; `seal` writes its nonce and tag into the last DB_CIPHER_RESERVE_BYTES, `open` verifies and zeroes them. Return false on any failure (wrong key, tampering).
+- `#define DB_CIPHER_RESERVE_BYTES 40u` — Matches PAGE_CIPHER_RESERVE_BYTES.
+- `void *ctx;` — Must outlive every DbContext opened with it.
+- `typedef struct {` — Peer E2EE identity bundle + TOFU pin state persisted per user (Part 9).
+- `uint64_t profile_rev;` — Part 5. Revision 0: no profile received yet. Re-validated when read.
+- `DbPeerIdentity e2ee;` — Part 9: peer E2EE identity & TOFU pin.
+- `typedef struct {` — A user's profile as the hub announced it (PACKET_PROFILE).
+- `uint64_t last_message_id;` — Newest id stored locally (sync watermark).
+- `uint64_t last_reaction_seq;` — Newest reaction change stored (sync watermark).
+- `uint32_t unread_count;` — Messages after last_read_id not written by us.
+- `uint64_t dm_peer_id;` — Direct messages: the other user (0 for a #channel; empty name).
+- `DbChannelKind kind;` — Part 20: NORMAL, DM, or GROUP_DM.
+- `StrSlice author_name;` — From the users table; empty if unknown.
+- `StrSlice body;` — May be empty when has_attachment or is_deleted.
+- `uint64_t parent_id;` — Part 12 (protocol v11): threads, edits, and tombstones.
+- `uint64_t parent_id;` — 0 = top-level; non-zero = thread reply.
+- `bool broadcast_to_channel;` — Thread reply also shown in main channel feed.
+- `uint32_t reply_count;` — Direct replies to this root message.
+- `int64_t last_reply_at_ms;` — Timestamp of newest reply (0 when none).
+- `int64_t edited_at_ms;` — 0 when never edited.
+- `bool is_deleted;` — True = tombstone (body and FTS5 purged).
+- `typedef struct {` — Part 12: persisted composer draft per (channel_id, parent_id).
+- `uint64_t parent_id;` — 0 = channel composer; non-zero = thread composer.
+- `typedef struct {` — Part 12: offline compose queue item persisted in encrypted local SQLite.
+- `uint8_t msg_kind;` — ProtoMsgKind (0=POST, 1=EDIT, 2=DELETE).
+- `typedef enum {` — Which slice of a channel a page query returns.
+- `DB_PAGE_LATEST,` — The newest `limit` messages.
+- `DB_PAGE_BEFORE,` — The `limit` messages just older than anchor_id.
+- `DB_PAGE_AFTER,` — The `limit` messages just newer than anchor_id.
+- `typedef struct {` — The account this file belongs to. A file is bound to one (server, user) pair, because ids are only meaningful on the hub that issued them.
+- `typedef struct {` — Session tokens are NOT here: they live in the OS keychain (Part 5). The only secret left is the random token a pre-v5 hub issued, kept until it has been used once to set the account's first password, then cleared.
+- `uint64_t user_id;` — 0 until the first WELCOME.
+- `uint8_t legacy_token[DB_LEGACY_TOKEN_BYTES];` — SECRET.
+- `bool has_hub_identity;` — The hub's identity key, pinned on first contact (trust on first use).
+- `bool has_e2ee_sealed_identity;` — Part 9: Argon2id + XChaCha20-Poly1305 encrypted device identity blob (never plaintext).
+- `typedef struct {` — A custom emote (Part 4). Names are validated with emote_name_is_valid.
+- `const uint8_t *sha256;` — ATTACH_SHA256_BYTES
+- `typedef struct {` — One reaction name on one message, aggregated over users.
+- `bool is_mine;` — The local user is one of them.
+- `typedef void (*DbUserVisitor)(const DbUser *user, void *userdata);` — Slices are only valid for the duration of the callback.
+- `ErrCode db_open(const char *path, DbContext **out_db);` — Opens (or creates) the database file, applies migrations and restricts the file to the current user (it holds the session token). Plaintext: used by tests and tools; the app uses db_open_encrypted.
+- `ErrCode db_open_encrypted(const char *path, const DbCipher *cipher, DbContext **out_db);` — Part 10: every page of the file, its WAL and its journal is sealed by `cipher`; temp files never touch the disk. A pre-Part-10 plaintext file at `path` is converted first (the original is left untouched on failure). ERR_CRYPTO: the file exists but this key cannot open it.
+- `ErrCode db_delete_files(const char *path);` — Removes the file and its -wal/-shm (a cache whose key is gone is useless; the hub resends history). Missing files are not an error.
+- `ErrCode db_upsert_user(DbContext *db, uint64_t id, StrSlice name);` — --- Writes ---
+- `ErrCode db_upsert_dm(DbContext *db, uint64_t id, uint64_t peer_id);` — A direct-message channel with `peer_id` (our own id for notes to self).
+- `ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_at_ms,` — Duplicate ids are ignored (*out_is_new = false), never stored twice.
+- `ErrCode db_set_last_read(DbContext *db, uint64_t channel_id, uint64_t message_id);` — Only ever moves forward.
+- `ErrCode db_set_profile(DbContext *db, const DbProfile *profile);` — Applied only if newer than the stored revision (and the user row exists).
+- `ErrCode db_set_peer_identity(DbContext *db, const DbPeerIdentity *peer);` — Part 9: stores peer E2EE public bundle and TOFU pin state.
+- `ErrCode db_load_users(DbContext *db, DbUserVisitor visit, void *userdata);` — --- Reads ---
+- `ErrCode db_load_channels(DbContext *db, uint64_t self_user_id, DbChannelVisitor visit, void *...` — self_user_id: messages by this user never count as unread.
+- `ErrCode db_load_page(DbContext *db, uint64_t channel_id, DbPageKind kind, uint64_t anchor_id,` — Visits one page in ascending id order.
+- `ErrCode db_upsert_emote(DbContext *db, const DbEmote *emote);` — --- Emotes and reactions (Part 4) ---
+- `ErrCode db_delete_emote(DbContext *db, uint64_t emote_id);` — Part 21.
+- `ErrCode db_apply_reaction(DbContext *db, uint64_t channel_id, uint64_t message_id, uint64_t u...` — Records one reaction change. A change older than the stored one (lower seq) is ignored, so live and backfilled copies can arrive in any order.
+- `ErrCode db_load_reactions(DbContext *db, uint64_t channel_id, uint64_t first_id, uint64_t las...` — Active reactions on messages first_id..last_id of a channel, grouped by (message, name), messages ascending, names in the order first used.
+- `#define DB_SENDER_CHAIN_BYTES  32u` — --- Group channels and local search (Part 10) ---
+- `#define DB_SENDER_CHAIN_BYTES  32u` — Matches SK_CHAIN_KEY_BYTES.
+- `#define DB_SENDER_KEEP_EPOCHS  32u` — Receiver chains kept per (channel, sender); = hub mailbox depth.
+- `#define DB_SEARCH_MAX_QUERY    256u` — Bytes of user input.
+- `typedef struct {` — One receiver chain of a group sender: the next message key to derive. SECRET: chain_key decrypts that sender's later messages in this epoch.
+- `ErrCode db_delete_channel(DbContext *db, uint64_t channel_id);` — We were removed from (or left) a channel: drops it with its history, reactions, members and group keys.
+- `ErrCode db_delete_member(DbContext *db, uint64_t channel_id, uint64_t user_id);` — Someone else left: drops their membership and their receiver chains there.
+- `ErrCode db_save_sender_key(DbContext *db, const DbSenderKey *key, int64_t installed_at_ms);` — Stores or advances one chain (never moves it backwards), then keeps only the DB_SENDER_KEEP_EPOCHS most recently installed epochs of that sender.
+- `ErrCode db_search_messages(DbContext *db, StrSlice query, uint32_t limit, DbMessageVisitor vi...` — Full-text search over every stored message, newest first; msg->channel_id is set, attachments are not loaded. The query is plain words (each matched as a token, the last also as a prefix): never FTS syntax, never SQL. ERR_INVALID_ARG for an empty, oversized or non-UTF-8 query.
+- `ErrCode db_search_messages_structured(DbContext *db, const SearchQuery *query, uint32_t limit,` — Part 18: structured Power Search with modifiers (from:, in:, before:, after:, has:link, has:file, has:reaction, is:pinned, quoted phrases) and sort order.
+- `ErrCode db_list_files(DbContext *db, const SearchQuery *filter, uint32_t limit,` — Part 18: list shared files across channels, optionally filtered by SearchQuery (from:, in:, file_kind_filter, and/or filename/body FTS text).
+- `ErrCode db_edit_message(DbContext *db, uint64_t message_id, uint64_t author_id, StrSlice new_...` — --- Threads, edit/delete, drafts, and offline outbox (Part 12) --- Updates body & edited_at_ms ONLY if author_id matches and not deleted. Updates the FTS5 index immediately via trigger.
+- `ErrCode db_delete_message(DbContext *db, uint64_t message_id, uint64_t author_id, bool *out_d...` — Replaces message with a deletion tombstone ONLY if author_id matches, purging body & attachment plaintext from both `messages` and `messages_fts`.
+- `ErrCode db_get_message_info(DbContext *db, uint64_t message_id, bool *out_found,` — Looks up a stored message's author_id and parent_id (for client-side edit/delete auth).
+- `ErrCode db_load_thread_replies(DbContext *db, uint64_t channel_id, uint64_t parent_id,` — Loads a root message and its thread replies in ascending id order.
+- `ErrCode db_load_threads(DbContext *db, uint64_t self_user_id, uint32_t limit,` — Loads root messages of threads the user started, replied to, or followed, ordered by latest reply descending.
+- `ErrCode db_save_draft(DbContext *db, uint64_t channel_id, uint64_t parent_id, StrSlice body,` — Saves (or deletes when body.len == 0) a per-channel / per-thread draft.
+- `ErrCode db_outbox_enqueue(DbContext *db, const DbOutboxItem *item, uint64_t *out_id);` — Persists an offline composed message for deterministic FIFO flush on reconnect.
+- `typedef struct {` — --- Pins & read cursors (Part 14A, db_pins.c) ---
+- `ErrCode db_clear_pins(DbContext *db);` — Before a bootstrap re-sends every pin.
+- `ErrCode db_load_pinned_messages(DbContext *db, uint64_t channel_id, uint32_t limit, DbMessage...` — The channel's pinned messages that are stored locally, newest pin first.
+- `ErrCode db_set_read_cursor(DbContext *db, uint64_t channel_id, uint64_t last_read_id);` — Sets the read cursor exactly (it may move backward: "Mark unread").
+- `ErrCode db_count_unread(DbContext *db, uint64_t channel_id, uint64_t last_read_id, uint64_t s...` — Messages after `last_read_id` written by someone other than self.
+- `#define DB_BOOKMARK_PREVIEW_MAX  256u` — --- Part 14B: Bookmarks ("Later"), Reminders, Scheduled Drafts, Personal Sync ---
+- `uint8_t status;` — 0=in_progress, 1=completed, 2=archived
+- `uint8_t state;` — 0=pending, 1=done
+- `#define DB_ACTIVITY_PREVIEW_MAX 200u` — --- Part 15: notification settings and the Activity feed ---
+- `#define DB_MAX_ACTIVITY         200u` — Older entries are trimmed on insert.
+- `#define DB_NOTIFY_LEVEL_MAX     3u` — NotifyLevel (ui/notify_rules.h) is 0..3.
+- `uint8_t notify_level;` — 0..DB_NOTIFY_LEVEL_MAX.
+- `DB_ACTIVITY_MENTION  = 0,` — @name, @group, @here/@channel.
+- `DB_ACTIVITY_REPLY    = 3,` — In a followed thread.
+- `DB_ACTIVITY_REACTION = 4,` — Reaction added to our message (Part 20).
+- `uint8_t kind;` — DbActivityKind.
+- `char preview[DB_ACTIVITY_PREVIEW_MAX + 1];` — UTF-8; decrypted text for E2EE channels.
+- `ErrCode db_add_activity(DbContext *db, const DbActivity *activity);` — Keeps the newest DB_MAX_ACTIVITY entries.
+- `ErrCode db_mark_activity_read(DbContext *db, uint64_t message_id);` — message_id 0 marks everything read.
+- `ErrCode db_load_activity(DbContext *db, uint32_t limit, DbActivityVisitor visit, void *userda...` — Newest first.
+- `ErrCode db_load_session(DbContext *db, DbSession *out_session);` — --- Session --- ERR_NOT_FOUND when the file has no session yet.
+- `ErrCode db_save_session(DbContext *db, const DbSession *session);` — Writes every field: a session saved without its legacy token clears it, and one saved without an identity keeps the pinned one (never unpinned by accident; see db_forget_hub_identity).
+- `ErrCode db_forget_hub_identity(DbContext *db);` — The person chose to trust a hub whose key changed.
+
+## `db_internal.h`
+- **File overview:** Shared by db.c, db_secure.c and db_search.c only; never included outside db/.
+- `DB_STMT_DELETE_EMOTE,` — Part 21: an admin removed it.
+- `DB_STMT_SEARCH,` — Part 10.
+- `DB_STMT_BUMP_PARENT_REPLY,` — Part 12: threads, edit/delete, drafts, and offline outbox.
+- `DB_STMT_SET_READ_CURSOR,` — Part 14A: pins, exact read cursors and unread recounts.
+- `DB_STMT_UPSERT_BOOKMARK,` — Part 14B: bookmarks, reminders, scheduled drafts, personal sync metadata.
+- `DB_STMT_UPSERT_CHANNEL_PREFS,` — Part 15: channel notification settings and the Activity feed.
+- `CryptVfs *vfs;` — Part 10: NULL for a plaintext file. Freed after handle.
+- `extern const char *const DB_SQL[DB_STMT_COUNT];` — SQL text for every statement (db.c), prepared once at open.
+- `ErrCode db_exec(DbContext *db, const char *sql);` — Only ever called with compile-time constant SQL.
+- `sqlite3_stmt *db_stmt(DbContext *db, DbStmt which);` — Reset + cleared bindings, ready to bind.
+
+## `db_notify.c`
+- **File overview:** Part 15 persistence: per-channel notification settings and the Activity feed. Local only, parameterized SQL only.
+- `if (prefs.channel_id != 0 && level >= 0 && level <= (int)DB_NOTIFY_LEVEL_MAX) {` — A corrupt row is skipped, never trusted.
+
+## `db_pins.c`
+- **File overview:** Pinned messages and exact read cursors (Part 14A). Parameterized statements only; rows read back are validated before they are used.
+
+## `db_productivity.c`
+- **File overview:** Part 14B persistence: saved items ("Later"), reminders, local scheduled message previews, and personal sync metadata. Parameterized SQL only.
+
+## `db_search.c`
+- `#define DB_SEARCH_EXPR_CAP (4u * DB_SEARCH_MAX_QUERY + 16u)` — Part 10: group-channel bookkeeping (membership removal, Sender Keys receiver chains) and local full-text search.
+- `#define DB_SEARCH_EXPR_CAP (4u * DB_SEARCH_MAX_QUERY + 16u)` — Worst case per input byte: a one-byte word of `"` becomes `""""` plus a separator; four bytes out per byte in, plus the final `*` and NUL.
+- `static ErrCode db_run_channel_stmt(DbContext *db, DbStmt which, uint64_t channel_id) {` — Membership
+- `static const DbStmt steps[] = {` — Children first; the messages delete also empties the FTS index (trigger).
+- `static bool db_sender_key_is_sane(const DbSenderKey *key) {` — Sender Keys receiver chains
+- `static bool db_read_sender_key(sqlite3_stmt *stmt, DbSenderKey *out) {` — Rows come from a file outside our control: anything malformed is skipped.
+- `static bool db_search_is_space(char c) {` — Search
+- `static bool db_search_append_word(char *out, size_t cap, size_t *at, StrSlice word) {` — Appends `"word"`, doubling any `"` inside (FTS5 string escaping), so user text is only ever a quoted token and never an operator (AND, NEAR, col:).
+- `static ErrCode db_search_build_expr(StrSlice query, char *out, size_t cap) {` — "fast red ca" -> `"fast" "red" "ca"*`: every word must appear (implicit AND), the last as a prefix so results follow the typing.
+- `out[at - 1u] = '*';` — Replaces the trailing separator.
+- `static const char *const SQL_SEARCH_FTS_RELEVANCE =` — Part 18: Structured Power Search (static SQL literals + bound parameters only).
+- `ErrCode db_edit_message(DbContext *db, uint64_t message_id, uint64_t author_id, StrSlice new_...` — Part 12: threads, edit/delete, drafts, and offline outbox
+
+## `db_secure.c`
+- `#define DB_SECURE_TMP_SUFFIX ".enc-tmp"` — Opening the local cache encrypted at rest (Part 10). See crypt_vfs.h for the on-disk format and documentation/sender_keys.md for the threat model.
+- `static bool db_secure_is_plaintext(const char *path) {` — A pre-Part-10 file starts with the plaintext SQLite header; an encrypted one starts with ciphertext. Missing or empty files are neither.
+- `static char *db_secure_make_uri(const char *path, const char *vfs_name) {` — "file:<percent-encoded path>?vfs=<name>". Heap-owned; NULL on failure. Every byte outside a small safe set is escaped, so '?', '#' or '%' in a path can never be read as URI syntax.
+- `static ErrCode db_secure_copy_encrypted(const char *path, const char *uri) {` — Copies the plaintext file into the encrypted format with VACUUM INTO, whose destination is opened through our VFS. SQLite builds the copy with the source's page size and the reserve requested below.
+- `sqlite3_close(src);` — Checkpoints and removes the plaintext -wal.
+- `static ErrCode db_secure_migrate(const char *path, const CryptVfs *vfs) {` — Replaces a legacy plaintext file with an encrypted copy. On failure the original is left untouched. The old plaintext blocks are unlinked, not shredded: SSD wear levelling makes in-place overwrites meaningless.
+- `db_secure_unlink_quietly(tmp);` — VACUUM INTO needs a fresh target.
+- `static ErrCode db_secure_set_layout(DbContext *db) {` — Must run before anything writes page 1: the page size and reserve are fixed when the file is created. On an existing file both are no-ops (and page 1 is checked by the VFS on every read).
+- `err = db_exec(db, "PRAGMA temp_store = MEMORY;");` — Sort spills and temp tables stay in memory (the VFS also serves any temp file from the heap, as a second line of defence).
+- `bool is_wrong_key = sqlite3_errcode(db->handle) == SQLITE_NOTADB;` — The VFS reports an undecryptable page 1 as "not a database".
+- `chmod(path, S_IRUSR | S_IWUSR);` — Defence in depth on top of encryption.
+- `err = db_configure(db);` — First read of page 1: a wrong key fails here.
+
+## `search_query.c`
+- `static int64_t sq_days_from_civil(int y, int m, int d) {` — Howard Hinnant's civil-from-days inverse: days since 1970-01-01.
+- `if (*at + 2u * text.len + 5u >= cap) {` — Worst case: every char is '"' (doubled) + surrounding quotes + optional '*' + space + NUL.
+- `size_t look = i;` — Check if this is the last unquoted token for prefix matching.
+
+## `search_query.h`
+- `#define SEARCH_QUERY_MAX_LEN      256u` — Structured search query parser (Part 18).
+- `#define SEARCH_QUERY_MAX_LEN      256u` — Supports Slack-style modifiers combined with free text and quoted phrases: from:@alice filter by author name (leading '@' optional) in:#dev filter by channel name (leading '#' optional) before:YYYY-MM-DD messages sent strictly before 00:00:00 UTC on date after:YYYY-MM-DD messages sent at or after 00:00:00 UTC on date has:link body contains http:// or https:// has:file message carries an attachment has:reaction message has at least one active reaction is:pinned message is pinned in its channel "exact phrase" exact FTS5 phrase match
+- `#define SEARCH_QUERY_MAX_LEN      256u` — All user text is quoted/escaped into `fts_expr` so no FTS5 operator injection (AND, OR, NOT, NEAR, col:) is possible.
+- `int8_t file_kind_filter;` — -1 = any; 0..3 = AttachKind.
+- `ErrCode search_query_parse(StrSlice raw, SearchQuery *out);` — Parses `raw` into `*out` (zero-initialized first; `file_kind_filter` = -1). Returns ERR_INVALID_ARG when `raw` is empty, invalid UTF-8, > SEARCH_QUERY_MAX_LEN, or produces neither a text term nor a modifier.
+- `bool search_parse_date_utc_ms(StrSlice ymd, int64_t *out_ms);` — Converts a validated "YYYY-MM-DD" slice into UTC midnight epoch ms.
+
+## `store.c`
+- `#define STORE_MAX_PAGE_REACTIONS 20000u` — Reaction rows per page: every message at the per-message cap (20) would be 20000; the hub enforces 20, so this only bounds a corrupted database.
+- `STORE_CMD_DELETE_EMOTE,` — Part 21: data.emote.id only.
+- `STORE_CMD_EDIT_MESSAGE,` — Part 12.
+- `STORE_CMD_MODERATE_MESSAGE,` — Part 21: an admin removed it (data.delete_msg.message_id).
+- `STORE_CMD_SET_PIN,` — Part 14A.
+- `STORE_CMD_UPSERT_BOOKMARK,` — Part 14B.
+- `STORE_CMD_SET_CHANNEL_PREFS,` — Part 15.
+- `} named;` — UPSERT_USER and UPSERT_CHANNEL.
+- `} member;` — ADD_MEMBER, UPSERT_DM (user_id = the peer), DELETE_*.
+- `char *body;` — Slab-backed (preferred) or heap copy.
+- `char *body;` — Owned (malloc).
+- `char *body;` — Owned (malloc), NULL when empty.
+- `char *body;` — Owned (malloc).
+- `DbSession *session;` — Owned; holds a secret, wiped on release.
+- `StorePage *page;` — Owned; filled in by the store thread.
+- `DbProfile *profile;` — Owned (large: kept out of the queue slots).
+- `DbPeerIdentity *peer;` — Owned.
+- `DbSenderKey key;` — SECRET: wiped on release.
+- `DbBookmark *bookmark;` — Owned (malloc).
+- `DbReminder *reminder;` — Owned (malloc).
+- `DbScheduledDraft *draft;` — Owned (malloc).
+- `uint64_t id;` — Also holds personal_sync version.
+- `DbActivity *activity;` — Owned (malloc).
+- `Queue *results;` — StorePage * items.
+- `SlabRing *text_slab;` — Zero-malloc ring slab for queued message bodies.
+- `void store_page_free(StorePage **page) {` — Pages
+- `static bool store_page_append(StorePage *page, StrSlice s, uint32_t *out_offset) {` — Appends bytes to the page's text block, doubling it as needed.
+- `static void store_load_page_reactions(Store *store, StorePage *page) {` — Reactions for the messages the page holds (or the requested range).
+- `static void store_load_pin_or_cursor(Store *store, StorePage *page) {` — Part 14A: pinned messages, or an exact cursor write plus a recount.
+- `static void store_deliver_page(Store *store, StorePage *page) {` — Hands a page to the UI. Waits (in slices) while the result queue is full, giving up only on shutdown so no request is silently lost.
+- `static void store_command_release(StoreCommand *cmd) {` — Command execution (store thread)
+- `static ErrCode store_apply_moderation(Store *store, uint64_t message_id) {` — Part 21: the hub removed a message (moderation). Our copy is blanked like an author's delete; the author id comes from our own row.
+- `cmd->data.page.page = NULL;` — Ownership moved to the UI.
+- `static void store_write_batch(Store *store, StoreCommand *first) {` — Runs `first` plus whatever else is already queued in one transaction.
+- `for (;;) {` — Keep going after should_stop until the queue is empty: nothing the UI accepted may be lost on a clean shutdown.
+- `ErrCode store_start(DbContext **db, StoreWakeFn wake_fn, void *wake_userdata, Store **out_sto...` — Lifecycle
+- `static ErrCode store_push(Store *store, StoreCommand *cmd) {` — Requests (UI thread)
+- `memset(&cmd, 0, sizeof(cmd));` — The queue holds its own copy.
+
+## `store.h`
+- `typedef struct Store Store;` — Background thread that owns a DbContext so the UI thread never blocks on disk I/O. Writes are batched into one transaction per burst. Reads (message pages for the virtualized feed) run on the same thread, in queue order, so a page always reflects every write queued before it.
+- `typedef struct Store Store;` — All store_* request functions are non-blocking and copy their inputs.
+- `typedef void (*StoreWakeFn)(void *userdata);` — Called from the store thread when a page result is ready. Thread-safe and cheap (e.g. push an SDL event). May be NULL.
+- `uint64_t channel_id;` — Search & Threads results span channels (Parts 10, 12).
+- `uint32_t author_offset;` — Into StorePage.text.
+- `uint64_t parent_id;` — Part 12: threads, edit/delete metadata.
+- `typedef struct {` — Aggregated reactions on one message of a page (Part 4).
+- `typedef struct {` — One page of messages, ascending by id, with the reactions on them. Heap-owned; free with store_page_free.
+- `typedef struct {` — A "reactions only" page (store_request_reactions) carries no messages: it refreshes the reactions of messages first_id..last_id after a change, so the database stays the single source of truth for counts.
+- `typedef struct {` — A search page (store_request_search, Part 10) holds full-text matches across all channels, newest first, without attachments or reactions.
+- `bool is_thread;` — Part 12: replies to `parent_id` in `channel_id`.
+- `bool is_threads_list;` — Part 12: Threads sidebar view across all channels.
+- `bool is_pins;` — Part 14A: the channel's pinned messages (newest pin first), or the answer to store_set_read_cursor (no rows: unread_count only).
+- `bool is_files_list;` — Part 18: Files Browser list across channels.
+- `int8_t file_kind_filter;` — -1 = any; 0..3 = AttachKind.
+- `char query[DB_SEARCH_MAX_QUERY + 1];` — Search pages: what was asked.
+- `uint64_t first_id;` — Reactions-only pages: the id range covered.
+- `char *text;` — All author names and bodies, back to back.
+- `StoreReactionRow *reactions;` — Ascending by message id.
+- `ErrCode store_start(DbContext **db, StoreWakeFn wake_fn, void *wake_userdata, Store **out_sto...` — Takes ownership of *db (set to NULL on success).
+- `void store_stop(Store **store);` — Writes everything still queued, closes the database and joins the thread.
+- `ErrCode store_set_profile(Store *store, const DbProfile *profile);` — Part 5.
+- `ErrCode store_set_peer_identity(Store *store, const DbPeerIdentity *peer);` — Part 9: peer E2EE identity & TOFU pin persistence.
+- `ErrCode store_request_page(Store *store, uint32_t request_id, uint64_t channel_id, DbPageKind...` — self_user_id marks reactions as "mine" in the result.
+- `ErrCode store_delete_channel(Store *store, uint64_t channel_id);` — --- Group channels and search (Part 10) ---
+- `ErrCode store_save_sender_key(Store *store, const DbSenderKey *key);` — The key is copied into the queue and wiped once written.
+- `ErrCode store_request_search(Store *store, uint32_t request_id, StrSlice query, uint32_t limit);` — Delivered through store_poll_page as a page with is_search set.
+- `ErrCode store_request_search_ex(Store *store, uint32_t request_id, StrSlice query,` — Part 18: structured Power Search with sort order & optional files-only filter.
+- `ErrCode store_request_files(Store *store, uint32_t request_id, StrSlice filter_query,` — Part 18: list shared files across channels (delivered with is_files_list set).
+- `ErrCode store_edit_message(Store *store, uint64_t message_id, uint64_t author_id, StrSlice ne...` — --- Threads, edit/delete, drafts, and offline outbox (Part 12) ---
+- `ErrCode store_upsert_emote(Store *store, const DbEmote *emote);` — --- Emotes and reactions (Part 4) ---
+- `ErrCode store_moderate_message(Store *store, uint64_t message_id);` — Part 21: blanks a message an admin removed (whoever wrote it).
+- `ErrCode store_moderate_message(Store *store, uint64_t message_id);` — Part 21: an admin removed it.
+- `ErrCode store_set_pin(Store *store, const DbPin *pin, bool is_pinned);` — --- Pins and read cursors (Part 14A) ---
+- `ErrCode store_request_pins(Store *store, uint32_t request_id, uint64_t channel_id, uint32_t l...` — Delivered as a page with is_pins set.
+- `ErrCode store_set_read_cursor(Store *store, uint32_t request_id, uint64_t channel_id, uint64_...` — Sets the cursor exactly, then delivers a page with is_read_cursor set and the channel's recounted unread_count.
+- `ErrCode store_upsert_bookmark(Store *store, const DbBookmark *bookmark);` — --- Bookmarks, reminders, scheduled drafts, personal sync (Part 14B) ---
+- `ErrCode store_set_channel_prefs(Store *store, const DbChannelPrefs *prefs);` — --- Notification settings and the Activity feed (Part 15) ---
+- `ErrCode store_mark_activity_read(Store *store, uint64_t message_id);` — message_id 0 marks everything read.
+- `bool store_poll_page(Store *store, StorePage **out_page);` — UI thread: returns false when no page is ready. The caller owns *out_page.
+

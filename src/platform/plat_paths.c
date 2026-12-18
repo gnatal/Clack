@@ -42,8 +42,6 @@ static bool plat_is_absolute(PlatOs os, const char *path) {
     return path[0] == '/';
 }
 
-// A relative app name made of plain components: no "..", no "." and no
-// separators at either end, so it can never climb out of the base.
 static bool plat_app_is_valid(const char *app) {
     size_t len = strlen(app);
     if (len == 0 || app[0] == '/' || app[0] == '\\' || app[len - 1] == '/' || strchr(app, ':') != NULL ||
@@ -66,7 +64,6 @@ static bool plat_app_is_valid(const char *app) {
     return true;
 }
 
-// Picks the base directory and the suffix appended to it.
 static bool plat_pick_base(PlatOs os, PlatDirKind kind, const PlatEnv *env, const char **base, const char **suffix) {
     *suffix = "";
     switch (os) {
@@ -104,7 +101,7 @@ ErrCode plat_resolve_dir(PlatOs os, PlatDirKind kind, const PlatEnv *env, const 
     char sep = (os == PLAT_OS_WINDOWS) ? '\\' : '/';
     size_t base_len = strlen(base);
     while (base_len > 1 && (base[base_len - 1] == '/' || base[base_len - 1] == '\\')) {
-        base_len--;  // "/home/me/" and "/home/me" give the same answer.
+        base_len--;
     }
     if (base_len > (size_t)INT32_MAX) {
         return ERR_BUFFER_TOO_SMALL;
@@ -129,8 +126,6 @@ ErrCode plat_make_dirs(const char *dir) {
         return ERR_INVALID_ARG;
     }
     memcpy(path, dir, len + 1u);
-    // A UNC path (\\server\share\..., e.g. a redirected %APPDATA%) starts
-    // creating after the share: "\\server" is not a directory.
     size_t first = 1;
     if (len > 2 && path[0] == '\\' && path[1] == '\\') {
         size_t seps = 0;
@@ -141,11 +136,11 @@ ErrCode plat_make_dirs(const char *dir) {
     for (size_t i = first; i < len; i++) {
         bool is_sep = path[i] == '/' || path[i] == '\\';
         if (!is_sep || path[i - 1] == ':') {
-            continue;  // "C:\" is a drive root, not a directory to create.
+            continue;
         }
         char saved = path[i];
         path[i] = '\0';
-        bool is_dir = plat_mkdir_private(path) == 0 || plat_path_exists(path);  // EEXIST is fine.
+        bool is_dir = plat_mkdir_private(path) == 0 || plat_path_exists(path);
         path[i] = saved;
         if (!is_dir) {
             return ERR_IO;

@@ -41,7 +41,7 @@ static bool json_is_hex(char c) {
 }
 
 static ErrCode json_parse_string(JsonParser *p) {
-    p->pos++;  // Opening quote.
+    p->pos++;
     uint32_t index = 0;
     ErrCode err = json_new_token(p, JSON_STRING, p->pos, &index);
     while (err == ERR_OK && p->pos < p->len) {
@@ -53,7 +53,7 @@ static ErrCode json_parse_string(JsonParser *p) {
             return ERR_OK;
         }
         if (c < 0x20u) {
-            return ERR_MALFORMED_PACKET;  // Raw control characters are not JSON.
+            return ERR_MALFORMED_PACKET;
         }
         if (c == '\\') {
             if (p->pos + 1u >= p->len) {
@@ -145,7 +145,6 @@ static ErrCode json_parse_literal(JsonParser *p, const char *word, JsonType type
 
 static ErrCode json_parse_value(JsonParser *p, uint32_t depth);
 
-// Same key text (still escaped) seen before among the object's members?
 static bool json_key_is_duplicate(const JsonParser *p, uint32_t object, uint32_t key) {
     uint32_t at = object + 1u;
     const JsonToken *k = &p->tokens[key];
@@ -155,7 +154,7 @@ static bool json_key_is_duplicate(const JsonParser *p, uint32_t object, uint32_t
             memcmp(p->text + other->start, p->text + k->start, k->end - k->start) == 0) {
             return true;
         }
-        at = p->tokens[at + 1u].next;  // Skip the member's value subtree.
+        at = p->tokens[at + 1u].next;
     }
     return false;
 }
@@ -241,7 +240,7 @@ ErrCode json_parse(const char *text, size_t len, JsonToken *tokens, size_t cap, 
     ErrCode err = json_parse_value(&p, 0);
     json_skip_ws(&p);
     if (err == ERR_OK && p.pos != len) {
-        err = ERR_MALFORMED_PACKET;  // Trailing garbage.
+        err = ERR_MALFORMED_PACKET;
     }
     if (err == ERR_OK) {
         *out_count = p.count;
@@ -284,7 +283,7 @@ static uint32_t json_hex4(const char *s) {
         } else if (c >= 'a' && c <= 'f') {
             d = (uint32_t)(c - 'a' + 10);
         } else {
-            d = (uint32_t)(c - 'A' + 10);  // json_parse_string checked it is hex.
+            d = (uint32_t)(c - 'A' + 10);
         }
         v = (v << 4u) | d;
     }
@@ -314,12 +313,11 @@ static size_t json_put_utf8(uint32_t cp, char out[4]) {
     return 4;
 }
 
-// One \u escape (with its surrogate pair) at s[i] ('\\'); advances *i.
 static ErrCode json_decode_u(const char *s, size_t end, size_t *i, uint32_t *out_cp) {
     uint32_t cp = json_hex4(s + *i + 2u);
     *i += 6u;
     if (cp >= 0xDC00u && cp <= 0xDFFFu) {
-        return ERR_INVALID_UTF8;  // A lone low surrogate.
+        return ERR_INVALID_UTF8;
     }
     if (cp >= 0xD800u && cp <= 0xDBFFu) {
         if (*i + 6u > end || s[*i] != '\\' || s[*i + 1u] != 'u') {
@@ -333,7 +331,7 @@ static ErrCode json_decode_u(const char *s, size_t end, size_t *i, uint32_t *out
         cp = 0x10000u + ((cp - 0xD800u) << 10) + (lo - 0xDC00u);
     }
     *out_cp = cp;
-    return (cp == 0) ? ERR_INVALID_UTF8 : ERR_OK;  // No embedded NULs.
+    return (cp == 0) ? ERR_INVALID_UTF8 : ERR_OK;
 }
 
 static char json_simple_escape(char e) {
@@ -343,7 +341,7 @@ static char json_simple_escape(char e) {
     case 'n': return '\n';
     case 'r': return '\r';
     case 't': return '\t';
-    default:  return e;  // '"', '\\', '/'
+    default:  return e;
     }
 }
 
@@ -387,7 +385,6 @@ bool json_string_equals(const char *text, const JsonToken *token, const char *li
         return false;
     }
     size_t n = strlen(literal);
-    // Keys we look up never need escapes; an escaped key simply does not match.
     return token->end - token->start == n && memcmp(text + token->start, literal, n) == 0;
 }
 
@@ -402,7 +399,7 @@ ErrCode json_int64(const char *text, const JsonToken *token, int64_t *out) {
     for (; i < token->end; i++) {
         char c = text[i];
         if (c < '0' || c > '9') {
-            return ERR_MALFORMED_PACKET;  // A fraction or exponent.
+            return ERR_MALFORMED_PACKET;
         }
         uint64_t d = (uint64_t)(c - '0');
         if (v > (UINT64_MAX - d) / 10u) {
@@ -411,7 +408,7 @@ ErrCode json_int64(const char *text, const JsonToken *token, int64_t *out) {
         v = v * 10u + d;
     }
     if (v > (uint64_t)INT64_MAX) {
-        return ERR_TOO_LARGE;  // INT64_MIN itself is refused too; no claim needs it.
+        return ERR_TOO_LARGE;
     }
     *out = is_negative ? -(int64_t)v : (int64_t)v;
     return ERR_OK;

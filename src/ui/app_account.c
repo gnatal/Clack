@@ -1,8 +1,3 @@
-// Part 15: presence (away / do not disturb, automatic idle), @groups, and
-// the routing of v14 account events. Account security (password, 2FA, key
-// backup, device linking) lives in app_security.c; notifications and the
-// Activity feed in app_notify.c.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,10 +7,6 @@
 #include "ui/app.h"
 #include "ui/app_internal.h"
 #include "ui/os_notify.h"
-
-// ===========================================================================
-// Lifetime
-// ===========================================================================
 
 ErrCode app_account_init(AppState *state) {
     memset(&state->notify, 0, sizeof(state->notify));
@@ -55,10 +46,6 @@ void app_account_shutdown(AppState *state) {
     app_sec_shutdown(state);
 }
 
-// ===========================================================================
-// Presence
-// ===========================================================================
-
 ProtoPresence app_presence_effective(const AppState *state) {
     if (state->notify.chosen == PROTO_PRESENCE_ONLINE && state->notify.is_idle) {
         return PROTO_PRESENCE_AWAY;
@@ -80,7 +67,7 @@ static void app_presence_sync(AppState *state) {
 
 void app_presence_set(AppState *state, ProtoPresence presence) {
     if (presence == PROTO_PRESENCE_OFFLINE) {
-        return;  // Only the hub says OFFLINE.
+        return;
     }
     state->notify.chosen = presence;
     state->notify.is_idle = false;
@@ -98,8 +85,6 @@ void app_presence_note_input(AppState *state) {
     }
 }
 
-// The system's idle clock is better than ours where the OS offers one: a
-// person typing in another app is not away.
 static int64_t app_presence_idle_for_ms(const AppState *state, int64_t now_ms) {
     int64_t ours = now_ms - state->notify.last_input_ms;
     int64_t system = os_notify_system_idle_ms();
@@ -128,15 +113,11 @@ void app_account_tick(AppState *state, int64_t now_ms) {
             app_presence_sync(state);
             state->needs_redraw = true;
         } else {
-            state->notify.last_input_ms = now_ms - idle_for;  // Busy elsewhere: check again later.
+            state->notify.last_input_ms = now_ms - idle_for;
         }
     }
     app_sec_tick(state, now_ms);
 }
-
-// ===========================================================================
-// @groups
-// ===========================================================================
 
 const AppUserGroup *app_group_by_name(const AppState *state, StrSlice name) {
     for (size_t i = 0; i < state->notify.group_count; i++) {
@@ -150,7 +131,7 @@ const AppUserGroup *app_group_by_name(const AppState *state, StrSlice name) {
 bool app_group_has_member(const AppUserGroup *group, uint64_t user_id) {
     size_t lo = 0;
     size_t hi = group->member_count;
-    while (lo < hi) {  // member_ids is ascending (the hub sends it so).
+    while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2u;
         if (group->member_ids[mid] == user_id) {
             return true;
@@ -203,13 +184,12 @@ static void app_on_user_group(AppState *state, NetEvent *evt) {
     group->id = evt->data.user_group.group_id;
     group->creator_id = evt->data.user_group.creator_id;
     snprintf(group->name, sizeof(group->name), "%s", evt->data.user_group.name);
-    group->member_ids = evt->data.user_group.member_ids;  // Ownership moves here.
+    group->member_ids = evt->data.user_group.member_ids;
     group->member_count = evt->data.user_group.member_count;
     evt->data.user_group.member_ids = NULL;
     evt->data.user_group.member_count = 0;
 }
 
-// "ana, bo, @cy" -> ascending, de-duplicated ids of known users.
 bool app_group_parse_members(const AppState *state, StrSlice csv, uint64_t *out, size_t cap,
                                     size_t *out_count, char *bad, size_t bad_cap) {
     size_t count = 0;
@@ -246,7 +226,6 @@ bool app_group_parse_members(const AppState *state, StrSlice csv, uint64_t *out,
     return true;
 }
 
-// Creates (group_id 0) or replaces a group. The hub answers with USER_GROUP.
 bool app_group_save(AppState *state, uint64_t group_id, StrSlice name, StrSlice members_csv, char *error,
                     size_t error_cap) {
     static uint64_t ids[PROTO_MAX_GROUP_MEMBERS];
@@ -273,21 +252,15 @@ void app_group_delete(AppState *state, uint64_t group_id) {
     }
 }
 
-// ===========================================================================
-// Connection lifecycle and events
-// ===========================================================================
-
 void app_account_on_welcome(AppState *state, const NetEvent *evt) {
     state->sec.account_flags = evt->data.welcome.account_flags;
-    // Another device already published this account's identity: do not
-    // replace it until we know whether ours is the same one.
     state->sec.is_identity_deferred = (state->sec.account_flags & PROTO_ACCOUNT_HAS_IDENTITY) != 0;
     state->sec.is_totp_retry = false;
     if (state->auth_mode == AUTH_MODE_TOTP) {
         state->auth_mode = AUTH_MODE_SIGN_IN;
     }
-    app_groups_clear(state);  // The bootstrap sends every group again.
-    state->notify.sent = PROTO_PRESENCE_ONLINE;  // The hub counts a new connection as online.
+    app_groups_clear(state);
+    state->notify.sent = PROTO_PRESENCE_ONLINE;
     app_presence_sync(state);
 }
 

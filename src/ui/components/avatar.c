@@ -19,7 +19,6 @@ void *avatar_texture(const AppState *state, const DirUser *user, bool is_large) 
     return (entry != NULL && entry->state == AVATAR_STATE_READY) ? entry->texture : NULL;
 }
 
-// The @name is validated ASCII, so its first byte is a whole character.
 static StrSlice avatar_initial(const DirUser *user, Arena *frame) {
     char c = (user != NULL && user->name[0] != '\0') ? user->name[0] : '?';
     if (c >= 'a' && c <= 'z') {
@@ -37,7 +36,7 @@ void avatar_view(const AppState *state, const DirUser *user, float size, bool is
         },
     };
     if (texture != NULL) {
-        box.image.imageData = texture;  // Already circle-masked (alpha).
+        box.image.imageData = texture;
     } else {
         uint64_t id = (user != NULL) ? user->id : 0u;
         box.backgroundColor = AVATAR_COLORS[id % AVATAR_COLOR_COUNT];

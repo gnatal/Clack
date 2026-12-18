@@ -22,7 +22,6 @@ bool attachment_name_is_valid(StrSlice name) {
             return false;
         }
     }
-    // "." and ".." are never useful as display names and look like paths.
     bool is_dots = (name.len == 1 && name.ptr[0] == '.') ||
                    (name.len == 2 && name.ptr[0] == '.' && name.ptr[1] == '.');
     return !is_dots;
@@ -55,7 +54,6 @@ bool attachment_set_name(Attachment *att, StrSlice name) {
     return true;
 }
 
-// The bytes after the last separator.
 static StrSlice attach_last_component(StrSlice path) {
     size_t start = 0;
     for (size_t i = 0; i < path.len; i++) {
@@ -71,7 +69,6 @@ void attachment_set_name_from_path(Attachment *att, StrSlice path) {
         return;
     }
     StrSlice base = (path.ptr != NULL) ? attach_last_component(path) : str_make("", 0);
-    // Invalid UTF-8 cannot be repaired safely; fall back to a generic name.
     size_t len = 0;
     if (base.len > 0 && utf8_is_valid(base.ptr, base.len)) {
         len = utf8_floor_boundary(base.ptr, base.len, ATTACH_MAX_NAME_BYTES);
@@ -103,6 +100,5 @@ void attachment_hex(const uint8_t sha256[ATTACH_SHA256_BYTES], char out[ATTACH_H
 }
 
 bool attachment_sha_equal(const uint8_t a[ATTACH_SHA256_BYTES], const uint8_t b[ATTACH_SHA256_BYTES]) {
-    // Digests are public identifiers, not secrets: memcmp is fine here.
     return memcmp(a, b, ATTACH_SHA256_BYTES) == 0;
 }

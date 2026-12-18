@@ -7,8 +7,7 @@
 #include "core/endian.h"
 
 #define SK_DIST_VERSION        1u
-#define SK_DIST_MAX_SEALED     512u  // PROTO_MAX_SENDER_KEY_BYTES
-// Distinct from the DM envelope versions (1, 2) so the two can never be confused.
+#define SK_DIST_MAX_SEALED     512u
 #define SK_ENVELOPE_VERSION    0x10u
 #define SK_ENVELOPE_VERSION_V2 0x11u
 
@@ -24,24 +23,16 @@ _Static_assert(sizeof(SK_AAD_DOMAIN) - 1u + 40u == SK_AAD_BYTES, "group aad size
 _Static_assert(sizeof(SK_AAD_V2_DOMAIN) - 1u + 49u == SK_AAD_V2_BYTES, "group aad v2 size");
 _Static_assert(SK_DIST_SEALED_BYTES <= 512u, "sealed sender key fits PROTO_MAX_SENDER_KEY_BYTES");
 
-// Envelope field offsets (v1 & shared prefix).
 #define SK_OFF_EPOCH        2u
 #define SK_OFF_ITERATION    6u
 #define SK_OFF_MSG_ID       10u
 #define SK_OFF_TS           18u
 #define SK_OFF_NONCE        26u
 #define SK_OFF_SIG          (SK_OFF_NONCE + E2EE_NONCE_BYTES)
-// Envelope v2 additional offsets.
 #define SK_V2_OFF_TARGET    26u
 #define SK_V2_OFF_NONCE     34u
 #define SK_V2_OFF_SIG       (SK_V2_OFF_NONCE + E2EE_NONCE_BYTES)
 
-// ===========================================================================
-// Chains
-// ===========================================================================
-
-// BLAKE2b keyed with the chain key is a PRF: distinct constant inputs give
-// independent outputs (the Signal "KDF_CK" construction, BLAKE2b for HMAC).
 static void sk_kdf(const uint8_t chain_key[SK_CHAIN_KEY_BYTES], const uint8_t *domain, size_t domain_len,
                    uint8_t out[32]) {
     crypto_generichash(out, 32u, domain, domain_len, chain_key, SK_CHAIN_KEY_BYTES);
@@ -123,7 +114,6 @@ uint32_t sk_receiver_skipped_count(const SkReceiver *rx) {
     return count;
 }
 
-// Caches a skipped key, evicting (and wiping) the oldest when the window is full.
 static void sk_skipped_store(SkReceiver *rx, uint32_t iteration, const uint8_t key[E2EE_KEY_BYTES],
                              int64_t now_ms) {
     SkSkippedKey *slot = &rx->skipped[rx->skipped_cursor];
@@ -141,11 +131,11 @@ static ErrCode sk_skipped_take(SkReceiver *rx, uint32_t iteration, int64_t now_m
         SkSkippedKey *slot = &rx->skipped[i];
         if (slot->is_used && slot->iteration == iteration && slot->expires_at_ms > now_ms) {
             memcpy(out_key, slot->message_key, E2EE_KEY_BYTES);
-            sk_skipped_clear(slot);  // One use only: a replay finds nothing.
+            sk_skipped_clear(slot);
             return ERR_OK;
         }
     }
-    return ERR_CRYPTO;  // Already used, evicted, expired, or never ours.
+    return ERR_CRYPTO;
 }
 
 ErrCode sk_receiver_message_key(SkReceiver *rx, uint32_t iteration, int64_t now_ms,
@@ -174,12 +164,6 @@ ErrCode sk_receiver_message_key(SkReceiver *rx, uint32_t iteration, int64_t now_
     return sk_chain_next_key(&rx->chain, out_message_key, NULL);
 }
 
-// ===========================================================================
-// Distribution (pairwise sealed Sender Keys)
-// ===========================================================================
-
-// The pairwise DM key for this channel (Part 9 derivation), then a
-// domain-separated subkey so it can never decrypt (or be confused with) DMs.
 static ErrCode sk_dist_key(const E2eeIdentity *self, uint64_t self_user_id, const E2eePublicBundle *peer,
                            uint64_t peer_user_id, uint64_t channel_id, uint8_t out_key[E2EE_KEY_BYTES]) {
     uint8_t pair_key[E2EE_KEY_BYTES];
@@ -203,8 +187,6 @@ static uint64_t sk_random_nonzero_u64(void) {
 ErrCode sk_dist_seal(const E2eeIdentity *self, uint64_t self_user_id, const E2eePublicBundle *recipient,
                      uint64_t recipient_user_id, uint64_t channel_id, const SkChain *chain,
                      uint8_t *out, size_t out_cap, size_t *out_len) {
-    // recipient_user_id may be our own id (Part 15): the epoch is sealed to our
-    // own identity so our other devices, which share it, can read our posts.
     if (self == NULL || recipient == NULL || chain == NULL || out == NULL || out_len == NULL ||
         chain->epoch == 0) {
         return ERR_INVALID_ARG;
@@ -222,8 +204,6 @@ ErrCode sk_dist_seal(const E2eeIdentity *self, uint64_t self_user_id, const E2ee
     clack_write_u32_le(plain + 1u, chain->epoch);
     clack_write_u32_le(plain + 5u, chain->iteration);
     memcpy(plain + 9u, chain->chain_key, SK_CHAIN_KEY_BYTES);
-    // The DM envelope binds channel_id and sender_id in AAD and signs with
-    // our identity; the random message id only keeps envelopes distinct.
     err = e2ee_dm_seal(self, key, channel_id, self_user_id, sk_random_nonzero_u64(), 0,
                        bytes_make(plain, sizeof(plain)), out, out_cap, out_len);
     sodium_memzero(plain, sizeof(plain));
@@ -234,7 +214,6 @@ ErrCode sk_dist_seal(const E2eeIdentity *self, uint64_t self_user_id, const E2ee
 ErrCode sk_dist_open(const E2eeIdentity *self, uint64_t self_user_id, const E2eePublicBundle *sender,
                      uint64_t sender_user_id, uint64_t channel_id, uint32_t outer_epoch, ByteSlice sealed,
                      SkChain *out_chain) {
-    // sender_user_id may be our own id: a key from another of our devices.
     if (self == NULL || sender == NULL || out_chain == NULL || sealed.ptr == NULL || outer_epoch == 0) {
         return ERR_INVALID_ARG;
     }
@@ -244,7 +223,7 @@ ErrCode sk_dist_open(const E2eeIdentity *self, uint64_t self_user_id, const E2ee
     if (err != ERR_OK) {
         return err;
     }
-    uint8_t plain[SK_DIST_MAX_SEALED];  // Larger than any valid plaintext.
+    uint8_t plain[SK_DIST_MAX_SEALED];
     size_t plain_len = 0;
     err = e2ee_dm_open(sender, key, channel_id, sender_user_id, sealed, plain, sizeof(plain), &plain_len,
                        NULL, NULL);
@@ -261,10 +240,6 @@ ErrCode sk_dist_open(const E2eeIdentity *self, uint64_t self_user_id, const E2ee
     sodium_memzero(plain, sizeof(plain));
     return err;
 }
-
-// ===========================================================================
-// Group messages
-// ===========================================================================
 
 static void sk_aad_build(uint64_t channel_id, uint64_t sender_id, uint32_t epoch, uint32_t iteration,
                          uint64_t msg_id, int64_t ts_ms, uint8_t out[SK_AAD_BYTES]) {
@@ -319,8 +294,6 @@ ErrCode sk_group_seal(const E2eeIdentity *sender_keys, SkChain *chain, uint64_t 
     }
     uint8_t aad[SK_AAD_BYTES];
     sk_aad_build(channel_id, sender_id, chain->epoch, iteration, sender_msg_id, sender_ts_ms, aad);
-    // The message key is single-use, but a random 192-bit nonce costs nothing
-    // and keeps the construction safe even if a key were ever reused.
     uint8_t nonce[E2EE_NONCE_BYTES];
     randombytes_buf(nonce, sizeof(nonce));
     uint8_t *ct = out + SK_ENVELOPE_HEADER_BYTES;
@@ -361,7 +334,6 @@ ErrCode sk_group_peek(ByteSlice envelope, uint32_t *out_epoch, uint32_t *out_ite
     return ERR_CRYPTO;
 }
 
-// Ed25519 over the envelope's AAD, nonce and ciphertext; fills `aad`.
 static ErrCode sk_verify_envelope(const E2eePublicBundle *sender_bundle, uint64_t channel_id, uint64_t sender_id,
                                   ByteSlice envelope, uint8_t aad[SK_AAD_BYTES]) {
     uint32_t epoch = clack_read_u32_le(envelope.ptr + SK_OFF_EPOCH);
@@ -404,7 +376,6 @@ ErrCode sk_group_open(const E2eePublicBundle *sender_bundle, SkReceiver *rx, uin
     if (err != ERR_OK) {
         return err;
     }
-    // Work on a copy: commit the ratchet only after the AEAD tag verifies.
     SkReceiver *work = malloc(sizeof(SkReceiver));
     if (work == NULL) {
         return ERR_OUT_OF_MEMORY;

@@ -14,7 +14,6 @@
 #define CALL_BAR_RELAY_ID        "CallRelay"
 #define CALL_BAR_DEVICES_ID      "CallDevices"
 #define CALL_BAR_HANGUP_ID       "CallHangup"
-// Part 19: Group Huddle controls.
 #define HUDDLE_BAR_MUTE_ID       "HuddleMute"
 #define HUDDLE_BAR_VIDEO_ID      "HuddleVideo"
 #define HUDDLE_BAR_SCREEN_ID     "HuddleScreen"
@@ -25,8 +24,6 @@
 #define HUDDLE_BAR_LEAVE_ID      "HuddleLeave"
 #define HUDDLE_BAR_CLEAR_ANN_ID  "HuddleClearAnn"
 
-// Top of the chat pane (below channel header): incoming call banner,
-// outgoing ring status, or active call video grid + controls bar.
 void call_bar_layout(const AppState *state, Arena *frame);
 
 #endif

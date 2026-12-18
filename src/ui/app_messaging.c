@@ -1,6 +1,3 @@
-// Part 12 wiring: Threads, Threads View, Edit/Delete, Persistent Drafts,
-// Offline Compose Queue, Clickable Links, and Opt-In Client-Side Unfurling.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,11 +22,6 @@ static uint64_t app_msg_next_nonce(AppState *state) {
     return state->next_client_nonce;
 }
 
-// ===========================================================================
-// Persistent Drafts
-// ===========================================================================
-
-// One more slot at the end of the drafts array, or NULL at the cap / out of memory.
 static AppDraft *app_draft_append(AppState *state) {
     void *items = state->drafts;
     ErrCode err = grow_reserve(&items, &state->draft_cap, state->draft_count + 1u, sizeof(AppDraft), APP_MAX_DRAFTS);
@@ -151,10 +143,6 @@ bool app_channel_has_draft_or_outbox(const AppState *state, uint64_t channel_id)
     return false;
 }
 
-// ===========================================================================
-// Offline Compose Queue (pending_outbox)
-// ===========================================================================
-
 void app_outbox_on_loaded(const DbOutboxItem *entry, void *userdata) {
     AppState *state = userdata;
     AppOutboxItem *dst = app_outbox_append(state);
@@ -267,11 +255,9 @@ void app_outbox_flush(AppState *state) {
                                                   it->target_message_id, it->broadcast_to_channel,
                                                   body);
         if (err != ERR_OK) {
-            // Keep in outbox (deterministic order: stop flushing this channel or retry later).
             i++;
             continue;
         }
-        // Mark in-window queued entry as pending so MESSAGE_ACK reconciles it cleanly.
         if (it->channel_id == state->active_channel_id) {
             int64_t idx = mw_find_nonce(&state->window, it->client_nonce);
             if (idx >= 0) {
@@ -292,10 +278,6 @@ void app_outbox_flush(AppState *state) {
         state->outbox_count--;
     }
 }
-
-// ===========================================================================
-// Threads & Threads View
-// ===========================================================================
 
 void app_thread_open(AppState *state, uint64_t channel_id, uint64_t root_id) {
     if (channel_id == 0 || root_id == 0) {
@@ -552,10 +534,6 @@ void app_send_thread_input(AppState *state) {
     state->needs_redraw = true;
 }
 
-// ===========================================================================
-// Message Editing & Deletion
-// ===========================================================================
-
 void app_edit_begin(AppState *state, uint64_t message_id) {
     if (message_id == 0) {
         return;
@@ -634,12 +612,7 @@ void app_delete_message(AppState *state, uint64_t message_id) {
     }
 }
 
-// ===========================================================================
-// Clickable Links, Code Copy & Opt-In Client-Side Unfurling
-// ===========================================================================
-
 void app_open_link(AppState *state, StrSlice url) {
-    // Part 20: clickable #channel links jump straight to the referenced channel.
     if (url.len > 1u && url.ptr[0] == '#') {
         StrSlice ch_name = str_make(url.ptr + 1u, url.len - 1u);
         for (size_t i = 0; i < state->dir.channel_count; i++) {
@@ -705,7 +678,7 @@ void app_unfurl_request(AppState *state, StrSlice url) {
         return;
     }
     if (app_unfurl_lookup(state, url) != NULL) {
-        return;  // Already cached or in flight.
+        return;
     }
     if (state->unfurl_worker == NULL) {
         if (unfurl_worker_start(state->wake_fn, state->wake_userdata, &state->unfurl_worker) != ERR_OK) {

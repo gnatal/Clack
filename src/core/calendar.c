@@ -22,7 +22,6 @@ static bool parse_digits(const char *p, size_t n, int *out) {
     return true;
 }
 
-// Howard Hinnant's civil-from-days inverse (UTC seconds since 1970-01-01).
 static int64_t days_from_civil(int y, int m, int d) {
     y -= (m <= 2) ? 1 : 0;
     int era = (y >= 0 ? y : y - 399) / 400;
@@ -32,7 +31,6 @@ static int64_t days_from_civil(int y, int m, int d) {
     return (int64_t)era * 146097 + (int64_t)doe - 719468;
 }
 
-// Parses YYYYMMDDTHHMMSS[Z] (or YYYYMMDD date-only).
 static bool parse_ics_timestamp(StrSlice val, int64_t *out_unix_s) {
     if (val.ptr == NULL || val.len < 8u) {
         return false;
@@ -83,7 +81,6 @@ static bool has_prefix_ci(const char *s, size_t len, const char *prefix) {
     return true;
 }
 
-// Extracts the first clack:// or https:// URL from a property value.
 static bool extract_meeting_url(StrSlice text, char out[CALENDAR_URL_BYTES]) {
     if (text.ptr == NULL || text.len < 8u) {
         return false;
@@ -178,7 +175,6 @@ ErrCode calendar_parse_ics(StrSlice ics_text, CalendarSchedule *out_sched) {
     size_t pos = 0;
 
     while (pos < ics_text.len) {
-        // Read one logical line (with RFC 5545 folding: CRLF/LF + space/tab).
         size_t line_len = 0;
         while (pos < ics_text.len) {
             size_t seg_start = pos;
@@ -200,7 +196,6 @@ ErrCode calendar_parse_ics(StrSlice ics_text, CalendarSchedule *out_sched) {
             if (pos < ics_text.len && ics_text.ptr[pos] == '\n') {
                 pos++;
             }
-            // Folded continuation line?
             if (pos < ics_text.len && (ics_text.ptr[pos] == ' ' || ics_text.ptr[pos] == '\t')) {
                 pos++;
                 continue;
@@ -212,7 +207,6 @@ ErrCode calendar_parse_ics(StrSlice ics_text, CalendarSchedule *out_sched) {
             continue;
         }
 
-        // Split into property name (before ';' or ':') and value (after ':').
         size_t colon = 0;
         while (colon < line_len && line_buf[colon] != ':') {
             colon++;
@@ -236,7 +230,7 @@ ErrCode calendar_parse_ics(StrSlice ics_text, CalendarSchedule *out_sched) {
         if (prop_name_eq(prop, "END") && prop_name_eq(val, "VEVENT")) {
             if (in_event && has_start && out_sched->count < CALENDAR_MAX_EVENTS) {
                 if (cur.end_unix_s <= cur.start_unix_s) {
-                    cur.end_unix_s = cur.start_unix_s + 1800;  // Default 30m duration.
+                    cur.end_unix_s = cur.start_unix_s + 1800;
                 }
                 if (cur.summary[0] == '\0') {
                     snprintf(cur.summary, sizeof(cur.summary), "Meeting");

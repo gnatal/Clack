@@ -1,11 +1,3 @@
-// Part 21 (protocol v19) on the client's network thread: Admin Console
-// requests and answers, message reports, moderation notices, and the v19
-// tails of USER, CHANNEL, EMOTE and WORKSPACE_INFO.
-//
-// The compliance policy is verified HERE, against the hub identity this
-// transport pinned, before the UI ever sees it: a hub (or anyone between a
-// misconfigured proxy and the client) cannot silently claim "pure E2EE".
-
 #include <stdlib.h>
 #include <string.h>
 
@@ -20,10 +12,6 @@ static void v19_copy(char *out, size_t cap, StrSlice text) {
     }
     out[len] = '\0';
 }
-
-// ===========================================================================
-// Commands
-// ===========================================================================
 
 ErrCode net_command_make_admin(ProtoAdminOp op, uint64_t target_id, uint64_t target2_id, uint32_t value,
                                StrSlice text, NetCommand *out_cmd) {
@@ -97,10 +85,6 @@ void net_v19_command_release(NetCommand *cmd) {
     }
 }
 
-// ===========================================================================
-// Tails on older packets
-// ===========================================================================
-
 void net_v19_fill_channel(const Packet *p, NetEvent *evt) {
     evt->data.channel.posting_policy = p->data.channel.posting_policy;
     evt->data.channel.manager_count = p->data.channel.manager_count;
@@ -134,10 +118,6 @@ void net_v19_fill_workspace(const Transport *t, const Packet *p, NetEvent *evt) 
                  p->data.workspace_info.sso_client_id);
     }
 }
-
-// ===========================================================================
-// New packets -> events
-// ===========================================================================
 
 static ErrCode net_v19_on_report(const Packet *p, NetEvent *evt) {
     evt->type = NET_EVT_ADMIN_REPORT;
@@ -254,6 +234,6 @@ void net_v19_event_release(NetEvent *evt) {
         evt->data.admin_report.sealed = NULL;
         evt->data.admin_report.sealed_len = 0;
     } else if (evt->type == NET_EVT_ADMIN_RESULT) {
-        crypto_wipe(evt->data.admin_result.text, sizeof(evt->data.admin_result.text));  // May be a reset code.
+        crypto_wipe(evt->data.admin_result.text, sizeof(evt->data.admin_result.text));
     }
 }

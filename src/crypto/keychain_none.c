@@ -1,9 +1,5 @@
 #include "crypto/keychain.h"
 
-// Platforms without a supported keychain: tokens are never persisted, so
-// the person signs in on each launch. Deliberately no file fallback, which
-// would store a credential in plaintext.
-
 bool keychain_is_available(void) {
     return false;
 }

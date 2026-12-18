@@ -12,24 +12,13 @@
 #include "platform/plat_net.h"
 
 #define COMMAND_QUEUE_CAPACITY 1024u
-// The network thread waits when this is full (backpressure, never drops),
-// and the UI drains up to APP_MAX_EVENTS_PER_DRAIN per loop, so a deeper
-// queue only costs memory: every slot gets dirtied as the ring wraps.
-// Part 22: 256 slots (NetEvent is ~2 KB, so 512 KiB) instead of 1024: a
-// 50,000-message sync dirtied all 2 MiB and the backlog drains just as fast.
 #define EVENT_QUEUE_CAPACITY   256u
 #define RECONNECT_DELAY_MS     2000
 #define EVENT_PUSH_WAIT_MS     100u
 #define POLL_MAX_WAIT_MS       1000
 #define TX_BUFFER_BYTES        (256u * 1024u)
-// Contiguous arena slabs for cross-thread message text (zero per-message malloc).
 #define CMD_SLAB_BYTES         (128u * 1024u)
 #define EVENT_SLAB_BYTES       (256u * 1024u)
-
-
-// ===========================================================================
-// Command / event ownership helpers
-// ===========================================================================
 
 static char *net_copy_text(StrSlice text) {
     char *copy = malloc(text.len + 1);
@@ -370,9 +359,6 @@ void net_event_release(NetEvent *evt) {
     }
 }
 
-// Hands an event to the UI thread. Blocks (in short slices) while the event
-// queue is full so that no message is ever dropped; gives up only on shutdown.
-// While blocked we stop reading the socket, so TCP flow control slows the hub.
 void net_emit(Transport *t, NetEvent *evt) {
     while (!atomic_load(&t->should_stop)) {
         ErrCode err = queue_push_wait(t->events, evt, EVENT_PUSH_WAIT_MS);
@@ -396,10 +382,6 @@ static void net_emit_send_failed(Transport *t, NetCommandType command, uint64_t 
     net_emit(t, &evt);
 }
 
-// ===========================================================================
-// Connection lifecycle
-// ===========================================================================
-
 static void conn_close(Transport *t, ErrCode reason) {
     plat_socket_close(t->connect_fd);
     t->connect_fd = -1;
@@ -419,7 +401,6 @@ static void conn_close(Transport *t, ErrCode reason) {
     net_emit(t, &evt);
 }
 
-// One non-blocking connect attempt to one resolved address.
 static int net_dial_one(const struct addrinfo *ai) {
     int fd = plat_socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
     if (fd < 0) {
@@ -434,9 +415,6 @@ static int net_dial_one(const struct addrinfo *ai) {
     return fd;
 }
 
-// Resolves the host (dual-stack: AF_UNSPEC, IPv6 and IPv4 literals or names)
-// and starts a non-blocking connect to the first address that accepts one.
-// Used for both the chat link and the data link.
 int net_dial(const Transport *t) {
     char port_text[8];
     snprintf(port_text, sizeof(port_text), "%u", (unsigned)t->remote_port);
@@ -447,7 +425,6 @@ int net_dial(const Transport *t) {
     struct addrinfo *addrs = NULL;
     int rc = getaddrinfo(t->remote_host, port_text, &hints, &addrs);
     if (rc != 0 || addrs == NULL) {
-        // AI_ADDRCONFIG hides ::1 on hosts without a global IPv6 address.
         hints.ai_flags = 0;
         rc = getaddrinfo(t->remote_host, port_text, &hints, &addrs);
     }
@@ -477,10 +454,10 @@ ErrCode net_link_open(Transport *t, int fd, Link **out_link) {
         if (err == ERR_OK) {
             err = link_attach_tls(link, &tls);
         }
-        tls_conn_destroy(&tls);  // NULL after a successful attach.
+        tls_conn_destroy(&tls);
     }
     if (err != ERR_OK) {
-        link_destroy(&link);  // Closes fd.
+        link_destroy(&link);
         return err;
     }
     *out_link = link;
@@ -500,7 +477,7 @@ static void conn_finish_connect(Transport *t) {
         conn_close(t, ERR_NET);
         return;
     }
-    t->connect_fd = -1;  // net_link_open owns (or closes) it from here.
+    t->connect_fd = -1;
     ErrCode err = net_link_open(t, fd, &t->link);
     if (err != ERR_OK) {
         LOG_ERROR("could not start link: %s", err_str(err));
@@ -510,10 +487,6 @@ static void conn_finish_connect(Transport *t) {
     LOG_INFO("TCP connected to %s port %u%s", t->remote_host, (unsigned)t->remote_port,
              (t->tls_ctx != NULL) ? " (TLS 1.3)" : "");
 }
-
-// ===========================================================================
-// Inbound packets -> events
-// ===========================================================================
 
 static ProtoAuthMethod net_proto_method(NetAuthMethod method) {
     switch (method) {
@@ -529,7 +502,7 @@ static ProtoAuthMethod net_proto_method(NetAuthMethod method) {
 ErrCode net_send_auth(Transport *t, Link *link, ProtoAuthPurpose purpose) {
     const NetCredentials *c = &t->creds;
     if (purpose == PROTO_AUTH_DATA && c->method != NET_AUTH_TOKEN) {
-        return ERR_AUTH_FAILED;  // Data links never carry the password.
+        return ERR_AUTH_FAILED;
     }
     Packet auth = {0};
     auth.type = PACKET_AUTH;
@@ -555,12 +528,10 @@ ErrCode net_send_auth(Transport *t, Link *link, ProtoAuthPurpose purpose) {
     return err;
 }
 
-// Trust on first use: the first hub identity is accepted and pinned; any
-// later handshake must present the same key, or nothing secret is sent.
 ErrCode net_check_identity(Transport *t, const LinkPeer *peer, bool *out_is_new) {
     *out_is_new = false;
     if (!peer->has_identity) {
-        return ERR_CRYPTO;  // The link layer requires one; defensive.
+        return ERR_CRYPTO;
     }
     NetCredentials *c = &t->creds;
     if (!c->has_pinned_identity) {
@@ -594,7 +565,6 @@ static ErrCode on_secured(void *ctx, const LinkPeer *peer) {
     return net_send_auth(t, t->link, PROTO_AUTH_CHAT);
 }
 
-// The password has done its job (or failed): never keep it around.
 static void net_forget_password(Transport *t) {
     crypto_wipe(t->creds.password, sizeof(t->creds.password));
     t->creds.password_len = 0;
@@ -614,7 +584,6 @@ static void on_welcome(Transport *t, const Packet *p, NetEvent *evt) {
     evt->data.welcome.user_id = p->data.welcome.user_id;
     evt->data.welcome.has_new_token = p->data.welcome.has_token;
     if (p->data.welcome.has_token) {
-        // Keep it for reconnects, and hand a copy to the app to persist.
         memcpy(t->creds.token, p->data.welcome.token, sizeof(t->creds.token));
         t->creds.method = NET_AUTH_TOKEN;
         memcpy(evt->data.welcome.token, p->data.welcome.token, sizeof(t->creds.token));
@@ -634,7 +603,6 @@ static void on_profile(const Packet *p, NetEvent *evt) {
     profile_extras_to_text(&p->data.profile.extras, &evt->data.profile.extras);
 }
 
-// Copies a validated name slice (len <= PROTO_MAX_NAME_BYTES) into a buffer.
 static void net_copy_name(char out[PROTO_MAX_NAME_BYTES + 1], StrSlice name) {
     memcpy(out, name.ptr, name.len);
     out[name.len] = '\0';
@@ -669,14 +637,12 @@ static ErrCode on_message(Transport *t, const Packet *p, NetEvent *evt) {
     return ERR_OK;
 }
 
-// Returns non-OK to drop the link (auth refusals end the session).
 static ErrCode on_server_error(Transport *t, const Packet *p, NetEvent *evt) {
     ErrCode code = proto_error_to_err(p->data.error.code);
     evt->type = NET_EVT_SERVER_ERROR;
     evt->data.server_error.code = code;
     evt->data.server_error.channel_id = p->data.error.channel_id;
     if (!t->is_authenticated) {
-        // Retrying with the same credentials can only fail again.
         t->should_reconnect = false;
         net_forget_password(t);
         return code;
@@ -756,7 +722,6 @@ static void net_copy_bounded(char *out, size_t cap, StrSlice text) {
     out[len] = '\0';
 }
 
-// Part 13 (v12): workspace metadata and invite links.
 static void on_workspace_packet(const Transport *t, const Packet *p, NetEvent *evt) {
     if (p->type == PACKET_WORKSPACE_INFO) {
         evt->type = NET_EVT_WORKSPACE_INFO;
@@ -798,7 +763,6 @@ static void on_workspace_packet(const Transport *t, const Packet *p, NetEvent *e
     }
 }
 
-// Part 14A/B (v13): pins, typing, read cursors, scheduled metadata and bookmark sync.
 static ErrCode on_productivity_packet(const Packet *p, NetEvent *evt) {
     if (p->type == PACKET_PIN_UPDATE) {
         evt->type = NET_EVT_PIN_UPDATE;
@@ -1073,7 +1037,7 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_HUDDLE_START:
     case PACKET_HUDDLE_JOIN:
     case PACKET_HUDDLE_LEAVE:
-    case PACKET_FED:  // Hub-to-hub only: a hub never sends it to a client.
+    case PACKET_FED:
     case PACKET_CHANNEL_LIST_PUBLIC:
     case PACKET_CHANNEL_JOIN:
     case PACKET_CHANNEL_UPDATE:
@@ -1081,7 +1045,7 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_CONVERT_GROUP_DM:
     case PACKET_GUEST_INVITE_CREATE:
     case PACKET_DOC_SYNC:
-        return ERR_MALFORMED_PACKET;  // Unreachable: the decoder checks direction.
+        return ERR_MALFORMED_PACKET;
     case PACKET_SET_PRESENCE:
     case PACKET_USER_GROUP_SET:
     case PACKET_PIN_SET:
@@ -1115,15 +1079,13 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     case PACKET_BLOB_PUT:
     case PACKET_BLOB_CHUNK:
     case PACKET_BLOB_GET:
-        return ERR_MALFORMED_PACKET;  // Unreachable: the decoder checks direction.
+        return ERR_MALFORMED_PACKET;
     case PACKET_BLOB_PUT_READY:
     case PACKET_BLOB_PUT_DONE:
     case PACKET_BLOB_DATA:
     case PACKET_BLOB_ERROR:
-        return ERR_MALFORMED_PACKET;  // Blob traffic belongs on the data link only.
+        return ERR_MALFORMED_PACKET;
     }
-    // Only ERROR, WORKSPACE_INFO (public metadata the hub sends as soon as
-    // the link is secured) and the v14 2FA challenge may arrive before WELCOME.
     bool is_pre_auth_ok =
         p->type == PACKET_ERROR || p->type == PACKET_WORKSPACE_INFO || p->type == PACKET_TOTP_VERIFY;
     if (!t->is_authenticated && !is_pre_auth_ok) {
@@ -1133,10 +1095,6 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
     net_emit(t, &evt);
     return result;
 }
-
-// ===========================================================================
-// Commands from the UI thread
-// ===========================================================================
 
 static Packet command_to_packet(const NetCommand *cmd) {
     Packet p = {0};
@@ -1385,22 +1343,18 @@ static Packet command_to_packet(const NetCommand *cmd) {
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
     case NET_CMD_FETCH_BLOB:
-        break;  // Not chat packets; handled by command_handle.
+        break;
     }
     return p;
 }
 
 static void command_send_packet(Transport *t, const NetCommand *cmd) {
     ErrCode err = ERR_NOT_CONNECTED;
-    // The 2FA answer is the one command that travels before WELCOME.
     bool is_ready = t->is_authenticated || cmd->type == NET_CMD_TOTP_VERIFY;
     if (t->link != NULL && is_ready) {
         Packet packet = command_to_packet(cmd);
         err = link_send_packet(t->link, &packet);
     }
-    // A lost SYNC is harmless: every reconnect re-announces channels and the
-    // app syncs them again. TYPING is ephemeral and READ_CURSOR is resent on
-    // the next change. Everything else is reported.
     bool is_best_effort = cmd->type == NET_CMD_SYNC || cmd->type == NET_CMD_TYPING ||
                           cmd->type == NET_CMD_READ_CURSOR || cmd->type == NET_CMD_SET_PRESENCE ||
                           cmd->type == NET_CMD_DOC_SYNC;
@@ -1412,9 +1366,6 @@ static void command_send_packet(Transport *t, const NetCommand *cmd) {
     }
 }
 
-// A CONNECT names the hub and how to reach it. A TLS setup failure (no
-// OpenSSL, unreadable CA file) is reported and the transport stays idle:
-// it never silently falls back to plaintext.
 static void command_connect(Transport *t, const NetCommand *cmd) {
     memcpy(t->remote_host, cmd->data.connect.host, sizeof(t->remote_host));
     t->remote_host[NET_MAX_HOST_BYTES] = '\0';
@@ -1495,12 +1446,9 @@ static void command_handle(Transport *t, NetCommand *cmd) {
         command_send_packet(t, cmd);
         break;
     case NET_CMD_DELETE_ACCOUNT:
-        // Like SIGN_OUT: the hub answers and closes the link; the token dies.
         command_send_packet(t, cmd);
         break;
     case NET_CMD_SIGN_OUT:
-        // The hub revokes the session and closes the link; we must not
-        // come back with the now-dead token.
         command_send_packet(t, cmd);
         t->should_reconnect = false;
         crypto_wipe(t->creds.token, sizeof(t->creds.token));
@@ -1510,7 +1458,7 @@ static void command_handle(Transport *t, NetCommand *cmd) {
         conn_close(t, ERR_OK);
         break;
     case NET_CMD_UPLOAD:
-        transfer_queue_upload(t, cmd);  // Takes the bytes.
+        transfer_queue_upload(t, cmd);
         break;
     case NET_CMD_FETCH_BLOB:
         transfer_queue_fetch(t, cmd);
@@ -1519,8 +1467,6 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     net_command_release(cmd);
 }
 
-// Pulls commands only while the TX buffer can absorb a worst-case packet.
-// This bounds memory and naturally applies back-pressure to the UI.
 static void commands_drain(Transport *t) {
     for (;;) {
         if (t->link != NULL && link_tx_free(t->link) < LINK_MAX_WIRE_PACKET_BYTES) {
@@ -1534,10 +1480,6 @@ static void commands_drain(Transport *t) {
     }
 }
 
-// ===========================================================================
-// Thread main loop
-// ===========================================================================
-
 static int loop_poll_timeout(const Transport *t) {
     int64_t now = link_now_ms();
     int64_t wait = POLL_MAX_WAIT_MS;
@@ -1547,7 +1489,7 @@ static int loop_poll_timeout(const Transport *t) {
         wait = link_handshake_deadline(t->link) - now;
     }
     if (link_has_buffered_rx(t->link)) {
-        wait = 0;  // TLS holds decrypted bytes poll() cannot see.
+        wait = 0;
     }
     int64_t transfer_wait = transfer_wait_ms(t, now);
     if (transfer_wait < wait) {
@@ -1601,7 +1543,7 @@ static void loop_iterate(Transport *t) {
         return;
     }
     if ((fds[0].revents & POLLIN) != 0) {
-        plat_wake_drain(t->wake_read_fd);  // The bytes carry no data.
+        plat_wake_drain(t->wake_read_fd);
     }
     if (chat_count > 1 && fds[1].revents != 0) {
         if (plat_pollfd_is(&fds[1], t->connect_fd)) {
@@ -1617,7 +1559,6 @@ static void loop_iterate(Transport *t) {
     }
     commands_drain(t);
     transfer_tick(t);
-    // Flush right away so freshly queued packets do not wait for POLLOUT.
     if (t->link != NULL && link_has_pending_tx(t->link)) {
         ErrCode err = link_flush(t->link);
         if (err != ERR_OK) {
@@ -1636,10 +1577,6 @@ static void *net_thread_main(void *arg) {
     conn_close(t, ERR_OK);
     return NULL;
 }
-
-// ===========================================================================
-// Public API (UI thread)
-// ===========================================================================
 
 static void transport_wake(Transport *t) {
     plat_wake_signal(t->wake_write_fd);

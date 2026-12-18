@@ -49,12 +49,10 @@ struct CallEngine {
     bool has_thread;
     atomic_bool should_stop;
 
-    // Preferred devices (0 = system default). Guarded by lock.
     uint32_t pref_mic_id;
     uint32_t pref_speaker_id;
     uint32_t pref_cam_id;
 
-    // Active state (guarded by lock).
     CallState state;
     uint64_t call_id;
     bool is_muted;
@@ -72,7 +70,6 @@ struct CallEngine {
     int udp_fd;
     uint16_t local_udp_port;
 
-    // Crypto & codecs (owned by engine; destroyed on stop).
     MediaCrypto *crypto;
     OpusEncoder *opus_enc;
     OpusDecoder *opus_dec;
@@ -82,7 +79,6 @@ struct CallEngine {
     JitterBuffer jitter;
     CallDsp dsp;
 
-    // Hardware handles (guarded by lock; strictly NULL when CALL_STATE_IDLE).
     SDL_AudioStream *mic_stream;
     SDL_AudioStream *speaker_stream;
     SDL_Camera *camera;
@@ -95,11 +91,9 @@ struct CallEngine {
     bool want_reopen_cam;
     bool want_keyframe;
 
-    // Shared video buffers (guarded by lock).
     VideoBuf local_video;
     VideoBuf remote_video;
 
-    // Telemetry (guarded by lock).
     bool is_local_speaking;
     bool is_remote_speaking;
     uint32_t remote_speak_hangover;
@@ -112,7 +106,6 @@ struct CallEngine {
     bool has_notice;
     char notice[CALL_NOTICE_BYTES];
 
-    // Worker-only counters.
     uint32_t audio_seq;
     uint32_t video_frame_id;
     int64_t start_ms;
@@ -126,10 +119,6 @@ struct CallEngine {
     uint8_t *vid_scratch_pkt;
     uint8_t *blur_scratch;
 };
-
-// ===========================================================================
-// Small helpers
-// ===========================================================================
 
 static void be_put_u16(uint8_t *out, uint16_t v) {
     out[0] = (uint8_t)(v >> 8);
@@ -189,10 +178,6 @@ static CallQuality call_compute_quality(uint32_t rtt_ms, uint32_t loss_permille,
     }
     return CALL_QUALITY_POOR;
 }
-
-// ===========================================================================
-// UDP socket & sending
-// ===========================================================================
 
 static ErrCode call_open_udp_locked(CallEngine *e) {
     if (e->udp_fd >= 0) {
@@ -276,10 +261,6 @@ static void call_send_encrypted(CallEngine *e, uint8_t flags, const uint8_t *pla
         (void)ignored;
     }
 }
-
-// ===========================================================================
-// Hardware device lifecycle (lock held)
-// ===========================================================================
 
 static void call_close_mic_locked(CallEngine *e) {
     if (e->mic_stream != NULL) {
@@ -394,7 +375,7 @@ static void call_open_camera_locked(CallEngine *e) {
     };
     e->camera = SDL_OpenCamera(target, &spec);
     if (e->camera == NULL) {
-        e->camera = SDL_OpenCamera(target, NULL);  // Accept native camera format.
+        e->camera = SDL_OpenCamera(target, NULL);
     }
     if (e->camera == NULL) {
         LOG_WARN("could not open camera: %s", SDL_GetError());
@@ -406,10 +387,6 @@ static void call_open_camera_locked(CallEngine *e) {
     e->cam_enabled = true;
     e->want_keyframe = true;
 }
-
-// ===========================================================================
-// Worker thread: audio, video, UDP receive, pings
-// ===========================================================================
 
 static void call_handle_audio_capture(CallEngine *e, int64_t now_ms) {
     int16_t pcm[CALL_AUDIO_FRAME_SAMPLES];
@@ -423,7 +400,6 @@ static void call_handle_audio_capture(CallEngine *e, int64_t now_ms) {
             int got = SDL_GetAudioStreamData(e->mic_stream, pcm, needed);
             have_frame = (got == needed);
         }
-        // Drain excess buildup so latency never creeps up.
         int max_queued = needed * 4;
         while (SDL_GetAudioStreamAvailable(e->mic_stream) > max_queued) {
             int16_t drop[CALL_AUDIO_FRAME_SAMPLES];
@@ -478,7 +454,6 @@ static void call_handle_audio_playout(CallEngine *e) {
         decoded = opus_decode(e->opus_dec, opus_pkt, (opus_int32)opus_len, pcm,
                               (int)CALL_AUDIO_FRAME_SAMPLES, 0);
     } else if (res == JITTER_POP_PLC) {
-        // Opus native Packet Loss Concealment keeps speech intelligible.
         decoded = opus_decode(e->opus_dec, NULL, 0, pcm, (int)CALL_AUDIO_FRAME_SAMPLES, 0);
     } else {
         memset(pcm, 0, sizeof(pcm));
@@ -560,8 +535,6 @@ static void call_send_video_packet(CallEngine *e, const uint8_t *vp8, size_t len
     }
 }
 
-// SDL 3.4 turned the permission result into an enum; 3.2 (Debian trixie)
-// returns 1 for approved.
 static bool call_camera_is_approved(SDL_Camera *camera) {
 #if SDL_VERSION_ATLEAST(3, 4, 0)
     return SDL_GetCameraPermissionState(camera) == SDL_CAMERA_PERMISSION_STATE_APPROVED;
@@ -592,7 +565,7 @@ static void call_handle_video_capture(CallEngine *e, int64_t now_ms) {
     ErrCode err = ERR_IO;
     if (do_screen) {
         if (now_ms - e->last_screen_tick_ms < 100) {
-            return;  // ~10 fps screen share.
+            return;
         }
         e->last_screen_tick_ms = now_ms;
         uint32_t sw = 0, sh = 0;
@@ -781,7 +754,6 @@ static void call_drain_udp(CallEngine *e, int64_t now_ms) {
             continue;
         }
         if (!was_relayed && !e->relay_only) {
-            // Direct P2P packet authenticated! Keep using direct path (even if NAT remapped).
             e->last_direct_rx_ms = now_ms;
             e->direct_addr = from;
             e->has_direct_peer = true;
@@ -833,7 +805,6 @@ static void *call_thread_main(void *arg) {
         int64_t now = link_now_ms();
         call_drain_udp(e, now);
 
-        // Fallback to hub UDP relay if direct P2P hole-punching hasn't answered.
         if (!e->relay_only && !e->using_relay && e->has_relay_addr &&
             e->last_direct_rx_ms == 0 && (now - e->start_ms) >= CALL_P2P_FALLBACK_MS) {
             pthread_mutex_lock(&e->lock);
@@ -850,7 +821,6 @@ static void *call_thread_main(void *arg) {
             e->last_ping_ms = now;
             call_send_ping(e, now);
         }
-        // Catch up audio ticks in 20 ms steps (cap at 3 ticks to prevent burst spirals).
         for (int ticks = 0; ticks < 3 && (now - e->last_audio_tick_ms) >= (int64_t)CALL_AUDIO_FRAME_MS;
              ticks++) {
             e->last_audio_tick_ms += (int64_t)CALL_AUDIO_FRAME_MS;
@@ -864,10 +834,6 @@ static void *call_thread_main(void *arg) {
     }
     return NULL;
 }
-
-// ===========================================================================
-// Public API (UI thread)
-// ===========================================================================
 
 ErrCode call_engine_create(CallWakeFn wake_fn, void *wake_userdata, CallEngine **out_engine) {
     if (out_engine == NULL) {
@@ -909,7 +875,6 @@ void call_engine_stop(CallEngine *e) {
         e->has_thread = false;
     }
     pthread_mutex_lock(&e->lock);
-    // Strict hardware lifetime invariant: mic, speaker, camera ALWAYS closed on stop.
     call_close_camera_locked(e);
     call_close_mic_locked(e);
     call_close_speaker_locked(e);
@@ -991,7 +956,6 @@ static ErrCode call_prepare_role(CallEngine *e, CryptoRole role, CallState next_
         e->state = next_state;
         e->relay_only = relay_only;
         media_crypto_public_key(e->crypto, out_pubkey);
-        // Privacy mitigation: never advertise IP or port when relay_only is enabled.
         *out_local_ip_be = 0u;
         *out_udp_port = relay_only ? 0u : e->local_udp_port;
     }
@@ -1032,7 +996,6 @@ static ErrCode call_init_codecs_locked(CallEngine *e) {
     if (e->opus_dec == NULL || opus_err != OPUS_OK) {
         return ERR_IO;
     }
-    // Video codecs are optional: voice calls still succeed even without VP8.
     (void)call_video_enc_create(CALL_VIDEO_ENC_W, CALL_VIDEO_ENC_H, &e->vid_enc);
     (void)call_video_dec_create(&e->vid_dec);
     call_video_reasm_reset(&e->vid_reasm);
@@ -1078,7 +1041,6 @@ ErrCode call_engine_start_active(CallEngine *e, const CallActiveParams *params) 
     e->last_direct_rx_ms = 0;
     e->state = CALL_STATE_ACTIVE;
 
-    // Open hardware strictly now that state == CALL_STATE_ACTIVE.
     call_open_mic_locked(e);
     call_open_speaker_locked(e);
     if (e->cam_desired) {
@@ -1116,7 +1078,6 @@ void call_engine_set_camera(CallEngine *e, bool enabled) {
     e->cam_desired = enabled;
     if (e->state == CALL_STATE_ACTIVE) {
         if (!enabled) {
-            // Immediately release camera hardware so the OS indicator light turns off.
             call_close_camera_locked(e);
         } else {
             e->want_reopen_cam = true;
@@ -1172,10 +1133,6 @@ void call_engine_set_blur(CallEngine *e, bool enabled) {
     e->blur_enabled = enabled;
     pthread_mutex_unlock(&e->lock);
 }
-
-// ===========================================================================
-// Device enumeration & hot-plug
-// ===========================================================================
 
 static void call_add_device(CallDeviceInfo *list, uint32_t *count, uint32_t id, const char *name) {
     if (*count >= CALL_MAX_DEVICES) {
@@ -1329,10 +1286,6 @@ void call_engine_on_camera_permission(CallEngine *e, bool approved) {
     pthread_mutex_unlock(&e->lock);
     call_notify_ui(e);
 }
-
-// ===========================================================================
-// Telemetry & video frame access
-// ===========================================================================
 
 CallSnapshot call_engine_snapshot(const CallEngine *e) {
     CallSnapshot snap = {0};

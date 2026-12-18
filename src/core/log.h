@@ -3,11 +3,6 @@
 
 #include "core/compat.h"
 
-// Thread-safe logging to stderr.
-//
-// SECURITY: never pass message bodies, passwords, session tokens or key
-// material to these functions. Log lengths and identifiers instead.
-
 typedef enum {
     LOG_LEVEL_DEBUG = 0,
     LOG_LEVEL_INFO,

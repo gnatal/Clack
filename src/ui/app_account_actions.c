@@ -1,6 +1,3 @@
-// Part 15: what the Part 15 buttons do (components/account_views.c draws
-// them), the Notifications tab's Save, and @name / #channel autocomplete.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -23,10 +20,6 @@ static void app_wipe_security_fields(AppState *state) {
         app_wipe_field(state, i);
     }
 }
-
-// ===========================================================================
-// Settings: Notifications tab
-// ===========================================================================
 
 void app_settings_notify_submit(AppState *state) {
     state->modal_error[0] = '\0';
@@ -52,7 +45,6 @@ static void app_settings_fill(AppState *state, uint32_t slot, StrSlice text) {
     }
 }
 
-// Opening the Notifications tab shows what is saved.
 void app_settings_notify_fill(AppState *state) {
     char time_text[8];
     app_settings_fill(state, NOTIFY_FIELD_KEYWORDS, str_from_cstr(state->prefs.notify_keywords));
@@ -69,7 +61,7 @@ static void app_group_action(AppState *state, AccountAction action, uint32_t ind
         uint64_t id = 0;
         const AppUserGroup *existing = app_group_by_name(state, app_field(state, NOTIFY_FIELD_GROUP_NAME));
         if (existing != NULL) {
-            id = existing->id;  // Same name: replace its members.
+            id = existing->id;
         }
         char error[APP_MAX_NOTICE_BYTES];
         if (app_group_save(state, id, app_field(state, NOTIFY_FIELD_GROUP_NAME),
@@ -90,7 +82,7 @@ static void app_group_action(AppState *state, AccountAction action, uint32_t ind
         app_group_delete(state, group->id);
         return;
     }
-    char members[PROTO_MAX_GROUP_MEMBERS * 8u] = {0};  // Names are filled until it is full.
+    char members[PROTO_MAX_GROUP_MEMBERS * 8u] = {0};
     size_t used = 0;
     for (size_t i = 0; i < group->member_count && used + PROTO_MAX_NAME_BYTES + 3u < sizeof(members); i++) {
         const DirUser *user = dir_find_user(&state->dir, group->member_ids[i]);
@@ -102,10 +94,6 @@ static void app_group_action(AppState *state, AccountAction action, uint32_t ind
     app_settings_fill(state, NOTIFY_FIELD_GROUP_NAME, str_from_cstr(group->name));
     app_settings_fill(state, NOTIFY_FIELD_GROUP_MEMBERS, str_make(members, used));
 }
-
-// ===========================================================================
-// Security tab
-// ===========================================================================
 
 static void app_security_action(AppState *state, AccountAction action) {
     StrSlice password = app_field(state, SECURITY_FIELD_PASSWORD);
@@ -125,12 +113,8 @@ static void app_security_action(AppState *state, AccountAction action) {
     case ACCT_ACT_DELETE_ACCOUNT: app_sec_delete_account(state, password, code); break;
     default:                      return;
     }
-    app_wipe_security_fields(state);  // Passwords never outlive the click.
+    app_wipe_security_fields(state);
 }
-
-// ===========================================================================
-// Dispatch
-// ===========================================================================
 
 static void app_channel_action(AppState *state, AccountAction action, uint32_t param) {
     DirChannel *channel = dir_find_channel(&state->dir, state->notify.notify_channel_id);
@@ -271,10 +255,6 @@ void app_account_on_action(AppState *state, AccountAction action, uint32_t param
     state->needs_redraw = true;
 }
 
-// ===========================================================================
-// @name / #channel autocomplete
-// ===========================================================================
-
 typedef struct {
     int32_t score;
     const char *label;
@@ -304,7 +284,7 @@ static void app_mention_people(const AppState *state, StrSlice query, AppMention
     static const char *const SPECIAL[3] = {"here", "channel", "everyone"};
     for (uint32_t i = 0; i < 3u; i++) {
         AppMentionCandidate c = {mention_fuzzy_score(query, str_from_cstr(SPECIAL[i])), SPECIAL[i], "notify"};
-        c.score -= (c.score >= 0) ? 500 : 0;  // People first.
+        c.score -= (c.score >= 0) ? 500 : 0;
         app_mention_offer(best, count, c);
     }
     for (size_t i = 0; i < state->notify.group_count; i++) {

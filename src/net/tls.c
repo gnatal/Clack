@@ -1,6 +1,3 @@
-// Thin, non-blocking TLS 1.3 wrapper over OpenSSL (see tls.h). No custom
-// crypto: OpenSSL does the handshake, records and certificate checks.
-
 #include "net/tls.h"
 
 #include <stdlib.h>
@@ -33,7 +30,6 @@ bool tls_use_system_roots(struct ssl_ctx_st *ssl_ctx) {
     }
     bool is_ok = SSL_CTX_set_default_verify_paths(ssl_ctx) == 1;
 #if defined(_WIN32) && OPENSSL_VERSION_NUMBER >= 0x30200000L
-    // OpenSSL 3.2+ reads the Windows "ROOT" store through this URI.
     is_ok = SSL_CTX_load_verify_store(ssl_ctx, "org.openssl.winstore:") == 1 || is_ok;
 #endif
     return is_ok;
@@ -43,8 +39,6 @@ bool tls_is_supported(void) {
     return true;
 }
 
-// Logs and clears OpenSSL's per-thread error queue (never secrets: OpenSSL
-// error strings carry reason codes and file names only).
 static void tls_log_errors(const char *what) {
     unsigned long code = ERR_get_error();
     if (code == 0) {
@@ -62,14 +56,11 @@ static SSL_CTX *tls_new_ctx(const SSL_METHOD *method) {
     if (ctx == NULL) {
         return NULL;
     }
-    // TLS 1.3 only: no downgrade to legacy suites, no renegotiation.
     if (SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) != 1) {
         SSL_CTX_free(ctx);
         return NULL;
     }
-    // The link's TX ring hands OpenSSL spans that move between retries.
     SSL_CTX_set_mode(ctx, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
-    // Session tickets would add state for no benefit (one long-lived link).
     SSL_CTX_set_num_tickets(ctx, 0);
     return ctx;
 }
@@ -134,13 +125,11 @@ void tls_context_destroy(TlsContext **ctx) {
     if (ctx == NULL || *ctx == NULL) {
         return;
     }
-    // Connections hold their own reference (SSL_new), so they outlive this.
     SSL_CTX_free((*ctx)->ctx);
     free(*ctx);
     *ctx = NULL;
 }
 
-// Client: SNI plus host-name (or IP-literal) verification.
 static bool tls_set_peer_name(SSL *ssl, const char *server_name) {
     X509_VERIFY_PARAM *param = SSL_get0_param(ssl);
     unsigned char addr[16];
@@ -188,13 +177,12 @@ void tls_conn_destroy(TlsConn **conn) {
         return;
     }
     if ((*conn)->ssl != NULL) {
-        SSL_free((*conn)->ssl);  // Does not close the fd (owned by the Link).
+        SSL_free((*conn)->ssl);
     }
     free(*conn);
     *conn = NULL;
 }
 
-// Maps an SSL_read/SSL_write result to the tls.h contract.
 static ErrCode tls_map_result(TlsConn *conn, int rc, size_t *out_len, const char *what) {
     if (rc > 0) {
         *out_len = (size_t)rc;
@@ -212,7 +200,7 @@ static ErrCode tls_map_result(TlsConn *conn, int rc, size_t *out_len, const char
         return ERR_PEER_CLOSED;
     case SSL_ERROR_SYSCALL:
         ERR_clear_error();
-        return ERR_PEER_CLOSED;  // Abrupt EOF or a reset connection.
+        return ERR_PEER_CLOSED;
     default:
         tls_log_errors(what);
         return ERR_CRYPTO;
@@ -269,7 +257,7 @@ ErrCode tls_conn_handshake(TlsConn *conn) {
     return (rc == 1) ? ERR_OK : tls_map_result(conn, rc, &ignored, "handshake");
 }
 
-#else  // !CLACK_HAVE_OPENSSL
+#else
 
 bool tls_is_supported(void) {
     return false;

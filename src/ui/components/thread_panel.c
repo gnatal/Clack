@@ -391,7 +391,6 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
         .backgroundColor = THEME_BG,
         .border = {.color = THEME_DIVIDER, .width = {.left = 1}},
     }) {
-        // Header
         CLAY({
             .layout = {
                 .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(THEME_HEADER_HEIGHT)},
@@ -414,7 +413,6 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
             icon_button(CLAY_ID(THREAD_PANEL_CLOSE_ID), UI_ICON_CLOSE, 26.0f, false, frame);
         }
 
-        // Scrollable root + virtualized replies
         CLAY({
             .id = CLAY_ID(THREAD_PANEL_LIST_ID),
             .layout = {
@@ -425,7 +423,6 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
             },
             .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()},
         }) {
-            // Root message
             const DirUser *root_user = dir_find_user(&state->dir, th->root_author_id);
             StrSlice root_author = (root_user != NULL) ? str_from_cstr(dir_user_label(root_user))
                                                        : str_from_cstr(th->root_author);
@@ -468,7 +465,6 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
                 }
             }
 
-            // Reply count divider
             uint32_t rc = (uint32_t)th->window.count;
             if (th->root_reply_count > rc) {
                 rc = th->root_reply_count;
@@ -482,7 +478,6 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
                 CLAY_TEXT(clay_str(rc_label), thread_small_text(THEME_TEXT_DIM));
             }
 
-            // Virtualized reply rows
             const MessageWindow *win = &th->window;
             if (th->is_loading && win->count == 0) {
                 CLAY_TEXT(CLAY_STRING("Loading replies..."), thread_small_text(THEME_TEXT_DIM));
@@ -519,7 +514,6 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
             }
         }
 
-        // Thread composer: unified Slack-style rounded card + "Also send to #channel" checkbox.
         CLAY({
             .id = CLAY_ID(THREAD_PANEL_COMPOSER_ID),
             .layout = {

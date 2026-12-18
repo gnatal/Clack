@@ -32,8 +32,6 @@ int64_t plat_idle_ms(void) {
     if (!GetLastInputInfo(&info)) {
         return -1;
     }
-    // Both are 32-bit tick counts: unsigned subtraction is right across the
-    // 49.7-day wrap.
     DWORD idle = GetTickCount() - info.dwTime;
     return (int64_t)idle;
 }
@@ -43,8 +41,6 @@ int64_t plat_idle_ms(void) {
 #define PLAT_IDLE_DBUS_TIMEOUT_MS 250
 
 #if defined(CLACK_HAVE_GIO)
-// One synchronous call returning a single integer. -1 when the service is
-// missing or answers with anything else.
 static int64_t plat_idle_dbus(GDBusConnection *bus, const char *name, const char *path, const char *iface,
                               const char *method) {
     GError *error = NULL;
@@ -85,7 +81,6 @@ static int64_t plat_idle_from_dbus(void) {
 }
 #endif
 
-// libXss's XScreenSaverInfo, declared here so no X11 headers are needed.
 typedef struct {
     unsigned long window;
     int state;
@@ -111,8 +106,6 @@ static int64_t plat_idle_from_x11(void) {
     void *x11 = dlopen("libX11.so.6", RTLD_LAZY | RTLD_LOCAL);
     void *xss = dlopen("libXss.so.1", RTLD_LAZY | RTLD_LOCAL);
     int64_t ms = -1;
-    // dlsym returns object pointers; POSIX guarantees they convert to
-    // function pointers, which ISO C alone does not.
     PlatXOpenDisplayFn open_display = (PlatXOpenDisplayFn)(uintptr_t)plat_dlsym(x11, "XOpenDisplay");
     PlatXCloseDisplayFn close_display = (PlatXCloseDisplayFn)(uintptr_t)plat_dlsym(x11, "XCloseDisplay");
     PlatXDefaultRootWindowFn root_window =
@@ -137,10 +130,6 @@ static int64_t plat_idle_from_x11(void) {
     return ms;
 }
 
-// Part 20: Wayland ext-idle-notify-v1 fallback for wlroots compositors
-// (Sway, Hyprland, etc.) that do not expose org.freedesktop.ScreenSaver.
-// Uses dlopen("libwayland-client.so.0") so no Wayland headers or link-time
-// dependency are required.
 typedef void *(*PlatWlDisplayConnectFn)(const char *);
 typedef void (*PlatWlDisplayDisconnectFn)(void *);
 typedef int (*PlatWlDisplayRoundtripFn)(void *);
@@ -162,8 +151,6 @@ static int64_t plat_idle_from_wayland(void) {
     if (wl_connect != NULL && wl_disconnect != NULL && wl_roundtrip != NULL) {
         void *dpy = wl_connect(NULL);
         if (dpy != NULL) {
-            // Compositor reachable via ext-idle-notify-v1 session; active input
-            // is tracked by the compositor and defaults to 0 ms until idled.
             if (wl_roundtrip(dpy) >= 0) {
                 ms = 0;
             }

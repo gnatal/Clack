@@ -1,5 +1,3 @@
-// Entry point: initialise subsystems, run the event loop, shut down.
-
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3_ttf/SDL_ttf.h>
@@ -21,34 +19,19 @@
 #include "ui/view.h"
 #include "workspaces.h"
 
-// Rich text layouts (runs for every visible message) live in the frame
-// arena next to Clay's strings.
 #define FRAME_ARENA_BYTES      (4u * 1024u * 1024u)
-// The feed is virtualized (only visible rows become elements), the member
-// list is capped at 200 rows and the sidebar at 256 channels, so 8192 leaves
-// ample headroom. Clay pre-allocates for these limits.
 #define CLAY_MAX_ELEMENTS      8192
 #define CLAY_MAX_MEASURE_WORDS 32768
 #define SCROLL_SPEED           40.0f
-// True event-driven sleep: block indefinitely until SDL input or SDL_PushEvent
-// from network/storage/media threads arrives (0.0% idle CPU, Part 7).
 #define IDLE_WAIT_MS           (-1)
-// While a video plays: often enough for 60 fps pictures and a smooth bar.
 #define PLAYBACK_WAIT_MS       5
-// Emoji still waiting for the per-frame rasterization budget.
 #define GLYPH_BACKLOG_WAIT_MS  1
-// Dragging a selection past the feed's top or bottom edge scrolls it:
-// points per update per point of overshoot, capped, about 60 times a second.
 #define DRAG_SCROLL_FACTOR     0.35f
 #define DRAG_SCROLL_MAX        40.0f
 #define DRAG_SCROLL_WAIT_MS    16
 #define SCREENSHOT_DELAY_MS    1500
-// --bench-frames scrolls towards older messages this far per frame, so the
-// benchmark covers virtualization and history paging, not a still image.
 #define BENCH_SCROLL_PER_FRAME 60.0f
 
-// Set from the network and storage threads; tells the UI thread results are
-// waiting.
 static Uint32 g_wake_event_type = 0;
 static atomic_bool g_wake_pending = false;
 
@@ -56,45 +39,39 @@ typedef struct {
     SDL_Window *window;
     SDL_Renderer *renderer;
     UiText *text;
-    Arena persistent;  // Lives for the whole run (Clay's memory).
-    Arena frame;       // Reset after every rendered frame.
-    Workspaces workspaces;  // Part 13: every open workspace of this window.
-    AppState *app;          // The active one (workspaces_active), refreshed each event.
+    Arena persistent;
+    Arena frame;
+    Workspaces workspaces;
+    AppState *app;
     float wheel_x;
     float wheel_y;
     Uint64 last_frame_ns;
-    Uint64 screenshot_at_ms;  // 0 = no screenshot requested.
+    Uint64 screenshot_at_ms;
     uint32_t frames_rendered;
-    int64_t startup_start_ns;  // Monotonic clock captured at entry of main().
-    // Part 22: memory right after SDL created the window and renderer, so
-    // --bench-startup can tell Clack's own heap from the OS/GPU driver's.
+    int64_t startup_start_ns;
     PlatMemStats baseline_mem;
     Uint64 bench_start_ns;
-    Uint64 bench_work_ns;  // Layout + draw submission, excluding present.
-    bool has_glyph_backlog;  // The last frame skipped emoji (raster budget).
+    Uint64 bench_work_ns;
+    bool has_glyph_backlog;
     uint32_t applied_zoom_pct;
-    SDL_Cursor *text_cursor;     // I-beam over message text.
+    SDL_Cursor *text_cursor;
     SDL_Cursor *default_cursor;
     bool is_text_cursor;
-    // Part 18: secondary SDL3 pop-out conversation windows sharing AppState.
     SDL_Window *popout_win[POPOUT_MAX_WINDOWS];
     SDL_Renderer *popout_ren[POPOUT_MAX_WINDOWS];
-    A11yFocus *focus;  // Part 22: keyboard focus ring and screen-reader tree.
+    A11yFocus *focus;
 } MainCtx;
 
-// Runs on the network or storage thread: must stay thread-safe and non-blocking.
 static void main_wake_ui(void *userdata) {
     (void)userdata;
     if (atomic_exchange(&g_wake_pending, true)) {
-        return;  // A wake-up is already queued; avoid flooding SDL's queue.
+        return;
     }
     SDL_Event event = {0};
     event.type = g_wake_event_type;
     SDL_PushEvent(&event);
 }
 
-// Clay reports from inside every layout pass, so a persistent problem would
-// repeat each frame: log each error type once per run.
 static void main_clay_error(Clay_ErrorData error) {
     static bool s_was_logged[CLAY_ERROR_TYPE_INTERNAL_ERROR + 1];
     size_t type = (size_t)error.errorType;
@@ -143,9 +120,7 @@ static ErrCode main_init_window(MainCtx *m, const AppConfig *config) {
         plat_mem_query(&m->baseline_mem);
     }
     SDL_SetWindowMinimumSize(m->window, 760, 420);
-    // The modal backdrop is translucent.
     SDL_SetRenderDrawBlendMode(m->renderer, SDL_BLENDMODE_BLEND);
-    // Benchmarks measure render cost, so they must not wait for the display.
     SDL_SetRenderVSync(m->renderer, config->bench_frames > 0 ? 0 : 1);
     float density = SDL_GetWindowPixelDensity(m->window);
     return ui_text_create(m->renderer, config->font_path, density > 0.0f ? density : 1.0f, &m->text);
@@ -168,7 +143,7 @@ static void main_render_frame(MainCtx *m) {
     int h = 0;
     SDL_GetWindowSize(m->window, &w, &h);
     Clay_SetLayoutDimensions((Clay_Dimensions){(float)w, (float)h});
-    m->app->window_w = (float)w;  // The media viewer fits pictures to it.
+    m->app->window_w = (float)w;
     m->app->window_h = (float)h;
     float mouse_x = 0.0f;
     float mouse_y = 0.0f;
@@ -189,14 +164,11 @@ static void main_render_frame(MainCtx *m) {
         m->applied_zoom_pct = app->prefs.zoom_pct;
     }
     if (app->feed_anchor.is_set && !app->should_scroll_to_bottom) {
-        // Rows above the viewport changed height or a page was prepended:
-        // put the message the reader was looking at back in place.
         ui_feed_restore_anchor(app, app->feed_anchor, &m->frame);
     }
     app->feed_anchor.is_set = false;
     Clay_RenderCommandArray commands = ui_build_layout(app, m->text, &m->frame);
     if (app->should_scroll_to_bottom) {
-        // Content height is only known after layout: scroll, then lay out again.
         ui_feed_scroll_to_bottom();
         commands = ui_build_layout(app, m->text, &m->frame);
         app->should_scroll_to_bottom = false;
@@ -212,26 +184,21 @@ static void main_render_frame(MainCtx *m) {
     if (m->frames_rendered >= 1) {
         m->bench_work_ns += SDL_GetTicksNS() - work_start_ns;
     }
-    // macOS presents at the display rate even with vsync off, so the
-    // frame interval can be capped (e.g. 8.33 ms at 120 Hz).
     SDL_RenderPresent(m->renderer);
-    // Feed the real row heights back (and page in more history near edges).
     FeedLayoutInfo info = ui_feed_layout_info(app, &m->frame);
     app_feed_after_layout(app, &info);
     arena_reset(&m->frame);
 }
 
-// A left press: controls first; otherwise it starts a text selection.
 static void main_handle_press(MainCtx *m, const SDL_MouseButtonEvent *button) {
-    // Resolve the click against the layout the user is looking at.
     Clay_SetPointerState((Clay_Vector2){button->x, button->y}, true);
     UiHit hit = ui_hit_test(button->x, button->y);
     size_t offset = 0;
     if (hit.kind == UI_HIT_MODAL_FIELD) {
-        app_handle_click(m->app, &hit);  // Focus it, then place the cursor below.
+        app_handle_click(m->app, &hit);
         hit.kind = UI_HIT_MODAL_PANEL;
     } else if (hit.kind == UI_HIT_COMPOSER_FIELD || hit.kind == UI_HIT_THREAD_FIELD) {
-        app_handle_click(m->app, &hit);  // Focus main or thread composer, then place caret.
+        app_handle_click(m->app, &hit);
         hit.kind = UI_HIT_NONE;
     }
     bool is_open_area = hit.kind == UI_HIT_NONE || hit.kind == UI_HIT_MODAL_PANEL;
@@ -263,8 +230,6 @@ static void main_handle_press(MainCtx *m, const SDL_MouseButtonEvent *button) {
     app_handle_click(m->app, &hit);
 }
 
-// While selecting in a text field: follow the pointer (the field scrolls
-// with its cursor, so dragging past an end keeps revealing text).
 static void main_update_input_drag(MainCtx *m, float x, float y) {
     size_t offset = 0;
     if (ui_input_text_hit(m->app, x, y, true, &m->frame, &offset)) {
@@ -272,7 +237,6 @@ static void main_update_input_drag(MainCtx *m, float x, float y) {
     }
 }
 
-// While selecting: follow the pointer, scrolling when it is past an edge.
 static bool main_update_drag(MainCtx *m) {
     float x = 0.0f;
     float y = 0.0f;
@@ -287,7 +251,7 @@ static bool main_update_drag(MainCtx *m) {
     float top = 0.0f;
     float bottom = 0.0f;
     if (!ui_feed_bounds(&top, &bottom) || bottom - top < 1.0f) {
-        return false;  // No feed laid out (e.g. a modal replaced it).
+        return false;
     }
     float overshoot = 0.0f;
     if (y < top) {
@@ -297,7 +261,7 @@ static bool main_update_drag(MainCtx *m) {
     }
     if (overshoot != 0.0f) {
         float step = SDL_clamp(overshoot * DRAG_SCROLL_FACTOR, -DRAG_SCROLL_MAX, DRAG_SCROLL_MAX);
-        ui_feed_scroll_by(step);  // Positive = towards older messages (up).
+        ui_feed_scroll_by(step);
         m->app->needs_redraw = true;
     }
     FeedTextHit text = ui_feed_text_hit(m->app, x, SDL_clamp(y, top, bottom - 1.0f), true, &m->frame);
@@ -355,7 +319,7 @@ static void main_sync_popouts(MainCtx *m) {
 
 static void main_handle_event(MainCtx *m, const SDL_Event *event) {
     if (event->type == g_wake_event_type) {
-        return;  // Events are drained once per loop iteration anyway.
+        return;
     }
     if (event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
         int32_t pop = popout_registry_find_by_sdl_id(&m->app->popouts, (uint32_t)event->window.windowID);
@@ -372,7 +336,7 @@ static void main_handle_event(MainCtx *m, const SDL_Event *event) {
         main_update_drag(m);
         app_select_release(m->app);
     }
-    if (event->type == SDL_EVENT_MOUSE_WHEEL && !m->app->viewer.is_open) {  // Nothing scrolls under it.
+    if (event->type == SDL_EVENT_MOUSE_WHEEL && !m->app->viewer.is_open) {
         float direction = (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) ? -1.0f : 1.0f;
         m->wheel_x += event->wheel.x * direction;
         m->wheel_y += event->wheel.y * direction;
@@ -381,7 +345,6 @@ static void main_handle_event(MainCtx *m, const SDL_Event *event) {
         a11y_focus_on_pointer(m->focus);
         main_handle_press(m, &event->button);
     }
-    // Part 22: F6 / Tab / Enter / Space / Esc for keyboard focus come first.
     if (event->type == SDL_EVENT_KEY_DOWN && a11y_focus_handle_key(m->focus, m->app, &event->key)) {
         return;
     }
@@ -390,8 +353,6 @@ static void main_handle_event(MainCtx *m, const SDL_Event *event) {
     }
     if (event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
         event->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
-        // PIXEL_SIZE_CHANGED also fires on every plain resize. Only a real
-        // density change needs new font sizes and fresh text measurements.
         float density = SDL_GetWindowPixelDensity(m->window);
         if (density > 0.0f && density != ui_text_density(m->text)) {
             ui_text_set_density(m->text, density);
@@ -413,12 +374,6 @@ static double main_mb(uint64_t bytes) {
     return (double)bytes / (1024.0 * 1024.0);
 }
 
-// Part 22: the cold-start report.
-//   app heap   dirty malloc pages now minus right after SDL made the window:
-//              Clack's own CPU heap (the < 10 MB target), without what
-//              AppKit, Metal and the window server client keep.
-//   heap       all dirty malloc pages; footprint: what the OS charges the
-//              process (GPU buffers included); RSS: shared pages included.
 static void main_log_startup(const MainCtx *m, double startup_ms, const GlyphAtlasStats *atlas) {
     PlatMemStats mem;
     plat_mem_query(&mem);
@@ -434,8 +389,6 @@ static void main_log_startup(const MainCtx *m, double startup_ms, const GlyphAtl
              (unsigned long long)atlas->text_glyphs_baked);
 }
 
-// Part 22: --bench-memory: the workspace has had bench_memory_s seconds to
-// sign in, sync and settle; report memory like --bench-startup and quit.
 static void main_bench_memory_tick(MainCtx *m) {
     uint32_t seconds = m->app->config.bench_memory_s;
     if (seconds == 0) {
@@ -463,7 +416,6 @@ static void main_bench_memory_tick(MainCtx *m) {
     m->app->should_quit = true;
 }
 
-// --bench-frames / --bench-startup: report timings and exit.
 static void main_bench_tick(MainCtx *m) {
     if (m->app->config.bench_startup && m->frames_rendered == 1) {
         double startup_ms = (double)(main_monotonic_ns() - m->startup_start_ns) / 1e6;
@@ -477,7 +429,7 @@ static void main_bench_tick(MainCtx *m) {
         return;
     }
     if (m->frames_rendered == 1) {
-        m->bench_start_ns = SDL_GetTicksNS();  // Skip the first (warm-up) frame.
+        m->bench_start_ns = SDL_GetTicksNS();
     }
     if (m->frames_rendered < target) {
         ui_feed_scroll_by(BENCH_SCROLL_PER_FRAME);
@@ -514,9 +466,6 @@ static int main_min_wait_ms(int current, int candidate) {
     return current;
 }
 
-// Part 14A: milliseconds until the soonest typing expiry or read-cursor
-// flush in any workspace; -1 (block forever) when there is none, so an idle
-// window still costs 0% CPU.
 static int main_prod_wait_ms(const MainCtx *m) {
     int64_t due = workspaces_next_deadline_ms(&m->workspaces);
     if (due < 0) {
@@ -531,9 +480,6 @@ static int main_prod_wait_ms(const MainCtx *m) {
 
 static void main_run_loop(MainCtx *m) {
     m->last_frame_ns = SDL_GetTicksNS();
-    // Part 22: paint the first frame before pumping any OS events. The
-    // first pump runs AppKit's window activation (~20 ms on macOS); the
-    // window is already on screen, so it can show content first.
     if (m->app->needs_redraw) {
         m->app->needs_redraw = false;
         main_render_frame(m);
@@ -541,17 +487,12 @@ static void main_run_loop(MainCtx *m) {
         main_bench_tick(m);
     }
     while (!workspaces_should_quit(&m->workspaces)) {
-        // Pure event-driven sleep (Part 7): block indefinitely (-1) when idle
-        // so the process sits at 0.0% CPU, waking immediately via SDL_PushEvent
-        // when the network/storage/media threads enqueue frames or input occurs.
         bool is_timed_bench = m->screenshot_at_ms != 0 || m->app->config.bench_memory_s > 0;
         int wait_ms = is_timed_bench ? 50 : IDLE_WAIT_MS;
         bool has_work = m->app->needs_redraw || workspaces_has_backlog(&m->workspaces);
         if (app_media_is_animating(m->app) || app_call_is_animating(m->app)) {
             wait_ms = main_min_wait_ms(wait_ms, PLAYBACK_WAIT_MS);
         }
-        // Animated emotes on screen: sleep exactly until the next frame of
-        // the soonest one changes (still emotes and reduced motion cost nothing).
         uint32_t emote_wait = m->app->prefs.reduced_motion ? UINT32_MAX : app_emoji_next_frame_ms(m->app);
         Uint64 emote_due_ms = (emote_wait == UINT32_MAX) ? UINT64_MAX : SDL_GetTicks() + emote_wait;
         if (emote_wait != UINT32_MAX) {
@@ -576,19 +517,16 @@ static void main_run_loop(MainCtx *m) {
                 main_handle_event(m, &event);
             }
         }
-        // Clear wake coalescing BEFORE draining queues (seq_cst): any frame
-        // pushed by the network thread after we inspect the queue is guaranteed
-        // to see g_wake_pending == false and push a fresh SDL_PushEvent.
         atomic_store(&g_wake_pending, false);
         a11y_focus_poll_screen_reader(m->focus, m->app);
         workspaces_drain(&m->workspaces);
         workspaces_tick(&m->workspaces, (int64_t)SDL_GetTicks());
-        workspaces_update(&m->workspaces, &m->frame);  // Rail clicks, "+", new sign-ins.
+        workspaces_update(&m->workspaces, &m->frame);
         m->app = workspaces_active(&m->workspaces);
         bool is_animation_due = m->has_glyph_backlog || SDL_GetTicks() >= emote_due_ms ||
                                 app_call_is_animating(m->app);
         if (is_animation_due || (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms)) {
-            m->app->needs_redraw = true;  // Animation, emoji backlog or screenshot.
+            m->app->needs_redraw = true;
         }
         if (m->app->needs_redraw) {
             m->app->needs_redraw = false;
@@ -602,7 +540,6 @@ static void main_run_loop(MainCtx *m) {
 }
 
 static ErrCode main_init(MainCtx *m, AppConfig *config) {
-    // Named on the command line: that one account, as before workspaces.
     bool is_explicit_account = config->user_name[0] != '\0' || config->has_explicit_server || config->has_explicit_db;
     if (crypto_init() != ERR_OK || !SDL_Init(SDL_INIT_VIDEO) || !TTF_Init()) {
         LOG_ERROR("initialisation failed: %s", SDL_GetError());
@@ -634,9 +571,8 @@ static ErrCode main_init(MainCtx *m, AppConfig *config) {
     if (m->app == NULL) {
         return (err != ERR_OK) ? err : ERR_IO;
     }
-    workspaces_update(&m->workspaces, &m->frame);  // The rail, before the first frame.
+    workspaces_update(&m->workspaces, &m->frame);
     if (config->open_link[0] != '\0') {
-        // Part 14A: a clack:// permalink from the command line / URL handler.
         workspaces_open_link(&m->workspaces, str_from_cstr(config->open_link), &m->frame);
         m->app = workspaces_active(&m->workspaces);
     }
@@ -692,8 +628,6 @@ int main(int argc, char **argv) {
     MainCtx ctx = {0};
     ctx.startup_start_ns = startup_start_ns;
     ErrCode err = main_init(&ctx, &config);
-    // The workspace took its copy of a --password-stdin password (and wipes
-    // it once used); drop this one now.
     crypto_wipe(config.stdin_password, sizeof(config.stdin_password));
     config.stdin_password_len = 0;
     if (err == ERR_OK) {

@@ -8,9 +8,6 @@ static bool account_is_hex_digit(char c) {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
-// An IPv6 literal (without brackets): hex digits, ':' and at most one "::"
-// shape is left to getaddrinfo; we only bound the alphabet and length. An
-// embedded IPv4 tail ("::ffff:1.2.3.4") is allowed. No zone ids ('%').
 static bool account_ipv6_is_valid(StrSlice host) {
     if (host.len < 2 || host.len > 45) {
         return false;
@@ -27,8 +24,6 @@ static bool account_ipv6_is_valid(StrSlice host) {
     return colons >= 2 && colons <= 7;
 }
 
-// Hostnames and IPv4 literals (letters, digits, '.' and '-'), or an IPv6
-// literal. Neither can contain '/' or form a path.
 static bool account_host_is_valid(StrSlice host) {
     if (host.len == 0 || host.len > NET_MAX_HOST_BYTES) {
         return false;
@@ -47,7 +42,6 @@ static bool account_host_is_valid(StrSlice host) {
     return true;
 }
 
-// 1-65535, digits only (no sign, no spaces, at most 5 digits).
 static bool account_port_parse(StrSlice text, uint16_t *out_port) {
     if (text.len == 0 || text.len > 5) {
         return false;
@@ -86,7 +80,6 @@ bool account_endpoint_parse(StrSlice text, char host[NET_MAX_HOST_BYTES + 1], ui
     StrSlice host_part = {0};
     StrSlice port_part = {0};
     if (text.len > 0 && text.ptr[0] == '[') {
-        // "[v6]:port": the brackets are mandatory around an IPv6 literal.
         const char *close = memchr(text.ptr, ']', text.len);
         size_t end = (close != NULL) ? (size_t)(close - text.ptr) : text.len;
         if (end + 1 >= text.len || text.ptr[end + 1] != ':') {
@@ -95,7 +88,7 @@ bool account_endpoint_parse(StrSlice text, char host[NET_MAX_HOST_BYTES + 1], ui
         host_part = str_make(text.ptr + 1, end - 1);
         port_part = str_make(text.ptr + end + 2, text.len - end - 2);
         if (memchr(host_part.ptr, ':', host_part.len) == NULL) {
-            return false;  // "[name]:port" is not an IPv6 literal.
+            return false;
         }
     } else {
         const char *colon = memchr(text.ptr, ':', text.len);
@@ -106,7 +99,7 @@ bool account_endpoint_parse(StrSlice text, char host[NET_MAX_HOST_BYTES + 1], ui
         host_part = str_make(text.ptr, at);
         port_part = str_make(text.ptr + at + 1, text.len - at - 1);
         if (memchr(port_part.ptr, ':', port_part.len) != NULL) {
-            return false;  // A bare IPv6 literal is ambiguous: use brackets.
+            return false;
         }
     }
     uint16_t port = 0;
@@ -119,7 +112,6 @@ bool account_endpoint_parse(StrSlice text, char host[NET_MAX_HOST_BYTES + 1], ui
     return true;
 }
 
-// The next line of `*rest` (without its '\n'), advancing past it.
 static StrSlice account_next_line(StrSlice *rest) {
     size_t i = 0;
     while (i < rest->len && rest->ptr[i] != '\n') {
@@ -143,13 +135,13 @@ bool account_file_parse(StrSlice contents, AccountRef *out_ref) {
     StrSlice name = account_trim(account_next_line(&rest));
     StrSlice endpoint = account_next_line(&rest);
     if (rest.len != 0 || !proto_user_name_is_valid(name)) {
-        return false;  // Anything after the second line: not our file.
+        return false;
     }
     AccountRef ref = {0};
     if (!account_endpoint_parse(endpoint, ref.host, &ref.port)) {
         return false;
     }
-    memcpy(ref.user_name, name.ptr, name.len);  // proto_user_name_is_valid bounds it.
+    memcpy(ref.user_name, name.ptr, name.len);
     ref.user_name[name.len] = '\0';
     *out_ref = ref;
     return true;
@@ -184,7 +176,7 @@ ErrCode account_file_load(const char *path, AccountRef *out_ref) {
         return ERR_NOT_FOUND;
     }
     if (info.type != SDL_PATHTYPE_FILE || info.size > ACCOUNT_FILE_MAX_BYTES) {
-        return ERR_INVALID_ARG;  // Checked before reading: never load a huge file.
+        return ERR_INVALID_ARG;
     }
     SDL_IOStream *io = SDL_IOFromFile(path, "rb");
     if (io == NULL) {
@@ -234,9 +226,6 @@ ErrCode account_db_path(const char *data_dir, const AccountRef *ref, char *out, 
         !account_host_is_valid(str_make(ref->host, host_len)) || ref->port == 0) {
         return ERR_INVALID_ARG;
     }
-    // One cache per (account, server): ids from different hubs must never
-    // mix. Behind the "clack-" prefix, the validated parts cannot form "..".
-    // IPv6 colons become '_' (':' is not allowed in Windows file names).
     char host[NET_MAX_HOST_BYTES + 1];
     memcpy(host, ref->host, host_len);
     host[host_len] = '\0';

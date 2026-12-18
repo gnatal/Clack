@@ -1,5 +1,3 @@
-// Part 16: the Canvas RGA (see canvas_crdt.h).
-
 #include "ui/canvas_crdt.h"
 
 #include <stdlib.h>
@@ -32,8 +30,6 @@ void canvas_free(CanvasDoc *doc) {
     doc->visible_bytes = 0;
 }
 
-// Index of the element with this id, or -1. Linear: ops are small and the
-// common case (a typed run) finds its origin without a lookup.
 static int64_t canvas_find(const CanvasDoc *doc, CrdtId id) {
     for (uint32_t i = 0; i < doc->count; i++) {
         if (crdt_id_equal(doc->elems[i].id, id)) {
@@ -49,9 +45,6 @@ static void canvas_note_clock(CanvasDoc *doc, uint64_t counter) {
     }
 }
 
-// RGA integration: right after the origin, skipping every element with a
-// greater id (those were inserted concurrently, or later, at the same spot
-// and win the left position). Returns the new element's index.
 static uint32_t canvas_insert_after(CanvasDoc *doc, int64_t origin_index, const CanvasElem *elem) {
     uint32_t pos = (uint32_t)(origin_index + 1);
     while (pos < doc->count && crdt_id_compare(doc->elems[pos].id, elem->id) > 0) {
@@ -65,10 +58,6 @@ static uint32_t canvas_insert_after(CanvasDoc *doc, int64_t origin_index, const 
     canvas_note_clock(doc, elem->id.counter);
     return pos;
 }
-
-// ===========================================================================
-// Applying ops
-// ===========================================================================
 
 typedef struct {
     CrdtId first;
@@ -88,7 +77,7 @@ static ErrCode canvas_apply_insert(CanvasDoc *doc, const CanvasInsert *ins) {
     uint64_t k = 0;
     while (pos < ins->text.len) {
         uint32_t cp = 0;
-        size_t cp_len = utf8_decode(ins->text.ptr, ins->text.len, pos, &cp);  // 1..4 (validated text).
+        size_t cp_len = utf8_decode(ins->text.ptr, ins->text.len, pos, &cp);
         if (cp_len == 0) {
             break;
         }
@@ -100,7 +89,7 @@ static ErrCode canvas_apply_insert(CanvasDoc *doc, const CanvasInsert *ins) {
         memcpy(elem.bytes, ins->text.ptr + pos, elem.len);
         int64_t existing = canvas_find(doc, elem.id);
         if (existing >= 0) {
-            origin = existing;  // Already applied (a replay): keep walking the run.
+            origin = existing;
         } else if (doc->count >= CANVAS_MAX_ELEMS) {
             return ERR_LIMIT_REACHED;
         } else {
@@ -115,7 +104,7 @@ static ErrCode canvas_apply_insert(CanvasDoc *doc, const CanvasInsert *ins) {
 static void canvas_apply_delete(CanvasDoc *doc, CrdtId id) {
     int64_t i = canvas_find(doc, id);
     if (i < 0 || doc->elems[i].is_deleted) {
-        return;  // Unknown (its insert never reached us) or already gone.
+        return;
     }
     doc->elems[i].is_deleted = true;
     doc->visible_count--;
@@ -126,13 +115,11 @@ static bool canvas_read_insert(CrdtReader *r, CanvasInsert *out) {
     out->first = crdt_get_id(r);
     out->origin = crdt_get_id(r);
     out->text = crdt_get_text(r, CANVAS_MAX_INSERT_BYTES, true);
-    // Ids are never zero, and a run must not wrap its counter.
     bool is_sane = out->first.counter != 0 && out->first.replica != 0 && out->text.len > 0 &&
                    out->first.counter <= UINT64_MAX - out->text.len;
     return r->is_ok && is_sane;
 }
 
-// Parses the whole op first so a malformed one changes nothing.
 static bool canvas_op_is_well_formed(ByteSlice op) {
     CrdtReader r = crdt_reader(op);
     if (crdt_get_u8(&r) != CANVAS_OP_VERSION) {
@@ -208,11 +195,6 @@ ErrCode canvas_text(const CanvasDoc *doc, char *out, size_t cap, size_t *out_len
     return ERR_OK;
 }
 
-// ===========================================================================
-// Local edits
-// ===========================================================================
-
-// Index of the k-th visible element, or doc->count when k is past the end.
 static uint32_t canvas_visible_index(const CanvasDoc *doc, uint32_t k) {
     uint32_t seen = 0;
     for (uint32_t i = 0; i < doc->count; i++) {
@@ -227,13 +209,12 @@ static uint32_t canvas_visible_index(const CanvasDoc *doc, uint32_t k) {
 }
 
 typedef struct {
-    uint32_t prefix;      // Code points kept at the start.
-    uint32_t old_mid;     // Visible code points to delete after the prefix.
-    size_t new_mid_start; // Byte range of target to insert.
+    uint32_t prefix;
+    uint32_t old_mid;
+    size_t new_mid_start;
     size_t new_mid_end;
 } CanvasDiff;
 
-// Common prefix and suffix in code points between the visible text and target.
 static void canvas_diff(const CanvasDoc *doc, StrSlice target, CanvasDiff *out) {
     uint32_t prefix = 0;
     size_t tpos = 0;
@@ -282,7 +263,6 @@ static void canvas_encode_deletes(CanvasDoc *doc, const CanvasDiff *diff, CrdtWr
     }
 }
 
-// Inserts at most CANVAS_MAX_INSERT_BYTES (on a code point boundary).
 static void canvas_encode_insert(const CanvasDoc *doc, uint64_t replica, const CanvasDiff *diff, StrSlice target,
                                  CrdtWriter *w) {
     StrSlice mid = str_make(target.ptr + diff->new_mid_start, diff->new_mid_end - diff->new_mid_start);
@@ -312,8 +292,6 @@ ErrCode canvas_make_edit(CanvasDoc *doc, uint64_t replica, StrSlice target, uint
     if (diff.old_mid == 0 && !has_insert) {
         return ERR_OK;
     }
-    // Deletes go first; inserts only once every delete of the edit fits
-    // in this op (so the insert's origin is final).
     bool does_insert = has_insert && diff.old_mid <= CANVAS_MAX_DELETE_IDS;
     CrdtWriter w = crdt_writer(out, cap);
     crdt_put_u8(&w, CANVAS_OP_VERSION);
@@ -334,10 +312,6 @@ ErrCode canvas_make_edit(CanvasDoc *doc, uint64_t replica, StrSlice target, uint
     }
     return err;
 }
-
-// ===========================================================================
-// Part 20: Canvas structured blocks (checklists, fenced code, embeds)
-// ===========================================================================
 
 static bool canvas_starts_with(StrSlice s, const char *prefix) {
     size_t n = strlen(prefix);
@@ -366,7 +340,6 @@ size_t canvas_parse_blocks(StrSlice text, CanvasBlock *out, size_t cap) {
         blk.start = line_start;
         blk.len = line.len;
 
-        // 1. Fenced code block: ```lang ... ```
         if (canvas_starts_with(line, "```")) {
             blk.kind = CANVAS_BLOCK_CODE;
             blk.meta = str_make(line.ptr + 3u, line.len - 3u);
@@ -395,7 +368,6 @@ size_t canvas_parse_blocks(StrSlice text, CanvasBlock *out, size_t cap) {
             continue;
         }
 
-        // 2. Checklist item: "- [ ] text" or "- [x] text" or "- [X] text"
         if (line.len >= 5u && line.ptr[0] == '-' && line.ptr[1] == ' ' && line.ptr[2] == '[' &&
             (line.ptr[3] == ' ' || line.ptr[3] == 'x' || line.ptr[3] == 'X') && line.ptr[4] == ']') {
             blk.kind = CANVAS_BLOCK_CHECKLIST;
@@ -407,7 +379,6 @@ size_t canvas_parse_blocks(StrSlice text, CanvasBlock *out, size_t cap) {
             continue;
         }
 
-        // 3. Heading: #, ##, ###
         if (line.ptr[0] == '#') {
             uint8_t lvl = 0;
             while (lvl < 3u && (size_t)lvl < line.len && line.ptr[lvl] == '#') {
@@ -423,7 +394,6 @@ size_t canvas_parse_blocks(StrSlice text, CanvasBlock *out, size_t cap) {
             }
         }
 
-        // 4. Embedded message or file reference
         if (canvas_starts_with(line, "clack://msg/")) {
             blk.kind = CANVAS_BLOCK_EMBED_MSG;
             blk.content = line;
@@ -439,7 +409,6 @@ size_t canvas_parse_blocks(StrSlice text, CanvasBlock *out, size_t cap) {
             continue;
         }
 
-        // 5. Paragraph
         blk.kind = CANVAS_BLOCK_PARAGRAPH;
         blk.content = line;
         out[count++] = blk;

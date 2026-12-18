@@ -1,6 +1,3 @@
-// Part 22: platforms without a screen-reader bridge yet (Windows UI
-// Automation and Linux AT-SPI2 are tracked in roadmap.md). Keyboard focus
-// navigation still works there; only the OS-level tree is missing.
 #include "platform/plat_a11y.h"
 
 bool plat_a11y_is_supported(void) {

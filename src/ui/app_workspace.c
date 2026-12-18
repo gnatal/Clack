@@ -1,10 +1,3 @@
-// Part 13 on the wiring layer: what the hub says about its workspace, and
-// invite links created from inside the app.
-//
-// An invite code arrives exactly once (INVITE_LINK with has_code). It goes
-// to the clipboard as a clack://invite link and is wiped; it is never
-// logged, stored or shown in a notice.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -52,7 +45,6 @@ static void app_workspace_on_info(AppState *state, const NetEvent *evt) {
     info.name[sizeof(info.name) - 1u] = '\0';
     info.registration = evt->data.workspace_info.registration;
     info.features = evt->data.workspace_info.features;
-    // Part 15: the admin's custom profile field labels (validated by transport).
     uint8_t field_count = evt->data.workspace_info.profile_field_count;
     if (field_count > PROFILE_MAX_CUSTOM_FIELDS) {
         field_count = PROFILE_MAX_CUSTOM_FIELDS;
@@ -62,7 +54,6 @@ static void app_workspace_on_info(AppState *state, const NetEvent *evt) {
         info.profile_fields[i][sizeof(info.profile_fields[i]) - 1u] = '\0';
     }
     info.profile_field_count = field_count;
-    // Part 21: compliance mode (signed by the pinned hub identity) and SSO.
     info.compliance_flags = evt->data.workspace_info.compliance_flags;
     info.is_policy_verified = evt->data.workspace_info.is_policy_verified;
     info.emoji_policy = evt->data.workspace_info.emoji_policy;
@@ -78,7 +69,7 @@ static void app_workspace_on_info(AppState *state, const NetEvent *evt) {
 
 static void app_workspace_on_invite(AppState *state, NetEvent *evt) {
     if (!evt->data.invite_link.has_code) {
-        return;  // A list row: the settings dialog does not list them (yet).
+        return;
     }
     WorkspaceInvite invite = {0};
     memcpy(invite.host, state->config.server_host, sizeof(invite.host));

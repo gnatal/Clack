@@ -9,16 +9,11 @@
 #include "db/db.h"
 #include "db/db_internal.h"
 
-// Opening the local cache encrypted at rest (Part 10). See crypt_vfs.h for
-// the on-disk format and documentation/sender_keys.md for the threat model.
-
 #define DB_SECURE_TMP_SUFFIX ".enc-tmp"
 #define DB_SECURE_MAX_PATH   4096u
 
 static const char DB_SQLITE_MAGIC[16] = "SQLite format 3";
 
-// A pre-Part-10 file starts with the plaintext SQLite header; an encrypted
-// one starts with ciphertext. Missing or empty files are neither.
 static bool db_secure_is_plaintext(const char *path) {
     FILE *file = fopen(path, "rb");
     if (file == NULL) {
@@ -35,9 +30,6 @@ static bool db_secure_uri_char_is_plain(char c) {
            c == '.' || c == '_' || c == '-' || c == '~';
 }
 
-// "file:<percent-encoded path>?vfs=<name>". Heap-owned; NULL on failure.
-// Every byte outside a small safe set is escaped, so '?', '#' or '%' in a
-// path can never be read as URI syntax.
 static char *db_secure_make_uri(const char *path, const char *vfs_name) {
     static const char hex[] = "0123456789ABCDEF";
     size_t path_len = strnlen(path, DB_SECURE_MAX_PATH + 1u);
@@ -79,9 +71,6 @@ static void db_secure_unlink_quietly(const char *path) {
     }
 }
 
-// Copies the plaintext file into the encrypted format with VACUUM INTO,
-// whose destination is opened through our VFS. SQLite builds the copy with
-// the source's page size and the reserve requested below.
 static ErrCode db_secure_copy_encrypted(const char *path, const char *uri) {
     sqlite3 *src = NULL;
     sqlite3_stmt *stmt = NULL;
@@ -105,13 +94,10 @@ static ErrCode db_secure_copy_encrypted(const char *path, const char *uri) {
 
 cleanup:
     sqlite3_finalize(stmt);
-    sqlite3_close(src);  // Checkpoints and removes the plaintext -wal.
+    sqlite3_close(src);
     return err;
 }
 
-// Replaces a legacy plaintext file with an encrypted copy. On failure the
-// original is left untouched. The old plaintext blocks are unlinked, not
-// shredded: SSD wear levelling makes in-place overwrites meaningless.
 static ErrCode db_secure_migrate(const char *path, const CryptVfs *vfs) {
     char tmp[DB_SECURE_MAX_PATH + 32u];
     char wal[DB_SECURE_MAX_PATH + 32u];
@@ -124,7 +110,7 @@ static ErrCode db_secure_migrate(const char *path, const CryptVfs *vfs) {
     if (uri == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
-    db_secure_unlink_quietly(tmp);  // VACUUM INTO needs a fresh target.
+    db_secure_unlink_quietly(tmp);
     ErrCode err = db_secure_copy_encrypted(path, uri);
     free(uri);
     uri = NULL;
@@ -142,9 +128,6 @@ static ErrCode db_secure_migrate(const char *path, const CryptVfs *vfs) {
     return ERR_OK;
 }
 
-// Must run before anything writes page 1: the page size and reserve are
-// fixed when the file is created. On an existing file both are no-ops (and
-// page 1 is checked by the VFS on every read).
 static ErrCode db_secure_set_layout(DbContext *db) {
     ErrCode err = db_exec(db, "PRAGMA page_size = 4096;");
     int reserve = (int)DB_CIPHER_RESERVE_BYTES;
@@ -153,8 +136,6 @@ static ErrCode db_secure_set_layout(DbContext *db) {
         err = ERR_DB;
     }
     if (err == ERR_OK) {
-        // Sort spills and temp tables stay in memory (the VFS also serves
-        // any temp file from the heap, as a second line of defence).
         err = db_exec(db, "PRAGMA temp_store = MEMORY;");
     }
     return err;
@@ -176,15 +157,14 @@ static ErrCode db_secure_check_page_size(DbContext *db) {
 static ErrCode db_secure_open_handle(DbContext *db, const char *path) {
     int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX;
     if (sqlite3_open_v2(path, &db->handle, flags, crypt_vfs_name(db->vfs)) != SQLITE_OK) {
-        // The VFS reports an undecryptable page 1 as "not a database".
         bool is_wrong_key = sqlite3_errcode(db->handle) == SQLITE_NOTADB;
         LOG_WARN("could not open encrypted database: %s", sqlite3_errmsg(db->handle));
         return is_wrong_key ? ERR_CRYPTO : ERR_DB;
     }
-    chmod(path, S_IRUSR | S_IWUSR);  // Defence in depth on top of encryption.
+    chmod(path, S_IRUSR | S_IWUSR);
     ErrCode err = db_secure_set_layout(db);
     if (err == ERR_OK) {
-        err = db_configure(db);  // First read of page 1: a wrong key fails here.
+        err = db_configure(db);
     }
     if (err == ERR_OK) {
         err = db_migrate(db);

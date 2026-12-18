@@ -2,14 +2,13 @@
 
 #include <string.h>
 
-// Error correction level M, versions 1..10 (ISO/IEC 18004 table 9).
 typedef struct {
     uint8_t ec_per_block;
     uint8_t group1_blocks;
-    uint8_t group1_data;  // Data codewords per block in group 1 (group 2 has one more).
+    uint8_t group1_data;
     uint8_t group2_blocks;
     uint8_t align_count;
-    uint8_t align[3];     // Alignment pattern centres (besides 6, which is always first).
+    uint8_t align[3];
 } QrVersionInfo;
 
 static const QrVersionInfo QR_VERSIONS[QR_MAX_VERSION + 1u] = {
@@ -46,10 +45,6 @@ static uint32_t qr_capacity_bytes(uint32_t v) {
     uint32_t count_bits = (v < 10u) ? 8u : 16u;
     return (qr_data_codewords(v) * 8u - 4u - count_bits) / 8u;
 }
-
-// ===========================================================================
-// Reed-Solomon over GF(256), polynomial x^8 + x^4 + x^3 + x^2 + 1
-// ===========================================================================
 
 static uint8_t qr_gf_mul(uint8_t a, uint8_t b) {
     uint32_t product = 0;
@@ -88,10 +83,6 @@ static void qr_rs_remainder(const uint8_t *data, uint32_t len, const uint8_t *ge
     }
 }
 
-// ===========================================================================
-// Codewords
-// ===========================================================================
-
 typedef struct {
     uint8_t *buf;
     uint32_t bit_len;
@@ -109,13 +100,13 @@ static void qr_data_bits(ByteSlice data, uint32_t v, uint8_t *out) {
     uint32_t capacity = qr_data_codewords(v);
     memset(out, 0, capacity);
     QrBits bits = {.buf = out, .bit_len = 0};
-    qr_put_bits(&bits, 0x4u, 4);  // Byte mode.
+    qr_put_bits(&bits, 0x4u, 4);
     qr_put_bits(&bits, (uint32_t)data.len, (v < 10u) ? 8u : 16u);
     for (size_t i = 0; i < data.len; i++) {
         qr_put_bits(&bits, data.ptr[i], 8);
     }
     uint32_t room = capacity * 8u - bits.bit_len;
-    qr_put_bits(&bits, 0, (room < 4u) ? room : 4u);  // Terminator.
+    qr_put_bits(&bits, 0, (room < 4u) ? room : 4u);
     bits.bit_len = (bits.bit_len + 7u) & ~7u;
     bool is_first_pad = true;
     while (bits.bit_len < capacity * 8u) {
@@ -124,7 +115,6 @@ static void qr_data_bits(ByteSlice data, uint32_t v, uint8_t *out) {
     }
 }
 
-// Splits into blocks, appends each block's EC, and interleaves.
 static uint32_t qr_codewords(ByteSlice data, uint32_t v, uint8_t out[QR_MAX_CODEWORDS]) {
     const QrVersionInfo *vi = &QR_VERSIONS[v];
     uint8_t raw[QR_MAX_CODEWORDS];
@@ -158,10 +148,6 @@ static uint32_t qr_codewords(ByteSlice data, uint32_t v, uint8_t out[QR_MAX_CODE
     return n;
 }
 
-// ===========================================================================
-// Function patterns
-// ===========================================================================
-
 static void qr_set(QrCode *qr, QrScratch *s, int32_t x, int32_t y, bool is_dark) {
     if (x < 0 || y < 0 || (uint32_t)x >= qr->size || (uint32_t)y >= qr->size) {
         return;
@@ -182,7 +168,7 @@ static int32_t qr_max(int32_t a, int32_t b) {
 static void qr_finder(QrCode *qr, QrScratch *s, int32_t cx, int32_t cy) {
     for (int32_t dy = -4; dy <= 4; dy++) {
         for (int32_t dx = -4; dx <= 4; dx++) {
-            int32_t dist = qr_max(qr_abs(dx), qr_abs(dy));  // Chebyshev distance.
+            int32_t dist = qr_max(qr_abs(dx), qr_abs(dy));
             qr_set(qr, s, cx + dx, cy + dy, dist != 2 && dist != 4);
         }
     }
@@ -205,7 +191,7 @@ static uint32_t qr_bch(uint32_t data, uint32_t poly, uint32_t poly_degree) {
 }
 
 static void qr_format_bits(QrCode *qr, QrScratch *s, uint32_t mask) {
-    uint32_t bits = qr_bch(mask, 0x537u, 10) ^ 0x5412u;  // Level M = 00.
+    uint32_t bits = qr_bch(mask, 0x537u, 10) ^ 0x5412u;
     int32_t size = (int32_t)qr->size;
     for (int32_t i = 0; i <= 5; i++) {
         qr_set(qr, s, 8, i, ((bits >> i) & 1u) != 0);
@@ -222,7 +208,7 @@ static void qr_format_bits(QrCode *qr, QrScratch *s, uint32_t mask) {
     for (int32_t i = 8; i < 15; i++) {
         qr_set(qr, s, 8, size - 15 + i, ((bits >> i) & 1u) != 0);
     }
-    qr_set(qr, s, 8, size - 8, true);  // The dark module.
+    qr_set(qr, s, 8, size - 8, true);
 }
 
 static void qr_version_bits(QrCode *qr, QrScratch *s) {
@@ -262,20 +248,16 @@ static void qr_function_patterns(QrCode *qr, QrScratch *s) {
             }
         }
     }
-    qr_format_bits(qr, s, 0);  // Reserves the area; rewritten with the real mask.
+    qr_format_bits(qr, s, 0);
     qr_version_bits(qr, s);
 }
-
-// ===========================================================================
-// Data placement and masking
-// ===========================================================================
 
 static void qr_place(QrCode *qr, const QrScratch *s, const uint8_t *codewords, uint32_t count) {
     uint32_t bit = 0;
     int32_t size = (int32_t)qr->size;
     for (int32_t right = size - 1; right >= 1; right -= 2) {
         if (right == 6) {
-            right = 5;  // Skip the vertical timing column.
+            right = 5;
         }
         for (int32_t vert = 0; vert < size; vert++) {
             for (int32_t j = 0; j < 2; j++) {
@@ -318,12 +300,11 @@ static void qr_apply_mask(QrCode *qr, const QrScratch *s, uint32_t mask) {
     }
 }
 
-// Penalty rules N1 (runs), N2 (2x2 blocks), N3 (finder-like) and N4 (balance).
 static uint32_t qr_line_penalty(const QrCode *qr, bool is_row, uint32_t line) {
     uint32_t penalty = 0;
     uint32_t run = 0;
     uint8_t last = 2;
-    uint32_t window = 0;  // Last 11 modules as bits.
+    uint32_t window = 0;
     for (uint32_t i = 0; i < qr->size; i++) {
         uint8_t m = is_row ? qr->modules[line * qr->size + i] : qr->modules[i * qr->size + line];
         run = (m == last) ? run + 1u : 1u;
@@ -334,7 +315,7 @@ static uint32_t qr_line_penalty(const QrCode *qr, bool is_row, uint32_t line) {
             penalty += 1u;
         }
         window = ((window << 1) | m) & 0x7FFu;
-        if (i >= 10u && (window == 0x5Du || window == 0x5D0u)) {  // 1011101 with 4 light on a side.
+        if (i >= 10u && (window == 0x5Du || window == 0x5D0u)) {
             penalty += 40u;
         }
     }
@@ -392,7 +373,7 @@ ErrCode qr_encode_bytes(ByteSlice data, QrCode *out) {
             best_penalty = penalty;
             best_mask = mask;
         }
-        qr_apply_mask(out, &scratch, mask);  // XOR again: undo.
+        qr_apply_mask(out, &scratch, mask);
     }
     qr_apply_mask(out, &scratch, best_mask);
     qr_format_bits(out, &scratch, best_mask);

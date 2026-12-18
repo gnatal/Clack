@@ -4,8 +4,8 @@
 
 #define CP_ZWJ  0x200Du
 #define CP_ZWNJ 0x200Cu
-#define CP_VS15 0xFE0Eu  // Text presentation selector.
-#define CP_VS16 0xFE0Fu  // Emoji presentation selector.
+#define CP_VS15 0xFE0Eu
+#define CP_VS16 0xFE0Fu
 #define CP_KEYCAP 0x20E3u
 
 typedef struct {
@@ -15,7 +15,6 @@ typedef struct {
 
 #define RANGE_COUNT(table) (sizeof(table) / sizeof((table)[0]))
 
-// Binary search over a sorted, non-overlapping range table.
 static bool cp_in(const CpRange *table, size_t count, uint32_t cp) {
     size_t lo = 0;
     size_t hi = count;
@@ -32,11 +31,6 @@ static bool cp_in(const CpRange *table, size_t count, uint32_t cp) {
     return false;
 }
 
-// ===========================================================================
-// Tables (approximations of the Unicode 15 data files; see unicode.h)
-// ===========================================================================
-
-// General categories Mn, Mc and Me in the scripts we expect to meet.
 static const CpRange MARKS[] = {
     {0x0300, 0x036F}, {0x0483, 0x0489}, {0x0591, 0x05BD}, {0x05BF, 0x05BF}, {0x05C1, 0x05C2},
     {0x05C4, 0x05C5}, {0x05C7, 0x05C7}, {0x0610, 0x061A}, {0x064B, 0x065F}, {0x0670, 0x0670},
@@ -76,7 +70,6 @@ static const CpRange MARKS[] = {
     {0x1D17B, 0x1D182}, {0x1D185, 0x1D18B}, {0x1D1AA, 0x1D1AD}, {0x1D242, 0x1D244},
 };
 
-// Extended_Pictographic.
 static const CpRange PICTOGRAPHS[] = {
     {0x00A9, 0x00A9}, {0x00AE, 0x00AE}, {0x203C, 0x203C}, {0x2049, 0x2049}, {0x2122, 0x2122},
     {0x2139, 0x2139}, {0x2194, 0x2199}, {0x21A9, 0x21AA}, {0x231A, 0x231B}, {0x2328, 0x2328},
@@ -97,7 +90,6 @@ static const CpRange PICTOGRAPHS[] = {
     {0x1F90C, 0x1F93A}, {0x1F93C, 0x1F945}, {0x1F947, 0x1FAFF}, {0x1FC00, 0x1FFFD},
 };
 
-// Emoji_Presentation: drawn as emoji without a variation selector.
 static const CpRange EMOJI_PRESENTATION[] = {
     {0x231A, 0x231B}, {0x23E9, 0x23EC}, {0x23F0, 0x23F0}, {0x23F3, 0x23F3}, {0x25FD, 0x25FE},
     {0x2614, 0x2615}, {0x2648, 0x2653}, {0x267F, 0x267F}, {0x2693, 0x2693}, {0x26A1, 0x26A1},
@@ -118,13 +110,10 @@ static const CpRange EMOJI_PRESENTATION[] = {
     {0x1F90C, 0x1F93A}, {0x1F93C, 0x1F945}, {0x1F947, 0x1F9FF}, {0x1FA70, 0x1FAFF},
 };
 
-// Strong right-to-left scripts: Hebrew, Arabic, Syriac, Thaana, N'Ko,
-// Samaritan, Mandaic and their presentation forms.
 static const CpRange BIDI_RTL_RANGES[] = {
     {0x0590, 0x08FF}, {0xFB1D, 0xFDFF}, {0xFE70, 0xFEFF}, {0x10800, 0x10FFF}, {0x1E800, 0x1EFFF},
 };
 
-// Strong left-to-right letters (Latin, Greek, Cyrillic, Indic, CJK, ...).
 static const CpRange BIDI_LTR_RANGES[] = {
     {0x0041, 0x005A}, {0x0061, 0x007A}, {0x00AA, 0x00AA}, {0x00B5, 0x00B5}, {0x00BA, 0x00BA},
     {0x00C0, 0x00D6}, {0x00D8, 0x00F6}, {0x00F8, 0x02B8}, {0x0370, 0x0373}, {0x0376, 0x03FF},
@@ -141,10 +130,6 @@ static const CpRange BREAK_ANYWHERE[] = {
     {0x2E80, 0x2FDF}, {0x3040, 0x30FF}, {0x31F0, 0x31FF}, {0x3400, 0x4DBF}, {0x4E00, 0x9FFF},
     {0xF900, 0xFAFF}, {0xFF66, 0xFF9F}, {0x20000, 0x3FFFF},
 };
-
-// ===========================================================================
-// UTF-8
-// ===========================================================================
 
 size_t utf8_decode(const char *ptr, size_t len, size_t pos, uint32_t *out_cp) {
     if (ptr == NULL || pos >= len) {
@@ -166,7 +151,6 @@ size_t utf8_decode(const char *ptr, size_t len, size_t pos, uint32_t *out_cp) {
         cp = lead & 0x1Fu;
     }
     if (n > len - pos) {
-        // Truncated (cannot happen for validated text): consume one byte.
         *out_cp = 0xFFFDu;
         return 1;
     }
@@ -199,10 +183,6 @@ size_t utf8_encode(uint32_t cp, char out[4]) {
     out[3] = (char)(0x80u | (cp & 0x3Fu));
     return 4;
 }
-
-// ===========================================================================
-// Properties
-// ===========================================================================
 
 bool unicode_is_bidi_control(uint32_t cp) {
     return cp == 0x061Cu || cp == 0x200Eu || cp == 0x200Fu || (cp >= 0x202Au && cp <= 0x202Eu) ||
@@ -333,17 +313,17 @@ uint32_t unicode_bidi_mirror(uint32_t cp) {
     case '}':      return '{';
     case '<':      return '>';
     case '>':      return '<';
-    case 0x00ABu:  return 0x00BBu;  // « »
+    case 0x00ABu:  return 0x00BBu;
     case 0x00BBu:  return 0x00ABu;
-    case 0x2039u:  return 0x203Au;  // ‹ ›
+    case 0x2039u:  return 0x203Au;
     case 0x203Au:  return 0x2039u;
-    case 0xFF08u:  return 0xFF09u;  // （ ）
+    case 0xFF08u:  return 0xFF09u;
     case 0xFF09u:  return 0xFF08u;
-    case 0x300Cu:  return 0x300Du;  // 「 」
+    case 0x300Cu:  return 0x300Du;
     case 0x300Du:  return 0x300Cu;
-    case 0x300Eu:  return 0x300Fu;  // 『 』
+    case 0x300Eu:  return 0x300Fu;
     case 0x300Fu:  return 0x300Eu;
-    case 0x3010u:  return 0x3011u;  // 【 】
+    case 0x3010u:  return 0x3011u;
     case 0x3011u:  return 0x3010u;
     default:       return 0u;
     }
@@ -378,10 +358,6 @@ bool unicode_bidi_bracket_pair(uint32_t cp, uint32_t *out_match, bool *out_is_op
     return true;
 }
 
-// ===========================================================================
-// Grapheme clusters
-// ===========================================================================
-
 typedef enum {
     HANGUL_NONE,
     HANGUL_L,
@@ -407,7 +383,6 @@ static HangulType hangul_type(uint32_t cp) {
     return HANGUL_NONE;
 }
 
-// GB6-GB8: Hangul syllable sequences.
 static bool hangul_joins(HangulType prev, HangulType next) {
     switch (prev) {
     case HANGUL_L:
@@ -430,14 +405,14 @@ static bool unicode_is_control(uint32_t cp) {
 
 typedef enum {
     PICT_NONE,
-    PICT_SEQ,       // Pictograph followed by Extend*.
-    PICT_AFTER_ZWJ, // ... then a ZWJ: the next pictograph joins (GB11).
+    PICT_SEQ,
+    PICT_AFTER_ZWJ,
 } PictState;
 
 typedef struct {
     HangulType hangul;
     PictState pict;
-    uint32_t ri_count;  // Regional indicators so far (only at the start).
+    uint32_t ri_count;
 } GraphemeState;
 
 static GraphemeState grapheme_start(uint32_t cp) {
@@ -448,7 +423,6 @@ static GraphemeState grapheme_start(uint32_t cp) {
     return st;
 }
 
-// Whether `cp` continues the current cluster (updating the state).
 static bool grapheme_joins(GraphemeState *st, uint32_t cp) {
     if (unicode_is_control(cp)) {
         return false;
@@ -472,7 +446,7 @@ static bool grapheme_joins(GraphemeState *st, uint32_t cp) {
         return true;
     }
     if (unicode_is_regional_indicator(cp) && st->ri_count == 1u) {
-        st->ri_count = 2u;  // A pair is complete; a third one starts anew.
+        st->ri_count = 2u;
         return true;
     }
     HangulType next = hangul_type(cp);
@@ -512,8 +486,6 @@ size_t unicode_prev_grapheme(const char *ptr, size_t len, size_t pos) {
     if (pos > len) {
         pos = len;
     }
-    // Boundaries depend on what came before (regional-indicator parity), so
-    // walk forward from the start. Only used for editing (<= 8 KiB).
     size_t prev = 0;
     size_t at = 0;
     while (at < pos) {
@@ -565,7 +537,7 @@ bool unicode_cluster_is_emoji(StrSlice cluster) {
     }
     ClusterScan s = cluster_scan(cluster);
     if (unicode_is_regional_indicator(s.first)) {
-        return s.count >= 2 && unicode_is_regional_indicator(s.second);  // A flag.
+        return s.count >= 2 && unicode_is_regional_indicator(s.second);
     }
     bool is_keycap_base = (s.first >= '0' && s.first <= '9') || s.first == '#' || s.first == '*';
     if (is_keycap_base) {
@@ -577,11 +549,6 @@ bool unicode_cluster_is_emoji(StrSlice cluster) {
     return s.has_vs16 || s.has_modifier || s.has_zwj || unicode_is_emoji_presentation(s.first);
 }
 
-// ===========================================================================
-// Sanitizing
-// ===========================================================================
-
-// Shared by unicode_sanitize (out != NULL) and unicode_needs_sanitize.
 static size_t unicode_filter(StrSlice in, char *out, size_t cap, bool *out_changed) {
     size_t written = 0;
     size_t pos = 0;

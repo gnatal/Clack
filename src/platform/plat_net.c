@@ -16,19 +16,14 @@
 #if defined(MSG_NOSIGNAL)
 #define PLAT_SEND_FLAGS MSG_NOSIGNAL
 #else
-#define PLAT_SEND_FLAGS 0  // macOS: SO_NOSIGPIPE per socket; Windows has no SIGPIPE.
+#define PLAT_SEND_FLAGS 0
 #endif
-
-// ===========================================================================
-// Windows: handle conversion and error mapping
-// ===========================================================================
 
 #if defined(_WIN32)
 static SOCKET plat_sock(int fd) {
     return (fd < 0) ? INVALID_SOCKET : (SOCKET)(uintptr_t)(unsigned int)fd;
 }
 
-// See the header: socket handles fit in 24 bits, so this never truncates.
 static int plat_fd(SOCKET s) {
     if (s == INVALID_SOCKET || s > (SOCKET)INT_MAX) {
         return -1;
@@ -40,7 +35,6 @@ static int plat_ws_len(size_t len) {
     return (len > (size_t)INT_MAX) ? INT_MAX : (int)len;
 }
 
-// Translates the last Winsock error into errno, so callers test errno only.
 static void plat_set_errno_from_wsa(void) {
     int wsa = WSAGetLastError();
     switch (wsa) {
@@ -57,7 +51,7 @@ static void plat_set_errno_from_wsa(void) {
     }
 }
 
-static atomic_int g_wsa_state;  // 0 = not started, 1 = starting, 2 = ready, 3 = failed.
+static atomic_int g_wsa_state;
 
 ErrCode plat_net_init(void) {
     int expected = 0;
@@ -67,7 +61,7 @@ ErrCode plat_net_init(void) {
         atomic_store(&g_wsa_state, (rc == 0) ? 2 : 3);
     }
     while (atomic_load(&g_wsa_state) == 1) {
-        Sleep(0);  // Another thread is starting Winsock right now.
+        Sleep(0);
     }
     return (atomic_load(&g_wsa_state) == 2) ? ERR_OK : ERR_NET;
 }
@@ -77,15 +71,12 @@ int plat_socket(int family, int type, int protocol) {
         errno = EIO;
         return -1;
     }
-    // WSA_FLAG_NO_HANDLE_INHERIT: the Windows equivalent of SOCK_CLOEXEC.
     SOCKET s = WSASocketW(family, type, protocol, NULL, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
     if (s == INVALID_SOCKET) {
         plat_set_errno_from_wsa();
         return -1;
     }
     if (type == SOCK_DGRAM) {
-        // Otherwise an ICMP "port unreachable" from one peer makes the next
-        // recvfrom() fail with WSAECONNRESET, stalling a UDP relay loop.
         BOOL report = FALSE;
         DWORD ignored = 0;
         (void)WSAIoctl(s, SIO_UDP_CONNRESET, &report, sizeof(report), NULL, 0, &ignored, NULL, NULL);
@@ -106,7 +97,6 @@ void plat_socket_close(int fd) {
 
 bool plat_socket_set_nonblocking(int fd) {
     u_long on = 1;
-    // FIONBIO is defined as an unsigned bit pattern; ioctlsocket takes it as long.
     return ioctlsocket(plat_sock(fd), (long)FIONBIO, &on) == 0;
 }
 
@@ -123,7 +113,7 @@ int plat_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     int wsa = WSAGetLastError();
     plat_set_errno_from_wsa();
     if (wsa == WSAEWOULDBLOCK) {
-        errno = EINPROGRESS;  // Winsock's name for a non-blocking connect in flight.
+        errno = EINPROGRESS;
     }
     return -1;
 }
@@ -217,7 +207,7 @@ ssize_t plat_recv(int fd, void *buf, size_t len) {
 
 ssize_t plat_send2(int fd, const void *a, size_t a_len, const void *b, size_t b_len) {
     if (a_len > (size_t)INT_MAX || b_len > (size_t)INT_MAX - a_len) {
-        return plat_send(fd, a, a_len);  // Huge: one buffer at a time.
+        return plat_send(fd, a, a_len);
     }
     WSABUF bufs[2] = {
         {.len = (ULONG)a_len, .buf = (CHAR *)a},
@@ -274,10 +264,6 @@ int plat_poll(PlatPollFd *fds, size_t count, int timeout_ms) {
     return rc;
 }
 
-// A connected loopback TCP pair: WSAPoll cannot wait on a pipe. Bound to
-// 127.0.0.1 with an ephemeral port, accepted once, then the listener closes,
-// so nothing else can connect in between and stay connected unnoticed: the
-// accepted peer must be the socket we just connected (checked by port).
 ErrCode plat_wake_open(int *out_read_fd, int *out_write_fd) {
     *out_read_fd = -1;
     *out_write_fd = -1;
@@ -335,10 +321,6 @@ void plat_wake_close(int *read_fd, int *write_fd) {
     *read_fd = -1;
     *write_fd = -1;
 }
-
-// ===========================================================================
-// POSIX
-// ===========================================================================
 
 #else
 
@@ -443,7 +425,6 @@ ssize_t plat_recv(int fd, void *buf, size_t len) {
 }
 
 ssize_t plat_send2(int fd, const void *a, size_t a_len, const void *b, size_t b_len) {
-    // sendmsg's iovec is not const for historical reasons; it is only read.
     struct iovec iov[2] = {
         {.iov_base = (void *)(uintptr_t)a, .iov_len = a_len},
         {.iov_base = (void *)(uintptr_t)b, .iov_len = b_len},

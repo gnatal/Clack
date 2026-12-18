@@ -16,11 +16,10 @@
 
 #define WORKER_JOB_CAPACITY    256u
 #define WORKER_RESULT_CAPACITY 256u
-// Lets threads notice should_stop while idle or blocked on a full result queue.
 #define WORKER_WAIT_MS         100u
 
 struct MediaWorker {
-    MediaCache *cache;  // Borrowed; outlives the worker.
+    MediaCache *cache;
     Queue *jobs;
     Queue *results;
     pthread_t threads[MEDIA_WORKER_THREADS];
@@ -80,10 +79,6 @@ void media_result_release(MediaResult *result) {
     }
 }
 
-// ===========================================================================
-// Jobs (run on worker threads)
-// ===========================================================================
-
 static ErrCode worker_prepare_bytes(MediaWorker *w, const MediaJob *job, uint8_t *bytes, size_t len,
                                     MediaResult *out) {
     out->data.prepared.channel_id = job->channel_id;
@@ -99,10 +94,9 @@ static ErrCode worker_prepare_bytes(MediaWorker *w, const MediaJob *job, uint8_t
     }
     att.duration_ms = (att.kind == ATTACH_KIND_AUDIO || att.kind == ATTACH_KIND_VIDEO) ? info.duration_ms : 0;
     attachment_set_name_from_path(&att, str_from_cstr(job->path));
-    // The sender sees its own attachment from the cache without downloading it.
     ErrCode err = media_cache_put_trusted(w->cache, att.sha256, (ByteSlice){bytes, len});
     if (err != ERR_OK) {
-        LOG_WARN("could not cache an upload: %s", err_str(err));  // Not fatal.
+        LOG_WARN("could not cache an upload: %s", err_str(err));
     }
     if (att.kind == ATTACH_KIND_IMAGE || att.kind == ATTACH_KIND_VIDEO) {
         if (media_decode_thumbnail((ByteSlice){bytes, len}, 128u, &out->data.prepared.preview) == ERR_OK) {
@@ -171,7 +165,6 @@ static ErrCode worker_prepare_memory(MediaWorker *w, MediaJob *job, MediaResult 
     return worker_prepare_bytes(w, job, bytes, len, out);
 }
 
-// Thumbnails for pictures; audio and plain files only need to be present.
 static ErrCode worker_present(ByteSlice data, AttachKind kind, uint32_t max_side, MediaResult *out) {
     out->data.loaded.kind = kind;
     if (kind != ATTACH_KIND_IMAGE && kind != ATTACH_KIND_VIDEO) {
@@ -187,7 +180,6 @@ static ErrCode worker_present(ByteSlice data, AttachKind kind, uint32_t max_side
 
 static ErrCode worker_load(MediaWorker *w, const MediaJob *job, MediaResult *out) {
     if (job->kind != ATTACH_KIND_IMAGE && job->kind != ATTACH_KIND_VIDEO) {
-        // No need to read the whole file just to know it is there.
         out->data.loaded.kind = job->kind;
         return media_cache_has(w->cache, job->sha256, job->size) ? ERR_OK : ERR_NOT_FOUND;
     }
@@ -195,7 +187,7 @@ static ErrCode worker_load(MediaWorker *w, const MediaJob *job, MediaResult *out
     size_t len = 0;
     ErrCode err = media_cache_read(w->cache, job->sha256, ATTACH_MAX_BYTES, &bytes, &len);
     if (err == ERR_OK && len != job->size) {
-        err = ERR_NOT_FOUND;  // A different size than announced: treat as absent.
+        err = ERR_NOT_FOUND;
     }
     if (err == ERR_OK) {
         err = worker_present((ByteSlice){bytes, len}, job->kind, job->max_side, out);
@@ -238,7 +230,6 @@ static ErrCode worker_store(MediaWorker *w, const MediaJob *job, MediaResult *ou
         return err;
     }
     ByteSlice data = {job->bytes, (size_t)job->size};
-    // Downloads are untrusted until their digest matches (media_cache_put).
     ErrCode err = media_cache_put(w->cache, job->sha256, data);
     if (err != ERR_OK) {
         return err;
@@ -251,25 +242,20 @@ static ErrCode worker_read(MediaWorker *w, const MediaJob *job, MediaResult *out
                             &out->data.read.len);
 }
 
-// --- Custom emotes ---------------------------------------------------------
-
 static ErrCode worker_prepare_emote(MediaWorker *w, const MediaJob *job, MediaResult *out) {
     uint8_t *bytes = NULL;
     size_t len = 0;
-    // Named even on failure, so the UI can say which emote was refused.
     memcpy(out->data.prepared.emote_name, job->emote_name, sizeof(out->data.prepared.emote_name));
     out->data.prepared.emote_name[EMOJI_MAX_NAME_BYTES] = '\0';
     uint8_t *source = NULL;
     size_t source_len = 0;
     ErrCode err = media_read_file(job->path, EMOTE_MAX_SOURCE_BYTES, &source, &source_len);
     if (err == ERR_TOO_LARGE) {
-        out->data.prepared.reject.kind = EMOTE_REJECT_FILE_SIZE;  // Checked before reading.
+        out->data.prepared.reject.kind = EMOTE_REJECT_FILE_SIZE;
     }
     if (err != ERR_OK) {
         return err;
     }
-    // Scaled and re-encoded to what every client accepts (and checked with
-    // their exact decoder), so the upload is the small version.
     err = media_prepare_emote((ByteSlice){source, source_len}, &bytes, &len, &out->data.prepared.reject);
     bigbuf_free(source);
     source = NULL;
@@ -282,7 +268,7 @@ static ErrCode worker_prepare_emote(MediaWorker *w, const MediaJob *job, MediaRe
     crypto_sha256((ByteSlice){bytes, len}, att.sha256);
     attachment_set_name_from_path(&att, str_from_cstr(job->path));
     if (media_cache_put_trusted(w->cache, att.sha256, (ByteSlice){bytes, len}) != ERR_OK) {
-        LOG_WARN("could not cache an emote upload");  // Not fatal: refetched later.
+        LOG_WARN("could not cache an emote upload");
     }
     memcpy(out->sha256, att.sha256, sizeof(out->sha256));
     out->data.prepared.attachment = att;
@@ -309,18 +295,15 @@ static ErrCode worker_store_emote(MediaWorker *w, const MediaJob *job, MediaResu
         return ERR_TOO_LARGE;
     }
     ByteSlice data = {job->bytes, (size_t)job->size};
-    ErrCode err = media_cache_put(w->cache, job->sha256, data);  // Digest check.
+    ErrCode err = media_cache_put(w->cache, job->sha256, data);
     if (err != ERR_OK) {
         return err;
     }
     return media_decode_emote(data, job->max_side, &out->data.emote.frames);
 }
 
-// --- Avatars (Part 5) ----------------------------------------------------------
-
-// A copy of the square with the circle mask applied (the upload keeps its corners).
 static ErrCode worker_avatar_preview(const MediaImage *square, MediaImage *out) {
-    size_t bytes = (size_t)square->width * square->height * 4u;  // <= 512 * 512 * 4.
+    size_t bytes = (size_t)square->width * square->height * 4u;
     uint8_t *pixels = bigbuf_alloc(bytes);
     if (pixels == NULL) {
         return ERR_OUT_OF_MEMORY;
@@ -347,7 +330,7 @@ static ErrCode worker_prepare_avatar(MediaWorker *w, const MediaJob *job, MediaR
         err = media_encode_png(&square, &png, &png_len);
     }
     if (err == ERR_OK && png_len > AVATAR_MAX_SOURCE_BYTES) {
-        err = ERR_TOO_LARGE;  // Cannot happen at 512 px; never upload it anyway.
+        err = ERR_TOO_LARGE;
     }
     if (err == ERR_OK) {
         err = worker_avatar_preview(&square, &out->data.avatar_prepared.preview);
@@ -363,7 +346,7 @@ static ErrCode worker_prepare_avatar(MediaWorker *w, const MediaJob *job, MediaR
     att.width = (uint16_t)AVATAR_UPLOAD_PX;
     att.height = (uint16_t)AVATAR_UPLOAD_PX;
     crypto_sha256((ByteSlice){png, png_len}, att.sha256);
-    attachment_set_name(&att, str_from_cstr("avatar.png"));  // Never the picked file's name.
+    attachment_set_name(&att, str_from_cstr("avatar.png"));
     (void)w;
     memcpy(out->sha256, att.sha256, sizeof(out->sha256));
     out->data.avatar_prepared.attachment = att;
@@ -371,8 +354,6 @@ static ErrCode worker_prepare_avatar(MediaWorker *w, const MediaJob *job, MediaR
     return ERR_OK;
 }
 
-// Hub renditions are still decoded as hostile input: cropped square (so the
-// mask always fits) and bounded by the large rendition's size.
 static ErrCode worker_decode_avatar(ByteSlice data, uint32_t max_side, MediaResult *out) {
     uint32_t px = (max_side > 0 && max_side < AVATAR_LARGE_PX) ? max_side : AVATAR_LARGE_PX;
     ErrCode err = media_avatar_crop(data, AVATAR_MAX_BYTES, AVATAR_LARGE_PX, px, &out->data.avatar.image);
@@ -401,7 +382,7 @@ static ErrCode worker_store_avatar(MediaWorker *w, const MediaJob *job, MediaRes
         return ERR_TOO_LARGE;
     }
     ByteSlice data = {job->bytes, (size_t)job->size};
-    ErrCode err = media_cache_put(w->cache, job->sha256, data);  // Digest check.
+    ErrCode err = media_cache_put(w->cache, job->sha256, data);
     if (err != ERR_OK) {
         return err;
     }
@@ -428,8 +409,6 @@ static void worker_run_job(MediaWorker *w, MediaJob *job, MediaResult *out) {
     }
 }
 
-// Blocks while the result queue is full, so a UI that stops polling slows
-// the workers down instead of losing results.
 static bool worker_deliver(MediaWorker *w, MediaResult *result) {
     while (!atomic_load(&w->should_stop)) {
         if (queue_push_wait(w->results, result, WORKER_WAIT_MS) == ERR_OK) {
@@ -458,10 +437,6 @@ static void *worker_thread_main(void *arg) {
     }
     return NULL;
 }
-
-// ===========================================================================
-// Lifecycle
-// ===========================================================================
 
 ErrCode media_worker_start(MediaCache *cache, MediaWakeFn wake_fn, void *wake_userdata,
                            MediaWorker **out_worker) {
@@ -526,7 +501,7 @@ ErrCode media_worker_submit(MediaWorker *worker, MediaJob *job) {
     if (worker == NULL || job == NULL) {
         return ERR_INVALID_ARG;
     }
-    job->path[sizeof(job->path) - 1u] = '\0';  // Paths are always terminated.
+    job->path[sizeof(job->path) - 1u] = '\0';
     ErrCode err = queue_try_push(worker->jobs, job);
     if (err == ERR_OK) {
         memset(job, 0, sizeof(*job));

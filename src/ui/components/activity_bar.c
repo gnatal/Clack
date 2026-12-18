@@ -23,7 +23,6 @@ static void activity_label(StrSlice text, uint16_t font, uint16_t size, Clay_Col
     CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({.fontId = font, .fontSize = size, .textColor = color}));
 }
 
-// Badge and dot float over the tile's corners.
 static void activity_tile_overlays(const ActivityTile *tile, Arena *frame) {
     if (tile->unread > 0) {
         StrSlice count = (tile->unread > 99u) ? str_from_cstr("99+") : ui_frame_format(frame, "%u", tile->unread);
@@ -63,7 +62,6 @@ static void activity_tile(const AppState *state, uint32_t index, Arena *frame) {
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
     }) {
-        // Active indicator: a bar on the left edge, as in VS Code.
         CLAY({
             .layout = {.sizing = {CLAY_SIZING_FIXED(INDICATOR_W),
                                   CLAY_SIZING_FIXED(is_active ? TILE_SIZE - 8.0f : 0.0f)}},

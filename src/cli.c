@@ -78,9 +78,6 @@ static bool cli_copy_bounded(char *dst, size_t dst_cap, const char *src) {
     return true;
 }
 
-// Part 14A: a clack:// permalink to open at startup. A malformed one is
-// ignored with a warning (the OS URL handler may pass anything); it never
-// stops the app from starting and is validated again before use.
 static void cli_take_link(const char *text, AppConfig *config) {
     Permalink link = {0};
     size_t len = strnlen(text, PERMALINK_MAX_URI_BYTES + 1u);
@@ -92,7 +89,6 @@ static void cli_take_link(const char *text, AppConfig *config) {
     config->open_link[len] = '\0';
 }
 
-// Applies one "--flag value" pair. Returns false on an invalid value.
 static bool cli_apply_option(const char *flag, const char *value, AppConfig *config) {
     if (strcmp(flag, "--name") == 0) {
         return proto_user_name_is_valid(str_from_cstr(value)) &&
@@ -112,7 +108,6 @@ static bool cli_apply_option(const char *flag, const char *value, AppConfig *con
     }
     if (strcmp(flag, "--data-dir") == 0) {
         size_t len = strlen(value);
-        // Stored with a trailing separator, like SDL_GetPrefPath's.
         if (len == 0 || len + 2 > sizeof(config->data_dir)) {
             return false;
         }
@@ -154,7 +149,6 @@ static bool cli_apply_option(const char *flag, const char *value, AppConfig *con
     return false;
 }
 
-// Flags that take no value. Returns false when `flag` is not one of them.
 static bool cli_apply_switch(const char *flag, AppConfig *config) {
     if (strcmp(flag, "--no-keychain") == 0) {
         config->use_keychain = false;
@@ -179,8 +173,6 @@ static bool cli_apply_switch(const char *flag, AppConfig *config) {
     return false;
 }
 
-// Part 22: one line from standard input, without its line ending. The
-// buffer is wiped on every failure. Never echoes or logs the password.
 static bool cli_read_stdin_password(AppConfig *config) {
     char line[PASSWORD_MAX_BYTES + 2] = {0};
     bool is_ok = fgets(line, (int)sizeof(line), stdin) != NULL;
@@ -198,12 +190,6 @@ static bool cli_read_stdin_password(AppConfig *config) {
     return is_ok;
 }
 
-// Part 17: how the OS launches us for a clicked clack:// link. Exactly one
-// argument follows. A link that broke out of the registry's or .desktop
-// file's quotes shows up as extra arguments, and is refused whole rather
-// than letting it set --data-dir, --font, --server or any other option.
-// With no link at all (an app-menu launch, where the .desktop %u expands to
-// nothing) it starts normally with the default options.
 static CliResult cli_parse_url_handler(int argc, char **argv, AppConfig *config) {
     if (argc == 2) {
         return CLI_RUN;
@@ -241,7 +227,6 @@ CliResult cli_parse(int argc, char **argv, AppConfig *out_config) {
     if (argc == 2 && strcmp(argv[1], "--register-url-handler") == 0) {
         return cli_register_url_handler();
     }
-    // Options come in "--flag value" pairs, except the switches above.
     int i = 1;
     while (i < argc) {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
@@ -253,7 +238,7 @@ CliResult cli_parse(int argc, char **argv, AppConfig *out_config) {
             continue;
         }
         if (permalink_has_scheme(str_from_cstr(argv[i]))) {
-            cli_take_link(argv[i], &config);  // Linux .desktop "%u" passes the URI bare.
+            cli_take_link(argv[i], &config);
             i += 1;
             continue;
         }
@@ -279,8 +264,6 @@ CliResult cli_parse(int argc, char **argv, AppConfig *out_config) {
     return CLI_RUN;
 }
 
-// No --name: the last account that signed in, unless --server names
-// another hub. A missing or invalid file just means "no account yet".
 static void cli_recall_account(AppConfig *config) {
     AccountRef ref = {0};
     ErrCode err = account_file_load(config->account_file_path, &ref);
@@ -299,13 +282,8 @@ static void cli_recall_account(AppConfig *config) {
     config->server_port = ref.port;
 }
 
-// The per-user data directory (platform/plat_paths.h: the same place
-// SDL_GetPrefPath("clack", "clack") used, on every OS). It holds the
-// encrypted history databases and the remembered account, so it is made
-// owner-only (0700) on macOS and Linux.
 static ErrCode cli_resolve_data_dir(AppConfig *config) {
     if (config->data_dir[0] != '\0') {
-        // --data-dir: created (with parents) if missing.
         if (!SDL_CreateDirectory(config->data_dir)) {
             LOG_ERROR("cannot create data directory %s: %s", config->data_dir, SDL_GetError());
             return ERR_IO;

@@ -1,6 +1,3 @@
-// Keyboard, clipboard and click handling. Part of the wiring layer: turns
-// user actions into NetCommands and AppState changes.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,10 +8,6 @@
 #include "ui/app.h"
 #include "ui/app_internal.h"
 #include "ui/rich_view.h"
-
-// ===========================================================================
-// Dialog fields and focus
-// ===========================================================================
 
 uint32_t app_modal_field_count(const AppState *state) {
     switch (state->modal) {
@@ -29,14 +22,14 @@ uint32_t app_modal_field_count(const AppState *state) {
     case MODAL_SCHEDULE_CUSTOM:  return 1;
     case MODAL_CREATE_SNIPPET:
     case MODAL_TRANSLATE_NOTICE: return 2;
-    case MODAL_STATUS:    return 2;  // Emoji, text.
-    case MODAL_DEVICE_LINK:  // A recovery key, only while this device still needs its keys.
+    case MODAL_STATUS:    return 2;
+    case MODAL_DEVICE_LINK:
         return (state->sec.needs_link && state->sec.link_stage == LINK_STAGE_IDLE) ? 1u : 0u;
-    case MODAL_SIGN_IN:   return app_auth_field_count(state);  // The welcome screen's form.
+    case MODAL_SIGN_IN:   return app_auth_field_count(state);
     case MODAL_PROFILE:   return app_settings_field_count(state);
-    case MODAL_CHANNELS:  return app_channels_field_count(state);  // Part 16: per view.
+    case MODAL_CHANNELS:  return app_channels_field_count(state);
     case MODAL_ADMIN:
-    case MODAL_REPORT:    return app_admin_field_count(state);     // Part 21: per tab.
+    case MODAL_REPORT:    return app_admin_field_count(state);
     case MODAL_CALL_DEVICES:
     case MODAL_MEMBERS:
     case MODAL_FORWARD:
@@ -79,7 +72,7 @@ bool app_modal_field_is_secret(const AppState *state, uint32_t field) {
     case AUTH_FIELD_NAME:
     case AUTH_FIELD_RESET_CODE:
     case AUTH_FIELD_INVITE:
-    case AUTH_FIELD_TOTP_CODE:    return false;  // One-time: seeing what was typed helps.
+    case AUTH_FIELD_TOTP_CODE:    return false;
     }
     return false;
 }
@@ -105,7 +98,6 @@ const InputEdit *app_focused_input_const(const AppState *state) {
 }
 
 uint32_t app_focus_field(const AppState *state) {
-    // INPUT_FIELD_COMPOSER = 0, INPUT_FIELD_THREAD = 1, dialog field i = INPUT_FIELD_MODAL + i.
     if (state->modal != MODAL_NONE) {
         return 2u + state->modal_focus % APP_MODAL_MAX_FIELDS;
     }
@@ -115,7 +107,6 @@ uint32_t app_focus_field(const AppState *state) {
     return 0u;
 }
 
-// Passwords typed into the sign-in dialog never outlive it.
 static void app_modal_clear_fields(AppState *state) {
     for (size_t i = 0; i < APP_MODAL_MAX_FIELDS; i++) {
         crypto_wipe(&state->modal_inputs[i], sizeof(state->modal_inputs[i]));
@@ -132,7 +123,7 @@ void app_modal_open(AppState *state, ModalKind kind) {
         return;
     }
     if (state->modal == MODAL_SIGN_IN) {
-        return;  // Nothing else works until the account is signed in.
+        return;
     }
     app_emoji_close_picker(state);
     app_modal_clear_fields(state);
@@ -146,7 +137,7 @@ void app_modal_open(AppState *state, ModalKind kind) {
     } else if (kind == MODAL_PROFILE) {
         app_profile_discard_edit(state);
         if (state->settings_tab == SETTINGS_TAB_PROFILE) {
-            app_profile_open(state);  // Only this tab shows our profile in the fields.
+            app_profile_open(state);
         } else if (state->settings_tab == SETTINGS_TAB_DEVICES) {
             app_call_refresh_devices(state);
         }
@@ -160,13 +151,8 @@ void app_modal_open(AppState *state, ModalKind kind) {
     state->needs_redraw = true;
 }
 
-// Closing the emote dialog abandons an add in progress: a pending check is
-// dropped, and an upload already sent may still complete (and be announced).
-// The sign-in dialog cannot be dismissed: without it the app has no account.
 void app_modal_close(AppState *state) {
     if (state->modal == MODAL_SIGN_IN) {
-        // A workspace added with "+" that never signed in can be dropped
-        // (main.c closes it); the first one cannot: the app needs an account.
         if (state->is_added_workspace && !state->has_account) {
             transport_stop(&state->transport);
             state->wants_close_workspace = true;
@@ -177,7 +163,7 @@ void app_modal_close(AppState *state) {
         app_profile_discard_edit(state);
     }
     if (state->modal == MODAL_CHANNELS) {
-        app_channels_on_modal_close(state);  // Saves a canvas being edited.
+        app_channels_on_modal_close(state);
     }
     state->modal = MODAL_NONE;
     state->modal_error[0] = '\0';
@@ -197,7 +183,6 @@ static void app_modal_focus(AppState *state, uint32_t field) {
     state->needs_redraw = true;
 }
 
-// Tab / Shift+Tab move between a dialog's fields.
 static void app_modal_cycle_focus(AppState *state, bool is_backwards) {
     uint32_t count = app_modal_field_count(state);
     if (count < 2) {
@@ -228,14 +213,14 @@ static void app_send_input(AppState *state) {
         return;
     }
     if (app_active_is_archived(state)) {
-        app_notice(state, "This channel is archived: it is read-only.");  // The draft stays.
+        app_notice(state, "This channel is archived: it is read-only.");
         return;
     }
     if (state->editing_message_id == 0 && !app_may_post(state, channel, false)) {
-        app_notice(state, "Only this channel's managers can post here.");  // Part 21; the draft stays.
+        app_notice(state, "Only this channel's managers can post here.");
         return;
     }
-    app_prod_on_own_send(state);  // Part 14A: the next keystroke may announce typing again.
+    app_prod_on_own_send(state);
     if (state->editing_message_id == 0 && state->attachments.count > 0) {
         if (app_media_send_staged(state, channel, 0u, false, text, false)) {
             input_edit_clear(&state->input);
@@ -306,9 +291,6 @@ static void app_send_input(AppState *state) {
         app_notice(state, "Offline: message queued and will send on reconnect.");
         return;
     }
-    // Optimistic local send (Part 7). Everything is end-to-end encrypted
-    // before it reaches the hub: direct messages pairwise (Part 9), #channels
-    // with Sender Keys (Part 10). The hub only ever stores ciphertext.
     ErrCode err = (channel->dm_peer_id != 0) ? app_e2ee_send_dm_text(state, channel, nonce, text)
                                              : app_group_send_text(state, channel, nonce, text);
     if (err != ERR_OK) {
@@ -318,7 +300,7 @@ static void app_send_input(AppState *state) {
         return;
     }
     if (!state->window.has_newer) {
-        static char display[PROTO_MAX_TEXT_BYTES];  // UI thread only.
+        static char display[PROTO_MAX_TEXT_BYTES];
         const DirUser *self = dir_find_user(&state->dir, state->self_user_id);
         ChatMessageInput pending = {0};
         pending.author_id = state->self_user_id;
@@ -335,8 +317,6 @@ static void app_send_input(AppState *state) {
     state->should_scroll_to_bottom = true;
 }
 
-// Typed names are normalised before validation: "#My Team" -> "my-team",
-// "@Alice" -> "Alice". The result is written into out (cap > 32 bytes).
 static size_t app_normalize_name(StrSlice in, bool is_channel, char *out, size_t cap) {
     size_t start = 0;
     if (in.len > 0 && (in.ptr[0] == '#' || in.ptr[0] == '@')) {
@@ -375,7 +355,6 @@ static void app_submit_create_channel(AppState *state, StrSlice name) {
         snprintf(state->modal_error, sizeof(state->modal_error), "Could not reach the network thread.");
         return;
     }
-    // Switch to it as soon as the hub announces it.
     memcpy(state->pending_channel, name.ptr, name.len);
     state->pending_channel[name.len] = '\0';
     app_modal_close(state);
@@ -414,7 +393,6 @@ static void app_submit_new_dm(AppState *state, StrSlice name) {
                  "User names are 1-32 letters, digits, '.', '_' or '-'.");
         return;
     }
-    // Every user on the hub is in the directory (bootstrap sends them all).
     const DirUser *user = NULL;
     for (size_t i = 0; i < state->dir.user_count && user == NULL; i++) {
         if (str_equals(str_from_cstr(state->dir.users[i].name), name)) {
@@ -431,7 +409,6 @@ static void app_submit_new_dm(AppState *state, StrSlice name) {
     app_open_dm(state, user_id);
 }
 
-// Enter on a search result opens it where it was said.
 static void app_search_open_selected(AppState *state, uint32_t hit) {
     if (hit < state->search.hit_count) {
         app_search_activate(state, hit);
@@ -440,7 +417,7 @@ static void app_search_open_selected(AppState *state, uint32_t hit) {
 }
 
 static void app_modal_submit(AppState *state) {
-    char name[PROTO_MAX_NAME_BYTES + 2];  // One spare byte detects "too long".
+    char name[PROTO_MAX_NAME_BYTES + 2];
     if (state->modal == MODAL_SEARCH) {
         app_search_open_selected(state, state->search.selected);
         return;
@@ -462,7 +439,6 @@ static void app_modal_submit(AppState *state) {
         return;
     }
     if (state->modal == MODAL_ADD_EMOTE) {
-        // Emote names are case-sensitive shortcodes: validated as typed.
         app_emoji_submit_emote_name(state, input_edit_trimmed(&state->modal_inputs[0]));
         state->needs_redraw = true;
         return;
@@ -488,7 +464,7 @@ static void app_modal_submit(AppState *state) {
         return;
     }
     if (state->modal == MODAL_ADMIN || state->modal == MODAL_REPORT) {
-        app_admin_submit(state);  // Part 21.
+        app_admin_submit(state);
         state->needs_redraw = true;
         return;
     }
@@ -539,7 +515,6 @@ static void app_paste(AppState *state) {
     }
     char *clip = SDL_GetClipboardText();
     if (clip != NULL) {
-        // input_edit_insert validates UTF-8 and preserves newlines in multi-line composers.
         InputEdit *input = app_focused_input(state);
         if (input_edit_insert(input, str_from_cstr(clip))) {
             state->needs_redraw = true;
@@ -551,12 +526,10 @@ static void app_paste(AppState *state) {
     }
 }
 
-// Text selected in the feed (read only, so cut just copies it). A press in
-// the input field clears it, so at most one of the two selections is live.
 static bool app_copy_feed_selection(AppState *state) {
     char *text = NULL;
     size_t len = 0;
-    RichStyle style = rich_view_style(state, true);  // How message bodies are drawn.
+    RichStyle style = rich_view_style(state, true);
     if (state->modal != MODAL_NONE || selection_is_empty(&state->selection) ||
         selection_copy_text(&state->selection, &state->window, &style, &text, &len) != ERR_OK) {
         return false;
@@ -577,17 +550,17 @@ static void app_copy(AppState *state, bool should_cut) {
     size_t start = 0;
     size_t end = 0;
     if (state->modal != MODAL_NONE && app_modal_field_is_secret(state, state->modal_focus)) {
-        return;  // A masked password is never put on the clipboard.
+        return;
     }
     if (!input_edit_selection(input, &start, &end)) {
-        return;  // Nothing selected: nothing to copy.
+        return;
     }
     char text[INPUT_EDIT_MAX_BYTES + 1];
-    memcpy(text, &input->text[start], end - start);  // end <= len <= INPUT_EDIT_MAX_BYTES.
+    memcpy(text, &input->text[start], end - start);
     text[end - start] = '\0';
     if (!SDL_SetClipboardText(text)) {
         app_notice(state, "Could not copy to the clipboard.");
-        return;  // Never cut what was not copied.
+        return;
     }
     if (should_cut) {
         state->needs_redraw |= input_edit_delete_selection(input);
@@ -600,7 +573,6 @@ static void app_select_all(AppState *state) {
     state->needs_redraw = true;
 }
 
-// Alt+Up / Alt+Down: previous / next channel in sidebar order.
 static void app_step_channel(AppState *state, int32_t step) {
     int32_t count = (int32_t)state->dir.channel_count;
     if (count == 0) {
@@ -673,7 +645,7 @@ static bool app_handle_shortcut(AppState *state, SDL_Keycode key, SDL_Keymod mod
     case SDLK_E:
         app_emoji_open_picker_in(state, 0, state->thread.is_open && state->thread.has_focus);
         return true;
-    case SDLK_F: app_modal_open(state, MODAL_SEARCH); return true;  // Part 10: local search.
+    case SDLK_F: app_modal_open(state, MODAL_SEARCH); return true;
     default:     return false;
     }
 }
@@ -689,7 +661,6 @@ static void app_handle_enter(AppState *state) {
     state->needs_redraw = true;
 }
 
-// Shift + a cursor key extends the field's selection.
 static bool app_handle_shift_key(InputEdit *input, SDL_Keycode key, bool *needs_redraw) {
     bool changed = false;
     switch (key) {
@@ -705,8 +676,6 @@ static bool app_handle_shift_key(InputEdit *input, SDL_Keycode key, bool *needs_
     return true;
 }
 
-// While the media viewer is open it takes the keyboard: Esc closes it,
-// Space plays or pauses, F toggles full screen, arrows seek a video.
 static void app_viewer_handle_key(AppState *state, SDL_Keycode key) {
     switch (key) {
     case SDLK_ESCAPE: app_media_close_viewer(state); break;
@@ -723,7 +692,6 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
         app_viewer_handle_key(state, key->key);
         return;
     }
-    // Cmd on macOS, Ctrl elsewhere.
     bool is_primary_mod = (key->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
     bool is_alt = (key->mod & SDL_KMOD_ALT) != 0;
     if (is_primary_mod && app_handle_shortcut(state, key->key, key->mod)) {
@@ -731,17 +699,17 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
     }
     if (is_alt && state->modal == MODAL_NONE && (key->key == SDLK_UP || key->key == SDLK_DOWN)) {
         if ((key->mod & SDL_KMOD_SHIFT) != 0) {
-            app_prod_cycle_unread(state, key->key == SDLK_DOWN);  // Part 14A: unread channels only.
+            app_prod_cycle_unread(state, key->key == SDLK_DOWN);
         } else {
             app_step_channel(state, (key->key == SDLK_UP) ? -1 : 1);
         }
         return;
     }
     if (state->modal == MODAL_NONE && app_mention_handle_key(state, key->key)) {
-        return;  // Part 15: the @/# suggestions took it.
+        return;
     }
     if (state->modal == MODAL_NONE && app_emoji_handle_key(state, key->key)) {
-        return;  // The autocomplete popup took it.
+        return;
     }
     if (key->key == SDLK_ESCAPE && state->is_picker_open) {
         app_emoji_close_picker(state);
@@ -765,8 +733,6 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
     InputEdit *input = app_focused_input(state);
     bool is_shift = (key->mod & SDL_KMOD_SHIFT) != 0;
     bool is_enter = key->key == SDLK_RETURN || key->key == SDLK_KP_ENTER;
-    // Part 16: a multi-line dialog field (canvas, description) takes Enter
-    // as a newline; its buttons save.
     bool is_modal_newline = is_enter && state->modal == MODAL_CHANNELS && input->multiline;
     if (is_modal_newline) {
         if (input_edit_insert_newline(input)) {
@@ -831,7 +797,7 @@ static void app_dispatch_sdl_event(AppState *state, const SDL_Event *event) {
         break;
     case SDL_EVENT_TEXT_INPUT:
         if (state->viewer.is_open) {
-            break;  // Its keys (Space, F) are commands, not typing.
+            break;
         }
         if (input_edit_insert(app_focused_input(state), str_from_cstr(event->text.text))) {
             state->needs_redraw = true;
@@ -852,8 +818,6 @@ static void app_dispatch_sdl_event(AppState *state, const SDL_Event *event) {
         }
         break;
     case SDL_EVENT_DROP_FILE:
-        // The path the user dropped is only ever read; the upload is named
-        // by its digest, and its display name is sanitised by the worker.
         app_media_attach_path(state, event->drop.data);
         break;
     case SDL_EVENT_MOUSE_MOTION:
@@ -886,14 +850,14 @@ void app_handle_sdl_event(AppState *state, const SDL_Event *event) {
     case SDL_EVENT_TEXT_INPUT:
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_WHEEL:
-        app_presence_note_input(state);  // Part 15: back from away.
+        app_presence_note_input(state);
         break;
     default:
         break;
     }
     app_dispatch_sdl_event(state, event);
     if (state->modal == MODAL_SEARCH) {
-        app_search_on_query_changed(state);  // Search as you type; unchanged text is a no-op.
+        app_search_on_query_changed(state);
     } else if (state->modal == MODAL_QUICK_SWITCHER) {
         app_quick_switcher_rebuild(state);
     }
@@ -906,8 +870,6 @@ static bool app_hit_is_picker(UiHitKind kind) {
            kind == UI_HIT_ADD_REACTION || kind == UI_HIT_THREAD_ADD_REACTION;
 }
 
-// A click on a picture opens it full size; on a video or audio control it
-// plays or pauses.
 static void app_click_media(AppState *state, uint32_t row) {
     bool is_image = row < state->window.count && state->window.items[row].has_attachment &&
                     state->window.items[row].attachment.kind == ATTACH_KIND_IMAGE;
@@ -942,7 +904,6 @@ static void app_click_add_reaction(AppState *state, uint32_t row) {
     }
 }
 
-// The Members dialog lists the active channel's members in Directory order.
 static void app_click_remove_member(AppState *state, uint32_t position) {
     const DirChannel *channel = app_active_channel(state);
     if (channel == NULL) {
@@ -956,16 +917,14 @@ static void app_click_remove_member(AppState *state, uint32_t position) {
 }
 
 void app_handle_click(AppState *state, const UiHit *hit) {
-    selection_clear(&state->selection);  // Clicking anything else deselects.
+    selection_clear(&state->selection);
     if (state->is_picker_open && !app_hit_is_picker(hit->kind)) {
-        app_emoji_close_picker(state);  // A click anywhere else dismisses it.
+        app_emoji_close_picker(state);
     }
     if (state->prod.b != NULL && state->prod.b->is_send_later_menu_open &&
         hit->kind != UI_HIT_SEND_LATER_MENU && hit->kind != UI_HIT_SEND_LATER_PRESET) {
         state->prod.b->is_send_later_menu_open = false;
     }
-    // The "•••" message menu is one-shot: any click (including picking one
-    // of its items, which acts on hit->index, not on the menu) dismisses it.
     if (state->prod.b != NULL && state->prod.b->msg_menu_message_id != 0 && hit->kind != UI_HIT_MSG_MORE) {
         state->prod.b->msg_menu_message_id = 0;
         state->needs_redraw = true;
@@ -973,7 +932,7 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     switch (hit->kind) {
     case UI_HIT_WORKSPACE_TILE:
         if (hit->index < state->rail.count) {
-            state->requested_workspace = hit->index + 1u;  // main.c switches.
+            state->requested_workspace = hit->index + 1u;
         }
         break;
     case UI_HIT_WORKSPACE_ADD:
@@ -991,7 +950,6 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     case UI_HIT_NEW_DM:         app_modal_open(state, MODAL_NEW_DM); break;
     case UI_HIT_MEMBER:
     case UI_HIT_USER_CARD:
-        // Part 15: a person opens their profile card ("Message" opens the DM).
         if (hit->index < state->dir.user_count) {
             app_user_card_open(state, state->dir.users[hit->index].id);
         }
@@ -1030,8 +988,6 @@ void app_handle_click(AppState *state, const UiHit *hit) {
         break;
     case UI_HIT_SETTINGS_TAB:
         if (hit->index < (uint32_t)SETTINGS_TAB_COUNT && hit->index != (uint32_t)state->settings_tab) {
-            // Tabs share the dialog's fields: never carry text (or a
-            // password) from one tab into another.
             app_modal_clear_fields(state);
             state->modal_error[0] = '\0';
             state->sec.result[0] = '\0';
@@ -1367,10 +1323,6 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     state->needs_redraw = true;
 }
 
-// ===========================================================================
-// Feed text selection
-// ===========================================================================
-
 void app_select_begin(AppState *state, uint64_t message_id, uint32_t offset, uint32_t clicks) {
     int64_t row = mw_find(&state->window, message_id);
     if (row < 0) {
@@ -1390,7 +1342,7 @@ void app_select_begin(AppState *state, uint64_t message_id, uint32_t offset, uin
     }
     selection_begin(&state->selection, message_id, (uint32_t)start, (uint32_t)end);
     InputEdit *input = app_focused_input(state);
-    input_edit_select_range(input, input->cursor, input->cursor);  // One selection at a time.
+    input_edit_select_range(input, input->cursor, input->cursor);
     state->needs_redraw = true;
 }
 
@@ -1409,16 +1361,12 @@ void app_select_release(AppState *state) {
     state->is_input_dragging = false;
     state->selection.is_dragging = false;
     if (selection_is_empty(&state->selection)) {
-        selection_clear(&state->selection);  // A plain click selects nothing.
+        selection_clear(&state->selection);
     }
 }
 
-// ===========================================================================
-// Input field selection (mouse)
-// ===========================================================================
-
 void app_input_press(AppState *state, size_t offset, uint32_t clicks, bool is_shift) {
-    selection_clear(&state->selection);  // One selection at a time.
+    selection_clear(&state->selection);
     if (state->is_picker_open) {
         app_emoji_close_picker(state);
     }

@@ -9,7 +9,6 @@ _Static_assert(AUTH_IDENTITY_PUBLIC_BYTES == crypto_sign_PUBLICKEYBYTES, "identi
 _Static_assert(AUTH_IDENTITY_SECRET_BYTES == crypto_sign_SECRETKEYBYTES, "identity secret size");
 _Static_assert(AUTH_SIGNATURE_BYTES == crypto_sign_BYTES, "signature size");
 
-// Byte offsets of the token fields.
 enum {
     TOKEN_OFF_VERSION = 0,
     TOKEN_OFF_SESSION = 1,
@@ -21,8 +20,6 @@ enum {
 _Static_assert(TOKEN_OFF_MAC + crypto_auth_hmacsha512256_BYTES == AUTH_TOKEN_BYTES, "token layout");
 
 static const char HELLO_DOMAIN[] = "clack-hello-v5";
-
-// --- Passwords -------------------------------------------------------------
 
 static void auth_cost_limits(AuthCost cost, unsigned long long *ops, size_t *mem) {
     switch (cost) {
@@ -46,9 +43,8 @@ ErrCode auth_password_hash(StrSlice password, AuthCost cost, char out_hash[AUTH_
     unsigned long long ops = 0;
     size_t mem = 0;
     auth_cost_limits(cost, &ops, &mem);
-    // crypto_pwhash_str is Argon2id (the libsodium default since 1.0.15).
     if (crypto_pwhash_str_alg(out_hash, password.ptr, password.len, ops, mem, crypto_pwhash_ALG_ARGON2ID13) != 0) {
-        return ERR_OUT_OF_MEMORY;  // The only failure: the memory limit could not be met.
+        return ERR_OUT_OF_MEMORY;
     }
     return ERR_OK;
 }
@@ -57,7 +53,6 @@ ErrCode auth_password_verify(const char *hash, StrSlice password) {
     if (hash == NULL || password.ptr == NULL) {
         return ERR_AUTH_FAILED;
     }
-    // The stored string must be NUL-terminated within its buffer size.
     if (memchr(hash, '\0', AUTH_PASSWORD_HASH_CHARS) == NULL) {
         return ERR_AUTH_FAILED;
     }
@@ -66,8 +61,6 @@ ErrCode auth_password_verify(const char *hash, StrSlice password) {
     }
     return ERR_OK;
 }
-
-// --- Session tokens --------------------------------------------------------
 
 static void put_u64(uint8_t *out, uint64_t value) {
     for (size_t i = 0; i < 8; i++) {
@@ -102,7 +95,6 @@ ErrCode auth_token_verify(const uint8_t key[AUTH_TOKEN_KEY_BYTES], const uint8_t
     if (key == NULL || token == NULL || out_claims == NULL) {
         return ERR_INVALID_ARG;
     }
-    // Constant-time mac check before trusting a single field.
     if (token[TOKEN_OFF_VERSION] != AUTH_TOKEN_VERSION ||
         crypto_auth_hmacsha512256_verify(token + TOKEN_OFF_MAC, token, TOKEN_OFF_MAC, key) != 0) {
         return ERR_AUTH_FAILED;
@@ -122,17 +114,13 @@ ErrCode auth_token_verify(const uint8_t key[AUTH_TOKEN_KEY_BYTES], const uint8_t
 }
 
 void auth_secret_hash(const uint8_t secret[AUTH_TOKEN_SECRET_BYTES], uint8_t out_hash[AUTH_SECRET_HASH_BYTES]) {
-    // A fast hash is right here: the secret is uniformly random.
     crypto_generichash(out_hash, AUTH_SECRET_HASH_BYTES, secret, AUTH_TOKEN_SECRET_BYTES, NULL, 0);
 }
-
-// --- Password reset codes ----------------------------------------------------
 
 void auth_reset_code_generate(char out_code[RESET_CODE_CHARS + 1]) {
     uint8_t random[RESET_CODE_CHARS];
     randombytes_buf(random, sizeof(random));
     for (size_t i = 0; i < RESET_CODE_CHARS; i++) {
-        // 256 is a multiple of the alphabet's 32 symbols: no modulo bias.
         out_code[i] = RESET_CODE_ALPHABET[random[i] % sizeof(RESET_CODE_ALPHABET)];
     }
     out_code[RESET_CODE_CHARS] = '\0';
@@ -143,17 +131,11 @@ void auth_reset_code_hash(StrSlice code, uint8_t out_hash[AUTH_SECRET_HASH_BYTES
     crypto_generichash(out_hash, AUTH_SECRET_HASH_BYTES, (const unsigned char *)code.ptr, code.len, NULL, 0);
 }
 
-// --- Workspace invite codes (Part 13) ---------------------------------------
-
 void auth_invite_code_hash(StrSlice code, uint8_t out_hash[AUTH_SECRET_HASH_BYTES]) {
-    // Keyed by a fixed context so an invite hash can never equal the hash of
-    // the same string used as a reset code (different tables, same alphabet).
     static const unsigned char context[] = "clack-invite-code-v1";
     crypto_generichash(out_hash, AUTH_SECRET_HASH_BYTES, (const unsigned char *)code.ptr, code.len, context,
                        sizeof(context) - 1u);
 }
-
-// --- Hub identity ------------------------------------------------------------
 
 void auth_identity_generate(uint8_t out_public[AUTH_IDENTITY_PUBLIC_BYTES],
                             uint8_t out_secret[AUTH_IDENTITY_SECRET_BYTES]) {
@@ -203,8 +185,6 @@ bool auth_fed_verify(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES], const u
     return crypto_sign_verify_detached(signature, digest, sizeof(digest), identity) == 0;
 }
 
-// Part 21: the workspace compliance policy. Its own domain, so neither a
-// hello nor a federation signature can ever be replayed as a policy.
 static void policy_digest(const uint8_t *signed_bytes, size_t len, uint8_t out[32]) {
     static const char DOMAIN[] = "clack-policy-sig-v1";
     crypto_generichash_state state;
@@ -241,5 +221,5 @@ void auth_identity_fingerprint(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES
         out[pos++] = HEX[digest[i] >> 4];
         out[pos++] = HEX[digest[i] & 0x0Fu];
     }
-    out[pos] = '\0';  // 32 hex + 7 spaces + NUL = 40.
+    out[pos] = '\0';
 }

@@ -16,16 +16,10 @@
 #include <sys/mman.h>
 #endif
 
-// ===========================================================================
-// Windows
-// ===========================================================================
-
 #if defined(_WIN32)
 
 #define PLAT_WPATH_CHARS 1024
 
-// UTF-8 -> UTF-16 into a fixed buffer. Invalid UTF-8 or an overlong path
-// fails (EINVAL / ENAMETOOLONG) instead of being mangled into another name.
 static bool plat_widen(const char *utf8, wchar_t out[PLAT_WPATH_CHARS]) {
     if (utf8 == NULL) {
         errno = EINVAL;
@@ -129,8 +123,6 @@ int plat_fstat(int fd, PlatStat *out) {
     return _fstat64(fd, out);
 }
 
-// Part 20: tighten Windows data-directory and secret-file ACLs to owner +
-// SYSTEM only (protected DACL, matching POSIX 0700 / 0600).
 static void plat_win_restrict_acl(const wchar_t *wpath) {
     PSECURITY_DESCRIPTOR sd = NULL;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -171,8 +163,6 @@ void plat_chmod_private_dir(const char *path) {
 bool plat_dir_is_writable(const char *path) {
     wchar_t wpath[PLAT_WPATH_CHARS];
     PlatStat st;
-    // _waccess checks only the read-only attribute (mode 2 = write); X_OK
-    // does not exist on Windows.
     return plat_widen(path, wpath) && _wstat64(wpath, &st) == 0 && S_ISDIR(st.st_mode) && _waccess(wpath, 2) == 0;
 }
 
@@ -199,8 +189,6 @@ int plat_rename(const char *from, const char *to) {
     if (!plat_widen(from, wfrom) || !plat_widen(to, wto)) {
         return -1;
     }
-    // Unlike rename(2), _wrename fails when `to` exists; atomic replace is
-    // what every caller (write temp file, then rename over) relies on.
     if (!MoveFileExW(wfrom, wto, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         errno = EIO;
         return -1;
@@ -215,7 +203,6 @@ FILE *plat_fopen(const char *path, const char *mode) {
     if (!plat_widen(path, wpath) || mode == NULL) {
         return NULL;
     }
-    // 'b' goes right after r/w/a: "wx" becomes "wbx" (C11 wants 'x' last).
     bool has_b = strchr(mode, 'b') != NULL;
     for (size_t i = 0; mode[i] != '\0' && n + 2 < sizeof(wmode) / sizeof(wmode[0]); i++) {
         wmode[n++] = (wchar_t)(unsigned char)mode[i];
@@ -229,7 +216,7 @@ FILE *plat_fopen(const char *path, const char *mode) {
 
 struct PlatDir {
     HANDLE find;
-    bool has_pending;  // FindFirstFile already returned the first entry.
+    bool has_pending;
     WIN32_FIND_DATAW data;
     char name[MAX_PATH * 4];
 };
@@ -320,14 +307,8 @@ void plat_unmap_file(PlatFileMap *map) {
 size_t plat_page_size(void) {
     SYSTEM_INFO info;
     GetSystemInfo(&info);
-    // MapViewOfFile offsets must be multiples of the allocation granularity
-    // (64 KiB), not the 4 KiB page size.
     return (size_t)info.dwAllocationGranularity;
 }
-
-// ===========================================================================
-// POSIX
-// ===========================================================================
 
 #else
 
@@ -513,10 +494,6 @@ bool plat_path_exists(const char *path) {
     memset(&st, 0, sizeof(st));
     return path != NULL && plat_stat(path, &st) == 0;
 }
-
-// ===========================================================================
-// Advisory locks
-// ===========================================================================
 
 #if defined(_WIN32)
 int plat_lock_exclusive(int fd) {

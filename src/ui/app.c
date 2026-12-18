@@ -14,12 +14,7 @@
 #include "ui/app_internal.h"
 #include "ui/view.h"
 
-// Heights within this many points count as unchanged (sub-pixel jitter).
 #define APP_HEIGHT_EPSILON 0.5f
-
-// ===========================================================================
-// Small helpers
-// ===========================================================================
 
 void app_notice(AppState *state, const char *fmt, ...) {
     va_list args;
@@ -62,7 +57,6 @@ StrSlice app_display_text(StrSlice text, char *buf, size_t cap) {
     if (!unicode_needs_sanitize(text)) {
         return text;
     }
-    // Never longer than the input, so a PROTO_MAX_TEXT_BYTES buffer fits.
     return str_make(buf, unicode_sanitize(text, buf, cap));
 }
 
@@ -87,10 +81,9 @@ static void app_log_store_error(ErrCode err) {
     }
 }
 
-// Marks everything in the active channel as read, in memory and on disk.
 void app_mark_read(AppState *state, DirChannel *channel) {
     if (state->prod.is_holding_unread && channel->id == state->active_channel_id) {
-        return;  // "Mark unread from here" keeps it unread while it stays open.
+        return;
     }
     channel->unread_count = 0;
     if (channel->last_message_id > channel->last_read_id) {
@@ -116,7 +109,7 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
     bool was_threads_view = state->threads_view.is_active || state->notify.is_activity_open;
     state->threads_view.is_active = false;
     state->notify.is_activity_open = false;
-    app_notify_on_channel_open(state, channel);  // Part 15: its mentions are read now.
+    app_notify_on_channel_open(state, channel);
     if (channel_id == state->active_channel_id && !was_threads_view) {
         return;
     }
@@ -133,15 +126,15 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
     app_media_on_channel_switch(state);
     state->active_channel_id = channel_id;
     state->thread.has_focus = false;
-    mw_reset(&state->window, channel_id);  // The "View / Channel arena" reset.
+    mw_reset(&state->window, channel_id);
     selection_clear(&state->selection);
     state->feed_anchor.is_set = false;
     app_draft_restore_channel(state, channel_id);
-    app_prod_on_channel_switch(state, channel);  // Divider watermark, before reading.
+    app_prod_on_channel_switch(state, channel);
     app_prod_b_on_channel_switch(state);
     app_mark_read(state, channel);
     app_request_page(state, DB_PAGE_LATEST, 0);
-    app_channels_on_channel_switch(state);  // Part 16: that channel's documents.
+    app_channels_on_channel_switch(state);
     state->should_scroll_to_bottom = true;
     state->needs_redraw = true;
 }
@@ -151,23 +144,16 @@ void app_jump_to_message(AppState *state, uint64_t channel_id, uint64_t message_
     if (channel == NULL || message_id == 0) {
         return;
     }
-    app_switch_channel(state, channel_id);  // Its LATEST request is superseded below.
+    app_switch_channel(state, channel_id);
     mw_reset(&state->window, channel_id);
     selection_clear(&state->selection);
     state->feed_anchor.is_set = false;
-    // The page that ends with the message; newer ones load as the feed scrolls.
     state->window.has_newer = channel->last_message_id > message_id;
     app_request_page(state, DB_PAGE_BEFORE, message_id + 1u);
     state->should_scroll_to_bottom = true;
     state->needs_redraw = true;
 }
 
-// ===========================================================================
-// Network events -> state (the reducer)
-// ===========================================================================
-
-// A DM names its two users; the peer is whichever one is not us (both are
-// us in notes to self). 0 when we are not one of them: never shown.
 static uint64_t app_dm_peer(const AppState *state, const NetEvent *evt) {
     const uint64_t *ids = evt->data.channel.dm_user_ids;
     if (ids[0] == state->self_user_id) {
@@ -176,7 +162,6 @@ static uint64_t app_dm_peer(const AppState *state, const NetEvent *evt) {
     return (ids[1] == state->self_user_id) ? ids[0] : 0u;
 }
 
-// Files the channel (or DM) in the directory and the local database.
 static DirChannel *app_store_channel(AppState *state, const NetEvent *evt, bool *out_is_pending) {
     DirChannel *channel = NULL;
     uint64_t id = evt->data.channel.channel_id;
@@ -191,8 +176,6 @@ static DirChannel *app_store_channel(AppState *state, const NetEvent *evt, bool 
         return channel;
     }
     if (evt->data.channel.kind == PROTO_CHANNEL_GROUP_DM) {
-        // Part 20: persist Group DMs in encrypted local SQLite so they appear
-        // immediately on launch before hub sync.
         if (dir_upsert_group_dm(&state->dir, id, &channel) != ERR_OK) {
             LOG_WARN("ignoring a group direct-message channel");
             return NULL;
@@ -206,13 +189,12 @@ static DirChannel *app_store_channel(AppState *state, const NetEvent *evt, bool 
         LOG_WARN("channel table full; ignoring a channel");
         return NULL;
     }
-    channel->is_group_dm = false;  // A converted group DM is a private #channel now.
+    channel->is_group_dm = false;
     app_log_store_error(store_upsert_channel(state->store, id, name));
     *out_is_pending = str_equals(name, str_from_cstr(state->pending_channel));
     return channel;
 }
 
-// Part 16 fields of CHANNEL: what the header, browser and documents show.
 static void app_copy_channel_meta(DirChannel *channel, const NetEvent *evt) {
     channel->is_private = evt->data.channel.visibility == PROTO_VISIBILITY_PRIVATE;
     channel->is_archived = (evt->data.channel.flags & PROTO_CHANNEL_ARCHIVED) != 0;
@@ -241,15 +223,10 @@ static void app_on_channel(AppState *state, const NetEvent *evt) {
     }
     app_copy_channel_meta(channel, evt);
     app_channels_on_channel(state, channel->id);
-    // One backfill at a time per channel: two overlapping syncs could
-    // interleave pages with live messages and break id ordering.
     if (channel->sync != CHANNEL_SYNC_IN_FLIGHT) {
         app_request_sync(state, channel, channel->last_message_id);
     }
     if (state->active_channel_id == 0 || is_pending) {
-        // Part 22 fix: a channel shown only because nothing was open yet
-        // (#general arriving first) keeps --channel pending, so the wanted
-        // one still opens when its CHANNEL arrives on a first launch.
         if (is_pending) {
             state->pending_channel[0] = '\0';
         }
@@ -272,7 +249,6 @@ void app_open_dm(AppState *state, uint64_t user_id) {
         app_notice(state, "Not connected: direct messages open once you are back online.");
         return;
     }
-    // The hub creates it (or re-announces it); app_on_channel switches.
     NetCommand cmd = {0};
     cmd.type = NET_CMD_OPEN_DM;
     cmd.data.open_dm.user_id = user_id;
@@ -280,19 +256,16 @@ void app_open_dm(AppState *state, uint64_t user_id) {
     app_send_command(state, &cmd);
 }
 
-// Adds a message to the loaded window if it belongs there.
 static void app_show_message(AppState *state, const NetEvent *evt, bool was_at_bottom) {
     MessageWindow *window = &state->window;
     if (window->has_newer) {
-        return;  // The window is scrolled into history; the DB has it.
+        return;
     }
     if (!was_at_bottom && window->count >= MW_CAPACITY) {
-        // Trimming the top would move what the reader is looking at; leave
-        // the newest messages in the database until they scroll down.
         window->has_newer = true;
         return;
     }
-    static char display[PROTO_MAX_TEXT_BYTES];  // UI thread only.
+    static char display[PROTO_MAX_TEXT_BYTES];
     ChatMessageInput msg = {0};
     msg.id = evt->data.message.message_id;
     msg.author_id = evt->data.message.author_id;
@@ -321,8 +294,6 @@ static void app_on_message_ack(AppState *state, const NetEvent *evt) {
 static void app_on_message(AppState *state, const NetEvent *evt) {
     DirChannel *channel = dir_find_channel(&state->dir, evt->data.message.channel_id);
     uint64_t id = evt->data.message.message_id;
-    // Per channel the hub delivers strictly increasing ids, so anything at or
-    // below the watermark is a duplicate (e.g. a resent backfill page).
     if (channel == NULL || id <= channel->last_message_id) {
         return;
     }
@@ -374,11 +345,11 @@ static void app_on_sync_done(AppState *state, const NetEvent *evt) {
 static void app_on_server_error(AppState *state, const NetEvent *evt) {
     ErrCode code = evt->data.server_error.code;
     if (app_emoji_on_server_error(state, code)) {
-        return;  // Shown in the "Add emote" dialog.
+        return;
     }
     if (app_auth_on_server_error(state, code) || app_profile_on_server_error(state, code) ||
         app_call_on_server_error(state, code) || app_sec_on_server_error(state, code)) {
-        return;  // Sign-in refusals reopen the sign-in dialog.
+        return;
     }
     switch (code) {
     case ERR_NOT_FOUND:
@@ -411,7 +382,6 @@ static void app_on_disconnected(AppState *state, const NetEvent *evt) {
     }
     app_auth_on_disconnected(state, evt);
     state->safety_code[0] = '\0';
-    // A new connection starts unsynced everywhere, and presence is unknown.
     for (size_t i = 0; i < state->dir.channel_count; i++) {
         state->dir.channels[i].sync = CHANNEL_SYNC_IDLE;
     }
@@ -430,7 +400,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_SECURED:      app_auth_on_secured(state, evt); break;
     case NET_EVT_WELCOME:
         app_auth_on_welcome(state, evt);
-        app_account_on_welcome(state, evt);  // Before publishing: may defer it.
+        app_account_on_welcome(state, evt);
         app_e2ee_publish_identity(state);
         app_media_on_connection_change(state, true);
         app_emoji_on_connection_change(state, true);
@@ -562,21 +532,16 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_UPLOAD_FAILED:
     case NET_EVT_BLOB_FETCHED:
     case NET_EVT_BLOB_FAILED:
-        // Emotes, avatars and attachments share blob downloads; each claims its own.
         if (!app_emoji_on_blob(state, evt) && !app_profile_on_blob(state, evt)) {
-            app_media_on_net_event(state, evt);  // May take ownership of fetched bytes.
+            app_media_on_net_event(state, evt);
         }
         break;
     }
     state->needs_redraw = true;
 }
 
-// ===========================================================================
-// Database pages -> message window
-// ===========================================================================
-
 static void app_merge_page(AppState *state, const StorePage *page, MwTrimSide side) {
-    static char display[PROTO_MAX_TEXT_BYTES];  // UI thread only.
+    static char display[PROTO_MAX_TEXT_BYTES];
     for (uint32_t i = 0; i < page->count; i++) {
         ChatMessageInput msg = {0};
         msg.id = page->rows[i].id;
@@ -611,10 +576,10 @@ static void app_apply_page(AppState *state, const StorePage *page, Arena *scratc
         break;
     case DB_PAGE_BEFORE:
         if (window->count == 0) {
-            state->should_scroll_to_bottom = true;  // A search jump: the hit is the last row.
+            state->should_scroll_to_bottom = true;
         }
         state->feed_anchor = ui_feed_capture_anchor(state, scratch);
-        window->has_older = false;  // Allow rows below the current first id.
+        window->has_older = false;
         app_merge_page(state, page, MW_TRIM_NEWEST);
         window->has_older = is_full_page;
         break;
@@ -684,8 +649,6 @@ void app_drain_events(AppState *state) {
         handled++;
     }
     state->has_backlog = (handled == APP_MAX_EVENTS_PER_DRAIN);
-    // Anchor capture needs a little scratch memory; reuse a static arena so
-    // this never allocates per call.
     static Arena scratch = {0};
     if (scratch.base == NULL && arena_init(&scratch, 64u * 1024u) != ERR_OK) {
         return;
@@ -698,10 +661,6 @@ void app_drain_events(AppState *state) {
     app_prod_b_drain_translate(state);
     app_polish_tick(state);
 }
-
-// ===========================================================================
-// Feed: measured heights and paging
-// ===========================================================================
 
 static bool app_store_heights(AppState *state, const FeedLayoutInfo *info) {
     bool has_changed = false;
@@ -721,14 +680,12 @@ static bool app_store_heights(AppState *state, const FeedLayoutInfo *info) {
 
 void app_feed_after_layout(AppState *state, const FeedLayoutInfo *info) {
     if (!state->has_account) {
-        return;  // The welcome screen: no feed, no media, no store.
+        return;
     }
     app_media_after_layout(state, info);
     app_emoji_after_layout(state, info);
     app_profile_after_layout(state, info);
     if (app_store_heights(state, info)) {
-        // Estimates were replaced by real heights: lay out again, keeping
-        // either the bottom or the first visible message in place.
         state->needs_redraw = true;
         if (info->was_at_bottom) {
             state->should_scroll_to_bottom = true;
@@ -746,10 +703,6 @@ void app_feed_after_layout(AppState *state, const FeedLayoutInfo *info) {
         app_request_page(state, DB_PAGE_AFTER, mw_last_id(window));
     }
 }
-
-// ===========================================================================
-// Lifecycle
-// ===========================================================================
 
 static void app_on_stored_user(const DbUser *user, void *userdata) {
     AppState *state = userdata;
@@ -816,7 +769,6 @@ static void app_on_stored_emote(const DbEmote *row, void *userdata) {
     }
 }
 
-// What the session record says about the account (secrets included).
 static void app_take_session(AppState *state, const DbSession *session) {
     state->self_user_id = session->user_id;
     state->account.has_legacy_token = session->has_legacy_token;
@@ -828,8 +780,6 @@ static void app_take_session(AppState *state, const DbSession *session) {
     }
 }
 
-// --forget-hub-key: the operator confirmed a new hub identity; trust the
-// next one seen (it is pinned again on first contact).
 static ErrCode app_forget_hub_key(AppState *state, DbContext *db, DbSession *session) {
     if (!state->config.should_forget_hub_key || !session->has_hub_identity) {
         return ERR_OK;
@@ -843,8 +793,6 @@ static ErrCode app_forget_hub_key(AppState *state, DbContext *db, DbSession *ses
     return err;
 }
 
-// A history file belongs to one account on one server: ids from another hub
-// would collide.
 static ErrCode app_check_session(AppState *state, DbContext *db, DbSession *out_session) {
     ErrCode err = db_load_session(db, out_session);
     if (err == ERR_NOT_FOUND) {
@@ -868,12 +816,10 @@ static ErrCode app_check_session(AppState *state, DbContext *db, DbSession *out_
     return err;
 }
 
-// Synchronous: runs once at startup, before the window loop (like Part 1's
-// history load). Afterwards the DbContext belongs to the store thread.
 static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWakeFn wake_fn,
                                 void *wake_userdata) {
     DbContext *db = NULL;
-    ErrCode err = app_storage_open(state, &db);  // Encrypted at rest (Part 10).
+    ErrCode err = app_storage_open(state, &db);
     if (err == ERR_OK) {
         err = app_check_session(state, db, out_session);
     }
@@ -899,7 +845,7 @@ static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWake
         err = db_outbox_load(db, app_outbox_on_loaded, state);
     }
     if (err == ERR_OK) {
-        err = db_load_pins(db, app_prod_on_stored_pin, state);  // Part 14A: offline pin badge.
+        err = db_load_pins(db, app_prod_on_stored_pin, state);
     }
     if (err == ERR_OK) {
         err = db_load_bookmarks(db, DB_MAX_BOOKMARKS, app_prod_b_on_stored_bookmark, state);
@@ -914,7 +860,7 @@ static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWake
         err = db_get_personal_sync_version(db, &state->prod.b->personal_sync_version);
     }
     if (err == ERR_OK) {
-        err = db_load_channel_prefs(db, app_notify_on_stored_prefs, state);  // Part 15.
+        err = db_load_channel_prefs(db, app_notify_on_stored_prefs, state);
     }
     if (err == ERR_OK) {
         err = db_load_activity(db, DB_MAX_ACTIVITY, app_notify_on_stored_activity, state);
@@ -924,7 +870,7 @@ static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWake
                  state->dir.channel_count);
         err = store_start(&db, wake_fn, wake_userdata, &state->store);
     }
-    db_close(&db);  // No-op once the store owns it.
+    db_close(&db);
     return err;
 }
 
@@ -938,8 +884,6 @@ static bool app_open_channel_named(AppState *state, const char *name) {
     return false;
 }
 
-// --channel if cached (else open it once the hub announces it), then
-// #general, then whatever comes first.
 static void app_open_first_channel(AppState *state) {
     const char *wanted = state->config.initial_channel;
     if (wanted[0] != '\0' && !app_open_channel_named(state, wanted)) {
@@ -951,8 +895,6 @@ static void app_open_first_channel(AppState *state) {
     }
 }
 
-// Everything that does not depend on an account: the welcome screen needs
-// only this.
 static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Renderer *renderer, AppWakeFn wake_fn,
                              void *wake_userdata) {
     memset(state, 0, sizeof(*state));
@@ -977,7 +919,6 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
         err = mw_init(&state->thread.window);
     }
     if (err == ERR_OK) {
-        // Drafts and the offline outbox grow on first use (Part 22).
         state->unfurl_cache = calloc(APP_UNFURL_CACHE_CAP, sizeof(AppUnfurlEntry));
         if (state->unfurl_cache == NULL) {
             err = ERR_OUT_OF_MEMORY;
@@ -986,7 +927,6 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
     if (err == ERR_OK) {
         uint8_t seed[8] = {0};
         crypto_random_bytes(seed, sizeof(seed));
-        // Keep top bits clear so increments never wrap to 0 in practice.
         state->next_client_nonce = clack_read_u64_le(seed) & ((1ull << 48) - 1ull);
         if (state->next_client_nonce == 0) {
             state->next_client_nonce = 1u;
@@ -1017,7 +957,6 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
     return err;
 }
 
-// The account in state->config: its history, media cache and network.
 static ErrCode app_open_account(AppState *state, NetCredentials *creds) {
     DbSession session = {0};
     ErrCode err = app_open_storage(state, &session, state->wake_fn, state->wake_userdata);
@@ -1039,7 +978,7 @@ static ErrCode app_open_account(AppState *state, NetCredentials *creds) {
         err = app_auth_start(state, creds);
     }
     if (err == ERR_OK) {
-        app_open_first_channel(state);  // Cached history shows before the hub answers.
+        app_open_first_channel(state);
     }
     return err;
 }
@@ -1054,7 +993,7 @@ ErrCode app_init(AppState *state, const AppConfig *config, SDL_Renderer *rendere
         return err;
     }
     if (config->user_name[0] == '\0') {
-        app_auth_open_welcome(state, "");  // Nobody has signed in on this computer yet.
+        app_auth_open_welcome(state, "");
         return ERR_OK;
     }
     return app_open_account(state, NULL);
@@ -1064,16 +1003,15 @@ void app_shutdown(AppState *state) {
     if (state == NULL) {
         return;
     }
-    // Save active drafts before stopping storage; stop network first so no new messages arrive.
     app_draft_save_active(state);
     unfurl_worker_stop(&state->unfurl_worker);
     app_huddle_shutdown(state);
     app_call_shutdown(state);
     transport_stop(&state->transport);
-    app_profile_shutdown(state);  // Before the media worker its jobs use.
+    app_profile_shutdown(state);
     app_media_shutdown(state);
     store_stop(&state->store);
-    crypto_wipe(&state->db_key, sizeof(state->db_key));  // The store no longer reads pages.
+    crypto_wipe(&state->db_key, sizeof(state->db_key));
     app_emoji_shutdown(state);
     app_group_shutdown(state);
     app_e2ee_shutdown(state);
@@ -1099,7 +1037,6 @@ void app_shutdown(AppState *state) {
     state->has_account = false;
 }
 
-// One SDL event type for every workspace's file dialogs (registered once).
 uint32_t app_media_user_event_type(void) {
     static uint32_t s_media_event_type = 0;
     if (s_media_event_type == 0) {
@@ -1108,13 +1045,11 @@ uint32_t app_media_user_event_type(void) {
     return s_media_event_type;
 }
 
-// What ties an AppState to main.c's workspace list survives an account
-// switch inside the same workspace (the state itself is reset).
 typedef struct {
     bool is_added_workspace;
     bool (*is_account_open_elsewhere)(const AppState *self, const AppConfig *next, void *ctx);
     void *workspace_ctx;
-    OsNotify *os;  // Part 15: the window's banners, badge and tray (borrowed).
+    OsNotify *os;
 } AppWorkspaceLink;
 
 static AppWorkspaceLink app_workspace_link_save(const AppState *state) {
@@ -1130,18 +1065,15 @@ static void app_workspace_link_restore(AppState *state, const AppWorkspaceLink *
     state->notify.os = link->os;
 }
 
-// Removes `path` if it exists (an empty directory, or a file).
 static void app_remove_if_present(const char *path, const char *suffix) {
     char full[APP_MAX_PATH_BYTES + 16];
     int n = snprintf(full, sizeof(full), "%s%s", path, suffix);
     if (n > 0 && (size_t)n < sizeof(full)) {
-        SDL_RemovePath(full);  // Fails harmlessly when absent (or a non-empty directory).
+        SDL_RemovePath(full);
     }
 }
 
 bool app_discard_unused_account(AppState *state) {
-    // Only files this run created for an account that never signed in: a
-    // user id on file means it did, and its history is never touched.
     if (!state->has_account || state->self_user_id != 0 || state->config.has_explicit_db) {
         return false;
     }
@@ -1154,7 +1086,7 @@ bool app_discard_unused_account(AppState *state) {
     void *wake_userdata = state->wake_userdata;
     uint32_t media_event_type = state->media_event_type;
     AppWorkspaceLink link = app_workspace_link_save(state);
-    app_shutdown(state);  // Closes the database first.
+    app_shutdown(state);
     ErrCode err = app_init_base(state, &config, renderer, wake_fn, wake_userdata);
     state->media_event_type = media_event_type;
     app_workspace_link_restore(state, &link);
@@ -1164,19 +1096,18 @@ bool app_discard_unused_account(AppState *state) {
     app_remove_if_present(db_path, "-wal");
     app_remove_if_present(db_path, "-shm");
     app_remove_if_present(db_path, "-journal");
-    app_remove_if_present(db_path, "-media");  // Empty: nothing was ever downloaded.
+    app_remove_if_present(db_path, "-media");
     app_remove_if_present(db_path, "");
     LOG_INFO("removed the unused local files of an account that never signed in");
     return true;
 }
 
 void app_switch_account(AppState *state, const AppConfig *config, NetCredentials *creds) {
-    // Copies first: `config` may point into the state about to be reset.
     AppConfig next = *config;
     SDL_Renderer *renderer = state->renderer;
     AppWakeFn wake_fn = state->wake_fn;
     void *wake_userdata = state->wake_userdata;
-    uint32_t media_event_type = state->media_event_type;  // SDL event types are never freed.
+    uint32_t media_event_type = state->media_event_type;
     AppWorkspaceLink link = app_workspace_link_save(state);
     app_shutdown(state);
     ErrCode err = app_init_base(state, &next, renderer, wake_fn, wake_userdata);

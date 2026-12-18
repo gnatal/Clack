@@ -1,6 +1,3 @@
-// Part 14B persistence: saved items ("Later"), reminders, local scheduled
-// message previews, and personal sync metadata. Parameterized SQL only.
-
 #include "db/db_internal.h"
 
 #include <string.h>

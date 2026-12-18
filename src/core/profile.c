@@ -36,7 +36,6 @@ bool reset_code_is_valid(StrSlice code) {
     return true;
 }
 
-// Crockford's reading rules: case-insensitive, O means 0, I and L mean 1.
 static char reset_code_canonical_symbol(char c) {
     if (c >= 'a' && c <= 'z') {
         c = (char)(c - 'a' + 'A');
@@ -59,7 +58,7 @@ bool reset_code_normalize(StrSlice typed, char out[RESET_CODE_CHARS + 1]) {
     for (size_t i = 0; i < typed.len; i++) {
         char c = typed.ptr[i];
         if (c == '-' || c == ' ') {
-            continue;  // Group separators, as printed or as typed.
+            continue;
         }
         c = reset_code_canonical_symbol(c);
         if (n == RESET_CODE_CHARS || !reset_code_symbol_is_valid(c)) {
@@ -77,8 +76,6 @@ bool reset_code_normalize(StrSlice typed, char out[RESET_CODE_CHARS + 1]) {
     return true;
 }
 
-// Valid UTF-8 within max_len, no control characters (except '\n' when
-// allowed) and no bidi controls.
 static bool profile_text_is_valid(StrSlice text, size_t max_len, bool allow_newline) {
     if (text.len == 0) {
         return true;
@@ -90,7 +87,7 @@ static bool profile_text_is_valid(StrSlice text, size_t max_len, bool allow_newl
         unsigned char c = (unsigned char)text.ptr[i];
         bool is_control = c < 0x20u || c == 0x7Fu;
         if (is_control && !(allow_newline && c == '\n')) {
-            return false;  // Tabs too: they would misalign a one-line field.
+            return false;
         }
     }
     size_t pos = 0;
@@ -116,8 +113,6 @@ bool profile_status_is_valid(StrSlice text) {
 bool profile_bio_is_valid(StrSlice text) {
     return profile_text_is_valid(text, PROFILE_MAX_BIO_BYTES, true);
 }
-
-// --- Part 15 rich profile fields ---------------------------------------------
 
 bool profile_status_emoji_is_valid(StrSlice name) {
     return name.len == 0 || (name.len <= PROFILE_MAX_STATUS_EMOJI_BYTES && emoji_name_is_valid(name));
@@ -173,8 +168,6 @@ bool profile_extras_is_valid(const ProfileExtras *extras) {
         !profile_utc_offset_is_valid(extras->utc_offset_min)) {
         return false;
     }
-    // One canonical order (strictly increasing index) so a value can never
-    // appear twice and two equal profiles always encode alike.
     for (uint8_t i = 0; i < extras->field_count; i++) {
         const ProfileField *field = &extras->fields[i];
         bool is_ordered = (i == 0) || field->index > extras->fields[i - 1].index;

@@ -69,8 +69,6 @@ AvatarEntry *avatar_table_find(AvatarTable *table, const uint8_t sha256[ATTACH_S
     return NULL;
 }
 
-// A free slot, else the least recently drawn one not drawn this frame.
-// Loads in flight are recycled too: their result simply finds no entry.
 static AvatarEntry *avatar_table_victim(AvatarTable *table) {
     AvatarEntry *oldest = NULL;
     for (size_t i = 0; i < AVATAR_TABLE_CAPACITY; i++) {

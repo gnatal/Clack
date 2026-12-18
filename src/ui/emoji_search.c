@@ -8,7 +8,6 @@ static char es_lower(char c) {
     return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
 }
 
-// 0 = no match, 1 = contains the query, 2 = starts with it.
 static int es_rank(StrSlice name, StrSlice query) {
     if (query.len == 0 || query.len > name.len) {
         return 0;
@@ -25,7 +24,6 @@ static int es_rank(StrSlice name, StrSlice query) {
     return 0;
 }
 
-// Appends matches of exactly rank `want` from both tables.
 static size_t es_collect(StrSlice query, int want, const StrSlice *custom_names, size_t custom_count,
                          EmojiMatch *out, size_t count, size_t cap) {
     size_t total = emoji_count();

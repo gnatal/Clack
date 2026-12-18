@@ -9,14 +9,9 @@
 #include "ui/theme.h"
 #include "ui/view.h"
 
-// Bounds the per-frame element count; the header still shows the full total.
 #define MEMBER_LIST_MAX_ROWS 200u
 
-// Same row as a DM in the left sidebar: avatar with a presence dot cut into
-// it, the display name (or @name), and the status in the remaining width.
-// Clicking it opens the direct messages with that person.
 static void member_list_row(const AppState *state, const DirUser *user, Arena *frame) {
-    // Directory index: DIR_MAX_USERS (4096) fits the id offset.
     uint32_t index = (uint32_t)(user - state->dir.users);
     Clay_ElementId id = CLAY_IDI(MEMBER_LIST_ROW_ID, index);
     Clay_Color background = Clay_PointerOver(id) ? THEME_ROW_HOVER : THEME_SIDEBAR;
@@ -44,8 +39,6 @@ static void member_list_row(const AppState *state, const DirUser *user, Arena *f
     }
 }
 
-// One pass over the channel's members showing those whose presence matches;
-// returns how many rows were drawn (bounded by `budget`).
 static uint32_t member_list_pass(const AppState *state, size_t first, size_t count, bool is_online,
                                  uint32_t budget, Arena *frame) {
     uint32_t drawn = 0;
@@ -70,10 +63,8 @@ static size_t member_list_online_count(const AppState *state, size_t first, size
     return online;
 }
 
-// The 60-digit safety number ("ddddd ddddd ... ", 12 groups) as 4 rows of 3
-// groups, so each row (17 chars) fits the narrow side panel.
 static void member_list_safety_rows(const char *safety, Arena *frame) {
-    const size_t group_chars = 6u;  // 5 digits + separator.
+    const size_t group_chars = 6u;
     const size_t groups_per_row = 3u;
     size_t total = strlen(safety);
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
@@ -95,9 +86,6 @@ static void member_list_safety_rows(const char *safety, Arena *frame) {
     }
 }
 
-// Part 9: DM info pane card showing comparable 60-digit Safety Number and
-// Ed25519 key verification status. Do not set .clip.horizontal on the card:
-// Clay treats horizontal clip as a scroll container and stops wrapping text.
 static void member_list_dm_e2ee_info(const AppState *state, const DirChannel *channel,
                                      Arena *frame) {
     const DirUser *peer = ui_dm_peer(state, channel);
@@ -164,7 +152,6 @@ static void member_list_dm_e2ee_info(const AppState *state, const DirChannel *ch
     }
 }
 
-// One presence group ("ONLINE — 3"); skipped when it is empty.
 static uint32_t member_list_section(const AppState *state, size_t first, size_t count, bool is_online,
                                     size_t total, uint32_t budget, Arena *frame) {
     if (total == 0 || budget == 0) {
@@ -175,8 +162,6 @@ static uint32_t member_list_section(const AppState *state, size_t first, size_t 
     return member_list_pass(state, first, count, is_online, budget, frame);
 }
 
-// Laid out like the left sidebar: a header bar level with the channel
-// header, then a scrolling list with the same padding, titles and rows.
 void member_list_layout(const AppState *state, Arena *frame) {
     const DirChannel *active = app_active_channel(state);
     bool has_dm_card = active != NULL && active->dm_peer_id != 0;

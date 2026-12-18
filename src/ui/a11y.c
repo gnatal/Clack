@@ -13,7 +13,6 @@
 
 #define A11Y_MAX_ELEMENTS 4096u
 
-// Main thread only: rebuilt each time the tree is.
 static ClayElementInfo s_elements[A11Y_MAX_ELEMENTS];
 
 typedef struct {
@@ -21,7 +20,6 @@ typedef struct {
     const char *id;
 } A11yPaneRoot;
 
-// Checked in this order: a dialog floats above everything else.
 static const A11yPaneRoot PANE_ROOTS[] = {
     {A11Y_PANE_DIALOG, MODAL_PANEL_ID},
     {A11Y_PANE_COMPOSER, INPUT_BAR_ID},
@@ -71,7 +69,6 @@ static A11yRole a11y_role_of(UiHitKind kind) {
     }
 }
 
-// Icon-only controls draw no text: give the common ones a name.
 static const char *a11y_fallback_label(UiHitKind kind) {
     switch (kind) {
     case UI_HIT_MODAL_CLOSE:   return TR("Close");
@@ -130,7 +127,6 @@ static void a11y_append(char *label, Clay_StringSlice text) {
     size_t take = (size_t)((text.length > 0) ? text.length : 0);
     if (take > A11Y_LABEL_MAX - 1u - used) {
         take = A11Y_LABEL_MAX - 1u - used;
-        // Never split a UTF-8 sequence: back up to a lead byte.
         while (take > 0 && ((unsigned char)text.chars[take] & 0xC0u) == 0x80u) {
             take--;
         }
@@ -139,7 +135,6 @@ static void a11y_append(char *label, Clay_StringSlice text) {
     label[used + take] = '\0';
 }
 
-// The smallest control drawn around the text's centre.
 static A11yNode *a11y_owner(A11yTree *tree, uint32_t control_count, Clay_BoundingBox text) {
     float cx = text.x + text.width * 0.5f;
     float cy = text.y + text.height * 0.5f;
@@ -154,8 +149,6 @@ static A11yNode *a11y_owner(A11yTree *tree, uint32_t control_count, Clay_Boundin
     return best;
 }
 
-// Text inside a control labels it; other text becomes static-text nodes,
-// with wrapped lines of one paragraph merged.
 static void a11y_add_text(A11yTree *tree, const A11yPanes *panes, const Clay_RenderCommandArray *commands,
                           float window_w, float window_h) {
     uint32_t control_count = tree->count;
@@ -194,7 +187,7 @@ static void a11y_add_text(A11yTree *tree, const A11yPanes *panes, const Clay_Ren
 static uint64_t a11y_hash_bytes(uint64_t h, const void *data, size_t len) {
     const uint8_t *p = data;
     for (size_t i = 0; i < len; i++) {
-        h = (h ^ p[i]) * 1099511628211ull;  // FNV-1a: change detection only.
+        h = (h ^ p[i]) * 1099511628211ull;
     }
     return h;
 }
@@ -221,7 +214,6 @@ void a11y_tree_build(const Clay_RenderCommandArray *commands, float window_w, fl
     for (uint32_t i = 0; i < tree->count; i++) {
         A11yNode *n = &tree->nodes[i];
         if (n->role != A11Y_ROLE_STATIC_TEXT && n->label[0] == '\0') {
-            // Translations are capped at 512 bytes; the label buffer is smaller.
             snprintf(n->label, sizeof(n->label), "%s", a11y_fallback_label(n->hit.kind));
         }
     }
@@ -237,13 +229,11 @@ int32_t a11y_tree_find(const A11yTree *tree, uint32_t id) {
     return -1;
 }
 
-// Controls only (static text is read, not focused); a dialog traps focus.
 static bool a11y_is_focusable(const A11yTree *tree, const A11yNode *n) {
     return n->role != A11Y_ROLE_STATIC_TEXT && (!tree->has_dialog || n->pane == A11Y_PANE_DIALOG);
 }
 
 uint32_t a11y_next_focus(const A11yTree *tree, uint32_t current_id, bool is_backwards) {
-    // Controls are first in the array, in document order.
     int32_t count = (int32_t)tree->count;
     int32_t at = a11y_tree_find(tree, current_id);
     for (int32_t step = 1; step <= count; step++) {

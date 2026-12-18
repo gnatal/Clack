@@ -8,11 +8,7 @@
 #define UPDATE_MAGIC_LINE   "clack-update 1"
 #define UPDATE_SIG_PREFIX   "sig "
 #define UPDATE_MAX_LINE     1024u
-#define UPDATE_MAX_FIELD    40u  // Longest decimal / name field.
-
-// ---------------------------------------------------------------------------
-// Small helpers
-// ---------------------------------------------------------------------------
+#define UPDATE_MAX_FIELD    40u
 
 void update_key_id(const uint8_t public_key[UPDATE_PUBLIC_KEY_BYTES], uint8_t out_id[UPDATE_KEY_ID_BYTES]) {
     uint8_t digest[crypto_generichash_BYTES] = {0};
@@ -36,7 +32,7 @@ static int update_hex_value(char c) {
     if (c >= 'a' && c <= 'f') {
         return c - 'a' + 10;
     }
-    return -1;  // Lowercase only: one spelling per value.
+    return -1;
 }
 
 bool update_hex_decode(StrSlice hex, uint8_t *out, size_t out_len) {
@@ -54,7 +50,6 @@ bool update_hex_decode(StrSlice hex, uint8_t *out, size_t out_len) {
     return true;
 }
 
-// Decimal without sign, leading zeros (except "0") or overflow past max.
 static bool update_parse_u64(StrSlice text, uint64_t max, uint64_t *out) {
     if (text.len == 0 || text.len > 20u || (text.len > 1u && text.ptr[0] == '0')) {
         return false;
@@ -110,7 +105,6 @@ int update_version_compare(UpdateVersion a, UpdateVersion b) {
     return 0;
 }
 
-// Splits `line` at the first space: *out_head is the word, *out_rest the remainder.
 static void update_split(StrSlice line, StrSlice *out_head, StrSlice *out_rest) {
     const char *space = memchr(line.ptr, ' ', line.len);
     if (space == NULL) {
@@ -139,23 +133,17 @@ static bool update_copy_name(StrSlice value, char *out, size_t cap) {
     return true;
 }
 
-// ---------------------------------------------------------------------------
-// Signature (step 1)
-// ---------------------------------------------------------------------------
-
-// Finds the "sig " line, which must be the last line. *out_body is
-// everything before it.
 static bool update_find_sig(ByteSlice raw, StrSlice *out_body, StrSlice *out_sig_line) {
     if (raw.len < 2u || raw.ptr[raw.len - 1u] != '\n') {
         return false;
     }
-    size_t end = raw.len - 1u;  // The final '\n'.
+    size_t end = raw.len - 1u;
     size_t start = end;
     while (start > 0 && raw.ptr[start - 1u] != '\n') {
         start--;
     }
     if (start == 0) {
-        return false;  // No body at all.
+        return false;
     }
     *out_body = str_make((const char *)raw.ptr, start);
     *out_sig_line = str_make((const char *)&raw.ptr[start], end - start);
@@ -188,14 +176,10 @@ static ErrCode update_check_signature(StrSlice body, StrSlice sig_line, const Up
             memcpy(out_key_id, key_id, UPDATE_KEY_ID_BYTES);
             return ERR_OK;
         }
-        return ERR_CRYPTO;  // The named key did not sign this body.
+        return ERR_CRYPTO;
     }
-    return ERR_CRYPTO;  // Signed by a key this build does not trust.
+    return ERR_CRYPTO;
 }
-
-// ---------------------------------------------------------------------------
-// Body (step 2): only ever reached for authentic bytes, still parsed strictly
-// ---------------------------------------------------------------------------
 
 typedef struct {
     bool has_channel;
@@ -283,15 +267,13 @@ static bool update_parse_line(StrSlice line, UpdateManifest *m, UpdateSeen *seen
         seen->has_notes = true;
         return is_ok;
     }
-    return false;  // Unknown keys are refused: a newer format needs a new magic line.
+    return false;
 }
 
 static bool update_line_is_clean(StrSlice line) {
     if (line.len == 0 || line.len > UPDATE_MAX_LINE) {
         return false;
     }
-    // Bytes >= 0x80 are checked as UTF-8 by the notes rule; everywhere
-    // else update_copy_name / the hex and decimal parsers refuse them.
     for (size_t i = 0; i < line.len; i++) {
         unsigned char c = (unsigned char)line.ptr[i];
         if (c < 0x20u || c == 0x7Fu) {
@@ -308,7 +290,7 @@ static bool update_parse_body(StrSlice body, UpdateManifest *m) {
     while (pos < body.len) {
         const char *nl = memchr(&body.ptr[pos], '\n', body.len - pos);
         if (nl == NULL) {
-            return false;  // update_find_sig guarantees a trailing '\n'.
+            return false;
         }
         StrSlice line = str_make(&body.ptr[pos], (size_t)(nl - &body.ptr[pos]));
         pos += line.len + 1u;
@@ -361,10 +343,6 @@ ErrCode update_manifest_verify(ByteSlice raw, const UpdateKey *keys, size_t key_
     return ERR_OK;
 }
 
-// ---------------------------------------------------------------------------
-// Policy (step 3)
-// ---------------------------------------------------------------------------
-
 static const UpdateArtifact *update_pick_artifact(const UpdateManifest *m, const UpdatePolicy *policy) {
     for (size_t k = 0; k < policy->kind_count; k++) {
         for (uint32_t i = 0; i < m->artifact_count; i++) {
@@ -383,8 +361,6 @@ UpdateVerdict update_manifest_evaluate(const UpdateManifest *manifest, const Upd
     if (strcmp(manifest->channel, policy->channel) != 0) {
         return UPDATE_VERDICT_WRONG_CHANNEL;
     }
-    // An old manifest replayed by a mirror: neither a rollback nor a freeze
-    // may succeed, whatever its version says.
     if (manifest->sequence < policy->min_sequence) {
         return UPDATE_VERDICT_ROLLBACK;
     }
@@ -402,16 +378,11 @@ UpdateVerdict update_manifest_evaluate(const UpdateManifest *manifest, const Upd
     return UPDATE_VERDICT_AVAILABLE;
 }
 
-// ---------------------------------------------------------------------------
-// Signing (release tool)
-// ---------------------------------------------------------------------------
-
 ErrCode update_manifest_sign(StrSlice body, const uint8_t secret_key[UPDATE_SECRET_KEY_BYTES], char *out,
                              size_t out_cap, size_t *out_len) {
     if (body.len == 0 || body.ptr[body.len - 1u] != '\n' || out == NULL || out_len == NULL) {
         return ERR_INVALID_ARG;
     }
-    // "sig " + 16 hex + " " + 128 hex + "\n"
     size_t sig_line = 4u + UPDATE_KEY_ID_BYTES * 2u + 1u + UPDATE_SIGNATURE_BYTES * 2u + 1u;
     if (body.len > UPDATE_MAX_MANIFEST_BYTES - sig_line || out_cap < body.len + sig_line + 1u) {
         return ERR_BUFFER_TOO_SMALL;

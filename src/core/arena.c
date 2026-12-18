@@ -42,8 +42,6 @@ void *arena_alloc(Arena *arena, size_t size, size_t align) {
     if (arena == NULL || arena->base == NULL || !arena_is_power_of_two(align)) {
         return NULL;
     }
-    // Align the absolute address, not just the offset, so the result is
-    // correct regardless of the base pointer's own alignment.
     uintptr_t base_addr = (uintptr_t)arena->base;
     uintptr_t current = base_addr + arena->used;
     uintptr_t aligned = (current + (align - 1)) & ~((uintptr_t)align - 1);
@@ -55,9 +53,6 @@ void *arena_alloc(Arena *arena, size_t size, size_t align) {
     }
     size_t offset = arena->used + padding;
     void *result = &arena->base[offset];
-    // Bytes at or above the high-water mark were never handed out, so they
-    // are still zero from calloc. Only re-zero memory a previous use (before
-    // an arena_reset) may have dirtied; untouched pages stay uncommitted.
     if (offset < arena->peak) {
         size_t dirty = arena->peak - offset;
         memset(result, 0, (size < dirty) ? size : dirty);
@@ -111,7 +106,6 @@ static bool arena_grow(Arena *arena, size_t needed_total) {
     if (grown == NULL) {
         return false;
     }
-    // Zero only if bytes below peak could be read, though peak <= old capacity.
     arena->base = grown;
     arena->capacity = next;
     return true;

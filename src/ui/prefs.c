@@ -154,7 +154,6 @@ static bool prefs_read_flag(const char *s, size_t len, size_t *pos, bool *out) {
     return true;
 }
 
-// Part 15 keys. *out_handled is false for a key this does not know.
 static bool prefs_parse_notify_key(StrSlice k, StrSlice json, size_t *pos, UiPrefs *prefs, bool *out_handled) {
     *out_handled = true;
     if (str_equals(k, str_from_cstr("notify_desktop"))) {
@@ -262,7 +261,6 @@ bool ui_prefs_parse(StrSlice json, UiPrefs *out_prefs) {
             return false;
         }
         if (is_notify_key) {
-            // Parsed above.
         } else if (str_equals(k, str_from_cstr("theme"))) {
             char id[UI_THEME_ID_MAX];
             if (!prefs_read_string(json.ptr, json.len, &pos, id, sizeof(id))) {
@@ -394,8 +392,6 @@ ErrCode ui_prefs_format(const UiPrefs *prefs, char *out, size_t cap, size_t *out
         safe_lang[ln] = '\0';
     }
 
-    // Keywords are free text: quotes, backslashes and control characters are
-    // dropped rather than escaped (the parser never needs them back).
     char safe_keywords[UI_NOTIFY_KEYWORDS_MAX];
     size_t kn = 0;
     for (size_t i = 0; prefs->notify_keywords[i] != '\0' && kn + 1 < sizeof(safe_keywords); i++) {
@@ -510,7 +506,6 @@ ErrCode ui_prefs_save(const char *path, const UiPrefs *prefs) {
     if (path == NULL || prefs == NULL) {
         return ERR_INVALID_ARG;
     }
-    // Sized for the longest possible file (URL and keywords at their caps).
     char contents[PREFS_MAX_BYTES];
     size_t len = 0;
     ErrCode err = ui_prefs_format(prefs, contents, sizeof(contents), &len);

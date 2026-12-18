@@ -1,6 +1,3 @@
-// Pinned messages and exact read cursors (Part 14A). Parameterized
-// statements only; rows read back are validated before they are used.
-
 #include "db/db_internal.h"
 
 static ErrCode db_bind_key(sqlite3_stmt *stmt, uint64_t channel_id, uint64_t message_id) {

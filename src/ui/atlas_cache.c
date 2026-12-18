@@ -9,7 +9,7 @@ typedef struct {
     bool is_used;
     uint8_t len;
     char bytes[ATLAS_KEY_MAX_BYTES];
-    uint32_t next;       // Next cell in the same hash bucket.
+    uint32_t next;
     uint32_t bucket;
     uint64_t last_frame;
 } AtlasCell;
@@ -17,15 +17,14 @@ typedef struct {
 struct AtlasCache {
     AtlasCell *cells;
     uint32_t cell_count;
-    uint32_t *buckets;   // Head cell per bucket.
-    uint32_t bucket_count;  // Power of two.
+    uint32_t *buckets;
+    uint32_t bucket_count;
     uint64_t frame;
     uint32_t used;
-    uint32_t next_free;  // Cells below this have been handed out at least once.
+    uint32_t next_free;
     AtlasCacheStats stats;
 };
 
-// FNV-1a: fast and plenty for short keys we compare in full anyway.
 static uint32_t atlas_hash(StrSlice key) {
     uint32_t h = 2166136261u;
     for (size_t i = 0; i < key.len; i++) {
@@ -121,7 +120,6 @@ static void atlas_unlink(AtlasCache *cache, uint32_t index) {
     cache->used--;
 }
 
-// Least recently used cell not drawn this frame, or ATLAS_NO_CELL.
 static uint32_t atlas_pick_victim(const AtlasCache *cache) {
     uint32_t victim = ATLAS_NO_CELL;
     uint64_t oldest = UINT64_MAX;

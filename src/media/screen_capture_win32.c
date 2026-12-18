@@ -1,5 +1,3 @@
-// Windows screen capture backend (Part 19: DXGI Desktop Duplication / GDI).
-
 #include "media/screen_capture.h"
 
 #include <stdio.h>
@@ -99,7 +97,7 @@ ErrCode screen_capture_grab_i420(ScreenCapture *cap, uint8_t *out_i420, size_t o
     BITMAPINFOHEADER bi = {0};
     bi.biSize = sizeof(bi);
     bi.biWidth = (LONG)cap->src_w;
-    bi.biHeight = -(LONG)cap->src_h;  // Top-down BGRA.
+    bi.biHeight = -(LONG)cap->src_h;
     bi.biPlanes = 1;
     bi.biBitCount = 32;
     bi.biCompression = BI_RGB;

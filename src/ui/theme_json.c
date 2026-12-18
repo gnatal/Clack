@@ -7,10 +7,6 @@
 
 #include "core/unicode.h"
 
-// ===========================================================================
-// Color utilities
-// ===========================================================================
-
 static int hex_nibble(char c) {
     if (c >= '0' && c <= '9') {
         return c - '0';
@@ -103,10 +99,6 @@ static Clay_Color blend_color(Clay_Color a, Clay_Color b, float t) {
     };
 }
 
-// ===========================================================================
-// Safe ID sanitization
-// ===========================================================================
-
 ErrCode theme_json_sanitize_id(StrSlice raw, char out[UI_THEME_ID_MAX]) {
     if (out == NULL) {
         return ERR_INVALID_ARG;
@@ -138,10 +130,6 @@ ErrCode theme_json_sanitize_id(StrSlice raw, char out[UI_THEME_ID_MAX]) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// Bounded JSONC scanner
-// ===========================================================================
-
 typedef struct {
     const char *src;
     size_t len;
@@ -156,7 +144,6 @@ static void json_skip_ws(JsonScanner *s) {
             s->pos++;
             continue;
         }
-        // Line comment: // ...
         if (c == '/' && s->pos + 1 < s->len && s->src[s->pos + 1] == '/') {
             s->pos += 2;
             while (s->pos < s->len && s->src[s->pos] != '\n') {
@@ -164,7 +151,6 @@ static void json_skip_ws(JsonScanner *s) {
             }
             continue;
         }
-        // Block comment: /* ... */
         if (c == '/' && s->pos + 1 < s->len && s->src[s->pos + 1] == '*') {
             s->pos += 2;
             while (s->pos + 1 < s->len && !(s->src[s->pos] == '*' && s->src[s->pos + 1] == '/')) {
@@ -177,8 +163,6 @@ static void json_skip_ws(JsonScanner *s) {
     }
 }
 
-// Parses a JSON string into `out` (truncated cleanly at cap - 1 if longer,
-// while still validating the rest of the string literal).
 static bool json_parse_string(JsonScanner *s, char *out, size_t cap, size_t *out_len) {
     json_skip_ws(s);
     if (s->pos >= s->len || s->src[s->pos] != '"') {
@@ -198,7 +182,7 @@ static bool json_parse_string(JsonScanner *s, char *out, size_t cap, size_t *out
             return true;
         }
         if (c < 0x20u) {
-            return false;  // Unescaped control character.
+            return false;
         }
         if (c != '\\') {
             if (out != NULL && written + 1 < cap) {
@@ -233,7 +217,6 @@ static bool json_parse_string(JsonScanner *s, char *out, size_t cap, size_t *out
                 cp = (cp << 4) | (uint32_t)nib;
             }
             s->pos += 4;
-            // Encode valid BMP scalar values (skip lone surrogates safely).
             if (cp < 0xD800u || cp > 0xDFFFu) {
                 char u8[4];
                 size_t u8_len = utf8_encode(cp, u8);
@@ -304,7 +287,7 @@ static bool json_skip_array(JsonScanner *s) {
     if (s->depth >= THEME_JSON_MAX_DEPTH) {
         return false;
     }
-    s->pos++;  // '['
+    s->pos++;
     s->depth++;
     bool ok = false;
     for (;;) {
@@ -340,7 +323,7 @@ static bool json_skip_object(JsonScanner *s) {
     if (s->depth >= THEME_JSON_MAX_DEPTH) {
         return false;
     }
-    s->pos++;  // '{'
+    s->pos++;
     s->depth++;
     bool ok = false;
     for (;;) {
@@ -395,10 +378,6 @@ static bool json_skip_value(JsonScanner *s) {
     default:  return json_skip_number(s);
     }
 }
-
-// ===========================================================================
-// VS Code color & tokenColors mapping
-// ===========================================================================
 
 enum {
     SET_BG               = 1ull << 0,
@@ -514,7 +493,7 @@ static void accum_apply_color_key(ThemeParseAccum *a, StrSlice key, Clay_Color c
         accum_set(a, SET_LINK_HOVER, &t->link_hover, c, true);
     } else if (str_equals(key, str_from_cstr("editor.selectionBackground"))) {
         if (c.a >= 250.0f) {
-            c.a = 170.0f;  // Ensure highlight stays translucent behind text.
+            c.a = 170.0f;
         }
         accum_set(a, SET_SELECTION, &t->selection, c, true);
     } else if (str_equals(key, str_from_cstr("badge.background"))) {
@@ -550,7 +529,6 @@ static bool scope_matches(StrSlice scope, const char *prefix) {
 }
 
 static void accum_apply_scope(ThemeParseAccum *a, StrSlice scope, Clay_Color c) {
-    // Trim leading/trailing whitespace around comma-separated TextMate scopes.
     while (scope.len > 0 && (scope.ptr[0] == ' ' || scope.ptr[0] == '\t')) {
         scope.ptr++;
         scope.len--;
@@ -728,8 +706,6 @@ static bool parse_token_settings(JsonScanner *s, bool *out_has_fg, Clay_Color *o
     return ok;
 }
 
-// Returns 1 if `scope` fit in the slot, 0 if it was too long to keep (a
-// truncated scope name would match the wrong tokens).
 static size_t theme_json_copy_scope(char *slot, size_t cap, const char *scope) {
     int written = snprintf(slot, cap, "%s", scope);
     return (written >= 0 && (size_t)written < cap) ? 1u : 0u;
@@ -971,8 +947,6 @@ static void finalize_theme(const ThemeParseAccum *a, StrSlice fallback_id, UiThe
     if (m & SET_BUTTON_HOVER)    out->button_hover = p->button_hover;
     if (m & SET_BUTTON_QUIET)    out->button_quiet = p->button_quiet;
 
-    // Derive sensible fallbacks when primary surfaces were customized without
-    // specifying secondary keys.
     out->is_light = ui_theme_luminance(out->bg) > 140.0f;
     float dir = out->is_light ? -1.0f : 1.0f;
     if ((m & SET_BG) != 0) {
@@ -1024,7 +998,6 @@ ErrCode theme_json_parse(StrSlice json, StrSlice fallback_id, UiTheme *out_theme
         return ERR_INVALID_UTF8;
     }
     JsonScanner s = {.src = json.ptr, .len = json.len, .pos = 0, .depth = 0};
-    // Skip optional UTF-8 BOM.
     if (s.len >= 3 && (uint8_t)s.src[0] == 0xEFu && (uint8_t)s.src[1] == 0xBBu &&
         (uint8_t)s.src[2] == 0xBFu) {
         s.pos = 3;

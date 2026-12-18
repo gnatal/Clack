@@ -8,12 +8,12 @@
 #include "ui/render.h"
 #include "ui/theme.h"
 
-#define A11Y_SR_POLL_MS 1000u  // How often to ask whether VoiceOver runs.
+#define A11Y_SR_POLL_MS 1000u
 
 struct A11yFocus {
     void *native_window;
-    A11yTree *tree;  // Heap: ~130 KB, only once focus mode or a screen reader needs it.
-    Clay_RenderCommandArray commands;  // Of the last frame; valid until the next layout.
+    A11yTree *tree;
+    Clay_RenderCommandArray commands;
     float window_w;
     float window_h;
     bool has_layout;
@@ -71,7 +71,7 @@ static A11yTree *a11y_focus_tree(A11yFocus *f) {
 static void a11y_focus_press(A11yFocus *f, AppState *state, const A11yNode *node) {
     UiHit hit = node->hit;
     if (node->role == A11Y_ROLE_TEXT_FIELD) {
-        f->is_active = false;  // Typing goes to the field now.
+        f->is_active = false;
     }
     app_handle_click(state, &hit);
     state->needs_redraw = true;
@@ -93,8 +93,6 @@ static bool a11y_focus_move(A11yFocus *f, AppState *state, bool is_pane, bool is
     return true;
 }
 
-// Tab from the composer starts focus mode only when Tab has no other job
-// there: an empty composer has no autocomplete to accept.
 static bool a11y_focus_tab_starts(const AppState *state) {
     return state->modal == MODAL_NONE && state->input.len == 0 && !state->is_picker_open;
 }
@@ -164,7 +162,7 @@ static PlatA11yRole a11y_focus_plat_role(A11yRole role) {
 static void a11y_focus_publish(A11yFocus *f, const A11yTree *tree) {
     uint32_t focus = f->is_active ? f->focus_id : 0u;
     if (tree->hash == f->published_hash && focus == f->published_focus) {
-        return;  // VoiceOver only hears about real changes.
+        return;
     }
     PlatA11yNode *nodes = calloc((tree->count > 0) ? tree->count : 1u, sizeof(*nodes));
     if (nodes == NULL) {
@@ -198,7 +196,7 @@ void a11y_focus_after_render(A11yFocus *f, AppState *state, SDL_Renderer *render
         f->is_reader_active = plat_a11y_screen_reader_active();
     }
     if (!f->is_active && !f->is_reader_active) {
-        return;  // The common case costs nothing.
+        return;
     }
     const A11yTree *tree = a11y_focus_tree(f);
     if (tree == NULL) {
@@ -207,7 +205,6 @@ void a11y_focus_after_render(A11yFocus *f, AppState *state, SDL_Renderer *render
     if (f->is_active) {
         int32_t at = a11y_tree_find(tree, f->focus_id);
         if (at < 0) {
-            // The control went away (its dialog closed): stay in the pane.
             f->focus_id = a11y_next_focus(tree, 0, false);
             at = a11y_tree_find(tree, f->focus_id);
         }

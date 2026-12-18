@@ -1,8 +1,3 @@
-// Part 15: account security from the Security settings tab and the sign-in
-// screen: change password, delete account, two-factor authentication
-// (TOTP), the recovery-key backup of the E2EE identity, and SAS pairing of
-// a new device. Every secret here is wiped as soon as it was shown or sent.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +9,7 @@
 #include "ui/app.h"
 #include "ui/app_internal.h"
 
-#define APP_LINK_TIMEOUT_MS (5 * 60 * 1000)  // Matches the hub's HUB_DEVICE_LINK_TTL_MS.
+#define APP_LINK_TIMEOUT_MS (5 * 60 * 1000)
 
 static void app_sec_result(AppState *state, bool is_error, const char *text) {
     snprintf(state->sec.result, sizeof(state->sec.result), "%s", text);
@@ -55,10 +50,6 @@ void app_sec_shutdown(AppState *state) {
     crypto_wipe(&state->sec, sizeof(state->sec));
 }
 
-// ===========================================================================
-// Password and account
-// ===========================================================================
-
 void app_sec_change_password(AppState *state, StrSlice old_password, StrSlice new_password, StrSlice confirm) {
     if (!password_is_valid(new_password)) {
         app_sec_result(state, true, "New passwords are 8 to 128 characters, without control characters.");
@@ -80,7 +71,6 @@ void app_sec_change_password(AppState *state, StrSlice old_password, StrSlice ne
 }
 
 void app_sec_delete_account(AppState *state, StrSlice password, StrSlice typed_name) {
-    // Typing the name is the "are you sure": nothing about it is secret.
     if (!str_equals(typed_name, str_from_cstr(state->config.user_name))) {
         app_sec_result(state, true, "Type your user name exactly to confirm.");
         return;
@@ -97,7 +87,6 @@ void app_sec_delete_account(AppState *state, StrSlice password, StrSlice typed_n
 }
 
 static void app_sec_on_password_changed(AppState *state, NetEvent *evt) {
-    // This device stays signed in with the new token; the hub closed the others.
     app_auth_store_token(state, evt->data.password_changed.token);
     crypto_wipe(evt->data.password_changed.token, sizeof(evt->data.password_changed.token));
     state->sec.pending = SEC_PENDING_NONE;
@@ -110,10 +99,6 @@ static void app_sec_on_account_deleted(AppState *state) {
     transport_stop(&state->transport);
     app_auth_open_welcome(state, "Your account was deleted. Your messages stay with the people you sent them to.");
 }
-
-// ===========================================================================
-// Two-factor authentication
-// ===========================================================================
 
 void app_sec_totp_begin(AppState *state, StrSlice password) {
     if (!app_sec_require_online(state)) {
@@ -178,7 +163,6 @@ bool app_sec_totp_qr(const AppState *state, const QrCode **out_qr) {
     return true;
 }
 
-// The authenticator app scans otpauth://totp/<workspace>:<name>?secret=...
 static void app_sec_show_secret(AppState *state, const uint8_t secret[PROTO_TOTP_SECRET_BYTES]) {
     memcpy(state->sec.totp_secret, secret, PROTO_TOTP_SECRET_BYTES);
     char uri[320];
@@ -237,7 +221,7 @@ void app_sec_totp_submit_challenge(AppState *state, StrSlice typed) {
     if (totp_parse_code(typed, &code)) {
         err = net_command_make_totp_verify(code, str_from_cstr(""), &cmd);
     } else {
-        err = net_command_make_totp_verify(0, typed, &cmd);  // Normalized as a recovery code.
+        err = net_command_make_totp_verify(0, typed, &cmd);
     }
     if (err != ERR_OK) {
         snprintf(state->modal_error, sizeof(state->modal_error), "%s",
@@ -247,10 +231,6 @@ void app_sec_totp_submit_challenge(AppState *state, StrSlice typed) {
     state->modal_error[0] = '\0';
     app_send_command(state, &cmd);
 }
-
-// ===========================================================================
-// Recovery-key backup of the E2EE identity
-// ===========================================================================
 
 void app_sec_backup_create(AppState *state) {
     if (!state->e2ee.has_identity || state->sec.needs_link) {
@@ -346,10 +326,6 @@ static void app_sec_on_key_backup(AppState *state, const NetEvent *evt) {
     }
 }
 
-// ===========================================================================
-// Device linking (documentation/protocol_v14.md section 6)
-// ===========================================================================
-
 void app_sec_link_reset(AppState *state) {
     dlink_wipe(&state->sec.link);
     crypto_wipe(state->sec.link_sas, sizeof(state->sec.link_sas));
@@ -411,7 +387,6 @@ void app_sec_link_approve(AppState *state) {
     app_sec_link_send(state, PROTO_LINK_OFFER, bytes_make(pk, sizeof(pk)));
 }
 
-// Existing device, after comparing the six digits on both screens.
 void app_sec_link_confirm(AppState *state) {
     if (state->sec.link_stage != LINK_STAGE_COMPARE || state->sec.link.is_requester) {
         return;
@@ -425,7 +400,7 @@ void app_sec_link_confirm(AppState *state) {
     crypto_wipe(payload, sizeof(payload));
     app_sec_link_reset(state);
     state->sec.link_stage = LINK_STAGE_SENT;
-    state->sec.link_deadline_ms = (int64_t)SDL_GetTicks() + 5000;  // Shows "Done" briefly.
+    state->sec.link_deadline_ms = (int64_t)SDL_GetTicks() + 5000;
 }
 
 void app_sec_link_cancel(AppState *state) {
@@ -457,7 +432,7 @@ static void app_sec_link_show_sas(AppState *state) {
 
 static void app_sec_link_on_request(AppState *state, const NetEvent *evt) {
     if (state->sec.link_stage != LINK_STAGE_IDLE || evt->data.device_link.data_len != DLINK_KEY_BYTES) {
-        return;  // Busy with another pairing: the hub times this one out.
+        return;
     }
     dlink_wipe(&state->sec.link);
     state->sec.link.link_id = evt->data.device_link.link_id;
@@ -507,7 +482,6 @@ static void app_sec_link_step(AppState *state, const NetEvent *evt) {
     case PROTO_LINK_REVEAL:
         if (state->sec.link_stage != LINK_STAGE_OFFERED || data.len != DLINK_KEY_BYTES ||
             dlink_on_reveal(&state->sec.link, data.ptr) != ERR_OK) {
-            // A key that does not match its commitment: someone in the middle.
             app_sec_link_fail(state, "Linking stopped: the new device's key did not match. Nothing was sent.");
             return;
         }
@@ -529,13 +503,11 @@ static void app_sec_on_device_link(AppState *state, const NetEvent *evt) {
     bool is_ours = state->sec.link_stage != LINK_STAGE_IDLE &&
                    evt->data.device_link.link_id == state->sec.link.link_id;
     if (evt->data.device_link.step != PROTO_LINK_REQUEST && !is_ours) {
-        return;  // Another pairing, or one we already gave up.
+        return;
     }
     app_sec_link_step(state, evt);
 }
 
-// Our account's published key. Equal to ours: nothing to do. Different:
-// another device published first, so this one must link (or restore).
 void app_sec_on_self_identity(AppState *state, const E2eePublicBundle *bundle) {
     if (!state->sec.is_identity_deferred && !state->sec.needs_link) {
         return;
@@ -549,10 +521,6 @@ void app_sec_on_self_identity(AppState *state, const E2eePublicBundle *bundle) {
         app_modal_open(state, MODAL_DEVICE_LINK);
     }
 }
-
-// ===========================================================================
-// Events, errors, timers
-// ===========================================================================
 
 void app_sec_on_net_event(AppState *state, NetEvent *evt) {
     switch (evt->type) {

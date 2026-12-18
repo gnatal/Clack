@@ -1,21 +1,3 @@
-// Emoji (Part 4), on the wiring layer: custom emotes, reactions, the picker
-// and `:shortcode:` autocomplete.
-//
-// Life of a custom emote on screen:
-//   drawn -> LOAD_EMOTE job (disk cache, decode) -> texture strip
-//              \-> not cached: FETCH_BLOB -> STORE_EMOTE job (digest check,
-//                  cache, decode) -> texture strip
-// Adding one: modal (name) -> file dialog -> PREPARE_EMOTE job (read, check
-//             limits, cache) -> upload + EMOTE_ADD -> the hub broadcasts it.
-//             The modal stays open throughout (AddEmoteStage) and shows any
-//             refusal: which limit the image broke, a taken name, a failed
-//             upload. It closes when the hub announces the emote.
-//
-// Reactions are never counted from live events. Every change is written to
-// the database (idempotent by its hub-wide seq), then the loaded window's
-// reactions are re-read from it, so live, backfilled and reloaded views can
-// never disagree.
-
 #include <SDL3/SDL.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -27,15 +9,10 @@
 #include "ui/app_internal.h"
 #include "ui/emoji_search.h"
 
-// Adding an emote (defined below, used by the network handlers).
 static bool app_emoji_is_adding(const AppState *state, AddEmoteStage stage);
 CLACK_PRINTF(2, 3)
 static void app_emoji_add_failed(AppState *state, const char *fmt, ...);
 static void app_emoji_on_announced(AppState *state, const NetEvent *evt);
-
-// ===========================================================================
-// Lifecycle
-// ===========================================================================
 
 static void app_emoji_free_texture(void *texture, void *userdata) {
     (void)userdata;
@@ -51,11 +28,6 @@ void app_emoji_shutdown(AppState *state) {
     emote_table_destroy(&state->emotes);
 }
 
-// ===========================================================================
-// Network events
-// ===========================================================================
-
-// Part 21: an admin removed or renamed a known emote.
 static bool app_emoji_on_emote_change(AppState *state, const NetEvent *evt, StrSlice name) {
     uint64_t id = evt->data.emote.emote_id;
     if (evt->data.emote.is_deleted) {
@@ -67,10 +39,10 @@ static bool app_emoji_on_emote_change(AppState *state, const NetEvent *evt, StrS
     int32_t index = emote_table_find(&state->emotes, name);
     const Emote *same_name = (index >= 0) ? emote_table_at_const(&state->emotes, (size_t)index) : NULL;
     if (same_name != NULL && same_name->id == id) {
-        return false;  // A repeat: nothing changed.
+        return false;
     }
     if (emote_table_rename(&state->emotes, id, name) != ERR_OK) {
-        return false;  // Unknown id: a new emote.
+        return false;
     }
     DbEmote row = {
         .id = id,
@@ -104,7 +76,6 @@ static void app_emoji_on_emote(AppState *state, const NetEvent *evt) {
     };
     store_upsert_emote(state->store, &row);
     app_emoji_on_announced(state, evt);
-    // Messages already on screen may mention it: draw them again.
     state->needs_redraw = true;
 }
 
@@ -113,13 +84,9 @@ static void app_emoji_on_reaction(AppState *state, const NetEvent *evt) {
     if (channel == NULL) {
         return;
     }
-    // The database ignores a change older than the one it holds, so a copy
-    // that arrives twice (live and in a backfill) is harmless.
     store_apply_reaction(state->store, channel->id, evt->data.reaction.message_id, evt->data.reaction.user_id,
                          str_from_cstr(evt->data.reaction.name), evt->data.reaction.is_active,
                          evt->data.reaction.seq);
-    // During a sync, SYNC_DONE moves the watermark: reactions of a backfill
-    // arrive in seq order but may be split across pages.
     bool is_live = channel->sync == CHANNEL_SYNC_DONE;
     if (is_live && evt->data.reaction.seq > channel->last_reaction_seq) {
         channel->last_reaction_seq = evt->data.reaction.seq;
@@ -152,14 +119,10 @@ void app_emoji_on_connection_change(AppState *state, bool is_online) {
         Emote *e = emote_table_at(&state->emotes, i);
         bool was_offline = e->state == EMOTE_STATE_FAILED && e->error == ERR_NOT_CONNECTED;
         if ((is_online && was_offline) || (!is_online && e->state == EMOTE_STATE_FETCHING)) {
-            e->state = EMOTE_STATE_NONE;  // Asked for again when next drawn.
+            e->state = EMOTE_STATE_NONE;
         }
     }
 }
-
-// ===========================================================================
-// Reactions
-// ===========================================================================
 
 static void app_emoji_apply_to_window(MessageWindow *win, const StorePage *page, uint64_t first_id,
                                       uint64_t last_id) {
@@ -199,7 +162,7 @@ void app_emoji_apply_reactions(AppState *state, const StorePage *page) {
     uint64_t last_id = page->last_id;
     if (page->is_reactions_only) {
         if (page->request_id != state->reaction_request_id) {
-            return;  // A newer refresh is on its way.
+            return;
         }
     } else if (page->count > 0) {
         first_id = page->rows[0].id;
@@ -220,8 +183,6 @@ static void app_emoji_send_react_in(AppState *state, uint64_t channel_id, uint64
         app_notice(state, "Not connected: reactions need the server.");
         return;
     }
-    // Not applied locally: the hub's echo goes through the database like
-    // everyone else's, so counts never drift.
     NetCommand cmd = {0};
     cmd.type = NET_CMD_REACT;
     cmd.data.react.channel_id = channel_id;
@@ -255,8 +216,6 @@ void app_emoji_toggle_thread_reaction(AppState *state, uint32_t row, uint32_t sl
     app_emoji_send_react_in(state, state->thread.channel_id, msg->id, str_from_cstr(r->name), !r->is_mine);
 }
 
-// Adds our reaction `name` unless it is already there (then removes it,
-// like clicking the chip).
 static void app_emoji_react_with(AppState *state, uint64_t message_id, StrSlice name) {
     uint64_t channel_id = state->active_channel_id;
     const ChatMessage *msg = NULL;
@@ -285,12 +244,6 @@ static void app_emoji_react_with(AppState *state, uint64_t message_id, StrSlice 
     app_emoji_send_react_in(state, channel_id, message_id, name, !is_mine);
 }
 
-// ===========================================================================
-// Emote textures
-// ===========================================================================
-
-// Several emotes may share one image (same digest, different names): every
-// download and decode result applies to all of them.
 static bool app_emoji_sha_is_fetching(const EmoteTable *table, const uint8_t sha256[ATTACH_SHA256_BYTES]) {
     for (size_t i = 0; i < table->count; i++) {
         const Emote *e = &table->items[i];
@@ -314,11 +267,11 @@ static void app_emoji_set_state_sha(EmoteTable *table, const uint8_t sha256[ATTA
 
 static void app_emoji_request_fetch(AppState *state, Emote *emote) {
     if (app_emoji_sha_is_fetching(&state->emotes, emote->sha256)) {
-        emote->state = EMOTE_STATE_FETCHING;  // One download serves every name.
+        emote->state = EMOTE_STATE_FETCHING;
         return;
     }
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        emote->state = EMOTE_STATE_FAILED;  // Retried on reconnect.
+        emote->state = EMOTE_STATE_FAILED;
         emote->error = ERR_NOT_CONNECTED;
         return;
     }
@@ -363,13 +316,12 @@ bool app_emoji_on_blob(AppState *state, NetEvent *evt) {
     job.size = emote->size;
     job.max_side = EMOTE_DISPLAY_PX;
     job.bytes = evt->data.blob.bytes;
-    evt->data.blob.bytes = NULL;  // Moves into the job (released by submit on failure).
+    evt->data.blob.bytes = NULL;
     EmoteState next = app_media_submit_job(state, &job) ? EMOTE_STATE_LOADING : EMOTE_STATE_NONE;
     app_emoji_set_state_sha(&state->emotes, sha, EMOTE_STATE_FETCHING, next, ERR_OK);
     return true;
 }
 
-// UI thread (SDL rendering): uploads the decoded strip for one emote.
 static void app_emoji_upload_strip(AppState *state, Emote *emote, const MediaResult *result) {
     const MediaEmote *frames = &result->data.emote.frames;
     SDL_Texture *tex = NULL;
@@ -399,22 +351,15 @@ static void app_emoji_on_decoded(AppState *state, MediaResult *result) {
         if (result->err == ERR_NOT_FOUND && result->type == MEDIA_JOB_LOAD_EMOTE) {
             app_emoji_request_fetch(state, emote);
         } else {
-            // Each name gets its own small texture, so eviction stays per emote.
             app_emoji_upload_strip(state, emote, result);
         }
     }
 }
 
-// ===========================================================================
-// Adding an emote: every outcome is reported inside the dialog
-// ===========================================================================
-
 static bool app_emoji_is_adding(const AppState *state, AddEmoteStage stage) {
     return state->modal == MODAL_ADD_EMOTE && state->add_emote_stage == stage;
 }
 
-// Back to naming with the reason shown in red; the typed name is kept so
-// another file can be picked straight away.
 static void app_emoji_add_failed(AppState *state, const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
@@ -478,7 +423,6 @@ static void app_emoji_send_emote(AppState *state, MediaResult *result) {
 }
 
 static void app_emoji_on_prepared(AppState *state, MediaResult *result) {
-    // A dialog cancelled (or restarted) meanwhile: drop it, upload nothing.
     if (!app_emoji_is_adding(state, ADD_EMOTE_CHECKING) ||
         strcmp(result->data.prepared.emote_name, state->add_emote_name) != 0) {
         return;
@@ -498,7 +442,6 @@ void app_emoji_on_emote_file(AppState *state, bool has_path) {
     state->needs_redraw = true;
 }
 
-// The hub announced an emote: if it is ours, the dialog is done.
 static void app_emoji_on_announced(AppState *state, const NetEvent *evt) {
     if (!app_emoji_is_adding(state, ADD_EMOTE_UPLOADING) ||
         strcmp(evt->data.emote.name, state->add_emote_name) != 0 ||
@@ -534,7 +477,7 @@ bool app_emoji_on_server_error(AppState *state, ErrCode code) {
         app_emoji_add_failed(state, "The server refused the image (%s). Try again.", err_str(code));
         return true;
     default:
-        return false;  // Not about the emote.
+        return false;
     }
 }
 
@@ -565,7 +508,7 @@ void app_emoji_on_media_result(AppState *state, MediaResult *result) {
 
 void app_emoji_submit_emote_name(AppState *state, StrSlice name) {
     if (state->add_emote_stage != ADD_EMOTE_NAMING) {
-        return;  // Already choosing, checking or uploading.
+        return;
     }
     if (!emote_name_is_valid(name)) {
         snprintf(state->modal_error, sizeof(state->modal_error),
@@ -580,17 +523,12 @@ void app_emoji_submit_emote_name(AppState *state, StrSlice name) {
         snprintf(state->modal_error, sizeof(state->modal_error), "Not connected to the server.");
         return;
     }
-    // The dialog stays open: the image check and the upload report here.
     state->modal_error[0] = '\0';
-    memcpy(state->add_emote_name, name.ptr, name.len);  // name.len <= EMOJI_MAX_NAME_BYTES (validated).
+    memcpy(state->add_emote_name, name.ptr, name.len);
     state->add_emote_name[name.len] = '\0';
     state->add_emote_stage = ADD_EMOTE_CHOOSING;
     app_media_pick_emote_file(state, name);
 }
-
-// ===========================================================================
-// Per frame
-// ===========================================================================
 
 static void app_emoji_use(AppState *state, StrSlice name) {
     int32_t index = emote_table_find(&state->emotes, name);
@@ -604,7 +542,6 @@ static void app_emoji_use(AppState *state, StrSlice name) {
     }
 }
 
-// Marks every ":name:" of a custom emote in `text` as drawn.
 static void app_emoji_use_text(AppState *state, StrSlice text) {
     size_t open = SIZE_MAX;
     for (size_t i = 0; i < text.len; i++) {
@@ -615,7 +552,7 @@ static void app_emoji_use_text(AppState *state, StrSlice text) {
         if (open != SIZE_MAX && len > 0 && len <= EMOJI_MAX_NAME_BYTES &&
             emoji_name_is_valid(str_make(&text.ptr[open + 1u], len))) {
             app_emoji_use(state, str_make(&text.ptr[open + 1u], len));
-            open = SIZE_MAX;  // "a:b:c" shares no colon between two names.
+            open = SIZE_MAX;
             continue;
         }
         open = i;
@@ -665,7 +602,6 @@ void app_emoji_after_layout(AppState *state, const FeedLayoutInfo *info) {
     emote_table_begin_frame(&state->emotes);
     app_emoji_use_visible(state, info);
     if (state->needs_reaction_refresh && state->window.count > 0 && state->store != NULL) {
-        // One refresh per frame however many reactions arrived meanwhile.
         state->needs_reaction_refresh = false;
         state->reaction_request_id++;
         store_request_reactions(state->store, state->reaction_request_id, state->window.channel_id,
@@ -697,10 +633,6 @@ uint32_t app_emoji_next_frame_ms(const AppState *state) {
     return best;
 }
 
-// ===========================================================================
-// Picker and autocomplete
-// ===========================================================================
-
 void app_emoji_open_picker_in(AppState *state, uint64_t react_message_id, bool in_thread) {
     bool is_same = state->is_picker_open && state->picker_message_id == react_message_id &&
                    state->picker_in_thread == in_thread;
@@ -728,8 +660,6 @@ void app_emoji_set_picker_category(AppState *state, uint32_t category) {
     }
 }
 
-// The text an item puts in the composer: the emoji itself, or ":name:" for
-// a custom emote. Followed by a space so typing can go on.
 static StrSlice app_emoji_item_text(const AppState *state, bool is_custom, uint32_t index, char *buf,
                                     size_t cap) {
     int n = 0;
@@ -810,7 +740,6 @@ void app_emoji_accept_suggestion(AppState *state, uint32_t index) {
     }
     char buf[EMOJI_MAX_NAME_BYTES + 8];
     StrSlice text = app_emoji_item_text(state, matches[index].is_custom, matches[index].index, buf, sizeof(buf));
-    // Replaces the ":partial" typed so far in whichever composer has focus.
     InputEdit *edit = app_emoji_active_composer(state);
     input_edit_delete_range(edit, start, edit->cursor);
     input_edit_insert(edit, text);

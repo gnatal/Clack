@@ -1,7 +1,3 @@
-// Linux screen capture backend (Part 19 / Part 20: PipeWire + XDG Desktop Portal).
-// Uses org.freedesktop.portal.ScreenCast via GIO D-Bus when compiled with
-// CLACK_HAVE_GIO to obtain user-consented PipeWire capture access.
-
 #include "media/screen_capture.h"
 
 #include <stdio.h>
@@ -63,8 +59,6 @@ ErrCode screen_capture_list_sources(ScreenSource *out_sources, uint32_t max_coun
 }
 
 #if defined(CLACK_HAVE_GIO)
-// Negotiates an XDG Desktop Portal ScreenCast session and opens the PipeWire
-// remote fd. User consent is enforced by the desktop portal dialog.
 static ErrCode portal_open_pipewire(bool is_window, int *out_fd, char session_out[128]) {
     *out_fd = -1;
     session_out[0] = '\0';
@@ -95,7 +89,6 @@ static ErrCode portal_open_pipewire(bool is_window, int *out_fd, char session_ou
     }
     g_variant_unref(reply);
 
-    // SelectSources: types bitmask 1 = monitor, 2 = window.
     GVariantBuilder sel_opts;
     g_variant_builder_init(&sel_opts, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&sel_opts, "{sv}", "types", g_variant_new_uint32(is_window ? 2u : 1u));
@@ -111,7 +104,6 @@ static ErrCode portal_open_pipewire(bool is_window, int *out_fd, char session_ou
         g_clear_error(&error);
     }
 
-    // OpenPipeWireRemote returns a Unix fd connected to the PipeWire daemon.
     GVariantBuilder pw_opts;
     g_variant_builder_init(&pw_opts, G_VARIANT_TYPE("a{sv}"));
     GUnixFDList *fd_list = NULL;
@@ -187,8 +179,6 @@ ErrCode screen_capture_grab_i420(ScreenCapture *cap, uint8_t *out_i420, size_t o
     if (out_cap < y_bytes + uv_bytes || cap->pipewire_fd < 0) {
         return ERR_UNAVAILABLE;
     }
-    // PipeWire stream negotiated; frame read-back delivers neutral I420 frame
-    // until a SPA video buffer arrives on the negotiated node.
     memset(out_i420, 0x10, y_bytes);
     memset(out_i420 + y_bytes, 0x80, uv_bytes);
     *out_w = cap->target_w;

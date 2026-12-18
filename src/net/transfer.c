@@ -1,14 +1,3 @@
-// The data link: a second encrypted connection to the hub that carries only
-// blob uploads and downloads (Part 3), so large transfers never delay chat
-// traffic on the main link. Runs on the transport's thread.
-//
-// One upload and one download are active at a time (the hub enforces the
-// same). Others wait in fixed-size tables, so memory is bounded by
-// NET_MAX_UPLOADS + NET_MAX_DOWNLOADS blobs of at most ATTACH_MAX_BYTES.
-//
-// Downloaded bytes are NOT trusted here: the media worker checks them
-// against the digest before anything is cached or decoded.
-
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,10 +10,6 @@
 #define DATA_IDLE_CLOSE_MS     15000
 #define DATA_PROGRESS_EVERY_MS 100
 #define DATA_MAX_ATTEMPTS      3u
-
-// ===========================================================================
-// Events
-// ===========================================================================
 
 static void transfer_emit_result(Transport *t, NetEventType type, const uint8_t *sha256,
                                  ErrCode reason) {
@@ -50,10 +35,6 @@ static void transfer_emit_progress(Transport *t, bool is_upload, const uint8_t *
     evt.data.progress.total = total;
     net_emit(t, &evt);
 }
-
-// ===========================================================================
-// Job tables
-// ===========================================================================
 
 static void upload_release(UploadJob *job) {
     bigbuf_free(job->bytes);
@@ -81,8 +62,6 @@ static void download_fail(Transport *t, DownloadJob *job, ErrCode reason) {
     transfer_emit_result(t, NET_EVT_BLOB_FAILED, sha, reason);
 }
 
-// The upload currently talking to the hub (anything past QUEUED and before
-// POSTING), or NULL.
 static UploadJob *upload_active(Transport *t) {
     for (size_t i = 0; i < NET_MAX_UPLOADS; i++) {
         UploadJob *job = &t->data.uploads[i];
@@ -125,7 +104,7 @@ void transfer_queue_upload(Transport *t, NetCommand *cmd) {
     }
     if (slot == NULL) {
         transfer_emit_result(t, NET_EVT_UPLOAD_FAILED, cmd->data.upload.attachment.sha256, ERR_BUSY);
-        return;  // The caller releases the command (and its bytes).
+        return;
     }
     memset(slot, 0, sizeof(*slot));
     slot->is_used = true;
@@ -144,7 +123,7 @@ void transfer_queue_upload(Transport *t, NetCommand *cmd) {
     cmd->data.upload.e2ee_envelope_len = 0;
     slot->attachment = cmd->data.upload.attachment;
     slot->bytes = cmd->data.upload.bytes;
-    cmd->data.upload.bytes = NULL;  // Ownership moved into the job.
+    cmd->data.upload.bytes = NULL;
 }
 
 void transfer_queue_fetch(Transport *t, const NetCommand *cmd) {
@@ -158,7 +137,7 @@ void transfer_queue_fetch(Transport *t, const NetCommand *cmd) {
     for (size_t i = 0; i < NET_MAX_DOWNLOADS; i++) {
         DownloadJob *job = &t->data.downloads[i];
         if (job->is_used && attachment_sha_equal(job->sha256, sha)) {
-            return;  // Already queued: one download per blob.
+            return;
         }
         if (!job->is_used && slot == NULL) {
             slot = job;
@@ -175,11 +154,6 @@ void transfer_queue_fetch(Transport *t, const NetCommand *cmd) {
     slot->size = size;
 }
 
-// ===========================================================================
-// Link lifecycle
-// ===========================================================================
-
-// After a dropped link, active jobs start over (a few times at most).
 static void transfer_requeue_active(Transport *t) {
     UploadJob *up = upload_active(t);
     if (up != NULL) {
@@ -226,7 +200,7 @@ static void data_finish_connect(Transport *t) {
         return;
     }
     int fd = d->connect_fd;
-    d->connect_fd = -1;  // net_link_open owns (or closes) it from here.
+    d->connect_fd = -1;
     ErrCode err = net_link_open(t, fd, &d->link);
     if (err != ERR_OK) {
         data_close(t, err);
@@ -234,8 +208,6 @@ static void data_finish_connect(Transport *t) {
     }
 }
 
-// Dial only while there is work, the chat link has signed in (so the account
-// and its token exist) and no attempt is pending.
 static void data_maybe_connect(Transport *t, int64_t now) {
     DataLink *d = &t->data;
     if (d->link != NULL || d->connect_fd >= 0 || now < d->next_connect_ms) {
@@ -249,18 +221,12 @@ static void data_maybe_connect(Transport *t, int64_t now) {
     d->idle_since_ms = now;
 }
 
-// ===========================================================================
-// Inbound packets (data link)
-// ===========================================================================
-
-// The data link meets the same hub: it must present the pinned identity
-// too, or the token is never sent.
 static ErrCode data_on_secured(void *ctx, const LinkPeer *peer) {
     Transport *t = ctx;
     bool is_new = false;
     ErrCode err = net_check_identity(t, peer, &is_new);
     if (err == ERR_OK && is_new) {
-        err = ERR_IDENTITY_CHANGED;  // The chat link always pins first.
+        err = ERR_IDENTITY_CHANGED;
     }
     if (err != ERR_OK) {
         return err;
@@ -272,7 +238,7 @@ static ErrCode data_on_put_ready(Transport *t, const Packet *p) {
     UploadJob *job = upload_active(t);
     if (job == NULL || job->stage != UPLOAD_AWAIT_READY ||
         !attachment_sha_equal(job->attachment.sha256, p->data.blob_put_ready.sha256)) {
-        return ERR_MALFORMED_PACKET;  // The hub answered something we did not ask.
+        return ERR_MALFORMED_PACKET;
     }
     if (p->data.blob_put_ready.resume_offset >= job->attachment.size) {
         return ERR_MALFORMED_PACKET;
@@ -282,8 +248,6 @@ static ErrCode data_on_put_ready(Transport *t, const Packet *p) {
     quota.data.blob_quota.used_bytes = p->data.blob_put_ready.quota_used_bytes;
     quota.data.blob_quota.limit_bytes = p->data.blob_put_ready.quota_limit_bytes;
     net_emit(t, &quota);
-    // The hub may already hold this blob for us (e.g. a retry): skip the bytes,
-    // or resume from the last verified partial offset (Part 18).
     job->stage = p->data.blob_put_ready.need_data ? UPLOAD_SENDING : UPLOAD_POSTING;
     job->sent = p->data.blob_put_ready.need_data ? p->data.blob_put_ready.resume_offset : 0u;
     return ERR_OK;
@@ -299,8 +263,6 @@ static ErrCode data_on_put_done(Transport *t, const Packet *p) {
     return ERR_OK;
 }
 
-// Copies one chunk of the active download. Chunks must arrive in order and
-// the total must match what the message announced.
 static ErrCode data_on_blob_data(Transport *t, const Packet *p) {
     DownloadJob *job = download_active(t);
     if (job == NULL || !attachment_sha_equal(job->sha256, p->data.blob_data.sha256) ||
@@ -312,13 +274,12 @@ static ErrCode data_on_blob_data(Transport *t, const Packet *p) {
         return ERR_OK;
     }
     if (job->buffer == NULL) {
-        job->buffer = bigbuf_alloc((size_t)job->size);  // size <= ATTACH_MAX_BYTES (checked on queue).
+        job->buffer = bigbuf_alloc((size_t)job->size);
         if (job->buffer == NULL) {
             download_fail(t, job, ERR_OUT_OF_MEMORY);
             return ERR_OK;
         }
     }
-    // Decoder guarantees offset + len <= total, and total == job->size.
     memcpy(&job->buffer[job->received], p->data.blob_data.data.ptr, p->data.blob_data.data.len);
     job->received += p->data.blob_data.data.len;
     transfer_emit_progress(t, false, job->sha256, job->received, job->size, &job->last_progress_ms);
@@ -328,7 +289,7 @@ static ErrCode data_on_blob_data(Transport *t, const Packet *p) {
         memcpy(evt.data.blob.sha256, job->sha256, ATTACH_SHA256_BYTES);
         evt.data.blob.bytes = job->buffer;
         evt.data.blob.size = job->size;
-        job->buffer = NULL;  // Ownership moves to the event.
+        job->buffer = NULL;
         download_release(job);
         net_emit(t, &evt);
     }
@@ -364,20 +325,15 @@ static ErrCode data_on_packet(void *ctx, const Packet *p) {
         d->is_authenticated = true;
         return ERR_OK;
     case PACKET_ERROR:
-        // Refused (e.g. the token is no longer valid): retry later.
         return proto_error_to_err(p->data.error.code);
     case PACKET_BLOB_PUT_READY: return data_on_put_ready(t, p);
     case PACKET_BLOB_PUT_DONE:  return data_on_put_done(t, p);
     case PACKET_BLOB_DATA:      return data_on_blob_data(t, p);
     case PACKET_BLOB_ERROR:     return data_on_blob_error(t, p);
     default:
-        return ERR_MALFORMED_PACKET;  // Chat traffic never comes on this link.
+        return ERR_MALFORMED_PACKET;
     }
 }
-
-// ===========================================================================
-// Outbound work
-// ===========================================================================
 
 static UploadJob *upload_next_queued(Transport *t) {
     UploadJob *best = NULL;
@@ -434,7 +390,6 @@ static void data_start_jobs(Transport *t) {
     }
 }
 
-// Streams chunks while the TX buffer has room; the rest waits for POLLOUT.
 static void data_pump_upload(Transport *t) {
     UploadJob *job = upload_active(t);
     if (job == NULL || job->stage != UPLOAD_SENDING) {
@@ -460,7 +415,6 @@ static void data_pump_upload(Transport *t) {
     }
 }
 
-// A message posting the file, or the registration of a custom emote.
 static Packet upload_post_packet(const UploadJob *job) {
     Packet p = {0};
     if (job->is_avatar) {
@@ -498,8 +452,6 @@ static Packet upload_post_packet(const UploadJob *job) {
     return p;
 }
 
-// Verified uploads are posted on the CHAT link in strict FIFO `seq` order,
-// which keeps channel membership checks and message ordering in one place on the hub.
 static UploadJob *upload_next_posting(Transport *t) {
     UploadJob *best = NULL;
     for (size_t i = 0; i < NET_MAX_UPLOADS; i++) {
@@ -513,7 +465,7 @@ static UploadJob *upload_next_posting(Transport *t) {
 
 static void data_post_uploads(Transport *t) {
     if (t->link == NULL || !t->is_authenticated) {
-        return;  // Posted once the chat link is back.
+        return;
     }
     for (;;) {
         UploadJob *job = upload_next_posting(t);
@@ -523,7 +475,7 @@ static void data_post_uploads(Transport *t) {
         Packet p = upload_post_packet(job);
         ErrCode err = link_send_packet(t->link, &p);
         if (err == ERR_BUFFER_TOO_SMALL) {
-            return;  // Chat TX buffer full: try again next iteration.
+            return;
         }
         uint8_t sha[ATTACH_SHA256_BYTES];
         memcpy(sha, job->attachment.sha256, sizeof(sha));
@@ -531,10 +483,6 @@ static void data_post_uploads(Transport *t) {
         transfer_emit_result(t, (err == ERR_OK) ? NET_EVT_UPLOAD_DONE : NET_EVT_UPLOAD_FAILED, sha, err);
     }
 }
-
-// ===========================================================================
-// Hooks called by the transport loop
-// ===========================================================================
 
 void transfer_init(Transport *t) {
     memset(&t->data, 0, sizeof(t->data));
@@ -573,7 +521,7 @@ void transfer_on_poll(Transport *t, const PlatPollFd *pfd) {
     DataLink *d = &t->data;
     short revents = pfd->revents;
     if (d->link != NULL && link_has_buffered_rx(d->link)) {
-        revents |= POLLIN;  // TLS holds decrypted bytes poll() cannot see.
+        revents |= POLLIN;
     }
     if (revents == 0) {
         return;
@@ -607,7 +555,7 @@ static void data_check_timers(Transport *t, int64_t now) {
     if (transfer_has_work(t)) {
         d->idle_since_ms = now;
     } else if (now - d->idle_since_ms >= DATA_IDLE_CLOSE_MS) {
-        data_close(t, ERR_OK);  // Idle: free the hub's connection slot.
+        data_close(t, ERR_OK);
     }
 }
 

@@ -1,6 +1,3 @@
-// Part 22: libclack_client, the companion C ABI (include/clack/clack_client.h)
-// over net/transport. Internal types never cross the boundary: events are
-// flattened into ClackEvent and errors into CLACK_E_* codes.
 #define CLACK_CLIENT_BUILD 1
 #include "clack/clack_client.h"
 
@@ -15,12 +12,12 @@
 
 struct ClackClient {
     Transport *transport;
-    pthread_mutex_t lock;  // Guards has_wake for clack_client_wait.
+    pthread_mutex_t lock;
     pthread_cond_t cond;
     bool has_wake;
     bool has_token;
-    uint8_t token[PROTO_TOKEN_BYTES];  // SECRET: wiped when read and on destroy.
-    char *text;                        // The last MESSAGE's text (caller-visible until next poll).
+    uint8_t token[PROTO_TOKEN_BYTES];
+    char *text;
 };
 
 static pthread_once_t g_crypto_once = PTHREAD_ONCE_INIT;
@@ -63,7 +60,6 @@ static int32_t clack_from_err(ErrCode err) {
     }
 }
 
-// Network thread: an event is ready.
 static void clack_client_wake(void *userdata) {
     ClackClient *c = userdata;
     pthread_mutex_lock(&c->lock);
@@ -102,10 +98,6 @@ void clack_client_destroy(ClackClient *client) {
     pthread_mutex_destroy(&client->lock);
     free(client);
 }
-
-// ---------------------------------------------------------------------------
-// Connect
-// ---------------------------------------------------------------------------
 
 static int32_t clack_fill_credentials(const ClackConnectOptions *o, NetCredentials *creds) {
     size_t name_len = strlen(o->user_name);
@@ -199,10 +191,6 @@ int32_t clack_client_request_history(ClackClient *client, uint64_t channel_id, u
     return clack_from_err(transport_send(client->transport, &cmd));
 }
 
-// ---------------------------------------------------------------------------
-// Events
-// ---------------------------------------------------------------------------
-
 static void clack_copy_name(ClackEvent *out, const char *name) {
     size_t len = strlen(name);
     if (len >= sizeof(out->name)) {
@@ -212,7 +200,6 @@ static void clack_copy_name(ClackEvent *out, const char *name) {
     out->name[len] = '\0';
 }
 
-// The message text is copied: transport memory is released right away.
 static bool clack_keep_text(ClackClient *c, ClackEvent *out, const char *text, size_t len) {
     free(c->text);
     c->text = malloc(len + 1u);
@@ -247,11 +234,9 @@ static void clack_on_channel(ClackClient *c, const NetEvent *evt, ClackEvent *ou
     out->channel_id = evt->data.channel.channel_id;
     out->is_dm = evt->data.channel.is_dm;
     clack_copy_name(out, evt->data.channel.name);
-    // The hub streams live messages only for channels this connection synced.
     (void)clack_client_request_history(c, out->channel_id, 0);
 }
 
-// Maps one transport event; false when the companion ABI does not surface it.
 static bool clack_map_event(ClackClient *c, const NetEvent *evt, ClackEvent *out) {
     switch (evt->type) {
     case NET_EVT_SECURED: clack_on_secured(evt, out); return true;
@@ -283,7 +268,7 @@ static bool clack_map_event(ClackClient *c, const NetEvent *evt, ClackEvent *out
         return true;
     case NET_EVT_SERVER_ERROR:
         out->type = CLACK_EVENT_ERROR;
-        out->error = (int32_t)evt->data.server_error.code;  // Positive: the hub's reason.
+        out->error = (int32_t)evt->data.server_error.code;
         out->channel_id = evt->data.server_error.channel_id;
         return true;
     case NET_EVT_SEND_FAILED:
@@ -291,7 +276,7 @@ static bool clack_map_event(ClackClient *c, const NetEvent *evt, ClackEvent *out
         out->error = clack_from_err(evt->data.send_failed.reason);
         return true;
     default:
-        return false;  // Calls, files, reactions, E2EE...: not in ABI v1.
+        return false;
     }
 }
 
@@ -307,7 +292,7 @@ int32_t clack_client_poll(ClackClient *client, ClackEvent *out_event) {
         memset(out_event, 0, sizeof(*out_event));
         out_event->text = "";
         bool is_mapped = clack_map_event(client, &evt, out_event);
-        net_event_release(&evt);  // Wipes the session token copy in WELCOME.
+        net_event_release(&evt);
         if (is_mapped) {
             return 1;
         }
@@ -347,7 +332,7 @@ int32_t clack_client_session_token(ClackClient *client, uint8_t out[CLACK_SESSIO
         return CLACK_E_NOT_CONNECTED;
     }
     memcpy(out, client->token, PROTO_TOKEN_BYTES);
-    crypto_wipe(client->token, sizeof(client->token));  // Handed over once.
+    crypto_wipe(client->token, sizeof(client->token));
     client->has_token = false;
     return CLACK_OK;
 }

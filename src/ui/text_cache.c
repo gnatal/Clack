@@ -11,7 +11,7 @@ typedef struct {
     bool is_used;
     uint16_t font_id;
     uint32_t hash;
-    uint64_t last_used;  // Value of TextCache.tick at the latest hit/insert.
+    uint64_t last_used;
     void *value;
     size_t key_len;
     char key[TEXT_CACHE_MAX_KEY_BYTES];
@@ -25,9 +25,6 @@ struct TextCache {
     TextCacheEntry entries[TEXT_CACHE_CAPACITY];
 };
 
-// Non-cryptographic hash, used only to choose a set. A peer that crafts
-// colliding strings can only cause cache misses, never wrong output, because
-// every hit compares the full bytes.
 static uint32_t text_cache_hash(uint16_t font_id, StrSlice text) {
     return SDL_murmur3_32(text.ptr, text.len, (Uint32)font_id);
 }
@@ -102,8 +99,6 @@ void *text_cache_get(TextCache *cache, uint16_t font_id, StrSlice text) {
     return NULL;
 }
 
-// Picks the slot already holding this key (so a duplicate put replaces it),
-// else a free slot, else the least recently used one.
 static TextCacheEntry *text_cache_victim(TextCacheEntry *set, uint16_t font_id, uint32_t hash,
                                          StrSlice text) {
     for (size_t way = 0; way < TEXT_CACHE_WAYS; way++) {
@@ -134,7 +129,7 @@ ErrCode text_cache_put(TextCache *cache, uint16_t font_id, StrSlice text, void *
     TextCacheEntry *set = text_cache_set(cache, hash);
     TextCacheEntry *slot = text_cache_victim(set, font_id, hash, text);
     if (slot->value == value && text_cache_entry_matches(slot, font_id, hash, text)) {
-        slot->last_used = ++cache->tick;  // Same object re-stored: nothing to release.
+        slot->last_used = ++cache->tick;
         return ERR_OK;
     }
     if (slot->is_used) {

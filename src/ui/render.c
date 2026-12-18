@@ -3,10 +3,6 @@
 #include "ui/syntax_hl.h"
 #include "ui/theme.h"
 
-// Emoji and emote quads are batched (glyph_atlas.h). Anything that could
-// cover them or changes the clip flushes the batch first, so batching never
-// changes what ends up on top.
-
 #define CORNER_SEGMENTS   10
 #define ROUNDED_PERIMETER (4 * (CORNER_SEGMENTS + 1))
 #define ROUNDED_VERTS     (1 + ROUNDED_PERIMETER)
@@ -21,9 +17,9 @@ typedef struct {
     UiText *text;
     GlyphAtlas *atlas;
     float density;
-    uint64_t now_ms;     // One clock for every animated emote this frame.
-    bool reduced_motion; // Freeze animated emotes on frame 0 (Part 11).
-    bool needs_frame;    // Some emoji waited for the raster budget.
+    uint64_t now_ms;
+    bool reduced_motion;
+    bool needs_frame;
     SDL_Rect clip_stack[RENDER_CLIP_STACK_MAX];
     int clip_depth;
 } RenderCtx;
@@ -43,8 +39,6 @@ static void render_set_color(SDL_Renderer *renderer, Clay_Color c) {
     SDL_SetRenderDrawColorFloat(renderer, c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f);
 }
 
-// Filled rounded rectangle as a triangle fan around the centre. Uses one
-// radius (the top-left one) for all corners, which is all this UI needs.
 static void render_rounded_rect(SDL_Renderer *renderer, SDL_FRect r, float radius, Clay_Color color) {
     float max_radius = SDL_min(r.w, r.h) / 2.0f;
     radius = SDL_min(radius, max_radius);
@@ -53,7 +47,6 @@ static void render_rounded_rect(SDL_Renderer *renderer, SDL_FRect r, float radiu
     SDL_FColor fc = render_fcolor(color);
     verts[0] = (SDL_Vertex){.position = {r.x + r.w / 2.0f, r.y + r.h / 2.0f}, .color = fc};
 
-    // Corner centres in clockwise order starting top-right, with start angles.
     const float cx[4] = {r.x + r.w - radius, r.x + r.w - radius, r.x + radius, r.x + radius};
     const float cy[4] = {r.y + radius, r.y + r.h - radius, r.y + r.h - radius, r.y + radius};
     const float start_angle[4] = {-SDL_PI_F / 2.0f, 0.0f, SDL_PI_F / 2.0f, SDL_PI_F};
@@ -172,8 +165,6 @@ static void render_text(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     ui_text_draw_px(ctx->text, data->fontId, str, data->textColor, r.x, r.y);
 }
 
-// Attachment thumbnails and video pictures: imageData is an SDL_Texture the
-// app owns (MediaTable or the player), sized to the element by layout.
 static void render_image(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     SDL_Texture *texture = cmd->renderData.image.imageData;
     if (texture == NULL) {
@@ -217,11 +208,6 @@ static void render_scissor_end(RenderCtx *ctx) {
     }
 }
 
-// ===========================================================================
-// Emoji, emotes and rich text
-// ===========================================================================
-
-// Draws one frame of an emote strip into dst. False when it has no texture.
 static bool render_emote(RenderCtx *ctx, const EmoteTable *emotes, int32_t index, SDL_FRect dst) {
     const Emote *emote = (emotes != NULL && index >= 0) ? emote_table_at_const(emotes, (size_t)index) : NULL;
     if (emote == NULL || emote->texture == NULL || emote->frame_count == 0) {
@@ -241,7 +227,6 @@ static void render_emoji(RenderCtx *ctx, StrSlice cluster, SDL_FRect dst, Clay_C
     }
     ctx->needs_frame |= needs_frame;
     if (!needs_frame) {
-        // No emoji font (or atlas full): the text font's own glyph, if any.
         ui_text_draw_px(ctx->text, FONT_ID_BODY, cluster, fallback_color, dst.x, dst.y);
     }
 }
@@ -280,16 +265,13 @@ static void render_rich_blocks(RenderCtx *ctx, const RichLayout *layout, float o
         }
         SDL_FRect card = {ox + b->x * d, oy + b->y * d, b->w * d, b->h * d};
         render_rounded_rect(ctx->renderer, card, 6.0f * d, theme->code_bg);
-        // Header divider line inside code block
         SDL_FRect div = {card.x, card.y + 24.0f * d, card.w, 1.0f * d};
         render_set_color(ctx->renderer, theme->divider);
         SDL_RenderFillRect(ctx->renderer, &div);
-        // Language tag
         if (b->lang_label.len > 0) {
             ui_text_draw_px(ctx->text, FONT_ID_SMALL_BOLD, b->lang_label, theme->text_dim,
                             card.x + 10.0f * d, card.y + 5.0f * d);
         }
-        // Copy code button pill
         glyph_atlas_flush(ctx->atlas);
         SDL_FRect btn = {ox + b->copy_x * d, oy + b->copy_y * d, b->copy_w * d, b->copy_h * d};
         render_rounded_rect(ctx->renderer, btn, 4.0f * d, theme->button_quiet);
@@ -298,7 +280,6 @@ static void render_rich_blocks(RenderCtx *ctx, const RichLayout *layout, float o
     }
 }
 
-// One run of a rich layout; (ox, oy) is the layout origin in pixels.
 static void render_rich_run(RenderCtx *ctx, const UiCustom *custom, const RichRun *run, float ox, float oy,
                             uint16_t font_id, Clay_Color color) {
     float d = ctx->density;
@@ -353,15 +334,11 @@ static void render_rich_run(RenderCtx *ctx, const UiCustom *custom, const RichRu
     if (run->kind == RICH_RUN_EMOJI) {
         render_emoji(ctx, run->text, dst, color);
     } else if (!render_emote(ctx, custom->emotes, (int32_t)run->emote_ref, dst)) {
-        // Loading (or unusable): a quiet box of the same size, so nothing moves
-        // when the picture arrives.
         glyph_atlas_flush(ctx->atlas);
         render_rounded_rect(ctx->renderer, dst, 4.0f * d, THEME_INPUT_BG);
     }
 }
 
-// Selection highlight is measured with the body font, like the layout.
-// UI thread only (set by ui_render).
 static UiText *g_measure_text = NULL;
 
 static float render_measure(const void *userdata, StrSlice text) {
@@ -369,7 +346,6 @@ static float render_measure(const void *userdata, StrSlice text) {
     return ui_text_width_pt(g_measure_text, FONT_ID_BODY, text);
 }
 
-// Highlight rectangles behind the selected bytes [start, end) of `source`.
 static void render_rich_selection(RenderCtx *ctx, const RichLayout *layout, StrSlice source, size_t start,
                                   size_t end, float ox, float oy) {
     if (start >= end) {
@@ -407,15 +383,13 @@ static void render_glyph(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) 
     if (custom->data.glyph.emote >= 0) {
         if (!render_emote(ctx, custom->emotes, custom->data.glyph.emote, box)) {
             glyph_atlas_flush(ctx->atlas);
-            render_rounded_rect(ctx->renderer, box, 4.0f * ctx->density, THEME_INPUT_BG);  // Loading.
+            render_rounded_rect(ctx->renderer, box, 4.0f * ctx->density, THEME_INPUT_BG);
         }
         return;
     }
     render_emoji(ctx, cluster, box, THEME_TEXT);
 }
 
-// Draws text with a caret, scrolling horizontally (and vertically for multi-line)
-// so the caret stays visible.
 static void render_input_line(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     const RichLayout *layout = custom->data.input_line.layout;
     float d = ctx->density;
@@ -466,11 +440,6 @@ static void render_input_line(RenderCtx *ctx, SDL_FRect box, const UiCustom *cus
     SDL_SetRenderClipRect(ctx->renderer, had_clip ? &previous_clip : NULL);
 }
 
-// ===========================================================================
-// Icons
-// ===========================================================================
-
-// A line segment w pixels thick, as a quad.
 static void render_thick_line(SDL_Renderer *renderer, SDL_FPoint a, SDL_FPoint b, float w, SDL_FColor color) {
     float dx = b.x - a.x;
     float dy = b.y - a.y;
@@ -490,8 +459,6 @@ static void render_thick_line(SDL_Renderer *renderer, SDL_FPoint a, SDL_FPoint b
     SDL_RenderGeometry(renderer, NULL, verts, 4, indices, 6);
 }
 
-// The triangle sits a little right of centre: its visual weight is on the
-// left, so a centred one looks off.
 static void render_icon_play(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor color) {
     float h = r.h * 0.62f;
     float w = h * 0.88f;
@@ -515,8 +482,6 @@ static void render_icon_pause(SDL_Renderer *renderer, SDL_FRect r, Clay_Color co
     render_rounded_rect(renderer, (SDL_FRect){x + bar + gap, y, bar, h}, bar * 0.25f, color);
 }
 
-// Four L-shaped corners. Pointing out: each corner's vertex is at the box
-// corner; pointing in, it is pulled toward the centre.
 static void render_icon_corners(SDL_Renderer *renderer, SDL_FRect r, bool is_out, SDL_FColor color) {
     float inset = r.w * 0.16f;
     float arm = r.w * 0.26f;
@@ -525,7 +490,6 @@ static void render_icon_corners(SDL_Renderer *renderer, SDL_FRect r, bool is_out
     float y0 = r.y + inset;
     float x1 = r.x + r.w - inset;
     float y1 = r.y + r.h - inset;
-    // Corner vertices and the direction their arms run (away from the vertex).
     const float vx[4] = {x0, x1, x1, x0};
     const float vy[4] = {y0, y0, y1, y1};
     const float sx[4] = {1.0f, -1.0f, -1.0f, 1.0f};
@@ -535,7 +499,6 @@ static void render_icon_corners(SDL_Renderer *renderer, SDL_FRect r, bool is_out
         float cy = is_out ? vy[i] : vy[i] + sy[i] * arm;
         float ax = is_out ? sx[i] * arm : -sx[i] * arm;
         float ay = is_out ? sy[i] * arm : -sy[i] * arm;
-        // Extend each arm by half the thickness so the two meet squarely.
         float ex = (ax > 0.0f ? -t : t) / 2.0f;
         float ey = (ay > 0.0f ? -t : t) / 2.0f;
         render_thick_line(renderer, (SDL_FPoint){cx + ex, cy}, (SDL_FPoint){cx + ax, cy}, t, color);
@@ -689,7 +652,6 @@ static void render_icon_chevron_down(SDL_Renderer *renderer, SDL_FRect r, SDL_FC
     render_thick_line(renderer, (SDL_FPoint){mx, by}, (SDL_FPoint){rx, ty}, t, fc);
 }
 
-// The smiley shrinks toward the bottom-left so the + has room top-right.
 static void render_icon_add_reaction(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
     float face = r.w * 0.84f;
     render_icon_smile(renderer, (SDL_FRect){r.x, r.y + r.h - face, face, face}, color, fc);
@@ -712,7 +674,6 @@ static void render_icon_thread(SDL_Renderer *renderer, SDL_FRect r, Clay_Color c
                       (SDL_FPoint){r.x + r.w * 0.56f, r.y + r.h * 0.51f}, t, fc);
 }
 
-// A quarter arc rising from the bottom-left into a right-pointing arrow.
 static void render_icon_forward(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
     float t = SDL_max(1.4f, r.w * 0.09f);
     float radius = r.w * 0.42f;
@@ -738,8 +699,6 @@ static void render_icon_more_vertical(SDL_Renderer *renderer, SDL_FRect r, Clay_
     }
 }
 
-// Outline through points given as fractions of `r`. Each corner gets a
-// round dot as wide as the line so thick segments join without notches.
 static void render_polyline(SDL_Renderer *renderer, SDL_FRect r, const SDL_FPoint *pts, int count, bool is_closed,
                             float t, Clay_Color color) {
     SDL_FColor fc = render_fcolor(color);
@@ -785,7 +744,6 @@ static void render_icon_unreads(SDL_Renderer *renderer, SDL_FRect r, Clay_Color 
     }
 }
 
-// Outline of a paper plane with its centre fold.
 static void render_icon_plane(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
     float t = SDL_max(1.4f, r.w * 0.085f);
     static const SDL_FPoint outline[4] = {{0.12f, 0.16f}, {0.88f, 0.50f}, {0.12f, 0.84f}, {0.26f, 0.50f}};
@@ -806,7 +764,6 @@ static void render_icon_search(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor f
                       fc);
 }
 
-// One person: a round head and the top half of a ring for the shoulders.
 static void render_person(SDL_Renderer *renderer, float cx, float top, float scale, float t, SDL_FColor fc) {
     float head = scale * 0.17f;
     render_arc(renderer, cx, top + head, head, 0.0f, SDL_PI_F, t, 8, fc);
@@ -820,7 +777,6 @@ static void render_icon_people(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor f
     render_person(renderer, r.x + r.w * 0.34f, r.y + r.h * 0.22f, r.w * 0.80f, t, fc);
 }
 
-// Three stacked flat diamonds, like layers.
 static void render_icon_sections(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
     float t = SDL_max(1.3f, r.w * 0.08f);
     static const SDL_FPoint top[4] = {{0.50f, 0.14f}, {0.88f, 0.34f}, {0.50f, 0.54f}, {0.12f, 0.34f}};
@@ -836,7 +792,6 @@ static void render_circle_outline(SDL_Renderer *renderer, float cx, float cy, fl
     render_arc(renderer, cx, cy, radius, SDL_PI_F, 2.0f * SDL_PI_F, t, 12, fc);
 }
 
-// A curved handset with a pad at each end.
 static void render_icon_phone(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
     float t = SDL_max(1.6f, r.w * 0.11f);
     float cx = r.x + r.w * 0.66f;
@@ -863,7 +818,6 @@ static void render_icon_sliders(SDL_Renderer *renderer, SDL_FRect r, Clay_Color 
     }
 }
 
-// Five points; outline or filled as a fan of triangles from the centre.
 static void render_icon_star(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, bool is_filled) {
     SDL_FPoint pts[10];
     for (int i = 0; i < 10; i++) {
@@ -941,15 +895,12 @@ static void render_icon_chevron_right(SDL_Renderer *renderer, SDL_FRect r, Clay_
 
 static void render_icon_screen_share(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, SDL_FColor fc) {
     float t = SDL_max(1.3f, r.w * 0.085f);
-    // Monitor frame
     static const SDL_FPoint frame[4] = {{0.10f, 0.16f}, {0.90f, 0.16f}, {0.90f, 0.72f}, {0.10f, 0.72f}};
     render_polyline(renderer, r, frame, 4, true, t, color);
-    // Stand base
     render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.50f, r.y + r.h * 0.72f},
                       (SDL_FPoint){r.x + r.w * 0.50f, r.y + r.h * 0.86f}, t, fc);
     render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.30f, r.y + r.h * 0.86f},
                       (SDL_FPoint){r.x + r.w * 0.70f, r.y + r.h * 0.86f}, t, fc);
-    // Upward share arrow inside monitor
     render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.50f, r.y + r.h * 0.60f},
                       (SDL_FPoint){r.x + r.w * 0.50f, r.y + r.h * 0.30f}, t, fc);
     static const SDL_FPoint tip[3] = {{0.36f, 0.43f}, {0.50f, 0.28f}, {0.64f, 0.43f}};
@@ -1122,8 +1073,6 @@ bool ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray com
     return ctx.needs_frame;
 }
 
-// Part 22: the keyboard focus ring (VS Code focusBorder), drawn over the
-// frame: 2 px just outside the element so it never hides its content.
 void ui_render_focus_ring(SDL_Renderer *renderer, UiText *text, Clay_BoundingBox box, Clay_Color color) {
     float d = ui_text_density(text);
     float inset = 2.0f * d;

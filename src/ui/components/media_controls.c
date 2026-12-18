@@ -26,9 +26,6 @@ static StrSlice media_controls_clock(Arena *frame, uint32_t position_ms, uint32_
     return ui_frame_format(frame, "%u:%02u / %u:%02u", p / 60u, p % 60u, d / 60u, d % 60u);
 }
 
-// The track, the played part, and a knob at the current position. The knob
-// floats so the bar's size never depends on it; it lets clicks through to
-// the bar, which owns the hit id.
 static void media_controls_track(Clay_ElementId id, float fraction, bool is_active) {
     CLAY({
         .id = id,
@@ -63,7 +60,7 @@ void media_controls_layout(const AppState *state, const Attachment *att, const M
     uint32_t duration = (is_current && pb->status.duration_ms > 0) ? pb->status.duration_ms : att->duration_ms;
     uint32_t position = is_current ? pb->status.position_ms : 0u;
     if (is_current && pb->status.state == MEDIA_PLAYER_ENDED) {
-        position = duration;  // The bar stays full once it has played through.
+        position = duration;
     }
     float fraction = (duration > 0) ? fminf(1.0f, (float)position / (float)duration) : 0.0f;
     icon_button(ids->play, is_running ? UI_ICON_PAUSE : UI_ICON_PLAY, button_diameter, true, frame);

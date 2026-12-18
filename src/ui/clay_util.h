@@ -7,8 +7,6 @@
 #include "clay.h"
 #include "core/str.h"
 
-// Clay strings are int32-length views; our slices are size_t. Text that
-// reaches the UI is capped far below INT32_MAX, but clamp defensively anyway.
 static inline Clay_String clay_str(StrSlice s) {
     Clay_String out = {0};
     out.isStaticallyAllocated = false;
@@ -17,8 +15,6 @@ static inline Clay_String clay_str(StrSlice s) {
     return out;
 }
 
-// Part 22 (clay_impl.c): id'd elements of the current layout, unsorted;
-// `order` is the document order.
 typedef struct {
     Clay_ElementId id;
     Clay_BoundingBox box;

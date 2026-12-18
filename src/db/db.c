@@ -9,11 +9,8 @@
 #include "core/emoji_data.h"
 #include "core/log.h"
 
-// Bump DB_SCHEMA_VERSION and add a migration step when the schema changes;
-// never edit an already-shipped step.
 #define DB_SCHEMA_VERSION 13
 
-// v1 (Part 1): one peer-to-peer history table.
 static const char *const DB_SCHEMA_V1 =
     "CREATE TABLE IF NOT EXISTS messages ("
     "  id             INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -25,9 +22,6 @@ static const char *const DB_SCHEMA_V1 =
     ");"
     "PRAGMA user_version = 1;";
 
-// v2 (Part 2): a cache of one hub account. Part 1 history is kept, renamed,
-// rather than deleted. Ids are the hub's ids, so INSERT OR IGNORE on the
-// primary key is what de-duplicates backfilled messages.
 static const char *const DB_SCHEMA_V2 =
     "ALTER TABLE messages RENAME TO p2p_messages_v1;"
     "CREATE TABLE users ("
@@ -62,8 +56,6 @@ static const char *const DB_SCHEMA_V2 =
     ");"
     "PRAGMA user_version = 2;";
 
-// v3 (Part 3): messages may carry one attachment (metadata only; the bytes
-// live in the media cache directory under their SHA-256).
 static const char *const DB_SCHEMA_V3 =
     "ALTER TABLE messages ADD COLUMN att_sha BLOB;"
     "ALTER TABLE messages ADD COLUMN att_size INTEGER;"
@@ -74,9 +66,6 @@ static const char *const DB_SCHEMA_V3 =
     "ALTER TABLE messages ADD COLUMN att_name TEXT;"
     "PRAGMA user_version = 3;";
 
-// v4 (Part 4): custom emotes and the latest state of every reaction
-// (message, user, name) with the hub's sequence number. Removed reactions
-// stay as is_active = 0 rows so an older copy can never resurrect them.
 static const char *const DB_SCHEMA_V4 =
     "CREATE TABLE emotes ("
     "  id         INTEGER PRIMARY KEY,"
@@ -98,9 +87,6 @@ static const char *const DB_SCHEMA_V4 =
     "CREATE INDEX reactions_by_seq ON reactions(channel_id, seq);"
     "PRAGMA user_version = 4;";
 
-// v5 (Part 5): profiles (with the hub's revision, so a stale update never
-// overwrites a newer one), and the hub identity pinned on first contact.
-// session.token is only read now (a pre-v5 token, cleared once claimed).
 static const char *const DB_SCHEMA_V5 =
     "ALTER TABLE users ADD COLUMN profile_rev INTEGER NOT NULL DEFAULT 0;"
     "ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT '';"
@@ -113,15 +99,10 @@ static const char *const DB_SCHEMA_V5 =
     "ALTER TABLE session ADD COLUMN hub_identity BLOB;"
     "PRAGMA user_version = 5;";
 
-// v6 (protocol v6): direct messages. dm_peer_id is the other person (our
-// own id for notes to self); 0 for a #channel. A DM row has an empty name:
-// the sidebar shows the peer's name, which can change.
 static const char *const DB_SCHEMA_V6 =
     "ALTER TABLE channels ADD COLUMN dm_peer_id INTEGER NOT NULL DEFAULT 0;"
     "PRAGMA user_version = 6;";
 
-// v7 (Part 9): E2EE peer public key bundles + TOFU pin state, Argon2id-sealed
-// device identity backup in session, and encrypted DM attachment metadata.
 static const char *const DB_SCHEMA_V7 =
     "ALTER TABLE users ADD COLUMN e2ee_ed25519_pk BLOB;"
     "ALTER TABLE users ADD COLUMN e2ee_x25519_pk BLOB;"
@@ -135,11 +116,6 @@ static const char *const DB_SCHEMA_V7 =
     "ALTER TABLE messages ADD COLUMN att_file_header BLOB;"
     "PRAGMA user_version = 7;";
 
-// v8 (Part 10): a full-text index over decrypted message bodies, so search
-// never leaves this computer, and the group (Sender Keys) receiver chains.
-// The index is external-content (bodies are not stored twice), kept in step
-// by triggers and rebuilt once here for existing history. Both tables live in
-// the encrypted file: see documentation/sender_keys.md.
 static const char *const DB_SCHEMA_V8 =
     "CREATE VIRTUAL TABLE messages_fts USING fts5("
     "  body, content = 'messages', content_rowid = 'id',"
@@ -166,8 +142,6 @@ static const char *const DB_SCHEMA_V8 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 8;";
 
-// v9 (Part 12): threads, edit/delete metadata, persistent per-channel/per-thread
-// drafts, thread follows, and persistent offline compose queue (pending_outbox).
 static const char *const DB_SCHEMA_V9 =
     "ALTER TABLE messages ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 0;"
     "ALTER TABLE messages ADD COLUMN broadcast_to_channel INTEGER NOT NULL DEFAULT 0;"
@@ -201,8 +175,6 @@ static const char *const DB_SCHEMA_V9 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 9;";
 
-// v10 (Part 14A): pinned messages mirrored from the hub (rebuilt on every
-// bootstrap, so the hub stays the source of truth).
 static const char *const DB_SCHEMA_V10 =
     "CREATE TABLE pins ("
     "  channel_id   INTEGER NOT NULL,"
@@ -213,8 +185,6 @@ static const char *const DB_SCHEMA_V10 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 10;";
 
-// v11 (Part 14B): saved items ("Later"), reminders, local previews for
-// scheduled E2EE messages, and personal sync version counter.
 static const char *const DB_SCHEMA_V11 =
     "CREATE TABLE bookmarks ("
     "  message_id  INTEGER PRIMARY KEY,"
@@ -246,9 +216,6 @@ static const char *const DB_SCHEMA_V11 =
     ");"
     "PRAGMA user_version = 11;";
 
-// v12 (Part 15): per-channel notification settings and the Activity feed
-// (mentions, keyword alerts and replies). Both are local only: the hub never
-// learns who was mentioned or what a person muted.
 static const char *const DB_SCHEMA_V12 =
     "CREATE TABLE channel_prefs ("
     "  channel_id   INTEGER PRIMARY KEY,"
@@ -267,13 +234,10 @@ static const char *const DB_SCHEMA_V12 =
     "CREATE INDEX activity_by_time ON activity (at_ms DESC);"
     "PRAGMA user_version = 12;";
 
-// v13 (Part 20): persist Group DMs (channels.kind = 2) in local encrypted SQLite
-// so they appear immediately on launch without waiting for hub re-announcement.
 static const char *const DB_SCHEMA_V13 =
     "ALTER TABLE channels ADD COLUMN kind INTEGER NOT NULL DEFAULT 0;"
     "UPDATE channels SET kind = 1 WHERE dm_peer_id != 0;"
     "PRAGMA user_version = 13;";
-
 
 #define DB_MESSAGE_SELECT_COLS \
     "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms, m.att_sha," \
@@ -307,8 +271,6 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "        ?18, ?19, ?20, ?21);",
     [DB_STMT_SET_LAST_READ] = "UPDATE channels SET last_read_message_id = ?2 "
                               "WHERE id = ?1 AND last_read_message_id < ?2;",
-    // Part 14A: "Mark unread" and cursors synced from our other devices may
-    // move the cursor backward, so this one sets it exactly.
     [DB_STMT_SET_READ_CURSOR] = "UPDATE channels SET last_read_message_id = ?2 WHERE id = ?1;",
     [DB_STMT_COUNT_UNREAD] =
         "SELECT COUNT(*) FROM messages WHERE channel_id = ?1 AND id > ?2 AND author_id != ?3;",
@@ -337,7 +299,6 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "  c.kind "
         "FROM channels c ORDER BY c.name;",
     [DB_STMT_LOAD_MEMBERS] = "SELECT channel_id, user_id FROM channel_members;",
-    // Newest-first subqueries, re-sorted so callers always see ascending ids.
     [DB_STMT_PAGE_LATEST] = "SELECT * FROM (" DB_PAGE_COLUMNS
                             "AND ?2 >= 0 ORDER BY m.id DESC LIMIT ?3) ORDER BY 1 ASC;",
     [DB_STMT_PAGE_BEFORE] = "SELECT * FROM (" DB_PAGE_COLUMNS
@@ -375,8 +336,6 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
     [DB_STMT_SET_PEER_IDENTITY] =
         "UPDATE users SET e2ee_ed25519_pk = ?2, e2ee_x25519_pk = ?3, e2ee_sig = ?4,"
         " e2ee_pinned_ed25519_pk = ?5, e2ee_key_changed = ?6 WHERE id = ?1;",
-    // Part 10. Search walks the FTS index newest-first and stops at the
-    // limit, so a common word costs the same as a rare one.
     [DB_STMT_SEARCH] =
         "SELECT m.id, m.channel_id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms "
         "FROM (SELECT rowid AS rid FROM messages_fts WHERE messages_fts MATCH ?1"
@@ -390,7 +349,6 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
     [DB_STMT_DELETE_CHANNEL_MEMBERS] = "DELETE FROM channel_members WHERE channel_id = ?1;",
     [DB_STMT_DELETE_CHANNEL_SENDER_KEYS] = "DELETE FROM sender_keys WHERE channel_id = ?1;",
     [DB_STMT_DELETE_CHANNEL] = "DELETE FROM channels WHERE id = ?1;",
-    // A chain only moves forward: an older copy never overwrites a newer one.
     [DB_STMT_SAVE_SENDER_KEY] =
         "INSERT INTO sender_keys (channel_id, sender_id, epoch, iteration, chain_key, installed_at_ms) "
         "VALUES (?1, ?2, ?3, ?4, ?5, ?6) "
@@ -404,7 +362,6 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "SELECT channel_id, sender_id, epoch, iteration, chain_key, installed_at_ms FROM sender_keys "
         "ORDER BY installed_at_ms ASC, epoch ASC;",
     [DB_STMT_DELETE_SENDER_KEYS] = "DELETE FROM sender_keys WHERE channel_id = ?1 AND sender_id = ?2;",
-    // Part 12: threads, edit/delete, drafts, and offline outbox.
     [DB_STMT_BUMP_PARENT_REPLY] =
         "UPDATE messages SET reply_count = reply_count + 1,"
         " last_reply_at_ms = CASE WHEN ?2 > last_reply_at_ms THEN ?2 ELSE last_reply_at_ms END "
@@ -512,13 +469,7 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "ON CONFLICT(id) DO UPDATE SET version = excluded.version;",
 };
 
-
-// ===========================================================================
-// Open / migrate
-// ===========================================================================
-
 ErrCode db_exec(DbContext *db, const char *sql) {
-    // Only ever called with the compile-time constant strings above.
     char *message = NULL;
     if (sqlite3_exec(db->handle, sql, NULL, NULL, &message) != SQLITE_OK) {
         LOG_ERROR("sqlite exec failed: %s (%d)", message != NULL ? message : "?", sqlite3_extended_errcode(db->handle));
@@ -542,7 +493,6 @@ static ErrCode db_get_user_version(DbContext *db, int *out_version) {
     return err;
 }
 
-// Runs one migration step atomically: all of it or none of it.
 static ErrCode db_apply_step(DbContext *db, const char *sql) {
     ErrCode err = db_exec(db, "BEGIN;");
     if (err != ERR_OK) {
@@ -609,8 +559,6 @@ ErrCode db_migrate(DbContext *db) {
 }
 
 ErrCode db_configure(DbContext *db) {
-    // WAL keeps readers and the writer from blocking each other and makes
-    // small inserts cheap; NORMAL sync is durable across app crashes.
     ErrCode err = db_exec(db, "PRAGMA journal_mode = WAL;");
     if (err == ERR_OK) {
         err = db_exec(db, "PRAGMA synchronous = NORMAL;");
@@ -643,8 +591,6 @@ ErrCode db_open(const char *path, DbContext **out_db) {
         err = ERR_DB;
         goto cleanup;
     }
-    // The file holds the session token: owner read/write only. SQLite gives
-    // the -wal and -shm files the same permissions as the main file.
     if (path[0] != ':') {
         chmod(path, S_IRUSR | S_IWUSR);
     }
@@ -671,10 +617,10 @@ void db_close(DbContext **db) {
     }
     DbContext *ctx = *db;
     for (size_t i = 0; i < DB_STMT_COUNT; i++) {
-        sqlite3_finalize(ctx->stmts[i]);  // NULL-safe.
+        sqlite3_finalize(ctx->stmts[i]);
     }
     sqlite3_close(ctx->handle);
-    crypt_vfs_destroy(&ctx->vfs);  // After the last file using it is closed.
+    crypt_vfs_destroy(&ctx->vfs);
     free(ctx);
     *db = NULL;
 }
@@ -686,10 +632,6 @@ ErrCode db_begin(DbContext *db) {
 ErrCode db_commit(DbContext *db) {
     return (db == NULL) ? ERR_INVALID_ARG : db_exec(db, "COMMIT;");
 }
-
-// ===========================================================================
-// Helpers
-// ===========================================================================
 
 sqlite3_stmt *db_stmt(DbContext *db, DbStmt which) {
     sqlite3_stmt *stmt = db->stmts[which];
@@ -716,7 +658,6 @@ bool db_id_fits(uint64_t id) {
     return id <= (uint64_t)INT64_MAX;
 }
 
-// Names and bodies from disk must look exactly like what the protocol allows.
 bool db_text_is_sane(StrSlice s, size_t max_len, bool allow_empty) {
     if (s.len > max_len || (!allow_empty && s.len == 0)) {
         return false;
@@ -735,18 +676,15 @@ ErrCode db_bind_text(sqlite3_stmt *stmt, int index, StrSlice text) {
     if (text.len > (size_t)INT32_MAX) {
         return ERR_INVALID_ARG;
     }
-    // SQLITE_TRANSIENT: SQLite copies, so callers' buffers may be reused.
     int rc = sqlite3_bind_text(stmt, index, text.ptr, (int)text.len, SQLITE_TRANSIENT);
     return (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
 }
 
-// A blob of exactly `len` bytes, or NULL when !is_set.
 ErrCode db_bind_optional_blob(sqlite3_stmt *stmt, int index, bool is_set, const uint8_t *bytes, size_t len) {
     int rc = is_set ? sqlite3_bind_blob(stmt, index, bytes, (int)len, SQLITE_TRANSIENT) : sqlite3_bind_null(stmt, index);
     return (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
 }
 
-// Steps a write whose parameters are bound; reports whether a row changed.
 ErrCode db_step_write(DbContext *db, sqlite3_stmt *stmt, ErrCode bind_err, bool *out_changed) {
     int rc = (bind_err == ERR_OK) ? sqlite3_step(stmt) : SQLITE_MISUSE;
     sqlite3_reset(stmt);
@@ -761,10 +699,6 @@ ErrCode db_step_write(DbContext *db, sqlite3_stmt *stmt, ErrCode bind_err, bool 
     }
     return ERR_OK;
 }
-
-// ===========================================================================
-// Writes
-// ===========================================================================
 
 static ErrCode db_upsert_named(DbContext *db, DbStmt which, uint64_t id, StrSlice name) {
     if (db == NULL || id == 0 || !db_text_is_sane(name, DB_MAX_NAME_BYTES, false)) {
@@ -819,7 +753,6 @@ ErrCode db_insert_member(DbContext *db, uint64_t channel_id, uint64_t user_id) {
     return db_step_write(db, stmt, err, NULL);
 }
 
-// Parameters first..first+10: the 7 attachment columns + 4 E2EE columns, or NULLs.
 static ErrCode db_bind_attachment(sqlite3_stmt *stmt, int first, const DbMessage *msg) {
     int rc = SQLITE_OK;
     if (!msg->has_attachment) {
@@ -872,7 +805,6 @@ static ErrCode db_bind_attachment(sqlite3_stmt *stmt, int first, const DbMessage
     return (rc == SQLITE_OK) ? ERR_OK : ERR_DB;
 }
 
-// A message is text, an attachment, both, or a deletion tombstone.
 static bool db_message_is_sane(const DbMessage *msg) {
     if (msg->is_deleted) {
         return !msg->has_attachment && msg->body.len == 0;
@@ -944,11 +876,6 @@ ErrCode db_set_last_read(DbContext *db, uint64_t channel_id, uint64_t message_id
     return db_step_write(db, stmt, err, NULL);
 }
 
-// ===========================================================================
-// Reads
-// ===========================================================================
-
-// One rendition at columns (sha, size); false when absent or malformed.
 static bool db_read_avatar_ref(sqlite3_stmt *stmt, int column, AvatarRef *out) {
     const void *sha = sqlite3_column_blob(stmt, column);
     sqlite3_int64 size = sqlite3_column_int64(stmt, column + 1);
@@ -960,8 +887,6 @@ static bool db_read_avatar_ref(sqlite3_stmt *stmt, int column, AvatarRef *out) {
     return avatar_ref_is_valid(out);
 }
 
-// Columns 2..9 of LOAD_USERS. Text that fails the profile rules (a
-// tampered file) reads as "no profile", like a missing row.
 static void db_read_user_profile(sqlite3_stmt *stmt, DbUser *user) {
     user->profile_rev = db_column_id(stmt, 2);
     user->display_name = db_column_text(stmt, 3);
@@ -978,7 +903,6 @@ static void db_read_user_profile(sqlite3_stmt *stmt, DbUser *user) {
     if (db_read_avatar_ref(stmt, 6, &pair.small) && db_read_avatar_ref(stmt, 8, &pair.large)) {
         user->avatar = pair;
     }
-    // Part 9: columns 10..14 carry peer E2EE identity bundle and TOFU pin.
     user->e2ee.user_id = user->id;
     const void *ed = sqlite3_column_blob(stmt, 10);
     const void *x = sqlite3_column_blob(stmt, 11);
@@ -1074,8 +998,6 @@ static DbStmt db_page_stmt(DbPageKind kind) {
     return DB_STMT_PAGE_LATEST;
 }
 
-// Reads the 7 attachment columns starting at `first`. Returns false when the
-// row has none, or when stored values are out of range (tampered file).
 static bool db_read_attachment(sqlite3_stmt *stmt, int first, Attachment *out) {
     const void *sha = sqlite3_column_blob(stmt, first);
     if (sha == NULL || sqlite3_column_bytes(stmt, first) != (int)ATTACH_SHA256_BYTES) {
@@ -1099,7 +1021,6 @@ static bool db_read_attachment(sqlite3_stmt *stmt, int first, Attachment *out) {
     if (!attachment_set_name(&att, db_column_text(stmt, first + 6)) || !attachment_is_valid(&att)) {
         return false;
     }
-    // Part 9: optional encrypted DM attachment columns (first + 7..10).
     const void *csha = sqlite3_column_blob(stmt, first + 7);
     uint64_t csize = db_column_id(stmt, first + 8);
     const void *fkey = sqlite3_column_blob(stmt, first + 9);
@@ -1169,10 +1090,6 @@ ErrCode db_load_page(DbContext *db, uint64_t channel_id, DbPageKind kind, uint64
     return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
 }
 
-// ===========================================================================
-// Session
-// ===========================================================================
-
 static bool db_copy_cstr(char *dst, size_t cap, StrSlice src) {
     if (src.len >= cap || !utf8_is_valid(src.ptr, src.len)) {
         return false;
@@ -1216,7 +1133,7 @@ ErrCode db_load_session(DbContext *db, DbSession *out_session) {
         if (is_ok) {
             *out_session = s;
         }
-        memset(&s, 0, sizeof(s));  // Do not leave the token on the stack.
+        memset(&s, 0, sizeof(s));
     }
     sqlite3_reset(stmt);
     return err;
@@ -1238,7 +1155,6 @@ ErrCode db_save_session(DbContext *db, const DbSession *session) {
         err = db_bind_optional_blob(stmt, 4, session->has_legacy_token, session->legacy_token, DB_LEGACY_TOKEN_BYTES);
     }
     if (err == ERR_OK) {
-        // NULL keeps the pinned identity (COALESCE in the SQL).
         err = db_bind_optional_blob(stmt, 5, session->has_hub_identity, session->hub_identity, DB_IDENTITY_BYTES);
     }
     if (err == ERR_OK) {
@@ -1254,10 +1170,6 @@ ErrCode db_forget_hub_identity(DbContext *db) {
     }
     return db_step_write(db, db_stmt(db, DB_STMT_FORGET_IDENTITY), ERR_OK, NULL);
 }
-
-// ===========================================================================
-// Profiles (Part 5)
-// ===========================================================================
 
 static ErrCode db_bind_avatar_ref(sqlite3_stmt *stmt, int index, bool is_set, const AvatarRef *ref) {
     ErrCode err = db_bind_optional_blob(stmt, index, is_set, ref->sha256, ATTACH_SHA256_BYTES);
@@ -1319,10 +1231,6 @@ ErrCode db_set_peer_identity(DbContext *db, const DbPeerIdentity *peer) {
     }
     return db_step_write(db, stmt, err, NULL);
 }
-
-// ===========================================================================
-// Emotes and reactions (Part 4)
-// ===========================================================================
 
 ErrCode db_delete_emote(DbContext *db, uint64_t emote_id) {
     if (db == NULL || emote_id == 0) {

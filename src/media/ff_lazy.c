@@ -1,14 +1,3 @@
-// Part 22: FFmpeg on demand (see ff_lazy.h). Linked into the desktop client
-// in place of the FFmpeg libraries (CMake property CLACK_FFMPEG_LAZY).
-//
-// Each wrapper below has exactly FFmpeg's prototype: this file includes the
-// FFmpeg headers, so the compiler rejects any wrapper whose signature drifts
-// from the installed FFmpeg. The pointer each wrapper calls is declared with
-// __typeof__ of the real function for the same reason.
-//
-// To call a new FFmpeg function from media code: add its pointer, its row
-// in FF_SYMBOLS and a wrapper here; the client's link fails until you do.
-
 #include "media/ff_lazy.h"
 
 #include <errno.h>
@@ -40,8 +29,6 @@ typedef enum {
     FF_LIB_COUNT,
 } FfLib;
 
-// Base names and the ABI major version this build was compiled against: a
-// library with another major has another ABI, so it is never loaded.
 typedef struct {
     const char *name;
     int major;
@@ -122,7 +109,7 @@ static __typeof__(avio_open) *s_avio_open;
 typedef struct {
     FfLib lib;
     const char *name;
-    void *slot;  // Address of the s_* pointer to fill.
+    void *slot;
 } FfSymbol;
 
 static const FfSymbol FF_SYMBOLS[] = {
@@ -193,12 +180,9 @@ static const FfSymbol FF_SYMBOLS[] = {
 
 static pthread_once_t g_ff_once = PTHREAD_ONCE_INIT;
 static atomic_bool g_ff_loaded = false;
-// av_log_set_level before the load is remembered, not a reason to load.
 static atomic_int g_ff_log_level = AV_LOG_QUIET;
 static PlatLib *g_ff_libs[FF_LIB_COUNT];
 
-// The file name of one library on this OS, e.g. libavcodec.62.dylib,
-// libavcodec.so.62 or avcodec-62.dll.
 static bool ff_lib_file_name(FfLib lib, char *out, size_t out_size) {
     const FfLibInfo *info = &FF_LIBS[lib];
 #if defined(_WIN32)
@@ -225,10 +209,6 @@ static bool ff_try_open(const char *dir, const char *file, PlatLib **out_lib) {
     return plat_dl_open(path, out_lib) == ERR_OK;
 }
 
-// Search order: libraries shipped with the app first (Clack.app's
-// Contents/libs, an AppImage's usr/lib, the Windows install folder), then
-// the OS search path, then the directory FFmpeg was found in at build time
-// (Homebrew's prefix, which dlopen does not search by itself).
 static bool ff_open_lib(FfLib lib, const char *exe_dir) {
     char file[128] = {0};
     if (!ff_lib_file_name(lib, file, sizeof(file))) {
@@ -270,9 +250,6 @@ static bool ff_resolve_all(void) {
             LOG_WARN("media: FFmpeg has no symbol %s", sym->name);
             return false;
         }
-        // Every s_* pointer is a function pointer like PlatDlFn: copy the
-        // representation (a cast between function pointer types would also
-        // do, but cannot be written once for the whole table).
         memcpy(sym->slot, &fn, sizeof(fn));
     }
     return true;
@@ -291,14 +268,11 @@ static void ff_load_once(void) {
         ff_unload_all();
         return;
     }
-    // Hostile files make FFmpeg log; keep it as quiet as media_init asked.
     s_av_log_set_level(atomic_load(&g_ff_log_level));
     LOG_INFO("media: FFmpeg loaded on first use (avcodec %d)", LIBAVCODEC_VERSION_MAJOR);
     atomic_store(&g_ff_loaded, true);
 }
 
-// Called by every wrapper, possibly from several worker threads at once:
-// pthread_once runs the load exactly once and makes the others wait for it.
 static bool ff_lazy_ensure(void) {
     if (atomic_load(&g_ff_loaded)) {
         return true;
@@ -314,10 +288,6 @@ bool ff_lazy_is_loaded(void) {
 bool ff_lazy_load(void) {
     return ff_lazy_ensure();
 }
-
-// ---------------------------------------------------------------------------
-// Wrappers (FFmpeg's own prototypes)
-// ---------------------------------------------------------------------------
 
 void av_log_set_level(int level) {
     atomic_store(&g_ff_log_level, level);

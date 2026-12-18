@@ -9,13 +9,11 @@
 #include "ui/text_cache.h"
 #include "ui/theme.h"
 
-// Tried in order when no --font is given.
 static const char *const FONT_CANDIDATES[] = {
     "/System/Library/Fonts/SFNS.ttf",
     "/System/Library/Fonts/Helvetica.ttc",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    // Noto-only Linux installs (Debian/Ubuntu, Arch, Fedora layouts).
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
@@ -24,16 +22,14 @@ static const char *const FONT_CANDIDATES[] = {
     "C:/Windows/Fonts/segoeui.ttf",
 };
 
-// Wide-coverage font used for glyphs the primary font lacks (accents, CJK...).
 static const char *const FALLBACK_CANDIDATES[] = {
     "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
-    "C:/Windows/Fonts/seguisym.ttf",  // Segoe UI Symbol: arrows, math, dingbats.
+    "C:/Windows/Fonts/seguisym.ttf",
 };
 
-// Monospace font for inline code and fenced code blocks (Part 12).
 static const char *const MONO_CANDIDATES[] = {
     "/System/Library/Fonts/SFNSMono.ttf",
     "/System/Library/Fonts/Menlo.ttc",
@@ -48,14 +44,12 @@ static const char *const MONO_CANDIDATES[] = {
     "C:/Windows/Fonts/consola.ttf",
 };
 
-// Direct-mapped cache of word widths (physical pixels). Keys are compared in
-// full; longer strings are measured every time.
 #define WIDTH_CACHE_SLOTS     8192u
 #define WIDTH_CACHE_KEY_BYTES 40u
 
 typedef struct {
     uint32_t hash;
-    uint8_t len;  // 0 = empty slot.
+    uint8_t len;
     uint8_t font_id;
     float width_px;
     char bytes[WIDTH_CACHE_KEY_BYTES];
@@ -63,29 +57,25 @@ typedef struct {
 
 typedef struct {
     TTF_Font *primary;
-    TTF_Font *fallback;  // Opened lazily on first non-ASCII text to keep cold start < 150 ms.
+    TTF_Font *fallback;
     float point_size;
     bool fallback_tried;
-    bool open_failed;  // Part 22: lazy open failed; FONT_ID_BODY stands in.
+    bool open_failed;
 } UiFont;
 
 #define UI_FONT_PATH_BYTES 1024u
 
 struct UiText {
     TTF_TextEngine *engine;
-    const char *fallback_path;  // Static candidate path; may be NULL.
-    // Part 22: only FONT_ID_BODY opens at start; every other font is a
-    // TTF_CopyFont of it (or of the mono face) made the first time it is
-    // measured or drawn. With a variable system font each face costs about
-    // 0.8 MB of shaping tables, so faces a screen never uses cost nothing.
+    const char *fallback_path;
     char path[UI_FONT_PATH_BYTES];
     char mono_path[UI_FONT_PATH_BYTES];
     UiFont fonts[FONT_ID_COUNT];
-    TextCache *cache;  // Shaped TTF_Text objects; must die before engine/fonts.
-    WidthSlot *widths;  // WIDTH_CACHE_SLOTS (heap).
+    TextCache *cache;
+    WidthSlot *widths;
     GlyphAtlas *atlas;
     float density;
-    float zoom;         // Logical UI text scale (Part 11: 0.75..1.50).
+    float zoom;
 };
 
 static void ui_text_destroy_cached(void *value, void *userdata) {
@@ -103,9 +93,6 @@ static const char *ui_text_pick_existing(const char *const *candidates, size_t c
     return NULL;
 }
 
-// Part 22: every size and style of one face is a TTF_CopyFont of the first
-// one opened (`base`), so the font file is opened and read once instead of
-// once per UI font. base == NULL opens `path` itself.
 static ErrCode ui_font_open(UiFont *font, TTF_Font *base, const char *path,
                             float point_size, float density, TTF_FontStyleFlags style) {
     font->point_size = point_size;
@@ -145,7 +132,6 @@ static void ui_font_ensure_fallback(UiText *text, uint16_t font_id) {
     }
     font->fallback_tried = true;
     float size = font->point_size * text->zoom * text->density;
-    // The first font that needs the fallback opens it; the others copy it.
     TTF_Font *shared = NULL;
     for (size_t i = 0; i < FONT_ID_COUNT && shared == NULL; i++) {
         shared = text->fonts[i].fallback;
@@ -181,7 +167,6 @@ typedef struct {
     TTF_FontStyleFlags style;
 } UiFontSpec;
 
-// Every UI font but FONT_ID_MONO comes from the main face.
 static const UiFontSpec UI_FONT_SPECS[] = {
     {FONT_ID_BODY, FONT_SIZE_BODY, TTF_STYLE_NORMAL},
     {FONT_ID_BOLD, FONT_SIZE_BODY, TTF_STYLE_BOLD},
@@ -202,14 +187,10 @@ static const UiFontSpec *ui_font_spec(uint16_t font_id) {
     return NULL;
 }
 
-// Opens font_id now (a copy of the body face, or the mono face), at the
-// current zoom and density. The body font is always open.
 static ErrCode ui_text_open_font(UiText *text, uint16_t font_id) {
     float scale = text->zoom * text->density;
     TTF_Font *body = text->fonts[FONT_ID_BODY].primary;
     if (font_id == FONT_ID_MONO) {
-        // The monospace face is usually another file; when it is the main
-        // one, copy that too.
         TTF_Font *base = (strcmp(text->mono_path, text->path) == 0) ? body : NULL;
         return ui_font_open(&text->fonts[FONT_ID_MONO], base, text->mono_path, FONT_SIZE_BODY - 1.0f, scale,
                             TTF_STYLE_NORMAL);
@@ -288,7 +269,6 @@ void ui_text_destroy(UiText **text) {
         return;
     }
     UiText *t = *text;
-    // Cached TTF_Text objects reference the engine and fonts: free them first.
     text_cache_destroy(&t->cache);
     glyph_atlas_destroy(&t->atlas);
     free(t->widths);
@@ -312,7 +292,7 @@ static void ui_text_resize_fonts(UiText *text) {
     for (size_t i = 0; i < FONT_ID_COUNT; i++) {
         UiFont *font = &text->fonts[i];
         if (font->primary == NULL) {
-            continue;  // Not opened yet: it opens at the new size.
+            continue;
         }
         TTF_SetFontSize(font->primary, font->point_size * scale);
         if (font->fallback != NULL) {
@@ -326,11 +306,9 @@ ErrCode ui_text_set_density(UiText *text, float density) {
         return ERR_INVALID_ARG;
     }
     if (density == text->density) {
-        return ERR_OK;  // Resizes also report pixel-size changes; nothing to do.
+        return ERR_OK;
     }
     text->density = density;
-    // Cached texts would re-shape themselves lazily, but at the old metrics
-    // until then; dropping them keeps measurement and drawing consistent.
     ui_text_resize_fonts(text);
     return ERR_OK;
 }
@@ -358,7 +336,7 @@ static TTF_Font *ui_text_font(UiText *text, uint16_t font_id) {
     UiFont *font = &text->fonts[font_id];
     if (font->primary == NULL && !font->open_failed) {
         if (ui_text_open_font(text, font_id) != ERR_OK) {
-            font->open_failed = true;  // Do not retry every frame.
+            font->open_failed = true;
         }
     }
     if (font->primary == NULL) {
@@ -377,8 +355,6 @@ void ui_text_measure_px(UiText *text, uint16_t font_id, StrSlice str, float *out
     if (str.len > 0) {
         TTF_GetStringSize(font, str.ptr, str.len, &w, NULL);
     }
-    // Use the font's line height (not the glyph box) so every line of a
-    // given font has the same height regardless of its characters.
     *out_w = (float)w;
     *out_h = (float)TTF_GetFontHeight(font);
 }
@@ -404,18 +380,12 @@ static Uint8 ui_color_channel(float value) {
     return (value >= 255.0f) ? 255 : (Uint8)value;
 }
 
-// One shaped string, in whatever direction HarfBuzz picks for it.
 static void ui_text_draw_run(UiText *text, uint16_t font_key, TTF_Font *font, StrSlice str, Clay_Color color,
                              float x, float y) {
     SDL_FColor fc = {color.r / 255.0f, color.g / 255.0f, color.b / 255.0f, color.a / 255.0f};
-    // Fast path (Part 7): batch printable ASCII runs directly into the unified
-    // GPU glyph atlas so message headers, timestamps, bodies, and emoji submit
-    // together via minimal SDL_RenderGeometry calls.
     if (glyph_atlas_queue_ascii_text(text->atlas, font_key, font, str, fc, x, y)) {
         return;
     }
-    // Fallback for complex Unicode / RTL / CJK shaping: flush the atlas first
-    // to preserve draw order, then render via cached TTF_Text.
     glyph_atlas_flush(text->atlas);
     ui_font_ensure_fallback(text, font_key);
     TTF_Text *line = text_cache_get(text->cache, font_key, str);
@@ -431,20 +401,9 @@ static void ui_text_draw_run(UiText *text, uint16_t font_key, TTF_Font *font, St
                      ui_color_channel(color.b), ui_color_channel(color.a));
     TTF_DrawRendererText(line, x, y);
     if (!is_cached) {
-        TTF_DestroyText(line);  // Too long to cache (e.g. a long draft).
+        TTF_DestroyText(line);
     }
 }
-
-// ---------------------------------------------------------------------------
-// Part 22: mixed-direction UI labels
-// ---------------------------------------------------------------------------
-// HarfBuzz shapes a whole string in one direction, so "Sign in to Clack"
-// translated to Arabic drew "Clack" reversed. Message bodies get full
-// UAX #9 in rich_text.c; plain labels get this two-level version: strong
-// characters set the direction (digits count as left-to-right), neutrals
-// between two runs of one direction join them, others take the paragraph
-// direction (its first strong character), and a right-to-left paragraph
-// lays its runs out from the right.
 
 #define UI_BIDI_MAX_RUNS 32u
 
@@ -452,10 +411,9 @@ typedef struct {
     size_t start;
     size_t len;
     bool is_rtl;
-    bool is_boundary;  // Neutrals between runs of different direction.
+    bool is_boundary;
 } UiBidiRun;
 
-// -1 neutral, 0 left-to-right, 1 right-to-left.
 static int ui_bidi_dir(uint32_t cp) {
     BidiClass c = unicode_bidi_class(cp);
     if (c == BIDI_RTL) {
@@ -464,7 +422,6 @@ static int ui_bidi_dir(uint32_t cp) {
     return (c == BIDI_LTR || c == BIDI_NUMBER) ? 0 : -1;
 }
 
-// The direction of the next strong character at or after pos, or `fallback`.
 static int ui_bidi_next_strong(StrSlice str, size_t pos, int fallback) {
     while (pos < str.len) {
         uint32_t cp = 0;
@@ -481,8 +438,6 @@ static int ui_bidi_next_strong(StrSlice str, size_t pos, int fallback) {
     return fallback;
 }
 
-// Logical-order runs; false when the string is single-direction (or has
-// more runs than this simple path handles).
 static bool ui_bidi_split(StrSlice str, UiBidiRun *runs, size_t *out_count, bool *out_is_rtl) {
     int paragraph = ui_bidi_next_strong(str, 0, 0);
     int prev = paragraph;
@@ -507,8 +462,6 @@ static bool ui_bidi_split(StrSlice str, UiBidiRun *runs, size_t *out_count, bool
         }
         has_ltr = has_ltr || dir == 0;
         has_rtl = has_rtl || dir == 1;
-        // A space between "خادم" and "Clack" is its own run: inside the
-        // Arabic run, HarfBuzz would put it on that run's far edge.
         if (count > 0 && runs[count - 1u].is_rtl == (dir == 1) && runs[count - 1u].is_boundary == is_boundary) {
             runs[count - 1u].len += n;
         } else if (count < UI_BIDI_MAX_RUNS) {
