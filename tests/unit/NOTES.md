@@ -99,11 +99,6 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `CHECK(media_cache_put(cache, sha[3], bytes_make(data[3], 1000u)) == ERR_OK);` — Insert blob 3 -> total would be 4000 > 3000 -> blob 1 must be evicted!
 - `media_cache_set_max_bytes(cache, 1500u);` — Lower cap to 1500 bytes and explicitly evict -> only 1 most recent blob stays.
 
-## `test_caldav.c`
-- **File overview:** Part 20 unit test: CalDAV URL SSRF validation and XML/ICS <multistatus> parsing.
-- `CHECK(caldav_validate_url(str_from_cstr("http:` — Reject plaintext HTTP, embedded credentials, localhost/loopback, and control chars.
-- `CHECK(strcmp(sched.events[0].summary, "Morning Standup") == 0);` — Must be sorted chronologically: Morning Standup (09:00) before Afternoon Design & Review (16:00).
-
 ## `test_call_dsp.c`
 - `dsp.ns_enabled = false;` — Isolate AEC convergence measurement.
 - `rng ^= rng << 13;` — Broadband speech-like signal (sum of tones + low-passed noise).

@@ -203,7 +203,7 @@ void app_e2ee_on_identity_key(AppState *state, const NetEvent *evt) {
     app_e2ee_persist_peer(state, user);
     if (key_changed && user != NULL) {
         LOG_WARN("SECURITY: E2EE identity key changed for @%s!", user->name);
-        app_notice(state, "WARNING: @%s's E2EE identity key changed! Verify their Safety Number.",
+        app_notice(state, "WARNING: @%s's E2EE identity key changed! Only accept it if you expect it.",
                    user->name);
     }
 }
@@ -218,23 +218,6 @@ void app_e2ee_trust_active_dm_peer(AppState *state) {
     }
     const DirUser *peer = dir_find_user(&state->dir, ch->dm_peer_id);
     app_e2ee_persist_peer(state, peer);
-    app_notice(state, "Accepted new E2EE identity key for @%s.",
-               (peer != NULL) ? peer->name : "peer");
-}
-
-bool app_e2ee_dm_safety_number(const AppState *state, uint64_t peer_user_id,
-                               char out[E2EE_SAFETY_NUMBER_CHARS]) {
-    if (state == NULL || !state->e2ee.has_identity || state->self_user_id == 0 ||
-        peer_user_id == 0 || out == NULL) {
-        return false;
-    }
-    const DirUser *peer = dir_find_user(&state->dir, peer_user_id);
-    if (peer == NULL || !peer->has_e2ee_key) {
-        return false;
-    }
-    e2ee_safety_number(state->self_user_id, state->e2ee.identity.pub.ed25519_pk,
-                       peer->id, peer->e2ee_key.ed25519_pk, out);
-    return true;
 }
 
 static ErrCode app_e2ee_derive_for_dm(const AppState *state, const DirChannel *channel,

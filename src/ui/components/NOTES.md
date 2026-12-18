@@ -104,7 +104,6 @@ Extracted code comments for `src/ui/components/`, anchored by file and nearby sy
 - `#define CHANNEL_HEADER_PINS_ID      "PinsButton"` — Part 14A: pin count; toggles the panel.
 - `#define CHANNEL_HEADER_HUDDLE_ID    "HuddleButton"` — Part 19: drop-in channel huddle toggle.
 - `void channel_header_layout(const AppState *state, Arena *frame);` — Top of the chat pane: channel name, member count, action buttons.
-- `void channel_header_notice_layout(const AppState *state);` — Slim wrapped status notice strip beneath the header (when state->notice is non-empty).
 - `void channel_header_e2ee_banner_layout(const AppState *state, Arena *frame);` — Unmistakable TOFU warning banner when a DM peer's Ed25519 identity key changes.
 
 ## `channel_views.c`
@@ -293,9 +292,6 @@ Extracted code comments for `src/ui/components/`, anchored by file and nearby sy
 - `static void member_list_row(const AppState *state, const DirUser *user, Arena *frame) {` — Same row as a DM in the left sidebar: avatar with a presence dot cut into it, the display name (or @name), and the status in the remaining width. Clicking it opens the direct messages with that person.
 - `uint32_t index = (uint32_t)(user - state->dir.users);` — Directory index: DIR_MAX_USERS (4096) fits the id offset.
 - `static uint32_t member_list_pass(const AppState *state, size_t first, size_t count, bool is_o...` — One pass over the channel's members showing those whose presence matches; returns how many rows were drawn (bounded by `budget`).
-- `static void member_list_safety_rows(const char *safety, Arena *frame) {` — The 60-digit safety number ("ddddd ddddd ... ", 12 groups) as 4 rows of 3 groups, so each row (17 chars) fits the narrow side panel.
-- `const size_t group_chars = 6u;` — 5 digits + separator.
-- `static void member_list_dm_e2ee_info(const AppState *state, const DirChannel *channel,` — Part 9: DM info pane card showing comparable 60-digit Safety Number and Ed25519 key verification status. Do not set .clip.horizontal on the card: Clay treats horizontal clip as a scroll container and stops wrapping text.
 - `static uint32_t member_list_section(const AppState *state, size_t first, size_t count, bool i...` — One presence group ("ONLINE — 3"); skipped when it is empty.
 - `void member_list_layout(const AppState *state, Arena *frame) {` — Laid out like the left sidebar: a header bar level with the channel header, then a scrolling list with the same padding, titles and rows.
 

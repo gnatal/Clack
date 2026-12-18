@@ -2,29 +2,6 @@
 
 Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 
-## `caldav.c`
-- **File overview:** Opt-in CalDAV network sync & XML/ICS response parser (Part 20).
-- `ErrCode caldav_validate_url(StrSlice url, char out_host[256], uint16_t *out_port,` — URL validation (HTTPS only, SSRF-safe)
-- `return ERR_FORBIDDEN;` — CalDAV sync requires HTTPS.
-- `return ERR_FORBIDDEN;` — Never accept embedded credentials in URL.
-- `static bool match_ci_prefix(const char *s, size_t rem, const char *lit) {` — XML <calendar-data> extractor & unescaper
-- `static size_t xml_unescape(StrSlice raw, char *out, size_t cap) {` — Unescapes XML character entities (&lt;, &gt;, &amp;, &quot;, &apos;, &#13;, &#10;) and strips CDATA wrappers into `out`.
-- `const char *lt = memchr(xml.ptr + pos, '<', xml.len - pos);` — Find next '<...calendar-data...>' opening tag (namespace-agnostic).
-- `bool is_open = false;` — Check if tag name ends with "calendar-data" (e.g. C:calendar-data, calendar-data).
-- `size_t body_start = pos;` — Find matching closing '</...calendar-data>'.
-- `#if defined(CLACK_HAVE_OPENSSL)` — Network REPORT sync (TLS 1.3 via OpenSSL)
-- `return ERR_FORBIDDEN;` — SSRF guard: resolved to private/loopback IP.
-
-## `caldav.h`
-- `#define CALDAV_MAX_URL_BYTES      512u` — Opt-in CalDAV network sync & XML/ICS response parser (Part 20).
-- `#define CALDAV_MAX_URL_BYTES      512u` — Security boundaries: - HTTPS only (TLS 1.3 with system root verification via tls_use_system_roots). - Validates URLs against SSRF (blocks loopback, link-local, RFC 1918, and non-HTTPS schemes using the same policy as link unfurling). - Bounds HTTP response bodies to CALDAV_MAX_RESPONSE_BYTES (512 KiB). - Credentials (username / app password) are never logged or persisted in plaintext by this module.
-- `StrSlice url;` — https://host[:port]/path/to/calendar/
-- `StrSlice username;` — Optional HTTP Basic auth user.
-- `StrSlice password;` — Optional HTTP Basic auth password (SECRET: never logged).
-- `ErrCode caldav_validate_url(StrSlice url, char out_host[256], uint16_t *out_port,` — Validates a CalDAV endpoint URL (must be https://, no credentials in URL, no control chars, valid host, port in 1..65535).
-- `ErrCode caldav_parse_multistatus(StrSlice xml, CalendarSchedule *out_sched);` — Parses a CalDAV XML <multistatus> response body (containing one or more <calendar-data> elements with embedded VCALENDAR/VEVENT payloads) and merges all valid events into out_sched (sorted chronologically).
-- `ErrCode caldav_sync(const CaldavConfig *cfg, CalendarSchedule *out_sched);` — Performs a bounded HTTPS CalDAV REPORT (calendar-query) request against cfg->url and populates out_sched. Returns ERR_UNAVAILABLE if built without OpenSSL, or ERR_FORBIDDEN if the URL fails SSRF validation.
-
 ## `call_wire.h`
 - `#define CALL_UDP_RELAY_MAGIC      0xC8u` — UDP datagram framing for Part 6 voice & video calls.
 - `#define CALL_UDP_RELAY_MAGIC      0xC8u` — Two outer UDP message types travel between client and hub: 1. Relay envelope (magic 0xC8): [u8 0xC8][u8 relay_token[16]][opaque encrypted MediaCrypto datagram...] A 17-byte packet (no payload) registers/refreshes the sender's NAT address with the hub relay. Any larger packet is forwarded verbatim to the peer leg with the peer's relay_token swapped in. The hub NEVER holds call keys and NEVER sees plaintext media. 2. STUN-lite reflexive address probe (magic 0xC9): Client -> Hub: [u8 0xC9][u8 txn_id[12]] Hub -> Client: [u8 0xCA][u8 txn_id[12]][u32 observed_ip_be][u16 observed_port_be]

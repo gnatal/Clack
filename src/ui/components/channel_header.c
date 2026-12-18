@@ -199,28 +199,6 @@ void channel_header_layout(const AppState *state, Arena *frame) {
     }
 }
 
-void channel_header_notice_layout(const AppState *state) {
-    if (state->notice[0] == '\0') {
-        return;
-    }
-    CLAY({
-        .id = CLAY_ID("ChannelNoticeBar"),
-        .layout = {
-            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-            .padding = {THEME_PAD_M, THEME_PAD_M, 5, 5},
-        },
-        .backgroundColor = THEME_PANEL,
-        .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
-    }) {
-        CLAY_TEXT(clay_str(str_from_cstr(state->notice)), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_SMALL,
-            .fontSize = FONT_SIZE_SMALL,
-            .textColor = THEME_TEXT_DIM,
-            .wrapMode = CLAY_TEXT_WRAP_WORDS,
-        }));
-    }
-}
-
 void channel_header_e2ee_banner_layout(const AppState *state, Arena *frame) {
     const DirChannel *channel = app_active_channel(state);
     const DirUser *peer = ui_dm_peer(state, channel);
@@ -241,8 +219,8 @@ void channel_header_e2ee_banner_layout(const AppState *state, Arena *frame) {
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
             StrSlice msg = ui_frame_format(
                 frame,
-                "SECURITY WARNING: @%s's E2EE identity key changed. Verify their Safety Number "
-                "in the DM info pane before accepting.",
+                "SECURITY WARNING: @%s's E2EE identity key changed. Only accept it if you "
+                "expect it, such as after they set up a new device.",
                 peer->name);
             CLAY_TEXT(clay_str(msg), CLAY_TEXT_CONFIG({
                 .fontId = FONT_ID_SMALL_BOLD,

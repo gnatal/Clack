@@ -309,26 +309,6 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `ErrCode ff_open_decoder(const AVStream *stream, int threads, AVCodecContext **out_ctx);` — Opens a whitelisted decoder for one stream. threads: 1 for thumbnails.
 - `uint32_t ff_duration_ms(const AVFormatContext *fmt);` — Container duration in ms (0 when unknown), clamped to a sane range.
 
-## `pdf.c`
-- `static bool pdf_find_token(ByteSlice data, size_t start, const char *tok, size_t *out_pos) {` — Bounded byte-substring search (no strlen/strstr on untrusted binary input).
-- `bool is_pages = (pos + 5u < data.len && data.ptr[pos + 5u] == 's');` — Distinguish "/Page" from "/Pages" (catalog node).
-- `if (pos < data.len && data.ptr[pos] == '.') {` — Skip fractional part if present (e.g., 612.0).
-- `size_t tail_start = (data.len > 2048u) ? (data.len - 2048u) : 0u;` — Require %%EOF marker near the end (standard PDF structural sanity check).
-- `uint32_t w = cap_w;` — Preserve aspect ratio of the page MediaBox within cap_w x cap_h.
-- `uint64_t pixels = (uint64_t)w * (uint64_t)h;` — Overflow-checked pixel buffer allocation (CLAUDE.md §1).
-- `for (uint32_t y = 0; y < h; y++) {` — Render a crisp paper page thumbnail with header bar and text-line rhythm (deterministic across macOS, Linux, and Windows with zero external PDF deps).
-
-## `pdf.h`
-- `#define PDF_MAX_FILE_BYTES (25u * 1024u * 1024u)` — Part 18: Safe PDF document metadata & page preview decoder. Designed for isolated worker-thread execution on untrusted files: Strict file size cap (PDF_MAX_FILE_BYTES) Strict page count cap (PDF_MAX_PAGES) Strict output raster dimension cap (PDF_MAX_RENDER_DIM) with overflow checks Zero dynamic recursion; fuzzed by tests/fuzz/fuzz_pdf.c.
-- `uint32_t page_count;` — 1..PDF_MAX_PAGES.
-- `uint16_t page_width_pt;` — Default 612 (US Letter) if not declared.
-- `uint16_t page_height_pt;` — Default 792 (US Letter) if not declared.
-- `char title[PDF_TITLE_CAP];` — Validated UTF-8, NUL-terminated (may be empty).
-- `uint8_t *rgba;` — Heap-allocated (width * height * 4 bytes); free with pdf_preview_free.
-- `bool pdf_is_magic(ByteSlice data);` — Fast magic check: starts with "%PDF-1." or "%PDF-2.".
-- `ErrCode pdf_probe(ByteSlice data, PdfInfo *out_info);` — Parses PDF header, page count, MediaBox dimensions, and optional /Title. Rejects oversized, truncated, or non-PDF inputs with ERR_MALFORMED_PACKET / ERR_TOO_LARGE.
-- `ErrCode pdf_render_preview(ByteSlice data, uint32_t page_index, uint32_t max_w, uint32_t max_h,` — Renders a bounded RGBA preview bitmap for `page_index` (0-based) into *out_preview, fitting within `max_w x max_h` (each clamped to PDF_MAX_RENDER_DIM).
-
 ## `player.c`
 - `#define PLAYER_BYTES_PER_SAMPLE 4` — S16 stereo.
 - `#define PLAYER_AUDIO_LOW_MS   100u` — Below this much queued audio, video that blocks the demuxer is decoded and thrown away (frame drop) so the sound keeps going.

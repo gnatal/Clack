@@ -76,7 +76,7 @@ A dedicated, optional C binary (`clack_bridge`, built alongside `clack_server` w
 | **Error Tracking** | **Sentry** | `clack-bridge` incoming webhook | New issue / regression alerts with stack snippet and direct issue link. |
 | **Uptime** | **Uptime Kuma / Healthchecks** | `clack-bridge` generic webhook | Service down/up notifications into `#ops`. |
 | **Issue Trackers** | **Linear / Jira** | `clack-bridge` webhook + bot command | Issue state updates, `/linear` quick issue lookup or creation. |
-| **Calendars** | **CalDAV / `.ics` Sync** | Built-in client (`src/net/caldav.c` + `src/core/calendar.c`) | Wire existing CalDAV/ICS modules into Settings to auto-set "In a meeting" status, 5-min reminders, and one-click Huddle links. |
+| **Calendars** | **CalDAV / `.ics` Sync** | Built-in client (`.ics` import in `src/core/calendar.c`; CalDAV client to be built) | Add a CalDAV sync client and wire it with the `.ics` module into Settings to auto-set "In a meeting" status, 5-min reminders, and one-click Huddle links. |
 | **Feeds** | **RSS / Atom / Statuspages** | `clack-bridge` poller | Periodic polling of release feeds or cloud status pages (AWS, Cloudflare, GitHub Status). |
 | **Scripting** | **Generic Webhook + `clack-send`** | `clack-bridge` / `libclack_client` | Drop-in Slack-compatible `{ "text": "..." }` payload format so existing scripts migrate with a URL swap. |
 
@@ -108,7 +108,7 @@ Following Clack's UI guidelines (icon + label rows in panels; filled buttons onl
 - [ ] Add a `bridge` profile to `deploy/docker-compose.yml` and a systemd unit in `deploy/`.
 
 ### Phase 3: Calendar Wiring & Slash Commands
-- [ ] Wire existing `src/net/caldav.c` and `src/core/calendar.c` into Settings → Calendar + automatic meeting status.
+- [ ] Build an SSRF-safe, size-bounded CalDAV client (`src/net/`) and wire it with `src/core/calendar.c` into Settings → Calendar + automatic meeting status.
 - [ ] Add composer `/` command autocomplete for local built-in commands.
 - [ ] Add bot-registered slash commands and ephemeral responses in protocol + UI.
 

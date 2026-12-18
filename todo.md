@@ -14,10 +14,8 @@ Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy 
   - `src/ui/components/chat_feed.c` (~58 KB) — separate message row layout, attachment rendering, and reaction/hover toolbars.
   - `src/ui/components/settings_modal.c` (~40 KB) — split per-tab renderers (Appearance, Account, Notifications, Audio/Video, About & Language).
 - [x] **Enforce UI control conventions** across all panels (`claude.md` rule): audited sidebars, headers, lists, and settings panes so navigation/actions use icon + label rows or bare icons, reserving filled buttons strictly for dialog actions (Save, Cancel, Confirm), and enforced exact per-item hover (`Clay_PointerOver(id)` instead of `Clay_Hovered()`) across all UI components.
-- [ ] **Wire or prune dormant modules:**
-  - Wire `src/media/pdf.c` into the attachment viewer for inline PDF previews (currently fuzz-tested only).
-  - Wire `src/net/caldav.c` into Settings → Calendar (see `add-ons.md`).
-- [ ] **Clean up dev launcher scripts:** update `run-admin.sh` to use CMake presets (`build/debug`) instead of legacy `build/`, or merge it into `./run.sh --admin`.
+- [x] **Wire or prune dormant modules:** pruned the unwired `src/media/pdf.c` (with `fuzz_pdf`) and `src/net/caldav.c` (with `test_caldav`); local `.ics` import in `src/core/calendar.c` stays.
+- [x] **Clean up dev launcher scripts:** `run-admin.sh` now rebuilds the `debug` CMake preset (`build/debug`) on every run (`--no-build` skips it).
 
 ### Accessibility, Layout & Performance
 - [ ] **Keyboard focus scrolling (`src/ui/a11y_focus.c`):** automatically scroll the active list/feed/modal when `Tab` or `F6` moves focus to an off-screen control.

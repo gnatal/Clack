@@ -105,7 +105,6 @@ static void ui_chat_pane(const AppState *state, Arena *frame) {
     }) {
         channel_header_layout(state, frame);
         channel_header_e2ee_banner_layout(state, frame);
-        channel_header_notice_layout(state);
         channel_bookmarks_bar_layout(state, frame);
         call_bar_layout(state, frame);
         ui_reminder_banner(state, frame);
@@ -137,12 +136,17 @@ static void ui_center_pane(const AppState *state, Arena *frame) {
     }
 }
 
+static bool ui_active_is_dm(const AppState *state) {
+    const DirChannel *active = app_active_channel(state);
+    return active != NULL && active->dm_peer_id != 0;
+}
+
 static void ui_side_pane(const AppState *state, Arena *frame) {
     if (state->thread.is_open) {
         thread_panel_layout(state, frame);
     } else if (state->prod.is_pins_open && !ui_is_alt_view(state)) {
         pins_panel_layout(state, frame);
-    } else {
+    } else if (!ui_active_is_dm(state)) {
         member_list_layout(state, frame);
     }
 }

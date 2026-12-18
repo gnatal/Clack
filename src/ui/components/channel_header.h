@@ -15,7 +15,6 @@
 #define CHANNEL_HEADER_HUDDLE_ID    "HuddleButton"
 
 void channel_header_layout(const AppState *state, Arena *frame);
-void channel_header_notice_layout(const AppState *state);
 void channel_header_e2ee_banner_layout(const AppState *state, Arena *frame);
 
 #endif

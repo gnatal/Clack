@@ -58,7 +58,6 @@ To preserve Clack's single-owner `AppState` threading model (zero shared mutable
 
 ---
 
-## 4. Client Disk Cache LRU & Safe PDF Preview
+## 4. Client Disk Cache LRU
 
 - **Disk LRU Cache (`src/media/cache.c`):** Enforces a configurable byte cap via `--cache-max-mb` (default `1024` MiB). Reads and writes update logical LRU recency (falling back to file `st_mtime` across restarts), evicting least-recently-used blobs automatically on insert.
-- **Safe PDF Preview (`src/media/pdf.c`):** Enforces `PDF_MAX_FILE_BYTES` (25 MiB), `PDF_MAX_PAGES` (2000), `PDF_MAX_RENDER_DIM` (1024 px), overflow-checked RGBA allocations, and zero recursion. Covered by `tests/fuzz/fuzz_pdf.c`.

@@ -244,7 +244,6 @@ add_library(clack_net STATIC
     src/net/updater.c
     src/net/push_payload.c
     src/net/unfurl.c
-    src/net/caldav.c
     src/net/translate.c
 )
 target_link_libraries(clack_net PUBLIC clack_core clack_crypto clack_platform)
@@ -273,7 +272,6 @@ add_library(clack_media_codec STATIC
     src/media/avatar.c
     src/media/call_dsp.c
     src/media/call_video.c
-    src/media/pdf.c
     src/media/screen_annotate.c
     src/media/video_blur.c
     src/media/call_recorder.c
@@ -657,7 +655,6 @@ clack_test(test_lists_table    tests/unit/test_lists_table.c    clack_ui_logic)
 clack_test(test_sidebar_sections tests/unit/test_sidebar_sections.c clack_ui_logic)
 clack_test(test_doc_keys       tests/unit/test_doc_keys.c       clack_crypto clack_core)
 clack_test(test_federation_sig tests/unit/test_federation_sig.c clack_net clack_crypto clack_core)
-clack_test(test_caldav         tests/unit/test_caldav.c         clack_net clack_core)
 clack_test(test_dnd_schedule   tests/unit/test_dnd_schedule.c   clack_ui_logic)
 # Part 17: cross-platform layer.
 clack_test(test_platform_paths tests/unit/test_platform_paths.c clack_platform clack_platform_desktop clack_crypto)
@@ -786,9 +783,7 @@ endfunction()
 clack_fuzz(fuzz_media      tests/fuzz/fuzz_media.c      clack_media)
 clack_fuzz(fuzz_protocol   tests/fuzz/fuzz_protocol.c   clack_net)
 clack_fuzz(fuzz_theme_json tests/fuzz/fuzz_theme_json.c clack_ui_logic)
-clack_fuzz(fuzz_pdf        tests/fuzz/fuzz_pdf.c        clack_media_codec)
 add_test(NAME fuzz_media_replay      COMMAND fuzz_media_replay      ${CMAKE_SOURCE_DIR}/tests/fixtures/media)
 add_test(NAME fuzz_protocol_replay   COMMAND fuzz_protocol_replay   ${CMAKE_SOURCE_DIR}/tests/fixtures/protocol)
 add_test(NAME fuzz_theme_json_replay COMMAND fuzz_theme_json_replay ${CMAKE_SOURCE_DIR}/tests/fixtures/theme)
-add_test(NAME fuzz_pdf_replay        COMMAND fuzz_pdf_replay        ${CMAKE_SOURCE_DIR}/tests/fixtures/pdf)
 set_tests_properties(fuzz_media_replay PROPERTIES TIMEOUT 300)

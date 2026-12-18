@@ -68,8 +68,6 @@ ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel,
                                  StrSlice text, const Attachment *att,
                                  uint8_t *out_env, size_t out_cap,
                                  size_t *out_len);
-bool app_e2ee_dm_safety_number(const AppState *state, uint64_t peer_user_id,
-                               char out[E2EE_SAFETY_NUMBER_CHARS]);
 
 void app_group_shutdown(AppState *state);
 void app_group_on_sender_key(AppState *state, const NetEvent *evt);

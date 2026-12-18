@@ -83,17 +83,16 @@ attacker-controlled key. To prevent silent MITM:
    the pin**, blocks outgoing E2EE sends to that peer, refuses to silently trust
    incoming frames, and displays an unmistakable red security warning banner
    above the DM feed (`E2eeKeyWarningBanner`).
-3. **Explicit Verification:** The user compares the 60-digit Safety Number out of
-   band in the DM info pane and must explicitly click **Accept New Key** to
-   update the TOFU pin.
+3. **Explicit Acceptance:** The user must explicitly click **Accept New Key** in
+   the warning banner to update the TOFU pin.
 
 ---
 
 ## 3. Comparable 60-Digit Safety Numbers
 
-In any DM info pane (`src/ui/components/member_list.c`), Clack displays a
-60-digit comparable Safety Number formatted as 12 groups of 5 decimal digits
-(`3` rows × `4` groups).
+The crypto layer (`e2ee_safety_number`) computes a 60-digit comparable Safety
+Number formatted as 12 groups of 5 decimal digits. It is not shown in the client
+UI: DMs have no right-hand info pane.
 
 Participants `(user_a, ed25519_a)` and `(user_b, ed25519_b)` are ordered
 canonically by lexicographic comparison of `ed25519_pk` (with `user_id` as

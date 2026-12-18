@@ -687,8 +687,8 @@
           <article class="card">
             <h3>End-to-end encrypted DMs</h3>
             <p>
-              Every user has an Ed25519 + X25519 identity. Keys are pinned on first use and can be checked with
-              60-digit safety numbers. DMs and their attachments are sealed with XChaCha20-Poly1305 before they
+              Every user has an Ed25519 + X25519 identity. Keys are pinned on first use, and a changed key
+              blocks the DM until you accept it. DMs and their attachments are sealed with XChaCha20-Poly1305 before they
               leave the device, so the hub only relays ciphertext.
             </p>
           </article>
@@ -841,8 +841,8 @@
             its signed size and kept only if its SHA-256 matches. Clack opens the installer with the OS and never
             runs it itself.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 90 test suites, plus
-            4 fuzz targets for the protocol, media, theme JSON and PDF parsers.</li>
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 89 test suites, plus
+            3 fuzz targets for the protocol, media and theme JSON parsers.</li>
         </ul>
       </div>
     </section>
@@ -1228,8 +1228,8 @@
             <h3>Part 18 · Quick switcher, power search &amp; rich files</h3>
             <p>A <kbd>Cmd/Ctrl+K</kbd> quick switcher, history navigation and pop-out windows, structured search
               (<code>from:</code>, <code>in:</code>, <code>before:</code>, <code>has:</code>), and full files and
-              media parity: multi-file messages, clipboard paste, voice and video clips, PDF previews and
-              resumable uploads.</p>
+              media parity: multi-file messages, clipboard paste, voice and video clips and resumable
+              uploads.</p>
           </li>
           <li class="step step--done">
             <span class="step__tag">Done</span>

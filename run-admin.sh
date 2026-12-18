@@ -5,34 +5,43 @@
 #   ./run-admin.sh                 fresh hub in /tmp/clack-try
 #   ./run-admin.sh --legal-hold    same, with the legal-hold shield badge
 #   ./run-admin.sh --keep          reuse the previous hub's data
+#   ./run-admin.sh --no-build      skip the rebuild of build/debug
 #
 # Environment: CLACK_TRY_DIR (default /tmp/clack-try), CLACK_PORT (7200),
 # CLACK_ADMIN_PORT (9200). Ctrl+C stops the hub and every client.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-BUILD="$ROOT/build"
+BUILD="$ROOT/build/debug"
 DIR="${CLACK_TRY_DIR:-/tmp/clack-try}"
 PORT="${CLACK_PORT:-7200}"
 ADMIN_PORT="${CLACK_ADMIN_PORT:-9200}"
 KEEP=0
+SHOULD_BUILD=1
 HUB_EXTRA=()
 
 for arg in "$@"; do
     case "$arg" in
         --keep)       KEEP=1 ;;
+        --no-build)   SHOULD_BUILD=0 ;;
         --legal-hold) HUB_EXTRA+=(--legal-hold true) ;;
-        -h|--help)    sed -n '2,10p' "$0"; exit 0 ;;
+        -h|--help)    sed -n '2,11p' "$0"; exit 0 ;;
         *)            echo "unknown option: $arg" >&2; exit 2 ;;
     esac
 done
 
-# Build if the binaries are missing (Debug build dir, as the project uses).
-if [[ ! -x "$BUILD/clack_server" || ! -x "$BUILD/clack" ]]; then
-    echo "==> building"
-    mkdir -p "$BUILD"
-    (cd "$BUILD" && cmake .. >/dev/null && make -j8 clack clack_server clack_export)
+cd "$ROOT"
+if [[ "$SHOULD_BUILD" -eq 1 ]]; then
+    if [[ ! -f "$BUILD/CMakeCache.txt" ]]; then
+        echo "==> configuring (debug)"
+        cmake --preset debug >/dev/null
+    fi
+    echo "==> building (debug)"
+    cmake --build --preset debug --target clack clack_server
 fi
+for exe in clack clack_server; do
+    [[ -x "$BUILD/$exe" ]] || { echo "missing $BUILD/$exe (run without --no-build)" >&2; exit 1; }
+done
 
 if nc -z 127.0.0.1 "$PORT" 2>/dev/null; then
     echo "port $PORT is already in use (another hub?). Set CLACK_PORT." >&2
