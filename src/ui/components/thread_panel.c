@@ -120,8 +120,10 @@ static void thread_attachment_view(const AppState *state, const Attachment *att,
             if (is_playing && state->playback.texture != NULL) {
                 texture = state->playback.texture;
             }
+            Clay_ElementId box_id = CLAY_IDI(THREAD_PANEL_MEDIA_BOX_ID, id_index);
+            bool is_hovered = Clay_PointerOver(box_id);
             Clay_ElementDeclaration box = {
-                .id = CLAY_IDI(THREAD_PANEL_MEDIA_BOX_ID, id_index),
+                .id = box_id,
                 .layout = {
                     .sizing = {CLAY_SIZING_FIXED(g.box_w), CLAY_SIZING_FIXED(g.box_h)},
                     .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
@@ -134,7 +136,6 @@ static void thread_attachment_view(const AppState *state, const Attachment *att,
                 box.backgroundColor = THEME_INPUT_BG;
             }
             CLAY(box) {
-                bool is_hovered = Clay_Hovered();
                 if (texture == NULL) {
                     CLAY_TEXT(clay_str(thread_att_status(entry, frame)), thread_small_text(THEME_TEXT_DIM));
                 } else if (att->kind == ATTACH_KIND_VIDEO && !media_controls_is_running(state, att)) {
@@ -186,11 +187,10 @@ static void thread_attachment_view(const AppState *state, const Attachment *att,
                     .padding = {8, 8, 0, 0},
                     .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
                 },
-                .backgroundColor = save_hover ? THEME_BUTTON_HOVER : THEME_BUTTON_QUIET,
+                .backgroundColor = save_hover ? THEME_ROW_HOVER : (Clay_Color){0},
                 .cornerRadius = CLAY_CORNER_RADIUS(5),
             }) {
-                CLAY_TEXT(CLAY_STRING("Save"),
-                          thread_small_text(save_hover ? THEME_TEXT_ON_ACCENT : THEME_TEXT));
+                CLAY_TEXT(CLAY_STRING("Save"), thread_small_text(THEME_TEXT));
             }
         }
     }
@@ -207,17 +207,18 @@ static void thread_reply_reactions(const AppState *state, const ChatMessage *msg
             if (r == NULL) {
                 break;
             }
+            Clay_ElementId chip_id = CLAY_IDI(THREAD_PANEL_REACTION_ID, index * UI_HIT_REACTION_STRIDE + slot);
             Clay_Color idle = r->is_mine ? THEME_ROW_ACTIVE : THEME_INPUT_BG;
             StrSlice count_text = ui_frame_format(frame, "%u", (unsigned)r->count);
             CLAY({
-                .id = CLAY_IDI(THREAD_PANEL_REACTION_ID, index * UI_HIT_REACTION_STRIDE + slot),
+                .id = chip_id,
                 .layout = {
                     .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(24)},
                     .padding = {6, 6, 0, 0},
                     .childGap = 4,
                     .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
                 },
-                .backgroundColor = Clay_Hovered() ? THEME_BUTTON_QUIET : idle,
+                .backgroundColor = Clay_PointerOver(chip_id) ? THEME_ROW_HOVER : idle,
                 .cornerRadius = CLAY_CORNER_RADIUS(12),
             }) {
                 rich_view_glyph(state, str_from_cstr(r->name), 15.0f, frame);
@@ -260,18 +261,19 @@ static void thread_reply_row(const AppState *state, const MessageWindow *win, si
     const DirUser *user = dir_find_user(&state->dir, msg->author_id);
     bool is_self = msg->author_id == state->self_user_id;
     StrSlice author = (user != NULL) ? str_from_cstr(dir_user_label(user)) : mw_msg_author(win, msg);
+    Clay_ElementId row_id = CLAY_IDI("ThreadReplyRow", (uint32_t)index);
+    bool is_hovered = Clay_PointerOver(row_id);
     CLAY({
-        .id = CLAY_IDI("ThreadReplyRow", (uint32_t)index),
+        .id = row_id,
         .layout = {
             .sizing = {.width = CLAY_SIZING_GROW(0)},
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
             .padding = {THEME_PAD_S, THEME_PAD_S, 6, 6},
             .childGap = 3,
         },
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (Clay_Color){0},
+        .backgroundColor = is_hovered ? THEME_ROW_HOVER : (Clay_Color){0},
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
-        bool is_hovered = Clay_Hovered();
         CLAY({.layout = {.childGap = 6, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
             avatar_view(state, user, 18.0f, false, frame);
             rich_view_inline(state, author, FONT_ID_SMALL_BOLD,
@@ -348,9 +350,10 @@ static void thread_panel_autocomplete(const AppState *state, Arena *frame) {
             const EmojiMatch *match = &matches[i];
             StrSlice name = match->is_custom ? str_from_cstr(state->emotes.items[match->index].name)
                                              : str_from_cstr(emoji_at(match->index)->name);
-            bool highlighted = (i == selected) || Clay_Hovered();
+            Clay_ElementId sug_id = CLAY_IDI(INPUT_BAR_SUGGESTION_ID, (uint32_t)i);
+            bool highlighted = (i == selected) || Clay_PointerOver(sug_id);
             CLAY({
-                .id = CLAY_IDI(INPUT_BAR_SUGGESTION_ID, (uint32_t)i),
+                .id = sug_id,
                 .layout = {
                     .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
                     .padding = {8, 8, 0, 0},
@@ -410,7 +413,8 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
                 }));
                 CLAY_TEXT(clay_str(ch_title), thread_small_text(THEME_TEXT_DIM));
             }
-            icon_button(CLAY_ID(THREAD_PANEL_CLOSE_ID), UI_ICON_CLOSE, 26.0f, false, frame);
+            IconTool close_tool = {.icon = UI_ICON_CLOSE, .tooltip = str_from_cstr("Close")};
+            icon_tool(CLAY_ID(THREAD_PANEL_CLOSE_ID), &close_tool, frame);
         }
 
         CLAY({
@@ -575,15 +579,16 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
             }
 
             bool bc = th->broadcast_to_channel;
+            Clay_ElementId bc_id = CLAY_ID(THREAD_PANEL_BROADCAST_ID);
             CLAY({
-                .id = CLAY_ID(THREAD_PANEL_BROADCAST_ID),
+                .id = bc_id,
                 .layout = {
                     .sizing = {.width = CLAY_SIZING_FIT(0)},
                     .padding = {6, 6, 4, 4},
                     .childGap = 6,
                     .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
                 },
-                .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (Clay_Color){0},
+                .backgroundColor = Clay_PointerOver(bc_id) ? THEME_ROW_HOVER : (Clay_Color){0},
                 .cornerRadius = CLAY_CORNER_RADIUS(4),
             }) {
                 StrSlice box = bc ? str_from_cstr("[x]") : str_from_cstr("[ ]");
@@ -648,15 +653,16 @@ void threads_view_layout(const AppState *state, Arena *frame) {
                                                 (int)ch_name.len, ch_name.ptr, item->author,
                                                 (unsigned)item->reply_count,
                                                 item->reply_count == 1u ? "reply" : "replies");
+                Clay_ElementId item_id = CLAY_IDI(THREADS_VIEW_ITEM_ID, i);
                 CLAY({
-                    .id = CLAY_IDI(THREADS_VIEW_ITEM_ID, i),
+                    .id = item_id,
                     .layout = {
                         .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                         .layoutDirection = CLAY_TOP_TO_BOTTOM,
                         .padding = CLAY_PADDING_ALL(THEME_PAD_M),
                         .childGap = 4,
                     },
-                    .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_INPUT_BG,
+                    .backgroundColor = Clay_PointerOver(item_id) ? THEME_ROW_HOVER : THEME_INPUT_BG,
                     .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
                     .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
                 }) {

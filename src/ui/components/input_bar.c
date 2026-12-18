@@ -545,10 +545,11 @@ static void input_bar_edit_banner(const AppState *state) {
         CLAY_TEXT(CLAY_STRING("Editing message (Enter to save, Esc to cancel)"),
                   input_bar_small_text(THEME_TEXT));
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
+        Clay_ElementId cancel_id = CLAY_ID(INPUT_BAR_EDIT_CANCEL_ID);
         CLAY({
-            .id = CLAY_ID(INPUT_BAR_EDIT_CANCEL_ID),
+            .id = cancel_id,
             .layout = {.padding = {8, 8, 2, 2}},
-            .backgroundColor = Clay_Hovered() ? THEME_BUTTON_HOVER : THEME_BUTTON_QUIET,
+            .backgroundColor = Clay_PointerOver(cancel_id) ? THEME_ROW_HOVER : (Clay_Color){0},
             .cornerRadius = CLAY_CORNER_RADIUS(4),
         }) {
             CLAY_TEXT(CLAY_STRING("Cancel"), input_bar_small_text(THEME_TEXT));
@@ -560,9 +561,10 @@ static void input_bar_suggestion(const AppState *state, const EmojiMatch *match,
                                  bool is_selected, Arena *frame) {
     StrSlice name = match->is_custom ? str_from_cstr(state->emotes.items[match->index].name)
                                      : str_from_cstr(emoji_at(match->index)->name);
-    bool highlighted = is_selected || Clay_Hovered();
+    Clay_ElementId sug_id = CLAY_IDI(INPUT_BAR_SUGGESTION_ID, index);
+    bool highlighted = is_selected || Clay_PointerOver(sug_id);
     CLAY({
-        .id = CLAY_IDI(INPUT_BAR_SUGGESTION_ID, index),
+        .id = sug_id,
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)},
             .padding = {8, 8, 0, 0},

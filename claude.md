@@ -137,6 +137,7 @@ typedef struct { const uint8_t *ptr; size_t len; } ByteSlice;
   - Booleans: clear predicates (`is_connected`, `has_unread`, `should_quit`).
 - **Comments & `NOTES.md`:** Keep `.c`, `.h`, and `.m` files comment-free (outside `third_party/`). Document *why* (invariants, security assumptions, non-obvious behavior) in that folder's `NOTES.md`, anchored by filename and symbol name. Keep internal helpers `static` inside `.c` files.
 - **UI controls:** Prefer icons and text over buttons in the UI. Navigation and actions in panels (sidebars, lists, headers) are icon + label rows or bare icons; reserve filled buttons for dialog actions (Save, Cancel, Confirm).
+- **UI hover:** Hover should only highlight the current item. Always test hover against the element's own `Clay_ElementId` with `Clay_PointerOver(id)` (never `Clay_Hovered()` before `CLAY(...)` or inside a `CLAY({...})` declaration, where it checks the parent container or an unconfigured anonymous ID).
 
 ---
 

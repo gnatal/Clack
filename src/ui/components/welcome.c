@@ -153,10 +153,11 @@ static void welcome_fields(const AppState *state, Arena *frame) {
 }
 
 static void welcome_link(AuthMode mode, const char *label) {
-    CLAY({.id = CLAY_IDI(WELCOME_MODE_ID, (uint32_t)mode)}) {
+    Clay_ElementId link_id = CLAY_IDI(WELCOME_MODE_ID, (uint32_t)mode);
+    CLAY({.id = link_id}) {
         CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_SMALL,
-            .textColor = Clay_Hovered() ? THEME_LINK_HOVER : THEME_LINK,
+            .textColor = Clay_PointerOver(link_id) ? THEME_LINK_HOVER : THEME_LINK,
         }));
     }
 }
@@ -174,11 +175,12 @@ static void welcome_submit(const AppState *state) {
     Clay_Color idle = is_busy ? THEME_BUTTON_QUIET : THEME_BUTTON;
     Clay_Color hover = is_busy ? THEME_ROW_HOVER : THEME_BUTTON_HOVER;
     const char *label = is_busy ? "Cancel" : welcome_submit_label(state->auth_mode);
+    Clay_ElementId submit_id = CLAY_ID(MODAL_SUBMIT_ID);
     CLAY({
-        .id = CLAY_ID(MODAL_SUBMIT_ID),
+        .id = submit_id,
         .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(40)},
                    .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-        .backgroundColor = Clay_Hovered() ? hover : idle,
+        .backgroundColor = Clay_PointerOver(submit_id) ? hover : idle,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         CLAY_TEXT(clay_str(str_from_cstr(label)),

@@ -98,7 +98,7 @@ static void activity_add_button(void) {
                 .sizing = {CLAY_SIZING_FIXED(TILE_SIZE), CLAY_SIZING_FIXED(TILE_SIZE)},
                 .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
             },
-            .backgroundColor = is_hovered ? THEME_BUTTON_HOVER : THEME_ACTIVITY_BAR,
+            .backgroundColor = is_hovered ? THEME_ROW_HOVER : THEME_ACTIVITY_BAR,
             .cornerRadius = CLAY_CORNER_RADIUS(20),
             .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
         }) {

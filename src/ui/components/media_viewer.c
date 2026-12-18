@@ -74,11 +74,12 @@ static void media_viewer_text(StrSlice text, uint16_t font, Clay_Color color) {
 }
 
 static void media_viewer_save_button(void) {
+    Clay_ElementId save_id = CLAY_ID(VIEWER_SAVE_ID);
     CLAY({
-        .id = CLAY_ID(VIEWER_SAVE_ID),
+        .id = save_id,
         .layout = {.sizing = {.height = CLAY_SIZING_FIXED(32)}, .padding = {14, 14, 0, 0},
                    .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-        .backgroundColor = Clay_Hovered() ? THEME_ICON_BUTTON_HOVER : THEME_ICON_BUTTON,
+        .backgroundColor = Clay_PointerOver(save_id) ? THEME_ICON_BUTTON_HOVER : THEME_ICON_BUTTON,
         .cornerRadius = CLAY_CORNER_RADIUS(16),
     }) {
         media_viewer_text(str_from_cstr("Save"), FONT_ID_BOLD, THEME_TEXT);
@@ -119,8 +120,10 @@ static void media_viewer_stage(const AppState *state, Arena *frame) {
     media_viewer_fit(state, &pic, &w, &h);
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)},
                      .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}}) {
+        Clay_ElementId pic_id = CLAY_ID(VIEWER_PICTURE_ID);
+        bool is_hovered = Clay_PointerOver(pic_id);
         Clay_ElementDeclaration box = {
-            .id = CLAY_ID(VIEWER_PICTURE_ID),
+            .id = pic_id,
             .layout = {.sizing = {CLAY_SIZING_FIXED(w), CLAY_SIZING_FIXED(h)},
                        .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
         };
@@ -130,7 +133,6 @@ static void media_viewer_stage(const AppState *state, Arena *frame) {
             box.backgroundColor = THEME_INPUT_BG;
         }
         CLAY(box) {
-            bool is_hovered = Clay_Hovered();
             if (pic.texture == NULL) {
                 media_viewer_text(str_from_cstr("Loading..."), FONT_ID_SMALL, THEME_TEXT_DIM);
             } else if (media_viewer_is_video(state) && !media_controls_is_running(state, &state->viewer.attachment)) {

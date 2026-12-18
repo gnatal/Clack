@@ -24,18 +24,18 @@ static StrSlice prod_fmt_wall_time(int64_t ms, Arena *frame) {
 }
 
 static void prod_pill_btn(Clay_ElementId id, const char *label, bool is_primary) {
-    Clay_Color idle = is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET;
-    Clay_Color hover = is_primary ? THEME_BUTTON_HOVER : THEME_ROW_HOVER;
+    bool hovered = Clay_PointerOver(id);
+    Clay_Color fg = is_primary ? THEME_LINK : THEME_TEXT;
     CLAY({
         .id = id,
-        .layout = {.padding = {10, 10, 5, 5}},
-        .backgroundColor = Clay_Hovered() ? hover : idle,
+        .layout = {.padding = {8, 8, 4, 4}},
+        .backgroundColor = hovered ? THEME_ROW_HOVER : (Clay_Color){0},
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_SMALL_BOLD,
             .fontSize = FONT_SIZE_SMALL,
-            .textColor = is_primary ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
+            .textColor = fg,
             .wrapMode = CLAY_TEXT_WRAP_NONE,
         }));
     }
@@ -134,11 +134,12 @@ void ui_later_view_layout(const AppState *state, Arena *frame) {
                 bool active = (b->later_tab == st);
                 uint32_t cnt = bookmarks_count_by_status(&b->bookmarks, st);
                 StrSlice lbl = ui_frame_format(frame, "%s (%u)", labels[t], (unsigned)cnt);
+                Clay_ElementId tab_id = CLAY_IDI(PROD_LATER_TAB_ID, t);
                 CLAY({
-                    .id = CLAY_IDI(PROD_LATER_TAB_ID, t),
+                    .id = tab_id,
                     .layout = {.padding = {12, 12, 6, 6}},
                     .backgroundColor = active ? THEME_ROW_ACTIVE
-                                              : (Clay_Hovered() ? THEME_ROW_HOVER : THEME_INPUT_BG),
+                                              : (Clay_PointerOver(tab_id) ? THEME_ROW_HOVER : (Clay_Color){0}),
                     .cornerRadius = CLAY_CORNER_RADIUS(6),
                 }) {
                     CLAY_TEXT(clay_str(lbl), CLAY_TEXT_CONFIG({

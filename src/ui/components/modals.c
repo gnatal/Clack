@@ -157,12 +157,13 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
 }
 
 static void modals_button(const char *id, StrSlice label, bool is_primary) {
+    Clay_ElementId eid = Clay_GetElementId(clay_str(str_from_cstr(id)));
     Clay_Color idle = is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET;
     Clay_Color hover = is_primary ? THEME_BUTTON_HOVER : THEME_ROW_HOVER;
     CLAY({
-        .id = Clay_GetElementId(clay_str(str_from_cstr(id))),
+        .id = eid,
         .layout = {.padding = {THEME_PAD_L, THEME_PAD_L, 7, 7}},
-        .backgroundColor = Clay_Hovered() ? hover : idle,
+        .backgroundColor = Clay_PointerOver(eid) ? hover : idle,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
@@ -240,8 +241,9 @@ static void modals_remind_presets(void) {
             CLAY({
                 .id = eid,
                 .layout = {.padding = {10, 10, 6, 6}},
-                .backgroundColor = Clay_PointerOver(eid) ? THEME_ROW_HOVER : THEME_BUTTON_QUIET,
+                .backgroundColor = Clay_PointerOver(eid) ? THEME_ROW_HOVER : (Clay_Color){0},
                 .cornerRadius = CLAY_CORNER_RADIUS(6),
+                .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
             }) {
                 CLAY_TEXT(clay_str(str_from_cstr(PRESETS[i])), CLAY_TEXT_CONFIG({
                     .fontId = FONT_ID_SMALL_BOLD,
@@ -263,12 +265,13 @@ static void modals_device_section(const char *heading, const char *id_prefix,
         uint32_t shown = (count > 5u) ? 5u : count;
         for (uint32_t i = 0; i < shown; i++) {
             bool is_sel = items[i].id == selected_id;
+            Clay_ElementId eid = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id_prefix)), i);
             Clay_Color bg = is_sel ? THEME_ROW_ACTIVE : THEME_INPUT_BG;
             CLAY({
-                .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id_prefix)), i),
+                .id = eid,
                 .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                            .padding = {THEME_PAD_M, THEME_PAD_M, 6, 6}},
-                .backgroundColor = Clay_Hovered() && !is_sel ? THEME_ROW_HOVER : bg,
+                .backgroundColor = (Clay_PointerOver(eid) && !is_sel) ? THEME_ROW_HOVER : bg,
                 .cornerRadius = CLAY_CORNER_RADIUS(6),
             }) {
                 CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}},
@@ -294,12 +297,13 @@ static void modals_call_devices(const AppState *state) {
                           state->call.devices.speaker_count, sel_spk);
     modals_device_section("Camera", MODAL_CALL_CAMERA_ID, state->call.devices.cameras,
                           state->call.devices.camera_count, sel_cam);
-    Clay_Color relay_bg = state->call.relay_only_pref ? THEME_ROW_ACTIVE : THEME_BUTTON_QUIET;
+    Clay_ElementId relay_id = CLAY_ID(MODAL_CALL_RELAY_ID);
+    Clay_Color relay_bg = state->call.relay_only_pref ? THEME_ROW_ACTIVE : THEME_INPUT_BG;
     CLAY({
-        .id = CLAY_ID(MODAL_CALL_RELAY_ID),
+        .id = relay_id,
         .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                    .padding = {THEME_PAD_M, THEME_PAD_M, 8, 8}},
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : relay_bg,
+        .backgroundColor = Clay_PointerOver(relay_id) ? THEME_ROW_HOVER : relay_bg,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         const char *label = state->call.relay_only_pref
@@ -361,11 +365,12 @@ static void modals_search_hit(const AppState *state, uint32_t index, Arena *fram
     const AppSearchHit *hit = &state->search.hits[index];
     const DirChannel *channel = dir_find_channel(&state->dir, hit->channel_id);
     bool is_selected = index == state->search.selected;
+    Clay_ElementId hit_id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(MODAL_SEARCH_HIT_ID)), index);
     CLAY({
-        .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(MODAL_SEARCH_HIT_ID)), index),
+        .id = hit_id,
         .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
                    .padding = {THEME_PAD_M, THEME_PAD_M, 6, 6}},
-        .backgroundColor = (is_selected || Clay_Hovered()) ? THEME_ROW_HOVER : THEME_INPUT_BG,
+        .backgroundColor = (is_selected || Clay_PointerOver(hit_id)) ? THEME_ROW_HOVER : THEME_INPUT_BG,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
@@ -393,11 +398,12 @@ static void modals_quick_switcher_results(const AppState *state, Arena *frame) {
         for (uint32_t i = first; i < qs->count && i < first + MODALS_SEARCH_SHOWN; i++) {
             const QsItem *it = &qs->items[i];
             bool is_selected = (i == qs->selected);
+            Clay_ElementId hit_id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(MODAL_SEARCH_HIT_ID)), i);
             CLAY({
-                .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(MODAL_SEARCH_HIT_ID)), i),
+                .id = hit_id,
                 .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
                            .padding = {THEME_PAD_M, THEME_PAD_M, 6, 6}},
-                .backgroundColor = (is_selected || Clay_Hovered()) ? THEME_ROW_HOVER : THEME_INPUT_BG,
+                .backgroundColor = (is_selected || Clay_PointerOver(hit_id)) ? THEME_ROW_HOVER : THEME_INPUT_BG,
                 .cornerRadius = CLAY_CORNER_RADIUS(6),
             }) {
                 modals_list_row_text(ui_frame_format(frame, "%s", it->label), FONT_ID_SMALL_BOLD, THEME_TEXT);
@@ -472,10 +478,11 @@ static void modals_member_row(const AppState *state, uint64_t user_id, uint32_t 
             modals_list_row_text(label, FONT_ID_SMALL, THEME_TEXT);
         }
         if (!is_self) {
+            Clay_ElementId rm_id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(MODAL_MEMBER_REMOVE_ID)), position);
             CLAY({
-                .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(MODAL_MEMBER_REMOVE_ID)), position),
+                .id = rm_id,
                 .layout = {.padding = {THEME_PAD_S, THEME_PAD_S, 3, 3}},
-                .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_BUTTON_QUIET,
+                .backgroundColor = Clay_PointerOver(rm_id) ? THEME_ROW_HOVER : (Clay_Color){0},
                 .cornerRadius = CLAY_CORNER_RADIUS(5),
             }) {
                 modals_list_row_text(str_from_cstr("Remove"), FONT_ID_SMALL_BOLD, THEME_TEXT);
@@ -537,7 +544,8 @@ static void modals_header(StrSlice title, Arena *frame) {
                 .wrapMode = CLAY_TEXT_WRAP_WORDS,
             }));
         }
-        icon_button(CLAY_ID(MODAL_CLOSE_ID), UI_ICON_CLOSE, 26.0f, false, frame);
+        IconTool close_tool = {.icon = UI_ICON_CLOSE, .tooltip = str_from_cstr("Close")};
+        icon_tool(CLAY_ID(MODAL_CLOSE_ID), &close_tool, frame);
     }
 }
 

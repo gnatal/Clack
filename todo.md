@@ -13,7 +13,7 @@ Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy 
   - `src/ui/app_input.c` (~59 KB) — separate keyboard shortcut dispatch, mouse hit-testing, and text-input editing.
   - `src/ui/components/chat_feed.c` (~58 KB) — separate message row layout, attachment rendering, and reaction/hover toolbars.
   - `src/ui/components/settings_modal.c` (~40 KB) — split per-tab renderers (Appearance, Account, Notifications, Audio/Video, About & Language).
-- [ ] **Enforce UI control conventions** across all panels (`claude.md` rule): audit sidebars, headers, lists, and settings panes so navigation/actions use icon + label rows or bare icons, reserving filled buttons strictly for dialog actions (Save, Cancel, Confirm).
+- [x] **Enforce UI control conventions** across all panels (`claude.md` rule): audited sidebars, headers, lists, and settings panes so navigation/actions use icon + label rows or bare icons, reserving filled buttons strictly for dialog actions (Save, Cancel, Confirm), and enforced exact per-item hover (`Clay_PointerOver(id)` instead of `Clay_Hovered()`) across all UI components.
 - [ ] **Wire or prune dormant modules:**
   - Wire `src/media/pdf.c` into the attachment viewer for inline PDF previews (currently fuzz-tested only).
   - Wire `src/net/caldav.c` into Settings → Calendar (see `add-ons.md`).

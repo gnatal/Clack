@@ -289,20 +289,21 @@ static bool chat_feed_is_playing(const AppState *state, const Attachment *att) {
 }
 
 static void chat_feed_button(Clay_ElementId id, StrSlice label, bool is_primary) {
-    CLAY({.id = id}) {
-        bool hovered = Clay_Hovered();
-        CLAY({
-            .layout = {
-                .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
-                .padding = {10, 10, 0, 0},
-                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
-            },
-            .backgroundColor = hovered ? THEME_BUTTON_HOVER : (is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET),
-            .cornerRadius = CLAY_CORNER_RADIUS(6),
-        }) {
-            CLAY_TEXT(clay_str(label),
-                      chat_feed_small_text((hovered || is_primary) ? THEME_TEXT_ON_ACCENT : THEME_TEXT));
-        }
+    bool hovered = Clay_PointerOver(id);
+    Clay_Color idle = is_primary ? THEME_BUTTON : (Clay_Color){0};
+    Clay_Color hover = is_primary ? THEME_BUTTON_HOVER : THEME_ROW_HOVER;
+    CLAY({
+        .id = id,
+        .layout = {
+            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
+            .padding = {8, 8, 0, 0},
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = hovered ? hover : idle,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        CLAY_TEXT(clay_str(label),
+                  chat_feed_small_text(is_primary ? THEME_TEXT_ON_ACCENT : THEME_TEXT));
     }
 }
 
@@ -315,8 +316,10 @@ static void chat_feed_att_box(const AppState *state, const ChatMessage *msg, uin
     if (is_playing && state->playback.texture != NULL) {
         texture = state->playback.texture;
     }
+    Clay_ElementId box_id = CLAY_IDI(CHAT_FEED_MEDIA_BOX_ID, index);
+    bool is_hovered = Clay_PointerOver(box_id);
     Clay_ElementDeclaration box = {
-        .id = CLAY_IDI(CHAT_FEED_MEDIA_BOX_ID, index),
+        .id = box_id,
         .layout = {
             .sizing = {CLAY_SIZING_FIXED(g->box_w), CLAY_SIZING_FIXED(g->box_h)},
             .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
@@ -329,7 +332,6 @@ static void chat_feed_att_box(const AppState *state, const ChatMessage *msg, uin
         box.backgroundColor = THEME_INPUT_BG;
     }
     CLAY(box) {
-        bool is_hovered = Clay_Hovered();
         if (texture == NULL) {
             CLAY_TEXT(clay_str(chat_feed_att_status(entry, frame)), chat_feed_small_text(THEME_TEXT_DIM));
         } else if (att->kind == ATTACH_KIND_VIDEO && !media_controls_is_running(state, att)) {
@@ -402,16 +404,17 @@ static float chat_feed_chip_width(StrSlice count_text) {
 
 static void chat_feed_chip(const AppState *state, const MsgReaction *r, uint32_t id_index, StrSlice count_text,
                            Arena *frame) {
+    Clay_ElementId chip_id = CLAY_IDI(CHAT_FEED_REACTION_ID, id_index);
     Clay_Color idle = r->is_mine ? THEME_ROW_ACTIVE : THEME_INPUT_BG;
     CLAY({
-        .id = CLAY_IDI(CHAT_FEED_REACTION_ID, id_index),
+        .id = chip_id,
         .layout = {
             .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(CHIP_H)},
             .padding = {(uint16_t)CHIP_PAD_X, (uint16_t)CHIP_PAD_X, 0, 0},
             .childGap = (uint16_t)CHIP_INNER_GAP,
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = Clay_Hovered() ? THEME_BUTTON_QUIET : idle,
+        .backgroundColor = Clay_PointerOver(chip_id) ? THEME_ROW_HOVER : idle,
         .cornerRadius = CLAY_CORNER_RADIUS(CHIP_H / 2.0f),
     }) {
         rich_view_glyph(state, str_from_cstr(r->name), CHIP_GLYPH, frame);
@@ -446,55 +449,52 @@ static void chat_feed_reactions(const AppState *state, const ChatMessage *msg, u
 }
 
 static void chat_feed_action_btn(Clay_ElementId id, const char *label, bool is_danger) {
-    CLAY({.id = id}) {
-        bool hovered = Clay_Hovered();
-        CLAY({
-            .layout = {
-                .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
-                .padding = {8, 8, 0, 0},
-                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
-            },
-            .backgroundColor = hovered ? (is_danger ? THEME_STATUS_ERROR : THEME_BUTTON_HOVER) : THEME_MODAL,
-            .cornerRadius = CLAY_CORNER_RADIUS(5),
-        }) {
-            CLAY_TEXT(clay_str(str_from_cstr(label)),
-                      chat_feed_small_text(hovered ? THEME_TEXT_ON_ACCENT : THEME_TEXT));
-        }
+    bool hovered = Clay_PointerOver(id);
+    Clay_Color fg = is_danger ? (hovered ? THEME_TEXT_ON_ACCENT : THEME_STATUS_ERROR) : THEME_TEXT;
+    CLAY({
+        .id = id,
+        .layout = {
+            .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
+            .padding = {8, 8, 0, 0},
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = hovered ? (is_danger ? THEME_STATUS_ERROR : THEME_ROW_HOVER) : (Clay_Color){0},
+        .cornerRadius = CLAY_CORNER_RADIUS(5),
+    }) {
+        CLAY_TEXT(clay_str(str_from_cstr(label)), chat_feed_small_text(fg));
     }
 }
 
 static void chat_feed_icon_btn(Clay_ElementId id, UiIconKind kind, Arena *frame) {
-    CLAY({.id = id}) {
-        bool hovered = Clay_Hovered();
-        CLAY({
-            .layout = {
-                .sizing = {CLAY_SIZING_FIXED(ATT_BUTTON_H), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
-                .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
-            },
-            .backgroundColor = hovered ? THEME_BUTTON_QUIET : THEME_MODAL,
-            .cornerRadius = CLAY_CORNER_RADIUS(5),
-        }) {
-            icon_view(kind, ATT_BUTTON_H * 0.62f, hovered ? THEME_TEXT : THEME_TEXT_DIM, frame);
-        }
+    bool hovered = Clay_PointerOver(id);
+    CLAY({
+        .id = id,
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(ATT_BUTTON_H), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
+            .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = hovered ? THEME_ROW_HOVER : THEME_MODAL,
+        .cornerRadius = CLAY_CORNER_RADIUS(5),
+    }) {
+        icon_view(kind, ATT_BUTTON_H * 0.62f, hovered ? THEME_TEXT : THEME_TEXT_DIM, frame);
     }
 }
 
 static void chat_feed_menu_item(Clay_ElementId id, const char *label, bool is_danger) {
-    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
-        bool hovered = Clay_Hovered();
-        Clay_Color idle_text = is_danger ? THEME_STATUS_ERROR : THEME_TEXT;
-        CLAY({
-            .layout = {
-                .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
-                .padding = {10, 10, 0, 0},
-                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
-            },
-            .backgroundColor = hovered ? (is_danger ? THEME_STATUS_ERROR : THEME_BUTTON_HOVER) : THEME_MODAL,
-            .cornerRadius = CLAY_CORNER_RADIUS(5),
-        }) {
-            CLAY_TEXT(clay_str(str_from_cstr(label)),
-                      chat_feed_small_text(hovered ? THEME_TEXT_ON_ACCENT : idle_text));
-        }
+    bool hovered = Clay_PointerOver(id);
+    Clay_Color idle_text = is_danger ? THEME_STATUS_ERROR : THEME_TEXT;
+    CLAY({
+        .id = id,
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(ATT_BUTTON_H)},
+            .padding = {10, 10, 0, 0},
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .backgroundColor = hovered ? (is_danger ? THEME_STATUS_ERROR : THEME_ROW_HOVER) : THEME_MODAL,
+        .cornerRadius = CLAY_CORNER_RADIUS(5),
+    }) {
+        CLAY_TEXT(clay_str(str_from_cstr(label)),
+                  chat_feed_small_text((hovered && is_danger) ? THEME_TEXT_ON_ACCENT : idle_text));
     }
 }
 
@@ -768,21 +768,22 @@ static void chat_feed_thread_bar(uint32_t index, uint32_t reply_count, Arena *fr
     }
     StrSlice label = ui_frame_format(frame, "%u %s  |  View thread",
                                      (unsigned)reply_count, reply_count == 1u ? "reply" : "replies");
+    Clay_ElementId bar_id = CLAY_IDI(CHAT_FEED_THREAD_BAR_ID, index);
+    bool bar_hover = Clay_PointerOver(bar_id);
     CLAY({
-        .id = CLAY_IDI(CHAT_FEED_THREAD_BAR_ID, index),
+        .id = bar_id,
         .layout = {
             .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(24)},
             .padding = {8, 8, 0, 0},
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_ACTIVE : THEME_INPUT_BG,
+        .backgroundColor = bar_hover ? THEME_ROW_HOVER : (Clay_Color){0},
         .cornerRadius = CLAY_CORNER_RADIUS(6),
-        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
         CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_SMALL_BOLD,
             .fontSize = FONT_SIZE_SMALL,
-            .textColor = Clay_Hovered() ? THEME_ROW_ACTIVE_TEXT : THEME_LINK,
+            .textColor = bar_hover ? THEME_LINK_HOVER : THEME_LINK,
             .wrapMode = CLAY_TEXT_WRAP_NONE,
         }));
     }
@@ -812,18 +813,19 @@ static void chat_feed_message_row(const AppState *state, size_t index, float wid
     uint16_t top_pad = has_header ? (is_compact ? 4 : 8) : (is_compact ? 0 : 1);
     uint16_t bot_pad = is_compact ? 1 : 2;
     uint16_t gap = is_compact ? 1 : (uint16_t)FEED_ROW_GAP;
+    Clay_ElementId row_id = CLAY_IDI(CHAT_FEED_ROW_ID, (uint32_t)index);
+    bool is_hovered = Clay_PointerOver(row_id);
     CLAY({
-        .id = CLAY_IDI(CHAT_FEED_ROW_ID, (uint32_t)index),
+        .id = row_id,
         .layout = {
             .sizing = {.width = CLAY_SIZING_GROW(0)},
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
             .padding = {THEME_PAD_M, THEME_PAD_M, top_pad, bot_pad},
             .childGap = gap,
         },
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (Clay_Color){0},
+        .backgroundColor = is_hovered ? THEME_ROW_HOVER : (Clay_Color){0},
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
-        bool is_hovered = Clay_Hovered();
         if (index == marks->divider) {
             chat_feed_unread_divider();
         }
@@ -972,12 +974,13 @@ static FeedMarks chat_feed_marks(const AppState *state, const float *heights, fl
 }
 
 static void chat_feed_jump_pill(void) {
+    Clay_ElementId id = CLAY_ID(CHAT_FEED_JUMP_UNREAD_ID);
     CLAY({
-        .id = CLAY_ID(CHAT_FEED_JUMP_UNREAD_ID),
+        .id = id,
         .layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(26)},
                    .padding = {12, 12, 0, 0},
                    .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-        .backgroundColor = Clay_Hovered() ? THEME_BUTTON_HOVER : THEME_STATUS_ERROR,
+        .backgroundColor = Clay_PointerOver(id) ? THEME_BUTTON_HOVER : THEME_STATUS_ERROR,
         .cornerRadius = CLAY_CORNER_RADIUS(13),
         .floating = {
             .attachTo = CLAY_ATTACH_TO_PARENT,

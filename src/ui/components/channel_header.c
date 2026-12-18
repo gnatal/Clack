@@ -22,19 +22,21 @@ static void channel_header_small(StrSlice text) {
     }));
 }
 
-static void channel_header_button(const char *id, const char *label, bool is_primary) {
-    Clay_Color idle = is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET;
-    Clay_Color hover = is_primary ? THEME_BUTTON_HOVER : THEME_ROW_HOVER;
+static void channel_header_action(const char *id, UiIconKind icon, const char *label, Arena *frame) {
+    Clay_ElementId eid = Clay_GetElementId(clay_str(str_from_cstr(id)));
+    bool hovered = Clay_PointerOver(eid);
     CLAY({
-        .id = Clay_GetElementId(clay_str(str_from_cstr(id))),
-        .layout = {.padding = {8, 8, 5, 5}},
-        .backgroundColor = Clay_Hovered() ? hover : idle,
+        .id = eid,
+        .layout = {.padding = {8, 8, 5, 5}, .childGap = 6,
+                   .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+        .backgroundColor = hovered ? THEME_ROW_HOVER : (Clay_Color){0},
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
+        icon_view(icon, 14.0f, THEME_TEXT, frame);
         CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_SMALL_BOLD,
             .fontSize = FONT_SIZE_SMALL,
-            .textColor = is_primary ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
+            .textColor = THEME_TEXT,
             .wrapMode = CLAY_TEXT_WRAP_NONE,
         }));
     }
@@ -248,6 +250,6 @@ void channel_header_e2ee_banner_layout(const AppState *state, Arena *frame) {
                 .textColor = THEME_TEXT,
             }));
         }
-        channel_header_button(CHANNEL_HEADER_TRUST_KEY_ID, "Accept New Key", true);
+        channel_header_action(CHANNEL_HEADER_TRUST_KEY_ID, UI_ICON_SHIELD, "Accept New Key", frame);
     }
 }

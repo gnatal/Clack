@@ -160,17 +160,16 @@ Extracted code comments for `src/ui/components/`, anchored by file and nearby sy
 - `static void chat_feed_header(const AppState *state, const ChatMessage *msg, Arena *frame) {` — Avatar, display name (or @name), the @name when they differ, and the time. Looked up at draw time, so a renamed user's past messages update too.
 - `static Clay_TextElementConfig *chat_feed_small_text(Clay_Color color) {` — Attachments
 - `static StrSlice chat_feed_att_status(const MediaEntry *entry, Arena *frame) {` — What to show while a picture is not displayable; empty when READY.
-- `bool hovered = Clay_Hovered();` — Inside the wrapper: this button, not its parent.
+- `bool hovered = Clay_PointerOver(id);` — Tested against the element's own id so hover only highlights this control, never its parent or siblings.
 - `media_controls_play_disc(52.0f, is_hovered, frame);` — Click anywhere on it plays.
 - `static void chat_feed_att_player(const AppState *state, const ChatMessage *msg, uint32_t inde...` — Play/pause, a progress bar that seeks when clicked, and the time.
 - `static void chat_feed_att_file_info(const Attachment *att, Arena *frame) {` — Name and size of a picture or plain file.
 - `static float chat_feed_chip_width(StrSlice count_text) {` — Reactions
 - `float count_w = 8.0f * (float)count_text.len;` — Digits of the small font, generously.
 - `static void chat_feed_reactions(const AppState *state, const ChatMessage *msg, uint32_t index...` — Chips wrap onto as many lines as the row needs (Clay rows never wrap).
-- `bool hovered = Clay_Hovered();` — Inside the wrapper: this button, not its parent.
+- `bool hovered = Clay_PointerOver(id);` — Tested against the element's own id so hover only highlights this control, never its parent or siblings.
 - `static void chat_feed_icon_btn(Clay_ElementId id, UiIconKind kind, Arena *frame) {` — A square hover-bar button holding an icon (Slack-style quick action).
-- `static void chat_feed_menu_item(Clay_ElementId id, const char *label, bool is_danger) {` — A full-width row of the overflow dropdown: left-aligned label, hover tint.
-- `CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {` — Clay_Hovered() reports on the currently open element, so it must be asked inside this item's own wrapper, not before it (that would be the whole menu, lighting every row at once).
+- `static void chat_feed_menu_item(Clay_ElementId id, const char *label, bool is_danger) {` — A full-width row of the overflow dropdown: left-aligned label, hover tint using `Clay_PointerOver(id)` so only the hovered row lights up.
 - `static void chat_feed_more_menu(uint32_t index, bool is_own, bool is_pinned, bool is_saved) {` — Everything that is not one of the four quick actions lives here.
 - `chat_feed_menu_item(CLAY_IDI(CHAT_FEED_REPORT_ID, index), "Report message", true);` — Part 21.
 - `static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_reply, bool is_pi...` — Shown over the row's top-right corner while hovered. Floats so row height never changes on hover. Four icon quick actions (React, Thread, Forward, vertical dots); the rest open in a dropdown under the bar.

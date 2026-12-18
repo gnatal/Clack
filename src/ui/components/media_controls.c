@@ -27,12 +27,12 @@ static StrSlice media_controls_clock(Arena *frame, uint32_t position_ms, uint32_
 }
 
 static void media_controls_track(Clay_ElementId id, float fraction, bool is_active) {
+    bool is_hovered = Clay_PointerOver(id);
     CLAY({
         .id = id,
         .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(24)},
                    .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
     }) {
-        bool is_hovered = Clay_Hovered();
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(MEDIA_TRACK_H)}},
               .backgroundColor = THEME_DIVIDER, .cornerRadius = CLAY_CORNER_RADIUS(MEDIA_TRACK_H / 2.0f)}) {
             CLAY({.layout = {.sizing = {CLAY_SIZING_PERCENT(fraction), CLAY_SIZING_GROW(0)}},

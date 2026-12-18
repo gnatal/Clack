@@ -48,13 +48,14 @@ void side_panel_header(StrSlice title, Clay_Color dot, StrSlice subtitle) {
 }
 
 void side_panel_plus_button(const char *button_id) {
+    Clay_ElementId id = Clay_GetElementId(clay_str(str_from_cstr(button_id)));
     CLAY({
-        .id = Clay_GetElementId(clay_str(str_from_cstr(button_id))),
+        .id = id,
         .layout = {
             .sizing = {CLAY_SIZING_FIXED(22), CLAY_SIZING_FIXED(22)},
             .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = Clay_Hovered() ? THEME_BUTTON_QUIET : THEME_SIDEBAR,
+        .backgroundColor = Clay_PointerOver(id) ? THEME_ROW_HOVER : (Clay_Color){0},
         .cornerRadius = CLAY_CORNER_RADIUS(4),
     }) {
         CLAY_TEXT(CLAY_STRING("+"), CLAY_TEXT_CONFIG({

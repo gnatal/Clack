@@ -29,7 +29,7 @@ static void cv_button_sized(ChannelAction action, uint32_t param, StrSlice label
                             bool is_grow) {
     Clay_ElementId id = CLAY_IDI(CHANNEL_ACTION_ID, channel_action_index(action, param));
     bool is_hover = Clay_PointerOver(id);
-    Clay_Color bg = is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET;
+    Clay_Color bg = is_primary ? THEME_BUTTON : (Clay_Color){0};
     if (is_selected) {
         bg = THEME_ROW_ACTIVE;
     } else if (is_hover) {
@@ -39,10 +39,9 @@ static void cv_button_sized(ChannelAction action, uint32_t param, StrSlice label
     CLAY({
         .id = id,
         .layout = {.sizing = {.width = is_grow ? CLAY_SIZING_GROW(0) : CLAY_SIZING_FIT(0)},
-                   .padding = {10, 10, 6, 6}},
+                   .padding = {8, 8, 5, 5}},
         .backgroundColor = bg,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
-        .border = {.color = is_selected ? THEME_FOCUS_BORDER : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
         CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_SMALL_BOLD,
@@ -108,7 +107,7 @@ static void cv_browser_row(const AppState *state, uint32_t index, Arena *frame) 
                                      entry->topic),
                      THEME_TEXT_DIM);
         }
-        cv_button(CH_ACT_BROWSE_JOIN, index, entry->is_member ? "Open" : "Join", !entry->is_member);
+        cv_button(CH_ACT_BROWSE_JOIN, index, entry->is_member ? "Open" : "Join", false);
     }
 }
 
@@ -391,8 +390,10 @@ static void cv_docs(const AppState *state, Arena *frame) {
     const AppDocState *docs = &state->chan->docs;
     if (!app_active_is_archived(state)) {
         CV_ROW {
-            cv_button(CH_ACT_NEW_CANVAS, 0, "New canvas", true);
-            cv_button(CH_ACT_NEW_LIST, 0, "New list", true);
+            IconTool new_canvas = {.icon = UI_ICON_PLUS, .text = str_from_cstr("New canvas")};
+            cv_header_tool(CH_ACT_NEW_CANVAS, &new_canvas, frame);
+            IconTool new_list = {.icon = UI_ICON_PLUS, .text = str_from_cstr("New list")};
+            cv_header_tool(CH_ACT_NEW_LIST, &new_list, frame);
         }
     }
     if (!docs->is_synced) {

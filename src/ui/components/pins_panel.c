@@ -28,19 +28,22 @@ static StrSlice pins_format_time(Arena *frame, int64_t ts_ms) {
     return str_make(buf, strftime(buf, 32, "%b %d, %H:%M", &local));
 }
 
-static void pins_button(Clay_ElementId id, const char *label, bool is_danger) {
-    bool hovered = Clay_Hovered();
-    Clay_Color hover = is_danger ? THEME_STATUS_ERROR : THEME_BUTTON_HOVER;
+static void pins_action(Clay_ElementId id, UiIconKind icon, const char *label, bool is_danger, Arena *frame) {
+    bool hovered = Clay_PointerOver(id);
+    Clay_Color fg = is_danger ? (hovered ? THEME_TEXT_ON_ACCENT : THEME_STATUS_ERROR) : THEME_TEXT;
+    Clay_Color bg = hovered ? (is_danger ? THEME_STATUS_ERROR : THEME_ROW_HOVER) : (Clay_Color){0};
     CLAY({
         .id = id,
-        .layout = {.padding = {8, 8, 3, 3}},
-        .backgroundColor = hovered ? hover : THEME_BUTTON_QUIET,
+        .layout = {.padding = {6, 6, 3, 3}, .childGap = 4,
+                   .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+        .backgroundColor = bg,
         .cornerRadius = CLAY_CORNER_RADIUS(5),
     }) {
+        icon_view(icon, 13.0f, fg, frame);
         CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_SMALL_BOLD,
             .fontSize = FONT_SIZE_SMALL,
-            .textColor = hovered ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
+            .textColor = fg,
             .wrapMode = CLAY_TEXT_WRAP_NONE,
         }));
     }
@@ -74,8 +77,8 @@ static void pins_row(const AppPinRow *row, uint32_t index, Arena *frame) {
             .wrapMode = CLAY_TEXT_WRAP_WORDS,
         }));
         CLAY({.layout = {.childGap = 6}}) {
-            pins_button(CLAY_IDI(PINS_PANEL_JUMP_ID, index), "Jump", false);
-            pins_button(CLAY_IDI(PINS_PANEL_UNPIN_ID, index), "Unpin", true);
+            pins_action(CLAY_IDI(PINS_PANEL_JUMP_ID, index), UI_ICON_FORWARD, "Jump", false, frame);
+            pins_action(CLAY_IDI(PINS_PANEL_UNPIN_ID, index), UI_ICON_PIN, "Unpin", true, frame);
         }
     }
 }
@@ -101,7 +104,8 @@ static void pins_header(const AppState *state, Arena *frame) {
             CLAY_TEXT(clay_str(ui_frame_format(frame, "%u of %u", (unsigned)count, (unsigned)PINS_MAX_PER_CHANNEL)),
                       pins_small_text(THEME_TEXT_DIM));
         }
-        icon_button(CLAY_ID(PINS_PANEL_CLOSE_ID), UI_ICON_CLOSE, 26.0f, false, frame);
+        IconTool close_tool = {.icon = UI_ICON_CLOSE, .tooltip = str_from_cstr("Close")};
+        icon_tool(CLAY_ID(PINS_PANEL_CLOSE_ID), &close_tool, frame);
     }
 }
 

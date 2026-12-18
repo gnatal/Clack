@@ -54,11 +54,12 @@ static void settings_heading(const char *text) {
 }
 
 static void settings_button(const char *id, StrSlice label, bool is_primary) {
-    bool hovered = Clay_Hovered();
+    Clay_ElementId eid = Clay_GetElementId(clay_str(str_from_cstr(id)));
+    bool hovered = Clay_PointerOver(eid);
     Clay_Color idle = is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET;
     Clay_Color hover = is_primary ? THEME_BUTTON_HOVER : THEME_ROW_HOVER;
     CLAY({
-        .id = Clay_GetElementId(clay_str(str_from_cstr(id))),
+        .id = eid,
         .layout = {.padding = {THEME_PAD_M, THEME_PAD_M, 7, 7}},
         .backgroundColor = hovered ? hover : idle,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
@@ -67,6 +68,48 @@ static void settings_button(const char *id, StrSlice label, bool is_primary) {
             .fontId = FONT_ID_SMALL_BOLD,
             .fontSize = FONT_SIZE_SMALL,
             .textColor = is_primary ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
+    }
+}
+
+static void settings_action_id(Clay_ElementId eid, UiIconKind icon, StrSlice label, Arena *frame) {
+    bool hovered = Clay_PointerOver(eid);
+    Clay_Color fg = hovered ? THEME_TEXT : THEME_TEXT_DIM;
+    CLAY({
+        .id = eid,
+        .layout = {.padding = {8, 8, 6, 6}, .childGap = 6,
+                   .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+        .backgroundColor = hovered ? THEME_ROW_HOVER : (Clay_Color){0},
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        icon_view(icon, 14.0f, fg, frame);
+        CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
+    }
+}
+
+static void settings_action(const char *id, UiIconKind icon, StrSlice label, Arena *frame) {
+    settings_action_id(Clay_GetElementId(clay_str(str_from_cstr(id))), icon, label, frame);
+}
+
+static void settings_text_action(const char *id, StrSlice label) {
+    Clay_ElementId eid = Clay_GetElementId(clay_str(str_from_cstr(id)));
+    bool hovered = Clay_PointerOver(eid);
+    CLAY({
+        .id = eid,
+        .layout = {.padding = {8, 8, 5, 5}},
+        .backgroundColor = hovered ? THEME_ROW_HOVER : (Clay_Color){0},
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT,
             .wrapMode = CLAY_TEXT_WRAP_NONE,
         }));
     }
@@ -83,12 +126,13 @@ static void settings_swatch_dot(Clay_Color c) {
 
 static void settings_theme_card(const char *id_prefix, uint32_t index, const UiTheme *theme,
                                 bool is_active) {
-    bool hovered = Clay_Hovered();
+    Clay_ElementId eid = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id_prefix)), index);
+    bool hovered = Clay_PointerOver(eid);
     Clay_Color bg = is_active ? THEME_ROW_ACTIVE : (hovered ? THEME_ROW_HOVER : THEME_INPUT_BG);
     Clay_Color fg = is_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT;
     Clay_Color dim = is_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT_DIM;
     CLAY({
-        .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id_prefix)), index),
+        .id = eid,
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
             .padding = {10, 10, 8, 8},
@@ -170,7 +214,7 @@ static void settings_syntax_preview(void) {
     }
 }
 
-static void settings_tab_appearance(const AppState *state) {
+static void settings_tab_appearance(const AppState *state, Arena *frame) {
     const UiTheme *active = ui_theme_active();
     settings_heading("VS Code Color Themes");
     settings_small(str_from_cstr("Pick a built-in VS Code preset or import any VS Code "
@@ -226,7 +270,8 @@ static void settings_tab_appearance(const AppState *state) {
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                      .childGap = 8,
                      .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-        settings_button(SETTINGS_THEME_IMPORT_ID, str_from_cstr("Import VS Code Theme (.json)..."), true);
+        settings_action(SETTINGS_THEME_IMPORT_ID, UI_ICON_PLUS,
+                        str_from_cstr("Import VS Code Theme (.json)..."), frame);
     }
     if (state->theme_import_error[0] != '\0') {
         settings_small(str_from_cstr(state->theme_import_error), THEME_STATUS_ERROR);
@@ -235,12 +280,13 @@ static void settings_tab_appearance(const AppState *state) {
 
 static void settings_choice_button(const char *id_prefix, uint32_t index, const char *label,
                                    bool is_selected) {
-    bool hovered = Clay_Hovered();
-    Clay_Color bg = is_selected ? THEME_ROW_ACTIVE : (hovered ? THEME_ROW_HOVER : THEME_BUTTON_QUIET);
+    Clay_ElementId eid = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id_prefix)), index);
+    bool hovered = Clay_PointerOver(eid);
+    Clay_Color bg = is_selected ? THEME_ROW_ACTIVE : (hovered ? THEME_ROW_HOVER : (Clay_Color){0});
     Clay_Color fg = is_selected ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT;
     CLAY({
-        .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id_prefix)), index),
-        .layout = {.padding = {12, 12, 7, 7}},
+        .id = eid,
+        .layout = {.padding = {10, 10, 6, 6}},
         .backgroundColor = bg,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
         .border = {.color = is_selected ? THEME_FOCUS_BORDER : THEME_DIVIDER,
@@ -257,13 +303,15 @@ static void settings_choice_button(const char *id_prefix, uint32_t index, const 
 
 static void settings_read_receipts_toggle(const AppState *state) {
     bool is_on = state->prefs.read_receipts;
+    Clay_ElementId eid = CLAY_ID(SETTINGS_READ_RECEIPTS_ID);
+    bool hovered = Clay_PointerOver(eid);
     CLAY({
-        .id = CLAY_ID(SETTINGS_READ_RECEIPTS_ID),
+        .id = eid,
         .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                    .padding = {12, 12, 10, 10},
                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
                    .childGap = 3},
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (is_on ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
+        .backgroundColor = hovered ? THEME_ROW_HOVER : (is_on ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
         .cornerRadius = CLAY_CORNER_RADIUS(6),
         .border = {.color = is_on ? THEME_FOCUS_BORDER : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
@@ -299,7 +347,7 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
             .textColor = THEME_TEXT,
         }));
         CLAY({.layout = {.childGap = 8, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-            settings_button(SETTINGS_ZOOM_OUT_ID, str_from_cstr(" - "), false);
+            settings_text_action(SETTINGS_ZOOM_OUT_ID, str_from_cstr(" - "));
             CLAY_TEXT(clay_str(ui_frame_format(frame, "%u%%", (unsigned)state->prefs.zoom_pct)),
                       CLAY_TEXT_CONFIG({
                           .fontId = FONT_ID_BOLD,
@@ -307,8 +355,8 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
                           .textColor = THEME_TEXT,
                           .wrapMode = CLAY_TEXT_WRAP_NONE,
                       }));
-            settings_button(SETTINGS_ZOOM_IN_ID, str_from_cstr(" + "), false);
-            settings_button(SETTINGS_ZOOM_RESET_ID, str_from_cstr("Reset 100%"), false);
+            settings_text_action(SETTINGS_ZOOM_IN_ID, str_from_cstr(" + "));
+            settings_text_action(SETTINGS_ZOOM_RESET_ID, str_from_cstr("Reset 100%"));
         }
     }
 
@@ -333,12 +381,13 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
     }
 
     bool rm = state->prefs.reduced_motion;
+    Clay_ElementId rm_id = CLAY_ID(SETTINGS_REDUCED_MOTION_ID);
     CLAY({
-        .id = CLAY_ID(SETTINGS_REDUCED_MOTION_ID),
+        .id = rm_id,
         .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                    .padding = {12, 12, 10, 10},
                    .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (rm ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
+        .backgroundColor = Clay_PointerOver(rm_id) ? THEME_ROW_HOVER : (rm ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
         .cornerRadius = CLAY_CORNER_RADIUS(6),
         .border = {.color = rm ? THEME_FOCUS_BORDER : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
@@ -352,13 +401,14 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
     }
 
     bool unfurl = state->prefs.link_unfurling;
+    Clay_ElementId unfurl_id = CLAY_ID(SETTINGS_LINK_UNFURL_ID);
     CLAY({
-        .id = CLAY_ID(SETTINGS_LINK_UNFURL_ID),
+        .id = unfurl_id,
         .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                    .padding = {12, 12, 10, 10},
                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
                    .childGap = 3},
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (unfurl ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
+        .backgroundColor = Clay_PointerOver(unfurl_id) ? THEME_ROW_HOVER : (unfurl ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
         .cornerRadius = CLAY_CORNER_RADIUS(6),
         .border = {.color = unfurl ? THEME_FOCUS_BORDER : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
@@ -385,10 +435,11 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
         .cornerRadius = CLAY_CORNER_RADIUS(6),
         .border = {.color = tr_on ? THEME_FOCUS_BORDER : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
+        Clay_ElementId tr_id = CLAY_ID(SETTINGS_TRANSLATE_TOGGLE_ID);
         CLAY({
-            .id = CLAY_ID(SETTINGS_TRANSLATE_TOGGLE_ID),
+            .id = tr_id,
             .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-            .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_INPUT_BG,
+            .backgroundColor = Clay_PointerOver(tr_id) ? THEME_ROW_HOVER : THEME_INPUT_BG,
             .cornerRadius = CLAY_CORNER_RADIUS(4),
         }) {
             const char *tr_lbl = tr_on
@@ -404,8 +455,8 @@ static void settings_tab_display(const AppState *state, Arena *frame) {
                                        state->prefs.translate_url, state->prefs.translate_lang),
                        THEME_TEXT_DIM);
         CLAY({.layout = {.childGap = 8}}) {
-            settings_button(SETTINGS_TRANSLATE_CONFIG_ID, str_from_cstr("Configure endpoint & language..."),
-                            false);
+            settings_action(SETTINGS_TRANSLATE_CONFIG_ID, UI_ICON_SLIDERS,
+                            str_from_cstr("Configure endpoint & language..."), frame);
         }
     }
 }
@@ -436,8 +487,8 @@ static void settings_tab_profile(const AppState *state, Arena *frame) {
     CLAY({.layout = {.childGap = THEME_PAD_M, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
         settings_avatar_preview(state, frame);
         CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = THEME_PAD_S}}) {
-            settings_button(MODAL_AVATAR_PICK_ID, str_from_cstr("Upload photo..."), false);
-            settings_button(MODAL_AVATAR_REMOVE_ID, str_from_cstr("Remove photo"), false);
+            settings_action(MODAL_AVATAR_PICK_ID, UI_ICON_PLUS, str_from_cstr("Upload photo..."), frame);
+            settings_action(MODAL_AVATAR_REMOVE_ID, UI_ICON_CLOSE, str_from_cstr("Remove photo"), frame);
             settings_small(str_from_cstr("Cropped to a square from the center."), THEME_TEXT_DIM);
         }
     }
@@ -477,12 +528,13 @@ static void settings_device_list(const char *heading, const char *id_prefix,
         }
         for (uint32_t i = 0; i < shown; i++) {
             bool is_sel = items[i].id == selected_id;
+            Clay_ElementId eid = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id_prefix)), i);
             Clay_Color bg = is_sel ? THEME_ROW_ACTIVE : THEME_INPUT_BG;
             CLAY({
-                .id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(id_prefix)), i),
+                .id = eid,
                 .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                            .padding = {THEME_PAD_M, THEME_PAD_M, 6, 6}},
-                .backgroundColor = (Clay_Hovered() && !is_sel) ? THEME_ROW_HOVER : bg,
+                .backgroundColor = (Clay_PointerOver(eid) && !is_sel) ? THEME_ROW_HOVER : bg,
                 .cornerRadius = CLAY_CORNER_RADIUS(6),
             }) {
                 CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}},
@@ -514,11 +566,12 @@ static void settings_tab_devices(const AppState *state, Arena *frame) {
                          state->call.devices.camera_count, sel_cam);
 
     bool relay = state->call.relay_only_pref;
+    Clay_ElementId relay_id = CLAY_ID(MODAL_CALL_RELAY_ID);
     CLAY({
-        .id = CLAY_ID(MODAL_CALL_RELAY_ID),
+        .id = relay_id,
         .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                    .padding = {THEME_PAD_M, THEME_PAD_M, 8, 8}},
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (relay ? THEME_ROW_ACTIVE : THEME_BUTTON_QUIET),
+        .backgroundColor = Clay_PointerOver(relay_id) ? THEME_ROW_HOVER : (relay ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         const char *label = relay ? "[ON] Relay-Only Privacy Mode (IP hidden from peers)"
@@ -531,11 +584,12 @@ static void settings_tab_devices(const AppState *state, Arena *frame) {
     }
 
     bool blur = state->prefs.call_background_blur;
+    Clay_ElementId blur_id = CLAY_ID(SETTINGS_CALL_BLUR_ID);
     CLAY({
-        .id = CLAY_ID(SETTINGS_CALL_BLUR_ID),
+        .id = blur_id,
         .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                    .padding = {THEME_PAD_M, THEME_PAD_M, 8, 8}},
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (blur ? THEME_ROW_ACTIVE : THEME_BUTTON_QUIET),
+        .backgroundColor = Clay_PointerOver(blur_id) ? THEME_ROW_HOVER : (blur ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         const char *blbl = blur ? "[ON] Background Blur (local CPU portrait filter)"
@@ -548,11 +602,12 @@ static void settings_tab_devices(const AppState *state, Arena *frame) {
     }
 
     bool cc = state->prefs.call_live_captions;
+    Clay_ElementId cc_id = CLAY_ID(SETTINGS_CALL_CAPTIONS_ID);
     CLAY({
-        .id = CLAY_ID(SETTINGS_CALL_CAPTIONS_ID),
+        .id = cc_id,
         .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
                    .padding = {THEME_PAD_M, THEME_PAD_M, 8, 8}},
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (cc ? THEME_ROW_ACTIVE : THEME_BUTTON_QUIET),
+        .backgroundColor = Clay_PointerOver(cc_id) ? THEME_ROW_HOVER : (cc ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         const char *clbl = cc ? "[ON] On-Device Live Captions (zero cloud audio)"
@@ -600,31 +655,20 @@ static void settings_tab_account(const AppState *state, Arena *frame) {
     }
     if (app_workspace_can_invite(state)) {
         CLAY({.layout = {.padding = {0, 0, 6, 0}}}) {
-            settings_button(SETTINGS_INVITE_LINK_ID, str_from_cstr("Copy a new invite link"), true);
+            settings_action(SETTINGS_INVITE_LINK_ID, UI_ICON_FORWARD,
+                            str_from_cstr("Copy a new invite link"), frame);
         }
     }
     CLAY({.layout = {.padding = {0, 0, 6, 0}}}) {
-        settings_button(MODAL_SIGN_OUT_ID, str_from_cstr("Sign out"), false);
+        settings_action(MODAL_SIGN_OUT_ID, UI_ICON_CLOSE, str_from_cstr("Sign out"), frame);
     }
 }
 
-static void settings_polish_button(PolishAction action, uint32_t param, const char *label, bool is_primary) {
-    bool hovered = Clay_Hovered();
-    Clay_Color idle = is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET;
-    Clay_Color hover = is_primary ? THEME_BUTTON_HOVER : THEME_ROW_HOVER;
-    CLAY({
-        .id = Clay_GetElementIdWithIndex(CLAY_STRING(POLISH_ACTION_ID), polish_action_index(action, param)),
-        .layout = {.padding = {THEME_PAD_M, THEME_PAD_M, 7, 7}},
-        .backgroundColor = hovered ? hover : idle,
-        .cornerRadius = CLAY_CORNER_RADIUS(6),
-    }) {
-        CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_SMALL_BOLD,
-            .fontSize = FONT_SIZE_SMALL,
-            .textColor = is_primary ? THEME_TEXT_ON_ACCENT : THEME_TEXT,
-            .wrapMode = CLAY_TEXT_WRAP_NONE,
-        }));
-    }
+static void settings_polish_action(PolishAction action, uint32_t param, UiIconKind icon,
+                                   const char *label, Arena *frame) {
+    Clay_ElementId eid = Clay_GetElementIdWithIndex(CLAY_STRING(POLISH_ACTION_ID),
+                                                    polish_action_index(action, param));
+    settings_action_id(eid, icon, str_from_cstr(label), frame);
 }
 
 static void settings_language_section(const AppState *state) {
@@ -697,13 +741,13 @@ static void settings_updates_section(const AppState *state, Arena *frame) {
     CLAY({.layout = {.childGap = 8}}) {
         if (p->update_stage != POLISH_UPDATE_NO_KEY && p->update_stage != POLISH_UPDATE_CHECKING &&
             p->update_stage != POLISH_UPDATE_DOWNLOADING) {
-            settings_polish_button(POLISH_ACT_UPDATE_CHECK, 0, TR("Check now"), false);
+            settings_polish_action(POLISH_ACT_UPDATE_CHECK, 0, UI_ICON_SEARCH, TR("Check now"), frame);
         }
         if (p->update_stage == POLISH_UPDATE_AVAILABLE) {
-            settings_polish_button(POLISH_ACT_UPDATE_DOWNLOAD, 0, TR("Download"), true);
+            settings_polish_action(POLISH_ACT_UPDATE_DOWNLOAD, 0, UI_ICON_FORWARD, TR("Download"), frame);
         }
         if (p->update_stage == POLISH_UPDATE_READY) {
-            settings_polish_button(POLISH_ACT_UPDATE_OPEN, 0, TR("Open installer"), true);
+            settings_polish_action(POLISH_ACT_UPDATE_OPEN, 0, UI_ICON_EXPAND, TR("Open installer"), frame);
         }
     }
     if (p->update_cfg.is_mirror) {
@@ -748,7 +792,8 @@ void settings_modal_panel(const AppState *state, Arena *frame) {
                     .textColor = THEME_TEXT,
                 }));
             }
-            icon_button(CLAY_ID(MODAL_CLOSE_ID), UI_ICON_CLOSE, 26.0f, false, frame);
+            IconTool close_tool = {.icon = UI_ICON_CLOSE, .tooltip = str_from_cstr(TR("Close"))};
+            icon_tool(CLAY_ID(MODAL_CLOSE_ID), &close_tool, frame);
         }
 
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {
@@ -764,10 +809,11 @@ void settings_modal_panel(const AppState *state, Arena *frame) {
             }) {
                 for (uint32_t i = 0; i < (uint32_t)SETTINGS_TAB_COUNT; i++) {
                     bool active = (uint32_t)state->settings_tab == i;
+                    Clay_ElementId tab_id = Clay_GetElementIdWithIndex(CLAY_STRING(SETTINGS_TAB_ID), i);
                     Clay_Color bg = active ? THEME_ROW_ACTIVE
-                                           : (Clay_Hovered() ? THEME_ROW_HOVER : THEME_SIDEBAR);
+                                           : (Clay_PointerOver(tab_id) ? THEME_ROW_HOVER : THEME_SIDEBAR);
                     CLAY({
-                        .id = Clay_GetElementIdWithIndex(CLAY_STRING(SETTINGS_TAB_ID), i),
+                        .id = tab_id,
                         .layout = {
                             .sizing = {.width = CLAY_SIZING_GROW(0)},
                             .padding = {10, 10, 8, 8},
@@ -796,7 +842,7 @@ void settings_modal_panel(const AppState *state, Arena *frame) {
                 .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()},
             }) {
                 switch (state->settings_tab) {
-                case SETTINGS_TAB_APPEARANCE: settings_tab_appearance(state); break;
+                case SETTINGS_TAB_APPEARANCE: settings_tab_appearance(state, frame); break;
                 case SETTINGS_TAB_DISPLAY:    settings_tab_display(state, frame); break;
                 case SETTINGS_TAB_PROFILE:    settings_tab_profile(state, frame); break;
                 case SETTINGS_TAB_DEVICES:    settings_tab_devices(state, frame); break;

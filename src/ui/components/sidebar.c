@@ -332,15 +332,16 @@ static void sidebar_footer(const AppState *state, Arena *frame) {
         },
         .border = {.color = THEME_DIVIDER, .width = {.top = 1}},
     }) {
+        Clay_ElementId profile_id = CLAY_ID(SIDEBAR_PROFILE_ID);
         CLAY({
-            .id = CLAY_ID(SIDEBAR_PROFILE_ID),
+            .id = profile_id,
             .layout = {
                 .sizing = {.width = CLAY_SIZING_GROW(0)},
                 .padding = {THEME_PAD_S, THEME_PAD_S, THEME_PAD_S, THEME_PAD_S},
                 .childGap = 8,
                 .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
             },
-            .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : THEME_SIDEBAR,
+            .backgroundColor = Clay_PointerOver(profile_id) ? THEME_ROW_HOVER : THEME_SIDEBAR,
             .cornerRadius = CLAY_CORNER_RADIUS(6),
         }) {
             bool is_online = state->conn_status == CONN_STATUS_ONLINE;

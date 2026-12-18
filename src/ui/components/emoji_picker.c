@@ -4,6 +4,7 @@
 
 #include "core/emoji_data.h"
 #include "ui/clay_util.h"
+#include "ui/components/icon.h"
 #include "ui/components/input_bar.h"
 #include "ui/components/thread_panel.h"
 #include "ui/rich_view.h"
@@ -34,13 +35,14 @@ static Clay_TextElementConfig *emoji_picker_small(Clay_Color color) {
 
 static void emoji_picker_tab(const AppState *state, uint32_t category, Arena *frame) {
     bool is_active = state->picker_category == category;
+    Clay_ElementId tab_id = CLAY_IDI(EMOJI_PICKER_TAB_ID, category);
     CLAY({
-        .id = CLAY_IDI(EMOJI_PICKER_TAB_ID, category),
+        .id = tab_id,
         .layout = {
             .sizing = {CLAY_SIZING_FIXED(PICKER_TAB), CLAY_SIZING_FIXED(PICKER_TAB)},
             .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = is_active ? THEME_ROW_ACTIVE : (Clay_Hovered() ? THEME_ROW_HOVER : THEME_MODAL),
+        .backgroundColor = is_active ? THEME_ROW_ACTIVE : (Clay_PointerOver(tab_id) ? THEME_ROW_HOVER : THEME_MODAL),
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         if (category < EMOJI_CAT_COUNT) {
@@ -56,13 +58,14 @@ static void emoji_picker_tab(const AppState *state, uint32_t category, Arena *fr
 
 static void emoji_picker_cell(const AppState *state, bool is_custom, uint32_t index, Arena *frame) {
     uint32_t item = is_custom ? (index | UI_PICK_ITEM_CUSTOM_BIT) : index;
+    Clay_ElementId cell_id = CLAY_IDI(EMOJI_PICKER_ITEM_ID, item);
     CLAY({
-        .id = CLAY_IDI(EMOJI_PICKER_ITEM_ID, item),
+        .id = cell_id,
         .layout = {
             .sizing = {CLAY_SIZING_FIXED(PICKER_CELL), CLAY_SIZING_FIXED(PICKER_CELL)},
             .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
         },
-        .backgroundColor = Clay_Hovered() ? THEME_ROW_HOVER : (Clay_Color){0},
+        .backgroundColor = Clay_PointerOver(cell_id) ? THEME_ROW_HOVER : (Clay_Color){0},
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
         rich_view_glyph_item(state, is_custom, index, PICKER_GLYPH, frame);
@@ -94,14 +97,18 @@ static void emoji_picker_standard(const AppState *state, EmojiCategory category,
     emoji_picker_grid_rows(state, false, indices, count, frame);
 }
 
-static void emoji_picker_add_button(void) {
+static void emoji_picker_add_button(Arena *frame) {
+    Clay_ElementId add_id = CLAY_ID(EMOJI_PICKER_ADD_ID);
+    bool hovered = Clay_PointerOver(add_id);
     CLAY({
-        .id = CLAY_ID(EMOJI_PICKER_ADD_ID),
-        .layout = {.padding = {12, 12, 6, 6}},
-        .backgroundColor = Clay_Hovered() ? THEME_BUTTON_HOVER : THEME_BUTTON,
+        .id = add_id,
+        .layout = {.padding = {8, 8, 5, 5}, .childGap = 6,
+                   .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+        .backgroundColor = hovered ? THEME_ROW_HOVER : (Clay_Color){0},
         .cornerRadius = CLAY_CORNER_RADIUS(6),
     }) {
-        CLAY_TEXT(CLAY_STRING("Add emote..."), emoji_picker_small(THEME_TEXT_ON_ACCENT));
+        icon_view(UI_ICON_PLUS, 14.0f, hovered ? THEME_TEXT : THEME_TEXT_DIM, frame);
+        CLAY_TEXT(CLAY_STRING("Add emote..."), emoji_picker_small(THEME_TEXT));
     }
 }
 
@@ -119,7 +126,7 @@ static void emoji_picker_custom(const AppState *state, Arena *frame) {
     }
     emoji_picker_grid_rows(state, true, indices, count, frame);
     CLAY({.layout = {.padding = {0, 0, 8, 4}}}) {
-        emoji_picker_add_button();
+        emoji_picker_add_button(frame);
     }
 }
 

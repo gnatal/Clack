@@ -35,7 +35,7 @@ static void av_button_sized(AccountAction action, uint32_t param, const char *la
                             bool is_selected, bool is_grow) {
     Clay_ElementId id = CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(action, param));
     bool is_hover = Clay_PointerOver(id);
-    Clay_Color bg = is_primary ? THEME_BUTTON : THEME_BUTTON_QUIET;
+    Clay_Color bg = is_primary ? THEME_BUTTON : (Clay_Color){0};
     if (is_selected) {
         bg = THEME_ROW_ACTIVE;
     } else if (is_hover) {
@@ -45,11 +45,10 @@ static void av_button_sized(AccountAction action, uint32_t param, const char *la
     Clay_SizingAxis width = is_grow ? CLAY_SIZING_GROW(0) : CLAY_SIZING_FIT(0);
     CLAY({
         .id = id,
-        .layout = {.sizing = {.width = width}, .padding = {12, 12, 7, 7},
+        .layout = {.sizing = {.width = width}, .padding = {10, 10, 6, 6},
                    .childAlignment = {.x = CLAY_ALIGN_X_CENTER}},
         .backgroundColor = bg,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
-        .border = {.color = is_selected ? THEME_FOCUS_BORDER : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
         CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
             .fontId = FONT_ID_SMALL_BOLD,
@@ -461,7 +460,7 @@ static void av_security_totp(const AppState *state, Arena *frame) {
         av_button(ACCT_ACT_TOTP_DISABLE, 0, "Turn off (password + code)", false, false);
     } else if ((state->workspace.features & PROTO_FEATURE_TOTP) != 0) {
         av_small("Off. Turn it on to require a code from an authenticator app at sign-in.", THEME_TEXT_DIM);
-        av_button(ACCT_ACT_TOTP_BEGIN, 0, "Turn on (needs your password)", true, false);
+        av_button(ACCT_ACT_TOTP_BEGIN, 0, "Turn on (needs your password)", false, false);
     } else {
         av_small("This server does not offer two-factor authentication.", THEME_TEXT_DIM);
     }
