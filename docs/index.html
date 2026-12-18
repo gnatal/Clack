@@ -14,8 +14,10 @@
   <meta name="twitter:title" content="Clack — Chat is not a $5,000-a-year problem.">
   <meta name="twitter:description" content="Stop paying $8.75/seat/month to send text. Native C11 + SDL3 desktop chat and a 258 KB C hub that runs on a $5 VPS. E2EE, VS Code themes, zero Electron.">
   <meta name="twitter:image" content="https://gnatal.github.io/Clack/assets/clack-vscode-themes.jpg">
-  <meta name="theme-color" content="#1e1e1e">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233860be'/%3E%3Cpath d='M9 10h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8l-5 4v-4H9a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z' fill='%23fff'/%3E%3C/svg%3E">
+  <meta name="theme-color" content="#e60012">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%23e60012'/%3E%3Cpath d='M9 10h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8l-5 4v-4H9a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="preload" href="assets/fonts/dela-gothic-one-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/literata-var.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -25,43 +27,62 @@
     <div class="wrap top__inner">
       <a class="brand" href="#">
         <svg class="brand__mark" viewBox="0 0 32 32" aria-hidden="true">
-          <rect width="32" height="32" rx="8"/>
+          <rect width="32" height="32" rx="3"/>
           <path d="M9 10h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8l-5 4v-4H9a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z"/>
         </svg>
-        Clack
+        <span data-collage>Clack</span>
       </a>
       <nav aria-label="Sections">
-        <a href="#download">Download</a>
-        <a href="#why">Why Clack</a>
-        <a href="#themes">VS Code Themes</a>
-        <a href="#performance">Performance</a>
-        <a href="#compare">vs. Slack</a>
-        <a href="#features">Features</a>
-        <a href="#architecture">Architecture</a>
-        <a href="#roadmap">Roadmap</a>
-        <a href="#build">Self-Host</a>
-        <a class="nav__gh" href="https://github.com/gnatal/Clack">GitHub</a>
+        <a href="#download"><span>Download</span></a>
+        <a href="#why"><span>Why Clack</span></a>
+        <a href="#themes"><span>VS Code Themes</span></a>
+        <a href="#performance"><span>Performance</span></a>
+        <a href="#compare"><span>vs. Slack</span></a>
+        <a href="#features"><span>Features</span></a>
+        <a href="#architecture"><span>Architecture</span></a>
+        <a href="#roadmap"><span>Roadmap</span></a>
+        <a href="#build"><span>Self-Host</span></a>
+        <a class="nav__gh" href="https://github.com/gnatal/Clack"><span>GitHub</span></a>
       </nav>
     </div>
   </header>
 
   <main id="main">
-    <section class="hero">
-      <div class="wrap">
-        <p class="pill">Open Source (MIT) · $0 per seat · C11 + SDL3 · Part 22 done · macOS · Linux · Windows</p>
-        <h1>Chat is not a $5,000-a-year problem.</h1>
-        <p class="lede">
-          Stop paying <strong>$8.75 a month, per human</strong>, so your team can send each other text.
-          Clack is a free, native desktop chat client written in <strong>C11 and SDL3</strong> — no Electron, no
-          browser inside — paired with a <strong>258&nbsp;KB C hub server</strong> that runs on a $5 VPS with your
-          data, zero-knowledge end-to-end encryption, and <strong>VS Code color themes</strong>.
-        </p>
-        <div class="actions">
-          <a class="btn btn--primary" id="hero-download-btn" href="#download">Download Clack</a>
-          <a class="btn" href="https://github.com/gnatal/Clack">View the source</a>
-          <a class="btn" href="#why">Do the math</a>
-          <a class="btn" href="#build">Self-host it</a>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero__burst" aria-hidden="true"></div>
+      <div class="hero__stage">
+        <div class="hero__slab slam-l">
+          <div class="hero__inner">
+            <p class="pill">Open Source (MIT) · $0 per seat · Part 22 done</p>
+            <h1 id="hero-title">
+              <span class="visually-hidden">Chat is not a $5,000-a-year problem.</span>
+              <span class="hero__l1" data-collage data-collage-delay="0.45" aria-hidden="true">Chat is not a</span>
+              <span class="hero__l2" data-collage data-collage-delay="0.9" aria-hidden="true">$5,000 a year</span>
+              <span class="hero__l3" data-collage data-collage-delay="1.35" aria-hidden="true">problem.</span>
+            </h1>
+            <p class="hero__role slam-l" style="--delay:1.2s"><span>Native C11 team chat · zero Electron</span></p>
+            <p class="hero__stack">C11<span aria-hidden="true"> ▸ </span><span class="visually-hidden">, </span>SDL3<span aria-hidden="true"> ▸ </span><span class="visually-hidden">, </span>E2EE<span aria-hidden="true"> ▸ </span><span class="visually-hidden">, </span>macOS · Linux · Windows</p>
+            <p class="hero__sys" aria-hidden="true">SYS://CLACK_SERVER ONLINE · 258 KB HUB ON A $5 VPS · <span class="blink">█</span></p>
+            <p class="lede">
+              Stop paying <strong>$8.75 a month, per human</strong>, so your team can send each other text.
+              Clack is a free, native desktop chat client written in <strong>C11 and SDL3</strong> — no Electron, no
+              browser inside — paired with a <strong>258&nbsp;KB C hub server</strong> that runs on a $5 VPS with your
+              data, zero-knowledge end-to-end encryption, and <strong>VS Code color themes</strong>.
+            </p>
+            <div class="actions">
+              <a class="btn btn--primary" href="#download"><span id="hero-download-btn">Download Clack</span></a>
+              <a class="btn" href="https://github.com/gnatal/Clack"><span>View the source</span></a>
+              <a class="btn" href="#why"><span>Do the math</span></a>
+              <a class="btn" href="#build"><span>Self-host it</span></a>
+            </div>
+            <button class="motion-toggle" type="button" data-motion-toggle aria-pressed="false" hidden><span><span aria-hidden="true" data-motion-icon>❚❚</span> Pause motion</span></button>
+          </div>
         </div>
+        <ul class="hero__stats" aria-label="Measured idle numbers">
+          <li class="drop" style="--delay:1.5s"><span class="stamp-stat"><b>87 MB</b><span>Idle RAM</span></span></li>
+          <li class="drop" style="--delay:1.7s"><span class="stamp-stat stamp-stat--black"><b>0</b><span>Idle wakeups</span></span></li>
+          <li class="drop" style="--delay:1.9s"><span class="stamp-stat stamp-stat--red"><b>$0</b><span>Per seat</span></span></li>
+        </ul>
       </div>
       <div class="wrap wrap--wide">
         <figure class="shot">
@@ -75,8 +96,8 @@
     <section id="download" class="download">
       <div class="wrap">
         <div class="dl__head">
-          <p class="compare__eyebrow">Download Desktop App</p>
-          <h2>Native installers for macOS, Windows &amp; Linux.</h2>
+          <p class="section-head"><span data-collage>Download</span></p>
+          <h2 class="strips"><span class="strip strip--w">Native installers</span> <span class="strip strip--r">for macOS, Windows &amp; Linux.</span></h2>
           <p class="dl__sub">
             Zero Electron. Zero browser runtime. Free and MIT-licensed.
             <span id="dl-release-tag">All releases are published on GitHub Releases with SHA-256 checksums and Ed25519-signed update manifests.</span>
@@ -91,7 +112,7 @@
             </div>
             <p class="dl-card__desc">Native Cocoa / Metal app bundle with VoiceOver and macOS Keychain support.</p>
             <div class="dl-card__actions">
-              <a class="btn btn--primary dl-link" data-asset-match=".dmg" href="https://github.com/gnatal/Clack/releases/latest">Download .dmg</a>
+              <a class="btn btn--primary dl-link" data-asset-match=".dmg" href="https://github.com/gnatal/Clack/releases/latest"><span>Download .dmg</span></a>
             </div>
             <p class="dl-card__meta">Or build from source / Homebrew Cask (<a href="https://github.com/gnatal/Clack/blob/main/tools/package/clack.rb">formula</a>)</p>
           </article>
@@ -103,9 +124,9 @@
             </div>
             <p class="dl-card__desc">Native Win32 client with Windows Credential Manager, toast notifications, and tray icon.</p>
             <div class="dl-card__actions">
-              <a class="btn btn--primary dl-link" data-asset-match="-setup.exe" href="https://github.com/gnatal/Clack/releases/latest">Download .exe</a>
-              <a class="btn dl-link" data-asset-match=".msi" href="https://github.com/gnatal/Clack/releases/latest">.msi</a>
-              <a class="btn dl-link" data-asset-match="-windows-x86_64.zip" href="https://github.com/gnatal/Clack/releases/latest">.zip</a>
+              <a class="btn btn--primary dl-link" data-asset-match="-setup.exe" href="https://github.com/gnatal/Clack/releases/latest"><span>Download .exe</span></a>
+              <a class="btn dl-link" data-asset-match=".msi" href="https://github.com/gnatal/Clack/releases/latest"><span>.msi</span></a>
+              <a class="btn dl-link" data-asset-match="-windows-x86_64.zip" href="https://github.com/gnatal/Clack/releases/latest"><span>.zip</span></a>
             </div>
             <p class="dl-card__meta">Standard installer, enterprise MSI, or portable zip</p>
           </article>
@@ -117,9 +138,9 @@
             </div>
             <p class="dl-card__desc">Native Wayland/X11 client with libsecret keychain, PipeWire screen share, and desktop notifications.</p>
             <div class="dl-card__actions">
-              <a class="btn btn--primary dl-link" data-asset-match=".AppImage" href="https://github.com/gnatal/Clack/releases/latest">.AppImage</a>
-              <a class="btn dl-link" data-asset-match=".deb" href="https://github.com/gnatal/Clack/releases/latest">.deb</a>
-              <a class="btn dl-link" data-asset-match=".rpm" href="https://github.com/gnatal/Clack/releases/latest">.rpm</a>
+              <a class="btn btn--primary dl-link" data-asset-match=".AppImage" href="https://github.com/gnatal/Clack/releases/latest"><span>.AppImage</span></a>
+              <a class="btn dl-link" data-asset-match=".deb" href="https://github.com/gnatal/Clack/releases/latest"><span>.deb</span></a>
+              <a class="btn dl-link" data-asset-match=".rpm" href="https://github.com/gnatal/Clack/releases/latest"><span>.rpm</span></a>
             </div>
             <p class="dl-card__meta">Debian/Ubuntu, Fedora/RHEL, or <a href="https://github.com/gnatal/Clack/blob/main/deploy/flatpak/dev.clack.Clack.yml">Flatpak manifest</a></p>
           </article>
@@ -136,8 +157,8 @@
     <section id="why" class="manifesto">
       <div class="wrap">
         <div class="manifesto__head">
-          <p class="compare__eyebrow">Why Clack Exists</p>
-          <h2>I am sick of paying $8.75 a month, per human, so my team can send each other text.</h2>
+          <p class="section-head"><span data-collage>Why Clack</span></p>
+          <h2 class="strips"><span class="strip strip--w">I am sick of paying $8.75 a month, per human,</span> <span class="strip strip--r">so my team can send each other text.</span></h2>
           <p class="manifesto__kicker">
             <strong>TEXT.</strong> IRC servers were moving that around in the 90s on hardware weaker than your phone.
           </p>
@@ -206,8 +227,8 @@
               Open the repo, read the server code, and tell me if chat still looks like it needs $8.75 a head.
             </p>
             <div class="manifesto__links">
-              <a class="btn btn--primary" href="https://github.com/gnatal/Clack/tree/main/server">Read the C server code</a>
-              <a class="btn" href="https://github.com/gnatal/Clack">Star &amp; open the repo</a>
+              <a class="btn btn--primary" href="https://github.com/gnatal/Clack/tree/main/server"><span>Read the C server code</span></a>
+              <a class="btn" href="https://github.com/gnatal/Clack"><span>Star &amp; open the repo</span></a>
             </div>
           </div>
         </div>
@@ -216,7 +237,8 @@
 
     <section id="themes" class="band">
       <div class="wrap">
-        <h2>Your editor's theme. Now in your chat.</h2>
+        <p class="section-head"><span data-collage>Themes</span></p>
+        <h2 class="strips"><span class="strip strip--w">Your editor's theme.</span> <span class="strip strip--r">Now in your chat.</span></h2>
         <p class="section-lede">
           Import any VS Code <code>*-color-theme.json</code> file — straight from <code>~/.vscode/extensions/</code> or
           exported via VS Code's <em>Developer: Generate Color Theme From Current Settings</em> — and Clack restyles
@@ -311,7 +333,8 @@
 
     <section id="performance">
       <div class="wrap">
-        <h2>Measured, not promised</h2>
+        <p class="section-head"><span data-collage>Performance</span></p>
+        <h2 class="strips"><span class="strip strip--w">Measured,</span> <span class="strip strip--r">not promised</span></h2>
         <p class="section-lede">
           Idle numbers from the project's own comparison log, taken on the same machine (Apple M3 Pro, macOS)
           with the method written down next to them.
@@ -342,7 +365,7 @@
         <div id="compare" class="compare-header">
           <div>
             <p class="compare__eyebrow">Head-to-Head Benchmark</p>
-            <h3 class="compare__heading">Why teams ditch Electron: Slack vs. Clack</h3>
+            <h3 class="compare__heading strips"><span class="strip strip--w">Why teams ditch Electron:</span> <span class="strip strip--r">Slack vs. Clack</span></h3>
             <p class="compare__lede">
               Idle desktop metrics measured live on the same Apple M3 Pro Mac (macOS, 2&times; Retina), paired with
               our real Part&nbsp;8 benchmark: <strong>Alice &amp; Bob sending 1,000 encrypted 250-character messages</strong>
@@ -474,7 +497,8 @@
 
     <section id="features" class="band">
       <div class="wrap">
-        <h2>What works today</h2>
+        <p class="section-head"><span data-collage>Features</span></p>
+        <h2 class="strips"><span class="strip strip--w">What works today</span></h2>
         <div class="grid">
           <article class="card">
             <h3>Mentions that stay private</h3>
@@ -749,9 +773,10 @@
       </div>
     </section>
 
-    <section>
+    <section id="security">
       <div class="wrap">
-        <h2>Built to survive hostile input</h2>
+        <p class="section-head"><span data-collage>Security</span></p>
+        <h2 class="strips"><span class="strip strip--w">Built to survive</span> <span class="strip strip--r">hostile input</span></h2>
         <p class="section-lede">
           A chat client parses whatever strangers send it. Clack treats every packet, file and image as
           untrusted.
@@ -824,7 +849,8 @@
 
     <section id="architecture" class="band">
       <div class="wrap wrap--wide">
-        <h2>How it's built</h2>
+        <p class="section-head"><span data-collage>Architecture</span></p>
+        <h2 class="strips"><span class="strip strip--w">How it's built</span></h2>
         <p class="section-lede">
           A native C11 client, a small C hub and one binary wire protocol between them. Click a diagram to open
           it full size.
@@ -1071,7 +1097,7 @@
 
     <section id="roadmap" class="band">
       <div class="wrap">
-        <h2>Roadmap</h2>
+        <h2 class="section-head"><span data-collage>Roadmap</span></h2>
         <p class="section-lede">Full Slack parity on top of a native C11 engine — built one part at a time, each with tests, docs and a security review.</p>
         <ol class="timeline">
           <li class="step step--done">
@@ -1260,7 +1286,7 @@
 
     <section id="build">
       <div class="wrap">
-        <h2>Self-host &amp; build</h2>
+        <h2 class="section-head"><span data-collage>Self-host &amp; build</span></h2>
         <p class="section-lede">
           Builds on macOS, Linux and Windows from one C11 code base. Clay, the layout library, is vendored;
           everything else comes from your package manager. Tagged
@@ -1337,9 +1363,19 @@ docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
     </section>
   </main>
 
+  <div class="ticker" aria-label="Clack at a glance">
+    <div class="ticker__band">
+      <div class="ticker__track">
+        <p>87 MB idle RAM<span aria-hidden="true">▸</span>0 idle wakeups<span aria-hidden="true">▸</span>130–160 ms cold start<span aria-hidden="true">▸</span>651 KB client<span aria-hidden="true">▸</span>258 KB hub<span aria-hidden="true">▸</span>98 µs p99 delivery<span aria-hidden="true">▸</span>60,419 msgs/s burst<span aria-hidden="true">▸</span>E2EE by default<span aria-hidden="true">▸</span>12 VS Code themes<span aria-hidden="true">▸</span>$0 per seat<span aria-hidden="true">▸</span>MIT licensed<span aria-hidden="true">▸</span></p>
+        <p aria-hidden="true">87 MB idle RAM<span aria-hidden="true">▸</span>0 idle wakeups<span aria-hidden="true">▸</span>130–160 ms cold start<span aria-hidden="true">▸</span>651 KB client<span aria-hidden="true">▸</span>258 KB hub<span aria-hidden="true">▸</span>98 µs p99 delivery<span aria-hidden="true">▸</span>60,419 msgs/s burst<span aria-hidden="true">▸</span>E2EE by default<span aria-hidden="true">▸</span>12 VS Code themes<span aria-hidden="true">▸</span>$0 per seat<span aria-hidden="true">▸</span>MIT licensed<span aria-hidden="true">▸</span></p>
+      </div>
+    </div>
+  </div>
+
   <footer class="foot">
     <div class="wrap foot__inner">
       <p>Clack is a work in progress. Expect rough edges.</p>
+      <p class="foot__note">Page style adapted from <a href="https://github.com/basteez/hugo-theme-stage">Stage</a> by Tiziano Basile (MIT). Fonts: Dela Gothic One, Fraunces, Courier Prime, Anton, Literata and Fira Code, all under the <a href="https://github.com/gnatal/Clack/tree/main/docs/assets/fonts">SIL Open Font License 1.1</a>.</p>
       <nav aria-label="Documentation">
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/architecture.md">Architecture</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/building_cross_platform.md">Building on macOS, Linux &amp; Windows</a>
@@ -1372,6 +1408,116 @@ docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
   </footer>
   <script>
     (function () {
+      // Stage-style ransom-note collage: same FNV-1a seed + LCG as the Hugo theme, so a text always gets the same tiles.
+      function fnv32a(str) {
+        var bytes = new TextEncoder().encode(str);
+        var h = 2166136261;
+        for (var i = 0; i < bytes.length; i++) {
+          h ^= bytes[i];
+          h = Math.imul(h, 16777619) >>> 0;
+        }
+        return h;
+      }
+      function buildCollage(text, delay) {
+        var x = fnv32a(text);
+        var schemes = ["wb", "rw", "bw", "wr"];
+        var step = 0.05;
+        var n = 0;
+        var root = document.createElement("span");
+        root.className = "collage";
+        root.setAttribute("aria-hidden", "true");
+        text.split(" ").forEach(function (word) {
+          if (!word) return;
+          var cw = document.createElement("span");
+          cw.className = "cw";
+          Array.from(word).forEach(function (ch) {
+            var r = [];
+            for (var k = 0; k < 6; k++) {
+              x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+              r.push(Math.floor(x / 4294968));
+            }
+            var scheme = schemes[r[0] % schemes.length];
+            var font = r[1] % 4;
+            var rot = (r[2] * 20) / 1000 - 10;
+            var dy = (r[3] * 0.18) / 1000 - 0.09;
+            var scale = 0.86 + (r[4] * 0.26) / 1000;
+            var j = r[5];
+            var j1 = j % 8, j2 = Math.floor(j / 8) % 8, j3 = Math.floor(j / 64) % 8, j4 = (j + 3) % 8;
+            var glyph = (/[A-Za-z]/.test(ch) && r[2] >= 720) ? ch.toLowerCase() : ch.toUpperCase();
+            var tile = document.createElement("span");
+            tile.className = "tile t-" + scheme + " f" + font;
+            tile.style.setProperty("--r", rot.toFixed(1) + "deg");
+            tile.style.setProperty("--dy", dy.toFixed(2) + "em");
+            tile.style.setProperty("--s", scale.toFixed(2));
+            tile.style.setProperty("--d", (delay + n * step).toFixed(2) + "s");
+            tile.style.clipPath = "polygon(" + j1 + "% " + j2 + "%," + (100 - j3) + "% " + j1 + "%," +
+              (100 - j2) + "% " + (100 - j4) + "%," + j4 + "% " + (100 - j3) + "%)";
+            var inner = document.createElement("span");
+            inner.textContent = glyph;
+            tile.appendChild(inner);
+            cw.appendChild(tile);
+            n++;
+          });
+          root.appendChild(cw);
+        });
+        return root;
+      }
+      document.querySelectorAll("[data-collage]").forEach(function (el) {
+        var text = el.textContent.trim();
+        var delay = parseFloat(el.getAttribute("data-collage-delay")) || 0;
+        el.textContent = "";
+        if (el.getAttribute("aria-hidden") !== "true") {
+          var label = document.createElement("span");
+          label.className = "visually-hidden";
+          label.textContent = text;
+          el.appendChild(label);
+        }
+        el.appendChild(buildCollage(text, delay));
+        el.removeAttribute("data-collage");
+      });
+
+      // Pause motion (starburst + ticker), remembered on this device.
+      var MOTION_KEY = "clack-site-motion";
+      var paused = false;
+      try { paused = localStorage.getItem(MOTION_KEY) === "paused"; } catch (e) {}
+      function applyMotion() {
+        if (paused) document.documentElement.dataset.motion = "paused";
+        else delete document.documentElement.dataset.motion;
+        document.querySelectorAll("[data-motion-toggle]").forEach(function (b) {
+          b.setAttribute("aria-pressed", String(paused));
+          var icon = b.querySelector("[data-motion-icon]");
+          if (icon) icon.textContent = paused ? "▶" : "❚❚";
+        });
+      }
+      document.querySelectorAll("[data-motion-toggle]").forEach(function (b) {
+        b.hidden = false;
+        b.addEventListener("click", function () {
+          paused = !paused;
+          try { localStorage.setItem(MOTION_KEY, paused ? "paused" : "moving"); } catch (e) {}
+          applyMotion();
+        });
+      });
+      applyMotion();
+
+      // Game-menu cursor: the ▶ follows the section being read.
+      var navLinks = new Map();
+      document.querySelectorAll('.top nav a[href^="#"]').forEach(function (a) {
+        var target = document.getElementById(a.hash.slice(1));
+        if (target) navLinks.set(target, a);
+      });
+      if (navLinks.size && "IntersectionObserver" in window) {
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (e) {
+            if (!e.isIntersecting) return;
+            navLinks.forEach(function (a, sec) {
+              if (sec === e.target) a.setAttribute("aria-current", "true");
+              else a.removeAttribute("aria-current");
+            });
+          });
+        }, { rootMargin: "-40% 0px -55% 0px" });
+        navLinks.forEach(function (a, sec) { io.observe(sec); });
+      }
+
       var THEMES = [
         { id: "dark-plus", name: "Dark+", bg: "#1e1e1e", sidebar: "#252526", panel: "#181818", input: "#3c3c3c", hover: "#2a2d2e", active: "#04395e", activeText: "#ffffff", divider: "#3e3e42", focus: "#007fd4", text: "#d4d4d4", dim: "#919191", onAccent: "#ffffff", self: "#4ec9b0", peer: "#569cd6", link: "#3794ff", ok: "#73c991", badge: "#007acc", button: "#0e639c", codeBg: "#141414", kw: "#569cd6", str: "#ce9178", cmt: "#6a9955", num: "#b5cea8", fn: "#dcdcaa", type: "#4ec9b0" },
         { id: "light-plus", name: "Light+", bg: "#ffffff", sidebar: "#f3f3f3", panel: "#f3f3f3", input: "#eeeeee", hover: "#e8e8e8", active: "#0060c0", activeText: "#ffffff", divider: "#dadada", focus: "#0090f1", text: "#333333", dim: "#6c6c6c", onAccent: "#ffffff", self: "#008066", peer: "#005ab5", link: "#006ab1", ok: "#2d8a4e", badge: "#007acc", button: "#007acc", codeBg: "#f3f3f3", kw: "#0000ff", str: "#a31515", cmt: "#008000", num: "#098658", fn: "#795e26", type: "#267f99" },
