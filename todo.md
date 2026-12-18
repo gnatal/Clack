@@ -67,7 +67,7 @@ Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy 
 Packaging scripts (`tools/package/`) and CI release jobs (`.github/workflows/ci.yml`) exist; now make downloading and installing effortless for end users.
 
 ### Signing, Versioning & First Official Release
-- [ ] **Unify version numbers:** align `CMakeLists.txt` (`0.1.0`) and `server/version.h` (`0.13.0`) under one release version source.
+- [x] **Unify version numbers:** aligned `server/version.h` to inherit `CLACK_VERSION_STRING` from `CMakeLists.txt` (`project(clack VERSION ...)`).
 - [ ] **Generate offline update keypair:** run `clack_release keygen` offline and set the `CLACK_RELEASE_PUBKEYS` GitHub repository variable so auto-update verification is active in official builds.
 - [ ] **Configure code-signing secrets in GitHub Actions:**
   - macOS Developer ID certificate + Apple Notarization (`MACOS_CERT_P12`, `MACOS_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`) so `.dmg` installs without Gatekeeper warnings.
@@ -78,13 +78,13 @@ Packaging scripts (`tools/package/`) and CI release jobs (`.github/workflows/ci.
   - Linux `.AppImage`, `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL), and Flatpak (`deploy/flatpak/dev.clack.Clack.yml`)
 
 ### Download UX & Package Managers
-- [ ] **Prominent Download section on the site & README:**
-  - Add an OS-detecting primary download button on `docs/index.html` pointing directly to the latest GitHub Release installers, with a clean table for all platforms and SHA-256 checksums.
-  - Add a "Download" table near the top of `README.md` (above "Build from source").
-- [ ] **macOS Homebrew Cask:** publish a Homebrew tap (`brew install --cask clack`) auto-updated on GitHub Releases.
+- [x] **Prominent Download section on the site & README:**
+  - Added an OS-detecting primary download CTA + platform cards (resolving live GitHub Release assets) to `docs/index.html` and `docs/style.css`.
+  - Added a "Download" table near the top of `README.md` (above "Build from source").
+- [x] **macOS Homebrew Cask template:** added `tools/package/clack.rb` ready to publish to a Homebrew tap on first tagged release.
 - [ ] **Windows Winget / Scoop:** submit manifest to `winget-pkgs` (`winget install clack`) and a Scoop bucket.
 - [ ] **Linux Flathub & AUR:** submit `deploy/flatpak/dev.clack.Clack.yml` to Flathub (`flatpak install flathub dev.clack.Clack`) and maintain an AUR `clack-bin` package.
-- [ ] **Release checklist automation:** document/script the post-tag steps (`clack_release sign` → upload `clack-update-stable.txt` → verify checksums → bump Homebrew/Winget).
+- [x] **Release checklist automation:** documented the end-to-end tag, signing, manifest, and Homebrew steps in `documentation/release_checklist.md`.
 
 ---
 

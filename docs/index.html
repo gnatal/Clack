@@ -31,6 +31,7 @@
         Clack
       </a>
       <nav aria-label="Sections">
+        <a href="#download">Download</a>
         <a href="#why">Why Clack</a>
         <a href="#themes">VS Code Themes</a>
         <a href="#performance">Performance</a>
@@ -56,9 +57,9 @@
           data, zero-knowledge end-to-end encryption, and <strong>VS Code color themes</strong>.
         </p>
         <div class="actions">
-          <a class="btn btn--primary" href="https://github.com/gnatal/Clack">View the source</a>
+          <a class="btn btn--primary" id="hero-download-btn" href="#download">Download Clack</a>
+          <a class="btn" href="https://github.com/gnatal/Clack">View the source</a>
           <a class="btn" href="#why">Do the math</a>
-          <a class="btn" href="#themes">Try VS Code themes</a>
           <a class="btn" href="#build">Self-host it</a>
         </div>
       </div>
@@ -68,6 +69,67 @@
                alt="Clack's VS Code Theme Engine: importing cyberpunk-umbra.json from VS Code restyles the native C11 + SDL3 chat client live at 87 MB idle RAM, 651 KB client binary, and ~180 ms cold start.">
           <figcaption>Your editor's theme, now in your chat: import any VS Code <code>*-color-theme.json</code> file live — no restart, no plugin, no Electron.</figcaption>
         </figure>
+      </div>
+    </section>
+
+    <section id="download" class="download">
+      <div class="wrap">
+        <div class="dl__head">
+          <p class="compare__eyebrow">Download Desktop App</p>
+          <h2>Native installers for macOS, Windows &amp; Linux.</h2>
+          <p class="dl__sub">
+            Zero Electron. Zero browser runtime. Free and MIT-licensed.
+            <span id="dl-release-tag">All releases are published on GitHub Releases with SHA-256 checksums and Ed25519-signed update manifests.</span>
+          </p>
+        </div>
+
+        <div class="dl__grid">
+          <article class="dl-card" data-os="macos">
+            <div class="dl-card__top">
+              <h3>macOS</h3>
+              <span class="dl-card__badge">Apple Silicon (arm64)</span>
+            </div>
+            <p class="dl-card__desc">Native Cocoa / Metal app bundle with VoiceOver and macOS Keychain support.</p>
+            <div class="dl-card__actions">
+              <a class="btn btn--primary dl-link" data-asset-match=".dmg" href="https://github.com/gnatal/Clack/releases/latest">Download .dmg</a>
+            </div>
+            <p class="dl-card__meta">Or build from source / Homebrew Cask (<a href="https://github.com/gnatal/Clack/blob/main/tools/package/clack.rb">formula</a>)</p>
+          </article>
+
+          <article class="dl-card" data-os="windows">
+            <div class="dl-card__top">
+              <h3>Windows</h3>
+              <span class="dl-card__badge">x86_64</span>
+            </div>
+            <p class="dl-card__desc">Native Win32 client with Windows Credential Manager, toast notifications, and tray icon.</p>
+            <div class="dl-card__actions">
+              <a class="btn btn--primary dl-link" data-asset-match="-setup.exe" href="https://github.com/gnatal/Clack/releases/latest">Download .exe</a>
+              <a class="btn dl-link" data-asset-match=".msi" href="https://github.com/gnatal/Clack/releases/latest">.msi</a>
+              <a class="btn dl-link" data-asset-match="-windows-x86_64.zip" href="https://github.com/gnatal/Clack/releases/latest">.zip</a>
+            </div>
+            <p class="dl-card__meta">Standard installer, enterprise MSI, or portable zip</p>
+          </article>
+
+          <article class="dl-card" data-os="linux">
+            <div class="dl-card__top">
+              <h3>Linux</h3>
+              <span class="dl-card__badge">x86_64 &amp; arm64</span>
+            </div>
+            <p class="dl-card__desc">Native Wayland/X11 client with libsecret keychain, PipeWire screen share, and desktop notifications.</p>
+            <div class="dl-card__actions">
+              <a class="btn btn--primary dl-link" data-asset-match=".AppImage" href="https://github.com/gnatal/Clack/releases/latest">.AppImage</a>
+              <a class="btn dl-link" data-asset-match=".deb" href="https://github.com/gnatal/Clack/releases/latest">.deb</a>
+              <a class="btn dl-link" data-asset-match=".rpm" href="https://github.com/gnatal/Clack/releases/latest">.rpm</a>
+            </div>
+            <p class="dl-card__meta">Debian/Ubuntu, Fedora/RHEL, or <a href="https://github.com/gnatal/Clack/blob/main/deploy/flatpak/dev.clack.Clack.yml">Flatpak manifest</a></p>
+          </article>
+        </div>
+
+        <p class="dl__foot">
+          <a href="https://github.com/gnatal/Clack/releases">All releases &amp; SHA-256 checksums</a> ·
+          <a href="https://github.com/gnatal/Clack/blob/main/documentation/packaging_and_updates.md">Ed25519 signed updates &amp; self-hosted mirrors</a> ·
+          <a href="#build">Build from source</a>
+        </p>
       </div>
     </section>
 
@@ -1409,6 +1471,37 @@ docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
         }
         slider.addEventListener("input", updateCalc);
         updateCalc();
+      }
+
+      // Auto-detect desktop OS and wire direct GitHub Release asset links when published.
+      var ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "";
+      var detectedOs = /mac/i.test(ua) ? "macos" : /win/i.test(ua) ? "windows" : /linux|x11/i.test(ua) ? "linux" : "";
+      var osNames = { macos: "macOS", windows: "Windows", linux: "Linux" };
+      var heroBtn = document.getElementById("hero-download-btn");
+      if (heroBtn && detectedOs && osNames[detectedOs]) {
+        heroBtn.textContent = "Download for " + osNames[detectedOs];
+      }
+      if (detectedOs) {
+        var card = document.querySelector('.dl-card[data-os="' + detectedOs + '"]');
+        if (card) card.classList.add("dl-card--active");
+      }
+      if (window.fetch) {
+        fetch("https://api.github.com/repos/gnatal/Clack/releases/latest", { headers: { Accept: "application/vnd.github+json" } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (rel) {
+            if (!rel || !rel.tag_name) return;
+            var tagEl = document.getElementById("dl-release-tag");
+            if (tagEl) {
+              tagEl.innerHTML = 'Latest release: <strong>' + rel.tag_name + '</strong> · SHA-256 checksums and Ed25519-signed update manifest on GitHub Releases.';
+            }
+            var assets = Array.isArray(rel.assets) ? rel.assets : [];
+            document.querySelectorAll(".dl-link[data-asset-match]").forEach(function (link) {
+              var suffix = link.getAttribute("data-asset-match");
+              var match = assets.find(function (a) { return a && a.name && a.name.endsWith(suffix) && a.browser_download_url; });
+              if (match) link.href = match.browser_download_url;
+            });
+          })
+          .catch(function () {});
       }
     })();
   </script>

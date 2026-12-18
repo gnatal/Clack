@@ -5,16 +5,31 @@
 **A free, open-source native desktop team chat client in C11 & SDL3 — with a self-hosted 258 KB C hub server, zero-knowledge end-to-end encryption, and VS Code color themes. No Electron. No browser inside. $0 per seat.**
 
 <p>
+  <a href="https://github.com/gnatal/Clack/releases/latest"><strong>Download Desktop App</strong></a> ·
   <a href="https://gnatal.github.io/Clack/"><strong>Project Website &amp; Live Theme Preview</strong></a> ·
   <a href="#why-clack">Why Clack</a> ·
   <a href="#slack-vs-clack">Slack vs. Clack</a> ·
   <a href="#vs-code-theme-engine">VS Code Themes</a> ·
-  <a href="#build-and-run">Quick Start</a> ·
+  <a href="#build-and-run">Build from Source</a> ·
   <a href="documentation/self_hosting.md">Self-Host on a $5 VPS</a> ·
   <a href="LICENSE">MIT License</a>
 </p>
 
 ![Your editor's theme. Now in your chat. Import any VS Code color theme JSON into Clack.](docs/assets/clack-vscode-themes.jpg)
+
+---
+
+## Download
+
+Prebuilt native desktop installers are published on **[GitHub Releases](https://github.com/gnatal/Clack/releases/latest)** with SHA-256 checksums and opt-in Ed25519-signed auto-updates ([details](documentation/packaging_and_updates.md)):
+
+| Platform | Architecture | Packages |
+| :--- | :--- | :--- |
+| **macOS** | Apple Silicon (`arm64`) | [`.dmg` installer](https://github.com/gnatal/Clack/releases/latest) · [Homebrew Cask template](tools/package/clack.rb) |
+| **Windows** | `x86_64` | [`-setup.exe`](https://github.com/gnatal/Clack/releases/latest) · [`.msi`](https://github.com/gnatal/Clack/releases/latest) · [portable `.zip`](https://github.com/gnatal/Clack/releases/latest) |
+| **Linux** | `x86_64` & `arm64` | [`.AppImage`](https://github.com/gnatal/Clack/releases/latest) · [Debian/Ubuntu `.deb`](https://github.com/gnatal/Clack/releases/latest) · [Fedora/RHEL `.rpm`](https://github.com/gnatal/Clack/releases/latest) · [Flatpak manifest](deploy/flatpak/dev.clack.Clack.yml) |
+
+Want to run your own hub on a $5 VPS? See [`documentation/self_hosting.md`](documentation/self_hosting.md). Want to compile from source? Jump to [Build and Run](#build-and-run).
 
 ---
 

@@ -660,3 +660,30 @@ section { padding: 80px 0; }
 .foot nav { display: flex; flex-wrap: wrap; gap: 18px; }
 .foot nav a { color: var(--dim); }
 .foot nav a:hover { color: var(--text); }
+
+/* Download section */
+.download { padding: 64px 0 24px; }
+.dl__head { text-align: center; max-width: 68ch; margin: 0 auto 32px; }
+.dl__sub { margin: 10px 0 0; color: var(--dim); }
+.dl__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+@media (max-width: 860px) { .dl__grid { grid-template-columns: 1fr; } }
+.dl-card {
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 22px 24px; border-radius: var(--radius);
+  background: var(--panel); border: 1px solid var(--line);
+}
+.dl-card--active {
+  border-color: var(--accent-bright);
+  box-shadow: 0 0 0 1px rgba(55, 148, 255, 0.35), 0 14px 36px rgba(0, 0, 0, 0.35);
+}
+.dl-card__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dl-card__badge {
+  font-size: 0.78rem; padding: 2px 9px; border-radius: 999px;
+  background: var(--raised); border: 1px solid var(--line); color: var(--dim);
+}
+.dl-card--active .dl-card__badge { color: var(--accent-bright); border-color: rgba(55, 148, 255, 0.45); }
+.dl-card__desc { margin: 0; color: var(--dim); font-size: 0.95rem; flex: 1; }
+.dl-card__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.dl-card__actions .btn { padding: 8px 14px; font-size: 0.92rem; }
+.dl-card__meta { margin: 0; font-size: 0.85rem; color: var(--dim); }
+.dl__foot { text-align: center; margin: 22px 0 0; color: var(--dim); font-size: 0.92rem; }
