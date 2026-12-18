@@ -1,17 +1,3 @@
-// Part 10: leaving and removing channel members, and relaying Sender Keys.
-//
-// Security model:
-//   * Membership changes are authorized here, on the hub: anyone may leave a
-//     #channel they belong to (except the default one), and only a channel's
-//     creator may remove someone else. DMs never change membership.
-//   * Sender Keys are opaque ciphertext sealed pairwise between two members
-//     (documentation/sender_keys.md). The hub checks that sender and recipient
-//     are both members, stores the blob for offline recipients, and forwards
-//     it. It can never read a chain key.
-//   * A removed member stops receiving fan-out and SYNC immediately (the
-//     membership bit is cleared before anyone is told), and every remaining
-//     member is told so their clients rotate their own Sender Keys.
-
 #include <string.h>
 
 #include "core/log.h"
@@ -27,14 +13,12 @@ static bool hub_is_default_channel(const HubChannel *channel) {
     return str_equals(name, str_from_cstr(HUB_DEFAULT_CHANNEL));
 }
 
-// Removes the membership in the database and memory, stops live delivery to
-// the user's connections, and tells the remaining members and the user.
 ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_index, uint64_t by_user_id) {
     HubChannel *channel = &hub->channels[channel_index];
     HubUser *user = &hub->users[user_index];
     ErrCode err = sdb_remove_member(hub->db, channel->id, user->id);
     if (err == ERR_OK) {
-        err = sdb_delete_member_cursor(hub->db, channel->id, user->id);  // Part 14A.
+        err = sdb_delete_member_cursor(hub->db, channel->id, user->id);
     }
     if (err != ERR_OK) {
         return err;
@@ -51,20 +35,15 @@ ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_index, u
     left.data.member_left.channel_id = channel->id;
     left.data.member_left.user_id = user->id;
     left.data.member_left.by_user_id = by_user_id;
-    hub_send_to_members(hub, channel_index, &left);  // The remaining members.
-    hub_send_to_user(hub, user_index, &left);        // And the one who is gone.
+    hub_send_to_members(hub, channel_index, &left);
+    hub_send_to_user(hub, user_index, &left);
     LOG_INFO("user %llu left channel %llu", (unsigned long long)user->id, (unsigned long long)channel->id);
     if (channel->is_shared && !user->is_remote) {
-        hub_fed_on_member(hub, channel_index, user_index, false);  // Part 16: their hub stops relaying.
+        hub_fed_on_member(hub, channel_index, user_index, false);
     }
-    // Part 16: documents written from now on need a key the departed member
-    // never saw.
     return hub_note_departure(hub, channel_index);
 }
 
-// The #channel the connection's user may change membership in, or -1 (an
-// error has been sent). Unknown, not-a-member, DM, group DM (Part 16: a
-// fixed set; convert it to change members) and #general look alike.
 static int32_t hub_changeable_channel(Hub *hub, HubConn *conn, uint64_t channel_id) {
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
     if (ch < 0 || !hub_is_member(hub, conn->user_index, ch) || hub->channels[ch].is_dm ||
@@ -129,25 +108,19 @@ ErrCode hub_handle_send_sender_key(Hub *hub, HubConn *conn, const Packet *p) {
         return ERR_OK;
     }
     int32_t recipient = hub_find_user_by_id(hub, p->data.send_sender_key.recipient_id);
-    // A key for someone who just left (or never was a member) is dropped
-    // quietly: the sender's view of the member list may lag by one event.
-    // Part 15: a key addressed to oneself reaches the account's other
-    // devices (they share the identity) and waits in the mailbox for a
-    // device linked later.
     if (recipient < 0 || !hub_is_member(hub, recipient, ch)) {
         return ERR_OK;
     }
     ByteSlice ct = p->data.send_sender_key.ciphertext;
     uint32_t epoch = p->data.send_sender_key.epoch;
     if (hub->users[recipient].is_remote) {
-        // Part 16: their hub keeps the mailbox and delivers it.
         hub_fed_on_sender_key(hub, ch, conn->user_index, recipient, epoch, ct);
         return ERR_OK;
     }
     ErrCode err = sdb_put_sender_key(hub->db, channel_id, sender->id, hub->users[recipient].id, epoch, ct,
                                      hub_wall_clock_ms(), HUB_SENDER_KEY_KEEP_EPOCHS);
     if (err != ERR_OK) {
-        return err;  // Storage failure: drop the connection, keep serving others.
+        return err;
     }
     Packet relay = hub_sender_key_packet(channel_id, sender->id, epoch, ct);
     hub_send_to_user(hub, recipient, &relay);

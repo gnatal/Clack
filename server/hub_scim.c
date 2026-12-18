@@ -1,21 +1,3 @@
-// SCIM 2.0 (RFC 7643/7644) user provisioning on the admin listener (Part 21).
-//
-//   GET    /scim/v2/ServiceProviderConfig
-//   GET    /scim/v2/Users[?filter=userName eq "x"&startIndex=1&count=50]
-//   GET    /scim/v2/Users/<id>
-//   POST   /scim/v2/Users          {userName, externalId, active}
-//   PUT    /scim/v2/Users/<id>     {active}
-//   PATCH  /scim/v2/Users/<id>     {Operations:[{op:"replace", path:"active", value:false}]}
-//   DELETE /scim/v2/Users/<id>     -> deactivated (history is kept)
-//
-// Groups are not provisioned (Clack user groups belong to their creators).
-//
-// Security: only "Authorization: Bearer clack-scim-<32 hex>" whose hash
-// matches [scim] token_hash is served; the token itself is never stored or
-// logged. The body must fit the connection's fixed request buffer and is
-// parsed with the strict JSON reader. Responses never echo request bytes.
-// "Deactivated" here is the same reversible ban as the Admin Console's.
-
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +12,7 @@
 #define SCIM_MAX_TOKENS    256u
 #define SCIM_PAGE_MAX      50u
 #define SCIM_BODY_BYTES    (HUB_ADMIN_RESPONSE_BYTES - 512u)
-#define SCIM_DENY_AUDIT_MS 60000  // At most one audit entry a minute for bad tokens.
+#define SCIM_DENY_AUDIT_MS 60000
 #define SCIM_CONTENT_TYPE  "application/scim+json"
 
 typedef enum {
@@ -44,9 +26,9 @@ typedef enum {
 
 typedef struct {
     ScimMethod method;
-    StrSlice path;    // Without the query.
-    StrSlice query;   // After '?', may be empty.
-    StrSlice headers; // After the request line.
+    StrSlice path;
+    StrSlice query;
+    StrSlice headers;
     StrSlice body;
 } ScimRequest;
 
@@ -55,10 +37,6 @@ typedef struct {
     size_t len;
     bool has_failed;
 } ScimOut;
-
-// ===========================================================================
-// Request framing
-// ===========================================================================
 
 static size_t scim_header_end(const HubAdminConn *c) {
     for (size_t i = 0; i + 3u < c->request_len; i++) {
@@ -90,7 +68,6 @@ static bool scim_ci_prefix(StrSlice s, const char *prefix) {
     return true;
 }
 
-// The value of header `name` ("content-length:"), trimmed; empty if absent.
 static StrSlice scim_header(StrSlice headers, const char *name) {
     size_t pos = 0;
     while (pos < headers.len) {
@@ -156,7 +133,6 @@ bool hub_scim_request_complete(const HubAdminConn *c) {
     if (length.len == 0) {
         return true;
     }
-    // A bad or too-large length is answered (413/400) by the router at once.
     if (!scim_parse_size(length, sizeof(c->request) - head, &body_len)) {
         return true;
     }
@@ -180,7 +156,6 @@ static ScimMethod scim_method(StrSlice line, size_t *out_skip) {
     return SCIM_OTHER;
 }
 
-// false: malformed (400).
 static bool scim_parse_request(const HubAdminConn *c, ScimRequest *out) {
     size_t head = scim_header_end(c);
     if (head == 0) {
@@ -214,10 +189,6 @@ static bool scim_parse_request(const HubAdminConn *c, ScimRequest *out) {
     return true;
 }
 
-// ===========================================================================
-// Output
-// ===========================================================================
-
 static void scim_raw(ScimOut *o, const char *text, size_t len) {
     if (o->has_failed || o->len + len >= sizeof(o->text)) {
         o->has_failed = true;
@@ -239,7 +210,6 @@ static void scim_u64(ScimOut *o, uint64_t v) {
     }
 }
 
-// Names and display names are validated UTF-8 already; escape for JSON.
 static void scim_str(ScimOut *o, StrSlice s) {
     scim_raw(o, "\"", 1);
     for (size_t i = 0; i < s.len; i++) {
@@ -296,10 +266,6 @@ static void scim_user_json(ScimOut *o, const HubUser *u) {
     scim_cstr(o, "\"}}");
 }
 
-// ===========================================================================
-// Authorization
-// ===========================================================================
-
 static int scim_hex(char ch) {
     if (ch >= '0' && ch <= '9') {
         return ch - '0';
@@ -335,21 +301,16 @@ static bool scim_token_ok(const Hub *hub, StrSlice auth) {
 static void scim_note_denied(Hub *hub) {
     int64_t now = hub_wall_clock_ms();
     if (hub->scim_denied_audit_ms != 0 && now - hub->scim_denied_audit_ms < SCIM_DENY_AUDIT_MS) {
-        return;  // Rate-limited: a scanner cannot flood the audit log.
+        return;
     }
     hub->scim_denied_audit_ms = now;
     hub_audit(hub, 0, AUDIT_AUTHZ_DENIED, AUDIT_TARGET_NONE, 0, str_from_cstr("scim: bad bearer token"));
 }
 
-// ===========================================================================
-// Users
-// ===========================================================================
-
 static bool scim_user_listed(const HubUser *u) {
     return !u->is_remote && !u->is_deactivated && u->guest_kind == PROTO_GUEST_NONE;
 }
 
-// "/scim/v2/Users/<id>" -> the user index, or -1.
 static int32_t scim_user_from_path(const Hub *hub, StrSlice path) {
     static const char prefix[] = SCIM_PREFIX "Users/";
     size_t n = sizeof(prefix) - 1u;
@@ -367,7 +328,6 @@ static int32_t scim_user_from_path(const Hub *hub, StrSlice path) {
     return (index >= 0 && scim_user_listed(&hub->users[index])) ? index : -1;
 }
 
-// Percent-decodes one query value into out (NUL-terminated). false if bad.
 static bool scim_url_decode(StrSlice in, char *out, size_t cap) {
     size_t o = 0;
     for (size_t i = 0; i < in.len; i++) {
@@ -395,7 +355,6 @@ static bool scim_url_decode(StrSlice in, char *out, size_t cap) {
     return true;
 }
 
-// The value of `key` in "a=1&b=2", decoded; empty when absent.
 static bool scim_query_value(StrSlice query, const char *key, char *out, size_t cap) {
     out[0] = '\0';
     size_t klen = strlen(key);
@@ -414,7 +373,6 @@ static bool scim_query_value(StrSlice query, const char *key, char *out, size_t 
     return true;
 }
 
-// filter=userName eq "alice": the only filter identity providers need.
 static bool scim_filter_name(const char *filter, StrSlice *out_name) {
     *out_name = str_make("", 0);
     if (filter[0] == '\0') {
@@ -440,9 +398,6 @@ static uint32_t scim_query_u32(StrSlice query, const char *key, uint32_t fallbac
 
 static bool scim_handle_from(const char *user_name, char *out, size_t cap);
 
-// The handle a filtered userName maps to, the same way creation derives it,
-// so an identity provider finds "dana@corp.com" as the account "dana".
-// False when it cannot name any account (the list is then empty).
 static bool scim_filter_handle(StrSlice name, char *out, size_t cap) {
     char user_name[128];
     if (name.len >= sizeof(user_name)) {
@@ -517,15 +472,9 @@ static ErrCode scim_set_active(Hub *hub, int32_t index, bool is_active) {
     return err;
 }
 
-// Owners are never deactivated by provisioning: a misconfigured identity
-// provider must not lock everyone out of the workspace.
 static bool scim_may_change(const Hub *hub, int32_t index) {
     return hub_user_role(hub, index) != PROTO_ROLE_OWNER;
 }
-
-// ===========================================================================
-// Bodies
-// ===========================================================================
 
 typedef struct {
     const char *text;
@@ -544,7 +493,6 @@ static bool scim_json_bool(const ScimJson *j, int32_t obj, const char *key, bool
     return v >= 0 && json_bool(j->text, &j->tokens[v], out) == ERR_OK;
 }
 
-// A Clack handle from userName ("Alice.Smith@corp.com" -> "alice.smith").
 static bool scim_handle_from(const char *user_name, char *out, size_t cap) {
     size_t n = 0;
     for (size_t i = 0; user_name[i] != '\0' && user_name[i] != '@'; i++) {
@@ -578,7 +526,7 @@ static void scim_create_user(Hub *hub, HubAdminConn *c, const ScimRequest *req) 
                     (ext < 0 || json_string_decode(j->text, &j->tokens[ext], external, sizeof(external), NULL) == ERR_OK);
     bool is_active = true;
     if (is_valid) {
-        (void)scim_json_bool(j, 0, "active", &is_active);  // Absent: active.
+        (void)scim_json_bool(j, 0, "active", &is_active);
     }
     free(j);
     j = NULL;
@@ -586,7 +534,6 @@ static void scim_create_user(Hub *hub, HubAdminConn *c, const ScimRequest *req) 
         scim_error(c, 400, "Bad Request", "invalidValue", "userName must map to a valid Clack handle");
         return;
     }
-    // The subject binds later OIDC sign-ins: externalId, else the userName.
     StrSlice subject = str_from_cstr((external[0] != '\0') ? external : user_name);
     int32_t index = -1;
     ErrCode err = hub_provision_external_account(hub, str_from_cstr(handle), subject, AUDIT_SCIM_CHANGE, &index);
@@ -604,7 +551,6 @@ static void scim_create_user(Hub *hub, HubAdminConn *c, const ScimRequest *req) 
     scim_send_user(c, 201, "Created", &hub->users[index]);
 }
 
-// PATCH Operations: replace active (by path, or inside a value object).
 static bool scim_patch_active(const ScimJson *j, bool *out_active) {
     int32_t ops = json_object_find(j->text, j->tokens, j->count, 0, "Operations");
     if (ops < 0 || j->tokens[ops].type != JSON_ARRAY) {
@@ -650,7 +596,7 @@ static void scim_update_user(Hub *hub, HubAdminConn *c, const ScimRequest *req, 
         scim_error(c, 500, "Internal Server Error", NULL, "could not update the user");
         return;
     }
-    scim_send_user(c, 200, "OK", &hub->users[index]);  // Other attributes are kept as they are.
+    scim_send_user(c, 200, "OK", &hub->users[index]);
 }
 
 static void scim_delete_user(Hub *hub, HubAdminConn *c, int32_t index) {

@@ -1,10 +1,3 @@
-// Part 7 Benchmarks & ASan Stress Tests:
-//   1. Binary frame serialization/deserialization throughput (target: > 1,000,000 frames/sec
-//      single-threaded in Release builds).
-//   2. 10,000 rapid channel switches + 50,000 incoming messages through MessageWindow,
-//      SlabRing, and RingBuf under AddressSanitizer/UBSan with sub-ms switching and
-//      bounded (< 15 MB) memory footprint.
-
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -37,8 +30,6 @@ static void test_benchmark_wire_framing_throughput(void) {
     uint8_t raw_hdr[PROTO_FRAME_HEADER_BYTES];
     uint8_t wrap_scratch[512];
 
-    // Use a smaller iteration count under ASan/Debug so ctest stays fast;
-    // Release runs the full 1,000,000 frames to measure true throughput.
 #if defined(__OPTIMIZE__)
     const uint32_t iterations = 1000000u;
 #else
@@ -85,7 +76,6 @@ static void test_stress_10k_switches_and_50k_messages(void) {
     SlabRing *slab = NULL;
     CHECK(slab_ring_create(256u * 1024u, &slab) == ERR_OK);
 
-    // 1. 10,000 rapid channel switches (target: sub-millisecond per switch).
     int64_t sw_start = now_ns();
     for (uint64_t ch = 1; ch <= 10000u; ch++) {
         mw_reset(&w, (ch % 20u) + 1u);
@@ -101,9 +91,8 @@ static void test_stress_10k_switches_and_50k_messages(void) {
     double sw_ms = (double)(now_ns() - sw_start) / 1e6;
     double avg_sw_us = (sw_ms * 1000.0) / 10000.0;
     fprintf(stderr, "    10,000 channel switches: %.2f ms total (%.3f us/switch)\n", sw_ms, avg_sw_us);
-    CHECK(avg_sw_us < 1000.0);  // Sub-millisecond switching.
+    CHECK(avg_sw_us < 1000.0);
 
-    // 2. 50,000 incoming messages + periodic optimistic sends + ACK reconciliation.
     mw_reset(&w, 1u);
     uint64_t next_nonce = 1u;
     int64_t msg_start = now_ns();
@@ -113,7 +102,6 @@ static void test_stress_10k_switches_and_50k_messages(void) {
                          (unsigned long long)id);
         CHECK(n > 0);
 
-        // Route every message through the zero-malloc SlabRing first.
         char *slab_ptr = NULL;
         uint32_t slab_off = SLAB_RING_INVALID_OFFSET;
         CHECK(slab_ring_alloc_str(slab, str_make(raw, (size_t)n), &slab_ptr, &slab_off) == ERR_OK);
@@ -129,7 +117,6 @@ static void test_stress_10k_switches_and_50k_messages(void) {
             uint64_t nonce = next_nonce++;
             CHECK(mw_insert_pending(&w, nonce, &m) == MW_INSERTED);
             CHECK(mw_reconcile_ack(&w, nonce, id, m.sent_at_ms));
-            // Server broadcast echo must deduplicate cleanly.
             CHECK(mw_insert(&w, &m, MW_TRIM_OLDEST) == MW_DUPLICATE);
         } else {
             CHECK(mw_insert(&w, &m, MW_TRIM_OLDEST) == MW_INSERTED);
@@ -143,10 +130,8 @@ static void test_stress_10k_switches_and_50k_messages(void) {
     CHECK(w.count <= MW_CAPACITY);
     CHECK(mw_last_id(&w) == 50000u);
     CHECK(slab_ring_used(slab) == 0);
-    // Growable arenas stay tiny (~128 KiB), far below the 15 MB client budget.
     CHECK(arena_bytes < 1024u * 1024u);
 
-    // Verify last message slice integrity.
     int64_t last_idx = mw_find(&w, 50000u);
     CHECK(last_idx >= 0);
     CHECK(str_equals(mw_msg_body(&w, &w.items[last_idx]),

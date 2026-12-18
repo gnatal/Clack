@@ -1,18 +1,3 @@
-// clack_server --backup / --verify-backup (Part 13).
-//
-// Layout of a backup directory:
-//   clack-server.db        SQLite online-backup snapshot
-//   blobs/<64 hex>         attachments, checked against their SHA-256 name
-//   segments/ch-*.seg      message segment logs, copied up to their length
-//                          when opened (the segment reader drops a torn tail)
-//   MANIFEST               "clack-backup v1", then "<sha256> <bytes> <path>"
-//
-// Order matters: the database is copied first, so every message it refers to
-// is already in the segment files that are copied after it.
-//
-// Only names this code generated are ever read back from MANIFEST: a hostile
-// manifest cannot point outside the backup directory.
-
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -39,10 +24,6 @@ typedef enum {
     BACKUP_KIND_SEGMENT,
 } BackupKind;
 
-// ===========================================================================
-// Names and paths
-// ===========================================================================
-
 static bool backup_is_hex(const char *s, size_t len) {
     for (size_t i = 0; i < len; i++) {
         char c = s[i];
@@ -57,7 +38,6 @@ static bool backup_is_blob_name(const char *name) {
     return strlen(name) == ATTACH_HEX_CHARS && backup_is_hex(name, ATTACH_HEX_CHARS);
 }
 
-// "ch-" + 16 hex + "-" + 8 hex + ".seg" (segment_log.c's naming).
 static bool backup_is_segment_name(const char *name) {
     return strlen(name) == BACKUP_SEG_NAME_LEN && memcmp(name, "ch-", 3) == 0 && backup_is_hex(name + 3, 16) &&
            name[19] == '-' && backup_is_hex(name + 20, 8) && memcmp(name + 28, ".seg", 4) == 0;
@@ -68,7 +48,6 @@ static ErrCode backup_join(char out[HUB_MAX_PATH_BYTES], const char *dir, const 
     return (n > 0 && (size_t)n < HUB_MAX_PATH_BYTES) ? ERR_OK : ERR_BUFFER_TOO_SMALL;
 }
 
-// Creates `dir`, or accepts an existing empty one. Never mixes into old data.
 static ErrCode backup_make_empty_dir(const char *dir) {
     if (plat_mkdir_private(dir) == 0) {
         return ERR_OK;
@@ -80,15 +59,10 @@ static ErrCode backup_make_empty_dir(const char *dir) {
     if (plat_dir_open(dir, &d) != ERR_OK) {
         return ERR_IO;
     }
-    // plat_dir_next skips "." and "..": any name at all means "not empty".
     ErrCode err = (plat_dir_next(d) != NULL) ? ERR_INVALID_ARG : ERR_OK;
     plat_dir_close(&d);
     return err;
 }
-
-// ===========================================================================
-// Copy & hash
-// ===========================================================================
 
 typedef struct {
     uint8_t sha256[CRYPTO_SHA256_BYTES];
@@ -110,7 +84,6 @@ static ErrCode backup_write_all(int fd, const uint8_t *buf, size_t len) {
     return ERR_OK;
 }
 
-// Streams src (up to its size when opened) into dst_fd_or_neg (-1: hash only).
 static ErrCode backup_stream(int src_fd, int dst_fd, FileDigest *out) {
     PlatStat st = {0};
     if (plat_fstat(src_fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
@@ -121,7 +94,7 @@ static ErrCode backup_stream(int src_fd, int dst_fd, FileDigest *out) {
     if (err != ERR_OK) {
         return err;
     }
-    static uint8_t buf[BACKUP_COPY_CHUNK];  // Single-threaded operator tool.
+    static uint8_t buf[BACKUP_COPY_CHUNK];
     uint64_t remaining = (uint64_t)st.st_size;
     uint64_t total = 0;
     while (remaining > 0 && err == ERR_OK) {
@@ -131,7 +104,7 @@ static ErrCode backup_stream(int src_fd, int dst_fd, FileDigest *out) {
             continue;
         }
         if (n <= 0) {
-            err = ERR_IO;  // Shrunk while copying: segments only ever grow.
+            err = ERR_IO;
             break;
         }
         crypto_sha256_update(sha, bytes_make(buf, (size_t)n));
@@ -177,10 +150,6 @@ static ErrCode backup_copy_file(const char *src, const char *dst, FileDigest *ou
     return err;
 }
 
-// ===========================================================================
-// Manifest
-// ===========================================================================
-
 static ErrCode backup_manifest_add(FILE *manifest, const char *rel_path, const FileDigest *d) {
     char hex[ATTACH_HEX_CHARS + 1];
     attachment_hex(d->sha256, hex);
@@ -201,10 +170,6 @@ static void backup_tally(HubBackupReport *r, BackupKind kind, uint64_t bytes) {
         break;
     }
 }
-
-// ===========================================================================
-// Backup
-// ===========================================================================
 
 typedef struct {
     FILE *manifest;
@@ -231,8 +196,6 @@ static ErrCode backup_one(BackupRun *run, BackupKind kind, const char *src_dir, 
         char hex[ATTACH_HEX_CHARS + 1];
         attachment_hex(d.sha256, hex);
         if (strcmp(hex, name) != 0) {
-            // A blob that does not match its name is corrupt: leave it out
-            // (and say so) instead of failing every future backup.
             LOG_WARN("backup: blob %.16s... does not match its digest; skipped", name);
             plat_unlink(dst);
             return ERR_OK;
@@ -255,7 +218,7 @@ static ErrCode backup_dir(BackupRun *run, BackupKind kind, const char *src_dir, 
     }
     PlatDir *d = NULL;
     if (plat_dir_open(src_dir, &d) != ERR_OK) {
-        return plat_path_exists(src_dir) ? ERR_IO : ERR_OK;  // Missing: nothing stored yet.
+        return plat_path_exists(src_dir) ? ERR_IO : ERR_OK;
     }
     const char *name = NULL;
     while (err == ERR_OK && (name = plat_dir_next(d)) != NULL) {
@@ -293,7 +256,7 @@ static ErrCode backup_database(BackupRun *run, const char *db_path) {
 }
 
 static ErrCode backup_default_seg_dir(const char *db_path, char out[HUB_MAX_PATH_BYTES]) {
-    int n = snprintf(out, HUB_MAX_PATH_BYTES, "%s-segments", db_path);  // Same default as hub.c.
+    int n = snprintf(out, HUB_MAX_PATH_BYTES, "%s-segments", db_path);
     return (n > 0 && (size_t)n < HUB_MAX_PATH_BYTES) ? ERR_OK : ERR_BUFFER_TOO_SMALL;
 }
 
@@ -361,21 +324,16 @@ ErrCode hub_backup(const char *db_path, const char *blob_dir, const char *seg_di
         err = hub_verify_backup(out_dir, &verified);
     }
     if (err == ERR_OK && !backup_reports_match(&verified, &report)) {
-        err = ERR_IO;  // Read back differently from what was written.
+        err = ERR_IO;
     }
     *out_report = report;
     return err;
 }
 
-// ===========================================================================
-// Verify
-// ===========================================================================
-
-// "<64 hex> <decimal> <path>" with a path this module could have written.
 static bool backup_parse_line(char *line, char **out_hex, uint64_t *out_bytes, char **out_path, BackupKind *kind) {
     size_t len = strlen(line);
     if (len == 0 || line[len - 1] != '\n') {
-        return false;  // Over-long or unterminated.
+        return false;
     }
     line[len - 1] = '\0';
     if (len < ATTACH_HEX_CHARS + 4u || !backup_is_hex(line, ATTACH_HEX_CHARS) || line[ATTACH_HEX_CHARS] != ' ') {
@@ -430,7 +388,7 @@ static ErrCode backup_verify_entry(const char *dir, char *line, HubBackupReport 
         err = ERR_IO;
     }
     if (err == ERR_OK && kind == BACKUP_KIND_DB) {
-        err = (report->db_bytes == 0) ? sdb_check_integrity(path) : ERR_IO;  // Exactly one database.
+        err = (report->db_bytes == 0) ? sdb_check_integrity(path) : ERR_IO;
     }
     if (err == ERR_OK) {
         backup_tally(report, kind, bytes);

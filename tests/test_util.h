@@ -1,9 +1,6 @@
 #ifndef CLACK_TEST_UTIL_H
 #define CLACK_TEST_UTIL_H
 
-// Minimal dependency-free test harness: CHECK records a failure and keeps
-// going so one run reports every broken expectation.
-
 #include <errno.h>
 #include <stdio.h>
 #include <time.h>
@@ -37,8 +34,6 @@ static inline int test_finish(const char *suite) {
     return 1;
 }
 
-// usleep() is not in POSIX.1-2008 (glibc hides it under _POSIX_C_SOURCE),
-// so tests sleep through this instead.
 static inline void test_sleep_us(long usec) {
 #if defined(_WIN32)
     Sleep((DWORD)((usec + 999) / 1000));
@@ -47,7 +42,6 @@ static inline void test_sleep_us(long usec) {
     ts.tv_sec = (time_t)(usec / 1000000L);
     ts.tv_nsec = (usec % 1000000L) * 1000L;
     while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {
-        // Interrupted by a signal: sleep for the remainder.
     }
 #endif
 }

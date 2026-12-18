@@ -1,9 +1,3 @@
-// Part 10: membership removal and the Sender Key distribution mailbox.
-//
-// The hub stores Sender Keys as opaque ciphertext sealed pairwise between
-// sender and recipient (X25519 + XChaCha20-Poly1305 + Ed25519, see
-// documentation/sender_keys.md). It can route and delete them, never open them.
-
 #include <string.h>
 
 #include "core/log.h"
@@ -86,7 +80,6 @@ ErrCode sdb_put_sender_key(ServerDb *db, uint64_t channel_id, uint64_t sender_id
     return sdb_step_write(db, stmt, rc, NULL);
 }
 
-// Copies one SELECT row; false when a column is out of range (corrupt file).
 static bool sdb_read_sender_key(sqlite3_stmt *stmt, SdbSenderKey *out) {
     memset(out, 0, sizeof(*out));
     out->row_id = sdb_column_id(stmt, 0);
@@ -114,8 +107,6 @@ ErrCode sdb_next_sender_key(ServerDb *db, uint64_t recipient_id, uint64_t after_
     }
     *out_found = false;
     uint64_t cursor = after_row_id;
-    // Skips (rather than stops at) a malformed row, so one corrupt row
-    // cannot hide every later key.
     for (;;) {
         sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_NEXT_SENDER_KEY);
         int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)recipient_id);
@@ -145,10 +136,6 @@ ErrCode sdb_next_sender_key(ServerDb *db, uint64_t recipient_id, uint64_t after_
         cursor = row_id;
     }
 }
-
-// ===========================================================================
-// Part 12 (protocol v11): zero-knowledge message metadata
-// ===========================================================================
 
 ErrCode sdb_record_message_meta(ServerDb *db, const SdbMessageMeta *meta) {
     if (db == NULL || meta == NULL || meta->message_id == 0 || meta->channel_id == 0 ||

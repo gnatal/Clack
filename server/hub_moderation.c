@@ -1,25 +1,3 @@
-// Part 21 (protocol v19): message reports, bans, posting restrictions,
-// information barriers and retention runs.
-//
-// Security model:
-//   * A report names a message in a channel the reporter belongs to; the
-//     hub records who wrote it from its own segment log (never from the
-//     client). The decrypted copy travels sealed to the admins' X25519 keys
-//     (crypto/report_seal.h): the hub stores it but cannot read it.
-//   * A ban signs the account out everywhere, refuses its sign-ins and
-//     removes it from every channel, so the remaining members rotate their
-//     Sender Keys (member epoch bump) and the banned devices can never read
-//     what is posted afterwards. Group DMs keep their fixed member set but
-//     get the same epoch bump. A ban is reversible (reactivation); memberships
-//     are not restored, except #general.
-//   * Posting policy is enforced on every way a post enters a channel:
-//     SEND_TEXT, SEND_E2EE, SEND_ATTACHMENT and scheduled messages (both when
-//     scheduled and again when delivered).
-//   * Information barriers forbid DMs, group DMs, joins and invites between
-//     two user groups. Named channels shared before a barrier was set keep
-//     their members (admins remove people explicitly).
-//   * Retention never runs under legal hold.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -28,10 +6,6 @@
 #include "rbac.h"
 
 static const char META_LAST_GC[] = "last_gc";
-
-// ===========================================================================
-// Delivery helpers
-// ===========================================================================
 
 void hub_send_moderation(Hub *hub, int32_t user_index, const Packet *p) {
     hub_send_to_user(hub, user_index, p);
@@ -47,10 +21,6 @@ static void hub_send_to_admins(Hub *hub, const Packet *p) {
     }
 }
 
-// ===========================================================================
-// Reports
-// ===========================================================================
-
 typedef struct {
     uint64_t message_id;
     uint64_t author_id;
@@ -63,10 +33,9 @@ static bool hub_find_message_visit(const SegRecordView *rec, void *userdata) {
         lookup->author_id = rec->author_id;
         lookup->is_found = true;
     }
-    return false;  // One record is all we asked for.
+    return false;
 }
 
-// The author of a stored message, from the hub's own log.
 static ErrCode hub_message_author(Hub *hub, uint64_t channel_id, uint64_t message_id, bool *out_found,
                                   uint64_t *out_author_id) {
     MessageLookup lookup = {.message_id = message_id};
@@ -79,8 +48,8 @@ static ErrCode hub_message_author(Hub *hub, uint64_t channel_id, uint64_t messag
 static void hub_report_reply(HubConn *conn, uint8_t error, uint64_t report_id) {
     Packet p = {0};
     p.type = PACKET_ADMIN_RESULT;
-    p.data.admin_result.op = 0;  // 0 = the answer to REPORT_MESSAGE.
-    p.data.admin_result.error = error;  // 0 = filed.
+    p.data.admin_result.op = 0;
+    p.data.admin_result.error = error;
     p.data.admin_result.target_id = report_id;
     hub_send(conn, &p);
 }
@@ -98,7 +67,7 @@ static void hub_report_announce(Hub *hub, const SdbReport *report, uint64_t repo
     p.data.admin_report.created_at_ms = now_ms;
     p.data.admin_report.note = report->note;
     p.data.admin_report.sealed = report->sealed;
-    hub_send_to_admins(hub, &p);  // The moderation queue updates live.
+    hub_send_to_admins(hub, &p);
 }
 
 ErrCode hub_handle_report_message(Hub *hub, HubConn *conn, const Packet *p) {
@@ -116,7 +85,7 @@ ErrCode hub_handle_report_message(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t author_id = 0;
     ErrCode err = hub_message_author(hub, channel_id, message_id, &is_found, &author_id);
     if (err != ERR_OK || !is_found) {
-        hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);  // Unknown and hidden look alike.
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }
     SdbReport report = {
@@ -132,7 +101,7 @@ ErrCode hub_handle_report_message(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t report_id = 0;
     err = sdb_insert_report(hub->db, &report, now, &report_id);
     if (err == ERR_ALREADY_EXISTS) {
-        hub_report_reply(conn, (uint8_t)PROTO_ERR_LIMIT_REACHED, 0);  // Already reported by this person.
+        hub_report_reply(conn, (uint8_t)PROTO_ERR_LIMIT_REACHED, 0);
         return ERR_OK;
     }
     if (err != ERR_OK) {
@@ -144,15 +113,11 @@ ErrCode hub_handle_report_message(Hub *hub, HubConn *conn, const Packet *p) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// Moderation actions
-// ===========================================================================
-
 ErrCode hub_moderate_remove_message(Hub *hub, int32_t channel_index, uint64_t message_id, uint64_t author_id,
                                     uint64_t by_user_id) {
     uint64_t channel_id = hub->channels[channel_index].id;
     if (!seglog_has_message(hub->seglog, channel_id, message_id)) {
-        return ERR_OK;  // Already gone (retention).
+        return ERR_OK;
     }
     ErrCode err = sdb_redact_message(hub->db, channel_id, message_id, author_id);
     if (err != ERR_OK) {
@@ -173,7 +138,7 @@ static ErrCode hub_ban_leave_channels(Hub *hub, int32_t user_index, uint64_t by_
         int32_t ch = (int32_t)c;
         const HubChannel *channel = &hub->channels[c];
         if (channel->is_deleted || channel->is_dm || !hub_is_member(hub, user_index, ch)) {
-            continue;  // A DM's other side can no longer reach anyone: nothing to rotate.
+            continue;
         }
         ErrCode err = channel->is_group_dm ? hub_note_departure(hub, ch)
                                            : hub_remove_member(hub, ch, user_index, by_user_id);
@@ -197,10 +162,10 @@ ErrCode hub_ban_user(Hub *hub, int32_t user_index, uint64_t by_user_id) {
         return err;
     }
     user->is_banned = true;
-    hub_close_user_conns(hub, user_index, NULL);  // Every device, data links included.
+    hub_close_user_conns(hub, user_index, NULL);
     err = hub_ban_leave_channels(hub, user_index, by_user_id);
     Packet announce = hub_user_packet(user);
-    hub_broadcast_about(hub, user_index, &announce);  // Shown as deactivated.
+    hub_broadcast_about(hub, user_index, &announce);
     LOG_INFO("user id %llu was deactivated by an admin", (unsigned long long)user->id);
     return err;
 }
@@ -223,10 +188,6 @@ ErrCode hub_unban_user(Hub *hub, int32_t user_index) {
     hub_broadcast_about(hub, user_index, &announce);
     return err;
 }
-
-// ===========================================================================
-// Posting and barriers
-// ===========================================================================
 
 static bool hub_group_has(const HubUserGroup *group, uint64_t user_id) {
     uint32_t lo = 0;
@@ -321,10 +282,6 @@ bool hub_refuse_if_cannot_post(Hub *hub, HubConn *conn, int32_t channel_index, b
     return false;
 }
 
-// ===========================================================================
-// Retention
-// ===========================================================================
-
 static void hub_retention_on_record(uint64_t author_id, uint64_t bytes, void *ctx) {
     Hub *hub = ctx;
     int32_t index = hub_find_user_by_id(hub, author_id);
@@ -355,7 +312,7 @@ static void hub_store_last_gc(Hub *hub) {
 ErrCode hub_run_retention(Hub *hub, RetentionReport *out_report) {
     memset(out_report, 0, sizeof(*out_report));
     if ((hub->config.compliance_flags & PROTO_COMPLIANCE_LEGAL_HOLD) != 0) {
-        return ERR_FORBIDDEN;  // Legal hold: nothing may expire.
+        return ERR_FORBIDDEN;
     }
     RetentionJob job = {
         .db = hub->db,

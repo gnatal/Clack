@@ -28,7 +28,7 @@ bool rbac_role_has(ProtoRole role, RbacPermission permission) {
     if (role == PROTO_ROLE_ADMIN) {
         return !rbac_owner_only(permission);
     }
-    return false;  // Members and guests: no admin operation at all.
+    return false;
 }
 
 bool rbac_op_permission(ProtoAdminOp op, bool targets_workspace, RbacPermission *out_permission) {
@@ -45,7 +45,7 @@ bool rbac_op_permission(ProtoAdminOp op, bool targets_workspace, RbacPermission 
         p = targets_workspace ? RBAC_MANAGE_RETENTION : RBAC_MANAGE_USERS;
         break;
     case PROTO_ADMIN_SET_ROLE:
-        p = RBAC_ASSIGN_ROLES;  // Granting OWNER is checked by rbac_can_set_role.
+        p = RBAC_ASSIGN_ROLES;
         break;
     case PROTO_ADMIN_CHANNEL_POSTING:
     case PROTO_ADMIN_CHANNEL_MANAGER:
@@ -102,7 +102,6 @@ static bool rbac_is_assignable(ProtoRole role) {
 }
 
 bool rbac_can_set_role(ProtoRole actor, ProtoRole current, ProtoRole wanted) {
-    // Guests become members by invitation, not by a role change.
     if (!rbac_is_assignable(current) || !rbac_is_assignable(wanted) || !rbac_can_act_on(actor, current)) {
         return false;
     }
@@ -127,7 +126,7 @@ bool rbac_can_post(ProtoPostingPolicy policy, ProtoRole role, bool is_manager, b
     case PROTO_POST_MANAGERS_THREADS_OPEN:
         return is_privileged || is_thread_reply;
     }
-    return is_privileged;  // An unknown policy is as strict as the strictest.
+    return is_privileged;
 }
 
 const char *rbac_role_name(ProtoRole role) {

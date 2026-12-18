@@ -1,6 +1,3 @@
-// Workspace invites (Part 13, protocol v12), backups and health checks.
-// Every query is a prepared statement with bound parameters.
-
 #include <string.h>
 
 #include "core/log.h"
@@ -47,8 +44,6 @@ static uint32_t sdb_column_u32(sqlite3_stmt *stmt, int column) {
     return (value > (sqlite3_int64)UINT32_MAX) ? UINT32_MAX : (uint32_t)value;
 }
 
-// Columns: id, code_hash, creator_id, created_at_ms, expires_at_ms,
-// max_uses, uses_count, revoked. Rows are validated like any stored input.
 static bool sdb_read_invite(sqlite3_stmt *stmt, SdbInvite *out) {
     SdbInvite inv = {0};
     inv.id = sdb_column_id(stmt, 0);
@@ -84,7 +79,6 @@ ErrCode sdb_find_invite(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BY
     ErrCode err = ERR_OK;
     if (rc == SQLITE_ROW) {
         SdbInvite inv = {0};
-        // The index found it; the constant-time compare is what decides.
         if (sdb_read_invite(stmt, &inv) &&
             crypto_bytes_equal(inv.code_hash, code_hash, SDB_INVITE_HASH_BYTES)) {
             *out_invite = inv;
@@ -116,7 +110,7 @@ ErrCode sdb_redeem_invite(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_
     }
     err = sdb_step_write(db, stmt, rc, NULL);
     if (err != ERR_OK || sqlite3_changes(db->handle) != 1) {
-        return err;  // Expired, revoked or used up meanwhile.
+        return err;
     }
     *out_redeemed = true;
     if (user_id == 0) {
@@ -229,8 +223,6 @@ void sdb_rollback(ServerDb *db) {
     }
 }
 
-// SQLite's online backup API copies a consistent snapshot page by page while
-// the hub keeps writing (WAL readers never block the writer).
 ErrCode sdb_backup_to(ServerDb *db, const char *dest_path) {
     if (db == NULL || dest_path == NULL || dest_path[0] == '\0') {
         return ERR_INVALID_ARG;
@@ -247,8 +239,6 @@ ErrCode sdb_backup_to(ServerDb *db, const char *dest_path) {
     if (backup != NULL) {
         int rc = SQLITE_OK;
         uint32_t busy_waits = 0;
-        // Small steps with short sleeps let a running hub keep writing; a
-        // database locked for over ~30 s fails the backup instead of hanging.
         do {
             rc = sqlite3_backup_step(backup, 256);
             if (rc == SQLITE_BUSY || rc == SQLITE_LOCKED) {
@@ -263,8 +253,6 @@ ErrCode sdb_backup_to(ServerDb *db, const char *dest_path) {
     if (err != ERR_OK) {
         LOG_ERROR("backup: sqlite online backup failed: %s", sqlite3_errmsg(dest));
     }
-    // A self-contained file: no -wal/-shm companions, so it can be copied
-    // anywhere and verified read-only.
     if (err == ERR_OK && sqlite3_exec(dest, "PRAGMA journal_mode=DELETE", NULL, NULL, NULL) != SQLITE_OK) {
         err = ERR_DB;
     }
@@ -272,7 +260,6 @@ ErrCode sdb_backup_to(ServerDb *db, const char *dest_path) {
     return err;
 }
 
-// Opened read-only: verifying a backup never modifies it.
 ErrCode sdb_check_integrity(const char *path) {
     if (path == NULL || path[0] == '\0') {
         return ERR_INVALID_ARG;

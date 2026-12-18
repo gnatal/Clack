@@ -1,5 +1,3 @@
-// Hub lifecycle, state tables and the poll() event loop.
-
 #include "hub.h"
 
 #include <errno.h>
@@ -16,10 +14,6 @@
 #define HUB_LISTEN_BACKLOG   512
 #define HUB_MAX_ACCEPTS_PER_ITERATION 64u
 
-// ===========================================================================
-// Bit sets and lookups
-// ===========================================================================
-
 bool hub_bit_get(const uint8_t *bits, uint32_t index) {
     return (bits[index / 8u] & (uint8_t)(1u << (index % 8u))) != 0;
 }
@@ -33,7 +27,6 @@ void hub_bit_set(uint8_t *bits, uint32_t index, bool value) {
     }
 }
 
-// Both tables are sorted by id because ids only ever grow (AUTOINCREMENT).
 int32_t hub_find_user_by_id(const Hub *hub, uint64_t id) {
     uint32_t lo = 0;
     uint32_t hi = hub->user_count;
@@ -62,8 +55,6 @@ int32_t hub_find_channel_by_id(const Hub *hub, uint64_t id) {
     return (lo < hub->channel_count && hub->channels[lo].id == id) ? (int32_t)lo : -1;
 }
 
-// Linear scans: names are looked up only on AUTH, INVITE and CREATE, which
-// are rate limited and rare compared to messages.
 int32_t hub_find_user_by_name(const Hub *hub, StrSlice name) {
     for (uint32_t i = 0; i < hub->user_count; i++) {
         if (str_equals(str_make(hub->users[i].name, hub->users[i].name_len), name)) {
@@ -75,7 +66,6 @@ int32_t hub_find_user_by_name(const Hub *hub, StrSlice name) {
 
 int32_t hub_find_channel_by_name(const Hub *hub, StrSlice name) {
     for (uint32_t i = 0; i < hub->channel_count; i++) {
-        // DMs have no name; a deleted channel's name is free again (Part 16).
         bool is_named = !hub->channels[i].is_dm && !hub->channels[i].is_group_dm && !hub->channels[i].is_deleted;
         if (is_named && str_equals(str_make(hub->channels[i].name, hub->channels[i].name_len), name)) {
             return (int32_t)i;
@@ -111,7 +101,6 @@ void hub_set_membership(Hub *hub, int32_t channel_index, int32_t user_index, boo
     }
 }
 
-// Whether the group DM's members are exactly `member_ids` (ascending).
 static bool hub_group_dm_matches(const Hub *hub, int32_t channel_index, const uint64_t *member_ids, size_t count) {
     if (hub->channels[channel_index].member_count != count) {
         return false;
@@ -133,10 +122,6 @@ int32_t hub_find_group_dm(const Hub *hub, const uint64_t *member_ids, size_t cou
     }
     return -1;
 }
-
-// ===========================================================================
-// State tables
-// ===========================================================================
 
 ErrCode hub_append_user(Hub *hub, uint64_t id, StrSlice name, const uint8_t *token_hash,
                         int32_t *out_index) {
@@ -161,7 +146,6 @@ ErrCode hub_append_user(Hub *hub, uint64_t id, StrSlice name, const uint8_t *tok
     return ERR_OK;
 }
 
-// The next free slot for a channel with this id (ids must keep increasing).
 static HubChannel *hub_channel_slot(Hub *hub, uint64_t id, ErrCode *out_err) {
     if (hub->channel_count >= HUB_MAX_CHANNELS) {
         *out_err = ERR_LIMIT_REACHED;
@@ -238,13 +222,10 @@ int32_t hub_find_dm(const Hub *hub, uint64_t user_a, uint64_t user_b) {
     return -1;
 }
 
-// --- Startup load: rows from disk are validated like network input. ---
-
 static void hub_load_user_row(const SdbUser *row, void *userdata) {
     Hub *hub = userdata;
     int32_t index = -1;
     if (row->remote_global_id != 0) {
-        // Part 16: a federated person; the same checks as when they arrived.
         if (hub_append_remote_user(hub, row->id, row->name, row->remote_global_id, &index) != ERR_OK) {
             LOG_WARN("skipping invalid stored remote user (id %llu)", (unsigned long long)row->id);
             return;
@@ -260,7 +241,6 @@ static void hub_load_user_row(const SdbUser *row, void *userdata) {
         return;
     }
     hub_user_load_profile(&hub->users[index], row);
-    // Fail closed: an unknown stored kind is the most restricted guest.
     ProtoGuestKind kind = PROTO_GUEST_SINGLE;
     if (row->guest_kind == (uint8_t)PROTO_GUEST_NONE) {
         kind = PROTO_GUEST_NONE;
@@ -274,7 +254,6 @@ static void hub_load_user_row(const SdbUser *row, void *userdata) {
     }
 }
 
-// Part 16: what a named channel row adds (rows from disk are untrusted).
 static void hub_load_channel_extras(HubChannel *channel, const SdbChannel *row) {
     channel->visibility = (row->visibility == 0u) ? PROTO_VISIBILITY_PUBLIC : PROTO_VISIBILITY_PRIVATE;
     channel->is_archived = row->is_archived;
@@ -291,7 +270,6 @@ static void hub_load_channel_extras(HubChannel *channel, const SdbChannel *row) 
 static ErrCode hub_load_channel_kind(Hub *hub, const SdbChannel *row, int32_t *out_index) {
     bool is_dm = row->kind == 1u || row->dm_user_ids[0] != 0 || row->dm_user_ids[1] != 0;
     if (row->is_deleted) {
-        // Kept as a tombstone slot so ids stay sorted; it has no members.
         ErrCode err = hub_append_group_dm_channel(hub, row->id, out_index);
         if (err == ERR_OK) {
             hub->channels[*out_index].is_deleted = true;
@@ -331,7 +309,6 @@ static void hub_load_member_row(uint64_t channel_id, uint64_t user_id, void *use
     if (ch < 0 || hub->channels[ch].is_deleted) {
         return;
     }
-    // A DM's members are its two users and nobody else, whatever the rows say.
     bool is_allowed = !hub->channels[ch].is_dm || hub->channels[ch].dm_user_ids[0] == user_id ||
                       hub->channels[ch].dm_user_ids[1] == user_id;
     if (is_allowed && user >= 0) {
@@ -359,7 +336,7 @@ static ErrCode hub_ensure_default_channel(Hub *hub) {
 
 static void hub_assign_global_ids(Hub *hub) {
     for (uint32_t i = 0; i < hub->user_count; i++) {
-        if (!hub->users[i].is_remote) {  // Remote people keep their home hub's id.
+        if (!hub->users[i].is_remote) {
             hub->users[i].global_id = hub_global_user_id(hub->identity.public_key, hub->users[i].id);
         }
     }
@@ -380,23 +357,23 @@ static ErrCode hub_load_state(Hub *hub) {
         err = hub_load_emotes(hub);
     }
     if (err == ERR_OK) {
-        err = hub_load_user_groups(hub);  // Part 15; also finds the next status expiry.
+        err = hub_load_user_groups(hub);
     }
     if (err == ERR_OK) {
         err = hub_load_keys(hub);
     }
     if (err == ERR_OK) {
-        hub_assign_global_ids(hub);  // Part 16: needs the hub identity (above).
+        hub_assign_global_ids(hub);
         err = hub_load_docs(hub);
     }
     if (err == ERR_OK) {
-        err = hub_load_admin_state(hub);  // Part 21: roles, policies; signs with the identity.
+        err = hub_load_admin_state(hub);
     }
     if (err == ERR_OK) {
-        err = hub_sso_init(hub);  // Part 21: validates the SSO settings and loads the JWKS.
+        err = hub_sso_init(hub);
     }
     if (err == ERR_OK) {
-        err = sdb_prune_sessions(hub->db, 0, hub_wall_clock_ms(), 0);  // Expired ones.
+        err = sdb_prune_sessions(hub->db, 0, hub_wall_clock_ms(), 0);
     }
     if (err == ERR_OK) {
         LOG_INFO("hub state: %u users, %u channels, %u emotes", (unsigned)hub->user_count,
@@ -405,14 +382,9 @@ static ErrCode hub_load_state(Hub *hub) {
     return err;
 }
 
-// ===========================================================================
-// Connections
-// ===========================================================================
-
 static void hub_conn_destroy(Hub *hub, HubConn **conn_ptr) {
     HubConn *conn = *conn_ptr;
     if (conn->link != NULL && link_has_pending_tx(conn->link)) {
-        // Best effort: lets a final ERROR (e.g. "name taken") reach the client.
         link_flush(conn->link);
     }
     link_destroy(&conn->link);
@@ -447,8 +419,6 @@ static void hub_accept_one(Hub *hub, int fd) {
     conn->totp_user_index = -1;
     conn->download_fd = -1;
     hub_productivity_init_conn(conn, now);
-    // The whole handshake plus AUTH must finish in this window, so idle
-    // sockets cannot hold connection slots.
     conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;
     ErrCode err = link_create(fd, CRYPTO_ROLE_SERVER, PROTO_DIR_TO_SERVER, &hub->identity,
                               HUB_TX_BUFFER_BYTES, now, &conn->link);
@@ -458,7 +428,6 @@ static void hub_accept_one(Hub *hub, int fd) {
         return;
     }
     if (hub->tls_ctx != NULL) {
-        // TLS 1.3 outside, the signed Clack handshake inside (Part 13).
         TlsConn *tls = NULL;
         err = tls_conn_create(hub->tls_ctx, fd, true, NULL, &tls);
         if (err == ERR_OK) {
@@ -466,7 +435,7 @@ static void hub_accept_one(Hub *hub, int fd) {
         }
         tls_conn_destroy(&tls);
         if (err != ERR_OK) {
-            link_destroy(&conn->link);  // Closes fd.
+            link_destroy(&conn->link);
             free(conn);
             return;
         }
@@ -479,7 +448,7 @@ static void hub_accept_pending(Hub *hub, int listen_fd) {
     for (uint32_t i = 0; i < HUB_MAX_ACCEPTS_PER_ITERATION; i++) {
         int fd = plat_accept(listen_fd, NULL, NULL);
         if (fd < 0) {
-            return;  // EAGAIN: nothing more to accept.
+            return;
         }
         hub_accept_one(hub, fd);
     }
@@ -495,7 +464,6 @@ static ErrCode hub_on_packet(void *ctx, const Packet *packet) {
     return hub_handle_packet(d->hub, d->conn, packet);
 }
 
-// Part 16: only links we dialed check the peer here (see hub_fed.c).
 static ErrCode hub_on_secured(void *ctx, const LinkPeer *peer) {
     HubDispatch *d = ctx;
     return hub_fed_on_secured(d->hub, d->conn, peer);
@@ -507,7 +475,7 @@ static void hub_service_conn(Hub *hub, HubConn *conn, short revents) {
     }
     ErrCode err = ERR_OK;
     if (!conn->is_auth_pending && link_has_buffered_rx(conn->link)) {
-        revents |= POLLIN;  // TLS holds decrypted bytes poll() cannot see.
+        revents |= POLLIN;
     }
     if ((revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
         HubDispatch dispatch = {.hub = hub, .conn = conn};
@@ -523,8 +491,6 @@ static void hub_service_conn(Hub *hub, HubConn *conn, short revents) {
     }
 }
 
-// Removes closed connections. Runs only between dispatches, so no handler
-// ever sees a connection freed underneath it.
 static void hub_sweep_closed(Hub *hub) {
     uint32_t i = 0;
     while (i < hub->conn_count) {
@@ -546,8 +512,6 @@ static void hub_sweep_closed(Hub *hub) {
 static void hub_check_deadlines(Hub *hub, int64_t now) {
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         HubConn *conn = hub->conns[i];
-        // A connection whose password is on the worker is waiting on us,
-        // not stalling: the worker always answers.
         if (conn->user_index < 0 && !conn->is_auth_pending && now >= conn->auth_deadline_ms) {
             hub_close_conn_later(conn, ERR_TIMEOUT);
         }
@@ -558,7 +522,6 @@ static void hub_check_deadlines(Hub *hub, int64_t now) {
     hub_scheduled_tick(hub);
 }
 
-// Flushes output and streams pending bootstrap state for every connection.
 static void hub_flush_all(Hub *hub) {
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         HubConn *conn = hub->conns[i];
@@ -566,7 +529,7 @@ static void hub_flush_all(Hub *hub) {
             continue;
         }
         hub_pump_bootstrap(hub, conn);
-        hub_pump_directory(hub, conn);  // Part 16: CHANNEL_LIST_PUBLIC.
+        hub_pump_directory(hub, conn);
         hub_pump_download(hub, conn);
         if (link_has_pending_tx(conn->link)) {
             ErrCode err = link_flush(conn->link);
@@ -577,15 +540,8 @@ static void hub_flush_all(Hub *hub) {
     }
 }
 
-// ===========================================================================
-// Event loop
-// ===========================================================================
-
 static short hub_conn_poll_events(const HubConn *conn) {
     short events = 0;
-    // Back-pressure: stop reading from a client whose output is backing up,
-    // so requests (e.g. SYNC floods) cannot outrun its own download speed.
-    // Nor while its AUTH is on the worker: nothing may overtake it.
     if (!conn->is_auth_pending &&
         link_tx_free(conn->link) >= HUB_LIVE_RESERVE_BYTES + LINK_MAX_WIRE_PACKET_BYTES) {
         events |= POLLIN;
@@ -609,14 +565,14 @@ static int hub_poll_timeout(const Hub *hub, int64_t now) {
         }
         bool is_booting = conn->user_index >= 0 && (conn->boot_phase != BOOT_DONE || conn->is_listing_directory);
         if (is_booting && !link_has_pending_tx(conn->link)) {
-            wait = 0;  // Bootstrap can make progress right away.
+            wait = 0;
         }
         if (hub_conn_has_download_work(conn) &&
             link_tx_free(conn->link) >= LINK_MAX_WIRE_PACKET_BYTES) {
-            wait = 0;  // More of a download fits in the buffer now.
+            wait = 0;
         }
         if (!conn->is_auth_pending && link_has_buffered_rx(conn->link)) {
-            wait = 0;  // TLS already decrypted more input.
+            wait = 0;
         }
     }
     int64_t fed_deadline = hub_fed_next_deadline(hub);
@@ -642,7 +598,6 @@ static int hub_poll_timeout(const Hub *hub, int64_t now) {
     return (wait < 0) ? 0 : (int)wait;
 }
 
-// Finishes the requests the worker threads have answered.
 static void hub_drain_worker(Hub *hub) {
     HubJob job = {0};
     while (hub_worker_poll(hub->worker, &job)) {
@@ -693,15 +648,13 @@ static void hub_iterate(Hub *hub, PlatPollFd *fds, HubConn **polled) {
         hub_call_on_udp_readable(hub);
     }
     hub_drain_worker(hub);
-    // Connections accepted below are appended after the polled range, so the
-    // fds <-> polled mapping stays valid for this iteration.
     for (size_t i = conn_start; i < count; i++) {
         if (fds[i].revents != 0 || link_has_buffered_rx(polled[i]->link)) {
             hub_service_conn(hub, polled[i], fds[i].revents);
         }
     }
     hub_admin_on_poll(hub, &fds[admin_start], admin_count, link_now_ms());
-    hub_fed_on_poll(hub, &fds[fed_start], fed_count);  // Finished connects become links.
+    hub_fed_on_poll(hub, &fds[fed_start], fed_count);
     if ((fds[1].revents & POLLIN) != 0) {
         hub_accept_pending(hub, hub->listen_fd);
     }
@@ -721,8 +674,6 @@ ErrCode hub_run(Hub *hub) {
     if (hub == NULL) {
         return ERR_INVALID_ARG;
     }
-    // +3 for the wake pipe, TCP listener, and UDP call relay; then the admin
-    // listener and its connections.
     size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS + HUB_MAX_FED_PEERS;
     PlatPollFd *fds = calloc(slots, sizeof(*fds));
     HubConn **polled = calloc(slots, sizeof(*polled));
@@ -740,10 +691,6 @@ ErrCode hub_run(Hub *hub) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// Lifecycle
-// ===========================================================================
-
 static uint16_t hub_sockaddr_port(const struct sockaddr_storage *addr) {
     if (addr->ss_family == AF_INET6) {
         return ntohs(((const struct sockaddr_in6 *)(const void *)addr)->sin6_port);
@@ -751,17 +698,14 @@ static uint16_t hub_sockaddr_port(const struct sockaddr_storage *addr) {
     return ntohs(((const struct sockaddr_in *)(const void *)addr)->sin_port);
 }
 
-// Binds and listens on one resolved address. Returns the fd or -1 (errno set).
 static int hub_listen_on(const struct addrinfo *ai, int backlog) {
     int fd = plat_socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
     if (fd < 0) {
         return -1;
     }
     plat_socket_set_listen_reuse(fd);
-    // Inherit TCP_NODELAY on accepted connections right away (Part 8).
     (void)plat_setsockopt_int(fd, IPPROTO_TCP, TCP_NODELAY, 1);
     if (ai->ai_family == AF_INET6) {
-        // Dual-stack: "::" also accepts IPv4 (as ::ffff:a.b.c.d).
         (void)plat_setsockopt_int(fd, IPPROTO_IPV6, IPV6_V6ONLY, 0);
     }
     if (plat_bind(fd, ai->ai_addr, (socklen_t)ai->ai_addrlen) < 0 || plat_listen(fd, backlog) < 0 ||
@@ -809,9 +753,6 @@ ErrCode hub_open_tcp_listener(const char *host, uint16_t port, int backlog, int 
     return ERR_OK;
 }
 
-// The chat listener. Every interface by default: "::" with IPv6 dual-stack
-// (a host without IPv6 falls back to 0.0.0.0). --local binds 127.0.0.1 and,
-// best effort, ::1 on the same port (a v6 loopback socket never accepts v4).
 static ErrCode hub_open_listener(Hub *hub) {
     const char *host = hub->config.bind_host;
     bool is_default = host == NULL || host[0] == '\0';
@@ -982,11 +923,10 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     hub->udp_fd = -1;
     hub->wake_read_fd = -1;
     hub->wake_write_fd = -1;
-    hub_fed_init(hub);  // Before any failure path: hub_destroy closes its fds.
+    hub_fed_init(hub);
     atomic_init(&hub->should_stop, false);
     atomic_init(&hub->should_reload, false);
     rate_bucket_init(&hub->register_bucket, &hub->config.live.register_rate, link_now_ms());
-    // Fixed tables: pages are only committed as rows are actually used.
     hub->users = calloc(HUB_MAX_USERS, sizeof(HubUser));
     hub->channels = calloc(HUB_MAX_CHANNELS, sizeof(HubChannel));
     hub->emotes = calloc(EMOTE_MAX_COUNT, sizeof(HubEmote));
@@ -1001,7 +941,7 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
                         hub->scratch_blob_buf != NULL && hub->scratch_ct_buf != NULL && hub->user_groups != NULL;
     ErrCode err = is_allocated ? ERR_OK : ERR_OUT_OF_MEMORY;
     if (err == ERR_OK) {
-        err = hub_ops_init(hub);  // Workspace name, TLS: fail before any I/O.
+        err = hub_ops_init(hub);
     }
     if (err == ERR_OK) {
         err = sdb_open(config->db_path, &hub->db);
@@ -1010,7 +950,7 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
         err = hub_load_state(hub);
     }
     if (err == ERR_OK) {
-        err = hub_fed_prepare(hub);  // Shared channels exist before anyone joins.
+        err = hub_fed_prepare(hub);
     }
     if (err == ERR_OK) {
         err = blob_store_open(config->blob_dir, &hub->blobs);
@@ -1057,13 +997,12 @@ bool hub_listener_has_nodelay(const Hub *hub) {
 }
 
 void hub_request_stop(Hub *hub) {
-    // Only an atomic store and write(2) / send(): async-signal-safe.
     atomic_store(&hub->should_stop, true);
     plat_wake_signal(hub->wake_write_fd);
 }
 
 static void hub_close_fd(int *fd) {
-    plat_socket_close(*fd);  // Every fd closed here is a socket.
+    plat_socket_close(*fd);
     *fd = -1;
 }
 
@@ -1072,7 +1011,7 @@ void hub_destroy(Hub **hub_ptr) {
         return;
     }
     Hub *hub = *hub_ptr;
-    hub_worker_stop(&hub->worker);  // Before anything a result could touch.
+    hub_worker_stop(&hub->worker);
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         link_destroy(&hub->conns[i]->link);
         hub_conn_release_transfers(hub, hub->conns[i]);

@@ -1,12 +1,3 @@
-// Profiles and avatars (Part 5).
-//
-// A profile change bumps the user's revision and is broadcast as PROFILE to
-// every connection (profiles are hub-wide, like the user directory). An
-// avatar arrives as an uploaded blob; the worker decodes it, crops it and
-// re-encodes the two renditions (which strips EXIF and every other kind of
-// metadata). The uploaded original is then deleted, unless something else
-// uses the same bytes, so the hub never keeps a photo's metadata around.
-
 #include <stdlib.h>
 #include <string.h>
 
@@ -25,15 +16,12 @@ Packet hub_profile_packet(const HubUser *user) {
     packet.data.profile.status = str_make(p->status, p->status_len);
     packet.data.profile.bio = str_make(p->bio, p->bio_len);
     packet.data.profile.avatar = p->avatar;
-    // Stored extras were validated when set (and again on load): decoding
-    // them cannot fail, and a failure would only mean "defaults".
     if (p->extras_len > 0) {
         proto_profile_extras_decode(bytes_make(p->extras_wire, p->extras_len), &packet.data.profile.extras);
     }
     return packet;
 }
 
-// Revision 1 is the untouched default profile, which clients assume.
 void hub_boot_profiles(Hub *hub, HubConn *conn) {
     while (conn->boot_i < hub->user_count && !conn->should_close &&
            link_tx_free(conn->link) >= HUB_LIVE_RESERVE_BYTES + LINK_MAX_WIRE_PACKET_BYTES) {
@@ -58,8 +46,6 @@ static void hub_copy_text(char *out, size_t *out_len, StrSlice text) {
     *out_len = text.len;
 }
 
-// Custom fields the workspace no longer defines are dropped, so a profile
-// never carries a value nobody can label.
 static ProfileExtras hub_profile_filter_fields(const Hub *hub, const ProfileExtras *in) {
     ProfileExtras out = *in;
     out.field_count = 0;
@@ -71,8 +57,6 @@ static ProfileExtras hub_profile_filter_fields(const Hub *hub, const ProfileExtr
     return out;
 }
 
-// Encodes the extras (empty when everything is default) and stores text
-// and extras in one transaction.
 static ErrCode hub_profile_store(Hub *hub, const HubUser *user, const Packet *p, const ProfileExtras *extras,
                                  uint64_t revision, uint8_t *wire, size_t *wire_len) {
     *wire_len = 0;
@@ -127,7 +111,6 @@ ErrCode hub_handle_set_profile(Hub *hub, HubConn *conn, const Packet *p) {
 
 ErrCode hub_profile_apply(Hub *hub, HubUser *user, const Packet *p) {
     uint64_t revision = user->profile.revision + 1u;
-    // The decoder already validated every field.
     ProfileExtras extras = hub_profile_filter_fields(hub, &p->data.set_profile.extras);
     uint8_t wire[PROTO_MAX_PROFILE_EXTRAS_BYTES];
     size_t wire_len = 0;
@@ -149,11 +132,6 @@ ErrCode hub_profile_apply(Hub *hub, HubUser *user, const Packet *p) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// Avatars
-// ===========================================================================
-
-// Deletes a blob nothing references any more (the file and its rows).
 static void hub_forget_blob_if_unused(Hub *hub, const uint8_t sha256[ATTACH_SHA256_BYTES]) {
     bool is_referenced = true;
     if (sdb_blob_is_referenced(hub->db, sha256, &is_referenced) != ERR_OK || is_referenced) {
@@ -189,7 +167,6 @@ static ErrCode hub_apply_avatar(Hub *hub, int32_t index, const AvatarPair *avata
     return ERR_OK;
 }
 
-// Reads a stored blob into memory (at most AVATAR_MAX_SOURCE_BYTES).
 static ErrCode hub_read_blob(Hub *hub, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t size,
                              uint8_t **out_bytes) {
     int fd = -1;
@@ -220,7 +197,6 @@ static ErrCode hub_start_avatar(Hub *hub, HubConn *conn, const Packet *p) {
     HubUser *user = &hub->users[conn->user_index];
     bool is_owned = false;
     uint64_t size = 0;
-    // Proof of possession: only a blob this user uploaded.
     ErrCode err = sdb_blob_owned(hub->db, p->data.set_avatar.sha256, user->id, &is_owned, &size);
     if (err != ERR_OK) {
         return err;
@@ -260,13 +236,12 @@ ErrCode hub_handle_set_avatar(Hub *hub, HubConn *conn, const Packet *p) {
         return hub_start_avatar(hub, conn, p);
     }
     if (!hub->users[conn->user_index].profile.avatar.has_avatar) {
-        return ERR_OK;  // Already none.
+        return ERR_OK;
     }
     AvatarPair none = {0};
     return hub_apply_avatar(hub, conn->user_index, &none);
 }
 
-// Stores one rendition as a blob owned by the user.
 static ErrCode hub_store_rendition(Hub *hub, uint64_t user_id, const uint8_t *bytes, size_t len, AvatarRef *out) {
     ErrCode err = blob_store_put(hub->blobs, bytes_make(bytes, len), out->sha256);
     out->size = len;
@@ -299,7 +274,6 @@ void hub_profile_on_result(Hub *hub, HubJob *job) {
     }
     hub->users[index].is_avatar_pending = false;
     ErrCode err = hub_finish_avatar(hub, index, job);
-    // The original upload is never kept (it may carry EXIF metadata).
     hub_forget_blob_if_unused(hub, job->source_sha);
     if (err == ERR_OK) {
         return;
@@ -309,7 +283,7 @@ void hub_profile_on_result(Hub *hub, HubJob *job) {
     if (conn == NULL) {
         return;
     }
-    ProtoError code = PROTO_ERR_LIMIT_REACHED;  // Storage trouble on our side.
+    ProtoError code = PROTO_ERR_LIMIT_REACHED;
     if (err == ERR_TOO_LARGE) {
         code = PROTO_ERR_TOO_LARGE;
     } else if (err == ERR_UNSUPPORTED_FORMAT || err == ERR_INVALID_ARG) {

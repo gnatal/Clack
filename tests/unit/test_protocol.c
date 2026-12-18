@@ -5,8 +5,6 @@
 #include "net/protocol.h"
 #include "test_util.h"
 
-// --- Frame layer (24-byte fixed little-endian binary header, Part 7) --------
-
 static void test_frame_needs_more_bytes(void) {
     uint8_t buf[PROTO_FRAME_HEADER_BYTES + 3] = {0};
     ProtoFrameHeader in_hdr = {
@@ -41,7 +39,6 @@ static void test_frame_rejects_empty_and_oversized(void) {
     uint8_t empty[PROTO_FRAME_HEADER_BYTES] = {0};
     CHECK(proto_frame_parse(bytes_make(empty, sizeof(empty)), &hdr, &payload, &consumed) == ERR_FRAME_EMPTY);
 
-    // Declared length is checked before any payload arrives (prevents integer overflow).
     uint8_t huge[PROTO_FRAME_HEADER_BYTES] = {0};
     clack_write_u32_le(huge, UINT32_MAX);
     CHECK(proto_frame_parse(bytes_make(huge, sizeof(huge)), &hdr, &payload, &consumed) == ERR_FRAME_TOO_LARGE);
@@ -51,7 +48,6 @@ static void test_frame_rejects_empty_and_oversized(void) {
     CHECK(proto_frame_parse(bytes_make(just_over, sizeof(just_over)), &hdr, &payload, &consumed) ==
           ERR_FRAME_TOO_LARGE);
 
-    // Unknown flags and non-zero reserved bytes are rejected.
     uint8_t bad_flags[PROTO_FRAME_HEADER_BYTES] = {0};
     clack_write_u32_le(bad_flags, 1u);
     bad_flags[5] = 0x80u;
@@ -90,8 +86,6 @@ static void test_frame_two_back_to_back(void) {
           out_hdr.message_id == 20);
 }
 
-// --- Handshake --------------------------------------------------------------
-
 static void test_hello_roundtrip_and_rejects(void) {
     ProtoHello hello = {0};
     for (size_t i = 0; i < sizeof(hello.key); i++) {
@@ -107,18 +101,17 @@ static void test_hello_roundtrip_and_rejects(void) {
     CHECK(memcmp(decoded.key, hello.key, sizeof(hello.key)) == 0 && !decoded.has_identity);
     CHECK(proto_hello_decode(bytes_make(buf, len - 1), &decoded) == ERR_MALFORMED_PACKET);
 
-    buf[4] = PROTO_VERSION + 1;  // Future version.
+    buf[4] = PROTO_VERSION + 1;
     CHECK(proto_hello_decode(bytes_make(buf, len), &decoded) == ERR_UNSUPPORTED_VERSION);
-    buf[4] = 1;  // Part 1 peers are refused too.
+    buf[4] = 1;
     CHECK(proto_hello_decode(bytes_make(buf, len), &decoded) == ERR_UNSUPPORTED_VERSION);
-    buf[4] = 4;  // Part 4 peers have no accounts or signed hellos.
+    buf[4] = 4;
     CHECK(proto_hello_decode(bytes_make(buf, len), &decoded) == ERR_UNSUPPORTED_VERSION);
     buf[4] = PROTO_VERSION;
-    buf[0] = 'X';  // Wrong magic.
+    buf[0] = 'X';
     CHECK(proto_hello_decode(bytes_make(buf, len), &decoded) == ERR_MALFORMED_PACKET);
 }
 
-// The hub's hello carries its identity key and a signature (v5).
 static void test_hub_hello_roundtrip(void) {
     ProtoHello hello = {0};
     memset(hello.key, 0x11, sizeof(hello.key));
@@ -132,14 +125,10 @@ static void test_hub_hello_roundtrip(void) {
     ProtoHello decoded = {0};
     CHECK(proto_hello_decode(bytes_make(buf, len), &decoded) == ERR_OK && decoded.has_identity);
     CHECK(decoded.identity[0] == 0x22 && decoded.signature[63] == 0x33 && decoded.key[5] == 0x11);
-    // Any length other than the two hello sizes is malformed.
     CHECK(proto_hello_decode(bytes_make(buf, len - 1), &decoded) == ERR_MALFORMED_PACKET);
     CHECK(proto_hello_decode(bytes_make(buf, PROTO_HELLO_BYTES + 1), &decoded) == ERR_MALFORMED_PACKET);
 }
 
-// --- Packets ----------------------------------------------------------------
-
-// Encodes then decodes, checking both succeed.
 static bool roundtrip(const Packet *in, ProtoDirection dir, Packet *out, uint8_t *buf, size_t cap) {
     size_t len = 0;
     if (proto_packet_encode(in, buf, cap, &len) != ERR_OK) {
@@ -181,7 +170,6 @@ static void test_auth_and_welcome_roundtrip(void) {
     in.data.auth.method = PROTO_AUTH_LOGIN;
     in.data.auth.password = str_from_cstr("correct horse battery");
     size_t len = 0;
-    // type, name length, name, purpose, method, password length, password.
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK && len == 1 + 1 + 11 + 1 + 1 + 1 + 21);
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_OK);
     CHECK(out.data.auth.method == PROTO_AUTH_LOGIN && str_equals(out.data.auth.password, in.data.auth.password));
@@ -202,7 +190,6 @@ static void test_auth_and_welcome_roundtrip(void) {
     CHECK(out.data.welcome.user_id == 5 && out.data.welcome.has_token && out.data.welcome.token[0] == 9);
 }
 
-// Passwords are bounded and validated; data links only take tokens.
 static void test_auth_rejects_bad_credentials(void) {
     uint8_t buf[512];
     Packet in = {0};
@@ -221,21 +208,19 @@ static void test_auth_rejects_bad_credentials(void) {
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
 
     in.data.auth.password = str_from_cstr("good password");
-    in.data.auth.purpose = PROTO_AUTH_DATA;  // A data link must use a token.
+    in.data.auth.purpose = PROTO_AUTH_DATA;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
 
-    // A hand-made frame with a data-purpose LOGIN is refused by the decoder too.
     in.data.auth.purpose = PROTO_AUTH_CHAT;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
-    buf[1 + 1 + 3] = (uint8_t)PROTO_AUTH_DATA;  // type, name len, "bob", purpose.
+    buf[1 + 1 + 3] = (uint8_t)PROTO_AUTH_DATA;
     Packet out = {0};
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
     buf[1 + 1 + 3] = (uint8_t)PROTO_AUTH_CHAT;
-    buf[1 + 1 + 3 + 1] = 7;  // Unknown method.
+    buf[1 + 1 + 3 + 1] = 7;
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
 }
 
-// RESET carries a new password and a 20-symbol code; chat links only.
 static void test_auth_reset_roundtrip_and_rejects(void) {
     uint8_t buf[256];
     Packet in = {0};
@@ -251,7 +236,7 @@ static void test_auth_reset_roundtrip_and_rejects(void) {
     CHECK(memcmp(out.data.auth.reset_code, in.data.auth.reset_code, RESET_CODE_CHARS) == 0);
 
     size_t len = 0;
-    in.data.auth.reset_code[3] = 'U';  // Not in the Crockford alphabet.
+    in.data.auth.reset_code[3] = 'U';
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
     in.data.auth.reset_code[3] = 'H';
     in.data.auth.purpose = PROTO_AUTH_DATA;
@@ -260,14 +245,13 @@ static void test_auth_reset_roundtrip_and_rejects(void) {
     in.data.auth.password = str_from_cstr("short");
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
 
-    // A hand-edited frame with a bad code byte, or cut short, is refused.
     in.data.auth.password = str_from_cstr("brand new secret");
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
-    buf[len - 1] = 'o';  // Lowercase is only accepted before normalization.
+    buf[len - 1] = 'o';
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
     buf[len - 1] = '8';
     CHECK(proto_packet_decode(bytes_make(buf, len - 1), PROTO_DIR_TO_SERVER, &out) != ERR_OK);
-    buf[1 + 1 + 4] = (uint8_t)PROTO_AUTH_DATA;  // type, name len, "dora", purpose.
+    buf[1 + 1 + 4] = (uint8_t)PROTO_AUTH_DATA;
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
 }
 
@@ -282,9 +266,9 @@ static void test_profile_packets_roundtrip(void) {
     CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
     CHECK(str_equals(out.data.set_profile.display_name, in.data.set_profile.display_name));
     CHECK(str_equals(out.data.set_profile.bio, in.data.set_profile.bio));
-    CHECK(!roundtrip(&in, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));  // Client-only packet.
+    CHECK(!roundtrip(&in, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
 
-    in.data.set_profile.display_name = str_from_cstr("evil\xE2\x80\xAEreversed");  // U+202E.
+    in.data.set_profile.display_name = str_from_cstr("evil\xE2\x80\xAEreversed");
     size_t len = 0;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
 
@@ -310,7 +294,7 @@ static void test_profile_packets_roundtrip(void) {
     memset(profile.data.profile.avatar.large.sha256, 2, PROTO_SHA256_BYTES);
     CHECK(roundtrip(&profile, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
     CHECK(out.data.profile.revision == 3 && avatar_pair_equal(&out.data.profile.avatar, &profile.data.profile.avatar));
-    profile.data.profile.avatar.large.size = AVATAR_MAX_BYTES + 1u;  // A rendition can never be this big.
+    profile.data.profile.avatar.large.size = AVATAR_MAX_BYTES + 1u;
     CHECK(proto_packet_encode(&profile, buf, sizeof(buf), &len) != ERR_OK);
 
     Packet sign_out = {0};
@@ -324,7 +308,7 @@ static void test_small_packets_roundtrip(void) {
     Packet p = {0};
     p.type = PACKET_SYNC;
     p.data.sync.channel_id = 3;
-    p.data.sync.after_id = 0;  // 0 is legal here: "from the beginning".
+    p.data.sync.after_id = 0;
     CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)) && out.data.sync.channel_id == 3);
 
     p = (Packet){0};
@@ -332,7 +316,7 @@ static void test_small_packets_roundtrip(void) {
     p.data.user.user_id = 9;
     p.data.user.presence = PROTO_PRESENCE_AWAY;
     p.data.user.name = str_from_cstr("bob");
-    p.data.user.global_id = 0x1234;  // v15: never zero.
+    p.data.user.global_id = 0x1234;
     CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)) && out.data.user.presence == PROTO_PRESENCE_AWAY &&
           !out.data.user.is_deactivated);
 
@@ -351,7 +335,6 @@ static void test_small_packets_roundtrip(void) {
     CHECK(proto_error_to_err(out.data.error.code) == ERR_FORBIDDEN);
 }
 
-// v6: a CHANNEL is either named or a DM between two users (lower id first).
 static void test_channel_kinds_roundtrip(void) {
     uint8_t buf[128];
     Packet out = {0};
@@ -364,7 +347,7 @@ static void test_channel_kinds_roundtrip(void) {
     CHECK(out.data.channel.kind == PROTO_CHANNEL_NAMED && str_equals(out.data.channel.name, str_from_cstr("general")));
 
     p.data.channel.kind = PROTO_CHANNEL_DM;
-    p.data.channel.visibility = PROTO_VISIBILITY_PRIVATE;  // v15: DMs are never public.
+    p.data.channel.visibility = PROTO_VISIBILITY_PRIVATE;
     p.data.channel.name = (StrSlice){0};
     p.data.channel.dm_user_ids[0] = 2;
     p.data.channel.dm_user_ids[1] = 9;
@@ -372,12 +355,12 @@ static void test_channel_kinds_roundtrip(void) {
     CHECK(out.data.channel.kind == PROTO_CHANNEL_DM && out.data.channel.dm_user_ids[0] == 2 &&
           out.data.channel.dm_user_ids[1] == 9 && out.data.channel.name.len == 0);
 
-    p.data.channel.dm_user_ids[0] = 4;  // Notes to self: both ids equal.
+    p.data.channel.dm_user_ids[0] = 4;
     p.data.channel.dm_user_ids[1] = 4;
     CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
 
     size_t len = 0;
-    p.data.channel.dm_user_ids[0] = 9;  // Not canonical: never encoded.
+    p.data.channel.dm_user_ids[0] = 9;
     p.data.channel.dm_user_ids[1] = 2;
     CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
     p.data.channel.dm_user_ids[0] = 0;
@@ -387,29 +370,23 @@ static void test_channel_kinds_roundtrip(void) {
     p.type = PACKET_OPEN_DM;
     p.data.open_dm.user_id = 12;
     CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)) && out.data.open_dm.user_id == 12);
-    CHECK(!roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));  // Clients only send it.
+    CHECK(!roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
     p.data.open_dm.user_id = 0;
     CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
 }
 
-// Hand-built CHANNEL bodies a v6 decoder must refuse.
 static void test_channel_decode_rejects_bad_kinds(void) {
     Packet out = {0};
-    // DM with its ids out of order (9, 2).
     const uint8_t swapped[] = {PACKET_CHANNEL, 0, 0, 0, 0, 0, 0, 0, 5, 1,
                                0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 2};
     CHECK(proto_packet_decode((ByteSlice){swapped, sizeof(swapped)}, PROTO_DIR_TO_CLIENT, &out) != ERR_OK);
-    // DM naming user 0.
     const uint8_t zero[] = {PACKET_CHANNEL, 0, 0, 0, 0, 0, 0, 0, 5, 1,
                             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2};
     CHECK(proto_packet_decode((ByteSlice){zero, sizeof(zero)}, PROTO_DIR_TO_CLIENT, &out) != ERR_OK);
-    // Unknown kind 2.
     const uint8_t unknown[] = {PACKET_CHANNEL, 0, 0, 0, 0, 0, 0, 0, 5, 2, 1, 'a'};
     CHECK(proto_packet_decode((ByteSlice){unknown, sizeof(unknown)}, PROTO_DIR_TO_CLIENT, &out) != ERR_OK);
-    // A v5 CHANNEL (no kind byte) no longer parses.
     const uint8_t v5[] = {PACKET_CHANNEL, 0, 0, 0, 0, 0, 0, 0, 5, 3, 'a', 'b', 'c'};
     CHECK(proto_packet_decode((ByteSlice){v5, sizeof(v5)}, PROTO_DIR_TO_CLIENT, &out) != ERR_OK);
-    // DM with a trailing byte.
     const uint8_t trailing[] = {PACKET_CHANNEL, 0, 0, 0, 0, 0, 0, 0, 5, 1,
                                 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 9, 7};
     CHECK(proto_packet_decode((ByteSlice){trailing, sizeof(trailing)}, PROTO_DIR_TO_CLIENT, &out) != ERR_OK);
@@ -419,11 +396,11 @@ static void test_names_are_strict(void) {
     CHECK(proto_user_name_is_valid(str_from_cstr("Alice_99.x-y")));
     CHECK(!proto_user_name_is_valid(str_from_cstr("")));
     CHECK(!proto_user_name_is_valid(str_from_cstr("has space")));
-    CHECK(!proto_user_name_is_valid(str_from_cstr("Jo\xC3\xA3o")));  // Non-ASCII: confusables.
+    CHECK(!proto_user_name_is_valid(str_from_cstr("Jo\xC3\xA3o")));
     CHECK(!proto_user_name_is_valid(str_from_cstr("../etc")));
     CHECK(!proto_user_name_is_valid(str_from_cstr("a-name-that-is-longer-than-32-bytes")));
     CHECK(proto_channel_name_is_valid(str_from_cstr("dev-ops_2")));
-    CHECK(!proto_channel_name_is_valid(str_from_cstr("General")));  // Lowercase only.
+    CHECK(!proto_channel_name_is_valid(str_from_cstr("General")));
     CHECK(!proto_channel_name_is_valid(str_from_cstr("#general")));
 }
 
@@ -434,17 +411,17 @@ static void test_encode_rejects_invalid_input(void) {
     p.type = PACKET_SEND_TEXT;
     p.data.send_text.channel_id = 1;
     p.data.send_text.text = str_make("", 0);
-    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_INVALID_ARG);  // Empty.
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
     p.data.send_text.text = str_make("\xC0\xAF", 2);
-    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_INVALID_ARG);  // Bad UTF-8.
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
     static char big[PROTO_MAX_TEXT_BYTES + 1];
     memset(big, 'a', sizeof(big));
     p.data.send_text.text = str_make(big, sizeof(big));
-    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_INVALID_ARG);  // Oversized.
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
     p.data.send_text.text = str_make(big, PROTO_MAX_TEXT_BYTES);
-    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_OK);           // Exactly max.
+    CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_OK);
     CHECK(proto_packet_encode(&p, buf, 10, &len) == ERR_BUFFER_TOO_SMALL);
-    p.data.send_text.channel_id = 0;                                            // Id 0 = none.
+    p.data.send_text.channel_id = 0;
     CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
 
     Packet auth = {0};
@@ -456,8 +433,8 @@ static void test_encode_rejects_invalid_input(void) {
 static size_t make_send_text(uint8_t *buf, uint16_t declared_len, const char *text, size_t text_len) {
     memset(buf, 0, 19);
     buf[0] = PACKET_SEND_TEXT;
-    buf[8] = 1;   // channel_id = 1
-    buf[16] = 1;  // client_nonce = 1
+    buf[8] = 1;
+    buf[16] = 1;
     buf[17] = (uint8_t)(declared_len >> 8);
     buf[18] = (uint8_t)declared_len;
     memcpy(&buf[19], text, text_len);
@@ -472,30 +449,25 @@ static void test_decode_rejects_malformed(void) {
     buf[0] = 0x7F;
     CHECK(proto_packet_decode(bytes_make(buf, 1), up, &out) == ERR_MALFORMED_PACKET);
 
-    // Declared text length larger than what is present (non-terminated string).
     size_t len = make_send_text(buf, 40, "short", 5);
     CHECK(proto_packet_decode(bytes_make(buf, len), up, &out) == ERR_MALFORMED_PACKET);
-    len = make_send_text(buf, 3, "abcdef", 6);  // Trailing bytes.
+    len = make_send_text(buf, 3, "abcdef", 6);
     CHECK(proto_packet_decode(bytes_make(buf, len), up, &out) == ERR_MALFORMED_PACKET);
     len = make_send_text(buf, 0, "", 0);
     CHECK(proto_packet_decode(bytes_make(buf, len), up, &out) == ERR_MALFORMED_PACKET);
     len = make_send_text(buf, 2, "\xED\xA0", 2);
     CHECK(proto_packet_decode(bytes_make(buf, len), up, &out) == ERR_INVALID_UTF8);
-    len = make_send_text(buf, 4, "\x1b[2J", 4);  // Terminal escape injection.
+    len = make_send_text(buf, 4, "\x1b[2J", 4);
     CHECK(proto_packet_decode(bytes_make(buf, len), up, &out) == ERR_MALFORMED_PACKET);
-    CHECK(proto_packet_decode(bytes_make(buf, 6), up, &out) == ERR_MALFORMED_PACKET);  // Truncated.
+    CHECK(proto_packet_decode(bytes_make(buf, 6), up, &out) == ERR_MALFORMED_PACKET);
 
-    // A valid packet in the wrong direction is rejected.
     len = make_send_text(buf, 2, "hi", 2);
     CHECK(proto_packet_decode(bytes_make(buf, len), up, &out) == ERR_OK);
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
 
-    // Channel id 0 is reserved.
     buf[8] = 0;
     CHECK(proto_packet_decode(bytes_make(buf, len), up, &out) == ERR_MALFORMED_PACKET);
 
-    // AUTH: name running past the end, empty name, an unknown purpose, and a
-    // token cut short. v5 layout: name, purpose, method, method body.
     uint8_t auth[4] = {PACKET_AUTH, 10, 'a', 'b'};
     CHECK(proto_packet_decode(bytes_make(auth, sizeof(auth)), up, &out) == ERR_MALFORMED_PACKET);
     uint8_t empty_auth[3] = {PACKET_AUTH, 0, 0};
@@ -504,18 +476,13 @@ static void test_decode_rejects_malformed(void) {
     CHECK(proto_packet_decode(bytes_make(ok_auth, sizeof(ok_auth)), up, &out) == ERR_OK);
     CHECK(out.data.auth.purpose == PROTO_AUTH_DATA && out.data.auth.method == PROTO_AUTH_TOKEN);
     CHECK(proto_packet_decode(bytes_make(ok_auth, sizeof(ok_auth) - 1), up, &out) == ERR_MALFORMED_PACKET);
-    ok_auth[3] = 7;  // Unknown purpose.
+    ok_auth[3] = 7;
     CHECK(proto_packet_decode(bytes_make(ok_auth, sizeof(ok_auth)), up, &out) == ERR_MALFORMED_PACKET);
 
-    // ERROR with an unknown code.
     uint8_t err_pkt[10] = {PACKET_ERROR, 99};
     CHECK(proto_packet_decode(bytes_make(err_pkt, sizeof(err_pkt)), PROTO_DIR_TO_CLIENT, &out) ==
           ERR_MALFORMED_PACKET);
 }
-
-// ===========================================================================
-// Protocol v3: attachments and blob transfer
-// ===========================================================================
 
 static Attachment make_attachment(void) {
     Attachment att = {0};
@@ -533,7 +500,7 @@ static void test_attachment_packets_roundtrip(void) {
     Packet in = {0};
     in.type = PACKET_SEND_ATTACHMENT;
     in.data.send_attachment.channel_id = 9;
-    in.data.send_attachment.text = str_from_cstr("");  // A caption is optional.
+    in.data.send_attachment.text = str_from_cstr("");
     in.data.send_attachment.attachment = make_attachment();
     Packet out = {0};
     CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
@@ -556,7 +523,6 @@ static void test_attachment_packets_roundtrip(void) {
     CHECK(proto_packet_encode(&msg, buf, sizeof(buf), &len) == ERR_OK);
     CHECK(len == proto_message_packet_bytes(4, &msg.data.message.attachment));
 
-    // An empty message is only valid when it carries a file.
     msg.data.message.text = str_from_cstr("");
     msg.data.message.has_attachment = false;
     CHECK(proto_packet_encode(&msg, buf, sizeof(buf), &len) != ERR_OK);
@@ -572,16 +538,13 @@ static void test_attachment_rejects_bad_fields(void) {
     size_t len = 0;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
     Packet out = {0};
-    // type, channel, caption length (empty), digest, size: then the kind byte.
     size_t kind_at = 1 + 8 + 2 + 32 + 8;
     buf[kind_at] = 9;
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
     buf[kind_at] = ATTACH_KIND_IMAGE;
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_OK);
-    // A path separator smuggled into the display name.
     buf[len - 5] = '/';
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
-    // Encoder refuses what the decoder would refuse.
     in.data.send_attachment.attachment.size = (uint64_t)ATTACH_MAX_BYTES + 1u;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
     in.data.send_attachment.attachment = make_attachment();
@@ -589,8 +552,6 @@ static void test_attachment_rejects_bad_fields(void) {
     in.data.send_attachment.attachment.name_len = 2;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
 }
-
-// --- Emoji (Part 4) ------------------------------------------------------------
 
 static void test_emoji_packets_roundtrip(void) {
     uint8_t buf[256];
@@ -604,7 +565,6 @@ static void test_emoji_packets_roundtrip(void) {
     CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
     CHECK(out.type == PACKET_REACT && out.data.react.channel_id == 3 && out.data.react.message_id == 99);
     CHECK(str_equals(out.data.react.name, str_from_cstr("+1")) && out.data.react.is_add);
-    // Client-to-server packets are refused in the other direction.
     size_t len = 0;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
@@ -652,7 +612,6 @@ static void test_emoji_packets_reject_bad_fields(void) {
         in.data.react.name = str_from_cstr(bad_names[i]);
         CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
     }
-    // A boolean byte must be 0 or 1.
     in.data.react.name = str_from_cstr("smile");
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
     buf[len - 1] = 2;
@@ -661,17 +620,16 @@ static void test_emoji_packets_reject_bad_fields(void) {
     memset(&in, 0, sizeof(in));
     in.type = PACKET_EMOTE_ADD;
     in.data.emote_add.size = 100;
-    in.data.emote_add.name = str_from_cstr("smile");  // Standard names are taken.
+    in.data.emote_add.name = str_from_cstr("smile");
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
     in.data.emote_add.name = str_from_cstr("mine");
     in.data.emote_add.size = 0;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
     in.data.emote_add.size = (uint64_t)EMOTE_MAX_BYTES + 1u;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
-    // Same checks on the decode side: patch a valid encoding.
     in.data.emote_add.size = 100;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
-    buf[len - 4] = 0xFF;  // Size field ends the packet: now far over the cap.
+    buf[len - 4] = 0xFF;
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
 }
 
@@ -689,21 +647,20 @@ static void test_blob_chunks_are_bounded(void) {
     CHECK(roundtrip(&in, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
     CHECK(out.data.blob_data.data.len == 1000 && out.data.blob_data.offset == 99000);
     size_t len = 0;
-    in.data.blob_data.data = bytes_make(data, 1001);  // Runs past the total.
+    in.data.blob_data.data = bytes_make(data, 1001);
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
     in.data.blob_data.offset = 0;
-    in.data.blob_data.data = bytes_make(data, sizeof(data));  // Over the chunk cap.
+    in.data.blob_data.data = bytes_make(data, sizeof(data));
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
-    in.data.blob_data.data = bytes_make(data, 0);  // Empty chunk.
+    in.data.blob_data.data = bytes_make(data, 0);
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
 
     Packet put = {0};
     put.type = PACKET_BLOB_PUT;
-    put.data.blob_put.size = (uint64_t)ATTACH_MAX_BYTES + 1u;  // Over the file cap.
+    put.data.blob_put.size = (uint64_t)ATTACH_MAX_BYTES + 1u;
     CHECK(proto_packet_encode(&put, buf, sizeof(buf), &len) != ERR_OK);
     put.data.blob_put.size = ATTACH_MAX_BYTES;
     CHECK(roundtrip(&put, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
-    // Blob packets only travel in their own direction.
     CHECK(proto_packet_encode(&put, buf, sizeof(buf), &len) == ERR_OK);
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
 }
@@ -782,7 +739,7 @@ static void test_call_packets_roundtrip_and_rejects(void) {
     Packet ended = {0};
     ended.type = PACKET_CALL_ENDED;
     ended.data.call_ended.call_id = 77;
-    ended.data.call_ended.by_user_id = 0;  // Hub timeout.
+    ended.data.call_ended.by_user_id = 0;
     ended.data.call_ended.reason = PROTO_CALL_END_TIMEOUT;
     CHECK(roundtrip(&ended, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
     CHECK(out.data.call_ended.by_user_id == 0 && out.data.call_ended.reason == PROTO_CALL_END_TIMEOUT);
@@ -795,7 +752,6 @@ static void test_call_packets_roundtrip_and_rejects(void) {
     CHECK(roundtrip(&st, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
     CHECK(out.data.call_state.user_id == 4 && out.data.call_state.is_muted);
 
-    // Direction enforcement and zero-id rejection.
     size_t len = 0;
     CHECK(proto_packet_encode(&start, buf, sizeof(buf), &len) == ERR_OK);
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
@@ -832,7 +788,6 @@ static void test_optimistic_nonce_and_ack_roundtrip(void) {
     CHECK(out.data.message_ack.client_nonce == 0xDEADBEEFCAFE1234ull);
     CHECK(out.data.message_ack.sent_at_ms == 1765000001234LL);
 
-    // Direction enforcement and zero-nonce rejection on ACK.
     size_t len = 0;
     CHECK(proto_packet_encode(&ack, buf, sizeof(buf), &len) == ERR_OK);
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
@@ -840,9 +795,6 @@ static void test_optimistic_nonce_and_ack_roundtrip(void) {
     CHECK(proto_packet_encode(&ack, buf, sizeof(buf), &len) != ERR_OK);
 }
 
-// Deterministic garbage: whatever the bytes, decoding must fail cleanly or
-// return slices that lie inside the input (ASan verifies no OOB reads).
-// Part 10 (v10): group membership and Sender Key distribution.
 static void test_group_packets_roundtrip(void) {
     uint8_t buf[PROTO_MAX_PACKET_BYTES];
     Packet out = {0};
@@ -886,7 +838,6 @@ static void test_group_packets_roundtrip(void) {
     p.data.sender_key.epoch = 7;
     p.data.sender_key.ciphertext = bytes_make(sealed, sizeof(sealed));
     CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)) && out.data.sender_key.sender_id == 1);
-    // Wrong direction is refused: clients never receive SEND_SENDER_KEY.
     p.type = PACKET_SEND_SENDER_KEY;
     p.data.send_sender_key.channel_id = 5;
     p.data.send_sender_key.recipient_id = 9;
@@ -903,11 +854,11 @@ static void test_group_packets_reject_bad_fields(void) {
     p.type = PACKET_SEND_SENDER_KEY;
     p.data.send_sender_key.channel_id = 5;
     p.data.send_sender_key.recipient_id = 9;
-    p.data.send_sender_key.epoch = 0;  // Epoch 0 means "none".
+    p.data.send_sender_key.epoch = 0;
     p.data.send_sender_key.ciphertext = bytes_make(big, 16);
     CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
     p.data.send_sender_key.epoch = 1;
-    p.data.send_sender_key.ciphertext = bytes_make(big, sizeof(big));  // Over the cap.
+    p.data.send_sender_key.ciphertext = bytes_make(big, sizeof(big));
     CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
     p.data.send_sender_key.ciphertext = bytes_make(big, 0);
     CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
@@ -931,7 +882,6 @@ static void test_decode_random_garbage(void) {
             pos = 0;
         }
         ByteSlice input = bytes_make(&noise[pos], len);
-        // Bias towards valid type bytes of both directions.
         noise[pos] = (uint8_t)((i % 2) ? (1 + i % 5) : (0x41 + i % 7));
         Packet out = {0};
         ProtoDirection dir = (i % 2) ? PROTO_DIR_TO_SERVER : PROTO_DIR_TO_CLIENT;
@@ -949,8 +899,6 @@ static void test_decode_random_garbage(void) {
     }
     fprintf(stderr, "    garbage packets accepted as valid: %d (expected ~0)\n", accepted);
 }
-
-// --- Part 14A (v13): pins, typing, read cursors -----------------------------
 
 static size_t encode_len(const Packet *p, uint8_t *buf, size_t cap) {
     size_t len = 0;
@@ -979,7 +927,6 @@ static void test_v13_packets_roundtrip(void) {
     CHECK(out.data.pin_update.pinned_by == 3 && out.data.pin_update.pinned_at_ms == 1700000000000 &&
           !out.data.pin_update.is_pinned);
 
-    // TYPING: the to-server form has no user; the to-client form names one.
     memset(&in, 0, sizeof(in));
     in.type = PACKET_TYPING;
     in.data.typing.channel_id = 7;
@@ -992,7 +939,7 @@ static void test_v13_packets_roundtrip(void) {
     memset(&in, 0, sizeof(in));
     in.type = PACKET_READ_CURSOR;
     in.data.read_cursor.channel_id = 7;
-    in.data.read_cursor.last_read_message_id = 0;  // Nothing read is legal.
+    in.data.read_cursor.last_read_message_id = 0;
     in.data.read_cursor.share_receipt = true;
     CHECK(roundtrip(&in, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
     CHECK(out.data.read_cursor.share_receipt && out.data.read_cursor.last_read_message_id == 0);
@@ -1035,8 +982,6 @@ static void test_v13_direction_rejection(void) {
     len = encode_len(&in, buf, sizeof(buf));
     CHECK(len > 0 && proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
 
-    // A to-client TYPING (with user) is too long for the server, and the
-    // to-server form is too short for a client.
     memset(&in, 0, sizeof(in));
     in.type = PACKET_TYPING;
     in.data.typing.channel_id = 1;
@@ -1068,18 +1013,14 @@ static void test_v13_truncation_and_bad_fields(void) {
     for (size_t cut = 1; cut < len; cut++) {
         CHECK(proto_packet_decode(bytes_make(buf, cut), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
     }
-    // Trailing junk.
     buf[len] = 0;
     CHECK(proto_packet_decode(bytes_make(buf, len + 1), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
-    // Bool other than 0/1.
     buf[len - 1] = 2;
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
-    // Timestamp past INT64_MAX (overflow): bytes 25..32 hold pinned_at_ms.
     buf[len - 1] = 1;
     memset(&buf[25], 0xFF, 8);
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
 
-    // Zero ids are refused both ways.
     memset(&in, 0, sizeof(in));
     in.type = PACKET_PIN_SET;
     in.data.pin_set.channel_id = 1;
@@ -1090,7 +1031,6 @@ static void test_v13_truncation_and_bad_fields(void) {
     memset(&in, 0, sizeof(in));
     in.type = PACKET_TYPING;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
-    // Buffer too small.
     in.data.typing.channel_id = 1;
     CHECK(proto_packet_encode(&in, buf, 4, &len) == ERR_BUFFER_TOO_SMALL);
 }
@@ -1102,7 +1042,6 @@ static void test_v13_part14b_packets(void) {
         ct[i] = (uint8_t)(i ^ 0x5Au);
     }
 
-    // PACKET_SCHEDULED_CREATE round-trip + direction rejection.
     Packet in = {0};
     Packet out = {0};
     in.type = PACKET_SCHEDULED_CREATE;
@@ -1127,7 +1066,6 @@ static void test_v13_part14b_packets(void) {
         CHECK(proto_packet_decode(bytes_make(buf, cut), PROTO_DIR_TO_SERVER, &out) == ERR_MALFORMED_PACKET);
     }
 
-    // PACKET_SCHEDULED_CANCEL & PACKET_SCHEDULED_LIST.
     memset(&in, 0, sizeof(in));
     in.type = PACKET_SCHEDULED_CANCEL;
     in.data.scheduled_cancel.scheduled_id = 9001u;
@@ -1144,7 +1082,6 @@ static void test_v13_part14b_packets(void) {
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &out) == ERR_OK);
 
-    // PACKET_SCHEDULED_ITEM & PACKET_SCHEDULED_LIST_DONE.
     memset(&in, 0, sizeof(in));
     in.type = PACKET_SCHEDULED_ITEM;
     in.data.scheduled_item.scheduled_id = 55u;
@@ -1159,7 +1096,6 @@ static void test_v13_part14b_packets(void) {
     CHECK(out.data.scheduled_item.scheduled_id == 55u);
     CHECK(out.data.scheduled_item.status == PROTO_SCHED_PENDING);
 
-    // Invalid status rejected.
     buf[len - 1u] = 9u;
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_MALFORMED_PACKET);
 
@@ -1172,8 +1108,6 @@ static void test_v13_part14b_packets(void) {
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_OK);
     CHECK(out.data.scheduled_list_done.count == 3u);
 
-    // PACKET_BOOKMARK_SYNC is bidirectional; client->server omits updated_at_ms,
-    // server->client includes updated_at_ms.
     memset(&in, 0, sizeof(in));
     in.type = PACKET_BOOKMARK_SYNC;
     in.data.bookmark_sync.is_from_server = false;
@@ -1190,18 +1124,12 @@ static void test_v13_part14b_packets(void) {
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) == ERR_OK);
     CHECK(out.data.bookmark_sync.updated_at_ms == 1796800000111ll);
 
-    // Zero version or oversized blob refused.
     in.data.bookmark_sync.version = 0;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
     in.data.bookmark_sync.version = 1u;
     in.data.bookmark_sync.blob = bytes_make(ct, PROTO_MAX_BOOKMARK_BLOB_BYTES + 1u);
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_INVALID_ARG);
 }
-
-
-// ---------------------------------------------------------------------------
-// Part 15 (v14): presence, @groups, account security, key sync.
-// ---------------------------------------------------------------------------
 
 static void put_ids(uint8_t *out, const uint64_t *ids, size_t count) {
     for (size_t i = 0; i < count; i++) {
@@ -1219,7 +1147,7 @@ static void test_v14_presence_and_groups(void) {
     p.data.set_presence.presence = PROTO_PRESENCE_DND;
     CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)) &&
           out.data.set_presence.presence == PROTO_PRESENCE_DND);
-    p.data.set_presence.presence = PROTO_PRESENCE_OFFLINE;  // Only the hub decides "offline".
+    p.data.set_presence.presence = PROTO_PRESENCE_OFFLINE;
     size_t len = 0;
     CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
 
@@ -1234,14 +1162,13 @@ static void test_v14_presence_and_groups(void) {
     CHECK(str_equals(out.data.user_group_set.name, str_from_cstr("design")));
     CHECK(out.data.user_group_set.member_ids.len == 24u);
     CHECK(proto_ids_at(out.data.user_group_set.member_ids, 2) == 300u);
-    // Ids must be strictly increasing (no duplicates), and the name valid.
     uint64_t unsorted[2] = {9, 2};
     put_ids(raw, unsorted, 2);
     p.data.user_group_set.member_ids = bytes_make(raw, 16);
     CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
     put_ids(raw, ids, 3);
     p.data.user_group_set.member_ids = bytes_make(raw, 24);
-    p.data.user_group_set.name = str_from_cstr("here");  // Reserved: @here is a broadcast.
+    p.data.user_group_set.name = str_from_cstr("here");
     CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
     CHECK(proto_group_name_is_valid(str_from_cstr("on-call_2")));
     CHECK(!proto_group_name_is_valid(str_from_cstr("Has Space")));
@@ -1315,7 +1242,7 @@ static void test_v14_key_sync(void) {
     p.data.key_backup.blob = bytes_make(blob, sizeof(blob));
     CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
     CHECK(out.data.key_backup.op == PROTO_KEY_BACKUP_PUT && out.data.key_backup.blob.len == sizeof(blob));
-    p.data.key_backup.blob = (ByteSlice){0};  // PUT needs the blob.
+    p.data.key_backup.blob = (ByteSlice){0};
     size_t len = 0;
     CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
 
@@ -1329,9 +1256,9 @@ static void test_v14_key_sync(void) {
     CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
     CHECK(roundtrip(&p, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
     CHECK(out.data.device_link.link_id == 77u && out.data.device_link.step == PROTO_LINK_OFFER);
-    p.data.device_link.data = bytes_make(key, sizeof(key) - 1u);  // Keys are exactly 32 bytes.
+    p.data.device_link.data = bytes_make(key, sizeof(key) - 1u);
     CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
-    p.data.device_link.step = PROTO_LINK_CANCEL;                  // CANCEL carries nothing.
+    p.data.device_link.step = PROTO_LINK_CANCEL;
     CHECK(proto_packet_encode(&p, buf, sizeof(buf), &len) != ERR_OK);
     p.data.device_link.data = (ByteSlice){0};
     CHECK(roundtrip(&p, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
@@ -1357,13 +1284,10 @@ static void test_v14_profile_extras(void) {
     CHECK(str_equals(out.status_emoji, in.status_emoji) && out.status_expires_at_ms == in.status_expires_at_ms);
     CHECK(str_equals(out.timezone, in.timezone) && out.utc_offset_min == 60);
     CHECK(out.field_count == 1u && out.fields[0].index == 2u && str_equals(out.fields[0].value, in.fields[0].value));
-    // Trailing bytes and truncation are rejected.
     CHECK(proto_profile_extras_decode(bytes_make(buf, len - 1u), &out) != ERR_OK);
     buf[len] = 0;
     CHECK(proto_profile_extras_decode(bytes_make(buf, len + 1u), &out) != ERR_OK);
 }
-
-// --- Part 21 (v19): administration and moderation ---------------------------
 
 static void test_v19_admin_roundtrip_and_rejects(void) {
     static uint8_t buf[PROTO_MAX_PACKET_BYTES];
@@ -1378,11 +1302,9 @@ static void test_v19_admin_roundtrip_and_rejects(void) {
     CHECK(out.data.admin.op == PROTO_ADMIN_SET_ROLE && out.data.admin.target_id == 7 &&
           out.data.admin.target2_id == 9 && out.data.admin.value == PROTO_ROLE_ADMIN);
     CHECK(str_equals(out.data.admin.text, in.data.admin.text));
-    // Only clients send it.
     size_t len = 0;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) != ERR_OK);
-    // Unknown ops, control characters and oversize text are refused.
     in.data.admin.op = (ProtoAdminOp)0;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) != ERR_OK);
     in.data.admin.op = (ProtoAdminOp)(PROTO_ADMIN_OP_MAX + 1);
@@ -1447,7 +1369,6 @@ static void test_v19_report_and_answers_roundtrip(void) {
     mod.data.moderation.kind = (ProtoModerationKind)9;
     CHECK(proto_packet_encode(&mod, buf, sizeof(buf), &len) != ERR_OK);
 
-    // Every truncation of a valid frame is refused.
     in.data.report_message.reason = PROTO_REPORT_SPAM;
     CHECK(proto_packet_encode(&in, buf, sizeof(buf), &len) == ERR_OK);
     for (size_t cut = 1; cut < len; cut++) {

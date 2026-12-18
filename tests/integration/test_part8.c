@@ -1,12 +1,3 @@
-// Part 8 Integration, Load/Concurrency, Crash Recovery & Quota Tests:
-//   1. TCP_NODELAY verified on client and server sockets.
-//   2. Per-user byte quota enforced BEFORE disk append (messages + blobs) and
-//      preserved across server restarts via boot segment scan.
-//   3. Real SIGKILL crash recovery mid-burst on the clack_server binary with
-//      CRC32 tail-corruption truncation and 100% history preservation.
-//   4. 250 concurrent encrypted clients across 20 active channels measuring
-//      end-to-end fan-out latency (target: p99 < 5 ms) and deterministic order.
-
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
@@ -36,10 +27,6 @@
 #define LOAD_CHANNELS     20u
 #define LOAD_ROUNDS       20u
 #define CHANNELS_PER_USER 2u
-
-// ===========================================================================
-// Utilities
-// ===========================================================================
 
 static int64_t now_ns(void) {
     struct timespec ts = {0};
@@ -124,7 +111,6 @@ static uint16_t pick_free_port(void) {
     return port;
 }
 
-// Connects a non-blocking TCP socket to 127.0.0.1:port with TCP_NODELAY.
 static int dial_loopback_nonblocking(uint16_t port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
@@ -145,7 +131,6 @@ static int dial_loopback_nonblocking(uint16_t port) {
     return fd;
 }
 
-// Blocking connect helper (then configured non-blocking + TCP_NODELAY) for simple tests.
 static int dial_loopback_blocking(uint16_t port, int timeout_ms) {
     int fd = dial_loopback_nonblocking(port);
     if (fd < 0) {
@@ -165,10 +150,6 @@ static int dial_loopback_blocking(uint16_t port, int timeout_ms) {
     }
     return fd;
 }
-
-// ===========================================================================
-// In-process Hub runner
-// ===========================================================================
 
 typedef struct {
     Hub *hub;
@@ -222,10 +203,6 @@ static void runner_stop(HubRunner *r) {
     }
 }
 
-// ===========================================================================
-// Lightweight single-link client helper (for quota, nodelay, SIGKILL tests)
-// ===========================================================================
-
 typedef struct {
     Link *link;
     char name[PROTO_MAX_NAME_BYTES + 1];
@@ -243,7 +220,6 @@ typedef struct {
     ProtoError last_error;
     uint32_t blob_error_count;
     ProtoError last_blob_error;
-    // Track ACKed & synced messages (for SIGKILL test).
     uint64_t acked_ids[512];
     uint64_t acked_nonces[512];
     size_t acked_count;
@@ -407,10 +383,6 @@ static void mini_close(MiniClient *c) {
     link_destroy(&c->link);
 }
 
-// ===========================================================================
-// Test 1: TCP_NODELAY on client and server sockets
-// ===========================================================================
-
 static void test_tcp_nodelay_enabled(void) {
     HubRunner r = {0};
     CHECK(runner_init_dirs(&r, "nodelay"));
@@ -428,14 +400,9 @@ static void test_tcp_nodelay_enabled(void) {
     remove_temp_dir(r.root_dir);
 }
 
-// ===========================================================================
-// Test 2: Per-user byte quota enforced BEFORE disk append & across restart
-// ===========================================================================
-
 static void test_user_byte_quota_before_disk_append(void) {
     HubRunner r = {0};
     CHECK(runner_init_dirs(&r, "quota"));
-    // Tight 2048-byte per-user storage quota.
     CHECK(runner_start(&r, 2048u, 0));
 
     MiniClient alice = {0};
@@ -445,7 +412,6 @@ static void test_user_byte_quota_before_disk_append(void) {
     CHECK(mini_connect(&bob, r.port, "bob", PROTO_AUTH_CHAT, PROTO_AUTH_REGISTER, NULL));
     CHECK(mini_wait_ready(&bob, 10000));
 
-    // Send 200-byte messages until Alice hits her 2048-byte quota.
     char payload[201];
     memset(payload, 'Q', 200);
     payload[200] = '\0';
@@ -473,7 +439,6 @@ static void test_user_byte_quota_before_disk_append(void) {
     }
     CHECK(sent_ok >= 5u && sent_ok <= 10u);
 
-    // Further over-quota posts must NEVER grow segment files on disk.
     uint64_t seg_bytes_before = dir_total_bytes(r.seg_dir);
     for (uint32_t i = 0; i < 5; i++) {
         uint32_t prev_errs = alice.error_count;
@@ -492,7 +457,6 @@ static void test_user_byte_quota_before_disk_append(void) {
     }
     CHECK(dir_total_bytes(r.seg_dir) == seg_bytes_before);
 
-    // Blob upload exceeding remaining quota is also rejected BEFORE writing to disk.
     MiniClient alice_data = {0};
     CHECK(mini_connect(&alice_data, r.port, "alice", PROTO_AUTH_DATA, PROTO_AUTH_TOKEN,
                        alice.token));
@@ -511,7 +475,6 @@ static void test_user_byte_quota_before_disk_append(void) {
     CHECK(dir_total_bytes(r.blob_dir) == blob_bytes_before);
     mini_close(&alice_data);
 
-    // Bob has his own quota and can post freely.
     Packet bob_msg = {0};
     bob_msg.type = PACKET_SEND_TEXT;
     bob_msg.data.send_text.channel_id = bob.general_id;
@@ -530,8 +493,6 @@ static void test_user_byte_quota_before_disk_append(void) {
     mini_close(&bob);
     runner_stop(&r);
 
-    // Restart hub with same quota: Alice's stored_bytes must be rebuilt on boot
-    // so she remains capped without a free quota reset.
     CHECK(runner_start(&r, 2048u, 0));
     CHECK(mini_connect(&alice, r.port, "alice", PROTO_AUTH_CHAT, PROTO_AUTH_TOKEN,
                        saved_alice_token));
@@ -553,17 +514,12 @@ static void test_user_byte_quota_before_disk_append(void) {
     remove_temp_dir(r.root_dir);
 }
 
-// ===========================================================================
-// Test 3: Real SIGKILL crash recovery mid-burst on clack_server binary
-// ===========================================================================
-
 static pid_t spawn_clack_server(uint16_t port, const char *db_path, const char *blob_dir,
                                 const char *seg_dir) {
     char port_str[16];
     snprintf(port_str, sizeof(port_str), "%u", (unsigned)port);
     pid_t pid = fork();
     if (pid == 0) {
-        // Silence child stderr noise in passing runs? Keep stderr open for errors.
         char *argv[] = {
             (char *)CLACK_SERVER_BIN,
             "--local",
@@ -576,7 +532,7 @@ static pid_t spawn_clack_server(uint16_t port, const char *db_path, const char *
             "--rate-per-sec", "10000",
             "--register-burst", "1000",
             "--register-per-sec", "1000",
-            "--registration", "open",  // v12 binaries default to invite_only.
+            "--registration", "open",
             NULL,
         };
         execv(CLACK_SERVER_BIN, argv);
@@ -598,8 +554,6 @@ static bool wait_for_server_port(uint16_t port, int timeout_ms) {
     return false;
 }
 
-// Appends simulated torn mid-write record bytes to the highest-seq segment file
-// in `seg_dir` to guarantee CRC32 tail truncation is exercised on reboot.
 static bool inject_torn_tail(const char *seg_dir) {
     DIR *dir = opendir(seg_dir);
     if (dir == NULL) {
@@ -651,7 +605,6 @@ static void test_sigkill_crash_recovery_mid_burst(void) {
     CHECK(mini_wait_ready(&c, 15000));
     CHECK(c.has_token);
 
-    // Burst 200 messages; once >= 60 are ACKed mid-burst, SIGKILL clack_server!
     bool killed = false;
     uint32_t sent = 0;
     for (uint32_t i = 1; i <= 200 && !killed; i++) {
@@ -668,7 +621,6 @@ static void test_sigkill_crash_recovery_mid_burst(void) {
         sent++;
         mini_pump_once(&c, 1);
         if (c.acked_count >= 60u) {
-            // Queue a few more frames so traffic is actively in flight during SIGKILL.
             for (uint32_t extra = 1; extra <= 5 && i + extra <= 200; extra++) {
                 Packet p2 = p;
                 p2.data.send_text.client_nonce = (uint64_t)(i + extra);
@@ -700,10 +652,8 @@ static void test_sigkill_crash_recovery_mid_burst(void) {
     memcpy(saved_token, c.token, PROTO_TOKEN_BYTES);
     mini_close(&c);
 
-    // Also inject torn trailing bytes to exercise CRC32 tail truncation on reboot.
     CHECK(inject_torn_tail(seg_dir));
 
-    // Reboot clack_server against the exact same database and segment directory.
     port = pick_free_port();
     CHECK(port != 0);
     pid = spawn_clack_server(port, db_path, blob_dir, seg_dir);
@@ -714,7 +664,6 @@ static void test_sigkill_crash_recovery_mid_burst(void) {
     CHECK(mini_connect(&after, port, "crasher", PROTO_AUTH_CHAT, PROTO_AUTH_TOKEN, saved_token));
     CHECK(mini_wait_ready(&after, 15000));
 
-    // Every ACKed message before SIGKILL must be intact, in strict ascending order.
     CHECK(after.synced_count >= acked_before_kill);
     for (size_t i = 0; i < after.synced_count; i++) {
         if (i > 0) {
@@ -728,7 +677,6 @@ static void test_sigkill_crash_recovery_mid_burst(void) {
         CHECK(strcmp(after.synced_texts[i], want) == 0);
     }
 
-    // New messages after recovery receive strictly greater ids.
     uint64_t highest_recovered = after.synced_ids[after.synced_count - 1u];
     Packet post_msg = {0};
     post_msg.type = PACKET_SEND_TEXT;
@@ -747,10 +695,6 @@ static void test_sigkill_crash_recovery_mid_burst(void) {
     CHECK(waitpid(pid, &status, 0) == pid);
     remove_temp_dir(root);
 }
-
-// ===========================================================================
-// Test 4: 250 concurrent clients across 20 active channels (p99 < 5 ms)
-// ===========================================================================
 
 typedef struct {
     uint64_t id;
@@ -771,7 +715,7 @@ typedef struct {
     uint64_t user_id;
     LoadChanState chans[LOAD_CHANNELS];
     bool has_chan[LOAD_CHANNELS];
-    bool invited_chan[LOAD_CHANNELS];  // Client 0 only.
+    bool invited_chan[LOAD_CHANNELS];
 } LoadClient;
 
 typedef struct {
@@ -888,7 +832,6 @@ static ErrCode load_on_packet(void *ctx, const Packet *p) {
         st->order_hash = (st->order_hash ^ id) * 1099511628211ull;
         h->total_deliveries++;
         h->round_deliveries++;
-        // Parse "S:<seq>:" tag to compute exact end-to-end fan-out latency.
         if (p->data.message.text.len >= 3 && p->data.message.text.ptr[0] == 'S' &&
             p->data.message.text.ptr[1] == ':') {
             char num[16] = {0};
@@ -1000,13 +943,11 @@ static void test_load_250_clients_20_channels_fanout_latency(void) {
     struct pollfd *pfds = calloc(LOAD_CLIENTS, sizeof(*pfds));
     CHECK(pfds != NULL);
 
-    // Precompute membership counts across the 20 channels.
     uint64_t deliveries_per_round = 0;
     for (uint32_t i = 0; i < LOAD_CLIENTS; i++) {
         h->clients[i].index = i;
         h->clients[i].connect_fd = -1;
         snprintf(h->clients[i].name, sizeof(h->clients[i].name), "u%03u", (unsigned)i);
-        // Client 0 is the creator of all 20 channels; everyone else belongs to CHANNELS_PER_USER.
         for (uint32_t c = 0; c < LOAD_CHANNELS; c++) {
             if (i == 0 || load_client_belongs_to(i, c)) {
                 h->channel_members[c]++;
@@ -1020,9 +961,6 @@ static void test_load_250_clients_20_channels_fanout_latency(void) {
     h->latencies_ms = calloc(h->latency_cap, sizeof(double));
     CHECK(h->latencies_ms != NULL);
 
-    // Phase 1: Connect and authenticate all 250 clients concurrently in waves of
-    // 32 so we stay within macOS somaxconn (128) and the hub's 64-slot Argon2id
-    // registration worker queue, while keeping all 250 connections open together.
     const uint32_t wave_size = 32u;
     for (uint32_t start = 0; start < LOAD_CLIENTS; start += wave_size) {
         uint32_t end = (start + wave_size < LOAD_CLIENTS) ? (start + wave_size) : LOAD_CLIENTS;
@@ -1055,7 +993,6 @@ static void test_load_250_clients_20_channels_fanout_latency(void) {
         goto cleanup;
     }
 
-    // Phase 2: Client 0 creates 20 active channels.
     for (uint32_t c = 0; c < LOAD_CHANNELS; c++) {
         char cname[32];
         int n = snprintf(cname, sizeof(cname), "ch-%02u", (unsigned)c);
@@ -1086,7 +1023,6 @@ static void test_load_250_clients_20_channels_fanout_latency(void) {
         }
     }
 
-    // Invite each channel's members in batches so Client 0's TX buffer stays comfortable.
     for (uint32_t c = 0; c < LOAD_CHANNELS; c++) {
         for (uint32_t i = 1; i < LOAD_CLIENTS; i++) {
             if (!load_client_belongs_to(i, c)) {
@@ -1104,7 +1040,6 @@ static void test_load_250_clients_20_channels_fanout_latency(void) {
         load_poll_once(h, pfds, 1);
     }
 
-    // Phase 3: Wait until all 250 clients have synced all of their channels.
     deadline = now_ns() + 30000LL * 1000000LL;
     while (now_ns() < deadline) {
         bool all_synced = true;
@@ -1132,14 +1067,10 @@ static void test_load_250_clients_20_channels_fanout_latency(void) {
         }
     }
 
-    // Phase 4: Concurrent multi-channel fan-out latency benchmark.
-    // In each round, 20 distinct clients post simultaneously across all 20 active
-    // channels while all 250 clients remain connected and receiving.
     uint32_t seq = 0;
     for (uint32_t round = 0; round < LOAD_ROUNDS; round++) {
         h->round_deliveries = 0;
         for (uint32_t c = 0; c < LOAD_CHANNELS; c++) {
-            // Rotate sender among members of channel c across rounds.
             uint32_t sender = (round * LOAD_CHANNELS + c) % LOAD_CLIENTS;
             if (!load_client_belongs_to(sender, c)) {
                 sender = c;
@@ -1163,7 +1094,6 @@ static void test_load_250_clients_20_channels_fanout_latency(void) {
         CHECK(h->round_deliveries == deliveries_per_round);
     }
 
-    // Verify deterministic per-channel ordering and zero duplicates/errors.
     CHECK(h->errors == 0u);
     CHECK(h->total_deliveries == deliveries_per_round * LOAD_ROUNDS);
     for (uint32_t c = 0; c < LOAD_CHANNELS; c++) {

@@ -18,7 +18,7 @@ static double frame_rms(const int16_t samples[CALL_AUDIO_FRAME_SAMPLES]) {
 static void test_aec_reduces_speaker_echo(void) {
     CallDsp dsp;
     call_dsp_init(&dsp);
-    dsp.ns_enabled = false;  // Isolate AEC convergence measurement.
+    dsp.ns_enabled = false;
 
     double initial_echo_rms = 0.0;
     double converged_echo_rms = 0.0;
@@ -28,7 +28,6 @@ static void test_aec_reduces_speaker_echo(void) {
         int16_t spk[CALL_AUDIO_FRAME_SAMPLES];
         int16_t mic[CALL_AUDIO_FRAME_SAMPLES];
         for (uint32_t i = 0; i < CALL_AUDIO_FRAME_SAMPLES; i++) {
-            // Broadband speech-like signal (sum of tones + low-passed noise).
             rng ^= rng << 13;
             rng ^= rng >> 17;
             rng ^= rng << 5;
@@ -38,7 +37,6 @@ static void test_aec_reduces_speaker_echo(void) {
                        0.15 * ((double)((int32_t)(rng & 0xFFFFu) - 32768) / 32768.0);
             spk[i] = (int16_t)(s * 24000.0);
         }
-        // Synthetic room echo: 60% amplitude delayed by 12 samples (0.25 ms).
         for (uint32_t i = 0; i < CALL_AUDIO_FRAME_SAMPLES; i++) {
             int32_t echo = (i >= 12u) ? (int32_t)spk[i - 12u] * 6 / 10 : 0;
             mic[i] = (int16_t)echo;
@@ -54,7 +52,6 @@ static void test_aec_reduces_speaker_echo(void) {
             converged_echo_rms += after / 20.0;
         }
     }
-    // Expect at least 65% echo amplitude reduction (> 9 dB) after NLMS convergence.
     CHECK(initial_echo_rms > 0.1);
     CHECK(converged_echo_rms < initial_echo_rms * 0.35);
 }
@@ -63,7 +60,6 @@ static void test_noise_suppression_and_vad(void) {
     CallDsp dsp;
     call_dsp_init(&dsp);
 
-    // 1. Quiet silence -> VAD false.
     int16_t silent[CALL_AUDIO_FRAME_SAMPLES];
     memset(silent, 0, sizeof(silent));
     for (int i = 0; i < 20; i++) {
@@ -71,7 +67,6 @@ static void test_noise_suppression_and_vad(void) {
     }
     CHECK(!dsp.is_speaking);
 
-    // 2. Loud voice tone -> VAD true and speech passes through.
     int16_t speech[CALL_AUDIO_FRAME_SAMPLES];
     for (uint32_t i = 0; i < CALL_AUDIO_FRAME_SAMPLES; i++) {
         double t = (double)i / (double)CALL_AUDIO_RATE;
@@ -81,7 +76,6 @@ static void test_noise_suppression_and_vad(void) {
     CHECK(dsp.is_speaking);
     CHECK(frame_rms(speech) > 0.15);
 
-    // 3. Extreme clamping values never overflow or produce NaN.
     int16_t extreme[CALL_AUDIO_FRAME_SAMPLES];
     for (uint32_t i = 0; i < CALL_AUDIO_FRAME_SAMPLES; i++) {
         extreme[i] = (i & 1u) ? INT16_MAX : INT16_MIN;
@@ -105,7 +99,6 @@ static void test_vp8_roundtrip_and_reassembly(void) {
     uint8_t *reasm_buf = calloc(1, CALL_VIDEO_MAX_FRAME_BYTES);
     CHECK(i420 != NULL && decoded != NULL && vp8 != NULL && reasm_buf != NULL);
 
-    // Paint a non-trivial gradient pattern so VP8 produces a multi-fragment keyframe.
     for (uint32_t y = 0; y < 180; y++) {
         for (uint32_t x = 0; x < 320; x++) {
             i420[y * 320u + x] = (uint8_t)((x * 3u + y * 5u) & 0xFFu);
@@ -120,7 +113,6 @@ static void test_vp8_roundtrip_and_reassembly(void) {
                                      &vp8_len, &is_kf) == ERR_OK);
     CHECK(vp8_len > 0 && is_kf);
 
-    // Fragment and deliver in reverse order through CallVideoReasm.
     CallVideoReasm reasm;
     call_video_reasm_reset(&reasm);
     uint16_t frag_count = (uint16_t)((vp8_len + CALL_VIDEO_FRAG_MAX_BYTES - 1u) /
@@ -143,13 +135,11 @@ static void test_vp8_roundtrip_and_reassembly(void) {
     }
     CHECK(assembled && reasm_len == vp8_len && memcmp(reasm_buf, vp8, vp8_len) == 0);
 
-    // Decode the reassembled VP8 bitstream.
     uint32_t out_w = 0, out_h = 0;
     CHECK(call_video_dec_decode(dec, reasm_buf, reasm_len, decoded,
                                 y_bytes + 2u * uv_bytes, &out_w, &out_h) == ERR_OK);
     CHECK(out_w == 320u && out_h == 180u);
 
-    // Verify dropped-frame detection triggers keyframe request signal.
     uint8_t dummy[16] = {1};
     bool dropped = false;
     CHECK(!call_video_reasm_push(&reasm, 2u, 0, 2, 320, 180, false, dummy, sizeof(dummy),

@@ -1,18 +1,3 @@
-// Part 21 integration test (protocol v19) against a live hub.
-//
-//   * The first account is the Owner; it promotes an Admin. A member's admin
-//     requests are refused (and audited); an Admin can neither demote the
-//     Owner nor export the whole workspace.
-//   * An Admin deactivates a member: every session of theirs is closed,
-//     they leave their channels (MEMBER_LEFT, member epoch bump -> Sender
-//     Key rotation) and cannot sign in again.
-//   * An announcement channel (posting: managers only) refuses a regular
-//     member's post and accepts the owner's and an admin's.
-//   * Retention reclaims expired segments and an orphaned blob, keeping
-//     recent messages.
-//   * A full workspace export verifies end to end (every file's SHA-256 and
-//     the message count in its manifest).
-
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -34,10 +19,6 @@
 #define MAX_CHANNELS   16u
 #define SEEDED_RECORDS 30u
 #define DAY_MS         (24ll * 60 * 60 * 1000)
-
-// ===========================================================================
-// Live hub
-// ===========================================================================
 
 typedef struct {
     Hub *hub;
@@ -99,11 +80,6 @@ static void live_hub_stop(LiveHub *lh) {
     rm_tree_shallow(lh->dir);
 }
 
-// ===========================================================================
-// Seeding history the hub will find on boot: an old channel whose records
-// are all past retention, and a blob nothing references.
-// ===========================================================================
-
 typedef struct {
     uint8_t orphan_sha[ATTACH_SHA256_BYTES];
 } Seed;
@@ -127,7 +103,6 @@ static void seed_records(SegmentLog *log, uint64_t channel_id, uint64_t author_i
 }
 
 static void seed_history(LiveHub *lh, Seed *seed) {
-    // A first start creates the schema, the hub identity and #general.
     HubConfig cfg = live_hub_config(lh);
     Hub *hub = NULL;
     CHECK(hub_create(&cfg, &hub) == ERR_OK);
@@ -141,7 +116,6 @@ static void seed_history(LiveHub *lh, Seed *seed) {
     CHECK(sdb_open(lh->db_path, &db) == ERR_OK);
     CHECK(seglog_open(&seg, NULL, NULL, &log) == ERR_OK);
     CHECK(blob_store_open(lh->blob_dir, &blobs) == ERR_OK);
-    // A deactivated former employee: never eligible to become the owner.
     uint8_t token_hash[SDB_TOKEN_HASH_BYTES] = {3};
     uint64_t archivist = 0;
     uint64_t old_channel = 0;
@@ -176,10 +150,6 @@ static void live_hub_start(LiveHub *lh, Seed *seed) {
     lh->is_running = true;
 }
 
-// ===========================================================================
-// Clients
-// ===========================================================================
-
 typedef struct {
     uint64_t channel_id;
     char name[PROTO_MAX_NAME_BYTES + 1];
@@ -204,7 +174,6 @@ typedef struct {
     uint32_t left_count;
     uint64_t left_by[MAX_CHANNELS];
     uint64_t left_user[MAX_CHANNELS];
-    // The newest ADMIN_RESULT.
     uint32_t result_count;
     uint8_t result_op;
     ErrCode result_error;
@@ -275,9 +244,9 @@ static void on_admin_result(Client *c, const NetEvent *evt) {
 static void on_audit(Client *c, const NetEvent *evt) {
     c->audit_count++;
     switch (evt->data.admin_audit.action) {
-    case 2:  c->audit_role_changed++; break;  // AUDIT_ROLE_CHANGED
-    case 3:  c->audit_deactivated++; break;   // AUDIT_USER_DEACTIVATED
-    case 24: c->audit_denied++; break;        // AUDIT_AUTHZ_DENIED
+    case 2:  c->audit_role_changed++; break;
+    case 3:  c->audit_deactivated++; break;
+    case 24: c->audit_denied++; break;
     default: break;
     }
 }
@@ -331,7 +300,6 @@ static void pump(Client **clients, size_t count) {
     test_sleep_us(5000);
 }
 
-// Pumps until `done` or a ~10 s timeout.
 #define PUMP_UNTIL(clients, count, done)                           \
     do {                                                           \
         for (int pump_i = 0; pump_i < 2000 && !(done); pump_i++) { \
@@ -368,7 +336,6 @@ static void client_stop(Client *c) {
     }
 }
 
-// Sends one admin request and waits for its ADMIN_RESULT.
 static ErrCode admin(Client *c, Client **all, size_t count, ProtoAdminOp op, uint64_t target, uint32_t value) {
     NetCommand cmd = {0};
     CHECK(net_command_make_admin(op, target, 0, value, str_from_cstr(""), &cmd) == ERR_OK);
@@ -380,8 +347,6 @@ static ErrCode admin(Client *c, Client **all, size_t count, ProtoAdminOp op, uin
     return (c->result_count > before) ? c->result_error : ERR_TIMEOUT;
 }
 
-// A list request is answered with rows and ADMIN_LIST_DONE (a refusal with
-// ADMIN_RESULT): true when the list arrived.
 static bool admin_list(Client *c, Client **all, size_t count, ProtoAdminOp op, uint32_t value) {
     NetCommand cmd = {0};
     CHECK(net_command_make_admin(op, 0, 0, value, str_from_cstr(""), &cmd) == ERR_OK);
@@ -393,7 +358,7 @@ static bool admin_list(Client *c, Client **all, size_t count, ProtoAdminOp op, u
 }
 
 static void post(Client *c, uint64_t channel_id, uint64_t nonce) {
-    static const uint8_t OPAQUE[48] = {1, 2, 3};  // The hub never reads E2EE ciphertext.
+    static const uint8_t OPAQUE[48] = {1, 2, 3};
     NetCommand cmd = {0};
     CHECK(net_command_make_send_e2ee(channel_id, nonce, bytes_make(OPAQUE, sizeof(OPAQUE)), &cmd) == ERR_OK);
     send_cmd(c, &cmd);
@@ -405,16 +370,12 @@ static void join(Client *c, uint64_t channel_id) {
     send_cmd(c, &cmd);
 }
 
-// ===========================================================================
-// Scenario
-// ===========================================================================
-
 typedef struct {
     LiveHub lh;
     Seed seed;
-    Client alice;  // Owner (first account).
-    Client bob;    // Promoted to Admin.
-    Client carol;  // Member; deactivated.
+    Client alice;
+    Client bob;
+    Client carol;
     Client *all[3];
 } Fixture;
 
@@ -424,18 +385,15 @@ static void test_roles(Fixture *f) {
     CHECK(alice->roles[alice->user_id] == PROTO_ROLE_OWNER);
     CHECK(alice->roles[carol->user_id] == PROTO_ROLE_MEMBER);
 
-    // A member may not run any admin operation, even listing.
     CHECK(!admin_list(carol, f->all, 3, PROTO_ADMIN_LIST_USERS, 0));
     CHECK(carol->result_error == ERR_FORBIDDEN);
     CHECK(admin(carol, f->all, 3, PROTO_ADMIN_SET_ROLE, carol->user_id, PROTO_ROLE_ADMIN) == ERR_FORBIDDEN);
     CHECK(admin(carol, f->all, 3, PROTO_ADMIN_DEACTIVATE, bob->user_id, 0) == ERR_FORBIDDEN);
 
-    // The owner promotes bob; everyone sees the new role.
     CHECK(admin(alice, f->all, 3, PROTO_ADMIN_SET_ROLE, bob->user_id, PROTO_ROLE_ADMIN) == ERR_OK);
     PUMP_UNTIL(f->all, 3, carol->roles[bob->user_id] == PROTO_ROLE_ADMIN);
     CHECK(carol->roles[bob->user_id] == PROTO_ROLE_ADMIN);
 
-    // An admin can neither touch the owner nor export everything.
     CHECK(admin(bob, f->all, 3, PROTO_ADMIN_SET_ROLE, alice->user_id, PROTO_ROLE_MEMBER) == ERR_FORBIDDEN);
     CHECK(admin(bob, f->all, 3, PROTO_ADMIN_DEACTIVATE, alice->user_id, 0) == ERR_FORBIDDEN);
     CHECK(admin(bob, f->all, 3, PROTO_ADMIN_SET_ROLE, carol->user_id, PROTO_ROLE_OWNER) == ERR_FORBIDDEN);
@@ -466,14 +424,12 @@ static uint64_t make_announcements(Fixture *f) {
 
 static void test_posting_policy(Fixture *f, uint64_t announcements) {
     Client *alice = &f->alice, *bob = &f->bob, *carol = &f->carol;
-    // A member may not post in it...
     uint32_t carol_errors = carol->error_count;
     uint32_t bob_msgs = bob->msg_count;
     post(carol, announcements, 101);
     PUMP_UNTIL(f->all, 3, carol->error_count > carol_errors);
     CHECK(carol->error_count > carol_errors);
     CHECK(carol->last_error == ERR_POSTING_RESTRICTED);
-    // ...but the owner and an admin may.
     post(alice, announcements, 102);
     post(bob, announcements, 103);
     PUMP_UNTIL(f->all, 3, bob->msg_count >= bob_msgs + 2);
@@ -489,10 +445,7 @@ static void test_ban(Fixture *f, uint64_t general, uint64_t announcements) {
     PUMP_UNTIL(f->all, 3, carol->disconnect_count > 0 && alice->left_count >= 2 &&
                               client_channel(alice, general)->member_epoch > general_epoch &&
                               client_channel(alice, announcements)->member_epoch > news_epoch);
-    // Every session closed.
     CHECK(carol->disconnect_count > 0);
-    // Removed from each shared channel by bob; the member epoch moved, so
-    // the remaining members rotate their Sender Keys.
     uint32_t by_bob = 0;
     for (uint32_t i = 0; i < alice->left_count; i++) {
         by_bob += (alice->left_user[i] == carol->user_id && alice->left_by[i] == bob->user_id) ? 1u : 0u;
@@ -502,7 +455,6 @@ static void test_ban(Fixture *f, uint64_t general, uint64_t announcements) {
     CHECK(client_channel(alice, announcements)->member_epoch > news_epoch);
     client_stop(carol);
 
-    // Signing in again is refused.
     Client again = {.name = "carol"};
     client_connect(&again, f->lh.port, NET_AUTH_LOGIN);
     Client *one[1] = {&again};
@@ -510,7 +462,7 @@ static void test_ban(Fixture *f, uint64_t general, uint64_t announcements) {
     CHECK(again.welcome_count == 0);
     CHECK(again.last_disconnect == ERR_ACCOUNT_DISABLED || again.last_error == ERR_ACCOUNT_DISABLED);
     client_stop(&again);
-    f->all[2] = &f->alice;  // carol is gone; keep the pump list valid.
+    f->all[2] = &f->alice;
 }
 
 static void test_audit(Fixture *f) {
@@ -519,21 +471,20 @@ static void test_audit(Fixture *f) {
     CHECK(alice->audit_count >= 6);
     CHECK(alice->audit_role_changed == 1);
     CHECK(alice->audit_deactivated == 1);
-    CHECK(alice->audit_denied >= 7);  // Every refusal above.
+    CHECK(alice->audit_denied >= 7);
 }
 
 static void test_retention(Fixture *f) {
     Client *alice = &f->alice;
     CHECK(admin(alice, f->all, 3, PROTO_ADMIN_SET_RETENTION, 0, 30) == ERR_OK);
     CHECK(admin(alice, f->all, 3, PROTO_ADMIN_RUN_RETENTION, 0, 0) == ERR_OK);
-    CHECK(alice->result_target == SEEDED_RECORDS);  // records removed
-    CHECK(alice->result_value > 0);                 // bytes reclaimed
+    CHECK(alice->result_target == SEEDED_RECORDS);
+    CHECK(alice->result_value > 0);
     BlobStore *blobs = NULL;
     CHECK(blob_store_open(f->lh.blob_dir, &blobs) == ERR_OK);
     uint64_t size = 0;
     CHECK(blob_store_stat(blobs, f->seed.orphan_sha, &size) == ERR_NOT_FOUND);
     blob_store_close(&blobs);
-    // A second run has nothing left to do.
     CHECK(admin(alice, f->all, 3, PROTO_ADMIN_RUN_RETENTION, 0, 0) == ERR_OK);
     CHECK(alice->result_target == 0);
 }
@@ -554,9 +505,8 @@ static void test_export(Fixture *f, uint32_t expected_messages) {
                 expected_messages);
     }
     CHECK(messages == expected_messages);
-    CHECK(files >= 5);  // users, channels, groups, dms, mpims + day files.
+    CHECK(files >= 5);
 
-    // A flipped byte anywhere is caught.
     FILE *zip = fopen(path, "r+b");
     CHECK(zip != NULL);
     if (zip != NULL) {
@@ -600,7 +550,7 @@ int main(void) {
     fprintf(stderr, "- retention\n");
     test_retention(&f);
     fprintf(stderr, "- export\n");
-    test_export(&f, 4);  // Two announcements, two in #general.
+    test_export(&f, 4);
 
     client_stop(&f.alice);
     client_stop(&f.bob);

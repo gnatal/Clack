@@ -1,5 +1,3 @@
-// Unit tests for the Part 12 zero-malloc single-pass VS Code syntax highlighter.
-
 #include <string.h>
 
 #include "test_util.h"

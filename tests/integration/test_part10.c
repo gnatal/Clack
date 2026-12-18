@@ -1,17 +1,3 @@
-// Part 10 integration test: group channel E2EE with Sender Keys through a
-// live hub, with three real transports (alice, bob, carol).
-//
-//   1. Alice distributes her Sender Key to bob and carol (pairwise sealed,
-//      relayed and stored by the hub) and sends a group message both read.
-//   2. Alice (the creator) removes carol. Everyone gets MEMBER_LEFT; the hub
-//      drops any later key addressed to carol and stops fanning out to her.
-//   3. Alice rotates to a new epoch for bob only. Bob reads the next message;
-//      carol's old chain cannot decrypt it even given the ciphertext.
-//   4. Bootstrap order: a reconnecting member receives stored Sender Keys
-//      before any channel history; the removed member receives none.
-//   5. Permissions: only the creator can remove; anyone can leave.
-//   6. Zero plaintext on the hub's disk (database and segment log).
-
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -95,17 +81,13 @@ static void live_hub_stop(LiveHub *lh) {
     rm_tree_shallow(lh->dir);
 }
 
-// ---------------------------------------------------------------------------
-// A scripted client: records what the hub sends it.
-// ---------------------------------------------------------------------------
-
 typedef struct {
     uint64_t channel_id;
     uint64_t sender_id;
     uint32_t epoch;
     uint8_t ct[PROTO_MAX_SENDER_KEY_BYTES];
     size_t ct_len;
-    uint32_t seq;  // Arrival order among all recorded events.
+    uint32_t seq;
 } KeyEvent;
 
 typedef struct {
@@ -124,7 +106,7 @@ typedef struct {
     uint8_t token[PROTO_TOKEN_BYTES];
     bool has_token;
     uint64_t channel_id;
-    E2eePublicBundle bundles[8];  // Indexed by user id (small in tests).
+    E2eePublicBundle bundles[8];
     bool has_bundle[8];
     KeyEvent keys[MAX_KEYS];
     uint32_t key_count;
@@ -141,8 +123,6 @@ static void on_channel(GroupClient *c, const NetEvent *evt) {
     if (evt->data.channel.is_dm || strcmp(evt->data.channel.name, CHANNEL_NAME) != 0) {
         return;
     }
-    // v15: the hub re-announces a channel when its member epoch changes;
-    // history is fetched once (a real client syncs from its cursor).
     if (c->channel_id == evt->data.channel.channel_id) {
         return;
     }
@@ -262,17 +242,12 @@ static void pump(GroupClient **clients, size_t count, int max_iterations) {
     }
 }
 
-// Pumps until `done` or a 4 s timeout.
 #define PUMP_UNTIL(clients, count, done)                 \
     do {                                                 \
         for (int pump_i = 0; pump_i < 800 && !(done); pump_i++) { \
             pump((clients), (count), 1);                 \
         }                                                \
     } while (0)
-
-// ---------------------------------------------------------------------------
-// Group crypto helpers (what app_group.c does, without the UI)
-// ---------------------------------------------------------------------------
 
 static void send_key(GroupClient *from, const SkChain *chain, uint64_t to_id) {
     uint8_t sealed[SK_DIST_SEALED_BYTES];
@@ -299,7 +274,6 @@ static void send_group_text(GroupClient *from, SkChain *chain, const char *text,
     CHECK(transport_send(from->t, &cmd) == ERR_OK);
 }
 
-// Installs the newest key `reader` holds from `sender` for `epoch`.
 static bool install_key(GroupClient *reader, uint64_t sender_id, uint32_t epoch, SkReceiver *out_rx) {
     for (uint32_t i = reader->key_count; i-- > 0;) {
         const KeyEvent *k = &reader->keys[i];
@@ -340,10 +314,6 @@ static bool has_key_for_epoch(const GroupClient *c, uint32_t epoch) {
     return false;
 }
 
-// ---------------------------------------------------------------------------
-// Zero-plaintext check on the hub's files
-// ---------------------------------------------------------------------------
-
 static bool file_contains(const char *path, const char *needle) {
     FILE *f = fopen(path, "rb");
     if (f == NULL) {
@@ -379,8 +349,6 @@ static bool dir_contains(const char *dir, const char *needle) {
     return found;
 }
 
-// ---------------------------------------------------------------------------
-
 static void setup_group(LiveHub *lh, GroupClient *alice, GroupClient *bob, GroupClient *carol) {
     GroupClient *all[3] = {alice, bob, carol};
     for (size_t i = 0; i < 3; i++) {
@@ -409,7 +377,7 @@ static void setup_group(LiveHub *lh, GroupClient *alice, GroupClient *bob, Group
     }
     PUMP_UNTIL(all, 3, bob->channel_id != 0 && carol->channel_id != 0);
     CHECK(bob->channel_id == alice->channel_id && carol->channel_id == alice->channel_id);
-    pump(all, 3, 20);  // Let the SYNCs finish.
+    pump(all, 3, 20);
 }
 
 static void test_group_e2ee_kick_and_rotation(void) {
@@ -421,7 +389,6 @@ static void test_group_e2ee_kick_and_rotation(void) {
     GroupClient *all[3] = {&alice, &bob, &carol};
     setup_group(&lh, &alice, &bob, &carol);
 
-    // 1. Epoch 1 to both members, then one message both read.
     SkChain epoch1;
     CHECK(sk_chain_generate(&epoch1) == ERR_OK);
     send_key(&alice, &epoch1, bob.user_id);
@@ -432,11 +399,10 @@ static void test_group_e2ee_kick_and_rotation(void) {
     SkReceiver carol_rx1;
     CHECK(install_key(&bob, alice.user_id, epoch1.epoch, &bob_rx1));
     CHECK(install_key(&carol, alice.user_id, epoch1.epoch, &carol_rx1));
-    CHECK(bob.keys[0].seq < bob.msgs[0].seq);  // Key relayed before the message.
+    CHECK(bob.keys[0].seq < bob.msgs[0].seq);
     CHECK(read_text(&bob, &bob_rx1, alice.user_id, bob.msgs[0].ct, bob.msgs[0].ct_len, CANARY_ONE));
     CHECK(read_text(&carol, &carol_rx1, alice.user_id, carol.msgs[0].ct, carol.msgs[0].ct_len, CANARY_ONE));
 
-    // 2. Bob (not the creator) cannot remove anyone; alice removes carol.
     uint32_t forbidden_before = bob.forbidden_count;
     NetCommand bad_kick = {.type = NET_CMD_KICK};
     bad_kick.data.kick.channel_id = bob.channel_id;
@@ -453,8 +419,6 @@ static void test_group_e2ee_kick_and_rotation(void) {
     CHECK(bob.last_left_user == carol.user_id && bob.last_left_by == alice.user_id);
     CHECK(carol.last_left_user == carol.user_id);
 
-    // 3. Rotation: alice retires epoch 1 and hands epoch 2 to bob. A key
-    //    addressed to carol now is dropped by the hub.
     sk_chain_wipe(&epoch1);
     SkChain epoch2;
     CHECK(sk_chain_generate(&epoch2) == ERR_OK);
@@ -465,20 +429,17 @@ static void test_group_e2ee_kick_and_rotation(void) {
     PUMP_UNTIL(all, 3, bob.msg_count >= 2);
     pump(all, 3, 40);
     CHECK(!has_key_for_epoch(&carol, epoch2.epoch));
-    CHECK(carol.msg_count == carol_msgs);  // No fan-out to a removed member.
+    CHECK(carol.msg_count == carol_msgs);
     SkReceiver bob_rx2;
     CHECK(install_key(&bob, alice.user_id, epoch2.epoch, &bob_rx2));
     CHECK(read_text(&bob, &bob_rx2, alice.user_id, bob.msgs[1].ct, bob.msgs[1].ct_len, CANARY_TWO));
-    // Even holding the ciphertext, carol's old chain is useless.
     CHECK(!read_text(&carol, &carol_rx1, alice.user_id, bob.msgs[1].ct, bob.msgs[1].ct_len, CANARY_TWO));
 
-    // 4. Carol can no longer post there.
     uint32_t carol_forbidden = carol.forbidden_count;
     send_group_text(&carol, &epoch2, "intruder", 103);
     PUMP_UNTIL(all, 3, carol.forbidden_count > carol_forbidden);
     CHECK(carol.forbidden_count > carol_forbidden);
 
-    // 5. Reconnect: bob's stored keys arrive before history; carol's are gone.
     transport_stop(&bob.t);
     transport_stop(&carol.t);
     GroupClient bob2 = {.name = "bob", .id = bob.id};
@@ -494,7 +455,6 @@ static void test_group_e2ee_kick_and_rotation(void) {
     CHECK(bob2.key_count > 0 && bob2.msg_count > 0 && bob2.keys[bob2.key_count - 1u].seq < bob2.msgs[0].seq);
     CHECK(carol2.key_count == 0 && carol2.msg_count == 0);
 
-    // 6. Leaving needs no permission.
     NetCommand leave = {.type = NET_CMD_LEAVE_CHANNEL};
     leave.data.leave_channel.channel_id = bob2.channel_id;
     uint32_t alice_left = alice.member_left_count;
@@ -502,7 +462,6 @@ static void test_group_e2ee_kick_and_rotation(void) {
     PUMP_UNTIL(again, 3, alice.member_left_count > alice_left);
     CHECK(alice.last_left_user == bob2.user_id && alice.last_left_by == 0);
 
-    // 7. The hub never stored a readable byte of either message.
     char seg_dir[320];
     snprintf(seg_dir, sizeof(seg_dir), "%s", lh.seg_dir);
     CHECK(!file_contains(lh.db_path, CANARY_ONE) && !file_contains(lh.db_path, CANARY_TWO));

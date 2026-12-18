@@ -8,7 +8,7 @@
 _Static_assert(SDB_AUDIT_HASH_BYTES == CRYPTO_SHA256_BYTES, "audit hash is SHA-256");
 
 static const char AUDIT_DOMAIN[] = "clack-audit-v1";
-static const char META_AUDIT_HEAD[] = "audit_head";  // u64 BE id || 32-byte hash.
+static const char META_AUDIT_HEAD[] = "audit_head";
 #define AUDIT_HEAD_BYTES (8u + SDB_AUDIT_HASH_BYTES)
 #define AUDIT_HASH_INPUT_BYTES (sizeof(AUDIT_DOMAIN) - 1u + SDB_AUDIT_HASH_BYTES + 8u + 8u + 8u + 2u + 1u + 8u + 2u + \
                                 SDB_MAX_AUDIT_DETAIL_BYTES)
@@ -58,7 +58,6 @@ void audit_compute_hash(const uint8_t prev_hash[SDB_AUDIT_HASH_BYTES], const Sdb
     crypto_sha256(bytes_make(buf, n), out_hash);
 }
 
-// Detail text is operator-facing: valid UTF-8, one line, bounded.
 static StrSlice audit_clean_detail(StrSlice detail) {
     if (detail.ptr == NULL || !utf8_is_valid(detail.ptr, detail.len) || str_has_control_chars(detail, false)) {
         return str_make("", 0);
@@ -98,8 +97,6 @@ ErrCode audit_append(ServerDb *db, int64_t now_ms, const AuditEntry *entry, uint
     audit_compute_hash(row.prev_hash, &row, row.hash);
     err = sdb_audit_insert(db, &row);
     if (err == ERR_OK) {
-        // A crash between the two writes leaves the anchor one entry behind,
-        // which audit_verify accepts (it is never ahead of the table).
         err = audit_store_head(db, row.id, row.hash);
     }
     if (err == ERR_OK && out_id != NULL) {
@@ -165,11 +162,10 @@ ErrCode audit_verify(ServerDb *db, AuditVerifyReport *out_report) {
         before = walk.entries;
         err = sdb_audit_visit_after(db, walk.expected_id - 1u, 512u, audit_verify_row, &walk);
         if (walk.entries == before) {
-            break;  // No more rows (or the first one did not link).
+            break;
         }
     }
     if (err == ERR_OK && walk.first_bad_id == 0 && walk.head_id != 0 && !walk.is_head_seen) {
-        // The anchor names an entry that is no longer there: the log was cut.
         walk.first_bad_id = walk.head_id;
     }
     out_report->entries = walk.entries;
@@ -180,10 +176,6 @@ ErrCode audit_verify(ServerDb *db, AuditVerifyReport *out_report) {
     }
     return (walk.first_bad_id != 0) ? ERR_INTEGRITY : ERR_OK;
 }
-
-// ===========================================================================
-// JSON Lines
-// ===========================================================================
 
 static void audit_write_json_string(FILE *out, StrSlice s) {
     fputc('"', out);
@@ -245,7 +237,7 @@ ErrCode audit_write_jsonl(ServerDb *db, FILE *out, uint64_t after_id, uint64_t *
         if (err != ERR_OK || ctx.has_write_error || ctx.count == before) {
             break;
         }
-        cursor += ctx.count - before;  // Ids are dense (1, 2, 3, ...).
+        cursor += ctx.count - before;
     }
     if (out_count != NULL) {
         *out_count = ctx.count;

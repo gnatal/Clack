@@ -1,28 +1,8 @@
-// Attachments on the hub (Part 3): blob uploads and downloads on data
-// connections, and SEND_ATTACHMENT on chat connections.
-//
-// Security model:
-//   * Content addressing: a blob is stored under its SHA-256, which the hub
-//     recomputes while receiving. A blob whose bytes do not match is deleted.
-//   * Proof of possession: a user may only post a blob they uploaded
-//     themselves (blob_owners). Knowing a digest is not enough, so a digest
-//     that leaks from one channel cannot be used to pull the file into another.
-//   * Downloads are allowed only to owners and to members of a channel where
-//     the blob was posted. Everyone else gets NO_SUCH_BLOB, the same answer as
-//     for a digest that does not exist, so outsiders cannot probe for files.
-//   * One upload and one download per data connection, at most
-//     HUB_MAX_DATA_CONNS_PER_USER data connections per user, sizes capped at
-//     ATTACH_MAX_BYTES before anything is written.
-
 #include <string.h>
 
 #include "core/log.h"
 #include "hub_internal.h"
 #include "platform/plat_fs.h"
-
-// ===========================================================================
-// Helpers
-// ===========================================================================
 
 static void hub_send_blob_error(HubConn *conn, const uint8_t sha256[ATTACH_SHA256_BYTES],
                                 ProtoError code) {
@@ -37,8 +17,6 @@ static uint64_t hub_conn_user_id(const Hub *hub, const HubConn *conn) {
     return hub->users[conn->user_index].id;
 }
 
-// Uploads share the user's token bucket with posts and invites, so a client
-// cannot start uploads faster than it may post.
 static bool hub_blob_take_token(Hub *hub, HubConn *conn, const uint8_t *sha256) {
     HubUser *user = &hub->users[conn->user_index];
     if (rate_bucket_take(&user->bucket, &hub->config.live.user_rate, link_now_ms())) {
@@ -66,7 +44,6 @@ static void hub_release_upload_quota(Hub *hub, HubConn *conn) {
 void hub_conn_release_transfers(Hub *hub, HubConn *conn) {
     if (conn->upload != NULL && blob_writer_written(conn->upload) > 0 &&
         blob_writer_written(conn->upload) < blob_writer_size(conn->upload)) {
-        // Keep partial upload on disk so a reconnecting client can resume (Part 18).
         blob_writer_suspend(&conn->upload);
     } else {
         blob_writer_abort(&conn->upload);
@@ -82,13 +59,9 @@ bool hub_conn_has_download_work(const HubConn *conn) {
     return conn->is_data && !conn->should_close && conn->download_fd >= 0;
 }
 
-// ===========================================================================
-// Upload
-// ===========================================================================
-
 static ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {
     const uint8_t *sha = p->data.blob_put.sha256;
-    uint64_t size = p->data.blob_put.size;  // 1..ATTACH_MAX_BYTES (decoder).
+    uint64_t size = p->data.blob_put.size;
     if (conn->upload != NULL) {
         hub_send_blob_error(conn, sha, PROTO_ERR_BUSY);
         return ERR_OK;
@@ -108,7 +81,6 @@ static ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {
     memcpy(ready.data.blob_put_ready.sha256, sha, ATTACH_SHA256_BYTES);
     ready.data.blob_put_ready.quota_used_bytes = hub->users[conn->user_index].stored_bytes;
     ready.data.blob_put_ready.quota_limit_bytes = hub->config.user_byte_quota;
-    // Already proven by this user and still on disk: no need to resend.
     if (is_owned && owned_size == size && blob_store_stat(hub->blobs, sha, &stored_size) == ERR_OK &&
         stored_size == size) {
         ready.data.blob_put_ready.need_data = false;
@@ -116,14 +88,10 @@ static ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send(conn, &ready);
         return ERR_OK;
     }
-    // Enforce per-user byte quota BEFORE opening/writing any temp file on disk.
     if (!hub_quota_allows(hub, conn->user_index, size)) {
         hub_send_blob_error(conn, sha, PROTO_ERR_LIMIT_REACHED);
         return ERR_OK;
     }
-    // Everyone else uploads the full bytes, even if the store already holds
-    // the same blob from another user: that is the proof of possession.
-    // Part 18 (v16): resume from verified partial file if this user started it before.
     uint64_t resume_offset = 0;
     err = blob_writer_begin_resumable(hub->blobs, hub_conn_user_id(hub, conn), sha, size,
                                       &resume_offset, &conn->upload);
@@ -142,7 +110,7 @@ static ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {
 
 static ErrCode hub_finish_upload(Hub *hub, HubConn *conn, const uint8_t sha[ATTACH_SHA256_BYTES]) {
     uint64_t size = blob_writer_size(conn->upload);
-    ErrCode err = blob_writer_finish(&conn->upload);  // Frees the writer either way.
+    ErrCode err = blob_writer_finish(&conn->upload);
     hub_release_upload_quota(hub, conn);
     if (err == ERR_INTEGRITY) {
         LOG_WARN("rejected an upload whose content did not match its digest");
@@ -167,8 +135,6 @@ static ErrCode hub_finish_upload(Hub *hub, HubConn *conn, const uint8_t sha[ATTA
 static ErrCode hub_handle_blob_chunk(Hub *hub, HubConn *conn, const Packet *p) {
     const uint8_t *sha = p->data.blob_chunk.sha256;
     if (conn->upload == NULL) {
-        // Chunks still in flight after we refused or failed an upload: drop
-        // them. They cost nothing to ignore (no state, no allocation).
         return ERR_OK;
     }
     ErrCode err = blob_writer_append(conn->upload, p->data.blob_chunk.offset, p->data.blob_chunk.data);
@@ -184,10 +150,6 @@ static ErrCode hub_handle_blob_chunk(Hub *hub, HubConn *conn, const Packet *p) {
     }
     return ERR_OK;
 }
-
-// ===========================================================================
-// Download
-// ===========================================================================
 
 static ErrCode hub_handle_blob_get(Hub *hub, HubConn *conn, const Packet *p) {
     const uint8_t *sha = p->data.blob_get.sha256;
@@ -221,7 +183,7 @@ static void hub_end_download(HubConn *conn) {
 
 void hub_pump_download(Hub *hub, HubConn *conn) {
     (void)hub;
-    static uint8_t chunk[PROTO_BLOB_CHUNK_BYTES];  // Hub thread only.
+    static uint8_t chunk[PROTO_BLOB_CHUNK_BYTES];
     while (hub_conn_has_download_work(conn) &&
            link_tx_free(conn->link) >= LINK_MAX_WIRE_PACKET_BYTES) {
         uint64_t left = conn->download_size - conn->download_offset;
@@ -229,7 +191,6 @@ void hub_pump_download(Hub *hub, HubConn *conn) {
         size_t got = 0;
         ErrCode err = blob_store_read_at(conn->download_fd, conn->download_offset, chunk, want, &got);
         if (err != ERR_OK || got == 0) {
-            // The file shrank or vanished underneath us.
             hub_end_download(conn);
             hub_send_blob_error(conn, conn->download_sha, PROTO_ERR_NO_SUCH_BLOB);
             return;
@@ -248,23 +209,15 @@ void hub_pump_download(Hub *hub, HubConn *conn) {
     }
 }
 
-// ===========================================================================
-// Dispatch
-// ===========================================================================
-
 ErrCode hub_handle_blob_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     switch (packet->type) {
     case PACKET_BLOB_PUT:   return hub_handle_blob_put(hub, conn, packet);
     case PACKET_BLOB_CHUNK: return hub_handle_blob_chunk(hub, conn, packet);
     case PACKET_BLOB_GET:   return hub_handle_blob_get(hub, conn, packet);
     default:
-        return ERR_MALFORMED_PACKET;  // A data connection carries blob packets only.
+        return ERR_MALFORMED_PACKET;
     }
 }
-
-// ===========================================================================
-// SEND_ATTACHMENT (chat connection)
-// ===========================================================================
 
 ErrCode hub_handle_send_attachment(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t channel_id = p->data.send_attachment.channel_id;

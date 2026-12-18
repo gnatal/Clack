@@ -1,14 +1,3 @@
-// Pins, typing indicators and read cursors (Part 14A, protocol v13).
-//
-// Security invariants:
-//   * Every packet is checked against the sender's channel membership.
-//   * Pins are capped per channel (HUB_MAX_PINS_PER_CHANNEL) and may only
-//     point at messages the segment log holds in that channel.
-//   * TYPING is ephemeral: it is relayed to online members only, never
-//     written to the segment log or SQLite, and at most one per connection
-//     per HUB_TYPING_INTERVAL_MS is relayed; the rest are dropped silently.
-//   * Read cursors never point past the highest message id issued.
-
 #include <string.h>
 
 #include "core/log.h"
@@ -28,7 +17,6 @@ static bool hub_conn_is_chat(const HubConn *conn) {
     return conn->user_index >= 0 && !conn->should_close && !conn->is_data;
 }
 
-// The channel index when the connection's user is a member, else -1.
 static int32_t hub_member_channel(const Hub *hub, const HubConn *conn, uint64_t channel_id) {
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
     if (ch < 0 || !hub_is_member(hub, conn->user_index, ch)) {
@@ -58,7 +46,6 @@ static Packet hub_cursor_packet(const SdbReadCursor *cursor) {
     return p;
 }
 
-// A message can be pinned when it lives in this channel and is not deleted.
 static ErrCode hub_message_is_pinnable(Hub *hub, uint64_t channel_id, uint64_t message_id, bool *out_ok) {
     *out_ok = false;
     if (!seglog_has_message(hub->seglog, channel_id, message_id)) {
@@ -129,13 +116,10 @@ ErrCode hub_handle_pin_set(Hub *hub, HubConn *conn, const Packet *p) {
     return err;
 }
 
-// Ephemeral relay: other users' chat connections in the channel only.
 ErrCode hub_handle_typing(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t channel_id = p->data.typing.channel_id;
     int32_t ch = hub_member_channel(hub, conn, channel_id);
     int64_t now = link_now_ms();
-    // Non-members and floods are dropped silently: typing is best-effort and
-    // an error reply would only amplify the traffic.
     if (ch < 0 || hub->channels[ch].is_archived ||
         (conn->last_typing_ms != 0 && now - conn->last_typing_ms < HUB_TYPING_INTERVAL_MS)) {
         return ERR_OK;
@@ -163,7 +147,7 @@ ErrCode hub_handle_read_cursor(Hub *hub, HubConn *conn, const Packet *p) {
         return ERR_OK;
     }
     if (!rate_bucket_take(&conn->read_cursor_bucket, &HUB_READ_CURSOR_RATE, link_now_ms())) {
-        return ERR_OK;  // Clients coalesce cursors; a flood is just dropped.
+        return ERR_OK;
     }
     SdbReadCursor cursor = {0};
     cursor.channel_id = channel_id;
@@ -177,14 +161,13 @@ ErrCode hub_handle_read_cursor(Hub *hub, HubConn *conn, const Packet *p) {
     }
     Packet update = hub_cursor_packet(&cursor);
     if (cursor.is_shared) {
-        hub_send_to_members(hub, ch, &update);  // Includes the user's own devices.
+        hub_send_to_members(hub, ch, &update);
     } else {
-        hub_send_to_user(hub, conn->user_index, &update);  // Private: own devices only.
+        hub_send_to_user(hub, conn->user_index, &update);
     }
     return ERR_OK;
 }
 
-// Moves to the next member channel; true when every channel is done.
 static bool hub_boot_next_channel(Hub *hub, HubConn *conn) {
     conn->boot_i++;
     conn->boot_after_id = 0;
@@ -204,7 +187,7 @@ static bool hub_boot_pin_batch(Hub *hub, HubConn *conn) {
         hub_send(conn, &p);
         conn->boot_after_id = pins[k].message_id;
     }
-    return count == HUB_BOOT_ROW_BATCH;  // A full batch: maybe more remain.
+    return count == HUB_BOOT_ROW_BATCH;
 }
 
 void hub_boot_pins(Hub *hub, HubConn *conn) {
@@ -277,14 +260,10 @@ void hub_boot_bookmarks(Hub *hub, HubConn *conn) {
         p.data.bookmark_sync.blob = bytes_make(hub->scratch_blob_buf, blob_len);
         hub_send(conn, &p);
     }
-    hub_boot_sidebar(hub, conn);  // Part 16: small, so it rides in the same step.
+    hub_boot_sidebar(hub, conn);
     conn->boot_phase = BOOT_EMOTES;
     conn->boot_i = 0;
 }
-
-// ===========================================================================
-// Part 14B: Scheduled E2EE messages & encrypted personal bookmark sync
-// ===========================================================================
 
 static Packet hub_scheduled_packet(uint64_t scheduled_id, uint64_t channel_id, int64_t deliver_at_ms,
                                     int64_t created_at_ms, ProtoScheduledStatus status) {
@@ -459,8 +438,6 @@ ErrCode hub_handle_scheduled_list(Hub *hub, HubConn *conn) {
 static void hub_scheduled_deliver_one(Hub *hub, const SdbScheduledMeta *row, int64_t now_wall) {
     int32_t user_idx = hub_find_user_by_id(hub, row->user_id);
     int32_t ch_idx = hub_find_channel_by_id(hub, row->channel_id);
-    // Security invariant: re-verify membership at delivery time. If the sender
-    // left or was kicked before deliver_at_ms, silently drop the message.
     if (user_idx < 0 || ch_idx < 0 || !hub_is_member(hub, user_idx, ch_idx)) {
         return;
     }
@@ -471,8 +448,6 @@ static void hub_scheduled_deliver_one(Hub *hub, const SdbScheduledMeta *row, int
         !refs_ok) {
         return;
     }
-    // Part 21: the channel may have become announcement-only (or the author
-    // banned) since the message was scheduled.
     if (!hub_user_may_post(hub, user_idx, ch_idx, row->parent_id != 0)) {
         return;
     }

@@ -1,11 +1,3 @@
-// Part 21: workspace export from the Admin Console, plus the operator tools
-// (--set-role, --audit-jsonl) that work on the database directly.
-//
-// An export is written to "<name>.zip.part" in the export directory and
-// renamed into place only once complete, so a half-written archive is never
-// mistaken for a finished one. The file name is built from the scope and
-// time only: no user-controlled text reaches the filesystem.
-
 #include <inttypes.h>
 #include <string.h>
 #include <time.h>
@@ -36,7 +28,6 @@ static ErrCode hub_export_dir(const Hub *hub, char *out, size_t cap) {
     return ERR_OK;
 }
 
-// "clack-export-workspace-20261216-093000.zip" or "...-user-42-...".
 static ErrCode hub_export_file_name(uint64_t user_id, int64_t now_ms, char *out, size_t cap) {
     time_t secs = (time_t)(now_ms / 1000);
     struct tm utc = {0};
@@ -110,10 +101,6 @@ ErrCode hub_export_run(Hub *hub, uint64_t user_id, char *out_name, size_t name_c
              report.conversations, report.bytes);
     return ERR_OK;
 }
-
-// ===========================================================================
-// Operator tools
-// ===========================================================================
 
 static ErrCode hub_offline_set_role(ServerDb *db, uint64_t user_id, ProtoRole role) {
     bool found = false;
@@ -192,11 +179,6 @@ ErrCode hub_audit_export(const char *db_path, FILE *out, uint64_t *out_entries) 
     sdb_close(&db);
     return err;
 }
-
-// ===========================================================================
-// Offline export (clack_export / clack_server --export): run with the hub
-// stopped, since opening the segment log may trim a torn tail.
-// ===========================================================================
 
 static ErrCode hub_offline_user_id(ServerDb *db, const char *user_name, uint64_t *out_id) {
     *out_id = 0;

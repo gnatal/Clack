@@ -15,17 +15,14 @@ void rate_bucket_init(TokenBucket *bucket, const RateLimit *limit, int64_t now_m
 
 static void rate_bucket_refill(TokenBucket *bucket, const RateLimit *limit, int64_t now_ms) {
     if (now_ms <= bucket->last_refill_ms) {
-        return;  // Clock did not advance (or went backwards): nothing to add.
+        return;
     }
     uint64_t capacity = rate_capacity(limit);
-    // Clamp elapsed time to how long a full refill takes, so the product
-    // below cannot overflow however long the bucket sat idle.
     uint64_t full_refill_ms = capacity / limit->per_second + 1u;
     uint64_t elapsed = (uint64_t)(now_ms - bucket->last_refill_ms);
     if (elapsed > full_refill_ms) {
         elapsed = full_refill_ms;
     }
-    // per_second tokens/s == per_second milli-tokens/ms.
     uint64_t added = elapsed * limit->per_second;
     uint64_t room = capacity - bucket->milli_tokens;
     bucket->milli_tokens += (added < room) ? added : room;

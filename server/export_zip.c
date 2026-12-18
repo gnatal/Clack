@@ -1,8 +1,3 @@
-// Stored-only ZIP writer and strict checker (Part 21 workspace exports).
-// Layout per APPNOTE.TXT: local header + data per entry, then the central
-// directory, then the end-of-central-directory record. All integers are
-// little-endian.
-
 #include "export_zip.h"
 
 #include <stdlib.h>
@@ -18,7 +13,7 @@
 #define ZIP_END_BYTES      22u
 #define ZIP_VERSION        20u
 #define ZIP_FLAG_UTF8      0x0800u
-#define ZIP_DOS_DATE       0x0021u  // 1980-01-01: archives are reproducible.
+#define ZIP_DOS_DATE       0x0021u
 #define ZIP_INITIAL_CAP    64u
 
 typedef struct {
@@ -252,10 +247,6 @@ ErrCode zip_writer_finish(ZipWriter *writer, uint64_t *out_bytes) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// Checker
-// ===========================================================================
-
 typedef struct {
     FILE *in;
     uint64_t file_size;
@@ -287,7 +278,6 @@ static ErrCode zip_read_end(ZipReader *r) {
     if (err != ERR_OK) {
         return err;
     }
-    // Our archives carry no comment, so the record sits exactly at the end.
     bool is_single_disk = zip_get16(end + 4) == 0 && zip_get16(end + 6) == 0 &&
                           zip_get16(end + 8) == zip_get16(end + 10);
     if (zip_get32(end) != ZIP_END_SIG || !is_single_disk || zip_get16(end + 20) != 0) {
@@ -303,7 +293,6 @@ static ErrCode zip_read_end(ZipReader *r) {
     return ERR_OK;
 }
 
-// Parses central entry i at *pos into e; checks it is well formed.
 static ErrCode zip_parse_central(const ZipReader *r, size_t *pos, ZipEntry *e) {
     if (*pos + ZIP_CENTRAL_BYTES > r->cd_size) {
         return ERR_MALFORMED_PACKET;
@@ -331,7 +320,6 @@ static ErrCode zip_parse_central(const ZipReader *r, size_t *pos, ZipEntry *e) {
     return ERR_OK;
 }
 
-// The local header must repeat the central entry exactly.
 static ErrCode zip_check_local(const ZipReader *r, const ZipEntry *e, uint64_t *out_data_at) {
     uint8_t hdr[ZIP_LOCAL_BYTES + ZIP_MAX_NAME_BYTES];
     uint64_t total = (uint64_t)ZIP_LOCAL_BYTES + e->name_len;
@@ -396,7 +384,7 @@ ErrCode zip_check(FILE *in, uint64_t max_entry_bytes, ZipEntryVisitor visit, voi
     }
     err = zip_read_at(in, r.cd_offset, r.cd, (size_t)r.cd_size);
     size_t pos = 0;
-    uint64_t next_free = 0;  // Entries must be in order and not overlap.
+    uint64_t next_free = 0;
     uint32_t done = 0;
     bool should_stop = false;
     for (uint32_t i = 0; err == ERR_OK && i < r.count && !should_stop; i++) {

@@ -1,22 +1,3 @@
-// clack_loadgen: mock clients for load-testing a hub with a real UI attached.
-//
-// Starts N bot accounts. The first bot creates M channels and invites every
-// other bot (and optionally a human user via --invite); then every bot posts
-// to the channels round-robin at a fixed interval. Watch the result in the
-// real client, e.g. with --bench-frames to measure FPS under load.
-//
-// --emoji 1 makes the posts emoji-heavy (ZWJ families, flags, skin tones,
-// right-to-left text, emoji-only "jumbo" posts, walls of custom emotes) and
-// makes a few bots react. --emote-file registers that image as --emotes
-// custom emotes named <prefix>_e0.. (Part 4 rendering benchmark).
-//
-// The hub's default rate limits are for humans; start the hub with higher
-// limits for load tests, e.g. --rate-burst 1000 --rate-per-sec 1000
-// --register-burst 1000 --register-per-sec 1000.
-//
-// Bots create their accounts (password LG_PASSWORD) on first use and sign in
-// with it on later runs with the same --prefix.
-
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,12 +15,11 @@
 #define LG_MAX_PREFIX   16u
 #define LG_POLL_MS      2
 #define LG_REPORT_MS    5000
-#define LG_DRAIN_MS     3000  // Keep receiving this long after the last post.
+#define LG_DRAIN_MS     3000
 #define LG_MAX_EMOTES   64u
-#define LG_EMOTE_WALL   60u   // Emotes in one "wall" post.
-#define LG_REACTORS     3u    // Bots 1..3 react (bounded volume).
+#define LG_EMOTE_WALL   60u
+#define LG_REACTORS     3u
 #define LG_PATH_BYTES   1024u
-// Bots are throwaway test accounts; never reuse this on a real hub.
 #define LG_PASSWORD     "loadgen-bot-password"
 
 typedef struct {
@@ -48,11 +28,11 @@ typedef struct {
     uint32_t bots;
     uint32_t channels;
     uint32_t interval_ms;
-    uint32_t messages_per_bot;  // 0 = until interrupted.
+    uint32_t messages_per_bot;
     char prefix[LG_MAX_PREFIX + 1];
-    char invite[PROTO_MAX_NAME_BYTES + 1];  // Optional human to invite.
-    uint32_t emoji;   // 1: emoji-heavy posts and reactions.
-    uint32_t emotes;  // Custom emotes to register from emote_file.
+    char invite[PROTO_MAX_NAME_BYTES + 1];
+    uint32_t emoji;
+    uint32_t emotes;
     char emote_file[LG_PATH_BYTES];
 } LgConfig;
 
@@ -60,8 +40,8 @@ typedef struct {
     Transport *transport;
     char name[PROTO_MAX_NAME_BYTES + 1];
     bool is_online;
-    uint64_t channel_ids[LG_MAX_CHANNELS];  // By channel index; 0 = not a member yet.
-    bool has_invited[LG_MAX_CHANNELS];      // Bot 0 only.
+    uint64_t channel_ids[LG_MAX_CHANNELS];
+    bool has_invited[LG_MAX_CHANNELS];
     uint32_t sent;
     int64_t next_post_ms;
 } LgBot;
@@ -71,17 +51,11 @@ typedef struct {
     LgBot *bots;
     uint64_t received;
     uint64_t errors;
-    // Emote registration: one upload at a time (the transport bounds
-    // concurrent uploads per connection).
     uint8_t *emote_data;
     size_t emote_len;
     uint32_t emotes_sent;
     bool is_emote_in_flight;
 } Loadgen;
-
-// ===========================================================================
-// Arguments
-// ===========================================================================
 
 static void lg_usage(void) {
     fprintf(stderr,
@@ -127,8 +101,6 @@ static bool lg_parse_server(const char *text, LgConfig *config) {
     return true;
 }
 
-// The prefix is used in both user and channel names, so it must satisfy the
-// stricter (channel) alphabet and leave room for "-b199" / "-31".
 static bool lg_set_prefix(const char *text, LgConfig *config) {
     size_t len = strlen(text);
     if (len == 0 || len > LG_MAX_PREFIX || !proto_channel_name_is_valid(str_make(text, len))) {
@@ -169,8 +141,6 @@ static bool lg_parse_args(int argc, char **argv, LgConfig *config) {
     config->channels = 5;
     config->interval_ms = 500;
     config->emotes = 8;
-    // A fresh prefix per run: bot accounts are registered by name, and a
-    // previous run's names are protected by tokens this process never saw.
     snprintf(config->prefix, sizeof(config->prefix), "lg%ld", (long)(time(NULL) % 1000000));
     for (int i = 1; i < argc; i += 2) {
         if (i + 1 >= argc || !lg_apply_option(argv[i], argv[i + 1], config)) {
@@ -180,10 +150,6 @@ static bool lg_parse_args(int argc, char **argv, LgConfig *config) {
     }
     return true;
 }
-
-// ===========================================================================
-// Bots
-// ===========================================================================
 
 static int64_t lg_now_ms(void) {
     struct timespec ts = {0};
@@ -215,7 +181,6 @@ static void lg_invite(Loadgen *lg, LgBot *bot, uint64_t channel_id, const char *
     lg_send(lg, bot, &cmd);
 }
 
-// Bot 0 invites everyone the first time it sees each of its channels.
 static void lg_invite_all(Loadgen *lg, uint32_t channel_index) {
     LgBot *owner = &lg->bots[0];
     if (owner->has_invited[channel_index]) {
@@ -231,8 +196,6 @@ static void lg_invite_all(Loadgen *lg, uint32_t channel_index) {
     }
 }
 
-// The hub only streams a channel's live messages to a connection after that
-// connection has synced it, exactly like the real client does.
 static void lg_sync(Loadgen *lg, LgBot *bot, uint64_t channel_id, uint64_t after_id, uint64_t after_reaction_seq) {
     NetCommand cmd = {0};
     cmd.type = NET_CMD_SYNC;
@@ -257,7 +220,6 @@ static void lg_on_channel(Loadgen *lg, uint32_t bot_index, const NetEvent *evt) 
     }
 }
 
-// A few bots react to every third message, toggling now and then.
 static void lg_maybe_react(Loadgen *lg, uint32_t bot_index, const NetEvent *evt) {
     uint64_t id = evt->data.message.message_id;
     if (lg->config.emoji == 0 || bot_index == 0 || bot_index > LG_REACTORS || id % 3u != 0) {
@@ -287,7 +249,7 @@ static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt
     case NET_EVT_DISCONNECTED: bot->is_online = false; break;
     case NET_EVT_SERVER_ERROR:
         if (evt->data.server_error.code == ERR_NAME_TAKEN && !bot->is_online) {
-            lg_restart_bot(lg, bot_index);  // Created on an earlier run: sign in instead.
+            lg_restart_bot(lg, bot_index);
             break;
         }
         lg->errors++;
@@ -311,7 +273,7 @@ static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt
         }
         break;
     case NET_EVT_BLOB_FETCHED:
-    case NET_EVT_BLOB_FAILED:  break;  // Bots never transfer files.
+    case NET_EVT_BLOB_FAILED:  break;
     case NET_EVT_EMOTE:
     case NET_EVT_REACTION:
     case NET_EVT_PROFILE:
@@ -403,7 +365,6 @@ static ErrCode lg_start_bot(Loadgen *lg, uint32_t index) {
     return lg_connect_bot(lg, bot, NET_AUTH_REGISTER);
 }
 
-// Reads the emote image once; it is uploaded under every name.
 static void lg_load_emote_file(Loadgen *lg) {
     if (lg->config.emote_file[0] == '\0') {
         return;
@@ -423,7 +384,6 @@ static void lg_load_emote_file(Loadgen *lg) {
     lg->emote_len = len;
 }
 
-// Bot 0 registers the next emote once the previous upload settled.
 static void lg_register_next_emote(Loadgen *lg) {
     if (lg->emote_data == NULL || lg->is_emote_in_flight || lg->emotes_sent >= lg->config.emotes) {
         return;
@@ -447,7 +407,7 @@ static void lg_register_next_emote(Loadgen *lg) {
         lg_send(lg, &lg->bots[0], &cmd);
         lg->is_emote_in_flight = true;
     }
-    bigbuf_free(copy);  // NULL once moved into the command.
+    bigbuf_free(copy);
 }
 
 static void lg_create_channels(Loadgen *lg) {
@@ -460,7 +420,6 @@ static void lg_create_channels(Loadgen *lg) {
     }
 }
 
-// "Wall" of LG_EMOTE_WALL custom emotes, cycling through the registered ones.
 static int lg_format_wall(const Loadgen *lg, uint32_t seed, char *out, size_t cap) {
     size_t used = 0;
     for (uint32_t i = 0; i < LG_EMOTE_WALL; i++) {
@@ -487,7 +446,6 @@ static int lg_format_post(const Loadgen *lg, const LgBot *bot, char *out, size_t
         }
         return snprintf(out, cap, "emote-free wall %u :fire::fire::fire:", n);
     case 1:
-        // ZWJ family, flags, skin tones, then Hebrew and Arabic with digits.
         return snprintf(out, cap,
                         "post %u: family \xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D"
                         "\xF0\x9F\x91\xA7 flags \xF0\x9F\x87\xA7\xF0\x9F\x87\xB7\xF0\x9F\x87\xAF"
@@ -497,14 +455,13 @@ static int lg_format_post(const Loadgen *lg, const LgBot *bot, char *out, size_t
                         "English",
                         n);
     case 2:
-        return snprintf(out, cap, "\xF0\x9F\x8E\x89\xF0\x9F\x94\xA5\xF0\x9F\x98\x82");  // Jumbo.
+        return snprintf(out, cap, "\xF0\x9F\x8E\x89\xF0\x9F\x94\xA5\xF0\x9F\x98\x82");
     default:
         return snprintf(out, cap, "load message %u from %s :smile: :%s_e%u: :+1:", n, bot->name,
                         lg->config.prefix, n % lg->config.emotes);
     }
 }
 
-// Posts from one bot if its interval has elapsed. Returns true if it is done.
 static bool lg_post(Loadgen *lg, uint32_t bot_index, int64_t now) {
     LgBot *bot = &lg->bots[bot_index];
     uint32_t limit = lg->config.messages_per_bot;
@@ -516,7 +473,7 @@ static bool lg_post(Loadgen *lg, uint32_t bot_index, int64_t now) {
     }
     uint32_t k = (bot->sent + bot_index) % lg->config.channels;
     if (bot->channel_ids[k] == 0) {
-        return false;  // Not invited yet.
+        return false;
     }
     char text[1024];
     int len = lg_format_post(lg, bot, text, sizeof(text));
@@ -553,7 +510,6 @@ static void lg_run(Loadgen *lg) {
     for (;;) {
         lg_drain(lg);
         int64_t now = lg_now_ms();
-        // Invites only succeed once every bot account exists.
         if (!has_created && lg_all_online(lg)) {
             lg_create_channels(lg);
             has_created = true;

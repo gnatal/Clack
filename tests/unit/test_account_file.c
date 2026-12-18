@@ -25,19 +25,18 @@ static void test_endpoint_parse(void) {
     CHECK(!endpoint("h:", host, &port));
     CHECK(!endpoint(":80", host, &port));
     CHECK(!endpoint("host", host, &port));
-    CHECK(!endpoint("a/b:80", host, &port));     // No path separators, ever.
+    CHECK(!endpoint("a/b:80", host, &port));
     CHECK(!endpoint("a b:80", host, &port));
-    // Part 13: IPv6 needs brackets; hostile shapes are refused.
     CHECK(!endpoint("::1:80", host, &port));
     CHECK(!endpoint("[::1]", host, &port));
     CHECK(!endpoint("[::1]80", host, &port));
     CHECK(!endpoint("[::1:80", host, &port));
     CHECK(!endpoint("[host]:80", host, &port));
-    CHECK(!endpoint("[::1%en0]:80", host, &port));   // No zone ids.
+    CHECK(!endpoint("[::1%en0]:80", host, &port));
     CHECK(!endpoint("[::g]:80", host, &port));
     CHECK(!endpoint("[1:2:3:4:5:6:7:8:9]:80", host, &port));
     CHECK(!endpoint("[::1/../x]:80", host, &port));
-    CHECK(port == 42);  // Failures leave the output alone.
+    CHECK(port == 42);
 
     CHECK(endpoint("[::1]:7200", host, &port) && strcmp(host, "::1") == 0 && port == 7200);
     CHECK(endpoint("[2001:db8::42]:443", host, &port) && strcmp(host, "2001:db8::42") == 0 && port == 443);
@@ -52,7 +51,7 @@ static void test_ipv6_db_path(void) {
     CHECK(account_file_parse(str_from_cstr("alice\n[::1]:7200\n"), &ref) && strcmp(ref.host, "::1") == 0);
     char path[256];
     CHECK(account_db_path("/d/", &ref, path, sizeof(path)) == ERR_OK);
-    CHECK(strcmp(path, "/d/clack-alice@__1-7200.db") == 0);  // No ':' in file names.
+    CHECK(strcmp(path, "/d/clack-alice@__1-7200.db") == 0);
     char contents[128];
     size_t len = 0;
     CHECK(account_file_format(&ref, contents, sizeof(contents), &len) == ERR_OK);
@@ -64,7 +63,7 @@ static void test_file_parse_and_format(void) {
     CHECK(account_file_parse(str_from_cstr("alice\nchat.example.org:7200\n"), &ref));
     CHECK(strcmp(ref.user_name, "alice") == 0 && strcmp(ref.host, "chat.example.org") == 0 && ref.port == 7200);
     CHECK(account_file_parse(str_from_cstr("bob\r\nh:9\r\n"), &ref) && strcmp(ref.user_name, "bob") == 0);
-    CHECK(account_file_parse(str_from_cstr("carol\nh:9"), &ref) && ref.port == 9);  // Final newline optional.
+    CHECK(account_file_parse(str_from_cstr("carol\nh:9"), &ref) && ref.port == 9);
 
     CHECK(!account_file_parse(str_from_cstr("alice\nh:9\nextra\n"), &ref));
     CHECK(!account_file_parse(str_from_cstr("alice\nh:9\n\n"), &ref));
@@ -72,7 +71,7 @@ static void test_file_parse_and_format(void) {
     CHECK(!account_file_parse(str_from_cstr("../x\nh:9\n"), &ref));
     CHECK(!account_file_parse(str_from_cstr("\nh:9\n"), &ref));
     CHECK(!account_file_parse(str_make("al\0ce\nh:9\n", 11), &ref));
-    CHECK(strcmp(ref.user_name, "carol") == 0);  // Untouched by failures.
+    CHECK(strcmp(ref.user_name, "carol") == 0);
 
     char out[ACCOUNT_FILE_MAX_BYTES];
     size_t len = 0;
@@ -95,7 +94,6 @@ static void test_db_path(void) {
     CHECK(account_db_path("/data/", &ref, path, sizeof(path)) == ERR_INVALID_ARG);
 }
 
-// Save then load through a real file, and refuse a planted oversized one.
 static void test_file_save_and_load(void) {
     const char *tmp = getenv("TMPDIR");
     char dir[512];

@@ -8,11 +8,9 @@ static void test_rejects_zero_and_overflow(void) {
     CHECK(bigbuf_alloc(0) == NULL);
     CHECK(bigbuf_alloc(SIZE_MAX) == NULL);
     CHECK(bigbuf_alloc(SIZE_MAX - 8u) == NULL);
-    bigbuf_free(NULL);  // NULL-safe.
+    bigbuf_free(NULL);
 }
 
-// Both sides of the mapping threshold (256 KiB): zeroed, aligned, writable
-// to the last byte (ASan flags a short buffer in debug builds).
 static void test_sizes_are_zeroed_and_writable(void) {
     const size_t sizes[] = {1u, 100u, 4096u, 256u * 1024u - 1u, 256u * 1024u, 3u * 1024u * 1024u + 7u};
     for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {

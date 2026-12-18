@@ -6,9 +6,6 @@
 #include "test_util.h"
 #include "ui/text_cache.h"
 
-// Values are heap ints; the destroy callback frees them and counts calls, so
-// every test can prove each value is released exactly once (ASan catches
-// double frees, the counters catch leaks).
 typedef struct {
     int destroyed;
 } DestroyLog;
@@ -30,7 +27,6 @@ static StrSlice key_text(char *buf, size_t cap, int i) {
     return str_make(buf, (size_t)n);
 }
 
-// Same set selection as the cache uses (murmur3 seeded with the font id).
 static size_t set_of(uint16_t font_id, StrSlice text) {
     return SDL_murmur3_32(text.ptr, text.len, font_id) & (TEXT_CACHE_SETS - 1u);
 }
@@ -44,9 +40,7 @@ static void test_miss_then_hit(void) {
     int *value = make_value(7);
     CHECK(text_cache_put(cache, 0, key, value) == ERR_OK);
     CHECK(text_cache_get(cache, 0, key) == value);
-    // Same bytes with a different font are a different entry.
     CHECK(text_cache_get(cache, 1, key) == NULL);
-    // A copy of the key in other memory must still hit (keys are stored inline).
     char copy[8] = "hello";
     CHECK(text_cache_get(cache, 0, str_make(copy, 5)) == value);
     TextCacheStats stats = text_cache_stats(cache);
@@ -65,16 +59,14 @@ static void test_rejects_bad_keys(void) {
     CHECK(text_cache_put(cache, 0, str_make(big, sizeof(big)), value) == ERR_BUFFER_TOO_SMALL);
     CHECK(text_cache_put(cache, 0, str_make("", 0), value) == ERR_INVALID_ARG);
     CHECK(text_cache_get(cache, 0, str_make(big, sizeof(big))) == NULL);
-    CHECK(log.destroyed == 0);  // Rejected puts leave ownership with the caller.
+    CHECK(log.destroyed == 0);
     free(value);
-    // Exactly the maximum length is cacheable.
     CHECK(text_cache_put(cache, 0, str_make(big, TEXT_CACHE_MAX_KEY_BYTES), make_value(2)) == ERR_OK);
     CHECK(text_cache_create(NULL, NULL, &cache) == ERR_INVALID_ARG);
     text_cache_destroy(&cache);
     CHECK(log.destroyed == 1);
 }
 
-// Finds `count` distinct keys that all map to the same set as key 0.
 static size_t colliding_keys(char bufs[][32], StrSlice *out, size_t count) {
     size_t found = 0;
     size_t target = 0;
@@ -104,17 +96,15 @@ static void test_collisions_and_lru_eviction(void) {
         values[i] = make_value((int)i);
         CHECK(text_cache_put(cache, 0, keys[i], values[i]) == ERR_OK);
     }
-    // All colliding keys coexist and resolve to their own values.
     for (size_t i = 0; i < TEXT_CACHE_WAYS; i++) {
         CHECK(text_cache_get(cache, 0, keys[i]) == values[i]);
     }
-    // Touch key 0 so key 1 becomes the least recently used.
     CHECK(text_cache_get(cache, 0, keys[0]) == values[0]);
     values[N - 1] = make_value(99);
     CHECK(text_cache_put(cache, 0, keys[N - 1], values[N - 1]) == ERR_OK);
     CHECK(log.destroyed == 1);
-    CHECK(text_cache_get(cache, 0, keys[1]) == NULL);            // Evicted.
-    CHECK(text_cache_get(cache, 0, keys[0]) == values[0]);       // Survived.
+    CHECK(text_cache_get(cache, 0, keys[1]) == NULL);
+    CHECK(text_cache_get(cache, 0, keys[0]) == values[0]);
     CHECK(text_cache_get(cache, 0, keys[N - 1]) == values[N - 1]);
     TextCacheStats stats = text_cache_stats(cache);
     CHECK(stats.evictions == 1 && stats.count == TEXT_CACHE_WAYS);
@@ -130,9 +120,9 @@ static void test_replace_existing_key(void) {
     int *first = make_value(1);
     int *second = make_value(2);
     CHECK(text_cache_put(cache, 0, key, first) == ERR_OK);
-    CHECK(text_cache_put(cache, 0, key, first) == ERR_OK);   // Same object: kept.
+    CHECK(text_cache_put(cache, 0, key, first) == ERR_OK);
     CHECK(log.destroyed == 0);
-    CHECK(text_cache_put(cache, 0, key, second) == ERR_OK);  // New object: old one released.
+    CHECK(text_cache_put(cache, 0, key, second) == ERR_OK);
     CHECK(log.destroyed == 1);
     CHECK(text_cache_get(cache, 0, key) == second);
     CHECK(text_cache_stats(cache).count == 1 && text_cache_stats(cache).evictions == 0);
@@ -144,21 +134,20 @@ static void test_capacity_is_bounded_and_clear_releases_all(void) {
     DestroyLog log = {0};
     TextCache *cache = NULL;
     CHECK(text_cache_create(destroy_value, &log, &cache) == ERR_OK);
-    const int inserted = 5000;  // Far more than capacity (a long chat session).
+    const int inserted = 5000;
     char buf[32];
     for (int i = 0; i < inserted; i++) {
         CHECK(text_cache_put(cache, 0, key_text(buf, sizeof(buf), i), make_value(i)) == ERR_OK);
     }
     TextCacheStats stats = text_cache_stats(cache);
     CHECK(stats.count <= TEXT_CACHE_CAPACITY);
-    CHECK((int)stats.count + log.destroyed == inserted);  // Nothing leaked or lost.
+    CHECK((int)stats.count + log.destroyed == inserted);
     text_cache_clear(cache);
     CHECK(text_cache_stats(cache).count == 0 && log.destroyed == inserted);
-    // Usable after clear.
     CHECK(text_cache_put(cache, 0, str_from_cstr("again"), make_value(1)) == ERR_OK);
     text_cache_destroy(&cache);
     CHECK(log.destroyed == inserted + 1);
-    text_cache_destroy(&cache);  // Second destroy is a no-op.
+    text_cache_destroy(&cache);
 }
 
 int main(void) {

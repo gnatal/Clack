@@ -1,6 +1,3 @@
-// Custom emote registry: name lookup, refusal of duplicates and invalid
-// names, texture budget eviction and animation timing.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -25,7 +22,7 @@ static void test_add_and_find(void) {
     uint8_t sha[ATTACH_SHA256_BYTES];
     sha_of(sha, 1);
     CHECK(emote_table_add(&t, 1, str_from_cstr("party_parrot"), sha, 1000, 5) == ERR_OK);
-    CHECK(emote_table_add(&t, 1, str_from_cstr("party_parrot"), sha, 1000, 5) == ERR_OK);  // Repeat.
+    CHECK(emote_table_add(&t, 1, str_from_cstr("party_parrot"), sha, 1000, 5) == ERR_OK);
     CHECK(t.count == 1);
     CHECK(emote_table_add(&t, 2, str_from_cstr("party_parrot"), sha, 1000, 5) == ERR_ALREADY_EXISTS);
     CHECK(emote_table_add(&t, 3, str_from_cstr("smile"), sha, 1000, 5) == ERR_INVALID_ARG);
@@ -57,7 +54,7 @@ static void test_capacity(void) {
 
 static void test_budget_eviction(void) {
     EmoteTable t;
-    size_t one = 64u * 64u * 4u;  // One still frame.
+    size_t one = 64u * 64u * 4u;
     CHECK(emote_table_init(&t, one * 2u, fake_free, NULL) == ERR_OK);
     uint8_t sha[ATTACH_SHA256_BYTES];
     sha_of(sha, 3);
@@ -73,7 +70,6 @@ static void test_budget_eviction(void) {
     emote_table_begin_frame(&t);
     emote_table_touch(&t, emote_table_at(&t, 0));
     emote_table_set_texture(&t, emote_table_at(&t, 2), &dummy[2], 64, 1, &delay);
-    // Over budget: the least recently drawn (a2) goes, a1 (drawn now) stays.
     CHECK(g_freed == 1);
     CHECK(emote_table_at(&t, 1)->texture == NULL && emote_table_at(&t, 1)->state == EMOTE_STATE_NONE);
     CHECK(emote_table_at(&t, 0)->texture != NULL);

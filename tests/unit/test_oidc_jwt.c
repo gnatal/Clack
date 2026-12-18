@@ -1,8 +1,3 @@
-// Part 21: OpenID Connect ID token verification (src/crypto/oidc_jwt.c).
-// Tokens are built here with real keys (libsodium Ed25519; OpenSSL RSA and
-// P-256 when the build has OpenSSL) and then bent in every way a forged or
-// replayed token could be.
-
 #include <sodium.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,8 +19,6 @@ static const char ISSUER[] = "https://idp.example.com";
 static const char CLIENT[] = "clack-hub";
 static const char NONCE[] = "n-0S6_WzA2Mj";
 
-// --- encoding helpers -------------------------------------------------------
-
 static void b64url(const uint8_t *in, size_t len, char *out, size_t cap) {
     sodium_bin2base64(out, cap, in, len, sodium_base64_VARIANT_URLSAFE_NO_PADDING);
 }
@@ -37,7 +30,6 @@ typedef struct {
     size_t len;
 } Token;
 
-// header.payload.signature over the given JSON texts.
 static void make_token(const char *header, const char *payload, Signer sign, const void *key, Token *out) {
     char h[1024], p[2048], s[1500];
     b64url((const uint8_t *)header, strlen(header), h, sizeof(h));
@@ -56,11 +48,11 @@ static void make_token(const char *header, const char *payload, Signer sign, con
 
 typedef struct {
     const char *iss;
-    const char *aud;       // Raw JSON value.
+    const char *aud;
     const char *nonce;
     long long exp;
     long long iat;
-    const char *extra;     // Raw JSON members appended (",\"nbf\":1"), or "".
+    const char *extra;
 } Claims;
 
 static Claims good_claims(void) {
@@ -88,8 +80,6 @@ static ErrCode verify(const OidcJwks *jwks, const Token *t) {
     OidcClaims claims = {0};
     return oidc_jwt_verify(jwks, t->text, t->len, &e, &claims);
 }
-
-// --- Ed25519 ----------------------------------------------------------------
 
 typedef struct {
     uint8_t pk[crypto_sign_PUBLICKEYBYTES];
@@ -161,12 +151,10 @@ static void test_tampering_refused(void) {
     Token t = {0};
     make_ed_token(&k, &c, &t);
 
-    // A changed signature byte.
     Token bad = t;
     bad.text[bad.len - 3] = (bad.text[bad.len - 3] == 'A') ? 'B' : 'A';
     CHECK(verify(jwks, &bad) == ERR_AUTH_FAILED);
 
-    // A payload swapped for another (sub changed), the old signature kept.
     char payload[1024];
     claims_json(&c, payload, sizeof(payload));
     char *sub = strstr(payload, "00u1abc");
@@ -180,13 +168,11 @@ static void test_tampering_refused(void) {
     bad.len = (size_t)n;
     CHECK(verify(jwks, &bad) == ERR_AUTH_FAILED);
 
-    // Signed by another key.
     EdKey other = {0};
     crypto_sign_keypair(other.pk, other.sk);
     make_ed_token(&other, &c, &bad);
     CHECK(verify(jwks, &bad) == ERR_AUTH_FAILED);
 
-    // Shape: four parts, empty, oversize.
     n = snprintf(bad.text, sizeof(bad.text), "%s.x", t.text);
     bad.len = (size_t)n;
     CHECK(verify(jwks, &bad) == ERR_AUTH_FAILED);
@@ -212,32 +198,31 @@ static void test_claims_checked(void) {
     OidcJwks *jwks = jwks_from(jwk);
 
     Claims c = good_claims();
-    c.iss = "https://idp.example.com/";  // Exact match only.
+    c.iss = "https://idp.example.com/";
     check_claims_refused(&k, jwks, c);
     c = good_claims();
     c.aud = "\"someone-else\"";
     check_claims_refused(&k, jwks, c);
-    c.aud = "[\"someone-else\",\"clack-hub\"]";  // Several audiences without azp.
+    c.aud = "[\"someone-else\",\"clack-hub\"]";
     check_claims_refused(&k, jwks, c);
     c.aud = "[]";
     check_claims_refused(&k, jwks, c);
     c = good_claims();
-    c.nonce = "n-0S6_WzA2Mk";  // A replayed token from another sign-in.
+    c.nonce = "n-0S6_WzA2Mk";
     check_claims_refused(&k, jwks, c);
     c = good_claims();
-    c.exp = NOW_S - 120;  // Expired beyond the leeway.
+    c.exp = NOW_S - 120;
     check_claims_refused(&k, jwks, c);
     c = good_claims();
-    c.iat = NOW_S - 3600;  // Too old.
+    c.iat = NOW_S - 3600;
     check_claims_refused(&k, jwks, c);
     c = good_claims();
-    c.iat = NOW_S + 3600;  // From the future.
+    c.iat = NOW_S + 3600;
     check_claims_refused(&k, jwks, c);
     c = good_claims();
     c.extra = ",\"nbf\":1760009999";
     check_claims_refused(&k, jwks, c);
 
-    // A string "true" is not a verified email.
     Token t = {0};
     make_token(ED_HEADER, "{\"iss\":\"https://idp.example.com\",\"sub\":\"x\",\"aud\":\"clack-hub\","
                           "\"nonce\":\"n-0S6_WzA2Mj\",\"exp\":1760000300,\"iat\":1760000000,"
@@ -245,7 +230,6 @@ static void test_claims_checked(void) {
                sign_ed25519, &k, &t);
     CHECK(verify(jwks, &t) == ERR_AUTH_FAILED);
 
-    // Accepted variants: several audiences with azp, exp within the leeway.
     c = good_claims();
     c.aud = "[\"someone-else\",\"clack-hub\"]";
     c.extra = ",\"azp\":\"clack-hub\"";
@@ -256,13 +240,11 @@ static void test_claims_checked(void) {
     make_ed_token(&k, &c, &t);
     CHECK(verify(jwks, &t) == ERR_OK);
 
-    // Missing sub.
     make_token(ED_HEADER, "{\"iss\":\"https://idp.example.com\",\"aud\":\"clack-hub\",\"nonce\":\"n-0S6_WzA2Mj\","
                           "\"exp\":1760000300,\"iat\":1760000000}",
                sign_ed25519, &k, &t);
     CHECK(verify(jwks, &t) == ERR_AUTH_FAILED);
 
-    // A bad expectation is the caller's error, not an auth failure.
     OidcExpect e = expect_default();
     e.nonce = "";
     OidcClaims claims = {0};
@@ -284,10 +266,10 @@ static void test_algorithms_refused(void) {
     static const char *const HEADERS[] = {
         "{\"alg\":\"none\"}",
         "{\"alg\":\"HS256\",\"kid\":\"k1\"}",
-        "{\"alg\":\"RS256\",\"kid\":\"k1\"}",  // Key type confusion: k1 is Ed25519.
+        "{\"alg\":\"RS256\",\"kid\":\"k1\"}",
         "{\"alg\":\"ES256\",\"kid\":\"k1\"}",
         "{\"alg\":\"EdDSA\",\"kid\":\"k1\",\"crit\":[\"exp\"]}",
-        "{\"alg\":\"EdDSA\",\"kid\":\"k9\"}",  // Unknown kid with a kid present.
+        "{\"alg\":\"EdDSA\",\"kid\":\"k9\"}",
         "{\"typ\":\"JWT\"}",
         "[\"alg\",\"EdDSA\"]",
     };
@@ -298,7 +280,6 @@ static void test_algorithms_refused(void) {
         }
         CHECK(verify(jwks, &t) == ERR_AUTH_FAILED);
     }
-    // No kid works when exactly one key fits.
     make_token("{\"alg\":\"EdDSA\"}", payload, sign_ed25519, &k, &t);
     CHECK(verify(jwks, &t) == ERR_OK);
     oidc_jwks_free(&jwks);
@@ -318,11 +299,11 @@ static void test_key_selection(void) {
     char payload[1024];
     claims_json(&c, payload, sizeof(payload));
     Token t = {0};
-    make_ed_token(&b, &c, &t);  // kid k1 -> b.
+    make_ed_token(&b, &c, &t);
     CHECK(verify(jwks, &t) == ERR_OK);
-    make_ed_token(&a, &c, &t);  // kid k1 but signed by a.
+    make_ed_token(&a, &c, &t);
     CHECK(verify(jwks, &t) == ERR_AUTH_FAILED);
-    make_token("{\"alg\":\"EdDSA\"}", payload, sign_ed25519, &b, &t);  // Ambiguous without kid.
+    make_token("{\"alg\":\"EdDSA\"}", payload, sign_ed25519, &b, &t);
     CHECK(verify(jwks, &t) == ERR_AUTH_FAILED);
     oidc_jwks_free(&jwks);
 }
@@ -331,16 +312,15 @@ static void test_jwks_parsing(void) {
     OidcJwks *jwks = NULL;
     const char *bad_docs[] = {
         "", "{", "[]", "{\"keys\":{}}", "{\"keys\":[]}",
-        "{\"keys\":[{\"kty\":\"oct\",\"k\":\"c2VjcmV0\"}]}",                                   // HMAC secrets never.
-        "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"X25519\",\"x\":\"AAAA\"}]}",                    // Not a signing curve.
-        "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"AAAA\"}]}",                   // Short key.
-        "{\"keys\":[{\"kty\":\"RSA\",\"n\":\"AQAB\",\"e\":\"AQAB\"}]}",                         // Tiny modulus.
+        "{\"keys\":[{\"kty\":\"oct\",\"k\":\"c2VjcmV0\"}]}",
+        "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"X25519\",\"x\":\"AAAA\"}]}",
+        "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"AAAA\"}]}",
+        "{\"keys\":[{\"kty\":\"RSA\",\"n\":\"AQAB\",\"e\":\"AQAB\"}]}",
     };
     for (size_t i = 0; i < sizeof(bad_docs) / sizeof(bad_docs[0]); i++) {
         CHECK(oidc_jwks_parse(bad_docs[i], strlen(bad_docs[i]), &jwks) != ERR_OK);
         CHECK(jwks == NULL);
     }
-    // A JWK whose "alg" disagrees with its type is skipped, the rest kept.
     EdKey k = {0};
     crypto_sign_keypair(k.pk, k.sk);
     char x[64], doc[512];
@@ -357,10 +337,8 @@ static void test_jwks_parsing(void) {
     memset(huge, ' ', OIDC_MAX_JWKS_BYTES + 1);
     CHECK(oidc_jwks_parse(huge, OIDC_MAX_JWKS_BYTES + 1, &jwks) != ERR_OK);
     free(huge);
-    oidc_jwks_free(&jwks);  // NULL-safe.
+    oidc_jwks_free(&jwks);
 }
-
-// --- RS256 / ES256 (OpenSSL) -------------------------------------------------
 
 #ifdef CLACK_HAVE_OPENSSL
 static bool sign_evp(const void *key, const uint8_t *msg, size_t len, uint8_t *sig, size_t *sig_len) {
@@ -374,7 +352,6 @@ static bool sign_evp(const void *key, const uint8_t *msg, size_t len, uint8_t *s
     return ok;
 }
 
-// JWS ES256 signatures are r || s (64 bytes), not DER.
 static bool sign_es256(const void *key, const uint8_t *msg, size_t len, uint8_t *sig, size_t *sig_len) {
     uint8_t der[128];
     size_t der_len = 0;
@@ -435,7 +412,6 @@ static void test_rs256(void) {
 
 static void test_es256(void) {
     CHECK(oidc_alg_is_available(OIDC_ALG_ES256));
-    // EVP_EC_gen is a variadic macro that trips -Wstring-conversion.
     EVP_PKEY *pkey = NULL;
     EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
     CHECK(ctx != NULL && EVP_PKEY_keygen_init(ctx) == 1 && EVP_PKEY_CTX_set_group_name(ctx, "P-256") == 1 &&

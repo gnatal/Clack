@@ -16,9 +16,6 @@ static void hex_decode(const char *hex, uint8_t *out, size_t out_len) {
     CHECK(bin_len == out_len);
 }
 
-// ===========================================================================
-// 1. Official RFC 7748 Section 6.1 X25519 Test Vector
-// ===========================================================================
 static void test_rfc7748_x25519_vector(void) {
     uint8_t alice_sk[32], alice_pk_expected[32], alice_pk[32];
     uint8_t bob_sk[32], bob_pk_expected[32], bob_pk[32];
@@ -40,19 +37,11 @@ static void test_rfc7748_x25519_vector(void) {
     CHECK(memcmp(shared_ab, shared_expected, 32) == 0);
     CHECK(memcmp(shared_ba, shared_expected, 32) == 0);
 
-    // Low-order / all-zero peer key must be rejected.
     uint8_t zero_pk[32] = {0};
     CHECK(e2ee_x25519_shared_secret(alice_sk, zero_pk, shared_ab) == ERR_CRYPTO);
 }
 
-// ===========================================================================
-// 2. Argon2id v1.3 Key Stretching Test Vector (libsodium pwhash_argon2id)
-// ===========================================================================
 static void test_argon2id_vector(void) {
-    // Standard libsodium Argon2id13 vector:
-    // password = "^T5H$J?=Sg#pe!{", salt = 16 bytes, ops = 3, mem = 65536 (64 KiB)
-    // Verify exact match against reference crypto_pwhash_ALG_ARGON2ID13 output
-    // and RFC 9106-style deterministic key stretching properties.
     uint8_t salt[E2EE_SALT_BYTES];
     hex_decode("000102030405060708090a0b0c0d0e0f", salt, sizeof(salt));
     const char *pw = "correct horse battery staple";
@@ -61,7 +50,6 @@ static void test_argon2id_vector(void) {
     uint8_t key2[E2EE_KEY_BYTES] = {0};
     uint8_t key_ref[E2EE_KEY_BYTES] = {0};
 
-    // Known-answer check against libsodium Argon2id13 (t=2, m=64 KiB, p=1):
     CHECK(e2ee_argon2id_derive(bytes_make((const uint8_t *)pw, strlen(pw)), salt,
                                2u, 65536u, key1) == ERR_OK);
     CHECK(e2ee_argon2id_derive(bytes_make((const uint8_t *)pw, strlen(pw)), salt,
@@ -71,14 +59,11 @@ static void test_argon2id_vector(void) {
                         2u, 65536u, crypto_pwhash_ALG_ARGON2ID13) == 0);
     CHECK(memcmp(key1, key_ref, E2EE_KEY_BYTES) == 0);
 
-    // Changing 1 bit in salt or passphrase changes the derived key completely.
     salt[0] ^= 0x01u;
     CHECK(e2ee_argon2id_derive(bytes_make((const uint8_t *)pw, strlen(pw)), salt,
                                2u, 65536u, key2) == ERR_OK);
     CHECK(memcmp(key1, key2, E2EE_KEY_BYTES) != 0);
 
-    // Independent RFC 9106 Argon2id v1.3 cross-implementation KAT (verified with OpenSSL 3):
-    // passphrase = "password", salt = 000102030405060708090a0b0c0d0e0f, t=1, m=8 KiB (8192 B), p=1.
     uint8_t kat_salt[16];
     hex_decode("000102030405060708090a0b0c0d0e0f", kat_salt, 16);
     uint8_t kat_out[32] = {0};
@@ -89,9 +74,6 @@ static void test_argon2id_vector(void) {
     CHECK(memcmp(kat_out, kat_expected, 32) == 0);
 }
 
-// ===========================================================================
-// 3. Official IETF draft-irtf-cfrg-xchacha Section A.3.1 AEAD Test Vector
-// ===========================================================================
 static void test_xchacha20_poly1305_rfc_vector(void) {
     uint8_t key[E2EE_KEY_BYTES];
     uint8_t nonce[E2EE_NONCE_BYTES];
@@ -131,9 +113,6 @@ static void test_xchacha20_poly1305_rfc_vector(void) {
     CHECK(memcmp(opened, pt, pt_len) == 0);
 }
 
-// ===========================================================================
-// 4. Exhaustive Bit-Flip Tamper Rejection (Ciphertext, Nonce, AAD, Signature)
-// ===========================================================================
 static void test_tamper_and_replay_rejection(void) {
     uint8_t key[E2EE_KEY_BYTES];
     uint8_t nonce[E2EE_NONCE_BYTES];
@@ -154,7 +133,6 @@ static void test_tamper_and_replay_rejection(void) {
     uint8_t out[128];
     size_t out_len = 0;
 
-    // Flip every single bit of ciphertext + Poly1305 tag: 100% must fail.
     for (size_t i = 0; i < ct_len; i++) {
         for (int bit = 0; bit < 8; bit++) {
             ct[i] ^= (uint8_t)(1u << bit);
@@ -164,7 +142,6 @@ static void test_tamper_and_replay_rejection(void) {
         }
     }
 
-    // Flip every single bit of the 192-bit nonce: 100% must fail.
     for (size_t i = 0; i < sizeof(nonce); i++) {
         for (int bit = 0; bit < 8; bit++) {
             nonce[i] ^= (uint8_t)(1u << bit);
@@ -174,7 +151,6 @@ static void test_tamper_and_replay_rejection(void) {
         }
     }
 
-    // Flip every single bit of AAD (channel_id || sender_id || message_id || timestamp): 100% must fail.
     for (size_t i = 0; i < sizeof(aad); i++) {
         for (int bit = 0; bit < 8; bit++) {
             aad[i] ^= (uint8_t)(1u << bit);
@@ -184,7 +160,6 @@ static void test_tamper_and_replay_rejection(void) {
         }
     }
 
-    // High-level DM envelope tamper (channel swap, sender spoof, signature flip, replay).
     E2eeIdentity alice, bob;
     CHECK(e2ee_identity_generate(&alice) == ERR_OK);
     CHECK(e2ee_identity_generate(&bob) == ERR_OK);
@@ -199,7 +174,6 @@ static void test_tamper_and_replay_rejection(void) {
                        bytes_make((const uint8_t *)msg, msg_len),
                        env, sizeof(env), &env_len) == ERR_OK);
 
-    // Valid open succeeds.
     uint64_t got_mid = 0;
     int64_t got_ts = 0;
     CHECK(e2ee_dm_open(&alice.pub, key_b, 100u, 1u, bytes_make(env, env_len),
@@ -207,16 +181,13 @@ static void test_tamper_and_replay_rejection(void) {
     CHECK(out_len == msg_len && memcmp(out, msg, msg_len) == 0);
     CHECK(got_mid == 555u && got_ts == 1700000001234ll);
 
-    // Wrong channel_id or spoofed sender_id fails.
     CHECK(e2ee_dm_open(&alice.pub, key_b, 101u, 1u, bytes_make(env, env_len),
                        out, sizeof(out), &out_len, NULL, NULL) == ERR_CRYPTO);
     CHECK(e2ee_dm_open(&alice.pub, key_b, 100u, 2u, bytes_make(env, env_len),
                        out, sizeof(out), &out_len, NULL, NULL) == ERR_CRYPTO);
-    // Wrong Ed25519 sender key fails signature check.
     CHECK(e2ee_dm_open(&bob.pub, key_b, 100u, 1u, bytes_make(env, env_len),
                        out, sizeof(out), &out_len, NULL, NULL) == ERR_CRYPTO);
 
-    // Flip every byte of the envelope: 100% must fail.
     for (size_t i = 0; i < env_len; i++) {
         env[i] ^= 0x40u;
         CHECK(e2ee_dm_open(&alice.pub, key_b, 100u, 1u, bytes_make(env, env_len),
@@ -224,7 +195,6 @@ static void test_tamper_and_replay_rejection(void) {
         env[i] ^= 0x40u;
     }
 
-    // Replay filter rejects duplicate sender_msg_id.
     E2eeReplayWindow win = {0};
     CHECK(e2ee_replay_check(&win, 0u) == false);
     CHECK(e2ee_replay_check(&win, 555u) == true);
@@ -235,15 +205,11 @@ static void test_tamper_and_replay_rejection(void) {
     e2ee_identity_wipe(&bob);
 }
 
-// ===========================================================================
-// 5. Device Identity At-Rest Sealing, Safety Numbers & Encrypted Files
-// ===========================================================================
 static void test_identity_seal_and_safety_numbers(void) {
     E2eeIdentity orig;
     CHECK(e2ee_identity_generate(&orig) == ERR_OK);
     CHECK(e2ee_bundle_verify(&orig.pub));
 
-    // Tampered public bundle fails verification.
     E2eePublicBundle bad = orig.pub;
     bad.x25519_pk[0] ^= 0x01u;
     CHECK(!e2ee_bundle_verify(&bad));
@@ -261,20 +227,18 @@ static void test_identity_seal_and_safety_numbers(void) {
     CHECK(memcmp(orig.ed25519_sk, opened.ed25519_sk, E2EE_ED25519_SK_BYTES) == 0);
     CHECK(memcmp(orig.x25519_sk, opened.x25519_sk, E2EE_X25519_SK_BYTES) == 0);
 
-    // Wrong passphrase or tampered sealed blob must fail.
     ByteSlice wrong = bytes_make((const uint8_t *)"wrong-passphrase", 16);
     CHECK(e2ee_identity_open(bytes_make(sealed, sealed_len), wrong, &opened) == ERR_CRYPTO);
     sealed[sealed_len - 1u] ^= 0x01u;
     CHECK(e2ee_identity_open(bytes_make(sealed, sealed_len), pw, &opened) == ERR_CRYPTO);
 
-    // Safety number symmetry.
     E2eeIdentity peer;
     CHECK(e2ee_identity_generate(&peer) == ERR_OK);
     char sn_ab[E2EE_SAFETY_NUMBER_CHARS], sn_ba[E2EE_SAFETY_NUMBER_CHARS];
     e2ee_safety_number(10u, orig.pub.ed25519_pk, 20u, peer.pub.ed25519_pk, sn_ab);
     e2ee_safety_number(20u, peer.pub.ed25519_pk, 10u, orig.pub.ed25519_pk, sn_ba);
     CHECK(strcmp(sn_ab, sn_ba) == 0);
-    CHECK(strlen(sn_ab) == 71u);  // 12 * 5 digits + 11 spaces.
+    CHECK(strlen(sn_ab) == 71u);
 
     e2ee_identity_wipe(&orig);
     e2ee_identity_wipe(&opened);
@@ -282,7 +246,6 @@ static void test_identity_seal_and_safety_numbers(void) {
 }
 
 static void test_encrypted_file_attachment(void) {
-    // Multi-chunk file (> 2 * 64 KiB) to exercise streaming secretstream chunks.
     size_t plain_len = 150000u;
     uint8_t *plain = malloc(plain_len);
     CHECK(plain != NULL);
@@ -309,7 +272,6 @@ static void test_encrypted_file_attachment(void) {
                             dec, plain_len, &dec_len) == ERR_OK);
     CHECK(dec_len == plain_len && memcmp(plain, dec, plain_len) == 0);
 
-    // Bit flip, truncation, and wrong key must fail.
     cipher[cipher_len / 2u] ^= 0x80u;
     CHECK(e2ee_file_decrypt(bytes_make(cipher, cipher_len), file_key, file_hdr,
                             dec, plain_len, &dec_len) == ERR_CRYPTO);
@@ -320,7 +282,6 @@ static void test_encrypted_file_attachment(void) {
     CHECK(e2ee_file_decrypt(bytes_make(cipher, cipher_len), file_key, file_hdr,
                             dec, plain_len, &dec_len) == ERR_CRYPTO);
 
-    // Test inner DM payload encode/decode with encrypted attachment.
     Attachment att = {0};
     crypto_sha256(bytes_make(plain, plain_len), att.sha256);
     att.size = plain_len;
@@ -348,9 +309,6 @@ static void test_encrypted_file_attachment(void) {
     free(dec);
 }
 
-// ===========================================================================
-// 6. TOFU Pinning (Directory) & v9 Wire Packets Round-Trip
-// ===========================================================================
 static void test_tofu_pinning_and_wire_packets(void) {
     E2eeIdentity id1, id2;
     CHECK(e2ee_identity_generate(&id1) == ERR_OK);
@@ -361,28 +319,23 @@ static void test_tofu_pinning_and_wire_packets(void) {
     CHECK(dir_upsert_user(&dir, 7u, str_from_cstr("bob"), PROTO_PRESENCE_ONLINE) == ERR_OK);
 
     bool changed = false;
-    // First valid key is pinned automatically (TOFU).
     CHECK(dir_set_e2ee_key(&dir, 7u, &id1.pub, &changed) == ERR_OK);
     CHECK(!changed);
     const DirUser *bob = dir_find_user(&dir, 7u);
     CHECK(bob != NULL && bob->has_e2ee_key && bob->has_pinned_e2ee_key && !bob->e2ee_key_changed);
 
-    // Key substitution triggers unmistakable warning flag (pin stays old key).
     CHECK(dir_set_e2ee_key(&dir, 7u, &id2.pub, &changed) == ERR_OK);
     CHECK(changed);
     bob = dir_find_user(&dir, 7u);
     CHECK(bob->e2ee_key_changed);
     CHECK(memcmp(bob->pinned_ed25519_pk, id1.pub.ed25519_pk, E2EE_ED25519_PK_BYTES) == 0);
 
-    // Explicit trust clears warning and updates pin.
     CHECK(dir_trust_e2ee_key(&dir, 7u) == ERR_OK);
     bob = dir_find_user(&dir, 7u);
     CHECK(!bob->e2ee_key_changed);
     CHECK(memcmp(bob->pinned_ed25519_pk, id2.pub.ed25519_pk, E2EE_ED25519_PK_BYTES) == 0);
     dir_destroy(&dir);
 
-    // Wire round-trip for PACKET_PUBLISH_IDENTITY, PACKET_IDENTITY_KEY,
-    // PACKET_SEND_E2EE, PACKET_E2EE_MESSAGE.
     uint8_t wire[PROTO_MAX_PACKET_BYTES];
     size_t wire_len = 0;
 
@@ -413,7 +366,6 @@ static void test_tofu_pinning_and_wire_packets(void) {
     CHECK(send_out.data.send_e2ee.has_blob && send_out.data.send_e2ee.blob_size == 4096u);
     CHECK(send_out.data.send_e2ee.ciphertext.len == sizeof(fake_ct));
 
-    // Local DB v7 persistence of TOFU peer identity & encrypted attachment metadata.
     DbContext *db = NULL;
     CHECK(db_open(":memory:", &db) == ERR_OK);
     CHECK(db_upsert_user(db, 7u, str_from_cstr("bob")) == ERR_OK);
@@ -452,7 +404,6 @@ static void test_v2_edit_delete_aad_binding(void) {
     CHECK(e2ee_dm_seal_v2(&alice, k_ab, 42u, 1u, 901u, 1700000000000LL, E2EE_MSG_EDIT, 777u,
                           bytes_make(inner, inner_len), env, sizeof(env), &env_len) == ERR_OK);
 
-    // Valid open succeeds and decodes inner target + text.
     uint8_t dec[E2EE_MAX_INNER_PAYLOAD];
     size_t dec_len = 0;
     CHECK(e2ee_dm_open_v2(&alice.pub, k_ba, 42u, 1u, E2EE_MSG_EDIT, 777u,
@@ -462,7 +413,6 @@ static void test_v2_edit_delete_aad_binding(void) {
     CHECK(parsed.kind == E2EE_MSG_EDIT && parsed.target_message_id == 777u);
     CHECK(str_equals(parsed.text, str_from_cstr("updated body")));
 
-    // Wrong target_message_id, wrong kind, or wrong author MUST fail AEAD/signature check.
     CHECK(e2ee_dm_open_v2(&alice.pub, k_ba, 42u, 1u, E2EE_MSG_EDIT, 778u,
                           bytes_make(env, env_len), dec, sizeof(dec), &dec_len, NULL, NULL) == ERR_CRYPTO);
     CHECK(e2ee_dm_open_v2(&alice.pub, k_ba, 42u, 1u, E2EE_MSG_DELETE, 777u,
@@ -507,7 +457,6 @@ static void test_v2_text_and_attachment_in_post_and_thread(void) {
     memcpy(att.e2ee.file_key, file_key, E2EE_KEY_BYTES);
     memcpy(att.e2ee.file_header, file_hdr, E2EE_FILE_HEADER_BYTES);
 
-    // 1. DM top-level POST with both text and attachment.
     uint8_t inner[E2EE_MAX_INNER_PAYLOAD];
     size_t inner_len = 0;
     E2eePayloadInput post_in = {
@@ -533,7 +482,6 @@ static void test_v2_text_and_attachment_in_post_and_thread(void) {
     CHECK(parsed.has_attachment && parsed.attachment.kind == ATTACH_KIND_IMAGE);
     CHECK(strcmp(parsed.attachment.name, "photo.png") == 0);
 
-    // 2. DM thread reply with both text, attachment, parent_id, and broadcast_to_channel.
     E2eePayloadInput thread_in = {
         .kind = E2EE_MSG_POST,
         .parent_id = 123u,
@@ -551,7 +499,6 @@ static void test_v2_text_and_attachment_in_post_and_thread(void) {
     CHECK(str_equals(parsed.text, str_from_cstr("Thread caption")));
     CHECK(parsed.has_attachment && strcmp(parsed.attachment.name, "photo.png") == 0);
 
-    // 3. Group Sender Keys thread reply with text + attachment.
     SkChain tx = {0};
     CHECK(sk_chain_generate(&tx) == ERR_OK);
     SkReceiver rx = {0};

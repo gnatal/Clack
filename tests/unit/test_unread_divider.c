@@ -1,6 +1,3 @@
-// Part 14A: "New messages" divider, mark-unread cursor math, unread channel
-// cycling, plus the pure typing / pins / receipts tables behind them.
-
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -35,24 +32,21 @@ static void test_divider_index(void) {
     put(&w, 12, SELF);
     put(&w, 13, PEER);
 
-    CHECK(unread_divider_index(&w, 10, SELF) == 1);       // Above id 11.
-    CHECK(unread_divider_index(&w, 11, SELF) == 3);       // Own message 12 skipped.
-    CHECK(unread_divider_index(&w, 13, SELF) == UNREAD_NO_DIVIDER);  // All read.
-    CHECK(unread_divider_index(&w, 0, SELF) == 0);         // Nothing read yet.
+    CHECK(unread_divider_index(&w, 10, SELF) == 1);
+    CHECK(unread_divider_index(&w, 11, SELF) == 3);
+    CHECK(unread_divider_index(&w, 13, SELF) == UNREAD_NO_DIVIDER);
+    CHECK(unread_divider_index(&w, 0, SELF) == 0);
 
-    // The first unread lies above the loaded slice: no divider in the window.
     w.has_older = true;
     CHECK(unread_divider_index(&w, 5, SELF) == UNREAD_NO_DIVIDER);
-    CHECK(unread_divider_index(&w, 9, SELF) == 0);         // Watermark + 1 == first id.
+    CHECK(unread_divider_index(&w, 9, SELF) == 0);
 
-    // Only our own messages after the watermark: no divider.
     w.has_older = false;
     mw_reset(&w, 5);
     put(&w, 20, PEER);
     put(&w, 21, SELF);
     CHECK(unread_divider_index(&w, 20, SELF) == UNREAD_NO_DIVIDER);
 
-    // Pending (unconfirmed) rows never carry the divider.
     char nonce_body[] = "pending";
     ChatMessageInput pending = {0};
     pending.author_id = PEER;
@@ -80,16 +74,16 @@ static void test_divider_above(void) {
 static void test_cycle_unread_channels(void) {
     const uint32_t counts[] = {0, 3, 0, 1, 0};
     CHECK(unread_next_channel(counts, 5, 1, true) == 3);
-    CHECK(unread_next_channel(counts, 5, 3, true) == 1);   // Wraps.
+    CHECK(unread_next_channel(counts, 5, 3, true) == 1);
     CHECK(unread_next_channel(counts, 5, 3, false) == 1);
-    CHECK(unread_next_channel(counts, 5, 1, false) == 3);  // Wraps backward.
+    CHECK(unread_next_channel(counts, 5, 1, false) == 3);
     CHECK(unread_next_channel(counts, 5, 0, true) == 1);
     CHECK(unread_next_channel(counts, 5, 0, false) == 3);
     CHECK(unread_next_channel(counts, 5, SIZE_MAX, true) == 1);
     CHECK(unread_next_channel(counts, 5, SIZE_MAX, false) == 3);
 
     const uint32_t only_current[] = {0, 5, 0};
-    CHECK(unread_next_channel(only_current, 3, 1, true) == SIZE_MAX);  // Skips current.
+    CHECK(unread_next_channel(only_current, 3, 1, true) == SIZE_MAX);
     const uint32_t none[] = {0, 0};
     CHECK(unread_next_channel(none, 2, 0, true) == SIZE_MAX);
     CHECK(unread_next_channel(NULL, 0, SIZE_MAX, true) == SIZE_MAX);
@@ -108,21 +102,19 @@ static void test_typing_table(void) {
     CHECK(typing_next_deadline(&t) == 1000 + TYPING_EXPIRE_MS);
 
     CHECK(!typing_expire(&t, 5999));
-    CHECK(typing_expire(&t, 6000));  // PEER expires after 5 s.
+    CHECK(typing_expire(&t, 6000));
     CHECK(typing_users_in(&t, 5, users, 4) == 1 && users[0] == 3);
 
-    CHECK(typing_on_message(&t, 5, 3));  // Posting clears immediately.
+    CHECK(typing_on_message(&t, 5, 3));
     CHECK(typing_users_in(&t, 5, users, 4) == 0);
 
-    // Own throttle: at most once per 3 s per channel; sending resets it.
     CHECK(typing_should_send(&t, 5, 10000));
     CHECK(!typing_should_send(&t, 5, 12999));
     CHECK(typing_should_send(&t, 5, 13000));
-    CHECK(typing_should_send(&t, 6, 13001));  // New channel.
+    CHECK(typing_should_send(&t, 6, 13001));
     typing_on_own_send(&t);
     CHECK(typing_should_send(&t, 6, 13002));
 
-    // Flooding peers cannot grow the table past its cap.
     for (uint64_t u = 10; u < 10 + 3 * TYPING_MAX_ENTRIES; u++) {
         typing_on_peer(&t, 7, u, (int64_t)u);
     }
@@ -145,9 +137,8 @@ static void test_typing_line(void) {
     CHECK(strcmp(out, "Several people are typing…") == 0);
     CHECK(typing_format_line(one, 0, out, sizeof(out)) == 0 && out[0] == '\0');
 
-    // Truncation never splits a multi-byte UTF-8 sequence.
-    const char *accent[] = {"\xC3\xA9\xC3\xA9\xC3\xA9"};  // "ééé"
-    size_t len = typing_format_line(accent, 1, out, 4);   // Room for 3 bytes.
+    const char *accent[] = {"\xC3\xA9\xC3\xA9\xC3\xA9"};
+    size_t len = typing_format_line(accent, 1, out, 4);
     CHECK(len == 2 && memcmp(out, "\xC3\xA9", 3) == 0);
 }
 
@@ -160,13 +151,13 @@ static void test_pins_table(void) {
     CHECK(pins_apply(&t, &a, true));
     CHECK(pins_apply(&t, &b, true));
     CHECK(pins_apply(&t, &c, true));
-    pins_apply(&t, &a, true);  // Re-applying an existing pin does not add a row.
+    pins_apply(&t, &a, true);
     CHECK(pins_count_in(&t, 5) == 2);
     CHECK(pins_contains(&t, 5, 10) && !pins_contains(&t, 6, 10));
 
     PinEntry list[4];
     CHECK(pins_list(&t, 5, list, 4) == 2);
-    CHECK(list[0].message_id == 11 && list[1].message_id == 10);  // Newest pin first.
+    CHECK(list[0].message_id == 11 && list[1].message_id == 10);
 
     CHECK(pins_apply(&t, &a, false));
     CHECK(!pins_apply(&t, &a, false));
@@ -186,12 +177,11 @@ static void test_receipts_table(void) {
     CHECK(receipts_apply(&t, &other));
 
     uint64_t users[4] = {0};
-    CHECK(receipts_seen_by(&t, 5, 20, SELF, users, 4) == 1 && users[0] == PEER);  // Self excluded.
+    CHECK(receipts_seen_by(&t, 5, 20, SELF, users, 4) == 1 && users[0] == PEER);
     CHECK(receipts_seen_by(&t, 5, 15, SELF, users, 4) == 2);
     CHECK(receipts_seen_by(&t, 5, 21, SELF, users, 4) == 0);
     CHECK(receipts_seen_by(&t, 6, 1, SELF, users, 4) == 0);
 
-    // Mark unread moves a cursor backward; the newer value replaces the old.
     peer.last_read_id = 10;
     CHECK(receipts_apply(&t, &peer));
     CHECK(receipts_seen_by(&t, 5, 15, SELF, users, 4) == 1 && users[0] == 3);

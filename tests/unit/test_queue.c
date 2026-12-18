@@ -19,7 +19,6 @@ static void test_fifo_order_and_bounds(void) {
     for (int i = 1; i <= 3; i++) {
         CHECK(queue_try_pop(queue, &out) == ERR_OK && out == i);
     }
-    // Wrap around the ring.
     for (int round = 0; round < 10; round++) {
         CHECK(queue_try_push(queue, &round) == ERR_OK);
         CHECK(queue_try_pop(queue, &out) == ERR_OK && out == round);
@@ -40,7 +39,7 @@ static void test_invalid_args_and_timeouts(void) {
     CHECK(queue_try_pop(queue, &value) == ERR_OK);
     CHECK(queue_pop_wait(queue, &value, 20) == ERR_TIMEOUT);
     queue_destroy(&queue);
-    queue_destroy(&queue);  // Second destroy is a no-op.
+    queue_destroy(&queue);
 }
 
 #define PRODUCED_ITEMS 100000u

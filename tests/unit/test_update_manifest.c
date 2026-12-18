@@ -1,5 +1,3 @@
-// Part 22: the updater must refuse a tampered, re-signed, downgraded,
-// replayed or oversized manifest before anything touches disk.
 #include <stdio.h>
 #include <string.h>
 
@@ -84,14 +82,12 @@ static void test_tampered_bytes_fail(void) {
     char raw[UPDATE_MAX_MANIFEST_BYTES];
     size_t len = sign_body(BODY, &release, raw, sizeof(raw));
     UpdateManifest m = {0};
-    // Flip every byte of the body in turn: each one must break the signature.
     size_t body_len = strlen(BODY);
     for (size_t i = 0; i < body_len; i++) {
         raw[i] = (char)(raw[i] ^ 0x01);
         CHECK(verify(raw, len, &release, &m) != ERR_OK);
         raw[i] = (char)(raw[i] ^ 0x01);
     }
-    // Redirecting the download to another host is a body change too.
     char evil[sizeof(BODY) + 8];
     snprintf(evil, sizeof(evil), "%s", BODY);
     char *host = strstr(evil, "updates.example/Clack-0.3.0.AppImage");
@@ -99,7 +95,7 @@ static void test_tampered_bytes_fail(void) {
     memcpy(host, "updates.evilxx", 14);
     memcpy(raw, evil, body_len);
     CHECK(verify(raw, len, &release, &m) == ERR_CRYPTO);
-    CHECK(m.artifact_count == 0);  // Untouched on failure.
+    CHECK(m.artifact_count == 0);
 }
 
 static void test_wrong_key_fails(void) {
@@ -109,13 +105,11 @@ static void test_wrong_key_fails(void) {
     size_t len = sign_body(BODY, &attacker, raw, sizeof(raw));
     UpdateManifest m = {0};
     CHECK(verify(raw, len, &release, &m) == ERR_CRYPTO);
-    // Claiming the pinned key's id with the attacker's signature fails too.
     char good[UPDATE_MAX_MANIFEST_BYTES];
     (void)sign_body(BODY, &release, good, sizeof(good));
     size_t id_at = strlen(BODY) + 4u;
     memcpy(&raw[id_at], &good[id_at], UPDATE_KEY_ID_BYTES * 2u);
     CHECK(verify(raw, len, &release, &m) == ERR_CRYPTO);
-    // No pinned keys at all: nothing is trusted.
     CHECK(update_manifest_verify(bytes_make((const uint8_t *)good, len), NULL, 0, &m) == ERR_CRYPTO);
 }
 
@@ -134,12 +128,10 @@ static void test_downgrade_and_rollback_refused(void) {
     CHECK(update_manifest_evaluate(&m, &policy, &artifact) == UPDATE_VERDICT_UP_TO_DATE);
     CHECK(artifact == NULL);
 
-    // A genuine but old manifest replayed after sequence 8 was seen.
     policy = stable_policy();
     policy.min_sequence = 8;
     CHECK(update_manifest_evaluate(&m, &policy, &artifact) == UPDATE_VERDICT_ROLLBACK);
 
-    // Freeze: the same manifest served after it expired.
     policy = stable_policy();
     policy.now_unix = 1768521600;
     CHECK(update_manifest_evaluate(&m, &policy, &artifact) == UPDATE_VERDICT_EXPIRED);
@@ -158,7 +150,6 @@ static void expect_body_refused(const char *body) {
     char raw[UPDATE_MAX_MANIFEST_BYTES];
     size_t len = sign_body(body, &release, raw, sizeof(raw));
     UpdateManifest m = {0};
-    // Authentic, yet still parsed strictly.
     CHECK(verify(raw, len, &release, &m) == ERR_MALFORMED_PACKET);
 }
 
@@ -167,23 +158,23 @@ static void test_malformed_bodies_refused(void) {
                        "released 1765929600\nexpires 1768521600\n";
     char body[2048];
     snprintf(body, sizeof(body), "%sartifact macos-arm64 dmg 4 %s http://plain.example/x.dmg\n", head, DIGEST_HEX);
-    expect_body_refused(body);  // Not https.
+    expect_body_refused(body);
     snprintf(body, sizeof(body), "%sartifact macos-arm64 dmg 99999999999 %s https://h/x\n", head, DIGEST_HEX);
-    expect_body_refused(body);  // Over the artifact cap.
+    expect_body_refused(body);
     snprintf(body, sizeof(body), "%sartifact ../../etc dmg 4 %s https://h/x\n", head, DIGEST_HEX);
-    expect_body_refused(body);  // Platform is a strict name.
+    expect_body_refused(body);
     snprintf(body, sizeof(body), "%sartifact macos-arm64 dmg 4 %.63s https://h/x\n", head, DIGEST_HEX);
-    expect_body_refused(body);  // Short digest.
+    expect_body_refused(body);
     snprintf(body, sizeof(body), "%sartifact macos-arm64 dmg 4 %s https://h/x\nrun rm -rf /\n", head, DIGEST_HEX);
-    expect_body_refused(body);  // Unknown key.
+    expect_body_refused(body);
     snprintf(body, sizeof(body), "%sversion 9.9.9\nartifact macos-arm64 dmg 4 %s https://h/x\n", head, DIGEST_HEX);
-    expect_body_refused(body);  // Duplicate key.
+    expect_body_refused(body);
     snprintf(body, sizeof(body), "clack-update 2\nchannel stable\nversion 0.3.0\n");
-    expect_body_refused(body);  // Unknown format.
+    expect_body_refused(body);
     snprintf(body, sizeof(body), "%s", head);
-    expect_body_refused(body);  // No artifacts.
+    expect_body_refused(body);
     snprintf(body, sizeof(body), "%sartifact macos-arm64 dmg 4 %s https://h/x\r\n", head, DIGEST_HEX);
-    expect_body_refused(body);  // CR is a control byte.
+    expect_body_refused(body);
 }
 
 static void test_size_cap_and_framing(void) {
@@ -197,8 +188,7 @@ static void test_size_cap_and_framing(void) {
     CHECK(verify("sig 00 00\n", 10, &release, &m) == ERR_MALFORMED_PACKET);
     char raw[UPDATE_MAX_MANIFEST_BYTES];
     size_t len = sign_body(BODY, &release, raw, sizeof(raw));
-    CHECK(verify(raw, len - 1u, &release, &m) == ERR_MALFORMED_PACKET);  // No final LF.
-    // Text after the signature line is never accepted.
+    CHECK(verify(raw, len - 1u, &release, &m) == ERR_MALFORMED_PACKET);
     char extra[UPDATE_MAX_MANIFEST_BYTES];
     memcpy(extra, raw, len);
     memcpy(&extra[len], "x\n", 2);

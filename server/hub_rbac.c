@@ -1,17 +1,3 @@
-// Part 21 (protocol v19): roles, the signed workspace policy, and the
-// PACKET_ADMIN entry point with the user and role operations.
-//
-// Security model:
-//   * Every admin request re-reads the actor's role (and ban/deletion) from
-//     server_db before anything else; a stale in-memory copy can never grant
-//     more than the database says. The permission check is rbac.c's matrix.
-//   * Admins can never act on an owner nor grant OWNER; the last owner can
-//     never be demoted or deactivated (the workspace always has one).
-//   * Every refusal is written to the audit log (AUDIT_AUTHZ_DENIED) and
-//     answered with the same FORBIDDEN, whatever the reason.
-//   * Reset codes go to the admin who asked, once (ADMIN_RESULT text); they
-//     are never logged or audited.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,8 +7,8 @@
 #include "hub_rbac.h"
 
 static const char META_EMOJI_POLICY[] = "emoji_policy";
-static const char META_LAST_GC[] = "last_gc";            // u64 BE at_ms || u64 BE bytes.
-static const char META_DEFAULT_QUOTA[] = "default_quota";  // u64 BE bytes.
+static const char META_LAST_GC[] = "last_gc";
+static const char META_DEFAULT_QUOTA[] = "default_quota";
 
 static uint64_t hub_be64(const uint8_t *in) {
     uint64_t v = 0;
@@ -31,10 +17,6 @@ static uint64_t hub_be64(const uint8_t *in) {
     }
     return v;
 }
-
-// ===========================================================================
-// Roles
-// ===========================================================================
 
 ProtoRole hub_user_effective_role(const HubUser *user) {
     switch (user->guest_kind) {
@@ -50,7 +32,7 @@ ProtoRole hub_user_effective_role(const HubUser *user) {
 
 ProtoRole hub_user_role(const Hub *hub, int32_t user_index) {
     if (user_index < 0 || (uint32_t)user_index >= hub->user_count) {
-        return PROTO_ROLE_SINGLE_GUEST;  // The least privileged answer.
+        return PROTO_ROLE_SINGLE_GUEST;
     }
     return hub_user_effective_role(&hub->users[user_index]);
 }
@@ -97,10 +79,6 @@ void hub_audit(Hub *hub, uint64_t actor_id, AuditAction action, AuditTarget targ
     }
 }
 
-// ===========================================================================
-// Startup
-// ===========================================================================
-
 static void hub_load_user_admin_row(const SdbUserAdmin *row, void *userdata) {
     Hub *hub = userdata;
     int32_t index = hub_find_user_by_id(hub, row->user_id);
@@ -110,7 +88,7 @@ static void hub_load_user_admin_row(const SdbUserAdmin *row, void *userdata) {
     HubUser *user = &hub->users[index];
     bool is_stored_role = row->role == PROTO_ROLE_MEMBER || row->role == PROTO_ROLE_ADMIN ||
                           row->role == PROTO_ROLE_OWNER;
-    user->role = is_stored_role ? (ProtoRole)row->role : PROTO_ROLE_MEMBER;  // Unknown: least privilege.
+    user->role = is_stored_role ? (ProtoRole)row->role : PROTO_ROLE_MEMBER;
     user->is_banned = row->is_banned;
     user->quota_bytes = row->quota_bytes;
     user->is_sso = row->sso_subject.len > 0;
@@ -133,7 +111,7 @@ static void hub_load_manager_row(uint64_t channel_id, uint64_t user_id, void *us
     }
     HubChannel *channel = &hub->channels[ch];
     if (channel->manager_count < PROTO_MAX_CHANNEL_MANAGERS) {
-        channel->manager_ids[channel->manager_count++] = user_id;  // Rows arrive ascending.
+        channel->manager_ids[channel->manager_count++] = user_id;
     }
 }
 
@@ -180,7 +158,7 @@ static ErrCode hub_load_admin_meta(Hub *hub) {
         err = sdb_meta_get(hub->db, META_DEFAULT_QUOTA, quota, sizeof(quota), &found);
     }
     if (err == ERR_OK && found && hub_be64(quota) > 0) {
-        hub->config.user_byte_quota = hub_be64(quota);  // Set in the Admin Console; overrides config.
+        hub->config.user_byte_quota = hub_be64(quota);
     }
     return err;
 }
@@ -189,9 +167,6 @@ static bool hub_user_may_own(const HubUser *user) {
     return !user->is_remote && !user->is_deactivated && !user->is_banned && user->guest_kind == PROTO_GUEST_NONE;
 }
 
-// A workspace always has an owner: on the first start after the upgrade (or
-// on a new hub, with its first account) the oldest eligible account becomes
-// it, and the audit log says so.
 static ErrCode hub_ensure_owner(Hub *hub) {
     int32_t first = -1;
     for (uint32_t i = 0; i < hub->user_count; i++) {
@@ -203,7 +178,7 @@ static ErrCode hub_ensure_owner(Hub *hub) {
         }
     }
     if (first < 0) {
-        return ERR_OK;  // No accounts yet: hub_note_new_account handles the first.
+        return ERR_OK;
     }
     ErrCode err = sdb_set_user_role(hub->db, hub->users[first].id, (uint8_t)PROTO_ROLE_OWNER);
     if (err == ERR_OK) {
@@ -252,7 +227,7 @@ ErrCode hub_load_admin_state(Hub *hub) {
         err = hub_ensure_owner(hub);
     }
     if (err == ERR_OK) {
-        hub_sign_policy(hub);  // Needs the identity key (hub_load_keys ran first).
+        hub_sign_policy(hub);
         hub->next_retention_wall_ms = hub_wall_clock_ms() + HUB_RETENTION_INTERVAL_MS;
     }
     return err;
@@ -294,10 +269,6 @@ void hub_broadcast_workspace_info(Hub *hub) {
     }
 }
 
-// ===========================================================================
-// Replies
-// ===========================================================================
-
 void hub_admin_reply(const AdminRequest *req, uint8_t error, uint64_t target_id, uint64_t value, StrSlice text) {
     Packet p = {0};
     p.type = PACKET_ADMIN_RESULT;
@@ -307,7 +278,7 @@ void hub_admin_reply(const AdminRequest *req, uint8_t error, uint64_t target_id,
     p.data.admin_result.value = value;
     p.data.admin_result.text = text;
     hub_send(req->conn, &p);
-    crypto_wipe(&p, sizeof(p));  // The text may be a reset code.
+    crypto_wipe(&p, sizeof(p));
 }
 
 void hub_admin_done(const AdminRequest *req) {
@@ -329,17 +300,11 @@ void hub_admin_audit(const AdminRequest *req, AuditAction action, AuditTarget ki
     hub_audit(req->hub, req->actor_id, action, kind, target_id, detail);
 }
 
-
-// ===========================================================================
-// Authorization
-// ===========================================================================
-
 static bool hub_admin_targets_workspace(const Packet *p) {
     ProtoAdminOp op = p->data.admin.op;
     return (op == PROTO_ADMIN_EXPORT || op == PROTO_ADMIN_SET_QUOTA) && p->data.admin.target_id == 0;
 }
 
-// The actor's role from the database (the in-memory copy is refreshed).
 static ErrCode hub_admin_read_role(Hub *hub, int32_t actor_index, ProtoRole *out_role) {
     HubUser *actor = &hub->users[actor_index];
     bool found = false;
@@ -383,11 +348,6 @@ static bool hub_admin_is_authorized(const AdminRequest *req) {
     return rbac_role_has(req->actor_role, permission) || hub_admin_is_channel_manager_op(req);
 }
 
-// ===========================================================================
-// Users and roles
-// ===========================================================================
-
-// The target user, if the actor may act on them at all (sends the refusal).
 static int32_t hub_admin_target_user(const AdminRequest *req) {
     int32_t target = hub_find_user_by_id(req->hub, req->packet->data.admin.target_id);
     if (target < 0 || req->hub->users[target].is_remote || req->hub->users[target].is_deactivated) {
@@ -449,7 +409,7 @@ static ErrCode hub_admin_deactivate(const AdminRequest *req, bool is_ban) {
     }
     if (target == req->actor_index ||
         (is_ban && hub->users[target].role == PROTO_ROLE_OWNER && hub_count_owners(hub) <= 1u)) {
-        hub_admin_deny(req);  // Nobody locks themselves (or the last owner) out.
+        hub_admin_deny(req);
         return ERR_OK;
     }
     ErrCode err = is_ban ? hub_ban_user(hub, target, req->actor_id) : hub_unban_user(hub, target);
@@ -566,10 +526,6 @@ static ErrCode hub_admin_list_users(const AdminRequest *req) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// Entry point
-// ===========================================================================
-
 static ErrCode hub_admin_dispatch(const AdminRequest *req) {
     switch (req->packet->data.admin.op) {
     case PROTO_ADMIN_LIST_USERS:      return hub_admin_list_users(req);
@@ -579,7 +535,7 @@ static ErrCode hub_admin_dispatch(const AdminRequest *req) {
     case PROTO_ADMIN_RESET_CODE:      return hub_admin_reset_code(req);
     case PROTO_ADMIN_REVOKE_SESSIONS: return hub_admin_revoke_sessions(req);
     default:
-        return hub_admin_run_op(req);  // hub_admin_ops.c.
+        return hub_admin_run_op(req);
     }
 }
 

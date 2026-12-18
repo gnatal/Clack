@@ -1,9 +1,3 @@
-// Part 21 (protocol v19): roles and bans, channel posting policy and
-// managers, emote management, the hash-chained audit log, reported messages,
-// retention rules and blob garbage collection, and information barriers.
-// Every query is a prepared statement with bound parameters; rows read back
-// are validated by the hub like wire input.
-
 #include <string.h>
 
 #include "core/log.h"
@@ -57,8 +51,6 @@ static const char *const SDB16_SQL[SDB16_COUNT] = {
         "SELECT cb.sha, COALESCE(b.size, 0) FROM channel_blobs cb LEFT JOIN blobs b ON b.sha = cb.sha"
         " WHERE cb.channel_id = ?1 LIMIT ?2;",
     [SDB16_DELETE_CHANNEL_BLOB] = "DELETE FROM channel_blobs WHERE channel_id = ?1 AND sha = ?2;",
-    // A blob stays while anything can still show it: a message attachment,
-    // an emote, an avatar or a message waiting to be delivered.
     [SDB16_ORPHAN_BLOBS] =
         "SELECT b.sha, b.size FROM blobs b WHERE b.created_at_ms < ?1"
         " AND NOT EXISTS (SELECT 1 FROM channel_blobs cb WHERE cb.sha = b.sha)"
@@ -90,7 +82,7 @@ ErrCode sdb_v16_prepare(ServerDb *db) {
 
 void sdb_v16_finalize(ServerDb *db) {
     for (size_t i = 0; i < SDB16_COUNT; i++) {
-        sqlite3_finalize(db->stmts16[i]);  // NULL-safe.
+        sqlite3_finalize(db->stmts16[i]);
         db->stmts16[i] = NULL;
     }
 }
@@ -117,7 +109,6 @@ static int sdb16_bind_sha(sqlite3_stmt *stmt, int index, const uint8_t sha256[AT
     return sqlite3_bind_blob(stmt, index, sha256, ATTACH_SHA256_BYTES, SQLITE_TRANSIENT);
 }
 
-// Two-id write (both must fit SQLite's signed integers).
 static ErrCode sdb16_write_ids(ServerDb *db, Sdb16Stmt which, uint64_t a, uint64_t b) {
     if (db == NULL || !sdb_id_fits(a) || !sdb_id_fits(b)) {
         return ERR_INVALID_ARG;
@@ -162,10 +153,6 @@ static ErrCode sdb16_count(sqlite3_stmt *stmt, int bind_rc, uint32_t *out_count)
     sqlite3_reset(stmt);
     return ERR_OK;
 }
-
-// ===========================================================================
-// Users
-// ===========================================================================
 
 ErrCode sdb_load_user_admin(ServerDb *db, SdbUserAdminVisitor visit, void *userdata) {
     if (db == NULL || visit == NULL) {
@@ -250,10 +237,6 @@ ErrCode sdb_count_user_sessions(ServerDb *db, uint64_t user_id, int64_t now_ms, 
     return sdb16_count(stmt, rc, out_count);
 }
 
-// ===========================================================================
-// Channels and emotes
-// ===========================================================================
-
 ErrCode sdb_load_channel_policies(ServerDb *db, SdbIdPairVisitor visit, void *userdata) {
     return sdb16_visit_pairs(db, SDB16_LOAD_CHANNEL_POLICIES, visit, userdata);
 }
@@ -287,12 +270,8 @@ ErrCode sdb_rename_emote(ServerDb *db, uint64_t emote_id, StrSlice name) {
     if (rc == SQLITE_OK) {
         rc = sdb16_bind_text(stmt, 2, name);
     }
-    return sdb_step_write(db, stmt, rc, NULL);  // ERR_ALREADY_EXISTS: the name is taken.
+    return sdb_step_write(db, stmt, rc, NULL);
 }
-
-// ===========================================================================
-// Audit log
-// ===========================================================================
 
 static bool sdb16_copy_hash(sqlite3_stmt *stmt, int column, uint8_t out[SDB_AUDIT_HASH_BYTES]) {
     const void *blob = sqlite3_column_blob(stmt, column);
@@ -378,7 +357,6 @@ static ErrCode sdb16_visit_audit(ServerDb *db, sqlite3_stmt *stmt, int bind_rc, 
             row.target_kind = (kind >= 0 && kind <= 0xFF) ? (uint8_t)kind : 0u;
             row.target_id = sdb_column_id(stmt, 5);
             row.detail = sdb_column_text(stmt, 6);
-            // A malformed hash still reaches the visitor: verification fails on it.
             (void)sdb16_copy_hash(stmt, 7, row.prev_hash);
             (void)sdb16_copy_hash(stmt, 8, row.hash);
             if (!visit(&row, userdata)) {
@@ -415,10 +393,6 @@ ErrCode sdb_audit_visit_before(ServerDb *db, uint64_t before_id, uint32_t limit,
     }
     return sdb16_visit_audit(db, stmt, rc, visit, userdata);
 }
-
-// ===========================================================================
-// Reports
-// ===========================================================================
 
 static int sdb16_bind_report(sqlite3_stmt *stmt, const SdbReport *r, int64_t now_ms) {
     int rc = sdb16_bind_id(stmt, 1, r->channel_id);
@@ -462,7 +436,6 @@ static uint8_t sdb16_column_u8(sqlite3_stmt *stmt, int column) {
     return (v >= 0 && v <= 255) ? (uint8_t)v : 0xFFu;
 }
 
-// Columns 0..7 of REPORT_BRIEF, or 1..8 of REPORTS_AFTER (offset 1).
 static void sdb16_read_report(sqlite3_stmt *stmt, int first, SdbReport *out) {
     out->channel_id = sdb_column_id(stmt, first + 0);
     out->message_id = sdb_column_id(stmt, first + 1);
@@ -551,10 +524,6 @@ ErrCode sdb_count_open_reports(ServerDb *db, uint32_t *out_count) {
     return sdb16_count(sdb16(db, SDB16_COUNT_OPEN_REPORTS), SQLITE_OK, out_count);
 }
 
-// ===========================================================================
-// Retention and blob garbage collection
-// ===========================================================================
-
 ErrCode sdb_load_retention(ServerDb *db, SdbIdPairVisitor visit, void *userdata) {
     return sdb16_visit_pairs(db, SDB16_LOAD_RETENTION, visit, userdata);
 }
@@ -578,7 +547,7 @@ static ErrCode sdb16_read_blob_refs(ServerDb *db, sqlite3_stmt *stmt, int bind_r
         const void *sha = sqlite3_column_blob(stmt, 0);
         rc = SQLITE_OK;
         if (sha == NULL || sqlite3_column_bytes(stmt, 0) != (int)ATTACH_SHA256_BYTES) {
-            continue;  // The schema CHECKs forbid it; skip rather than trust it.
+            continue;
         }
         memcpy(out[*out_count].sha256, sha, ATTACH_SHA256_BYTES);
         out[*out_count].size = sdb_column_id(stmt, 1);
@@ -640,10 +609,6 @@ ErrCode sdb_blob_owner_ids(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTE
     }
     return sdb16_finish_rows(db, stmt, (rc == SQLITE_OK || rc == SQLITE_ROW) ? SQLITE_DONE : rc);
 }
-
-// ===========================================================================
-// Information barriers and moderation
-// ===========================================================================
 
 ErrCode sdb_load_barriers(ServerDb *db, SdbIdPairVisitor visit, void *userdata) {
     return sdb16_visit_pairs(db, SDB16_LOAD_BARRIERS, visit, userdata);

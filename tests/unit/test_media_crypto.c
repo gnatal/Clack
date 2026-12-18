@@ -62,32 +62,27 @@ static void test_tamper_and_wrong_call_id_rejected(void) {
     uint8_t out[MEDIA_CRYPTO_MAX_PAYLOAD];
     size_t out_len = 0;
 
-    // Flip header flag (AAD tampering).
     uint8_t bad_aad[MEDIA_CRYPTO_MAX_DATAGRAM];
     memcpy(bad_aad, wire, wire_len);
     bad_aad[1] ^= 0x01u;
     CHECK(media_crypto_open(bob, bytes_make(bad_aad, wire_len), NULL, NULL,
                             out, sizeof(out), &out_len) == ERR_CRYPTO);
 
-    // Flip ciphertext byte.
     uint8_t bad_ct[MEDIA_CRYPTO_MAX_DATAGRAM];
     memcpy(bad_ct, wire, wire_len);
     bad_ct[MEDIA_CRYPTO_HEADER_BYTES] ^= 0x80u;
     CHECK(media_crypto_open(bob, bytes_make(bad_ct, wire_len), NULL, NULL,
                             out, sizeof(out), &out_len) == ERR_CRYPTO);
 
-    // Wrong call_id.
     uint8_t bad_id[MEDIA_CRYPTO_MAX_DATAGRAM];
     memcpy(bad_id, wire, wire_len);
     bad_id[9] ^= 0x01u;
     CHECK(media_crypto_open(bob, bytes_make(bad_id, wire_len), NULL, NULL,
                             out, sizeof(out), &out_len) == ERR_CRYPTO);
 
-    // Truncated packet.
     CHECK(media_crypto_open(bob, bytes_make(wire, MEDIA_CRYPTO_OVERHEAD - 1), NULL, NULL,
                             out, sizeof(out), &out_len) == ERR_CRYPTO);
 
-    // Original untouched packet still succeeds (failed attempts must not advance replay window).
     CHECK(media_crypto_open(bob, bytes_make(wire, wire_len), NULL, NULL,
                             out, sizeof(out), &out_len) == ERR_OK);
 
@@ -110,16 +105,12 @@ static void test_replay_window_and_reordering(void) {
 
     uint8_t out[64];
     size_t out_len = 0;
-    // Out-of-order delivery within 64-packet window succeeds.
     CHECK(media_crypto_open(bob, bytes_make(pkts[2], lens[2]), NULL, NULL, out, sizeof(out), &out_len) == ERR_OK);
     CHECK(media_crypto_open(bob, bytes_make(pkts[0], lens[0]), NULL, NULL, out, sizeof(out), &out_len) == ERR_OK);
     CHECK(media_crypto_open(bob, bytes_make(pkts[1], lens[1]), NULL, NULL, out, sizeof(out), &out_len) == ERR_OK);
-    // Replay of already-accepted packet is rejected.
     CHECK(media_crypto_open(bob, bytes_make(pkts[1], lens[1]), NULL, NULL, out, sizeof(out), &out_len) == ERR_CRYPTO);
-    // Jump ahead past 64 packets -> seq 4 falls outside window and must be rejected.
     CHECK(media_crypto_open(bob, bytes_make(pkts[69], lens[69]), NULL, NULL, out, sizeof(out), &out_len) == ERR_OK);
     CHECK(media_crypto_open(bob, bytes_make(pkts[4], lens[4]), NULL, NULL, out, sizeof(out), &out_len) == ERR_CRYPTO);
-    // Packet inside window (69 - 10 = 59) still accepted once, then rejected on replay.
     CHECK(media_crypto_open(bob, bytes_make(pkts[59], lens[59]), NULL, NULL, out, sizeof(out), &out_len) == ERR_OK);
     CHECK(media_crypto_open(bob, bytes_make(pkts[59], lens[59]), NULL, NULL, out, sizeof(out), &out_len) == ERR_CRYPTO);
 

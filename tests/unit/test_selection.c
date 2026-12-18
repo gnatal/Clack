@@ -1,6 +1,3 @@
-// Feed text selection: ranges across messages in either drag direction,
-// word bounds that never split a grapheme cluster, and copy output.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,7 +46,6 @@ static void test_range_within_one_message(void) {
     selection_begin(&sel, 5, 2, 2);
     selection_extend(&sel, (TextPos){5, 7});
     CHECK(selection_range(&sel, 5, 10, &a, &b) && a == 2 && b == 7);
-    // Dragging backwards gives the same range.
     selection_begin(&sel, 5, 7, 7);
     selection_extend(&sel, (TextPos){5, 2});
     CHECK(selection_range(&sel, 5, 10, &a, &b) && a == 2 && b == 7);
@@ -61,13 +57,12 @@ static void test_range_across_messages(void) {
     FeedSelection sel = {0};
     size_t a = 0;
     size_t b = 0;
-    selection_begin(&sel, 30, 4, 4);  // Drag upwards from message 30 into 10.
+    selection_begin(&sel, 30, 4, 4);
     selection_extend(&sel, (TextPos){10, 6});
-    CHECK(selection_range(&sel, 10, 8, &a, &b) && a == 6 && b == 8);   // Tail of the first.
-    CHECK(selection_range(&sel, 20, 12, &a, &b) && a == 0 && b == 12); // Whole middle.
-    CHECK(selection_range(&sel, 30, 9, &a, &b) && a == 0 && b == 4);   // Head of the last.
+    CHECK(selection_range(&sel, 10, 8, &a, &b) && a == 6 && b == 8);
+    CHECK(selection_range(&sel, 20, 12, &a, &b) && a == 0 && b == 12);
+    CHECK(selection_range(&sel, 30, 9, &a, &b) && a == 0 && b == 4);
     CHECK(!selection_range(&sel, 40, 9, &a, &b));
-    // A stale offset past a (shorter) body is clamped, never out of bounds.
     CHECK(selection_range(&sel, 30, 2, &a, &b) && a == 0 && b == 2);
     CHECK(!selection_range(&sel, 10, 3, &a, &b));
 }
@@ -77,7 +72,6 @@ static void test_clear_resets(void) {
     selection_begin(&sel, 1, 0, 4);
     selection_clear(&sel);
     CHECK(!sel.is_active && !sel.is_dragging && selection_is_empty(&sel));
-    // Extending without an active selection does nothing.
     selection_extend(&sel, (TextPos){1, 3});
     CHECK(selection_is_empty(&sel));
 }
@@ -87,13 +81,13 @@ static void test_word_bounds(void) {
     size_t a = 0;
     size_t b = 0;
     selection_word_bounds(text, 8, &a, &b);
-    CHECK(a == 6 && b == 11);  // "brave"
+    CHECK(a == 6 && b == 11);
     selection_word_bounds(text, 0, &a, &b);
-    CHECK(a == 0 && b == 5);   // "hello"
+    CHECK(a == 0 && b == 5);
     selection_word_bounds(text, text.len, &a, &b);
-    CHECK(a == 13 && b == text.len);  // End of text: the last word.
+    CHECK(a == 13 && b == text.len);
     selection_word_bounds(text, 12, &a, &b);
-    CHECK(a == 11 && b == 13);  // Between words: the whitespace run.
+    CHECK(a == 11 && b == 13);
     selection_word_bounds(str_from_cstr(""), 0, &a, &b);
     CHECK(a == 0 && b == 0);
 }
@@ -102,8 +96,8 @@ static void test_word_bounds_keep_clusters_whole(void) {
     StrSlice text = str_from_cstr("hi " FAMILY "x yo");
     size_t a = 0;
     size_t b = 0;
-    selection_word_bounds(text, 5, &a, &b);  // Inside the family ZWJ sequence.
-    CHECK(a == 3 && b == text.len - 3);      // FAMILY + "x", nothing split.
+    selection_word_bounds(text, 5, &a, &b);
+    CHECK(a == 3 && b == text.len - 3);
 }
 
 static void test_copy_text(void) {
@@ -127,7 +121,6 @@ static void test_copy_text(void) {
     free(text);
     text = NULL;
 
-    // Messages scrolled out of the window simply stop contributing.
     selection_begin(&sel, 20, 0, 0);
     selection_extend(&sel, (TextPos){99, 3});
     CHECK(selection_copy_text(&sel, &w, &style, &text, &len) == ERR_OK);
@@ -165,19 +158,13 @@ static bool copies_as(const char *body, size_t start, size_t end, const char *ex
     return is_equal;
 }
 
-// Copy gives what is on screen: emoji, not the shortcodes they were sent as.
 static void test_copy_expands_shortcodes(void) {
     const char *body = "hi :smile: there";
     CHECK(copies_as(body, 0, strlen(body), "hi \U0001F604 there"));
     CHECK(copies_as(body, 3, 10, "\U0001F604"));
-    // A range touching part of a shortcode takes the whole emoji, as the
-    // highlight does.
     CHECK(copies_as(body, 5, 13, "\U0001F604 th"));
-    // Unknown names and custom emotes stay as typed.
     CHECK(copies_as("a :nope: b", 0, 10, "a :nope: b"));
     CHECK(copies_as(":blobdance: x", 0, 13, ":blobdance: x"));
-    // The emote consumes its colons, so "smile:" after it is plain text
-    // (exactly as the layout tokenizes it).
     CHECK(copies_as(":blobdance:smile:", 0, 17, ":blobdance:smile:"));
     CHECK(copies_as("x:smile:", 0, 8, "x\U0001F604"));
 }

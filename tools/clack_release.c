@@ -1,15 +1,3 @@
-// Part 22: release-signing tool for the auto-updater manifest.
-//
-//   clack_release keygen <secret-key-file>
-//       Writes a new Ed25519 secret key (0600, hex) and prints its public
-//       key. Pin the public key with -DCLACK_RELEASE_PUBKEYS=<hex>. Keep the
-//       secret key offline (hardware token or an air-gapped machine).
-//   clack_release artifact <platform> <kind> <file> <https-url>
-//       Prints the manifest "artifact" line for a built installer.
-//   clack_release sign <secret-key-file> <body-file> <out-file>
-//       Appends the "sig" line to a manifest body.
-//   clack_release verify <public-key-hex> <manifest-file>
-//       Checks a signed manifest the way the client does.
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,7 +19,6 @@ static int release_usage(void) {
     return 2;
 }
 
-// Reads at most cap bytes; false if the file is larger.
 static bool release_read_file(const char *path, char *out, size_t cap, size_t *out_len) {
     FILE *f = plat_fopen(path, "rb");
     if (f == NULL) {

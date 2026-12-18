@@ -8,11 +8,11 @@ static void test_burst_then_refuse(void) {
     CHECK(rate_bucket_take(&bucket, &limit, 1000));
     CHECK(rate_bucket_take(&bucket, &limit, 1000));
     CHECK(rate_bucket_take(&bucket, &limit, 1000));
-    CHECK(!rate_bucket_take(&bucket, &limit, 1000));  // Burst spent.
+    CHECK(!rate_bucket_take(&bucket, &limit, 1000));
 }
 
 static void test_refills_over_time(void) {
-    RateLimit limit = {.burst = 2, .per_second = 4};  // One token per 250 ms.
+    RateLimit limit = {.burst = 2, .per_second = 4};
     TokenBucket bucket = {0};
     rate_bucket_init(&bucket, &limit, 0);
     CHECK(rate_bucket_take(&bucket, &limit, 0));
@@ -27,7 +27,6 @@ static void test_never_exceeds_burst_after_idle(void) {
     TokenBucket bucket = {0};
     rate_bucket_init(&bucket, &limit, 0);
     CHECK(rate_bucket_take(&bucket, &limit, 0));
-    // Years of idle time must neither overflow nor bank more than `burst`.
     int64_t later = (int64_t)1 << 50;
     CHECK(rate_bucket_take(&bucket, &limit, later));
     CHECK(rate_bucket_take(&bucket, &limit, later));

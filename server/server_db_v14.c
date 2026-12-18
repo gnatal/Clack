@@ -1,7 +1,3 @@
-// Part 15 (protocol v14): profile extras, account deletion, user groups,
-// TOTP 2FA state and the opaque recovery-key identity backup. Every query is
-// a prepared statement with bound parameters (see SDB_SQL in server_db.c).
-
 #include <string.h>
 
 #include "core/log.h"
@@ -25,16 +21,11 @@ static int sdb_bind_text(sqlite3_stmt *stmt, int index, StrSlice text) {
     return sqlite3_bind_text(stmt, index, (text.len > 0) ? text.ptr : "", (int)text.len, SQLITE_TRANSIENT);
 }
 
-// One-parameter write keyed by user id.
 static ErrCode sdb_write_user(ServerDb *db, SdbStmt which, uint64_t user_id) {
     sqlite3_stmt *stmt = sdb_stmt(db, which);
     int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)user_id);
     return sdb_step_write(db, stmt, rc, NULL);
 }
-
-// ===========================================================================
-// Profiles and deletion
-// ===========================================================================
 
 ErrCode sdb_set_profile_extras(ServerDb *db, uint64_t user_id, ByteSlice extras, uint64_t revision) {
     if (db == NULL || !sdb_id_fits(user_id) || !sdb_id_fits(revision) || extras.len > 4096u) {
@@ -95,10 +86,6 @@ ErrCode sdb_deactivate_user(ServerDb *db, uint64_t user_id, const uint8_t new_to
     return err;
 }
 
-// ===========================================================================
-// User groups
-// ===========================================================================
-
 ErrCode sdb_load_user_groups(ServerDb *db, SdbUserGroupVisitor visit, void *userdata) {
     if (db == NULL || visit == NULL) {
         return ERR_INVALID_ARG;
@@ -136,7 +123,6 @@ ErrCode sdb_insert_user_group(ServerDb *db, StrSlice name, uint64_t creator_id, 
         rc = sqlite3_bind_int64(stmt, 3, (sqlite3_int64)now_ms);
     }
     if (rc == SQLITE_OK) {
-        // An empty member list is stored as a zero-length blob, never NULL.
         rc = sqlite3_bind_blob(stmt, 4, (member_ids.len > 0) ? member_ids.ptr : (const void *)"",
                                (int)member_ids.len, SQLITE_TRANSIENT);
     }
@@ -166,10 +152,6 @@ ErrCode sdb_delete_user_group(ServerDb *db, uint64_t group_id) {
     }
     return sdb_write_user(db, SDB_STMT_DELETE_USER_GROUP, group_id);
 }
-
-// ===========================================================================
-// TOTP
-// ===========================================================================
 
 ErrCode sdb_get_totp(ServerDb *db, uint64_t user_id, bool *out_found, SdbTotp *out_totp) {
     if (db == NULL || out_found == NULL || out_totp == NULL || !sdb_id_fits(user_id)) {
@@ -292,10 +274,6 @@ ErrCode sdb_take_recovery_code(ServerDb *db, uint64_t user_id, const uint8_t has
     *out_matched = (err == ERR_OK) && sqlite3_changes(db->handle) == 1;
     return err;
 }
-
-// ===========================================================================
-// Key backups
-// ===========================================================================
 
 ErrCode sdb_get_key_backup(ServerDb *db, uint64_t user_id, bool *out_found, int64_t *out_updated_at_ms,
                            uint8_t *out_blob, size_t blob_cap, size_t *out_len) {

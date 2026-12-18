@@ -1,7 +1,3 @@
-// Part 13: the client's workspace list (ui/workspace.c): the saved file is
-// hostile input, no credential is ever written, one entry per (hub
-// identity, user id), and clack://invite links.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,7 +38,6 @@ static void test_round_trip(void) {
     CHECK(back.count == 2 && back.entries[0].use_tls && strcmp(back.entries[0].name, "Acme Corp") == 0);
     CHECK(strcmp(back.entries[1].host, "::1") == 0 && back.entries[1].identity_hex[0] == '\0');
 
-    // Through the file system (atomic save).
     char dir[] = "/tmp/clack-ws-XXXXXX";
     CHECK(mkdtemp(dir) != NULL);
     char path[96];
@@ -59,19 +54,19 @@ static void test_hostile_file(void) {
     const char *bad[] = {
         "",
         "clack-workspaces v2\n",
-        "clack-workspaces v1\nalice h:1 0 0\n",                         // Too few fields.
-        "clack-workspaces v1\n../x h:1 0 0 - \n",                       // Bad user.
-        "clack-workspaces v1\nalice h/x:1 0 0 - \n",                     // Bad host.
-        "clack-workspaces v1\nalice ::1:1 0 0 - \n",                     // Unbracketed v6.
-        "clack-workspaces v1\nalice h:1 2 0 - \n",                       // TLS flag.
-        "clack-workspaces v1\nalice h:1 0 -5 - \n",                      // User id.
-        "clack-workspaces v1\nalice h:1 0 99999999999999999999 - \n",    // Overflow.
-        "clack-workspaces v1\nalice h:1 0 0 0123 \n",                    // Short identity.
-        "clack-workspaces v1\nalice h:1 0 0 " FP_A "X \n",               // Long identity.
-        "clack-workspaces v1\nalice h:1 0 0 - a\x01b\n",                 // Control char in name.
-        "clack-workspaces v1\nalice h:1 0 0 - \nalice h:1 0 0 - \n",     // Duplicate endpoint.
-        "clack-workspaces v1\nalice h:1 0 7 " FP_A " \nbob h:2 0 7 " FP_A " \n",  // Same identity twice.
-        "clack-workspaces v1\nalice h:1 0 0 - \xff\n",                   // Invalid UTF-8.
+        "clack-workspaces v1\nalice h:1 0 0\n",
+        "clack-workspaces v1\n../x h:1 0 0 - \n",
+        "clack-workspaces v1\nalice h/x:1 0 0 - \n",
+        "clack-workspaces v1\nalice ::1:1 0 0 - \n",
+        "clack-workspaces v1\nalice h:1 2 0 - \n",
+        "clack-workspaces v1\nalice h:1 0 -5 - \n",
+        "clack-workspaces v1\nalice h:1 0 99999999999999999999 - \n",
+        "clack-workspaces v1\nalice h:1 0 0 0123 \n",
+        "clack-workspaces v1\nalice h:1 0 0 " FP_A "X \n",
+        "clack-workspaces v1\nalice h:1 0 0 - a\x01b\n",
+        "clack-workspaces v1\nalice h:1 0 0 - \nalice h:1 0 0 - \n",
+        "clack-workspaces v1\nalice h:1 0 7 " FP_A " \nbob h:2 0 7 " FP_A " \n",
+        "clack-workspaces v1\nalice h:1 0 0 - \xff\n",
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         bool accepted = workspace_list_parse(str_from_cstr(bad[i]), &list);
@@ -80,7 +75,6 @@ static void test_hostile_file(void) {
         }
         CHECK(!accepted);
     }
-    // More than WORKSPACE_MAX entries.
     char text[WORKSPACE_FILE_MAX_BYTES];
     size_t used = (size_t)snprintf(text, sizeof(text), "%s\n", WORKSPACE_FILE_MAGIC);
     for (uint32_t i = 0; i <= WORKSPACE_MAX; i++) {
@@ -93,25 +87,20 @@ static void test_identity_partitioning(void) {
     WorkspaceList list = {0};
     WorkspaceEntry a = entry("alice", "a.example", 7200, 42, FP_A);
     CHECK(workspace_list_upsert(&list, &a, NULL) == ERR_OK);
-    // The same account on the same hub, reached through another address.
     WorkspaceEntry alias = entry("alice", "10.0.0.5", 7200, 42, FP_A);
     CHECK(workspace_list_upsert(&list, &alias, NULL) == ERR_ALREADY_EXISTS);
-    // Same user id on a different hub is a different workspace.
     WorkspaceEntry other_hub = entry("alice", "b.example", 7200, 42, FP_B);
     CHECK(workspace_list_upsert(&list, &other_hub, NULL) == ERR_OK);
-    // Another user on the first hub too.
     WorkspaceEntry bob = entry("bob", "a.example", 7200, 43, FP_A);
     CHECK(workspace_list_upsert(&list, &bob, NULL) == ERR_OK);
     CHECK(list.count == 3);
     CHECK(workspace_list_find_identity(&list, FP_B, 42) == 1);
     CHECK(workspace_list_find_identity(&list, FP_A, 99) == -1);
-    // Updating an entry in place keeps its slot.
     snprintf(a.name, sizeof(a.name), "Renamed");
     uint32_t index = 9;
     CHECK(workspace_list_upsert(&list, &a, &index) == ERR_OK && index == 0 && list.count == 3);
     workspace_list_remove(&list, 0);
     CHECK(list.count == 2 && strcmp(list.entries[0].host, "b.example") == 0);
-    // A full list refuses more.
     for (uint32_t i = 0; list.count < WORKSPACE_MAX; i++) {
         char host[16];
         snprintf(host, sizeof(host), "h%u", i);
@@ -174,7 +163,6 @@ static void test_invite_links(void) {
 }
 
 static void test_isolated_paths(void) {
-    // Two workspaces never share a database (nor its "-media" cache next to it).
     AccountRef a = {.port = 7200};
     AccountRef b = {.port = 7300};
     snprintf(a.user_name, sizeof(a.user_name), "alice");

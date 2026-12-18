@@ -1,24 +1,3 @@
-// Part 21 (protocol v19): OpenID Connect single sign-on.
-//
-// Flow: the client opens the provider's authorize URL in the system browser
-// with a loopback redirect (http://127.0.0.1:<port>/callback), PKCE and a
-// fresh nonce; it exchanges the code for an ID token at the token URL and
-// sends AUTH { method SSO, nonce, id_token }. The hub verifies the token
-// against the operator's JWKS file (crypto/oidc_jwt.c) and signs the account
-// whose stored subject matches in, exactly as after a password.
-//
-// Security model:
-//   * The hub makes no outbound request (no SSRF): keys come from a file,
-//     re-read when it changes on disk.
-//   * The nonce binds the token to this sign-in; a nonce the hub has
-//     accepted recently is refused again (replay of a stolen token).
-//   * With an e-mail domain allowlist, the token must carry a verified
-//     e-mail in one of those domains.
-//   * Accounts are matched by the provider's subject only, never by name or
-//     e-mail. Unknown subjects get an account only with auto_provision on
-//     (else an operator links them through SCIM).
-//   * A banned account is refused like any other sign-in path.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,7 +56,7 @@ static ErrCode hub_sso_load_jwks(HubSso *sso, const char *path) {
     free(json);
     json = NULL;
     if (err != ERR_OK) {
-        return err;  // The previous key set (if any) stays in use.
+        return err;
     }
     oidc_jwks_free(&sso->jwks);
     sso->jwks = fresh;
@@ -129,10 +108,6 @@ void hub_sso_free(Hub *hub) {
     hub->sso = NULL;
 }
 
-// ===========================================================================
-// Checks
-// ===========================================================================
-
 static bool hub_sso_nonce_seen(HubSso *sso, const char *nonce) {
     for (uint32_t i = 0; i < HUB_SSO_REPLAY_SLOTS; i++) {
         if (sso->seen_nonces[i][0] != '\0' && strcmp(sso->seen_nonces[i], nonce) == 0) {
@@ -156,7 +131,7 @@ static bool hub_sso_domain_allowed(const HubSsoConfig *c, const OidcClaims *clai
         return false;
     }
     for (uint32_t i = 0; i < c->allowed_domain_count; i++) {
-        if (strcmp(at + 1, c->allowed_domains[i]) == 0) {  // Case as configured (IdPs lower-case).
+        if (strcmp(at + 1, c->allowed_domains[i]) == 0) {
             return true;
         }
     }
@@ -166,7 +141,7 @@ static bool hub_sso_domain_allowed(const HubSsoConfig *c, const OidcClaims *clai
 static ErrCode hub_sso_verify(Hub *hub, const Packet *p, OidcClaims *out_claims) {
     HubSso *sso = hub->sso;
     if (hub_sso_mtime(hub->config.sso.jwks_path) != sso->jwks_mtime_s) {
-        (void)hub_sso_load_jwks(sso, hub->config.sso.jwks_path);  // Key rotation at the provider.
+        (void)hub_sso_load_jwks(sso, hub->config.sso.jwks_path);
     }
     char nonce[PROTO_MAX_SSO_NONCE_BYTES + 1];
     StrSlice n = p->data.auth.sso_nonce;
@@ -195,10 +170,6 @@ static ErrCode hub_sso_verify(Hub *hub, const Packet *p, OidcClaims *out_claims)
     return err;
 }
 
-// ===========================================================================
-// Accounts
-// ===========================================================================
-
 ErrCode hub_provision_external_account(Hub *hub, StrSlice name, StrSlice subject, AuditAction action,
                                        int32_t *out_index) {
     if (!proto_user_name_is_valid(name) || subject.len == 0 || subject.len > SDB_MAX_SSO_SUBJECT_BYTES) {
@@ -216,7 +187,7 @@ ErrCode hub_provision_external_account(Hub *hub, StrSlice name, StrSlice subject
     uint64_t id = 0;
     ErrCode err = sdb_begin(hub->db);
     if (err == ERR_OK) {
-        err = sdb_insert_user(hub->db, name, unusable, NULL, now, &id);  // No password: SSO only.
+        err = sdb_insert_user(hub->db, name, unusable, NULL, now, &id);
     }
     if (err == ERR_OK) {
         err = sdb_set_user_sso_subject(hub->db, id, subject);
@@ -282,8 +253,8 @@ ErrCode hub_sso_start(Hub *hub, HubConn *conn, const Packet *p) {
     if (err == ERR_OK) {
         hub_audit(hub, hub->users[index].id, AUDIT_SSO_SIGN_IN, AUDIT_TARGET_USER, hub->users[index].id,
                   str_make("", 0));
-        hub_accept_with_password(hub, conn, index);  // Multi-factor is the provider's job.
+        hub_accept_with_password(hub, conn, index);
     }
     crypto_wipe(&claims, sizeof(claims));
-    return err;  // A refusal is sent by hub_handle_auth.
+    return err;
 }

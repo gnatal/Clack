@@ -1,5 +1,3 @@
-// Fuzz target for the VS Code theme JSONC importer and user preferences parser (Part 11).
-
 #include <stddef.h>
 #include <stdint.h>
 

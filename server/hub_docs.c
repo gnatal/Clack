@@ -1,35 +1,12 @@
-// Part 16 (protocol v15): the per-channel document log (canvases, lists,
-// the bookmarks bar and their key shares) and the personal sidebar layout.
-//
-// Security model:
-//   * Document ops are opaque E2EE ciphertext. The hub sees only who wrote
-//     to which document of which channel, and orders the ops: each channel
-//     has one log whose seq goes 1, 2, 3, ... without gaps, so a client that
-//     sees a gap knows to DOC_SYNC.
-//   * Only members write or read a channel's log. A key share (KEYS, doc 0)
-//     must name a current member; every member sees which shares exist so
-//     any of them can fill a gap, but only the recipient can open one.
-//   * An archived channel takes key shares only (people who still read it
-//     need keys); nothing new is written to its documents.
-//   * Caps: HUB_MAX_DOCS_PER_CHANNEL documents, HUB_MAX_OPS_PER_DOC ops per
-//     document, and every op counts against the author's storage quota.
-//   * The sidebar layout is an opaque blob sealed by the client for itself
-//     (like Part 14B bookmarks): last writer wins by version.
-
 #include <string.h>
 
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "hub_internal.h"
 
-// Bookkeeping bytes counted per stored op on top of its ciphertext.
 #define HUB_DOC_OP_OVERHEAD_BYTES 64u
 
 _Static_assert(PROTO_MAX_BOOKMARK_BLOB_BYTES >= SDB_MAX_SIDEBAR_BLOB_BYTES, "sidebar blobs use the bookmark scratch buffer");
-
-// ===========================================================================
-// Startup
-// ===========================================================================
 
 static void hub_load_docs_row(uint64_t channel_id, uint32_t doc_count, uint64_t max_seq, void *userdata) {
     Hub *hub = userdata;
@@ -44,23 +21,15 @@ ErrCode hub_load_docs(Hub *hub) {
     return sdb_load_channel_docs(hub->db, hub_load_docs_row, hub);
 }
 
-// ===========================================================================
-// DOC_OP
-// ===========================================================================
-
-// Whether the op may be stored; on false the reason was sent (or, for a key
-// share to someone no longer a member, quietly dropped).
 static bool hub_doc_op_target_ok(Hub *hub, HubConn *conn, int32_t ch, const Packet *p) {
     uint64_t channel_id = p->data.doc_op.channel_id;
     if (p->data.doc_op.doc_kind == PROTO_DOC_KEYS) {
-        // The sender's member list may lag by one event (as Sender Keys).
         int32_t recipient = hub_find_user_by_id(hub, p->data.doc_op.recipient_id);
         return recipient >= 0 && hub_is_member(hub, recipient, ch);
     }
     if (hub_refuse_if_archived(hub, conn, ch)) {
         return false;
     }
-    // One bookmarks bar per channel: always document 1.
     if (p->data.doc_op.doc_kind == PROTO_DOC_BOOKMARKS && p->data.doc_op.doc_id != 1u) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return false;
@@ -68,7 +37,6 @@ static bool hub_doc_op_target_ok(Hub *hub, HubConn *conn, int32_t ch, const Pack
     return true;
 }
 
-// Checks the document's kind and caps. *out_is_new: the first op creates it.
 static ErrCode hub_doc_op_fits(Hub *hub, HubConn *conn, int32_t ch, const Packet *p, bool *out_ok,
                                bool *out_is_new) {
     uint64_t channel_id = p->data.doc_op.channel_id;
@@ -81,7 +49,7 @@ static ErrCode hub_doc_op_fits(Hub *hub, HubConn *conn, int32_t ch, const Packet
         return err;
     }
     if (found && kind != (uint8_t)p->data.doc_op.doc_kind) {
-        hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);  // A canvas never becomes a list.
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }
     bool is_full = found ? op_count >= HUB_MAX_OPS_PER_DOC
@@ -131,15 +99,13 @@ static ErrCode hub_store_doc_op(Hub *hub, HubConn *conn, int32_t ch, const Packe
     };
     ErrCode err = sdb_append_doc_op(hub->db, &op, is_new);
     if (err != ERR_OK) {
-        return err;  // Storage failure: drop the connection, keep serving others.
+        return err;
     }
     channel->docs_rev = op.seq;
     if (is_new) {
         channel->doc_count++;
     }
     hub->users[conn->user_index].stored_bytes += (uint64_t)op.ciphertext.len + HUB_DOC_OP_OVERHEAD_BYTES;
-    // Every member (the author included: the echo carries its nonce and the
-    // assigned seq). Others see the author's nonce too; it is not secret.
     Packet relay = hub_doc_op_packet(&op);
     hub_send_to_members(hub, ch, &relay);
     if (hub->channels[ch].is_shared) {
@@ -167,10 +133,6 @@ ErrCode hub_handle_doc_op(Hub *hub, HubConn *conn, const Packet *p) {
     return hub_store_doc_op(hub, conn, ch, p, is_new);
 }
 
-// ===========================================================================
-// DOC_SYNC
-// ===========================================================================
-
 typedef struct {
     HubConn *conn;
     size_t budget_bytes;
@@ -188,7 +150,7 @@ static bool hub_doc_sync_visit(const SdbDocOp *op, void *userdata) {
         return false;
     }
     Packet p = hub_doc_op_packet(op);
-    p.data.doc_op.client_nonce = 0;  // Only a live echo carries it.
+    p.data.doc_op.client_nonce = 0;
     hub_send(page->conn, &p);
     page->used_bytes += wire;
     page->sent++;
@@ -214,7 +176,6 @@ ErrCode hub_handle_doc_sync(Hub *hub, HubConn *conn, const Packet *p) {
     }
     DocSyncPage page = {.conn = conn, .budget_bytes = hub_doc_sync_budget(conn),
                         .last_seq = p->data.doc_sync.after_seq};
-    // One extra row tells us whether more remain after a full page.
     ErrCode err = sdb_visit_doc_ops_after(hub->db, channel_id, p->data.doc_sync.after_seq,
                                           HUB_DOC_SYNC_PAGE_OPS + 1u, hub_doc_sync_visit, &page);
     if (err != ERR_OK) {
@@ -229,10 +190,6 @@ ErrCode hub_handle_doc_sync(Hub *hub, HubConn *conn, const Packet *p) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// SIDEBAR_SYNC
-// ===========================================================================
-
 static Packet hub_sidebar_packet(uint64_t version, int64_t updated_at_ms, ByteSlice blob) {
     Packet p = {0};
     p.type = PACKET_SIDEBAR_SYNC;
@@ -243,7 +200,6 @@ static Packet hub_sidebar_packet(uint64_t version, int64_t updated_at_ms, ByteSl
     return p;
 }
 
-// Small (at most 16 kB), so it rides in the bookmarks bootstrap step.
 void hub_boot_sidebar(Hub *hub, HubConn *conn) {
     uint64_t user_id = hub->users[conn->user_index].id;
     uint64_t version = 0;
@@ -277,7 +233,6 @@ ErrCode hub_handle_sidebar_sync(Hub *hub, HubConn *conn, const Packet *p) {
         return err;
     }
     if (found && p->data.sidebar_sync.version <= stored_version) {
-        // Stale: the newer layout goes back to the writer only.
         Packet reply = hub_sidebar_packet(stored_version, stored_at, bytes_make(hub->scratch_blob_buf, stored_len));
         hub_send(conn, &reply);
         return ERR_OK;
@@ -288,6 +243,6 @@ ErrCode hub_handle_sidebar_sync(Hub *hub, HubConn *conn, const Packet *p) {
         return err;
     }
     Packet relay = hub_sidebar_packet(p->data.sidebar_sync.version, now_ms, p->data.sidebar_sync.blob);
-    hub_send_to_user(hub, conn->user_index, &relay);  // Every device of this account.
+    hub_send_to_user(hub, conn->user_index, &relay);
     return ERR_OK;
 }

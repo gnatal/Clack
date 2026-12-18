@@ -1,5 +1,3 @@
-// Part 22: updater policy, rollback state and verified download sink.
-// Network-free: drives the same functions updater_check / _download use.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,14 +93,11 @@ static void test_check_persists_sequence_and_refuses_rollback(void) {
     uint64_t seq = 0;
     CHECK(updater_state_load(cfg.state_path, &seq) == ERR_OK && seq == 10);
 
-    // An older, genuinely signed manifest replayed later is refused, and
-    // does not lower the stored sequence.
     len = make_manifest(sk, "0.3.0", 9, digest, raw, sizeof(raw));
     CHECK(updater_check_bytes(&cfg, bytes_make((const uint8_t *)raw, len), 1766000000, &check) == ERR_OK);
     CHECK(check.verdict == UPDATE_VERDICT_ROLLBACK && !check.has_artifact);
     CHECK(updater_state_load(cfg.state_path, &seq) == ERR_OK && seq == 10);
 
-    // A manifest from another key never reaches policy and writes nothing.
     uint8_t other_pk[UPDATE_PUBLIC_KEY_BYTES];
     uint8_t other_sk[UPDATE_SECRET_KEY_BYTES];
     CHECK(update_keypair(NULL, other_pk, other_sk) == ERR_OK);
@@ -110,7 +105,6 @@ static void test_check_persists_sequence_and_refuses_rollback(void) {
     CHECK(updater_check_bytes(&cfg, bytes_make((const uint8_t *)raw, len), 1766000000, &check) == ERR_CRYPTO);
     CHECK(updater_state_load(cfg.state_path, &seq) == ERR_OK && seq == 10);
 
-    // A build with no pinned key fails closed before any network.
     UpdaterConfig keyless = cfg;
     keyless.key_count = 0;
     CHECK(updater_check(&keyless, 1766000000, &check) == ERR_UNAVAILABLE);
@@ -139,27 +133,23 @@ static void test_sink_verifies_size_and_digest(void) {
     CHECK(updater_sink_finish(&sink, path, sizeof(path)) == ERR_OK && sink == NULL);
     char hex[65];
     update_hex_encode(a.sha256, 32, hex);
-    CHECK(strstr(path, hex) != NULL);  // Named by digest, never the URL.
+    CHECK(strstr(path, hex) != NULL);
     CHECK(plat_path_exists(path));
     (void)plat_unlink(path);
 
-    // Tampered bytes of the right size: deleted, not renamed.
     CHECK(updater_sink_open(dir, &a, &sink) == ERR_OK);
     CHECK(updater_sink_write(sink, (const uint8_t *)"hello WORLD", 11) == ERR_OK);
     CHECK(updater_sink_finish(&sink, path, sizeof(path)) == ERR_INTEGRITY && path[0] == '\0');
 
-    // More bytes than signed: refused at the write.
     CHECK(updater_sink_open(dir, &a, &sink) == ERR_OK);
     CHECK(updater_sink_write(sink, (const uint8_t *)"hello world!", 12) == ERR_TOO_LARGE);
     updater_sink_abort(&sink);
     CHECK(sink == NULL);
 
-    // Short download.
     CHECK(updater_sink_open(dir, &a, &sink) == ERR_OK);
     CHECK(updater_sink_write(sink, (const uint8_t *)"hello", 5) == ERR_OK);
     CHECK(updater_sink_finish(&sink, path, sizeof(path)) == ERR_INTEGRITY);
 
-    // Nothing partial is left behind.
     CHECK(plat_rmdir(dir) == 0);
 }
 

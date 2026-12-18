@@ -1,23 +1,3 @@
-// Part 15 (protocol v14): account security for a signed-in user.
-//
-//   CHANGE_PASSWORD  the worker checks the old password and hashes the new
-//                    one; then every session is revoked, this connection
-//                    gets a fresh token and every other device is signed out.
-//   DELETE_ACCOUNT   password checked on the worker, then the account is
-//                    emptied in one transaction (sdb_deactivate_user). The
-//                    row and its name stay, so history keeps its author and
-//                    nobody can register the name to impersonate them.
-//   TOTP             BEGIN (password) -> PENDING with a fresh secret;
-//                    CONFIRM (code) -> ENABLED with 8 one-time recovery
-//                    codes (stored hashed); DISABLE (password + code).
-//   Sign-in 2FA      after a correct password the connection is parked
-//                    and asked for a code (TOTP_VERIFY). Wrong codes are
-//                    counted per account in a persisted window, and an
-//                    accepted step can never be used again (replay).
-//   KEY_BACKUP       an opaque sealed identity, stored as-is.
-//
-// Passwords, codes and secrets are never logged and are wiped after use.
-
 #include <stdlib.h>
 #include <string.h>
 
@@ -28,10 +8,6 @@
 _Static_assert(SDB_TOTP_SECRET_BYTES == PROTO_TOTP_SECRET_BYTES, "TOTP secret size mismatch");
 _Static_assert(TOTP_SECRET_BYTES == PROTO_TOTP_SECRET_BYTES, "TOTP secret size mismatch");
 _Static_assert(SDB_MAX_KEY_BACKUP_BYTES == PROTO_MAX_KEY_BACKUP_BYTES, "key backup size mismatch");
-
-// ===========================================================================
-// Account flags (WELCOME)
-// ===========================================================================
 
 static bool hub_totp_is_enabled(Hub *hub, uint64_t user_id) {
     SdbTotp totp = {0};
@@ -64,17 +40,11 @@ uint8_t hub_account_flags(Hub *hub, int32_t index) {
         flags |= (uint8_t)PROTO_ACCOUNT_HAS_KEY_BACKUP;
     }
     if (user->guest_kind != PROTO_GUEST_NONE) {
-        flags |= (uint8_t)PROTO_ACCOUNT_GUEST;  // Part 16: the client hides what guests cannot do.
+        flags |= (uint8_t)PROTO_ACCOUNT_GUEST;
     }
     return flags;
 }
 
-// ===========================================================================
-// Worker jobs
-// ===========================================================================
-
-// Queues a password check for the signed-in user. The connection keeps
-// working meanwhile; only one such job at a time.
 static ErrCode hub_submit_account_job(Hub *hub, HubConn *conn, HubJob *job, StrSlice password) {
     HubUser *user = &hub->users[conn->user_index];
     if (conn->is_account_job_pending) {
@@ -96,7 +66,7 @@ static ErrCode hub_submit_account_job(Hub *hub, HubConn *conn, HubJob *job, StrS
     job->cost = hub->config.password_cost;
     memcpy(job->password, password.ptr, password.len);
     job->password_len = password.len;
-    err = hub_worker_submit(hub->worker, job);  // Wipes `job` on success.
+    err = hub_worker_submit(hub->worker, job);
     if (err != ERR_OK) {
         hub_send_error(conn, PROTO_ERR_BUSY, 0);
         return ERR_OK;
@@ -125,10 +95,6 @@ ErrCode hub_handle_delete_account(Hub *hub, HubConn *conn, const Packet *p) {
     return err;
 }
 
-// ===========================================================================
-// TOTP codes
-// ===========================================================================
-
 static Packet hub_totp_state_packet(ProtoTotpState state) {
     Packet p = {0};
     p.type = PACKET_TOTP;
@@ -137,7 +103,6 @@ static Packet hub_totp_state_packet(ProtoTotpState state) {
     return p;
 }
 
-// Whether the account is inside a window that has used up its wrong codes.
 static bool hub_totp_is_locked(const SdbTotp *totp, int64_t now) {
     bool is_window_open = totp->fail_window_ms > 0 && now - totp->fail_window_ms < HUB_TOTP_FAIL_WINDOW_MS;
     return is_window_open && totp->fail_count >= HUB_TOTP_MAX_FAILURES;
@@ -151,8 +116,6 @@ static void hub_totp_note_failure(SdbTotp *totp, int64_t now) {
     totp->fail_count++;
 }
 
-// ERR_OK (step recorded), ERR_AUTH_FAILED (counted) or ERR_RATE_LIMITED.
-// `require_enabled` false: the code confirms a pending enrollment.
 static ErrCode hub_totp_check(Hub *hub, uint64_t user_id, uint32_t code, bool require_enabled) {
     SdbTotp totp = {0};
     bool found = false;
@@ -181,7 +144,6 @@ static ErrCode hub_totp_check(Hub *hub, uint64_t user_id, uint32_t code, bool re
     return (err != ERR_OK) ? err : verdict;
 }
 
-// A wrong recovery code counts against the same window as a wrong code.
 static ErrCode hub_totp_take_recovery(Hub *hub, uint64_t user_id, const char code[RESET_CODE_CHARS]) {
     SdbTotp totp = {0};
     bool found = false;
@@ -208,7 +170,6 @@ static ErrCode hub_totp_take_recovery(Hub *hub, uint64_t user_id, const char cod
     return (err != ERR_OK) ? err : verdict;
 }
 
-// Eight fresh recovery codes: shown once, stored only as hashes.
 static ErrCode hub_totp_issue_recovery(Hub *hub, uint64_t user_id, Packet *out) {
     uint8_t hashes[PROTO_TOTP_RECOVERY_CODES][SDB_SECRET_HASH_BYTES];
     for (uint32_t i = 0; i < PROTO_TOTP_RECOVERY_CODES; i++) {
@@ -257,7 +218,7 @@ static ErrCode hub_totp_confirm(Hub *hub, HubConn *conn, uint32_t code) {
 
 ErrCode hub_handle_totp(Hub *hub, HubConn *conn, const Packet *p) {
     if (!totp_is_available()) {
-        hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);  // PROTO_FEATURE_TOTP is clear.
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);
         return ERR_OK;
     }
     if (!hub_take_token(hub, conn, 0)) {
@@ -270,7 +231,7 @@ ErrCode hub_handle_totp(Hub *hub, HubConn *conn, const Packet *p) {
         return hub_totp_confirm(hub, conn, p->data.totp.code);
     case PROTO_TOTP_BEGIN:
         if (hub_totp_is_enabled(hub, hub->users[conn->user_index].id)) {
-            hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);  // Disable first.
+            hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);
             return ERR_OK;
         }
         job.action = HUB_ACTION_TOTP_BEGIN;
@@ -313,10 +274,6 @@ static ErrCode hub_totp_disable(Hub *hub, HubConn *conn, uint64_t user_id, uint3
     }
     return err;
 }
-
-// ===========================================================================
-// Sign-in challenge
-// ===========================================================================
 
 static void hub_send_totp_challenge(HubConn *conn, bool is_retry) {
     Packet p = {0};
@@ -362,10 +319,6 @@ ErrCode hub_handle_totp_verify(Hub *hub, HubConn *conn, const Packet *p) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// Password change and account deletion
-// ===========================================================================
-
 static ErrCode hub_finish_change_password(Hub *hub, HubConn *conn, const HubJob *job) {
     int32_t index = conn->user_index;
     ErrCode err = sdb_set_password_hash(hub->db, job->user_id, job->new_hash);
@@ -382,7 +335,7 @@ static ErrCode hub_finish_change_password(Hub *hub, HubConn *conn, const HubJob 
     if (err == ERR_OK) {
         conn->session_id = session_id;
         hub->users[index].failed_logins = 0;
-        hub_close_user_conns(hub, index, conn);  // Every other device signs in again.
+        hub_close_user_conns(hub, index, conn);
         hub_send(conn, &reply);
         LOG_INFO("user id %llu changed their password", (unsigned long long)job->user_id);
     }
@@ -434,7 +387,7 @@ static ErrCode hub_delete_account(Hub *hub, HubConn *conn) {
     Packet gone = {0};
     gone.type = PACKET_DELETE_ACCOUNT;
     gone.data.delete_account.is_from_server = true;
-    hub_send_to_user(hub, index, &gone);  // Every device: stop reconnecting.
+    hub_send_to_user(hub, index, &gone);
     hub_clear_memberships(hub, index);
     hub_clear_user_memory(user, unusable, revision);
     hub_user_groups_forget_user(hub, user->id);
@@ -458,7 +411,7 @@ static ErrCode hub_finish_action(Hub *hub, HubConn *conn, const HubJob *job) {
 void hub_account_on_result(Hub *hub, HubJob *job) {
     HubConn *conn = hub_find_conn_by_serial(hub, job->conn_serial);
     if (job->err == ERR_AUTH_FAILED) {
-        hub_note_failed_login(hub, job->user_id);  // Even if the conn left.
+        hub_note_failed_login(hub, job->user_id);
     }
     if (conn == NULL || conn->should_close || conn->user_index < 0 ||
         hub->users[conn->user_index].id != job->user_id) {
@@ -476,10 +429,6 @@ void hub_account_on_result(Hub *hub, HubJob *job) {
         hub_close_conn_later(conn, err);
     }
 }
-
-// ===========================================================================
-// Key backups
-// ===========================================================================
 
 static Packet hub_key_backup_packet(bool has_backup, int64_t updated_at_ms, ByteSlice blob) {
     Packet p = {0};
@@ -508,7 +457,7 @@ ErrCode hub_handle_key_backup(Hub *hub, HubConn *conn, const Packet *p) {
         err = sdb_set_key_backup(hub->db, user_id, updated, p->data.key_backup.blob);
         found = err == ERR_OK;
         len = p->data.key_backup.blob.len;
-        memcpy(blob, p->data.key_backup.blob.ptr, len);  // Decoder capped it at 1024.
+        memcpy(blob, p->data.key_backup.blob.ptr, len);
         break;
     case PROTO_KEY_BACKUP_GET:
         err = sdb_get_key_backup(hub->db, user_id, &found, &updated, blob, sizeof(blob), &len);

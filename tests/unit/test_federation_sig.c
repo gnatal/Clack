@@ -1,6 +1,3 @@
-// Part 16: hub-to-hub envelopes: Ed25519 signatures by the pinned hub key,
-// receiver binding, replay and clock checks, and strict body parsing.
-
 #include <stdlib.h>
 #include <string.h>
 
@@ -10,9 +7,9 @@
 
 #define NOW_MS 1765000000000ll
 
-static uint8_t g_a_pk[32], g_a_sk[64];  // Hub A.
-static uint8_t g_b_pk[32], g_b_sk[64];  // Hub B.
-static uint8_t g_c_pk[32], g_c_sk[64];  // Hub C: not pinned by anyone here.
+static uint8_t g_a_pk[32], g_a_sk[64];
+static uint8_t g_b_pk[32], g_b_sk[64];
+static uint8_t g_c_pk[32], g_c_sk[64];
 static uint8_t g_wire[PROTO_MAX_FED_BYTES];
 static size_t g_len;
 
@@ -78,21 +75,17 @@ static void test_signature_and_binding(void) {
     CHECK(fed_envelope_seal(&env, g_a_sk, g_wire, sizeof(g_wire), &g_len) == ERR_OK);
     FedEnvelope got;
     CHECK(open_at_b(9, &got) == ERR_OK);
-    // Every single-bit flip anywhere is refused.
     for (size_t i = 0; i < g_len; i++) {
         g_wire[i] ^= 0x01u;
         CHECK(open_at_b(9, &got) != ERR_OK);
         g_wire[i] ^= 0x01u;
     }
-    // Hub C signs as itself but claims to be A: A's pinned key does not match.
     FedEnvelope forged = env;
     CHECK(fed_envelope_seal(&forged, g_c_sk, g_wire, sizeof(g_wire), &g_len) == ERR_OK);
     CHECK(open_at_b(9, &got) == ERR_CRYPTO);
-    // Envelopes from C (honestly labelled) are refused where A is pinned.
     memcpy(forged.from_hub, g_c_pk, 32);
     CHECK(fed_envelope_seal(&forged, g_c_sk, g_wire, sizeof(g_wire), &g_len) == ERR_OK);
     CHECK(open_at_b(9, &got) == ERR_CRYPTO);
-    // A's envelope for B cannot be replayed at C, nor reflected back to A.
     CHECK(fed_envelope_seal(&env, g_a_sk, g_wire, sizeof(g_wire), &g_len) == ERR_OK);
     CHECK(fed_envelope_open(bytes_make(g_wire, g_len), g_a_pk, g_c_pk, 0, NOW_MS, &got) == ERR_CRYPTO);
     CHECK(fed_envelope_open(bytes_make(g_wire, g_len), g_a_pk, g_a_pk, 0, NOW_MS, &got) == ERR_CRYPTO);
@@ -105,7 +98,7 @@ static void test_replay_and_clock(void) {
     CHECK(fed_envelope_seal(&env, g_a_sk, g_wire, sizeof(g_wire), &g_len) == ERR_OK);
     FedEnvelope got;
     CHECK(open_at_b(19, &got) == ERR_OK);
-    CHECK(open_at_b(20, &got) == ERR_INTEGRITY);  // Replayed.
+    CHECK(open_at_b(20, &got) == ERR_INTEGRITY);
     CHECK(open_at_b(25, &got) == ERR_INTEGRITY);
     CHECK(fed_envelope_open(bytes_make(g_wire, g_len), g_a_pk, g_b_pk, 0, NOW_MS + FED_MAX_SKEW_MS + 1, &got) ==
           ERR_INTEGRITY);
@@ -116,14 +109,14 @@ static void test_replay_and_clock(void) {
 
 static void test_seal_refuses_bad_bodies(void) {
     FedEnvelope env = base(FED_HELLO, 1);
-    env.body.hello.label = str_from_cstr("Hub_A");  // Uppercase and '_' are not labels.
+    env.body.hello.label = str_from_cstr("Hub_A");
     env.body.hello.channel_name = str_from_cstr("shared");
     CHECK(fed_envelope_seal(&env, g_a_sk, g_wire, sizeof(g_wire), &g_len) == ERR_INVALID_ARG);
     env = base(FED_USER, 1);
     env.body.user.global_id = 1;
-    env.body.user.name = str_from_cstr("bob@elsewhere");  // Remote names never travel.
+    env.body.user.name = str_from_cstr("bob@elsewhere");
     CHECK(fed_envelope_seal(&env, g_a_sk, g_wire, sizeof(g_wire), &g_len) == ERR_INVALID_ARG);
-    env = base(FED_MESSAGE, 0);  // Seq 0 is never valid.
+    env = base(FED_MESSAGE, 0);
     CHECK(fed_envelope_seal(&env, g_a_sk, g_wire, sizeof(g_wire), &g_len) == ERR_INVALID_ARG);
     env = base(FED_SENDER_KEY, 1);
     env.body.sender_key.crypto_id = 1;

@@ -1,6 +1,3 @@
-// Part 16: document keys, key shares, sealed+signed doc ops and the sealed
-// personal sidebar layout.
-
 #include <string.h>
 
 #include "crypto/crypto.h"
@@ -22,7 +19,6 @@ static void test_share_roundtrip_and_binding(void) {
     DocKey got;
     CHECK(doc_share_open(&g_bob, 2, &g_alice.pub, 1, 50, key.key_id, bytes_make(sealed, len), &got) == ERR_OK);
     CHECK(got.key_id == key.key_id && got.epoch == 3 && memcmp(got.key, key.key, DOC_KEY_BYTES) == 0);
-    // Bound to the channel, the key id, the recipient and the sender.
     CHECK(doc_share_open(&g_bob, 2, &g_alice.pub, 1, 51, key.key_id, bytes_make(sealed, len), &got) != ERR_OK);
     CHECK(doc_share_open(&g_bob, 2, &g_alice.pub, 1, 50, key.key_id + 1u, bytes_make(sealed, len), &got) != ERR_OK);
     CHECK(doc_share_open(&g_eve, 3, &g_alice.pub, 1, 50, key.key_id, bytes_make(sealed, len), &got) != ERR_OK);
@@ -49,13 +45,12 @@ static void test_op_seal_open_and_tamper(void) {
     CHECK(out_len == 8 && memcmp(out, plain, 8) == 0);
 
     DocOpContext other = ctx;
-    other.doc_id = 78;  // Replayed into another document.
+    other.doc_id = 78;
     CHECK(doc_op_open(&g_alice.pub, &other, &key, bytes_make(sealed, len), out, sizeof(out), &out_len) != ERR_OK);
     other = ctx;
-    other.author_id = 3;  // Claimed by someone else.
+    other.author_id = 3;
     CHECK(doc_op_open(&g_eve.pub, &other, &key, bytes_make(sealed, len), out, sizeof(out), &out_len) != ERR_OK);
     CHECK(doc_op_open(&g_bob.pub, &ctx, &key, bytes_make(sealed, len), out, sizeof(out), &out_len) != ERR_OK);
-    // A key holder who is not the author cannot forge the author's ops.
     static uint8_t forged[16384];
     size_t forged_len = 0;
     CHECK(doc_op_seal(&g_eve, &ctx, &key, bytes_make((const uint8_t *)plain, 8), forged, sizeof(forged),
@@ -86,7 +81,7 @@ static void test_sidebar_blob(void) {
     size_t out_len = 0;
     CHECK(doc_sidebar_open(&g_alice, 1, 5, bytes_make(sealed, len), out, sizeof(out), &out_len) == ERR_OK);
     CHECK(out_len == sizeof(plain) && memcmp(out, plain, sizeof(plain)) == 0);
-    CHECK(doc_sidebar_open(&g_alice, 1, 6, bytes_make(sealed, len), out, sizeof(out), &out_len) != ERR_OK);  // Rollback.
+    CHECK(doc_sidebar_open(&g_alice, 1, 6, bytes_make(sealed, len), out, sizeof(out), &out_len) != ERR_OK);
     CHECK(doc_sidebar_open(&g_bob, 1, 5, bytes_make(sealed, len), out, sizeof(out), &out_len) != ERR_OK);
     CHECK(doc_sidebar_open(&g_alice, 2, 5, bytes_make(sealed, len), out, sizeof(out), &out_len) != ERR_OK);
 }

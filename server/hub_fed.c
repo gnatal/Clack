@@ -1,21 +1,3 @@
-// Part 16: hub-to-hub federation (shared channels, "Slack Connect").
-//
-// Each configured peer is another hub whose identity key our operator
-// pinned. One side dials (the peer has a host), the other accepts on its
-// normal port; both run the usual signed handshake, so the link is
-// encrypted and the dialer has already checked the peer's identity. Then
-// both send a signed FED_HELLO naming the channel they share; from there on
-// every envelope is signed, addressed to us, and in sequence (net/fed.c).
-//
-// What crosses the link: the people in the shared channel (name, the id
-// E2EE binds, their public identity bundle), their membership, top-level
-// posts and Sender Keys. Message bodies and keys are end-to-end ciphertext
-// the hubs cannot read; members bind the channel's crypto_id and everyone's
-// global id, so the same ciphertext verifies on both hubs.
-//
-// A remote person gets a local row named "name@label" with no password
-// (such a name can never sign in: it is not a valid user name).
-
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,13 +16,7 @@
 
 static const char FED_CHANNEL_DOMAIN[] = "clack-fed-channel-v1";
 
-// ===========================================================================
-// State
-// ===========================================================================
-
 void hub_fed_init(Hub *hub) {
-    // Sequence numbers start at the boot time in microseconds, so they keep
-    // increasing across restarts (the peer remembers the last one it saw).
     uint64_t start = (uint64_t)hub_wall_clock_ms() * 1000u;
     for (uint32_t i = 0; i < HUB_MAX_FED_PEERS; i++) {
         hub->fed[i] = (HubFedLink){.dial_fd = -1, .channel_index = -1, .tx_seq = start};
@@ -51,7 +27,7 @@ void hub_fed_shutdown(Hub *hub) {
     for (uint32_t i = 0; i < HUB_MAX_FED_PEERS; i++) {
         plat_socket_close(hub->fed[i].dial_fd);
         hub->fed[i].dial_fd = -1;
-        hub->fed[i].conn = NULL;  // hub_destroy frees the connections.
+        hub->fed[i].conn = NULL;
         tls_context_destroy(&hub->fed[i].tls_client_ctx);
     }
 }
@@ -84,7 +60,7 @@ static uint64_t hub_fed_relay_to_local(const HubFedLink *link, uint64_t crypto_i
             return link->relay_map[i].local_id;
         }
     }
-    return remote_id;  // Fall back to direct id (e.g., if locally originated).
+    return remote_id;
 }
 
 static uint64_t hub_fed_relay_to_remote(const HubFedLink *link, uint64_t crypto_id, uint64_t local_id) {
@@ -101,7 +77,6 @@ bool hub_fed_is_linked(const Hub *hub, uint32_t index) {
            hub->fed[index].has_hello_in && hub->fed[index].has_hello_out;
 }
 
-// Both hubs derive the same id from the two keys (in byte order) and the name.
 static uint64_t hub_fed_crypto_id(const uint8_t a[32], const uint8_t b[32], StrSlice name) {
     uint8_t input[sizeof(FED_CHANNEL_DOMAIN) - 1u + 64u + PROTO_MAX_NAME_BYTES];
     size_t len = sizeof(FED_CHANNEL_DOMAIN) - 1u;
@@ -209,10 +184,6 @@ ErrCode hub_fed_prepare(Hub *hub) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// Remote people
-// ===========================================================================
-
 static uint32_t hub_fed_peer_by_label(const Hub *hub, StrSlice label) {
     for (uint32_t i = 0; i < hub->config.fed_peer_count; i++) {
         if (str_equals(label, str_from_cstr(hub->config.fed_peers[i].label))) {
@@ -248,7 +219,6 @@ ErrCode hub_append_remote_user(Hub *hub, uint64_t id, StrSlice name, uint64_t gl
     return ERR_OK;
 }
 
-// A remote person of this peer by their global id, or -1.
 static int32_t hub_fed_find_remote(const Hub *hub, uint32_t peer_index, uint64_t global_id) {
     for (uint32_t i = 0; i < hub->user_count; i++) {
         const HubUser *user = &hub->users[i];
@@ -277,16 +247,12 @@ static bool hub_fed_global_id_is_taken(const Hub *hub, uint64_t global_id) {
     return false;
 }
 
-// ===========================================================================
-// Sending
-// ===========================================================================
-
 static void hub_fed_send(Hub *hub, uint32_t peer_index, FedEnvelope *env) {
     HubFedLink *link = &hub->fed[peer_index];
     if (link->conn == NULL || link->conn->should_close) {
-        return;  // Not linked: the peer catches up on membership at the next link-up.
+        return;
     }
-    static uint8_t wire[PROTO_MAX_FED_BYTES];  // Hub thread only.
+    static uint8_t wire[PROTO_MAX_FED_BYTES];
     size_t len = 0;
     memcpy(env->from_hub, hub->identity.public_key, FED_HUB_KEY_BYTES);
     memcpy(env->to_hub, hub->config.fed_peers[peer_index].identity, FED_HUB_KEY_BYTES);
@@ -334,7 +300,6 @@ static void hub_fed_send_member_ch(Hub *hub, uint32_t peer_index, uint64_t crypt
     hub_fed_send(hub, peer_index, &env);
 }
 
-// Link up: announce all shared channels (with history scope) and every local member.
 static void hub_fed_on_link_up(Hub *hub, uint32_t peer_index) {
     const HubFedPeer *peer = &hub->config.fed_peers[peer_index];
     HubFedLink *link = &hub->fed[peer_index];
@@ -360,10 +325,6 @@ static void hub_fed_on_link_up(Hub *hub, uint32_t peer_index) {
     }
 }
 
-// ===========================================================================
-// Hooks from the handlers
-// ===========================================================================
-
 void hub_fed_on_member(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member) {
     uint32_t peer = hub->channels[channel_index].fed_peer;
     if (!hub_fed_is_linked(hub, peer)) {
@@ -379,7 +340,7 @@ void hub_fed_on_message(Hub *hub, int32_t channel_index, int32_t author_index, u
                         ByteSlice ciphertext) {
     uint32_t peer = hub->channels[channel_index].fed_peer;
     if (!hub_fed_is_linked(hub, peer) || hub->users[author_index].is_remote) {
-        return;  // Remote posts never bounce back to their own hub.
+        return;
     }
     FedEnvelope env = {0};
     env.type = FED_MESSAGE;
@@ -511,7 +472,7 @@ void hub_fed_on_sender_key(Hub *hub, int32_t channel_index, int32_t sender_index
     uint32_t peer = hub->channels[channel_index].fed_peer;
     if (!hub->channels[channel_index].is_shared || hub->users[recipient_index].fed_peer != peer ||
         !hub_fed_is_linked(hub, peer)) {
-        return;  // A key for a remote person of another hub is dropped.
+        return;
     }
     FedEnvelope env = {0};
     env.type = FED_SENDER_KEY;
@@ -523,17 +484,13 @@ void hub_fed_on_sender_key(Hub *hub, int32_t channel_index, int32_t sender_index
     hub_fed_send(hub, peer, &env);
 }
 
-// ===========================================================================
-// Receiving: people and membership
-// ===========================================================================
-
 static ErrCode hub_fed_create_remote(Hub *hub, uint32_t peer_index, StrSlice name, uint64_t global_id,
                                      int32_t *out_index) {
     if (hub_fed_global_id_is_taken(hub, global_id)) {
         return ERR_ALREADY_EXISTS;
     }
     uint8_t token_hash[SDB_TOKEN_HASH_BYTES];
-    crypto_random_bytes(token_hash, sizeof(token_hash));  // Never issued to anyone.
+    crypto_random_bytes(token_hash, sizeof(token_hash));
     uint64_t id = 0;
     ErrCode err = sdb_insert_remote_user(hub->db, name, global_id, token_hash, hub_wall_clock_ms(), &id);
     if (err == ERR_OK) {
@@ -571,7 +528,7 @@ static ErrCode hub_fed_on_user(Hub *hub, uint32_t peer_index, const FedEnvelope 
                      hub->config.fed_peers[peer_index].label);
     StrSlice name = str_make(full, (n > 0) ? (size_t)n : 0u);
     if (n <= 0 || (size_t)n >= sizeof(full) || !proto_remote_user_name_is_valid(name)) {
-        return ERR_MALFORMED_PACKET;  // Too long once labelled: refused, not truncated.
+        return ERR_MALFORMED_PACKET;
     }
     int32_t index = hub_find_user_by_name(hub, name);
     ErrCode err = ERR_OK;
@@ -579,7 +536,7 @@ static ErrCode hub_fed_on_user(Hub *hub, uint32_t peer_index, const FedEnvelope 
         err = hub_fed_create_remote(hub, peer_index, name, env->body.user.global_id, &index);
     } else if (!hub->users[index].is_remote || hub->users[index].fed_peer != peer_index ||
                hub->users[index].global_id != env->body.user.global_id) {
-        return ERR_MALFORMED_PACKET;  // A name cannot move to another identity.
+        return ERR_MALFORMED_PACKET;
     }
     if (err == ERR_OK && env->body.user.has_e2ee_key) {
         err = hub_fed_update_key(hub, index, &env->body.user.e2ee_key);
@@ -603,10 +560,6 @@ static ErrCode hub_fed_on_member_env(Hub *hub, uint32_t peer_index, const FedEnv
     return ERR_OK;
 }
 
-// ===========================================================================
-// Receiving: messages, threads, edits, deletes, reactions, docs, keys
-// ===========================================================================
-
 static ErrCode hub_fed_store_e2ee(Hub *hub, uint32_t peer_index, int32_t ch, int32_t author, ProtoMsgKind kind,
                                   uint64_t parent_id, uint64_t target_id, uint64_t remote_relay_id,
                                   ByteSlice ciphertext) {
@@ -627,7 +580,7 @@ static ErrCode hub_fed_store_e2ee(Hub *hub, uint32_t peer_index, int32_t ch, int
     ErrCode err = proto_packet_encode(&msg, hub->fanout_buf, PROTO_MAX_PACKET_BYTES, &len);
     uint64_t record_bytes = (uint64_t)seglog_record_size(len);
     if (err != ERR_OK || !hub_quota_allows(hub, author, record_bytes)) {
-        return ERR_OK;  // Over quota: dropped (the link stays up).
+        return ERR_OK;
     }
     ByteSlice payload = bytes_make(hub->fanout_buf, len);
     err = seglog_append(hub->seglog, channel_id, message_id, hub->users[author].id, sent_at,
@@ -793,7 +746,7 @@ static ErrCode hub_fed_on_doc_op_env(Hub *hub, uint32_t peer_index, const FedEnv
 static ErrCode hub_fed_on_key_rotate_env(Hub *hub, uint32_t peer_index, const FedEnvelope *env) {
     int32_t user = hub_fed_find_remote(hub, peer_index, env->body.key_rotate.global_id);
     if (user < 0) {
-        return ERR_OK;  // Unknown remote user (not in our shared channels yet).
+        return ERR_OK;
     }
     return hub_fed_update_key(hub, user, &env->body.key_rotate.e2ee_key);
 }
@@ -820,7 +773,7 @@ static ErrCode hub_fed_on_sender_key_env(Hub *hub, uint32_t peer_index, const Fe
         return ERR_MALFORMED_PACKET;
     }
     if (recipient < 0 || !hub_is_member(hub, recipient, ch)) {
-        return ERR_OK;  // They just left: dropped quietly, as for local keys.
+        return ERR_OK;
     }
     uint64_t channel_id = hub->channels[ch].id;
     ByteSlice ct = env->body.sender_key.ciphertext;
@@ -840,12 +793,6 @@ static ErrCode hub_fed_on_sender_key_env(Hub *hub, uint32_t peer_index, const Fe
     return ERR_OK;
 }
 
-// ===========================================================================
-// Receiving: the link itself
-// ===========================================================================
-
-// Which configured peer an envelope claims to come from (its from-key), so
-// exactly one signature check runs per envelope.
 static uint32_t hub_fed_claimed_peer(const Hub *hub, ByteSlice wire) {
     if (wire.len < 2u + FED_HUB_KEY_BYTES) {
         return HUB_FED_NO_PEER;
@@ -858,7 +805,6 @@ static uint32_t hub_fed_claimed_peer(const Hub *hub, ByteSlice wire) {
     return HUB_FED_NO_PEER;
 }
 
-// The first HELLO turns a fresh connection into the peer's link.
 static ErrCode hub_fed_on_hello(Hub *hub, HubConn *conn, uint32_t peer_index, const FedEnvelope *env) {
     const HubFedPeer *peer = &hub->config.fed_peers[peer_index];
     if (!str_equals(env->body.hello.label, str_from_cstr(peer->label)) ||
@@ -868,9 +814,6 @@ static ErrCode hub_fed_on_hello(Hub *hub, HubConn *conn, uint32_t peer_index, co
     }
     HubFedLink *link = &hub->fed[peer_index];
     if (link->conn != NULL && link->conn != conn) {
-        // Part 20: symmetric/failover dialing tie-breaker. When both hubs dial
-        // simultaneously, the hub with the lexicographically smaller identity
-        // key keeps its outbound connection and drops the duplicate inbound one.
         bool keep_existing = link->has_hello_out && !link->has_hello_in &&
                              memcmp(hub->identity.public_key, peer->identity, FED_HUB_KEY_BYTES) < 0;
         if (keep_existing) {
@@ -882,7 +825,7 @@ static ErrCode hub_fed_on_hello(Hub *hub, HubConn *conn, uint32_t peer_index, co
     link->conn = conn;
     conn->is_fed = true;
     conn->fed_peer = peer_index;
-    conn->auth_deadline_ms = INT64_MAX;  // A link never times out like a sign-in.
+    conn->auth_deadline_ms = INT64_MAX;
     link->has_hello_in = true;
     if (!link->has_hello_out) {
         hub_fed_send_hello(hub, peer_index);
@@ -896,7 +839,7 @@ static ErrCode hub_fed_dispatch(Hub *hub, HubConn *conn, uint32_t peer_index, co
         return hub_fed_on_hello(hub, conn, peer_index, env);
     }
     if (!conn->is_fed || !hub->fed[peer_index].has_hello_in) {
-        return ERR_MALFORMED_PACKET;  // HELLO comes first.
+        return ERR_MALFORMED_PACKET;
     }
     switch (env->type) {
     case FED_USER:         return hub_fed_on_user(hub, peer_index, env);
@@ -921,7 +864,7 @@ ErrCode hub_fed_on_packet(Hub *hub, HubConn *conn, const Packet *packet) {
                                           !conn->is_totp_pending);
     uint32_t peer_index = hub_fed_claimed_peer(hub, packet->data.fed.envelope);
     if (!could_be_link || peer_index == HUB_FED_NO_PEER || (conn->is_fed && conn->fed_peer != peer_index)) {
-        return ERR_MALFORMED_PACKET;  // Users never speak FED; a link speaks for one peer.
+        return ERR_MALFORMED_PACKET;
     }
     FedEnvelope env;
     ErrCode err = fed_envelope_open(packet->data.fed.envelope, hub->config.fed_peers[peer_index].identity,
@@ -956,11 +899,6 @@ void hub_fed_on_conn_close(Hub *hub, const HubConn *conn) {
     }
 }
 
-// ===========================================================================
-// Dialing
-// ===========================================================================
-
-// Part 20: supports both numeric IPv4/IPv6 addresses and DNS hostnames.
 static int hub_fed_dial(const HubFedPeer *peer) {
     char port_text[8];
     snprintf(port_text, sizeof(port_text), "%u", (unsigned)peer->port);
@@ -1017,8 +955,6 @@ size_t hub_fed_poll_fds(const Hub *hub, PlatPollFd *fds) {
     return count;
 }
 
-// A finished connect becomes a connection like an accepted one, but we
-// are the client of its handshake (and sign our side of it too).
 static void hub_fed_open_link(Hub *hub, uint32_t peer_index, int fd) {
     HubConn *conn = (hub->conn_count < HUB_MAX_CONNS) ? calloc(1, sizeof(*conn)) : NULL;
     if (conn == NULL) {
@@ -1033,7 +969,7 @@ static void hub_fed_open_link(Hub *hub, uint32_t peer_index, int fd) {
     conn->is_fed = true;
     conn->fed_peer = peer_index;
     hub_productivity_init_conn(conn, now);
-    conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;  // Until their HELLO.
+    conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;
     if (link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, &hub->identity, HUB_TX_BUFFER_BYTES, now,
                     &conn->link) != ERR_OK) {
         plat_socket_close(fd);
@@ -1065,7 +1001,7 @@ static void hub_fed_finish_dial(Hub *hub, uint32_t peer_index) {
     hub->fed[peer_index].dial_fd = -1;
     int so_error = 0;
     if (!plat_getsockopt_int(fd, SOL_SOCKET, SO_ERROR, &so_error) || so_error != 0) {
-        plat_socket_close(fd);  // Retried at next_dial_ms.
+        plat_socket_close(fd);
         return;
     }
     hub_fed_open_link(hub, peer_index, fd);

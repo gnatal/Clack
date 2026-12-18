@@ -1,9 +1,3 @@
-// Part 12 integration test (protocol v11): multi-client E2EE threads,
-// "Also send to #channel", author-only edit/delete enforcement on hub & client,
-// hub redaction of deleted ciphertext on sync, FTS5 update/purge in encrypted
-// local SQLite, offline outbox deterministic flush across reconnect, and
-// zero-knowledge hub disk verification.
-
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -429,7 +423,6 @@ static void test_part12_end_to_end(void) {
     }
     CHECK(alice.channel_id != 0);
 
-    // Invite Bob and Carol.
     const char *invitees[2] = {"bob", "carol"};
     for (size_t i = 0; i < 2; i++) {
         NetCommand inv = {.type = NET_CMD_INVITE};
@@ -442,7 +435,6 @@ static void test_part12_end_to_end(void) {
     }
     CHECK(bob.channel_id == alice.channel_id && carol.channel_id == alice.channel_id);
 
-    // Distribute Sender Keys (Alice -> Bob & Carol, Bob -> Alice & Carol).
     SkChain alice_chain, bob_chain;
     CHECK(sk_chain_generate(&alice_chain) == ERR_OK);
     CHECK(sk_chain_generate(&bob_chain) == ERR_OK);
@@ -455,7 +447,6 @@ static void test_part12_end_to_end(void) {
     }
     CHECK(bob.key_count >= 1 && alice.key_count >= 1);
 
-    // Bob installs Alice's receiver chain; Alice installs Bob's.
     SkChain alice_copy = {0};
     CHECK(sk_dist_open(&bob.id, bob.user_id, &alice.id.pub, alice.user_id, bob.channel_id,
                        bob.keys[0].epoch, bytes_make(bob.keys[0].ct, bob.keys[0].ct_len),
@@ -470,10 +461,8 @@ static void test_part12_end_to_end(void) {
     SkReceiver alice_rx_bob;
     sk_receiver_init(&alice_rx_bob, alice.channel_id, bob.user_id, &bob_copy);
 
-    // Disconnect Carol now so later we test Carol reconnecting & syncing AFTER deletion!
     transport_stop(&carol.t);
 
-    // 1. Alice posts root message R, Bob replies in thread (hidden), Alice replies with broadcast=true.
     send_v2(&alice, &alice_chain, 1001u, PROTO_MSG_POST, 0, 0, false, CANARY_ORIG);
     for (int i = 0; i < 400 && bob.msg_count < 1; i++) {
         pump(all, 2, 1);
@@ -496,7 +485,6 @@ static void test_part12_end_to_end(void) {
     }
     CHECK(bcast_id != 0);
 
-    // 2. Author-only enforcement on HUB: Bob tries to edit & delete Alice's root message -> ERR_FORBIDDEN!
     uint32_t before_forb = bob.forbidden_count;
     send_v2(&bob, &bob_chain, 2002u, PROTO_MSG_EDIT, 0, root_id, false, "FORGED_EDIT");
     send_v2(&bob, &bob_chain, 2003u, PROTO_MSG_DELETE, 0, root_id, false, "");
@@ -505,7 +493,6 @@ static void test_part12_end_to_end(void) {
     }
     CHECK(bob.forbidden_count == before_forb + 2u);
 
-    // 3. Alice edits her own root message & deletes her broadcast reply.
     send_v2(&alice, &alice_chain, 1003u, PROTO_MSG_EDIT, 0, root_id, false, CANARY_EDITED);
     send_v2(&alice, &alice_chain, 1004u, PROTO_MSG_DELETE, 0, bcast_id, false, "");
     for (int i = 0; i < 400 && bob.msg_count < 5; i++) {
@@ -513,7 +500,6 @@ static void test_part12_end_to_end(void) {
     }
     CHECK(bob.msg_count == 5);
 
-    // Bob opens every event from Alice/Bob and folds into an ENCRYPTED local SQLite DB.
     char bob_db_path[320];
     snprintf(bob_db_path, sizeof(bob_db_path), "%s/bob_local.db", lh.dir);
     PageCipherKey bob_key = {0};
@@ -524,7 +510,6 @@ static void test_part12_end_to_end(void) {
     CHECK(db_upsert_user(bob_db, bob.user_id, str_from_cstr("bob")) == ERR_OK);
     CHECK(db_upsert_channel(bob_db, bob.channel_id, str_from_cstr(CHANNEL_NAME)) == ERR_OK);
 
-    // Need a receiver for Bob's own message too.
     SkReceiver bob_rx_self;
     sk_receiver_init(&bob_rx_self, bob.channel_id, bob.user_id, &bob_copy);
 
@@ -561,7 +546,6 @@ static void test_part12_end_to_end(void) {
         }
     }
 
-    // Verify FTS5 in Bob's encrypted SQLite: old pre-edit word & deleted word MUST have 0 hits; edited word has 1 hit!
     int hits = 0;
     CHECK(db_search_messages(bob_db, str_from_cstr(CANARY_ORIG), 10, count_search, &hits) == ERR_OK && hits == 0);
     CHECK(db_search_messages(bob_db, str_from_cstr(CANARY_BCAST), 10, count_search, &hits) == ERR_OK && hits == 0);
@@ -570,11 +554,10 @@ static void test_part12_end_to_end(void) {
     PageCapture page = {0};
     CHECK(db_load_page(bob_db, bob.channel_id, DB_PAGE_LATEST, 0, 10, cap_msg, &page) == ERR_OK);
     CHECK(page.count == 2);
-    CHECK(page.ids[0] == root_id && page.reply_counts[0] == 1u);  // 2 replies - 1 deleted = 1.
+    CHECK(page.ids[0] == root_id && page.reply_counts[0] == 1u);
     CHECK(strcmp(page.bodies[0], CANARY_EDITED) == 0);
     CHECK(page.ids[1] == bcast_id && page.deleted[1] && page.bodies[1][0] == '\0');
 
-    // 4. Reconnect Carol and sync from scratch: Hub MUST NOT serve deleted message `bcast_id`'s ciphertext!
     carol.msg_count = 0;
     carol.sync_done = false;
     client_connect(&carol, lh.port, true);
@@ -595,7 +578,6 @@ static void test_part12_end_to_end(void) {
     CHECK(!carol_saw_deleted_post);
     CHECK(carol_saw_delete_tombstone);
 
-    // 5. Offline queue flush across hub restart (deterministic FIFO order).
     char alice_db_path[320];
     snprintf(alice_db_path, sizeof(alice_db_path), "%s/alice_local.db", lh.dir);
     PageCipherKey alice_key = {0};
@@ -608,7 +590,6 @@ static void test_part12_end_to_end(void) {
     transport_stop(&carol.t);
     live_hub_stop_only(&lh);
 
-    // While hub is offline, Alice queues 3 messages in pending_outbox.
     const char *queued_texts[3] = {CANARY_OFF_1, CANARY_OFF_2, CANARY_OFF_3};
     for (int i = 0; i < 3; i++) {
         DbOutboxItem oi = {
@@ -621,7 +602,6 @@ static void test_part12_end_to_end(void) {
         CHECK(db_outbox_enqueue(alice_db, &oi, NULL) == ERR_OK);
     }
 
-    // Restart hub on the same persisted directory and reconnect Alice & Bob.
     live_hub_start_in(&lh, false);
     bob.msg_count = 0;
     bob.sync_done = false;
@@ -633,7 +613,6 @@ static void test_part12_end_to_end(void) {
     }
     CHECK(alice.sync_done && bob.sync_done);
 
-    // Flush Alice's pending_outbox in FIFO order.
     uint32_t bob_before_flush = bob.msg_count;
     OutboxCapture oc = {0};
     CHECK(db_outbox_load(alice_db, cap_outbox, &oc) == ERR_OK && oc.count == 3);
@@ -659,7 +638,6 @@ static void test_part12_end_to_end(void) {
         CHECK(str_equals(dec.text, str_from_cstr(queued_texts[i])));
     }
 
-    // 6. Zero-knowledge hub disk check: NO canary plaintext anywhere in server.db or segment logs.
     transport_stop(&alice.t);
     transport_stop(&bob.t);
     live_hub_stop_only(&lh);
@@ -785,7 +763,6 @@ static void test_part12_text_media_and_threads(void) {
     SkReceiver bob_rx_alice = {0};
     sk_receiver_init(&bob_rx_alice, bob.channel_id, alice.user_id, &alice_copy);
 
-    // 1. Multi-image batch + text: img1 carries caption, img2 has empty text, FIFO order.
     Attachment att1 = {0}, att2 = {0}, att_thread = {0};
     upload_v2(&alice, &alice_chain, 0u, false, "Batch caption!", "one.png", 0x11u, &att1);
     upload_v2(&alice, &alice_chain, 0u, false, "", "two.png", 0x22u, &att2);
@@ -798,7 +775,6 @@ static void test_part12_text_media_and_threads(void) {
     CHECK(attachment_sha_equal(bob.msgs[0].blob_sha256, att1.e2ee.cipher_sha256));
     CHECK(attachment_sha_equal(bob.msgs[1].blob_sha256, att2.e2ee.cipher_sha256));
 
-    // 2. Thread reply with text + attachment + broadcast=true.
     upload_v2(&alice, &alice_chain, root_id, true, "Thread reply w/ image", "reply.png", 0x33u, &att_thread);
     for (int i = 0; i < 800 && bob.msg_count < 3u; i++) {
         pump(all, 2, 1);

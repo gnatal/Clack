@@ -1,10 +1,3 @@
-// Slack-compatible workspace export (Part 21). See export.h for the layout.
-//
-// Everything written comes from the hub's own database and segment log, but
-// is still treated as untrusted text: strings are re-checked as UTF-8 and
-// JSON-escaped, stored frames are decoded with the strict wire decoder, and
-// ZIP entry names are built from validated channel names or numeric ids.
-
 #include "export.h"
 
 #include <inttypes.h>
@@ -35,8 +28,8 @@ typedef struct {
 typedef struct {
     uint64_t id;
     char name[PROTO_MAX_NAME_BYTES + 1];
-    uint8_t kind;        // 0 named, 1 DM, 2 group DM.
-    uint8_t visibility;  // 0 public, 1 private.
+    uint8_t kind;
+    uint8_t visibility;
     uint64_t dm_user_ids[2];
     uint64_t creator_id;
     int64_t created_at_ms;
@@ -78,10 +71,6 @@ typedef struct {
     ExportReport report;
     ErrCode load_err;
 } Exporter;
-
-// ===========================================================================
-// Growable arrays and the JSON buffer
-// ===========================================================================
 
 static bool ex_grow(void **array, uint32_t *cap, uint32_t count, size_t elem, uint32_t max) {
     if (count < *cap) {
@@ -143,7 +132,6 @@ static void jb_fmt_u64(JsonBuf *b, uint64_t v) {
     }
 }
 
-// A JSON string. Invalid UTF-8 (never expected) is written as "".
 static void jb_str(JsonBuf *b, StrSlice s) {
     jb_raw(b, "\"", 1);
     if (s.ptr != NULL && utf8_is_valid(s.ptr, s.len)) {
@@ -164,7 +152,6 @@ static void jb_str(JsonBuf *b, StrSlice s) {
     jb_raw(b, "\"", 1);
 }
 
-// "U42", "C7", "D9", "G3": Slack-style typed ids.
 static void jb_id(JsonBuf *b, char prefix, uint64_t id) {
     char tmp[32];
     int n = snprintf(tmp, sizeof(tmp), "\"%c%" PRIu64 "\"", prefix, id);
@@ -214,10 +201,6 @@ static void jb_free(JsonBuf *b) {
     b->has_failed = false;
 }
 
-// ===========================================================================
-// Loading the directory
-// ===========================================================================
-
 static void ex_copy_text(char *dst, size_t cap, StrSlice src) {
     size_t len = 0;
     if (src.ptr != NULL && utf8_is_valid(src.ptr, src.len)) {
@@ -230,7 +213,7 @@ static void ex_copy_text(char *dst, size_t cap, StrSlice src) {
 static void ex_on_user(const SdbUser *user, void *userdata) {
     Exporter *ex = userdata;
     if (ex->load_err != ERR_OK || user->remote_global_id != 0) {
-        return;  // Federated people belong to their own hub's export.
+        return;
     }
     if (!ex_grow((void **)&ex->users, &ex->user_cap, ex->user_count, sizeof(ExUser), EXPORT_MAX_USERS)) {
         ex->load_err = ERR_TOO_LARGE;
@@ -311,7 +294,6 @@ static ErrCode ex_load(Exporter *ex) {
     return err;
 }
 
-// First membership row of a channel (rows are sorted), or member_count.
 static uint32_t ex_members_start(const Exporter *ex, uint64_t channel_id) {
     uint32_t lo = 0;
     uint32_t hi = ex->member_count;
@@ -342,10 +324,6 @@ static bool ex_is_member(const Exporter *ex, const ExChannel *c, uint64_t user_i
 static bool ex_includes_channel(const Exporter *ex, const ExChannel *c) {
     return ex->job->user_id == 0 || ex_is_member(ex, c, ex->job->user_id);
 }
-
-// ===========================================================================
-// Entries and the manifest
-// ===========================================================================
 
 static ErrCode ex_add_file(Exporter *ex, const char *path, JsonBuf *buf, uint32_t messages) {
     if (buf->has_failed) {
@@ -395,10 +373,6 @@ static void ex_write_manifest(const Exporter *ex, JsonBuf *b) {
     }
     jb_cstr(b, "]}\n");
 }
-
-// ===========================================================================
-// users.json and the conversation lists
-// ===========================================================================
 
 static void ex_write_user(JsonBuf *b, const ExUser *u) {
     jb_key(b, true, "id");
@@ -525,10 +499,6 @@ static ErrCode ex_write_list(Exporter *ex, ExList list, const char *path) {
     return err;
 }
 
-// ===========================================================================
-// Message day files
-// ===========================================================================
-
 typedef struct {
     Exporter *ex;
     const ExChannel *channel;
@@ -542,7 +512,6 @@ typedef struct {
     ErrCode err;
 } DayWalk;
 
-// Proleptic Gregorian date from days since 1970-01-01 (H. Hinnant).
 static void ex_civil_from_days(int64_t z, int64_t *y, unsigned *m, unsigned *d) {
     z += 719468;
     int64_t era = ((z >= 0) ? z : z - 146096) / 146097;
@@ -644,13 +613,12 @@ static bool ex_on_record(const SegRecordView *rec, void *userdata) {
     if (is_redacted && !w->ex->job->include_deleted) {
         return true;
     }
-    // Days only move forward, so a skewed clock cannot repeat a file name.
     int64_t day = ((rec->timestamp_ms > 0) ? rec->timestamp_ms : 0) / EX_MS_PER_DAY;
     if (w->day_messages > 0 && day > w->day_index) {
         w->err = ex_flush_day(w);
     } else if (w->day.len >= EXPORT_MAX_FILE_BYTES) {
         w->err = ex_flush_day(w);
-        w->part++;  // Same day, next "_N" file.
+        w->part++;
     }
     if (w->day_messages == 0 && day > w->day_index) {
         w->day_index = day;
@@ -760,10 +728,6 @@ ErrCode export_write_zip(const ExportJob *job, FILE *out, ExportReport *out_repo
     return err;
 }
 
-// ===========================================================================
-// Verification
-// ===========================================================================
-
 typedef struct {
     ExFile *files;
     uint32_t count, cap;
@@ -776,7 +740,7 @@ typedef struct {
 static bool ex_verify_entry(StrSlice name, ByteSlice data, void *userdata) {
     VerifyWalk *v = userdata;
     if (v->manifest != NULL) {
-        v->err = ERR_MALFORMED_PACKET;  // Nothing may follow the manifest.
+        v->err = ERR_MALFORMED_PACKET;
         return false;
     }
     if (str_equals(name, str_from_cstr(EXPORT_MANIFEST_NAME))) {
@@ -802,7 +766,6 @@ static bool ex_verify_entry(StrSlice name, ByteSlice data, void *userdata) {
     return true;
 }
 
-// One manifest file record must match archive entry `expect` exactly.
 static ErrCode ex_verify_record(const char *text, const JsonToken *t, size_t count, int32_t obj,
                                 const ExFile *expect, uint64_t *messages) {
     int32_t path = json_object_find(text, t, count, obj, "path");

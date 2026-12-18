@@ -56,11 +56,11 @@ static void test_pages_are_ascending_and_bounded(void) {
     DbContext *db = NULL;
     CHECK(db_open(":memory:", &db) == ERR_OK);
     for (uint64_t id = 1; id <= 10; id++) {
-        insert(db, id, (id % 2) + 1, 7, "x");  // Odd ids -> channel 2, even -> channel 1.
+        insert(db, id, (id % 2) + 1, 7, "x");
     }
     Collected got = {0};
     CHECK(db_load_page(db, 1, DB_PAGE_LATEST, 0, 3, collect, &got) == ERR_OK);
-    CHECK(got.count == 3 && got.ids[0] == 6 && got.ids[2] == 10);  // Newest 3, ascending.
+    CHECK(got.count == 3 && got.ids[0] == 6 && got.ids[2] == 10);
     memset(&got, 0, sizeof(got));
     CHECK(db_load_page(db, 1, DB_PAGE_BEFORE, 6, 10, collect, &got) == ERR_OK);
     CHECK(got.count == 2 && got.ids[0] == 2 && got.ids[1] == 4);
@@ -96,32 +96,30 @@ static void test_unread_counts_and_last_read(void) {
     CHECK(db_open(":memory:", &db) == ERR_OK);
     CHECK(db_upsert_channel(db, 1, str_from_cstr("general")) == ERR_OK);
     insert(db, 1, 1, 2, "from bob");
-    insert(db, 2, 1, 1, "from me");  // Own messages never count as unread.
+    insert(db, 2, 1, 1, "from me");
     insert(db, 3, 1, 2, "from bob");
     Channels got = {0};
     CHECK(db_load_channels(db, 1, collect_channel, &got) == ERR_OK);
     CHECK(got.count == 1 && got.unread[0] == 2 && got.last_id[0] == 3);
     CHECK(db_set_last_read(db, 1, 1) == ERR_OK);
-    CHECK(db_set_last_read(db, 1, 0) == ERR_OK);  // Never moves backwards.
+    CHECK(db_set_last_read(db, 1, 0) == ERR_OK);
     memset(&got, 0, sizeof(got));
     CHECK(db_load_channels(db, 1, collect_channel, &got) == ERR_OK);
     CHECK(got.unread[0] == 1);
     db_close(&db);
 }
 
-// A DM row has no name and remembers its peer; unread counting is shared.
 static void test_dm_channels_roundtrip(void) {
     DbContext *db = NULL;
     CHECK(db_open(":memory:", &db) == ERR_OK);
     CHECK(db_upsert_channel(db, 1, str_from_cstr("general")) == ERR_OK);
     CHECK(db_upsert_dm(db, 7, 2) == ERR_OK);
-    CHECK(db_upsert_dm(db, 7, 2) == ERR_OK);  // Re-announced: still one row.
+    CHECK(db_upsert_dm(db, 7, 2) == ERR_OK);
     CHECK(db_upsert_dm(db, 8, 0) == ERR_INVALID_ARG);
     insert(db, 1, 7, 2, "hi, just us");
     Channels got = {0};
     CHECK(db_load_channels(db, 1, collect_channel, &got) == ERR_OK);
     CHECK(got.count == 2);
-    // ORDER BY name: the DM's empty name sorts first.
     CHECK(got.dm_peer[0] == 2 && got.name_len[0] == 0 && got.unread[0] == 1);
     CHECK(got.dm_peer[1] == 0 && got.name_len[1] == 7);
     db_close(&db);
@@ -138,8 +136,6 @@ static void test_sql_metacharacters_are_data(void) {
     db_close(&db);
 }
 
-// Session tokens live in the keychain; the file keeps only the legacy
-// token (until traded for a password) and the pinned hub identity.
 static void test_session_roundtrip_and_pin(void) {
     DbContext *db = NULL;
     CHECK(db_open(":memory:", &db) == ERR_OK);
@@ -159,8 +155,6 @@ static void test_session_roundtrip_and_pin(void) {
     CHECK(loaded.has_hub_identity && loaded.hub_identity[31] == 0x42);
     CHECK(strcmp(loaded.user_name, "alice") == 0);
 
-    // Saving without the legacy token clears it (it was used); saving
-    // without an identity never unpins the hub by accident.
     s.has_legacy_token = false;
     s.has_hub_identity = false;
     s.user_id = 5;
@@ -170,7 +164,7 @@ static void test_session_roundtrip_and_pin(void) {
     CHECK(!loaded.has_legacy_token && loaded.user_id == 5);
     CHECK(loaded.has_hub_identity && loaded.hub_identity[0] == 0x42);
 
-    CHECK(db_forget_hub_identity(db) == ERR_OK);  // --forget-hub-key.
+    CHECK(db_forget_hub_identity(db) == ERR_OK);
     memset(&loaded, 0, sizeof(loaded));
     CHECK(db_load_session(db, &loaded) == ERR_OK && !loaded.has_hub_identity);
     db_close(&db);
@@ -209,16 +203,16 @@ static void test_profiles_only_move_forward(void) {
     memset(p.avatar.large.sha256, 2, sizeof(p.avatar.large.sha256));
     CHECK(db_set_profile(db, &p) == ERR_OK);
 
-    DbProfile stale = {.user_id = 7, .revision = 2};  // A late bootstrap copy.
+    DbProfile stale = {.user_id = 7, .revision = 2};
     snprintf(stale.display_name, sizeof(stale.display_name), "Old Bob");
     CHECK(db_set_profile(db, &stale) == ERR_OK);
-    CHECK(db_upsert_user(db, 7, str_from_cstr("bob")) == ERR_OK);  // Must keep the profile.
+    CHECK(db_upsert_user(db, 7, str_from_cstr("bob")) == ERR_OK);
 
     CHECK(db_load_users(db, collect_profile, &seen) == ERR_OK);
     CHECK(seen.rev == 3 && strcmp(seen.display_name, "Bobby") == 0);
     CHECK(avatar_pair_equal(&seen.avatar, &p.avatar));
 
-    p.revision = 0;  // Revisions start at 1.
+    p.revision = 0;
     CHECK(db_set_profile(db, &p) == ERR_INVALID_ARG);
     db_close(&db);
 }
@@ -241,13 +235,12 @@ static void test_store_writes_then_pages(void) {
     CHECK(db_open(path, &db) == ERR_OK);
     Store *store = NULL;
     CHECK(store_start(&db, NULL, NULL, &store) == ERR_OK);
-    CHECK(db == NULL);  // Ownership moved to the store.
+    CHECK(db == NULL);
     CHECK(store_upsert_user(store, 9, str_from_cstr("bob")) == ERR_OK);
     for (uint64_t id = 1; id <= 500; id++) {
         DbMessage msg = make_msg(id, 3, 9, "burst");
         CHECK(store_insert_message(store, &msg) == ERR_OK);
     }
-    // A read queued after the writes must see all of them.
     CHECK(store_request_page(store, 77, 3, DB_PAGE_LATEST, 0, 100, 0) == ERR_OK);
     StorePage *page = NULL;
     for (int i = 0; i < 5000 && !store_poll_page(store, &page); i++) {
@@ -261,10 +254,10 @@ static void test_store_writes_then_pages(void) {
         CHECK(str_equals(store_page_body(page, 99), str_from_cstr("burst")));
     }
     store_page_free(&page);
-    store_stop(&store);  // Must flush everything before returning.
+    store_stop(&store);
     CHECK(store == NULL);
 
-    CHECK(db_open(path, &db) == ERR_OK);  // Persisted across reopen.
+    CHECK(db_open(path, &db) == ERR_OK);
     Collected got = {0};
     CHECK(db_load_page(db, 3, DB_PAGE_AFTER, 0, 1000, collect, &got) == ERR_OK);
     CHECK(got.count == 500);
@@ -290,7 +283,7 @@ static void collect_attachment(const DbMessage *msg, void *userdata) {
 static void test_attachment_roundtrip(void) {
     DbContext *db = NULL;
     CHECK(db_open(":memory:", &db) == ERR_OK);
-    DbMessage msg = make_msg(1, 1, 2, "");  // File-only message: empty body.
+    DbMessage msg = make_msg(1, 1, 2, "");
     msg.has_attachment = true;
     memset(msg.attachment.sha256, 0xA1, sizeof(msg.attachment.sha256));
     msg.attachment.size = 4242;
@@ -309,16 +302,14 @@ static void test_attachment_roundtrip(void) {
     CHECK(attachment_sha_equal(got.attachment.sha256, msg.attachment.sha256));
     CHECK(str_equals(attachment_name(&got.attachment), attachment_name(&msg.attachment)));
 
-    DbMessage empty = make_msg(2, 1, 2, "");  // No body and no file: refused.
+    DbMessage empty = make_msg(2, 1, 2, "");
     CHECK(db_insert_message(db, &empty, 0, NULL) == ERR_INVALID_ARG);
     DbMessage bad = make_msg(3, 1, 2, "x");
-    bad.has_attachment = true;  // Attachment with an invalid (empty) name.
+    bad.has_attachment = true;
     bad.attachment.size = 1;
     CHECK(db_insert_message(db, &bad, 0, NULL) == ERR_INVALID_ARG);
     db_close(&db);
 }
-
-// --- Emotes and reactions (Part 4) ---------------------------------------------
 
 typedef struct {
     int count;
@@ -354,7 +345,6 @@ static void test_reactions_aggregate_and_respect_seq(void) {
     react(db, 10, 2, "+1", true, 3);
     react(db, 11, 3, "party_parrot", true, 4);
     react(db, 10, 3, "heart", true, 6);
-    // An older copy (backfill after live) must not undo a newer change.
     react(db, 10, 3, "heart", false, 5);
 
     Reactions got = {0};
@@ -364,13 +354,11 @@ static void test_reactions_aggregate_and_respect_seq(void) {
     CHECK(strcmp(got.names[1], "+1") == 0 && got.counts[1] == 1 && !got.is_mine[1]);
     CHECK(got.message_ids[2] == 11 && strcmp(got.names[2], "party_parrot") == 0);
 
-    // A newer removal applies; the reaction leaves the summary.
     react(db, 11, 3, "party_parrot", false, 7);
     memset(&got, 0, sizeof(got));
     CHECK(db_load_reactions(db, 1, 11, 11, 1, collect_reaction, &got) == ERR_OK);
     CHECK(got.count == 0);
 
-    // The channel row reports the highest seq seen (the sync watermark).
     Channels channels = {0};
     CHECK(db_load_channels(db, 1, collect_channel, &channels) == ERR_OK);
     CHECK(channels.count == 1 && channels.reaction_seq[0] == 7);
@@ -399,10 +387,10 @@ static void test_emotes_roundtrip(void) {
     memset(sha, 0x11, sizeof(sha));
     DbEmote e = {.id = 1, .creator_id = 2, .name = str_from_cstr("party_parrot"), .sha256 = sha, .size = 500};
     CHECK(db_upsert_emote(db, &e) == ERR_OK);
-    CHECK(db_upsert_emote(db, &e) == ERR_OK);  // Bootstrap repeats on every login.
+    CHECK(db_upsert_emote(db, &e) == ERR_OK);
     DbEmote bad = e;
     bad.id = 2;
-    bad.name = str_from_cstr("smile");  // A standard emoji name is never an emote.
+    bad.name = str_from_cstr("smile");
     CHECK(db_upsert_emote(db, &bad) == ERR_INVALID_ARG);
     Emotes got = {0};
     CHECK(db_load_emotes(db, collect_emote, &got) == ERR_OK);
@@ -417,7 +405,7 @@ static void test_invalid_args(void) {
     CHECK(db == NULL);
     CHECK(db_insert_message(NULL, NULL, 0, NULL) == ERR_INVALID_ARG);
     CHECK(db_open(":memory:", &db) == ERR_OK);
-    DbMessage bad = make_msg(1, 1, 1, "\xC0\xAF");  // Invalid UTF-8 never reaches disk.
+    DbMessage bad = make_msg(1, 1, 1, "\xC0\xAF");
     CHECK(db_insert_message(db, &bad, 0, NULL) == ERR_INVALID_ARG);
     db_close(&db);
 }
@@ -487,7 +475,6 @@ static void test_part12_threads_edit_delete_fts_drafts_outbox(void) {
     CHECK(db_upsert_user(db, 2, str_from_cstr("bob")) == ERR_OK);
     CHECK(db_upsert_channel(db, 10, str_from_cstr("general")) == ERR_OK);
 
-    // Root message + 1 hidden reply + 1 broadcast reply.
     DbMessage root = make_msg(100, 10, 1, "original secret alpha");
     CHECK(db_insert_message(db, &root, 0, NULL) == ERR_OK);
     DbMessage r1 = make_msg(101, 10, 2, "thread only reply");
@@ -498,35 +485,29 @@ static void test_part12_threads_edit_delete_fts_drafts_outbox(void) {
     r2.broadcast_to_channel = true;
     CHECK(db_insert_message(db, &r2, 0, NULL) == ERR_OK);
 
-    // Main channel page shows root + broadcast reply (skips thread-only r1) and tracks reply_count=2.
     MsgList main_page = {0};
     CHECK(db_load_page(db, 10, DB_PAGE_LATEST, 0, 10, collect_msg_list, &main_page) == ERR_OK);
     CHECK(main_page.count == 2);
     CHECK(main_page.ids[0] == 100 && main_page.reply_counts[0] == 2u);
     CHECK(main_page.ids[1] == 102);
 
-    // Thread replies load root + replies in ascending order [100, 101, 102].
     MsgList replies = {0};
     CHECK(db_load_thread_replies(db, 10, 100, 10, collect_msg_list, &replies) == ERR_OK);
     CHECK(replies.count == 3 && replies.ids[0] == 100 && replies.ids[1] == 101 && replies.ids[2] == 102);
 
-    // Threads view lists root 100 for both alice and bob.
     MsgList threads = {0};
     CHECK(db_load_threads(db, 2, 10, collect_msg_list, &threads) == ERR_OK);
     CHECK(threads.count == 1 && threads.ids[0] == 100 && threads.reply_counts[0] == 2u);
 
-    // Non-author edit/delete MUST be rejected.
     bool updated = false;
     CHECK(db_edit_message(db, 100, 2, str_from_cstr("forged"), 9999, &updated) == ERR_OK && !updated);
     CHECK(db_delete_message(db, 100, 2, &updated) == ERR_OK && !updated);
 
-    // Author edit updates body + edited_at_ms AND updates FTS5 immediately.
     CHECK(db_edit_message(db, 100, 1, str_from_cstr("edited gamma"), 5555, &updated) == ERR_OK && updated);
     int hits = 0;
     CHECK(db_search_messages(db, str_from_cstr("alpha"), 10, count_search_hit, &hits) == ERR_OK && hits == 0);
     CHECK(db_search_messages(db, str_from_cstr("gamma"), 10, count_search_hit, &hits) == ERR_OK && hits == 1);
 
-    // Author delete purges body & FTS5 immediately and decrements parent reply_count.
     CHECK(db_delete_message(db, 102, 1, &updated) == ERR_OK && updated);
     hits = 0;
     CHECK(db_search_messages(db, str_from_cstr("beta"), 10, count_search_hit, &hits) == ERR_OK && hits == 0);
@@ -535,7 +516,6 @@ static void test_part12_threads_edit_delete_fts_drafts_outbox(void) {
     CHECK(main_page.count == 2 && main_page.reply_counts[0] == 1u);
     CHECK(main_page.ids[1] == 102 && main_page.is_deleted[1] && main_page.bodies[1][0] == '\0');
 
-    // Persistent drafts (channel + thread) survive load and delete on empty save.
     CHECK(db_save_draft(db, 10, 0, str_from_cstr("wip channel draft"), 1000) == ERR_OK);
     CHECK(db_save_draft(db, 10, 100, str_from_cstr("wip thread draft"), 2000) == ERR_OK);
     DraftList dl = {0};
@@ -544,7 +524,6 @@ static void test_part12_threads_edit_delete_fts_drafts_outbox(void) {
     memset(&dl, 0, sizeof(dl));
     CHECK(db_load_drafts(db, collect_draft_list, &dl) == ERR_OK && dl.count == 1 && dl.parent[0] == 100);
 
-    // Offline outbox FIFO order + removal.
     DbOutboxItem o1 = {.channel_id = 10, .client_nonce = 501, .msg_kind = 0, .body = str_from_cstr("first"), .created_at_ms = 1000};
     DbOutboxItem o2 = {.channel_id = 10, .client_nonce = 502, .msg_kind = 0, .body = str_from_cstr("second"), .created_at_ms = 2000};
     CHECK(db_outbox_enqueue(db, &o1, NULL) == ERR_OK);

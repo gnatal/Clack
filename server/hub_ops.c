@@ -1,6 +1,3 @@
-// Self-hosting operations (Part 13): workspace identity, native TLS 1.3,
-// live reload (SIGHUP), certificate renewal pick-up and health gauges.
-
 #include <stdatomic.h>
 #include <string.h>
 
@@ -8,10 +5,6 @@
 #include "hub_internal.h"
 #include "platform/plat_fs.h"
 #include "platform/plat_net.h"
-
-// ===========================================================================
-// TLS
-// ===========================================================================
 
 static bool hub_live_has_tls(const HubLiveSettings *live) {
     return live->tls_cert_path[0] != '\0' || live->tls_key_path[0] != '\0';
@@ -22,8 +15,6 @@ static int64_t hub_file_mtime_s(const char *path) {
     return (plat_stat(path, &st) == 0) ? (int64_t)st.st_mtime : -1;
 }
 
-// A fresh server context from the configured files. Both paths or neither:
-// half a TLS configuration is a mistake, never a reason to go plaintext.
 static ErrCode hub_load_tls(const HubLiveSettings *live, TlsContext **out_ctx) {
     *out_ctx = NULL;
     if (!hub_live_has_tls(live)) {
@@ -40,8 +31,6 @@ static ErrCode hub_load_tls(const HubLiveSettings *live, TlsContext **out_ctx) {
     return tls_server_context_create(live->tls_cert_path, live->tls_key_path, out_ctx);
 }
 
-// Swaps in a new context. Open connections keep the old one (OpenSSL
-// reference-counts it), so a renewal never drops anyone.
 static ErrCode hub_install_tls(Hub *hub, const HubLiveSettings *live) {
     TlsContext *fresh = NULL;
     ErrCode err = hub_load_tls(live, &fresh);
@@ -50,7 +39,6 @@ static ErrCode hub_install_tls(Hub *hub, const HubLiveSettings *live) {
     }
     bool was_tls = hub->tls_ctx != NULL;
     if (was_tls != (fresh != NULL) && hub->listen_fd >= 0) {
-        // Turning TLS on or off under live clients would strand them.
         LOG_WARN("tls: enabling or disabling TLS needs a restart; keeping the current mode");
         tls_context_destroy(&fresh);
         return ERR_CONFIG;
@@ -85,10 +73,6 @@ ErrCode hub_ops_init(Hub *hub) {
     return hub_install_tls(hub, &hub->config.live);
 }
 
-// ===========================================================================
-// Live reload
-// ===========================================================================
-
 static const char *hub_registration_name(ProtoRegistration mode) {
     switch (mode) {
     case PROTO_REGISTRATION_OPEN:        return "open";
@@ -105,10 +89,9 @@ ErrCode hub_apply_live_settings(Hub *hub, const HubLiveSettings *settings) {
         settings->profile_field_count > PROFILE_MAX_CUSTOM_FIELDS) {
         return ERR_INVALID_ARG;
     }
-    ErrCode tls_err = hub_install_tls(hub, settings);  // Re-reads renewed files too.
+    ErrCode tls_err = hub_install_tls(hub, settings);
     HubLiveSettings next = *settings;
     if (tls_err != ERR_OK) {
-        // Keep serving with the certificate that works.
         memcpy(next.tls_cert_path, hub->config.live.tls_cert_path, sizeof(next.tls_cert_path));
         memcpy(next.tls_key_path, hub->config.live.tls_key_path, sizeof(next.tls_key_path));
     }
@@ -116,7 +99,6 @@ ErrCode hub_apply_live_settings(Hub *hub, const HubLiveSettings *settings) {
         next.register_rate = (RateLimit){.burst = HUB_REGISTER_BURST, .per_second = HUB_REGISTER_PER_SECOND};
     }
     hub->config.live = next;
-    // Existing buckets keep their tokens; the new limits apply from the next refill.
     LOG_INFO("settings applied: registration=%s, %u posts/s (burst %u), %u handle suffix(es)",
              hub_registration_name(next.registration), (unsigned)next.user_rate.per_second,
              (unsigned)next.user_rate.burst, (unsigned)next.handle_suffix_count);
@@ -124,7 +106,6 @@ ErrCode hub_apply_live_settings(Hub *hub, const HubLiveSettings *settings) {
 }
 
 void hub_request_reload(Hub *hub) {
-    // Only an atomic store and write(2) / send(): async-signal-safe.
     atomic_store(&hub->should_reload, true);
     plat_wake_signal(hub->wake_write_fd);
 }
@@ -143,14 +124,12 @@ void hub_reload(Hub *hub) {
     }
 }
 
-// Certificate renewal (e.g. Caddy or certbot rewrote the files): reload when
-// either file's modification time changed. Checked once a minute.
 void hub_maintenance(Hub *hub, int64_t now_ms) {
     if (now_ms < hub->next_maintenance_ms) {
         return;
     }
     hub->next_maintenance_ms = now_ms + HUB_MAINTENANCE_INTERVAL_MS;
-    hub_retention_tick(hub, hub_wall_clock_ms());  // Part 21: retention + blob GC.
+    hub_retention_tick(hub, hub_wall_clock_ms());
     if (hub->tls_ctx == NULL) {
         return;
     }
@@ -163,10 +142,6 @@ void hub_maintenance(Hub *hub, int64_t now_ms) {
         (void)hub_install_tls(hub, &same);
     }
 }
-
-// ===========================================================================
-// Accessors and gauges
-// ===========================================================================
 
 uint16_t hub_admin_port(const Hub *hub) {
     return (hub != NULL && hub->admin_fd >= 0) ? hub->admin_port : 0u;
@@ -199,7 +174,6 @@ void hub_collect_gauges(Hub *hub, HubGauges *out) {
     g.is_tls = hub->tls_ctx != NULL;
     g.is_db_healthy = sdb_ping(hub->db) == ERR_OK &&
                       sdb_blob_totals(hub->db, &g.blob_files, &g.blob_bytes) == ERR_OK;
-    // The log is healthy when its directory is still there and writable.
     g.is_segment_log_healthy = hub->seglog != NULL && hub->seg_dir[0] != '\0' &&
                                plat_dir_is_writable(hub->seg_dir);
     uint64_t boot = hub->boot_segment_records;

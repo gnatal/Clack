@@ -1,25 +1,3 @@
-// Accounts (Part 5): the hub's keys, AUTH in its three forms, sessions and
-// sign-out. See documentation/auth_and_profiles.md.
-//
-//   TOKEN     checked right here: the mac (auth_token_verify), then the
-//             session row (revocation, expiry, secret).
-//   LOGIN     the stored Argon2id hash and the password go to the worker;
-//             the connection is parked (is_auth_pending) until it answers.
-//   REGISTER  the worker hashes the password, then the account is created
-//             (or, with a valid pre-v5 token, its first password is set).
-//   RESET     the operator's one-time code is checked (and spent) here, the
-//             worker hashes the new password, then every older session of
-//             the account is revoked (v6).
-//   SSO       (v19) an OpenID Connect ID token, verified in hub_sso.c.
-//
-// Part 21: an account an admin deactivated is refused on every path
-// (ERR_ACCOUNT_DISABLED), and a hub in SSO-only mode refuses passwords.
-//
-// Sessions slide: a token used in the second half of its life is replaced
-// by a fresh one in WELCOME (the old one stops working).
-//
-// Passwords and tokens are never logged; every copy is wiped after use.
-
 #include <stdlib.h>
 #include <string.h>
 
@@ -35,10 +13,6 @@ _Static_assert(SDB_SECRET_HASH_BYTES == AUTH_SECRET_HASH_BYTES, "secret hash siz
 static const char META_IDENTITY_PUBLIC[] = "identity_public";
 static const char META_IDENTITY_SECRET[] = "identity_secret";
 static const char META_TOKEN_KEY[] = "token_key";
-
-// ===========================================================================
-// Keys
-// ===========================================================================
 
 static ErrCode hub_load_or_create(Hub *hub, const char *key, uint8_t *value, size_t len, bool *out_created) {
     bool found = false;
@@ -59,8 +33,6 @@ ErrCode hub_load_keys(Hub *hub) {
                                  sizeof(hub->identity.secret_key), &created);
     }
     if (err == ERR_NOT_FOUND) {
-        // First start (or a half-written pair): a fresh identity. Clients
-        // that pinned an older one will refuse this hub, by design.
         auth_identity_generate(hub->identity.public_key, hub->identity.secret_key);
         err = sdb_meta_set(hub->db, META_IDENTITY_PUBLIC, bytes_make(hub->identity.public_key, AUTH_IDENTITY_PUBLIC_BYTES));
         if (err == ERR_OK) {
@@ -83,10 +55,6 @@ ErrCode hub_load_keys(Hub *hub) {
     return err;
 }
 
-// ===========================================================================
-// Startup: stored profiles are validated like wire input
-// ===========================================================================
-
 static size_t hub_copy_valid(char *out, size_t cap, StrSlice text, bool (*is_valid)(StrSlice)) {
     if (text.len >= cap || !is_valid(text)) {
         return 0;
@@ -105,7 +73,6 @@ void hub_user_load_profile(HubUser *user, const SdbUser *row) {
     p->status_len = hub_copy_valid(p->status, sizeof(p->status), row->status, profile_status_is_valid);
     p->bio_len = hub_copy_valid(p->bio, sizeof(p->bio), row->bio, profile_bio_is_valid);
     p->avatar = row->avatar;
-    // Part 15: extras are kept in wire form, and only if they decode.
     user->is_deactivated = row->is_deactivated;
     ProfileExtras extras = {0};
     if (row->profile_extras.len > 0 && proto_profile_extras_decode(row->profile_extras, &extras) == ERR_OK) {
@@ -119,16 +86,11 @@ void hub_user_load_profile(HubUser *user, const SdbUser *row) {
     }
 }
 
-// ===========================================================================
-// Accepting a connection
-// ===========================================================================
-
 static uint64_t hub_session_ttl(const Hub *hub) {
     return (hub->config.session_ttl_ms > 0) ? (uint64_t)hub->config.session_ttl_ms
                                             : (uint64_t)HUB_DEFAULT_SESSION_TTL_MS;
 }
 
-// A new session row and its signed token.
 ErrCode hub_issue_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_BYTES], uint64_t *out_session_id) {
     AuthTokenClaims claims = {0};
     uint8_t secret_hash[AUTH_SECRET_HASH_BYTES];
@@ -150,19 +112,17 @@ ErrCode hub_issue_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_
     return err;
 }
 
-// The chat connection is now `index`: WELCOME (with a token after a
-// password), presence, then the bootstrap stream.
 static void hub_accept_chat(Hub *hub, HubConn *conn, int32_t index, uint64_t session_id,
                             const uint8_t *token_or_null) {
     HubUser *user = &hub->users[index];
     user->online_count++;
     conn->presence = PROTO_PRESENCE_ONLINE;
-    hub_refresh_presence(hub, index, conn, NULL);  // Before this conn is authed: it gets bootstrap.
+    hub_refresh_presence(hub, index, conn, NULL);
     conn->user_index = index;
     conn->session_id = session_id;
     conn->boot_phase = BOOT_USERS;
     conn->boot_i = 0;
-    hub_send_workspace_info(hub, conn);  // v12: name and policy before WELCOME.
+    hub_send_workspace_info(hub, conn);
     Packet welcome = {0};
     welcome.type = PACKET_WELCOME;
     welcome.data.welcome.user_id = user->id;
@@ -176,7 +136,6 @@ static void hub_accept_chat(Hub *hub, HubConn *conn, int32_t index, uint64_t ses
     hub_pump_bootstrap(hub, conn);
 }
 
-// A password was accepted: open a session and let the connection in.
 void hub_accept_with_password(Hub *hub, HubConn *conn, int32_t index) {
     uint8_t token[AUTH_TOKEN_BYTES];
     uint64_t session_id = 0;
@@ -193,30 +152,25 @@ void hub_accept_with_password(Hub *hub, HubConn *conn, int32_t index) {
 }
 
 void hub_refuse(Hub *hub, HubConn *conn, ErrCode err) {
-    LOG_INFO("auth refused: %s", err_str(err));  // Never the name, password or invite.
+    LOG_INFO("auth refused: %s", err_str(err));
     hub->metrics.auth_refusals_total++;
     if (err == ERR_INVALID_INVITE || err == ERR_REGISTRATION_CLOSED) {
-        hub_send_workspace_info(hub, conn);  // Tells the client what this hub wants.
+        hub_send_workspace_info(hub, conn);
     }
     hub_send_error(conn, proto_error_from_err(err), 0);
-    hub_close_conn_later(conn, err);  // After a best-effort flush.
+    hub_close_conn_later(conn, err);
 }
 
-// ===========================================================================
-// TOKEN
-// ===========================================================================
-
-// ERR_OK with *out_index and *out_session_id, or the refusal to send.
 static ErrCode hub_check_token(Hub *hub, StrSlice name, const uint8_t token[AUTH_TOKEN_BYTES],
                                int32_t *out_index, uint64_t *out_session_id, int64_t *out_expires_ms) {
     AuthTokenClaims claims = {0};
     ErrCode err = auth_token_verify(hub->token_key, token, (uint64_t)hub_wall_clock_ms(), &claims);
     int32_t index = hub_find_user_by_name(hub, name);
     if (err == ERR_OK && (index < 0 || hub->users[index].id != claims.user_id)) {
-        err = ERR_AUTH_FAILED;  // Someone else's token.
+        err = ERR_AUTH_FAILED;
     }
     if (err == ERR_OK && hub->users[index].is_banned) {
-        err = ERR_ACCOUNT_DISABLED;  // Part 21 (its sessions are gone too; belt and braces).
+        err = ERR_ACCOUNT_DISABLED;
     }
     SdbSession session = {0};
     bool found = false;
@@ -226,7 +180,6 @@ static ErrCode hub_check_token(Hub *hub, StrSlice name, const uint8_t token[AUTH
     if (err == ERR_OK) {
         uint8_t secret_hash[AUTH_SECRET_HASH_BYTES];
         auth_secret_hash(claims.secret, secret_hash);
-        // A missing row is a revoked (signed out) or pruned session.
         if (!found || session.user_id != claims.user_id ||
             !crypto_bytes_equal(secret_hash, session.secret_hash, sizeof(secret_hash))) {
             err = ERR_AUTH_FAILED;
@@ -247,14 +200,11 @@ static ErrCode hub_check_token(Hub *hub, StrSlice name, const uint8_t token[AUTH
     return (err == ERR_DB) ? ERR_AUTH_FAILED : err;
 }
 
-// In the second half of its life? Then the next chat sign-in replaces it.
 static bool hub_session_needs_refresh(const Hub *hub, int64_t expires_at_ms) {
     int64_t remaining = expires_at_ms - hub_wall_clock_ms();
     return remaining < (int64_t)(hub_session_ttl(hub) / 2u);
 }
 
-// Same session row, new secret and expiry: the token the client holds now
-// is dead, and the one written to out_token lasts a full TTL again.
 static ErrCode hub_refresh_session(Hub *hub, int32_t index, uint64_t session_id,
                                    uint8_t out_token[AUTH_TOKEN_BYTES]) {
     AuthTokenClaims claims = {0};
@@ -272,8 +222,6 @@ static ErrCode hub_refresh_session(Hub *hub, int32_t index, uint64_t session_id,
     return err;
 }
 
-// A chat sign-in with a token: WELCOME, with a refreshed token when due.
-// A failed refresh is not fatal: the old token is still valid.
 static ErrCode hub_accept_token(Hub *hub, HubConn *conn, const Packet *p) {
     int32_t index = -1;
     uint64_t session_id = 0;
@@ -307,12 +255,10 @@ static uint32_t hub_count_data_conns(const Hub *hub, int32_t user_index) {
     return count;
 }
 
-// A data connection needs a session token. It gets no bootstrap, no
-// presence and no chat traffic.
 static ErrCode hub_handle_data_auth(Hub *hub, HubConn *conn, const Packet *p) {
     int32_t index = -1;
     uint64_t session_id = 0;
-    int64_t expires_ms = 0;  // Data links never refresh: they reuse the chat link's token.
+    int64_t expires_ms = 0;
     ErrCode err = hub_check_token(hub, p->data.auth.name, p->data.auth.token, &index, &session_id, &expires_ms);
     if (err == ERR_OK && hub_count_data_conns(hub, index) >= HUB_MAX_DATA_CONNS_PER_USER) {
         err = ERR_LIMIT_REACHED;
@@ -332,10 +278,6 @@ static ErrCode hub_handle_data_auth(Hub *hub, HubConn *conn, const Packet *p) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// LOGIN and REGISTER: handed to the worker
-// ===========================================================================
-
 static ErrCode hub_submit_password_job(Hub *hub, HubConn *conn, const Packet *p, HubJobType type,
                                        uint64_t user_id) {
     HubJob job = {0};
@@ -347,7 +289,6 @@ static ErrCode hub_submit_password_job(Hub *hub, HubConn *conn, const Packet *p,
     memcpy(job.password, p->data.auth.password.ptr, p->data.auth.password.len);
     job.password_len = p->data.auth.password.len;
     if (type == HUB_JOB_HASH_PASSWORD && user_id == 0 && p->data.auth.has_invite) {
-        // Only the hash travels with the job; it is spent with the insert.
         job.has_invite = true;
         auth_invite_code_hash(str_make(p->data.auth.invite_code, PROTO_INVITE_CODE_CHARS), job.invite_hash);
     }
@@ -358,7 +299,7 @@ static ErrCode hub_submit_password_job(Hub *hub, HubConn *conn, const Packet *p,
         err = (err == ERR_OK && !has) ? ERR_AUTH_FAILED : err;
     }
     if (err == ERR_OK) {
-        err = hub_worker_submit(hub->worker, &job);  // Wipes `job` on success.
+        err = hub_worker_submit(hub->worker, &job);
     }
     crypto_wipe(&job, sizeof(job));
     if (err != ERR_OK) {
@@ -370,7 +311,6 @@ static ErrCode hub_submit_password_job(Hub *hub, HubConn *conn, const Packet *p,
 
 static ErrCode hub_start_login(Hub *hub, HubConn *conn, const Packet *p) {
     int32_t index = hub_find_user_by_name(hub, p->data.auth.name);
-    // Unknown name and wrong password get the same answer.
     if (index < 0 || !hub->users[index].has_password) {
         return ERR_AUTH_FAILED;
     }
@@ -392,7 +332,6 @@ static bool hub_legacy_token_matches(const HubUser *user, const uint8_t token[PR
 static ErrCode hub_start_register(Hub *hub, HubConn *conn, const Packet *p) {
     int32_t index = hub_find_user_by_name(hub, p->data.auth.name);
     if (index >= 0) {
-        // Only a pre-v5 account, claimed with the token it was issued.
         const HubUser *user = &hub->users[index];
         if (user->has_password || user->is_deactivated || !p->data.auth.has_legacy_token) {
             return ERR_NAME_TAKEN;
@@ -403,15 +342,14 @@ static ErrCode hub_start_register(Hub *hub, HubConn *conn, const Packet *p) {
         return hub_submit_password_job(hub, conn, p, HUB_JOB_HASH_PASSWORD, user->id);
     }
     if (p->data.auth.has_legacy_token) {
-        return ERR_AUTH_FAILED;  // A stale client: never silently re-register.
+        return ERR_AUTH_FAILED;
     }
     if (hub_user_group_name_taken(hub, p->data.auth.name)) {
-        return ERR_NAME_TAKEN;  // @mentions must stay unambiguous (Part 15).
+        return ERR_NAME_TAKEN;
     }
     if (hub->user_count >= HUB_MAX_USERS) {
         return ERR_LIMIT_REACHED;
     }
-    // The token is taken first so invite guessing is rate limited too.
     if (!rate_bucket_take(&hub->register_bucket, &hub->config.live.register_rate, link_now_ms())) {
         return ERR_RATE_LIMITED;
     }
@@ -422,12 +360,10 @@ static ErrCode hub_start_register(Hub *hub, HubConn *conn, const Packet *p) {
     return hub_submit_password_job(hub, conn, p, HUB_JOB_HASH_PASSWORD, 0);
 }
 
-// The code is spent before the new password is hashed: it works once.
-// Wrong codes count as failed sign-ins, so the usual lockout applies.
 static ErrCode hub_start_reset(Hub *hub, HubConn *conn, const Packet *p) {
     int32_t index = hub_find_user_by_name(hub, p->data.auth.name);
     if (index < 0 || hub->users[index].is_deactivated) {
-        return ERR_AUTH_FAILED;  // A deleted account can never be brought back.
+        return ERR_AUTH_FAILED;
     }
     uint64_t user_id = hub->users[index].id;
     if (link_now_ms() < hub->users[index].locked_until_ms) {
@@ -460,7 +396,7 @@ ErrCode hub_handle_auth(Hub *hub, HubConn *conn, const Packet *p) {
     bool is_password = p->data.auth.method == PROTO_AUTH_LOGIN || p->data.auth.method == PROTO_AUTH_REGISTER ||
                        p->data.auth.method == PROTO_AUTH_RESET;
     if (is_password && hub_sso_is_enabled(hub) && hub->config.sso.disable_passwords) {
-        hub_refuse(hub, conn, ERR_FORBIDDEN);  // Part 21: SSO-only workspace.
+        hub_refuse(hub, conn, ERR_FORBIDDEN);
         return ERR_OK;
     }
     switch (p->data.auth.method) {
@@ -483,15 +419,9 @@ ErrCode hub_handle_auth(Hub *hub, HubConn *conn, const Packet *p) {
     if (err != ERR_OK) {
         hub_refuse(hub, conn, err);
     }
-    return ERR_OK;  // Refusals close the connection themselves.
+    return ERR_OK;
 }
 
-// ===========================================================================
-// Worker results
-// ===========================================================================
-
-// The user row and the invite use commit together: a full invite or a
-// failed insert leaves neither behind.
 static ErrCode hub_insert_account_row(Hub *hub, const HubJob *job, StrSlice name, const uint8_t *unusable,
                                       int64_t now, uint64_t *out_id, HubGuestGrant *out_grant) {
     ErrCode err = sdb_begin(hub->db);
@@ -504,7 +434,7 @@ static ErrCode hub_insert_account_row(Hub *hub, const HubJob *job, StrSlice name
         err = sdb_redeem_invite(hub->db, job->invite_hash, *out_id, now, &is_redeemed);
         err = (err == ERR_OK && !is_redeemed) ? ERR_INVALID_INVITE : err;
         if (err == ERR_OK) {
-            err = hub_guest_apply_invite(hub, job->invite_hash, *out_id, now, out_grant);  // Part 16.
+            err = hub_guest_apply_invite(hub, job->invite_hash, *out_id, now, out_grant);
         }
     }
     if (err == ERR_OK) {
@@ -520,12 +450,10 @@ static ErrCode hub_insert_account_row(Hub *hub, const HubJob *job, StrSlice name
     return ERR_OK;
 }
 
-// Creates the account (its token_hash column is random: unusable) and
-// joins it to #general, or (Part 16) to the channels its guest invite grants.
 static ErrCode hub_create_account(Hub *hub, const HubJob *job, int32_t *out_index) {
     StrSlice name = str_from_cstr(job->user_name);
     if (hub_find_user_by_name(hub, name) >= 0) {
-        return ERR_NAME_TAKEN;  // Registered by someone else while hashing.
+        return ERR_NAME_TAKEN;
     }
     uint8_t unusable[SDB_TOKEN_HASH_BYTES];
     crypto_random_bytes(unusable, sizeof(unusable));
@@ -544,7 +472,7 @@ static ErrCode hub_create_account(Hub *hub, const HubJob *job, int32_t *out_inde
     hub->users[*out_index].profile.revision = 1;
     hub->users[*out_index].global_id = hub_global_user_id(hub->identity.public_key, id);
     if (grant.kind == PROTO_GUEST_NONE) {
-        hub_note_new_account(hub, *out_index);  // Part 21: a new hub's first account owns it.
+        hub_note_new_account(hub, *out_index);
     }
     if (grant.kind != PROTO_GUEST_NONE) {
         hub_guest_join_granted(hub, *out_index, &grant);
@@ -568,7 +496,7 @@ static ErrCode hub_finish_register(Hub *hub, const HubJob *job, int32_t *out_ind
     }
     int32_t index = hub_find_user_by_id(hub, job->user_id);
     if (index < 0 || hub->users[index].has_password) {
-        return ERR_NAME_TAKEN;  // Claimed by another connection meanwhile.
+        return ERR_NAME_TAKEN;
     }
     ErrCode err = sdb_set_password_hash(hub->db, job->user_id, job->hash);
     if (err == ERR_OK) {
@@ -597,8 +525,6 @@ void hub_note_failed_login(Hub *hub, uint64_t user_id) {
     user->locked_until_ms = link_now_ms() + lock_ms;
 }
 
-// Every connection of the user except `keep` (the one that reset): their
-// sessions are gone, so their reconnects will be refused.
 void hub_close_user_conns(Hub *hub, int32_t index, const HubConn *keep) {
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         HubConn *other = hub->conns[i];
@@ -608,8 +534,6 @@ void hub_close_user_conns(Hub *hub, int32_t index, const HubConn *keep) {
     }
 }
 
-// The new password replaces the old one and signs out every device: if
-// someone else had the account, the reset locks them out.
 static ErrCode hub_finish_reset(Hub *hub, const HubJob *job, const HubConn *conn, int32_t *out_index) {
     if (job->err != ERR_OK) {
         return job->err;
@@ -635,10 +559,10 @@ static ErrCode hub_finish_reset(Hub *hub, const HubJob *job, const HubConn *conn
 void hub_auth_on_result(Hub *hub, HubJob *job) {
     HubConn *conn = hub_find_conn_by_serial(hub, job->conn_serial);
     if (job->type == HUB_JOB_VERIFY_PASSWORD && job->err != ERR_OK) {
-        hub_note_failed_login(hub, job->user_id);  // Even if the conn left.
+        hub_note_failed_login(hub, job->user_id);
     }
     if (conn == NULL || conn->should_close) {
-        return;  // Gone meanwhile; an account it registered still exists.
+        return;
     }
     conn->is_auth_pending = false;
     int32_t index = -1;
@@ -658,7 +582,7 @@ void hub_auth_on_result(Hub *hub, HubJob *job) {
     case HUB_JOB_NORMALIZE_AVATAR:
     case HUB_JOB_CHANGE_PASSWORD:
     case HUB_JOB_VERIFY_FOR_ACTION:
-        err = ERR_INVALID_ARG;  // Routed to hub_profile.c / hub_account.c, never here.
+        err = ERR_INVALID_ARG;
         break;
     }
     if (err != ERR_OK) {
@@ -666,17 +590,11 @@ void hub_auth_on_result(Hub *hub, HubJob *job) {
         return;
     }
     if (hub_totp_challenge_if_enabled(hub, conn, index)) {
-        return;  // Parked until the 2FA code arrives (Part 15).
+        return;
     }
     hub_accept_with_password(hub, conn, index);
 }
 
-// ===========================================================================
-// SIGN_OUT
-// ===========================================================================
-
-// Revokes the session and closes every connection that used it (the chat
-// link and any data links of that device).
 ErrCode hub_handle_sign_out(Hub *hub, HubConn *conn) {
     uint64_t session_id = conn->session_id;
     ErrCode err = sdb_delete_session(hub->db, session_id);
@@ -690,10 +608,6 @@ ErrCode hub_handle_sign_out(Hub *hub, HubConn *conn) {
     }
     return ERR_OK;
 }
-
-// ===========================================================================
-// Reset codes (operator, offline: clack_server --reset-code NAME)
-// ===========================================================================
 
 ErrCode hub_issue_reset_code(const char *db_path, StrSlice user_name, char out_code[RESET_CODE_CHARS + 1]) {
     if (db_path == NULL || out_code == NULL || !proto_user_name_is_valid(user_name)) {

@@ -1,4 +1,3 @@
-// Part 22: message catalogs are files on disk, so they are hostile input.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,7 +22,7 @@ static void test_parse_and_lookup(void) {
     CHECK(strcmp(i18n_catalog_name(cat), "Portugu\xc3\xaas") == 0);
     CHECK(!i18n_catalog_is_rtl(cat));
 
-    i18n_set_active(cat);  // Takes ownership.
+    i18n_set_active(cat);
     CHECK(strcmp(i18n_tr("Cancel"), "Cancelar") == 0);
     CHECK(strcmp(i18n_tr("Untranslated"), "Untranslated") == 0);
     CHECK(strcmp(i18n_active_language(), "pt-BR") == 0);
@@ -48,15 +47,12 @@ static void expect_refused(const char *json) {
 }
 
 static void test_hostile_catalogs_refused(void) {
-    // A translation that changes printf conversions would reach snprintf.
     expect_refused("{\"_meta\":{\"language\":\"de\"},\"messages\":{\"%u members\":\"%s Mitglieder\"}}");
     expect_refused("{\"_meta\":{\"language\":\"de\"},\"messages\":{\"Save\":\"%n\"}}");
     expect_refused("{\"_meta\":{\"language\":\"de\"},\"messages\":{\"%s and %u\":\"%u und %s\"}}");
-    // Language tags become file names.
     expect_refused("{\"_meta\":{\"language\":\"../etc\"},\"messages\":{}}");
     expect_refused("{\"_meta\":{\"language\":\"EN\"},\"messages\":{}}");
     expect_refused("{\"_meta\":{\"language\":\"de\",\"direction\":\"up\"},\"messages\":{}}");
-    // Control characters, non-strings, duplicates, missing sections.
     expect_refused("{\"_meta\":{\"language\":\"de\"},\"messages\":{\"Save\":\"Spei\\u0007chern\"}}");
     expect_refused("{\"_meta\":{\"language\":\"de\"},\"messages\":{\"Save\":1}}");
     expect_refused("{\"_meta\":{\"language\":\"de\"},\"messages\":{\"Save\":\"a\",\"Save\":\"b\"}}");
@@ -100,7 +96,6 @@ static I18nCatalog *load_locale(const char *tag) {
     return cat;
 }
 
-// Every shipped catalog parses, and covers exactly en.json's msgids.
 static void test_shipped_locales(void) {
     static const char *const TAGS[] = {"pt-BR", "es", "de", "ar"};
     I18nCatalog *en = load_locale("en");

@@ -1,6 +1,3 @@
-// Part 14B unit tests: natural-time /remind parser, encrypted personal sync,
-// snippet metadata & formatting helpers, and translation client validation.
-
 #include "platform/plat_net.h"
 #include <netinet/in.h>
 #include <stdio.h>
@@ -25,7 +22,6 @@ static void test_remind_command_detection(void) {
 }
 
 static void test_remind_relative_and_tomorrow(void) {
-    // 2026-12-09 12:00:00 UTC in ms.
     const int64_t now_ms = 1796817600000ll;
     ReminderParsed p = {0};
 
@@ -45,7 +41,6 @@ static void test_remind_relative_and_tomorrow(void) {
     CHECK(p.fire_at_ms == reminder_tomorrow_9am_ms(now_ms));
     CHECK(p.fire_at_ms > now_ms);
     CHECK(str_equals(p.text, str_from_cstr("standup")));
-    // Missing "me" is rejected consistently.
     CHECK(!reminder_parse_command(str_from_cstr("/remind tomorrow at 9am standup"), now_ms, &p));
 }
 
@@ -69,7 +64,6 @@ static void test_remind_rejects_overflow_and_invalid(void) {
     const int64_t now_ms = 1796817600000ll;
     ReminderParsed p = {0};
 
-    // Missing text / invalid time specs.
     CHECK(!reminder_parse_command(str_from_cstr("/remind me in 20m"), now_ms, &p));
     CHECK(!reminder_parse_command(str_from_cstr("/remind me in 0m nope"), now_ms, &p));
     CHECK(!reminder_parse_command(str_from_cstr("/remind me in -5m past"), now_ms, &p));
@@ -78,14 +72,12 @@ static void test_remind_rejects_overflow_and_invalid(void) {
     CHECK(!reminder_parse_command(str_from_cstr("/remind me 2020-01-01 10:00 past date"), now_ms, &p));
     CHECK(!reminder_parse_command(str_from_cstr("/remind me 2027-13-40 99:99 bad cal"), now_ms, &p));
 
-    // Oversized reminder body (> REMINDER_MAX_TEXT_BYTES).
     char big[REMINDER_MAX_TEXT_BYTES + 64u];
     memset(big, 'a', sizeof(big));
     memcpy(big, "/remind me in 10m ", 18);
     big[sizeof(big) - 1u] = '\0';
     CHECK(!reminder_parse_command(str_from_cstr(big), now_ms, &p));
 
-    // Invalid UTF-8 rejected.
     const char bad_utf8[] = "/remind me in 10m \xFF\xFE bad";
     CHECK(!reminder_parse_command(str_make(bad_utf8, sizeof(bad_utf8) - 1u), now_ms, &p));
 }
@@ -137,7 +129,6 @@ static void test_personal_sync_and_aead_roundtrip(void) {
                              sealed, sizeof(sealed), &sealed_len) == ERR_OK);
     CHECK(sealed_len == plain_len + E2EE_PERSONAL_OVERHEAD);
 
-    // Wrong version or wrong user fails AEAD authentication.
     uint8_t opened[4096];
     size_t opened_len = 0;
     CHECK(e2ee_personal_open(&id, 42u, 4u, bytes_make(sealed, sealed_len),
@@ -145,13 +136,11 @@ static void test_personal_sync_and_aead_roundtrip(void) {
     CHECK(e2ee_personal_open(&id, 99u, 3u, bytes_make(sealed, sealed_len),
                              opened, sizeof(opened), &opened_len) == ERR_CRYPTO);
 
-    // Bit flip rejected.
     sealed[sealed_len - 1u] ^= 0x01u;
     CHECK(e2ee_personal_open(&id, 42u, 3u, bytes_make(sealed, sealed_len),
                              opened, sizeof(opened), &opened_len) == ERR_CRYPTO);
     sealed[sealed_len - 1u] ^= 0x01u;
 
-    // Valid open + decode.
     CHECK(e2ee_personal_open(&id, 42u, 3u, bytes_make(sealed, sealed_len),
                              opened, sizeof(opened), &opened_len) == ERR_OK);
     BookmarkTable bm_out = {0};
@@ -203,10 +192,8 @@ static void test_translate_validation(void) {
     sa4.sin_port = htons(5000);
     CHECK(inet_pton(AF_INET, "127.0.0.1", &sa4.sin_addr) == 1);
     CHECK(translate_sockaddr_is_allowed((const struct sockaddr *)&sa4));
-    // AWS/cloud metadata link-local MUST be blocked.
     CHECK(inet_pton(AF_INET, "169.254.169.254", &sa4.sin_addr) == 1);
     CHECK(!translate_sockaddr_is_allowed((const struct sockaddr *)&sa4));
-    // Multicast & 0.0.0.0 MUST be blocked.
     CHECK(inet_pton(AF_INET, "0.0.0.0", &sa4.sin_addr) == 1);
     CHECK(!translate_sockaddr_is_allowed((const struct sockaddr *)&sa4));
     CHECK(inet_pton(AF_INET, "224.0.0.1", &sa4.sin_addr) == 1);

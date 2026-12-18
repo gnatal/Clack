@@ -9,8 +9,6 @@
 #include "platform/plat_fs.h"
 #include "server_db_internal.h"
 
-// Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes;
-// never edit an already-shipped step.
 #define SDB_SCHEMA_VERSION 16
 
 static const char *const SDB_SCHEMA_V1 =
@@ -42,9 +40,6 @@ static const char *const SDB_SCHEMA_V1 =
     "CREATE INDEX messages_by_channel ON messages(channel_id, id);"
     "PRAGMA user_version = 1;";
 
-// Part 3: attachments. A message may reference one blob; `blobs` lists what
-// the blob store holds and `blob_owners` who has proven possession of each
-// one by uploading it (only owners may post a blob to a channel).
 static const char *const SDB_SCHEMA_V2 =
     "ALTER TABLE messages ADD COLUMN att_sha BLOB;"
     "ALTER TABLE messages ADD COLUMN att_size INTEGER;"
@@ -66,10 +61,6 @@ static const char *const SDB_SCHEMA_V2 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 2;";
 
-// Part 4: custom emotes and reactions. A reaction row is the latest state of
-// one (message, user, name) triple; `seq` is a hub-wide counter bumped on
-// every change, which lets a client catch up with "changes after seq N".
-// Rows are never deleted (is_active = 0), so removals sync the same way.
 static const char *const SDB_SCHEMA_V3 =
     "CREATE TABLE emotes ("
     "  id            INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -92,16 +83,6 @@ static const char *const SDB_SCHEMA_V3 =
     "CREATE INDEX reactions_by_channel_seq ON reactions(channel_id, seq);"
     "PRAGMA user_version = 3;";
 
-// Part 5: accounts and profiles.
-//   * users.password_hash: Argon2id string; NULL for accounts created before
-//     passwords existed (claimed with their old token, see hub_auth.c).
-//     users.token_hash stays for those claims; new accounts get a random,
-//     unusable value there.
-//   * Profile text and the two avatar renditions, with a revision counter
-//     bumped on every change (clients ignore stale updates).
-//   * sessions: one row per signed-in device. The token's secret is stored
-//     hashed; deleting the row revokes the token.
-//   * hub_meta: the hub's identity key pair and token-signing key.
 static const char *const SDB_SCHEMA_V4 =
     "ALTER TABLE users ADD COLUMN password_hash TEXT;"
     "ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT '';"
@@ -126,11 +107,6 @@ static const char *const SDB_SCHEMA_V4 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 4;";
 
-// Direct messages (protocol v6): a DM is a channel naming its two users,
-// lower id first (equal for notes to self). The unique index makes "the DM
-// between A and B" a single row however many times it is opened. Its name
-// ("@dm-<lo>-<hi>") only satisfies the NOT NULL UNIQUE column: it is never
-// shown and can never collide with a #channel name ('@' is not allowed there).
 static const char *const SDB_SCHEMA_V5 =
     "ALTER TABLE channels ADD COLUMN dm_user_lo INTEGER REFERENCES users(id);"
     "ALTER TABLE channels ADD COLUMN dm_user_hi INTEGER REFERENCES users(id);"
@@ -138,9 +114,6 @@ static const char *const SDB_SCHEMA_V5 =
     "  WHERE dm_user_lo IS NOT NULL;"
     "PRAGMA user_version = 5;";
 
-// Password resets (v6): at most one live code per account, issued by the
-// operator (clack_server --reset-code). Only its hash is kept; a code is
-// deleted when used, when it expires, or when a newer one replaces it.
 static const char *const SDB_SCHEMA_V6 =
     "CREATE TABLE password_resets ("
     "  user_id       INTEGER PRIMARY KEY REFERENCES users(id),"
@@ -150,9 +123,6 @@ static const char *const SDB_SCHEMA_V6 =
     ");"
     "PRAGMA user_version = 6;";
 
-// Part 8: message storage moves to append-only mmap segment logs. Keep a tiny
-// channel_blobs table for attachment visibility/GC and drop reactions' FK onto
-// SQLite messages(id) so reactions work against segment-stored messages.
 static const char *const SDB_SCHEMA_V7 =
     "CREATE TABLE channel_blobs ("
     "  channel_id    INTEGER NOT NULL REFERENCES channels(id),"
@@ -178,17 +148,12 @@ static const char *const SDB_SCHEMA_V7 =
     "CREATE INDEX reactions_by_channel_seq ON reactions(channel_id, seq);"
     "PRAGMA user_version = 7;";
 
-// Part 9: E2EE public key directory (signed Ed25519 + X25519 bundles per user).
 static const char *const SDB_SCHEMA_V8 =
     "ALTER TABLE users ADD COLUMN e2ee_ed25519_pk BLOB;"
     "ALTER TABLE users ADD COLUMN e2ee_x25519_pk BLOB;"
     "ALTER TABLE users ADD COLUMN e2ee_bundle_sig BLOB;"
     "PRAGMA user_version = 8;";
 
-// Part 10: Sender Key distribution mailbox. Each row is one opaque,
-// pairwise-sealed Sender Key addressed to one recipient; the hub never sees
-// a chain key. Rows outlive a recipient's absence so an offline member can
-// still decrypt the history of every epoch it was a member for.
 static const char *const SDB_SCHEMA_V9 =
     "CREATE TABLE sender_key_dist ("
     "  id            INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -203,9 +168,6 @@ static const char *const SDB_SCHEMA_V9 =
     "CREATE INDEX sender_key_dist_by_recipient ON sender_key_dist(recipient_id, id);"
     "PRAGMA user_version = 9;";
 
-// Part 12 (protocol v11): minimal zero-knowledge metadata for threads, edits,
-// and deletion tombstones. Stores only numeric IDs, counts, timestamps, and
-// flags — never plaintext.
 static const char *const SDB_SCHEMA_V10 =
     "CREATE TABLE message_meta ("
     "  message_id           INTEGER PRIMARY KEY,"
@@ -224,9 +186,6 @@ static const char *const SDB_SCHEMA_V10 =
     "CREATE INDEX message_meta_by_target ON message_meta(target_message_id);"
     "PRAGMA user_version = 10;";
 
-// Part 13 (protocol v12): workspace invite codes. Only a domain-separated
-// BLAKE2b hash of each code is stored (like reset codes): a leaked database
-// yields no usable invites. creator_id 0 = the operator (CLI).
 static const char *const SDB_SCHEMA_V11 =
     "CREATE TABLE invites ("
     "  id            INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -246,9 +205,6 @@ static const char *const SDB_SCHEMA_V11 =
     ");"
     "PRAGMA user_version = 11;";
 
-// Part 14A (protocol v13): channel pins (capped per channel by the hub) and
-// per-(user, channel) read cursors. Ids only: message bodies stay ciphertext
-// in the segment log. Typing indicators are ephemeral and never stored.
 static const char *const SDB_SCHEMA_V12 =
     "CREATE TABLE pins ("
     "  channel_id   INTEGER NOT NULL,"
@@ -267,8 +223,6 @@ static const char *const SDB_SCHEMA_V12 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 12;";
 
-// Part 14B (protocol v13): scheduled E2EE message queue and per-user
-// encrypted personal bookmark/reminder sync blob.
 static const char *const SDB_SCHEMA_V13 =
     "CREATE TABLE scheduled_messages ("
     "  id                   INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -293,12 +247,6 @@ static const char *const SDB_SCHEMA_V13 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 13;";
 
-// Part 15 (protocol v14): rich profile extras (stored in their validated wire
-// form and re-checked on load), account deletion (the row and its name stay
-// so ids and history remain consistent), user groups (members as big-endian
-// u64 ids, at most 256), TOTP 2FA (recovery codes hashed, the last accepted
-// step and the failure window persisted so a restart forgives nothing) and
-// the opaque recovery-key identity backup.
 static const char *const SDB_SCHEMA_V14 =
     "ALTER TABLE users ADD COLUMN profile_extras BLOB;"
     "ALTER TABLE users ADD COLUMN deactivated_at_ms INTEGER;"
@@ -329,12 +277,6 @@ static const char *const SDB_SCHEMA_V14 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 14;";
 
-// Part 16 (protocol v15): channel kind (0 named, 1 DM, 2 group DM),
-// visibility (existing channels were invite-only, so they become private;
-// the server's own #general becomes public), topic, description, archive
-// and delete marks (a deleted row keeps its id; its name is freed), the
-// member epoch (bumped on every departure), guest accounts and guest
-// invites, the per-channel E2EE document log and the sealed sidebar layout.
 static const char *const SDB_SCHEMA_V15 =
     "ALTER TABLE channels ADD COLUMN kind INTEGER NOT NULL DEFAULT 0;"
     "UPDATE channels SET kind = 1 WHERE dm_user_lo IS NOT NULL;"
@@ -381,14 +323,6 @@ static const char *const SDB_SCHEMA_V15 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 15;";
 
-// Part 21 (protocol v19): roles (0 member, 1 admin, 2 owner; guests keep
-// guest_kind), admin bans (reversible, unlike the owner's own deletion),
-// per-user quota overrides (0 = the hub default), the identity provider
-// subject an SSO account signs in as, channel posting policy and managers,
-// the append-only hash-chained audit log (triggers refuse UPDATE and DELETE),
-// reported messages (the decrypted copy stays sealed to the admins' keys),
-// retention rules (channel 0 = the workspace default) and information
-// barriers between two user groups (lower group id first).
 static const char *const SDB_SCHEMA_V16 =
     "ALTER TABLE users ADD COLUMN role INTEGER NOT NULL DEFAULT 0;"
     "ALTER TABLE users ADD COLUMN banned_at_ms INTEGER;"
@@ -447,7 +381,6 @@ static const char *const SDB_SCHEMA_V16 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 16;";
 
-
 static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_LOAD_USERS] =
         "SELECT id, name, token_hash, password_hash IS NOT NULL, display_name, status, bio, profile_rev,"
@@ -480,9 +413,6 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_BLOB_OWNED] =
         "SELECT b.size FROM blob_owners o JOIN blobs b ON b.sha = o.sha "
         "WHERE o.sha = ?1 AND o.user_id = ?2;",
-    // Visible = you uploaded it, it is attached to a message in a channel
-    // you belong to, or it is a custom emote (emotes are hub-wide, like the
-    // user directory). Anything else gets the same "no such blob" answer.
     [SDB_STMT_BLOB_VISIBLE] =
         "SELECT 1 FROM blob_owners WHERE sha = ?1 AND user_id = ?2 "
         "UNION ALL "
@@ -509,7 +439,6 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_REACTIONS_AFTER] =
         "SELECT seq, message_id, user_id, name, is_active FROM reactions "
         "WHERE channel_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3;",
-    // --- Part 5: accounts and profiles ---
     [SDB_STMT_META_GET] = "SELECT value FROM hub_meta WHERE key = ?1;",
     [SDB_STMT_META_SET] = "INSERT OR REPLACE INTO hub_meta (key, value) VALUES (?1, ?2);",
     [SDB_STMT_PASSWORD_HASH] = "SELECT password_hash FROM users WHERE id = ?1;",
@@ -532,7 +461,6 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_FIND_RESET] = "SELECT code_hash, expires_at_ms FROM password_resets WHERE user_id = ?1;",
     [SDB_STMT_DELETE_RESET] = "DELETE FROM password_resets WHERE user_id = ?1;",
     [SDB_STMT_PRUNE_EXPIRED] = "DELETE FROM sessions WHERE expires_at_ms <= ?1;",
-    // Keeps a user's newest ?2 sessions (oldest devices are signed out).
     [SDB_STMT_PRUNE_USER_SESSIONS] =
         "DELETE FROM sessions WHERE user_id = ?1 AND id NOT IN "
         "(SELECT id FROM sessions WHERE user_id = ?1 ORDER BY id DESC LIMIT ?2);",
@@ -551,15 +479,11 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_SET_USER_E2EE_KEY] =
         "UPDATE users SET e2ee_ed25519_pk = ?2, e2ee_x25519_pk = ?3, e2ee_bundle_sig = ?4 "
         "WHERE id = ?1;",
-    // --- Part 10 ---
     [SDB_STMT_DELETE_MEMBER] = "DELETE FROM channel_members WHERE channel_id = ?1 AND user_id = ?2;",
-    // A re-sent epoch replaces the old row (and gets a new id, so it is
-    // delivered again on the next bootstrap).
     [SDB_STMT_PUT_SENDER_KEY] =
         "INSERT OR REPLACE INTO sender_key_dist"
         " (channel_id, sender_id, recipient_id, epoch, ciphertext, created_at_ms)"
         " VALUES (?1, ?2, ?3, ?4, ?5, ?6);",
-    // Keeps only the newest ?4 epochs per (channel, sender, recipient).
     [SDB_STMT_PRUNE_SENDER_KEYS] =
         "DELETE FROM sender_key_dist WHERE channel_id = ?1 AND sender_id = ?2 AND recipient_id = ?3"
         " AND id NOT IN (SELECT id FROM sender_key_dist WHERE channel_id = ?1 AND sender_id = ?2"
@@ -569,7 +493,6 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
         " WHERE recipient_id = ?1 AND id > ?2 ORDER BY id LIMIT 1;",
     [SDB_STMT_DELETE_MEMBER_SENDER_KEYS] =
         "DELETE FROM sender_key_dist WHERE channel_id = ?1 AND (sender_id = ?2 OR recipient_id = ?2);",
-    // --- Part 12 (protocol v11) ---
     [SDB_STMT_INSERT_MSG_META] =
         "INSERT OR REPLACE INTO message_meta"
         " (message_id, channel_id, author_id, msg_kind, parent_id, target_message_id,"
@@ -597,15 +520,12 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
         "    SELECT 1 FROM message_meta t WHERE t.message_id = m.target_message_id AND t.deleted = 1"
         "  ))"
         ") LIMIT 1;",
-    // --- Part 13 (protocol v12): invites ---
     [SDB_STMT_INSERT_INVITE] =
         "INSERT INTO invites (code_hash, creator_id, created_at_ms, expires_at_ms, max_uses)"
         " VALUES (?1, ?2, ?3, ?4, ?5);",
     [SDB_STMT_FIND_INVITE] =
         "SELECT id, code_hash, creator_id, created_at_ms, expires_at_ms, max_uses, uses_count, revoked"
         " FROM invites WHERE code_hash = ?1;",
-    // One statement: SQLite applies it atomically, so two registrations can
-    // never both take the last use of an invite.
     [SDB_STMT_REDEEM_INVITE] =
         "UPDATE invites SET uses_count = uses_count + 1"
         " WHERE code_hash = ?1 AND revoked = 0 AND (expires_at_ms = 0 OR expires_at_ms > ?2)"
@@ -636,7 +556,6 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
         "SELECT user_id, last_read_id, read_at_ms, shared FROM read_cursors WHERE channel_id = ?1"
         " AND user_id > ?2 AND (user_id = ?3 OR shared = 1) ORDER BY user_id LIMIT ?4;",
     [SDB_STMT_DELETE_MEMBER_CURSOR] = "DELETE FROM read_cursors WHERE channel_id = ?1 AND user_id = ?2;",
-    // --- Part 14B (protocol v13): scheduled messages & user bookmarks ---
     [SDB_STMT_COUNT_USER_SCHEDULED] = "SELECT COUNT(*) FROM scheduled_messages WHERE user_id = ?1;",
     [SDB_STMT_INSERT_SCHEDULED] =
         "INSERT INTO scheduled_messages"
@@ -663,7 +582,6 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
         " VALUES (?1, ?2, ?3, ?4)"
         " ON CONFLICT (user_id) DO UPDATE SET"
         " version = excluded.version, updated_at_ms = excluded.updated_at_ms, blob = excluded.blob;",
-    // Part 15 (protocol v14).
     [SDB_STMT_SET_PROFILE_EXTRAS] = "UPDATE users SET profile_extras = ?2, profile_rev = ?3 WHERE id = ?1;",
     [SDB_STMT_DEACTIVATE_USER] =
         "UPDATE users SET password_hash = NULL, token_hash = ?2, display_name = '', status = '', bio = '',"
@@ -699,7 +617,6 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_SET_KEY_BACKUP] =
         "INSERT INTO key_backups (user_id, updated_at_ms, blob) VALUES (?1, ?2, ?3)"
         " ON CONFLICT (user_id) DO UPDATE SET updated_at_ms = excluded.updated_at_ms, blob = excluded.blob;",
-    // --- Part 16 (protocol v15) ---
     [SDB_STMT_INSERT_GROUP_DM] =
         "INSERT INTO channels (name, created_by, created_at_ms, kind, visibility) VALUES (?1, ?2, ?3, 2, 1);",
     [SDB_STMT_SET_CHANNEL_NAME] = "UPDATE channels SET name = ?2 WHERE id = ?1;",
@@ -735,7 +652,6 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
         "INSERT OR REPLACE INTO user_sidebar (user_id, version, updated_at_ms, blob) VALUES (?1, ?2, ?3, ?4);",
     [SDB_STMT_DELETE_USER_SIDEBAR] = "DELETE FROM user_sidebar WHERE user_id = ?1;",
     [SDB_STMT_SET_USER_GUEST] = "UPDATE users SET guest_kind = ?2 WHERE id = ?1;",
-    // A remote (federated) person: no password, so no way to sign in as them.
     [SDB_STMT_INSERT_REMOTE_USER] =
         "INSERT INTO users (name, token_hash, created_at_ms, password_hash, remote_global_id)"
         " VALUES (?1, ?2, ?3, NULL, ?4);",
@@ -744,13 +660,7 @@ static const char *const SDB_SQL[SDB_STMT_COUNT] = {
     [SDB_STMT_DELETE_KEY_BACKUP] = "DELETE FROM key_backups WHERE user_id = ?1;",
 };
 
-
-// ===========================================================================
-// Open / migrate
-// ===========================================================================
-
 ErrCode sdb_exec(ServerDb *db, const char *sql) {
-    // Only ever called with the compile-time constant strings in this file.
     char *message = NULL;
     if (sqlite3_exec(db->handle, sql, NULL, NULL, &message) != SQLITE_OK) {
         LOG_ERROR("sqlite exec failed: %s", message != NULL ? message : "?");
@@ -760,7 +670,6 @@ ErrCode sdb_exec(ServerDb *db, const char *sql) {
     return ERR_OK;
 }
 
-// One transaction per step so a crash cannot leave a half-migrated schema.
 static ErrCode sdb_migrate_step(ServerDb *db, const char *sql) {
     ErrCode err = sdb_exec(db, "BEGIN;");
     if (err != ERR_OK) {
@@ -848,7 +757,7 @@ static ErrCode sdb_prepare_all(ServerDb *db) {
             return ERR_DB;
         }
     }
-    return sdb_v16_prepare(db);  // Part 21 statements (server_db_v16.c).
+    return sdb_v16_prepare(db);
 }
 
 ErrCode sdb_open(const char *path, ServerDb **out_db) {
@@ -862,7 +771,6 @@ ErrCode sdb_open(const char *path, ServerDb **out_db) {
     ErrCode err = ERR_DB;
     int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX;
     if (sqlite3_open_v2(path, &db->handle, flags, NULL) == SQLITE_OK) {
-        // The file holds token hashes: keep it private to the server's user.
         if (path[0] != ':') {
             plat_chmod_private_file(path);
         }
@@ -871,8 +779,6 @@ ErrCode sdb_open(const char *path, ServerDb **out_db) {
         LOG_ERROR("could not open server database: %s", sqlite3_errmsg(db->handle));
     }
     if (err == ERR_OK) {
-        // busy_timeout: `clack_server --reset-code` may write while the hub
-        // runs; either side waits briefly for the other's (tiny) write.
         err = sdb_exec(db, "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 1000;");
     }
     if (err == ERR_OK) {
@@ -895,17 +801,13 @@ void sdb_close(ServerDb **db) {
     }
     ServerDb *ctx = *db;
     for (size_t i = 0; i < SDB_STMT_COUNT; i++) {
-        sqlite3_finalize(ctx->stmts[i]);  // NULL-safe.
+        sqlite3_finalize(ctx->stmts[i]);
     }
     sdb_v16_finalize(ctx);
     sqlite3_close(ctx->handle);
     free(ctx);
     *db = NULL;
 }
-
-// ===========================================================================
-// Helpers
-// ===========================================================================
 
 sqlite3_stmt *sdb_stmt(ServerDb *db, SdbStmt which) {
     sqlite3_stmt *stmt = db->stmts[which];
@@ -936,7 +838,6 @@ bool sdb_text_fits(StrSlice s) {
     return s.len <= (size_t)INT32_MAX;
 }
 
-// Runs a write statement whose parameters are already bound.
 ErrCode sdb_step_write(ServerDb *db, sqlite3_stmt *stmt, int bind_rc, uint64_t *out_id) {
     int rc = (bind_rc == SQLITE_OK) ? sqlite3_step(stmt) : bind_rc;
     sqlite3_reset(stmt);
@@ -949,10 +850,6 @@ ErrCode sdb_step_write(ServerDb *db, sqlite3_stmt *stmt, int bind_rc, uint64_t *
     }
     return ERR_OK;
 }
-
-// ===========================================================================
-// Loads (startup only)
-// ===========================================================================
 
 ErrCode sdb_load_users(ServerDb *db, SdbUserVisitor visit, void *userdata) {
     if (db == NULL || visit == NULL) {
@@ -968,7 +865,7 @@ ErrCode sdb_load_users(ServerDb *db, SdbUserVisitor visit, void *userdata) {
         }
         SdbUser user = {.id = sdb_column_id(stmt, 0), .name = sdb_column_text(stmt, 1),
                         .token_hash = hash};
-        sdb_read_user_profile(stmt, &user);  // Columns 3..11 (server_db_account.c).
+        sdb_read_user_profile(stmt, &user);
         visit(&user, userdata);
     }
     sqlite3_reset(stmt);
@@ -985,7 +882,7 @@ ErrCode sdb_load_channels(ServerDb *db, SdbChannelVisitor visit, void *userdata)
         SdbChannel channel = {.id = sdb_column_id(stmt, 0), .name = sdb_column_text(stmt, 1),
                               .dm_user_ids = {sdb_column_id(stmt, 2), sdb_column_id(stmt, 3)},
                               .creator_id = sdb_column_id(stmt, 4)};
-        sdb_read_channel_v15(stmt, &channel);  // Columns 5..12.
+        sdb_read_channel_v15(stmt, &channel);
         visit(&channel, userdata);
     }
     sqlite3_reset(stmt);
@@ -1004,10 +901,6 @@ ErrCode sdb_load_members(ServerDb *db, SdbMemberVisitor visit, void *userdata) {
     sqlite3_reset(stmt);
     return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
 }
-
-// ===========================================================================
-// Writes
-// ===========================================================================
 
 ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SDB_TOKEN_HASH_BYTES],
                         const char *password_hash, int64_t now_ms, uint64_t *out_id) {
@@ -1073,7 +966,6 @@ static ErrCode sdb_insert_dm_row(ServerDb *db, uint64_t lo, uint64_t hi, uint64_
     return sdb_step_write(db, stmt, rc, out_id);
 }
 
-// One transaction: a DM never exists without both of its members.
 ErrCode sdb_insert_dm_channel(ServerDb *db, uint64_t lo, uint64_t hi, uint64_t creator_id, int64_t now_ms,
                               uint64_t *out_id) {
     if (db == NULL || out_id == NULL || lo == 0 || lo > hi || !sdb_id_fits(hi) || !sdb_id_fits(creator_id)) {
@@ -1148,7 +1040,6 @@ ErrCode sdb_record_blob(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES],
     return sdb_step_write(db, stmt, sdb_bind_sha_user(stmt, sha256, owner_id), NULL);
 }
 
-// Runs a single-row query bound to (sha, user); *out_found says if a row came back.
 static ErrCode sdb_query_sha_user(ServerDb *db, SdbStmt which, const uint8_t *sha256,
                                   uint64_t user_id, bool *out_found, int64_t *out_value) {
     if (db == NULL || sha256 == NULL || out_found == NULL || !sdb_id_fits(user_id)) {
@@ -1182,18 +1073,11 @@ ErrCode sdb_blob_visible(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES]
     return sdb_query_sha_user(db, SDB_STMT_BLOB_VISIBLE, sha256, user_id, out_visible, NULL);
 }
 
-// ===========================================================================
-// Reads
-// ===========================================================================
-
 static uint64_t sdb_column_u64(sqlite3_stmt *stmt, int column) {
     sqlite3_int64 value = sqlite3_column_int64(stmt, column);
     return (value > 0) ? (uint64_t)value : 0u;
 }
 
-// Reads the 7 attachment columns starting at `first`. Rows from disk are
-// untrusted: anything out of range means "no attachment" (and the row is
-// then skipped by the sync visitor if it has no text either).
 static bool sdb_read_attachment(sqlite3_stmt *stmt, int first, Attachment *out) {
     const void *sha = sqlite3_column_blob(stmt, first);
     if (sha == NULL || sqlite3_column_bytes(stmt, first) != (int)ATTACH_SHA256_BYTES) {
@@ -1254,10 +1138,6 @@ ErrCode sdb_visit_messages_after(ServerDb *db, uint64_t channel_id, uint64_t aft
     sqlite3_reset(stmt);
     return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
 }
-
-// ===========================================================================
-// Emotes and reactions (Part 4)
-// ===========================================================================
 
 ErrCode sdb_load_emotes(ServerDb *db, SdbEmoteVisitor visit, void *userdata) {
     if (db == NULL || visit == NULL) {
@@ -1422,10 +1302,6 @@ ErrCode sdb_visit_reactions_after(ServerDb *db, uint64_t channel_id, uint64_t af
     sqlite3_reset(stmt);
     return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
 }
-
-// ===========================================================================
-// Segment log support (Part 8)
-// ===========================================================================
 
 ErrCode sdb_record_channel_blob(ServerDb *db, uint64_t channel_id,
                                 const uint8_t sha256[ATTACH_SHA256_BYTES]) {

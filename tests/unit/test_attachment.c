@@ -1,5 +1,3 @@
-// Attachment metadata (Part 3): display names can never become paths.
-
 #include <string.h>
 
 #include "core/attachment.h"
@@ -19,7 +17,7 @@ static void test_name_validation(void) {
     CHECK(!name_ok("dir/file"));
     CHECK(!name_ok("dir\\file"));
     CHECK(!name_ok("bell\a.txt"));
-    CHECK(!name_ok("\xC0\xAF"));  // Overlong '/' in UTF-8.
+    CHECK(!name_ok("\xC0\xAF"));
     char long_name[ATTACH_MAX_NAME_BYTES + 2];
     memset(long_name, 'a', sizeof(long_name) - 1);
     long_name[sizeof(long_name) - 1] = '\0';
@@ -35,15 +33,14 @@ static void test_name_from_path_is_sanitised(void) {
     attachment_set_name_from_path(&att, str_from_cstr("C:\\\\Users\\\\me\\\\doc.txt"));
     CHECK(attachment_name_is_valid(attachment_name(&att)));
     attachment_set_name_from_path(&att, str_from_cstr("/tmp/"));
-    CHECK(attachment_name_is_valid(attachment_name(&att)));  // Falls back to "file".
+    CHECK(attachment_name_is_valid(attachment_name(&att)));
     attachment_set_name_from_path(&att, str_from_cstr("/tmp/.."));
     CHECK(attachment_name_is_valid(attachment_name(&att)));
     attachment_set_name_from_path(&att, str_from_cstr("/x/tab\there.txt"));
     CHECK(attachment_name_is_valid(attachment_name(&att)));
-    // Truncation never splits a multi-byte character.
     char path[1 + 2 * 100 + 1] = "/";
     for (size_t i = 0; i < 100; i++) {
-        memcpy(&path[1 + 2 * i], "\xC3\xA9", 2);  // 'é', two bytes each.
+        memcpy(&path[1 + 2 * i], "\xC3\xA9", 2);
     }
     path[sizeof(path) - 1] = '\0';
     attachment_set_name_from_path(&att, str_from_cstr(path));
@@ -67,7 +64,7 @@ static void test_attachment_validity(void) {
     att.width = 0;
     CHECK(!attach_kind_is_valid(4));
     CHECK(!attachment_set_name(&att, str_from_cstr("../x")));
-    CHECK(strcmp(att.name, "a.bin") == 0);  // Unchanged on refusal.
+    CHECK(strcmp(att.name, "a.bin") == 0);
     char hex[ATTACH_HEX_CHARS + 1];
     memset(att.sha256, 0xAB, sizeof(att.sha256));
     attachment_hex(att.sha256, hex);

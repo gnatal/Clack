@@ -3,7 +3,6 @@
 #include "crypto/crypto.h"
 #include "test_util.h"
 
-// Runs the two-step handshake between a client and server session in memory.
 static void handshake(CryptoSession *client, CryptoSession *server) {
     uint8_t client_key[CRYPTO_PUBLIC_KEY_BYTES];
     uint8_t server_key[CRYPTO_PUBLIC_KEY_BYTES];
@@ -72,7 +71,6 @@ static void test_tamper_and_replay_rejected(void) {
     tampered[cipher_len - 1] ^= 0x01;
     CHECK(crypto_session_decrypt(server, bytes_make(tampered, cipher_len), plain, sizeof(plain),
                                  &plain_len) == ERR_CRYPTO);
-    // Too short to even hold the authentication tag.
     CHECK(crypto_session_decrypt(server, bytes_make(cipher, 5), plain, sizeof(plain), &plain_len) ==
           ERR_CRYPTO);
     CHECK(crypto_session_encrypt(client, bytes_make((const uint8_t *)"abc", 3), cipher, 10,
@@ -87,18 +85,15 @@ static void test_misuse_rejected(void) {
     CHECK(crypto_session_create(CRYPTO_ROLE_CLIENT, &session) == ERR_OK);
     uint8_t buf[64];
     size_t len = 0;
-    // Encrypting before the handshake must fail rather than use zero keys.
     CHECK(crypto_session_encrypt(session, bytes_make((const uint8_t *)"x", 1), buf, sizeof(buf),
                                  &len) == ERR_INVALID_ARG);
     uint8_t header[CRYPTO_STREAM_HEADER_BYTES] = {0};
     CHECK(crypto_session_accept_header(session, header) == ERR_INVALID_ARG);
-    // An all-zero (low-order) peer key must be refused.
     uint8_t zero_key[CRYPTO_PUBLIC_KEY_BYTES] = {0};
     CHECK(crypto_session_derive(session, zero_key, header) == ERR_CRYPTO);
     crypto_session_destroy(&session);
 }
 
-// FIPS 180-2 test vectors, one-shot and incremental (split mid-block).
 static void test_sha256_vectors(void) {
     static const uint8_t abc_digest[CRYPTO_SHA256_BYTES] = {
         0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,

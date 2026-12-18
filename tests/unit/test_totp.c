@@ -1,10 +1,3 @@
-// Part 15 unit tests: TOTP two-factor codes (crypto/totp.h) against the
-// RFC 4226 / RFC 6238 test vectors, replay protection, base32, the
-// provisioning URI, and the QR encoder that shows it (core/qr.h).
-//
-// HMAC-SHA1 needs OpenSSL: without it the code tests are skipped (and the
-// hub does not offer 2FA), the rest still run.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -31,7 +24,6 @@ static void test_hotp_rfc4226(void) {
 }
 
 static void test_totp_rfc6238(void) {
-    // Appendix B, SHA1 column (8 digits).
     static const struct {
         int64_t unix_seconds;
         uint32_t code;
@@ -63,13 +55,10 @@ static void test_verify_window_and_replay(void) {
     uint64_t used = 0;
     CHECK(totp_verify(RFC_SECRET, code_now, now, 0, &used) == ERR_OK);
     CHECK(used == step_now);
-    // The same code cannot be used twice.
     uint64_t again = 0;
     CHECK(totp_verify(RFC_SECRET, code_now, now, used, &again) == ERR_AUTH_FAILED);
-    // One step of drift is accepted, five are not.
     CHECK(totp_verify(RFC_SECRET, code_prev, now, 0, &again) == ERR_OK && again == step_now - 1u);
     CHECK(totp_verify(RFC_SECRET, code_far, now, 0, &again) == ERR_AUTH_FAILED);
-    // An older code after a newer one was used is a replay too.
     CHECK(totp_verify(RFC_SECRET, code_prev, now, step_now, &again) == ERR_AUTH_FAILED);
     CHECK(totp_verify(RFC_SECRET, TOTP_MODULUS, now, 0, &again) == ERR_INVALID_ARG);
 }
@@ -83,7 +72,7 @@ static void test_base32(void) {
     CHECK(totp_base32_encode(RFC_SECRET, sizeof(RFC_SECRET), out, sizeof(out)) == ERR_OK);
     CHECK(strcmp(out, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ") == 0);
     CHECK(strlen(out) == TOTP_BASE32_CHARS);
-    char tiny[32];  // 32 characters need 33 bytes.
+    char tiny[32];
     CHECK(totp_base32_encode(RFC_SECRET, sizeof(RFC_SECRET), tiny, sizeof(tiny)) == ERR_BUFFER_TOO_SMALL);
 }
 
@@ -96,7 +85,7 @@ static void test_provisioning_uri(void) {
     char small[40];
     CHECK(totp_provisioning_uri(RFC_SECRET, str_from_cstr("Clack"), str_from_cstr("ana"), small,
                                 sizeof(small)) == ERR_BUFFER_TOO_SMALL);
-    CHECK(small[0] == '\0');  // No partial secret left behind.
+    CHECK(small[0] == '\0');
     CHECK(totp_provisioning_uri(RFC_SECRET, str_from_cstr(""), str_from_cstr("ana"), uri, sizeof(uri)) ==
           ERR_INVALID_ARG);
     CHECK(totp_provisioning_uri(RFC_SECRET, str_from_cstr("x"), str_from_cstr("bad\xc3"), uri, sizeof(uri)) ==
@@ -114,12 +103,6 @@ static void test_parse_code(void) {
     CHECK(!totp_parse_code(str_from_cstr(""), &code));
 }
 
-// ---------------------------------------------------------------------------
-// QR: decode what the encoder drew (format bits and a version 1..2 byte
-// segment), so the test does not trust the encoder's own tables.
-// ---------------------------------------------------------------------------
-
-// Level M format words (after the 0x5412 mask), ISO/IEC 18004 table C.1.
 static const uint16_t QR_FORMAT_M[8] = {0x5412, 0x5125, 0x5E7C, 0x5B4B, 0x45F9, 0x40CE, 0x4F97, 0x4AA0};
 
 static uint16_t qr_read_bits(const QrCode *qr, const uint32_t (*cells)[2], size_t count) {
@@ -130,7 +113,6 @@ static uint16_t qr_read_bits(const QrCode *qr, const uint32_t (*cells)[2], size_
     return (uint16_t)value;
 }
 
-// Both copies of the 15 format bits, most significant first, as {x, y}.
 static void qr_check_format(const QrCode *qr) {
     uint32_t s = qr->size;
     const uint32_t first[15][2] = {{0, 8}, {1, 8}, {2, 8}, {3, 8}, {4, 8}, {5, 8}, {7, 8}, {8, 8},
@@ -148,7 +130,7 @@ static void qr_check_format(const QrCode *qr) {
     uint16_t b = qr_read_bits(qr, (const uint32_t (*)[2])second, 15);
     CHECK(a == b);
     CHECK(qr->mask < 8u && a == QR_FORMAT_M[qr->mask]);
-    CHECK(qr_is_dark(qr, 8, s - 8u));  // The dark module.
+    CHECK(qr_is_dark(qr, 8, s - 8u));
 }
 
 static bool qr_is_function(const QrCode *qr, uint32_t x, uint32_t y) {
@@ -174,14 +156,13 @@ static bool qr_mask_bit(uint32_t mask, uint32_t x, uint32_t y) {
     }
 }
 
-// Reads the first `count` data codewords in the standard zigzag order.
 static void qr_read_codewords(const QrCode *qr, uint8_t *out, size_t count) {
     memset(out, 0, count);
     size_t bit = 0;
     bool is_upward = true;
     for (int32_t right = (int32_t)qr->size - 1; right >= 1 && bit < count * 8u; right -= 2) {
         if (right == 6) {
-            right = 5;  // Skip the vertical timing column.
+            right = 5;
         }
         for (uint32_t n = 0; n < qr->size; n++) {
             uint32_t y = is_upward ? qr->size - 1u - n : n;
@@ -210,7 +191,7 @@ static void qr_check_payload(const char *text, uint32_t version) {
     qr_check_format(&qr);
     uint8_t cw[28];
     qr_read_codewords(&qr, cw, sizeof(cw));
-    CHECK((cw[0] >> 4) == 0x4u);  // Byte mode.
+    CHECK((cw[0] >> 4) == 0x4u);
     size_t len = (size_t)(((cw[0] & 0x0Fu) << 4) | (cw[1] >> 4));
     CHECK(len == s.len);
     for (size_t i = 0; i < len && i + 2u < sizeof(cw); i++) {
@@ -222,21 +203,19 @@ static void qr_check_payload(const char *text, uint32_t version) {
 static void test_qr_structure(void) {
     QrCode qr = {0};
     CHECK(qr_encode_bytes(bytes_make((const uint8_t *)"A", 1), &qr) == ERR_OK);
-    // Finder pattern corners: a dark 7x7 ring with a light ring inside.
     CHECK(qr_is_dark(&qr, 0, 0) && qr_is_dark(&qr, 6, 6) && !qr_is_dark(&qr, 1, 1) && qr_is_dark(&qr, 3, 3));
     CHECK(qr_is_dark(&qr, qr.size - 1u, 0) && qr_is_dark(&qr, 0, qr.size - 1u));
-    CHECK(!qr_is_dark(&qr, 7, 7));  // Separator.
-    // Timing patterns alternate.
+    CHECK(!qr_is_dark(&qr, 7, 7));
     for (uint32_t i = 8; i < qr.size - 8u; i++) {
         CHECK(qr_is_dark(&qr, i, 6) == (i % 2u == 0u));
         CHECK(qr_is_dark(&qr, 6, i) == (i % 2u == 0u));
     }
-    CHECK(!qr_is_dark(&qr, qr.size, 0));  // Outside the symbol.
+    CHECK(!qr_is_dark(&qr, qr.size, 0));
 }
 
 static void test_qr_payloads(void) {
-    qr_check_payload("hello clack", 1);           // 1-M holds up to 14 bytes.
-    qr_check_payload("otpauth://totp/a:b?x=1", 2);  // 22 bytes: 2-M holds up to 26.
+    qr_check_payload("hello clack", 1);
+    qr_check_payload("otpauth://totp/a:b?x=1", 2);
 }
 
 static void test_qr_capacity(void) {
@@ -247,7 +226,6 @@ static void test_qr_capacity(void) {
     CHECK(qr.version == QR_MAX_VERSION);
     qr_check_format(&qr);
     CHECK(qr_encode_bytes(bytes_make(data, sizeof(data)), &qr) == ERR_FRAME_TOO_LARGE);
-    // A real provisioning URI fits.
     char uri[TOTP_MAX_URI_BYTES];
     CHECK(totp_provisioning_uri(RFC_SECRET, str_from_cstr("Clack"), str_from_cstr("someone.with.a.long.name"),
                                 uri, sizeof(uri)) == ERR_OK);

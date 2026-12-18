@@ -1,12 +1,3 @@
-// clack_export (Part 21): Slack-compatible workspace export, offline.
-//
-//   clack_export [--db clack-server.db] [--seg-dir clack-server-segments]
-//                [--user <name>] <out.zip>
-//   clack_export --verify <file.zip>
-//
-// Stop the hub first (or use the Admin Console's Export, which runs inside
-// it). End-to-end encrypted messages stay encrypted in the archive.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,7 +33,7 @@ static bool export_take(int argc, char **argv, int *i, const char *flag, const c
         return true;
     }
     *slot = NULL;
-    *i = argc + 1;  // Bad usage: stop with an error.
+    *i = argc + 1;
     return true;
 }
 

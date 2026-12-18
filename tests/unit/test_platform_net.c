@@ -1,7 +1,3 @@
-// Part 17: the socket layer (platform/plat_net.h) behaves the same on
-// POSIX and Windows: the self-wake channel, a loopback TCP round trip with
-// non-blocking connect / accept / send2 / recv, and errno on would-block.
-
 #include <errno.h>
 #include <string.h>
 
@@ -19,7 +15,7 @@ static void test_wake_channel(void) {
     CHECK(plat_wake_open(&rd, &wr) == ERR_OK && rd >= 0 && wr >= 0);
     CHECK(!readable(rd, 0));
     for (int i = 0; i < 1000; i++) {
-        plat_wake_signal(wr);  // Never blocks, even when the channel is full.
+        plat_wake_signal(wr);
     }
     CHECK(readable(rd, 1000));
     plat_wake_drain(rd);
@@ -81,7 +77,7 @@ static void test_tcp_round_trip(void) {
     }
     CHECK(got == 11 && memcmp(buf, "hello world", 11) == 0);
     plat_socket_close(client);
-    CHECK(readable(server, 2000) && plat_recv(server, buf, sizeof(buf)) == 0);  // Orderly EOF.
+    CHECK(readable(server, 2000) && plat_recv(server, buf, sizeof(buf)) == 0);
     plat_socket_close(server);
     plat_socket_close(listener);
 }

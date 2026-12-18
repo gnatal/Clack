@@ -1,5 +1,3 @@
-// :shortcode: autocomplete: ranking, custom emotes and when it triggers.
-
 #include <string.h>
 
 #include "core/emoji_data.h"
@@ -21,7 +19,6 @@ static void test_prefix_before_substring(void) {
     size_t n = emoji_search(str_from_cstr("smile"), custom, 2, out, 64);
     CHECK(n >= 3);
     CHECK(strcmp(match_name(out[0], custom), "smile") == 0 || strncmp(match_name(out[0], custom), "smile", 5) == 0);
-    // Every prefix match comes before every substring match.
     bool seen_substring = false;
     bool saw_custom = false;
     for (size_t i = 0; i < n; i++) {
@@ -32,7 +29,6 @@ static void test_prefix_before_substring(void) {
         saw_custom = saw_custom || out[i].is_custom;
     }
     CHECK(saw_custom);
-    // Case-insensitive; caps respected.
     CHECK(emoji_search(str_from_cstr("PARROT"), custom, 2, out, 64) >= 1);
     CHECK(emoji_search(str_from_cstr("e"), custom, 2, out, 3) == 3);
     CHECK(emoji_search(str_from_cstr(""), custom, 2, out, 64) == 0);
@@ -54,14 +50,13 @@ static void test_active_query(void) {
     text = str_from_cstr("hi :smile: ok");
     CHECK(!emoji_search_active_query(text, text.len, &start, &q));
     CHECK(!emoji_search_active_query(text, 99, &start, &q));
-    // Cursor in the middle of the text.
     text = str_from_cstr(":ta tail");
     CHECK(emoji_search_active_query(text, 3, &start, &q) && str_equals(q, str_from_cstr("ta")));
 }
 
 static void test_emote_names(void) {
     CHECK(emote_name_is_valid(str_from_cstr("party_parrot")));
-    CHECK(!emote_name_is_valid(str_from_cstr("smile")));  // Standard shortcode.
+    CHECK(!emote_name_is_valid(str_from_cstr("smile")));
     CHECK(!emote_name_is_valid(str_from_cstr("Party")));
     CHECK(!emote_name_is_valid(str_from_cstr("")));
     CHECK(!emote_name_is_valid(str_from_cstr("a b")));

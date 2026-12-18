@@ -1,19 +1,3 @@
-// Part 15 integration test (protocol v14) against a live hub.
-//
-//   * Multi-device: two sessions of one account; presence is the aggregate
-//     of both (DND wins), and others see it change.
-//   * @groups reach every user; reserved names are refused.
-//   * SAS device pairing is relayed only between the account's own devices,
-//     and the identity arrives intact (crypto/device_link.h end to end).
-//   * Key backups are stored opaque and announced in WELCOME's flags.
-//   * Emoji statuses clear themselves at their expiry time.
-//   * Mentions are decided by the receiving client after delivery.
-//   * Changing the password hands this device a new token and signs every
-//     other device out; the old token stops working.
-//   * 2FA: enrolment, the sign-in challenge, replay refusal, one-time
-//     recovery codes.
-//   * Deleting an account signs it out and marks it deactivated for others.
-
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -99,10 +83,6 @@ static void live_hub_stop(LiveHub *lh) {
     rm_tree_shallow(lh->dir);
 }
 
-// ===========================================================================
-// Clients
-// ===========================================================================
-
 typedef struct {
     uint64_t user_id;
     ProtoPresence presence;
@@ -150,7 +130,7 @@ typedef struct {
     uint32_t challenge_count;
     bool is_challenge_retry;
     uint32_t message_count;
-    uint32_t mention_count;  // Messages that mention this client (decided locally).
+    uint32_t mention_count;
     uint64_t general_id;
 } Client;
 
@@ -188,7 +168,7 @@ static void client_on_link(Client *c, const NetEvent *evt) {
 static void client_on_totp(Client *c, const NetEvent *evt) {
     c->totp_count++;
     c->totp_state = evt->data.totp.state;
-    if (evt->data.totp.state == PROTO_TOTP_STATE_PENDING) {  // Only PENDING carries the secret.
+    if (evt->data.totp.state == PROTO_TOTP_STATE_PENDING) {
         memcpy(c->totp_secret, evt->data.totp.secret, PROTO_TOTP_SECRET_BYTES);
     }
     c->recovery_count = evt->data.totp.recovery_count;
@@ -300,7 +280,6 @@ static void client_connect(Client *c, uint16_t port, NetAuthMethod method, const
     CHECK(transport_send(c->t, &conn) == ERR_OK);
 }
 
-// Another device of an already registered user: only name and token carry over.
 static void client_second_device(Client *fresh, const Client *from, uint16_t port) {
     memset(fresh, 0, sizeof(*fresh));
     fresh->name = from->name;
@@ -324,7 +303,6 @@ static void pump(Client **clients, size_t n, int steps) {
     }
 }
 
-// Pumps until `*counter` reaches `want` (or ~5 s pass).
 static void pump_until(Client **clients, size_t n, const uint32_t *counter, uint32_t want) {
     for (int i = 0; i < 1000 && *counter < want; i++) {
         pump(clients, n, 1);
@@ -350,10 +328,6 @@ static void send_link(Client *c, uint64_t link_id, ProtoDeviceLinkStep step, Byt
     CHECK(net_command_make_device_link(link_id, step, data, &cmd) == ERR_OK);
     send_cmd(c, &cmd);
 }
-
-// ===========================================================================
-// Fixture: alice (two devices) and bob.
-// ===========================================================================
 
 typedef struct {
     LiveHub lh;
@@ -404,23 +378,16 @@ static void pump_until_presence(Fixture *f, ProtoPresence want) {
     }
 }
 
-// ===========================================================================
-// Tests
-// ===========================================================================
-
 static void test_multi_device_presence(Fixture *f) {
-    // One device away, the other active: still online.
     set_presence(&f->alice, PROTO_PRESENCE_AWAY);
     Client *all[3] = {&f->alice, &f->alice2, &f->bob};
     pump(all, 3, 40);
     const UserRecord *rec = last_user(&f->bob, f->alice.user_id);
     CHECK(rec != NULL && rec->presence == PROTO_PRESENCE_ONLINE);
-    // Both away: away.
     set_presence(&f->alice2, PROTO_PRESENCE_AWAY);
     pump_until_presence(f, PROTO_PRESENCE_AWAY);
     rec = last_user(&f->bob, f->alice.user_id);
     CHECK(rec != NULL && rec->presence == PROTO_PRESENCE_AWAY);
-    // DND on any device wins.
     set_presence(&f->alice2, PROTO_PRESENCE_DND);
     pump_until_presence(f, PROTO_PRESENCE_DND);
     rec = last_user(&f->bob, f->alice.user_id);
@@ -445,14 +412,12 @@ static void test_user_groups(Fixture *f) {
     pump_until(all, 3, &f->bob.group_count, 1);
     CHECK(f->bob.group_count >= 1u && strcmp(f->bob.last_group_name, "design") == 0);
     CHECK(f->bob.last_group_members == 2u);
-    CHECK(f->alice2.group_count >= 1u);  // Every session hears about it.
-    // A second group with the same name is refused.
+    CHECK(f->alice2.group_count >= 1u);
     uint32_t errors = f->bob.error_count;
     CHECK(net_command_make_user_group_set(0, false, str_from_cstr("design"), ids, 1, &cmd) == ERR_OK);
     send_cmd(&f->bob, &cmd);
     pump_until(all, 3, &f->bob.error_count, errors + 1u);
     CHECK(f->bob.error_count == errors + 1u);
-    // Reserved names never reach the hub.
     CHECK(net_command_make_user_group_set(0, false, str_from_cstr("everyone"), ids, 2, &cmd) != ERR_OK);
 }
 
@@ -471,8 +436,6 @@ static void test_mention_routing(Fixture *f) {
     send_cmd(&f->bob, &cmd);
     pump_until(all, 3, &f->alice.message_count, alice_msgs + 2u);
     pump_until(all, 3, &f->alice2.message_count, alice2_msgs + 2u);
-    // Both of alice's devices get both messages; each decides on its own
-    // that exactly one mentions her. Bob's own message never counts.
     CHECK(f->alice.mention_count == 1u);
     CHECK(f->alice2.mention_count == 1u);
     CHECK(f->bob.mention_count == 0u);
@@ -482,8 +445,8 @@ static void test_device_link_relay(Fixture *f) {
     E2eeIdentity identity = {0};
     CHECK(e2ee_identity_generate(&identity) == ERR_OK);
     const uint64_t link_id = 0x1122334455667788ull;
-    DeviceLink fresh = {0};     // alice2 plays the new device.
-    DeviceLink existing = {0};  // alice holds the identity.
+    DeviceLink fresh = {0};
+    DeviceLink existing = {0};
     uint8_t commitment[DLINK_KEY_BYTES];
     CHECK(dlink_request_begin(link_id, &fresh, commitment) == ERR_OK);
     uint32_t bob_links = f->bob.link_count;
@@ -504,7 +467,7 @@ static void test_device_link_relay(Fixture *f) {
     pump_until(all, 3, &f->alice.link_count, 2);
     CHECK(f->alice.last_link_step == PROTO_LINK_REVEAL);
     CHECK(dlink_on_reveal(&existing, f->alice.last_link_data) == ERR_OK);
-    CHECK(fresh.sas == existing.sas);  // What both people compare.
+    CHECK(fresh.sas == existing.sas);
 
     uint8_t payload[DLINK_PAYLOAD_BYTES];
     CHECK(dlink_seal_identity(&existing, &identity, payload) == ERR_OK);
@@ -516,9 +479,8 @@ static void test_device_link_relay(Fixture *f) {
           ERR_OK);
     CHECK(memcmp(received.x25519_sk, identity.x25519_sk, sizeof(identity.x25519_sk)) == 0);
     pump(all, 3, 20);
-    CHECK(f->bob.link_count == bob_links);  // Never another account's business.
+    CHECK(f->bob.link_count == bob_links);
 
-    // Bob cannot inject into alice's (finished or live) link.
     send_link(&f->bob, link_id, PROTO_LINK_OFFER, bytes_make(offer_pk, sizeof(offer_pk)));
     uint32_t alice2_links = f->alice2.link_count;
     pump(all, 3, 30);
@@ -541,7 +503,6 @@ static void test_key_backup(Fixture *f) {
     send_cmd(&f->alice, &cmd);
     Client *all[3] = {&f->alice, &f->alice2, &f->bob};
     pump(all, 3, 30);
-    // Another device fetches it and opens it with the key.
     CHECK(net_command_make_key_backup(PROTO_KEY_BACKUP_GET, (ByteSlice){0}, &cmd) == ERR_OK);
     uint32_t before = f->alice2.backup_count;
     send_cmd(&f->alice2, &cmd);
@@ -551,7 +512,6 @@ static void test_key_backup(Fixture *f) {
     CHECK(dlink_backup_open(bytes_make(f->alice2.backup_blob, f->alice2.backup_len), str_from_cstr(key),
                             &restored) == ERR_OK);
     CHECK(memcmp(restored.ed25519_sk, identity.ed25519_sk, sizeof(identity.ed25519_sk)) == 0);
-    // Bob has none.
     before = f->bob.backup_count;
     CHECK(net_command_make_key_backup(PROTO_KEY_BACKUP_GET, (ByteSlice){0}, &cmd) == ERR_OK);
     send_cmd(&f->bob, &cmd);
@@ -580,7 +540,6 @@ static void test_status_expiry(Fixture *f) {
     pump_until(all, 3, &f->bob.profile_count, before + 1u);
     CHECK(f->bob.last_profile_user == f->alice.user_id);
     CHECK(strcmp(f->bob.last_status_emoji, "palm_tree") == 0 && strcmp(f->bob.last_status, "on holiday") == 0);
-    // The hub clears it at the expiry time, with no traffic to wake it.
     pump_until(all, 3, &f->bob.profile_count, before + 2u);
     CHECK(f->bob.profile_count == before + 2u);
     CHECK(f->bob.last_status_emoji[0] == '\0' && f->bob.last_status[0] == '\0');
@@ -598,11 +557,9 @@ static void test_change_password(Fixture *f) {
     pump_until(all, 3, &f->alice.password_changed_count, 1);
     CHECK(f->alice.password_changed_count == 1u);
     CHECK(memcmp(f->alice.token, old_token, PROTO_TOKEN_BYTES) != 0);
-    // The other device is signed out...
     pump_until(all, 3, &f->alice2.disconnect_count, drops + 1u);
     CHECK(f->alice2.disconnect_count > drops);
     client_stop(&f->alice2);
-    // ...and its token no longer works.
     Client stale = {0};
     stale.name = "alice";
     memcpy(stale.token, old_token, PROTO_TOKEN_BYTES);
@@ -611,7 +568,6 @@ static void test_change_password(Fixture *f) {
     pump_until(one, 1, &stale.auth_failed_count, 1);
     CHECK(stale.auth_failed_count >= 1u && stale.welcome_count == 0u);
     client_stop(&stale);
-    // The new password signs in; the old one does not.
     Client fresh = {0};
     fresh.name = "alice";
     client_connect(&fresh, f->lh.port, NET_AUTH_LOGIN, NEW_PASSWORD);
@@ -628,14 +584,13 @@ static void test_change_password(Fixture *f) {
     client_stop(&wrong);
 }
 
-// Signs in with the password and answers the 2FA challenge.
 static uint32_t login_with_2fa(Fixture *f, uint32_t code, const char *recovery) {
     Client c = {0};
     c.name = "alice";
     client_connect(&c, f->lh.port, NET_AUTH_LOGIN, NEW_PASSWORD);
     Client *one[1] = {&c};
     pump_until(one, 1, &c.challenge_count, 1);
-    CHECK(c.challenge_count == 1u && c.welcome_count == 0u);  // No WELCOME before the second factor.
+    CHECK(c.challenge_count == 1u && c.welcome_count == 0u);
     NetCommand cmd = {0};
     CHECK(net_command_make_totp_verify(code, str_from_cstr(recovery), &cmd) == ERR_OK);
     send_cmd(&c, &cmd);
@@ -667,13 +622,11 @@ static void test_totp_2fa(Fixture *f) {
     CHECK(f->alice.totp_state == PROTO_TOTP_STATE_ENABLED);
     CHECK(f->alice.recovery_count == PROTO_TOTP_RECOVERY_CODES);
 
-    // The code used to confirm cannot be replayed to sign in; the next step's can.
     CHECK(login_with_2fa(f, code, "") == 0u);
     uint32_t next = 0;
     CHECK(totp_code(f->alice.totp_secret, step + 1u, &next) == ERR_OK);
     CHECK(login_with_2fa(f, next, "") == 1u);
 
-    // A recovery code works once.
     char recovery[RESET_CODE_CHARS + 1];
     memcpy(recovery, f->alice.recovery_codes[0], RESET_CODE_CHARS);
     recovery[RESET_CODE_CHARS] = '\0';
@@ -710,7 +663,6 @@ static void test_delete_account(Fixture *f) {
     const UserRecord *rec = last_user(&f->bob, carol_id);
     CHECK(rec != NULL && rec->is_deactivated && rec->presence == PROTO_PRESENCE_OFFLINE);
     client_stop(&carol);
-    // The name stays taken, and the password no longer signs in.
     Client again = {0};
     again.name = "carol";
     client_connect(&again, f->lh.port, NET_AUTH_LOGIN, TEST_PASSWORD);

@@ -40,10 +40,6 @@ static void remove_temp_dir(const char *dir) {
     }
 }
 
-// ===========================================================================
-// CRC32 tests
-// ===========================================================================
-
 static void test_crc32_vectors(void) {
     const uint8_t *check = (const uint8_t *)"123456789";
     CHECK(crc32_compute(NULL, 0) == 0u);
@@ -54,10 +50,6 @@ static void test_crc32_vectors(void) {
     inc = crc32_update(inc, check + 4, 5);
     CHECK(inc == 0xCBF43926u);
 }
-
-// ===========================================================================
-// Append + mmap scrollback tests
-// ===========================================================================
 
 typedef struct {
     uint64_t expected_start_id;
@@ -91,7 +83,6 @@ static void test_append_and_mmap_scrollback(void) {
     SegmentLog *log = NULL;
     CHECK(seglog_open(&cfg, NULL, NULL, &log) == ERR_OK);
 
-    // Interleave appends across 3 channels with strictly increasing global ids.
     uint64_t next_id = 1;
     uint64_t ch1_first = 0;
     for (uint32_t i = 0; i < 60; i++) {
@@ -111,7 +102,6 @@ static void test_append_and_mmap_scrollback(void) {
     CHECK(seglog_max_message_id(log) == 60u);
     CHECK(ch1_first == 1u);
 
-    // Verify existence lookups across channels.
     CHECK(seglog_has_message(log, 1, 1));
     CHECK(!seglog_has_message(log, 2, 1));
     CHECK(seglog_has_message(log, 2, 2));
@@ -119,7 +109,6 @@ static void test_append_and_mmap_scrollback(void) {
     CHECK(!seglog_has_message(log, 3, 61));
     CHECK(!seglog_has_message(log, 99, 1));
 
-    // Sequential channel 10: consecutive IDs for exact scrollback verification.
     uint64_t base = 100u;
     for (uint32_t i = 0; i < 100; i++) {
         uint64_t id = base + i;
@@ -129,17 +118,14 @@ static void test_append_and_mmap_scrollback(void) {
                             PROTO_FLAG_E2EE, bytes_make((const uint8_t *)buf, (size_t)n)) == ERR_OK);
     }
 
-    // Full range read from beginning.
     VisitCheck vc = {.expected_start_id = base, .payload_ok = true};
     CHECK(seglog_visit_after(log, 10, 0, 200, check_record_cb, &vc) == ERR_OK);
     CHECK(vc.payload_ok && vc.count == 100u && vc.last_id == base + 99u);
 
-    // Mid-channel range read crossing sparse-index stride (16).
     vc = (VisitCheck){.expected_start_id = base + 37u, .payload_ok = true};
     CHECK(seglog_visit_after(log, 10, base + 36u, 25, check_record_cb, &vc) == ERR_OK);
     CHECK(vc.payload_ok && vc.count == 25u && vc.last_id == base + 61u);
 
-    // After exact last_id yields 0 records.
     vc = (VisitCheck){.expected_start_id = base + 100u, .payload_ok = true};
     CHECK(seglog_visit_after(log, 10, base + 99u, 10, check_record_cb, &vc) == ERR_OK);
     CHECK(vc.payload_ok && vc.count == 0u);
@@ -148,10 +134,6 @@ static void test_append_and_mmap_scrollback(void) {
     CHECK(log == NULL);
     remove_temp_dir(dir);
 }
-
-// ===========================================================================
-// Multi-segment rotation & boot sparse index rebuild
-// ===========================================================================
 
 typedef struct {
     uint64_t author_bytes[4];
@@ -170,7 +152,6 @@ static void test_rotation_and_reopen(void) {
     char dir[256];
     CHECK(make_temp_dir(dir));
 
-    // Tiny 4 KiB segments force multiple segment rotations.
     SegLogConfig cfg = {.dir = dir, .max_segment_bytes = 4096u, .sync_on_append = false};
     SegmentLog *log = NULL;
     CHECK(seglog_open(&cfg, NULL, NULL, &log) == ERR_OK);
@@ -187,13 +168,11 @@ static void test_rotation_and_reopen(void) {
     uint64_t expected_total_bytes = seglog_total_bytes(log);
     seglog_close(&log);
 
-    // Confirm multiple segment files exist on disk.
     char seg2_path[320];
     snprintf(seg2_path, sizeof(seg2_path), "%s/ch-0000000000000007-00000002.seg", dir);
     struct stat st = {0};
     CHECK(stat(seg2_path, &st) == 0 && st.st_size > 0);
 
-    // Reopen and verify sparse index + per-user byte quotas rebuild accurately.
     BootQuotaTracker tracker = {0};
     CHECK(seglog_open(&cfg, boot_quota_cb, &tracker, &log) == ERR_OK);
     CHECK(tracker.boot_records == 300u);
@@ -205,12 +184,10 @@ static void test_rotation_and_reopen(void) {
         CHECK(tracker.author_bytes[a] == expected_author_bytes[a]);
     }
 
-    // Cross-segment scrollback from id 50..250.
     VisitCheck vc = {.expected_start_id = 51u, .payload_ok = true};
     CHECK(seglog_visit_after(log, 7, 50u, 200u, check_record_cb, &vc) == ERR_OK);
     CHECK(vc.payload_ok && vc.count == 200u && vc.last_id == 250u);
 
-    // Existence checks across sealed and active segments.
     CHECK(seglog_has_message(log, 7, 1u));
     CHECK(seglog_has_message(log, 7, 150u));
     CHECK(seglog_has_message(log, 7, 300u));
@@ -219,10 +196,6 @@ static void test_rotation_and_reopen(void) {
     seglog_close(&log);
     remove_temp_dir(dir);
 }
-
-// ===========================================================================
-// CRC32 tail recovery (simulated crashes & corruption)
-// ===========================================================================
 
 static void test_crc32_tail_recovery(void) {
     char dir[256];
@@ -243,7 +216,6 @@ static void test_crc32_tail_recovery(void) {
     char seg_path[320];
     snprintf(seg_path, sizeof(seg_path), "%s/ch-0000000000000005-00000000.seg", dir);
 
-    // Case A: Torn trailing bytes appended (simulating partial write before SIGKILL).
     int fd = open(seg_path, O_WRONLY | O_APPEND);
     CHECK(fd >= 0);
     const uint8_t torn[21] = {0x31, 0x43, 0x45, 0x52, 0x20, 0x00, 0x00, 0x00, 0x45, 0x01, 0x00};
@@ -255,19 +227,16 @@ static void test_crc32_tail_recovery(void) {
     CHECK(seglog_total_records(log) == 50u);
     CHECK(seglog_max_message_id(log) == 50u);
 
-    // Appending record #51 after recovery must work cleanly.
     const char *m51 = "msg-51-ch-5";
     CHECK(seglog_append(log, 5, 51, 1, 51, (uint8_t)PACKET_MESSAGE, PROTO_FLAG_E2EE,
                         bytes_make((const uint8_t *)m51, strlen(m51))) == ERR_OK);
     seglog_close(&log);
 
-    // Case B: Flip 1 bit inside record #51's payload -> CRC32 must catch & truncate #51,
-    // leaving records #1..#50 completely intact.
     PlatStat st = {0};
     CHECK(plat_stat(seg_path, &st) == 0 && st.st_size > 16);
     fd = plat_open(seg_path, O_RDWR, 0600);
     CHECK(fd >= 0);
-    uint64_t flip_pos = (uint64_t)(st.st_size - 8);  // Inside record #51's payload (before 4-byte CRC).
+    uint64_t flip_pos = (uint64_t)(st.st_size - 8);
     uint8_t byte = 0;
     CHECK(plat_pread(fd, &byte, 1, flip_pos) == 1);
     byte ^= 0x01u;
@@ -283,13 +252,10 @@ static void test_crc32_tail_recovery(void) {
     CHECK(vc.payload_ok && vc.count == 50u && vc.last_id == 50u);
     seglog_close(&log);
 
-    // Case C: Preallocated zero padding at tail (abrupt SIGKILL between appends)
-    // is trimmed cleanly without counting as corruption.
     CHECK(stat(seg_path, &st) == 0);
     off_t clean_size = st.st_size;
     CHECK(truncate(seg_path, clean_size + 8192) == 0);
 
-    // Case D: Orphan truncated header file is removed on boot.
     char bad_path[320];
     snprintf(bad_path, sizeof(bad_path), "%s/ch-0000000000000009-00000000.seg", dir);
     fd = open(bad_path, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
@@ -298,7 +264,7 @@ static void test_crc32_tail_recovery(void) {
     close(fd);
 
     CHECK(seglog_open(&cfg, NULL, NULL, &log) == ERR_OK);
-    CHECK(seglog_recovered_truncations(log) == 1u);  // Only the bad header file counted.
+    CHECK(seglog_recovered_truncations(log) == 1u);
     CHECK(seglog_total_records(log) == 50u);
     CHECK(stat(seg_path, &st) == 0 && st.st_size == clean_size);
     CHECK(stat(bad_path, &st) < 0);
@@ -306,10 +272,6 @@ static void test_crc32_tail_recovery(void) {
     seglog_close(&log);
     remove_temp_dir(dir);
 }
-
-// ===========================================================================
-// Input validation & microsecond scrollback benchmark
-// ===========================================================================
 
 static void test_validation_rejects_bad_inputs(void) {
     char dir[256];
@@ -327,7 +289,6 @@ static void test_validation_rejects_bad_inputs(void) {
           ERR_INVALID_ARG);
 
     CHECK(seglog_append(log, 1, 10, 1, 1, 0x45, 0, bytes_make(ok, 4)) == ERR_OK);
-    // Duplicate or backwards message_id rejected.
     CHECK(seglog_append(log, 1, 10, 1, 2, 0x45, 0, bytes_make(ok, 4)) == ERR_INVALID_ARG);
     CHECK(seglog_append(log, 1, 9, 1, 3, 0x45, 0, bytes_make(ok, 4)) == ERR_INVALID_ARG);
 
@@ -356,7 +317,6 @@ static void test_scrollback_microsecond_benchmark(void) {
                             bytes_make(payload, sizeof(payload))) == ERR_OK);
     }
 
-    // Measure 200 scrollback range queries of 256 messages each across the log.
     const uint32_t queries = 200u;
     uint64_t checksum = 0;
     int64_t t0 = now_ns();
@@ -378,8 +338,6 @@ static void test_scrollback_microsecond_benchmark(void) {
     remove_temp_dir(dir);
 }
 
-// Part 22: a second owner (another hub, or an offline export against a live
-// hub) is refused until the first one closes.
 static void test_directory_lock(void) {
     char dir[256];
     CHECK(make_temp_dir(dir));

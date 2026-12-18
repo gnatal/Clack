@@ -1,6 +1,3 @@
-// Part 16: the personal sidebar layout: sections, stars, its sealed-blob
-// codec and the grouped, filtered, sorted view.
-
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,9 +20,9 @@ static void test_sections_lifecycle(void) {
     CHECK(sidebar_section_toggle(&g_layout, fun) == ERR_OK && g_layout.sections[0].is_collapsed);
 
     CHECK(sidebar_assign(&g_layout, 100, work) == ERR_OK && sidebar_section_of(&g_layout, 100) == work);
-    CHECK(sidebar_assign(&g_layout, 100, 999) != ERR_OK);  // No such section.
+    CHECK(sidebar_assign(&g_layout, 100, 999) != ERR_OK);
     CHECK(sidebar_section_delete(&g_layout, work) == ERR_OK);
-    CHECK(sidebar_section_of(&g_layout, 100) == 0);  // Back to its default group.
+    CHECK(sidebar_section_of(&g_layout, 100) == 0);
 
     CHECK(sidebar_set_starred(&g_layout, 7, true) == ERR_OK && sidebar_is_starred(&g_layout, 7));
     CHECK(sidebar_set_starred(&g_layout, 7, true) == ERR_OK && g_layout.starred_count == 1);
@@ -66,14 +63,14 @@ static void test_codec_roundtrip_and_rejects(void) {
     static uint8_t bad[SIDEBAR_MAX_PLAIN_BYTES + 1];
     memcpy(bad, blob, len);
     bad[len] = 0;
-    CHECK(sidebar_decode(bytes_make(bad, len + 1u), &target) != ERR_OK);  // Trailing byte.
+    CHECK(sidebar_decode(bytes_make(bad, len + 1u), &target) != ERR_OK);
     memcpy(bad, blob, len);
     bad[0] = 2;
-    CHECK(sidebar_decode(bytes_make(bad, len), &target) != ERR_OK);  // Unknown version.
+    CHECK(sidebar_decode(bytes_make(bad, len), &target) != ERR_OK);
     memcpy(bad, blob, len);
     bad[2] = 7;
-    CHECK(sidebar_decode(bytes_make(bad, len), &target) != ERR_OK);  // Unknown sort.
-    CHECK(memcmp(&target, &untouched, sizeof(target)) == 0);  // Errors leave it untouched.
+    CHECK(sidebar_decode(bytes_make(bad, len), &target) != ERR_OK);
+    CHECK(memcmp(&target, &untouched, sizeof(target)) == 0);
     srand(16);
     for (int i = 0; i < 4000; i++) {
         size_t n = (size_t)(rand() % 80);
@@ -114,25 +111,22 @@ static void test_view_groups_filters_and_sorts(void) {
           view.rows[view.groups[0].first] == 3);
     CHECK(view.groups[1].kind == SIDEBAR_GROUP_SECTION && view.groups[1].section_id == work &&
           view.groups[1].count == 1);
-    CHECK(view.groups[2].kind == SIDEBAR_GROUP_SECTION && view.groups[2].count == 0);  // Empty sections stay.
+    CHECK(view.groups[2].kind == SIDEBAR_GROUP_SECTION && view.groups[2].count == 0);
     const SidebarGroup *channels = find_group(&view, SIDEBAR_GROUP_CHANNELS);
     const SidebarGroup *direct = find_group(&view, SIDEBAR_GROUP_DIRECT);
-    CHECK(channels != NULL && channels->count == 1 && view.rows[channels->first] == 0);  // Starred shows once.
+    CHECK(channels != NULL && channels->count == 1 && view.rows[channels->first] == 0);
     CHECK(direct != NULL && direct->count == 1 && view.rows[direct->first] == 2);
 
-    // Unreads only: rows without unreads hide, except the open channel;
-    // empty default groups drop.
     g_layout.is_unreads_only = true;
     infos[2].is_active = true;
     sidebar_build_view(&g_layout, infos, 4, &view);
     CHECK(find_group(&view, SIDEBAR_GROUP_CHANNELS) == NULL);
     direct = find_group(&view, SIDEBAR_GROUP_DIRECT);
     CHECK(direct != NULL && direct->count == 1);
-    CHECK(find_group(&view, SIDEBAR_GROUP_STARRED) == NULL);  // "random" has no unreads.
+    CHECK(find_group(&view, SIDEBAR_GROUP_STARRED) == NULL);
     CHECK(view.groups[0].kind == SIDEBAR_GROUP_SECTION && view.groups[0].section_id == work &&
-          view.groups[0].count == 1);  // "Backend" has unreads.
+          view.groups[0].count == 1);
 
-    // Sorting: alphabetical (case-insensitive) and recent first.
     sidebar_init(&g_layout);
     SidebarChannelInfo plain[] = {
         {.id = 1, .label = str_from_cstr("zeta"), .last_activity_ms = 1},

@@ -1,8 +1,3 @@
-// Part 21: retention and blob garbage collection (server/retention.c).
-// Expired segments are reclaimed and orphaned blobs deleted, while every
-// blob something still uses (a surviving message, another channel, an
-// emote, a recent upload) stays on disk.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,7 +10,7 @@
 #include "test_util.h"
 
 #define DAY_MS RETENTION_DAY_MS
-static const int64_t NOW_MS = 1760000000000;  // Fixed clock.
+static const int64_t NOW_MS = 1760000000000;
 
 typedef struct {
     char root[256];
@@ -71,7 +66,6 @@ static uint64_t make_channel(Fixture *f, const char *name) {
     return id;
 }
 
-// A distinct blob uploaded by alice at `created_ms`.
 static void make_blob(Fixture *f, char tag, int64_t created_ms, uint8_t out_sha[ATTACH_SHA256_BYTES]) {
     uint8_t data[64];
     memset(data, tag, sizeof(data));
@@ -84,8 +78,6 @@ static bool blob_on_disk(Fixture *f, const uint8_t sha[ATTACH_SHA256_BYTES]) {
     return blob_store_stat(f->blobs, sha, &size) == ERR_OK;
 }
 
-// Appends the record the hub would store for an encrypted message,
-// optionally with one attachment (recorded in channel_blobs like the hub does).
 static void post(Fixture *f, uint64_t channel_id, int64_t at_ms, const uint8_t *blob_sha) {
     static const uint8_t CIPHERTEXT[600] = {7};
     Packet p = {.type = PACKET_E2EE_MESSAGE};
@@ -165,8 +157,8 @@ static void tally_blob(const uint64_t *owner_ids, size_t owner_count, uint64_t s
 static void test_gc_reclaims_without_touching_live_references(void) {
     Fixture f = {0};
     CHECK(fixture_open(&f));
-    uint64_t general = make_channel(&f, "general");   // 30-day rule.
-    uint64_t archive = make_channel(&f, "archive");   // Keep forever.
+    uint64_t general = make_channel(&f, "general");
+    uint64_t archive = make_channel(&f, "archive");
 
     uint8_t expired_only[32], still_posted[32], shared[32], emote[32], orphan_old[32], orphan_new[32];
     make_blob(&f, 'x', NOW_MS - 60 * DAY_MS, expired_only);
@@ -174,12 +166,11 @@ static void test_gc_reclaims_without_touching_live_references(void) {
     make_blob(&f, 'z', NOW_MS - 60 * DAY_MS, shared);
     make_blob(&f, 'e', NOW_MS - 60 * DAY_MS, emote);
     make_blob(&f, 'o', NOW_MS - 60 * DAY_MS, orphan_old);
-    make_blob(&f, 'n', NOW_MS - 3600 * 1000, orphan_new);  // Within the upload grace.
+    make_blob(&f, 'n', NOW_MS - 3600 * 1000, orphan_new);
     uint64_t emote_id = 0;
     CHECK(sdb_insert_emote(f.db, str_make("party", 5), emote, 64, f.user_id, NOW_MS - 60 * DAY_MS, &emote_id) ==
           ERR_OK);
 
-    // 40 expired messages fill several 4 KiB segments; 5 recent ones survive.
     for (int i = 0; i < 40; i++) {
         const uint8_t *blob = NULL;
         if (i == 3) {
@@ -194,7 +185,6 @@ static void test_gc_reclaims_without_touching_live_references(void) {
     for (int i = 0; i < 5; i++) {
         post(&f, general, NOW_MS - DAY_MS + i, (i == 2) ? still_posted : NULL);
     }
-    // The shared blob is also in a channel that keeps everything.
     post(&f, archive, NOW_MS - 80 * DAY_MS, shared);
     uint64_t total_before = seglog_total_bytes(f.seglog);
 
@@ -208,7 +198,6 @@ static void test_gc_reclaims_without_touching_live_references(void) {
     RetentionReport report = {0};
     CHECK(retention_run(&job, &report) == ERR_OK);
 
-    // Segments: the 40 expired records are gone, whole files deleted.
     CHECK(report.records_removed == 40);
     CHECK(report.channels_purged == 1);
     CHECK(report.segment_files_removed >= 1);
@@ -220,13 +209,11 @@ static void test_gc_reclaims_without_touching_live_references(void) {
     CHECK(left.oldest_ms >= NOW_MS - DAY_MS);
     CHECK(count_channel(f.seglog, archive).count == 1);
 
-    // Attachment rows: only the one nothing mentions any more is dropped.
-    CHECK(report.attachment_refs_removed == 2);  // expired_only and shared (in #general).
+    CHECK(report.attachment_refs_removed == 2);
     CHECK(!has_channel_ref(&f, general, expired_only));
     CHECK(has_channel_ref(&f, general, still_posted));
     CHECK(has_channel_ref(&f, archive, shared));
 
-    // Blobs: the expired attachment and the old orphan; nothing in use.
     CHECK(report.blobs_removed == 2);
     CHECK(tally.blobs == 2);
     CHECK(!blob_on_disk(&f, expired_only));
@@ -238,11 +225,9 @@ static void test_gc_reclaims_without_touching_live_references(void) {
     bool referenced = false;
     CHECK(sdb_blob_is_referenced(f.db, emote, &referenced) == ERR_OK && referenced);
 
-    // A second run finds nothing more to do.
     CHECK(retention_run(&job, &report) == ERR_OK);
     CHECK(report.records_removed == 0 && report.blobs_removed == 0 && report.attachment_refs_removed == 0);
 
-    // New messages still append after the purge (ids keep increasing).
     post(&f, general, NOW_MS, NULL);
     CHECK(count_channel(f.seglog, general).count == 6);
     fixture_close(&f);
@@ -252,8 +237,6 @@ static void test_reopen_after_compaction(void) {
     Fixture f = {0};
     CHECK(fixture_open(&f));
     uint64_t general = make_channel(&f, "general");
-    // Alternate old and new so segments hold both: they must be compacted,
-    // not deleted. Old ones come first within each segment.
     for (int i = 0; i < 12; i++) {
         post(&f, general, NOW_MS - (40 - i) * DAY_MS, NULL);
     }
@@ -266,7 +249,6 @@ static void test_reopen_after_compaction(void) {
     CHECK(report.records_removed == 12);
     CHECK(count_channel(f.seglog, general).count == 12);
 
-    // The rewritten segments pass the boot-time CRC scan.
     seglog_close(&f.seglog);
     SegLogConfig config = {.dir = f.seg_dir, .max_segment_bytes = SEGLOG_MIN_MAX_BYTES};
     CHECK(seglog_open(&config, NULL, NULL, &f.seglog) == ERR_OK);
@@ -284,7 +266,6 @@ static void test_keep_forever_and_bad_args(void) {
     RetentionReport report = {0};
     CHECK(retention_run(&job, &report) == ERR_OK);
     CHECK(report.records_removed == 0);
-    // An out-of-range rule never deletes.
     job.default_days = PROTO_MAX_RETENTION_DAYS + 1;
     CHECK(retention_run(&job, &report) == ERR_OK);
     CHECK(report.records_removed == 0);

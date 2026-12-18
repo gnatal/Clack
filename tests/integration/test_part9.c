@@ -1,13 +1,3 @@
-// Part 9 integration tests:
-//   1. End-to-end 1:1 DM E2EE text + encrypted file attachment between two
-//      real clients through a live Hub (`clackd`).
-//   2. Zero-plaintext verification: inspects the server's SQLite database,
-//      append-only SegmentLog `.seg` files, and blob store files to confirm
-//      ZERO occurrences of plaintext DM text, attachment filename, or
-//      attachment contents.
-//   3. Reconnect bootstrap & E2EE backfill, plus MITM key-substitution
-//      detection and invalid-signature rejection.
-
 #include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
@@ -197,7 +187,7 @@ static void client_connect(E2eeClient *c, const char *name, uint16_t port, NetAu
 static bool file_contains_needle(const char *path, const char *needle) {
     struct stat st = {0};
     if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
-        return false;  // Linux lets fopen() open a directory; skip those.
+        return false;
     }
     FILE *f = fopen(path, "rb");
     if (f == NULL) {
@@ -267,7 +257,6 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     }
     CHECK(alice.user_id != 0 && bob.user_id != 0);
 
-    // 1. Both users publish their signed Ed25519 + X25519 identity bundles.
     NetCommand pub_a = {.type = NET_CMD_PUBLISH_IDENTITY};
     memcpy(pub_a.data.publish_identity.ed25519_pk, alice_id.pub.ed25519_pk, 32);
     memcpy(pub_a.data.publish_identity.x25519_pk, alice_id.pub.x25519_pk, 32);
@@ -288,7 +277,6 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     CHECK(alice.has_peer_key && bob.has_peer_key);
     CHECK(e2ee_bundle_verify(&alice.peer_key) && e2ee_bundle_verify(&bob.peer_key));
 
-    // Verify identical 60-digit Safety Numbers on both sides.
     char sn_a[E2EE_SAFETY_NUMBER_CHARS], sn_b[E2EE_SAFETY_NUMBER_CHARS];
     e2ee_safety_number(alice.user_id, alice_id.pub.ed25519_pk,
                        bob.user_id, alice.peer_key.ed25519_pk, sn_a);
@@ -296,7 +284,6 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
                        alice.user_id, bob.peer_key.ed25519_pk, sn_b);
     CHECK(strcmp(sn_a, sn_b) == 0);
 
-    // 2. Alice opens DM with Bob.
     NetCommand dm = {.type = NET_CMD_OPEN_DM};
     dm.data.open_dm.user_id = bob.user_id;
     CHECK(transport_send(alice.t, &dm) == ERR_OK);
@@ -307,12 +294,10 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
         test_sleep_us(5000);
     }
     CHECK(alice.dm_channel_id != 0 && alice.dm_channel_id == bob.dm_channel_id);
-    // Allow SYNC_DONE to complete so both are synced on the DM.
     test_sleep_us(50000);
     client_drain(&alice, alice.user_id);
     client_drain(&bob, bob.user_id);
 
-    // 3. Alice encrypts and sends a secret 1:1 DM text message.
     const char *secret_text = "SUPER_SECRET_CANARY_DM_99421";
     uint8_t alice_dm_key[E2EE_KEY_BYTES], bob_dm_key[E2EE_KEY_BYTES];
     CHECK(e2ee_derive_dm_key(&alice_id, alice.user_id, &alice.peer_key, bob.user_id,
@@ -341,7 +326,6 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     CHECK(alice.acks == 1 && bob.e2ee_msg_count == 1);
     CHECK(bob.last_author_id == alice.user_id);
 
-    // Bob authenticates & decrypts Alice's DM.
     uint8_t opened[E2EE_MAX_INNER_PAYLOAD];
     size_t opened_len = 0;
     CHECK(e2ee_dm_open(&bob.peer_key, bob_dm_key, bob.dm_channel_id, bob.last_author_id,
@@ -351,8 +335,6 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     CHECK(e2ee_dm_payload_decode(bytes_make(opened, opened_len), &dec_text) == ERR_OK);
     CHECK(str_equals(dec_text.text, str_from_cstr(secret_text)));
 
-    // 4. Alice encrypts a secret file client-side, uploads ciphertext blob, and
-    // sends decryption key + filename inside E2EE DM payload.
     const char *secret_file = "CONFIDENTIAL_ATTACHMENT_BYTES_88310_PAYROLL_DATA";
     size_t file_len = strlen(secret_file);
     size_t csize = e2ee_file_encrypted_size(file_len);
@@ -396,7 +378,6 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     CHECK(dec_att.has_attachment && dec_att.attachment.e2ee.is_encrypted);
     CHECK(strcmp(dec_att.attachment.name, "top_secret_payroll.pdf") == 0);
 
-    // Bob fetches the encrypted blob and decrypts it with the key from the E2EE payload.
     NetCommand fetch = {.type = NET_CMD_FETCH_BLOB};
     memcpy(fetch.data.fetch_blob.sha256, dec_att.attachment.e2ee.cipher_sha256, 32);
     fetch.data.fetch_blob.size = dec_att.attachment.e2ee.cipher_size;
@@ -413,8 +394,6 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
                             dec_file, sizeof(dec_file), &dec_file_len) == ERR_OK);
     CHECK(dec_file_len == file_len && memcmp(dec_file, secret_file, file_len) == 0);
 
-    // 5. Reconnect bootstrap: a fresh connection for Bob receives Alice's identity
-    // key via BOOT_IDENTITIES and backfills both E2EE messages from SegmentLog.
     E2eeClient bob2 = {0};
     client_connect(&bob2, "bob", lh.port, NET_AUTH_TOKEN, bob.token);
     for (int i = 0; i < 600 && (!bob2.has_peer_key || bob2.e2ee_msg_count < 2); i++) {
@@ -423,8 +402,6 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     }
     CHECK(bob2.has_peer_key && bob2.e2ee_msg_count == 2);
 
-    // 6. Zero-plaintext server storage inspection: neither SQLite DB, WAL,
-    // SegmentLog `.seg` files, nor blob store may contain any plaintext canary.
     CHECK(!dir_contains_needle(lh.dir, secret_text));
     CHECK(!dir_contains_needle(lh.seg_dir, secret_text));
     CHECK(!dir_contains_needle(lh.blob_dir, secret_text));
@@ -435,7 +412,6 @@ static void test_e2ee_dm_text_attachment_and_zero_plaintext(void) {
     CHECK(!dir_contains_needle(lh.seg_dir, "top_secret_payroll.pdf"));
     CHECK(!dir_contains_needle(lh.blob_dir, "top_secret_payroll.pdf"));
 
-    // 7. Invalid Ed25519 bundle signature is rejected by the hub (drops connection).
     NetCommand bad_pub = {.type = NET_CMD_PUBLISH_IDENTITY};
     memcpy(bad_pub.data.publish_identity.ed25519_pk, bob_id.pub.ed25519_pk, 32);
     memcpy(bad_pub.data.publish_identity.x25519_pk, bob_id.pub.x25519_pk, 32);

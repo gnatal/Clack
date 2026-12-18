@@ -9,9 +9,6 @@
 #include "db/db.h"
 #include "test_util.h"
 
-// Part 10: the local cache is encrypted at rest. These tests open real files
-// through the encrypting VFS and then inspect the raw bytes on disk.
-
 #define MARKER "zebra-plaintext-marker"
 
 typedef struct {
@@ -41,7 +38,6 @@ static DbCipher make_cipher(PageCipherKey *key, uint8_t fill) {
     return cipher;
 }
 
-// Whether `needle` occurs anywhere in the file (false if it does not exist).
 static bool file_contains(const char *path, const char *needle) {
     FILE *f = fopen(path, "rb");
     if (f == NULL) {
@@ -107,8 +103,7 @@ static void test_no_plaintext_on_disk(void) {
     if (db == NULL) {
         return;
     }
-    fill_history(db, 1, 3000);  // Enough pages to cross a WAL checkpoint.
-    // While open the newest pages sit in the WAL: it must be sealed too.
+    fill_history(db, 1, 3000);
     CHECK(!file_contains(t.wal, MARKER));
     CHECK(!file_contains(t.path, MARKER));
     CHECK(!file_contains(t.path, "SQLite format 3"));
@@ -136,7 +131,6 @@ static void test_wrong_key_is_refused(void) {
     db_close(&db);
     CHECK(db_open_encrypted(t.path, &wrong_cipher, &db) == ERR_CRYPTO);
     CHECK(db == NULL);
-    // A plaintext open sees noise, not a database.
     CHECK(db_open(t.path, &db) != ERR_OK);
     CHECK(db_open_encrypted(t.path, &right_cipher, &db) == ERR_OK);
     CHECK(count_page(db, 1) == 10);
@@ -166,10 +160,9 @@ static void test_tampered_page_is_detected(void) {
     CHECK(db_open_encrypted(t.path, &cipher, &db) == ERR_OK);
     fill_history(db, 1, 500);
     db_close(&db);
-    flip_byte(t.path, 4096L * 3L + 100L);  // Somewhere in page 4.
+    flip_byte(t.path, 4096L * 3L + 100L);
     ErrCode err = db_open_encrypted(t.path, &cipher, &db);
     if (err == ERR_OK) {
-        // Page 1 is intact so the open may succeed; reading the page may not.
         int count = 0;
         CHECK(db_load_page(db, 1, DB_PAGE_LATEST, 0, 1000, count_visit, &count) != ERR_OK || count < 500);
         db_close(&db);
@@ -184,7 +177,7 @@ static void test_legacy_file_is_migrated(void) {
     CHECK(db_open(t.path, &db) == ERR_OK);
     fill_history(db, 1, 200);
     db_close(&db);
-    CHECK(file_contains(t.path, MARKER));  // Pre-Part-10 files are plaintext.
+    CHECK(file_contains(t.path, MARKER));
 
     PageCipherKey key;
     DbCipher cipher = make_cipher(&key, 0x44);
@@ -192,7 +185,7 @@ static void test_legacy_file_is_migrated(void) {
     CHECK(count_page(db, 1) == 200);
     int hits = 0;
     CHECK(db_search_messages(db, str_from_cstr("number 150"), 10, count_visit, &hits) == ERR_OK);
-    CHECK(hits == 1);  // The FTS index was rebuilt from migrated history.
+    CHECK(hits == 1);
     db_close(&db);
     CHECK(!file_contains(t.path, MARKER));
     char tmp[700];
@@ -231,12 +224,11 @@ static void test_search_semantics(void) {
     Hits hits = search(db, "quick fox", ERR_OK);
     CHECK(hits.count == 1 && hits.ids[0] == 1);
     hits = search(db, "the", ERR_OK);
-    CHECK(hits.count == 2 && hits.ids[0] == 2 && hits.ids[1] == 1);  // Newest first.
-    hits = search(db, "laz", ERR_OK);  // Prefix on the last word.
+    CHECK(hits.count == 2 && hits.ids[0] == 2 && hits.ids[1] == 1);
+    hits = search(db, "laz", ERR_OK);
     CHECK(hits.count == 1 && hits.ids[0] == 2);
-    hits = search(db, "creme brulee", ERR_OK);  // Diacritics folded.
+    hits = search(db, "creme brulee", ERR_OK);
     CHECK(hits.count == 1 && hits.ids[0] == 3);
-    // Operators and quotes are plain words, never FTS syntax.
     hits = search(db, "fox OR dog", ERR_OK);
     CHECK(hits.count == 0);
     hits = search(db, "\"hello\" OR", ERR_OK);
@@ -247,7 +239,6 @@ static void test_search_semantics(void) {
     search(db, "", ERR_INVALID_ARG);
     char invalid[] = {'a', (char)0xC3, '\0'};
     search(db, invalid, ERR_INVALID_ARG);
-    // Deleting a channel empties its share of the index.
     CHECK(db_delete_channel(db, 1) == ERR_OK);
     hits = search(db, "fox", ERR_OK);
     CHECK(hits.count == 0);
@@ -271,13 +262,12 @@ static void test_sender_keys_table(void) {
     DbSenderKey key = {.channel_id = 5, .sender_id = 9, .epoch = 77, .iteration = 10};
     memset(key.chain_key, 0xAB, sizeof(key.chain_key));
     CHECK(db_save_sender_key(db, &key, 100) == ERR_OK);
-    key.iteration = 4;  // Older copy: must not move the chain backwards.
+    key.iteration = 4;
     memset(key.chain_key, 0xCD, sizeof(key.chain_key));
     CHECK(db_save_sender_key(db, &key, 100) == ERR_OK);
     Keys keys = {0};
     CHECK(db_load_sender_keys(db, collect_key, &keys) == ERR_OK);
     CHECK(keys.count == 1 && keys.last.iteration == 10 && keys.last.chain_key[0] == 0xAB);
-    // Only the newest DB_SENDER_KEEP_EPOCHS epochs survive.
     for (uint32_t e = 1; e <= DB_SENDER_KEEP_EPOCHS + 2u; e++) {
         DbSenderKey next = key;
         next.epoch = 1000u + e;
@@ -313,9 +303,6 @@ static void copy_file(const char *from, const char *to) {
     }
 }
 
-// A crash leaves committed pages only in the WAL. Copying the files while
-// the writer is still open simulates that: the copy must replay the WAL
-// (SQLite re-verifies its frame checksums over the decrypted pages).
 static void test_wal_replay_after_crash(void) {
     TempDb t;
     temp_db_init(&t, "live.db");

@@ -1,10 +1,3 @@
-// LRU texture table (Part 3 memory test): scrolling past 100 high-resolution
-// images keeps texture memory within budget, and once they are off screen
-// for a while every texture is released (memory back to the baseline).
-//
-// "Textures" here are real heap buffers of width * height * 4 bytes, freed
-// by the callback, so ASan's leak checker also verifies the accounting.
-
 #include <stdlib.h>
 #include <string.h>
 
@@ -34,7 +27,7 @@ static void fake_free(void *texture, void *userdata) {
 static void *fake_alloc(FakeGpu *gpu) {
     void *buffer = malloc(IMAGE_BYTES);
     if (buffer != NULL) {
-        memset(buffer, 0x7F, 64);  // Touch it like an upload would.
+        memset(buffer, 0x7F, 64);
         gpu->live_buffers++;
         gpu->live_bytes += IMAGE_BYTES;
         if (gpu->live_bytes > gpu->peak_bytes) {
@@ -59,7 +52,6 @@ static void test_scroll_past_100_images(void) {
     MediaTable table = {0};
     CHECK(media_table_init(&table, BUDGET, fake_free, &gpu) == ERR_OK);
     uint64_t now_ms = 0;
-    // One frame per scroll step; VISIBLE consecutive images on screen.
     for (uint32_t top = 0; top + VISIBLE <= IMAGE_COUNT; top++) {
         media_table_begin_frame(&table);
         now_ms += 16;
@@ -76,14 +68,11 @@ static void test_scroll_past_100_images(void) {
             }
             CHECK(entry->texture != NULL && entry->state == MEDIA_ENTRY_READY);
         }
-        // On-screen textures are never evicted, so the bound is budget OR
-        // what is visible, whichever is larger (plus the one just added).
         size_t bound = BUDGET + IMAGE_BYTES;
         CHECK(table.texture_bytes <= bound);
         CHECK(gpu.live_bytes == table.texture_bytes);
     }
     CHECK(gpu.peak_bytes <= BUDGET + IMAGE_BYTES);
-    // Scroll away from the images and wait: everything is released.
     media_table_begin_frame(&table);
     media_table_trim(&table, now_ms + 60000u, 30000u);
     CHECK(table.texture_bytes == 0);
@@ -95,7 +84,6 @@ static void test_scroll_past_100_images(void) {
 static void test_evicted_entry_reloads(void) {
     FakeGpu gpu = {0};
     MediaTable table = {0};
-    // Budget for two images: the third evicts the least recently drawn.
     CHECK(media_table_init(&table, 2u * IMAGE_BYTES, fake_free, &gpu) == ERR_OK);
     MediaEntry *e[3] = {NULL, NULL, NULL};
     for (uint32_t i = 0; i < 3; i++) {
@@ -105,7 +93,7 @@ static void test_evicted_entry_reloads(void) {
         media_table_touch(&table, e[i], i);
         media_table_set_texture(&table, e[i], fake_alloc(&gpu), IMAGE_W, IMAGE_H);
     }
-    CHECK(e[0]->texture == NULL && e[0]->state == MEDIA_ENTRY_NONE);  // Will be reloaded.
+    CHECK(e[0]->texture == NULL && e[0]->state == MEDIA_ENTRY_NONE);
     CHECK(e[1]->texture != NULL && e[2]->texture != NULL);
     CHECK(gpu.live_buffers == 2);
     media_table_destroy(&table);
@@ -127,7 +115,7 @@ static void test_visible_textures_survive_over_budget(void) {
     media_table_touch(&table, b, 0);
     media_table_set_texture(&table, a, fake_alloc(&gpu), IMAGE_W, IMAGE_H);
     media_table_set_texture(&table, b, fake_alloc(&gpu), IMAGE_W, IMAGE_H);
-    CHECK(a->texture != NULL && b->texture != NULL);  // Both on screen.
+    CHECK(a->texture != NULL && b->texture != NULL);
     media_table_begin_frame(&table);
     media_table_touch(&table, b, 1);
     media_table_trim(&table, 100000u, 1000u);
@@ -149,7 +137,7 @@ static void test_busy_entries_are_not_recycled(void) {
     }
     media_table_begin_frame(&table);
     Attachment extra = make_image(MEDIA_TABLE_CAPACITY + 5u);
-    CHECK(media_table_get(&table, &extra) == NULL);  // All in flight.
+    CHECK(media_table_get(&table, &extra) == NULL);
     Attachment first = make_image(0);
     media_table_find(&table, first.sha256)->state = MEDIA_ENTRY_READY;
     MediaEntry *recycled = media_table_get(&table, &extra);

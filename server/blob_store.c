@@ -31,10 +31,6 @@ struct BlobWriter {
     char final_path[BLOB_PATH_BYTES];
 };
 
-// ===========================================================================
-// Paths
-// ===========================================================================
-
 static ErrCode blob_path(const BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],
                          char out[BLOB_PATH_BYTES]) {
     char hex[ATTACH_HEX_CHARS + 1];
@@ -43,8 +39,6 @@ static ErrCode blob_path(const BlobStore *store, const uint8_t sha256[ATTACH_SHA
     return (n > 0 && (size_t)n < BLOB_PATH_BYTES) ? ERR_OK : ERR_BUFFER_TOO_SMALL;
 }
 
-// A unique temp name: the digest alone is not enough when two users upload
-// the same file at the same time.
 static ErrCode blob_tmp_path(const BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],
                              char out[BLOB_PATH_BYTES]) {
     char hex[ATTACH_HEX_CHARS + 1];
@@ -58,7 +52,6 @@ static ErrCode blob_tmp_path(const BlobStore *store, const uint8_t sha256[ATTACH
     return (n > 0 && (size_t)n < BLOB_PATH_BYTES) ? ERR_OK : ERR_BUFFER_TOO_SMALL;
 }
 
-// Per-(owner, digest) partial file for resumable uploads (Part 18).
 static ErrCode blob_part_path(const BlobStore *store, uint64_t owner_id,
                               const uint8_t sha256[ATTACH_SHA256_BYTES],
                               char out[BLOB_PATH_BYTES]) {
@@ -69,11 +62,6 @@ static ErrCode blob_part_path(const BlobStore *store, uint64_t owner_id,
     return (n > 0 && (size_t)n < BLOB_PATH_BYTES) ? ERR_OK : ERR_BUFFER_TOO_SMALL;
 }
 
-// ===========================================================================
-// Store
-// ===========================================================================
-
-// Deletes leftovers from uploads interrupted by a crash.
 static void blob_store_sweep_tmp(const BlobStore *store) {
     PlatDir *dir = NULL;
     if (plat_dir_open(store->dir, &dir) != ERR_OK) {
@@ -98,7 +86,6 @@ ErrCode blob_store_open(const char *dir, BlobStore **out_store) {
         return ERR_INVALID_ARG;
     }
     size_t len = strlen(dir);
-    // Room for "/<64 hex>" or "/tmp-<hex>-<random>" after the directory.
     if (len + 1u + 4u + ATTACH_HEX_CHARS + 1u + BLOB_TMP_RANDOM_BYTES * 2u + 1u > BLOB_PATH_BYTES) {
         return ERR_BUFFER_TOO_SMALL;
     }
@@ -110,7 +97,7 @@ ErrCode blob_store_open(const char *dir, BlobStore **out_store) {
     if (plat_stat(dir, &st) < 0 || !S_ISDIR(st.st_mode)) {
         return ERR_IO;
     }
-    plat_chmod_private_dir(dir);  // Attachments are private to the hub's account.
+    plat_chmod_private_dir(dir);
     BlobStore *store = calloc(1, sizeof(*store));
     if (store == NULL) {
         return ERR_OUT_OF_MEMORY;
@@ -146,10 +133,6 @@ ErrCode blob_store_stat(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYT
     *out_size = (uint64_t)st.st_size;
     return ERR_OK;
 }
-
-// ===========================================================================
-// Writer
-// ===========================================================================
 
 ErrCode blob_writer_begin(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],
                           uint64_t size, BlobWriter **out_writer) {
@@ -238,7 +221,6 @@ ErrCode blob_writer_begin_resumable(BlobStore *store, uint64_t owner_id,
                 resume_offset = existing;
                 w->written = existing;
             } else {
-                // Unreadable partial file: restart cleanly from 0.
                 crypto_sha256_destroy(&w->hash);
                 err = crypto_sha256_create(&w->hash);
                 if (err == ERR_OK && (plat_ftruncate(w->fd, 0) < 0 || plat_lseek(w->fd, 0, SEEK_SET) != 0)) {
@@ -310,7 +292,6 @@ ErrCode blob_writer_finish(BlobWriter **writer) {
     if (w->written != w->size || !attachment_sha_equal(digest, w->sha256)) {
         err = ERR_INTEGRITY;
     }
-    // Durable before visible: a crash must never publish a torn file.
     if (err == ERR_OK && plat_fsync(w->fd) < 0) {
         err = ERR_IO;
     }
@@ -318,7 +299,7 @@ ErrCode blob_writer_finish(BlobWriter **writer) {
         err = ERR_IO;
     }
     if (err == ERR_OK) {
-        w->tmp_path[0] = '\0';  // Published: nothing to delete.
+        w->tmp_path[0] = '\0';
     }
     blob_writer_abort(writer);
     return err;
@@ -354,10 +335,6 @@ void blob_writer_abort(BlobWriter **writer) {
     free(w);
     *writer = NULL;
 }
-
-// ===========================================================================
-// Reader
-// ===========================================================================
 
 ErrCode blob_store_open_read(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],
                              int *out_fd, uint64_t *out_size) {
@@ -402,10 +379,6 @@ ErrCode blob_store_read_at(int fd, uint64_t offset, uint8_t *buffer, size_t len,
     }
 }
 
-// ===========================================================================
-// Whole blobs (Part 5: avatars made by the hub itself)
-// ===========================================================================
-
 ErrCode blob_store_put(BlobStore *store, ByteSlice data, uint8_t out_sha256[ATTACH_SHA256_BYTES]) {
     if (store == NULL || data.ptr == NULL || data.len == 0 || out_sha256 == NULL) {
         return ERR_INVALID_ARG;
@@ -413,7 +386,7 @@ ErrCode blob_store_put(BlobStore *store, ByteSlice data, uint8_t out_sha256[ATTA
     crypto_sha256(data, out_sha256);
     uint64_t existing = 0;
     if (blob_store_stat(store, out_sha256, &existing) == ERR_OK) {
-        return ERR_OK;  // Content-addressed: same digest, same bytes.
+        return ERR_OK;
     }
     BlobWriter *writer = NULL;
     ErrCode err = blob_writer_begin(store, out_sha256, data.len, &writer);

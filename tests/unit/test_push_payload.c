@@ -1,4 +1,3 @@
-// Part 22: the mobile wake-up push carries IDs only, at a constant size.
 #include <string.h>
 
 #include "net/push_payload.h"
@@ -27,7 +26,6 @@ static void test_round_trip_both_providers(void) {
     }
 }
 
-// The size is the same for a 1-digit and a 20-digit ID, so it leaks nothing.
 static void test_constant_size(void) {
     char a[PUSH_PAYLOAD_BYTES];
     char b[PUSH_PAYLOAD_BYTES];
@@ -38,7 +36,6 @@ static void test_constant_size(void) {
     CHECK(strlen(a) == strlen(b));
 }
 
-// Only these keys may appear: no alert body, title, sender, or preview.
 static void test_no_content_fields(void) {
     char body[PUSH_PAYLOAD_BYTES];
     PushWakeup w = sample(7, 9);
@@ -47,7 +44,7 @@ static void test_no_content_fields(void) {
     CHECK(strstr(body, "\"title\"") == NULL);
     CHECK(strstr(body, "\"loc-key\":\"CLACK_NEW_MESSAGE\"") != NULL);
     CHECK(push_payload_build(PUSH_PROVIDER_FCM, &w, body) == ERR_OK);
-    CHECK(strstr(body, "notification") == NULL);  // FCM shows "notification" itself.
+    CHECK(strstr(body, "notification") == NULL);
 }
 
 static void test_refuses_bad_input(void) {
@@ -58,16 +55,16 @@ static void test_refuses_bad_input(void) {
     PushWakeup w = sample(3, 4);
     CHECK(push_payload_build(PUSH_PROVIDER_APNS, &w, body) == ERR_OK);
     PushWakeup out = {0};
-    CHECK(push_payload_parse(body, 10, &out) == ERR_MALFORMED_PACKET);  // Wrong length.
+    CHECK(push_payload_parse(body, 10, &out) == ERR_MALFORMED_PACKET);
     char *c = strstr(body, "\"c\":\"");
     CHECK(c != NULL);
     c[5] = 'x';
     CHECK(push_payload_parse(body, strlen(body), &out) == ERR_MALFORMED_PACKET);
-    CHECK(out.channel_id == 0);  // Untouched on failure.
+    CHECK(out.channel_id == 0);
     CHECK(push_payload_build(PUSH_PROVIDER_FCM, &w, body) == ERR_OK);
     char *ws = strstr(body, "\"w\":\"");
     CHECK(ws != NULL);
-    ws[5] = 'A';  // Upper-case hex is not ours.
+    ws[5] = 'A';
     CHECK(push_payload_parse(body, strlen(body), &out) == ERR_MALFORMED_PACKET);
 }
 

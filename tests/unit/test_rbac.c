@@ -1,6 +1,3 @@
-// Part 21: the role-based access control matrix (server/rbac.c).
-// The central property: no non-admin role can invoke any admin operation.
-
 #include <stdbool.h>
 #include <stdio.h>
 
@@ -23,10 +20,9 @@ static void test_non_admins_cannot_invoke_any_admin_op(void) {
                 }
                 CHECK(!rbac_role_has(NON_ADMINS[r], perm));
             }
-            CHECK(rbac_role_has(PROTO_ROLE_OWNER, perm));  // Owners may do everything.
+            CHECK(rbac_role_has(PROTO_ROLE_OWNER, perm));
         }
     }
-    // Every permission, not just the ones ops map to.
     for (uint32_t p = RBAC_MANAGE_USERS; p <= RBAC_MANAGE_BARRIERS; p++) {
         for (size_t r = 0; r < COUNT(NON_ADMINS); r++) {
             CHECK(!rbac_role_has(NON_ADMINS[r], (RbacPermission)p));
@@ -69,14 +65,12 @@ static void test_admins_never_touch_owners(void) {
             CHECK(!rbac_can_act_on(NON_ADMINS[r], ALL_ROLES[t]));
         }
     }
-    // Admins promote and demote members/admins, never to or from owner.
     CHECK(rbac_can_set_role(PROTO_ROLE_ADMIN, PROTO_ROLE_MEMBER, PROTO_ROLE_ADMIN));
     CHECK(rbac_can_set_role(PROTO_ROLE_ADMIN, PROTO_ROLE_ADMIN, PROTO_ROLE_MEMBER));
     CHECK(!rbac_can_set_role(PROTO_ROLE_ADMIN, PROTO_ROLE_MEMBER, PROTO_ROLE_OWNER));
     CHECK(!rbac_can_set_role(PROTO_ROLE_ADMIN, PROTO_ROLE_OWNER, PROTO_ROLE_MEMBER));
     CHECK(rbac_can_set_role(PROTO_ROLE_OWNER, PROTO_ROLE_ADMIN, PROTO_ROLE_OWNER));
     CHECK(rbac_can_set_role(PROTO_ROLE_OWNER, PROTO_ROLE_OWNER, PROTO_ROLE_ADMIN));
-    // Guests' roles come from their invite, not SET_ROLE; nobody sets a guest role.
     CHECK(!rbac_can_set_role(PROTO_ROLE_OWNER, PROTO_ROLE_MULTI_GUEST, PROTO_ROLE_ADMIN));
     CHECK(!rbac_can_set_role(PROTO_ROLE_OWNER, PROTO_ROLE_MEMBER, PROTO_ROLE_SINGLE_GUEST));
     CHECK(!rbac_can_set_role(PROTO_ROLE_MEMBER, PROTO_ROLE_MEMBER, PROTO_ROLE_ADMIN));
@@ -92,21 +86,17 @@ static void test_channel_managers(void) {
 }
 
 static void test_posting_policy(void) {
-    // Everyone.
     CHECK(rbac_can_post(PROTO_POST_EVERYONE, PROTO_ROLE_MEMBER, false, false, false));
     CHECK(rbac_can_post(PROTO_POST_EVERYONE, PROTO_ROLE_SINGLE_GUEST, false, false, false));
-    // Announcement channel: a regular member is blocked, top level and threads.
     CHECK(!rbac_can_post(PROTO_POST_MANAGERS, PROTO_ROLE_MEMBER, false, false, false));
     CHECK(!rbac_can_post(PROTO_POST_MANAGERS, PROTO_ROLE_MEMBER, false, false, true));
     CHECK(!rbac_can_post(PROTO_POST_MANAGERS, PROTO_ROLE_MULTI_GUEST, false, false, false));
-    CHECK(rbac_can_post(PROTO_POST_MANAGERS, PROTO_ROLE_MEMBER, true, false, false));   // Manager.
-    CHECK(rbac_can_post(PROTO_POST_MANAGERS, PROTO_ROLE_MEMBER, false, true, false));   // Creator.
+    CHECK(rbac_can_post(PROTO_POST_MANAGERS, PROTO_ROLE_MEMBER, true, false, false));
+    CHECK(rbac_can_post(PROTO_POST_MANAGERS, PROTO_ROLE_MEMBER, false, true, false));
     CHECK(rbac_can_post(PROTO_POST_MANAGERS, PROTO_ROLE_ADMIN, false, false, false));
     CHECK(rbac_can_post(PROTO_POST_MANAGERS, PROTO_ROLE_OWNER, false, false, false));
-    // Threads open.
     CHECK(!rbac_can_post(PROTO_POST_MANAGERS_THREADS_OPEN, PROTO_ROLE_MEMBER, false, false, false));
     CHECK(rbac_can_post(PROTO_POST_MANAGERS_THREADS_OPEN, PROTO_ROLE_MEMBER, false, false, true));
-    // An unknown policy is as strict as the strictest.
     CHECK(!rbac_can_post((ProtoPostingPolicy)7, PROTO_ROLE_MEMBER, false, false, true));
     CHECK(rbac_can_post((ProtoPostingPolicy)7, PROTO_ROLE_ADMIN, false, false, false));
 }

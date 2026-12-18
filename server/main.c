@@ -1,7 +1,3 @@
-// clack_server: the hub. Loads the configuration (flags > CLACK_* env >
-// --config TOML > defaults), runs the hub until SIGINT/SIGTERM, reloads live
-// settings on SIGHUP, and offers a few operator subcommands.
-
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +21,6 @@ typedef enum {
     SERVER_LIST_INVITES,
     SERVER_BACKUP,
     SERVER_VERIFY_BACKUP,
-    // Part 21.
     SERVER_SET_ROLE,
     SERVER_AUDIT_JSONL,
     SERVER_VERIFY_AUDIT,
@@ -36,15 +31,14 @@ typedef enum {
 
 typedef struct {
     ServerCommand command;
-    const char *argument;      // Name, code or directory for the command.
-    const char *expires;       // --expires (create-invite)
-    const char *max_uses;      // --max-uses (create-invite)
-    const char *role;          // --role (set-role)
-    const char *export_user;   // --export-user (export)
-    ServerConfigSource source; // Settings flags only.
+    const char *argument;
+    const char *expires;
+    const char *max_uses;
+    const char *role;
+    const char *export_user;
+    ServerConfigSource source;
 } ServerArgs;
 
-// Set once before signals are installed; read by the handler only.
 static Hub *g_hub = NULL;
 
 static void server_on_signal(int signo) {
@@ -53,13 +47,13 @@ static void server_on_signal(int signo) {
     }
 #if defined(SIGHUP)
     if (signo == SIGHUP) {
-        hub_request_reload(g_hub);  // Async-signal-safe.
+        hub_request_reload(g_hub);
         return;
     }
 #else
     (void)signo;
 #endif
-    hub_request_stop(g_hub);  // Async-signal-safe.
+    hub_request_stop(g_hub);
 }
 
 static void server_print_usage(const char *program) {
@@ -101,10 +95,6 @@ static void server_print_code(const char *code) {
     }
 }
 
-// ===========================================================================
-// Arguments
-// ===========================================================================
-
 typedef struct {
     const char *flag;
     ServerCommand command;
@@ -129,8 +119,6 @@ static const CommandFlag COMMAND_FLAGS[] = {
     {"--scim-token", SERVER_SCIM_TOKEN, false},
 };
 
-// Returns how many argv entries were consumed (0 = not a command flag, -1 =
-// bad usage).
 static int server_take_command(ServerArgs *args, int argc, char **argv, int i) {
     for (size_t k = 0; k < sizeof(COMMAND_FLAGS) / sizeof(COMMAND_FLAGS[0]); k++) {
         const CommandFlag *c = &COMMAND_FLAGS[k];
@@ -138,7 +126,7 @@ static int server_take_command(ServerArgs *args, int argc, char **argv, int i) {
             continue;
         }
         if (args->command != SERVER_RUN || (c->has_argument && i + 1 >= argc)) {
-            return -1;  // Two commands, or a missing argument.
+            return -1;
         }
         args->command = c->command;
         args->argument = c->has_argument ? argv[i + 1] : NULL;
@@ -166,8 +154,6 @@ static int server_take_command(ServerArgs *args, int argc, char **argv, int i) {
     return 2;
 }
 
-// Splits argv into the command and the settings flags (copied into
-// `settings`, which has argc slots and lives as long as the process).
 static bool server_parse_args(int argc, char **argv, char **settings, ServerArgs *out) {
     ServerArgs args = {0};
     args.command = SERVER_RUN;
@@ -183,7 +169,6 @@ static bool server_parse_args(int argc, char **argv, char **settings, ServerArgs
             i += used;
             continue;
         }
-        // A settings flag and (unless it is a switch) its value.
         int n = server_config_flag_is_switch(argv[i]) ? 1 : 2;
         for (int k = 0; k < n && i + k < argc; k++) {
             settings[args.source.argc] = argv[i + k];
@@ -207,10 +192,6 @@ static bool server_parse_args(int argc, char **argv, char **settings, ServerArgs
     *out = args;
     return true;
 }
-
-// ===========================================================================
-// Commands
-// ===========================================================================
 
 static int server_reset_code(const ServerConfig *config, const char *user_name) {
     if (!proto_user_name_is_valid(str_from_cstr(user_name))) {
@@ -319,16 +300,9 @@ static int server_backup(const ServerConfig *config, const char *dir, bool is_ve
     return EXIT_SUCCESS;
 }
 
-// ===========================================================================
-// Running the hub
-// ===========================================================================
-
 #if defined(_WIN32)
 #include <windows.h>
 
-// Part 20: Windows live-reload mechanism (equivalent to POSIX SIGHUP).
-// A named event ("Local\\ClackServerReload") wakes a tiny waiter thread that
-// calls hub_request_reload(g_hub). Operators run `clack_server --reload`.
 static HANDLE g_win_reload_event = NULL;
 static HANDLE g_win_stop_event = NULL;
 static HANDLE g_win_reload_thread = NULL;
@@ -402,7 +376,6 @@ static void server_announce(Hub *hub, const ServerConfig *config) {
     LOG_INFO("clack_server %s listening on port %u (%s, registration %s)", CLACK_SERVER_VERSION, hub_port(hub),
              hub_uses_tls(hub) ? "TLS 1.3" : "no TLS", server_config_registration_name(config->live.registration));
     LOG_INFO("hub identity fingerprint: %.*s", (int)AUTH_FINGERPRINT_CHARS, fp);
-    // Part 16: the public key federation peers pin ([federation] peers).
     uint8_t key[AUTH_IDENTITY_PUBLIC_BYTES];
     hub_identity_public(hub, key);
     char key_hex[2u * AUTH_IDENTITY_PUBLIC_BYTES + 1u];
@@ -419,7 +392,6 @@ static void server_announce(Hub *hub, const ServerConfig *config) {
     char code[PROTO_INVITE_CODE_CHARS + 1];
     bool is_created = false;
     if (hub_bootstrap_invite(hub, code, &is_created) == ERR_OK && is_created) {
-        // Printed (not logged) once, so the first admin can join.
         printf("\nNo accounts yet. First invite (1 use, valid 7 days, shown only now):\n\n    ");
         server_print_code(code);
         printf("\n\nRevoke it with --revoke-invite if it leaks.\n\n");
@@ -427,10 +399,6 @@ static void server_announce(Hub *hub, const ServerConfig *config) {
         crypto_wipe(code, sizeof(code));
     }
 }
-
-// ===========================================================================
-// Part 21 commands
-// ===========================================================================
 
 static bool server_parse_role(const char *text, ProtoRole *out) {
     if (strcmp(text, "member") == 0) {
@@ -518,7 +486,6 @@ static int server_verify_export(const char *path) {
     return EXIT_SUCCESS;
 }
 
-// The token is shown once and never stored: the hub keeps only its hash.
 static int server_scim_token(void) {
     uint8_t secret[AUTH_TOKEN_SECRET_BYTES];
     uint8_t hash[AUTH_SECRET_HASH_BYTES];
@@ -553,7 +520,6 @@ static int server_run(ServerArgs *args, const ServerConfig *config) {
     server_install_signals();
     err = hub_run(hub);
     LOG_INFO("hub stopping");
-    // Restore default handlers before freeing what the handler points at.
     server_restore_signals();
     g_hub = NULL;
     hub_destroy(&hub);
@@ -564,7 +530,7 @@ static int server_dispatch(ServerArgs *args, const ServerConfig *config) {
     switch (args->command) {
     case SERVER_RUN: return server_run(args, config);
     case SERVER_HELP:
-    case SERVER_VERSION: return EXIT_SUCCESS;  // Handled before loading.
+    case SERVER_VERSION: return EXIT_SUCCESS;
     case SERVER_RESET_CODE: return server_reset_code(config, args->argument);
     case SERVER_CREATE_INVITE: return server_create_invite(config, args);
     case SERVER_REVOKE_INVITE: return server_revoke_invite(config, args->argument);
@@ -589,7 +555,7 @@ int main(int argc, char **argv) {
     }
     ServerArgs args = {0};
     int status = EXIT_FAILURE;
-    ServerConfig *config = calloc(1, sizeof(*config));  // Outlives the hub (borrowed paths).
+    ServerConfig *config = calloc(1, sizeof(*config));
     if (config == NULL || !server_parse_args(argc, argv, settings, &args)) {
         server_print_usage(program);
         status = 2;
@@ -604,7 +570,6 @@ int main(int argc, char **argv) {
         status = EXIT_SUCCESS;
         goto cleanup;
     }
-    // SIGPIPE, the open-file limit, Winsock (config parsing checks addresses).
     plat_server_process_setup();
     char error[CONFIG_MAX_ERROR_BYTES] = {0};
     if (server_config_load(&args.source, config, error) != ERR_OK) {

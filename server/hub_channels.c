@@ -1,21 +1,3 @@
-// Part 16 (protocol v15): public/private channels, the channel browser,
-// topics and descriptions, rename / archive / delete, and group DMs.
-//
-// Security model:
-//   * Every change is authorized here. Creator only: rename, visibility,
-//     archive, unarchive, delete (#general has creator 0: nobody). Part 21:
-//     the channel's managers may do the same except delete; workspace admins
-//     and owners may do all of it in any channel. Topic and
-//     description: any member who is not a guest. DMs and group DMs are
-//     never updated (a group DM is converted instead).
-//   * Guests never browse, join, create or update channels.
-//   * "No such channel", "private" and "not a member" get the same answer,
-//     so outsiders cannot probe which channel ids exist.
-//   * An archived channel is read-only (hub_refuse_if_archived is checked by
-//     every handler that would add to it).
-//   * A deleted channel keeps its slot (ids stay sorted) but has no members,
-//     no name and is never announced again.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -23,10 +5,6 @@
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "hub_internal.h"
-
-// ===========================================================================
-// Packets and introductions
-// ===========================================================================
 
 Packet hub_channel_packet(const Hub *hub, const HubChannel *channel) {
     (void)hub;
@@ -51,13 +29,13 @@ Packet hub_channel_packet(const Hub *hub, const HubChannel *channel) {
     p.data.channel.visibility = channel->visibility;
     p.data.channel.flags = channel->is_archived ? (uint8_t)PROTO_CHANNEL_ARCHIVED : 0u;
     if (channel->is_shared) {
-        p.data.channel.flags |= (uint8_t)PROTO_CHANNEL_SHARED;  // Members bind crypto_id.
+        p.data.channel.flags |= (uint8_t)PROTO_CHANNEL_SHARED;
         p.data.channel.crypto_id = channel->crypto_id;
     }
     p.data.channel.creator_id = channel->creator_id;
     p.data.channel.topic = str_make(channel->topic, channel->topic_len);
     p.data.channel.description = str_make(channel->description, channel->description_len);
-    p.data.channel.posting_policy = channel->posting_policy;  // Part 21 (v19).
+    p.data.channel.posting_policy = channel->posting_policy;
     p.data.channel.manager_count = channel->manager_count;
     memcpy(p.data.channel.manager_ids, channel->manager_ids, sizeof(channel->manager_ids));
     return p;
@@ -83,16 +61,15 @@ ErrCode hub_join_member(Hub *hub, int32_t channel_index, int32_t user_index) {
     ErrCode err = sdb_insert_member(hub->db, hub->channels[channel_index].id, hub->users[user_index].id,
                                     hub_wall_clock_ms());
     if (err != ERR_OK) {
-        return err;  // Storage failure: drop the connection, keep serving others.
+        return err;
     }
     hub_set_membership(hub, channel_index, user_index, true);
-    // Guests learn who they can now see before any MEMBER names them.
     hub_guest_reveal_channel(hub, channel_index, user_index);
     hub_introduce_channel(hub, channel_index, user_index);
     Packet member = hub_member_packet(hub, channel_index, user_index);
     hub_send_to_members(hub, channel_index, &member);
     if (hub->channels[channel_index].is_shared && !hub->users[user_index].is_remote) {
-        hub_fed_on_member(hub, channel_index, user_index, true);  // Part 16: the peer hub learns them.
+        hub_fed_on_member(hub, channel_index, user_index, true);
     }
     return ERR_OK;
 }
@@ -120,10 +97,6 @@ static bool hub_channel_is_named(const HubChannel *channel) {
     return !channel->is_dm && !channel->is_group_dm && !channel->is_deleted;
 }
 
-// ===========================================================================
-// Channel browser and self-join
-// ===========================================================================
-
 ErrCode hub_handle_channel_list_public(Hub *hub, HubConn *conn) {
     if (hub_user_is_guest(hub, conn->user_index)) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);
@@ -132,7 +105,6 @@ ErrCode hub_handle_channel_list_public(Hub *hub, HubConn *conn) {
     if (!hub_take_token(hub, conn, 0)) {
         return ERR_OK;
     }
-    // A new request restarts the listing (the client wants a fresh view).
     conn->is_listing_directory = true;
     conn->list_i = 0;
     conn->list_count = 0;
@@ -140,8 +112,6 @@ ErrCode hub_handle_channel_list_public(Hub *hub, HubConn *conn) {
     return ERR_OK;
 }
 
-// Public channels, plus private ones the asker belongs to (Part 21: every
-// named channel for an admin's console listing).
 static bool hub_directory_lists(const Hub *hub, const HubConn *conn, int32_t channel_index) {
     const HubChannel *channel = &hub->channels[channel_index];
     if (!hub_channel_is_named(channel)) {
@@ -200,11 +170,11 @@ ErrCode hub_handle_channel_join(Hub *hub, HubConn *conn, const Packet *p) {
         return ERR_OK;
     }
     if (hub_is_member(hub, conn->user_index, ch)) {
-        hub_introduce_channel(hub, ch, conn->user_index);  // Idempotent: lets the client switch.
+        hub_introduce_channel(hub, ch, conn->user_index);
         return ERR_OK;
     }
     if (hub_barrier_blocks_channel(hub, ch, conn->user_index)) {
-        hub_send_error(conn, PROTO_ERR_INFO_BARRIER, channel_id);  // Part 21.
+        hub_send_error(conn, PROTO_ERR_INFO_BARRIER, channel_id);
         return ERR_OK;
     }
     if (hub_refuse_if_archived(hub, conn, ch) || !hub_take_token(hub, conn, channel_id)) {
@@ -214,10 +184,6 @@ ErrCode hub_handle_channel_join(Hub *hub, HubConn *conn, const Packet *p) {
              (unsigned long long)channel_id);
     return hub_join_member(hub, ch, conn->user_index);
 }
-
-// ===========================================================================
-// CHANNEL_UPDATE
-// ===========================================================================
 
 static bool hub_update_is_creator_only(ProtoChannelUpdateOp op) {
     switch (op) {
@@ -234,7 +200,6 @@ static bool hub_update_is_creator_only(ProtoChannelUpdateOp op) {
     return true;
 }
 
-// The channel this update may change, or -1 (an error has been sent).
 static int32_t hub_updatable_channel(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t channel_id = p->data.channel_update.channel_id;
     ProtoChannelUpdateOp op = p->data.channel_update.op;
@@ -259,7 +224,7 @@ static ErrCode hub_update_rename(Hub *hub, HubConn *conn, int32_t ch, StrSlice n
     HubChannel *channel = &hub->channels[ch];
     int32_t existing = hub_find_channel_by_name(hub, name);
     if (existing == ch) {
-        return ERR_OK;  // Same name: nothing to do.
+        return ERR_OK;
     }
     if (existing >= 0) {
         hub_send_error(conn, PROTO_ERR_CHANNEL_EXISTS, channel->id);
@@ -306,8 +271,6 @@ ErrCode hub_channel_set_archived(Hub *hub, int32_t channel_index, bool is_archiv
     return err;
 }
 
-// Members are told first (while they still are members), then everything
-// in memory forgets the channel.
 ErrCode hub_channel_delete(Hub *hub, int32_t ch, uint64_t by_user_id) {
     HubChannel *channel = &hub->channels[ch];
     ErrCode err = sdb_delete_channel(hub->db, channel->id, hub_wall_clock_ms());
@@ -372,17 +335,11 @@ ErrCode hub_handle_channel_update(Hub *hub, HubConn *conn, const Packet *p) {
     }
     ErrCode err = hub_apply_update(hub, conn, ch, p);
     if (err == ERR_OK && !hub->channels[ch].is_deleted) {
-        hub_announce_channel(hub, ch);  // Every member sees the new state (the asker included).
+        hub_announce_channel(hub, ch);
     }
     return err;
 }
 
-// ===========================================================================
-// Group DMs
-// ===========================================================================
-
-// The full member set (asker included), ascending, or false when someone is
-// unknown, deleted or hidden from the asker (all answered alike).
 static bool hub_group_dm_members(const Hub *hub, int32_t self_index, ByteSlice others, uint64_t *out_ids,
                                  int32_t *out_indexes, size_t *out_count) {
     size_t count = proto_ids_count(others);
@@ -392,7 +349,6 @@ static bool hub_group_dm_members(const Hub *hub, int32_t self_index, ByteSlice o
     for (size_t i = 0; i < count; i++) {
         uint64_t id = proto_ids_at(others, i);
         int32_t index = hub_find_user_by_id(hub, id);
-        // Part 16: remote (federated) people only take part in their shared channel.
         if (id == self_id || index < 0 || hub->users[index].is_deactivated || hub->users[index].is_remote ||
             !hub_user_can_see(hub, self_index, index)) {
             return false;
@@ -416,8 +372,6 @@ static bool hub_group_dm_members(const Hub *hub, int32_t self_index, ByteSlice o
     return true;
 }
 
-// "@gdm-" + the first 16 bytes (hex) of SHA-256 over the member ids: a
-// unique name column value no #channel can ever have ('@' is not allowed).
 static void hub_group_dm_key(const uint64_t *ids, size_t count, char out[64]) {
     uint8_t wire[(PROTO_MAX_GROUP_DM_OTHERS + 1u) * 8u];
     proto_ids_write(ids, count, wire);
@@ -441,7 +395,7 @@ static ErrCode hub_create_group_dm(Hub *hub, HubConn *conn, const uint64_t *ids,
         err = hub_append_group_dm_channel(hub, id, &ch);
     }
     if (err != ERR_OK) {
-        return err;  // Storage failure: drop the connection, keep serving others.
+        return err;
     }
     hub->channels[ch].creator_id = self_id;
     hub->channels[ch].created_at_ms = now_ms;
@@ -468,14 +422,14 @@ ErrCode hub_handle_open_group_dm(Hub *hub, HubConn *conn, const Packet *p) {
     }
     for (size_t i = 0; i < count; i++) {
         if (indexes[i] != conn->user_index && hub_barrier_blocks(hub, conn->user_index, indexes[i])) {
-            hub_send_error(conn, PROTO_ERR_INFO_BARRIER, 0);  // Part 21.
+            hub_send_error(conn, PROTO_ERR_INFO_BARRIER, 0);
             return ERR_OK;
         }
     }
     int32_t existing = hub_find_group_dm(hub, ids, count);
     if (existing >= 0) {
         Packet channel = hub_channel_packet(hub, &hub->channels[existing]);
-        hub_send(conn, &channel);  // Lets the asker's client switch to it.
+        hub_send(conn, &channel);
         return ERR_OK;
     }
     if (!hub_take_token(hub, conn, 0)) {
@@ -488,8 +442,6 @@ ErrCode hub_handle_open_group_dm(Hub *hub, HubConn *conn, const Packet *p) {
     return hub_create_group_dm(hub, conn, ids, indexes, count);
 }
 
-// Any member may turn a group DM into a private #channel they then own.
-// Its history, members and keys stay; from then on people can be invited.
 ErrCode hub_handle_convert_group_dm(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t channel_id = p->data.convert_group_dm.channel_id;
     StrSlice name = p->data.convert_group_dm.name;

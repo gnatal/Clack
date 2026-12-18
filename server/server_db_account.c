@@ -1,18 +1,9 @@
-// Accounts, sessions, profiles and hub keys (Part 5). Every query is a
-// prepared statement from server_db.c's table, with bound parameters.
-
 #include <string.h>
 
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "server_db_internal.h"
 
-// ===========================================================================
-// Users: profile columns of LOAD_USERS
-// ===========================================================================
-
-// Columns: 8 small sha, 9 small size, 10 large sha, 11 large size. Anything
-// malformed (a tampered database) reads as "no avatar".
 static void sdb_read_avatar(sqlite3_stmt *stmt, AvatarPair *out) {
     *out = (AvatarPair){0};
     const void *small_sha = sqlite3_column_blob(stmt, 8);
@@ -43,7 +34,6 @@ void sdb_read_user_profile(sqlite3_stmt *stmt, SdbUser *user) {
     user->bio = sdb_column_text(stmt, 6);
     user->profile_rev = sdb_column_id(stmt, 7);
     sdb_read_avatar(stmt, &user->avatar);
-    // Part 9: columns 12..14 carry the signed E2EE public bundle (if published).
     user->has_e2ee_key = false;
     const void *ed = sqlite3_column_blob(stmt, 12);
     const void *x = sqlite3_column_blob(stmt, 13);
@@ -61,13 +51,12 @@ void sdb_read_user_profile(sqlite3_stmt *stmt, SdbUser *user) {
             memset(&user->e2ee_key, 0, sizeof(user->e2ee_key));
         }
     }
-    // Part 15: the extras blob is checked by the hub like wire input.
     const void *extras = sqlite3_column_blob(stmt, 15);
     int extras_len = sqlite3_column_bytes(stmt, 15);
     user->profile_extras = (extras != NULL && extras_len > 0) ? bytes_make(extras, (size_t)extras_len)
                                                               : bytes_make(NULL, 0);
     user->is_deactivated = sqlite3_column_type(stmt, 16) != SQLITE_NULL;
-    user->guest_kind = (uint8_t)(sqlite3_column_int(stmt, 17) & 0xFF);  // Part 16; validated by the hub.
+    user->guest_kind = (uint8_t)(sqlite3_column_int(stmt, 17) & 0xFF);
     sqlite3_int64 remote = sqlite3_column_int64(stmt, 18);
     user->remote_global_id = (remote > 0) ? (uint64_t)remote : 0u;
 }
@@ -89,10 +78,6 @@ ErrCode sdb_set_user_e2ee_key(ServerDb *db, uint64_t user_id, const E2eePublicBu
     }
     return sdb_step_write(db, stmt, rc, NULL);
 }
-
-// ===========================================================================
-// hub_meta
-// ===========================================================================
 
 ErrCode sdb_meta_get(ServerDb *db, const char *key, uint8_t *out, size_t len, bool *out_found) {
     if (db == NULL || key == NULL || out == NULL || out_found == NULL) {
@@ -116,7 +101,7 @@ ErrCode sdb_meta_get(ServerDb *db, const char *key, uint8_t *out, size_t len, bo
     } else if (rc != SQLITE_DONE) {
         err = ERR_DB;
     }
-    sqlite3_reset(stmt);  // Also drops SQLite's copy of the value.
+    sqlite3_reset(stmt);
     return err;
 }
 
@@ -132,10 +117,6 @@ ErrCode sdb_meta_set(ServerDb *db, const char *key, ByteSlice value) {
     return sdb_step_write(db, stmt, rc, NULL);
 }
 
-// ===========================================================================
-// Passwords and profiles
-// ===========================================================================
-
 ErrCode sdb_password_hash(ServerDb *db, uint64_t user_id, char out_hash[SDB_PASSWORD_HASH_CHARS], bool *out_has) {
     if (db == NULL || out_hash == NULL || out_has == NULL || !sdb_id_fits(user_id)) {
         return ERR_INVALID_ARG;
@@ -149,7 +130,6 @@ ErrCode sdb_password_hash(ServerDb *db, uint64_t user_id, char out_hash[SDB_PASS
     int rc = sqlite3_step(stmt);
     if (rc == SQLITE_ROW && sqlite3_column_type(stmt, 0) == SQLITE_TEXT) {
         StrSlice hash = sdb_column_text(stmt, 0);
-        // A stored hash that does not fit is treated as no match, never cut.
         if (hash.len > 0 && hash.len < SDB_PASSWORD_HASH_CHARS) {
             memcpy(out_hash, hash.ptr, hash.len);
             out_hash[hash.len] = '\0';
@@ -199,7 +179,6 @@ ErrCode sdb_set_profile(ServerDb *db, uint64_t user_id, StrSlice display_name, S
     return sdb_step_write(db, stmt, rc, NULL);
 }
 
-// Binds one rendition (sha, size) at `index`, `index + 1`, or two NULLs.
 static int sdb_bind_avatar_ref(sqlite3_stmt *stmt, int index, const AvatarRef *ref) {
     if (ref == NULL) {
         int rc = sqlite3_bind_null(stmt, index);
@@ -228,10 +207,6 @@ ErrCode sdb_set_avatar(ServerDb *db, uint64_t user_id, const AvatarPair *avatar,
     return sdb_step_write(db, stmt, rc, NULL);
 }
 
-// ===========================================================================
-// Sessions
-// ===========================================================================
-
 ErrCode sdb_insert_session(ServerDb *db, uint64_t user_id, const uint8_t secret_hash[SDB_SECRET_HASH_BYTES],
                            int64_t now_ms, int64_t expires_at_ms, uint64_t *out_session_id) {
     if (db == NULL || secret_hash == NULL || out_session_id == NULL || !sdb_id_fits(user_id)) {
@@ -257,7 +232,7 @@ ErrCode sdb_find_session(ServerDb *db, uint64_t session_id, bool *out_found, Sdb
     }
     *out_found = false;
     if (!sdb_id_fits(session_id)) {
-        return ERR_OK;  // A forged id beyond SQLite's range: simply unknown.
+        return ERR_OK;
     }
     sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_FIND_SESSION);
     if (sqlite3_bind_int64(stmt, 1, (sqlite3_int64)session_id) != SQLITE_OK) {
@@ -363,7 +338,6 @@ ErrCode sdb_set_reset_code(ServerDb *db, uint64_t user_id, const uint8_t code_ha
     return sdb_step_write(db, stmt, rc, NULL);
 }
 
-// The stored hash and expiry; *out_found false when the user has no code.
 static ErrCode sdb_find_reset_code(ServerDb *db, uint64_t user_id, uint8_t out_hash[SDB_SECRET_HASH_BYTES],
                                    int64_t *out_expires_ms, bool *out_found) {
     *out_found = false;
@@ -400,17 +374,12 @@ ErrCode sdb_take_reset_code(ServerDb *db, uint64_t user_id, const uint8_t code_h
     bool is_expired = expires_ms <= now_ms;
     bool matches = !is_expired && crypto_bytes_equal(stored, code_hash, SDB_SECRET_HASH_BYTES);
     if (matches || is_expired) {
-        // Single use: spent before the new password is even hashed.
         sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_DELETE_RESET);
         err = sdb_step_write(db, stmt, sqlite3_bind_int64(stmt, 1, (sqlite3_int64)user_id), NULL);
     }
     *out_matches = matches && err == ERR_OK;
     return err;
 }
-
-// ===========================================================================
-// Blob cleanup (replaced avatars, consumed avatar sources)
-// ===========================================================================
 
 ErrCode sdb_blob_is_referenced(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], bool *out_referenced) {
     if (db == NULL || sha256 == NULL || out_referenced == NULL) {

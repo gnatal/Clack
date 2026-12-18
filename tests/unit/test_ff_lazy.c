@@ -1,8 +1,3 @@
-// Part 22: FFmpeg loaded on first use. This test links clack_ffmpeg_lazy
-// (CMake property CLACK_FFMPEG_LAZY), exactly like the desktop client:
-// nothing of FFmpeg is loaded at start, media_init does not load it, and
-// the first decode does, after which decoding behaves as with direct links.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,7 +31,7 @@ static uint8_t *read_fixture(const char *name, size_t *out_len) {
 
 static void test_not_loaded_at_start(void) {
     CHECK(!ff_lazy_is_loaded());
-    media_init();  // Only records the log level.
+    media_init();
     CHECK(!ff_lazy_is_loaded());
 }
 

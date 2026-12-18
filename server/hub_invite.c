@@ -1,14 +1,3 @@
-// Workspace metadata and invite links (Part 13, protocol v12).
-//
-// Invite codes are 20 symbols of the reset-code alphabet (100 random bits).
-// The hub stores only auth_invite_code_hash(code) and shows a code exactly
-// once: to the operator who ran --create-invite, or in the INVITE_LINK
-// answer to the member who created it. Codes are never logged.
-//
-// A code is checked (read-only) before the password is hashed, then spent
-// atomically together with the account insert (hub_auth.c), so two people
-// can never both take the last use.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -20,10 +9,6 @@ _Static_assert(SDB_INVITE_HASH_BYTES == AUTH_SECRET_HASH_BYTES, "invite hash siz
 _Static_assert(PROTO_INVITE_CODE_CHARS == RESET_CODE_CHARS, "invite code length mismatch");
 
 static const char META_BOOTSTRAP_INVITE[] = "bootstrap_invite_issued";
-
-// ===========================================================================
-// Workspace info
-// ===========================================================================
 
 static uint32_t hub_features(const Hub *hub) {
     uint32_t features = PROTO_FEATURE_E2EE;
@@ -37,12 +22,12 @@ static uint32_t hub_features(const Hub *hub) {
         features |= PROTO_FEATURE_INVITES;
     }
     if (totp_is_available()) {
-        features |= PROTO_FEATURE_TOTP;  // Part 15: needs HMAC-SHA1 (OpenSSL).
+        features |= PROTO_FEATURE_TOTP;
     }
     if (hub->config.fed_peer_count > 0) {
-        features |= PROTO_FEATURE_FEDERATION;  // Part 16: shared channels exist.
+        features |= PROTO_FEATURE_FEDERATION;
     }
-    features |= PROTO_FEATURE_ADMIN;  // Part 21: roles, the Admin Console, reports.
+    features |= PROTO_FEATURE_ADMIN;
     if (hub_sso_is_enabled(hub)) {
         features |= PROTO_FEATURE_SSO;
         if (hub->config.sso.disable_passwords) {
@@ -63,13 +48,9 @@ void hub_send_workspace_info(Hub *hub, HubConn *conn) {
     for (uint32_t i = 0; i < hub->config.live.profile_field_count; i++) {
         info.data.workspace_info.profile_fields[i] = str_from_cstr(hub->config.live.profile_fields[i]);
     }
-    hub_fill_policy(hub, &info);  // Part 21: signed compliance policy, emoji policy, SSO.
+    hub_fill_policy(hub, &info);
     hub_send(conn, &info);
 }
-
-// ===========================================================================
-// Registration policy
-// ===========================================================================
 
 static bool hub_name_has_allowed_suffix(const HubLiveSettings *live, StrSlice name) {
     if (live->handle_suffix_count == 0) {
@@ -97,8 +78,6 @@ ErrCode hub_check_registration(Hub *hub, StrSlice name, bool has_invite, const c
     if (!has_invite) {
         return (live->registration == PROTO_REGISTRATION_INVITE_ONLY) ? ERR_INVALID_INVITE : ERR_OK;
     }
-    // An invite on an open hub is still checked: a bad one is an error, not
-    // silently ignored (the person would think they joined through it).
     uint8_t hash[SDB_INVITE_HASH_BYTES];
     hub_invite_hash(invite_code, hash);
     bool found = false;
@@ -111,10 +90,6 @@ ErrCode hub_check_registration(Hub *hub, StrSlice name, bool has_invite, const c
     return (found && sdb_invite_is_usable(&invite, hub_wall_clock_ms())) ? ERR_OK : ERR_INVALID_INVITE;
 }
 
-// ===========================================================================
-// Protocol: create / revoke / list
-// ===========================================================================
-
 static void hub_invite_fill(Packet *p, const SdbInvite *inv) {
     p->type = PACKET_INVITE_LINK;
     p->data.invite_link.invite_id = inv->id;
@@ -126,7 +101,6 @@ static void hub_invite_fill(Packet *p, const SdbInvite *inv) {
     p->data.invite_link.is_revoked = inv->is_revoked;
 }
 
-// A fresh code and its stored row. The code leaves only through out_code.
 static ErrCode hub_invite_insert(ServerDb *db, uint64_t creator_id, uint64_t expires_in_ms, uint32_t max_uses,
                                  char out_code[PROTO_INVITE_CODE_CHARS + 1], SdbInvite *out_invite) {
     if (expires_in_ms > PROTO_MAX_INVITE_TTL_MS || max_uses > PROTO_MAX_INVITE_USES) {
@@ -155,7 +129,7 @@ static void hub_invite_reply_with_code(HubConn *conn, const SdbInvite *inv, char
 
 ErrCode hub_handle_invite_link_create(Hub *hub, HubConn *conn, const Packet *packet) {
     const HubLiveSettings *live = &hub->config.live;
-    bool is_guest = hub_user_is_guest(hub, conn->user_index);  // Part 16: guests never invite.
+    bool is_guest = hub_user_is_guest(hub, conn->user_index);
     if (!live->allow_member_invites || live->registration == PROTO_REGISTRATION_CLOSED || is_guest) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);
         return ERR_OK;
@@ -177,9 +151,6 @@ ErrCode hub_handle_invite_link_create(Hub *hub, HubConn *conn, const Packet *pac
     return ERR_OK;
 }
 
-// Part 16: a guest invite names channels the creator made (and that can
-// still take people); the code and its grant are stored together, so a
-// failure can never leave a full member invite behind.
 static bool hub_guest_channels_allowed(const Hub *hub, int32_t user_index, ByteSlice ids) {
     size_t count = proto_ids_count(ids);
     for (size_t i = 0; i < count; i++) {
@@ -241,7 +212,6 @@ ErrCode hub_handle_guest_invite_create(Hub *hub, HubConn *conn, const Packet *pa
     return ERR_OK;
 }
 
-// The one INVITE_LINK that carries the code; the copies are wiped after.
 static void hub_invite_reply_with_code(HubConn *conn, const SdbInvite *inv, char code[PROTO_INVITE_CODE_CHARS + 1]) {
     Packet reply = {0};
     hub_invite_fill(&reply, inv);
@@ -260,12 +230,11 @@ ErrCode hub_handle_invite_link_revoke(Hub *hub, HubConn *conn, const Packet *pac
     uint64_t creator = hub->users[conn->user_index].id;
     ErrCode err = sdb_revoke_invite(hub->db, packet->data.invite_link_revoke.invite_id, creator, &found);
     if (err != ERR_OK || !found) {
-        // Someone else's invite and no such invite get the same answer.
         hub_send_error(conn, PROTO_ERR_INVALID_INVITE, 0);
         return ERR_OK;
     }
     LOG_INFO("invite %llu revoked by its creator", (unsigned long long)packet->data.invite_link_revoke.invite_id);
-    return hub_handle_invite_link_list(hub, conn);  // The caller sees the new state.
+    return hub_handle_invite_link_list(hub, conn);
 }
 
 typedef struct {
@@ -296,10 +265,6 @@ ErrCode hub_handle_invite_link_list(Hub *hub, HubConn *conn) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// Bootstrap invite (first start of an invite-only hub)
-// ===========================================================================
-
 ErrCode hub_bootstrap_invite(Hub *hub, char out_code[PROTO_INVITE_CODE_CHARS + 1], bool *out_created) {
     if (hub == NULL || out_code == NULL || out_created == NULL) {
         return ERR_INVALID_ARG;
@@ -326,10 +291,6 @@ ErrCode hub_bootstrap_invite(Hub *hub, char out_code[PROTO_INVITE_CODE_CHARS + 1
     }
     return err;
 }
-
-// ===========================================================================
-// Operator tools (offline database access; safe while the hub runs)
-// ===========================================================================
 
 ErrCode hub_create_invite(const char *db_path, uint64_t expires_in_ms, uint32_t max_uses,
                           char out_code[PROTO_INVITE_CODE_CHARS + 1], uint64_t *out_id) {

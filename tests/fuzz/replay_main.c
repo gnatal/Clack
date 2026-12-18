@@ -1,9 +1,3 @@
-// Standalone driver for the fuzz targets when libFuzzer is not available
-// (e.g. Apple clang): runs LLVMFuzzerTestOneInput over every file named on
-// the command line (directories are walked one level deep), plus truncated
-// and bit-flipped variants of each, so `ctest` exercises the targets with
-// the sanitizers on every build.
-
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +21,7 @@ static void replay_variants(const uint8_t *bytes, size_t len) {
     size_t step = (len / REPLAY_CUTS > 0) ? len / REPLAY_CUTS : 1u;
     for (size_t cut = 1; cut < len; cut += step) {
         memcpy(copy, bytes, cut);
-        LLVMFuzzerTestOneInput(copy, cut);  // Exact-size buffer: ASan sees overreads.
+        LLVMFuzzerTestOneInput(copy, cut);
     }
     for (size_t i = 0; i < len; i += step) {
         memcpy(copy, bytes, len);

@@ -1,6 +1,3 @@
-// Part 22: libclack_client through its public header only, against a real
-// in-process hub: register, receive #general, message another client,
-// resume with the session token, and refuse a hub with the wrong identity.
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -76,7 +73,6 @@ static void live_hub_stop(LiveHub *lh) {
     rm_tree_shallow(lh->dir);
 }
 
-// What one companion has seen so far.
 typedef struct {
     bool is_signed_in;
     bool is_secured;
@@ -151,7 +147,7 @@ static void test_abi_basics(void) {
     CHECK(clack_client_poll(c, &evt) == 0);
     CHECK(clack_client_send_text(c, 1, "hi", 2) == CLACK_E_NOT_CONNECTED);
     ClackConnectOptions bad = {.struct_size = 4, .host = "127.0.0.1", .port = 1, .user_name = "x"};
-    CHECK(clack_client_connect(c, &bad) == CLACK_E_INVALID_ARG);  // Old / wrong struct_size.
+    CHECK(clack_client_connect(c, &bad) == CLACK_E_INVALID_ARG);
     uint8_t token[CLACK_SESSION_TOKEN_BYTES];
     CHECK(clack_client_session_token(c, token) == CLACK_E_NOT_CONNECTED);
     clack_client_destroy(c);
@@ -183,10 +179,9 @@ static void test_message_round_trip(const LiveHub *lh) {
     CHECK(strcmp(b.last_text, hello) == 0);
     clack_client_destroy(bob);
 
-    // Resume with the session token, pinning the identity seen first.
     uint8_t token[CLACK_SESSION_TOKEN_BYTES];
     CHECK(clack_client_session_token(alice, token) == CLACK_OK);
-    CHECK(clack_client_session_token(alice, token) == CLACK_E_NOT_CONNECTED);  // Handed over once.
+    CHECK(clack_client_session_token(alice, token) == CLACK_E_NOT_CONNECTED);
     clack_client_destroy(alice);
     Seen again = {0};
     ClackClient *resumed = connect_as(lh, "alice", false, token, a.identity);
@@ -194,7 +189,6 @@ static void test_message_round_trip(const LiveHub *lh) {
     CHECK(again.is_signed_in);
     clack_client_destroy(resumed);
 
-    // A different pinned identity: the hub is refused before signing in.
     uint8_t wrong[CLACK_IDENTITY_BYTES];
     memcpy(wrong, a.identity, sizeof(wrong));
     wrong[0] ^= 0x01u;

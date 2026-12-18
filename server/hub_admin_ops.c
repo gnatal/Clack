@@ -1,8 +1,3 @@
-// Part 21 (protocol v19): the Admin Console operations that are not about
-// users or roles. Authorization already happened (hub_rbac.c); each handler
-// still validates its own arguments like any wire input, replies with
-// ADMIN_RESULT (or rows + ADMIN_LIST_DONE) and writes the audit log.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -15,7 +10,7 @@ static const char META_DEFAULT_QUOTA[] = "default_quota";
 
 #define HUB_REPORT_PAGE_BYTES (96u * 1024u)
 #define HUB_MIB               (1024ull * 1024ull)
-#define HUB_MAX_QUOTA_MIB     (1024u * 1024u)  // 1 TiB.
+#define HUB_MAX_QUOTA_MIB     (1024u * 1024u)
 
 static void hub_admin_fail(const AdminRequest *req, ProtoError error) {
     hub_admin_reply(req, (uint8_t)error, req->packet->data.admin.target_id, 0, str_make("", 0));
@@ -25,11 +20,6 @@ static void hub_admin_detail_u64(char *out, size_t cap, const char *label, uint6
     snprintf(out, cap, "%s=%llu", label, (unsigned long long)value);
 }
 
-// ===========================================================================
-// Channels
-// ===========================================================================
-
-// A named, not deleted channel by target_id (else the refusal is sent).
 static int32_t hub_admin_target_channel(const AdminRequest *req) {
     int32_t ch = hub_find_channel_by_id(req->hub, req->packet->data.admin.target_id);
     if (ch < 0 || req->hub->channels[ch].is_dm || req->hub->channels[ch].is_group_dm ||
@@ -143,7 +133,7 @@ static ErrCode hub_admin_channel_delete(const AdminRequest *req) {
                       str_equals(str_make(hub->channels[ch].name, hub->channels[ch].name_len),
                                  str_from_cstr(HUB_DEFAULT_CHANNEL));
     if (is_default || hub->channels[ch].is_shared) {
-        hub_admin_fail(req, PROTO_ERR_FORBIDDEN);  // #general and federated channels stay.
+        hub_admin_fail(req, PROTO_ERR_FORBIDDEN);
         return ERR_OK;
     }
     uint64_t channel_id = hub->channels[ch].id;
@@ -162,13 +152,9 @@ static ErrCode hub_admin_list_channels(const AdminRequest *req) {
     conn->is_admin_listing = true;
     conn->list_i = 0;
     conn->list_count = 0;
-    hub_pump_directory(req->hub, conn);  // CHANNEL_DIRECTORY rows, then CHANNEL_LIST_DONE.
+    hub_pump_directory(req->hub, conn);
     return ERR_OK;
 }
-
-// ===========================================================================
-// Emotes
-// ===========================================================================
 
 static ErrCode hub_admin_emote(const AdminRequest *req, bool is_delete) {
     Hub *hub = req->hub;
@@ -214,10 +200,6 @@ static ErrCode hub_admin_emoji_policy(const AdminRequest *req) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// Retention and storage
-// ===========================================================================
-
 static void hub_retention_memory_set(Hub *hub, uint64_t channel_id, uint32_t days, bool is_clear) {
     for (uint32_t i = 0; i < hub->retention_rule_count; i++) {
         if (hub->retention_rules[i].channel_id != channel_id) {
@@ -247,7 +229,7 @@ static ErrCode hub_admin_set_retention(const AdminRequest *req) {
         }
         return ERR_OK;
     }
-    bool is_clear = channel_id != 0 && days == 0;  // The channel follows the workspace rule again.
+    bool is_clear = channel_id != 0 && days == 0;
     ErrCode err = sdb_set_retention(hub->db, channel_id, days, is_clear);
     if (err != ERR_OK) {
         return err;
@@ -390,10 +372,6 @@ static ErrCode hub_admin_set_quota(const AdminRequest *req) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// Audit log
-// ===========================================================================
-
 typedef struct {
     const AdminRequest *req;
     uint32_t sent;
@@ -410,7 +388,6 @@ static bool hub_admin_audit_row(const SdbAuditRow *row, void *userdata) {
     p.data.admin_audit.action = row->action;
     p.data.admin_audit.target_kind = row->target_kind;
     p.data.admin_audit.target_id = row->target_id;
-    // Stored text is re-checked like wire input before it is sent on.
     bool is_valid = proto_admin_text_is_valid(row->detail, PROTO_MAX_AUDIT_DETAIL_BYTES);
     p.data.admin_audit.detail = is_valid ? row->detail : str_make("", 0);
     memcpy(p.data.admin_audit.hash, row->hash, PROTO_AUDIT_HASH_BYTES);
@@ -436,10 +413,6 @@ static ErrCode hub_admin_audit_query(const AdminRequest *req) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// Reports
-// ===========================================================================
-
 typedef struct {
     const AdminRequest *req;
     uint32_t sent;
@@ -460,7 +433,7 @@ static bool hub_admin_report_row(const SdbReport *row, void *userdata) {
                     proto_admin_text_is_valid(row->note, PROTO_MAX_REPORT_NOTE_BYTES);
     page->last_id = row->id;
     if (!is_valid) {
-        return true;  // A row that does not validate is skipped, never sent.
+        return true;
     }
     Packet p = {0};
     p.type = PACKET_ADMIN_REPORT;
@@ -555,7 +528,7 @@ static ErrCode hub_admin_report_resolve(const AdminRequest *req) {
     int32_t author = hub_find_user_by_id(hub, report.author_id);
     if (action == PROTO_REPORT_BAN &&
         (author < 0 || author == req->actor_index || !rbac_can_act_on(req->actor_role, hub_user_role(hub, author)))) {
-        hub_admin_fail(req, PROTO_ERR_FORBIDDEN);  // Same rule as DEACTIVATE.
+        hub_admin_fail(req, PROTO_ERR_FORBIDDEN);
         return ERR_OK;
     }
     err = hub_admin_apply_report(req, &report, action);
@@ -571,10 +544,6 @@ static ErrCode hub_admin_report_resolve(const AdminRequest *req) {
     hub_admin_done(req);
     return ERR_OK;
 }
-
-// ===========================================================================
-// Information barriers
-// ===========================================================================
 
 static bool hub_group_exists(const Hub *hub, uint64_t group_id) {
     for (uint32_t i = 0; i < hub->user_group_count; i++) {
@@ -640,10 +609,6 @@ static ErrCode hub_admin_list_barriers(const AdminRequest *req) {
     return ERR_OK;
 }
 
-// ===========================================================================
-// Export
-// ===========================================================================
-
 static ErrCode hub_admin_export(const AdminRequest *req) {
     uint64_t user_id = req->packet->data.admin.target_id;
     if (user_id != 0 && hub_find_user_by_id(req->hub, user_id) < 0) {
@@ -663,10 +628,6 @@ static ErrCode hub_admin_export(const AdminRequest *req) {
     hub_admin_reply(req, HUB_ADMIN_OK, user_id, bytes, str_from_cstr(name));
     return ERR_OK;
 }
-
-// ===========================================================================
-// Dispatch
-// ===========================================================================
 
 ErrCode hub_admin_run_op(const AdminRequest *req) {
     switch (req->packet->data.admin.op) {
@@ -694,7 +655,7 @@ ErrCode hub_admin_run_op(const AdminRequest *req) {
     case PROTO_ADMIN_REACTIVATE:
     case PROTO_ADMIN_RESET_CODE:
     case PROTO_ADMIN_REVOKE_SESSIONS:
-        break;  // hub_rbac.c.
+        break;
     }
     return ERR_MALFORMED_PACKET;
 }

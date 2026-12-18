@@ -1,6 +1,3 @@
-// Glyph atlas bookkeeping: hits, LRU eviction that never touches glyphs
-// drawn in the current frame, and key validation.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -41,14 +38,12 @@ static void test_lru_eviction_spares_current_frame(void) {
         atlas_cache_begin_frame(cache);
         CHECK(atlas_cache_insert(cache, key_n(buf, sizeof buf, i), &cell, &evicted) == ERR_OK);
     }
-    // Frame: touch glyph 0, then add glyph 3 -> glyph 1 (oldest untouched) goes.
     atlas_cache_begin_frame(cache);
     CHECK(atlas_cache_lookup(cache, key_n(buf, sizeof buf, 0), &cell));
     CHECK(atlas_cache_insert(cache, key_n(buf, sizeof buf, 3), &cell, &evicted) == ERR_OK);
     CHECK(evicted && cell == 1);
     CHECK(!atlas_cache_lookup(cache, key_n(buf, sizeof buf, 1), &cell));
     CHECK(atlas_cache_lookup(cache, key_n(buf, sizeof buf, 2), &cell) && cell == 2);
-    // Every cell now drawn this frame: inserting must fail, not evict.
     CHECK(atlas_cache_insert(cache, key_n(buf, sizeof buf, 4), &cell, &evicted) == ERR_LIMIT_REACHED);
     atlas_cache_begin_frame(cache);
     CHECK(atlas_cache_insert(cache, key_n(buf, sizeof buf, 4), &cell, &evicted) == ERR_OK);

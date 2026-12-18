@@ -43,14 +43,13 @@ static void hub_job_run(HubJob *job) {
         break;
     case HUB_JOB_NORMALIZE_AVATAR:
         job->err = media_avatar_normalize(bytes_make(job->bytes, job->len), &job->renditions);
-        bigbuf_free(job->bytes);  // The source is not needed any more.
+        bigbuf_free(job->bytes);
         job->bytes = NULL;
         break;
     case HUB_JOB_VERIFY_FOR_ACTION:
         job->err = auth_password_verify(job->hash, password);
         break;
     case HUB_JOB_CHANGE_PASSWORD:
-        // The new password is hashed only once the old one is proven.
         job->err = auth_password_verify(job->hash, password);
         if (job->err == ERR_OK) {
             job->err = auth_password_hash(str_make(job->new_password, job->new_password_len), job->cost,
@@ -60,7 +59,6 @@ static void hub_job_run(HubJob *job) {
     }
     crypto_wipe(job->new_password, sizeof(job->new_password));
     job->new_password_len = 0;
-    // The password has been used: it never travels back to the hub thread.
     crypto_wipe(job->password, sizeof(job->password));
     job->password_len = 0;
 }
@@ -81,7 +79,7 @@ static void *hub_worker_main(void *arg) {
             hub_job_release(&job);
             continue;
         }
-        plat_wake_signal(w->wake_fd);  // A full channel is already a wake-up.
+        plat_wake_signal(w->wake_fd);
     }
     return NULL;
 }
@@ -109,8 +107,6 @@ ErrCode hub_worker_start(int wake_fd, HubWorker **out_worker) {
     }
     w->wake_fd = wake_fd;
     atomic_init(&w->should_stop, false);
-    // Results get as much room as jobs, so a finished job always has a slot
-    // unless the hub stopped draining (then the worker waits, see above).
     ErrCode err = queue_create(HUB_WORKER_QUEUE, sizeof(HubJob), &w->jobs);
     if (err == ERR_OK) {
         err = queue_create(HUB_WORKER_QUEUE, sizeof(HubJob), &w->results);
@@ -150,7 +146,6 @@ ErrCode hub_worker_submit(HubWorker *worker, HubJob *job) {
     if (queue_try_push(worker->jobs, job) != ERR_OK) {
         return ERR_BUSY;
     }
-    // Ownership moved: scrub our copy (it may hold a password).
     crypto_wipe(job, sizeof(*job));
     return ERR_OK;
 }

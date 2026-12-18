@@ -1,7 +1,3 @@
-// Streaming player tests (Part 3). SDL's "dummy" audio driver consumes
-// samples in real time without a sound card, so the audio clock is
-// exercised exactly as on a desktop.
-
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,7 +33,6 @@ typedef struct {
     bool did_go_backwards;
 } PlayRun;
 
-// Updates the player like the UI would (every ~5 ms) until it settles.
 static PlayRun run_until_settled(MediaPlayer *player, uint32_t timeout_ms) {
     PlayRun run = {0};
     uint64_t deadline = SDL_GetTicks() + timeout_ms;
@@ -46,7 +41,6 @@ static PlayRun run_until_settled(MediaPlayer *player, uint32_t timeout_ms) {
         if (status.has_new_frame) {
             run.frames++;
             CHECK(status.frame.planes[0] != NULL && status.frame.width > 0);
-            // Touch every byte of the Y plane: ASan checks the bounds.
             uint32_t sum = 0;
             for (size_t i = 0; i < (size_t)status.frame.width * status.frame.height; i++) {
                 sum += status.frame.planes[0][i];
@@ -74,14 +68,13 @@ static void test_plays_video_to_the_end(void) {
     CHECK(bytes != NULL);
     MediaPlayer *player = NULL;
     CHECK(media_player_open(&bytes, len, 0u, false, &player) == ERR_OK);
-    CHECK(bytes == NULL);  // Ownership moved.
+    CHECK(bytes == NULL);
     PlayRun run = run_until_settled(player, PLAYER_TEST_TIMEOUT_MS);
     CHECK(run.last.state == MEDIA_PLAYER_ENDED);
     CHECK(run.last.has_video && run.last.width == 64 && run.last.height == 48);
     CHECK(run.frames >= 2);
     CHECK(!run.did_go_backwards);
     CHECK(run.last.duration_ms >= 400 && run.last.duration_ms <= 700);
-    // Play again after the end: restarts from zero.
     media_player_toggle_pause(player);
     run = run_until_settled(player, PLAYER_TEST_TIMEOUT_MS);
     CHECK(run.last.state == MEDIA_PLAYER_ENDED);
@@ -90,10 +83,6 @@ static void test_plays_video_to_the_end(void) {
     CHECK(player == NULL);
 }
 
-// Regression: containers that store audio in ~1 s chunks put many video
-// packets ahead of the next audio packet. The player once discarded the
-// pictures it decoded while reaching that audio, so only the first frame
-// was ever shown while the sound played.
 static void test_chunk_interleaved_video_keeps_moving(void) {
     size_t len = 0;
     uint8_t *bytes = load_fixture("chunked.mp4", &len);
@@ -102,7 +91,6 @@ static void test_chunk_interleaved_video_keeps_moving(void) {
     CHECK(media_player_open(&bytes, len, 0u, false, &player) == ERR_OK);
     PlayRun run = run_until_settled(player, PLAYER_TEST_TIMEOUT_MS);
     CHECK(run.last.state == MEDIA_PLAYER_ENDED);
-    // 2 s at 30 fps = 60 pictures; allow for the UI loop's own timing.
     CHECK(run.frames >= 30);
     fprintf(stderr, "    pictures shown: %u of 60\n", run.frames);
     media_player_close(&player);
@@ -113,7 +101,6 @@ static void test_plays_audio_and_pauses(void) {
     uint8_t *bytes = load_fixture("tone.mp3", &len);
     MediaPlayer *player = NULL;
     CHECK(media_player_open(&bytes, len, 0u, true, &player) == ERR_OK);
-    // Paused from the start: time must not move.
     SDL_Delay(150);
     MediaPlayerStatus status = media_player_update(player);
     CHECK(status.state == MEDIA_PLAYER_PLAYING);
@@ -135,7 +122,7 @@ static void test_seek_moves_the_clock(void) {
     media_player_seek(player, 300);
     MediaPlayerStatus status = media_player_update(player);
     CHECK(status.position_ms >= 250);
-    media_player_seek(player, 999999);  // Clamped to the duration.
+    media_player_seek(player, 999999);
     status = media_player_update(player);
     CHECK(status.duration_ms == 0 || status.position_ms <= status.duration_ms);
     media_player_close(&player);
@@ -152,7 +139,7 @@ static void test_hostile_inputs_fail_or_end(void) {
             CHECK(bytes != NULL);
             memcpy(bytes, original, cut);
             if (cut > 64) {
-                bytes[cut / 2u] ^= 0x5Au;  // And a corrupted byte mid-file.
+                bytes[cut / 2u] ^= 0x5Au;
             }
             MediaPlayer *player = NULL;
             CHECK(media_player_open(&bytes, cut, 0u, false, &player) == ERR_OK);
@@ -170,7 +157,7 @@ static void test_close_while_loading(void) {
         uint8_t *bytes = load_fixture("clip.mp4", &len);
         MediaPlayer *player = NULL;
         CHECK(media_player_open(&bytes, len, 0u, false, &player) == ERR_OK);
-        media_player_close(&player);  // Races the decoder thread's start-up.
+        media_player_close(&player);
     }
 }
 

@@ -135,7 +135,7 @@ typedef struct { const uint8_t *ptr; size_t len; } ByteSlice;
   - Types: `PascalCase` (`ChatMessage`, `FrameArena`).
   - Constants & Enums: `UPPER_SNAKE_CASE` (`NET_ERR_TIMEOUT`, `MAX_CHANNEL_NAME`).
   - Booleans: clear predicates (`is_connected`, `has_unread`, `should_quit`).
-- **Comments & headers:** Comment *why* (invariants, security assumptions), not *what*. Keep internal helpers `static` inside `.c` files.
+- **Comments & `NOTES.md`:** Keep `.c`, `.h`, and `.m` files comment-free (outside `third_party/`). Document *why* (invariants, security assumptions, non-obvious behavior) in that folder's `NOTES.md`, anchored by filename and symbol name. Keep internal helpers `static` inside `.c` files.
 - **UI controls:** Prefer icons and text over buttons in the UI. Navigation and actions in panels (sidebars, lists, headers) are icon + label rows or bare icons; reserve filled buttons for dialog actions (Save, Cancel, Confirm).
 
 ---

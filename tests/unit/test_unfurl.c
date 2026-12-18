@@ -1,6 +1,3 @@
-// Unit tests for Part 12 client-side link unfurling: URL validation, strict
-// SSRF IPv4/IPv6 blocking, OpenGraph HTML parsing, and entity sanitization.
-
 #include "platform/plat_net.h"
 #include <netinet/in.h>
 #include <string.h>
@@ -25,7 +22,6 @@ static void test_url_parsing(void) {
     CHECK(unfurl_parse_url(str_from_cstr("http://[2606:2800:220:1::1]:8000/test"), &u));
     CHECK(strcmp(u.host, "2606:2800:220:1::1") == 0 && u.port == 8000u);
 
-    // Rejected URLs: unsafe schemes, userinfo, control chars, bad ports.
     CHECK(!unfurl_parse_url(str_from_cstr("file:///etc/passwd"), &u));
     CHECK(!unfurl_parse_url(str_from_cstr("javascript:alert(1)"), &u));
     CHECK(!unfurl_parse_url(str_from_cstr("http://user:pass@example.com/"), &u));
@@ -35,12 +31,10 @@ static void test_url_parsing(void) {
 }
 
 static void test_ssrf_ipv4_and_ipv6(void) {
-    // Public IPv4 allowed.
     CHECK(unfurl_ipv4_is_public(v4(93, 184, 216, 34)));
     CHECK(unfurl_ipv4_is_public(v4(1, 1, 1, 1)));
     CHECK(unfurl_ipv4_is_public(v4(8, 8, 8, 8)));
 
-    // Loopback, RFC1918, link-local / cloud metadata, CGNAT, multicast, reserved blocked.
     CHECK(!unfurl_ipv4_is_public(v4(127, 0, 0, 1)));
     CHECK(!unfurl_ipv4_is_public(v4(127, 255, 255, 254)));
     CHECK(!unfurl_ipv4_is_public(v4(10, 0, 0, 1)));
@@ -54,7 +48,6 @@ static void test_ssrf_ipv4_and_ipv6(void) {
     CHECK(!unfurl_ipv4_is_public(v4(224, 0, 0, 1)));
     CHECK(!unfurl_ipv4_is_public(v4(255, 255, 255, 255)));
 
-    // IPv6 checks via inet_pton.
     uint8_t ip6[16];
     CHECK(inet_pton(AF_INET6, "2606:2800:220:1:248:1893:25c8:1946", ip6) == 1);
     CHECK(unfurl_ipv6_is_public(ip6));
@@ -68,11 +61,9 @@ static void test_ssrf_ipv4_and_ipv6(void) {
         CHECK(inet_pton(AF_INET6, blocked_v6[i], ip6) == 1);
         CHECK(!unfurl_ipv6_is_public(ip6));
     }
-    // IPv4-mapped public address is allowed.
     CHECK(inet_pton(AF_INET6, "::ffff:93.184.216.34", ip6) == 1);
     CHECK(unfurl_ipv6_is_public(ip6));
 
-    // sockaddr wrapper check.
     struct sockaddr_in sin;
     memset(&sin, 0, sizeof(sin));
     sin.sin_family = AF_INET;
@@ -81,7 +72,6 @@ static void test_ssrf_ipv4_and_ipv6(void) {
     CHECK(inet_pton(AF_INET, "93.184.216.34", &sin.sin_addr) == 1);
     CHECK(unfurl_sockaddr_is_public((const struct sockaddr *)&sin));
 
-    // Live fetch against loopback must fail immediately due to SSRF check.
     UnfurlMetadata meta;
     CHECK(unfurl_fetch_sync(str_from_cstr("http://127.0.0.1:80/"), &meta) == ERR_INVALID_ARG);
 }
@@ -101,10 +91,9 @@ static void test_opengraph_html_parser(void) {
     CHECK(meta.has_metadata);
     CHECK(strcmp(meta.site_name, "Clack Docs") == 0);
     CHECK(strcmp(meta.title, "Protocol <v11> & \"Threads\"") == 0);
-    CHECK(strcmp(meta.description, "E2EE threads & 'markdown'!") == 0);  // Bidi stripped & spaces collapsed.
+    CHECK(strcmp(meta.description, "E2EE threads & 'markdown'!") == 0);
     CHECK(strcmp(meta.image_url, "https://clack.dev/preview.png") == 0);
 
-    // Fallback to <title> and reject unsafe og:image scheme.
     const char *fallback_html =
         "<html><head><title>Plain Page</title>"
         "<meta property=\"og:image\" content=\"javascript:evil()\"></head></html>";

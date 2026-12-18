@@ -1,7 +1,3 @@
-// Part 13: invite codes. Storage (hash only, atomic use counting, expiry,
-// revocation), the operator tools (safe while a hub has the database open),
-// and their wire format (REGISTER's invite, INVITE_LINK packets).
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,10 +24,10 @@ static void test_hash_is_keyed_and_not_the_code(void) {
     uint8_t b[SDB_INVITE_HASH_BYTES];
     hash_code(code, a);
     hash_code(code, b);
-    CHECK(memcmp(a, b, sizeof(a)) == 0);  // Deterministic: looked up by hash.
+    CHECK(memcmp(a, b, sizeof(a)) == 0);
     uint8_t reset[AUTH_SECRET_HASH_BYTES];
     auth_reset_code_hash(str_make(code, RESET_CODE_CHARS), reset);
-    CHECK(memcmp(a, reset, sizeof(a)) != 0);  // Domain-separated from reset codes.
+    CHECK(memcmp(a, reset, sizeof(a)) != 0);
     CHECK(memcmp(a, code, RESET_CODE_CHARS) != 0);
 }
 
@@ -45,20 +41,18 @@ static void test_use_counting(void) {
     bool ok = false;
     CHECK(sdb_redeem_invite(db, hash, 0, NOW_MS, &ok) == ERR_OK && ok);
     CHECK(sdb_redeem_invite(db, hash, 0, NOW_MS, &ok) == ERR_OK && ok);
-    CHECK(sdb_redeem_invite(db, hash, 0, NOW_MS, &ok) == ERR_OK && !ok);  // Max uses reached.
+    CHECK(sdb_redeem_invite(db, hash, 0, NOW_MS, &ok) == ERR_OK && !ok);
     bool found = false;
     SdbInvite inv = {0};
     CHECK(sdb_find_invite(db, hash, &found, &inv) == ERR_OK && found && inv.uses_count == 2);
     CHECK(!sdb_invite_is_usable(&inv, NOW_MS));
 
-    // Unlimited (0) never runs out.
     uint8_t unlimited[SDB_INVITE_HASH_BYTES];
     hash_code("BBBBBCCCCCDDDDDEEEEE", unlimited);
     CHECK(sdb_insert_invite(db, unlimited, 0, NOW_MS, 0, 0, &id) == ERR_OK);
     for (int i = 0; i < 25; i++) {
         CHECK(sdb_redeem_invite(db, unlimited, 0, NOW_MS, &ok) == ERR_OK && ok);
     }
-    // Unknown codes are simply not found.
     uint8_t unknown[SDB_INVITE_HASH_BYTES];
     hash_code("ZZZZZZZZZZZZZZZZZZZZ", unknown);
     CHECK(sdb_find_invite(db, unknown, &found, &inv) == ERR_OK && !found);
@@ -75,14 +69,13 @@ static void test_expiry_and_revocation(void) {
     int64_t expires = NOW_MS + 24ll * 3600ll * 1000ll;
     CHECK(sdb_insert_invite(db, day, 7, NOW_MS, expires, 10, &id) == ERR_OK);
     bool ok = false;
-    CHECK(sdb_redeem_invite(db, day, 0, expires + 1, &ok) == ERR_OK && !ok);  // Expired.
+    CHECK(sdb_redeem_invite(db, day, 0, expires + 1, &ok) == ERR_OK && !ok);
     CHECK(sdb_redeem_invite(db, day, 0, expires - 1, &ok) == ERR_OK && ok);
 
-    // Only its creator (or the operator, creator 0) may revoke it.
     bool found = false;
     CHECK(sdb_revoke_invite(db, id, 8, &found) == ERR_OK && !found);
     CHECK(sdb_revoke_invite(db, id, 7, &found) == ERR_OK && found);
-    CHECK(sdb_redeem_invite(db, day, 0, NOW_MS, &ok) == ERR_OK && !ok);  // Revoked.
+    CHECK(sdb_redeem_invite(db, day, 0, NOW_MS, &ok) == ERR_OK && !ok);
     SdbInvite inv = {0};
     CHECK(sdb_find_invite(db, day, &found, &inv) == ERR_OK && found && inv.is_revoked);
     sdb_close(&db);
@@ -106,7 +99,6 @@ static void test_operator_tools(void) {
     CHECK(mkdtemp(dir) != NULL);
     char db_path[128];
     snprintf(db_path, sizeof(db_path), "%s/server.db", dir);
-    // A "running hub" holds the database open meanwhile.
     ServerDb *live = NULL;
     CHECK(sdb_open(db_path, &live) == ERR_OK);
 
@@ -116,11 +108,10 @@ static void test_operator_tools(void) {
     CHECK(reset_code_is_valid(str_make(code, RESET_CODE_CHARS)));
     char second[PROTO_INVITE_CODE_CHARS + 1];
     CHECK(hub_create_invite(db_path, 0, 0, second, &id) == ERR_OK);
-    CHECK(memcmp(code, second, RESET_CODE_CHARS) != 0);  // Fresh randomness each time.
+    CHECK(memcmp(code, second, RESET_CODE_CHARS) != 0);
     CHECK(hub_create_invite(db_path, PROTO_MAX_INVITE_TTL_MS + 1u, 1, second, &id) == ERR_INVALID_ARG);
     CHECK(hub_create_invite(db_path, 0, PROTO_MAX_INVITE_USES + 1u, second, &id) == ERR_INVALID_ARG);
 
-    // The code is never stored: only its hash is in the file.
     FILE *f = fopen(db_path, "rb");
     CHECK(f != NULL);
     if (f != NULL) {
@@ -134,7 +125,6 @@ static void test_operator_tools(void) {
         CHECK(!has_code);
     }
 
-    // Revoke as typed by a person: lower case, dashes, spaces.
     char typed[64];
     snprintf(typed, sizeof(typed), " %.5s-%.5s-%.5s-%.5s ", code, code + 5, code + 10, code + 15);
     for (size_t i = 0; typed[i] != '\0'; i++) {
@@ -150,7 +140,6 @@ static void test_operator_tools(void) {
     CHECK(hub_list_invites(db_path, tally_invite, &t) == ERR_OK);
     CHECK(t.count == 2 && t.revoked == 1 && t.usable == 1);
 
-    // The live connection sees the revocation at once.
     uint8_t hash[SDB_INVITE_HASH_BYTES];
     hash_code(code, hash);
     bool ok = true;
@@ -181,7 +170,6 @@ static void test_wire_format(void) {
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &back) == ERR_OK);
     CHECK(back.data.auth.has_invite && memcmp(back.data.auth.invite_code, "ABCDEFGHJKMNPQRSTVWX", 20) == 0);
 
-    // A code outside the alphabet ('I', 'L', 'O', 'U') is refused on decode.
     size_t at = 0;
     for (size_t i = 0; i + RESET_CODE_CHARS <= len; i++) {
         if (memcmp(buf + i, "ABCDEFGHJKMNPQRSTVWX", RESET_CODE_CHARS) == 0) {
@@ -192,7 +180,6 @@ static void test_wire_format(void) {
     buf[at] = 'U';
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &back) != ERR_OK);
 
-    // Create limits are checked before anything is sent.
     Packet create = {0};
     create.type = PACKET_INVITE_LINK_CREATE;
     create.data.invite_link_create.expires_in_ms = PROTO_MAX_INVITE_TTL_MS + 1u;
@@ -203,7 +190,6 @@ static void test_wire_format(void) {
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_SERVER, &back) == ERR_OK);
     CHECK(back.type == PACKET_INVITE_LINK_CREATE && back.data.invite_link_create.max_uses == 10);
 
-    // INVITE_LINK carries the code only when has_code is set.
     Packet link = {0};
     link.type = PACKET_INVITE_LINK;
     link.data.invite_link.invite_id = 3;
@@ -211,11 +197,9 @@ static void test_wire_format(void) {
     CHECK(proto_packet_encode(&link, buf, sizeof(buf), &len) == ERR_OK);
     CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &back) == ERR_OK);
     CHECK(!back.data.invite_link.has_code && back.data.invite_link.invite_id == 3);
-    // Truncations of every length are rejected, never over-read.
     for (size_t cut = 0; cut < len; cut++) {
         CHECK(proto_packet_decode(bytes_make(buf, cut), PROTO_DIR_TO_CLIENT, &back) != ERR_OK);
     }
-    // Errors map both ways.
     CHECK(proto_error_to_err(PROTO_ERR_INVALID_INVITE) == ERR_INVALID_INVITE);
     CHECK(proto_error_from_err(ERR_REGISTRATION_CLOSED) == PROTO_ERR_REGISTRATION_CLOSED);
 }

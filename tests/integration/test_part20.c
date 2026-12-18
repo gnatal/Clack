@@ -1,11 +1,3 @@
-// Part 20 integration test:
-//   1. Multi-channel hub-to-hub federation carrying top-level posts, threads,
-//      edits, deletes, reactions, and encrypted attachments across two shared
-//      channels plus immediate remote identity-key rotation.
-//   2. Group DM offline reload from encrypted SQLite (schema v13).
-//   3. Interactive screen-share annotation drag + wire round-trip.
-//   4. Bookmarks Bar folders & file/canvas targets + Canvas checklists/code/embeds.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,7 +37,6 @@ static void test_fed_v18_envelopes(void) {
     uint8_t sha[32];
     memset(sha, 0xAB, sizeof(sha));
 
-    // 1. Multi-channel sync with history scope.
     FedEnvelope env = {0};
     env.type = FED_CHANNEL_SYNC;
     memcpy(env.from_hub, pk_a, 32);
@@ -63,7 +54,6 @@ static void test_fed_v18_envelopes(void) {
     CHECK(str_equals(out.body.channel_sync.channel_name, str_from_cstr("shared-ops")));
     CHECK(out.body.channel_sync.history_scope == FED_HISTORY_SINCE);
 
-    // 2. Thread reply.
     env = (FedEnvelope){.type = FED_THREAD_REPLY, .seq = ++seq, .sent_at_ms = now_ms};
     memcpy(env.from_hub, pk_a, 32);
     memcpy(env.to_hub, pk_b, 32);
@@ -76,7 +66,6 @@ static void test_fed_v18_envelopes(void) {
     CHECK(fed_envelope_open(bytes_make(wire, wire_len), pk_a, pk_b, seq - 1u, now_ms, &out) == ERR_OK);
     CHECK(out.type == FED_THREAD_REPLY && out.body.thread_reply.parent_relay_id == 1001u);
 
-    // 3. Edit, Delete, Reaction, Attachment, Doc Op, Key Rotate.
     env = (FedEnvelope){.type = FED_EDIT, .seq = ++seq, .sent_at_ms = now_ms};
     memcpy(env.from_hub, pk_a, 32);
     memcpy(env.to_hub, pk_b, 32);
@@ -181,7 +170,6 @@ static void test_group_dm_sqlite_reload(void) {
     CHECK(db_insert_member(db, 500u, 3) == ERR_OK);
     db_close(&db);
 
-    // Reopen offline and verify Group DM loads immediately without hub sync.
     CHECK(db_open(db_path, &db) == ERR_OK);
     GroupDmVisit v = {0};
     CHECK(db_load_channels(db, 1, on_channel_cb, &v) == ERR_OK);
@@ -215,7 +203,6 @@ static void test_interactive_annotation_roundtrip(void) {
 }
 
 static void test_mentions_canvas_bookmarks_sidebar(void) {
-    // 1. Feed @mention and clickable #channel link tokenization.
     Arena arena;
     CHECK(arena_init(&arena, 64u * 1024u) == ERR_OK);
     RichStyle style = {
@@ -243,7 +230,6 @@ static void test_mentions_canvas_bookmarks_sidebar(void) {
     CHECK(saw_mention && saw_chan_link);
     arena_destroy(&arena);
 
-    // 2. Canvas checklists, fenced code, embeds + toggle.
     CanvasDoc doc = {0};
     CHECK(canvas_init(&doc) == ERR_OK);
     const char *md = "# Plan\n- [ ] Ship v18\n```c\nint x = 1;\n```\nclack://msg/1/2\nclack://file/abcdef\n";
@@ -266,7 +252,6 @@ static void test_mentions_canvas_bookmarks_sidebar(void) {
     CHECK(strstr(updated, "- [x] Ship v18") != NULL);
     canvas_free(&doc);
 
-    // 3. Bookmarks Bar folders + file/canvas targets.
     BookmarksBar bar;
     bar_init(&bar);
     uint8_t bop[BAR_MAX_OP_BYTES];
@@ -283,7 +268,6 @@ static void test_mentions_canvas_bookmarks_sidebar(void) {
     CHECK(bar_visible_in_folder(&bar, folder_id, in_folder, BAR_MAX_ITEMS) == 1u);
     CHECK(bar.items[in_folder[0]].kind == BAR_KIND_CANVAS && bar.items[in_folder[0]].target_id == 99u);
 
-    // 4. Sidebar drag-and-drop custom ordering.
     SidebarLayout sl;
     sidebar_init(&sl);
     CHECK(sidebar_channel_reorder(&sl, 30u, 10u) == ERR_OK);

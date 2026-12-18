@@ -1,24 +1,8 @@
-// Part 15 (protocol v14): presence, user groups, device-link relaying and
-// status expiry. Account security (passwords, deletion, 2FA, key backups)
-// lives in hub_security.c.
-//
-// Presence is per connection and aggregated per user: DND wins (a person who
-// asked not to be disturbed on one device is not available on another), then
-// ONLINE, then AWAY (every device idle). OFFLINE means no chat connection.
-//
-// Device links are relayed between two connections of ONE account and never
-// stored: the hub sees only public keys and AEAD ciphertext (see
-// src/crypto/device_link.h for why a relaying hub cannot pair itself in).
-
 #include <stdlib.h>
 #include <string.h>
 
 #include "core/log.h"
 #include "hub_internal.h"
-
-// ===========================================================================
-// Presence
-// ===========================================================================
 
 static bool hub_conn_counts_for(const HubConn *conn, int32_t index, const HubConn *joining,
                                 const HubConn *leaving) {
@@ -51,7 +35,7 @@ static ProtoPresence hub_presence_aggregate(const Hub *hub, int32_t index, const
     if (has_away && !has_online) {
         return PROTO_PRESENCE_AWAY;
     }
-    return PROTO_PRESENCE_ONLINE;  // Also while the last connections are closing.
+    return PROTO_PRESENCE_ONLINE;
 }
 
 void hub_refresh_presence(Hub *hub, int32_t index, const HubConn *joining, const HubConn *leaving) {
@@ -67,7 +51,7 @@ void hub_refresh_presence(Hub *hub, int32_t index, const HubConn *joining, const
 
 ErrCode hub_handle_set_presence(Hub *hub, HubConn *conn, const Packet *p) {
     if (conn->presence == p->data.set_presence.presence) {
-        return ERR_OK;  // Re-sent after every reconnect: nothing to tell anyone.
+        return ERR_OK;
     }
     if (!hub_take_token(hub, conn, 0)) {
         return ERR_OK;
@@ -76,10 +60,6 @@ ErrCode hub_handle_set_presence(Hub *hub, HubConn *conn, const Packet *p) {
     hub_refresh_presence(hub, conn->user_index, NULL, NULL);
     return ERR_OK;
 }
-
-// ===========================================================================
-// User groups
-// ===========================================================================
 
 bool hub_user_group_name_taken(const Hub *hub, StrSlice name) {
     for (uint32_t i = 0; i < hub->user_group_count; i++) {
@@ -100,7 +80,6 @@ static int32_t hub_find_user_group(const Hub *hub, uint64_t group_id) {
     return -1;
 }
 
-// `wire` must hold PROTO_MAX_GROUP_MEMBERS * 8 bytes; the packet points into it.
 static Packet hub_user_group_packet(const HubUserGroup *g, bool is_deleted, uint8_t *wire) {
     Packet p = {0};
     p.type = PACKET_USER_GROUP;
@@ -118,12 +97,12 @@ static Packet hub_user_group_packet(const HubUserGroup *g, bool is_deleted, uint
 static void hub_broadcast_user_group(Hub *hub, const HubUserGroup *g, bool is_deleted) {
     uint8_t wire[PROTO_MAX_GROUP_MEMBERS * 8u];
     Packet p = hub_user_group_packet(g, is_deleted, wire);
-    hub_broadcast_to_members_only(hub, &p);  // Part 16: guests never see groups.
+    hub_broadcast_to_members_only(hub, &p);
 }
 
 void hub_boot_user_groups(Hub *hub, HubConn *conn) {
     if (hub_user_is_guest(hub, conn->user_index)) {
-        conn->boot_i = hub->user_group_count;  // Part 16: guests never see groups.
+        conn->boot_i = hub->user_group_count;
     }
     while (conn->boot_i < hub->user_group_count && hub_boot_has_room(conn)) {
         uint8_t wire[PROTO_MAX_GROUP_MEMBERS * 8u];
@@ -137,7 +116,6 @@ void hub_boot_user_groups(Hub *hub, HubConn *conn) {
     }
 }
 
-// Only live accounts can be members; ids arrive strictly ascending.
 static bool hub_check_group_members(const Hub *hub, ByteSlice ids, uint64_t *out, uint32_t *out_count) {
     size_t count = proto_ids_count(ids);
     for (size_t i = 0; i < count; i++) {
@@ -158,8 +136,6 @@ static void hub_copy_group_name(HubUserGroup *g, StrSlice name) {
     g->name_len = name.len;
 }
 
-// A name may belong to one user OR one group, never both (the group being
-// renamed may keep its own name).
 static bool hub_group_name_is_free(const Hub *hub, StrSlice name, int32_t self_index) {
     if (hub_find_user_by_name(hub, name) >= 0) {
         return false;
@@ -201,7 +177,7 @@ static ErrCode hub_group_create(Hub *hub, HubConn *conn, const Packet *p, const 
     if (err != ERR_OK) {
         return err;
     }
-    HubUserGroup *g = &hub->user_groups[hub->user_group_count++];  // Ids only grow: stays sorted.
+    HubUserGroup *g = &hub->user_groups[hub->user_group_count++];
     *g = *draft;
     g->id = id;
     hub_broadcast_user_group(hub, g, false);
@@ -223,7 +199,7 @@ static ErrCode hub_group_update(Hub *hub, const Packet *p, int32_t gi, const Hub
 
 ErrCode hub_handle_user_group_set(Hub *hub, HubConn *conn, const Packet *p) {
     if (hub_user_is_guest(hub, conn->user_index)) {
-        hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);  // Part 16.
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);
         return ERR_OK;
     }
     if (!hub_take_token(hub, conn, 0)) {
@@ -233,7 +209,7 @@ ErrCode hub_handle_user_group_set(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t group_id = p->data.user_group_set.group_id;
     int32_t gi = (group_id != 0) ? hub_find_user_group(hub, group_id) : -1;
     if (group_id != 0 && (gi < 0 || hub->user_groups[gi].creator_id != self_id)) {
-        hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);  // Unknown, or someone else's: same reply.
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);
         return ERR_OK;
     }
     if (p->data.user_group_set.is_delete) {
@@ -305,14 +281,13 @@ ErrCode hub_load_user_groups(Hub *hub) {
     return err;
 }
 
-// A deleted account leaves every group; groups it created go with it.
 void hub_user_groups_forget_user(Hub *hub, uint64_t user_id) {
     uint32_t i = 0;
     while (i < hub->user_group_count) {
         HubUserGroup *g = &hub->user_groups[i];
         if (g->creator_id == user_id) {
             if (hub_group_delete(hub, (int32_t)i) != ERR_OK) {
-                i++;  // Logged by the db layer; keep going.
+                i++;
             }
             continue;
         }
@@ -332,10 +307,6 @@ void hub_user_groups_forget_user(Hub *hub, uint64_t user_id) {
         i++;
     }
 }
-
-// ===========================================================================
-// Device links
-// ===========================================================================
 
 static HubDeviceLink *hub_find_device_link(Hub *hub, uint64_t link_id) {
     for (uint32_t i = 0; i < HUB_MAX_DEVICE_LINKS; i++) {
@@ -361,7 +332,6 @@ static Packet hub_link_cancel_packet(uint64_t link_id) {
     return p;
 }
 
-// Tells every chat connection of the account except `except` serial(s).
 static void hub_send_link_to_others(Hub *hub, int32_t index, uint64_t except_a, uint64_t except_b, const Packet *p) {
     for (uint32_t i = 0; i < hub->conn_count; i++) {
         HubConn *other = hub->conns[i];
@@ -389,7 +359,7 @@ static ErrCode hub_link_request(Hub *hub, HubConn *conn, const Packet *p) {
         return ERR_OK;
     }
     if (hub->users[conn->user_index].online_count < 2u) {
-        hub_send_error(conn, PROTO_ERR_PEER_OFFLINE, 0);  // No signed-in device to pair with.
+        hub_send_error(conn, PROTO_ERR_PEER_OFFLINE, 0);
         return ERR_OK;
     }
     slot->link_id = link_id;
@@ -400,7 +370,6 @@ static ErrCode hub_link_request(Hub *hub, HubConn *conn, const Packet *p) {
     return ERR_OK;
 }
 
-// The first device to OFFER becomes the responder; the others close their prompt.
 static void hub_link_offer(Hub *hub, HubConn *conn, HubDeviceLink *link, const Packet *p) {
     if (link->responder_serial != 0 || conn->serial == link->requester_serial) {
         return;
@@ -414,7 +383,7 @@ static void hub_link_offer(Hub *hub, HubConn *conn, HubDeviceLink *link, const P
 static void hub_link_cancel(Hub *hub, HubDeviceLink *link, uint64_t from_serial) {
     Packet cancel = hub_link_cancel_packet(link->link_id);
     if (link->responder_serial == 0) {
-        hub_send_link_to_others(hub, link->user_index, from_serial, 0, &cancel);  // Every prompt.
+        hub_send_link_to_others(hub, link->user_index, from_serial, 0, &cancel);
     } else {
         uint64_t other = (from_serial == link->requester_serial) ? link->responder_serial : link->requester_serial;
         hub_send_link_to_serial(hub, other, &cancel);
@@ -428,7 +397,7 @@ ErrCode hub_handle_device_link(Hub *hub, HubConn *conn, const Packet *p) {
     }
     HubDeviceLink *link = hub_find_device_link(hub, p->data.device_link.link_id);
     if (link == NULL || link->user_index != conn->user_index) {
-        return ERR_OK;  // Expired, finished, or not this account's: dropped quietly.
+        return ERR_OK;
     }
     bool is_requester = conn->serial == link->requester_serial;
     bool is_responder = conn->serial == link->responder_serial;
@@ -444,7 +413,7 @@ ErrCode hub_handle_device_link(Hub *hub, HubConn *conn, const Packet *p) {
     case PROTO_LINK_PAYLOAD:
         if (is_responder) {
             hub_send_link_to_serial(hub, link->requester_serial, p);
-            hub_link_free(link);  // Done: the new device has what it needs.
+            hub_link_free(link);
         }
         break;
     case PROTO_LINK_CANCEL:
@@ -453,7 +422,7 @@ ErrCode hub_handle_device_link(Hub *hub, HubConn *conn, const Packet *p) {
         }
         break;
     case PROTO_LINK_REQUEST:
-        break;  // Handled above.
+        break;
     }
     return ERR_OK;
 }
@@ -467,17 +436,12 @@ void hub_account_on_conn_close(Hub *hub, const HubConn *conn) {
     }
 }
 
-// ===========================================================================
-// Status expiry
-// ===========================================================================
-
 void hub_note_status_expiry(Hub *hub, int64_t expires_at_ms) {
     if (expires_at_ms > 0 && (hub->next_status_expiry_ms == 0 || expires_at_ms < hub->next_status_expiry_ms)) {
         hub->next_status_expiry_ms = expires_at_ms;
     }
 }
 
-// Clears the status text and emoji, keeps everything else.
 static void hub_expire_status(Hub *hub, HubUser *user) {
     HubProfile *profile = &user->profile;
     ProfileExtras extras = {0};
@@ -495,7 +459,7 @@ static void hub_expire_status(Hub *hub, HubUser *user) {
     ErrCode err = hub_profile_apply(hub, user, &change);
     if (err != ERR_OK) {
         LOG_WARN("could not clear an expired status: %s", err_str(err));
-        profile->status_expires_at_ms = 0;  // Do not retry every iteration.
+        profile->status_expires_at_ms = 0;
     }
 }
 

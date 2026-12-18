@@ -1,7 +1,3 @@
-// Part 15 unit tests: multi-device E2EE key sync (crypto/device_link.h).
-// SAS pairing between a new and a signed-in device, the commitment that
-// stops a relay from choosing its key last, and recovery-key backups.
-
 #include <string.h>
 
 #include "core/str.h"
@@ -16,7 +12,6 @@ static bool identity_equal(const E2eeIdentity *a, const E2eeIdentity *b) {
            memcmp(a->x25519_sk, b->x25519_sk, sizeof(a->x25519_sk)) == 0;
 }
 
-// The honest exchange: REQUEST -> OFFER -> REVEAL -> both show the SAS.
 static void pair(uint64_t link_id, DeviceLink *fresh, DeviceLink *existing) {
     uint8_t commitment[DLINK_KEY_BYTES];
     uint8_t offer_pk[DLINK_KEY_BYTES];
@@ -48,7 +43,6 @@ static void test_pairing_transfers_identity(void) {
     CHECK(dlink_open_identity(&fresh, bytes_make(payload, sizeof(payload)), &received) == ERR_OK);
     CHECK(identity_equal(&identity, &received));
 
-    // A flipped bit, or a cut payload, is refused.
     payload[DLINK_PAYLOAD_BYTES / 2u] ^= 0x01u;
     E2eeIdentity tampered = {0};
     CHECK(dlink_open_identity(&fresh, bytes_make(payload, sizeof(payload)), &tampered) != ERR_OK);
@@ -62,7 +56,6 @@ static void test_pairing_transfers_identity(void) {
 }
 
 static void test_commitment_and_relay(void) {
-    // A relay that answers with a key other than the committed one is caught.
     uint8_t commitment[DLINK_KEY_BYTES];
     uint8_t offer_pk[DLINK_KEY_BYTES];
     uint8_t reveal_pk[DLINK_KEY_BYTES];
@@ -78,8 +71,6 @@ static void test_commitment_and_relay(void) {
     CHECK(dlink_on_reveal(&existing, relay_reveal) == ERR_AUTH_FAILED);
     CHECK(!existing.has_session);
 
-    // A relay that runs two honest-looking sessions (one per side) gets
-    // two different codes, which the person sees do not match.
     DeviceLink fresh2 = {0};
     DeviceLink existing2 = {0};
     pair(8, &fresh2, &existing2);
@@ -88,7 +79,6 @@ static void test_commitment_and_relay(void) {
     pair(8, &fresh3, &existing3);
     CHECK(memcmp(fresh2.session_key, existing3.session_key, DLINK_KEY_BYTES) != 0);
 
-    // A payload sealed in one session does not open in another.
     E2eeIdentity identity = {0};
     CHECK(e2ee_identity_generate(&identity) == ERR_OK);
     uint8_t payload[DLINK_PAYLOAD_BYTES];
@@ -97,12 +87,11 @@ static void test_commitment_and_relay(void) {
     CHECK(dlink_open_identity(&fresh2, bytes_make(payload, sizeof(payload)), &out) != ERR_OK);
     CHECK(dlink_open_identity(&fresh3, bytes_make(payload, sizeof(payload)), &out) == ERR_OK);
 
-    // Out-of-order and repeated steps are refused.
-    CHECK(dlink_on_offer(&fresh3, offer_pk, reveal_pk) == ERR_INVALID_ARG);   // Already has a peer.
-    CHECK(dlink_on_reveal(&fresh3, reveal_pk) == ERR_INVALID_ARG);            // Not the responder.
-    CHECK(dlink_request_begin(0, &fresh, commitment) == ERR_INVALID_ARG);     // Link id 0 is reserved.
+    CHECK(dlink_on_offer(&fresh3, offer_pk, reveal_pk) == ERR_INVALID_ARG);
+    CHECK(dlink_on_reveal(&fresh3, reveal_pk) == ERR_INVALID_ARG);
+    CHECK(dlink_request_begin(0, &fresh, commitment) == ERR_INVALID_ARG);
     DeviceLink unpaired = {0};
-    CHECK(dlink_seal_identity(&unpaired, &identity, payload) != ERR_OK);      // No session yet.
+    CHECK(dlink_seal_identity(&unpaired, &identity, payload) != ERR_OK);
     dlink_wipe(&fresh);
     dlink_wipe(&existing);
     dlink_wipe(&relay);
@@ -128,7 +117,6 @@ static void test_recovery_key_format(void) {
     char canon[DLINK_RECOVERY_CANON_CHARS + 1];
     CHECK(dlink_recovery_key_normalize(str_from_cstr(key), canon));
     CHECK(strlen(canon) == DLINK_RECOVERY_CANON_CHARS);
-    // Lower case and spaces are fine; missing or foreign characters are not.
     char typed[64];
     size_t n = 0;
     for (size_t i = 0; canon[i] != '\0'; i++) {
@@ -157,7 +145,6 @@ static void test_backup_round_trip(void) {
     CHECK(dlink_backup_open(bytes_make(blob, sizeof(blob)), str_from_cstr(key), &restored) == ERR_OK);
     CHECK(identity_equal(&identity, &restored));
 
-    // Typed in lower case, it still opens.
     char lowered[DLINK_RECOVERY_KEY_CHARS];
     for (size_t i = 0; i < sizeof(lowered); i++) {
         char c = key[i];
@@ -165,7 +152,6 @@ static void test_backup_round_trip(void) {
     }
     CHECK(dlink_backup_open(bytes_make(blob, sizeof(blob)), str_from_cstr(lowered), &restored) == ERR_OK);
 
-    // The wrong key, a damaged blob, or a malformed key are refused.
     char wrong[DLINK_RECOVERY_KEY_CHARS];
     dlink_recovery_key_generate(wrong);
     CHECK(dlink_backup_open(bytes_make(blob, sizeof(blob)), str_from_cstr(wrong), &restored) == ERR_CRYPTO);

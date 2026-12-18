@@ -9,9 +9,6 @@
 #include "db/db.h"
 #include "test_util.h"
 
-// Part 10 acceptance: local full-text search over 100,000 messages answers
-// in under 15 ms, on the real (encrypted) storage path.
-
 #define BENCH_MESSAGES   100000u
 #define BENCH_BUDGET_MS  15.0
 #define BENCH_RUNS       7
@@ -26,8 +23,6 @@ static uint32_t bench_rand(void) {
     return (uint32_t)(g_rng >> 32);
 }
 
-// Synthetic words "w<n>": a Zipf-like skew (low ids common) gives both very
-// frequent and very rare terms, the cases where search cost differs most.
 static void bench_word(char *out, size_t cap) {
     uint32_t a = bench_rand() % BENCH_VOCABULARY;
     uint32_t b = bench_rand() % BENCH_VOCABULARY;
@@ -44,7 +39,7 @@ static void bench_body(char *out, size_t cap, uint64_t id) {
         at += (n > 0) ? (size_t)n : 0u;
     }
     if (id % 1000u == 0u) {
-        snprintf(out + at, cap - at, "needle%llu", (unsigned long long)(id / 1000u));  // Rare, known term.
+        snprintf(out + at, cap - at, "needle%llu", (unsigned long long)(id / 1000u));
     } else if (at > 0) {
         out[at - 1u] = '\0';
     }
@@ -85,8 +80,6 @@ static int compare_double(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
-// Median of BENCH_RUNS runs (the first warms the page cache, like the
-// second keystroke in a real search box).
 static void bench_query(DbContext *db, const char *query, int expect_min_hits) {
     double runs[BENCH_RUNS];
     int hits = 0;
@@ -122,11 +115,11 @@ static void test_search_100k(void) {
         double start = now_ms();
         bench_fill(db);
         fprintf(stderr, "  indexed %u messages in %.0f ms\n", BENCH_MESSAGES, now_ms() - start);
-        bench_query(db, "w1", 50);           // In a large share of all messages.
-        bench_query(db, "w4000", 1);         // Rare.
-        bench_query(db, "w2 w3", 50);        // Two common terms (AND).
-        bench_query(db, "needle42", 1);      // Exactly one message.
-        bench_query(db, "w40", 50);          // Prefix of the last word.
+        bench_query(db, "w1", 50);
+        bench_query(db, "w4000", 1);
+        bench_query(db, "w2 w3", 50);
+        bench_query(db, "needle42", 1);
+        bench_query(db, "w40", 50);
         bench_query(db, "nothinglikethis", 0);
         db_close(&db);
     }

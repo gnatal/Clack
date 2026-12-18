@@ -46,7 +46,6 @@ static void test_lru_eviction_order(void) {
     CHECK(media_cache_open(dir, &cache) == ERR_OK);
     CHECK(media_cache_max_bytes(cache) == (uint64_t)MEDIA_CACHE_DEFAULT_MAX_MB * 1024ull * 1024ull);
 
-    // Cap cache at 3000 bytes; each blob is 1000 bytes.
     media_cache_set_max_bytes(cache, 3000u);
 
     uint8_t data[4][1000];
@@ -59,14 +58,12 @@ static void test_lru_eviction_order(void) {
     CHECK(media_cache_put(cache, sha[1], bytes_make(data[1], 1000u)) == ERR_OK);
     CHECK(media_cache_put(cache, sha[2], bytes_make(data[2], 1000u)) == ERR_OK);
 
-    // Touch blob 0 by reading it, so blob 1 becomes the least-recently-used.
     uint8_t *read_buf = NULL;
     size_t read_len = 0;
     CHECK(media_cache_read(cache, sha[0], 2000u, &read_buf, &read_len) == ERR_OK);
     CHECK(read_len == 1000u);
     bigbuf_free(read_buf);
 
-    // Insert blob 3 -> total would be 4000 > 3000 -> blob 1 must be evicted!
     CHECK(media_cache_put(cache, sha[3], bytes_make(data[3], 1000u)) == ERR_OK);
 
     uint64_t total = 0;
@@ -77,7 +74,6 @@ static void test_lru_eviction_order(void) {
     CHECK(media_cache_has(cache, sha[2], 1000u));
     CHECK(media_cache_has(cache, sha[3], 1000u));
 
-    // Lower cap to 1500 bytes and explicitly evict -> only 1 most recent blob stays.
     media_cache_set_max_bytes(cache, 1500u);
     uint64_t after = 0;
     uint32_t evicted = 0;

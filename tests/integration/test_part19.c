@@ -1,16 +1,3 @@
-// Part 19 integration test (protocol v17) against a live hub.
-//
-//   1. 6-participant encrypted Group Huddle over the hub SFU UDP relay:
-//      * Drop-in join, unique per-participant relay tokens, huddle thread linkage.
-//      * Pairwise X25519 Group Media Key exchange via PACKET_HUDDLE_KEY.
-//      * Encrypted audio + screen-share (MEDIA_FLAG_SCREEN) + live annotation
-//        vector (CALL_MEDIA_ANNOTATE) relay under simulated 5% packet loss.
-//      * Active-speaker switching via MultiJitterPool.
-//   2. Mandatory Recording disclosure broadcast via PACKET_HUDDLE_STATE.
-//   3. Participant drop & rejoin with immediate Group Media Key rotation
-//      (departed peer cannot decrypt post-leave epoch).
-//   4. SFU per-sender video rate limiting drops excessive video floods cleanly.
-
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
@@ -227,7 +214,6 @@ static void client_open_udp(HuddleClient *c, uint16_t relay_port) {
     CHECK(plat_bind(c->udp_fd, (struct sockaddr *)&bind_addr, (socklen_t)sizeof(bind_addr)) == 0);
     CHECK_ERR(link_set_nonblocking(c->udp_fd), ERR_OK);
 
-    // Send 17-byte NAT registration keepalive to the hub SFU relay.
     uint8_t probe[CALL_UDP_RELAY_HDR_BYTES];
     probe[0] = CALL_UDP_RELAY_MAGIC;
     memcpy(&probe[1], c->relay_token, PROTO_RELAY_TOKEN_BYTES);
@@ -289,7 +275,6 @@ static void test_six_participant_huddle_sfu(void) {
         client_connect(&peers[i], names[i], lh.port, NET_AUTH_REGISTER);
     }
 
-    // Wait for all 6 clients to authenticate and see #general.
     for (int iter = 0; iter < 400; iter++) {
         drain_all(peers, NUM_PEERS);
         bool ready = true;
@@ -308,11 +293,7 @@ static void test_six_participant_huddle_sfu(void) {
         CHECK(peers[i].is_online && peers[i].general_id != 0);
     }
 
-    // 1. Alice starts the huddle in #general with linked thread_id = 777.
     uint8_t alice_pub[PROTO_KEY_BYTES];
-    // Temporary placeholder key until huddle_id is assigned; we re-create crypto
-    // with the authoritative huddle_id right after START (or use a pre-key).
-    // Even simpler: alice starts, gets huddle_id, then joins/creates crypto.
     CHECK_ERR(group_media_crypto_create(1u, peers[0].user_id, &peers[0].gmc), ERR_OK);
     group_media_crypto_public_key(peers[0].gmc, alice_pub);
 
@@ -333,8 +314,6 @@ static void test_six_participant_huddle_sfu(void) {
     CHECK(peers[0].thread_id == 777u);
     CHECK(peers[0].relay_udp_port == lh.udp_port);
 
-    // Note: hub's first huddle_id is 1 (matching peers[0].gmc!).
-    // Now Bob..Frank drop into the huddle!
     for (uint32_t i = 1; i < NUM_PEERS; i++) {
         CHECK_ERR(group_media_crypto_create(huddle_id, peers[i].user_id, &peers[i].gmc), ERR_OK);
         uint8_t pub[PROTO_KEY_BYTES];
@@ -347,7 +326,6 @@ static void test_six_participant_huddle_sfu(void) {
         CHECK_ERR(transport_send(peers[i].t, &join), ERR_OK);
     }
 
-    // Wait until all 6 see member_count == 6 and have their relay tokens.
     for (int iter = 0; iter < 300; iter++) {
         drain_all(peers, NUM_PEERS);
         bool all_six = true;
@@ -367,7 +345,6 @@ static void test_six_participant_huddle_sfu(void) {
         CHECK(peers[i].thread_id == 777u);
     }
 
-    // 2. Pairwise X25519 Group Media Key exchange among all 6 participants.
     distribute_all_keys(peers, NUM_PEERS);
     for (int iter = 0; iter < 300; iter++) {
         drain_all(peers, NUM_PEERS);
@@ -387,18 +364,14 @@ static void test_six_participant_huddle_sfu(void) {
         CHECK(peers[i].keys_received == NUM_PEERS - 1u);
     }
 
-    // 3. Register all 6 UDP sockets with the hub SFU relay.
     for (uint32_t i = 0; i < NUM_PEERS; i++) {
         client_open_udp(&peers[i], lh.udp_port);
     }
     test_sleep_us(50000);
 
-    // 4. Send encrypted audio + screen-share + live annotation packets through SFU
-    //    with simulated 5% packet loss and verify active-speaker switching.
     MultiJitterPool *bob_jitter = NULL;
     CHECK_ERR(multi_jitter_create(&bob_jitter), ERR_OK);
 
-    // Alice announces screen sharing + recording banner via PACKET_HUDDLE_STATE.
     NetCommand st = {0};
     st.type = NET_CMD_HUDDLE_STATE;
     st.data.huddle_state.huddle_id = huddle_id;
@@ -413,12 +386,11 @@ static void test_six_participant_huddle_sfu(void) {
     CHECK(peers[1].saw_screen_flag);
     CHECK(peers[5].saw_recording_banner);
 
-    // Send 20 encrypted audio packets from Alice & Carol (skipping 1 in 20 = 5% loss).
     uint32_t rng = 0x12345678u;
     for (uint32_t seq = 1; seq <= 20; seq++) {
         rng = rng * 1664525u + 1013904223u;
         if ((rng % 20u) == 0) {
-            continue;  // Simulated 5% packet loss.
+            continue;
         }
         uint8_t audio_pkt[CALL_MEDIA_AUDIO_HDR_BYTES + 16];
         audio_pkt[0] = CALL_MEDIA_AUDIO;
@@ -433,7 +405,6 @@ static void test_six_participant_huddle_sfu(void) {
                                  bytes_make(audio_pkt, sizeof(audio_pkt)));
     }
 
-    // Alice sends an encrypted screen-share frame and a live annotation vector!
     const uint8_t screen_payload[] = "vp8-screen-keyframe-chunk";
     client_send_sfu_datagram(&peers[0], lh.udp_port, MEDIA_FLAG_SCREEN,
                              bytes_make(screen_payload, sizeof(screen_payload)));
@@ -457,7 +428,6 @@ static void test_six_participant_huddle_sfu(void) {
     client_send_sfu_datagram(&peers[0], lh.udp_port, MEDIA_FLAG_ANNOTATE,
                              bytes_make(ann_buf, CALL_MEDIA_HDR_BYTES + ann_len));
 
-    // Bob receives and decrypts audio, screen-share, and annotation packets via SFU.
     uint32_t bob_audio_rx = 0;
     bool bob_got_screen = false;
     bool bob_got_annotate = false;
@@ -511,7 +481,6 @@ static void test_six_participant_huddle_sfu(void) {
     CHECK(multi_jitter_active_speaker(bob_jitter, 2000) == peers[2].user_id);
     multi_jitter_destroy(&bob_jitter);
 
-    // 5. Frank leaves -> remaining 5 rotate Group Media Keys -> Frank cannot decrypt epoch 2!
     NetCommand leave = {0};
     leave.type = NET_CMD_HUDDLE_LEAVE;
     leave.data.huddle_leave.huddle_id = huddle_id;
@@ -523,7 +492,6 @@ static void test_six_participant_huddle_sfu(void) {
     }
     CHECK(peers[0].member_count == 5u);
 
-    // Remaining 5 remove Frank, rotate to epoch 2, and distribute keys.
     for (uint32_t i = 0; i < 5; i++) {
         group_media_crypto_remove_peer(peers[i].gmc, peers[5].user_id);
         CHECK_ERR(group_media_crypto_rotate(peers[i].gmc), ERR_OK);
@@ -535,7 +503,6 @@ static void test_six_participant_huddle_sfu(void) {
         test_sleep_us(10000);
     }
 
-    // Alice seals an epoch-2 packet: Bob opens it, Frank (still holding epoch 1) CANNOT!
     const uint8_t post_leave[] = "post-leave-epoch-2";
     uint8_t dg[MEDIA_CRYPTO_MAX_DATAGRAM];
     size_t dg_len = 0;
@@ -555,7 +522,6 @@ static void test_six_participant_huddle_sfu(void) {
                                       out_plain, sizeof(out_plain), &out_len),
               ERR_CRYPTO);
 
-    // Cleanup
     for (uint32_t i = 0; i < NUM_PEERS; i++) {
         if (peers[i].udp_fd >= 0) {
             plat_socket_close(peers[i].udp_fd);

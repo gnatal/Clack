@@ -1,6 +1,3 @@
-// clack_server configuration: one table of settings, three ways to set
-// them (TOML file, CLACK_* environment, command-line flags). See config.h.
-
 #include "config.h"
 
 #include <errno.h>
@@ -14,10 +11,6 @@
 #define CONFIG_MAX_ARRAY_ITEMS HUB_MAX_HANDLE_SUFFIXES
 #define CONFIG_MAX_KEY_BYTES   48u
 #define CONFIG_MAX_UINT_DIGITS 19u
-
-// ===========================================================================
-// Settings table
-// ===========================================================================
 
 typedef enum {
     VALUE_STRING,
@@ -51,7 +44,6 @@ typedef enum {
     SET_LOG_LEVEL,
     SET_FED_LABEL,
     SET_FED_PEERS,
-    // Part 21.
     SET_LEGAL_HOLD,
     SET_EKM,
     SET_EXPORT_DIR,
@@ -71,11 +63,11 @@ typedef enum {
 typedef struct {
     SettingId id;
     ValueType type;
-    const char *section;  // TOML [section]
-    const char *key;      // TOML key
-    const char *env;      // Environment variable
-    const char *flag;     // Command-line flag
-    const char *alias;    // Second flag name, or NULL
+    const char *section;
+    const char *key;
+    const char *env;
+    const char *flag;
+    const char *alias;
     const char *help;
 } Setting;
 
@@ -155,7 +147,6 @@ static const Setting SETTINGS[SET_COUNT] = {
      "Hash of the SCIM bearer token (from --scim-token); enables /scim/v2 on the admin listener"},
 };
 
-// A parsed value, whatever its source. Strings are copied (bounded).
 typedef struct {
     ValueType type;
     char text[CONFIG_MAX_LINE_BYTES];
@@ -172,10 +163,6 @@ static void config_error(char error[CONFIG_MAX_ERROR_BYTES], const char *what, c
     }
 }
 
-// ===========================================================================
-// Defaults
-// ===========================================================================
-
 void server_config_defaults(ServerConfig *out) {
     ServerConfig c = {0};
     c.port = CONFIG_DEFAULT_PORT;
@@ -189,7 +176,6 @@ void server_config_defaults(ServerConfig *out) {
     c.live.user_rate.per_second = 5u;
     c.live.register_rate.burst = 10u;
     c.live.register_rate.per_second = 2u;
-    // Secure by default: a fresh server is not open to the whole internet.
     c.live.registration = PROTO_REGISTRATION_INVITE_ONLY;
     *out = c;
 }
@@ -203,16 +189,10 @@ const char *server_config_registration_name(ProtoRegistration mode) {
     return "unknown";
 }
 
-// ===========================================================================
-// Value checks
-// ===========================================================================
-
 static bool config_text_is_clean(StrSlice text) {
     return text.len > 0 && utf8_is_valid(text.ptr, text.len) && !str_has_control_chars(text, false);
 }
 
-// Host names and IP literals only: letters, digits, '.', '-', ':' and '%'
-// (IPv6 zone). Brackets around an IPv6 literal are accepted and removed.
 static bool config_copy_host(StrSlice text, char out[CONFIG_MAX_HOST_BYTES + 1]) {
     if (text.len >= 2 && text.ptr[0] == '[' && text.ptr[text.len - 1] == ']') {
         text = str_make(text.ptr + 1, text.len - 2);
@@ -251,7 +231,7 @@ static bool config_parse_uint(StrSlice text, uint64_t *out) {
         if (c < '0' || c > '9') {
             return false;
         }
-        value = value * 10u + (uint64_t)(c - '0');  // 19 digits cannot overflow.
+        value = value * 10u + (uint64_t)(c - '0');
     }
     *out = value;
     return true;
@@ -342,11 +322,6 @@ static bool config_store_profile_fields(const ConfigValue *v, HubLiveSettings *l
     return true;
 }
 
-// ===========================================================================
-// Federation peers (Part 16)
-// ===========================================================================
-
-// Splits off the text before `sep` (or all of it) and trims spaces.
 static StrSlice config_take_field(StrSlice *rest, char sep) {
     size_t i = 0;
     while (i < rest->len && rest->ptr[i] != sep) {
@@ -392,7 +367,6 @@ static bool config_parse_key_hex(StrSlice text, uint8_t out[AUTH_IDENTITY_PUBLIC
     return true;
 }
 
-// Part 20: accepts IPv4, IPv6, or valid DNS hostnames (RFC 1123 labels).
 static bool config_host_is_valid(StrSlice host) {
     char text[HUB_MAX_FED_HOST_BYTES];
     if (host.len == 0 || host.len >= sizeof(text)) {
@@ -404,7 +378,6 @@ static bool config_host_is_valid(StrSlice host) {
     if (inet_pton(AF_INET, text, addr) == 1 || inet_pton(AF_INET6, text, addr) == 1) {
         return true;
     }
-    // Validate DNS hostname characters: [A-Za-z0-9.-], no leading/trailing dot/hyphen.
     if (text[0] == '.' || text[0] == '-' || text[host.len - 1u] == '.' || text[host.len - 1u] == '-') {
         return false;
     }
@@ -421,7 +394,6 @@ static bool config_host_is_valid(StrSlice host) {
     return true;
 }
 
-// "label,host,port,identity-hex,chan1[|chan2...][,tls]": empty host = they dial us.
 static bool config_parse_fed_peer(StrSlice text, HubFedPeer *out) {
     HubFedPeer peer = {0};
     StrSlice label = config_take_field(&text, ',');
@@ -446,7 +418,6 @@ static bool config_parse_fed_peer(StrSlice text, HubFedPeer *out) {
         (is_dialed && (!config_host_is_valid(host) || port == 0 || port > UINT16_MAX))) {
         return false;
     }
-    // Parse one or more '|'-separated channel names (primary + extra_channels).
     StrSlice ch_rem = channels;
     StrSlice first_ch = config_take_field(&ch_rem, '|');
     if (!proto_channel_name_is_valid(first_ch)) {
@@ -481,7 +452,7 @@ static bool config_store_fed_peers(StrSlice text, ServerConfig *c) {
         }
         for (uint32_t i = 0; i < count; i++) {
             if (strcmp(peers[i].label, peers[count].label) == 0) {
-                return false;  // Labels name remote people: they must be unique.
+                return false;
             }
         }
         count++;
@@ -501,12 +472,6 @@ static bool config_store_fed_label(StrSlice text, ServerConfig *c) {
     return true;
 }
 
-// ===========================================================================
-// Storing a value
-// ===========================================================================
-
-// Part 21 ===================================================================
-
 static bool config_copy_bounded(StrSlice text, char *out, size_t cap) {
     if (text.len >= cap || !config_text_is_clean(text)) {
         return false;
@@ -524,7 +489,7 @@ static bool config_domain_is_valid(StrSlice d) {
         char ch = d.ptr[i];
         bool is_ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '.';
         if (!is_ok) {
-            return false;  // Lowercase ASCII only: e-mail domains compare exactly.
+            return false;
         }
     }
     return true;
@@ -668,10 +633,6 @@ static bool config_store(const Setting *s, const ConfigValue *v, ServerConfig *c
     return false;
 }
 
-// ===========================================================================
-// Environment and command line: raw text, typed by the setting
-// ===========================================================================
-
 static bool config_split_list(StrSlice text, ConfigValue *v) {
     size_t start = 0;
     for (size_t i = 0; i <= text.len; i++) {
@@ -710,7 +671,7 @@ static bool config_value_from_text(ValueType type, const char *raw, ConfigValue 
 }
 
 static ErrCode config_apply_raw(const Setting *s, const char *raw, ServerConfig *config) {
-    ConfigValue *v = calloc(1, sizeof(*v));  // ~1.3 KiB; keep it off the stack.
+    ConfigValue *v = calloc(1, sizeof(*v));
     if (v == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
@@ -747,15 +708,11 @@ ErrCode server_config_apply_env(const char *name, const char *value, ServerConfi
     return ERR_CONFIG;
 }
 
-// ===========================================================================
-// TOML subset
-// ===========================================================================
-
 typedef struct {
-    StrSlice rest;  // Unparsed remainder of the current line.
+    StrSlice rest;
     uint32_t line_no;
     char section[CONFIG_MAX_KEY_BYTES + 1];
-    uint64_t seen_sections;  // Bit per distinct section name, by its first setting's row.
+    uint64_t seen_sections;
     bool seen_settings[SET_COUNT];
     char *error;
 } TomlParser;
@@ -767,7 +724,6 @@ static void toml_skip_ws(StrSlice *s) {
     }
 }
 
-// After a value: only spaces and an optional comment may follow.
 static bool toml_at_line_end(StrSlice s) {
     toml_skip_ws(&s);
     return s.len == 0 || s.ptr[0] == '#';
@@ -794,8 +750,6 @@ static void toml_fail(TomlParser *p, const char *what) {
     }
 }
 
-// "basic" strings with \" and \\ escapes, or 'literal' strings. No other
-// escape is accepted (unknown escapes are errors in TOML too).
 static bool toml_take_string(StrSlice *s, char *out, size_t cap, size_t *out_len) {
     char quote = s->ptr[0];
     size_t n = 0;
@@ -817,7 +771,7 @@ static bool toml_take_string(StrSlice *s, char *out, size_t cap, size_t *out_len
         i++;
     }
     if (i >= s->len) {
-        return false;  // Unterminated.
+        return false;
     }
     out[n] = '\0';
     *out_len = n;
@@ -868,7 +822,7 @@ static bool toml_take_value(StrSlice *s, ConfigValue *v) {
     if (c == '[') {
         return toml_take_array(s, v);
     }
-    StrSlice word = toml_take_key(s);  // Bare token: integer or boolean.
+    StrSlice word = toml_take_key(s);
     if (config_parse_uint(word, &v->integer)) {
         v->type = VALUE_INTEGER;
         return true;
@@ -900,7 +854,6 @@ static bool toml_parse_header(TomlParser *p, StrSlice s) {
     }
     s.ptr++;
     s.len--;
-    // Sections share a bit by their first setting's row (SET_COUNT <= 64).
     uint64_t bit = (uint64_t)1u << (uint32_t)index;
     if ((p->seen_sections & bit) != 0 || !toml_at_line_end(s)) {
         toml_fail(p, "duplicate or malformed [section]");
@@ -1002,7 +955,6 @@ ErrCode server_config_apply_toml(StrSlice text, ServerConfig *config, char error
     return err;
 }
 
-// Reads at most CONFIG_MAX_FILE_BYTES: the size is checked before allocating.
 static ErrCode config_read_file(const char *path, char **out_text, size_t *out_len) {
     FILE *f = plat_fopen(path, "rb");
     if (f == NULL) {
@@ -1023,7 +975,7 @@ static ErrCode config_read_file(const char *path, char **out_text, size_t *out_l
     }
     size_t len = fread(buf, 1, (size_t)st.st_size + 1u, f);
     if (len > (size_t)st.st_size || ferror(f)) {
-        err = ERR_CONFIG;  // Grew while reading, or unreadable.
+        err = ERR_CONFIG;
         goto cleanup;
     }
     *out_text = buf;
@@ -1034,10 +986,6 @@ cleanup:
     fclose(f);
     return err;
 }
-
-// ===========================================================================
-// Loading: defaults < TOML < environment < flags
-// ===========================================================================
 
 static ErrCode config_load_toml(const char *path, ServerConfig *config, char error[CONFIG_MAX_ERROR_BYTES]) {
     char *text = NULL;
@@ -1056,8 +1004,6 @@ static ErrCode config_load_toml(const char *path, ServerConfig *config, char err
 static ErrCode config_load_env(ServerConfig *config, char error[CONFIG_MAX_ERROR_BYTES]) {
     for (size_t i = 0; i < SET_COUNT; i++) {
         const char *value = getenv(SETTINGS[i].env);
-        // Empty counts as unset, so compose files and unit files can pass
-        // optional settings through (e.g. CLACK_TLS_CERT=${CLACK_TLS_CERT:-}).
         if (value == NULL || value[0] == '\0') {
             continue;
         }
@@ -1179,10 +1125,6 @@ ErrCode server_config_reload(void *ctx, HubLiveSettings *out) {
     return err;
 }
 
-// ===========================================================================
-// Small parsers for the invite subcommands
-// ===========================================================================
-
 bool server_config_parse_duration_ms(StrSlice text, uint64_t *out_ms) {
     if (str_equals(text, str_from_cstr("never"))) {
         *out_ms = 0;
@@ -1201,7 +1143,7 @@ bool server_config_parse_duration_ms(StrSlice text, uint64_t *out_ms) {
     uint64_t count = 0;
     if (!config_parse_uint(str_make(text.ptr, text.len - 1), &count) || count == 0 ||
         count > PROTO_MAX_INVITE_TTL_MS / unit_ms) {
-        return false;  // Also rules out overflow of count * unit_ms.
+        return false;
     }
     *out_ms = count * unit_ms;
     return true;

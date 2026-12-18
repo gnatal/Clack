@@ -1,5 +1,3 @@
-// Part 20 unit test: CalDAV URL SSRF validation and XML/ICS <multistatus> parsing.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -20,7 +18,6 @@ static void test_caldav_url_validation(void) {
     CHECK(port == 8443u);
     CHECK(strcmp(path, "/cal") == 0);
 
-    // Reject plaintext HTTP, embedded credentials, localhost/loopback, and control chars.
     CHECK(caldav_validate_url(str_from_cstr("http://cal.example.com/dav/"), host, &port, path) == ERR_FORBIDDEN);
     CHECK(caldav_validate_url(str_from_cstr("https://user:pass@cal.example.com/dav/"), host, &port, path) ==
           ERR_FORBIDDEN);
@@ -63,7 +60,6 @@ static void test_caldav_multistatus_parse(void) {
     CalendarSchedule sched = {0};
     CHECK(caldav_parse_multistatus(str_from_cstr(xml), &sched) == ERR_OK);
     CHECK(sched.count == 2u);
-    // Must be sorted chronologically: Morning Standup (09:00) before Afternoon Design & Review (16:00).
     CHECK(strcmp(sched.events[0].summary, "Morning Standup") == 0);
     CHECK(sched.events[0].has_meeting_url);
     CHECK(strcmp(sched.events[0].meeting_url, "clack://huddle/general") == 0);

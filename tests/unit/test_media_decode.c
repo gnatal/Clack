@@ -1,8 +1,3 @@
-// Decoder robustness tests (Part 3): every fixture decodes, and corrupted,
-// truncated or oversized variants of each one fail with an ErrCode. Run
-// under ASan/UBSan, so any out-of-bounds access in our wrappers (or in
-// FFmpeg on these inputs) aborts the test.
-
 #include <sodium.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -31,7 +26,7 @@
 typedef struct {
     const char *name;
     AttachKind kind;
-    bool has_picture;  // Expect a thumbnail.
+    bool has_picture;
 } Fixture;
 
 static const Fixture FIXTURES[] = {
@@ -56,8 +51,6 @@ static bool load_fixture(const char *name, uint8_t **out_bytes, size_t *out_len)
     return media_read_file(path, FIXTURE_MAX_BYTES, out_bytes, out_len) == ERR_OK;
 }
 
-// Runs every decoder entry point; only the absence of crashes and leaks is
-// checked (the sanitizers do that), plus sane output when one succeeds.
 static void exercise_decoders(ByteSlice data) {
     MediaInfo info = {0};
     if (media_probe(data, &info) == ERR_OK && info.has_video) {
@@ -90,7 +83,7 @@ static void test_fixtures_decode(void) {
             CHECK(info.has_video && info.width == 64 && info.height == 48);
             MediaImage image = {0};
             CHECK(media_decode_thumbnail(data, 32, &image) == ERR_OK);
-            CHECK(image.width == 32 && image.height == 24);  // Aspect kept.
+            CHECK(image.width == 32 && image.height == 24);
             media_image_free(&image);
             CHECK(image.pixels == NULL);
         } else {
@@ -111,8 +104,6 @@ static void test_decompression_bomb_is_refused(void) {
         return;
     }
     ByteSlice data = {bytes, len};
-    // Claims 100000 x 100000 (10 gigapixels). Allocating that would abort
-    // under ASan, so reaching the checks proves nothing was allocated.
     MediaImage image = {0};
     CHECK(media_decode_thumbnail(data, 256, &image) != ERR_OK);
     CHECK(image.pixels == NULL);
@@ -129,10 +120,8 @@ static void test_truncated_inputs_fail_gracefully(void) {
             CHECK(false);
             continue;
         }
-        // Every short prefix, then about 40 cuts spread over the file.
         size_t step = (len / 40u > 0) ? len / 40u : 1u;
         for (size_t cut = 1; cut < len; cut = (cut < 64u) ? cut + 1u : cut + step) {
-            // A fresh copy of exactly `cut` bytes, so ASan sees reads past it.
             uint8_t *prefix = malloc(cut);
             CHECK(prefix != NULL);
             if (prefix == NULL) {
@@ -168,7 +157,6 @@ static void test_bit_flipped_inputs_fail_gracefully(void) {
         uint8_t *copy = malloc(len);
         CHECK(copy != NULL);
         for (uint32_t round = 0; copy != NULL && round < FLIP_ROUNDS; round++) {
-            // Deterministic seed per (fixture, round): failures reproduce.
             uint8_t seed[randombytes_SEEDBYTES] = {0};
             seed[0] = (uint8_t)i;
             seed[1] = (uint8_t)round;
@@ -181,9 +169,6 @@ static void test_bit_flipped_inputs_fail_gracefully(void) {
     }
 }
 
-// --- Custom emotes (Part 4) -----------------------------------------------------
-
-// Decodes a fixture as an emote at 64 px frames.
 static ErrCode decode_emote_fixture(const char *name, MediaEmote *out) {
     uint8_t *bytes = NULL;
     size_t len = 0;
@@ -210,9 +195,8 @@ static void test_emotes_decode_into_strips(void) {
         CHECK(decode_emote_fixture(animated[i], &anim) == ERR_OK);
         CHECK(anim.frame_count == frames[i]);
         for (uint32_t f = 0; f < anim.frame_count; f++) {
-            CHECK(anim.delays_ms[f] >= 20 && anim.delays_ms[f] <= 10000);  // Clamped.
+            CHECK(anim.delays_ms[f] >= 20 && anim.delays_ms[f] <= 10000);
         }
-        // The strip is frame_count squares side by side; its last pixel is in bounds.
         size_t last = (size_t)anim.frame_px * anim.frame_count * anim.frame_px * 4u - 1u;
         CHECK(anim.pixels != NULL && anim.pixels[last] <= 255);
         media_emote_free(&anim);
@@ -221,15 +205,11 @@ static void test_emotes_decode_into_strips(void) {
 
 static void test_emote_limits_are_enforced(void) {
     MediaEmote out = {0};
-    // 200 x 200 is over EMOTE_MAX_SIDE, 80 frames over EMOTE_MAX_FRAMES.
-    // The reject reason says exactly which limit, for the "Add emote" dialog.
     CHECK(decode_emote_fixture("emote_big.png", &out) == ERR_TOO_LARGE && out.pixels == NULL);
     CHECK(out.reject.kind == EMOTE_REJECT_DIMENSIONS && out.reject.width == 200 && out.reject.height == 200);
     CHECK(decode_emote_fixture("emote_many.gif", &out) == ERR_TOO_LARGE && out.pixels == NULL);
     CHECK(out.reject.kind == EMOTE_REJECT_FRAMES);
-    // The decompression bomb claims 100000 x 100000: refused before decoding.
     CHECK(decode_emote_fixture("bomb.png", &out) != ERR_OK && out.pixels == NULL);
-    // Too many bytes is refused without looking inside.
     static uint8_t big[EMOTE_MAX_BYTES + 1u];
     CHECK(media_decode_emote((ByteSlice){big, sizeof(big)}, EMOTE_DISPLAY_PX, &out) == ERR_TOO_LARGE);
     CHECK(out.reject.kind == EMOTE_REJECT_FILE_SIZE);
@@ -239,12 +219,10 @@ static void test_emote_limits_are_enforced(void) {
     CHECK(media_decode_emote((ByteSlice){junk, sizeof(junk)}, 0, &out) == ERR_INVALID_ARG);
 }
 
-// --- Preparing a picked image as an emote -----------------------------------
-
 typedef struct {
-    uint8_t *bytes;  // bigbuf.
+    uint8_t *bytes;
     size_t len;
-    MediaEmote decoded;  // As every receiving client decodes it.
+    MediaEmote decoded;
 } PreparedEmote;
 
 static ErrCode prepare_fixture(const char *name, PreparedEmote *out, EmoteReject *reject) {
@@ -273,13 +251,11 @@ static uint32_t read_be32(const uint8_t *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
-// PNG and APNG both start with the signature and an IHDR chunk.
 static bool png_size_is(const PreparedEmote *p, uint32_t w, uint32_t h) {
     return p->len > 24 && memcmp(p->bytes + 12, "IHDR", 4) == 0 && read_be32(p->bytes + 16) == w &&
            read_be32(p->bytes + 20) == h;
 }
 
-// The APNG animation control chunk: frame count and loop count (0 = forever).
 static bool apng_control(const PreparedEmote *p, uint32_t *out_frames, uint32_t *out_plays) {
     for (size_t i = 0; i + 12 <= p->len; i++) {
         if (memcmp(p->bytes + i, "acTL", 4) == 0) {
@@ -302,14 +278,11 @@ static uint32_t total_delay_ms(const MediaEmote *e) {
 static void test_prepare_shrinks_stills(void) {
     PreparedEmote p = {0};
     EmoteReject reject = {0};
-    // A 1600 x 1200 photo becomes a 128 x 96 PNG (aspect kept).
     CHECK(prepare_fixture("emote_source_photo.jpg", &p, &reject) == ERR_OK);
     CHECK(png_size_is(&p, 128, 96) && p.decoded.frame_count == 1);
     prepared_free(&p);
-    // 200 x 200 was refused before; now it is scaled to 128 x 128.
     CHECK(prepare_fixture("emote_big.png", &p, &reject) == ERR_OK && png_size_is(&p, 128, 128));
     prepared_free(&p);
-    // Small pictures are never upscaled.
     CHECK(prepare_fixture("tiny.jpg", &p, &reject) == ERR_OK && png_size_is(&p, 64, 48));
     prepared_free(&p);
 }
@@ -319,18 +292,15 @@ static void test_prepare_thins_long_animations(void) {
     EmoteReject reject = {0};
     uint32_t frames = 0;
     uint32_t plays = 1;
-    // 80 frames of 40 ms: every other one kept, each shown 80 ms, same length.
     CHECK(prepare_fixture("emote_many.gif", &p, &reject) == ERR_OK);
     CHECK(apng_control(&p, &frames, &plays) && frames == 40 && plays == 0);
     CHECK(p.decoded.frame_count == 40 && total_delay_ms(&p.decoded) == 3200);
     prepared_free(&p);
-    // 150 frames of 320 x 240 (684 KB): within every limit after preparing.
     CHECK(prepare_fixture("emote_source_long.gif", &p, &reject) == ERR_OK);
     CHECK(png_size_is(&p, 128, 96) || png_size_is(&p, 96, 72) || png_size_is(&p, 64, 48));
     CHECK(p.decoded.frame_count > 1 && p.decoded.frame_count <= EMOTE_MAX_FRAMES);
     CHECK(total_delay_ms(&p.decoded) == 6000);
     prepared_free(&p);
-    // A short animation keeps every frame and its timing.
     CHECK(prepare_fixture("emote_anim.gif", &p, &reject) == ERR_OK);
     CHECK(apng_control(&p, &frames, &plays) && frames == 5 && plays == 0);
     CHECK(p.decoded.frame_count == 5 && total_delay_ms(&p.decoded) == 500);
@@ -348,13 +318,10 @@ static void test_prepare_refusals(void) {
     static uint8_t huge[EMOTE_MAX_SOURCE_BYTES + 1u];
     CHECK(media_prepare_emote((ByteSlice){huge, sizeof(huge)}, &bytes, &len, &reject) == ERR_TOO_LARGE);
     CHECK(reject.kind == EMOTE_REJECT_FILE_SIZE && bytes == NULL);
-    // The decompression bomb claims 100000 x 100000: refused before decoding.
     CHECK(prepare_fixture("bomb.png", &p, &reject) != ERR_OK && p.bytes == NULL);
     CHECK(reject.kind == EMOTE_REJECT_DIMENSIONS);
     CHECK(media_prepare_emote((ByteSlice){junk, sizeof(junk)}, NULL, &len, &reject) == ERR_INVALID_ARG);
 }
-
-// --- Avatars (Part 5) ----------------------------------------------------------
 
 #define EXIF_SECRET "GPS 37.7749N 122.4194W serial CAM-31337"
 
@@ -368,12 +335,10 @@ static bool bytes_contain(const uint8_t *hay, size_t len, const char *needle) {
     return false;
 }
 
-// Inserts an APP1 "Exif" segment holding EXIF_SECRET right after the SOI
-// marker, as a camera would.
 static uint8_t *jpeg_with_exif(const uint8_t *jpeg, size_t len, size_t *out_len) {
     static const char payload[] = "Exif\0\0" EXIF_SECRET;
     size_t payload_len = sizeof(payload) - 1u;
-    size_t segment_len = 2u + 2u + payload_len;  // Marker, length field, payload.
+    size_t segment_len = 2u + 2u + payload_len;
     uint8_t *out = malloc(len + segment_len);
     if (out == NULL || len < 2 || jpeg[0] != 0xFF || jpeg[1] != 0xD8) {
         free(out);
@@ -393,7 +358,7 @@ static uint8_t *jpeg_with_exif(const uint8_t *jpeg, size_t len, size_t *out_len)
 
 static void check_rendition(const uint8_t *png, size_t len, uint32_t px) {
     CHECK(png != NULL && len > 0 && len <= AVATAR_MAX_BYTES);
-    CHECK(!bytes_contain(png, len, EXIF_SECRET));  // Only pixels survive.
+    CHECK(!bytes_contain(png, len, EXIF_SECRET));
     MediaImage image = {0};
     CHECK(media_decode_thumbnail((ByteSlice){png, len}, 4096, &image) == ERR_OK);
     CHECK(image.width == px && image.height == px);
@@ -411,7 +376,6 @@ static void test_avatar_normalize_strips_metadata(void) {
         bigbuf_free(photo);
         return;
     }
-    // The tagged file still decodes (the EXIF segment is well formed).
     MediaImage square = {0};
     CHECK(media_avatar_crop((ByteSlice){tagged, tagged_len}, AVATAR_MAX_PICK_BYTES, AVATAR_MAX_PICK_SIDE,
                             AVATAR_UPLOAD_PX, &square) == ERR_OK);
@@ -435,21 +399,18 @@ static void test_avatar_refusals(void) {
     CHECK(media_avatar_normalize((ByteSlice){junk, sizeof(junk)}, &out) == ERR_UNSUPPORTED_FORMAT);
     CHECK(out.large == NULL && out.small == NULL);
 
-    // Audio is not a picture, whatever it is called.
     uint8_t *tone = NULL;
     size_t tone_len = 0;
     CHECK(load_fixture("tone.mp3", &tone, &tone_len));
     CHECK(media_avatar_normalize((ByteSlice){tone, tone_len}, &out) != ERR_OK);
     bigbuf_free(tone);
 
-    // Dimensions are checked before any pixel buffer exists.
     uint8_t *bomb = NULL;
     size_t bomb_len = 0;
     CHECK(load_fixture("bomb.png", &bomb, &bomb_len));
     CHECK(media_avatar_normalize((ByteSlice){bomb, bomb_len}, &out) != ERR_OK);
     bigbuf_free(bomb);
 
-    // A circle mask leaves corners transparent and the center opaque.
     uint8_t pixels[16 * 16 * 4];
     memset(pixels, 0xFF, sizeof(pixels));
     MediaImage img = {.pixels = pixels, .width = 16, .height = 16};
@@ -488,7 +449,7 @@ static void test_sniff_magic_numbers(void) {
     CHECK(media_sniff((ByteSlice){mkv, sizeof(mkv)}) == ATTACH_KIND_VIDEO);
     CHECK(media_sniff((ByteSlice){elf, sizeof(elf)}) == ATTACH_KIND_FILE);
     CHECK(media_sniff((ByteSlice){pdf, sizeof(pdf)}) == ATTACH_KIND_FILE);
-    CHECK(media_sniff((ByteSlice){png, 3}) == ATTACH_KIND_FILE);  // Too short.
+    CHECK(media_sniff((ByteSlice){png, 3}) == ATTACH_KIND_FILE);
     CHECK(media_sniff((ByteSlice){NULL, 0}) == ATTACH_KIND_FILE);
 }
 
@@ -499,17 +460,13 @@ static void test_fit_size(void) {
     CHECK(w == 400 && h == 300);
     media_fit_size(100, 5000, 400, &w, &h);
     CHECK(w == 8 && h == 400);
-    media_fit_size(64, 48, 400, &w, &h);  // Never upscales.
+    media_fit_size(64, 48, 400, &w, &h);
     CHECK(w == 64 && h == 48);
-    media_fit_size(16384, 1, 64, &w, &h);  // Never returns 0.
+    media_fit_size(16384, 1, 64, &w, &h);
     CHECK(w == 64 && h == 1);
     media_fit_size(0, 10, 64, &w, &h);
     CHECK(w == 1 && h == 1);
 }
-
-// ---------------------------------------------------------------------------
-// Disk cache
-// ---------------------------------------------------------------------------
 
 static void test_cache_round_trip_and_integrity(char *dir) {
     MediaCache *cache = NULL;
@@ -537,7 +494,7 @@ static void test_cache_round_trip_and_integrity(char *dir) {
     char hex[ATTACH_HEX_CHARS + 1];
     attachment_hex(sha, hex);
     CHECK(media_cache_path(cache, sha, path) == ERR_OK);
-    CHECK(strstr(path, hex) != NULL);  // Named by digest, nothing else.
+    CHECK(strstr(path, hex) != NULL);
 
     uint8_t *read_back = NULL;
     size_t len = 0;

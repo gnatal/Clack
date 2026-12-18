@@ -1,8 +1,3 @@
-// Part 16 (protocol v15): channel metadata and lifecycle, group DMs, the
-// per-channel E2EE document log, the sealed sidebar layout and guests. Every
-// query is a prepared statement with bound parameters (see SDB_SQL in
-// server_db.c). Rows read back are validated by the hub like wire input.
-
 #include <stdio.h>
 #include <string.h>
 
@@ -19,7 +14,6 @@ static int sdb_v15_bind_id(sqlite3_stmt *stmt, int index, uint64_t id) {
     return sqlite3_bind_int64(stmt, index, (sqlite3_int64)id);
 }
 
-// One-parameter write keyed by channel id.
 static ErrCode sdb_write_channel(ServerDb *db, SdbStmt which, uint64_t channel_id) {
     sqlite3_stmt *stmt = sdb_stmt(db, which);
     return sdb_step_write(db, stmt, sdb_v15_bind_id(stmt, 1, channel_id), NULL);
@@ -37,10 +31,6 @@ static ErrCode sdb_set_channel_text(ServerDb *db, SdbStmt which, uint64_t channe
     return sdb_step_write(db, stmt, rc, NULL);
 }
 
-// ===========================================================================
-// Loading
-// ===========================================================================
-
 void sdb_read_channel_v15(sqlite3_stmt *stmt, SdbChannel *channel) {
     channel->kind = (uint8_t)(sqlite3_column_int(stmt, 5) & 0xFF);
     channel->visibility = (uint8_t)(sqlite3_column_int(stmt, 6) & 0xFF);
@@ -53,10 +43,6 @@ void sdb_read_channel_v15(sqlite3_stmt *stmt, SdbChannel *channel) {
     sqlite3_int64 created = sqlite3_column_int64(stmt, 12);
     channel->created_at_ms = (created > 0) ? (int64_t)created : 0;
 }
-
-// ===========================================================================
-// Channel lifecycle
-// ===========================================================================
 
 static ErrCode sdb_insert_group_dm_row(ServerDb *db, StrSlice key_name, uint64_t creator_id, int64_t now_ms,
                                        uint64_t *out_id) {
@@ -149,8 +135,6 @@ ErrCode sdb_convert_group_dm(ServerDb *db, uint64_t channel_id, StrSlice name, u
     return sdb_step_write(db, stmt, rc, NULL);
 }
 
-// A deleted channel's name becomes "#deleted-<id>": unique, and impossible
-// to create ('#' is not a channel name character), so the name is free.
 static ErrCode sdb_mark_channel_deleted(ServerDb *db, uint64_t channel_id, int64_t now_ms) {
     char name[48];
     int n = snprintf(name, sizeof(name), "#deleted-%llu", (unsigned long long)channel_id);
@@ -199,10 +183,6 @@ ErrCode sdb_bump_member_epoch(ServerDb *db, uint64_t channel_id) {
     }
     return sdb_write_channel(db, SDB_STMT_BUMP_MEMBER_EPOCH, channel_id);
 }
-
-// ===========================================================================
-// Documents
-// ===========================================================================
 
 ErrCode sdb_doc_info(ServerDb *db, uint64_t channel_id, uint64_t doc_id, bool *out_found, uint8_t *out_kind,
                      uint32_t *out_op_count) {
@@ -288,7 +268,6 @@ static ErrCode sdb_insert_doc_op_row(ServerDb *db, const SdbDocOp *op) {
         rc = sqlite3_bind_int64(stmt, 7, (sqlite3_int64)op->key_id);
     }
     if (rc == SQLITE_OK) {
-        // Stored as its two's complement bits; read back unchanged.
         rc = sqlite3_bind_int64(stmt, 8, (sqlite3_int64)op->client_nonce);
     }
     if (rc == SQLITE_OK) {
@@ -336,8 +315,6 @@ ErrCode sdb_append_doc_op(ServerDb *db, const SdbDocOp *op, bool is_new_doc) {
     return err;
 }
 
-// Columns: seq, doc_id, doc_kind, author_id, recipient_id, key_id,
-// client_nonce, sent_at_ms, member_epoch, ciphertext.
 static bool sdb_read_doc_op(sqlite3_stmt *stmt, uint64_t channel_id, SdbDocOp *out) {
     SdbDocOp op = {0};
     op.channel_id = channel_id;
@@ -406,10 +383,6 @@ ErrCode sdb_load_channel_docs(ServerDb *db, SdbChannelDocsVisitor visit, void *u
     return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
 }
 
-// ===========================================================================
-// Sidebar layout (opaque; same shape as Part 14B bookmarks)
-// ===========================================================================
-
 ErrCode sdb_get_user_sidebar(ServerDb *db, uint64_t user_id, uint64_t *out_version, int64_t *out_updated_at_ms,
                              uint8_t *out_blob, size_t blob_cap, size_t *out_len, bool *out_found) {
     if (db == NULL || out_version == NULL || out_updated_at_ms == NULL || out_blob == NULL || out_len == NULL ||
@@ -463,10 +436,6 @@ ErrCode sdb_set_user_sidebar(ServerDb *db, uint64_t user_id, uint64_t version, i
     }
     return sdb_step_write(db, stmt, rc, NULL);
 }
-
-// ===========================================================================
-// Guests
-// ===========================================================================
 
 ErrCode sdb_set_user_guest(ServerDb *db, uint64_t user_id, uint8_t guest_kind) {
     if (db == NULL || user_id == 0 || !sdb_id_fits(user_id) || guest_kind > 2u) {

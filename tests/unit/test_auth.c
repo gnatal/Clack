@@ -1,6 +1,3 @@
-// Accounts (Part 5): password hashing, signed session tokens, the hub's
-// identity signature, and the profile validation rules every layer shares.
-
 #include <string.h>
 
 #include "core/profile.h"
@@ -12,19 +9,17 @@ static void test_password_hash_and_verify(void) {
     char hash[AUTH_PASSWORD_HASH_CHARS];
     StrSlice password = str_from_cstr("correct horse battery staple");
     CHECK(auth_password_hash(password, AUTH_COST_MIN, hash) == ERR_OK);
-    CHECK(strncmp(hash, "$argon2id$", 10) == 0);  // Argon2id, cost and salt in the string.
-    CHECK(strstr(hash, "correct") == NULL);        // Never the password itself.
+    CHECK(strncmp(hash, "$argon2id$", 10) == 0);
+    CHECK(strstr(hash, "correct") == NULL);
     CHECK(auth_password_verify(hash, password) == ERR_OK);
     CHECK(auth_password_verify(hash, str_from_cstr("correct horse battery stapler")) == ERR_AUTH_FAILED);
     CHECK(auth_password_verify(hash, str_from_cstr("")) == ERR_AUTH_FAILED);
 
-    // A fresh salt every time: equal passwords never share a hash.
     char again[AUTH_PASSWORD_HASH_CHARS];
     CHECK(auth_password_hash(password, AUTH_COST_MIN, again) == ERR_OK);
     CHECK(strcmp(hash, again) != 0);
     CHECK(auth_password_verify(again, password) == ERR_OK);
 
-    // A damaged hash string fails closed.
     hash[strlen(hash) - 2] ^= 0x01;
     CHECK(auth_password_verify(hash, password) == ERR_AUTH_FAILED);
     CHECK(auth_password_verify("not a hash", password) == ERR_AUTH_FAILED);
@@ -32,7 +27,7 @@ static void test_password_hash_and_verify(void) {
 
 static void test_password_rules(void) {
     CHECK(password_is_valid(str_from_cstr("12345678")));
-    CHECK(!password_is_valid(str_from_cstr("1234567")));  // Too short.
+    CHECK(!password_is_valid(str_from_cstr("1234567")));
     CHECK(password_is_valid(str_from_cstr("p\xC3\xA4ssw\xC3\xB6rd")));
     CHECK(!password_is_valid(str_from_cstr("bad\xC3utf8!")));
     CHECK(!password_is_valid(str_from_cstr("tab\there!")));
@@ -62,7 +57,6 @@ static void test_token_roundtrip(void) {
     CHECK(memcmp(out.secret, claims.secret, sizeof(out.secret)) == 0);
 }
 
-// Flipping any single bit anywhere in the token is detected.
 static void test_token_tamper_is_rejected(void) {
     uint8_t key[AUTH_TOKEN_KEY_BYTES];
     auth_token_key_generate(key);
@@ -81,7 +75,6 @@ static void test_token_tamper_is_rejected(void) {
     }
     CHECK(accepted == 0);
 
-    // Another hub's key does not accept our tokens.
     uint8_t other[AUTH_TOKEN_KEY_BYTES];
     auth_token_key_generate(other);
     AuthTokenClaims out = {0};
@@ -99,7 +92,6 @@ static void test_token_expiry(void) {
     CHECK(auth_token_verify(key, token, 4999, &out) == ERR_OK);
     CHECK(auth_token_verify(key, token, 5000, &out) == ERR_SESSION_EXPIRED);
     CHECK(auth_token_verify(key, token, 999999, &out) == ERR_SESSION_EXPIRED);
-    // Pushing the expiry forward by editing the token breaks the mac.
     token[1 + 8 + 8 + 7] = 0xFF;
     CHECK(auth_token_verify(key, token, 6000, &out) == ERR_AUTH_FAILED);
 }
@@ -125,7 +117,7 @@ static void test_hello_signature(void) {
     uint8_t sig[AUTH_SIGNATURE_BYTES];
     auth_hello_sign(sec, kx, sig);
     CHECK(auth_hello_verify(pub, kx, sig));
-    kx[0] ^= 1;  // A man in the middle substitutes his own key-exchange key.
+    kx[0] ^= 1;
     CHECK(!auth_hello_verify(pub, kx, sig));
     kx[0] ^= 1;
     uint8_t other_pub[AUTH_IDENTITY_PUBLIC_BYTES];
@@ -148,8 +140,8 @@ static void test_profile_text_rules(void) {
     CHECK(profile_display_name_is_valid(str_from_cstr("")));
     CHECK(profile_display_name_is_valid(str_from_cstr("Ana Lu\xC3\xADsa \xF0\x9F\x8C\xB8")));
     CHECK(!profile_display_name_is_valid(str_from_cstr("two\nlines")));
-    CHECK(!profile_display_name_is_valid(str_from_cstr("admin\xE2\x80\xAE" "nimda")));   // U+202E RLO.
-    CHECK(!profile_display_name_is_valid(str_from_cstr("x\xE2\x81\xA6y")));               // U+2066 LRI.
+    CHECK(!profile_display_name_is_valid(str_from_cstr("admin\xE2\x80\xAE" "nimda")));
+    CHECK(!profile_display_name_is_valid(str_from_cstr("x\xE2\x81\xA6y")));
     CHECK(!profile_display_name_is_valid(str_from_cstr("bad\xC3")));
     CHECK(profile_bio_is_valid(str_from_cstr("line one\nline two")));
     CHECK(!profile_bio_is_valid(str_from_cstr("bell\a")));

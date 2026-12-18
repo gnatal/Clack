@@ -40,7 +40,7 @@ static void test_exact_bounds(void) {
     Arena arena = {0};
     CHECK(arena_init(&arena, 32) == ERR_OK);
     CHECK(arena_alloc(&arena, 33, 1) == NULL);
-    CHECK(arena.used == 0);  // A failed allocation must not consume space.
+    CHECK(arena.used == 0);
     CHECK(arena_alloc(&arena, 32, 1) != NULL);
     arena_destroy(&arena);
 }
@@ -56,7 +56,7 @@ static void test_reset_reuses_memory(void) {
     CHECK(arena.peak == 100);
     uint8_t *second = arena_alloc(&arena, 100, 1);
     CHECK(second == first);
-    CHECK(second[0] == 0 && second[99] == 0);  // Zeroed again after reset.
+    CHECK(second[0] == 0 && second[99] == 0);
     arena_destroy(&arena);
 }
 
@@ -66,7 +66,7 @@ static void test_overflow_and_bad_alignment(void) {
     CHECK(arena_alloc_array(&arena, SIZE_MAX, 2, 1) == NULL);
     CHECK(arena_alloc_array(&arena, SIZE_MAX / 2 + 1, 2, 1) == NULL);
     CHECK(arena_alloc(&arena, SIZE_MAX, 1) == NULL);
-    CHECK(arena_alloc(&arena, 8, 3) == NULL);  // Not a power of two.
+    CHECK(arena_alloc(&arena, 8, 3) == NULL);
     CHECK(arena_alloc(&arena, 8, 0) == NULL);
     CHECK(arena.used == 0);
     arena_destroy(&arena);
@@ -104,7 +104,6 @@ static void test_growable_arena_slices(void) {
         slices[i] = arena_push_str(&arena, str_make(buf, (size_t)n));
         CHECK(arena_slice_is_valid(slices[i]));
     }
-    // Growth via realloc must never invalidate previously issued ArenaSlices.
     CHECK(arena.capacity > 64 && arena.capacity <= 4096);
     for (uint32_t i = 0; i < 128; i++) {
         char expected[32];
@@ -113,7 +112,6 @@ static void test_growable_arena_slices(void) {
         CHECK(got.len == (size_t)n && memcmp(got.ptr, expected, (size_t)n) == 0);
         CHECK(got.ptr[got.len] == '\0');
     }
-    // Out-of-bounds or invalid slices return empty safely.
     CHECK(arena_slice_str(&arena, ARENA_SLICE_INVALID).len == 0);
     CHECK(arena_slice_str(&arena, (ArenaSlice){999999u, 10u}).len == 0);
     arena_reset(&arena);

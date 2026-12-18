@@ -1,11 +1,3 @@
-// Part 18 integration test (protocol v16) against a live hub.
-//
-//   1. Multi-file E2EE message (3 encrypted attachments + caption) over a live hub.
-//   2. Mid-upload disconnect & resumable BLOB_PUT from verified resume_offset + quota reporting.
-//   3. Paginated PACKET_BACKFILL_ALL across channels into an encrypted local SQLite FTS5 DB
-//      followed by structured Power Search queries.
-//   4. Multi-window pop-out state synchronization.
-
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <netinet/in.h>
@@ -100,10 +92,6 @@ static void live_hub_stop(LiveHub *lh) {
         rm_tree(lh->dir);
     }
 }
-
-// ===========================================================================
-// Lightweight synchronous raw Link client for exact wire-level tests
-// ===========================================================================
 
 typedef struct {
     Link *link;
@@ -286,7 +274,6 @@ static void test_resumable_upload_over_hub(LiveHub *lh, const RawClient *alice) 
     uint8_t sha[ATTACH_SHA256_BYTES];
     crypto_sha256(bytes_make(blob, total), sha);
 
-    // Session 1: upload 32768 bytes, then abruptly disconnect.
     RawClient dc1 = {0};
     raw_connect(&dc1, lh->port);
     raw_auth_data(&dc1, "alice", alice->token);
@@ -308,10 +295,9 @@ static void test_resumable_upload_over_hub(LiveHub *lh, const RawClient *alice) 
     ch1.data.blob_chunk.data = bytes_make(blob, 32768u);
     CHECK(link_send_packet(dc1.link, &ch1) == ERR_OK);
     raw_pump(&dc1, 10);
-    link_destroy(&dc1.link);  // Simulate abrupt disconnect!
+    link_destroy(&dc1.link);
     test_sleep_us(50000);
 
-    // Session 2: reconnect and verify hub reports resume_offset == 32768.
     RawClient dc2 = {0};
     raw_connect(&dc2, lh->port);
     raw_auth_data(&dc2, "alice", alice->token);
@@ -324,7 +310,6 @@ static void test_resumable_upload_over_hub(LiveHub *lh, const RawClient *alice) 
     CHECK(dc2.last_put_ready.data.blob_put_ready.need_data);
     CHECK(dc2.last_put_ready.data.blob_put_ready.resume_offset == 32768u);
 
-    // Send remaining chunks starting from 32768.
     size_t off = 32768u;
     while (off < total) {
         size_t chunk = (total - off > PROTO_BLOB_CHUNK_BYTES) ? PROTO_BLOB_CHUNK_BYTES : (total - off);
@@ -345,14 +330,12 @@ static void test_resumable_upload_over_hub(LiveHub *lh, const RawClient *alice) 
 }
 
 static void test_multi_attachment_e2ee(LiveHub *lh, RawClient *alice, RawClient *bob) {
-    // Sync general for both so fan-out reaches Bob.
     Packet sync = {.type = PACKET_SYNC, .data.sync.channel_id = alice->general_id};
     CHECK(link_send_packet(alice->link, &sync) == ERR_OK);
     CHECK(link_send_packet(bob->link, &sync) == ERR_OK);
     raw_pump(alice, 10);
     raw_pump(bob, 10);
 
-    // Prepare 3 encrypted attachments + caption.
     const char *names[3] = {"photo.png", "spec.pdf", "clip.ogg"};
     const char *bodies[3] = {"PNGDATA-111", "%PDF-1.4\n%%EOF", "OGG-VOICE-CLIP"};
     Attachment atts[3];
@@ -417,7 +400,6 @@ static void test_multi_attachment_e2ee(LiveHub *lh, RawClient *alice, RawClient 
     CHECK(bob->e2ee_count == 1u);
     CHECK(bob->e2ee_extra_blobs == 2u);
 
-    // Bob opens the envelope and verifies all 3 attachments + caption!
     uint8_t dec_buf[4096];
     size_t dec_len = 0;
     uint64_t dec_mid = 0;
@@ -445,7 +427,6 @@ static void count_search_hits(const DbMessage *msg, void *userdata) {
 }
 
 static void test_backfill_all_and_encrypted_fts5(LiveHub *lh, RawClient *alice) {
-    // Create a second channel #dev and post messages in both #general and #dev.
     Packet create = {.type = PACKET_CREATE_CHANNEL};
     create.data.create_channel.name = str_from_cstr("dev");
     create.data.create_channel.visibility = PROTO_VISIBILITY_PUBLIC;
@@ -469,7 +450,6 @@ static void test_backfill_all_and_encrypted_fts5(LiveHub *lh, RawClient *alice) 
         raw_pump(alice, 5);
     }
 
-    // Fresh client session requests paginated PACKET_BACKFILL_ALL (max_messages = 2).
     RawClient reader = {0};
     raw_connect(&reader, lh->port);
     Packet auth = {.type = PACKET_AUTH};
@@ -506,7 +486,6 @@ static void test_backfill_all_and_encrypted_fts5(LiveHub *lh, RawClient *alice) 
     CHECK(pages >= 2);
     CHECK(reader.msg_count == 3u);
 
-    // Insert backfilled messages into an encrypted local SQLite DB and run structured FTS5 search!
     char enc_db_path[300];
     snprintf(enc_db_path, sizeof(enc_db_path), "%s/client-enc.db", lh->dir);
     PageCipherKey key = {0};
@@ -551,18 +530,15 @@ static void test_popout_state_sync(void) {
     CHECK(popout_registry_open(&reg, 10u, 0u, str_from_cstr("#dev"), &idx1, &already) == ERR_OK);
     CHECK(!already && reg.open_count == 1u);
 
-    // Duplicate open focuses existing slot.
     CHECK(popout_registry_open(&reg, 10u, 0u, str_from_cstr("#dev"), &dup_idx, &already) == ERR_OK);
     CHECK(already && dup_idx == idx1 && reg.open_count == 1u);
 
-    // Pop out a thread inside the same channel.
     CHECK(popout_registry_open(&reg, 10u, 555u, str_from_cstr("Thread in #dev"), &idx2, &already) == ERR_OK);
     CHECK(!already && idx2 != idx1 && reg.open_count == 2u);
 
     reg.slots[idx1].needs_redraw = false;
     reg.slots[idx2].needs_redraw = false;
 
-    // New message in channel 10 marks both pop-outs dirty and updates synced msg id.
     CHECK(popout_registry_sync_channel(&reg, 10u, 777u) == 2u);
     CHECK(reg.slots[idx1].needs_redraw && reg.slots[idx1].last_synced_msg_id == 777u);
     CHECK(reg.slots[idx2].needs_redraw && reg.slots[idx2].last_synced_msg_id == 777u);

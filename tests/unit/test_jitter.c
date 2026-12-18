@@ -8,9 +8,8 @@
 
 #define TEST_RATE       48000
 #define TEST_SAMPLES    960
-#define SIM_FRAMES      500u   // 10 seconds of 20 ms speech frames.
+#define SIM_FRAMES      500u
 
-// Deterministic xorshift32 for repeatable network degradation tests.
 static uint32_t prng_next(uint32_t *state) {
     uint32_t x = *state;
     x ^= x << 13;
@@ -27,13 +26,11 @@ static void test_reordering_and_duplicates(void) {
     uint8_t p2[4] = {2, 2, 2, 2};
     uint8_t p3[4] = {3, 3, 3, 3};
 
-    // Deliver out of order: 3, 1, 2, duplicate 2.
     CHECK(jitter_push(&jb, 3, 60, p3, sizeof(p3), 65) == ERR_OK);
     CHECK(jitter_push(&jb, 1, 20, p1, sizeof(p1), 70) == ERR_OK);
     CHECK(jitter_push(&jb, 2, 40, p2, sizeof(p2), 75) == ERR_OK);
     CHECK(jitter_push(&jb, 2, 40, p2, sizeof(p2), 76) == ERR_OK);
 
-    // Note: first seen seq was 3, so playout starts at 3; test normal in-window reorder:
     jitter_reset(&jb);
     CHECK(jitter_push(&jb, 10, 200, p1, sizeof(p1), 200) == ERR_OK);
     CHECK(jitter_push(&jb, 12, 240, p3, sizeof(p3), 240) == ERR_OK);
@@ -55,11 +52,6 @@ typedef struct {
     uint8_t bytes[256];
 } InFlightPkt;
 
-// Part 6 Network Degradation Test:
-// Simulates 8% packet loss and 0..150 ms random jitter (with reordering)
-// across 500 real Opus-encoded 20 ms frames (10 seconds of 440 Hz tone).
-// Verifies the adaptive jitter buffer + Opus PLC remain stable, bounded in
-// latency, and produce continuous non-silent audio without crashing or drifting.
 static void test_degraded_network_opus_plc(void) {
     int err = OPUS_OK;
     OpusEncoder *enc = opus_encoder_create(TEST_RATE, 1, OPUS_APPLICATION_VOIP, &err);
@@ -85,12 +77,10 @@ static void test_degraded_network_opus_plc(void) {
         }
         opus_int32 n = opus_encode(enc, pcm, TEST_SAMPLES, wire[f].bytes, (opus_int32)sizeof(wire[f].bytes));
         CHECK(n > 0);
-        // Simulate 8% packet loss.
         if ((prng_next(&rng) % 100u) < 8u) {
             dropped++;
             continue;
         }
-        // Simulate 0..150 ms jitter.
         int64_t jitter_delay = (int64_t)(prng_next(&rng) % 151u);
         wire[f].is_valid = true;
         wire[f].seq = f + 1u;
@@ -136,11 +126,11 @@ static void test_degraded_network_opus_plc(void) {
 
     JitterStats st = jitter_stats(&jb);
     CHECK(dropped >= 20u && dropped <= 80u);
-    CHECK(frames_played >= 350u);       // Majority of frames decoded cleanly.
-    CHECK(plc_frames > 0u);             // PLC engaged for lost packets.
-    CHECK(st.target_delay_ms > JITTER_MIN_DELAY_MS);  // Adapted upward for 150ms jitter.
-    CHECK(st.target_delay_ms <= JITTER_MAX_DELAY_MS); // Bounded latency (no drift).
-    CHECK(total_energy > 1000.0);       // Intelligible continuous tone output.
+    CHECK(frames_played >= 350u);
+    CHECK(plc_frames > 0u);
+    CHECK(st.target_delay_ms > JITTER_MIN_DELAY_MS);
+    CHECK(st.target_delay_ms <= JITTER_MAX_DELAY_MS);
+    CHECK(total_energy > 1000.0);
 
     free(wire);
     opus_encoder_destroy(enc);
@@ -152,7 +142,6 @@ static void test_multi_jitter_pool_active_speaker(void) {
     CHECK(multi_jitter_create(&pool) == ERR_OK);
 
     const uint8_t frame[8] = {1, 2, 3, 4, 5, 6, 7, 8};
-    // Push 3 frames for 6 concurrent huddle streams.
     for (uint64_t u = 1; u <= 6; u++) {
         for (uint32_t seq = 1; seq <= 3; seq++) {
             CHECK(multi_jitter_push(pool, u, seq, seq * 20u, frame, sizeof(frame),
@@ -161,24 +150,19 @@ static void test_multi_jitter_pool_active_speaker(void) {
     }
     CHECK(multi_jitter_stream_count(pool) == 6u);
 
-    // Pop frames from stream 3.
     uint8_t out[32];
     size_t out_len = 0;
     CHECK(multi_jitter_pop(pool, 3, out, sizeof(out), &out_len) == JITTER_POP_FRAME);
     CHECK(out_len == sizeof(frame));
 
-    // Active speaker switching with hold hysteresis.
     multi_jitter_set_level(pool, 2, 0.20f, 1000);
     multi_jitter_set_level(pool, 5, 0.05f, 1000);
     CHECK(multi_jitter_active_speaker(pool, 1000) == 2u);
-    // During hold window, stream 5 speaking louder doesn't flicker immediately.
     multi_jitter_set_level(pool, 5, 0.60f, 1200);
     CHECK(multi_jitter_active_speaker(pool, 1200) == 2u);
-    // After hold expires, active speaker switches cleanly to stream 5.
     multi_jitter_set_level(pool, 5, 0.60f, 1700);
     CHECK(multi_jitter_active_speaker(pool, 1700) == 5u);
 
-    // Removing active speaker clears it immediately.
     multi_jitter_remove(pool, 5);
     CHECK(multi_jitter_stream_count(pool) == 5u);
     CHECK(multi_jitter_active_speaker(pool, 1700) == 0u);

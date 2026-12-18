@@ -1,35 +1,10 @@
-// Custom emotes and message reactions on the hub (Part 4).
-//
-// Security model:
-//   * Reactions are a closed vocabulary: the name must be a standard emoji
-//     shortcode (core/emoji_data) or a registered emote. Arbitrary Unicode
-//     never becomes a reaction key, so reactions cannot carry spoofing text,
-//     and each message holds at most HUB_MAX_REACTIONS_PER_MESSAGE names.
-//   * Reacting needs channel membership, and the message must belong to that
-//     channel; anything else gets FORBIDDEN, like other channel operations.
-//   * Emotes are registered only from blobs the user uploaded (proof of
-//     possession, as for attachments), at most EMOTE_MAX_BYTES each and
-//     EMOTE_MAX_COUNT in total. The hub cannot decode images; clients treat
-//     emote bytes as hostile and enforce EMOTE_MAX_SIDE / EMOTE_MAX_FRAMES
-//     when decoding.
-//   * Every change takes a token from the user's rate-limit bucket.
-//   * Part 21: the workspace emoji policy may restrict adding to admins;
-//     admins delete and rename emotes (announced as EMOTE with is_deleted, or
-//     the same id under its new name). Deleting frees the name; the image
-//     blob is reclaimed by the next retention run once nothing uses it.
-
 #include <string.h>
 
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "hub_internal.h"
 
-// REACTION packets per sync query (one extra row detects "more").
 #define HUB_SYNC_REACTION_ROWS 1024u
-
-// ===========================================================================
-// Emote registry
-// ===========================================================================
 
 static int32_t hub_find_emote(const Hub *hub, StrSlice name) {
     for (uint32_t i = 0; i < hub->emote_count; i++) {
@@ -58,7 +33,6 @@ static ErrCode hub_append_emote(Hub *hub, uint64_t id, StrSlice name, const uint
     return ERR_OK;
 }
 
-// Rows from disk are validated like network input.
 static void hub_load_emote_row(const SdbEmote *row, void *userdata) {
     if (hub_append_emote(userdata, row->id, row->name, row->sha256, row->size, row->creator_id) != ERR_OK) {
         LOG_WARN("skipping invalid stored emote (id %llu)", (unsigned long long)row->id);
@@ -97,8 +71,6 @@ void hub_boot_emotes(Hub *hub, HubConn *conn) {
     }
 }
 
-// Emotes are hub-wide: every chat connection hears about a new one. A
-// connection still in bootstrap may get it twice; clients dedupe by id.
 static void hub_broadcast_emote(Hub *hub, const HubEmote *e) {
     Packet p = hub_emote_packet(e);
     for (uint32_t i = 0; i < hub->conn_count; i++) {
@@ -109,7 +81,6 @@ static void hub_broadcast_emote(Hub *hub, const HubEmote *e) {
     }
 }
 
-// Checks done before the database insert; sends the refusal itself.
 static bool hub_emote_add_allowed(Hub *hub, HubConn *conn, const Packet *p) {
     StrSlice name = p->data.emote_add.name;
     if (hub_find_emote(hub, name) >= 0) {
@@ -139,7 +110,7 @@ ErrCode hub_handle_emote_add(Hub *hub, HubConn *conn, const Packet *p) {
         return err;
     }
     if (!is_owned || stored_size != p->data.emote_add.size) {
-        hub_send_error(conn, PROTO_ERR_NO_SUCH_BLOB, 0);  // Same answer as for posts.
+        hub_send_error(conn, PROTO_ERR_NO_SUCH_BLOB, 0);
         return ERR_OK;
     }
     uint64_t id = 0;
@@ -159,10 +130,6 @@ ErrCode hub_handle_emote_add(Hub *hub, HubConn *conn, const Packet *p) {
     hub_broadcast_emote(hub, &hub->emotes[hub->emote_count - 1u]);
     return ERR_OK;
 }
-
-// ===========================================================================
-// Administration (Part 21)
-// ===========================================================================
 
 int32_t hub_find_emote_by_id(const Hub *hub, uint64_t emote_id) {
     for (uint32_t i = 0; i < hub->emote_count; i++) {
@@ -214,19 +181,14 @@ ErrCode hub_emote_rename(Hub *hub, int32_t emote_index, StrSlice name) {
     memcpy(e->name, name.ptr, name.len);
     e->name[name.len] = '\0';
     e->name_len = name.len;
-    hub_broadcast_emote(hub, e);  // Same id, new name: clients replace it.
+    hub_broadcast_emote(hub, e);
     return ERR_OK;
 }
-
-// ===========================================================================
-// Reactions
-// ===========================================================================
 
 static bool hub_reaction_name_known(const Hub *hub, StrSlice name) {
     return emoji_find(name) >= 0 || hub_find_emote(hub, name) >= 0;
 }
 
-// Membership, message ownership, vocabulary. Sends the refusal itself.
 static ErrCode hub_react_check(Hub *hub, HubConn *conn, const Packet *p, int32_t *out_channel, bool *out_ok) {
     *out_ok = false;
     uint64_t channel_id = p->data.react.channel_id;
@@ -251,7 +213,6 @@ static ErrCode hub_react_check(Hub *hub, HubConn *conn, const Packet *p, int32_t
     return ERR_OK;
 }
 
-// Adding a NEW name to a message that already has the maximum is refused.
 static ErrCode hub_react_within_cap(Hub *hub, HubConn *conn, const Packet *p, bool *out_ok) {
     uint32_t distinct = 0;
     bool has_name = false;
@@ -274,7 +235,7 @@ ErrCode hub_handle_react(Hub *hub, HubConn *conn, const Packet *p) {
     bool is_active = false;
     err = sdb_reaction_is_active(hub->db, p->data.react.message_id, user_id, p->data.react.name, &is_active);
     if (err != ERR_OK || is_active == p->data.react.is_add) {
-        return err;  // Already in that state: nothing to store or announce.
+        return err;
     }
     if (p->data.react.is_add) {
         err = hub_react_within_cap(hub, conn, p, &is_ok);
@@ -297,8 +258,6 @@ ErrCode hub_handle_react(Hub *hub, HubConn *conn, const Packet *p) {
     out.data.reaction.seq = seq;
     out.data.reaction.name = p->data.react.name;
     out.data.reaction.is_active = p->data.react.is_add;
-    // Same delivery rule as messages: only to connections that finished
-    // syncing the channel; the rest pick it up from their next SYNC.
     hub_fan_out_message(hub, ch, &out);
     if (hub->channels[ch].is_shared) {
         hub_fed_on_reaction(hub, ch, conn->user_index, p->data.react.message_id, p->data.react.is_add,
@@ -306,10 +265,6 @@ ErrCode hub_handle_react(Hub *hub, HubConn *conn, const Packet *p) {
     }
     return ERR_OK;
 }
-
-// ===========================================================================
-// Sync
-// ===========================================================================
 
 typedef struct {
     HubConn *conn;
@@ -323,7 +278,6 @@ typedef struct {
 
 static bool hub_sync_reaction_visit(const SdbReaction *row, void *userdata) {
     ReactionPage *page = userdata;
-    // Rows that fail validation (a tampered database) are skipped, never sent.
     if (row->message_id == 0 || row->user_id == 0 || row->seq == 0 || !emoji_name_is_valid(row->name)) {
         page->last_seq = (row->seq > page->last_seq) ? row->seq : page->last_seq;
         return true;

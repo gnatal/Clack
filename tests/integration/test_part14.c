@@ -1,15 +1,3 @@
-// Part 14A integration test (protocol v13): pins, typing indicators and read
-// cursors against a live hub.
-//
-//   * Pins sync to every member, survive reconnect (bootstrap replay), are
-//     refused for non-members and capped per channel.
-//   * TYPING fans out to other members only, is rate-limited per connection
-//     (extra packets are dropped silently) and is never persisted: it takes
-//     no message id and is not replayed on reconnect.
-//   * READ_CURSOR syncs to the user's own devices (mark read and mark
-//     unread), reaches other members only when shared, is replayed on
-//     reconnect and is refused for non-members and future ids.
-
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -30,7 +18,7 @@
 #define TEST_PASSWORD "part14-test-password"
 #define CHANNEL_NAME  "productivity-room"
 #define MAX_RECORDS   256u
-#define PIN_CAP       100u  // HUB_MAX_PINS_PER_CHANNEL.
+#define PIN_CAP       100u
 
 typedef struct {
     Hub *hub;
@@ -97,7 +85,7 @@ static void live_hub_stop(LiveHub *lh) {
 typedef struct {
     uint64_t channel_id;
     uint64_t message_id;
-    uint64_t user_id;  // pinned_by, typing user or cursor owner.
+    uint64_t user_id;
     int64_t at_ms;
     bool is_pinned;
 } Record;
@@ -163,8 +151,6 @@ static void client_handle(Client *c, const NetEvent *evt) {
     case NET_EVT_CHANNEL:
         if (!evt->data.channel.is_dm && strcmp(evt->data.channel.name, CHANNEL_NAME) == 0) {
             c->channel_id = evt->data.channel.channel_id;
-            // The hub only fans live messages out to connections that have
-            // synced the channel.
             NetCommand sync = {.type = NET_CMD_SYNC};
             sync.data.sync.channel_id = c->channel_id;
             CHECK(transport_send(c->t, &sync) == ERR_OK);
@@ -269,8 +255,6 @@ static void client_connect(Client *c, uint16_t port, bool use_token) {
     CHECK(transport_send(c->t, &conn) == ERR_OK);
 }
 
-// A fresh connection for an already registered user (a second device or a
-// reconnect). Only the token and name carry over; every counter restarts.
 static void client_reconnect_as(Client *fresh, const Client *from, uint16_t port) {
     memset(fresh, 0, sizeof(*fresh));
     fresh->name = from->name;
@@ -294,7 +278,6 @@ static void pump(Client **clients, size_t n, int steps) {
     }
 }
 
-// Pumps until `*counter` reaches `want` (or ~4 s pass).
 static void pump_until(Client **clients, size_t n, const uint32_t *counter, uint32_t want) {
     for (int i = 0; i < 800 && *counter < want; i++) {
         pump(clients, n, 1);
@@ -352,8 +335,6 @@ static const Record *last_cursor(const Client *c, uint64_t user_id) {
     return found;
 }
 
-// --- Fixture: alice owns the channel, bob is invited, carol is an outsider.
-
 typedef struct {
     LiveHub lh;
     Client alice;
@@ -402,7 +383,6 @@ static void fixture_teardown(Fixture *f) {
     live_hub_stop(&f->lh);
 }
 
-// Posts `n` messages as alice and waits until bob has them all.
 static void post_messages(Fixture *f, uint32_t n) {
     Client *all[] = {&f->alice, &f->bob, &f->carol};
     uint32_t want = f->bob.msg_count + n;
@@ -415,8 +395,6 @@ static void post_messages(Fixture *f, uint32_t n) {
     CHECK(f->bob.msg_count == want);
 }
 
-// --- Pins ----------------------------------------------------------------
-
 static void test_pins_sync_and_reconnect(void) {
     Fixture f;
     fixture_setup(&f);
@@ -425,7 +403,6 @@ static void test_pins_sync_and_reconnect(void) {
     uint64_t m1 = f.bob.msg_ids[0];
     uint64_t m2 = f.bob.msg_ids[1];
 
-    // Bob pins; both members see it, the outsider does not.
     send_pin(&f.bob, f.channel_id, m1, true);
     pump_until(all, 3, &f.alice.pin_count, 1);
     pump(all, 3, 10);
@@ -433,14 +410,12 @@ static void test_pins_sync_and_reconnect(void) {
     CHECK(f.alice.pins[0].user_id == f.bob.user_id && f.alice.pins[0].at_ms > 0);
     CHECK(f.carol.pin_count == 0);
 
-    // Pinning twice is a no-op: no second fan-out.
     send_pin(&f.alice, f.channel_id, m1, true);
     send_pin(&f.alice, f.channel_id, m2, true);
     pump_until(all, 3, &f.bob.pin_count, 2);
     pump(all, 3, 10);
     CHECK(f.bob.pin_count == 2 && has_pin(&f.bob, m2, true));
 
-    // Non-member and bogus targets are refused; nothing fans out.
     send_pin(&f.carol, f.channel_id, m1, false);
     send_pin(&f.alice, f.channel_id, m2 + 1000u, true);
     pump_until(all, 3, &f.carol.forbidden_count, 1);
@@ -449,7 +424,6 @@ static void test_pins_sync_and_reconnect(void) {
     CHECK(f.carol.forbidden_count == 1 && f.alice.forbidden_count == 1);
     CHECK(f.bob.pin_count == 2);
 
-    // Unpin m1, then reconnect bob: the bootstrap replays exactly {m2}.
     send_pin(&f.alice, f.channel_id, m1, false);
     pump_until(all, 3, &f.bob.pin_count, 3);
     CHECK(has_pin(&f.bob, m1, false));
@@ -483,8 +457,6 @@ static void test_pin_cap(void) {
     fixture_teardown(&f);
 }
 
-// --- Typing --------------------------------------------------------------
-
 static void test_typing_fanout_rate_limit_and_ephemeral(void) {
     Fixture f;
     fixture_setup(&f);
@@ -492,7 +464,6 @@ static void test_typing_fanout_rate_limit_and_ephemeral(void) {
     post_messages(&f, 1);
     uint64_t before_id = f.bob.msg_ids[0];
 
-    // A burst of typing reaches bob exactly once; never the sender or carol.
     for (int i = 0; i < 10; i++) {
         send_typing(&f.alice, f.channel_id);
     }
@@ -502,18 +473,15 @@ static void test_typing_fanout_rate_limit_and_ephemeral(void) {
     CHECK(f.bob.typing[0].user_id == f.alice.user_id && f.bob.typing[0].channel_id == f.channel_id);
     CHECK(f.alice.typing_count == 0 && f.carol.typing_count == 0);
 
-    // Non-members are dropped silently (no error, no fan-out).
     send_typing(&f.carol, f.channel_id);
     pump(all, 3, 40);
     CHECK(f.alice.typing_count == 0 && f.bob.typing_count == 1 && f.carol.forbidden_count == 0);
 
-    // After the 2 s window the next one goes through.
     test_sleep_us(2100 * 1000);
     send_typing(&f.alice, f.channel_id);
     pump_until(all, 3, &f.bob.typing_count, 2);
     CHECK(f.bob.typing_count == 2);
 
-    // Ephemeral: typing consumed no message id and is not replayed.
     post_messages(&f, 1);
     CHECK(f.bob.msg_ids[1] == before_id + 1u);
     client_stop(&f.bob);
@@ -529,8 +497,6 @@ static void test_typing_fanout_rate_limit_and_ephemeral(void) {
     fixture_teardown(&f);
 }
 
-// --- Read cursors --------------------------------------------------------
-
 static void test_read_cursor_sync(void) {
     Fixture f;
     fixture_setup(&f);
@@ -538,7 +504,6 @@ static void test_read_cursor_sync(void) {
     uint64_t m1 = f.bob.msg_ids[0];
     uint64_t m3 = f.bob.msg_ids[2];
 
-    // A second device for alice.
     Client alice2;
     client_reconnect_as(&alice2, &f.alice, f.lh.port);
     Client *all[] = {&f.alice, &f.bob, &f.carol, &alice2};
@@ -548,7 +513,6 @@ static void test_read_cursor_sync(void) {
     pump(all, 4, 20);
     uint32_t base2 = alice2.cursor_count;
 
-    // Mark read (private): alice's other device follows, bob sees nothing.
     send_cursor(&f.alice, f.channel_id, m3, false);
     pump_until(all, 4, &alice2.cursor_count, base2 + 1u);
     pump(all, 4, 10);
@@ -556,21 +520,18 @@ static void test_read_cursor_sync(void) {
     CHECK(seen != NULL && seen->message_id == m3 && seen->at_ms > 0);
     CHECK(last_cursor(&f.bob, f.alice.user_id) == NULL);
 
-    // Mark unread from m1: the cursor moves backward on every device.
-    test_sleep_us(600 * 1000);  // Stay clear of the per-connection cursor bucket.
+    test_sleep_us(600 * 1000);
     send_cursor(&f.alice, f.channel_id, m1 - 1u, false);
     pump_until(all, 4, &alice2.cursor_count, base2 + 2u);
     seen = last_cursor(&alice2, f.alice.user_id);
     CHECK(seen != NULL && seen->message_id == m1 - 1u);
 
-    // Shared receipts reach the other member.
     test_sleep_us(600 * 1000);
     send_cursor(&f.alice, f.channel_id, m3, true);
     pump_until(all, 4, &f.bob.cursor_count, 1);
     seen = last_cursor(&f.bob, f.alice.user_id);
     CHECK(seen != NULL && seen->message_id == m3);
 
-    // Refusals: outsider, and a cursor past the newest message id.
     send_cursor(&f.carol, f.channel_id, m1, true);
     test_sleep_us(600 * 1000);
     send_cursor(&f.alice, f.channel_id, m3 + 1000u, false);
@@ -578,7 +539,6 @@ static void test_read_cursor_sync(void) {
     pump_until(all, 4, &f.alice.forbidden_count, 1);
     CHECK(f.carol.forbidden_count == 1 && f.alice.forbidden_count == 1);
 
-    // Reconnect: alice gets her own cursor back; bob gets alice's shared one.
     client_stop(&alice2);
     client_stop(&f.bob);
     Client alice3;
@@ -597,8 +557,6 @@ static void test_read_cursor_sync(void) {
     client_stop(&bob2);
     fixture_teardown(&f);
 }
-
-// --- Part 14B: Scheduled E2EE, Bookmark/Reminder Sync & Forwarding ---------
 
 static int64_t test_wall_now_ms(void) {
     struct timespec ts = {0};
@@ -633,13 +591,11 @@ static void test_scheduled_e2ee_lifecycle_and_delivery(void) {
     CHECK(f.alice.sched_statuses[1] == PROTO_SCHED_PENDING);
     uint64_t cancel_id = f.alice.sched_ids[0];
 
-    // List confirms both items.
     NetCommand list_cmd = {.type = NET_CMD_SCHEDULED_LIST};
     send_cmd(&f.alice, &list_cmd);
     pump_until(all, 3, &f.alice.sched_list_done_count, 1u);
     CHECK(f.alice.sched_count >= 4u);
 
-    // Cancel s1 before delivery; wait past s2's deliver_at_ms for timer tick.
     NetCommand cancel_cmd = {.type = NET_CMD_SCHEDULED_CANCEL};
     cancel_cmd.data.scheduled_cancel.scheduled_id = cancel_id;
     send_cmd(&f.alice, &cancel_cmd);
@@ -650,7 +606,6 @@ static void test_scheduled_e2ee_lifecycle_and_delivery(void) {
     CHECK(f.alice.e2ee_count == 1u);
     CHECK(f.bob.e2ee_last_ct_len == sizeof(ct_keep));
     CHECK(memcmp(f.bob.e2ee_last_ct, ct_keep, sizeof(ct_keep)) == 0);
-    // Non-member carol never receives the scheduled frame.
     CHECK(f.carol.e2ee_count == 0u);
 
     fixture_teardown(&f);
@@ -671,13 +626,11 @@ static void test_scheduled_dropped_on_leave_or_kick(void) {
     pump_until(all, 3, &f.bob.sched_count, 1u);
     CHECK(f.bob.sched_count == 1u);
 
-    // Alice kicks Bob BEFORE deliver_at_ms expires.
     NetCommand kick = {.type = NET_CMD_KICK};
     kick.data.kick.channel_id = f.channel_id;
     kick.data.kick.user_id = f.bob.user_id;
     send_cmd(&f.alice, &kick);
 
-    // Pump well past deliver_at_ms (~550ms total).
     pump(all, 3, 110);
     CHECK(f.alice.e2ee_count == 0u);
     CHECK(f.carol.e2ee_count == 0u);
@@ -727,10 +680,8 @@ static void test_bookmark_sync_encrypted_roundtrip(void) {
     CHECK(net_command_make_bookmark_sync(5u, bytes_make(sealed, sealed_len), &sync_cmd) == ERR_OK);
     send_cmd(&f.alice, &sync_cmd);
     pump(all, 3, 20);
-    // Other users never receive Alice's personal sync blob.
     CHECK(f.bob.bsync_count == 0u && f.carol.bsync_count == 0u);
 
-    // Second device / reconnect receives sealed blob on bootstrap and opens it.
     Client alice2;
     client_reconnect_as(&alice2, &f.alice, f.lh.port);
     Client *after[] = {&f.alice, &f.bob, &alice2};
@@ -760,7 +711,6 @@ static void test_e2ee_forward_across_channels(void) {
     fixture_setup(&f);
     Client *all[] = {&f.alice, &f.bob, &f.carol};
 
-    // Create destination channel and invite Bob.
     NetCommand create2 = {.type = NET_CMD_CREATE_CHANNEL};
     snprintf(create2.data.create_channel.name, sizeof(create2.data.create_channel.name),
              "forward-dst");
@@ -778,7 +728,6 @@ static void test_e2ee_forward_across_channels(void) {
     }
     CHECK(f.bob.channel2_id == f.alice.channel2_id);
 
-    // Format forwarded message and seal with Sender Keys for forward-dst.
     E2eeIdentity alice_id = {0};
     CHECK(e2ee_identity_generate(&alice_id) == ERR_OK);
     SkChain alice_chain = {0};

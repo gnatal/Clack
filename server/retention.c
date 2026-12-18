@@ -11,7 +11,7 @@
 #define RETENTION_ORPHAN_BATCH    256u
 #define RETENTION_MAX_OWNERS      64u
 #define RETENTION_VISIT_BATCH     1024u
-#define RETENTION_MAX_SURVIVORS   (1u << 20)  // Attachment mentions kept in memory per channel.
+#define RETENTION_MAX_SURVIVORS   (1u << 20)
 
 uint32_t retention_days_for(const RetentionJob *job, uint64_t channel_id) {
     for (size_t i = 0; i < job->rule_count; i++) {
@@ -21,10 +21,6 @@ uint32_t retention_days_for(const RetentionJob *job, uint64_t channel_id) {
     }
     return job->default_days;
 }
-
-// ===========================================================================
-// Step 1: purge expired records
-// ===========================================================================
 
 static bool retention_on_removed(const SegRecordView *rec, void *userdata) {
     const RetentionJob *job = userdata;
@@ -38,7 +34,7 @@ static ErrCode retention_purge_channel(const RetentionJob *job, uint64_t channel
                                        RetentionReport *report, bool *out_changed) {
     *out_changed = false;
     if (days == 0 || days > PROTO_MAX_RETENTION_DAYS) {
-        return ERR_OK;  // Keep forever (an out-of-range rule never deletes).
+        return ERR_OK;
     }
     int64_t span = (int64_t)days * RETENTION_DAY_MS;
     if (job->now_ms <= span) {
@@ -61,15 +57,11 @@ static ErrCode retention_purge_channel(const RetentionJob *job, uint64_t channel
     return ERR_OK;
 }
 
-// ===========================================================================
-// Step 2: attachment rows of records that are gone
-// ===========================================================================
-
 typedef struct {
     uint8_t (*shas)[ATTACH_SHA256_BYTES];
     size_t count;
     size_t cap;
-    bool is_truncated;  // Too many to hold: keep every row (safe side).
+    bool is_truncated;
 } ShaSet;
 
 static void sha_set_add(ShaSet *set, const uint8_t sha[ATTACH_SHA256_BYTES]) {
@@ -94,7 +86,6 @@ static int sha_cmp(const void *a, const void *b) {
     return memcmp(a, b, ATTACH_SHA256_BYTES);
 }
 
-// After sha_set_sort.
 static bool sha_set_has(const ShaSet *set, const uint8_t sha[ATTACH_SHA256_BYTES]) {
     return set->count > 0 && bsearch(sha, set->shas, set->count, ATTACH_SHA256_BYTES, sha_cmp) != NULL;
 }
@@ -111,8 +102,6 @@ typedef struct {
     uint32_t visited;
 } SurvivorWalk;
 
-// Stored records are frames the hub encoded itself; they are decoded with
-// the same strict decoder as wire input all the same.
 static bool retention_collect_survivor(const SegRecordView *rec, void *userdata) {
     SurvivorWalk *walk = userdata;
     walk->last_id = rec->message_id;
@@ -169,16 +158,12 @@ static ErrCode retention_prune_refs(const RetentionJob *job, uint64_t channel_id
     return err;
 }
 
-// ===========================================================================
-// Step 3: orphaned blobs
-// ===========================================================================
-
 static ErrCode retention_remove_blob(const RetentionJob *job, const SdbBlobRef *blob, RetentionReport *report) {
     uint64_t owners[RETENTION_MAX_OWNERS];
     size_t owner_count = 0;
     ErrCode err = sdb_blob_owner_ids(job->db, blob->sha256, owners, RETENTION_MAX_OWNERS, &owner_count);
     if (err == ERR_OK) {
-        err = sdb_delete_blob(job->db, blob->sha256);  // Rows first: a failed unlink leaves only a file.
+        err = sdb_delete_blob(job->db, blob->sha256);
     }
     if (err != ERR_OK) {
         return err;

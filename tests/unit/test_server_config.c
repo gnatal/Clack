@@ -1,7 +1,3 @@
-// Part 13: clack_server configuration (server/config.c): the strict TOML
-// subset, precedence (flags > CLACK_* env > TOML > defaults), and the
-// hostile-input limits.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +16,7 @@ static ErrCode toml(const char *text, ServerConfig *c) {
 static void test_defaults_are_safe(void) {
     ServerConfig c;
     server_config_defaults(&c);
-    CHECK(c.live.registration == PROTO_REGISTRATION_INVITE_ONLY);  // Not open by default.
+    CHECK(c.live.registration == PROTO_REGISTRATION_INVITE_ONLY);
     CHECK(!c.has_admin_listener);
     CHECK(c.port == CONFIG_DEFAULT_PORT);
     CHECK(c.live.tls_cert_path[0] == '\0');
@@ -67,21 +63,21 @@ static void test_valid_file(void) {
 static void test_rejects_hostile_or_mistyped(void) {
     ServerConfig c;
     const char *bad[] = {
-        "[server]\nprot = 7200\n",                 // Unknown key (typo).
-        "[sever]\nport = 7200\n",                  // Unknown section.
-        "port = 7200\n",                           // Key outside a section.
-        "[server]\nport = 7200\nport = 7201\n",    // Duplicate key.
-        "[server]\n[server]\n",                    // Duplicate section.
-        "[server]\nport = \"7200\"\n",             // Wrong type.
-        "[server]\nport = 70000\n",                // Out of range.
+        "[server]\nprot = 7200\n",
+        "[sever]\nport = 7200\n",
+        "port = 7200\n",
+        "[server]\nport = 7200\nport = 7201\n",
+        "[server]\n[server]\n",
+        "[server]\nport = \"7200\"\n",
+        "[server]\nport = 70000\n",
         "[server]\nport = -1\n",
         "[server]\nport = 0x1C20\n",
-        "[server]\nport = 7200 extra\n",           // Trailing junk.
-        "[server]\nbind = \"a/b\"\n",              // Not a host.
+        "[server]\nport = 7200 extra\n",
+        "[server]\nbind = \"a/b\"\n",
         "[server]\nbind = \"unterminated\n",
         "[workspace]\nregistration = \"anyone\"\n",
-        "[workspace]\nmember_invites = yes\n",     // TOML booleans only.
-        "[workspace]\nname = \"bad\\x\"\n",        // Unknown escape.
+        "[workspace]\nmember_invites = yes\n",
+        "[workspace]\nname = \"bad\\x\"\n",
         "[workspace]\nname = \"\"\n",
         "[workspace]\nhandle_suffixes = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\"]\n",
         "[workspace]\nhandle_suffixes = [\"../x\"]\n",
@@ -98,15 +94,12 @@ static void test_rejects_hostile_or_mistyped(void) {
         }
         CHECK(err == ERR_CONFIG);
     }
-    // Invalid UTF-8 and control characters inside strings.
     CHECK(toml("[workspace]\nname = \"\xff\xfe\"\n", &c) == ERR_CONFIG);
     CHECK(toml("[workspace]\nname = \"a\x01" "b\"\n", &c) == ERR_CONFIG);
-    // An over-long line.
     char long_line[CONFIG_MAX_LINE_BYTES + 64];
     memset(long_line, '#', sizeof(long_line) - 1);
     long_line[sizeof(long_line) - 1] = '\0';
     CHECK(toml(long_line, &c) == ERR_CONFIG);
-    // An oversized file is refused before parsing.
     size_t big = CONFIG_MAX_FILE_BYTES + 2u;
     char *huge = malloc(big);
     CHECK(huge != NULL);
@@ -173,15 +166,13 @@ static void test_precedence(void) {
     ServerConfig c;
     char error[CONFIG_MAX_ERROR_BYTES] = {0};
     CHECK(server_config_load(&source, &c, error) == ERR_OK);
-    CHECK(c.port == 7003);                                  // Flag beats env and TOML.
-    CHECK(strcmp(c.workspace_name, "From Env") == 0);       // Env beats TOML.
-    CHECK(c.live.registration == PROTO_REGISTRATION_CLOSED); // TOML beats defaults.
+    CHECK(c.port == 7003);
+    CHECK(strcmp(c.workspace_name, "From Env") == 0);
+    CHECK(c.live.registration == PROTO_REGISTRATION_CLOSED);
     CHECK(c.live.user_rate.burst == 11u && c.is_loopback_only);
 
-    // Malformed environment values are errors, not silently ignored.
     test_setenv("CLACK_PORT", "seven");
     CHECK(server_config_load(&source, &c, error) == ERR_CONFIG);
-    // Empty means unset (compose pass-through): the TOML value stands.
     test_setenv("CLACK_PORT", "");
     test_setenv("CLACK_REGISTRATION", "");
     ServerConfigSource no_flags = {.argc = 0, .argv = NULL, .toml_path = path};
@@ -196,7 +187,7 @@ static void test_precedence(void) {
     CHECK(server_config_load(&bad, &c, error) == ERR_CONFIG);
     char *half_tls[] = {"--tls-cert", "/x.pem"};
     ServerConfigSource half = {.argc = 2, .argv = half_tls, .toml_path = NULL};
-    CHECK(server_config_load(&half, &c, error) == ERR_CONFIG);  // Cert without key.
+    CHECK(server_config_load(&half, &c, error) == ERR_CONFIG);
     ServerConfigSource missing = {.argc = 0, .argv = NULL, .toml_path = "/nonexistent/clack.toml"};
     CHECK(server_config_load(&missing, &c, error) == ERR_CONFIG);
     unlink(path);
@@ -213,7 +204,7 @@ static void test_reload_returns_live_settings(void) {
     ServerConfigSource bad_source = {.argc = 2, .argv = bad, .toml_path = NULL};
     HubLiveSettings untouched = live;
     CHECK(server_config_reload(&bad_source, &untouched) == ERR_CONFIG);
-    CHECK(untouched.registration == PROTO_REGISTRATION_OPEN);  // Kept on error.
+    CHECK(untouched.registration == PROTO_REGISTRATION_OPEN);
 }
 
 static void test_invite_option_parsers(void) {
@@ -223,7 +214,7 @@ static void test_invite_option_parsers(void) {
     CHECK(server_config_parse_duration_ms(str_from_cstr("never"), &ms) && ms == 0);
     CHECK(server_config_parse_duration_ms(str_from_cstr("30m"), &ms) && ms == 1800000ull);
     CHECK(!server_config_parse_duration_ms(str_from_cstr("0h"), &ms));
-    CHECK(!server_config_parse_duration_ms(str_from_cstr("400d"), &ms));  // Over the cap.
+    CHECK(!server_config_parse_duration_ms(str_from_cstr("400d"), &ms));
     CHECK(!server_config_parse_duration_ms(str_from_cstr("99999999999999999d"), &ms));
     CHECK(!server_config_parse_duration_ms(str_from_cstr("7w"), &ms));
     CHECK(!server_config_parse_duration_ms(str_from_cstr("h"), &ms));
@@ -241,11 +232,10 @@ static void test_hub_config_view(void) {
     server_config_defaults(&c);
     HubConfig h = {0};
     server_config_to_hub(&c, &h);
-    CHECK(h.bind_host == NULL && h.admin_host == NULL);  // "" means the defaults.
+    CHECK(h.bind_host == NULL && h.admin_host == NULL);
     CHECK(h.db_path == c.db_path && h.live.registration == PROTO_REGISTRATION_INVITE_ONLY);
 }
 
-// The shipped deploy/clack-server.toml.example must parse and stay invite-only.
 static void test_shipped_example(void) {
     ServerConfigSource source = {.argc = 0, .argv = NULL, .toml_path = CLACK_DEPLOY_DIR "/clack-server.toml.example"};
     ServerConfig c;
@@ -257,7 +247,6 @@ static void test_shipped_example(void) {
     CHECK(strcmp(c.bind_host, "::") == 0 && c.port == CONFIG_DEFAULT_PORT);
 }
 
-// Part 16: [federation] label and peers.
 static void test_federation_peers(void) {
     const char *key_a = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
     char text[1024];
@@ -271,20 +260,20 @@ static void test_federation_peers(void) {
     CHECK(strcmp(c.fed_peers[0].label, "globex") == 0 && strcmp(c.fed_peers[0].host, "127.0.0.1") == 0);
     CHECK(c.fed_peers[0].port == 7300 && c.fed_peers[0].identity[1] == 0x11 && c.fed_peers[0].identity[31] == 0xff);
     CHECK(strcmp(c.fed_peers[0].channel, "shared-eng") == 0);
-    CHECK(c.fed_peers[1].host[0] == '\0' && c.fed_peers[1].port == 0);  // They dial us.
+    CHECK(c.fed_peers[1].host[0] == '\0' && c.fed_peers[1].port == 0);
     HubConfig h;
     server_config_to_hub(&c, &h);
     CHECK(h.fed_peer_count == 2 && strcmp(h.fed_label, "acme") == 0 && h.fed_peers[1].identity[0] == 0x00);
 
     const char *bad[] = {
-        "peers = \"globex,bad host!,7300,KEY,ch\"",         // Invalid hostname chars refused.
-        "peers = \"globex,127.0.0.1,0,KEY,ch\"",            // A dialed peer needs a port.
+        "peers = \"globex,bad host!,7300,KEY,ch\"",
+        "peers = \"globex,127.0.0.1,0,KEY,ch\"",
         "peers = \"globex,127.0.0.1,70000,KEY,ch\"",
-        "peers = \"Globex,127.0.0.1,7300,KEY,ch\"",         // Label alphabet.
-        "peers = \"globex,127.0.0.1,7300,abcd,ch\"",        // Short key.
+        "peers = \"Globex,127.0.0.1,7300,KEY,ch\"",
+        "peers = \"globex,127.0.0.1,7300,abcd,ch\"",
         "peers = \"globex,127.0.0.1,7300,KEY,ch,extra\"",
-        "peers = \"globex,,,KEY,ch; globex,,,KEY,ch2\"",    // Duplicate label.
-        "peers = \"a,,,KEY,c; b,,,KEY,c; d,,,KEY,c; e,,,KEY,c; f,,,KEY,c\"",  // Too many.
+        "peers = \"globex,,,KEY,ch; globex,,,KEY,ch2\"",
+        "peers = \"a,,,KEY,c; b,,,KEY,c; d,,,KEY,c; e,,,KEY,c; f,,,KEY,c\"",
         "label = \"no_underscores\"",
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
@@ -307,8 +296,6 @@ static void test_federation_peers(void) {
     }
 }
 
-// Part 21 sections sit past the 32nd setting row (regression: the
-// duplicate-section bitmask was 32 bits wide).
 static void test_part21_sections(void) {
     ServerConfig c;
     const char *text =

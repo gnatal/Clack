@@ -1,16 +1,3 @@
-// Part 16 (protocol v15): guest accounts and the visibility graph.
-//
-// Security model:
-//   * A guest is created only by spending a guest invite, which names the
-//     channels it may enter (each made by the invite's creator). The grant
-//     is stored in the same transaction as the account.
-//   * A guest sees itself and the people it shares a (not deleted) channel
-//     with: nobody else's USER, PROFILE or IDENTITY_KEY ever reaches its
-//     connections, and a hidden user looks exactly like a missing one.
-//   * Guests never browse, join, create or update channels, invite anyone or
-//     see user groups (checked by each handler).
-//   * Members see everyone, guests included (USER carries is_guest).
-
 #include <string.h>
 
 #include "core/log.h"
@@ -38,7 +25,6 @@ bool hub_user_can_see(const Hub *hub, int32_t viewer_index, int32_t subject_inde
     if (viewer_index == subject_index || !hub_user_is_guest(hub, viewer_index)) {
         return true;
     }
-    // Deleted channels have no members, so any shared bit is a live channel.
     const uint8_t *a = hub->users[viewer_index].channel_bits;
     const uint8_t *b = hub->users[subject_index].channel_bits;
     for (size_t i = 0; i < HUB_CHANNEL_BITS; i++) {
@@ -111,16 +97,10 @@ uint64_t hub_global_user_id(const uint8_t hub_identity[AUTH_IDENTITY_PUBLIC_BYTE
     for (size_t i = 0; i < 8u; i++) {
         id = (id << 8) | digest[i];
     }
-    id &= 0x7FFFFFFFFFFFFFFFull;  // Fits SQLite's signed INTEGER on every hub.
+    id &= 0x7FFFFFFFFFFFFFFFull;
     return (id == 0) ? 1u : id;
 }
 
-// ===========================================================================
-// Registration through a guest invite
-// ===========================================================================
-
-// A channel a guest grant may still name: a live #channel that is not
-// archived (anything else is skipped, not trusted).
 static bool hub_grant_channel_is_open(const Hub *hub, uint64_t channel_id) {
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
     if (ch < 0) {
@@ -138,7 +118,6 @@ static ErrCode hub_grant_read(Hub *hub, const uint8_t invite_hash[SDB_INVITE_HAS
     if (err != ERR_OK || kind == (uint8_t)PROTO_GUEST_NONE) {
         return err;
     }
-    // Fail closed: an unknown stored kind is the most restricted one.
     grant->kind = (kind == (uint8_t)PROTO_GUEST_MULTI) ? PROTO_GUEST_MULTI : PROTO_GUEST_SINGLE;
     size_t limit = (grant->kind == PROTO_GUEST_SINGLE) ? 1u : PROTO_MAX_GUEST_CHANNELS;
     for (size_t i = 0; i < count && grant->count < limit; i++) {
@@ -147,7 +126,6 @@ static ErrCode hub_grant_read(Hub *hub, const uint8_t invite_hash[SDB_INVITE_HAS
             grant->count++;
         }
     }
-    // Every channel it named is gone or archived: the invite is useless.
     return (grant->count == 0) ? ERR_INVALID_INVITE : ERR_OK;
 }
 
@@ -177,8 +155,6 @@ void hub_guest_join_granted(Hub *hub, int32_t user_index, const HubGuestGrant *g
             hub_set_membership(hub, ch, user_index, true);
         }
     }
-    // The channels' members learn about the guest (its own connection is
-    // not up yet: its bootstrap introduces everything it may see).
     Packet user = hub_user_packet(&hub->users[user_index]);
     hub_broadcast_about(hub, user_index, &user);
     for (size_t i = 0; i < grant->count; i++) {

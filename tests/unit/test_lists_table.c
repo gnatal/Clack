@@ -1,6 +1,3 @@
-// Part 16: the list table (LWW CRDT with typed columns), its view, and the
-// channel bookmarks bar.
-
 #include <stdlib.h>
 #include <string.h>
 
@@ -16,7 +13,6 @@ typedef struct {
 static ListTable g_a;
 static ListTable g_b;
 
-// Builds nothing itself: applies an op made by `from` to both tables.
 static bool share(const Op *op) {
     ByteSlice bytes = bytes_make(op->bytes, op->len);
     return list_apply(&g_a, bytes, 1, 100) == ERR_OK && list_apply(&g_b, bytes, 1, 100) == ERR_OK;
@@ -79,14 +75,12 @@ static void test_typed_columns_and_cells(void) {
     CHECK(!list_value_fits_type(LIST_COL_DATE, str_from_cstr("2026-13-01")));
     CHECK(!list_value_fits_type(LIST_COL_DATE, str_from_cstr("26-1-1")));
 
-    // A builder refuses a value its column rejects; a crafted op is dropped.
     Op op = {0};
     CHECK(list_make_cell(&g_a, 1, row, points, str_from_cstr("lots"), op.bytes, sizeof(op.bytes), &op.len) !=
           ERR_OK);
     CHECK(strcmp(list_cell_value(&g_a, row, points), "-3.5") == 0);
 }
 
-// Last writer wins whatever order the two writes arrive in.
 static void test_concurrent_writes_converge(void) {
     setup();
     CrdtId column = add_column(&g_a, 1, "Owner", LIST_COL_TEXT);
@@ -102,7 +96,6 @@ static void test_concurrent_writes_converge(void) {
     CHECK(list_apply(&g_b, bytes_make(from_b.bytes, from_b.len), 2, 2) == ERR_OK);
     CHECK(list_apply(&g_b, bytes_make(from_a.bytes, from_a.len), 1, 1) == ERR_OK);
     CHECK(strcmp(list_cell_value(&g_a, row, column), list_cell_value(&g_b, row, column)) == 0);
-    // Re-applying an old write changes nothing.
     const char *winner = list_cell_value(&g_a, row, column);
     char kept[8];
     memcpy(kept, winner, strlen(winner) + 1u);
@@ -126,10 +119,10 @@ static void test_view_sorts_and_filters(void) {
     uint32_t out[8];
     ListViewSpec spec = {.sort_column = size};
     size_t n = list_view(&g_a, &spec, out, 8);
-    CHECK(n == 4 && out[0] == 1 && out[1] == 0 && out[2] == 3 && out[3] == 2);  // 9, 10, 100, empty last.
+    CHECK(n == 4 && out[0] == 1 && out[1] == 0 && out[2] == 3 && out[3] == 2);
     spec.sort_column = name;
     n = list_view(&g_a, &spec, out, 8);
-    CHECK(n == 4 && out[0] == 1 && out[1] == 0 && out[2] == 3 && out[3] == 2);  // Case-insensitive.
+    CHECK(n == 4 && out[0] == 1 && out[1] == 0 && out[2] == 3 && out[3] == 2);
     spec.is_descending = true;
     n = list_view(&g_a, &spec, out, 8);
     CHECK(n == 4 && out[0] == 2 && out[3] == 1);
@@ -137,7 +130,6 @@ static void test_view_sorts_and_filters(void) {
     n = list_view(&g_a, &filter, out, 8);
     CHECK(n == 1 && out[0] == 1);
 
-    // A deleted row leaves the view.
     Op op = {0};
     CHECK(list_make_row(&g_a, 1, rows[1], true, op.bytes, sizeof(op.bytes), &op.len, NULL) == ERR_OK);
     CHECK(share(&op));
@@ -171,7 +163,7 @@ static void test_hostile_ops_change_nothing(void) {
     }
     uint8_t bad[LIST_MAX_OP_BYTES];
     memcpy(bad, op.bytes, op.len);
-    bad[0] = 9;  // Unknown version.
+    bad[0] = 9;
     CHECK(list_apply(&g_b, bytes_make(bad, op.len), 1, 1) == ERR_MALFORMED_PACKET);
     CHECK(g_b.column_count == 0);
     srand(16);

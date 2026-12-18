@@ -4,7 +4,6 @@
 #include "ui/quick_switcher.h"
 
 static void test_fuzzy_scoring(void) {
-    // Exact match outranks prefix outranks subsequence outranks non-match.
     int32_t s_exact = qs_fuzzy_score(str_from_cstr("dev"), str_from_cstr("dev"));
     int32_t s_prefix = qs_fuzzy_score(str_from_cstr("dev"), str_from_cstr("dev-ops"));
     int32_t s_word = qs_fuzzy_score(str_from_cstr("do"), str_from_cstr("dev-ops"));
@@ -17,9 +16,7 @@ static void test_fuzzy_scoring(void) {
     CHECK(s_sub >= 0);
     CHECK(s_miss == -1);
 
-    // Case-insensitive match.
     CHECK(qs_fuzzy_score(str_from_cstr("THM"), str_from_cstr("Theme")) > 0);
-    // Empty query matches with 0.
     CHECK(qs_fuzzy_score(str_from_cstr(""), str_from_cstr("general")) == 0);
 }
 
@@ -41,7 +38,7 @@ static void test_nav_history(void) {
     CHECK(!nav_history_can_forward(&h));
 
     nav_history_push(&h, 10, 0);
-    nav_history_push(&h, 10, 0);  // Duplicate ignored.
+    nav_history_push(&h, 10, 0);
     CHECK(h.count == 1u);
 
     nav_history_push(&h, 20, 0);
@@ -57,7 +54,6 @@ static void test_nav_history(void) {
     CHECK(nav_history_can_forward(&h));
 
     CHECK(nav_history_forward(&h, &e) && e.channel_id == 20u && e.thread_parent_id == 0u);
-    // Branching truncates forward stack.
     nav_history_push(&h, 30, 0);
     CHECK(!nav_history_can_forward(&h));
     CHECK(h.count == 3u);

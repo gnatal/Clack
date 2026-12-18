@@ -1,9 +1,3 @@
-// The OS keychain wrapper (Part 5; Windows Credential Manager and Linux
-// Secret Service in Part 17): a round trip under a throwaway account name.
-// Skipped (passes) where no keychain is available (a Linux session without
-// a Secret Service), or with CLACK_SKIP_KEYCHAIN=1 when the keychain is
-// locked or must not be touched (macOS asks for permission on first use).
-
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,7 +7,6 @@
 
 #define TEST_SERVICE "app.clack.test"
 
-// Argument checks run before any keychain access, so they need none.
 static void test_keychain_rejects_bad_args(void) {
     uint8_t out[8];
     size_t len = 99;
@@ -34,7 +27,6 @@ static void test_keychain_roundtrip(void) {
         return;
     }
     if (!keychain_is_available()) {
-        // Memory-only sessions: every call must refuse, never pretend to store.
         fprintf(stderr, "  (no keychain: skipped)\n");
         CHECK(keychain_save(TEST_SERVICE, str_from_cstr("x"), (ByteSlice){(const uint8_t *)"s", 1}) != ERR_OK);
         return;
@@ -53,14 +45,14 @@ static void test_keychain_roundtrip(void) {
     CHECK(keychain_load(TEST_SERVICE, key, out, sizeof(out), &len) == ERR_OK);
     CHECK(len == sizeof(secret) && memcmp(out, secret, len) == 0);
 
-    secret[0] ^= 0xFF;  // Saving again replaces the item.
+    secret[0] ^= 0xFF;
     CHECK(keychain_save(TEST_SERVICE, key, (ByteSlice){secret, sizeof(secret)}) == ERR_OK);
     CHECK(keychain_load(TEST_SERVICE, key, out, sizeof(out), &len) == ERR_OK && out[0] == secret[0]);
-    CHECK(keychain_load(TEST_SERVICE, key, out, 8, &len) != ERR_OK);  // Too small: never truncated.
+    CHECK(keychain_load(TEST_SERVICE, key, out, 8, &len) != ERR_OK);
 
     CHECK(keychain_delete(TEST_SERVICE, key) == ERR_OK);
     CHECK(keychain_load(TEST_SERVICE, key, out, sizeof(out), &len) == ERR_NOT_FOUND);
-    CHECK(keychain_delete(TEST_SERVICE, key) == ERR_OK);  // Deleting nothing is not an error.
+    CHECK(keychain_delete(TEST_SERVICE, key) == ERR_OK);
     crypto_wipe(out, sizeof(out));
 }
 

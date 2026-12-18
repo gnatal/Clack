@@ -1,19 +1,3 @@
-// Part 13 integration tests (protocol v12):
-//   1. Two hubs speaking native TLS 1.3 under the pinned-identity handshake:
-//      one on IPv4 127.0.0.1, one on IPv6 [::1]. Untrusted certificates and
-//      plaintext clients are refused.
-//   2. The admin listener: GET /healthz (JSON) and GET /metrics (Prometheus),
-//      plus bounded handling of junk requests.
-//   3. Invites: invite-only refusal, the bootstrap invite, a valid invite,
-//      refusal after max uses and after revocation (operator tools while the
-//      hub runs), and a live reload (SIGHUP path) closing registration.
-//   4. --backup and --verify-backup through the clack_server binary, and a
-//      tampered backup failing verification.
-//   5. One client with two workspaces (an account on each hub): E2EE DMs on
-//      both, independent unread counts, and no cross-workspace leakage: the
-//      token, pinned hub key and E2EE keys of one workspace are useless on
-//      the other, and neither hub stores any plaintext.
-
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
@@ -44,10 +28,6 @@
 #define TEST_PASSWORD "part13-test-password"
 #define WAIT_STEPS    800
 #define WAIT_STEP_US  5000
-
-// ===========================================================================
-// Certificates (generated per run; never checked in)
-// ===========================================================================
 
 static bool write_self_signed(const char *cert_path, const char *key_path) {
     EVP_PKEY *pkey = NULL;
@@ -96,10 +76,6 @@ static bool write_self_signed(const char *cert_path, const char *key_path) {
     return is_ok;
 }
 
-// ===========================================================================
-// Hubs
-// ===========================================================================
-
 typedef struct {
     Hub *hub;
     pthread_t thread;
@@ -113,7 +89,6 @@ typedef struct {
 
 static ProtoRegistration g_reload_registration = PROTO_REGISTRATION_OPEN;
 
-// The hub's reload hook, as server/config.c provides it to clack_server.
 static ErrCode test_reload(void *ctx, HubLiveSettings *out) {
     const HubLiveSettings *base = ctx;
     *out = *base;
@@ -200,10 +175,6 @@ static void live_hub_stop(LiveHub *lh) {
     rm_tree(lh->dir);
 }
 
-// ===========================================================================
-// Clients
-// ===========================================================================
-
 typedef struct {
     Transport *t;
     uint64_t user_id;
@@ -223,7 +194,7 @@ typedef struct {
     uint64_t dm_channel_id;
     bool has_peer_key;
     E2eePublicBundle peer_key;
-    uint32_t e2ee_received;  // The workspace's unread count in this test.
+    uint32_t e2ee_received;
     uint8_t last_cipher[PROTO_MAX_E2EE_BYTES];
     size_t last_cipher_len;
     uint64_t last_author_id;
@@ -265,7 +236,7 @@ static void client_on_event(Client *c, NetEvent *evt) {
     case NET_EVT_CHANNEL:
         if (evt->data.channel.is_dm) {
             c->dm_channel_id = evt->data.channel.channel_id;
-            NetCommand sync = {.type = NET_CMD_SYNC};  // Live delivery follows a sync.
+            NetCommand sync = {.type = NET_CMD_SYNC};
             sync.data.sync.channel_id = c->dm_channel_id;
             CHECK(transport_send(c->t, &sync) == ERR_OK);
         }
@@ -312,9 +283,9 @@ typedef struct {
     bool use_tls;
     const char *ca_file;
     NetAuthMethod method;
-    const char *invite;        // NULL = none.
-    const uint8_t *token;      // NET_AUTH_TOKEN.
-    const uint8_t *pinned;     // NULL = trust on first use.
+    const char *invite;
+    const uint8_t *token;
+    const uint8_t *pinned;
 } Dial;
 
 static void client_connect(Client *c, const char *name, const Dial *d) {
@@ -365,7 +336,6 @@ static bool is_welcomed(const Client *c) { return c->user_id != 0; }
 static bool is_refused(const Client *c) { return c->errors > 0 || c->disconnects > 0; }
 static bool has_dropped(const Client *c) { return c->disconnects > 0; }
 
-// Registers `name`; returns the error the hub answered with (ERR_OK = in).
 static ErrCode register_user(Client *c, const char *name, const Dial *base, const char *invite) {
     Dial d = *base;
     d.method = NET_AUTH_REGISTER;
@@ -386,10 +356,6 @@ static ErrCode register_user(Client *c, const char *name, const Dial *base, cons
 static void client_stop(Client *c) {
     transport_stop(&c->t);
 }
-
-// ===========================================================================
-// Admin HTTP
-// ===========================================================================
 
 static size_t http_request(uint16_t port, const char *request, char *out, size_t cap) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -435,7 +401,6 @@ static void test_admin_endpoints(const LiveHub *lh) {
     CHECK(strncmp(resp, "HTTP/1.1 404", 12) == 0);
     http_request(lh->admin_port, "POST /metrics HTTP/1.1\r\n\r\n", resp, sizeof(resp));
     CHECK(strncmp(resp, "HTTP/1.1 405", 12) == 0);
-    // An oversized header block is cut off, not buffered.
     static char big[8192];
     memset(big, 'a', sizeof(big) - 1);
     memcpy(big, "GET /healthz HTTP/1.1\r\nX: ", 26);
@@ -456,10 +421,6 @@ static bool metrics_contain(const LiveHub *lh, const char *needle) {
     return false;
 }
 
-// ===========================================================================
-// E2EE DM between two clients of one workspace
-// ===========================================================================
-
 static bool both_have_dm(const Client *c) { return c->dm_channel_id != 0 && c->has_peer_key; }
 
 static void publish_identity(Client *c, const E2eeIdentity *id) {
@@ -470,7 +431,6 @@ static void publish_identity(Client *c, const E2eeIdentity *id) {
     CHECK(transport_send(c->t, &pub) == ERR_OK);
 }
 
-// `from` sends `count` sealed DMs to `to`; `to` decrypts the last one.
 static void e2ee_exchange(Client *from, const E2eeIdentity *from_id, Client *to, const E2eeIdentity *to_id,
                           const char *secret, uint32_t count) {
     publish_identity(from, from_id);
@@ -480,7 +440,7 @@ static void e2ee_exchange(Client *from, const E2eeIdentity *from_id, Client *to,
     CHECK(transport_send(from->t, &dm) == ERR_OK);
     CHECK(wait_for(from, both_have_dm) && wait_for(to, both_have_dm));
     CHECK(from->dm_channel_id == to->dm_channel_id);
-    for (int i = 0; i < 10; i++) {  // Let both syncs of the new DM finish.
+    for (int i = 0; i < 10; i++) {
         client_drain(from);
         client_drain(to);
         test_sleep_us(WAIT_STEP_US);
@@ -563,10 +523,6 @@ static bool tree_has(const char *dir, const char *needle) {
     return found;
 }
 
-// ===========================================================================
-// Backup through the binary
-// ===========================================================================
-
 static int run_server(char *const argv[]) {
     pid_t pid = fork();
     if (pid == 0) {
@@ -589,15 +545,13 @@ static void test_backup(const LiveHub *lh) {
     snprintf(out, sizeof(out), "%s-backup", lh->dir);
     char *backup[] = {"clack_server", "--db", (char *)lh->db_path, "--blob-dir", (char *)lh->blob_dir,
                       "--seg-dir", (char *)lh->seg_dir, "--backup", out, NULL};
-    CHECK(run_server(backup) == 0);  // While the hub runs.
+    CHECK(run_server(backup) == 0);
     char *verify[] = {"clack_server", "--verify-backup", out, NULL};
     CHECK(run_server(verify) == 0);
     HubBackupReport report = {0};
     CHECK(hub_verify_backup(out, &report) == ERR_OK);
     CHECK(report.db_bytes > 0 && report.segment_files > 0);
-    // Refuses to write into a non-empty directory.
     CHECK(run_server(backup) != 0);
-    // Tampering with any file fails verification.
     DIR *d = NULL;
     char seg_dir[200];
     snprintf(seg_dir, sizeof(seg_dir), "%s/segments", out);
@@ -624,10 +578,6 @@ static void test_backup(const LiveHub *lh) {
     rm_tree(out);
 }
 
-// ===========================================================================
-// The scenario
-// ===========================================================================
-
 static bool is_ipv6_loopback_available(void) {
     int fd = socket(AF_INET6, SOCK_STREAM, 0);
     if (fd < 0) {
@@ -642,7 +592,6 @@ static bool is_ipv6_loopback_available(void) {
 }
 
 static void test_tls_refusals(const Dial *good) {
-    // A plaintext client against a TLS hub: never gets in.
     Client plain = {0};
     Dial d = *good;
     d.method = NET_AUTH_LOGIN;
@@ -650,7 +599,6 @@ static void test_tls_refusals(const Dial *good) {
     client_connect(&plain, "nobody", &d);
     CHECK(wait_for(&plain, has_dropped) && plain.user_id == 0 && !plain.has_identity);
     client_stop(&plain);
-    // A TLS client that does not trust this certificate (system roots only).
     Client untrusted = {0};
     d.use_tls = true;
     d.ca_file = NULL;
@@ -660,21 +608,17 @@ static void test_tls_refusals(const Dial *good) {
 }
 
 static void test_invites(LiveHub *a, const Dial *dial_a, char bootstrap[PROTO_INVITE_CODE_CHARS + 1]) {
-    // No invite on an invite-only hub: refused, and told why.
     Client c = {0};
     CHECK(register_user(&c, "mallory", dial_a, NULL) == ERR_INVALID_INVITE);
     CHECK(c.has_info && c.registration == PROTO_REGISTRATION_INVITE_ONLY);
     CHECK(strcmp(c.ws_name, "Acme Corp") == 0);
     client_stop(&c);
-    // A made-up code.
     CHECK(register_user(&c, "mallory", dial_a, "ABCDEFGHJKMNPQRSTVWX") == ERR_INVALID_INVITE);
     client_stop(&c);
-    // The bootstrap invite works once.
     CHECK(register_user(&c, "alice", dial_a, bootstrap) == ERR_OK);
     client_stop(&c);
     CHECK(register_user(&c, "mallory", dial_a, bootstrap) == ERR_INVALID_INVITE);
     client_stop(&c);
-    // An operator invite with two uses, created while the hub runs.
     char code[PROTO_INVITE_CODE_CHARS + 1];
     uint64_t id = 0;
     CHECK(hub_create_invite(a->db_path, 86400000ull, 2, code, &id) == ERR_OK);
@@ -682,9 +626,8 @@ static void test_invites(LiveHub *a, const Dial *dial_a, char bootstrap[PROTO_IN
     client_stop(&c);
     CHECK(register_user(&c, "carol", dial_a, code) == ERR_OK);
     client_stop(&c);
-    CHECK(register_user(&c, "dave", dial_a, code) == ERR_INVALID_INVITE);  // Used up.
+    CHECK(register_user(&c, "dave", dial_a, code) == ERR_INVALID_INVITE);
     client_stop(&c);
-    // A revoked invite.
     CHECK(hub_create_invite(a->db_path, 0, 0, code, &id) == ERR_OK);
     CHECK(hub_revoke_invite(a->db_path, str_make(code, PROTO_INVITE_CODE_CHARS)) == ERR_OK);
     CHECK(register_user(&c, "erin", dial_a, code) == ERR_INVALID_INVITE);
@@ -693,7 +636,6 @@ static void test_invites(LiveHub *a, const Dial *dial_a, char bootstrap[PROTO_IN
 }
 
 static void test_member_invite_and_reload(LiveHub *a, const Dial *dial_a, const Client *bob_session) {
-    // bob creates an invite link in-app; frank joins with it.
     Client bob = {0};
     Dial d = *dial_a;
     d.method = NET_AUTH_TOKEN;
@@ -715,7 +657,6 @@ static void test_member_invite_and_reload(LiveHub *a, const Dial *dial_a, const 
     Client frank = {0};
     CHECK(register_user(&frank, "frank", dial_a, bob.invite_code) == ERR_OK);
     client_stop(&frank);
-    // SIGHUP path: registration closes without a restart.
     g_reload_registration = PROTO_REGISTRATION_CLOSED;
     hub_request_reload(a->hub);
     CHECK(metrics_contain(a, "clack_config_reloads_total 1"));
@@ -728,7 +669,7 @@ static void test_member_invite_and_reload(LiveHub *a, const Dial *dial_a, const 
 typedef struct {
     Client alice;
     Client peer;
-    E2eeIdentity alice_id;  // One per workspace: never shared.
+    E2eeIdentity alice_id;
     E2eeIdentity peer_id;
 } WorkspaceSide;
 
@@ -742,10 +683,8 @@ static void sign_in(Client *c, const char *name, const Dial *base) {
 static void test_dual_workspace(LiveHub *a, const Dial *dial_a, LiveHub *b, const Dial *dial_b) {
     WorkspaceSide wa = {0};
     WorkspaceSide wb = {0};
-    // Workspace A (IPv4, invite-only): alice & bob exist already.
     sign_in(&wa.alice, "alice", dial_a);
     sign_in(&wa.peer, "bob", dial_a);
-    // Workspace B (IPv6, open): the same person, a separate account.
     CHECK(register_user(&wb.alice, "alice", dial_b, NULL) == ERR_OK);
     CHECK(register_user(&wb.peer, "zoe", dial_b, NULL) == ERR_OK);
     CHECK(wb.alice.has_info && strcmp(wb.alice.ws_name, "Side Project") == 0);
@@ -755,12 +694,10 @@ static void test_dual_workspace(LiveHub *a, const Dial *dial_a, LiveHub *b, cons
 
     e2ee_exchange(&wa.peer, &wa.peer_id, &wa.alice, &wa.alice_id, "CANARY_WORKSPACE_A_77120", 1);
     e2ee_exchange(&wb.peer, &wb.peer_id, &wb.alice, &wb.alice_id, "CANARY_WORKSPACE_B_99431", 2);
-    // Independent unread counts: each workspace saw only its own messages.
     client_drain(&wa.alice);
     client_drain(&wb.alice);
     CHECK(wa.alice.e2ee_received == 1 && wb.alice.e2ee_received == 2);
 
-    // Distinct hub identities: one (identity, user) pair per workspace entry.
     char hex_a[WORKSPACE_IDENTITY_HEX + 1];
     char hex_b[WORKSPACE_IDENTITY_HEX + 1];
     CHECK(workspace_identity_from_fingerprint(wa.alice.hub_fingerprint, hex_a));
@@ -779,9 +716,8 @@ static void test_dual_workspace(LiveHub *a, const Dial *dial_a, LiveHub *b, cons
     char text[WORKSPACE_FILE_MAX_BYTES];
     size_t len = 0;
     CHECK(workspace_list_format(&list, text, sizeof(text), &len) == ERR_OK);
-    CHECK(strstr(text, TEST_PASSWORD) == NULL);  // No credential in the saved list.
+    CHECK(strstr(text, TEST_PASSWORD) == NULL);
 
-    // No leakage: A's session token is refused by B...
     Client cross = {0};
     Dial d = *dial_b;
     d.method = NET_AUTH_TOKEN;
@@ -789,7 +725,6 @@ static void test_dual_workspace(LiveHub *a, const Dial *dial_a, LiveHub *b, cons
     client_connect(&cross, "alice", &d);
     CHECK(wait_for(&cross, is_refused) && cross.user_id == 0);
     client_stop(&cross);
-    // ...and B's hub key is not A's: a client pinned to A never talks to B.
     d = *dial_b;
     d.method = NET_AUTH_TOKEN;
     d.token = wb.alice.token;
@@ -797,7 +732,6 @@ static void test_dual_workspace(LiveHub *a, const Dial *dial_a, LiveHub *b, cons
     client_connect(&cross, "alice", &d);
     CHECK(wait_for(&cross, has_dropped) && cross.user_id == 0 && cross.last_disconnect == ERR_IDENTITY_CHANGED);
     client_stop(&cross);
-    // A's DM key cannot open B's ciphertext.
     uint8_t wrong_key[E2EE_KEY_BYTES];
     CHECK(e2ee_derive_dm_key(&wa.alice_id, wa.alice.user_id, &wa.alice.peer_key, wa.peer.user_id,
                              wa.alice.dm_channel_id, wrong_key) == ERR_OK);
@@ -808,7 +742,6 @@ static void test_dual_workspace(LiveHub *a, const Dial *dial_a, LiveHub *b, cons
                        &opened_len, NULL, NULL) != ERR_OK);
     crypto_wipe(wrong_key, sizeof(wrong_key));
 
-    // Zero knowledge on both hubs, and no message of one on the other.
     CHECK(!tree_has(a->dir, "CANARY_WORKSPACE_A_77120") && !tree_has(b->dir, "CANARY_WORKSPACE_B_99431"));
     CHECK(!tree_has(a->dir, "CANARY_WORKSPACE_B_99431") && !tree_has(b->dir, "CANARY_WORKSPACE_A_77120"));
 
@@ -845,13 +778,12 @@ static void test_part13(void) {
         return;
     }
     CHECK(hub_uses_tls(a.hub) && hub_uses_tls(b.hub));
-    // First start of an invite-only hub with no accounts: one bootstrap code, once.
     char bootstrap[PROTO_INVITE_CODE_CHARS + 1];
     char again[PROTO_INVITE_CODE_CHARS + 1];
     bool is_created = false;
     CHECK(hub_bootstrap_invite(a.hub, bootstrap, &is_created) == ERR_OK && is_created);
     CHECK(hub_bootstrap_invite(a.hub, again, &is_created) == ERR_OK && !is_created);
-    CHECK(hub_bootstrap_invite(b.hub, again, &is_created) == ERR_OK && !is_created);  // Open hub: none.
+    CHECK(hub_bootstrap_invite(b.hub, again, &is_created) == ERR_OK && !is_created);
     live_hub_run(&a);
     live_hub_run(&b);
 

@@ -1,15 +1,3 @@
-// Part 16 integration test (protocol v15) against live hubs.
-//
-//   * Public channels are listed and self-joinable (private ones are not),
-//     and a Sender Key reaches someone who joined on their own.
-//   * An archived channel is read-only until its creator unarchives it.
-//   * A group DM of three becomes a private channel, keeping its id.
-//   * A guest sees only its channel and the people in it, and may not
-//     browse, join or create.
-//   * Two hubs federate one shared channel: people, Sender Keys and posts
-//     cross the signed link, and the ciphertext binds the shared crypto_id
-//     and global ids so it opens on the other hub.
-
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -25,15 +13,11 @@
 #include "test_util.h"
 
 #define TEST_PASSWORD "part16-test-password"
-#define MAX_IDS       16u  // User ids stay small in these tests.
+#define MAX_IDS       16u
 #define MAX_CHANNELS  16u
 #define MAX_KEYS      16u
 #define MAX_MSGS      16u
 #define TEST_NOW_MS   1700000000000ll
-
-// ===========================================================================
-// Live hubs
-// ===========================================================================
 
 typedef struct {
     Hub *hub;
@@ -70,7 +54,7 @@ static HubConfig live_hub_config(const LiveHub *lh) {
     cfg.seg_dir = lh->seg_dir;
     cfg.live.user_rate = (RateLimit){.burst = 400u, .per_second = 400u};
     cfg.password_cost = AUTH_COST_MIN;
-    cfg.live.allow_member_invites = true;  // Guest invites.
+    cfg.live.allow_member_invites = true;
     return cfg;
 }
 
@@ -81,7 +65,6 @@ static void live_hub_run(LiveHub *lh, const HubConfig *cfg) {
     lh->is_running = true;
 }
 
-// Creates the hub once (no thread) just to mint its identity key.
 static void live_hub_identity(LiveHub *lh, uint8_t out[AUTH_IDENTITY_PUBLIC_BYTES]) {
     HubConfig cfg = live_hub_config(lh);
     Hub *hub = NULL;
@@ -118,10 +101,6 @@ static void live_hub_stop(LiveHub *lh) {
     rm_tree_shallow(lh->dir);
 }
 
-// ===========================================================================
-// Clients
-// ===========================================================================
-
 typedef struct {
     uint64_t channel_id;
     ProtoChannelKind kind;
@@ -153,7 +132,6 @@ typedef struct {
     uint64_t user_id;
     uint8_t account_flags;
     uint32_t welcome_count;
-    // Indexed by user id.
     bool is_known[MAX_IDS];
     bool is_guest[MAX_IDS];
     bool is_remote[MAX_IDS];
@@ -161,7 +139,7 @@ typedef struct {
     char names[MAX_IDS][PROTO_MAX_NAME_BYTES + 1];
     E2eePublicBundle bundles[MAX_IDS];
     bool has_bundle[MAX_IDS];
-    ChannelRecord channels[MAX_CHANNELS];  // Latest announcement per id.
+    ChannelRecord channels[MAX_CHANNELS];
     uint32_t channel_count;
     uint32_t channel_events;
     char directory[MAX_CHANNELS][PROTO_MAX_NAME_BYTES + 1];
@@ -212,7 +190,6 @@ static void on_channel(Client *c, const NetEvent *evt) {
     if (rec == NULL) {
         CHECK(c->channel_count < MAX_CHANNELS);
         rec = &c->channels[c->channel_count++];
-        // Live posts reach connections that have synced the channel.
         NetCommand sync = {.type = NET_CMD_SYNC};
         sync.data.sync.channel_id = evt->data.channel.channel_id;
         CHECK(transport_send(c->t, &sync) == ERR_OK);
@@ -332,7 +309,6 @@ static void pump(Client **clients, size_t count, int iterations) {
     }
 }
 
-// Pumps until `done` or a ~6 s timeout.
 #define PUMP_UNTIL(clients, count, done)                              \
     do {                                                              \
         for (int pump_i = 0; pump_i < 1200 && !(done); pump_i++) {    \
@@ -370,7 +346,6 @@ static void client_publish(Client *c) {
     send_cmd(c, &pub);
 }
 
-// Registers, publishes an identity and waits for the welcome.
 static void client_start(Client *c, const char *name, uint16_t port, const char *invite_code) {
     memset(c, 0, sizeof(*c));
     c->name = name;
@@ -433,12 +408,8 @@ static uint64_t user_named(const Client *c, const char *name) {
     return 0;
 }
 
-// ===========================================================================
-// Group crypto (what app_group.c does, with explicit bindings)
-// ===========================================================================
-
 typedef struct {
-    uint64_t channel;  // Local id: what the hub routes by.
+    uint64_t channel;
     uint64_t bind_channel;
     uint64_t bind_self;
 } Binding;
@@ -468,7 +439,6 @@ static void send_text(Client *from, const Binding *b, SkChain *chain, const char
     send_cmd(from, &cmd);
 }
 
-// Opens the newest key from `sender_id` as `reader`.
 static bool install_key(const Client *reader, const Binding *b, uint64_t sender_id, uint64_t bind_sender,
                         SkReceiver *out_rx) {
     for (uint32_t i = reader->key_count; i-- > 0;) {
@@ -505,10 +475,6 @@ static Binding local_binding(const Client *c, uint64_t channel_id) {
     return (Binding){.channel = channel_id, .bind_channel = channel_id, .bind_self = c->user_id};
 }
 
-// ===========================================================================
-// One hub: alice, bob, carol
-// ===========================================================================
-
 typedef struct {
     LiveHub lh;
     Client alice;
@@ -540,8 +506,6 @@ static void fixture_stop(Fixture *f) {
     live_hub_stop(&f->lh);
 }
 
-// Discovery, self-join and a Sender Key to the newcomer. Leaves bob in
-// #lobby (public) and alice alone in #secret (private).
 static void check_discovery_and_join(Fixture *f) {
     Client *all[3] = {&f->alice, &f->bob, &f->carol};
     create_channel(&f->alice, "lobby", PROTO_VISIBILITY_PUBLIC);
@@ -555,9 +519,9 @@ static void check_discovery_and_join(Fixture *f) {
     PUMP_UNTIL(all, 3, f->bob.list_done_count > 0);
     uint64_t lobby_id = directory_id(&f->bob, "lobby");
     CHECK(lobby_id != 0);
-    CHECK(directory_id(&f->bob, "secret") == 0);  // Private channels are never listed.
+    CHECK(directory_id(&f->bob, "secret") == 0);
 
-    join_channel(&f->bob, secret_id);  // Not listed, and not joinable either.
+    join_channel(&f->bob, secret_id);
     PUMP_UNTIL(all, 3, f->bob.forbidden_count > 0);
     CHECK(f->bob.forbidden_count == 1 && client_channel(&f->bob, secret_id) == NULL);
 
@@ -565,10 +529,9 @@ static void check_discovery_and_join(Fixture *f) {
     join_channel(&f->bob, lobby_id);
     PUMP_UNTIL(all, 3, client_channel(&f->bob, lobby_id) != NULL && f->alice.member_count > members_before);
     CHECK(client_channel(&f->bob, lobby_id) != NULL);
-    CHECK(f->alice.member_count > members_before);  // Alice learns bob joined.
-    CHECK(client_channel(&f->carol, lobby_id) == NULL);  // Carol never joined.
+    CHECK(f->alice.member_count > members_before);
+    CHECK(client_channel(&f->carol, lobby_id) == NULL);
 
-    // Alice hands the newcomer her Sender Key; bob opens it and reads her post.
     Binding alice_b = local_binding(&f->alice, lobby_id);
     Binding bob_b = local_binding(&f->bob, lobby_id);
     SkChain chain = {0};
@@ -599,10 +562,8 @@ static void check_guest_isolation(Fixture *f, uint64_t lobby_id) {
     PUMP_UNTIL(with_guest, 4, client_channel(&guest, lobby_id) != NULL && f->carol.is_known[guest.user_id]);
     CHECK((guest.account_flags & PROTO_ACCOUNT_GUEST) != 0);
     CHECK(guest.channel_count == 1 && client_channel(&guest, lobby_id) != NULL);
-    // It sees the lobby's people, and nobody else.
     CHECK(guest.is_known[f->alice.user_id] && guest.is_known[f->bob.user_id]);
     CHECK(!guest.is_known[f->carol.user_id] && !guest.has_bundle[f->carol.user_id]);
-    // Members see the guest, marked as one.
     CHECK(f->carol.is_known[guest.user_id] && f->carol.is_guest[guest.user_id]);
 
     list_public(&guest);
@@ -617,7 +578,7 @@ static void check_guest_isolation(Fixture *f, uint64_t lobby_id) {
 
 static void check_archive(Fixture *f, uint64_t lobby_id) {
     Client *all[3] = {&f->alice, &f->bob, &f->carol};
-    update_channel(&f->bob, lobby_id, PROTO_CHUPD_ARCHIVE);  // Not the creator.
+    update_channel(&f->bob, lobby_id, PROTO_CHUPD_ARCHIVE);
     PUMP_UNTIL(all, 3, f->bob.forbidden_count > 1);
     CHECK(f->bob.forbidden_count == 2);
 
@@ -633,7 +594,7 @@ static void check_archive(Fixture *f, uint64_t lobby_id) {
     PUMP_UNTIL(all, 3, f->bob.archived_count > 0);
     CHECK(f->bob.archived_count == 1);
     pump(all, 3, 20);
-    CHECK(f->alice.msg_count == alice_msgs);  // Nothing was stored or relayed.
+    CHECK(f->alice.msg_count == alice_msgs);
 
     update_channel(&f->alice, lobby_id, PROTO_CHUPD_UNARCHIVE);
     PUMP_UNTIL(all, 3, (client_channel(&f->bob, lobby_id)->flags & PROTO_CHANNEL_ARCHIVED) == 0);
@@ -661,13 +622,13 @@ static void check_group_dm(Fixture *f) {
     NetCommand convert = {.type = NET_CMD_CONVERT_GROUP_DM};
     convert.data.convert_group_dm.channel_id = gdm_id;
     snprintf(convert.data.convert_group_dm.name, sizeof(convert.data.convert_group_dm.name), "team");
-    send_cmd(&f->carol, &convert);  // Any member may convert.
+    send_cmd(&f->carol, &convert);
     PUMP_UNTIL(all, 3,
                client_channel(&f->alice, gdm_id)->kind == PROTO_CHANNEL_NAMED &&
                    client_channel(&f->bob, gdm_id)->kind == PROTO_CHANNEL_NAMED);
     const ChannelRecord *team = client_channel(&f->bob, gdm_id);
     CHECK(team->kind == PROTO_CHANNEL_NAMED && strcmp(team->name, "team") == 0);
-    CHECK(team->visibility == PROTO_VISIBILITY_PRIVATE);  // Same people, same id, still private.
+    CHECK(team->visibility == PROTO_VISIBILITY_PRIVATE);
 }
 
 static void test_single_hub(void) {
@@ -682,10 +643,6 @@ static void test_single_hub(void) {
     check_group_dm(&f);
     fixture_stop(&f);
 }
-
-// ===========================================================================
-// Two hubs: alice on A, bob on B, sharing #shared
-// ===========================================================================
 
 #define SHARED_NAME "shared"
 
@@ -703,7 +660,6 @@ static void fed_peer(HubConfig *cfg, const char *own_label, const char *peer_lab
     cfg->fed_peer_count = 1;
 }
 
-// Lists the public channels and joins #shared; returns its local id.
 static uint64_t join_shared(Client *c, Client **all, size_t n) {
     list_public(c);
     PUMP_UNTIL(all, n, c->list_done_count > 0);
@@ -724,7 +680,6 @@ static void test_two_hub_federation(void) {
     uint8_t key_b[AUTH_IDENTITY_PUBLIC_BYTES];
     live_hub_identity(&hub_a, key_a);
     live_hub_identity(&hub_b, key_b);
-    // B accepts; A dials B once B's port is known.
     HubConfig cfg_b = live_hub_config(&hub_b);
     fed_peer(&cfg_b, "b", "a", key_a, 0);
     live_hub_run(&hub_b, &cfg_b);
@@ -740,7 +695,6 @@ static void test_two_hub_federation(void) {
     uint64_t shared_a = join_shared(&alice, all, 2);
     uint64_t shared_b = join_shared(&bob, all, 2);
 
-    // Each side learns the other's person, identity and global id.
     PUMP_UNTIL(all, 2, user_named(&alice, "bob@b") != 0 && user_named(&bob, "alice@a") != 0);
     uint64_t bob_on_a = user_named(&alice, "bob@b");
     uint64_t alice_on_b = user_named(&bob, "alice@a");
@@ -753,7 +707,6 @@ static void test_two_hub_federation(void) {
     CHECK(alice_global != 0 && bob_global != 0 && alice_global != bob_global);
     CHECK(alice.global_ids[bob_on_a] == bob_global && bob.global_ids[alice_on_b] == alice_global);
 
-    // Both hubs call the channel by the same crypto id.
     const ChannelRecord *ch_a = client_channel(&alice, shared_a);
     const ChannelRecord *ch_b = client_channel(&bob, shared_b);
     CHECK((ch_a->flags & PROTO_CHANNEL_SHARED) != 0 && (ch_b->flags & PROTO_CHANNEL_SHARED) != 0);
@@ -771,20 +724,18 @@ static void test_two_hub_federation(void) {
     CHECK(install_key(&bob, &bob_b, alice_on_b, alice_global, &rx));
     CHECK(bob.msg_count == 1 && bob.msgs[0].author_id == alice_on_b && bob.msgs[0].channel_id == shared_b);
     CHECK(read_text(&bob, &bob_b, &rx, &bob.msgs[0], alice_global, "hello across hubs"));
-    // Bound to the local ids instead, the same ciphertext does not open.
     SkReceiver wrong = {0};
     CHECK(!install_key(&bob, &(Binding){.channel = shared_b, .bind_channel = shared_b, .bind_self = bob.user_id},
                        alice_on_b, alice_on_b, &wrong));
 
-    // And back: bob's post reaches alice, from bob's shadow on A, once.
     SkChain bob_chain = {0};
     CHECK(sk_chain_generate(&bob_chain) == ERR_OK);
-    uint32_t alice_before = alice.msg_count;  // Her own post echoes to her.
+    uint32_t alice_before = alice.msg_count;
     send_text(&bob, &bob_b, &bob_chain, "and back again", 1);
     PUMP_UNTIL(all, 2, alice.msg_count > alice_before);
     pump(all, 2, 40);
     CHECK(alice.msg_count == alice_before + 1u && alice.msgs[alice_before].author_id == bob_on_a);
-    CHECK(bob.msg_count == 2);  // His own echo; alice's post did not bounce back.
+    CHECK(bob.msg_count == 2);
 
     sk_receiver_wipe(&rx);
     sk_chain_wipe(&chain);

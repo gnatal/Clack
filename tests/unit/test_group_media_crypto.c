@@ -35,7 +35,6 @@ static void test_six_party_encrypt_and_replay(void) {
     }
     exchange_keys(peers, ids, 6);
 
-    // Peer 0 seals an audio frame and a screen-share frame; peers 1..5 open them.
     const uint8_t payload[] = "opus-frame-hello-huddle";
     uint8_t dg[MEDIA_CRYPTO_MAX_DATAGRAM];
     size_t dg_len = 0;
@@ -63,14 +62,12 @@ static void test_six_party_encrypt_and_replay(void) {
         CHECK(plain_len == sizeof(payload));
         CHECK(memcmp(plain, payload, sizeof(payload)) == 0);
 
-        // Replay of seq 1 must be rejected!
         CHECK_ERR(group_media_crypto_open(peers[r], bytes_make(dg, dg_len),
                                           &sender_id, &flags, &epoch, &seq,
                                           plain, sizeof(plain), &plain_len),
                   ERR_CRYPTO);
     }
 
-    // Tampering with header flags (bound as AAD) must fail authentication.
     uint8_t dg2[MEDIA_CRYPTO_MAX_DATAGRAM];
     size_t dg2_len = 0;
     CHECK_ERR(group_media_crypto_seal(peers[0], MEDIA_FLAG_VIDEO,
@@ -99,7 +96,6 @@ static void test_join_leave_key_rotation(void) {
         CHECK_ERR(group_media_crypto_create(huddle_id, ids[i], &peers[i]), ERR_OK);
         group_media_crypto_public_key(peers[i], pubs[i]);
     }
-    // Initial epoch 1 shared among 0, 1, 2.
     for (uint32_t s = 0; s < 3; s++) {
         for (uint32_t r = 0; r < 3; r++) {
             if (s == r) {
@@ -111,11 +107,9 @@ static void test_join_leave_key_rotation(void) {
         }
     }
 
-    // Save epoch 1 sealed key from peer 0 to test downgrade rejection later.
     uint8_t old_sealed[GROUP_MEDIA_SEALED_KEY_BYTES];
     CHECK_ERR(group_media_crypto_seal_key(peers[0], pubs[1], old_sealed), ERR_OK);
 
-    // Peer 2 leaves! Peer 0 & 1 remove peer 2 and rotate to epoch 2.
     group_media_crypto_remove_peer(peers[0], ids[2]);
     group_media_crypto_remove_peer(peers[1], ids[2]);
     CHECK_ERR(group_media_crypto_rotate(peers[0]), ERR_OK);
@@ -125,10 +119,8 @@ static void test_join_leave_key_rotation(void) {
     CHECK_ERR(group_media_crypto_seal_key(peers[0], pubs[1], new_sealed), ERR_OK);
     CHECK_ERR(group_media_crypto_install_peer_key(peers[1], ids[0], pubs[0], new_sealed), ERR_OK);
 
-    // Downgrade to epoch 1 must be refused.
     CHECK_ERR(group_media_crypto_install_peer_key(peers[1], ids[0], pubs[0], old_sealed), ERR_CRYPTO);
 
-    // Peer 0 seals an epoch 2 packet. Peer 1 opens it; departed Peer 2 CANNOT!
     const uint8_t msg[] = "after-leave-secret";
     uint8_t dg[MEDIA_CRYPTO_MAX_DATAGRAM];
     size_t dg_len = 0;
@@ -145,12 +137,10 @@ static void test_join_leave_key_rotation(void) {
     CHECK(epoch == 2u);
     CHECK(plain_len == sizeof(msg) && memcmp(plain, msg, sizeof(msg)) == 0);
 
-    // Departed Peer 2 still holds epoch 1 -> rejected!
     CHECK_ERR(group_media_crypto_open(peers[2], bytes_make(dg, dg_len),
                                       NULL, NULL, NULL, NULL, plain, sizeof(plain), &plain_len),
               ERR_CRYPTO);
 
-    // Departed Peer 2 sends a packet -> Peer 0 removed Peer 2 -> rejected!
     uint8_t rogue[MEDIA_CRYPTO_MAX_DATAGRAM];
     size_t rogue_len = 0;
     CHECK_ERR(group_media_crypto_seal(peers[2], 0, bytes_make(msg, sizeof(msg)),
@@ -169,7 +159,6 @@ static void test_protocol_v17_huddle_packets(void) {
     uint8_t wire[1024];
     size_t len = 0;
 
-    // PACKET_HUDDLE_START round-trip
     Packet p = {0};
     p.type = PACKET_HUDDLE_START;
     p.data.huddle_start.channel_id = 77;
@@ -184,7 +173,6 @@ static void test_protocol_v17_huddle_packets(void) {
     CHECK(out.data.huddle_start.thread_id == 500);
     CHECK(out.data.huddle_start.want_video == true);
 
-    // PACKET_HUDDLE_STATE bidirectional + invalid flag rejection
     memset(&p, 0, sizeof(p));
     p.type = PACKET_HUDDLE_STATE;
     p.data.huddle_state.huddle_id = 9;
@@ -194,10 +182,9 @@ static void test_protocol_v17_huddle_packets(void) {
     CHECK_ERR(proto_packet_encode(&p, wire, sizeof(wire), &len), ERR_OK);
     CHECK_ERR(proto_packet_decode(bytes_make(wire, len), PROTO_DIR_TO_CLIENT, &out), ERR_OK);
     CHECK(out.data.huddle_state.state_flags == (PROTO_HUDDLE_RECORDING | PROTO_HUDDLE_SCREEN));
-    p.data.huddle_state.state_flags = 0x80u;  // Unknown flag bit.
+    p.data.huddle_state.state_flags = 0x80u;
     CHECK_ERR(proto_packet_encode(&p, wire, sizeof(wire), &len), ERR_INVALID_ARG);
 
-    // PACKET_HUDDLE_PARTICIPANTS round-trip with 3 members
     memset(&p, 0, sizeof(p));
     p.type = PACKET_HUDDLE_PARTICIPANTS;
     p.data.huddle_participants.huddle_id = 9;

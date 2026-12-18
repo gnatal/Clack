@@ -38,7 +38,6 @@ static void test_annotation_wire_and_canvas(void) {
     CHECK(dec.point_count == 3);
     CHECK(dec.points[2].x == 60000 && dec.points[2].y == 65000);
 
-    // Truncated, trailing, and invalid kind/count must be rejected.
     CHECK_ERR(annotate_decode(bytes_make(wire, len - 1u), 10, 1000, &dec), ERR_MALFORMED_PACKET);
     uint8_t bad[ANNOTATE_WIRE_MAX_BYTES + 4];
     memcpy(bad, wire, len);
@@ -47,7 +46,6 @@ static void test_annotation_wire_and_canvas(void) {
     bad[0] = 99;
     CHECK_ERR(annotate_decode(bytes_make(bad, len), 10, 1000, &dec), ERR_MALFORMED_PACKET);
 
-    // Canvas apply, fade alpha, prune, and clear.
     AnnotateCanvas canvas;
     annotate_canvas_init(&canvas);
     CHECK_ERR(annotate_canvas_apply(&canvas, &dec, 1000), ERR_OK);
@@ -57,7 +55,6 @@ static void test_annotation_wire_and_canvas(void) {
     CHECK(annotate_canvas_prune(&canvas, 1000 + ANNOTATE_FADE_MS / 2) == 1u);
     CHECK(annotate_canvas_prune(&canvas, 1000 + ANNOTATE_FADE_MS) == 0u);
 
-    // ANNOTATE_CLEAR clears only that sender's strokes.
     CHECK_ERR(annotate_canvas_apply(&canvas, &dec, 2000), ERR_OK);
     AnnotateStroke arrow = {0};
     arrow.sender_id = 20;
@@ -84,7 +81,6 @@ static void test_video_blur_portrait(void) {
     uint8_t *scratch = calloc(1u, y_size * 2u);
     CHECK(frame != NULL && scratch != NULL);
 
-    // High-frequency checkerboard across entire Y plane.
     for (uint32_t y = 0; y < h; y++) {
         for (uint32_t x = 0; x < w; x++) {
             frame[y * w + x] = ((x + y) & 1u) ? 240u : 20u;
@@ -94,13 +90,10 @@ static void test_video_blur_portrait(void) {
 
     CHECK_ERR(video_blur_i420(frame, w, h, VIDEO_BLUR_DEFAULT_RADIUS, scratch, y_size * 2u),
               ERR_OK);
-    // Corner (0,0) is in the background -> blurred close to average ~130.
     CHECK(frame[0] > 80u && frame[0] < 180u);
-    // Center pixel (32, 26) is inside portrait mask -> stays sharp (20 or 240).
     uint8_t center = frame[26u * w + 32u];
     CHECK(center == 20u || center == 240u);
 
-    // Odd dimensions rejected.
     CHECK_ERR(video_blur_i420(frame, 63u, 48u, 4u, scratch, y_size * 2u), ERR_INVALID_ARG);
     free(frame);
     free(scratch);
@@ -113,11 +106,9 @@ static void test_live_captions(void) {
     CHECK_ERR(captions_push(&buf, str_from_cstr("Alice"), str_from_cstr("Hello team"), 1000),
               ERR_OK);
     CHECK(buf.count == 1u);
-    // Invalid UTF-8 rejected.
     const char bad_utf8[] = {(char)0xFF, (char)0xFE, '\0'};
     CHECK_ERR(captions_push(&buf, str_from_cstr("Bob"), str_make(bad_utf8, 2), 1100),
               ERR_INVALID_UTF8);
-    // Prunes expired lines.
     captions_prune(&buf, 1000 + CAPTIONS_EXPIRE_MS);
     CHECK(buf.count == 0u);
 }
@@ -144,7 +135,6 @@ static void test_calendar_ics(void) {
     CalendarSchedule sched = {0};
     CHECK_ERR(calendar_parse_ics(str_from_cstr(ics), &sched), ERR_OK);
     CHECK(sched.count == 2u);
-    // Sorted chronologically: 15:00 comes before 16:00.
     CHECK(strcmp(sched.events[0].summary, "Architecture Review") == 0);
     CHECK(sched.events[0].has_meeting_url);
     CHECK(strcmp(sched.events[0].meeting_url, "clack://hub1/chan42/0") == 0);
@@ -152,7 +142,6 @@ static void test_calendar_ics(void) {
     CHECK(sched.events[1].has_meeting_url);
     CHECK(strcmp(sched.events[1].meeting_url, "https://meet.google.com/abc-defg-hij") == 0);
 
-    // Active meeting check during 15:15 UTC.
     const CalendarEvent *active = calendar_find_active(&sched, sched.events[0].start_unix_s + 900);
     CHECK(active != NULL && strcmp(active->summary, "Architecture Review") == 0);
     CalendarEvent upcoming[4];
@@ -166,7 +155,7 @@ static void test_local_call_recorder(void) {
     snprintf(path, sizeof(path), "/tmp/clack_test_rec_%u.mkv", (unsigned)rand());
     CallRecorder *rec = NULL;
     CHECK_ERR(call_recorder_open(path, 48000u, 0u, 0u, &rec), ERR_OK);
-    int16_t pcm[960];  // 20 ms at 48 kHz.
+    int16_t pcm[960];
     memset(pcm, 0, sizeof(pcm));
     for (int i = 0; i < 10; i++) {
         CHECK_ERR(call_recorder_write_audio(rec, pcm, 960u), ERR_OK);

@@ -26,7 +26,6 @@ void hub_metrics_observe_fanout(HubMetrics *metrics, uint64_t micros) {
     metrics->fanout_overflow_count++;
 }
 
-// Appends formatted text; once anything fails to fit, the writer stays failed.
 typedef struct {
     char *out;
     size_t cap;

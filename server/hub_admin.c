@@ -1,15 +1,3 @@
-// Admin HTTP listener (Part 13): GET /healthz and GET /metrics for container
-// health checks and Prometheus. It is deliberately tiny and hostile-input
-// safe:
-//   * at most HUB_ADMIN_MAX_CONNS connections, each with fixed buffers (no
-//     allocation per request);
-//   * the request (line + headers) must fit HUB_ADMIN_REQUEST_BYTES and the
-//     whole exchange must finish within HUB_ADMIN_TIMEOUT_MS (no slowloris);
-//   * only two exact paths answer (plus, with a token configured, the
-//     authenticated SCIM 2.0 API in hub_scim.c); nothing echoes request bytes;
-//   * it binds 127.0.0.1 unless the operator chooses otherwise, and serves
-//     counts only (no names, no message data, no keys).
-
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -107,7 +95,7 @@ static void hub_admin_accept(Hub *hub, int64_t now_ms) {
             }
         }
         if (slot == NULL || link_configure_socket(fd) != ERR_OK) {
-            plat_socket_close(fd);  // Full: the scraper retries; we never queue unbounded work.
+            plat_socket_close(fd);
             continue;
         }
         hub_admin_conn_close(slot);
@@ -116,7 +104,6 @@ static void hub_admin_accept(Hub *hub, int64_t now_ms) {
     }
 }
 
-// Status line + headers + body into the connection's fixed response buffer.
 void hub_admin_respond(HubAdminConn *c, int status, const char *reason, const char *content_type,
                        const char *body, size_t body_len) {
     int n = snprintf(c->response, sizeof(c->response),
@@ -137,10 +124,9 @@ void hub_admin_respond_text(HubAdminConn *c, int status, const char *reason, con
     hub_admin_respond(c, status, reason, "text/plain; charset=utf-8", text, strlen(text));
 }
 
-// "GET <path> HTTP/1.x" exactly; anything else is refused without echoing it.
 static void hub_admin_route(Hub *hub, HubAdminConn *c) {
     if (hub_scim_is_request(c)) {
-        hub_scim_route(hub, c);  // Part 21: authenticated provisioning.
+        hub_scim_route(hub, c);
         return;
     }
     static const char health_line[] = "GET /healthz HTTP/1.";
@@ -222,7 +208,7 @@ static void hub_admin_on_writable(HubAdminConn *c) {
         }
         c->response_sent += (size_t)n;
     }
-    hub_admin_conn_close(c);  // Connection: close.
+    hub_admin_conn_close(c);
 }
 
 static HubAdminConn *hub_admin_find(Hub *hub, const PlatPollFd *entry) {
@@ -253,7 +239,7 @@ void hub_admin_on_poll(Hub *hub, const PlatPollFd *fds, size_t count, int64_t no
     }
     for (uint32_t i = 0; i < HUB_ADMIN_MAX_CONNS; i++) {
         if (hub->admin_conns[i].fd >= 0 && now_ms >= hub->admin_conns[i].deadline_ms) {
-            hub_admin_conn_close(&hub->admin_conns[i]);  // Too slow: dropped.
+            hub_admin_conn_close(&hub->admin_conns[i]);
         }
     }
     if ((fds[0].revents & POLLIN) != 0) {

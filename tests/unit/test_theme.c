@@ -1,6 +1,3 @@
-// Part 11 unit tests: VS Code theme presets, bounded JSONC theme importer,
-// color parsing, fallback derivation, ID sanitization, and user preferences.
-
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,11 +16,9 @@ static bool color_eq(Clay_Color a, float r, float g, float b, float alpha) {
 static void test_presets_and_switching(void) {
     size_t count = ui_theme_preset_count();
     CHECK(count >= 12u);
-    // Default theme is Dark+.
     CHECK(strcmp(ui_theme_active()->id, "dark-plus") == 0);
     CHECK(!ui_theme_active()->is_light);
 
-    // Every preset has a unique non-empty id, name, and matching luminance sign.
     for (size_t i = 0; i < count; i++) {
         const UiTheme *t = ui_theme_preset_at(i);
         CHECK(t != NULL);
@@ -51,7 +46,6 @@ static void test_presets_and_switching(void) {
     CHECK(!ui_theme_select_preset(str_from_cstr("no-such-theme")));
     CHECK(strcmp(ui_theme_active()->id, "dracula") == 0);
 
-    // Contrast helper picks dark text on white and white text on black.
     Clay_Color on_white = ui_theme_contrast_text((Clay_Color){255, 255, 255, 255});
     Clay_Color on_black = ui_theme_contrast_text((Clay_Color){0, 0, 0, 255});
     CHECK(ui_theme_luminance(on_white) < 60.0f);
@@ -74,7 +68,6 @@ static void test_hex_color_parsing(void) {
     CHECK(theme_json_parse_hex_color(str_from_cstr("#264F78AA"), &c));
     CHECK(color_eq(c, 38, 79, 120, 170));
 
-    // Reject invalid formats.
     CHECK(!theme_json_parse_hex_color(str_from_cstr(""), &c));
     CHECK(!theme_json_parse_hex_color(str_from_cstr("1E1E1E"), &c));
     CHECK(!theme_json_parse_hex_color(str_from_cstr("#12"), &c));
@@ -84,8 +77,6 @@ static void test_hex_color_parsing(void) {
 }
 
 static void test_jsonc_valid_vscode_theme(void) {
-    // Includes UTF-8 BOM, // and /* */ comments, trailing commas, and "type"
-    // appearing after "colors" (common in real VS Code themes).
     const char *doc =
         "\xEF\xBB\xBF"
         "// Custom VS Code Theme\n"
@@ -130,7 +121,6 @@ static void test_jsonc_valid_vscode_theme(void) {
     CHECK(color_eq(theme.bg, 0x2E, 0x34, 0x40, 255));
     CHECK(color_eq(theme.sidebar, 0x27, 0x2C, 0x36, 255));
     CHECK(color_eq(theme.button, 0x88, 0xC0, 0xD0, 255));
-    // #88C0D0 is bright: auto-derived button text must be dark for contrast!
     CHECK(ui_theme_luminance(theme.text_on_accent) < 60.0f);
     CHECK(color_eq(theme.syntax.comment, 0x61, 0x6E, 0x88, 255));
     CHECK(color_eq(theme.syntax.keyword, 0x81, 0xA1, 0xC1, 255));
@@ -139,8 +129,6 @@ static void test_jsonc_valid_vscode_theme(void) {
 }
 
 static void test_jsonc_minimal_light_fallback(void) {
-    // Only sets editor.background (no "type"): importer detects light theme
-    // from luminance and derives readable dark text and muted surfaces.
     const char *doc = "{ \"colors\": { \"editor.background\": \"#FAFAFA\" } }";
     UiTheme theme = {0};
     CHECK(theme_json_parse(str_from_cstr(doc), str_from_cstr("paper"), &theme) == ERR_OK);
@@ -152,18 +140,15 @@ static void test_jsonc_minimal_light_fallback(void) {
 
 static void test_jsonc_rejects_bad_inputs(void) {
     UiTheme theme = {0};
-    // Empty, non-object, missing colors/tokenColors, trailing garbage.
     CHECK(theme_json_parse(str_make("", 0), str_from_cstr("x"), &theme) != ERR_OK);
     CHECK(theme_json_parse(str_from_cstr("[]"), str_from_cstr("x"), &theme) == ERR_MALFORMED_PACKET);
     CHECK(theme_json_parse(str_from_cstr("{ \"name\": \"no colors\" }"), str_from_cstr("x"), &theme) ==
           ERR_MALFORMED_PACKET);
     CHECK(theme_json_parse(str_from_cstr("{ \"colors\": {} } trailing"), str_from_cstr("x"), &theme) ==
           ERR_MALFORMED_PACKET);
-    // Invalid UTF-8.
     CHECK(theme_json_parse(str_make("{\"colors\":{\"\xFF\":\"#000\"}}", 23), str_from_cstr("x"), &theme) ==
           ERR_INVALID_UTF8);
 
-    // Nesting deeper than THEME_JSON_MAX_DEPTH (32) must be rejected cleanly.
     char deep[256];
     size_t pos = 0;
     memcpy(deep + pos, "{\"colors\":{},\"extra\":", 21);
@@ -178,7 +163,6 @@ static void test_jsonc_rejects_bad_inputs(void) {
     deep[pos] = '\0';
     CHECK(theme_json_parse(str_make(deep, pos), str_from_cstr("deep"), &theme) == ERR_MALFORMED_PACKET);
 
-    // Oversized input (> 512 KiB) rejected before parsing.
     size_t huge_len = THEME_JSON_MAX_BYTES + 16u;
     char *huge = malloc(huge_len);
     CHECK(huge != NULL);
@@ -225,14 +209,12 @@ static void test_prefs_round_trip(void) {
     CHECK(parsed.density == UI_DENSITY_COMPACT);
     CHECK(parsed.reduced_motion);
 
-    // Zoom clamping on out-of-range values.
     CHECK(ui_prefs_parse(str_from_cstr("{\"theme\":\"monokai\",\"zoom_pct\":999}"), &parsed));
     CHECK(strcmp(parsed.theme_id, "monokai") == 0);
     CHECK(parsed.zoom_pct == UI_ZOOM_MAX_PCT);
     CHECK(ui_prefs_parse(str_from_cstr("{\"zoom_pct\":10}"), &parsed));
     CHECK(parsed.zoom_pct == UI_ZOOM_MIN_PCT);
 
-    // Save + load file round-trip.
     const char *tmp = "/tmp/clack_test_prefs.json";
     SDL_RemovePath(tmp);
     CHECK(ui_prefs_save(tmp, &p) == ERR_OK);

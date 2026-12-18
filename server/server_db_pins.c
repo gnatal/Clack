@@ -1,7 +1,3 @@
-// Channel pins and read cursors (Part 14A, protocol v13).
-// Every query is a prepared statement with bound parameters. Rows read back
-// are validated like any stored input before they reach the wire.
-
 #include <string.h>
 
 #include "server_db_internal.h"
@@ -163,10 +159,6 @@ ErrCode sdb_delete_member_cursor(ServerDb *db, uint64_t channel_id, uint64_t use
     sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_DELETE_MEMBER_CURSOR);
     return sdb_step_write(db, stmt, sdb_bind_pair(stmt, channel_id, user_id), NULL);
 }
-
-// ===========================================================================
-// Part 14B: scheduled E2EE messages & encrypted personal bookmarks
-// ===========================================================================
 
 ErrCode sdb_count_user_scheduled(ServerDb *db, uint64_t user_id, uint32_t *out_count) {
     if (db == NULL || out_count == NULL || user_id == 0 || !sdb_id_fits(user_id)) {

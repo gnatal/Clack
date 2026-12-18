@@ -1,14 +1,3 @@
-// Voice & video call signaling and encrypted UDP media relay (Part 6).
-//
-// Security invariants:
-//   * Membership in the call's channel is verified server-side on every action.
-//   * Privacy ("Relay Only"): if EITHER participant sets relay_only, the hub
-//     zeros out peer_ip_be and peer_udp_port so neither peer learns the other's
-//     IP address.
-//   * Zero-knowledge relay: the UDP relay swaps an opaque 16-byte relay token
-//     and forwards the end-to-end encrypted MediaCrypto datagram verbatim. The
-//     hub never has call keys and cannot inspect or forge audio/video frames.
-
 #include <errno.h>
 #include <string.h>
 
@@ -115,7 +104,6 @@ static void hub_call_notify_ended(Hub *hub, const HubCall *call, uint64_t by_use
     if (call->callee_user_index >= 0) {
         hub_call_send_to_user(hub, call->callee_user_index, &end);
     } else {
-        // Named channel ring: dismiss ring banners on all other members.
         for (uint32_t i = 0; i < hub->conn_count; i++) {
             HubConn *c = hub->conns[i];
             if (hub_call_conn_is_chat(c) && c->serial != skip_serial &&
@@ -127,10 +115,6 @@ static void hub_call_notify_ended(Hub *hub, const HubCall *call, uint64_t by_use
     }
 }
 
-// ===========================================================================
-// UDP relay & STUN-lite socket
-// ===========================================================================
-
 ErrCode hub_call_open_udp(Hub *hub) {
     int fd = plat_socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) {
@@ -140,7 +124,6 @@ ErrCode hub_call_open_udp(Hub *hub) {
     struct sockaddr_in addr = {0};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(hub->config.is_loopback_only ? INADDR_LOOPBACK : INADDR_ANY);
-    // Try matching the TCP port first (nice for firewalls); fall back to OS-chosen.
     addr.sin_port = htons(hub->port);
     if (plat_bind(fd, (struct sockaddr *)&addr, (socklen_t)sizeof(addr)) < 0) {
         addr.sin_port = 0;
@@ -165,7 +148,7 @@ static void hub_udp_handle_stun(Hub *hub, const uint8_t *buf, const struct socka
     uint8_t resp[CALL_UDP_STUN_RESP_BYTES];
     resp[0] = CALL_UDP_STUN_RESP_MAGIC;
     memcpy(&resp[1], &buf[1], CALL_UDP_STUN_TXN_BYTES);
-    uint32_t ip_be = from->sin_addr.s_addr;  // Already network byte order.
+    uint32_t ip_be = from->sin_addr.s_addr;
     uint16_t port_be = from->sin_port;
     memcpy(&resp[1 + CALL_UDP_STUN_TXN_BYTES], &ip_be, 4);
     memcpy(&resp[1 + CALL_UDP_STUN_TXN_BYTES + 4], &port_be, 2);
@@ -200,10 +183,9 @@ static void hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len,
         sender->udp_addr = *from;
         sender->has_udp = true;
         if (len <= CALL_UDP_RELAY_HDR_BYTES) {
-            return;  // NAT keepalive / endpoint registration only.
+            return;
         }
 
-        // Per-sender SFU bandwidth rate limit (mitigates 1-to-N video amplification).
         int64_t now = link_now_ms();
         if (sender->rate_window_start_ms == 0 || now - sender->rate_window_start_ms >= 1000) {
             sender->rate_window_start_ms = now;
@@ -223,8 +205,6 @@ static void hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len,
         }
         sender->rate_window_bytes += (uint64_t)len;
 
-        // Zero-knowledge SFU fan-out: swap outer relay token per recipient and
-        // forward the end-to-end encrypted GroupMediaCrypto payload verbatim.
         for (uint8_t d = 0; d < PROTO_HUDDLE_MAX_PARTICIPANTS; d++) {
             if ((int32_t)d == sender_slot) {
                 continue;
@@ -310,17 +290,13 @@ void hub_call_on_udp_readable(Hub *hub) {
     }
 }
 
-// ===========================================================================
-// Signaling handlers
-// ===========================================================================
-
 static ProtoError hub_call_find_targets(const Hub *hub, int32_t ch, int32_t caller_idx,
                                         int32_t *out_dm_callee) {
     const HubChannel *channel = &hub->channels[ch];
     if (channel->is_dm) {
         uint64_t self_id = hub->users[caller_idx].id;
         if (channel->dm_user_ids[0] == channel->dm_user_ids[1]) {
-            return PROTO_ERR_FORBIDDEN;  // Cannot call notes-to-self.
+            return PROTO_ERR_FORBIDDEN;
         }
         uint64_t other_id = (channel->dm_user_ids[0] == self_id) ? channel->dm_user_ids[1]
                                                                  : channel->dm_user_ids[0];
@@ -334,7 +310,6 @@ static ProtoError hub_call_find_targets(const Hub *hub, int32_t ch, int32_t call
         *out_dm_callee = other;
         return (ProtoError)0;
     }
-    // Named channel: check at least one online, non-busy peer exists.
     bool any_online = false;
     bool any_free = false;
     for (uint32_t u = 0; u < hub->user_count; u++) {
@@ -402,7 +377,6 @@ ErrCode hub_handle_call_start(Hub *hub, HubConn *conn, const Packet *p) {
     crypto_random_bytes(call->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
     call->ring_deadline_ms = link_now_ms() + HUB_CALL_RING_TIMEOUT_MS;
 
-    // Tell the caller its call_id and relay credentials immediately.
     Packet to_caller = {0};
     to_caller.type = PACKET_CALL_RING;
     to_caller.data.call_ring.call_id = call->call_id;
@@ -415,7 +389,6 @@ ErrCode hub_handle_call_start(Hub *hub, HubConn *conn, const Packet *p) {
     memcpy(to_caller.data.call_ring.relay_token, call->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
     hub_send(conn, &to_caller);
 
-    // Ring the target peer (DM) or every online free member of the channel.
     Packet ring = to_caller;
     ring.data.call_ring.peer_ip_be = call->caller_relay_only ? 0u : call->caller_ip_be;
     ring.data.call_ring.peer_udp_port = call->caller_relay_only ? 0u : call->caller_udp_port;
@@ -447,7 +420,6 @@ ErrCode hub_handle_call_accept(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, call->channel_id);
         return ERR_OK;
     }
-    // Check callee isn't busy in some OTHER call.
     for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
         const HubCall *other = &hub->calls[i];
         if (other->is_active && other != call &&
@@ -458,7 +430,6 @@ ErrCode hub_handle_call_accept(Hub *hub, HubConn *conn, const Packet *p) {
         }
     }
 
-    // In a named channel, dismiss the ring on other members before answering.
     if (call->callee_user_index < 0) {
         Packet dismiss = {0};
         dismiss.type = PACKET_CALL_ENDED;
@@ -504,7 +475,6 @@ ErrCode hub_handle_call_accept(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send(caller, &ans);
     }
 
-    // Confirm to callee with effective relay mode and caller's endpoint (if allowed).
     Packet confirm = {0};
     confirm.type = PACKET_CALL_ANSWERED;
     confirm.data.call_answered.call_id = call->call_id;
@@ -523,7 +493,7 @@ ErrCode hub_handle_call_accept(Hub *hub, HubConn *conn, const Packet *p) {
 ErrCode hub_handle_call_hangup(Hub *hub, HubConn *conn, const Packet *p) {
     HubCall *call = hub_call_find(hub, p->data.call_hangup.call_id);
     if (call == NULL) {
-        return ERR_OK;  // Idempotent: both peers may hang up at once.
+        return ERR_OK;
     }
     bool is_participant = conn->user_index == call->caller_user_index ||
                           conn->user_index == call->callee_user_index ||
@@ -629,10 +599,6 @@ void hub_call_cleanup_all(Hub *hub) {
     hub_huddle_cleanup_all(hub);
 }
 
-// ===========================================================================
-// Part 19: Group Huddles (drop-in channel rooms + SFU signaling)
-// ===========================================================================
-
 static HubHuddle *hub_huddle_find_by_id(Hub *hub, uint64_t huddle_id) {
     if (hub->huddles == NULL || huddle_id == 0) {
         return NULL;
@@ -735,7 +701,6 @@ static void hub_huddle_broadcast_participants(Hub *hub, const HubHuddle *h) {
 static ErrCode hub_huddle_add_member(Hub *hub, HubHuddle *h, HubConn *conn, bool want_video,
                                      const uint8_t media_pubkey[PROTO_KEY_BYTES]) {
     uint64_t user_id = hub->users[conn->user_index].id;
-    // If this user is already in the huddle (e.g. re-joining from same/new tab), update slot.
     HubHuddleParticipant *slot = hub_huddle_find_participant_by_user(h, user_id);
     if (slot == NULL) {
         for (uint8_t i = 0; i < PROTO_HUDDLE_MAX_PARTICIPANTS; i++) {
@@ -847,7 +812,7 @@ ErrCode hub_handle_huddle_join(Hub *hub, HubConn *conn, const Packet *p) {
 ErrCode hub_handle_huddle_leave(Hub *hub, HubConn *conn, const Packet *p) {
     HubHuddle *h = hub_huddle_find_by_id(hub, p->data.huddle_leave.huddle_id);
     if (h == NULL) {
-        return ERR_OK;  // Idempotent.
+        return ERR_OK;
     }
     HubHuddleParticipant *slot = hub_huddle_find_participant_by_conn(h, conn->serial);
     if (slot == NULL) {
@@ -905,14 +870,14 @@ ErrCode hub_handle_huddle_key(Hub *hub, HubConn *conn, const Packet *p) {
     HubHuddleParticipant *recipient =
         hub_huddle_find_participant_by_user(h, p->data.huddle_key.peer_user_id);
     if (recipient == NULL || recipient->conn_serial == conn->serial) {
-        return ERR_OK;  // Recipient may have just left.
+        return ERR_OK;
     }
     HubConn *dst = hub_find_conn_by_serial(hub, recipient->conn_serial);
     if (!hub_call_conn_is_chat(dst)) {
         return ERR_OK;
     }
     Packet fwd = *p;
-    fwd.data.huddle_key.peer_user_id = sender->user_id;  // Authoritative sender id.
+    fwd.data.huddle_key.peer_user_id = sender->user_id;
     hub_send(dst, &fwd);
     return ERR_OK;
 }
