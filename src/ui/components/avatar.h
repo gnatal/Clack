@@ -8,6 +8,8 @@
 
 void avatar_view(const AppState *state, const DirUser *user, float size, bool is_large, Arena *frame);
 
+void avatar_hero_view(const AppState *state, const DirUser *user, float size, Arena *frame);
+
 void *avatar_texture(const AppState *state, const DirUser *user, bool is_large);
 
 #endif

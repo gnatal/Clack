@@ -6,7 +6,6 @@
 
 #include "core/i18n.h"
 #include "ui/clay_util.h"
-#include "ui/components/avatar.h"
 #include "ui/components/icon.h"
 #include "ui/components/input_bar.h"
 #include "ui/components/side_panel.h"
@@ -63,32 +62,62 @@ static void av_button(AccountAction action, uint32_t param, const char *label, b
     av_button_sized(action, param, label, is_primary, is_selected, false);
 }
 
+void account_switch_pill(bool is_on) {
+    Clay_Color track = THEME_DIVIDER;
+    Clay_LayoutAlignmentX side = CLAY_ALIGN_X_LEFT;
+    if (is_on) {
+        track = THEME_BUTTON;
+        side = CLAY_ALIGN_X_RIGHT;
+    }
+    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(34), CLAY_SIZING_FIXED(20)}, .padding = CLAY_PADDING_ALL(3),
+                     .childAlignment = {side, CLAY_ALIGN_Y_CENTER}},
+          .backgroundColor = track,
+          .cornerRadius = CLAY_CORNER_RADIUS(10)}) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(14), CLAY_SIZING_FIXED(14)}},
+              .backgroundColor = {255, 255, 255, 255},
+              .cornerRadius = CLAY_CORNER_RADIUS(7)}) {}
+    }
+}
+
 static void av_toggle(AccountAction action, uint32_t param, const char *label, bool is_on) {
-    char text[96];
-    snprintf(text, sizeof(text), "%s %s", is_on ? "[ON] " : "[OFF]", label);
     Clay_ElementId id = CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(action, param));
     CLAY({
         .id = id,
-        .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .padding = {12, 12, 8, 8}},
-        .backgroundColor = Clay_PointerOver(id) ? THEME_ROW_HOVER : (is_on ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
-        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .padding = {12, 12, 9, 9}, .childGap = 12,
+                   .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+        .backgroundColor = Clay_PointerOver(id) ? THEME_ROW_HOVER : THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(8),
     }) {
-        CLAY_TEXT(clay_str(str_from_cstr(text)), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_SMALL_BOLD,
-            .fontSize = FONT_SIZE_SMALL,
-            .textColor = is_on ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
-        }));
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
+            av_text(str_from_cstr(label), FONT_ID_SMALL, THEME_TEXT);
+        }
+        account_switch_pill(is_on);
+    }
+}
+
+static Clay_ElementDeclaration av_group(uint16_t gap) {
+    Clay_ElementDeclaration box = {
+        .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = gap},
+    };
+    return box;
+}
+
+static void av_section_heading(const char *text) {
+    CLAY({.layout = {.padding = {0, 0, 10, 0}}}) {
+        av_heading(text);
     }
 }
 
 static void av_field(const AppState *state, uint32_t slot, const char *label, const char *placeholder,
                      Arena *frame) {
-    if (label != NULL) {
-        av_small(label, THEME_TEXT_DIM);
-    }
     InputFieldIndex index = (InputFieldIndex)(INPUT_FIELD_MODAL + slot);
-    input_bar_field(state, &state->modal_inputs[slot], str_from_cstr(placeholder), slot == state->modal_focus,
-                    index, app_modal_field_is_secret(state, slot), frame);
+    CLAY(av_group(6)) {
+        if (label != NULL) {
+            av_small(label, THEME_TEXT_DIM);
+        }
+        input_bar_field(state, &state->modal_inputs[slot], str_from_cstr(placeholder), slot == state->modal_focus,
+                        index, app_modal_field_is_secret(state, slot), frame);
+    }
 }
 
 static void av_result(const AppState *state) {
@@ -107,7 +136,7 @@ Clay_Color account_presence_color(ProtoPresence presence) {
     return THEME_OFFLINE;
 }
 
-static const char *av_presence_label(ProtoPresence presence) {
+const char *account_presence_label(ProtoPresence presence) {
     switch (presence) {
     case PROTO_PRESENCE_ONLINE:  return "Active";
     case PROTO_PRESENCE_AWAY:    return "Away";
@@ -126,7 +155,7 @@ static void av_status_presence(const AppState *state) {
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = 6}}) {
         ProtoPresence options[3] = {PROTO_PRESENCE_ONLINE, PROTO_PRESENCE_AWAY, PROTO_PRESENCE_DND};
         for (uint32_t i = 0; i < 3u; i++) {
-            av_button_sized(ACCT_ACT_PRESENCE, (uint32_t)options[i], av_presence_label(options[i]), false,
+            av_button_sized(ACCT_ACT_PRESENCE, (uint32_t)options[i], account_presence_label(options[i]), false,
                             state->notify.chosen == options[i], true);
         }
     }
@@ -163,74 +192,6 @@ static void av_status_body(const AppState *state, Arena *frame) {
     }
     av_status_presence(state);
     av_status_snooze(state);
-}
-
-static void av_card_line(const char *label, const char *value, Arena *frame) {
-    if (value == NULL || value[0] == '\0') {
-        return;
-    }
-    av_text(ui_frame_format(frame, "%s: %s", label, value), FONT_ID_SMALL, THEME_TEXT);
-}
-
-static void av_card_local_time(const DirUser *user, Arena *frame) {
-    if (!user->has_extras || (user->extras.timezone[0] == '\0' && user->extras.utc_offset_min == 0)) {
-        return;
-    }
-    time_t shifted = time(NULL) + (time_t)user->extras.utc_offset_min * 60;
-    struct tm utc = {0};
-    if (gmtime_r(&shifted, &utc) == NULL) {
-        return;
-    }
-    const char *zone = user->extras.timezone[0] != '\0' ? user->extras.timezone : "UTC";
-    av_text(ui_frame_format(frame, "Local time: %02d:%02d (%s)", utc.tm_hour, utc.tm_min, zone), FONT_ID_SMALL,
-            THEME_TEXT_DIM);
-}
-
-static void av_card_header(const AppState *state, const DirUser *user, Arena *frame) {
-    CLAY({.layout = {.childGap = 12, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(72), CLAY_SIZING_FIXED(72)}}}) {
-            avatar_view(state, user, 72.0f, true, frame);
-        }
-        CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 3}}) {
-            rich_view_inline(state, str_from_cstr(dir_user_label(user)), FONT_ID_BOLD, THEME_TEXT, frame);
-            const char *pronouns = user->has_extras ? user->extras.pronouns : "";
-            av_text(ui_frame_format(frame, "@%s%s%s", user->name, pronouns[0] != '\0' ? "  ·  " : "", pronouns),
-                    FONT_ID_SMALL, THEME_TEXT_DIM);
-            CLAY({.layout = {.childGap = 5, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-                CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(8)}},
-                      .backgroundColor = account_presence_color(user->presence),
-                      .cornerRadius = CLAY_CORNER_RADIUS(4)}) {}
-                av_small(user->is_deactivated ? "Account deleted" : av_presence_label(user->presence), THEME_TEXT_DIM);
-            }
-        }
-    }
-}
-
-static void av_card_body(const AppState *state, Arena *frame) {
-    const DirUser *user = dir_find_user(&state->dir, state->notify.card_user_id);
-    if (user == NULL) {
-        av_small("This person is not known here any more.", THEME_TEXT_DIM);
-        return;
-    }
-    av_card_header(state, user, frame);
-    if (user->status[0] != '\0' || (user->has_extras && user->extras.status_emoji[0] != '\0')) {
-        const char *emoji = user->has_extras ? user->extras.status_emoji : "";
-        StrSlice line = (emoji[0] != '\0') ? ui_frame_format(frame, ":%s: %s", emoji, user->status)
-                                           : str_from_cstr(user->status);
-        rich_view_inline(state, line, FONT_ID_SMALL, THEME_TEXT, frame);
-    }
-    av_card_line("Title", user->has_extras ? user->extras.title : "", frame);
-    for (uint32_t i = 0; user->has_extras && i < state->workspace.profile_field_count; i++) {
-        av_card_line(state->workspace.profile_fields[i], user->extras.field_values[i], frame);
-    }
-    av_card_local_time(user, frame);
-    if (user->bio[0] != '\0') {
-        av_text(str_from_cstr(user->bio), FONT_ID_SMALL, THEME_TEXT);
-    }
-    if (!user->is_deactivated) {
-        av_button(ACCT_ACT_CARD_MESSAGE, 0, (user->id == state->self_user_id) ? "Open notes" : "Message", true,
-                  false);
-    }
 }
 
 static void av_link_sas(const AppState *state) {
@@ -321,7 +282,6 @@ static void av_channel_notify_body(const AppState *state, Arena *frame) {
 void account_modal_body(const AppState *state, Arena *frame) {
     switch (state->modal) {
     case MODAL_STATUS:         av_status_body(state, frame); break;
-    case MODAL_USER_CARD:      av_card_body(state, frame); break;
     case MODAL_DEVICE_LINK:    av_link_body(state, frame); break;
     case MODAL_CHANNEL_NOTIFY: av_channel_notify_body(state, frame); break;
     default:                   break;
@@ -331,7 +291,6 @@ void account_modal_body(const AppState *state, Arena *frame) {
 const char *account_modal_title(const AppState *state) {
     switch (state->modal) {
     case MODAL_STATUS:         return "Set a status";
-    case MODAL_USER_CARD:      return "Profile";
     case MODAL_DEVICE_LINK:    return state->sec.needs_link ? "Link this device" : "Link a device";
     case MODAL_CHANNEL_NOTIFY: return "Notifications";
     default:                   return "";
@@ -382,31 +341,46 @@ static void av_notify_toggles(const AppState *state) {
               state->prefs.notify_badge);
 }
 
-void account_settings_notifications(const AppState *state, Arena *frame) {
-    av_heading("Notifications");
-    av_small("Decided on this device after decryption: the server never learns who was mentioned.", THEME_TEXT_DIM);
-    av_notify_toggles(state);
-    av_toggle(ACCT_ACT_NOTIFY_TOGGLE, APP_NOTIFY_TOGGLE_QUIET, "Quiet hours every day", state->prefs.quiet_hours);
-    CLAY({.layout = {.childGap = 8, .sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
-        CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
+static void av_notify_quiet_hours(const AppState *state, Arena *frame) {
+    CLAY(av_group(8)) {
+        av_toggle(ACCT_ACT_NOTIFY_TOGGLE, APP_NOTIFY_TOGGLE_QUIET, "Quiet hours every day", state->prefs.quiet_hours);
+        CLAY({.layout = {.childGap = THEME_PAD_M, .sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
             av_field(state, NOTIFY_FIELD_QUIET_START, "From (HH:MM)", "22:00", frame);
-        }
-        CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
             av_field(state, NOTIFY_FIELD_QUIET_END, "To (HH:MM)", "08:00", frame);
         }
     }
-    av_field(state, NOTIFY_FIELD_KEYWORDS, "Keywords that notify you (comma-separated)", "release, on-call",
-             frame);
+}
+
+static void av_notify_away(const AppState *state, Arena *frame) {
     const char *idle = (state->prefs.idle_minutes == 0)
                            ? "Never set me away automatically"
                            : ui_frame_format(frame, "Set me away after %u minutes idle", state->prefs.idle_minutes).ptr;
-    av_button(ACCT_ACT_IDLE_CYCLE, 0, idle, false, false);
-    av_heading("User groups");
+    CLAY(av_group(6)) {
+        av_small("Away status", THEME_TEXT_DIM);
+        av_button(ACCT_ACT_IDLE_CYCLE, 0, idle, false, false);
+    }
+}
+
+static void av_user_groups(const AppState *state, Arena *frame) {
+    av_section_heading("User groups");
     av_small("Mention a group with @name to notify all its members.", THEME_TEXT_DIM);
     av_group_rows(state, frame);
     av_field(state, NOTIFY_FIELD_GROUP_NAME, "Group name", "e.g. design", frame);
     av_field(state, NOTIFY_FIELD_GROUP_MEMBERS, "Members (user names, comma-separated)", "ana, bo", frame);
     av_button(ACCT_ACT_GROUP_SAVE, 0, "Save group", false, false);
+}
+
+void account_settings_notifications(const AppState *state, Arena *frame) {
+    av_heading("Notifications");
+    av_small("Decided on this device after decryption: the server never learns who was mentioned.", THEME_TEXT_DIM);
+    CLAY(av_group(6)) {
+        av_notify_toggles(state);
+    }
+    av_notify_quiet_hours(state, frame);
+    av_field(state, NOTIFY_FIELD_KEYWORDS, "Keywords that notify you (comma-separated)", "release, on-call",
+             frame);
+    av_notify_away(state, frame);
+    av_user_groups(state, frame);
     if (state->modal_error[0] != '\0') {
         av_small(state->modal_error, THEME_STATUS_ERROR);
     }
@@ -443,7 +417,7 @@ static void av_totp_codes(const AppState *state, Arena *frame) {
 }
 
 static void av_security_totp(const AppState *state, Arena *frame) {
-    av_heading("Two-factor authentication");
+    av_section_heading("Two-factor authentication");
     bool is_on = (state->sec.account_flags & PROTO_ACCOUNT_TOTP_ENABLED) != 0;
     const QrCode *qr = NULL;
     if (state->sec.totp_setup == TOTP_SETUP_CODES) {
@@ -467,7 +441,7 @@ static void av_security_totp(const AppState *state, Arena *frame) {
 }
 
 static void av_security_keys(const AppState *state, Arena *frame) {
-    av_heading("Encryption keys");
+    av_section_heading("Encryption keys");
     bool has_backup = (state->sec.account_flags & PROTO_ACCOUNT_HAS_KEY_BACKUP) != 0;
     av_small("A recovery key restores your encrypted messages on a new device when no other device is at hand. "
              "The server stores only a sealed copy it cannot open.", THEME_TEXT_DIM);
@@ -497,7 +471,7 @@ void account_settings_security(const AppState *state, Arena *frame) {
     av_result(state);
     av_security_totp(state, frame);
     av_security_keys(state, frame);
-    av_heading("Delete account");
+    av_section_heading("Delete account");
     av_small("Deletes your account on this server: you are removed from every channel and signed out "
              "everywhere. Your name stays reserved. Type your password and your user name above.",
              THEME_TEXT_DIM);

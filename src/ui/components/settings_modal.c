@@ -12,9 +12,9 @@
 #include "ui/theme.h"
 #include "ui/view.h"
 
-#define SETTINGS_MODAL_WIDTH  640.0f
-#define SETTINGS_MODAL_HEIGHT 510.0f
-#define SETTINGS_NAV_WIDTH    148.0f
+#define SETTINGS_MODAL_WIDTH  768.0f
+#define SETTINGS_MODAL_HEIGHT 612.0f
+#define SETTINGS_NAV_WIDTH    178.0f
 
 static const char *const SETTINGS_TAB_LABELS[SETTINGS_TAB_COUNT] = {
     "Appearance",
@@ -311,20 +311,23 @@ static void settings_read_receipts_toggle(const AppState *state) {
                    .padding = {12, 12, 10, 10},
                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
                    .childGap = 3},
-        .backgroundColor = hovered ? THEME_ROW_HOVER : (is_on ? THEME_ROW_ACTIVE : THEME_INPUT_BG),
-        .cornerRadius = CLAY_CORNER_RADIUS(6),
-        .border = {.color = is_on ? THEME_FOCUS_BORDER : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+        .backgroundColor = hovered ? THEME_ROW_HOVER : THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(8),
     }) {
-        const char *label = is_on ? "[ON] Send & show read receipts (Seen by)"
-                                  : "[OFF] Send & show read receipts (Seen by)";
-        CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
-            .fontId = FONT_ID_SMALL_BOLD,
-            .fontSize = FONT_SIZE_SMALL,
-            .textColor = is_on ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
-        }));
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = 12,
+                         .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+            CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
+                CLAY_TEXT(CLAY_STRING("Send & show read receipts (Seen by)"), CLAY_TEXT_CONFIG({
+                    .fontId = FONT_ID_SMALL_BOLD,
+                    .fontSize = FONT_SIZE_SMALL,
+                    .textColor = THEME_TEXT,
+                }));
+            }
+            account_switch_pill(is_on);
+        }
         settings_small(str_from_cstr("When on, channel members can see how far you have read, and you see "
                                      "\"Seen by\" under your messages. Off: your read position stays private."),
-                       is_on ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT_DIM);
+                       THEME_TEXT_DIM);
     }
 }
 
@@ -494,11 +497,14 @@ static void settings_tab_profile(const AppState *state, Arena *frame) {
     }
 
     for (uint32_t i = 0; i < 3u; i++) {
-        settings_small(str_from_cstr(SETTINGS_PROFILE_FIELDS[i].label), THEME_TEXT_DIM);
         InputFieldIndex index = (InputFieldIndex)(INPUT_FIELD_MODAL + i);
-        input_bar_field(state, &state->modal_inputs[i],
-                        str_from_cstr(SETTINGS_PROFILE_FIELDS[i].placeholder),
-                        i == state->modal_focus, index, false, frame);
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                         .childGap = 6}}) {
+            settings_small(str_from_cstr(SETTINGS_PROFILE_FIELDS[i].label), THEME_TEXT_DIM);
+            input_bar_field(state, &state->modal_inputs[i],
+                            str_from_cstr(SETTINGS_PROFILE_FIELDS[i].placeholder),
+                            i == state->modal_focus, index, false, frame);
+        }
     }
     account_settings_profile_extras(state, frame);
 

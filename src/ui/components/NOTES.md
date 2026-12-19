@@ -3,11 +3,13 @@
 Extracted code comments for `src/ui/components/`, anchored by file and nearby symbol.
 
 ## `account_views.c`
+- `static void av_toggle(AccountAction action, uint32_t param, const char *label, bool is_on) {` — A label and a switch. Every string handed to CLAY_TEXT must outlive the layout (Clay keeps the pointer and draws later): this used to snprintf "[ON] label" into a stack buffer, and the Notifications tab showed garbage once that stack memory was reused. Labels are static strings now; formatted text goes through ui_frame_format (frame arena).
+- `static void av_field(const AppState *state, uint32_t slot, const char *label, const char *placeholder,` — Label and input in one column (6 pt apart), so the label stays with its field and the parent's larger gap separates fields evenly.
+- `static void av_section_heading(const char *text) {` — A heading that starts a new section inside a tab, with extra space above it.
 - `static void av_text(StrSlice text, uint16_t font, Clay_Color color) {` — Small building blocks
 - `static void av_button_sized(AccountAction action, uint32_t param, const char *label, bool is_...` — One button: CLAY_IDI(ACCOUNT_ACTION_ID, action/param). A growing button shares its row's width evenly with its siblings and centers its label, so a row of choices lines up as a grid instead of overflowing the dialog.
 - `static const char *const AV_CLEAR_LABELS[STATUS_CLEAR_COUNT] = {` — Status dialog
 - `const uint32_t per_row = 3u;` — Six choices do not fit one row of the fixed-width dialog: two rows of three.
-- `static void av_card_line(const char *label, const char *value, Arena *frame) {` — Profile card
 - `static void av_link_sas(const AppState *state) {` — Device linking
 - `static void av_channel_notify_body(const AppState *state, Arena *frame) {` — Channel notifications
 - `void account_modal_body(const AppState *state, Arena *frame) {` — Dialog dispatch
@@ -20,12 +22,14 @@ Extracted code comments for `src/ui/components/`, anchored by file and nearby sy
 - `#define ACCOUNT_ACTION_ID   "AcctAction"` — Part 15 screens: the status dialog, profile cards, device linking, a channel's notification settings, the Notifications and Security tabs, the Activity view, and the composer's @/# suggestions.
 - `#define ACCOUNT_ACTION_ID   "AcctAction"` — Every button is CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(...)).
 - `#define ACCOUNT_USER_ID     "AcctUser"` — CLAY_IDI(.., Directory user index): open their card.
-- `void account_modal_body(const AppState *state, Arena *frame);` — Body of MODAL_STATUS / MODAL_USER_CARD / MODAL_DEVICE_LINK / MODAL_CHANNEL_NOTIFY (inside modals.c's panel).
+- `void account_modal_body(const AppState *state, Arena *frame);` — Body of MODAL_STATUS / MODAL_DEVICE_LINK / MODAL_CHANNEL_NOTIFY (inside modals.c's panel).
 - `const char *account_modal_submit_label(const AppState *state);` — NULL: no Submit button.
 - `void account_settings_profile_extras(const AppState *state, Arena *frame);` — Settings tabs (inside settings_modal.c's scroll pane).
 - `void account_activity_view(const AppState *state, Arena *frame);` — The Activity view (replaces the chat pane while open).
 - `void account_sidebar_activity_row(const AppState *state, Arena *frame);` — The sidebar's "Activity" row with its unread badge.
 - `Clay_Color account_presence_color(ProtoPresence presence);` — A presence dot colour for a user (green, amber, red, grey).
+- `const char *account_presence_label(ProtoPresence presence);` — "Active", "Away", "Do not disturb", "Offline".
+- `void account_switch_pill(bool is_on);` — The on/off switch drawn at the end of a toggle row (track in the button colour when on, knob right). Replaces the old "[ON]"/"[OFF]" text prefixes.
 - `void account_header_notify_button(const AppState *state, const DirChannel *channel, Arena *fr...` — The header's notification-settings button for the open channel.
 - `void account_mention_popup(const AppState *state, Arena *frame);` — Floating @/# suggestions above the composer.
 
@@ -67,6 +71,7 @@ Extracted code comments for `src/ui/components/`, anchored by file and nearby sy
 ## `avatar.h`
 - `void avatar_view(const AppState *state, const DirUser *user, float size, bool is_large, Arena...` — A user's avatar as a circle of `size` points: their picture once loaded, else the first letter of their @name on a color derived from their id (stable, so people stay recognizable while pictures load). `user` may be NULL (unknown author). is_large picks the 256 px rendition.
 - `void *avatar_texture(const AppState *state, const DirUser *user, bool is_large);` — The picture to show for `user`, or NULL while it is not loaded.
+- `void avatar_hero_view(const AppState *state, const DirUser *user, float size, Arena *frame);` — The profile panel's portrait: a rounded square of the 256 px rendition, or the same initial-on-colour fallback as avatar_view in the title font (fonts are fixed sizes, so the letter does not scale with the square).
 
 ## `call_bar.c`
 - `static void call_action_icon(const char *id, UiIconKind icon, const char *label,` — Bare icon action with hover highlight & tooltip (AGENTS.md: icons over buttons). Danger tint is used for Hang Up / Leave / active Recording without a filled button.
@@ -323,6 +328,18 @@ Extracted code comments for `src/ui/components/`, anchored by file and nearby sy
 - `#define MODAL_FORWARD_TARGET_ID    "ModalForwardTarget"` — Part 14B: offset = dir channel index.
 - `void modals_layout(const AppState *state, Arena *frame);` — The open dialog (create channel, invite, new message, add emote, profile), floating above everything. Signing in is not a dialog: see welcome.h. Must be declared inside the full-window root element.
 
+## `profile_panel.c`
+- **File overview:** Someone's profile in the right side panel, laid out like Slack's: portrait, name, title, @name and pronouns, presence / status / local time / role, Message and ⋮, then Contact information, Recent DMs, About me and Encryption. Every clickable element is an ACCOUNT_ACTION_ID with its own action/param, so clicks reach app_profile_action through the usual account dispatch.
+- `static UiIconKind pp_field_icon(const char *label) {` — Custom fields are labels the hub admin chose (--profile-fields), so the icon is guessed from the label (ASCII, case-insensitive): mail, phone/mobile, team/department/manager, location/office/city, else info.
+- `static void pp_fields_section(const AppState *state, const DirUser *user, Arena *frame) {` — Titled "Contact information" when any field looks like a way to reach someone (mail, phone, site/url/link: also drawn in the link colour), "Details" otherwise. A row click copies its value; nothing is opened, so no mailto/tel handoff to the OS.
+- `static void pp_insert_recent(const AppState *state, uint32_t *out, uint32_t *count, uint32_t index) {` — Keeps the PROFILE_RECENT_MAX conversations with the newest last_message_id, newest first (insertion into a short fixed array; nothing allocated).
+- `static uint32_t pp_recent_dms(const AppState *state, const DirUser *user, uint32_t out[PROFILE_RECENT_MAX]) {` — The 1:1 DM with this person and every group DM they are in, archived ones left out. Hidden on your own profile, where every group DM would match.
+- `static void pp_key_status(const DirUser *user, const char **out_text, Clay_Color *out_color) {` — Wording follows the directory's TOFU pinning: a pin is "first seen", not verified. A changed key is shown in red and points to the conversation, where the header offers "Accept New Key".
+- `static void pp_fact_local_time(const DirUser *user, Arena *frame) {` — From the offset the person published, applied to this computer's clock; 24-hour like the rest of the app. Shown only when they set a zone or a non-zero offset.
+
+## `profile_panel.h`
+- `#define PROFILE_PANEL_ID      "ProfilePanel"` — The profile side panel (state->notify.is_profile_open). Escape closes it.
+
 ## `pins_panel.h`
 - `#define PINS_PANEL_ID        "PinsPanel"` — Part 14A: the Pinned Messages side panel for the active channel or DM, newest pin first, each with "Jump" and "Unpin".
 - `#define PINS_PANEL_JUMP_ID   "PinsPanelJump"` — CLAY_IDI(.., AppProductivity.pin_rows index)
@@ -340,9 +357,10 @@ Extracted code comments for `src/ui/components/`, anchored by file and nearby sy
 - `void ui_later_view_layout(const AppState *state, Arena *frame);` — Dedicated sidebar views ("Later" & "Scheduled").
 
 ## `settings_modal.c`
+- `#define SETTINGS_MODAL_WIDTH  768.0f` — Preferences dialog, 768 x 612 pt (nav 178).
 - `static void settings_syntax_preview(void) {` — Live preview of the active VS Code theme's `tokenColors` syntax palette.
 - `size_t count = ui_theme_preset_count();` — 2-column grid of built-in VS Code presets.
-- `static void settings_read_receipts_toggle(const AppState *state) {` — Part 14A: opt-in read receipts (off by default).
+- `static void settings_read_receipts_toggle(const AppState *state) {` — Part 14A: opt-in read receipts (off by default). Drawn with account_switch_pill like every other on/off row.
 - `CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},` — Font Zoom
 - `CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},` — Message Density
 - `bool rm = state->prefs.reduced_motion;` — Reduced Motion

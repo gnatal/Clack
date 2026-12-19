@@ -206,12 +206,17 @@ void app_account_on_action(AppState *state, AccountAction action, uint32_t param
     case ACCT_ACT_SNOOZE:
         app_status_action(state, action, param);
         break;
-    case ACCT_ACT_CARD_MESSAGE: {
-        uint64_t user_id = state->notify.card_user_id;
-        state->modal = MODAL_NONE;
-        app_open_dm(state, user_id);
+    case ACCT_ACT_CARD_MESSAGE:
+    case ACCT_ACT_PROFILE_CLOSE:
+    case ACCT_ACT_PROFILE_MENU:
+    case ACCT_ACT_PROFILE_COPY_NAME:
+    case ACCT_ACT_PROFILE_COPY_ID:
+    case ACCT_ACT_PROFILE_COPY_FIELD:
+    case ACCT_ACT_PROFILE_MENU_FIELD:
+    case ACCT_ACT_PROFILE_CHANNEL:
+    case ACCT_ACT_PROFILE_EDIT:
+        app_profile_action(state, action, param);
         break;
-    }
     case ACCT_ACT_CHANNEL_NOTIFY_OPEN:
     case ACCT_ACT_CHANNEL_LEVEL:
     case ACCT_ACT_CHANNEL_MUTE:

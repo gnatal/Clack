@@ -338,6 +338,9 @@ void app_prod_toggle_pins_panel(AppState *state) {
     if (state->prod.is_pins_open && state->thread.is_open) {
         app_thread_close(state);
     }
+    if (state->prod.is_pins_open) {
+        state->notify.is_profile_open = false;
+    }
     app_prod_request_pins(state);
     state->needs_redraw = true;
 }

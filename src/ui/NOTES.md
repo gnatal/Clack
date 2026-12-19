@@ -184,7 +184,6 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `MODAL_TRANSLATE_NOTICE,` — Part 14B: opt-in privacy notice & LibreTranslate
 - `MODAL_STATUS,` — config.
 - `MODAL_STATUS,` — Part 15: emoji status, text and when it clears.
-- `MODAL_USER_CARD,` — Part 15: someone's profile card.
 - `MODAL_DEVICE_LINK,` — Part 15: link this device / approve a new one (SAS).
 - `MODAL_CHANNEL_NOTIFY,` — Part 15: this channel's notification level and mute.
 - `MODAL_CHANNELS,` — Part 16: AppChannels.view says which (browser, details,
@@ -510,6 +509,9 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `ACCT_ACT_GROUP_EDIT,` — param = group index.
 - `ACCT_ACT_GROUP_DELETE,` — param = group index.
 - `ACCT_ACT_MENTION_PICK,` — param = suggestion index.
+- `ACCT_ACT_PROFILE_COPY_FIELD,` — param = custom field index (a contact row in the profile panel).
+- `ACCT_ACT_PROFILE_MENU_FIELD,` — The same copy from the profile panel's ⋮ menu. A separate action because a Clay id may be declared once per layout, and the row and the menu item are both on screen.
+- `ACCT_ACT_PROFILE_CHANNEL,` — param = Directory channel index (a Recent DMs row).
 - `ErrCode app_auth_start(AppState *state, NetCredentials *creds);` — Accounts (app_auth.c): sign-in, the keychain and the hub's identity. Connects with `creds` (wiped here) when given, else with the stored session token; without either, opens the welcome screen.
 - `void app_auth_open_welcome(AppState *state, const char *message);` — The welcome screen (no network), with `message` under the form.
 - `bool app_auth_on_server_error(AppState *state, ErrCode code);` — AUTH_FAILED / SESSION_EXPIRED / NAME_TAKEN; true when it was one.
@@ -1050,7 +1052,9 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `KeywordList keywords;` — Parsed from prefs.notify_keywords.
 - `OsNotify *os;` — Banners, badge, tray, sound. NULL headless.
 - `int64_t last_alert_ms;` — Monotonic: banners are rate limited.
-- `uint64_t card_user_id;` — MODAL_USER_CARD.
+- `uint64_t card_user_id;` — Whose profile the side panel shows.
+- `bool is_profile_open;` — The profile side panel is open. It takes the right pane before the thread and pins panels; opening either closes it, and opening it closes pins and takes keyboard focus off the thread composer (the thread stays open underneath and shows again on close).
+- `bool is_profile_menu_open;` — The profile panel's ⋮ menu. Any click except the ⋮ button closes it (app_handle_click), before the clicked action runs.
 - `uint64_t notify_channel_id;` — MODAL_CHANNEL_NOTIFY.
 - `StatusClearChoice status_clear;` — MODAL_STATUS.
 - `uint32_t mention_index;` — Highlighted @/# suggestion.
@@ -1071,7 +1075,8 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `uint32_t app_settings_field_count(const AppState *state);` — Fields of the Settings tab in view (app_input.c).
 - `void app_settings_notify_submit(AppState *state);` — Notifications tab "Save": keywords and quiet hours (app_notify.c).
 - `void app_status_open(AppState *state);` — MODAL_STATUS (app_profile.c): emoji status, text and when it clears.
-- `void app_user_card_open(AppState *state, uint64_t user_id);` — MODAL_USER_CARD for someone (app_profile.c).
+- `void app_user_card_open(AppState *state, uint64_t user_id);` — Opens someone's profile in the right side panel (app_profile.c). Closes an open dialog first, since the panel is not one.
+- `void app_profile_action(AppState *state, AccountAction action, uint32_t param);` — Profile panel buttons, menu items and rows. Copies go through SDL's clipboard and report by app_notice; the member ID copied is the local directory id.
 - `void app_prefs_toggle_notify(AppState *state, AppNotifyToggle which);` — Notification preferences (app_prefs.c), saved at once.
 - `bool app_prefs_set_quiet_hours(AppState *state, StrSlice start, StrSlice end);` — "HH:MM" each; false (nothing changed) when either does not parse.
 - `bool app_prefs_set_keywords(AppState *state, StrSlice csv);` — Comma-separated; false when a keyword is too long or there are too many.
@@ -1667,7 +1672,7 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `UI_HIT_ACCOUNT_ACTION,` — Part 15.
 - `UI_HIT_ACCOUNT_ACTION,` — index = account_action_index(AccountAction, param).
 - `UI_HIT_CHANNEL_ACTION,` — Part 16: index = channel_action_index(ChannelAction, param).
-- `UI_HIT_USER_CARD,` — index = Directory user index: their profile card.
+- `UI_HIT_USER_CARD,` — index = Directory user index: their profile side panel.
 - `UI_HIT_ADMIN_ACTION,` — Part 21.
 - `UI_HIT_ADMIN_ACTION,` — index = admin_action_index(AdminAction, param).
 - `UI_HIT_MSG_REPORT,` — index = feed row: report it to the admins.
@@ -2045,7 +2050,8 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `bool needs_frame;` — Some emoji waited for the raster budget.
 - `static void render_rounded_rect(SDL_Renderer *renderer, SDL_FRect r, float radius, Clay_Color...` — Filled rounded rectangle as a triangle fan around the centre. Uses one radius (the top-left one) for all corners, which is all this UI needs.
 - `const float cx[4] = {r.x + r.w - radius, r.x + r.w - radius, r.x + radius, r.x + radius};` — Corner centres in clockwise order starting top-right, with start angles.
-- `static void render_image(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {` — Attachment thumbnails and video pictures: imageData is an SDL_Texture the app owns (MediaTable or the player), sized to the element by layout.
+- `static void render_rounded_geometry(SDL_Renderer *renderer, SDL_Texture *texture, SDL_FRect r...` — The rounded-rectangle fan, optionally textured: each vertex's texture coordinate is its position inside `r`, so a texture maps onto the shape unstretched. NULL texture = a flat fill.
+- `static void render_image(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {` — Attachment thumbnails and video pictures: imageData is an SDL_Texture the app owns (MediaTable or the player), sized to the element by layout. A corner radius on the element (the profile portrait) clips the picture to a rounded rectangle; without one it is a plain blit, as before.
 - `static bool render_emote(RenderCtx *ctx, const EmoteTable *emotes, int32_t index, SDL_FRect d...` — Emoji, emotes and rich text
 - `static bool render_emote(RenderCtx *ctx, const EmoteTable *emotes, int32_t index, SDL_FRect d...` — Draws one frame of an emote strip into dst. False when it has no texture.
 - `ui_text_draw_px(ctx->text, FONT_ID_BODY, cluster, fallback_color, dst.x, dst.y);` — No emoji font (or atlas full): the text font's own glyph, if any.
@@ -2058,6 +2064,9 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `static void render_rich_selection(RenderCtx *ctx, const RichLayout *layout, StrSlice source,...` — Highlight rectangles behind the selected bytes [start, end) of `source`.
 - `render_rounded_rect(ctx->renderer, box, 4.0f * ctx->density, THEME_INPUT_BG);` — Loading.
 - `static void render_input_line(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {` — Draws text with a caret, scrolling horizontally (and vertically for multi-line) so the caret stays visible.
+- `static bool render_clip_within_parent(const RenderCtx *ctx, SDL_Rect *clip) {` — Every clip is the intersection with the enclosing one. The input line used to replace the clip with its own box, so a text field scrolled out of a settings tab still drew its text over the dialog; it now clips to its box *inside* the scroll area and draws nothing when they do not overlap.
+- `static bool render_is_clipped_out(const RenderCtx *ctx) {` — An empty intersection stays on the clip stack but is never passed to SDL: SDL_SetRenderClipRect with an empty rect turns clipping **off**, which drew the off-screen part of a clipped element over everything. While the top clip is empty, every command but scissor start/end is skipped (render_should_skip).
+- `shouldRender = true;` (third_party/clay.h, CLAY__ELEMENT_CONFIG_TYPE_CLIP) — Local patch to the vendored Clay: it culled the SCISSOR_START of a clip element lying outside the window but always emitted its SCISSOR_END, which then popped the enclosing scroll container's clip (theme cards scrolled above the Appearance tab drew over the dialog header). Clip starts are never culled now; an off-screen one becomes an empty clip above. Keep this when updating clay.h unless upstream balances the pair itself.
 - `static void render_thick_line(SDL_Renderer *renderer, SDL_FPoint a, SDL_FPoint b, float w, SD...` — Icons
 - `static void render_thick_line(SDL_Renderer *renderer, SDL_FPoint a, SDL_FPoint b, float w, SD...` — A line segment w pixels thick, as a quad.
 - `static void render_icon_play(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor color) {` — The triangle sits a little right of centre: its visual weight is on the left, so a centred one looks off.
@@ -2126,6 +2135,9 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `UI_ICON_BLUR,` — Soft-focus concentric portrait/blur rings.
 - `UI_ICON_CAPTIONS,` — Rounded caption box with subtitle bars.
 - `UI_ICON_SHIELD,` — Shield outline (Relay-Only IP privacy).
+- `UI_ICON_CLOCK,` — Clock face (profile panel: local time).
+- `UI_ICON_PERSON,` — One person (profile panel: role, Edit profile).
+- `UI_ICON_MAIL,` — Envelope (profile panel: email-like fields).
 - `const EmoteTable *emotes;` — Textures for emote runs and glyphs.
 - `const RichLayout *layout;` — NULL: draw `text` plainly (placeholder).
 - `float caret_x;` — Points from the line start.
@@ -2573,6 +2585,7 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `channel_bookmarks_bar_layout(state, frame);` — Part 16.
 - `account_activity_view(state, frame);` — Part 15.
 - `pins_panel_layout(state, frame);` — Part 14A.
+- `profile_panel_layout(state, frame);` — Someone's profile. First in the right pane, so it shows over an open thread without closing it.
 - `static void ui_panes(const AppState *state, Arena *frame) {` — Part 22: a right-to-left language mirrors the pane order (Clay lays out left to right only), so the channel list sits on the reading edge.
 - `activity_bar_layout(state, frame);` — Part 13: one tile per workspace.
 - `chat_feed_forget_layout();` — Signed out: the welcome screen alone. The chat panes are not built at all, so nothing of the local cache shows.

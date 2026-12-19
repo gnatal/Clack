@@ -116,7 +116,6 @@ static ModalText modals_text(const AppState *state, Arena *frame) {
         text.submit_label = str_from_cstr("Enable & Translate");
         break;
     case MODAL_STATUS:
-    case MODAL_USER_CARD:
     case MODAL_DEVICE_LINK:
     case MODAL_CHANNEL_NOTIFY: {
         text.title = str_from_cstr(account_modal_title(state));
@@ -550,7 +549,7 @@ static void modals_header(StrSlice title, Arena *frame) {
 }
 
 static bool modals_is_account(ModalKind kind) {
-    return kind == MODAL_STATUS || kind == MODAL_USER_CARD || kind == MODAL_DEVICE_LINK ||
+    return kind == MODAL_STATUS || kind == MODAL_DEVICE_LINK ||
            kind == MODAL_CHANNEL_NOTIFY;
 }
 

@@ -565,6 +565,7 @@ add_executable(clack
     src/ui/components/sidebar.c
     src/ui/components/thread_panel.c
     src/ui/components/pins_panel.c
+    src/ui/components/profile_panel.c
     src/ui/components/productivity_views.c
     src/ui/components/welcome.c
     src/ui/components/account_views.c

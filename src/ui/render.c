@@ -39,13 +39,14 @@ static void render_set_color(SDL_Renderer *renderer, Clay_Color c) {
     SDL_SetRenderDrawColorFloat(renderer, c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f);
 }
 
-static void render_rounded_rect(SDL_Renderer *renderer, SDL_FRect r, float radius, Clay_Color color) {
+static void render_rounded_geometry(SDL_Renderer *renderer, SDL_Texture *texture, SDL_FRect r, float radius,
+                                    Clay_Color color) {
     float max_radius = SDL_min(r.w, r.h) / 2.0f;
     radius = SDL_min(radius, max_radius);
     SDL_Vertex verts[ROUNDED_VERTS];
     int indices[ROUNDED_INDICES];
     SDL_FColor fc = render_fcolor(color);
-    verts[0] = (SDL_Vertex){.position = {r.x + r.w / 2.0f, r.y + r.h / 2.0f}, .color = fc};
+    verts[0] = (SDL_Vertex){.position = {r.x + r.w / 2.0f, r.y + r.h / 2.0f}, .color = fc, .tex_coord = {0.5f, 0.5f}};
 
     const float cx[4] = {r.x + r.w - radius, r.x + r.w - radius, r.x + radius, r.x + radius};
     const float cy[4] = {r.y + radius, r.y + r.h - radius, r.y + r.h - radius, r.y + radius};
@@ -57,6 +58,7 @@ static void render_rounded_rect(SDL_Renderer *renderer, SDL_FRect r, float radiu
             verts[v].position = (SDL_FPoint){cx[corner] + SDL_cosf(a) * radius,
                                              cy[corner] + SDL_sinf(a) * radius};
             verts[v].color = fc;
+            verts[v].tex_coord = (SDL_FPoint){(verts[v].position.x - r.x) / r.w, (verts[v].position.y - r.y) / r.h};
             v++;
         }
     }
@@ -66,7 +68,11 @@ static void render_rounded_rect(SDL_Renderer *renderer, SDL_FRect r, float radiu
         indices[i * 3 + 1] = 1 + i;
         indices[i * 3 + 2] = 1 + ((i + 1) % perimeter);
     }
-    SDL_RenderGeometry(renderer, NULL, verts, ROUNDED_VERTS, indices, ROUNDED_INDICES);
+    SDL_RenderGeometry(renderer, texture, verts, ROUNDED_VERTS, indices, ROUNDED_INDICES);
+}
+
+static void render_rounded_rect(SDL_Renderer *renderer, SDL_FRect r, float radius, Clay_Color color) {
+    render_rounded_geometry(renderer, NULL, r, radius, color);
 }
 
 static void render_rectangle(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
@@ -172,27 +178,53 @@ static void render_image(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     }
     glyph_atlas_flush(ctx->atlas);
     SDL_FRect r = render_to_px(ctx, cmd->boundingBox);
+    float radius = cmd->renderData.image.cornerRadius.topLeft * ctx->density;
+    if (radius > 0.5f && r.w > 0.0f && r.h > 0.0f) {
+        render_rounded_geometry(ctx->renderer, texture, r, radius, (Clay_Color){255, 255, 255, 255});
+        return;
+    }
     SDL_RenderTexture(ctx->renderer, texture, NULL, &r);
+}
+
+static bool render_clip_within_parent(const RenderCtx *ctx, SDL_Rect *clip) {
+    if (ctx->clip_depth <= 0) {
+        return true;
+    }
+    int parent = (ctx->clip_depth <= RENDER_CLIP_STACK_MAX) ? (ctx->clip_depth - 1) : (RENDER_CLIP_STACK_MAX - 1);
+    SDL_Rect merged = {0};
+    if (!SDL_GetRectIntersection(&ctx->clip_stack[parent], clip, &merged)) {
+        *clip = (SDL_Rect){0, 0, 0, 0};
+        return false;
+    }
+    *clip = merged;
+    return true;
 }
 
 static void render_scissor_start(RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     glyph_atlas_flush(ctx->atlas);
     SDL_FRect r = render_to_px(ctx, cmd->boundingBox);
     SDL_Rect clip = {(int)SDL_floorf(r.x), (int)SDL_floorf(r.y), (int)SDL_ceilf(r.w), (int)SDL_ceilf(r.h)};
-    if (ctx->clip_depth > 0) {
-        int parent = (ctx->clip_depth <= RENDER_CLIP_STACK_MAX) ? (ctx->clip_depth - 1) : (RENDER_CLIP_STACK_MAX - 1);
-        SDL_Rect merged = {0};
-        if (SDL_GetRectIntersection(&ctx->clip_stack[parent], &clip, &merged)) {
-            clip = merged;
-        } else {
-            clip = (SDL_Rect){0, 0, 0, 0};
-        }
-    }
+    render_clip_within_parent(ctx, &clip);
     if (ctx->clip_depth < RENDER_CLIP_STACK_MAX) {
         ctx->clip_stack[ctx->clip_depth] = clip;
     }
     ctx->clip_depth++;
-    SDL_SetRenderClipRect(ctx->renderer, &clip);
+    if (!SDL_RectEmpty(&clip)) {
+        SDL_SetRenderClipRect(ctx->renderer, &clip);
+    }
+}
+
+static bool render_is_clipped_out(const RenderCtx *ctx) {
+    if (ctx->clip_depth <= 0) {
+        return false;
+    }
+    int top = (ctx->clip_depth <= RENDER_CLIP_STACK_MAX) ? (ctx->clip_depth - 1) : (RENDER_CLIP_STACK_MAX - 1);
+    return SDL_RectEmpty(&ctx->clip_stack[top]);
+}
+
+static bool render_should_skip(const RenderCtx *ctx, Clay_RenderCommandType type) {
+    bool is_scissor = type == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START || type == CLAY_RENDER_COMMAND_TYPE_SCISSOR_END;
+    return !is_scissor && render_is_clipped_out(ctx);
 }
 
 static void render_scissor_end(RenderCtx *ctx) {
@@ -202,7 +234,9 @@ static void render_scissor_end(RenderCtx *ctx) {
     }
     if (ctx->clip_depth > 0) {
         int top = (ctx->clip_depth <= RENDER_CLIP_STACK_MAX) ? (ctx->clip_depth - 1) : (RENDER_CLIP_STACK_MAX - 1);
-        SDL_SetRenderClipRect(ctx->renderer, &ctx->clip_stack[top]);
+        if (!SDL_RectEmpty(&ctx->clip_stack[top])) {
+            SDL_SetRenderClipRect(ctx->renderer, &ctx->clip_stack[top]);
+        }
     } else {
         SDL_SetRenderClipRect(ctx->renderer, NULL);
     }
@@ -415,6 +449,9 @@ static void render_input_line(RenderCtx *ctx, SDL_FRect box, const UiCustom *cus
     bool had_clip = SDL_RenderClipEnabled(ctx->renderer);
     SDL_GetRenderClipRect(ctx->renderer, &previous_clip);
     SDL_Rect clip = {(int)box.x, (int)box.y, (int)SDL_ceilf(box.w), (int)SDL_ceilf(box.h)};
+    if (!render_clip_within_parent(ctx, &clip)) {
+        return;
+    }
     SDL_SetRenderClipRect(ctx->renderer, &clip);
 
     if (layout != NULL) {
@@ -954,6 +991,28 @@ static void render_icon_shield(SDL_Renderer *renderer, SDL_FRect r, Clay_Color c
     render_polyline(renderer, r, top_l, 2, false, t, color);
 }
 
+static void render_icon_clock(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
+    float t = SDL_max(1.3f, r.w * 0.08f);
+    float cx = r.x + r.w * 0.5f;
+    float cy = r.y + r.h * 0.5f;
+    render_circle_outline(renderer, cx, cy, r.w * 0.38f, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){cx, cy}, (SDL_FPoint){cx, r.y + r.h * 0.26f}, t, fc);
+    render_thick_line(renderer, (SDL_FPoint){cx, cy}, (SDL_FPoint){r.x + r.w * 0.68f, cy}, t, fc);
+}
+
+static void render_icon_person(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {
+    float t = SDL_max(1.3f, r.w * 0.08f);
+    render_person(renderer, r.x + r.w * 0.5f, r.y + r.h * 0.10f, r.w * 0.92f, t, fc);
+}
+
+static void render_icon_mail(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
+    float t = SDL_max(1.3f, r.w * 0.08f);
+    SDL_FRect envelope = {r.x + r.w * 0.12f, r.y + r.h * 0.24f, r.w * 0.76f, r.h * 0.52f};
+    render_rounded_border(renderer, envelope, r.w * 0.08f, t, color);
+    static const SDL_FPoint flap[3] = {{0.16f, 0.30f}, {0.50f, 0.56f}, {0.84f, 0.30f}};
+    render_polyline(renderer, r, flap, 3, false, t, color);
+}
+
 static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     glyph_atlas_flush(ctx->atlas);
     Clay_Color color = custom->data.icon.color;
@@ -1014,6 +1073,9 @@ static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     case UI_ICON_BLUR:          render_icon_blur(ctx->renderer, box, fc); break;
     case UI_ICON_CAPTIONS:      render_icon_captions(ctx->renderer, box, color, fc); break;
     case UI_ICON_SHIELD:        render_icon_shield(ctx->renderer, box, color); break;
+    case UI_ICON_CLOCK:         render_icon_clock(ctx->renderer, box, fc); break;
+    case UI_ICON_PERSON:        render_icon_person(ctx->renderer, box, fc); break;
+    case UI_ICON_MAIL:          render_icon_mail(ctx->renderer, box, color); break;
     }
 }
 
@@ -1058,6 +1120,9 @@ bool ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray com
     g_measure_text = text;
     for (int32_t i = 0; i < commands.length; i++) {
         const Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&commands, i);
+        if (render_should_skip(&ctx, cmd->commandType)) {
+            continue;
+        }
         switch (cmd->commandType) {
         case CLAY_RENDER_COMMAND_TYPE_RECTANGLE:     render_rectangle(&ctx, cmd); break;
         case CLAY_RENDER_COMMAND_TYPE_BORDER:        render_border(&ctx, cmd); break;

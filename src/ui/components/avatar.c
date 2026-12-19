@@ -52,3 +52,29 @@ void avatar_view(const AppState *state, const DirUser *user, float size, bool is
         }
     }
 }
+
+void avatar_hero_view(const AppState *state, const DirUser *user, float size, Arena *frame) {
+    void *texture = avatar_texture(state, user, true);
+    uint64_t id = (user != NULL) ? user->id : 0u;
+    Clay_ElementDeclaration box = {
+        .layout = {
+            .sizing = {CLAY_SIZING_FIXED(size), CLAY_SIZING_FIXED(size)},
+            .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER},
+        },
+        .cornerRadius = CLAY_CORNER_RADIUS(size * 0.06f),
+    };
+    if (texture != NULL) {
+        box.image.imageData = texture;
+    } else {
+        box.backgroundColor = AVATAR_COLORS[id % AVATAR_COLOR_COUNT];
+    }
+    CLAY(box) {
+        if (texture == NULL) {
+            CLAY_TEXT(clay_str(avatar_initial(user, frame)), CLAY_TEXT_CONFIG({
+                .fontId = FONT_ID_TITLE,
+                .fontSize = FONT_SIZE_TITLE,
+                .textColor = {255, 255, 255, 255},
+            }));
+        }
+    }
+}

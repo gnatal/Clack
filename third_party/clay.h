@@ -2811,6 +2811,9 @@ void Clay__CalculateFinalLayout(void) {
                             break;
                         }
                         case CLAY__ELEMENT_CONFIG_TYPE_CLIP: {
+                            // Clack patch: never cull a clip start. Its SCISSOR_END is always emitted, so culling
+                            // the start would pop the enclosing clip early (see src/ui/NOTES.md, render.c).
+                            shouldRender = true;
                             renderCommand.commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_START;
                             renderCommand.renderData = CLAY__INIT(Clay_RenderData) {
                                 .clip = {

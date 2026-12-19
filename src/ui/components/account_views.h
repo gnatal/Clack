@@ -18,6 +18,8 @@ void account_settings_security(const AppState *state, Arena *frame);
 void account_activity_view(const AppState *state, Arena *frame);
 void account_sidebar_activity_row(const AppState *state, Arena *frame);
 Clay_Color account_presence_color(ProtoPresence presence);
+const char *account_presence_label(ProtoPresence presence);
+void account_switch_pill(bool is_on);
 void account_header_notify_button(const AppState *state, const DirChannel *channel, Arena *frame);
 void account_mention_popup(const AppState *state, Arena *frame);
 

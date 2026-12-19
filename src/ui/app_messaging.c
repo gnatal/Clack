@@ -291,6 +291,7 @@ void app_thread_open(AppState *state, uint64_t channel_id, uint64_t root_id) {
 
     app_media_clear_staged(state, true);
     AppThread *th = &state->thread;
+    state->notify.is_profile_open = false;
     th->is_open = true;
     th->has_focus = true;
     th->channel_id = channel_id;

@@ -67,6 +67,9 @@ typedef enum {
     UI_ICON_BLUR,
     UI_ICON_CAPTIONS,
     UI_ICON_SHIELD,
+    UI_ICON_CLOCK,
+    UI_ICON_PERSON,
+    UI_ICON_MAIL,
 } UiIconKind;
 
 typedef struct {

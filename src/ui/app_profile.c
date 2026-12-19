@@ -518,8 +518,91 @@ void app_user_card_open(AppState *state, uint64_t user_id) {
     if (dir_find_user(&state->dir, user_id) == NULL || state->modal == MODAL_SIGN_IN) {
         return;
     }
+    if (state->modal != MODAL_NONE) {
+        app_modal_close(state);
+    }
     state->notify.card_user_id = user_id;
-    state->modal = MODAL_USER_CARD;
-    state->modal_error[0] = '\0';
+    state->notify.is_profile_open = true;
+    state->notify.is_profile_menu_open = false;
+    state->prod.is_pins_open = false;
+    state->thread.has_focus = false;
     state->needs_redraw = true;
+}
+
+void app_profile_close(AppState *state) {
+    state->notify.is_profile_open = false;
+    state->notify.is_profile_menu_open = false;
+    state->needs_redraw = true;
+}
+
+static void app_profile_clip(AppState *state, const char *text, const char *what) {
+    if (text == NULL || text[0] == '\0') {
+        return;
+    }
+    if (SDL_SetClipboardText(text)) {
+        app_notice(state, "Copied %s to the clipboard.", what);
+    } else {
+        app_notice(state, "Could not copy to the clipboard.");
+    }
+}
+
+static void app_profile_clip_field(AppState *state, const DirUser *user, uint32_t index) {
+    if (!user->has_extras || index >= state->workspace.profile_field_count || index >= PROFILE_MAX_CUSTOM_FIELDS) {
+        return;
+    }
+    app_profile_clip(state, user->extras.field_values[index], state->workspace.profile_fields[index]);
+}
+
+static void app_profile_open_channel(AppState *state, uint32_t index) {
+    if (index < state->dir.channel_count) {
+        app_switch_channel(state, state->dir.channels[index].id);
+    }
+}
+
+static void app_profile_user_action(AppState *state, const DirUser *user, AccountAction action, uint32_t param) {
+    char text[PROTO_MAX_NAME_BYTES + 32];
+    switch (action) {
+    case ACCT_ACT_CARD_MESSAGE:
+        app_open_dm(state, user->id);
+        break;
+    case ACCT_ACT_PROFILE_COPY_NAME:
+        snprintf(text, sizeof(text), "@%s", user->name);
+        app_profile_clip(state, text, "the display name");
+        break;
+    case ACCT_ACT_PROFILE_COPY_ID:
+        snprintf(text, sizeof(text), "%llu", (unsigned long long)user->id);
+        app_profile_clip(state, text, "the member ID");
+        break;
+    case ACCT_ACT_PROFILE_COPY_FIELD:
+    case ACCT_ACT_PROFILE_MENU_FIELD:
+        app_profile_clip_field(state, user, param);
+        break;
+    default:
+        break;
+    }
+}
+
+void app_profile_action(AppState *state, AccountAction action, uint32_t param) {
+    state->needs_redraw = true;
+    switch (action) {
+    case ACCT_ACT_PROFILE_CLOSE:
+        app_profile_close(state);
+        return;
+    case ACCT_ACT_PROFILE_MENU:
+        state->notify.is_profile_menu_open = !state->notify.is_profile_menu_open;
+        return;
+    case ACCT_ACT_PROFILE_CHANNEL:
+        app_profile_open_channel(state, param);
+        return;
+    case ACCT_ACT_PROFILE_EDIT:
+        state->settings_tab = SETTINGS_TAB_PROFILE;
+        app_modal_open(state, MODAL_PROFILE);
+        return;
+    default:
+        break;
+    }
+    const DirUser *user = dir_find_user(&state->dir, state->notify.card_user_id);
+    if (user != NULL) {
+        app_profile_user_action(state, user, action, param);
+    }
 }

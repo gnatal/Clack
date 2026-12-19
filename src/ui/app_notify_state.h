@@ -66,6 +66,8 @@ typedef struct {
   uint32_t last_badge;
   int64_t last_alert_ms;
   uint64_t card_user_id;
+  bool is_profile_open;
+  bool is_profile_menu_open;
   uint64_t notify_channel_id;
   StatusClearChoice status_clear;
   uint32_t mention_index;
@@ -123,6 +125,8 @@ void app_status_open(AppState *state);
 void app_status_submit(AppState *state);
 void app_status_clear(AppState *state);
 void app_user_card_open(AppState *state, uint64_t user_id);
+void app_profile_close(AppState *state);
+void app_profile_action(AppState *state, AccountAction action, uint32_t param);
 
 void app_prefs_toggle_notify(AppState *state, AppNotifyToggle which);
 bool app_prefs_set_quiet_hours(AppState *state, StrSlice start, StrSlice end);

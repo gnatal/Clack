@@ -33,7 +33,6 @@ uint32_t app_modal_field_count(const AppState *state) {
     case MODAL_CALL_DEVICES:
     case MODAL_MEMBERS:
     case MODAL_FORWARD:
-    case MODAL_USER_CARD:
     case MODAL_CHANNEL_NOTIFY:
     case MODAL_SHORTCUTS:
     case MODAL_NONE:      return 0;
@@ -495,7 +494,6 @@ static void app_modal_submit(AppState *state) {
     case MODAL_SEARCH:
     case MODAL_MEMBERS:
     case MODAL_STATUS:
-    case MODAL_USER_CARD:
     case MODAL_DEVICE_LINK:
     case MODAL_CHANNEL_NOTIFY:
     case MODAL_CHANNELS:
@@ -760,6 +758,8 @@ static void app_handle_key(AppState *state, const SDL_KeyboardEvent *key) {
             app_modal_close(state);
         } else if (state->editing_message_id != 0) {
             app_edit_cancel(state);
+        } else if (state->notify.is_profile_open) {
+            app_profile_close(state);
         } else if (state->thread.is_open && state->thread.has_focus) {
             app_thread_close(state);
         } else {
@@ -924,6 +924,11 @@ void app_handle_click(AppState *state, const UiHit *hit) {
     if (state->prod.b != NULL && state->prod.b->is_send_later_menu_open &&
         hit->kind != UI_HIT_SEND_LATER_MENU && hit->kind != UI_HIT_SEND_LATER_PRESET) {
         state->prod.b->is_send_later_menu_open = false;
+    }
+    bool is_profile_menu_hit = hit->kind == UI_HIT_ACCOUNT_ACTION && (hit->index >> 16) == ACCT_ACT_PROFILE_MENU;
+    if (state->notify.is_profile_menu_open && !is_profile_menu_hit) {
+        state->notify.is_profile_menu_open = false;
+        state->needs_redraw = true;
     }
     if (state->prod.b != NULL && state->prod.b->msg_menu_message_id != 0 && hit->kind != UI_HIT_MSG_MORE) {
         state->prod.b->msg_menu_message_id = 0;

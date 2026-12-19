@@ -19,6 +19,7 @@
 #include "ui/components/member_list.h"
 #include "ui/components/modals.h"
 #include "ui/components/pins_panel.h"
+#include "ui/components/profile_panel.h"
 #include "ui/components/productivity_views.h"
 #include "ui/components/settings_modal.h"
 #include "ui/components/sidebar.h"
@@ -142,7 +143,9 @@ static bool ui_active_is_dm(const AppState *state) {
 }
 
 static void ui_side_pane(const AppState *state, Arena *frame) {
-    if (state->thread.is_open) {
+    if (state->notify.is_profile_open) {
+        profile_panel_layout(state, frame);
+    } else if (state->thread.is_open) {
         thread_panel_layout(state, frame);
     } else if (state->prod.is_pins_open && !ui_is_alt_view(state)) {
         pins_panel_layout(state, frame);
