@@ -516,6 +516,16 @@ add_executable(clack
     src/ui/text.c
     src/ui/view.c
     src/ui/app_input.c
+    src/ui/app_keyboard.c
+    src/ui/app_shortcuts.c
+    src/ui/app_text_input.c
+    src/ui/app_composer.c
+    src/ui/app_modal.c
+    src/ui/app_modal_submit.c
+    src/ui/app_click.c
+    src/ui/app_click_nav.c
+    src/ui/app_click_chat.c
+    src/ui/app_click_tools.c
     src/ui/app_media.c
     src/ui/app_emoji.c
     src/ui/app_auth.c
@@ -531,6 +541,13 @@ add_executable(clack
     src/ui/app_messaging.c
     src/ui/app_productivity.c
     src/ui/app_productivity_b.c
+    src/ui/app_personal_sync.c
+    src/ui/app_later.c
+    src/ui/app_reminders.c
+    src/ui/app_scheduled.c
+    src/ui/app_forward.c
+    src/ui/app_snippets.c
+    src/ui/app_translate.c
     src/ui/app_workspace.c
     src/ui/app_account.c
     src/ui/app_channels.c
@@ -550,6 +567,11 @@ add_executable(clack
     src/ui/components/avatar.c
     src/ui/components/call_bar.c
     src/ui/components/chat_feed.c
+    src/ui/components/chat_feed_hit.c
+    src/ui/components/chat_feed_row.c
+    src/ui/components/chat_feed_media.c
+    src/ui/components/chat_feed_cards.c
+    src/ui/components/chat_feed_actions.c
     src/ui/components/emoji_picker.c
     src/ui/components/icon.c
     src/ui/components/media_controls.c
@@ -561,6 +583,13 @@ add_executable(clack
     src/ui/components/member_list.c
     src/ui/components/modals.c
     src/ui/components/settings_modal.c
+    src/ui/components/settings_widgets.c
+    src/ui/components/settings_appearance.c
+    src/ui/components/settings_display.c
+    src/ui/components/settings_profile.c
+    src/ui/components/settings_devices.c
+    src/ui/components/settings_account.c
+    src/ui/components/settings_about.c
     src/ui/components/side_panel.c
     src/ui/components/sidebar.c
     src/ui/components/thread_panel.c

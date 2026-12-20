@@ -139,7 +139,7 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 
 ## `app.h`
 - `#define APP_MAX_EVENTS_PER_DRAIN 2048u` — AppState is owned by the main thread. Other threads never touch it: the network and storage threads only exchange messages through queues, which app_drain_events() folds into this state once per loop iteration.
-- `#define APP_MAX_EVENTS_PER_DRAIN 2048u` — app.c / app_input.c are the wiring layer (CLAUDE.md §2): the only UI files allowed to talk to the transport and the store. Components only read AppState.
+- `#define APP_MAX_EVENTS_PER_DRAIN 2048u` — app.c / the app_*.c files are the wiring layer (CLAUDE.md §2): the only UI files allowed to talk to the transport and the store. Components only read AppState.
 - `#define APP_MAX_EVENTS_PER_DRAIN 2048u` — Bounds the work done per frame when a burst of events arrives; the rest is handled on the next iteration without waiting for input.
 - `char user_name[PROTO_MAX_NAME_BYTES + 1];` — The account and server. An empty user_name means none is chosen yet: the app opens on the welcome screen (sign in / create an account).
 - `bool has_explicit_server;` — --server was given.
@@ -233,7 +233,7 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `AppE2ee e2ee;` — E2EE identity & 1:1 DM encryption (Part 9, app_e2ee.c).
 - `AppGroup group;` — Group E2EE (Part 10, app_group.c) and local search (app_search.c).
 - `uint64_t jump_to_message_id;` — Ask the hub to re-send a page around this message once it is loaded.
-- `FeedSelection selection;` — Text selected in the feed (app_input.c).
+- `FeedSelection selection;` — Text selected in the feed (app_text_input.c).
 - `bool is_input_dragging;` — Mouse held after pressing in the focused field.
 - `UiPrefs prefs;` — Part 11: VS Code theme engine & Preferences.
 - `bool show_format_toolbar;` — Part 12: Threads, Edit/Delete, Formatting Toolbar, Drafts, Outbox, Unfurling.
@@ -274,7 +274,7 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `void app_input_press(AppState *state, size_t offset, uint32_t clicks,` — Mouse in the focused text field: a press at byte `offset` (1 click places the cursor, 2 select a word, 3 everything; Shift extends), then drags.
 - `InputEdit *app_focused_input(AppState *state);` — The text field the keyboard edits: the focused dialog field, else the composer. app_focus_field is its InputFieldIndex (input_bar.h).
 - `bool app_modal_field_is_secret(const AppState *state, uint32_t field);` — Dialog fields whose text is drawn masked (passwords).
-- `CLACK_PRINTF(2, 3)` — Shared by app.c and app_input.c.
+- `CLACK_PRINTF(2, 3)` — Shared by app.c and the input files.
 - `void app_jump_to_message(AppState *state, uint64_t channel_id,` — Opens a channel scrolled to one message (a search result, Part 10).
 - `void app_open_dm(AppState *state, uint64_t user_id);` — Shows the direct messages with a user, asking the hub to create them the first time (our own id opens notes to self).
 - `const char *app_status_label(const AppState *state);` — "Online", "Connecting to host:port...", ...
@@ -535,7 +535,7 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `void app_sec_link_confirm(AppState *state);` — Existing device: the codes match.
 - `void app_sec_identity_reset(AppState *state);` — Gives up on linking: publishes this device's own new identity (messages encrypted to the old one stay unreadable here).
 - `bool app_sec_totp_qr(const AppState *state, const QrCode **out_qr);` — The pending 2FA secret as a QR code (TOTP_SETUP_SCAN only).
-- `void app_account_on_action(AppState *state, AccountAction action,` — Runs a Part 15 button (app_input.c dispatches here).
+- `void app_account_on_action(AppState *state, AccountAction action,` — Runs a Part 15 button (app_click_nav.c dispatches here).
 
 ## `app_call.c`
 - **File overview:** Voice & video call controller (Part 6). Bridges hub signaling, the real-time CallEngine, hardware hot-plug events, and UI video textures.
@@ -664,6 +664,35 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `ErrCode app_docs_send(AppState *state, uint64_t doc_id, ProtoDocKind kind,` — Seals and sends one op for document doc_id (key rotation as needed).
 - `void app_docs_canvas_commit(AppState *state);` — Canvas editor: pushes the editor's text as ops / refreshes it from the doc.
 
+## `app_click.c`
+- **File overview:** Click routing. Hit kinds are grouped by area; each area has an `app_click_*` handler in app_click_nav.c, app_click_chat.c or app_click_tools.c.
+- `selection_clear(&state->selection);` — Clicking anything else deselects.
+- `app_emoji_close_picker(state);` — A click anywhere else dismisses it.
+- `if (state->prod.b != NULL && state->prod.b->msg_menu_message_id != 0 && hit->kind != UI_HIT_M...` — The "•••" message menu is one-shot: any click (including picking one of its items, which acts on hit->index, not on the menu) dismisses it.
+- `static bool app_click_route(AppState *state, const UiHit *hit) {` — Has no `default`, so -Wswitch fails the build when a new UiHitKind is not routed. An area handler returns false for a kind it does not know, which app_handle_click logs.
+
+## `app_click_chat.c`
+- **File overview:** Clicks on the composer, the emoji picker, messages, media and the thread panel.
+- `static void app_click_open_media(AppState *state, uint32_t row) {` — A click on a picture opens it full size; on a video or audio control it plays or pauses.
+
+## `app_click_nav.c`
+- **File overview:** Clicks on navigation, side panels, dialogs and Preferences.
+- `static void app_click_remove_member(AppState *state, uint32_t position) {` — The Members dialog lists the active channel's members in Directory order.
+- `state->requested_workspace = hit->index + 1u;` — main.c switches.
+- `if (hit->index < state->dir.user_count) {` — Part 15: a person opens their profile card ("Message" opens the DM).
+- `static void app_click_settings_tab(AppState *state, uint32_t index) {` — Tabs share the dialog's fields, which are cleared here: never carry text (or a password) from one tab into another.
+
+## `app_click_tools.c`
+- **File overview:** Clicks on calls, huddles, and the productivity panels (pins, Later, reminders, scheduled).
+
+## `app_composer.c`
+- **File overview:** Sends the composer: a new message, an edit, staged files, or an offline queue entry.
+- `app_notice(state, "This channel is archived: it is read-only.");` — The draft stays.
+- `app_notice(state, "Only this channel's managers can post here.");` — Part 21; the draft stays.
+- `app_prod_on_own_send(state);` — Part 14A: the next keystroke may announce typing again.
+- `ErrCode err = (channel->dm_peer_id != 0) ? app_e2ee_send_dm_text(state, channel, nonce, text)` — Optimistic local send (Part 7). Everything is end-to-end encrypted before it reaches the hub: direct messages pairwise (Part 9), #channels with Sender Keys (Part 10). The hub only ever stores ciphertext.
+- `static char display[PROTO_MAX_TEXT_BYTES];` — UI thread only.
+
 ## `app_docs.c`
 - **File overview:** Part 16: the open channel's end-to-end encrypted documents (canvases, lists, the bookmarks bar) on the client.
 - **File overview:** The hub keeps one ordered log per channel (DOC_OP seq 1, 2, 3, ...). We process it strictly in order: a gap means we missed something, so we DOC_SYNC from the last op we processed. Every op is opened with the channel's document keyring (doc_keys.c); key shares addressed to us add keys, and ops we cannot open yet wait in a small pending queue that is retried, in log order, whenever a key arrives.
@@ -780,6 +809,11 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `static StrSlice app_emoji_item_text(const AppState *state, bool is_custom, uint32_t index, ch...` — The text an item puts in the composer: the emoji itself, or ":name:" for a custom emote. Followed by a space so typing can go on.
 - `InputEdit *edit = app_emoji_active_composer(state);` — Replaces the ":partial" typed so far in whichever composer has focus.
 
+## `app_forward.c`
+- **File overview:** Part 14B: quote and forward.
+- `void app_prod_quote_message(AppState *state, uint32_t row) {` — Quote & Forward
+- `b->forward_pending_target_channel_id = target->id;` — Re-read the cached plaintext attachment off-thread and re-encrypt for target channel.
+
 ## `app_group.c`
 - **File overview:** Group channel End-to-End Encryption with Sender Keys (Part 10).
 - **File overview:** Protocol and state machine: documentation/sender_keys.md. In short: Sending in a #channel uses OUR chain for it. Before each message: - no chain yet (new launch, or after a member left): generate a new epoch; - any member that left since this epoch was distributed: rotate; - any current member that does not hold the epoch yet: seal the chain to them pairwise (PACKET_SEND_SENDER_KEY). The hub delivers stored keys before history and relays them in order with messages on one TCP stream, so a key always precedes its messages. We keep a receiver copy of our own chain: the hub echoes our messages back, and they are decrypted (and stored) like anyone else's. MEMBER_LEFT: our chain in that channel is wiped at once (the leaver holds it) and the leaver's receiver chains are dropped. Receiver chains persist in the encrypted local database; skipped (out-of-order) message keys live in memory only, 64 per chain, 24 h. Peers whose identity key changed (TOFU warning) get nothing and are not trusted for signatures until the person accepts the new key.
@@ -814,70 +848,18 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `for (uint8_t i = 0; i < prev_count; i++) {` — Remove departed peers and rotate Group Media Key on membership change.
 
 ## `app_input.c`
-- **File overview:** Keyboard, clipboard and click handling. Part of the wiring layer: turns user actions into NetCommands and AppState changes.
-- `uint32_t app_modal_field_count(const AppState *state) {` — Dialog fields and focus
-- `case MODAL_STATUS:    return 2;` — Emoji, text.
-- `case MODAL_DEVICE_LINK:` — A recovery key, only while this device still needs its keys.
-- `case MODAL_SIGN_IN:   return app_auth_field_count(state);` — The welcome screen's form.
-- `case MODAL_CHANNELS:  return app_channels_field_count(state);` — Part 16: per view.
-- `case MODAL_REPORT:    return app_admin_field_count(state);` — Part 21: per tab.
-- `case AUTH_FIELD_TOTP_CODE:    return false;` — One-time: seeing what was typed helps.
-- `if (state->modal != MODAL_NONE) {` — INPUT_FIELD_COMPOSER = 0, INPUT_FIELD_THREAD = 1, dialog field i = INPUT_FIELD_MODAL + i.
-- `static void app_modal_clear_fields(AppState *state) {` — Passwords typed into the sign-in dialog never outlive it.
-- `return;` — Nothing else works until the account is signed in.
-- `app_profile_open(state);` — Only this tab shows our profile in the fields.
-- `void app_modal_close(AppState *state) {` — Closing the emote dialog abandons an add in progress: a pending check is dropped, and an upload already sent may still complete (and be announced). The sign-in dialog cannot be dismissed: without it the app has no account.
-- `if (state->is_added_workspace && !state->has_account) {` — A workspace added with "+" that never signed in can be dropped (main.c closes it); the first one cannot: the app needs an account.
-- `app_channels_on_modal_close(state);` — Saves a canvas being edited.
-- `static void app_modal_cycle_focus(AppState *state, bool is_backwards) {` — Tab / Shift+Tab move between a dialog's fields.
-- `app_notice(state, "This channel is archived: it is read-only.");` — The draft stays.
-- `app_notice(state, "Only this channel's managers can post here.");` — Part 21; the draft stays.
-- `app_prod_on_own_send(state);` — Part 14A: the next keystroke may announce typing again.
-- `ErrCode err = (channel->dm_peer_id != 0) ? app_e2ee_send_dm_text(state, channel, nonce, text)` — Optimistic local send (Part 7). Everything is end-to-end encrypted before it reaches the hub: direct messages pairwise (Part 9), #channels with Sender Keys (Part 10). The hub only ever stores ciphertext.
-- `static char display[PROTO_MAX_TEXT_BYTES];` — UI thread only.
-- `static size_t app_normalize_name(StrSlice in, bool is_channel, char *out, size_t cap) {` — Typed names are normalised before validation: "#My Team" -> "my-team", "@Alice" -> "Alice". The result is written into out (cap > 32 bytes).
-- `memcpy(state->pending_channel, name.ptr, name.len);` — Switch to it as soon as the hub announces it.
-- `const DirUser *user = NULL;` — Every user on the hub is in the directory (bootstrap sends them all).
-- `static void app_search_open_selected(AppState *state, uint32_t hit) {` — Enter on a search result opens it where it was said.
-- `char name[PROTO_MAX_NAME_BYTES + 2];` — One spare byte detects "too long".
-- `app_emoji_submit_emote_name(state, input_edit_trimmed(&state->modal_inputs[0]));` — Emote names are case-sensitive shortcodes: validated as typed.
-- `app_admin_submit(state);` — Part 21.
-- `InputEdit *input = app_focused_input(state);` — input_edit_insert validates UTF-8 and preserves newlines in multi-line composers.
-- `static bool app_copy_feed_selection(AppState *state) {` — Text selected in the feed (read only, so cut just copies it). A press in the input field clears it, so at most one of the two selections is live.
-- `RichStyle style = rich_view_style(state, true);` — How message bodies are drawn.
-- `return;` — A masked password is never put on the clipboard.
-- `return;` — Nothing selected: nothing to copy.
-- `memcpy(text, &input->text[start], end - start);` — end <= len <= INPUT_EDIT_MAX_BYTES.
-- `return;` — Never cut what was not copied.
-- `static void app_step_channel(AppState *state, int32_t step) {` — Alt+Up / Alt+Down: previous / next channel in sidebar order.
-- `case SDLK_F: app_modal_open(state, MODAL_SEARCH); return true;` — Part 10: local search.
-- `static bool app_handle_shift_key(InputEdit *input, SDL_Keycode key, bool *needs_redraw) {` — Shift + a cursor key extends the field's selection.
-- `static void app_viewer_handle_key(AppState *state, SDL_Keycode key) {` — While the media viewer is open it takes the keyboard: Esc closes it, Space plays or pauses, F toggles full screen, arrows seek a video.
-- `bool is_primary_mod = (key->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;` — Cmd on macOS, Ctrl elsewhere.
-- `app_prod_cycle_unread(state, key->key == SDLK_DOWN);` — Part 14A: unread channels only.
-- `return;` — Part 15: the @/# suggestions took it.
-- `return;` — The autocomplete popup took it.
-- `bool is_modal_newline = is_enter && state->modal == MODAL_CHANNELS && input->multiline;` — Part 16: a multi-line dialog field (canvas, description) takes Enter as a newline; its buttons save.
-- `break;` — Its keys (Space, F) are commands, not typing.
+- **File overview:** SDL event dispatch. Entry point of the input layer, which is split by job: app_keyboard.c (keys), app_shortcuts.c (Ctrl/Cmd), app_text_input.c (text fields, clipboard, selection), app_composer.c (sending), app_modal.c and app_modal_submit.c (dialogs), app_click*.c (clicks). All of them are part of the wiring layer and turn user actions into NetCommands and AppState changes.
 - `app_media_attach_path(state, event->drop.data);` — The path the user dropped is only ever read; the upload is named by its digest, and its display name is sanitised by the worker.
 - `app_presence_note_input(state);` — Part 15: back from away.
 - `app_search_on_query_changed(state);` — Search as you type; unchanged text is a no-op.
-- `static void app_click_media(AppState *state, uint32_t row) {` — A click on a picture opens it full size; on a video or audio control it plays or pauses.
-- `static void app_click_remove_member(AppState *state, uint32_t position) {` — The Members dialog lists the active channel's members in Directory order.
-- `selection_clear(&state->selection);` — Clicking anything else deselects.
-- `app_emoji_close_picker(state);` — A click anywhere else dismisses it.
-- `if (state->prod.b != NULL && state->prod.b->msg_menu_message_id != 0 && hit->kind != UI_HIT_M...` — The "•••" message menu is one-shot: any click (including picking one of its items, which acts on hit->index, not on the menu) dismisses it.
-- `state->requested_workspace = hit->index + 1u;` — main.c switches.
-- `if (hit->index < state->dir.user_count) {` — Part 15: a person opens their profile card ("Message" opens the DM).
-- `app_modal_clear_fields(state);` — Tabs share the dialog's fields: never carry text (or a password) from one tab into another.
-- `void app_select_begin(AppState *state, uint64_t message_id, uint32_t offset, uint32_t clicks) {` — Feed text selection
-- `input_edit_select_range(input, input->cursor, input->cursor);` — One selection at a time.
-- `selection_clear(&state->selection);` — A plain click selects nothing.
-- `void app_input_press(AppState *state, size_t offset, uint32_t clicks, bool is_shift) {` — Input field selection (mouse)
-- `selection_clear(&state->selection);` — One selection at a time.
+- `if (!state->viewer.is_open) {` — The viewer's keys (Space, F) are commands, not typing.
+
+## `app_input_internal.h`
+- **File overview:** Declarations shared only by the input files (see app_input.c).
+- `bool app_click_nav(AppState *state, const UiHit *hit);` — Every `app_click_*` handler returns false when the hit kind is not one of its own.
 
 ## `app_internal.h`
-- **File overview:** Declarations shared only by the wiring layer (app.c, app_input.c, app_media.c, app_emoji.c). Components never include this header, which is what keeps the database headers out of them (CLAUDE.md §2).
+- **File overview:** Declarations shared only by the wiring layer (app.c and the app_*.c files). Components never include this header, which is what keeps the database headers out of them (CLAUDE.md §2).
 - `void app_emoji_apply_reactions(AppState *state, const StorePage *page);` — Reactions carried by a message page or a reactions-only refresh.
 - `StrSlice app_display_text(StrSlice text, char *buf, size_t cap);` — Text as it is shown: bidi controls removed, combining marks capped.
 - `ErrCode app_e2ee_init(AppState *state, const DbSession *session);` — Part 9: initialize/unlock device E2EE identity from OS keychain or DB backup.
@@ -891,6 +873,21 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `void app_notify_on_stored_prefs(const DbChannelPrefs *prefs, void *userdata);` — Part 15 (app_notify.c): DB visitors at startup.
 - `bool app_group_parse_members(const AppState *state, StrSlice csv, uint64_t *out, size_t cap,...` — Part 15 (app_account.c): "ana, bo, @cy" -> ascending, de-duplicated ids of known users; on an unknown name, false and the name in `bad`.
 - `ErrCode app_prod_b_init(AppState *state);` — Part 14B (app_productivity_b.c).
+
+## `app_keyboard.c`
+- **File overview:** Key presses. app_handle_key offers a key to each layer in turn: media viewer, shortcuts, Alt+arrows, popups, dialog Tab, newline, Shift selection, then plain editing.
+- `static void app_step_channel(AppState *state, int32_t step) {` — Alt+Up / Alt+Down: previous / next channel in sidebar order.
+- `static bool app_handle_shift_key(InputEdit *input, SDL_Keycode key, bool *needs_redraw) {` — Shift + a cursor key extends the field's selection.
+- `static void app_viewer_handle_key(AppState *state, SDL_Keycode key) {` — While the media viewer is open it takes the keyboard: Esc closes it, Space plays or pauses, F toggles full screen, arrows seek a video.
+- `bool is_primary_mod = (key->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;` — Cmd on macOS, Ctrl elsewhere.
+- `app_prod_cycle_unread(state, key->key == SDLK_DOWN);` — Part 14A: unread channels only.
+- `return;` — Part 15: the @/# suggestions took it.
+- `return;` — The autocomplete popup took it.
+- `bool is_dialog_text = state->modal == MODAL_CHANNELS;` — Part 16: a multi-line dialog field (canvas, description) takes Enter as a newline; its buttons save.
+
+## `app_later.c`
+- **File overview:** Part 14B: saved items ("Later").
+- `void app_prod_save_later(AppState *state, uint32_t row) {` — Later (Saved Items / Bookmarks)
 
 ## `app_media.c`
 - **File overview:** Attachments (Part 3), on the wiring layer: connects the media worker pool, the transport's blob transfers, file dialogs and the player to AppState.
@@ -1024,6 +1021,32 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `void app_prefs_save(const AppState *state);` — Part 22.
 - `void app_thread_open(AppState *state, uint64_t channel_id, uint64_t root_id);` — Part 12: Threads, Edit/Delete, Drafts, Offline Outbox, Links & Unfurling.
 
+## `app_modal.c`
+- **File overview:** Dialog lifecycle: field counts, opening, closing and focus.
+- `uint32_t app_modal_field_count(const AppState *state) {` — Dialog fields and focus
+- `case MODAL_STATUS:    return 2;` — Emoji, text.
+- `case MODAL_DEVICE_LINK:` — A recovery key, only while this device still needs its keys.
+- `case MODAL_SIGN_IN:   return app_auth_field_count(state);` — The welcome screen's form.
+- `case MODAL_CHANNELS:  return app_channels_field_count(state);` — Part 16: per view.
+- `case MODAL_REPORT:    return app_admin_field_count(state);` — Part 21: per tab.
+- `case AUTH_FIELD_TOTP_CODE:    return false;` — One-time: seeing what was typed helps.
+- `void app_modal_clear_fields(AppState *state) {` — Passwords typed into the sign-in dialog never outlive it.
+- `return;` — Nothing else works until the account is signed in.
+- `app_profile_open(state);` — Only this tab shows our profile in the fields.
+- `void app_modal_close(AppState *state) {` — Closing the emote dialog abandons an add in progress: a pending check is dropped, and an upload already sent may still complete (and be announced). The sign-in dialog cannot be dismissed: without it the app has no account.
+- `if (state->is_added_workspace && !state->has_account) {` — A workspace added with "+" that never signed in can be dropped (main.c closes it); the first one cannot: the app needs an account.
+- `app_channels_on_modal_close(state);` — Saves a canvas being edited.
+- `void app_modal_cycle_focus(AppState *state, bool is_backwards) {` — Tab / Shift+Tab move between a dialog's fields.
+
+## `app_modal_submit.c`
+- **File overview:** What Enter or the confirm button of each dialog does.
+- `static size_t app_normalize_name(StrSlice in, bool is_channel, char *out, size_t cap) {` — Typed names are normalised before validation: "#My Team" -> "my-team", "@Alice" -> "Alice". The result is written into out (cap > 32 bytes).
+- `memcpy(state->pending_channel, name.ptr, name.len);` — Switch to it as soon as the hub announces it.
+- `const DirUser *user = NULL;` — Every user on the hub is in the directory (bootstrap sends them all).
+- `void app_search_open_selected(AppState *state, uint32_t hit) {` — Enter on a search result opens it where it was said.
+- `app_emoji_submit_emote_name(state, input_edit_trimmed(&state->modal_inputs[0]));` — Emote names are case-sensitive shortcodes: validated as typed.
+- `char buf[PROTO_MAX_NAME_BYTES + 2];` — One spare byte detects "too long".
+
 ## `app_notify.c`
 - **File overview:** Part 15: who hears about a new message, and how. Decided here, after decryption, so the hub never learns who was mentioned or what anyone muted (ui/notify_rules.h holds the pure rules, unit tested). Also the Activity feed (mentions and keyword alerts) and the Dock badge count.
 - `#define APP_NOTIFY_FRESH_MS (2 * 60 * 1000)` — Older messages are history being synced.
@@ -1072,7 +1095,7 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `ProtoPresence app_presence_effective(const AppState *state);` — What others see: AWAY while idle unless DND was chosen.
 - `bool app_group_save(AppState *state, uint64_t group_id, StrSlice name,` — Creates (group_id 0) or replaces a group from "ana, bo"; false with a reason in `error` when a member is unknown or the name is invalid.
 - `void app_notify_reload_keywords(AppState *state);` — Part 15: notifications and the Activity feed (app_notify.c).
-- `uint32_t app_settings_field_count(const AppState *state);` — Fields of the Settings tab in view (app_input.c).
+- `uint32_t app_settings_field_count(const AppState *state);` — Fields of the Settings tab in view (app_modal.c).
 - `void app_settings_notify_submit(AppState *state);` — Notifications tab "Save": keywords and quiet hours (app_notify.c).
 - `void app_status_open(AppState *state);` — MODAL_STATUS (app_profile.c): emoji status, text and when it clears.
 - `void app_user_card_open(AppState *state, uint64_t user_id);` — Opens someone's profile in the right side panel (app_profile.c). Closes an open dialog first, since the panel is not one.
@@ -1099,6 +1122,10 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `void app_popout_current(AppState *state) {` — Multi-Window Pop-Out Conversations
 - `void app_files_browser_open(AppState *state, int8_t kind_filter) {` — Files Browser
 - `bool app_media_paste_clipboard(AppState *state) {` — Clipboard Image Paste (SDL_GetClipboardData)
+
+## `app_personal_sync.c`
+- **File overview:** Part 14B: end-to-end encrypted sync of Later and Reminders between the devices of one account.
+- `void app_prod_b_persist_bookmark(AppState *state, const BookmarkItem *item) {` — Personal Encrypted Sync (Later + Reminders)
 
 ## `app_polish.c`
 - **File overview:** Part 22: the app side of the signed auto-updater and of UI languages.
@@ -1167,20 +1194,14 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `if (dir_find_channel(&state->dir, link->channel_id) == NULL) {` — Local only: the link selects a channel we already belong to. It never joins, connects or sends a message.
 
 ## `app_productivity_b.c`
-- **File overview:** Part 14B controller: Saved Items ("Later"), Reminders, Scheduled Messages, Quote/Forward, Code/Text Snippets, and Opt-In Message Translation.
+- **File overview:** Part 14B controller core: lifecycle, event and media-result dispatch, and helpers shared by app_personal_sync.c, app_later.c, app_reminders.c, app_scheduled.c, app_forward.c, app_snippets.c and app_translate.c.
 - `ErrCode app_prod_b_init(AppState *state) {` — Lifecycle & DB restore
-- `static void app_prod_b_persist_bookmark(AppState *state, const BookmarkItem *item) {` — Personal Encrypted Sync (Later + Reminders)
-- `void app_prod_save_later(AppState *state, uint32_t row) {` — Later (Saved Items / Bookmarks)
-- `static void app_prod_b_add_reminder(AppState *state, uint64_t channel_id, uint64_t message_id,` — Reminders (/remind, presets, low-power timer, due banner)
-- `delta = 60000ll;` — Re-evaluate minute boundary smoothly without busy-waiting.
-- `void app_prod_toggle_send_later_menu(AppState *state) {` — Scheduled Messages ("Send Later")
-- `void app_prod_quote_message(AppState *state, uint32_t row) {` — Quote & Forward
-- `b->forward_pending_target_channel_id = target->id;` — Re-read the cached plaintext attachment off-thread and re-encrypt for target channel.
-- `void app_prod_open_snippet_modal(AppState *state) {` — Snippets (Create, Upload, Cached Load, Syntax Card, Copy)
-- `if (b->forward_pending_target_channel_id != 0 && b->forward_has_att &&` — Check pending forwarded attachment re-encryption first.
-- `AppSnippetCacheEntry *e = app_prod_b_find_snippet_slot(b, result->sha256, false);` — Check snippet text load.
-- `static AppTranslationEntry *app_prod_b_find_translation(AppProdB *b, uint64_t message_id, boo...` — Opt-in Message Translation
-- `res.text = NULL;` — Ownership moved into cache entry.
+- `return app_prod_b_forward_on_read(state, result) || app_prod_b_snippet_on_read(state, result);` — A pending forward is checked before the snippet cache.
+
+## `app_productivity_internal.h`
+- **File overview:** Declarations shared only by the Part 14B files (see app_productivity_b.c).
+- `#define APP_FORWARD_STAGE_TOKEN 0xFFFFFFFFu` — Marks a prepared upload as a forwarded attachment rather than a staged file or snippet.
+- `bool app_prod_b_forward_on_read(AppState *state, const MediaResult *result);` — The `*_on_read` functions return false when the result is not theirs.
 
 ## `app_productivity_state.h`
 - **File overview:** Part 14 productivity state: pins, unreads, typing, read receipts, Later bookmarks, reminders, scheduled messages, forwarding, snippets, and opt-in translation, owned by AppState on the main thread.
@@ -1205,7 +1226,7 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `void app_prod_cycle_unread(AppState *state, bool is_forward);` — Alt+Shift+Up/Down: the next / previous channel with unread messages.
 - `bool app_open_permalink(AppState *state, const Permalink *link);` — Opens a clack:// permalink if it names this workspace's pinned hub and a channel we already know. True when it was handled (opened or refused with a notice); false when the hub is not this workspace's.
 - `bool app_permalink_is_ours(const AppState *state, const Permalink *link);` — True when this workspace's pinned hub is the one the permalink names.
-- `void app_prod_save_later(AppState *state, uint32_t row);` — Part 14B (app_productivity_b.c): Later, Reminders, Scheduled, Forward/Quote, Snippets, and Opt-in Message Translation.
+- `void app_prod_save_later(AppState *state, uint32_t row);` — Part 14B (app_productivity_b.c and the files it lists): Later, Reminders, Scheduled, Forward/Quote, Snippets, and Opt-in Message Translation.
 
 ## `app_profile.c`
 - **File overview:** Profiles (Part 5), on the wiring layer: profile announcements, avatar pictures and the profile settings dialog.
@@ -1241,6 +1262,15 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `local.tm_mday += (7 - local.tm_wday) % 7;` — Through Sunday night.
 - `if (emoji.len >= 2 && emoji.ptr[0] == ':' && emoji.ptr[emoji.len - 1] == ':') {` — ":palm_tree:" and "palm_tree" mean the same shortcode.
 
+## `app_reminders.c`
+- **File overview:** Part 14B: reminders.
+- `static void app_prod_b_add_reminder(AppState *state, uint64_t channel_id, uint64_t message_id,` — Reminders (/remind, presets, low-power timer, due banner)
+- `delta = 60000ll;` — Re-evaluate minute boundary smoothly without busy-waiting.
+
+## `app_scheduled.c`
+- **File overview:** Part 14B: scheduled messages.
+- `void app_prod_toggle_send_later_menu(AppState *state) {` — Scheduled Messages ("Send Later")
+
 ## `app_search.c`
 - **File overview:** Local full-text & structured Power Search, Ctrl/Cmd+F (Part 10 + Part 18).
 - **File overview:** Queries go to the store thread, which runs them against the FTS5 index inside the encrypted local database: the hub never sees what is searched (it could not anyway: it only holds ciphertext). Each keystroke sends a new request; answers to older ones are dropped by request id.
@@ -1267,12 +1297,41 @@ Extracted code comments for `src/ui/`, anchored by file and nearby symbol.
 - `void app_sec_on_self_identity(AppState *state, const E2eePublicBundle *bundle) {` — Our account's published key. Equal to ours: nothing to do. Different: another device published first, so this one must link (or restore).
 - `void app_sec_on_net_event(AppState *state, NetEvent *evt) {` — Events, errors, timers
 
+## `app_shortcuts.c`
+- **File overview:** Ctrl/Cmd shortcuts: text formatting (no dialog open), zoom, and commands.
+- `case SDLK_F: app_modal_open(state, MODAL_SEARCH); return true;` — Part 10: local search.
+
+## `app_snippets.c`
+- **File overview:** Part 14B: code and text snippets.
+- `void app_prod_open_snippet_modal(AppState *state) {` — Snippets (Create, Upload, Cached Load, Syntax Card, Copy)
+
 ## `app_storage.c`
 - **File overview:** The local database's key (Part 10).
 - **File overview:** Every page of the account's SQLite file is sealed with a key derived from a random 32-byte master secret held in the OS keychain ("app.clack.db", account "user@host:port"). Without a keychain (--no-keychain or an unsupported platform) the master is random per launch and lives only in memory, so the cache is rebuilt from the hub on every start, the same trade-off as session tokens there (Part 5).
 - `static ErrCode app_storage_keychain_master(const AppState *state, uint8_t master[PAGE_CIPHER_...` — Loads the master secret, creating it on first use. A keychain error other than "no such item" is returned as is: generating a new key then would make the existing history unreadable.
 - `return (err == ERR_OK) ? ERR_CRYPTO : err;` — A malformed item is not silently replaced.
 - `LOG_WARN("the local history cannot be decrypted with this %s key; starting a new cache",` — The file was sealed with a key we no longer have (per-launch key, or a keychain item that was deleted). It is only a cache of what the hub holds: start a fresh one rather than lock the account out.
+
+## `app_text_input.c`
+- **File overview:** The focused text field: typing, clipboard and selection, plus text selected in the feed.
+- `if (state->modal != MODAL_NONE) {` — INPUT_FIELD_COMPOSER = 0, INPUT_FIELD_THREAD = 1, dialog field i = INPUT_FIELD_MODAL + i.
+- `InputEdit *input = app_focused_input(state);` — input_edit_insert validates UTF-8 and preserves newlines in multi-line composers.
+- `static bool app_copy_feed_selection(AppState *state) {` — Text selected in the feed (read only, so cut just copies it). A press in the input field clears it, so at most one of the two selections is live.
+- `RichStyle style = rich_view_style(state, true);` — How message bodies are drawn.
+- `return;` — A masked password is never put on the clipboard.
+- `return;` — Nothing selected: nothing to copy.
+- `memcpy(text, &input->text[start], end - start);` — end <= len <= INPUT_EDIT_MAX_BYTES.
+- `return;` — Never cut what was not copied.
+- `void app_select_begin(AppState *state, uint64_t message_id, uint32_t offset, uint32_t clicks) {` — Feed text selection
+- `input_edit_select_range(input, input->cursor, input->cursor);` — One selection at a time.
+- `selection_clear(&state->selection);` — A plain click selects nothing.
+- `void app_input_press(AppState *state, size_t offset, uint32_t clicks, bool is_shift) {` — Input field selection (mouse)
+- `selection_clear(&state->selection);` — One selection at a time.
+
+## `app_translate.c`
+- **File overview:** Part 14B: opt-in message translation.
+- `static AppTranslationEntry *app_prod_b_find_translation(AppProdB *b, uint64_t message_id, boo...` — Opt-in Message Translation
+- `res.text = NULL;` — Ownership moved into cache entry.
 
 ## `app_workspace.c`
 - **File overview:** Part 13 on the wiring layer: what the hub says about its workspace, and invite links created from inside the app.

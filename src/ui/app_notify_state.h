@@ -68,6 +68,7 @@ typedef struct {
   uint64_t card_user_id;
   bool is_profile_open;
   bool is_profile_menu_open;
+  bool is_user_menu_open;
   uint64_t notify_channel_id;
   StatusClearChoice status_clear;
   uint32_t mention_index;

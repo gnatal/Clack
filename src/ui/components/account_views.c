@@ -306,13 +306,13 @@ const char *account_modal_submit_label(const AppState *state) {
 }
 
 void account_settings_profile_extras(const AppState *state, Arena *frame) {
-    av_field(state, PROFILE_FIELD_PRONOUNS, "Pronouns", "e.g. they/them (optional)", frame);
-    av_field(state, PROFILE_FIELD_TITLE, "Title", "what you do (optional)", frame);
-    av_field(state, PROFILE_FIELD_TIMEZONE, "Time zone", "e.g. Europe/Lisbon (optional)", frame);
+    av_field(state, PROFILE_FIELD_PRONOUNS, TR("Pronouns"), TR("e.g. they/them (optional)"), frame);
+    av_field(state, PROFILE_FIELD_TITLE, TR("Title"), TR("what you do (optional)"), frame);
+    av_field(state, PROFILE_FIELD_TIMEZONE, TR("Time zone"), TR("e.g. Europe/Lisbon (optional)"), frame);
     for (uint32_t i = 0; i < state->workspace.profile_field_count && i < PROFILE_MAX_CUSTOM_FIELDS; i++) {
-        av_field(state, PROFILE_FIELD_CUSTOM + i, state->workspace.profile_fields[i], "(optional)", frame);
+        av_field(state, PROFILE_FIELD_CUSTOM + i, state->workspace.profile_fields[i], TR("(optional)"), frame);
     }
-    av_small("Your local time is shown on your profile card, from this computer's clock.", THEME_TEXT_DIM);
+    av_small(TR("Your local time is shown on your profile card, from this computer's clock."), THEME_TEXT_DIM);
 }
 
 static void av_group_rows(const AppState *state, Arena *frame) {
@@ -325,59 +325,62 @@ static void av_group_rows(const AppState *state, Arena *frame) {
                         THEME_TEXT);
             }
             if (group->creator_id == state->self_user_id) {
-                av_button(ACCT_ACT_GROUP_EDIT, i, "Edit", false, false);
-                av_button(ACCT_ACT_GROUP_DELETE, i, "Delete", false, false);
+                av_button(ACCT_ACT_GROUP_EDIT, i, TR("Edit"), false, false);
+                av_button(ACCT_ACT_GROUP_DELETE, i, TR("Delete"), false, false);
             }
         }
     }
 }
 
 static void av_notify_toggles(const AppState *state) {
-    av_toggle(ACCT_ACT_NOTIFY_TOGGLE, APP_NOTIFY_TOGGLE_DESKTOP, "Desktop notifications", state->prefs.notify_desktop);
-    av_toggle(ACCT_ACT_NOTIFY_TOGGLE, APP_NOTIFY_TOGGLE_PREVIEWS, "Show message text in notifications",
+    av_toggle(ACCT_ACT_NOTIFY_TOGGLE, APP_NOTIFY_TOGGLE_DESKTOP, TR("Desktop notifications"),
+              state->prefs.notify_desktop);
+    av_toggle(ACCT_ACT_NOTIFY_TOGGLE, APP_NOTIFY_TOGGLE_PREVIEWS, TR("Show message text in notifications"),
               state->prefs.notify_previews);
-    av_toggle(ACCT_ACT_NOTIFY_TOGGLE, APP_NOTIFY_TOGGLE_SOUNDS, "Sounds", state->prefs.notify_sounds);
-    av_toggle(ACCT_ACT_NOTIFY_TOGGLE, APP_NOTIFY_TOGGLE_BADGE, "Badge on the Dock / taskbar icon",
+    av_toggle(ACCT_ACT_NOTIFY_TOGGLE, APP_NOTIFY_TOGGLE_SOUNDS, TR("Sounds"), state->prefs.notify_sounds);
+    av_toggle(ACCT_ACT_NOTIFY_TOGGLE, APP_NOTIFY_TOGGLE_BADGE, TR("Badge on the Dock / taskbar icon"),
               state->prefs.notify_badge);
 }
 
 static void av_notify_quiet_hours(const AppState *state, Arena *frame) {
     CLAY(av_group(8)) {
-        av_toggle(ACCT_ACT_NOTIFY_TOGGLE, APP_NOTIFY_TOGGLE_QUIET, "Quiet hours every day", state->prefs.quiet_hours);
+        av_toggle(ACCT_ACT_NOTIFY_TOGGLE, APP_NOTIFY_TOGGLE_QUIET, TR("Quiet hours every day"),
+                  state->prefs.quiet_hours);
         CLAY({.layout = {.childGap = THEME_PAD_M, .sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
-            av_field(state, NOTIFY_FIELD_QUIET_START, "From (HH:MM)", "22:00", frame);
-            av_field(state, NOTIFY_FIELD_QUIET_END, "To (HH:MM)", "08:00", frame);
+            av_field(state, NOTIFY_FIELD_QUIET_START, TR("From (HH:MM)"), "22:00", frame);
+            av_field(state, NOTIFY_FIELD_QUIET_END, TR("To (HH:MM)"), "08:00", frame);
         }
     }
 }
 
 static void av_notify_away(const AppState *state, Arena *frame) {
     const char *idle = (state->prefs.idle_minutes == 0)
-                           ? "Never set me away automatically"
-                           : ui_frame_format(frame, "Set me away after %u minutes idle", state->prefs.idle_minutes).ptr;
+                           ? TR("Never set me away automatically")
+                           : ui_frame_format(frame, TR("Set me away after %u minutes idle"),
+                                             state->prefs.idle_minutes).ptr;
     CLAY(av_group(6)) {
-        av_small("Away status", THEME_TEXT_DIM);
+        av_small(TR("Away status"), THEME_TEXT_DIM);
         av_button(ACCT_ACT_IDLE_CYCLE, 0, idle, false, false);
     }
 }
 
 static void av_user_groups(const AppState *state, Arena *frame) {
-    av_section_heading("User groups");
-    av_small("Mention a group with @name to notify all its members.", THEME_TEXT_DIM);
+    av_section_heading(TR("User groups"));
+    av_small(TR("Mention a group with @name to notify all its members."), THEME_TEXT_DIM);
     av_group_rows(state, frame);
-    av_field(state, NOTIFY_FIELD_GROUP_NAME, "Group name", "e.g. design", frame);
-    av_field(state, NOTIFY_FIELD_GROUP_MEMBERS, "Members (user names, comma-separated)", "ana, bo", frame);
-    av_button(ACCT_ACT_GROUP_SAVE, 0, "Save group", false, false);
+    av_field(state, NOTIFY_FIELD_GROUP_NAME, TR("Group name"), TR("e.g. design"), frame);
+    av_field(state, NOTIFY_FIELD_GROUP_MEMBERS, TR("Members (user names, comma-separated)"), "ana, bo", frame);
+    av_button(ACCT_ACT_GROUP_SAVE, 0, TR("Save group"), false, false);
 }
 
 void account_settings_notifications(const AppState *state, Arena *frame) {
-    av_heading("Notifications");
-    av_small("Decided on this device after decryption: the server never learns who was mentioned.", THEME_TEXT_DIM);
+    av_heading(TR("Notifications"));
+    av_small(TR("Decided on this device after decryption: the server never learns who was mentioned."), THEME_TEXT_DIM);
     CLAY(av_group(6)) {
         av_notify_toggles(state);
     }
     av_notify_quiet_hours(state, frame);
-    av_field(state, NOTIFY_FIELD_KEYWORDS, "Keywords that notify you (comma-separated)", "release, on-call",
+    av_field(state, NOTIFY_FIELD_KEYWORDS, TR("Keywords that notify you (comma-separated)"), "release, on-call",
              frame);
     av_notify_away(state, frame);
     av_user_groups(state, frame);
@@ -406,76 +409,78 @@ static void av_qr(const QrCode *qr) {
 }
 
 static void av_totp_codes(const AppState *state, Arena *frame) {
-    av_small("Recovery codes: each signs you in once if you lose your phone. Store them somewhere safe.",
+    av_small(TR("Recovery codes: each signs you in once if you lose your phone. Store them somewhere safe."),
              THEME_TEXT);
     for (uint8_t i = 0; i < state->sec.recovery_count; i++) {
         const char *c = state->sec.recovery_codes[i];
         av_text(ui_frame_format(frame, "%.5s-%.5s-%.5s-%.5s", c, c + 5, c + 10, c + 15), FONT_ID_SMALL_BOLD,
                 THEME_TEXT);
     }
-    av_button(ACCT_ACT_TOTP_DONE, 0, "I saved them", true, false);
+    av_button(ACCT_ACT_TOTP_DONE, 0, TR("I saved them"), true, false);
 }
 
 static void av_security_totp(const AppState *state, Arena *frame) {
-    av_section_heading("Two-factor authentication");
+    av_section_heading(TR("Two-factor authentication"));
     bool is_on = (state->sec.account_flags & PROTO_ACCOUNT_TOTP_ENABLED) != 0;
     const QrCode *qr = NULL;
     if (state->sec.totp_setup == TOTP_SETUP_CODES) {
         av_totp_codes(state, frame);
     } else if (app_sec_totp_qr(state, &qr)) {
-        av_small("Scan this with your authenticator app, then type the 6-digit code it shows below.", THEME_TEXT);
+        av_small(TR("Scan this with your authenticator app, then type the 6-digit code it shows below."), THEME_TEXT);
         av_qr(qr);
-        av_text(ui_frame_format(frame, "Or type this key: %s", state->sec.totp_secret_b32), FONT_ID_SMALL,
+        av_text(ui_frame_format(frame, TR("Or type this key: %s"), state->sec.totp_secret_b32), FONT_ID_SMALL,
                 THEME_TEXT_DIM);
-        av_button(ACCT_ACT_TOTP_CONFIRM, 0, "Confirm code", true, false);
+        av_button(ACCT_ACT_TOTP_CONFIRM, 0, TR("Confirm code"), true, false);
     } else if (is_on) {
-        av_small("On. Signing in with your password also asks for a code from your authenticator.",
+        av_small(TR("On. Signing in with your password also asks for a code from your authenticator."),
                  THEME_STATUS_OK);
-        av_button(ACCT_ACT_TOTP_DISABLE, 0, "Turn off (password + code)", false, false);
+        av_button(ACCT_ACT_TOTP_DISABLE, 0, TR("Turn off (password + code)"), false, false);
     } else if ((state->workspace.features & PROTO_FEATURE_TOTP) != 0) {
-        av_small("Off. Turn it on to require a code from an authenticator app at sign-in.", THEME_TEXT_DIM);
-        av_button(ACCT_ACT_TOTP_BEGIN, 0, "Turn on (needs your password)", false, false);
+        av_small(TR("Off. Turn it on to require a code from an authenticator app at sign-in."), THEME_TEXT_DIM);
+        av_button(ACCT_ACT_TOTP_BEGIN, 0, TR("Turn on (needs your password)"), false, false);
     } else {
-        av_small("This server does not offer two-factor authentication.", THEME_TEXT_DIM);
+        av_small(TR("This server does not offer two-factor authentication."), THEME_TEXT_DIM);
     }
 }
 
 static void av_security_keys(const AppState *state, Arena *frame) {
-    av_section_heading("Encryption keys");
+    av_section_heading(TR("Encryption keys"));
     bool has_backup = (state->sec.account_flags & PROTO_ACCOUNT_HAS_KEY_BACKUP) != 0;
-    av_small("A recovery key restores your encrypted messages on a new device when no other device is at hand. "
-             "The server stores only a sealed copy it cannot open.", THEME_TEXT_DIM);
+    av_small(TR("A recovery key restores your encrypted messages on a new device when no other device is at hand. "
+                "The server stores only a sealed copy it cannot open."), THEME_TEXT_DIM);
     if (state->sec.new_recovery_key[0] != '\0') {
-        av_text(ui_frame_format(frame, "Your recovery key: %s", state->sec.new_recovery_key), FONT_ID_SMALL_BOLD,
+        av_text(ui_frame_format(frame, TR("Your recovery key: %s"), state->sec.new_recovery_key), FONT_ID_SMALL_BOLD,
                 THEME_TEXT);
-        av_button(ACCT_ACT_BACKUP_DONE, 0, "I wrote it down", true, false);
+        av_button(ACCT_ACT_BACKUP_DONE, 0, TR("I wrote it down"), true, false);
     } else {
         CLAY({.layout = {.childGap = 6}}) {
-            av_button(ACCT_ACT_BACKUP_CREATE, 0, has_backup ? "Make a new recovery key" : "Create a recovery key",
+            av_button(ACCT_ACT_BACKUP_CREATE, 0,
+                      has_backup ? TR("Make a new recovery key") : TR("Create a recovery key"),
                       !has_backup, false);
             if (has_backup) {
-                av_button(ACCT_ACT_BACKUP_DELETE, 0, "Delete backup", false, false);
+                av_button(ACCT_ACT_BACKUP_DELETE, 0, TR("Delete backup"), false, false);
             }
-            av_button(ACCT_ACT_LINK_OPEN, 0, "Link a device...", false, false);
+            av_button(ACCT_ACT_LINK_OPEN, 0, TR("Link a device..."), false, false);
         }
     }
 }
 
 void account_settings_security(const AppState *state, Arena *frame) {
-    av_heading("Password");
-    av_field(state, SECURITY_FIELD_PASSWORD, "Current password", "needed for every change here", frame);
-    av_field(state, SECURITY_FIELD_NEW_PASSWORD, "New password", "8 or more characters", frame);
-    av_field(state, SECURITY_FIELD_CONFIRM, "Confirm new password", "the same again", frame);
-    av_button(ACCT_ACT_PASSWORD_CHANGE, 0, "Change password (signs out other devices)", false, false);
-    av_field(state, SECURITY_FIELD_CODE, "Code", "6-digit code, or your user name to delete the account", frame);
+    av_heading(TR("Password"));
+    av_field(state, SECURITY_FIELD_PASSWORD, TR("Current password"), TR("needed for every change here"), frame);
+    av_field(state, SECURITY_FIELD_NEW_PASSWORD, TR("New password"), TR("8 or more characters"), frame);
+    av_field(state, SECURITY_FIELD_CONFIRM, TR("Confirm new password"), TR("the same again"), frame);
+    av_button(ACCT_ACT_PASSWORD_CHANGE, 0, TR("Change password (signs out other devices)"), false, false);
+    av_field(state, SECURITY_FIELD_CODE, TR("Code"), TR("6-digit code, or your user name to delete the account"),
+             frame);
     av_result(state);
     av_security_totp(state, frame);
     av_security_keys(state, frame);
-    av_section_heading("Delete account");
-    av_small("Deletes your account on this server: you are removed from every channel and signed out "
-             "everywhere. Your name stays reserved. Type your password and your user name above.",
+    av_section_heading(TR("Delete account"));
+    av_small(TR("Deletes your account on this server: you are removed from every channel and signed out "
+                "everywhere. Your name stays reserved. Type your password and your user name above."),
              THEME_TEXT_DIM);
-    av_button(ACCT_ACT_DELETE_ACCOUNT, 0, "Delete my account", false, false);
+    av_button(ACCT_ACT_DELETE_ACCOUNT, 0, TR("Delete my account"), false, false);
 }
 
 static const char *av_activity_kind(AppActivityKind kind) {

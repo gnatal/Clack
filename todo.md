@@ -7,12 +7,12 @@ Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy 
 ## 1. UI Cleanup & Polish
 
 ### Code Structure & Modularity
-- [ ] **Split oversized UI files** so functions stay small (~40–50 lines) and responsibilities are clear:
+- [x] **Split oversized UI files** so functions stay small (~40–50 lines) and responsibilities are clear:
   - [x] `src/ui/app.h` (~75 KB) — extracted subsystem state structs into focused headers (`app_auth_state.h`, `app_call_state.h`, `app_e2ee_state.h`, `app_media_state.h`, `app_messaging_state.h`, `app_notify_state.h`, `app_productivity_state.h`; `app_admin.h`, `app_channels.h`, and `app_polish.h` were already extracted).
-  - `src/ui/app_productivity_b.c` (~59 KB) — split into dedicated modules (e.g., reminders/scheduled vs pins/bookmarks/snippets).
-  - `src/ui/app_input.c` (~59 KB) — separate keyboard shortcut dispatch, mouse hit-testing, and text-input editing.
-  - `src/ui/components/chat_feed.c` (~58 KB) — separate message row layout, attachment rendering, and reaction/hover toolbars.
-  - `src/ui/components/settings_modal.c` (~40 KB) — split per-tab renderers (Appearance, Account, Notifications, Audio/Video, About & Language).
+  - [x] `src/ui/app_productivity_b.c` (~59 KB) — split into `app_personal_sync.c`, `app_later.c`, `app_reminders.c`, `app_scheduled.c`, `app_forward.c`, `app_snippets.c` and `app_translate.c`; the original keeps lifecycle and dispatch.
+  - [x] `src/ui/app_input.c` (~59 KB) — split into keyboard (`app_keyboard.c`, `app_shortcuts.c`), clicks (`app_click*.c`), text editing (`app_text_input.c`, `app_composer.c`) and dialogs (`app_modal.c`, `app_modal_submit.c`).
+  - [x] `src/ui/components/chat_feed.c` (~58 KB) — split into `chat_feed_row.c`, `chat_feed_media.c`, `chat_feed_cards.c`, `chat_feed_actions.c` and `chat_feed_hit.c`.
+  - [x] `src/ui/components/settings_modal.c` (~40 KB) — one `settings_*.c` file per tab plus `settings_widgets.c` (Notifications and Security were already in `account_views.c`).
 - [x] **Enforce UI control conventions** across all panels (`claude.md` rule): audited sidebars, headers, lists, and settings panes so navigation/actions use icon + label rows or bare icons, reserving filled buttons strictly for dialog actions (Save, Cancel, Confirm), and enforced exact per-item hover (`Clay_PointerOver(id)` instead of `Clay_Hovered()`) across all UI components.
 - [x] **Wire or prune dormant modules:** pruned the unwired `src/media/pdf.c` (with `fuzz_pdf`) and `src/net/caldav.c` (with `test_caldav`); local `.ics` import in `src/core/calendar.c` stays.
 - [x] **Clean up dev launcher scripts:** `run-admin.sh` now rebuilds the `debug` CMake preset (`build/debug`) on every run (`--no-build` skips it).

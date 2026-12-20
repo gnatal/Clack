@@ -207,7 +207,7 @@ core  ◀── crypto (crypto, auth) ◀── net (protocol, link, transport, 
   │                   │
   └── ui/{directory, message_window, virtual_list, input_edit}   (pure, SDL-free, unit-tested)
           ▲           │
-   ui/* (SDL3, Clay) ─┘── ui/app.c and ui/app_input.c are the wiring layer:
+   ui/* (SDL3, Clay) ─┘── ui/app.c and ui/app_*.c are the wiring layer:
                           the only UI files that use transport.h or store.h.
    main.c, cli.c ──────── initialise and tear down everything
 ```
@@ -216,8 +216,9 @@ core  ◀── crypto (crypto, auth) ◀── net (protocol, link, transport, 
 * `media/` depends on `core/` and, as a deliberate exception, on `crypto/`
   for SHA-256 (the same rule as `net/` → `crypto/`): content addressing
   must use libsodium, never a hand-rolled hash.
-* `ui/app_media.c`, `app_emoji.c`, `app_auth.c` and `app_profile.c` are
-  part of the wiring layer, alongside `app.c` and `app_input.c`.
+* `ui/app.c` and the `ui/app_*.c` files are the wiring layer. Input is split
+  by job: `app_input.c` (SDL events), `app_keyboard.c`, `app_shortcuts.c`,
+  `app_text_input.c`, `app_composer.c`, `app_modal*.c` and `app_click*.c`.
 * `media_codec` has no SDL dependency, so the hub can link it to normalize
   avatars on its worker threads.
 * `crypto/keychain` is a separate library, so only the client links the

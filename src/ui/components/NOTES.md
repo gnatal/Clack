@@ -139,59 +139,19 @@ Extracted code comments for `src/ui/components/`, anchored by file and nearby sy
 - **File overview:** Virtualized message feed.
 - **File overview:** Only rows overlapping the viewport (plus an overscan band) become Clay elements; two fixed-height spacers stand in for the rest, so a frame costs the same with 20 or 1000 loaded messages. Row heights come from the last time a row was laid out (ChatMessage.height) or, before that, an estimate. After each frame, ui_feed_layout_info() reports the real heights, which app_feed_after_layout() caches, re-laying out with an anchor when they differ so the content does not jump.
 - `#define GROUP_WINDOW_MS (5 * 60 * 1000)` — Messages from the same author closer together than this share one header.
-- `#define FEED_BOTTOM_SLACK 24.0f` — Keeps auto-scroll on when the user is within this distance of the bottom.
 - `#define FEED_DEFAULT_WIDTH    600.0f` — Used before the first layout reports the real feed size.
 - `#define FEED_EST_CHAR_WIDTH 7.6f` — Estimate inputs (points), tuned for FONT_SIZE_BODY.
-- `#define FEED_AVATAR_SIZE    24.0f` — Next to the author name (Part 5).
-- `#define ATT_MAX_W      ((float)APP_MEDIA_BOX_MAX_POINTS)` — Attachments (points). Boxes are sized from the sender's width/height hints so a row keeps its height while the picture loads.
-- `#define ATT_MAX_W      ((float)APP_MEDIA_BOX_MAX_POINTS)` — Media is decoded for this.
-- `#define CHIP_H         26.0f` — Reaction chips (points).
-- `typedef struct {` — What the most recent layout drew: read back by ui_feed_layout_info().
-- `const float *heights;` — Frame arena; valid until the frame is reset.
 - `#define FEED_SEEN_MAX_NAMES 4u` — Part 14A: per-frame markers computed once in chat_feed_rows.
-- `size_t divider;` — Row the "New messages" divider sits above (UNREAD_NO_DIVIDER: none).
-- `size_t seen_row;` — Row that shows "Seen by" (SIZE_MAX: none).
-- `bool show_jump_pill;` — The first unread row is above the viewport.
-- `static Clay_ElementId chat_feed_id(void) {` — Geometry
-- `static float chat_feed_width(void) {` — Width of the feed in the previous layout (rows are measured at it).
-- `static float chat_feed_text_width(float feed_width) {` — Width message bodies wrap at (the row's content width).
-- `bool has_box;` — Images and videos: a picture area.
-- `bool has_title;` — Audio: a name line above the controls.
-- `height += CHIP_H + FEED_ROW_GAP;` — Usually one line of chips.
-- `static float *chat_feed_heights(const MessageWindow *window, float width, Arena *frame) {` — Heights of every loaded row at `width`: measured where known, else estimated.
-- `static StrSlice chat_feed_format_time(Arena *frame, int64_t sent_at_ms) {` — Rows
-- `time_t secs = (time_t)(sent_at_ms / 1000);` — sent_at comes from the hub and is untrusted: any value must be safe.
-- `static void chat_feed_header(const AppState *state, const ChatMessage *msg, Arena *frame) {` — Avatar, display name (or @name), the @name when they differ, and the time. Looked up at draw time, so a renamed user's past messages update too.
-- `static Clay_TextElementConfig *chat_feed_small_text(Clay_Color color) {` — Attachments
-- `static StrSlice chat_feed_att_status(const MediaEntry *entry, Arena *frame) {` — What to show while a picture is not displayable; empty when READY.
-- `bool hovered = Clay_PointerOver(id);` — Tested against the element's own id so hover only highlights this control, never its parent or siblings.
-- `media_controls_play_disc(52.0f, is_hovered, frame);` — Click anywhere on it plays.
-- `static void chat_feed_att_player(const AppState *state, const ChatMessage *msg, uint32_t inde...` — Play/pause, a progress bar that seeks when clicked, and the time.
-- `static void chat_feed_att_file_info(const Attachment *att, Arena *frame) {` — Name and size of a picture or plain file.
-- `static float chat_feed_chip_width(StrSlice count_text) {` — Reactions
-- `float count_w = 8.0f * (float)count_text.len;` — Digits of the small font, generously.
-- `static void chat_feed_reactions(const AppState *state, const ChatMessage *msg, uint32_t index...` — Chips wrap onto as many lines as the row needs (Clay rows never wrap).
-- `bool hovered = Clay_PointerOver(id);` — Tested against the element's own id so hover only highlights this control, never its parent or siblings.
-- `static void chat_feed_icon_btn(Clay_ElementId id, UiIconKind kind, Arena *frame) {` — A square hover-bar button holding an icon (Slack-style quick action).
-- `static void chat_feed_menu_item(Clay_ElementId id, const char *label, bool is_danger) {` — A full-width row of the overflow dropdown: left-aligned label, hover tint using `Clay_PointerOver(id)` so only the hovered row lights up.
-- `static void chat_feed_more_menu(uint32_t index, bool is_own, bool is_pinned, bool is_saved) {` — Everything that is not one of the four quick actions lives here.
-- `chat_feed_menu_item(CLAY_IDI(CHAT_FEED_REPORT_ID, index), "Report message", true);` — Part 21.
-- `static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_reply, bool is_pi...` — Shown over the row's top-right corner while hovered. Floats so row height never changes on hover. Four icon quick actions (React, Thread, Forward, vertical dots); the rest open in a dropdown under the bar.
-- `CLAY({` — Header bar
-- `CLAY({` — Body
-- `static void chat_feed_unread_divider(void) {` — Message rows
-- `static void chat_feed_unread_divider(void) {` — The red "New messages" line above the first unread message.
-- `CLAY({` — No background unless hovered: every rectangle splits the emoji batch (render.c), and the feed background is already THEME_BG.
+- `Clay_ElementId chat_feed_id(void) {` — Geometry
+- `float chat_feed_width(void) {` — Width of the feed in the previous layout (rows are measured at it).
+- `float chat_feed_text_width(float feed_width) {` — Width message bodies wrap at (the row's content width).
+- `float *chat_feed_heights(const MessageWindow *window, float width, Arena *frame) {` — Heights of every loaded row at `width`: measured where known, else estimated.
 - `static void chat_feed_seen_by(const AppState *state, FeedMarks *marks, Arena *frame) {` — "Seen by Alice, Bob" under our newest message, when read receipts are on.
 - `marks.show_jump_pill = window->has_older && state->prod.divider_read_id + 1u < mw_first_id(wi...` — Unread messages exist above the loaded slice.
 - `static void chat_feed_rows(const AppState *state, Arena *frame) {` — Lays out only the visible band of rows between two spacers.
 - `CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {` — A still outer box: the jump pill floats over it, not over the scrolled content.
 - `void chat_feed_forget_layout(void) {` — Scrolling (view.h)
-- `return -data.scrollPosition->y >= chat_feed_max_scroll(&data) - FEED_BOTTOM_SLACK;` — Clay scroll positions are negative offsets (content moves up).
-- `static Clay_BoundingBox chat_feed_row_box(const char *id, size_t row, bool *out_found) {` — Text selection hit testing (view.h)
-- `static size_t chat_feed_row_at(float y) {` — The laid-out row under y, clamped to the first/last row drawn.
-- `return hit;` — Header or above the text: the start.
-- `hit.offset = (uint32_t)msg_body.len;` — Below it (attachments, reactions): the end.
+- `height += FEED_CHIP_H + FEED_ROW_GAP;` — Usually one line of chips.
 
 ## `chat_feed.h`
 - `#define CHAT_FEED_ROW_ID "MsgRow"` — CLAY_IDI(.., window index)
@@ -211,6 +171,65 @@ Extracted code comments for `src/ui/components/`, anchored by file and nearby sy
 - `#define CHAT_FEED_REPORT_ID            "MsgReport"` — Part 21: report to the admins.
 - `void chat_feed_layout(const AppState *state, Arena *frame);` — Virtualized, scrollable message list for the loaded MessageWindow. Consecutive messages from the same author within a few minutes share one name/time header. Also implements the ui_feed_* functions of view.h.
 - `void chat_feed_forget_layout(void);` — For frames that do not lay the feed out (the sign-in screen): forgets the previous frame's rows so nothing reads their stale heights.
+
+## `chat_feed_actions.c`
+- **File overview:** Reaction chips, the hover toolbar and its overflow menu, and the small button and text styles the feed files share.
+- `Clay_TextElementConfig *chat_feed_small_text(Clay_Color color) {` — Attachments
+- `bool hovered = Clay_PointerOver(id);` — Tested against the element's own id so hover only highlights this control, never its parent or siblings.
+- `static float chat_feed_chip_width(StrSlice count_text) {` — Reactions
+- `float count_w = 8.0f * (float)count_text.len;` — Digits of the small font, generously.
+- `void chat_feed_reactions(const AppState *state, const ChatMessage *msg, uint32_t index...` — Chips wrap onto as many lines as the row needs (Clay rows never wrap).
+- `static void chat_feed_icon_btn(Clay_ElementId id, UiIconKind kind, Arena *frame) {` — A square hover-bar button holding an icon (Slack-style quick action).
+- `static void chat_feed_menu_item(Clay_ElementId id, const char *label, bool is_danger) {` — A full-width row of the overflow dropdown: left-aligned label, hover tint using `Clay_PointerOver(id)` so only the hovered row lights up.
+- `static void chat_feed_more_menu(uint32_t index, bool is_own, bool is_pinned, bool is_saved) {` — Everything that is not one of the four quick actions lives here.
+- `chat_feed_menu_item(CLAY_IDI(CHAT_FEED_REPORT_ID, index), "Report message", true);` — Part 21.
+- `static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_reply, bool is_pi...` — Shown over the row's top-right corner while hovered. Floats so row height never changes on hover. Four icon quick actions (React, Thread, Forward, vertical dots); the rest open in a dropdown under the bar.
+- `CLAY({` — Header bar
+- `CLAY({` — Body
+
+## `chat_feed_cards.c`
+- **File overview:** Cards under a message body: snippet, translation, link preview, thread bar.
+- `bool hovered = Clay_PointerOver(id);` — Tested against the element's own id so hover only highlights this control, never its parent or siblings.
+- `StrSlice title = ui_frame_format(frame, "%s", name);` — Copied into the frame arena: `meta` is on the caller's stack, and Clay reads the text only when the frame is rendered.
+
+## `chat_feed_hit.c`
+- **File overview:** Scrolling, scroll anchors and hit testing of the feed (the ui_feed_* functions of view.h). Reads what the last frame drew through chat_feed_last_layout().
+- `#define FEED_BOTTOM_SLACK 24.0f` — Keeps auto-scroll on when the user is within this distance of the bottom.
+- `return -data.scrollPosition->y >= chat_feed_max_scroll(&data) - FEED_BOTTOM_SLACK;` — Clay scroll positions are negative offsets (content moves up).
+- `static Clay_BoundingBox chat_feed_row_box(const char *id, size_t row, bool *out_found) {` — Text selection hit testing (view.h)
+- `return hit;` — Header or above the text: the start.
+- `hit.offset = (uint32_t)msg_body.len;` — Below it (attachments, reactions): the end.
+- `static size_t chat_feed_row_at(const FeedLastLayout *last, float y) {` — The laid-out row under y, clamped to the first/last row drawn.
+
+## `chat_feed_internal.h`
+- **File overview:** Declarations shared only by the chat_feed*.c files.
+- `#define FEED_CHIP_H   26.0f` — Reaction chips (points).
+- `const float *heights;` — Frame arena; valid until the frame is reset.
+- `size_t divider;` — Row the "New messages" divider sits above (UNREAD_NO_DIVIDER: none).
+- `size_t seen_row;` — Row that shows "Seen by" (SIZE_MAX: none).
+- `bool show_jump_pill;` — The first unread row is above the viewport.
+
+## `chat_feed_media.c`
+- **File overview:** Attachments in a message row.
+- `#define ATT_MAX_W      ((float)APP_MEDIA_BOX_MAX_POINTS)` — Attachments (points). Boxes are sized from the sender's width/height hints so a row keeps its height while the picture loads.
+- `#define ATT_MAX_W      ((float)APP_MEDIA_BOX_MAX_POINTS)` — Media is decoded for this.
+- `typedef struct {` — What the most recent layout drew: read back by ui_feed_layout_info().
+- `bool has_box;` — Images and videos: a picture area.
+- `bool has_title;` — Audio: a name line above the controls.
+- `static StrSlice chat_feed_att_status(const MediaEntry *entry, Arena *frame) {` — What to show while a picture is not displayable; empty when READY.
+- `media_controls_play_disc(52.0f, is_hovered, frame);` — Click anywhere on it plays.
+- `static void chat_feed_att_player(const AppState *state, const ChatMessage *msg, uint32_t inde...` — Play/pause, a progress bar that seeks when clicked, and the time.
+- `static void chat_feed_att_file_info(const Attachment *att, Arena *frame) {` — Name and size of a picture or plain file.
+
+## `chat_feed_row.c`
+- **File overview:** One message row: header, body, and the order its cards and controls appear in.
+- `#define FEED_AVATAR_SIZE    24.0f` — Next to the author name (Part 5).
+- `static StrSlice chat_feed_format_time(Arena *frame, int64_t sent_at_ms) {` — Rows
+- `time_t secs = (time_t)(sent_at_ms / 1000);` — sent_at comes from the hub and is untrusted: any value must be safe.
+- `static void chat_feed_header(const AppState *state, const ChatMessage *msg, Arena *frame) {` — Avatar, display name (or @name), the @name when they differ, and the time. Looked up at draw time, so a renamed user's past messages update too.
+- `static void chat_feed_unread_divider(void) {` — Message rows
+- `static void chat_feed_unread_divider(void) {` — The red "New messages" line above the first unread message.
+- `CLAY({` — No background unless hovered: every rectangle splits the emoji batch (render.c), and the feed background is already THEME_BG.
 
 ## `emoji_picker.c`
 - `static uint32_t emoji_picker_first_of(EmojiCategory category) {` — The first emoji of each category is its tab icon.
@@ -356,22 +375,38 @@ Extracted code comments for `src/ui/components/`, anchored by file and nearby sy
 - `void ui_reminder_banner(const AppState *state, Arena *frame);` — Top banner inside ChatPane when a reminder is due.
 - `void ui_later_view_layout(const AppState *state, Arena *frame);` — Dedicated sidebar views ("Later" & "Scheduled").
 
-## `settings_modal.c`
-- `#define SETTINGS_MODAL_WIDTH  768.0f` — Preferences dialog, 768 x 612 pt (nav 178).
+## `settings_about.c`
+- **File overview:** Part 22: About & Language tab.
+- `uint32_t count = (p != NULL) ? p->locale_count : 0u;` — Four per row keeps the longest native names inside the pane.
+- `CLAY({` — Header bar
+
+## `settings_account.c`
+- **File overview:** Account tab.
+- `CLAY({.layout = {.padding = {0, 0, 6, 0}}}) {` — Part 13: a one-week, ten-use invite; the link goes to the clipboard.
+
+## `settings_appearance.c`
+- **File overview:** Appearance tab.
 - `static void settings_syntax_preview(void) {` — Live preview of the active VS Code theme's `tokenColors` syntax palette.
-- `size_t count = ui_theme_preset_count();` — 2-column grid of built-in VS Code presets.
+- `static void settings_theme_grid(const char *id_prefix, const UiTheme *customs, size_t count) {` — 2-column grid. `customs` is NULL for the built-in presets.
+
+## `settings_devices.c`
+- **File overview:** Audio & Video tab.
+- `SettingsToggle blur = {` — Part 19: Background Blur, On-Device Live Captions & Calendar summary.
+
+## `settings_display.c`
+- **File overview:** Display tab.
 - `static void settings_read_receipts_toggle(const AppState *state) {` — Part 14A: opt-in read receipts (off by default). Drawn with account_switch_pill like every other on/off row.
 - `CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},` — Font Zoom
 - `CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},` — Message Density
-- `bool rm = state->prefs.reduced_motion;` — Reduced Motion
-- `bool unfurl = state->prefs.link_unfurling;` — Opt-in Client-Side Link Unfurling (Part 12)
 - `bool tr_on = state->prefs.translate_enabled;` — Opt-in Message Translation (Part 14B; disabled by default)
-- `account_settings_profile_extras(state, frame);` — Part 15: pronouns, title, custom fields.
-- `bool blur = state->prefs.call_background_blur;` — Part 19: Background Blur, On-Device Live Captions & Calendar summary.
-- `CLAY({.layout = {.padding = {0, 0, 6, 0}}}) {` — Part 13: a one-week, ten-use invite; the link goes to the clipboard.
-- `static void settings_polish_button(PolishAction action, uint32_t param, const char *label, bo...` — Part 22: About & Language
-- `uint32_t count = (p != NULL) ? p->locale_count : 0u;` — Four per row keeps the longest native names inside the pane.
-- `CLAY({` — Header bar
+- `SettingsToggle previews = {` — Opt-in Client-Side Link Unfurling (Part 12)
+
+## `settings_internal.h`
+- **File overview:** Declarations shared only by the settings_*.c files: shared controls and one function per tab.
+
+## `settings_modal.c`
+- **File overview:** Frame of the Preferences dialog: header, tab rail, scroll pane, footer. Each tab lives in its own settings_*.c file; Notifications and Security are in account_views.c.
+- `#define SETTINGS_MODAL_WIDTH  768.0f` — Preferences dialog, 768 x 612 pt (nav 178).
 - `CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {` — Body: left tab rail + scrollable content pane
 - `CLAY({` — Footer bar
 
@@ -384,6 +419,14 @@ Extracted code comments for `src/ui/components/`, anchored by file and nearby sy
 - `#define SETTINGS_CALL_CAPTIONS_ID   "SettingsCallCaptions"` — Part 19.
 - `#define POLISH_ACTION_ID            "PolishAction"` — Part 22: CLAY_IDI(.., polish_action_index()).
 - `void settings_modal_panel(const AppState *state, Arena *frame);` — Tabbed Preferences / Settings panel (Part 11): Appearance (VS Code themes + JSON importer + live syntax preview), Display (zoom, density, reduced motion), Profile, Audio & Video devices, and Account.
+
+## `settings_profile.c`
+- **File overview:** Profile tab.
+- `account_settings_profile_extras(state, frame);` — Part 15: pronouns, title, custom fields.
+
+## `settings_widgets.c`
+- **File overview:** Controls shared by the settings tabs.
+- `void settings_toggle(const SettingsToggle *toggle) {` — A whole-row on/off switch. `hint` may be NULL; `is_card` adds a border and more padding (Display tab).
 
 ## `side_panel.c`
 - `void side_panel_section_title(StrSlice title, const char *button_id) {` — Fixed height whether or not there is a "+" button, so sections line up.

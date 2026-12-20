@@ -378,6 +378,8 @@ void sidebar_layout(const AppState *state, Arena *frame) {
     }) {
         sidebar_header(state, frame);
         sidebar_channels(state, frame);
-        sidebar_footer(state, frame);
+        if (state->rail.count == 0) {
+            sidebar_footer(state, frame);
+        }
     }
 }

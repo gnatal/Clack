@@ -566,6 +566,8 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
         hit.index = id.offset;
     } else if (ui_id_is(id, ACTIVITY_BAR_ADD_ID)) {
         hit.kind = UI_HIT_WORKSPACE_ADD;
+    } else if (ui_id_is(id, ACTIVITY_BAR_USER_ID)) {
+        hit.kind = UI_HIT_USER_MENU_TOGGLE;
     } else if (ui_id_is(id, SETTINGS_INVITE_LINK_ID)) {
         hit.kind = UI_HIT_WORKSPACE_INVITE_CREATE;
     } else if (ui_id_is(id, SIDEBAR_NEW_CHANNEL_ID)) {
@@ -738,6 +740,7 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_THREAD_MEDIA_SAVE:
     case UI_HIT_WORKSPACE_TILE:
     case UI_HIT_WORKSPACE_ADD:
+    case UI_HIT_USER_MENU_TOGGLE:
     case UI_HIT_WORKSPACE_INVITE_CREATE:
     case UI_HIT_MSG_PIN:
     case UI_HIT_MSG_MARK_UNREAD:
