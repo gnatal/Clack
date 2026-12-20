@@ -897,7 +897,6 @@ static void app_open_first_channel(AppState *state) {
 
 static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Renderer *renderer, AppWakeFn wake_fn,
                              void *wake_userdata) {
-    memset(state, 0, sizeof(*state));
     state->config = *config;
     state->renderer = renderer;
     state->wake_fn = wake_fn;

@@ -44,7 +44,7 @@ static const char *const MONO_CANDIDATES[] = {
     "C:/Windows/Fonts/consola.ttf",
 };
 
-#define WIDTH_CACHE_SLOTS     8192u
+#define WIDTH_CACHE_SLOTS     2048u
 #define WIDTH_CACHE_KEY_BYTES 40u
 
 typedef struct {

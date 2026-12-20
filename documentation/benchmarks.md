@@ -90,6 +90,25 @@ So Part 22 starts faster and allocates ~11 MB less than the build before it. Its
 
 A live allocation profile (`MallocStackLogging` + `malloc_history -callTree`) shows no large allocation from the accessibility tree, the language catalogs or the updater. The largest Clack-owned items are the arenas (~10 MB, including the 6.2 MB Clay arena), the workspace state (~3 MB) and HarfBuzz shaping data per font copy (~0.7 MB each).
 
+### Re-run, 2026-12-20 (after the memory & footprint pass)
+
+Follow-up changes from the Part 22 memory pass:
+- **Dedicated `512×512` text atlas (`src/ui/render/glyph_atlas.c`):** ASCII glyphs now bake into a dedicated 1 MiB GPU texture (`text_page`) with a 256 KiB staging buffer, keeping the `1024×1024` (4 MiB) emoji atlas pages strictly lazy until an emoji is rendered; `GLYPH_BATCH_QUADS` reduced from `2048` to `512`.
+- **Right-sized arenas & caches (`src/main.c`, `src/ui/render/text.c`, `src/ui/app/app.c`):** `CLAY_MAX_ELEMENTS` `8192 → 2048`, `CLAY_MAX_MEASURE_WORDS` `32768 → 8192`, `FRAME_ARENA_BYTES` `4 MiB → 1 MiB`, `WIDTH_CACHE_SLOTS` `8192 → 2048`, and removed a redundant `memset` over `calloc`-zeroed `AppState`.
+
+`tools/bench/workspace_50k.sh build/release` plus `--bench-startup --no-keychain` on an empty `--data-dir`:
+
+| Measurement | 2026-12-17 | 2026-12-20 | Target |
+| :--- | :--- | :--- | :--- |
+| Cold start, welcome screen (3 runs) | 146–162 ms | **121.6–137.0 ms** | `< 150 ms` (met) |
+| Cold start, signed in, 50k workspace (3 runs) | 130–143 ms | **131.0–149.9 ms** | `< 150 ms` (met) |
+| App heap at the first frame (welcome) | 15.1–17.7 MB | **14.66–16.14 MB** (`malloc` in use: 26.9–28.7 MB) | `< 10 MB` |
+| App heap at the first frame (50k signed in) | 15.1–17.7 MB | **14.92–15.41 MB** (`malloc` in use: 28.1–28.9 MB) | `< 10 MB` |
+| 50k workspace synced (20 s settle) | 29.6 MB app heap (106 MB footprint, 115 MB RSS) | **26.48 MB app heap (99.16 MB footprint, 130.80 MB RSS)** | — |
+| Atlas at frame 1 | — | `draw_calls=14`, `quads=310`, `text_glyphs=76` | — |
+
+Both cold-start paths now stay under the `< 150 ms` target, the synced 50k workspace footprint dropped by **~6.8 MB** (`106 → 99.16 MB`), and `malloc` in use on the welcome screen dropped by **~11.6 MB** compared to before the pass. The remaining ~15 MB dirty app heap at frame 1 is predominantly Metal/AppKit first-present pipeline buffers and HarfBuzz shaping tables inside `SDL_ttf`.
+
 ## 5. What Part 22 changed to get here
 
 - **Shared fonts:** one base font is opened and `TTF_CopyFont` gives every size and weight its own handle. Faces that no screen has asked for yet are opened lazily.

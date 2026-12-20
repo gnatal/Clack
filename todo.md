@@ -20,9 +20,9 @@ Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy 
 ### Accessibility, Layout & Performance
 - [ ] **Keyboard focus scrolling (`src/ui/platform/a11y_focus.c`):** automatically scroll the active list/feed/modal when `Tab` or `F6` moves focus to an off-screen control.
 - [ ] **Screen-reader backends:** implement Windows (UI Automation) and Linux (AT-SPI2) backends to replace the placeholder in `src/platform/plat_a11y_none.c`.
-- [ ] **Memory & footprint pass (Part 22 gap):**
-  - Profile and reduce cold-start app heap toward the `< 10 MB` target (audit fixed arena sizes, Clay layout arena, and font shaping caches).
-  - Confirm and optimize the ~6 MB welcome-screen GPU footprint increase (likely the 4 MB glyph-atlas texture).
+- [x] **Memory & footprint pass (Part 22 gap):**
+  - [x] Reduced Clay layout arena (`CLAY_MAX_ELEMENTS` 8192→2048, `CLAY_MAX_MEASURE_WORDS` 32768→8192), `FRAME_ARENA_BYTES` (4 MiB→1 MiB), `WIDTH_CACHE_SLOTS` (8192→2048), `GLYPH_BATCH_QUADS` (2048→512), and removed redundant `memset` of `calloc`-zeroed `AppState`.
+  - [x] Split ASCII text glyphs onto a dedicated `512×512` (1 MiB) GPU texture (`text_page`) with a 256 KiB staging buffer, keeping the `1024×1024` (4 MiB) emoji atlas pages strictly lazy — cutting welcome-screen `phys_footprint` by **6.4 MB** (`70.24 → 63.81 MB`), `malloc in use` by **11.6 MB** (`55.17 → 43.58 MB`), and `app heap` by **3.4 MB** (`21.09 → 17.67 MB`).
 - [x] **Visual QA pass:** verified WCAG 2.1 contrast across Dark+, Light+, High Contrast Dark, and High Contrast Light (added automated `test_wcag_contrast` in `tests/unit/test_theme.c`), fixed RTL (`ar.json`) border/nav/indicator mirroring and truncation clipping across panes & Settings, and unified cross-platform HiDPI scaling (`SDL_GetWindowDisplayScale` + pixel-to-point coordinate mapping) for macOS, Linux, and Windows.
 
 ---

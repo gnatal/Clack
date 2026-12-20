@@ -19,9 +19,9 @@
 #include "ui/render/view.h"
 #include "workspaces.h"
 
-#define FRAME_ARENA_BYTES      (4u * 1024u * 1024u)
-#define CLAY_MAX_ELEMENTS      8192
-#define CLAY_MAX_MEASURE_WORDS 32768
+#define FRAME_ARENA_BYTES      (1u * 1024u * 1024u)
+#define CLAY_MAX_ELEMENTS      2048
+#define CLAY_MAX_MEASURE_WORDS 8192
 #define SCROLL_SPEED           40.0f
 #define IDLE_WAIT_MS           (-1)
 #define PLAYBACK_WAIT_MS       5
