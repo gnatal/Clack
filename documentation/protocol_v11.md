@@ -76,7 +76,7 @@ To prevent a malicious hub or peer from replaying a `POST` ciphertext as an `EDI
    - For `EDIT` and `DELETE`, the hub verifies `target_message_id` exists in the same channel as a non-deleted `POST` whose `author_id == sender->user_id`. Any non-author attempt is rejected with `PROTO_ERR_FORBIDDEN`.
    - On `DELETE`, `sdb_mark_message_deleted` marks the target deleted and decrements its parent's `reply_count` if it was a reply.
    - During `PACKET_SYNC` backfill (`hub_sync_seg_visit`), the hub checks `sdb_record_is_redacted` and **skips** serving the old ciphertext of deleted `POST`s and any `EDIT`s targeting a deleted `POST`, while still delivering the `DELETE` tombstone event.
-2. **Client enforcement (`src/ui/app_e2ee.c`, `src/db/db.c`):**
+2. **Client enforcement (`src/ui/app/account/app_e2ee.c`, `src/db/db.c`):**
    - Clients decrypt `EDIT` / `DELETE` envelopes passing the wire `msg_kind`, `target_message_id`, and `author_id` into `e2ee_dm_open_v2` / `sk_group_open_v2`, then verify the decrypted inner `payload.kind` and `payload.target_message_id` match.
    - Local encrypted SQLite (`DB_SCHEMA_VERSION = 9`) enforces `WHERE id = ? AND author_id = ? AND is_deleted = 0` in `db_edit_message` and `db_delete_message`.
    - `db_edit_message` updates `messages.body` and `edited_at_ms`; SQLite `AFTER UPDATE` triggers immediately replace the `messages_fts` (FTS5) entry so old words are no longer searchable.

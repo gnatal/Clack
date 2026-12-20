@@ -23,7 +23,7 @@
 #include "hub.h"
 #include "net/transport.h"
 #include "test_util.h"
-#include "ui/workspace.h"
+#include "ui/model/settings/workspace.h"
 
 #define TEST_PASSWORD "part13-test-password"
 #define WAIT_STEPS    800

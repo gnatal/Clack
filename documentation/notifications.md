@@ -23,12 +23,12 @@ The cost: a device that is offline learns about mentions only when it syncs. Tha
 
 ```
 NET_EVT_MESSAGE / NET_EVT_E2EE_MESSAGE (decrypted POST)
-  └─ app_notify_on_message (src/ui/app_notify.c)
-       ├─ mention_hits_self      (ui/mentions.c)       @me, @my-group, @here/@channel/@everyone
-       ├─ keyword_list_matches   (ui/notify_rules.c)   whole-word, case-insensitive
-       ├─ notify_decide          (ui/notify_rules.c)   pure: level, mute, DND, focus, freshness
+  └─ app_notify_on_message (src/ui/app/personal/app_notify.c)
+       ├─ mention_hits_self      (ui/model/text/mentions.c)       @me, @my-group, @here/@channel/@everyone
+       ├─ keyword_list_matches   (ui/model/personal/notify_rules.c)   whole-word, case-insensitive
+       ├─ notify_decide          (ui/model/personal/notify_rules.c)   pure: level, mute, DND, focus, freshness
        ├─ Activity entry + red mention badge           (persisted in client DB v12)
-       └─ os_notify_banner / _attention / _sound       (ui/os_notify.c)
+       └─ os_notify_banner / _attention / _sound       (ui/platform/os_notify.c)
 ```
 
 `notify_decide` takes a `NotifyInput` and returns three booleans:
@@ -111,7 +111,7 @@ While DND is active:
 - **Automatic away:** after the idle timeout (5, 10, 15, 30 or 60 minutes, or never; default 10) without input, the client sends AWAY. On macOS the timeout uses the **system-wide** idle time (`CGEventSourceSecondsSinceLastEventType`), so typing in another app counts as activity. Elsewhere it uses input to the Clack window. Any input sets you back to your chosen presence.
 - **Emoji status:** a shortcode plus text, with a "clear after" choice (30 min, 1 h, 4 h, today, this week, never). The hub stores the expiry and clears the status itself, so it disappears even when every device is offline.
 
-## 7. OS integration (`src/ui/os_notify.c`)
+## 7. OS integration (`src/ui/platform/os_notify.c`)
 
 One `OsNotify` per window, owned by `workspaces.c` and lent to every workspace. Everything is best effort: a missing helper or tray does nothing and never fails the app.
 
@@ -168,6 +168,6 @@ Tray callbacks run on the main thread and only record an action. They wake the e
 
 ## Part 20 Updates: Click-to-Message Routing, Activity & Windows Taskbar Badge
 
-- **Click-to-Message Banner Routing (`src/ui/os_notify.h`):** `os_notify_banner_for()` attaches an `OsNotifyTarget` (`channel_id`, `message_id`) to each banner. Clicking a notification posts `OS_NOTIFY_ACTION_OPEN_TARGET`, raises the Clack window, and jumps directly to the referenced channel and message via `app_jump_to_message()`.
-- **Windows Notification Clicks & Taskbar Badge (`src/ui/os_notify.c`):** On Windows, `Shell_NotifyIconW` uses a subclassed `WM_APP` callback to catch `NIN_BALLOONUSERCLICK`, and `os_notify_set_badge()` updates the Windows taskbar overlay icon via `ITaskbarList3::SetOverlayIcon`.
-- **Activity View (`src/ui/app_notify.c`):** In addition to `@mentions` and keyword matches, Activity now records thread replies to your messages (`APP_ACTIVITY_REPLY`) and live reactions added to your messages (`APP_ACTIVITY_REACTION`).
+- **Click-to-Message Banner Routing (`src/ui/platform/os_notify.h`):** `os_notify_banner_for()` attaches an `OsNotifyTarget` (`channel_id`, `message_id`) to each banner. Clicking a notification posts `OS_NOTIFY_ACTION_OPEN_TARGET`, raises the Clack window, and jumps directly to the referenced channel and message via `app_jump_to_message()`.
+- **Windows Notification Clicks & Taskbar Badge (`src/ui/platform/os_notify.c`):** On Windows, `Shell_NotifyIconW` uses a subclassed `WM_APP` callback to catch `NIN_BALLOONUSERCLICK`, and `os_notify_set_badge()` updates the Windows taskbar overlay icon via `ITaskbarList3::SetOverlayIcon`.
+- **Activity View (`src/ui/app/personal/app_notify.c`):** In addition to `@mentions` and keyword matches, Activity now records thread replies to your messages (`APP_ACTIVITY_REPLY`) and live reactions added to your messages (`APP_ACTIVITY_REACTION`).

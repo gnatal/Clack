@@ -3,11 +3,11 @@
 #include <string.h>
 
 #include "test_util.h"
-#include "ui/message_window.h"
-#include "ui/pins.h"
-#include "ui/receipts.h"
-#include "ui/typing.h"
-#include "ui/unread.h"
+#include "ui/model/tables/message_window.h"
+#include "ui/model/personal/pins.h"
+#include "ui/model/personal/receipts.h"
+#include "ui/model/personal/typing.h"
+#include "ui/model/personal/unread.h"
 
 #define SELF  1u
 #define PEER  2u

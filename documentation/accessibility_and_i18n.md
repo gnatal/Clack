@@ -6,9 +6,9 @@ Clack draws its whole UI itself (SDL3 + Clay), so the OS cannot see any buttons,
 
 ```text
 Clay layout (this frame)
-  └─ clay_util_list_elements()          src/ui/clay_impl.c: every element id + box, in layout order
-      └─ a11y_tree_build()              src/ui/a11y.c: roles, panes and labels → A11yTree (≤ 768 nodes)
-          ├─ focus ring + Tab/F6        src/ui/a11y_focus.c
+  └─ clay_util_list_elements()          src/ui/render/clay_impl.c: every element id + box, in layout order
+      └─ a11y_tree_build()              src/ui/platform/a11y.c: roles, panes and labels → A11yTree (≤ 768 nodes)
+          ├─ focus ring + Tab/F6        src/ui/platform/a11y_focus.c
           └─ plat_a11y_publish()        src/platform/plat_a11y_*.{m,c}: OS bridge
 ```
 
@@ -105,8 +105,8 @@ Settings → **About & Language** lists System, English and every catalog found.
 
 When the active catalog says `"direction": "rtl"`:
 
-- The panes are mirrored: the activity bar and sidebar move to the right, and the side panel moves to the left (`ui_panes` in `src/ui/view.c`).
-- UI labels go through a simple two-level bidi pass (`ui_text_draw_bidi` in `src/ui/text.c`). Each label is split into runs of the same direction, and neutral characters between runs of different direction become their own runs. The runs are then drawn in visual order, so "Clack" stays "Clack" inside an Arabic sentence. Message bodies keep the full UAX #9 renderer from Part 11.
+- The panes are mirrored: the activity bar and sidebar move to the right, and the side panel moves to the left (`ui_panes` in `src/ui/render/view.c`).
+- UI labels go through a simple two-level bidi pass (`ui_text_draw_bidi` in `src/ui/render/text.c`). Each label is split into runs of the same direction, and neutral characters between runs of different direction become their own runs. The runs are then drawn in visual order, so "Clack" stays "Clack" inside an Arabic sentence. Message bodies keep the full UAX #9 renderer from Part 11.
 
 ### Adding a language (translators)
 

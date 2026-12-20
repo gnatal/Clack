@@ -2,7 +2,7 @@
 
 #include "platform/plat_proc.h"
 #include "test_util.h"
-#include "ui/notify_rules.h"
+#include "ui/model/personal/notify_rules.h"
 
 static const char *clean(const char *in, char *out, size_t cap) {
     notify_clean_banner_text(str_from_cstr(in), out, cap);

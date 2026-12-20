@@ -10,7 +10,7 @@ Implementation:
 * Signaling & Jitter: `src/net/protocol.h/.c`, `src/net/call_wire.h`, `src/net/jitter.h/.c`
 * Hub Signaling & UDP Relay: `server/hub_call.c`, `server/hub.c`
 * DSP, Video & Call Engine: `src/media/call_dsp.h/.c`, `src/media/call_video.h/.c`, `src/media/call_engine.h/.c`
-* UI & Controls: `src/ui/app_call.c`, `src/ui/components/call_bar.h/.c`, `src/ui/components/modals.c`
+* UI & Controls: `src/ui/app/calls/app_call.c`, `src/ui/components/panels/call_bar.h/.c`, `src/ui/components/dialogs/modals.c`
 
 ---
 

@@ -13,10 +13,10 @@
 #include "net/protocol.h"
 #include "platform/plat_fs.h"
 #include "test_util.h"
-#include "ui/bookmarks_bar.h"
-#include "ui/canvas_crdt.h"
-#include "ui/rich_text.h"
-#include "ui/sidebar_sections.h"
+#include "ui/model/navigation/bookmarks_bar.h"
+#include "ui/model/sync/canvas_crdt.h"
+#include "ui/model/text/rich_text.h"
+#include "ui/model/navigation/sidebar_sections.h"
 
 static float fake_measure(const void *userdata, StrSlice text) {
     (void)userdata;

@@ -44,7 +44,7 @@ Every Slack parity area is mapped to a Part below:
 ### Part 11: VS Code Theme Engine, Preferences & UI Polish
 
 #### Goals
-- Replace Clack's single hard-coded palette in `src/ui/theme.h` with a runtime **VS Code-compatible Theme Engine** featuring curated VS Code presets and direct `.json` VS Code theme import.
+- Replace Clack's single hard-coded palette in `src/ui/theme/theme.h` with a runtime **VS Code-compatible Theme Engine** featuring curated VS Code presets and direct `.json` VS Code theme import.
 - Introduce a dedicated **Preferences / Settings** screen (`Cmd/Ctrl+,`) for themes, font zoom, message density, and accessibility options.
 - Fix the remaining text-rendering limitations: color emoji in user/channel names and full UAX #9 bidirectional layout.
 
@@ -55,7 +55,7 @@ Every Slack parity area is mapped to a Part below:
 - **Visual / Smoke:** Switch between Dark+, Light+, Monokai, Dracula, and an imported VS Code `.json` theme at runtime with zero restart and verify contrast & zero leaks.
 
 #### Tasks
-1. **Runtime `UiTheme` Architecture (`src/ui/theme.h/.c`):**
+1. **Runtime `UiTheme` Architecture (`src/ui/theme/theme.h/.c`):**
    - Replace the 30+ compile-time `THEME_*` macros across `src/ui/` with a runtime `UiTheme` struct carrying semantic UI tokens (window/editor bg, sidebar, activity bar, header, input, borders, hover/active rows, text/dim, accent/self/peer, badges, status colors, selection, links, code block bg) plus a **Syntax Palette** (`UiSyntaxColors`: keyword, string, comment, number, function, type, operator, variable, diff add/del) for Part 12 code blocks.
    - Persist selected theme, zoom level, and density in a local JSON/INI user preferences file (`prefs.json` in `--data-dir`).
 2. **Built-in VS Code Theme Presets:**
@@ -66,16 +66,16 @@ Every Slack parity area is mapped to a Part below:
      - **GitHub Dark**, **GitHub Light**
      - **Tokyo Night**
      - **High Contrast Dark**, **High Contrast Light**
-3. **VS Code Theme JSON Importer (`src/ui/theme_json.c`):**
+3. **VS Code Theme JSON Importer (`src/ui/theme/theme_json.c`):**
    - Implement a strict, bounded C11 JSONC parser (max file size 512 KiB, max nesting depth 32, zero dynamic recursion).
    - Map standard VS Code `colors` keys (`editor.background`, `sideBar.background`, `activityBar.background`, `titleBar.activeBackground`, `input.background`, `list.activeSelectionBackground`, `list.hoverBackground`, `focusBorder`, `badge.background`, `textLink.foreground`, `editor.selectionBackground`, `statusBar.background`, etc.) to `UiTheme`, with automatic contrast-safe fallback derivation for missing keys.
    - Map VS Code `tokenColors` TextMate scopes (`comment`, `string`, `keyword`, `constant.numeric`, `entity.name.function`, `entity.name.type`, `variable`) to `UiSyntaxColors`.
    - Allow loading custom `.json` themes via file picker or dropping them into `<data-dir>/themes/`.
-4. **Preferences / Settings Modal (`src/ui/components/settings_modal.c`):**
+4. **Preferences / Settings Modal (`src/ui/components/settings/settings_modal.c`):**
    - Upgrade `Cmd/Ctrl+,` from a profile-only modal into a tabbed Settings dialog: **Appearance (Theme Picker + Import VS Code JSON + Live Swatch Preview)**, **Display (Font Zoom `Cmd/Ctrl +`/`-`/`0`, Compact vs. Comfortable message density, Reduced Motion)**, **Profile**, and placeholders for Notifications, Audio/Video, and Account.
 5. **Text & Emoji Polish:**
    - Route user display names and channel names in the sidebar, header, and member list through the color emoji glyph atlas path.
-   - Upgrade `src/ui/rich_text.c` from word-level bidi to full UAX #9 character-level bidirectional resolution (within bounded line limits).
+   - Upgrade `src/ui/model/text/rich_text.c` from word-level bidi to full UAX #9 character-level bidirectional resolution (within bounded line limits).
 
 #### Knowledge Documentation
 - `documentation/theming.md`: `UiTheme` token catalog, VS Code color/scope mapping table, and guide to importing any VS Code theme.
@@ -110,16 +110,16 @@ Every Slack parity area is mapped to a Part below:
 #### Tasks
 1. **Threads & Threads View:**
    - Add `parent_id`, `reply_count`, and participant preview to `ChatMessage`, `db.c`, and `hub_proto.c`.
-   - Build a collapsible **Thread Side Panel** (`src/ui/components/thread_panel.c`) on the right side of the feed with its own virtualized list, composer, and "Also send to `#channel`" checkbox.
+   - Build a collapsible **Thread Side Panel** (`src/ui/components/chat/thread_panel.c`) on the right side of the feed with its own virtualized list, composer, and "Also send to `#channel`" checkbox.
    - Add a **Threads** view in the sidebar showing all threads the user started, replied to, or followed, ordered by latest reply.
 2. **Edit & Delete Messages (E2EE):**
    - Add hover/context actions **Edit** and **Delete** (plus pressing `↑` in an empty composer to edit your last message in the channel).
    - Render `(edited)` marker on edited messages; replace deleted messages with a clean removal/tombstone and purge deleted text from encrypted local SQLite + `FTS5`.
    - Enforce author-only edit/delete on both hub and clients (cryptographically bound to sender identity).
-3. **Multi-Line Composer & Formatting Toolbar (`src/ui/input_edit.c`, `src/ui/components/input_bar.c`):**
+3. **Multi-Line Composer & Formatting Toolbar (`src/ui/model/text/input_edit.c`, `src/ui/components/chat/input_bar.c`):**
    - Support `Shift+Enter` for newlines, `↑`/`↓` multi-line cursor navigation, preserving newlines on paste, and an auto-expanding composer up to a max height with internal scroll.
    - Add a collapsible **Formatting Toolbar** (`B`, `I`, `S`, `<>`, code block, quote, bullet/numbered list, link) with standard shortcuts (`Cmd/Ctrl+B`, `I`, `Shift+X`, `Shift+C`, `Shift+K`).
-4. **Rich Text Markdown & VS Code Syntax Highlighting (`src/ui/rich_text.c`, `src/ui/syntax_hl.c`):**
+4. **Rich Text Markdown & VS Code Syntax Highlighting (`src/ui/model/text/rich_text.c`, `src/ui/model/text/syntax_hl.c`):**
    - Expand `RichRunKind` with style bitflags (`BOLD`, `ITALIC`, `STRIKE`, `INLINE_CODE`, `CODE_BLOCK`, `QUOTE`, `LIST_ITEM`, `LINK`).
    - Add a fast, zero-alloc single-pass syntax highlighter for fenced code blocks (` ```c `, `js`, `ts`, `py`, `rs`, `go`, `sh`, `json`, `sql`, `diff`, `html`, `css`) colored directly by the active VS Code theme's `UiSyntaxColors`, with a one-click **Copy code** button.
 5. **Clickable Links & Privacy-Preserving Link Unfurling:**
@@ -414,7 +414,7 @@ Every Slack parity area is mapped to a Part below:
 - **Windows banners** are `Shell_NotifyIconW` balloons on the SDL window (Windows 10/11 shows them as toasts), not WinRT toasts: those need an AppUserModelID from an installed shortcut and C++/WinRT. The tray is SDL3's (StatusNotifierItem on Linux, notification area on Windows). Idle time: `GetLastInputInfo`; on Linux the Mutter IdleMonitor or `org.freedesktop.ScreenSaver` over D-Bus, then X11 XScreenSaver loaded with `dlopen`. Banner text goes through `notify_clean_banner_text` (shares `unicode_sanitize` with the feed).
 - **Deep links:** `clack --register-url-handler` writes the `.desktop` file (escaped per the desktop-entry spec) or `HKCU\Software\Classes\clack`. `--url-handler` accepts exactly one `clack://` link and refuses any extra argument, so a link that broke out of its quotes cannot set `--server`, `--data-dir` or `--font`.
 - **CI** (`.github/workflows/ci.yml`): macOS arm64, Linux x86_64 + arm64 in `debian:trixie` (real libsecret round trip under `dbus-run-session` + `gnome-keyring`, and the no-Secret-Service fallback), Windows x86_64 under MSYS2 (Credential Manager round trip), plus `tools/ci/smoke.sh` (client CLI, `--url-handler` refusal, hub DB + invite + `/healthz`). `v*` tags build `.dmg`, `.deb`, `.AppImage`, portable `.zip` and an Inno Setup installer (`tools/package/`).
-- **Fixed while porting:** `memcpy`/`memcmp` with a NULL empty slice in `ui/directory.c`, a redirect URL that could be silently truncated in `net/unfurl.c`, Linux-only GCC truncation warnings, and SDL 3.2's integer camera-permission result.
+- **Fixed while porting:** `memcpy`/`memcmp` with a NULL empty slice in `ui/model/tables/directory.c`, a redirect URL that could be silently truncated in `net/unfurl.c`, Linux-only GCC truncation warnings, and SDL 3.2's integer camera-permission result.
 - **Deferred (tracked in Part 20):**
   - WinRT toasts, a Windows taskbar badge count, and click-to-message from a banner;
   - MSVC and Windows on ARM64 builds; code signing and notarization of the release artifacts;
@@ -449,7 +449,7 @@ Every Slack parity area is mapped to a Part below:
    - Add **Back / Forward navigation history** (`Cmd/Ctrl+[` and `]`, plus mouse back/forward buttons).
    - Add **Keyboard Shortcut Cheat Sheet** (`Cmd/Ctrl+/`).
    - Support **Multi-Window / Pop-Out Conversations**: detach any channel, DM, or thread into a secondary SDL3 window sharing the main thread's event loop and `AppState`.
-2. **Power Search (`src/db/db_search.c`, `src/ui/app_search.c`):**
+2. **Power Search (`src/db/db_search.c`, `src/ui/app/channels/app_search.c`):**
    - Implement structured query parser supporting `from:@user`, `in:#channel`, `before:YYYY-MM-DD`, `after:YYYY-MM-DD`, `has:link`, `has:file`, `has:reaction`, `is:pinned`, and quoted exact phrases.
    - Add tabbed search results (**Messages**, **Files**, **Channels**, **People**) with **Relevance vs. Most Recent** sorting and channel grouping.
    - Add **"Index All History"** action in Search/Settings to background-backfill uncached server history into the encrypted local FTS5 index.
@@ -615,7 +615,7 @@ Every Slack parity area is mapped to a Part below:
    - Workspace roles: **Owner**, **Admin**, **Member**, **Multi-Channel Guest**, **Single-Channel Guest**.
    - Per-channel **Channel Managers** and **Announcement-Only / Posting Permissions** (e.g., only Admins/Managers may post in `#announcements`, optionally allowing thread replies).
    - **Custom Emoji Management**: delete, rename, view uploader, and restrict who can add workspace emotes.
-2. **In-App Admin Console (`src/ui/components/admin_console.c`):**
+2. **In-App Admin Console (`src/ui/components/dialogs/admin_console.c`):**
    - Dedicated view accessible to Owners & Admins directly inside Clack:
      - **Users:** search, change role, deactivate/ban hub-wide, issue password reset code, revoke sessions, view 2FA status.
      - **Channels:** view all public/archived channels, toggle posting permissions, archive/delete.
@@ -647,7 +647,7 @@ Every Slack parity area is mapped to a Part below:
 #### Implementation Notes
 - **Protocol v19 (`src/net/protocol_v19.c`, `src/net/transport_v19.c`, `documentation/protocol_v19.md`):** `PACKET_ADMIN` (`0x3B`, 24 ops), `PACKET_REPORT_MESSAGE` (`0x3C`), and the answers `ADMIN_RESULT`/`ADMIN_USER`/`ADMIN_AUDIT`/`ADMIN_REPORT`/`ADMIN_STATS`/`ADMIN_LIST_DONE`/`MODERATION` (`0x65`–`0x6B`). `USER` gains a role; `CHANNEL` gains a posting policy (`EVERYONE`, `MANAGERS`, `MANAGERS_THREADS_OPEN`) and up to 16 managers; `EMOTE` gains `is_deleted`; `WORKSPACE_INFO` gains the compliance flags, the emoji policy, an Ed25519 policy signature and the SSO descriptor; `AUTH` gains method `SSO` (nonce + ID token).
 - **RBAC (`server/rbac.c`, `server/hub_rbac.c`):** the permission matrix is pure functions; every admin handler reads the actor's role from the hub's tables (loaded from `server_db` schema v16, `server/server_db_v16.c`), Admins never act on Owners, the last Owner cannot be demoted, and every refusal is audited. The first eligible account becomes the Owner (`owner_bootstrap`). Posting policy is enforced on the hub (`PROTO_ERR_POSTING_RESTRICTED`) and mirrored in the composer.
-- **Admin Console (`src/ui/components/admin_console.c`, `src/ui/app_admin*.c`):** an icon-and-label tab column (Users, Channels, Invites, Emotes, Storage, Moderation, Audit, Compliance) opened from the sidebar footer for Owners/Admins; reset codes go to the clipboard and are wiped. A compliance shield badge sits in every channel header whenever the signed flags are non-zero or the policy does not verify.
+- **Admin Console (`src/ui/components/dialogs/admin_console.c`, `src/ui/app/admin/app_admin*.c`):** an icon-and-label tab column (Users, Channels, Invites, Emotes, Storage, Moderation, Audit, Compliance) opened from the sidebar footer for Owners/Admins; reset codes go to the clipboard and are wiped. A compliance shield badge sits in every channel header whenever the signed flags are non-zero or the policy does not verify.
 - **Deactivation (`server/hub_moderation.c`):** deletes every session, closes every connection, removes the person from each channel with `MEMBER_LEFT` and a member-epoch bump (Sender Key rotation), and refuses later sign-ins (`PROTO_ERR_ACCOUNT_DISABLED`).
 - **Retention & GC (`server/retention.c`, `server/segment_log.c`):** per-workspace and per-channel rules; fully expired segments are deleted and mixed ones compacted (atomic rename); attachment rows no surviving record mentions are dropped; blobs unreferenced by any message, emote, avatar or scheduled message (one SQL query) and older than a 24 h grace are deleted; quotas are credited back. Runs every 6 hours, never under legal hold.
 - **Export (`server/export.c`, `server/export_zip.c`, `server/hub_export.c`, `clack_export`):** Slack-layout ZIP (stored, ≤ 4 GiB, safe entry names only) with a SHA-256 manifest and a strict verifier; from the Admin Console, `clack_server --export [--export-user]`, or the standalone `clack_export` tool.
@@ -709,7 +709,7 @@ Every Slack parity area is mapped to a Part below:
 - **Memory & startup work:** `TTF_CopyFont` shared base font with lazily opened faces; growable `Directory`, draft and outbox tables (`src/core/grow.c`); reactions moved into a sparse block pool in `MessageWindow`; FFmpeg loaded on first use through `dlopen`/`LoadLibrary` (`src/media/ff_lazy.c`, `src/platform/plat_dl.c`, ~17.6 ms and ~6 MB RSS saved); the first frame painted before the network pump; batched glyph-atlas uploads; no audio/camera device scan at start.
 - **Auto-updater (`src/crypto/update_manifest.c`, `src/net/updater.c`, `src/net/http_client.c`, `documentation/packaging_and_updates.md`):** an Ed25519-signed text manifest (signature over every byte before `sig`, up to 4 pinned keys compiled in with `-DCLACK_RELEASE_PUBKEYS`, keyless builds fail closed); verification order is size cap → signature → strict parse → stored monotonic `sequence` (rollback) → `expires` (freeze) → version → channel → platform artifact, all before anything touches disk; downloads stream into an `O_EXCL` partial file capped at the signed size and hashed with SHA-256, renamed to `<sha256>.<kind>` only on a match, then opened through the OS (never executed by Clack). Checks are opt-in (Settings → About & Language) and a self-hosted mirror is one `update_url` in `prefs.json`. The bounded HTTP(S) client (SSRF checks on every redirect hop, TLS ≥ 1.2 with host verification) is shared with link unfurling. `clack_release` (`keygen`/`artifact`/`sign`/`verify`) and `tools/package/manifest.sh` produce the manifest; the secret key stays offline.
 - **Installers (`tools/package/`, `deploy/flatpak/`, `.github/workflows/ci.yml`):** macOS bundle signed inside out with the hardened runtime and camera/microphone entitlements, then notarized, stapled and checked with `spctl` when the Developer ID and notary secrets exist (ad-hoc otherwise); Windows exe/dll, setup and a per-user WiX v5 MSI signed with `signtool`/`osslsigncode`; Linux `.AppImage`, `.deb`, a new `.rpm` (Fedora 42 CI job) and a Flatpak manifest. Every package ships `locales/` and the FFmpeg libraries. A `manifest` CI job uploads the unsigned manifest body.
-- **Accessibility (`src/ui/a11y.c`, `src/ui/a11y_focus.c`, `src/platform/plat_a11y_macos.m`, `documentation/accessibility_and_i18n.md`):** each frame's Clay elements (`clay_util_list_elements`) become an `A11yTree` of buttons, tabs, text fields and static text grouped into panes, built only while focus mode or a screen reader is on and re-published only when its hash changes. macOS exposes it through `NSAccessibilityElement`s with VoiceOver press support. `F6`/`Shift+F6` cycles panes, `Tab`/`Shift+Tab` moves between controls (dialogs trap focus), `Enter`/`Space` press, and a `focusBorder` ring marks the focused control.
+- **Accessibility (`src/ui/platform/a11y.c`, `src/ui/platform/a11y_focus.c`, `src/platform/plat_a11y_macos.m`, `documentation/accessibility_and_i18n.md`):** each frame's Clay elements (`clay_util_list_elements`) become an `A11yTree` of buttons, tabs, text fields and static text grouped into panes, built only while focus mode or a screen reader is on and re-published only when its hash changes. macOS exposes it through `NSAccessibilityElement`s with VoiceOver press support. `F6`/`Shift+F6` cycles panes, `Tab`/`Shift+Tab` moves between controls (dialogs trap focus), `Enter`/`Space` press, and a `focusBorder` ring marks the focused control.
 - **Localization (`src/core/i18n.c`, `locales/*.json`, `tools/i18n/extract.py`):** JSON catalogs (256 KiB, 2,048 entries, 512-byte strings) refused whole on control characters, bad tags or `printf` conversions that differ from the English msgid; `TR()` keeps `format_arg` checking. Five catalogs ship (en, pt-BR, es, de, ar; 77 msgids), with a language picker (System uses the OS preferred locales). An RTL catalog mirrors the pane order and draws UI labels through a two-level bidi run split.
 - **Companions (`include/clack/clack_client.h`, `src/client/clack_client.c`, `src/net/push_payload.c`, `documentation/companions.md`):** `libclack_client` is a shared library exporting only ten `clack_*` functions (ABI v1: connect with password or session token and a pinned identity, plain-text channels and DMs, history paging, poll/wait events, one-time token hand-out). The mobile wake-up push builder takes no text and pads every APNs/FCM payload to 255 bytes carrying only a random workspace ID, the channel ID and the message ID.
 - **Segment-directory lock (Part 21 deferral):** `seglog_open` takes an exclusive `flock`/`LockFileEx` lock on `<seg_dir>/.lock` (`plat_lock_exclusive`), so a second hub or an offline `--export`/`clack_export` against a live hub fails with `ERR_BUSY` instead of reading half-written segments.

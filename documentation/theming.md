@@ -2,7 +2,7 @@
 
 ![Your editor's theme. Now in your chat — VS Code theme import in Clack](../docs/assets/clack-vscode-themes.jpg)
 
-Clack replaces hard-coded UI colors with a runtime **VS Code-compatible theme engine** (`src/ui/theme.h`, `src/ui/theme.c`, `src/ui/theme_json.h`, `src/ui/theme_json.c`) and a tabbed **Preferences** dialog (`Cmd/Ctrl+,` or the **Themes** button in the sidebar footer).
+Clack replaces hard-coded UI colors with a runtime **VS Code-compatible theme engine** (`src/ui/theme/theme.h`, `src/ui/theme/theme.c`, `src/ui/theme/theme_json.h`, `src/ui/theme/theme_json.c`) and a tabbed **Preferences** dialog (`Cmd/Ctrl+,` or the **Themes** button in the sidebar footer).
 
 ---
 
@@ -97,7 +97,7 @@ You can also drop `.json` theme files directly into `<data-dir>/themes/` (up to 
 
 ## 4. Display Preferences & Keyboard Shortcuts
 
-Persisted atomically in `<data-dir>/prefs.json` (`src/ui/prefs.h/.c`):
+Persisted atomically in `<data-dir>/prefs.json` (`src/ui/model/settings/prefs.h/.c`):
 
 - **Text Zoom:** `Cmd/Ctrl +` (zoom in), `Cmd/Ctrl -` (zoom out), `Cmd/Ctrl 0` (reset to 100%). Clamped to `75%..150%`.
 - **Message Density:** **Comfortable** (default) or **Compact** (tighter feed padding, smaller avatars, denser sidebar & member rows).

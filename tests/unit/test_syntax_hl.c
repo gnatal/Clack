@@ -1,8 +1,8 @@
 #include <string.h>
 
 #include "test_util.h"
-#include "ui/syntax_hl.h"
-#include "ui/theme.h"
+#include "ui/model/text/syntax_hl.h"
+#include "ui/theme/theme.h"
 
 static void check_full_coverage(SyntaxLang lang, const char *code) {
     StrSlice src = str_from_cstr(code);

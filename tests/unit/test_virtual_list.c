@@ -1,5 +1,5 @@
 #include "test_util.h"
-#include "ui/virtual_list.h"
+#include "ui/model/layout/virtual_list.h"
 
 static void test_range_covers_viewport_only(void) {
     float h[100];

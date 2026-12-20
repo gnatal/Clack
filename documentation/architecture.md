@@ -20,8 +20,8 @@ and emoji, emotes, bidi and the unified GPU glyph atlas in
 Part 4 adds `app_emoji.c` to the wiring layer (emotes, reactions, picker,
 autocomplete) and `rich_view.c`, which turns message bodies into rich-text
 custom elements. It also adds pure, unit-tested modules: `core/unicode`,
-`core/emoji_data`, `ui/rich_text`, `ui/atlas_cache`, `ui/emoji_search` and
-`ui/emote_table`. `app_internal.h` holds the declarations that need store
+`core/emoji_data`, `ui/model/text/rich_text`, `ui/model/layout/atlas_cache`, `ui/model/text/emoji_search` and
+`ui/model/tables/emote_table`. `app_internal.h` holds the declarations that need store
 types, so components including `app.h` never reach `db/` headers.
 
 Part 5 adds two files to the wiring layer. `app_auth.c` handles the
@@ -30,7 +30,7 @@ sign-in dialog, the keychain token and hub identity pinning.
 dialog. New modules: `crypto/auth` (Argon2id, signed tokens, Ed25519
 hello), `crypto/keychain` (macOS Keychain, or a stub), `core/profile`
 (shared validation), `media/avatar` (crop, normalize, circle mask) and the
-pure `ui/avatar_table`. Dialogs can now hold several fields
+pure `ui/model/tables/avatar_table`. Dialogs can now hold several fields
 (`modal_inputs`, Tab moves between them), and a field can be masked
 (passwords). The network starts only once there are credentials: a
 keychain token at startup, or a password typed into the sign-in dialog.
@@ -99,11 +99,11 @@ the store thread for good.
 
 | Field | Module | What it is |
 | ----- | ------ | ---------- |
-| `dir` | `ui/directory.c` (pure, unit-tested) | Users (by id), channels (sidebar order, with unread counts, last read id and sync state) and memberships. Fixed capacity |
-| `window` | `ui/message_window.c` (pure, unit-tested) | The loaded slice of the active channel: at most 1,000 **contiguous** messages, with `has_older` and `has_newer` flags |
-| `media` | `ui/media_table.c` (pure, unit-tested) | Per-attachment state and GPU texture, LRU-bounded to 96 MiB |
-| `uploads`, `playback` | `ui/app_media.c` | Files being sent (progress) and the one file playing |
-| `conn_status`, `notice`, `modal`... | `ui/app.c` | Connection state and UI state |
+| `dir` | `ui/model/tables/directory.c` (pure, unit-tested) | Users (by id), channels (sidebar order, with unread counts, last read id and sync state) and memberships. Fixed capacity |
+| `window` | `ui/model/tables/message_window.c` (pure, unit-tested) | The loaded slice of the active channel: at most 1,000 **contiguous** messages, with `has_older` and `has_newer` flags |
+| `media` | `ui/model/tables/media_table.c` (pure, unit-tested) | Per-attachment state and GPU texture, LRU-bounded to 96 MiB |
+| `uploads`, `playback` | `ui/app/messaging/app_media.c` | Files being sent (progress) and the one file playing |
+| `conn_status`, `notice`, `modal`... | `ui/app/app.c` | Connection state and UI state |
 
 ### Reducer rules (`app.c`)
 
@@ -205,9 +205,9 @@ core  ◀── crypto (crypto, auth) ◀── net (protocol, link, transport, 
   │         media (cache, worker, player; + SDL audio)
   ├────── db (db.c, store.c)
   │                   │
-  └── ui/{directory, message_window, virtual_list, input_edit}   (pure, SDL-free, unit-tested)
+  └── ui/model/{text, tables, sync, personal, navigation, layout, settings}   (pure, SDL-free, unit-tested)
           ▲           │
-   ui/* (SDL3, Clay) ─┘── ui/app.c and ui/app_*.c are the wiring layer:
+   ui/* (SDL3, Clay) ─┘── ui/app/app.c and ui/app/**/app_*.c are the wiring layer:
                           the only UI files that use transport.h or store.h.
    main.c, cli.c ──────── initialise and tear down everything
 ```
@@ -216,14 +216,14 @@ core  ◀── crypto (crypto, auth) ◀── net (protocol, link, transport, 
 * `media/` depends on `core/` and, as a deliberate exception, on `crypto/`
   for SHA-256 (the same rule as `net/` → `crypto/`): content addressing
   must use libsodium, never a hand-rolled hash.
-* `ui/app.c` and the `ui/app_*.c` files are the wiring layer. Input is split
+* `ui/app/app.c` and the `ui/app/**/app_*.c` files are the wiring layer. Input is split
   by job: `app_input.c` (SDL events), `app_keyboard.c`, `app_shortcuts.c`,
   `app_text_input.c`, `app_composer.c`, `app_modal*.c` and `app_click*.c`.
 * `media_codec` has no SDL dependency, so the hub can link it to normalize
   avatars on its worker threads.
 * `crypto/keychain` is a separate library, so only the client links the
   macOS Security framework.
-* `ui/components/*` and `ui/view.c` read `AppState` and never include db or
+* `ui/components/**` and `ui/render/view.c` read `AppState` and never include db or
   socket headers.
 * The hub reuses `net/link.c` and `net/protocol.c`. Encoding and validation
   are the same code on both ends.

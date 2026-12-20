@@ -5,9 +5,9 @@
 
 #include "core/str.h"
 #include "test_util.h"
-#include "ui/prefs.h"
-#include "ui/theme.h"
-#include "ui/theme_json.h"
+#include "ui/model/settings/prefs.h"
+#include "ui/theme/theme.h"
+#include "ui/theme/theme_json.h"
 
 static bool color_eq(Clay_Color a, float r, float g, float b, float alpha) {
     return a.r == r && a.g == g && a.b == b && a.a == alpha;

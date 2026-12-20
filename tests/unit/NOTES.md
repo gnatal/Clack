@@ -231,7 +231,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `p.avatar.large.size = 0;` — Invalid pair.
 
 ## `test_dnd_schedule.c`
-- **File overview:** Part 15 unit tests: Do Not Disturb (snooze + quiet hours), "HH:MM" parsing, keyword alerts and the per-message notification decision (ui/notify_rules.h).
+- **File overview:** Part 15 unit tests: Do Not Disturb (snooze + quiet hours), "HH:MM" parsing, keyword alerts and the per-message notification decision (ui/model/personal/notify_rules.h).
 - `CHECK(!dnd_quiet_hours_contain(780, 840, MIN_OF(12, 59)));` — 13:00-14:00: start inclusive, end exclusive.
 - `uint16_t start = (uint16_t)MIN_OF(22, 0);` — 22:00-08:00 spans midnight.
 - `CHECK(!dnd_quiet_hours_contain(600, 600, 600));` — Equal start and end is an empty window, never a whole day.
@@ -523,7 +523,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `CHECK(media_table_get(&table, &extra) == NULL);` — All in flight.
 
 ## `test_mentions.c`
-- **File overview:** Part 15 unit tests: @mention / #channel scanning, who a message reaches, composer autocomplete queries and fuzzy ranking (ui/mentions.h).
+- **File overview:** Part 15 unit tests: @mention / #channel scanning, who a message reaches, composer autocomplete queries and fuzzy ranking (ui/model/text/mentions.h).
 - `CHECK(span_is(&spans[2], MENTION_KIND_HERE, "here"));` — Trailing '.' is punctuation.
 - `CHECK(mention_scan(str_from_cstr("mail ana@example.com"), spans, MENTION_MAX_SPANS) == 0u);` — An e-mail address and a lone sigil are not mentions.
 - `size_t count = mention_scan(str_from_cstr("'@bob' then @carol-"), spans, MENTION_MAX_SPANS);` — Inside `code` nothing counts; after it, it does again.
@@ -1285,7 +1285,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `CHECK(virtual_list_index_at(h, 4, 999.0f, &top) == 3 && top == 60.0f);` — Clamped.
 
 ## `test_workspace_manager.c`
-- **File overview:** Part 13: the client's workspace list (ui/workspace.c): the saved file is hostile input, no credential is ever written, one entry per (hub identity, user id), and clack://invite links.
+- **File overview:** Part 13: the client's workspace list (ui/model/settings/workspace.c): the saved file is hostile input, no credential is ever written, one entry per (hub identity, user id), and clack://invite links.
 - `char dir[] = "/tmp/clack-ws-XXXXXX";` — Through the file system (atomic save).
 - `"clack-workspaces v1\nalice h:1 0 0\n",` — Too few fields.
 - `"clack-workspaces v1\n../x h:1 0 0 - \n",` — Bad user.

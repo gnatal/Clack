@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "ui/emote_table.h"
+#include "ui/model/tables/emote_table.h"
 #include "test_util.h"
 
 static int g_freed = 0;

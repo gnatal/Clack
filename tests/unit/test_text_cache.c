@@ -4,7 +4,7 @@
 #include <string.h>
 
 #include "test_util.h"
-#include "ui/text_cache.h"
+#include "ui/model/layout/text_cache.h"
 
 typedef struct {
     int destroyed;

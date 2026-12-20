@@ -18,7 +18,7 @@
 #include "net/transport.h"
 #include "platform/plat_net.h"
 #include "test_util.h"
-#include "ui/popout.h"
+#include "ui/model/navigation/popout.h"
 
 #define TEST_PASSWORD "part18-test-password"
 

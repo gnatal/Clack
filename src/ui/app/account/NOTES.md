@@ -1,0 +1,260 @@
+# `src/ui/app/account/` Notes
+
+Sign-in, profile, account security and end-to-end encryption state.
+
+## `app_account.c`
+- **File overview:** Part 15: presence (away / do not disturb, automatic idle), @groups, and the routing of v14 account events. Account security (password, 2FA, key backup, device linking) lives in app_security.c; notifications and the Activity feed in app_notify.c.
+- `ErrCode app_account_init(AppState *state) {` — Lifetime
+- `ProtoPresence app_presence_effective(const AppState *state) {` — Presence
+- `return;` — Only the hub says OFFLINE.
+- `static int64_t app_presence_idle_for_ms(const AppState *state, int64_t now_ms) {` — The system's idle clock is better than ours where the OS offers one: a person typing in another app is not away.
+- `state->notify.last_input_ms = now_ms - idle_for;` — Busy elsewhere: check again later.
+- `const AppUserGroup *app_group_by_name(const AppState *state, StrSlice name) {` — @groups
+- `while (lo < hi) {` — member_ids is ascending (the hub sends it so).
+- `group->member_ids = evt->data.user_group.member_ids;` — Ownership moves here.
+- `bool app_group_parse_members(const AppState *state, StrSlice csv, uint64_t *out, size_t cap,` — "ana, bo, @cy" -> ascending, de-duplicated ids of known users.
+- `bool app_group_save(AppState *state, uint64_t group_id, StrSlice name, StrSlice members_csv,...` — Creates (group_id 0) or replaces a group. The hub answers with USER_GROUP.
+- `void app_account_on_welcome(AppState *state, const NetEvent *evt) {` — Connection lifecycle and events
+- `state->sec.is_identity_deferred = (state->sec.account_flags & PROTO_ACCOUNT_HAS_IDENTITY) != 0;` — Another device already published this account's identity: do not replace it until we know whether ours is the same one.
+- `app_groups_clear(state);` — The bootstrap sends every group again.
+- `state->notify.sent = PROTO_PRESENCE_ONLINE;` — The hub counts a new connection as online.
+
+## `app_account_actions.c`
+- **File overview:** Part 15: what the Part 15 buttons do (components/account_views.c draws them), the Notifications tab's Save, and @name / #channel autocomplete.
+- `void app_settings_notify_submit(AppState *state) {` — Settings: Notifications tab
+- `void app_settings_notify_fill(AppState *state) {` — Opening the Notifications tab shows what is saved.
+- `id = existing->id;` — Same name: replace its members.
+- `char members[PROTO_MAX_GROUP_MEMBERS * 8u] = {0};` — Names are filled until it is full.
+- `static void app_security_action(AppState *state, AccountAction action) {` — Security tab
+- `app_wipe_security_fields(state);` — Passwords never outlive the click.
+- `static void app_channel_action(AppState *state, AccountAction action, uint32_t param) {` — Dispatch
+- `typedef struct {` — @name / #channel autocomplete
+- `c.score -= (c.score >= 0) ? 500 : 0;` — People first.
+
+## `app_auth.c`
+- **File overview:** Accounts (Part 5, welcome screen in v6), on the wiring layer: signing in, where the session token lives, and which hub we trust.
+- **File overview:** Life of a session: start: an account (--name, or the last one that signed in) with a token in the keychain -> connect with it (AUTH method TOKEN) and show the chats right away. No account, or no token -> the welcome screen (no connection yet). welcome screen: server + name + password -> connect with LOGIN, REGISTER or RESET (another account than the open one is opened first: app_switch_account) -> WELCOME carries a new signed token -> saved in the OS keychain (never in the database or a config file) -> reconnects use the token. refresh: a token in the second half of its life comes back replaced in WELCOME; the new one is saved over the old one. refusal: AUTH_FAILED / SESSION_EXPIRED -> the token is deleted and the welcome screen asks for the password again. sign out: the hub revokes the session; the token is deleted locally.
+- `#include <stdio.h>` — The hub's identity key is pinned the first time we see it (stored with the local database). A different key later stops the connection before any credential is sent: see transport.c and documentation/auth_and_profiles.md.
+- `static StrSlice app_auth_account_key(const AppState *state, char *buf, size_t cap) {` — Token storage: the OS keychain, or memory only
+- `static StrSlice app_auth_account_key(const AppState *state, char *buf, size_t cap) {` — One keychain item per account and server: "alice@chat.example:7200".
+- `static void app_auth_save_token(AppState *state, const uint8_t token[PROTO_TOKEN_BYTES]) {` — Without a keychain the token is kept for this run only: writing it to a file would leave a credential in plaintext (CLAUDE.md §1). A refreshed token replaces the old item (keychain_save overwrites).
+- `static void app_auth_save_session(AppState *state) {` — Session record (database), the remembered account, and connecting
+- `static void app_auth_remember_account(const AppState *state) {` — The next start opens this account (not a secret: see account_file.h). A tiny synchronous write, once per sign-in, like the keychain save.
+- `static ErrCode app_auth_connect(AppState *state, NetCredentials *creds) {` — Starts a fresh transport with `creds` (wiped here) and dials the hub.
+- `transport_stop(&state->transport);` — A previous attempt, if any.
+- `static const AuthField AUTH_FIELDS_SIGN_IN[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME, AUTH_FIEL...` — The welcome screen's form
+- `static const AuthField AUTH_FIELDS_TOTP[] = {AUTH_FIELD_SERVER, AUTH_FIELD_NAME, AUTH_FIELD_T...` — Server and name stay in slots 0 and 1 (kept, not shown) like every form.
+- `static InputEdit *app_auth_field(AppState *state, AuthField kind) {` — The field of this kind in the current form, or NULL.
+- `static void app_auth_wipe_fields(AppState *state, bool should_keep_invite) {` — Passwords and codes never outlive the form: wiped on every mode change and submit. Server and name stay (fields 0 and 1 in every mode), and so does an invite code across a failed sign-up (it is typed once, from a link).
+- `static void app_auth_prefill(AppState *state) {` — Server and name from the account in config; focus where typing starts.
+- `static ErrCode app_auth_start_stdin(AppState *state) {` — Part 22: --password-stdin signs in once with the password read at start, exactly as if it had been typed on the welcome screen. Both copies of the password are wiped whatever happens.
+- `memcpy(creds.user_name, state->config.user_name, name_len + 1u);` — Both PROTO_MAX_NAME_BYTES + 1.
+- `state->modal = MODAL_SIGN_IN;` — Typed on the welcome screen, which stays up until WELCOME.
+- `input_edit_insert(invite, str_make(creds->invite_code, RESET_CODE_CHARS));` — Kept visible in the form, so a refused sign-up can be retried.
+- `state->auth_mode = AUTH_MODE_SIGN_IN;` — "Cancel" on the 2FA prompt: drop the half-signed-in connection.
+- `static bool app_auth_fail(AppState *state, const char *message) {` — Submitting the form
+- `static bool app_auth_read_server(StrSlice server, AppConfig *next, WorkspaceInvite *out_invit...` — The server field: "host:port", "[v6]:port", "tls://host:port", or a clack://invite link (its code is used when creating an account).
+- `static bool app_auth_read_invite(AppState *state, const WorkspaceInvite *link, bool has_link,` — The invite for a new account: the field, else the link's code. Optional.
+- `static bool app_auth_read_account(AppState *state, AppConfig *next, NetCredentials *creds) {` — Server and name into `next` (a copy of the config for that account).
+- `memcpy(next->user_name, name.ptr, name.len);` — proto_user_name_is_valid bounds it.
+- `memcpy(creds->password, text.ptr, text.len);` — password_is_valid bounds len.
+- `static bool app_auth_read_form(AppState *state, AppConfig *next, NetCredentials *creds) {` — Fills creds and next from the form; false with modal_error set.
+- `return false;` — Answered by app_auth_submit, never read as a form.
+- `creds->has_legacy_token = true;` — Claims a pre-v5 account (auth_and_profiles.md §3).
+- `static void app_auth_open_other(AppState *state, AppConfig *next, NetCredentials *creds) {` — Another account (or the first): its own history file in the data dir.
+- `next->initial_channel[0] = '\0';` — --channel was meant for the first account.
+- `static void app_auth_back_to_form(AppState *state, const char *message) {` — Back to the idle form after a failed or cancelled attempt, keeping what was typed (server, name) and the form in use. An account opened just for this attempt that never signed in is closed and its files removed.
+- `InputEdit *code = app_auth_field(state, AUTH_FIELD_TOTP_CODE);` — The connection is waiting for the second factor: answer it.
+- `app_auth_back_to_form(state, "");` — The button reads "Cancel" while connecting (e.g. a wrong server).
+- `void app_auth_sign_out(AppState *state) {` — Revokes this device's session on the hub (it closes our connections), forgets the token, and goes back to the welcome screen.
+- `cmd.type = NET_CMD_SIGN_OUT;` — The hub revokes the session, then we disconnect.
+- `void app_auth_on_secured(AppState *state, const NetEvent *evt) {` — Network events
+- `state->account.has_hub_identity = true;` — Trust on first use: every later connection must show this key.
+- `app_auth_save_token(state, evt->data.welcome.token);` — After a password, or a refreshed session: replaces the old token.
+- `crypto_wipe(state->account.legacy_token, sizeof(state->account.legacy_token));` — Signed in with v5 credentials: a pre-v5 token has nothing left to do.
+- `state->account.last_method = NET_AUTH_TOKEN;` — Reconnects use the token.
+- `bool app_auth_on_server_error(AppState *state, ErrCode code) {` — Refusals of the sign-in itself (never of a later request, which only happen once ONLINE).
+- `app_auth_forget_token(state);` — A refused token is useless now: forget it so the next start asks.
+- `void app_auth_store_token(AppState *state, const uint8_t token[PROTO_TOKEN_BYTES]) {` — Part 15: used by the account security flows (app_security.c)
+- `state->modal_focus = 2;` — AUTH_FIELDS_TOTP: the code.
+
+## `app_auth_state.h`
+- **File overview:** Authentication, account session, profile avatar editing, and account security (2FA, key backup, device linking) state owned by AppState on the main thread.
+- `#define APP_MODAL_MAX_FIELDS 16u` — Text fields a dialog can hold (the welcome screen's reset form has the most).
+- `typedef enum {` — Part 15: the Profile tab's fields, then one per admin-defined field.
+- `PROFILE_FIELD_CUSTOM = 6,` — + i for workspace.profile_fields[i].
+- `typedef enum {` — Part 15: the Notifications tab's fields.
+- `typedef enum {` — Part 15: the Security tab's fields (each button uses the ones it needs).
+- `SECURITY_FIELD_PASSWORD = 0,` — Current password.
+- `SECURITY_FIELD_CODE = 3,` — 2FA code, or the user name to delete.
+- `typedef enum {` — Part 15: when an emoji status clears itself.
+- `typedef enum {` — What the welcome screen's form does.
+- `AUTH_MODE_REGISTER,` — Create an account.
+- `AUTH_MODE_RESET,` — New password with a reset code from the server's operator.
+- `AUTH_MODE_TOTP,` — Part 15: the hub asked for a 2FA code (or a recovery code).
+- `typedef enum {` — The welcome screen's fields, in order: sign in: server, name, password register: server, name, password, confirm reset: server, name, reset code, new password, confirm
+- `AUTH_FIELD_INVITE,` — Part 13: optional invite code when creating an account.
+- `AUTH_FIELD_TOTP_CODE,` — Part 15: 6 digits, or a recovery code.
+- `typedef enum {` — Our avatar in the profile dialog, before "Save" sends it.
+- `AVATAR_EDIT_KEEP,` — Unchanged.
+- `AVATAR_EDIT_CHOOSING,` — The file dialog is open.
+- `AVATAR_EDIT_PREPARING,` — A worker is cropping the picked photo.
+- `AVATAR_EDIT_NEW,` — Cropped and ready to upload.
+- `AVATAR_EDIT_REMOVE,` — "Remove" was pressed.
+- `SDL_Texture *preview;` — Circle-masked crop (AVATAR_EDIT_NEW); owned.
+- `Attachment attachment;` — The PNG to upload (AVATAR_EDIT_NEW).
+- `uint8_t *bytes;` — Owned (bigbuf), attachment.size bytes.
+- `typedef struct {` — The account this client signs in as, mirrored from the local database (the database itself belongs to the store thread).
+- `bool has_legacy_token;` — A pre-v5 hub's random token, kept only until it has been traded for the account's first password. SECRET.
+- `bool has_hub_identity;` — The hub's identity key, pinned on first contact (trust on first use).
+- `bool has_memory_token;` — A session token kept in memory when there is no keychain. SECRET.
+- `NetAuthMethod last_method;` — How the current connection signs in.
+- `TOTP_SETUP_WAITING,` — BEGIN or CONFIRM or DISABLE sent.
+- `TOTP_SETUP_SCAN,` — QR shown; waiting for the first code.
+- `TOTP_SETUP_CODES,` — Enabled: recovery codes shown once.
+- `LINK_STAGE_REQUESTED,` — New device: REQUEST sent, waiting for an OFFER.
+- `LINK_STAGE_PROMPT,` — Existing device: a new device asks; Approve or Decline.
+- `LINK_STAGE_OFFERED,` — Existing device: OFFER sent, waiting for REVEAL.
+- `LINK_STAGE_COMPARE,` — Both: compare the 6 digits (the existing device
+- `LINK_STAGE_SENT,` — confirms).
+- `LINK_STAGE_SENT,` — Existing device: PAYLOAD sent.
+- `uint8_t account_flags;` — ProtoAccountFlags from WELCOME (kept current).
+- `bool needs_link;` — The account's identity on the hub is another device's: ours is not published until this device is linked, restored, or reset.
+- `bool is_identity_deferred;` — WELCOME said HAS_IDENTITY; waiting for our
+- `AppSecPending pending;` — IDENTITY_KEY.
+- `char result[APP_MAX_NOTICE_BYTES];` — The Security tab's last outcome.
+- `uint8_t totp_secret[PROTO_TOTP_SECRET_BYTES];` — SECRET (SCAN only).
+- `char totp_secret_b32[40];` — SECRET (SCAN only).
+- `QrCode *qr;` — Heap (SCAN only).
+- `[RESET_CODE_CHARS + 1];` — SECRET, shown once.
+- `bool is_totp_retry;` — The sign-in code was wrong.
+- `char new_recovery_key[DLINK_RECOVERY_KEY_CHARS];` — SECRET: shown once after a
+- `char restore_key[DLINK_RECOVERY_CANON_CHARS +` — backup.
+- `1];` — SECRET: typed, until the GET answers.
+- `DeviceLink link;` — SECRET.
+- `int64_t link_deadline_ms;` — Monotonic.
+- `typedef enum {` — Part 15 buttons (components/account_views.c): one hit kind carries the action and its parameter (account_action_index).
+- `ACCT_ACT_STATUS_CLEAR_CHOICE,` — param = StatusClearChoice.
+- `ACCT_ACT_PRESENCE,` — param = ProtoPresence.
+- `ACCT_ACT_SNOOZE,` — param = minutes; 0 resumes.
+- `ACCT_ACT_CHANNEL_LEVEL,` — param = NotifyLevel.
+- `ACCT_ACT_ACTIVITY_ITEM,` — param = activity index.
+- `ACCT_ACT_NOTIFY_TOGGLE,` — param = AppNotifyToggle.
+- `ACCT_ACT_GROUP_EDIT,` — param = group index.
+- `ACCT_ACT_GROUP_DELETE,` — param = group index.
+- `ACCT_ACT_MENTION_PICK,` — param = suggestion index.
+- `ACCT_ACT_PROFILE_COPY_FIELD,` — param = custom field index (a contact row in the profile panel).
+- `ACCT_ACT_PROFILE_MENU_FIELD,` — The same copy from the profile panel's ⋮ menu. A separate action because a Clay id may be declared once per layout, and the row and the menu item are both on screen.
+- `ACCT_ACT_PROFILE_CHANNEL,` — param = Directory channel index (a Recent DMs row).
+- `ErrCode app_auth_start(AppState *state, NetCredentials *creds);` — Accounts (app_auth.c): sign-in, the keychain and the hub's identity. Connects with `creds` (wiped here) when given, else with the stored session token; without either, opens the welcome screen.
+- `void app_auth_open_welcome(AppState *state, const char *message);` — The welcome screen (no network), with `message` under the form.
+- `bool app_auth_on_server_error(AppState *state, ErrCode code);` — AUTH_FAILED / SESSION_EXPIRED / NAME_TAKEN; true when it was one.
+- `void app_auth_submit(AppState *state);` — The welcome screen's main button: sign in / create / reset, possibly as another account (app_switch_account), or cancel while connecting.
+- `void app_auth_store_token(AppState *state,` — Session token & TOTP helpers used by the security flows.
+- `void app_auth_enter_totp(AppState *state, bool is_retry);` — The hub asked this sign-in for a second factor.
+- `ErrCode app_profile_init(AppState *state);` — Profiles (app_profile.c): profile events, avatars and the profile dialog.
+- `bool app_profile_on_blob(AppState *state, NetEvent *evt);` — A fetched blob that belongs to an avatar; returns true if it took it.
+- `void app_profile_after_layout(AppState *state, const FeedLayoutInfo *info);` — After each frame: loads the avatars that were drawn.
+- `void app_profile_open(AppState *state);` — Fills the dialog with our profile.
+- `void app_profile_submit(AppState *state);` — "Save".
+- `void app_profile_discard_edit(AppState *state);` — Drops an unsaved avatar when the dialog closes.
+- `void app_sec_shutdown(AppState *state);` — Account security (app_security.c, Part 15).
+- `bool app_sec_on_server_error(AppState *state, ErrCode code);` — Refusals of a Security-tab request (password, 2FA, backup, linking).
+- `void app_sec_on_self_identity(AppState *state, const E2eePublicBundle *bundle);` — Our own IDENTITY_KEY from the hub: decides whether this device must link.
+- `AppState *state);` — Wipes the shown secret / recovery codes.
+- `void app_sec_totp_submit_challenge(AppState *state, StrSlice typed);` — The sign-in 2FA prompt: 6 digits, or a recovery code.
+- `void app_sec_backup_done(AppState *state);` — Wipes the shown recovery key.
+- `void app_sec_link_request(AppState *state);` — New device.
+- `void app_sec_link_approve(AppState *state);` — Existing device: start pairing.
+- `void app_sec_link_confirm(AppState *state);` — Existing device: the codes match.
+- `void app_sec_identity_reset(AppState *state);` — Gives up on linking: publishes this device's own new identity (messages encrypted to the old one stay unreadable here).
+- `bool app_sec_totp_qr(const AppState *state, const QrCode **out_qr);` — The pending 2FA secret as a QR code (TOTP_SETUP_SCAN only).
+- `void app_account_on_action(AppState *state, AccountAction action,` — Runs a Part 15 button (app_click_nav.c dispatches here).
+
+## `app_e2ee.c`
+- **File overview:** End-to-End Encryption lifecycle & 1:1 DM sealing/opening (Part 9).
+- **File overview:** Responsibilities: Generate or load our long-term Ed25519 + X25519 device identity on account open; encrypt private keys at rest using Argon2id + XChaCha20-Poly1305 and store in the OS keychain (with an encrypted backup in local SQLite `session.e2ee_sealed_identity`). Publish our signed public key bundle on WELCOME. Verify incoming peer bundles, apply TOFU pinning, persist to local DB, and alert the user if a peer's Ed25519 identity key ever changes. Encrypt/decrypt 1:1 DM text messages and encrypted attachment payloads using X25519 + BLAKE2b pairwise keys, XChaCha20-Poly1305 (192-bit CSPRNG nonces) with AAD binding (channel_id || sender_id || msg_id || ts_ms), and Ed25519 sender signatures.
+- `static bool app_e2ee_try_unlock_keychain(AppState *state, const DbSession *session) {` — Device Identity Lifecycle (Argon2id + OS Keychain)
+- `if (state->sec.is_identity_deferred || state->sec.needs_link) {` — Part 15: never replace the identity another of our devices published (that would lock every device out of past messages). Linking, a recovery key, or an explicit reset lifts this.
+- `void app_e2ee_on_identity_key(AppState *state, const NetEvent *evt) {` — Key Directory Events & TOFU Pinning
+- `user->e2ee_key_changed = false;` — Our own account's key: only our signed-in sessions can publish it, so it is trusted as is (and decides whether this device links).
+- `static ErrCode app_e2ee_derive_for_dm(const AppState *state, const DirChannel *channel,` — 1:1 DM Sealing & Opening
+- `static bool app_e2ee_blob_ref_matches(const NetEvent *evt, const E2eeDmPayload *payload) {` — The hub's blob reference must be the one the sender authenticated, or a hostile hub could swap the file under a genuine message.
+- `const char *group_fallback = NULL;` — Part 10/12: #channels are Sender Keys groups with AAD-bound kind + target_id.
+- `app_prod_on_message(state, channel->id, evt->data.e2ee_message.author_id);` — Stopped typing.
+- `if (msg_kind == PROTO_MSG_EDIT || msg_kind == PROTO_MSG_DELETE) {` — Part 12: MSG_EDIT & MSG_DELETE require verified AEAD + matching inner target & author.
+- `if (store_delete_message(state->store, target_id,` — PROTO_MSG_DELETE
+- `parent_id = payload.parent_id;` — Inner authenticated fields override wire hints if present.
+- `if (decrypted && msg_kind == PROTO_MSG_POST) {` — Part 15: mentions and keywords can only be found after decryption, so notifications are decided here, on this device, never by the hub.
+- `void app_e2ee_adopt_identity(AppState *state, const E2eeIdentity *id) {` — Part 15: this device takes the account's identity (from a linked device or a recovery-key backup). It replaces ours in memory, in the keychain and in the session record; then the (identical) key is published.
+
+## `app_e2ee_state.h`
+- **File overview:** End-to-end encryption state (Parts 9–10): 1:1 DM identity and group channel Sender Keys chains, owned by AppState on the main thread.
+- `typedef struct {` — 1:1 DM E2EE identity & sealed backup (Part 9, app_e2ee.c).
+- `E2eeIdentity identity;` — SECRET: wiped on shutdown.
+- `#define APP_GROUP_MAX_RECEIVERS                                                \` — Group channel E2EE (Part 10, app_group.c): Sender Keys.
+- `4096u` — Peer chains held in memory (~3 KiB each).
+- `#define APP_GROUP_KEEP_EPOCHS 32u` — Per (channel, sender). Equal to the hub's mailbox depth (HUB_SENDER_KEY_KEEP_EPOCHS) and DB_SENDER_KEEP_EPOCHS: the hub re-sends its stored keys at every bootstrap, so a smaller client window would evict and re-install the same epochs over and over.
+- `typedef struct {` — Our outgoing chain in one channel and who already holds it. Not persisted: every launch starts a new epoch (and so does any member leaving).
+- `uint64_t channel_id;` — 0: free slot.
+- `SkChain chain;` — SECRET. epoch 0: none yet (generate on next send).
+- `uint64_t *recipients;` — Heap; user ids that were sent this epoch.
+- `SkReceiver rx;` — SECRET.
+- `uint64_t installed_seq;` — Lower = older; the oldest epoch is evicted first.
+- `AppGroupReceiver *receivers;` — Heap.
+- `void app_e2ee_shutdown(AppState *state);` — E2EE (app_e2ee.c, Part 9): device identity, key directory, 1:1 DM AEAD & Safety Numbers.
+- `void app_group_shutdown(AppState *state);` — Group E2EE (app_group.c, Part 10): Sender Keys distribution, ratchet, rotation.
+- `void app_group_leave_active(AppState *state);` — Leave the active channel / remove a member from it (creator only; the hub decides).
+
+## `app_profile.c`
+- **File overview:** Profiles (Part 5), on the wiring layer: profile announcements, avatar pictures and the profile settings dialog.
+- **File overview:** Life of an avatar on screen (keyed by the rendition's SHA-256): drawn -> LOAD_AVATAR job (disk cache, decode, circle mask) -> texture \-> not cached: FETCH_BLOB -> STORE_AVATAR job (digest check, cache, decode) -> texture A profile change announces new digests. Entries for the old digests are simply no longer drawn and age out; digests that did not change keep their texture and file, so nothing is downloaded twice.
+- `#include <SDL3/SDL.h>` — Changing ours: dialog -> file dialog -> PREPARE_AVATAR job (crop square, shrink, re-encode as PNG: EXIF and every other metadata dropped) -> preview -> "Save" uploads it -> the hub re-encodes it into the 64 and 256 px renditions and announces our new profile to everyone, us included.
+- `#define APP_PROFILE_MAX_MEMBER_AVATARS 200u` — Members whose avatars are loaded per frame (the member list draws at most this many rows).
+- `static void app_profile_free_texture(void *texture, void *userdata) {` — Lifecycle
+- `static void app_profile_store(AppState *state, const NetEvent *evt) {` — Profile announcements
+- `ErrCode err = store_set_profile(state->store, row);` — Copies it; keeps revisions monotonic.
+- `static void app_profile_request_fetch(AppState *state, AvatarEntry *entry) {` — Avatar textures
+- `entry->state = AVATAR_STATE_FAILED;` — Retried on reconnect.
+- `static void app_profile_use(AppState *state, const AvatarPair *avatar, bool is_large) {` — Marks an avatar as drawn this frame and loads it if needed.
+- `app_profile_use_user(state, state->self_user_id, false);` — Sidebar.
+- `evt->data.blob.bytes = NULL;` — Moves into the job (released by submit on failure).
+- `static SDL_Texture *app_profile_texture(AppState *state, const MediaImage *image) {` — UI thread (SDL rendering). NULL when the image cannot become a texture.
+- `SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);` — The circle mask is alpha.
+- `return;` — Recycled meanwhile.
+- `entry->state = AVATAR_STATE_NONE;` — Asked for again when next drawn.
+- `void app_profile_discard_edit(AppState *state) {` — The profile dialog
+- `memset(edit, 0, sizeof(*edit));` — stage = AVATAR_EDIT_KEEP.
+- `static int16_t app_profile_local_offset_min(void) {` — This computer's offset from UTC now, in minutes (shown as the person's local time on their profile card).
+- `static bool app_profile_read_extras(AppState *state, const DirUser *self, ProfileExtrasText *...` — Our extras as the Profile tab has them (status emoji and expiry kept).
+- `static bool app_profile_send(AppState *state, StrSlice name, StrSlice status, StrSlice bio,` — Sends the whole profile: v14 SET_PROFILE replaces the extras too, so they always travel together.
+- `return;` — The dialog closed meanwhile.
+- `return;` — Cancelled (or an unusable path): keep the current avatar.
+- `return;` — Abandoned; media_result_release frees the bytes.
+- `result->data.avatar_prepared.bytes = NULL;` — Ours now.
+- `static bool app_profile_check_texts(AppState *state, StrSlice name, StrSlice status, StrSlice...` — The three texts as typed, checked; false with modal_error set.
+- `app_send_command(state, &cmd);` — Took the bytes; released on failure.
+- `return;` — Wait for the picture.
+- `static const char *const STATUS_DEFAULT_EMOJI = "speech_balloon";` — Part 15: emoji status (MODAL_STATUS) and profile cards
+- `static int64_t app_status_expiry_ms(StatusClearChoice choice) {` — Wall-clock time a status set now clears at (0 = never).
+- `local.tm_mday += (7 - local.tm_wday) % 7;` — Through Sunday night.
+- `if (emoji.len >= 2 && emoji.ptr[0] == ':' && emoji.ptr[emoji.len - 1] == ':') {` — ":palm_tree:" and "palm_tree" mean the same shortcode.
+
+## `app_security.c`
+- **File overview:** Part 15: account security from the Security settings tab and the sign-in screen: change password, delete account, two-factor authentication (TOTP), the recovery-key backup of the E2EE identity, and SAS pairing of a new device. Every secret here is wiped as soon as it was shown or sent.
+- `#define APP_LINK_TIMEOUT_MS (5 * 60 * 1000)` — Matches the hub's HUB_DEVICE_LINK_TTL_MS.
+- `void app_sec_change_password(AppState *state, StrSlice old_password, StrSlice new_password, S...` — Password and account
+- `if (!str_equals(typed_name, str_from_cstr(state->config.user_name))) {` — Typing the name is the "are you sure": nothing about it is secret.
+- `app_auth_store_token(state, evt->data.password_changed.token);` — This device stays signed in with the new token; the hub closed the others.
+- `void app_sec_totp_begin(AppState *state, StrSlice password) {` — Two-factor authentication
+- `static void app_sec_show_secret(AppState *state, const uint8_t secret[PROTO_TOTP_SECRET_BYTES...` — The authenticator app scans otpauth://totp/<workspace>:<name>?secret=...
+- `err = net_command_make_totp_verify(0, typed, &cmd);` — Normalized as a recovery code.
+- `void app_sec_backup_create(AppState *state) {` — Recovery-key backup of the E2EE identity
+- `void app_sec_link_reset(AppState *state) {` — Device linking (documentation/protocol_v14.md section 6)
+- `void app_sec_link_confirm(AppState *state) {` — Existing device, after comparing the six digits on both screens.
+- `state->sec.link_deadline_ms = (int64_t)SDL_GetTicks() + 5000;` — Shows "Done" briefly.
+- `return;` — Busy with another pairing: the hub times this one out.
+- `app_sec_link_fail(state, "Linking stopped: the new device's key did not match. Nothing was se...` — A key that does not match its commitment: someone in the middle.
+- `return;` — Another pairing, or one we already gave up.
+- `void app_sec_on_self_identity(AppState *state, const E2eePublicBundle *bundle) {` — Our account's published key. Equal to ours: nothing to do. Different: another device published first, so this one must link (or restore).
+- `void app_sec_on_net_event(AppState *state, NetEvent *evt) {` — Events, errors, timers

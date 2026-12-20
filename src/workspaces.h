@@ -6,8 +6,8 @@
 #include <stdint.h>
 
 #include "core/arena.h"
-#include "ui/app.h"
-#include "ui/workspace.h"
+#include "ui/app/app.h"
+#include "ui/model/settings/workspace.h"
 
 typedef struct {
     AppState *apps[APP_MAX_WORKSPACES];

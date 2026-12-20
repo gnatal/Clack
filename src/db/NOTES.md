@@ -193,7 +193,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `uint8_t state;` — 0=pending, 1=done
 - `#define DB_ACTIVITY_PREVIEW_MAX 200u` — --- Part 15: notification settings and the Activity feed ---
 - `#define DB_MAX_ACTIVITY         200u` — Older entries are trimmed on insert.
-- `#define DB_NOTIFY_LEVEL_MAX     3u` — NotifyLevel (ui/notify_rules.h) is 0..3.
+- `#define DB_NOTIFY_LEVEL_MAX     3u` — NotifyLevel (ui/model/personal/notify_rules.h) is 0..3.
 - `uint8_t notify_level;` — 0..DB_NOTIFY_LEVEL_MAX.
 - `DB_ACTIVITY_MENTION  = 0,` — @name, @group, @here/@channel.
 - `DB_ACTIVITY_REPLY    = 3,` — In a followed thread.

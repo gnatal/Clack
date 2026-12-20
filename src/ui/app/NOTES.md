@@ -1,0 +1,294 @@
+# `src/ui/app/` Notes
+
+App state, startup, per-frame tick and event dispatch, plus features that span the whole window.
+
+## `app.c`
+- `#define APP_HEIGHT_EPSILON 0.5f` — Heights within this many points count as unchanged (sub-pixel jitter).
+- `void app_notice(AppState *state, const char *fmt, ...) {` — Small helpers
+- `return str_make(buf, unicode_sanitize(text, buf, cap));` — Never longer than the input, so a PROTO_MAX_TEXT_BYTES buffer fits.
+- `void app_mark_read(AppState *state, DirChannel *channel) {` — Marks everything in the active channel as read, in memory and on disk.
+- `return;` — "Mark unread from here" keeps it unread while it stays open.
+- `app_notify_on_channel_open(state, channel);` — Part 15: its mentions are read now.
+- `mw_reset(&state->window, channel_id);` — The "View / Channel arena" reset.
+- `app_prod_on_channel_switch(state, channel);` — Divider watermark, before reading.
+- `app_channels_on_channel_switch(state);` — Part 16: that channel's documents.
+- `app_switch_channel(state, channel_id);` — Its LATEST request is superseded below.
+- `state->window.has_newer = channel->last_message_id > message_id;` — The page that ends with the message; newer ones load as the feed scrolls.
+- `static uint64_t app_dm_peer(const AppState *state, const NetEvent *evt) {` — Network events -> state (the reducer)
+- `static uint64_t app_dm_peer(const AppState *state, const NetEvent *evt) {` — A DM names its two users; the peer is whichever one is not us (both are us in notes to self). 0 when we are not one of them: never shown.
+- `static DirChannel *app_store_channel(AppState *state, const NetEvent *evt, bool *out_is_pendi...` — Files the channel (or DM) in the directory and the local database.
+- `if (dir_upsert_group_dm(&state->dir, id, &channel) != ERR_OK) {` — Part 20: persist Group DMs in encrypted local SQLite so they appear immediately on launch before hub sync.
+- `channel->is_group_dm = false;` — A converted group DM is a private #channel now.
+- `static void app_copy_channel_meta(DirChannel *channel, const NetEvent *evt) {` — Part 16 fields of CHANNEL: what the header, browser and documents show.
+- `if (channel->sync != CHANNEL_SYNC_IN_FLIGHT) {` — One backfill at a time per channel: two overlapping syncs could interleave pages with live messages and break id ordering.
+- `if (is_pending) {` — Part 22 fix: a channel shown only because nothing was open yet (#general arriving first) keeps --channel pending, so the wanted one still opens when its CHANNEL arrives on a first launch.
+- `NetCommand cmd = {0};` — The hub creates it (or re-announces it); app_on_channel switches.
+- `static void app_show_message(AppState *state, const NetEvent *evt, bool was_at_bottom) {` — Adds a message to the loaded window if it belongs there.
+- `return;` — The window is scrolled into history; the DB has it.
+- `window->has_newer = true;` — Trimming the top would move what the reader is looking at; leave the newest messages in the database until they scroll down.
+- `static char display[PROTO_MAX_TEXT_BYTES];` — UI thread only.
+- `if (channel == NULL || id <= channel->last_message_id) {` — Per channel the hub delivers strictly increasing ids, so anything at or below the watermark is a duplicate (e.g. a resent backfill page).
+- `return;` — Shown in the "Add emote" dialog.
+- `return;` — Sign-in refusals reopen the sign-in dialog.
+- `for (size_t i = 0; i < state->dir.channel_count; i++) {` — A new connection starts unsynced everywhere, and presence is unknown.
+- `app_account_on_welcome(state, evt);` — Before publishing: may defer it.
+- `if (!app_emoji_on_blob(state, evt) && !app_profile_on_blob(state, evt)) {` — Emotes, avatars and attachments share blob downloads; each claims its own.
+- `app_media_on_net_event(state, evt);` — May take ownership of fetched bytes.
+- `static void app_merge_page(AppState *state, const StorePage *page, MwTrimSide side) {` — Database pages -> message window
+- `static char display[PROTO_MAX_TEXT_BYTES];` — UI thread only.
+- `state->should_scroll_to_bottom = true;` — A search jump: the hit is the last row.
+- `window->has_older = false;` — Allow rows below the current first id.
+- `static Arena scratch = {0};` — Anchor capture needs a little scratch memory; reuse a static arena so this never allocates per call.
+- `static bool app_store_heights(AppState *state, const FeedLayoutInfo *info) {` — Feed: measured heights and paging
+- `return;` — The welcome screen: no feed, no media, no store.
+- `state->needs_redraw = true;` — Estimates were replaced by real heights: lay out again, keeping either the bottom or the first visible message in place.
+- `static void app_on_stored_user(const DbUser *user, void *userdata) {` — Lifecycle
+- `static void app_take_session(AppState *state, const DbSession *session) {` — What the session record says about the account (secrets included).
+- `static ErrCode app_forget_hub_key(AppState *state, DbContext *db, DbSession *session) {` — --forget-hub-key: the operator confirmed a new hub identity; trust the next one seen (it is pinned again on first contact).
+- `static ErrCode app_check_session(AppState *state, DbContext *db, DbSession *out_session) {` — A history file belongs to one account on one server: ids from another hub would collide.
+- `static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWakeFn wake_fn,` — Synchronous: runs once at startup, before the window loop (like Part 1's history load). Afterwards the DbContext belongs to the store thread.
+- `ErrCode err = app_storage_open(state, &db);` — Encrypted at rest (Part 10).
+- `err = db_load_pins(db, app_prod_on_stored_pin, state);` — Part 14A: offline pin badge.
+- `err = db_load_channel_prefs(db, app_notify_on_stored_prefs, state);` — Part 15.
+- `db_close(&db);` — No-op once the store owns it.
+- `static void app_open_first_channel(AppState *state) {` — --channel if cached (else open it once the hub announces it), then #general, then whatever comes first.
+- `static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Renderer *renderer...` — Everything that does not depend on an account: the welcome screen needs only this.
+- `state->unfurl_cache = calloc(APP_UNFURL_CACHE_CAP, sizeof(AppUnfurlEntry));` — Drafts and the offline outbox grow on first use (Part 22).
+- `state->next_client_nonce = clack_read_u64_le(seed) & ((1ull << 48) - 1ull);` — Keep top bits clear so increments never wrap to 0 in practice.
+- `static ErrCode app_open_account(AppState *state, NetCredentials *creds) {` — The account in state->config: its history, media cache and network.
+- `app_open_first_channel(state);` — Cached history shows before the hub answers.
+- `app_auth_open_welcome(state, "");` — Nobody has signed in on this computer yet.
+- `app_draft_save_active(state);` — Save active drafts before stopping storage; stop network first so no new messages arrive.
+- `app_profile_shutdown(state);` — Before the media worker its jobs use.
+- `crypto_wipe(&state->db_key, sizeof(state->db_key));` — The store no longer reads pages.
+- `uint32_t app_media_user_event_type(void) {` — One SDL event type for every workspace's file dialogs (registered once).
+- `typedef struct {` — What ties an AppState to main.c's workspace list survives an account switch inside the same workspace (the state itself is reset).
+- `OsNotify *os;` — Part 15: the window's banners, badge and tray (borrowed).
+- `static void app_remove_if_present(const char *path, const char *suffix) {` — Removes `path` if it exists (an empty directory, or a file).
+- `SDL_RemovePath(full);` — Fails harmlessly when absent (or a non-empty directory).
+- `if (!state->has_account || state->self_user_id != 0 || state->config.has_explicit_db) {` — Only files this run created for an account that never signed in: a user id on file means it did, and its history is never touched.
+- `app_shutdown(state);` — Closes the database first.
+- `app_remove_if_present(db_path, "-media");` — Empty: nothing was ever downloaded.
+- `AppConfig next = *config;` — Copies first: `config` may point into the state about to be reset.
+- `uint32_t media_event_type = state->media_event_type;` — SDL event types are never freed.
+
+## `app.h`
+- `#define APP_MAX_EVENTS_PER_DRAIN 2048u` — AppState is owned by the main thread. Other threads never touch it: the network and storage threads only exchange messages through queues, which app_drain_events() folds into this state once per loop iteration.
+- `#define APP_MAX_EVENTS_PER_DRAIN 2048u` — app.c / the app_*.c files are the wiring layer (CLAUDE.md §2): the only UI files allowed to talk to the transport and the store. Components only read AppState.
+- `#define APP_MAX_EVENTS_PER_DRAIN 2048u` — Bounds the work done per frame when a burst of events arrives; the rest is handled on the next iteration without waiting for input.
+- `char user_name[PROTO_MAX_NAME_BYTES + 1];` — The account and server. An empty user_name means none is chosen yet: the app opens on the welcome screen (sign in / create an account).
+- `bool has_explicit_server;` — --server was given.
+- `1];` — Optional: open this channel first.
+- `bool has_explicit_db;` — --db: this window is bound to one account.
+- `char data_dir[APP_MAX_PATH_BYTES];` — The user data directory (ends with a separator) and the file naming the last account that signed in (ui/model/settings/account_file.h).
+- `const char *font_path;` — Borrowed from argv; may be NULL.
+- `const char *screenshot_path;` — Borrowed from argv; may be NULL.
+- `bench_frames;` — > 0: render this many frames back to back, report, exit.
+- `uint32_t cache_max_mb;` — Part 18: --cache-max-mb (0 = default 1024 MiB).
+- `bool bench_startup;` — Render first frame, log cold-start latency, exit (Part
+- `uint32_t bench_memory_s;` — 7). Part 22: --bench-memory <s>: log memory s seconds after start, exit.
+- `bool has_password_stdin_flag;` — Part 22: --password-stdin (benchmarks and scripted smoke tests): the password read from standard input, used once to sign in as --name when there is no saved session, then wiped. SECRET: never logged.
+- `bool use_keychain;` — Part 5. Without the keychain, session tokens live in memory only and every start asks for the password again.
+- `should_forget_hub_key;` — --forget-hub-key: trust a new hub identity once.
+- `bool use_tls;` — Part 13: native TLS 1.3 under the pinned-identity handshake. The CA file is optional (system roots otherwise); never a secret.
+- `char open_link[PERMALINK_MAX_URI_BYTES + 1];` — Part 14A: a clack:// permalink to open once the window is up (--open or a bare clack:// argument). Validated again before use; never causes a connection to a hub that is not already configured.
+- `typedef enum {` — A workspace tile's status dot (the Activity Bar).
+- `CONN_STATUS_CONNECTING,` — Dialling (or waiting to retry).
+- `CONN_STATUS_AUTHENTICATING,` — Encrypted; AUTH sent, waiting for WELCOME.
+- `CONN_STATUS_REFUSED,` — The hub rejected our name or token; no retries.
+- `CONN_STATUS_SIGNED_OUT,` — No session: waiting for a password (not connected).
+- `#define APP_MAX_WORKSPACES 9u` — Part 13: what the hub says about itself (WORKSPACE_INFO), and the Activity Bar model main.c fills in for the window's active workspace.
+- `uint32_t features;` — ProtoFeature bits.
+- `uint8_t profile_field_count;` — Part 15: admin-defined profile fields (labels, in order).
+- `uint8_t compliance_flags;` — Part 21 (v19). Any compliance flag, or a policy whose signature did not verify, shows the permanent shield badge in every channel header.
+- `char initials[8];` — One or two characters (UTF-8) for the tile.
+- `bool can_add;` — Fewer than APP_MAX_WORKSPACES open.
+- `MODAL_NEW_DM,` — Type a user name to open direct messages with them.
+- `MODAL_ADD_EMOTE,` — Name a custom emote, then pick its image file.
+- `MODAL_SIGN_IN,` — The full-window welcome screen: sign in, create an account,
+- `MODAL_PROFILE,` — reset.
+- `MODAL_PROFILE,` — Our display name, status, bio and avatar.
+- `MODAL_CALL_DEVICES,` — Microphone, speaker, webcam & Relay-Only privacy
+- `MODAL_SEARCH,` — settings (Part 6).
+- `MODAL_SEARCH,` — Local full-text search over every stored message (Part 10).
+- `MODAL_MEMBERS,` — Channel members: leave, or remove someone (creator).
+- `MODAL_REMIND,` — Part 14B: remind me presets + custom time.
+- `MODAL_SCHEDULE_CUSTOM,` — Part 14B: custom "Send Later" delivery time.
+- `MODAL_FORWARD,` — Part 14B: forward message to channel / DM.
+- `MODAL_CREATE_SNIPPET,` — Part 14B: syntax-highlighted code/text snippet.
+- `MODAL_TRANSLATE_NOTICE,` — Part 14B: opt-in privacy notice & LibreTranslate
+- `MODAL_STATUS,` — config.
+- `MODAL_STATUS,` — Part 15: emoji status, text and when it clears.
+- `MODAL_DEVICE_LINK,` — Part 15: link this device / approve a new one (SAS).
+- `MODAL_CHANNEL_NOTIFY,` — Part 15: this channel's notification level and mute.
+- `MODAL_CHANNELS,` — Part 16: AppChannels.view says which (browser, details,
+- `MODAL_QUICK_SWITCHER,` — docs...).
+- `MODAL_QUICK_SWITCHER,` — Part 18: VS Code Command Palette-style Quick Switcher
+- `MODAL_SHORTCUTS,` — (Cmd+K).
+- `MODAL_SHORTCUTS,` — Part 18: Keyboard Shortcut Cheat Sheet (Cmd+/).
+- `MODAL_FILES_BROWSER,` — Part 18: Shared Files Browser filterable by kind.
+- `MODAL_ADMIN,` — Part 21: the Admin Console (AppAdmin.tab says which page).
+- `MODAL_REPORT,` — Part 21: report a message to the workspace admins.
+- `typedef enum {` — Tabs inside the Preferences / Settings dialog (Part 11, MODAL_PROFILE).
+- `SETTINGS_TAB_NOTIFICATIONS = 5,` — Part 15.
+- `SETTINGS_TAB_SECURITY = 6,` — Part 15: password, 2FA, key backup, devices.
+- `SETTINGS_TAB_ABOUT = 7,` — Part 22: language, version, signed updates.
+- `uint64_t self_user_id;` — 0 until known (session file or WELCOME).
+- `uint64_t active_channel_id;` — 0 = none yet.
+- `MessageWindow window;` — Loaded slice of the active channel.
+- `uint64_t next_client_nonce;` — Monotonic non-zero nonce for optimistic sends
+- `uint32_t page_request_id;` — (Part 7).
+- `InputEdit input;` — Message composer.
+- `uint32_t modal_focus;` — Which of modal_inputs the keyboard edits.
+- `char add_emote_name[EMOJI_MAX_NAME_BYTES + 1];` — The name being added.
+- `uint8_t add_emote_sha256[ATTACH_SHA256_BYTES];` — Its image, once uploading.
+- `1];` — Open it once the hub confirms.
+- `uint64_t pending_dm_user_id;` — Open the DM with this user once the hub
+- `bool pending_group_dm;` — announces it.
+- `bool pending_group_dm;` — Part 16: open the next group DM the hub announces.
+- `has_backlog;` — Events left undrained; run the loop again without waiting.
+- `SDL_Renderer` — Media (Part 3, app_media.c).
+- `*renderer;` — Borrowed from main: textures for thumbnails and video.
+- `uint32_t preparing_uploads;` — Files being read and hashed by the worker.
+- `uint32_t media_event_type;` — SDL user event carrying file dialog results.
+- `float window_w;` — Layout size in points, set by main before each layout.
+- `EmoteTable emotes;` — Emoji (Part 4, app_emoji.c).
+- `bool picker_in_thread;` — True when picker was opened from the thread panel.
+- `uint32_t picker_category;` — EmojiCategory, or EMOJI_CAT_COUNT for custom.
+- `uint64_t picker_message_id;` — != 0: the picker adds a reaction to it.
+- `uint32_t autocomplete_index;` — Highlighted suggestion.
+- `size_t autocomplete_dismissed_at;` — ':' offset Esc closed (SIZE_MAX = none).
+- `bool needs_reaction_refresh;` — Re-read reactions of the loaded window.
+- `bool needs_thread_reaction_refresh;` — Re-read reactions of the open thread
+- `AppAccount account;` — window.
+- `AppAccount account;` — Accounts and profiles (Part 5, app_auth.c and app_profile.c).
+- `bool has_account;` — An account's local history, media cache and network are open. False only on the welcome screen before anyone has signed in.
+- `AuthMode auth_mode;` — The welcome screen's form.
+- `AppCall call;` — Calls (Part 6, app_call.c) & Group Huddles (Part 19, app_huddle.c).
+- `AppE2ee e2ee;` — E2EE identity & 1:1 DM encryption (Part 9, app_e2ee.c).
+- `AppGroup group;` — Group E2EE (Part 10, app_group.c) and local search (app_search.c).
+- `uint64_t jump_to_message_id;` — Ask the hub to re-send a page around this message once it is loaded.
+- `FeedSelection selection;` — Text selected in the feed (app_text_input.c).
+- `bool is_input_dragging;` — Mouse held after pressing in the focused field.
+- `UiPrefs prefs;` — Part 11: VS Code theme engine & Preferences.
+- `bool show_format_toolbar;` — Part 12: Threads, Edit/Delete, Formatting Toolbar, Drafts, Outbox, Unfurling.
+- `AppDraft *drafts;` — Part 22: both grow on demand (core/grow.h) up to their APP_MAX_* cap; NULL until the first draft / queued message.
+- `AppUnfurlEntry *unfurl_cache;` — Heap array of APP_UNFURL_CACHE_CAP.
+- `AppWorkspaceInfo workspace;` — Part 13: multi-workspace. Each AppState is one workspace session; main.c owns the list, the rail model and switching.
+- `AppProductivity prod;` — Part 14A: pins, unreads, typing, receipts.
+- `AppNotify notify;` — Part 15: notifications, presence, groups, Activity; account security.
+- `AppChannels *chan;` — Part 16: channels, group DMs, guests, sidebar layout, documents.
+- `AppAdmin *admin;` — Part 21: Admin Console, report dialog (heap, app_admin.c).
+- `AppPolish *polish;` — Part 22: updater, languages, keyboard focus (heap, app_polish.c).
+- `QsResults quick_switcher;` — Part 18: Quick Switcher, Back/Forward nav history, Pop-Out windows, Files Browser, Clips & GIF.
+- `int8_t files_kind_filter;` — -1 = all; 0..3 = AttachKind.
+- `gif_picker_enabled;` — Opt-in GIF picker tab (off by default for privacy).
+- `ActivityRail rail;` — Filled by main before every layout.
+- `uint32_t requested_workspace;` — 1-based tile index clicked; 0 = none.
+- `bool wants_add_workspace;` — The rail's "+".
+- `bool wants_close_workspace;` — Esc on an added workspace's welcome screen.
+- `bool is_added_workspace;` — Opened with "+" (closing it is allowed).
+- `FeedAnchor saved_feed_anchor;` — Where the feed was when switched away.
+- `bool (*is_account_open_elsewhere)(const struct AppState *self,` — Set by main.c: true when another open workspace already uses this account (same user and server), so two sessions never share files.
+- `PageCipherKey db_key;` — Part 10: seals every page of the local database (app_storage.c). SECRET. Must outlive the store thread, which uses it until store_stop.
+- `void (*wake_fn)(void *userdata);` — Kept for restarting the network after a sign-in (app_auth.c).
+- `void app_server_label(const AppConfig *config, char *out, size_t cap);` — Part 13: "host:port" or "[v6]:port" for display and records.
+- `StrSlice app_account_namespace(const AppConfig *config, char *buf, size_t cap);` — The keychain namespace of an account: "user@host:port" ("user@[v6]:port"). Every secret of one workspace is stored under it, so workspaces never share tokens or keys.
+- `uint32_t app_unread_total(const AppState *state);` — Total unread messages over every channel (the rail's badge).
+- `bool app_workspace_can_invite(const AppState *state);` — Members may create invite links here (WORKSPACE_INFO features, online).
+- `void app_workspace_create_invite(AppState *state);` — Asks the hub for a 7-day, 10-use invite; the link is copied when it arrives.
+- `ErrCode app_init(AppState *state, const AppConfig *config,` — With an account in config: opens its local database (directory + unread counts), then starts the storage, media and network threads. Without one: only the welcome screen. wake_fn is called from those threads when results are waiting. `renderer` is borrowed for creating media textures; it must outlive the app.
+- `void app_shutdown(AppState *state);` — Stops threads (flushing pending writes) and frees everything.
+- `void app_switch_account(AppState *state, const AppConfig *config,` — Signs in as another account (or the first one): closes the current one entirely, then opens `config`'s and connects with `creds` (wiped here). If its history cannot be opened, the welcome screen says so.
+- `bool app_discard_unused_account(AppState *state);` — After a first sign-in that failed or was cancelled: if the open account never signed in on this computer, closes it and deletes the local files opening it created (a mistyped name leaves nothing behind). The state is then the welcome screen's, without an account. False when nothing was done.
+- `void app_drain_events(AppState *state);` — Folds network events and database pages into the state.
+- `void app_feed_after_layout(AppState *state, const FeedLayoutInfo *info);` — After each rendered frame: stores row heights and requests pages near edges.
+- `void app_handle_sdl_event(AppState *state, const SDL_Event *event);` — Input (app_input.c).
+- `void app_select_begin(AppState *state, uint64_t message_id, uint32_t offset,` — Feed text selection: a press on message text (clicks = 1, 2 or 3 for position, word, message), drags, and the release.
+- `void app_select_release(AppState *state);` — Ends a feed or input-field drag.
+- `void app_input_press(AppState *state, size_t offset, uint32_t clicks,` — Mouse in the focused text field: a press at byte `offset` (1 click places the cursor, 2 select a word, 3 everything; Shift extends), then drags.
+- `InputEdit *app_focused_input(AppState *state);` — The text field the keyboard edits: the focused dialog field, else the composer. app_focus_field is its InputFieldIndex (input_bar.h).
+- `bool app_modal_field_is_secret(const AppState *state, uint32_t field);` — Dialog fields whose text is drawn masked (passwords).
+- `CLACK_PRINTF(2, 3)` — Shared by app.c and the input files.
+- `void app_jump_to_message(AppState *state, uint64_t channel_id,` — Opens a channel scrolled to one message (a search result, Part 10).
+- `void app_open_dm(AppState *state, uint64_t user_id);` — Shows the direct messages with a user, asking the hub to create them the first time (our own id opens notes to self).
+- `const char *app_status_label(const AppState *state);` — "Online", "Connecting to host:port...", ...
+
+## `app_internal.h`
+- **File overview:** Declarations shared only by the wiring layer (app.c and the app_*.c files). Components never include this header, which is what keeps the database headers out of them (CLAUDE.md §2).
+- `void app_emoji_apply_reactions(AppState *state, const StorePage *page);` — Reactions carried by a message page or a reactions-only refresh.
+- `StrSlice app_display_text(StrSlice text, char *buf, size_t cap);` — Text as it is shown: bidi controls removed, combining marks capped.
+- `ErrCode app_e2ee_init(AppState *state, const DbSession *session);` — Part 9: initialize/unlock device E2EE identity from OS keychain or DB backup.
+- `void app_group_on_stored_key(const DbSenderKey *key, void *userdata);` — Part 10: visitor for db_load_sender_keys at startup (app_group.c).
+- `ErrCode app_storage_open(AppState *state, DbContext **out_db);` — Part 10 (app_storage.c): opens the account's database encrypted at rest, with its master key from the OS keychain (an in-memory key without one).
+- `void app_search_on_page(AppState *state, StorePage *page);` — Part 10 / Part 18: search, tabs, sort, and full-history backfill (app_search.c).
+- `void app_quick_switcher_open(AppState *state);` — Part 18: Quick Switcher, Back/Forward history, Pop-Out, Files Browser, Clipboard paste.
+- `void app_draft_on_loaded(const DbDraft *draft, void *userdata);` — Part 12 (app_messaging.c): drafts, offline outbox, threads, unfurl worker.
+- `void app_mark_read(AppState *state, DirChannel *channel);` — Part 14A (app_productivity.c). Marks everything in a channel read (unless "Mark unread" holds the open channel), in memory and on disk, and syncs the cursor to the hub.
+- `void app_admin_after_success(AppState *state, ProtoAdminOp op, const NetEvent *evt);` — Part 21 (app_admin.c, app_admin_actions.c).
+- `void app_notify_on_stored_prefs(const DbChannelPrefs *prefs, void *userdata);` — Part 15 (app_notify.c): DB visitors at startup.
+- `bool app_group_parse_members(const AppState *state, StrSlice csv, uint64_t *out, size_t cap,...` — Part 15 (app_account.c): "ana, bo, @cy" -> ascending, de-duplicated ids of known users; on an unknown name, false and the name in `bad`.
+- `ErrCode app_prod_b_init(AppState *state);` — Part 14B (app_productivity_b.c).
+
+## `app_part18.c`
+- **File overview:** Part 18 UI controllers: Quick Switcher (Cmd/Ctrl+K), Back/Forward history, Pop-Out conversations, Files Browser, and Clipboard Image Paste.
+- `void app_quick_switcher_open(AppState *state) {` — Quick Switcher (Cmd/Ctrl+K)
+- `for (size_t i = 0; i < state->dir.channel_count; i++) {` — Channels, DMs, Group DMs.
+- `for (size_t i = 0; i < state->dir.user_count; i++) {` — People (for starting a DM).
+- `void app_nav_back(AppState *state) {` — Back / Forward Navigation History
+- `void app_popout_current(AppState *state) {` — Multi-Window Pop-Out Conversations
+- `void app_files_browser_open(AppState *state, int8_t kind_filter) {` — Files Browser
+- `bool app_media_paste_clipboard(AppState *state) {` — Clipboard Image Paste (SDL_GetClipboardData)
+
+## `app_polish.c`
+- **File overview:** Part 22: the app side of the signed auto-updater and of UI languages.
+- `static uint64_t g_last_auto_check_ms;` — One automatic check a day for the whole process, however many workspaces have update checks on (main thread only).
+- `static bool polish_try_locales_dir(AppPolish *p, const char *dir) {` — Languages
+- `static void polish_find_locales_dir(AppPolish *p) {` — Installed layouts first; the source tree last, for development builds.
+- `const char *base = SDL_GetBasePath();` — Ends with a separator.
+- `return ERR_TOO_LARGE;` — Checked before reading it into memory.
+- `static void polish_scan_locales(AppPolish *p) {` — Fills p->locales from the folder's *.json (en.json is the msgid list).
+- `static const PolishLocale *polish_system_locale(const AppPolish *p) {` — "pt-BR" from SDL's preferred locales, falling back to "pt".
+- `i18n_set_active(cat);` — NULL = English.
+- `static void polish_start_check(AppState *state) {` — Updates
+- `char url[UPDATER_PATH_MAX + 16u];` — The OS opens it and checks the publisher signature again (Gatekeeper / SmartScreen); Clack never executes it directly.
+- `ErrCode app_polish_init(AppState *state) {` — Lifecycle and actions
+
+## `app_polish.h`
+- **File overview:** Part 22 app-layer state: the opt-in signed auto-updater, UI languages and keyboard focus navigation. Owned by AppState (state->polish), main thread.
+- `#define POLISH_CHECK_DELAY_MS  (30u * 1000u)` — First check after start.
+- `typedef enum {` — Settings > About & Language controls: CLAY_IDI(POLISH_ACTION_ID, polish_action_index(...)).
+- `POLISH_ACT_LANGUAGE_SET,` — param: 0 system language, 1 English, else locales[param - 2].
+- `POLISH_UPDATE_NO_KEY,` — This build pins no release key: updates are off.
+- `POLISH_UPDATE_AVAILABLE,` — Installer we can fetch.
+- `POLISH_UPDATE_EXTERNAL,` — Newer, but the package manager updates this install.
+- `POLISH_UPDATE_READY,` — Verified installer on disk.
+- `POLISH_UPDATE_REFUSED,` — Rollback / expired / bad signature: an attack or a broken mirror.
+- `POLISH_UPDATE_FAILED,` — Network or disk error.
+- `UpdaterConfig update_cfg;` — Updates.
+- `char locales_dir[UPDATER_PATH_MAX];` — Languages found in the locales folder.
+- `ErrCode app_polish_init(AppState *state);` — Part 22 (app_polish.c).
+
+## `app_prefs.c`
+- **File overview:** User preferences, VS Code theme presets, and custom JSONC theme import (Part 11).
+- `static StrSlice app_prefs_file_stem(const char *path) {` — Extracts the filename stem (without directory or .json suffix) as a fallback id.
+- `StrSlice bare = id;` — Check custom themes by "custom:<id>" or bare "<id>".
+- `static void app_prefs_set_custom_id(AppState *state, const char *id) {` — Saves "custom:<id>"; a long id that would not fit with the prefix is saved bare, which the loader also accepts, instead of a truncated id that would match nothing.
+- `if (state->themes_dir[0] != '\0') {` — Persist the validated JSON into <data-dir>/themes/<safe_id>.json.
+- `size_t slot = state->custom_theme_count;` — Replace existing custom slot with same id, or append if space remains.
+- `void app_prefs_save(const AppState *state) {` — Part 14A: turning receipts on shares our cursor from the next read on; turning them off stops sharing at once (the hub keeps our cursor private from then on) and hides other people's. Part 22: app_polish.c changes the update and language fields itself.
+- `void app_prefs_toggle_notify(AppState *state, AppNotifyToggle which) {` — Part 15: notification preferences
+
+## `app_storage.c`
+- **File overview:** The local database's key (Part 10).
+- **File overview:** Every page of the account's SQLite file is sealed with a key derived from a random 32-byte master secret held in the OS keychain ("app.clack.db", account "user@host:port"). Without a keychain (--no-keychain or an unsupported platform) the master is random per launch and lives only in memory, so the cache is rebuilt from the hub on every start, the same trade-off as session tokens there (Part 5).
+- `static ErrCode app_storage_keychain_master(const AppState *state, uint8_t master[PAGE_CIPHER_...` — Loads the master secret, creating it on first use. A keychain error other than "no such item" is returned as is: generating a new key then would make the existing history unreadable.
+- `return (err == ERR_OK) ? ERR_CRYPTO : err;` — A malformed item is not silently replaced.
+- `LOG_WARN("the local history cannot be decrypted with this %s key; starting a new cache",` — The file was sealed with a key we no longer have (per-launch key, or a keychain item that was deleted). It is only a cache of what the hub holds: start a fresh one rather than lock the account out.
+
+## `app_workspace.c`
+- **File overview:** Part 13 on the wiring layer: what the hub says about its workspace, and invite links created from inside the app.
+- **File overview:** An invite code arrives exactly once (INVITE_LINK with has_code). It goes to the clipboard as a clack://invite link and is wiped; it is never logged, stored or shown in a notice.
+- `uint8_t field_count = evt->data.workspace_info.profile_field_count;` — Part 15: the admin's custom profile field labels (validated by transport).
+- `info.compliance_flags = evt->data.workspace_info.compliance_flags;` — Part 21: compliance mode (signed by the pinned hub identity) and SSO.
+- `return;` — A list row: the settings dialog does not list them (yet).

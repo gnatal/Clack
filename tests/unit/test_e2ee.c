@@ -8,7 +8,7 @@
 #include "db/db.h"
 #include "net/protocol.h"
 #include "test_util.h"
-#include "ui/directory.h"
+#include "ui/model/tables/directory.h"
 
 static void hex_decode(const char *hex, uint8_t *out, size_t out_len) {
     size_t bin_len = 0;

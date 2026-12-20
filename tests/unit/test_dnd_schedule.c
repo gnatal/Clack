@@ -2,8 +2,8 @@
 
 #include "core/str.h"
 #include "test_util.h"
-#include "ui/mentions.h"
-#include "ui/notify_rules.h"
+#include "ui/model/text/mentions.h"
+#include "ui/model/personal/notify_rules.h"
 
 #define MIN_OF(h, m) ((int32_t)((h) * 60 + (m)))
 

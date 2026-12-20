@@ -1,7 +1,7 @@
 #include <string.h>
 
 #include "test_util.h"
-#include "ui/avatar_table.h"
+#include "ui/model/tables/avatar_table.h"
 
 static int g_freed = 0;
 

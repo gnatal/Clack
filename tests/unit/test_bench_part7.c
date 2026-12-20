@@ -6,7 +6,7 @@
 #include "core/slab_ring.h"
 #include "net/protocol.h"
 #include "test_util.h"
-#include "ui/message_window.h"
+#include "ui/model/tables/message_window.h"
 
 static int64_t now_ns(void) {
     struct timespec ts = {0};

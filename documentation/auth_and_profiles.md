@@ -10,11 +10,11 @@ hub, and how profile pictures are cached. Wire formats are in
 | ----- | ---- |
 | Hashing, tokens, identity signatures | `src/crypto/auth.c` (libsodium only) |
 | OS keychain | `src/crypto/keychain_macos.c` (Security framework), `keychain_none.c` (other systems) |
-| Client sign-in flow | `src/ui/app_auth.c` |
+| Client sign-in flow | `src/ui/app/account/app_auth.c` |
 | Credentials on the wire, pinning | `src/net/transport.c`, `src/net/link.c` |
 | Hub accounts and sessions | `server/hub_auth.c`, `server/server_db_account.c` |
 | Hub password and image work | `server/hub_worker.c` (2 threads) |
-| Profiles and avatars | `server/hub_profile.c`, `src/ui/app_profile.c`, `src/media/avatar.c` |
+| Profiles and avatars | `server/hub_profile.c`, `src/ui/app/account/app_profile.c`, `src/media/avatar.c` |
 
 ## 1. Auth lifecycle
 
@@ -40,11 +40,11 @@ hub, and how profile pictures are cached. Wire formats are in
 ### Welcome screen and the last account
 
 * With no account to open, Clack starts on a full-window welcome screen
-  (`src/ui/components/welcome.c`): a presentation panel and a card with the
+  (`src/ui/components/dialogs/welcome.c`): a presentation panel and a card with the
   server, user name and password, a **Forgot password?** link and a
   **Create an account** link. Nothing of the chat UI is built behind it.
 * The account that last signed in is remembered in `last-account` in the
-  user data directory (`src/ui/account_file.c`): the user name and
+  user data directory (`src/ui/model/settings/account_file.c`): the user name and
   `host:port` on two lines. Neither is secret; the token stays in the
   keychain. The file is read as untrusted input, size-capped at 512 bytes
   and validated like `--name` and `--server`, and written to a temporary
@@ -232,7 +232,7 @@ The cache key is the content digest, never the user:
 
 * `PROFILE` carries the SHA-256 and size of both renditions. The client
   keeps decoded textures in an `AvatarTable` keyed by digest
-  (`ui/avatar_table.c`). It keeps the PNG files in the media disk cache
+  (`ui/model/tables/avatar_table.c`). It keeps the PNG files in the media disk cache
   under their hex digest (`<db>-media/`), never under a name from the
   network.
 * When an avatar is drawn (feed headers, member list, sidebar, dialog), the

@@ -1,0 +1,185 @@
+# `src/ui/app/channels/` Notes
+
+Channels, group membership, shared docs and search.
+
+## `app_channels.c`
+- **File overview:** Part 16: channels on the client: the channel browser, details (topic, description, rename, visibility, archive, delete), group DMs, guest invites, the personal sidebar layout (SIDEBAR_SYNC) and the buttons of MODAL_CHANNELS. Documents live in app_docs.c.
+- `#include <stdio.h>` — Everything here only asks: the hub authorizes every change and answers with CHANNEL / CHANNEL_REMOVED / ERROR, which is what updates the UI.
+- `ErrCode app_channels_init(AppState *state) {` — Lifecycle
+- `state->chan->docs.is_sync_in_flight = false;` — Re-asked on the next CHANNEL.
+- `static void app_channels_open(AppState *state, ChannelView view) {` — Views
+- `static uint32_t app_channels_details_fields(const AppState *state) {` — Topic and description for a #channel; its creator also gets the new name and the delete confirmation. DMs and group DMs have none.
+- `case CHV_BOOKMARK_ADD:  return 2;` — Title, link.
+- `static void app_channels_browse(AppState *state) {` — Channel browser
+- `snprintf(state->pending_channel, sizeof(state->pending_channel), "%s", entry->name);` — Opens on CHANNEL.
+- `static void app_channels_update(AppState *state, ProtoChannelUpdateOp op, StrSlice text, Prot...` — Details: topic, description, rename, visibility, archive, delete
+- `static void app_channels_group_dm_create(AppState *state) {` — Group DMs and conversion
+- `state->pending_group_dm = true;` — Opened when the hub announces it.
+- `static void app_channels_guest_toggle(AppState *state, uint32_t dir_index) {` — Guest invites
+- `chan->guest_channel_count = 0;` — Exactly one: a click replaces it.
+- `app_send_command(state, &cmd);` — INVITE_LINK copies the link (app_workspace.c).
+- `static void app_channels_push_layout(AppState *state) {` — Sidebar layout (sealed for ourselves, SIDEBAR_SYNC)
+- `return;` — Kept locally; the next change after reconnecting carries it.
+- `static uint8_t plain[SIDEBAR_MAX_PLAIN_BYTES];` — UI thread only.
+- `static uint8_t plain[PROTO_MAX_SIDEBAR_BLOB_BYTES];` — UI thread only.
+- `static void app_channels_group_toggle(AppState *state, uint32_t encoded) {` — A sidebar group header click: Starred, a section, Channels or Direct messages.
+- `void app_channels_on_net_event(AppState *state, NetEvent *evt) {` — Network events
+- `#define APP_CANVAS_AUTOSAVE_MS 1500` — Documents: list, canvas and bookmarks bar edits
+- `static void app_channels_list_commit(AppState *state, const uint8_t *op, size_t len) {` — Applies a locally built list op, then sends it (the echo is a no-op).
+- `static uint8_t op[LIST_MAX_OP_BYTES];` — UI thread only.
+- `const char *now = list_cell_value(list, list->rows[row].id, list->columns[column].id);` — A checkbox toggles in place: no editor.
+- `static void app_channels_list_sort(AppState *state, uint32_t column) {` — Clicking a header cycles ascending -> descending -> off.
+- `static uint8_t op[BAR_MAX_OP_BYTES];` — UI thread only.
+- `err = app_docs_send(state, 1u, PROTO_DOC_BOOKMARKS, bytes_make(op, len));` — The bar is doc 1.
+- `int64_t app_channels_next_deadline_ms(const AppState *state) {` — Canvas autosave
+- `if (chan->canvas_edited_ms == 0) {` — Typing makes the editor differ from the document; a pause of APP_CANVAS_AUTOSAVE_MS after that saves (commit sends only the diff).
+- `static char current[INPUT_EDIT_MAX_BYTES + 1];` — UI thread only.
+- `static void app_channels_open_details(AppState *state) {` — Dispatch
+- `void app_channels_submit(AppState *state) {` — Enter in a view's field: its main button.
+- `case CHV_CANVAS:        break;` — Enter is a newline there.
+
+## `app_channels.h`
+- **File overview:** Part 16 client state: the channel browser, channel details, group DMs, guest invites, the personal sidebar layout and the active channel's end-to-end encrypted documents (canvases, lists, the bookmarks bar).
+- `#include <stdbool.h>` — Owned by AppState (AppState.chan, heap) on the main thread. Only pure modules are included here, so components may read it.
+- `typedef enum {` — What MODAL_CHANNELS shows.
+- `CHV_BROWSER,` — Public channels: join or open.
+- `CHV_DETAILS,` — Topic, description, rename, visibility, archive, delete, section.
+- `CHV_NEW_GROUP_DM,` — Names of 2..8 people.
+- `CHV_CONVERT,` — Group DM -> private channel: its name.
+- `CHV_GUEST_INVITE,` — Kind and channels of a guest invite.
+- `CHV_SECTIONS,` — Manage sidebar sections and sort.
+- `CHV_BOOKMARK_ADD,` — Title and link for the bookmarks bar.
+- `CHV_DOCS,` — The channel's canvases and lists.
+- `CHV_NEW_DOC,` — Name a new canvas or list.
+- `CHV_CANVAS,` — The canvas editor.
+- `CHV_LIST,` — The list grid.
+- `CHV_LIST_COLUMN,` — Add a column (name + type).
+- `CHV_LIST_CELL,` — Edit one cell.
+- `CHV_LIST_COMMENTS,` — A row's comments.
+- `typedef enum {` — Buttons of the Part 16 views: one hit kind carries the action and its parameter (channel_action_index), as Part 15 does.
+- `CH_ACT_BROWSE_JOIN,` — param = directory index.
+- `CH_ACT_BROWSE_SORT,` — Part 20: param = BrowserSort (0=A-Z, 1=members, 2=newest).
+- `CH_ACT_DELETE,` — Needs the typed name.
+- `CH_ACT_MOVE_TO_SECTION,` — param = section index + 1 (0: default group).
+- `CH_ACT_GUEST_KIND,` — param = ProtoGuestKind.
+- `CH_ACT_GUEST_CHANNEL,` — param = Directory channel index: toggles it.
+- `CH_ACT_SECTION_RENAME,` — param = section index.
+- `CH_ACT_SECTION_DELETE,` — param = section index.
+- `CH_ACT_SECTION_UP,` — param = section index.
+- `CH_ACT_SECTION_DOWN,` — param = section index.
+- `CH_ACT_GROUP_TOGGLE,` — param = sidebar group index: collapse / expand.
+- `CH_ACT_BOOKMARK_OPEN,` — param = bar item index.
+- `CH_ACT_BOOKMARK_REMOVE,` — param = bar item index.
+- `CH_ACT_DOC_OPEN,` — param = AppDocState.docs index.
+- `CH_ACT_LIST_DELETE_ROW,` — param = row index (ListTable.rows).
+- `CH_ACT_LIST_COLUMN_TYPE,` — param = ListColumnType.
+- `CH_ACT_LIST_SORT,` — param = column index: asc, desc, off.
+- `CH_ACT_LIST_FILTER_COLUMN,` — param = column index + 1 (0: none).
+- `CH_ACT_LIST_CELL,` — param = row index * LIST_MAX_COLUMNS + column index.
+- `CH_ACT_LIST_COMMENTS,` — param = row index.
+- `#define APP_DOC_MAX         64u` — Matches the hub's per-channel cap.
+- `ProtoDocKind kind;` — CANVAS or LIST.
+- `CanvasDoc *canvas;` — CANVAS: owned.
+- `ListTable *list;` — LIST: owned.
+- `typedef struct {` — An op we could not apply yet (no key, or its document is waiting for an earlier op). Retried in log order whenever a key arrives.
+- `uint8_t *ciphertext;` — Owned.
+- `typedef struct {` — The open channel's documents (only one channel's at a time).
+- `uint64_t channel_id;` — 0 = none loaded.
+- `uint64_t applied_seq;` — Every op up to here was processed.
+- `uint64_t replica;` — This session's CRDT replica id.
+- `DocKey keys[APP_DOC_MAX_KEYS];` — SECRET.
+- `AppDocShare *shares;` — Heap: APP_DOC_MAX_SHARES.
+- `char result[160];` — A view's last outcome (shown in it).
+- `AppDirEntry directory[APP_DIRECTORY_MAX];` — Browser.
+- `CrdtId open_bookmark_folder;` — Part 20: active folder in bookmarks bar (zero = root).
+- `ProtoGuestKind guest_kind;` — Guest invite being prepared.
+- `SidebarLayout layout;` — Personal sidebar layout (SIDEBAR_SYNC).
+- `AppDocState docs;` — Documents of the active channel.
+- `uint32_t open_doc;` — docs.docs index while a doc view is open.
+- `ProtoDocKind new_doc_kind;` — CHV_NEW_DOC.
+- `uint32_t edit_row;` — ListTable.rows index (cell / comments).
+- `uint32_t edit_column;` — ListTable.columns index.
+- `int64_t canvas_edited_ms;` — Monotonic: last local keystroke (0 = clean).
+- `ErrCode app_channels_init(AppState *state);` — Part 16 (app_channels.c, app_docs.c).
+- `void app_channels_on_channel(AppState *state, uint64_t channel_id);` — A CHANNEL arrived (after the directory was updated): docs bookkeeping.
+- `void app_channels_on_modal_close(AppState *state);` — Leaving MODAL_CHANNELS (saves a canvas being edited).
+- `bool app_is_guest(const AppState *state);` — Our account is a guest (WELCOME flag): member-only actions are hidden.
+- `bool app_active_is_archived(const AppState *state);` — The open channel is read-only.
+- `void app_docs_open_channel(AppState *state, uint64_t channel_id);` — Document helpers used by app_channels.c (app_docs.c).
+- `ErrCode app_docs_send(AppState *state, uint64_t doc_id, ProtoDocKind kind,` — Seals and sends one op for document doc_id (key rotation as needed).
+- `void app_docs_canvas_commit(AppState *state);` — Canvas editor: pushes the editor's text as ops / refreshes it from the doc.
+
+## `app_docs.c`
+- **File overview:** Part 16: the open channel's end-to-end encrypted documents (canvases, lists, the bookmarks bar) on the client.
+- **File overview:** The hub keeps one ordered log per channel (DOC_OP seq 1, 2, 3, ...). We process it strictly in order: a gap means we missed something, so we DOC_SYNC from the last op we processed. Every op is opened with the channel's document keyring (doc_keys.c); key shares addressed to us add keys, and ops we cannot open yet wait in a small pending queue that is retried, in log order, whenever a key arrives.
+- `#include <stdio.h>` — Before writing, we make sure the newest key was made for the channel's current member_epoch (bumped whenever someone leaves): if not, we make a fresh key and share it with every member first, so people who left never read new edits. Members who joined later get every key we hold (they need the old ones to read the documents' history); one member per key (the lowest-id online holder) fills such gaps after a sync.
+- `#define APP_DOC_FILL_MAX_SHARES 32u` — Per pass: bounded work and traffic.
+- `static void app_doc_free(AppDoc *doc) {` — State
+- `crypto_wipe(docs, sizeof(*docs));` — Keys are secrets.
+- `docs->is_synced = true;` — Nothing written yet.
+- `crypto_wipe(&docs->keys[0], sizeof(DocKey));` — Forget the oldest: documents sealed with it stop opening for us.
+- `static AppDoc *app_docs_add(AppDocState *docs, uint64_t doc_id, ProtoDocKind kind) {` — A document seen for the first time (its first op, ours or anyone's).
+- `typedef enum {` — Applying ops
+- `APP_DOC_WAIT,` — No key yet, or the document waits for an earlier op.
+- `APP_DOC_DROPPED,` — Forged, malformed or over a cap: never retried.
+- `static void app_doc_refresh_title(AppDoc *doc) {` — Canvas title: its first non-empty line without the leading '#'s.
+- `return APP_DOC_WAIT;` — A causality gap: an earlier op of this document is still pending.
+- `static uint8_t plain[APP_DOC_PLAIN_CAP];` — UI thread only.
+- `app_docs_drop_pending(docs, 0);` — Oldest first: bounded memory.
+- `return;` — Another member re-shares it once they see the gap.
+- `bool is_doc_waiting = false;` — Ops of a document already waiting keep their order behind it.
+- `return;` — Another channel's: read when it is opened.
+- `return;` — Already processed (a sync overlapping live ops).
+- `app_docs_request_sync(state);` — We missed something: catch up in order.
+- `app_docs_canvas_commit(state);` — Our unsent typing first, so it merges (no-op when clean).
+- `static void app_docs_send_raw(AppState *state, uint64_t doc_id, ProtoDocKind kind, uint64_t r...` — Writing
+- `static const DocKey *app_docs_rotate(AppState *state, uint32_t epoch) {` — A fresh key, shared with every member we can seal for (ourselves too: our other devices).
+- `static const DocKey *app_docs_write_key(AppState *state) {` — The key to write with: the newest one, unless the members changed since.
+- `return ERR_UNAVAILABLE;` — Writing before we know the keys would fork them.
+- `static uint8_t sealed[PROTO_MAX_DOC_OP_BYTES];` — UI thread only.
+- `static bool app_docs_should_fill(const AppState *state, uint32_t key_id) {` — One member per key fills the gaps: the lowest-id online holder.
+- `return false;` — Someone before us will do it.
+- `static uint64_t app_docs_new_id(const AppDocState *docs) {` — Creating documents and the canvas editor
+- `id = crdt_new_replica() & 0x7FFFFFFFFFFFFFFFull;` — 1 is the bookmarks bar.
+- `static uint8_t op[CANVAS_MAX_OP_BYTES];` — UI thread only.
+- `static uint8_t op[CANVAS_MAX_OP_BYTES];` — UI thread only.
+- `for (uint32_t guard = 0; guard < 64u; guard++) {` — A long paste takes a few ops.
+- `static char text[INPUT_EDIT_MAX_BYTES + 1];` — UI thread only.
+- `void app_channels_on_channel(AppState *state, uint64_t channel_id) {` — Hooks from the rest of the app
+- `app_docs_request_sync(state);` — Reconnected, or we missed live ops.
+- `app_docs_fill_gaps(state);` — Someone joined: they need the keys.
+
+## `app_group.c`
+- **File overview:** Group channel End-to-End Encryption with Sender Keys (Part 10).
+- **File overview:** Protocol and state machine: documentation/sender_keys.md. In short: Sending in a #channel uses OUR chain for it. Before each message: - no chain yet (new launch, or after a member left): generate a new epoch; - any member that left since this epoch was distributed: rotate; - any current member that does not hold the epoch yet: seal the chain to them pairwise (PACKET_SEND_SENDER_KEY). The hub delivers stored keys before history and relays them in order with messages on one TCP stream, so a key always precedes its messages. We keep a receiver copy of our own chain: the hub echoes our messages back, and they are decrypted (and stored) like anyone else's. MEMBER_LEFT: our chain in that channel is wiped at once (the leaver holds it) and the leaver's receiver chains are dropped. Receiver chains persist in the encrypted local database; skipped (out-of-order) message keys live in memory only, 64 per chain, 24 h. Peers whose identity key changed (TOFU warning) get nothing and are not trusted for signatures until the person accepts the new key.
+- `static uint64_t app_group_bind_channel(const DirChannel *channel) {` — Part 16: what E2EE binds. Shared (federated) channels exist on two hubs under different local ids, so their ciphertext binds the channel's crypto_id and everyone's global id instead; storage and lookups keep the local ids.
+- `static uint64_t app_group_bind_user(const AppState *state, const DirChannel *channel, uint64_...` — 0 when a shared channel's member has no global id yet (refused upstream).
+- `static AppGroupReceiver *app_group_find_receiver(AppState *state, uint64_t channel_id, uint64...` — Receiver chains
+- `static void app_group_drop_receivers(AppState *state, uint64_t channel_id, uint64_t sender_id) {` — Drops every receiver chain matching (channel, sender); sender 0 = anyone.
+- `static void app_group_evict_old_epochs(AppState *state, uint64_t channel_id, uint64_t sender_...` — Keeps at most APP_GROUP_KEEP_EPOCHS per (channel, sender), dropping the oldest installed: messages of a long-retired epoch stay undecryptable.
+- `static bool app_group_install(AppState *state, uint64_t channel_id, uint64_t sender_id, const...` — Installs a chain unless that epoch is already known (a replayed key distribution can never rewind a chain). Returns false when refused.
+- `static void app_group_own_reset(AppOwnSenderKey *own) {` — Our own chains
+- `static bool app_group_own_is_stale(const AppState *state, const AppOwnSenderKey *own) {` — Someone who holds this epoch is no longer a member: it must not be used again.
+- `return own->chain.iteration == UINT32_MAX;` — Exhausted: start a new epoch.
+- `static ErrCode app_group_own_rotate(AppState *state, AppOwnSenderKey *own) {` — A new epoch, and the receiver copy that decrypts our own echoes.
+- `static ErrCode app_group_send_key_to(AppState *state, const AppOwnSenderKey *own, uint64_t re...` — Distribution
+- `static ErrCode app_group_send_key_to_self(AppState *state, AppOwnSenderKey *own) {` — Part 15: our other devices share our identity but not this device's chain, so the epoch is also sealed to ourselves; the hub hands it to every session of the account (and keeps it for a device linked later).
+- `static ErrCode app_group_distribute(AppState *state, AppOwnSenderKey *own) {` — Hands the current epoch to every member who lacks it. Members without a published key, or whose key changed, are skipped (and told about once).
+- `static ErrCode app_group_prepare_send(AppState *state, const DirChannel *channel, AppOwnSende...` — Our chain for `channel`, rotated and distributed as needed, ready to seal.
+- `app_group_own_reset(own);` — Never send under a half-distributed epoch.
+- `static ErrCode app_group_seal_payload_v2(AppState *state, const DirChannel *channel, uint64_t...` — Sending
+- `static ErrCode app_group_author_bundle(const AppState *state, uint64_t author_id, const E2eeP...` — Receiving
+- `static ErrCode app_group_author_bundle(const AppState *state, uint64_t author_id, const E2eeP...` — Whose signature a group envelope must carry. Our own echoes are checked against the identity we hold, not the directory's copy of it.
+- `static ErrCode app_group_open_bound(const AppState *state, const DirChannel *channel, AppGrou...` — Opens with the receiver rebound to the ids the ciphertext binds; the advanced chain is kept under the local ids.
+- `const E2eePublicBundle *sender_key = NULL;` — Part 15: a key from ourselves comes from another of our devices; it is verified against the identity this device holds (the same one).
+- `return;` — Already installed (re-sent at bootstrap).
+- `static void app_group_forget_channel(AppState *state, uint64_t channel_id) {` — Membership changes
+- `static void app_group_on_peer_removed(AppState *state, uint64_t channel_id, uint64_t user_id) {` — Another member left: our chain there is retired at once (the leaver holds it) and the next message starts a new epoch that they never receive.
+- `void app_group_on_connection_change(AppState *state, bool is_online) {` — Keys queued just before a disconnect may never have reached the hub, so after one nobody is assumed to hold our chains: the next message re-sends them (members that already have an epoch ignore the copy). The epoch itself stays: rotating on every reconnect would only pile up epochs.
+
+## `app_search.c`
+- **File overview:** Local full-text & structured Power Search, Ctrl/Cmd+F (Part 10 + Part 18).
+- **File overview:** Queries go to the store thread, which runs them against the FTS5 index inside the encrypted local database: the hub never sees what is searched (it could not anyway: it only holds ciphertext). Each keystroke sends a new request; answers to older ones are dropped by request id.
+- `state->search.request_id = request_id;` — Late answers to a previous search stay stale.
+- `static void app_search_snippet(StrSlice body, char *out, size_t cap) {` — The start of a body, cut on a character boundary, newlines flattened.
+- `return;` — Superseded by a newer keystroke, or the dialog closed.

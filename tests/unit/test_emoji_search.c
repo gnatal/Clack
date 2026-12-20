@@ -1,7 +1,7 @@
 #include <string.h>
 
 #include "core/emoji_data.h"
-#include "ui/emoji_search.h"
+#include "ui/model/text/emoji_search.h"
 #include "test_util.h"
 
 static const char *match_name(EmojiMatch m, const StrSlice *custom) {

@@ -2,7 +2,7 @@
 
 #include "core/str.h"
 #include "test_util.h"
-#include "ui/mentions.h"
+#include "ui/model/text/mentions.h"
 
 static bool span_is(const MentionSpan *span, MentionKind kind, const char *name) {
     return span->kind == kind && str_equals(span->name, str_from_cstr(name));

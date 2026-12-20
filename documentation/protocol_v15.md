@@ -168,8 +168,8 @@ DOC_OP → client: the same, then u64 seq, u64 author_id, u64 sent_at_ms, u32 me
 | `doc_kind` | Meaning |
 | --- | --- |
 | `KEYS (0)` | A document key share: `doc_id = 0`. `recipient_id` must be a current member. Only the recipient can open it. |
-| `CANVAS (1)` | A markdown Canvas: an RGA text CRDT of code points (`src/ui/canvas_crdt.h`). |
-| `LIST (2)` | A typed table (`src/ui/list_table.h`): text, status, person, date, checkbox and priority columns; last writer wins per cell; row comments. |
+| `CANVAS (1)` | A markdown Canvas: an RGA text CRDT of code points (`src/ui/model/sync/canvas_crdt.h`). |
+| `LIST (2)` | A typed table (`src/ui/model/sync/list_table.h`): text, status, person, date, checkbox and priority columns; last writer wins per cell; row comments. |
 | `BOOKMARKS (3)` | The channel's bookmarks bar (`doc_id = 1`): last writer wins per bookmark. |
 
 Hub caps:
@@ -187,7 +187,7 @@ Hub caps:
 **Sidebar layout.**
 - `SIDEBAR_SYNC` stores one opaque blob per account. The client seals it for itself under a key derived from its identity.
 - The newest `version` wins. The hub echoes the stored copy to every device of the account.
-- Inside the blob (`src/ui/sidebar_sections.h`): custom sections with their channels, starred channel ids, the unreads-only filter, collapsed state and the sort order (alphabetical or recent activity).
+- Inside the blob (`src/ui/model/navigation/sidebar_sections.h`): custom sections with their channels, starred channel ids, the unreads-only filter, collapsed state and the sort order (alphabetical or recent activity).
 
 ---
 

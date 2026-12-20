@@ -2,7 +2,7 @@
 #include <string.h>
 
 #include "test_util.h"
-#include "ui/permalink.h"
+#include "ui/model/navigation/permalink.h"
 
 #define FP_HEX     "0123456789abcdef0123456789abcdef"
 #define FP_DISPLAY "0123 4567 89ab cdef 0123 4567 89ab cdef"

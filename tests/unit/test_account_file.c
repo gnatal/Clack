@@ -4,7 +4,7 @@
 #include <unistd.h>
 
 #include "test_util.h"
-#include "ui/account_file.h"
+#include "ui/model/settings/account_file.h"
 
 static bool endpoint(const char *text, char host[NET_MAX_HOST_BYTES + 1], uint16_t *port) {
     return account_endpoint_parse(str_from_cstr(text), host, port);

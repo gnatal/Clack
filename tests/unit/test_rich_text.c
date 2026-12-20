@@ -4,7 +4,7 @@
 #include "core/emoji_data.h"
 #include "core/str.h"
 #include "core/unicode.h"
-#include "ui/rich_text.h"
+#include "ui/model/text/rich_text.h"
 #include "test_util.h"
 
 #define HE_SHALOM "שלום"

@@ -2,7 +2,7 @@
 #include <string.h>
 
 #include "test_util.h"
-#include "ui/message_window.h"
+#include "ui/model/tables/message_window.h"
 
 static ChatMessageInput msg_with_id(uint64_t id, char *buf, size_t cap) {
     snprintf(buf, cap, "message %llu", (unsigned long long)id);

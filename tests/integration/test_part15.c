@@ -14,8 +14,8 @@
 #include "hub.h"
 #include "net/transport.h"
 #include "test_util.h"
-#include "ui/mentions.h"
-#include "ui/notify_rules.h"
+#include "ui/model/text/mentions.h"
+#include "ui/model/personal/notify_rules.h"
 
 #define TEST_PASSWORD "part15-test-password"
 #define NEW_PASSWORD  "part15-new-password!"

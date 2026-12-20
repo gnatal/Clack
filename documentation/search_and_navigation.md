@@ -34,7 +34,7 @@ All message search runs strictly locally on the client's **encrypted SQLite + FT
 
 ## 2. Quick Switcher (`Cmd/Ctrl+K`) & Navigation History
 
-Implemented as pure SDL-free logic in `src/ui/quick_switcher.c` (`clack_ui_logic`) and wired in `src/ui/app_part18.c`:
+Implemented as pure SDL-free logic in `src/ui/model/navigation/quick_switcher.c` (`clack_ui_logic`) and wired in `src/ui/app/app_part18.c`:
 
 - **Fuzzy Scorer (`qs_fuzzy_score`):** Case-insensitive subsequence match with weighted bonuses:
   - `+100` full prefix match, `+50` exact length match
@@ -47,7 +47,7 @@ Implemented as pure SDL-free logic in `src/ui/quick_switcher.c` (`clack_ui_logic
 
 ---
 
-## 3. Multi-Window Pop-Out Architecture (`src/ui/popout.c`, `src/main.c`)
+## 3. Multi-Window Pop-Out Architecture (`src/ui/model/navigation/popout.c`, `src/main.c`)
 
 To preserve Clack's single-owner `AppState` threading model (zero shared mutable state across threads):
 

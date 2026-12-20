@@ -3,7 +3,7 @@
 #include <string.h>
 
 #include "test_util.h"
-#include "ui/canvas_crdt.h"
+#include "ui/model/sync/canvas_crdt.h"
 
 #define OP_CAP CANVAS_MAX_OP_BYTES
 #define TEXT_CAP 70000u

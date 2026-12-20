@@ -2,7 +2,7 @@
 #include <string.h>
 
 #include "test_util.h"
-#include "ui/sidebar_sections.h"
+#include "ui/model/navigation/sidebar_sections.h"
 
 static SidebarLayout g_layout;
 

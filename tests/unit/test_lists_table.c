@@ -2,8 +2,8 @@
 #include <string.h>
 
 #include "test_util.h"
-#include "ui/bookmarks_bar.h"
-#include "ui/list_table.h"
+#include "ui/model/navigation/bookmarks_bar.h"
+#include "ui/model/sync/list_table.h"
 
 typedef struct {
     uint8_t bytes[LIST_MAX_OP_BYTES];

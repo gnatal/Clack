@@ -11,12 +11,12 @@
 #include "crypto/crypto.h"
 #include "media/ff_lazy.h"
 #include "platform/plat_mem.h"
-#include "ui/a11y_focus.h"
-#include "ui/app.h"
-#include "ui/render.h"
-#include "ui/text.h"
-#include "ui/theme.h"
-#include "ui/view.h"
+#include "ui/platform/a11y_focus.h"
+#include "ui/app/app.h"
+#include "ui/render/render.h"
+#include "ui/render/text.h"
+#include "ui/theme/theme.h"
+#include "ui/render/view.h"
 #include "workspaces.h"
 
 #define FRAME_ARENA_BYTES      (4u * 1024u * 1024u)

@@ -1,7 +1,7 @@
 #ifndef CLACK_CLI_H
 #define CLACK_CLI_H
 
-#include "ui/app.h"
+#include "ui/app/app.h"
 
 typedef enum {
     CLI_RUN,

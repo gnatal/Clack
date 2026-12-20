@@ -11,9 +11,9 @@
 #include "hub.h"
 #include "net/transport.h"
 #include "test_util.h"
-#include "ui/bookmarks.h"
-#include "ui/reminders.h"
-#include "ui/snippet.h"
+#include "ui/model/personal/bookmarks.h"
+#include "ui/model/personal/reminders.h"
+#include "ui/model/text/snippet.h"
 
 #define TEST_PASSWORD "part14-test-password"
 #define CHANNEL_NAME  "productivity-room"

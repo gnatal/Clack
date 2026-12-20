@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "ui/atlas_cache.h"
+#include "ui/model/layout/atlas_cache.h"
 #include "test_util.h"
 
 static StrSlice key_n(char *buf, size_t cap, int n) {

@@ -7,8 +7,8 @@ and which formats are decoded. The wire format is in
 
 Code: `src/media/` (decoding, cache, worker pool, player),
 `src/net/transfer.c` (the data link), `server/hub_blob.c` and
-`server/blob_store.c` (the hub side), and `src/ui/app_media.c`,
-`src/ui/media_table.c` and `src/ui/components/chat_feed.c` (the UI side).
+`server/blob_store.c` (the hub side), and `src/ui/app/messaging/app_media.c`,
+`src/ui/model/tables/media_table.c` and `src/ui/components/chat/chat_feed.c` (the UI side).
 
 ## 1. Principles
 
@@ -87,7 +87,7 @@ There are two cache tiers, both bounded:
 | Tier | Where | Bound | Eviction |
 | ---- | ----- | ----- | -------- |
 | Blob files | `<db>-media/<hex>` on disk | Files ≤ 25 MB each | None yet (see limitations) |
-| GPU textures | `MediaTable` (`ui/media_table.c`) | 96 MiB of textures, 512 entries | LRU by last frame drawn, plus 30 s idle trim |
+| GPU textures | `MediaTable` (`ui/model/tables/media_table.c`) | 96 MiB of textures, 512 entries | LRU by last frame drawn, plus 30 s idle trim |
 
 `MediaTable` records each attachment's state (`NONE`, `LOADING`, `FETCHING`,
 `READY` or `FAILED`) and its texture. After each frame, the rows just drawn

@@ -5,10 +5,10 @@ grapheme clusters, bidi, wrapping, color emoji, custom emotes and the
 batched atlas they are drawn from.
 
 Code: `src/core/unicode.c` (clusters, bidi classes, sanitizer),
-`src/core/emoji_data.c` (shortcode table), `src/ui/rich_text.c` (layout,
-pure), `src/ui/rich_view.c` (Clay glue), `src/ui/glyph_atlas.c` and
-`src/ui/atlas_cache.c` (emoji atlas), `src/ui/emote_table.c` (emote
-textures), `src/media/emote_decode.c` (emote decoding), `src/ui/render.c`.
+`src/core/emoji_data.c` (shortcode table), `src/ui/model/text/rich_text.c` (layout,
+pure), `src/ui/render/rich_view.c` (Clay glue), `src/ui/render/glyph_atlas.c` and
+`src/ui/model/layout/atlas_cache.c` (emoji atlas), `src/ui/model/tables/emote_table.c` (emote
+textures), `src/media/emote_decode.c` (emote decoding), `src/ui/render/render.c`.
 
 ## 1. Pipeline
 
@@ -218,7 +218,7 @@ runs every frame is slow. So emoji are separate runs drawn from an atlas.
 
 ### Selection and copy
 
-A selection end is a `(message id, byte offset)` pair (`ui/selection.h`), so
+A selection end is a `(message id, byte offset)` pair (`ui/model/text/selection.h`), so
 it survives scrolling, paging and window trims: a message that leaves the
 loaded window simply stops contributing. Hit testing
 (`rich_text_offset_at`) only returns grapheme boundaries. Emoji and emote

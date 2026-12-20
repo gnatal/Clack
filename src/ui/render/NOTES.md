@@ -1,0 +1,395 @@
+# `src/ui/render/` Notes
+
+Window layout and drawing: Clay glue, text, glyphs and GPU output.
+
+## `clay_impl.c`
+- `#define CLAY_MAX_CLIP_ELEMENTS 1024` — The single translation unit that compiles Clay's implementation. Built with warnings disabled (third-party code); see CMakeLists.txt.
+- `#define CLAY_MAX_CLIP_ELEMENTS 1024` — Elements with .clip allowed per frame (a patch to third_party/clay.h; upstream allows 10). Worst case today: 256 sidebar rows + 200 member rows + visible attachment titles in the feed + a few scroll areas. Clay_MinMemorySize() accounts for it, so the arena in main.c grows to match.
+- `size_t clay_util_list_elements(ClayElementInfo *out, size_t cap) {` — Part 22: every element with an id laid out in the current frame, in document order (the order of Clay's layout element array), for keyboard focus and the accessibility tree. Elements without an id are not listed.
+- `if (item->generation != context->generation + 1 || item->layoutElement == NULL) {` — Elements declared in this frame carry generation + 1.
+
+## `clay_util.h`
+- `static inline Clay_String clay_str(StrSlice s) {` — Clay strings are int32-length views; our slices are size_t. Text that reaches the UI is capped far below INT32_MAX, but clamp defensively anyway.
+- `typedef struct {` — Part 22 (clay_impl.c): id'd elements of the current layout, unsorted; `order` is the document order.
+
+## `glyph_atlas.c`
+- `#define GLYPH_PAD_PX         1` — Transparent border: no bleeding with linear filtering.
+- `#define GLYPH_TEXT_REGION_H  512` — Page 0 layout (1024 x 1024 RGBA32 = 4 MiB GPU texture): Top 512 px reserved for shelf-packed ASCII text glyphs across UI fonts. Bottom 512 px (8 rows x 16 cols = 128 cells) for color emoji. Page 1 (256 overflow cells) is allocated lazily only if needed.
+- `#define GLYPH_RASTER_PT      64.0f` — Point size the emoji font is opened at. Apple's font has a 64 px strike; other color fonts are scaled by FreeType to about this height.
+- `#define GLYPH_BATCH_QUADS    2048` — Quads queued before the batch is drawn anyway (bounds vertex scratch memory).
+- `SDL_FRect src;` — Tight pixel rect inside Page 0.
+- `float offset_x;` — Offset from pen x to top-left of tight glyph rect.
+- `float offset_y;` — Offset from line top y to top-left of tight glyph rect.
+- `float advance;` — Pen advance in physical pixels.
+- `typedef struct {` — One queued textured quad. Sorted by texture on flush so text glyphs and color emoji on Page 0 collapse into a single SDL_RenderGeometry call.
+- `uint32_t seq;` — Queue order: preserved within each texture.
+- `const char *emoji_font_path;` — Static candidate; opened lazily on first emoji.
+- `TTF_Font *font;` — NULL until first emoji rasterization (avoids mapping 180 MB on boot).
+- `bool *is_blank;` — Per emoji cell: the font has no glyph (draw placeholder).
+- `int shelf_x;` — Shelf packer state for Page 0's top text region [0..GLYPH_TEXT_REGION_H).
+- `uint8_t *text_alpha;` — Part 22: newly baked text glyphs are written into this alpha-only copy of the text region (GLYPH_PAGE_PX x GLYPH_TEXT_REGION_H, calloc'd on first use, so only rows in use are ever dirty) and uploaded as one rectangle per flush. One SDL_UpdateTexture per glyph made the Metal renderer allocate a staging buffer per glyph once Page 0 was in use in the frame: ~20 MB of heap after the first frame.
+- `SDL_Rect pending;` — Bounding box of glyphs baked since the last upload.
+- `GlyphQuad *quads;` — GLYPH_BATCH_QUADS, heap.
+- `SDL_Vertex *draw_verts;` — Scratch for one texture's run of quads.
+- `int *draw_indices;` — Fixed 0,1,2,0,2,3 pattern for every quad.
+- `static SDL_Texture *glyph_ensure_page(GlyphAtlas *atlas, uint32_t page) {` — Atlas pages & alpha bounds
+- `static SDL_Rect glyph_alpha_bounds(SDL_Surface *s, Uint8 threshold) {` — Bounding box of the non-transparent pixels.
+- `static bool glyph_shelf_alloc(GlyphAtlas *atlas, int w, int h, int *out_x, int *out_y) {` — Pre-rasterized ASCII text glyphs (Page 0 shelf)
+- `static bool glyph_stage_alpha(GlyphAtlas *atlas, const SDL_Surface *rgba, SDL_Rect bounds, in...` — Copies the alpha of rgba's `bounds` to (ax, ay) of the text-region mirror and marks the padded rect for the next upload. The shelf packer keeps ax/ay inside the region, padding included.
+- `static void glyph_upload_pending(GlyphAtlas *atlas) {` — Uploads every glyph baked since the last call as one rectangle, expanding the alpha mirror to white RGBA (the draw tints it). Runs before the quads that use those glyphs are submitted.
+- `size_t pixels = (size_t)r.w * (size_t)r.h;` — Bounded by the 1024 x 512 region.
+- `return;` — Glyphs stay blank in the texture; text is still laid out.
+- `static SDL_Surface *glyph_render_cell(GlyphAtlas *atlas, StrSlice cluster) {` — Emoji rasterizing
+- `static SDL_Surface *glyph_render_cell(GlyphAtlas *atlas, StrSlice cluster) {` — Renders the cluster and scales it into a cleared cell-sized surface.
+- `static bool glyph_rasterize(GlyphAtlas *atlas, StrSlice cluster, uint32_t *out_cell, bool *ou...` — Draws `cluster` into a free cell. Returns false when out of budget/space.
+- `void glyph_atlas_queue_texture_tinted(GlyphAtlas *atlas, SDL_Texture *texture, SDL_FRect src,` — Batching (SDL_RenderGeometry)
+- `return false;` — The font has no picture for it.
+
+## `glyph_atlas.h`
+- `#define GLYPH_MAX_FONTS 8u` — Unified GPU glyph, emoji, and emote atlas with SDL_RenderGeometry batching (Parts 4 & 7).
+- `#define GLYPH_MAX_FONTS 8u` — Layout on Page 0 (2048 x 2048 RGBA32): Top region (y = 0..767): shelf-packed pre-rasterized white ASCII text glyphs for all UI fonts, tinted per-vertex with SDL_FColor at draw time. Bottom region (y = 768..2047): 640 fixed 64 x 64 cells for color emoji (Page 1 adds 1024 overflow cells lazily if ever needed).
+- `#define GLYPH_MAX_FONTS 8u` — Because text glyphs and color emoji share Page 0, visible chat message rows (headers, timestamps, bodies, and inline emoji) accumulate into a single vertex buffer and flush in minimal SDL_RenderGeometry draw calls.
+- `ErrCode glyph_atlas_create(SDL_Renderer *renderer, GlyphAtlas **out_atlas);` — Never fails for a missing emoji font: emoji are then drawn as plain text.
+- `void glyph_atlas_begin_frame(GlyphAtlas *atlas);` — Starts a frame: resets the emoji raster budget and LRU stamps.
+- `void glyph_atlas_clear_fonts(GlyphAtlas *atlas);` — Drops baked font glyphs (call on pixel-density change so fonts re-bake at the new native resolution).
+- `bool glyph_atlas_queue_ascii_text(GlyphAtlas *atlas, uint16_t font_id, TTF_Font *font,` — Queues an ASCII text string using the pre-rasterized font shelf on Page 0. Lazily bakes the font's 95 printable ASCII glyphs on first use. Returns false if `text` contains non-ASCII bytes or baking failed (caller should flush and fall back to TTF_DrawRendererText).
+- `bool glyph_atlas_queue_emoji(GlyphAtlas *atlas, StrSlice cluster, SDL_FRect dst, bool *out_ne...` — Queues an emoji cluster into `dst` (physical pixels). Returns false when it cannot be drawn this frame (no font, budget spent, atlas full); the caller then draws a placeholder. Sets *out_needs_frame when it was deferred by the budget (another frame should be drawn soon).
+- `void glyph_atlas_queue_texture_tinted(GlyphAtlas *atlas, SDL_Texture *texture, SDL_FRect src,` — Queues part of any texture (custom emote frames) with an optional tint color.
+- `void glyph_atlas_flush(GlyphAtlas *atlas);` — Draws everything queued via SDL_RenderGeometry (grouped by texture).
+
+## `hit.h`
+- `typedef enum {` — What a mouse click landed on, resolved from the last Clay layout by ui_hit_test() and handled by app_handle_click(). Keeps app.c free of Clay element ids and view.c free of state changes.
+- `UI_HIT_CHANNEL,` — index = position in the sidebar (Directory order).
+- `UI_HIT_MODAL_BACKDROP,` — Outside the dialog: dismisses it.
+- `UI_HIT_MODAL_PANEL,` — Inside the dialog but on nothing clickable.
+- `UI_HIT_ATTACH,` — The composer's attach button.
+- `UI_HIT_MEDIA_PLAY,` — index = feed window row; play / pause.
+- `UI_HIT_MEDIA_SCRUB,` — index = row; fraction = position along the bar.
+- `UI_HIT_MEDIA_SAVE,` — index = row.
+- `UI_HIT_EMOJI_BUTTON,` — Part 4: emoji.
+- `UI_HIT_EMOJI_BUTTON,` — The composer's emoji button: toggles the picker.
+- `UI_HIT_PICKER_PANEL,` — Inside the picker but on nothing clickable.
+- `UI_HIT_PICKER_TAB,` — index = category (EMOJI_CAT_COUNT = custom emotes).
+- `UI_HIT_PICKER_ITEM,` — index = UI_PICK_ITEM_* encoding below.
+- `UI_HIT_REACTION,` — index = row * UI_HIT_REACTION_STRIDE + reaction slot.
+- `UI_HIT_ADD_REACTION,` — index = row: open the picker to react.
+- `UI_HIT_AUTOCOMPLETE,` — index = suggestion.
+- `UI_HIT_MODAL_FIELD,` — Part 5: accounts and profiles.
+- `UI_HIT_MODAL_FIELD,` — index = dialog field: focus it.
+- `UI_HIT_PROFILE_OPEN,` — Our own name in the sidebar: profile settings.
+- `UI_HIT_AVATAR_PICK,` — "Upload photo..." in the profile dialog.
+- `UI_HIT_MODAL_CLOSE,` — Direct messages and dialogs.
+- `UI_HIT_MODAL_CLOSE,` — The dialog's X.
+- `UI_HIT_AUTH_MODE,` — index = AuthMode: a welcome screen link (sign up, forgot password...).
+- `UI_HIT_MEMBER,` — index = Directory user index: open DMs with them.
+- `UI_HIT_NEW_DM,` — The sidebar's "+" next to DIRECT MESSAGES.
+- `UI_HIT_MEDIA_EXPAND,` — Full-window media viewer.
+- `UI_HIT_MEDIA_EXPAND,` — index = feed row: open its picture or video in the viewer.
+- `UI_HIT_VIEWER_BACKDROP,` — Around the picture: closes the viewer.
+- `UI_HIT_VIEWER_PANEL,` — The viewer's bars, on nothing clickable.
+- `UI_HIT_VIEWER_PICTURE,` — The picture itself (videos: play / pause).
+- `UI_HIT_VIEWER_SCRUB,` — fraction = position along the bar.
+- `UI_HIT_CALL_VOICE,` — Part 6: voice and video calls.
+- `UI_HIT_CALL_PICK_MIC,` — index = device index in CallDeviceList.mics
+- `UI_HIT_CALL_PICK_SPEAKER,` — index = device index in CallDeviceList.speakers
+- `UI_HIT_CALL_PICK_CAMERA,` — index = device index in CallDeviceList.cameras
+- `UI_HIT_HUDDLE_TOGGLE,` — Part 19: Group Huddles & Call Polish.
+- `UI_HIT_E2EE_TRUST_KEY,` — Part 9: E2EE key change warning acceptance.
+- `UI_HIT_SEARCH_OPEN,` — Part 10: local search and group membership.
+- `UI_HIT_SEARCH_RESULT,` — index = hit in AppSearch.hits.
+- `UI_HIT_MEMBER_REMOVE,` — index = position in the active channel's member list.
+- `UI_HIT_SETTINGS_OPEN,` — Part 11: VS Code theme engine & Preferences modal.
+- `UI_HIT_SETTINGS_TAB,` — index = SettingsTab.
+- `UI_HIT_THEME_SELECT_PRESET,` — index = built-in VS Code preset index.
+- `UI_HIT_THEME_SELECT_CUSTOM,` — index = AppState.custom_themes index.
+- `UI_HIT_THEME_IMPORT,` — Pick a VS Code *-color-theme.json file.
+- `UI_HIT_DENSITY_SET,` — index = UiDensity (0 comfortable, 1 compact).
+- `UI_HIT_LINK_UNFURL_TOGGLE,` — Part 12: Threads, Edit/Delete, Formatting toolbar, Opt-in Link Unfurling.
+- `UI_HIT_FORMAT_APPLY,` — index = InputFormatKind.
+- `UI_HIT_MSG_REPLY,` — index = feed row.
+- `UI_HIT_MSG_EDIT,` — index = feed row.
+- `UI_HIT_MSG_DELETE,` — index = feed row.
+- `UI_HIT_THREAD_REACTION,` — index = row * UI_HIT_REACTION_STRIDE + reaction slot.
+- `UI_HIT_THREAD_ADD_REACTION,` — index = thread reply row.
+- `UI_HIT_THREADS_ITEM,` — index = AppThreadsView.items index.
+- `UI_HIT_INPUT_SEND,` — Part 12 fixes: composer send/staged tray + thread attachments & toolbar.
+- `UI_HIT_STAGE_REMOVE,` — index = staged attachment slot.
+- `UI_HIT_THREAD_FORMAT_APPLY,` — index = InputFormatKind.
+- `UI_HIT_THREAD_STAGE_REMOVE,` — index = thread staged attachment slot.
+- `UI_HIT_THREAD_MEDIA_PLAY,` — index = thread reply row or APP_THREAD_ROOT_MEDIA_INDEX.
+- `UI_HIT_WORKSPACE_TILE,` — Part 13: the Activity Bar.
+- `UI_HIT_WORKSPACE_TILE,` — index = workspace position.
+- `UI_HIT_WORKSPACE_INVITE_CREATE,` — Settings: copy a new invite link.
+- `UI_HIT_MENTION_INSERT,` — Slack-style composer toolbar actions.
+- `UI_HIT_MSG_PIN,` — Part 14A: pins, unreads, receipts and permalinks.
+- `UI_HIT_MSG_PIN,` — index = feed row: pin or unpin.
+- `UI_HIT_MSG_MARK_UNREAD,` — index = feed row.
+- `UI_HIT_MSG_COPY_LINK,` — index = feed row.
+- `UI_HIT_PINS_OPEN,` — The header's pin badge: toggles the panel.
+- `UI_HIT_PIN_JUMP,` — index = AppProductivity.pin_rows index.
+- `UI_HIT_PIN_UNPIN,` — index = AppProductivity.pin_rows index.
+- `UI_HIT_UNREADS_FILTER,` — The sidebar's "All Unreads" row.
+- `UI_HIT_JUMP_UNREAD,` — The feed's "Jump to first unread" pill.
+- `UI_HIT_READ_RECEIPTS_TOGGLE,` — Settings: opt-in read receipts.
+- `UI_HIT_LATER_VIEW,` — Part 14B: Later, Reminders, Scheduled, Forward/Quote, Snippets, Translation.
+- `UI_HIT_LATER_TAB,` — index = BookmarkStatus.
+- `UI_HIT_BOOKMARK_JUMP,` — index = BookmarkTable index.
+- `UI_HIT_BOOKMARK_STATUS,` — index = item_idx * 4 + next_status.
+- `UI_HIT_BOOKMARK_REMOVE,` — index = BookmarkTable index.
+- `UI_HIT_REMINDER_SNOOZE,` — index = minutes (e.g. 20 or 60).
+- `UI_HIT_REMINDER_COMPLETE,` — index = ReminderTable index (UINT32_MAX = active due banner).
+- `UI_HIT_REMINDER_REMOVE,` — index = ReminderTable index.
+- `UI_HIT_SCHEDULED_EDIT,` — index = AppProdB.scheduled index.
+- `UI_HIT_SCHEDULED_SEND_NOW,` — index = AppProdB.scheduled index.
+- `UI_HIT_SCHEDULED_CANCEL,` — index = AppProdB.scheduled index.
+- `UI_HIT_MSG_SAVE_LATER,` — index = feed row.
+- `UI_HIT_MSG_REMIND,` — index = feed row.
+- `UI_HIT_MSG_FORWARD,` — index = feed row.
+- `UI_HIT_MSG_QUOTE,` — index = feed row.
+- `UI_HIT_MSG_TRANSLATE,` — index = feed row.
+- `UI_HIT_MSG_MORE,` — index = feed row.
+- `UI_HIT_SEND_LATER_PRESET,` — index = preset (0..3).
+- `UI_HIT_SNIPPET_TOGGLE,` — index = feed row.
+- `UI_HIT_SNIPPET_COPY,` — index = feed row.
+- `UI_HIT_SNIPPET_SAVE,` — index = feed row.
+- `UI_HIT_TRANSLATE_DISMISS,` — index = feed row.
+- `UI_HIT_REMIND_PRESET,` — index = preset (0..3).
+- `UI_HIT_FORWARD_TARGET,` — index = Directory channel index.
+- `UI_HIT_ACCOUNT_ACTION,` — Part 15.
+- `UI_HIT_ACCOUNT_ACTION,` — index = account_action_index(AccountAction, param).
+- `UI_HIT_CHANNEL_ACTION,` — Part 16: index = channel_action_index(ChannelAction, param).
+- `UI_HIT_USER_CARD,` — index = Directory user index: their profile side panel.
+- `UI_HIT_ADMIN_ACTION,` — Part 21.
+- `UI_HIT_ADMIN_ACTION,` — index = admin_action_index(AdminAction, param).
+- `UI_HIT_MSG_REPORT,` — index = feed row: report it to the admins.
+- `UI_HIT_POLISH_ACTION,` — Part 22.
+- `UI_HIT_POLISH_ACTION,` — index = polish_action_index(PolishAction, param).
+- `#define UI_PICK_ITEM_CUSTOM_BIT 0x10000u` — Picker items: standard emoji index, or a custom emote index with this bit.
+- `float fraction;` — 0..1 across the element (UI_HIT_MEDIA_SCRUB, UI_HIT_VIEWER_SCRUB).
+
+## `render.c`
+- `#define CORNER_SEGMENTS   10` — Emoji and emote quads are batched (glyph_atlas.h). Anything that could cover them or changes the clip flushes the batch first, so batching never changes what ends up on top.
+- `uint64_t now_ms;` — One clock for every animated emote this frame.
+- `bool reduced_motion;` — Freeze animated emotes on frame 0 (Part 11).
+- `bool needs_frame;` — Some emoji waited for the raster budget.
+- `static void render_rounded_rect(SDL_Renderer *renderer, SDL_FRect r, float radius, Clay_Color...` — Filled rounded rectangle as a triangle fan around the centre. Uses one radius (the top-left one) for all corners, which is all this UI needs.
+- `const float cx[4] = {r.x + r.w - radius, r.x + r.w - radius, r.x + radius, r.x + radius};` — Corner centres in clockwise order starting top-right, with start angles.
+- `static void render_rounded_geometry(SDL_Renderer *renderer, SDL_Texture *texture, SDL_FRect r...` — The rounded-rectangle fan, optionally textured: each vertex's texture coordinate is its position inside `r`, so a texture maps onto the shape unstretched. NULL texture = a flat fill.
+- `static void render_image(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {` — Attachment thumbnails and video pictures: imageData is an SDL_Texture the app owns (MediaTable or the player), sized to the element by layout. A corner radius on the element (the profile portrait) clips the picture to a rounded rectangle; without one it is a plain blit, as before.
+- `static bool render_emote(RenderCtx *ctx, const EmoteTable *emotes, int32_t index, SDL_FRect d...` — Emoji, emotes and rich text
+- `static bool render_emote(RenderCtx *ctx, const EmoteTable *emotes, int32_t index, SDL_FRect d...` — Draws one frame of an emote strip into dst. False when it has no texture.
+- `ui_text_draw_px(ctx->text, FONT_ID_BODY, cluster, fallback_color, dst.x, dst.y);` — No emoji font (or atlas full): the text font's own glyph, if any.
+- `SDL_FRect div = {card.x, card.y + 24.0f * d, card.w, 1.0f * d};` — Header divider line inside code block
+- `if (b->lang_label.len > 0) {` — Language tag
+- `glyph_atlas_flush(ctx->atlas);` — Copy code button pill
+- `static void render_rich_run(RenderCtx *ctx, const UiCustom *custom, const RichRun *run, float...` — One run of a rich layout; (ox, oy) is the layout origin in pixels.
+- `glyph_atlas_flush(ctx->atlas);` — Loading (or unusable): a quiet box of the same size, so nothing moves when the picture arrives.
+- `static UiText *g_measure_text = NULL;` — Selection highlight is measured with the body font, like the layout. UI thread only (set by ui_render).
+- `static void render_rich_selection(RenderCtx *ctx, const RichLayout *layout, StrSlice source,...` — Highlight rectangles behind the selected bytes [start, end) of `source`.
+- `render_rounded_rect(ctx->renderer, box, 4.0f * ctx->density, THEME_INPUT_BG);` — Loading.
+- `static void render_input_line(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {` — Draws text with a caret, scrolling horizontally (and vertically for multi-line) so the caret stays visible.
+- `static bool render_clip_within_parent(const RenderCtx *ctx, SDL_Rect *clip) {` — Every clip is the intersection with the enclosing one. The input line used to replace the clip with its own box, so a text field scrolled out of a settings tab still drew its text over the dialog; it now clips to its box *inside* the scroll area and draws nothing when they do not overlap.
+- `static bool render_is_clipped_out(const RenderCtx *ctx) {` — An empty intersection stays on the clip stack but is never passed to SDL: SDL_SetRenderClipRect with an empty rect turns clipping **off**, which drew the off-screen part of a clipped element over everything. While the top clip is empty, every command but scissor start/end is skipped (render_should_skip).
+- `shouldRender = true;` (third_party/clay.h, CLAY__ELEMENT_CONFIG_TYPE_CLIP) — Local patch to the vendored Clay: it culled the SCISSOR_START of a clip element lying outside the window but always emitted its SCISSOR_END, which then popped the enclosing scroll container's clip (theme cards scrolled above the Appearance tab drew over the dialog header). Clip starts are never culled now; an off-screen one becomes an empty clip above. Keep this when updating clay.h unless upstream balances the pair itself.
+- `static void render_thick_line(SDL_Renderer *renderer, SDL_FPoint a, SDL_FPoint b, float w, SD...` — Icons
+- `static void render_thick_line(SDL_Renderer *renderer, SDL_FPoint a, SDL_FPoint b, float w, SD...` — A line segment w pixels thick, as a quad.
+- `static void render_icon_play(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor color) {` — The triangle sits a little right of centre: its visual weight is on the left, so a centred one looks off.
+- `static void render_icon_corners(SDL_Renderer *renderer, SDL_FRect r, bool is_out, SDL_FColor...` — Four L-shaped corners. Pointing out: each corner's vertex is at the box corner; pointing in, it is pulled toward the centre.
+- `const float vx[4] = {x0, x1, x1, x0};` — Corner vertices and the direction their arms run (away from the vertex).
+- `float ex = (ax > 0.0f ? -t : t) / 2.0f;` — Extend each arm by half the thickness so the two meet squarely.
+- `static void render_icon_add_reaction(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, S...` — The smiley shrinks toward the bottom-left so the + has room top-right.
+- `static void render_icon_forward(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {` — A quarter arc rising from the bottom-left into a right-pointing arrow.
+- `static void render_polyline(SDL_Renderer *renderer, SDL_FRect r, const SDL_FPoint *pts, int c...` — Outline through points given as fractions of `r`. Each corner gets a round dot as wide as the line so thick segments join without notches.
+- `static void render_icon_plane(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {` — Outline of a paper plane with its centre fold.
+- `static void render_person(SDL_Renderer *renderer, float cx, float top, float scale, float t,...` — One person: a round head and the top half of a ring for the shoulders.
+- `static void render_icon_sections(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {` — Three stacked flat diamonds, like layers.
+- `static void render_icon_phone(SDL_Renderer *renderer, SDL_FRect r, SDL_FColor fc) {` — A curved handset with a pad at each end.
+- `static void render_icon_star(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color, bool is_f...` — Five points; outline or filled as a fan of triangles from the centre.
+- `static const SDL_FPoint frame[4] = {{0.10f, 0.16f}, {0.90f, 0.16f}, {0.90f, 0.72f}, {0.10f, 0...` — Monitor frame
+- `render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.50f, r.y + r.h * 0.72f},` — Stand base
+- `render_thick_line(renderer, (SDL_FPoint){r.x + r.w * 0.50f, r.y + r.h * 0.60f},` — Upward share arrow inside monitor
+- `void ui_render_focus_ring(SDL_Renderer *renderer, UiText *text, Clay_BoundingBox box, Clay_Co...` — Part 22: the keyboard focus ring (VS Code focusBorder), drawn over the frame: 2 px just outside the element so it never hides its content.
+
+## `render.h`
+- `static inline float render_input_scroll(float caret_x, float caret_w, float box_w) {` — Draws Clay render commands with the SDL3 2D renderer. Clay works in logical points; every coordinate is multiplied by the pixel density here.
+- `static inline float render_input_scroll(float caret_x, float caret_w, float box_w) {` — How far an input line is scrolled left (points) so its caret stays visible. Shared by the renderer and mouse hit testing so a click lands on the character drawn under it.
+- `typedef enum {` — Payload for Clay "custom" elements: things Clay cannot express itself. Allocated from the frame arena by the components.
+- `UI_CUSTOM_INPUT_LINE,` — Single-line text with a cursor and horizontal scroll.
+- `UI_CUSTOM_RICH_TEXT,` — Wrapped text with color emoji and emotes (rich_view.h).
+- `UI_CUSTOM_GLYPH,` — One emoji or emote filling the element.
+- `UI_CUSTOM_ICON,` — A small vector icon (UiIconKind) filling the element.
+- `typedef enum {` — Drawn as shapes, not font glyphs: the UI font has no reliable symbols for these and an emoji fallback would draw them in color.
+- `UI_ICON_PLAY,` — Right-pointing triangle.
+- `UI_ICON_PAUSE,` — Two bars.
+- `UI_ICON_EXPAND,` — Four corners pointing out: open full screen.
+- `UI_ICON_COLLAPSE,` — Four corners pointing in: leave full screen.
+- `UI_ICON_CLOSE,` — An X.
+- `UI_ICON_PLUS,` — Attach +.
+- `UI_ICON_SMILE,` — Emoji smiley face.
+- `UI_ICON_VIDEO,` — Video camera outline.
+- `UI_ICON_MIC,` — Microphone outline.
+- `UI_ICON_CODE,` — Code block chevrons < / >.
+- `UI_ICON_SEND,` — Paper plane send icon.
+- `UI_ICON_CHEVRON_DOWN,` — Small downward chevron v.
+- `UI_ICON_ADD_REACTION,` — Smiley with a small + at its top-right.
+- `UI_ICON_THREAD,` — Speech bubble with two text lines.
+- `UI_ICON_FORWARD,` — Arrow curving up and to the right.
+- `UI_ICON_MORE_VERTICAL,` — Three stacked dots (overflow menu).
+- `UI_ICON_BELL,` — Bell outline (Activity).
+- `UI_ICON_BOOKMARK,` — Bookmark ribbon outline (Later / saved).
+- `UI_ICON_UNREADS,` — Bulleted list (All Unreads).
+- `UI_ICON_PLANE,` — Paper plane outline (Scheduled / sent).
+- `UI_ICON_SEARCH,` — Magnifying glass (Browse channels).
+- `UI_ICON_PEOPLE,` — Two head-and-shoulders outlines (group DM).
+- `UI_ICON_SECTIONS,` — Stacked layers (sidebar sections).
+- `UI_ICON_PHONE,` — Telephone handset (audio call).
+- `UI_ICON_SLIDERS,` — Three sliders (audio / camera devices).
+- `UI_ICON_STAR,` — Star outline (not starred).
+- `UI_ICON_STAR_FILLED,` — Solid star (starred).
+- `UI_ICON_INFO,` — Circled i (details).
+- `UI_ICON_DOC,` — Page with a folded corner (canvases & lists).
+- `UI_ICON_PIN,` — Push pin (pinned messages).
+- `UI_ICON_BELL_OFF,` — Bell with a slash (muted).
+- `UI_ICON_GEAR,` — Cog (preferences).
+- `UI_ICON_CHEVRON_RIGHT,` — Small right chevron > (collapsed section).
+- `UI_ICON_MIC_OFF,` — Microphone with slash (muted).
+- `UI_ICON_VIDEO_OFF,` — Camera with slash (video off).
+- `UI_ICON_SCREEN_SHARE,` — Monitor with upward share arrow.
+- `UI_ICON_RECORD,` — Concentric record ring + center dot.
+- `UI_ICON_BLUR,` — Soft-focus concentric portrait/blur rings.
+- `UI_ICON_CAPTIONS,` — Rounded caption box with subtitle bars.
+- `UI_ICON_SHIELD,` — Shield outline (Relay-Only IP privacy).
+- `UI_ICON_CLOCK,` — Clock face (profile panel: local time).
+- `UI_ICON_PERSON,` — One person (profile panel: role, Edit profile).
+- `UI_ICON_MAIL,` — Envelope (profile panel: email-like fields).
+- `const EmoteTable *emotes;` — Textures for emote runs and glyphs.
+- `const RichLayout *layout;` — NULL: draw `text` plainly (placeholder).
+- `float caret_x;` — Points from the line start.
+- `float caret_y;` — Points from the top of the text (Part 12 multi-line).
+- `bool multiline;` — Top-aligned with vertical scroll when true.
+- `size_t sel_start;` — Selected bytes of `text`; equal = none.
+- `bool has_focus;` — Only the focused field draws a caret.
+- `StrSlice source;` — The text laid out (selection measuring).
+- `uint16_t font_id;` — FONT_ID_BODY (0) for messages; bold/small for names (Part 11).
+- `size_t sel_start;` — Selected source bytes; equal = none.
+- `StrSlice cluster;` — Emoji UTF-8, or the emote name.
+- `int32_t emote;` — Emote table index, or -1 for an emoji.
+- `bool is_text;` — Unknown name: draw `cluster` as text.
+- `bool ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray commands,` — Draws one frame. Returns true when something could not be drawn yet (emoji waiting for the per-frame rasterization budget): draw again soon. `reduced_motion`: freeze animated emotes on frame 0 (Part 11).
+- `void ui_render_focus_ring(SDL_Renderer *renderer, UiText *text, Clay_BoundingBox box, Clay_Co...` — Part 22: keyboard focus ring around a laid-out element.
+
+## `rich_view.c`
+- `static UiText *g_text = NULL;` — UI thread only: the layout pass runs on it, once per frame.
+- `CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({.fontId = FONT_ID_BODY, .fontSize = FONT_SIZE_BODY,` — Out of frame memory: plain text still shows the message.
+- `custom->data.glyph.cluster = name;` — Drawn as plain text.
+
+## `rich_view.h`
+- `#define RICH_VIEW_JUMBO_PT 34.0f` — Glue between rich_text (pure layout), Clay and the renderer (Part 4).
+- `#define RICH_VIEW_JUMBO_PT 34.0f` — Clay cannot place color emoji or custom emotes inside its own text elements, so message bodies, the composer line, reaction chips and picker cells are laid out here and emitted as fixed-size Clay "custom" elements (UiCustom, render.h) that the renderer draws run by run.
+- `#define RICH_VIEW_JUMBO_PT 34.0f` — Inline emoji/emote side relative to the body line height, and the side of emoji in "jumbo" (emoji-only) messages, in points.
+- `void rich_view_begin_frame(UiText *text);` — The fonts used for measuring. Set once per frame by ui_build_layout.
+- `RichStyle rich_view_style(const AppState *state, bool is_message);` — Style for message bodies (`:shortcode:` resolved, jumbo allowed) or for the composer (typed text shown as is, emoji in color).
+- `const RichLayout *rich_view_layout(const AppState *state, StrSlice text, float max_width, boo...` — Lays out `text` (NULL on failure: callers fall back to plain Clay text).
+- `void rich_view_body(const AppState *state, Clay_ElementId id, StrSlice text, float max_width,...` — Emits a message body wrapped at max_width (points) as element `id`, with source bytes [sel_start, sel_end) highlighted (equal: no selection).
+- `void rich_view_inline(const AppState *state, StrSlice text, uint16_t font_id, Clay_Color color,` — Single-line UI label (user name, channel name, status) that automatically uses the color emoji atlas path when `text` contains emoji clusters, and falls back to fast plain CLAY_TEXT for ASCII/non-emoji strings (Part 11).
+- `void rich_view_glyph(const AppState *state, StrSlice name, float side, Arena *frame);` — One emoji or custom emote in a side x side box. `name` is a shortcode or emote name; unknown names draw as text.
+- `void rich_view_glyph_item(const AppState *state, bool is_custom, uint32_t index, float side,...` — The same for a standard emoji by table index or a custom emote by index.
+
+## `text.c`
+- `static const char *const FONT_CANDIDATES[] = {` — Tried in order when no --font is given.
+- `"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",` — Noto-only Linux installs (Debian/Ubuntu, Arch, Fedora layouts).
+- `static const char *const FALLBACK_CANDIDATES[] = {` — Wide-coverage font used for glyphs the primary font lacks (accents, CJK...).
+- `"C:/Windows/Fonts/seguisym.ttf",` — Segoe UI Symbol: arrows, math, dingbats.
+- `static const char *const MONO_CANDIDATES[] = {` — Monospace font for inline code and fenced code blocks (Part 12).
+- `#define WIDTH_CACHE_SLOTS     8192u` — Direct-mapped cache of word widths (physical pixels). Keys are compared in full; longer strings are measured every time.
+- `uint8_t len;` — 0 = empty slot.
+- `TTF_Font *fallback;` — Opened lazily on first non-ASCII text to keep cold start < 150 ms.
+- `bool open_failed;` — Part 22: lazy open failed; FONT_ID_BODY stands in.
+- `const char *fallback_path;` — Static candidate path; may be NULL.
+- `char path[UI_FONT_PATH_BYTES];` — Part 22: only FONT_ID_BODY opens at start; every other font is a TTF_CopyFont of it (or of the mono face) made the first time it is measured or drawn. With a variable system font each face costs about 0.8 MB of shaping tables, so faces a screen never uses cost nothing.
+- `TextCache *cache;` — Shaped TTF_Text objects; must die before engine/fonts.
+- `WidthSlot *widths;` — WIDTH_CACHE_SLOTS (heap).
+- `float zoom;` — Logical UI text scale (Part 11: 0.75..1.50).
+- `static ErrCode ui_font_open(UiFont *font, TTF_Font *base, const char *path,` — Part 22: every size and style of one face is a TTF_CopyFont of the first one opened (`base`), so the font file is opened and read once instead of once per UI font. base == NULL opens `path` itself.
+- `TTF_Font *shared = NULL;` — The first font that needs the fallback opens it; the others copy it.
+- `static const UiFontSpec UI_FONT_SPECS[] = {` — Every UI font but FONT_ID_MONO comes from the main face.
+- `static ErrCode ui_text_open_font(UiText *text, uint16_t font_id) {` — Opens font_id now (a copy of the body face, or the mono face), at the current zoom and density. The body font is always open.
+- `TTF_Font *base = (strcmp(text->mono_path, text->path) == 0) ? body : NULL;` — The monospace face is usually another file; when it is the main one, copy that too.
+- `text_cache_destroy(&t->cache);` — Cached TTF_Text objects reference the engine and fonts: free them first.
+- `continue;` — Not opened yet: it opens at the new size.
+- `return ERR_OK;` — Resizes also report pixel-size changes; nothing to do.
+- `ui_text_resize_fonts(text);` — Cached texts would re-shape themselves lazily, but at the old metrics until then; dropping them keeps measurement and drawing consistent.
+- `font->open_failed = true;` — Do not retry every frame.
+- `}` — Use the font's line height (not the glyph box) so every line of a given font has the same height regardless of its characters.
+- `static void ui_text_draw_run(UiText *text, uint16_t font_key, TTF_Font *font, StrSlice str, C...` — One shaped string, in whatever direction HarfBuzz picks for it.
+- `if (glyph_atlas_queue_ascii_text(text->atlas, font_key, font, str, fc, x, y)) {` — Fast path (Part 7): batch printable ASCII runs directly into the unified GPU glyph atlas so message headers, timestamps, bodies, and emoji submit together via minimal SDL_RenderGeometry calls.
+- `glyph_atlas_flush(text->atlas);` — Fallback for complex Unicode / RTL / CJK shaping: flush the atlas first to preserve draw order, then render via cached TTF_Text.
+- `TTF_DestroyText(line);` — Too long to cache (e.g. a long draft).
+- `#define UI_BIDI_MAX_RUNS 32u` — Part 22: mixed-direction UI labels
+- `#define UI_BIDI_MAX_RUNS 32u` — HarfBuzz shapes a whole string in one direction, so "Sign in to Clack" translated to Arabic drew "Clack" reversed. Message bodies get full UAX #9 in rich_text.c; plain labels get this two-level version: strong characters set the direction (digits count as left-to-right), neutrals between two runs of one direction join them, others take the paragraph direction (its first strong character), and a right-to-left paragraph lays its runs out from the right.
+- `bool is_boundary;` — Neutrals between runs of different direction.
+- `static int ui_bidi_dir(uint32_t cp) {` — -1 neutral, 0 left-to-right, 1 right-to-left.
+- `static int ui_bidi_next_strong(StrSlice str, size_t pos, int fallback) {` — The direction of the next strong character at or after pos, or `fallback`.
+- `static bool ui_bidi_split(StrSlice str, UiBidiRun *runs, size_t *out_count, bool *out_is_rtl) {` — Logical-order runs; false when the string is single-direction (or has more runs than this simple path handles).
+- `if (count > 0 && runs[count - 1u].is_rtl == (dir == 1) && runs[count - 1u].is_boundary == is_...` — A space between "خادم" and "Clack" is its own run: inside the Arabic run, HarfBuzz would put it on that run's far edge.
+
+## `text.h`
+- `typedef struct UiText UiText;` — Font loading, measurement (for Clay) and drawing via SDL3_ttf.
+- `typedef struct UiText UiText;` — Fonts are opened at (point size * pixel density) so glyphs are rasterised at native resolution; measurements are converted back to logical points.
+- `ErrCode ui_text_create(SDL_Renderer *renderer, const char *font_path, float density,` — font_path may be NULL to auto-detect a system font.
+- `ErrCode ui_text_set_density(UiText *text, float density);` — Re-rasterises fonts when the window moves to a display with another scale.
+- `ErrCode ui_text_set_zoom(UiText *text, float zoom);` — Scales logical font sizes (Part 11 zoom, e.g. 0.75..1.50).
+- `Clay_Dimensions ui_text_measure(Clay_StringSlice text, Clay_TextElementConfig *config, void *...` — Clay measure callback; userdata must be the UiText.
+- `void ui_text_measure_px(UiText *text, uint16_t font_id, StrSlice str, float *out_w, float *ou...` — Width/height of a string in physical pixels.
+- `void ui_text_draw_px(UiText *text, uint16_t font_id, StrSlice str, Clay_Color color, float x,...` — Draws at a physical-pixel position.
+- `float ui_text_width_pt(UiText *text, uint16_t font_id, StrSlice str);` — Width of one word in logical points, through a small cache (rich text measures every word of every visible message each frame).
+- `float ui_text_line_height_pt(UiText *text, uint16_t font_id);` — Line height of a font in logical points.
+- `GlyphAtlas *ui_text_atlas(UiText *text);` — The color emoji atlas (owned by UiText; lives as long as the renderer).
+- `TextCacheStats ui_text_cache_stats(const UiText *text);` — Hit/miss counters for the shaped-text cache (diagnostics).
+
+## `view.c`
+- `static StrSlice ui_group_dm_title(const AppState *state, const DirChannel *channel, Arena *fr...` — Part 16: a group DM is named by its other members ("ana, bo, cy").
+- `break;` — Long lists are cut at the buffer's end (NUL kept by snprintf).
+- `channel_bookmarks_bar_layout(state, frame);` — Part 16.
+- `account_activity_view(state, frame);` — Part 15.
+- `pins_panel_layout(state, frame);` — Part 14A.
+- `profile_panel_layout(state, frame);` — Someone's profile. First in the right pane, so it shows over an open thread without closing it.
+- `static void ui_panes(const AppState *state, Arena *frame) {` — Part 22: a right-to-left language mirrors the pane order (Clay lays out left to right only), so the channel list sits on the reading edge.
+- `activity_bar_layout(state, frame);` — Part 13: one tile per workspace.
+- `chat_feed_forget_layout();` — Signed out: the welcome screen alone. The chat panes are not built at all, so nothing of the local cache shows.
+- `Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Arena *frame) {` — Three panes (Slack-style): channels | chat | members, plus any modal.
+- `static bool ui_id_is(Clay_ElementId id, const char *label) {` — Hit testing
+- `return id.baseId == Clay_GetElementId(clay_str(str_from_cstr(label))).baseId;` — baseId is the hash of the label alone, before any CLAY_IDI index.
+- `static UiHit ui_hit_classify_emoji(Clay_ElementId id) {` — Part 4 elements: picker, reactions, autocomplete.
+- `static UiHit ui_hit_classify_viewer(Clay_ElementId id) {` — The full-window media viewer.
+- `static UiHit ui_hit_classify_profile(Clay_ElementId id) {` — Part 5 elements: dialog fields, sign-in and profile buttons.
+- `static UiHit ui_hit_classify_group(Clay_ElementId id) {` — Part 10: search and channel membership.
+- `static UiHit ui_hit_classify_productivity(Clay_ElementId id) {` — Part 14A: pins, unreads and permalinks.
+- `hit.kind = UI_HIT_MSG_REPORT;` — Part 21.
+- `hit.kind = UI_HIT_ACCOUNT_ACTION;` — Part 15: index carries action + param.
+- `hit.kind = UI_HIT_CHANNEL_ACTION;` — Part 16: index carries action + param.
+- `hit.kind = UI_HIT_ADMIN_ACTION;` — Part 21: index carries action + param.
+- `static float ui_hit_fraction(Clay_ElementId id, float x) {` — Where along an element's width the pointer is, 0..1.
+- `static int ui_hit_priority(UiHitKind kind) {` — Higher wins: a button inside the modal panel beats the panel, which beats the backdrop behind it. The viewer sits above everything, so all of its parts outrank everything else: nothing behind it can be clicked.
+- `case UI_HIT_SEND_LATER_PRESET: return 4;` — Inside floating popover / box.
+- `UiHit ui_hit_for_element(Clay_ElementId id) {` — Part 22 (ui/platform/a11y.c): what a keyboard or screen-reader press of an element does. Only kinds a pointer could press count as actions.
+- `(void)y;` — Clay already resolved the pointer; only scrub bars need x.
+
+## `view.h`
+- `Clay_RenderCommandArray ui_build_layout(const AppState *state, UiText *text, Arena *frame);` — Builds the whole Clay layout for one frame: channel sidebar, chat pane (header, virtualized feed, composer), member list and any modal. Reads AppState only; every temporary string is allocated from `frame`. `text` measures rich text (message bodies with emoji) during layout.
+- `UiHit ui_hit_test(float x, float y);` — What the pointer is over in the most recent layout (call after Clay_SetPointerState with the click position).
+- `bool ui_feed_is_at_bottom(void);` — --- Chat feed scrolling (operate on the most recent layout) ---
+- `void ui_feed_scroll_by(float dy);` — Moves the feed by dy points (positive = towards older messages).
+- `FeedAnchor ui_feed_capture_anchor(const AppState *state, Arena *frame);` — The first visible message and its offset from the viewport top.
+- `void ui_feed_restore_anchor(const AppState *state, FeedAnchor anchor, Arena *frame);` — Scrolls so the anchor message is back where it was.
+- `typedef struct {` — --- Text selection in the feed (most recent layout) ---
+- `uint32_t offset;` — Byte offset into the displayed body.
+- `FeedTextHit ui_feed_text_hit(const AppState *state, float x, float y, bool should_clamp, Aren...` — The message text position under (x, y). should_clamp: points outside the feed snap to the nearest drawn row (dragging past an edge).
+- `bool ui_feed_pointer_over_text(void);` — True when the pointer is over message text (I-beam cursor).
+- `bool ui_feed_rich_click(const AppState *state, float x, float y, Arena *frame, StrSlice *out_...` — Checks if a click in the feed landed on a clickable link or a code block's Copy button (Part 12).
+- `bool ui_input_text_hit(const AppState *state, float x, float y, bool should_clamp, Arena *frame,` — The byte offset in the focused text field (the dialog's when one is open, else the composer's) under (x, y). Without should_clamp, false when the point is outside the field; with it, x is clamped to the text (dragging).
+- `bool ui_feed_bounds(float *out_top, float *out_bottom);` — Top and bottom of the feed viewport, in points.
+- `FeedLayoutInfo ui_feed_layout_info(const AppState *state, Arena *frame);` — Row heights of the last layout, for app_feed_after_layout.
+- `StrSlice ui_channel_title(const AppState *state, const DirChannel *channel, Arena *frame);` — What to call a conversation: "#general" for a channel, the peer's name for direct messages ("Alice (you)" for notes to self). Frame-allocated.
+- `const DirUser *ui_dm_peer(const AppState *state, const DirChannel *channel);` — The other person of a direct-message channel (NULL for a #channel or an unknown user).
+- `CLACK_PRINTF(2, 3)` — printf into the frame arena. Returns an empty slice on failure.

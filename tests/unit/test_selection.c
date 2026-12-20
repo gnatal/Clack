@@ -3,8 +3,8 @@
 #include <string.h>
 
 #include "test_util.h"
-#include "ui/message_window.h"
-#include "ui/selection.h"
+#include "ui/model/tables/message_window.h"
+#include "ui/model/text/selection.h"
 
 #define FAMILY "\U0001F468‍\U0001F469‍\U0001F467‍\U0001F466"
 

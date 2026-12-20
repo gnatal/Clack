@@ -1,7 +1,7 @@
 #include <string.h>
 
 #include "test_util.h"
-#include "ui/directory.h"
+#include "ui/model/tables/directory.h"
 
 static void test_users_sorted_and_upserted(void) {
     Directory dir = {0};

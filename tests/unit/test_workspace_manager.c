@@ -4,7 +4,7 @@
 #include <unistd.h>
 
 #include "test_util.h"
-#include "ui/workspace.h"
+#include "ui/model/settings/workspace.h"
 
 #define FP_A "0123456789abcdef0123456789abcdef"
 #define FP_B "fedcba9876543210fedcba9876543210"

@@ -5,7 +5,7 @@ organizing memory into lifetime-bounded arenas, offset-based string slices, and
 power-of-two circular buffers.
 
 Implementation: `src/core/arena.h/.c`, `src/core/ringbuf.h/.c`,
-`src/core/slab_ring.h/.c`, `src/ui/message_window.h/.c`, `src/net/link.c`,
+`src/core/slab_ring.h/.c`, `src/ui/model/tables/message_window.h/.c`, `src/net/link.c`,
 `src/net/transport.c`, `src/db/store.c`.
 
 ---

@@ -65,7 +65,7 @@ Split allocations by lifetime instead of calling `malloc`/`free` per UI node or 
 ### Strict Module Dependency Rules
 Enforce a one-way dependency graph so modules stay independently testable:
 - **`core/`** (`arena`, `str`, `queue`, `log`, `err`) — depends on **nothing** (C11 stdlib only).
-- **`platform/`** (`plat_net`, `plat_fs`, `plat_paths`, `plat_proc`, `plat_time`, `plat_idle`, `plat_url_scheme`) — depends on `core/` only. New OS-specific code (`<windows.h>`, `<winsock2.h>`, `<sys/socket.h>`, `<sys/mman.h>`...) goes here. Outside it, only the per-OS `crypto/keychain_*.c` backends, `ui/os_notify.c`, and small `#if`-guarded fallbacks such as `core/bigbuf.c` touch OS headers. Sockets stay plain `int` everywhere; only `plat_net.c` converts to Windows `SOCKET`.
+- **`platform/`** (`plat_net`, `plat_fs`, `plat_paths`, `plat_proc`, `plat_time`, `plat_idle`, `plat_url_scheme`) — depends on `core/` only. New OS-specific code (`<windows.h>`, `<winsock2.h>`, `<sys/socket.h>`, `<sys/mman.h>`...) goes here. Outside it, only the per-OS `crypto/keychain_*.c` backends, `ui/platform/os_notify.c`, and small `#if`-guarded fallbacks such as `core/bigbuf.c` touch OS headers. Sockets stay plain `int` everywhere; only `plat_net.c` converts to Windows `SOCKET`.
 - **`crypto/`**, **`db/`**, **`net/`**, **`media/`** — may depend on `core/` and `platform/`, **never** on `ui/` or each other (except `net/` using `crypto/` for TLS).
 - **`ui/`** — may read `AppState` and `core/`, **never** `#include`s `db.h`, `sqlite3.h`, or socket headers.
 - **`main.c` / `app.c`** — the only layer allowed to wire all subsystems together.
@@ -174,14 +174,15 @@ Keep files strictly organized by responsibility. Do not dump unrelated logic int
 │   │   ├── audio.h/.c      # Audio clip playback & mic capture
 │   │   └── video.h/.c      # Video thumbnail & frame decoding
 │   └── ui/                 # SDL3 + Clay presentation layer
-│       ├── app.h/.c        # AppState, event reducer, and top-level dispatch
-│       ├── theme.h         # Colors, spacing, font sizes
-│       ├── text.h/.c       # Text measurement, HarfBuzz/emoji shaping (Part 4)
-│       └── components/     # Modular Clay UI widgets
-│           ├── sidebar.h/.c
-│           ├── chat_feed.h/.c
-│           ├── input_bar.h/.c
-│           └── modals.h/.c
+│       ├── app/            # AppState, event reducer, dispatch (app.h/.c) and behavior by feature:
+│       │                   #   input/ messaging/ channels/ account/ personal/ calls/ admin/
+│       ├── model/          # Pure logic, no window, unit tested headlessly:
+│       │                   #   text/ tables/ sync/ personal/ navigation/ layout/ settings/
+│       ├── theme/          # Runtime colors and VS Code theme import
+│       ├── render/         # Window layout, text, glyph atlas, Clay glue, GPU drawing
+│       ├── platform/       # UI-side OS integration: notifications, accessibility
+│       └── components/     # Clay UI widgets:
+│                           #   chat/ navigation/ panels/ settings/ dialogs/ widgets/
 ├── server/                 # Lightweight C relay/hub server (Part 2+)
 │   └── main.c
 ├── tests/

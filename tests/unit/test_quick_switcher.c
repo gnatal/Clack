@@ -1,7 +1,7 @@
 #include <string.h>
 
 #include "test_util.h"
-#include "ui/quick_switcher.h"
+#include "ui/model/navigation/quick_switcher.h"
 
 static void test_fuzzy_scoring(void) {
     int32_t s_exact = qs_fuzzy_score(str_from_cstr("dev"), str_from_cstr("dev"));

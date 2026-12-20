@@ -9,9 +9,9 @@
 #include "crypto/e2ee.h"
 #include "net/translate.h"
 #include "test_util.h"
-#include "ui/bookmarks.h"
-#include "ui/reminders.h"
-#include "ui/snippet.h"
+#include "ui/model/personal/bookmarks.h"
+#include "ui/model/personal/reminders.h"
+#include "ui/model/text/snippet.h"
 
 static void test_remind_command_detection(void) {
     CHECK(reminder_is_command(str_from_cstr("/remind me in 20m ping bob")));

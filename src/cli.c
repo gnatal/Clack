@@ -12,7 +12,7 @@
 #include "platform/plat_fs.h"
 #include "platform/plat_paths.h"
 #include "platform/plat_url_scheme.h"
-#include "ui/account_file.h"
+#include "ui/model/settings/account_file.h"
 
 #define CLI_DEFAULT_HOST "127.0.0.1"
 #define CLI_DEFAULT_PORT 7200u

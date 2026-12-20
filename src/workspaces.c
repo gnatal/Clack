@@ -6,9 +6,9 @@
 
 #include "core/log.h"
 #include "crypto/crypto.h"
-#include "ui/components/chat_feed.h"
-#include "ui/os_notify.h"
-#include "ui/view.h"
+#include "ui/components/chat/chat_feed.h"
+#include "ui/platform/os_notify.h"
+#include "ui/render/view.h"
 
 static bool ws_same_account(const AppConfig *a, const AppConfig *b) {
     return a->server_port == b->server_port && strcmp(a->user_name, b->user_name) == 0 &&

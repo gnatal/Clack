@@ -24,7 +24,7 @@ In addition to `FED_HELLO (1)`, `FED_USER (2)`, `FED_MEMBER (3)`, `FED_MESSAGE (
 - `hub_fed_dial` supports both numeric IPv4/IPv6 addresses and RFC 1123 DNS hostnames.
 - Both hubs may configure each other's host/port for symmetric/failover dialing. Simultaneous dials resolve deterministically using lexicographic comparison of the two hubs' Ed25519 public keys.
 
-## 2. Extended Bookmarks Bar (`PACKET_DOC_OP`, `src/ui/bookmarks_bar.h`)
+## 2. Extended Bookmarks Bar (`PACKET_DOC_OP`, `src/ui/model/navigation/bookmarks_bar.h`)
 
 `BookmarksBar` retains backwards compatibility with v1 `BAR_REC_ITEM (1)` records and adds `BAR_REC_ITEM_V2 (2)`:
 - `u8 kind`: `BAR_KIND_LINK (0)`, `BAR_KIND_FOLDER (1)`, `BAR_KIND_FILE (2)`, `BAR_KIND_CANVAS (3)`.

@@ -6,7 +6,7 @@ This document describes Clack's Part 12 client-side Markdown layout engine, zero
 
 ## 1. Multi-Line Composer & Formatting Toolbar
 
-Implemented in `src/ui/input_edit.h/.c` and `src/ui/components/input_bar.h/.c`:
+Implemented in `src/ui/model/text/input_edit.h/.c` and `src/ui/components/chat/input_bar.h/.c`:
 
 - **Multi-line editing:** Both the main channel composer and the thread side-panel composer enable `InputEdit.multiline = true` (single-line modal inputs keep `multiline = false`).
   - `Shift+Enter` inserts `\n`; pasting preserves newlines (`\r\n` and `\r` normalize to `\n`) while stripping non-newline control characters and Unicode bidi override controls.
@@ -18,7 +18,7 @@ Implemented in `src/ui/input_edit.h/.c` and `src/ui/components/input_bar.h/.c`:
 
 ---
 
-## 2. Iterative Markdown Layout Engine (`src/ui/rich_text.h/.c`)
+## 2. Iterative Markdown Layout Engine (`src/ui/model/text/rich_text.h/.c`)
 
 When `RichStyle.parse_markdown` is enabled (messages and thread replies, never raw composer inputs), `rich_text_layout` runs a single-pass, non-recursive, arena-allocated block and inline parser:
 
@@ -34,7 +34,7 @@ When `RichStyle.parse_markdown` is enabled (messages and thread replies, never r
 
 ---
 
-## 3. Zero-Malloc VS Code Syntax Highlighter (`src/ui/syntax_hl.h/.c`)
+## 3. Zero-Malloc VS Code Syntax Highlighter (`src/ui/model/text/syntax_hl.h/.c`)
 
 `syntax_hl_tokenize` is a bounded, single-pass, zero-`malloc` scanner supporting 12 languages plus plain text:
 

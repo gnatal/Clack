@@ -1,7 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ui/media_table.h"
+#include "ui/model/tables/media_table.h"
 #include "test_util.h"
 
 #define IMAGE_W 3840u

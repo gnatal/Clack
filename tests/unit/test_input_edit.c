@@ -1,7 +1,7 @@
 #include <string.h>
 
 #include "test_util.h"
-#include "ui/input_edit.h"
+#include "ui/model/text/input_edit.h"
 
 static InputEdit g_edit;
 
