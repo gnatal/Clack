@@ -32,7 +32,7 @@ Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy 
 `clack_server` already exposes `GET /healthz` and Prometheus `GET /metrics` on the loopback admin listener (`server/hub_metrics.c`). The goal now is turnkey observability for operators.
 
 ### Ready-to-Use Observability Stack (`deploy/monitoring/`)
-- [ ] **Docker Compose monitoring profile:** add `--profile monitoring` to `deploy/docker-compose.yml` running Prometheus + Grafana with zero manual wiring.
+- [x] **Docker Compose monitoring profile:** added `--profile monitoring` to `deploy/docker-compose.yml` running loopback-bound Prometheus (`prom/prometheus:v3.2.1`) + Grafana (`grafana/grafana-oss:11.5.2`) with zero-wiring configs in `deploy/monitoring/` (`prometheus.yml`, auto-provisioned Prometheus datasource and dashboard provider).
 - [ ] **Pre-built Grafana dashboard (`deploy/monitoring/grafana-clack-dashboard.json`):**
   - Health & uptime (`clack_up`, TLS status).
   - Traffic & concurrency (`clack_connections_active`, `clack_users_online`, `clack_messages_stored_total` rate).

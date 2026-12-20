@@ -1,9 +1,10 @@
 # clack_server with Docker Compose (Part 13).
 #
-#   cd deploy && cp .env.example .env    # edit it
-#   docker compose up -d                  # plain TCP (put TLS in front yourself)
-#   docker compose --profile caddy up -d  # + Caddy obtains a Let's Encrypt cert
-#   docker compose logs clack             # the one-time bootstrap invite
+#   cd deploy && cp .env.example .env         # edit it
+#   docker compose up -d                       # plain TCP (put TLS in front yourself)
+#   docker compose --profile caddy up -d       # + Caddy obtains a Let's Encrypt cert
+#   docker compose --profile monitoring up -d  # + Prometheus + Grafana (loopback-only)
+#   docker compose logs clack                  # the one-time bootstrap invite
 #
 # Registration defaults to invite_only. Create more invites with
 #   docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
@@ -22,6 +23,10 @@ services:
       CLACK_REGISTRATION: ${CLACK_REGISTRATION:-invite_only}
       CLACK_MEMBER_INVITES: ${CLACK_MEMBER_INVITES:-false}
       CLACK_LOG_LEVEL: ${CLACK_LOG_LEVEL:-info}
+      # Internal-only admin listener (/healthz, /metrics). Port 9200 is not
+      # published to the host; binding 0.0.0.0 lets the monitoring profile's
+      # Prometheus container scrape it over the Compose network.
+      CLACK_ADMIN_BIND: ${CLACK_ADMIN_BIND:-0.0.0.0}
       # Empty = no TLS. With the caddy profile, point these at Caddy's files
       # (see .env.example). The server re-reads them when Caddy renews.
       CLACK_TLS_CERT: ${CLACK_TLS_CERT:-}
@@ -78,7 +83,55 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # --- Optional: Prometheus + Grafana monitoring stack ---------------------
+  # Both UIs bind to 127.0.0.1 only so they are never exposed publicly.
+  # On a remote VPS, tunnel Grafana locally: ssh -L 3000:127.0.0.1:3000 user@vps
+
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.2.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${CLACK_PROMETHEUS_RETENTION:-15d}
+    ports:
+      - "127.0.0.1:${CLACK_PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      clack:
+        condition: service_healthy
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana-oss:11.5.2
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${CLACK_GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${CLACK_GRAFANA_PASSWORD:-clack}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "127.0.0.1:${CLACK_GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   clack_data:
   caddy_data:
   caddy_config:
+  prometheus_data:
+  grafana_data:
