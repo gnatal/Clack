@@ -67,18 +67,21 @@ static void activity_tile_overlays(const ActivityTile *tile, Arena *frame) {
 static void activity_tile(const AppState *state, uint32_t index, Arena *frame) {
     const ActivityTile *tile = &state->rail.tiles[index];
     bool is_active = index == state->rail.active;
+    bool is_rtl = i18n_active_is_rtl();
     CLAY({
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TILE_SIZE)},
             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
         },
     }) {
-        CLAY({
-            .layout = {.sizing = {CLAY_SIZING_FIXED(INDICATOR_W),
-                                  CLAY_SIZING_FIXED(is_active ? TILE_SIZE - 8.0f : 0.0f)}},
-            .backgroundColor = THEME_TEXT,
-            .cornerRadius = CLAY_CORNER_RADIUS(1),
-        }) {}
+        if (!is_rtl) {
+            CLAY({
+                .layout = {.sizing = {CLAY_SIZING_FIXED(INDICATOR_W),
+                                      CLAY_SIZING_FIXED(is_active ? TILE_SIZE - 8.0f : 0.0f)}},
+                .backgroundColor = THEME_TEXT,
+                .cornerRadius = CLAY_CORNER_RADIUS(1),
+            }) {}
+        }
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                          .childAlignment = {.x = CLAY_ALIGN_X_CENTER}}}) {
             bool is_hovered = Clay_PointerOver(CLAY_IDI(ACTIVITY_BAR_TILE_ID, index));
@@ -95,6 +98,14 @@ static void activity_tile(const AppState *state, uint32_t index, Arena *frame) {
                                is_active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT);
                 activity_tile_overlays(tile, frame);
             }
+        }
+        if (is_rtl) {
+            CLAY({
+                .layout = {.sizing = {CLAY_SIZING_FIXED(INDICATOR_W),
+                                      CLAY_SIZING_FIXED(is_active ? TILE_SIZE - 8.0f : 0.0f)}},
+                .backgroundColor = THEME_TEXT,
+                .cornerRadius = CLAY_CORNER_RADIUS(1),
+            }) {}
         }
     }
 }
@@ -155,6 +166,7 @@ static void activity_menu_row(Clay_ElementId eid, UiIconKind icon, const char *l
         },
         .backgroundColor = hovered ? THEME_ROW_HOVER : THEME_MODAL,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .clip = {.horizontal = true},
     }) {
         icon_view(icon, 14.0f, hovered ? THEME_TEXT : fg, frame);
         CLAY_TEXT(clay_str(str_from_cstr(label)), CLAY_TEXT_CONFIG({
@@ -266,16 +278,19 @@ static void activity_user_avatar(const AppState *state, Arena *frame) {
 }
 
 void activity_bar_layout(const AppState *state, Arena *frame) {
+    bool is_rtl = i18n_active_is_rtl();
     CLAY({
         .id = CLAY_ID("ActivityBar"),
         .layout = {
             .sizing = {CLAY_SIZING_FIXED(ACTIVITY_BAR_WIDTH), CLAY_SIZING_GROW(0)},
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
-            .padding = {0, 4, THEME_PAD_M, THEME_PAD_M},
+            .padding = is_rtl ? (Clay_Padding){4, 0, THEME_PAD_M, THEME_PAD_M}
+                              : (Clay_Padding){0, 4, THEME_PAD_M, THEME_PAD_M},
             .childGap = 8,
         },
         .backgroundColor = THEME_ACTIVITY_BAR,
-        .border = {.color = THEME_DIVIDER, .width = {.right = 1}},
+        .border = {.color = THEME_DIVIDER,
+                   .width = is_rtl ? (Clay_BorderWidth){.left = 1} : (Clay_BorderWidth){.right = 1}},
     }) {
         for (uint32_t i = 0; i < state->rail.count && i < APP_MAX_WORKSPACES; i++) {
             activity_tile(state, i, frame);

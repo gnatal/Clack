@@ -4,6 +4,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "core/i18n.h"
 #include "ui/render/clay_util.h"
 #include "ui/components/settings/account_views.h"
 #include "ui/components/widgets/avatar.h"
@@ -567,7 +568,8 @@ void profile_panel_layout(const AppState *state, Arena *frame) {
         .layout = {.sizing = {CLAY_SIZING_FIXED(PROFILE_PANEL_WIDTH), CLAY_SIZING_GROW(0)},
                    .layoutDirection = CLAY_TOP_TO_BOTTOM},
         .backgroundColor = THEME_BG,
-        .border = {.color = THEME_DIVIDER, .width = {.left = 1}},
+        .border = {.color = THEME_DIVIDER,
+                   .width = i18n_active_is_rtl() ? (Clay_BorderWidth){.right = 1} : (Clay_BorderWidth){.left = 1}},
     }) {
         pp_header(frame);
         CLAY({

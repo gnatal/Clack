@@ -68,6 +68,7 @@ static void settings_nav_row(uint32_t index, bool is_active) {
         },
         .backgroundColor = is_active ? THEME_ROW_ACTIVE : idle,
         .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .clip = {.horizontal = true},
     }) {
         CLAY_TEXT(clay_str(str_from_cstr(TR(SETTINGS_TAB_LABELS[index]))), CLAY_TEXT_CONFIG({
             .fontId = is_active ? FONT_ID_SMALL_BOLD : FONT_ID_SMALL,
@@ -79,6 +80,7 @@ static void settings_nav_row(uint32_t index, bool is_active) {
 }
 
 static void settings_nav(const AppState *state) {
+    bool is_rtl = i18n_active_is_rtl();
     CLAY({
         .layout = {
             .sizing = {CLAY_SIZING_FIXED(SETTINGS_NAV_WIDTH), CLAY_SIZING_GROW(0)},
@@ -87,7 +89,8 @@ static void settings_nav(const AppState *state) {
             .childGap = 3,
         },
         .backgroundColor = THEME_SIDEBAR,
-        .border = {.color = THEME_DIVIDER, .width = {.right = 1}},
+        .border = {.color = THEME_DIVIDER,
+                   .width = is_rtl ? (Clay_BorderWidth){.left = 1} : (Clay_BorderWidth){.right = 1}},
     }) {
         for (uint32_t i = 0; i < (uint32_t)SETTINGS_TAB_COUNT; i++) {
             settings_nav_row(i, (uint32_t)state->settings_tab == i);
@@ -132,8 +135,9 @@ static void settings_footer(const AppState *state, Arena *frame) {
         },
         .border = {.color = THEME_DIVIDER, .width = {.top = 1}},
     }) {
-        settings_small(ui_frame_format(frame, TR("Theme: %s"), ui_theme_active()->name), THEME_TEXT_DIM);
-        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}, .clip = {.horizontal = true}}) {
+            settings_small(ui_frame_format(frame, TR("Theme: %s"), ui_theme_active()->name), THEME_TEXT_DIM);
+        }
         if (state->settings_tab == SETTINGS_TAB_PROFILE) {
             settings_button(MODAL_CANCEL_ID, str_from_cstr(TR("Cancel")), false);
             settings_button(MODAL_SUBMIT_ID, str_from_cstr(TR("Save")), !is_profile_busy);
@@ -160,8 +164,13 @@ void settings_modal_panel(const AppState *state, Arena *frame) {
     }) {
         settings_header(frame);
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {
-            settings_nav(state);
-            settings_body(state, frame);
+            if (i18n_active_is_rtl()) {
+                settings_body(state, frame);
+                settings_nav(state);
+            } else {
+                settings_nav(state);
+                settings_body(state, frame);
+            }
         }
         settings_footer(state, frame);
     }

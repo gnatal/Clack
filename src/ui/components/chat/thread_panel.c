@@ -5,6 +5,7 @@
 #include <time.h>
 
 #include "core/emoji_data.h"
+#include "core/i18n.h"
 #include "ui/render/clay_util.h"
 #include "ui/components/widgets/avatar.h"
 #include "ui/components/widgets/icon.h"
@@ -392,7 +393,8 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
         },
         .backgroundColor = THEME_BG,
-        .border = {.color = THEME_DIVIDER, .width = {.left = 1}},
+        .border = {.color = THEME_DIVIDER,
+                   .width = i18n_active_is_rtl() ? (Clay_BorderWidth){.right = 1} : (Clay_BorderWidth){.left = 1}},
     }) {
         CLAY({
             .layout = {

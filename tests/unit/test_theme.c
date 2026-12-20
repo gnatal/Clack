@@ -1,4 +1,5 @@
 #include <SDL3/SDL.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -227,6 +228,61 @@ static void test_prefs_round_trip(void) {
     SDL_RemovePath(tmp);
 }
 
+static double wcag_linear(float channel) {
+    double s = (double)channel / 255.0;
+    return (s <= 0.03928) ? (s / 12.92) : pow((s + 0.055) / 1.055, 2.4);
+}
+
+static double wcag_luminance(Clay_Color c) {
+    return 0.2126 * wcag_linear(c.r) + 0.7152 * wcag_linear(c.g) + 0.0722 * wcag_linear(c.b);
+}
+
+static double wcag_ratio(Clay_Color a, Clay_Color b) {
+    double l1 = wcag_luminance(a);
+    double l2 = wcag_luminance(b);
+    if (l1 < l2) {
+        double tmp = l1;
+        l1 = l2;
+        l2 = tmp;
+    }
+    return (l1 + 0.05) / (l2 + 0.05);
+}
+
+static void check_theme_contrast(const char *id, double min_ratio) {
+    const UiTheme *t = ui_theme_find_preset(str_from_cstr(id));
+    CHECK(t != NULL);
+    if (t == NULL) {
+        return;
+    }
+    CHECK(wcag_ratio(t->text, t->bg) >= min_ratio);
+    CHECK(wcag_ratio(t->text, t->sidebar) >= min_ratio);
+    CHECK(wcag_ratio(t->text, t->modal) >= min_ratio);
+    CHECK(wcag_ratio(t->text, t->input_bg) >= min_ratio);
+    CHECK(wcag_ratio(t->text, t->code_bg) >= min_ratio);
+    CHECK(wcag_ratio(t->text_dim, t->bg) >= min_ratio);
+    CHECK(wcag_ratio(t->text_dim, t->sidebar) >= min_ratio);
+    CHECK(wcag_ratio(t->text_dim, t->modal) >= min_ratio);
+    CHECK(wcag_ratio(t->text_dim, t->input_bg) >= min_ratio);
+    CHECK(wcag_ratio(t->row_active_text, t->row_active) >= min_ratio);
+    CHECK(wcag_ratio(t->text_on_accent, t->button) >= min_ratio);
+    CHECK(wcag_ratio(t->text_on_accent, t->button_hover) >= min_ratio);
+    CHECK(wcag_ratio(t->text_on_accent, t->badge) >= min_ratio);
+    CHECK(wcag_ratio(t->link, t->bg) >= min_ratio);
+    CHECK(wcag_ratio(t->link_hover, t->bg) >= min_ratio);
+    CHECK(wcag_ratio(t->accent_self, t->bg) >= min_ratio);
+    CHECK(wcag_ratio(t->accent_peer, t->bg) >= min_ratio);
+    CHECK(wcag_ratio(t->status_ok, t->bg) >= 4.5);
+    CHECK(wcag_ratio(t->status_wait, t->bg) >= 4.5);
+    CHECK(wcag_ratio(t->status_error, t->bg) >= 4.5);
+}
+
+static void test_wcag_contrast(void) {
+    check_theme_contrast("dark-plus", 4.5);
+    check_theme_contrast("light-plus", 4.5);
+    check_theme_contrast("hc-dark", 7.0);
+    check_theme_contrast("hc-light", 7.0);
+}
+
 int main(void) {
     RUN_TEST(test_presets_and_switching);
     RUN_TEST(test_hex_color_parsing);
@@ -235,5 +291,6 @@ int main(void) {
     RUN_TEST(test_jsonc_rejects_bad_inputs);
     RUN_TEST(test_id_sanitization);
     RUN_TEST(test_prefs_round_trip);
+    RUN_TEST(test_wcag_contrast);
     return test_finish("theme");
 }

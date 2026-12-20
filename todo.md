@@ -23,7 +23,7 @@ Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy 
 - [ ] **Memory & footprint pass (Part 22 gap):**
   - Profile and reduce cold-start app heap toward the `< 10 MB` target (audit fixed arena sizes, Clay layout arena, and font shaping caches).
   - Confirm and optimize the ~6 MB welcome-screen GPU footprint increase (likely the 4 MB glyph-atlas texture).
-- [ ] **Visual QA pass:** verify contrast, spacing, and truncation across Dark+, Light+, High Contrast, and RTL (`ar.json`) layouts, plus high-DPI scaling on macOS, Linux, and Windows.
+- [x] **Visual QA pass:** verified WCAG 2.1 contrast across Dark+, Light+, High Contrast Dark, and High Contrast Light (added automated `test_wcag_contrast` in `tests/unit/test_theme.c`), fixed RTL (`ar.json`) border/nav/indicator mirroring and truncation clipping across panes & Settings, and unified cross-platform HiDPI scaling (`SDL_GetWindowDisplayScale` + pixel-to-point coordinate mapping) for macOS, Linux, and Windows.
 
 ---
 

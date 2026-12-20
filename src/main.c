@@ -108,6 +108,32 @@ static ErrCode main_init_clay(MainCtx *m) {
     return ERR_OK;
 }
 
+static float main_ui_scale(SDL_Window *window) {
+    float scale = SDL_GetWindowDisplayScale(window);
+    if (scale <= 0.0f) {
+        scale = SDL_GetWindowPixelDensity(window);
+    }
+    return (scale > 0.0f) ? scale : 1.0f;
+}
+
+static float main_coord_scale(SDL_Window *window) {
+    float scale = main_ui_scale(window);
+    float density = SDL_GetWindowPixelDensity(window);
+    if (density <= 0.0f) {
+        density = 1.0f;
+    }
+    return density / scale;
+}
+
+static void main_layout_size(SDL_Window *window, float *out_w, float *out_h) {
+    int pw = 0;
+    int ph = 0;
+    SDL_GetWindowSizeInPixels(window, &pw, &ph);
+    float scale = main_ui_scale(window);
+    *out_w = (float)pw / scale;
+    *out_h = (float)ph / scale;
+}
+
 static ErrCode main_init_window(MainCtx *m, const AppConfig *config) {
     char title[96];
     SDL_snprintf(title, sizeof(title), "Clack - %s", config->user_name);
@@ -122,8 +148,7 @@ static ErrCode main_init_window(MainCtx *m, const AppConfig *config) {
     SDL_SetWindowMinimumSize(m->window, 760, 420);
     SDL_SetRenderDrawBlendMode(m->renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderVSync(m->renderer, config->bench_frames > 0 ? 0 : 1);
-    float density = SDL_GetWindowPixelDensity(m->window);
-    return ui_text_create(m->renderer, config->font_path, density > 0.0f ? density : 1.0f, &m->text);
+    return ui_text_create(m->renderer, config->font_path, main_ui_scale(m->window), &m->text);
 }
 
 static void main_save_screenshot(MainCtx *m) {
@@ -139,16 +164,17 @@ static void main_save_screenshot(MainCtx *m) {
 
 static void main_render_frame(MainCtx *m) {
     Uint64 work_start_ns = SDL_GetTicksNS();
-    int w = 0;
-    int h = 0;
-    SDL_GetWindowSize(m->window, &w, &h);
-    Clay_SetLayoutDimensions((Clay_Dimensions){(float)w, (float)h});
-    m->app->window_w = (float)w;
-    m->app->window_h = (float)h;
+    float w = 0.0f;
+    float h = 0.0f;
+    main_layout_size(m->window, &w, &h);
+    Clay_SetLayoutDimensions((Clay_Dimensions){w, h});
+    m->app->window_w = w;
+    m->app->window_h = h;
     float mouse_x = 0.0f;
     float mouse_y = 0.0f;
     SDL_MouseButtonFlags buttons = SDL_GetMouseState(&mouse_x, &mouse_y);
-    Clay_SetPointerState((Clay_Vector2){mouse_x, mouse_y}, (buttons & SDL_BUTTON_LMASK) != 0);
+    float cs = main_coord_scale(m->window);
+    Clay_SetPointerState((Clay_Vector2){mouse_x * cs, mouse_y * cs}, (buttons & SDL_BUTTON_LMASK) != 0);
 
     Uint64 now_ns = SDL_GetTicksNS();
     float dt = (float)(now_ns - m->last_frame_ns) / 1e9f;
@@ -177,7 +203,7 @@ static void main_render_frame(MainCtx *m) {
     SDL_SetRenderDrawColor(m->renderer, (Uint8)bg.r, (Uint8)bg.g, (Uint8)bg.b, 255);
     SDL_RenderClear(m->renderer);
     m->has_glyph_backlog = ui_render(m->renderer, m->text, commands, app->prefs.reduced_motion);
-    a11y_focus_after_render(m->focus, app, m->renderer, m->text, commands, (float)w, (float)h);
+    a11y_focus_after_render(m->focus, app, m->renderer, m->text, commands, w, h);
     if (m->screenshot_at_ms != 0 && SDL_GetTicks() >= m->screenshot_at_ms) {
         main_save_screenshot(m);
     }
@@ -191,8 +217,11 @@ static void main_render_frame(MainCtx *m) {
 }
 
 static void main_handle_press(MainCtx *m, const SDL_MouseButtonEvent *button) {
-    Clay_SetPointerState((Clay_Vector2){button->x, button->y}, true);
-    UiHit hit = ui_hit_test(button->x, button->y);
+    float cs = main_coord_scale(m->window);
+    float px = button->x * cs;
+    float py = button->y * cs;
+    Clay_SetPointerState((Clay_Vector2){px, py}, true);
+    UiHit hit = ui_hit_test(px, py);
     size_t offset = 0;
     if (hit.kind == UI_HIT_MODAL_FIELD) {
         app_handle_click(m->app, &hit);
@@ -202,7 +231,7 @@ static void main_handle_press(MainCtx *m, const SDL_MouseButtonEvent *button) {
         hit.kind = UI_HIT_NONE;
     }
     bool is_open_area = hit.kind == UI_HIT_NONE || hit.kind == UI_HIT_MODAL_PANEL;
-    if (is_open_area && ui_input_text_hit(m->app, button->x, button->y, false, &m->frame, &offset)) {
+    if (is_open_area && ui_input_text_hit(m->app, px, py, false, &m->frame, &offset)) {
         bool is_shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
         app_input_press(m->app, offset, button->clicks, is_shift);
         return;
@@ -211,7 +240,7 @@ static void main_handle_press(MainCtx *m, const SDL_MouseButtonEvent *button) {
         StrSlice link_url = {0};
         StrSlice copy_code = {0};
         if (button->clicks == 1 &&
-            ui_feed_rich_click(m->app, button->x, button->y, &m->frame, &link_url, &copy_code)) {
+            ui_feed_rich_click(m->app, px, py, &m->frame, &link_url, &copy_code)) {
             if (copy_code.len > 0) {
                 app_copy_code_block(m->app, copy_code);
                 return;
@@ -221,7 +250,7 @@ static void main_handle_press(MainCtx *m, const SDL_MouseButtonEvent *button) {
                 return;
             }
         }
-        FeedTextHit text = ui_feed_text_hit(m->app, button->x, button->y, false, &m->frame);
+        FeedTextHit text = ui_feed_text_hit(m->app, px, py, false, &m->frame);
         if (text.found) {
             app_select_begin(m->app, text.message_id, text.offset, button->clicks);
             return;
@@ -241,6 +270,9 @@ static bool main_update_drag(MainCtx *m) {
     float x = 0.0f;
     float y = 0.0f;
     SDL_GetMouseState(&x, &y);
+    float cs = main_coord_scale(m->window);
+    x *= cs;
+    y *= cs;
     if (m->app->is_input_dragging) {
         main_update_input_drag(m, x, y);
         return false;
@@ -353,9 +385,9 @@ static void main_handle_event(MainCtx *m, const SDL_Event *event) {
     }
     if (event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
         event->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
-        float density = SDL_GetWindowPixelDensity(m->window);
-        if (density > 0.0f && density != ui_text_density(m->text)) {
-            ui_text_set_density(m->text, density);
+        float scale = main_ui_scale(m->window);
+        if (scale != ui_text_density(m->text)) {
+            ui_text_set_density(m->text, scale);
             Clay_ResetMeasureTextCache();
         }
         m->app->needs_redraw = true;

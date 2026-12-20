@@ -104,7 +104,11 @@ bool app_media_submit_job(AppState *state, MediaJob *job) {
 }
 
 static uint32_t app_media_box_max_side(const AppState *state) {
-    float density = SDL_GetWindowPixelDensity(SDL_GetRenderWindow(state->renderer));
+    SDL_Window *win = SDL_GetRenderWindow(state->renderer);
+    float density = SDL_GetWindowDisplayScale(win);
+    if (density <= 0.0f) {
+        density = SDL_GetWindowPixelDensity(win);
+    }
     if (density < 1.0f) {
         density = 1.0f;
     }

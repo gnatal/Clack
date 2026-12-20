@@ -367,6 +367,7 @@ static void sidebar_footer(const AppState *state, Arena *frame) {
 }
 
 void sidebar_layout(const AppState *state, Arena *frame) {
+    bool is_rtl = i18n_active_is_rtl();
     CLAY({
         .id = CLAY_ID("Sidebar"),
         .layout = {
@@ -374,7 +375,8 @@ void sidebar_layout(const AppState *state, Arena *frame) {
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
         },
         .backgroundColor = THEME_SIDEBAR,
-        .border = {.color = THEME_DIVIDER, .width = {.right = 1}},
+        .border = {.color = THEME_DIVIDER,
+                   .width = is_rtl ? (Clay_BorderWidth){.left = 1} : (Clay_BorderWidth){.right = 1}},
     }) {
         sidebar_header(state, frame);
         sidebar_channels(state, frame);

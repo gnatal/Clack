@@ -82,7 +82,8 @@ void member_list_layout(const AppState *state, Arena *frame) {
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
         },
         .backgroundColor = THEME_SIDEBAR,
-        .border = {.color = THEME_DIVIDER, .width = {.left = 1}},
+        .border = {.color = THEME_DIVIDER,
+                   .width = i18n_active_is_rtl() ? (Clay_BorderWidth){.right = 1} : (Clay_BorderWidth){.left = 1}},
     }) {
         side_panel_header(str_from_cstr(TR("Members")),
                           online > 0 ? THEME_STATUS_OK : THEME_OFFLINE,
