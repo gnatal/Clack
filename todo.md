@@ -1,6 +1,6 @@
 # Clack Engineering & Operations TODO
 
-Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy desktop app downloads**, and **easy VPS server deployment**.
+Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy desktop app downloads**, **easy VPS server deployment**, and **Slack-style bots & integrations**.
 
 ---
 
@@ -111,3 +111,29 @@ Make going from a fresh \$5 Linux VPS to a live, TLS-secured Clack workspace tak
   4. Redeeming the bootstrap invite in the desktop app.
   5. Zero-downtime upgrades (`docker compose pull && docker compose up -d` or binary swap + `systemctl restart`).
 - [ ] **IPv6 UDP call relay:** lift the IPv4-only limitation on the UDP call relay (`documentation/self_hosting.md` §7) so IPv6-only VPS hosts work for voice/video calls too.
+
+---
+
+## 5. Integrations & Bots (Slack-Style Ecosystem)
+
+Bring Slack-style automation (bots, webhooks, slash commands, and third-party app integrations) to Clack without sacrificing E2EE or self-hosted simplicity.
+
+### Bot Accounts & E2EE-Native Runtime
+- [ ] **First-class Bot accounts & badge:** add a `is_bot` flag on users (distinct `BOT` pill next to author names in the feed and member list), separate per-bot rate limits, and non-interactive scoped API tokens managed by workspace admins.
+- [ ] **Channel-scoped permissions:** restrict each bot to explicitly invited channels and least-privilege scopes (`messages:write`, `messages:read`, `reactions:write`, `files:upload`, `commands:handle`).
+- [ ] **E2EE-native bots via `libclack_client`:** extend `libclack_client` (`include/clack_client.h`) so bots connect as real E2EE participants with their own X25519/Ed25519 keys and Sender Keys—keeping encrypted channels end-to-end encrypted even with bots present.
+
+### Webhooks & Event Subscriptions
+- [ ] **Incoming Webhooks (Slack-compatible payload):** add an opt-in HTTPS endpoint (`POST /hooks/<secret>`) accepting Slack-compatible JSON (`text`, `username`, `icon_emoji`, `blocks`/`attachments`) so existing GitHub Actions, GitLab, Grafana, Alertmanager, and PagerDuty webhooks work out of the box (routed either into designated non-E2EE notification channels or through a local E2EE bot bridge).
+- [ ] **Outgoing Event Subscriptions:** signed HTTP POST delivery (`X-Clack-Signature` HMAC-SHA256 + timestamp replay window) for subscribed channel events (`message`, `reaction`, `member_join`, `slash_command`) with strict SSRF / private-IP blocking and bounded retry backoff.
+
+### Slash Commands & Interactive Cards
+- [ ] **Custom `/commands`:** allow bots to register slash commands (e.g., `/deploy`, `/jira`, `/poll`, `/standup`) with autocomplete hints in the composer and ephemeral (only-visible-to-caller) or public channel responses.
+- [ ] **Interactive message attachments (safe Block-Kit subset):** render structured bot cards (title, fields, status accent bar, action buttons, and select menus) in `chat_feed_cards.c` with strict size/nesting caps and signed button-click callbacks back to the bot.
+
+### Starter Integrations & Admin UI
+- [ ] **Bot SDKs & templates (`tools/bots/`):** ship minimal, copy-pasteable starter bots in Python and C (wrapping `libclack_client`) plus ready-made integrations for:
+  - **GitHub / GitLab:** PR reviews, CI build status, and release notifications.
+  - **Monitoring & Ops:** Prometheus Alertmanager / Grafana / Uptime Kuma alerts.
+  - **Issue Trackers & Productivity:** Linear / Jira / GitHub Issues unfurling & updates, daily standups, and quick polls.
+- [ ] **Admin Console → Apps & Integrations:** add an Integrations tab in `src/ui/components/dialogs/admin_console.c` to create/revoke bot tokens, generate incoming webhook URLs, assign channels/scopes, and inspect recent delivery errors.
