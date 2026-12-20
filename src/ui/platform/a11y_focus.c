@@ -4,7 +4,12 @@
 #include <string.h>
 
 #include "platform/plat_a11y.h"
+#include "ui/components/chat/chat_feed.h"
+#include "ui/components/chat/emoji_picker.h"
+#include "ui/components/chat/thread_panel.h"
+#include "ui/components/panels/profile_panel.h"
 #include "ui/platform/a11y.h"
+#include "ui/render/clay_util.h"
 #include "ui/render/render.h"
 #include "ui/theme/theme.h"
 
@@ -35,8 +40,15 @@ ErrCode a11y_focus_create(SDL_Window *window, A11yFocus **out_focus) {
         return ERR_OUT_OF_MEMORY;
     }
     if (window != NULL) {
+#if defined(__APPLE__)
         f->native_window = SDL_GetPointerProperty(SDL_GetWindowProperties(window),
                                                   SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, NULL);
+#elif defined(_WIN32)
+        f->native_window = SDL_GetPointerProperty(SDL_GetWindowProperties(window),
+                                                  SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+#else
+        f->native_window = (void *)window;
+#endif
     }
     *out_focus = f;
     return ERR_OK;
@@ -77,6 +89,56 @@ static void a11y_focus_press(A11yFocus *f, AppState *state, const A11yNode *node
     state->needs_redraw = true;
 }
 
+static void a11y_focus_scroll_container(const char *id_name, Clay_BoundingBox item) {
+    Clay_ElementId id = Clay_GetElementId(clay_str(str_from_cstr(id_name)));
+    Clay_ElementData elem = Clay_GetElementData(id);
+    if (!elem.found) {
+        return;
+    }
+    float cx = item.x + item.width * 0.5f;
+    if (cx < elem.boundingBox.x || cx >= elem.boundingBox.x + elem.boundingBox.width) {
+        return;
+    }
+    Clay_ScrollContainerData sc = Clay_GetScrollContainerData(id);
+    if (!sc.found || sc.scrollPosition == NULL ||
+        sc.contentDimensions.height <= sc.scrollContainerDimensions.height) {
+        return;
+    }
+    sc.scrollPosition->y = a11y_scroll_target_y(item.y, item.height, elem.boundingBox.y,
+                                                elem.boundingBox.height, sc.scrollPosition->y,
+                                                sc.contentDimensions.height);
+}
+
+static void a11y_focus_scroll_into_view(const A11yTree *tree, const A11yNode *node) {
+    static const char *const DIALOG_SCROLLS[] = {
+        "SettingsBodyScroll",
+        "ChannelModalScroll",
+        "AdminConsoleScroll",
+    };
+    static const char *const PANE_SCROLLS[] = {
+        "ChannelList",
+        CHAT_FEED_ID,
+        THREAD_PANEL_LIST_ID,
+        "ThreadsViewList",
+        "ActivityView",
+        "LaterScroll",
+        "ScheduledScroll",
+        "PinsPanelList",
+        "MemberListBody",
+        PROFILE_PANEL_BODY_ID,
+        EMOJI_PICKER_GRID_ID,
+    };
+    if (tree->has_dialog && node->pane == A11Y_PANE_DIALOG) {
+        for (size_t i = 0; i < sizeof(DIALOG_SCROLLS) / sizeof(DIALOG_SCROLLS[0]); i++) {
+            a11y_focus_scroll_container(DIALOG_SCROLLS[i], node->box);
+        }
+        return;
+    }
+    for (size_t i = 0; i < sizeof(PANE_SCROLLS) / sizeof(PANE_SCROLLS[0]); i++) {
+        a11y_focus_scroll_container(PANE_SCROLLS[i], node->box);
+    }
+}
+
 static bool a11y_focus_move(A11yFocus *f, AppState *state, bool is_pane, bool is_backwards) {
     const A11yTree *tree = a11y_focus_tree(f);
     if (tree == NULL) {
@@ -89,6 +151,10 @@ static bool a11y_focus_move(A11yFocus *f, AppState *state, bool is_pane, bool is
     }
     f->focus_id = next;
     f->is_active = true;
+    int32_t at = a11y_tree_find(tree, next);
+    if (at >= 0) {
+        a11y_focus_scroll_into_view(tree, &tree->nodes[at]);
+    }
     state->needs_redraw = true;
     return true;
 }

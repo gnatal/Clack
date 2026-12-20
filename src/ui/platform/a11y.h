@@ -51,5 +51,7 @@ int32_t a11y_tree_find(const A11yTree *tree, uint32_t id);
 
 uint32_t a11y_next_focus(const A11yTree *tree, uint32_t current_id, bool is_backwards);
 uint32_t a11y_next_pane(const A11yTree *tree, uint32_t current_id, bool is_backwards);
+float a11y_scroll_target_y(float item_top, float item_height, float view_top, float view_height,
+                           float current_scroll_y, float content_height);
 
 #endif

@@ -46,6 +46,14 @@ static A11yPane a11y_pane_of(const A11yPanes *panes, Clay_BoundingBox box) {
             return PANE_ROOTS[i].pane;
         }
     }
+    for (size_t i = 0; i < sizeof(PANE_ROOTS) / sizeof(PANE_ROOTS[0]); i++) {
+        if (!panes->is_present[i] || PANE_ROOTS[i].pane == A11Y_PANE_COMPOSER) {
+            continue;
+        }
+        if (cx >= panes->box[i].x && cx < panes->box[i].x + panes->box[i].width) {
+            return PANE_ROOTS[i].pane;
+        }
+    }
     return A11Y_PANE_NONE;
 }
 
@@ -96,12 +104,17 @@ static bool a11y_is_visible(Clay_BoundingBox box, float window_w, float window_h
            box.x + box.width > 0.0f && box.y + box.height > 0.0f;
 }
 
+static bool a11y_is_control_eligible(Clay_BoundingBox box, float window_w) {
+    return box.width >= 2.0f && box.height >= 2.0f && box.x < window_w && box.x + box.width > 0.0f;
+}
+
 static void a11y_add_controls(A11yTree *tree, const A11yPanes *panes, float window_w, float window_h) {
+    (void)window_h;
     size_t count = clay_util_list_elements(s_elements, A11Y_MAX_ELEMENTS);
     qsort(s_elements, count, sizeof(s_elements[0]), a11y_order_cmp);
     for (size_t i = 0; i < count && tree->count < A11Y_MAX_NODES; i++) {
         const ClayElementInfo *e = &s_elements[i];
-        if (!a11y_is_visible(e->box, window_w, window_h)) {
+        if (!a11y_is_control_eligible(e->box, window_w)) {
             continue;
         }
         UiHit hit = ui_hit_for_element(e->id);
@@ -245,6 +258,31 @@ uint32_t a11y_next_focus(const A11yTree *tree, uint32_t current_id, bool is_back
         }
     }
     return 0;
+}
+
+float a11y_scroll_target_y(float item_top, float item_height, float view_top, float view_height,
+                           float current_scroll_y, float content_height) {
+    if (view_height <= 0.0f || content_height <= view_height) {
+        return 0.0f;
+    }
+    float pad = (view_height * 0.25f < 12.0f) ? (view_height * 0.25f) : 12.0f;
+    float safe_top = view_top + pad;
+    float safe_bottom = view_top + view_height - pad;
+    float delta = 0.0f;
+    if (item_top < safe_top) {
+        delta = safe_top - item_top;
+    } else if (item_top + item_height > safe_bottom) {
+        delta = safe_bottom - (item_top + item_height);
+    }
+    float next = current_scroll_y + delta;
+    float min_y = -(content_height - view_height);
+    if (next < min_y) {
+        next = min_y;
+    }
+    if (next > 0.0f) {
+        next = 0.0f;
+    }
+    return next;
 }
 
 uint32_t a11y_next_pane(const A11yTree *tree, uint32_t current_id, bool is_backwards) {

@@ -1,6 +1,6 @@
 # Clack Engineering & Operations TODO
 
-Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy desktop app downloads**, **easy VPS server deployment**, and **Slack-style bots & integrations**.
+Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy desktop app downloads**, **easy VPS server deployment**, **Slack-style bots & integrations**, and **server code refactoring**.
 
 ---
 
@@ -18,8 +18,8 @@ Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy 
 - [x] **Clean up dev launcher scripts:** `run-admin.sh` now rebuilds the `debug` CMake preset (`build/debug`) on every run (`--no-build` skips it).
 
 ### Accessibility, Layout & Performance
-- [ ] **Keyboard focus scrolling (`src/ui/platform/a11y_focus.c`):** automatically scroll the active list/feed/modal when `Tab` or `F6` moves focus to an off-screen control.
-- [ ] **Screen-reader backends:** implement Windows (UI Automation) and Linux (AT-SPI2) backends to replace the placeholder in `src/platform/plat_a11y_none.c`.
+- [x] **Keyboard focus scrolling (`src/ui/platform/a11y_focus.c`):** automatically scrolls the active list/feed/modal scroll container (`a11y_scroll_target_y` in `src/ui/platform/a11y.c` + `a11y_focus_scroll_into_view` in `src/ui/platform/a11y_focus.c`) whenever `Tab`, `Shift+Tab`, or `F6` moves focus to an off-screen control.
+- [x] **Screen-reader backends:** implemented Windows UI Automation (`src/platform/plat_a11y_win.c`) and Linux AT-SPI2 over D-Bus (`src/platform/plat_a11y_linux.c`), wired them in `CMakeLists.txt` and `a11y_focus_create` (`SDL_PROP_WINDOW_WIN32_HWND_POINTER` / Linux handle).
 - [x] **Memory & footprint pass (Part 22 gap):**
   - [x] Reduced Clay layout arena (`CLAY_MAX_ELEMENTS` 8192→2048, `CLAY_MAX_MEASURE_WORDS` 32768→8192), `FRAME_ARENA_BYTES` (4 MiB→1 MiB), `WIDTH_CACHE_SLOTS` (8192→2048), `GLYPH_BATCH_QUADS` (2048→512), and removed redundant `memset` of `calloc`-zeroed `AppState`.
   - [x] Split ASCII text glyphs onto a dedicated `512×512` (1 MiB) GPU texture (`text_page`) with a 256 KiB staging buffer, keeping the `1024×1024` (4 MiB) emoji atlas pages strictly lazy — cutting welcome-screen `phys_footprint` by **6.4 MB** (`70.24 → 63.81 MB`), `malloc in use` by **11.6 MB** (`55.17 → 43.58 MB`), and `app heap` by **3.4 MB** (`21.09 → 17.67 MB`).
@@ -137,3 +137,25 @@ Bring Slack-style automation (bots, webhooks, slash commands, and third-party ap
   - **Monitoring & Ops:** Prometheus Alertmanager / Grafana / Uptime Kuma alerts.
   - **Issue Trackers & Productivity:** Linear / Jira / GitHub Issues unfurling & updates, daily standups, and quick polls.
 - [ ] **Admin Console → Apps & Integrations:** add an Integrations tab in `src/ui/components/dialogs/admin_console.c` to create/revoke bot tokens, generate incoming webhook URLs, assign channels/scopes, and inspect recent delivery errors.
+
+---
+
+## 6. Server Code Refactoring & Hardening (`server/`)
+
+Bring the same modularity and readability pass done on `src/ui/` to `server/` (currently ~60 flat files in one folder with several 35–60 KB files).
+
+### Directory Organization & Modularity
+- [ ] **Organize `server/` by domain** (mirroring `src/ui/`): group files into clear subdirectories such as `server/core/` (`main.c`, `config.c`, `hub.c`, `hub_worker.c`, `rate_limit.c`), `server/storage/` (`server_db*.c`, `segment_log.c`, `blob_store.c`, `backup.c`, `retention.c`, `export*.c`), `server/handlers/` (`hub_proto.c`, `hub_auth.c`, `hub_channels.c`, `hub_call.c`, `hub_productivity.c`, `hub_account.c`, `hub_profile.c`, `hub_emoji.c`, `hub_docs.c`), `server/enterprise/` (`hub_admin*.c`, `hub_rbac.c`, `rbac.c`, `hub_moderation.c`, `hub_scim.c`, `hub_sso.c`, `hub_fed.c`, `audit_log.c`), and `server/ops/` (`hub_metrics.c`, `hub_ops.c`).
+- [ ] **Split oversized server files** so functions stay under ~40–50 lines and each file owns one clear responsibility:
+  - [ ] `server/server_db.c` (60 KB) — split schema/migrations, user/session queries, channel/membership queries, and message/reaction queries; rename version-numbered files (`server_db_v14.c`, `server_db_v15.c`, `server_db_v16.c`) by domain (`bookmarks`, `productivity`, `channels_ext`).
+  - [ ] `server/hub_fed.c` (42 KB) — separate federation transport/signing from channel/event relay handlers.
+  - [ ] `server/config.c` (41 KB) — split TOML parsing/validation from CLI flag merging and reload diffing.
+  - [ ] `server/hub_proto.c` (39 KB) — split packet dispatch table from message send/edit/delete/sync handlers.
+  - [ ] `server/segment_log.c` (38 KB) — separate on-disk segment I/O/compaction from `mmap` reader and fan-out cursor logic.
+  - [ ] `server/hub.c` (36 KB) & `server/hub_call.c` (35 KB) — separate event loop/connection lifecycle from bootstrap/presence fan-out, and split call signaling from UDP relay forwarding.
+- [ ] **Trim monolithic internal headers:** split `server/hub_internal.h` (26 KB) and `server/server_db.h` (22 KB) into focused per-subsystem headers so changing one handler or table doesn't trigger a full server rebuild.
+
+### Performance, Scalability & Robustness
+- [ ] **Replace `poll()` with `epoll` / `kqueue` / `WSAPoll` abstraction:** keep `poll()` as the portable fallback while adding an `O(1)` readiness backend behind `platform/` so `clack_server` scales comfortably past `HUB_MAX_CONNS = 1,000`.
+- [ ] **Audit hot-path allocations & error paths:** verify every packet handler uses bounded stack/arena buffers, uniform `ErrCode` + `goto cleanup` teardown, and consistent rate-limit + RBAC checks before touching SQLite or `SegmentLog`.
+- [ ] **Expand server fuzzing & fault-injection tests:** add fuzz targets for `config.c` (TOML parser), `hub_scim.c` (SCIM JSON), and `segment_log.c` (corrupted/truncated segment recovery), plus crash-recovery tests for partial writes.

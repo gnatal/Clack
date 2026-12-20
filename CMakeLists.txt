@@ -202,9 +202,13 @@ clack_strict(clack_keychain)
 
 # System idle time (Part 15/17): desktop client only.
 if(NOT CLACK_SERVER_ONLY)
-    # Part 22: screen-reader bridge (NSAccessibility; other systems: no-op).
+    # Part 22: screen-reader bridge (NSAccessibility / UI Automation / AT-SPI2).
     if(APPLE)
         set(CLACK_A11Y_SRC src/platform/plat_a11y_macos.m)
+    elseif(WIN32)
+        set(CLACK_A11Y_SRC src/platform/plat_a11y_win.c)
+    elseif(UNIX)
+        set(CLACK_A11Y_SRC src/platform/plat_a11y_linux.c)
     else()
         set(CLACK_A11Y_SRC src/platform/plat_a11y_none.c)
     endif()
@@ -214,7 +218,7 @@ if(NOT CLACK_SERVER_ONLY)
     if(APPLE)
         target_link_libraries(clack_platform_desktop PRIVATE "-framework ApplicationServices" "-framework AppKit")
     elseif(WIN32)
-        target_link_libraries(clack_platform_desktop PRIVATE user32 advapi32)
+        target_link_libraries(clack_platform_desktop PRIVATE user32 advapi32 ole32 oleaut32)
     else()
         target_link_libraries(clack_platform_desktop PRIVATE ${CMAKE_DL_LIBS})
         if(GIO_FOUND)
