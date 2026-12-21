@@ -33,18 +33,18 @@ Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy 
 
 ### Ready-to-Use Observability Stack (`deploy/monitoring/`)
 - [x] **Docker Compose monitoring profile:** added `--profile monitoring` to `deploy/docker-compose.yml` running loopback-bound Prometheus (`prom/prometheus:v3.2.1`) + Grafana (`grafana/grafana-oss:11.5.2`) with zero-wiring configs in `deploy/monitoring/` (`prometheus.yml`, auto-provisioned Prometheus datasource and dashboard provider).
-- [ ] **Pre-built Grafana dashboard (`deploy/monitoring/grafana-clack-dashboard.json`):**
-  - Health & uptime (`clack_up`, TLS status).
-  - Traffic & concurrency (`clack_connections_active`, `clack_users_online`, `clack_messages_stored_total` rate).
+- [x] **Pre-built Grafana dashboard (`deploy/monitoring/dashboards/grafana-clack-dashboard.json`):** set as Grafana's default home dashboard (`Clack Server Overview`, 15 panels, 5s refresh):
+  - Health & uptime (`clack_up`, `clack_tls_enabled`, registered accounts, channels & messages).
+  - Traffic & concurrency (`clack_connections_active`, `clack_users_online`, `rate(clack_messages_stored_total[1m])`, `rate(clack_connections_accepted_total[1m])`).
   - Performance (`clack_fanout_latency_seconds` p50 / p95 / p99).
   - Storage (`clack_segment_bytes`, `clack_blob_bytes`, `clack_blob_files`).
   - Security (`clack_auth_refusals_total`, `clack_tls_handshake_failures_total`, `clack_registrations_total`, `clack_invites_redeemed_total`).
-- [ ] **Starter Prometheus alert rules (`deploy/monitoring/alerts.yml`):**
-  - Hub down (`clack_up == 0` for 1m).
-  - Fanout p99 latency > 250 ms.
-  - Spike in `clack_auth_refusals_total` or `clack_tls_handshake_failures_total`.
-  - Disk / blob storage approaching configured limit.
-  - TLS certificate expiring within 14 days.
+- [x] **Starter Prometheus alert rules (`deploy/monitoring/alerts.yml`):** wired into `prometheus.yml`, `docker-compose.yml`, and `run-admin.sh`:
+  - Hub down (`ClackHubDown`: `clack_up == 0` for 1m).
+  - Fanout p99 latency > 250 ms (`ClackFanoutLatencyHigh`).
+  - Spike in `clack_auth_refusals_total` or `clack_tls_handshake_failures_total` (`ClackAuthRefusalsSpike`, `ClackTlsHandshakeFailuresSpike`).
+  - Disk / blob storage approaching configured limit (`ClackStorageHigh`: > 10 GiB).
+  - *(TLS certificate expiring within 14 days will be added once `clack_tls_cert_expiry_timestamp_seconds` is exported below.)*
 
 ### Additional Hub Metrics & Logging (`server/hub_metrics.c`)
 - [ ] Export `clack_process_uptime_seconds` and `clack_process_resident_memory_bytes`.

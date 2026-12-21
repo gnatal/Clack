@@ -121,6 +121,9 @@ global:
   scrape_interval: 5s
   evaluation_interval: 5s
 
+rule_files:
+  - /etc/prometheus/alerts.yml
+
 scrape_configs:
   - job_name: clack_server
     metrics_path: /metrics
@@ -136,6 +139,7 @@ EOF
         --add-host=host.docker.internal:host-gateway \
         -p "127.0.0.1:${PROM_PORT}:9090" \
         -v "$prom_cfg:/etc/prometheus/prometheus.yml:ro" \
+        -v "$ROOT/deploy/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro" \
         prom/prometheus:v3.2.1 >/dev/null
     docker run -d --name clack-try-grafana --network clack-try-mon \
         -p "127.0.0.1:${GRAFANA_PORT}:3000" \
@@ -143,6 +147,7 @@ EOF
         -e GF_SECURITY_ADMIN_PASSWORD=clack \
         -e GF_USERS_ALLOW_SIGN_UP=false \
         -e GF_ANALYTICS_REPORTING_ENABLED=false \
+        -e GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/grafana-clack-dashboard.json \
         -v "$ROOT/deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro" \
         -v "$ROOT/deploy/monitoring/dashboards:/var/lib/grafana/dashboards:ro" \
         grafana/grafana-oss:11.5.2 >/dev/null
