@@ -17,3 +17,6 @@ deploy/.env
 dist/
 
 .cache/
+
+# Marketing plans and campaign drafts
+marketing/
