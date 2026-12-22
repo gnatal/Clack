@@ -5,6 +5,10 @@
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "enterprise/hub_rbac.h"
+#include "enterprise/admin_api.h"
+#include "enterprise/audit_log.h"
+#include "enterprise/moderation_api.h"
+#include "features/auth/auth_api.h"
 
 static const char META_EMOJI_POLICY[] = "emoji_policy";
 static const char META_LAST_GC[] = "last_gc";
@@ -122,19 +126,19 @@ static void hub_load_retention_row(uint64_t channel_id, uint64_t days, void *use
         return;
     }
     if (channel_id == 0) {
-        hub->retention_default_days = (days == PROTO_RETENTION_KEEP_FOREVER) ? 0u : (uint32_t)days;
-    } else if (hub->retention_rule_count < HUB_MAX_CHANNELS) {
-        hub->retention_rules[hub->retention_rule_count++] =
+        hub->moderation.retention_default_days = (days == PROTO_RETENTION_KEEP_FOREVER) ? 0u : (uint32_t)days;
+    } else if (hub->moderation.retention_rule_count < HUB_MAX_CHANNELS) {
+        hub->moderation.retention_rules[hub->moderation.retention_rule_count++] =
             (RetentionRule){.channel_id = channel_id, .days = (uint32_t)days};
     }
 }
 
 static void hub_load_barrier_row(uint64_t group_a, uint64_t group_b, void *userdata) {
     Hub *hub = userdata;
-    if (hub->barrier_count < HUB_MAX_BARRIERS && group_a < group_b) {
-        hub->barriers[hub->barrier_count][0] = group_a;
-        hub->barriers[hub->barrier_count][1] = group_b;
-        hub->barrier_count++;
+    if (hub->moderation.barrier_count < HUB_MAX_BARRIERS && group_a < group_b) {
+        hub->moderation.barriers[hub->moderation.barrier_count][0] = group_a;
+        hub->moderation.barriers[hub->moderation.barrier_count][1] = group_b;
+        hub->moderation.barrier_count++;
     }
 }
 
@@ -143,15 +147,15 @@ static ErrCode hub_load_admin_meta(Hub *hub) {
     bool found = false;
     ErrCode err = sdb_meta_get(hub->db, META_EMOJI_POLICY, &policy, sizeof(policy), &found);
     if (err == ERR_OK && found && policy == (uint8_t)PROTO_EMOJI_POLICY_ADMINS) {
-        hub->emoji_policy = PROTO_EMOJI_POLICY_ADMINS;
+        hub->emoji.emoji_policy = PROTO_EMOJI_POLICY_ADMINS;
     }
     uint8_t gc[16];
     if (err == ERR_OK) {
         err = sdb_meta_get(hub->db, META_LAST_GC, gc, sizeof(gc), &found);
     }
     if (err == ERR_OK && found) {
-        hub->last_gc_at_ms = (int64_t)hub_be64(gc);
-        hub->last_gc_bytes = hub_be64(gc + 8);
+        hub->moderation.last_gc_at_ms = (int64_t)hub_be64(gc);
+        hub->moderation.last_gc_bytes = hub_be64(gc + 8);
     }
     uint8_t quota[8];
     if (err == ERR_OK) {
@@ -192,18 +196,18 @@ static ErrCode hub_ensure_owner(Hub *hub) {
 static void hub_sign_policy(Hub *hub) {
     uint8_t signed_bytes[PROTO_POLICY_SIGNED_MAX_BYTES];
     size_t len = 0;
-    hub->policy_issued_at_ms = hub_wall_clock_ms();
+    hub->admin.policy_issued_at_ms = hub_wall_clock_ms();
     ErrCode err = proto_policy_signed_bytes(hub->identity.public_key, str_from_cstr(hub->workspace_name),
-                                            hub->config.compliance_flags, hub->policy_issued_at_ms, signed_bytes,
+                                            hub->config.compliance_flags, hub->admin.policy_issued_at_ms, signed_bytes,
                                             sizeof(signed_bytes), &len);
     if (err == ERR_OK) {
-        auth_policy_sign(hub->identity.secret_key, signed_bytes, len, hub->policy_signature);
+        auth_policy_sign(hub->identity.secret_key, signed_bytes, len, hub->admin.policy_signature);
     }
 }
 
 ErrCode hub_load_admin_state(Hub *hub) {
-    hub->retention_rules = calloc(HUB_MAX_CHANNELS, sizeof(RetentionRule));
-    if (hub->retention_rules == NULL) {
+    hub->moderation.retention_rules = calloc(HUB_MAX_CHANNELS, sizeof(RetentionRule));
+    if (hub->moderation.retention_rules == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
     hub->config.compliance_flags &= (uint8_t)PROTO_COMPLIANCE_MASK;
@@ -228,15 +232,15 @@ ErrCode hub_load_admin_state(Hub *hub) {
     }
     if (err == ERR_OK) {
         hub_sign_policy(hub);
-        hub->next_retention_wall_ms = hub_wall_clock_ms() + HUB_RETENTION_INTERVAL_MS;
+        hub->moderation.next_retention_wall_ms = hub_wall_clock_ms() + HUB_RETENTION_INTERVAL_MS;
     }
     return err;
 }
 
 void hub_admin_free(Hub *hub) {
-    free(hub->retention_rules);
-    hub->retention_rules = NULL;
-    hub->retention_rule_count = 0;
+    free(hub->moderation.retention_rules);
+    hub->moderation.retention_rules = NULL;
+    hub->moderation.retention_rule_count = 0;
 }
 
 void hub_note_new_account(Hub *hub, int32_t user_index) {
@@ -249,9 +253,9 @@ void hub_note_new_account(Hub *hub, int32_t user_index) {
 
 void hub_fill_policy(Hub *hub, Packet *info) {
     info->data.workspace_info.compliance_flags = hub->config.compliance_flags;
-    info->data.workspace_info.emoji_policy = hub->emoji_policy;
-    info->data.workspace_info.policy_issued_at_ms = hub->policy_issued_at_ms;
-    memcpy(info->data.workspace_info.policy_signature, hub->policy_signature, sizeof(hub->policy_signature));
+    info->data.workspace_info.emoji_policy = hub->emoji.emoji_policy;
+    info->data.workspace_info.policy_issued_at_ms = hub->admin.policy_issued_at_ms;
+    memcpy(info->data.workspace_info.policy_signature, hub->admin.policy_signature, sizeof(hub->admin.policy_signature));
     if (hub_sso_is_enabled(hub)) {
         info->data.workspace_info.has_sso = true;
         info->data.workspace_info.sso_authorize_url = str_from_cstr(hub->config.sso.authorize_url);

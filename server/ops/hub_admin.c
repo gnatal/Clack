@@ -4,30 +4,32 @@
 #include <string.h>
 
 #include "core/log.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "ops/ops_api.h"
+#include "enterprise/admin_api.h"
 #include "platform/plat_net.h"
 
 #define HUB_ADMIN_BACKLOG 16
 
 ErrCode hub_admin_open(Hub *hub) {
-    hub->admin_fd = -1;
+    hub->ops.admin_fd = -1;
     if (!hub->config.has_admin_listener) {
         return ERR_OK;
     }
-    hub->admin_conns = calloc(HUB_ADMIN_MAX_CONNS, sizeof(HubAdminConn));
-    if (hub->admin_conns == NULL) {
+    hub->ops.admin_conns = calloc(HUB_ADMIN_MAX_CONNS, sizeof(HubAdminConn));
+    if (hub->ops.admin_conns == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
     for (uint32_t i = 0; i < HUB_ADMIN_MAX_CONNS; i++) {
-        hub->admin_conns[i].fd = -1;
+        hub->ops.admin_conns[i].fd = -1;
     }
     const char *host = (hub->config.admin_host != NULL && hub->config.admin_host[0] != '\0')
                            ? hub->config.admin_host
                            : "127.0.0.1";
-    ErrCode err = hub_open_tcp_listener(host, hub->config.admin_port, HUB_ADMIN_BACKLOG, &hub->admin_fd,
-                                        &hub->admin_port);
+    ErrCode err = hub_open_tcp_listener(host, hub->config.admin_port, HUB_ADMIN_BACKLOG, &hub->ops.admin_fd,
+                                        &hub->ops.admin_port);
     if (err == ERR_OK) {
-        LOG_INFO("admin listener (/healthz, /metrics) on %s port %u", host, (unsigned)hub->admin_port);
+        LOG_INFO("admin listener (/healthz, /metrics) on %s port %u", host, (unsigned)hub->ops.admin_port);
     }
     return err;
 }
@@ -42,25 +44,25 @@ static void hub_admin_conn_close(HubAdminConn *c) {
 }
 
 void hub_admin_close(Hub *hub) {
-    if (hub->admin_conns != NULL) {
+    if (hub->ops.admin_conns != NULL) {
         for (uint32_t i = 0; i < HUB_ADMIN_MAX_CONNS; i++) {
-            hub_admin_conn_close(&hub->admin_conns[i]);
+            hub_admin_conn_close(&hub->ops.admin_conns[i]);
         }
-        free(hub->admin_conns);
-        hub->admin_conns = NULL;
+        free(hub->ops.admin_conns);
+        hub->ops.admin_conns = NULL;
     }
-    plat_socket_close(hub->admin_fd);
-    hub->admin_fd = -1;
+    plat_socket_close(hub->ops.admin_fd);
+    hub->ops.admin_fd = -1;
 }
 
 size_t hub_admin_poll_fds(const Hub *hub, PlatPollFd *fds) {
-    if (hub->admin_fd < 0) {
+    if (hub->ops.admin_fd < 0) {
         return 0;
     }
     size_t count = 0;
-    fds[count++] = plat_pollfd(hub->admin_fd, POLLIN);
+    fds[count++] = plat_pollfd(hub->ops.admin_fd, POLLIN);
     for (uint32_t i = 0; i < HUB_ADMIN_MAX_CONNS; i++) {
-        const HubAdminConn *c = &hub->admin_conns[i];
+        const HubAdminConn *c = &hub->ops.admin_conns[i];
         if (c->fd >= 0) {
             fds[count++] = plat_pollfd(c->fd, c->is_responding ? POLLOUT : POLLIN);
         }
@@ -70,11 +72,11 @@ size_t hub_admin_poll_fds(const Hub *hub, PlatPollFd *fds) {
 
 int64_t hub_admin_next_deadline(const Hub *hub) {
     int64_t next = INT64_MAX;
-    if (hub->admin_conns == NULL) {
+    if (hub->ops.admin_conns == NULL) {
         return next;
     }
     for (uint32_t i = 0; i < HUB_ADMIN_MAX_CONNS; i++) {
-        const HubAdminConn *c = &hub->admin_conns[i];
+        const HubAdminConn *c = &hub->ops.admin_conns[i];
         if (c->fd >= 0 && c->deadline_ms < next) {
             next = c->deadline_ms;
         }
@@ -84,14 +86,14 @@ int64_t hub_admin_next_deadline(const Hub *hub) {
 
 static void hub_admin_accept(Hub *hub, int64_t now_ms) {
     for (uint32_t tries = 0; tries < HUB_ADMIN_MAX_CONNS; tries++) {
-        int fd = plat_accept(hub->admin_fd, NULL, NULL);
+        int fd = plat_accept(hub->ops.admin_fd, NULL, NULL);
         if (fd < 0) {
             return;
         }
         HubAdminConn *slot = NULL;
         for (uint32_t i = 0; i < HUB_ADMIN_MAX_CONNS && slot == NULL; i++) {
-            if (hub->admin_conns[i].fd < 0) {
-                slot = &hub->admin_conns[i];
+            if (hub->ops.admin_conns[i].fd < 0) {
+                slot = &hub->ops.admin_conns[i];
             }
         }
         if (slot == NULL || link_configure_socket(fd) != ERR_OK) {
@@ -155,7 +157,7 @@ static void hub_admin_route(Hub *hub, HubAdminConn *c) {
                               body, body_len);
             return;
         }
-    } else if (hub_metrics_render(&hub->metrics, &gauges, body, sizeof(body), &body_len) == ERR_OK) {
+    } else if (hub_metrics_render(&hub->ops.metrics, &gauges, body, sizeof(body), &body_len) == ERR_OK) {
         hub_admin_respond(c, 200, "OK", "text/plain; version=0.0.4; charset=utf-8", body, body_len);
         return;
     }
@@ -213,15 +215,15 @@ static void hub_admin_on_writable(HubAdminConn *c) {
 
 static HubAdminConn *hub_admin_find(Hub *hub, const PlatPollFd *entry) {
     for (uint32_t i = 0; i < HUB_ADMIN_MAX_CONNS; i++) {
-        if (plat_pollfd_is(entry, hub->admin_conns[i].fd)) {
-            return &hub->admin_conns[i];
+        if (plat_pollfd_is(entry, hub->ops.admin_conns[i].fd)) {
+            return &hub->ops.admin_conns[i];
         }
     }
     return NULL;
 }
 
 void hub_admin_on_poll(Hub *hub, const PlatPollFd *fds, size_t count, int64_t now_ms) {
-    if (hub->admin_fd < 0 || count == 0) {
+    if (hub->ops.admin_fd < 0 || count == 0) {
         return;
     }
     for (size_t i = 1; i < count; i++) {
@@ -238,8 +240,8 @@ void hub_admin_on_poll(Hub *hub, const PlatPollFd *fds, size_t count, int64_t no
         }
     }
     for (uint32_t i = 0; i < HUB_ADMIN_MAX_CONNS; i++) {
-        if (hub->admin_conns[i].fd >= 0 && now_ms >= hub->admin_conns[i].deadline_ms) {
-            hub_admin_conn_close(&hub->admin_conns[i]);
+        if (hub->ops.admin_conns[i].fd >= 0 && now_ms >= hub->ops.admin_conns[i].deadline_ms) {
+            hub_admin_conn_close(&hub->ops.admin_conns[i]);
         }
     }
     if ((fds[0].revents & POLLIN) != 0) {

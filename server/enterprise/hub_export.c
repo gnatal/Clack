@@ -4,7 +4,9 @@
 
 #include "core/log.h"
 #include "export/export.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "enterprise/audit_log.h"
+#include "enterprise/admin_api.h"
 #include "platform/plat_fs.h"
 #include "enterprise/rbac.h"
 

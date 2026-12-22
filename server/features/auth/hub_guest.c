@@ -2,7 +2,9 @@
 
 #include "core/log.h"
 #include "crypto/crypto.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "features/auth/auth_api.h"
+#include "features/account/account_api.h"
 
 static const char GLOBAL_ID_DOMAIN[] = "clack-global-user-v1";
 

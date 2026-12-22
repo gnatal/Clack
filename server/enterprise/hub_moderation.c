@@ -2,7 +2,12 @@
 #include <string.h>
 
 #include "core/log.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "enterprise/audit_log.h"
+#include "features/channels/channels_api.h"
+#include "features/auth/auth_api.h"
+#include "enterprise/admin_api.h"
+#include "enterprise/moderation_api.h"
 #include "enterprise/rbac.h"
 
 static const char META_LAST_GC[] = "last_gc";
@@ -204,23 +209,23 @@ static bool hub_group_has(const HubUserGroup *group, uint64_t user_id) {
 }
 
 static const HubUserGroup *hub_group_by_id(const Hub *hub, uint64_t group_id) {
-    for (uint32_t i = 0; i < hub->user_group_count; i++) {
-        if (hub->user_groups[i].id == group_id) {
-            return &hub->user_groups[i];
+    for (uint32_t i = 0; i < hub->account.user_group_count; i++) {
+        if (hub->account.user_groups[i].id == group_id) {
+            return &hub->account.user_groups[i];
         }
     }
     return NULL;
 }
 
 bool hub_barrier_blocks(const Hub *hub, int32_t a_index, int32_t b_index) {
-    if (hub->barrier_count == 0 || a_index < 0 || b_index < 0 || a_index == b_index) {
+    if (hub->moderation.barrier_count == 0 || a_index < 0 || b_index < 0 || a_index == b_index) {
         return false;
     }
     uint64_t a = hub->users[a_index].id;
     uint64_t b = hub->users[b_index].id;
-    for (uint32_t i = 0; i < hub->barrier_count; i++) {
-        const HubUserGroup *x = hub_group_by_id(hub, hub->barriers[i][0]);
-        const HubUserGroup *y = hub_group_by_id(hub, hub->barriers[i][1]);
+    for (uint32_t i = 0; i < hub->moderation.barrier_count; i++) {
+        const HubUserGroup *x = hub_group_by_id(hub, hub->moderation.barriers[i][0]);
+        const HubUserGroup *y = hub_group_by_id(hub, hub->moderation.barriers[i][1]);
         if (x == NULL || y == NULL) {
             continue;
         }
@@ -232,7 +237,7 @@ bool hub_barrier_blocks(const Hub *hub, int32_t a_index, int32_t b_index) {
 }
 
 bool hub_barrier_blocks_channel(const Hub *hub, int32_t channel_index, int32_t user_index) {
-    if (hub->barrier_count == 0) {
+    if (hub->moderation.barrier_count == 0) {
         return false;
     }
     for (uint32_t u = 0; u < hub->user_count; u++) {
@@ -299,10 +304,10 @@ static void hub_retention_on_blob(const uint64_t *owner_ids, size_t owner_count,
 
 static void hub_store_last_gc(Hub *hub) {
     uint8_t stored[16];
-    uint64_t at = (uint64_t)hub->last_gc_at_ms;
+    uint64_t at = (uint64_t)hub->moderation.last_gc_at_ms;
     for (size_t i = 0; i < 8u; i++) {
         stored[i] = (uint8_t)(at >> (56u - 8u * i));
-        stored[8u + i] = (uint8_t)(hub->last_gc_bytes >> (56u - 8u * i));
+        stored[8u + i] = (uint8_t)(hub->moderation.last_gc_bytes >> (56u - 8u * i));
     }
     if (sdb_meta_set(hub->db, META_LAST_GC, bytes_make(stored, sizeof(stored))) != ERR_OK) {
         LOG_WARN("could not record the retention run");
@@ -319,28 +324,28 @@ ErrCode hub_run_retention(Hub *hub, RetentionReport *out_report) {
         .seglog = hub->seglog,
         .blobs = hub->blobs,
         .now_ms = hub_wall_clock_ms(),
-        .default_days = hub->retention_default_days,
-        .rules = hub->retention_rules,
-        .rule_count = hub->retention_rule_count,
+        .default_days = hub->moderation.retention_default_days,
+        .rules = hub->moderation.retention_rules,
+        .rule_count = hub->moderation.retention_rule_count,
         .on_record_removed = hub_retention_on_record,
         .on_blob_removed = hub_retention_on_blob,
         .ctx = hub,
     };
     ErrCode err = retention_run(&job, out_report);
-    hub->last_gc_at_ms = job.now_ms;
-    hub->last_gc_bytes = out_report->segment_bytes_removed + out_report->blob_bytes_removed;
+    hub->moderation.last_gc_at_ms = job.now_ms;
+    hub->moderation.last_gc_bytes = out_report->segment_bytes_removed + out_report->blob_bytes_removed;
     hub_store_last_gc(hub);
     LOG_INFO("retention: %llu records, %u blobs reclaimed (%llu bytes)",
              (unsigned long long)out_report->records_removed, (unsigned)out_report->blobs_removed,
-             (unsigned long long)hub->last_gc_bytes);
+             (unsigned long long)hub->moderation.last_gc_bytes);
     return err;
 }
 
 void hub_retention_tick(Hub *hub, int64_t now_wall_ms) {
-    if (now_wall_ms < hub->next_retention_wall_ms) {
+    if (now_wall_ms < hub->moderation.next_retention_wall_ms) {
         return;
     }
-    hub->next_retention_wall_ms = now_wall_ms + HUB_RETENTION_INTERVAL_MS;
+    hub->moderation.next_retention_wall_ms = now_wall_ms + HUB_RETENTION_INTERVAL_MS;
     RetentionReport report = {0};
     ErrCode err = hub_run_retention(hub, &report);
     if (err != ERR_OK && err != ERR_FORBIDDEN) {

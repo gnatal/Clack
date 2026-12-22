@@ -3,7 +3,9 @@
 #include <string.h>
 
 #include "core/log.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "ops/ops_api.h"
+#include "enterprise/moderation_api.h"
 #include "platform/plat_fs.h"
 #include "platform/plat_mem.h"
 #include "platform/plat_net.h"
@@ -53,8 +55,8 @@ static ErrCode hub_install_tls(Hub *hub, const HubLiveSettings *live) {
     tls_context_destroy(&hub->tls_ctx);
     hub->tls_ctx = fresh;
     if (fresh != NULL) {
-        hub->tls_cert_mtime_s = hub_file_mtime_s(live->tls_cert_path);
-        hub->tls_key_mtime_s = hub_file_mtime_s(live->tls_key_path);
+        hub->ops.tls_cert_mtime_s = hub_file_mtime_s(live->tls_cert_path);
+        hub->ops.tls_key_mtime_s = hub_file_mtime_s(live->tls_key_path);
         LOG_INFO("tls: certificate loaded (TLS 1.3 only)");
     }
     return ERR_OK;
@@ -76,7 +78,7 @@ ErrCode hub_ops_init(Hub *hub) {
     if (hub->config.live.registration > PROTO_REGISTRATION_CLOSED) {
         return ERR_CONFIG;
     }
-    hub->next_maintenance_ms = link_now_ms() + HUB_MAINTENANCE_INTERVAL_MS;
+    hub->ops.next_maintenance_ms = link_now_ms() + HUB_MAINTENANCE_INTERVAL_MS;
     return hub_install_tls(hub, &hub->config.live);
 }
 
@@ -113,7 +115,7 @@ ErrCode hub_apply_live_settings(Hub *hub, const HubLiveSettings *settings) {
 }
 
 void hub_request_reload(Hub *hub) {
-    atomic_store(&hub->should_reload, true);
+    atomic_store(&hub->ops.should_reload, true);
     plat_wake_signal(hub->wake_write_fd);
 }
 
@@ -127,22 +129,22 @@ void hub_reload(Hub *hub) {
         }
     }
     if (hub_apply_live_settings(hub, &settings) == ERR_OK || hub->config.reload_fn != NULL) {
-        hub->metrics.config_reloads_total++;
+        hub->ops.metrics.config_reloads_total++;
     }
 }
 
 void hub_maintenance(Hub *hub, int64_t now_ms) {
-    if (now_ms < hub->next_maintenance_ms) {
+    if (now_ms < hub->ops.next_maintenance_ms) {
         return;
     }
-    hub->next_maintenance_ms = now_ms + HUB_MAINTENANCE_INTERVAL_MS;
+    hub->ops.next_maintenance_ms = now_ms + HUB_MAINTENANCE_INTERVAL_MS;
     hub_retention_tick(hub, hub_wall_clock_ms());
     if (hub->tls_ctx == NULL) {
         return;
     }
     int64_t cert_mtime = hub_file_mtime_s(hub->config.live.tls_cert_path);
     int64_t key_mtime = hub_file_mtime_s(hub->config.live.tls_key_path);
-    bool has_changed = cert_mtime != hub->tls_cert_mtime_s || key_mtime != hub->tls_key_mtime_s;
+    bool has_changed = cert_mtime != hub->ops.tls_cert_mtime_s || key_mtime != hub->ops.tls_key_mtime_s;
     if (has_changed && cert_mtime >= 0 && key_mtime >= 0) {
         LOG_INFO("tls: certificate files changed on disk; reloading");
         HubLiveSettings same = hub->config.live;
@@ -151,7 +153,7 @@ void hub_maintenance(Hub *hub, int64_t now_ms) {
 }
 
 uint16_t hub_admin_port(const Hub *hub) {
-    return (hub != NULL && hub->admin_fd >= 0) ? hub->admin_port : 0u;
+    return (hub != NULL && hub->ops.admin_fd >= 0) ? hub->ops.admin_port : 0u;
 }
 
 bool hub_uses_tls(const Hub *hub) {
@@ -197,11 +199,11 @@ static uint64_t hub_last_backup_unix(ServerDb *db) {
 
 static uint32_t hub_active_huddles(const Hub *hub) {
     uint32_t active = 0;
-    if (hub->huddles == NULL) {
+    if (hub->call.huddles == NULL) {
         return 0u;
     }
     for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
-        if (hub->huddles[i].is_active) {
+        if (hub->call.huddles[i].is_active) {
             active++;
         }
     }
@@ -250,6 +252,6 @@ void hub_collect_gauges(Hub *hub, HubGauges *out) {
                                plat_dir_is_writable(hub->seg_dir);
     hub_collect_fed_gauges(hub, &g);
     uint64_t boot = hub->boot_segment_records;
-    hub->metrics.messages_stored_total = (g.segment_records > boot) ? g.segment_records - boot : 0u;
+    hub->ops.metrics.messages_stored_total = (g.segment_records > boot) ? g.segment_records - boot : 0u;
     *out = g;
 }

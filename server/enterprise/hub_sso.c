@@ -5,7 +5,11 @@
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "crypto/oidc_jwt.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "enterprise/audit_log.h"
+#include "features/auth/auth_api.h"
+#include "features/account/account_api.h"
+#include "enterprise/admin_api.h"
 #include "platform/plat_fs.h"
 
 struct HubSso {
@@ -16,7 +20,7 @@ struct HubSso {
 };
 
 bool hub_sso_is_enabled(const Hub *hub) {
-    return hub->sso != NULL && hub->sso->jwks != NULL;
+    return hub->admin.sso != NULL && hub->admin.sso->jwks != NULL;
 }
 
 static int64_t hub_sso_mtime(const char *path) {
@@ -85,11 +89,11 @@ ErrCode hub_sso_init(Hub *hub) {
         LOG_ERROR("sso: issuer, client_id, jwks_file and https authorize/token URLs are required");
         return ERR_CONFIG;
     }
-    hub->sso = calloc(1, sizeof(HubSso));
-    if (hub->sso == NULL) {
+    hub->admin.sso = calloc(1, sizeof(HubSso));
+    if (hub->admin.sso == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
-    ErrCode err = hub_sso_load_jwks(hub->sso, hub->config.sso.jwks_path);
+    ErrCode err = hub_sso_load_jwks(hub->admin.sso, hub->config.sso.jwks_path);
     if (err != ERR_OK) {
         LOG_ERROR("sso: could not load the JWKS file: %s", err_str(err));
         hub_sso_free(hub);
@@ -99,13 +103,13 @@ ErrCode hub_sso_init(Hub *hub) {
 }
 
 void hub_sso_free(Hub *hub) {
-    if (hub->sso == NULL) {
+    if (hub->admin.sso == NULL) {
         return;
     }
-    oidc_jwks_free(&hub->sso->jwks);
-    crypto_wipe(hub->sso, sizeof(*hub->sso));
-    free(hub->sso);
-    hub->sso = NULL;
+    oidc_jwks_free(&hub->admin.sso->jwks);
+    crypto_wipe(hub->admin.sso, sizeof(*hub->admin.sso));
+    free(hub->admin.sso);
+    hub->admin.sso = NULL;
 }
 
 static bool hub_sso_nonce_seen(HubSso *sso, const char *nonce) {
@@ -139,7 +143,7 @@ static bool hub_sso_domain_allowed(const HubSsoConfig *c, const OidcClaims *clai
 }
 
 static ErrCode hub_sso_verify(Hub *hub, const Packet *p, OidcClaims *out_claims) {
-    HubSso *sso = hub->sso;
+    HubSso *sso = hub->admin.sso;
     if (hub_sso_mtime(hub->config.sso.jwks_path) != sso->jwks_mtime_s) {
         (void)hub_sso_load_jwks(sso, hub->config.sso.jwks_path);
     }

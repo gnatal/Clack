@@ -2,6 +2,18 @@
 
 Call and huddle signaling and the UDP relay.
 
+## `calls_api.h`
+- `ErrCode hub_call_open_udp(Hub *hub);` — --- Calls and UDP relay (hub_call.c, Part 6) ---
+- `ErrCode hub_handle_huddle_start(Hub *hub, HubConn *conn, const Packet *packet);` — Part 19: Group Huddles (hub_call.c).
+
+## `calls_state.h`
+- `#define HUB_HUDDLE_MAX_BYTES_PER_SEC (512u * 1024u)` — Per-sender video/screen cap.
+- `#define HUB_HUDDLE_AUDIO_HEADROOM    (32u * 1024u)` — Extra headroom for audio/control.
+- `int64_t rate_window_start_ms;` — Per-sender SFU bandwidth cap (prevents 1-to-N video amplification).
+- `int32_t callee_user_index;` — -1 while ringing a named channel.
+- `int udp_fd;` — Part 6: encrypted UDP media relay & STUN-lite socket.
+- `HubCall *calls;` — Calls (Part 6) & Group Huddles (Part 19).
+
 ## `hub_call.c`
 - **File overview:** Voice & video call signaling and encrypted UDP media relay (Part 6).
 - **File overview:** Security invariants: Membership in the call's channel is verified server-side on every action. Privacy ("Relay Only"): if EITHER participant sets relay_only, the hub zeros out peer_ip_be and peer_udp_port so neither peer learns the other's IP address. Zero-knowledge relay: the UDP relay swaps an opaque 16-byte relay token and forwards the end-to-end encrypted MediaCrypto datagram verbatim. The hub never has call keys and cannot inspect or forge audio/video frames.

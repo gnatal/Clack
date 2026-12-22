@@ -2,6 +2,43 @@
 
 Sign-in, password and TOTP security, invites and guest visibility.
 
+## `auth_api.h`
+- `ErrCode hub_load_keys(Hub *hub);` — --- Accounts (hub_auth.c) --- Loads the identity and token keys, creating them on first start.
+- `void hub_auth_on_result(Hub *hub, HubJob *job);` — A password job came back from the worker.
+- `void hub_user_load_profile(HubUser *user, const SdbUser *row);` — Applies a pending profile change for the appended user (startup).
+- `void hub_accept_with_password(Hub *hub, HubConn *conn, int32_t index);` — Signs `index` in on `conn` after its password (and 2FA code) were accepted.
+- `void hub_close_user_conns(Hub *hub, int32_t index, const HubConn *keep);` — Revokes the session-holding connections of a user except `keep`.
+- `ErrCode hub_issue_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_BYTES], uint6...` — A new session row and its signed token.
+- `void hub_refuse(Hub *hub, HubConn *conn, ErrCode err);` — Refuses a sign-in: ERROR, then close.
+- `ErrCode hub_handle_totp_verify(Hub *hub, HubConn *conn, const Packet *packet);` — A sign-in that passed the password: TOTP_VERIFY from a parked connection.
+- `bool hub_totp_challenge_if_enabled(Hub *hub, HubConn *conn, int32_t index);` — After a correct password: true when the account needs a 2FA code first (the challenge has been sent and the connection is parked).
+- `uint8_t hub_account_flags(Hub *hub, int32_t index);` — ProtoAccountFlags for WELCOME.
+- `void hub_account_on_result(Hub *hub, HubJob *job);` — Account-scoped worker jobs (CHANGE_PASSWORD, VERIFY_FOR_ACTION).
+- `bool hub_user_can_see(const Hub *hub, int32_t viewer_index, int32_t subject_index);` — --- Guests (hub_guest.c, Part 16) --- Whether `viewer` may learn about `subject` (directory, profile, keys, DMs). Members see everyone; a guest sees themselves and the people they share a (not deleted) channel with.
+- `void hub_broadcast_about(Hub *hub, int32_t subject_index, const Packet *p);` — Sends `p` (about `subject_index`) to every chat connection allowed to see it.
+- `void hub_broadcast_to_members_only(Hub *hub, const Packet *p);` — Sends `p` to every chat connection of a non-guest account.
+- `void hub_guest_reveal_channel(Hub *hub, int32_t channel_index, int32_t user_index);` — After `user_index` joined a channel: guests on either side learn about the people they can now see (USER, PROFILE and identity key).
+- `void hub_reveal_user(Hub *hub, int32_t viewer_index, int32_t subject_index);` — Sends USER, PROFILE (if any) and IDENTITY_KEY (if any) of subject to viewer.
+- `ErrCode hub_handle_guest_invite_create(Hub *hub, HubConn *conn, const Packet *packet);` — hub_invite.c.
+- `ErrCode hub_guest_apply_invite(Hub *hub, const uint8_t invite_hash[SDB_INVITE_HASH_BYTES], ui...` — After a REGISTER spent an invite: a guest invite marks the account a guest and stores its memberships (instead of #general). Runs inside the open account transaction; memory is updated by the caller after commit.
+- `void hub_guest_join_granted(Hub *hub, int32_t user_index, const HubGuestGrant *grant);` — Applies a committed grant to the new account in memory and tells the channels' members.
+- `uint64_t hub_global_user_id(const uint8_t hub_identity[AUTH_IDENTITY_PUBLIC_BYTES], uint64_t...` — The deterministic id E2EE binds for a local user in shared channels.
+- `void hub_send_workspace_info(Hub *hub, HubConn *conn);` — --- Workspace info & invites (hub_invite.c, Part 13) ---
+- `ErrCode hub_check_registration(Hub *hub, StrSlice name, bool has_invite, const char *invite_c...` — Registration policy for a new account named `name` with an optional invite (canonical code). ERR_OK, ERR_REGISTRATION_CLOSED or ERR_INVALID_INVITE. Read-only: the invite is spent in hub_create_account.
+
+## `auth_state.h`
+- `#define HUB_MAX_DATA_CONNS_PER_USER 2u` — Data connections (blob transfers) a single user may hold open at once.
+- `#define HUB_MAX_SESSIONS_PER_USER  20u` — Accounts (Part 5). Sessions a user may hold at once (one per device): signing in on a 21st device signs the oldest one out.
+- `#define HUB_FREE_LOGIN_FAILURES    5u` — Wrong passwords before an account starts to be locked out; each further failure doubles the lock, up to HUB_MAX_LOGIN_LOCK_MS.
+- `#define HUB_MAX_LISTED_INVITES     100u` — Self-hosting (Part 13). Invites a member may list at once, and how often the hub checks whether its TLS certificate files were renewed on disk.
+- `uint64_t link_id;` — 0 = free slot.
+- `uint64_t requester_serial;` — The new device.
+- `uint64_t responder_serial;` — 0 until a device OFFERs.
+- `int64_t deadline_ms;` — Monotonic.
+- `int64_t deadline_ms;` — Monotonic: the whole exchange must finish by then.
+- `int32_t user_index;` — -1 until AUTH succeeds. Identity comes ONLY from here.
+- `TokenBucket register_bucket;` — Hub-wide: new accounts per second.
+
 ## `hub_auth.c`
 - **File overview:** Accounts (Part 5): the hub's keys, AUTH in its three forms, sessions and sign-out. See documentation/auth_and_profiles.md.
 - **File overview:** TOKEN checked right here: the mac (auth_token_verify), then the session row (revocation, expiry, secret). LOGIN the stored Argon2id hash and the password go to the worker; the connection is parked (is_auth_pending) until it answers. REGISTER the worker hashes the password, then the account is created (or, with a valid pre-v5 token, its first password is set). RESET the operator's one-time code is checked (and spent) here, the worker hashes the new password, then every older session of the account is revoked (v6). SSO (v19) an OpenID Connect ID token, verified in hub_sso.c.

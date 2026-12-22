@@ -7,7 +7,17 @@
 
 #include "core/log.h"
 #include "crypto/crypto.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "features/docs/docs_api.h"
+#include "features/channels/channels_api.h"
+#include "features/productivity/productivity_api.h"
+#include "features/media/media_api.h"
+#include "features/auth/auth_api.h"
+#include "features/account/account_api.h"
+#include "features/calls/calls_api.h"
+#include "ops/ops_api.h"
+#include "enterprise/fed_api.h"
+#include "enterprise/admin_api.h"
 #include "platform/plat_net.h"
 
 #define HUB_POLL_MAX_WAIT_MS 1000
@@ -377,7 +387,7 @@ static ErrCode hub_load_state(Hub *hub) {
     }
     if (err == ERR_OK) {
         LOG_INFO("hub state: %u users, %u channels, %u emotes", (unsigned)hub->user_count,
-                 (unsigned)hub->channel_count, (unsigned)hub->emote_count);
+                 (unsigned)hub->channel_count, (unsigned)hub->emoji.emote_count);
     }
     return err;
 }
@@ -440,7 +450,7 @@ static void hub_accept_one(Hub *hub, int fd) {
             return;
         }
     }
-    hub->metrics.connections_accepted_total++;
+    hub->ops.metrics.connections_accepted_total++;
     hub->conns[hub->conn_count++] = conn;
 }
 
@@ -485,7 +495,7 @@ static void hub_service_conn(Hub *hub, HubConn *conn, short revents) {
     }
     if (err != ERR_OK) {
         if (err == ERR_CRYPTO && link_uses_tls(conn->link) && !link_is_secure(conn->link)) {
-            hub->metrics.tls_handshake_failures_total++;
+            hub->ops.metrics.tls_handshake_failures_total++;
         }
         hub_close_conn_later(conn, err);
     }
@@ -583,14 +593,14 @@ static int hub_poll_timeout(const Hub *hub, int64_t now) {
     if (admin_deadline != INT64_MAX && admin_deadline - now < wait) {
         wait = admin_deadline - now;
     }
-    if (hub->next_scheduled_wall_ms > 0) {
-        int64_t sched_left = hub->next_scheduled_wall_ms - hub_wall_clock_ms();
+    if (hub->productivity.next_scheduled_wall_ms > 0) {
+        int64_t sched_left = hub->productivity.next_scheduled_wall_ms - hub_wall_clock_ms();
         if (sched_left < wait) {
             wait = sched_left;
         }
     }
-    if (hub->next_status_expiry_ms > 0) {
-        int64_t status_left = hub->next_status_expiry_ms - hub_wall_clock_ms();
+    if (hub->account.next_status_expiry_ms > 0) {
+        int64_t status_left = hub->account.next_status_expiry_ms - hub_wall_clock_ms();
         if (status_left < wait) {
             wait = status_left;
         }
@@ -622,9 +632,9 @@ static void hub_iterate(Hub *hub, PlatPollFd *fds, HubConn **polled) {
         fds[count++] = plat_pollfd(hub->listen_fd_v6, POLLIN);
     }
     size_t udp_slot = SIZE_MAX;
-    if (hub->udp_fd >= 0) {
+    if (hub->call.udp_fd >= 0) {
         udp_slot = count;
-        fds[count++] = plat_pollfd(hub->udp_fd, POLLIN);
+        fds[count++] = plat_pollfd(hub->call.udp_fd, POLLIN);
     }
     size_t admin_start = count;
     size_t admin_count = hub_admin_poll_fds(hub, &fds[count]);
@@ -664,7 +674,7 @@ static void hub_iterate(Hub *hub, PlatPollFd *fds, HubConn **polled) {
     hub_flush_all(hub);
     hub_check_deadlines(hub, link_now_ms());
     hub_sweep_closed(hub);
-    if (atomic_exchange(&hub->should_reload, false)) {
+    if (atomic_exchange(&hub->ops.should_reload, false)) {
         hub_reload(hub);
     }
     hub_maintenance(hub, link_now_ms());
@@ -919,27 +929,27 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     }
     hub->listen_fd = -1;
     hub->listen_fd_v6 = -1;
-    hub->admin_fd = -1;
-    hub->udp_fd = -1;
+    hub->ops.admin_fd = -1;
+    hub->call.udp_fd = -1;
     hub->wake_read_fd = -1;
     hub->wake_write_fd = -1;
     hub->started_at_mono_ms = link_now_ms();
     hub_fed_init(hub);
     atomic_init(&hub->should_stop, false);
-    atomic_init(&hub->should_reload, false);
-    rate_bucket_init(&hub->register_bucket, &hub->config.live.register_rate, link_now_ms());
+    atomic_init(&hub->ops.should_reload, false);
+    rate_bucket_init(&hub->auth.register_bucket, &hub->config.live.register_rate, link_now_ms());
     hub->users = calloc(HUB_MAX_USERS, sizeof(HubUser));
     hub->channels = calloc(HUB_MAX_CHANNELS, sizeof(HubChannel));
-    hub->emotes = calloc(EMOTE_MAX_COUNT, sizeof(HubEmote));
-    hub->calls = calloc(HUB_MAX_CALLS, sizeof(HubCall));
-    hub->huddles = calloc(HUB_MAX_HUDDLES, sizeof(HubHuddle));
+    hub->emoji.emotes = calloc(EMOTE_MAX_COUNT, sizeof(HubEmote));
+    hub->call.calls = calloc(HUB_MAX_CALLS, sizeof(HubCall));
+    hub->call.huddles = calloc(HUB_MAX_HUDDLES, sizeof(HubHuddle));
     hub->fanout_buf = malloc(PROTO_MAX_PACKET_BYTES);
     hub->scratch_blob_buf = malloc(PROTO_MAX_BOOKMARK_BLOB_BYTES);
     hub->scratch_ct_buf = malloc(PROTO_MAX_E2EE_BYTES);
-    hub->user_groups = calloc(HUB_MAX_USER_GROUPS, sizeof(HubUserGroup));
-    bool is_allocated = hub->users != NULL && hub->channels != NULL && hub->emotes != NULL &&
-                        hub->calls != NULL && hub->huddles != NULL && hub->fanout_buf != NULL &&
-                        hub->scratch_blob_buf != NULL && hub->scratch_ct_buf != NULL && hub->user_groups != NULL;
+    hub->account.user_groups = calloc(HUB_MAX_USER_GROUPS, sizeof(HubUserGroup));
+    bool is_allocated = hub->users != NULL && hub->channels != NULL && hub->emoji.emotes != NULL &&
+                        hub->call.calls != NULL && hub->call.huddles != NULL && hub->fanout_buf != NULL &&
+                        hub->scratch_blob_buf != NULL && hub->scratch_ct_buf != NULL && hub->account.user_groups != NULL;
     ErrCode err = is_allocated ? ERR_OK : ERR_OUT_OF_MEMORY;
     if (err == ERR_OK) {
         err = hub_ops_init(hub);
@@ -990,7 +1000,7 @@ uint16_t hub_port(const Hub *hub) {
 }
 
 uint16_t hub_udp_port(const Hub *hub) {
-    return hub->udp_port;
+    return hub->call.udp_port;
 }
 
 bool hub_listener_has_nodelay(const Hub *hub) {
@@ -1025,13 +1035,13 @@ void hub_destroy(Hub **hub_ptr) {
     hub_fed_shutdown(hub);
     hub_admin_close(hub);
     tls_context_destroy(&hub->tls_ctx);
-    hub_close_fd(&hub->udp_fd);
+    hub_close_fd(&hub->call.udp_fd);
     plat_wake_close(&hub->wake_read_fd, &hub->wake_write_fd);
     hub_call_cleanup_all(hub);
-    free(hub->calls);
-    hub->calls = NULL;
-    free(hub->huddles);
-    hub->huddles = NULL;
+    free(hub->call.calls);
+    hub->call.calls = NULL;
+    free(hub->call.huddles);
+    hub->call.huddles = NULL;
     seglog_close(&hub->seglog);
     free(hub->fanout_buf);
     hub->fanout_buf = NULL;
@@ -1048,8 +1058,8 @@ void hub_destroy(Hub **hub_ptr) {
     hub->users = NULL;
     free(hub->channels);
     hub->channels = NULL;
-    free(hub->emotes);
-    hub->emotes = NULL;
+    free(hub->emoji.emotes);
+    hub->emoji.emotes = NULL;
     crypto_wipe(&hub->identity, sizeof(hub->identity));
     crypto_wipe(hub->token_key, sizeof(hub->token_key));
     free(hub);

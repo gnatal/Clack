@@ -4,7 +4,9 @@
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "crypto/media_crypto.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "features/channels/channels_api.h"
+#include "features/calls/calls_api.h"
 #include "platform/plat_net.h"
 #include "net/call_wire.h"
 
@@ -15,36 +17,36 @@ static bool hub_call_conn_is_chat(const HubConn *conn) {
 }
 
 static HubCall *hub_call_find(Hub *hub, uint64_t call_id) {
-    if (hub->calls == NULL || call_id == 0) {
+    if (hub->call.calls == NULL || call_id == 0) {
         return NULL;
     }
     for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
-        if (hub->calls[i].is_active && hub->calls[i].call_id == call_id) {
-            return &hub->calls[i];
+        if (hub->call.calls[i].is_active && hub->call.calls[i].call_id == call_id) {
+            return &hub->call.calls[i];
         }
     }
     return NULL;
 }
 
 static HubCall *hub_call_alloc(Hub *hub) {
-    if (hub->calls == NULL) {
+    if (hub->call.calls == NULL) {
         return NULL;
     }
     for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
-        if (!hub->calls[i].is_active) {
-            memset(&hub->calls[i], 0, sizeof(hub->calls[i]));
-            return &hub->calls[i];
+        if (!hub->call.calls[i].is_active) {
+            memset(&hub->call.calls[i], 0, sizeof(hub->call.calls[i]));
+            return &hub->call.calls[i];
         }
     }
     return NULL;
 }
 
 static bool hub_user_in_call(const Hub *hub, int32_t user_index) {
-    if (hub->calls == NULL || user_index < 0) {
+    if (hub->call.calls == NULL || user_index < 0) {
         return false;
     }
     for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
-        const HubCall *c = &hub->calls[i];
+        const HubCall *c = &hub->call.calls[i];
         if (!c->is_active) {
             continue;
         }
@@ -138,9 +140,9 @@ ErrCode hub_call_open_udp(Hub *hub) {
         plat_socket_close(fd);
         return ERR_NET;
     }
-    hub->udp_fd = fd;
-    hub->udp_port = ntohs(addr.sin_port);
-    LOG_INFO("hub UDP call relay listening on port %u", (unsigned)hub->udp_port);
+    hub->call.udp_fd = fd;
+    hub->call.udp_port = ntohs(addr.sin_port);
+    LOG_INFO("hub UDP call relay listening on port %u", (unsigned)hub->call.udp_port);
     return ERR_OK;
 }
 
@@ -152,19 +154,19 @@ static void hub_udp_handle_stun(Hub *hub, const uint8_t *buf, const struct socka
     uint16_t port_be = from->sin_port;
     memcpy(&resp[1 + CALL_UDP_STUN_TXN_BYTES], &ip_be, 4);
     memcpy(&resp[1 + CALL_UDP_STUN_TXN_BYTES + 4], &port_be, 2);
-    ssize_t ignored = plat_sendto(hub->udp_fd, resp, sizeof(resp), (const struct sockaddr *)from,
+    ssize_t ignored = plat_sendto(hub->call.udp_fd, resp, sizeof(resp), (const struct sockaddr *)from,
                                   (socklen_t)sizeof(*from));
     (void)ignored;
 }
 
 static bool hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len,
                                         const struct sockaddr_in *from) {
-    if (hub->huddles == NULL) {
+    if (hub->call.huddles == NULL) {
         return false;
     }
     const uint8_t *tok = &buf[1];
     for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
-        HubHuddle *h = &hub->huddles[i];
+        HubHuddle *h = &hub->call.huddles[i];
         if (!h->is_active) {
             continue;
         }
@@ -201,7 +203,7 @@ static bool hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len,
                                 : (HUB_HUDDLE_MAX_BYTES_PER_SEC + HUB_HUDDLE_AUDIO_HEADROOM);
         if (sender->rate_window_bytes + (uint64_t)len > cap) {
             sender->dropped_packets++;
-            hub->metrics.udp_relay_drops_total++;
+            hub->ops.metrics.udp_relay_drops_total++;
             return true;
         }
         sender->rate_window_bytes += (uint64_t)len;
@@ -215,13 +217,13 @@ static bool hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len,
                 continue;
             }
             memcpy(&buf[1], dst->relay_token, PROTO_RELAY_TOKEN_BYTES);
-            ssize_t sent = plat_sendto(hub->udp_fd, buf, len,
+            ssize_t sent = plat_sendto(hub->call.udp_fd, buf, len,
                                        (const struct sockaddr *)&dst->udp_addr,
                                        (socklen_t)sizeof(dst->udp_addr));
             if (sent > 0) {
-                hub->metrics.udp_relay_packets_total++;
+                hub->ops.metrics.udp_relay_packets_total++;
             } else {
-                hub->metrics.udp_relay_drops_total++;
+                hub->ops.metrics.udp_relay_drops_total++;
             }
         }
         return true;
@@ -231,10 +233,10 @@ static bool hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len,
 
 static void hub_udp_handle_relay(Hub *hub, uint8_t *buf, size_t len,
                                  const struct sockaddr_in *from) {
-    if (hub->calls != NULL) {
+    if (hub->call.calls != NULL) {
         const uint8_t *tok = &buf[1];
         for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
-            HubCall *c = &hub->calls[i];
+            HubCall *c = &hub->call.calls[i];
             if (!c->is_active) {
                 continue;
             }
@@ -249,12 +251,12 @@ static void hub_udp_handle_relay(Hub *hub, uint8_t *buf, size_t len,
                 c->has_caller_udp = true;
                 if (len > CALL_UDP_RELAY_HDR_BYTES && c->has_callee_udp) {
                     memcpy(&buf[1], c->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
-                    ssize_t sent = plat_sendto(hub->udp_fd, buf, len, (const struct sockaddr *)&c->callee_udp_addr,
+                    ssize_t sent = plat_sendto(hub->call.udp_fd, buf, len, (const struct sockaddr *)&c->callee_udp_addr,
                                                (socklen_t)sizeof(c->callee_udp_addr));
                     if (sent > 0) {
-                        hub->metrics.udp_relay_packets_total++;
+                        hub->ops.metrics.udp_relay_packets_total++;
                     } else {
-                        hub->metrics.udp_relay_drops_total++;
+                        hub->ops.metrics.udp_relay_drops_total++;
                     }
                 }
             } else {
@@ -262,12 +264,12 @@ static void hub_udp_handle_relay(Hub *hub, uint8_t *buf, size_t len,
                 c->has_callee_udp = true;
                 if (len > CALL_UDP_RELAY_HDR_BYTES && c->has_caller_udp) {
                     memcpy(&buf[1], c->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
-                    ssize_t sent = plat_sendto(hub->udp_fd, buf, len, (const struct sockaddr *)&c->caller_udp_addr,
+                    ssize_t sent = plat_sendto(hub->call.udp_fd, buf, len, (const struct sockaddr *)&c->caller_udp_addr,
                                                (socklen_t)sizeof(c->caller_udp_addr));
                     if (sent > 0) {
-                        hub->metrics.udp_relay_packets_total++;
+                        hub->ops.metrics.udp_relay_packets_total++;
                     } else {
-                        hub->metrics.udp_relay_drops_total++;
+                        hub->ops.metrics.udp_relay_drops_total++;
                     }
                 }
             }
@@ -275,19 +277,19 @@ static void hub_udp_handle_relay(Hub *hub, uint8_t *buf, size_t len,
         }
     }
     if (!hub_udp_handle_huddle_relay(hub, buf, len, from)) {
-        hub->metrics.udp_relay_drops_total++;
+        hub->ops.metrics.udp_relay_drops_total++;
     }
 }
 
 void hub_call_on_udp_readable(Hub *hub) {
-    if (hub->udp_fd < 0) {
+    if (hub->call.udp_fd < 0) {
         return;
     }
     uint8_t buf[CALL_UDP_MAX_DATAGRAM];
     for (uint32_t i = 0; i < HUB_UDP_BATCH_MAX; i++) {
         struct sockaddr_in from = {0};
         socklen_t from_len = (socklen_t)sizeof(from);
-        ssize_t n = plat_recvfrom(hub->udp_fd, buf, sizeof(buf), (struct sockaddr *)&from, &from_len);
+        ssize_t n = plat_recvfrom(hub->call.udp_fd, buf, sizeof(buf), (struct sockaddr *)&from, &from_len);
         if (n < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 return;
@@ -375,7 +377,7 @@ ErrCode hub_handle_call_start(Hub *hub, HubConn *conn, const Packet *p) {
         return ERR_OK;
     }
     call->is_active = true;
-    call->call_id = ++hub->next_call_id;
+    call->call_id = ++hub->call.next_call_id;
     call->channel_id = channel_id;
     call->channel_index = ch;
     call->caller_user_index = conn->user_index;
@@ -401,7 +403,7 @@ ErrCode hub_handle_call_start(Hub *hub, HubConn *conn, const Packet *p) {
     to_caller.data.call_ring.want_video = call->want_video;
     to_caller.data.call_ring.relay_only = call->caller_relay_only;
     memcpy(to_caller.data.call_ring.media_pubkey, call->caller_pubkey, PROTO_KEY_BYTES);
-    to_caller.data.call_ring.relay_udp_port = hub->udp_port;
+    to_caller.data.call_ring.relay_udp_port = hub->call.udp_port;
     memcpy(to_caller.data.call_ring.relay_token, call->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
     hub_send(conn, &to_caller);
 
@@ -437,7 +439,7 @@ ErrCode hub_handle_call_accept(Hub *hub, HubConn *conn, const Packet *p) {
         return ERR_OK;
     }
     for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
-        const HubCall *other = &hub->calls[i];
+        const HubCall *other = &hub->call.calls[i];
         if (other->is_active && other != call &&
             (other->caller_user_index == conn->user_index ||
              other->callee_user_index == conn->user_index)) {
@@ -486,7 +488,7 @@ ErrCode hub_handle_call_accept(Hub *hub, HubConn *conn, const Packet *p) {
         memcpy(ans.data.call_answered.media_pubkey, p->data.call_accept.media_pubkey, PROTO_KEY_BYTES);
         ans.data.call_answered.peer_ip_be = effective_relay ? 0u : callee_ip;
         ans.data.call_answered.peer_udp_port = effective_relay ? 0u : callee_port;
-        ans.data.call_answered.relay_udp_port = hub->udp_port;
+        ans.data.call_answered.relay_udp_port = hub->call.udp_port;
         memcpy(ans.data.call_answered.relay_token, call->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
         hub_send(caller, &ans);
     }
@@ -500,7 +502,7 @@ ErrCode hub_handle_call_accept(Hub *hub, HubConn *conn, const Packet *p) {
     memcpy(confirm.data.call_answered.media_pubkey, call->caller_pubkey, PROTO_KEY_BYTES);
     confirm.data.call_answered.peer_ip_be = effective_relay ? 0u : call->caller_ip_be;
     confirm.data.call_answered.peer_udp_port = effective_relay ? 0u : call->caller_udp_port;
-    confirm.data.call_answered.relay_udp_port = hub->udp_port;
+    confirm.data.call_answered.relay_udp_port = hub->call.udp_port;
     memcpy(confirm.data.call_answered.relay_token, call->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
     hub_send(conn, &confirm);
     return ERR_OK;
@@ -559,9 +561,9 @@ void hub_call_on_conn_close(Hub *hub, const HubConn *conn) {
     if (conn == NULL || conn->is_data) {
         return;
     }
-    if (hub->calls != NULL) {
+    if (hub->call.calls != NULL) {
         for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
-            HubCall *c = &hub->calls[i];
+            HubCall *c = &hub->call.calls[i];
             if (!c->is_active) {
                 continue;
             }
@@ -578,11 +580,11 @@ void hub_call_on_conn_close(Hub *hub, const HubConn *conn) {
 }
 
 void hub_call_check_deadlines(Hub *hub, int64_t now) {
-    if (hub->calls == NULL) {
+    if (hub->call.calls == NULL) {
         return;
     }
     for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
-        HubCall *c = &hub->calls[i];
+        HubCall *c = &hub->call.calls[i];
         if (c->is_active && !c->is_answered && now >= c->ring_deadline_ms) {
             hub_call_notify_ended(hub, c, 0, PROTO_CALL_END_TIMEOUT, 0);
             hub_call_clear(c);
@@ -592,11 +594,11 @@ void hub_call_check_deadlines(Hub *hub, int64_t now) {
 
 int64_t hub_call_next_deadline(const Hub *hub) {
     int64_t earliest = INT64_MAX;
-    if (hub->calls == NULL) {
+    if (hub->call.calls == NULL) {
         return earliest;
     }
     for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
-        const HubCall *c = &hub->calls[i];
+        const HubCall *c = &hub->call.calls[i];
         if (c->is_active && !c->is_answered && c->ring_deadline_ms < earliest) {
             earliest = c->ring_deadline_ms;
         }
@@ -605,10 +607,10 @@ int64_t hub_call_next_deadline(const Hub *hub) {
 }
 
 void hub_call_cleanup_all(Hub *hub) {
-    if (hub->calls != NULL) {
+    if (hub->call.calls != NULL) {
         for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
-            if (hub->calls[i].is_active) {
-                hub_call_clear(&hub->calls[i]);
+            if (hub->call.calls[i].is_active) {
+                hub_call_clear(&hub->call.calls[i]);
             }
         }
     }
@@ -616,37 +618,37 @@ void hub_call_cleanup_all(Hub *hub) {
 }
 
 static HubHuddle *hub_huddle_find_by_id(Hub *hub, uint64_t huddle_id) {
-    if (hub->huddles == NULL || huddle_id == 0) {
+    if (hub->call.huddles == NULL || huddle_id == 0) {
         return NULL;
     }
     for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
-        if (hub->huddles[i].is_active && hub->huddles[i].huddle_id == huddle_id) {
-            return &hub->huddles[i];
+        if (hub->call.huddles[i].is_active && hub->call.huddles[i].huddle_id == huddle_id) {
+            return &hub->call.huddles[i];
         }
     }
     return NULL;
 }
 
 static HubHuddle *hub_huddle_find_by_channel(Hub *hub, uint64_t channel_id) {
-    if (hub->huddles == NULL || channel_id == 0) {
+    if (hub->call.huddles == NULL || channel_id == 0) {
         return NULL;
     }
     for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
-        if (hub->huddles[i].is_active && hub->huddles[i].channel_id == channel_id) {
-            return &hub->huddles[i];
+        if (hub->call.huddles[i].is_active && hub->call.huddles[i].channel_id == channel_id) {
+            return &hub->call.huddles[i];
         }
     }
     return NULL;
 }
 
 static HubHuddle *hub_huddle_alloc(Hub *hub) {
-    if (hub->huddles == NULL) {
+    if (hub->call.huddles == NULL) {
         return NULL;
     }
     for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
-        if (!hub->huddles[i].is_active) {
-            memset(&hub->huddles[i], 0, sizeof(hub->huddles[i]));
-            return &hub->huddles[i];
+        if (!hub->call.huddles[i].is_active) {
+            memset(&hub->call.huddles[i], 0, sizeof(hub->call.huddles[i]));
+            return &hub->call.huddles[i];
         }
     }
     return NULL;
@@ -694,7 +696,7 @@ static void hub_huddle_fill_packet(const Hub *hub, const HubHuddle *h, const Hub
         dst->state_flags = p->state_flags;
         memcpy(dst->media_pubkey, p->media_pubkey, PROTO_KEY_BYTES);
         if (target_conn != NULL && p->conn_serial == target_conn->serial) {
-            out->data.huddle_participants.relay_udp_port = hub->udp_port;
+            out->data.huddle_participants.relay_udp_port = hub->call.udp_port;
             memcpy(out->data.huddle_participants.relay_token, p->relay_token, PROTO_RELAY_TOKEN_BYTES);
         }
     }
@@ -782,7 +784,7 @@ ErrCode hub_handle_huddle_start(Hub *hub, HubConn *conn, const Packet *p) {
             return ERR_OK;
         }
         h->is_active = true;
-        h->huddle_id = ++hub->next_call_id;
+        h->huddle_id = ++hub->call.next_call_id;
         h->channel_id = channel_id;
         h->channel_index = ch;
         h->thread_id = p->data.huddle_start.thread_id;
@@ -899,12 +901,12 @@ ErrCode hub_handle_huddle_key(Hub *hub, HubConn *conn, const Packet *p) {
 }
 
 void hub_boot_huddles(Hub *hub, HubConn *conn) {
-    if (hub->huddles == NULL) {
+    if (hub->call.huddles == NULL) {
         conn->boot_phase = BOOT_DONE;
         return;
     }
     while (conn->boot_i < HUB_MAX_HUDDLES && hub_boot_has_room(conn)) {
-        const HubHuddle *h = &hub->huddles[conn->boot_i];
+        const HubHuddle *h = &hub->call.huddles[conn->boot_i];
         conn->boot_i++;
         if (h->is_active && h->participant_count > 0 &&
             hub_is_member(hub, conn->user_index, h->channel_index)) {
@@ -919,11 +921,11 @@ void hub_boot_huddles(Hub *hub, HubConn *conn) {
 }
 
 static void hub_huddle_on_conn_close(Hub *hub, const HubConn *conn) {
-    if (hub->huddles == NULL || conn == NULL) {
+    if (hub->call.huddles == NULL || conn == NULL) {
         return;
     }
     for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
-        HubHuddle *h = &hub->huddles[i];
+        HubHuddle *h = &hub->call.huddles[i];
         if (!h->is_active) {
             continue;
         }
@@ -935,12 +937,12 @@ static void hub_huddle_on_conn_close(Hub *hub, const HubConn *conn) {
 }
 
 static void hub_huddle_cleanup_all(Hub *hub) {
-    if (hub->huddles == NULL) {
+    if (hub->call.huddles == NULL) {
         return;
     }
     for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
-        if (hub->huddles[i].is_active) {
-            hub_huddle_clear(&hub->huddles[i]);
+        if (hub->call.huddles[i].is_active) {
+            hub_huddle_clear(&hub->call.huddles[i]);
         }
     }
 }

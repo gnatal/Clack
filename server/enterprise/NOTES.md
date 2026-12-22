@@ -2,6 +2,32 @@
 
 Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin exports.
 
+## `admin_api.h`
+- `ErrCode hub_load_admin_state(Hub *hub);` — --- Roles and administration (hub_rbac.c, Part 21) --- Startup: roles, bans, quotas, posting policies, managers, retention rules, barriers and the emoji policy; makes sure the workspace has an owner.
+- `ProtoRole hub_user_effective_role(const HubUser *user);` — The role the hub acts on (guest kinds map to the guest roles).
+- `bool hub_may_manage_channel(const Hub *hub, int32_t user_index, int32_t channel_index, bool i...` — Rename / visibility / archive (and delete when is_delete) rights over a named channel: its creator, a manager (not delete) or a workspace admin.
+- `void hub_note_new_account(Hub *hub, int32_t user_index);` — A new local account: the first one on a hub without an owner becomes it.
+- `void hub_audit(Hub *hub, uint64_t actor_id, AuditAction action, AuditTarget target_kind, uint...` — Appends to the audit log; a failure is logged, never fatal.
+- `void hub_fill_policy(Hub *hub, Packet *workspace_info);` — The signed compliance policy for WORKSPACE_INFO (hub_rbac.c).
+- `ErrCode hub_export_run(Hub *hub, uint64_t user_id, char *out_name, size_t name_cap, uint64_t...` — --- Export (hub_export.c, Part 21) --- Writes a Slack-compatible ZIP of the workspace (user_id 0) or of one person's data into the export directory; *out_name is the file name.
+- `ErrCode hub_sso_init(Hub *hub);` — --- Single sign-on (hub_sso.c, Part 21) ---
+- `ErrCode hub_sso_start(Hub *hub, HubConn *conn, const Packet *packet);` — AUTH with method SSO: verifies the ID token and signs the account in.
+- `ErrCode hub_provision_external_account(Hub *hub, StrSlice name, StrSlice subject, AuditAction...` — A password-less account bound to an identity-provider subject (OIDC "sub" or a SCIM externalId), joined to #general and audited as `action`.
+- `bool hub_scim_is_request(const HubAdminConn *c);` — Part 21 (hub_scim.c): SCIM 2.0 on the admin listener.
+
+## `admin_state.h`
+- `#define HUB_ADMIN_PAGE             100u` — Rows per admin listing page.
+- `#define HUB_SSO_REPLAY_SLOTS       256u` — Recently used ID token nonces.
+- `typedef struct {` — What the hub announces about a user (PACKET_PROFILE). Validated text only.
+- `typedef struct {` — Part 15: a named set of users (@group mentions). Only its creator edits it.
+- `typedef struct {` — Part 15: one pairing in flight between two connections of one account.
+- `typedef struct {` — Part 16 / Part 20: the state of one federation peer's link.
+- `typedef struct HubSso HubSso;` — Part 21: single sign-on state (hub_sso.c).
+- `int64_t scim_denied_audit_ms;` — Wall clock of the last audited bad SCIM token.
+- `int64_t policy_issued_at_ms;` — When the signed compliance policy was made.
+- `HubSso *sso;` — NULL when SSO is off (hub_sso.c).
+- `typedef struct {` — What a spent invite grants: nothing special (kind NONE: #general), or guest access to these channels.
+
 ## `audit_log.c`
 - `static const char META_AUDIT_HEAD[] = "audit_head";` — u64 BE id || 32-byte hash.
 - `static StrSlice audit_clean_detail(StrSlice detail) {` — Detail text is operator-facing: valid UTF-8, one line, bounded.
@@ -26,6 +52,31 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `void audit_compute_hash(const uint8_t prev_hash[SDB_AUDIT_HASH_BYTES], const SdbAuditRow *row,` — The chain hash of `row` given its predecessor's hash (row->prev_hash is ignored).
 - `ErrCode audit_verify(ServerDb *db, AuditVerifyReport *out_report);` — Walks the whole chain. ERR_INTEGRITY (with first_bad_id) when any entry or the anchor does not match.
 - `ErrCode audit_write_jsonl(ServerDb *db, FILE *out, uint64_t after_id, uint64_t *out_count);` — One JSON object per line, oldest first, after after_id.
+
+## `fed_api.h`
+- `void hub_fed_init(Hub *hub);` — --- Federation (hub_fed.c, Part 16) ---
+- `ErrCode hub_fed_prepare(Hub *hub);` — Validates the peers; creates/marks the shared channels.
+- `size_t hub_fed_poll_fds(const Hub *hub, PlatPollFd *fds);` — Pending outbound connects: appended to fds like the admin listener.
+- `void hub_fed_tick(Hub *hub, int64_t now_ms);` — Starts connects that are due; the soonest redial time (INT64_MAX: none).
+- `ErrCode hub_fed_on_packet(Hub *hub, HubConn *conn, const Packet *packet);` — PACKET_FED on any connection (only links ever accept it).
+- `ErrCode hub_fed_on_secured(Hub *hub, HubConn *conn, const LinkPeer *peer);` — The dialing side checks the peer hub's identity once the link is secure.
+- `void hub_fed_on_member(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member);` — Hooks from the handlers: a local member joined / left a shared channel, posted to it, or sent a Sender Key to a remote member.
+- `ErrCode hub_append_remote_user(Hub *hub, uint64_t id, StrSlice name, uint64_t global_id, int3...` — Remote users load from disk with this (name "user@label").
+
+## `fed_state.h`
+- `HubConn *conn;` — The live link, or NULL. Borrowed from Hub.conns.
+- `int dial_fd;` — A connect in progress (-1 = none).
+- `int64_t next_dial_ms;` — Monotonic.
+- `uint64_t tx_seq;` — Last envelope seq sent (starts at boot wall time * 1000).
+- `uint64_t rx_seq;` — Last envelope seq accepted.
+- `bool has_hello_in;` — Their HELLO arrived on conn.
+- `bool has_hello_out;` — Ours was sent on conn.
+- `int32_t channel_index;` — Primary shared channel here (-1 until prepared).
+- `uint64_t crypto_id;` — Primary channel crypto_id.
+- `int32_t channel_indexes[HUB_MAX_FED_CHANNELS];` — Part 20: multi-channel table (includes primary at index 0).
+- `HubFedRelayEntry relay_map[HUB_FED_RELAY_MAP_CAP];` — Part 20: remote <-> local message id map for threads, edits, deletes, reactions.
+- `TlsContext *tls_client_ctx;` — Non-NULL when peer->use_tls is true.
+- `HubFedLink fed[HUB_MAX_FED_PEERS];` — Part 16: one link per federation peer (config.fed_peers).
 
 ## `hub_admin_ops.c`
 - **File overview:** Part 21 (protocol v19): the Admin Console operations that are not about users or roles. Authorization already happened (hub_rbac.c); each handler still validates its own arguments like any wire input, replies with ADMIN_RESULT (or rows + ADMIN_LIST_DONE) and writes the audit log.
@@ -189,6 +240,21 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `err = sdb_insert_user(hub->db, name, unusable, NULL, now, &id);` — No password: SSO only.
 - `hub_accept_with_password(hub, conn, index);` — Multi-factor is the provider's job.
 - `return err;` — A refusal is sent by hub_handle_auth.
+
+## `moderation_api.h`
+- `ErrCode hub_handle_report_message(Hub *hub, HubConn *conn, const Packet *packet);` — --- Moderation, bans, posting, barriers, retention (hub_moderation.c, Part 21) ---
+- `ErrCode hub_ban_user(Hub *hub, int32_t user_index, uint64_t by_user_id);` — Signs the account out everywhere, removes it from its channels (members then rotate Sender Keys) and refuses its sign-ins until reactivated.
+- `ErrCode hub_moderate_remove_message(Hub *hub, int32_t channel_index, uint64_t message_id, uin...` — Removes a message for everyone (moderation) and tells the members.
+- `bool hub_refuse_if_cannot_post(Hub *hub, HubConn *conn, int32_t channel_index, bool is_thread...` — True (and POSTING_RESTRICTED or INFO_BARRIER sent) when the user may not post.
+- `bool hub_barrier_blocks_channel(const Hub *hub, int32_t channel_index, int32_t user_index);` — A barrier between `user_index` and any member of the channel.
+- `ErrCode hub_run_retention(Hub *hub, RetentionReport *out_report);` — Runs retention + blob GC now (skipped under legal hold).
+- `void hub_retention_tick(Hub *hub, int64_t now_wall_ms);` — Maintenance tick: an automatic run every HUB_RETENTION_INTERVAL_MS.
+- `void hub_send_moderation(Hub *hub, int32_t user_index, const Packet *p);` — Sends MODERATION to one user's connections.
+
+## `moderation_state.h`
+- `uint32_t retention_default_days;` — 0 = keep forever.
+- `RetentionRule *retention_rules;` — Per-channel overrides, HUB_MAX_CHANNELS capacity.
+- `uint64_t barriers[HUB_MAX_BARRIERS][2];` — User group id pairs, lower first.
 
 ## `rbac.c`
 - `return false;` — Members and guests: no admin operation at all.

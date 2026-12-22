@@ -3,7 +3,10 @@
 
 #include "core/log.h"
 #include "crypto/crypto.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "features/auth/auth_api.h"
+#include "features/account/account_api.h"
+#include "enterprise/admin_api.h"
 
 _Static_assert(PROTO_TOKEN_BYTES == AUTH_TOKEN_BYTES, "token size mismatch");
 _Static_assert(PROTO_LEGACY_TOKEN_BYTES == CRYPTO_TOKEN_BYTES, "legacy token size mismatch");
@@ -153,7 +156,7 @@ void hub_accept_with_password(Hub *hub, HubConn *conn, int32_t index) {
 
 void hub_refuse(Hub *hub, HubConn *conn, ErrCode err) {
     LOG_INFO("auth refused: %s", err_str(err));
-    hub->metrics.auth_refusals_total++;
+    hub->ops.metrics.auth_refusals_total++;
     if (err == ERR_INVALID_INVITE || err == ERR_REGISTRATION_CLOSED) {
         hub_send_workspace_info(hub, conn);
     }
@@ -350,7 +353,7 @@ static ErrCode hub_start_register(Hub *hub, HubConn *conn, const Packet *p) {
     if (hub->user_count >= HUB_MAX_USERS) {
         return ERR_LIMIT_REACHED;
     }
-    if (!rate_bucket_take(&hub->register_bucket, &hub->config.live.register_rate, link_now_ms())) {
+    if (!rate_bucket_take(&hub->auth.register_bucket, &hub->config.live.register_rate, link_now_ms())) {
         return ERR_RATE_LIMITED;
     }
     ErrCode err = hub_check_registration(hub, p->data.auth.name, p->data.auth.has_invite, p->data.auth.invite_code);
@@ -445,7 +448,7 @@ static ErrCode hub_insert_account_row(Hub *hub, const HubJob *job, StrSlice name
         return err;
     }
     if (job->has_invite) {
-        hub->metrics.invites_redeemed_total++;
+        hub->ops.metrics.invites_redeemed_total++;
     }
     return ERR_OK;
 }
@@ -467,7 +470,7 @@ static ErrCode hub_create_account(Hub *hub, const HubJob *job, int32_t *out_inde
     if (err != ERR_OK) {
         return err;
     }
-    hub->metrics.registrations_total++;
+    hub->ops.metrics.registrations_total++;
     hub->users[*out_index].has_password = true;
     hub->users[*out_index].profile.revision = 1;
     hub->users[*out_index].global_id = hub_global_user_id(hub->identity.public_key, id);

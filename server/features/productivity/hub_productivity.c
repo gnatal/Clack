@@ -1,7 +1,11 @@
 #include <string.h>
 
 #include "core/log.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "features/docs/docs_api.h"
+#include "features/channels/channels_api.h"
+#include "features/productivity/productivity_api.h"
+#include "enterprise/moderation_api.h"
 
 static const RateLimit HUB_READ_CURSOR_RATE = {
     .burst = HUB_READ_CURSOR_BURST,
@@ -280,9 +284,9 @@ static Packet hub_scheduled_packet(uint64_t scheduled_id, uint64_t channel_id, i
 void hub_scheduled_refresh_next(Hub *hub) {
     int64_t next_due = 0;
     if (sdb_next_scheduled_due_ms(hub->db, &next_due) == ERR_OK) {
-        hub->next_scheduled_wall_ms = next_due;
+        hub->productivity.next_scheduled_wall_ms = next_due;
     } else {
-        hub->next_scheduled_wall_ms = 0;
+        hub->productivity.next_scheduled_wall_ms = 0;
     }
 }
 
@@ -384,8 +388,8 @@ ErrCode hub_handle_scheduled_create(Hub *hub, HubConn *conn, const Packet *p) {
     if (err != ERR_OK) {
         return err;
     }
-    if (hub->next_scheduled_wall_ms == 0 || deliver_at < hub->next_scheduled_wall_ms) {
-        hub->next_scheduled_wall_ms = deliver_at;
+    if (hub->productivity.next_scheduled_wall_ms == 0 || deliver_at < hub->productivity.next_scheduled_wall_ms) {
+        hub->productivity.next_scheduled_wall_ms = deliver_at;
     }
     Packet item = hub_scheduled_packet(scheduled_id, channel_id, deliver_at, now_wall, PROTO_SCHED_PENDING);
     hub_send_to_user(hub, conn->user_index, &item);
@@ -515,11 +519,11 @@ static void hub_scheduled_deliver_one(Hub *hub, const SdbScheduledMeta *row, int
 }
 
 void hub_scheduled_tick(Hub *hub) {
-    if (hub->next_scheduled_wall_ms == 0) {
+    if (hub->productivity.next_scheduled_wall_ms == 0) {
         return;
     }
     int64_t now_wall = hub_wall_clock_ms();
-    if (now_wall < hub->next_scheduled_wall_ms) {
+    if (now_wall < hub->productivity.next_scheduled_wall_ms) {
         return;
     }
     for (uint32_t i = 0; i < HUB_SCHEDULED_TICK_BATCH; i++) {

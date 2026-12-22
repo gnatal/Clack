@@ -5,7 +5,11 @@
 
 #include "core/log.h"
 #include "crypto/crypto.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "features/channels/channels_api.h"
+#include "features/productivity/productivity_api.h"
+#include "features/auth/auth_api.h"
+#include "enterprise/fed_api.h"
 #include "platform/plat_net.h"
 #include "net/fed.h"
 #include "net/tls.h"
@@ -19,21 +23,21 @@ static const char FED_CHANNEL_DOMAIN[] = "clack-fed-channel-v1";
 void hub_fed_init(Hub *hub) {
     uint64_t start = (uint64_t)hub_wall_clock_ms() * 1000u;
     for (uint32_t i = 0; i < HUB_MAX_FED_PEERS; i++) {
-        hub->fed[i] = (HubFedLink){.dial_fd = -1, .channel_index = -1, .tx_seq = start};
+        hub->fed.links[i] = (HubFedLink){.dial_fd = -1, .channel_index = -1, .tx_seq = start};
     }
 }
 
 void hub_fed_shutdown(Hub *hub) {
     for (uint32_t i = 0; i < HUB_MAX_FED_PEERS; i++) {
-        plat_socket_close(hub->fed[i].dial_fd);
-        hub->fed[i].dial_fd = -1;
-        hub->fed[i].conn = NULL;
-        tls_context_destroy(&hub->fed[i].tls_client_ctx);
+        plat_socket_close(hub->fed.links[i].dial_fd);
+        hub->fed.links[i].dial_fd = -1;
+        hub->fed.links[i].conn = NULL;
+        tls_context_destroy(&hub->fed.links[i].tls_client_ctx);
     }
 }
 
 static int32_t hub_fed_find_channel(const Hub *hub, uint32_t peer_index, uint64_t crypto_id) {
-    const HubFedLink *link = &hub->fed[peer_index];
+    const HubFedLink *link = &hub->fed.links[peer_index];
     for (uint32_t i = 0; i < link->channel_count; i++) {
         if (link->crypto_ids[i] == crypto_id) {
             return link->channel_indexes[i];
@@ -73,8 +77,8 @@ static uint64_t hub_fed_relay_to_remote(const HubFedLink *link, uint64_t crypto_
 }
 
 bool hub_fed_is_linked(const Hub *hub, uint32_t index) {
-    return hub != NULL && index < hub->config.fed_peer_count && hub->fed[index].conn != NULL &&
-           hub->fed[index].has_hello_in && hub->fed[index].has_hello_out;
+    return hub != NULL && index < hub->config.fed_peer_count && hub->fed.links[index].conn != NULL &&
+           hub->fed.links[index].has_hello_in && hub->fed.links[index].has_hello_out;
 }
 
 static uint64_t hub_fed_crypto_id(const uint8_t a[32], const uint8_t b[32], StrSlice name) {
@@ -99,7 +103,7 @@ static uint64_t hub_fed_crypto_id(const uint8_t a[32], const uint8_t b[32], StrS
 
 static ErrCode hub_fed_prepare_one_channel(Hub *hub, uint32_t peer_index, StrSlice name, bool is_primary) {
     const HubFedPeer *peer = &hub->config.fed_peers[peer_index];
-    HubFedLink *link = &hub->fed[peer_index];
+    HubFedLink *link = &hub->fed.links[peer_index];
     if (link->channel_count >= HUB_MAX_FED_CHANNELS) {
         return ERR_LIMIT_REACHED;
     }
@@ -145,7 +149,7 @@ static ErrCode hub_fed_prepare_channel(Hub *hub, uint32_t peer_index) {
     }
     if (peer->use_tls) {
         const char *ca = (peer->tls_ca_file[0] != '\0') ? peer->tls_ca_file : NULL;
-        err = tls_client_context_create(ca, &hub->fed[peer_index].tls_client_ctx);
+        err = tls_client_context_create(ca, &hub->fed.links[peer_index].tls_client_ctx);
         if (err != ERR_OK) {
             return err;
         }
@@ -248,7 +252,7 @@ static bool hub_fed_global_id_is_taken(const Hub *hub, uint64_t global_id) {
 }
 
 static void hub_fed_send(Hub *hub, uint32_t peer_index, FedEnvelope *env) {
-    HubFedLink *link = &hub->fed[peer_index];
+    HubFedLink *link = &hub->fed.links[peer_index];
     if (link->conn == NULL || link->conn->should_close) {
         return;
     }
@@ -276,7 +280,7 @@ static void hub_fed_send_hello(Hub *hub, uint32_t peer_index) {
     env.body.hello.label = str_from_cstr(hub->config.fed_label);
     env.body.hello.channel_name = str_from_cstr(hub->config.fed_peers[peer_index].channel);
     hub_fed_send(hub, peer_index, &env);
-    hub->fed[peer_index].has_hello_out = true;
+    hub->fed.links[peer_index].has_hello_out = true;
 }
 
 static void hub_fed_send_user(Hub *hub, uint32_t peer_index, int32_t user_index) {
@@ -302,7 +306,7 @@ static void hub_fed_send_member_ch(Hub *hub, uint32_t peer_index, uint64_t crypt
 
 static void hub_fed_on_link_up(Hub *hub, uint32_t peer_index) {
     const HubFedPeer *peer = &hub->config.fed_peers[peer_index];
-    HubFedLink *link = &hub->fed[peer_index];
+    HubFedLink *link = &hub->fed.links[peer_index];
     LOG_INFO("federation link to '%s' is up (%u channel(s))", peer->label, link->channel_count);
     for (uint32_t ci = 0; ci < link->channel_count; ci++) {
         int32_t ch = link->channel_indexes[ci];
@@ -363,7 +367,7 @@ void hub_fed_on_thread_reply(Hub *hub, int32_t channel_index, int32_t author_ind
     env.body.thread_reply.crypto_id = crypto_id;
     env.body.thread_reply.sender_global_id = hub->users[author_index].global_id;
     env.body.thread_reply.relay_id = message_id;
-    env.body.thread_reply.parent_relay_id = hub_fed_relay_to_remote(&hub->fed[peer], crypto_id, parent_id);
+    env.body.thread_reply.parent_relay_id = hub_fed_relay_to_remote(&hub->fed.links[peer], crypto_id, parent_id);
     env.body.thread_reply.ciphertext = ciphertext;
     hub_fed_send(hub, peer, &env);
 }
@@ -378,7 +382,7 @@ void hub_fed_on_edit(Hub *hub, int32_t channel_index, int32_t author_index, uint
     env.type = FED_EDIT;
     env.body.edit.crypto_id = crypto_id;
     env.body.edit.sender_global_id = hub->users[author_index].global_id;
-    env.body.edit.target_relay_id = hub_fed_relay_to_remote(&hub->fed[peer], crypto_id, target_id);
+    env.body.edit.target_relay_id = hub_fed_relay_to_remote(&hub->fed.links[peer], crypto_id, target_id);
     env.body.edit.ciphertext = ciphertext;
     hub_fed_send(hub, peer, &env);
 }
@@ -393,7 +397,7 @@ void hub_fed_on_delete(Hub *hub, int32_t channel_index, int32_t author_index, ui
     env.type = FED_DELETE;
     env.body.del.crypto_id = crypto_id;
     env.body.del.sender_global_id = hub->users[author_index].global_id;
-    env.body.del.target_relay_id = hub_fed_relay_to_remote(&hub->fed[peer], crypto_id, target_id);
+    env.body.del.target_relay_id = hub_fed_relay_to_remote(&hub->fed.links[peer], crypto_id, target_id);
     hub_fed_send(hub, peer, &env);
 }
 
@@ -408,7 +412,7 @@ void hub_fed_on_reaction(Hub *hub, int32_t channel_index, int32_t user_index, ui
     env.type = FED_REACTION;
     env.body.reaction.crypto_id = crypto_id;
     env.body.reaction.sender_global_id = hub->users[user_index].global_id;
-    env.body.reaction.target_relay_id = hub_fed_relay_to_remote(&hub->fed[peer], crypto_id, target_id);
+    env.body.reaction.target_relay_id = hub_fed_relay_to_remote(&hub->fed.links[peer], crypto_id, target_id);
     env.body.reaction.is_add = is_add;
     env.body.reaction.emoji = emoji;
     hub_fed_send(hub, peer, &env);
@@ -596,7 +600,7 @@ static ErrCode hub_fed_store_e2ee(Hub *hub, uint32_t peer_index, int32_t ch, int
     hub->next_message_id = message_id;
     hub->users[author].stored_bytes += record_bytes;
     if (remote_relay_id != 0) {
-        hub_fed_relay_put(&hub->fed[peer_index], hub->channels[ch].crypto_id, remote_relay_id, message_id);
+        hub_fed_relay_put(&hub->fed.links[peer_index], hub->channels[ch].crypto_id, remote_relay_id, message_id);
     }
     ProtoFrameHeader hdr = {.opcode = (uint8_t)PACKET_E2EE_MESSAGE, .flags = (uint8_t)PROTO_FLAG_E2EE,
                             .channel_id = channel_id, .message_id = message_id};
@@ -628,7 +632,7 @@ static ErrCode hub_fed_on_thread_reply_env(Hub *hub, uint32_t peer_index, const 
         !rate_bucket_take(&hub->users[author].bucket, &hub->config.live.user_rate, link_now_ms())) {
         return ERR_OK;
     }
-    uint64_t parent_local = hub_fed_relay_to_local(&hub->fed[peer_index], env->body.thread_reply.crypto_id,
+    uint64_t parent_local = hub_fed_relay_to_local(&hub->fed.links[peer_index], env->body.thread_reply.crypto_id,
                                                    env->body.thread_reply.parent_relay_id);
     return hub_fed_store_e2ee(hub, peer_index, ch, author, PROTO_MSG_POST, parent_local, 0,
                               env->body.thread_reply.relay_id, env->body.thread_reply.ciphertext);
@@ -643,7 +647,7 @@ static ErrCode hub_fed_on_edit_env(Hub *hub, uint32_t peer_index, const FedEnvel
     if (hub->channels[ch].is_archived) {
         return ERR_OK;
     }
-    uint64_t target_local = hub_fed_relay_to_local(&hub->fed[peer_index], env->body.edit.crypto_id,
+    uint64_t target_local = hub_fed_relay_to_local(&hub->fed.links[peer_index], env->body.edit.crypto_id,
                                                    env->body.edit.target_relay_id);
     return hub_fed_store_e2ee(hub, peer_index, ch, author, PROTO_MSG_EDIT, 0, target_local, 0,
                               env->body.edit.ciphertext);
@@ -658,7 +662,7 @@ static ErrCode hub_fed_on_delete_env(Hub *hub, uint32_t peer_index, const FedEnv
     if (hub->channels[ch].is_archived) {
         return ERR_OK;
     }
-    uint64_t target_local = hub_fed_relay_to_local(&hub->fed[peer_index], env->body.del.crypto_id,
+    uint64_t target_local = hub_fed_relay_to_local(&hub->fed.links[peer_index], env->body.del.crypto_id,
                                                    env->body.del.target_relay_id);
     static const uint8_t tomb[1] = {0};
     return hub_fed_store_e2ee(hub, peer_index, ch, author, PROTO_MSG_DELETE, 0, target_local, 0,
@@ -672,15 +676,15 @@ static ErrCode hub_fed_on_reaction_env(Hub *hub, uint32_t peer_index, const FedE
         return ERR_MALFORMED_PACKET;
     }
     uint64_t channel_id = hub->channels[ch].id;
-    uint64_t target_local = hub_fed_relay_to_local(&hub->fed[peer_index], env->body.reaction.crypto_id,
+    uint64_t target_local = hub_fed_relay_to_local(&hub->fed.links[peer_index], env->body.reaction.crypto_id,
                                                    env->body.reaction.target_relay_id);
-    uint64_t seq = hub->last_reaction_seq + 1u;
+    uint64_t seq = hub->emoji.last_reaction_seq + 1u;
     ErrCode err = sdb_set_reaction(hub->db, target_local, hub->users[user].id, env->body.reaction.emoji, channel_id,
                                    env->body.reaction.is_add, seq);
     if (err != ERR_OK) {
         return err;
     }
-    hub->last_reaction_seq = seq;
+    hub->emoji.last_reaction_seq = seq;
     Packet out = {0};
     out.type = PACKET_REACTION;
     out.data.reaction.channel_id = channel_id;
@@ -812,7 +816,7 @@ static ErrCode hub_fed_on_hello(Hub *hub, HubConn *conn, uint32_t peer_index, co
         LOG_WARN("federation: '%s' names another label or channel; refusing the link", peer->label);
         return ERR_FORBIDDEN;
     }
-    HubFedLink *link = &hub->fed[peer_index];
+    HubFedLink *link = &hub->fed.links[peer_index];
     if (link->conn != NULL && link->conn != conn) {
         bool keep_existing = link->has_hello_out && !link->has_hello_in &&
                              memcmp(hub->identity.public_key, peer->identity, FED_HUB_KEY_BYTES) < 0;
@@ -838,7 +842,7 @@ static ErrCode hub_fed_dispatch(Hub *hub, HubConn *conn, uint32_t peer_index, co
     if (env->type == FED_HELLO) {
         return hub_fed_on_hello(hub, conn, peer_index, env);
     }
-    if (!conn->is_fed || !hub->fed[peer_index].has_hello_in) {
+    if (!conn->is_fed || !hub->fed.links[peer_index].has_hello_in) {
         return ERR_MALFORMED_PACKET;
     }
     switch (env->type) {
@@ -868,13 +872,13 @@ ErrCode hub_fed_on_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     }
     FedEnvelope env;
     ErrCode err = fed_envelope_open(packet->data.fed.envelope, hub->config.fed_peers[peer_index].identity,
-                                    hub->identity.public_key, hub->fed[peer_index].rx_seq, hub_wall_clock_ms(), &env);
+                                    hub->identity.public_key, hub->fed.links[peer_index].rx_seq, hub_wall_clock_ms(), &env);
     if (err != ERR_OK) {
         LOG_WARN("federation: refused an envelope from '%s': %s", hub->config.fed_peers[peer_index].label,
                  err_str(err));
         return err;
     }
-    hub->fed[peer_index].rx_seq = env.seq;
+    hub->fed.links[peer_index].rx_seq = env.seq;
     return hub_fed_dispatch(hub, conn, peer_index, &env);
 }
 
@@ -889,7 +893,7 @@ ErrCode hub_fed_on_secured(Hub *hub, HubConn *conn, const LinkPeer *peer) {
 }
 
 void hub_fed_on_conn_close(Hub *hub, const HubConn *conn) {
-    HubFedLink *link = &hub->fed[conn->fed_peer];
+    HubFedLink *link = &hub->fed.links[conn->fed_peer];
     if (link->conn == conn) {
         link->conn = NULL;
         link->has_hello_in = false;
@@ -923,14 +927,14 @@ static int hub_fed_dial(const HubFedPeer *peer) {
 }
 
 static bool hub_fed_wants_dial(const Hub *hub, uint32_t i) {
-    return hub->config.fed_peers[i].host[0] != '\0' && hub->fed[i].conn == NULL && hub->fed[i].dial_fd < 0;
+    return hub->config.fed_peers[i].host[0] != '\0' && hub->fed.links[i].conn == NULL && hub->fed.links[i].dial_fd < 0;
 }
 
 void hub_fed_tick(Hub *hub, int64_t now_ms) {
     for (uint32_t i = 0; i < hub->config.fed_peer_count; i++) {
-        if (hub_fed_wants_dial(hub, i) && now_ms >= hub->fed[i].next_dial_ms) {
-            hub->fed[i].next_dial_ms = now_ms + HUB_FED_REDIAL_MS;
-            hub->fed[i].dial_fd = hub_fed_dial(&hub->config.fed_peers[i]);
+        if (hub_fed_wants_dial(hub, i) && now_ms >= hub->fed.links[i].next_dial_ms) {
+            hub->fed.links[i].next_dial_ms = now_ms + HUB_FED_REDIAL_MS;
+            hub->fed.links[i].dial_fd = hub_fed_dial(&hub->config.fed_peers[i]);
         }
     }
 }
@@ -938,8 +942,8 @@ void hub_fed_tick(Hub *hub, int64_t now_ms) {
 int64_t hub_fed_next_deadline(const Hub *hub) {
     int64_t due = INT64_MAX;
     for (uint32_t i = 0; i < hub->config.fed_peer_count; i++) {
-        if (hub_fed_wants_dial(hub, i) && hub->fed[i].next_dial_ms < due) {
-            due = hub->fed[i].next_dial_ms;
+        if (hub_fed_wants_dial(hub, i) && hub->fed.links[i].next_dial_ms < due) {
+            due = hub->fed.links[i].next_dial_ms;
         }
     }
     return due;
@@ -948,8 +952,8 @@ int64_t hub_fed_next_deadline(const Hub *hub) {
 size_t hub_fed_poll_fds(const Hub *hub, PlatPollFd *fds) {
     size_t count = 0;
     for (uint32_t i = 0; i < hub->config.fed_peer_count; i++) {
-        if (hub->fed[i].dial_fd >= 0) {
-            fds[count++] = plat_pollfd(hub->fed[i].dial_fd, POLLOUT);
+        if (hub->fed.links[i].dial_fd >= 0) {
+            fds[count++] = plat_pollfd(hub->fed.links[i].dial_fd, POLLOUT);
         }
     }
     return count;
@@ -976,9 +980,9 @@ static void hub_fed_open_link(Hub *hub, uint32_t peer_index, int fd) {
         free(conn);
         return;
     }
-    if (hub->fed[peer_index].tls_client_ctx != NULL) {
+    if (hub->fed.links[peer_index].tls_client_ctx != NULL) {
         TlsConn *tls = NULL;
-        ErrCode err = tls_conn_create(hub->fed[peer_index].tls_client_ctx, fd, false,
+        ErrCode err = tls_conn_create(hub->fed.links[peer_index].tls_client_ctx, fd, false,
                                       hub->config.fed_peers[peer_index].host, &tls);
         if (err == ERR_OK) {
             err = link_attach_tls(conn->link, &tls);
@@ -990,15 +994,15 @@ static void hub_fed_open_link(Hub *hub, uint32_t peer_index, int fd) {
             return;
         }
     }
-    hub->fed[peer_index].conn = conn;
-    hub->fed[peer_index].has_hello_in = false;
-    hub->fed[peer_index].has_hello_out = false;
+    hub->fed.links[peer_index].conn = conn;
+    hub->fed.links[peer_index].has_hello_in = false;
+    hub->fed.links[peer_index].has_hello_out = false;
     hub->conns[hub->conn_count++] = conn;
 }
 
 static void hub_fed_finish_dial(Hub *hub, uint32_t peer_index) {
-    int fd = hub->fed[peer_index].dial_fd;
-    hub->fed[peer_index].dial_fd = -1;
+    int fd = hub->fed.links[peer_index].dial_fd;
+    hub->fed.links[peer_index].dial_fd = -1;
     int so_error = 0;
     if (!plat_getsockopt_int(fd, SOL_SOCKET, SO_ERROR, &so_error) || so_error != 0) {
         plat_socket_close(fd);
@@ -1013,7 +1017,7 @@ void hub_fed_on_poll(Hub *hub, const PlatPollFd *fds, size_t count) {
             continue;
         }
         for (uint32_t i = 0; i < hub->config.fed_peer_count; i++) {
-            if (plat_pollfd_is(&fds[k], hub->fed[i].dial_fd)) {
+            if (plat_pollfd_is(&fds[k], hub->fed.links[i].dial_fd)) {
                 hub_fed_finish_dial(hub, i);
             }
         }

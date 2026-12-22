@@ -18,3 +18,16 @@ Pins, scheduled messages, bookmarks and sidebar sync.
 - `static Packet hub_scheduled_packet(uint64_t scheduled_id, uint64_t channel_id, int64_t delive...` — Part 14B: Scheduled E2EE messages & encrypted personal bookmark sync
 - `if (user_idx < 0 || ch_idx < 0 || !hub_is_member(hub, user_idx, ch_idx)) {` — Security invariant: re-verify membership at delivery time. If the sender left or was kicked before deliver_at_ms, silently drop the message.
 - `if (!hub_user_may_post(hub, user_idx, ch_idx, row->parent_id != 0)) {` — Part 21: the channel may have become announcement-only (or the author banned) since the message was scheduled.
+
+## `productivity_api.h`
+- `ErrCode hub_handle_pin_set(Hub *hub, HubConn *conn, const Packet *packet);` — --- Pins, typing, read cursors, scheduled messages & bookmarks (hub_productivity.c, Part 14) ---
+- `void hub_boot_pins(Hub *hub, HubConn *conn);` — Bootstrap phases BOOT_PINS, BOOT_READ_CURSORS, and BOOT_BOOKMARKS.
+- `void hub_scheduled_refresh_next(Hub *hub);` — Scheduled delivery timer tick & startup refresh.
+- `void hub_productivity_init_conn(HubConn *conn, int64_t now_ms);` — Starts a connection's read-cursor bucket full.
+
+## `productivity_state.h`
+- `#define HUB_MAX_PINS_PER_CHANNEL   100u` — Messaging productivity (Part 14A). Pins per channel are capped so the bootstrap and the client's pin panel stay bounded. Typing indicators are ephemeral: at most one per connection per interval, extra ones are dropped silently (never an error, never stored). Read cursors get their own small per-connection bucket (clients coalesce them to about one a second).
+- `#define HUB_BOOT_ROW_BATCH         32u` — Rows fetched per database call while bootstrapping pins / read cursors.
+- `#define HUB_MAX_SCHEDULED_PER_USER 64u` — Messaging productivity (Part 14B): scheduled E2EE messages & personal sync.
+- `int64_t next_scheduled_wall_ms;` — Messaging productivity (Part 14B).
+- `int64_t next_scheduled_wall_ms;` — 0 when no scheduled messages are pending.

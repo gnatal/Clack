@@ -2,6 +2,19 @@
 
 Channels, membership, DMs and sender keys.
 
+## `channels_api.h`
+- `ErrCode hub_handle_leave_channel(Hub *hub, HubConn *conn, const Packet *packet);` — --- Membership removal & Sender Keys (hub_group.c, Part 10) ---
+- `void hub_boot_sender_keys(Hub *hub, HubConn *conn);` — Bootstrap phase BOOT_SENDER_KEYS.
+- `Packet hub_channel_packet(const Hub *hub, const HubChannel *channel);` — --- Channels (hub_channels.c, Part 16) --- The CHANNEL packet announcing a channel (the topic and description borrow the channel's storage).
+- `void hub_announce_channel(Hub *hub, int32_t channel_index);` — Sends CHANNEL to every member's connections (after a change).
+- `void hub_introduce_channel(Hub *hub, int32_t channel_index, int32_t user_index);` — Gives a user (all their connections) the channel and its member list.
+- `ErrCode hub_join_member(Hub *hub, int32_t channel_index, int32_t user_index);` — Adds and persists a member, introduces the channel to them and tells the other members (and reveals people to guests on either side).
+- `void hub_pump_directory(Hub *hub, HubConn *conn);` — Streams the public directory while the transmit buffer has room.
+- `bool hub_refuse_if_archived(Hub *hub, HubConn *conn, int32_t channel_index);` — True (and an ARCHIVED error sent) when the channel is read-only.
+- `ErrCode hub_note_departure(Hub *hub, int32_t channel_index);` — A member left or was removed: bump and persist the member epoch, then re-announce the channel to the remaining members.
+- `ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_index, uint64_t by_us...` — hub_group.c: removes a member (any kind), tells everyone, bumps the epoch.
+- `ErrCode hub_channel_set_archived(Hub *hub, int32_t channel_index, bool is_archived);` — --- Channels, Part 21 additions (hub_channels.c) ---
+
 ## `hub_channels.c`
 - **File overview:** Part 16 (protocol v15): public/private channels, the channel browser, topics and descriptions, rename / archive / delete, and group DMs.
 - **File overview:** Security model: Every change is authorized here. Creator only: rename, visibility, archive, unarchive, delete (#general has creator 0: nobody). Part 21: the channel's managers may do the same except delete; workspace admins and owners may do all of it in any channel. Topic and description: any member who is not a guest. DMs and group DMs are never updated (a group DM is converted instead). Guests never browse, join, create or update channels. "No such channel", "private" and "not a member" get the same answer, so outsiders cannot probe which channel ids exist. An archived channel is read-only (hub_refuse_if_archived is checked by every handler that would add to it). A deleted channel keeps its slot (ids stay sorted) but has no members, no name and is never announced again.

@@ -4,7 +4,12 @@
 #include "core/attachment.h"
 #include "core/log.h"
 #include "crypto/crypto.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "features/channels/channels_api.h"
+#include "features/auth/auth_api.h"
+#include "enterprise/fed_api.h"
+#include "enterprise/admin_api.h"
+#include "enterprise/moderation_api.h"
 
 Packet hub_channel_packet(const Hub *hub, const HubChannel *channel) {
     (void)hub;

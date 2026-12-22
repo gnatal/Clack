@@ -3,7 +3,10 @@
 
 #include "core/log.h"
 #include "crypto/crypto.h"
-#include "hub/hub_internal.h"
+#include "crypto/totp.h"
+#include "hub/hub_ctx.h"
+#include "features/auth/auth_api.h"
+#include "enterprise/admin_api.h"
 
 _Static_assert(SDB_INVITE_HASH_BYTES == AUTH_SECRET_HASH_BYTES, "invite hash size mismatch");
 _Static_assert(PROTO_INVITE_CODE_CHARS == RESET_CODE_CHARS, "invite code length mismatch");
@@ -12,7 +15,7 @@ static const char META_BOOTSTRAP_INVITE[] = "bootstrap_invite_issued";
 
 static uint32_t hub_features(const Hub *hub) {
     uint32_t features = PROTO_FEATURE_E2EE;
-    if (hub->udp_fd >= 0) {
+    if (hub->call.udp_fd >= 0) {
         features |= PROTO_FEATURE_CALLS;
     }
     if (hub->tls_ctx != NULL) {

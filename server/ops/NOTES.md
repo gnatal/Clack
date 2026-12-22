@@ -16,9 +16,6 @@ Loopback admin listener, metrics, live reload and the --status monitor.
 - `static void tw_label_escaped(TextWriter *w, const char *text) {` — Escapes quotes, backslashes, and newlines in Prometheus label values and drops other control characters.
 - `static void hub_metrics_render_fed_peers(TextWriter *w, const HubGauges *g) {` — Emits clack_federation_peer_up{peer="..."} series only when at least one federation peer is configured.
 
-## `hub_status.c` / `hub_status.h`
-- **File overview:** Native CLI status monitor (`clack_server --status`). Pure parsers (`hub_status_parse_healthz` via core/json.h, `hub_status_parse_metrics` for Prometheus text exposition), Prometheus-compatible linear-interpolation histogram quantiles (`hub_status_quantile_ms`), formatter (`hub_status_format`), and timeout-bounded loopback HTTP client (`hub_status_fetch` over plat_net). Never exposes secrets; defaults wildcard bind hosts (`0.0.0.0`, `::`) to `127.0.0.1`.
-
 ## `hub_metrics.h`
 - `#define HUB_FANOUT_BUCKETS 12u` — Operational counters for the admin listener's GET /metrics (Part 13), in Prometheus text exposition format. Pure: no I/O, no allocation. Counts and sizes only: never user names, message bodies or keys.
 - `uint64_t fanout_bucket_counts[HUB_FANOUT_BUCKETS];` — Fan-out latency: time to encrypt and queue one stored message for every synced member connection. Per-bucket (non-cumulative) counts.
@@ -46,3 +43,23 @@ Loopback admin listener, metrics, live reload and the --status monitor.
 - `g.is_segment_log_healthy = hub->seglog != NULL && hub->seg_dir[0] != '\0' &&` — The log is healthy when its directory is still there and writable.
 - `static uint64_t hub_wal_bytes(const char *db_path) {` — Measures `<db_path>-wal` bytes (0 for in-memory or absent WAL) for `clack_sqlite_wal_bytes` and Admin Console health.
 - `static uint64_t hub_last_backup_unix(ServerDb *db) {` — Reads `hub_meta.last_backup_at_s` written by `backup.c` after verified `--backup` runs so the live hub reports `clack_last_backup_timestamp_seconds` across processes and restarts.
+
+## `hub_status.c` / `hub_status.h`
+- **File overview:** Native CLI status monitor (`clack_server --status`). Pure parsers (`hub_status_parse_healthz` via core/json.h, `hub_status_parse_metrics` for Prometheus text exposition), Prometheus-compatible linear-interpolation histogram quantiles (`hub_status_quantile_ms`), formatter (`hub_status_format`), and timeout-bounded loopback HTTP client (`hub_status_fetch` over plat_net). Never exposes secrets; defaults wildcard bind hosts (`0.0.0.0`, `::`) to `127.0.0.1`.
+
+## `ops_api.h`
+- `ErrCode hub_ops_init(Hub *hub);` — --- Live settings, TLS, maintenance (hub_ops.c, Part 13) --- Validates the workspace name and loads TLS (no silent plaintext fallback).
+- `void hub_reload(Hub *hub);` — SIGHUP: asks the config's reload_fn for new live settings and applies them.
+- `void hub_maintenance(Hub *hub, int64_t now_ms);` — Once a minute: picks up renewed TLS certificate files.
+- `ErrCode hub_admin_open(Hub *hub);` — --- Admin HTTP listener (hub_admin.c, Part 13) ---
+- `size_t hub_admin_poll_fds(const Hub *hub, PlatPollFd *fds);` — Appends the admin listener and live admin connections to fds; returns the count.
+- `void hub_admin_on_poll(Hub *hub, const PlatPollFd *fds, size_t count, int64_t now_ms);` — Handles readiness for the fds hub_admin_poll_fds filled in.
+- `void hub_collect_gauges(Hub *hub, HubGauges *out);` — Live gauges for /metrics and /healthz.
+
+## `ops_state.h`
+- `#define HUB_ADMIN_REQUEST_BYTES    8192u` — Part 21: room for SCIM bodies.
+- `int fd;` — -1 = free slot.
+- `int64_t tls_cert_mtime_s;` — Renewal detection (maintenance tick).
+- `atomic_bool should_reload;` — Set by hub_request_reload (SIGHUP).
+- `int admin_fd;` — -1 when there is no admin listener.
+- `HubAdminConn *admin_conns;` — HUB_ADMIN_MAX_CONNS slots.

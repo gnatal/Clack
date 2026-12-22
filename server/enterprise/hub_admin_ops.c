@@ -3,6 +3,13 @@
 
 #include "core/log.h"
 #include "enterprise/hub_rbac.h"
+#include "enterprise/admin_api.h"
+#include "enterprise/audit_log.h"
+#include "enterprise/moderation_api.h"
+#include "features/auth/auth_api.h"
+#include "features/channels/channels_api.h"
+#include "features/media/media_api.h"
+#include "ops/ops_api.h"
 #include "platform/plat_fs.h"
 
 static const char META_EMOJI_POLICY[] = "emoji_policy";
@@ -164,8 +171,8 @@ static ErrCode hub_admin_emote(const AdminRequest *req, bool is_delete) {
         return ERR_OK;
     }
     char detail[EMOJI_MAX_NAME_BYTES + 24];
-    snprintf(detail, sizeof(detail), "%.*s", (int)hub->emotes[index].name_len, hub->emotes[index].name);
-    uint64_t emote_id = hub->emotes[index].id;
+    snprintf(detail, sizeof(detail), "%.*s", (int)hub->emoji.emotes[index].name_len, hub->emoji.emotes[index].name);
+    uint64_t emote_id = hub->emoji.emotes[index].id;
     ErrCode err = is_delete ? hub_emote_delete(hub, index) : hub_emote_rename(hub, index, req->packet->data.admin.text);
     if (err == ERR_ALREADY_EXISTS || err == ERR_INVALID_ARG) {
         hub_admin_fail(req, (err == ERR_ALREADY_EXISTS) ? PROTO_ERR_EMOTE_EXISTS : PROTO_ERR_UNKNOWN_EMOJI);
@@ -192,7 +199,7 @@ static ErrCode hub_admin_emoji_policy(const AdminRequest *req) {
     if (err != ERR_OK) {
         return err;
     }
-    hub->emoji_policy = (ProtoEmojiPolicy)value;
+    hub->emoji.emoji_policy = (ProtoEmojiPolicy)value;
     hub_broadcast_workspace_info(hub);
     hub_admin_audit(req, AUDIT_EMOJI_POLICY, AUDIT_TARGET_WORKSPACE, 0,
                     str_from_cstr((value == 0) ? "everyone" : "admins"));
@@ -201,20 +208,20 @@ static ErrCode hub_admin_emoji_policy(const AdminRequest *req) {
 }
 
 static void hub_retention_memory_set(Hub *hub, uint64_t channel_id, uint32_t days, bool is_clear) {
-    for (uint32_t i = 0; i < hub->retention_rule_count; i++) {
-        if (hub->retention_rules[i].channel_id != channel_id) {
+    for (uint32_t i = 0; i < hub->moderation.retention_rule_count; i++) {
+        if (hub->moderation.retention_rules[i].channel_id != channel_id) {
             continue;
         }
         if (is_clear) {
-            hub->retention_rules[i] = hub->retention_rules[hub->retention_rule_count - 1u];
-            hub->retention_rule_count--;
+            hub->moderation.retention_rules[i] = hub->moderation.retention_rules[hub->moderation.retention_rule_count - 1u];
+            hub->moderation.retention_rule_count--;
         } else {
-            hub->retention_rules[i].days = days;
+            hub->moderation.retention_rules[i].days = days;
         }
         return;
     }
-    if (!is_clear && hub->retention_rule_count < HUB_MAX_CHANNELS) {
-        hub->retention_rules[hub->retention_rule_count++] = (RetentionRule){.channel_id = channel_id, .days = days};
+    if (!is_clear && hub->moderation.retention_rule_count < HUB_MAX_CHANNELS) {
+        hub->moderation.retention_rules[hub->moderation.retention_rule_count++] = (RetentionRule){.channel_id = channel_id, .days = days};
     }
 }
 
@@ -235,7 +242,7 @@ static ErrCode hub_admin_set_retention(const AdminRequest *req) {
         return err;
     }
     if (channel_id == 0) {
-        hub->retention_default_days = days;
+        hub->moderation.retention_default_days = days;
     } else {
         hub_retention_memory_set(hub, channel_id, days, is_clear);
     }
@@ -319,12 +326,12 @@ static ErrCode hub_admin_storage_stats(const AdminRequest *req) {
     p.data.admin_stats.user_count = hub->user_count;
     p.data.admin_stats.channel_count = hub_named_channel_count(hub);
     p.data.admin_stats.default_quota_bytes = hub->config.user_byte_quota;
-    p.data.admin_stats.retention_days = hub->retention_default_days;
-    p.data.admin_stats.retention_rules = hub->retention_rule_count;
-    p.data.admin_stats.emoji_policy = hub->emoji_policy;
+    p.data.admin_stats.retention_days = hub->moderation.retention_default_days;
+    p.data.admin_stats.retention_rules = hub->moderation.retention_rule_count;
+    p.data.admin_stats.emoji_policy = hub->emoji.emoji_policy;
     p.data.admin_stats.open_reports = open_reports;
-    p.data.admin_stats.last_gc_at_ms = hub->last_gc_at_ms;
-    p.data.admin_stats.last_gc_bytes = hub->last_gc_bytes;
+    p.data.admin_stats.last_gc_at_ms = hub->moderation.last_gc_at_ms;
+    p.data.admin_stats.last_gc_bytes = hub->moderation.last_gc_bytes;
     p.data.admin_stats.has_health = true;
     p.data.admin_stats.health_flags =
         (uint8_t)((gauges.is_db_healthy ? PROTO_HEALTH_DB_OK : 0u) |
@@ -570,8 +577,8 @@ static ErrCode hub_admin_report_resolve(const AdminRequest *req) {
 }
 
 static bool hub_group_exists(const Hub *hub, uint64_t group_id) {
-    for (uint32_t i = 0; i < hub->user_group_count; i++) {
-        if (hub->user_groups[i].id == group_id) {
+    for (uint32_t i = 0; i < hub->account.user_group_count; i++) {
+        if (hub->account.user_groups[i].id == group_id) {
             return true;
         }
     }
@@ -579,20 +586,20 @@ static bool hub_group_exists(const Hub *hub, uint64_t group_id) {
 }
 
 static void hub_barrier_memory_set(Hub *hub, uint64_t a, uint64_t b, bool is_set) {
-    for (uint32_t i = 0; i < hub->barrier_count; i++) {
-        if (hub->barriers[i][0] == a && hub->barriers[i][1] == b) {
+    for (uint32_t i = 0; i < hub->moderation.barrier_count; i++) {
+        if (hub->moderation.barriers[i][0] == a && hub->moderation.barriers[i][1] == b) {
             if (!is_set) {
-                hub->barriers[i][0] = hub->barriers[hub->barrier_count - 1u][0];
-                hub->barriers[i][1] = hub->barriers[hub->barrier_count - 1u][1];
-                hub->barrier_count--;
+                hub->moderation.barriers[i][0] = hub->moderation.barriers[hub->moderation.barrier_count - 1u][0];
+                hub->moderation.barriers[i][1] = hub->moderation.barriers[hub->moderation.barrier_count - 1u][1];
+                hub->moderation.barrier_count--;
             }
             return;
         }
     }
-    if (is_set && hub->barrier_count < HUB_MAX_BARRIERS) {
-        hub->barriers[hub->barrier_count][0] = a;
-        hub->barriers[hub->barrier_count][1] = b;
-        hub->barrier_count++;
+    if (is_set && hub->moderation.barrier_count < HUB_MAX_BARRIERS) {
+        hub->moderation.barriers[hub->moderation.barrier_count][0] = a;
+        hub->moderation.barriers[hub->moderation.barrier_count][1] = b;
+        hub->moderation.barrier_count++;
     }
 }
 
@@ -607,7 +614,7 @@ static ErrCode hub_admin_barrier_set(const AdminRequest *req) {
         hub_admin_fail(req, PROTO_ERR_FORBIDDEN);
         return ERR_OK;
     }
-    if (is_set && hub->barrier_count >= HUB_MAX_BARRIERS) {
+    if (is_set && hub->moderation.barrier_count >= HUB_MAX_BARRIERS) {
         hub_admin_fail(req, PROTO_ERR_LIMIT_REACHED);
         return ERR_OK;
     }
@@ -626,10 +633,10 @@ static ErrCode hub_admin_barrier_set(const AdminRequest *req) {
 
 static ErrCode hub_admin_list_barriers(const AdminRequest *req) {
     Hub *hub = req->hub;
-    for (uint32_t i = 0; i < hub->barrier_count; i++) {
-        hub_admin_reply(req, HUB_ADMIN_OK, hub->barriers[i][0], hub->barriers[i][1], str_make("", 0));
+    for (uint32_t i = 0; i < hub->moderation.barrier_count; i++) {
+        hub_admin_reply(req, HUB_ADMIN_OK, hub->moderation.barriers[i][0], hub->moderation.barriers[i][1], str_make("", 0));
     }
-    hub_admin_list_done(req, hub->barrier_count, false, 0);
+    hub_admin_list_done(req, hub->moderation.barrier_count, false, 0);
     return ERR_OK;
 }
 

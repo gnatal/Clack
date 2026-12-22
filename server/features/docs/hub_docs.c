@@ -2,7 +2,10 @@
 
 #include "core/log.h"
 #include "crypto/crypto.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "features/docs/docs_api.h"
+#include "features/channels/channels_api.h"
+#include "enterprise/fed_api.h"
 
 #define HUB_DOC_OP_OVERHEAD_BYTES 64u
 

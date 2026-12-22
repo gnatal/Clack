@@ -40,3 +40,19 @@ Blob uploads and downloads, custom emoji.
 - `hub_fan_out_message(hub, ch, &out);` — Same delivery rule as messages: only to connections that finished syncing the channel; the rest pick it up from their next SYNC.
 - `typedef struct {` — Sync
 - `if (row->message_id == 0 || row->user_id == 0 || row->seq == 0 || !emoji_name_is_valid(row->n...` — Rows that fail validation (a tampered database) are skipped, never sent.
+
+## `media_api.h`
+- `ErrCode hub_load_emotes(Hub *hub);` — --- Emotes and reactions (hub_emoji.c) ---
+- `void hub_boot_emotes(Hub *hub, HubConn *conn);` — Bootstrap phase BOOT_EMOTES.
+- `ErrCode hub_sync_reactions(Hub *hub, HubConn *conn, uint64_t channel_id, uint64_t after_seq,...` — Sends reaction changes in a channel after `after_seq` within `budget` bytes. Returns the last seq sent (or after_seq) and whether more remain.
+- `ErrCode hub_handle_blob_packet(Hub *hub, HubConn *conn, const Packet *packet);` — --- Blobs (hub_blob.c) ---
+- `void hub_pump_download(Hub *hub, HubConn *conn);` — Streams the active download while the transmit buffer has room.
+- `void hub_conn_release_transfers(Hub *hub, HubConn *conn);` — Aborts any upload and closes any download (connection teardown).
+- `int32_t hub_find_emote_by_id(const Hub *hub, uint64_t emote_id);` — --- Emotes, Part 21 additions (hub_emoji.c) ---
+- `ErrCode hub_emote_rename(Hub *hub, int32_t emote_index, StrSlice name);` — ERR_ALREADY_EXISTS when the name is taken; ERR_INVALID_ARG when invalid.
+
+## `media_state.h`
+- `#define HUB_MAX_REACTIONS_PER_MESSAGE 20u` — Distinct reaction names on one message (Part 4). Bounds the reaction row a client draws under each message and the work an abusive user can cause.
+- `HubEmote *emotes;` — Registration order, EMOTE_MAX_COUNT capacity.
+- `uint64_t last_reaction_seq;` — Highest reaction seq handed out.
+- `ProtoEmojiPolicy emoji_policy;` — Part 21 (protocol v19).

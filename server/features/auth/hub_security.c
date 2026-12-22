@@ -3,7 +3,11 @@
 
 #include "core/log.h"
 #include "crypto/crypto.h"
-#include "hub/hub_internal.h"
+#include "crypto/totp.h"
+#include "hub/hub_ctx.h"
+#include "features/channels/channels_api.h"
+#include "features/auth/auth_api.h"
+#include "features/account/account_api.h"
 
 _Static_assert(SDB_TOTP_SECRET_BYTES == PROTO_TOTP_SECRET_BYTES, "TOTP secret size mismatch");
 _Static_assert(TOTP_SECRET_BYTES == PROTO_TOTP_SECRET_BYTES, "TOTP secret size mismatch");

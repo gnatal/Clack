@@ -4,7 +4,17 @@
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "crypto/e2ee.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "features/docs/docs_api.h"
+#include "features/channels/channels_api.h"
+#include "features/productivity/productivity_api.h"
+#include "features/media/media_api.h"
+#include "features/auth/auth_api.h"
+#include "features/account/account_api.h"
+#include "features/calls/calls_api.h"
+#include "enterprise/fed_api.h"
+#include "enterprise/admin_api.h"
+#include "enterprise/moderation_api.h"
 
 int64_t hub_wall_clock_ms(void) {
     struct timespec ts = {0};
@@ -641,7 +651,7 @@ void hub_fan_out_raw(Hub *hub, int32_t channel_index, const ProtoFrameHeader *hd
             hub_send_raw(other, hdr, encoded_payload);
         }
     }
-    hub_metrics_observe_fanout(&hub->metrics, hub_monotonic_us() - start_us);
+    hub_metrics_observe_fanout(&hub->ops.metrics, hub_monotonic_us() - start_us);
 }
 
 void hub_fan_out_message(Hub *hub, int32_t channel_index, const Packet *message) {

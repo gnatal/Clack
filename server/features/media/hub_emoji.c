@@ -2,13 +2,17 @@
 
 #include "core/log.h"
 #include "crypto/crypto.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "features/channels/channels_api.h"
+#include "features/media/media_api.h"
+#include "enterprise/fed_api.h"
+#include "enterprise/admin_api.h"
 
 #define HUB_SYNC_REACTION_ROWS 1024u
 
 static int32_t hub_find_emote(const Hub *hub, StrSlice name) {
-    for (uint32_t i = 0; i < hub->emote_count; i++) {
-        if (str_equals(str_make(hub->emotes[i].name, hub->emotes[i].name_len), name)) {
+    for (uint32_t i = 0; i < hub->emoji.emote_count; i++) {
+        if (str_equals(str_make(hub->emoji.emotes[i].name, hub->emoji.emotes[i].name_len), name)) {
             return (int32_t)i;
         }
     }
@@ -17,11 +21,11 @@ static int32_t hub_find_emote(const Hub *hub, StrSlice name) {
 
 static ErrCode hub_append_emote(Hub *hub, uint64_t id, StrSlice name, const uint8_t *sha256, uint64_t size,
                                 uint64_t creator_id) {
-    if (hub->emote_count >= EMOTE_MAX_COUNT || id == 0 || creator_id == 0 || !emote_name_is_valid(name) ||
+    if (hub->emoji.emote_count >= EMOTE_MAX_COUNT || id == 0 || creator_id == 0 || !emote_name_is_valid(name) ||
         size == 0 || size > EMOTE_MAX_BYTES || hub_find_emote(hub, name) >= 0) {
         return ERR_INVALID_ARG;
     }
-    HubEmote *e = &hub->emotes[hub->emote_count];
+    HubEmote *e = &hub->emoji.emotes[hub->emoji.emote_count];
     memset(e, 0, sizeof(*e));
     e->id = id;
     e->creator_id = creator_id;
@@ -29,7 +33,7 @@ static ErrCode hub_append_emote(Hub *hub, uint64_t id, StrSlice name, const uint
     e->name_len = name.len;
     memcpy(e->sha256, sha256, ATTACH_SHA256_BYTES);
     e->size = size;
-    hub->emote_count++;
+    hub->emoji.emote_count++;
     return ERR_OK;
 }
 
@@ -42,7 +46,7 @@ static void hub_load_emote_row(const SdbEmote *row, void *userdata) {
 ErrCode hub_load_emotes(Hub *hub) {
     ErrCode err = sdb_load_emotes(hub->db, hub_load_emote_row, hub);
     if (err == ERR_OK) {
-        err = sdb_max_reaction_seq(hub->db, &hub->last_reaction_seq);
+        err = sdb_max_reaction_seq(hub->db, &hub->emoji.last_reaction_seq);
     }
     return err;
 }
@@ -59,13 +63,13 @@ static Packet hub_emote_packet(const HubEmote *e) {
 }
 
 void hub_boot_emotes(Hub *hub, HubConn *conn) {
-    while (conn->boot_i < hub->emote_count && !conn->should_close &&
+    while (conn->boot_i < hub->emoji.emote_count && !conn->should_close &&
            link_tx_free(conn->link) >= HUB_LIVE_RESERVE_BYTES + LINK_MAX_WIRE_PACKET_BYTES) {
-        Packet p = hub_emote_packet(&hub->emotes[conn->boot_i]);
+        Packet p = hub_emote_packet(&hub->emoji.emotes[conn->boot_i]);
         hub_send(conn, &p);
         conn->boot_i++;
     }
-    if (conn->boot_i >= hub->emote_count) {
+    if (conn->boot_i >= hub->emoji.emote_count) {
         conn->boot_phase = BOOT_USER_GROUPS;
         conn->boot_i = 0;
     }
@@ -87,7 +91,7 @@ static bool hub_emote_add_allowed(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_error(conn, PROTO_ERR_EMOTE_EXISTS, 0);
         return false;
     }
-    if (hub->emote_count >= EMOTE_MAX_COUNT) {
+    if (hub->emoji.emote_count >= EMOTE_MAX_COUNT) {
         hub_send_error(conn, PROTO_ERR_LIMIT_REACHED, 0);
         return false;
     }
@@ -95,7 +99,7 @@ static bool hub_emote_add_allowed(Hub *hub, HubConn *conn, const Packet *p) {
 }
 
 ErrCode hub_handle_emote_add(Hub *hub, HubConn *conn, const Packet *p) {
-    if (hub->emoji_policy == PROTO_EMOJI_POLICY_ADMINS && !hub_user_is_admin(hub, conn->user_index)) {
+    if (hub->emoji.emoji_policy == PROTO_EMOJI_POLICY_ADMINS && !hub_user_is_admin(hub, conn->user_index)) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);
         return ERR_OK;
     }
@@ -127,13 +131,13 @@ ErrCode hub_handle_emote_add(Hub *hub, HubConn *conn, const Packet *p) {
         return err;
     }
     LOG_INFO("emote %llu registered by user %llu", (unsigned long long)id, (unsigned long long)user->id);
-    hub_broadcast_emote(hub, &hub->emotes[hub->emote_count - 1u]);
+    hub_broadcast_emote(hub, &hub->emoji.emotes[hub->emoji.emote_count - 1u]);
     return ERR_OK;
 }
 
 int32_t hub_find_emote_by_id(const Hub *hub, uint64_t emote_id) {
-    for (uint32_t i = 0; i < hub->emote_count; i++) {
-        if (hub->emotes[i].id == emote_id) {
+    for (uint32_t i = 0; i < hub->emoji.emote_count; i++) {
+        if (hub->emoji.emotes[i].id == emote_id) {
             return (int32_t)i;
         }
     }
@@ -141,16 +145,16 @@ int32_t hub_find_emote_by_id(const Hub *hub, uint64_t emote_id) {
 }
 
 ErrCode hub_emote_delete(Hub *hub, int32_t emote_index) {
-    HubEmote gone = hub->emotes[emote_index];
+    HubEmote gone = hub->emoji.emotes[emote_index];
     ErrCode err = sdb_delete_emote(hub->db, gone.id);
     if (err != ERR_OK) {
         return err;
     }
-    uint32_t tail = hub->emote_count - (uint32_t)emote_index - 1u;
+    uint32_t tail = hub->emoji.emote_count - (uint32_t)emote_index - 1u;
     if (tail > 0) {
-        memmove(&hub->emotes[emote_index], &hub->emotes[emote_index + 1], tail * sizeof(HubEmote));
+        memmove(&hub->emoji.emotes[emote_index], &hub->emoji.emotes[emote_index + 1], tail * sizeof(HubEmote));
     }
-    hub->emote_count--;
+    hub->emoji.emote_count--;
     Packet p = hub_emote_packet(&gone);
     p.data.emote.is_deleted = true;
     for (uint32_t i = 0; i < hub->conn_count; i++) {
@@ -173,7 +177,7 @@ ErrCode hub_emote_rename(Hub *hub, int32_t emote_index, StrSlice name) {
     if (existing >= 0) {
         return ERR_ALREADY_EXISTS;
     }
-    HubEmote *e = &hub->emotes[emote_index];
+    HubEmote *e = &hub->emoji.emotes[emote_index];
     ErrCode err = sdb_rename_emote(hub->db, e->id, name);
     if (err != ERR_OK) {
         return err;
@@ -243,13 +247,13 @@ ErrCode hub_handle_react(Hub *hub, HubConn *conn, const Packet *p) {
             return err;
         }
     }
-    uint64_t seq = hub->last_reaction_seq + 1u;
+    uint64_t seq = hub->emoji.last_reaction_seq + 1u;
     err = sdb_set_reaction(hub->db, p->data.react.message_id, user_id, p->data.react.name,
                            p->data.react.channel_id, p->data.react.is_add, seq);
     if (err != ERR_OK) {
         return err;
     }
-    hub->last_reaction_seq = seq;
+    hub->emoji.last_reaction_seq = seq;
     Packet out = {0};
     out.type = PACKET_REACTION;
     out.data.reaction.channel_id = p->data.react.channel_id;

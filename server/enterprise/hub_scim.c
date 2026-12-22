@@ -5,7 +5,11 @@
 
 #include "core/json.h"
 #include "crypto/crypto.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "enterprise/audit_log.h"
+#include "ops/ops_api.h"
+#include "enterprise/admin_api.h"
+#include "enterprise/moderation_api.h"
 
 #define SCIM_PREFIX        "/scim/v2/"
 #define SCIM_TOKEN_PREFIX  "clack-scim-"
@@ -300,10 +304,10 @@ static bool scim_token_ok(const Hub *hub, StrSlice auth) {
 
 static void scim_note_denied(Hub *hub) {
     int64_t now = hub_wall_clock_ms();
-    if (hub->scim_denied_audit_ms != 0 && now - hub->scim_denied_audit_ms < SCIM_DENY_AUDIT_MS) {
+    if (hub->admin.scim_denied_audit_ms != 0 && now - hub->admin.scim_denied_audit_ms < SCIM_DENY_AUDIT_MS) {
         return;
     }
-    hub->scim_denied_audit_ms = now;
+    hub->admin.scim_denied_audit_ms = now;
     hub_audit(hub, 0, AUDIT_AUTHZ_DENIED, AUDIT_TARGET_NONE, 0, str_from_cstr("scim: bad bearer token"));
 }
 

@@ -1,7 +1,9 @@
 #include <string.h>
 
 #include "core/log.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "features/channels/channels_api.h"
+#include "enterprise/fed_api.h"
 
 static const RateLimit HUB_SENDER_KEY_RATE = {
     .burst = HUB_SENDER_KEY_BURST,

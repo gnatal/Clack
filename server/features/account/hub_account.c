@@ -2,7 +2,9 @@
 #include <string.h>
 
 #include "core/log.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "features/auth/auth_api.h"
+#include "features/account/account_api.h"
 
 static bool hub_conn_counts_for(const HubConn *conn, int32_t index, const HubConn *joining,
                                 const HubConn *leaving) {
@@ -62,8 +64,8 @@ ErrCode hub_handle_set_presence(Hub *hub, HubConn *conn, const Packet *p) {
 }
 
 bool hub_user_group_name_taken(const Hub *hub, StrSlice name) {
-    for (uint32_t i = 0; i < hub->user_group_count; i++) {
-        const HubUserGroup *g = &hub->user_groups[i];
+    for (uint32_t i = 0; i < hub->account.user_group_count; i++) {
+        const HubUserGroup *g = &hub->account.user_groups[i];
         if (g->name_len == name.len && memcmp(g->name, name.ptr, name.len) == 0) {
             return true;
         }
@@ -72,8 +74,8 @@ bool hub_user_group_name_taken(const Hub *hub, StrSlice name) {
 }
 
 static int32_t hub_find_user_group(const Hub *hub, uint64_t group_id) {
-    for (uint32_t i = 0; i < hub->user_group_count; i++) {
-        if (hub->user_groups[i].id == group_id) {
+    for (uint32_t i = 0; i < hub->account.user_group_count; i++) {
+        if (hub->account.user_groups[i].id == group_id) {
             return (int32_t)i;
         }
     }
@@ -102,15 +104,15 @@ static void hub_broadcast_user_group(Hub *hub, const HubUserGroup *g, bool is_de
 
 void hub_boot_user_groups(Hub *hub, HubConn *conn) {
     if (hub_user_is_guest(hub, conn->user_index)) {
-        conn->boot_i = hub->user_group_count;
+        conn->boot_i = hub->account.user_group_count;
     }
-    while (conn->boot_i < hub->user_group_count && hub_boot_has_room(conn)) {
+    while (conn->boot_i < hub->account.user_group_count && hub_boot_has_room(conn)) {
         uint8_t wire[PROTO_MAX_GROUP_MEMBERS * 8u];
-        Packet p = hub_user_group_packet(&hub->user_groups[conn->boot_i], false, wire);
+        Packet p = hub_user_group_packet(&hub->account.user_groups[conn->boot_i], false, wire);
         hub_send(conn, &p);
         conn->boot_i++;
     }
-    if (conn->boot_i >= hub->user_group_count) {
+    if (conn->boot_i >= hub->account.user_group_count) {
         conn->boot_phase = BOOT_HUDDLES;
         conn->boot_i = 0;
     }
@@ -140,8 +142,8 @@ static bool hub_group_name_is_free(const Hub *hub, StrSlice name, int32_t self_i
     if (hub_find_user_by_name(hub, name) >= 0) {
         return false;
     }
-    for (uint32_t i = 0; i < hub->user_group_count; i++) {
-        const HubUserGroup *g = &hub->user_groups[i];
+    for (uint32_t i = 0; i < hub->account.user_group_count; i++) {
+        const HubUserGroup *g = &hub->account.user_groups[i];
         if ((int32_t)i != self_index && g->name_len == name.len && memcmp(g->name, name.ptr, name.len) == 0) {
             return false;
         }
@@ -150,20 +152,20 @@ static bool hub_group_name_is_free(const Hub *hub, StrSlice name, int32_t self_i
 }
 
 static ErrCode hub_group_delete(Hub *hub, int32_t gi) {
-    HubUserGroup removed = hub->user_groups[gi];
+    HubUserGroup removed = hub->account.user_groups[gi];
     ErrCode err = sdb_delete_user_group(hub->db, removed.id);
     if (err != ERR_OK) {
         return err;
     }
-    uint32_t tail = hub->user_group_count - (uint32_t)gi - 1u;
-    memmove(&hub->user_groups[gi], &hub->user_groups[gi + 1], tail * sizeof(HubUserGroup));
-    hub->user_group_count--;
+    uint32_t tail = hub->account.user_group_count - (uint32_t)gi - 1u;
+    memmove(&hub->account.user_groups[gi], &hub->account.user_groups[gi + 1], tail * sizeof(HubUserGroup));
+    hub->account.user_group_count--;
     hub_broadcast_user_group(hub, &removed, true);
     return ERR_OK;
 }
 
 static ErrCode hub_group_create(Hub *hub, HubConn *conn, const Packet *p, const HubUserGroup *draft) {
-    if (hub->user_group_count >= HUB_MAX_USER_GROUPS) {
+    if (hub->account.user_group_count >= HUB_MAX_USER_GROUPS) {
         hub_send_error(conn, PROTO_ERR_LIMIT_REACHED, 0);
         return ERR_OK;
     }
@@ -177,7 +179,7 @@ static ErrCode hub_group_create(Hub *hub, HubConn *conn, const Packet *p, const 
     if (err != ERR_OK) {
         return err;
     }
-    HubUserGroup *g = &hub->user_groups[hub->user_group_count++];
+    HubUserGroup *g = &hub->account.user_groups[hub->account.user_group_count++];
     *g = *draft;
     g->id = id;
     hub_broadcast_user_group(hub, g, false);
@@ -185,7 +187,7 @@ static ErrCode hub_group_create(Hub *hub, HubConn *conn, const Packet *p, const 
 }
 
 static ErrCode hub_group_update(Hub *hub, const Packet *p, int32_t gi, const HubUserGroup *draft) {
-    HubUserGroup *g = &hub->user_groups[gi];
+    HubUserGroup *g = &hub->account.user_groups[gi];
     ErrCode err = sdb_update_user_group(hub->db, g->id, p->data.user_group_set.name, p->data.user_group_set.member_ids);
     if (err != ERR_OK) {
         return err;
@@ -208,7 +210,7 @@ ErrCode hub_handle_user_group_set(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t self_id = hub->users[conn->user_index].id;
     uint64_t group_id = p->data.user_group_set.group_id;
     int32_t gi = (group_id != 0) ? hub_find_user_group(hub, group_id) : -1;
-    if (group_id != 0 && (gi < 0 || hub->user_groups[gi].creator_id != self_id)) {
+    if (group_id != 0 && (gi < 0 || hub->account.user_groups[gi].creator_id != self_id)) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);
         return ERR_OK;
     }
@@ -254,11 +256,11 @@ static bool hub_group_row_is_valid(const SdbUserGroup *row) {
 static void hub_load_user_group_row(const SdbUserGroup *row, void *userdata) {
     HubGroupLoad *load = userdata;
     Hub *hub = load->hub;
-    if (!hub_group_row_is_valid(row) || hub->user_group_count >= HUB_MAX_USER_GROUPS) {
+    if (!hub_group_row_is_valid(row) || hub->account.user_group_count >= HUB_MAX_USER_GROUPS) {
         load->skipped++;
         return;
     }
-    HubUserGroup *g = &hub->user_groups[hub->user_group_count++];
+    HubUserGroup *g = &hub->account.user_groups[hub->account.user_group_count++];
     memset(g, 0, sizeof(*g));
     g->id = row->id;
     g->creator_id = row->creator_id;
@@ -283,8 +285,8 @@ ErrCode hub_load_user_groups(Hub *hub) {
 
 void hub_user_groups_forget_user(Hub *hub, uint64_t user_id) {
     uint32_t i = 0;
-    while (i < hub->user_group_count) {
-        HubUserGroup *g = &hub->user_groups[i];
+    while (i < hub->account.user_group_count) {
+        HubUserGroup *g = &hub->account.user_groups[i];
         if (g->creator_id == user_id) {
             if (hub_group_delete(hub, (int32_t)i) != ERR_OK) {
                 i++;
@@ -310,8 +312,8 @@ void hub_user_groups_forget_user(Hub *hub, uint64_t user_id) {
 
 static HubDeviceLink *hub_find_device_link(Hub *hub, uint64_t link_id) {
     for (uint32_t i = 0; i < HUB_MAX_DEVICE_LINKS; i++) {
-        if (hub->device_links[i].link_id == link_id && link_id != 0) {
-            return &hub->device_links[i];
+        if (hub->auth.device_links[i].link_id == link_id && link_id != 0) {
+            return &hub->auth.device_links[i];
         }
     }
     return NULL;
@@ -350,8 +352,8 @@ static ErrCode hub_link_request(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t link_id = p->data.device_link.link_id;
     HubDeviceLink *slot = NULL;
     for (uint32_t i = 0; i < HUB_MAX_DEVICE_LINKS && slot == NULL; i++) {
-        if (hub->device_links[i].link_id == 0) {
-            slot = &hub->device_links[i];
+        if (hub->auth.device_links[i].link_id == 0) {
+            slot = &hub->auth.device_links[i];
         }
     }
     if (hub_find_device_link(hub, link_id) != NULL || slot == NULL) {
@@ -429,7 +431,7 @@ ErrCode hub_handle_device_link(Hub *hub, HubConn *conn, const Packet *p) {
 
 void hub_account_on_conn_close(Hub *hub, const HubConn *conn) {
     for (uint32_t i = 0; i < HUB_MAX_DEVICE_LINKS; i++) {
-        HubDeviceLink *link = &hub->device_links[i];
+        HubDeviceLink *link = &hub->auth.device_links[i];
         if (link->link_id != 0 && (link->requester_serial == conn->serial || link->responder_serial == conn->serial)) {
             hub_link_cancel(hub, link, conn->serial);
         }
@@ -437,8 +439,8 @@ void hub_account_on_conn_close(Hub *hub, const HubConn *conn) {
 }
 
 void hub_note_status_expiry(Hub *hub, int64_t expires_at_ms) {
-    if (expires_at_ms > 0 && (hub->next_status_expiry_ms == 0 || expires_at_ms < hub->next_status_expiry_ms)) {
-        hub->next_status_expiry_ms = expires_at_ms;
+    if (expires_at_ms > 0 && (hub->account.next_status_expiry_ms == 0 || expires_at_ms < hub->account.next_status_expiry_ms)) {
+        hub->account.next_status_expiry_ms = expires_at_ms;
     }
 }
 
@@ -465,10 +467,10 @@ static void hub_expire_status(Hub *hub, HubUser *user) {
 
 static void hub_check_status_expiry(Hub *hub) {
     int64_t now = hub_wall_clock_ms();
-    if (hub->next_status_expiry_ms == 0 || now < hub->next_status_expiry_ms) {
+    if (hub->account.next_status_expiry_ms == 0 || now < hub->account.next_status_expiry_ms) {
         return;
     }
-    hub->next_status_expiry_ms = 0;
+    hub->account.next_status_expiry_ms = 0;
     for (uint32_t i = 0; i < hub->user_count; i++) {
         HubUser *user = &hub->users[i];
         int64_t expires = user->profile.status_expires_at_ms;
@@ -481,7 +483,7 @@ static void hub_check_status_expiry(Hub *hub) {
 
 void hub_account_tick(Hub *hub, int64_t now_mono_ms) {
     for (uint32_t i = 0; i < HUB_MAX_DEVICE_LINKS; i++) {
-        HubDeviceLink *link = &hub->device_links[i];
+        HubDeviceLink *link = &hub->auth.device_links[i];
         if (link->link_id != 0 && now_mono_ms >= link->deadline_ms) {
             Packet cancel = hub_link_cancel_packet(link->link_id);
             hub_send_link_to_others(hub, link->user_index, 0, 0, &cancel);
@@ -496,6 +498,6 @@ void hub_account_free(Hub *hub) {
         free(hub->users[i].profile.extras_wire);
         hub->users[i].profile.extras_wire = NULL;
     }
-    free(hub->user_groups);
-    hub->user_groups = NULL;
+    free(hub->account.user_groups);
+    hub->account.user_groups = NULL;
 }

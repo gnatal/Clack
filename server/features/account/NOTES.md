@@ -2,6 +2,25 @@
 
 Presence, user groups and profiles.
 
+## `account_api.h`
+- `ErrCode hub_handle_set_presence(Hub *hub, HubConn *conn, const Packet *packet);` — --- Presence, groups and account security (hub_account.c, Part 15) ---
+- `void hub_refresh_presence(Hub *hub, int32_t index, const HubConn *joining, const HubConn *lea...` — Recomputes a user's presence from their chat connections, counting `joining` (not yet signed in) and ignoring `leaving` (either may be NULL); broadcasts USER when it changed.
+- `bool hub_user_group_name_taken(const Hub *hub, StrSlice name);` — A group with this name exists (user names and group names never collide).
+- `void hub_account_tick(Hub *hub, int64_t now_mono_ms);` — Clears statuses whose time has come (maintenance tick) and frees links past their deadline.
+- `void hub_note_status_expiry(Hub *hub, int64_t expires_at_ms);` — Recomputes hub->next_status_expiry_ms after a profile change.
+- `void hub_user_groups_forget_user(Hub *hub, uint64_t user_id);` — A deleted account leaves every group; groups it created are deleted.
+- `ErrCode hub_handle_set_profile(Hub *hub, HubConn *conn, const Packet *packet);` — --- Profiles (hub_profile.c) ---
+- `ErrCode hub_profile_apply(Hub *hub, HubUser *user, const Packet *packet);` — Stores and broadcasts a SET_PROFILE-shaped change for `user` (no rate limit).
+
+## `account_state.h`
+- `uint64_t member_ids[PROTO_MAX_GROUP_MEMBERS];` — Strictly ascending.
+- `char name[PROTO_MAX_NAME_BYTES + 1];` — Empty for a DM.
+- `uint64_t creator_id;` — Part 10: who created the #channel (0 = the server, e.g. #general). Only the creator may remove other members.
+- `uint32_t member_count;` — Kept by hub_set_membership.
+- `HubUserGroup *user_groups;` — Part 15 (protocol v14).
+- `HubUserGroup *user_groups;` — Sorted by id, HUB_MAX_USER_GROUPS capacity.
+- `int64_t next_status_expiry_ms;` — Wall clock; 0 = no status expires.
+
 ## `hub_account.c`
 - **File overview:** Part 15 (protocol v14): presence, user groups, device-link relaying and status expiry. Account security (passwords, deletion, 2FA, key backups) lives in hub_security.c.
 - **File overview:** Presence is per connection and aggregated per user: DND wins (a person who asked not to be disturbed on one device is not available on another), then ONLINE, then AWAY (every device idle). OFFLINE means no chat connection.

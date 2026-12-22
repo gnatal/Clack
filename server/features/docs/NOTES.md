@@ -2,6 +2,12 @@
 
 Shared documents.
 
+## `docs_api.h`
+- `#define HUB_MAX_DOCS_PER_CHANNEL   64u` — Part 16 (protocol v15). Documents per channel, ops per document (key shares count against their own pseudo-document 0) and ops per DOC_SYNC page. Directory entries are streamed like the bootstrap.
+- `ErrCode hub_handle_doc_op(Hub *hub, HubConn *conn, const Packet *packet);` — --- Documents & sidebar (hub_docs.c, Part 16) ---
+- `void hub_boot_sidebar(Hub *hub, HubConn *conn);` — Bootstrap: the user's own encrypted sidebar layout (with the bookmarks phase).
+- `ErrCode hub_load_docs(Hub *hub);` — Startup: per-channel document counts and revisions.
+
 ## `hub_docs.c`
 - **File overview:** Part 16 (protocol v15): the per-channel document log (canvases, lists, the bookmarks bar and their key shares) and the personal sidebar layout.
 - **File overview:** Security model: Document ops are opaque E2EE ciphertext. The hub sees only who wrote to which document of which channel, and orders the ops: each channel has one log whose seq goes 1, 2, 3, ... without gaps, so a client that sees a gap knows to DOC_SYNC. Only members write or read a channel's log. A key share (KEYS, doc 0) must name a current member; every member sees which shares exist so any of them can fill a gap, but only the recipient can open one. An archived channel takes key shares only (people who still read it need keys); nothing new is written to its documents. Caps: HUB_MAX_DOCS_PER_CHANNEL documents, HUB_MAX_OPS_PER_DOC ops per document, and every op counts against the author's storage quota. The sidebar layout is an opaque blob sealed by the client for itself (like Part 14B bookmarks): last writer wins by version.

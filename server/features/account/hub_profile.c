@@ -3,7 +3,9 @@
 
 #include "core/bigbuf.h"
 #include "core/log.h"
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "features/auth/auth_api.h"
+#include "features/account/account_api.h"
 #include "platform/plat_fs.h"
 
 Packet hub_profile_packet(const HubUser *user) {

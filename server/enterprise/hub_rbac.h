@@ -1,7 +1,8 @@
 #ifndef CLACK_SERVER_HUB_RBAC_H
 #define CLACK_SERVER_HUB_RBAC_H
 
-#include "hub/hub_internal.h"
+#include "hub/hub_ctx.h"
+#include "enterprise/audit_log.h"
 #include "enterprise/rbac.h"
 
 typedef struct {
