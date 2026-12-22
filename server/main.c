@@ -4,7 +4,7 @@
 #include <string.h>
 #include <time.h>
 
-#include "hub/config.h"
+#include "hub/config/config.h"
 #include "core/log.h"
 #include "crypto/auth.h"
 #include "crypto/crypto.h"

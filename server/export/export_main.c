@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "hub/config.h"
+#include "hub/config/config.h"
 #include "crypto/crypto.h"
 #include "hub/hub.h"
 

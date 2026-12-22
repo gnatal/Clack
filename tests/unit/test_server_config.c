@@ -3,7 +3,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "hub/config.h"
+#include "hub/config/config.h"
 #include "platform/plat_fs.h"
 #include "test_util.h"
 

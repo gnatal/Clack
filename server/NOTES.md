@@ -5,6 +5,7 @@ Each folder has its own `NOTES.md` with the notes for its files.
 | Folder | What it holds |
 |---|---|
 | [hub/](hub/NOTES.md) | Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter and config |
+| [hub/config/](hub/config/NOTES.md) | Server configuration: settings registry, TOML parser, file/env/flag merging and reload |
 | [storage/](storage/NOTES.md) | SQLite database, segment log, blob store, backups and retention |
 | [features/auth/](features/auth/NOTES.md) | Sign-in, password and TOTP security, invites and guest visibility |
 | [features/account/](features/account/NOTES.md) | Presence, user groups and profiles |

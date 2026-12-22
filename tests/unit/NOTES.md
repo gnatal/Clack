@@ -1028,7 +1028,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `env.bytes[0] = 0x01;` — A DM envelope version is never a group one.
 
 ## `test_server_config.c`
-- **File overview:** Part 13: clack_server configuration (server/hub/config.c): the strict TOML subset, precedence (flags > CLACK_* env > TOML > defaults), and the hostile-input limits.
+- **File overview:** Part 13: clack_server configuration (server/hub/config/): the strict TOML subset, precedence (flags > CLACK_* env > TOML > defaults), and the hostile-input limits.
 - `CHECK(c.live.registration == PROTO_REGISTRATION_INVITE_ONLY);` — Not open by default.
 - `"[server]\nprot = 7200\n",` — Unknown key (typo).
 - `"[sever]\nport = 7200\n",` — Unknown section.

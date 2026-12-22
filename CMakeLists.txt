@@ -458,7 +458,9 @@ if(NOT CLACK_CLIENT_ONLY)
         server/features/docs/hub_docs.c
         server/features/auth/hub_guest.c
         server/storage/backup.c
-        server/hub/config.c
+        server/hub/config/config_settings.c
+        server/hub/config/config_toml.c
+        server/hub/config/config_load.c
     )
     target_include_directories(clack_hub PUBLIC server)
     target_link_libraries(clack_hub PUBLIC clack_core clack_crypto clack_net clack_media_codec clack_platform
