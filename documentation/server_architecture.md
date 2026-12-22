@@ -59,9 +59,13 @@ Patterns:
   connections) is owned by one thread, so there are no locks and no data
   races. Message order is simply the order in which the hub processes
   `SEND_TEXT` packets.
-* **`poll()`** is used rather than epoll/kqueue: it is portable, and at the
-  hub's connection cap (`HUB_MAX_CONNS` = 1000) the O(n) scan costs
-  microseconds. The loop is the only place that would change to adopt epoll.
+* **Readiness backend.** The loop still builds a poll()-style fd array each
+  iteration, but hands it to `platform/plat_pollset`, which diffs it against
+  the kernel's interest set and waits on kqueue (macOS/BSD), epoll (Linux) or
+  poll/WSAPoll (fallback). The backend is chosen by CMake at build time and is
+  logged at startup. Each fd carries a key (the connection's serial) so a
+  reused fd number is always re-registered. Kernel work per iteration is
+  O(changes + ready) instead of O(connections).
 * **SQLite writes are synchronous** on the hub thread, in WAL mode with
   `synchronous = NORMAL`. A message is stored, and gets its id, *before* it is
   fanned out, so a client never sees an id the hub could lose in a crash.

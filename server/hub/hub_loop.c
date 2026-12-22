@@ -1,6 +1,5 @@
 #include "hub/hub.h"
 
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,15 +16,29 @@
 #include "ops/ops_api.h"
 #include "enterprise/fed_api.h"
 #include "platform/plat_net.h"
+#include "platform/plat_pollset.h"
 
 #define HUB_POLL_MAX_WAIT_MS 1000
 
 #define HUB_MAX_ACCEPTS_PER_ITERATION 64u
 
+#define HUB_KEY_WAKE (UINT64_MAX - 0u)
+#define HUB_KEY_LISTEN (UINT64_MAX - 1u)
+#define HUB_KEY_LISTEN_V6 (UINT64_MAX - 2u)
+#define HUB_KEY_UDP (UINT64_MAX - 3u)
+
 typedef struct {
     Hub *hub;
     HubConn *conn;
 } HubDispatch;
+
+typedef struct {
+    PlatPollFd *fds;
+    uint64_t *keys;
+    HubConn **polled;
+    PlatPollSet *pollset;
+    size_t count;
+} HubLoop;
 
 static void hub_conn_destroy(Hub *hub, HubConn **conn_ptr) {
     HubConn *conn = *conn_ptr;
@@ -252,53 +265,89 @@ static void hub_drain_worker(Hub *hub) {
     }
 }
 
-static void hub_iterate(Hub *hub, PlatPollFd *fds, HubConn **polled) {
-    size_t count = 0;
-    fds[count++] = plat_pollfd(hub->wake_read_fd, POLLIN);
-    fds[count++] = plat_pollfd(hub->listen_fd, POLLIN);
-    size_t v6_slot = SIZE_MAX;
+static size_t hub_loop_push(HubLoop *loop, PlatPollFd fd, uint64_t key) {
+    size_t slot = loop->count;
+    loop->fds[slot] = fd;
+    loop->keys[slot] = key;
+    loop->polled[slot] = NULL;
+    loop->count++;
+    return slot;
+}
+
+static size_t hub_loop_push_many(HubLoop *loop, size_t added) {
+    size_t start = loop->count;
+    for (size_t i = start; i < start + added; i++) {
+        loop->keys[i] = PLAT_POLLSET_KEY_REFRESH;
+        loop->polled[i] = NULL;
+    }
+    loop->count += added;
+    return start;
+}
+
+typedef struct {
+    size_t v6_slot;
+    size_t udp_slot;
+    size_t admin_start;
+    size_t admin_count;
+    size_t fed_start;
+    size_t fed_count;
+    size_t conn_start;
+} HubLoopSlots;
+
+static HubLoopSlots hub_loop_collect(Hub *hub, HubLoop *loop) {
+    HubLoopSlots s = {.v6_slot = SIZE_MAX, .udp_slot = SIZE_MAX};
+    loop->count = 0;
+    hub_loop_push(loop, plat_pollfd(hub->wake_read_fd, POLLIN), HUB_KEY_WAKE);
+    hub_loop_push(loop, plat_pollfd(hub->listen_fd, POLLIN), HUB_KEY_LISTEN);
     if (hub->listen_fd_v6 >= 0) {
-        v6_slot = count;
-        fds[count++] = plat_pollfd(hub->listen_fd_v6, POLLIN);
+        s.v6_slot = hub_loop_push(loop, plat_pollfd(hub->listen_fd_v6, POLLIN), HUB_KEY_LISTEN_V6);
     }
-    size_t udp_slot = SIZE_MAX;
     if (hub->call.udp_fd >= 0) {
-        udp_slot = count;
-        fds[count++] = plat_pollfd(hub->call.udp_fd, POLLIN);
+        s.udp_slot = hub_loop_push(loop, plat_pollfd(hub->call.udp_fd, POLLIN), HUB_KEY_UDP);
     }
-    size_t admin_start = count;
-    size_t admin_count = hub_admin_poll_fds(hub, &fds[count]);
-    count += admin_count;
-    size_t fed_start = count;
-    size_t fed_count = hub_fed_poll_fds(hub, &fds[count]);
-    count += fed_count;
-    size_t conn_start = count;
+    s.admin_count = hub_admin_poll_fds(hub, &loop->fds[loop->count]);
+    s.admin_start = hub_loop_push_many(loop, s.admin_count);
+    s.fed_count = hub_fed_poll_fds(hub, &loop->fds[loop->count]);
+    s.fed_start = hub_loop_push_many(loop, s.fed_count);
+    s.conn_start = loop->count;
     for (uint32_t i = 0; i < hub->conn_count; i++) {
-        polled[count] = hub->conns[i];
-        fds[count++] = plat_pollfd(link_fd(hub->conns[i]->link), hub_conn_poll_events(hub->conns[i]));
+        HubConn *conn = hub->conns[i];
+        size_t slot = hub_loop_push(loop, plat_pollfd(link_fd(conn->link), hub_conn_poll_events(conn)), conn->serial);
+        loop->polled[slot] = conn;
     }
-    if (plat_poll(fds, count, hub_poll_timeout(hub, link_now_ms())) < 0 && errno != EINTR) {
-        LOG_ERROR("poll failed (errno %d)", errno);
+    return s;
+}
+
+static void hub_iterate(Hub *hub, HubLoop *loop) {
+    HubLoopSlots s = hub_loop_collect(hub, loop);
+    PlatPollFd *fds = loop->fds;
+    HubConn **polled = loop->polled;
+    size_t count = loop->count;
+    int ready = 0;
+    int timeout_ms = hub_poll_timeout(hub, link_now_ms());
+    ErrCode err = plat_pollset_poll(loop->pollset, fds, loop->keys, count, timeout_ms, &ready);
+    if (err != ERR_OK) {
+        LOG_ERROR("poll failed: %s", err_str(err));
         return;
     }
     if ((fds[0].revents & POLLIN) != 0) {
         plat_wake_drain(hub->wake_read_fd);
     }
-    if (udp_slot != SIZE_MAX && (fds[udp_slot].revents & POLLIN) != 0) {
+    if (s.udp_slot != SIZE_MAX && (fds[s.udp_slot].revents & POLLIN) != 0) {
         hub_call_on_udp_readable(hub);
     }
     hub_drain_worker(hub);
-    for (size_t i = conn_start; i < count; i++) {
+    for (size_t i = s.conn_start; i < count; i++) {
         if (fds[i].revents != 0 || link_has_buffered_rx(polled[i]->link)) {
             hub_service_conn(hub, polled[i], fds[i].revents);
         }
     }
-    hub_admin_on_poll(hub, &fds[admin_start], admin_count, link_now_ms());
-    hub_fed_on_poll(hub, &fds[fed_start], fed_count);
+    hub_admin_on_poll(hub, &fds[s.admin_start], s.admin_count, link_now_ms());
+    hub_fed_on_poll(hub, &fds[s.fed_start], s.fed_count);
     if ((fds[1].revents & POLLIN) != 0) {
         hub_accept_pending(hub, hub->listen_fd);
     }
-    if (v6_slot != SIZE_MAX && (fds[v6_slot].revents & POLLIN) != 0) {
+    if (s.v6_slot != SIZE_MAX && (fds[s.v6_slot].revents & POLLIN) != 0) {
         hub_accept_pending(hub, hub->listen_fd_v6);
     }
     hub_flush_all(hub);
@@ -314,19 +363,27 @@ ErrCode hub_run(Hub *hub) {
     if (hub == NULL) {
         return ERR_INVALID_ARG;
     }
-    size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS + HUB_MAX_FED_PEERS;
-    PlatPollFd *fds = calloc(slots, sizeof(*fds));
-    HubConn **polled = calloc(slots, sizeof(*polled));
-    if (fds == NULL || polled == NULL) {
-        free(fds);
-        free(polled);
-        return ERR_OUT_OF_MEMORY;
+    size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS + 1u + HUB_MAX_FED_PEERS;
+    HubLoop loop = {0};
+    loop.fds = calloc(slots, sizeof(*loop.fds));
+    loop.keys = calloc(slots, sizeof(*loop.keys));
+    loop.polled = calloc(slots, sizeof(*loop.polled));
+    ErrCode err = ERR_OUT_OF_MEMORY;
+    if (loop.fds != NULL && loop.keys != NULL && loop.polled != NULL) {
+        err = plat_pollset_create(slots, &loop.pollset);
     }
-    LOG_INFO("hub listening on port %u%s", (unsigned)hub->port, (hub->tls_ctx != NULL) ? " (TLS 1.3)" : "");
+    if (err != ERR_OK) {
+        goto cleanup;
+    }
+    LOG_INFO("hub listening on port %u%s (%s)", (unsigned)hub->port, (hub->tls_ctx != NULL) ? " (TLS 1.3)" : "",
+             plat_pollset_backend());
     while (!atomic_load(&hub->should_stop)) {
-        hub_iterate(hub, fds, polled);
+        hub_iterate(hub, &loop);
     }
-    free(fds);
-    free(polled);
-    return ERR_OK;
+cleanup:
+    plat_pollset_destroy(&loop.pollset);
+    free(loop.fds);
+    free(loop.keys);
+    free(loop.polled);
+    return err;
 }

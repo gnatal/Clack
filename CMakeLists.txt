@@ -120,8 +120,21 @@ endif()
 # and idle time behind one small API per concern, so no other module
 # includes a POSIX- or Win32-only header. Depends on core only.
 # ---------------------------------------------------------------------------
+if(APPLE OR CMAKE_SYSTEM_NAME MATCHES "BSD")
+    set(CLACK_POLLER_BACKENDS kqueue poll)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(CLACK_POLLER_BACKENDS epoll poll)
+else()
+    set(CLACK_POLLER_BACKENDS poll)
+endif()
+list(GET CLACK_POLLER_BACKENDS 0 CLACK_POLLER_BACKEND)
+message(STATUS "Hub poller backend: ${CLACK_POLLER_BACKEND}")
+set(CLACK_POLLER_COMMON src/platform/plat_poller_table.c src/platform/plat_pollset.c)
+
 add_library(clack_platform STATIC
     src/platform/plat_net.c
+    ${CLACK_POLLER_COMMON}
+    src/platform/plat_poller_${CLACK_POLLER_BACKEND}.c
     src/platform/plat_fs.c
     src/platform/plat_paths.c
     src/platform/plat_proc.c
@@ -135,6 +148,21 @@ if(WIN32)
     target_link_libraries(clack_platform PUBLIC ws2_32 advapi32 psapi)
 endif()
 clack_strict(clack_platform)
+
+function(clack_poller_tests)
+    foreach(backend ${CLACK_POLLER_BACKENDS})
+        set(name test_poller_${backend})
+        add_executable(${name} tests/unit/test_poller.c src/platform/plat_net.c
+            ${CLACK_POLLER_COMMON} src/platform/plat_poller_${backend}.c)
+        target_include_directories(${name} PRIVATE tests)
+        target_link_libraries(${name} PRIVATE clack_core)
+        if(WIN32)
+            target_link_libraries(${name} PRIVATE ws2_32)
+        endif()
+        clack_strict(${name})
+        add_test(NAME ${name} COMMAND ${name})
+    endforeach()
+endfunction()
 
 add_library(clack_core STATIC
     src/core/arena.c
@@ -530,6 +558,7 @@ if(CLACK_SERVER_ONLY)
         add_test(NAME ${t} COMMAND ${t})
     endforeach()
     target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
+    clack_poller_tests()
     return()
 endif()
 
@@ -719,6 +748,7 @@ clack_test(test_dnd_schedule   tests/unit/test_dnd_schedule.c   clack_ui_logic)
 clack_test(test_platform_paths tests/unit/test_platform_paths.c clack_platform clack_platform_desktop clack_crypto)
 target_compile_definitions(test_platform_paths PRIVATE CLACK_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 clack_test(test_platform_net   tests/unit/test_platform_net.c   clack_platform)
+clack_poller_tests()
 clack_test(test_os_notify      tests/unit/test_os_notify.c      clack_ui_logic clack_platform)
 clack_test(test_totp           tests/unit/test_totp.c           clack_crypto clack_core)
 clack_test(test_device_sync    tests/unit/test_device_sync.c    clack_crypto PkgConfig::SODIUM)

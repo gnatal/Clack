@@ -158,6 +158,6 @@ Bring the same modularity and readability pass done on `src/ui/` to `server/` (c
 - [x] **Trim monolithic internal headers:** `hub_internal.h` split into `hub/hub_ctx.h`, `hub_model.h`, `hub_limits.h` and per-feature `*_state.h` / `*_api.h`; `server_db.h` reduced to shared types and the core API (22 KB → 7 KB), with one header per repository.
 
 ### Performance, Scalability & Robustness
-- [ ] **Replace `poll()` with `epoll` / `kqueue` / `WSAPoll` abstraction:** keep `poll()` as the portable fallback while adding an `O(1)` readiness backend behind `platform/` so `clack_server` scales comfortably past `HUB_MAX_CONNS = 1,000`.
+- [x] **Replace `poll()` with `epoll` / `kqueue` / `WSAPoll` abstraction:** `platform/plat_poller.h` with compile-time backends (`plat_poller_{kqueue,epoll,poll}.c`) and the `plat_pollset` adapter used by `hub_iterate`; conformance test `test_poller_<backend>`. keep `poll()` as the portable fallback while adding an `O(1)` readiness backend behind `platform/` so `clack_server` scales comfortably past `HUB_MAX_CONNS = 1,000`.
 - [ ] **Audit hot-path allocations & error paths:** verify every packet handler uses bounded stack/arena buffers, uniform `ErrCode` + `goto cleanup` teardown, and consistent rate-limit + RBAC checks before touching SQLite or `SegmentLog`.
 - [ ] **Expand server fuzzing & fault-injection tests:** add fuzz targets for `config.c` (TOML parser), `hub_scim.c` (SCIM JSON), and `segment_log.c` (corrupted/truncated segment recovery), plus crash-recovery tests for partial writes.

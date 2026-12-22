@@ -173,7 +173,7 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - **File overview:** Startup steps `hub_create` runs from hub_lifecycle.c: loading state and opening the segment log.
 
 ## `hub_loop.c`
-- **File overview:** The single-threaded poll() event loop: accepts connections, services reads and writes, drains finished worker jobs, enforces deadlines, and removes closed connections only between dispatches.
+- **File overview:** The single-threaded readiness loop (kqueue/epoll/poll through plat_pollset): accepts connections, services reads and writes, drains finished worker jobs, enforces deadlines, and removes closed connections only between dispatches.
 - `static void hub_conn_destroy(Hub *hub, HubConn **conn_ptr) {` — Connections
 - `link_flush(conn->link);` — Best effort: lets a final ERROR (e.g. "name taken") reach the client.
 - `conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;` — The whole handshake plus AUTH must finish in this window, so idle sockets cannot hold connection slots.
@@ -182,6 +182,8 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `return;` — EAGAIN: nothing more to accept.
 - `static ErrCode hub_on_secured(void *ctx, const LinkPeer *peer) {` — Part 16: only links we dialed check the peer here (see hub_fed_link.c).
 - `revents |= POLLIN;` — TLS holds decrypted bytes poll() cannot see.
+- `#define HUB_KEY_WAKE (UINT64_MAX - 0u)` — Pollset keys for the fds that live as long as the loop. Connection serials count up from 1, so they never reach these values, and 0 (refresh every call) is used for the short admin and fed dial lists.
+- `size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS + 1u + HUB_MAX_FED_PEERS;` — 4 fixed fds (wake, listen, listen v6, UDP relay), the admin listener plus its connections, and the fed dial sockets.
 - `static void hub_sweep_closed(Hub *hub) {` — Removes closed connections. Runs only between dispatches, so no handler ever sees a connection freed underneath it.
 - `if (conn->user_index < 0 && !conn->is_auth_pending && now >= conn->auth_deadline_ms) {` — A connection whose password is on the worker is waiting on us, not stalling: the worker always answers.
 - `static void hub_flush_all(Hub *hub) {` — Flushes output and streams pending bootstrap state for every connection.

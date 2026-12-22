@@ -156,6 +156,32 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 - `ErrCode plat_user_dir(PlatDirKind kind, const char *app, char *out, size_t cap);` — plat_resolve_dir for this process, then creates the directory (and its parents); the last component is made owner-only (0700) on POSIX.
 - `ErrCode plat_make_dirs(const char *path);` — mkdir -p for an absolute path ending with a separator. Directories it creates are 0700; existing ones keep their permissions.
 
+## `plat_poller.h`
+- **File overview:** Server Part 6: one readiness API with a backend picked at build time by CMake (`CLACK_POLLER_BACKENDS`: kqueue on macOS/BSD, epoll on Linux, poll elsewhere, including Windows via WSAPoll). There is no vtable: exactly one `plat_poller_<backend>.c` is linked into `clack_platform`, the same way the `crypto/keychain_*.c` backends work. Each backend also builds its own `test_poller_<backend>` from the same conformance test.
+- `#define PLAT_POLLER_IN 0x1u` — Interest is level-triggered on every backend: a readable fd keeps reporting until it is drained, which is what the hub loop already expects from poll().
+- `#define PLAT_POLLER_MAX_FD (1 << 20)` — Registries are indexed by fd. The cap bounds that table (16 MiB worst case at 16 bytes an entry) whatever fd number the kernel hands out.
+- `ErrCode plat_poller_modify(PlatPoller *poller, int fd, uint32_t events);` — Contract: after modify, the kernel interest is exactly `events`, even if the fd was closed and its number reused since it was added (epoll falls back from MOD to ADD on ENOENT, kqueue re-applies EV_ADD/EV_DELETE for both filters). The pollset relies on this to handle fd reuse.
+- `ErrCode plat_poller_remove(PlatPoller *poller, int fd);` — The user-space registry is the source of truth. Kernel errors on delete (the fd is already closed, so it already left the epoll/kqueue set) are ignored.
+- `ErrCode plat_poller_wait(...)` — EINTR returns ERR_OK with zero events, so a signal just ends the iteration early. kqueue reports read and write as separate filters, so one fd can appear twice in one wait. Callers OR the flags together.
+
+## `plat_poller_table.c`
+- **File overview:** fd-indexed registry shared by all backends: `{is_registered, events, slot}` per fd, grown by doubling up to PLAT_POLLER_MAX_FD. `capacity` caps how many fds may be registered (ERR_LIMIT_REACHED), not the fd numbers themselves. `slot` is only used by the poll backend (its index into the dense pollfd array).
+
+## `plat_poller_kqueue.c`
+- `static bool kq_change(int kq, int fd, int16_t filter, uint16_t flags) {` — One kevent() call per change, not a batched changelist: with a batch, one failing change (ENOENT deleting a filter that was never added) would hide whether the others applied.
+- `static uint32_t kq_events_of(const struct kevent *ev) {` — EV_EOF maps to HUP, plus ERR when fflags carries a socket error. The hub reads on HUP, so it sees the close through link_read just as it did with poll(). With no filter registered (events == 0, only while an auth job is on the worker) kqueue reports nothing, not even hangup. That is fine: the worker result arrives through the wake fd and the next iteration registers IN again.
+
+## `plat_poller_epoll.c`
+- `static ErrCode ep_ctl(int ep, int op, int fd, uint32_t events) {` — Exactly one fallback attempt: ADD→MOD on EEXIST, MOD→ADD on ENOENT (a closed fd leaves the epoll set on its own, so a reused number is "missing" in the kernel while still registered in our table). epoll always reports EPOLLERR/EPOLLHUP, even with an empty interest mask.
+
+## `plat_poller_poll.c`
+- **File overview:** Portable fallback over plat_poll (poll / WSAPoll). Dense pollfd array with swap-remove; the table records each fd's slot. Still O(n) per wait, but n only counts registered fds and the interface is the same as the O(ready) backends.
+
+## `plat_pollset.h`
+- **File overview:** Adapter that lets a caller keep rebuilding a poll()-style `PlatPollFd` array every iteration (as hub_iterate does) while using the O(ready) backend underneath. Each call diffs the array against what is registered: unseen fds are added, fds missing from this call are removed, and kernel calls happen only for changes. The user-space walk over the array is still O(n), but those are cheap memory reads; the syscalls are O(changes) and the wait is O(ready).
+- `#define PLAT_POLLSET_KEY_REFRESH 0u` — Keys identify what owns an fd. Same fd and same key means the same object, so no syscall is made when the interest is unchanged. A different key means the fd was closed and its number reused, so the interest is re-applied with modify. Key 0 re-applies every call, which is safe for short lists whose owners do not carry a stable id (admin and fed dial sockets).
+- `ErrCode plat_pollset_poll(...)` — A negative fd is skipped and gets revents 0, as with poll(). The same fd twice in one call is ERR_INVALID_ARG. An fd that cannot be registered gets POLLNVAL and the wait does not block, so the caller handles it right away, as it would with poll(). Only POLLIN/POLLOUT the caller asked for are reported; ERR and HUP are always reported.
+
 ## `plat_proc.c`
 - `char *const *args = (char *const *)argv;` — posix_spawnp's argv is `char *const[]` for historical reasons; it never writes through it.
 - `return ERR_UNAVAILABLE;` — Helper not installed.
