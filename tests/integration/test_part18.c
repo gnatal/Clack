@@ -12,7 +12,7 @@
 #include "crypto/e2ee.h"
 #include "crypto/page_cipher.h"
 #include "db/db.h"
-#include "hub.h"
+#include "hub/hub.h"
 #include "net/link.h"
 #include "net/protocol.h"
 #include "net/transport.h"

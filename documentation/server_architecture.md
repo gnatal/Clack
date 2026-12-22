@@ -130,7 +130,7 @@ client never supplies them.
 
 ### Rate limiting
 
-Each user has one token bucket (`server/rate_limit.c`) shared by all of that
+Each user has one token bucket (`server/hub/rate_limit.c`) shared by all of that
 user's connections, so opening more connections does not buy more throughput.
 Defaults: burst 20, refill 5 per second (`--rate-burst`, `--rate-per-sec`).
 A refused request gets `ERROR RATE_LIMITED`. The bucket counts in

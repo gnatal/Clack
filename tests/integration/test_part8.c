@@ -17,7 +17,7 @@
 #include <unistd.h>
 
 #include "crypto/crypto.h"
-#include "hub.h"
+#include "hub/hub.h"
 #include "net/link.h"
 #include "net/protocol.h"
 #include "test_util.h"

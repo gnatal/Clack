@@ -121,7 +121,7 @@ Carried inside the outer UDP relay envelope `[0xC8][relay_token[16]][GroupMediaC
 
 ---
 
-## 3. Zero-Knowledge SFU Relay & Amplification Defense (`server/hub_call.c`)
+## 3. Zero-Knowledge SFU Relay & Amplification Defense (`server/features/calls/hub_call.c`)
 
 - Each participant sends a 17-byte `[0xC8][relay_token[16]]` probe to register its UDP NAT address with the hub.
 - For every subsequent datagram, the hub looks up the sender's `HubHuddleParticipant` by constant-time token comparison, swaps `relay_token` for each other active participant's token, and forwards the encrypted `GroupMediaCrypto` datagram verbatim.

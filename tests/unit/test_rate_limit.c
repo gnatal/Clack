@@ -1,4 +1,4 @@
-#include "rate_limit.h"
+#include "hub/rate_limit.h"
 #include "test_util.h"
 
 static void test_burst_then_refuse(void) {

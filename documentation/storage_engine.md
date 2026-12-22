@@ -11,10 +11,10 @@ SQLite (`ServerDb`, schema v7) retains low-frequency control-plane metadata
 ownership/visibility), while every chat message flows exclusively through the
 append-only segment log.
 
-Implementation: `src/core/crc32.h/.c`, `server/segment_log.h/.c`,
-`src/core/ringbuf.h/.c`, `src/net/link.h/.c`, `server/hub.c`,
-`server/hub_proto.c`, `server/hub_blob.c`, `server/hub_emoji.c`,
-`server/server_db.c`, `server/main.c`.
+Implementation: `src/core/crc32.h/.c`, `server/storage/segment_log.h/.c`,
+`src/core/ringbuf.h/.c`, `src/net/link.h/.c`, `server/hub/hub.c`,
+`server/hub/hub_proto.c`, `server/features/media/hub_blob.c`, `server/features/media/hub_emoji.c`,
+`server/storage/server_db.c`, `server/main.c`.
 
 ---
 
@@ -176,7 +176,7 @@ On startup (`seglog_open`):
 To prevent a malicious user from exhausting VPS disk space with large messages
 or encrypted blobs:
 
-1. **Token-Bucket Rate Limiting:** Every user's `TokenBucket` (`server/rate_limit.c`)
+1. **Token-Bucket Rate Limiting:** Every user's `TokenBucket` (`server/hub/rate_limit.c`)
    is checked *before* any disk write (`SEND_TEXT`, `SEND_ATTACHMENT`, `BLOB_PUT`).
 2. **Per-User Byte Quotas (`--user-byte-quota`, default `100 MiB`):**
    * Tracked per `HubUser` as `stored_bytes` (segment records + owned blobs)

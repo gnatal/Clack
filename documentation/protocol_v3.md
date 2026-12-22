@@ -7,8 +7,8 @@ refused with `ERR_UNSUPPORTED_VERSION`, since they cannot parse the new
 packets and fields.
 
 Implementation: `src/net/protocol.c` (encoding and decoding),
-`src/net/transfer.c` (client data link), `server/hub_blob.c` and
-`server/blob_store.c` (hub).
+`src/net/transfer.c` (client data link), `server/features/media/hub_blob.c` and
+`server/storage/blob_store.c` (hub).
 
 ## 1. Two connections per user
 

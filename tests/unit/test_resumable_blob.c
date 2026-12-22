@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "blob_store.h"
+#include "storage/blob_store.h"
 #include "core/attachment.h"
 #include "crypto/crypto.h"
 #include "platform/plat_fs.h"

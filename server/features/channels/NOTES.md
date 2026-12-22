@@ -1,0 +1,45 @@
+# `server/features/channels/` Notes
+
+Channels, membership, DMs and sender keys.
+
+## `hub_channels.c`
+- **File overview:** Part 16 (protocol v15): public/private channels, the channel browser, topics and descriptions, rename / archive / delete, and group DMs.
+- **File overview:** Security model: Every change is authorized here. Creator only: rename, visibility, archive, unarchive, delete (#general has creator 0: nobody). Part 21: the channel's managers may do the same except delete; workspace admins and owners may do all of it in any channel. Topic and description: any member who is not a guest. DMs and group DMs are never updated (a group DM is converted instead). Guests never browse, join, create or update channels. "No such channel", "private" and "not a member" get the same answer, so outsiders cannot probe which channel ids exist. An archived channel is read-only (hub_refuse_if_archived is checked by every handler that would add to it). A deleted channel keeps its slot (ids stay sorted) but has no members, no name and is never announced again.
+- `Packet hub_channel_packet(const Hub *hub, const HubChannel *channel) {` — Packets and introductions
+- `p.data.channel.flags |= (uint8_t)PROTO_CHANNEL_SHARED;` — Members bind crypto_id.
+- `p.data.channel.posting_policy = channel->posting_policy;` — Part 21 (v19).
+- `return err;` — Storage failure: drop the connection, keep serving others.
+- `hub_guest_reveal_channel(hub, channel_index, user_index);` — Guests learn who they can now see before any MEMBER names them.
+- `hub_fed_on_member(hub, channel_index, user_index, true);` — Part 16: the peer hub learns them.
+- `ErrCode hub_handle_channel_list_public(Hub *hub, HubConn *conn) {` — Channel browser and self-join
+- `conn->is_listing_directory = true;` — A new request restarts the listing (the client wants a fresh view).
+- `static bool hub_directory_lists(const Hub *hub, const HubConn *conn, int32_t channel_index) {` — Public channels, plus private ones the asker belongs to (Part 21: every named channel for an admin's console listing).
+- `hub_introduce_channel(hub, ch, conn->user_index);` — Idempotent: lets the client switch.
+- `hub_send_error(conn, PROTO_ERR_INFO_BARRIER, channel_id);` — Part 21.
+- `static bool hub_update_is_creator_only(ProtoChannelUpdateOp op) {` — CHANNEL_UPDATE
+- `static int32_t hub_updatable_channel(Hub *hub, HubConn *conn, const Packet *p) {` — The channel this update may change, or -1 (an error has been sent).
+- `return ERR_OK;` — Same name: nothing to do.
+- `ErrCode hub_channel_delete(Hub *hub, int32_t ch, uint64_t by_user_id) {` — Members are told first (while they still are members), then everything in memory forgets the channel.
+- `hub_announce_channel(hub, ch);` — Every member sees the new state (the asker included).
+- `static bool hub_group_dm_members(const Hub *hub, int32_t self_index, ByteSlice others, uint64...` — Group DMs
+- `static bool hub_group_dm_members(const Hub *hub, int32_t self_index, ByteSlice others, uint64...` — The full member set (asker included), ascending, or false when someone is unknown, deleted or hidden from the asker (all answered alike).
+- `if (id == self_id || index < 0 || hub->users[index].is_deactivated || hub->users[index].is_re...` — Part 16: remote (federated) people only take part in their shared channel.
+- `static void hub_group_dm_key(const uint64_t *ids, size_t count, char out[64]) {` — "@gdm-" + the first 16 bytes (hex) of SHA-256 over the member ids: a unique name column value no #channel can ever have ('@' is not allowed).
+- `return err;` — Storage failure: drop the connection, keep serving others.
+- `hub_send_error(conn, PROTO_ERR_INFO_BARRIER, 0);` — Part 21.
+- `hub_send(conn, &channel);` — Lets the asker's client switch to it.
+- `ErrCode hub_handle_convert_group_dm(Hub *hub, HubConn *conn, const Packet *p) {` — Any member may turn a group DM into a private #channel they then own. Its history, members and keys stay; from then on people can be invited.
+
+## `hub_group.c`
+- **File overview:** Part 10: leaving and removing channel members, and relaying Sender Keys.
+- **File overview:** Security model: Membership changes are authorized here, on the hub: anyone may leave a #channel they belong to (except the default one), and only a channel's creator may remove someone else. DMs never change membership. Sender Keys are opaque ciphertext sealed pairwise between two members (documentation/sender_keys.md). The hub checks that sender and recipient are both members, stores the blob for offline recipients, and forwards it. It can never read a chain key. A removed member stops receiving fan-out and SYNC immediately (the membership bit is cleared before anyone is told), and every remaining member is told so their clients rotate their own Sender Keys.
+- `ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_index, uint64_t by_us...` — Removes the membership in the database and memory, stops live delivery to the user's connections, and tells the remaining members and the user.
+- `err = sdb_delete_member_cursor(hub->db, channel->id, user->id);` — Part 14A.
+- `hub_send_to_members(hub, channel_index, &left);` — The remaining members.
+- `hub_send_to_user(hub, user_index, &left);` — And the one who is gone.
+- `hub_fed_on_member(hub, channel_index, user_index, false);` — Part 16: their hub stops relaying.
+- `return hub_note_departure(hub, channel_index);` — Part 16: documents written from now on need a key the departed member never saw.
+- `static int32_t hub_changeable_channel(Hub *hub, HubConn *conn, uint64_t channel_id) {` — The #channel the connection's user may change membership in, or -1 (an error has been sent). Unknown, not-a-member, DM, group DM (Part 16: a fixed set; convert it to change members) and #general look alike.
+- `if (recipient < 0 || !hub_is_member(hub, recipient, ch)) {` — A key for someone who just left (or never was a member) is dropped quietly: the sender's view of the member list may lag by one event. Part 15: a key addressed to oneself reaches the account's other devices (they share the identity) and waits in the mailbox for a device linked later.
+- `hub_fed_on_sender_key(hub, ch, conn->user_index, recipient, epoch, ct);` — Part 16: their hub keeps the mailbox and delivers it.
+- `return err;` — Storage failure: drop the connection, keep serving others.

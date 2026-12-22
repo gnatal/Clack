@@ -1,7 +1,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 
-#include "rbac.h"
+#include "enterprise/rbac.h"
 #include "test_util.h"
 
 static const ProtoRole NON_ADMINS[] = {PROTO_ROLE_MEMBER, PROTO_ROLE_MULTI_GUEST, PROTO_ROLE_SINGLE_GUEST};

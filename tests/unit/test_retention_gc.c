@@ -6,7 +6,7 @@
 
 #include "net/protocol.h"
 #include "platform/plat_fs.h"
-#include "retention.h"
+#include "storage/retention.h"
 #include "test_util.h"
 
 #define DAY_MS RETENTION_DAY_MS

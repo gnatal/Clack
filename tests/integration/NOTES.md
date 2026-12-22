@@ -197,7 +197,7 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - **File overview:** Part 13 integration tests (protocol v12): 1. Two hubs speaking native TLS 1.3 under the pinned-identity handshake: one on IPv4 127.0.0.1, one on IPv6 [::1]. Untrusted certificates and plaintext clients are refused. 2. The admin listener: GET /healthz (JSON) and GET /metrics (Prometheus), plus bounded handling of junk requests. 3. Invites: invite-only refusal, the bootstrap invite, a valid invite, refusal after max uses and after revocation (operator tools while the hub runs), and a live reload (SIGHUP path) closing registration. 4. --backup and --verify-backup through the clack_server binary, and a tampered backup failing verification. 5. One client with two workspaces (an account on each hub): E2EE DMs on both, independent unread counts, and no cross-workspace leakage: the token, pinned hub key and E2EE keys of one workspace are useless on the other, and neither hub stores any plaintext.
 - `static bool write_self_signed(const char *cert_path, const char *key_path) {` — Certificates (generated per run; never checked in)
 - `typedef struct {` — Hubs
-- `static ErrCode test_reload(void *ctx, HubLiveSettings *out) {` — The hub's reload hook, as server/config.c provides it to clack_server.
+- `static ErrCode test_reload(void *ctx, HubLiveSettings *out) {` — The hub's reload hook, as server/hub/config.c provides it to clack_server.
 - `typedef struct {` — Clients
 - `uint32_t e2ee_received;` — The workspace's unread count in this test.
 - `NetCommand sync = {.type = NET_CMD_SYNC};` — Live delivery follows a sync.

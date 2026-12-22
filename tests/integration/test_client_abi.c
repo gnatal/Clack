@@ -6,7 +6,7 @@
 #include <unistd.h>
 
 #include "clack/clack_client.h"
-#include "hub.h"
+#include "hub/hub.h"
 #include "test_util.h"
 
 #define TEST_PASSWORD "companion-abi-password"

@@ -33,7 +33,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `CHECK(strcmp(att.name, "a.bin") == 0);` — Unchanged on refusal.
 
 ## `test_audit_log.c`
-- **File overview:** Part 21: the hash-chained audit log (server/audit_log.c). Tampering is simulated the way an attacker with the database file would do it: open it with plain SQLite, drop the append-only triggers and edit rows.
+- **File overview:** Part 21: the hash-chained audit log (server/enterprise/audit_log.c). Tampering is simulated the way an attacker with the database file would do it: open it with plain SQLite, drop the append-only triggers and edit rows.
 - `static void write_five_entries(void) {` — A fresh log with five entries, closed again so raw SQLite can open the file.
 - `write_five_entries();` — Changing who did it is caught the same way.
 - `write_five_entries();` — A hole in the middle.
@@ -790,7 +790,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `int64_t later = (int64_t)1 << 50;` — Years of idle time must neither overflow nor bank more than `burst`.
 
 ## `test_rbac.c`
-- **File overview:** Part 21: the role-based access control matrix (server/rbac.c). The central property: no non-admin role can invoke any admin operation.
+- **File overview:** Part 21: the role-based access control matrix (server/enterprise/rbac.c). The central property: no non-admin role can invoke any admin operation.
 - `CHECK(rbac_role_has(PROTO_ROLE_OWNER, perm));` — Owners may do everything.
 - `for (uint32_t p = RBAC_MANAGE_USERS; p <= RBAC_MANAGE_BARRIERS; p++) {` — Every permission, not just the ones ops map to.
 - `CHECK(rbac_can_set_role(PROTO_ROLE_ADMIN, PROTO_ROLE_MEMBER, PROTO_ROLE_ADMIN));` — Admins promote and demote members/admins, never to or from owner.
@@ -826,7 +826,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `CHECK(blob_writer_begin_resumable(store, 1u, sha, sizeof(payload), &off1, &w1) == ERR_OK);` — User 1 still resumes at 1024.
 
 ## `test_retention_gc.c`
-- **File overview:** Part 21: retention and blob garbage collection (server/retention.c). Expired segments are reclaimed and orphaned blobs deleted, while every blob something still uses (a surviving message, another channel, an emote, a recent upload) stays on disk.
+- **File overview:** Part 21: retention and blob garbage collection (server/storage/retention.c). Expired segments are reclaimed and orphaned blobs deleted, while every blob something still uses (a surviving message, another channel, an emote, a recent upload) stays on disk.
 - `static const int64_t NOW_MS = 1760000000000;` — Fixed clock.
 - `static void make_blob(Fixture *f, char tag, int64_t created_ms, uint8_t out_sha[ATTACH_SHA256...` — A distinct blob uploaded by alice at `created_ms`.
 - `static void post(Fixture *f, uint64_t channel_id, int64_t at_ms, const uint8_t *blob_sha) {` — Appends the record the hub would store for an encrypted message, optionally with one attachment (recorded in channel_blobs like the hub does).
@@ -1024,7 +1024,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `env.bytes[0] = 0x01;` — A DM envelope version is never a group one.
 
 ## `test_server_config.c`
-- **File overview:** Part 13: clack_server configuration (server/config.c): the strict TOML subset, precedence (flags > CLACK_* env > TOML > defaults), and the hostile-input limits.
+- **File overview:** Part 13: clack_server configuration (server/hub/config.c): the strict TOML subset, precedence (flags > CLACK_* env > TOML > defaults), and the hostile-input limits.
 - `CHECK(c.live.registration == PROTO_REGISTRATION_INVITE_ONLY);` — Not open by default.
 - `"[server]\nprot = 7200\n",` — Unknown key (typo).
 - `"[sever]\nport = 7200\n",` — Unknown section.

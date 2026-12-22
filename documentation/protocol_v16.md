@@ -62,7 +62,7 @@ quota_used_bytes  : u64   user's current stored bytes on this hub
 quota_limit_bytes : u64   user's configured byte quota (0 = unlimited)
 ```
 
-### 2.3 Security Model (`server/blob_store.c`, `server/hub_blob.c`)
+### 2.3 Security Model (`server/storage/blob_store.c`, `server/features/media/hub_blob.c`)
 
 - Partial uploads are stored per `(owner_user_id, sha256)` under `part-<owner_id>-<hex>` so two users uploading the same blob never share partial state (preserving per-user proof of possession).
 - On unexpected data-link disconnect, `hub_conn_release_transfers` calls `blob_writer_suspend` to preserve the partial file on disk.

@@ -10,7 +10,7 @@ Both files are created with mode 0600. Every row read back is validated
 again (name alphabet, UTF-8, length limits), because a file on disk is
 treated as untrusted input.
 
-## 1. Hub: `server/server_db.c` (`user_version = 1`)
+## 1. Hub: `server/storage/server_db.c` (`user_version = 1`)
 
 ```
 ┌──────────────────────┐        ┌──────────────────────────┐

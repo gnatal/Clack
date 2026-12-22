@@ -6,12 +6,12 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "blob_store.h"
+#include "storage/blob_store.h"
 #include "crypto/crypto.h"
-#include "hub.h"
+#include "hub/hub.h"
 #include "net/transport.h"
-#include "segment_log.h"
-#include "server_db.h"
+#include "storage/segment_log.h"
+#include "storage/server_db.h"
 #include "test_util.h"
 
 #define TEST_PASSWORD  "part21-test-password"

@@ -13,7 +13,7 @@
 #include "core/emoji_data.h"
 #include "crypto/crypto.h"
 #include "crypto/media_crypto.h"
-#include "hub.h"
+#include "hub/hub.h"
 #include "media/avatar.h"
 #include "net/call_wire.h"
 #include "net/link.h"

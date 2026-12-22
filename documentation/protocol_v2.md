@@ -6,7 +6,7 @@ now superseded). Every client keeps one encrypted TCP connection to the hub
 
 Implementation: `src/net/protocol.c` (pure encoding and decoding, unit-tested
 and shared by both sides), `src/net/link.c` (framing, handshake, encryption),
-`src/net/transport.c` (client thread) and `server/hub_proto.c` (hub).
+`src/net/transport.c` (client thread) and `server/hub/hub_proto.c` (hub).
 
 All integers are **unsigned big-endian** unless stated otherwise. Every byte
 received is treated as hostile and is validated before it is used.

@@ -4,8 +4,8 @@
 
 #include "core/json.h"
 #include "core/log.h"
-#include "hub_metrics.h"
-#include "hub_status.h"
+#include "ops/hub_metrics.h"
+#include "ops/hub_status.h"
 #include "platform/plat_time.h"
 #include "test_util.h"
 

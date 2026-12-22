@@ -8,7 +8,7 @@ with `ERR_UNSUPPORTED_VERSION`.
 
 Implementation: `src/net/protocol.c`, `src/net/link.c` (hello signature),
 `src/net/transport.c` (credentials, identity pinning), `src/crypto/auth.c`,
-`server/hub_auth.c`, `server/hub_profile.c`.
+`server/features/auth/hub_auth.c`, `server/features/account/hub_profile.c`.
 
 For the whole lifecycle (keychain, pinning, avatar caching), see
 [`auth_and_profiles.md`](auth_and_profiles.md).

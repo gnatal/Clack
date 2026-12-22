@@ -11,7 +11,7 @@
 #include "crypto/page_cipher.h"
 #include "crypto/sender_keys.h"
 #include "db/db.h"
-#include "hub.h"
+#include "hub/hub.h"
 #include "net/transport.h"
 #include "test_util.h"
 

@@ -401,51 +401,51 @@ endif()
 # ---------------------------------------------------------------------------
 if(NOT CLACK_CLIENT_ONLY)
     add_library(clack_hub STATIC
-        server/rate_limit.c
-        server/segment_log.c
-        server/server_db.c
-        server/hub.c
-        server/hub_proto.c
-        server/hub_blob.c
-        server/hub_emoji.c
-        server/hub_auth.c
-        server/hub_profile.c
-        server/hub_call.c
-        server/hub_group.c
-        server/hub_worker.c
-        server/server_db_account.c
-        server/server_db_e2ee.c
-        server/blob_store.c
-        server/server_db_invite.c
-        server/server_db_pins.c
-        server/server_db_v14.c
-        server/server_db_v15.c
-        server/server_db_v16.c
-        server/rbac.c
-        server/audit_log.c
-        server/retention.c
-        server/hub_rbac.c
-        server/hub_admin_ops.c
-        server/hub_moderation.c
-        server/hub_sso.c
-        server/hub_export.c
-        server/hub_scim.c
-        server/export.c
-        server/export_zip.c
-        server/hub_account.c
-        server/hub_security.c
-        server/hub_metrics.c
-        server/hub_status.c
-        server/hub_admin.c
-        server/hub_ops.c
-        server/hub_invite.c
-        server/hub_productivity.c
-        server/hub_channels.c
-        server/hub_fed.c
-        server/hub_docs.c
-        server/hub_guest.c
-        server/backup.c
-        server/config.c
+        server/hub/rate_limit.c
+        server/storage/segment_log.c
+        server/storage/server_db.c
+        server/hub/hub.c
+        server/hub/hub_proto.c
+        server/features/media/hub_blob.c
+        server/features/media/hub_emoji.c
+        server/features/auth/hub_auth.c
+        server/features/account/hub_profile.c
+        server/features/calls/hub_call.c
+        server/features/channels/hub_group.c
+        server/hub/hub_worker.c
+        server/storage/server_db_account.c
+        server/storage/server_db_e2ee.c
+        server/storage/blob_store.c
+        server/storage/server_db_invite.c
+        server/storage/server_db_pins.c
+        server/storage/server_db_v14.c
+        server/storage/server_db_v15.c
+        server/storage/server_db_v16.c
+        server/enterprise/rbac.c
+        server/enterprise/audit_log.c
+        server/storage/retention.c
+        server/enterprise/hub_rbac.c
+        server/enterprise/hub_admin_ops.c
+        server/enterprise/hub_moderation.c
+        server/enterprise/hub_sso.c
+        server/enterprise/hub_export.c
+        server/enterprise/hub_scim.c
+        server/export/export.c
+        server/export/export_zip.c
+        server/features/account/hub_account.c
+        server/features/auth/hub_security.c
+        server/ops/hub_metrics.c
+        server/ops/hub_status.c
+        server/ops/hub_admin.c
+        server/ops/hub_ops.c
+        server/features/auth/hub_invite.c
+        server/features/productivity/hub_productivity.c
+        server/features/channels/hub_channels.c
+        server/enterprise/hub_fed.c
+        server/features/docs/hub_docs.c
+        server/features/auth/hub_guest.c
+        server/storage/backup.c
+        server/hub/config.c
     )
     target_include_directories(clack_hub PUBLIC server)
     target_link_libraries(clack_hub PUBLIC clack_core clack_crypto clack_net clack_media_codec clack_platform
@@ -460,7 +460,7 @@ if(NOT CLACK_CLIENT_ONLY)
     endif()
     install(TARGETS clack_server RUNTIME DESTINATION bin)
     # Part 21: offline Slack-compatible export and its checker.
-    add_executable(clack_export server/export_main.c)
+    add_executable(clack_export server/export/export_main.c)
     target_link_libraries(clack_export PRIVATE clack_hub)
     clack_strict(clack_export)
     install(TARGETS clack_export RUNTIME DESTINATION bin)

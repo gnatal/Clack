@@ -5,7 +5,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "audit_log.h"
+#include "enterprise/audit_log.h"
 #include "test_util.h"
 
 static char g_db_path[512];

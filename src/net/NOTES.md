@@ -444,7 +444,7 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `PROTO_LINK_REVEAL  = 3,` — New device: pk_new.
 - `PROTO_LINK_PAYLOAD = 4,` — Existing device: identity sealed under the SAS key.
 - `typedef enum {` — Status values carried by PACKET_SCHEDULED_ITEM (v13, Part 14B).
-- `typedef enum {` — Who may create an account on the hub (v12). Values are part of the wire format. The hub library's zero value is OPEN (explicit tests); the shipped clack_server binary defaults to INVITE_ONLY (server/config.c).
+- `typedef enum {` — Who may create an account on the hub (v12). Values are part of the wire format. The hub library's zero value is OPEN (explicit tests); the shipped clack_server binary defaults to INVITE_ONLY (server/hub/config.c).
 - `typedef enum {` — WORKSPACE_INFO feature bits (v12). Unknown bits are ignored by clients.
 - `PROTO_FEATURE_TLS     = 0x04u,` — The hub also listens with native TLS 1.3.
 - `PROTO_FEATURE_INVITES = 0x08u,` — Members may create invite links in-app.
@@ -715,7 +715,7 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `uint8_t flags;` — ProtoAdminUserFlags.
 - `uint64_t quota_bytes;` — 0 = unlimited.
 - `uint64_t actor_id;` — 0 = the operator (CLI) or the hub itself.
-- `uint16_t action;` — AuditAction (server/audit_log.h).
+- `uint16_t action;` — AuditAction (server/enterprise/audit_log.h).
 - `uint8_t target_kind;` — AuditTarget.
 - `StrSlice detail;` — 0..PROTO_MAX_AUDIT_DETAIL_BYTES.
 - `uint8_t hash[PROTO_AUDIT_HASH_BYTES];` — This entry's chain hash.

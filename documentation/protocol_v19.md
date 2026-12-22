@@ -14,7 +14,7 @@ Encoders and decoders are in `src/net/protocol_v19.c`, and the client-side mappi
 | `MULTI_GUEST` | 3 | guest kind (Part 16) | No admin operation. |
 | `SINGLE_GUEST` | 4 | guest kind (Part 16) | No admin operation. |
 
-The matrix is a set of pure functions in `server/rbac.c`, and `tests/unit/test_rbac.c` checks every op against every role. A workspace always has an owner. On a new hub the first eligible account becomes the owner. On a hub upgraded from v18 the oldest eligible account does. An eligible account is local, not a guest, and not deactivated. The audit log records the choice (`owner_bootstrap`). The last owner cannot be demoted.
+The matrix is a set of pure functions in `server/enterprise/rbac.c`, and `tests/unit/test_rbac.c` checks every op against every role. A workspace always has an owner. On a new hub the first eligible account becomes the owner. On a hub upgraded from v18 the oldest eligible account does. An eligible account is local, not a guest, and not deactivated. The audit log records the choice (`owner_bootstrap`). The last owner cannot be demoted.
 
 `PACKET_USER` gains a trailing `u8 role`.
 

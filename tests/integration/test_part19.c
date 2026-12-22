@@ -11,8 +11,8 @@
 
 #include "crypto/crypto.h"
 #include "crypto/media_crypto.h"
-#include "hub.h"
-#include "hub_status.h"
+#include "hub/hub.h"
+#include "ops/hub_status.h"
 #include "media/screen_annotate.h"
 #include "net/call_wire.h"
 #include "net/jitter.h"

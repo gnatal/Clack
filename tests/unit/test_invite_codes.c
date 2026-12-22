@@ -5,9 +5,9 @@
 
 #include "crypto/auth.h"
 #include "crypto/crypto.h"
-#include "hub.h"
+#include "hub/hub.h"
 #include "net/protocol.h"
-#include "server_db.h"
+#include "storage/server_db.h"
 #include "test_util.h"
 
 #define NOW_MS 1700000000000ll

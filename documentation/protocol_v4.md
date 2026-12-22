@@ -6,7 +6,7 @@ encryption, the data link and the v3 packets. Only the version byte is now
 `4`, and v3 peers are refused with `ERR_UNSUPPORTED_VERSION`.
 
 Implementation: `src/net/protocol.c`, `src/net/transfer.c` (EMOTE_ADD after
-an upload), `server/hub_emoji.c`, `server/hub_proto.c` (sync).
+an upload), `server/features/media/hub_emoji.c`, `server/hub/hub_proto.c` (sync).
 
 ## 1. New field type
 

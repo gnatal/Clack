@@ -6,7 +6,7 @@ packets remain unchanged. The version byte is now `7`. Older peers are refused
 with `ERR_UNSUPPORTED_VERSION`.
 
 Implementation: `src/net/protocol.h/.c`, `src/net/call_wire.h`,
-`server/hub_call.c`.
+`server/features/calls/hub_call.c`.
 
 ## 1. New Packets
 

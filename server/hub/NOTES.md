@@ -1,0 +1,571 @@
+# `server/hub/` Notes
+
+Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter and config.
+
+## `config.c`
+- **File overview:** clack_server configuration: one table of settings, three ways to set them (TOML file, CLACK_* environment, command-line flags). See config.h.
+- `typedef enum {` — Settings table
+- `SET_LEGAL_HOLD,` — Part 21.
+- `const char *section;` — TOML [section]
+- `const char *key;` — TOML key
+- `const char *env;` — Environment variable
+- `const char *flag;` — Command-line flag
+- `const char *alias;` — Second flag name, or NULL
+- `typedef struct {` — A parsed value, whatever its source. Strings are copied (bounded).
+- `void server_config_defaults(ServerConfig *out) {` — Defaults
+- `c.live.registration = PROTO_REGISTRATION_INVITE_ONLY;` — Secure by default: a fresh server is not open to the whole internet.
+- `static bool config_text_is_clean(StrSlice text) {` — Value checks
+- `static bool config_copy_host(StrSlice text, char out[CONFIG_MAX_HOST_BYTES + 1]) {` — Host names and IP literals only: letters, digits, '.', '-', ':' and '%' (IPv6 zone). Brackets around an IPv6 literal are accepted and removed.
+- `value = value * 10u + (uint64_t)(c - '0');` — 19 digits cannot overflow.
+- `static StrSlice config_take_field(StrSlice *rest, char sep) {` — Federation peers (Part 16)
+- `static StrSlice config_take_field(StrSlice *rest, char sep) {` — Splits off the text before `sep` (or all of it) and trims spaces.
+- `static bool config_host_is_valid(StrSlice host) {` — Part 20: accepts IPv4, IPv6, or valid DNS hostnames (RFC 1123 labels).
+- `if (text[0] == '.' || text[0] == '-' || text[host.len - 1u] == '.' || text[host.len - 1u] ==...` — Validate DNS hostname characters: [A-Za-z0-9.-], no leading/trailing dot/hyphen.
+- `static bool config_parse_fed_peer(StrSlice text, HubFedPeer *out) {` — "label,host,port,identity-hex,chan1[|chan2...][,tls]": empty host = they dial us.
+- `StrSlice ch_rem = channels;` — Parse one or more '|'-separated channel names (primary + extra_channels).
+- `return false;` — Labels name remote people: they must be unique.
+- `static bool config_copy_bounded(StrSlice text, char *out, size_t cap) {` — Storing a value
+- `static bool config_copy_bounded(StrSlice text, char *out, size_t cap) {` — Part 21 ===================================================================
+- `return false;` — Lowercase ASCII only: e-mail domains compare exactly.
+- `static bool config_split_list(StrSlice text, ConfigValue *v) {` — Environment and command line: raw text, typed by the setting
+- `ConfigValue *v = calloc(1, sizeof(*v));` — ~1.3 KiB; keep it off the stack.
+- `typedef struct {` — TOML subset
+- `StrSlice rest;` — Unparsed remainder of the current line.
+- `uint64_t seen_sections;` — Bit per distinct section name, by its first setting's row.
+- `static bool toml_at_line_end(StrSlice s) {` — After a value: only spaces and an optional comment may follow.
+- `static bool toml_take_string(StrSlice *s, char *out, size_t cap, size_t *out_len) {` — "basic" strings with \" and \\ escapes, or 'literal' strings. No other escape is accepted (unknown escapes are errors in TOML too).
+- `return false;` — Unterminated.
+- `StrSlice word = toml_take_key(s);` — Bare token: integer or boolean.
+- `uint64_t bit = (uint64_t)1u << (uint32_t)index;` — Sections share a bit by their first setting's row (SET_COUNT <= 64).
+- `static ErrCode config_read_file(const char *path, char **out_text, size_t *out_len) {` — Reads at most CONFIG_MAX_FILE_BYTES: the size is checked before allocating.
+- `err = ERR_CONFIG;` — Grew while reading, or unreadable.
+- `static ErrCode config_load_toml(const char *path, ServerConfig *config, char error[CONFIG_MAX...` — Loading: defaults < TOML < environment < flags
+- `if (value == NULL || value[0] == '\0') {` — Empty counts as unset, so compose files and unit files can pass optional settings through (e.g. CLACK_TLS_CERT=${CLACK_TLS_CERT:-}).
+- `bool server_config_parse_duration_ms(StrSlice text, uint64_t *out_ms) {` — Small parsers for the invite subcommands
+- `return false;` — Also rules out overflow of count * unit_ms.
+
+## `config.h`
+- `#define CONFIG_MAX_FILE_BYTES   (64u * 1024u)` — clack_server configuration (Part 13).
+- `#define CONFIG_MAX_FILE_BYTES   (64u * 1024u)` — Sources, strongest first: command-line flags > CLACK_* environment variables > the TOML file named by --config > built-in defaults.
+- `#define CONFIG_MAX_FILE_BYTES   (64u * 1024u)` — The TOML reader accepts a strict subset: [section] headers, `key = value` with basic "strings", integers, true/false and one-line arrays of strings, and # comments. Unknown sections or keys, duplicates, wrong types, out-of-range numbers and invalid UTF-8 are all errors, never ignored: a typo in a security setting must not silently fall back to a default.
+- `#define CONFIG_MAX_FILE_BYTES   (64u * 1024u)` — No secret ever lives in this file. TLS keys are referenced by path.
+- `typedef struct {` — Every value is owned (fixed buffers), so a ServerConfig can be copied and rebuilt on reload without dangling pointers into a freed file buffer.
+- `char bind_host[CONFIG_MAX_HOST_BYTES + 1];` — "" = every interface (dual-stack).
+- `char admin_host[CONFIG_MAX_HOST_BYTES + 1];` — "" = 127.0.0.1.
+- `uint64_t max_segment_bytes;` — 0 = hub default.
+- `uint64_t user_byte_quota;` — 0 = hub default.
+- `char fed_label[PROTO_MAX_PEER_LABEL_BYTES + 1];` — Part 16: federation (not reloaded by SIGHUP; a restart applies it).
+- `uint8_t compliance_flags;` — Part 21 (restart to apply). The SCIM bearer token is never stored: only its hash (clack_server --scim-token prints both once).
+- `typedef struct {` — Where the configuration came from; kept so SIGHUP can rebuild it with the same precedence. argv must outlive the source (it is main's argv).
+- `char **argv;` — Only the settings flags (subcommands removed).
+- `const char *toml_path;` — NULL = no file.
+- `void server_config_defaults(ServerConfig *out);` — Fills defaults: invite-only registration, port 7200, admin listener off.
+- `ErrCode server_config_load(const ServerConfigSource *source, ServerConfig *out,` — Builds the configuration from all sources. On ERR_CONFIG a one-line reason (never a value that could be a secret) is written to `error`.
+- `ErrCode server_config_apply_toml(StrSlice text, ServerConfig *config, char error[CONFIG_MAX_E...` — Parses only the TOML text (tests, fuzzing): applies it over *config.
+- `ErrCode server_config_apply_flag(const char *flag, const char *value, ServerConfig *config, b...` — One setting by its command-line flag (e.g. "--port") or environment variable name (e.g. "CLACK_PORT"). *out_is_known false when no setting has that name.
+- `bool server_config_flag_is_switch(const char *flag);` — Flags that take no value (e.g. "--local").
+- `void server_config_to_hub(const ServerConfig *config, HubConfig *out);` — HubConfig view of a ServerConfig; points into *config, which must outlive the hub.
+- `ErrCode server_config_reload(void *ctx, HubLiveSettings *out);` — HubReloadFn: ctx is a ServerConfigSource. Errors are logged and keep the current settings.
+- `bool server_config_parse_duration_ms(StrSlice text, uint64_t *out_ms);` — "24h", "7d", "30m", "never" (0) -> milliseconds, at most PROTO_MAX_INVITE_TTL_MS.
+- `bool server_config_parse_max_uses(StrSlice text, uint32_t *out_uses);` — "1".."100000" or "unlimited" (0).
+- `void server_config_print_help(void *out_file);` — Prints the supported settings (flag, environment, TOML key) to `out`.
+
+## `hub.c`
+- **File overview:** Hub lifecycle, state tables and the poll() event loop.
+- `bool hub_bit_get(const uint8_t *bits, uint32_t index) {` — Bit sets and lookups
+- `int32_t hub_find_user_by_id(const Hub *hub, uint64_t id) {` — Both tables are sorted by id because ids only ever grow (AUTOINCREMENT).
+- `int32_t hub_find_user_by_name(const Hub *hub, StrSlice name) {` — Linear scans: names are looked up only on AUTH, INVITE and CREATE, which are rate limited and rare compared to messages.
+- `bool is_named = !hub->channels[i].is_dm && !hub->channels[i].is_group_dm && !hub->channels[i]...` — DMs have no name; a deleted channel's name is free again (Part 16).
+- `static bool hub_group_dm_matches(const Hub *hub, int32_t channel_index, const uint64_t *membe...` — Whether the group DM's members are exactly `member_ids` (ascending).
+- `ErrCode hub_append_user(Hub *hub, uint64_t id, StrSlice name, const uint8_t *token_hash,` — State tables
+- `static HubChannel *hub_channel_slot(Hub *hub, uint64_t id, ErrCode *out_err) {` — The next free slot for a channel with this id (ids must keep increasing).
+- `static void hub_load_user_row(const SdbUser *row, void *userdata) {` — --- Startup load: rows from disk are validated like network input. ---
+- `if (hub_append_remote_user(hub, row->id, row->name, row->remote_global_id, &index) != ERR_OK) {` — Part 16: a federated person; the same checks as when they arrived.
+- `ProtoGuestKind kind = PROTO_GUEST_SINGLE;` — Fail closed: an unknown stored kind is the most restricted guest.
+- `static void hub_load_channel_extras(HubChannel *channel, const SdbChannel *row) {` — Part 16: what a named channel row adds (rows from disk are untrusted).
+- `ErrCode err = hub_append_group_dm_channel(hub, row->id, out_index);` — Kept as a tombstone slot so ids stay sorted; it has no members.
+- `bool is_allowed = !hub->channels[ch].is_dm || hub->channels[ch].dm_user_ids[0] == user_id ||` — A DM's members are its two users and nobody else, whatever the rows say.
+- `if (!hub->users[i].is_remote) {` — Remote people keep their home hub's id.
+- `err = hub_load_user_groups(hub);` — Part 15; also finds the next status expiry.
+- `hub_assign_global_ids(hub);` — Part 16: needs the hub identity (above).
+- `err = hub_load_admin_state(hub);` — Part 21: roles, policies; signs with the identity.
+- `err = hub_sso_init(hub);` — Part 21: validates the SSO settings and loads the JWKS.
+- `err = sdb_prune_sessions(hub->db, 0, hub_wall_clock_ms(), 0);` — Expired ones.
+- `static void hub_conn_destroy(Hub *hub, HubConn **conn_ptr) {` — Connections
+- `link_flush(conn->link);` — Best effort: lets a final ERROR (e.g. "name taken") reach the client.
+- `conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;` — The whole handshake plus AUTH must finish in this window, so idle sockets cannot hold connection slots.
+- `TlsConn *tls = NULL;` — TLS 1.3 outside, the signed Clack handshake inside (Part 13).
+- `link_destroy(&conn->link);` — Closes fd.
+- `return;` — EAGAIN: nothing more to accept.
+- `static ErrCode hub_on_secured(void *ctx, const LinkPeer *peer) {` — Part 16: only links we dialed check the peer here (see hub_fed.c).
+- `revents |= POLLIN;` — TLS holds decrypted bytes poll() cannot see.
+- `static void hub_sweep_closed(Hub *hub) {` — Removes closed connections. Runs only between dispatches, so no handler ever sees a connection freed underneath it.
+- `if (conn->user_index < 0 && !conn->is_auth_pending && now >= conn->auth_deadline_ms) {` — A connection whose password is on the worker is waiting on us, not stalling: the worker always answers.
+- `static void hub_flush_all(Hub *hub) {` — Flushes output and streams pending bootstrap state for every connection.
+- `hub_pump_directory(hub, conn);` — Part 16: CHANNEL_LIST_PUBLIC.
+- `static short hub_conn_poll_events(const HubConn *conn) {` — Event loop
+- `if (!conn->is_auth_pending &&` — Back-pressure: stop reading from a client whose output is backing up, so requests (e.g. SYNC floods) cannot outrun its own download speed. Nor while its AUTH is on the worker: nothing may overtake it.
+- `wait = 0;` — Bootstrap can make progress right away.
+- `wait = 0;` — More of a download fits in the buffer now.
+- `wait = 0;` — TLS already decrypted more input.
+- `static void hub_drain_worker(Hub *hub) {` — Finishes the requests the worker threads have answered.
+- `for (size_t i = conn_start; i < count; i++) {` — Connections accepted below are appended after the polled range, so the fds <-> polled mapping stays valid for this iteration.
+- `hub_fed_on_poll(hub, &fds[fed_start], fed_count);` — Finished connects become links.
+- `size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS + HUB_MAX_FED_PEERS;` — +3 for the wake pipe, TCP listener, and UDP call relay; then the admin listener and its connections.
+- `static uint16_t hub_sockaddr_port(const struct sockaddr_storage *addr) {` — Lifecycle
+- `static int hub_listen_on(const struct addrinfo *ai, int backlog) {` — Binds and listens on one resolved address. Returns the fd or -1 (errno set).
+- `(void)plat_setsockopt_int(fd, IPPROTO_TCP, TCP_NODELAY, 1);` — Inherit TCP_NODELAY on accepted connections right away (Part 8).
+- `(void)plat_setsockopt_int(fd, IPPROTO_IPV6, IPV6_V6ONLY, 0);` — Dual-stack: "::" also accepts IPv4 (as ::ffff:a.b.c.d).
+- `static ErrCode hub_open_listener(Hub *hub) {` — The chat listener. Every interface by default: "::" with IPv6 dual-stack (a host without IPv6 falls back to 0.0.0.0). --local binds 127.0.0.1 and, best effort, ::1 on the same port (a v6 loopback socket never accepts v4).
+- `hub_fed_init(hub);` — Before any failure path: hub_destroy closes its fds.
+- `hub->users = calloc(HUB_MAX_USERS, sizeof(HubUser));` — Fixed tables: pages are only committed as rows are actually used.
+- `err = hub_ops_init(hub);` — Workspace name, TLS: fail before any I/O.
+- `err = hub_fed_prepare(hub);` — Shared channels exist before anyone joins.
+- `atomic_store(&hub->should_stop, true);` — Only an atomic store and write(2) / send(): async-signal-safe.
+- `plat_socket_close(*fd);` — Every fd closed here is a socket.
+- `hub_worker_stop(&hub->worker);` — Before anything a result could touch.
+
+## `hub.h`
+- `#define HUB_MAX_HANDLE_SUFFIXES    8u` — The central relay ("hub"): one thread, one poll() loop, many encrypted client connections. See documentation/server_architecture.md.
+- `#define HUB_MAX_HANDLE_SUFFIXES    8u` — Threading: hub_run blocks on the calling thread. hub_request_stop is the only function that may be called from another thread (or a signal handler).
+- `#define HUB_MAX_FED_PEERS      4u` — Part 16 / Part 20 (v18): hub-to-hub federation. Each peer is another hub whose operator exchanged identity keys with ours; up to HUB_MAX_FED_CHANNELS channels (same name on both hubs) can be shared per peer. Remote people appear here as "name@label". Supports DNS hostnames, optional native TLS 1.3, symmetric/failover dialing, and clean history-scope handling.
+- `char label[PROTO_MAX_PEER_LABEL_BYTES + 1];` — Theirs: [a-z0-9-], unique per hub.
+- `char host[HUB_MAX_FED_HOST_BYTES];` — Numeric IPv4/IPv6 or DNS hostname to dial. Empty: they dial us. Both hubs may set each other's host for symmetric/failover dialing.
+- `uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES];` — Their pinned hub key.
+- `char channel[PROTO_MAX_NAME_BYTES + 1];` — Primary shared channel.
+- `char extra_channels[HUB_MAX_FED_CHANNELS - 1u][PROTO_MAX_NAME_BYTES + 1];` — Part 20: additional shared channels on the same peer link.
+- `bool use_tls;` — Part 20: optional native TLS 1.3 on the federation link.
+- `uint8_t history_scope;` — Part 20: history scope when sharing a channel that already has history.
+- `uint8_t history_scope;` — FedHistoryScope (0 = NEW_ONLY, 1 = SINCE).
+- `#define HUB_MAX_SSO_DOMAINS      8u` — Part 21: OpenID Connect single sign-on. The hub never fetches anything from the identity provider: the operator puts the provider's JWKS in a file (re-read on SIGHUP), so a hub cannot be made to send requests (SSRF). Clients do the browser flow (loopback redirect, PKCE) and send the ID token. SAML 2.0 providers are bridged through an OIDC broker (documentation/ enterprise_self_hosting.md).
+- `char issuer[PROTO_MAX_SSO_URL_BYTES + 1];` — Must equal the token's "iss".
+- `char client_id[PROTO_MAX_SSO_CLIENT_ID_BYTES + 1];` — Must be in the token's "aud".
+- `char authorize_url[PROTO_MAX_SSO_URL_BYTES + 1];` — Told to clients (WORKSPACE_INFO).
+- `char allowed_domains[HUB_MAX_SSO_DOMAINS][HUB_MAX_SSO_DOMAIN_BYTES + 1];` — Only these e-mail domains may sign in (none = any verified e-mail).
+- `bool auto_provision;` — Unknown subjects get an account on first sign-in.
+- `bool disable_passwords;` — Password sign-in and registration are refused.
+- `typedef struct {` — Settings that may change while the hub runs (SIGHUP, Part 13). Everything is owned (no borrowed pointers), so a reload can hand over a fresh copy.
+- `RateLimit user_rate;` — Per-user budget for posts, channel creation, invites.
+- `RateLimit register_rate;` — Hub-wide new accounts; burst 0 = defaults.
+- `bool allow_member_invites;` — Members may create invite links in-app.
+- `char handle_suffixes[HUB_MAX_HANDLE_SUFFIXES][HUB_MAX_HANDLE_SUFFIX_BYTES + 1];` — New handles must end with one of these (e.g. ".acme"); none = any name.
+- `char tls_cert_path[HUB_MAX_PATH_BYTES];` — Native TLS 1.3 (both or neither). Reloaded on SIGHUP or when the files change on disk (certificate renewal).
+- `char profile_fields[PROFILE_MAX_CUSTOM_FIELDS][PROFILE_MAX_FIELD_LABEL_BYTES + 1];` — Part 15: admin-defined profile fields (labels, in display order).
+- `typedef ErrCode (*HubReloadFn)(void *ctx, HubLiveSettings *out);` — Fills *out with the settings to apply; called on the hub thread after hub_request_reload. A non-OK return keeps the current settings.
+- `uint16_t port;` — 0 = let the OS choose (see hub_port).
+- `bool is_loopback_only;` — Bind loopback (::1 and 127.0.0.1) instead of every interface.
+- `const char *bind_host;` — Part 13: listen address. NULL/"" = every interface, IPv6 dual-stack ("::" with IPV6_V6ONLY off; falls back to 0.0.0.0 without IPv6).
+- `bool has_admin_listener;` — Optional HTTP admin listener for GET /healthz and GET /metrics.
+- `const char *admin_host;` — NULL = 127.0.0.1 (keep it private).
+- `uint16_t admin_port;` — 0 = any free port (see hub_admin_port).
+- `const char *workspace_name;` — NULL = HUB_DEFAULT_WORKSPACE_NAME (validated).
+- `HubLiveSettings live;` — Registration policy, rate limits, TLS (see above).
+- `HubReloadFn reload_fn;` — NULL: SIGHUP re-applies `live` unchanged.
+- `const char *db_path;` — ":memory:" for tests.
+- `const char *blob_dir;` — Attachment storage directory (created if missing).
+- `AuthCost password_cost;` — Accounts (Part 5). Zero values mean the production defaults.
+- `AuthCost password_cost;` — Tests use AUTH_COST_MIN.
+- `int64_t session_ttl_ms;` — 0 = 30 days.
+- `const char *seg_dir;` — Append-only segment storage & quotas (Part 8). Zero/NULL = defaults.
+- `const char *seg_dir;` — NULL -> "<db>-segments" or "<blob_dir>/segments".
+- `uint64_t max_segment_bytes;` — 0 = 16 MiB per segment file.
+- `uint64_t user_byte_quota;` — 0 = 100 MiB per user (messages + blobs).
+- `char fed_label[PROTO_MAX_PEER_LABEL_BYTES + 1];` — Part 16: federation (none when fed_peer_count is 0). fed_label is our own label as peers know us.
+- `uint8_t compliance_flags;` — Part 21 (protocol v19). Compliance flags are operator-only (config, never the admin console) and are signed into WORKSPACE_INFO.
+- `uint8_t compliance_flags;` — ProtoComplianceFlags.
+- `const char *export_dir;` — NULL -> "<db>-exports" (or "<blob_dir>/exports").
+- `bool has_scim_token;` — SCIM 2.0 on the admin listener: only a BLAKE2b hash of the bearer token is kept (auth_secret_hash), never the token itself.
+- `ErrCode hub_create(const HubConfig *config, Hub **out_hub);` — Opens the database, loads state and binds the listener.
+- `uint16_t hub_udp_port(const Hub *hub);` — UDP relay & STUN-lite port (Part 6). 0 if unavailable.
+- `bool hub_listener_has_nodelay(const Hub *hub);` — True when TCP_NODELAY is enabled on the hub's TCP listener socket.
+- `ErrCode hub_run(Hub *hub);` — Runs until hub_request_stop. Returns ERR_OK on a clean stop.
+- `void hub_request_stop(Hub *hub);` — Async-signal-safe and thread-safe.
+- `void hub_request_reload(Hub *hub);` — Async-signal-safe and thread-safe (SIGHUP): the hub thread calls the config's reload_fn and applies the result between two loop iterations.
+- `ErrCode hub_apply_live_settings(Hub *hub, const HubLiveSettings *settings);` — Applies live settings now (hub thread only). On a TLS error the previous certificate stays in use and the error is returned.
+- `uint16_t hub_admin_port(const Hub *hub);` — Part 13: the admin listener's port (0 when it is off), whether the hub also speaks TLS, and its identity fingerprint (AUTH_FINGERPRINT_CHARS).
+- `void hub_identity_public(const Hub *hub, uint8_t out[AUTH_IDENTITY_PUBLIC_BYTES]);` — Part 16: the hub's public identity key (what federation peers pin).
+- `bool hub_fed_is_linked(const Hub *hub, uint32_t index);` — Part 16: true once the federation link to peer `index` is up (both hellos).
+- `ErrCode hub_bootstrap_invite(Hub *hub, char out_code[PROTO_INVITE_CODE_CHARS + 1], bool *out_...` — The first start of an invite-only hub with no accounts: creates a single- use, 7-day invite and returns its code once (*out_created). Later calls, or once accounts exist, create nothing.
+- `void hub_destroy(Hub **hub);` — Closes every connection and the database. Call after hub_run returned.
+- `ErrCode hub_issue_reset_code(const char *db_path, StrSlice user_name, char out_code[RESET_COD...` — Operator tool (clack_server --reset-code): opens the database at db_path (a running hub may have it open too), and gives `user_name` a fresh one-time password reset code valid for an hour, replacing any earlier one. ERR_NOT_FOUND when there is no such account.
+- `typedef struct {` — --- Operator tools for invites (Part 13, safe while the hub runs) ---
+- `uint64_t creator_id;` — 0 = operator.
+- `int64_t expires_at_ms;` — 0 = never.
+- `uint32_t max_uses;` — 0 = unlimited.
+- `bool is_usable;` — Not revoked, not expired, not used up (now).
+- `ErrCode hub_create_invite(const char *db_path, uint64_t expires_in_ms, uint32_t max_uses,` — expires_in_ms 0 = never (else <= PROTO_MAX_INVITE_TTL_MS); max_uses 0 = unlimited (else <= PROTO_MAX_INVITE_USES). The code is returned once and never stored or logged.
+- `ErrCode hub_revoke_invite(const char *db_path, StrSlice code);` — `code` as typed (dashes, lower case and look-alikes are normalized). ERR_NOT_FOUND when no invite has that code.
+- `typedef struct {` — --- Backups (Part 13, server/storage/backup.c) ---
+- `ErrCode hub_backup(const char *db_path, const char *blob_dir, const char *seg_dir, const char...` — Consistent online copy into out_dir (created; must not exist or be empty): SQLite online backup of the database, then the blobs (verified against their SHA-256 names), then the segment logs up to their current length. Writes MANIFEST (SHA-256 of every file) and verifies the result. Safe while the hub runs. seg_dir NULL = the hub's default next to the database.
+- `ErrCode hub_verify_backup(const char *backup_dir, HubBackupReport *out_report);` — Re-checks a backup: every file against MANIFEST, plus SQLite's integrity_check on the database copy.
+- `ErrCode hub_set_role_offline(const char *db_path, StrSlice user_name, ProtoRole role);` — --- Part 21 operator tools (safe while the hub runs) --- Sets a local account's role (MEMBER, ADMIN or OWNER); audit-logged with actor 0 (the operator). ERR_NOT_FOUND when there is no such account.
+- `ErrCode hub_audit_export(const char *db_path, FILE *out, uint64_t *out_entries);` — Verifies the audit log's hash chain, then writes it as JSON Lines to out (NULL: verify only).
+- `ErrCode hub_export_offline(const char *db_path, const char *seg_dir, const char *user_name, c...` — Slack-compatible export (server/export/export.h) written to out_path; user_name NULL = the whole workspace. Run with the hub stopped (Admin Console exports work while it runs).
+- `ErrCode hub_export_verify_file(const char *path, uint64_t *out_messages, uint32_t *out_files);` — Checks an export's ZIP structure and its manifest (every SHA-256).
+
+## `hub_internal.h`
+- **File overview:** Shared between hub.c (event loop, connections) and hub_proto.c (packet handlers, fan-out). Not part of the public hub API.
+- `#define HUB_MAX_USERS          16384u` — Capacity limits. Every table is allocated once at startup, so memory use is bounded and known up front.
+- `#define HUB_MAX_CHANNELS       4096u` — Channels and DMs share this table (v6): one DM per pair that ever talked.
+- `#define HUB_TX_BUFFER_BYTES    (256u * 1024u)` — Per-connection transmit buffer, and how it is shared between kinds of traffic. Backfill and bootstrap only use space above HUB_LIVE_RESERVE_BYTES, so live messages always have room unless the client stops reading.
+- `#define HUB_MAX_DATA_CONNS_PER_USER 2u` — Data connections (blob transfers) a single user may hold open at once.
+- `#define HUB_MAX_REACTIONS_PER_MESSAGE 20u` — Distinct reaction names on one message (Part 4). Bounds the reaction row a client draws under each message and the work an abusive user can cause.
+- `#define HUB_MAX_SESSIONS_PER_USER  20u` — Accounts (Part 5). Sessions a user may hold at once (one per device): signing in on a 21st device signs the oldest one out.
+- `#define HUB_RESET_CODE_TTL_MS      (60ll * 60 * 1000)` — An operator's reset code lasts an hour.
+- `#define HUB_FREE_LOGIN_FAILURES    5u` — Wrong passwords before an account starts to be locked out; each further failure doubles the lock, up to HUB_MAX_LOGIN_LOCK_MS.
+- `#define HUB_REGISTER_BURST         10u` — New accounts hub-wide (each one costs an Argon2id hash).
+- `#define HUB_MAX_CALLS              128u` — Calls (Part 6).
+- `#define HUB_DEFAULT_USER_BYTE_QUOTA (100ull * 1024ull * 1024ull)` — Storage quotas (Part 8): default 100 MiB per user across messages + blobs.
+- `#define HUB_SENDER_KEY_BURST       512u` — Sender Keys (Part 10). A rotation sends one key per member, so these get their own (larger) bucket instead of the per-message one. The mailbox keeps the newest epochs per (channel, sender, recipient) for offline members.
+- `#define HUB_MAX_LISTED_INVITES     100u` — Self-hosting (Part 13). Invites a member may list at once, and how often the hub checks whether its TLS certificate files were renewed on disk.
+- `#define HUB_MAX_PINS_PER_CHANNEL   100u` — Messaging productivity (Part 14A). Pins per channel are capped so the bootstrap and the client's pin panel stay bounded. Typing indicators are ephemeral: at most one per connection per interval, extra ones are dropped silently (never an error, never stored). Read cursors get their own small per-connection bucket (clients coalesce them to about one a second).
+- `#define HUB_BOOT_ROW_BATCH         32u` — Rows fetched per database call while bootstrapping pins / read cursors.
+- `#define HUB_MAX_SCHEDULED_PER_USER 64u` — Messaging productivity (Part 14B): scheduled E2EE messages & personal sync.
+- `#define HUB_ADMIN_MAX_CONNS        8u` — Admin HTTP listener (/healthz, /metrics): a handful of short-lived connections with fixed buffers and a hard deadline (no slowloris).
+- `#define HUB_ADMIN_REQUEST_BYTES    8192u` — Part 21: room for SCIM bodies.
+- `#define HUB_MAX_USER_GROUPS        256u` — Part 15 (protocol v14). User groups are hub-wide and few; device links are short-lived pairings between two connections of one account. 2FA allows HUB_TOTP_MAX_FAILURES wrong codes per window and gives a person HUB_TOTP_CHALLENGE_MS to type one after the password was accepted.
+- `#define HUB_MAX_DOCS_PER_CHANNEL   64u` — Part 16 (protocol v15). Documents per channel, ops per document (key shares count against their own pseudo-document 0) and ops per DOC_SYNC page. Directory entries are streamed like the bootstrap.
+- `#define HUB_MAX_HUDDLES            32u` — Part 19 (protocol v17): Group Huddles SFU relay & per-sender rate limits.
+- `#define HUB_HUDDLE_MAX_BYTES_PER_SEC (512u * 1024u)` — Per-sender video/screen cap.
+- `#define HUB_HUDDLE_AUDIO_HEADROOM    (32u * 1024u)` — Extra headroom for audio/control.
+- `#define HUB_MAX_BARRIERS           64u` — Part 21 (protocol v19): administration, moderation, retention, compliance.
+- `#define HUB_ADMIN_PAGE             100u` — Rows per admin listing page.
+- `#define HUB_RETENTION_INTERVAL_MS  (6ll * 60 * 60 * 1000)` — Automatic runs (wall clock).
+- `#define HUB_SSO_REPLAY_SLOTS       256u` — Recently used ID token nonces.
+- `int64_t rate_window_start_ms;` — Per-sender SFU bandwidth cap (prevents 1-to-N video amplification).
+- `int32_t callee_user_index;` — -1 while ringing a named channel.
+- `typedef struct {` — What the hub announces about a user (PACKET_PROFILE). Validated text only.
+- `uint64_t revision;` — Starts at 1; bumped on every change.
+- `uint8_t *extras_wire;` — Part 15: the extras in validated wire form (heap-owned; NULL = all defaults) and the status expiry they carry (wall clock, 0 = never).
+- `uint8_t token_hash[SDB_TOKEN_HASH_BYTES];` — Pre-v5 claim only.
+- `uint32_t online_count;` — Open authenticated connections.
+- `uint8_t channel_bits[HUB_CHANNEL_BITS];` — Bit i: member of channels[i].
+- `uint32_t failed_logins;` — Login throttling (memory only: a restart forgives, which is fine).
+- `int64_t locked_until_ms;` — Monotonic clock.
+- `bool is_avatar_pending;` — One avatar normalization at a time.
+- `uint64_t stored_bytes;` — Storage DoS quota (Part 8): persisted message + blob bytes and in-flight upload reservations, enforced prior to disk append.
+- `bool has_e2ee_key;` — Part 9: published signed E2EE identity bundle.
+- `TokenBucket sender_key_bucket;` — Part 10: Sender Key relays (separate from the message bucket).
+- `ProtoPresence presence;` — Part 15: aggregated presence of the user's chat connections, and account deletion (the row and name stay; nobody can sign in).
+- `ProtoGuestKind guest_kind;` — Part 16: guests see only the people they share a channel with.
+- `uint64_t global_id;` — Part 16: the id E2EE binds in shared channels (hub_global_user_id).
+- `bool is_remote;` — Part 16: a person on a federated hub ("name@label"): no password, no connections; their messages and keys arrive through fed_peer's link.
+- `ProtoRole role;` — Part 21: the stored role (MEMBER, ADMIN or OWNER; guests are told apart by guest_kind), an admin ban (reversible), the per-user quota override (0 = the hub default) and whether the account signs in via SSO.
+- `typedef struct {` — Part 15: a named set of users (@group mentions). Only its creator edits it.
+- `uint64_t member_ids[PROTO_MAX_GROUP_MEMBERS];` — Strictly ascending.
+- `typedef struct {` — Part 15: one pairing in flight between two connections of one account.
+- `uint64_t link_id;` — 0 = free slot.
+- `uint64_t requester_serial;` — The new device.
+- `uint64_t responder_serial;` — 0 until a device OFFERs.
+- `int64_t deadline_ms;` — Monotonic.
+- `char name[PROTO_MAX_NAME_BYTES + 1];` — Empty for a DM.
+- `bool is_dm;` — Direct messages (v6): exactly these two users (lower id first; equal for notes to self) are its members, forever. Nobody can be invited.
+- `uint64_t creator_id;` — Part 10: who created the #channel (0 = the server, e.g. #general). Only the creator may remove other members.
+- `bool is_group_dm;` — Part 16 (protocol v15).
+- `bool is_group_dm;` — 3..9 fixed members; no name on the wire.
+- `bool is_archived;` — Read-only.
+- `bool is_deleted;` — Gone: no members, never announced, name freed.
+- `uint32_t member_count;` — Kept by hub_set_membership.
+- `uint32_t member_epoch;` — Bumped whenever someone leaves or is removed.
+- `uint64_t docs_rev;` — Highest document op seq (0 = none).
+- `uint32_t doc_count;` — Documents (key shares' pseudo-document included).
+- `bool is_shared;` — Federation: shared with fed_peer's hub; members bind crypto_id.
+- `ProtoPostingPolicy posting_policy;` — Part 21: who may post, and the channel's managers (ascending ids).
+- `typedef enum {` — After AUTH the hub streams the initial state in phases, a little at a time as the transmit buffer drains (a large directory never blocks the loop).
+- `BOOT_USERS,` — Every user, with presence.
+- `BOOT_PROFILES,` — Every profile that was ever changed (revision > 1).
+- `BOOT_IDENTITIES,` — Every published signed E2EE public key bundle (Part 9).
+- `BOOT_SENDER_KEYS,` — Sender Keys addressed to this user (Part 10). Before BOOT_CHANNELS so every key arrives before the client can SYNC the channel it decrypts.
+- `BOOT_CHANNELS,` — Channels this user belongs to.
+- `BOOT_MEMBERS,` — Members of those channels.
+- `BOOT_PINS,` — Pinned messages of those channels (Part 14A).
+- `BOOT_READ_CURSORS,` — Own read cursors, plus members' shared ones (Part 14A).
+- `BOOT_BOOKMARKS,` — User's own encrypted Later/Reminders sync blob (Part 14B).
+- `BOOT_EMOTES,` — Custom emotes (hub-wide).
+- `BOOT_USER_GROUPS,` — User groups (hub-wide, Part 15).
+- `BOOT_HUDDLES,` — Active channel huddles (Part 19).
+- `int fd;` — -1 = free slot.
+- `int64_t deadline_ms;` — Monotonic: the whole exchange must finish by then.
+- `uint64_t serial;` — Unique per connection: how worker results find it again.
+- `int32_t user_index;` — -1 until AUTH succeeds. Identity comes ONLY from here.
+- `bool is_auth_pending;` — A password is being checked on the worker. The connection is not read meanwhile (no POLLIN), so nothing can be pipelined behind the AUTH.
+- `uint64_t session_id;` — The session this connection signed in with.
+- `bool should_close;` — Closed at the end of the loop iteration (never mid-dispatch).
+- `uint64_t boot_sender_key_row;` — BOOT_SENDER_KEYS cursor (mailbox row id).
+- `uint64_t boot_after_id;` — BOOT_PINS / BOOT_READ_CURSORS cursor within boot_i's channel.
+- `int64_t last_typing_ms;` — Part 14A: per-connection limits for ephemeral and cursor traffic.
+- `int64_t last_typing_ms;` — Monotonic; 0 = never.
+- `bool is_fed;` — Part 16: a federation link to peer fed_peer (never a user session).
+- `bool is_listing_directory;` — Part 16: the public channel directory being streamed (CHANNEL_LIST_PUBLIC).
+- `bool is_admin_listing;` — Part 21: the listing includes private channels.
+- `ProtoPresence presence;` — Part 15: what this device asked for (ONLINE until it says otherwise), one password check at a time, and the sign-in 2FA challenge (the password was right; user_index stays -1 until the code is too).
+- `uint8_t synced_bits[HUB_CHANNEL_BITS];` — Bit i: this connection finished SYNC for channels[i] and now receives live messages for it. Until then live messages are held back, so every client sees each channel's ids strictly increasing (see docs).
+- `bool is_data;` — --- Data connections only (AUTH purpose = data, Part 3) ---
+- `BlobWriter *upload;` — Active upload, or NULL.
+- `uint64_t upload_reserved_bytes;` — Quota bytes reserved for active upload.
+- `int download_fd;` — Active download (-1 = none).
+- `typedef struct {` — Part 16 / Part 20: the state of one federation peer's link.
+- `HubConn *conn;` — The live link, or NULL. Borrowed from Hub.conns.
+- `int dial_fd;` — A connect in progress (-1 = none).
+- `int64_t next_dial_ms;` — Monotonic.
+- `uint64_t tx_seq;` — Last envelope seq sent (starts at boot wall time * 1000).
+- `uint64_t rx_seq;` — Last envelope seq accepted.
+- `bool has_hello_in;` — Their HELLO arrived on conn.
+- `bool has_hello_out;` — Ours was sent on conn.
+- `int32_t channel_index;` — Primary shared channel here (-1 until prepared).
+- `uint64_t crypto_id;` — Primary channel crypto_id.
+- `int32_t channel_indexes[HUB_MAX_FED_CHANNELS];` — Part 20: multi-channel table (includes primary at index 0).
+- `HubFedRelayEntry relay_map[HUB_FED_RELAY_MAP_CAP];` — Part 20: remote <-> local message id map for threads, edits, deletes, reactions.
+- `TlsContext *tls_client_ctx;` — Non-NULL when peer->use_tls is true.
+- `typedef struct HubSso HubSso;` — Part 21: single sign-on state (hub_sso.c).
+- `int listen_fd_v6;` — Part 13: ::1 next to 127.0.0.1 for --local (-1 = none).
+- `int udp_fd;` — Part 6: encrypted UDP media relay & STUN-lite socket.
+- `HubUser *users;` — Sorted by id (ids only grow), HUB_MAX_USERS capacity.
+- `HubChannel *channels;` — Sorted by id, HUB_MAX_CHANNELS capacity.
+- `HubEmote *emotes;` — Registration order, EMOTE_MAX_COUNT capacity.
+- `uint64_t last_reaction_seq;` — Highest reaction seq handed out.
+- `LinkIdentity identity;` — Accounts (Part 5).
+- `LinkIdentity identity;` — SECRET: signs every hello.
+- `uint8_t token_key[AUTH_TOKEN_KEY_BYTES];` — SECRET: signs session tokens.
+- `TokenBucket register_bucket;` — Hub-wide: new accounts per second.
+- `HubCall *calls;` — Calls (Part 6) & Group Huddles (Part 19).
+- `SegmentLog *seglog;` — Append-only mmap segment storage & zero-copy fan-out buffer (Part 8).
+- `uint8_t *fanout_buf;` — PROTO_MAX_PACKET_BYTES, allocated once at startup.
+- `char workspace_name[PROTO_MAX_WORKSPACE_NAME_BYTES + 1];` — Self-hosting (Part 13).
+- `TlsContext *tls_ctx;` — Non-NULL: every connection is TLS 1.3.
+- `int64_t tls_cert_mtime_s;` — Renewal detection (maintenance tick).
+- `atomic_bool should_reload;` — Set by hub_request_reload (SIGHUP).
+- `int admin_fd;` — -1 when there is no admin listener.
+- `HubAdminConn *admin_conns;` — HUB_ADMIN_MAX_CONNS slots.
+- `uint64_t boot_segment_records;` — messages_stored_total = now - this.
+- `char seg_dir[HUB_MAX_PATH_BYTES];` — Resolved segment directory (health, backup).
+- `int64_t next_scheduled_wall_ms;` — Messaging productivity (Part 14B).
+- `int64_t next_scheduled_wall_ms;` — 0 when no scheduled messages are pending.
+- `uint8_t *scratch_blob_buf;` — PROTO_MAX_BOOKMARK_BLOB_BYTES, allocated once.
+- `uint8_t *scratch_ct_buf;` — PROTO_MAX_E2EE_BYTES, allocated once.
+- `HubUserGroup *user_groups;` — Part 15 (protocol v14).
+- `HubUserGroup *user_groups;` — Sorted by id, HUB_MAX_USER_GROUPS capacity.
+- `int64_t next_status_expiry_ms;` — Wall clock; 0 = no status expires.
+- `HubFedLink fed[HUB_MAX_FED_PEERS];` — Part 16: one link per federation peer (config.fed_peers).
+- `ProtoEmojiPolicy emoji_policy;` — Part 21 (protocol v19).
+- `uint32_t retention_default_days;` — 0 = keep forever.
+- `RetentionRule *retention_rules;` — Per-channel overrides, HUB_MAX_CHANNELS capacity.
+- `uint64_t barriers[HUB_MAX_BARRIERS][2];` — User group id pairs, lower first.
+- `int64_t scim_denied_audit_ms;` — Wall clock of the last audited bad SCIM token.
+- `int64_t policy_issued_at_ms;` — When the signed compliance policy was made.
+- `HubSso *sso;` — NULL when SSO is off (hub_sso.c).
+- `bool hub_bit_get(const uint8_t *bits, uint32_t index);` — --- Bit sets ---
+- `int32_t hub_find_user_by_id(const Hub *hub, uint64_t id);` — --- Lookups (return -1 when absent) ---
+- `void hub_set_membership(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member);` — Part 16: the one place membership bits change (keeps member_count right). Persisting the change is the caller's job.
+- `int32_t hub_find_group_dm(const Hub *hub, const uint64_t *member_ids, size_t count);` — Part 16: a group DM with exactly these members (ascending), or -1.
+- `ErrCode hub_append_user(Hub *hub, uint64_t id, StrSlice name, const uint8_t *token_hash,` — --- State changes shared by startup and handlers --- Appends a user/channel (ids must be larger than every existing id).
+- `ErrCode hub_append_dm_channel(Hub *hub, uint64_t id, uint64_t lo, uint64_t hi, int32_t *out_i...` — Both users must exist; lo <= hi.
+- `int32_t hub_find_dm(const Hub *hub, uint64_t user_a, uint64_t user_b);` — The DM between two users (any order), or -1.
+- `void hub_send(HubConn *conn, const Packet *packet);` — --- Outbound helpers (hub_proto.c) --- Queues a packet; a full buffer marks the connection as a slow consumer.
+- `void hub_send_raw(HubConn *conn, const ProtoFrameHeader *hdr, ByteSlice encoded_payload);` — Zero-copy raw-frame send (pre-encoded payload from fanout_buf or mmap).
+- `void hub_broadcast_user(Hub *hub, int32_t user_index);` — Presence change or new user: tells every authenticated connection.
+- `void hub_broadcast(Hub *hub, const Packet *packet);` — Sends a packet to every authenticated chat connection.
+- `bool hub_boot_has_room(const HubConn *conn);` — True while bootstrap may queue another packet without eating the live reserve.
+- `void hub_pump_bootstrap(Hub *hub, HubConn *conn);` — Streams the next part of the initial state, if any, while buffer room lasts.
+- `ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet);` — Dispatches one packet from an established connection.
+- `bool hub_take_token(Hub *hub, HubConn *conn, uint64_t channel_id);` — Rate limiting shared by every handler: sends RATE_LIMITED and returns false when the user's bucket is empty.
+- `bool hub_quota_allows(const Hub *hub, int32_t user_index, uint64_t add_bytes);` — Overflow-safe per-user storage byte quota check (Part 8).
+- `void hub_fan_out_raw(Hub *hub, int32_t channel_index, const ProtoFrameHeader *hdr,` — Delivers a pre-encoded frame directly to every synced member connection.
+- `void hub_fan_out_message(Hub *hub, int32_t channel_index, const Packet *message);` — Delivers a stored message/reaction to every synced member connection.
+- `ErrCode hub_persist_and_fan_out_message(Hub *hub, HubConn *sender, int32_t channel_index,` — Encodes once, checks per-user byte quota, appends to the mmap segment log, sends optional MESSAGE_ACK, and fans out zero-copy to synced channel members.
+- `ErrCode hub_handle_leave_channel(Hub *hub, HubConn *conn, const Packet *packet);` — --- Membership removal & Sender Keys (hub_group.c, Part 10) ---
+- `void hub_boot_sender_keys(Hub *hub, HubConn *conn);` — Bootstrap phase BOOT_SENDER_KEYS.
+- `void hub_send_to_user(Hub *hub, int32_t user_index, const Packet *p);` — Sends to every authenticated chat connection of one user.
+- `void hub_send_to_members(Hub *hub, int32_t channel_index, const Packet *p);` — Sends to every authenticated chat connection of the channel's members.
+- `ErrCode hub_handle_pin_set(Hub *hub, HubConn *conn, const Packet *packet);` — --- Pins, typing, read cursors, scheduled messages & bookmarks (hub_productivity.c, Part 14) ---
+- `void hub_boot_pins(Hub *hub, HubConn *conn);` — Bootstrap phases BOOT_PINS, BOOT_READ_CURSORS, and BOOT_BOOKMARKS.
+- `void hub_scheduled_refresh_next(Hub *hub);` — Scheduled delivery timer tick & startup refresh.
+- `void hub_productivity_init_conn(HubConn *conn, int64_t now_ms);` — Starts a connection's read-cursor bucket full.
+- `ErrCode hub_load_emotes(Hub *hub);` — --- Emotes and reactions (hub_emoji.c) ---
+- `void hub_boot_emotes(Hub *hub, HubConn *conn);` — Bootstrap phase BOOT_EMOTES.
+- `ErrCode hub_sync_reactions(Hub *hub, HubConn *conn, uint64_t channel_id, uint64_t after_seq,...` — Sends reaction changes in a channel after `after_seq` within `budget` bytes. Returns the last seq sent (or after_seq) and whether more remain.
+- `ErrCode hub_load_keys(Hub *hub);` — --- Accounts (hub_auth.c) --- Loads the identity and token keys, creating them on first start.
+- `void hub_auth_on_result(Hub *hub, HubJob *job);` — A password job came back from the worker.
+- `void hub_user_load_profile(HubUser *user, const SdbUser *row);` — Applies a pending profile change for the appended user (startup).
+- `void hub_accept_with_password(Hub *hub, HubConn *conn, int32_t index);` — Signs `index` in on `conn` after its password (and 2FA code) were accepted.
+- `void hub_close_user_conns(Hub *hub, int32_t index, const HubConn *keep);` — Revokes the session-holding connections of a user except `keep`.
+- `ErrCode hub_issue_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_BYTES], uint6...` — A new session row and its signed token.
+- `void hub_refuse(Hub *hub, HubConn *conn, ErrCode err);` — Refuses a sign-in: ERROR, then close.
+- `ErrCode hub_handle_set_presence(Hub *hub, HubConn *conn, const Packet *packet);` — --- Presence, groups and account security (hub_account.c, Part 15) ---
+- `ErrCode hub_handle_totp_verify(Hub *hub, HubConn *conn, const Packet *packet);` — A sign-in that passed the password: TOTP_VERIFY from a parked connection.
+- `bool hub_totp_challenge_if_enabled(Hub *hub, HubConn *conn, int32_t index);` — After a correct password: true when the account needs a 2FA code first (the challenge has been sent and the connection is parked).
+- `uint8_t hub_account_flags(Hub *hub, int32_t index);` — ProtoAccountFlags for WELCOME.
+- `void hub_refresh_presence(Hub *hub, int32_t index, const HubConn *joining, const HubConn *lea...` — Recomputes a user's presence from their chat connections, counting `joining` (not yet signed in) and ignoring `leaving` (either may be NULL); broadcasts USER when it changed.
+- `bool hub_user_group_name_taken(const Hub *hub, StrSlice name);` — A group with this name exists (user names and group names never collide).
+- `void hub_account_on_result(Hub *hub, HubJob *job);` — Account-scoped worker jobs (CHANGE_PASSWORD, VERIFY_FOR_ACTION).
+- `void hub_account_tick(Hub *hub, int64_t now_mono_ms);` — Clears statuses whose time has come (maintenance tick) and frees links past their deadline.
+- `void hub_note_status_expiry(Hub *hub, int64_t expires_at_ms);` — Recomputes hub->next_status_expiry_ms after a profile change.
+- `void hub_user_groups_forget_user(Hub *hub, uint64_t user_id);` — A deleted account leaves every group; groups it created are deleted.
+- `Packet hub_channel_packet(const Hub *hub, const HubChannel *channel);` — --- Channels (hub_channels.c, Part 16) --- The CHANNEL packet announcing a channel (the topic and description borrow the channel's storage).
+- `void hub_announce_channel(Hub *hub, int32_t channel_index);` — Sends CHANNEL to every member's connections (after a change).
+- `void hub_introduce_channel(Hub *hub, int32_t channel_index, int32_t user_index);` — Gives a user (all their connections) the channel and its member list.
+- `ErrCode hub_join_member(Hub *hub, int32_t channel_index, int32_t user_index);` — Adds and persists a member, introduces the channel to them and tells the other members (and reveals people to guests on either side).
+- `void hub_pump_directory(Hub *hub, HubConn *conn);` — Streams the public directory while the transmit buffer has room.
+- `bool hub_refuse_if_archived(Hub *hub, HubConn *conn, int32_t channel_index);` — True (and an ARCHIVED error sent) when the channel is read-only.
+- `ErrCode hub_note_departure(Hub *hub, int32_t channel_index);` — A member left or was removed: bump and persist the member epoch, then re-announce the channel to the remaining members.
+- `ErrCode hub_handle_doc_op(Hub *hub, HubConn *conn, const Packet *packet);` — --- Documents & sidebar (hub_docs.c, Part 16) ---
+- `void hub_boot_sidebar(Hub *hub, HubConn *conn);` — Bootstrap: the user's own encrypted sidebar layout (with the bookmarks phase).
+- `ErrCode hub_load_docs(Hub *hub);` — Startup: per-channel document counts and revisions.
+- `bool hub_user_can_see(const Hub *hub, int32_t viewer_index, int32_t subject_index);` — --- Guests (hub_guest.c, Part 16) --- Whether `viewer` may learn about `subject` (directory, profile, keys, DMs). Members see everyone; a guest sees themselves and the people they share a (not deleted) channel with.
+- `void hub_broadcast_about(Hub *hub, int32_t subject_index, const Packet *p);` — Sends `p` (about `subject_index`) to every chat connection allowed to see it.
+- `void hub_broadcast_to_members_only(Hub *hub, const Packet *p);` — Sends `p` to every chat connection of a non-guest account.
+- `void hub_guest_reveal_channel(Hub *hub, int32_t channel_index, int32_t user_index);` — After `user_index` joined a channel: guests on either side learn about the people they can now see (USER, PROFILE and identity key).
+- `void hub_reveal_user(Hub *hub, int32_t viewer_index, int32_t subject_index);` — Sends USER, PROFILE (if any) and IDENTITY_KEY (if any) of subject to viewer.
+- `ErrCode hub_handle_guest_invite_create(Hub *hub, HubConn *conn, const Packet *packet);` — hub_invite.c.
+- `typedef struct {` — What a spent invite grants: nothing special (kind NONE: #general), or guest access to these channels.
+- `ErrCode hub_guest_apply_invite(Hub *hub, const uint8_t invite_hash[SDB_INVITE_HASH_BYTES], ui...` — After a REGISTER spent an invite: a guest invite marks the account a guest and stores its memberships (instead of #general). Runs inside the open account transaction; memory is updated by the caller after commit.
+- `void hub_guest_join_granted(Hub *hub, int32_t user_index, const HubGuestGrant *grant);` — Applies a committed grant to the new account in memory and tells the channels' members.
+- `uint64_t hub_global_user_id(const uint8_t hub_identity[AUTH_IDENTITY_PUBLIC_BYTES], uint64_t...` — The deterministic id E2EE binds for a local user in shared channels.
+- `ErrCode hub_handle_set_profile(Hub *hub, HubConn *conn, const Packet *packet);` — --- Profiles (hub_profile.c) ---
+- `ErrCode hub_profile_apply(Hub *hub, HubUser *user, const Packet *packet);` — Stores and broadcasts a SET_PROFILE-shaped change for `user` (no rate limit).
+- `Packet hub_identity_packet(const HubUser *user);` — hub_proto.c (Part 9).
+- `Packet hub_user_packet(const HubUser *user);` — hub_proto.c.
+- `Packet hub_member_packet(const Hub *hub, int32_t channel_index, int32_t user_index);` — hub_proto.c.
+- `ErrCode hub_handle_blob_packet(Hub *hub, HubConn *conn, const Packet *packet);` — --- Blobs (hub_blob.c) ---
+- `void hub_pump_download(Hub *hub, HubConn *conn);` — Streams the active download while the transmit buffer has room.
+- `void hub_conn_release_transfers(Hub *hub, HubConn *conn);` — Aborts any upload and closes any download (connection teardown).
+- `ErrCode hub_call_open_udp(Hub *hub);` — --- Calls and UDP relay (hub_call.c, Part 6) ---
+- `ErrCode hub_handle_huddle_start(Hub *hub, HubConn *conn, const Packet *packet);` — Part 19: Group Huddles (hub_call.c).
+- `void hub_send_workspace_info(Hub *hub, HubConn *conn);` — --- Workspace info & invites (hub_invite.c, Part 13) ---
+- `ErrCode hub_check_registration(Hub *hub, StrSlice name, bool has_invite, const char *invite_c...` — Registration policy for a new account named `name` with an optional invite (canonical code). ERR_OK, ERR_REGISTRATION_CLOSED or ERR_INVALID_INVITE. Read-only: the invite is spent in hub_create_account.
+- `ErrCode hub_ops_init(Hub *hub);` — --- Live settings, TLS, maintenance (hub_ops.c, Part 13) --- Validates the workspace name and loads TLS (no silent plaintext fallback).
+- `void hub_reload(Hub *hub);` — SIGHUP: asks the config's reload_fn for new live settings and applies them.
+- `void hub_maintenance(Hub *hub, int64_t now_ms);` — Once a minute: picks up renewed TLS certificate files.
+- `ErrCode hub_open_tcp_listener(const char *host, uint16_t port, int backlog, int *out_fd, uint...` — --- Listening sockets (hub.c, Part 13) --- Binds host:port ("::" = IPv6 dual-stack with IPV6_V6ONLY off; IPv4, IPv6 literals and names resolved with getaddrinfo), non-blocking, listening.
+- `ErrCode hub_admin_open(Hub *hub);` — --- Admin HTTP listener (hub_admin.c, Part 13) ---
+- `size_t hub_admin_poll_fds(const Hub *hub, PlatPollFd *fds);` — Appends the admin listener and live admin connections to fds; returns the count.
+- `void hub_admin_on_poll(Hub *hub, const PlatPollFd *fds, size_t count, int64_t now_ms);` — Handles readiness for the fds hub_admin_poll_fds filled in.
+- `void hub_collect_gauges(Hub *hub, HubGauges *out);` — Live gauges for /metrics and /healthz.
+- `void hub_fed_init(Hub *hub);` — --- Federation (hub_fed.c, Part 16) ---
+- `ErrCode hub_fed_prepare(Hub *hub);` — Validates the peers; creates/marks the shared channels.
+- `size_t hub_fed_poll_fds(const Hub *hub, PlatPollFd *fds);` — Pending outbound connects: appended to fds like the admin listener.
+- `void hub_fed_tick(Hub *hub, int64_t now_ms);` — Starts connects that are due; the soonest redial time (INT64_MAX: none).
+- `ErrCode hub_fed_on_packet(Hub *hub, HubConn *conn, const Packet *packet);` — PACKET_FED on any connection (only links ever accept it).
+- `ErrCode hub_fed_on_secured(Hub *hub, HubConn *conn, const LinkPeer *peer);` — The dialing side checks the peer hub's identity once the link is secure.
+- `void hub_fed_on_member(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member);` — Hooks from the handlers: a local member joined / left a shared channel, posted to it, or sent a Sender Key to a remote member.
+- `ErrCode hub_append_remote_user(Hub *hub, uint64_t id, StrSlice name, uint64_t global_id, int3...` — Remote users load from disk with this (name "user@label").
+- `ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_index, uint64_t by_us...` — hub_group.c: removes a member (any kind), tells everyone, bumps the epoch.
+- `ErrCode hub_load_admin_state(Hub *hub);` — --- Roles and administration (hub_rbac.c, Part 21) --- Startup: roles, bans, quotas, posting policies, managers, retention rules, barriers and the emoji policy; makes sure the workspace has an owner.
+- `ProtoRole hub_user_effective_role(const HubUser *user);` — The role the hub acts on (guest kinds map to the guest roles).
+- `bool hub_may_manage_channel(const Hub *hub, int32_t user_index, int32_t channel_index, bool i...` — Rename / visibility / archive (and delete when is_delete) rights over a named channel: its creator, a manager (not delete) or a workspace admin.
+- `void hub_note_new_account(Hub *hub, int32_t user_index);` — A new local account: the first one on a hub without an owner becomes it.
+- `void hub_audit(Hub *hub, uint64_t actor_id, AuditAction action, AuditTarget target_kind, uint...` — Appends to the audit log; a failure is logged, never fatal.
+- `void hub_fill_policy(Hub *hub, Packet *workspace_info);` — The signed compliance policy for WORKSPACE_INFO (hub_rbac.c).
+- `ErrCode hub_handle_report_message(Hub *hub, HubConn *conn, const Packet *packet);` — --- Moderation, bans, posting, barriers, retention (hub_moderation.c, Part 21) ---
+- `ErrCode hub_ban_user(Hub *hub, int32_t user_index, uint64_t by_user_id);` — Signs the account out everywhere, removes it from its channels (members then rotate Sender Keys) and refuses its sign-ins until reactivated.
+- `ErrCode hub_moderate_remove_message(Hub *hub, int32_t channel_index, uint64_t message_id, uin...` — Removes a message for everyone (moderation) and tells the members.
+- `bool hub_refuse_if_cannot_post(Hub *hub, HubConn *conn, int32_t channel_index, bool is_thread...` — True (and POSTING_RESTRICTED or INFO_BARRIER sent) when the user may not post.
+- `bool hub_barrier_blocks_channel(const Hub *hub, int32_t channel_index, int32_t user_index);` — A barrier between `user_index` and any member of the channel.
+- `ErrCode hub_run_retention(Hub *hub, RetentionReport *out_report);` — Runs retention + blob GC now (skipped under legal hold).
+- `void hub_retention_tick(Hub *hub, int64_t now_wall_ms);` — Maintenance tick: an automatic run every HUB_RETENTION_INTERVAL_MS.
+- `void hub_send_moderation(Hub *hub, int32_t user_index, const Packet *p);` — Sends MODERATION to one user's connections.
+- `ErrCode hub_export_run(Hub *hub, uint64_t user_id, char *out_name, size_t name_cap, uint64_t...` — --- Export (hub_export.c, Part 21) --- Writes a Slack-compatible ZIP of the workspace (user_id 0) or of one person's data into the export directory; *out_name is the file name.
+- `ErrCode hub_channel_set_archived(Hub *hub, int32_t channel_index, bool is_archived);` — --- Channels, Part 21 additions (hub_channels.c) ---
+- `int32_t hub_find_emote_by_id(const Hub *hub, uint64_t emote_id);` — --- Emotes, Part 21 additions (hub_emoji.c) ---
+- `ErrCode hub_emote_rename(Hub *hub, int32_t emote_index, StrSlice name);` — ERR_ALREADY_EXISTS when the name is taken; ERR_INVALID_ARG when invalid.
+- `ErrCode hub_sso_init(Hub *hub);` — --- Single sign-on (hub_sso.c, Part 21) ---
+- `ErrCode hub_sso_start(Hub *hub, HubConn *conn, const Packet *packet);` — AUTH with method SSO: verifies the ID token and signs the account in.
+- `ErrCode hub_provision_external_account(Hub *hub, StrSlice name, StrSlice subject, AuditAction...` — A password-less account bound to an identity-provider subject (OIDC "sub" or a SCIM externalId), joined to #general and audited as `action`.
+- `bool hub_scim_is_request(const HubAdminConn *c);` — Part 21 (hub_scim.c): SCIM 2.0 on the admin listener.
+
+## `hub_proto.c`
+- **File overview:** Packet handlers, authorization and fan-out for the hub.
+- **File overview:** Security model: a connection's identity is `conn->user_index`, set only by a successful AUTH. No packet carries a "from user" field, so a client can never act as someone else. Every channel operation checks membership here, on the server, before touching state.
+- `void hub_close_conn_later(HubConn *conn, ErrCode reason) {` — Outbound helpers
+- `hub_close_conn_later(conn, ERR_SLOW_CONSUMER);` — The client is not reading fast enough. Dropping it is safe: on reconnect it re-syncs every channel and misses nothing.
+- `p.data.user.is_deactivated = user->is_deactivated || user->is_banned;` — Part 21: bans look alike.
+- `static bool hub_conn_is_authed(const HubConn *conn) {` — Chat connections only: data connections never receive chat traffic.
+- `hub_broadcast_about(hub, user_index, &p);` — Part 16: guests see only some people.
+- `void hub_send_to_user(Hub *hub, int32_t user_index, const Packet *p) {` — Sends to every open connection of one user (they may have several).
+- `void hub_send_to_members(Hub *hub, int32_t channel_index, const Packet *p) {` — Sends to every connection whose user belongs to the channel.
+- `bool hub_boot_has_room(const HubConn *conn) {` — Bootstrap (initial state after AUTH)
+- `static void hub_boot_members(Hub *hub, HubConn *conn) {` — boot_i walks channels, boot_j walks users within the current channel.
+- `bool hub_take_token(Hub *hub, HubConn *conn, uint64_t channel_id) {` — Channel management
+- `uint64_t quota = hub_user_quota(hub, user_index);` — Part 21: per-user override.
+- `static ErrCode hub_add_member(Hub *hub, int32_t channel_index, int32_t user_index) {` — Adds a membership in the database and in memory.
+- `hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);` — Part 16: guests never create.
+- `return err;` — Storage failure: drop the connection, keep serving others.
+- `bool is_fixed = ch >= 0 && (hub->channels[ch].is_dm || hub->channels[ch].is_group_dm);` — "No such channel" and "not a member" get the same answer, so outsiders cannot probe which channel ids exist. A DM stays between its two users: inviting into one is refused alike. Part 16: group DMs keep their member set and guests never invite.
+- `return ERR_OK;` — Idempotent.
+- `hub_send_error(conn, PROTO_ERR_INFO_BARRIER, channel_id);` — Part 21.
+- `ProtoGuestKind guest = hub->users[target].guest_kind;` — A single-channel guest stays in its one channel; a multi-channel guest may be added, but only by the channel's creator.
+- `static ErrCode hub_handle_open_dm(Hub *hub, HubConn *conn, const Packet *p) {` — Direct messages: any user may open one with any other user (or with themselves, for notes). The first OPEN_DM creates it and introduces it to both users; later ones only re-announce it to the asker, which is what lets their client switch to it.
+- `if (target < 0 || !hub_user_can_see(hub, conn->user_index, target)) {` — Part 16: a guest may only DM people it can see (and nobody can tell a hidden user from a missing one).
+- `hub_send_error(conn, PROTO_ERR_INFO_BARRIER, 0);` — Part 21.
+- `return err;` — Storage failure: drop the connection, keep serving others.
+- `static ErrCode hub_handle_publish_identity(Hub *hub, HubConn *conn, const Packet *p) {` — Messages and backfill
+- `return ERR_OK;` — Idempotent republish on reconnect.
+- `if (!found || parent.channel_id != channel_id || parent.msg_kind != PROTO_MSG_POST ||` — Single-level threads: parent must exist in this channel, be a root POST, and not deleted.
+- `bool is_edit = (p->data.send_e2ee.msg_kind == PROTO_MSG_EDIT);` — Strictly author-only: only the original message author may edit or delete it.
+- `if (hub->channels[ch].is_shared) {` — Part 20: forward posts, threads, edits, deletes, and attachments in shared channels.
+- `Packet msg = {0};` — The server's clock and the server's id: clients cannot backdate or reorder history.
+- `hub_metrics_observe_fanout(&hub->metrics, hub_monotonic_us() - start_us);` — Part 13: /metrics fan-out latency histogram (encrypt + queue for all).
+- `if (rec->opcode == (uint8_t)PACKET_E2EE_MESSAGE || rec->opcode == (uint8_t)PACKET_MESSAGE) {` — Part 12: never serve ciphertext for deleted messages (or edits to them). Part 21: nor plaintext messages a moderator removed.
+- `hub_send_raw(page->conn, &hdr, rec->payload);` — Zero-copy scrollback: encrypt straight out of the mmap'd segment into TX.
+- `hub_bit_set(conn->synced_bits, (uint32_t)ch, false);` — Hold live messages back until this sync completes (ordering guarantee).
+- `ErrCode err = seglog_visit_after(hub->seglog, channel_id, p->data.sync.after_id,` — One extra record tells us whether more remain after a full page.
+- `uint64_t reaction_seq = p->data.sync.after_reaction_seq;` — Reaction changes follow once every message is out, so a client never hears about a reaction on a message it does not have yet.
+- `ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {` — Dispatch
+- `return ERR_OK;` — Already leaving; ignore anything else it sent.
+- `if (packet->type == PACKET_FED || conn->is_fed) {` — Part 16: a federation link carries FED envelopes only, and only a connection that never signed in may become one (hub_fed.c checks).
+- `return (packet->type == PACKET_TOTP_VERIFY) ? hub_handle_totp_verify(hub, conn, packet)` — Password accepted, 2FA code outstanding: nothing else is allowed.
+- `if (is_auth != (conn->user_index < 0) || conn->is_auth_pending) {` — Exactly one AUTH, and it must come first. Nothing may follow it while its password is being checked (the connection is not polled for input then, so this only catches a pipelined packet in the same read).
+- `return hub_handle_blob_packet(hub, conn, packet);` — Blob packets only.
+- `case PACKET_FED:` — Handled above.
+- `break;` — Only valid while a sign-in waits for its 2FA code (above).
+- `break;` — Blob bytes are only accepted on a data connection.
+- `break;` — Unreachable: the decoder rejects server->client types.
+
+## `hub_worker.c`
+- `bigbuf_free(job->bytes);` — The source is not needed any more.
+- `job->err = auth_password_verify(job->hash, password);` — The new password is hashed only once the old one is proven.
+- `crypto_wipe(job->password, sizeof(job->password));` — The password has been used: it never travels back to the hub thread.
+- `plat_wake_signal(w->wake_fd);` — A full channel is already a wake-up.
+- `ErrCode err = queue_create(HUB_WORKER_QUEUE, sizeof(HubJob), &w->jobs);` — Results get as much room as jobs, so a finished job always has a slot unless the hub stopped draining (then the worker waits, see above).
+- `crypto_wipe(job, sizeof(*job));` — Ownership moved: scrub our copy (it may hold a password).
+
+## `hub_worker.h`
+- `#define HUB_WORKER_THREADS 2u` — Background threads for the hub's slow work (Part 5): Argon2id takes tens of milliseconds and 64 MiB by design, and decoding an avatar runs FFmpeg. Neither may stall the single-threaded poll loop.
+- `#define HUB_WORKER_THREADS 2u` — A job carries everything the hub needs to finish the request once the result comes back (the hub does not keep per-job state): the connection it came from is found again by `conn_serial`, and may be gone by then.
+- `#define HUB_WORKER_THREADS 2u` — Ownership: the worker owns a job after a successful submit; the hub owns a result after a successful poll and must call hub_job_release.
+- `HUB_JOB_HASH_PASSWORD,` — password -> hash (new account or claim).
+- `HUB_JOB_VERIFY_PASSWORD,` — (hash, password) -> err OK / AUTH_FAILED.
+- `HUB_JOB_RESET_PASSWORD,` — new password -> hash (reset code already spent).
+- `HUB_JOB_NORMALIZE_AVATAR,` — bytes -> renditions.
+- `HUB_JOB_CHANGE_PASSWORD,` — Part 15: account actions of a signed-in user.
+- `HUB_JOB_CHANGE_PASSWORD,` — (hash, old password) verified, then new password -> hash.
+- `HUB_JOB_VERIFY_FOR_ACTION,` — (hash, password) -> err; `action` says what follows.
+- `typedef enum {` — What a HUB_JOB_VERIFY_FOR_ACTION unlocks once the password checks out.
+- `uint64_t user_id;` — 0 for a new account.
+- `AuthCost cost;` — Passwords. SECRET: wiped by hub_job_release and as soon as hashed.
+- `char hash[AUTH_PASSWORD_HASH_CHARS];` — VERIFY input, HASH output.
+- `char new_password[PASSWORD_MAX_BYTES + 1];` — Part 15. CHANGE_PASSWORD: the new password (SECRET, wiped after hashing) and its hash (output). VERIFY_FOR_ACTION: the action and, for TOTP_DISABLE, the code to check once the password is right.
+- `bool has_invite;` — New account through an invite (Part 13): only the code's hash.
+- `uint8_t source_sha[ATTACH_SHA256_BYTES];` — Avatars.
+- `uint8_t *bytes;` — NORMALIZE input: owned (bigbuf).
+- `ErrCode err;` — Result.
+- `AvatarRenditions renditions;` — NORMALIZE output: owned.
+- `ErrCode hub_worker_start(int wake_fd, HubWorker **out_worker);` — wake_fd: written (one byte) whenever a result is ready.
+- `void hub_worker_stop(HubWorker **worker);` — Joins the threads; pending jobs and results are released.
+- `ErrCode hub_worker_submit(HubWorker *worker, HubJob *job);` — Never blocks. ERR_BUSY when the queue is full. On ERR_OK *job is zeroed.
+
+## `rate_limit.c`
+- `return;` — Clock did not advance (or went backwards): nothing to add.
+- `uint64_t full_refill_ms = capacity / limit->per_second + 1u;` — Clamp elapsed time to how long a full refill takes, so the product below cannot overflow however long the bucket sat idle.
+- `uint64_t added = elapsed * limit->per_second;` — per_second tokens/s == per_second milli-tokens/ms.
+
+## `rate_limit.h`
+- `typedef struct {` — Token bucket rate limiter (pure integer math, no clock reads: callers pass a monotonic "now" so tests are deterministic).
+- `typedef struct {` — A bucket holds up to `burst` tokens and refills at `per_second` tokens per second. Every request costs one token; with none left it is refused. Tokens are tracked in thousandths so sub-second refills are exact.
+- `uint32_t burst;` — Max tokens (>= 1).
+- `uint32_t per_second;` — Refill rate (>= 1).
+- `void rate_bucket_init(TokenBucket *bucket, const RateLimit *limit, int64_t now_ms);` — Starts full.
+- `bool rate_bucket_take(TokenBucket *bucket, const RateLimit *limit, int64_t now_ms);` — Returns true and spends one token if one is available.
+
+## `version.h`
+- **File overview:** Reported in WORKSPACE_INFO, /healthz and --version (printable ASCII only: proto_server_version_is_valid).

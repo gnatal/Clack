@@ -13,7 +13,7 @@ Part 9 ([e2ee_protocol.md](e2ee_protocol.md)):
    and is never sent to the hub.
 
 Code: `src/crypto/sender_keys.{h,c}`, `src/ui/app/channels/app_group.c`, `src/db/crypt_vfs.c`,
-`src/db/db_secure.c`, `src/db/db_search.c`, `src/ui/app/channels/app_search.c`, `server/hub_group.c`.
+`src/db/db_secure.c`, `src/db/db_search.c`, `src/ui/app/channels/app_search.c`, `server/features/channels/hub_group.c`.
 
 ---
 

@@ -9,7 +9,7 @@ Admin console behaviour, roles and reports.
 - `ErrCode app_admin_init(AppState *state) {` — Lifecycle and queries
 - `crypto_wipe(state->admin, sizeof(*state->admin));` — Report copies are plaintext.
 - `return info->compliance_flags != 0 || (is_v19 && !info->is_policy_verified);` — A v19 hub always signs its policy: an unverified one may be hiding a compliance mode, so it is shown as one.
-- `bool app_may_post(const AppState *state, const DirChannel *channel, bool is_thread_reply) {` — Mirrors the hub's rbac_can_post (server/rbac.c).
+- `bool app_may_post(const AppState *state, const DirChannel *channel, bool is_thread_reply) {` — Mirrors the hub's rbac_can_post (server/enterprise/rbac.c).
 - `static void app_admin_result(AppState *state, bool is_error, const char *text) {` — Results
 - `static void app_admin_on_reset_code(AppState *state, NetEvent *evt) {` — One-time reset code: to the clipboard, never into the state or a log.
 - `return;` — A row; LIST_DONE ends it.

@@ -21,7 +21,7 @@ Step-by-step runbook for cutting a signed desktop + server release and publishin
 
 ## 2. Prepare the Release Commit
 
-1. Bump `project(clack VERSION X.Y.Z LANGUAGES C)` in [`CMakeLists.txt`](../CMakeLists.txt) (`server/version.h` inherits `CLACK_VERSION_STRING` automatically).
+1. Bump `project(clack VERSION X.Y.Z LANGUAGES C)` in [`CMakeLists.txt`](../CMakeLists.txt) (`server/hub/version.h` inherits `CLACK_VERSION_STRING` automatically).
 2. Run the full debug build and test suite under ASan/UBSan:
    ```sh
    cmake --build --preset debug

@@ -1,0 +1,216 @@
+# `server/enterprise/` Notes
+
+Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin exports.
+
+## `audit_log.c`
+- `static const char META_AUDIT_HEAD[] = "audit_head";` — u64 BE id || 32-byte hash.
+- `static StrSlice audit_clean_detail(StrSlice detail) {` — Detail text is operator-facing: valid UTF-8, one line, bounded.
+- `err = audit_store_head(db, row.id, row.hash);` — A crash between the two writes leaves the anchor one entry behind, which audit_verify accepts (it is never ahead of the table).
+- `break;` — No more rows (or the first one did not link).
+- `walk.first_bad_id = walk.head_id;` — The anchor names an entry that is no longer there: the log was cut.
+- `static void audit_write_json_string(FILE *out, StrSlice s) {` — JSON Lines
+- `cursor += ctx.count - before;` — Ids are dense (1, 2, 3, ...).
+
+## `audit_log.h`
+- `typedef enum {` — Part 21: the append-only, tamper-evident audit log (table audit_logs).
+- `typedef enum {` — Each entry's hash is SHA-256 over a domain tag, the previous entry's hash (32 zero bytes for the first) and every field of the entry in a fixed big-endian layout (see audit_compute_hash). Changing, inserting or removing any entry breaks every later hash. The newest (id, hash) is also anchored in hub_meta, so cutting entries off the end is detected too. SQLite triggers refuse UPDATE and DELETE on the table; the chain is what catches someone who edits the file directly.
+- `typedef enum {` — Details are short operator-readable text (never secrets: no codes, tokens or message content). Exported as JSON Lines for SIEM ingestion.
+- `AUDIT_OWNER_BOOTSTRAP = 1,` — The hub made its first account the owner.
+- `AUDIT_ROLE_CHANGED,` — detail: "member->admin".
+- `AUDIT_AUTHZ_DENIED,` — detail: the operation that was refused.
+- `uint64_t actor_id;` — 0 = the operator (CLI), SCIM or the hub itself.
+- `StrSlice detail;` — Cut to SDB_MAX_AUDIT_DETAIL_BYTES at a UTF-8 boundary.
+- `uint64_t first_bad_id;` — 0 when the chain is intact.
+- `uint64_t head_id;` — The anchored newest id (0 = none yet).
+- `ErrCode audit_append(ServerDb *db, int64_t now_ms, const AuditEntry *entry, uint64_t *out_id);` — Appends one entry; *out_id (optional) receives its id.
+- `void audit_compute_hash(const uint8_t prev_hash[SDB_AUDIT_HASH_BYTES], const SdbAuditRow *row,` — The chain hash of `row` given its predecessor's hash (row->prev_hash is ignored).
+- `ErrCode audit_verify(ServerDb *db, AuditVerifyReport *out_report);` — Walks the whole chain. ERR_INTEGRITY (with first_bad_id) when any entry or the anchor does not match.
+- `ErrCode audit_write_jsonl(ServerDb *db, FILE *out, uint64_t after_id, uint64_t *out_count);` — One JSON object per line, oldest first, after after_id.
+
+## `hub_admin_ops.c`
+- **File overview:** Part 21 (protocol v19): the Admin Console operations that are not about users or roles. Authorization already happened (hub_rbac.c); each handler still validates its own arguments like any wire input, replies with ADMIN_RESULT (or rows + ADMIN_LIST_DONE) and writes the audit log.
+- `#define HUB_MAX_QUOTA_MIB     (1024u * 1024u)` — 1 TiB.
+- `static int32_t hub_admin_target_channel(const AdminRequest *req) {` — Channels
+- `static int32_t hub_admin_target_channel(const AdminRequest *req) {` — A named, not deleted channel by target_id (else the refusal is sent).
+- `hub_admin_fail(req, PROTO_ERR_FORBIDDEN);` — #general and federated channels stay.
+- `hub_pump_directory(req->hub, conn);` — CHANNEL_DIRECTORY rows, then CHANNEL_LIST_DONE.
+- `static ErrCode hub_admin_emote(const AdminRequest *req, bool is_delete) {` — Emotes
+- `static void hub_retention_memory_set(Hub *hub, uint64_t channel_id, uint32_t days, bool is_cl...` — Retention and storage
+- `bool is_clear = channel_id != 0 && days == 0;` — The channel follows the workspace rule again.
+- `typedef struct {` — Audit log
+- `bool is_valid = proto_admin_text_is_valid(row->detail, PROTO_MAX_AUDIT_DETAIL_BYTES);` — Stored text is re-checked like wire input before it is sent on.
+- `typedef struct {` — Reports
+- `return true;` — A row that does not validate is skipped, never sent.
+- `hub_admin_fail(req, PROTO_ERR_FORBIDDEN);` — Same rule as DEACTIVATE.
+- `static bool hub_group_exists(const Hub *hub, uint64_t group_id) {` — Information barriers
+- `static ErrCode hub_admin_export(const AdminRequest *req) {` — Export
+- `ErrCode hub_admin_run_op(const AdminRequest *req) {` — Dispatch
+- `break;` — hub_rbac.c.
+
+## `hub_export.c`
+- **File overview:** Part 21: workspace export from the Admin Console, plus the operator tools (--set-role, --audit-jsonl) that work on the database directly.
+- **File overview:** An export is written to "<name>.zip.part" in the export directory and renamed into place only once complete, so a half-written archive is never mistaken for a finished one. The file name is built from the scope and time only: no user-controlled text reaches the filesystem.
+- `static ErrCode hub_export_file_name(uint64_t user_id, int64_t now_ms, char *out, size_t cap) {` — "clack-export-workspace-20261216-093000.zip" or "...-user-42-...".
+- `static ErrCode hub_offline_set_role(ServerDb *db, uint64_t user_id, ProtoRole role) {` — Operator tools
+- `static ErrCode hub_offline_user_id(ServerDb *db, const char *user_name, uint64_t *out_id) {` — Offline export (clack_export / clack_server --export): run with the hub stopped, since opening the segment log may trim a torn tail.
+
+## `hub_fed.c`
+- **File overview:** Part 16: hub-to-hub federation (shared channels, "Slack Connect").
+- **File overview:** Each configured peer is another hub whose identity key our operator pinned. One side dials (the peer has a host), the other accepts on its normal port; both run the usual signed handshake, so the link is encrypted and the dialer has already checked the peer's identity. Then both send a signed FED_HELLO naming the channel they share; from there on every envelope is signed, addressed to us, and in sequence (net/fed.c).
+- `#include <errno.h>` — What crosses the link: the people in the shared channel (name, the id E2EE binds, their public identity bundle), their membership, top-level posts and Sender Keys. Message bodies and keys are end-to-end ciphertext the hubs cannot read; members bind the channel's crypto_id and everyone's global id, so the same ciphertext verifies on both hubs.
+- `#include <errno.h>` — A remote person gets a local row named "name@label" with no password (such a name can never sign in: it is not a valid user name).
+- `void hub_fed_init(Hub *hub) {` — State
+- `uint64_t start = (uint64_t)hub_wall_clock_ms() * 1000u;` — Sequence numbers start at the boot time in microseconds, so they keep increasing across restarts (the peer remembers the last one it saw).
+- `hub->fed[i].conn = NULL;` — hub_destroy frees the connections.
+- `return remote_id;` — Fall back to direct id (e.g., if locally originated).
+- `static uint64_t hub_fed_crypto_id(const uint8_t a[32], const uint8_t b[32], StrSlice name) {` — Both hubs derive the same id from the two keys (in byte order) and the name.
+- `static uint32_t hub_fed_peer_by_label(const Hub *hub, StrSlice label) {` — Remote people
+- `static int32_t hub_fed_find_remote(const Hub *hub, uint32_t peer_index, uint64_t global_id) {` — A remote person of this peer by their global id, or -1.
+- `static void hub_fed_send(Hub *hub, uint32_t peer_index, FedEnvelope *env) {` — Sending
+- `return;` — Not linked: the peer catches up on membership at the next link-up.
+- `static uint8_t wire[PROTO_MAX_FED_BYTES];` — Hub thread only.
+- `static void hub_fed_on_link_up(Hub *hub, uint32_t peer_index) {` — Link up: announce all shared channels (with history scope) and every local member.
+- `void hub_fed_on_member(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member) {` — Hooks from the handlers
+- `return;` — Remote posts never bounce back to their own hub.
+- `return;` — A key for a remote person of another hub is dropped.
+- `static ErrCode hub_fed_create_remote(Hub *hub, uint32_t peer_index, StrSlice name, uint64_t g...` — Receiving: people and membership
+- `crypto_random_bytes(token_hash, sizeof(token_hash));` — Never issued to anyone.
+- `return ERR_MALFORMED_PACKET;` — Too long once labelled: refused, not truncated.
+- `return ERR_MALFORMED_PACKET;` — A name cannot move to another identity.
+- `static ErrCode hub_fed_store_e2ee(Hub *hub, uint32_t peer_index, int32_t ch, int32_t author,...` — Receiving: messages, threads, edits, deletes, reactions, docs, keys
+- `return ERR_OK;` — Over quota: dropped (the link stays up).
+- `return ERR_OK;` — Unknown remote user (not in our shared channels yet).
+- `return ERR_OK;` — They just left: dropped quietly, as for local keys.
+- `static uint32_t hub_fed_claimed_peer(const Hub *hub, ByteSlice wire) {` — Receiving: the link itself
+- `static uint32_t hub_fed_claimed_peer(const Hub *hub, ByteSlice wire) {` — Which configured peer an envelope claims to come from (its from-key), so exactly one signature check runs per envelope.
+- `static ErrCode hub_fed_on_hello(Hub *hub, HubConn *conn, uint32_t peer_index, const FedEnvelo...` — The first HELLO turns a fresh connection into the peer's link.
+- `bool keep_existing = link->has_hello_out && !link->has_hello_in &&` — Part 20: symmetric/failover dialing tie-breaker. When both hubs dial simultaneously, the hub with the lexicographically smaller identity key keeps its outbound connection and drops the duplicate inbound one.
+- `conn->auth_deadline_ms = INT64_MAX;` — A link never times out like a sign-in.
+- `return ERR_MALFORMED_PACKET;` — HELLO comes first.
+- `return ERR_MALFORMED_PACKET;` — Users never speak FED; a link speaks for one peer.
+- `static int hub_fed_dial(const HubFedPeer *peer) {` — Dialing
+- `static int hub_fed_dial(const HubFedPeer *peer) {` — Part 20: supports both numeric IPv4/IPv6 addresses and DNS hostnames.
+- `static void hub_fed_open_link(Hub *hub, uint32_t peer_index, int fd) {` — A finished connect becomes a connection like an accepted one, but we are the client of its handshake (and sign our side of it too).
+- `conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;` — Until their HELLO.
+- `plat_socket_close(fd);` — Retried at next_dial_ms.
+
+## `hub_moderation.c`
+- **File overview:** Part 21 (protocol v19): message reports, bans, posting restrictions, information barriers and retention runs.
+- **File overview:** Security model: A report names a message in a channel the reporter belongs to; the hub records who wrote it from its own segment log (never from the client). The decrypted copy travels sealed to the admins' X25519 keys (crypto/report_seal.h): the hub stores it but cannot read it. A ban signs the account out everywhere, refuses its sign-ins and removes it from every channel, so the remaining members rotate their Sender Keys (member epoch bump) and the banned devices can never read what is posted afterwards. Group DMs keep their fixed member set but get the same epoch bump. A ban is reversible (reactivation); memberships are not restored, except #general. Posting policy is enforced on every way a post enters a channel: SEND_TEXT, SEND_E2EE, SEND_ATTACHMENT and scheduled messages (both when scheduled and again when delivered). Information barriers forbid DMs, group DMs, joins and invites between two user groups. Named channels shared before a barrier was set keep their members (admins remove people explicitly). Retention never runs under legal hold.
+- `void hub_send_moderation(Hub *hub, int32_t user_index, const Packet *p) {` — Delivery helpers
+- `typedef struct {` — Reports
+- `return false;` — One record is all we asked for.
+- `static ErrCode hub_message_author(Hub *hub, uint64_t channel_id, uint64_t message_id, bool *o...` — The author of a stored message, from the hub's own log.
+- `p.data.admin_result.op = 0;` — 0 = the answer to REPORT_MESSAGE.
+- `p.data.admin_result.error = error;` — 0 = filed.
+- `hub_send_to_admins(hub, &p);` — The moderation queue updates live.
+- `hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);` — Unknown and hidden look alike.
+- `hub_report_reply(conn, (uint8_t)PROTO_ERR_LIMIT_REACHED, 0);` — Already reported by this person.
+- `ErrCode hub_moderate_remove_message(Hub *hub, int32_t channel_index, uint64_t message_id, uin...` — Moderation actions
+- `return ERR_OK;` — Already gone (retention).
+- `continue;` — A DM's other side can no longer reach anyone: nothing to rotate.
+- `hub_close_user_conns(hub, user_index, NULL);` — Every device, data links included.
+- `hub_broadcast_about(hub, user_index, &announce);` — Shown as deactivated.
+- `static bool hub_group_has(const HubUserGroup *group, uint64_t user_id) {` — Posting and barriers
+- `static void hub_retention_on_record(uint64_t author_id, uint64_t bytes, void *ctx) {` — Retention
+- `return ERR_FORBIDDEN;` — Legal hold: nothing may expire.
+
+## `hub_rbac.c`
+- **File overview:** Part 21 (protocol v19): roles, the signed workspace policy, and the PACKET_ADMIN entry point with the user and role operations.
+- **File overview:** Security model: Every admin request re-reads the actor's role (and ban/deletion) from server_db before anything else; a stale in-memory copy can never grant more than the database says. The permission check is rbac.c's matrix. Admins can never act on an owner nor grant OWNER; the last owner can never be demoted or deactivated (the workspace always has one). Every refusal is written to the audit log (AUDIT_AUTHZ_DENIED) and answered with the same FORBIDDEN, whatever the reason. Reset codes go to the admin who asked, once (ADMIN_RESULT text); they are never logged or audited.
+- `static const char META_LAST_GC[] = "last_gc";` — u64 BE at_ms || u64 BE bytes.
+- `static const char META_DEFAULT_QUOTA[] = "default_quota";` — u64 BE bytes.
+- `ProtoRole hub_user_effective_role(const HubUser *user) {` — Roles
+- `return PROTO_ROLE_SINGLE_GUEST;` — The least privileged answer.
+- `static void hub_load_user_admin_row(const SdbUserAdmin *row, void *userdata) {` — Startup
+- `user->role = is_stored_role ? (ProtoRole)row->role : PROTO_ROLE_MEMBER;` — Unknown: least privilege.
+- `channel->manager_ids[channel->manager_count++] = user_id;` — Rows arrive ascending.
+- `hub->config.user_byte_quota = hub_be64(quota);` — Set in the Admin Console; overrides config.
+- `static ErrCode hub_ensure_owner(Hub *hub) {` — A workspace always has an owner: on the first start after the upgrade (or on a new hub, with its first account) the oldest eligible account becomes it, and the audit log says so.
+- `return ERR_OK;` — No accounts yet: hub_note_new_account handles the first.
+- `hub_sign_policy(hub);` — Needs the identity key (hub_load_keys ran first).
+- `void hub_admin_reply(const AdminRequest *req, uint8_t error, uint64_t target_id, uint64_t val...` — Replies
+- `crypto_wipe(&p, sizeof(p));` — The text may be a reset code.
+- `static bool hub_admin_targets_workspace(const Packet *p) {` — Authorization
+- `static ErrCode hub_admin_read_role(Hub *hub, int32_t actor_index, ProtoRole *out_role) {` — The actor's role from the database (the in-memory copy is refreshed).
+- `static int32_t hub_admin_target_user(const AdminRequest *req) {` — Users and roles
+- `static int32_t hub_admin_target_user(const AdminRequest *req) {` — The target user, if the actor may act on them at all (sends the refusal).
+- `hub_admin_deny(req);` — Nobody locks themselves (or the last owner) out.
+- `static ErrCode hub_admin_dispatch(const AdminRequest *req) {` — Entry point
+- `return hub_admin_run_op(req);` — hub_admin_ops.c.
+
+## `hub_rbac.h`
+- **File overview:** Shared by hub_rbac.c (authorization, users, roles) and hub_admin_ops.c (channels, emotes, retention, audit, reports, storage, barriers, export). Not part of the hub API.
+- `typedef struct {` — The identity of the admin request being served. actor_role was read from server_db for this request, never taken from the client.
+- `#define HUB_ADMIN_OK 0u` — ADMIN_RESULT for the request's op: error HUB_ADMIN_OK (done) or a ProtoError.
+- `void hub_admin_done(const AdminRequest *req);` — Success, no payload.
+- `ErrCode hub_admin_run_op(const AdminRequest *req);` — hub_admin_ops.c: every op that is not about users or roles. Returns ERR_OK after replying; another value drops the connection (storage error).
+
+## `hub_scim.c`
+- **File overview:** SCIM 2.0 (RFC 7643/7644) user provisioning on the admin listener (Part 21).
+- **File overview:** GET /scim/v2/ServiceProviderConfig GET /scim/v2/Users[?filter=userName eq "x"&startIndex=1&count=50] GET /scim/v2/Users/<id> POST /scim/v2/Users {userName, externalId, active} PUT /scim/v2/Users/<id> {active} PATCH /scim/v2/Users/<id> {Operations:[{op:"replace", path:"active", value:false}]} DELETE /scim/v2/Users/<id> -> deactivated (history is kept)
+- `#include <inttypes.h>` — Groups are not provisioned (Clack user groups belong to their creators).
+- `#include <inttypes.h>` — Security: only "Authorization: Bearer clack-scim-<32 hex>" whose hash matches [scim] token_hash is served; the token itself is never stored or logged. The body must fit the connection's fixed request buffer and is parsed with the strict JSON reader. Responses never echo request bytes. "Deactivated" here is the same reversible ban as the Admin Console's.
+- `#define SCIM_DENY_AUDIT_MS 60000` — At most one audit entry a minute for bad tokens.
+- `StrSlice path;` — Without the query.
+- `StrSlice query;` — After '?', may be empty.
+- `StrSlice headers;` — After the request line.
+- `static size_t scim_header_end(const HubAdminConn *c) {` — Request framing
+- `static StrSlice scim_header(StrSlice headers, const char *name) {` — The value of header `name` ("content-length:"), trimmed; empty if absent.
+- `if (!scim_parse_size(length, sizeof(c->request) - head, &body_len)) {` — A bad or too-large length is answered (413/400) by the router at once.
+- `static bool scim_parse_request(const HubAdminConn *c, ScimRequest *out) {` — false: malformed (400).
+- `static void scim_raw(ScimOut *o, const char *text, size_t len) {` — Output
+- `static void scim_str(ScimOut *o, StrSlice s) {` — Names and display names are validated UTF-8 already; escape for JSON.
+- `static int scim_hex(char ch) {` — Authorization
+- `return;` — Rate-limited: a scanner cannot flood the audit log.
+- `static bool scim_user_listed(const HubUser *u) {` — Users
+- `static int32_t scim_user_from_path(const Hub *hub, StrSlice path) {` — "/scim/v2/Users/<id>" -> the user index, or -1.
+- `static bool scim_url_decode(StrSlice in, char *out, size_t cap) {` — Percent-decodes one query value into out (NUL-terminated). false if bad.
+- `static bool scim_query_value(StrSlice query, const char *key, char *out, size_t cap) {` — The value of `key` in "a=1&b=2", decoded; empty when absent.
+- `static bool scim_filter_name(const char *filter, StrSlice *out_name) {` — filter=userName eq "alice": the only filter identity providers need.
+- `static bool scim_filter_handle(StrSlice name, char *out, size_t cap) {` — The handle a filtered userName maps to, the same way creation derives it, so an identity provider finds "dana@corp.com" as the account "dana". False when it cannot name any account (the list is then empty).
+- `static bool scim_may_change(const Hub *hub, int32_t index) {` — Owners are never deactivated by provisioning: a misconfigured identity provider must not lock everyone out of the workspace.
+- `typedef struct {` — Bodies
+- `static bool scim_handle_from(const char *user_name, char *out, size_t cap) {` — A Clack handle from userName ("Alice.Smith@corp.com" -> "alice.smith").
+- `(void)scim_json_bool(j, 0, "active", &is_active);` — Absent: active.
+- `StrSlice subject = str_from_cstr((external[0] != '\0') ? external : user_name);` — The subject binds later OIDC sign-ins: externalId, else the userName.
+- `static bool scim_patch_active(const ScimJson *j, bool *out_active) {` — PATCH Operations: replace active (by path, or inside a value object).
+- `scim_send_user(c, 200, "OK", &hub->users[index]);` — Other attributes are kept as they are.
+
+## `hub_sso.c`
+- **File overview:** Part 21 (protocol v19): OpenID Connect single sign-on.
+- **File overview:** Flow: the client opens the provider's authorize URL in the system browser with a loopback redirect (http://127.0.0.1:<port>/callback), PKCE and a fresh nonce; it exchanges the code for an ID token at the token URL and sends AUTH { method SSO, nonce, id_token }. The hub verifies the token against the operator's JWKS file (crypto/oidc_jwt.c) and signs the account whose stored subject matches in, exactly as after a password.
+- `#include <stdio.h>` — Security model: The hub makes no outbound request (no SSRF): keys come from a file, re-read when it changes on disk. The nonce binds the token to this sign-in; a nonce the hub has accepted recently is refused again (replay of a stolen token). With an e-mail domain allowlist, the token must carry a verified e-mail in one of those domains. Accounts are matched by the provider's subject only, never by name or e-mail. Unknown subjects get an account only with auto_provision on (else an operator links them through SCIM). A banned account is refused like any other sign-in path.
+- `return err;` — The previous key set (if any) stays in use.
+- `static bool hub_sso_nonce_seen(HubSso *sso, const char *nonce) {` — Checks
+- `if (strcmp(at + 1, c->allowed_domains[i]) == 0) {` — Case as configured (IdPs lower-case).
+- `(void)hub_sso_load_jwks(sso, hub->config.sso.jwks_path);` — Key rotation at the provider.
+- `ErrCode hub_provision_external_account(Hub *hub, StrSlice name, StrSlice subject, AuditAction...` — Accounts
+- `err = sdb_insert_user(hub->db, name, unusable, NULL, now, &id);` — No password: SSO only.
+- `hub_accept_with_password(hub, conn, index);` — Multi-factor is the provider's job.
+- `return err;` — A refusal is sent by hub_handle_auth.
+
+## `rbac.c`
+- `return false;` — Members and guests: no admin operation at all.
+- `p = RBAC_ASSIGN_ROLES;` — Granting OWNER is checked by rbac_can_set_role.
+- `if (!rbac_is_assignable(current) || !rbac_is_assignable(wanted) || !rbac_can_act_on(actor, cu...` — Guests become members by invitation, not by a role change.
+- `return is_privileged;` — An unknown policy is as strict as the strictest.
+
+## `rbac.h`
+- `typedef enum {` — Part 21: role-based access control as pure functions over ProtoRole, so the whole permission matrix is unit-testable without a hub. The hub reads the actor's role from its own tables (loaded from server_db) on every admin request; nothing a client sends can raise it.
+- `typedef enum {` — OWNER everything, including granting and removing OWNER. ADMIN every admin operation except: touching an owner, granting OWNER, exporting the whole workspace, information barriers. MEMBER no admin operations. Channel managers (per channel) may post in restricted channels and change their channel's posting policy. _GUEST no admin operations.
+- `RBAC_MANAGE_USERS = 1,` — Deactivate, reactivate, reset codes, sessions, quotas.
+- `RBAC_ASSIGN_ROLES,` — MEMBER <-> ADMIN.
+- `RBAC_ASSIGN_OWNER,` — Grant or remove OWNER.
+- `RBAC_MANAGE_CHANNELS,` — Posting policy, managers, archive, delete, list all.
+- `RBAC_MANAGE_EMOTES,` — Delete, rename, who may add.
+- `RBAC_MANAGE_RETENTION,` — Rules and running the GC.
+- `RBAC_MODERATE,` — The report queue.
+- `RBAC_EXPORT_USER,` — One person's data.
+- `const char *rbac_role_name(ProtoRole role);` — Lowercase name for audit details and logs ("owner", "admin", ...).
+- `bool rbac_role_is_admin(ProtoRole role);` — ADMIN or OWNER.
+- `bool rbac_op_permission(ProtoAdminOp op, bool targets_workspace, RbacPermission *out_permissi...` — The permission an admin operation needs (false for an unknown op). EXPORT and SET_QUOTA depend on their target (0 = the whole workspace).
+- `bool rbac_can_act_on(ProtoRole actor, ProtoRole target_role);` — Whether `actor` may change a user whose role is `target_role` at all (deactivate, reset, revoke, quota, role). Admins never touch owners; nobody acts on a guest's role through SET_ROLE.
+- `bool rbac_can_set_role(ProtoRole actor, ProtoRole current, ProtoRole wanted);` — SET_ROLE from `current` to `wanted`, by `actor`.
+- `bool rbac_channel_manager_may(ProtoAdminOp op);` — Operations a channel's managers (and its creator) may run on that channel without being workspace admins: only its posting policy.
+- `bool rbac_can_post(ProtoPostingPolicy policy, ProtoRole role, bool is_manager, bool is_creator,` — Posting in a channel under `policy`.

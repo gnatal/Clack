@@ -9,8 +9,8 @@ stay the same. The version byte is now `6`. Older peers are refused with
 The signed hello keeps its v5 domain string (`"clack-hello-v5"`). Only
 the version byte inside the hello changes.
 
-Implementation: `src/net/protocol.c`, `server/hub_proto.c`
-(`hub_handle_open_dm`), `server/hub.c`, `server/server_db.c`.
+Implementation: `src/net/protocol.c`, `server/hub/hub_proto.c`
+(`hub_handle_open_dm`), `server/hub/hub.c`, `server/storage/server_db.c`.
 
 ## 1. Model
 

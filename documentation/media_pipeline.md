@@ -6,8 +6,8 @@ and which formats are decoded. The wire format is in
 [`protocol_v3.md`](protocol_v3.md).
 
 Code: `src/media/` (decoding, cache, worker pool, player),
-`src/net/transfer.c` (the data link), `server/hub_blob.c` and
-`server/blob_store.c` (the hub side), and `src/ui/app/messaging/app_media.c`,
+`src/net/transfer.c` (the data link), `server/features/media/hub_blob.c` and
+`server/storage/blob_store.c` (the hub side), and `src/ui/app/messaging/app_media.c`,
 `src/ui/model/tables/media_table.c` and `src/ui/components/chat/chat_feed.c` (the UI side).
 
 ## 1. Principles

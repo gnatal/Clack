@@ -11,7 +11,7 @@
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "crypto/e2ee.h"
-#include "hub.h"
+#include "hub/hub.h"
 #include "net/transport.h"
 #include "test_util.h"
 

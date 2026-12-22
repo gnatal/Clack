@@ -9,7 +9,7 @@
 #include "core/crc32.h"
 #include "net/protocol.h"
 #include "platform/plat_fs.h"
-#include "segment_log.h"
+#include "storage/segment_log.h"
 #include "test_util.h"
 
 static int64_t now_ns(void) {

@@ -4,12 +4,12 @@
 #include <string.h>
 #include <time.h>
 
-#include "config.h"
+#include "hub/config.h"
 #include "core/log.h"
 #include "crypto/auth.h"
 #include "crypto/crypto.h"
-#include "hub.h"
-#include "hub_status.h"
+#include "hub/hub.h"
+#include "ops/hub_status.h"
 #include "net/protocol.h"
 #include "platform/plat_proc.h"
 

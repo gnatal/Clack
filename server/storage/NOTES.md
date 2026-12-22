@@ -1,0 +1,440 @@
+# `server/storage/` Notes
+
+SQLite database, segment log, blob store, backups and retention.
+
+## `backup.c`
+- **File overview:** clack_server --backup / --verify-backup (Part 13).
+- **File overview:** Layout of a backup directory: clack-server.db SQLite online-backup snapshot blobs/<64 hex> attachments, checked against their SHA-256 name segments/ch-*.seg message segment logs, copied up to their length when opened (the segment reader drops a torn tail) MANIFEST "clack-backup v1", then "<sha256> <bytes> <path>"
+- `#include <errno.h>` — Order matters: the database is copied first, so every message it refers to is already in the segment files that are copied after it.
+- `#include <errno.h>` — Only names this code generated are ever read back from MANIFEST: a hostile manifest cannot point outside the backup directory.
+- `static bool backup_is_hex(const char *s, size_t len) {` — Names and paths
+- `static bool backup_is_segment_name(const char *name) {` — "ch-" + 16 hex + "-" + 8 hex + ".seg" (segment_log.c's naming).
+- `static ErrCode backup_make_empty_dir(const char *dir) {` — Creates `dir`, or accepts an existing empty one. Never mixes into old data.
+- `ErrCode err = (plat_dir_next(d) != NULL) ? ERR_INVALID_ARG : ERR_OK;` — plat_dir_next skips "." and "..": any name at all means "not empty".
+- `typedef struct {` — Copy & hash
+- `static ErrCode backup_stream(int src_fd, int dst_fd, FileDigest *out) {` — Streams src (up to its size when opened) into dst_fd_or_neg (-1: hash only).
+- `static uint8_t buf[BACKUP_COPY_CHUNK];` — Single-threaded operator tool.
+- `err = ERR_IO;` — Shrunk while copying: segments only ever grow.
+- `static ErrCode backup_manifest_add(FILE *manifest, const char *rel_path, const FileDigest *d) {` — Manifest
+- `typedef struct {` — Backup
+- `LOG_WARN("backup: blob %.16s... does not match its digest; skipped", name);` — A blob that does not match its name is corrupt: leave it out (and say so) instead of failing every future backup.
+- `return plat_path_exists(src_dir) ? ERR_IO : ERR_OK;` — Missing: nothing stored yet.
+- `int n = snprintf(out, HUB_MAX_PATH_BYTES, "%s-segments", db_path);` — Same default as hub.c.
+- `err = ERR_IO;` — Read back differently from what was written.
+- `static bool backup_parse_line(char *line, char **out_hex, uint64_t *out_bytes, char **out_pat...` — Verify
+- `static bool backup_parse_line(char *line, char **out_hex, uint64_t *out_bytes, char **out_pat...` — "<64 hex> <decimal> <path>" with a path this module could have written.
+- `return false;` — Over-long or unterminated.
+- `err = (report->db_bytes == 0) ? sdb_check_integrity(path) : ERR_IO;` — Exactly one database.
+
+## `blob_store.c`
+- `static ErrCode blob_path(const BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],` — Paths
+- `static ErrCode blob_tmp_path(const BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],` — A unique temp name: the digest alone is not enough when two users upload the same file at the same time.
+- `static ErrCode blob_part_path(const BlobStore *store, uint64_t owner_id,` — Per-(owner, digest) partial file for resumable uploads (Part 18).
+- `static void blob_store_sweep_tmp(const BlobStore *store) {` — Store
+- `static void blob_store_sweep_tmp(const BlobStore *store) {` — Deletes leftovers from uploads interrupted by a crash.
+- `if (len + 1u + 4u + ATTACH_HEX_CHARS + 1u + BLOB_TMP_RANDOM_BYTES * 2u + 1u > BLOB_PATH_BYTES) {` — Room for "/<64 hex>" or "/tmp-<hex>-<random>" after the directory.
+- `plat_chmod_private_dir(dir);` — Attachments are private to the hub's account.
+- `ErrCode blob_writer_begin(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],` — Writer
+- `crypto_sha256_destroy(&w->hash);` — Unreadable partial file: restart cleanly from 0.
+- `if (err == ERR_OK && plat_fsync(w->fd) < 0) {` — Durable before visible: a crash must never publish a torn file.
+- `w->tmp_path[0] = '\0';` — Published: nothing to delete.
+- `ErrCode blob_store_open_read(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],` — Reader
+- `ErrCode blob_store_put(BlobStore *store, ByteSlice data, uint8_t out_sha256[ATTACH_SHA256_BYT...` — Whole blobs (Part 5: avatars made by the hub itself)
+- `return ERR_OK;` — Content-addressed: same digest, same bytes.
+
+## `blob_store.h`
+- `typedef struct BlobStore BlobStore;` — The hub's attachment storage: one file per blob in a private directory, named by the lowercase hex SHA-256 of its contents. Names chosen by users never reach the filesystem, so there is no path traversal to defend against, and identical files are stored once.
+- `typedef struct BlobStore BlobStore;` — Uploads are written to a temporary file, hashed as they arrive, and only renamed into place after the digest and size match. A crash leaves at most a "tmp-" file, which is deleted the next time the store is opened.
+- `typedef struct BlobStore BlobStore;` — Used only by the hub thread.
+- `ErrCode blob_store_open(const char *dir, BlobStore **out_store);` — Creates the directory (mode 0700) if needed and removes stale temp files.
+- `ErrCode blob_store_stat(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],` — ERR_NOT_FOUND if the store does not hold the blob.
+- `ErrCode blob_writer_begin(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],` — --- Upload ---
+- `ErrCode blob_writer_begin_resumable(BlobStore *store, uint64_t owner_id,` — Part 18 (v16): resumable upload keyed by (owner_id, sha256). If a valid partial file already exists on disk (0 < written < size), hashes its prefix into the SHA-256 state, sets *out_resume_offset = written, and opens it for appending. Full SHA-256 is verified before commit in blob_writer_finish.
+- `ErrCode blob_writer_append(BlobWriter *writer, uint64_t offset, ByteSlice data);` — Chunks must arrive in order (offset == bytes written so far) and stay within the declared size; anything else is ERR_INTEGRITY.
+- `ErrCode blob_writer_finish(BlobWriter **writer);` — Verifies digest and size, then publishes the file. Frees the writer either way. ERR_INTEGRITY when the content does not match.
+- `void blob_writer_suspend(BlobWriter **writer);` — Closes and frees a resumable writer while keeping its partial file on disk so a reconnecting client can resume from blob_writer_written(). NULL-safe.
+- `void blob_writer_abort(BlobWriter **writer);` — Deletes the partial file and frees the writer. NULL-safe.
+- `ErrCode blob_store_open_read(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES],` — --- Download --- Opens a stored blob for reading. The caller owns *out_fd (close it).
+- `ErrCode blob_store_read_at(int fd, uint64_t offset, uint8_t *buffer, size_t len, size_t *out_...` — Reads up to len bytes at offset. *out_read == 0 means end of file.
+- `ErrCode blob_store_put(BlobStore *store, ByteSlice data, uint8_t out_sha256[ATTACH_SHA256_BYT...` — --- Whole blobs (Part 5) --- Stores bytes the hub produced itself (avatar renditions); writes their digest. Idempotent.
+- `ErrCode blob_store_remove(BlobStore *store, const uint8_t sha256[ATTACH_SHA256_BYTES]);` — Deletes a blob's file. A blob that is already gone is not an error.
+
+## `retention.c`
+- `#define RETENTION_MAX_SURVIVORS   (1u << 20)` — Attachment mentions kept in memory per channel.
+- `static bool retention_on_removed(const SegRecordView *rec, void *userdata) {` — Step 1: purge expired records
+- `return ERR_OK;` — Keep forever (an out-of-range rule never deletes).
+- `typedef struct {` — Step 2: attachment rows of records that are gone
+- `bool is_truncated;` — Too many to hold: keep every row (safe side).
+- `static bool sha_set_has(const ShaSet *set, const uint8_t sha[ATTACH_SHA256_BYTES]) {` — After sha_set_sort.
+- `static bool retention_collect_survivor(const SegRecordView *rec, void *userdata) {` — Stored records are frames the hub encoded itself; they are decoded with the same strict decoder as wire input all the same.
+- `static ErrCode retention_remove_blob(const RetentionJob *job, const SdbBlobRef *blob, Retenti...` — Step 3: orphaned blobs
+- `err = sdb_delete_blob(job->db, blob->sha256);` — Rows first: a failed unlink leaves only a file.
+
+## `retention.h`
+- `#define RETENTION_DAY_MS        (24ll * 60 * 60 * 1000)` — Part 21: message retention and blob garbage collection.
+- `#define RETENTION_DAY_MS        (24ll * 60 * 60 * 1000)` — 1. Each channel's rule (its own, else the workspace default) gives a cutoff; segment_log purges older records (whole segments deleted, mixed ones compacted). 2. In channels that lost records, attachment rows (channel_blobs) that no surviving record mentions any more are removed. 3. Blobs older than the grace period that nothing references any more (no attachment, emote, avatar or scheduled message) are deleted from disk and the database. Active references are never touched: the reference check is a single SQL query over every kind of reference.
+- `#define RETENTION_DAY_MS        (24ll * 60 * 60 * 1000)` — The caller (hub thread, or a test) skips the whole run under legal hold.
+- `#define RETENTION_BLOB_GRACE_MS RETENTION_DAY_MS` — Uploads not yet sent are kept a day.
+- `uint32_t days;` — PROTO_RETENTION_KEEP_FOREVER: never expires.
+- `uint32_t default_days;` — 0 = keep forever.
+- `const RetentionRule *rules;` — Per-channel overrides (any order).
+- `int64_t blob_grace_ms;` — 0 = RETENTION_BLOB_GRACE_MS.
+- `void (*on_record_removed)(uint64_t author_id, uint64_t bytes, void *ctx);` — Quota bookkeeping (optional): a removed record's author and size; a removed blob's uploaders and size.
+- `uint32_t retention_days_for(const RetentionJob *job, uint64_t channel_id);` — The effective rule for a channel (0 = keep forever).
+
+## `segment_log.c`
+- `#define SEGLOG_NAME_LEN      32u` — "ch-" (3) + 16 hex + "-" (1) + 8 hex + ".seg" (4)
+- `#define SEGLOG_RECORD_MAGIC  0x52454331u` — "1CER" / "REC1" in little-endian.
+- `PlatFileMap mapping;` — Read-only view of the first mapped_bytes.
+- `const uint8_t *map;` — == mapping.ptr
+- `SegChannel *channels;` — Sorted by channel_id for binary search.
+- `uint8_t *write_buf;` — Reusable scratch buffer for atomic single-pwrite appends (zero per-append malloc).
+- `int lock_fd;` — Holds the directory's exclusive lock while open (-1 = none).
+- `size_t seglog_record_size(size_t payload_len) {` — Low-level file & path helpers
+- `static size_t seg_find_channel_pos(const SegmentLog *log, uint64_t channel_id, bool *out_foun...` — Channel table (sorted by channel_id)
+- `static void seg_encode_file_header(uint64_t channel_id, uint32_t seq,` — Header & record encoding / decoding
+- `static bool seg_decode_record(const uint8_t *base, uint64_t limit_bytes, uint64_t offset,` — Parses one record header + payload view directly from an mmap'd region. When `verify_crc` is true (boot recovery), verifies the trailing IEEE CRC-32.
+- `static ErrCode seg_create_new(SegmentLog *log, uint64_t channel_id, uint32_t seq,` — Segment creation, sealing & boot recovery
+- `static ErrCode seg_recover_one(SegmentLog *log, const DiscoveredSeg *disc,` — Scans one segment file sequentially on boot, verifying CRC32 on every record, rebuilding its sparse index, and truncating any torn tail or zero padding.
+- `if (!seg_bytes_all_zero(seg.map + offset, (size_t)(file_size - offset))) {` — Distinguish clean preallocated zero-padding (abrupt SIGKILL between appends) from a torn/corrupted record tail.
+- `seg_file_destroy(&seg, false);` — No valid records in this segment (e.g. crash before first append). Remove the empty file so every recovered segment has strictly increasing [min_msg_id, max_msg_id] ranges.
+- `static void seg_remove_stale_tmp(const SegmentLog *log, const char *name) {` — A compaction interrupted by a crash leaves "<segment>.tmp"; the segment itself is intact, so the temp file is simply removed.
+- `static ErrCode seg_lock_directory(SegmentLog *log) {` — Public lifecycle
+- `static ErrCode seg_lock_directory(SegmentLog *log) {` — Part 22: only one process may own a segment directory. Two writers would interleave appends and truncate each other's "torn" tails on recovery, and an offline export racing a live hub would read half-written segments.
+- `plat_close(log->lock_fd);` — Releases the directory lock.
+- `static ErrCode seg_prepare_active(SegmentLog *log, SegChannel *ch, uint64_t rec_size,` — Append
+- `if (active->record_count > 0 && active->valid_bytes + rec_size > log->max_segment_bytes) {` — Rotate when adding this record would exceed max_segment_bytes, as long as the current segment already holds at least one record.
+- `uint8_t *buf = log->write_buf;` — Assemble header + opaque payload + CRC32 in one contiguous buffer so pwrite commits the whole record in a single syscall.
+- `static uint64_t seg_sparse_start_offset(const SegFile *seg, uint64_t target_id) {` — Sparse-index binary search & mmap range reads
+- `static uint64_t seg_sparse_start_offset(const SegFile *seg, uint64_t target_id) {` — Returns the file offset of the last sparse index entry with message_id <= target, or SEGLOG_FILE_HEADER_BYTES if target precedes the first indexed entry.
+- `static size_t seg_find_first_segment(const SegChannel *ch, uint64_t after_id) {` — First segment index whose max_msg_id > after_id (binary search).
+- `uint64_t seglog_max_message_id(const SegmentLog *log) {` — Accessors
+- `size_t seglog_channel_ids(const SegmentLog *log, uint64_t *out, size_t cap) {` — Retention (Part 21): purge and compaction
+- `size_t seglog_channel_ids(const SegmentLog *log, uint64_t *out, size_t cap) {` — Expired records are removed a whole segment at a time: a segment whose records have all expired is deleted; a segment holding both is rewritten with only the survivors (copied byte for byte, CRCs included) into a temp file that atomically replaces it. Message ids stay strictly increasing per channel, so readers and boot recovery are unaffected.
+- `static ErrCode seg_purge_scan(const SegFile *seg, uint64_t channel_id, int64_t cutoff_ms,` — Counts (and shows the visitor) the records older than the cutoff.
+- `(void)on_removed(&rec, ctx);` — Every removed record is shown; no early stop.
+- `static ErrCode seg_reindex(SegFile *seg, uint64_t channel_id) {` — Rebuilds a segment's counters and sparse index from its mapped bytes.
+- `static ErrCode seg_write_survivors(const SegFile *seg, uint64_t channel_id, int64_t cutoff_ms...` — Writes the header and every surviving record of `seg` into a new file.
+- `plat_unlink(tmp);` — A leftover from a crash mid-compaction.
+- `seg_unmap(seg);` — The old file stays valid until the rename: a crash before it loses nothing.
+- `(void)seg_remap(seg, (size_t)seg->valid_bytes);` — Keep serving the old file.
+- `out_report->files_removed++;` — The next segment slid into slot s.
+
+## `segment_log.h`
+- `#define SEGLOG_FILE_HEADER_BYTES   32u` — Append-only mmap binary segment log for channel message history (Part 8).
+- `#define SEGLOG_FILE_HEADER_BYTES   32u` — Each channel stores its opaque binary frames sequentially in rolling segment files (`ch-<channel_id_hex16>-<seq_hex08>.seg`) paired with an in-memory sparse index (`message_id -> file_offset`, one entry per SEGLOG_INDEX_STRIDE records). Historical scrollback (`seglog_visit_after`) performs a binary search on the sparse index and yields zero-copy ByteSlice views straight out of the mmap'd segment without SQLite query overhead or heap allocations.
+- `#define SEGLOG_FILE_HEADER_BYTES   32u` — Crash safety: every record ends with an IEEE CRC-32 over its header and payload. On boot (`seglog_open`), every segment is validated sequentially; any torn/corrupt tail record or preallocated zero padding is truncated cleanly without losing prior committed history.
+- `#define SEGLOG_FILE_HEADER_BYTES   32u` — Content agnostic: the storage engine treats record payloads as opaque bytes and never inspects or parses message contents.
+- `#define SEGLOG_FILE_HEADER_BYTES   32u` — Threading: single-threaded (owned exclusively by the hub thread).
+- `const char *dir;` — Segment directory (created mode 0700 if absent).
+- `uint64_t max_segment_bytes;` — 0 = SEGLOG_DEFAULT_MAX_BYTES; else >= SEGLOG_MIN_MAX_BYTES.
+- `bool sync_on_append;` — true = fsync every append; false = page cache + fsync on rotate/close.
+- `typedef struct {` — Zero-copy view of one persisted record directly inside an mmap'd segment. `payload.ptr` is valid for the duration of the visitor callback only.
+- `typedef bool (*SegRecordVisitor)(const SegRecordView *record, void *userdata);` — Return false to stop scanning early.
+- `typedef void (*SegBootVisitor)(uint64_t author_id, uint64_t record_bytes, void *userdata);` — Invoked once per valid record recovered during seglog_open so the caller (hub) can reconstruct per-user storage quota totals in the same boot pass.
+- `ErrCode seglog_open(const SegLogConfig *config, SegBootVisitor on_boot_record, void *boot_ctx,` — Opens (or creates) the segment directory, validates every segment's CRC32, truncates torn tails, and rebuilds the in-memory sparse indexes.
+- `void seglog_close(SegmentLog **log);` — Trims preallocated tail padding, fsyncs active segments, unmaps and frees.
+- `size_t seglog_record_size(size_t payload_len);` — Exact on-disk byte size of a record carrying `payload_len` payload bytes. Used for per-user byte quota checks prior to disk append.
+- `ErrCode seglog_append(SegmentLog *log, uint64_t channel_id, uint64_t message_id, uint64_t aut...` — Appends one opaque binary frame to `channel_id`'s active segment, rotating when max_segment_bytes is reached. `message_id` must be strictly greater than the channel's previous message_id.
+- `ErrCode seglog_visit_after(const SegmentLog *log, uint64_t channel_id, uint64_t after_id,` — Visits up to `limit` records in `channel_id` with message_id > after_id, in ascending message_id order, reading directly from mmap via the sparse index.
+- `bool seglog_has_message(const SegmentLog *log, uint64_t channel_id, uint64_t message_id);` — True if `message_id` exists in `channel_id` (O(log S + stride) mmap lookup).
+- `typedef struct {` — --- Retention (Part 21) ---
+- `ErrCode seglog_purge_before(SegmentLog *log, uint64_t channel_id, int64_t cutoff_ms, SegRecor...` — Removes every record of channel_id whose timestamp is before cutoff_ms: fully expired segments are deleted, mixed ones rewritten with only their survivors (atomic rename). on_removed (optional) sees each removed record first; its return value is ignored. Message ids keep increasing, so later appends are unaffected.
+- `size_t seglog_channel_ids(const SegmentLog *log, uint64_t *out, size_t cap);` — The channels that hold at least one segment (up to cap); returns the count.
+
+## `server_db.c`
+- `#define SDB_SCHEMA_VERSION 16` — Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes; never edit an already-shipped step.
+- `static const char *const SDB_SCHEMA_V2 =` — Part 3: attachments. A message may reference one blob; `blobs` lists what the blob store holds and `blob_owners` who has proven possession of each one by uploading it (only owners may post a blob to a channel).
+- `static const char *const SDB_SCHEMA_V3 =` — Part 4: custom emotes and reactions. A reaction row is the latest state of one (message, user, name) triple; `seq` is a hub-wide counter bumped on every change, which lets a client catch up with "changes after seq N". Rows are never deleted (is_active = 0), so removals sync the same way.
+- `static const char *const SDB_SCHEMA_V4 =` — Part 5: accounts and profiles. users.password_hash: Argon2id string; NULL for accounts created before passwords existed (claimed with their old token, see hub_auth.c). users.token_hash stays for those claims; new accounts get a random, unusable value there. Profile text and the two avatar renditions, with a revision counter bumped on every change (clients ignore stale updates). sessions: one row per signed-in device. The token's secret is stored hashed; deleting the row revokes the token. hub_meta: the hub's identity key pair and token-signing key.
+- `static const char *const SDB_SCHEMA_V5 =` — Direct messages (protocol v6): a DM is a channel naming its two users, lower id first (equal for notes to self). The unique index makes "the DM between A and B" a single row however many times it is opened. Its name ("@dm-<lo>-<hi>") only satisfies the NOT NULL UNIQUE column: it is never shown and can never collide with a #channel name ('@' is not allowed there).
+- `static const char *const SDB_SCHEMA_V6 =` — Password resets (v6): at most one live code per account, issued by the operator (clack_server --reset-code). Only its hash is kept; a code is deleted when used, when it expires, or when a newer one replaces it.
+- `static const char *const SDB_SCHEMA_V7 =` — Part 8: message storage moves to append-only mmap segment logs. Keep a tiny channel_blobs table for attachment visibility/GC and drop reactions' FK onto SQLite messages(id) so reactions work against segment-stored messages.
+- `static const char *const SDB_SCHEMA_V8 =` — Part 9: E2EE public key directory (signed Ed25519 + X25519 bundles per user).
+- `static const char *const SDB_SCHEMA_V9 =` — Part 10: Sender Key distribution mailbox. Each row is one opaque, pairwise-sealed Sender Key addressed to one recipient; the hub never sees a chain key. Rows outlive a recipient's absence so an offline member can still decrypt the history of every epoch it was a member for.
+- `static const char *const SDB_SCHEMA_V10 =` — Part 12 (protocol v11): minimal zero-knowledge metadata for threads, edits, and deletion tombstones. Stores only numeric IDs, counts, timestamps, and flags — never plaintext.
+- `static const char *const SDB_SCHEMA_V11 =` — Part 13 (protocol v12): workspace invite codes. Only a domain-separated BLAKE2b hash of each code is stored (like reset codes): a leaked database yields no usable invites. creator_id 0 = the operator (CLI).
+- `static const char *const SDB_SCHEMA_V12 =` — Part 14A (protocol v13): channel pins (capped per channel by the hub) and per-(user, channel) read cursors. Ids only: message bodies stay ciphertext in the segment log. Typing indicators are ephemeral and never stored.
+- `static const char *const SDB_SCHEMA_V13 =` — Part 14B (protocol v13): scheduled E2EE message queue and per-user encrypted personal bookmark/reminder sync blob.
+- `static const char *const SDB_SCHEMA_V14 =` — Part 15 (protocol v14): rich profile extras (stored in their validated wire form and re-checked on load), account deletion (the row and its name stay so ids and history remain consistent), user groups (members as big-endian u64 ids, at most 256), TOTP 2FA (recovery codes hashed, the last accepted step and the failure window persisted so a restart forgives nothing) and the opaque recovery-key identity backup.
+- `static const char *const SDB_SCHEMA_V15 =` — Part 16 (protocol v15): channel kind (0 named, 1 DM, 2 group DM), visibility (existing channels were invite-only, so they become private; the server's own #general becomes public), topic, description, archive and delete marks (a deleted row keeps its id; its name is freed), the member epoch (bumped on every departure), guest accounts and guest invites, the per-channel E2EE document log and the sealed sidebar layout.
+- `static const char *const SDB_SCHEMA_V16 =` — Part 21 (protocol v19): roles (0 member, 1 admin, 2 owner; guests keep guest_kind), admin bans (reversible, unlike the owner's own deletion), per-user quota overrides (0 = the hub default), the identity provider subject an SSO account signs in as, channel posting policy and managers, the append-only hash-chained audit log (triggers refuse UPDATE and DELETE), reported messages (the decrypted copy stays sealed to the admins' keys), retention rules (channel 0 = the workspace default) and information barriers between two user groups (lower group id first).
+- `[SDB_STMT_BLOB_VISIBLE] =` — Visible = you uploaded it, it is attached to a message in a channel you belong to, or it is a custom emote (emotes are hub-wide, like the user directory). Anything else gets the same "no such blob" answer.
+- `[SDB_STMT_META_GET] = "SELECT value FROM hub_meta WHERE key = ?1;",` — --- Part 5: accounts and profiles ---
+- `[SDB_STMT_PRUNE_USER_SESSIONS] =` — Keeps a user's newest ?2 sessions (oldest devices are signed out).
+- `[SDB_STMT_DELETE_MEMBER] = "DELETE FROM channel_members WHERE channel_id = ?1 AND user_id = ?...` — --- Part 10 ---
+- `[SDB_STMT_PUT_SENDER_KEY] =` — A re-sent epoch replaces the old row (and gets a new id, so it is delivered again on the next bootstrap).
+- `[SDB_STMT_PRUNE_SENDER_KEYS] =` — Keeps only the newest ?4 epochs per (channel, sender, recipient).
+- `[SDB_STMT_INSERT_MSG_META] =` — --- Part 12 (protocol v11) ---
+- `[SDB_STMT_INSERT_INVITE] =` — --- Part 13 (protocol v12): invites ---
+- `[SDB_STMT_REDEEM_INVITE] =` — One statement: SQLite applies it atomically, so two registrations can never both take the last use of an invite.
+- `[SDB_STMT_COUNT_USER_SCHEDULED] = "SELECT COUNT(*) FROM scheduled_messages WHERE user_id = ?1;",` — --- Part 14B (protocol v13): scheduled messages & user bookmarks ---
+- `[SDB_STMT_SET_PROFILE_EXTRAS] = "UPDATE users SET profile_extras = ?2, profile_rev = ?3 WHERE...` — Part 15 (protocol v14).
+- `[SDB_STMT_INSERT_GROUP_DM] =` — --- Part 16 (protocol v15) ---
+- `[SDB_STMT_INSERT_REMOTE_USER] =` — A remote (federated) person: no password, so no way to sign in as them.
+- `ErrCode sdb_exec(ServerDb *db, const char *sql) {` — Open / migrate
+- `char *message = NULL;` — Only ever called with the compile-time constant strings in this file.
+- `static ErrCode sdb_migrate_step(ServerDb *db, const char *sql) {` — One transaction per step so a crash cannot leave a half-migrated schema.
+- `return sdb_v16_prepare(db);` — Part 21 statements (server_db_v16.c).
+- `if (path[0] != ':') {` — The file holds token hashes: keep it private to the server's user.
+- `err = sdb_exec(db, "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeou...` — busy_timeout: `clack_server --reset-code` may write while the hub runs; either side waits briefly for the other's (tiny) write.
+- `sqlite3_finalize(ctx->stmts[i]);` — NULL-safe.
+- `sqlite3_stmt *sdb_stmt(ServerDb *db, SdbStmt which) {` — Helpers
+- `ErrCode sdb_step_write(ServerDb *db, sqlite3_stmt *stmt, int bind_rc, uint64_t *out_id) {` — Runs a write statement whose parameters are already bound.
+- `ErrCode sdb_load_users(ServerDb *db, SdbUserVisitor visit, void *userdata) {` — Loads (startup only)
+- `sdb_read_user_profile(stmt, &user);` — Columns 3..11 (server_db_account.c).
+- `sdb_read_channel_v15(stmt, &channel);` — Columns 5..12.
+- `ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SDB_TOKEN_HASH_...` — Writes
+- `ErrCode sdb_insert_dm_channel(ServerDb *db, uint64_t lo, uint64_t hi, uint64_t creator_id, in...` — One transaction: a DM never exists without both of its members.
+- `static ErrCode sdb_query_sha_user(ServerDb *db, SdbStmt which, const uint8_t *sha256,` — Runs a single-row query bound to (sha, user); *out_found says if a row came back.
+- `static uint64_t sdb_column_u64(sqlite3_stmt *stmt, int column) {` — Reads
+- `static bool sdb_read_attachment(sqlite3_stmt *stmt, int first, Attachment *out) {` — Reads the 7 attachment columns starting at `first`. Rows from disk are untrusted: anything out of range means "no attachment" (and the row is then skipped by the sync visitor if it has no text either).
+- `ErrCode sdb_load_emotes(ServerDb *db, SdbEmoteVisitor visit, void *userdata) {` — Emotes and reactions (Part 4)
+- `ErrCode sdb_record_channel_blob(ServerDb *db, uint64_t channel_id,` — Segment log support (Part 8)
+
+## `server_db.h`
+- `#define SDB_TOKEN_HASH_BYTES 32u` — The hub's authoritative store (schema in documentation/db_schema.md). Every query is a prepared statement with bound parameters. Used only by the hub thread.
+- `#define SDB_TOKEN_HASH_BYTES 32u` — Message ids come from SQLite's AUTOINCREMENT rowid: strictly increasing and never reused, which is what gives every client the same message order.
+- `#define SDB_PASSWORD_HASH_CHARS 128u` — Including the NUL (= AUTH_PASSWORD_HASH_CHARS).
+- `const uint8_t *token_hash;` — SDB_TOKEN_HASH_BYTES
+- `bool has_password;` — Part 5. Text is NOT validated here: the hub checks it like wire input.
+- `AvatarPair avatar;` — has_avatar false when the columns are absent or malformed.
+- `bool has_e2ee_key;` — Part 9: published signed E2EE identity bundle.
+- `ByteSlice profile_extras;` — Part 15: profile extras in wire form (NOT validated here; may be empty) and whether the account was deleted.
+- `uint8_t guest_kind;` — Part 16: ProtoGuestKind (NOT validated here).
+- `uint64_t remote_global_id;` — Part 16: non-zero for a federated person.
+- `uint64_t dm_user_ids[2];` — Direct messages only: the two users, lower id first. {0, 0} for a named channel. NOT validated here (the hub checks them on load).
+- `uint64_t creator_id;` — 0: created by the server (#general). Part 10: may remove members.
+- `uint8_t kind;` — Part 16. NOT validated here (the hub checks them on load).
+- `uint8_t kind;` — 0 named, 1 DM, 2 group DM.
+- `uint8_t visibility;` — 0 public, 1 private.
+- `StrSlice body;` — May be empty when has_attachment.
+- `Attachment attachment;` — Re-validated when read.
+- `typedef void (*SdbUserVisitor)(const SdbUser *user, void *userdata);` — Slices are only valid during the callback. Rows arrive in ascending id order.
+- `typedef bool (*SdbMessageVisitor)(const SdbMessage *msg, void *userdata);` — Return false to stop early.
+- `ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SDB_TOKEN_HASH_...` — password_hash: an Argon2id string, or NULL (only for tests of old accounts).
+- `ErrCode sdb_insert_channel(ServerDb *db, StrSlice name, uint64_t creator_id, uint8_t visibili...` — creator_id 0 = created by the server (e.g. #general). visibility: 0 public, 1 private (Part 16).
+- `ErrCode sdb_insert_dm_channel(ServerDb *db, uint64_t lo, uint64_t hi, uint64_t creator_id, in...` — The DM between users lo <= hi (equal: notes to self), with its members. ERR_DB when that pair already has one (unique index).
+- `ErrCode sdb_record_blob(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t size,` — --- Blobs (Part 3) --- Records that the store holds `sha256` and that `owner_id` uploaded it (proof of possession). Idempotent.
+- `ErrCode sdb_blob_owned(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t user...` — Whether user_id uploaded the blob, and its size if so.
+- `ErrCode sdb_blob_visible(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t us...` — Whether user_id may download the blob: an owner, or a member of a channel where it was posted.
+- `ErrCode sdb_visit_messages_after(ServerDb *db, uint64_t channel_id, uint64_t after_id,` — Messages of one channel with id > after_id, oldest first, at most `limit`.
+- `typedef struct {` — --- Emotes and reactions (Part 4) ---
+- `const uint8_t *sha256;` — ATTACH_SHA256_BYTES
+- `typedef bool (*SdbReactionVisitor)(const SdbReaction *reaction, void *userdata);` — Return false to stop early. Rows arrive in ascending seq order.
+- `ErrCode sdb_insert_emote(ServerDb *db, StrSlice name, const uint8_t sha256[ATTACH_SHA256_BYTE...` — ERR_ALREADY_EXISTS when the name is taken.
+- `ErrCode sdb_reaction_is_active(ServerDb *db, uint64_t message_id, uint64_t user_id, StrSlice...` — Whether user_id currently reacts to the message with `name`.
+- `ErrCode sdb_reaction_names(ServerDb *db, uint64_t message_id, StrSlice name, uint32_t *out_di...` — Distinct reaction names active on a message, and whether `name` is one.
+- `ErrCode sdb_set_reaction(ServerDb *db, uint64_t message_id, uint64_t user_id, StrSlice name,` — Stores a reaction change (insert or update) with its sequence number.
+- `ErrCode sdb_visit_reactions_after(ServerDb *db, uint64_t channel_id, uint64_t after_seq, uint...` — Reaction changes in a channel with seq > after_seq, oldest first.
+- `ErrCode sdb_meta_get(ServerDb *db, const char *key, uint8_t *out, size_t len, bool *out_found);` — --- Accounts, sessions and profiles (Part 5, server_db_account.c) ---
+- `ErrCode sdb_meta_get(ServerDb *db, const char *key, uint8_t *out, size_t len, bool *out_found);` — Small hub-wide secrets and settings (identity key, token key). out_found false when the key is absent; ERR_BUFFER_TOO_SMALL when the stored value is not exactly `len` bytes long.
+- `ErrCode sdb_password_hash(ServerDb *db, uint64_t user_id, char out_hash[SDB_PASSWORD_HASH_CHA...` — out_has false for an account without a password (pre-v5).
+- `ErrCode sdb_prune_sessions(ServerDb *db, uint64_t user_id, int64_t now_ms, uint32_t keep);` — Deletes expired sessions, then all but the user's newest `keep` (if user_id != 0).
+- `ErrCode sdb_refresh_session(ServerDb *db, uint64_t session_id, const uint8_t secret_hash[SDB_...` — Token refresh: the session gets a new secret and expiry (the old token dies).
+- `ErrCode sdb_delete_user_sessions(ServerDb *db, uint64_t user_id);` — Revokes every session of the user (after a password reset).
+- `ErrCode sdb_find_user_id(ServerDb *db, StrSlice name, bool *out_found, uint64_t *out_user_id);` — out_found false when no account has this name.
+- `ErrCode sdb_set_reset_code(ServerDb *db, uint64_t user_id, const uint8_t code_hash[SDB_SECRET...` — Password reset codes: one per user; setting replaces the previous one.
+- `ErrCode sdb_take_reset_code(ServerDb *db, uint64_t user_id, const uint8_t code_hash[SDB_SECRE...` — Spends the user's code if `code_hash` matches it and it has not expired: out_matches true and the row is deleted. An expired row is deleted without matching. A wrong code leaves the row (the hub's lockout bounds the guesses).
+- `ErrCode sdb_blob_is_referenced(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], bool...` — Whether a message, emote or avatar still uses the blob.
+- `ErrCode sdb_delete_blob(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES]);` — Forgets the blob and its owners (the caller removes the file).
+- `ErrCode sdb_record_channel_blob(ServerDb *db, uint64_t channel_id,` — --- Segment log support (Part 8) --- Records that a blob was posted in a channel (for download visibility & GC without storing message rows in SQLite). Idempotent.
+- `ErrCode sdb_max_message_id(ServerDb *db, uint64_t *out_id);` — Highest legacy message id in SQLite (0 when empty).
+- `ErrCode sdb_load_user_blob_bytes(ServerDb *db, SdbUserBytesVisitor visit, void *userdata);` — Sums owned blob bytes per user for per-user storage quota initialization.
+- `ErrCode sdb_set_user_e2ee_key(ServerDb *db, uint64_t user_id, const E2eePublicBundle *bundle);` — --- E2EE Key Directory (Part 9) ---
+- `#define SDB_MAX_SENDER_KEY_BYTES 512u` — --- Membership removal & Sender Key mailbox (Part 10, server_db_e2ee.c) ---
+- `#define SDB_MAX_SENDER_KEY_BYTES 512u` — Matches PROTO_MAX_SENDER_KEY_BYTES.
+- `uint64_t row_id;` — Bootstrap cursor: strictly increasing per recipient.
+- `ErrCode sdb_remove_member(ServerDb *db, uint64_t channel_id, uint64_t user_id);` — Removes the membership row and every Sender Key the user sent or received in that channel, atomically.
+- `ErrCode sdb_put_sender_key(ServerDb *db, uint64_t channel_id, uint64_t sender_id, uint64_t re...` — Stores one opaque Sender Key for a recipient, keeping only the newest `keep_epochs` per (channel, sender, recipient).
+- `ErrCode sdb_next_sender_key(ServerDb *db, uint64_t recipient_id, uint64_t after_row_id, bool...` — The recipient's next stored Sender Key after `after_row_id` (*out_found false at the end).
+- `typedef struct {` — --- Part 12 (protocol v11): zero-knowledge message metadata ---------------- Tracks ONLY numeric IDs, timestamps, counts, and flags — never plaintext.
+- `uint8_t msg_kind;` — ProtoMsgKind: 0=POST, 1=EDIT, 2=DELETE
+- `uint64_t parent_id;` — 0 = top-level; non-zero = thread reply
+- `uint64_t target_message_id;` — non-zero for EDIT/DELETE
+- `ErrCode sdb_mark_message_deleted(ServerDb *db, uint64_t target_message_id);` — Marks target_message_id deleted (and decrements parent's reply_count if it was a reply).
+- `ErrCode sdb_record_is_redacted(ServerDb *db, uint64_t message_id, bool *out_redacted);` — True if `message_id` is a deleted POST or an EDIT targeting a deleted POST, so the hub stops serving old ciphertext on sync.
+- `#define SDB_INVITE_HASH_BYTES 32u` — --- Part 13 (protocol v12): workspace invites (server_db_invite.c) ---------
+- `uint64_t creator_id;` — 0 = operator (CLI).
+- `int64_t expires_at_ms;` — 0 = never.
+- `uint32_t max_uses;` — 0 = unlimited.
+- `typedef bool (*SdbInviteVisitor)(const SdbInvite *invite, void *userdata);` — Return false to stop early. Rows arrive in ascending id order.
+- `bool sdb_invite_is_usable(const SdbInvite *invite, int64_t now_ms);` — Usable = not revoked, not expired at now_ms, and not used up.
+- `ErrCode sdb_find_invite(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], bool *o...` — out_found false when no invite has this hash. The stored hash is compared in constant time before a row counts as found.
+- `ErrCode sdb_redeem_invite(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], uint6...` — Spends one use if (and only if) the invite is usable at now_ms, in a single atomic statement; records who redeemed it. *out_redeemed false otherwise.
+- `ErrCode sdb_revoke_invite(ServerDb *db, uint64_t invite_id, uint64_t creator_id, bool *out_fo...` — creator_id 0: any invite (operator). Otherwise only that creator's.
+- `ErrCode sdb_visit_invites(ServerDb *db, uint64_t creator_id, uint64_t after_id, uint32_t limit,` — creator_id 0: every invite. At most `limit` rows with id > after_id.
+- `ErrCode sdb_blob_totals(ServerDb *db, uint64_t *out_files, uint64_t *out_bytes);` — Stored blobs and their total size (/metrics).
+- `ErrCode sdb_ping(ServerDb *db);` — Health check (/healthz): the database answers a trivial query.
+- `ErrCode sdb_begin(ServerDb *db);` — Groups several writes atomically (only compile-time constant SQL inside).
+- `ErrCode sdb_backup_to(ServerDb *db, const char *dest_path);` — The underlying file path is needed by --backup; NULL for ":memory:". Online snapshot of the whole database into dest_path (SQLite backup API).
+- `ErrCode sdb_check_integrity(const char *path);` — PRAGMA integrity_check on a database file, opened read-only.
+- `typedef struct {` — --- Part 14A (protocol v13): pins & read cursors (server_db_pins.c) -------
+- `uint64_t last_read_id;` — 0 = nothing read.
+- `bool is_shared;` — Opted in to read receipts for this cursor.
+- `ErrCode sdb_add_pin(ServerDb *db, const SdbPin *pin, bool *out_added);` — out_added is false when the message was already pinned.
+- `ErrCode sdb_remove_pin(ServerDb *db, uint64_t channel_id, uint64_t message_id, bool *out_remo...` — out_removed is false when the message was not pinned.
+- `ErrCode sdb_list_pins(ServerDb *db, uint64_t channel_id, uint64_t after_message_id, SdbPin *out,` — Up to `cap` pins of a channel with message_id > after_message_id, ascending.
+- `ErrCode sdb_list_read_cursors(ServerDb *db, uint64_t channel_id, uint64_t viewer_id, uint64_t...` — Cursors of a channel visible to `viewer_id` (their own, plus shared ones) with user_id > after_user_id, ascending by user id.
+- `ErrCode sdb_delete_member_cursor(ServerDb *db, uint64_t channel_id, uint64_t user_id);` — A member left or was removed: their cursor goes with them.
+- `#define SDB_MAX_E2EE_BYTES          16384u` — --- Part 14B (protocol v13): scheduled E2EE messages & personal bookmarks ---
+- `#define SDB_MAX_E2EE_BYTES          16384u` — Matches PROTO_MAX_E2EE_BYTES.
+- `#define SDB_MAX_BOOKMARK_BLOB_BYTES 32000u` — Matches PROTO_MAX_BOOKMARK_BLOB_BYTES.
+- `ErrCode sdb_next_scheduled_due_ms(ServerDb *db, int64_t *out_due_ms);` — Returns 0 in *out_due_ms when there are no pending scheduled messages.
+- `ErrCode sdb_next_due_scheduled(ServerDb *db, int64_t now_ms, SdbScheduledMeta *out_meta, uint...` — Fetches the earliest scheduled message with deliver_at_ms <= now_ms.
+- `#define SDB_TOTP_SECRET_BYTES     20u` — --- Part 15 (protocol v14): accounts, groups, 2FA, key backups (server_db_v14.c) ---
+- `ErrCode sdb_set_profile_extras(ServerDb *db, uint64_t user_id, ByteSlice extras, uint64_t rev...` — Empty `extras` clears the column (the default extras).
+- `ErrCode sdb_deactivate_user(ServerDb *db, uint64_t user_id, const uint8_t new_token_hash[SDB_...` — Deletes the account: password, profile, keys, sessions, memberships, cursors, scheduled messages, bookmarks, Sender Keys, 2FA and backup, in one transaction. The row (id and name) stays: names are never reused.
+- `StrSlice name;` — NOT validated here.
+- `ByteSlice member_ids;` — Big-endian u64s; NOT validated here.
+- `ErrCode sdb_insert_user_group(ServerDb *db, StrSlice name, uint64_t creator_id, int64_t now_ms,` — ERR_ALREADY_EXISTS when the name is taken.
+- `uint8_t secret[SDB_TOTP_SECRET_BYTES];` — SECRET.
+- `uint64_t last_step;` — Highest step accepted so far (replay guard).
+- `uint32_t fail_count;` — Wrong codes in the current window.
+- `int64_t fail_window_ms;` — Wall clock start of that window (0 = none).
+- `ErrCode sdb_set_totp_pending(ServerDb *db, uint64_t user_id, const uint8_t secret[SDB_TOTP_SE...` — Stores a new pending (not yet enabled) secret; never replaces an enabled one.
+- `ErrCode sdb_delete_totp(ServerDb *db, uint64_t user_id);` — Removes the secret and every recovery code.
+- `ErrCode sdb_set_recovery_codes(ServerDb *db, uint64_t user_id, const uint8_t (*hashes)[SDB_SE...` — Replaces every recovery code of the user with these hashes.
+- `ErrCode sdb_take_recovery_code(ServerDb *db, uint64_t user_id, const uint8_t hash[SDB_SECRET_...` — Spends a recovery code: *out_matched true when it existed (now deleted).
+- `#define SDB_MAX_DOC_OP_BYTES        16384u` — --- Part 16 (protocol v15): channels, documents, sidebar, guests (server_db_v15.c) ---
+- `#define SDB_MAX_DOC_OP_BYTES        16384u` — Matches PROTO_MAX_DOC_OP_BYTES.
+- `#define SDB_MAX_SIDEBAR_BLOB_BYTES  16000u` — Matches PROTO_MAX_SIDEBAR_BLOB_BYTES.
+- `#define SDB_MAX_GUEST_CHANNELS      16u` — Matches PROTO_MAX_GUEST_CHANNELS.
+- `ErrCode sdb_insert_group_dm(ServerDb *db, StrSlice key_name, uint64_t creator_id, int64_t now...` — A group DM keyed by `key_name` (unique; derived from its member set) and its members (the creator included), in one transaction.
+- `ErrCode sdb_set_channel_archived(ServerDb *db, uint64_t channel_id, int64_t archived_at_ms);` — archived_at_ms 0: unarchive.
+- `ErrCode sdb_convert_group_dm(ServerDb *db, uint64_t channel_id, StrSlice name, uint64_t creat...` — Group DM -> private named channel created by creator_id.
+- `ErrCode sdb_delete_channel(ServerDb *db, uint64_t channel_id, int64_t now_ms);` — Marks the channel deleted (its name is freed) and removes its members, pins, read cursors, Sender Keys and documents, in one transaction.
+- `uint8_t doc_kind;` — NOT validated when read.
+- `ByteSlice ciphertext;` — Valid only during a visit.
+- `typedef bool (*SdbDocOpVisitor)(const SdbDocOp *op, void *userdata);` — Return false to stop early. Rows arrive in ascending seq order.
+- `ErrCode sdb_doc_info(ServerDb *db, uint64_t channel_id, uint64_t doc_id, bool *out_found, uin...` — out_found false when the channel has no document `doc_id` yet.
+- `ErrCode sdb_append_doc_op(ServerDb *db, const SdbDocOp *op, bool is_new_doc);` — Stores one op (creating its document row first when is_new_doc), and counts it against the document, in one transaction.
+- `ErrCode sdb_load_channel_docs(ServerDb *db, SdbChannelDocsVisitor visit, void *userdata);` — Per channel with documents: how many, and the highest op seq (startup).
+- `ErrCode sdb_insert_remote_user(ServerDb *db, StrSlice name, uint64_t global_id,` — Part 16: a federated person's local row ("name@label"); token_hash is random and no password is ever set.
+- `ErrCode sdb_set_invite_guest(ServerDb *db, uint64_t invite_id, uint8_t guest_kind, ByteSlice...` — channel_ids: big-endian u64s (at most SDB_MAX_GUEST_CHANNELS).
+- `ErrCode sdb_invite_guest(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], uint8_...` — The guest grant of the invite with this hash (kind 0 and no ids for a member invite). Ids are NOT validated here.
+- `#define SDB_AUDIT_HASH_BYTES        32u` — --- Part 21 (protocol v19): administration, moderation, retention (server_db_v16.c) ---
+- `#define SDB_MAX_AUDIT_DETAIL_BYTES  200u` — Matches PROTO_MAX_AUDIT_DETAIL_BYTES.
+- `#define SDB_MAX_REPORT_NOTE_BYTES   250u` — Matches PROTO_MAX_REPORT_NOTE_BYTES.
+- `#define SDB_MAX_REPORT_SEALED_BYTES 16384u` — Matches PROTO_MAX_REPORT_SEALED_BYTES.
+- `uint8_t role;` — NOT validated when read.
+- `uint64_t quota_bytes;` — 0 = the hub default.
+- `StrSlice sso_subject;` — Empty when the account has none. Valid during a visit.
+- `ErrCode sdb_get_user_role(ServerDb *db, uint64_t user_id, bool *out_found, uint8_t *out_role,...` — The stored role, read fresh for every admin request; *out_is_disabled when the account is banned or deleted.
+- `ErrCode sdb_set_user_banned(ServerDb *db, uint64_t user_id, int64_t banned_at_ms);` — banned_at_ms 0 lifts the ban.
+- `ErrCode sdb_load_channel_policies(ServerDb *db, SdbIdPairVisitor visit, void *userdata);` — (channel_id, posting_policy) for every channel whose policy is not 0.
+- `ErrCode sdb_load_channel_managers(ServerDb *db, SdbIdPairVisitor visit, void *userdata);` — (channel_id, user_id), ascending.
+- `StrSlice detail;` — Valid during a visit.
+- `typedef bool (*SdbAuditVisitor)(const SdbAuditRow *row, void *userdata);` — Return false to stop early.
+- `ErrCode sdb_audit_last(ServerDb *db, bool *out_found, uint64_t *out_id, uint8_t out_hash[SDB_...` — The newest row's id and hash (*out_found false on an empty log).
+- `ErrCode sdb_audit_insert(ServerDb *db, const SdbAuditRow *row);` — Inserts with the explicit id row->id (the chain covers it).
+- `ErrCode sdb_audit_visit_after(ServerDb *db, uint64_t after_id, uint32_t limit, SdbAuditVisito...` — Ascending ids after after_id.
+- `ErrCode sdb_audit_visit_before(ServerDb *db, uint64_t before_id, uint32_t limit, SdbAuditVisi...` — Descending ids before before_id (0 = from the newest).
+- `uint8_t reason;` — NOT validated when read.
+- `StrSlice note;` — Valid during a visit only (empty in sdb_report_brief).
+- `ErrCode sdb_insert_report(ServerDb *db, const SdbReport *report, int64_t now_ms, uint64_t *ou...` — ERR_ALREADY_EXISTS when this reporter already reported this message.
+- `ErrCode sdb_report_brief(ServerDb *db, uint64_t report_id, bool *out_found, SdbReport *out);` — Numeric fields only.
+- `ErrCode sdb_load_retention(ServerDb *db, SdbIdPairVisitor visit, void *userdata);` — (channel_id, days); channel 0 = the workspace default.
+- `ErrCode sdb_set_retention(ServerDb *db, uint64_t channel_id, uint32_t days, bool clear);` — Stores the rule; clear removes it.
+- `ErrCode sdb_channel_blob_shas(ServerDb *db, uint64_t channel_id, SdbBlobRef *out, size_t cap,...` — Every blob recorded as attached in the channel (up to cap).
+- `ErrCode sdb_orphan_blobs(ServerDb *db, int64_t created_before_ms, SdbBlobRef *out, size_t cap...` — Blobs created before the cutoff that nothing references any more: no channel attachment, emote, avatar or scheduled message (up to cap).
+- `ErrCode sdb_blob_owner_ids(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t...` — The users who uploaded a blob (up to cap).
+- `ErrCode sdb_load_barriers(ServerDb *db, SdbIdPairVisitor visit, void *userdata);` — (group_a, group_b) with group_a < group_b.
+- `ErrCode sdb_redact_message(ServerDb *db, uint64_t channel_id, uint64_t message_id, uint64_t a...` — Moderation: marks any message (plaintext or E2EE) deleted, creating its metadata row when it has none. SYNC never serves it again.
+
+## `server_db_account.c`
+- **File overview:** Accounts, sessions, profiles and hub keys (Part 5). Every query is a prepared statement from server_db.c's table, with bound parameters.
+- `static void sdb_read_avatar(sqlite3_stmt *stmt, AvatarPair *out) {` — Users: profile columns of LOAD_USERS
+- `static void sdb_read_avatar(sqlite3_stmt *stmt, AvatarPair *out) {` — Columns: 8 small sha, 9 small size, 10 large sha, 11 large size. Anything malformed (a tampered database) reads as "no avatar".
+- `user->has_e2ee_key = false;` — Part 9: columns 12..14 carry the signed E2EE public bundle (if published).
+- `const void *extras = sqlite3_column_blob(stmt, 15);` — Part 15: the extras blob is checked by the hub like wire input.
+- `user->guest_kind = (uint8_t)(sqlite3_column_int(stmt, 17) & 0xFF);` — Part 16; validated by the hub.
+- `ErrCode sdb_meta_get(ServerDb *db, const char *key, uint8_t *out, size_t len, bool *out_found) {` — hub_meta
+- `sqlite3_reset(stmt);` — Also drops SQLite's copy of the value.
+- `ErrCode sdb_password_hash(ServerDb *db, uint64_t user_id, char out_hash[SDB_PASSWORD_HASH_CHA...` — Passwords and profiles
+- `if (hash.len > 0 && hash.len < SDB_PASSWORD_HASH_CHARS) {` — A stored hash that does not fit is treated as no match, never cut.
+- `static int sdb_bind_avatar_ref(sqlite3_stmt *stmt, int index, const AvatarRef *ref) {` — Binds one rendition (sha, size) at `index`, `index + 1`, or two NULLs.
+- `ErrCode sdb_insert_session(ServerDb *db, uint64_t user_id, const uint8_t secret_hash[SDB_SECR...` — Sessions
+- `return ERR_OK;` — A forged id beyond SQLite's range: simply unknown.
+- `static ErrCode sdb_find_reset_code(ServerDb *db, uint64_t user_id, uint8_t out_hash[SDB_SECRE...` — The stored hash and expiry; *out_found false when the user has no code.
+- `sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_DELETE_RESET);` — Single use: spent before the new password is even hashed.
+- `ErrCode sdb_blob_is_referenced(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], bool...` — Blob cleanup (replaced avatars, consumed avatar sources)
+
+## `server_db_e2ee.c`
+- **File overview:** Part 10: membership removal and the Sender Key distribution mailbox.
+- **File overview:** The hub stores Sender Keys as opaque ciphertext sealed pairwise between sender and recipient (X25519 + XChaCha20-Poly1305 + Ed25519, see documentation/sender_keys.md). It can route and delete them, never open them.
+- `static bool sdb_read_sender_key(sqlite3_stmt *stmt, SdbSenderKey *out) {` — Copies one SELECT row; false when a column is out of range (corrupt file).
+- `for (;;) {` — Skips (rather than stops at) a malformed row, so one corrupt row cannot hide every later key.
+- `ErrCode sdb_record_message_meta(ServerDb *db, const SdbMessageMeta *meta) {` — Part 12 (protocol v11): zero-knowledge message metadata
+
+## `server_db_internal.h`
+- **File overview:** Shared by server_db.c (schema, messages, blobs, emotes) and server_db_account.c (accounts, sessions, profiles, hub keys). Not part of the public ServerDb API.
+- `SDB_STMT_META_GET,` — Part 5.
+- `SDB_STMT_INSERT_CHANNEL_BLOB,` — Part 8: segment log integration (channel blob visibility + quota boot).
+- `SDB_STMT_SET_USER_E2EE_KEY,` — Part 9: E2EE public identity key directory.
+- `SDB_STMT_DELETE_MEMBER,` — Part 10: membership removal & Sender Key distribution mailbox.
+- `SDB_STMT_INSERT_MSG_META,` — Part 12 (protocol v11): zero-knowledge thread & edit/delete metadata.
+- `SDB_STMT_INSERT_INVITE,` — Part 13 (protocol v12): workspace invites & health.
+- `SDB_STMT_COUNT_PINS,` — Part 14A (protocol v13): pins and read cursors.
+- `SDB_STMT_COUNT_USER_SCHEDULED,` — Part 14B (protocol v13): scheduled E2EE messages and user bookmarks.
+- `SDB_STMT_SET_PROFILE_EXTRAS,` — Part 15 (protocol v14): profile extras, deletion, groups, TOTP, key backups.
+- `SDB_STMT_INSERT_GROUP_DM,` — Part 16 (protocol v15): channels, group DMs, documents, sidebar, guests.
+- `typedef enum {` — Part 21 (protocol v19): administration, moderation, retention and compliance statements (SQL in server_db_v16.c).
+- `ErrCode sdb_v16_prepare(ServerDb *db);` — Prepares / finalizes the Part 21 statements (server_db_v16.c).
+- `sqlite3_stmt *sdb_stmt(ServerDb *db, SdbStmt which);` — Resets the statement and clears its bindings before handing it out.
+- `ErrCode sdb_exec(ServerDb *db, const char *sql);` — Only ever called with compile-time constant SQL.
+- `ErrCode sdb_step_write(ServerDb *db, sqlite3_stmt *stmt, int bind_rc, uint64_t *out_id);` — Runs a write whose parameters are bound (bind_rc: the last bind's result).
+- `void sdb_read_user_profile(sqlite3_stmt *stmt, SdbUser *user);` — Fills the Part 5 fields of a LOAD_USERS row (columns 3..11).
+- `int sdb_bind_blob_or_null(sqlite3_stmt *stmt, int index, ByteSlice bytes);` — Binds a blob, or NULL when empty (server_db_v14.c).
+- `void sdb_read_channel_v15(sqlite3_stmt *stmt, SdbChannel *channel);` — Fills the Part 16 fields of a LOAD_CHANNELS row (columns 5..12, server_db_v15.c).
+
+## `server_db_invite.c`
+- **File overview:** Workspace invites (Part 13, protocol v12), backups and health checks. Every query is a prepared statement with bound parameters.
+- `static bool sdb_read_invite(sqlite3_stmt *stmt, SdbInvite *out) {` — Columns: id, code_hash, creator_id, created_at_ms, expires_at_ms, max_uses, uses_count, revoked. Rows are validated like any stored input.
+- `if (sdb_read_invite(stmt, &inv) &&` — The index found it; the constant-time compare is what decides.
+- `return err;` — Expired, revoked or used up meanwhile.
+- `ErrCode sdb_backup_to(ServerDb *db, const char *dest_path) {` — SQLite's online backup API copies a consistent snapshot page by page while the hub keeps writing (WAL readers never block the writer).
+- `do {` — Small steps with short sleeps let a running hub keep writing; a database locked for over ~30 s fails the backup instead of hanging.
+- `if (err == ERR_OK && sqlite3_exec(dest, "PRAGMA journal_mode=DELETE", NULL, NULL, NULL) != SQ...` — A self-contained file: no -wal/-shm companions, so it can be copied anywhere and verified read-only.
+- `ErrCode sdb_check_integrity(const char *path) {` — Opened read-only: verifying a backup never modifies it.
+
+## `server_db_pins.c`
+- **File overview:** Channel pins and read cursors (Part 14A, protocol v13). Every query is a prepared statement with bound parameters. Rows read back are validated like any stored input before they reach the wire.
+- `ErrCode sdb_count_user_scheduled(ServerDb *db, uint64_t user_id, uint32_t *out_count) {` — Part 14B: scheduled E2EE messages & encrypted personal bookmarks
+
+## `server_db_v14.c`
+- **File overview:** Part 15 (protocol v14): profile extras, account deletion, user groups, TOTP 2FA state and the opaque recovery-key identity backup. Every query is a prepared statement with bound parameters (see SDB_SQL in server_db.c).
+- `static ErrCode sdb_write_user(ServerDb *db, SdbStmt which, uint64_t user_id) {` — One-parameter write keyed by user id.
+- `ErrCode sdb_set_profile_extras(ServerDb *db, uint64_t user_id, ByteSlice extras, uint64_t rev...` — Profiles and deletion
+- `ErrCode sdb_load_user_groups(ServerDb *db, SdbUserGroupVisitor visit, void *userdata) {` — User groups
+- `rc = sqlite3_bind_blob(stmt, 4, (member_ids.len > 0) ? member_ids.ptr : (const void *)"",` — An empty member list is stored as a zero-length blob, never NULL.
+- `ErrCode sdb_get_totp(ServerDb *db, uint64_t user_id, bool *out_found, SdbTotp *out_totp) {` — TOTP
+- `ErrCode sdb_get_key_backup(ServerDb *db, uint64_t user_id, bool *out_found, int64_t *out_upda...` — Key backups
+
+## `server_db_v15.c`
+- **File overview:** Part 16 (protocol v15): channel metadata and lifecycle, group DMs, the per-channel E2EE document log, the sealed sidebar layout and guests. Every query is a prepared statement with bound parameters (see SDB_SQL in server_db.c). Rows read back are validated by the hub like wire input.
+- `static ErrCode sdb_write_channel(ServerDb *db, SdbStmt which, uint64_t channel_id) {` — One-parameter write keyed by channel id.
+- `void sdb_read_channel_v15(sqlite3_stmt *stmt, SdbChannel *channel) {` — Loading
+- `static ErrCode sdb_insert_group_dm_row(ServerDb *db, StrSlice key_name, uint64_t creator_id,...` — Channel lifecycle
+- `static ErrCode sdb_mark_channel_deleted(ServerDb *db, uint64_t channel_id, int64_t now_ms) {` — A deleted channel's name becomes "#deleted-<id>": unique, and impossible to create ('#' is not a channel name character), so the name is free.
+- `ErrCode sdb_doc_info(ServerDb *db, uint64_t channel_id, uint64_t doc_id, bool *out_found, uin...` — Documents
+- `rc = sqlite3_bind_int64(stmt, 8, (sqlite3_int64)op->client_nonce);` — Stored as its two's complement bits; read back unchanged.
+- `static bool sdb_read_doc_op(sqlite3_stmt *stmt, uint64_t channel_id, SdbDocOp *out) {` — Columns: seq, doc_id, doc_kind, author_id, recipient_id, key_id, client_nonce, sent_at_ms, member_epoch, ciphertext.
+- `ErrCode sdb_get_user_sidebar(ServerDb *db, uint64_t user_id, uint64_t *out_version, int64_t *...` — Sidebar layout (opaque; same shape as Part 14B bookmarks)
+- `ErrCode sdb_set_user_guest(ServerDb *db, uint64_t user_id, uint8_t guest_kind) {` — Guests
+
+## `server_db_v16.c`
+- **File overview:** Part 21 (protocol v19): roles and bans, channel posting policy and managers, emote management, the hash-chained audit log, reported messages, retention rules and blob garbage collection, and information barriers. Every query is a prepared statement with bound parameters; rows read back are validated by the hub like wire input.
+- `[SDB16_ORPHAN_BLOBS] =` — A blob stays while anything can still show it: a message attachment, an emote, an avatar or a message waiting to be delivered.
+- `sqlite3_finalize(db->stmts16[i]);` — NULL-safe.
+- `static ErrCode sdb16_write_ids(ServerDb *db, Sdb16Stmt which, uint64_t a, uint64_t b) {` — Two-id write (both must fit SQLite's signed integers).
+- `ErrCode sdb_load_user_admin(ServerDb *db, SdbUserAdminVisitor visit, void *userdata) {` — Users
+- `ErrCode sdb_load_channel_policies(ServerDb *db, SdbIdPairVisitor visit, void *userdata) {` — Channels and emotes
+- `return sdb_step_write(db, stmt, rc, NULL);` — ERR_ALREADY_EXISTS: the name is taken.
+- `static bool sdb16_copy_hash(sqlite3_stmt *stmt, int column, uint8_t out[SDB_AUDIT_HASH_BYTES]) {` — Audit log
+- `(void)sdb16_copy_hash(stmt, 7, row.prev_hash);` — A malformed hash still reaches the visitor: verification fails on it.
+- `static int sdb16_bind_report(sqlite3_stmt *stmt, const SdbReport *r, int64_t now_ms) {` — Reports
+- `static void sdb16_read_report(sqlite3_stmt *stmt, int first, SdbReport *out) {` — Columns 0..7 of REPORT_BRIEF, or 1..8 of REPORTS_AFTER (offset 1).
+- `ErrCode sdb_load_retention(ServerDb *db, SdbIdPairVisitor visit, void *userdata) {` — Retention and blob garbage collection
+- `continue;` — The schema CHECKs forbid it; skip rather than trust it.
+- `ErrCode sdb_load_barriers(ServerDb *db, SdbIdPairVisitor visit, void *userdata) {` — Information barriers and moderation

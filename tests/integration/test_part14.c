@@ -8,7 +8,7 @@
 #include "crypto/crypto.h"
 #include "crypto/e2ee.h"
 #include "crypto/sender_keys.h"
-#include "hub.h"
+#include "hub/hub.h"
 #include "net/transport.h"
 #include "test_util.h"
 #include "ui/model/personal/bookmarks.h"
