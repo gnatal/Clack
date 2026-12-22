@@ -145,15 +145,17 @@ Bring Slack-style automation (bots, webhooks, slash commands, and third-party ap
 Bring the same modularity and readability pass done on `src/ui/` to `server/` (currently ~60 flat files in one folder with several 35–60 KB files).
 
 ### Directory Organization & Modularity
-- [ ] **Organize `server/` by domain** (mirroring `src/ui/`): group files into clear subdirectories such as `server/core/` (`main.c`, `config.c`, `hub.c`, `hub_worker.c`, `rate_limit.c`), `server/storage/` (`server_db*.c`, `segment_log.c`, `blob_store.c`, `backup.c`, `retention.c`, `export*.c`), `server/handlers/` (`hub_proto.c`, `hub_auth.c`, `hub_channels.c`, `hub_call.c`, `hub_productivity.c`, `hub_account.c`, `hub_profile.c`, `hub_emoji.c`, `hub_docs.c`), `server/enterprise/` (`hub_admin*.c`, `hub_rbac.c`, `rbac.c`, `hub_moderation.c`, `hub_scim.c`, `hub_sso.c`, `hub_fed.c`, `audit_log.c`), and `server/ops/` (`hub_metrics.c`, `hub_ops.c`).
+- [x] **Organize `server/` by domain** (feature slices, mirroring `src/ui/`): `server/hub/` (event loop, routing, send helpers, bootstrap, worker, rate limiter, `config/`), `server/storage/` (ServerDb core and migrations, blob rows, segment log, blob store, backup, retention), `server/features/<domain>/` (`auth`, `account`, `channels`, `messaging`, `calls`, `media`, `docs`, `productivity`: handlers + `db_*.c` repository + `*_api.h` / `*_state.h`), `server/enterprise/`, `server/ops/` and `server/export/`, each with its own `NOTES.md`. Layout and patterns are described in `documentation/server_architecture.md`.
+- [x] **Replace the packet `switch` with a route table** (`server/hub/hub_routes.c`): a const `HubRoute {access, handle}` per packet type plus one connection-phase guard; `tests/unit/test_hub_routes.c` fails if a packet type has no route.
 - [ ] **Split oversized server files** so functions stay under ~40–50 lines and each file owns one clear responsibility:
-  - [ ] `server/server_db.c` (60 KB) — split schema/migrations, user/session queries, channel/membership queries, and message/reaction queries; rename version-numbered files (`server_db_v14.c`, `server_db_v15.c`, `server_db_v16.c`) by domain (`bookmarks`, `productivity`, `channels_ext`).
-  - [ ] `server/hub_fed.c` (42 KB) — separate federation transport/signing from channel/event relay handlers.
-  - [ ] `server/config.c` (41 KB) — split TOML parsing/validation from CLI flag merging and reload diffing.
-  - [ ] `server/hub_proto.c` (39 KB) — split packet dispatch table from message send/edit/delete/sync handlers.
-  - [ ] `server/segment_log.c` (38 KB) — separate on-disk segment I/O/compaction from `mmap` reader and fan-out cursor logic.
-  - [ ] `server/hub.c` (36 KB) & `server/hub_call.c` (35 KB) — separate event loop/connection lifecycle from bootstrap/presence fan-out, and split call signaling from UDP relay forwarding.
-- [ ] **Trim monolithic internal headers:** split `server/hub_internal.h` (26 KB) and `server/server_db.h` (22 KB) into focused per-subsystem headers so changing one handler or table doesn't trigger a full server rebuild.
+  - [x] `server/server_db.c` (60 KB) — split into a core with a prepared-statement registry (`storage/server_db.c`), an ordered migration table (`storage/db_migrate.c`) and one repository per feature (`db_users`, `db_sessions`, `db_invites`, `db_channels`, `db_messages`, `db_emoji`, `db_productivity`, `db_docs`, `db_admin`, `db_audit`, `db_reports`, `storage/db_blobs`); the version-numbered `server_db_v14/15/16.c` are gone.
+  - [x] `server/hub_fed.c` (42 KB) — `hub_fed_link.c` (transport/signing), `hub_fed_outbound.c` and `hub_fed_inbound.c` (event relay).
+  - [x] `server/config.c` (41 KB) — `hub/config/config_settings.c` (registry + validation), `config_toml.c` (parser) and `config_load.c` (file/env/flag merging, reload).
+  - [x] `server/hub_proto.c` (39 KB) — dispatch in `hub/hub_routes.c`; `hub/hub_send.c`, `hub/hub_bootstrap.c`, `features/messaging/hub_messages.c` and `hub_sync.c`, `features/channels/hub_channel_create.c`.
+  - [x] `server/segment_log.c` (38 KB) — `segment_format.c`, `segment_recover.c`, `segment_read.c` (mmap reader/cursor) and `segment_compact.c`.
+  - [x] `server/hub.c` (36 KB) & `server/hub_call.c` (35 KB) — `hub_state.c`, `hub_load.c`, `hub_loop.c`, `hub_lifecycle.c`; `hub_call.c` (signaling), `hub_huddle.c`, `hub_udp_relay.c` (relay forwarding).
+  - [ ] Bring the 17 functions still over 50 lines under the limit (largest: `hub_handle_send_e2ee` 158, `seg_recover_one` 111, `hub_create` 83, `hub_handle_call_accept` 82).
+- [x] **Trim monolithic internal headers:** `hub_internal.h` split into `hub/hub_ctx.h`, `hub_model.h`, `hub_limits.h` and per-feature `*_state.h` / `*_api.h`; `server_db.h` reduced to shared types and the core API (22 KB → 7 KB), with one header per repository.
 
 ### Performance, Scalability & Robustness
 - [ ] **Replace `poll()` with `epoll` / `kqueue` / `WSAPoll` abstraction:** keep `poll()` as the portable fallback while adding an `O(1)` readiness backend behind `platform/` so `clack_server` scales comfortably past `HUB_MAX_CONNS = 1,000`.
