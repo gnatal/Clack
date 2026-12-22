@@ -403,6 +403,10 @@ if(NOT CLACK_CLIENT_ONLY)
     add_library(clack_hub STATIC
         server/hub/rate_limit.c
         server/storage/segment_log.c
+        server/storage/segment_format.c
+        server/storage/segment_recover.c
+        server/storage/segment_read.c
+        server/storage/segment_compact.c
         server/storage/server_db.c
         server/storage/db_migrate.c
         server/storage/db_blobs.c

@@ -124,35 +124,8 @@ SQLite database, segment log, blob store, backups and retention.
 - `void (*on_record_removed)(uint64_t author_id, uint64_t bytes, void *ctx);` — Quota bookkeeping (optional): a removed record's author and size; a removed blob's uploaders and size.
 - `uint32_t retention_days_for(const RetentionJob *job, uint64_t channel_id);` — The effective rule for a channel (0 = keep forever).
 
-## `segment_log.c`
-- `#define SEGLOG_NAME_LEN      32u` — "ch-" (3) + 16 hex + "-" (1) + 8 hex + ".seg" (4)
-- `#define SEGLOG_RECORD_MAGIC  0x52454331u` — "1CER" / "REC1" in little-endian.
-- `PlatFileMap mapping;` — Read-only view of the first mapped_bytes.
-- `const uint8_t *map;` — == mapping.ptr
-- `SegChannel *channels;` — Sorted by channel_id for binary search.
-- `uint8_t *write_buf;` — Reusable scratch buffer for atomic single-pwrite appends (zero per-append malloc).
-- `int lock_fd;` — Holds the directory's exclusive lock while open (-1 = none).
-- `size_t seglog_record_size(size_t payload_len) {` — Low-level file & path helpers
-- `static size_t seg_find_channel_pos(const SegmentLog *log, uint64_t channel_id, bool *out_foun...` — Channel table (sorted by channel_id)
-- `static void seg_encode_file_header(uint64_t channel_id, uint32_t seq,` — Header & record encoding / decoding
-- `static bool seg_decode_record(const uint8_t *base, uint64_t limit_bytes, uint64_t offset,` — Parses one record header + payload view directly from an mmap'd region. When `verify_crc` is true (boot recovery), verifies the trailing IEEE CRC-32.
-- `static ErrCode seg_create_new(SegmentLog *log, uint64_t channel_id, uint32_t seq,` — Segment creation, sealing & boot recovery
-- `static ErrCode seg_recover_one(SegmentLog *log, const DiscoveredSeg *disc,` — Scans one segment file sequentially on boot, verifying CRC32 on every record, rebuilding its sparse index, and truncating any torn tail or zero padding.
-- `if (!seg_bytes_all_zero(seg.map + offset, (size_t)(file_size - offset))) {` — Distinguish clean preallocated zero-padding (abrupt SIGKILL between appends) from a torn/corrupted record tail.
-- `seg_file_destroy(&seg, false);` — No valid records in this segment (e.g. crash before first append). Remove the empty file so every recovered segment has strictly increasing [min_msg_id, max_msg_id] ranges.
-- `static void seg_remove_stale_tmp(const SegmentLog *log, const char *name) {` — A compaction interrupted by a crash leaves "<segment>.tmp"; the segment itself is intact, so the temp file is simply removed.
-- `static ErrCode seg_lock_directory(SegmentLog *log) {` — Public lifecycle
-- `static ErrCode seg_lock_directory(SegmentLog *log) {` — Part 22: only one process may own a segment directory. Two writers would interleave appends and truncate each other's "torn" tails on recovery, and an offline export racing a live hub would read half-written segments.
-- `plat_close(log->lock_fd);` — Releases the directory lock.
-- `static ErrCode seg_prepare_active(SegmentLog *log, SegChannel *ch, uint64_t rec_size,` — Append
-- `if (active->record_count > 0 && active->valid_bytes + rec_size > log->max_segment_bytes) {` — Rotate when adding this record would exceed max_segment_bytes, as long as the current segment already holds at least one record.
-- `uint8_t *buf = log->write_buf;` — Assemble header + opaque payload + CRC32 in one contiguous buffer so pwrite commits the whole record in a single syscall.
-- `static uint64_t seg_sparse_start_offset(const SegFile *seg, uint64_t target_id) {` — Sparse-index binary search & mmap range reads
-- `static uint64_t seg_sparse_start_offset(const SegFile *seg, uint64_t target_id) {` — Returns the file offset of the last sparse index entry with message_id <= target, or SEGLOG_FILE_HEADER_BYTES if target precedes the first indexed entry.
-- `static size_t seg_find_first_segment(const SegChannel *ch, uint64_t after_id) {` — First segment index whose max_msg_id > after_id (binary search).
-- `uint64_t seglog_max_message_id(const SegmentLog *log) {` — Accessors
-- `size_t seglog_channel_ids(const SegmentLog *log, uint64_t *out, size_t cap) {` — Retention (Part 21): purge and compaction
-- `size_t seglog_channel_ids(const SegmentLog *log, uint64_t *out, size_t cap) {` — Expired records are removed a whole segment at a time: a segment whose records have all expired is deleted; a segment holding both is rewritten with only the survivors (copied byte for byte, CRCs included) into a temp file that atomically replaces it. Message ids stay strictly increasing per channel, so readers and boot recovery are unaffected.
+## `segment_compact.c`
+- **File overview:** Retention purge: copies the surviving records of a segment to `<name>.tmp`, fsyncs it, renames it over the original (so a crash leaves either the old or the new file), rebuilds the index, and deletes segments with no survivors.
 - `static ErrCode seg_purge_scan(const SegFile *seg, uint64_t channel_id, int64_t cutoff_ms,` — Counts (and shows the visitor) the records older than the cutoff.
 - `(void)on_removed(&rec, ctx);` — Every removed record is shown; no early stop.
 - `static ErrCode seg_reindex(SegFile *seg, uint64_t channel_id) {` — Rebuilds a segment's counters and sparse index from its mapped bytes.
@@ -161,6 +134,30 @@ SQLite database, segment log, blob store, backups and retention.
 - `seg_unmap(seg);` — The old file stays valid until the rename: a crash before it loses nothing.
 - `(void)seg_remap(seg, (size_t)seg->valid_bytes);` — Keep serving the old file.
 - `out_report->files_removed++;` — The next segment slid into slot s.
+
+## `segment_format.c`
+- **File overview:** The on-disk format: segment file names (channel id + sequence), the file header, CRC-checked record encoding/decoding, bounded `pwrite` loops and mmap mapping that grows in `SEGLOG_MAP_CHUNK` steps.
+- `size_t seglog_record_size(size_t payload_len) {` — Low-level file & path helpers
+- `void seg_encode_file_header(uint64_t channel_id, uint32_t seq,` — Header & record encoding / decoding
+- `bool seg_decode_record(const uint8_t *base, uint64_t limit_bytes, uint64_t offset,` — Parses one record header + payload view directly from an mmap'd region. When `verify_crc` is true (boot recovery), verifies the trailing IEEE CRC-32.
+
+## `segment_log.c`
+- `#define SEGLOG_NAME_LEN      32u` — "ch-" (3) + 16 hex + "-" (1) + 8 hex + ".seg" (4)
+- `#define SEGLOG_RECORD_MAGIC  0x52454331u` — "1CER" / "REC1" in little-endian.
+- `SegChannel *channels;` — Sorted by channel_id for binary search.
+- `uint8_t *write_buf;` — Reusable scratch buffer for atomic single-pwrite appends (zero per-append malloc).
+- `int lock_fd;` — Holds the directory's exclusive lock while open (-1 = none).
+- `size_t seg_find_channel_pos(const SegmentLog *log, uint64_t channel_id, bool *out_foun...` — Channel table (sorted by channel_id)
+- `static ErrCode seg_create_new(SegmentLog *log, uint64_t channel_id, uint32_t seq,` — Segment creation, sealing & boot recovery
+- `static ErrCode seg_lock_directory(SegmentLog *log) {` — Public lifecycle
+- `static ErrCode seg_lock_directory(SegmentLog *log) {` — Part 22: only one process may own a segment directory. Two writers would interleave appends and truncate each other's "torn" tails on recovery, and an offline export racing a live hub would read half-written segments.
+- `plat_close(log->lock_fd);` — Releases the directory lock.
+- `static ErrCode seg_prepare_active(SegmentLog *log, SegChannel *ch, uint64_t rec_size,` — Append
+- `if (active->record_count > 0 && active->valid_bytes + rec_size > log->max_segment_bytes) {` — Rotate when adding this record would exceed max_segment_bytes, as long as the current segment already holds at least one record.
+- `uint8_t *buf = log->write_buf;` — Assemble header + opaque payload + CRC32 in one contiguous buffer so pwrite commits the whole record in a single syscall.
+- `uint64_t seglog_max_message_id(const SegmentLog *log) {` — Accessors
+- `size_t seglog_channel_ids(const SegmentLog *log, uint64_t *out, size_t cap) {` — Retention (Part 21): purge and compaction
+- `size_t seglog_channel_ids(const SegmentLog *log, uint64_t *out, size_t cap) {` — Expired records are removed a whole segment at a time: a segment whose records have all expired is deleted; a segment holding both is rewritten with only the survivors (copied byte for byte, CRCs included) into a temp file that atomically replaces it. Message ids stay strictly increasing per channel, so readers and boot recovery are unaffected.
 
 ## `segment_log.h`
 - `#define SEGLOG_FILE_HEADER_BYTES   32u` — Append-only mmap binary segment log for channel message history (Part 8).
@@ -183,6 +180,24 @@ SQLite database, segment log, blob store, backups and retention.
 - `typedef struct {` — --- Retention (Part 21) ---
 - `ErrCode seglog_purge_before(SegmentLog *log, uint64_t channel_id, int64_t cutoff_ms, SegRecor...` — Removes every record of channel_id whose timestamp is before cutoff_ms: fully expired segments are deleted, mixed ones rewritten with only their survivors (atomic rename). on_removed (optional) sees each removed record first; its return value is ignored. Message ids keep increasing, so later appends are unaffected.
 - `size_t seglog_channel_ids(const SegmentLog *log, uint64_t *out, size_t cap);` — The channels that hold at least one segment (up to cap); returns the count.
+
+## `segment_log_internal.h`
+- **File overview:** Private to the segment_*.c files: `struct SegmentLog`, the per-channel and per-file index types, format constants and the helpers the files share. Not part of the SegmentLog API (`segment_log.h`).
+- `PlatFileMap mapping;` — Read-only view of the first mapped_bytes.
+- `const uint8_t *map;` — == mapping.ptr
+
+## `segment_read.c`
+- **File overview:** The mmap reader: the sparse index (one entry every `SEGLOG_INDEX_STRIDE` records) finds where to start, then `seglog_visit_after` hands records to the caller straight out of the mapping (zero-copy scrollback).
+- `static uint64_t seg_sparse_start_offset(const SegFile *seg, uint64_t target_id) {` — Sparse-index binary search & mmap range reads
+- `static uint64_t seg_sparse_start_offset(const SegFile *seg, uint64_t target_id) {` — Returns the file offset of the last sparse index entry with message_id <= target, or SEGLOG_FILE_HEADER_BYTES if target precedes the first indexed entry.
+- `static size_t seg_find_first_segment(const SegChannel *ch, uint64_t after_id) {` — First segment index whose max_msg_id > after_id (binary search).
+
+## `segment_recover.c`
+- **File overview:** Crash recovery at open: deletes leftover compaction `.tmp` files, replays every segment record by record, truncates (and fsyncs) each file after its last valid record, and drops segments left with no records.
+- `static ErrCode seg_recover_one(SegmentLog *log, const DiscoveredSeg *disc,` — Scans one segment file sequentially on boot, verifying CRC32 on every record, rebuilding its sparse index, and truncating any torn tail or zero padding.
+- `if (!seg_bytes_all_zero(seg.map + offset, (size_t)(file_size - offset))) {` — Distinguish clean preallocated zero-padding (abrupt SIGKILL between appends) from a torn/corrupted record tail.
+- `seg_file_destroy(&seg, false);` — No valid records in this segment (e.g. crash before first append). Remove the empty file so every recovered segment has strictly increasing [min_msg_id, max_msg_id] ranges.
+- `static void seg_remove_stale_tmp(const SegmentLog *log, const char *name) {` — A compaction interrupted by a crash leaves "<segment>.tmp"; the segment itself is intact, so the temp file is simply removed.
 
 ## `server_db.c`
 - **File overview:** Core of the ServerDb repository layer: open/close (WAL, foreign keys, migrations), the prepared-statement registry (`SDB_TABLES`: every repository's `SdbStmtSql` list is prepared into one cache; an id registered twice or never registered fails `sdb_open`), transactions, backup, integrity check and the shared bind/column helpers.
