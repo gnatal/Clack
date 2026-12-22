@@ -5,6 +5,8 @@
 #include "crypto/crypto.h"
 #include "crypto/e2ee.h"
 #include "hub/hub_ctx.h"
+#include "hub/hub_proto_handlers.h"
+#include "hub/hub_routes.h"
 #include "features/docs/docs_api.h"
 #include "features/channels/channels_api.h"
 #include "features/productivity/productivity_api.h"
@@ -262,7 +264,7 @@ static ErrCode hub_add_member(Hub *hub, int32_t channel_index, int32_t user_inde
     return err;
 }
 
-static ErrCode hub_handle_create_channel(Hub *hub, HubConn *conn, const Packet *p) {
+ErrCode hub_handle_create_channel(Hub *hub, HubConn *conn, const Packet *p) {
     StrSlice name = p->data.create_channel.name;
     if (hub_user_is_guest(hub, conn->user_index)) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);
@@ -304,7 +306,7 @@ static ErrCode hub_handle_create_channel(Hub *hub, HubConn *conn, const Packet *
     return ERR_OK;
 }
 
-static ErrCode hub_handle_invite(Hub *hub, HubConn *conn, const Packet *p) {
+ErrCode hub_handle_invite(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t channel_id = p->data.invite.channel_id;
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
     bool is_fixed = ch >= 0 && (hub->channels[ch].is_dm || hub->channels[ch].is_group_dm);
@@ -337,7 +339,7 @@ static ErrCode hub_handle_invite(Hub *hub, HubConn *conn, const Packet *p) {
     return hub_join_member(hub, ch, target);
 }
 
-static ErrCode hub_handle_open_dm(Hub *hub, HubConn *conn, const Packet *p) {
+ErrCode hub_handle_open_dm(Hub *hub, HubConn *conn, const Packet *p) {
     int32_t target = hub_find_user_by_id(hub, p->data.open_dm.user_id);
     if (target < 0 || !hub_user_can_see(hub, conn->user_index, target)) {
         hub_send_error(conn, PROTO_ERR_NO_SUCH_USER, 0);
@@ -383,7 +385,7 @@ static ErrCode hub_handle_open_dm(Hub *hub, HubConn *conn, const Packet *p) {
     return ERR_OK;
 }
 
-static ErrCode hub_handle_publish_identity(Hub *hub, HubConn *conn, const Packet *p) {
+ErrCode hub_handle_publish_identity(Hub *hub, HubConn *conn, const Packet *p) {
     if (!hub_take_token(hub, conn, 0)) {
         return ERR_OK;
     }
@@ -454,7 +456,7 @@ static ErrCode hub_validate_e2ee_action(Hub *hub, HubConn *conn, const Packet *p
     return ERR_OK;
 }
 
-static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
+ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t channel_id = p->data.send_e2ee.channel_id;
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
     if (ch < 0 || !hub_is_member(hub, conn->user_index, ch)) {
@@ -613,7 +615,7 @@ static ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
     return ERR_OK;
 }
 
-static ErrCode hub_handle_send_text(Hub *hub, HubConn *conn, const Packet *p) {
+ErrCode hub_handle_send_text(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t channel_id = p->data.send_text.channel_id;
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
     if (ch < 0 || !hub_is_member(hub, conn->user_index, ch)) {
@@ -756,7 +758,7 @@ static size_t hub_sync_budget(const HubConn *conn) {
     return (budget < HUB_SYNC_PAGE_BYTES) ? budget : HUB_SYNC_PAGE_BYTES;
 }
 
-static ErrCode hub_handle_backfill_all(Hub *hub, HubConn *conn, const Packet *p) {
+ErrCode hub_handle_backfill_all(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t cursor_ch = p->data.backfill_all.cursor_channel_id;
     uint64_t cursor_after = p->data.backfill_all.cursor_after_id;
     uint32_t limit = p->data.backfill_all.max_messages;
@@ -828,7 +830,7 @@ static ErrCode hub_handle_backfill_all(Hub *hub, HubConn *conn, const Packet *p)
     return ERR_OK;
 }
 
-static ErrCode hub_handle_sync(Hub *hub, HubConn *conn, const Packet *p) {
+ErrCode hub_handle_sync(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t channel_id = p->data.sync.channel_id;
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
     if (ch < 0 || !hub_is_member(hub, conn->user_index, ch)) {
@@ -868,127 +870,9 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     if (conn->should_close) {
         return ERR_OK;
     }
-    if (packet->type == PACKET_FED || conn->is_fed) {
-        return (packet->type == PACKET_FED) ? hub_fed_on_packet(hub, conn, packet) : ERR_MALFORMED_PACKET;
-    }
-    if (conn->is_totp_pending) {
-        return (packet->type == PACKET_TOTP_VERIFY) ? hub_handle_totp_verify(hub, conn, packet)
-                                                    : ERR_MALFORMED_PACKET;
-    }
-    bool is_auth = (packet->type == PACKET_AUTH);
-    if (is_auth != (conn->user_index < 0) || conn->is_auth_pending) {
+    const HubRoute *route = hub_route_find(packet->type);
+    if (!hub_route_admits(route->access, hub_conn_phase(conn))) {
         return ERR_MALFORMED_PACKET;
     }
-    if (conn->is_data) {
-        return hub_handle_blob_packet(hub, conn, packet);
-    }
-    switch (packet->type) {
-    case PACKET_AUTH:           return hub_handle_auth(hub, conn, packet);
-    case PACKET_CREATE_CHANNEL: return hub_handle_create_channel(hub, conn, packet);
-    case PACKET_INVITE:         return hub_handle_invite(hub, conn, packet);
-    case PACKET_SEND_TEXT:      return hub_handle_send_text(hub, conn, packet);
-    case PACKET_SYNC:           return hub_handle_sync(hub, conn, packet);
-    case PACKET_SEND_ATTACHMENT: return hub_handle_send_attachment(hub, conn, packet);
-    case PACKET_REACT:          return hub_handle_react(hub, conn, packet);
-    case PACKET_EMOTE_ADD:      return hub_handle_emote_add(hub, conn, packet);
-    case PACKET_SET_PROFILE:    return hub_handle_set_profile(hub, conn, packet);
-    case PACKET_SET_AVATAR:     return hub_handle_set_avatar(hub, conn, packet);
-    case PACKET_SIGN_OUT:       return hub_handle_sign_out(hub, conn);
-    case PACKET_OPEN_DM:        return hub_handle_open_dm(hub, conn, packet);
-    case PACKET_CALL_START:     return hub_handle_call_start(hub, conn, packet);
-    case PACKET_CALL_ACCEPT:    return hub_handle_call_accept(hub, conn, packet);
-    case PACKET_CALL_HANGUP:    return hub_handle_call_hangup(hub, conn, packet);
-    case PACKET_CALL_MEDIA_STATE: return hub_handle_call_media_state(hub, conn, packet);
-    case PACKET_PUBLISH_IDENTITY: return hub_handle_publish_identity(hub, conn, packet);
-    case PACKET_SEND_E2EE:        return hub_handle_send_e2ee(hub, conn, packet);
-    case PACKET_LEAVE_CHANNEL:    return hub_handle_leave_channel(hub, conn, packet);
-    case PACKET_KICK:             return hub_handle_kick(hub, conn, packet);
-    case PACKET_SEND_SENDER_KEY:  return hub_handle_send_sender_key(hub, conn, packet);
-    case PACKET_INVITE_LINK_CREATE: return hub_handle_invite_link_create(hub, conn, packet);
-    case PACKET_INVITE_LINK_REVOKE: return hub_handle_invite_link_revoke(hub, conn, packet);
-    case PACKET_INVITE_LINK_LIST:   return hub_handle_invite_link_list(hub, conn);
-    case PACKET_PIN_SET:            return hub_handle_pin_set(hub, conn, packet);
-    case PACKET_TYPING:             return hub_handle_typing(hub, conn, packet);
-    case PACKET_READ_CURSOR:        return hub_handle_read_cursor(hub, conn, packet);
-    case PACKET_SCHEDULED_CREATE:   return hub_handle_scheduled_create(hub, conn, packet);
-    case PACKET_SCHEDULED_CANCEL:   return hub_handle_scheduled_cancel(hub, conn, packet);
-    case PACKET_SCHEDULED_LIST:     return hub_handle_scheduled_list(hub, conn);
-    case PACKET_BOOKMARK_SYNC:      return hub_handle_bookmark_sync(hub, conn, packet);
-    case PACKET_SET_PRESENCE:       return hub_handle_set_presence(hub, conn, packet);
-    case PACKET_USER_GROUP_SET:     return hub_handle_user_group_set(hub, conn, packet);
-    case PACKET_CHANGE_PASSWORD:    return hub_handle_change_password(hub, conn, packet);
-    case PACKET_DELETE_ACCOUNT:     return hub_handle_delete_account(hub, conn, packet);
-    case PACKET_TOTP:               return hub_handle_totp(hub, conn, packet);
-    case PACKET_KEY_BACKUP:         return hub_handle_key_backup(hub, conn, packet);
-    case PACKET_DEVICE_LINK:        return hub_handle_device_link(hub, conn, packet);
-    case PACKET_CHANNEL_LIST_PUBLIC: return hub_handle_channel_list_public(hub, conn);
-    case PACKET_CHANNEL_JOIN:       return hub_handle_channel_join(hub, conn, packet);
-    case PACKET_CHANNEL_UPDATE:     return hub_handle_channel_update(hub, conn, packet);
-    case PACKET_OPEN_GROUP_DM:      return hub_handle_open_group_dm(hub, conn, packet);
-    case PACKET_CONVERT_GROUP_DM:   return hub_handle_convert_group_dm(hub, conn, packet);
-    case PACKET_GUEST_INVITE_CREATE: return hub_handle_guest_invite_create(hub, conn, packet);
-    case PACKET_DOC_SYNC:           return hub_handle_doc_sync(hub, conn, packet);
-    case PACKET_SIDEBAR_SYNC:       return hub_handle_sidebar_sync(hub, conn, packet);
-    case PACKET_DOC_OP:             return hub_handle_doc_op(hub, conn, packet);
-    case PACKET_BACKFILL_ALL:       return hub_handle_backfill_all(hub, conn, packet);
-    case PACKET_HUDDLE_START:       return hub_handle_huddle_start(hub, conn, packet);
-    case PACKET_HUDDLE_JOIN:        return hub_handle_huddle_join(hub, conn, packet);
-    case PACKET_HUDDLE_LEAVE:       return hub_handle_huddle_leave(hub, conn, packet);
-    case PACKET_HUDDLE_STATE:       return hub_handle_huddle_state(hub, conn, packet);
-    case PACKET_HUDDLE_KEY:         return hub_handle_huddle_key(hub, conn, packet);
-    case PACKET_ADMIN:              return hub_handle_admin(hub, conn, packet);
-    case PACKET_REPORT_MESSAGE:     return hub_handle_report_message(hub, conn, packet);
-    case PACKET_FED:
-    case PACKET_TOTP_VERIFY:
-        break;
-    case PACKET_BLOB_PUT:
-    case PACKET_BLOB_CHUNK:
-    case PACKET_BLOB_GET:
-        break;
-    case PACKET_WELCOME:
-    case PACKET_USER:
-    case PACKET_CHANNEL:
-    case PACKET_MEMBER:
-    case PACKET_MESSAGE:
-    case PACKET_SYNC_DONE:
-    case PACKET_ERROR:
-    case PACKET_BLOB_PUT_READY:
-    case PACKET_BLOB_PUT_DONE:
-    case PACKET_BLOB_DATA:
-    case PACKET_BLOB_ERROR:
-    case PACKET_EMOTE:
-    case PACKET_REACTION:
-    case PACKET_PROFILE:
-    case PACKET_CALL_RING:
-    case PACKET_CALL_ANSWERED:
-    case PACKET_CALL_ENDED:
-    case PACKET_CALL_STATE:
-    case PACKET_MESSAGE_ACK:
-    case PACKET_IDENTITY_KEY:
-    case PACKET_E2EE_MESSAGE:
-    case PACKET_MEMBER_LEFT:
-    case PACKET_SENDER_KEY:
-    case PACKET_WORKSPACE_INFO:
-    case PACKET_INVITE_LINK:
-    case PACKET_INVITE_LINK_LIST_DONE:
-    case PACKET_PIN_UPDATE:
-    case PACKET_SCHEDULED_ITEM:
-    case PACKET_SCHEDULED_LIST_DONE:
-    case PACKET_USER_GROUP:
-    case PACKET_CHANNEL_DIRECTORY:
-    case PACKET_CHANNEL_LIST_DONE:
-    case PACKET_CHANNEL_REMOVED:
-    case PACKET_DOC_SYNC_DONE:
-    case PACKET_BACKFILL_DONE:
-    case PACKET_HUDDLE_PARTICIPANTS:
-    case PACKET_ADMIN_RESULT:
-    case PACKET_ADMIN_USER:
-    case PACKET_ADMIN_AUDIT:
-    case PACKET_ADMIN_REPORT:
-    case PACKET_ADMIN_STATS:
-    case PACKET_ADMIN_LIST_DONE:
-    case PACKET_MODERATION:
-        break;
-    }
-    return ERR_MALFORMED_PACKET;
+    return route->handle(hub, conn, packet);
 }

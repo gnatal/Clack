@@ -18,7 +18,6 @@ Blob uploads and downloads, custom emoji.
 - `static ErrCode hub_handle_blob_get(Hub *hub, HubConn *conn, const Packet *p) {` — Download
 - `static uint8_t chunk[PROTO_BLOB_CHUNK_BYTES];` — Hub thread only.
 - `hub_end_download(conn);` — The file shrank or vanished underneath us.
-- `ErrCode hub_handle_blob_packet(Hub *hub, HubConn *conn, const Packet *packet) {` — Dispatch
 - `return ERR_MALFORMED_PACKET;` — A data connection carries blob packets only.
 - `ErrCode hub_handle_send_attachment(Hub *hub, HubConn *conn, const Packet *p) {` — SEND_ATTACHMENT (chat connection)
 
@@ -45,7 +44,7 @@ Blob uploads and downloads, custom emoji.
 - `ErrCode hub_load_emotes(Hub *hub);` — --- Emotes and reactions (hub_emoji.c) ---
 - `void hub_boot_emotes(Hub *hub, HubConn *conn);` — Bootstrap phase BOOT_EMOTES.
 - `ErrCode hub_sync_reactions(Hub *hub, HubConn *conn, uint64_t channel_id, uint64_t after_seq,...` — Sends reaction changes in a channel after `after_seq` within `budget` bytes. Returns the last seq sent (or after_seq) and whether more remain.
-- `ErrCode hub_handle_blob_packet(Hub *hub, HubConn *conn, const Packet *packet);` — --- Blobs (hub_blob.c) ---
+- `ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *packet);` — Blobs (hub_blob.c): routed directly by hub_routes.c, only on a data connection.
 - `void hub_pump_download(Hub *hub, HubConn *conn);` — Streams the active download while the transmit buffer has room.
 - `void hub_conn_release_transfers(Hub *hub, HubConn *conn);` — Aborts any upload and closes any download (connection teardown).
 - `int32_t hub_find_emote_by_id(const Hub *hub, uint64_t emote_id);` — --- Emotes, Part 21 additions (hub_emoji.c) ---

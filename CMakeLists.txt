@@ -406,6 +406,7 @@ if(NOT CLACK_CLIENT_ONLY)
         server/storage/server_db.c
         server/hub/hub.c
         server/hub/hub_proto.c
+        server/hub/hub_routes.c
         server/features/media/hub_blob.c
         server/features/media/hub_emoji.c
         server/features/auth/hub_auth.c
@@ -498,7 +499,7 @@ clack_strict(clack_loadgen)
 if(CLACK_SERVER_ONLY)
     # Server-only builds still run the server's own tests.
     enable_testing()
-    foreach(t test_server_config test_invite_codes test_hub_metrics)
+    foreach(t test_server_config test_invite_codes test_hub_metrics test_hub_routes)
         add_executable(${t} tests/unit/${t}.c)
         target_include_directories(${t} PRIVATE tests)
         target_link_libraries(${t} PRIVATE clack_hub clack_net clack_crypto)
@@ -701,6 +702,7 @@ clack_test(test_device_sync    tests/unit/test_device_sync.c    clack_crypto Pkg
 # Hub tests need clack_hub, which client-only builds leave out.
 if(NOT CLACK_CLIENT_ONLY)
     clack_test(test_rate_limit tests/unit/test_rate_limit.c clack_hub)
+    clack_test(test_hub_routes tests/unit/test_hub_routes.c clack_hub clack_net clack_crypto)
     clack_test(test_invite_codes tests/unit/test_invite_codes.c clack_hub clack_net clack_crypto)
     clack_test(test_resumable_blob tests/unit/test_resumable_blob.c clack_hub clack_crypto)
 endif()

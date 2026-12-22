@@ -62,7 +62,7 @@ bool hub_conn_has_download_work(const HubConn *conn) {
     return conn->is_data && !conn->should_close && conn->download_fd >= 0;
 }
 
-static ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {
+ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {
     const uint8_t *sha = p->data.blob_put.sha256;
     uint64_t size = p->data.blob_put.size;
     if (conn->upload != NULL) {
@@ -135,7 +135,7 @@ static ErrCode hub_finish_upload(Hub *hub, HubConn *conn, const uint8_t sha[ATTA
     return ERR_OK;
 }
 
-static ErrCode hub_handle_blob_chunk(Hub *hub, HubConn *conn, const Packet *p) {
+ErrCode hub_handle_blob_chunk(Hub *hub, HubConn *conn, const Packet *p) {
     const uint8_t *sha = p->data.blob_chunk.sha256;
     if (conn->upload == NULL) {
         return ERR_OK;
@@ -154,7 +154,7 @@ static ErrCode hub_handle_blob_chunk(Hub *hub, HubConn *conn, const Packet *p) {
     return ERR_OK;
 }
 
-static ErrCode hub_handle_blob_get(Hub *hub, HubConn *conn, const Packet *p) {
+ErrCode hub_handle_blob_get(Hub *hub, HubConn *conn, const Packet *p) {
     const uint8_t *sha = p->data.blob_get.sha256;
     if (conn->download_fd >= 0) {
         hub_send_blob_error(conn, sha, PROTO_ERR_BUSY);
@@ -209,16 +209,6 @@ void hub_pump_download(Hub *hub, HubConn *conn) {
         if (conn->download_offset >= conn->download_size) {
             hub_end_download(conn);
         }
-    }
-}
-
-ErrCode hub_handle_blob_packet(Hub *hub, HubConn *conn, const Packet *packet) {
-    switch (packet->type) {
-    case PACKET_BLOB_PUT:   return hub_handle_blob_put(hub, conn, packet);
-    case PACKET_BLOB_CHUNK: return hub_handle_blob_chunk(hub, conn, packet);
-    case PACKET_BLOB_GET:   return hub_handle_blob_get(hub, conn, packet);
-    default:
-        return ERR_MALFORMED_PACKET;
     }
 }
 

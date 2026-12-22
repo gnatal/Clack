@@ -355,16 +355,24 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `hub_bit_set(conn->synced_bits, (uint32_t)ch, false);` — Hold live messages back until this sync completes (ordering guarantee).
 - `ErrCode err = seglog_visit_after(hub->seglog, channel_id, p->data.sync.after_id,` — One extra record tells us whether more remain after a full page.
 - `uint64_t reaction_seq = p->data.sync.after_reaction_seq;` — Reaction changes follow once every message is out, so a client never hears about a reaction on a message it does not have yet.
-- `ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {` — Dispatch
+- `ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {` — Dispatch: looks up the packet's route (hub_routes.c), lets the guard `hub_route_admits` decide from the connection's phase, then calls the route's handler. A refused packet returns ERR_MALFORMED_PACKET, which closes the connection.
 - `return ERR_OK;` — Already leaving; ignore anything else it sent.
-- `if (packet->type == PACKET_FED || conn->is_fed) {` — Part 16: a federation link carries FED envelopes only, and only a connection that never signed in may become one (hub_fed.c checks).
-- `return (packet->type == PACKET_TOTP_VERIFY) ? hub_handle_totp_verify(hub, conn, packet)` — Password accepted, 2FA code outstanding: nothing else is allowed.
-- `if (is_auth != (conn->user_index < 0) || conn->is_auth_pending) {` — Exactly one AUTH, and it must come first. Nothing may follow it while its password is being checked (the connection is not polled for input then, so this only catches a pipelined packet in the same read).
-- `return hub_handle_blob_packet(hub, conn, packet);` — Blob packets only.
-- `case PACKET_FED:` — Handled above.
-- `break;` — Only valid while a sign-in waits for its 2FA code (above).
-- `break;` — Blob bytes are only accepted on a data connection.
-- `break;` — Unreachable: the decoder rejects server->client types.
+
+## `hub_proto_handlers.h`
+- **File overview:** Message, channel and sync handlers still defined in hub_proto.c, made visible so the route table can point at them. They move to their feature folders when hub_proto.c is split.
+
+## `hub_routes.c`
+- **File overview:** The packet route table (one const `HubRoute` per `PacketType` value, indexed by the type byte) and the guard that decides whether a connection may send a packet. Replaces the hand-written checks and the big switch that used to sit in `hub_handle_packet`.
+- `static ErrCode route_sign_out(Hub *hub, HubConn *conn, const Packet *packet) {` — Adapters for the four handlers that take no packet, so every route has the same `HubPacketHandler` signature.
+- `static const HubRoute HUB_ROUTES[HUB_ROUTE_SLOTS] = {` — Every `PacketType` has an explicit entry; server->client types are `HUB_ROUTE_OUTBOUND` with no handler (the decoder already rejects them from clients, so those entries only document intent). A zero (`HUB_ROUTE_UNSET`) slot means "not a packet type"; test_hub_routes fails if a known type is left unset.
+- `const HubRoute *hub_route_find(PacketType type) {` — Out-of-range values get a reject route, never an out-of-bounds read.
+- `HubConnPhase hub_conn_phase(const HubConn *conn) {` — Precedence matters and mirrors the old checks: a federation link carries FED envelopes only; while a 2FA code is outstanding nothing but TOTP_VERIFY is allowed; nothing may follow AUTH while its password is being checked (the connection is not polled for reads then); before sign-in only AUTH is allowed, so exactly one AUTH comes first; a data connection carries blob packets only. `is_data` is only ever set together with `user_index` (hub_auth.c), so UNAUTHED never hides a data connection.
+- `bool hub_route_admits(HubRouteAccess access, HubConnPhase phase) {` — `HUB_ROUTE_FED` is admitted in every phase: only a connection that never signed in may become a federation link, and hub_fed.c enforces that.
+
+## `hub_routes.h`
+- `#define HUB_ROUTE_SLOTS 256u` — One slot per possible type byte.
+- `typedef enum {` — `HubRouteAccess`: which connection phase may send the packet. `HUB_ROUTE_UNSET` must stay 0 so an omitted table entry is detectably unset.
+- `typedef struct {` — `HubRoute`: Command-pattern entry. Rate-limit buckets and RBAC permissions stay inside handlers for now; moving them into the route is part of the hot-path audit.
 
 ## `hub_worker.c`
 - `bigbuf_free(job->bytes);` — The source is not needed any more.

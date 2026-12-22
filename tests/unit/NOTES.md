@@ -784,6 +784,10 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `nav_history_push(&h, 10, 0);` — Duplicate ignored.
 - `nav_history_push(&h, 30, 0);` — Branching truncates forward stack.
 
+## `test_hub_routes.c`
+- `static bool packet_type_is_known(PacketType type) {` — Lists every `PacketType` with no `default`, so -Wswitch breaks this test's build when a new type is added: the author must then give it a route (or mark it OUTBOUND) in hub_routes.c.
+- `static void test_guard_matrix(void) {` — The full access x phase table; it pins down the behavior the old hand-written checks in `hub_handle_packet` had.
+
 ## `test_rate_limit.c`
 - `CHECK(!rate_bucket_take(&bucket, &limit, 1000));` — Burst spent.
 - `RateLimit limit = {.burst = 2, .per_second = 4};` — One token per 250 ms.
