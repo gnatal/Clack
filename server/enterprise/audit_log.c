@@ -4,6 +4,7 @@
 
 #include "core/log.h"
 #include "crypto/crypto.h"
+#include "enterprise/db_audit.h"
 
 _Static_assert(SDB_AUDIT_HASH_BYTES == CRYPTO_SHA256_BYTES, "audit hash is SHA-256");
 

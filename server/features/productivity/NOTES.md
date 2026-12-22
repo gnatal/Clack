@@ -2,6 +2,20 @@
 
 Pins, scheduled messages, bookmarks and sidebar sync.
 
+## `db_productivity.c`
+- **File overview:** Pins, read cursors, scheduled messages and bookmarks. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_PRODUCTIVITY`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
+- `[SDB_STMT_COUNT_USER_SCHEDULED] = "SELECT COUNT(*) FROM scheduled_messages WHERE user_id = ?1;",` — --- Part 14B (protocol v13): scheduled messages & user bookmarks ---
+- `ErrCode sdb_count_user_scheduled(ServerDb *db, uint64_t user_id, uint32_t *out_count) {` — Part 14B: scheduled E2EE messages & encrypted personal bookmarks
+
+## `db_productivity.h`
+- `ErrCode sdb_add_pin(ServerDb *db, const SdbPin *pin, bool *out_added);` — out_added is false when the message was already pinned.
+- `ErrCode sdb_remove_pin(ServerDb *db, uint64_t channel_id, uint64_t message_id, bool *out_remo...` — out_removed is false when the message was not pinned.
+- `ErrCode sdb_list_pins(ServerDb *db, uint64_t channel_id, uint64_t after_message_id, SdbPin *out,` — Up to `cap` pins of a channel with message_id > after_message_id, ascending.
+- `ErrCode sdb_list_read_cursors(ServerDb *db, uint64_t channel_id, uint64_t viewer_id, uint64_t...` — Cursors of a channel visible to `viewer_id` (their own, plus shared ones) with user_id > after_user_id, ascending by user id.
+- `ErrCode sdb_delete_member_cursor(ServerDb *db, uint64_t channel_id, uint64_t user_id);` — A member left or was removed: their cursor goes with them.
+- `ErrCode sdb_next_scheduled_due_ms(ServerDb *db, int64_t *out_due_ms);` — Returns 0 in *out_due_ms when there are no pending scheduled messages.
+- `ErrCode sdb_next_due_scheduled(ServerDb *db, int64_t now_ms, SdbScheduledMeta *out_meta, uint...` — Fetches the earliest scheduled message with deliver_at_ms <= now_ms.
+
 ## `hub_productivity.c`
 - **File overview:** Pins, typing indicators and read cursors (Part 14A, protocol v13).
 - **File overview:** Security invariants: Every packet is checked against the sender's channel membership. Pins are capped per channel (HUB_MAX_PINS_PER_CHANNEL) and may only point at messages the segment log holds in that channel. TYPING is ephemeral: it is relayed to online members only, never written to the segment log or SQLite, and at most one per connection per HUB_TYPING_INTERVAL_MS is relayed; the rest are dropped silently. Read cursors never point past the highest message id issued.

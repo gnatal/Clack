@@ -7,6 +7,8 @@
 #include "features/media/media_api.h"
 #include "enterprise/fed_api.h"
 #include "enterprise/admin_api.h"
+#include "features/media/db_emoji.h"
+#include "storage/db_blobs.h"
 
 #define HUB_SYNC_REACTION_ROWS 1024u
 

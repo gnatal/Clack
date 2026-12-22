@@ -21,6 +21,34 @@ Presence, user groups and profiles.
 - `HubUserGroup *user_groups;` — Sorted by id, HUB_MAX_USER_GROUPS capacity.
 - `int64_t next_status_expiry_ms;` — Wall clock; 0 = no status expires.
 
+## `db_users.c`
+- **File overview:** User rows, profiles, avatars, E2EE keys, deactivation and user groups. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_USERS`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
+- `[SDB_STMT_SET_PROFILE_EXTRAS] = "UPDATE users SET profile_extras = ?2, profile_rev = ?3 WHERE...` — Part 15 (protocol v14).
+- `[SDB_STMT_INSERT_REMOTE_USER] =` — A remote (federated) person: no password, so no way to sign in as them.
+- `ErrCode sdb_load_users(ServerDb *db, SdbUserVisitor visit, void *userdata) {` — Loads (startup only)
+- `sdb_read_user_profile(stmt, &user);` — Columns 3..11.
+- `ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SDB_TOKEN_HASH_...` — Writes
+- `static void sdb_read_avatar(sqlite3_stmt *stmt, AvatarPair *out) {` — Users: profile columns of LOAD_USERS
+- `static void sdb_read_avatar(sqlite3_stmt *stmt, AvatarPair *out) {` — Columns: 8 small sha, 9 small size, 10 large sha, 11 large size. Anything malformed (a tampered database) reads as "no avatar".
+- `user->has_e2ee_key = false;` — Part 9: columns 12..14 carry the signed E2EE public bundle (if published).
+- `const void *extras = sqlite3_column_blob(stmt, 15);` — Part 15: the extras blob is checked by the hub like wire input.
+- `user->guest_kind = (uint8_t)(sqlite3_column_int(stmt, 17) & 0xFF);` — Part 16; validated by the hub.
+- `static int sdb_bind_avatar_ref(sqlite3_stmt *stmt, int index, const AvatarRef *ref) {` — Binds one rendition (sha, size) at `index`, `index + 1`, or two NULLs.
+- `ErrCode sdb_write_user(ServerDb *db, SdbStmt which, uint64_t user_id) {` — One-parameter write keyed by user id.
+- `ErrCode sdb_set_profile_extras(ServerDb *db, uint64_t user_id, ByteSlice extras, uint64_t rev...` — Profiles and deletion
+- `ErrCode sdb_load_user_groups(ServerDb *db, SdbUserGroupVisitor visit, void *userdata) {` — User groups
+- `rc = sqlite3_bind_blob(stmt, 4, (member_ids.len > 0) ? member_ids.ptr : (const void *)"",` — An empty member list is stored as a zero-length blob, never NULL.
+- `ErrCode sdb_set_user_guest(ServerDb *db, uint64_t user_id, uint8_t guest_kind) {` — Guests
+
+## `db_users.h`
+- `ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SDB_TOKEN_HASH_...` — password_hash: an Argon2id string, or NULL (only for tests of old accounts).
+- `ErrCode sdb_find_user_id(ServerDb *db, StrSlice name, bool *out_found, uint64_t *out_user_id);` — out_found false when no account has this name.
+- `ErrCode sdb_set_user_e2ee_key(ServerDb *db, uint64_t user_id, const E2eePublicBundle *bundle);` — --- E2EE Key Directory (Part 9) ---
+- `ErrCode sdb_set_profile_extras(ServerDb *db, uint64_t user_id, ByteSlice extras, uint64_t rev...` — Empty `extras` clears the column (the default extras).
+- `ErrCode sdb_deactivate_user(ServerDb *db, uint64_t user_id, const uint8_t new_token_hash[SDB_...` — Deletes the account: password, profile, keys, sessions, memberships, cursors, scheduled messages, bookmarks, Sender Keys, 2FA and backup, in one transaction. The row (id and name) stays: names are never reused.
+- `ErrCode sdb_insert_user_group(ServerDb *db, StrSlice name, uint64_t creator_id, int64_t now_ms,` — ERR_ALREADY_EXISTS when the name is taken.
+- `ErrCode sdb_insert_remote_user(ServerDb *db, StrSlice name, uint64_t global_id,` — Part 16: a federated person's local row ("name@label"); token_hash is random and no password is ever set.
+
 ## `hub_account.c`
 - **File overview:** Part 15 (protocol v14): presence, user groups, device-link relaying and status expiry. Account security (passwords, deletion, 2FA, key backups) lives in hub_security.c.
 - **File overview:** Presence is per connection and aggregated per user: DND wins (a person who asked not to be disturbed on one device is not available on another), then ONLINE, then AWAY (every device idle). OFFLINE means no chat connection.

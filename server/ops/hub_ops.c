@@ -9,6 +9,7 @@
 #include "platform/plat_fs.h"
 #include "platform/plat_mem.h"
 #include "platform/plat_net.h"
+#include "storage/db_blobs.h"
 
 _Static_assert(HUB_METRICS_MAX_FED_PEERS >= HUB_MAX_FED_PEERS, "fed peer gauge capacity");
 _Static_assert(HUB_METRICS_PEER_LABEL_MAX > PROTO_MAX_PEER_LABEL_BYTES, "fed peer label capacity");

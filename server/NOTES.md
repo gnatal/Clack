@@ -9,6 +9,7 @@ Each folder has its own `NOTES.md` with the notes for its files.
 | [features/auth/](features/auth/NOTES.md) | Sign-in, password and TOTP security, invites and guest visibility |
 | [features/account/](features/account/NOTES.md) | Presence, user groups and profiles |
 | [features/channels/](features/channels/NOTES.md) | Channels, membership, DMs and sender keys |
+| [features/messaging/](features/messaging/NOTES.md) | Message history: sending, editing, deleting, syncing and backfill |
 | [features/calls/](features/calls/NOTES.md) | Call and huddle signaling and the UDP relay |
 | [features/media/](features/media/NOTES.md) | Blob uploads and downloads, custom emoji |
 | [features/docs/](features/docs/NOTES.md) | Shared documents |

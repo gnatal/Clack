@@ -17,6 +17,10 @@
 #include "enterprise/fed_api.h"
 #include "enterprise/admin_api.h"
 #include "enterprise/moderation_api.h"
+#include "features/account/db_users.h"
+#include "features/channels/db_channels.h"
+#include "features/messaging/db_messages.h"
+#include "storage/db_blobs.h"
 
 int64_t hub_wall_clock_ms(void) {
     struct timespec ts = {0};

@@ -9,6 +9,8 @@
 #include "enterprise/admin_api.h"
 #include "platform/plat_fs.h"
 #include "enterprise/rbac.h"
+#include "enterprise/db_admin.h"
+#include "features/account/db_users.h"
 
 static ErrCode hub_export_dir(const Hub *hub, char *out, size_t cap) {
     const char *dir = hub->config.export_dir;

@@ -6,6 +6,9 @@
 #include "features/channels/channels_api.h"
 #include "features/productivity/productivity_api.h"
 #include "enterprise/moderation_api.h"
+#include "features/messaging/db_messages.h"
+#include "features/productivity/db_productivity.h"
+#include "storage/db_blobs.h"
 
 static const RateLimit HUB_READ_CURSOR_RATE = {
     .burst = HUB_READ_CURSOR_BURST,

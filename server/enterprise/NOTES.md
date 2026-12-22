@@ -53,6 +53,42 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `ErrCode audit_verify(ServerDb *db, AuditVerifyReport *out_report);` — Walks the whole chain. ERR_INTEGRITY (with first_bad_id) when any entry or the anchor does not match.
 - `ErrCode audit_write_jsonl(ServerDb *db, FILE *out, uint64_t after_id, uint64_t *out_count);` — One JSON object per line, oldest first, after after_id.
 
+## `db_admin.c`
+- **File overview:** Roles, bans, quotas, SSO subjects, channel policies and managers, retention rules and barriers. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_ADMIN`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
+- `ErrCode sdb_load_user_admin(ServerDb *db, SdbUserAdminVisitor visit, void *userdata) {` — Users
+- `ErrCode sdb_load_channel_policies(ServerDb *db, SdbIdPairVisitor visit, void *userdata) {` — Channels and emotes
+- `ErrCode sdb_load_retention(ServerDb *db, SdbIdPairVisitor visit, void *userdata) {` — Retention and blob garbage collection
+- `ErrCode sdb_load_barriers(ServerDb *db, SdbIdPairVisitor visit, void *userdata) {` — Information barriers and moderation
+
+## `db_admin.h`
+- `ErrCode sdb_get_user_role(ServerDb *db, uint64_t user_id, bool *out_found, uint8_t *out_role,...` — The stored role, read fresh for every admin request; *out_is_disabled when the account is banned or deleted.
+- `ErrCode sdb_set_user_banned(ServerDb *db, uint64_t user_id, int64_t banned_at_ms);` — banned_at_ms 0 lifts the ban.
+- `ErrCode sdb_load_channel_policies(ServerDb *db, SdbIdPairVisitor visit, void *userdata);` — (channel_id, posting_policy) for every channel whose policy is not 0.
+- `ErrCode sdb_load_channel_managers(ServerDb *db, SdbIdPairVisitor visit, void *userdata);` — (channel_id, user_id), ascending.
+- `ErrCode sdb_load_retention(ServerDb *db, SdbIdPairVisitor visit, void *userdata);` — (channel_id, days); channel 0 = the workspace default.
+- `ErrCode sdb_set_retention(ServerDb *db, uint64_t channel_id, uint32_t days, bool clear);` — Stores the rule; clear removes it.
+- `ErrCode sdb_load_barriers(ServerDb *db, SdbIdPairVisitor visit, void *userdata);` — (group_a, group_b) with group_a < group_b.
+
+## `db_audit.c`
+- **File overview:** Audit log rows. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_AUDIT`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
+- `(void)sdb_copy_hash(stmt, 7, row.prev_hash);` — A malformed hash still reaches the visitor: verification fails on it.
+
+## `db_audit.h`
+- `typedef bool (*SdbAuditVisitor)(const SdbAuditRow *row, void *userdata);` — Return false to stop early.
+- `ErrCode sdb_audit_last(ServerDb *db, bool *out_found, uint64_t *out_id, uint8_t out_hash[SDB_...` — The newest row's id and hash (*out_found false on an empty log).
+- `ErrCode sdb_audit_insert(ServerDb *db, const SdbAuditRow *row);` — Inserts with the explicit id row->id (the chain covers it).
+- `ErrCode sdb_audit_visit_after(ServerDb *db, uint64_t after_id, uint32_t limit, SdbAuditVisito...` — Ascending ids after after_id.
+- `ErrCode sdb_audit_visit_before(ServerDb *db, uint64_t before_id, uint32_t limit, SdbAuditVisi...` — Descending ids before before_id (0 = from the newest).
+
+## `db_reports.c`
+- **File overview:** Message reports. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_REPORTS`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
+- `static int sdb_bind_report(sqlite3_stmt *stmt, const SdbReport *r, int64_t now_ms) {` — Reports
+- `static void sdb_read_report(sqlite3_stmt *stmt, int first, SdbReport *out) {` — Columns 0..7 of REPORT_BRIEF, or 1..8 of REPORTS_AFTER (offset 1).
+
+## `db_reports.h`
+- `ErrCode sdb_insert_report(ServerDb *db, const SdbReport *report, int64_t now_ms, uint64_t *ou...` — ERR_ALREADY_EXISTS when this reporter already reported this message.
+- `ErrCode sdb_report_brief(ServerDb *db, uint64_t report_id, bool *out_found, SdbReport *out);` — Numeric fields only.
+
 ## `fed_api.h`
 - `void hub_fed_init(Hub *hub);` — --- Federation (hub_fed.c, Part 16) ---
 - `ErrCode hub_fed_prepare(Hub *hub);` — Validates the peers; creates/marks the shared channels.

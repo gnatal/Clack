@@ -39,6 +39,48 @@ Sign-in, password and TOTP security, invites and guest visibility.
 - `int32_t user_index;` — -1 until AUTH succeeds. Identity comes ONLY from here.
 - `TokenBucket register_bucket;` — Hub-wide: new accounts per second.
 
+## `db_invites.c`
+- **File overview:** Invite links and guest invites. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_INVITES`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
+- `[SDB_STMT_INSERT_INVITE] =` — --- Part 13 (protocol v12): invites ---
+- `[SDB_STMT_REDEEM_INVITE] =` — One statement: SQLite applies it atomically, so two registrations can never both take the last use of an invite.
+- `static bool sdb_read_invite(sqlite3_stmt *stmt, SdbInvite *out) {` — Columns: id, code_hash, creator_id, created_at_ms, expires_at_ms, max_uses, uses_count, revoked. Rows are validated like any stored input.
+- `if (sdb_read_invite(stmt, &inv) &&` — The index found it; the constant-time compare is what decides.
+- `return err;` — Expired, revoked or used up meanwhile.
+
+## `db_invites.h`
+- `typedef bool (*SdbInviteVisitor)(const SdbInvite *invite, void *userdata);` — Return false to stop early. Rows arrive in ascending id order.
+- `bool sdb_invite_is_usable(const SdbInvite *invite, int64_t now_ms);` — Usable = not revoked, not expired at now_ms, and not used up.
+- `ErrCode sdb_find_invite(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], bool *o...` — out_found false when no invite has this hash. The stored hash is compared in constant time before a row counts as found.
+- `ErrCode sdb_redeem_invite(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], uint6...` — Spends one use if (and only if) the invite is usable at now_ms, in a single atomic statement; records who redeemed it. *out_redeemed false otherwise.
+- `ErrCode sdb_revoke_invite(ServerDb *db, uint64_t invite_id, uint64_t creator_id, bool *out_fo...` — creator_id 0: any invite (operator). Otherwise only that creator's.
+- `ErrCode sdb_visit_invites(ServerDb *db, uint64_t creator_id, uint64_t after_id, uint32_t limit,` — creator_id 0: every invite. At most `limit` rows with id > after_id.
+- `ErrCode sdb_set_invite_guest(ServerDb *db, uint64_t invite_id, uint8_t guest_kind, ByteSlice...` — channel_ids: big-endian u64s (at most SDB_MAX_GUEST_CHANNELS).
+- `ErrCode sdb_invite_guest(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], uint8_...` — The guest grant of the invite with this hash (kind 0 and no ids for a member invite). Ids are NOT validated here.
+
+## `db_sessions.c`
+- **File overview:** Passwords, sessions, reset codes, TOTP, recovery codes and key backups. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_SESSIONS`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
+- `[SDB_STMT_PRUNE_USER_SESSIONS] =` — Keeps a user's newest ?2 sessions (oldest devices are signed out).
+- `ErrCode sdb_password_hash(ServerDb *db, uint64_t user_id, char out_hash[SDB_PASSWORD_HASH_CHA...` — Passwords and profiles
+- `if (hash.len > 0 && hash.len < SDB_PASSWORD_HASH_CHARS) {` — A stored hash that does not fit is treated as no match, never cut.
+- `ErrCode sdb_insert_session(ServerDb *db, uint64_t user_id, const uint8_t secret_hash[SDB_SECR...` — Sessions
+- `return ERR_OK;` — A forged id beyond SQLite's range: simply unknown.
+- `static ErrCode sdb_find_reset_code(ServerDb *db, uint64_t user_id, uint8_t out_hash[SDB_SECRE...` — The stored hash and expiry; *out_found false when the user has no code.
+- `sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_DELETE_RESET);` — Single use: spent before the new password is even hashed.
+- `ErrCode sdb_get_totp(ServerDb *db, uint64_t user_id, bool *out_found, SdbTotp *out_totp) {` — TOTP
+- `ErrCode sdb_get_key_backup(ServerDb *db, uint64_t user_id, bool *out_found, int64_t *out_upda...` — Key backups
+
+## `db_sessions.h`
+- `ErrCode sdb_password_hash(ServerDb *db, uint64_t user_id, char out_hash[SDB_PASSWORD_HASH_CHA...` — out_has false for an account without a password (pre-v5).
+- `ErrCode sdb_prune_sessions(ServerDb *db, uint64_t user_id, int64_t now_ms, uint32_t keep);` — Deletes expired sessions, then all but the user's newest `keep` (if user_id != 0).
+- `ErrCode sdb_refresh_session(ServerDb *db, uint64_t session_id, const uint8_t secret_hash[SDB_...` — Token refresh: the session gets a new secret and expiry (the old token dies).
+- `ErrCode sdb_delete_user_sessions(ServerDb *db, uint64_t user_id);` — Revokes every session of the user (after a password reset).
+- `ErrCode sdb_set_reset_code(ServerDb *db, uint64_t user_id, const uint8_t code_hash[SDB_SECRET...` — Password reset codes: one per user; setting replaces the previous one.
+- `ErrCode sdb_take_reset_code(ServerDb *db, uint64_t user_id, const uint8_t code_hash[SDB_SECRE...` — Spends the user's code if `code_hash` matches it and it has not expired: out_matches true and the row is deleted. An expired row is deleted without matching. A wrong code leaves the row (the hub's lockout bounds the guesses).
+- `ErrCode sdb_set_totp_pending(ServerDb *db, uint64_t user_id, const uint8_t secret[SDB_TOTP_SE...` — Stores a new pending (not yet enabled) secret; never replaces an enabled one.
+- `ErrCode sdb_delete_totp(ServerDb *db, uint64_t user_id);` — Removes the secret and every recovery code.
+- `ErrCode sdb_set_recovery_codes(ServerDb *db, uint64_t user_id, const uint8_t (*hashes)[SDB_SE...` — Replaces every recovery code of the user with these hashes.
+- `ErrCode sdb_take_recovery_code(ServerDb *db, uint64_t user_id, const uint8_t hash[SDB_SECRET_...` — Spends a recovery code: *out_matched true when it existed (now deleted).
+
 ## `hub_auth.c`
 - **File overview:** Accounts (Part 5): the hub's keys, AUTH in its three forms, sessions and sign-out. See documentation/auth_and_profiles.md.
 - **File overview:** TOKEN checked right here: the mac (auth_token_verify), then the session row (revocation, expiry, secret). LOGIN the stored Argon2id hash and the password go to the worker; the connection is parked (is_auth_pending) until it answers. REGISTER the worker hashes the password, then the account is created (or, with a valid pre-v5 token, its first password is set). RESET the operator's one-time code is checked (and spent) here, the worker hashes the new password, then every older session of the account is revoked (v6). SSO (v19) an OpenID Connect ID token, verified in hub_sso.c.

@@ -1,140 +1,124 @@
+#include "features/messaging/db_messages.h"
+
+#include <sqlite3.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/log.h"
 #include "storage/server_db_internal.h"
 
-static ErrCode sdb_delete_member_rows(ServerDb *db, uint64_t channel_id, uint64_t user_id) {
-    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_DELETE_MEMBER);
-    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)channel_id);
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)user_id);
-    }
-    ErrCode err = sdb_step_write(db, stmt, rc, NULL);
-    if (err != ERR_OK) {
-        return err;
-    }
-    stmt = sdb_stmt(db, SDB_STMT_DELETE_MEMBER_SENDER_KEYS);
-    rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)channel_id);
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)user_id);
-    }
-    return sdb_step_write(db, stmt, rc, NULL);
-}
+static const SdbStmtSql SDB_MESSAGES_SQL[] = {
+    {SDB_STMT_MESSAGES_AFTER,
+     "SELECT id, author_id, body, sent_at_ms, att_sha, att_size, att_kind, att_width,"
+     " att_height, att_duration_ms, att_name FROM messages "
+     "WHERE channel_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3;"},
+    {SDB_STMT_MAX_MESSAGE_ID,
+     "SELECT COALESCE(MAX(id), 0) FROM messages;"},
+    {SDB_STMT_INSERT_MSG_META,
+     "INSERT OR REPLACE INTO message_meta"
+     " (message_id, channel_id, author_id, msg_kind, parent_id, target_message_id,"
+     "  broadcast_to_channel, reply_count, last_reply_at_ms, edited_at_ms, deleted)"
+     " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0, 0, 0);"},
+    {SDB_STMT_GET_MSG_META,
+     "SELECT message_id, channel_id, author_id, msg_kind, parent_id, target_message_id,"
+     " broadcast_to_channel, reply_count, last_reply_at_ms, edited_at_ms, deleted"
+     " FROM message_meta WHERE message_id = ?1;"},
+    {SDB_STMT_BUMP_THREAD_REPLY,
+     "UPDATE message_meta SET reply_count = reply_count + 1,"
+     " last_reply_at_ms = CASE WHEN ?2 > last_reply_at_ms THEN ?2 ELSE last_reply_at_ms END"
+     " WHERE message_id = ?1;"},
+    {SDB_STMT_MARK_MSG_EDITED,
+     "UPDATE message_meta SET edited_at_ms = ?2 WHERE message_id = ?1 AND deleted = 0;"},
+    {SDB_STMT_MARK_MSG_DELETED,
+     "UPDATE message_meta SET deleted = 1 WHERE message_id = ?1;"},
+    {SDB_STMT_DEC_THREAD_REPLY,
+     "UPDATE message_meta SET reply_count = CASE WHEN reply_count > 0 THEN reply_count - 1 ELSE 0 END"
+     " WHERE message_id = ?1;"},
+    {SDB_STMT_RECORD_REDACTED,
+     "SELECT 1 FROM message_meta m WHERE m.message_id = ?1 AND ("
+     "  m.deleted = 1 OR"
+     "  (m.msg_kind = 1 AND EXISTS ("
+     "    SELECT 1 FROM message_meta t WHERE t.message_id = m.target_message_id AND t.deleted = 1"
+     "  ))"
+     ") LIMIT 1;"},
+    {SDB_STMT_REDACT_MESSAGE,
+     "INSERT INTO message_meta (message_id, channel_id, author_id, deleted) VALUES (?1, ?2, ?3, 1)"
+     " ON CONFLICT (message_id) DO UPDATE SET deleted = 1;"},
+};
 
-ErrCode sdb_remove_member(ServerDb *db, uint64_t channel_id, uint64_t user_id) {
-    if (db == NULL || channel_id == 0 || user_id == 0 || !sdb_id_fits(channel_id) || !sdb_id_fits(user_id)) {
-        return ERR_INVALID_ARG;
-    }
-    ErrCode err = sdb_exec(db, "BEGIN;");
-    if (err != ERR_OK) {
-        return err;
-    }
-    err = sdb_delete_member_rows(db, channel_id, user_id);
-    if (err != ERR_OK) {
-        sdb_exec(db, "ROLLBACK;");
-        return err;
-    }
-    return sdb_exec(db, "COMMIT;");
-}
+const SdbStmtTable SDB_TABLE_MESSAGES = {SDB_MESSAGES_SQL, sizeof(SDB_MESSAGES_SQL) / sizeof(SDB_MESSAGES_SQL[0])};
 
-static int sdb_bind_sender_key_route(sqlite3_stmt *stmt, uint64_t channel_id, uint64_t sender_id,
-                                     uint64_t recipient_id) {
-    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)channel_id);
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)sender_id);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 3, (sqlite3_int64)recipient_id);
-    }
-    return rc;
-}
-
-ErrCode sdb_put_sender_key(ServerDb *db, uint64_t channel_id, uint64_t sender_id, uint64_t recipient_id,
-                           uint32_t epoch, ByteSlice ciphertext, int64_t now_ms, uint32_t keep_epochs) {
-    bool ids_ok = sdb_id_fits(channel_id) && sdb_id_fits(sender_id) && sdb_id_fits(recipient_id);
-    if (db == NULL || !ids_ok || channel_id == 0 || sender_id == 0 || recipient_id == 0 || epoch == 0 ||
-        ciphertext.ptr == NULL || ciphertext.len == 0 || ciphertext.len > SDB_MAX_SENDER_KEY_BYTES ||
-        keep_epochs == 0) {
-        return ERR_INVALID_ARG;
-    }
-    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_PUT_SENDER_KEY);
-    int rc = sdb_bind_sender_key_route(stmt, channel_id, sender_id, recipient_id);
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 4, (sqlite3_int64)epoch);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_blob(stmt, 5, ciphertext.ptr, (int)ciphertext.len, SQLITE_TRANSIENT);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 6, now_ms);
-    }
-    ErrCode err = sdb_step_write(db, stmt, rc, NULL);
-    if (err != ERR_OK) {
-        return err;
-    }
-    stmt = sdb_stmt(db, SDB_STMT_PRUNE_SENDER_KEYS);
-    rc = sdb_bind_sender_key_route(stmt, channel_id, sender_id, recipient_id);
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 4, (sqlite3_int64)keep_epochs);
-    }
-    return sdb_step_write(db, stmt, rc, NULL);
-}
-
-static bool sdb_read_sender_key(sqlite3_stmt *stmt, SdbSenderKey *out) {
-    memset(out, 0, sizeof(*out));
-    out->row_id = sdb_column_id(stmt, 0);
-    out->channel_id = sdb_column_id(stmt, 1);
-    out->sender_id = sdb_column_id(stmt, 2);
-    sqlite3_int64 epoch = sqlite3_column_int64(stmt, 3);
-    const void *blob = sqlite3_column_blob(stmt, 4);
-    int len = sqlite3_column_bytes(stmt, 4);
-    if (out->row_id == 0 || out->channel_id == 0 || out->sender_id == 0 || epoch <= 0 ||
-        epoch > (sqlite3_int64)UINT32_MAX || blob == NULL || len <= 0 ||
-        (size_t)len > SDB_MAX_SENDER_KEY_BYTES) {
+static bool sdb_read_attachment(sqlite3_stmt *stmt, int first, Attachment *out) {
+    const void *sha = sqlite3_column_blob(stmt, first);
+    if (sha == NULL || sqlite3_column_bytes(stmt, first) != (int)ATTACH_SHA256_BYTES) {
         return false;
     }
-    out->epoch = (uint32_t)epoch;
-    memcpy(out->ciphertext, blob, (size_t)len);
-    out->ciphertext_len = (size_t)len;
+    Attachment att = {0};
+    memcpy(att.sha256, sha, ATTACH_SHA256_BYTES);
+    att.size = sdb_column_u64(stmt, first + 1);
+    uint64_t kind = sdb_column_u64(stmt, first + 2);
+    uint64_t width = sdb_column_u64(stmt, first + 3);
+    uint64_t height = sdb_column_u64(stmt, first + 4);
+    uint64_t duration = sdb_column_u64(stmt, first + 5);
+    if (kind > ATTACH_KIND_VIDEO || width > ATTACH_MAX_DIMENSION || height > ATTACH_MAX_DIMENSION ||
+        duration > ATTACH_MAX_DURATION_MS) {
+        return false;
+    }
+    att.kind = (AttachKind)kind;
+    att.width = (uint16_t)width;
+    att.height = (uint16_t)height;
+    att.duration_ms = (uint32_t)duration;
+    if (!attachment_set_name(&att, sdb_column_text(stmt, first + 6)) || !attachment_is_valid(&att)) {
+        return false;
+    }
+    *out = att;
     return true;
 }
 
-ErrCode sdb_next_sender_key(ServerDb *db, uint64_t recipient_id, uint64_t after_row_id, bool *out_found,
-                            SdbSenderKey *out_key) {
-    if (db == NULL || out_found == NULL || out_key == NULL || !sdb_id_fits(recipient_id) ||
-        !sdb_id_fits(after_row_id)) {
+ErrCode sdb_visit_messages_after(ServerDb *db, uint64_t channel_id, uint64_t after_id,
+                                 uint32_t limit, SdbMessageVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL || !sdb_id_fits(channel_id) || !sdb_id_fits(after_id)) {
         return ERR_INVALID_ARG;
     }
-    *out_found = false;
-    uint64_t cursor = after_row_id;
-    for (;;) {
-        sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_NEXT_SENDER_KEY);
-        int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)recipient_id);
-        if (rc == SQLITE_OK) {
-            rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)cursor);
-        }
-        rc = (rc == SQLITE_OK) ? sqlite3_step(stmt) : rc;
-        if (rc == SQLITE_DONE) {
-            sqlite3_reset(stmt);
-            return ERR_OK;
-        }
-        if (rc != SQLITE_ROW) {
-            sqlite3_reset(stmt);
-            return ERR_DB;
-        }
-        bool is_valid = sdb_read_sender_key(stmt, out_key);
-        uint64_t row_id = sdb_column_id(stmt, 0);
-        sqlite3_reset(stmt);
-        if (is_valid) {
-            *out_found = true;
-            return ERR_OK;
-        }
-        LOG_WARN("skipping malformed sender key row %llu", (unsigned long long)row_id);
-        if (row_id <= cursor) {
-            return ERR_DB;
-        }
-        cursor = row_id;
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_MESSAGES_AFTER);
+    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)channel_id);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)after_id);
     }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 3, (sqlite3_int64)limit);
+    }
+    if (rc != SQLITE_OK) {
+        return ERR_DB;
+    }
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        SdbMessage msg = {
+            .id = sdb_column_id(stmt, 0),
+            .channel_id = channel_id,
+            .author_id = sdb_column_id(stmt, 1),
+            .body = sdb_column_text(stmt, 2),
+            .sent_at_ms = sqlite3_column_int64(stmt, 3),
+        };
+        msg.has_attachment = sdb_read_attachment(stmt, 4, &msg.attachment);
+        if (!visit(&msg, userdata)) {
+            rc = SQLITE_DONE;
+            break;
+        }
+    }
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode sdb_max_message_id(ServerDb *db, uint64_t *out_id) {
+    if (db == NULL || out_id == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_MAX_MESSAGE_ID);
+    int rc = sqlite3_step(stmt);
+    *out_id = (rc == SQLITE_ROW) ? sdb_column_u64(stmt, 0) : 0u;
+    sqlite3_reset(stmt);
+    return (rc == SQLITE_ROW) ? ERR_OK : ERR_DB;
 }
 
 ErrCode sdb_record_message_meta(ServerDb *db, const SdbMessageMeta *meta) {
@@ -261,4 +245,20 @@ ErrCode sdb_record_is_redacted(ServerDb *db, uint64_t message_id, bool *out_reda
     }
     sqlite3_reset(stmt);
     return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
+ErrCode sdb_redact_message(ServerDb *db, uint64_t channel_id, uint64_t message_id, uint64_t author_id) {
+    if (db == NULL || channel_id == 0 || message_id == 0 || !sdb_id_fits(channel_id) || !sdb_id_fits(message_id) ||
+        !sdb_id_fits(author_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_REDACT_MESSAGE);
+    int rc = sdb_bind_id(stmt, 1, message_id);
+    if (rc == SQLITE_OK) {
+        rc = sdb_bind_id(stmt, 2, channel_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sdb_bind_id(stmt, 3, author_id);
+    }
+    return sdb_step_write(db, stmt, rc, NULL);
 }

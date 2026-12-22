@@ -6,6 +6,7 @@
 #include "features/docs/docs_api.h"
 #include "features/channels/channels_api.h"
 #include "enterprise/fed_api.h"
+#include "features/docs/db_docs.h"
 
 #define HUB_DOC_OP_OVERHEAD_BYTES 64u
 

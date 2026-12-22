@@ -8,6 +8,8 @@
 #include "features/channels/channels_api.h"
 #include "features/auth/auth_api.h"
 #include "features/account/account_api.h"
+#include "features/account/db_users.h"
+#include "features/auth/db_sessions.h"
 
 _Static_assert(SDB_TOTP_SECRET_BYTES == PROTO_TOTP_SECRET_BYTES, "TOTP secret size mismatch");
 _Static_assert(TOTP_SECRET_BYTES == PROTO_TOTP_SECRET_BYTES, "TOTP secret size mismatch");

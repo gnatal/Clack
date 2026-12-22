@@ -2,6 +2,19 @@
 
 Blob uploads and downloads, custom emoji.
 
+## `db_emoji.c`
+- **File overview:** Custom emoji and reactions. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_EMOJI`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
+- `ErrCode sdb_load_emotes(ServerDb *db, SdbEmoteVisitor visit, void *userdata) {` — Emotes and reactions (Part 4)
+- `return sdb_step_write(db, stmt, rc, NULL);` — ERR_ALREADY_EXISTS: the name is taken.
+
+## `db_emoji.h`
+- `typedef bool (*SdbReactionVisitor)(const SdbReaction *reaction, void *userdata);` — Return false to stop early. Rows arrive in ascending seq order.
+- `ErrCode sdb_insert_emote(ServerDb *db, StrSlice name, const uint8_t sha256[ATTACH_SHA256_BYTE...` — ERR_ALREADY_EXISTS when the name is taken.
+- `ErrCode sdb_reaction_is_active(ServerDb *db, uint64_t message_id, uint64_t user_id, StrSlice...` — Whether user_id currently reacts to the message with `name`.
+- `ErrCode sdb_reaction_names(ServerDb *db, uint64_t message_id, StrSlice name, uint32_t *out_di...` — Distinct reaction names active on a message, and whether `name` is one.
+- `ErrCode sdb_set_reaction(ServerDb *db, uint64_t message_id, uint64_t user_id, StrSlice name,` — Stores a reaction change (insert or update) with its sequence number.
+- `ErrCode sdb_visit_reactions_after(ServerDb *db, uint64_t channel_id, uint64_t after_seq, uint...` — Reaction changes in a channel with seq > after_seq, oldest first.
+
 ## `hub_blob.c`
 - **File overview:** Attachments on the hub (Part 3): blob uploads and downloads on data connections, and SEND_ATTACHMENT on chat connections.
 - **File overview:** Security model: Content addressing: a blob is stored under its SHA-256, which the hub recomputes while receiving. A blob whose bytes do not match is deleted. Proof of possession: a user may only post a blob they uploaded themselves (blob_owners). Knowing a digest is not enough, so a digest that leaks from one channel cannot be used to pull the file into another. Downloads are allowed only to owners and to members of a channel where the blob was posted. Everyone else gets NO_SUCH_BLOB, the same answer as for a digest that does not exist, so outsiders cannot probe for files. One upload and one download per data connection, at most HUB_MAX_DATA_CONNS_PER_USER data connections per user, sizes capped at ATTACH_MAX_BYTES before anything is written.

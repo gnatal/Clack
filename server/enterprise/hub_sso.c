@@ -11,6 +11,9 @@
 #include "features/account/account_api.h"
 #include "enterprise/admin_api.h"
 #include "platform/plat_fs.h"
+#include "enterprise/db_admin.h"
+#include "features/account/db_users.h"
+#include "features/channels/db_channels.h"
 
 struct HubSso {
     OidcJwks *jwks;

@@ -7,6 +7,8 @@
 #include "features/auth/auth_api.h"
 #include "features/account/account_api.h"
 #include "platform/plat_fs.h"
+#include "features/account/db_users.h"
+#include "storage/db_blobs.h"
 
 Packet hub_profile_packet(const HubUser *user) {
     const HubProfile *p = &user->profile;

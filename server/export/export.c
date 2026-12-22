@@ -10,6 +10,9 @@
 #include "crypto/crypto.h"
 #include "export/export_zip.h"
 #include "net/protocol.h"
+#include "features/account/db_users.h"
+#include "features/channels/db_channels.h"
+#include "features/messaging/db_messages.h"
 
 #define EX_VISIT_BATCH  256u
 #define EX_MS_PER_DAY   86400000ll

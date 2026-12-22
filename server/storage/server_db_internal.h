@@ -135,57 +135,75 @@ typedef enum {
     SDB_STMT_INSERT_REMOTE_USER,
     SDB_STMT_SET_INVITE_GUEST,
     SDB_STMT_INVITE_GUEST,
+    SDB_STMT_LOAD_USER_ADMIN,
+    SDB_STMT_SET_ROLE,
+    SDB_STMT_SET_BANNED,
+    SDB_STMT_CLEAR_BANNED,
+    SDB_STMT_SET_QUOTA,
+    SDB_STMT_SET_SSO_SUBJECT,
+    SDB_STMT_USER_BY_SSO_SUBJECT,
+    SDB_STMT_COUNT_SESSIONS,
+    SDB_STMT_LOAD_CHANNEL_POLICIES,
+    SDB_STMT_SET_POSTING,
+    SDB_STMT_LOAD_MANAGERS,
+    SDB_STMT_ADD_MANAGER,
+    SDB_STMT_REMOVE_MANAGER,
+    SDB_STMT_DELETE_EMOTE,
+    SDB_STMT_RENAME_EMOTE,
+    SDB_STMT_AUDIT_LAST,
+    SDB_STMT_AUDIT_INSERT,
+    SDB_STMT_AUDIT_AFTER,
+    SDB_STMT_AUDIT_BEFORE,
+    SDB_STMT_INSERT_REPORT,
+    SDB_STMT_REPORT_BRIEF,
+    SDB_STMT_REPORTS_AFTER,
+    SDB_STMT_RESOLVE_REPORT,
+    SDB_STMT_COUNT_OPEN_REPORTS,
+    SDB_STMT_LOAD_RETENTION,
+    SDB_STMT_SET_RETENTION,
+    SDB_STMT_DELETE_RETENTION,
+    SDB_STMT_CHANNEL_BLOB_SHAS,
+    SDB_STMT_DELETE_CHANNEL_BLOB,
+    SDB_STMT_ORPHAN_BLOBS,
+    SDB_STMT_BLOB_OWNERS,
+    SDB_STMT_LOAD_BARRIERS,
+    SDB_STMT_SET_BARRIER,
+    SDB_STMT_CLEAR_BARRIER,
+    SDB_STMT_REDACT_MESSAGE,
+    SDB_STMT_GET_USER_ROLE,
     SDB_STMT_COUNT,
 } SdbStmt;
-
-typedef enum {
-    SDB16_LOAD_USER_ADMIN,
-    SDB16_SET_ROLE,
-    SDB16_SET_BANNED,
-    SDB16_CLEAR_BANNED,
-    SDB16_SET_QUOTA,
-    SDB16_SET_SSO_SUBJECT,
-    SDB16_USER_BY_SSO_SUBJECT,
-    SDB16_COUNT_SESSIONS,
-    SDB16_LOAD_CHANNEL_POLICIES,
-    SDB16_SET_POSTING,
-    SDB16_LOAD_MANAGERS,
-    SDB16_ADD_MANAGER,
-    SDB16_REMOVE_MANAGER,
-    SDB16_DELETE_EMOTE,
-    SDB16_RENAME_EMOTE,
-    SDB16_AUDIT_LAST,
-    SDB16_AUDIT_INSERT,
-    SDB16_AUDIT_AFTER,
-    SDB16_AUDIT_BEFORE,
-    SDB16_INSERT_REPORT,
-    SDB16_REPORT_BRIEF,
-    SDB16_REPORTS_AFTER,
-    SDB16_RESOLVE_REPORT,
-    SDB16_COUNT_OPEN_REPORTS,
-    SDB16_LOAD_RETENTION,
-    SDB16_SET_RETENTION,
-    SDB16_DELETE_RETENTION,
-    SDB16_CHANNEL_BLOB_SHAS,
-    SDB16_DELETE_CHANNEL_BLOB,
-    SDB16_ORPHAN_BLOBS,
-    SDB16_BLOB_OWNERS,
-    SDB16_LOAD_BARRIERS,
-    SDB16_SET_BARRIER,
-    SDB16_CLEAR_BARRIER,
-    SDB16_REDACT_MESSAGE,
-    SDB16_GET_USER_ROLE,
-    SDB16_COUNT,
-} Sdb16Stmt;
 
 struct ServerDb {
     sqlite3 *handle;
     sqlite3_stmt *stmts[SDB_STMT_COUNT];
-    sqlite3_stmt *stmts16[SDB16_COUNT];
 };
 
-ErrCode sdb_v16_prepare(ServerDb *db);
-void sdb_v16_finalize(ServerDb *db);
+typedef struct {
+    SdbStmt id;
+    const char *sql;
+} SdbStmtSql;
+
+typedef struct {
+    const SdbStmtSql *items;
+    size_t count;
+} SdbStmtTable;
+
+extern const SdbStmtTable SDB_TABLE_CORE;
+extern const SdbStmtTable SDB_TABLE_BLOBS;
+extern const SdbStmtTable SDB_TABLE_USERS;
+extern const SdbStmtTable SDB_TABLE_SESSIONS;
+extern const SdbStmtTable SDB_TABLE_INVITES;
+extern const SdbStmtTable SDB_TABLE_CHANNELS;
+extern const SdbStmtTable SDB_TABLE_MESSAGES;
+extern const SdbStmtTable SDB_TABLE_EMOJI;
+extern const SdbStmtTable SDB_TABLE_PRODUCTIVITY;
+extern const SdbStmtTable SDB_TABLE_DOCS;
+extern const SdbStmtTable SDB_TABLE_ADMIN;
+extern const SdbStmtTable SDB_TABLE_AUDIT;
+extern const SdbStmtTable SDB_TABLE_REPORTS;
+
+ErrCode sdb_migrate(ServerDb *db);
 
 sqlite3_stmt *sdb_stmt(ServerDb *db, SdbStmt which);
 ErrCode sdb_exec(ServerDb *db, const char *sql);
@@ -198,5 +216,20 @@ bool sdb_text_fits(StrSlice s);
 void sdb_read_user_profile(sqlite3_stmt *stmt, SdbUser *user);
 int sdb_bind_blob_or_null(sqlite3_stmt *stmt, int index, ByteSlice bytes);
 void sdb_read_channel_v15(sqlite3_stmt *stmt, SdbChannel *channel);
+
+int sdb_bind_id(sqlite3_stmt *stmt, int index, uint64_t id);
+int sdb_bind_sha(sqlite3_stmt *stmt, int index, const uint8_t sha256[ATTACH_SHA256_BYTES]);
+uint8_t sdb_column_u8(sqlite3_stmt *stmt, int column);
+bool sdb_copy_hash(sqlite3_stmt *stmt, int column, uint8_t out[SDB_AUDIT_HASH_BYTES]);
+ErrCode sdb_count_row(sqlite3_stmt *stmt, int bind_rc, uint32_t *out_count);
+ErrCode sdb_finish_rows(ServerDb *db, sqlite3_stmt *stmt, int rc);
+ErrCode sdb_visit_pairs(ServerDb *db, SdbStmt which, SdbIdPairVisitor visit, void *userdata);
+ErrCode sdb_write_ids(ServerDb *db, SdbStmt which, uint64_t a, uint64_t b);
+int sdb_bind_pair(sqlite3_stmt *stmt, uint64_t first, uint64_t second);
+int sdb_bind_text(sqlite3_stmt *stmt, int index, StrSlice text);
+uint32_t sdb_column_u32(sqlite3_stmt *stmt, int column);
+uint64_t sdb_column_u64(sqlite3_stmt *stmt, int column);
+uint64_t sdb_read_u64_be(const uint8_t *p);
+ErrCode sdb_write_user(ServerDb *db, SdbStmt which, uint64_t user_id);
 
 #endif

@@ -10,6 +10,7 @@
 #include "enterprise/fed_api.h"
 #include "enterprise/admin_api.h"
 #include "enterprise/moderation_api.h"
+#include "features/channels/db_channels.h"
 
 Packet hub_channel_packet(const Hub *hub, const HubChannel *channel) {
     (void)hub;

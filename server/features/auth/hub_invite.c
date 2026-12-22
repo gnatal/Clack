@@ -7,6 +7,7 @@
 #include "hub/hub_ctx.h"
 #include "features/auth/auth_api.h"
 #include "enterprise/admin_api.h"
+#include "features/auth/db_invites.h"
 
 _Static_assert(SDB_INVITE_HASH_BYTES == AUTH_SECRET_HASH_BYTES, "invite hash size mismatch");
 _Static_assert(PROTO_INVITE_CODE_CHARS == RESET_CODE_CHARS, "invite code length mismatch");

@@ -7,6 +7,10 @@
 #include "features/auth/auth_api.h"
 #include "features/account/account_api.h"
 #include "enterprise/admin_api.h"
+#include "features/account/db_users.h"
+#include "features/auth/db_invites.h"
+#include "features/auth/db_sessions.h"
+#include "features/channels/db_channels.h"
 
 _Static_assert(PROTO_TOKEN_BYTES == AUTH_TOKEN_BYTES, "token size mismatch");
 _Static_assert(PROTO_LEGACY_TOKEN_BYTES == CRYPTO_TOKEN_BYTES, "legacy token size mismatch");

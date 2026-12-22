@@ -5,6 +5,7 @@
 #include "hub/hub_ctx.h"
 #include "features/auth/auth_api.h"
 #include "features/account/account_api.h"
+#include "features/account/db_users.h"
 
 static bool hub_conn_counts_for(const HubConn *conn, int32_t index, const HubConn *joining,
                                 const HubConn *leaving) {

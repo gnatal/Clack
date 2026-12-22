@@ -4,6 +4,8 @@
 #include "hub/hub_ctx.h"
 #include "features/channels/channels_api.h"
 #include "enterprise/fed_api.h"
+#include "features/channels/db_channels.h"
+#include "features/productivity/db_productivity.h"
 
 static const RateLimit HUB_SENDER_KEY_RATE = {
     .burst = HUB_SENDER_KEY_BURST,

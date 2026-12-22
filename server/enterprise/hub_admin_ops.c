@@ -11,6 +11,10 @@
 #include "features/media/media_api.h"
 #include "ops/ops_api.h"
 #include "platform/plat_fs.h"
+#include "enterprise/db_admin.h"
+#include "enterprise/db_audit.h"
+#include "enterprise/db_reports.h"
+#include "storage/db_blobs.h"
 
 static const char META_EMOJI_POLICY[] = "emoji_policy";
 static const char META_DEFAULT_QUOTA[] = "default_quota";

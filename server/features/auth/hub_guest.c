@@ -5,6 +5,9 @@
 #include "hub/hub_ctx.h"
 #include "features/auth/auth_api.h"
 #include "features/account/account_api.h"
+#include "features/account/db_users.h"
+#include "features/auth/db_invites.h"
+#include "features/channels/db_channels.h"
 
 static const char GLOBAL_ID_DOMAIN[] = "clack-global-user-v1";
 

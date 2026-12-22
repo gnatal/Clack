@@ -8,6 +8,10 @@
 #include "platform/plat_fs.h"
 #include "storage/retention.h"
 #include "test_util.h"
+#include "features/account/db_users.h"
+#include "features/channels/db_channels.h"
+#include "features/media/db_emoji.h"
+#include "storage/db_blobs.h"
 
 #define DAY_MS RETENTION_DAY_MS
 static const int64_t NOW_MS = 1760000000000;

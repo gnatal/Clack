@@ -12,7 +12,7 @@ hub, and how profile pictures are cached. Wire formats are in
 | OS keychain | `src/crypto/keychain_macos.c` (Security framework), `keychain_none.c` (other systems) |
 | Client sign-in flow | `src/ui/app/account/app_auth.c` |
 | Credentials on the wire, pinning | `src/net/transport.c`, `src/net/link.c` |
-| Hub accounts and sessions | `server/features/auth/hub_auth.c`, `server/storage/server_db_account.c` |
+| Hub accounts and sessions | `server/features/auth/hub_auth.c`, `server/features/auth/db_sessions.c`, `server/features/account/db_users.c` |
 | Hub password and image work | `server/hub/hub_worker.c` (2 threads) |
 | Profiles and avatars | `server/features/account/hub_profile.c`, `src/ui/app/account/app_profile.c`, `src/media/avatar.c` |
 

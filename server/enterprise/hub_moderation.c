@@ -9,6 +9,10 @@
 #include "enterprise/admin_api.h"
 #include "enterprise/moderation_api.h"
 #include "enterprise/rbac.h"
+#include "enterprise/db_admin.h"
+#include "enterprise/db_reports.h"
+#include "features/auth/db_sessions.h"
+#include "features/messaging/db_messages.h"
 
 static const char META_LAST_GC[] = "last_gc";
 

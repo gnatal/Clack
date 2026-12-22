@@ -19,6 +19,11 @@
 #include "enterprise/fed_api.h"
 #include "enterprise/admin_api.h"
 #include "platform/plat_net.h"
+#include "features/account/db_users.h"
+#include "features/auth/db_sessions.h"
+#include "features/channels/db_channels.h"
+#include "features/messaging/db_messages.h"
+#include "storage/db_blobs.h"
 
 #define HUB_POLL_MAX_WAIT_MS 1000
 #define HUB_LISTEN_BACKLOG   512

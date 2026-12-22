@@ -15,6 +15,32 @@ Channels, membership, DMs and sender keys.
 - `ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_index, uint64_t by_us...` — hub_group.c: removes a member (any kind), tells everyone, bumps the epoch.
 - `ErrCode hub_channel_set_archived(Hub *hub, int32_t channel_index, bool is_archived);` — --- Channels, Part 21 additions (hub_channels.c) ---
 
+## `db_channels.c`
+- **File overview:** Channels, DMs, group DMs, membership and sender keys. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_CHANNELS`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
+- `[SDB_STMT_DELETE_MEMBER] = "DELETE FROM channel_members WHERE channel_id = ?1 AND user_id = ?...` — --- Part 10 ---
+- `[SDB_STMT_PUT_SENDER_KEY] =` — A re-sent epoch replaces the old row (and gets a new id, so it is delivered again on the next bootstrap).
+- `[SDB_STMT_PRUNE_SENDER_KEYS] =` — Keeps only the newest ?4 epochs per (channel, sender, recipient).
+- `[SDB_STMT_INSERT_GROUP_DM] =` — --- Part 16 (protocol v15) ---
+- `sdb_read_channel_v15(stmt, &channel);` — Columns 5..12.
+- `ErrCode sdb_insert_dm_channel(ServerDb *db, uint64_t lo, uint64_t hi, uint64_t creator_id, in...` — One transaction: a DM never exists without both of its members.
+- `static bool sdb_read_sender_key(sqlite3_stmt *stmt, SdbSenderKey *out) {` — Copies one SELECT row; false when a column is out of range (corrupt file).
+- `for (;;) {` — Skips (rather than stops at) a malformed row, so one corrupt row cannot hide every later key.
+- `static ErrCode sdb_write_channel(ServerDb *db, SdbStmt which, uint64_t channel_id) {` — One-parameter write keyed by channel id.
+- `void sdb_read_channel_v15(sqlite3_stmt *stmt, SdbChannel *channel) {` — Loading
+- `static ErrCode sdb_insert_group_dm_row(ServerDb *db, StrSlice key_name, uint64_t creator_id,...` — Channel lifecycle
+- `static ErrCode sdb_mark_channel_deleted(ServerDb *db, uint64_t channel_id, int64_t now_ms) {` — A deleted channel's name becomes "#deleted-<id>": unique, and impossible to create ('#' is not a channel name character), so the name is free.
+
+## `db_channels.h`
+- `ErrCode sdb_insert_channel(ServerDb *db, StrSlice name, uint64_t creator_id, uint8_t visibili...` — creator_id 0 = created by the server (e.g. #general). visibility: 0 public, 1 private (Part 16).
+- `ErrCode sdb_insert_dm_channel(ServerDb *db, uint64_t lo, uint64_t hi, uint64_t creator_id, in...` — The DM between users lo <= hi (equal: notes to self), with its members. ERR_DB when that pair already has one (unique index).
+- `ErrCode sdb_remove_member(ServerDb *db, uint64_t channel_id, uint64_t user_id);` — Removes the membership row and every Sender Key the user sent or received in that channel, atomically.
+- `ErrCode sdb_put_sender_key(ServerDb *db, uint64_t channel_id, uint64_t sender_id, uint64_t re...` — Stores one opaque Sender Key for a recipient, keeping only the newest `keep_epochs` per (channel, sender, recipient).
+- `ErrCode sdb_next_sender_key(ServerDb *db, uint64_t recipient_id, uint64_t after_row_id, bool...` — The recipient's next stored Sender Key after `after_row_id` (*out_found false at the end).
+- `ErrCode sdb_insert_group_dm(ServerDb *db, StrSlice key_name, uint64_t creator_id, int64_t now...` — A group DM keyed by `key_name` (unique; derived from its member set) and its members (the creator included), in one transaction.
+- `ErrCode sdb_set_channel_archived(ServerDb *db, uint64_t channel_id, int64_t archived_at_ms);` — archived_at_ms 0: unarchive.
+- `ErrCode sdb_convert_group_dm(ServerDb *db, uint64_t channel_id, StrSlice name, uint64_t creat...` — Group DM -> private named channel created by creator_id.
+- `ErrCode sdb_delete_channel(ServerDb *db, uint64_t channel_id, int64_t now_ms);` — Marks the channel deleted (its name is freed) and removes its members, pins, read cursors, Sender Keys and documents, in one transaction.
+
 ## `hub_channels.c`
 - **File overview:** Part 16 (protocol v15): public/private channels, the channel browser, topics and descriptions, rename / archive / delete, and group DMs.
 - **File overview:** Security model: Every change is authorized here. Creator only: rename, visibility, archive, unarchive, delete (#general has creator 0: nobody). Part 21: the channel's managers may do the same except delete; workspace admins and owners may do all of it in any channel. Topic and description: any member who is not a guest. DMs and group DMs are never updated (a group DM is converted instead). Guests never browse, join, create or update channels. "No such channel", "private" and "not a member" get the same answer, so outsiders cannot probe which channel ids exist. An archived channel is read-only (hub_refuse_if_archived is checked by every handler that would add to it). A deleted channel keeps its slot (ids stay sorted) but has no members, no name and is never announced again.

@@ -9,6 +9,7 @@
 #include "net/protocol.h"
 #include "storage/server_db.h"
 #include "test_util.h"
+#include "features/auth/db_invites.h"
 
 #define NOW_MS 1700000000000ll
 

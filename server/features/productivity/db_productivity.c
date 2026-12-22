@@ -1,13 +1,93 @@
+#include "features/productivity/db_productivity.h"
+
+#include <sqlite3.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "core/log.h"
 #include "storage/server_db_internal.h"
 
-static int sdb_bind_pair(sqlite3_stmt *stmt, uint64_t first, uint64_t second) {
-    int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)first);
+static const SdbStmtSql SDB_PRODUCTIVITY_SQL[] = {
+    {SDB_STMT_COUNT_PINS,
+     "SELECT COUNT(*) FROM pins WHERE channel_id = ?1;"},
+    {SDB_STMT_INSERT_PIN,
+     "INSERT INTO pins (channel_id, message_id, pinned_by, pinned_at_ms) VALUES (?1, ?2, ?3, ?4)"
+     " ON CONFLICT (channel_id, message_id) DO NOTHING;"},
+    {SDB_STMT_DELETE_PIN,
+     "DELETE FROM pins WHERE channel_id = ?1 AND message_id = ?2;"},
+    {SDB_STMT_PINS_AFTER,
+     "SELECT message_id, pinned_by, pinned_at_ms FROM pins WHERE channel_id = ?1 AND message_id > ?2"
+     " ORDER BY message_id LIMIT ?3;"},
+    {SDB_STMT_SET_READ_CURSOR,
+     "INSERT INTO read_cursors (channel_id, user_id, last_read_id, read_at_ms, shared)"
+     " VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (channel_id, user_id) DO UPDATE SET"
+     " last_read_id = excluded.last_read_id, read_at_ms = excluded.read_at_ms, shared = excluded.shared;"},
+    {SDB_STMT_READ_CURSORS_AFTER,
+     "SELECT user_id, last_read_id, read_at_ms, shared FROM read_cursors WHERE channel_id = ?1"
+     " AND user_id > ?2 AND (user_id = ?3 OR shared = 1) ORDER BY user_id LIMIT ?4;"},
+    {SDB_STMT_DELETE_MEMBER_CURSOR,
+     "DELETE FROM read_cursors WHERE channel_id = ?1 AND user_id = ?2;"},
+    {SDB_STMT_COUNT_USER_SCHEDULED,
+     "SELECT COUNT(*) FROM scheduled_messages WHERE user_id = ?1;"},
+    {SDB_STMT_INSERT_SCHEDULED,
+     "INSERT INTO scheduled_messages"
+     " (user_id, channel_id, deliver_at_ms, created_at_ms, parent_id, broadcast_to_channel,"
+     "  has_blob, blob_sha, blob_size, ciphertext)"
+     " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10);"},
+    {SDB_STMT_DELETE_SCHEDULED_OWN,
+     "DELETE FROM scheduled_messages WHERE id = ?1 AND user_id = ?2;"},
+    {SDB_STMT_DELETE_SCHEDULED_BY_ID,
+     "DELETE FROM scheduled_messages WHERE id = ?1;"},
+    {SDB_STMT_LIST_USER_SCHEDULED,
+     "SELECT id, channel_id, deliver_at_ms, created_at_ms, parent_id, broadcast_to_channel,"
+     " has_blob, blob_sha, blob_size FROM scheduled_messages"
+     " WHERE user_id = ?1 ORDER BY deliver_at_ms, id LIMIT ?2;"},
+    {SDB_STMT_NEXT_SCHEDULED_DUE,
+     "SELECT COALESCE(MIN(deliver_at_ms), 0) FROM scheduled_messages;"},
+    {SDB_STMT_NEXT_DUE_SCHEDULED,
+     "SELECT id, user_id, channel_id, deliver_at_ms, created_at_ms, parent_id,"
+     " broadcast_to_channel, has_blob, blob_sha, blob_size, ciphertext"
+     " FROM scheduled_messages WHERE deliver_at_ms <= ?1 ORDER BY deliver_at_ms, id LIMIT 1;"},
+    {SDB_STMT_GET_USER_BOOKMARKS,
+     "SELECT version, updated_at_ms, blob FROM user_bookmarks WHERE user_id = ?1;"},
+    {SDB_STMT_SET_USER_BOOKMARKS,
+     "INSERT INTO user_bookmarks (user_id, version, updated_at_ms, blob)"
+     " VALUES (?1, ?2, ?3, ?4)"
+     " ON CONFLICT (user_id) DO UPDATE SET"
+     " version = excluded.version, updated_at_ms = excluded.updated_at_ms, blob = excluded.blob;"},
+};
+
+const SdbStmtTable SDB_TABLE_PRODUCTIVITY = {SDB_PRODUCTIVITY_SQL, sizeof(SDB_PRODUCTIVITY_SQL) / sizeof(SDB_PRODUCTIVITY_SQL[0])};
+
+static int sdb_bind_cursor_query(sqlite3_stmt *stmt, uint64_t channel_id, uint64_t viewer_id,
+                                 uint64_t after_user_id, uint32_t cap) {
+    int rc = sdb_bind_pair(stmt, channel_id, after_user_id);
     if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 2, (sqlite3_int64)second);
+        rc = sqlite3_bind_int64(stmt, 3, (sqlite3_int64)viewer_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 4, (sqlite3_int64)cap);
     }
     return rc;
+}
+
+static bool sdb_read_scheduled_blob_cols(sqlite3_stmt *stmt, int has_col, int sha_col, int size_col,
+                                         SdbScheduledMeta *meta) {
+    meta->has_blob = sqlite3_column_int(stmt, has_col) != 0;
+    if (!meta->has_blob) {
+        return true;
+    }
+    int sha_len = sqlite3_column_bytes(stmt, sha_col);
+    const void *sha = sqlite3_column_blob(stmt, sha_col);
+    sqlite3_int64 bsize = sqlite3_column_int64(stmt, size_col);
+    if (sha == NULL || sha_len != (int)ATTACH_SHA256_BYTES || bsize <= 0 ||
+        (uint64_t)bsize > ATTACH_MAX_BYTES) {
+        return false;
+    }
+    memcpy(meta->blob_sha256, sha, ATTACH_SHA256_BYTES);
+    meta->blob_size = (uint64_t)bsize;
+    return true;
 }
 
 ErrCode sdb_count_pins(ServerDb *db, uint64_t channel_id, uint32_t *out_count) {
@@ -107,18 +187,6 @@ ErrCode sdb_set_read_cursor(ServerDb *db, const SdbReadCursor *cursor) {
         rc = sqlite3_bind_int(stmt, 5, cursor->is_shared ? 1 : 0);
     }
     return sdb_step_write(db, stmt, rc, NULL);
-}
-
-static int sdb_bind_cursor_query(sqlite3_stmt *stmt, uint64_t channel_id, uint64_t viewer_id,
-                                 uint64_t after_user_id, uint32_t cap) {
-    int rc = sdb_bind_pair(stmt, channel_id, after_user_id);
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 3, (sqlite3_int64)viewer_id);
-    }
-    if (rc == SQLITE_OK) {
-        rc = sqlite3_bind_int64(stmt, 4, (sqlite3_int64)cap);
-    }
-    return rc;
 }
 
 ErrCode sdb_list_read_cursors(ServerDb *db, uint64_t channel_id, uint64_t viewer_id, uint64_t after_user_id,
@@ -236,24 +304,6 @@ ErrCode sdb_delete_scheduled_by_id(ServerDb *db, uint64_t scheduled_id) {
     sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_DELETE_SCHEDULED_BY_ID);
     int rc = sqlite3_bind_int64(stmt, 1, (sqlite3_int64)scheduled_id);
     return sdb_step_write(db, stmt, rc, NULL);
-}
-
-static bool sdb_read_scheduled_blob_cols(sqlite3_stmt *stmt, int has_col, int sha_col, int size_col,
-                                         SdbScheduledMeta *meta) {
-    meta->has_blob = sqlite3_column_int(stmt, has_col) != 0;
-    if (!meta->has_blob) {
-        return true;
-    }
-    int sha_len = sqlite3_column_bytes(stmt, sha_col);
-    const void *sha = sqlite3_column_blob(stmt, sha_col);
-    sqlite3_int64 bsize = sqlite3_column_int64(stmt, size_col);
-    if (sha == NULL || sha_len != (int)ATTACH_SHA256_BYTES || bsize <= 0 ||
-        (uint64_t)bsize > ATTACH_MAX_BYTES) {
-        return false;
-    }
-    memcpy(meta->blob_sha256, sha, ATTACH_SHA256_BYTES);
-    meta->blob_size = (uint64_t)bsize;
-    return true;
 }
 
 ErrCode sdb_list_user_scheduled(ServerDb *db, uint64_t user_id, SdbScheduledMeta *out, uint32_t cap,

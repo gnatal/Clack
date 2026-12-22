@@ -13,6 +13,10 @@
 #include "storage/segment_log.h"
 #include "storage/server_db.h"
 #include "test_util.h"
+#include "enterprise/db_admin.h"
+#include "features/account/db_users.h"
+#include "features/channels/db_channels.h"
+#include "storage/db_blobs.h"
 
 #define TEST_PASSWORD  "part21-test-password"
 #define MAX_IDS        16u

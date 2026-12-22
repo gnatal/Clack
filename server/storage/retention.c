@@ -5,6 +5,7 @@
 
 #include "core/log.h"
 #include "net/protocol.h"
+#include "storage/db_blobs.h"
 
 #define RETENTION_MAX_CHANNELS    8192u
 #define RETENTION_REF_BATCH       4096u

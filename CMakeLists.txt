@@ -404,6 +404,19 @@ if(NOT CLACK_CLIENT_ONLY)
         server/hub/rate_limit.c
         server/storage/segment_log.c
         server/storage/server_db.c
+        server/storage/db_migrate.c
+        server/storage/db_blobs.c
+        server/features/account/db_users.c
+        server/features/auth/db_sessions.c
+        server/features/auth/db_invites.c
+        server/features/channels/db_channels.c
+        server/features/messaging/db_messages.c
+        server/features/media/db_emoji.c
+        server/features/productivity/db_productivity.c
+        server/features/docs/db_docs.c
+        server/enterprise/db_admin.c
+        server/enterprise/db_audit.c
+        server/enterprise/db_reports.c
         server/hub/hub.c
         server/hub/hub_proto.c
         server/hub/hub_routes.c
@@ -414,14 +427,7 @@ if(NOT CLACK_CLIENT_ONLY)
         server/features/calls/hub_call.c
         server/features/channels/hub_group.c
         server/hub/hub_worker.c
-        server/storage/server_db_account.c
-        server/storage/server_db_e2ee.c
         server/storage/blob_store.c
-        server/storage/server_db_invite.c
-        server/storage/server_db_pins.c
-        server/storage/server_db_v14.c
-        server/storage/server_db_v15.c
-        server/storage/server_db_v16.c
         server/enterprise/rbac.c
         server/enterprise/audit_log.c
         server/storage/retention.c

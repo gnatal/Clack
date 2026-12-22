@@ -2,6 +2,18 @@
 
 Shared documents.
 
+## `db_docs.c`
+- **File overview:** Shared documents, doc ops and the sidebar blob. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_DOCS`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
+- `ErrCode sdb_doc_info(ServerDb *db, uint64_t channel_id, uint64_t doc_id, bool *out_found, uin...` — Documents
+- `rc = sqlite3_bind_int64(stmt, 8, (sqlite3_int64)op->client_nonce);` — Stored as its two's complement bits; read back unchanged.
+- `static bool sdb_read_doc_op(sqlite3_stmt *stmt, uint64_t channel_id, SdbDocOp *out) {` — Columns: seq, doc_id, doc_kind, author_id, recipient_id, key_id, client_nonce, sent_at_ms, member_epoch, ciphertext.
+- `ErrCode sdb_get_user_sidebar(ServerDb *db, uint64_t user_id, uint64_t *out_version, int64_t *...` — Sidebar layout (opaque; same shape as Part 14B bookmarks)
+
+## `db_docs.h`
+- `ErrCode sdb_doc_info(ServerDb *db, uint64_t channel_id, uint64_t doc_id, bool *out_found, uin...` — out_found false when the channel has no document `doc_id` yet.
+- `ErrCode sdb_append_doc_op(ServerDb *db, const SdbDocOp *op, bool is_new_doc);` — Stores one op (creating its document row first when is_new_doc), and counts it against the document, in one transaction.
+- `ErrCode sdb_load_channel_docs(ServerDb *db, SdbChannelDocsVisitor visit, void *userdata);` — Per channel with documents: how many, and the highest op seq (startup).
+
 ## `docs_api.h`
 - `#define HUB_MAX_DOCS_PER_CHANNEL   64u` — Part 16 (protocol v15). Documents per channel, ops per document (key shares count against their own pseudo-document 0) and ops per DOC_SYNC page. Directory entries are streamed like the bootstrap.
 - `ErrCode hub_handle_doc_op(Hub *hub, HubConn *conn, const Packet *packet);` — --- Documents & sidebar (hub_docs.c, Part 16) ---

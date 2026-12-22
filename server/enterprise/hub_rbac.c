@@ -9,6 +9,8 @@
 #include "enterprise/audit_log.h"
 #include "enterprise/moderation_api.h"
 #include "features/auth/auth_api.h"
+#include "enterprise/db_admin.h"
+#include "features/auth/db_sessions.h"
 
 static const char META_EMOJI_POLICY[] = "emoji_policy";
 static const char META_LAST_GC[] = "last_gc";
