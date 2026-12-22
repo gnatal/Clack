@@ -8,11 +8,11 @@
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://gnatal.github.io/Clack/">
   <meta property="og:title" content="Clack — Chat is not a $5,000-a-year problem.">
-  <meta property="og:description" content="Stop paying $8.75/seat/month to send text. Native C11 + SDL3 desktop chat and a 258 KB C hub that runs on a $5 VPS. E2EE, VS Code themes, 87 MB idle RAM, 0 wakeups — zero Electron.">
+  <meta property="og:description" content="Stop paying $8.75/seat/month to send text. Native C11 + SDL3 desktop chat and a 650 KB C hub that runs on a $5 VPS. E2EE, VS Code themes, 87 MB idle RAM, 0 wakeups — zero Electron.">
   <meta property="og:image" content="https://gnatal.github.io/Clack/assets/clack-vscode-themes.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Clack — Chat is not a $5,000-a-year problem.">
-  <meta name="twitter:description" content="Stop paying $8.75/seat/month to send text. Native C11 + SDL3 desktop chat and a 258 KB C hub that runs on a $5 VPS. E2EE, VS Code themes, zero Electron.">
+  <meta name="twitter:description" content="Stop paying $8.75/seat/month to send text. Native C11 + SDL3 desktop chat and a 650 KB C hub that runs on a $5 VPS. E2EE, VS Code themes, zero Electron.">
   <meta name="twitter:image" content="https://gnatal.github.io/Clack/assets/clack-vscode-themes.jpg">
   <meta name="theme-color" content="#e60012">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%23e60012'/%3E%3Cpath d='M9 10h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8l-5 4v-4H9a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z' fill='%23fff'/%3E%3C/svg%3E">
@@ -62,11 +62,11 @@
             </h1>
             <p class="hero__role slam-l" style="--delay:1.2s"><span>Native C11 team chat · zero Electron</span></p>
             <p class="hero__stack">C11<span aria-hidden="true"> ▸ </span><span class="visually-hidden">, </span>SDL3<span aria-hidden="true"> ▸ </span><span class="visually-hidden">, </span>E2EE<span aria-hidden="true"> ▸ </span><span class="visually-hidden">, </span>macOS · Linux · Windows</p>
-            <p class="hero__sys" aria-hidden="true">SYS://CLACK_SERVER ONLINE · 258 KB HUB ON A $5 VPS · <span class="blink">█</span></p>
+            <p class="hero__sys" aria-hidden="true">SYS://CLACK_SERVER ONLINE · 650 KB HUB ON A $5 VPS · <span class="blink">█</span></p>
             <p class="lede">
               Stop paying <strong>$8.75 a month, per human</strong>, so your team can send each other text.
               Clack is a free, native desktop chat client written in <strong>C11 and SDL3</strong> — no Electron, no
-              browser inside — paired with a <strong>258&nbsp;KB C hub server</strong> that runs on a $5 VPS with your
+              browser inside — paired with a <strong>650&nbsp;KB C hub server</strong> that runs on a $5 VPS with your
               data, zero-knowledge end-to-end encryption, and <strong>VS Code color themes</strong>.
             </p>
             <div class="actions">
@@ -358,7 +358,7 @@
           <div class="stat">
             <span class="stat__value">4.33&nbsp;ms</span>
             <span class="stat__label">p99 fan-out across 250 concurrent clients &amp; 20 channels</span>
-            <span class="stat__vs">Single 258&nbsp;KB server &middot; 11.45&nbsp;MiB RSS</span>
+            <span class="stat__vs">Single 650&nbsp;KB server &middot; 11.45&nbsp;MiB RSS</span>
           </div>
         </div>
 
@@ -451,7 +451,7 @@
                 <td class="compare__slack"><span class="compare__slack-val">Multi-tier cloud fleet</span><span class="compare__sub">Hosted SaaS at $8.75 &ndash; $15+ / user / month</span></td>
                 <td class="compare__clack">
                   <div class="compare__win-row"><strong>4.33&nbsp;ms p99 fan-out</strong><span class="compare__badge">$0 seat tax</span></div>
-                  <span class="compare__sub"><b>p50 1.41&nbsp;ms · max 4.71&nbsp;ms</b> on one 258&nbsp;KB binary on a $5 VPS</span>
+                  <span class="compare__sub"><b>p50 1.41&nbsp;ms · max 4.71&nbsp;ms</b> on one 650&nbsp;KB binary on a $5 VPS</span>
                 </td>
               </tr>
 
@@ -1378,8 +1378,8 @@ docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
   <div class="ticker" aria-label="Clack at a glance">
     <div class="ticker__band">
       <div class="ticker__track">
-        <p>87 MB idle RAM<span aria-hidden="true">▸</span>0 idle wakeups<span aria-hidden="true">▸</span>122–150 ms cold start<span aria-hidden="true">▸</span>651 KB client<span aria-hidden="true">▸</span>258 KB hub<span aria-hidden="true">▸</span>98 µs p99 delivery<span aria-hidden="true">▸</span>60,419 msgs/s burst<span aria-hidden="true">▸</span>E2EE by default<span aria-hidden="true">▸</span>12 VS Code themes<span aria-hidden="true">▸</span>$0 per seat<span aria-hidden="true">▸</span>MIT licensed<span aria-hidden="true">▸</span></p>
-        <p aria-hidden="true">87 MB idle RAM<span aria-hidden="true">▸</span>0 idle wakeups<span aria-hidden="true">▸</span>122–150 ms cold start<span aria-hidden="true">▸</span>651 KB client<span aria-hidden="true">▸</span>258 KB hub<span aria-hidden="true">▸</span>98 µs p99 delivery<span aria-hidden="true">▸</span>60,419 msgs/s burst<span aria-hidden="true">▸</span>E2EE by default<span aria-hidden="true">▸</span>12 VS Code themes<span aria-hidden="true">▸</span>$0 per seat<span aria-hidden="true">▸</span>MIT licensed<span aria-hidden="true">▸</span></p>
+        <p>87 MB idle RAM<span aria-hidden="true">▸</span>0 idle wakeups<span aria-hidden="true">▸</span>122–150 ms cold start<span aria-hidden="true">▸</span>651 KB client<span aria-hidden="true">▸</span>650 KB hub<span aria-hidden="true">▸</span>98 µs p99 delivery<span aria-hidden="true">▸</span>60,419 msgs/s burst<span aria-hidden="true">▸</span>E2EE by default<span aria-hidden="true">▸</span>12 VS Code themes<span aria-hidden="true">▸</span>$0 per seat<span aria-hidden="true">▸</span>MIT licensed<span aria-hidden="true">▸</span></p>
+        <p aria-hidden="true">87 MB idle RAM<span aria-hidden="true">▸</span>0 idle wakeups<span aria-hidden="true">▸</span>122–150 ms cold start<span aria-hidden="true">▸</span>651 KB client<span aria-hidden="true">▸</span>650 KB hub<span aria-hidden="true">▸</span>98 µs p99 delivery<span aria-hidden="true">▸</span>60,419 msgs/s burst<span aria-hidden="true">▸</span>E2EE by default<span aria-hidden="true">▸</span>12 VS Code themes<span aria-hidden="true">▸</span>$0 per seat<span aria-hidden="true">▸</span>MIT licensed<span aria-hidden="true">▸</span></p>
       </div>
     </div>
   </div>

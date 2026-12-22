@@ -2,7 +2,7 @@
 
 ### Chat is not a $5,000-a-year problem.
 
-**A free, open-source native desktop team chat client in C11 & SDL3 — with a self-hosted 258 KB C hub server, zero-knowledge end-to-end encryption, and VS Code color themes. No Electron. No browser inside. $0 per seat.**
+**A free, open-source native desktop team chat client in C11 & SDL3 — with a self-hosted 650 KB C hub server, zero-knowledge end-to-end encryption, and VS Code color themes. No Electron. No browser inside. $0 per seat.**
 
 <p>
   <a href="https://github.com/gnatal/Clack/releases/latest"><strong>Download Desktop App</strong></a> ·
@@ -70,7 +70,7 @@ Measured live on the same machine (Apple M3 Pro, macOS, Release `-O2`) — full 
 | **Cold start to UI** | 2–5 seconds | **122–150 ms** (122–137 ms welcome screen, 131–150 ms signed in to a 50k-message workspace) |
 | **Install / binary size** | 503 MB app bundle (client only) | **651 KB client + 258 KB server** (`11.45 MiB` RSS) |
 | **1,000 encrypted msgs** | Throttled at ~1 msg/s/channel | **48.43 ms total · 98 µs p99** (60,419 msgs/s burst) |
-| **250 clients × 20 ch** | Multi-tier SaaS fleet | **4.33 ms p99 fan-out** on one 258 KB C binary |
+| **250 clients × 20 ch** | Multi-tier SaaS fleet | **4.33 ms p99 fan-out** on one 650 KB C binary |
 | **Privacy & search** | Plaintext on vendor cloud | **Zero-knowledge E2EE** + **~1 ms** encrypted local FTS5 |
 | **UI theming** | Sidebar color tweaks only | **12 VS Code presets + `.json` theme import** |
 
@@ -108,7 +108,7 @@ Try the interactive preset switcher on the **[project website](https://gnatal.gi
 - **Calls, Media & Emoji:** Real-time E2EE **voice and video calls** (Opus VoIP, NLMS echo cancellation, noise suppression, adaptive jitter buffer, VP8 video grid, Relay-Only IP privacy mode, mid-call device hot-plug). Inline images, audio, video & file attachments (up to 25 MB) decoded off the UI thread, full color emoji (ZWJ, skin tones, flags), UAX #9 character-level bidi, and custom animated emotes.
 - **Administration & Compliance (Part 21, `protocol_v19`):** Owner/Admin/Member/Guest roles, channel managers and announcement-only channels, an in-app **Admin Console** (users, channels, invites, emotes, storage, moderation, audit), end-to-end encrypted message reports, retention with segment compaction and blob GC, a hash-chained audit log (`--verify-audit`, JSONL for SIEM), Slack-compatible ZIP export (`clack_export`), SCIM 2.0, OIDC token verification, information barriers, and a signed legal-hold shield badge — [`documentation/enterprise_self_hosting.md`](documentation/enterprise_self_hosting.md), [`documentation/protocol_v19.md`](documentation/protocol_v19.md)
 - **Performance, Installers, Accessibility & i18n (Part 22):** **122–150 ms** cold start (122–137 ms welcome screen, 131–150 ms signed in to a 50k-message workspace) and **99 MB** footprint after syncing 50k messages ([`documentation/benchmarks.md`](documentation/benchmarks.md)), FFmpeg loaded only on first use, signed & notarized `.dmg`, Authenticode `.exe`/`.msi`, `.AppImage`/`.deb`/`.rpm`/Flatpak, an opt-in **Ed25519-signed auto-updater** with rollback/freeze protection and self-hosted mirrors ([`documentation/packaging_and_updates.md`](documentation/packaging_and_updates.md)), VoiceOver support, `Tab`/`F6` keyboard focus with focus rings, and five UI languages including right-to-left Arabic ([`documentation/accessibility_and_i18n.md`](documentation/accessibility_and_i18n.md)). Companions get **`libclack_client`**, a 10-function C ABI, plus a content-free mobile wake-up push format ([`documentation/companions.md`](documentation/companions.md)).
-- **Production Self-Hosting & Multi-Workspace:** One 258 KB C binary (`clack_server`) with TOML config, `SIGHUP` reload, native TLS 1.3 & IPv6 dual-stack, `/healthz`, Prometheus `/metrics`, invite-only registration (`clack://invite/…`), hot verified backups, Docker Compose + Caddy & `systemd` packaging, rolling `mmap` segment logs with CRC-32 crash recovery, and up to **9 simultaneous workspaces** in one window (`Cmd/Ctrl+1`–`9`).
+- **Production Self-Hosting & Multi-Workspace:** One 650 KB C binary (`clack_server`) with TOML config, `SIGHUP` reload, native TLS 1.3 & IPv6 dual-stack, `/healthz`, Prometheus `/metrics`, invite-only registration (`clack://invite/…`), hot verified backups, Docker Compose + Caddy & `systemd` packaging, rolling `mmap` segment logs with CRC-32 crash recovery, and up to **9 simultaneous workspaces** in one window (`Cmd/Ctrl+1`–`9`).
 
 <details>
 <summary><strong>Part-by-part history &amp; protocol documentation (Parts 1–22)</strong></summary>
