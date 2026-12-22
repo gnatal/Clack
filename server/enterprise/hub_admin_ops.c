@@ -15,6 +15,7 @@
 #include "enterprise/db_audit.h"
 #include "enterprise/db_reports.h"
 #include "storage/db_blobs.h"
+#include "hub/hub_ctx.h"
 
 static const char META_EMOJI_POLICY[] = "emoji_policy";
 static const char META_DEFAULT_QUOTA[] = "default_quota";

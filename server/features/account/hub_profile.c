@@ -9,6 +9,11 @@
 #include "platform/plat_fs.h"
 #include "features/account/db_users.h"
 #include "storage/db_blobs.h"
+#include <time.h>
+#include "crypto/crypto.h"
+#include "crypto/e2ee.h"
+#include "hub/hub_routes.h"
+#include "enterprise/fed_api.h"
 
 Packet hub_profile_packet(const HubUser *user) {
     const HubProfile *p = &user->profile;
@@ -294,4 +299,32 @@ void hub_profile_on_result(Hub *hub, HubJob *job) {
         code = PROTO_ERR_BAD_IMAGE;
     }
     hub_send_error(conn, code, 0);
+}
+
+ErrCode hub_handle_publish_identity(Hub *hub, HubConn *conn, const Packet *p) {
+    if (!hub_take_token(hub, conn, 0)) {
+        return ERR_OK;
+    }
+    E2eePublicBundle bundle = {0};
+    memcpy(bundle.ed25519_pk, p->data.publish_identity.ed25519_pk, E2EE_ED25519_PK_BYTES);
+    memcpy(bundle.x25519_pk, p->data.publish_identity.x25519_pk, E2EE_X25519_PK_BYTES);
+    memcpy(bundle.signature, p->data.publish_identity.signature, E2EE_SIG_BYTES);
+    if (!e2ee_bundle_verify(&bundle)) {
+        return ERR_MALFORMED_PACKET;
+    }
+    HubUser *user = &hub->users[conn->user_index];
+    if (user->has_e2ee_key &&
+        memcmp(&user->e2ee_key, &bundle, sizeof(bundle)) == 0) {
+        return ERR_OK;
+    }
+    ErrCode err = sdb_set_user_e2ee_key(hub->db, user->id, &bundle);
+    if (err != ERR_OK) {
+        return err;
+    }
+    user->has_e2ee_key = true;
+    user->e2ee_key = bundle;
+    Packet announced = hub_identity_packet(user);
+    hub_broadcast_about(hub, conn->user_index, &announced);
+    hub_fed_on_key_rotate(hub, conn->user_index);
+    return ERR_OK;
 }

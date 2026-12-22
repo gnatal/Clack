@@ -13,7 +13,7 @@ append-only segment log.
 
 Implementation: `src/core/crc32.h/.c`, `server/storage/segment_log.h/.c`,
 `src/core/ringbuf.h/.c`, `src/net/link.h/.c`, `server/hub/hub.c`,
-`server/hub/hub_proto.c`, `server/features/media/hub_blob.c`, `server/features/media/hub_emoji.c`,
+`server/hub/hub_routes.c` (dispatch), `server/features/messaging/`, `server/features/media/hub_blob.c`, `server/features/media/hub_emoji.c`,
 `server/storage/server_db.c`, `server/main.c`.
 
 ---

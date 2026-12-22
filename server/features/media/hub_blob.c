@@ -7,6 +7,7 @@
 #include "enterprise/moderation_api.h"
 #include "platform/plat_fs.h"
 #include "storage/db_blobs.h"
+#include "features/messaging/messaging_api.h"
 
 static void hub_send_blob_error(HubConn *conn, const uint8_t sha256[ATTACH_SHA256_BYTES],
                                 ProtoError code) {

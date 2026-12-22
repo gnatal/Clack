@@ -9,6 +9,7 @@
 #include "enterprise/admin_api.h"
 #include "features/media/db_emoji.h"
 #include "storage/db_blobs.h"
+#include "features/messaging/messaging_api.h"
 
 #define HUB_SYNC_REACTION_ROWS 1024u
 

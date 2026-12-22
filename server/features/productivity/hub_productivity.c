@@ -9,6 +9,7 @@
 #include "features/messaging/db_messages.h"
 #include "features/productivity/db_productivity.h"
 #include "storage/db_blobs.h"
+#include "features/messaging/messaging_api.h"
 
 static const RateLimit HUB_READ_CURSOR_RATE = {
     .burst = HUB_READ_CURSOR_BURST,

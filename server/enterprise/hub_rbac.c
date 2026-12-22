@@ -11,6 +11,7 @@
 #include "features/auth/auth_api.h"
 #include "enterprise/db_admin.h"
 #include "features/auth/db_sessions.h"
+#include "hub/hub_ctx.h"
 
 static const char META_EMOJI_POLICY[] = "emoji_policy";
 static const char META_LAST_GC[] = "last_gc";

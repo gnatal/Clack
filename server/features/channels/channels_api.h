@@ -23,4 +23,8 @@ ErrCode hub_remove_member(Hub *hub, int32_t channel_index, int32_t user_index, u
 ErrCode hub_channel_set_archived(Hub *hub, int32_t channel_index, bool is_archived);
 ErrCode hub_channel_delete(Hub *hub, int32_t channel_index, uint64_t by_user_id);
 
+ErrCode hub_handle_create_channel(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_invite(Hub *hub, HubConn *conn, const Packet *packet);
+ErrCode hub_handle_open_dm(Hub *hub, HubConn *conn, const Packet *packet);
+
 #endif

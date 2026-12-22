@@ -100,12 +100,6 @@ void hub_pump_bootstrap(Hub *hub, HubConn *conn);
 ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet);
 bool hub_take_token(Hub *hub, HubConn *conn, uint64_t channel_id);
 bool hub_quota_allows(const Hub *hub, int32_t user_index, uint64_t add_bytes);
-void hub_fan_out_raw(Hub *hub, int32_t channel_index, const ProtoFrameHeader *hdr,
-                     ByteSlice encoded_payload);
-
-void hub_fan_out_message(Hub *hub, int32_t channel_index, const Packet *message);
-ErrCode hub_persist_and_fan_out_message(Hub *hub, HubConn *sender, int32_t channel_index,
-                                        Packet *msg, uint8_t frame_flags, uint64_t client_nonce);
 
 void hub_send_to_user(Hub *hub, int32_t user_index, const Packet *p);
 void hub_send_to_members(Hub *hub, int32_t channel_index, const Packet *p);
@@ -114,5 +108,7 @@ Packet hub_user_packet(const HubUser *user);
 Packet hub_member_packet(const Hub *hub, int32_t channel_index, int32_t user_index);
 int64_t hub_wall_clock_ms(void);
 ErrCode hub_open_tcp_listener(const char *host, uint16_t port, int backlog, int *out_fd, uint16_t *out_port);
+
+bool hub_conn_is_authed(const HubConn *conn);
 
 #endif

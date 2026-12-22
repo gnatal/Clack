@@ -203,6 +203,11 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `ErrCode hub_export_offline(const char *db_path, const char *seg_dir, const char *user_name, c...` — Slack-compatible export (server/export/export.h) written to out_path; user_name NULL = the whole workspace. Run with the hub stopped (Admin Console exports work while it runs).
 - `ErrCode hub_export_verify_file(const char *path, uint64_t *out_messages, uint32_t *out_files);` — Checks an export's ZIP structure and its manifest (every SHA-256).
 
+## `hub_bootstrap.c`
+- **File overview:** Streams a newly authenticated connection's initial state (users, profiles, identities, sender keys, channels, members, pins, ...) phase by phase, only while the TX buffer has room beyond the live reserve.
+- `bool hub_boot_has_room(const HubConn *conn) {` — Bootstrap (initial state after AUTH)
+- `static void hub_boot_members(Hub *hub, HubConn *conn) {` — boot_i walks channels, boot_j walks users within the current channel.
+
 ## `hub_ctx.h`
 - **File overview:** Defines `struct Hub` (core fields plus one embedded state struct per feature) and the core API every handler uses: lookups, membership, send/broadcast, fan-out, bootstrap and dispatch. Feature prototypes live in each folder's `*_api.h`; feature types in `*_state.h`. Not part of the public hub API (`hub.h`).
 - `int listen_fd_v6;` — Part 13: ::1 next to 127.0.0.1 for --local (-1 = none).
@@ -226,7 +231,7 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `ErrCode hub_append_user(Hub *hub, uint64_t id, StrSlice name, const uint8_t *token_hash,` — --- State changes shared by startup and handlers --- Appends a user/channel (ids must be larger than every existing id).
 - `ErrCode hub_append_dm_channel(Hub *hub, uint64_t id, uint64_t lo, uint64_t hi, int32_t *out_i...` — Both users must exist; lo <= hi.
 - `int32_t hub_find_dm(const Hub *hub, uint64_t user_a, uint64_t user_b);` — The DM between two users (any order), or -1.
-- `void hub_send(HubConn *conn, const Packet *packet);` — --- Outbound helpers (hub_proto.c) --- Queues a packet; a full buffer marks the connection as a slow consumer.
+- `void hub_send(HubConn *conn, const Packet *packet);` — --- Outbound helpers (hub_send.c) --- Queues a packet; a full buffer marks the connection as a slow consumer.
 - `void hub_send_raw(HubConn *conn, const ProtoFrameHeader *hdr, ByteSlice encoded_payload);` — Zero-copy raw-frame send (pre-encoded payload from fanout_buf or mmap).
 - `void hub_broadcast_user(Hub *hub, int32_t user_index);` — Presence change or new user: tells every authenticated connection.
 - `void hub_broadcast(Hub *hub, const Packet *packet);` — Sends a packet to every authenticated chat connection.
@@ -235,14 +240,11 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet);` — Dispatches one packet from an established connection.
 - `bool hub_take_token(Hub *hub, HubConn *conn, uint64_t channel_id);` — Rate limiting shared by every handler: sends RATE_LIMITED and returns false when the user's bucket is empty.
 - `bool hub_quota_allows(const Hub *hub, int32_t user_index, uint64_t add_bytes);` — Overflow-safe per-user storage byte quota check (Part 8).
-- `void hub_fan_out_raw(Hub *hub, int32_t channel_index, const ProtoFrameHeader *hdr,` — Delivers a pre-encoded frame directly to every synced member connection.
-- `void hub_fan_out_message(Hub *hub, int32_t channel_index, const Packet *message);` — Delivers a stored message/reaction to every synced member connection.
-- `ErrCode hub_persist_and_fan_out_message(Hub *hub, HubConn *sender, int32_t channel_index,` — Encodes once, checks per-user byte quota, appends to the mmap segment log, sends optional MESSAGE_ACK, and fans out zero-copy to synced channel members.
 - `void hub_send_to_user(Hub *hub, int32_t user_index, const Packet *p);` — Sends to every authenticated chat connection of one user.
 - `void hub_send_to_members(Hub *hub, int32_t channel_index, const Packet *p);` — Sends to every authenticated chat connection of the channel's members.
-- `Packet hub_identity_packet(const HubUser *user);` — hub_proto.c (Part 9).
-- `Packet hub_user_packet(const HubUser *user);` — hub_proto.c.
-- `Packet hub_member_packet(const Hub *hub, int32_t channel_index, int32_t user_index);` — hub_proto.c.
+- `Packet hub_identity_packet(const HubUser *user);` — hub_send.c (Part 9).
+- `Packet hub_user_packet(const HubUser *user);` — hub_send.c.
+- `Packet hub_member_packet(const Hub *hub, int32_t channel_index, int32_t user_index);` — hub_send.c.
 - `ErrCode hub_open_tcp_listener(const char *host, uint16_t port, int backlog, int *out_fd, uint...` — --- Listening sockets (hub.c, Part 13) --- Binds host:port ("::" = IPv6 dual-stack with IPV6_V6ONLY off; IPv4, IPv6 literals and names resolved with getaddrinfo), non-blocking, listening.
 
 ## `hub_limits.h`
@@ -318,9 +320,24 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `uint64_t upload_reserved_bytes;` — Quota bytes reserved for active upload.
 - `int download_fd;` — Active download (-1 = none).
 
-## `hub_proto.c`
-- **File overview:** Packet handlers, authorization and fan-out for the hub.
-- **File overview:** Security model: a connection's identity is `conn->user_index`, set only by a successful AUTH. No packet carries a "from user" field, so a client can never act as someone else. Every channel operation checks membership here, on the server, before touching state.
+## `hub_routes.c`
+- **File overview:** The packet route table (one const `HubRoute` per `PacketType` value, indexed by the type byte) and the guard that decides whether a connection may send a packet. Replaces the hand-written checks and the big switch that used to sit in `hub_handle_packet`.
+- **Security model:** a connection's identity is `conn->user_index`, set only by a successful AUTH. No packet carries a "from user" field, so a client can never act as someone else. Every channel operation checks membership on the server, in the handler, before touching state.
+- `static ErrCode route_sign_out(Hub *hub, HubConn *conn, const Packet *packet) {` — Adapters for the four handlers that take no packet, so every route has the same `HubPacketHandler` signature.
+- `static const HubRoute HUB_ROUTES[HUB_ROUTE_SLOTS] = {` — Every `PacketType` has an explicit entry; server->client types are `HUB_ROUTE_OUTBOUND` with no handler (the decoder already rejects them from clients, so those entries only document intent). A zero (`HUB_ROUTE_UNSET`) slot means "not a packet type"; test_hub_routes fails if a known type is left unset.
+- `const HubRoute *hub_route_find(PacketType type) {` — Out-of-range values get a reject route, never an out-of-bounds read.
+- `HubConnPhase hub_conn_phase(const HubConn *conn) {` — Precedence matters and mirrors the old checks: a federation link carries FED envelopes only; while a 2FA code is outstanding nothing but TOTP_VERIFY is allowed; nothing may follow AUTH while its password is being checked (the connection is not polled for reads then); before sign-in only AUTH is allowed, so exactly one AUTH comes first; a data connection carries blob packets only. `is_data` is only ever set together with `user_index` (hub_auth.c), so UNAUTHED never hides a data connection.
+- `bool hub_route_admits(HubRouteAccess access, HubConnPhase phase) {` — `HUB_ROUTE_FED` is admitted in every phase: only a connection that never signed in may become a federation link, and hub_fed.c enforces that.
+- `ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {` — Dispatch: looks up the packet's route (hub_routes.c), lets the guard `hub_route_admits` decide from the connection's phase, then calls the route's handler. A refused packet returns ERR_MALFORMED_PACKET, which closes the connection.
+- `return ERR_OK;` — Already leaving; ignore anything else it sent.
+
+## `hub_routes.h`
+- `#define HUB_ROUTE_SLOTS 256u` — One slot per possible type byte.
+- `typedef enum {` — `HubRouteAccess`: which connection phase may send the packet. `HUB_ROUTE_UNSET` must stay 0 so an omitted table entry is detectably unset.
+- `typedef struct {` — `HubRoute`: Command-pattern entry. Rate-limit buckets and RBAC permissions stay inside handlers for now; moving them into the route is part of the hot-path audit.
+
+## `hub_send.c`
+- **File overview:** Outbound helpers every handler uses: queue a packet, send an error, broadcast to everyone, one user or a channel's members; the shared rate-limit (`hub_take_token`) and storage-quota checks; and the user/member/identity packet builders.
 - `void hub_close_conn_later(HubConn *conn, ErrCode reason) {` — Outbound helpers
 - `hub_close_conn_later(conn, ERR_SLOW_CONSUMER);` — The client is not reading fast enough. Dropping it is safe: on reconnect it re-syncs every channel and misses nothing.
 - `p.data.user.is_deactivated = user->is_deactivated || user->is_banned;` — Part 21: bans look alike.
@@ -328,51 +345,8 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `hub_broadcast_about(hub, user_index, &p);` — Part 16: guests see only some people.
 - `void hub_send_to_user(Hub *hub, int32_t user_index, const Packet *p) {` — Sends to every open connection of one user (they may have several).
 - `void hub_send_to_members(Hub *hub, int32_t channel_index, const Packet *p) {` — Sends to every connection whose user belongs to the channel.
-- `bool hub_boot_has_room(const HubConn *conn) {` — Bootstrap (initial state after AUTH)
-- `static void hub_boot_members(Hub *hub, HubConn *conn) {` — boot_i walks channels, boot_j walks users within the current channel.
 - `bool hub_take_token(Hub *hub, HubConn *conn, uint64_t channel_id) {` — Channel management
 - `uint64_t quota = hub_user_quota(hub, user_index);` — Part 21: per-user override.
-- `static ErrCode hub_add_member(Hub *hub, int32_t channel_index, int32_t user_index) {` — Adds a membership in the database and in memory.
-- `hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);` — Part 16: guests never create.
-- `return err;` — Storage failure: drop the connection, keep serving others.
-- `bool is_fixed = ch >= 0 && (hub->channels[ch].is_dm || hub->channels[ch].is_group_dm);` — "No such channel" and "not a member" get the same answer, so outsiders cannot probe which channel ids exist. A DM stays between its two users: inviting into one is refused alike. Part 16: group DMs keep their member set and guests never invite.
-- `return ERR_OK;` — Idempotent.
-- `hub_send_error(conn, PROTO_ERR_INFO_BARRIER, channel_id);` — Part 21.
-- `ProtoGuestKind guest = hub->users[target].guest_kind;` — A single-channel guest stays in its one channel; a multi-channel guest may be added, but only by the channel's creator.
-- `static ErrCode hub_handle_open_dm(Hub *hub, HubConn *conn, const Packet *p) {` — Direct messages: any user may open one with any other user (or with themselves, for notes). The first OPEN_DM creates it and introduces it to both users; later ones only re-announce it to the asker, which is what lets their client switch to it.
-- `if (target < 0 || !hub_user_can_see(hub, conn->user_index, target)) {` — Part 16: a guest may only DM people it can see (and nobody can tell a hidden user from a missing one).
-- `hub_send_error(conn, PROTO_ERR_INFO_BARRIER, 0);` — Part 21.
-- `return err;` — Storage failure: drop the connection, keep serving others.
-- `static ErrCode hub_handle_publish_identity(Hub *hub, HubConn *conn, const Packet *p) {` — Messages and backfill
-- `return ERR_OK;` — Idempotent republish on reconnect.
-- `if (!found || parent.channel_id != channel_id || parent.msg_kind != PROTO_MSG_POST ||` — Single-level threads: parent must exist in this channel, be a root POST, and not deleted.
-- `bool is_edit = (p->data.send_e2ee.msg_kind == PROTO_MSG_EDIT);` — Strictly author-only: only the original message author may edit or delete it.
-- `if (hub->channels[ch].is_shared) {` — Part 20: forward posts, threads, edits, deletes, and attachments in shared channels.
-- `Packet msg = {0};` — The server's clock and the server's id: clients cannot backdate or reorder history.
-- `hub_metrics_observe_fanout(&hub->metrics, hub_monotonic_us() - start_us);` — Part 13: /metrics fan-out latency histogram (encrypt + queue for all).
-- `if (rec->opcode == (uint8_t)PACKET_E2EE_MESSAGE || rec->opcode == (uint8_t)PACKET_MESSAGE) {` — Part 12: never serve ciphertext for deleted messages (or edits to them). Part 21: nor plaintext messages a moderator removed.
-- `hub_send_raw(page->conn, &hdr, rec->payload);` — Zero-copy scrollback: encrypt straight out of the mmap'd segment into TX.
-- `hub_bit_set(conn->synced_bits, (uint32_t)ch, false);` — Hold live messages back until this sync completes (ordering guarantee).
-- `ErrCode err = seglog_visit_after(hub->seglog, channel_id, p->data.sync.after_id,` — One extra record tells us whether more remain after a full page.
-- `uint64_t reaction_seq = p->data.sync.after_reaction_seq;` — Reaction changes follow once every message is out, so a client never hears about a reaction on a message it does not have yet.
-- `ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {` — Dispatch: looks up the packet's route (hub_routes.c), lets the guard `hub_route_admits` decide from the connection's phase, then calls the route's handler. A refused packet returns ERR_MALFORMED_PACKET, which closes the connection.
-- `return ERR_OK;` — Already leaving; ignore anything else it sent.
-
-## `hub_proto_handlers.h`
-- **File overview:** Message, channel and sync handlers still defined in hub_proto.c, made visible so the route table can point at them. They move to their feature folders when hub_proto.c is split.
-
-## `hub_routes.c`
-- **File overview:** The packet route table (one const `HubRoute` per `PacketType` value, indexed by the type byte) and the guard that decides whether a connection may send a packet. Replaces the hand-written checks and the big switch that used to sit in `hub_handle_packet`.
-- `static ErrCode route_sign_out(Hub *hub, HubConn *conn, const Packet *packet) {` — Adapters for the four handlers that take no packet, so every route has the same `HubPacketHandler` signature.
-- `static const HubRoute HUB_ROUTES[HUB_ROUTE_SLOTS] = {` — Every `PacketType` has an explicit entry; server->client types are `HUB_ROUTE_OUTBOUND` with no handler (the decoder already rejects them from clients, so those entries only document intent). A zero (`HUB_ROUTE_UNSET`) slot means "not a packet type"; test_hub_routes fails if a known type is left unset.
-- `const HubRoute *hub_route_find(PacketType type) {` — Out-of-range values get a reject route, never an out-of-bounds read.
-- `HubConnPhase hub_conn_phase(const HubConn *conn) {` — Precedence matters and mirrors the old checks: a federation link carries FED envelopes only; while a 2FA code is outstanding nothing but TOTP_VERIFY is allowed; nothing may follow AUTH while its password is being checked (the connection is not polled for reads then); before sign-in only AUTH is allowed, so exactly one AUTH comes first; a data connection carries blob packets only. `is_data` is only ever set together with `user_index` (hub_auth.c), so UNAUTHED never hides a data connection.
-- `bool hub_route_admits(HubRouteAccess access, HubConnPhase phase) {` — `HUB_ROUTE_FED` is admitted in every phase: only a connection that never signed in may become a federation link, and hub_fed.c enforces that.
-
-## `hub_routes.h`
-- `#define HUB_ROUTE_SLOTS 256u` — One slot per possible type byte.
-- `typedef enum {` — `HubRouteAccess`: which connection phase may send the packet. `HUB_ROUTE_UNSET` must stay 0 so an omitted table entry is detectably unset.
-- `typedef struct {` — `HubRoute`: Command-pattern entry. Rate-limit buckets and RBAC permissions stay inside handlers for now; moving them into the route is part of the hot-path audit.
 
 ## `hub_worker.c`
 - `bigbuf_free(job->bytes);` — The source is not needed any more.

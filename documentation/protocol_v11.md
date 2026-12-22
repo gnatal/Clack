@@ -71,7 +71,7 @@ To prevent a malicious hub or peer from replaying a `POST` ciphertext as an `EDI
 
 ## 4. Author-Only Enforcement & Ciphertext Redaction
 
-1. **Hub enforcement (`server/hub/hub_proto.c`):**
+1. **Hub enforcement (`server/hub/hub_routes.c` (dispatch), `server/features/messaging/`):**
    - For `POST` with `parent_id != 0`, the hub verifies that `parent_id` exists in the same channel, is a top-level post (`parent_id == 0`, enforcing single-level threads), and is not deleted.
    - For `EDIT` and `DELETE`, the hub verifies `target_message_id` exists in the same channel as a non-deleted `POST` whose `author_id == sender->user_id`. Any non-author attempt is rejected with `PROTO_ERR_FORBIDDEN`.
    - On `DELETE`, `sdb_mark_message_deleted` marks the target deleted and decrements its parent's `reply_count` if it was a reply.

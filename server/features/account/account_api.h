@@ -22,4 +22,6 @@ void hub_profile_on_result(Hub *hub, HubJob *job);
 void hub_boot_profiles(Hub *hub, HubConn *conn);
 Packet hub_profile_packet(const HubUser *user);
 
+ErrCode hub_handle_publish_identity(Hub *hub, HubConn *conn, const Packet *packet);
+
 #endif

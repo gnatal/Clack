@@ -21,14 +21,14 @@ Blob uploads and downloads, custom emoji.
 - `static void hub_send_blob_error(HubConn *conn, const uint8_t sha256[ATTACH_SHA256_BYTES],` — Helpers
 - `static bool hub_blob_take_token(Hub *hub, HubConn *conn, const uint8_t *sha256) {` — Uploads share the user's token bucket with posts and invites, so a client cannot start uploads faster than it may post.
 - `blob_writer_suspend(&conn->upload);` — Keep partial upload on disk so a reconnecting client can resume (Part 18).
-- `static ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {` — Upload
+- `ErrCode hub_handle_blob_put(Hub *hub, HubConn *conn, const Packet *p) {` — Upload
 - `uint64_t size = p->data.blob_put.size;` — 1..ATTACH_MAX_BYTES (decoder).
 - `if (is_owned && owned_size == size && blob_store_stat(hub->blobs, sha, &stored_size) == ERR_O...` — Already proven by this user and still on disk: no need to resend.
 - `if (!hub_quota_allows(hub, conn->user_index, size)) {` — Enforce per-user byte quota BEFORE opening/writing any temp file on disk.
 - `uint64_t resume_offset = 0;` — Everyone else uploads the full bytes, even if the store already holds the same blob from another user: that is the proof of possession. Part 18 (v16): resume from verified partial file if this user started it before.
 - `ErrCode err = blob_writer_finish(&conn->upload);` — Frees the writer either way.
 - `return ERR_OK;` — Chunks still in flight after we refused or failed an upload: drop them. They cost nothing to ignore (no state, no allocation).
-- `static ErrCode hub_handle_blob_get(Hub *hub, HubConn *conn, const Packet *p) {` — Download
+- `ErrCode hub_handle_blob_get(Hub *hub, HubConn *conn, const Packet *p) {` — Download
 - `static uint8_t chunk[PROTO_BLOB_CHUNK_BYTES];` — Hub thread only.
 - `hub_end_download(conn);` — The file shrank or vanished underneath us.
 - `return ERR_MALFORMED_PACKET;` — A data connection carries blob packets only.

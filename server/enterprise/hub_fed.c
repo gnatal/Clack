@@ -19,6 +19,7 @@
 #include "features/docs/db_docs.h"
 #include "features/media/db_emoji.h"
 #include "features/messaging/db_messages.h"
+#include "features/messaging/messaging_api.h"
 
 #define HUB_FED_REDIAL_MS 3000
 #define HUB_FED_NO_PEER   HUB_MAX_FED_PEERS

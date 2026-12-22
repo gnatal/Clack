@@ -6,7 +6,7 @@ read directly from power-of-two socket ring buffers, and adds **optimistic local
 send** (`client_nonce` + asynchronous `PACKET_MESSAGE_ACK` reconciliation).
 
 Implementation: `src/core/endian.h`, `src/core/ringbuf.h/.c`,
-`src/net/protocol.h/.c`, `src/net/link.c`, `server/hub/hub_proto.c`.
+`src/net/protocol.h/.c`, `src/net/link.c`, `server/hub/hub_routes.c` (dispatch), `server/features/messaging/`.
 
 ---
 

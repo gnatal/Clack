@@ -41,6 +41,19 @@ Channels, membership, DMs and sender keys.
 - `ErrCode sdb_convert_group_dm(ServerDb *db, uint64_t channel_id, StrSlice name, uint64_t creat...` — Group DM -> private named channel created by creator_id.
 - `ErrCode sdb_delete_channel(ServerDb *db, uint64_t channel_id, int64_t now_ms);` — Marks the channel deleted (its name is freed) and removes its members, pins, read cursors, Sender Keys and documents, in one transaction.
 
+## `hub_channel_create.c`
+- **File overview:** Creating channels, inviting members and opening DMs. Every operation checks the caller's membership and rights on the server before touching state.
+- `static ErrCode hub_add_member(Hub *hub, int32_t channel_index, int32_t user_index) {` — Adds a membership in the database and in memory.
+- `hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);` — Part 16: guests never create.
+- `return err;` — Storage failure: drop the connection, keep serving others.
+- `bool is_fixed = ch >= 0 && (hub->channels[ch].is_dm || hub->channels[ch].is_group_dm);` — "No such channel" and "not a member" get the same answer, so outsiders cannot probe which channel ids exist. A DM stays between its two users: inviting into one is refused alike. Part 16: group DMs keep their member set and guests never invite.
+- `return ERR_OK;` — Idempotent.
+- `hub_send_error(conn, PROTO_ERR_INFO_BARRIER, channel_id);` — Part 21.
+- `ProtoGuestKind guest = hub->users[target].guest_kind;` — A single-channel guest stays in its one channel; a multi-channel guest may be added, but only by the channel's creator.
+- `if (target < 0 || !hub_user_can_see(hub, conn->user_index, target)) {` — Part 16: a guest may only DM people it can see (and nobody can tell a hidden user from a missing one).
+- `hub_send_error(conn, PROTO_ERR_INFO_BARRIER, 0);` — Part 21.
+- `return err;` — Storage failure: drop the connection, keep serving others.
+
 ## `hub_channels.c`
 - **File overview:** Part 16 (protocol v15): public/private channels, the channel browser, topics and descriptions, rename / archive / delete, and group DMs.
 - **File overview:** Security model: Every change is authorized here. Creator only: rename, visibility, archive, unarchive, delete (#general has creator 0: nobody). Part 21: the channel's managers may do the same except delete; workspace admins and owners may do all of it in any channel. Topic and description: any member who is not a guest. DMs and group DMs are never updated (a group DM is converted instead). Guests never browse, join, create or update channels. "No such channel", "private" and "not a member" get the same answer, so outsiders cannot probe which channel ids exist. An archived channel is read-only (hub_refuse_if_archived is checked by every handler that would add to it). A deleted channel keeps its slot (ids stay sorted) but has no members, no name and is never announced again.

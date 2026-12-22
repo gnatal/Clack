@@ -95,3 +95,4 @@ Presence, user groups and profiles.
 - `static ErrCode hub_store_rendition(Hub *hub, uint64_t user_id, const uint8_t *bytes, size_t l...` — Stores one rendition as a blob owned by the user.
 - `hub_forget_blob_if_unused(hub, job->source_sha);` — The original upload is never kept (it may carry EXIF metadata).
 - `ProtoError code = PROTO_ERR_LIMIT_REACHED;` — Storage trouble on our side.
+- `ErrCode hub_handle_publish_identity(Hub *hub, HubConn *conn, const Packet *p) {` — Idempotent: a client republishes its identity key on every reconnect.

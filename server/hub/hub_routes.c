@@ -8,8 +8,14 @@
 #include "features/docs/docs_api.h"
 #include "features/media/media_api.h"
 #include "features/productivity/productivity_api.h"
-#include "hub/hub_proto_handlers.h"
 #include "hub/hub_routes.h"
+#include <string.h>
+#include <time.h>
+#include "core/log.h"
+#include "crypto/crypto.h"
+#include "crypto/e2ee.h"
+#include "hub/hub_ctx.h"
+#include "features/messaging/messaging_api.h"
 
 static ErrCode route_sign_out(Hub *hub, HubConn *conn, const Packet *packet) {
     (void)packet;
@@ -187,4 +193,15 @@ bool hub_route_admits(HubRouteAccess access, HubConnPhase phase) {
         return hub_phase_accepts(access, phase);
     }
     return false;
+}
+
+ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
+    if (conn->should_close) {
+        return ERR_OK;
+    }
+    const HubRoute *route = hub_route_find(packet->type);
+    if (!hub_route_admits(route->access, hub_conn_phase(conn))) {
+        return ERR_MALFORMED_PACKET;
+    }
+    return route->handle(hub, conn, packet);
 }

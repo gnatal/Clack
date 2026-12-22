@@ -418,7 +418,11 @@ if(NOT CLACK_CLIENT_ONLY)
         server/enterprise/db_audit.c
         server/enterprise/db_reports.c
         server/hub/hub.c
-        server/hub/hub_proto.c
+        server/hub/hub_send.c
+        server/hub/hub_bootstrap.c
+        server/features/channels/hub_channel_create.c
+        server/features/messaging/hub_messages.c
+        server/features/messaging/hub_sync.c
         server/hub/hub_routes.c
         server/features/media/hub_blob.c
         server/features/media/hub_emoji.c

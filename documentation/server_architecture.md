@@ -5,12 +5,42 @@ to each other: every client keeps one encrypted connection to the hub, which
 owns users, channels and memberships, stores every message, and fans each one
 out to the channel's online members.
 
-Code: `server/` (`main.c`, `hub.c`, `hub_proto.c`, `hub_blob.c`,
-`blob_store.c`, `segment_log.c`, `server_db.c`, `rate_limit.c`). It shares `src/net/link.c` (framing and encryption) and
-`src/net/protocol.c` (packet encoding) with the client. Wire format:
+Code: `server/`, organized by feature (see [Code layout](#code-layout)). It shares `src/net/link.c` (framing and
+encryption) and `src/net/protocol.c` (packet encoding) with the client. Wire format:
 [`wire_protocol_v2.md`](wire_protocol_v2.md) (on top of [`protocol_v3.md`](protocol_v3.md) / [`protocol_v2.md`](protocol_v2.md)).
 Append-only `mmap` message storage & zero-copy fan-out (Part 8): [`storage_engine.md`](storage_engine.md).
 Control-plane SQLite tables: [`db_schema.md`](db_schema.md).
+
+## Code layout
+
+```text
+server/
+  main.c        CLI entry point
+  hub/          event loop and connection lifecycle (hub.c), routing (hub_routes.c),
+                send/broadcast helpers (hub_send.c), bootstrap streaming, worker thread,
+                rate limiter, config
+  storage/      ServerDb core and statement registry (server_db.c), migrations
+                (db_migrate.c), blob rows, segment log, blob store, backup, retention
+  features/     one folder per domain: auth/ account/ channels/ messaging/ calls/
+                media/ docs/ productivity/
+  enterprise/   roles, admin operations, moderation, SCIM, SSO, federation, audit log
+  ops/          loopback admin listener, metrics, live reload, --status
+  export/       offline Slack-compatible export (clack_export)
+```
+
+Each feature folder holds its packet handlers (`hub_*.c`), its database repository (`db_*.c` + `db_*.h`, owning its
+own SQL), a `*_api.h` with its prototypes and, when it keeps state, a `*_state.h` with the struct `Hub` embeds
+(`hub->call`, `hub->auth`, ...). `hub/hub_ctx.h` defines `struct Hub` and the core API every handler uses.
+
+Patterns:
+
+- **Route table + guard (Command).** `hub_handle_packet` looks up a const `HubRoute {access, handle}` indexed by the
+  packet type and asks one guard, `hub_route_admits(access, hub_conn_phase(conn))`, whether this connection may send
+  it. Server->client types are explicit `OUTBOUND` entries; `test_hub_routes` fails if a type has no entry.
+- **Repository per feature.** One opaque `ServerDb`; each repository registers an `{id, sql}` list that `sdb_open`
+  prepares into one statement cache, refusing an id that is missing or registered twice.
+- **Migration table.** `SDB_MIGRATIONS[i]` upgrades schema v`i` to v`i+1` in one transaction; the schema version
+  is the list's length.
 
 ## 1. One thread, one poll loop
 
