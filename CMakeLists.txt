@@ -436,6 +436,8 @@ if(NOT CLACK_CLIENT_ONLY)
         server/features/auth/hub_auth.c
         server/features/account/hub_profile.c
         server/features/calls/hub_call.c
+        server/features/calls/hub_huddle.c
+        server/features/calls/hub_udp_relay.c
         server/features/channels/hub_group.c
         server/hub/hub_worker.c
         server/storage/blob_store.c

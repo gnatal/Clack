@@ -8,7 +8,7 @@ hardware lifetime invariants implemented in Part 6.
 Implementation:
 * Crypto: `src/crypto/media_crypto.h`, `src/crypto/media_crypto.c`
 * Signaling & Jitter: `src/net/protocol.h/.c`, `src/net/call_wire.h`, `src/net/jitter.h/.c`
-* Hub Signaling & UDP Relay: `server/features/calls/hub_call.c`, `server/hub/hub_loop.c`
+* Hub Signaling & UDP Relay: `server/features/calls/` (`hub_call.c`, `hub_huddle.c`, `hub_udp_relay.c`), `server/hub/hub_loop.c`
 * DSP, Video & Call Engine: `src/media/call_dsp.h/.c`, `src/media/call_video.h/.c`, `src/media/call_engine.h/.c`
 * UI & Controls: `src/ui/app/calls/app_call.c`, `src/ui/components/panels/call_bar.h/.c`, `src/ui/components/dialogs/modals.c`
 
