@@ -21,6 +21,7 @@ static void test_defaults_are_safe(void) {
     CHECK(c.port == CONFIG_DEFAULT_PORT);
     CHECK(c.live.tls_cert_path[0] == '\0');
     CHECK(strcmp(c.workspace_name, "Clack") == 0);
+    CHECK(c.log_format == LOG_FORMAT_TEXT);
 }
 
 static void test_valid_file(void) {
@@ -47,7 +48,8 @@ static void test_valid_file(void) {
         "rate_burst = 50\r\n"
         "register_per_sec = 3\n"
         "[log]\n"
-        "level = \"warn\"\n";
+        "level = \"warn\"\n"
+        "format = \"json\"\n";
     ServerConfig c;
     CHECK(toml(text, &c) == ERR_OK);
     CHECK(strcmp(c.bind_host, "::") == 0 && c.port == 7300);
@@ -58,6 +60,7 @@ static void test_valid_file(void) {
     CHECK(strcmp(c.live.tls_cert_path, "/etc/clack/fullchain.pem") == 0);
     CHECK(c.max_segment_bytes == 1048576u && c.live.user_rate.burst == 50u);
     CHECK(c.live.register_rate.per_second == 3u && c.log_level == LOG_LEVEL_WARN);
+    CHECK(c.log_format == LOG_FORMAT_JSON);
 }
 
 static void test_rejects_hostile_or_mistyped(void) {
@@ -84,6 +87,7 @@ static void test_rejects_hostile_or_mistyped(void) {
         "[storage]\nmax_segment_bytes = 12\n",
         "[limits]\nrate_burst = 0\n",
         "[log]\nlevel = \"loud\"\n",
+        "[log]\nformat = \"xml\"\n",
         "[[server]]\n",
         "[server]\nport = 99999999999999999999999\n",
     };

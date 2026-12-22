@@ -7,7 +7,14 @@
 
 #include "core/err.h"
 
-#define HUB_FANOUT_BUCKETS 12u
+#define HUB_FANOUT_BUCKETS        12u
+#define HUB_METRICS_MAX_FED_PEERS 4u
+#define HUB_METRICS_PEER_LABEL_MAX 16u
+
+typedef struct {
+    char label[HUB_METRICS_PEER_LABEL_MAX];
+    bool is_up;
+} HubFedPeerGauge;
 
 typedef struct {
     uint64_t fanout_bucket_counts[HUB_FANOUT_BUCKETS];
@@ -21,6 +28,8 @@ typedef struct {
     uint64_t auth_refusals_total;
     uint64_t messages_stored_total;
     uint64_t config_reloads_total;
+    uint64_t udp_relay_packets_total;
+    uint64_t udp_relay_drops_total;
 } HubMetrics;
 
 typedef struct {
@@ -32,6 +41,14 @@ typedef struct {
     uint64_t segment_bytes;
     uint64_t blob_files;
     uint64_t blob_bytes;
+    uint64_t uptime_seconds;
+    uint64_t resident_memory_bytes;
+    uint64_t tls_cert_expiry_unix;
+    uint32_t huddles_active;
+    uint64_t sqlite_wal_bytes;
+    uint64_t last_backup_unix;
+    uint32_t fed_peer_count;
+    HubFedPeerGauge fed_peers[HUB_METRICS_MAX_FED_PEERS];
     bool is_tls;
     bool is_db_healthy;
     bool is_segment_log_healthy;

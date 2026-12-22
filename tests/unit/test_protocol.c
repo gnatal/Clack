@@ -1374,6 +1374,56 @@ static void test_v19_report_and_answers_roundtrip(void) {
     for (size_t cut = 1; cut < len; cut++) {
         CHECK(proto_packet_decode(bytes_make(buf, cut), PROTO_DIR_TO_SERVER, &out) != ERR_OK);
     }
+
+    Packet legacy_stats = {.type = PACKET_ADMIN_STATS};
+    legacy_stats.data.admin_stats.db_bytes = 4096u;
+    legacy_stats.data.admin_stats.segment_bytes = 8192u;
+    legacy_stats.data.admin_stats.segment_records = 15u;
+    legacy_stats.data.admin_stats.blob_bytes = 2048u;
+    legacy_stats.data.admin_stats.blob_files = 2u;
+    legacy_stats.data.admin_stats.user_count = 4u;
+    legacy_stats.data.admin_stats.channel_count = 3u;
+    legacy_stats.data.admin_stats.emoji_policy = PROTO_EMOJI_POLICY_EVERYONE;
+    CHECK(roundtrip(&legacy_stats, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(!out.data.admin_stats.has_health && out.data.admin_stats.db_bytes == 4096u);
+
+    Packet stats = legacy_stats;
+    stats.data.admin_stats.has_health = true;
+    stats.data.admin_stats.health_flags = PROTO_HEALTH_DB_OK | PROTO_HEALTH_SEGLOG_OK | PROTO_HEALTH_TLS_ON;
+    stats.data.admin_stats.users_online = 3u;
+    stats.data.admin_stats.connections_active = 5u;
+    stats.data.admin_stats.huddles_active = 1u;
+    stats.data.admin_stats.uptime_seconds = 3661u;
+    stats.data.admin_stats.resident_memory_bytes = 16777216u;
+    stats.data.admin_stats.sqlite_wal_bytes = 4096u;
+    stats.data.admin_stats.last_backup_unix = 1797800000u;
+    stats.data.admin_stats.tls_cert_expiry_unix = 1800000000u;
+    stats.data.admin_stats.fed_peer_count = 2u;
+    stats.data.admin_stats.fed_peers[0].is_up = true;
+    stats.data.admin_stats.fed_peers[0].label = str_from_cstr("acme");
+    stats.data.admin_stats.fed_peers[1].is_up = false;
+    stats.data.admin_stats.fed_peers[1].label = str_from_cstr("globex");
+    CHECK(roundtrip(&stats, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.admin_stats.has_health);
+    CHECK(out.data.admin_stats.health_flags == (PROTO_HEALTH_DB_OK | PROTO_HEALTH_SEGLOG_OK | PROTO_HEALTH_TLS_ON));
+    CHECK(out.data.admin_stats.users_online == 3u && out.data.admin_stats.connections_active == 5u);
+    CHECK(out.data.admin_stats.huddles_active == 1u && out.data.admin_stats.uptime_seconds == 3661u);
+    CHECK(out.data.admin_stats.resident_memory_bytes == 16777216u && out.data.admin_stats.sqlite_wal_bytes == 4096u);
+    CHECK(out.data.admin_stats.last_backup_unix == 1797800000u && out.data.admin_stats.tls_cert_expiry_unix == 1800000000u);
+    CHECK(out.data.admin_stats.fed_peer_count == 2u && out.data.admin_stats.fed_peers[0].is_up &&
+          str_equals(out.data.admin_stats.fed_peers[0].label, str_from_cstr("acme")));
+    CHECK(!out.data.admin_stats.fed_peers[1].is_up &&
+          str_equals(out.data.admin_stats.fed_peers[1].label, str_from_cstr("globex")));
+    CHECK(proto_packet_encode(&stats, buf, sizeof(buf), &len) == ERR_OK);
+    for (size_t cut = 1; cut < len; cut++) {
+        CHECK(proto_packet_decode(bytes_make(buf, cut), PROTO_DIR_TO_CLIENT, &out) != ERR_OK ||
+              !out.data.admin_stats.has_health);
+    }
+    stats.data.admin_stats.health_flags = 0x80u;
+    CHECK(proto_packet_encode(&stats, buf, sizeof(buf), &len) != ERR_OK);
+    stats.data.admin_stats.health_flags = PROTO_HEALTH_DB_OK;
+    stats.data.admin_stats.fed_peer_count = PROTO_MAX_FED_PEERS + 1u;
+    CHECK(proto_packet_encode(&stats, buf, sizeof(buf), &len) != ERR_OK);
 }
 
 int main(void) {

@@ -9,6 +9,7 @@
 #include "crypto/e2ee.h"
 #include "crypto/sender_keys.h"
 #include "hub.h"
+#include "hub_status.h"
 #include "net/transport.h"
 #include "test_util.h"
 
@@ -684,6 +685,9 @@ static void test_two_hub_federation(void) {
     fed_peer(&cfg_b, "b", "a", key_a, 0);
     live_hub_run(&hub_b, &cfg_b);
     HubConfig cfg_a = live_hub_config(&hub_a);
+    cfg_a.has_admin_listener = true;
+    cfg_a.admin_host = "127.0.0.1";
+    cfg_a.admin_port = 0;
     fed_peer(&cfg_a, "a", "b", key_b, hub_b.port);
     live_hub_run(&hub_a, &cfg_a);
 
@@ -727,6 +731,10 @@ static void test_two_hub_federation(void) {
     SkReceiver wrong = {0};
     CHECK(!install_key(&bob, &(Binding){.channel = shared_b, .bind_channel = shared_b, .bind_self = bob.user_id},
                        alice_on_b, alice_on_b, &wrong));
+    HubStatusSummary fed_status = {0};
+    CHECK(hub_status_fetch("127.0.0.1", hub_admin_port(hub_a.hub), &fed_status, NULL) == ERR_OK);
+    CHECK(fed_status.fed_peer_count == 1u && strcmp(fed_status.fed_peers[0].label, "b") == 0 &&
+          fed_status.fed_peers[0].is_up);
 
     SkChain bob_chain = {0};
     CHECK(sk_chain_generate(&bob_chain) == ERR_OK);

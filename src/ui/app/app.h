@@ -91,6 +91,7 @@ typedef enum {
 typedef struct {
   bool has_info;
   char name[PROTO_MAX_WORKSPACE_NAME_BYTES + 1];
+  char server_version[PROTO_MAX_SERVER_VERSION_BYTES + 1];
   ProtoRegistration registration;
   uint32_t features;
   uint8_t profile_field_count;

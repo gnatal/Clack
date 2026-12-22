@@ -42,6 +42,7 @@ typedef enum {
     SET_REGISTER_BURST,
     SET_REGISTER_PER_SEC,
     SET_LOG_LEVEL,
+    SET_LOG_FORMAT,
     SET_FED_LABEL,
     SET_FED_PEERS,
     SET_LEGAL_HOLD,
@@ -115,6 +116,8 @@ static const Setting SETTINGS[SET_COUNT] = {
      "--register-per-sec", NULL, "Hub-wide sustained sign-ups per second (default 2)"},
     {SET_LOG_LEVEL, VALUE_STRING, "log", "level", "CLACK_LOG_LEVEL", "--log-level", NULL,
      "debug | info | warn | error (default info)"},
+    {SET_LOG_FORMAT, VALUE_STRING, "log", "format", "CLACK_LOG_FORMAT", "--log-format", NULL,
+     "text | json (default text)"},
     {SET_FED_LABEL, VALUE_STRING, "federation", "label", "CLACK_FED_LABEL", "--fed-label", NULL,
      "This hub's label as federation peers know it ([a-z0-9-], 1..15)"},
     {SET_FED_PEERS, VALUE_STRING, "federation", "peers", "CLACK_FED_PEERS", "--fed-peers", NULL,
@@ -172,6 +175,7 @@ void server_config_defaults(ServerConfig *out) {
     snprintf(c.seg_dir, sizeof(c.seg_dir), "%s", CONFIG_DEFAULT_SEG_DIR);
     snprintf(c.workspace_name, sizeof(c.workspace_name), "%s", HUB_DEFAULT_WORKSPACE_NAME);
     c.log_level = LOG_LEVEL_INFO;
+    c.log_format = LOG_FORMAT_TEXT;
     c.live.user_rate.burst = 20u;
     c.live.user_rate.per_second = 5u;
     c.live.register_rate.burst = 10u;
@@ -271,6 +275,18 @@ static bool config_parse_log_level(StrSlice text, LogLevel *out) {
             *out = levels[i];
             return true;
         }
+    }
+    return false;
+}
+
+static bool config_parse_log_format(StrSlice text, LogFormat *out) {
+    if (str_equals(text, str_from_cstr("text"))) {
+        *out = LOG_FORMAT_TEXT;
+        return true;
+    }
+    if (str_equals(text, str_from_cstr("json"))) {
+        *out = LOG_FORMAT_JSON;
+        return true;
     }
     return false;
 }
@@ -575,6 +591,7 @@ static bool config_store_string(SettingId id, StrSlice s, ServerConfig *c) {
     case SET_SEG_DIR: return config_copy_path(s, c->seg_dir);
     case SET_REGISTRATION: return config_parse_registration(s, &c->live.registration);
     case SET_LOG_LEVEL: return config_parse_log_level(s, &c->log_level);
+    case SET_LOG_FORMAT: return config_parse_log_format(s, &c->log_format);
     case SET_FED_LABEL: return config_store_fed_label(s, c);
     case SET_FED_PEERS: return config_store_fed_peers(s, c);
     case SET_EXPORT_DIR:
@@ -1115,6 +1132,7 @@ ErrCode server_config_reload(void *ctx, HubLiveSettings *out) {
     if (err == ERR_OK) {
         *out = c->live;
         log_set_level(c->log_level);
+        log_set_format(c->log_format);
         LOG_INFO("configuration reloaded (registration %s)",
                  server_config_registration_name(c->live.registration));
     } else {

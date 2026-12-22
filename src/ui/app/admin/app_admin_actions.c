@@ -98,7 +98,8 @@ static void app_admin_load_tab(AppState *state) {
     switch (admin->tab) {
     case ADMIN_TAB_USERS:      app_admin_load_users(state, 0); break;
     case ADMIN_TAB_CHANNELS:   app_admin_load_channels(state); break;
-    case ADMIN_TAB_STORAGE:    app_admin_simple(state, PROTO_ADMIN_STORAGE_STATS, 0, 0); break;
+    case ADMIN_TAB_STORAGE:
+    case ADMIN_TAB_HEALTH:     app_admin_simple(state, PROTO_ADMIN_STORAGE_STATS, 0, 0); break;
     case ADMIN_TAB_MODERATION: app_admin_load_reports(state); break;
     case ADMIN_TAB_AUDIT:      app_admin_load_audit(state, 0); break;
     case ADMIN_TAB_COMPLIANCE:
@@ -154,6 +155,7 @@ uint32_t app_admin_field_count(const AppState *state) {
     case ADMIN_TAB_COMPLIANCE: return 2;
     case ADMIN_TAB_INVITES:
     case ADMIN_TAB_AUDIT:
+    case ADMIN_TAB_HEALTH:
     case ADMIN_TAB_COUNT:      return 0;
     }
     return 0;

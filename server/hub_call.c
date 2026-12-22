@@ -157,10 +157,10 @@ static void hub_udp_handle_stun(Hub *hub, const uint8_t *buf, const struct socka
     (void)ignored;
 }
 
-static void hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len,
+static bool hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len,
                                         const struct sockaddr_in *from) {
     if (hub->huddles == NULL) {
-        return;
+        return false;
     }
     const uint8_t *tok = &buf[1];
     for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
@@ -183,7 +183,7 @@ static void hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len,
         sender->udp_addr = *from;
         sender->has_udp = true;
         if (len <= CALL_UDP_RELAY_HDR_BYTES) {
-            return;
+            return true;
         }
 
         int64_t now = link_now_ms();
@@ -201,7 +201,8 @@ static void hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len,
                                 : (HUB_HUDDLE_MAX_BYTES_PER_SEC + HUB_HUDDLE_AUDIO_HEADROOM);
         if (sender->rate_window_bytes + (uint64_t)len > cap) {
             sender->dropped_packets++;
-            return;
+            hub->metrics.udp_relay_drops_total++;
+            return true;
         }
         sender->rate_window_bytes += (uint64_t)len;
 
@@ -214,13 +215,18 @@ static void hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len,
                 continue;
             }
             memcpy(&buf[1], dst->relay_token, PROTO_RELAY_TOKEN_BYTES);
-            ssize_t ignored = plat_sendto(hub->udp_fd, buf, len,
-                                          (const struct sockaddr *)&dst->udp_addr,
-                                          (socklen_t)sizeof(dst->udp_addr));
-            (void)ignored;
+            ssize_t sent = plat_sendto(hub->udp_fd, buf, len,
+                                       (const struct sockaddr *)&dst->udp_addr,
+                                       (socklen_t)sizeof(dst->udp_addr));
+            if (sent > 0) {
+                hub->metrics.udp_relay_packets_total++;
+            } else {
+                hub->metrics.udp_relay_drops_total++;
+            }
         }
-        return;
+        return true;
     }
+    return false;
 }
 
 static void hub_udp_handle_relay(Hub *hub, uint8_t *buf, size_t len,
@@ -243,24 +249,34 @@ static void hub_udp_handle_relay(Hub *hub, uint8_t *buf, size_t len,
                 c->has_caller_udp = true;
                 if (len > CALL_UDP_RELAY_HDR_BYTES && c->has_callee_udp) {
                     memcpy(&buf[1], c->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
-                    ssize_t ignored = plat_sendto(hub->udp_fd, buf, len, (const struct sockaddr *)&c->callee_udp_addr,
-                                                  (socklen_t)sizeof(c->callee_udp_addr));
-                    (void)ignored;
+                    ssize_t sent = plat_sendto(hub->udp_fd, buf, len, (const struct sockaddr *)&c->callee_udp_addr,
+                                               (socklen_t)sizeof(c->callee_udp_addr));
+                    if (sent > 0) {
+                        hub->metrics.udp_relay_packets_total++;
+                    } else {
+                        hub->metrics.udp_relay_drops_total++;
+                    }
                 }
             } else {
                 c->callee_udp_addr = *from;
                 c->has_callee_udp = true;
                 if (len > CALL_UDP_RELAY_HDR_BYTES && c->has_caller_udp) {
                     memcpy(&buf[1], c->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
-                    ssize_t ignored = plat_sendto(hub->udp_fd, buf, len, (const struct sockaddr *)&c->caller_udp_addr,
-                                                  (socklen_t)sizeof(c->caller_udp_addr));
-                    (void)ignored;
+                    ssize_t sent = plat_sendto(hub->udp_fd, buf, len, (const struct sockaddr *)&c->caller_udp_addr,
+                                               (socklen_t)sizeof(c->caller_udp_addr));
+                    if (sent > 0) {
+                        hub->metrics.udp_relay_packets_total++;
+                    } else {
+                        hub->metrics.udp_relay_drops_total++;
+                    }
                 }
             }
             return;
         }
     }
-    hub_udp_handle_huddle_relay(hub, buf, len, from);
+    if (!hub_udp_handle_huddle_relay(hub, buf, len, from)) {
+        hub->metrics.udp_relay_drops_total++;
+    }
 }
 
 void hub_call_on_udp_readable(Hub *hub) {

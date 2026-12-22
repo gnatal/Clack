@@ -1,10 +1,17 @@
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "core/log.h"
 #include "hub_internal.h"
 #include "platform/plat_fs.h"
+#include "platform/plat_mem.h"
 #include "platform/plat_net.h"
+
+_Static_assert(HUB_METRICS_MAX_FED_PEERS >= HUB_MAX_FED_PEERS, "fed peer gauge capacity");
+_Static_assert(HUB_METRICS_PEER_LABEL_MAX > PROTO_MAX_PEER_LABEL_BYTES, "fed peer label capacity");
+
+static const char META_LAST_BACKUP_S[] = "last_backup_at_s";
 
 static bool hub_live_has_tls(const HubLiveSettings *live) {
     return live->tls_cert_path[0] != '\0' || live->tls_key_path[0] != '\0';
@@ -159,8 +166,68 @@ void hub_identity_public(const Hub *hub, uint8_t out[AUTH_IDENTITY_PUBLIC_BYTES]
     memcpy(out, hub->identity.public_key, AUTH_IDENTITY_PUBLIC_BYTES);
 }
 
+static uint64_t hub_wal_bytes(const char *db_path) {
+    if (db_path == NULL || db_path[0] == '\0' || db_path[0] == ':') {
+        return 0u;
+    }
+    char wal[HUB_MAX_PATH_BYTES + 8];
+    int n = snprintf(wal, sizeof(wal), "%s-wal", db_path);
+    if (n <= 0 || (size_t)n >= sizeof(wal)) {
+        return 0u;
+    }
+    PlatStat st = {0};
+    return (plat_stat(wal, &st) == 0 && st.st_size > 0) ? (uint64_t)st.st_size : 0u;
+}
+
+static uint64_t hub_last_backup_unix(ServerDb *db) {
+    if (db == NULL) {
+        return 0u;
+    }
+    uint8_t raw[8] = {0};
+    bool found = false;
+    if (sdb_meta_get(db, META_LAST_BACKUP_S, raw, sizeof(raw), &found) != ERR_OK || !found) {
+        return 0u;
+    }
+    uint64_t ts = 0;
+    for (size_t i = 0; i < 8u; i++) {
+        ts = (ts << 8u) | raw[i];
+    }
+    return ts;
+}
+
+static uint32_t hub_active_huddles(const Hub *hub) {
+    uint32_t active = 0;
+    if (hub->huddles == NULL) {
+        return 0u;
+    }
+    for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
+        if (hub->huddles[i].is_active) {
+            active++;
+        }
+    }
+    return active;
+}
+
+static void hub_collect_fed_gauges(const Hub *hub, HubGauges *g) {
+    uint32_t count = hub->config.fed_peer_count;
+    if (count > HUB_METRICS_MAX_FED_PEERS) {
+        count = HUB_METRICS_MAX_FED_PEERS;
+    }
+    g->fed_peer_count = count;
+    for (uint32_t i = 0; i < count; i++) {
+        snprintf(g->fed_peers[i].label, sizeof(g->fed_peers[i].label), "%s", hub->config.fed_peers[i].label);
+        g->fed_peers[i].is_up = hub_fed_is_linked(hub, i);
+    }
+}
+
 void hub_collect_gauges(Hub *hub, HubGauges *out) {
     HubGauges g = {0};
+    int64_t now_mono = link_now_ms();
+    g.uptime_seconds = (now_mono > hub->started_at_mono_ms) ? (uint64_t)((now_mono - hub->started_at_mono_ms) / 1000)
+                                                            : 0u;
+    PlatMemStats mem = {0};
+    plat_mem_query(&mem);
+    g.resident_memory_bytes = mem.has_rss ? mem.rss_bytes : 0u;
     g.connections_active = hub->conn_count;
     for (uint32_t i = 0; i < hub->user_count; i++) {
         if (hub->users[i].online_count > 0) {
@@ -169,13 +236,19 @@ void hub_collect_gauges(Hub *hub, HubGauges *out) {
     }
     g.users_total = hub->user_count;
     g.channels_total = hub->channel_count;
+    g.huddles_active = hub_active_huddles(hub);
     g.segment_records = seglog_total_records(hub->seglog);
     g.segment_bytes = seglog_total_bytes(hub->seglog);
+    g.sqlite_wal_bytes = hub_wal_bytes(hub->config.db_path);
+    g.last_backup_unix = hub_last_backup_unix(hub->db);
     g.is_tls = hub->tls_ctx != NULL;
+    int64_t cert_exp = tls_context_cert_expiry_unix(hub->tls_ctx);
+    g.tls_cert_expiry_unix = (cert_exp > 0) ? (uint64_t)cert_exp : 0u;
     g.is_db_healthy = sdb_ping(hub->db) == ERR_OK &&
                       sdb_blob_totals(hub->db, &g.blob_files, &g.blob_bytes) == ERR_OK;
     g.is_segment_log_healthy = hub->seglog != NULL && hub->seg_dir[0] != '\0' &&
                                plat_dir_is_writable(hub->seg_dir);
+    hub_collect_fed_gauges(hub, &g);
     uint64_t boot = hub->boot_segment_records;
     hub->metrics.messages_stored_total = (g.segment_records > boot) ? g.segment_records - boot : 0u;
     *out = g;

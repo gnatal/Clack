@@ -16,6 +16,7 @@ Dialogs and full-window screens.
 - `#define AC_AUDIT_AUTHZ_DENIED 24u` — AUDIT_AUTHZ_DENIED.
 - `static const char *const AC_AUDIT_NAMES[] = {` — Wire values of AuditAction (server/audit_log.h); index = value - 1.
 - `static const char *ac_group_name(const AppState *state, uint64_t group_id) {` — Compliance
+- `static void ac_health(const AppState *state, Arena *frame) {` — Server Health tab: surfaces hub status, uptime, RSS, online users, storage/WAL/backup state, TLS certificate expiry warning (<14d / expired), and federation peer status using quiet text rows and a quiet Refresh link.
 - `typedef struct {` — Layout
 - `static StrSlice ac_badge_text(const AppState *state) {` — Shield badge
 

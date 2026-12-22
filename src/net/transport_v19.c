@@ -157,6 +157,29 @@ static void net_v19_on_stats(const Packet *p, NetEvent *evt) {
     evt->data.admin_stats.open_reports = p->data.admin_stats.open_reports;
     evt->data.admin_stats.last_gc_at_ms = p->data.admin_stats.last_gc_at_ms;
     evt->data.admin_stats.last_gc_bytes = p->data.admin_stats.last_gc_bytes;
+    evt->data.admin_stats.has_health = p->data.admin_stats.has_health;
+    if (!p->data.admin_stats.has_health) {
+        return;
+    }
+    evt->data.admin_stats.health_flags = p->data.admin_stats.health_flags;
+    evt->data.admin_stats.users_online = p->data.admin_stats.users_online;
+    evt->data.admin_stats.connections_active = p->data.admin_stats.connections_active;
+    evt->data.admin_stats.huddles_active = p->data.admin_stats.huddles_active;
+    evt->data.admin_stats.uptime_seconds = p->data.admin_stats.uptime_seconds;
+    evt->data.admin_stats.resident_memory_bytes = p->data.admin_stats.resident_memory_bytes;
+    evt->data.admin_stats.sqlite_wal_bytes = p->data.admin_stats.sqlite_wal_bytes;
+    evt->data.admin_stats.last_backup_unix = p->data.admin_stats.last_backup_unix;
+    evt->data.admin_stats.tls_cert_expiry_unix = p->data.admin_stats.tls_cert_expiry_unix;
+    uint8_t n = p->data.admin_stats.fed_peer_count;
+    if (n > PROTO_MAX_FED_PEERS) {
+        n = PROTO_MAX_FED_PEERS;
+    }
+    evt->data.admin_stats.fed_peer_count = n;
+    for (uint8_t i = 0; i < n; i++) {
+        evt->data.admin_stats.fed_peers[i].is_up = p->data.admin_stats.fed_peers[i].is_up;
+        v19_copy(evt->data.admin_stats.fed_peers[i].label, sizeof(evt->data.admin_stats.fed_peers[i].label),
+                 p->data.admin_stats.fed_peers[i].label);
+    }
 }
 
 static void net_v19_on_user(const Packet *p, NetEvent *evt) {

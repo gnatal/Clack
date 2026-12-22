@@ -923,6 +923,7 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     hub->udp_fd = -1;
     hub->wake_read_fd = -1;
     hub->wake_write_fd = -1;
+    hub->started_at_mono_ms = link_now_ms();
     hub_fed_init(hub);
     atomic_init(&hub->should_stop, false);
     atomic_init(&hub->should_reload, false);

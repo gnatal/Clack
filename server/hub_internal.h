@@ -368,6 +368,7 @@ struct Hub {
     uint16_t admin_port;
     HubAdminConn *admin_conns;
     HubMetrics metrics;
+    int64_t started_at_mono_ms;
     uint64_t boot_segment_records;
     char seg_dir[HUB_MAX_PATH_BYTES];
     int64_t next_scheduled_wall_ms;

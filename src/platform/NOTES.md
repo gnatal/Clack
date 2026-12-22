@@ -93,6 +93,7 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 - `break;` — KERN_INVALID_ADDRESS: past the last region.
 - `malloc_zone_statistics(NULL, &stats);` — NULL: every zone.
 - `_HEAPINFO info = {0};` — The CRT heap walk counts every block in use; it is only run by the benchmark, never per frame.
+- `static void plat_mem_query_linux_status_rss(PlatMemStats *out) {` — Fallback for Linux environments where /proc/self/smaps_rollup is absent or unreadable; parses VmRSS from /proc/self/status into rss_bytes.
 
 ## `plat_mem.h`
 - **File overview:** Process memory figures for the Part 22 benchmarks (--bench-startup).
@@ -176,6 +177,7 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 ## `plat_time.h`
 - **File overview:** Calendar time helpers (Part 17). struct tm's tm_gmtoff is a BSD/glibc extension (hidden by strict POSIX builds on Linux, absent on Windows), so the UTC offset is computed from localtime and gmtime instead.
 - `bool plat_localtime(time_t t, struct tm *out);` — Thread-safe localtime_r / gmtime_r (localtime_s / gmtime_s on Windows).
+- `bool plat_tm_to_utc_seconds(const struct tm *utc, int64_t *out_seconds);` — Pure Gregorian calendar-to-epoch conversion for UTC struct tm (no timezone state, portable across POSIX and Windows); used for X.509 certificate expiry timestamps.
 - `int32_t plat_tm_offset_seconds(const struct tm *local, const struct tm *utc);` — Difference between two broken-down times of the same instant, in seconds (local - utc). Pure; exposed for tests.
 - `int32_t plat_utc_offset_seconds(time_t t);` — This computer's offset from UTC at time t (e.g. -10800 for UTC-3).
 

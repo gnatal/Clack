@@ -12,6 +12,7 @@
 #include "crypto/crypto.h"
 #include "crypto/media_crypto.h"
 #include "hub.h"
+#include "hub_status.h"
 #include "media/screen_annotate.h"
 #include "net/call_wire.h"
 #include "net/jitter.h"
@@ -32,6 +33,7 @@ typedef struct {
     bool is_running;
     uint16_t port;
     uint16_t udp_port;
+    uint16_t admin_port;
     char dir[256];
     char db_path[300];
     char seg_dir[300];
@@ -74,6 +76,9 @@ static void live_hub_start(LiveHub *lh) {
     HubConfig cfg = {0};
     cfg.port = 0;
     cfg.is_loopback_only = true;
+    cfg.has_admin_listener = true;
+    cfg.admin_host = "127.0.0.1";
+    cfg.admin_port = 0;
     cfg.db_path = lh->db_path;
     cfg.blob_dir = lh->blob_dir;
     cfg.seg_dir = lh->seg_dir;
@@ -83,7 +88,8 @@ static void live_hub_start(LiveHub *lh) {
     CHECK_ERR(hub_create(&cfg, &lh->hub), ERR_OK);
     lh->port = hub_port(lh->hub);
     lh->udp_port = hub_udp_port(lh->hub);
-    CHECK(lh->udp_port != 0);
+    lh->admin_port = hub_admin_port(lh->hub);
+    CHECK(lh->udp_port != 0 && lh->admin_port != 0);
     CHECK(pthread_create(&lh->thread, NULL, hub_thread_fn, lh) == 0);
     lh->is_running = true;
 }
@@ -480,6 +486,11 @@ static void test_six_participant_huddle_sfu(void) {
     CHECK(bob_got_annotate);
     CHECK(multi_jitter_active_speaker(bob_jitter, 2000) == peers[2].user_id);
     multi_jitter_destroy(&bob_jitter);
+
+    HubStatusSummary huddle_status = {0};
+    CHECK_ERR(hub_status_fetch("127.0.0.1", lh.admin_port, &huddle_status, NULL), ERR_OK);
+    CHECK(huddle_status.huddles_active == 1u);
+    CHECK(huddle_status.udp_relay_packets_total >= 15u);
 
     NetCommand leave = {0};
     leave.type = NET_CMD_HUDDLE_LEAVE;

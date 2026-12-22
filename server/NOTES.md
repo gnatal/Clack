@@ -939,6 +939,11 @@ Extracted code comments for `server/`, anchored by file and nearby symbol.
 
 ## `hub_metrics.c`
 - `typedef struct {` — Appends formatted text; once anything fails to fit, the writer stays failed.
+- `static void tw_label_escaped(TextWriter *w, const char *text) {` — Escapes quotes, backslashes, and newlines in Prometheus label values and drops other control characters.
+- `static void hub_metrics_render_fed_peers(TextWriter *w, const HubGauges *g) {` — Emits clack_federation_peer_up{peer="..."} series only when at least one federation peer is configured.
+
+## `hub_status.c` / `hub_status.h`
+- **File overview:** Native CLI status monitor (`clack_server --status`). Pure parsers (`hub_status_parse_healthz` via core/json.h, `hub_status_parse_metrics` for Prometheus text exposition), Prometheus-compatible linear-interpolation histogram quantiles (`hub_status_quantile_ms`), formatter (`hub_status_format`), and timeout-bounded loopback HTTP client (`hub_status_fetch` over plat_net). Never exposes secrets; defaults wildcard bind hosts (`0.0.0.0`, `::`) to `127.0.0.1`.
 
 ## `hub_metrics.h`
 - `#define HUB_FANOUT_BUCKETS 12u` — Operational counters for the admin listener's GET /metrics (Part 13), in Prometheus text exposition format. Pure: no I/O, no allocation. Counts and sizes only: never user names, message bodies or keys.
@@ -986,6 +991,8 @@ Extracted code comments for `server/`, anchored by file and nearby symbol.
 - `hub_retention_tick(hub, hub_wall_clock_ms());` — Part 21: retention + blob GC.
 - `uint16_t hub_admin_port(const Hub *hub) {` — Accessors and gauges
 - `g.is_segment_log_healthy = hub->seglog != NULL && hub->seg_dir[0] != '\0' &&` — The log is healthy when its directory is still there and writable.
+- `static uint64_t hub_wal_bytes(const char *db_path) {` — Measures `<db_path>-wal` bytes (0 for in-memory or absent WAL) for `clack_sqlite_wal_bytes` and Admin Console health.
+- `static uint64_t hub_last_backup_unix(ServerDb *db) {` — Reads `hub_meta.last_backup_at_s` written by `backup.c` after verified `--backup` runs so the live hub reports `clack_last_backup_timestamp_seconds` across processes and restarts.
 
 ## `hub_productivity.c`
 - **File overview:** Pins, typing indicators and read cursors (Part 14A, protocol v13).

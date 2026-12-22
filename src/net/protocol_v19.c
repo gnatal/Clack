@@ -274,6 +274,27 @@ static bool proto_v19_report_is_encodable(const Packet *p) {
            p->data.admin_report.sealed.len <= PROTO_MAX_REPORT_SEALED_BYTES;
 }
 
+static bool proto_v19_stats_is_encodable(const Packet *p) {
+    if (!proto_emoji_policy_is_known((uint32_t)p->data.admin_stats.emoji_policy) ||
+        p->data.admin_stats.last_gc_at_ms < 0) {
+        return false;
+    }
+    if (!p->data.admin_stats.has_health) {
+        return true;
+    }
+    if ((p->data.admin_stats.health_flags & (uint8_t)~PROTO_HEALTH_FLAGS_MASK) != 0 ||
+        p->data.admin_stats.fed_peer_count > PROTO_MAX_FED_PEERS) {
+        return false;
+    }
+    for (uint8_t i = 0; i < p->data.admin_stats.fed_peer_count; i++) {
+        StrSlice label = p->data.admin_stats.fed_peers[i].label;
+        if (label.len == 0 || !proto_admin_text_is_valid(label, PROTO_MAX_PEER_LABEL_BYTES)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool proto_v19_is_encodable(const Packet *p) {
     switch (p->type) {
     case PACKET_ADMIN:
@@ -299,8 +320,7 @@ bool proto_v19_is_encodable(const Packet *p) {
     case PACKET_ADMIN_REPORT:
         return proto_v19_report_is_encodable(p);
     case PACKET_ADMIN_STATS:
-        return proto_emoji_policy_is_known((uint32_t)p->data.admin_stats.emoji_policy) &&
-               p->data.admin_stats.last_gc_at_ms >= 0;
+        return proto_v19_stats_is_encodable(p);
     case PACKET_ADMIN_LIST_DONE:
         return proto_admin_op_is_known(p->data.admin_list_done.op);
     case PACKET_MODERATION:
@@ -340,6 +360,23 @@ static void proto_v19_write_stats(Writer *w, const Packet *p) {
     writer_u32(w, p->data.admin_stats.open_reports);
     writer_u64(w, (uint64_t)p->data.admin_stats.last_gc_at_ms);
     writer_u64(w, p->data.admin_stats.last_gc_bytes);
+    if (!p->data.admin_stats.has_health) {
+        return;
+    }
+    writer_u8(w, p->data.admin_stats.health_flags);
+    writer_u32(w, p->data.admin_stats.users_online);
+    writer_u32(w, p->data.admin_stats.connections_active);
+    writer_u32(w, p->data.admin_stats.huddles_active);
+    writer_u64(w, p->data.admin_stats.uptime_seconds);
+    writer_u64(w, p->data.admin_stats.resident_memory_bytes);
+    writer_u64(w, p->data.admin_stats.sqlite_wal_bytes);
+    writer_u64(w, p->data.admin_stats.last_backup_unix);
+    writer_u64(w, p->data.admin_stats.tls_cert_expiry_unix);
+    writer_u8(w, p->data.admin_stats.fed_peer_count);
+    for (uint8_t i = 0; i < p->data.admin_stats.fed_peer_count; i++) {
+        writer_u8(w, p->data.admin_stats.fed_peers[i].is_up ? 1u : 0u);
+        writer_short_text(w, p->data.admin_stats.fed_peers[i].label);
+    }
 }
 
 static void proto_v19_write_admin_user(Writer *w, const Packet *p) {
@@ -471,6 +508,32 @@ static bool reader_admin_report(Reader *r, Packet *p) {
            reader_u16_bytes(r, PROTO_MAX_REPORT_SEALED_BYTES, &p->data.admin_report.sealed);
 }
 
+static bool reader_admin_stats_health(Reader *r, Packet *p) {
+    if (!reader_u8(r, &p->data.admin_stats.health_flags) ||
+        (p->data.admin_stats.health_flags & (uint8_t)~PROTO_HEALTH_FLAGS_MASK) != 0 ||
+        !reader_u32(r, &p->data.admin_stats.users_online) ||
+        !reader_u32(r, &p->data.admin_stats.connections_active) ||
+        !reader_u32(r, &p->data.admin_stats.huddles_active) ||
+        !reader_u64(r, &p->data.admin_stats.uptime_seconds) ||
+        !reader_u64(r, &p->data.admin_stats.resident_memory_bytes) ||
+        !reader_u64(r, &p->data.admin_stats.sqlite_wal_bytes) ||
+        !reader_u64(r, &p->data.admin_stats.last_backup_unix) ||
+        !reader_u64(r, &p->data.admin_stats.tls_cert_expiry_unix) ||
+        !reader_u8(r, &p->data.admin_stats.fed_peer_count) ||
+        p->data.admin_stats.fed_peer_count > PROTO_MAX_FED_PEERS) {
+        return false;
+    }
+    for (uint8_t i = 0; i < p->data.admin_stats.fed_peer_count; i++) {
+        if (!reader_bool(r, &p->data.admin_stats.fed_peers[i].is_up) ||
+            !reader_line(r, PROTO_MAX_PEER_LABEL_BYTES, &p->data.admin_stats.fed_peers[i].label) ||
+            p->data.admin_stats.fed_peers[i].label.len == 0) {
+            return false;
+        }
+    }
+    p->data.admin_stats.has_health = true;
+    return true;
+}
+
 static bool reader_admin_stats(Reader *r, Packet *p) {
     uint8_t emoji_policy = 0;
     if (!reader_u64(r, &p->data.admin_stats.db_bytes) || !reader_u64(r, &p->data.admin_stats.segment_bytes) ||
@@ -483,8 +546,15 @@ static bool reader_admin_stats(Reader *r, Packet *p) {
         return false;
     }
     p->data.admin_stats.emoji_policy = (ProtoEmojiPolicy)emoji_policy;
-    return reader_u32(r, &p->data.admin_stats.open_reports) && reader_time_ms(r, &p->data.admin_stats.last_gc_at_ms) &&
-           reader_u64(r, &p->data.admin_stats.last_gc_bytes);
+    if (!reader_u32(r, &p->data.admin_stats.open_reports) || !reader_time_ms(r, &p->data.admin_stats.last_gc_at_ms) ||
+        !reader_u64(r, &p->data.admin_stats.last_gc_bytes)) {
+        return false;
+    }
+    if (r->pos == r->data.len) {
+        p->data.admin_stats.has_health = false;
+        return true;
+    }
+    return reader_admin_stats_health(r, p);
 }
 
 static bool reader_moderation(Reader *r, Packet *p) {

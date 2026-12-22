@@ -435,6 +435,7 @@ if(NOT CLACK_CLIENT_ONLY)
         server/hub_account.c
         server/hub_security.c
         server/hub_metrics.c
+        server/hub_status.c
         server/hub_admin.c
         server/hub_ops.c
         server/hub_invite.c
@@ -497,7 +498,7 @@ clack_strict(clack_loadgen)
 if(CLACK_SERVER_ONLY)
     # Server-only builds still run the server's own tests.
     enable_testing()
-    foreach(t test_server_config test_invite_codes)
+    foreach(t test_server_config test_invite_codes test_hub_metrics)
         add_executable(${t} tests/unit/${t}.c)
         target_include_directories(${t} PRIVATE tests)
         target_link_libraries(${t} PRIVATE clack_hub clack_net clack_crypto)
@@ -706,6 +707,7 @@ endif()
 clack_test(test_cache_lru tests/unit/test_cache_lru.c clack_media clack_crypto)
 if(NOT CLACK_CLIENT_ONLY)
     clack_test(test_segment_log   tests/unit/test_segment_log.c   clack_hub)
+    clack_test(test_hub_metrics   tests/unit/test_hub_metrics.c   clack_hub)
     clack_test(test_server_config tests/unit/test_server_config.c clack_hub)
     target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
     # Part 21: roles, audit chain, retention GC.

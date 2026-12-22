@@ -43,3 +43,6 @@ Extracted code comments for `tools/`, anchored by file and nearby symbol.
 - `return false;` — Not invited yet.
 - `if (!has_created && lg_all_online(lg)) {` — Invites only succeed once every bot account exists.
 
+## `clack-status.sh`
+- **File overview:** Zero-dependency (curl + awk, no jq) terminal status view fetching `/healthz` and `/metrics` from the loopback admin listener; mirrors `clack_server --status` for operators who prefer a standalone shell check.
+

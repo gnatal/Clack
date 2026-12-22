@@ -21,6 +21,7 @@
 #include "crypto/crypto.h"
 #include "crypto/e2ee.h"
 #include "hub.h"
+#include "hub_status.h"
 #include "net/transport.h"
 #include "test_util.h"
 #include "ui/model/settings/workspace.h"
@@ -383,6 +384,8 @@ static size_t http_request(uint16_t port, const char *request, char *out, size_t
     return used;
 }
 
+static int run_server(char *const argv[]);
+
 static void test_admin_endpoints(const LiveHub *lh) {
     static char resp[32768];
     CHECK(lh->admin_port != 0);
@@ -391,12 +394,33 @@ static void test_admin_endpoints(const LiveHub *lh) {
     CHECK(strstr(resp, "application/json") != NULL && strstr(resp, "\"status\":\"ok\"") != NULL);
     http_request(lh->admin_port, "GET /metrics HTTP/1.1\r\nHost: x\r\n\r\n", resp, sizeof(resp));
     CHECK(strncmp(resp, "HTTP/1.1 200", 12) == 0);
-    const char *expected[] = {"clack_connections_active ", "clack_fanout_latency_seconds_bucket{le=",
-                              "clack_segment_bytes ",      "clack_blob_bytes ",
-                              "clack_messages_total ",     "clack_tls_enabled 1"};
+    const char *expected[] = {"clack_connections_active ",
+                              "clack_fanout_latency_seconds_bucket{le=",
+                              "clack_segment_bytes ",
+                              "clack_blob_bytes ",
+                              "clack_messages_total ",
+                              "clack_tls_enabled 1",
+                              "clack_process_uptime_seconds ",
+                              "clack_process_resident_memory_bytes ",
+                              "clack_tls_cert_expiry_timestamp_seconds ",
+                              "clack_huddles_active ",
+                              "clack_udp_relay_packets_total ",
+                              "clack_udp_relay_drops_total ",
+                              "clack_sqlite_wal_bytes ",
+                              "clack_last_backup_timestamp_seconds "};
     for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
         CHECK(strstr(resp, expected[i]) != NULL);
     }
+    HubStatusSummary summary = {0};
+    int http_code = 0;
+    CHECK(hub_status_fetch("127.0.0.1", lh->admin_port, &summary, &http_code) == ERR_OK);
+    CHECK(http_code == 200 && summary.is_healthy);
+    CHECK(summary.tls_enabled == 1u && summary.tls_cert_expiry_unix > 1700000000u);
+    CHECK(summary.rss_bytes > 0);
+    char port_arg[16];
+    snprintf(port_arg, sizeof(port_arg), "%u", (unsigned)lh->admin_port);
+    char *status_argv[] = {"clack_server", "--status", "--admin-port", port_arg, NULL};
+    CHECK(run_server(status_argv) == 0);
     http_request(lh->admin_port, "GET /secret HTTP/1.1\r\n\r\n", resp, sizeof(resp));
     CHECK(strncmp(resp, "HTTP/1.1 404", 12) == 0);
     http_request(lh->admin_port, "POST /metrics HTTP/1.1\r\n\r\n", resp, sizeof(resp));
@@ -546,6 +570,9 @@ static void test_backup(const LiveHub *lh) {
     char *backup[] = {"clack_server", "--db", (char *)lh->db_path, "--blob-dir", (char *)lh->blob_dir,
                       "--seg-dir", (char *)lh->seg_dir, "--backup", out, NULL};
     CHECK(run_server(backup) == 0);
+    HubStatusSummary after_backup = {0};
+    CHECK(hub_status_fetch("127.0.0.1", lh->admin_port, &after_backup, NULL) == ERR_OK);
+    CHECK(after_backup.last_backup_unix > 1700000000u);
     char *verify[] = {"clack_server", "--verify-backup", out, NULL};
     CHECK(run_server(verify) == 0);
     HubBackupReport report = {0};

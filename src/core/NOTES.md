@@ -221,12 +221,15 @@ Extracted code comments for `src/core/`, anchored by file and nearby symbol.
 - `ErrCode json_int64(const char *text, const JsonToken *token, int64_t *out);` — An integer NUMBER (no fraction or exponent) that fits int64.
 
 ## `log.c`
-- `static const char *log_basename(const char *path) {` — Strips directories so logs show "transport.c" rather than an absolute path.
+- `static const char *log_basename(const char *path) {` — Strips POSIX and Windows directories so logs show "transport.c" rather than an absolute path.
+- `static void log_format_utc_iso8601(int64_t wall_ms, char out[32]) {` — Pure integer Gregorian conversion to RFC 3339 UTC so JSON logging stays thread-safe and C11-stdlib-only.
+- `size_t log_format_json(...)` — Formats one JSON object line with RFC 8259 string escaping for quotes, backslashes, and control characters; never overflows out_cap and always NUL-terminates.
 - `char message[512];` — Format outside the lock so slow formatting never blocks other threads.
 
 ## `log.h`
 - `typedef enum {` — Thread-safe logging to stderr.
 - `typedef enum {` — SECURITY: never pass message bodies, passwords, session tokens or key material to these functions. Log lengths and identifiers instead.
+- `typedef enum LogFormat` — LOG_FORMAT_TEXT (default human-readable lines) or LOG_FORMAT_JSON (structured JSON Lines for journald, Loki, and log shippers).
 
 ## `profile.c`
 - `static char reset_code_canonical_symbol(char c) {` — Crockford's reading rules: case-insensitive, O means 0, I and L mean 1.

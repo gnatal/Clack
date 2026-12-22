@@ -21,6 +21,7 @@ typedef enum {
     ADMIN_TAB_MODERATION,
     ADMIN_TAB_AUDIT,
     ADMIN_TAB_COMPLIANCE,
+    ADMIN_TAB_HEALTH,
     ADMIN_TAB_COUNT,
 } AdminTab;
 
@@ -110,6 +111,11 @@ typedef struct {
 } AdminReportRow;
 
 typedef struct {
+    bool is_up;
+    char label[PROTO_MAX_PEER_LABEL_BYTES + 1];
+} AdminFedPeer;
+
+typedef struct {
     uint64_t db_bytes;
     uint64_t segment_bytes;
     uint64_t segment_records;
@@ -124,6 +130,18 @@ typedef struct {
     uint32_t open_reports;
     int64_t last_gc_at_ms;
     uint64_t last_gc_bytes;
+    bool has_health;
+    uint8_t health_flags;
+    uint32_t users_online;
+    uint32_t connections_active;
+    uint32_t huddles_active;
+    uint64_t uptime_seconds;
+    uint64_t resident_memory_bytes;
+    uint64_t sqlite_wal_bytes;
+    uint64_t last_backup_unix;
+    uint64_t tls_cert_expiry_unix;
+    uint8_t fed_peer_count;
+    AdminFedPeer fed_peers[PROTO_MAX_FED_PEERS];
 } AdminStats;
 
 typedef struct {

@@ -70,6 +70,8 @@ register_per_sec = 2
 [log]
 # debug | info | warn | error
 level = "info"
+# text | json (structured JSON lines for journald, Loki, and log shippers)
+format = "text"
 
 # Part 16: share a channel with another self-hosted hub (optional).
 # Each operator pins the other's identity key: the 64 hex digits clack_server

@@ -267,6 +267,20 @@ typedef enum {
     PROTO_ADMIN_USER_FLAGS_MASK  = 0x1Fu,
 } ProtoAdminUserFlags;
 
+#define PROTO_MAX_FED_PEERS 4u
+
+typedef enum {
+    PROTO_HEALTH_DB_OK      = 0x01u,
+    PROTO_HEALTH_SEGLOG_OK  = 0x02u,
+    PROTO_HEALTH_TLS_ON     = 0x04u,
+    PROTO_HEALTH_FLAGS_MASK = 0x07u,
+} ProtoHealthFlags;
+
+typedef struct {
+    bool is_up;
+    StrSlice label;
+} ProtoFedPeerHealth;
+
 typedef enum {
     PROTO_REPORT_SPAM       = 1,
     PROTO_REPORT_HARASSMENT = 2,
@@ -1118,6 +1132,18 @@ typedef struct {
             uint32_t open_reports;
             int64_t last_gc_at_ms;
             uint64_t last_gc_bytes;
+            bool has_health;
+            uint8_t health_flags;
+            uint32_t users_online;
+            uint32_t connections_active;
+            uint32_t huddles_active;
+            uint64_t uptime_seconds;
+            uint64_t resident_memory_bytes;
+            uint64_t sqlite_wal_bytes;
+            uint64_t last_backup_unix;
+            uint64_t tls_cert_expiry_unix;
+            uint8_t fed_peer_count;
+            ProtoFedPeerHealth fed_peers[PROTO_MAX_FED_PEERS];
         } admin_stats;
         struct {
             uint8_t op;

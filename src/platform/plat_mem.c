@@ -151,8 +151,8 @@ static void plat_mem_query_os(PlatMemStats *out) {
     out->has_heap_dirty = out->has_footprint;
 }
 #elif defined(__linux__)
-static void plat_mem_query_linux_files(PlatMemStats *out) {
-    FILE *file = fopen("/proc/self/smaps_rollup", "r");
+static void plat_mem_query_linux_status_rss(PlatMemStats *out) {
+    FILE *file = fopen("/proc/self/status", "r");
     if (file == NULL) {
         return;
     }
@@ -161,11 +161,29 @@ static void plat_mem_query_linux_files(PlatMemStats *out) {
     fclose(file);
     text[len] = '\0';
     uint64_t rss_kb = 0;
-    if (plat_mem_kb_after(text, "Rss:", &rss_kb) && rss_kb < (UINT64_C(1) << 40)) {
+    if (plat_mem_kb_after(text, "VmRSS:", &rss_kb) && rss_kb < (UINT64_C(1) << 40)) {
         out->rss_bytes = rss_kb * 1024u;
         out->has_rss = true;
     }
-    out->has_footprint = plat_mem_parse_smaps_rollup(text, &out->footprint_bytes);
+}
+
+static void plat_mem_query_linux_files(PlatMemStats *out) {
+    FILE *file = fopen("/proc/self/smaps_rollup", "r");
+    if (file != NULL) {
+        char text[PLAT_MEM_SMAPS_MAX_BYTES + 1] = {0};
+        size_t len = fread(text, 1, PLAT_MEM_SMAPS_MAX_BYTES, file);
+        fclose(file);
+        text[len] = '\0';
+        uint64_t rss_kb = 0;
+        if (plat_mem_kb_after(text, "Rss:", &rss_kb) && rss_kb < (UINT64_C(1) << 40)) {
+            out->rss_bytes = rss_kb * 1024u;
+            out->has_rss = true;
+        }
+        out->has_footprint = plat_mem_parse_smaps_rollup(text, &out->footprint_bytes);
+    }
+    if (!out->has_rss) {
+        plat_mem_query_linux_status_rss(out);
+    }
 }
 
 static void plat_mem_query_os(PlatMemStats *out) {

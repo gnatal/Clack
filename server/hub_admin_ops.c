@@ -297,6 +297,8 @@ static uint32_t hub_named_channel_count(const Hub *hub) {
 
 static ErrCode hub_admin_storage_stats(const AdminRequest *req) {
     Hub *hub = req->hub;
+    HubGauges gauges = {0};
+    hub_collect_gauges(hub, &gauges);
     uint64_t blob_files = 0;
     uint64_t blob_bytes = 0;
     uint32_t open_reports = 0;
@@ -310,8 +312,8 @@ static ErrCode hub_admin_storage_stats(const AdminRequest *req) {
     Packet p = {0};
     p.type = PACKET_ADMIN_STATS;
     p.data.admin_stats.db_bytes = hub_db_bytes(hub);
-    p.data.admin_stats.segment_bytes = seglog_total_bytes(hub->seglog);
-    p.data.admin_stats.segment_records = seglog_total_records(hub->seglog);
+    p.data.admin_stats.segment_bytes = gauges.segment_bytes;
+    p.data.admin_stats.segment_records = gauges.segment_records;
     p.data.admin_stats.blob_bytes = blob_bytes;
     p.data.admin_stats.blob_files = (blob_files <= UINT32_MAX) ? (uint32_t)blob_files : UINT32_MAX;
     p.data.admin_stats.user_count = hub->user_count;
@@ -323,6 +325,28 @@ static ErrCode hub_admin_storage_stats(const AdminRequest *req) {
     p.data.admin_stats.open_reports = open_reports;
     p.data.admin_stats.last_gc_at_ms = hub->last_gc_at_ms;
     p.data.admin_stats.last_gc_bytes = hub->last_gc_bytes;
+    p.data.admin_stats.has_health = true;
+    p.data.admin_stats.health_flags =
+        (uint8_t)((gauges.is_db_healthy ? PROTO_HEALTH_DB_OK : 0u) |
+                  (gauges.is_segment_log_healthy ? PROTO_HEALTH_SEGLOG_OK : 0u) |
+                  (gauges.is_tls ? PROTO_HEALTH_TLS_ON : 0u));
+    p.data.admin_stats.users_online = gauges.users_online;
+    p.data.admin_stats.connections_active = gauges.connections_active;
+    p.data.admin_stats.huddles_active = gauges.huddles_active;
+    p.data.admin_stats.uptime_seconds = gauges.uptime_seconds;
+    p.data.admin_stats.resident_memory_bytes = gauges.resident_memory_bytes;
+    p.data.admin_stats.sqlite_wal_bytes = gauges.sqlite_wal_bytes;
+    p.data.admin_stats.last_backup_unix = gauges.last_backup_unix;
+    p.data.admin_stats.tls_cert_expiry_unix = gauges.tls_cert_expiry_unix;
+    uint32_t peer_n = gauges.fed_peer_count;
+    if (peer_n > PROTO_MAX_FED_PEERS) {
+        peer_n = PROTO_MAX_FED_PEERS;
+    }
+    p.data.admin_stats.fed_peer_count = (uint8_t)peer_n;
+    for (uint32_t i = 0; i < peer_n; i++) {
+        p.data.admin_stats.fed_peers[i].is_up = gauges.fed_peers[i].is_up;
+        p.data.admin_stats.fed_peers[i].label = str_from_cstr(gauges.fed_peers[i].label);
+    }
     hub_send(req->conn, &p);
     return ERR_OK;
 }

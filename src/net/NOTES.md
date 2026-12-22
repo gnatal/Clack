@@ -822,6 +822,7 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `ErrCode proto_policy_signed_bytes(const uint8_t identity[PROTO_IDENTITY_BYTES], StrSlice work...` — Signed workspace policy
 - `bool proto_v19_channel_tail_is_valid(const Packet *p) {` — Tails on older packets
 - `bool proto_v19_owns(PacketType type) {` — New packets
+- `static bool reader_admin_stats_health(Reader *r, Packet *p) {` — Optional trailing health block on PACKET_ADMIN_STATS: skipped cleanly (has_health = false) when decoding a legacy v19 payload, validated strictly (known flags, <= PROTO_MAX_FED_PEERS, non-empty clean peer labels) when present.
 
 ## `push_payload.c`
 - `static int push_format(PushProvider provider, const char *ws, const PushWakeup *w, char *out,...` — The localized banner text lives in the app ("loc-key"); APNs never sees words, only the key, and the extension replaces it after decrypting.
@@ -858,6 +859,7 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `typedef struct TlsContext TlsContext;` — Built on OpenSSL when CMake found it (CLACK_HAVE_OPENSSL). Without it, tls_is_supported() is false and every constructor returns ERR_UNAVAILABLE.
 - `typedef struct TlsContext TlsContext;` — Threading: a TlsContext may be shared by connections on one thread; each TlsConn belongs to the single thread that polls its socket.
 - `ErrCode tls_server_context_create(const char *cert_path, const char *key_path, TlsContext **o...` — Server: TLS 1.3 only, certificate chain + private key in PEM files. ERR_CONFIG when the files are missing, unreadable or do not match.
+- `int64_t tls_context_cert_expiry_unix(const TlsContext *ctx);` — Cached UTC Unix expiry timestamp (seconds) of the server leaf certificate (0 when TLS is off, not a server context, or built without OpenSSL); refreshed automatically on reload because hub_install_tls swaps TlsContext.
 - `ErrCode tls_client_context_create(const char *ca_file_or_null, TlsContext **out_ctx);` — Client: TLS 1.3 only. Verifies the certificate chain and the host name against the system roots, or only against `ca_file` when it is non-NULL (a private CA or a self-signed hub certificate).
 - `struct ssl_ctx_st;` — Part 17: trusts the operating system's root certificates in a raw OpenSSL context (OpenSSL's default paths, plus the Windows certificate store on Windows, where a portable build has no OpenSSL certificate directory). For the HTTPS clients (unfurl, translate) that build their own SSL_CTX.
 - `ErrCode tls_conn_create(TlsContext *ctx, int fd, bool is_server, const char *server_name, Tls...` — Wraps a connected, non-blocking socket. The fd stays owned by the caller (the Link); tls_conn_destroy never closes it. `server_name` (client only) is checked against the certificate and sent as SNI; it may be a DNS name or an IPv4/IPv6 literal.

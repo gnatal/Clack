@@ -185,6 +185,13 @@ typedef struct {
     uint32_t audit_role_changed;
     uint32_t audit_deactivated;
     uint32_t list_done_count;
+    uint32_t stats_count;
+    bool stats_has_health;
+    uint8_t stats_health_flags;
+    uint32_t stats_users_online;
+    uint32_t stats_connections_active;
+    uint64_t stats_rss_bytes;
+    uint64_t stats_segment_records;
 } Client;
 
 static ChannelRecord *client_channel(Client *c, uint64_t channel_id) {
@@ -279,6 +286,15 @@ static void client_handle(Client *c, const NetEvent *evt) {
     case NET_EVT_MEMBER_LEFT:       on_member_left(c, evt); break;
     case NET_EVT_ADMIN_RESULT:      on_admin_result(c, evt); break;
     case NET_EVT_ADMIN_AUDIT:       on_audit(c, evt); break;
+    case NET_EVT_ADMIN_STATS:
+        c->stats_count++;
+        c->stats_has_health = evt->data.admin_stats.has_health;
+        c->stats_health_flags = evt->data.admin_stats.health_flags;
+        c->stats_users_online = evt->data.admin_stats.users_online;
+        c->stats_connections_active = evt->data.admin_stats.connections_active;
+        c->stats_rss_bytes = evt->data.admin_stats.resident_memory_bytes;
+        c->stats_segment_records = evt->data.admin_stats.segment_records;
+        break;
     case NET_EVT_ADMIN_LIST_DONE:   c->list_done_count++; break;
     default:
         break;
@@ -474,6 +490,23 @@ static void test_audit(Fixture *f) {
     CHECK(alice->audit_denied >= 7);
 }
 
+static void test_health_stats(Fixture *f) {
+    Client *alice = &f->alice;
+    NetCommand cmd = {0};
+    CHECK(net_command_make_admin(PROTO_ADMIN_STORAGE_STATS, 0, 0, 0, str_from_cstr(""), &cmd) == ERR_OK);
+    uint32_t before = alice->stats_count;
+    send_cmd(alice, &cmd);
+    PUMP_UNTIL(f->all, 3, alice->stats_count > before);
+    CHECK(alice->stats_count > before);
+    CHECK(alice->stats_has_health);
+    CHECK((alice->stats_health_flags & PROTO_HEALTH_DB_OK) != 0);
+    CHECK((alice->stats_health_flags & PROTO_HEALTH_SEGLOG_OK) != 0);
+    CHECK(alice->stats_users_online >= 2u);
+    CHECK(alice->stats_connections_active >= 2u);
+    CHECK(alice->stats_rss_bytes > 0);
+    CHECK(alice->stats_segment_records >= 4u);
+}
+
 static void test_retention(Fixture *f) {
     Client *alice = &f->alice;
     CHECK(admin(alice, f->all, 3, PROTO_ADMIN_SET_RETENTION, 0, 30) == ERR_OK);
@@ -547,6 +580,8 @@ int main(void) {
     test_ban(&f, general_id, announcements);
     fprintf(stderr, "- audit log\n");
     test_audit(&f);
+    fprintf(stderr, "- server health stats\n");
+    test_health_stats(&f);
     fprintf(stderr, "- retention\n");
     test_retention(&f);
     fprintf(stderr, "- export\n");

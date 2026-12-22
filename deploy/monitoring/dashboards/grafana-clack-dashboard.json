@@ -244,6 +244,116 @@
       ],
       "fieldConfig": { "defaults": { "unit": "ops", "min": 0 }, "overrides": [] },
       "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 16,
+      "type": "row",
+      "title": "Process, Calls, Federation & Backups",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 23 },
+      "panels": []
+    },
+    {
+      "id": 17,
+      "type": "stat",
+      "title": "Process Uptime",
+      "datasource": { "type": "prometheus", "uid": "clack-prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 24 },
+      "targets": [
+        { "refId": "A", "expr": "clack_process_uptime_seconds", "instant": true }
+      ],
+      "fieldConfig": { "defaults": { "unit": "dtdurations" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "TLS Cert Days Remaining",
+      "datasource": { "type": "prometheus", "uid": "clack-prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 24 },
+      "targets": [
+        { "refId": "A", "expr": "(clack_tls_cert_expiry_timestamp_seconds > 0) - time()", "instant": true }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dtdurations",
+          "noValue": "TLS off",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "yellow", "value": 1209600 }, { "color": "green", "value": 2592000 }] }
+        },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 19,
+      "type": "stat",
+      "title": "Active Huddles",
+      "datasource": { "type": "prometheus", "uid": "clack-prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 24 },
+      "targets": [
+        { "refId": "A", "expr": "clack_huddles_active", "instant": true }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 20,
+      "type": "stat",
+      "title": "Last Verified Backup",
+      "datasource": { "type": "prometheus", "uid": "clack-prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 24 },
+      "targets": [
+        { "refId": "A", "expr": "(clack_last_backup_timestamp_seconds > 0) * 1000", "instant": true }
+      ],
+      "fieldConfig": { "defaults": { "unit": "dateTimeFromNow", "noValue": "Never" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 21,
+      "type": "stat",
+      "title": "Federation Peers",
+      "datasource": { "type": "prometheus", "uid": "clack-prometheus" },
+      "gridPos": { "h": 4, "w": 8, "x": 16, "y": 24 },
+      "targets": [
+        { "refId": "A", "expr": "clack_federation_peer_up", "legendFormat": "{{peer}}", "instant": true }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No peers",
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none" }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Process RSS & SQLite WAL Size",
+      "datasource": { "type": "prometheus", "uid": "clack-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 28 },
+      "targets": [
+        { "refId": "A", "expr": "clack_process_resident_memory_bytes", "legendFormat": "Resident memory (RSS)" },
+        { "refId": "B", "expr": "clack_sqlite_wal_bytes", "legendFormat": "SQLite WAL bytes" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "UDP Call & Huddle Relay (packets/sec)",
+      "datasource": { "type": "prometheus", "uid": "clack-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 28 },
+      "targets": [
+        { "refId": "A", "expr": "rate(clack_udp_relay_packets_total[1m])", "legendFormat": "Forwarded packets / s" },
+        { "refId": "B", "expr": "rate(clack_udp_relay_drops_total[1m])", "legendFormat": "Dropped packets / s" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "pps", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
     }
   ]
 }

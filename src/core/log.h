@@ -1,6 +1,9 @@
 #ifndef CLACK_CORE_LOG_H
 #define CLACK_CORE_LOG_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include "core/compat.h"
 
 typedef enum {
@@ -10,7 +13,17 @@ typedef enum {
     LOG_LEVEL_ERROR,
 } LogLevel;
 
+typedef enum {
+    LOG_FORMAT_TEXT = 0,
+    LOG_FORMAT_JSON,
+} LogFormat;
+
 void log_set_level(LogLevel level);
+void log_set_format(LogFormat format);
+LogFormat log_get_format(void);
+
+size_t log_format_json(int64_t wall_ms, LogLevel level, const char *file, int line, const char *message,
+                       char *out, size_t out_cap);
 
 CLACK_PRINTF(4, 5)
 void log_write(LogLevel level, const char *file, int line, const char *fmt, ...);

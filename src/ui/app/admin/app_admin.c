@@ -264,6 +264,7 @@ static void app_admin_on_report(AppState *state, const NetEvent *evt) {
 
 static void app_admin_on_stats(AppState *state, const NetEvent *evt) {
     AdminStats *s = &state->admin->stats;
+    memset(s, 0, sizeof(*s));
     s->db_bytes = evt->data.admin_stats.db_bytes;
     s->segment_bytes = evt->data.admin_stats.segment_bytes;
     s->segment_records = evt->data.admin_stats.segment_records;
@@ -278,6 +279,28 @@ static void app_admin_on_stats(AppState *state, const NetEvent *evt) {
     s->open_reports = evt->data.admin_stats.open_reports;
     s->last_gc_at_ms = evt->data.admin_stats.last_gc_at_ms;
     s->last_gc_bytes = evt->data.admin_stats.last_gc_bytes;
+    s->has_health = evt->data.admin_stats.has_health;
+    if (s->has_health) {
+        s->health_flags = evt->data.admin_stats.health_flags;
+        s->users_online = evt->data.admin_stats.users_online;
+        s->connections_active = evt->data.admin_stats.connections_active;
+        s->huddles_active = evt->data.admin_stats.huddles_active;
+        s->uptime_seconds = evt->data.admin_stats.uptime_seconds;
+        s->resident_memory_bytes = evt->data.admin_stats.resident_memory_bytes;
+        s->sqlite_wal_bytes = evt->data.admin_stats.sqlite_wal_bytes;
+        s->last_backup_unix = evt->data.admin_stats.last_backup_unix;
+        s->tls_cert_expiry_unix = evt->data.admin_stats.tls_cert_expiry_unix;
+        uint8_t n = evt->data.admin_stats.fed_peer_count;
+        if (n > PROTO_MAX_FED_PEERS) {
+            n = PROTO_MAX_FED_PEERS;
+        }
+        s->fed_peer_count = n;
+        for (uint8_t i = 0; i < n; i++) {
+            s->fed_peers[i].is_up = evt->data.admin_stats.fed_peers[i].is_up;
+            snprintf(s->fed_peers[i].label, sizeof(s->fed_peers[i].label), "%s",
+                     evt->data.admin_stats.fed_peers[i].label);
+        }
+    }
     state->admin->has_stats = true;
     state->admin->is_busy = false;
 }

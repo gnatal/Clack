@@ -35,6 +35,7 @@ typedef struct {
     uint64_t user_byte_quota;
     char workspace_name[PROTO_MAX_WORKSPACE_NAME_BYTES + 1];
     LogLevel log_level;
+    LogFormat log_format;
     HubLiveSettings live;
     char fed_label[PROTO_MAX_PEER_LABEL_BYTES + 1];
     HubFedPeer fed_peers[HUB_MAX_FED_PEERS];

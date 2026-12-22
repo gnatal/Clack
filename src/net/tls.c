@@ -13,10 +13,12 @@
 #include <openssl/x509v3.h>
 
 #include "platform/plat_net.h"
+#include "platform/plat_time.h"
 
 struct TlsContext {
     SSL_CTX *ctx;
     bool is_server;
+    int64_t cert_expiry_unix;
 };
 
 struct TlsConn {
@@ -65,6 +67,20 @@ static SSL_CTX *tls_new_ctx(const SSL_METHOD *method) {
     return ctx;
 }
 
+static int64_t tls_read_cert_expiry(SSL_CTX *ctx) {
+    X509 *cert = SSL_CTX_get0_certificate(ctx);
+    if (cert == NULL) {
+        return 0;
+    }
+    const ASN1_TIME *not_after = X509_get0_notAfter(cert);
+    struct tm tm = {0};
+    if (not_after == NULL || ASN1_TIME_to_tm(not_after, &tm) != 1) {
+        return 0;
+    }
+    int64_t secs = 0;
+    return (plat_tm_to_utc_seconds(&tm, &secs) && secs > 0) ? secs : 0;
+}
+
 ErrCode tls_server_context_create(const char *cert_path, const char *key_path, TlsContext **out_ctx) {
     if (cert_path == NULL || key_path == NULL || out_ctx == NULL || cert_path[0] == '\0' ||
         key_path[0] == '\0') {
@@ -82,6 +98,9 @@ ErrCode tls_server_context_create(const char *cert_path, const char *key_path, T
                           SSL_CTX_check_private_key(tc->ctx) != 1)) {
         tls_log_errors("loading the certificate or key");
         err = ERR_CONFIG;
+    }
+    if (err == ERR_OK) {
+        tc->cert_expiry_unix = tls_read_cert_expiry(tc->ctx);
     }
     if (err != ERR_OK) {
         tls_context_destroy(&tc);
@@ -128,6 +147,10 @@ void tls_context_destroy(TlsContext **ctx) {
     SSL_CTX_free((*ctx)->ctx);
     free(*ctx);
     *ctx = NULL;
+}
+
+int64_t tls_context_cert_expiry_unix(const TlsContext *ctx) {
+    return (ctx != NULL && ctx->is_server) ? ctx->cert_expiry_unix : 0;
 }
 
 static bool tls_set_peer_name(SSL *ssl, const char *server_name) {
@@ -283,6 +306,11 @@ ErrCode tls_client_context_create(const char *ca_file_or_null, TlsContext **out_
 
 void tls_context_destroy(TlsContext **ctx) {
     (void)ctx;
+}
+
+int64_t tls_context_cert_expiry_unix(const TlsContext *ctx) {
+    (void)ctx;
+    return 0;
 }
 
 ErrCode tls_conn_create(TlsContext *ctx, int fd, bool is_server, const char *server_name, TlsConn **out_conn) {

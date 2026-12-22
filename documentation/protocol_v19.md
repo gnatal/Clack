@@ -130,7 +130,7 @@ For every request the hub reads the actor's role from its own tables, which are 
 | `ADMIN_USER` | 0x66 | `u64 user_id, u8 role, u8 flags, u32 session_count, u64 stored_bytes, u64 quota_bytes, u64 created_at_ms, name` |
 | `ADMIN_AUDIT` | 0x67 | `u64 id, u64 at_ms, u64 actor_id, u16 action, u8 target_kind, u64 target_id, short_text detail (<= 200), u8 hash[32]` |
 | `ADMIN_REPORT` | 0x68 | `u64 report_id, u64 channel_id, u64 message_id, u64 reporter_id, u64 author_id, u8 reason, u8 status, u64 created_at_ms, short_text note, u16 len, bytes sealed` |
-| `ADMIN_STATS` | 0x69 | `u64 db_bytes, u64 segment_bytes, u64 segment_records, u64 blob_bytes, u32 blob_files, u32 users, u32 channels, u64 default_quota_bytes, u32 retention_days, u32 retention_rules, u8 emoji_policy, u32 open_reports, u64 last_gc_at_ms, u64 last_gc_bytes` |
+| `ADMIN_STATS` | 0x69 | `u64 db_bytes, u64 segment_bytes, u64 segment_records, u64 blob_bytes, u32 blob_files, u32 users, u32 channels, u64 default_quota_bytes, u32 retention_days, u32 retention_rules, u8 emoji_policy, u32 open_reports, u64 last_gc_at_ms, u64 last_gc_bytes` + optional health tail: `u8 health_flags (0x01 db_ok, 0x02 seglog_ok, 0x04 tls_on), u32 users_online, u32 connections_active, u32 huddles_active, u64 uptime_seconds, u64 resident_memory_bytes, u64 sqlite_wal_bytes, u64 last_backup_unix, u64 tls_cert_expiry_unix, u8 fed_peer_count (<= 4), [u8 is_up, short_text label] * fed_peer_count` |
 | `ADMIN_LIST_DONE` | 0x6A | `u8 op, u32 count, u8 has_more, u64 next_cursor` |
 | `MODERATION` | 0x6B | `u8 kind (1 message removed, 2 warning), u64 channel_id, u64 message_id, u64 by_user_id, short_text note` |
 

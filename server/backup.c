@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "core/attachment.h"
 #include "core/log.h"
@@ -281,6 +282,27 @@ static bool backup_reports_match(const HubBackupReport *a, const HubBackupReport
            a->segment_bytes == b->segment_bytes && a->blob_files == b->blob_files && a->blob_bytes == b->blob_bytes;
 }
 
+static void backup_record_timestamp(const char *db_path) {
+    time_t now = time(NULL);
+    if (now <= 0) {
+        return;
+    }
+    ServerDb *db = NULL;
+    if (sdb_open(db_path, &db) != ERR_OK) {
+        LOG_WARN("backup: could not open database to record last backup timestamp");
+        return;
+    }
+    uint64_t ts = (uint64_t)now;
+    uint8_t buf[8];
+    for (size_t i = 0; i < 8u; i++) {
+        buf[i] = (uint8_t)(ts >> (56u - 8u * i));
+    }
+    if (sdb_meta_set(db, "last_backup_at_s", bytes_make(buf, sizeof(buf))) != ERR_OK) {
+        LOG_WARN("backup: could not record last backup timestamp");
+    }
+    sdb_close(&db);
+}
+
 ErrCode hub_backup(const char *db_path, const char *blob_dir, const char *seg_dir, const char *out_dir,
                    HubBackupReport *out_report) {
     if (db_path == NULL || db_path[0] == ':' || blob_dir == NULL || out_dir == NULL || out_report == NULL) {
@@ -325,6 +347,9 @@ ErrCode hub_backup(const char *db_path, const char *blob_dir, const char *seg_di
     }
     if (err == ERR_OK && !backup_reports_match(&verified, &report)) {
         err = ERR_IO;
+    }
+    if (err == ERR_OK) {
+        backup_record_timestamp(db_path);
     }
     *out_report = report;
     return err;

@@ -44,19 +44,19 @@ Actionable backlog covering **UI cleanup**, **server monitoring tools**, **easy 
   - Fanout p99 latency > 250 ms (`ClackFanoutLatencyHigh`).
   - Spike in `clack_auth_refusals_total` or `clack_tls_handshake_failures_total` (`ClackAuthRefusalsSpike`, `ClackTlsHandshakeFailuresSpike`).
   - Disk / blob storage approaching configured limit (`ClackStorageHigh`: > 10 GiB).
-  - *(TLS certificate expiring within 14 days will be added once `clack_tls_cert_expiry_timestamp_seconds` is exported below.)*
+  - TLS certificate expiring within 14 days (`ClackTlsCertExpiringSoon` using `clack_tls_cert_expiry_timestamp_seconds`).
 
 ### Additional Hub Metrics & Logging (`server/hub_metrics.c`)
-- [ ] Export `clack_process_uptime_seconds` and `clack_process_resident_memory_bytes`.
-- [ ] Export `clack_tls_cert_expiry_timestamp_seconds` so alerts fire before certificates expire.
-- [ ] Export `clack_huddles_active`, `clack_udp_relay_packets_total`, and `clack_udp_relay_drops_total`.
-- [ ] Export `clack_federation_peer_up{peer="..."}` for federated hubs.
-- [ ] Export `clack_sqlite_wal_bytes` and `clack_last_backup_timestamp_seconds`.
-- [ ] Add optional structured JSON log output (`[log] format = "json"`) for `journald`, Loki, and log shippers.
+- [x] Export `clack_process_uptime_seconds` and `clack_process_resident_memory_bytes`.
+- [x] Export `clack_tls_cert_expiry_timestamp_seconds` so alerts fire before certificates expire.
+- [x] Export `clack_huddles_active`, `clack_udp_relay_packets_total`, and `clack_udp_relay_drops_total`.
+- [x] Export `clack_federation_peer_up{peer="..."}` for federated hubs.
+- [x] Export `clack_sqlite_wal_bytes` and `clack_last_backup_timestamp_seconds`.
+- [x] Add optional structured JSON log output (`[log] format = "json"`) for `journald`, Loki, and log shippers.
 
 ### Lightweight Monitoring (No Prometheus Needed)
-- [ ] **CLI status view (`clack_server --status` or `tools/clack-status.sh`):** fetches loopback `/healthz` and `/metrics` and prints a concise terminal summary (status, uptime, online users, connections, message count, storage size, fanout p95, auth refusals).
-- [ ] **Admin Console → Server Health view (`src/ui/components/dialogs/admin_console.c`):** surface basic hub health, online user count, storage/blob usage, federation status, and TLS cert expiry directly inside the desktop Admin Console for workspace owners.
+- [x] **CLI status view (`clack_server --status` and `tools/clack-status.sh`):** fetches loopback `/healthz` and `/metrics` and prints a concise terminal summary (status, uptime, RSS, online users, connections, huddles, message count, storage/WAL/backup state, TLS cert expiry, federation peers, fanout p50/p95/p99, auth refusals, UDP relay).
+- [x] **Admin Console → Server Health view (`src/ui/components/dialogs/admin_console.c`):** surfaces hub health, uptime/RSS, online user count, storage/WAL/blob/backup usage, federation status, and TLS cert expiry directly inside the desktop Admin Console.
 
 ---
 

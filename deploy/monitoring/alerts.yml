@@ -45,3 +45,12 @@ groups:
         annotations:
           summary: "Clack server storage exceeds 10 GiB"
           description: "Combined segment log and attachment blob storage is {{ $value | humanize1024 }}B."
+
+      - alert: ClackTlsCertExpiringSoon
+        expr: clack_tls_enabled == 1 and clack_tls_cert_expiry_timestamp_seconds > 0 and (clack_tls_cert_expiry_timestamp_seconds - time()) < 1209600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Clack TLS certificate expires within 14 days"
+          description: "Active TLS leaf certificate expires in {{ $value | humanizeDuration }}."

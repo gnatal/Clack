@@ -15,6 +15,7 @@ bool tls_is_supported(void);
 ErrCode tls_server_context_create(const char *cert_path, const char *key_path, TlsContext **out_ctx);
 ErrCode tls_client_context_create(const char *ca_file_or_null, TlsContext **out_ctx);
 void tls_context_destroy(TlsContext **ctx);
+int64_t tls_context_cert_expiry_unix(const TlsContext *ctx);
 
 struct ssl_ctx_st;
 bool tls_use_system_roots(struct ssl_ctx_st *ssl_ctx);

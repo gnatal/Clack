@@ -75,7 +75,10 @@ static StrSlice ac_bytes(Arena *frame, uint64_t bytes) {
     if (bytes >= 1024ull * 1024ull) {
         return ui_frame_format(frame, "%.1f MiB", (double)bytes / (1024.0 * 1024.0));
     }
-    return ui_frame_format(frame, "%llu KiB", (unsigned long long)(bytes / 1024u));
+    if (bytes >= 1024ull) {
+        return ui_frame_format(frame, "%llu KiB", (unsigned long long)(bytes / 1024u));
+    }
+    return ui_frame_format(frame, "%llu B", (unsigned long long)bytes);
 }
 
 static StrSlice ac_time(Arena *frame, int64_t ms) {
@@ -547,6 +550,126 @@ static void ac_compliance(const AppState *state, Arena *frame) {
     }
 }
 
+static StrSlice ac_duration(Arena *frame, uint64_t secs) {
+    uint64_t days = secs / 86400u;
+    uint64_t hours = (secs % 86400u) / 3600u;
+    uint64_t mins = (secs % 3600u) / 60u;
+    uint64_t rem = secs % 60u;
+    if (days > 0) {
+        return ui_frame_format(frame, "%llud %lluh %llum", (unsigned long long)days, (unsigned long long)hours,
+                               (unsigned long long)mins);
+    }
+    if (hours > 0) {
+        return ui_frame_format(frame, "%lluh %llum %llus", (unsigned long long)hours, (unsigned long long)mins,
+                               (unsigned long long)rem);
+    }
+    if (mins > 0) {
+        return ui_frame_format(frame, "%llum %llus", (unsigned long long)mins, (unsigned long long)rem);
+    }
+    return ui_frame_format(frame, "%llus", (unsigned long long)rem);
+}
+
+static StrSlice ac_unix_time(Arena *frame, uint64_t secs) {
+    if (secs == 0 || secs > (uint64_t)(INT64_MAX / 1000)) {
+        return str_from_cstr("never");
+    }
+    return ac_time(frame, (int64_t)secs * 1000);
+}
+
+static void ac_health_tls(const AdminStats *s, Arena *frame) {
+    ac_heading("TLS certificate");
+    bool is_tls = (s->health_flags & PROTO_HEALTH_TLS_ON) != 0;
+    if (!is_tls) {
+        ac_small(str_from_cstr("TLS disabled (plaintext or terminated by reverse proxy)."), THEME_STATUS_WAIT);
+        return;
+    }
+    if (s->tls_cert_expiry_unix == 0) {
+        ac_small(str_from_cstr("TLS 1.3 enabled."), THEME_STATUS_OK);
+        return;
+    }
+    StrSlice exp_date = ac_unix_time(frame, s->tls_cert_expiry_unix);
+    int64_t now = (int64_t)time(NULL);
+    int64_t rem = (int64_t)s->tls_cert_expiry_unix - now;
+    if (rem <= 0) {
+        ac_small(ui_frame_format(frame, "TLS 1.3 enabled  -  CERTIFICATE EXPIRED (%.*s)", (int)exp_date.len,
+                                 exp_date.ptr),
+                 THEME_STATUS_ERROR);
+    } else if (rem < 14 * 86400) {
+        ac_small(ui_frame_format(frame, "TLS 1.3 enabled  -  expires in %lld day%s (%.*s)", (long long)(rem / 86400),
+                                 ((rem / 86400) == 1) ? "" : "s", (int)exp_date.len, exp_date.ptr),
+                 THEME_STATUS_WAIT);
+    } else {
+        ac_small(ui_frame_format(frame, "TLS 1.3 enabled  -  expires in %lld days (%.*s)", (long long)(rem / 86400),
+                                 (int)exp_date.len, exp_date.ptr),
+                 THEME_STATUS_OK);
+    }
+}
+
+static void ac_health_federation(const AdminStats *s, Arena *frame) {
+    ac_heading("Federation");
+    if (s->fed_peer_count == 0) {
+        ac_small(str_from_cstr("No federation peers configured."), THEME_TEXT_DIM);
+        return;
+    }
+    for (uint8_t i = 0; i < s->fed_peer_count; i++) {
+        const AdminFedPeer *peer = &s->fed_peers[i];
+        ac_small(ui_frame_format(frame, "%s  -  %s", peer->label, peer->is_up ? "connected" : "disconnected"),
+                 peer->is_up ? THEME_STATUS_OK : THEME_STATUS_ERROR);
+    }
+}
+
+static void ac_health(const AppState *state, Arena *frame) {
+    const AppAdmin *admin = state->admin;
+    AC_ROW {
+        ac_heading("Hub status");
+        ac_link(ADM_ACT_REFRESH, 0, "Refresh", false);
+    }
+    if (!admin->has_stats) {
+        ac_small(str_from_cstr(admin->is_busy ? "Loading server health..." : "No health data loaded."),
+                 THEME_TEXT_DIM);
+        return;
+    }
+    const AdminStats *s = &admin->stats;
+    if (!s->has_health) {
+        ac_storage_stats(state, frame);
+        ac_small(str_from_cstr("This server did not report extended health metrics."), THEME_TEXT_DIM);
+        return;
+    }
+    bool db_ok = (s->health_flags & PROTO_HEALTH_DB_OK) != 0;
+    bool seg_ok = (s->health_flags & PROTO_HEALTH_SEGLOG_OK) != 0;
+    bool is_ok = db_ok && seg_ok;
+    const char *ver = state->workspace.server_version;
+    ac_small(ui_frame_format(frame, "%s%s%s  -  database: %s  -  segment log: %s", is_ok ? "Healthy" : "Degraded",
+                             (ver[0] != '\0') ? "  -  v" : "", ver, db_ok ? "ok" : "error", seg_ok ? "ok" : "error"),
+             is_ok ? THEME_STATUS_OK : THEME_STATUS_ERROR);
+    StrSlice up = ac_duration(frame, s->uptime_seconds);
+    StrSlice rss = ac_bytes(frame, s->resident_memory_bytes);
+    ac_small(ui_frame_format(frame, "Uptime %.*s  -  resident memory %.*s", (int)up.len, up.ptr, (int)rss.len, rss.ptr),
+             THEME_TEXT);
+    ac_heading("Users & activity");
+    ac_small(ui_frame_format(frame, "%u online of %u accounts  -  %u active connection%s  -  %u active huddle%s",
+                             s->users_online, s->user_count, s->connections_active,
+                             (s->connections_active == 1u) ? "" : "s", s->huddles_active,
+                             (s->huddles_active == 1u) ? "" : "s"),
+             THEME_TEXT);
+    ac_small(ui_frame_format(frame, "%u channels  -  %llu stored messages  -  %u open reports", s->channel_count,
+                             (unsigned long long)s->segment_records, s->open_reports),
+             THEME_TEXT_DIM);
+    ac_heading("Storage & backups");
+    StrSlice db = ac_bytes(frame, s->db_bytes);
+    StrSlice wal = ac_bytes(frame, s->sqlite_wal_bytes);
+    StrSlice seg = ac_bytes(frame, s->segment_bytes);
+    StrSlice blob = ac_bytes(frame, s->blob_bytes);
+    StrSlice backup_at = ac_unix_time(frame, s->last_backup_unix);
+    ac_small(ui_frame_format(frame, "Database %.*s (WAL %.*s)  -  segments %.*s  -  blobs %.*s (%u files)",
+                             (int)db.len, db.ptr, (int)wal.len, wal.ptr, (int)seg.len, seg.ptr, (int)blob.len, blob.ptr,
+                             s->blob_files),
+             THEME_TEXT);
+    ac_small(ui_frame_format(frame, "Last verified backup: %.*s", (int)backup_at.len, backup_at.ptr), THEME_TEXT_DIM);
+    ac_health_tls(s, frame);
+    ac_health_federation(s, frame);
+}
+
 typedef struct {
     UiIconKind icon;
     const char *label;
@@ -561,6 +684,7 @@ static const AcTab AC_TABS[ADMIN_TAB_COUNT] = {
     [ADMIN_TAB_MODERATION] = {UI_ICON_BELL, "Moderation"},
     [ADMIN_TAB_AUDIT] = {UI_ICON_UNREADS, "Audit log"},
     [ADMIN_TAB_COMPLIANCE] = {UI_ICON_SHIELD, "Compliance"},
+    [ADMIN_TAB_HEALTH] = {UI_ICON_INFO, "Server health"},
 };
 
 static void ac_tab_row(const AppState *state, AdminTab tab, Arena *frame) {
@@ -596,6 +720,7 @@ static void ac_page(const AppState *state, Arena *frame) {
     case ADMIN_TAB_MODERATION: ac_moderation(state, frame); break;
     case ADMIN_TAB_AUDIT:      ac_audit(state, frame); break;
     case ADMIN_TAB_COMPLIANCE: ac_compliance(state, frame); break;
+    case ADMIN_TAB_HEALTH:     ac_health(state, frame); break;
     case ADMIN_TAB_COUNT:      break;
     }
     ac_result(state);

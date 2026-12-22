@@ -2,12 +2,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "config.h"
 #include "core/log.h"
 #include "crypto/auth.h"
 #include "crypto/crypto.h"
 #include "hub.h"
+#include "hub_status.h"
 #include "net/protocol.h"
 #include "platform/plat_proc.h"
 
@@ -27,6 +29,7 @@ typedef enum {
     SERVER_EXPORT,
     SERVER_VERIFY_EXPORT,
     SERVER_SCIM_TOKEN,
+    SERVER_STATUS,
 } ServerCommand;
 
 typedef struct {
@@ -75,6 +78,7 @@ static void server_print_usage(const char *program) {
             "  --verify-audit         Verify the audit hash chain only\n"
             "  --verify-export <zip>  Check an export archive against its manifest\n"
             "  --scim-token           Print a new SCIM bearer token and the hash for [scim] token_hash\n"
+            "  --status               Fetch /healthz and /metrics from the admin listener and print a summary\n"
             "\n"
             "Commands (stop the hub first):\n"
             "  --export <file.zip> [--export-user <name>]\n"
@@ -117,6 +121,7 @@ static const CommandFlag COMMAND_FLAGS[] = {
     {"--export", SERVER_EXPORT, true},
     {"--verify-export", SERVER_VERIFY_EXPORT, true},
     {"--scim-token", SERVER_SCIM_TOKEN, false},
+    {"--status", SERVER_STATUS, false},
 };
 
 static int server_take_command(ServerArgs *args, int argc, char **argv, int i) {
@@ -504,6 +509,27 @@ static int server_scim_token(void) {
     return EXIT_SUCCESS;
 }
 
+static int server_status(const ServerConfig *config) {
+    HubStatusSummary summary = {0};
+    int http_code = 0;
+    ErrCode err = hub_status_fetch(config->admin_host, config->admin_port, &summary, &http_code);
+    if (err != ERR_OK) {
+        const char *host = (config->admin_host[0] != '\0') ? config->admin_host : "127.0.0.1";
+        uint16_t port = (config->admin_port != 0) ? config->admin_port : CONFIG_DEFAULT_ADMIN_PORT;
+        fprintf(stderr, "could not reach clack_server admin listener at %s:%u (%s)\n", host, (unsigned)port,
+                err_str(err));
+        return EXIT_FAILURE;
+    }
+    char out[2048];
+    size_t len = 0;
+    if (hub_status_format(&summary, (int64_t)time(NULL), out, sizeof(out), &len) != ERR_OK) {
+        fprintf(stderr, "could not format server status\n");
+        return EXIT_FAILURE;
+    }
+    (void)fwrite(out, 1u, len, stdout);
+    return (summary.is_healthy && http_code == 200) ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
 static int server_run(ServerArgs *args, const ServerConfig *config) {
     HubConfig hub_config = {0};
     server_config_to_hub(config, &hub_config);
@@ -543,6 +569,7 @@ static int server_dispatch(ServerArgs *args, const ServerConfig *config) {
     case SERVER_EXPORT: return server_export(config, args);
     case SERVER_VERIFY_EXPORT: return server_verify_export(args->argument);
     case SERVER_SCIM_TOKEN: return server_scim_token();
+    case SERVER_STATUS: return server_status(config);
     }
     return EXIT_FAILURE;
 }
@@ -578,6 +605,7 @@ int main(int argc, char **argv) {
         goto cleanup;
     }
     log_set_level(config->log_level);
+    log_set_format(config->log_format);
     if (crypto_init() != ERR_OK) {
         LOG_ERROR("libsodium initialisation failed");
         goto cleanup;

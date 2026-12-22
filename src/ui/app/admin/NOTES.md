@@ -30,6 +30,7 @@ Admin console behaviour, roles and reports.
 - `ADMIN_TAB_STORAGE,` — Usage, quotas, retention, export.
 - `ADMIN_TAB_MODERATION,` — The report queue.
 - `ADMIN_TAB_COMPLIANCE,` — Compliance mode and information barriers.
+- `ADMIN_TAB_HEALTH,` — Live server health view (hub status, uptime, RSS, online users, storage/WAL/backups, TLS cert expiry, federation peers) backed by PACKET_ADMIN_STATS's optional health tail.
 - `typedef enum {` — Buttons of the console: one hit kind carries the action and its parameter (admin_action_index), as Parts 15 and 16 do.
 - `ADM_ACT_OPEN = 1,` — The sidebar's Admin Console tool.
 - `ADM_ACT_TAB,` — param = AdminTab.

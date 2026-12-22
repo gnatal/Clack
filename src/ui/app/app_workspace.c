@@ -43,6 +43,8 @@ static void app_workspace_on_info(AppState *state, const NetEvent *evt) {
     info.has_info = true;
     memcpy(info.name, evt->data.workspace_info.name, sizeof(info.name));
     info.name[sizeof(info.name) - 1u] = '\0';
+    memcpy(info.server_version, evt->data.workspace_info.server_version, sizeof(info.server_version));
+    info.server_version[sizeof(info.server_version) - 1u] = '\0';
     info.registration = evt->data.workspace_info.registration;
     info.features = evt->data.workspace_info.features;
     uint8_t field_count = evt->data.workspace_info.profile_field_count;

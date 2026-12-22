@@ -197,6 +197,7 @@ Things to try (details: documentation/enterprise_self_hosting.md):
   * alice: Audit tab; Storage -> Export workspace (ZIP in $DIR/hub.db-exports/)
 
 Server checks (in another terminal):
+  $BUILD/clack_server --status --admin-port $ADMIN_PORT
   $BUILD/clack_server --db $DIR/hub.db --verify-audit
   $BUILD/clack_server --verify-export $DIR/hub.db-exports/<file>.zip
   Metrics:    http://127.0.0.1:$ADMIN_PORT/metrics
