@@ -283,6 +283,32 @@ static uint16_t render_rich_font(uint16_t base_font, const RichRun *run) {
     return base_font;
 }
 
+static void render_icon_copy(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color);
+
+static bool render_is_pointer_in(const RenderCtx *ctx, SDL_FRect r) {
+    float mx = 0.0f;
+    float my = 0.0f;
+    SDL_GetMouseState(&mx, &my);
+    SDL_Window *window = SDL_GetRenderWindow(ctx->renderer);
+    float pixels = (window != NULL) ? SDL_GetWindowPixelDensity(window) : 0.0f;
+    if (pixels <= 0.0f) {
+        pixels = 1.0f;
+    }
+    SDL_FPoint p = {mx * pixels, my * pixels};
+    return SDL_PointInRectFloat(&p, &r);
+}
+
+static void render_code_copy_icon(RenderCtx *ctx, SDL_FRect btn) {
+    const UiTheme *theme = ui_theme_active();
+    bool is_hovered = render_is_pointer_in(ctx, btn);
+    if (is_hovered) {
+        render_rounded_rect(ctx->renderer, btn, 4.0f * ctx->density, theme->row_hover);
+    }
+    float side = SDL_min(btn.w, btn.h) * 0.78f;
+    SDL_FRect icon = {btn.x + (btn.w - side) / 2.0f, btn.y + (btn.h - side) / 2.0f, side, side};
+    render_icon_copy(ctx->renderer, icon, is_hovered ? theme->text : theme->text_dim);
+}
+
 static void render_rich_blocks(RenderCtx *ctx, const RichLayout *layout, float ox, float oy) {
     if (layout->block_count == 0) {
         return;
@@ -299,18 +325,18 @@ static void render_rich_blocks(RenderCtx *ctx, const RichLayout *layout, float o
         }
         SDL_FRect card = {ox + b->x * d, oy + b->y * d, b->w * d, b->h * d};
         render_rounded_rect(ctx->renderer, card, 6.0f * d, theme->code_bg);
-        SDL_FRect div = {card.x, card.y + 24.0f * d, card.w, 1.0f * d};
+        SDL_FRect div = {card.x, card.y + RICH_CODE_HEADER_H * d, card.w, 1.0f * d};
         render_set_color(ctx->renderer, theme->divider);
         SDL_RenderFillRect(ctx->renderer, &div);
         if (b->lang_label.len > 0) {
+            float label_h = ui_text_line_height_pt(ctx->text, FONT_ID_SMALL_BOLD);
+            float label_y = card.y + (RICH_CODE_HEADER_H - label_h) * 0.5f * d;
             ui_text_draw_px(ctx->text, FONT_ID_SMALL_BOLD, b->lang_label, theme->text_dim,
-                            card.x + 10.0f * d, card.y + 5.0f * d);
+                            card.x + RICH_CODE_PAD_X * d, label_y);
         }
         glyph_atlas_flush(ctx->atlas);
         SDL_FRect btn = {ox + b->copy_x * d, oy + b->copy_y * d, b->copy_w * d, b->copy_h * d};
-        render_rounded_rect(ctx->renderer, btn, 4.0f * d, theme->button_quiet);
-        ui_text_draw_px(ctx->text, FONT_ID_SMALL, str_from_cstr("Copy"), theme->text,
-                        btn.x + 10.0f * d, btn.y + 2.0f * d);
+        render_code_copy_icon(ctx, btn);
     }
 }
 
@@ -1013,6 +1039,16 @@ static void render_icon_mail(SDL_Renderer *renderer, SDL_FRect r, Clay_Color col
     render_polyline(renderer, r, flap, 3, false, t, color);
 }
 
+static void render_icon_copy(SDL_Renderer *renderer, SDL_FRect r, Clay_Color color) {
+    float t = SDL_max(1.3f, r.w * 0.08f);
+    SDL_FRect front = {r.x + r.w * 0.34f, r.y + r.h * 0.34f, r.w * 0.54f, r.h * 0.54f};
+    render_rounded_border(renderer, front, r.w * 0.10f, t, color);
+    static const SDL_FPoint back[5] = {
+        {0.24f, 0.66f}, {0.12f, 0.66f}, {0.12f, 0.12f}, {0.66f, 0.12f}, {0.66f, 0.24f}
+    };
+    render_polyline(renderer, r, back, 5, false, t, color);
+}
+
 static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     glyph_atlas_flush(ctx->atlas);
     Clay_Color color = custom->data.icon.color;
@@ -1076,6 +1112,7 @@ static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     case UI_ICON_CLOCK:         render_icon_clock(ctx->renderer, box, fc); break;
     case UI_ICON_PERSON:        render_icon_person(ctx->renderer, box, fc); break;
     case UI_ICON_MAIL:          render_icon_mail(ctx->renderer, box, color); break;
+    case UI_ICON_COPY:          render_icon_copy(ctx->renderer, box, color); break;
     }
 }
 

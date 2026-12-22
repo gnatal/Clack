@@ -152,9 +152,19 @@ static void chat_feed_more_menu(uint32_t index, bool is_own, bool is_pinned, boo
     }
 }
 
+static float chat_feed_toolbar_offset_y(uint32_t index) {
+    Clay_ElementData row = Clay_GetElementData(CLAY_IDI(CHAT_FEED_ROW_ID, index));
+    Clay_ElementData feed = Clay_GetElementData(chat_feed_id());
+    if (row.found && feed.found && row.boundingBox.y + FEED_TOOLBAR_LIFT < feed.boundingBox.y) {
+        return FEED_TOOLBAR_INSET;
+    }
+    return FEED_TOOLBAR_LIFT;
+}
+
 static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_reply, bool is_pinned,
                                     bool is_saved, bool show_more, Arena *frame) {
     CLAY({
+        .id = CLAY_IDI(CHAT_FEED_TOOLBAR_ID, index),
         .layout = {
             .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)},
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
@@ -164,9 +174,9 @@ static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_repl
         .floating = {
             .attachTo = CLAY_ATTACH_TO_PARENT,
             .attachPoints = {.element = CLAY_ATTACH_POINT_RIGHT_TOP, .parent = CLAY_ATTACH_POINT_RIGHT_TOP},
-            .offset = {-8.0f, 2.0f},
+            .offset = {-8.0f, chat_feed_toolbar_offset_y(index)},
             .zIndex = show_more ? 4 : 2,
-            .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH,
+            .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_CAPTURE,
             .clipTo = CLAY_CLIP_TO_ATTACHED_PARENT,
         },
     }) {

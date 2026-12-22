@@ -28,6 +28,7 @@
 #define CHAT_FEED_QUOTE_ID             "MsgQuote"
 #define CHAT_FEED_TRANSLATE_ID         "MsgTranslate"
 #define CHAT_FEED_MORE_ID              "MsgMore"
+#define CHAT_FEED_TOOLBAR_ID           "MsgToolbar"
 #define CHAT_FEED_REPORT_ID            "MsgReport"
 #define CHAT_FEED_SNIPPET_TOGGLE_ID    "SnippetToggle"
 #define CHAT_FEED_SNIPPET_COPY_ID      "SnippetCopy"

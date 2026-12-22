@@ -50,7 +50,8 @@ Message feed, composer, emoji picker and threads.
 - `static void chat_feed_menu_item(Clay_ElementId id, const char *label, bool is_danger) {` — A full-width row of the overflow dropdown: left-aligned label, hover tint using `Clay_PointerOver(id)` so only the hovered row lights up.
 - `static void chat_feed_more_menu(uint32_t index, bool is_own, bool is_pinned, bool is_saved) {` — Everything that is not one of the four quick actions lives here.
 - `chat_feed_menu_item(CLAY_IDI(CHAT_FEED_REPORT_ID, index), "Report message", true);` — Part 21.
-- `static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_reply, bool is_pi...` — Shown over the row's top-right corner while hovered. Floats so row height never changes on hover. Four icon quick actions (React, Thread, Forward, vertical dots); the rest open in a dropdown under the bar.
+- `static void chat_feed_hover_actions(uint32_t index, bool is_own, bool allow_reply, bool is_pi...` — Shown straddling the row's top edge at the right while hovered (`FEED_TOOLBAR_LIFT`), so it never covers the row's own top-right corner, where a leading code block puts its copy icon. It captures the pointer, so what lies under it (the previous row) is not hovered or clicked, and the row counts as hovered while the pointer is on its toolbar (`CHAT_FEED_TOOLBAR_ID`).
+- `static float chat_feed_toolbar_offset_y(uint32_t index) {` — Falls back to sitting inside the row (`FEED_TOOLBAR_INSET`) when lifting it would push it above the top of the feed, where the scroll container would clip it. Floats so row height never changes on hover. Four icon quick actions (React, Thread, Forward, vertical dots); the rest open in a dropdown under the bar.
 - `CLAY({` — Header bar
 - `CLAY({` — Body
 

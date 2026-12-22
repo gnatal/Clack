@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "ui/components/widgets/icon.h"
 #include "ui/model/text/syntax_hl.h"
 #include "ui/render/view.h"
 
@@ -62,7 +63,8 @@ static void chat_feed_snippet_header(const ChatMessage *msg, const SnippetMeta *
         }
         chat_feed_button(CLAY_IDI(CHAT_FEED_SNIPPET_TOGGLE_ID, index),
                          str_from_cstr(is_expanded ? "Collapse" : "Expand"), false);
-        chat_feed_button(CLAY_IDI(CHAT_FEED_SNIPPET_COPY_ID, index), str_from_cstr("Copy"), false);
+        IconTool copy = {.icon = UI_ICON_COPY, .tooltip = str_from_cstr("Copy"), .is_tip_above = true};
+        icon_tool(CLAY_IDI(CHAT_FEED_SNIPPET_COPY_ID, index), &copy, frame);
         chat_feed_button(CLAY_IDI(CHAT_FEED_SNIPPET_SAVE_ID, index), str_from_cstr("Save"), false);
     }
 }

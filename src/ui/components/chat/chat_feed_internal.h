@@ -10,6 +10,8 @@
 #define FEED_ROW_GAP  3.0f
 #define FEED_CHIP_H   26.0f
 #define FEED_BUTTON_H 24.0f
+#define FEED_TOOLBAR_LIFT  (-20.0f)
+#define FEED_TOOLBAR_INSET 2.0f
 
 typedef struct {
     size_t first;

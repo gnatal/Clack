@@ -262,6 +262,7 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `UI_ICON_CLOCK,` — Clock face (profile panel: local time).
 - `UI_ICON_PERSON,` — One person (profile panel: role, Edit profile).
 - `UI_ICON_MAIL,` — Envelope (profile panel: email-like fields).
+- `UI_ICON_COPY,` — Two overlapping pages (copy a fenced code block or a snippet).
 - `const EmoteTable *emotes;` — Textures for emote runs and glyphs.
 - `const RichLayout *layout;` — NULL: draw `text` plainly (placeholder).
 - `float caret_x;` — Points from the line start.
@@ -393,3 +394,4 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `StrSlice ui_channel_title(const AppState *state, const DirChannel *channel, Arena *frame);` — What to call a conversation: "#general" for a channel, the peer's name for direct messages ("Alice (you)" for notes to self). Frame-allocated.
 - `const DirUser *ui_dm_peer(const AppState *state, const DirChannel *channel);` — The other person of a direct-message channel (NULL for a #channel or an unknown user).
 - `CLACK_PRINTF(2, 3)` — printf into the frame arena. Returns an empty slice on failure.
+- `static void render_code_copy_icon(RenderCtx *ctx, SDL_FRect btn) {` — Draws the code block's copy control as a bare icon, per the icons-over-buttons rule. A code block is drawn inside one rich-text custom element, so it has no Clay_ElementId of its own; hover is tested here against the block's copy hit box in pixel space (mouse points times the window pixel density), the same space as `render_to_px`.

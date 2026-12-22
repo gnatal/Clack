@@ -1093,11 +1093,14 @@ static ErrCode rt_emit_runs(const RtCtx *ctx, RtWrap *wrap, RichLayout *out) {
     return ERR_OK;
 }
 
-#define RT_CODE_PAD_X        10.0f
+#define RT_CODE_PAD_X        RICH_CODE_PAD_X
 #define RT_CODE_PAD_Y        6.0f
-#define RT_CODE_HEADER_H     24.0f
-#define RT_CODE_COPY_W       52.0f
-#define RT_CODE_COPY_H       18.0f
+#define RT_CODE_HEADER_H     RICH_CODE_HEADER_H
+#define RT_CODE_COPY_W       20.0f
+#define RT_CODE_COPY_H       20.0f
+#define RT_CODE_COPY_INSET   8.0f
+#define RT_CODE_MARGIN_Y     8.0f
+#define RT_CODE_MIN_LINE_W   132.0f
 #define RT_BLOCK_GAP         6.0f
 #define RT_QUOTE_INDENT      14.0f
 #define RT_LIST_INDENT       22.0f
@@ -1630,6 +1633,113 @@ static ErrCode rt_layout_inline_segment(const RtCtx *ctx, size_t start, size_t e
     return ERR_OK;
 }
 
+typedef struct {
+    const RtCtx *ctx;
+    StrSlice code;
+    size_t code_start;
+    RunVec *runs;
+    float x;
+    float y;
+    float max_line_w;
+    float avail_w;
+    float line_h;
+    uint32_t lines;
+} RtCodeEmit;
+
+static void rt_code_newline(RtCodeEmit *em) {
+    if (em->x > em->max_line_w) {
+        em->max_line_w = em->x;
+    }
+    em->x = RT_CODE_PAD_X;
+    em->y += em->line_h;
+    em->lines++;
+}
+
+static size_t rt_code_break_len(const RtCtx *ctx, StrSlice rest, float room, bool is_line_start) {
+    size_t take = rt_fit_prefix(ctx, rest, room);
+    float w = ctx->style->measure(ctx->style->userdata, str_make(rest.ptr, take));
+    if (w > room && !is_line_start) {
+        return 0;
+    }
+    for (size_t i = take; i > 1u; i--) {
+        if (rest.ptr[i - 1u] == ' ') {
+            return i;
+        }
+    }
+    return take;
+}
+
+static ErrCode rt_code_push_run(RtCodeEmit *em, size_t pos, size_t len, uint8_t syntax_kind, float w) {
+    RichRun *r = run_push(em->runs, em->ctx->arena);
+    if (r == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    *r = (RichRun){
+        .kind = RICH_RUN_CODE_TOKEN,
+        .text = str_make(em->code.ptr + pos, len),
+        .style_flags = RICH_STYLE_CODE_BLOCK,
+        .syntax_kind = syntax_kind,
+        .src_start = (uint32_t)(em->code_start + pos),
+        .src_len = (uint32_t)len,
+        .x = em->x,
+        .y = em->y,
+        .w = w,
+        .line_h = em->line_h,
+    };
+    em->x += w;
+    return ERR_OK;
+}
+
+static ErrCode rt_code_emit_segment(RtCodeEmit *em, size_t pos, size_t end, uint8_t syntax_kind) {
+    const RtCtx *ctx = em->ctx;
+    while (pos < end) {
+        StrSlice rest = str_make(em->code.ptr + pos, end - pos);
+        float w = ctx->style->measure(ctx->style->userdata, rest);
+        float used = em->x - RT_CODE_PAD_X;
+        bool is_line_start = used <= 0.0f;
+        bool fits = em->avail_w >= RICH_NO_WRAP || used + w <= em->avail_w;
+        size_t take = rest.len;
+        if (!fits && !is_line_start && w <= em->avail_w) {
+            take = 0;
+        } else if (!fits) {
+            take = rt_code_break_len(ctx, rest, em->avail_w - used, is_line_start);
+            w = ctx->style->measure(ctx->style->userdata, str_make(rest.ptr, take));
+        }
+        if (take == 0) {
+            rt_code_newline(em);
+            continue;
+        }
+        ErrCode err = rt_code_push_run(em, pos, take, syntax_kind, w);
+        if (err != ERR_OK) {
+            return err;
+        }
+        pos += take;
+    }
+    return ERR_OK;
+}
+
+static ErrCode rt_code_emit_token(RtCodeEmit *em, const SyntaxToken *tok) {
+    size_t pos = tok->start;
+    size_t end = pos + tok->len;
+    while (pos < end) {
+        if (em->code.ptr[pos] == '\n') {
+            rt_code_newline(em);
+            pos++;
+            continue;
+        }
+        size_t seg_end = pos;
+        while (seg_end < end && em->code.ptr[seg_end] != '\n') {
+            seg_end++;
+        }
+        ErrCode err = rt_code_emit_segment(em, pos, seg_end, (uint8_t)tok->kind);
+        if (err != ERR_OK) {
+            return err;
+        }
+        pos = seg_end;
+    }
+    return ERR_OK;
+}
+
 static ErrCode rt_layout_code_block(const RtCtx *ctx, size_t code_start, size_t code_end,
                                     StrSlice lang_tag, RunVec *runs_out, BlockVec *blocks_out,
                                     float *y_io, float *max_w_io, uint32_t *lines_io) {
@@ -1643,58 +1753,30 @@ static ErrCode rt_layout_code_block(const RtCtx *ctx, size_t code_start, size_t 
     size_t tok_count = syntax_hl_tokenize(lang, code, toks, RT_MAX_SYNTAX_TOKENS);
 
     float block_top = *y_io;
-    float code_y = block_top + RT_CODE_HEADER_H + RT_CODE_PAD_Y;
-    float x = RT_CODE_PAD_X;
-    float max_line_w = RT_CODE_COPY_W + 80.0f;
-    float line_h = ctx->style->line_height;
-    float avail_w = (ctx->max_width < RICH_NO_WRAP) ? (ctx->max_width - 2.0f * RT_CODE_PAD_X) : RICH_NO_WRAP;
-    uint32_t code_lines = 1u;
-
+    bool is_wrapped = ctx->max_width < RICH_NO_WRAP;
+    RtCodeEmit em = {
+        .ctx = ctx,
+        .code = code,
+        .code_start = code_start,
+        .runs = runs_out,
+        .x = RT_CODE_PAD_X,
+        .y = block_top + RT_CODE_HEADER_H + RT_CODE_PAD_Y,
+        .max_line_w = RT_CODE_MIN_LINE_W,
+        .avail_w = is_wrapped ? (ctx->max_width - 2.0f * RT_CODE_PAD_X) : RICH_NO_WRAP,
+        .line_h = ctx->style->line_height,
+        .lines = 1u,
+    };
     for (size_t i = 0; i < tok_count; i++) {
-        size_t t_pos = toks[i].start;
-        size_t t_end = t_pos + toks[i].len;
-        while (t_pos < t_end) {
-            if (code.ptr[t_pos] == '\n') {
-                if (x > max_line_w) { max_line_w = x; }
-                x = RT_CODE_PAD_X;
-                code_y += line_h;
-                code_lines++;
-                t_pos++;
-                continue;
-            }
-            size_t seg_end = t_pos;
-            while (seg_end < t_end && code.ptr[seg_end] != '\n') {
-                seg_end++;
-            }
-            StrSlice piece = str_make(code.ptr + t_pos, seg_end - t_pos);
-            float pw = ctx->style->measure(ctx->style->userdata, piece);
-            if (x > RT_CODE_PAD_X && avail_w < RICH_NO_WRAP && x - RT_CODE_PAD_X + pw > avail_w) {
-                if (x > max_line_w) { max_line_w = x; }
-                x = RT_CODE_PAD_X;
-                code_y += line_h;
-                code_lines++;
-            }
-            RichRun *r = run_push(runs_out, ctx->arena);
-            if (r == NULL) { return ERR_OUT_OF_MEMORY; }
-            *r = (RichRun){
-                .kind = RICH_RUN_CODE_TOKEN,
-                .text = piece,
-                .style_flags = RICH_STYLE_CODE_BLOCK,
-                .syntax_kind = (uint8_t)toks[i].kind,
-                .src_start = (uint32_t)(code_start + t_pos),
-                .src_len = (uint32_t)(seg_end - t_pos),
-                .x = x,
-                .y = code_y,
-                .w = pw,
-                .line_h = line_h,
-            };
-            x += pw;
-            t_pos = seg_end;
+        ErrCode err = rt_code_emit_token(&em, &toks[i]);
+        if (err != ERR_OK) {
+            return err;
         }
     }
-    if (x > max_line_w) { max_line_w = x; }
-    float block_w = (ctx->max_width < RICH_NO_WRAP) ? ctx->max_width : (max_line_w + RT_CODE_PAD_X);
-    float block_h = RT_CODE_HEADER_H + RT_CODE_PAD_Y + (float)code_lines * line_h + RT_CODE_PAD_Y;
+    if (em.x > em.max_line_w) {
+        em.max_line_w = em.x;
+    }
+    float block_w = is_wrapped ? ctx->max_width : (em.max_line_w + RT_CODE_PAD_X);
+    float block_h = RT_CODE_HEADER_H + RT_CODE_PAD_Y + (float)em.lines * em.line_h + RT_CODE_PAD_Y;
 
     RichBlock *blk = block_push(blocks_out, ctx->arena);
     if (blk == NULL) { return ERR_OUT_OF_MEMORY; }
@@ -1703,7 +1785,8 @@ static ErrCode rt_layout_code_block(const RtCtx *ctx, size_t code_start, size_t 
         .y = block_top,
         .w = block_w,
         .h = block_h,
-        .copy_x = (block_w > RT_CODE_COPY_W + 6.0f) ? (block_w - RT_CODE_COPY_W - 6.0f) : 0.0f,
+        .copy_x = (block_w > RT_CODE_COPY_W + RT_CODE_COPY_INSET) ? (block_w - RT_CODE_COPY_W - RT_CODE_COPY_INSET)
+                                                                 : 0.0f,
         .copy_y = block_top + (RT_CODE_HEADER_H - RT_CODE_COPY_H) / 2.0f,
         .copy_w = RT_CODE_COPY_W,
         .copy_h = RT_CODE_COPY_H,
@@ -1716,7 +1799,7 @@ static ErrCode rt_layout_code_block(const RtCtx *ctx, size_t code_start, size_t 
         *max_w_io = block_w;
     }
     *y_io = block_top + block_h;
-    *lines_io += code_lines;
+    *lines_io += em.lines;
     return ERR_OK;
 }
 
@@ -1755,7 +1838,7 @@ static ErrCode rt_layout_markdown(const RtCtx *ctx, RichLayout *out) {
 
         StrSlice lang_tag = {0};
         if (rt_is_fence_line(ctx->text, pos, lend, &lang_tag)) {
-            if (y > 0.0f) { y += RT_BLOCK_GAP; }
+            y += RT_CODE_MARGIN_Y;
             size_t code_start = next_line;
             size_t scan = next_line;
             size_t code_end = ctx->text.len;
@@ -1774,7 +1857,7 @@ static ErrCode rt_layout_markdown(const RtCtx *ctx, RichLayout *out) {
             ErrCode err = rt_layout_code_block(ctx, code_start, code_end, lang_tag, &runs, &blocks,
                                                &y, &max_w, &total_lines);
             if (err != ERR_OK) { return err; }
-            if (pos < ctx->text.len) { y += RT_BLOCK_GAP; }
+            y += RT_CODE_MARGIN_Y;
             continue;
         }
 

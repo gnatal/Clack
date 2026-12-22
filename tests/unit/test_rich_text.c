@@ -391,6 +391,33 @@ static void test_markdown_inline_and_blocks(void) {
     CHECK(saw_code_tok);
 }
 
+static void test_code_block_wraps_long_lines(void) {
+    const char *src = "```\n"
+                      "_Static_assert(SDB_AUDIT_HASH_BYTES == CRYPTO_SHA256_BYTES, \"audit hash is SHA-256\");\n"
+                      "#define X AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n"
+                      "```";
+    RichLayout cb = layout_md(src, 200.0f);
+    CHECK(cb.block_count == 1u);
+    const RichBlock *b = &cb.blocks[0];
+    CHECK(b->y > 0.0f);
+    CHECK(b->w <= 200.0f);
+    CHECK(b->copy_x + b->copy_w <= b->w && b->copy_y >= b->y && b->copy_y + b->copy_h <= b->y + RICH_CODE_HEADER_H);
+    size_t covered = 0;
+    float first_y = cb.count > 0 ? cb.runs[0].y : 0.0f;
+    float last_y = first_y;
+    for (size_t i = 0; i < cb.count; i++) {
+        const RichRun *r = &cb.runs[i];
+        CHECK(r->x >= RICH_CODE_PAD_X);
+        CHECK(r->x + r->w <= b->w - RICH_CODE_PAD_X + 0.01f);
+        CHECK(r->y >= b->y + RICH_CODE_HEADER_H && r->y + r->line_h <= b->y + b->h);
+        covered += r->src_len;
+        last_y = (r->y > last_y) ? r->y : last_y;
+    }
+    size_t code_len = strlen(src) - strlen("```\n") - strlen("\n```") - 1u;
+    CHECK(covered == code_len);
+    CHECK(last_y - first_y >= 6.0f * 20.0f);
+}
+
 static void test_markdown_links_and_url_safety(void) {
     RichLayout l = layout_md("Visit https://example.com/docs and [Clack](https://clack.dev)!", 800.0f);
     size_t link_count = 0;
@@ -452,6 +479,7 @@ int main(void) {
     RUN_TEST(test_uax9_character_level_bidi);
     RUN_TEST(test_markdown_inline_and_blocks);
     RUN_TEST(test_markdown_links_and_url_safety);
+    RUN_TEST(test_code_block_wraps_long_lines);
     arena_destroy(&g_arena);
     return test_finish("rich_text");
 }

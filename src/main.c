@@ -56,7 +56,8 @@ typedef struct {
     uint32_t applied_zoom_pct;
     SDL_Cursor *text_cursor;
     SDL_Cursor *default_cursor;
-    bool is_text_cursor;
+    SDL_Cursor *pointer_cursor;
+    SDL_Cursor *current_cursor;
     SDL_Window *popout_win[POPOUT_MAX_WINDOWS];
     SDL_Renderer *popout_ren[POPOUT_MAX_WINDOWS];
     A11yFocus *focus;
@@ -303,16 +304,42 @@ static bool main_update_drag(MainCtx *m) {
     return overshoot != 0.0f;
 }
 
-static void main_update_cursor(MainCtx *m, float x, float y) {
-    Clay_SetPointerState((Clay_Vector2){x, y}, false);
+static bool main_is_over_code_copy(MainCtx *m, float x, float y) {
+    if (m->app->threads_view.is_active) {
+        return false;
+    }
+    StrSlice copy_code = {0};
+    bool is_target = ui_feed_rich_click(m->app, x, y, &m->frame, NULL, &copy_code);
+    return is_target && copy_code.len > 0;
+}
+
+static SDL_Cursor *main_pick_cursor(MainCtx *m, float x, float y) {
+    if (m->app->selection.is_dragging || m->app->is_input_dragging) {
+        return m->text_cursor;
+    }
     size_t offset = 0;
-    bool is_over_field = ui_input_text_hit(m->app, x, y, false, &m->frame, &offset);
-    bool is_over_feed = m->app->modal == MODAL_NONE && !m->app->viewer.is_open && ui_feed_pointer_over_text();
-    bool wants_text = is_over_field || is_over_feed || m->app->selection.is_dragging ||
-                      m->app->is_input_dragging;
-    if (wants_text != m->is_text_cursor && m->text_cursor != NULL && m->default_cursor != NULL) {
-        SDL_SetCursor(wants_text ? m->text_cursor : m->default_cursor);
-        m->is_text_cursor = wants_text;
+    if (ui_input_text_hit(m->app, x, y, false, &m->frame, &offset)) {
+        return m->text_cursor;
+    }
+    bool is_feed_open = m->app->modal == MODAL_NONE && !m->app->viewer.is_open;
+    if (is_feed_open && main_is_over_code_copy(m, x, y)) {
+        return m->pointer_cursor;
+    }
+    if (is_feed_open && ui_feed_pointer_over_text()) {
+        return m->text_cursor;
+    }
+    return m->default_cursor;
+}
+
+static void main_update_cursor(MainCtx *m, float x, float y) {
+    float cs = main_coord_scale(m->window);
+    x *= cs;
+    y *= cs;
+    Clay_SetPointerState((Clay_Vector2){x, y}, false);
+    SDL_Cursor *wanted = main_pick_cursor(m, x, y);
+    if (wanted != NULL && wanted != m->current_cursor) {
+        SDL_SetCursor(wanted);
+        m->current_cursor = wanted;
     }
 }
 
@@ -614,6 +641,8 @@ static ErrCode main_init(MainCtx *m, AppConfig *config) {
     SDL_StartTextInput(m->window);
     m->text_cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
     m->default_cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
+    m->pointer_cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
+    m->current_cursor = m->default_cursor;
     return err;
 }
 
@@ -635,6 +664,9 @@ static void main_shutdown(MainCtx *m) {
     m->text_cursor = NULL;
     SDL_DestroyCursor(m->default_cursor);
     m->default_cursor = NULL;
+    SDL_DestroyCursor(m->pointer_cursor);
+    m->pointer_cursor = NULL;
+    m->current_cursor = NULL;
     ui_text_destroy(&m->text);
     if (m->renderer != NULL) {
         SDL_DestroyRenderer(m->renderer);

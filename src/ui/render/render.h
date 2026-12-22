@@ -70,6 +70,7 @@ typedef enum {
     UI_ICON_CLOCK,
     UI_ICON_PERSON,
     UI_ICON_MAIL,
+    UI_ICON_COPY,
 } UiIconKind;
 
 typedef struct {

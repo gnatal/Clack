@@ -42,6 +42,9 @@ Extracted code comments for `src/`, anchored by file and nearby symbol.
 - `Uint64 bench_work_ns;` — Layout + draw submission, excluding present.
 - `bool has_glyph_backlog;` — The last frame skipped emoji (raster budget).
 - `SDL_Cursor *text_cursor;` — I-beam over message text.
+- `SDL_Cursor *pointer_cursor;` — Hand over a code block's copy icon. That icon is drawn inside the message's rich-text element and has no Clay_ElementId, so `main_pick_cursor` asks `ui_feed_rich_click` instead; it is checked before message text, which covers the same area.
+- `SDL_Cursor *current_cursor;` — The cursor last passed to SDL_SetCursor, so it is set only when it changes.
+- `static void main_update_cursor(MainCtx *m, float x, float y) {` — Motion events arrive in window points; scale them by `main_coord_scale` like clicks and drags, so cursor hit tests use layout coordinates.
 - `SDL_Window *popout_win[POPOUT_MAX_WINDOWS];` — Part 18: secondary SDL3 pop-out conversation windows sharing AppState.
 - `A11yFocus *focus;` — Part 22: keyboard focus ring and screen-reader tree.
 - `static void main_wake_ui(void *userdata) {` — Runs on the network or storage thread: must stay thread-safe and non-blocking.

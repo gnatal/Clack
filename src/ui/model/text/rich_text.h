@@ -91,6 +91,8 @@ typedef struct {
 } RichStyle;
 
 #define RICH_NO_WRAP 1.0e9f
+#define RICH_CODE_HEADER_H 32.0f
+#define RICH_CODE_PAD_X 12.0f
 #define RICH_JUMBO_MAX_EMOJI 27u
 #define RICH_MAX_SHORTCODE 32u
 

@@ -139,7 +139,7 @@ void chat_feed_message_row(const AppState *state, size_t index, float width, con
     uint16_t bot_pad = is_compact ? 1 : 2;
     uint16_t gap = is_compact ? 1 : (uint16_t)FEED_ROW_GAP;
     Clay_ElementId row_id = CLAY_IDI(CHAT_FEED_ROW_ID, row);
-    bool is_hovered = Clay_PointerOver(row_id);
+    bool is_hovered = Clay_PointerOver(row_id) || Clay_PointerOver(CLAY_IDI(CHAT_FEED_TOOLBAR_ID, row));
     CLAY({
         .id = row_id,
         .layout = {

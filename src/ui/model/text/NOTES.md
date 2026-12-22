@@ -125,7 +125,8 @@ Text editing, parsing, selection and lookup.
 - `return false;` — Tabs are not drawable glyphs: keep them out of text runs.
 - `run->kind = RICH_RUN_SPACE;` — May still become TEXT when a word merges in.
 - `out->width = ctx->max_width;` — Right-aligned lines span the box.
-- `#define RT_CODE_PAD_X        10.0f` — URL safety, Markdown block & inline parser (Part 12)
+- `#define RT_CODE_PAD_X        RICH_CODE_PAD_X` — URL safety, Markdown block & inline parser (Part 12)
+- `#define RT_CODE_MARGIN_Y     8.0f` — Space above and below every fenced code block, even when it opens the message: a grouped message that starts with a code block otherwise sits flush against the one above.
 - `size_t host_end = host_start;` — Extract host up to '/', '?', '#', or ':' (reject embedded whitespace/control).
 - `size_t host_len = host_end - host_start;` — Must have at least one non-dot host character before any port/path.
 - `if (url.ptr[host_start] == '@' || url.ptr[host_start] == ':' || url.ptr[host_start] == '.') {` — Reject empty host or userinfo '@' tricks like http://@evil.
@@ -144,7 +145,9 @@ Text editing, parsing, selection and lookup.
 - `t->link_url = span;` — "#channel-name"
 - `if (sp < 8u && (c == '*' || c == '~' || c == '_')) {` — 4. Inline emphasis / strikethrough: ***, **, ~~, *, _
 - `static ErrCode rt_layout_inline_segment(const RtCtx *ctx, size_t start, size_t end,` — Lays out one logical inline segment (paragraph/quote/list line) at (indent_x, *y_io).
-- `static ErrCode rt_layout_code_block(const RtCtx *ctx, size_t code_start, size_t code_end,` — Lays out a syntax-highlighted fenced code block with header + Copy button.
+- `static ErrCode rt_layout_code_block(const RtCtx *ctx, size_t code_start, size_t code_end,` — Lays out a syntax-highlighted fenced code block with header + copy icon. When `max_width` is bounded the block is exactly that wide and every run stays inside it.
+- `static ErrCode rt_code_emit_segment(RtCodeEmit *em, size_t pos, size_t end, uint8_t syntax_kind) {` — Places one newline-free piece of a syntax token. A token that does not fit moves to the next line whole when it would fit there; one wider than a whole line (plain `text` blocks are one token per line) is split across lines, so long lines wrap instead of overflowing the card.
+- `static size_t rt_code_break_len(const RtCtx *ctx, StrSlice rest, float room, bool is_line_start) {` — How much of `rest` goes on the current line: the grapheme-safe `rt_fit_prefix`, cut back to just after its last space when there is one. Returns 0 (wrap first) when nothing fits mid-line; at a line start it always takes at least one grapheme, so the loop always advances.
 - `if (ctx->style->allow_jumbo &&` — Check emoji-only jumbo fast path before block parsing (no markdown syntax).
 - `StrSlice lang_tag = {0};` — 1. Fenced code block: ```lang ... ```
 - `size_t q_start = 0;` — 2. Blockquote: > ...
@@ -189,7 +192,7 @@ Text editing, parsing, selection and lookup.
 - `float glyph_h;` — Emoji/emote side, or 0 for text.
 - `bool is_rtl;` — Odd bidi level: glyphs read right to left.
 - `typedef struct {` — Block-level decoration box (fenced code card or blockquote bar), allocated in the same frame arena as RichLayout.runs (Part 12).
-- `float copy_x;` — Hit box for one-click "Copy" button (code blocks only).
+- `float copy_x;` — Hit box for the one-click copy icon (code blocks only). `RT_CODE_COPY_W`/`RT_CODE_COPY_H` make it a 20x20 square; `RT_CODE_MIN_LINE_W` keeps the narrowest block as wide as it was with the old 52-wide text button.
 - `uint32_t code_start;` — Byte offset of inner code text in source message.
 - `uint32_t code_len;` — Byte length of inner code text.
 - `StrSlice lang_label;` — Canonical language label (e.g. "c", "py", "text").
@@ -208,6 +211,8 @@ Text editing, parsing, selection and lookup.
 - `bool resolve_shortcodes;` — Substitute `:name:` (off for the composer).
 - `bool parse_markdown;` — Part 12: markdown, code blocks, and clickable URLs.
 - `#define RICH_NO_WRAP 1.0e9f` — max_width for text that never wraps (the composer line).
+- `#define RICH_CODE_HEADER_H 32.0f` — Height of a code block's header strip (language label, copy icon). Public so the renderer draws the divider and centres the label on the same line the layout used.
+- `#define RICH_CODE_PAD_X 12.0f` — Left/right inset of code text and the language label.
 - `#define RICH_JUMBO_MAX_EMOJI 27u` — Messages with more emoji than this are drawn at the inline size.
 - `#define RICH_MAX_SHORTCODE 32u` — Shortcode names, as in emoji_name_is_valid: [a-z0-9_+-]{1,32}.
 - `ErrCode rich_text_layout(StrSlice text, float max_width, const RichStyle *style, Arena *arena,` — Lays out `text` wrapped at `max_width` (use a huge value for one line). Every allocation comes from `arena`; the result points into `text`, the static emoji table and the arena, so it lives as long as all three.
@@ -215,7 +220,7 @@ Text editing, parsing, selection and lookup.
 - `void rich_text_caret_pos(const RichLayout *layout, StrSlice text, size_t offset, const RichSt...` — (x, y) position of a caret in a possibly multi-line laid-out text (composer).
 - `const RichRun *rich_text_link_at(const RichLayout *layout, float x, float y);` — --- Links, code blocks & URL safety (Part 12) -----------------------------
 - `const RichRun *rich_text_link_at(const RichLayout *layout, float x, float y);` — Returns the RICH_RUN_LINK at (x, y) relative to the layout origin, or NULL.
-- `const RichBlock *rich_text_code_copy_at(const RichLayout *layout, float x, float y);` — Returns the fenced code RichBlock whose Copy button contains (x, y), or NULL.
+- `const RichBlock *rich_text_code_copy_at(const RichLayout *layout, float x, float y);` — Returns the fenced code RichBlock whose copy icon contains (x, y), or NULL.
 - `bool rich_text_first_url(StrSlice text, StrSlice *out_url);` — First http:// or https:// URL found in `text` (for opt-in link unfurling).
 - `bool rich_url_is_safe_scheme(StrSlice url);` — True only for well-formed http:// or https:// URLs with a non-empty host.
 - `bool rich_url_is_idn_or_punycode(StrSlice url);` — True if the URL host contains non-ASCII or punycode (`xn--`) labels (IDN/homograph alert).
