@@ -2,61 +2,6 @@
 
 Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter and config.
 
-## `hub.c`
-- **File overview:** Hub lifecycle, state tables and the poll() event loop.
-- `bool hub_bit_get(const uint8_t *bits, uint32_t index) {` — Bit sets and lookups
-- `int32_t hub_find_user_by_id(const Hub *hub, uint64_t id) {` — Both tables are sorted by id because ids only ever grow (AUTOINCREMENT).
-- `int32_t hub_find_user_by_name(const Hub *hub, StrSlice name) {` — Linear scans: names are looked up only on AUTH, INVITE and CREATE, which are rate limited and rare compared to messages.
-- `bool is_named = !hub->channels[i].is_dm && !hub->channels[i].is_group_dm && !hub->channels[i]...` — DMs have no name; a deleted channel's name is free again (Part 16).
-- `static bool hub_group_dm_matches(const Hub *hub, int32_t channel_index, const uint64_t *membe...` — Whether the group DM's members are exactly `member_ids` (ascending).
-- `ErrCode hub_append_user(Hub *hub, uint64_t id, StrSlice name, const uint8_t *token_hash,` — State tables
-- `static HubChannel *hub_channel_slot(Hub *hub, uint64_t id, ErrCode *out_err) {` — The next free slot for a channel with this id (ids must keep increasing).
-- `static void hub_load_user_row(const SdbUser *row, void *userdata) {` — --- Startup load: rows from disk are validated like network input. ---
-- `if (hub_append_remote_user(hub, row->id, row->name, row->remote_global_id, &index) != ERR_OK) {` — Part 16: a federated person; the same checks as when they arrived.
-- `ProtoGuestKind kind = PROTO_GUEST_SINGLE;` — Fail closed: an unknown stored kind is the most restricted guest.
-- `static void hub_load_channel_extras(HubChannel *channel, const SdbChannel *row) {` — Part 16: what a named channel row adds (rows from disk are untrusted).
-- `ErrCode err = hub_append_group_dm_channel(hub, row->id, out_index);` — Kept as a tombstone slot so ids stay sorted; it has no members.
-- `bool is_allowed = !hub->channels[ch].is_dm || hub->channels[ch].dm_user_ids[0] == user_id ||` — A DM's members are its two users and nobody else, whatever the rows say.
-- `if (!hub->users[i].is_remote) {` — Remote people keep their home hub's id.
-- `err = hub_load_user_groups(hub);` — Part 15; also finds the next status expiry.
-- `hub_assign_global_ids(hub);` — Part 16: needs the hub identity (above).
-- `err = hub_load_admin_state(hub);` — Part 21: roles, policies; signs with the identity.
-- `err = hub_sso_init(hub);` — Part 21: validates the SSO settings and loads the JWKS.
-- `err = sdb_prune_sessions(hub->db, 0, hub_wall_clock_ms(), 0);` — Expired ones.
-- `static void hub_conn_destroy(Hub *hub, HubConn **conn_ptr) {` — Connections
-- `link_flush(conn->link);` — Best effort: lets a final ERROR (e.g. "name taken") reach the client.
-- `conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;` — The whole handshake plus AUTH must finish in this window, so idle sockets cannot hold connection slots.
-- `TlsConn *tls = NULL;` — TLS 1.3 outside, the signed Clack handshake inside (Part 13).
-- `link_destroy(&conn->link);` — Closes fd.
-- `return;` — EAGAIN: nothing more to accept.
-- `static ErrCode hub_on_secured(void *ctx, const LinkPeer *peer) {` — Part 16: only links we dialed check the peer here (see hub_fed_link.c).
-- `revents |= POLLIN;` — TLS holds decrypted bytes poll() cannot see.
-- `static void hub_sweep_closed(Hub *hub) {` — Removes closed connections. Runs only between dispatches, so no handler ever sees a connection freed underneath it.
-- `if (conn->user_index < 0 && !conn->is_auth_pending && now >= conn->auth_deadline_ms) {` — A connection whose password is on the worker is waiting on us, not stalling: the worker always answers.
-- `static void hub_flush_all(Hub *hub) {` — Flushes output and streams pending bootstrap state for every connection.
-- `hub_pump_directory(hub, conn);` — Part 16: CHANNEL_LIST_PUBLIC.
-- `static short hub_conn_poll_events(const HubConn *conn) {` — Event loop
-- `if (!conn->is_auth_pending &&` — Back-pressure: stop reading from a client whose output is backing up, so requests (e.g. SYNC floods) cannot outrun its own download speed. Nor while its AUTH is on the worker: nothing may overtake it.
-- `wait = 0;` — Bootstrap can make progress right away.
-- `wait = 0;` — More of a download fits in the buffer now.
-- `wait = 0;` — TLS already decrypted more input.
-- `static void hub_drain_worker(Hub *hub) {` — Finishes the requests the worker threads have answered.
-- `for (size_t i = conn_start; i < count; i++) {` — Connections accepted below are appended after the polled range, so the fds <-> polled mapping stays valid for this iteration.
-- `hub_fed_on_poll(hub, &fds[fed_start], fed_count);` — Finished connects become links.
-- `size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS + HUB_MAX_FED_PEERS;` — +3 for the wake pipe, TCP listener, and UDP call relay; then the admin listener and its connections.
-- `static uint16_t hub_sockaddr_port(const struct sockaddr_storage *addr) {` — Lifecycle
-- `static int hub_listen_on(const struct addrinfo *ai, int backlog) {` — Binds and listens on one resolved address. Returns the fd or -1 (errno set).
-- `(void)plat_setsockopt_int(fd, IPPROTO_TCP, TCP_NODELAY, 1);` — Inherit TCP_NODELAY on accepted connections right away (Part 8).
-- `(void)plat_setsockopt_int(fd, IPPROTO_IPV6, IPV6_V6ONLY, 0);` — Dual-stack: "::" also accepts IPv4 (as ::ffff:a.b.c.d).
-- `static ErrCode hub_open_listener(Hub *hub) {` — The chat listener. Every interface by default: "::" with IPv6 dual-stack (a host without IPv6 falls back to 0.0.0.0). --local binds 127.0.0.1 and, best effort, ::1 on the same port (a v6 loopback socket never accepts v4).
-- `hub_fed_init(hub);` — Before any failure path: hub_destroy closes its fds.
-- `hub->users = calloc(HUB_MAX_USERS, sizeof(HubUser));` — Fixed tables: pages are only committed as rows are actually used.
-- `err = hub_ops_init(hub);` — Workspace name, TLS: fail before any I/O.
-- `err = hub_fed_prepare(hub);` — Shared channels exist before anyone joins.
-- `atomic_store(&hub->should_stop, true);` — Only an atomic store and write(2) / send(): async-signal-safe.
-- `plat_socket_close(*fd);` — Every fd closed here is a socket.
-- `hub_worker_stop(&hub->worker);` — Before anything a result could touch.
-
 ## `hub.h`
 - `#define HUB_MAX_HANDLE_SUFFIXES    8u` — The central relay ("hub"): one thread, one poll() loop, many encrypted client connections. See documentation/server_architecture.md.
 - `#define HUB_MAX_HANDLE_SUFFIXES    8u` — Threading: hub_run blocks on the calling thread. hub_request_stop is the only function that may be called from another thread (or a signal handler).
@@ -177,7 +122,22 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `Packet hub_identity_packet(const HubUser *user);` — hub_send.c (Part 9).
 - `Packet hub_user_packet(const HubUser *user);` — hub_send.c.
 - `Packet hub_member_packet(const Hub *hub, int32_t channel_index, int32_t user_index);` — hub_send.c.
-- `ErrCode hub_open_tcp_listener(const char *host, uint16_t port, int backlog, int *out_fd, uint...` — --- Listening sockets (hub.c, Part 13) --- Binds host:port ("::" = IPv6 dual-stack with IPV6_V6ONLY off; IPv4, IPv6 literals and names resolved with getaddrinfo), non-blocking, listening.
+- `ErrCode hub_open_tcp_listener(const char *host, uint16_t port, int backlog, int *out_fd, uint...` — --- Listening sockets (hub_lifecycle.c, Part 13) --- Binds host:port ("::" = IPv6 dual-stack with IPV6_V6ONLY off; IPv4, IPv6 literals and names resolved with getaddrinfo), non-blocking, listening.
+
+## `hub_lifecycle.c`
+- **File overview:** `hub_create` / `hub_destroy`, the TCP listeners (IPv4 and IPv6) and the small public accessors in hub.h.
+- `static uint16_t hub_sockaddr_port(const struct sockaddr_storage *addr) {` — Lifecycle
+- `static int hub_listen_on(const struct addrinfo *ai, int backlog) {` — Binds and listens on one resolved address. Returns the fd or -1 (errno set).
+- `(void)plat_setsockopt_int(fd, IPPROTO_TCP, TCP_NODELAY, 1);` — Inherit TCP_NODELAY on accepted connections right away (Part 8).
+- `(void)plat_setsockopt_int(fd, IPPROTO_IPV6, IPV6_V6ONLY, 0);` — Dual-stack: "::" also accepts IPv4 (as ::ffff:a.b.c.d).
+- `static ErrCode hub_open_listener(Hub *hub) {` — The chat listener. Every interface by default: "::" with IPv6 dual-stack (a host without IPv6 falls back to 0.0.0.0). --local binds 127.0.0.1 and, best effort, ::1 on the same port (a v6 loopback socket never accepts v4).
+- `hub_fed_init(hub);` — Before any failure path: hub_destroy closes its fds.
+- `hub->users = calloc(HUB_MAX_USERS, sizeof(HubUser));` — Fixed tables: pages are only committed as rows are actually used.
+- `err = hub_ops_init(hub);` — Workspace name, TLS: fail before any I/O.
+- `err = hub_fed_prepare(hub);` — Shared channels exist before anyone joins.
+- `atomic_store(&hub->should_stop, true);` — Only an atomic store and write(2) / send(): async-signal-safe.
+- `plat_socket_close(*fd);` — Every fd closed here is a socket.
+- `hub_worker_stop(&hub->worker);` — Before anything a result could touch.
 
 ## `hub_limits.h`
 - `#define HUB_MAX_USERS          16384u` — Capacity limits. Every table is allocated once at startup, so memory use is bounded and known up front.
@@ -193,6 +153,48 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `#define HUB_MAX_HUDDLES            32u` — Part 19 (protocol v17): Group Huddles SFU relay & per-sender rate limits.
 - `#define HUB_MAX_BARRIERS           64u` — Part 21 (protocol v19): administration, moderation, retention, compliance.
 - `#define HUB_RETENTION_INTERVAL_MS  (6ll * 60 * 60 * 1000)` — Automatic runs (wall clock).
+
+## `hub_load.c`
+- **File overview:** Startup: loads users, channels and members from SQLite into the in-memory tables, ensures the default channel, opens the segment log (replaying it to count per-user stored bytes) and migrates legacy SQLite message rows into segments once.
+- `static void hub_load_user_row(const SdbUser *row, void *userdata) {` — --- Startup load: rows from disk are validated like network input. ---
+- `if (hub_append_remote_user(hub, row->id, row->name, row->remote_global_id, &index) != ERR_OK) {` — Part 16: a federated person; the same checks as when they arrived.
+- `ProtoGuestKind kind = PROTO_GUEST_SINGLE;` — Fail closed: an unknown stored kind is the most restricted guest.
+- `static void hub_load_channel_extras(HubChannel *channel, const SdbChannel *row) {` — Part 16: what a named channel row adds (rows from disk are untrusted).
+- `ErrCode err = hub_append_group_dm_channel(hub, row->id, out_index);` — Kept as a tombstone slot so ids stay sorted; it has no members.
+- `bool is_allowed = !hub->channels[ch].is_dm || hub->channels[ch].dm_user_ids[0] == user_id ||` — A DM's members are its two users and nobody else, whatever the rows say.
+- `if (!hub->users[i].is_remote) {` — Remote people keep their home hub's id.
+- `err = hub_load_user_groups(hub);` — Part 15; also finds the next status expiry.
+- `hub_assign_global_ids(hub);` — Part 16: needs the hub identity (above).
+- `err = hub_load_admin_state(hub);` — Part 21: roles, policies; signs with the identity.
+- `err = hub_sso_init(hub);` — Part 21: validates the SSO settings and loads the JWKS.
+- `err = sdb_prune_sessions(hub->db, 0, hub_wall_clock_ms(), 0);` — Expired ones.
+
+## `hub_load.h`
+- **File overview:** Startup steps `hub_create` runs from hub_lifecycle.c: loading state and opening the segment log.
+
+## `hub_loop.c`
+- **File overview:** The single-threaded poll() event loop: accepts connections, services reads and writes, drains finished worker jobs, enforces deadlines, and removes closed connections only between dispatches.
+- `static void hub_conn_destroy(Hub *hub, HubConn **conn_ptr) {` — Connections
+- `link_flush(conn->link);` — Best effort: lets a final ERROR (e.g. "name taken") reach the client.
+- `conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;` — The whole handshake plus AUTH must finish in this window, so idle sockets cannot hold connection slots.
+- `TlsConn *tls = NULL;` — TLS 1.3 outside, the signed Clack handshake inside (Part 13).
+- `link_destroy(&conn->link);` — Closes fd.
+- `return;` — EAGAIN: nothing more to accept.
+- `static ErrCode hub_on_secured(void *ctx, const LinkPeer *peer) {` — Part 16: only links we dialed check the peer here (see hub_fed_link.c).
+- `revents |= POLLIN;` — TLS holds decrypted bytes poll() cannot see.
+- `static void hub_sweep_closed(Hub *hub) {` — Removes closed connections. Runs only between dispatches, so no handler ever sees a connection freed underneath it.
+- `if (conn->user_index < 0 && !conn->is_auth_pending && now >= conn->auth_deadline_ms) {` — A connection whose password is on the worker is waiting on us, not stalling: the worker always answers.
+- `static void hub_flush_all(Hub *hub) {` — Flushes output and streams pending bootstrap state for every connection.
+- `hub_pump_directory(hub, conn);` — Part 16: CHANNEL_LIST_PUBLIC.
+- `static short hub_conn_poll_events(const HubConn *conn) {` — Event loop
+- `if (!conn->is_auth_pending &&` — Back-pressure: stop reading from a client whose output is backing up, so requests (e.g. SYNC floods) cannot outrun its own download speed. Nor while its AUTH is on the worker: nothing may overtake it.
+- `wait = 0;` — Bootstrap can make progress right away.
+- `wait = 0;` — More of a download fits in the buffer now.
+- `wait = 0;` — TLS already decrypted more input.
+- `static void hub_drain_worker(Hub *hub) {` — Finishes the requests the worker threads have answered.
+- `for (size_t i = conn_start; i < count; i++) {` — Connections accepted below are appended after the polled range, so the fds <-> polled mapping stays valid for this iteration.
+- `hub_fed_on_poll(hub, &fds[fed_start], fed_count);` — Finished connects become links.
+- `size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS + HUB_MAX_FED_PEERS;` — +3 for the wake pipe, TCP listener, and UDP call relay; then the admin listener and its connections.
 
 ## `hub_model.h`
 - `uint64_t revision;` — Starts at 1; bumped on every change.
@@ -279,6 +281,16 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `void hub_send_to_members(Hub *hub, int32_t channel_index, const Packet *p) {` — Sends to every connection whose user belongs to the channel.
 - `bool hub_take_token(Hub *hub, HubConn *conn, uint64_t channel_id) {` — Channel management
 - `uint64_t quota = hub_user_quota(hub, user_index);` — Part 21: per-user override.
+
+## `hub_state.c`
+- **File overview:** The in-memory model handlers work on: bit sets, user and channel lookups (sorted by id), membership changes, and appending users, channels, DMs and group DMs.
+- `bool hub_bit_get(const uint8_t *bits, uint32_t index) {` — Bit sets and lookups
+- `int32_t hub_find_user_by_id(const Hub *hub, uint64_t id) {` — Both tables are sorted by id because ids only ever grow (AUTOINCREMENT).
+- `int32_t hub_find_user_by_name(const Hub *hub, StrSlice name) {` — Linear scans: names are looked up only on AUTH, INVITE and CREATE, which are rate limited and rare compared to messages.
+- `bool is_named = !hub->channels[i].is_dm && !hub->channels[i].is_group_dm && !hub->channels[i]...` — DMs have no name; a deleted channel's name is free again (Part 16).
+- `static bool hub_group_dm_matches(const Hub *hub, int32_t channel_index, const uint64_t *membe...` — Whether the group DM's members are exactly `member_ids` (ascending).
+- `ErrCode hub_append_user(Hub *hub, uint64_t id, StrSlice name, const uint8_t *token_hash,` — State tables
+- `static HubChannel *hub_channel_slot(Hub *hub, uint64_t id, ErrCode *out_err) {` — The next free slot for a channel with this id (ids must keep increasing).
 
 ## `hub_worker.c`
 - `bigbuf_free(job->bytes);` — The source is not needed any more.

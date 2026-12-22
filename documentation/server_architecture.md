@@ -16,7 +16,8 @@ Control-plane SQLite tables: [`db_schema.md`](db_schema.md).
 ```text
 server/
   main.c        CLI entry point
-  hub/          event loop and connection lifecycle (hub.c), routing (hub_routes.c),
+  hub/          event loop (hub_loop.c), create/destroy (hub_lifecycle.c), in-memory model
+                (hub_state.c), startup load (hub_load.c), routing (hub_routes.c),
                 send/broadcast helpers (hub_send.c), bootstrap streaming, worker thread,
                 rate limiter, config
   storage/      ServerDb core and statement registry (server_db.c), migrations

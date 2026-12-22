@@ -19,7 +19,7 @@ SQLite database, segment log, blob store, backups and retention.
 - `typedef struct {` — Backup
 - `LOG_WARN("backup: blob %.16s... does not match its digest; skipped", name);` — A blob that does not match its name is corrupt: leave it out (and say so) instead of failing every future backup.
 - `return plat_path_exists(src_dir) ? ERR_IO : ERR_OK;` — Missing: nothing stored yet.
-- `int n = snprintf(out, HUB_MAX_PATH_BYTES, "%s-segments", db_path);` — Same default as hub.c.
+- `int n = snprintf(out, HUB_MAX_PATH_BYTES, "%s-segments", db_path);` — Same default as hub_load.c.
 - `err = ERR_IO;` — Read back differently from what was written.
 - `static bool backup_parse_line(char *line, char **out_hex, uint64_t *out_bytes, char **out_pat...` — Verify
 - `static bool backup_parse_line(char *line, char **out_hex, uint64_t *out_bytes, char **out_pat...` — "<64 hex> <decimal> <path>" with a path this module could have written.

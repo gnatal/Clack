@@ -421,7 +421,10 @@ if(NOT CLACK_CLIENT_ONLY)
         server/enterprise/db_admin.c
         server/enterprise/db_audit.c
         server/enterprise/db_reports.c
-        server/hub/hub.c
+        server/hub/hub_state.c
+        server/hub/hub_load.c
+        server/hub/hub_loop.c
+        server/hub/hub_lifecycle.c
         server/hub/hub_send.c
         server/hub/hub_bootstrap.c
         server/features/channels/hub_channel_create.c

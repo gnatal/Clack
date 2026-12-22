@@ -8,7 +8,7 @@ hardware lifetime invariants implemented in Part 6.
 Implementation:
 * Crypto: `src/crypto/media_crypto.h`, `src/crypto/media_crypto.c`
 * Signaling & Jitter: `src/net/protocol.h/.c`, `src/net/call_wire.h`, `src/net/jitter.h/.c`
-* Hub Signaling & UDP Relay: `server/features/calls/hub_call.c`, `server/hub/hub.c`
+* Hub Signaling & UDP Relay: `server/features/calls/hub_call.c`, `server/hub/hub_loop.c`
 * DSP, Video & Call Engine: `src/media/call_dsp.h/.c`, `src/media/call_video.h/.c`, `src/media/call_engine.h/.c`
 * UI & Controls: `src/ui/app/calls/app_call.c`, `src/ui/components/panels/call_bar.h/.c`, `src/ui/components/dialogs/modals.c`
 
@@ -57,7 +57,7 @@ transmits to a direct peer address.
 
 The hub opens a non-blocking IPv4 UDP socket (`hub_call_open_udp`, preferring
 the same port number as the TCP listener and falling back to an OS-assigned
-port) polled directly in the hub's single `poll()` loop (`server/hub/hub.c`).
+port) polled directly in the hub's single `poll()` loop (`server/hub/hub_loop.c`).
 
 1. **STUN-Lite Reflexive Probe (`0xC9` -> `0xCA`):**
    * Client sends `[0xC9][12-byte txn_id]`.

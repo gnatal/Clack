@@ -10,7 +10,7 @@ The signed hello keeps its v5 domain string (`"clack-hello-v5"`). Only
 the version byte inside the hello changes.
 
 Implementation: `src/net/protocol.c`, `server/hub/hub_routes.c` (dispatch), `server/features/messaging/`
-(`hub_handle_open_dm`), `server/hub/hub.c`, `server/storage/server_db.c`.
+(`hub_handle_open_dm`), `server/hub/hub_state.c`, `server/features/channels/db_channels.c`.
 
 ## 1. Model
 
