@@ -1,0 +1,2 @@
+[workspace]
+handle_suffixes = [".a", ".b", ".c", ".d", ".e", ".f", ".g", ".h", ".i"]

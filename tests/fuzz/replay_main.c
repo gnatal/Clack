@@ -1,11 +1,10 @@
 #include <dirent.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-
-#include "core/bigbuf.h"
-#include "media/cache.h"
 
 #define REPLAY_MAX_FILE_BYTES (4u * 1024u * 1024u)
 #define REPLAY_CUTS           64u
@@ -32,15 +31,37 @@ static void replay_variants(const uint8_t *bytes, size_t len) {
     free(copy);
 }
 
+static uint8_t *replay_read_file(const char *path, size_t *out_len) {
+    struct stat st = {0};
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        (uint64_t)st.st_size > REPLAY_MAX_FILE_BYTES) {
+        return NULL;
+    }
+    size_t len = (size_t)st.st_size;
+    uint8_t *bytes = malloc(len);
+    FILE *f = fopen(path, "rb");
+    bool is_read = bytes != NULL && f != NULL && fread(bytes, 1, len, f) == len;
+    if (f != NULL) {
+        fclose(f);
+    }
+    if (!is_read) {
+        free(bytes);
+        return NULL;
+    }
+    *out_len = len;
+    return bytes;
+}
+
 static int replay_file(const char *path) {
-    uint8_t *bytes = NULL;
     size_t len = 0;
-    if (media_read_file(path, REPLAY_MAX_FILE_BYTES, &bytes, &len) != ERR_OK) {
+    uint8_t *bytes = replay_read_file(path, &len);
+    if (bytes == NULL) {
         fprintf(stderr, "skipping %s\n", path);
         return 0;
     }
     replay_variants(bytes, len);
-    bigbuf_free(bytes);
+    free(bytes);
+    bytes = NULL;
     return 1;
 }
 

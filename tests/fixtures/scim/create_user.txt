@@ -1,0 +1,2 @@
+A
+{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"Alice.Smith@example.com","externalId":"00u1abcd","name":{"givenName":"Alice"},"active":true}

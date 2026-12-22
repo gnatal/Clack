@@ -43,6 +43,13 @@ Patterns:
 - **Migration table.** `SDB_MIGRATIONS[i]` upgrades schema v`i` to v`i+1` in one transaction; the schema version
   is the list's length.
 
+Hostile-input coverage: the parsers that take bytes from outside the hub each have a fuzz target in `tests/fuzz/`.
+`fuzz_server_config` covers the TOML config, `fuzz_scim` covers SCIM requests on a real in-memory hub, and
+`fuzz_segment_log` covers segment files at boot. `fuzz_protocol` covers packets. `ctest` replays each target over
+its seeds in `tests/fixtures/`, plus cut and bit-flipped variants, under ASan/UBSan, in full and server-only builds.
+`test_seglog_crash` cuts segment files at every byte a crash during an append, a rotation or a compaction could
+leave behind.
+
 ## 1. One thread, one poll loop
 
 ```

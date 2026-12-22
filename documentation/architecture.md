@@ -243,6 +243,9 @@ core  ◀── crypto (crypto, auth) ◀── net (protocol, link, transport, 
 | Flooding | Per-user token bucket shared across connections | `test_rate_limit`, `test_hub` |
 | Hostile packets | Length cap before buffering, exact-consumption decoding, direction check, strict UTF-8, ASCII names | `test_protocol`, `test_hub` (packets before AUTH, garbage) |
 | Hub memory exhaustion | Fixed tables and buffers, read back-pressure, slow consumers dropped | Code review, `test_hub` load test |
+| Hostile hub config file | 64 KiB / 1024-byte-line caps, strict UTF-8, unknown or repeated keys refused, every value range-checked into fixed buffers | `test_server_config`, `fuzz_server_config` replay |
+| Hostile SCIM requests | Bearer token checked (hashed, constant time) before any handler; bounded `Content-Length`, URL decoding and JSON token count; owners never changed | `fuzz_scim` replay (unauthenticated requests must get 400/401) |
+| Torn or corrupt segment files | Every record CRC-checked at boot; the file is cut after the last valid record; leftover compaction `.tmp` files removed | `test_segment_log`, `test_seglog_crash` (cut at every byte), `fuzz_segment_log` replay |
 | SQL injection | Prepared statements only, on both sides | `test_db` |
 | Path traversal | Default DB file name built only from validated `[A-Za-z0-9._-]` names and host | Code review |
 | Secrets in logs | Tokens and bodies never logged; tokens wiped after use | Code review |

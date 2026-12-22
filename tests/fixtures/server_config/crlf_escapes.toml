@@ -1,0 +1,6 @@
+[workspace]
+name = "esc \"q\" \\ café"
+# comment
+
+  [log]  
+level = "warn"  # trailing

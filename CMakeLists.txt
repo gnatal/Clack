@@ -164,6 +164,37 @@ function(clack_poller_tests)
     endforeach()
 endfunction()
 
+# Fuzz targets (Part 3, server targets todo §6): each source gets a replay
+# driver that ctest runs over tests/fixtures/<dir>; -DCLACK_FUZZ=ON also
+# builds the libFuzzer binary (needs an LLVM clang with -fsanitize=fuzzer).
+option(CLACK_FUZZ "Build libFuzzer targets" OFF)
+
+function(clack_fuzz name source)
+    add_executable(${name}_replay ${source} tests/fuzz/replay_main.c)
+    target_include_directories(${name}_replay PRIVATE tests)
+    target_link_libraries(${name}_replay PRIVATE ${ARGN})
+    clack_strict(${name}_replay)
+    if(CLACK_FUZZ)
+        add_executable(${name} ${source})
+        target_include_directories(${name} PRIVATE tests)
+        target_link_libraries(${name} PRIVATE ${ARGN})
+        target_compile_options(${name} PRIVATE -fsanitize=fuzzer)
+        target_link_options(${name} PRIVATE -fsanitize=fuzzer)
+        clack_strict(${name})
+    endif()
+endfunction()
+
+function(clack_server_fuzz_tests)
+    clack_fuzz(fuzz_server_config tests/fuzz/fuzz_server_config.c clack_hub)
+    clack_fuzz(fuzz_scim          tests/fuzz/fuzz_scim.c          clack_hub)
+    clack_fuzz(fuzz_segment_log   tests/fuzz/fuzz_segment_log.c   clack_hub)
+    add_test(NAME fuzz_server_config_replay COMMAND fuzz_server_config_replay
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/server_config ${CMAKE_SOURCE_DIR}/deploy/clack-server.toml.example)
+    add_test(NAME fuzz_scim_replay        COMMAND fuzz_scim_replay        ${CMAKE_SOURCE_DIR}/tests/fixtures/scim)
+    add_test(NAME fuzz_segment_log_replay COMMAND fuzz_segment_log_replay ${CMAKE_SOURCE_DIR}/tests/fixtures/segment_log)
+    set_tests_properties(fuzz_scim_replay fuzz_segment_log_replay PROPERTIES TIMEOUT 300)
+endfunction()
+
 add_library(clack_core STATIC
     src/core/arena.c
     src/core/attachment.c
@@ -550,7 +581,7 @@ clack_strict(clack_loadgen)
 if(CLACK_SERVER_ONLY)
     # Server-only builds still run the server's own tests.
     enable_testing()
-    foreach(t test_server_config test_invite_codes test_hub_metrics test_hub_routes)
+    foreach(t test_server_config test_invite_codes test_hub_metrics test_hub_routes test_seglog_crash)
         add_executable(${t} tests/unit/${t}.c)
         target_include_directories(${t} PRIVATE tests)
         target_link_libraries(${t} PRIVATE clack_hub clack_net clack_crypto)
@@ -559,6 +590,7 @@ if(CLACK_SERVER_ONLY)
     endforeach()
     target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
     clack_poller_tests()
+    clack_server_fuzz_tests()
     return()
 endif()
 
@@ -762,6 +794,7 @@ endif()
 clack_test(test_cache_lru tests/unit/test_cache_lru.c clack_media clack_crypto)
 if(NOT CLACK_CLIENT_ONLY)
     clack_test(test_segment_log   tests/unit/test_segment_log.c   clack_hub)
+    clack_test(test_seglog_crash  tests/unit/test_seglog_crash.c  clack_hub)
     clack_test(test_hub_metrics   tests/unit/test_hub_metrics.c   clack_hub)
     clack_test(test_server_config tests/unit/test_server_config.c clack_hub)
     target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
@@ -856,21 +889,6 @@ clack_test(test_call_engine  tests/unit/test_call_engine.c  clack_media SDL3::SD
 #   -DCLACK_FUZZ=ON additionally builds libFuzzer binaries (needs an LLVM
 #   clang with -fsanitize=fuzzer; Apple's clang does not ship it).
 # ---------------------------------------------------------------------------
-option(CLACK_FUZZ "Build libFuzzer targets" OFF)
-
-function(clack_fuzz name source)
-    add_executable(${name}_replay ${source} tests/fuzz/replay_main.c)
-    target_link_libraries(${name}_replay PRIVATE ${ARGN} clack_media)
-    clack_strict(${name}_replay)
-    if(CLACK_FUZZ)
-        add_executable(${name} ${source})
-        target_link_libraries(${name} PRIVATE ${ARGN})
-        target_compile_options(${name} PRIVATE -fsanitize=fuzzer)
-        target_link_options(${name} PRIVATE -fsanitize=fuzzer)
-        clack_strict(${name})
-    endif()
-endfunction()
-
 clack_fuzz(fuzz_media      tests/fuzz/fuzz_media.c      clack_media)
 clack_fuzz(fuzz_protocol   tests/fuzz/fuzz_protocol.c   clack_net)
 clack_fuzz(fuzz_theme_json tests/fuzz/fuzz_theme_json.c clack_ui_logic)
@@ -878,3 +896,6 @@ add_test(NAME fuzz_media_replay      COMMAND fuzz_media_replay      ${CMAKE_SOUR
 add_test(NAME fuzz_protocol_replay   COMMAND fuzz_protocol_replay   ${CMAKE_SOURCE_DIR}/tests/fixtures/protocol)
 add_test(NAME fuzz_theme_json_replay COMMAND fuzz_theme_json_replay ${CMAKE_SOURCE_DIR}/tests/fixtures/theme)
 set_tests_properties(fuzz_media_replay PROPERTIES TIMEOUT 300)
+if(NOT CLACK_CLIENT_ONLY)
+    clack_server_fuzz_tests()
+endif()

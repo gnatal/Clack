@@ -950,6 +950,13 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `memset(&hits, 0, sizeof(hits));` — Test after:2026-06-01 matches only m3.
 - `memset(&hits, 0, sizeof(hits));` — Test db_list_files with kind filter.
 
+## `test_seglog_crash.c`
+- **File overview:** Crash-recovery tests for partial writes in the message segment log, at byte granularity. `test_segment_log.c` covers single hand-picked corruptions; this file cuts real files at every offset a crash could leave behind.
+- `static void test_torn_append_at_every_byte(void) {` — A crash in the middle of the last append's `pwrite`: the file is cut at every byte inside the last record. Recovery must keep the 11 earlier records, count one truncation (none when the cut falls exactly on the record boundary), trim the file back to the boundary, and accept the same id again afterwards.
+- `check_torn_last_record(&cfg, path, &full, full.len - last_size, true);` — The power-loss variant: the file keeps its full length but the unwritten bytes read as zeros, which is what a filesystem shows when it saved the new size but not the data. A zero tail exactly at a record boundary is preallocation padding, not corruption.
+- `static void test_torn_rotation(void) {` — A crash while rotating: the new segment is cut at every byte of its header and first record. Recovery drops the file (one truncation, none when only a complete header was written), keeps every record in the previous segment, and the next append rotates into the same sequence number again.
+- `static void test_interrupted_compaction(void) {` — A crash during retention compaction leaves `<segment>.tmp` beside the original, at any length. Recovery deletes it and leaves the original byte for byte, and a later purge still compacts normally.
+
 ## `test_segment_log.c`
 - `static void test_crc32_vectors(void) {` — CRC32 tests
 - `typedef struct {` — Append + mmap scrollback tests

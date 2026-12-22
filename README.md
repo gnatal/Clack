@@ -200,8 +200,10 @@ for t in build/release/test_*; do leaks --atExit -- "$t" | grep "leaks for"; don
 # Fuzz targets: replay drivers run in ctest. With an LLVM clang that ships
 # libFuzzer (brew install llvm), CLACK_FUZZ=ON also builds real fuzzers:
 #   cmake -B build/fuzz -DCLACK_FUZZ=ON -DCMAKE_C_COMPILER="$(brew --prefix llvm)/bin/clang"
-#   cmake --build build/fuzz --target fuzz_media fuzz_protocol fuzz_theme_json
+#   cmake --build build/fuzz --target fuzz_media fuzz_protocol fuzz_theme_json \
+#       fuzz_server_config fuzz_scim fuzz_segment_log
 #   ./build/fuzz/fuzz_media -max_total_time=600 tests/fixtures/media
+#   ./build/fuzz/fuzz_segment_log -max_total_time=600 tests/fixtures/segment_log
 ```
 
 ### Run a hub and two clients on one machine

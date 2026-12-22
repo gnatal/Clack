@@ -851,8 +851,9 @@
             its signed size and kept only if its SHA-256 matches. Clack opens the installer with the OS and never
             runs it itself.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 89 test suites, plus
-            3 fuzz targets for the protocol, media and theme JSON parsers.</li>
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 94 test suites, plus
+            6 fuzz targets for the protocol, media and theme JSON parsers and the hub's TOML config, SCIM and
+            segment-recovery code. Segment files are also cut at every byte a crash could leave behind.</li>
         </ul>
       </div>
     </section>
@@ -1289,7 +1290,6 @@
               <li>Slack-compatible webhooks, bots, Socket Mode &amp; <code>clack-import</code></li>
               <li>Slash commands, Block Kit, polls &amp; Workflow Builder</li>
               <li>Browser SSO sign-in, native SAML &amp; SCIM groups</li>
-              <li>Fuzzing for the hub's TOML, SCIM and segment-recovery parsers, plus crash-recovery tests</li>
             </ul>
           </div>
         </div>

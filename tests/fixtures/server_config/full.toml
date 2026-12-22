@@ -1,0 +1,59 @@
+[server]
+bind = "127.0.0.1"
+port = 7300
+
+[workspace]
+name = "Fuzz Works"
+registration = "open"
+member_invites = true
+handle_suffixes = [".acme", ".corp"]
+profile_fields = ["Pronouns", "Team", "Timezone"]
+
+[admin]
+enabled = true
+bind = "::1"
+port = 9300
+
+[tls]
+cert = "/etc/clack/tls/fullchain.pem"
+key = "/etc/clack/tls/privkey.pem"
+
+[storage]
+db = "/var/lib/clack/clack-server.db"
+blob_dir = "/var/lib/clack/blobs"
+segment_dir = "/var/lib/clack/segments"
+max_segment_bytes = 4096
+export_dir = "/var/lib/clack/exports"
+
+[limits]
+user_byte_quota = 104857600
+rate_burst = 20
+rate_per_sec = 5
+register_burst = 10
+register_per_sec = 2
+
+[log]
+level = "debug"
+format = "json"
+
+[federation]
+label = "acme"
+peers = "globex,203.0.113.7,7200,abababababababababababababababababababababababababababababababab,shared-eng|ops,tls;initech,,0,abababababababababababababababababababababababababababababababab,general"
+
+[compliance]
+legal_hold = true
+ekm = false
+
+[sso]
+enabled = true
+issuer = "https://idp.example.com"
+client_id = "clack"
+authorize_url = "https://idp.example.com/oauth2/v1/authorize"
+token_url = "https://idp.example.com/oauth2/v1/token"
+jwks_file = "/etc/clack/idp-jwks.json"
+allowed_domains = "example.com,example.org"
+auto_provision = true
+disable_passwords = false
+
+[scim]
+token_hash = "abababababababababababababababababababababababababababababababab"
