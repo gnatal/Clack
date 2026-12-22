@@ -452,7 +452,9 @@ if(NOT CLACK_CLIENT_ONLY)
         server/features/auth/hub_invite.c
         server/features/productivity/hub_productivity.c
         server/features/channels/hub_channels.c
-        server/enterprise/hub_fed.c
+        server/enterprise/hub_fed_link.c
+        server/enterprise/hub_fed_outbound.c
+        server/enterprise/hub_fed_inbound.c
         server/features/docs/hub_docs.c
         server/features/auth/hub_guest.c
         server/storage/backup.c

@@ -90,7 +90,7 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `ErrCode sdb_report_brief(ServerDb *db, uint64_t report_id, bool *out_found, SdbReport *out);` — Numeric fields only.
 
 ## `fed_api.h`
-- `void hub_fed_init(Hub *hub);` — --- Federation (hub_fed.c, Part 16) ---
+- `void hub_fed_init(Hub *hub);` — --- Federation (hub_fed_*.c, Part 16) ---
 - `ErrCode hub_fed_prepare(Hub *hub);` — Validates the peers; creates/marks the shared channels.
 - `size_t hub_fed_poll_fds(const Hub *hub, PlatPollFd *fds);` — Pending outbound connects: appended to fds like the admin listener.
 - `void hub_fed_tick(Hub *hub, int64_t now_ms);` — Starts connects that are due; the soonest redial time (INT64_MAX: none).
@@ -98,6 +98,9 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `ErrCode hub_fed_on_secured(Hub *hub, HubConn *conn, const LinkPeer *peer);` — The dialing side checks the peer hub's identity once the link is secure.
 - `void hub_fed_on_member(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member);` — Hooks from the handlers: a local member joined / left a shared channel, posted to it, or sent a Sender Key to a remote member.
 - `ErrCode hub_append_remote_user(Hub *hub, uint64_t id, StrSlice name, uint64_t global_id, int3...` — Remote users load from disk with this (name "user@label").
+
+## `fed_internal.h`
+- **File overview:** Private to the hub_fed_*.c files: the helpers the link, inbound and outbound halves share. Not part of the federation API (`fed_api.h`).
 
 ## `fed_state.h`
 - `HubConn *conn;` — The live link, or NULL. Borrowed from Hub.conns.
@@ -141,25 +144,10 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `static ErrCode hub_offline_set_role(ServerDb *db, uint64_t user_id, ProtoRole role) {` — Operator tools
 - `static ErrCode hub_offline_user_id(ServerDb *db, const char *user_name, uint64_t *out_id) {` — Offline export (clack_export / clack_server --export): run with the hub stopped, since opening the segment log may trim a torn tail.
 
-## `hub_fed.c`
-- **File overview:** Part 16: hub-to-hub federation (shared channels, "Slack Connect").
-- **File overview:** Each configured peer is another hub whose identity key our operator pinned. One side dials (the peer has a host), the other accepts on its normal port; both run the usual signed handshake, so the link is encrypted and the dialer has already checked the peer's identity. Then both send a signed FED_HELLO naming the channel they share; from there on every envelope is signed, addressed to us, and in sequence (net/fed.c).
-- `#include <errno.h>` — What crosses the link: the people in the shared channel (name, the id E2EE binds, their public identity bundle), their membership, top-level posts and Sender Keys. Message bodies and keys are end-to-end ciphertext the hubs cannot read; members bind the channel's crypto_id and everyone's global id, so the same ciphertext verifies on both hubs.
-- `#include <errno.h>` — A remote person gets a local row named "name@label" with no password (such a name can never sign in: it is not a valid user name).
-- `void hub_fed_init(Hub *hub) {` — State
-- `uint64_t start = (uint64_t)hub_wall_clock_ms() * 1000u;` — Sequence numbers start at the boot time in microseconds, so they keep increasing across restarts (the peer remembers the last one it saw).
-- `hub->fed[i].conn = NULL;` — hub_destroy frees the connections.
+## `hub_fed_inbound.c`
+- **File overview:** Signed envelopes from a peer applied locally: remote users (created on first sight, never allowed to collide with a local or another peer's global id), membership, E2EE messages and their edits/deletes, reactions, attachments, doc ops, key rotations and sender keys. `hub_fed_dispatch` routes an envelope by kind after the link has verified it.
 - `return remote_id;` — Fall back to direct id (e.g., if locally originated).
-- `static uint64_t hub_fed_crypto_id(const uint8_t a[32], const uint8_t b[32], StrSlice name) {` — Both hubs derive the same id from the two keys (in byte order) and the name.
-- `static uint32_t hub_fed_peer_by_label(const Hub *hub, StrSlice label) {` — Remote people
 - `static int32_t hub_fed_find_remote(const Hub *hub, uint32_t peer_index, uint64_t global_id) {` — A remote person of this peer by their global id, or -1.
-- `static void hub_fed_send(Hub *hub, uint32_t peer_index, FedEnvelope *env) {` — Sending
-- `return;` — Not linked: the peer catches up on membership at the next link-up.
-- `static uint8_t wire[PROTO_MAX_FED_BYTES];` — Hub thread only.
-- `static void hub_fed_on_link_up(Hub *hub, uint32_t peer_index) {` — Link up: announce all shared channels (with history scope) and every local member.
-- `void hub_fed_on_member(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member) {` — Hooks from the handlers
-- `return;` — Remote posts never bounce back to their own hub.
-- `return;` — A key for a remote person of another hub is dropped.
 - `static ErrCode hub_fed_create_remote(Hub *hub, uint32_t peer_index, StrSlice name, uint64_t g...` — Receiving: people and membership
 - `crypto_random_bytes(token_hash, sizeof(token_hash));` — Never issued to anyone.
 - `return ERR_MALFORMED_PACKET;` — Too long once labelled: refused, not truncated.
@@ -168,18 +156,39 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `return ERR_OK;` — Over quota: dropped (the link stays up).
 - `return ERR_OK;` — Unknown remote user (not in our shared channels yet).
 - `return ERR_OK;` — They just left: dropped quietly, as for local keys.
+- `return ERR_MALFORMED_PACKET;` — HELLO comes first.
+- `return ERR_MALFORMED_PACKET;` — Users never speak FED; a link speaks for one peer.
+
+## `hub_fed_link.c`
+- **File overview:** Part 16: hub-to-hub federation (shared channels, "Slack Connect").
+- **File overview:** Each configured peer is another hub whose identity key our operator pinned. One side dials (the peer has a host), the other accepts on its normal port; both run the usual signed handshake, so the link is encrypted and the dialer has already checked the peer's identity. Then both send a signed FED_HELLO naming the channel they share; from there on every envelope is signed, addressed to us, and in sequence (net/fed.c).
+- `#include <errno.h>` — What crosses the link: the people in the shared channel (name, the id E2EE binds, their public identity bundle), their membership, top-level posts and Sender Keys. Message bodies and keys are end-to-end ciphertext the hubs cannot read; members bind the channel's crypto_id and everyone's global id, so the same ciphertext verifies on both hubs.
+- `#include <errno.h>` — A remote person gets a local row named "name@label" with no password (such a name can never sign in: it is not a valid user name).
+- `void hub_fed_init(Hub *hub) {` — State
+- `uint64_t start = (uint64_t)hub_wall_clock_ms() * 1000u;` — Sequence numbers start at the boot time in microseconds, so they keep increasing across restarts (the peer remembers the last one it saw).
+- `hub->fed[i].conn = NULL;` — hub_destroy frees the connections.
+- `static uint64_t hub_fed_crypto_id(const uint8_t a[32], const uint8_t b[32], StrSlice name) {` — Both hubs derive the same id from the two keys (in byte order) and the name.
+- `static uint32_t hub_fed_peer_by_label(const Hub *hub, StrSlice label) {` — Remote people
+- `static void hub_fed_send(Hub *hub, uint32_t peer_index, FedEnvelope *env) {` — Sending
+- `return;` — Not linked: the peer catches up on membership at the next link-up.
+- `static uint8_t wire[PROTO_MAX_FED_BYTES];` — Hub thread only.
+- `static void hub_fed_on_link_up(Hub *hub, uint32_t peer_index) {` — Link up: announce all shared channels (with history scope) and every local member.
 - `static uint32_t hub_fed_claimed_peer(const Hub *hub, ByteSlice wire) {` — Receiving: the link itself
 - `static uint32_t hub_fed_claimed_peer(const Hub *hub, ByteSlice wire) {` — Which configured peer an envelope claims to come from (its from-key), so exactly one signature check runs per envelope.
 - `static ErrCode hub_fed_on_hello(Hub *hub, HubConn *conn, uint32_t peer_index, const FedEnvelo...` — The first HELLO turns a fresh connection into the peer's link.
 - `bool keep_existing = link->has_hello_out && !link->has_hello_in &&` — Part 20: symmetric/failover dialing tie-breaker. When both hubs dial simultaneously, the hub with the lexicographically smaller identity key keeps its outbound connection and drops the duplicate inbound one.
 - `conn->auth_deadline_ms = INT64_MAX;` — A link never times out like a sign-in.
-- `return ERR_MALFORMED_PACKET;` — HELLO comes first.
-- `return ERR_MALFORMED_PACKET;` — Users never speak FED; a link speaks for one peer.
 - `static int hub_fed_dial(const HubFedPeer *peer) {` — Dialing
 - `static int hub_fed_dial(const HubFedPeer *peer) {` — Part 20: supports both numeric IPv4/IPv6 addresses and DNS hostnames.
 - `static void hub_fed_open_link(Hub *hub, uint32_t peer_index, int fd) {` — A finished connect becomes a connection like an accepted one, but we are the client of its handshake (and sign our side of it too).
 - `conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;` — Until their HELLO.
 - `plat_socket_close(fd);` — Retried at next_dial_ms.
+
+## `hub_fed_outbound.c`
+- **File overview:** Local events forwarded to federation peers: membership, posts, thread replies, edits, deletes, reactions, attachments, doc ops, key rotations and sender keys in shared channels. Only ciphertext and ids leave the hub; local ids are mapped to the peer's through the relay map.
+- `void hub_fed_on_member(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member) {` — Hooks from the handlers
+- `return;` — Remote posts never bounce back to their own hub.
+- `return;` — A key for a remote person of another hub is dropped.
 
 ## `hub_moderation.c`
 - **File overview:** Part 21 (protocol v19): message reports, bans, posting restrictions, information barriers and retention runs.
