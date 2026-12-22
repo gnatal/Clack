@@ -686,6 +686,15 @@
             </p>
           </article>
           <article class="card">
+            <h3>A hub that scales on every OS</h3>
+            <p>
+              <code>clack_server</code> waits on <code>kqueue</code> on macOS and BSD, <code>epoll</code> on Linux and
+              <code>poll</code>/<code>WSAPoll</code> elsewhere, picked at build time and checked by one conformance
+              test on every backend. Every packet goes through a route table that checks the connection's sign-in
+              phase and its rate limits before a handler runs, so call and huddle signals can't flood other members.
+            </p>
+          </article>
+          <article class="card">
             <h3>End-to-end encrypted DMs</h3>
             <p>
               Every user has an Ed25519 + X25519 identity. Keys are pinned on first use, and a changed key
@@ -1280,6 +1289,7 @@
               <li>Slack-compatible webhooks, bots, Socket Mode &amp; <code>clack-import</code></li>
               <li>Slash commands, Block Kit, polls &amp; Workflow Builder</li>
               <li>Browser SSO sign-in, native SAML &amp; SCIM groups</li>
+              <li>Fuzzing for the hub's TOML, SCIM and segment-recovery parsers, plus crash-recovery tests</li>
             </ul>
           </div>
         </div>
@@ -1388,6 +1398,7 @@ docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/wire_protocol_v2.md">Wire protocol v2</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/memory_arenas.md">Memory arenas</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/storage_engine.md">Storage engine</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/server_architecture.md">Server architecture</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/e2ee_protocol.md">E2EE protocol</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/sender_keys.md">Sender Keys &amp; search</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/theming.md">VS Code themes</a>
