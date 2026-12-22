@@ -184,6 +184,50 @@ static ErrCode blob_hash_existing_prefix(int fd, uint64_t len, CryptoSha256 *has
     return ERR_OK;
 }
 
+static ErrCode blob_writer_restart(BlobWriter *w) {
+    if (plat_ftruncate(w->fd, 0) < 0 || plat_lseek(w->fd, 0, SEEK_SET) != 0) {
+        return ERR_IO;
+    }
+    return ERR_OK;
+}
+
+static ErrCode blob_writer_resume(BlobWriter *w, uint64_t *out_offset) {
+    *out_offset = 0;
+    PlatStat st = {0};
+    bool has_stat = plat_fstat(w->fd, &st) == 0;
+    if (!has_stat || st.st_size <= 0) {
+        return ERR_OK;
+    }
+    uint64_t existing = (uint64_t)st.st_size;
+    if (!S_ISREG(st.st_mode) || existing >= w->size) {
+        return blob_writer_restart(w);
+    }
+    if (blob_hash_existing_prefix(w->fd, existing, w->hash) == ERR_OK &&
+        plat_lseek(w->fd, (int64_t)existing, SEEK_SET) == (int64_t)existing) {
+        *out_offset = existing;
+        w->written = existing;
+        return ERR_OK;
+    }
+    crypto_sha256_destroy(&w->hash);
+    ErrCode err = crypto_sha256_create(&w->hash);
+    return (err == ERR_OK) ? blob_writer_restart(w) : err;
+}
+
+static ErrCode blob_writer_open_part(BlobStore *store, uint64_t owner_id, BlobWriter *w) {
+    ErrCode err = blob_path(store, w->sha256, w->final_path);
+    if (err == ERR_OK) {
+        err = blob_part_path(store, owner_id, w->sha256, w->tmp_path);
+    }
+    if (err == ERR_OK) {
+        err = crypto_sha256_create(&w->hash);
+    }
+    if (err == ERR_OK) {
+        w->fd = plat_open(w->tmp_path, O_RDWR | O_CREAT | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC, PLAT_MODE_PRIVATE_FILE);
+        err = (w->fd >= 0) ? ERR_OK : ERR_IO;
+    }
+    return err;
+}
+
 ErrCode blob_writer_begin_resumable(BlobStore *store, uint64_t owner_id,
                                     const uint8_t sha256[ATTACH_SHA256_BYTES], uint64_t size,
                                     uint64_t *out_resume_offset, BlobWriter **out_writer) {
@@ -198,48 +242,20 @@ ErrCode blob_writer_begin_resumable(BlobStore *store, uint64_t owner_id,
     w->fd = -1;
     memcpy(w->sha256, sha256, ATTACH_SHA256_BYTES);
     w->size = size;
-    ErrCode err = blob_path(store, sha256, w->final_path);
-    if (err == ERR_OK) {
-        err = blob_part_path(store, owner_id, sha256, w->tmp_path);
-    }
-    if (err == ERR_OK) {
-        err = crypto_sha256_create(&w->hash);
-    }
-    if (err == ERR_OK) {
-        w->fd = plat_open(w->tmp_path, O_RDWR | O_CREAT | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC,
-                          PLAT_MODE_PRIVATE_FILE);
-        err = (w->fd >= 0) ? ERR_OK : ERR_IO;
-    }
     uint64_t resume_offset = 0;
+    ErrCode err = blob_writer_open_part(store, owner_id, w);
     if (err == ERR_OK) {
-        PlatStat st = {0};
-        if (plat_fstat(w->fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 &&
-            (uint64_t)st.st_size < size) {
-            uint64_t existing = (uint64_t)st.st_size;
-            if (blob_hash_existing_prefix(w->fd, existing, w->hash) == ERR_OK &&
-                plat_lseek(w->fd, (int64_t)existing, SEEK_SET) == (int64_t)existing) {
-                resume_offset = existing;
-                w->written = existing;
-            } else {
-                crypto_sha256_destroy(&w->hash);
-                err = crypto_sha256_create(&w->hash);
-                if (err == ERR_OK && (plat_ftruncate(w->fd, 0) < 0 || plat_lseek(w->fd, 0, SEEK_SET) != 0)) {
-                    err = ERR_IO;
-                }
-            }
-        } else if (st.st_size > 0) {
-            if (plat_ftruncate(w->fd, 0) < 0 || plat_lseek(w->fd, 0, SEEK_SET) != 0) {
-                err = ERR_IO;
-            }
-        }
+        err = blob_writer_resume(w, &resume_offset);
     }
     if (err != ERR_OK) {
-        blob_writer_abort(&w);
-        return err;
+        goto cleanup;
     }
     *out_resume_offset = resume_offset;
     *out_writer = w;
     return ERR_OK;
+cleanup:
+    blob_writer_abort(&w);
+    return err;
 }
 
 static ErrCode blob_write_all(int fd, const uint8_t *data, size_t len) {

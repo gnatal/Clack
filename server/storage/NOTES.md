@@ -61,11 +61,11 @@ SQLite database, segment log, blob store, backups and retention.
 
 ## `db_blobs.c`
 - **File overview:** Blob rows, ownership, visibility and garbage-collection queries. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_BLOBS`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
-- `[SDB_STMT_BLOB_VISIBLE] =` — Visible = you uploaded it, it is attached to a message in a channel you belong to, or it is a custom emote (emotes are hub-wide, like the user directory). Anything else gets the same "no such blob" answer.
+- `{SDB_STMT_BLOB_VISIBLE,` — Visible = you uploaded it, it is attached to a message in a channel you belong to, or it is a custom emote (emotes are hub-wide, like the user directory). Anything else gets the same "no such blob" answer.
 - `static ErrCode sdb_query_sha_user(ServerDb *db, SdbStmt which, const uint8_t *sha256,` — Runs a single-row query bound to (sha, user); *out_found says if a row came back.
 - `ErrCode sdb_record_channel_blob(ServerDb *db, uint64_t channel_id,` — Segment log support (Part 8)
 - `ErrCode sdb_blob_is_referenced(ServerDb *db, const uint8_t sha256[ATTACH_SHA256_BYTES], bool...` — Blob cleanup (replaced avatars, consumed avatar sources)
-- `[SDB_STMT_ORPHAN_BLOBS] =` — A blob stays while anything can still show it: a message attachment, an emote, an avatar or a message waiting to be delivered.
+- `{SDB_STMT_ORPHAN_BLOBS,` — A blob stays while anything can still show it: a message attachment, an emote, an avatar or a message waiting to be delivered.
 - `continue;` — The schema CHECKs forbid it; skip rather than trust it.
 
 ## `db_blobs.h`
@@ -83,7 +83,7 @@ SQLite database, segment log, blob store, backups and retention.
 
 ## `db_migrate.c`
 - **File overview:** Schema history as an ordered list (`SDB_MIGRATIONS[i]` takes the schema from v`i` to v`i+1`, and ends by setting `PRAGMA user_version`). `SDB_SCHEMA_VERSION` is the list's length, so adding a migration is appending one string. A database newer than the binary is refused.
-- `#define SDB_SCHEMA_VERSION 16` — Bump SDB_SCHEMA_VERSION and add a migration step when the schema changes; never edit an already-shipped step.
+- `#define SDB_SCHEMA_VERSION ((int)(sizeof(SDB_MIGRATIONS) / sizeof(SDB_MIGRATIONS[0])))` — The schema version is the number of migration steps: append a step when the schema changes; never edit an already-shipped step.
 - `static const char *const SDB_SCHEMA_V2 =` — Part 3: attachments. A message may reference one blob; `blobs` lists what the blob store holds and `blob_owners` who has proven possession of each one by uploading it (only owners may post a blob to a channel).
 - `static const char *const SDB_SCHEMA_V3 =` — Part 4: custom emotes and reactions. A reaction row is the latest state of one (message, user, name) triple; `seq` is a hub-wide counter bumped on every change, which lets a client catch up with "changes after seq N". Rows are never deleted (is_active = 0), so removals sync the same way.
 - `static const char *const SDB_SCHEMA_V4 =` — Part 5: accounts and profiles. users.password_hash: Argon2id string; NULL for accounts created before passwords existed (claimed with their old token, see hub_auth.c). users.token_hash stays for those claims; new accounts get a random, unusable value there. Profile text and the two avatar renditions, with a revision counter bumped on every change (clients ignore stale updates). sessions: one row per signed-in device. The token's secret is stored hashed; deleting the row revokes the token. hub_meta: the hub's identity key pair and token-signing key.
@@ -142,11 +142,6 @@ SQLite database, segment log, blob store, backups and retention.
 - `bool seg_decode_record(const uint8_t *base, uint64_t limit_bytes, uint64_t offset,` — Parses one record header + payload view directly from an mmap'd region. When `verify_crc` is true (boot recovery), verifies the trailing IEEE CRC-32.
 
 ## `segment_log.c`
-- `#define SEGLOG_NAME_LEN      32u` — "ch-" (3) + 16 hex + "-" (1) + 8 hex + ".seg" (4)
-- `#define SEGLOG_RECORD_MAGIC  0x52454331u` — "1CER" / "REC1" in little-endian.
-- `SegChannel *channels;` — Sorted by channel_id for binary search.
-- `uint8_t *write_buf;` — Reusable scratch buffer for atomic single-pwrite appends (zero per-append malloc).
-- `int lock_fd;` — Holds the directory's exclusive lock while open (-1 = none).
 - `size_t seg_find_channel_pos(const SegmentLog *log, uint64_t channel_id, bool *out_foun...` — Channel table (sorted by channel_id)
 - `static ErrCode seg_create_new(SegmentLog *log, uint64_t channel_id, uint32_t seq,` — Segment creation, sealing & boot recovery
 - `static ErrCode seg_lock_directory(SegmentLog *log) {` — Public lifecycle
@@ -154,10 +149,11 @@ SQLite database, segment log, blob store, backups and retention.
 - `plat_close(log->lock_fd);` — Releases the directory lock.
 - `static ErrCode seg_prepare_active(SegmentLog *log, SegChannel *ch, uint64_t rec_size,` — Append
 - `if (active->record_count > 0 && active->valid_bytes + rec_size > log->max_segment_bytes) {` — Rotate when adding this record would exceed max_segment_bytes, as long as the current segment already holds at least one record.
-- `uint8_t *buf = log->write_buf;` — Assemble header + opaque payload + CRC32 in one contiguous buffer so pwrite commits the whole record in a single syscall.
+- `static void seg_encode_record(uint8_t *buf, const SegRecordHead *head, ByteSlice payload) {` — Assemble header + opaque payload + CRC32 in one contiguous buffer so pwrite commits the whole record in a single syscall.
 - `uint64_t seglog_max_message_id(const SegmentLog *log) {` — Accessors
 - `size_t seglog_channel_ids(const SegmentLog *log, uint64_t *out, size_t cap) {` — Retention (Part 21): purge and compaction
 - `size_t seglog_channel_ids(const SegmentLog *log, uint64_t *out, size_t cap) {` — Expired records are removed a whole segment at a time: a segment whose records have all expired is deleted; a segment holding both is rewritten with only the survivors (copied byte for byte, CRCs included) into a temp file that atomically replaces it. Message ids stay strictly increasing per channel, so readers and boot recovery are unaffected.
+- `ErrCode seg_account_record(SegmentLog *log, SegChannel *ch, SegFile *seg, uint64_t message_id, uint64_t offset,` — Shared by append and recovery so a recovered segment has exactly the same index entries, id range and totals as one written live. It does not move `valid_bytes`; each caller does that once the record is known to be on disk.
 
 ## `segment_log.h`
 - `#define SEGLOG_FILE_HEADER_BYTES   32u` — Append-only mmap binary segment log for channel message history (Part 8).
@@ -185,6 +181,11 @@ SQLite database, segment log, blob store, backups and retention.
 - **File overview:** Private to the segment_*.c files: `struct SegmentLog`, the per-channel and per-file index types, format constants and the helpers the files share. Not part of the SegmentLog API (`segment_log.h`).
 - `PlatFileMap mapping;` — Read-only view of the first mapped_bytes.
 - `const uint8_t *map;` — == mapping.ptr
+- `#define SEGLOG_NAME_LEN      32u` — "ch-" (3) + 16 hex + "-" (1) + 8 hex + ".seg" (4)
+- `#define SEGLOG_RECORD_MAGIC  0x52454331u` — "1CER" / "REC1" in little-endian.
+- `SegChannel *channels;` — Sorted by channel_id for binary search.
+- `uint8_t *write_buf;` — Reusable scratch buffer for atomic single-pwrite appends (zero per-append malloc).
+- `int lock_fd;` — Holds the directory's exclusive lock while open (-1 = none).
 
 ## `segment_read.c`
 - **File overview:** The mmap reader: the sparse index (one entry every `SEGLOG_INDEX_STRIDE` records) finds where to start, then `seglog_visit_after` hands records to the caller straight out of the mapping (zero-copy scrollback).
@@ -195,13 +196,13 @@ SQLite database, segment log, blob store, backups and retention.
 ## `segment_recover.c`
 - **File overview:** Crash recovery at open: deletes leftover compaction `.tmp` files, replays every segment record by record, truncates (and fsyncs) each file after its last valid record, and drops segments left with no records.
 - `static ErrCode seg_recover_one(SegmentLog *log, const DiscoveredSeg *disc,` — Scans one segment file sequentially on boot, verifying CRC32 on every record, rebuilding its sparse index, and truncating any torn tail or zero padding.
-- `if (!seg_bytes_all_zero(seg.map + offset, (size_t)(file_size - offset))) {` — Distinguish clean preallocated zero-padding (abrupt SIGKILL between appends) from a torn/corrupted record tail.
+- `if (!seg_bytes_all_zero(seg->map + offset, (size_t)(file_size - offset))) {` — Distinguish clean preallocated zero-padding (abrupt SIGKILL between appends) from a torn/corrupted record tail.
 - `seg_file_destroy(&seg, false);` — No valid records in this segment (e.g. crash before first append). Remove the empty file so every recovered segment has strictly increasing [min_msg_id, max_msg_id] ranges.
 - `static void seg_remove_stale_tmp(const SegmentLog *log, const char *name) {` — A compaction interrupted by a crash leaves "<segment>.tmp"; the segment itself is intact, so the temp file is simply removed.
 
 ## `server_db.c`
 - **File overview:** Core of the ServerDb repository layer: open/close (WAL, foreign keys, migrations), the prepared-statement registry (`SDB_TABLES`: every repository's `SdbStmtSql` list is prepared into one cache; an id registered twice or never registered fails `sdb_open`), transactions, backup, integrity check and the shared bind/column helpers.
-- `[SDB_STMT_META_GET] = "SELECT value FROM hub_meta WHERE key = ?1;",` — --- Part 5: accounts and profiles ---
+- `{SDB_STMT_META_GET,` — --- Part 5: accounts and profiles ---
 - `ErrCode sdb_exec(ServerDb *db, const char *sql) {` — Open / migrate
 - `char *message = NULL;` — Only ever called with the compile-time constant strings in this file.
 - `if (path[0] != ':') {` — The file holds token hashes: keep it private to the server's user.
@@ -216,7 +217,6 @@ SQLite database, segment log, blob store, backups and retention.
 - `do {` — Small steps with short sleeps let a running hub keep writing; a database locked for over ~30 s fails the backup instead of hanging.
 - `if (err == ERR_OK && sqlite3_exec(dest, "PRAGMA journal_mode=DELETE", NULL, NULL, NULL) != SQ...` — A self-contained file: no -wal/-shm companions, so it can be copied anywhere and verified read-only.
 - `ErrCode sdb_check_integrity(const char *path) {` — Opened read-only: verifying a backup never modifies it.
-- `sqlite3_finalize(db->stmts16[i]);` — NULL-safe.
 - `ErrCode sdb_write_ids(ServerDb *db, SdbStmt which, uint64_t a, uint64_t b) {` — Two-id write (both must fit SQLite's signed integers).
 - `bool sdb_copy_hash(sqlite3_stmt *stmt, int column, uint8_t out[SDB_AUDIT_HASH_BYTES]) {` — Audit log
 
@@ -289,6 +289,9 @@ SQLite database, segment log, blob store, backups and retention.
 - `StrSlice detail;` — Valid during a visit.
 - `uint8_t reason;` — NOT validated when read.
 - `StrSlice note;` — Valid during a visit only (empty in sdb_report_brief).
+- `typedef bool (*SdbAuditVisitor)(const SdbAuditRow *row, void *userdata);` — Return false to stop early.
+- `typedef bool (*SdbInviteVisitor)(const SdbInvite *invite, void *userdata);` — Return false to stop early. Rows arrive in ascending id order.
+- `typedef bool (*SdbReactionVisitor)(const SdbReaction *reaction, void *userdata);` — Return false to stop early. Rows arrive in ascending seq order.
 
 ## `server_db_internal.h`
 - **File overview:** Private to the ServerDb repositories (storage/ and every `db_*.c`): the `SdbStmt` id enum, the `SdbStmtSql`/`SdbStmtTable` registry types, each repository's `SDB_TABLE_*`, `sdb_migrate`, and shared bind/column helpers. Not part of the public ServerDb API.

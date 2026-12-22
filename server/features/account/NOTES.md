@@ -23,8 +23,8 @@ Presence, user groups and profiles.
 
 ## `db_users.c`
 - **File overview:** User rows, profiles, avatars, E2EE keys, deactivation and user groups. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_USERS`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
-- `[SDB_STMT_SET_PROFILE_EXTRAS] = "UPDATE users SET profile_extras = ?2, profile_rev = ?3 WHERE...` — Part 15 (protocol v14).
-- `[SDB_STMT_INSERT_REMOTE_USER] =` — A remote (federated) person: no password, so no way to sign in as them.
+- `{SDB_STMT_SET_PROFILE_EXTRAS,` — Part 15 (protocol v14).
+- `{SDB_STMT_INSERT_REMOTE_USER,` — A remote (federated) person: no password, so no way to sign in as them.
 - `ErrCode sdb_load_users(ServerDb *db, SdbUserVisitor visit, void *userdata) {` — Loads (startup only)
 - `sdb_read_user_profile(stmt, &user);` — Columns 3..11.
 - `ErrCode sdb_insert_user(ServerDb *db, StrSlice name, const uint8_t token_hash[SDB_TOKEN_HASH_...` — Writes
@@ -59,10 +59,10 @@ Presence, user groups and profiles.
 - `bool hub_user_group_name_taken(const Hub *hub, StrSlice name) {` — User groups
 - `static Packet hub_user_group_packet(const HubUserGroup *g, bool is_deleted, uint8_t *wire) {` — `wire` must hold PROTO_MAX_GROUP_MEMBERS * 8 bytes; the packet points into it.
 - `hub_broadcast_to_members_only(hub, &p);` — Part 16: guests never see groups.
-- `conn->boot_i = hub->user_group_count;` — Part 16: guests never see groups.
+- `conn->boot_i = hub->account.user_group_count;` — Part 16: guests never see groups.
 - `static bool hub_check_group_members(const Hub *hub, ByteSlice ids, uint64_t *out, uint32_t *o...` — Only live accounts can be members; ids arrive strictly ascending.
 - `static bool hub_group_name_is_free(const Hub *hub, StrSlice name, int32_t self_index) {` — A name may belong to one user OR one group, never both (the group being renamed may keep its own name).
-- `HubUserGroup *g = &hub->user_groups[hub->user_group_count++];` — Ids only grow: stays sorted.
+- `HubUserGroup *g = &hub->account.user_groups[hub->account.user_group_count++];` — Ids only grow: stays sorted.
 - `hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);` — Part 16.
 - `hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);` — Unknown, or someone else's: same reply.
 - `void hub_user_groups_forget_user(Hub *hub, uint64_t user_id) {` — A deleted account leaves every group; groups it created go with it.

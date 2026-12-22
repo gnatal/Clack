@@ -3,7 +3,7 @@
 Message history: sending, editing, deleting, syncing and backfill.
 ## `db_messages.c`
 - **File overview:** Message history, message metadata, edits, deletes and redaction. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_MESSAGES`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
-- `[SDB_STMT_INSERT_MSG_META] =` — --- Part 12 (protocol v11) ---
+- `{SDB_STMT_INSERT_MSG_META,` — --- Part 12 (protocol v11) ---
 - `static bool sdb_read_attachment(sqlite3_stmt *stmt, int first, Attachment *out) {` — Reads the 7 attachment columns starting at `first`. Rows from disk are untrusted: anything out of range means "no attachment" (and the row is then skipped by the sync visitor if it has no text either).
 - `ErrCode sdb_record_message_meta(ServerDb *db, const SdbMessageMeta *meta) {` — Part 12 (protocol v11): zero-knowledge message metadata
 
@@ -16,12 +16,13 @@ Message history: sending, editing, deleting, syncing and backfill.
 
 ## `hub_messages.c`
 - **File overview:** Sending plaintext and E2EE messages (posts, thread replies, edits, deletes): validation, persistence to the segment log and fan-out to synced member connections.
-- `ErrCode hub_handle_open_dm(Hub *hub, HubConn *conn, const Packet *p) {` — Direct messages: any user may open one with any other user (or with themselves, for notes). The first OPEN_DM creates it and introduces it to both users; later ones only re-announce it to the asker, which is what lets their client switch to it.
 - `if (!found || parent.channel_id != channel_id || parent.msg_kind != PROTO_MSG_POST ||` — Single-level threads: parent must exist in this channel, be a root POST, and not deleted.
 - `bool is_edit = (p->data.send_e2ee.msg_kind == PROTO_MSG_EDIT);` — Strictly author-only: only the original message author may edit or delete it.
-- `if (hub->channels[ch].is_shared) {` — Part 20: forward posts, threads, edits, deletes, and attachments in shared channels.
+- `static void hub_e2ee_federate(Hub *hub, int32_t ch, const HubConn *conn, const Packet *p, uint64_t message_id) {` — Part 20: forward posts, threads, edits, deletes, and attachments in shared channels.
 - `Packet msg = {0};` — The server's clock and the server's id: clients cannot backdate or reorder history.
-- `hub_metrics_observe_fanout(&hub->metrics, hub_monotonic_us() - start_us);` — Part 13: /metrics fan-out latency histogram (encrypt + queue for all).
+- `hub_metrics_observe_fanout(&hub->ops.metrics, hub_monotonic_us() - start_us);` — Part 13: /metrics fan-out latency histogram (encrypt + queue for all).
+- `static size_t e2ee_blob_count(const Packet *p) {` — Index 0 is the main blob, 1..n the extra ones, so ownership checks and channel-blob records walk all of them in one loop.
+- `static ErrCode hub_e2ee_store(Hub *hub, HubConn *conn, const Packet *p, uint64_t message_id, int64_t sent_at,` — Order matters: segment log first, then message metadata, and only then advance `next_message_id` and the author's stored bytes. A failure before that leaves no id gap and no quota charge. `out_stored` is false when the quota refused the message (an error was already sent).
 
 ## `hub_sync.c`
 - **File overview:** Scrollback: SYNC pages a channel's history (then its reaction changes) straight out of the mmap'd segment log; BACKFILL_ALL does the same across every channel the user belongs to.

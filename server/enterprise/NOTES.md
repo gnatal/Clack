@@ -74,7 +74,6 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `(void)sdb_copy_hash(stmt, 7, row.prev_hash);` — A malformed hash still reaches the visitor: verification fails on it.
 
 ## `db_audit.h`
-- `typedef bool (*SdbAuditVisitor)(const SdbAuditRow *row, void *userdata);` — Return false to stop early.
 - `ErrCode sdb_audit_last(ServerDb *db, bool *out_found, uint64_t *out_id, uint8_t out_hash[SDB_...` — The newest row's id and hash (*out_found false on an empty log).
 - `ErrCode sdb_audit_insert(ServerDb *db, const SdbAuditRow *row);` — Inserts with the explicit id row->id (the chain covers it).
 - `ErrCode sdb_audit_visit_after(ServerDb *db, uint64_t after_id, uint32_t limit, SdbAuditVisito...` — Ascending ids after after_id.
@@ -115,7 +114,7 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `int32_t channel_indexes[HUB_MAX_FED_CHANNELS];` — Part 20: multi-channel table (includes primary at index 0).
 - `HubFedRelayEntry relay_map[HUB_FED_RELAY_MAP_CAP];` — Part 20: remote <-> local message id map for threads, edits, deletes, reactions.
 - `TlsContext *tls_client_ctx;` — Non-NULL when peer->use_tls is true.
-- `HubFedLink fed[HUB_MAX_FED_PEERS];` — Part 16: one link per federation peer (config.fed_peers).
+- `HubFedLink links[HUB_MAX_FED_PEERS];` — Part 16: one link per federation peer (config.fed_peers).
 
 ## `hub_admin_ops.c`
 - **File overview:** Part 21 (protocol v19): the Admin Console operations that are not about users or roles. Authorization already happened (hub_rbac.c); each handler still validates its own arguments like any wire input, replies with ADMIN_RESULT (or rows + ADMIN_LIST_DONE) and writes the audit log.
@@ -166,16 +165,16 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `#include <errno.h>` — A remote person gets a local row named "name@label" with no password (such a name can never sign in: it is not a valid user name).
 - `void hub_fed_init(Hub *hub) {` — State
 - `uint64_t start = (uint64_t)hub_wall_clock_ms() * 1000u;` — Sequence numbers start at the boot time in microseconds, so they keep increasing across restarts (the peer remembers the last one it saw).
-- `hub->fed[i].conn = NULL;` — hub_destroy frees the connections.
+- `hub->fed.links[i].conn = NULL;` — hub_destroy frees the connections.
 - `static uint64_t hub_fed_crypto_id(const uint8_t a[32], const uint8_t b[32], StrSlice name) {` — Both hubs derive the same id from the two keys (in byte order) and the name.
-- `static uint32_t hub_fed_peer_by_label(const Hub *hub, StrSlice label) {` — Remote people
-- `static void hub_fed_send(Hub *hub, uint32_t peer_index, FedEnvelope *env) {` — Sending
+- `uint32_t hub_fed_peer_by_label(const Hub *hub, StrSlice label) {` — Remote people
+- `void hub_fed_send(Hub *hub, uint32_t peer_index, FedEnvelope *env) {` — Sending
 - `return;` — Not linked: the peer catches up on membership at the next link-up.
 - `static uint8_t wire[PROTO_MAX_FED_BYTES];` — Hub thread only.
 - `static void hub_fed_on_link_up(Hub *hub, uint32_t peer_index) {` — Link up: announce all shared channels (with history scope) and every local member.
 - `static uint32_t hub_fed_claimed_peer(const Hub *hub, ByteSlice wire) {` — Receiving: the link itself
 - `static uint32_t hub_fed_claimed_peer(const Hub *hub, ByteSlice wire) {` — Which configured peer an envelope claims to come from (its from-key), so exactly one signature check runs per envelope.
-- `static ErrCode hub_fed_on_hello(Hub *hub, HubConn *conn, uint32_t peer_index, const FedEnvelo...` — The first HELLO turns a fresh connection into the peer's link.
+- `ErrCode hub_fed_on_hello(Hub *hub, HubConn *conn, uint32_t peer_index, const FedEnvelope *env) {` — The first HELLO turns a fresh connection into the peer's link.
 - `bool keep_existing = link->has_hello_out && !link->has_hello_in &&` — Part 20: symmetric/failover dialing tie-breaker. When both hubs dial simultaneously, the hub with the lexicographically smaller identity key keeps its outbound connection and drops the duplicate inbound one.
 - `conn->auth_deadline_ms = INT64_MAX;` — A link never times out like a sign-in.
 - `static int hub_fed_dial(const HubFedPeer *peer) {` — Dialing
@@ -185,6 +184,7 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `plat_socket_close(fd);` — Retried at next_dial_ms.
 
 - `static ErrCode hub_fed_prepare_one_channel(Hub *hub, uint32_t peer_index, StrSlice name, bool is_primary) {` — The name is checked again here, though config_settings.c already validated it: `hub_fed_crypto_id` copies it into a fixed buffer sized for PROTO_MAX_NAME_BYTES, so the bound lives next to the copy.
+
 ## `hub_fed_outbound.c`
 - **File overview:** Local events forwarded to federation peers: membership, posts, thread replies, edits, deletes, reactions, attachments, doc ops, key rotations and sender keys in shared channels. Only ciphertext and ids leave the hub; local ids are mapped to the peer's through the relay map.
 - `void hub_fed_on_member(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member) {` — Hooks from the handlers
@@ -304,9 +304,10 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 
 ## `rbac.c`
 - `return false;` — Members and guests: no admin operation at all.
-- `p = RBAC_ASSIGN_ROLES;` — Granting OWNER is checked by rbac_can_set_role.
+- `{PROTO_ADMIN_SET_ROLE, RBAC_ASSIGN_ROLES, RBAC_ASSIGN_ROLES},` — Granting OWNER is checked by rbac_can_set_role.
 - `if (!rbac_is_assignable(current) || !rbac_is_assignable(wanted) || !rbac_can_act_on(actor, cu...` — Guests become members by invitation, not by a role change.
 - `return is_privileged;` — An unknown policy is as strict as the strictest.
+- `static const RbacOpRule RBAC_OP_RULES[] = {` — One row per admin op: the permission it needs, and the one it needs when it targets the whole workspace (set quota, export). An op missing from the table is refused.
 
 ## `rbac.h`
 - `typedef enum {` — Part 21: role-based access control as pure functions over ProtoRole, so the whole permission matrix is unit-testable without a hub. The hub reads the actor's role from its own tables (loaded from server_db) on every admin request; nothing a client sends can raise it.

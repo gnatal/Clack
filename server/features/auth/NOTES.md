@@ -41,14 +41,13 @@ Sign-in, password and TOTP security, invites and guest visibility.
 
 ## `db_invites.c`
 - **File overview:** Invite links and guest invites. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_INVITES`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
-- `[SDB_STMT_INSERT_INVITE] =` — --- Part 13 (protocol v12): invites ---
-- `[SDB_STMT_REDEEM_INVITE] =` — One statement: SQLite applies it atomically, so two registrations can never both take the last use of an invite.
+- `{SDB_STMT_INSERT_INVITE,` — --- Part 13 (protocol v12): invites ---
+- `{SDB_STMT_REDEEM_INVITE,` — One statement: SQLite applies it atomically, so two registrations can never both take the last use of an invite.
 - `static bool sdb_read_invite(sqlite3_stmt *stmt, SdbInvite *out) {` — Columns: id, code_hash, creator_id, created_at_ms, expires_at_ms, max_uses, uses_count, revoked. Rows are validated like any stored input.
 - `if (sdb_read_invite(stmt, &inv) &&` — The index found it; the constant-time compare is what decides.
 - `return err;` — Expired, revoked or used up meanwhile.
 
 ## `db_invites.h`
-- `typedef bool (*SdbInviteVisitor)(const SdbInvite *invite, void *userdata);` — Return false to stop early. Rows arrive in ascending id order.
 - `bool sdb_invite_is_usable(const SdbInvite *invite, int64_t now_ms);` — Usable = not revoked, not expired at now_ms, and not used up.
 - `ErrCode sdb_find_invite(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], bool *o...` — out_found false when no invite has this hash. The stored hash is compared in constant time before a row counts as found.
 - `ErrCode sdb_redeem_invite(ServerDb *db, const uint8_t code_hash[SDB_INVITE_HASH_BYTES], uint6...` — Spends one use if (and only if) the invite is usable at now_ms, in a single atomic statement; records who redeemed it. *out_redeemed false otherwise.
@@ -59,7 +58,7 @@ Sign-in, password and TOTP security, invites and guest visibility.
 
 ## `db_sessions.c`
 - **File overview:** Passwords, sessions, reset codes, TOTP, recovery codes and key backups. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_SESSIONS`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
-- `[SDB_STMT_PRUNE_USER_SESSIONS] =` — Keeps a user's newest ?2 sessions (oldest devices are signed out).
+- `{SDB_STMT_PRUNE_USER_SESSIONS,` — Keeps a user's newest ?2 sessions (oldest devices are signed out).
 - `ErrCode sdb_password_hash(ServerDb *db, uint64_t user_id, char out_hash[SDB_PASSWORD_HASH_CHA...` — Passwords and profiles
 - `if (hash.len > 0 && hash.len < SDB_PASSWORD_HASH_CHARS) {` — A stored hash that does not fit is treated as no match, never cut.
 - `ErrCode sdb_insert_session(ServerDb *db, uint64_t user_id, const uint8_t secret_hash[SDB_SECR...` — Sessions
@@ -117,7 +116,7 @@ Sign-in, password and TOTP security, invites and guest visibility.
 - `const HubUser *user = &hub->users[index];` — Only a pre-v5 account, claimed with the token it was issued.
 - `return ERR_AUTH_FAILED;` — A stale client: never silently re-register.
 - `return ERR_NAME_TAKEN;` — @mentions must stay unambiguous (Part 15).
-- `if (!rate_bucket_take(&hub->register_bucket, &hub->config.live.register_rate, link_now_ms())) {` — The token is taken first so invite guessing is rate limited too.
+- `if (!rate_bucket_take(&hub->auth.register_bucket, &hub->config.live.register_rate, link_now_ms())) {` — The token is taken first so invite guessing is rate limited too.
 - `static ErrCode hub_start_reset(Hub *hub, HubConn *conn, const Packet *p) {` — The code is spent before the new password is hashed: it works once. Wrong codes count as failed sign-ins, so the usual lockout applies.
 - `return ERR_AUTH_FAILED;` — A deleted account can never be brought back.
 - `hub_refuse(hub, conn, ERR_FORBIDDEN);` — Part 21: SSO-only workspace.

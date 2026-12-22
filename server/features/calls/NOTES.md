@@ -24,11 +24,11 @@ Call and huddle signaling and the UDP relay.
 - `static ProtoError hub_call_find_targets(const Hub *hub, int32_t ch, int32_t caller_idx,` — Signaling handlers
 - `return PROTO_ERR_FORBIDDEN;` — Cannot call notes-to-self.
 - `bool any_online = false;` — Named channel: check at least one online, non-busy peer exists.
-- `Packet to_caller = {0};` — Tell the caller its call_id and relay credentials immediately.
+- `Packet to_caller = hub_call_ring_packet(hub, call);` — Tell the caller its call_id and relay credentials immediately.
 - `Packet ring = to_caller;` — Ring the target peer (DM) or every online free member of the channel.
 - `for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {` — Check callee isn't busy in some OTHER call.
 - `if (call->callee_user_index < 0) {` — In a named channel, dismiss the ring on other members before answering.
-- `Packet confirm = {0};` — Confirm to callee with effective relay mode and caller's endpoint (if allowed).
+- `static void hub_call_confirm_callee(Hub *hub, const HubCall *call, HubConn *conn, bool is_relay) {` — Confirm to callee with effective relay mode and caller's endpoint (if allowed).
 - `return ERR_OK;` — Idempotent: both peers may hang up at once.
 
 ## `hub_huddle.c`

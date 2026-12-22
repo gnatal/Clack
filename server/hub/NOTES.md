@@ -194,9 +194,8 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `wait = 0;` — More of a download fits in the buffer now.
 - `wait = 0;` — TLS already decrypted more input.
 - `static void hub_drain_worker(Hub *hub) {` — Finishes the requests the worker threads have answered.
-- `for (size_t i = conn_start; i < count; i++) {` — Connections accepted below are appended after the polled range, so the fds <-> polled mapping stays valid for this iteration.
-- `hub_fed_on_poll(hub, &fds[fed_start], fed_count);` — Finished connects become links.
-- `size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS + HUB_MAX_FED_PEERS;` — +3 for the wake pipe, TCP listener, and UDP call relay; then the admin listener and its connections.
+- `for (size_t i = s.conn_start; i < count; i++) {` — Connections accepted below are appended after the polled range, so the fds <-> polled mapping stays valid for this iteration.
+- `hub_fed_on_poll(hub, &fds[s.fed_start], s.fed_count);` — Finished connects become links.
 
 ## `hub_model.h`
 - `uint64_t revision;` — Starts at 1; bumped on every change.
@@ -287,7 +286,7 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `void hub_close_conn_later(HubConn *conn, ErrCode reason) {` — Outbound helpers
 - `hub_close_conn_later(conn, ERR_SLOW_CONSUMER);` — The client is not reading fast enough. Dropping it is safe: on reconnect it re-syncs every channel and misses nothing.
 - `p.data.user.is_deactivated = user->is_deactivated || user->is_banned;` — Part 21: bans look alike.
-- `static bool hub_conn_is_authed(const HubConn *conn) {` — Chat connections only: data connections never receive chat traffic.
+- `bool hub_conn_is_authed(const HubConn *conn) {` — Chat connections only: data connections never receive chat traffic.
 - `hub_broadcast_about(hub, user_index, &p);` — Part 16: guests see only some people.
 - `void hub_send_to_user(Hub *hub, int32_t user_index, const Packet *p) {` — Sends to every open connection of one user (they may have several).
 - `void hub_send_to_members(Hub *hub, int32_t channel_index, const Packet *p) {` — Sends to every connection whose user belongs to the channel.

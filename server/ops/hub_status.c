@@ -329,57 +329,68 @@ static void status_format_tls_and_fed(StatusWriter *w, const HubStatusSummary *s
     }
 }
 
+static void status_format_overview(StatusWriter *w, const HubStatusSummary *s) {
+    const char *status = (s->status_text[0] != '\0') ? s->status_text : (s->is_healthy ? "ok" : "unhealthy");
+    const char *db_st = (s->db_status[0] != '\0') ? s->db_status : (s->is_healthy ? "ok" : "unknown");
+    const char *seg_st = (s->seglog_status[0] != '\0') ? s->seglog_status : (s->is_healthy ? "ok" : "unknown");
+    char uptime_str[32], rss_str[32], seg_str[32], blob_str[32], wal_str[32];
+    status_fmt_duration(s->uptime_seconds, uptime_str);
+    status_fmt_bytes(s->rss_bytes, rss_str);
+    status_fmt_bytes(s->segment_bytes, seg_str);
+    status_fmt_bytes(s->blob_bytes, blob_str);
+    status_fmt_bytes(s->sqlite_wal_bytes, wal_str);
+    if (s->version[0] != '\0') {
+        sw_printf(w, "Clack Server Status (v%s)\n", s->version);
+    } else {
+        sw_printf(w, "Clack Server Status\n");
+    }
+    sw_printf(w, "  Health:      %s (db: %s, segment_log: %s)\n", status, db_st, seg_st);
+    sw_printf(w, "  Uptime:      %s  |  RSS: %s\n", uptime_str, rss_str);
+    sw_printf(w, "  Users:       %" PRIu64 " online / %" PRIu64 " total  |  Connections: %" PRIu64
+                 "  |  Huddles: %" PRIu64 "\n",
+              s->users_online, s->users_total, s->connections_active, s->huddles_active);
+    sw_printf(w, "  Messages:    %" PRIu64 " total (%" PRIu64 " since start)  |  Channels: %" PRIu64 "\n",
+              s->messages_total, s->messages_stored_total, s->channels_total);
+    sw_printf(w, "  Storage:     segments %s  |  blobs %s (%" PRIu64 " files)  |  WAL %s\n", seg_str, blob_str,
+              s->blob_files, wal_str);
+}
+
+static void status_format_backup(StatusWriter *w, const HubStatusSummary *s, int64_t now_unix) {
+    if (s->last_backup_unix == 0) {
+        sw_printf(w, "  Last backup: never\n");
+        return;
+    }
+    uint64_t age = (now_unix > 0 && (uint64_t)now_unix > s->last_backup_unix)
+                       ? ((uint64_t)now_unix - s->last_backup_unix)
+                       : 0u;
+    char age_str[32];
+    status_fmt_duration(age, age_str);
+    sw_printf(w, "  Last backup: %s ago (unix %" PRIu64 ")\n", age_str, s->last_backup_unix);
+}
+
+static void status_format_activity(StatusWriter *w, const HubStatusSummary *s) {
+    char p50[24], p95[24], p99[24];
+    status_fmt_quantile(s, 0.50, p50);
+    status_fmt_quantile(s, 0.95, p95);
+    status_fmt_quantile(s, 0.99, p99);
+    sw_printf(w, "  Fan-out:     p50 %s  |  p95 %s  |  p99 %s  (%" PRIu64 " samples)\n", p50, p95, p99,
+              s->fanout_count);
+    sw_printf(w, "  Security:    auth refusals %" PRIu64 "  |  TLS handshake failures %" PRIu64 "\n",
+              s->auth_refusals_total, s->tls_handshake_failures_total);
+    sw_printf(w, "  UDP relay:   %" PRIu64 " packets forwarded  |  %" PRIu64 " dropped\n",
+              s->udp_relay_packets_total, s->udp_relay_drops_total);
+}
+
 ErrCode hub_status_format(const HubStatusSummary *s, int64_t now_unix, char *out, size_t cap, size_t *out_len) {
     if (s == NULL || out == NULL || out_len == NULL || cap == 0) {
         return ERR_INVALID_ARG;
     }
     StatusWriter w = {.out = out, .cap = cap, .len = 0, .overflow = false};
     out[0] = '\0';
-    const char *status = (s->status_text[0] != '\0') ? s->status_text : (s->is_healthy ? "ok" : "unhealthy");
-    const char *db_st = (s->db_status[0] != '\0') ? s->db_status : (s->is_healthy ? "ok" : "unknown");
-    const char *seg_st = (s->seglog_status[0] != '\0') ? s->seglog_status : (s->is_healthy ? "ok" : "unknown");
-    char uptime_str[32], rss_str[32], seg_str[32], blob_str[32], wal_str[32];
-    char p50[24], p95[24], p99[24];
-    status_fmt_duration(s->uptime_seconds, uptime_str);
-    status_fmt_bytes(s->rss_bytes, rss_str);
-    status_fmt_bytes(s->segment_bytes, seg_str);
-    status_fmt_bytes(s->blob_bytes, blob_str);
-    status_fmt_bytes(s->sqlite_wal_bytes, wal_str);
-    status_fmt_quantile(s, 0.50, p50);
-    status_fmt_quantile(s, 0.95, p95);
-    status_fmt_quantile(s, 0.99, p99);
-
-    if (s->version[0] != '\0') {
-        sw_printf(&w, "Clack Server Status (v%s)\n", s->version);
-    } else {
-        sw_printf(&w, "Clack Server Status\n");
-    }
-    sw_printf(&w, "  Health:      %s (db: %s, segment_log: %s)\n", status, db_st, seg_st);
-    sw_printf(&w, "  Uptime:      %s  |  RSS: %s\n", uptime_str, rss_str);
-    sw_printf(&w, "  Users:       %" PRIu64 " online / %" PRIu64 " total  |  Connections: %" PRIu64
-                  "  |  Huddles: %" PRIu64 "\n",
-              s->users_online, s->users_total, s->connections_active, s->huddles_active);
-    sw_printf(&w, "  Messages:    %" PRIu64 " total (%" PRIu64 " since start)  |  Channels: %" PRIu64 "\n",
-              s->messages_total, s->messages_stored_total, s->channels_total);
-    sw_printf(&w, "  Storage:     segments %s  |  blobs %s (%" PRIu64 " files)  |  WAL %s\n", seg_str, blob_str,
-              s->blob_files, wal_str);
-    if (s->last_backup_unix > 0) {
-        uint64_t age = (now_unix > 0 && (uint64_t)now_unix > s->last_backup_unix)
-                           ? ((uint64_t)now_unix - s->last_backup_unix)
-                           : 0u;
-        char age_str[32];
-        status_fmt_duration(age, age_str);
-        sw_printf(&w, "  Last backup: %s ago (unix %" PRIu64 ")\n", age_str, s->last_backup_unix);
-    } else {
-        sw_printf(&w, "  Last backup: never\n");
-    }
+    status_format_overview(&w, s);
+    status_format_backup(&w, s, now_unix);
     status_format_tls_and_fed(&w, s, now_unix);
-    sw_printf(&w, "  Fan-out:     p50 %s  |  p95 %s  |  p99 %s  (%" PRIu64 " samples)\n", p50, p95, p99,
-              s->fanout_count);
-    sw_printf(&w, "  Security:    auth refusals %" PRIu64 "  |  TLS handshake failures %" PRIu64 "\n",
-              s->auth_refusals_total, s->tls_handshake_failures_total);
-    sw_printf(&w, "  UDP relay:   %" PRIu64 " packets forwarded  |  %" PRIu64 " dropped\n",
-              s->udp_relay_packets_total, s->udp_relay_drops_total);
+    status_format_activity(&w, s);
     if (w.overflow) {
         out[0] = '\0';
         return ERR_BUFFER_TOO_SMALL;

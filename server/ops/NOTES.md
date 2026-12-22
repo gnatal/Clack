@@ -9,7 +9,7 @@ Loopback admin listener, metrics, live reload and the --status monitor.
 - `static void hub_admin_route(Hub *hub, HubAdminConn *c) {` — "GET <path> HTTP/1.x" exactly; anything else is refused without echoing it.
 - `hub_scim_route(hub, c);` — Part 21: authenticated provisioning.
 - `hub_admin_conn_close(c);` — Connection: close.
-- `hub_admin_conn_close(&hub->admin_conns[i]);` — Too slow: dropped.
+- `hub_admin_conn_close(&hub->ops.admin_conns[i]);` — Too slow: dropped.
 
 ## `hub_metrics.c`
 - `typedef struct {` — Appends formatted text; once anything fails to fit, the writer stays failed.
@@ -36,7 +36,7 @@ Loopback admin listener, metrics, live reload and the --status monitor.
 - `ErrCode tls_err = hub_install_tls(hub, settings);` — Re-reads renewed files too.
 - `memcpy(next.tls_cert_path, hub->config.live.tls_cert_path, sizeof(next.tls_cert_path));` — Keep serving with the certificate that works.
 - `LOG_INFO("settings applied: registration=%s, %u posts/s (burst %u), %u handle suffix(es)",` — Existing buckets keep their tokens; the new limits apply from the next refill.
-- `atomic_store(&hub->should_reload, true);` — Only an atomic store and write(2) / send(): async-signal-safe.
+- `atomic_store(&hub->ops.should_reload, true);` — Only an atomic store and write(2) / send(): async-signal-safe.
 - `void hub_maintenance(Hub *hub, int64_t now_ms) {` — Certificate renewal (e.g. Caddy or certbot rewrote the files): reload when either file's modification time changed. Checked once a minute.
 - `hub_retention_tick(hub, hub_wall_clock_ms());` — Part 21: retention + blob GC.
 - `uint16_t hub_admin_port(const Hub *hub) {` — Accessors and gauges
@@ -44,7 +44,7 @@ Loopback admin listener, metrics, live reload and the --status monitor.
 - `static uint64_t hub_wal_bytes(const char *db_path) {` — Measures `<db_path>-wal` bytes (0 for in-memory or absent WAL) for `clack_sqlite_wal_bytes` and Admin Console health.
 - `static uint64_t hub_last_backup_unix(ServerDb *db) {` — Reads `hub_meta.last_backup_at_s` written by `backup.c` after verified `--backup` runs so the live hub reports `clack_last_backup_timestamp_seconds` across processes and restarts.
 
-## `hub_status.c` / `hub_status.h`
+## `hub_status.c`
 - **File overview:** Native CLI status monitor (`clack_server --status`). Pure parsers (`hub_status_parse_healthz` via core/json.h, `hub_status_parse_metrics` for Prometheus text exposition), Prometheus-compatible linear-interpolation histogram quantiles (`hub_status_quantile_ms`), formatter (`hub_status_format`), and timeout-bounded loopback HTTP client (`hub_status_fetch` over plat_net). Never exposes secrets; defaults wildcard bind hosts (`0.0.0.0`, `::`) to `127.0.0.1`.
 
 ## `ops_api.h`

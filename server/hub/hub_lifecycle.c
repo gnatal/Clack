@@ -107,15 +107,7 @@ static ErrCode hub_open_listener(Hub *hub) {
     return err;
 }
 
-ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
-    if (config == NULL || out_hub == NULL || config->db_path == NULL || config->blob_dir == NULL ||
-        config->live.user_rate.burst == 0 || config->live.user_rate.per_second == 0) {
-        return ERR_INVALID_ARG;
-    }
-    Hub *hub = calloc(1, sizeof(*hub));
-    if (hub == NULL) {
-        return ERR_OUT_OF_MEMORY;
-    }
+static void hub_init_defaults(Hub *hub, const HubConfig *config) {
     hub->config = *config;
     if (hub->config.live.register_rate.burst == 0 || hub->config.live.register_rate.per_second == 0) {
         hub->config.live.register_rate = (RateLimit){.burst = HUB_REGISTER_BURST, .per_second = HUB_REGISTER_PER_SECOND};
@@ -134,6 +126,9 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     atomic_init(&hub->should_stop, false);
     atomic_init(&hub->ops.should_reload, false);
     rate_bucket_init(&hub->auth.register_bucket, &hub->config.live.register_rate, link_now_ms());
+}
+
+static ErrCode hub_alloc_tables(Hub *hub) {
     hub->users = calloc(HUB_MAX_USERS, sizeof(HubUser));
     hub->channels = calloc(HUB_MAX_CHANNELS, sizeof(HubChannel));
     hub->emoji.emotes = calloc(EMOTE_MAX_COUNT, sizeof(HubEmote));
@@ -146,10 +141,11 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     bool is_allocated = hub->users != NULL && hub->channels != NULL && hub->emoji.emotes != NULL &&
                         hub->call.calls != NULL && hub->call.huddles != NULL && hub->fanout_buf != NULL &&
                         hub->scratch_blob_buf != NULL && hub->scratch_ct_buf != NULL && hub->account.user_groups != NULL;
-    ErrCode err = is_allocated ? ERR_OK : ERR_OUT_OF_MEMORY;
-    if (err == ERR_OK) {
-        err = hub_ops_init(hub);
-    }
+    return is_allocated ? ERR_OK : ERR_OUT_OF_MEMORY;
+}
+
+static ErrCode hub_open_storage(Hub *hub, const HubConfig *config) {
+    ErrCode err = hub_ops_init(hub);
     if (err == ERR_OK) {
         err = sdb_open(config->db_path, &hub->db);
     }
@@ -165,9 +161,11 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     if (err == ERR_OK) {
         err = hub_open_segments(hub);
     }
-    if (err == ERR_OK) {
-        err = plat_wake_open(&hub->wake_read_fd, &hub->wake_write_fd);
-    }
+    return err;
+}
+
+static ErrCode hub_open_io(Hub *hub) {
+    ErrCode err = plat_wake_open(&hub->wake_read_fd, &hub->wake_write_fd);
     if (err == ERR_OK) {
         err = hub_worker_start(hub->wake_write_fd, &hub->worker);
     }
@@ -180,15 +178,35 @@ ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
     if (err == ERR_OK) {
         err = hub_call_open_udp(hub);
     }
+    return err;
+}
+
+ErrCode hub_create(const HubConfig *config, Hub **out_hub) {
+    if (config == NULL || out_hub == NULL || config->db_path == NULL || config->blob_dir == NULL ||
+        config->live.user_rate.burst == 0 || config->live.user_rate.per_second == 0) {
+        return ERR_INVALID_ARG;
+    }
+    Hub *hub = calloc(1, sizeof(*hub));
+    if (hub == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    hub_init_defaults(hub, config);
+    ErrCode err = hub_alloc_tables(hub);
     if (err == ERR_OK) {
-        hub_scheduled_refresh_next(hub);
+        err = hub_open_storage(hub, config);
+    }
+    if (err == ERR_OK) {
+        err = hub_open_io(hub);
     }
     if (err != ERR_OK) {
-        hub_destroy(&hub);
-        return err;
+        goto cleanup;
     }
+    hub_scheduled_refresh_next(hub);
     *out_hub = hub;
     return ERR_OK;
+cleanup:
+    hub_destroy(&hub);
+    return err;
 }
 
 uint16_t hub_port(const Hub *hub) {

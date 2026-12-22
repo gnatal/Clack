@@ -154,7 +154,7 @@ Bring the same modularity and readability pass done on `src/ui/` to `server/` (c
   - [x] `server/hub_proto.c` (39 KB) — dispatch in `hub/hub_routes.c`; `hub/hub_send.c`, `hub/hub_bootstrap.c`, `features/messaging/hub_messages.c` and `hub_sync.c`, `features/channels/hub_channel_create.c`.
   - [x] `server/segment_log.c` (38 KB) — `segment_format.c`, `segment_recover.c`, `segment_read.c` (mmap reader/cursor) and `segment_compact.c`.
   - [x] `server/hub.c` (36 KB) & `server/hub_call.c` (35 KB) — `hub_state.c`, `hub_load.c`, `hub_loop.c`, `hub_lifecycle.c`; `hub_call.c` (signaling), `hub_huddle.c`, `hub_udp_relay.c` (relay forwarding).
-  - [ ] Bring the 17 functions still over 50 lines under the limit (largest: `hub_handle_send_e2ee` 158, `seg_recover_one` 111, `hub_create` 83, `hub_handle_call_accept` 82).
+  - [x] Bring the functions over 50 lines under the limit: none left in `server/` (largest was `hub_handle_send_e2ee`, 156 lines).
 - [x] **Trim monolithic internal headers:** `hub_internal.h` split into `hub/hub_ctx.h`, `hub_model.h`, `hub_limits.h` and per-feature `*_state.h` / `*_api.h`; `server_db.h` reduced to shared types and the core API (22 KB → 7 KB), with one header per repository.
 
 ### Performance, Scalability & Robustness

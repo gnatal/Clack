@@ -292,6 +292,50 @@ static ErrCode seg_prepare_active(SegmentLog *log, SegChannel *ch, uint64_t rec_
     return ERR_OK;
 }
 
+ErrCode seg_account_record(SegmentLog *log, SegChannel *ch, SegFile *seg, uint64_t message_id, uint64_t offset,
+                           uint64_t rec_size) {
+    if ((seg->record_count % SEGLOG_INDEX_STRIDE) == 0u) {
+        ErrCode err = seg_index_push(seg, message_id, offset);
+        if (err != ERR_OK) {
+            return err;
+        }
+    }
+    if (seg->record_count == 0u) {
+        seg->min_msg_id = message_id;
+    }
+    seg->max_msg_id = message_id;
+    seg->record_count++;
+    ch->last_msg_id = message_id;
+    if (message_id > log->max_message_id) {
+        log->max_message_id = message_id;
+    }
+    log->total_records++;
+    log->total_bytes += rec_size;
+    return ERR_OK;
+}
+
+typedef struct {
+    uint64_t message_id;
+    uint64_t author_id;
+    int64_t timestamp_ms;
+    uint8_t opcode;
+    uint8_t frame_flags;
+} SegRecordHead;
+
+static void seg_encode_record(uint8_t *buf, const SegRecordHead *head, ByteSlice payload) {
+    clack_write_u32_le(buf + 0, SEGLOG_RECORD_MAGIC);
+    clack_write_u32_le(buf + 4, (uint32_t)payload.len);
+    buf[8] = head->opcode;
+    buf[9] = head->frame_flags;
+    clack_write_u16_le(buf + 10, 0u);
+    clack_write_u64_le(buf + 12, head->message_id);
+    clack_write_u64_le(buf + 20, head->author_id);
+    clack_write_u64_le(buf + 28, (uint64_t)head->timestamp_ms);
+    memcpy(buf + SEGLOG_RECORD_HEADER_BYTES, payload.ptr, payload.len);
+    uint32_t crc = crc32_compute(buf, SEGLOG_RECORD_HEADER_BYTES + payload.len);
+    clack_write_u32_le(buf + SEGLOG_RECORD_HEADER_BYTES + payload.len, crc);
+}
+
 ErrCode seglog_append(SegmentLog *log, uint64_t channel_id, uint64_t message_id, uint64_t author_id,
                       int64_t timestamp_ms, uint8_t opcode, uint8_t frame_flags,
                       ByteSlice payload) {
@@ -319,45 +363,21 @@ ErrCode seglog_append(SegmentLog *log, uint64_t channel_id, uint64_t message_id,
     if (err != ERR_OK) {
         return err;
     }
-    uint8_t *buf = log->write_buf;
-    clack_write_u32_le(buf + 0, SEGLOG_RECORD_MAGIC);
-    clack_write_u32_le(buf + 4, (uint32_t)payload.len);
-    buf[8] = opcode;
-    buf[9] = frame_flags;
-    clack_write_u16_le(buf + 10, 0u);
-    clack_write_u64_le(buf + 12, message_id);
-    clack_write_u64_le(buf + 20, author_id);
-    clack_write_u64_le(buf + 28, (uint64_t)timestamp_ms);
-    memcpy(buf + SEGLOG_RECORD_HEADER_BYTES, payload.ptr, payload.len);
-    uint32_t crc = crc32_compute(buf, SEGLOG_RECORD_HEADER_BYTES + payload.len);
-    clack_write_u32_le(buf + SEGLOG_RECORD_HEADER_BYTES + payload.len, crc);
-
-    err = seg_pwrite_all(active->fd, buf, (size_t)rec_size, write_offset);
+    SegRecordHead head = {.message_id = message_id, .author_id = author_id, .timestamp_ms = timestamp_ms,
+                          .opcode = opcode, .frame_flags = frame_flags};
+    seg_encode_record(log->write_buf, &head, payload);
+    err = seg_pwrite_all(active->fd, log->write_buf, (size_t)rec_size, write_offset);
     if (err != ERR_OK) {
         return err;
     }
     if (log->sync_on_append && plat_fsync(active->fd) < 0) {
         return ERR_IO;
     }
-    if ((active->record_count % SEGLOG_INDEX_STRIDE) == 0u) {
-        err = seg_index_push(active, message_id, write_offset);
-        if (err != ERR_OK) {
-            return err;
-        }
+    err = seg_account_record(log, ch, active, message_id, write_offset, rec_size);
+    if (err == ERR_OK) {
+        active->valid_bytes = write_offset + rec_size;
     }
-    if (active->record_count == 0u) {
-        active->min_msg_id = message_id;
-    }
-    active->max_msg_id = message_id;
-    active->record_count++;
-    active->valid_bytes = write_offset + rec_size;
-    ch->last_msg_id = message_id;
-    if (message_id > log->max_message_id) {
-        log->max_message_id = message_id;
-    }
-    log->total_records++;
-    log->total_bytes += rec_size;
-    return ERR_OK;
+    return err;
 }
 
 uint64_t seglog_max_message_id(const SegmentLog *log) {

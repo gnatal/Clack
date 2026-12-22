@@ -8,7 +8,6 @@ Blob uploads and downloads, custom emoji.
 - `return sdb_step_write(db, stmt, rc, NULL);` — ERR_ALREADY_EXISTS: the name is taken.
 
 ## `db_emoji.h`
-- `typedef bool (*SdbReactionVisitor)(const SdbReaction *reaction, void *userdata);` — Return false to stop early. Rows arrive in ascending seq order.
 - `ErrCode sdb_insert_emote(ServerDb *db, StrSlice name, const uint8_t sha256[ATTACH_SHA256_BYTE...` — ERR_ALREADY_EXISTS when the name is taken.
 - `ErrCode sdb_reaction_is_active(ServerDb *db, uint64_t message_id, uint64_t user_id, StrSlice...` — Whether user_id currently reacts to the message with `name`.
 - `ErrCode sdb_reaction_names(ServerDb *db, uint64_t message_id, StrSlice name, uint32_t *out_di...` — Distinct reaction names active on a message, and whether `name` is one.
@@ -31,7 +30,6 @@ Blob uploads and downloads, custom emoji.
 - `ErrCode hub_handle_blob_get(Hub *hub, HubConn *conn, const Packet *p) {` — Download
 - `static uint8_t chunk[PROTO_BLOB_CHUNK_BYTES];` — Hub thread only.
 - `hub_end_download(conn);` — The file shrank or vanished underneath us.
-- `return ERR_MALFORMED_PACKET;` — A data connection carries blob packets only.
 - `ErrCode hub_handle_send_attachment(Hub *hub, HubConn *conn, const Packet *p) {` — SEND_ATTACHMENT (chat connection)
 
 ## `hub_emoji.c`

@@ -328,24 +328,29 @@ static ErrCode hub_scheduled_validate_refs(Hub *hub, uint64_t user_id, uint64_t 
     return ERR_OK;
 }
 
-ErrCode hub_handle_scheduled_create(Hub *hub, HubConn *conn, const Packet *p) {
+static bool hub_scheduled_create_allowed(Hub *hub, HubConn *conn, const Packet *p, int64_t now_wall) {
     uint64_t channel_id = p->data.scheduled_create.channel_id;
     int32_t ch = hub_member_channel(hub, conn, channel_id);
     if (ch < 0) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
-        return ERR_OK;
+        return false;
     }
     if (hub_refuse_if_archived(hub, conn, ch) ||
         hub_refuse_if_cannot_post(hub, conn, ch, p->data.scheduled_create.parent_id != 0) ||
         !hub_take_token(hub, conn, channel_id)) {
-        return ERR_OK;
+        return false;
     }
-    int64_t now_wall = hub_wall_clock_ms();
     int64_t deliver_at = p->data.scheduled_create.deliver_at_ms;
     if (deliver_at <= now_wall || (deliver_at - now_wall) > PROTO_MAX_SCHEDULED_AHEAD_MS) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
-        return ERR_OK;
+        return false;
     }
+    return true;
+}
+
+static ErrCode hub_scheduled_create_fits(Hub *hub, HubConn *conn, const Packet *p, bool *out_fits) {
+    *out_fits = false;
+    uint64_t channel_id = p->data.scheduled_create.channel_id;
     uint64_t user_id = hub->users[conn->user_index].id;
     uint32_t existing = 0;
     ErrCode err = sdb_count_user_scheduled(hub->db, user_id, &existing);
@@ -359,8 +364,7 @@ ErrCode hub_handle_scheduled_create(Hub *hub, HubConn *conn, const Packet *p) {
     bool refs_ok = false;
     ProtoError ref_err = PROTO_ERR_FORBIDDEN;
     err = hub_scheduled_validate_refs(hub, user_id, channel_id, p->data.scheduled_create.parent_id,
-                                      p->data.scheduled_create.has_blob,
-                                      p->data.scheduled_create.blob_sha256,
+                                      p->data.scheduled_create.has_blob, p->data.scheduled_create.blob_sha256,
                                       p->data.scheduled_create.blob_size, &refs_ok, &ref_err);
     if (err != ERR_OK) {
         return err;
@@ -369,13 +373,20 @@ ErrCode hub_handle_scheduled_create(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_error(conn, ref_err, channel_id);
         return ERR_OK;
     }
-    if (!hub_quota_allows(hub, conn->user_index,
-                          (uint64_t)seglog_record_size(p->data.scheduled_create.ciphertext.len + 128u))) {
+    uint64_t estimate = (uint64_t)seglog_record_size(p->data.scheduled_create.ciphertext.len + 128u);
+    if (!hub_quota_allows(hub, conn->user_index, estimate)) {
         hub_send_error(conn, PROTO_ERR_LIMIT_REACHED, channel_id);
         return ERR_OK;
     }
+    *out_fits = true;
+    return ERR_OK;
+}
+
+static ErrCode hub_scheduled_store(Hub *hub, HubConn *conn, const Packet *p, int64_t now_wall) {
+    uint64_t channel_id = p->data.scheduled_create.channel_id;
+    int64_t deliver_at = p->data.scheduled_create.deliver_at_ms;
     SdbScheduledMeta meta = {
-        .user_id = user_id,
+        .user_id = hub->users[conn->user_index].id,
         .channel_id = channel_id,
         .deliver_at_ms = deliver_at,
         .created_at_ms = now_wall,
@@ -388,7 +399,7 @@ ErrCode hub_handle_scheduled_create(Hub *hub, HubConn *conn, const Packet *p) {
         memcpy(meta.blob_sha256, p->data.scheduled_create.blob_sha256, ATTACH_SHA256_BYTES);
     }
     uint64_t scheduled_id = 0;
-    err = sdb_insert_scheduled(hub->db, &meta, p->data.scheduled_create.ciphertext, &scheduled_id);
+    ErrCode err = sdb_insert_scheduled(hub->db, &meta, p->data.scheduled_create.ciphertext, &scheduled_id);
     if (err != ERR_OK) {
         return err;
     }
@@ -398,6 +409,19 @@ ErrCode hub_handle_scheduled_create(Hub *hub, HubConn *conn, const Packet *p) {
     Packet item = hub_scheduled_packet(scheduled_id, channel_id, deliver_at, now_wall, PROTO_SCHED_PENDING);
     hub_send_to_user(hub, conn->user_index, &item);
     return ERR_OK;
+}
+
+ErrCode hub_handle_scheduled_create(Hub *hub, HubConn *conn, const Packet *p) {
+    int64_t now_wall = hub_wall_clock_ms();
+    if (!hub_scheduled_create_allowed(hub, conn, p, now_wall)) {
+        return ERR_OK;
+    }
+    bool is_fitting = false;
+    ErrCode err = hub_scheduled_create_fits(hub, conn, p, &is_fitting);
+    if (err != ERR_OK || !is_fitting) {
+        return err;
+    }
+    return hub_scheduled_store(hub, conn, p, now_wall);
 }
 
 ErrCode hub_handle_scheduled_cancel(Hub *hub, HubConn *conn, const Packet *p) {
@@ -443,26 +467,30 @@ ErrCode hub_handle_scheduled_list(Hub *hub, HubConn *conn) {
     return ERR_OK;
 }
 
-static void hub_scheduled_deliver_one(Hub *hub, const SdbScheduledMeta *row, int64_t now_wall) {
+static bool hub_scheduled_may_deliver(Hub *hub, const SdbScheduledMeta *row, int32_t *out_user,
+                                      int32_t *out_ch) {
     int32_t user_idx = hub_find_user_by_id(hub, row->user_id);
     int32_t ch_idx = hub_find_channel_by_id(hub, row->channel_id);
     if (user_idx < 0 || ch_idx < 0 || !hub_is_member(hub, user_idx, ch_idx)) {
-        return;
+        return false;
     }
     bool refs_ok = false;
     ProtoError ignored_err = PROTO_ERR_FORBIDDEN;
     if (hub_scheduled_validate_refs(hub, row->user_id, row->channel_id, row->parent_id, row->has_blob,
                                     row->blob_sha256, row->blob_size, &refs_ok, &ignored_err) != ERR_OK ||
         !refs_ok) {
-        return;
+        return false;
     }
-    if (!hub_user_may_post(hub, user_idx, ch_idx, row->parent_id != 0)) {
-        return;
-    }
-    uint64_t next_id = hub->next_message_id + 1u;
+    *out_user = user_idx;
+    *out_ch = ch_idx;
+    return hub_user_may_post(hub, user_idx, ch_idx, row->parent_id != 0);
+}
+
+static Packet hub_scheduled_message(const Hub *hub, const SdbScheduledMeta *row, uint64_t message_id,
+                                    int64_t now_wall) {
     Packet msg = {0};
     msg.type = PACKET_E2EE_MESSAGE;
-    msg.data.e2ee_message.message_id = next_id;
+    msg.data.e2ee_message.message_id = message_id;
     msg.data.e2ee_message.channel_id = row->channel_id;
     msg.data.e2ee_message.author_id = row->user_id;
     msg.data.e2ee_message.sent_at_ms = now_wall;
@@ -475,22 +503,17 @@ static void hub_scheduled_deliver_one(Hub *hub, const SdbScheduledMeta *row, int
         msg.data.e2ee_message.blob_size = row->blob_size;
     }
     msg.data.e2ee_message.ciphertext = bytes_make(hub->scratch_ct_buf, row->ciphertext_len);
+    return msg;
+}
 
-    size_t encoded_len = 0;
-    if (proto_packet_encode(&msg, hub->fanout_buf, PROTO_MAX_PACKET_BYTES, &encoded_len) != ERR_OK) {
-        return;
-    }
-    uint64_t rec_bytes = (uint64_t)seglog_record_size(encoded_len);
-    if (!hub_quota_allows(hub, user_idx, rec_bytes)) {
-        return;
-    }
-    ByteSlice payload = bytes_make(hub->fanout_buf, encoded_len);
-    if (seglog_append(hub->seglog, row->channel_id, next_id, row->user_id, now_wall,
+static bool hub_scheduled_record(Hub *hub, const SdbScheduledMeta *row, uint64_t message_id, int64_t now_wall,
+                                 ByteSlice payload) {
+    if (seglog_append(hub->seglog, row->channel_id, message_id, row->user_id, now_wall,
                       (uint8_t)PACKET_E2EE_MESSAGE, (uint8_t)PROTO_FLAG_E2EE, payload) != ERR_OK) {
-        return;
+        return false;
     }
     SdbMessageMeta meta = {
-        .message_id = next_id,
+        .message_id = message_id,
         .channel_id = row->channel_id,
         .author_id = row->user_id,
         .msg_kind = (uint8_t)PROTO_MSG_POST,
@@ -498,17 +521,37 @@ static void hub_scheduled_deliver_one(Hub *hub, const SdbScheduledMeta *row, int
         .broadcast_to_channel = row->broadcast_to_channel,
     };
     if (sdb_record_message_meta(hub->db, &meta) != ERR_OK) {
+        return false;
+    }
+    if (row->parent_id != 0 && sdb_bump_thread_reply(hub->db, row->parent_id, now_wall) != ERR_OK) {
+        LOG_WARN("scheduled delivery: could not bump thread %llu", (unsigned long long)row->parent_id);
+    }
+    if (row->has_blob && sdb_record_channel_blob(hub->db, row->channel_id, row->blob_sha256) != ERR_OK) {
+        LOG_WARN("scheduled delivery: could not record attachment for message %llu",
+                 (unsigned long long)message_id);
+    }
+    return true;
+}
+
+static void hub_scheduled_deliver_one(Hub *hub, const SdbScheduledMeta *row, int64_t now_wall) {
+    int32_t user_idx = -1;
+    int32_t ch_idx = -1;
+    if (!hub_scheduled_may_deliver(hub, row, &user_idx, &ch_idx)) {
         return;
     }
-    if (row->parent_id != 0) {
-        sdb_bump_thread_reply(hub->db, row->parent_id, now_wall);
+    uint64_t next_id = hub->next_message_id + 1u;
+    Packet msg = hub_scheduled_message(hub, row, next_id, now_wall);
+    size_t encoded_len = 0;
+    if (proto_packet_encode(&msg, hub->fanout_buf, PROTO_MAX_PACKET_BYTES, &encoded_len) != ERR_OK) {
+        return;
     }
-    if (row->has_blob) {
-        sdb_record_channel_blob(hub->db, row->channel_id, row->blob_sha256);
+    uint64_t rec_bytes = (uint64_t)seglog_record_size(encoded_len);
+    ByteSlice payload = bytes_make(hub->fanout_buf, encoded_len);
+    if (!hub_quota_allows(hub, user_idx, rec_bytes) || !hub_scheduled_record(hub, row, next_id, now_wall, payload)) {
+        return;
     }
     hub->next_message_id = next_id;
     hub->users[user_idx].stored_bytes += rec_bytes;
-
     ProtoFrameHeader hdr = {
         .opcode = (uint8_t)PACKET_E2EE_MESSAGE,
         .flags = (uint8_t)PROTO_FLAG_E2EE,
@@ -516,9 +559,8 @@ static void hub_scheduled_deliver_one(Hub *hub, const SdbScheduledMeta *row, int
         .message_id = next_id,
     };
     hub_fan_out_raw(hub, ch_idx, &hdr, payload);
-
-    Packet item = hub_scheduled_packet(row->id, row->channel_id, row->deliver_at_ms,
-                                       row->created_at_ms, PROTO_SCHED_DELIVERED);
+    Packet item = hub_scheduled_packet(row->id, row->channel_id, row->deliver_at_ms, row->created_at_ms,
+                                       PROTO_SCHED_DELIVERED);
     hub_send_to_user(hub, user_idx, &item);
 }
 

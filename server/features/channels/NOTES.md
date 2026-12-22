@@ -17,10 +17,10 @@ Channels, membership, DMs and sender keys.
 
 ## `db_channels.c`
 - **File overview:** Channels, DMs, group DMs, membership and sender keys. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_CHANNELS`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
-- `[SDB_STMT_DELETE_MEMBER] = "DELETE FROM channel_members WHERE channel_id = ?1 AND user_id = ?...` — --- Part 10 ---
-- `[SDB_STMT_PUT_SENDER_KEY] =` — A re-sent epoch replaces the old row (and gets a new id, so it is delivered again on the next bootstrap).
-- `[SDB_STMT_PRUNE_SENDER_KEYS] =` — Keeps only the newest ?4 epochs per (channel, sender, recipient).
-- `[SDB_STMT_INSERT_GROUP_DM] =` — --- Part 16 (protocol v15) ---
+- `{SDB_STMT_DELETE_MEMBER,` — --- Part 10 ---
+- `{SDB_STMT_PUT_SENDER_KEY,` — A re-sent epoch replaces the old row (and gets a new id, so it is delivered again on the next bootstrap).
+- `{SDB_STMT_PRUNE_SENDER_KEYS,` — Keeps only the newest ?4 epochs per (channel, sender, recipient).
+- `{SDB_STMT_INSERT_GROUP_DM,` — --- Part 16 (protocol v15) ---
 - `sdb_read_channel_v15(stmt, &channel);` — Columns 5..12.
 - `ErrCode sdb_insert_dm_channel(ServerDb *db, uint64_t lo, uint64_t hi, uint64_t creator_id, in...` — One transaction: a DM never exists without both of its members.
 - `static bool sdb_read_sender_key(sqlite3_stmt *stmt, SdbSenderKey *out) {` — Copies one SELECT row; false when a column is out of range (corrupt file).
@@ -53,6 +53,7 @@ Channels, membership, DMs and sender keys.
 - `if (target < 0 || !hub_user_can_see(hub, conn->user_index, target)) {` — Part 16: a guest may only DM people it can see (and nobody can tell a hidden user from a missing one).
 - `hub_send_error(conn, PROTO_ERR_INFO_BARRIER, 0);` — Part 21.
 - `return err;` — Storage failure: drop the connection, keep serving others.
+- `ErrCode hub_handle_open_dm(Hub *hub, HubConn *conn, const Packet *p) {` — Direct messages: any user may open one with any other user (or with themselves, for notes). The first OPEN_DM creates it and introduces it to both users; later ones only re-announce it to the asker, which is what lets their client switch to it.
 
 ## `hub_channels.c`
 - **File overview:** Part 16 (protocol v15): public/private channels, the channel browser, topics and descriptions, rename / archive / delete, and group DMs.

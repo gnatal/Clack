@@ -4,7 +4,7 @@ Pins, scheduled messages, bookmarks and sidebar sync.
 
 ## `db_productivity.c`
 - **File overview:** Pins, read cursors, scheduled messages and bookmarks. Owns its SQL as a `SdbStmtSql` list (`SDB_TABLE_PRODUCTIVITY`) that server_db.c prepares at open. Every query is a prepared statement with bound parameters; rows read back are validated like any stored input before they reach the wire.
-- `[SDB_STMT_COUNT_USER_SCHEDULED] = "SELECT COUNT(*) FROM scheduled_messages WHERE user_id = ?1;",` — --- Part 14B (protocol v13): scheduled messages & user bookmarks ---
+- `{SDB_STMT_COUNT_USER_SCHEDULED,` — --- Part 14B (protocol v13): scheduled messages & user bookmarks ---
 - `ErrCode sdb_count_user_scheduled(ServerDb *db, uint64_t user_id, uint32_t *out_count) {` — Part 14B: scheduled E2EE messages & encrypted personal bookmarks
 
 ## `db_productivity.h`
@@ -31,7 +31,7 @@ Pins, scheduled messages, bookmarks and sidebar sync.
 - `hub_boot_sidebar(hub, conn);` — Part 16: small, so it rides in the same step.
 - `static Packet hub_scheduled_packet(uint64_t scheduled_id, uint64_t channel_id, int64_t delive...` — Part 14B: Scheduled E2EE messages & encrypted personal bookmark sync
 - `if (user_idx < 0 || ch_idx < 0 || !hub_is_member(hub, user_idx, ch_idx)) {` — Security invariant: re-verify membership at delivery time. If the sender left or was kicked before deliver_at_ms, silently drop the message.
-- `if (!hub_user_may_post(hub, user_idx, ch_idx, row->parent_id != 0)) {` — Part 21: the channel may have become announcement-only (or the author banned) since the message was scheduled.
+- `return hub_user_may_post(hub, user_idx, ch_idx, row->parent_id != 0);` — Part 21: the channel may have become announcement-only (or the author banned) since the message was scheduled.
 
 ## `productivity_api.h`
 - `ErrCode hub_handle_pin_set(Hub *hub, HubConn *conn, const Packet *packet);` — --- Pins, typing, read cursors, scheduled messages & bookmarks (hub_productivity.c, Part 14) ---

@@ -69,6 +69,8 @@ void seg_unmap(SegFile *seg);
 ErrCode seg_remap(SegFile *seg, size_t new_size);
 ErrCode seg_ensure_mapped(const SegmentLog *log, SegFile *seg, uint64_t needed_bytes);
 ErrCode seg_index_push(SegFile *seg, uint64_t message_id, uint64_t file_offset);
+ErrCode seg_account_record(SegmentLog *log, SegChannel *ch, SegFile *seg, uint64_t message_id, uint64_t offset,
+                           uint64_t rec_size);
 void seg_file_destroy(SegFile *seg, bool trim_tail);
 size_t seg_find_channel_pos(const SegmentLog *log, uint64_t channel_id, bool *out_found);
 ErrCode seg_get_or_create_channel(SegmentLog *log, uint64_t channel_id,

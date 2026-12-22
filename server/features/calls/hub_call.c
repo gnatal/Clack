@@ -159,38 +159,38 @@ static ProtoError hub_call_find_targets(const Hub *hub, int32_t ch, int32_t call
     return (ProtoError)0;
 }
 
-ErrCode hub_handle_call_start(Hub *hub, HubConn *conn, const Packet *p) {
-    uint64_t channel_id = p->data.call_start.channel_id;
+static bool hub_call_start_allowed(Hub *hub, HubConn *conn, uint64_t channel_id, int32_t *out_ch,
+                                   int32_t *out_callee) {
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
     if (ch < 0 || !hub_is_member(hub, conn->user_index, ch)) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
-        return ERR_OK;
+        return false;
     }
     if (hub_refuse_if_archived(hub, conn, ch) || !hub_take_token(hub, conn, channel_id)) {
-        return ERR_OK;
+        return false;
     }
     if (hub_user_in_call(hub, conn->user_index)) {
         hub_send_error(conn, PROTO_ERR_CALL_BUSY, channel_id);
-        return ERR_OK;
+        return false;
     }
-    int32_t dm_callee = -1;
-    ProtoError target_err = hub_call_find_targets(hub, ch, conn->user_index, &dm_callee);
+    ProtoError target_err = hub_call_find_targets(hub, ch, conn->user_index, out_callee);
     if (target_err != (ProtoError)0) {
         hub_send_error(conn, target_err, channel_id);
-        return ERR_OK;
+        return false;
     }
-    HubCall *call = hub_call_alloc(hub);
-    if (call == NULL) {
-        hub_send_error(conn, PROTO_ERR_LIMIT_REACHED, channel_id);
-        return ERR_OK;
-    }
+    *out_ch = ch;
+    return true;
+}
+
+static void hub_call_fill_caller(Hub *hub, HubCall *call, const HubConn *conn, const Packet *p, int32_t ch,
+                                 int32_t callee) {
     call->is_active = true;
     call->call_id = ++hub->call.next_call_id;
-    call->channel_id = channel_id;
+    call->channel_id = p->data.call_start.channel_id;
     call->channel_index = ch;
     call->caller_user_index = conn->user_index;
     call->caller_conn_serial = conn->serial;
-    call->callee_user_index = dm_callee;
+    call->callee_user_index = callee;
     call->want_video = p->data.call_start.want_video;
     call->caller_relay_only = p->data.call_start.relay_only;
     memcpy(call->caller_pubkey, p->data.call_start.media_pubkey, PROTO_KEY_BYTES);
@@ -202,35 +202,129 @@ ErrCode hub_handle_call_start(Hub *hub, HubConn *conn, const Packet *p) {
     crypto_random_bytes(call->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
     crypto_random_bytes(call->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
     call->ring_deadline_ms = link_now_ms() + HUB_CALL_RING_TIMEOUT_MS;
+}
 
-    Packet to_caller = {0};
-    to_caller.type = PACKET_CALL_RING;
-    to_caller.data.call_ring.call_id = call->call_id;
-    to_caller.data.call_ring.channel_id = channel_id;
-    to_caller.data.call_ring.caller_id = hub->users[conn->user_index].id;
-    to_caller.data.call_ring.want_video = call->want_video;
-    to_caller.data.call_ring.relay_only = call->caller_relay_only;
-    memcpy(to_caller.data.call_ring.media_pubkey, call->caller_pubkey, PROTO_KEY_BYTES);
-    to_caller.data.call_ring.relay_udp_port = hub->call.udp_port;
-    memcpy(to_caller.data.call_ring.relay_token, call->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
+static Packet hub_call_ring_packet(const Hub *hub, const HubCall *call) {
+    Packet ring = {0};
+    ring.type = PACKET_CALL_RING;
+    ring.data.call_ring.call_id = call->call_id;
+    ring.data.call_ring.channel_id = call->channel_id;
+    ring.data.call_ring.caller_id = hub->users[call->caller_user_index].id;
+    ring.data.call_ring.want_video = call->want_video;
+    ring.data.call_ring.relay_only = call->caller_relay_only;
+    memcpy(ring.data.call_ring.media_pubkey, call->caller_pubkey, PROTO_KEY_BYTES);
+    ring.data.call_ring.relay_udp_port = hub->call.udp_port;
+    memcpy(ring.data.call_ring.relay_token, call->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
+    return ring;
+}
+
+static void hub_call_send_rings(Hub *hub, HubConn *conn, const HubCall *call) {
+    Packet to_caller = hub_call_ring_packet(hub, call);
     hub_send(conn, &to_caller);
-
     Packet ring = to_caller;
     ring.data.call_ring.peer_ip_be = call->caller_relay_only ? 0u : call->caller_ip_be;
     ring.data.call_ring.peer_udp_port = call->caller_relay_only ? 0u : call->caller_udp_port;
     memcpy(ring.data.call_ring.relay_token, call->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
-    if (dm_callee >= 0) {
-        hub_call_send_to_user(hub, dm_callee, &ring);
-    } else {
-        for (uint32_t i = 0; i < hub->conn_count; i++) {
-            HubConn *c = hub->conns[i];
-            if (hub_call_conn_is_chat(c) && c->user_index != conn->user_index &&
-                hub_is_member(hub, c->user_index, ch) && !hub_user_in_call(hub, c->user_index)) {
-                hub_send(c, &ring);
-            }
+    if (call->callee_user_index >= 0) {
+        hub_call_send_to_user(hub, call->callee_user_index, &ring);
+        return;
+    }
+    for (uint32_t i = 0; i < hub->conn_count; i++) {
+        HubConn *c = hub->conns[i];
+        if (hub_call_conn_is_chat(c) && c->user_index != conn->user_index &&
+            hub_is_member(hub, c->user_index, call->channel_index) && !hub_user_in_call(hub, c->user_index)) {
+            hub_send(c, &ring);
         }
     }
+}
+
+ErrCode hub_handle_call_start(Hub *hub, HubConn *conn, const Packet *p) {
+    uint64_t channel_id = p->data.call_start.channel_id;
+    int32_t ch = -1;
+    int32_t callee = -1;
+    if (!hub_call_start_allowed(hub, conn, channel_id, &ch, &callee)) {
+        return ERR_OK;
+    }
+    HubCall *call = hub_call_alloc(hub);
+    if (call == NULL) {
+        hub_send_error(conn, PROTO_ERR_LIMIT_REACHED, channel_id);
+        return ERR_OK;
+    }
+    hub_call_fill_caller(hub, call, conn, p, ch, callee);
+    hub_call_send_rings(hub, conn, call);
     return ERR_OK;
+}
+
+static bool hub_call_accept_allowed(Hub *hub, HubConn *conn, const HubCall *call) {
+    bool is_allowed = conn->user_index != call->caller_user_index &&
+                      hub_is_member(hub, conn->user_index, call->channel_index) &&
+                      (call->callee_user_index < 0 || call->callee_user_index == conn->user_index);
+    if (!is_allowed) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, call->channel_id);
+        return false;
+    }
+    for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
+        const HubCall *other = &hub->call.calls[i];
+        if (other->is_active && other != call &&
+            (other->caller_user_index == conn->user_index || other->callee_user_index == conn->user_index)) {
+            hub_send_error(conn, PROTO_ERR_CALL_BUSY, call->channel_id);
+            return false;
+        }
+    }
+    return true;
+}
+
+static void hub_call_dismiss_others(Hub *hub, const HubConn *conn, const HubCall *call) {
+    Packet dismiss = {0};
+    dismiss.type = PACKET_CALL_ENDED;
+    dismiss.data.call_ended.call_id = call->call_id;
+    dismiss.data.call_ended.by_user_id = hub->users[conn->user_index].id;
+    dismiss.data.call_ended.reason = PROTO_CALL_END_NORMAL;
+    for (uint32_t i = 0; i < hub->conn_count; i++) {
+        HubConn *c = hub->conns[i];
+        if (hub_call_conn_is_chat(c) && c->user_index != call->caller_user_index && c->serial != conn->serial &&
+            hub_is_member(hub, c->user_index, call->channel_index)) {
+            hub_send(c, &dismiss);
+        }
+    }
+}
+
+static Packet hub_call_answered_packet(const Hub *hub, const HubCall *call, bool is_relay) {
+    Packet ans = {0};
+    ans.type = PACKET_CALL_ANSWERED;
+    ans.data.call_answered.call_id = call->call_id;
+    ans.data.call_answered.callee_id = hub->users[call->callee_user_index].id;
+    ans.data.call_answered.relay_only = is_relay;
+    ans.data.call_answered.relay_udp_port = hub->call.udp_port;
+    return ans;
+}
+
+static void hub_call_answer_caller(Hub *hub, const HubCall *call, const HubConn *conn, const Packet *p,
+                                   bool is_relay) {
+    HubConn *caller = hub_find_conn_by_serial(hub, call->caller_conn_serial);
+    if (!hub_call_conn_is_chat(caller)) {
+        return;
+    }
+    Packet ans = hub_call_answered_packet(hub, call, is_relay);
+    ans.data.call_answered.want_video = p->data.call_accept.want_video;
+    memcpy(ans.data.call_answered.media_pubkey, p->data.call_accept.media_pubkey, PROTO_KEY_BYTES);
+    if (!is_relay) {
+        ans.data.call_answered.peer_ip_be = (p->data.call_accept.local_ip_be != 0) ? p->data.call_accept.local_ip_be
+                                                                                   : hub_conn_observed_ip_be(conn);
+        ans.data.call_answered.peer_udp_port = p->data.call_accept.udp_port;
+    }
+    memcpy(ans.data.call_answered.relay_token, call->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
+    hub_send(caller, &ans);
+}
+
+static void hub_call_confirm_callee(Hub *hub, const HubCall *call, HubConn *conn, bool is_relay) {
+    Packet confirm = hub_call_answered_packet(hub, call, is_relay);
+    confirm.data.call_answered.want_video = call->want_video;
+    memcpy(confirm.data.call_answered.media_pubkey, call->caller_pubkey, PROTO_KEY_BYTES);
+    confirm.data.call_answered.peer_ip_be = is_relay ? 0u : call->caller_ip_be;
+    confirm.data.call_answered.peer_udp_port = is_relay ? 0u : call->caller_udp_port;
+    memcpy(confirm.data.call_answered.relay_token, call->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
+    hub_send(conn, &confirm);
 }
 
 ErrCode hub_handle_call_accept(Hub *hub, HubConn *conn, const Packet *p) {
@@ -239,80 +333,19 @@ ErrCode hub_handle_call_accept(Hub *hub, HubConn *conn, const Packet *p) {
         hub_send_error(conn, PROTO_ERR_NO_SUCH_CALL, 0);
         return ERR_OK;
     }
-    bool is_allowed = conn->user_index != call->caller_user_index &&
-                      hub_is_member(hub, conn->user_index, call->channel_index) &&
-                      (call->callee_user_index < 0 || call->callee_user_index == conn->user_index);
-    if (!is_allowed) {
-        hub_send_error(conn, PROTO_ERR_FORBIDDEN, call->channel_id);
+    if (!hub_call_accept_allowed(hub, conn, call)) {
         return ERR_OK;
     }
-    for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
-        const HubCall *other = &hub->call.calls[i];
-        if (other->is_active && other != call &&
-            (other->caller_user_index == conn->user_index ||
-             other->callee_user_index == conn->user_index)) {
-            hub_send_error(conn, PROTO_ERR_CALL_BUSY, call->channel_id);
-            return ERR_OK;
-        }
-    }
-
     if (call->callee_user_index < 0) {
-        Packet dismiss = {0};
-        dismiss.type = PACKET_CALL_ENDED;
-        dismiss.data.call_ended.call_id = call->call_id;
-        dismiss.data.call_ended.by_user_id = hub->users[conn->user_index].id;
-        dismiss.data.call_ended.reason = PROTO_CALL_END_NORMAL;
-        for (uint32_t i = 0; i < hub->conn_count; i++) {
-            HubConn *c = hub->conns[i];
-            if (hub_call_conn_is_chat(c) && c->user_index != call->caller_user_index &&
-                c->serial != conn->serial && hub_is_member(hub, c->user_index, call->channel_index)) {
-                hub_send(c, &dismiss);
-            }
-        }
+        hub_call_dismiss_others(hub, conn, call);
     }
-
     call->is_answered = true;
     call->callee_user_index = conn->user_index;
     call->callee_conn_serial = conn->serial;
     call->callee_relay_only = p->data.call_accept.relay_only;
-    bool effective_relay = call->caller_relay_only || call->callee_relay_only;
-
-    uint32_t callee_ip = 0;
-    uint16_t callee_port = 0;
-    if (!effective_relay) {
-        callee_ip = (p->data.call_accept.local_ip_be != 0) ? p->data.call_accept.local_ip_be
-                                                           : hub_conn_observed_ip_be(conn);
-        callee_port = p->data.call_accept.udp_port;
-    }
-
-    HubConn *caller = hub_find_conn_by_serial(hub, call->caller_conn_serial);
-    if (hub_call_conn_is_chat(caller)) {
-        Packet ans = {0};
-        ans.type = PACKET_CALL_ANSWERED;
-        ans.data.call_answered.call_id = call->call_id;
-        ans.data.call_answered.callee_id = hub->users[conn->user_index].id;
-        ans.data.call_answered.want_video = p->data.call_accept.want_video;
-        ans.data.call_answered.relay_only = effective_relay;
-        memcpy(ans.data.call_answered.media_pubkey, p->data.call_accept.media_pubkey, PROTO_KEY_BYTES);
-        ans.data.call_answered.peer_ip_be = effective_relay ? 0u : callee_ip;
-        ans.data.call_answered.peer_udp_port = effective_relay ? 0u : callee_port;
-        ans.data.call_answered.relay_udp_port = hub->call.udp_port;
-        memcpy(ans.data.call_answered.relay_token, call->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
-        hub_send(caller, &ans);
-    }
-
-    Packet confirm = {0};
-    confirm.type = PACKET_CALL_ANSWERED;
-    confirm.data.call_answered.call_id = call->call_id;
-    confirm.data.call_answered.callee_id = hub->users[conn->user_index].id;
-    confirm.data.call_answered.want_video = call->want_video;
-    confirm.data.call_answered.relay_only = effective_relay;
-    memcpy(confirm.data.call_answered.media_pubkey, call->caller_pubkey, PROTO_KEY_BYTES);
-    confirm.data.call_answered.peer_ip_be = effective_relay ? 0u : call->caller_ip_be;
-    confirm.data.call_answered.peer_udp_port = effective_relay ? 0u : call->caller_udp_port;
-    confirm.data.call_answered.relay_udp_port = hub->call.udp_port;
-    memcpy(confirm.data.call_answered.relay_token, call->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
-    hub_send(conn, &confirm);
+    bool is_relay = call->caller_relay_only || call->callee_relay_only;
+    hub_call_answer_caller(hub, call, conn, p, is_relay);
+    hub_call_confirm_callee(hub, call, conn, is_relay);
     return ERR_OK;
 }
 

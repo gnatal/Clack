@@ -54,72 +54,69 @@ static void hub_udp_handle_stun(Hub *hub, const uint8_t *buf, const struct socka
     (void)ignored;
 }
 
-static bool hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len,
-                                        const struct sockaddr_in *from) {
+static int32_t hub_huddle_find_sender(const HubHuddle *h, const uint8_t *token) {
+    for (uint8_t p = 0; p < PROTO_HUDDLE_MAX_PARTICIPANTS; p++) {
+        if (h->participants[p].is_active &&
+            crypto_bytes_equal(token, h->participants[p].relay_token, PROTO_RELAY_TOKEN_BYTES)) {
+            return (int32_t)p;
+        }
+    }
+    return -1;
+}
+
+static bool hub_huddle_within_rate(Hub *hub, HubHuddleParticipant *sender, const uint8_t *buf, size_t len) {
+    int64_t now = link_now_ms();
+    if (sender->rate_window_start_ms == 0 || now - sender->rate_window_start_ms >= 1000) {
+        sender->rate_window_start_ms = now;
+        sender->rate_window_bytes = 0;
+    }
+    bool is_video = false;
+    if (len >= CALL_UDP_RELAY_HDR_BYTES + 2u && buf[CALL_UDP_RELAY_HDR_BYTES] == GROUP_MEDIA_MAGIC) {
+        uint8_t mflags = buf[CALL_UDP_RELAY_HDR_BYTES + 1u];
+        is_video = (mflags & (MEDIA_FLAG_VIDEO | MEDIA_FLAG_SCREEN)) != 0;
+    }
+    uint64_t cap = is_video ? HUB_HUDDLE_MAX_BYTES_PER_SEC : (HUB_HUDDLE_MAX_BYTES_PER_SEC + HUB_HUDDLE_AUDIO_HEADROOM);
+    if (sender->rate_window_bytes + (uint64_t)len > cap) {
+        sender->dropped_packets++;
+        hub->ops.metrics.udp_relay_drops_total++;
+        return false;
+    }
+    sender->rate_window_bytes += (uint64_t)len;
+    return true;
+}
+
+static void hub_huddle_forward(Hub *hub, const HubHuddle *h, int32_t sender_slot, uint8_t *buf, size_t len) {
+    for (uint8_t d = 0; d < PROTO_HUDDLE_MAX_PARTICIPANTS; d++) {
+        const HubHuddleParticipant *dst = &h->participants[d];
+        if ((int32_t)d == sender_slot || !dst->is_active || !dst->has_udp) {
+            continue;
+        }
+        memcpy(&buf[1], dst->relay_token, PROTO_RELAY_TOKEN_BYTES);
+        ssize_t sent = plat_sendto(hub->call.udp_fd, buf, len, (const struct sockaddr *)&dst->udp_addr,
+                                   (socklen_t)sizeof(dst->udp_addr));
+        if (sent > 0) {
+            hub->ops.metrics.udp_relay_packets_total++;
+        } else {
+            hub->ops.metrics.udp_relay_drops_total++;
+        }
+    }
+}
+
+static bool hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len, const struct sockaddr_in *from) {
     if (hub->call.huddles == NULL) {
         return false;
     }
-    const uint8_t *tok = &buf[1];
     for (uint32_t i = 0; i < HUB_MAX_HUDDLES; i++) {
         HubHuddle *h = &hub->call.huddles[i];
-        if (!h->is_active) {
-            continue;
-        }
-        int32_t sender_slot = -1;
-        for (uint8_t p = 0; p < PROTO_HUDDLE_MAX_PARTICIPANTS; p++) {
-            if (h->participants[p].is_active &&
-                crypto_bytes_equal(tok, h->participants[p].relay_token, PROTO_RELAY_TOKEN_BYTES)) {
-                sender_slot = (int32_t)p;
-                break;
-            }
-        }
+        int32_t sender_slot = h->is_active ? hub_huddle_find_sender(h, &buf[1]) : -1;
         if (sender_slot < 0) {
             continue;
         }
         HubHuddleParticipant *sender = &h->participants[sender_slot];
         sender->udp_addr = *from;
         sender->has_udp = true;
-        if (len <= CALL_UDP_RELAY_HDR_BYTES) {
-            return true;
-        }
-
-        int64_t now = link_now_ms();
-        if (sender->rate_window_start_ms == 0 || now - sender->rate_window_start_ms >= 1000) {
-            sender->rate_window_start_ms = now;
-            sender->rate_window_bytes = 0;
-        }
-        bool is_video = false;
-        if (len >= CALL_UDP_RELAY_HDR_BYTES + 2u &&
-            buf[CALL_UDP_RELAY_HDR_BYTES] == GROUP_MEDIA_MAGIC) {
-            uint8_t mflags = buf[CALL_UDP_RELAY_HDR_BYTES + 1u];
-            is_video = (mflags & (MEDIA_FLAG_VIDEO | MEDIA_FLAG_SCREEN)) != 0;
-        }
-        uint64_t cap = is_video ? HUB_HUDDLE_MAX_BYTES_PER_SEC
-                                : (HUB_HUDDLE_MAX_BYTES_PER_SEC + HUB_HUDDLE_AUDIO_HEADROOM);
-        if (sender->rate_window_bytes + (uint64_t)len > cap) {
-            sender->dropped_packets++;
-            hub->ops.metrics.udp_relay_drops_total++;
-            return true;
-        }
-        sender->rate_window_bytes += (uint64_t)len;
-
-        for (uint8_t d = 0; d < PROTO_HUDDLE_MAX_PARTICIPANTS; d++) {
-            if ((int32_t)d == sender_slot) {
-                continue;
-            }
-            const HubHuddleParticipant *dst = &h->participants[d];
-            if (!dst->is_active || !dst->has_udp) {
-                continue;
-            }
-            memcpy(&buf[1], dst->relay_token, PROTO_RELAY_TOKEN_BYTES);
-            ssize_t sent = plat_sendto(hub->call.udp_fd, buf, len,
-                                       (const struct sockaddr *)&dst->udp_addr,
-                                       (socklen_t)sizeof(dst->udp_addr));
-            if (sent > 0) {
-                hub->ops.metrics.udp_relay_packets_total++;
-            } else {
-                hub->ops.metrics.udp_relay_drops_total++;
-            }
+        if (len > CALL_UDP_RELAY_HDR_BYTES && hub_huddle_within_rate(hub, sender, buf, len)) {
+            hub_huddle_forward(hub, h, sender_slot, buf, len);
         }
         return true;
     }
