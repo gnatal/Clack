@@ -223,6 +223,7 @@ Extracted code comments for `src/core/`, anchored by file and nearby symbol.
 ## `log.c`
 - `static const char *log_basename(const char *path) {` — Strips POSIX and Windows directories so logs show "transport.c" rather than an absolute path.
 - `static void log_format_utc_iso8601(int64_t wall_ms, char out[32]) {` — Pure integer Gregorian conversion to RFC 3339 UTC so JSON logging stays thread-safe and C11-stdlib-only.
+- `if (y < 0 || y > 9999) {` — A year outside four digits means a broken clock. Clamping keeps the output 24 characters, so it always fits the 32-byte field, and the checked snprintf result is a second guard (it also lets GCC's -Wformat-truncation prove the call cannot truncate).
 - `size_t log_format_json(...)` — Formats one JSON object line with RFC 8259 string escaping for quotes, backslashes, and control characters; never overflows out_cap and always NUL-terminates.
 - `char message[512];` — Format outside the lock so slow formatting never blocks other threads.
 

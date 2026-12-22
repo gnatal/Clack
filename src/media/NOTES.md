@@ -266,6 +266,11 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `ErrCode emote_decode_source(ByteSlice data, uint32_t max_side, EmoteCells *out_cells, EmoteRe...` — Decodes an image the user picked (still or animated, any size up to EMOTE_MAX_SOURCE_SIDE and FfSource's pixel cap) into cells that fit within max_side x max_side, never upscaled. More than MEDIA_EMOTE_MAX_FRAMES frames are evenly thinned out, their delays merged, so the animation keeps its length. On failure `out_reject` says why.
 - `void emote_cells_halve(EmoteCells *cells);` — Halves the frame count (keeps every other frame, merging delays).
 
+## `ff_compat.h`
+- **File overview:** Types for the few FFmpeg prototypes that changed between FFmpeg 6 and 7, so the same code builds against both. Linux distributions still ship 6.x (Alpine 3.21, used by deploy/Dockerfile, has 6.1), while Homebrew and the bundled Windows libraries are 7.x.
+- `#if LIBSWRESAMPLE_VERSION_MAJOR >= 5` — FFmpeg 7 (swresample 5) made `swr_convert`'s plane arrays `uint8_t *const *` / `const uint8_t *const *`.
+- `#if LIBAVFORMAT_VERSION_MAJOR >= 61` — FFmpeg 7 (avformat 61) made the `avio_alloc_context` write callback take `const uint8_t *`. ff_lazy.c redefines both functions, so its wrappers must match whichever headers are installed exactly, or the build fails with conflicting types.
+
 ## `ff_lazy.c`
 - **File overview:** Part 22: FFmpeg on demand (see ff_lazy.h). Linked into the desktop client in place of the FFmpeg libraries (CMake property CLACK_FFMPEG_LAZY).
 - **File overview:** Each wrapper below has exactly FFmpeg's prototype: this file includes the FFmpeg headers, so the compiler rejects any wrapper whose signature drifts from the installed FFmpeg. The pointer each wrapper calls is declared with __typeof__ of the real function for the same reason.

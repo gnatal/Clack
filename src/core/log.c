@@ -80,7 +80,13 @@ static void log_format_utc_iso8601(int64_t wall_ms, char out[32]) {
     uint32_t hour = (uint32_t)(rem / 3600);
     uint32_t min = (uint32_t)((rem % 3600) / 60);
     uint32_t sec = (uint32_t)(rem % 60);
-    snprintf(out, 32u, "%04lld-%02u-%02uT%02u:%02u:%02u.%03uZ", (long long)y, m, d, hour, min, sec, ms);
+    if (y < 0 || y > 9999) {
+        y = (y < 0) ? 0 : 9999;
+    }
+    int n = snprintf(out, 32u, "%04lld-%02u-%02uT%02u:%02u:%02u.%03uZ", (long long)y, m, d, hour, min, sec, ms);
+    if (n < 0 || n >= 32) {
+        memcpy(out, "0000-00-00T00:00:00.000Z", sizeof("0000-00-00T00:00:00.000Z"));
+    }
 }
 
 static void log_append_raw(char *out, size_t limit, size_t *pos, const char *text, size_t len) {

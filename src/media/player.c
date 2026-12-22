@@ -12,6 +12,7 @@
 #include "core/bigbuf.h"
 #include "core/log.h"
 #include "media/decode.h"
+#include "media/ff_compat.h"
 #include "media/ff_source.h"
 
 #define PLAYER_SLOTS          4
@@ -255,7 +256,7 @@ static void player_push_audio(MediaPlayer *p, const AVFrame *frame) {
         return;
     }
     uint8_t *out[1] = {p->audio_buf};
-    int n = swr_convert(p->swr, out, max_out, (const uint8_t *const *)frame->extended_data, frame->nb_samples);
+    int n = swr_convert(p->swr, out, max_out, (FfSwrInPlanes)frame->extended_data, frame->nb_samples);
     if (n <= 0) {
         return;
     }

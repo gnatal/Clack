@@ -1,4 +1,5 @@
 #include "media/ff_lazy.h"
+#include "media/ff_compat.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -422,7 +423,7 @@ int swr_alloc_set_opts2(struct SwrContext **ps, const AVChannelLayout *out_ch_la
     return s_swr_alloc_set_opts2(ps, out_ch_layout, out_sample_fmt, out_sample_rate, in_ch_layout, in_sample_fmt, in_sample_rate, log_offset, log_ctx);
 }
 
-int swr_convert(struct SwrContext *s, uint8_t * const *out, int out_count, const uint8_t * const *in, int in_count) {
+int swr_convert(struct SwrContext *s, FfSwrOutPlanes out, int out_count, FfSwrInPlanes in, int in_count) {
     if (!ff_lazy_ensure()) {
         return AVERROR(ENOSYS);
     }
@@ -695,7 +696,7 @@ int avformat_write_header(AVFormatContext *s, AVDictionary **options) {
     return s_avformat_write_header(s, options);
 }
 
-AVIOContext *avio_alloc_context(unsigned char *buffer, int buffer_size, int write_flag, void *opaque, int (*read_packet)(void *opaque, uint8_t *buf, int buf_size), int (*write_packet)(void *opaque, const uint8_t *buf, int buf_size), int64_t (*seek)(void *opaque, int64_t offset, int whence)) {
+AVIOContext *avio_alloc_context(unsigned char *buffer, int buffer_size, int write_flag, void *opaque, int (*read_packet)(void *opaque, uint8_t *buf, int buf_size), int (*write_packet)(void *opaque, FfAvioWriteBuf buf, int buf_size), int64_t (*seek)(void *opaque, int64_t offset, int whence)) {
     if (!ff_lazy_ensure()) {
         return NULL;
     }

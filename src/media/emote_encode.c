@@ -7,6 +7,7 @@
 
 #include "core/bigbuf.h"
 #include "core/emoji_data.h"
+#include "media/ff_compat.h"
 #include "media/decode.h"
 #include "media/avatar.h"
 #include "media/emote_internal.h"
@@ -56,7 +57,7 @@ static ErrCode encode_buf_write(EncodeBuf *buf, const uint8_t *bytes, size_t len
     return ERR_OK;
 }
 
-static int encode_write(void *opaque, const uint8_t *bytes, int size) {
+static int encode_write(void *opaque, FfAvioWriteBuf bytes, int size) {
     if (size < 0) {
         return AVERROR(EINVAL);
     }
