@@ -68,7 +68,7 @@ Measured live on the same machine (Apple M3 Pro, macOS, Release `-O2`) — full 
 | **Client idle RAM** | ~800 MB across 6 processes (~514 MB CPU heap) | **87 MB · 1 process** (~26 MB CPU heap) |
 | **Idle CPU & wakeups** | ~3.2% CPU · ~67 wakeups/s (~134 threads) | **0.0% CPU · 0 wakeups/s** (8 threads) |
 | **Cold start to UI** | 2–5 seconds | **122–150 ms** (122–137 ms welcome screen, 131–150 ms signed in to a 50k-message workspace) |
-| **Install / binary size** | 503 MB app bundle (client only) | **651 KB client + 258 KB server** (`11.45 MiB` RSS) |
+| **Install / binary size** | 503 MB app bundle (client only) | **1.6 MB client + 650 KB server** (`11.45 MiB` RSS) |
 | **1,000 encrypted msgs** | Throttled at ~1 msg/s/channel | **48.43 ms total · 98 µs p99** (60,419 msgs/s burst) |
 | **250 clients × 20 ch** | Multi-tier SaaS fleet | **4.33 ms p99 fan-out** on one 650 KB C binary |
 | **Privacy & search** | Plaintext on vendor cloud | **Zero-knowledge E2EE** + **~1 ms** encrypted local FTS5 |
