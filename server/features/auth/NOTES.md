@@ -178,7 +178,7 @@ Sign-in, password and TOTP security, invites and guest visibility.
 - `static bool hub_totp_is_enabled(Hub *hub, uint64_t user_id) {` — Account flags (WELCOME)
 - `flags |= (uint8_t)PROTO_ACCOUNT_GUEST;` — Part 16: the client hides what guests cannot do.
 - `static ErrCode hub_submit_account_job(Hub *hub, HubConn *conn, HubJob *job, StrSlice password) {` — Worker jobs
-- `static ErrCode hub_submit_account_job(Hub *hub, HubConn *conn, HubJob *job, StrSlice password) {` — Queues a password check for the signed-in user. The connection keeps working meanwhile; only one such job at a time.
+- `static ErrCode hub_submit_account_job(Hub *hub, HubConn *conn, HubJob *job, StrSlice password) {` — Queues a password check for the signed-in user. The connection keeps working meanwhile; only one such job at a time. Each job also spends a token from the user's chat bucket, which all their connections share: otherwise a user with several connections could keep several 64 MiB Argon2 jobs queued and delay everyone else's sign-in.
 - `err = hub_worker_submit(hub->worker, job);` — Wipes `job` on success.
 - `static Packet hub_totp_state_packet(ProtoTotpState state) {` — TOTP codes
 - `static bool hub_totp_is_locked(const SdbTotp *totp, int64_t now) {` — Whether the account is inside a window that has used up its wrong codes.

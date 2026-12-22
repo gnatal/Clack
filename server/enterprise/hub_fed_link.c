@@ -9,6 +9,7 @@
 #include "features/productivity/productivity_api.h"
 #include "enterprise/fed_api.h"
 #include "enterprise/fed_internal.h"
+#include "hub/hub_routes.h"
 #include "platform/plat_net.h"
 #include "net/fed.h"
 #include "net/tls.h"
@@ -75,6 +76,9 @@ static uint64_t hub_fed_crypto_id(const uint8_t a[32], const uint8_t b[32], StrS
 static ErrCode hub_fed_prepare_one_channel(Hub *hub, uint32_t peer_index, StrSlice name, bool is_primary) {
     const HubFedPeer *peer = &hub->config.fed_peers[peer_index];
     HubFedLink *link = &hub->fed.links[peer_index];
+    if (!proto_channel_name_is_valid(name)) {
+        return ERR_INVALID_ARG;
+    }
     if (link->channel_count >= HUB_MAX_FED_CHANNELS) {
         return ERR_LIMIT_REACHED;
     }
@@ -376,6 +380,7 @@ static void hub_fed_open_link(Hub *hub, uint32_t peer_index, int fd) {
     conn->is_fed = true;
     conn->fed_peer = peer_index;
     hub_productivity_init_conn(conn, now);
+    hub_route_init_conn(conn, now);
     conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;
     if (link_create(fd, CRYPTO_ROLE_CLIENT, PROTO_DIR_TO_CLIENT, &hub->identity, HUB_TX_BUFFER_BYTES, now,
                     &conn->link) != ERR_OK) {

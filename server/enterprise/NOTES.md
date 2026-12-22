@@ -184,6 +184,7 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;` — Until their HELLO.
 - `plat_socket_close(fd);` — Retried at next_dial_ms.
 
+- `static ErrCode hub_fed_prepare_one_channel(Hub *hub, uint32_t peer_index, StrSlice name, bool is_primary) {` — The name is checked again here, though config_settings.c already validated it: `hub_fed_crypto_id` copies it into a fixed buffer sized for PROTO_MAX_NAME_BYTES, so the bound lives next to the copy.
 ## `hub_fed_outbound.c`
 - **File overview:** Local events forwarded to federation peers: membership, posts, thread replies, edits, deletes, reactions, attachments, doc ops, key rotations and sender keys in shared channels. Only ciphertext and ids leave the hub; local ids are mapped to the peer's through the relay map.
 - `void hub_fed_on_member(Hub *hub, int32_t channel_index, int32_t user_index, bool is_member) {` — Hooks from the handlers

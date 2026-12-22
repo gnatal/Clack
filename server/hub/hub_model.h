@@ -119,6 +119,7 @@ typedef struct {
     uint64_t boot_after_id;
     int64_t last_typing_ms;
     TokenBucket read_cursor_bucket;
+    TokenBucket signal_bucket;
     bool is_fed;
     uint32_t fed_peer;
     bool is_listing_directory;

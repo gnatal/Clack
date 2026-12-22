@@ -61,6 +61,9 @@ static ErrCode hub_submit_account_job(Hub *hub, HubConn *conn, HubJob *job, StrS
         hub_send_error(conn, PROTO_ERR_RATE_LIMITED, 0);
         return ERR_OK;
     }
+    if (!hub_take_token(hub, conn, 0)) {
+        return ERR_OK;
+    }
     bool has_hash = false;
     ErrCode err = sdb_password_hash(hub->db, user->id, job->hash, &has_hash);
     if (err != ERR_OK || !has_hash) {

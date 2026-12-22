@@ -20,6 +20,8 @@
 #define HUB_SENDER_KEY_BURST       512u
 #define HUB_SENDER_KEY_PER_SECOND  64u
 #define HUB_SENDER_KEY_KEEP_EPOCHS 32u
+#define HUB_SIGNAL_BURST           48u
+#define HUB_SIGNAL_PER_SECOND      10u
 #define HUB_ADMIN_MAX_CONNS        8u
 #define HUB_ADMIN_RESPONSE_BYTES   16384u
 #define HUB_MAX_USER_GROUPS        256u

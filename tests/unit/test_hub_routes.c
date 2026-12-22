@@ -1,5 +1,6 @@
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "hub/hub_routes.h"
 #include "test_util.h"
@@ -199,6 +200,31 @@ static void test_guard_matrix(void) {
     }
 }
 
+static bool is_signal_route(PacketType type) {
+    return type == PACKET_CALL_MEDIA_STATE || type == PACKET_HUDDLE_STATE || type == PACKET_HUDDLE_KEY;
+}
+
+static void test_signal_routes_are_limited(void) {
+    for (uint32_t t = 0; t < HUB_ROUTE_SLOTS; t++) {
+        const HubRoute *route = hub_route_find((PacketType)t);
+        HubRouteLimit want = is_signal_route((PacketType)t) ? HUB_ROUTE_LIMIT_SIGNAL : HUB_ROUTE_LIMIT_NONE;
+        CHECK(route->limit == want);
+    }
+}
+
+static void test_signal_bucket(void) {
+    HubConn conn = {0};
+    hub_route_init_conn(&conn, 1000);
+    for (uint32_t i = 0; i < HUB_SIGNAL_BURST; i++) {
+        CHECK(hub_route_within_limit(&conn, HUB_ROUTE_LIMIT_SIGNAL, 1000));
+    }
+    CHECK(!hub_route_within_limit(&conn, HUB_ROUTE_LIMIT_SIGNAL, 1000));
+    CHECK(hub_route_within_limit(&conn, HUB_ROUTE_LIMIT_NONE, 1000));
+    int64_t one_token_ms = 1000 / (int64_t)HUB_SIGNAL_PER_SECOND;
+    CHECK(hub_route_within_limit(&conn, HUB_ROUTE_LIMIT_SIGNAL, 1000 + one_token_ms));
+    CHECK(!hub_route_within_limit(&conn, HUB_ROUTE_LIMIT_SIGNAL, 1000 + one_token_ms));
+}
+
 int main(void) {
     RUN_TEST(test_every_known_type_is_routed_or_outbound);
     RUN_TEST(test_client_requests_have_handlers);
@@ -206,5 +232,7 @@ int main(void) {
     RUN_TEST(test_special_routes);
     RUN_TEST(test_conn_phase_precedence);
     RUN_TEST(test_guard_matrix);
+    RUN_TEST(test_signal_routes_are_limited);
+    RUN_TEST(test_signal_bucket);
     return test_finish("hub_routes");
 }

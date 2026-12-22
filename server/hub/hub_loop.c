@@ -16,6 +16,7 @@
 #include "ops/ops_api.h"
 #include "enterprise/fed_api.h"
 #include "platform/plat_net.h"
+#include "hub/hub_routes.h"
 #include "platform/plat_pollset.h"
 
 #define HUB_POLL_MAX_WAIT_MS 1000
@@ -77,6 +78,7 @@ static void hub_accept_one(Hub *hub, int fd) {
     conn->totp_user_index = -1;
     conn->download_fd = -1;
     hub_productivity_init_conn(conn, now);
+    hub_route_init_conn(conn, now);
     conn->auth_deadline_ms = now + LINK_HANDSHAKE_TIMEOUT_MS;
     ErrCode err = link_create(fd, CRYPTO_ROLE_SERVER, PROTO_DIR_TO_SERVER, &hub->identity,
                               HUB_TX_BUFFER_BYTES, now, &conn->link);

@@ -53,7 +53,7 @@ static const HubRoute HUB_ROUTES[HUB_ROUTE_SLOTS] = {
     [PACKET_CALL_START]            = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_call_start},
     [PACKET_CALL_ACCEPT]           = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_call_accept},
     [PACKET_CALL_HANGUP]           = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_call_hangup},
-    [PACKET_CALL_MEDIA_STATE]      = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_call_media_state},
+    [PACKET_CALL_MEDIA_STATE]      = {.access = HUB_ROUTE_CHAT, .limit = HUB_ROUTE_LIMIT_SIGNAL, .handle = hub_handle_call_media_state},
     [PACKET_PUBLISH_IDENTITY]      = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_publish_identity},
     [PACKET_SEND_E2EE]             = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_send_e2ee},
     [PACKET_LEAVE_CHANNEL]         = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_leave_channel},
@@ -89,8 +89,8 @@ static const HubRoute HUB_ROUTES[HUB_ROUTE_SLOTS] = {
     [PACKET_HUDDLE_START]          = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_huddle_start},
     [PACKET_HUDDLE_JOIN]           = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_huddle_join},
     [PACKET_HUDDLE_LEAVE]          = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_huddle_leave},
-    [PACKET_HUDDLE_STATE]          = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_huddle_state},
-    [PACKET_HUDDLE_KEY]            = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_huddle_key},
+    [PACKET_HUDDLE_STATE]          = {.access = HUB_ROUTE_CHAT, .limit = HUB_ROUTE_LIMIT_SIGNAL, .handle = hub_handle_huddle_state},
+    [PACKET_HUDDLE_KEY]            = {.access = HUB_ROUTE_CHAT, .limit = HUB_ROUTE_LIMIT_SIGNAL, .handle = hub_handle_huddle_key},
     [PACKET_ADMIN]                 = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_admin},
     [PACKET_REPORT_MESSAGE]        = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_report_message},
     [PACKET_FED]                   = {.access = HUB_ROUTE_FED, .handle = hub_fed_on_packet},
@@ -195,6 +195,25 @@ bool hub_route_admits(HubRouteAccess access, HubConnPhase phase) {
     return false;
 }
 
+static const RateLimit HUB_SIGNAL_RATE = {
+    .burst = HUB_SIGNAL_BURST,
+    .per_second = HUB_SIGNAL_PER_SECOND,
+};
+
+void hub_route_init_conn(HubConn *conn, int64_t now_ms) {
+    rate_bucket_init(&conn->signal_bucket, &HUB_SIGNAL_RATE, now_ms);
+}
+
+bool hub_route_within_limit(HubConn *conn, HubRouteLimit limit, int64_t now_ms) {
+    switch (limit) {
+    case HUB_ROUTE_LIMIT_NONE:
+        return true;
+    case HUB_ROUTE_LIMIT_SIGNAL:
+        return rate_bucket_take(&conn->signal_bucket, &HUB_SIGNAL_RATE, now_ms);
+    }
+    return false;
+}
+
 ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     if (conn->should_close) {
         return ERR_OK;
@@ -202,6 +221,9 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
     const HubRoute *route = hub_route_find(packet->type);
     if (!hub_route_admits(route->access, hub_conn_phase(conn))) {
         return ERR_MALFORMED_PACKET;
+    }
+    if (!hub_route_within_limit(conn, route->limit, link_now_ms())) {
+        return ERR_OK;
     }
     return route->handle(hub, conn, packet);
 }

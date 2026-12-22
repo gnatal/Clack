@@ -20,8 +20,14 @@ typedef enum {
     HUB_ROUTE_FED,
 } HubRouteAccess;
 
+typedef enum {
+    HUB_ROUTE_LIMIT_NONE = 0,
+    HUB_ROUTE_LIMIT_SIGNAL,
+} HubRouteLimit;
+
 typedef struct {
     HubRouteAccess access;
+    HubRouteLimit limit;
     HubPacketHandler handle;
 } HubRoute;
 
@@ -37,5 +43,7 @@ typedef enum {
 const HubRoute *hub_route_find(PacketType type);
 HubConnPhase hub_conn_phase(const HubConn *conn);
 bool hub_route_admits(HubRouteAccess access, HubConnPhase phase);
+void hub_route_init_conn(HubConn *conn, int64_t now_ms);
+bool hub_route_within_limit(HubConn *conn, HubRouteLimit limit, int64_t now_ms);
 
 #endif
