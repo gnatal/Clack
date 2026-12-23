@@ -13,6 +13,7 @@
 #include "media/cache.h"
 #include "media/decode.h"
 #include "media/sniff.h"
+#include "test_tmpdir.h"
 #include "test_util.h"
 
 #ifndef CLACK_FIXTURE_DIR
@@ -518,17 +519,14 @@ static void test_read_file_refuses_directories(char *dir) {
 }
 
 static void run_cache_tests(void) {
-    const char *tmp = getenv("TMPDIR");
-    char dir[512];
-    int n = snprintf(dir, sizeof(dir), "%s/clack-media-test-XXXXXX", (tmp != NULL && tmp[0] != '\0') ? tmp : "/tmp");
-    CHECK(n > 0 && (size_t)n < sizeof(dir));
-    if (mkdtemp(dir) == NULL) {
+    char dir[TEST_TMP_PATH_BYTES];
+    if (!test_tmp_make_dir("media", dir)) {
         CHECK(false);
         return;
     }
     RUN_TEST_ARG(test_cache_round_trip_and_integrity, dir);
     RUN_TEST_ARG(test_read_file_refuses_directories, dir);
-    rmdir(dir);
+    test_tmp_remove_dir(dir);
 }
 
 int main(void) {

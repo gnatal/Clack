@@ -1,13 +1,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "crypto/auth.h"
 #include "crypto/crypto.h"
 #include "hub/hub.h"
 #include "net/protocol.h"
 #include "storage/server_db.h"
+#include "test_tmpdir.h"
 #include "test_util.h"
 #include "features/auth/db_invites.h"
 
@@ -96,9 +96,9 @@ static void tally_invite(const HubInviteInfo *inv, void *userdata) {
 }
 
 static void test_operator_tools(void) {
-    char dir[] = "/tmp/clack-invites-XXXXXX";
-    CHECK(mkdtemp(dir) != NULL);
-    char db_path[128];
+    char dir[TEST_TMP_PATH_BYTES];
+    CHECK(test_tmp_make_dir("invites", dir));
+    char db_path[TEST_TMP_PATH_BYTES + 16];
     snprintf(db_path, sizeof(db_path), "%s/server.db", dir);
     ServerDb *live = NULL;
     CHECK(sdb_open(db_path, &live) == ERR_OK);
@@ -146,13 +146,7 @@ static void test_operator_tools(void) {
     bool ok = true;
     CHECK(sdb_redeem_invite(live, hash, 0, NOW_MS, &ok) == ERR_OK && !ok);
     sdb_close(&live);
-    char path[160];
-    const char *suffixes[] = {"", "-wal", "-shm"};
-    for (size_t i = 0; i < 3; i++) {
-        snprintf(path, sizeof(path), "%s%s", db_path, suffixes[i]);
-        unlink(path);
-    }
-    rmdir(dir);
+    test_tmp_remove_dir(dir);
 }
 
 static void test_wire_format(void) {

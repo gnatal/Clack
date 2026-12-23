@@ -75,6 +75,7 @@ Conflict-free data types behind shared canvases and lists.
 ## `list_table.c`
 - **File overview:** Part 16: the List LWW table (see list_table.h).
 - `static bool list_parse_number(StrSlice value, double *out) {` — Values
+- `!(fabs(v) <= DBL_MAX)` — Rejects NaN and infinities. MinGW's `isfinite` macro narrows to `float` internally, which `-Wconversion` refuses.
 - `static ListColumn *list_column_mut(ListTable *table, CrdtId id) {` — Lookup
 - `typedef struct {` — Applying records (each validated before any record is applied)
 - `return;` — An older (or the same) write loses.

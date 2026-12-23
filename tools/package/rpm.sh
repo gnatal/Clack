@@ -27,7 +27,7 @@ cp "${build_dir}/clack" "${build_dir}/clack_server" "${top}/SOURCES/"
 cp -R "${root}/locales" "${top}/SOURCES/locales"
 sed 's|^Exec=.*|Exec=/usr/bin/clack --url-handler %u|' "${root}/deploy/url-scheme/clack.desktop" \
     | grep -v '^#' > "${top}/SOURCES/clack.desktop"
-cp "${root}/LICENSE" "${top}/SOURCES/LICENSE"
+cp "${root}/LICENSE" "${root}/deploy/icons/clack-256.png" "${root}/deploy/icons/clack-512.png" "${top}/SOURCES/"
 
 rpmbuild -bb "${root}/tools/package/clack.spec" \
     --define "_topdir ${top}" \

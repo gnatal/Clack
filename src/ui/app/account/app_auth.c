@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/i18n.h"
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "crypto/keychain.h"
@@ -318,7 +319,7 @@ static bool app_auth_read_invite(AppState *state, const WorkspaceInvite *link, b
         memcpy(creds->invite_code, code, RESET_CODE_CHARS);
     }
     crypto_wipe(code, sizeof(code));
-    return is_ok ? true : app_auth_fail(state, "An invite code has 20 letters and digits, like ABCDE-FGHJK-MNPQR-STVWX.");
+    return is_ok ? true : app_auth_fail(state, TR("An invite code has 20 letters and digits, like ABCDE-FGHJK-MNPQR-STVWX."));
 }
 
 static bool app_auth_read_account(AppState *state, AppConfig *next, NetCredentials *creds) {
@@ -331,14 +332,14 @@ static bool app_auth_read_account(AppState *state, AppConfig *next, NetCredentia
                         app_auth_read_invite(state, &link, has_link, creds);
     crypto_wipe(&link, sizeof(link));
     if (!is_server_ok) {
-        return app_auth_fail(state, "Enter the server as host:port (or [v6]:port), for example 127.0.0.1:7200.");
+        return app_auth_fail(state, TR("Enter the server as host:port (or [v6]:port), for example 127.0.0.1:7200."));
     }
     if (!is_invite_ok) {
         return false;
     }
     StrSlice name = input_edit_trimmed(&state->modal_inputs[1]);
     if (!proto_user_name_is_valid(name)) {
-        return app_auth_fail(state, "User names are 1 to 32 letters, digits, '.', '_' or '-'.");
+        return app_auth_fail(state, TR("User names are 1 to 32 letters, digits, '.', '_' or '-'."));
     }
     memcpy(next->user_name, name.ptr, name.len);
     next->user_name[name.len] = '\0';
@@ -351,13 +352,13 @@ static bool app_auth_read_password(AppState *state, NetCredentials *creds) {
     StrSlice text = (password != NULL) ? input_edit_text(password) : (StrSlice){0};
     if (!password_is_valid(text)) {
         char message[APP_MAX_NOTICE_BYTES];
-        snprintf(message, sizeof(message), "Passwords are %u to %u characters, without control characters.",
+        snprintf(message, sizeof(message), TR("Passwords are %u to %u characters, without control characters."),
                  PASSWORD_MIN_BYTES, PASSWORD_MAX_BYTES);
         return app_auth_fail(state, message);
     }
     const InputEdit *confirm = app_auth_field(state, AUTH_FIELD_CONFIRM);
     if (confirm != NULL && !str_equals(text, input_edit_text(confirm))) {
-        return app_auth_fail(state, "The two passwords differ.");
+        return app_auth_fail(state, TR("The two passwords differ."));
     }
     memcpy(creds->password, text.ptr, text.len);
     creds->password_len = text.len;
@@ -373,7 +374,7 @@ static bool app_auth_read_reset_code(AppState *state, NetCredentials *creds) {
     }
     crypto_wipe(code, sizeof(code));
     return is_valid ? true
-                    : app_auth_fail(state, "A reset code has 20 letters and digits, like ABCDE-FGHJK-MNPQR-STVWX.");
+                    : app_auth_fail(state, TR("A reset code has 20 letters and digits, like ABCDE-FGHJK-MNPQR-STVWX."));
 }
 
 static bool app_auth_is_same_account(const AppState *state, const AppConfig *next) {
@@ -400,8 +401,8 @@ static bool app_auth_read_form(AppState *state, AppConfig *next, NetCredentials 
     }
     bool is_same = app_auth_is_same_account(state, next);
     if (!is_same && state->config.has_explicit_db && state->has_account) {
-        return app_auth_fail(state, "This window was started with --db for one account. Restart Clack "
-                                    "without --db to use another.");
+        return app_auth_fail(state, TR("This window was started with --db for one account. Restart Clack "
+                                    "without --db to use another."));
     }
     if (is_same && creds->method == NET_AUTH_REGISTER && state->account.has_legacy_token) {
         creds->has_legacy_token = true;
@@ -419,7 +420,7 @@ static void app_auth_open_other(AppState *state, AppConfig *next, NetCredentials
         ErrCode err = account_db_path(next->data_dir, &ref, next->db_path, sizeof(next->db_path));
         if (err != ERR_OK) {
             net_credentials_wipe(creds);
-            app_auth_fail(state, "This account cannot be stored on this computer (path too long).");
+            app_auth_fail(state, TR("This account cannot be stored on this computer (path too long)."));
             return;
         }
     }
@@ -487,7 +488,7 @@ void app_auth_submit(AppState *state) {
                             state->is_account_open_elsewhere(state, &next, state->workspace_ctx);
         if (is_elsewhere) {
             net_credentials_wipe(&creds);
-            app_auth_fail(state, "This account is already open in another workspace of this window.");
+            app_auth_fail(state, TR("This account is already open in another workspace of this window."));
             return;
         }
         app_auth_open_other(state, &next, &creds);
@@ -497,7 +498,7 @@ void app_auth_submit(AppState *state) {
     ErrCode err = app_auth_connect(state, &creds);
     if (err != ERR_OK) {
         state->conn_status = CONN_STATUS_SIGNED_OUT;
-        snprintf(state->modal_error, sizeof(state->modal_error), "Could not start the network (%s).",
+        snprintf(state->modal_error, sizeof(state->modal_error), TR("Could not start the network (%s)."),
                  err_str(err));
     }
 }
@@ -511,7 +512,7 @@ void app_auth_sign_out(AppState *state) {
         transport_stop(&state->transport);
     }
     app_auth_forget_token(state);
-    app_auth_open_welcome(state, "You signed out.");
+    app_auth_open_welcome(state, TR("You signed out."));
 }
 
 void app_auth_on_secured(AppState *state, const NetEvent *evt) {
@@ -547,9 +548,9 @@ void app_auth_on_welcome(AppState *state, const NetEvent *evt) {
     }
     state->auth_mode = AUTH_MODE_SIGN_IN;
     if (method == NET_AUTH_RESET) {
-        app_notice(state, "Password changed. Every other device was signed out.");
+        app_notice(state, TR("Password changed. Every other device was signed out."));
     } else if (method != NET_AUTH_TOKEN) {
-        app_notice(state, "Signed in as %s.", state->config.user_name);
+        app_notice(state, TR("Signed in as %s."), state->config.user_name);
     }
 }
 
@@ -557,24 +558,24 @@ static const char *app_auth_refusal_text(const AppState *state, ErrCode code) {
     switch (code) {
     case ERR_AUTH_FAILED:
         switch (state->account.last_method) {
-        case NET_AUTH_TOKEN:    return "Your saved session is no longer valid. Sign in again.";
-        case NET_AUTH_REGISTER: return "This account already has a password: sign in instead.";
-        case NET_AUTH_RESET:    return "That reset code is wrong, used or expired. Ask for a new one.";
-        case NET_AUTH_LOGIN:    return "Wrong user name or password.";
-        case NET_AUTH_SSO:      return "Single sign-on was refused: ask your workspace admin.";
+        case NET_AUTH_TOKEN:    return TR("Your saved session is no longer valid. Sign in again.");
+        case NET_AUTH_REGISTER: return TR("This account already has a password: sign in instead.");
+        case NET_AUTH_RESET:    return TR("That reset code is wrong, used or expired. Ask for a new one.");
+        case NET_AUTH_LOGIN:    return TR("Wrong user name or password.");
+        case NET_AUTH_SSO:      return TR("Single sign-on was refused: ask your workspace admin.");
         }
-        return "Sign-in refused.";
-    case ERR_SESSION_EXPIRED: return "Your session expired. Sign in again.";
-    case ERR_ACCOUNT_DISABLED: return "A workspace admin deactivated this account.";
-    case ERR_NAME_TAKEN:      return "This name is already taken. Pick another, or sign in.";
-    case ERR_RATE_LIMITED:    return "Too many attempts. Wait a few minutes, then try again.";
-    case ERR_LIMIT_REACHED:   return "The server cannot take more accounts.";
+        return TR("Sign-in refused.");
+    case ERR_SESSION_EXPIRED: return TR("Your session expired. Sign in again.");
+    case ERR_ACCOUNT_DISABLED: return TR("A workspace admin deactivated this account.");
+    case ERR_NAME_TAKEN:      return TR("This name is already taken. Pick another, or sign in.");
+    case ERR_RATE_LIMITED:    return TR("Too many attempts. Wait a few minutes, then try again.");
+    case ERR_LIMIT_REACHED:   return TR("The server cannot take more accounts.");
     case ERR_INVALID_INVITE:
         return (state->workspace.registration == PROTO_REGISTRATION_INVITE_ONLY)
-                   ? "This server is invite-only. The invite code is missing, wrong, used up, expired or revoked."
-                   : "That invite code is wrong, used up, expired or revoked.";
+                   ? TR("This server is invite-only. The invite code is missing, wrong, used up, expired or revoked.")
+                   : TR("That invite code is wrong, used up, expired or revoked.");
     case ERR_REGISTRATION_CLOSED:
-        return "This server is not accepting new accounts (or not with that name).";
+        return TR("This server is not accepting new accounts (or not with that name).");
     default:                  return NULL;
     }
 }
@@ -603,9 +604,9 @@ void app_auth_on_disconnected(AppState *state, const NetEvent *evt) {
         return;
     }
     state->conn_status = CONN_STATUS_REFUSED;
-    const char *message = "This server's identity key changed: it may not be the server you used before. "
+    const char *message = TR("This server's identity key changed: it may not be the server you used before. "
                           "Nothing was sent. If its operator confirms a reinstall, restart Clack with "
-                          "--forget-hub-key.";
+                          "--forget-hub-key.");
     if (state->modal == MODAL_SIGN_IN) {
         snprintf(state->modal_error, sizeof(state->modal_error), "%s", message);
         state->needs_redraw = true;
@@ -632,6 +633,6 @@ void app_auth_enter_totp(AppState *state, bool is_retry) {
     state->auth_mode = AUTH_MODE_TOTP;
     state->modal_focus = 2;
     snprintf(state->modal_error, sizeof(state->modal_error), "%s",
-             is_retry ? "That code did not work. Check your authenticator's clock, or use a recovery code." : "");
+             is_retry ? TR("That code did not work. Check your authenticator's clock, or use a recovery code.") : "");
     state->needs_redraw = true;
 }

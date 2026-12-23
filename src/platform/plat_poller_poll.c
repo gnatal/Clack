@@ -91,9 +91,10 @@ ErrCode plat_poller_remove(PlatPoller *poller, int fd) {
     poller_table_erase(&poller->table, fd);
     if ((size_t)slot != last) {
         poller->fds[slot] = poller->fds[last];
-        const PollerEntry *moved = poller_table_find(&poller->table, poller->fds[slot].fd);
+        int moved_fd = plat_pollfd_fd(&poller->fds[slot]);
+        const PollerEntry *moved = poller_table_find(&poller->table, moved_fd);
         if (moved != NULL) {
-            poller_table_update(&poller->table, poller->fds[slot].fd, moved->events, slot);
+            poller_table_update(&poller->table, moved_fd, moved->events, slot);
         }
     }
     return ERR_OK;
@@ -132,7 +133,7 @@ ErrCode plat_poller_wait(PlatPoller *poller, int timeout_ms, PlatPollerEvent *ou
     size_t n = 0;
     for (size_t i = 0; i < count && n < cap; i++) {
         if (poller->fds[i].revents != 0) {
-            out_events[n].fd = (int)poller->fds[i].fd;
+            out_events[n].fd = plat_pollfd_fd(&poller->fds[i]);
             out_events[n].events = poll_events_of(poller->fds[i].revents);
             n++;
         }

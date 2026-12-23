@@ -3,6 +3,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "core/i18n.h"
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "crypto/totp.h"
@@ -90,14 +91,14 @@ static void app_sec_on_password_changed(AppState *state, NetEvent *evt) {
     app_auth_store_token(state, evt->data.password_changed.token);
     crypto_wipe(evt->data.password_changed.token, sizeof(evt->data.password_changed.token));
     state->sec.pending = SEC_PENDING_NONE;
-    app_sec_result(state, false, "Password changed. Every other device was signed out.");
+    app_sec_result(state, false, TR("Password changed. Every other device was signed out."));
 }
 
 static void app_sec_on_account_deleted(AppState *state) {
     state->sec.pending = SEC_PENDING_NONE;
     app_auth_forget_saved_token(state);
     transport_stop(&state->transport);
-    app_auth_open_welcome(state, "Your account was deleted. Your messages stay with the people you sent them to.");
+    app_auth_open_welcome(state, TR("Your account was deleted. Your messages stay with the people you sent them to."));
 }
 
 void app_sec_totp_begin(AppState *state, StrSlice password) {
@@ -551,7 +552,7 @@ static const char *app_sec_refusal_text(AppSecPending pending, ErrCode code) {
     switch (code) {
     case ERR_AUTH_FAILED:
         return (pending == SEC_PENDING_TOTP) ? "Wrong password or code." : "Wrong password.";
-    case ERR_RATE_LIMITED: return "Too many attempts. Wait a few minutes, then try again.";
+    case ERR_RATE_LIMITED: return TR("Too many attempts. Wait a few minutes, then try again.");
     case ERR_BUSY:         return "The server is busy with another request from you. Try again.";
     case ERR_FORBIDDEN:
         return (pending == SEC_PENDING_TOTP) ? "Two-factor authentication is not available, or already on."

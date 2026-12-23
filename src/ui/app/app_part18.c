@@ -46,9 +46,9 @@ void app_quick_switcher_rebuild(AppState *state) {
             item.target_id = ch->id;
             item.score = score + (ch->id == state->active_channel_id ? 5 : 0);
             snprintf(item.label, sizeof(item.label), "%s", title);
-            snprintf(item.detail, sizeof(item.detail), "%s",
-                     ch->topic[0] != '\0' ? ch->topic
-                     : (is_named ? "Channel" : "Direct Message"));
+            const char *kind_label = is_named ? "Channel" : "Direct Message";
+            const char *detail = ch->topic[0] != '\0' ? ch->topic : kind_label;
+            str_copy_truncated(item.detail, sizeof(item.detail), str_from_cstr(detail));
             qs_results_insert(res, &item);
         }
         for (size_t i = 0; i < state->dir.user_count; i++) {
@@ -245,7 +245,7 @@ void app_files_browser_on_page(AppState *state, StorePage *page) {
             hit->has_file = true;
             hit->file_kind = row->attachment.kind;
             memcpy(hit->file_name, row->attachment.name, row->attachment.name_len + 1u);
-            snprintf(hit->snippet, sizeof(hit->snippet), "%s (%llu B)", hit->file_name,
+            snprintf(hit->snippet, sizeof(hit->snippet), "%s (%llu B)", row->attachment.name,
                      (unsigned long long)row->attachment.size);
         }
     }

@@ -1,0 +1,36 @@
+{
+    "version": "@VERSION@",
+    "description": "Lightweight native team chat client for self-hosted hubs, with end-to-end encryption.",
+    "homepage": "https://gnatal.github.io/Clack/",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/gnatal/Clack/releases/download/v@VERSION@/Clack-@VERSION@-windows-x86_64.zip",
+            "hash": "@SHA256_WIN_ZIP@"
+        }
+    },
+    "extract_dir": "Clack",
+    "bin": [
+        "clack.exe",
+        "clack_server.exe"
+    ],
+    "shortcuts": [
+        [
+            "clack.exe",
+            "Clack"
+        ]
+    ],
+    "checkver": {
+        "github": "https://github.com/gnatal/Clack"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/gnatal/Clack/releases/download/v$version/Clack-$version-windows-x86_64.zip"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/SHA256SUMS"
+        }
+    }
+}

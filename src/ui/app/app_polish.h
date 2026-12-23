@@ -59,6 +59,7 @@ typedef struct {
     uint32_t locale_count;
 } AppPolish;
 
+bool app_polish_has_installed_locales(void);
 ErrCode app_polish_init(AppState *state);
 void app_polish_shutdown(AppState *state);
 void app_polish_tick(AppState *state);

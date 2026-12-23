@@ -1,8 +1,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
+#include "test_tmpdir.h"
 #include "test_util.h"
 #include "ui/model/settings/workspace.h"
 
@@ -38,15 +38,14 @@ static void test_round_trip(void) {
     CHECK(back.count == 2 && back.entries[0].use_tls && strcmp(back.entries[0].name, "Acme Corp") == 0);
     CHECK(strcmp(back.entries[1].host, "::1") == 0 && back.entries[1].identity_hex[0] == '\0');
 
-    char dir[] = "/tmp/clack-ws-XXXXXX";
-    CHECK(mkdtemp(dir) != NULL);
-    char path[96];
+    char dir[TEST_TMP_PATH_BYTES];
+    CHECK(test_tmp_make_dir("ws", dir));
+    char path[TEST_TMP_PATH_BYTES + 32];
     snprintf(path, sizeof(path), "%s/%s", dir, WORKSPACE_FILE_NAME);
     CHECK(workspace_list_load(path, &back) == ERR_NOT_FOUND);
     CHECK(workspace_list_save(path, &list) == ERR_OK);
     CHECK(workspace_list_load(path, &back) == ERR_OK && back.count == 2);
-    unlink(path);
-    rmdir(dir);
+    test_tmp_remove_dir(dir);
 }
 
 static void test_hostile_file(void) {

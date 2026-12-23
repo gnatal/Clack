@@ -299,6 +299,7 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 ## `text.c`
 - `static const char *const FONT_CANDIDATES[] = {` — Tried in order when no --font is given.
 - `"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",` — Noto-only Linux installs (Debian/Ubuntu, Arch, Fedora layouts).
+- `"/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",` — What a stock Fedora desktop has (variable Noto; its other fonts live in `<name>-fonts/`). `dejavu/` and `noto-emoji/` are the Flatpak runtime's folders. Without one match the client cannot start.
 - `static const char *const FALLBACK_CANDIDATES[] = {` — Wide-coverage font used for glyphs the primary font lacks (accents, CJK...).
 - `"C:/Windows/Fonts/seguisym.ttf",` — Segoe UI Symbol: arrows, math, dingbats.
 - `static const char *const MONO_CANDIDATES[] = {` — Monospace font for inline code and fenced code blocks (Part 12).

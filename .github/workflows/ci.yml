@@ -23,7 +23,7 @@ concurrency:
 jobs:
   macos:
     name: macOS arm64
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
@@ -110,18 +110,34 @@ jobs:
       - name: Smoke test
         run: bash tools/ci/smoke.sh build/windows-debug
 
+  # Tag pushes only, from here on: preflight, build every package, install
+  # each one on a clean machine, then collect them in one DRAFT release.
+  # Nothing is public until the release manager signs the update manifest
+  # and publishes the draft (documentation/release_checklist.md).
+  preflight:
+    name: Release preflight
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag, the version and the signing setup
+        env:
+          CLACK_RELEASE_PUBKEYS: ${{ vars.CLACK_RELEASE_PUBKEYS }}
+          HAS_MACOS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
+          HAS_NOTARY: ${{ secrets.APPLE_ID != '' }}
+          HAS_WIN_CERT: ${{ secrets.WIN_CERT_PFX != '' }}
+        run: bash tools/package/preflight.sh "$GITHUB_REF_NAME"
+
   release:
     name: Release artifacts (${{ matrix.name }})
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, linux, windows]
-    permissions:
-      contents: write
+    needs: [preflight, macos, linux, windows]
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: macOS arm64
-            runner: macos-14
+            runner: macos-15
           - name: Linux x86_64
             runner: ubuntu-24.04
           - name: Linux arm64
@@ -230,19 +246,15 @@ jobs:
         with:
           name: clack-${{ runner.os }}-${{ runner.arch }}
           path: dist/*
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
+          if-no-files-found: error
 
   # Part 22: Fedora .rpm (its library sonames differ from Debian's).
   rpm:
     name: Release artifacts (Fedora rpm)
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux]
-    permissions:
-      contents: write
+    needs: [preflight, linux]
     runs-on: ubuntu-24.04
-    container: fedora:42
+    container: fedora:44
     steps:
       - uses: actions/checkout@v4
       - name: Build and package
@@ -254,17 +266,80 @@ jobs:
             -DCLACK_RELEASE_PUBKEYS="${{ vars.CLACK_RELEASE_PUBKEYS }}"
           cmake --build build/rpm --target clack clack_server
           bash tools/package/rpm.sh build/rpm "$CLACK_VERSION"
-      - uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v4
         with:
-          files: dist/*.rpm
+          name: clack-Fedora-X64
+          path: dist/*.rpm
+          if-no-files-found: error
+
+  verify-linux:
+    name: Verify ${{ matrix.package }} on ${{ matrix.image }} (${{ matrix.arch }})
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release, rpm]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {package: deb, image: "debian:trixie", arch: X64, runner: ubuntu-24.04}
+          - {package: AppImage, image: "ubuntu:24.04", arch: X64, runner: ubuntu-24.04}
+          - {package: AppImage, image: "fedora:44", arch: X64, runner: ubuntu-24.04}
+          - {package: rpm, image: "fedora:44", arch: X64, runner: ubuntu-24.04}
+          - {package: deb, image: "debian:trixie", arch: ARM64, runner: ubuntu-24.04-arm}
+          - {package: AppImage, image: "ubuntu:24.04", arch: ARM64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: clack-${{ matrix.package == 'rpm' && 'Fedora' || 'Linux' }}-${{ matrix.arch }}
+          path: dist
+      - name: Install and run in a clean container
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src "${{ matrix.image }}" \
+            bash -c 'bash tools/package/verify-linux.sh dist/*.${{ matrix.package }}'
+
+  verify-macos:
+    name: Verify the .dmg
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: clack-macOS-ARM64
+          path: dist
+      - name: Mount, inspect and run
+        env:
+          CLACK_VERIFY_SIGNED: ${{ secrets.MACOS_CERT_P12 != '' && secrets.APPLE_ID != '' && '1' || '0' }}
+        run: tools/package/verify-macos.sh dist/*.dmg
+
+  verify-windows:
+    name: Verify the Windows installers
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release]
+    runs-on: windows-2022
+    env:
+      HAS_WIN_CERT: ${{ secrets.WIN_CERT_PFX != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: clack-Windows-X64
+          path: dist
+      - name: Install, run and uninstall
+        shell: pwsh
+        run: |
+          ./tools/package/verify-windows.ps1 -Dist dist -Version $env:GITHUB_REF_NAME.TrimStart('v') `
+            -RequireSignature:($env:HAS_WIN_CERT -eq 'true')
 
   # Part 22: the UNSIGNED update manifest body. The release manager signs it
   # offline with `clack_release sign` and uploads clack-update-stable.txt;
   # the signing key never touches CI (documentation/packaging_and_updates.md).
-  manifest:
-    name: Update manifest body
+  draft:
+    name: Draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [release]
+    needs: [verify-linux, verify-macos, verify-windows]
     permissions:
       contents: write
     runs-on: ubuntu-24.04
@@ -275,13 +350,19 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Compose
+      - name: Manifest body, checksums and package-manager files
+        shell: bash
         run: |
+          version="${GITHUB_REF_NAME#v}"
           sh tools/ci/install-deps-debian.sh
           cmake --preset linux-server
           cmake --build build/linux-server --target clack_release
-          bash tools/package/manifest.sh build/linux-server/clack_release dist "${GITHUB_REF_NAME#v}" \
-            "${{ github.run_number }}" "Clack ${GITHUB_REF_NAME#v}"
+          (cd dist && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS .)
+          bash tools/package/pkg-managers.sh dist "$version" "$GITHUB_SHA" build/package-managers
+          tar -C build -czf dist/clack-package-managers.tar.gz package-managers
+          bash tools/package/manifest.sh build/linux-server/clack_release dist "$version" \
+            "${{ github.run_number }}" "Clack $version"
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/clack-update-stable.body
+          draft: true
+          files: dist/*

@@ -51,6 +51,7 @@ ssize_t plat_recvfrom(int fd, void *buf, size_t len, struct sockaddr *addr, sock
 
 PlatPollFd plat_pollfd(int fd, short events);
 bool plat_pollfd_is(const PlatPollFd *entry, int fd);
+int plat_pollfd_fd(const PlatPollFd *entry);
 int plat_poll(PlatPollFd *fds, size_t count, int timeout_ms);
 
 ErrCode plat_wake_open(int *out_read_fd, int *out_write_fd);

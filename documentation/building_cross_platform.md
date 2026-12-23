@@ -208,7 +208,7 @@ pasted link.
 
 | Job | Runner | Steps |
 | --- | --- | --- |
-| macOS arm64 | `macos-14` | `debug` preset, `ctest`, smoke test |
+| macOS arm64 | `macos-15` | `debug` preset, `ctest`, smoke test |
 | Linux x86_64 / arm64 | `ubuntu-24.04(-arm)` in a `debian:trixie` container | `linux-debug`, `ctest`, libsecret round trip and fallback, smoke test |
 | Windows x86_64 | `windows-2022` + MSYS2 UCRT64 | `windows-debug`, `ctest` (includes the Credential Manager round trip), smoke test |
 
@@ -217,22 +217,19 @@ option after `--url-handler`, creates a hub database in an empty directory,
 mints an invite and fetches `/healthz` over loopback.
 
 Some tests are POSIX-only and are not built on Windows: the loopback hub
-integration tests (`test_hub`, `test_part8`–`test_part16`), and unit tests
-that call `pread`, `setenv` or `arpa/inet.h` directly (`test_segment_log`,
-`test_server_config`, `test_unfurl`, `test_reminders`). The code they cover is
-built and smoke-tested on Windows.
+integration tests (`test_hub`, `test_part8`–`test_part16`). The code they
+cover is built and smoke-tested on Windows.
 
-Pushing a `v*` tag also builds the release artifacts in `dist/` and attaches
-them to a GitHub release:
+Pushing a `v*` tag also builds the release artifacts, installs each one on a
+clean machine and, if all of them work, collects them in a **draft** GitHub
+release (see [`release_checklist.md`](release_checklist.md)):
 
 | Artifact | Script |
 | --- | --- |
-| `Clack-<v>-macos-arm64.dmg` (app bundle, libraries bundled with `dylibbundler`, ad-hoc signed) | `tools/package/macos.sh` |
+| `Clack-<v>-macos-arm64.dmg` (app bundle, libraries bundled with `dylibbundler`) | `tools/package/macos.sh` |
 | `clack_<v>_<arch>.deb` (client + server, Debian trixie dependencies) and `Clack-<v>-<arch>.AppImage` (client) | `tools/package/linux.sh` |
 | `Clack-<v>-windows-x86_64.zip` (portable) and `-setup.exe` (Inno Setup, per user, registers `clack://`) | `tools/package/windows.sh`, `tools/package/clack.iss` |
-
-None of the artifacts are code-signed or notarized by CI; that needs signing
-identities and is done separately.
+| `Clack-<v>-windows-x86_64.msi`, `clack-<v>-1.fc44.x86_64.rpm`, Flatpak, signing | [`packaging_and_updates.md`](packaging_and_updates.md) |
 
 ---
 

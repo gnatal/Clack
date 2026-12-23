@@ -70,6 +70,19 @@ static void test_slices(void) {
     CHECK(str_equals(str_make(NULL, 0), str_from_cstr("")));
 }
 
+static void test_copy_truncated(void) {
+    char out[5];
+    CHECK(str_copy_truncated(out, sizeof(out), str_from_cstr("abc")) == 3);
+    CHECK(strcmp(out, "abc") == 0);
+    CHECK(str_copy_truncated(out, sizeof(out), str_from_cstr("abcdef")) == 4);
+    CHECK(strcmp(out, "abcd") == 0);
+    CHECK(str_copy_truncated(out, sizeof(out), str_from_cstr("abc\xC3\xA9")) == 3);
+    CHECK(strcmp(out, "abc") == 0);
+    CHECK(str_copy_truncated(out, sizeof(out), str_make(NULL, 0)) == 0);
+    CHECK(out[0] == '\0');
+    CHECK(str_copy_truncated(out, 0, str_from_cstr("abc")) == 0);
+}
+
 static void test_reset_code_normalize(void) {
     char out[RESET_CODE_CHARS + 1];
     CHECK(reset_code_normalize(str_from_cstr("7drhs-rw4y0-kwn3p-eg4z8"), out));
@@ -94,6 +107,7 @@ int main(void) {
     RUN_TEST(test_boundaries);
     RUN_TEST(test_control_chars);
     RUN_TEST(test_slices);
+    RUN_TEST(test_copy_truncated);
     RUN_TEST(test_reset_code_normalize);
     return test_finish("str");
 }

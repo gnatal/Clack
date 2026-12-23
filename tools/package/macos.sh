@@ -26,6 +26,7 @@ mkdir -p "${app}/Contents/MacOS" "${app}/Contents/libs" "${app}/Contents/Resourc
 cp "${build_dir}/clack" "${app}/Contents/MacOS/clack"
 # Part 22: UI translations. SDL_GetBasePath() is Contents/Resources/.
 cp -R "${root}/locales" "${app}/Contents/Resources/locales"
+cp "${root}/deploy/icons/clack.icns" "${app}/Contents/Resources/clack.icns"
 
 # CFBundleURLTypes matches deploy/url-scheme/Info.plist.snippet.
 cat > "${app}/Contents/Info.plist" <<PLIST
@@ -36,10 +37,11 @@ cat > "${app}/Contents/Info.plist" <<PLIST
     <key>CFBundleName</key><string>Clack</string>
     <key>CFBundleIdentifier</key><string>dev.clack.Clack</string>
     <key>CFBundleExecutable</key><string>clack</string>
+    <key>CFBundleIconFile</key><string>clack</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${version}</string>
     <key>CFBundleVersion</key><string>${version}</string>
-    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSCameraUsageDescription</key><string>Clack uses the camera for video calls.</string>
     <key>NSMicrophoneUsageDescription</key><string>Clack uses the microphone for voice calls and clips.</string>
@@ -67,8 +69,27 @@ for lib in avcodec avformat avutil swscale swresample; do
     ff_libs+=(-x "${app}/Contents/libs/lib${lib}.${major}.dylib")
 done
 
-dylibbundler -od -b -x "${app}/Contents/MacOS/clack" "${ff_libs[@]}" \
+dylibbundler -of -b -x "${app}/Contents/MacOS/clack" "${ff_libs[@]}" \
     -d "${app}/Contents/libs" -p @executable_path/../libs/
+
+# FFmpeg's libraries link each other by full version (libavutil.61.19.100),
+# but ff_lazy opens the major name (libavutil.61). Two real files would load
+# two separate copies of libavutil, so the major name becomes a symlink.
+for lib in avcodec avformat avutil swscale swresample; do
+    major="$(pkg-config --modversion "lib${lib}" | cut -d. -f1)"
+    full="$(find "${app}/Contents/libs" -name "lib${lib}.${major}.*.dylib" -exec basename {} \; | head -n 1)"
+    if [ -n "${full}" ]; then
+        ln -sf "${full}" "${app}/Contents/libs/lib${lib}.${major}.dylib"
+    fi
+done
+
+# Homebrew bottles target the build machine's macOS, so the bundle runs on
+# nothing older than its newest library requires, whatever clack was built for.
+min_os="$(for bin in "${app}/Contents/MacOS/clack" "${app}"/Contents/libs/*.dylib; do
+    vtool -show-build "${bin}" | awk '/minos/ {print $2}'
+done | sort -V | tail -n 1)"
+plutil -replace LSMinimumSystemVersion -string "${min_os}" "${app}/Contents/Info.plist"
+echo "minimum macOS: ${min_os}"
 
 # Hardened runtime needs explicit camera and microphone entitlements.
 entitlements="${stage}/clack.entitlements"
@@ -89,6 +110,7 @@ if [ "${identity}" != "-" ]; then
     sign_flags+=(--options runtime --timestamp)
 fi
 for lib in "${app}"/Contents/libs/*.dylib; do
+    [ -L "${lib}" ] && continue
     codesign "${sign_flags[@]}" "${lib}"
 done
 codesign "${sign_flags[@]}" --entitlements "${entitlements}" "${app}"
@@ -96,7 +118,12 @@ codesign --verify --strict --verbose=2 "${app}"
 
 dmg="${dist}/Clack-${version}-macos-arm64.dmg"
 rm -f "${dmg}"
-hdiutil create -volname "Clack ${version}" -srcfolder "${app}" -ov -format UDZO "${dmg}"
+# The volume shows Clack.app next to a link to /Applications to drag it onto.
+volume="${stage}/volume"
+mkdir -p "${volume}"
+mv "${app}" "${volume}/Clack.app"
+ln -s /Applications "${volume}/Applications"
+hdiutil create -volname "Clack ${version}" -srcfolder "${volume}" -ov -format UDZO "${dmg}"
 if [ "${identity}" != "-" ]; then
     codesign --force --sign "${identity}" --timestamp "${dmg}"
 fi

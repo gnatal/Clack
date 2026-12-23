@@ -2,11 +2,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
 
 #include "crypto/crypto.h"
 #include "crypto/page_cipher.h"
 #include "db/db.h"
+#include "test_tmpdir.h"
 #include "test_util.h"
 
 #define BENCH_MESSAGES   100000u
@@ -97,10 +97,8 @@ static void bench_query(DbContext *db, const char *query, int expect_min_hits) {
 }
 
 static void test_search_100k(void) {
-    char dir[512];
-    const char *base = getenv("TMPDIR");
-    snprintf(dir, sizeof(dir), "%s/clack-bench-XXXXXX", (base != NULL && base[0] != '\0') ? base : "/tmp");
-    CHECK(mkdtemp(dir) != NULL);
+    char dir[TEST_TMP_PATH_BYTES];
+    CHECK(test_tmp_make_dir("bench", dir));
     char path[600];
     snprintf(path, sizeof(path), "%s/bench.db", dir);
 
@@ -125,7 +123,7 @@ static void test_search_100k(void) {
     }
     page_cipher_wipe(&key);
     db_delete_files(path);
-    rmdir(dir);
+    test_tmp_remove_dir(dir);
 }
 
 int main(void) {

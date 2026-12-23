@@ -66,22 +66,22 @@ Packaging scripts (`tools/package/`) and CI release jobs (`.github/workflows/ci.
 
 ### Signing, Versioning & First Official Release
 - [x] **Unify version numbers:** aligned `server/version.h` to inherit `CLACK_VERSION_STRING` from `CMakeLists.txt` (`project(clack VERSION ...)`).
-- [ ] **Generate offline update keypair:** run `clack_release keygen` offline and set the `CLACK_RELEASE_PUBKEYS` GitHub repository variable so auto-update verification is active in official builds.
+- [ ] **Generate offline update keypair (owner, offline):** CI now checks the variable's format (`tools/package/preflight.sh`). Run `clack_release keygen` offline and set the `CLACK_RELEASE_PUBKEYS` GitHub repository variable so auto-update verification is active in official builds.
 - [ ] **Configure code-signing secrets in GitHub Actions:**
-  - macOS Developer ID certificate + Apple Notarization (`MACOS_CERT_P12`, `MACOS_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`) so `.dmg` installs without Gatekeeper warnings.
-  - Windows Authenticode certificate (`WIN_SIGN_PFX`, `WIN_CERT_PASSWORD`) so `.exe`/`.msi` installs without SmartScreen warnings.
-- [ ] **End-to-end package verification:** test every release artifact on clean VMs/machines:
-  - macOS `.dmg` (arm64; consider universal or Intel if needed)
-  - Windows `-setup.exe`, `.msi`, and portable `.zip`
-  - Linux `.AppImage`, `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL), and Flatpak (`deploy/flatpak/dev.clack.Clack.yml`)
+  - macOS Developer ID certificate + Apple Notarization (`MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`) so `.dmg` installs without Gatekeeper warnings.
+  - Windows Authenticode certificate (`WIN_CERT_PFX`, `WIN_CERT_PASSWORD`) so `.exe`/`.msi` installs without SmartScreen warnings.
+- [ ] **End-to-end package verification:** test every release artifact on clean VMs/machines. `tools/package/verify-{linux.sh,macos.sh,windows.ps1}` do it and gate the draft release in CI; still to run: the first real tag (Windows and x86_64 packages have never been run).
+  - [x] macOS `.dmg` (arm64, run locally; consider universal or Intel if needed)
+  - [ ] Windows `-setup.exe`, `.msi`, and portable `.zip`
+  - [x] Linux arm64 `.AppImage` (Ubuntu 24.04, Fedora), `.deb` (Debian 13), `.rpm` (Fedora), and Flatpak (`deploy/flatpak/dev.clack.Clack.yml`, freedesktop 26.08), each in a clean container
 
 ### Download UX & Package Managers
 - [x] **Prominent Download section on the site & README:**
   - Added an OS-detecting primary download CTA + platform cards (resolving live GitHub Release assets) to `docs/index.html` and `docs/style.css`.
   - Added a "Download" table near the top of `README.md` (above "Build from source").
 - [x] **macOS Homebrew Cask template:** added `tools/package/clack.rb` ready to publish to a Homebrew tap on first tagged release.
-- [ ] **Windows Winget / Scoop:** submit manifest to `winget-pkgs` (`winget install clack`) and a Scoop bucket.
-- [ ] **Linux Flathub & AUR:** submit `deploy/flatpak/dev.clack.Clack.yml` to Flathub (`flatpak install flathub dev.clack.Clack`) and maintain an AUR `clack-bin` package.
+- [ ] **Windows Winget / Scoop:** manifests are generated per release by `tools/package/pkg-managers.sh`; after the first release, submit manifest to `winget-pkgs` (`winget install clack`) and a Scoop bucket.
+- [ ] **Linux Flathub & AUR:** manifests are generated the same way; after the first release (and deciding the Flathub app ID, see `documentation/release_checklist.md` §5), submit `deploy/flatpak/dev.clack.Clack.yml` to Flathub (`flatpak install flathub dev.clack.Clack`) and maintain an AUR `clack-bin` package.
 - [x] **Release checklist automation:** documented the end-to-end tag, signing, manifest, and Homebrew steps in `documentation/release_checklist.md`.
 
 ---

@@ -264,6 +264,17 @@ void app_huddle_toggle_screen_share(AppState *state) {
     state->needs_redraw = true;
 }
 
+static bool huddle_recording_path(const AppState *state, char *out, size_t cap) {
+    int dir_len = snprintf(out, cap, "%s/recordings", state->config.data_dir);
+    if (dir_len < 0 || (size_t)dir_len >= cap) {
+        return false;
+    }
+    (void)plat_mkdir_private(out);
+    int path_len = snprintf(out, cap, "%s/recordings/huddle-%llu-%lld.mkv", state->config.data_dir,
+                            (unsigned long long)state->huddle.huddle_id, (long long)time(NULL));
+    return path_len >= 0 && (size_t)path_len < cap;
+}
+
 void app_huddle_toggle_recording(AppState *state) {
     AppHuddle *h = &state->huddle;
     if (!h->is_joined) {
@@ -278,12 +289,11 @@ void app_huddle_toggle_recording(AppState *state) {
         state->needs_redraw = true;
         return;
     }
-    char dir[APP_MAX_PATH_BYTES];
     char path[APP_MAX_PATH_BYTES];
-    snprintf(dir, sizeof(dir), "%s/recordings", state->config.data_dir);
-    (void)plat_mkdir_private(dir);
-    snprintf(path, sizeof(path), "%s/huddle-%llu-%lld.mkv", dir,
-             (unsigned long long)h->huddle_id, (long long)time(NULL));
+    if (!huddle_recording_path(state, path, sizeof(path))) {
+        app_notice(state, "Could not start local recording (the data folder path is too long).");
+        return;
+    }
     ErrCode err = call_recorder_open(path, 48000u, 0u, 0u, &h->recorder);
     if (err != ERR_OK) {
         app_notice(state, "Could not start local recording (%s).", err_str(err));
@@ -333,8 +343,10 @@ void app_huddle_load_calendar(AppState *state, const char *ics_path) {
     ErrCode err = calendar_load_file(ics_path, &state->huddle.calendar);
     if (err == ERR_OK) {
         state->huddle.calendar_loaded = true;
-        snprintf(state->prefs.calendar_ics_path, sizeof(state->prefs.calendar_ics_path), "%s",
-                 ics_path);
+        if (ics_path != state->prefs.calendar_ics_path) {
+            snprintf(state->prefs.calendar_ics_path, sizeof(state->prefs.calendar_ics_path), "%s",
+                     ics_path);
+        }
         (void)ui_prefs_save(state->prefs_path, &state->prefs);
         app_notice(state, "Loaded %u calendar event(s).", (unsigned)state->huddle.calendar.count);
     } else {

@@ -30,6 +30,9 @@ sed 's|^Exec=.*|Exec=/usr/bin/clack --url-handler %u|' "${root}/deploy/url-schem
     | grep -v '^#' > "${stage}/clack.desktop"
 install -Dm644 "${stage}/clack.desktop" "${pkg}/usr/share/applications/clack.desktop"
 install -Dm644 "${root}/LICENSE" "${pkg}/usr/share/doc/clack/copyright"
+for px in 256 512; do
+    install -Dm644 "${root}/deploy/icons/clack-${px}.png" "${pkg}/usr/share/icons/hicolor/${px}x${px}/apps/clack.png"
+done
 # Part 22: UI translations (found from /usr/bin as ../share/clack/locales).
 mkdir -p "${pkg}/usr/share/clack"
 cp -R "${root}/locales" "${pkg}/usr/share/clack/locales"
@@ -76,21 +79,22 @@ mkdir -p "${appdir}/usr/share/clack"
 cp -R "${root}/locales" "${appdir}/usr/share/clack/locales"
 # Part 22: FFmpeg is dlopen()ed on first use, so linuxdeploy cannot see it
 # through clack's DT_NEEDED: name the exact sonames it was built against.
-ff_args=()
+lib_args=()
 for lib in avcodec avformat avutil swscale swresample; do
     major="$(pkg-config --modversion "lib${lib}" | cut -d. -f1)"
-    ff_args+=(--library "$(pkg-config --variable=libdir "lib${lib}")/lib${lib}.so.${major}")
+    lib_args+=(--library "$(pkg-config --variable=libdir "lib${lib}")/lib${lib}.so.${major}")
 done
+# linuxdeploy bundles libgcrypt but leaves libgpg-error to the system, where
+# an older distribution's copy lacks symbols this libgcrypt needs.
+lib_args+=(--library "$(dirname "$(find /usr/lib /lib -name libgcrypt.so.20 | head -n 1)")/libgpg-error.so.0")
+mkdir -p "${stage}/appimage"
 sed 's|^Exec=.*|Exec=clack --url-handler %u|' "${root}/deploy/url-scheme/clack.desktop" \
-    | grep -v '^#' > "${stage}/appimage.desktop"
-printf 'Icon=clack\n' >> "${stage}/appimage.desktop"
-# Placeholder icon (a 1x1 PNG) until the project ships artwork.
-printf '\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDATx\x9cc\xf8\x0f\x04\0\x09\xfb\x03\xfd\xe3U\xf2\x9c\0\0\0\0IEND\xaeB`\x82' \
-    > "${stage}/clack.png"
+    | grep -v '^#' > "${stage}/appimage/clack.desktop"
+cp "${root}/deploy/icons/clack-256.png" "${stage}/clack.png"
 (
     cd "${stage}"
     APPIMAGE_EXTRACT_AND_RUN=1 OUTPUT="${dist}/Clack-${version}-${machine}.AppImage" \
-        "${tool}" --appdir "${appdir}" --desktop-file "${stage}/appimage.desktop" "${ff_args[@]}" \
+        "${tool}" --appdir "${appdir}" --desktop-file "${stage}/appimage/clack.desktop" "${lib_args[@]}" \
         --icon-file "${stage}/clack.png" --output appimage
 )
 echo "${dist}/Clack-${version}-${machine}.AppImage"

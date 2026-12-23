@@ -49,8 +49,8 @@ static void app_search_fill_local_tab(AppState *state, StrSlice query) {
             memset(hit, 0, sizeof(*hit));
             hit->channel_id = ch->id;
             snprintf(hit->author, sizeof(hit->author), "#%s", ch->name);
-            snprintf(hit->snippet, sizeof(hit->snippet), "%s",
-                     ch->topic[0] != '\0' ? ch->topic : "Channel");
+            const char *detail = ch->topic[0] != '\0' ? ch->topic : "Channel";
+            str_copy_truncated(hit->snippet, sizeof(hit->snippet), str_from_cstr(detail));
         }
     } else if (search->tab == APP_SEARCH_TAB_PEOPLE) {
         for (size_t i = 0; i < state->dir.user_count && search->hit_count < APP_SEARCH_MAX_HITS; i++) {

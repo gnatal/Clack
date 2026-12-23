@@ -125,6 +125,18 @@ size_t utf8_floor_boundary(const char *ptr, size_t len, size_t max_len) {
     return i;
 }
 
+size_t str_copy_truncated(char *dst, size_t cap, StrSlice src) {
+    if (dst == NULL || cap == 0) {
+        return 0;
+    }
+    size_t len = utf8_floor_boundary(src.ptr, src.len, cap - 1u);
+    if (len > 0) {
+        memcpy(dst, src.ptr, len);
+    }
+    dst[len] = '\0';
+    return len;
+}
+
 bool str_has_control_chars(StrSlice s, bool allow_newline_tab) {
     for (size_t i = 0; i < s.len; i++) {
         uint8_t c = (uint8_t)s.ptr[i];

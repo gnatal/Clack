@@ -18,14 +18,14 @@ typedef struct {
 
 static WelcomeField welcome_field_text(AuthField kind) {
     switch (kind) {
-    case AUTH_FIELD_SERVER:       return (WelcomeField){"Server", "host:port, [v6]:port, tls://... or a clack://invite link"};
-    case AUTH_FIELD_NAME:         return (WelcomeField){"User name", "e.g. alice"};
-    case AUTH_FIELD_PASSWORD:     return (WelcomeField){"Password", "8 or more characters"};
-    case AUTH_FIELD_CONFIRM:      return (WelcomeField){"Confirm password", "the same password again"};
-    case AUTH_FIELD_RESET_CODE:   return (WelcomeField){"Reset code", "XXXXX-XXXXX-XXXXX-XXXXX"};
-    case AUTH_FIELD_NEW_PASSWORD: return (WelcomeField){"New password", "8 or more characters"};
-    case AUTH_FIELD_INVITE:       return (WelcomeField){"Invite code (if the server asks)", "XXXXX-XXXXX-XXXXX-XXXXX"};
-    case AUTH_FIELD_TOTP_CODE:    return (WelcomeField){"Authentication code", "123456, or a recovery code"};
+    case AUTH_FIELD_SERVER:       return (WelcomeField){TR("Server"), TR("host:port, [v6]:port, tls://... or a clack://invite link")};
+    case AUTH_FIELD_NAME:         return (WelcomeField){TR("User name"), TR("e.g. alice")};
+    case AUTH_FIELD_PASSWORD:     return (WelcomeField){TR("Password"), TR("8 or more characters")};
+    case AUTH_FIELD_CONFIRM:      return (WelcomeField){TR("Confirm password"), TR("the same password again")};
+    case AUTH_FIELD_RESET_CODE:   return (WelcomeField){TR("Reset code"), "XXXXX-XXXXX-XXXXX-XXXXX"};
+    case AUTH_FIELD_NEW_PASSWORD: return (WelcomeField){TR("New password"), TR("8 or more characters")};
+    case AUTH_FIELD_INVITE:       return (WelcomeField){TR("Invite code (if the server asks)"), "XXXXX-XXXXX-XXXXX-XXXXX"};
+    case AUTH_FIELD_TOTP_CODE:    return (WelcomeField){TR("Authentication code"), TR("123456, or a recovery code")};
     }
     return (WelcomeField){"", ""};
 }
@@ -71,13 +71,13 @@ static void welcome_hero(void) {
             welcome_logo(40.0f, FONT_ID_HEADING);
             welcome_text(str_from_cstr("Clack"), FONT_ID_HEADING, THEME_TEXT);
         }
-        welcome_text(str_from_cstr("Chat that opens instantly."), FONT_ID_TITLE, THEME_TEXT);
-        welcome_text(str_from_cstr("A native desktop client for your own Clack server. There is no browser "
-                                   "engine inside, so it starts in a blink and stays light."),
+        welcome_text(str_from_cstr(TR("Chat that opens instantly.")), FONT_ID_TITLE, THEME_TEXT);
+        welcome_text(str_from_cstr(TR("A native desktop client for your own Clack server. There is no browser "
+                                   "engine inside, so it starts in a blink and stays light.")),
                      FONT_ID_BODY, THEME_TEXT_DIM);
         CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 12, .padding = {0, 0, 8, 0}}}) {
-            welcome_feature("Channels and private messages");
-            welcome_feature("Pictures, voice and video, played right in the chat");
+            welcome_feature(TR("Channels and private messages"));
+            welcome_feature(TR("Pictures, voice and video, played right in the chat"));
             welcome_feature(TR("Encrypted connection to a server key you can verify"));
         }
     }
@@ -98,10 +98,10 @@ static const char *welcome_subtitle(AuthMode mode) {
     case AUTH_MODE_SIGN_IN:  return TR("Welcome back. Sign in to your Clack server.");
     case AUTH_MODE_REGISTER: return TR("Pick a user name and a password for this server.");
     case AUTH_MODE_RESET:
-        return "Ask the server's operator for a reset code (they run clack_server --reset-code with your "
-               "name). It works once, for an hour, and signs you out on every other device.";
+        return TR("Ask the server's operator for a reset code (they run clack_server --reset-code with your "
+               "name). It works once, for an hour, and signs you out on every other device.");
     case AUTH_MODE_TOTP:
-        return "Enter the 6-digit code from your authenticator app. Lost it? Type one of your recovery codes.";
+        return TR("Enter the 6-digit code from your authenticator app. Lost it? Type one of your recovery codes.");
     }
     return "";
 }
@@ -123,12 +123,12 @@ static StrSlice welcome_status(const AppState *state, Arena *frame) {
     if (state->conn_status == CONN_STATUS_CONNECTING) {
         char server[ACCOUNT_ENDPOINT_MAX_BYTES];
         app_server_label(&state->config, server, sizeof(server));
-        return ui_frame_format(frame, "Connecting to %s...", server);
+        return ui_frame_format(frame, TR("Connecting to %s..."), server);
     }
     switch (state->auth_mode) {
-    case AUTH_MODE_SIGN_IN:  return str_from_cstr("Signing in...");
-    case AUTH_MODE_REGISTER: return str_from_cstr("Creating your account...");
-    case AUTH_MODE_RESET:    return str_from_cstr("Setting your new password...");
+    case AUTH_MODE_SIGN_IN:  return str_from_cstr(TR("Signing in..."));
+    case AUTH_MODE_REGISTER: return str_from_cstr(TR("Creating your account..."));
+    case AUTH_MODE_RESET:    return str_from_cstr(TR("Setting your new password..."));
     case AUTH_MODE_TOTP:     return (StrSlice){0};
     }
     return (StrSlice){0};
@@ -174,7 +174,7 @@ static void welcome_submit(const AppState *state) {
     bool is_busy = app_auth_is_busy(state) && state->auth_mode != AUTH_MODE_TOTP;
     Clay_Color idle = is_busy ? THEME_BUTTON_QUIET : THEME_BUTTON;
     Clay_Color hover = is_busy ? THEME_ROW_HOVER : THEME_BUTTON_HOVER;
-    const char *label = is_busy ? "Cancel" : welcome_submit_label(state->auth_mode);
+    const char *label = is_busy ? TR("Cancel") : welcome_submit_label(state->auth_mode);
     Clay_ElementId submit_id = CLAY_ID(MODAL_SUBMIT_ID);
     CLAY({
         .id = submit_id,
@@ -209,7 +209,7 @@ static void welcome_links(const AppState *state) {
         welcome_link_line(TR("Remembered it?"), AUTH_MODE_SIGN_IN, TR("Back to sign in"));
         break;
     case AUTH_MODE_TOTP:
-        welcome_link_line("Wrong account?", AUTH_MODE_SIGN_IN, "Cancel");
+        welcome_link_line(TR("Wrong account?"), AUTH_MODE_SIGN_IN, TR("Cancel"));
         break;
     }
 }
@@ -219,7 +219,7 @@ static void welcome_forgot_link(const AppState *state) {
         return;
     }
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childAlignment = {.x = CLAY_ALIGN_X_RIGHT}}}) {
-        welcome_link(AUTH_MODE_RESET, "Forgot password?");
+        welcome_link(AUTH_MODE_RESET, TR("Forgot password?"));
     }
 }
 
@@ -243,7 +243,7 @@ static void welcome_card(const AppState *state, Arena *frame) {
         welcome_submit(state);
         welcome_links(state);
         if (state->account.hub_fingerprint[0] != '\0') {
-            welcome_text(ui_frame_format(frame, "Server key %.*s", (int)AUTH_FINGERPRINT_CHARS,
+            welcome_text(ui_frame_format(frame, TR("Server key %.*s"), (int)AUTH_FINGERPRINT_CHARS,
                                          state->account.hub_fingerprint),
                          FONT_ID_SMALL, THEME_OFFLINE);
         }

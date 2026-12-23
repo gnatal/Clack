@@ -14,13 +14,20 @@
 # signtool from the Windows SDK is used when present, else osslsigncode.
 set -euo pipefail
 
+# MSYS2 rewrites arguments that start with "/" into Windows paths, which
+# breaks /Q and /fd. Native tools run through this with rewriting off; their
+# path arguments are converted with cygpath.
+run_native() {
+    MSYS2_ARG_CONV_EXCL='*' "$@"
+}
+
 sign_file() {
     [ -n "${CLACK_WIN_SIGN_PFX:-}" ] || return 0
     local ts="${CLACK_WIN_TIMESTAMP_URL:-http://timestamp.digicert.com}"
     local signtool
     signtool="$(ls "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/signtool.exe 2>/dev/null | tail -n 1 || true)"
     if [ -n "${signtool}" ]; then
-        "${signtool}" sign /fd sha256 /td sha256 /tr "${ts}" \
+        run_native "${signtool}" sign /fd sha256 /td sha256 /tr "${ts}" \
             /f "$(cygpath -w "${CLACK_WIN_SIGN_PFX}")" /p "${CLACK_WIN_SIGN_PASSWORD:-}" "$(cygpath -w "$1")"
     else
         osslsigncode sign -h sha256 -ts "${ts}" -pkcs12 "${CLACK_WIN_SIGN_PFX}" \
@@ -52,7 +59,7 @@ for lib in avcodec avformat avutil swscale swresample; do
 done
 for exe in "${app}"/*.exe "${app}"/av*.dll "${app}"/sw*.dll; do
     ldd "${exe}" | awk '{print $3}' | grep -i '^/ucrt64/bin/' | sort -u | while read -r dll; do
-        cp -n "${dll}" "${app}/"
+        [ -e "${app}/$(basename "${dll}")" ] || cp "${dll}" "${app}/"
     done
 done
 # Part 22: UI translations (SDL_GetBasePath() is the exe's folder).
@@ -67,11 +74,11 @@ rm -f "${zip_path}"
 echo "${zip_path}"
 
 iscc="$(command -v iscc || true)"
-if [ -z "${iscc}" ] && [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ]; then
-    iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+if [ -z "${iscc}" ]; then
+    iscc="$(ls "/c/Program Files"*/"Inno Setup "*/ISCC.exe 2>/dev/null | tail -n 1 || true)"
 fi
 if [ -n "${iscc}" ]; then
-    "${iscc}" /Q "/DAppVersion=${version}" "/DSourceDir=$(cygpath -w "${app}")" \
+    run_native "${iscc}" /Q "/DAppVersion=${version}" "/DSourceDir=$(cygpath -w "${app}")" \
         "/DOutputDir=$(cygpath -w "${dist}")" "$(cygpath -w "${root}/tools/package/clack.iss")"
     sign_file "${dist}/Clack-${version}-windows-x86_64-setup.exe"
     echo "${dist}/Clack-${version}-windows-x86_64-setup.exe"

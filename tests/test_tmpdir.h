@@ -15,6 +15,9 @@
 static inline bool test_tmp_make_dir(const char *tag, char out[TEST_TMP_PATH_BYTES]) {
     const char *base = getenv("TMPDIR");
     if (base == NULL || base[0] == '\0') {
+        base = getenv("TEMP");
+    }
+    if (base == NULL || base[0] == '\0') {
         base = "/tmp";
     }
     uint8_t rnd[8] = {0};

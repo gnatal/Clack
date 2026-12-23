@@ -375,6 +375,7 @@ Extracted code comments for `src/core/`, anchored by file and nearby symbol.
 - `bool utf8_is_valid(const char *ptr, size_t len);` — Strict UTF-8 validation: rejects overlong encodings, UTF-16 surrogates, code points above U+10FFFF and truncated sequences.
 - `size_t utf8_prev_boundary(const char *ptr, size_t len, size_t pos);` — Cursor helpers for text known to be valid UTF-8. Positions are byte offsets that always land on code point boundaries.
 - `size_t utf8_floor_boundary(const char *ptr, size_t len, size_t max_len);` — Largest code point boundary <= max_len (for safe truncation).
+- `size_t str_copy_truncated(char *dst, size_t cap, StrSlice src);` — Copies what fits and always NUL-terminates; cuts on a code point boundary, unlike `snprintf("%s")`, so a long topic never reaches the renderer as broken UTF-8. Returns the bytes copied.
 - `bool str_has_control_chars(StrSlice s, bool allow_newline_tab);` — True if the text holds ASCII control characters (C0 or DEL). '\n' and '\t' are permitted when allow_newline_tab is set.
 
 ## `unicode.c`

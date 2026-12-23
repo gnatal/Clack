@@ -71,7 +71,7 @@ static inline uint32_t admin_action_index(AdminAction action, uint32_t param) {
 #define APP_ADMIN_MAX_BARRIERS 64u
 #define APP_ADMIN_AUDIT_PAGE   50u
 #define APP_ADMIN_REPORT_TEXT  1024u
-#define APP_ADMIN_RESULT_BYTES 192u
+#define APP_ADMIN_RESULT_BYTES 256u
 
 typedef struct {
     uint64_t user_id;

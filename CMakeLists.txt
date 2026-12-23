@@ -66,7 +66,11 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND CLACK_SANITIZE)
 endif()
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
-    add_compile_options(-fstack-protector-strong -D_FORTIFY_SOURCE=2)
+    add_compile_options(-fstack-protector-strong)
+    # Distribution builds (Flatpak, rpm) may pass their own level already.
+    if(NOT CMAKE_C_FLAGS MATCHES "_FORTIFY_SOURCE")
+        add_compile_options(-D_FORTIFY_SOURCE=2)
+    endif()
 endif()
 
 # Every first-party target gets the strict warning set through this helper.
@@ -600,6 +604,7 @@ endif()
 add_executable(clack
     src/main.c
     src/cli.c
+    src/self_check.c
     src/workspaces.c
     src/ui/app/app.c
     src/ui/render/render.c
@@ -698,6 +703,9 @@ if(WIN32)
     # Part 17 / Part 20: notification banners (Shell_NotifyIconW), taskbar
     # badge (ITaskbarList3), clack:// registration.
     target_link_libraries(clack PRIVATE shell32 advapi32 ole32 gdi32 user32)
+    # The .exe icon: the installers' shortcuts and the clack:// key point at it.
+    enable_language(RC)
+    target_sources(clack PRIVATE deploy/icons/clack.rc)
     # A GUI program: no console window on double-click.
     set_target_properties(clack PROPERTIES WIN32_EXECUTABLE ON)
 endif()
@@ -768,6 +776,9 @@ clack_test(test_emote_table    tests/unit/test_emote_table.c    clack_ui_logic)
 clack_test(test_selection      tests/unit/test_selection.c      clack_ui_logic)
 clack_test(test_account_file   tests/unit/test_account_file.c   clack_ui_logic)
 clack_test(test_theme          tests/unit/test_theme.c          clack_ui_logic)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_theme PRIVATE m)  # pow() for the WCAG luminance check.
+endif()
 # Part 15: mentions, notifications, 2FA, multi-device key sync.
 clack_test(test_mentions       tests/unit/test_mentions.c       clack_ui_logic)
 clack_test(test_canvas_crdt    tests/unit/test_canvas_crdt.c    clack_ui_logic)

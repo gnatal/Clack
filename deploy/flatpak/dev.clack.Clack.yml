@@ -2,22 +2,18 @@
 #
 #   flatpak-builder --user --install --force-clean build-flatpak deploy/flatpak/dev.clack.Clack.yml
 #
-# Status: written against the freedesktop 24.08 runtime and not yet built in
-# CI. Sources are pinned by tag; pin `commit:` too before submitting to
-# Flathub. The in-app updater stays off here: Flatpak installs are updated
-# by `flatpak update` (src/net/updater.c offers no artifact kind for them).
+# The runtime brings SDL3, SDL3_ttf, SQLite, OpenSSL, Opus, libsecret and
+# FFmpeg (its codecs-extra extension, installed with it, adds H.264). Clack
+# dlopen()s FFmpeg on first use (src/media/ff_lazy.c).
+#
+# The Flathub copy builds from a release tag instead of this checkout:
+# tools/package/pkg-managers.sh writes it. The in-app updater stays off
+# here: `flatpak update` updates Flatpak installs.
 app-id: dev.clack.Clack
 runtime: org.freedesktop.Platform
-runtime-version: '24.08'
+runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
 command: clack
-add-extensions:
-  # Fuller codec set than the runtime's own FFmpeg; Clack dlopen()s FFmpeg
-  # on first use (src/media/ff_lazy.c), so either one works.
-  org.freedesktop.Platform.ffmpeg-full:
-    directory: lib/ffmpeg
-    version: '24.08'
-    add-ld-path: .
 finish-args:
   - --share=network
   - --share=ipc
@@ -31,42 +27,32 @@ finish-args:
 cleanup:
   - /include
   - /lib/pkgconfig
-  - /lib/cmake
+  - /lib/libclack_client.so*
   - '*.a'
+  - '*.la'
 modules:
-  - name: SDL3
-    buildsystem: cmake-ninja
-    config-opts: [-DCMAKE_BUILD_TYPE=Release, -DSDL_TESTS=OFF]
-    sources:
-      - type: git
-        url: https://github.com/libsdl-org/SDL.git
-        tag: release-3.2.26
-
-  - name: SDL3_ttf
-    buildsystem: cmake-ninja
-    config-opts: [-DCMAKE_BUILD_TYPE=Release, -DSDLTTF_VENDORED=ON, -DSDLTTF_HARFBUZZ=ON]
-    sources:
-      - type: git
-        url: https://github.com/libsdl-org/SDL_ttf.git
-        tag: release-3.2.2
-
   - name: libsodium
     config-opts: [--disable-static]
     sources:
       - type: git
         url: https://github.com/jedisct1/libsodium.git
         tag: 1.0.20-RELEASE
+        commit: 9511c982fb1d046470a8b42aa36556cdb7da15de
 
   - name: clack
     buildsystem: cmake-ninja
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
       - -DCLACK_CLIENT_ONLY=ON
-      # Pinned release keys are public; set them for official builds.
-      # - -DCLACK_RELEASE_PUBKEYS=<hex>
+      - -DCLACK_SANITIZE=OFF
     post-install:
       # The binary and share/clack/locales come from CMake's install rules.
       - install -Dm644 deploy/url-scheme/clack.desktop /app/share/applications/dev.clack.Clack.desktop
+      - desktop-file-edit --set-icon=dev.clack.Clack /app/share/applications/dev.clack.Clack.desktop
+      - install -Dm644 deploy/icons/clack-256.png /app/share/icons/hicolor/256x256/apps/dev.clack.Clack.png
+      - install -Dm644 deploy/icons/clack-512.png /app/share/icons/hicolor/512x512/apps/dev.clack.Clack.png
+      - install -Dm644 deploy/flatpak/dev.clack.Clack.metainfo.xml /app/share/metainfo/dev.clack.Clack.metainfo.xml
     sources:
       - type: dir
         path: ../..
+        skip: [build, dist, .git]

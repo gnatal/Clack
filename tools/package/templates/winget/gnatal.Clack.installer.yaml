@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
+PackageIdentifier: gnatal.Clack
+PackageVersion: "@VERSION@"
+InstallerType: inno
+Scope: user
+UpgradeBehavior: install
+Protocols:
+- clack
+ProductCode: "{6F1C2A0E-4E57-4C3B-9C8A-17C1AC000017}_is1"
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/gnatal/Clack/releases/download/v@VERSION@/Clack-@VERSION@-windows-x86_64-setup.exe
+  InstallerSha256: @SHA256_WIN_SETUP@
+ManifestType: installer
+ManifestVersion: 1.12.0

@@ -25,7 +25,7 @@ Prebuilt native desktop installers are published on **[GitHub Releases](https://
 
 | Platform | Architecture | Packages |
 | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`.dmg` installer](https://github.com/gnatal/Clack/releases/latest) · [Homebrew Cask template](tools/package/clack.rb) |
+| **macOS** | Apple Silicon (`arm64`), macOS 15+ | [`.dmg` installer](https://github.com/gnatal/Clack/releases/latest) · [Homebrew Cask template](tools/package/clack.rb) |
 | **Windows** | `x86_64` | [`-setup.exe`](https://github.com/gnatal/Clack/releases/latest) · [`.msi`](https://github.com/gnatal/Clack/releases/latest) · [portable `.zip`](https://github.com/gnatal/Clack/releases/latest) |
 | **Linux** | `x86_64` & `arm64` | [`.AppImage`](https://github.com/gnatal/Clack/releases/latest) · [Debian/Ubuntu `.deb`](https://github.com/gnatal/Clack/releases/latest) · [Fedora/RHEL `.rpm`](https://github.com/gnatal/Clack/releases/latest) · [Flatpak manifest](deploy/flatpak/dev.clack.Clack.yml) |
 

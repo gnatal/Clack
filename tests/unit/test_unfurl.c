@@ -1,5 +1,4 @@
 #include "platform/plat_net.h"
-#include <netinet/in.h>
 #include <string.h>
 
 #include "net/unfurl.h"

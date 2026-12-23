@@ -23,6 +23,7 @@ Calls and huddles.
 - `void app_huddle_init(AppState *state);` — Group Huddles, Screen Sharing & Call Polish (app_huddle.c, Part 19).
 
 ## `app_huddle.c`
+- `if (ics_path != state->prefs.calendar_ics_path) {` — `app_huddle_init` reloads the saved path by passing the pref itself; copying it onto itself with `snprintf` is undefined.
 - **File overview:** Group Huddles, Screen Sharing, Live Annotations, Local Recording, On-Device Captions & Calendar Integration controller (Part 19).
 - `if (huddle_id_assigned && h->crypto != NULL) {` — Recreate crypto bound to authoritative huddle_id if we started it with temp id.
 - `for (uint8_t i = 0; i < prev_count; i++) {` — Remove departed peers and rotate Group Media Key on membership change.

@@ -1,0 +1,41 @@
+# Maintainer: gnatal <https://github.com/gnatal>
+pkgname=clack-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="Lightweight native team chat client with end-to-end encryption (prebuilt)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/gnatal/Clack"
+license=('MIT')
+# The AppImage bundles everything else, including FFmpeg: Clack loads the
+# exact FFmpeg major versions it was built against, not Arch's.
+depends=('glibc' 'gcc-libs' 'zlib' 'fontconfig' 'freetype2' 'harfbuzz' 'fribidi' 'libx11'
+         'libglvnd' 'libdrm' 'alsa-lib' 'libpipewire' 'libthai' 'hicolor-icon-theme')
+optdepends=('libnotify: desktop notifications'
+            'noto-fonts: text'
+            'noto-fonts-emoji: color emoji'
+            'org.freedesktop.secrets: keep the session in the keyring')
+provides=('clack')
+conflicts=('clack')
+options=('!strip' '!debug')
+source=("LICENSE-$pkgver::https://raw.githubusercontent.com/gnatal/Clack/v$pkgver/LICENSE")
+source_x86_64=("https://github.com/gnatal/Clack/releases/download/v$pkgver/Clack-$pkgver-x86_64.AppImage")
+source_aarch64=("https://github.com/gnatal/Clack/releases/download/v$pkgver/Clack-$pkgver-aarch64.AppImage")
+sha256sums=('@SHA256_LICENSE@')
+sha256sums_x86_64=('@SHA256_APPIMAGE_X86_64@')
+sha256sums_aarch64=('@SHA256_APPIMAGE_AARCH64@')
+
+prepare() {
+    chmod +x "Clack-$pkgver-$CARCH.AppImage"
+    "./Clack-$pkgver-$CARCH.AppImage" --appimage-extract > /dev/null
+}
+
+package() {
+    install -d "$pkgdir/opt/clack" "$pkgdir/usr/bin"
+    cp -r squashfs-root/usr/. "$pkgdir/opt/clack/"
+    chmod -R u=rwX,go=rX "$pkgdir/opt/clack"
+    ln -s /opt/clack/bin/clack "$pkgdir/usr/bin/clack"
+    install -Dm644 squashfs-root/usr/share/applications/clack.desktop -t "$pkgdir/usr/share/applications"
+    install -Dm644 squashfs-root/usr/share/icons/hicolor/256x256/apps/clack.png \
+        -t "$pkgdir/usr/share/icons/hicolor/256x256/apps"
+    install -Dm644 "LICENSE-$pkgver" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

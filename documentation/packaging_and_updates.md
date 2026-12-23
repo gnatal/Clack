@@ -19,7 +19,29 @@ Every package ships the `locales/` catalogs and the FFmpeg libraries that `src/m
 | macOS bundle | `Contents/libs` |
 | Windows | Next to `clack.exe` |
 | AppImage | `--library` |
-| `.deb`, `.rpm`, Flatpak | Declared as package dependencies (the Flatpak uses the `ffmpeg-full` extension) |
+| `.deb`, `.rpm` | Declared as package dependencies |
+| Flatpak | In the freedesktop runtime (its `codecs-extra` extension adds H.264) |
+
+### Oldest systems each package runs on
+
+| Package | Needs | Why |
+| :--- | :--- | :--- |
+| `.dmg` | The macOS of the CI runner (15) | Homebrew's libraries target the system they were built on; `macos.sh` writes the real minimum into `Info.plist` |
+| `.AppImage` | glibc 2.39 (Ubuntu 24.04, Fedora 40) | Built on Debian 13 |
+| `.deb` | Debian 13, or an Ubuntu with SDL3 and FFmpeg 7 (`libavcodec61`) | Fixed library versions in `Depends` |
+| `.rpm` | The Fedora release it was built on (44) | Library sonames |
+
+### Verification
+
+`clack --self-check` reports whether the installed translations and FFmpeg load. The app starts without either, so launching it is not enough to catch a broken package. The scripts below install an artifact, run the self-check, draw the welcome screen and (for packages with the hub) run `tools/ci/smoke.sh`:
+
+| Script | Checks |
+| :--- | :--- |
+| `tools/package/verify-linux.sh <artifact>` | `.deb`, `.rpm` or `.AppImage`, as root in a clean container |
+| `tools/package/verify-macos.sh <dmg>` | Also that nothing links outside the bundle, the declared minimum macOS and, with `CLACK_VERIFY_SIGNED=1`, notarization |
+| `tools/package/verify-windows.ps1 -Dist dist -Version <v>` | `.zip`, `-setup.exe` and `.msi`, including `clack://` registration and uninstall |
+
+CI runs all of them for a tag before it drafts the release.
 
 ### Signing secrets (CI)
 
@@ -27,9 +49,9 @@ The release job in `.github/workflows/ci.yml` signs only when its secrets exist.
 
 | Secret / variable | Used for |
 | :--- | :--- |
-| `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `CLACK_MACOS_SIGN_IDENTITY` | Developer ID Application certificate (`apple-actions/import-codesign-certs`) |
-| `NOTARY_APPLE_ID`, `NOTARY_TEAM_ID`, `NOTARY_PASSWORD` | `notarytool store-credentials` → `CLACK_NOTARY_PROFILE` |
-| `WIN_SIGN_PFX` (base64), `WIN_SIGN_PASSWORD` | Authenticode PFX → `CLACK_WIN_SIGN_PFX` |
+| `MACOS_CERT_P12` (base64), `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY` | Developer ID Application certificate and its name (`apple-actions/import-codesign-certs`) |
+| `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | `notarytool store-credentials` → `CLACK_NOTARY_PROFILE` |
+| `WIN_CERT_PFX` (base64), `WIN_CERT_PASSWORD` | Authenticode PFX → `CLACK_WIN_SIGN_PFX` |
 | `vars.CLACK_RELEASE_PUBKEYS` | Public update keys compiled into the client (not secret) |
 
 The macOS script signs from the inside out: libraries, then the executable with an entitlements file (camera and microphone only), then the bundle, then the `.dmg`. It then runs `notarytool submit --wait`, `stapler staple` and `spctl --assess`. The Windows script signs every `.exe` and `.dll` before packing, then signs the installer and the MSI.
@@ -79,10 +101,10 @@ The release signing key never reaches CI:
 ./build/release/clack_release keygen release-key.hex     # prints the public key hex
 # Put the public key in the repository variable CLACK_RELEASE_PUBKEYS.
 
-# Each release: CI uploads dist/clack-update-stable.body (unsigned).
+# Each release: CI attaches clack-update-stable.body (unsigned) to the draft.
 ./build/release/clack_release sign release-key.hex clack-update-stable.body clack-update-stable.txt
 ./build/release/clack_release verify <public-key-hex> clack-update-stable.txt
-# Upload clack-update-stable.txt to the GitHub release.
+# Upload clack-update-stable.txt to the draft, then publish it.
 ```
 
 `tools/package/manifest.sh` writes the body: it hashes each artifact, sets a 90-day expiry and uses the workflow run number as the sequence.

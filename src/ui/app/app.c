@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "core/endian.h"
+#include "core/i18n.h"
 #include "core/log.h"
 #include "core/unicode.h"
 #include "crypto/crypto.h"
@@ -36,11 +37,11 @@ const DirChannel *app_active_channel(const AppState *state) {
 
 const char *app_status_label(const AppState *state) {
     switch (state->conn_status) {
-    case CONN_STATUS_CONNECTING:     return "Connecting...";
-    case CONN_STATUS_AUTHENTICATING: return "Signing in...";
-    case CONN_STATUS_ONLINE:         return "Online";
-    case CONN_STATUS_REFUSED:        return "Sign-in refused";
-    case CONN_STATUS_SIGNED_OUT:     return "Signed out";
+    case CONN_STATUS_CONNECTING:     return TR("Connecting...");
+    case CONN_STATUS_AUTHENTICATING: return TR("Signing in...");
+    case CONN_STATUS_ONLINE:         return TR("Online");
+    case CONN_STATUS_REFUSED:        return TR("Sign-in refused");
+    case CONN_STATUS_SIGNED_OUT:     return TR("Signed out");
     }
     return "";
 }
@@ -1121,7 +1122,7 @@ void app_switch_account(AppState *state, const AppConfig *config, NetCredentials
         LOG_ERROR("could not open the account: %s", err_str(err));
         transport_stop(&state->transport);
         char message[APP_MAX_NOTICE_BYTES];
-        snprintf(message, sizeof(message), "Could not open this account's local history (%s).", err_str(err));
+        snprintf(message, sizeof(message), TR("Could not open this account's local history (%s)."), err_str(err));
         app_auth_open_welcome(state, message);
     }
 }

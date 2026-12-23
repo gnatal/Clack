@@ -1,6 +1,7 @@
 #include "ui/model/sync/list_table.h"
 
 #include <errno.h>
+#include <float.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,7 +50,7 @@ static bool list_parse_number(StrSlice value, double *out) {
     errno = 0;
     char *end = NULL;
     double v = strtod(buf, &end);
-    if (errno != 0 || end != buf + value.len || !isfinite(v)) {
+    if (errno != 0 || end != buf + value.len || !(fabs(v) <= DBL_MAX)) {
         return false;
     }
     *out = v;

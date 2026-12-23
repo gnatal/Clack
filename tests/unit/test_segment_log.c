@@ -170,8 +170,8 @@ static void test_rotation_and_reopen(void) {
 
     char seg2_path[320];
     snprintf(seg2_path, sizeof(seg2_path), "%s/ch-0000000000000007-00000002.seg", dir);
-    struct stat st = {0};
-    CHECK(stat(seg2_path, &st) == 0 && st.st_size > 0);
+    PlatStat st = {0};
+    CHECK(plat_stat(seg2_path, &st) == 0 && st.st_size > 0);
 
     BootQuotaTracker tracker = {0};
     CHECK(seglog_open(&cfg, boot_quota_cb, &tracker, &log) == ERR_OK);
@@ -216,11 +216,11 @@ static void test_crc32_tail_recovery(void) {
     char seg_path[320];
     snprintf(seg_path, sizeof(seg_path), "%s/ch-0000000000000005-00000000.seg", dir);
 
-    int fd = open(seg_path, O_WRONLY | O_APPEND);
+    int fd = plat_open(seg_path, O_WRONLY | O_APPEND, 0600);
     CHECK(fd >= 0);
     const uint8_t torn[21] = {0x31, 0x43, 0x45, 0x52, 0x20, 0x00, 0x00, 0x00, 0x45, 0x01, 0x00};
-    CHECK(write(fd, torn, sizeof(torn)) == (ssize_t)sizeof(torn));
-    close(fd);
+    CHECK(plat_write(fd, torn, sizeof(torn)) == (ssize_t)sizeof(torn));
+    plat_close(fd);
 
     CHECK(seglog_open(&cfg, NULL, NULL, &log) == ERR_OK);
     CHECK(seglog_recovered_truncations(log) == 1u);
@@ -252,22 +252,25 @@ static void test_crc32_tail_recovery(void) {
     CHECK(vc.payload_ok && vc.count == 50u && vc.last_id == 50u);
     seglog_close(&log);
 
-    CHECK(stat(seg_path, &st) == 0);
-    off_t clean_size = st.st_size;
-    CHECK(truncate(seg_path, clean_size + 8192) == 0);
+    CHECK(plat_stat(seg_path, &st) == 0);
+    int64_t clean_size = st.st_size;
+    fd = plat_open(seg_path, O_RDWR, 0600);
+    CHECK(fd >= 0);
+    CHECK(plat_ftruncate(fd, (uint64_t)clean_size + 8192u) == 0);
+    plat_close(fd);
 
     char bad_path[320];
     snprintf(bad_path, sizeof(bad_path), "%s/ch-0000000000000009-00000000.seg", dir);
-    fd = open(bad_path, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+    fd = plat_open(bad_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     CHECK(fd >= 0);
-    CHECK(write(fd, "CSEG\x01\x00", 6) == 6);
-    close(fd);
+    CHECK(plat_write(fd, "CSEG\x01\x00", 6) == 6);
+    plat_close(fd);
 
     CHECK(seglog_open(&cfg, NULL, NULL, &log) == ERR_OK);
     CHECK(seglog_recovered_truncations(log) == 1u);
     CHECK(seglog_total_records(log) == 50u);
-    CHECK(stat(seg_path, &st) == 0 && st.st_size == clean_size);
-    CHECK(stat(bad_path, &st) < 0);
+    CHECK(plat_stat(seg_path, &st) == 0 && st.st_size == clean_size);
+    CHECK(plat_stat(bad_path, &st) < 0);
 
     seglog_close(&log);
     remove_temp_dir(dir);

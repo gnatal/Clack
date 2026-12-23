@@ -1,5 +1,4 @@
 #include "platform/plat_net.h"
-#include <netinet/in.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>

@@ -251,6 +251,10 @@ bool plat_pollfd_is(const PlatPollFd *entry, int fd) {
     return fd >= 0 && entry->fd == plat_sock(fd);
 }
 
+int plat_pollfd_fd(const PlatPollFd *entry) {
+    return plat_fd(entry->fd);
+}
+
 int plat_poll(PlatPollFd *fds, size_t count, int timeout_ms) {
     if (count > (size_t)ULONG_MAX) {
         errno = EINVAL;
@@ -450,6 +454,10 @@ PlatPollFd plat_pollfd(int fd, short events) {
 
 bool plat_pollfd_is(const PlatPollFd *entry, int fd) {
     return fd >= 0 && entry->fd == fd;
+}
+
+int plat_pollfd_fd(const PlatPollFd *entry) {
+    return entry->fd;
 }
 
 int plat_poll(PlatPollFd *fds, size_t count, int timeout_ms) {

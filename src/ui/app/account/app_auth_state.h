@@ -20,7 +20,7 @@ typedef struct AppState AppState;
 typedef struct FeedLayoutInfo FeedLayoutInfo;
 
 #define APP_MAX_PATH_BYTES 1024u
-#define APP_MAX_NOTICE_BYTES 256u
+#define APP_MAX_NOTICE_BYTES 512u
 #define APP_MODAL_MAX_FIELDS 16u
 
 typedef enum {

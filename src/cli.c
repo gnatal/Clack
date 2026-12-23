@@ -12,6 +12,7 @@
 #include "platform/plat_fs.h"
 #include "platform/plat_paths.h"
 #include "platform/plat_url_scheme.h"
+#include "self_check.h"
 #include "ui/model/settings/account_file.h"
 
 #define CLI_DEFAULT_HOST "127.0.0.1"
@@ -53,6 +54,8 @@ static void cli_print_usage(const char *program) {
             "  --register-url-handler\n"
             "                       Make this program open clack:// links for this user\n"
             "                       (Windows registry / Linux .desktop file) and exit\n"
+            "  --self-check         Check that the installed translations and media libraries\n"
+            "                       load, print the result and exit (opens no window)\n"
             "  --cache-max-mb <N>   Max disk media cache size in MiB (default 1024)\n"
             "  --help               Show this help\n",
             program);
@@ -226,6 +229,9 @@ CliResult cli_parse(int argc, char **argv, AppConfig *out_config) {
     }
     if (argc == 2 && strcmp(argv[1], "--register-url-handler") == 0) {
         return cli_register_url_handler();
+    }
+    if (argc == 2 && strcmp(argv[1], "--self-check") == 0) {
+        return self_check_run() ? CLI_EXIT_OK : CLI_EXIT_ERROR;
     }
     int i = 1;
     while (i < argc) {

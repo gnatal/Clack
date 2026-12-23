@@ -17,7 +17,7 @@ cask "clack" do
   desc "Native C11 + SDL3 desktop team chat client with zero-knowledge E2EE and VS Code themes"
   homepage "https://gnatal.github.io/Clack/"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: ">= :sequoia"
   depends_on arch: :arm64
 
   app "Clack.app"

@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
+PackageIdentifier: gnatal.Clack
+PackageVersion: "@VERSION@"
+PackageLocale: en-US
+Publisher: Clack
+PublisherUrl: https://github.com/gnatal
+PublisherSupportUrl: https://github.com/gnatal/Clack/issues
+PackageName: Clack
+PackageUrl: https://gnatal.github.io/Clack/
+License: MIT
+LicenseUrl: https://github.com/gnatal/Clack/blob/main/LICENSE
+ShortDescription: Lightweight native team chat client for self-hosted hubs, with end-to-end encryption.
+Moniker: clack
+Tags:
+- chat
+- e2ee
+- self-hosted
+- team-chat
+ReleaseNotesUrl: https://github.com/gnatal/Clack/releases/tag/v@VERSION@
+ManifestType: defaultLocale
+ManifestVersion: 1.12.0

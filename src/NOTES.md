@@ -85,6 +85,9 @@ Extracted code comments for `src/`, anchored by file and nearby symbol.
 - `workspaces_open_link(&m->workspaces, str_from_cstr(config->open_link), &m->frame);` — Part 14A: a clack:// permalink from the command line / URL handler.
 - `crypto_wipe(config.stdin_password, sizeof(config.stdin_password));` — The workspace took its copy of a --password-stdin password (and wipes it once used); drop this one now.
 
+## `self_check.c`
+- **File overview:** `clack --self-check`, run by `tools/package/verify-*` on clean machines. A missing FFmpeg library or `locales/` folder does not stop the app from starting, so a plain launch test would pass on a broken package.
+
 ## `workspaces.c`
 - **File overview:** The workspaces of one window (Part 13). See workspaces.h.
 - **File overview:** Isolation: every workspace is its own AppState, opened from its own AppConfig, so its database ("clack-<user>@<host>-<port>.db"), media cache ("<db>-media"), search index (inside that database) and keychain items ("<user>@<host:port>") never overlap with another's. Two workspaces may not be the same account: is_account_open_elsewhere() refuses a second session on the same files, and ws_record() refuses a second entry with the same (hub identity, user id) reached through another address.

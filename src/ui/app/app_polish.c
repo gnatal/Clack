@@ -18,7 +18,7 @@ static bool polish_try_locales_dir(AppPolish *p, const char *dir) {
     return true;
 }
 
-static void polish_find_locales_dir(AppPolish *p) {
+static bool polish_find_installed_locales(AppPolish *p) {
     const char *base = SDL_GetBasePath();
     if (base != NULL) {
         static const char *const SUFFIXES[] = {"locales/", "../Resources/locales/", "../share/clack/locales/"};
@@ -26,9 +26,23 @@ static void polish_find_locales_dir(AppPolish *p) {
             char dir[UPDATER_PATH_MAX];
             int n = snprintf(dir, sizeof(dir), "%s%s", base, SUFFIXES[i]);
             if (n > 0 && (size_t)n < sizeof(dir) && polish_try_locales_dir(p, dir)) {
-                return;
+                return true;
             }
         }
+    }
+    return false;
+}
+
+bool app_polish_has_installed_locales(void) {
+    AppPolish *p = calloc(1u, sizeof(*p));
+    bool is_found = p != NULL && polish_find_installed_locales(p);
+    free(p);
+    return is_found;
+}
+
+static void polish_find_locales_dir(AppPolish *p) {
+    if (polish_find_installed_locales(p)) {
+        return;
     }
 #ifdef CLACK_SOURCE_LOCALES_DIR
     (void)polish_try_locales_dir(p, CLACK_SOURCE_LOCALES_DIR "/");

@@ -7,27 +7,26 @@
 #include "crypto/crypto.h"
 #include "crypto/page_cipher.h"
 #include "db/db.h"
+#include "test_tmpdir.h"
 #include "test_util.h"
 
 #define MARKER "zebra-plaintext-marker"
 
 typedef struct {
-    char dir[512];
+    char dir[TEST_TMP_PATH_BYTES];
     char path[600];
     char wal[640];
 } TempDb;
 
 static void temp_db_init(TempDb *t, const char *name) {
-    const char *base = getenv("TMPDIR");
-    snprintf(t->dir, sizeof(t->dir), "%s/clack-dbcrypt-XXXXXX", (base != NULL && base[0] != '\0') ? base : "/tmp");
-    CHECK(mkdtemp(t->dir) != NULL);
+    CHECK(test_tmp_make_dir("dbcrypt", t->dir));
     snprintf(t->path, sizeof(t->path), "%s/%s", t->dir, name);
     snprintf(t->wal, sizeof(t->wal), "%s-wal", t->path);
 }
 
 static void temp_db_remove(TempDb *t) {
     db_delete_files(t->path);
-    rmdir(t->dir);
+    test_tmp_remove_dir(t->dir);
 }
 
 static DbCipher make_cipher(PageCipherKey *key, uint8_t fill) {

@@ -244,6 +244,7 @@ App state, startup, per-frame tick and event dispatch, plus features that span t
 - **File overview:** Part 22: the app side of the signed auto-updater and of UI languages.
 - `static uint64_t g_last_auto_check_ms;` — One automatic check a day for the whole process, however many workspaces have update checks on (main thread only).
 - `static bool polish_try_locales_dir(AppPolish *p, const char *dir) {` — Languages
+- `bool app_polish_has_installed_locales(void);` — Installed layouts only: the source-tree fallback would hide a package that forgot its translations.
 - `static void polish_find_locales_dir(AppPolish *p) {` — Installed layouts first; the source tree last, for development builds.
 - `const char *base = SDL_GetBasePath();` — Ends with a separator.
 - `return ERR_TOO_LARGE;` — Checked before reading it into memory.

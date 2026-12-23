@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.clack.Clack</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Clack</name>
+  <summary>Lightweight native team chat</summary>
+  <developer id="dev.clack">
+    <name>Clack</name>
+  </developer>
+  <description>
+    <p>
+      Clack is a native team chat client for self-hosted hubs. It is written in C with SDL3 and
+      starts without a browser engine.
+    </p>
+    <ul>
+      <li>End-to-end encrypted channels and direct messages</li>
+      <li>Voice and video calls, huddles and screen sharing</li>
+      <li>Threads, reactions, search, reminders and file sharing</li>
+      <li>Imports any VS Code color theme</li>
+    </ul>
+    <p>You need an account on a Clack hub, which you can host yourself.</p>
+  </description>
+  <launchable type="desktop-id">dev.clack.Clack.desktop</launchable>
+  <url type="homepage">https://gnatal.github.io/Clack/</url>
+  <url type="bugtracker">https://github.com/gnatal/Clack/issues</url>
+  <url type="vcs-browser">https://github.com/gnatal/Clack</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>A channel with messages, reactions and code</caption>
+      <image>https://gnatal.github.io/Clack/assets/clack-feed.jpg</image>
+    </screenshot>
+    <screenshot>
+      <caption>The emoji picker</caption>
+      <image>https://gnatal.github.io/Clack/assets/clack-picker.jpg</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
+  </content_rating>
+  <requires>
+    <display_length compare="ge">760</display_length>
+  </requires>
+  <releases>
+    <release version="0.1.0" date="2026-12-23"/>
+  </releases>
+</component>

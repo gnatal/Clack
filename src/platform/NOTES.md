@@ -132,6 +132,7 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 - `ssize_t plat_send2(int fd, const void *a, size_t a_len, const void *b, size_t b_len);` — Sends two buffers in one call (sendmsg / WSASend), for a wrapped ring.
 - `PlatPollFd plat_pollfd(int fd, short events);` — poll() / WSAPoll(). Entries made with plat_pollfd(-1, ...) are ignored.
 - `bool plat_pollfd_is(const PlatPollFd *entry, int fd);` — Whether a poll entry watches `fd` (the handle types differ on Windows).
+- `int plat_pollfd_fd(const PlatPollFd *entry);` — The entry's socket as a plain `int`, so the `poll()` backend never touches a Windows `SOCKET`.
 - `ErrCode plat_wake_open(int *out_read_fd, int *out_write_fd);` — The two ends of a self-wake channel for a poll() loop: a non-blocking pipe on POSIX, a connected loopback TCP pair on Windows (WSAPoll only polls sockets). Close both with plat_wake_close().
 - `void plat_wake_signal(int write_fd);` — Never blocks; a full channel already means "wake".
 

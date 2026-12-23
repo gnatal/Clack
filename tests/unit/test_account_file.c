@@ -1,8 +1,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
+#include "test_tmpdir.h"
 #include "test_util.h"
 #include "ui/model/settings/account_file.h"
 
@@ -95,11 +95,8 @@ static void test_db_path(void) {
 }
 
 static void test_file_save_and_load(void) {
-    const char *tmp = getenv("TMPDIR");
-    char dir[512];
-    int n = snprintf(dir, sizeof(dir), "%s/clack-account-test-XXXXXX", (tmp != NULL && tmp[0] != '\0') ? tmp : "/tmp");
-    CHECK(n > 0 && (size_t)n < sizeof(dir));
-    if (mkdtemp(dir) == NULL) {
+    char dir[TEST_TMP_PATH_BYTES];
+    if (!test_tmp_make_dir("account", dir)) {
         CHECK(false);
         return;
     }
@@ -125,7 +122,7 @@ static void test_file_save_and_load(void) {
     }
     CHECK(account_file_load(path, &loaded) == ERR_INVALID_ARG);
     remove(path);
-    rmdir(dir);
+    test_tmp_remove_dir(dir);
 }
 
 int main(void) {
