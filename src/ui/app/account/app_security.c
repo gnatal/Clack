@@ -20,11 +20,11 @@ static void app_sec_result(AppState *state, bool is_error, const char *text) {
 
 static bool app_sec_require_online(AppState *state) {
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        app_sec_result(state, true, "Connect to the server first.");
+        app_sec_result(state, true, TR("Connect to the server first."));
         return false;
     }
     if (state->sec.pending != SEC_PENDING_NONE) {
-        app_sec_result(state, true, "Still waiting for the server's answer.");
+        app_sec_result(state, true, TR("Still waiting for the server's answer."));
         return false;
     }
     return true;
@@ -260,7 +260,7 @@ void app_sec_backup_create(AppState *state) {
 
 void app_sec_backup_restore(AppState *state, StrSlice typed_key) {
     if (!dlink_recovery_key_normalize(typed_key, state->sec.restore_key)) {
-        app_sec_result(state, true, "A recovery key is 32 letters and digits (dashes optional).");
+        app_sec_result(state, true, TR("A recovery key is 32 letters and digits (dashes optional)."));
         return;
     }
     if (!app_sec_require_online(state)) {
@@ -297,12 +297,12 @@ static void app_sec_restore_from(AppState *state, const NetEvent *evt) {
     }
     crypto_wipe(state->sec.restore_key, sizeof(state->sec.restore_key));
     if (err == ERR_NOT_FOUND) {
-        app_sec_result(state, true, "This account has no key backup on the server.");
+        app_sec_result(state, true, TR("This account has no key backup on the server."));
     } else if (err != ERR_OK) {
-        app_sec_result(state, true, "That recovery key does not open the backup.");
+        app_sec_result(state, true, TR("That recovery key does not open the backup."));
     } else {
         app_e2ee_adopt_identity(state, &id);
-        app_sec_result(state, false, "Keys restored: this device reads your encrypted messages now.");
+        app_sec_result(state, false, TR("Keys restored: this device reads your encrypted messages now."));
         if (state->modal == MODAL_DEVICE_LINK) {
             state->modal = MODAL_NONE;
         }
@@ -359,13 +359,13 @@ void app_sec_link_request(AppState *state) {
     }
     uint8_t commitment[DLINK_KEY_BYTES];
     if (dlink_request_begin(link_id, &state->sec.link, commitment) != ERR_OK) {
-        app_sec_result(state, true, "Could not start linking.");
+        app_sec_result(state, true, TR("Could not start linking."));
         return;
     }
     state->sec.link_stage = LINK_STAGE_REQUESTED;
     state->sec.link_deadline_ms = (int64_t)SDL_GetTicks() + APP_LINK_TIMEOUT_MS;
     app_sec_link_send(state, PROTO_LINK_REQUEST, bytes_make(commitment, sizeof(commitment)));
-    app_sec_result(state, false, "Open Clack on a device that is already signed in to approve this one.");
+    app_sec_result(state, false, TR("Open Clack on a device that is already signed in to approve this one."));
 }
 
 void app_sec_link_approve(AppState *state) {
@@ -373,7 +373,7 @@ void app_sec_link_approve(AppState *state) {
         return;
     }
     if (state->sec.needs_link || !state->e2ee.has_identity) {
-        app_sec_link_fail(state, "This device does not hold the account's keys either.");
+        app_sec_link_fail(state, TR("This device does not hold the account's keys either."));
         return;
     }
     uint8_t commitment[DLINK_KEY_BYTES];
@@ -381,7 +381,7 @@ void app_sec_link_approve(AppState *state) {
     uint64_t link_id = state->sec.link.link_id;
     uint8_t pk[DLINK_KEY_BYTES];
     if (dlink_offer_begin(link_id, commitment, &state->sec.link, pk) != ERR_OK) {
-        app_sec_link_fail(state, "Could not start linking.");
+        app_sec_link_fail(state, TR("Could not start linking."));
         return;
     }
     state->sec.link_stage = LINK_STAGE_OFFERED;
@@ -394,7 +394,7 @@ void app_sec_link_confirm(AppState *state) {
     }
     uint8_t payload[DLINK_PAYLOAD_BYTES];
     if (dlink_seal_identity(&state->sec.link, &state->e2ee.identity, payload) != ERR_OK) {
-        app_sec_link_fail(state, "Could not seal the keys.");
+        app_sec_link_fail(state, TR("Could not seal the keys."));
         return;
     }
     app_sec_link_send(state, PROTO_LINK_PAYLOAD, bytes_make(payload, sizeof(payload)));
@@ -408,7 +408,7 @@ void app_sec_link_cancel(AppState *state) {
     if (state->sec.link_stage == LINK_STAGE_SENT) {
         app_sec_link_reset(state);
     } else {
-        app_sec_link_fail(state, "Linking cancelled.");
+        app_sec_link_fail(state, TR("Linking cancelled."));
     }
     if (state->modal == MODAL_DEVICE_LINK && !state->sec.needs_link) {
         state->modal = MODAL_NONE;
@@ -419,7 +419,7 @@ void app_sec_identity_reset(AppState *state) {
     state->sec.needs_link = false;
     state->sec.is_identity_deferred = false;
     app_e2ee_publish_identity(state);
-    app_notice(state, "This device now uses its own encryption keys. Older encrypted messages stay unreadable here.");
+    app_notice(state, TR("This device now uses its own encryption keys. Older encrypted messages stay unreadable here."));
     if (state->modal == MODAL_DEVICE_LINK) {
         state->modal = MODAL_NONE;
     }
@@ -443,7 +443,7 @@ static void app_sec_link_on_request(AppState *state, const NetEvent *evt) {
     if (state->modal == MODAL_NONE) {
         state->modal = MODAL_DEVICE_LINK;
     }
-    app_notice(state, "A new device wants to sign in as you. Approve it only if it is yours.");
+    app_notice(state, TR("A new device wants to sign in as you. Approve it only if it is yours."));
 }
 
 static void app_sec_link_on_payload(AppState *state, const NetEvent *evt) {
@@ -452,7 +452,7 @@ static void app_sec_link_on_payload(AppState *state, const NetEvent *evt) {
                                       bytes_make(evt->data.device_link.data, evt->data.device_link.data_len), &id);
     app_sec_link_reset(state);
     if (err != ERR_OK) {
-        app_sec_result(state, true, "The keys did not arrive intact. Try linking again.");
+        app_sec_result(state, true, TR("The keys did not arrive intact. Try linking again."));
         return;
     }
     app_e2ee_adopt_identity(state, &id);
@@ -460,7 +460,7 @@ static void app_sec_link_on_payload(AppState *state, const NetEvent *evt) {
     if (state->modal == MODAL_DEVICE_LINK) {
         state->modal = MODAL_NONE;
     }
-    app_notice(state, "This device is linked: it reads your encrypted messages now.");
+    app_notice(state, TR("This device is linked: it reads your encrypted messages now."));
 }
 
 static void app_sec_link_step(AppState *state, const NetEvent *evt) {
@@ -473,7 +473,7 @@ static void app_sec_link_step(AppState *state, const NetEvent *evt) {
         uint8_t pk[DLINK_KEY_BYTES];
         if (state->sec.link_stage != LINK_STAGE_REQUESTED || data.len != DLINK_KEY_BYTES ||
             dlink_on_offer(&state->sec.link, data.ptr, pk) != ERR_OK) {
-            app_sec_link_fail(state, "Linking failed.");
+            app_sec_link_fail(state, TR("Linking failed."));
             return;
         }
         app_sec_link_send(state, PROTO_LINK_REVEAL, bytes_make(pk, sizeof(pk)));
@@ -483,7 +483,7 @@ static void app_sec_link_step(AppState *state, const NetEvent *evt) {
     case PROTO_LINK_REVEAL:
         if (state->sec.link_stage != LINK_STAGE_OFFERED || data.len != DLINK_KEY_BYTES ||
             dlink_on_reveal(&state->sec.link, data.ptr) != ERR_OK) {
-            app_sec_link_fail(state, "Linking stopped: the new device's key did not match. Nothing was sent.");
+            app_sec_link_fail(state, TR("Linking stopped: the new device's key did not match. Nothing was sent."));
             return;
         }
         app_sec_link_show_sas(state);
@@ -495,7 +495,7 @@ static void app_sec_link_step(AppState *state, const NetEvent *evt) {
         break;
     case PROTO_LINK_CANCEL:
         app_sec_link_reset(state);
-        app_sec_result(state, true, "Linking was cancelled on the other device.");
+        app_sec_result(state, true, TR("Linking was cancelled on the other device."));
         break;
     }
 }
@@ -551,12 +551,12 @@ void app_sec_on_net_event(AppState *state, NetEvent *evt) {
 static const char *app_sec_refusal_text(AppSecPending pending, ErrCode code) {
     switch (code) {
     case ERR_AUTH_FAILED:
-        return (pending == SEC_PENDING_TOTP) ? "Wrong password or code." : "Wrong password.";
+        return (pending == SEC_PENDING_TOTP) ? TR("Wrong password or code.") : TR("Wrong password.");
     case ERR_RATE_LIMITED: return TR("Too many attempts. Wait a few minutes, then try again.");
-    case ERR_BUSY:         return "The server is busy with another request from you. Try again.";
+    case ERR_BUSY:         return TR("The server is busy with another request from you. Try again.");
     case ERR_FORBIDDEN:
-        return (pending == SEC_PENDING_TOTP) ? "Two-factor authentication is not available, or already on."
-                                             : "The server refused the request.";
+        return (pending == SEC_PENDING_TOTP) ? TR("Two-factor authentication is not available, or already on.")
+                                             : TR("The server refused the request.");
     default:               return NULL;
     }
 }
@@ -565,8 +565,8 @@ bool app_sec_on_server_error(AppState *state, ErrCode code) {
     if (state->sec.link_stage == LINK_STAGE_REQUESTED && (code == ERR_PEER_OFFLINE || code == ERR_BUSY)) {
         app_sec_link_reset(state);
         app_sec_result(state, true, (code == ERR_PEER_OFFLINE)
-                                        ? "None of your other devices is online. Open Clack there, then try again."
-                                        : "Another link is in progress. Try again in a moment.");
+                                        ? TR("None of your other devices is online. Open Clack there, then try again.")
+                                        : TR("Another link is in progress. Try again in a moment."));
         return true;
     }
     if (state->sec.pending == SEC_PENDING_NONE) {
@@ -598,7 +598,7 @@ void app_sec_tick(AppState *state, int64_t now_ms) {
             state->modal = MODAL_NONE;
         }
     } else {
-        app_sec_link_fail(state, "Linking timed out.");
+        app_sec_link_fail(state, TR("Linking timed out."));
     }
     state->needs_redraw = true;
 }

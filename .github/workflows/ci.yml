@@ -25,7 +25,7 @@ jobs:
     name: macOS arm64
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install dependencies
         run: brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus openssl@3
       - name: Configure
@@ -53,7 +53,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     container: debian:trixie
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install dependencies
         run: sh tools/ci/install-deps-debian.sh
       - name: Configure (libsecret required)
@@ -83,7 +83,7 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -119,7 +119,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Check the tag, the version and the signing setup
         env:
           CLACK_RELEASE_PUBKEYS: ${{ vars.CLACK_RELEASE_PUBKEYS }}
@@ -152,7 +152,7 @@ jobs:
       HAS_NOTARY: ${{ secrets.APPLE_ID != '' }}
       HAS_WIN_CERT: ${{ secrets.WIN_CERT_PFX != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Version from tag
         shell: bash
         run: echo "CLACK_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
@@ -256,7 +256,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: fedora:44
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build and package
         run: |
           dnf install -y cmake ninja-build gcc pkgconf-pkg-config rpm-build SDL3-devel SDL3_ttf-devel \
@@ -288,7 +288,7 @@ jobs:
           - {package: AppImage, image: "ubuntu:24.04", arch: ARM64, runner: ubuntu-24.04-arm}
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           name: clack-${{ matrix.package == 'rpm' && 'Fedora' || 'Linux' }}-${{ matrix.arch }}
@@ -304,7 +304,7 @@ jobs:
     needs: [release]
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           name: clack-macOS-ARM64
@@ -322,7 +322,7 @@ jobs:
     env:
       HAS_WIN_CERT: ${{ secrets.WIN_CERT_PFX != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           name: clack-Windows-X64
@@ -345,7 +345,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: debian:trixie
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           path: dist

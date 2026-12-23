@@ -170,6 +170,7 @@ Writing, sending, forwarding and translating messages, with their media and emoj
 - `float width;` — Feed width they were measured at.
 - `FeedAnchor anchor;` — Captured before any height changed.
 - `#define APP_SEARCH_MAX_HITS 50u` — Local search (Part 10, app_search.c): Ctrl/Cmd+F.
+- `char author[PROTO_MAX_NAME_BYTES + 2];` — A full-length name plus its `#` or `@` prefix (Channels and People tabs) and the terminator.
 - `char snippet[APP_SEARCH_SNIPPET_BYTES];` — UTF-8, cut on a character boundary.
 - `uint32_t request_id;` — Newest request; older answers are dropped.
 - `AppSearchTab tab;` — Part 18: Messages / Files / Channels / People.

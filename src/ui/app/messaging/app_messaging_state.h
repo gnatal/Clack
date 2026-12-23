@@ -43,7 +43,7 @@ typedef struct {
   uint64_t channel_id;
   uint64_t author_id;
   int64_t sent_at_ms;
-  char author[PROTO_MAX_NAME_BYTES + 1];
+  char author[PROTO_MAX_NAME_BYTES + 2];
   char snippet[APP_SEARCH_SNIPPET_BYTES];
   bool has_file;
   AttachKind file_kind;

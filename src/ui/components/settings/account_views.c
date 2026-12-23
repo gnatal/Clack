@@ -195,7 +195,7 @@ static void av_status_body(const AppState *state, Arena *frame) {
 }
 
 static void av_link_sas(const AppState *state) {
-    av_small("Check that both devices show the same number:", THEME_TEXT_DIM);
+    av_small(TR("Check that both devices show the same number:"), THEME_TEXT_DIM);
     CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childAlignment = {.x = CLAY_ALIGN_X_CENTER},
                      .padding = {0, 0, 8, 8}},
           .backgroundColor = THEME_INPUT_BG,
@@ -210,49 +210,49 @@ static void av_link_sas(const AppState *state) {
 static void av_link_stage(const AppState *state) {
     switch (state->sec.link_stage) {
     case LINK_STAGE_IDLE:
-        av_button(ACCT_ACT_LINK_REQUEST, 0, "Link with another device", true, false);
+        av_button(ACCT_ACT_LINK_REQUEST, 0, TR("Link with another device"), true, false);
         break;
     case LINK_STAGE_REQUESTED:
-        av_small("Waiting for one of your signed-in devices to approve...", THEME_TEXT_DIM);
-        av_button(ACCT_ACT_LINK_CANCEL, 0, "Cancel", false, false);
+        av_small(TR("Waiting for one of your signed-in devices to approve..."), THEME_TEXT_DIM);
+        av_button(ACCT_ACT_LINK_CANCEL, 0, TR("Cancel"), false, false);
         break;
     case LINK_STAGE_PROMPT:
-        av_small("A new device asks to get this account's encryption keys. Approve only if you are setting it "
-                 "up right now.", THEME_TEXT);
+        av_small(TR("A new device asks to get this account's encryption keys. Approve only if you are setting it "
+                 "up right now."), THEME_TEXT);
         CLAY({.layout = {.childGap = 6}}) {
-            av_button(ACCT_ACT_LINK_APPROVE, 0, "Approve", true, false);
-            av_button(ACCT_ACT_LINK_CANCEL, 0, "Decline", false, false);
+            av_button(ACCT_ACT_LINK_APPROVE, 0, TR("Approve"), true, false);
+            av_button(ACCT_ACT_LINK_CANCEL, 0, TR("Decline"), false, false);
         }
         break;
     case LINK_STAGE_OFFERED:
-        av_small("Waiting for the new device...", THEME_TEXT_DIM);
+        av_small(TR("Waiting for the new device..."), THEME_TEXT_DIM);
         break;
     case LINK_STAGE_COMPARE:
         av_link_sas(state);
         CLAY({.layout = {.childGap = 6}}) {
             if (!state->sec.link.is_requester) {
-                av_button(ACCT_ACT_LINK_CONFIRM, 0, "They match: send keys", true, false);
+                av_button(ACCT_ACT_LINK_CONFIRM, 0, TR("They match: send keys"), true, false);
             }
-            av_button(ACCT_ACT_LINK_CANCEL, 0, "They differ: stop", false, false);
+            av_button(ACCT_ACT_LINK_CANCEL, 0, TR("They differ: stop"), false, false);
         }
         break;
     case LINK_STAGE_SENT:
-        av_small("Keys sent. The new device can read your encrypted messages now.", THEME_STATUS_OK);
+        av_small(TR("Keys sent. The new device can read your encrypted messages now."), THEME_STATUS_OK);
         break;
     }
 }
 
 static void av_link_body(const AppState *state, Arena *frame) {
     if (state->sec.needs_link && state->sec.link_stage == LINK_STAGE_IDLE) {
-        av_small("You already use Clack on another device. To read your encrypted messages here, link this "
-                 "device to it, or restore your keys with your recovery key.", THEME_TEXT);
+        av_small(TR("You already use Clack on another device. To read your encrypted messages here, link this "
+                 "device to it, or restore your keys with your recovery key."), THEME_TEXT);
     }
     av_link_stage(state);
     if (state->sec.needs_link && state->sec.link_stage == LINK_STAGE_IDLE) {
-        av_field(state, 0, "Recovery key", "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", frame);
-        av_small("Lost every device and the key? Start over with new keys: older encrypted messages stay "
-                 "unreadable on this device.", THEME_TEXT_DIM);
-        av_button(ACCT_ACT_IDENTITY_RESET, 0, "Use new keys", false, false);
+        av_field(state, 0, TR("Recovery key"), "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", frame);
+        av_small(TR("Lost every device and the key? Start over with new keys: older encrypted messages stay "
+                 "unreadable on this device."), THEME_TEXT_DIM);
+        av_button(ACCT_ACT_IDENTITY_RESET, 0, TR("Use new keys"), false, false);
     }
     av_result(state);
 }
@@ -291,7 +291,7 @@ void account_modal_body(const AppState *state, Arena *frame) {
 const char *account_modal_title(const AppState *state) {
     switch (state->modal) {
     case MODAL_STATUS:         return "Set a status";
-    case MODAL_DEVICE_LINK:    return state->sec.needs_link ? "Link this device" : "Link a device";
+    case MODAL_DEVICE_LINK:    return state->sec.needs_link ? TR("Link this device") : TR("Link a device");
     case MODAL_CHANNEL_NOTIFY: return "Notifications";
     default:                   return "";
     }
@@ -300,7 +300,7 @@ const char *account_modal_title(const AppState *state) {
 const char *account_modal_submit_label(const AppState *state) {
     switch (state->modal) {
     case MODAL_STATUS:      return "Save";
-    case MODAL_DEVICE_LINK: return state->sec.needs_link ? "Restore with key" : NULL;
+    case MODAL_DEVICE_LINK: return state->sec.needs_link ? TR("Restore with key") : NULL;
     default:                return NULL;
     }
 }

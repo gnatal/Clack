@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "core/i18n.h"
 #include "ui/render/clay_util.h"
 #include "ui/components/settings/account_views.h"
 #include "ui/components/dialogs/admin_console.h"
@@ -524,9 +525,9 @@ static void modals_buttons(const AppState *state, const ModalText *text, bool is
         bool has_submit = text->submit_label.len > 0;
         if (state->modal == MODAL_CALL_DEVICES || state->modal == MODAL_SEARCH ||
             state->modal == MODAL_MEMBERS || state->modal == MODAL_FORWARD || !has_submit) {
-            modals_button(MODAL_CANCEL_ID, str_from_cstr("Close"), true);
+            modals_button(MODAL_CANCEL_ID, str_from_cstr(TR("Close")), true);
         } else {
-            modals_button(MODAL_CANCEL_ID, str_from_cstr("Cancel"), false);
+            modals_button(MODAL_CANCEL_ID, str_from_cstr(TR("Cancel")), false);
             modals_button(MODAL_SUBMIT_ID, text->submit_label, !is_busy);
         }
     }
@@ -543,7 +544,7 @@ static void modals_header(StrSlice title, Arena *frame) {
                 .wrapMode = CLAY_TEXT_WRAP_WORDS,
             }));
         }
-        IconTool close_tool = {.icon = UI_ICON_CLOSE, .tooltip = str_from_cstr("Close")};
+        IconTool close_tool = {.icon = UI_ICON_CLOSE, .tooltip = str_from_cstr(TR("Close"))};
         icon_tool(CLAY_ID(MODAL_CLOSE_ID), &close_tool, frame);
     }
 }
@@ -568,7 +569,11 @@ static void modals_panel(const AppState *state, const ModalText *text, Arena *fr
         .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
         modals_header(text->title, frame);
-        modals_small(text->description, THEME_TEXT_DIM);
+        if (text->description.len > 0) {
+            if (text->description.len > 0) {
+            modals_small(text->description, THEME_TEXT_DIM);
+        }
+        }
         if (state->modal == MODAL_CALL_DEVICES) {
             modals_call_devices(state);
         } else if (state->modal == MODAL_REMIND) {
