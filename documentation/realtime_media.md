@@ -55,13 +55,14 @@ transmits to a direct peer address.
 
 ## 2. NAT Traversal, STUN-Lite, and Zero-Knowledge UDP Relay (TURN Equivalent)
 
-The hub opens a non-blocking IPv4 UDP socket (`hub_call_open_udp`, preferring
+The hub opens a non-blocking dual-stack (IPv4 and IPv6) UDP socket (`hub_call_open_udp`, preferring
 the same port number as the TCP listener and falling back to an OS-assigned
 port) polled directly in the hub's single `poll()` loop (`server/hub/hub_loop.c`).
 
 1. **STUN-Lite Reflexive Probe (`0xC9` -> `0xCA`):**
    * Client sends `[0xC9][12-byte txn_id]`.
    * Hub replies `[0xCA][12-byte txn_id][observed_ipv4_be][observed_udp_port_be]`.
+   * The address is `0` for a client seen over IPv6.
 2. **Direct P2P + Automatic Relay Fallback (ICE-Lite):**
    * When neither participant enables Relay-Only mode, both endpoints transmit
      encrypted `MediaCrypto` datagrams (`0xC6...`) directly to the peer's UDP

@@ -1,0 +1,61 @@
+# One verified backup of clack_server into /var/lib/clack-backups, run daily
+# by clack-backup.timer. The server keeps running.
+#
+#   install -Dm755 deploy/clack-backup.sh /usr/local/lib/clack/clack-backup.sh
+#   install -m644 deploy/clack-backup.service deploy/clack-backup.timer /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now clack-backup.timer
+#   systemctl start clack-backup && journalctl -u clack-backup   # try it now
+#
+# To keep more or fewer than 14, put CLACK_BACKUP_KEEP=30 in
+# /etc/default/clack-backup. Copy the backups to another machine as well: a
+# backup on the same disk does not survive losing the disk.
+
+[Unit]
+Description=Back up the Clack chat server
+Documentation=https://github.com/gnatal/Clack/blob/main/documentation/self_hosting.md
+Documentation=file:///usr/share/doc/clack/self_hosting.md
+After=clack-server.service
+
+[Service]
+Type=oneshot
+Environment=CLACK_SERVER_BIN=/usr/local/bin/clack_server
+Environment=CLACK_BACKUP_KEEP=14
+EnvironmentFile=-/etc/default/clack-backup
+Environment=CLACK_BACKUP_DIR=/var/lib/clack-backups
+ExecStart=/usr/local/lib/clack/clack-backup.sh --config /etc/clack/clack-server.toml
+
+# The same dynamic user as clack-server.service, so it can read the state.
+DynamicUser=yes
+User=clack
+Group=clack
+StateDirectory=clack clack-backups
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/clack
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+
+# Hardening.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged

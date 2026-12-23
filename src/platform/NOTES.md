@@ -208,6 +208,19 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 - `int32_t plat_tm_offset_seconds(const struct tm *local, const struct tm *utc);` — Difference between two broken-down times of the same instant, in seconds (local - utc). Pure; exposed for tests.
 - `int32_t plat_utc_offset_seconds(time_t t);` — This computer's offset from UTC at time t (e.g. -10800 for UTC-3).
 
+## `plat_udp.c`
+- **File overview:** Dual-stack UDP for call media: one socket and one address type for IPv4 and IPv6, used by the hub's relay and the client's call engine.
+- `bool plat_udp_addr_for_socket(const PlatUdpAddr *addr, const PlatUdpSocket *socket, PlatUdpA...` — A dual-stack socket reaches IPv4 peers only through IPv4-mapped IPv6 addresses.
+- `if (port != 0) {` — An OS-chosen port must not be shared with another socket.
+- `is_ready = plat_setsockopt_int(fd, IPPROTO_IPV6, IPV6_V6ONLY, is_loopback ? 1 : 0);` — Set both ways: the system default differs (Windows and some Linux setups).
+- `static bool udp_has_route(const PlatUdpAddr *addr) {` — connect() on a UDP socket sends nothing; it only fails when there is no route.
+- `bool is_found = udp_pick_family(list, AF_INET, out_addr) || udp_pick_family(list, AF_INET6, o...` — IPv4 first: a host with an AAAA record but a broken IPv6 path must keep working. IPv6 is used when there is no A record or no IPv4 route.
+
+## `plat_udp.h`
+- `PLAT_UDP_ANY,` — Every interface, IPv4 and IPv6; IPv4 only when the system has no IPv6.
+- `uint16_t port;` — The bound port, also when 0 was asked for.
+- `bool plat_udp_addr_get_ipv4(const PlatUdpAddr *addr, uint32_t *out_ip_host_order);` — Also unwraps IPv4-mapped addresses. False for real IPv6.
+
 ## `plat_url_scheme.c`
 - `static bool url_append(char *out, size_t cap, size_t *n, const char *text) {` — Pure helpers
 - `static const char *url_desktop_escape(char c) {` — The desktop-entry spec applies two layers: the quoting rule (a backslash before each of: double quote, backtick, dollar, backslash, inside double quotes), then the string escape that doubles every backslash. '%' introduces field codes, so a literal one is "%%".

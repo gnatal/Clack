@@ -26,7 +26,7 @@ Wayland, falling back to X11.
 ### macOS (Homebrew)
 
 ```sh
-brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus openssl@3
+brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus libpng openssl@3
 ```
 
 ### Debian 13 (trixie) / Ubuntu 25.04+
@@ -35,7 +35,7 @@ brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus open
 
 ```sh
 sudo apt install build-essential cmake ninja-build pkg-config \
-    libsdl3-dev libsdl3-ttf-dev libsqlite3-dev libsodium-dev libssl-dev \
+    libsdl3-dev libsdl3-ttf-dev libsqlite3-dev libsodium-dev libssl-dev libpng-dev \
     libopus-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
     libswresample-dev libsecret-1-dev \
     fonts-noto-core fonts-noto-color-emoji
@@ -48,14 +48,14 @@ SDL3_ttf from source first or use the AppImage.
 
 ```sh
 sudo pacman -S --needed base-devel cmake ninja pkgconf sdl3 sdl3_ttf sqlite \
-    libsodium openssl opus ffmpeg libsecret noto-fonts noto-fonts-emoji
+    libsodium openssl opus ffmpeg libpng libsecret noto-fonts noto-fonts-emoji
 ```
 
 ### Fedora 42+
 
 ```sh
 sudo dnf install gcc cmake ninja-build pkgconf-pkg-config SDL3-devel SDL3_ttf-devel \
-    sqlite-devel libsodium-devel openssl-devel opus-devel ffmpeg-free-devel \
+    sqlite-devel libsodium-devel openssl-devel libpng-devel opus-devel ffmpeg-free-devel \
     libsecret-devel google-noto-sans-fonts google-noto-color-emoji-fonts
 ```
 
@@ -69,7 +69,7 @@ pacman -S --needed git zip \
     mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja \
     mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-sdl3-ttf \
     mingw-w64-ucrt-x86_64-sqlite3 mingw-w64-ucrt-x86_64-libsodium \
-    mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-opus mingw-w64-ucrt-x86_64-openssl
+    mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-opus mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-openssl
 ```
 
 Build from the same UCRT64 shell. To run `clack.exe` outside it, either add
@@ -86,7 +86,7 @@ copies the needed DLLs next to the executables.
 | `windows-debug` / `windows-release` | Windows | Debug / Release | Ninja + MinGW GCC; sanitizers off. |
 | `client-release` | any | Release | The `clack` desktop client only (`CLACK_CLIENT_ONLY=ON`): no `clack_server`, no hub tests. |
 | `server-release` | any | Release | `clack_server` only (`CLACK_SERVER_ONLY=ON`): no SDL, fonts or Opus needed. |
-| `linux-server` / `linux-musl-static` | Linux | Release | `clack_server` only (Docker image / static musl binary). |
+| `linux-server` / `linux-musl-static` | Linux | Release | `clack_server` only (Docker image / static musl binary, built on stock Alpine after `tools/ci/install-deps-alpine-static.sh`). |
 
 ```sh
 cmake --preset linux-debug

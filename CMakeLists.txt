@@ -34,7 +34,7 @@ option(CLACK_CLIENT_ONLY "Build only the clack desktop client and its tests" OFF
 if(CLACK_SERVER_ONLY AND CLACK_CLIENT_ONLY)
     message(FATAL_ERROR "CLACK_SERVER_ONLY and CLACK_CLIENT_ONLY cannot both be ON")
 endif()
-option(CLACK_STATIC "Link clack_server statically (musl)" OFF)
+option(CLACK_STATIC "Link clack_server and clack_export statically (musl)" OFF)
 if(CLACK_STATIC)
     set(CMAKE_FIND_LIBRARY_SUFFIXES .a)
     set(OPENSSL_USE_STATIC_LIBS TRUE)
@@ -101,11 +101,16 @@ if(NOT CLACK_SERVER_ONLY)
 endif()
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
-# FFmpeg decodes images, audio and video (Part 3). Imported targets make its
-# headers SYSTEM includes, so they cannot trip -Werror in our code.
-pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
-    libavformat libavcodec libavutil libswscale libswresample)
+# Imported targets make third-party headers SYSTEM includes, so they cannot
+# trip -Werror in our code.
+if(NOT CLACK_CLIENT_ONLY)
+    # The hub re-encodes avatars, which clients always upload as PNG.
+    pkg_check_modules(PNG REQUIRED IMPORTED_TARGET libpng)
+endif()
 if(NOT CLACK_SERVER_ONLY)
+    # FFmpeg decodes images, audio and video (Part 3), in the client only.
+    pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
+        libavformat libavcodec libavutil libswscale libswresample)
     pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
 endif()
 # OpenSSL: HTTPS link unfurling (Part 12) and native TLS 1.3 (Part 13).
@@ -137,6 +142,7 @@ set(CLACK_POLLER_COMMON src/platform/plat_poller_table.c src/platform/plat_polls
 
 add_library(clack_platform STATIC
     src/platform/plat_net.c
+    src/platform/plat_udp.c
     ${CLACK_POLLER_COMMON}
     src/platform/plat_poller_${CLACK_POLLER_BACKEND}.c
     src/platform/plat_fs.c
@@ -192,8 +198,10 @@ function(clack_server_fuzz_tests)
     clack_fuzz(fuzz_server_config tests/fuzz/fuzz_server_config.c clack_hub)
     clack_fuzz(fuzz_scim          tests/fuzz/fuzz_scim.c          clack_hub)
     clack_fuzz(fuzz_segment_log   tests/fuzz/fuzz_segment_log.c   clack_hub)
+    clack_fuzz(fuzz_avatar        tests/fuzz/fuzz_avatar.c        clack_avatar)
     add_test(NAME fuzz_server_config_replay COMMAND fuzz_server_config_replay
         ${CMAKE_SOURCE_DIR}/tests/fixtures/server_config ${CMAKE_SOURCE_DIR}/deploy/clack-server.toml.example)
+    add_test(NAME fuzz_avatar_replay      COMMAND fuzz_avatar_replay      ${CMAKE_SOURCE_DIR}/tests/fixtures/media)
     add_test(NAME fuzz_scim_replay        COMMAND fuzz_scim_replay        ${CMAKE_SOURCE_DIR}/tests/fixtures/scim)
     add_test(NAME fuzz_segment_log_replay COMMAND fuzz_segment_log_replay ${CMAKE_SOURCE_DIR}/tests/fixtures/segment_log)
     set_tests_properties(fuzz_scim_replay fuzz_segment_log_replay PROPERTIES TIMEOUT 300)
@@ -325,11 +333,19 @@ if(OpenSSL_FOUND)
 endif()
 clack_strict(clack_net)
 
+# Avatar renditions for the hub: PNG in, PNG out, no FFmpeg.
+if(NOT CLACK_CLIENT_ONLY)
+    add_library(clack_avatar STATIC src/media/avatar_normalize.c)
+    target_link_libraries(clack_avatar PUBLIC clack_core PRIVATE PkgConfig::PNG)
+    clack_strict(clack_avatar)
+endif()
+
 # Media (Part 3): sniffing, the content-addressed cache, FFmpeg decoding, the
 # worker pool and the audio/video player. Depends on core, crypto (SHA-256
 # content addressing), FFmpeg and SDL (audio output only); never on ui/.
-# The codec half is SDL-free, so the hub can link it to normalize avatars
-# (Part 5); the other half (cache, workers, player) is client only.
+# The codec half is SDL-free, so it can be tested headlessly. Client only: the
+# hub never decodes media.
+if(NOT CLACK_SERVER_ONLY)
 add_library(clack_media_codec STATIC
     src/media/sniff.c
     src/media/ff_source.c
@@ -345,7 +361,7 @@ add_library(clack_media_codec STATIC
     src/media/captions.c
 )
 # Part 22: which FFmpeg a program gets is chosen per executable. By default
-# it links the FFmpeg libraries directly (hub, tools, tests); a target with
+# it links the FFmpeg libraries directly (tools, tests); a target with
 # the CLACK_FFMPEG_LAZY property instead links clack_ffmpeg_lazy, which loads
 # them with dlopen/LoadLibrary on first media use (the desktop client: about
 # 17 ms and 6 MB of RSS less at cold start).
@@ -368,7 +384,6 @@ if(NOT APPLE)
 endif()
 clack_strict(clack_media_codec)
 
-if(NOT CLACK_SERVER_ONLY)
 if(APPLE)
     set(CLACK_SCREEN_CAPTURE_SRC src/media/screen_capture_macos.m)
 elseif(WIN32)
@@ -535,21 +550,22 @@ if(NOT CLACK_CLIENT_ONLY)
         server/hub/config/config_load.c
     )
     target_include_directories(clack_hub PUBLIC server)
-    target_link_libraries(clack_hub PUBLIC clack_core clack_crypto clack_net clack_media_codec clack_platform
+    target_link_libraries(clack_hub PUBLIC clack_core clack_crypto clack_net clack_avatar clack_platform
         PRIVATE SQLite3::SQLite3)
     clack_strict(clack_hub)
 
     add_executable(clack_server server/main.c)
     target_link_libraries(clack_server PRIVATE clack_hub)
     clack_strict(clack_server)
-    if(CLACK_STATIC)
-        target_link_options(clack_server PRIVATE -static)
-    endif()
     install(TARGETS clack_server RUNTIME DESTINATION bin)
     # Part 21: offline Slack-compatible export and its checker.
     add_executable(clack_export server/export/export_main.c)
     target_link_libraries(clack_export PRIVATE clack_hub)
     clack_strict(clack_export)
+    if(CLACK_STATIC)
+        target_link_options(clack_server PRIVATE -static)
+        target_link_options(clack_export PRIVATE -static)
+    endif()
     install(TARGETS clack_export RUNTIME DESTINATION bin)
 endif()
 
@@ -585,13 +601,15 @@ clack_strict(clack_loadgen)
 if(CLACK_SERVER_ONLY)
     # Server-only builds still run the server's own tests.
     enable_testing()
-    foreach(t test_server_config test_invite_codes test_hub_metrics test_hub_routes test_seglog_crash)
+    foreach(t test_server_config test_invite_codes test_hub_metrics test_hub_routes test_seglog_crash
+            test_avatar_normalize test_platform_udp)
         add_executable(${t} tests/unit/${t}.c)
         target_include_directories(${t} PRIVATE tests)
         target_link_libraries(${t} PRIVATE clack_hub clack_net clack_crypto)
         clack_strict(${t})
         add_test(NAME ${t} COMMAND ${t})
     endforeach()
+    target_link_libraries(test_avatar_normalize PRIVATE PkgConfig::PNG)
     target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
     clack_poller_tests()
     clack_server_fuzz_tests()
@@ -791,6 +809,7 @@ clack_test(test_dnd_schedule   tests/unit/test_dnd_schedule.c   clack_ui_logic)
 clack_test(test_platform_paths tests/unit/test_platform_paths.c clack_platform clack_platform_desktop clack_crypto)
 target_compile_definitions(test_platform_paths PRIVATE CLACK_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 clack_test(test_platform_net   tests/unit/test_platform_net.c   clack_platform)
+clack_test(test_platform_udp   tests/unit/test_platform_udp.c   clack_platform)
 clack_poller_tests()
 clack_test(test_os_notify      tests/unit/test_os_notify.c      clack_ui_logic clack_platform)
 clack_test(test_totp           tests/unit/test_totp.c           clack_crypto clack_core)
@@ -806,6 +825,7 @@ clack_test(test_cache_lru tests/unit/test_cache_lru.c clack_media clack_crypto)
 if(NOT CLACK_CLIENT_ONLY)
     clack_test(test_segment_log   tests/unit/test_segment_log.c   clack_hub)
     clack_test(test_seglog_crash  tests/unit/test_seglog_crash.c  clack_hub)
+    clack_test(test_avatar_normalize tests/unit/test_avatar_normalize.c clack_avatar PkgConfig::PNG)
     clack_test(test_hub_metrics   tests/unit/test_hub_metrics.c   clack_hub)
     clack_test(test_server_config tests/unit/test_server_config.c clack_hub)
     target_compile_definitions(test_server_config PRIVATE CLACK_DEPLOY_DIR="${CMAKE_SOURCE_DIR}/deploy")
@@ -822,7 +842,7 @@ endif()
 # Loopback hub integration tests (POSIX process helpers for test_part8/12;
 # portable hub tests enabled on all OSes).
 if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
-    clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net clack_crypto)
+    clack_test(test_hub        tests/integration/test_hub.c clack_hub clack_net clack_crypto clack_media_codec)
     set_tests_properties(test_hub PROPERTIES TIMEOUT 120)
     clack_test(test_part8      tests/integration/test_part8.c clack_hub clack_net clack_crypto)
     target_compile_definitions(test_part8 PRIVATE CLACK_SERVER_BIN="$<TARGET_FILE:clack_server>")

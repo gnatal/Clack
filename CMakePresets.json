@@ -198,7 +198,8 @@
       "name": "linux-musl-static",
       "configurePreset": "linux-musl-static",
       "targets": [
-        "clack_server"
+        "clack_server",
+        "clack_export"
       ]
     },
     {

@@ -12,9 +12,11 @@ Official builds use no paid certificates: the macOS app is ad-hoc signed and the
 | Windows (x86_64) | `-setup.exe` (Inno-style installer), `.msi` (WiX v5), `.zip` | `tools/package/windows.sh`, `tools/package/clack.wxs` | Authenticode (`signtool` or `osslsigncode`) with an RFC 3161 timestamp |
 | Linux (x86_64, arm64) | `.AppImage`, `.deb` | `tools/package/linux.sh` | The update manifest's Ed25519 signature (below) |
 | Linux (Fedora/RHEL) | `.rpm` | `tools/package/rpm.sh`, `tools/package/clack.spec` | Same |
+| Linux server (x86_64, arm64) | `clack-server-<ver>-linux-<arch>.tar.gz`, `clack-server_<ver>_<arch>.deb`, `clack-server-<ver>-1.<arch>.rpm` | `tools/package/server.sh` (static musl build), `tools/package/clack-server.spec` | `SHA256SUMS` |
+| Server image | `ghcr.io/gnatal/clack-server:vX.Y.Z`, `:latest` | `.github/workflows/server-image.yml`, `deploy/Dockerfile` | Registry digest |
 | Linux (Flatpak) | `dev.clack.Clack` | `deploy/flatpak/dev.clack.Clack.yml` | Flathub's own signing |
 
-Every package ships the `locales/` catalogs and the FFmpeg libraries that `src/media/ff_lazy.c` loads on demand:
+Every desktop package ships the `locales/` catalogs and the FFmpeg libraries that `src/media/ff_lazy.c` loads on demand:
 
 | Package | Where the FFmpeg libraries go |
 | :--- | :--- |
@@ -40,6 +42,7 @@ Every package ships the `locales/` catalogs and the FFmpeg libraries that `src/m
 | Script | Checks |
 | :--- | :--- |
 | `tools/package/verify-linux.sh <artifact>` | `.deb`, `.rpm` or `.AppImage`, as root in a clean container |
+| `tools/package/verify-server.sh <artifact>` | Server `.deb`, `.rpm` or `.tar.gz`: `/healthz` with the shipped configuration, the first invite, and backup rotation. CI runs it on every push |
 | `tools/package/verify-macos.sh <dmg>` | Also that nothing links outside the bundle, the declared minimum macOS and, with `CLACK_VERIFY_SIGNED=1`, notarization |
 | `tools/package/verify-windows.ps1 -Dist dist -Version <v>` | `.zip`, `-setup.exe` and `.msi`, including `clack://` registration and uninstall |
 

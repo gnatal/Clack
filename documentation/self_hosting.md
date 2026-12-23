@@ -6,12 +6,48 @@ The hub is **zero-knowledge**: messages, attachments, sender keys and profile se
 
 ---
 
+## Deploy on a VPS in 5 minutes
+
+You need a small Linux VPS (1 vCPU and 512 MB of RAM are enough; x86_64 or arm64) with root access, and a domain name. The installer downloads the newest [release](https://github.com/gnatal/Clack/releases), so it works from the first published release on.
+
+1. **Point DNS at the server.** Create an `A` record for a name such as `chat.example.com` with the server's IPv4 address, and an `AAAA` record if it has IPv6.
+2. **Open the ports**, here with `ufw`, and in your provider's firewall if it has one:
+
+   ```sh
+   ufw allow 7200/tcp    # chat
+   ufw allow 7200/udp    # calls
+   ufw allow 80/tcp      # Let's Encrypt
+   ufw allow 443/tcp     # Caddy (Docker only)
+   ```
+
+3. **Install and start:**
+
+   ```sh
+   curl -fsSLO https://github.com/gnatal/Clack/releases/latest/download/install-vps.sh
+   sudo bash install-vps.sh
+   ```
+
+   It asks for Docker + Caddy (recommended) or systemd + the prebuilt binary, then for the domain and the workspace name. It obtains the certificate, starts the server, turns on daily backups and waits for `/healthz`. `--help` lists options that answer the questions for scripts.
+4. **Join.** The installer ends with a one-time `clack://invite/…` link. Paste it into the server field of the desktop app to create the first account.
+5. **Upgrade** later. The server restarts, so clients drop for a few seconds and reconnect by themselves:
+
+   ```sh
+   cd /opt/clack && docker compose pull && docker compose up -d   # Docker
+   sudo bash install-vps.sh                                       # systemd, or a new Compose file
+   ```
+
+   Running the installer again keeps the configuration and the data. It replaces the unit and Compose files (the previous ones stay as `*.bak`), so put your own changes in a systemd drop-in or in `docker-compose.override.yml`.
+
+---
+
 ## 1. Quick start
 
 | Recipe | Command | Notes |
 | --- | --- | --- |
+| Installer | see [above](#deploy-on-a-vps-in-5-minutes) | Sets up either of the next two, with TLS and backups. |
+| Package | `apt install ./clack-server_<ver>_<arch>.deb` or `dnf install ./clack-server-<ver>-1.<arch>.rpm` | Static binary and units for any Debian or RPM system. Edit `/etc/clack/clack-server.toml`, then `systemctl enable --now clack-server clack-backup.timer`. Cannot be installed next to the desktop `clack` package, which already contains the server. |
 | systemd | see [§8](#8-systemd) | Hardened unit, `DynamicUser`, state in `/var/lib/clack`. |
-| Docker Compose | `cd deploy && cp .env.example .env && docker compose up -d` | Add `--profile caddy` for an automatic Let's Encrypt certificate. |
+| Docker Compose | `cd deploy && cp .env.example .env && docker compose up -d` | Pulls `ghcr.io/gnatal/clack-server`. Add `--profile caddy` for an automatic Let's Encrypt certificate, or `-f docker-compose.yml -f docker-compose.build.yml` to build the image from the checkout. |
 | By hand | `clack_server --config deploy/clack-server.toml.example` | Fine for a LAN or a test. |
 
 On the **first start with an empty database** the server prints a one-time **bootstrap invite** to stdout (`journalctl -u clack-server` or `docker compose logs clack`). It is valid for one account and 7 days. Use it to create the first account. It is never printed again.
@@ -113,6 +149,18 @@ clack_server --verify-backup /srv/backups/clack-2026-12-09
 
 The target must be a new or empty directory. Files are created exclusively without following symlinks and are fsync'd, and the backup is verified before the command reports success. `--verify-backup` re-hashes everything and runs SQLite's integrity check, so restore drills and off-site copies can be checked anywhere. To restore, stop the server and copy the database and the two directories back to the configured paths.
 
+### Daily backups
+
+`deploy/clack-backup.timer` runs `clack-backup.service` every night at about 03:30: it takes a backup, verifies it, and only then deletes the oldest ones beyond the newest 14. The installer and the server packages include it.
+
+```sh
+systemctl enable --now clack-backup.timer
+systemctl start clack-backup && journalctl -u clack-backup    # try it now
+echo CLACK_BACKUP_KEEP=30 > /etc/default/clack-backup          # keep 30 instead
+```
+
+With systemd the backups are in `/var/lib/clack-backups`. With Docker they are in the `clack_clack_backups` volume; take one by hand with `docker compose exec -T clack clack-backup`, and set `CLACK_BACKUP_KEEP` in `.env`. Copy them to another machine as well: a backup on the same disk is lost with the disk.
+
 Backups contain only what the server holds, and that is ciphertext. Users' identity keys live on their devices and in their OS keychains.
 
 ---
@@ -132,7 +180,7 @@ The monitoring endpoints accept only `GET` with a small request (anything else g
 
 - **IPv6:** the default bind `::` is dual-stack (IPv4-mapped addresses are accepted). It falls back to `0.0.0.0` on hosts without IPv6. Clients write IPv6 literals in brackets: `[2001:db8::5]:7200`.
 - **Ports:** 7200/tcp for chat and data, and 7200/udp for the call relay (it uses the TCP port number when free, otherwise an OS-chosen port that clients learn in-band).
-- **Known limitation:** the UDP call relay is **IPv4-only** in this release. Clients reaching the hub over IPv6 can chat normally, but call setup needs IPv4 reachability to the relay.
+- **Calls over IPv6:** the relay answers on IPv4 and IPv6, so calls work on an IPv6-only host, and a caller on one can talk to a callee on the other. Direct (peer-to-peer) media is IPv4-only: a call that cannot use it goes through the relay.
 
 ### Federation: channels shared with another hub (Parts 16 and 20)
 
@@ -170,7 +218,7 @@ Posts, thread replies, edits, deletes, reactions, file posts, documents (canvase
 ## 8. systemd
 
 ```sh
-install -Dm755 clack_server /usr/local/bin/clack_server
+install -Dm755 clack_server /usr/local/bin/clack_server    # from clack-server-<ver>-linux-<arch>.tar.gz
 install -Dm644 deploy/clack-server.toml.example /etc/clack/clack-server.toml
 install -Dm644 deploy/clack-server.service /etc/systemd/system/clack-server.service
 systemctl daemon-reload && systemctl enable --now clack-server
@@ -197,7 +245,9 @@ Its only writable path is `/var/lib/clack`. `ExecReload` sends SIGHUP.
 | Static musl binary | `cmake --preset linux-musl-static && cmake --build --preset linux-musl-static` on Alpine |
 | macOS release (arm64) | `cmake --preset release-macos && cmake --build --preset release-macos` |
 
-The static musl preset needs static archives of SQLite, libsodium, OpenSSL and **FFmpeg** (the server re-encodes uploaded avatars to fixed sizes), which Alpine does not ship for FFmpeg. Build FFmpeg statically first or use the Docker image.
+The static musl preset builds on stock Alpine after `sh tools/ci/install-deps-alpine-static.sh`. The result (about 7 MB, stripped) has no shared-library dependencies and runs on any Linux of the same architecture; `tools/package/server.sh` turns it into the release tarball, `.deb` and `.rpm`. The server does not use FFmpeg: it re-encodes avatars with libpng, and accepts only PNG uploads, which is what every Clack client sends.
+
+A static binary finds the system's CA certificates in `/etc/ssl`. Only federation links with `tls` need them. Where the distribution keeps them elsewhere, set `SSL_CERT_FILE` in a drop-in.
 
 ---
 
@@ -207,5 +257,5 @@ The static musl preset needs static archives of SQLite, libsodium, OpenSSL and *
 - [ ] TLS configured, and clients use `tls://`.
 - [ ] Admin listener on loopback or a private network.
 - [ ] `/var/lib/clack` mode 0700, and the TLS key readable only by the server.
-- [ ] Scheduled `--backup` plus `--verify-backup` of the copies.
+- [ ] `clack-backup.timer` enabled, and copies kept (and checked with `--verify-backup`) on another machine.
 - [ ] Firewall allows only 7200/tcp, 7200/udp (and 80/443 for Caddy).

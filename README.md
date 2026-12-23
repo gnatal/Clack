@@ -34,7 +34,7 @@ Clack is free and has no paid Apple or Microsoft signing certificate, so the fir
 - **macOS:** try to open Clack once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**.
 - **Windows:** in the SmartScreen window, choose **More info → Run anyway**.
 
-Want to run your own hub on a $5 VPS? See [`documentation/self_hosting.md`](documentation/self_hosting.md). Want to compile from source? Jump to [Build and Run](#build-and-run).
+Want to run your own hub on a $5 VPS? See the [5-minute guide](documentation/self_hosting.md#deploy-on-a-vps-in-5-minutes). Want to compile from source? Jump to [Build and Run](#build-and-run).
 
 ---
 
@@ -148,14 +148,14 @@ Prebuilt packages for every OS are attached to each tagged [release](https://git
 **macOS (Homebrew)**
 
 ```sh
-brew install cmake ninja pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus openssl@3
+brew install cmake ninja pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus libpng openssl@3
 ```
 
 **Debian 13 / Ubuntu 25.04+ (apt)**
 
 ```sh
 sudo apt install build-essential cmake ninja-build pkg-config \
-    libsdl3-dev libsdl3-ttf-dev libsqlite3-dev libsodium-dev libssl-dev \
+    libsdl3-dev libsdl3-ttf-dev libsqlite3-dev libsodium-dev libssl-dev libpng-dev \
     libopus-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
     libswresample-dev libsecret-1-dev fonts-noto-core fonts-noto-color-emoji
 ```
@@ -164,13 +164,13 @@ sudo apt install build-essential cmake ninja-build pkg-config \
 
 ```sh
 sudo pacman -S --needed base-devel cmake ninja pkgconf sdl3 sdl3_ttf sqlite \
-    libsodium openssl opus ffmpeg libsecret noto-fonts noto-fonts-emoji
+    libsodium openssl opus ffmpeg libpng libsecret noto-fonts noto-fonts-emoji
 ```
 
 **Windows (MSYS2 UCRT64 shell)**
 
 ```sh
-pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,sdl3,sdl3-ttf,sqlite3,libsodium,ffmpeg,opus,openssl}
+pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,sdl3,sdl3-ttf,sqlite3,libsodium,ffmpeg,opus,libpng,openssl}
 ```
 
 Fedora, older distributions, MSVC status and packaging are covered in [`documentation/building_cross_platform.md`](documentation/building_cross_platform.md).
@@ -275,11 +275,20 @@ Notes:
 - The ngrok address changes each time ngrok restarts unless you reserve one. After it changes, edit the server address in the client.
 - Calls will not connect through the tunnel: the call relay uses UDP, and ngrok forwards TCP only. Chat, files and everything else work.
 
-### Self-host on a $5 VPS (Docker + TLS via Caddy)
+### Self-host on a $5 VPS
+
+Point a domain at the server, then (from the first published release on):
+
+```sh
+curl -fsSLO https://github.com/gnatal/Clack/releases/latest/download/install-vps.sh
+sudo bash install-vps.sh
+```
+
+It sets up Docker + Caddy or systemd + a static binary, with a TLS certificate and daily backups, and ends with a one-time invite link. The [5-minute guide](documentation/self_hosting.md#deploy-on-a-vps-in-5-minutes) covers DNS, ports and upgrades. From a checkout, with Compose:
 
 ```sh
 cd deploy && cp .env.example .env      # set CLACK_DOMAIN and TLS paths
-docker compose --profile caddy up -d
+docker compose -f docker-compose.yml -f docker-compose.build.yml --profile caddy up -d --build
 docker compose logs clack              # one-time bootstrap invite
 docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
 ```
@@ -406,7 +415,7 @@ With the hub stopped (a live hub exports from the Admin Console instead):
 - **Screen readers:** VoiceOver (macOS) works; the Windows UI Automation and Linux AT-SPI2 bridges are not built yet, and keyboard focus does not scroll off-screen controls into view.
 - **Memory:** the `< 10 MB` heap target is not met yet: the app heap is ~15 MB at the first frame and 26.5 MB (99 MB footprint) after syncing a 50,000-message workspace (mostly Metal/SDL internals and HarfBuzz shaping tables; see [`documentation/benchmarks.md`](documentation/benchmarks.md)).
 - **Companions:** `libclack_client` covers plain-text channels and DMs only; the mobile push relay service and the web companion are designed but not built ([`documentation/companions.md`](documentation/companions.md)).
-- **Call relay IPv4:** The UDP call relay is IPv4-only (chat works over IPv6).
+- **Direct calls are IPv4:** Peer-to-peer call media is IPv4-only; calls over IPv6 go through the hub's relay.
 - **Encrypted cache & legacy clients:** The encrypted SQLite cache does not detect whole-file rollback to an older copy, and the hub still accepts plaintext messages in named channels from older clients/`loadgen` (see [`documentation/sender_keys.md`](documentation/sender_keys.md#known-limitations)).
 - **Attachments:** No storage garbage collection or resumable uploads yet; one audio/video file plays at a time (see [`documentation/media_pipeline.md`](documentation/media_pipeline.md#7-known-limitations)).
 

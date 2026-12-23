@@ -48,6 +48,7 @@ CI builds every package, installs each on a clean machine (`tools/package/verify
 - `Clack-X.Y.Z-macos-arm64.dmg`
 - `Clack-X.Y.Z-windows-x86_64-setup.exe`, `.msi`, `.zip`
 - `Clack-X.Y.Z-{x86_64,aarch64}.AppImage`, `clack_X.Y.Z_{amd64,arm64}.deb`, `clack-X.Y.Z-1.fc44.x86_64.rpm`
+- `clack-server-X.Y.Z-linux-{x86_64,arm64}.tar.gz`, `clack-server_X.Y.Z_{amd64,arm64}.deb`, `clack-server-X.Y.Z-1.{x86_64,aarch64}.rpm` and `install-vps.sh`
 - `SHA256SUMS`
 - `clack-package-managers.tar.gz` (filled-in Homebrew, Winget, Scoop, AUR and Flathub files)
 - `clack-update-stable.body` (unsigned update manifest)
@@ -64,6 +65,8 @@ CI builds every package, installs each on a clean machine (`tools/package/verify
    ```
 3. Upload `clack-update-stable.txt` to the draft, then **publish** it. Without this file the updater finds nothing.
 4. Open [https://gnatal.github.io/Clack/#download](https://gnatal.github.io/Clack/#download) and check that the buttons link to `vX.Y.Z` files.
+5. Publishing starts the **Server image** workflow, which pushes `ghcr.io/gnatal/clack-server:vX.Y.Z` and `:latest` (amd64 and arm64). **First release only:** GitHub creates the package as private. Open it under your profile → **Packages → clack-server → Package settings** and change its visibility to public, or `docker compose pull` fails for everyone else.
+6. On a scratch VPS (or VM), run the [5-minute guide](self_hosting.md#deploy-on-a-vps-in-5-minutes) once.
 
 ---
 

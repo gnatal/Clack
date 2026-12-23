@@ -1,0 +1,11 @@
+# Builds the server image from this checkout instead of pulling it:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+
+services:
+  clack:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: clack-server:local
+    pull_policy: build

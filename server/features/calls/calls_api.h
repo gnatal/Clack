@@ -4,7 +4,7 @@
 #include "hub/hub_ctx.h"
 
 ErrCode hub_call_open_udp(Hub *hub);
-void hub_call_on_udp_readable(Hub *hub);
+void hub_call_on_udp_readable(Hub *hub, int fd);
 ErrCode hub_handle_call_start(Hub *hub, HubConn *conn, const Packet *packet);
 ErrCode hub_handle_call_accept(Hub *hub, HubConn *conn, const Packet *packet);
 ErrCode hub_handle_call_hangup(Hub *hub, HubConn *conn, const Packet *packet);

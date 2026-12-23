@@ -15,6 +15,7 @@
 #include "crypto/media_crypto.h"
 #include "hub/hub.h"
 #include "media/avatar.h"
+#include "platform/plat_udp.h"
 #include "net/call_wire.h"
 #include "net/link.h"
 #include "net/transport.h"
@@ -1923,6 +1924,56 @@ static bool cond_both_ended(Client *cs, size_t n, const void *arg) {
     return cs[0].call_ended == 1 && cs[1].call_ended == 1;
 }
 
+typedef struct {
+    PlatUdpSocket socket;
+    PlatUdpAddr relay;
+    uint8_t token[PROTO_RELAY_TOKEN_BYTES];
+} RelayPeer;
+
+static RelayPeer relay_peer_open(PlatUdpScope scope, uint16_t relay_port, const uint8_t *token) {
+    RelayPeer peer = {0};
+    memcpy(peer.token, token, sizeof(peer.token));
+    const char *host = (scope == PLAT_UDP_LOOPBACK_V6) ? "::1" : "127.0.0.1";
+    if (plat_udp_open(scope, 0, &peer.socket) != ERR_OK || !plat_udp_resolve(host, relay_port, &peer.relay)) {
+        plat_socket_close(peer.socket.fd);
+        peer.socket.fd = -1;
+        return peer;
+    }
+    uint8_t hello[CALL_UDP_RELAY_HDR_BYTES] = {CALL_UDP_RELAY_MAGIC};
+    memcpy(&hello[1], peer.token, sizeof(peer.token));
+    CHECK(plat_udp_send(peer.socket.fd, hello, sizeof(hello), &peer.relay) == (ssize_t)sizeof(hello));
+    sleep_ms(30);
+    return peer;
+}
+
+static bool relay_delivers(const RelayPeer *from, const RelayPeer *to, MediaCrypto *seal, MediaCrypto *open) {
+    static const uint8_t msg[] = "encrypted voice frame via hub relay";
+    uint8_t wire[CALL_UDP_MAX_DATAGRAM] = {CALL_UDP_RELAY_MAGIC};
+    memcpy(&wire[1], from->token, sizeof(from->token));
+    size_t sealed_len = 0;
+    if (media_crypto_seal(seal, 0, bytes_make(msg, sizeof(msg)), &wire[CALL_UDP_RELAY_HDR_BYTES],
+                          sizeof(wire) - CALL_UDP_RELAY_HDR_BYTES, &sealed_len) != ERR_OK ||
+        plat_udp_send(from->socket.fd, wire, CALL_UDP_RELAY_HDR_BYTES + sealed_len, &from->relay) <= 0) {
+        return false;
+    }
+    PlatPollFd ready = plat_pollfd(to->socket.fd, POLLIN);
+    if (plat_poll(&ready, 1, 2000) != 1) {
+        return false;
+    }
+    uint8_t rx[CALL_UDP_MAX_DATAGRAM];
+    PlatUdpAddr sender = {0};
+    ssize_t n = plat_udp_recv(to->socket.fd, rx, sizeof(rx), &sender);
+    if (n <= (ssize_t)CALL_UDP_RELAY_HDR_BYTES || memcmp(&rx[1], to->token, sizeof(to->token)) != 0) {
+        return false;
+    }
+    uint8_t plain[128];
+    size_t plain_len = 0;
+    ErrCode err = media_crypto_open(open, bytes_make(&rx[CALL_UDP_RELAY_HDR_BYTES],
+                                                     (size_t)n - CALL_UDP_RELAY_HDR_BYTES),
+                                    NULL, NULL, plain, sizeof(plain), &plain_len);
+    return err == ERR_OK && plain_len == sizeof(msg) && memcmp(plain, msg, sizeof(msg)) == 0;
+}
+
 static void test_call_signaling_and_encrypted_relay(void) {
     HubRunner hub = {0};
     CHECK(runner_start(&hub, 100, 100));
@@ -1963,45 +2014,20 @@ static void test_call_signaling_and_encrypted_relay(void) {
     CHECK(media_crypto_derive(mc_alice, cs[0].call_id, cs[0].call_peer_pubkey) == ERR_OK);
     CHECK(media_crypto_derive(mc_bob, cs[1].call_id, cs[1].call_peer_pubkey) == ERR_OK);
 
-    int fd_a = socket(AF_INET, SOCK_DGRAM, 0);
-    int fd_b = socket(AF_INET, SOCK_DGRAM, 0);
-    CHECK(fd_a >= 0 && fd_b >= 0);
-    struct sockaddr_in relay = {0};
-    relay.sin_family = AF_INET;
-    relay.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    relay.sin_port = htons(relay_port);
-
-    uint8_t reg_a[CALL_UDP_RELAY_HDR_BYTES] = {CALL_UDP_RELAY_MAGIC};
-    uint8_t reg_b[CALL_UDP_RELAY_HDR_BYTES] = {CALL_UDP_RELAY_MAGIC};
-    memcpy(&reg_a[1], cs[0].call_relay_token, PROTO_RELAY_TOKEN_BYTES);
-    memcpy(&reg_b[1], cs[1].call_relay_token, PROTO_RELAY_TOKEN_BYTES);
-    CHECK(sendto(fd_a, reg_a, sizeof(reg_a), 0, (struct sockaddr *)&relay, sizeof(relay)) == (ssize_t)sizeof(reg_a));
-    CHECK(sendto(fd_b, reg_b, sizeof(reg_b), 0, (struct sockaddr *)&relay, sizeof(relay)) == (ssize_t)sizeof(reg_b));
-    sleep_ms(30);
-
-    const uint8_t msg[] = "encrypted voice frame via hub relay";
-    uint8_t wire[CALL_UDP_MAX_DATAGRAM];
-    wire[0] = CALL_UDP_RELAY_MAGIC;
-    memcpy(&wire[1], cs[0].call_relay_token, PROTO_RELAY_TOKEN_BYTES);
-    size_t sealed_len = 0;
-    CHECK(media_crypto_seal(mc_alice, 0, bytes_make(msg, sizeof(msg)),
-                            &wire[CALL_UDP_RELAY_HDR_BYTES],
-                            sizeof(wire) - CALL_UDP_RELAY_HDR_BYTES, &sealed_len) == ERR_OK);
-    CHECK(sendto(fd_a, wire, CALL_UDP_RELAY_HDR_BYTES + sealed_len, 0,
-                 (struct sockaddr *)&relay, sizeof(relay)) > 0);
-
-    struct pollfd pfd = {.fd = fd_b, .events = POLLIN};
-    CHECK(poll(&pfd, 1, 2000) == 1);
-    uint8_t rx[CALL_UDP_MAX_DATAGRAM];
-    ssize_t rx_n = recvfrom(fd_b, rx, sizeof(rx), 0, NULL, NULL);
-    CHECK(rx_n > (ssize_t)CALL_UDP_RELAY_HDR_BYTES && rx[0] == CALL_UDP_RELAY_MAGIC);
-    CHECK(memcmp(&rx[1], cs[1].call_relay_token, PROTO_RELAY_TOKEN_BYTES) == 0);
-    uint8_t plain[128];
-    size_t plain_len = 0;
-    CHECK(media_crypto_open(mc_bob, bytes_make(&rx[CALL_UDP_RELAY_HDR_BYTES],
-                                               (size_t)rx_n - CALL_UDP_RELAY_HDR_BYTES),
-                            NULL, NULL, plain, sizeof(plain), &plain_len) == ERR_OK);
-    CHECK(plain_len == sizeof(msg) && memcmp(plain, msg, sizeof(msg)) == 0);
+    const RelayPeer v4_a = relay_peer_open(PLAT_UDP_LOOPBACK_V4, relay_port, cs[0].call_relay_token);
+    const RelayPeer v4_b = relay_peer_open(PLAT_UDP_LOOPBACK_V4, relay_port, cs[1].call_relay_token);
+    CHECK(relay_delivers(&v4_a, &v4_b, mc_alice, mc_bob));
+    const RelayPeer v6_a = relay_peer_open(PLAT_UDP_LOOPBACK_V6, relay_port, cs[0].call_relay_token);
+    if (v6_a.socket.fd >= 0) {
+        CHECK(relay_delivers(&v6_a, &v4_b, mc_alice, mc_bob));
+        CHECK(relay_delivers(&v4_b, &v6_a, mc_bob, mc_alice));
+        const RelayPeer v6_b = relay_peer_open(PLAT_UDP_LOOPBACK_V6, relay_port, cs[1].call_relay_token);
+        CHECK(relay_delivers(&v6_a, &v6_b, mc_alice, mc_bob));
+        plat_socket_close(v6_b.socket.fd);
+    } else {
+        fprintf(stderr, "  (no IPv6 loopback: IPv6 relay not tested)\n");
+    }
+    plat_socket_close(v6_a.socket.fd);
 
     NetCommand mst = {0};
     mst.type = NET_CMD_CALL_MEDIA_STATE;
@@ -2017,8 +2043,8 @@ static void test_call_signaling_and_encrypted_relay(void) {
     client_command(&cs[0], &hang);
     CHECK(wait_for(cs, 2, cond_both_ended, NULL));
 
-    close(fd_a);
-    close(fd_b);
+    plat_socket_close(v4_a.socket.fd);
+    plat_socket_close(v4_b.socket.fd);
     media_crypto_destroy(&mc_alice);
     media_crypto_destroy(&mc_bob);
     client_stop(&cs[0]);

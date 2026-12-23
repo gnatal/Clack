@@ -91,26 +91,26 @@ Packaging scripts (`tools/package/`) and CI release jobs (`.github/workflows/ci.
 Make going from a fresh \$5 Linux VPS to a live, TLS-secured Clack workspace take under 5 minutes—without compiling C++ or FFmpeg on the server.
 
 ### Prebuilt Server Distribution
-- [ ] **Publish official Docker images to GHCR:** add a CI job pushing multi-arch (`linux/amd64`, `linux/arm64`) images to `ghcr.io/gnatal/clack-server:latest` and `:vX.Y.Z` on every release, and update `deploy/docker-compose.yml` to pull the prebuilt image by default (with `build:` as an override).
-- [ ] **Publish prebuilt Linux server tarballs & packages on GitHub Releases:** ship `clack-server-<ver>-linux-x86_64.tar.gz`, `linux-arm64.tar.gz`, and server-only `.deb`/`.rpm` packages containing `clack_server`, `clack_export`, `clack-server.service`, and `clack-server.toml.example`.
-- [ ] **True zero-dependency static server binary:** replace or make optional the server's FFmpeg dependency for avatar resizing (e.g., lightweight single-header image resize or `-DCLACK_SERVER_AVATAR_FFMPEG=OFF`) so `cmake --preset linux-musl-static` builds cleanly on stock Alpine with zero external shared libraries.
-- [ ] **Fix systemd doc path:** install `documentation/self_hosting.md` to `/usr/share/doc/clack/self_hosting.md` in server packages (or point `Documentation=` in `deploy/clack-server.service` to the hosted docs URL).
+- [x] **Publish official Docker images to GHCR:** add a CI job pushing multi-arch (`linux/amd64`, `linux/arm64`) images to `ghcr.io/gnatal/clack-server:latest` and `:vX.Y.Z` on every release, and update `deploy/docker-compose.yml` to pull the prebuilt image by default (with `build:` as an override). Done: `.github/workflows/server-image.yml` runs when a release is published; `deploy/docker-compose.build.yml` is the build override. **Owner, first release only:** make the GHCR package public (`documentation/release_checklist.md` §4).
+- [x] **Publish prebuilt Linux server tarballs & packages on GitHub Releases:** ship `clack-server-<ver>-linux-x86_64.tar.gz`, `linux-arm64.tar.gz`, and server-only `.deb`/`.rpm` packages containing `clack_server`, `clack_export`, `clack-server.service`, and `clack-server.toml.example`. Done: `tools/package/server.sh`; the CI job `server` builds, installs and runs them on every push.
+- [x] **True zero-dependency static server binary:** replace or make optional the server's FFmpeg dependency for avatar resizing (e.g., lightweight single-header image resize or `-DCLACK_SERVER_AVATAR_FFMPEG=OFF`) so `cmake --preset linux-musl-static` builds cleanly on stock Alpine with zero external shared libraries. Done: FFmpeg replaced with libpng (`src/media/avatar_normalize.c`).
+- [x] **Fix systemd doc path:** install `documentation/self_hosting.md` to `/usr/share/doc/clack/self_hosting.md` in server packages (or point `Documentation=` in `deploy/clack-server.service` to the hosted docs URL). Done: both.
 
 ### Turnkey VPS Installer & Operations
-- [ ] **Interactive VPS setup script (`deploy/install-vps.sh`):**
+- [x] **Interactive VPS setup script (`deploy/install-vps.sh`):**
   - Checks OS/arch and lets the operator pick **Docker + Caddy (recommended)** or **systemd + prebuilt binary**.
   - Prompts for domain name (e.g., `chat.example.com`) and workspace name.
   - Generates `deploy/.env` or `/etc/clack/clack-server.toml` with hardened defaults (`registration = "invite_only"`, loopback admin port).
   - Prints exact `ufw` / firewall commands (`7200/tcp`, `7200/udp`, `80/tcp`, `443/tcp`).
   - Starts the server, waits for `GET /healthz == 200`, and prints the one-time bootstrap `clack://invite/...` link.
-- [ ] **Automated backup timer (`deploy/clack-backup.service` + `deploy/clack-backup.timer`):** ready-to-enable daily `clack_server --backup` + `--verify-backup` with configurable retention (e.g., keep last 14 days).
-- [ ] **"Deploy on a VPS in 5 Minutes" guide:** add a concise, step-by-step quickstart at the top of `documentation/self_hosting.md` (and link from `docs/index.html` and `README.md`) covering:
+- [x] **Automated backup timer (`deploy/clack-backup.service` + `deploy/clack-backup.timer`):** ready-to-enable daily `clack_server --backup` + `--verify-backup` with configurable retention (e.g., keep last 14 days). Done: `deploy/clack-backup.sh`, also in the Docker image.
+- [x] **"Deploy on a VPS in 5 Minutes" guide:** add a concise, step-by-step quickstart at the top of `documentation/self_hosting.md` (and link from `docs/index.html` and `README.md`) covering:
   1. DNS A/AAAA record setup.
   2. One-command install & start.
   3. Opening ports (`7200/tcp`, `7200/udp`, `80/443`).
   4. Redeeming the bootstrap invite in the desktop app.
   5. Zero-downtime upgrades (`docker compose pull && docker compose up -d` or binary swap + `systemctl restart`).
-- [ ] **IPv6 UDP call relay:** lift the IPv4-only limitation on the UDP call relay (`documentation/self_hosting.md` §7) so IPv6-only VPS hosts work for voice/video calls too.
+- [x] **IPv6 UDP call relay:** lift the IPv4-only limitation on the UDP call relay (`documentation/self_hosting.md` §7) so IPv6-only VPS hosts work for voice/video calls too. Done: `src/platform/plat_udp.c`, used by the hub and the client.
 
 ---
 

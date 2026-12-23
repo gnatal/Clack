@@ -2,6 +2,9 @@
 
 Extracted code comments for `tests/fuzz/`, anchored by file and nearby symbol.
 
+## `fuzz_avatar.c`
+- **File overview:** Fuzz target: an uploaded avatar as the hub sees it. Any input yields two renditions within the size cap, or an error and nothing allocated.
+
 ## `fuzz_media.c`
 - **File overview:** Fuzz target: attachment bytes through every media entry point.
 - **File overview:** libFuzzer: cmake -DCLACK_FUZZ=ON (clang with -fsanitize=fuzzer), then ./fuzz_media tests/fixtures/media Replay: ./fuzz_media_replay <files or directories...> (always built; ctest runs it over tests/fixtures/media).

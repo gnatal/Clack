@@ -21,7 +21,7 @@
 # Listen address. "::" means every interface, IPv4 and IPv6 (dual-stack).
 # Use "127.0.0.1" or "::1" behind a reverse proxy on the same host.
 bind = "::"
-# TCP port. The UDP call relay tries the same port number (IPv4 only).
+# TCP port. The UDP call relay tries the same port number.
 port = 7200
 
 [workspace]

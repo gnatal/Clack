@@ -27,6 +27,7 @@
 #define HUB_KEY_LISTEN (UINT64_MAX - 1u)
 #define HUB_KEY_LISTEN_V6 (UINT64_MAX - 2u)
 #define HUB_KEY_UDP (UINT64_MAX - 3u)
+#define HUB_KEY_UDP_V6 (UINT64_MAX - 4u)
 
 typedef struct {
     Hub *hub;
@@ -289,6 +290,7 @@ static size_t hub_loop_push_many(HubLoop *loop, size_t added) {
 typedef struct {
     size_t v6_slot;
     size_t udp_slot;
+    size_t udp_v6_slot;
     size_t admin_start;
     size_t admin_count;
     size_t fed_start;
@@ -297,7 +299,7 @@ typedef struct {
 } HubLoopSlots;
 
 static HubLoopSlots hub_loop_collect(Hub *hub, HubLoop *loop) {
-    HubLoopSlots s = {.v6_slot = SIZE_MAX, .udp_slot = SIZE_MAX};
+    HubLoopSlots s = {.v6_slot = SIZE_MAX, .udp_slot = SIZE_MAX, .udp_v6_slot = SIZE_MAX};
     loop->count = 0;
     hub_loop_push(loop, plat_pollfd(hub->wake_read_fd, POLLIN), HUB_KEY_WAKE);
     hub_loop_push(loop, plat_pollfd(hub->listen_fd, POLLIN), HUB_KEY_LISTEN);
@@ -306,6 +308,9 @@ static HubLoopSlots hub_loop_collect(Hub *hub, HubLoop *loop) {
     }
     if (hub->call.udp_fd >= 0) {
         s.udp_slot = hub_loop_push(loop, plat_pollfd(hub->call.udp_fd, POLLIN), HUB_KEY_UDP);
+    }
+    if (hub->call.udp_fd_v6 >= 0) {
+        s.udp_v6_slot = hub_loop_push(loop, plat_pollfd(hub->call.udp_fd_v6, POLLIN), HUB_KEY_UDP_V6);
     }
     s.admin_count = hub_admin_poll_fds(hub, &loop->fds[loop->count]);
     s.admin_start = hub_loop_push_many(loop, s.admin_count);
@@ -336,7 +341,10 @@ static void hub_iterate(Hub *hub, HubLoop *loop) {
         plat_wake_drain(hub->wake_read_fd);
     }
     if (s.udp_slot != SIZE_MAX && (fds[s.udp_slot].revents & POLLIN) != 0) {
-        hub_call_on_udp_readable(hub);
+        hub_call_on_udp_readable(hub, hub->call.udp_fd);
+    }
+    if (s.udp_v6_slot != SIZE_MAX && (fds[s.udp_v6_slot].revents & POLLIN) != 0) {
+        hub_call_on_udp_readable(hub, hub->call.udp_fd_v6);
     }
     hub_drain_worker(hub);
     for (size_t i = s.conn_start; i < count; i++) {
@@ -365,7 +373,7 @@ ErrCode hub_run(Hub *hub) {
     if (hub == NULL) {
         return ERR_INVALID_ARG;
     }
-    size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS + 1u + HUB_MAX_FED_PEERS;
+    size_t slots = HUB_MAX_CONNS + 5u + HUB_ADMIN_MAX_CONNS + 1u + HUB_MAX_FED_PEERS;
     HubLoop loop = {0};
     loop.fds = calloc(slots, sizeof(*loop.fds));
     loop.keys = calloc(slots, sizeof(*loop.keys));

@@ -119,6 +119,7 @@ static void hub_init_defaults(Hub *hub, const HubConfig *config) {
     hub->listen_fd_v6 = -1;
     hub->ops.admin_fd = -1;
     hub->call.udp_fd = -1;
+    hub->call.udp_fd_v6 = -1;
     hub->wake_read_fd = -1;
     hub->wake_write_fd = -1;
     hub->started_at_mono_ms = link_now_ms();
@@ -250,6 +251,7 @@ void hub_destroy(Hub **hub_ptr) {
     hub_admin_close(hub);
     tls_context_destroy(&hub->tls_ctx);
     hub_close_fd(&hub->call.udp_fd);
+    hub_close_fd(&hub->call.udp_fd_v6);
     plat_wake_close(&hub->wake_read_fd, &hub->wake_write_fd);
     hub_call_cleanup_all(hub);
     free(hub->call.calls);

@@ -6,6 +6,8 @@
 #   systemctl daemon-reload && systemctl enable --now clack-server
 #   journalctl -u clack-server        # the one-time bootstrap invite
 #   systemctl reload clack-server     # SIGHUP: re-read the configuration
+# deploy/install-vps.sh does all of this, and the server .deb and .rpm install
+# this unit with the binary in /usr/bin.
 #
 # Operator commands run as the same dynamic user ("clack" names share a uid
 # while both units run) against the same state directory, e.g.
@@ -19,6 +21,7 @@
 
 [Unit]
 Description=Clack chat server
+Documentation=https://github.com/gnatal/Clack/blob/main/documentation/self_hosting.md
 Documentation=file:///usr/share/doc/clack/self_hosting.md
 After=network-online.target
 Wants=network-online.target

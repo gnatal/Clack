@@ -312,7 +312,7 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `crypto_wipe(job, sizeof(*job));` — Ownership moved: scrub our copy (it may hold a password).
 
 ## `hub_worker.h`
-- `#define HUB_WORKER_THREADS 2u` — Background threads for the hub's slow work (Part 5): Argon2id takes tens of milliseconds and 64 MiB by design, and decoding an avatar runs FFmpeg. Neither may stall the single-threaded poll loop.
+- `#define HUB_WORKER_THREADS 2u` — Background threads for the hub's slow work (Part 5): Argon2id takes tens of milliseconds and 64 MiB by design, and decoding an avatar runs libpng on hostile input. Neither may stall the single-threaded poll loop.
 - `#define HUB_WORKER_THREADS 2u` — A job carries everything the hub needs to finish the request once the result comes back (the hub does not keep per-job state): the connection it came from is found again by `conn_serial`, and may be gone by then.
 - `#define HUB_WORKER_THREADS 2u` — Ownership: the worker owns a job after a successful submit; the hub owns a result after a successful poll and must call hub_job_release.
 - `HUB_JOB_HASH_PASSWORD,` — password -> hash (new account or claim).

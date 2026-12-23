@@ -11,7 +11,7 @@ apt-get update
 apt-get install -y --no-install-recommends \
     build-essential cmake ninja-build pkg-config git ca-certificates curl file \
     libsdl3-dev libsdl3-ttf-dev \
-    libsqlite3-dev libsodium-dev libssl-dev libopus-dev \
+    libsqlite3-dev libsodium-dev libssl-dev libpng-dev libopus-dev \
     libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
     libsecret-1-dev \
     fonts-noto-core fonts-noto-color-emoji fontconfig \

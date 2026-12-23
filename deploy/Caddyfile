@@ -3,6 +3,9 @@
 # itself. Caddy does not see chat traffic.
 {
 	admin off
+	# Let's Encrypt only: another CA would store the certificate under a path
+	# that CLACK_TLS_CERT does not name.
+	cert_issuer acme
 }
 
 {$CLACK_DOMAIN} {

@@ -1,7 +1,6 @@
 #include "media/call_engine.h"
 
 #include <SDL3/SDL.h>
-#include <errno.h>
 #include <libavutil/pixfmt.h>
 #include <opus.h>
 #include <pthread.h>
@@ -19,7 +18,7 @@
 #include "net/call_wire.h"
 #include "net/jitter.h"
 #include "net/link.h"
-#include "platform/plat_net.h"
+#include "platform/plat_udp.h"
 
 #define CALL_OPUS_BITRATE          32000
 #define CALL_OPUS_MAX_PACKET       400u
@@ -64,11 +63,10 @@ struct CallEngine {
     bool using_relay;
     bool has_direct_peer;
     bool has_relay_addr;
-    struct sockaddr_in direct_addr;
-    struct sockaddr_in relay_addr;
+    PlatUdpAddr direct_addr;
+    PlatUdpAddr relay_addr;
     uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];
-    int udp_fd;
-    uint16_t local_udp_port;
+    PlatUdpSocket udp;
 
     MediaCrypto *crypto;
     OpusEncoder *opus_enc;
@@ -180,60 +178,30 @@ static CallQuality call_compute_quality(uint32_t rtt_ms, uint32_t loss_permille,
 }
 
 static ErrCode call_open_udp_locked(CallEngine *e) {
-    if (e->udp_fd >= 0) {
+    if (e->udp.fd >= 0) {
         return ERR_OK;
     }
-    int fd = plat_socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) {
-        return ERR_NET;
-    }
-    struct sockaddr_in addr = {0};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = 0;
-    socklen_t len = (socklen_t)sizeof(addr);
-    if (plat_bind(fd, (struct sockaddr *)&addr, len) < 0 || link_set_nonblocking(fd) != ERR_OK ||
-        plat_getsockname(fd, (struct sockaddr *)&addr, &len) < 0) {
-        plat_socket_close(fd);
-        return ERR_NET;
-    }
-    e->udp_fd = fd;
-    e->local_udp_port = ntohs(addr.sin_port);
-    return ERR_OK;
+    return plat_udp_open(PLAT_UDP_ANY, 0, &e->udp);
 }
 
-static bool call_resolve_ipv4(const char *host, uint16_t port, struct sockaddr_in *out) {
-    if (host == NULL || host[0] == '\0' || port == 0) {
-        return false;
-    }
-    char port_s[8];
-    snprintf(port_s, sizeof(port_s), "%u", (unsigned)port);
-    struct addrinfo hints = {0};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_DGRAM;
-    struct addrinfo *res = NULL;
-    if (getaddrinfo(host, port_s, &hints, &res) != 0 || res == NULL) {
-        return false;
-    }
-    memcpy(out, res->ai_addr, sizeof(*out));
-    freeaddrinfo(res);
-    return true;
+static bool call_resolve_relay(const CallEngine *e, const char *host, uint16_t port, PlatUdpAddr *out) {
+    PlatUdpAddr resolved = {0};
+    return plat_udp_resolve(host, port, &resolved) && plat_udp_addr_for_socket(&resolved, &e->udp, out);
 }
 
 static void call_send_relay_keepalive(CallEngine *e) {
-    if (e->udp_fd < 0 || !e->has_relay_addr) {
+    if (e->udp.fd < 0 || !e->has_relay_addr) {
         return;
     }
     uint8_t pkt[CALL_UDP_RELAY_HDR_BYTES];
     pkt[0] = CALL_UDP_RELAY_MAGIC;
     memcpy(&pkt[1], e->relay_token, PROTO_RELAY_TOKEN_BYTES);
-    ssize_t ignored = plat_sendto(e->udp_fd, pkt, sizeof(pkt), (const struct sockaddr *)&e->relay_addr,
-                                  (socklen_t)sizeof(e->relay_addr));
+    ssize_t ignored = plat_udp_send(e->udp.fd, pkt, sizeof(pkt), &e->relay_addr);
     (void)ignored;
 }
 
 static void call_send_encrypted(CallEngine *e, uint8_t flags, const uint8_t *plain, size_t len) {
-    if (e->udp_fd < 0 || e->crypto == NULL) {
+    if (e->udp.fd < 0 || e->crypto == NULL) {
         return;
     }
     uint8_t wire[CALL_UDP_MAX_DATAGRAM];
@@ -250,14 +218,12 @@ static void call_send_encrypted(CallEngine *e, uint8_t flags, const uint8_t *pla
         }
         wire[0] = CALL_UDP_RELAY_MAGIC;
         memcpy(&wire[1], e->relay_token, PROTO_RELAY_TOKEN_BYTES);
-        ssize_t ignored = plat_sendto(e->udp_fd, wire, offset + sealed_len,
-                                      (const struct sockaddr *)&e->relay_addr, (socklen_t)sizeof(e->relay_addr));
+        ssize_t ignored = plat_udp_send(e->udp.fd, wire, offset + sealed_len, &e->relay_addr);
         (void)ignored;
         return;
     }
     if (e->has_direct_peer) {
-        ssize_t ignored = plat_sendto(e->udp_fd, wire, sealed_len, (const struct sockaddr *)&e->direct_addr,
-                                      (socklen_t)sizeof(e->direct_addr));
+        ssize_t ignored = plat_udp_send(e->udp.fd, wire, sealed_len, &e->direct_addr);
         (void)ignored;
     }
 }
@@ -724,15 +690,14 @@ static void call_dispatch_plain(CallEngine *e, const uint8_t *plain, size_t len,
 }
 
 static void call_drain_udp(CallEngine *e, int64_t now_ms) {
-    if (e->udp_fd < 0 || e->crypto == NULL) {
+    if (e->udp.fd < 0 || e->crypto == NULL) {
         return;
     }
     uint8_t wire[CALL_UDP_MAX_DATAGRAM];
     uint8_t plain[MEDIA_CRYPTO_MAX_PAYLOAD];
     for (uint32_t i = 0; i < CALL_UDP_RX_BATCH; i++) {
-        struct sockaddr_in from = {0};
-        socklen_t from_len = (socklen_t)sizeof(from);
-        ssize_t n = plat_recvfrom(e->udp_fd, wire, sizeof(wire), (struct sockaddr *)&from, &from_len);
+        PlatUdpAddr from = {0};
+        ssize_t n = plat_udp_recv(e->udp.fd, wire, sizeof(wire), &from);
         if (n <= 0) {
             return;
         }
@@ -796,8 +761,8 @@ static void *call_thread_main(void *arg) {
 
     while (!atomic_load(&e->should_stop)) {
         call_apply_device_requests(e);
-        if (e->udp_fd >= 0) {
-            PlatPollFd pfd = plat_pollfd(e->udp_fd, POLLIN);
+        if (e->udp.fd >= 0) {
+            PlatPollFd pfd = plat_pollfd(e->udp.fd, POLLIN);
             (void)plat_poll(&pfd, 1, CALL_POLL_MS);
         } else {
             SDL_Delay(CALL_POLL_MS);
@@ -849,7 +814,7 @@ ErrCode call_engine_create(CallWakeFn wake_fn, void *wake_userdata, CallEngine *
     }
     e->wake_fn = wake_fn;
     e->wake_userdata = wake_userdata;
-    e->udp_fd = -1;
+    e->udp.fd = -1;
     atomic_init(&e->should_stop, false);
     e->local_video.i420 = bigbuf_alloc(CALL_I420_MAX_BYTES);
     e->remote_video.i420 = bigbuf_alloc(CALL_I420_MAX_BYTES);
@@ -878,9 +843,8 @@ void call_engine_stop(CallEngine *e) {
     call_close_camera_locked(e);
     call_close_mic_locked(e);
     call_close_speaker_locked(e);
-    plat_socket_close(e->udp_fd);
-    e->udp_fd = -1;
-    e->local_udp_port = 0;
+    plat_socket_close(e->udp.fd);
+    e->udp = (PlatUdpSocket){.fd = -1};
     media_crypto_destroy(&e->crypto);
     if (e->opus_enc != NULL) {
         opus_encoder_destroy(e->opus_enc);
@@ -957,7 +921,7 @@ static ErrCode call_prepare_role(CallEngine *e, CryptoRole role, CallState next_
         e->relay_only = relay_only;
         media_crypto_public_key(e->crypto, out_pubkey);
         *out_local_ip_be = 0u;
-        *out_udp_port = relay_only ? 0u : e->local_udp_port;
+        *out_udp_port = relay_only ? 0u : e->udp.port;
     }
     pthread_mutex_unlock(&e->lock);
     if (err != ERR_OK) {
@@ -1009,7 +973,7 @@ ErrCode call_engine_start_active(CallEngine *e, const CallActiveParams *params) 
         return ERR_INVALID_ARG;
     }
     pthread_mutex_lock(&e->lock);
-    if (e->crypto == NULL || e->udp_fd < 0) {
+    if (e->crypto == NULL || e->udp.fd < 0) {
         pthread_mutex_unlock(&e->lock);
         return ERR_INVALID_ARG;
     }
@@ -1026,14 +990,10 @@ ErrCode call_engine_start_active(CallEngine *e, const CallActiveParams *params) 
     e->relay_only = params->relay_only;
     e->cam_desired = params->want_video;
     memcpy(e->relay_token, params->relay_token, PROTO_RELAY_TOKEN_BYTES);
-    e->has_relay_addr = call_resolve_ipv4(params->hub_host, params->relay_udp_port, &e->relay_addr);
-    e->has_direct_peer = !params->relay_only && params->peer_ip_be != 0 && params->peer_udp_port != 0;
-    if (e->has_direct_peer) {
-        memset(&e->direct_addr, 0, sizeof(e->direct_addr));
-        e->direct_addr.sin_family = AF_INET;
-        e->direct_addr.sin_addr.s_addr = htonl(params->peer_ip_be);
-        e->direct_addr.sin_port = htons(params->peer_udp_port);
-    }
+    e->has_relay_addr = call_resolve_relay(e, params->hub_host, params->relay_udp_port, &e->relay_addr);
+    PlatUdpAddr direct = plat_udp_addr_from_ipv4(params->peer_ip_be, params->peer_udp_port);
+    e->has_direct_peer = !params->relay_only && params->peer_ip_be != 0 && params->peer_udp_port != 0 &&
+                         plat_udp_addr_for_socket(&direct, &e->udp, &e->direct_addr);
     e->using_relay = params->relay_only || !e->has_direct_peer;
     media_crypto_safety_code(e->crypto, e->safety_code);
     e->audio_seq = 0;

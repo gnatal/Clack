@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install dependencies
-        run: brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus openssl@3
+        run: brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus libpng openssl@3
       - name: Configure
         run: cmake --preset debug -G Ninja
       - name: Build
@@ -100,6 +100,7 @@ jobs:
             mingw-w64-ucrt-x86_64-libsodium
             mingw-w64-ucrt-x86_64-ffmpeg
             mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-libpng
             mingw-w64-ucrt-x86_64-openssl
       - name: Configure
         run: cmake --preset windows-debug
@@ -109,6 +110,57 @@ jobs:
         run: ctest --test-dir build/windows-debug --output-on-failure -j4
       - name: Smoke test
         run: bash tools/ci/smoke.sh build/windows-debug
+
+  # The static server and its packages, on every push: this is what a VPS
+  # runs. Tags also keep the files for the release.
+  server:
+    name: Server packages (Linux ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Version
+        run: |
+          version="$(sed -n 's/^project(clack VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)"
+          echo "CLACK_VERSION=${version}" >> "$GITHUB_ENV"
+      - name: Lint the scripts
+        run: shellcheck -S warning deploy/*.sh tools/package/*.sh tools/ci/*.sh
+      - name: Static build on stock Alpine
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src alpine:3.21 sh -c '
+            sh tools/ci/install-deps-alpine-static.sh &&
+            cmake --preset linux-musl-static -G Ninja &&
+            cmake --build --preset linux-musl-static
+          '
+      - name: Tarball, .deb and .rpm
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e CLACK_VERSION debian:trixie sh -c '
+            apt-get update -qq &&
+            apt-get install -y -qq --no-install-recommends binutils dpkg-dev file rpm &&
+            bash tools/package/server.sh build/linux-musl-static "$CLACK_VERSION"
+          '
+      - name: Install and run each one in a clean container
+        run: |
+          verify() { docker run --rm -v "$PWD:/src:ro" -w /src "$1" bash tools/package/verify-server.sh "$2"; }
+          verify debian:trixie dist/clack-server_*.deb
+          verify ubuntu:24.04 dist/clack-server_*.deb
+          verify fedora:44 dist/clack-server-*.rpm
+          verify ubuntu:24.04 dist/clack-server-*.tar.gz
+      - name: Container image (runs the server tests)
+        run: docker build -f deploy/Dockerfile -t clack-server:ci .
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: clack-server-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
 
   # Tag pushes only, from here on: preflight, build every package, install
   # each one on a clean machine, then collect them in one DRAFT release.
@@ -181,7 +233,7 @@ jobs:
       - name: macOS package
         if: runner.os == 'macOS'
         run: |
-          brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus openssl@3 dylibbundler
+          brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus libpng openssl@3 dylibbundler
           cmake --preset release-macos -G Ninja -DCLACK_RELEASE_PUBKEYS="$CLACK_RELEASE_PUBKEYS"
           cmake --build build/release-macos
           tools/package/macos.sh build/release-macos "$CLACK_VERSION"
@@ -216,6 +268,7 @@ jobs:
             mingw-w64-ucrt-x86_64-libsodium
             mingw-w64-ucrt-x86_64-ffmpeg
             mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-libpng
             mingw-w64-ucrt-x86_64-openssl
       - name: Install Inno Setup and WiX
         if: runner.os == 'Windows'
@@ -260,7 +313,7 @@ jobs:
       - name: Build and package
         run: |
           dnf install -y cmake ninja-build gcc pkgconf-pkg-config rpm-build SDL3-devel SDL3_ttf-devel \
-            sqlite-devel libsodium-devel ffmpeg-free-devel opus-devel openssl-devel libsecret-devel python3
+            sqlite-devel libsodium-devel ffmpeg-free-devel opus-devel libpng-devel openssl-devel libsecret-devel python3
           export CLACK_VERSION="${GITHUB_REF_NAME#v}"
           cmake -S . -B build/rpm -G Ninja -DCMAKE_BUILD_TYPE=Release -DCLACK_SANITIZE=OFF \
             -DCLACK_RELEASE_PUBKEYS="${{ vars.CLACK_RELEASE_PUBKEYS }}"
@@ -339,7 +392,7 @@ jobs:
   draft:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [verify-linux, verify-macos, verify-windows]
+    needs: [verify-linux, verify-macos, verify-windows, server]
     permissions:
       contents: write
     runs-on: ubuntu-24.04
@@ -357,6 +410,7 @@ jobs:
           sh tools/ci/install-deps-debian.sh
           cmake --preset linux-server
           cmake --build build/linux-server --target clack_release
+          cp deploy/install-vps.sh dist/
           (cd dist && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS .)
           bash tools/package/pkg-managers.sh dist "$version" "$GITHUB_SHA" build/package-managers
           tar -C build -czf dist/clack-package-managers.tar.gz package-managers

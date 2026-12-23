@@ -15,6 +15,7 @@ Call and huddle signaling and the UDP relay.
 - `int64_t rate_window_start_ms;` — Per-sender SFU bandwidth cap (prevents 1-to-N video amplification).
 - `int32_t callee_user_index;` — -1 while ringing a named channel.
 - `int udp_fd;` — Part 6: encrypted UDP media relay & STUN-lite socket.
+- `int udp_fd_v6;` — Only with is_loopback_only: [::1] on the same port, because no single socket covers both loopback addresses without listening on every interface. -1 otherwise; `udp_fd` is then dual-stack.
 - `HubCall *calls;` — Calls (Part 6) & Group Huddles (Part 19).
 
 ## `hub_call.c`
@@ -41,9 +42,9 @@ Call and huddle signaling and the UDP relay.
 
 ## `hub_udp_relay.c`
 - **File overview:** The hub's UDP socket, polled in the main loop: STUN-style replies tell a client its observed address; relay packets carry a per-participant relay token (compared in constant time) and are forwarded to the other call party or huddle members. Huddle senders are capped per second (`HUB_HUDDLE_MAX_BYTES_PER_SEC`, plus audio headroom) and excess packets are dropped and counted.
+- `static ErrCode hub_udp_open_scope(PlatUdpScope scope, uint16_t port, PlatUdpSocket *out) {` — Try matching the TCP port first (nice for firewalls); fall back to OS-chosen.
 - `ErrCode hub_call_open_udp(Hub *hub) {` — UDP relay & STUN-lite socket
-- `addr.sin_port = htons(hub->port);` — Try matching the TCP port first (nice for firewalls); fall back to OS-chosen.
-- `uint32_t ip_be = from->sin_addr.s_addr;` — Already network byte order.
+- `if (!plat_udp_addr_get_ipv4(from, &ip)) {` — The reply has room for an IPv4 address only; 0 tells an IPv6 client that it has none.
 - `return;` — NAT keepalive / endpoint registration only.
 - `int64_t now = link_now_ms();` — Per-sender SFU bandwidth rate limit (mitigates 1-to-N video amplification).
 - `for (uint8_t d = 0; d < PROTO_HUDDLE_MAX_PARTICIPANTS; d++) {` — Zero-knowledge SFU fan-out: swap outer relay token per recipient and forward the end-to-end encrypted GroupMediaCrypto payload verbatim.

@@ -6,7 +6,7 @@
 #
 # Build context is the repository root. The builder compiles only the server
 # (CLACK_SERVER_ONLY, no SDL) and runs its unit tests; the runtime stage holds
-# the binary, its shared libraries and nothing else, and runs as a non-root
+# the binary, its shared libraries and the backup script, and runs as a non-root
 # user with all state under /var/lib/clack.
 
 ARG ALPINE_VERSION=3.21
@@ -18,7 +18,7 @@ FROM alpine:${ALPINE_VERSION} AS build
 
 RUN apk add --no-cache \
         build-base cmake samurai pkgconf \
-        sqlite-dev libsodium-dev openssl-dev ffmpeg-dev
+        sqlite-dev libsodium-dev openssl-dev libpng-dev
 
 WORKDIR /src
 COPY . .
@@ -26,7 +26,8 @@ COPY . .
 RUN cmake --preset linux-server -G Ninja \
  && cmake --build build/linux-server -j \
  && ctest --test-dir build/linux-server --output-on-failure \
- && install -Dm755 build/linux-server/clack_server /out/clack_server
+ && install -Dm755 build/linux-server/clack_server /out/clack_server \
+ && install -Dm755 deploy/clack-backup.sh /out/clack-backup
 
 # ---------------------------------------------------------------------------
 # Runtime
@@ -34,14 +35,12 @@ RUN cmake --preset linux-server -G Ninja \
 FROM alpine:${ALPINE_VERSION}
 
 RUN apk add --no-cache \
-        sqlite-libs libsodium libssl3 libcrypto3 \
-        ffmpeg-libavformat ffmpeg-libavcodec ffmpeg-libavutil \
-        ffmpeg-libswscale ffmpeg-libswresample \
+        sqlite-libs libsodium libssl3 libcrypto3 libpng \
  && addgroup -S -g 10001 clack \
  && adduser -S -D -H -u 10001 -G clack -s /sbin/nologin clack \
- && install -d -o clack -g clack -m 0700 /var/lib/clack
+ && install -d -o clack -g clack -m 0700 /var/lib/clack /var/lib/clack-backups
 
-COPY --from=build /out/clack_server /usr/local/bin/clack_server
+COPY --from=build /out/clack_server /out/clack-backup /usr/local/bin/
 
 # Secure defaults; override with -e / compose. Registration is invite-only:
 # the first start prints a one-time bootstrap invite to the container log
@@ -62,7 +61,7 @@ WORKDIR /var/lib/clack
 VOLUME ["/var/lib/clack"]
 
 # 7200/tcp: chat (TLS 1.3 when a certificate is configured).
-# 7200/udp: call relay (IPv4).
+# 7200/udp: call relay.
 EXPOSE 7200/tcp 7200/udp
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

@@ -358,7 +358,7 @@ static uint8_t *jpeg_with_exif(const uint8_t *jpeg, size_t len, size_t *out_len)
 }
 
 static void check_rendition(const uint8_t *png, size_t len, uint32_t px) {
-    CHECK(png != NULL && len > 0 && len <= AVATAR_MAX_BYTES);
+    CHECK(png != NULL && len > 0 && len <= AVATAR_MAX_SOURCE_BYTES);
     CHECK(!bytes_contain(png, len, EXIF_SECRET));
     MediaImage image = {0};
     CHECK(media_decode_thumbnail((ByteSlice){png, len}, 4096, &image) == ERR_OK);
@@ -366,7 +366,7 @@ static void check_rendition(const uint8_t *png, size_t len, uint32_t px) {
     media_image_free(&image);
 }
 
-static void test_avatar_normalize_strips_metadata(void) {
+static void test_avatar_upload_strips_metadata(void) {
     uint8_t *photo = NULL;
     size_t photo_len = 0;
     CHECK(load_fixture("emote_source_photo.jpg", &photo, &photo_len));
@@ -381,35 +381,40 @@ static void test_avatar_normalize_strips_metadata(void) {
     CHECK(media_avatar_crop((ByteSlice){tagged, tagged_len}, AVATAR_MAX_PICK_BYTES, AVATAR_MAX_PICK_SIDE,
                             AVATAR_UPLOAD_PX, &square) == ERR_OK);
     CHECK(square.width == AVATAR_UPLOAD_PX && square.height == AVATAR_UPLOAD_PX);
+    uint8_t *png = NULL;
+    size_t png_len = 0;
+    CHECK(media_encode_png(&square, &png, &png_len) == ERR_OK);
+    check_rendition(png, png_len, AVATAR_UPLOAD_PX);
+    bigbuf_free(png);
     media_image_free(&square);
-
-    AvatarRenditions out = {0};
-    CHECK(media_avatar_normalize((ByteSlice){tagged, tagged_len}, &out) == ERR_OK);
-    check_rendition(out.large, out.large_len, AVATAR_LARGE_PX);
-    check_rendition(out.small, out.small_len, AVATAR_SMALL_PX);
-    media_avatar_renditions_free(&out);
-    CHECK(out.large == NULL && out.small == NULL);
     free(tagged);
     bigbuf_free(photo);
 }
 
+static ErrCode try_crop(const uint8_t *bytes, size_t len) {
+    MediaImage square = {0};
+    ErrCode err = media_avatar_crop((ByteSlice){bytes, len}, AVATAR_MAX_PICK_BYTES, AVATAR_MAX_PICK_SIDE,
+                                    AVATAR_UPLOAD_PX, &square);
+    CHECK((err == ERR_OK) == (square.pixels != NULL));
+    media_image_free(&square);
+    return err;
+}
+
 static void test_avatar_refusals(void) {
-    AvatarRenditions out = {0};
     uint8_t junk[4096];
     randombytes_buf(junk, sizeof(junk));
-    CHECK(media_avatar_normalize((ByteSlice){junk, sizeof(junk)}, &out) == ERR_UNSUPPORTED_FORMAT);
-    CHECK(out.large == NULL && out.small == NULL);
+    CHECK(try_crop(junk, sizeof(junk)) == ERR_UNSUPPORTED_FORMAT);
 
     uint8_t *tone = NULL;
     size_t tone_len = 0;
     CHECK(load_fixture("tone.mp3", &tone, &tone_len));
-    CHECK(media_avatar_normalize((ByteSlice){tone, tone_len}, &out) != ERR_OK);
+    CHECK(try_crop(tone, tone_len) != ERR_OK);
     bigbuf_free(tone);
 
     uint8_t *bomb = NULL;
     size_t bomb_len = 0;
     CHECK(load_fixture("bomb.png", &bomb, &bomb_len));
-    CHECK(media_avatar_normalize((ByteSlice){bomb, bomb_len}, &out) != ERR_OK);
+    CHECK(try_crop(bomb, bomb_len) != ERR_OK);
     bigbuf_free(bomb);
 
     uint8_t pixels[16 * 16 * 4];
@@ -537,7 +542,7 @@ int main(void) {
     RUN_TEST(test_fixtures_decode);
     RUN_TEST(test_decompression_bomb_is_refused);
     RUN_TEST(test_garbage_and_bad_args);
-    RUN_TEST(test_avatar_normalize_strips_metadata);
+    RUN_TEST(test_avatar_upload_strips_metadata);
     RUN_TEST(test_avatar_refusals);
     RUN_TEST(test_emotes_decode_into_strips);
     RUN_TEST(test_emote_limits_are_enforced);

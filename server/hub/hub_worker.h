@@ -9,7 +9,7 @@
 #include "core/err.h"
 #include "core/profile.h"
 #include "crypto/auth.h"
-#include "media/avatar.h"
+#include "media/avatar_normalize.h"
 #include "net/protocol.h"
 
 #define HUB_WORKER_THREADS 2u

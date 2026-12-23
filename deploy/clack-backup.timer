@@ -1,0 +1,16 @@
+# Runs clack-backup.service once a day.
+#
+#   systemctl enable --now clack-backup.timer
+#   systemctl list-timers clack-backup.timer
+
+[Unit]
+Description=Daily backup of the Clack chat server
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=30min
+# A run missed while the machine was off happens at the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

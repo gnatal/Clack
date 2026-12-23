@@ -72,10 +72,6 @@ static ErrCode avatar_scale_square_region(const MediaImage *image, float zoom, f
     return ERR_OK;
 }
 
-static ErrCode avatar_scale_square(const MediaImage *image, uint32_t out_px, MediaImage *out) {
-    return avatar_scale_square_region(image, 1.0f, 0.0f, 0.0f, out_px, out);
-}
-
 static ErrCode avatar_check_source(ByteSlice source, size_t max_bytes, uint32_t max_side) {
     if (source.ptr == NULL || source.len == 0) {
         return ERR_INVALID_ARG;
@@ -120,52 +116,6 @@ ErrCode media_avatar_crop_region(ByteSlice source, size_t max_bytes, uint32_t ma
 ErrCode media_avatar_crop(ByteSlice source, size_t max_bytes, uint32_t max_side, uint32_t out_px,
                           MediaImage *out_square) {
     return media_avatar_crop_region(source, max_bytes, max_side, 1.0f, 0.0f, 0.0f, out_px, out_square);
-}
-
-static ErrCode avatar_rendition(const MediaImage *square, uint32_t px, uint8_t **out_bytes, size_t *out_len) {
-    MediaImage scaled = {0};
-    ErrCode err = avatar_scale_square(square, px, &scaled);
-    if (err == ERR_OK) {
-        err = media_encode_png(&scaled, out_bytes, out_len);
-    }
-    media_image_free(&scaled);
-    if (err == ERR_OK && *out_len > AVATAR_MAX_BYTES) {
-        bigbuf_free(*out_bytes);
-        *out_bytes = NULL;
-        *out_len = 0;
-        err = ERR_TOO_LARGE;
-    }
-    return err;
-}
-
-ErrCode media_avatar_normalize(ByteSlice source, AvatarRenditions *out) {
-    if (out == NULL) {
-        return ERR_INVALID_ARG;
-    }
-    *out = (AvatarRenditions){0};
-    MediaImage square = {0};
-    ErrCode err = media_avatar_crop(source, AVATAR_MAX_SOURCE_BYTES, AVATAR_MAX_SOURCE_SIDE, AVATAR_LARGE_PX,
-                                    &square);
-    if (err == ERR_OK) {
-        err = avatar_rendition(&square, AVATAR_LARGE_PX, &out->large, &out->large_len);
-    }
-    if (err == ERR_OK) {
-        err = avatar_rendition(&square, AVATAR_SMALL_PX, &out->small, &out->small_len);
-    }
-    media_image_free(&square);
-    if (err != ERR_OK) {
-        media_avatar_renditions_free(out);
-    }
-    return err;
-}
-
-void media_avatar_renditions_free(AvatarRenditions *renditions) {
-    if (renditions == NULL) {
-        return;
-    }
-    bigbuf_free(renditions->large);
-    bigbuf_free(renditions->small);
-    *renditions = (AvatarRenditions){0};
 }
 
 void media_image_mask_circle(MediaImage *image) {

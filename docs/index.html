@@ -549,8 +549,9 @@
             <p>
               One binary, one TOML file (plus <code>CLACK_*</code> env and flags, reloaded on <code>SIGHUP</code>).
               Native TLS 1.3, dual-stack IPv6, <code>/healthz</code> and Prometheus <code>/metrics</code>, and
-              hot, hash-verified <code>--backup</code>. It ships as a non-root Docker image, Compose with an
-              optional Caddy certificate profile, and a hardened <code>systemd</code> unit.
+              hot, hash-verified <code>--backup</code> with a daily timer. It ships as a non-root Docker image,
+              Compose with an optional Caddy certificate profile, and a static Linux binary with a hardened
+              <code>systemd</code> unit, <code>.deb</code> and <code>.rpm</code>. One script installs it on a VPS.
             </p>
           </article>
           <article class="card">
@@ -855,8 +856,8 @@
             its signed size and kept only if its SHA-256 matches. Clack opens the installer with the OS and never
             runs it itself.</li>
           <li><strong>Strict builds, every time.</strong> The code compiles with <code>-Werror -Wconversion</code>
-            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 94 test suites, plus
-            6 fuzz targets for the protocol, media and theme JSON parsers and the hub's TOML config, SCIM and
+            and is tested under AddressSanitizer and UndefinedBehaviorSanitizer. There are 95 test suites, plus
+            7 fuzz targets for the protocol, media, avatar and theme JSON parsers and the hub's TOML config, SCIM and
             segment-recovery code. Segment files are also cut at every byte a crash could leave behind.</li>
         </ul>
       </div>
@@ -1313,19 +1314,19 @@
         <div class="code">
           <p class="code__label">Install dependencies</p>
 <pre><code># macOS
-brew install cmake ninja pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus openssl@3
+brew install cmake ninja pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus libpng openssl@3
 
 # Debian 13 / Ubuntu 25.04+
 sudo apt install build-essential cmake ninja-build pkg-config libsdl3-dev libsdl3-ttf-dev \
-  libsqlite3-dev libsodium-dev libssl-dev libopus-dev libavcodec-dev libavformat-dev \
+  libsqlite3-dev libsodium-dev libssl-dev libpng-dev libopus-dev libavcodec-dev libavformat-dev \
   libavutil-dev libswscale-dev libswresample-dev libsecret-1-dev fonts-noto-color-emoji
 
 # Arch Linux
 sudo pacman -S --needed base-devel cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium \
-  openssl opus ffmpeg libsecret noto-fonts noto-fonts-emoji
+  openssl opus ffmpeg libpng libsecret noto-fonts noto-fonts-emoji
 
 # Windows: MSYS2 UCRT64 shell
-pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,sdl3,sdl3-ttf,sqlite3,libsodium,ffmpeg,opus,openssl}</code></pre>
+pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,sdl3,sdl3-ttf,sqlite3,libsodium,ffmpeg,opus,libpng,openssl}</code></pre>
         </div>
         <div class="code">
           <p class="code__label">Build</p>
@@ -1355,13 +1356,15 @@ cmake --build --preset release
           history and let you leave a channel or, as its creator, remove someone.
         </p>
         <div class="code">
-          <p class="code__label">Run a real workspace (invite-only, TLS via Caddy)</p>
-<pre><code>cd deploy &amp;&amp; cp .env.example .env      # set CLACK_DOMAIN and the TLS paths
-docker compose --profile caddy up -d
-docker compose logs clack                # one-time bootstrap invite
-docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1</code></pre>
+          <p class="code__label">Run a real workspace on a VPS (invite-only, TLS, daily backups)</p>
+<pre><code># From the first published release on; point your domain at the server first
+curl -fsSLO https://github.com/gnatal/Clack/releases/latest/download/install-vps.sh
+sudo bash install-vps.sh</code></pre>
         </div>
         <p class="fineprint">
+          The installer sets up Docker + Caddy, or <code>systemd</code> with a static binary, and ends with a
+          one-time invite. The <a href="https://github.com/gnatal/Clack/blob/main/documentation/self_hosting.md#deploy-on-a-vps-in-5-minutes">5-minute
+          VPS guide</a> covers DNS, ports and upgrades.
           Paste the printed <code>clack://invite/&hellip;</code> link into the app's server field, and the server,
           TLS and invite fields fill themselves. A hardened <code>systemd</code> unit and a commented
           <code>clack-server.toml.example</code> live next to the Compose file. See the

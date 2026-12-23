@@ -45,7 +45,7 @@ Package: clack
 Version: ${version}
 Architecture: ${deb_arch}
 Maintainer: Clack maintainers <noreply@clack.invalid>
-Depends: libsdl3-0, libsdl3-ttf0, libsqlite3-0, libsodium23, libssl3t64, libopus0, libavcodec61, libavformat61, libavutil59, libswscale8, libswresample5, libsecret-1-0
+Depends: libsdl3-0, libsdl3-ttf0, libsqlite3-0, libsodium23, libssl3t64, libpng16-16t64, libopus0, libavcodec61, libavformat61, libavutil59, libswscale8, libswresample5, libsecret-1-0
 Recommends: fonts-noto-core, fonts-noto-color-emoji, gnome-keyring | kwalletmanager, libnotify-bin
 Section: net
 Priority: optional

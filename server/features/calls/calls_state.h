@@ -6,7 +6,7 @@
 
 #include "hub/hub_limits.h"
 #include "net/protocol.h"
-#include "platform/plat_net.h"
+#include "platform/plat_udp.h"
 
 #define HUB_CALL_RING_TIMEOUT_MS   45000ll
 #define HUB_HUDDLE_MAX_BYTES_PER_SEC (512u * 1024u)
@@ -21,7 +21,7 @@ typedef struct {
     uint8_t media_pubkey[PROTO_KEY_BYTES];
     uint8_t relay_token[PROTO_RELAY_TOKEN_BYTES];
     bool has_udp;
-    struct sockaddr_in udp_addr;
+    PlatUdpAddr udp_addr;
     int64_t rate_window_start_ms;
     uint64_t rate_window_bytes;
     uint64_t dropped_packets;
@@ -56,14 +56,15 @@ typedef struct {
     uint8_t caller_relay_token[PROTO_RELAY_TOKEN_BYTES];
     uint8_t callee_relay_token[PROTO_RELAY_TOKEN_BYTES];
     bool has_caller_udp;
-    struct sockaddr_in caller_udp_addr;
+    PlatUdpAddr caller_udp_addr;
     bool has_callee_udp;
-    struct sockaddr_in callee_udp_addr;
+    PlatUdpAddr callee_udp_addr;
     int64_t ring_deadline_ms;
 } HubCall;
 
 typedef struct {
     int udp_fd;
+    int udp_fd_v6;
     uint16_t udp_port;
     HubCall *calls;
     HubHuddle *huddles;

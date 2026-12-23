@@ -5,6 +5,10 @@
 #   docker compose --profile caddy up -d       # + Caddy obtains a Let's Encrypt cert
 #   docker compose --profile monitoring up -d  # + Prometheus + Grafana (loopback-only)
 #   docker compose logs clack                  # the one-time bootstrap invite
+#   docker compose pull && docker compose up -d   # upgrade
+#
+# The image is the published one. To build it from this checkout instead:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 #
 # Registration defaults to invite_only. Create more invites with
 #   docker compose exec clack clack_server --create-invite --expires 7d --max-uses 1
@@ -13,10 +17,7 @@ name: clack
 
 services:
   clack:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-    image: clack-server:latest
+    image: ${CLACK_IMAGE:-ghcr.io/gnatal/clack-server:latest}
     restart: unless-stopped
     environment:
       CLACK_WORKSPACE_NAME: ${CLACK_WORKSPACE_NAME:-Clack}
@@ -31,11 +32,15 @@ services:
       # (see .env.example). The server re-reads them when Caddy renews.
       CLACK_TLS_CERT: ${CLACK_TLS_CERT:-}
       CLACK_TLS_KEY: ${CLACK_TLS_KEY:-}
+      # How many backups clack-backup keeps.
+      CLACK_BACKUP_KEEP: ${CLACK_BACKUP_KEEP:-14}
     ports:
       - "7200:7200/tcp"
       - "7200:7200/udp"
     volumes:
       - clack_data:/var/lib/clack
+      # Written by `docker compose exec -T clack clack-backup`.
+      - clack_backups:/var/lib/clack-backups
       # Caddy's certificate store, read-only. Empty unless the profile runs.
       - caddy_data:/certs:ro
     read_only: true
@@ -133,6 +138,7 @@ services:
 
 volumes:
   clack_data:
+  clack_backups:
   caddy_data:
   caddy_config:
   prometheus_data:

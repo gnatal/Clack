@@ -59,6 +59,9 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `CHECK(!profile_display_name_is_valid(str_from_cstr("admin\xE2\x80\xAE" "nimda")));` — U+202E RLO.
 - `CHECK(!profile_display_name_is_valid(str_from_cstr("x\xE2\x81\xA6y")));` — U+2066 LRI.
 
+## `test_avatar_normalize.c`
+- `static void test_refusals(void) {` — Every truncation and every flipped byte of a small PNG must end in an error or a valid result (ASan/UBSan enforce the rest).
+
 ## `test_avatar_table.c`
 - **File overview:** The UI's avatar texture table (Part 5): keyed by content digest, so a changed avatar is a new entry and an unchanged one is never reloaded.
 - `CHECK(avatar_table_get(&table, &a) == entry && entry->texture == &tex);` — Asking again (another user with the same picture, or a profile update that kept it) returns the loaded entry: nothing to fetch.
@@ -638,6 +641,9 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - **File overview:** Part 17: the socket layer (platform/plat_net.h) behaves the same on POSIX and Windows: the self-wake channel, a loopback TCP round trip with non-blocking connect / accept / send2 / recv, and errno on would-block.
 - `plat_wake_signal(wr);` — Never blocks, even when the channel is full.
 - `CHECK(readable(server, 2000) && plat_recv(server, buf, sizeof(buf)) == 0);` — Orderly EOF.
+
+## `test_platform_udp.c`
+- `if (any.family == AF_INET6 && plat_udp_open(PLAT_UDP_LOOPBACK_V6, 0, &v6) == ERR_OK) {` — Containers often have no IPv6; the IPv4 half still runs.
 
 ## `test_platform_paths.c`
 - **File overview:** Part 17: the platform layer's pure rules (per-user directories, UTC offsets, clack:// registration strings) for every OS, plus a file-system round trip through plat_fs on whichever OS runs the test.

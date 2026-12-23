@@ -12,16 +12,24 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `float coverage = radius - sqrtf(dx * dx + dy * dy) + 0.5f;` — 1 inside, 0 outside.
 
 ## `avatar.h`
-- `typedef struct {` — Profile pictures (Part 5). SDL-free, so the hub links it too.
+- `typedef struct {` — Profile pictures (Part 5), client side. The hub's half is `avatar_normalize.c`.
 - `typedef struct {` — Both ends crop and re-encode: the client so that it uploads a small square PNG instead of a 10 MB photo, the hub because it never trusts what a client sends. Re-encoding from decoded pixels is also what strips EXIF and every other metadata block (GPS position, camera serial, ...): only the pixels survive. CPU-heavy: worker threads only.
-- `typedef struct {` — The two sizes the hub serves (AVATAR_LARGE_PX, AVATAR_SMALL_PX).
-- `uint8_t *large;` — Owned (bigbuf) PNG.
-- `uint8_t *small;` — Owned (bigbuf) PNG.
 - `ErrCode media_avatar_crop(ByteSlice source, size_t max_bytes, uint32_t max_side, uint32_t out...` — Decodes a still image (PNG, JPEG, GIF, WebP: sniffed, never trusted by name), at most max_bytes and max_side pixels on each side (checked before any pixel buffer exists), takes the largest centered square and scales it to out_px x out_px. ERR_UNSUPPORTED_FORMAT for anything else.
 - `ErrCode media_avatar_crop_region(ByteSlice source, size_t max_bytes, uint32_t max_side, float...` — Part 20: interactive avatar cropper variant with explicit zoom ([1.0..4.0]) and normalized pan ([-1.0..1.0]) offsets before scaling to out_px x out_px.
-- `ErrCode media_avatar_normalize(ByteSlice source, AvatarRenditions *out);` — Hub side: source (at most AVATAR_MAX_SOURCE_BYTES / AVATAR_MAX_SOURCE_SIDE) -> both renditions as fresh PNGs, each at most AVATAR_MAX_BYTES.
 - `ErrCode media_encode_png(const MediaImage *image, uint8_t **out_bytes, size_t *out_len);` — Encodes RGBA pixels as a PNG in memory. *out_bytes is owned (bigbuf_free).
 - `void media_image_mask_circle(MediaImage *image);` — Makes everything outside the inscribed circle transparent, with a one-pixel anti-aliased edge (avatars are drawn as circles). Square only.
+
+## `avatar_normalize.c`
+- **File overview:** The hub's side of a profile picture: PNG in, two square PNGs out. It is the only media decoding the hub does. libpng alone (no FFmpeg) keeps the attack surface small and lets the server link statically on stock Alpine.
+- `static ErrCode avatar_check_source(ByteSlice source) {` — PNG only: every Clack client crops and re-encodes to PNG before uploading (`worker_prepare_avatar`).
+- `if (png->width > AVATAR_MAX_SOURCE_SIDE || png->height > AVATAR_MAX_SOURCE_SIDE) {` — Checked from the header before the pixel buffer exists. At most 2048 x 2048 x 4 bytes, so the size cannot overflow.
+- `static PixelSpan avatar_source_span(uint32_t out_index, uint32_t out_px, uint32_t side) {` — The source pixels one output pixel covers. Clients upload AVATAR_UPLOAD_PX (512), so both renditions are exact 2x2 and 8x8 averages. A smaller source repeats pixels.
+- `static void avatar_average(const SquareView *view, PixelSpan cols, PixelSpan rows, uint8_t ou...` — Colors are weighted by alpha, so transparent pixels do not darken the edges.
+- `if (png_image_write_to_memory(&png, bytes, &len, 0, pixels, 0, NULL) == 0) {` — Fails when the PNG does not fit AVATAR_MAX_BYTES; even noise at AVATAR_LARGE_PX does (`test_worst_case_fits_the_cap`).
+
+## `avatar_normalize.h`
+- `typedef struct {` — The two sizes the hub serves (AVATAR_LARGE_PX, AVATAR_SMALL_PX), as owned (bigbuf) PNGs.
+- `ErrCode media_avatar_normalize(ByteSlice source, AvatarRenditions *out);` — Source of at most AVATAR_MAX_SOURCE_BYTES / AVATAR_MAX_SOURCE_SIDE. ERR_UNSUPPORTED_FORMAT for anything but a valid PNG. Only pixels survive, so metadata is stripped. Worker threads only.
 
 ## `cache.c`
 - `static ErrCode cache_write_all(int fd, const uint8_t *data, size_t len) {` — Small file helpers
@@ -96,6 +104,7 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `uint32_t audio_seq;` — Worker-only counters.
 - `static void be_put_u16(uint8_t *out, uint16_t v) {` — Small helpers
 - `static ErrCode call_open_udp_locked(CallEngine *e) {` — UDP socket & sending
+- `static bool call_resolve_relay(const CallEngine *e, const char *host, uint16_t port, PlatUdpAdd...` — The socket is opened before the hub's address is known, so it is dual-stack and an IPv4 relay is reached through a mapped address.
 - `static void call_close_mic_locked(CallEngine *e) {` — Hardware device lifecycle (lock held)
 - `e->camera = SDL_OpenCamera(target, NULL);` — Accept native camera format.
 - `static void call_handle_audio_capture(CallEngine *e, int64_t now_ms) {` — Worker thread: audio, video, UDP receive, pings

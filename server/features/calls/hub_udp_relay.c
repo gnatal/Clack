@@ -1,4 +1,3 @@
-#include <errno.h>
 #include <string.h>
 
 #include "core/log.h"
@@ -7,50 +6,61 @@
 #include "hub/hub_ctx.h"
 #include "features/calls/calls_api.h"
 #include "features/calls/calls_internal.h"
-#include "platform/plat_net.h"
+#include "platform/plat_udp.h"
 #include "net/call_wire.h"
 
 #define HUB_UDP_BATCH_MAX 128u
 
+static ErrCode hub_udp_open_scope(PlatUdpScope scope, uint16_t port, PlatUdpSocket *out) {
+    ErrCode err = plat_udp_open(scope, port, out);
+    return (err == ERR_OK) ? ERR_OK : plat_udp_open(scope, 0, out);
+}
+
 ErrCode hub_call_open_udp(Hub *hub) {
-    int fd = plat_socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) {
-        return ERR_NET;
+    bool is_loopback = hub->config.is_loopback_only;
+    PlatUdpSocket relay = {.fd = -1};
+    ErrCode err = hub_udp_open_scope(is_loopback ? PLAT_UDP_LOOPBACK_V4 : PLAT_UDP_ANY, hub->port, &relay);
+    if (err != ERR_OK) {
+        return err;
     }
-    plat_socket_set_listen_reuse(fd);
-    struct sockaddr_in addr = {0};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(hub->config.is_loopback_only ? INADDR_LOOPBACK : INADDR_ANY);
-    addr.sin_port = htons(hub->port);
-    if (plat_bind(fd, (struct sockaddr *)&addr, (socklen_t)sizeof(addr)) < 0) {
-        addr.sin_port = 0;
-        if (plat_bind(fd, (struct sockaddr *)&addr, (socklen_t)sizeof(addr)) < 0) {
-            plat_socket_close(fd);
-            return ERR_NET;
-        }
+    hub->call.udp_fd = relay.fd;
+    hub->call.udp_port = relay.port;
+    PlatUdpSocket relay_v6 = {.fd = -1};
+    if (is_loopback && plat_udp_open(PLAT_UDP_LOOPBACK_V6, relay.port, &relay_v6) == ERR_OK) {
+        hub->call.udp_fd_v6 = relay_v6.fd;
     }
-    socklen_t addr_len = (socklen_t)sizeof(addr);
-    if (link_set_nonblocking(fd) != ERR_OK ||
-        plat_getsockname(fd, (struct sockaddr *)&addr, &addr_len) < 0) {
-        plat_socket_close(fd);
-        return ERR_NET;
-    }
-    hub->call.udp_fd = fd;
-    hub->call.udp_port = ntohs(addr.sin_port);
-    LOG_INFO("hub UDP call relay listening on port %u", (unsigned)hub->call.udp_port);
+    bool has_ipv6 = relay.family == AF_INET6 || relay_v6.fd >= 0;
+    LOG_INFO("hub UDP call relay listening on port %u (%s)", (unsigned)relay.port,
+             has_ipv6 ? "IPv4 and IPv6" : "IPv4 only");
     return ERR_OK;
 }
 
-static void hub_udp_handle_stun(Hub *hub, const uint8_t *buf, const struct sockaddr_in *from) {
+static ssize_t hub_udp_send(const Hub *hub, const uint8_t *buf, size_t len, const PlatUdpAddr *to) {
+    bool is_v6_loopback = hub->call.udp_fd_v6 >= 0 && to->addr.ss_family == AF_INET6;
+    return plat_udp_send(is_v6_loopback ? hub->call.udp_fd_v6 : hub->call.udp_fd, buf, len, to);
+}
+
+static void hub_udp_relay_to(Hub *hub, const uint8_t *buf, size_t len, const PlatUdpAddr *to) {
+    if (hub_udp_send(hub, buf, len, to) > 0) {
+        hub->ops.metrics.udp_relay_packets_total++;
+    } else {
+        hub->ops.metrics.udp_relay_drops_total++;
+    }
+}
+
+static void hub_udp_handle_stun(Hub *hub, const uint8_t *buf, const PlatUdpAddr *from) {
     uint8_t resp[CALL_UDP_STUN_RESP_BYTES];
     resp[0] = CALL_UDP_STUN_RESP_MAGIC;
     memcpy(&resp[1], &buf[1], CALL_UDP_STUN_TXN_BYTES);
-    uint32_t ip_be = from->sin_addr.s_addr;
-    uint16_t port_be = from->sin_port;
+    uint32_t ip = 0;
+    if (!plat_udp_addr_get_ipv4(from, &ip)) {
+        ip = 0;
+    }
+    uint32_t ip_be = htonl(ip);
+    uint16_t port_be = htons(plat_udp_addr_port(from));
     memcpy(&resp[1 + CALL_UDP_STUN_TXN_BYTES], &ip_be, 4);
     memcpy(&resp[1 + CALL_UDP_STUN_TXN_BYTES + 4], &port_be, 2);
-    ssize_t ignored = plat_sendto(hub->call.udp_fd, resp, sizeof(resp), (const struct sockaddr *)from,
-                                  (socklen_t)sizeof(*from));
+    ssize_t ignored = hub_udp_send(hub, resp, sizeof(resp), from);
     (void)ignored;
 }
 
@@ -92,17 +102,11 @@ static void hub_huddle_forward(Hub *hub, const HubHuddle *h, int32_t sender_slot
             continue;
         }
         memcpy(&buf[1], dst->relay_token, PROTO_RELAY_TOKEN_BYTES);
-        ssize_t sent = plat_sendto(hub->call.udp_fd, buf, len, (const struct sockaddr *)&dst->udp_addr,
-                                   (socklen_t)sizeof(dst->udp_addr));
-        if (sent > 0) {
-            hub->ops.metrics.udp_relay_packets_total++;
-        } else {
-            hub->ops.metrics.udp_relay_drops_total++;
-        }
+        hub_udp_relay_to(hub, buf, len, &dst->udp_addr);
     }
 }
 
-static bool hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len, const struct sockaddr_in *from) {
+static bool hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len, const PlatUdpAddr *from) {
     if (hub->call.huddles == NULL) {
         return false;
     }
@@ -124,7 +128,7 @@ static bool hub_udp_handle_huddle_relay(Hub *hub, uint8_t *buf, size_t len, cons
 }
 
 static void hub_udp_handle_relay(Hub *hub, uint8_t *buf, size_t len,
-                                 const struct sockaddr_in *from) {
+                                 const PlatUdpAddr *from) {
     if (hub->call.calls != NULL) {
         const uint8_t *tok = &buf[1];
         for (uint32_t i = 0; i < HUB_MAX_CALLS; i++) {
@@ -143,26 +147,14 @@ static void hub_udp_handle_relay(Hub *hub, uint8_t *buf, size_t len,
                 c->has_caller_udp = true;
                 if (len > CALL_UDP_RELAY_HDR_BYTES && c->has_callee_udp) {
                     memcpy(&buf[1], c->callee_relay_token, PROTO_RELAY_TOKEN_BYTES);
-                    ssize_t sent = plat_sendto(hub->call.udp_fd, buf, len, (const struct sockaddr *)&c->callee_udp_addr,
-                                               (socklen_t)sizeof(c->callee_udp_addr));
-                    if (sent > 0) {
-                        hub->ops.metrics.udp_relay_packets_total++;
-                    } else {
-                        hub->ops.metrics.udp_relay_drops_total++;
-                    }
+                    hub_udp_relay_to(hub, buf, len, &c->callee_udp_addr);
                 }
             } else {
                 c->callee_udp_addr = *from;
                 c->has_callee_udp = true;
                 if (len > CALL_UDP_RELAY_HDR_BYTES && c->has_caller_udp) {
                     memcpy(&buf[1], c->caller_relay_token, PROTO_RELAY_TOKEN_BYTES);
-                    ssize_t sent = plat_sendto(hub->call.udp_fd, buf, len, (const struct sockaddr *)&c->caller_udp_addr,
-                                               (socklen_t)sizeof(c->caller_udp_addr));
-                    if (sent > 0) {
-                        hub->ops.metrics.udp_relay_packets_total++;
-                    } else {
-                        hub->ops.metrics.udp_relay_drops_total++;
-                    }
+                    hub_udp_relay_to(hub, buf, len, &c->caller_udp_addr);
                 }
             }
             return;
@@ -173,23 +165,16 @@ static void hub_udp_handle_relay(Hub *hub, uint8_t *buf, size_t len,
     }
 }
 
-void hub_call_on_udp_readable(Hub *hub) {
-    if (hub->call.udp_fd < 0) {
+void hub_call_on_udp_readable(Hub *hub, int fd) {
+    if (fd < 0) {
         return;
     }
     uint8_t buf[CALL_UDP_MAX_DATAGRAM];
     for (uint32_t i = 0; i < HUB_UDP_BATCH_MAX; i++) {
-        struct sockaddr_in from = {0};
-        socklen_t from_len = (socklen_t)sizeof(from);
-        ssize_t n = plat_recvfrom(hub->call.udp_fd, buf, sizeof(buf), (struct sockaddr *)&from, &from_len);
+        PlatUdpAddr from = {0};
+        ssize_t n = plat_udp_recv(fd, buf, sizeof(buf), &from);
         if (n < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                return;
-            }
             return;
-        }
-        if (from.sin_family != AF_INET) {
-            continue;
         }
         size_t len = (size_t)n;
         if (len == CALL_UDP_STUN_REQ_BYTES && buf[0] == CALL_UDP_STUN_REQ_MAGIC) {
