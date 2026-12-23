@@ -13,7 +13,7 @@ Step-by-step runbook for cutting a signed desktop + server release and publishin
    ```
    - Keep `release-key.hex` offline (never commit it or upload it to CI).
    - Add the printed 64-char public key hex to GitHub → **Settings → Secrets and variables → Actions → Variables → `CLACK_RELEASE_PUBKEYS`**.
-2. **(Optional, recommended) Configure OS code-signing secrets** in GitHub Actions so macOS Gatekeeper and Windows SmartScreen do not warn users:
+2. **(Optional, costs money: not used by this project) OS code-signing secrets.** Clack stays free to publish, so official builds have no paid certificate, `preflight.sh` warns about it, and users approve the first launch by hand (steps in the README). A fork that has certificates sets:
    - **macOS:** `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`
    - **Windows:** `WIN_CERT_PFX` (base64), `WIN_CERT_PASSWORD`
 

@@ -67,7 +67,7 @@ Packaging scripts (`tools/package/`) and CI release jobs (`.github/workflows/ci.
 ### Signing, Versioning & First Official Release
 - [x] **Unify version numbers:** aligned `server/version.h` to inherit `CLACK_VERSION_STRING` from `CMakeLists.txt` (`project(clack VERSION ...)`).
 - [ ] **Generate offline update keypair (owner, offline):** CI now checks the variable's format (`tools/package/preflight.sh`). Run `clack_release keygen` offline and set the `CLACK_RELEASE_PUBKEYS` GitHub repository variable so auto-update verification is active in official builds.
-- [ ] **Configure code-signing secrets in GitHub Actions:**
+- [x] **Code-signing certificates: decided against.** The project stays free, so official builds are unsigned and the README and site explain the first-launch warning. The pipeline still accepts, for forks:
   - macOS Developer ID certificate + Apple Notarization (`MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`) so `.dmg` installs without Gatekeeper warnings.
   - Windows Authenticode certificate (`WIN_CERT_PFX`, `WIN_CERT_PASSWORD`) so `.exe`/`.msi` installs without SmartScreen warnings.
 - [ ] **End-to-end package verification:** test every release artifact on clean VMs/machines. `tools/package/verify-{linux.sh,macos.sh,windows.ps1}` do it and gate the draft release in CI; still to run: the first real tag (Windows and x86_64 packages have never been run).

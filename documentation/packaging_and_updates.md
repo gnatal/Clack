@@ -4,6 +4,8 @@ This page covers how Clack's installers are built and signed, the format of the 
 
 ## 1. Installers
 
+Official builds use no paid certificates: the macOS app is ad-hoc signed and the Windows files are unsigned. The "Signing" column for those two is what the scripts do when a certificate is configured.
+
 | OS | Artifacts | Script | Signing |
 | :--- | :--- | :--- | :--- |
 | macOS (arm64) | `Clack-<ver>-macos-arm64.dmg` | `tools/package/macos.sh` | Developer ID + hardened runtime + notarization + stapling |

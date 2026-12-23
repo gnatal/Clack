@@ -114,7 +114,7 @@
             <div class="dl-card__actions">
               <a class="btn btn--primary dl-link" data-asset-match="-macos-arm64.dmg" href="https://github.com/gnatal/Clack/releases/latest"><span>Download .dmg</span></a>
             </div>
-            <p class="dl-card__meta">macOS 15 or newer. Or build from source / Homebrew Cask (<a href="https://github.com/gnatal/Clack/blob/main/tools/package/clack.rb">cask</a>)</p>
+            <p class="dl-card__meta">macOS 15 or newer. Or build from source / Homebrew Cask (<a href="https://github.com/gnatal/Clack/blob/main/tools/package/clack.rb">cask</a>). First launch: System Settings &rarr; Privacy &amp; Security &rarr; <strong>Open Anyway</strong>.</p>
           </article>
 
           <article class="dl-card" data-os="windows">
@@ -128,7 +128,7 @@
               <a class="btn dl-link" data-asset-match=".msi" href="https://github.com/gnatal/Clack/releases/latest"><span>.msi</span></a>
               <a class="btn dl-link" data-asset-match="-windows-x86_64.zip" href="https://github.com/gnatal/Clack/releases/latest"><span>.zip</span></a>
             </div>
-            <p class="dl-card__meta">Standard installer, enterprise MSI, or portable zip</p>
+            <p class="dl-card__meta">Standard installer, enterprise MSI, or portable zip. If SmartScreen appears: More info &rarr; <strong>Run anyway</strong>.</p>
           </article>
 
           <article class="dl-card" data-os="linux">
@@ -150,6 +150,10 @@
           <a href="https://github.com/gnatal/Clack/releases">All releases &amp; SHA-256 checksums</a> ·
           <a href="https://github.com/gnatal/Clack/blob/main/documentation/packaging_and_updates.md">Ed25519 signed updates &amp; self-hosted mirrors</a> ·
           <a href="#build">Build from source</a>
+        </p>
+        <p class="dl__foot">
+          Clack is free and uses no paid Apple or Microsoft certificate, so macOS and Windows warn on first launch.
+          Check your download against the release's <code>SHA256SUMS</code> first.
         </p>
       </div>
     </section>
@@ -743,9 +747,9 @@
             </p>
           </article>
           <article class="card">
-            <h3>Signed installers &amp; verified updates</h3>
+            <h3>Native installers &amp; verified updates</h3>
             <p>
-              A notarized <code>.dmg</code>, an Authenticode-signed <code>.exe</code> and <code>.msi</code>, and
+              A <code>.dmg</code>, an <code>.exe</code> and <code>.msi</code>, and
               <code>.AppImage</code>, <code>.deb</code>, <code>.rpm</code> and Flatpak packages. Opt-in updates
               come from an Ed25519-signed manifest, checked against keys compiled into the app, and can be served
               from your own mirror.
@@ -1265,10 +1269,10 @@
           </li>
           <li class="step step--done">
             <span class="step__tag">Done</span>
-            <h3>Part 22 · Performance, signed installers &amp; accessibility</h3>
+            <h3>Part 22 · Performance, installers &amp; accessibility</h3>
             <p>A 122&ndash;150&nbsp;ms cold start (122&ndash;137&nbsp;ms welcome screen, 131&ndash;150&nbsp;ms on a
               50,000-message workspace) with a 99&nbsp;MB synced 50k footprint and dedicated 512&times;512 text atlas.
-              Signed installers on every OS, an Ed25519-verified auto-updater, VoiceOver and keyboard
+              Native installers on every OS, an Ed25519-verified auto-updater, VoiceOver and keyboard
               focus navigation, five languages with right-to-left layout, and <code>libclack_client</code> for
               companion apps.</p>
           </li>
