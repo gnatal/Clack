@@ -28,7 +28,6 @@ typedef void (*OsNotifyWakeFn)(void *userdata);
 ErrCode os_notify_create(SDL_Window *window, OsNotifyWakeFn wake_fn, void *wake_userdata, OsNotify **out);
 void os_notify_destroy(OsNotify **notify);
 
-void os_notify_banner(OsNotify *notify, StrSlice title, StrSlice body);
 void os_notify_banner_for(OsNotify *notify, StrSlice title, StrSlice body, OsNotifyTarget target);
 void os_notify_on_target_clicked(OsNotify *notify, OsNotifyTarget target);
 bool os_notify_take_target(OsNotify *notify, OsNotifyTarget *out_target);

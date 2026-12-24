@@ -1,15 +1,12 @@
 #include <errno.h>
 #include <string.h>
 
-#include "core/log.h"
 #include "crypto/crypto.h"
-#include "crypto/media_crypto.h"
 #include "hub/hub_ctx.h"
 #include "features/channels/channels_api.h"
 #include "features/calls/calls_api.h"
 #include "features/calls/calls_internal.h"
 #include "platform/plat_net.h"
-#include "net/call_wire.h"
 
 bool hub_call_conn_is_chat(const HubConn *conn) {
     return conn != NULL && conn->user_index >= 0 && !conn->should_close && !conn->is_data;

@@ -17,13 +17,6 @@ typedef enum {
     SEARCH_SORT_RECENT    = 1,
 } SearchSort;
 
-typedef enum {
-    SEARCH_TAB_MESSAGES = 0,
-    SEARCH_TAB_FILES    = 1,
-    SEARCH_TAB_CHANNELS = 2,
-    SEARCH_TAB_PEOPLE   = 3,
-} SearchTab;
-
 typedef struct {
     bool has_from;
     char from_user[SEARCH_QUERY_NAME_CAP];

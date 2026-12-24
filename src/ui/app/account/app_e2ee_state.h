@@ -8,6 +8,7 @@
 #include "core/err.h"
 #include "core/str.h"
 #include "crypto/e2ee.h"
+#include "crypto/replay_set.h"
 #include "crypto/sender_keys.h"
 #include "net/protocol.h"
 #include "net/transport.h"

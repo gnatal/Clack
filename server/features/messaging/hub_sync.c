@@ -1,9 +1,7 @@
 #include <string.h>
 #include <time.h>
 
-#include "core/log.h"
 #include "crypto/crypto.h"
-#include "crypto/e2ee.h"
 #include "hub/hub_ctx.h"
 #include "features/media/media_api.h"
 #include "features/messaging/db_messages.h"

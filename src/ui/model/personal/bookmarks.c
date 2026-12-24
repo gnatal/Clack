@@ -3,7 +3,6 @@
 #include <string.h>
 
 #include "core/endian.h"
-#include "core/unicode.h"
 
 #define PERSONAL_SYNC_FORMAT_V1 1u
 

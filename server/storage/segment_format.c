@@ -8,7 +8,6 @@
 #include "storage/segment_log_internal.h"
 #include "core/crc32.h"
 #include "core/endian.h"
-#include "core/log.h"
 #include "net/protocol.h"
 #include "platform/plat_fs.h"
 

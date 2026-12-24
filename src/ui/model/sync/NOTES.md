@@ -34,7 +34,6 @@ Conflict-free data types behind shared canvases and lists.
 - `#define CANVAS_MAX_ELEMS          65536u` — Code points, tombstones included.
 - `#define CANVAS_MAX_INSERT_BYTES   8000u` — Per op (a long paste takes several ops).
 - `#define CANVAS_MAX_DELETE_IDS     400u` — Per op.
-- `#define CANVAS_EDITOR_MAX_BYTES   65536u` — Part 20: lifted from INPUT_EDIT_MAX_BYTES (8 KiB).
 - `CANVAS_BLOCK_CHECKLIST  = 2,` — "- [ ] item" or "- [x] item"
 - `CANVAS_BLOCK_CODE       = 3,` — Fenced ```lang ... ```
 - `CANVAS_BLOCK_EMBED_MSG  = 4,` — clack://msg/<channel>/<msg>

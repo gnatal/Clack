@@ -4,7 +4,6 @@
 #include <time.h>
 
 #include "core/i18n.h"
-#include "core/log.h"
 #include "crypto/crypto.h"
 #include "crypto/totp.h"
 #include "ui/app/app.h"

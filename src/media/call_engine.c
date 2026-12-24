@@ -1273,8 +1273,6 @@ CallSnapshot call_engine_snapshot(const CallEngine *e) {
     snap.jitter_ms = e->jitter_ms;
     snap.quality = call_compute_quality(e->rtt_ms, e->loss_permille, e->rtt_ms > 0);
     memcpy(snap.safety_code, e->safety_code, sizeof(snap.safety_code));
-    snap.local_video_gen = e->local_video.generation;
-    snap.remote_video_gen = e->remote_video.generation;
     snap.has_remote_video = e->remote_video.width > 0 &&
                             (now - e->remote_video.updated_ms) < CALL_REMOTE_VIDEO_STALE_MS;
     pthread_mutex_unlock(&mut->lock);

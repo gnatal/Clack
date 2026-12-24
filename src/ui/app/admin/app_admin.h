@@ -106,7 +106,6 @@ typedef struct {
     int64_t created_at_ms;
     char note[PROTO_MAX_REPORT_NOTE_BYTES + 1];
     bool has_copy;
-    bool is_copy_missing;
     char copy[APP_ADMIN_REPORT_TEXT + 1];
 } AdminReportRow;
 
@@ -167,7 +166,6 @@ typedef struct {
     uint32_t barrier_count;
     bool is_listing_barriers;
     bool is_busy;
-    ProtoAdminOp pending_op;
     char result[APP_ADMIN_RESULT_BYTES];
     bool is_result_error;
     uint64_t report_channel_id;

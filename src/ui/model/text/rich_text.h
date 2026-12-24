@@ -99,8 +99,6 @@ typedef struct {
 ErrCode rich_text_layout(StrSlice text, float max_width, const RichStyle *style, Arena *arena,
                          RichLayout *out);
 
-float rich_text_caret_x(const RichLayout *layout, StrSlice text, size_t offset, const RichStyle *style);
-
 void rich_text_caret_pos(const RichLayout *layout, StrSlice text, size_t offset, const RichStyle *style,
                          float *out_x, float *out_y);
 

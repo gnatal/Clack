@@ -429,6 +429,8 @@ static void app_auth_open_other(AppState *state, AppConfig *next, NetCredentials
 }
 
 static void app_auth_back_to_form(AppState *state, const char *message) {
+    char message_copy[sizeof(state->modal_error)];
+    snprintf(message_copy, sizeof(message_copy), "%s", message);
     transport_stop(&state->transport);
     AuthMode mode = state->auth_mode;
     InputEdit server = state->modal_inputs[0];
@@ -451,7 +453,7 @@ static void app_auth_back_to_form(AppState *state, const char *message) {
     crypto_wipe(&invite, sizeof(invite));
     state->auth_mode = mode;
     state->conn_status = CONN_STATUS_SIGNED_OUT;
-    snprintf(state->modal_error, sizeof(state->modal_error), "%s", message);
+    snprintf(state->modal_error, sizeof(state->modal_error), "%s", message_copy);
     state->modal_focus = 2;
     state->needs_redraw = true;
 }

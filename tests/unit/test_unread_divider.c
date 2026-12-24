@@ -65,12 +65,6 @@ static void test_mark_unread_cursor(void) {
     CHECK(unread_cursor_for_mark_unread(0) == 0);
 }
 
-static void test_divider_above(void) {
-    CHECK(unread_divider_is_above(3, 4));
-    CHECK(!unread_divider_is_above(4, 4));
-    CHECK(!unread_divider_is_above(UNREAD_NO_DIVIDER, 100));
-}
-
 static void test_cycle_unread_channels(void) {
     const uint32_t counts[] = {0, 3, 0, 1, 0};
     CHECK(unread_next_channel(counts, 5, 1, true) == 3);
@@ -155,15 +149,10 @@ static void test_pins_table(void) {
     CHECK(pins_count_in(&t, 5) == 2);
     CHECK(pins_contains(&t, 5, 10) && !pins_contains(&t, 6, 10));
 
-    PinEntry list[4];
-    CHECK(pins_list(&t, 5, list, 4) == 2);
-    CHECK(list[0].message_id == 11 && list[1].message_id == 10);
-
     CHECK(pins_apply(&t, &a, false));
     CHECK(!pins_apply(&t, &a, false));
     CHECK(!pins_contains(&t, 5, 10));
-    pins_clear_channel(&t, 5);
-    CHECK(pins_count_in(&t, 5) == 0 && pins_count_in(&t, 6) == 1);
+    CHECK(pins_count_in(&t, 5) == 1 && pins_count_in(&t, 6) == 1);
 }
 
 static void test_receipts_table(void) {
@@ -185,15 +174,11 @@ static void test_receipts_table(void) {
     peer.last_read_id = 10;
     CHECK(receipts_apply(&t, &peer));
     CHECK(receipts_seen_by(&t, 5, 15, SELF, users, 4) == 1 && users[0] == 3);
-
-    receipts_remove(&t, 5, 3);
-    CHECK(receipts_seen_by(&t, 5, 15, SELF, users, 4) == 0);
 }
 
 int main(void) {
     RUN_TEST(test_divider_index);
     RUN_TEST(test_mark_unread_cursor);
-    RUN_TEST(test_divider_above);
     RUN_TEST(test_cycle_unread_channels);
     RUN_TEST(test_typing_table);
     RUN_TEST(test_typing_line);

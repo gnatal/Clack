@@ -59,7 +59,6 @@ ErrCode emote_table_add(EmoteTable *table, uint64_t id, StrSlice name, const uin
 bool emote_table_remove(EmoteTable *table, uint64_t id);
 ErrCode emote_table_rename(EmoteTable *table, uint64_t id, StrSlice name);
 int32_t emote_table_find(const EmoteTable *table, StrSlice name);
-Emote *emote_table_find_sha(EmoteTable *table, const uint8_t sha256[ATTACH_SHA256_BYTES]);
 Emote *emote_table_at(EmoteTable *table, size_t index);
 const Emote *emote_table_at_const(const EmoteTable *table, size_t index);
 

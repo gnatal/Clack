@@ -10,7 +10,6 @@
 #include "features/account/db_users.h"
 #include "storage/db_blobs.h"
 #include <time.h>
-#include "crypto/crypto.h"
 #include "crypto/e2ee.h"
 #include "hub/hub_routes.h"
 #include "enterprise/fed_api.h"

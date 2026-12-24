@@ -72,18 +72,6 @@ static void test_overflow_and_bad_alignment(void) {
     arena_destroy(&arena);
 }
 
-static void test_copy_str(void) {
-    Arena arena = {0};
-    CHECK(arena_init(&arena, 16) == ERR_OK);
-    StrSlice copy = arena_copy_str(&arena, str_from_cstr("hello"));
-    CHECK(copy.ptr != NULL && copy.len == 5);
-    CHECK(copy.ptr[5] == '\0');
-    CHECK(str_equals(copy, str_from_cstr("hello")));
-    StrSlice too_big = arena_copy_str(&arena, str_from_cstr("this does not fit"));
-    CHECK(too_big.ptr == NULL && too_big.len == 0);
-    arena_destroy(&arena);
-}
-
 static void test_destroy_is_idempotent(void) {
     Arena arena = {0};
     CHECK(arena_init(&arena, 16) == ERR_OK);
@@ -126,7 +114,6 @@ int main(void) {
     RUN_TEST(test_exact_bounds);
     RUN_TEST(test_reset_reuses_memory);
     RUN_TEST(test_overflow_and_bad_alignment);
-    RUN_TEST(test_copy_str);
     RUN_TEST(test_growable_arena_slices);
     RUN_TEST(test_destroy_is_idempotent);
     return test_finish("arena");

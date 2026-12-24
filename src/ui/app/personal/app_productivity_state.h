@@ -39,7 +39,6 @@ typedef struct {
   uint64_t scheduled_id;
   uint64_t channel_id;
   int64_t deliver_at_ms;
-  bool is_delivered;
   char preview[4096 + 1];
   size_t preview_len;
 } AppScheduledEntry;
@@ -90,8 +89,6 @@ typedef struct AppProdB {
   uint64_t remind_message_id;
   char remind_preview[160];
 
-  uint64_t forward_channel_id;
-  uint64_t forward_message_id;
   char forward_author[PROTO_MAX_NAME_BYTES + 1];
   char forward_source_chan[PROTO_MAX_NAME_BYTES + 1];
   char forward_body[PROTO_MAX_TEXT_BYTES + 1];
@@ -102,7 +99,6 @@ typedef struct AppProdB {
 
   SyntaxLang snippet_lang;
   char pending_snippet_caption[256];
-  uint64_t pending_snippet_channel_id;
   uint32_t pending_snippet_stage_token;
   AppSnippetCacheEntry snippet_cache[APP_SNIPPET_CACHE_CAP];
 

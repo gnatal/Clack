@@ -76,7 +76,7 @@ UI-side OS integration: notifications and accessibility.
 - `OS_NOTIFY_ACTION_TOGGLE_DND,` — Tray: snooze notifications for an hour / resume.
 - `OS_NOTIFY_ACTION_OPEN_TARGET,` — Part 20: notification banner clicked -> jump to message.
 - `typedef void (*OsNotifyWakeFn)(void *userdata);` — Called from tray callbacks so a sleeping event loop wakes up to poll.
-- `void os_notify_banner(OsNotify *notify, StrSlice title, StrSlice body);` — Title and body are UTF-8; control characters are dropped and both are shortened. At most one banner per second (the rest are coalesced away).
+- `void os_notify_banner_for(OsNotify *notify, StrSlice title, StrSlice body, OsNotifyTarget target);` — Title and body are UTF-8; control characters are dropped and both are shortened. At most one banner per second (the rest are coalesced away).
 - `void os_notify_banner_for(OsNotify *notify, StrSlice title, StrSlice body, OsNotifyTarget tar...` — Part 20: banner with click-to-message target routing.
 - `void os_notify_on_target_clicked(OsNotify *notify, OsNotifyTarget target);` — Records a clicked notification target and wakes the event loop.
 - `bool os_notify_take_target(OsNotify *notify, OsNotifyTarget *out_target);` — Retrieves and clears the clicked target when OS_NOTIFY_ACTION_OPEN_TARGET fires.

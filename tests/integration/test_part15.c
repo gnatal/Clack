@@ -104,7 +104,6 @@ typedef struct {
     UserRecord users[MAX_RECORDS];
     uint32_t user_count;
     uint32_t group_count;
-    uint64_t last_group_id;
     char last_group_name[PROTO_MAX_NAME_BYTES + 1];
     size_t last_group_members;
     uint32_t profile_count;
@@ -128,7 +127,6 @@ typedef struct {
     uint8_t recovery_count;
     char recovery_codes[PROTO_TOTP_RECOVERY_CODES][RESET_CODE_CHARS];
     uint32_t challenge_count;
-    bool is_challenge_retry;
     uint32_t message_count;
     uint32_t mention_count;
     uint64_t general_id;
@@ -204,7 +202,6 @@ static void client_on_profile(Client *c, const NetEvent *evt) {
 
 static void client_on_group(Client *c, const NetEvent *evt) {
     c->group_count++;
-    c->last_group_id = evt->data.user_group.group_id;
     c->last_group_members = evt->data.user_group.member_count;
     snprintf(c->last_group_name, sizeof(c->last_group_name), "%s", evt->data.user_group.name);
 }
@@ -236,7 +233,6 @@ static void client_handle(Client *c, const NetEvent *evt) {
     case NET_EVT_ACCOUNT_DELETED:  c->account_deleted_count++; break;
     case NET_EVT_TOTP_CHALLENGE:
         c->challenge_count++;
-        c->is_challenge_retry = evt->data.totp_challenge.is_retry;
         break;
     case NET_EVT_DISCONNECTED:     c->disconnect_count++; break;
     case NET_EVT_SERVER_ERROR:

@@ -18,12 +18,6 @@ ErrCode page_cipher_derive(const uint8_t master[PAGE_CIPHER_KEY_BYTES], PageCiph
     return ERR_OK;
 }
 
-void page_cipher_wipe(PageCipherKey *key) {
-    if (key != NULL) {
-        sodium_memzero(key, sizeof(*key));
-    }
-}
-
 bool page_cipher_seal(void *ctx, const uint8_t *aad, size_t aad_len, uint8_t *page, size_t page_len) {
     const PageCipherKey *key = ctx;
     if (key == NULL || page == NULL || aad == NULL || page_len <= PAGE_CIPHER_RESERVE_BYTES) {

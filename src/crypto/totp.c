@@ -2,7 +2,6 @@
 
 #include <string.h>
 
-#include "core/unicode.h"
 #include "crypto/crypto.h"
 
 #ifdef CLACK_HAVE_OPENSSL

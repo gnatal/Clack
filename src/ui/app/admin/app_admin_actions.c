@@ -28,7 +28,6 @@ static void app_admin_send(AppState *state, ProtoAdminOp op, uint64_t target, ui
         return;
     }
     state->admin->is_busy = true;
-    state->admin->pending_op = op;
     state->admin->result[0] = '\0';
     app_send_command(state, &cmd);
 }

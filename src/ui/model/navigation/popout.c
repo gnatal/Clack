@@ -3,12 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 
-void popout_registry_init(PopoutRegistry *reg) {
-    if (reg != NULL) {
-        memset(reg, 0, sizeof(*reg));
-    }
-}
-
 ErrCode popout_registry_open(PopoutRegistry *reg, uint64_t channel_id, uint64_t thread_parent_id,
                              StrSlice title, uint32_t *out_index, bool *out_already_open) {
     if (reg == NULL || channel_id == 0) {

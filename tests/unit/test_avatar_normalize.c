@@ -2,7 +2,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "core/bigbuf.h"
 #include "core/profile.h"
 #include "media/avatar_normalize.h"
 #include "test_util.h"

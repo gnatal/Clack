@@ -64,7 +64,6 @@ typedef struct {
 struct Transport {
     Queue *commands;
     Queue *events;
-    SlabRing *cmd_slab;
     SlabRing *event_slab;
     int wake_read_fd;
     int wake_write_fd;

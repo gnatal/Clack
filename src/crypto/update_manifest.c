@@ -8,7 +8,6 @@
 #define UPDATE_MAGIC_LINE   "clack-update 1"
 #define UPDATE_SIG_PREFIX   "sig "
 #define UPDATE_MAX_LINE     1024u
-#define UPDATE_MAX_FIELD    40u
 
 void update_key_id(const uint8_t public_key[UPDATE_PUBLIC_KEY_BYTES], uint8_t out_id[UPDATE_KEY_ID_BYTES]) {
     uint8_t digest[crypto_generichash_BYTES] = {0};

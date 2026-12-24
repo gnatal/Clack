@@ -3,8 +3,6 @@
 #include <string.h>
 #include <time.h>
 
-#include "core/unicode.h"
-
 static bool reminder_status_is_valid(uint8_t raw) {
     return raw <= (uint8_t)REMINDER_COMPLETED;
 }

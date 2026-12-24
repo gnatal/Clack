@@ -58,7 +58,6 @@ static bool app_prod_b_snippet_upload(AppState *state, uint64_t channel_id, StrS
         app_prod_b_snippet_error(state, "Worker queue busy; try again.");
         return false;
     }
-    b->pending_snippet_channel_id = channel_id;
     b->pending_snippet_stage_token = token;
     return true;
 }

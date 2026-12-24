@@ -57,7 +57,6 @@ Admin console behaviour, roles and reports.
 - `uint8_t flags;` — ProtoAdminUserFlags.
 - `char hash_prefix[17];` — First 8 bytes of the chain hash, hex.
 - `bool has_copy;` — The sealed copy opened with our identity key.
-- `bool is_copy_missing;` — Sealed before we were an admin, or none sent.
 - `AdminUserRow users[APP_ADMIN_MAX_USERS];` — Users.
 - `uint64_t selected_channel_id;` — Channels (rows live in AppChannels.directory, listed with LIST_CHANNELS).
 - `uint64_t selected_emote_id;` — Emotes.

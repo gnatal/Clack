@@ -194,7 +194,7 @@ index sender_key_dist_by_recipient (recipient_id, id)
   recipient is still a member. Leaving or being kicked deletes the rows
   addressed to that user. See [sender_keys.md](sender_keys.md).
 
-## 2. Client: `src/db/db.c` (`user_version = 8`)
+## 2. Client: `src/db/db.c` (`user_version = 14`)
 
 ```
 ┌──────────────────┐   ┌───────────────────────────────┐   ┌──────────────────────┐
@@ -335,5 +335,15 @@ sender_keys   (channel_id, sender_id, epoch) PK WITHOUT ROWID,
   bytes, not `SQLite format 3`. A pre-Part-10 plaintext cache is migrated with
   `VACUUM INTO` the encrypting VFS. See
   [sender_keys.md §6](sender_keys.md#6-local-storage-at-rest-encrypting-vfs).
+
+### DM replay record (v13 → v14)
+
+```
+dm_replay     replay_key INTEGER PRIMARY KEY, message_id INTEGER
+```
+
+* One row per DM envelope this device has accepted, with the hub message id it
+  first came under. The same envelope under another id is a replay and is
+  dropped. See [e2ee_protocol.md §4](e2ee_protocol.md#replay-protection).
 
 A database with a `user_version` newer than the client knows is refused.

@@ -100,12 +100,6 @@ bool plat_socket_set_nonblocking(int fd) {
     return ioctlsocket(plat_sock(fd), (long)FIONBIO, &on) == 0;
 }
 
-void plat_socket_shutdown(int fd) {
-    if (fd >= 0) {
-        shutdown(plat_sock(fd), SD_BOTH);
-    }
-}
-
 int plat_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     if (connect(plat_sock(fd), addr, len) == 0) {
         return 0;
@@ -360,12 +354,6 @@ void plat_socket_close(int fd) {
 bool plat_socket_set_nonblocking(int fd) {
     int flags = fcntl(fd, F_GETFL, 0);
     return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
-}
-
-void plat_socket_shutdown(int fd) {
-    if (fd >= 0) {
-        shutdown(fd, SHUT_RDWR);
-    }
 }
 
 int plat_connect(int fd, const struct sockaddr *addr, socklen_t len) {

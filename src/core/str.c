@@ -89,31 +89,6 @@ bool utf8_is_valid(const char *ptr, size_t len) {
     return true;
 }
 
-size_t utf8_prev_boundary(const char *ptr, size_t len, size_t pos) {
-    if (pos > len) {
-        pos = len;
-    }
-    if (pos == 0) {
-        return 0;
-    }
-    size_t i = pos - 1;
-    while (i > 0 && utf8_is_continuation((uint8_t)ptr[i])) {
-        i--;
-    }
-    return i;
-}
-
-size_t utf8_next_boundary(const char *ptr, size_t len, size_t pos) {
-    if (pos >= len) {
-        return len;
-    }
-    size_t i = pos + 1;
-    while (i < len && utf8_is_continuation((uint8_t)ptr[i])) {
-        i++;
-    }
-    return i;
-}
-
 size_t utf8_floor_boundary(const char *ptr, size_t len, size_t max_len) {
     if (max_len >= len) {
         return len;

@@ -19,7 +19,8 @@ static void test_ringbuf_wrap_and_spans(void) {
     CHECK(ringbuf_write(&rb, src, 48) == ERR_OK);
     CHECK(ringbuf_readable(&rb) == 48 && ringbuf_writable(&rb) == 16);
     uint8_t out[48] = {0};
-    CHECK(ringbuf_read(&rb, out, 40));
+    CHECK(ringbuf_peek(&rb, out, 40));
+    ringbuf_consume(&rb, 40);
     CHECK(memcmp(out, src, 40) == 0);
     CHECK(ringbuf_readable(&rb) == 8);
 

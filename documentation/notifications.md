@@ -28,7 +28,7 @@ NET_EVT_MESSAGE / NET_EVT_E2EE_MESSAGE (decrypted POST)
        ├─ keyword_list_matches   (ui/model/personal/notify_rules.c)   whole-word, case-insensitive
        ├─ notify_decide          (ui/model/personal/notify_rules.c)   pure: level, mute, DND, focus, freshness
        ├─ Activity entry + red mention badge           (persisted in client DB v12)
-       └─ os_notify_banner / _attention / _sound       (ui/platform/os_notify.c)
+       └─ os_notify_banner_for / _attention / _sound       (ui/platform/os_notify.c)
 ```
 
 `notify_decide` takes a `NotifyInput` and returns three booleans:

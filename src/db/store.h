@@ -93,7 +93,7 @@ ErrCode store_request_reactions(Store *store, uint32_t request_id, uint64_t chan
 ErrCode store_delete_channel(Store *store, uint64_t channel_id);
 ErrCode store_delete_member(Store *store, uint64_t channel_id, uint64_t user_id);
 ErrCode store_save_sender_key(Store *store, const DbSenderKey *key);
-ErrCode store_request_search(Store *store, uint32_t request_id, StrSlice query, uint32_t limit);
+ErrCode store_save_dm_replay(Store *store, uint64_t replay_key, uint64_t message_id);
 ErrCode store_request_search_ex(Store *store, uint32_t request_id, StrSlice query,
                                 SearchSort sort, bool files_only, int8_t file_kind_filter,
                                 uint32_t limit);

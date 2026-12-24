@@ -32,7 +32,6 @@ void arena_destroy(Arena *arena);
 
 void *arena_alloc(Arena *arena, size_t size, size_t align);
 void *arena_alloc_array(Arena *arena, size_t count, size_t elem_size, size_t align);
-StrSlice arena_copy_str(Arena *arena, StrSlice text);
 
 ArenaSlice arena_push_str(Arena *arena, StrSlice text);
 StrSlice arena_slice_str(const Arena *arena, ArenaSlice slice);

@@ -30,7 +30,6 @@ static void test_add_and_find(void) {
     CHECK(emote_table_add(&t, 3, str_from_cstr("big"), sha, EMOTE_MAX_BYTES + 1u, 5) == ERR_INVALID_ARG);
     CHECK(emote_table_find(&t, str_from_cstr("party_parrot")) == 0);
     CHECK(emote_table_find(&t, str_from_cstr("nope")) == -1);
-    CHECK(emote_table_find_sha(&t, sha) == emote_table_at(&t, 0));
     emote_table_destroy(&t);
 }
 

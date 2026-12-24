@@ -23,6 +23,8 @@ _Static_assert(E2EE_FILE_CHUNK_ABYTES == crypto_secretstream_xchacha20poly1305_A
 #define E2EE_SEALED_VERSION      1u
 #define E2EE_ENVELOPE_VERSION    1u
 #define E2EE_ENVELOPE_VERSION_V2 2u
+#define E2EE_ENVELOPE_NONCE_OFFSET    18u
+#define E2EE_ENVELOPE_V2_NONCE_OFFSET 26u
 #define E2EE_PAYLOAD_VERSION     1u
 #define E2EE_PAYLOAD_VERSION_V2  2u
 #define E2EE_PAYLOAD_VERSION_V3  3u
@@ -854,7 +856,7 @@ ErrCode e2ee_dm_open(const E2eePublicBundle *sender_bundle, const uint8_t dm_key
     if (sender_msg_id == 0) {
         return ERR_CRYPTO;
     }
-    const uint8_t *nonce = envelope.ptr + 18u;
+    const uint8_t *nonce = envelope.ptr + E2EE_ENVELOPE_NONCE_OFFSET;
     const uint8_t *sig = envelope.ptr + 42u;
     ByteSlice ciphertext = bytes_make(envelope.ptr + E2EE_ENVELOPE_HEADER_BYTES,
                                       envelope.len - E2EE_ENVELOPE_HEADER_BYTES);
@@ -973,7 +975,7 @@ ErrCode e2ee_dm_open_v2(const E2eePublicBundle *sender_bundle, const uint8_t dm_
     if (sender_msg_id == 0 || target_id != expected_target_id) {
         return ERR_CRYPTO;
     }
-    const uint8_t *nonce = envelope.ptr + 26u;
+    const uint8_t *nonce = envelope.ptr + E2EE_ENVELOPE_V2_NONCE_OFFSET;
     const uint8_t *sig = envelope.ptr + 50u;
     ByteSlice ciphertext = bytes_make(envelope.ptr + E2EE_ENVELOPE_V2_HEADER_BYTES,
                                       envelope.len - E2EE_ENVELOPE_V2_HEADER_BYTES);
@@ -1003,21 +1005,34 @@ ErrCode e2ee_dm_open_v2(const E2eePublicBundle *sender_bundle, const uint8_t dm_
     return ERR_OK;
 }
 
-bool e2ee_replay_check(E2eeReplayWindow *win, uint64_t sender_msg_id) {
-    if (win == NULL || sender_msg_id == 0) {
-        return false;
+ErrCode e2ee_dm_replay_key(uint64_t channel_id, uint64_t author_id, ByteSlice envelope, uint64_t *out_key) {
+    if (envelope.ptr == NULL || out_key == NULL || channel_id == 0 || author_id == 0) {
+        return ERR_INVALID_ARG;
     }
-    for (uint32_t i = 0; i < win->count; i++) {
-        if (win->seen[i] == sender_msg_id) {
-            return false;
-        }
+    if (envelope.len <= E2EE_ENVELOPE_OVERHEAD) {
+        return ERR_CRYPTO;
     }
-    win->seen[win->cursor] = sender_msg_id;
-    win->cursor = (win->cursor + 1u) % E2EE_REPLAY_WINDOW_SIZE;
-    if (win->count < E2EE_REPLAY_WINDOW_SIZE) {
-        win->count++;
+    size_t nonce_offset = 0;
+    if (envelope.ptr[0] == E2EE_ENVELOPE_VERSION) {
+        nonce_offset = E2EE_ENVELOPE_NONCE_OFFSET;
+    } else if (envelope.ptr[0] == E2EE_ENVELOPE_VERSION_V2) {
+        nonce_offset = E2EE_ENVELOPE_V2_NONCE_OFFSET;
+    } else {
+        return ERR_CRYPTO;
     }
-    return true;
+
+    uint8_t routing[16];
+    clack_write_u64_le(routing, channel_id);
+    clack_write_u64_le(routing + 8u, author_id);
+    uint8_t digest[crypto_generichash_BYTES];
+    crypto_generichash_state st;
+    crypto_generichash_init(&st, NULL, 0, sizeof(digest));
+    crypto_generichash_update(&st, (const uint8_t *)"clack-dm-replay-v1", 18u);
+    crypto_generichash_update(&st, routing, sizeof(routing));
+    crypto_generichash_update(&st, envelope.ptr + nonce_offset, E2EE_NONCE_BYTES);
+    crypto_generichash_final(&st, digest, sizeof(digest));
+    *out_key = clack_read_u64_le(digest) & (uint64_t)INT64_MAX;
+    return ERR_OK;
 }
 
 size_t e2ee_file_encrypted_size(size_t plain_len) {

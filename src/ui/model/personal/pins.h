@@ -23,7 +23,5 @@ void pins_clear(PinTable *table);
 bool pins_apply(PinTable *table, const PinEntry *pin, bool is_pinned);
 bool pins_contains(const PinTable *table, uint64_t channel_id, uint64_t message_id);
 uint32_t pins_count_in(const PinTable *table, uint64_t channel_id);
-uint32_t pins_list(const PinTable *table, uint64_t channel_id, PinEntry *out, uint32_t cap);
-void pins_clear_channel(PinTable *table, uint64_t channel_id);
 
 #endif

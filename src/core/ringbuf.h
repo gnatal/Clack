@@ -28,8 +28,6 @@ ErrCode ringbuf_write(RingBuf *rb, const uint8_t *data, size_t len);
 bool ringbuf_peek_at(const RingBuf *rb, size_t skip, uint8_t *out, size_t len);
 bool ringbuf_peek(const RingBuf *rb, uint8_t *out, size_t len);
 
-bool ringbuf_read(RingBuf *rb, uint8_t *out, size_t len);
-
 void ringbuf_consume(RingBuf *rb, size_t len);
 
 void ringbuf_read_spans(const RingBuf *rb, const uint8_t **p1, size_t *l1, const uint8_t **p2,

@@ -106,7 +106,7 @@ static void test_plays_audio_and_pauses(void) {
     CHECK(status.state == MEDIA_PLAYER_PLAYING);
     CHECK(status.is_paused && !status.has_video);
     CHECK(status.position_ms < 30);
-    media_player_set_paused(player, false);
+    media_player_toggle_pause(player);
     PlayRun run = run_until_settled(player, PLAYER_TEST_TIMEOUT_MS);
     CHECK(run.last.state == MEDIA_PLAYER_ENDED);
     CHECK(run.max_position_ms >= 400);

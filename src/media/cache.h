@@ -10,7 +10,6 @@
 
 #define MEDIA_CACHE_PATH_BYTES 1024u
 #define MEDIA_CACHE_DEFAULT_MAX_MB 1024u
-#define MEDIA_CACHE_MAX_CAP_MB     65536u
 
 typedef struct MediaCache MediaCache;
 

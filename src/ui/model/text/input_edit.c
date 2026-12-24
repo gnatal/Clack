@@ -444,16 +444,6 @@ bool input_edit_apply_format(InputEdit *edit, InputFormatKind kind) {
     return false;
 }
 
-size_t input_edit_line_count(const InputEdit *edit) {
-    size_t count = 1u;
-    for (size_t i = 0; i < edit->len; i++) {
-        if (edit->text[i] == '\n') {
-            count++;
-        }
-    }
-    return count;
-}
-
 void input_edit_line_col(const InputEdit *edit, size_t *out_line, size_t *out_col) {
     size_t line = 0;
     size_t line_start = 0;

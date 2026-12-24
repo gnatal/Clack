@@ -64,7 +64,6 @@ typedef struct {
   KeywordList keywords;
   OsNotify *os;
   uint32_t last_badge;
-  int64_t last_alert_ms;
   uint64_t card_user_id;
   bool is_profile_open;
   bool is_profile_menu_open;

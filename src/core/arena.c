@@ -71,22 +71,6 @@ void *arena_alloc_array(Arena *arena, size_t count, size_t elem_size, size_t ali
     return arena_alloc(arena, count * elem_size, align);
 }
 
-StrSlice arena_copy_str(Arena *arena, StrSlice text) {
-    StrSlice empty = {0};
-    if (text.len == SIZE_MAX) {
-        return empty;
-    }
-    char *copy = arena_alloc(arena, text.len + 1, 1);
-    if (copy == NULL) {
-        return empty;
-    }
-    if (text.len > 0) {
-        memcpy(copy, text.ptr, text.len);
-    }
-    copy[text.len] = '\0';
-    return str_make(copy, text.len);
-}
-
 static bool arena_grow(Arena *arena, size_t needed_total) {
     if (needed_total <= arena->capacity) {
         return true;

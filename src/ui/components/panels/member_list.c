@@ -1,7 +1,6 @@
 #include "ui/components/panels/member_list.h"
 
 #include "core/i18n.h"
-#include "ui/render/clay_util.h"
 #include "ui/components/panels/side_panel.h"
 #include "ui/render/rich_view.h"
 #include "ui/theme/theme.h"

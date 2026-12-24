@@ -38,6 +38,7 @@ typedef enum {
     STORE_CMD_DELETE_CHANNEL,
     STORE_CMD_DELETE_MEMBER,
     STORE_CMD_SAVE_SENDER_KEY,
+    STORE_CMD_SAVE_DM_REPLAY,
     STORE_CMD_EDIT_MESSAGE,
     STORE_CMD_DELETE_MESSAGE,
     STORE_CMD_MODERATE_MESSAGE,
@@ -147,6 +148,10 @@ typedef struct {
             DbSenderKey key;
             int64_t installed_at_ms;
         } sender_key;
+        struct {
+            uint64_t replay_key;
+            uint64_t message_id;
+        } dm_replay;
         struct {
             uint64_t id;
             uint64_t creator_id;
@@ -494,6 +499,7 @@ static void store_command_release(StoreCommand *cmd) {
     case STORE_CMD_DELETE_MESSAGE:
     case STORE_CMD_MODERATE_MESSAGE:
     case STORE_CMD_FOLLOW_THREAD:
+    case STORE_CMD_SAVE_DM_REPLAY:
     case STORE_CMD_OUTBOX_REMOVE:
     case STORE_CMD_DELETE_CHANNEL:
     case STORE_CMD_DELETE_MEMBER:
@@ -601,6 +607,8 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
         return db_delete_member(store->db, cmd->data.member.channel_id, cmd->data.member.user_id);
     case STORE_CMD_SAVE_SENDER_KEY:
         return db_save_sender_key(store->db, &cmd->data.sender_key.key, cmd->data.sender_key.installed_at_ms);
+    case STORE_CMD_SAVE_DM_REPLAY:
+        return db_save_dm_replay(store->db, cmd->data.dm_replay.replay_key, cmd->data.dm_replay.message_id);
     case STORE_CMD_EDIT_MESSAGE:
         return db_edit_message(store->db, cmd->data.edit_msg.message_id, cmd->data.edit_msg.author_id,
                                str_make(cmd->data.edit_msg.body, cmd->data.edit_msg.body_len),
@@ -996,6 +1004,17 @@ ErrCode store_save_sender_key(Store *store, const DbSenderKey *key) {
     return err;
 }
 
+ErrCode store_save_dm_replay(Store *store, uint64_t replay_key, uint64_t message_id) {
+    if (store == NULL || message_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_SAVE_DM_REPLAY;
+    cmd.data.dm_replay.replay_key = replay_key;
+    cmd.data.dm_replay.message_id = message_id;
+    return store_push(store, &cmd);
+}
+
 ErrCode store_request_search_ex(Store *store, uint32_t request_id, StrSlice query,
                                 SearchSort sort, bool files_only, int8_t file_kind_filter,
                                 uint32_t limit) {
@@ -1019,10 +1038,6 @@ ErrCode store_request_search_ex(Store *store, uint32_t request_id, StrSlice quer
     memcpy(page->query, query.ptr, query.len);
     page->query_len = query.len;
     return store_push(store, &cmd);
-}
-
-ErrCode store_request_search(Store *store, uint32_t request_id, StrSlice query, uint32_t limit) {
-    return store_request_search_ex(store, request_id, query, SEARCH_SORT_RECENT, false, -1, limit);
 }
 
 ErrCode store_request_files(Store *store, uint32_t request_id, StrSlice filter_query,

@@ -10,6 +10,15 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - `CHECK(clack_client_session_token(alice, token) == CLACK_E_NOT_CONNECTED);` — Handed over once.
 - `uint8_t wrong[CLACK_IDENTITY_BYTES];` — A different pinned identity: the hub is refused before signing in.
 
+## `test_auth_refused.c`
+- **File overview:** A refused first sign-in with a translated UI. Resetting the unused account reloads the language catalog, so the refusal text (a pointer into the old catalog) must be copied first; under ASan the old code aborts with a heap-use-after-free.
+
+## `test_dm_replay.c`
+- **File overview:** A hostile hub re-sending old DM envelopes, run through the client's real handler (app_e2ee_on_message) with a real store. It links the client's own object files, because the original bug was a tested check that nothing called.
+- `static AppState *open_bob(const char *path) {` — Opening the same path twice stands in for restarting the app. The channel is muted so no desktop notification is raised.
+- `for (uint64_t id = 13u; id < 113u; id++) {` — More messages than the old 64-entry window held.
+- `static void test_forgery_does_not_burn_the_original(const char *path) {` — A tampered copy delivered first must not make the genuine envelope look like a replay.
+
 ## `test_hub.c`
 - **File overview:** Integration tests: a real hub on localhost with real client transports.
 - **File overview:** Session tokens: first login issues one; reclaiming a name requires it. Authorization: non-members cannot post, sync or invite. Load: 50 concurrent clients posting to 5 channels; every client must see every channel in the same, strictly increasing order with no gaps. Backfill: a client offline for a while gets exactly the missed messages on reconnect, with no duplicates. Set CLACK_BACKFILL_GAP_S=60 to run the full 60-second scenario from the plan (default: 1 s). Rate limiting, presence, and hostile raw-socket clients. Attachments (Part 3): upload/download over the data link, digest verification, proof of possession and membership-based access. Accounts and profiles (Part 5): register/login with passwords, signed expiring tokens (tampered and expired ones are refused), lockout after repeated wrong passwords, sign-out revocation, hub identity pinning, live profile updates, and avatar cache invalidation by content digest (unchanged avatars keep their digest; metadata is stripped).
@@ -143,7 +152,7 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - `NetCommand acc = {0};` — Bob accepts.
 - `CHECK(cs[0].call_relay_only && cs[0].call_peer_ip_be == 0 && cs[0].call_peer_udp_port == 0);` — Caller wanted relay-only, so effective mode MUST stay relay-only with 0 peer IP.
 - `CHECK(media_crypto_derive(mc_alice, cs[0].call_id, cs[0].call_peer_pubkey) == ERR_OK);` — Both derive MediaCrypto keys and exchange an encrypted UDP packet through the hub relay!
-- `uint8_t reg_a[CALL_UDP_RELAY_HDR_BYTES] = {CALL_UDP_RELAY_MAGIC};` — Both legs send relay registration keepalive.
+- `uint8_t hello[CALL_UDP_RELAY_HDR_BYTES] = {CALL_UDP_RELAY_MAGIC};` — Both legs send relay registration keepalive.
 - `const uint8_t msg[] = "encrypted voice frame via hub relay";` — Alice seals an encrypted media frame and sends via relay -> Bob receives & decrypts.
 - `NetCommand mst = {0};` — Mute state update + hangup.
 - `CHECK(cs[1].acks_seen == 0);` — Peer receives the broadcast message without a private ACK.
@@ -465,7 +474,6 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - `CHECK(after.synced_count >= acked_before_kill);` — Every ACKed message before SIGKILL must be intact, in strict ascending order.
 - `uint64_t highest_recovered = after.synced_ids[after.synced_count - 1u];` — New messages after recovery receive strictly greater ids.
 - `typedef struct {` — Test 4: 250 concurrent clients across 20 active channels (p99 < 5 ms)
-- `bool invited_chan[LOAD_CHANNELS];` — Client 0 only.
 - `if (p->data.message.text.len >= 3 && p->data.message.text.ptr[0] == 'S' &&` — Parse "S:<seq>:" tag to compute exact end-to-end fan-out latency.
 - `uint64_t deliveries_per_round = 0;` — Precompute membership counts across the 20 channels.
 - `for (uint32_t c = 0; c < LOAD_CHANNELS; c++) {` — Client 0 is the creator of all 20 channels; everyone else belongs to CHANNELS_PER_USER.

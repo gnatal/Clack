@@ -53,7 +53,6 @@ ErrCode sidebar_section_create(SidebarLayout *layout, StrSlice name, uint32_t *o
 ErrCode sidebar_section_rename(SidebarLayout *layout, uint32_t section_id, StrSlice name);
 ErrCode sidebar_section_delete(SidebarLayout *layout, uint32_t section_id);
 ErrCode sidebar_section_move(SidebarLayout *layout, uint32_t section_id, int delta);
-ErrCode sidebar_section_toggle(SidebarLayout *layout, uint32_t section_id);
 ErrCode sidebar_assign(SidebarLayout *layout, uint64_t channel_id, uint32_t section_id);
 uint32_t sidebar_section_of(const SidebarLayout *layout, uint64_t channel_id);
 ErrCode sidebar_set_starred(SidebarLayout *layout, uint64_t channel_id, bool is_starred);

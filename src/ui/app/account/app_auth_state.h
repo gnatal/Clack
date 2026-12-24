@@ -143,7 +143,6 @@ typedef struct {
   uint8_t recovery_count;
   char recovery_codes[PROTO_TOTP_RECOVERY_CODES]
                      [RESET_CODE_CHARS + 1];
-  bool is_totp_retry;
   char new_recovery_key[DLINK_RECOVERY_KEY_CHARS];
   char restore_key[DLINK_RECOVERY_CANON_CHARS +
                    1];

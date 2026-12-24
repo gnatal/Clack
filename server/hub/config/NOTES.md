@@ -70,7 +70,6 @@ Server configuration: the settings registry, the TOML parser, and merging file, 
 ## `config_toml.c`
 - **File overview:** A small, strict TOML subset parser (sections, `key = value`, strings, integers, booleans, string arrays). Unknown sections and keys, duplicate sections and keys, wrong-typed or out-of-range values and malformed or overlong lines are errors, never ignored.
 - `typedef struct {` — TOML subset
-- `StrSlice rest;` — Unparsed remainder of the current line.
 - `uint64_t seen_sections;` — Bit per distinct section name, by its first setting's row.
 - `static bool toml_at_line_end(StrSlice s) {` — After a value: only spaces and an optional comment may follow.
 - `static bool toml_take_string(StrSlice *s, char *out, size_t cap, size_t *out_len) {` — "basic" strings with \" and \\ escapes, or 'literal' strings. No other escape is accepted (unknown escapes are errors in TOML too).

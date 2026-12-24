@@ -1,6 +1,5 @@
 #include <string.h>
 
-#include "core/log.h"
 #include "crypto/crypto.h"
 #include "hub/hub_ctx.h"
 #include "features/auth/auth_api.h"

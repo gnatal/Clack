@@ -216,7 +216,6 @@ Text editing, parsing, selection and lookup.
 - `#define RICH_JUMBO_MAX_EMOJI 27u` — Messages with more emoji than this are drawn at the inline size.
 - `#define RICH_MAX_SHORTCODE 32u` — Shortcode names, as in emoji_name_is_valid: [a-z0-9_+-]{1,32}.
 - `ErrCode rich_text_layout(StrSlice text, float max_width, const RichStyle *style, Arena *arena,` — Lays out `text` wrapped at `max_width` (use a huge value for one line). Every allocation comes from `arena`; the result points into `text`, the static emoji table and the arena, so it lives as long as all three.
-- `float rich_text_caret_x(const RichLayout *layout, StrSlice text, size_t offset, const RichSty...` — X position of a caret at source byte offset `offset` (a grapheme boundary) in a laid-out single line. Needs the same style.
 - `void rich_text_caret_pos(const RichLayout *layout, StrSlice text, size_t offset, const RichSt...` — (x, y) position of a caret in a possibly multi-line laid-out text (composer).
 - `const RichRun *rich_text_link_at(const RichLayout *layout, float x, float y);` — --- Links, code blocks & URL safety (Part 12) -----------------------------
 - `const RichRun *rich_text_link_at(const RichLayout *layout, float x, float y);` — Returns the RICH_RUN_LINK at (x, y) relative to the layout origin, or NULL.

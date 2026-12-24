@@ -216,7 +216,6 @@ void app_search_on_page(AppState *state, StorePage *page) {
         app_search_snippet(store_page_body(page, i), hit->snippet, sizeof(hit->snippet));
         if (row->has_attachment) {
             hit->has_file = true;
-            hit->file_kind = row->attachment.kind;
             memcpy(hit->file_name, row->attachment.name, row->attachment.name_len + 1u);
         }
     }

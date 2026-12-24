@@ -210,6 +210,13 @@ static void test_jumbo(void) {
     CHECK(!layout_of(many, 1000.0f).is_jumbo);
 }
 
+static float caret_x_at(const RichLayout *layout, StrSlice text, size_t offset, const RichStyle *style) {
+    float x = 0.0f;
+    float y = 0.0f;
+    rich_text_caret_pos(layout, text, offset, style, &x, &y);
+    return x;
+}
+
 static void test_caret(void) {
     RichStyle style = style_default();
     style.resolve_shortcodes = false;
@@ -218,11 +225,11 @@ static void test_caret(void) {
     arena_reset(&g_arena);
     CHECK(rich_text_layout(str_from_cstr(text), RICH_NO_WRAP, &style, &g_arena, &l) == ERR_OK);
     StrSlice s = str_from_cstr(text);
-    CHECK(rich_text_caret_x(&l, s, 0, &style) == 0.0f);
-    CHECK(rich_text_caret_x(&l, s, 1, &style) == 10.0f);
-    CHECK(rich_text_caret_x(&l, s, 3, &style) == 30.0f);
-    CHECK(rich_text_caret_x(&l, s, 7, &style) == 30.0f + 18.0f);
-    CHECK(rich_text_caret_x(&l, s, s.len, &style) == 58.0f);
+    CHECK(caret_x_at(&l, s, 0, &style) == 0.0f);
+    CHECK(caret_x_at(&l, s, 1, &style) == 10.0f);
+    CHECK(caret_x_at(&l, s, 3, &style) == 30.0f);
+    CHECK(caret_x_at(&l, s, 7, &style) == 30.0f + 18.0f);
+    CHECK(caret_x_at(&l, s, s.len, &style) == 58.0f);
 }
 
 static size_t offset_at(const RichLayout *l, const char *text, float x, float y) {

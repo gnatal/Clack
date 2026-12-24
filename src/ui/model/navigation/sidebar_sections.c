@@ -103,15 +103,6 @@ ErrCode sidebar_section_move(SidebarLayout *layout, uint32_t section_id, int del
     return ERR_OK;
 }
 
-ErrCode sidebar_section_toggle(SidebarLayout *layout, uint32_t section_id) {
-    int32_t i = (layout != NULL) ? sidebar_section_index(layout, section_id) : -1;
-    if (i < 0) {
-        return ERR_INVALID_ARG;
-    }
-    layout->sections[i].is_collapsed = !layout->sections[i].is_collapsed;
-    return ERR_OK;
-}
-
 static int32_t sidebar_assignment_index(const SidebarLayout *layout, uint64_t channel_id) {
     for (uint32_t i = 0; i < layout->assignment_count; i++) {
         if (layout->assignments[i].channel_id == channel_id) {

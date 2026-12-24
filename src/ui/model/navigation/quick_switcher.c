@@ -126,12 +126,6 @@ void qs_add_builtin_commands(QsResults *results, StrSlice query, bool command_mo
     }
 }
 
-void nav_history_clear(NavHistory *h) {
-    if (h != NULL) {
-        memset(h, 0, sizeof(*h));
-    }
-}
-
 void nav_history_push(NavHistory *h, uint64_t channel_id, uint64_t thread_parent_id) {
     if (h == NULL || channel_id == 0) {
         return;

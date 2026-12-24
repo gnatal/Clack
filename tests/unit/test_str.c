@@ -38,16 +38,6 @@ static void test_boundaries(void) {
     const char *text = "a\xC3\xA1" "b\xF0\x9F\x98\x80";
     size_t len = strlen(text);
     CHECK(len == 8);
-    CHECK(utf8_next_boundary(text, len, 0) == 1);
-    CHECK(utf8_next_boundary(text, len, 1) == 3);
-    CHECK(utf8_next_boundary(text, len, 3) == 4);
-    CHECK(utf8_next_boundary(text, len, 4) == 8);
-    CHECK(utf8_next_boundary(text, len, 8) == 8);
-    CHECK(utf8_prev_boundary(text, len, 8) == 4);
-    CHECK(utf8_prev_boundary(text, len, 4) == 3);
-    CHECK(utf8_prev_boundary(text, len, 3) == 1);
-    CHECK(utf8_prev_boundary(text, len, 1) == 0);
-    CHECK(utf8_prev_boundary(text, len, 0) == 0);
     CHECK(utf8_floor_boundary(text, len, 2) == 1);
     CHECK(utf8_floor_boundary(text, len, 6) == 4);
     CHECK(utf8_floor_boundary(text, len, 100) == len);

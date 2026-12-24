@@ -167,7 +167,6 @@ App state, startup, per-frame tick and event dispatch, plus features that span t
 - `AppCall call;` — Calls (Part 6, app_call.c) & Group Huddles (Part 19, app_huddle.c).
 - `AppE2ee e2ee;` — E2EE identity & 1:1 DM encryption (Part 9, app_e2ee.c).
 - `AppGroup group;` — Group E2EE (Part 10, app_group.c) and local search (app_search.c).
-- `uint64_t jump_to_message_id;` — Ask the hub to re-send a page around this message once it is loaded.
 - `FeedSelection selection;` — Text selected in the feed (app_text_input.c).
 - `bool is_input_dragging;` — Mouse held after pressing in the focused field.
 - `UiPrefs prefs;` — Part 11: VS Code theme engine & Preferences.
@@ -181,7 +180,6 @@ App state, startup, per-frame tick and event dispatch, plus features that span t
 - `AppAdmin *admin;` — Part 21: Admin Console, report dialog (heap, app_admin.c).
 - `AppPolish *polish;` — Part 22: updater, languages, keyboard focus (heap, app_polish.c).
 - `QsResults quick_switcher;` — Part 18: Quick Switcher, Back/Forward nav history, Pop-Out windows, Files Browser, Clips & GIF.
-- `int8_t files_kind_filter;` — -1 = all; 0..3 = AttachKind.
 - `gif_picker_enabled;` — Opt-in GIF picker tab (off by default for privacy).
 - `ActivityRail rail;` — Filled by main before every layout.
 - `uint32_t requested_workspace;` — 1-based tile index clicked; 0 = none.
@@ -244,7 +242,7 @@ App state, startup, per-frame tick and event dispatch, plus features that span t
 - **File overview:** Part 22: the app side of the signed auto-updater and of UI languages.
 - `static uint64_t g_last_auto_check_ms;` — One automatic check a day for the whole process, however many workspaces have update checks on (main thread only).
 - `static bool polish_try_locales_dir(AppPolish *p, const char *dir) {` — Languages
-- `bool app_polish_has_installed_locales(void);` — Installed layouts only: the source-tree fallback would hide a package that forgot its translations.
+- `bool app_polish_has_installed_locales(void) {` — Installed layouts only: the source-tree fallback would hide a package that forgot its translations.
 - `static void polish_find_locales_dir(AppPolish *p) {` — Installed layouts first; the source tree last, for development builds.
 - `const char *base = SDL_GetBasePath();` — Ends with a separator.
 - `return ERR_TOO_LARGE;` — Checked before reading it into memory.

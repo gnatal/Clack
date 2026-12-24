@@ -155,6 +155,7 @@ void app_e2ee_shutdown(AppState *state) {
     }
     e2ee_identity_wipe(&state->e2ee.identity);
     crypto_wipe(&state->e2ee, sizeof(state->e2ee));
+    replay_set_destroy(&state->dm_replay);
 }
 
 void app_e2ee_publish_identity(AppState *state) {
@@ -378,6 +379,31 @@ static bool app_e2ee_blob_ref_matches(const NetEvent *evt, const E2eeDmPayload *
     return matches;
 }
 
+ErrCode app_e2ee_on_stored_replay(uint64_t replay_key, uint64_t message_id, void *userdata) {
+    AppState *state = userdata;
+    ReplayVerdict verdict = REPLAY_VERDICT_FRESH;
+    return replay_set_check(&state->dm_replay, replay_key, message_id, &verdict);
+}
+
+static ErrCode app_e2ee_check_replay(AppState *state, uint64_t channel_id, uint64_t author_id,
+                                     uint64_t message_id, ByteSlice envelope, bool *out_is_replay) {
+    uint64_t key = 0;
+    ReplayVerdict verdict = REPLAY_VERDICT_FRESH;
+    ErrCode err = e2ee_dm_replay_key(channel_id, author_id, envelope, &key);
+    if (err == ERR_OK) {
+        err = replay_set_check(&state->dm_replay, key, message_id, &verdict);
+    }
+    if (err != ERR_OK) {
+        LOG_ERROR("could not check DM %llu for replay: %s", (unsigned long long)message_id, err_str(err));
+        return err;
+    }
+    *out_is_replay = verdict == REPLAY_VERDICT_REPLAYED;
+    if (verdict == REPLAY_VERDICT_FRESH && store_save_dm_replay(state->store, key, message_id) != ERR_OK) {
+        LOG_ERROR("could not persist the replay record of DM %llu", (unsigned long long)message_id);
+    }
+    return ERR_OK;
+}
+
 void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
     DirChannel *channel = dir_find_channel(&state->dir, evt->data.e2ee_message.channel_id);
     uint64_t id = evt->data.e2ee_message.message_id;
@@ -392,6 +418,7 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
     }
     E2eeDmPayload payload = {0};
     bool decrypted = false;
+    bool is_replay = false;
     const char *fallback = "[Unable to decrypt E2EE message]";
 
     const DirUser *author = dir_find_user(&state->dir, evt->data.e2ee_message.author_id);
@@ -418,7 +445,17 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
                                   (E2eeMsgKind)msg_kind, target_id, envelope, plain_buf,
                                   E2EE_MAX_INNER_PAYLOAD, &plain_len, NULL, NULL);
             crypto_wipe(dm_key, sizeof(dm_key));
+            if (err == ERR_OK) {
+                err = app_e2ee_check_replay(state, channel->id, author->id, id, envelope, &is_replay);
+            }
         }
+    }
+    if (is_replay) {
+        LOG_WARN("dropping replayed DM envelope delivered as msg %llu", (unsigned long long)id);
+        channel->last_message_id = id;
+        crypto_wipe(plain_buf, E2EE_MAX_INNER_PAYLOAD);
+        free(plain_buf);
+        return;
     }
     if (err == ERR_OK) {
         err = e2ee_dm_payload_decode(bytes_make(plain_buf, plain_len), &payload);

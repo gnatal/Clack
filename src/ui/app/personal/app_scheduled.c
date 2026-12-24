@@ -321,7 +321,6 @@ void app_prod_b_on_scheduled_item(AppState *state, const NetEvent *evt) {
     AppScheduledEntry *e = &b->scheduled[found];
     e->channel_id = evt->data.scheduled_item.channel_id;
     e->deliver_at_ms = evt->data.scheduled_item.deliver_at_ms;
-    e->is_delivered = false;
     app_prod_b_claim_scheduled_body(state, e);
     state->needs_redraw = true;
 }

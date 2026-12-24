@@ -14,7 +14,6 @@
 #include <shobjidl.h>
 #endif
 
-#include "core/log.h"
 #include "platform/plat_idle.h"
 #include "platform/plat_proc.h"
 #include "ui/model/personal/notify_rules.h"
@@ -275,10 +274,6 @@ void os_notify_banner_for(OsNotify *notify, StrSlice title, StrSlice body, OsNot
         snprintf(clean_title, sizeof(clean_title), "Clack");
     }
     os_notify_show_banner(notify, clean_title, clean_body);
-}
-
-void os_notify_banner(OsNotify *notify, StrSlice title, StrSlice body) {
-    os_notify_banner_for(notify, title, body, (OsNotifyTarget){0});
 }
 
 void os_notify_on_target_clicked(OsNotify *notify, OsNotifyTarget target) {

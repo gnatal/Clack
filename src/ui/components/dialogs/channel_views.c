@@ -56,10 +56,6 @@ static void cv_button(ChannelAction action, uint32_t param, const char *label, b
     cv_button_sized(action, param, str_from_cstr(label), is_primary, false, false);
 }
 
-void channel_action_button(ChannelAction action, uint32_t param, const char *label, bool is_selected) {
-    cv_button_sized(action, param, str_from_cstr(label), false, is_selected, false);
-}
-
 static void cv_field(const AppState *state, uint32_t slot, const char *label, const char *placeholder,
                      Arena *frame) {
     if (label != NULL) {

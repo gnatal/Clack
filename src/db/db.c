@@ -9,7 +9,7 @@
 #include "core/emoji_data.h"
 #include "core/log.h"
 
-#define DB_SCHEMA_VERSION 13
+#define DB_SCHEMA_VERSION 14
 
 static const char *const DB_SCHEMA_V1 =
     "CREATE TABLE IF NOT EXISTS messages ("
@@ -239,6 +239,13 @@ static const char *const DB_SCHEMA_V13 =
     "UPDATE channels SET kind = 1 WHERE dm_peer_id != 0;"
     "PRAGMA user_version = 13;";
 
+static const char *const DB_SCHEMA_V14 =
+    "CREATE TABLE dm_replay ("
+    "  replay_key INTEGER PRIMARY KEY,"
+    "  message_id INTEGER NOT NULL CHECK (message_id > 0)"
+    ");"
+    "PRAGMA user_version = 14;";
+
 #define DB_MESSAGE_SELECT_COLS \
     "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms, m.att_sha," \
     " m.att_size, m.att_kind, m.att_width, m.att_height, m.att_duration_ms, m.att_name," \
@@ -362,6 +369,8 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "SELECT channel_id, sender_id, epoch, iteration, chain_key, installed_at_ms FROM sender_keys "
         "ORDER BY installed_at_ms ASC, epoch ASC;",
     [DB_STMT_DELETE_SENDER_KEYS] = "DELETE FROM sender_keys WHERE channel_id = ?1 AND sender_id = ?2;",
+    [DB_STMT_SAVE_DM_REPLAY] = "INSERT OR IGNORE INTO dm_replay (replay_key, message_id) VALUES (?1, ?2);",
+    [DB_STMT_LOAD_DM_REPLAY] = "SELECT replay_key, message_id FROM dm_replay;",
     [DB_STMT_BUMP_PARENT_REPLY] =
         "UPDATE messages SET reply_count = reply_count + 1,"
         " last_reply_at_ms = CASE WHEN ?2 > last_reply_at_ms THEN ?2 ELSE last_reply_at_ms END "
@@ -554,6 +563,9 @@ ErrCode db_migrate(DbContext *db) {
     }
     if (err == ERR_OK && version < 13) {
         err = db_apply_step(db, DB_SCHEMA_V13);
+    }
+    if (err == ERR_OK && version < 14) {
+        err = db_apply_step(db, DB_SCHEMA_V14);
     }
     return err;
 }

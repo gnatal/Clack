@@ -17,7 +17,6 @@
 #define EVENT_PUSH_WAIT_MS     100u
 #define POLL_MAX_WAIT_MS       1000
 #define TX_BUFFER_BYTES        (256u * 1024u)
-#define CMD_SLAB_BYTES         (128u * 1024u)
 #define EVENT_SLAB_BYTES       (256u * 1024u)
 
 static char *net_copy_text(StrSlice text) {
@@ -44,7 +43,6 @@ ErrCode net_command_make_send_text_nonce(uint64_t channel_id, uint64_t client_no
     cmd.data.send_text.client_nonce = client_nonce;
     cmd.data.send_text.text = copy;
     cmd.data.send_text.text_len = text.len;
-    cmd.data.send_text.slab_offset = SLAB_RING_INVALID_OFFSET;
     *out_cmd = cmd;
     return ERR_OK;
 }
@@ -275,13 +273,7 @@ void net_command_release(NetCommand *cmd) {
         return;
     }
     if (cmd->type == NET_CMD_SEND_TEXT) {
-        if (cmd->data.send_text.slab != NULL) {
-            slab_ring_release(cmd->data.send_text.slab, cmd->data.send_text.slab_offset);
-            cmd->data.send_text.slab = NULL;
-            cmd->data.send_text.slab_offset = SLAB_RING_INVALID_OFFSET;
-        } else {
-            free(cmd->data.send_text.text);
-        }
+        free(cmd->data.send_text.text);
         cmd->data.send_text.text = NULL;
         cmd->data.send_text.text_len = 0;
     } else if (cmd->type == NET_CMD_UPLOAD) {
@@ -1593,7 +1585,6 @@ static void transport_free(Transport *t) {
     }
     queue_destroy(&t->commands);
     queue_destroy(&t->events);
-    slab_ring_destroy(&t->cmd_slab);
     slab_ring_destroy(&t->event_slab);
     plat_wake_close(&t->wake_read_fd, &t->wake_write_fd);
     plat_socket_close(t->connect_fd);
@@ -1646,9 +1637,6 @@ ErrCode transport_start(const NetCredentials *credentials, NetWakeFn wake_fn, vo
         err = queue_create(EVENT_QUEUE_CAPACITY, sizeof(NetEvent), &t->events);
     }
     if (err == ERR_OK) {
-        err = slab_ring_create(CMD_SLAB_BYTES, &t->cmd_slab);
-    }
-    if (err == ERR_OK) {
         err = slab_ring_create(EVENT_SLAB_BYTES, &t->event_slab);
     }
     if (err == ERR_OK) {
@@ -1678,34 +1666,6 @@ void transport_stop(Transport **transport) {
     }
     transport_free(t);
     *transport = NULL;
-}
-
-ErrCode transport_send_text(Transport *transport, uint64_t channel_id, uint64_t client_nonce,
-                            StrSlice text) {
-    if (transport == NULL || channel_id == 0 || !proto_text_is_valid(text)) {
-        return ERR_INVALID_ARG;
-    }
-    NetCommand cmd = {0};
-    cmd.type = NET_CMD_SEND_TEXT;
-    cmd.data.send_text.channel_id = channel_id;
-    cmd.data.send_text.client_nonce = client_nonce;
-    cmd.data.send_text.text_len = text.len;
-    cmd.data.send_text.slab_offset = SLAB_RING_INVALID_OFFSET;
-    if (transport->cmd_slab != NULL &&
-        slab_ring_alloc_str(transport->cmd_slab, text, &cmd.data.send_text.text,
-                            &cmd.data.send_text.slab_offset) == ERR_OK) {
-        cmd.data.send_text.slab = transport->cmd_slab;
-    } else {
-        cmd.data.send_text.text = net_copy_text(text);
-        if (cmd.data.send_text.text == NULL) {
-            return ERR_OUT_OF_MEMORY;
-        }
-    }
-    ErrCode err = transport_send(transport, &cmd);
-    if (err != ERR_OK) {
-        net_command_release(&cmd);
-    }
-    return err;
 }
 
 ErrCode transport_send(Transport *transport, NetCommand *cmd) {

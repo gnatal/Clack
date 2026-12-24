@@ -622,15 +622,6 @@ static void player_set_paused_locked(MediaPlayer *p, bool is_paused) {
     }
 }
 
-void media_player_set_paused(MediaPlayer *player, bool is_paused) {
-    if (player == NULL) {
-        return;
-    }
-    pthread_mutex_lock(&player->lock);
-    player_set_paused_locked(player, is_paused);
-    pthread_mutex_unlock(&player->lock);
-}
-
 static void player_seek_locked(MediaPlayer *p, uint32_t position_ms) {
     if (p->duration_ms > 0 && position_ms > p->duration_ms) {
         position_ms = p->duration_ms;

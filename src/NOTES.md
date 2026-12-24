@@ -24,8 +24,8 @@ Extracted code comments for `src/`, anchored by file and nearby symbol.
 
 ## `main.c`
 - **File overview:** Entry point: initialise subsystems, run the event loop, shut down.
-- `#define FRAME_ARENA_BYTES      (4u * 1024u * 1024u)` — Rich text layouts (runs for every visible message) live in the frame arena next to Clay's strings.
-- `#define CLAY_MAX_ELEMENTS      8192` — The feed is virtualized (only visible rows become elements), the member list is capped at 200 rows and the sidebar at 256 channels, so 8192 leaves ample headroom. Clay pre-allocates for these limits.
+- `#define FRAME_ARENA_BYTES      (1u * 1024u * 1024u)` — Rich text layouts (runs for every visible message) live in the frame arena next to Clay's strings.
+- `#define CLAY_MAX_ELEMENTS      2048` — The feed is virtualized (only visible rows become elements), the member list is capped at 200 rows and the sidebar at 256 channels, so 2048 leaves ample headroom. Clay pre-allocates for these limits.
 - `#define IDLE_WAIT_MS           (-1)` — True event-driven sleep: block indefinitely until SDL input or SDL_PushEvent from network/storage/media threads arrives (0.0% idle CPU, Part 7).
 - `#define PLAYBACK_WAIT_MS       5` — While a video plays: often enough for 60 fps pictures and a smooth bar.
 - `#define GLYPH_BACKLOG_WAIT_MS  1` — Emoji still waiting for the per-frame rasterization budget.
@@ -52,13 +52,13 @@ Extracted code comments for `src/`, anchored by file and nearby symbol.
 - `static void main_clay_error(Clay_ErrorData error) {` — Clay reports from inside every layout pass, so a persistent problem would repeat each frame: log each error type once per run.
 - `SDL_SetRenderDrawBlendMode(m->renderer, SDL_BLENDMODE_BLEND);` — The modal backdrop is translucent.
 - `SDL_SetRenderVSync(m->renderer, config->bench_frames > 0 ? 0 : 1);` — Benchmarks measure render cost, so they must not wait for the display.
-- `m->app->window_w = (float)w;` — The media viewer fits pictures to it.
+- `m->app->window_w = w;` — The media viewer fits pictures to it.
 - `ui_feed_restore_anchor(app, app->feed_anchor, &m->frame);` — Rows above the viewport changed height or a page was prepended: put the message the reader was looking at back in place.
 - `ui_feed_scroll_to_bottom();` — Content height is only known after layout: scroll, then lay out again.
 - `SDL_RenderPresent(m->renderer);` — macOS presents at the display rate even with vsync off, so the frame interval can be capped (e.g. 8.33 ms at 120 Hz).
 - `FeedLayoutInfo info = ui_feed_layout_info(app, &m->frame);` — Feed the real row heights back (and page in more history near edges).
 - `static void main_handle_press(MainCtx *m, const SDL_MouseButtonEvent *button) {` — A left press: controls first; otherwise it starts a text selection.
-- `Clay_SetPointerState((Clay_Vector2){button->x, button->y}, true);` — Resolve the click against the layout the user is looking at.
+- `Clay_SetPointerState((Clay_Vector2){px, py}, true);` — Resolve the click against the layout the user is looking at.
 - `app_handle_click(m->app, &hit);` — Focus it, then place the cursor below.
 - `app_handle_click(m->app, &hit);` — Focus main or thread composer, then place caret.
 - `static void main_update_input_drag(MainCtx *m, float x, float y) {` — While selecting in a text field: follow the pointer (the field scrolls with its cursor, so dragging past an end keeps revealing text).
@@ -68,7 +68,7 @@ Extracted code comments for `src/`, anchored by file and nearby symbol.
 - `return;` — Events are drained once per loop iteration anyway.
 - `if (event->type == SDL_EVENT_MOUSE_WHEEL && !m->app->viewer.is_open) {` — Nothing scrolls under it.
 - `if (event->type == SDL_EVENT_KEY_DOWN && a11y_focus_handle_key(m->focus, m->app, &event->key)) {` — Part 22: F6 / Tab / Enter / Space / Esc for keyboard focus come first.
-- `float density = SDL_GetWindowPixelDensity(m->window);` — PIXEL_SIZE_CHANGED also fires on every plain resize. Only a real density change needs new font sizes and fresh text measurements.
+- `float scale = main_ui_scale(m->window);` — PIXEL_SIZE_CHANGED also fires on every plain resize. Only a real density change needs new font sizes and fresh text measurements.
 - `static void main_log_startup(const MainCtx *m, double startup_ms, const GlyphAtlasStats *atla...` — Part 22: the cold-start report. app heap dirty malloc pages now minus right after SDL made the window: Clack's own CPU heap (the < 10 MB target), without what AppKit, Metal and the window server client keep. heap all dirty malloc pages; footprint: what the OS charges the process (GPU buffers included); RSS: shared pages included.
 - `static void main_bench_memory_tick(MainCtx *m) {` — Part 22: --bench-memory: the workspace has had bench_memory_s seconds to sign in, sync and settle; report memory like --bench-startup and quit.
 - `static void main_bench_tick(MainCtx *m) {` — --bench-frames / --bench-startup: report timings and exit.

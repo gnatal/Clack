@@ -111,7 +111,6 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `void hub_send(HubConn *conn, const Packet *packet);` — --- Outbound helpers (hub_send.c) --- Queues a packet; a full buffer marks the connection as a slow consumer.
 - `void hub_send_raw(HubConn *conn, const ProtoFrameHeader *hdr, ByteSlice encoded_payload);` — Zero-copy raw-frame send (pre-encoded payload from fanout_buf or mmap).
 - `void hub_broadcast_user(Hub *hub, int32_t user_index);` — Presence change or new user: tells every authenticated connection.
-- `void hub_broadcast(Hub *hub, const Packet *packet);` — Sends a packet to every authenticated chat connection.
 - `bool hub_boot_has_room(const HubConn *conn);` — True while bootstrap may queue another packet without eating the live reserve.
 - `void hub_pump_bootstrap(Hub *hub, HubConn *conn);` — Streams the next part of the initial state, if any, while buffer room lasts.
 - `ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet);` — Dispatches one packet from an established connection.
@@ -183,7 +182,7 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `static ErrCode hub_on_secured(void *ctx, const LinkPeer *peer) {` — Part 16: only links we dialed check the peer here (see hub_fed_link.c).
 - `revents |= POLLIN;` — TLS holds decrypted bytes poll() cannot see.
 - `#define HUB_KEY_WAKE (UINT64_MAX - 0u)` — Pollset keys for the fds that live as long as the loop. Connection serials count up from 1, so they never reach these values, and 0 (refresh every call) is used for the short admin and fed dial lists.
-- `size_t slots = HUB_MAX_CONNS + 4u + HUB_ADMIN_MAX_CONNS + 1u + HUB_MAX_FED_PEERS;` — 4 fixed fds (wake, listen, listen v6, UDP relay), the admin listener plus its connections, and the fed dial sockets.
+- `size_t slots = HUB_MAX_CONNS + 5u + HUB_ADMIN_MAX_CONNS + 1u + HUB_MAX_FED_PEERS;` — 5 fixed fds (wake, listen, listen v6, UDP relay, UDP relay v6), the admin listener plus its connections, and the fed dial sockets.
 - `static void hub_sweep_closed(Hub *hub) {` — Removes closed connections. Runs only between dispatches, so no handler ever sees a connection freed underneath it.
 - `if (conn->user_index < 0 && !conn->is_auth_pending && now >= conn->auth_deadline_ms) {` — A connection whose password is on the worker is waiting on us, not stalling: the worker always answers.
 - `static void hub_flush_all(Hub *hub) {` — Flushes output and streams pending bootstrap state for every connection.

@@ -15,6 +15,4 @@ uint64_t unread_cursor_for_mark_unread(uint64_t message_id);
 
 size_t unread_next_channel(const uint32_t *unread_counts, size_t count, size_t current, bool is_forward);
 
-bool unread_divider_is_above(size_t divider_index, size_t first_visible);
-
 #endif

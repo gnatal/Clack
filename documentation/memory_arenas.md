@@ -42,8 +42,6 @@ Background threads (`Transport`, `Store`) communicate with the UI thread via
 bounded fixed-size `Queue` rings. Rather than calling `malloc`/`free` for every
 message string crossing a thread boundary:
 
-* `Transport.cmd_slab` (`128 KiB`): holds outbound `NET_CMD_SEND_TEXT` payloads
-  pushed via `transport_send_text`.
 * `Transport.event_slab` (`256 KiB`): holds inbound `NET_EVT_MESSAGE` bodies
   pushed by the network thread and released in `net_event_release`.
 * `Store.text_slab` (`256 KiB`): holds queued `STORE_CMD_INSERT_MESSAGE` bodies
@@ -65,7 +63,7 @@ Every `Link` (client transport and hub server connections) replaces linear
 | Direction | Capacity | Notes |
 | :--- | :--- | :--- |
 | **Ingress (`rx`)** | `128 KiB` (`LINK_RX_RING_BYTES`) | Holds a maximum `64 KiB` frame + `24 B` header + pipelined frames. `recv()` writes directly into `ringbuf_write_span`; `proto_ringbuf_read_frame` yields a **zero-copy** `ByteSlice` whenever a frame does not straddle the wrap boundary (and uses `rx_wrap` only when wrapping). |
-| **Egress (`tx`)** | Power-of-two `>= tx_capacity` (`256 KiB` client; `512 KiB` server) | `link_encrypt_queue` encrypts directly into `ringbuf_write_span` when contiguous; `link_flush` calls `send()` directly from `ringbuf_read_span` and advances `head` in `O(1)` with zero `memmove`. |
+| **Egress (`tx`)** | Power-of-two `>= tx_capacity` (`256 KiB` client; `512 KiB` server) | `link_encrypt_queue` encrypts directly into `ringbuf_write_span` when contiguous; `link_flush` calls `send()` directly from `ringbuf_read_spans` and advances `head` in `O(1)` with zero `memmove`. |
 
 ### Server Sizing Guidelines (`clack_server`)
 

@@ -48,7 +48,6 @@ Dialogs and full-window screens.
 - `void channel_modal_body(const AppState *state, Arena *frame);` — Body of MODAL_CHANNELS (inside modals.c's panel): draws its own fields.
 - `void channel_header_part16_buttons(const AppState *state, const DirChannel *channel, Arena *f...` — Header buttons for the open channel: star, details, documents.
 - `void channel_bookmarks_bar_layout(const AppState *state, Arena *frame);` — The bookmarks bar under the header (only when it has items, or a "+").
-- `void channel_action_button(ChannelAction action, uint32_t param, const char *label, bool is_s...` — A small button with a channel action (sidebar group headers and controls).
 
 ## `media_viewer.c`
 - `void *texture;` — NULL: nothing to show yet.
@@ -97,9 +96,9 @@ Dialogs and full-window screens.
 - `return (StrSlice){0};` — The 2FA prompt waits for the person, not the network.
 - `continue;` — Server and name were typed already.
 - `static void welcome_link_line(const char *prompt, AuthMode mode, const char *label) {` — "New to this server? Create an account", centered.
-- `const char *label = is_busy ? "Cancel" : welcome_submit_label(state->auth_mode);` — While connecting the button cancels (a typo in the server address would otherwise retry forever).
+- `const char *label = is_busy ? TR("Cancel") : welcome_submit_label(state->auth_mode);` — While connecting the button cancels (a typo in the server address would otherwise retry forever).
 - `static void welcome_forgot_link(const AppState *state) {` — "Forgot password?" sits right under the password field.
-- `welcome_text(ui_frame_format(frame, "Server key %.*s", (int)AUTH_FINGERPRINT_CHARS,` — Compare it with the operator's on first contact (trust on first use).
+- `welcome_text(ui_frame_format(frame, TR("Server key %.*s"), (int)AUTH_FINGERPRINT_CHARS,` — Compare it with the operator's on first contact (trust on first use).
 
 ## `welcome.h`
 - `#define WELCOME_MODE_ID "WelcomeMode"` — The links that switch the form (index = AuthMode): "Create an account", "Forgot password?", "Sign in".

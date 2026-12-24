@@ -3,7 +3,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "core/log.h"
 #include "crypto/crypto.h"
 #include "platform/plat_fs.h"
 #include "ui/app/app_internal.h"
@@ -18,7 +17,6 @@ void app_quick_switcher_rebuild(AppState *state) {
     QsResults *res = &state->quick_switcher;
     memset(res, 0, sizeof(*res));
     bool cmd_mode = (raw.len > 0 && raw.ptr[0] == '>');
-    res->is_command_mode = cmd_mode;
 
     if (!cmd_mode) {
         for (size_t i = 0; i < state->dir.channel_count; i++) {
@@ -211,7 +209,6 @@ void app_popout_current(AppState *state) {
 }
 
 void app_files_browser_open(AppState *state, int8_t kind_filter) {
-    state->files_kind_filter = kind_filter;
     app_modal_open(state, MODAL_FILES_BROWSER);
     state->files_request_id++;
     if (state->store != NULL) {
@@ -243,7 +240,6 @@ void app_files_browser_on_page(AppState *state, StorePage *page) {
         memcpy(hit->author, author.ptr, alen);
         if (row->has_attachment) {
             hit->has_file = true;
-            hit->file_kind = row->attachment.kind;
             memcpy(hit->file_name, row->attachment.name, row->attachment.name_len + 1u);
             snprintf(hit->snippet, sizeof(hit->snippet), "%s (%llu B)", row->attachment.name,
                      (unsigned long long)row->attachment.size);

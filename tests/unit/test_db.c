@@ -415,7 +415,6 @@ typedef struct {
     uint64_t ids[8];
     uint32_t reply_counts[8];
     bool is_deleted[8];
-    int64_t edited_at[8];
     char bodies[8][64];
 } MsgList;
 
@@ -425,7 +424,6 @@ static void collect_msg_list(const DbMessage *m, void *userdata) {
         l->ids[l->count] = m->id;
         l->reply_counts[l->count] = m->reply_count;
         l->is_deleted[l->count] = m->is_deleted;
-        l->edited_at[l->count] = m->edited_at_ms;
         snprintf(l->bodies[l->count], sizeof(l->bodies[0]), "%.*s", (int)m->body.len, m->body.ptr);
     }
     l->count++;

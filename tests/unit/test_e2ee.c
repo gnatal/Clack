@@ -4,6 +4,7 @@
 
 #include "crypto/crypto.h"
 #include "crypto/e2ee.h"
+#include "crypto/replay_set.h"
 #include "crypto/sender_keys.h"
 #include "db/db.h"
 #include "net/protocol.h"
@@ -113,7 +114,7 @@ static void test_xchacha20_poly1305_rfc_vector(void) {
     CHECK(memcmp(opened, pt, pt_len) == 0);
 }
 
-static void test_tamper_and_replay_rejection(void) {
+static void test_tamper_rejection(void) {
     uint8_t key[E2EE_KEY_BYTES];
     uint8_t nonce[E2EE_NONCE_BYTES];
     crypto_random_bytes(key, sizeof(key));
@@ -194,12 +195,6 @@ static void test_tamper_and_replay_rejection(void) {
                            out, sizeof(out), &out_len, NULL, NULL) == ERR_CRYPTO);
         env[i] ^= 0x40u;
     }
-
-    E2eeReplayWindow win = {0};
-    CHECK(e2ee_replay_check(&win, 0u) == false);
-    CHECK(e2ee_replay_check(&win, 555u) == true);
-    CHECK(e2ee_replay_check(&win, 555u) == false);
-    CHECK(e2ee_replay_check(&win, 556u) == true);
 
     e2ee_identity_wipe(&alice);
     e2ee_identity_wipe(&bob);
@@ -521,12 +516,83 @@ static void test_v2_text_and_attachment_in_post_and_thread(void) {
     e2ee_identity_wipe(&bob);
 }
 
+static uint64_t replay_key_of(uint64_t channel_id, uint64_t author_id, const uint8_t *env, size_t len) {
+    uint64_t key = 0;
+    CHECK(e2ee_dm_replay_key(channel_id, author_id, bytes_make(env, len), &key) == ERR_OK);
+    CHECK(key <= (uint64_t)INT64_MAX);
+    return key;
+}
+
+static void test_dm_replay_key(void) {
+    E2eeIdentity alice;
+    CHECK(e2ee_identity_generate(&alice) == ERR_OK);
+    uint8_t dm_key[E2EE_KEY_BYTES] = {7};
+    ByteSlice plain = bytes_make((const uint8_t *)"hello", 5u);
+    uint8_t first[256];
+    uint8_t second[256];
+    uint8_t legacy[256];
+    size_t first_len = 0;
+    size_t second_len = 0;
+    size_t legacy_len = 0;
+    CHECK(e2ee_dm_seal_v2(&alice, dm_key, 42u, 1u, 1u, 1000, E2EE_MSG_POST, 0u, plain,
+                          first, sizeof(first), &first_len) == ERR_OK);
+    CHECK(e2ee_dm_seal_v2(&alice, dm_key, 42u, 1u, 1u, 1000, E2EE_MSG_POST, 0u, plain,
+                          second, sizeof(second), &second_len) == ERR_OK);
+    CHECK(e2ee_dm_seal(&alice, dm_key, 42u, 1u, 1u, 1000, plain, legacy, sizeof(legacy), &legacy_len) == ERR_OK);
+
+    uint64_t key = replay_key_of(42u, 1u, first, first_len);
+    CHECK(key == replay_key_of(42u, 1u, first, first_len));
+    CHECK(key != replay_key_of(42u, 1u, second, second_len));
+    CHECK(key != replay_key_of(43u, 1u, first, first_len));
+    CHECK(key != replay_key_of(42u, 2u, first, first_len));
+
+    uint64_t legacy_key = replay_key_of(42u, 1u, legacy, legacy_len);
+    for (size_t i = 0; i < E2EE_NONCE_BYTES; i++) {
+        first[26u + i] ^= 1u;
+        legacy[18u + i] ^= 1u;
+        CHECK(replay_key_of(42u, 1u, first, first_len) != key);
+        CHECK(replay_key_of(42u, 1u, legacy, legacy_len) != legacy_key);
+        first[26u + i] ^= 1u;
+        legacy[18u + i] ^= 1u;
+    }
+
+    uint64_t out = 0;
+    CHECK(e2ee_dm_replay_key(42u, 1u, bytes_make(first, E2EE_ENVELOPE_OVERHEAD), &out) == ERR_CRYPTO);
+    first[0] = 9u;
+    CHECK(e2ee_dm_replay_key(42u, 1u, bytes_make(first, first_len), &out) == ERR_CRYPTO);
+    CHECK(e2ee_dm_replay_key(0u, 1u, bytes_make(first, first_len), &out) == ERR_INVALID_ARG);
+    e2ee_identity_wipe(&alice);
+}
+
+static void test_replay_set(void) {
+    ReplaySet set = {0};
+    ReplayVerdict verdict = REPLAY_VERDICT_REPLAYED;
+    CHECK(replay_set_check(&set, 5u, 0u, &verdict) == ERR_INVALID_ARG);
+    const uint64_t total = 5000u;
+    for (uint64_t i = 0; i < total; i++) {
+        CHECK(replay_set_check(&set, i * 256u, i + 1u, &verdict) == ERR_OK);
+        CHECK(verdict == REPLAY_VERDICT_FRESH);
+    }
+    CHECK(set.count == total);
+    for (uint64_t i = 0; i < total; i++) {
+        CHECK(replay_set_check(&set, i * 256u, i + 1u, &verdict) == ERR_OK);
+        CHECK(verdict == REPLAY_VERDICT_REDELIVERED);
+        CHECK(replay_set_check(&set, i * 256u, total + i + 1u, &verdict) == ERR_OK);
+        CHECK(verdict == REPLAY_VERDICT_REPLAYED);
+    }
+    CHECK(set.count == total);
+    replay_set_destroy(&set);
+    CHECK(set.entries == NULL && set.count == 0 && set.capacity == 0);
+}
+
 int main(void) {
     CHECK(crypto_init() == ERR_OK);
     RUN_TEST(test_rfc7748_x25519_vector);
     RUN_TEST(test_argon2id_vector);
     RUN_TEST(test_xchacha20_poly1305_rfc_vector);
-    RUN_TEST(test_tamper_and_replay_rejection);
+    RUN_TEST(test_tamper_rejection);
+    RUN_TEST(test_dm_replay_key);
+    RUN_TEST(test_replay_set);
     RUN_TEST(test_identity_seal_and_safety_numbers);
     RUN_TEST(test_encrypted_file_attachment);
     RUN_TEST(test_tofu_pinning_and_wire_packets);

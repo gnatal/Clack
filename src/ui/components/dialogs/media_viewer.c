@@ -6,7 +6,6 @@
 #include "ui/components/widgets/icon.h"
 #include "ui/components/widgets/media_controls.h"
 #include "ui/theme/theme.h"
-#include "ui/render/view.h"
 
 #define VIEWER_TOP_H      56.0f
 #define VIEWER_CONTROLS_H 64.0f

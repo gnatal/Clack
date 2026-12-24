@@ -3,7 +3,6 @@
 #include <string.h>
 
 #include "core/log.h"
-#include "crypto/crypto.h"
 #include "ui/app/app.h"
 #include "ui/app/app_internal.h"
 #include "ui/platform/os_notify.h"
@@ -255,7 +254,6 @@ void app_group_delete(AppState *state, uint64_t group_id) {
 void app_account_on_welcome(AppState *state, const NetEvent *evt) {
     state->sec.account_flags = evt->data.welcome.account_flags;
     state->sec.is_identity_deferred = (state->sec.account_flags & PROTO_ACCOUNT_HAS_IDENTITY) != 0;
-    state->sec.is_totp_retry = false;
     if (state->auth_mode == AUTH_MODE_TOTP) {
         state->auth_mode = AUTH_MODE_SIGN_IN;
     }

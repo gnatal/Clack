@@ -154,17 +154,6 @@ ErrCode workspace_list_upsert(WorkspaceList *list, const WorkspaceEntry *entry, 
     return ERR_OK;
 }
 
-void workspace_list_remove(WorkspaceList *list, uint32_t index) {
-    if (list == NULL || index >= list->count) {
-        return;
-    }
-    for (uint32_t i = index; i + 1 < list->count; i++) {
-        list->entries[i] = list->entries[i + 1];
-    }
-    list->count--;
-    memset(&list->entries[list->count], 0, sizeof(list->entries[0]));
-}
-
 bool workspace_list_parse(StrSlice contents, WorkspaceList *out_list) {
     if (contents.ptr == NULL || out_list == NULL || contents.len > WORKSPACE_FILE_MAX_BYTES ||
         !utf8_is_valid(contents.ptr, contents.len)) {

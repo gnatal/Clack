@@ -7,13 +7,12 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `static ErrCode avatar_scale_square_region(const MediaImage *image, float zoom, float pan_x, f...` — Takes a zoom/pan square crop of `image` and scales it to out_px.
 - `size_t bytes = (size_t)out_px * (size_t)out_px * 4u;` — out_px <= MEDIA_MAX_THUMB_SIDE: no overflow.
 - `static ErrCode avatar_check_source(ByteSlice source, size_t max_bytes, uint32_t max_side) {` — Sniff and probe before decoding: only images, and only within the side limit, ever reach a pixel buffer.
-- `err = ERR_TOO_LARGE;` — Cannot happen for an RGBA PNG of this size.
 - `float dx = (float)x + 0.5f - radius;` — Distance from the pixel centre to the circle centre.
 - `float coverage = radius - sqrtf(dx * dx + dy * dy) + 0.5f;` — 1 inside, 0 outside.
 
 ## `avatar.h`
-- `typedef struct {` — Profile pictures (Part 5), client side. The hub's half is `avatar_normalize.c`.
-- `typedef struct {` — Both ends crop and re-encode: the client so that it uploads a small square PNG instead of a 10 MB photo, the hub because it never trusts what a client sends. Re-encoding from decoded pixels is also what strips EXIF and every other metadata block (GPS position, camera serial, ...): only the pixels survive. CPU-heavy: worker threads only.
+- **File overview:** Profile pictures (Part 5), client side. The hub's half is `avatar_normalize.c`.
+- **File overview:** Both ends crop and re-encode: the client so that it uploads a small square PNG instead of a 10 MB photo, the hub because it never trusts what a client sends. Re-encoding from decoded pixels is also what strips EXIF and every other metadata block (GPS position, camera serial, ...): only the pixels survive. CPU-heavy: worker threads only.
 - `ErrCode media_avatar_crop(ByteSlice source, size_t max_bytes, uint32_t max_side, uint32_t out...` — Decodes a still image (PNG, JPEG, GIF, WebP: sniffed, never trusted by name), at most max_bytes and max_side pixels on each side (checked before any pixel buffer exists), takes the largest centered square and scales it to out_px x out_px. ERR_UNSUPPORTED_FORMAT for anything else.
 - `ErrCode media_avatar_crop_region(ByteSlice source, size_t max_bytes, uint32_t max_side, float...` — Part 20: interactive avatar cropper variant with explicit zoom ([1.0..4.0]) and normalized pan ([-1.0..1.0]) offsets before scaling to out_px x out_px.
 - `ErrCode media_encode_png(const MediaImage *image, uint8_t **out_bytes, size_t *out_len);` — Encodes RGBA pixels as a PNG in memory. *out_bytes is owned (bigbuf_free).

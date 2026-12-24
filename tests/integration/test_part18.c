@@ -114,8 +114,6 @@ typedef struct {
     uint8_t e2ee_extra_blobs;
     uint8_t e2ee_cipher[E2EE_MAX_ENVELOPE_BYTES];
     size_t e2ee_cipher_len;
-    uint64_t e2ee_msg_id;
-    int64_t e2ee_sent_at;
     uint64_t general_id;
     uint64_t second_ch_id;
 } RawClient;
@@ -163,8 +161,6 @@ static ErrCode raw_on_packet(void *ctx, const Packet *p) {
     } else if (p->type == PACKET_E2EE_MESSAGE) {
         c->e2ee_count++;
         c->e2ee_extra_blobs = p->data.e2ee_message.extra_blob_count;
-        c->e2ee_msg_id = p->data.e2ee_message.message_id;
-        c->e2ee_sent_at = p->data.e2ee_message.sent_at_ms;
         size_t n = (p->data.e2ee_message.ciphertext.len <= sizeof(c->e2ee_cipher))
                        ? p->data.e2ee_message.ciphertext.len
                        : sizeof(c->e2ee_cipher);
@@ -523,7 +519,6 @@ static void test_backfill_all_and_encrypted_fts5(LiveHub *lh, RawClient *alice) 
 
 static void test_popout_state_sync(void) {
     PopoutRegistry reg = {0};
-    popout_registry_init(&reg);
 
     uint32_t idx1 = 0, idx2 = 0, dup_idx = 0;
     bool already = false;

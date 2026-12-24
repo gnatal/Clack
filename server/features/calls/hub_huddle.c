@@ -1,15 +1,12 @@
 #include <errno.h>
 #include <string.h>
 
-#include "core/log.h"
 #include "crypto/crypto.h"
-#include "crypto/media_crypto.h"
 #include "hub/hub_ctx.h"
 #include "features/channels/channels_api.h"
 #include "features/calls/calls_api.h"
 #include "features/calls/calls_internal.h"
 #include "platform/plat_net.h"
-#include "net/call_wire.h"
 
 static HubHuddle *hub_huddle_find_by_id(Hub *hub, uint64_t huddle_id) {
     if (hub->call.huddles == NULL || huddle_id == 0) {

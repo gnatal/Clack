@@ -200,7 +200,7 @@ runs every frame is slow. So emoji are separate runs drawn from an atlas.
   drawn at 34 pt.
 * **Composer**: the input line is a single rich-text line
   (`RICH_NO_WRAP`). Emoji show in color while typing; `:name:` is shown as
-  typed. The caret position comes from `rich_text_caret_x`.
+  typed. The caret position comes from `rich_text_caret_pos`.
 * **Autocomplete** opens after `:` plus 2 characters, when the `:` starts
   the text or follows whitespace. Prefix matches come before substring
   matches, standard before custom. Keys: Up/Down, Tab or Enter to insert,

@@ -92,13 +92,6 @@ typedef struct {
 
 const Attachment *e2ee_payload_attachment(const E2eeDmPayload *p, uint8_t index);
 
-#define E2EE_REPLAY_WINDOW_SIZE 64u
-typedef struct {
-    uint64_t seen[E2EE_REPLAY_WINDOW_SIZE];
-    uint32_t count;
-    uint32_t cursor;
-} E2eeReplayWindow;
-
 ErrCode e2ee_identity_generate(E2eeIdentity *out_id);
 bool    e2ee_bundle_verify(const E2eePublicBundle *bundle);
 void    e2ee_identity_wipe(E2eeIdentity *id);
@@ -170,7 +163,7 @@ ErrCode e2ee_dm_open_v2(const E2eePublicBundle *sender_bundle, const uint8_t dm_
                         uint8_t *out_plain, size_t out_cap, size_t *out_len,
                         uint64_t *out_sender_msg_id, int64_t *out_sender_ts_ms);
 
-bool e2ee_replay_check(E2eeReplayWindow *win, uint64_t sender_msg_id);
+ErrCode e2ee_dm_replay_key(uint64_t channel_id, uint64_t author_id, ByteSlice envelope, uint64_t *out_key);
 
 #define E2EE_PERSONAL_OVERHEAD (1u + E2EE_NONCE_BYTES + E2EE_TAG_BYTES)
 

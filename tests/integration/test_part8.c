@@ -714,8 +714,6 @@ typedef struct {
     bool is_closed;
     uint64_t user_id;
     LoadChanState chans[LOAD_CHANNELS];
-    bool has_chan[LOAD_CHANNELS];
-    bool invited_chan[LOAD_CHANNELS];
 } LoadClient;
 
 typedef struct {
@@ -791,7 +789,6 @@ static ErrCode load_on_packet(void *ctx, const Packet *p) {
             int ch = load_channel_index_by_name(p->data.channel.name);
             if (ch >= 0) {
                 h->channel_ids[ch] = p->data.channel.channel_id;
-                c->has_chan[ch] = true;
                 c->chans[ch].id = p->data.channel.channel_id;
                 Packet sync = {0};
                 sync.type = PACKET_SYNC;

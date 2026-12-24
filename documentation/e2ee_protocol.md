@@ -159,7 +159,7 @@ Offset  Len  Field
 ------  ---  -----------------------------------------------------------------
 0        1   envelope_version (1)
 1        1   envelope_flags (0)
-2        8   sender_msg_id (uint64 LE, non-zero; checked by replay window)
+2        8   sender_msg_id (uint64 LE, non-zero)
 10       8   sender_ts_ms  (int64 LE)
 18      24   nonce         (192-bit OS CSPRNG random nonce — zero nonce reuse)
 42      64   ed25519_sig   (Ed25519_Sign(sender.ed25519_sk,
@@ -169,6 +169,35 @@ Offset  Len  Field
 
 Decryption (`e2ee_dm_open`) verifies the Ed25519 detached signature **before**
 calling `crypto_aead_xchacha20poly1305_ietf_decrypt`.
+
+### Replay Protection
+
+A signature proves who wrote an envelope, not that it is new: a hostile hub could
+deliver an old, valid envelope again under a new message id. After a DM envelope
+opens successfully, the client computes
+
+```text
+replay_key = first 63 bits of BLAKE2b-256(
+    "clack-dm-replay-v1" || le64(channel_id) || le64(author_id) || nonce
+)
+```
+
+and looks it up in the record of every DM envelope it has accepted:
+
+| Known key? | Hub message id | Result |
+| :--- | :--- | :--- |
+| No | any | Accepted and recorded |
+| Yes | same as recorded | Accepted: ordinary re-delivery |
+| Yes | different | **Dropped** as a replay (logged, not shown) |
+
+The nonce is random per message and covered by the signature, so the hub cannot
+change it. The record never expires and is stored in the encrypted client
+database (`dm_replay`), so age and restarts do not matter.
+
+Limits: messages received before client schema v14 are not in the record, so a
+hub could replay each of those once. The hub can still withhold or delay messages.
+Group channels do not use this record; their ratchet wipes each key after one use
+([sender_keys.md §2](sender_keys.md#2-the-ratchet)).
 
 ### Inner Plaintext Payload (`E2eeDmPayload`)
 
@@ -256,11 +285,14 @@ envelopes (version byte `0x10`) reuse `0x15` / `0x55`. Full details are in
   - RFC 7748 Section 6.1 X25519 key exchange & low-order point rejection.
   - RFC 9106 Argon2id v1.3 key stretching (cross-verified against OpenSSL 3).
   - IETF `draft-irtf-cfrg-xchacha` Section A.3.1 XChaCha20-Poly1305 AEAD vector.
-- **Tamper & Replay Rejection (`tests/unit/test_e2ee.c`):**
+- **Tamper Rejection (`tests/unit/test_e2ee.c`):**
   - Exhaustive single-bit flip across every bit of ciphertext, Poly1305 tag,
     192-bit nonce, AAD (`channel_id`, `sender_id`, `message_id`, `timestamp_ms`),
     and Ed25519 signature — 100% rejected.
-  - Sliding replay window (`E2eeReplayWindow`) rejects replayed `sender_msg_id`.
+- **Replay Rejection (`tests/integration/test_dm_replay.c`):**
+  - Runs the client's real message handler: a replayed post or edit is dropped
+    right away, after 100 other messages, and after a restart, while a normal
+    re-delivery and a genuine message following a forgery still go through.
 - **Zero-Knowledge Server Integration (`tests/integration/test_part9.c`):**
   - End-to-end 1:1 DM text + encrypted attachment exchange through a live `Hub`.
   - Binary scan of the hub's SQLite DB, WAL, append-only `.seg` files, and blob

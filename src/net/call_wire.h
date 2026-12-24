@@ -24,7 +24,6 @@ typedef enum {
     CALL_MEDIA_ANNOTATE     = 6,
 } CallMediaKind;
 
-#define CALL_WIRE_ANNOTATE CALL_MEDIA_ANNOTATE
 
 #define CALL_MEDIA_HDR_BYTES       5u
 #define CALL_MEDIA_AUDIO_HDR_BYTES (CALL_MEDIA_HDR_BYTES + 4u)

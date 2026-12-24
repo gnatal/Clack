@@ -57,7 +57,6 @@ bool input_edit_delete_range(InputEdit *edit, size_t start, size_t end);
 
 bool input_edit_apply_format(InputEdit *edit, InputFormatKind kind);
 
-size_t input_edit_line_count(const InputEdit *edit);
 void input_edit_line_col(const InputEdit *edit, size_t *out_line, size_t *out_col);
 
 StrSlice input_edit_text(const InputEdit *edit);

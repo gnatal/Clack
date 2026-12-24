@@ -9,7 +9,6 @@
 #include "platform/plat_net.h"
 
 typedef struct {
-    StrSlice rest;
     uint32_t line_no;
     char section[CONFIG_MAX_KEY_BYTES + 1];
     uint64_t seen_sections;

@@ -2,7 +2,6 @@
 #include <string.h>
 #include <time.h>
 
-#include "core/log.h"
 #include "crypto/crypto.h"
 #include "platform/plat_fs.h"
 #include "ui/app/app.h"
@@ -106,7 +105,6 @@ static void huddle_reset_joined(AppState *state) {
     h->sharing_user_id = 0;
     h->any_recording = false;
     h->is_annotating = false;
-    h->joined_at_ms = 0;
     state->needs_redraw = true;
 }
 
@@ -180,7 +178,6 @@ void app_huddle_toggle_current(AppState *state) {
     h->huddle_id = (existing != NULL) ? existing->huddle_id : 0u;
     h->thread_id = (existing != NULL) ? existing->thread_id : 0u;
     h->self_flags = 0u;
-    h->joined_at_ms = (int64_t)SDL_GetTicks();
     h->captions.enabled = state->prefs.call_live_captions;
 
     NetCommand cmd = {0};

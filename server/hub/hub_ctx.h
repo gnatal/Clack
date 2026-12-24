@@ -93,7 +93,6 @@ void hub_send_raw(HubConn *conn, const ProtoFrameHeader *hdr, ByteSlice encoded_
 void hub_close_conn_later(HubConn *conn, ErrCode reason);
 void hub_send_error(HubConn *conn, ProtoError code, uint64_t channel_id);
 void hub_broadcast_user(Hub *hub, int32_t user_index);
-void hub_broadcast(Hub *hub, const Packet *packet);
 HubConn *hub_find_conn_by_serial(Hub *hub, uint64_t serial);
 bool hub_boot_has_room(const HubConn *conn);
 void hub_pump_bootstrap(Hub *hub, HubConn *conn);

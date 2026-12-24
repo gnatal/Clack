@@ -6,7 +6,6 @@
 
 #include "core/i18n.h"
 #include "ui/render/clay_util.h"
-#include "ui/components/chat/chat_feed.h"
 #include "ui/components/chat/input_bar.h"
 #include "ui/components/dialogs/modals.h"
 #include "ui/components/chat/thread_panel.h"

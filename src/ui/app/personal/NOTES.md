@@ -33,7 +33,6 @@ The user's own tools: notifications, reminders, later, scheduled messages and th
 - `bool is_activity_open;` — The Activity view replaces the feed.
 - `KeywordList keywords;` — Parsed from prefs.notify_keywords.
 - `OsNotify *os;` — Banners, badge, tray, sound. NULL headless.
-- `int64_t last_alert_ms;` — Monotonic: banners are rate limited.
 - `uint64_t card_user_id;` — Whose profile the side panel shows.
 - `bool is_profile_open;` — The profile side panel is open. It takes the right pane before the thread and pins panels; opening either closes it, and opening it closes pins and takes keyboard focus off the thread composer (the thread stays open underneath and shows again on close).
 - `bool is_profile_menu_open;` — The profile panel's ⋮ menu. Any click except the ⋮ button closes it (app_handle_click), before the clicked action runs.

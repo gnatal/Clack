@@ -108,14 +108,6 @@ bool ringbuf_peek(const RingBuf *rb, uint8_t *out, size_t len) {
     return ringbuf_peek_at(rb, 0, out, len);
 }
 
-bool ringbuf_read(RingBuf *rb, uint8_t *out, size_t len) {
-    if (!ringbuf_peek(rb, out, len)) {
-        return false;
-    }
-    rb->head += len;
-    return true;
-}
-
 void ringbuf_consume(RingBuf *rb, size_t len) {
     size_t avail = ringbuf_readable(rb);
     rb->head += (len <= avail) ? len : avail;

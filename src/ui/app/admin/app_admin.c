@@ -200,7 +200,6 @@ static void app_admin_on_audit(AppState *state, const NetEvent *evt) {
 
 static void app_admin_open_copy(AppState *state, AdminReportRow *row, const NetEvent *evt) {
     row->has_copy = false;
-    row->is_copy_missing = true;
     if (!state->e2ee.has_identity || evt->data.admin_report.sealed_len == 0) {
         return;
     }
@@ -217,7 +216,6 @@ static void app_admin_open_copy(AppState *state, AdminReportRow *row, const NetE
             snprintf(row->copy, sizeof(row->copy), "%.*s", (int)shown.len, shown.ptr);
         }
         row->has_copy = true;
-        row->is_copy_missing = false;
     } else if (err == ERR_CRYPTO) {
         LOG_WARN("a report copy did not open (tampered or for another message)");
     }

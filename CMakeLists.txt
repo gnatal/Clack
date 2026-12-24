@@ -232,7 +232,7 @@ target_link_libraries(clack_core PUBLIC Threads::Threads)
 clack_strict(clack_core)
 
 add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c src/crypto/update_manifest.c src/crypto/media_crypto.c src/crypto/e2ee.c
-    src/crypto/sender_keys.c src/crypto/page_cipher.c src/crypto/totp.c src/crypto/device_link.c
+    src/crypto/sender_keys.c src/crypto/page_cipher.c src/crypto/replay_set.c src/crypto/totp.c src/crypto/device_link.c
     src/crypto/doc_keys.c src/crypto/oidc_jwt.c src/crypto/report_seal.c)
 target_link_libraries(clack_crypto PUBLIC clack_core PRIVATE PkgConfig::SODIUM)
 if(OpenSSL_FOUND)
@@ -770,6 +770,19 @@ clack_test(test_protocol   tests/unit/test_protocol.c   clack_net PkgConfig::SOD
 clack_test(test_crypto     tests/unit/test_crypto.c     clack_crypto)
 clack_test(test_e2ee       tests/unit/test_e2ee.c       clack_crypto clack_net clack_db clack_ui_logic PkgConfig::SODIUM)
 clack_test(test_sender_keys tests/unit/test_sender_keys.c clack_crypto)
+# The app layer is not a library: reuse the client's own objects, minus the entry point.
+foreach(app_test test_dm_replay test_auth_refused)
+    clack_test(${app_test} tests/integration/${app_test}.c
+        clack_core clack_crypto clack_keychain clack_net clack_db clack_media clack_ui_logic clay
+        clack_platform clack_platform_desktop SDL3::SDL3 SDL3_ttf::SDL3_ttf)
+    target_sources(${app_test} PRIVATE
+        "$<FILTER:$<TARGET_OBJECTS:clack>,EXCLUDE,src/(main|cli|self_check)\\.c\\.|\\.rc\\.>")
+    if(APPLE)
+        target_link_libraries(${app_test} PRIVATE objc)
+    elseif(WIN32)
+        target_link_libraries(${app_test} PRIVATE shell32 advapi32 ole32 gdi32 user32)
+    endif()
+endforeach()
 clack_test(test_auth       tests/unit/test_auth.c       clack_crypto)
 clack_test(test_keychain   tests/unit/test_keychain.c   clack_keychain clack_crypto)
 clack_test(test_avatar_table tests/unit/test_avatar_table.c clack_ui_logic)

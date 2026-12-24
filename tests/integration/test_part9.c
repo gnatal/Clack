@@ -8,7 +8,6 @@
 #include <unistd.h>
 
 #include "core/bigbuf.h"
-#include "core/log.h"
 #include "crypto/crypto.h"
 #include "crypto/e2ee.h"
 #include "hub/hub.h"
@@ -87,7 +86,6 @@ typedef struct {
     uint8_t token[PROTO_TOKEN_BYTES];
     bool has_token;
     uint64_t dm_channel_id;
-    uint64_t peer_key_user_id;
     E2eePublicBundle peer_key;
     bool has_peer_key;
     uint32_t e2ee_msg_count;
@@ -95,7 +93,6 @@ typedef struct {
     uint64_t last_author_id;
     bool last_has_blob;
     uint8_t last_blob_sha[ATTACH_SHA256_BYTES];
-    uint64_t last_blob_size;
     uint8_t last_cipher[PROTO_MAX_E2EE_BYTES];
     size_t last_cipher_len;
     bool got_blob;
@@ -126,7 +123,6 @@ static void client_drain(E2eeClient *c, uint64_t self_ignore_id) {
             break;
         case NET_EVT_IDENTITY_KEY:
             if (evt.data.identity_key.user_id != self_ignore_id) {
-                c->peer_key_user_id = evt.data.identity_key.user_id;
                 memcpy(c->peer_key.ed25519_pk, evt.data.identity_key.ed25519_pk, 32);
                 memcpy(c->peer_key.x25519_pk, evt.data.identity_key.x25519_pk, 32);
                 memcpy(c->peer_key.signature, evt.data.identity_key.signature, 64);
@@ -140,7 +136,6 @@ static void client_drain(E2eeClient *c, uint64_t self_ignore_id) {
             c->last_has_blob = evt.data.e2ee_message.has_blob;
             if (c->last_has_blob) {
                 memcpy(c->last_blob_sha, evt.data.e2ee_message.blob_sha256, 32);
-                c->last_blob_size = evt.data.e2ee_message.blob_size;
             }
             c->last_cipher_len = evt.data.e2ee_message.ciphertext_len;
             memcpy(c->last_cipher, evt.data.e2ee_message.ciphertext, c->last_cipher_len);

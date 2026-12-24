@@ -49,7 +49,6 @@ typedef struct {
     QsItem items[QS_MAX_ITEMS];
     uint32_t count;
     uint32_t selected;
-    bool is_command_mode;
 } QsResults;
 
 int32_t qs_fuzzy_score(StrSlice query, StrSlice candidate);
@@ -69,7 +68,6 @@ typedef struct {
     uint32_t cursor;
 } NavHistory;
 
-void nav_history_clear(NavHistory *h);
 void nav_history_push(NavHistory *h, uint64_t channel_id, uint64_t thread_parent_id);
 bool nav_history_can_back(const NavHistory *h);
 bool nav_history_can_forward(const NavHistory *h);

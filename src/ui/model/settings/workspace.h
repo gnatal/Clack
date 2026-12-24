@@ -51,7 +51,6 @@ int32_t workspace_list_find_endpoint(const WorkspaceList *list, const char *user
                                      uint16_t port);
 int32_t workspace_list_find_identity(const WorkspaceList *list, const char *identity_hex, uint64_t user_id);
 ErrCode workspace_list_upsert(WorkspaceList *list, const WorkspaceEntry *entry, uint32_t *out_index);
-void workspace_list_remove(WorkspaceList *list, uint32_t index);
 bool workspace_entry_is_valid(const WorkspaceEntry *entry);
 
 bool workspace_identity_from_fingerprint(const char *fingerprint, char out_hex[WORKSPACE_IDENTITY_HEX + 1]);

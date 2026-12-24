@@ -113,7 +113,6 @@ static void test_no_plaintext_on_disk(void) {
     CHECK(db_open_encrypted(t.path, &cipher, &db) == ERR_OK);
     CHECK(count_page(db, 1) == 1000);
     db_close(&db);
-    page_cipher_wipe(&key);
     temp_db_remove(&t);
 }
 

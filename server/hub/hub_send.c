@@ -1,9 +1,6 @@
 #include <string.h>
 #include <time.h>
 
-#include "core/log.h"
-#include "crypto/crypto.h"
-#include "crypto/e2ee.h"
 #include "hub/hub_ctx.h"
 #include "features/auth/auth_api.h"
 #include "enterprise/admin_api.h"
@@ -82,14 +79,6 @@ bool hub_conn_is_authed(const HubConn *conn) {
 void hub_broadcast_user(Hub *hub, int32_t user_index) {
     Packet p = hub_user_packet(&hub->users[user_index]);
     hub_broadcast_about(hub, user_index, &p);
-}
-
-void hub_broadcast(Hub *hub, const Packet *packet) {
-    for (uint32_t i = 0; i < hub->conn_count; i++) {
-        if (hub_conn_is_authed(hub->conns[i])) {
-            hub_send(hub->conns[i], packet);
-        }
-    }
 }
 
 HubConn *hub_find_conn_by_serial(Hub *hub, uint64_t serial) {

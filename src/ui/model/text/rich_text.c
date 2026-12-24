@@ -1101,7 +1101,6 @@ static ErrCode rt_emit_runs(const RtCtx *ctx, RtWrap *wrap, RichLayout *out) {
 #define RT_CODE_COPY_INSET   8.0f
 #define RT_CODE_MARGIN_Y     8.0f
 #define RT_CODE_MIN_LINE_W   132.0f
-#define RT_BLOCK_GAP         6.0f
 #define RT_QUOTE_INDENT      14.0f
 #define RT_LIST_INDENT       22.0f
 #define RT_MAX_SYNTAX_TOKENS 4096u
@@ -1969,28 +1968,6 @@ static float rt_caret_in_run(const RichRun *run, StrSlice text, size_t offset, c
         prefix = style->measure(style->userdata, str_make(text.ptr + run->src_start, into));
     }
     return run->is_rtl ? run->x + run->w - prefix : run->x + prefix;
-}
-
-float rich_text_caret_x(const RichLayout *layout, StrSlice text, size_t offset, const RichStyle *style) {
-    if (layout == NULL || style == NULL || style->measure == NULL || layout->count == 0) {
-        return 0.0f;
-    }
-    const RichRun *at_end = NULL;
-    for (size_t i = 0; i < layout->count; i++) {
-        const RichRun *run = &layout->runs[i];
-        size_t start = run->src_start;
-        size_t end = start + run->src_len;
-        if (offset >= start && offset < end) {
-            return rt_caret_in_run(run, text, offset, style);
-        }
-        if (offset == end) {
-            at_end = run;
-        }
-    }
-    if (at_end != NULL) {
-        return rt_caret_in_run(at_end, text, offset, style);
-    }
-    return layout->width;
 }
 
 void rich_text_caret_pos(const RichLayout *layout, StrSlice text, size_t offset, const RichStyle *style,

@@ -6,7 +6,6 @@
 
 #include "core/attachment.h"
 #include "core/bigbuf.h"
-#include "core/profile.h"
 #include "media/sniff.h"
 
 static ErrCode avatar_scale_square_region(const MediaImage *image, float zoom, float pan_x, float pan_y,

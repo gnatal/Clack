@@ -2,7 +2,6 @@
 
 #include <string.h>
 
-#include "core/log.h"
 #include "crypto/crypto.h"
 #include "enterprise/db_audit.h"
 

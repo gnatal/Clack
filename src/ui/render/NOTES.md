@@ -14,9 +14,9 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 
 ## `glyph_atlas.c`
 - `#define GLYPH_PAD_PX         1` — Transparent border: no bleeding with linear filtering.
-- `#define GLYPH_TEXT_REGION_H  512` — Page 0 layout (1024 x 1024 RGBA32 = 4 MiB GPU texture): Top 512 px reserved for shelf-packed ASCII text glyphs across UI fonts. Bottom 512 px (8 rows x 16 cols = 128 cells) for color emoji. Page 1 (256 overflow cells) is allocated lazily only if needed.
+- `#define GLYPH_TEXT_PAGE_PX   512` — ASCII text glyphs across UI fonts are shelf-packed on their own 512 x 512 (1 MiB) texture. The emoji pages (1024 x 1024 RGBA32 = 4 MiB, 256 cells each) are allocated lazily, only when a page is needed.
 - `#define GLYPH_RASTER_PT      64.0f` — Point size the emoji font is opened at. Apple's font has a 64 px strike; other color fonts are scaled by FreeType to about this height.
-- `#define GLYPH_BATCH_QUADS    2048` — Quads queued before the batch is drawn anyway (bounds vertex scratch memory).
+- `#define GLYPH_BATCH_QUADS    512` — Quads queued before the batch is drawn anyway (bounds vertex scratch memory).
 - `SDL_FRect src;` — Tight pixel rect inside Page 0.
 - `float offset_x;` — Offset from pen x to top-left of tight glyph rect.
 - `float offset_y;` — Offset from line top y to top-left of tight glyph rect.
@@ -179,7 +179,8 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `static bool render_emote(RenderCtx *ctx, const EmoteTable *emotes, int32_t index, SDL_FRect d...` — Emoji, emotes and rich text
 - `static bool render_emote(RenderCtx *ctx, const EmoteTable *emotes, int32_t index, SDL_FRect d...` — Draws one frame of an emote strip into dst. False when it has no texture.
 - `ui_text_draw_px(ctx->text, FONT_ID_BODY, cluster, fallback_color, dst.x, dst.y);` — No emoji font (or atlas full): the text font's own glyph, if any.
-- `SDL_FRect div = {card.x, card.y + 24.0f * d, card.w, 1.0f * d};` — Header divider line inside code block
+- `static void render_code_copy_icon(RenderCtx *ctx, SDL_FRect btn) {` — Draws the code block's copy control as a bare icon, per the icons-over-buttons rule. A code block is drawn inside one rich-text custom element, so it has no Clay_ElementId of its own; hover is tested here against the block's copy hit box in pixel space (mouse points times the window pixel density), the same space as `render_to_px`.
+- `SDL_FRect div = {card.x, card.y + RICH_CODE_HEADER_H * d, card.w, 1.0f * d};` — Header divider line inside code block
 - `if (b->lang_label.len > 0) {` — Language tag
 - `glyph_atlas_flush(ctx->atlas);` — Copy code button pill
 - `static void render_rich_run(RenderCtx *ctx, const UiCustom *custom, const RichRun *run, float...` — One run of a rich layout; (ox, oy) is the layout origin in pixels.
@@ -303,7 +304,7 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `static const char *const FALLBACK_CANDIDATES[] = {` — Wide-coverage font used for glyphs the primary font lacks (accents, CJK...).
 - `"C:/Windows/Fonts/seguisym.ttf",` — Segoe UI Symbol: arrows, math, dingbats.
 - `static const char *const MONO_CANDIDATES[] = {` — Monospace font for inline code and fenced code blocks (Part 12).
-- `#define WIDTH_CACHE_SLOTS     8192u` — Direct-mapped cache of word widths (physical pixels). Keys are compared in full; longer strings are measured every time.
+- `#define WIDTH_CACHE_SLOTS     2048u` — Direct-mapped cache of word widths (physical pixels). Keys are compared in full; longer strings are measured every time.
 - `uint8_t len;` — 0 = empty slot.
 - `TTF_Font *fallback;` — Opened lazily on first non-ASCII text to keep cold start < 150 ms.
 - `bool open_failed;` — Part 22: lazy open failed; FONT_ID_BODY stands in.
@@ -395,4 +396,3 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `StrSlice ui_channel_title(const AppState *state, const DirChannel *channel, Arena *frame);` — What to call a conversation: "#general" for a channel, the peer's name for direct messages ("Alice (you)" for notes to self). Frame-allocated.
 - `const DirUser *ui_dm_peer(const AppState *state, const DirChannel *channel);` — The other person of a direct-message channel (NULL for a #channel or an unknown user).
 - `CLACK_PRINTF(2, 3)` — printf into the frame arena. Returns an empty slice on failure.
-- `static void render_code_copy_icon(RenderCtx *ctx, SDL_FRect btn) {` — Draws the code block's copy control as a bare icon, per the icons-over-buttons rule. A code block is drawn inside one rich-text custom element, so it has no Clay_ElementId of its own; hover is tested here against the block's copy hit box in pixel space (mouse points times the window pixel density), the same space as `render_to_px`.

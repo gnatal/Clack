@@ -126,8 +126,6 @@ typedef struct {
             uint64_t client_nonce;
             char *text;
             size_t text_len;
-            SlabRing *slab;
-            uint32_t slab_offset;
         } send_text;
         struct {
             char name[PROTO_MAX_NAME_BYTES + 1];
@@ -927,9 +925,6 @@ void transport_stop(Transport **transport);
 
 ErrCode transport_send(Transport *transport, NetCommand *cmd);
 bool transport_poll_event(Transport *transport, NetEvent *out_event);
-
-ErrCode transport_send_text(Transport *transport, uint64_t channel_id, uint64_t client_nonce,
-                            StrSlice text);
 
 ErrCode net_command_make_send_text(uint64_t channel_id, StrSlice text, NetCommand *out_cmd);
 ErrCode net_command_make_send_text_nonce(uint64_t channel_id, uint64_t client_nonce, StrSlice text,

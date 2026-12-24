@@ -7,6 +7,7 @@
 void app_emoji_apply_reactions(AppState *state, const StorePage *page);
 StrSlice app_display_text(StrSlice text, char *buf, size_t cap);
 ErrCode app_e2ee_init(AppState *state, const DbSession *session);
+ErrCode app_e2ee_on_stored_replay(uint64_t replay_key, uint64_t message_id, void *userdata);
 void app_group_on_stored_key(const DbSenderKey *key, void *userdata);
 ErrCode app_storage_open(AppState *state, DbContext **out_db);
 void app_search_on_page(AppState *state, StorePage *page);

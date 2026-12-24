@@ -4,7 +4,6 @@
 #include <time.h>
 
 #include "core/grow.h"
-#include "core/log.h"
 #include "ui/app/app_internal.h"
 #include "ui/model/text/rich_text.h"
 
@@ -550,7 +549,6 @@ void app_edit_begin(AppState *state, uint64_t message_id) {
     }
     app_draft_save_active(state);
     state->editing_message_id = message_id;
-    state->editing_channel_id = state->active_channel_id;
     state->thread.has_focus = false;
     input_edit_clear(&state->input);
     input_edit_insert(&state->input, mw_msg_body(&state->window, msg));
@@ -569,7 +567,6 @@ void app_edit_cancel(AppState *state) {
         return;
     }
     state->editing_message_id = 0;
-    state->editing_channel_id = 0;
     app_draft_restore_channel(state, state->active_channel_id);
     state->needs_redraw = true;
 }

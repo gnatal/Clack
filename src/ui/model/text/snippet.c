@@ -4,7 +4,6 @@
 #include <string.h>
 
 #include "core/attachment.h"
-#include "core/unicode.h"
 
 static const struct {
     const char *tag;

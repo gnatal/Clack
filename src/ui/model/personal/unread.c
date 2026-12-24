@@ -37,7 +37,3 @@ size_t unread_next_channel(const uint32_t *unread_counts, size_t count, size_t c
     }
     return SIZE_MAX;
 }
-
-bool unread_divider_is_above(size_t divider_index, size_t first_visible) {
-    return divider_index != UNREAD_NO_DIVIDER && divider_index < first_visible;
-}

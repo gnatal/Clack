@@ -736,7 +736,6 @@ typedef struct {
     uint32_t count, cap;
     uint8_t *manifest;
     size_t manifest_len;
-    bool is_manifest_last;
     ErrCode err;
 } VerifyWalk;
 

@@ -2,7 +2,6 @@
 #include <string.h>
 
 #include "core/bigbuf.h"
-#include "core/log.h"
 #include "crypto/crypto.h"
 #include "ui/app/app.h"
 
@@ -34,12 +33,8 @@ static void app_call_reset_state(AppState *state) {
     c->peer_user_id = 0;
     c->is_caller = false;
     c->want_video = false;
-    c->incoming_peer_ip_be = 0;
-    c->incoming_peer_udp_port = 0;
-    c->incoming_relay_udp_port = 0;
     c->incoming_relay_only = false;
     c->peer_is_muted = false;
-    c->peer_has_video = false;
     c->peer_is_speaking = false;
     c->sent_muted = false;
     c->sent_video = false;
@@ -285,7 +280,6 @@ static void app_call_on_ring(AppState *state, const NetEvent *evt) {
     if (evt->data.call_ring.caller_id == state->self_user_id) {
         if (c->state == CALL_STATE_OUTGOING) {
             c->call_id = evt->data.call_ring.call_id;
-            c->incoming_relay_udp_port = evt->data.call_ring.relay_udp_port;
             memcpy(c->incoming_relay_token, evt->data.call_ring.relay_token,
                    PROTO_RELAY_TOKEN_BYTES);
         }
@@ -307,9 +301,6 @@ static void app_call_on_ring(AppState *state, const NetEvent *evt) {
     c->want_video = evt->data.call_ring.want_video;
     c->incoming_relay_only = evt->data.call_ring.relay_only;
     memcpy(c->incoming_pubkey, evt->data.call_ring.media_pubkey, PROTO_KEY_BYTES);
-    c->incoming_peer_ip_be = evt->data.call_ring.peer_ip_be;
-    c->incoming_peer_udp_port = evt->data.call_ring.peer_udp_port;
-    c->incoming_relay_udp_port = evt->data.call_ring.relay_udp_port;
     memcpy(c->incoming_relay_token, evt->data.call_ring.relay_token, PROTO_RELAY_TOKEN_BYTES);
 }
 
@@ -342,7 +333,6 @@ static void app_call_on_answered(AppState *state, const NetEvent *evt) {
     }
     c->state = CALL_STATE_ACTIVE;
     c->connected_at_ms = SDL_GetTicks();
-    c->peer_has_video = evt->data.call_answered.want_video;
     c->snap = call_engine_snapshot(c->engine);
     state->notice[0] = '\0';
     state->needs_redraw = true;
@@ -377,7 +367,6 @@ void app_call_on_net_event(AppState *state, const NetEvent *evt) {
     case NET_EVT_CALL_STATE:
         if (c->state == CALL_STATE_ACTIVE && c->call_id == evt->data.call_state.call_id) {
             c->peer_is_muted = evt->data.call_state.is_muted;
-            c->peer_has_video = evt->data.call_state.has_video;
             c->peer_is_speaking = evt->data.call_state.is_speaking;
         }
         break;

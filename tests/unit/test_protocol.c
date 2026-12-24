@@ -521,7 +521,6 @@ static void test_attachment_packets_roundtrip(void) {
     CHECK(out.data.message.has_attachment && out.data.message.attachment.size == 123456);
     size_t len = 0;
     CHECK(proto_packet_encode(&msg, buf, sizeof(buf), &len) == ERR_OK);
-    CHECK(len == proto_message_packet_bytes(4, &msg.data.message.attachment));
 
     msg.data.message.text = str_from_cstr("");
     msg.data.message.has_attachment = false;

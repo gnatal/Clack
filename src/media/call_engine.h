@@ -62,8 +62,6 @@ typedef struct {
     uint32_t jitter_ms;
     CallQuality quality;
     char safety_code[CRYPTO_SAFETY_CODE_CHARS];
-    uint32_t local_video_gen;
-    uint32_t remote_video_gen;
     bool has_remote_video;
 } CallSnapshot;
 

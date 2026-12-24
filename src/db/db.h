@@ -207,12 +207,15 @@ typedef struct {
 } DbSenderKey;
 
 typedef void (*DbSenderKeyVisitor)(const DbSenderKey *key, void *userdata);
+typedef ErrCode (*DbDmReplayVisitor)(uint64_t replay_key, uint64_t message_id, void *userdata);
 
 ErrCode db_delete_channel(DbContext *db, uint64_t channel_id);
 ErrCode db_delete_member(DbContext *db, uint64_t channel_id, uint64_t user_id);
 ErrCode db_save_sender_key(DbContext *db, const DbSenderKey *key, int64_t installed_at_ms);
 ErrCode db_load_sender_keys(DbContext *db, DbSenderKeyVisitor visit, void *userdata);
 ErrCode db_delete_sender_keys(DbContext *db, uint64_t channel_id, uint64_t sender_id);
+ErrCode db_save_dm_replay(DbContext *db, uint64_t replay_key, uint64_t message_id);
+ErrCode db_load_dm_replay(DbContext *db, DbDmReplayVisitor visit, void *userdata);
 ErrCode db_search_messages(DbContext *db, StrSlice query, uint32_t limit, DbMessageVisitor visit,
                            void *userdata);
 ErrCode db_search_messages_structured(DbContext *db, const SearchQuery *query, uint32_t limit,

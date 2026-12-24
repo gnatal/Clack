@@ -63,7 +63,7 @@ Sign-in, profile, account security and end-to-end encryption state.
 - `creds->has_legacy_token = true;` — Claims a pre-v5 account (auth_and_profiles.md §3).
 - `static void app_auth_open_other(AppState *state, AppConfig *next, NetCredentials *creds) {` — Another account (or the first): its own history file in the data dir.
 - `next->initial_channel[0] = '\0';` — --channel was meant for the first account.
-- `static void app_auth_back_to_form(AppState *state, const char *message) {` — Back to the idle form after a failed or cancelled attempt, keeping what was typed (server, name) and the form in use. An account opened just for this attempt that never signed in is closed and its files removed.
+- `static void app_auth_back_to_form(AppState *state, const char *message) {` — Back to the idle form after a failed or cancelled attempt, keeping what was typed (server, name) and the form in use. An account opened just for this attempt that never signed in is closed and its files removed. `message` is copied first: it is usually `TR()` text, which points into the active catalog, and `app_discard_unused_account` resets the app state, which reloads (frees) that catalog.
 - `InputEdit *code = app_auth_field(state, AUTH_FIELD_TOTP_CODE);` — The connection is waiting for the second factor: answer it.
 - `app_auth_back_to_form(state, "");` — The button reads "Cancel" while connecting (e.g. a wrong server).
 - `void app_auth_sign_out(AppState *state) {` — Revokes this device's session on the hub (it closes our connections), forgets the token, and goes back to the welcome screen.
@@ -127,7 +127,6 @@ Sign-in, profile, account security and end-to-end encryption state.
 - `char totp_secret_b32[40];` — SECRET (SCAN only).
 - `QrCode *qr;` — Heap (SCAN only).
 - `[RESET_CODE_CHARS + 1];` — SECRET, shown once.
-- `bool is_totp_retry;` — The sign-in code was wrong.
 - `char new_recovery_key[DLINK_RECOVERY_KEY_CHARS];` — SECRET: shown once after a
 - `char restore_key[DLINK_RECOVERY_CANON_CHARS +` — backup.
 - `1];` — SECRET: typed, until the GET answers.
@@ -180,6 +179,8 @@ Sign-in, profile, account security and end-to-end encryption state.
 - `user->e2ee_key_changed = false;` — Our own account's key: only our signed-in sessions can publish it, so it is trusted as is (and decides whether this device links).
 - `static ErrCode app_e2ee_derive_for_dm(const AppState *state, const DirChannel *channel,` — 1:1 DM Sealing & Opening
 - `static bool app_e2ee_blob_ref_matches(const NetEvent *evt, const E2eeDmPayload *payload) {` — The hub's blob reference must be the one the sender authenticated, or a hostile hub could swap the file under a genuine message.
+- `static ErrCode app_e2ee_check_replay(AppState *state, uint64_t channel_id, uint64_t author_id,` — Runs only after the signature and AEAD tag check out, so a forged envelope can never use up a real one. Group messages do not need it: their ratchet wipes each message key after one use.
+- `if (is_replay) {` — Dropped without a row, an unread count or a notification. last_message_id still moves on, so the hub is not asked for it again.
 - `const char *group_fallback = NULL;` — Part 10/12: #channels are Sender Keys groups with AAD-bound kind + target_id.
 - `app_prod_on_message(state, channel->id, evt->data.e2ee_message.author_id);` — Stopped typing.
 - `if (msg_kind == PROTO_MSG_EDIT || msg_kind == PROTO_MSG_DELETE) {` — Part 12: MSG_EDIT & MSG_DELETE require verified AEAD + matching inner target & author.
@@ -254,7 +255,7 @@ Sign-in, profile, account security and end-to-end encryption state.
 - `void app_sec_link_confirm(AppState *state) {` — Existing device, after comparing the six digits on both screens.
 - `state->sec.link_deadline_ms = (int64_t)SDL_GetTicks() + 5000;` — Shows "Done" briefly.
 - `return;` — Busy with another pairing: the hub times this one out.
-- `app_sec_link_fail(state, "Linking stopped: the new device's key did not match. Nothing was se...` — A key that does not match its commitment: someone in the middle.
+- `app_sec_link_fail(state, TR("Linking stopped: the new device's key did not match. Nothing was se...` — A key that does not match its commitment: someone in the middle.
 - `return;` — Another pairing, or one we already gave up.
 - `void app_sec_on_self_identity(AppState *state, const E2eePublicBundle *bundle) {` — Our account's published key. Equal to ours: nothing to do. Different: another device published first, so this one must link (or restore).
 - `void app_sec_on_net_event(AppState *state, NetEvent *evt) {` — Events, errors, timers

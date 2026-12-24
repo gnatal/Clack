@@ -5,8 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "core/log.h"
-#include "crypto/crypto.h"
 #include "hub/hub_ctx.h"
 #include "platform/plat_net.h"
 

@@ -30,13 +30,9 @@ typedef struct {
   bool want_video;
   bool relay_only_pref;
   uint8_t incoming_pubkey[PROTO_KEY_BYTES];
-  uint32_t incoming_peer_ip_be;
-  uint16_t incoming_peer_udp_port;
-  uint16_t incoming_relay_udp_port;
   uint8_t incoming_relay_token[PROTO_RELAY_TOKEN_BYTES];
   bool incoming_relay_only;
   bool peer_is_muted;
-  bool peer_has_video;
   bool peer_is_speaking;
   bool sent_muted;
   bool sent_video;
@@ -79,7 +75,6 @@ typedef struct {
   uint64_t sharing_user_id;
   bool any_recording;
   bool is_annotating;
-  int64_t joined_at_ms;
   GroupMediaCrypto *crypto;
   MultiJitterPool *jitter;
   AnnotateCanvas annotations;

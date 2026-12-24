@@ -9,7 +9,6 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `#define CALL_UDP_RELAY_MAGIC      0xC8u` — Inside the decrypted MediaCrypto payload: Common header (5 bytes): [u8 kind][u32 timestamp_ms (BE)] Followed by kind-specific body: CALL_MEDIA_AUDIO (1): [u32 audio_seq (BE)][opus_bytes...] CALL_MEDIA_VIDEO_FRAG (2): [u32 frame_id][u16 frag_idx][u16 frag_count][u16 width][u16 height][u8 is_keyframe][bytes...] CALL_MEDIA_PING (3): [u64 sent_ms (BE)][u16 rx_loss_permille][u16 rx_jitter_ms] CALL_MEDIA_PONG (4): [u64 echo_ms (BE)][u16 rx_loss_permille][u16 rx_jitter_ms] CALL_MEDIA_KEYFRAME_REQ (5): (no extra body)
 - `typedef enum {` — Inner (encrypted) media payload kinds.
 - `CALL_MEDIA_ANNOTATE     = 6,` — Part 19: ephemeral screen-share annotation vector.
-- `#define CALL_WIRE_ANNOTATE CALL_MEDIA_ANNOTATE` — Part 19 alias matching roadmap terminology.
 - `#define CALL_MEDIA_HDR_BYTES       5u` — kind(1) + timestamp_ms(4)
 - `#define CALL_MEDIA_AUDIO_HDR_BYTES (CALL_MEDIA_HDR_BYTES + 4u)` — + audio_seq(4)
 - `#define CALL_MEDIA_VIDEO_HDR_BYTES (CALL_MEDIA_HDR_BYTES + 13u)` — + frame_id(4)+idx(2)+cnt(2)+w(2)+h(2)+kf(1)
@@ -269,7 +268,6 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `#define PROTO_HELLO_BYTES          (4u + 1u + PROTO_KEY_BYTES)` — Client hello: magic + version + key-exchange key.
 - `#define PROTO_HUB_HELLO_BYTES      (PROTO_HELLO_BYTES + PROTO_IDENTITY_BYTES + PROTO_SIGNATUR...` — Hub hello: the same, then its identity key and a signature over the key-exchange key, proving the hub holds the identity's secret key.
 - `#define PROTO_BLOB_CHUNK_BYTES     32768u` — Payload bytes per BLOB_CHUNK / BLOB_DATA packet. Small enough that one encrypted packet stays far below the frame cap.
-- `#define PROTO_ATTACHMENT_MAX_BYTES (PROTO_SHA256_BYTES + 8u + 1u + 2u + 2u + 4u + 1u + ATTACH...` — Attachment on the wire: sha + size + kind + width + height + duration + name.
 - `#define PROTO_MAX_BLOB_DATA_BYTES  (1u + PROTO_SHA256_BYTES + 8u + 8u + 2u + PROTO_BLOB_CHUNK...` — BLOB_DATA: type + sha + total + offset + len + data. The largest packet.
 - `typedef enum {` — Which side may send a packet. Decoders are told which direction they are reading, so a client cannot send server-only packets and vice versa.
 - `PACKET_AUTH            = 0x01,` — Client -> server
@@ -444,7 +442,7 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `PROTO_LINK_REVEAL  = 3,` — New device: pk_new.
 - `PROTO_LINK_PAYLOAD = 4,` — Existing device: identity sealed under the SAS key.
 - `typedef enum {` — Status values carried by PACKET_SCHEDULED_ITEM (v13, Part 14B).
-- `typedef enum {` — Who may create an account on the hub (v12). Values are part of the wire format. The hub library's zero value is OPEN (explicit tests); the shipped clack_server binary defaults to INVITE_ONLY (server/hub/config.c).
+- `typedef enum {` — Who may create an account on the hub (v12). Values are part of the wire format. The hub library's zero value is OPEN (explicit tests); the shipped clack_server binary defaults to INVITE_ONLY (server/hub/config/config_settings.c).
 - `typedef enum {` — WORKSPACE_INFO feature bits (v12). Unknown bits are ignored by clients.
 - `PROTO_FEATURE_TLS     = 0x04u,` — The hub also listens with native TLS 1.3.
 - `PROTO_FEATURE_INVITES = 0x08u,` — Members may create invite links in-app.
@@ -752,7 +750,6 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `void proto_ids_write(const uint64_t *ids, size_t count, uint8_t *out);` — Writes ids[0..count) big-endian into out (count * 8 bytes).
 - `ErrCode proto_policy_signed_bytes(const uint8_t identity[PROTO_IDENTITY_BYTES], StrSlice work...` — v19: the bytes the hub signs about its compliance mode: PROTO_POLICY_DOMAIN || hub identity (32) || u8 name length || name || u8 compliance flags || u64 issued_at_ms (big-endian).
 - `bool proto_admin_text_is_valid(StrSlice text, size_t max_len);` — v19: one line of admin/report text: valid UTF-8, no control characters.
-- `size_t proto_message_packet_bytes(size_t text_len, const Attachment *attachment_or_null);` — Exact encoded size of a MESSAGE packet (for send budgets).
 - `ErrCode proto_error_to_err(ProtoError code);` — Wire error <-> ErrCode. Unknown wire values map to ERR_MALFORMED_PACKET.
 
 ## `protocol_internal.h`
@@ -926,7 +923,7 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 
 ## `transport.c`
 - `#define EVENT_QUEUE_CAPACITY   256u` — The network thread waits when this is full (backpressure, never drops), and the UI drains up to APP_MAX_EVENTS_PER_DRAIN per loop, so a deeper queue only costs memory: every slot gets dirtied as the ring wraps. Part 22: 256 slots (NetEvent is ~2 KB, so 512 KiB) instead of 1024: a 50,000-message sync dirtied all 2 MiB and the backlog drains just as fast.
-- `#define CMD_SLAB_BYTES         (128u * 1024u)` — Contiguous arena slabs for cross-thread message text (zero per-message malloc).
+- `#define EVENT_SLAB_BYTES       (256u * 1024u)` — Contiguous arena slab for cross-thread message text (zero per-message malloc).
 - `static char *net_copy_text(StrSlice text) {` — Command / event ownership helpers
 - `void net_emit(Transport *t, NetEvent *evt) {` — Hands an event to the UI thread. Blocks (in short slices) while the event queue is full so that no message is ever dropped; gives up only on shutdown. While blocked we stop reading the socket, so TCP flow control slows the hub.
 - `static void conn_close(Transport *t, ErrCode reason) {` — Connection lifecycle
@@ -1163,7 +1160,6 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `void transport_stop(Transport **transport);` — Joins the thread, closes sockets and frees every pending command and event.
 - `ErrCode transport_send(Transport *transport, NetCommand *cmd);` — On ERR_OK the command (and any text it owns) now belongs to the transport and *cmd is zeroed. On failure the caller still owns it.
 - `bool transport_poll_event(Transport *transport, NetEvent *out_event);` — Returns false when no event is pending.
-- `ErrCode transport_send_text(Transport *transport, uint64_t channel_id, uint64_t client_nonce,` — Zero-malloc optimistic send helper: copies `text` into the transport's command SlabRing and queues NET_CMD_SEND_TEXT with `client_nonce`.
 - `ErrCode net_command_make_send_text(uint64_t channel_id, StrSlice text, NetCommand *out_cmd);` — Builders / destructors for the owned payloads.
 - `ErrCode net_command_make_upload(uint64_t channel_id, const Attachment *attachment, uint8_t **...` — Takes ownership of *bytes (from bigbuf_alloc) on success (and sets it to NULL).
 - `ErrCode net_command_make_e2ee_upload(uint64_t channel_id,` — Part 9: upload an encrypted blob (whose SHA-256 and size are in `cipher_sha256` and `cipher_size`), then post `envelope` via PACKET_SEND_E2EE on the chat link.
@@ -1198,7 +1194,6 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `int connect_fd;` — >= 0 while a non-blocking connect() is in flight.
 - `int64_t idle_since_ms;` — Closed after a while with no work.
 - `Queue *commands;` — --- Shared between threads (thread-safe members only) ---
-- `SlabRing *cmd_slab;` — Zero-malloc arena slab for outbound SEND_TEXT bodies.
 - `SlabRing *event_slab;` — Zero-malloc arena slab for inbound MESSAGE bodies.
 - `int wake_read_fd;` — Self-pipe: written by transport_send to interrupt poll().
 - `NetCredentials creds;` — --- Network thread only (after start) --- SECRET: wiped on free. Once a WELCOME carries a token the method becomes NET_AUTH_TOKEN and the password is wiped.

@@ -5,7 +5,6 @@
 #include <string.h>
 
 #include "core/log.h"
-#include "core/unicode.h"
 #include "ui/app/app_internal.h"
 #include "ui/model/text/emoji_search.h"
 

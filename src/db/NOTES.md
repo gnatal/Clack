@@ -51,7 +51,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `void crypt_vfs_destroy(CryptVfs **vfs);` — Unregisters and frees. Every connection using it must be closed first.
 
 ## `db.c`
-- `#define DB_SCHEMA_VERSION 13` — Bump DB_SCHEMA_VERSION and add a migration step when the schema changes; never edit an already-shipped step.
+- `#define DB_SCHEMA_VERSION 14` — Bump DB_SCHEMA_VERSION and add a migration step when the schema changes; never edit an already-shipped step.
 - `static const char *const DB_SCHEMA_V1 =` — v1 (Part 1): one peer-to-peer history table.
 - `static const char *const DB_SCHEMA_V2 =` — v2 (Part 2): a cache of one hub account. Part 1 history is kept, renamed, rather than deleted. Ids are the hub's ids, so INSERT OR IGNORE on the primary key is what de-duplicates backfilled messages.
 - `static const char *const DB_SCHEMA_V3 =` — v3 (Part 3): messages may carry one attachment (metadata only; the bytes live in the media cache directory under their SHA-256).
@@ -65,6 +65,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `static const char *const DB_SCHEMA_V11 =` — v11 (Part 14B): saved items ("Later"), reminders, local previews for scheduled E2EE messages, and personal sync version counter.
 - `static const char *const DB_SCHEMA_V12 =` — v12 (Part 15): per-channel notification settings and the Activity feed (mentions, keyword alerts and replies). Both are local only: the hub never learns who was mentioned or what a person muted.
 - `static const char *const DB_SCHEMA_V13 =` — v13 (Part 20): persist Group DMs (channels.kind = 2) in local encrypted SQLite so they appear immediately on launch without waiting for hub re-announcement.
+- `static const char *const DB_SCHEMA_V14 =` — v14: every DM envelope already accepted (e2ee_dm_replay_key) and the hub message id it came under, so a replay is caught after a restart too. Rows are kept when a channel is deleted. Messages cached before v14 have no row: their envelopes were not stored.
 - `[DB_STMT_SET_READ_CURSOR] = "UPDATE channels SET last_read_message_id = ?2 WHERE id = ?1;",` — Part 14A: "Mark unread" and cursors synced from our other devices may move the cursor backward, so this one sets it exactly.
 - `[DB_STMT_PAGE_LATEST] = "SELECT * FROM (" DB_PAGE_COLUMNS` — Newest-first subqueries, re-sorted so callers always see ascending ids.
 - `[DB_STMT_SEARCH] =` — Part 10. Search walks the FTS index newest-first and stops at the limit, so a common word costs the same as a rare one.
@@ -321,7 +322,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `typedef struct {` — Aggregated reactions on one message of a page (Part 4).
 - `typedef struct {` — One page of messages, ascending by id, with the reactions on them. Heap-owned; free with store_page_free.
 - `typedef struct {` — A "reactions only" page (store_request_reactions) carries no messages: it refreshes the reactions of messages first_id..last_id after a change, so the database stays the single source of truth for counts.
-- `typedef struct {` — A search page (store_request_search, Part 10) holds full-text matches across all channels, newest first, without attachments or reactions.
+- `typedef struct {` — A search page (store_request_search_ex, Part 10) holds full-text matches across all channels, newest first, without attachments or reactions.
 - `bool is_thread;` — Part 12: replies to `parent_id` in `channel_id`.
 - `bool is_threads_list;` — Part 12: Threads sidebar view across all channels.
 - `bool is_pins;` — Part 14A: the channel's pinned messages (newest pin first), or the answer to store_set_read_cursor (no rows: unread_count only).
@@ -338,7 +339,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `ErrCode store_request_page(Store *store, uint32_t request_id, uint64_t channel_id, DbPageKind...` — self_user_id marks reactions as "mine" in the result.
 - `ErrCode store_delete_channel(Store *store, uint64_t channel_id);` — --- Group channels and search (Part 10) ---
 - `ErrCode store_save_sender_key(Store *store, const DbSenderKey *key);` — The key is copied into the queue and wiped once written.
-- `ErrCode store_request_search(Store *store, uint32_t request_id, StrSlice query, uint32_t limit);` — Delivered through store_poll_page as a page with is_search set.
+- `ErrCode store_save_dm_replay(Store *store, uint64_t replay_key, uint64_t message_id);` — Queue it before the message it belongs to, so a crash can never leave a stored message without its replay record.
 - `ErrCode store_request_search_ex(Store *store, uint32_t request_id, StrSlice query,` — Part 18: structured Power Search with sort order & optional files-only filter.
 - `ErrCode store_request_files(Store *store, uint32_t request_id, StrSlice filter_query,` — Part 18: list shared files across channels (delivered with is_files_list set).
 - `ErrCode store_edit_message(Store *store, uint64_t message_id, uint64_t author_id, StrSlice ne...` — --- Threads, edit/delete, drafts, and offline outbox (Part 12) ---

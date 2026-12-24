@@ -22,8 +22,6 @@ bool str_equals(StrSlice a, StrSlice b);
 
 bool utf8_is_valid(const char *ptr, size_t len);
 
-size_t utf8_prev_boundary(const char *ptr, size_t len, size_t pos);
-size_t utf8_next_boundary(const char *ptr, size_t len, size_t pos);
 size_t utf8_floor_boundary(const char *ptr, size_t len, size_t max_len);
 size_t str_copy_truncated(char *dst, size_t cap, StrSlice src);
 

@@ -118,7 +118,6 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
     app_draft_save_active(state);
     if (state->editing_message_id != 0) {
         state->editing_message_id = 0;
-        state->editing_channel_id = 0;
     }
     if (state->thread.is_open && state->thread.channel_id != channel_id) {
         app_thread_close(state);
@@ -838,6 +837,9 @@ static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWake
     }
     if (err == ERR_OK) {
         err = db_load_sender_keys(db, app_group_on_stored_key, state);
+    }
+    if (err == ERR_OK) {
+        err = db_load_dm_replay(db, app_e2ee_on_stored_replay, state);
     }
     if (err == ERR_OK) {
         err = db_load_drafts(db, app_draft_on_loaded, state);

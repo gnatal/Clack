@@ -124,7 +124,6 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 - `#include <stdbool.h>` — The wrappers set `errno` on failure (EAGAIN, EINPROGRESS, EINTR, ECONNRESET, ...) on every platform, so callers keep one error-handling path. Use plat_socket_close() for sockets, never close(): on Windows a socket is not a C runtime file descriptor.
 - `ErrCode plat_net_init(void);` — Starts Winsock once per process (no-op elsewhere). Thread-safe; every plat_socket() call also makes sure it ran, so forgetting it is harmless.
 - `int plat_socket(int family, int type, int protocol);` — A new socket that is not inherited by child processes. -1 on failure.
-- `void plat_socket_shutdown(int fd);` — shutdown(fd, SHUT_RDWR) under either name.
 - `int plat_connect(int fd, const struct sockaddr *addr, socklen_t len);` — 0 on success, -1 with errno set. A non-blocking connect that is still running fails with errno == EINPROGRESS on every platform.
 - `int plat_accept(int fd, struct sockaddr *addr, socklen_t *len);` — The accepted socket is also not inheritable. -1 with errno set.
 - `void plat_socket_set_listen_reuse(int fd);` — For a listening socket: rebind right after a restart (SO_REUSEADDR) on POSIX. On Windows SO_REUSEADDR would let another process steal the port, so it sets SO_EXCLUSIVEADDRUSE instead.

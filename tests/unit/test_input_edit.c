@@ -156,7 +156,6 @@ static void test_multiline_and_vertical_nav(void) {
     g_edit.multiline = true;
     CHECK(input_edit_insert(&g_edit, str_from_cstr("first line\r\nsecond\nthird line")));
     CHECK(text_is("first line\nsecond\nthird line"));
-    CHECK(input_edit_line_count(&g_edit) == 3u);
 
     size_t line = 0, col = 0;
     input_edit_line_col(&g_edit, &line, &col);

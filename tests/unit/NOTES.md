@@ -274,7 +274,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `salt[0] ^= 0x01u;` — Changing 1 bit in salt or passphrase changes the derived key completely.
 - `uint8_t kat_salt[16];` — Independent RFC 9106 Argon2id v1.3 cross-implementation KAT (verified with OpenSSL 3): passphrase = "password", salt = 000102030405060708090a0b0c0d0e0f, t=1, m=8 KiB (8192 B), p=1.
 - `static void test_xchacha20_poly1305_rfc_vector(void) {` — 3. Official IETF draft-irtf-cfrg-xchacha Section A.3.1 AEAD Test Vector
-- `static void test_tamper_and_replay_rejection(void) {` — 4. Exhaustive Bit-Flip Tamper Rejection (Ciphertext, Nonce, AAD, Signature)
+- `static void test_tamper_rejection(void) {` — 4. Exhaustive Bit-Flip Tamper Rejection (Ciphertext, Nonce, AAD, Signature)
 - `for (size_t i = 0; i < ct_len; i++) {` — Flip every single bit of ciphertext + Poly1305 tag: 100% must fail.
 - `for (size_t i = 0; i < sizeof(nonce); i++) {` — Flip every single bit of the 192-bit nonce: 100% must fail.
 - `for (size_t i = 0; i < sizeof(aad); i++) {` — Flip every single bit of AAD (channel_id || sender_id || message_id || timestamp): 100% must fail.
@@ -283,7 +283,6 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `CHECK(e2ee_dm_open(&alice.pub, key_b, 101u, 1u, bytes_make(env, env_len),` — Wrong channel_id or spoofed sender_id fails.
 - `CHECK(e2ee_dm_open(&bob.pub, key_b, 100u, 1u, bytes_make(env, env_len),` — Wrong Ed25519 sender key fails signature check.
 - `for (size_t i = 0; i < env_len; i++) {` — Flip every byte of the envelope: 100% must fail.
-- `E2eeReplayWindow win = {0};` — Replay filter rejects duplicate sender_msg_id.
 - `static void test_identity_seal_and_safety_numbers(void) {` — 5. Device Identity At-Rest Sealing, Safety Numbers & Encrypted Files
 - `E2eePublicBundle bad = orig.pub;` — Tampered public bundle fails verification.
 - `ByteSlice wrong = bytes_make((const uint8_t *)"wrong-passphrase", 16);` — Wrong passphrase or tampered sealed blob must fail.
@@ -878,7 +877,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `CHECK(run_is(runs[3], " :nope: 10:30:45"));` — Unknown names stay text.
 - `RichStyle style = style_default();` — The composer shows what was typed.
 - `char many[28 * 4 + 1] = {0};` — Too many emoji: inline size.
-- `CHECK(rich_text_caret_x(&l, s, 7, &style) == 30.0f + 18.0f);` — After the emoji.
+- `CHECK(caret_x_at(&l, s, 7, &style) == 30.0f + 18.0f);` — After the emoji.
 - `RichLayout l = layout_of(text, 120.0f);` — Line 1 "hello world ", line 2 "foo".
 - `CHECK(offset_at(&l, text, 24.0f, 5.0f) == 2);` — Nearest boundary wins.
 - `CHECK(offset_at(&l, text, -50.0f, 5.0f) == 0);` — Left of a line: its start.
@@ -979,11 +978,11 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `VisitCheck vc = {.expected_start_id = 51u, .payload_ok = true};` — Cross-segment scrollback from id 50..250.
 - `CHECK(seglog_has_message(log, 7, 1u));` — Existence checks across sealed and active segments.
 - `static void test_crc32_tail_recovery(void) {` — CRC32 tail recovery (simulated crashes & corruption)
-- `int fd = open(seg_path, O_WRONLY | O_APPEND);` — Case A: Torn trailing bytes appended (simulating partial write before SIGKILL).
+- `int fd = plat_open(seg_path, O_WRONLY | O_APPEND, 0600);` — Case A: Torn trailing bytes appended (simulating partial write before SIGKILL).
 - `const char *m51 = "msg-51-ch-5";` — Appending record #51 after recovery must work cleanly.
 - `PlatStat st = {0};` — Case B: Flip 1 bit inside record #51's payload -> CRC32 must catch & truncate #51, leaving records #1..#50 completely intact.
 - `uint64_t flip_pos = (uint64_t)(st.st_size - 8);` — Inside record #51's payload (before 4-byte CRC).
-- `CHECK(stat(seg_path, &st) == 0);` — Case C: Preallocated zero padding at tail (abrupt SIGKILL between appends) is trimmed cleanly without counting as corruption.
+- `CHECK(plat_stat(seg_path, &st) == 0 && st.st_size > 16);` — Case C: Preallocated zero padding at tail (abrupt SIGKILL between appends) is trimmed cleanly without counting as corruption.
 - `char bad_path[320];` — Case D: Orphan truncated header file is removed on boot.
 - `CHECK(seglog_recovered_truncations(log) == 1u);` — Only the bad header file counted.
 - `static void test_validation_rejects_bad_inputs(void) {` — Input validation & microsecond scrollback benchmark
@@ -1256,7 +1255,6 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `const char *accent[] = {"\xC3\xA9\xC3\xA9\xC3\xA9"};` — "ééé"
 - `size_t len = typing_format_line(accent, 1, out, 4);` — Room for 3 bytes.
 - `pins_apply(&t, &a, true);` — Re-applying an existing pin does not add a row.
-- `CHECK(list[0].message_id == 11 && list[1].message_id == 10);` — Newest pin first.
 - `CHECK(receipts_seen_by(&t, 5, 20, SELF, users, 4) == 1 && users[0] == PEER);` — Self excluded.
 - `peer.last_read_id = 10;` — Mark unread moves a cursor backward; the newer value replaces the old.
 
@@ -1303,7 +1301,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 
 ## `test_workspace_manager.c`
 - **File overview:** Part 13: the client's workspace list (ui/model/settings/workspace.c): the saved file is hostile input, no credential is ever written, one entry per (hub identity, user id), and clack://invite links.
-- `char dir[] = "/tmp/clack-ws-XXXXXX";` — Through the file system (atomic save).
+- `char dir[TEST_TMP_PATH_BYTES];` — Through the file system (atomic save).
 - `"clack-workspaces v1\nalice h:1 0 0\n",` — Too few fields.
 - `"clack-workspaces v1\n../x h:1 0 0 - \n",` — Bad user.
 - `"clack-workspaces v1\nalice h/x:1 0 0 - \n",` — Bad host.

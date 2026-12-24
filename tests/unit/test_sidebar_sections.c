@@ -17,7 +17,7 @@ static void test_sections_lifecycle(void) {
     CHECK(sidebar_section_rename(&g_layout, work, str_from_cstr("Projects")) == ERR_OK);
     CHECK(strcmp(g_layout.sections[0].name, "Projects") == 0);
     CHECK(sidebar_section_move(&g_layout, fun, -1) == ERR_OK && g_layout.sections[0].id == fun);
-    CHECK(sidebar_section_toggle(&g_layout, fun) == ERR_OK && g_layout.sections[0].is_collapsed);
+    g_layout.sections[0].is_collapsed = true;
 
     CHECK(sidebar_assign(&g_layout, 100, work) == ERR_OK && sidebar_section_of(&g_layout, 100) == work);
     CHECK(sidebar_assign(&g_layout, 100, 999) != ERR_OK);

@@ -186,7 +186,6 @@ Extracted code comments for `src/crypto/`, anchored by file and nearby symbol.
 - `Attachment attachment;` — Validated, with e2ee.is_encrypted == true (attachment 0).
 - `uint8_t attachment_count;` — Part 18 (v16): total attachments (0..ATTACH_MAX_PER_MESSAGE) and extra attachments [1..N-1].
 - `const Attachment *e2ee_payload_attachment(const E2eeDmPayload *p, uint8_t index);` — Returns attachment at `index` (0..p->attachment_count-1), or NULL if out of range.
-- `#define E2EE_REPLAY_WINDOW_SIZE 64u` — Sliding replay-rejection window for sender_msg_id values per (channel, sender).
 - `ErrCode e2ee_identity_generate(E2eeIdentity *out_id);` — --- Device Identity & Argon2id At-Rest Sealing ----------------------------
 - `ErrCode e2ee_argon2id_derive(ByteSlice passphrase, const uint8_t salt[E2EE_SALT_BYTES],` — Direct Argon2id v1.3 key derivation (crypto_pwhash_ALG_ARGON2ID13).
 - `ErrCode e2ee_identity_seal(const E2eeIdentity *id, ByteSlice passphrase, E2eeKdfCost cost,` — Encrypts/decrypts the identity's private keys using Argon2id + XChaCha20-Poly1305.
@@ -203,7 +202,7 @@ Extracted code comments for `src/crypto/`, anchored by file and nearby symbol.
 - `ErrCode e2ee_dm_seal_v2(const E2eeIdentity *sender_keys, const uint8_t dm_key[E2EE_KEY_BYTES],` — Part 12 (v2): binds msg_kind and target_message_id together with author_id (sender_id) into the AEAD AAD and Ed25519 signature so edits/deletes are cryptographically bound.
 - `ErrCode e2ee_dm_open(const E2eePublicBundle *sender_bundle, const uint8_t dm_key[E2EE_KEY_BYT...` — Verifies the Ed25519 signature against `sender_bundle->ed25519_pk`, reconstructs the AAD using the authenticated routing fields (channel_id, sender_id) plus envelope (sender_msg_id, sender_ts_ms), and unlocks XChaCha20-Poly1305. Optionally returns sender_msg_id and sender_ts_ms for replay tracking.
 - `ErrCode e2ee_dm_open_v2(const E2eePublicBundle *sender_bundle, const uint8_t dm_key[E2EE_KEY_...` — Opens a v2 DM envelope verifying expected (kind, target_message_id, author_id) in AAD and signature. Also accepts v1 envelopes when expected_kind == E2EE_MSG_POST && expected_target_id == 0.
-- `bool e2ee_replay_check(E2eeReplayWindow *win, uint64_t sender_msg_id);` — Returns true if sender_msg_id is fresh (and records it), false if replayed/0.
+- `ErrCode e2ee_dm_replay_key(uint64_t channel_id, uint64_t author_id, ByteSlice envelope, uint64_t *out_key);` — Names one sealed DM envelope: BLAKE2b over (channel, author, envelope nonce), cut to 63 bits so it fits a SQLite INTEGER. Call it only on an envelope that e2ee_dm_open_v2 accepted: the nonce is covered by the signature, so the hub cannot change it, and it is random per seal, so two real messages never share one. sender_msg_id is not used because it is a per-session counter that can repeat.
 - `#define E2EE_PERSONAL_OVERHEAD (1u + E2EE_NONCE_BYTES + E2EE_TAG_BYTES)` — --- Encrypted Personal Sync (Part 14B: Later bookmarks & Reminders) ------- Sealed blob: version(1) + nonce(24) + ciphertext + tag(16).
 - `size_t e2ee_file_encrypted_size(size_t plain_len);` — --- Client-Side Encrypted File Attachments --------------------------------
 - `size_t e2ee_file_encrypted_size(size_t plain_len);` — Exact ciphertext length produced by e2ee_file_encrypt for `plain_len` bytes. Returns 0 on invalid/overflowing plain_len.
@@ -329,6 +328,15 @@ Extracted code comments for `src/crypto/`, anchored by file and nearby symbol.
 - `ErrCode page_cipher_derive(const uint8_t master[PAGE_CIPHER_KEY_BYTES], PageCipherKey *out_key);` — Derives the page key from a 32-byte master secret (kept in the OS keychain).
 - `bool page_cipher_seal(void *ctx, const uint8_t *aad, size_t aad_len, uint8_t *page, size_t pa...` — `ctx` is a PageCipherKey. Both work in place and return false on failure (wrong key, tampering, or a page too small to hold the reserve).
 
+## `replay_set.c`
+- `static ReplayEntry *replay_set_slot(ReplayEntry *entries, size_t capacity, uint64_t key) {` — Open addressing with linear probing. message_id 0 marks an empty slot (hub ids start at 1), and capacity is always a power of two that is never full, so the loop ends. Keys are already hash output, so the low bits index directly.
+
+## `replay_set.h`
+- **File overview:** Every DM envelope this device has accepted, with the hub message id it first came under. Nothing is ever evicted: a fixed-size window would let a hub replay anything older than the window. Costs 16 bytes per slot, about 21 to 43 bytes per DM.
+- `REPLAY_VERDICT_REDELIVERED,` — Same envelope under the same hub id: ordinary re-delivery (an edit fetched again after a restart), safe to apply again.
+- `REPLAY_VERDICT_REPLAYED,` — Same envelope under another hub id: must be dropped.
+- `ErrCode replay_set_check(ReplaySet *set, uint64_t key, uint64_t message_id, ReplayVerdict *out_verdict);` — Records the key when it is fresh. On an error the caller must not show the message: it could not be checked.
+
 ## `report_seal.h`
 - `#define REPORT_SEAL_VERSION        1u` — Part 21: the decrypted copy of a reported message, readable only by the workspace admins (the hub stores it but cannot open it).
 - `#define REPORT_SEAL_VERSION        1u` — A random 32-byte content key encrypts the plaintext with XChaCha20-Poly1305 (associated data binds the channel and message ids, so a sealed copy cannot be passed off as a report on another message). The key is sealed (crypto_box_seal) to each admin's published X25519 identity key. Layout:
@@ -415,7 +423,6 @@ Extracted code comments for `src/crypto/`, anchored by file and nearby symbol.
 - `bool totp_parse_code(StrSlice typed, uint32_t *out_code);` — Parses user input: digits only after removing spaces; 6 digits exactly.
 
 ## `update_manifest.c`
-- `#define UPDATE_MAX_FIELD    40u` — Longest decimal / name field.
 - `void update_key_id(const uint8_t public_key[UPDATE_PUBLIC_KEY_BYTES], uint8_t out_id[UPDATE_K...` — Small helpers
 - `return -1;` — Lowercase only: one spelling per value.
 - `static bool update_parse_u64(StrSlice text, uint64_t max, uint64_t *out) {` — Decimal without sign, leading zeros (except "0") or overflow past max.

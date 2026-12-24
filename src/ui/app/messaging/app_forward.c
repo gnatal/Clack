@@ -35,8 +35,6 @@ void app_prod_open_forward_modal(AppState *state, uint32_t row) {
     }
     AppProdB *b = state->prod.b;
     b->msg_menu_message_id = 0;
-    b->forward_channel_id = state->active_channel_id;
-    b->forward_message_id = msg->id;
     const DirUser *author = dir_find_user(&state->dir, msg->author_id);
     StrSlice a = (author != NULL) ? str_from_cstr(author->name) : mw_msg_author(&state->window, msg);
     app_prod_b_copy_cstr(b->forward_author, sizeof(b->forward_author), a);

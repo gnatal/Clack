@@ -174,15 +174,6 @@ ErrCode emote_table_rename(EmoteTable *table, uint64_t id, StrSlice name) {
     return ERR_OK;
 }
 
-Emote *emote_table_find_sha(EmoteTable *table, const uint8_t sha256[ATTACH_SHA256_BYTES]) {
-    for (size_t i = 0; i < table->count; i++) {
-        if (attachment_sha_equal(table->items[i].sha256, sha256)) {
-            return &table->items[i];
-        }
-    }
-    return NULL;
-}
-
 Emote *emote_table_at(EmoteTable *table, size_t index) {
     return (index < table->count) ? &table->items[index] : NULL;
 }

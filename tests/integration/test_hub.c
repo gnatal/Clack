@@ -153,7 +153,6 @@ typedef struct {
     uint32_t call_ended;
     uint32_t call_states;
     uint64_t call_id;
-    uint64_t call_caller_id;
     bool call_relay_only;
     uint32_t call_peer_ip_be;
     uint16_t call_peer_udp_port;
@@ -161,7 +160,6 @@ typedef struct {
     uint8_t call_peer_pubkey[PROTO_KEY_BYTES];
     uint8_t call_relay_token[PROTO_RELAY_TOKEN_BYTES];
     bool call_peer_muted;
-    ProtoCallEndReason call_end_reason;
     uint32_t acks_seen;
     uint64_t last_ack_nonce;
     uint64_t last_ack_message_id;
@@ -304,7 +302,6 @@ static void client_on_event(Client *c, NetEvent *evt) {
     case NET_EVT_CALL_RING:
         c->call_rings++;
         c->call_id = evt->data.call_ring.call_id;
-        c->call_caller_id = evt->data.call_ring.caller_id;
         c->call_relay_only = evt->data.call_ring.relay_only;
         c->call_peer_ip_be = evt->data.call_ring.peer_ip_be;
         c->call_peer_udp_port = evt->data.call_ring.peer_udp_port;
@@ -324,7 +321,6 @@ static void client_on_event(Client *c, NetEvent *evt) {
         break;
     case NET_EVT_CALL_ENDED:
         c->call_ended++;
-        c->call_end_reason = evt->data.call_ended.reason;
         break;
     case NET_EVT_CALL_STATE:
         c->call_states++;
@@ -2070,7 +2066,9 @@ static void test_optimistic_send_and_ack(void) {
 
     uint64_t ch_id = cs[0].channels[0].id;
     uint64_t nonce = 0x1122334455667788ull;
-    CHECK(transport_send_text(cs[0].transport, ch_id, nonce, str_from_cstr("zero latency!")) == ERR_OK);
+    NetCommand cmd = {0};
+    CHECK(net_command_make_send_text_nonce(ch_id, nonce, str_from_cstr("zero latency!"), &cmd) == ERR_OK);
+    client_command(&cs[0], &cmd);
     uint32_t want = 1;
     CHECK(wait_for(cs, 2, cond_ack_received, &want));
     CHECK(cs[0].last_ack_nonce == nonce);

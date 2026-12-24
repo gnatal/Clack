@@ -98,8 +98,6 @@ static void test_identity_partitioning(void) {
     snprintf(a.name, sizeof(a.name), "Renamed");
     uint32_t index = 9;
     CHECK(workspace_list_upsert(&list, &a, &index) == ERR_OK && index == 0 && list.count == 3);
-    workspace_list_remove(&list, 0);
-    CHECK(list.count == 2 && strcmp(list.entries[0].host, "b.example") == 0);
     for (uint32_t i = 0; list.count < WORKSPACE_MAX; i++) {
         char host[16];
         snprintf(host, sizeof(host), "h%u", i);

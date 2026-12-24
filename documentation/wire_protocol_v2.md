@@ -69,9 +69,8 @@ ordering:
 
 1. **Client Send:** When the user submits text in `app_send_input`, the client
    generates a unique non-zero `uint64_t client_nonce` (monotonic counter seeded
-   from CSPRNG at startup), sends `PACKET_SEND_TEXT(channel_id, client_nonce, text)`
-   via `transport_send_text` (zero-malloc `SlabRing`), and immediately appends an
-   optimistic entry to `MessageWindow` (`MSG_DELIVERY_PENDING`) with synthetic
+   from CSPRNG at startup), sends `PACKET_SEND_TEXT(channel_id, client_nonce, text)`,
+   and immediately appends an optimistic entry to `MessageWindow` (`MSG_DELIVERY_PENDING`) with synthetic
    tail sort ID `MW_PENDING_ID_BASE + seq`.
 2. **Server ACK:** Upon persisting the message in `hub_handle_send_text`, if
    `client_nonce != 0`, the hub immediately queues `PACKET_MESSAGE_ACK` to the

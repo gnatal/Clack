@@ -46,7 +46,6 @@ typedef struct {
   char author[PROTO_MAX_NAME_BYTES + 2];
   char snippet[APP_SEARCH_SNIPPET_BYTES];
   bool has_file;
-  AttachKind file_kind;
   char file_name[ATTACH_MAX_NAME_BYTES + 1];
 } AppSearchHit;
 

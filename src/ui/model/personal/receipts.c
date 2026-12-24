@@ -33,17 +33,6 @@ bool receipts_apply(ReceiptTable *table, const ReceiptEntry *entry) {
     return true;
 }
 
-void receipts_remove(ReceiptTable *table, uint64_t channel_id, uint64_t user_id) {
-    if (table == NULL) {
-        return;
-    }
-    int32_t found = receipts_find(table, channel_id, user_id);
-    if (found >= 0) {
-        table->entries[found] = table->entries[table->count - 1u];
-        table->count--;
-    }
-}
-
 uint32_t receipts_seen_by(const ReceiptTable *table, uint64_t channel_id, uint64_t message_id,
                           uint64_t self_user_id, uint64_t *out_user_ids, uint32_t cap) {
     if (table == NULL || out_user_ids == NULL || message_id == 0) {

@@ -87,7 +87,6 @@ typedef struct {
 #define PROTO_HUB_HELLO_BYTES      (PROTO_HELLO_BYTES + PROTO_IDENTITY_BYTES + PROTO_SIGNATURE_BYTES)
 #define PROTO_SHA256_BYTES         ATTACH_SHA256_BYTES
 #define PROTO_BLOB_CHUNK_BYTES     32768u
-#define PROTO_ATTACHMENT_MAX_BYTES (PROTO_SHA256_BYTES + 8u + 1u + 2u + 2u + 4u + 1u + ATTACH_MAX_NAME_BYTES)
 #define PROTO_MAX_BLOB_DATA_BYTES  (1u + PROTO_SHA256_BYTES + 8u + 8u + 2u + PROTO_BLOB_CHUNK_BYTES)
 #define PROTO_MAX_PACKET_BYTES     PROTO_MAX_BLOB_DATA_BYTES
 
@@ -1210,8 +1209,6 @@ ErrCode proto_policy_signed_bytes(const uint8_t identity[PROTO_IDENTITY_BYTES], 
                                   uint8_t compliance_flags, int64_t issued_at_ms, uint8_t *out, size_t cap,
                                   size_t *out_len);
 bool proto_admin_text_is_valid(StrSlice text, size_t max_len);
-
-size_t proto_message_packet_bytes(size_t text_len, const Attachment *attachment_or_null);
 
 ErrCode proto_error_to_err(ProtoError code);
 ProtoError proto_error_from_err(ErrCode err);

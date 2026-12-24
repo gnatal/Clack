@@ -30,7 +30,6 @@ ErrCode plat_net_init(void);
 int plat_socket(int family, int type, int protocol);
 void plat_socket_close(int fd);
 bool plat_socket_set_nonblocking(int fd);
-void plat_socket_shutdown(int fd);
 
 int plat_connect(int fd, const struct sockaddr *addr, socklen_t len);
 int plat_bind(int fd, const struct sockaddr *addr, socklen_t len);

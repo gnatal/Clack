@@ -73,7 +73,6 @@ static void app_send_edit(AppState *state, const DirChannel *channel, uint64_t n
         return;
     }
     state->editing_message_id = 0;
-    state->editing_channel_id = 0;
     app_draft_restore_channel(state, channel->id);
 }
 

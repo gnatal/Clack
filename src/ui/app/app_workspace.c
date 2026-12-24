@@ -1,7 +1,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "core/log.h"
 #include "crypto/crypto.h"
 #include "ui/app/app_internal.h"
 #include "ui/model/settings/workspace.h"

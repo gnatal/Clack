@@ -52,7 +52,6 @@ Getting around: sidebar sections, bookmarks bar, quick switcher, links and pop-o
 - `int32_t penalty = (int32_t)((candidate.len - query.len) > 40u ? 40u : (candidate.len - query....` — Gentle preference for shorter candidate names on tie.
 - `if (query.len > 0 && query.ptr[0] == '>') {` — Strip leading '>' and whitespace when matching against command label.
 - `StrSlice name = str_from_cstr(c->label + 1);` — Match against label without leading '>' so ">theme" and "theme" both score cleanly.
-- `void nav_history_clear(NavHistory *h) {` — Navigation History
 - `h->count = h->cursor + 1u;` — Drop forward entries beyond current cursor.
 
 ## `quick_switcher.h`
@@ -60,7 +59,6 @@ Getting around: sidebar sections, bookmarks bar, quick switcher, links and pop-o
 - `uint64_t target_id;` — channel_id, user_id, or message_id
 - `uint64_t aux_id;` — channel_id for threads/files
 - `QsCommandId command_id;` — QS_ITEM_COMMAND only
-- `bool is_command_mode;` — True when query starts with '>'.
 - `int32_t qs_fuzzy_score(StrSlice query, StrSlice candidate);` — Fuzzy subsequence scorer (case-insensitive). Returns >= 0 on match (higher is better), or -1 if `query` is not a subsequence of `candidate`. Empty `query` returns 0.
 - `void qs_results_insert(QsResults *results, const QsItem *item);` — Inserts `item` into `results` keeping the top QS_MAX_ITEMS sorted by descending score (stable on tie).
 - `void qs_add_builtin_commands(QsResults *results, StrSlice query, bool command_mode);` — Populates built-in '>' commands matching `query` (pass text after '>' in command mode, or full query in general mode).

@@ -80,7 +80,6 @@ typedef struct {
     uint8_t identity[CLACK_IDENTITY_BYTES];
     uint64_t general_id;
     char last_text[256];
-    uint64_t last_author;
 } Seen;
 
 static void pump(ClackClient *c, Seen *seen) {
@@ -101,7 +100,6 @@ static void pump(ClackClient *c, Seen *seen) {
         case CLACK_EVENT_MESSAGE:
             snprintf(seen->last_text, sizeof(seen->last_text), "%s", evt.text);
             CHECK(strlen(evt.text) == evt.text_len);
-            seen->last_author = evt.user_id;
             break;
         case CLACK_EVENT_DISCONNECTED:
             seen->was_refused = seen->was_refused || !seen->is_signed_in;

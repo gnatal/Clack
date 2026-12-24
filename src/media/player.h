@@ -42,7 +42,6 @@ ErrCode media_player_open(uint8_t **bytes, size_t len, uint32_t max_side, bool s
                           MediaPlayer **out_player);
 void media_player_close(MediaPlayer **player);
 
-void media_player_set_paused(MediaPlayer *player, bool is_paused);
 void media_player_toggle_pause(MediaPlayer *player);
 void media_player_seek(MediaPlayer *player, uint32_t position_ms);
 

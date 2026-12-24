@@ -270,7 +270,7 @@ readable to M. That is inherent to any group scheme.
   `*` for search-as-you-type. The result is bound as a parameter to
   `messages_fts MATCH ?`, so FTS syntax in user input is treated as literal text.
   Results are ordered newest first, at most 200 (`DB_SEARCH_MAX_RESULTS`).
-* **Threading.** Queries run on the store thread as a page request (`store_request_search`). The UI
+* **Threading.** Queries run on the store thread as a page request (`store_request_search_ex`). The UI
   re-queries only when the text actually changes.
 * **UI.** Press Cmd/Ctrl+F or use the header's *Search* button. Up and Down
   select a result; Enter or a click jumps to the message (the window is reloaded

@@ -229,9 +229,9 @@ typedef struct AppState {
   AppHuddle huddle;
 
   AppE2ee e2ee;
+  ReplaySet dm_replay;
   AppGroup group;
   AppSearch search;
-  uint64_t jump_to_message_id;
 
   FeedSelection selection;
   bool is_input_dragging;
@@ -246,7 +246,6 @@ typedef struct AppState {
 
   bool show_format_toolbar;
   uint64_t editing_message_id;
-  uint64_t editing_channel_id;
   AppAttachmentTray attachments;
   uint32_t next_stage_token;
   AppThread thread;
@@ -271,14 +270,9 @@ typedef struct AppState {
   QsResults quick_switcher;
   NavHistory nav_history;
   PopoutRegistry popouts;
-  int8_t files_kind_filter;
   uint32_t files_request_id;
   bool
       gif_picker_enabled;
-  bool gif_tab_active;
-  bool is_recording_clip;
-  bool is_recording_video_clip;
-  uint64_t clip_started_ms;
   ActivityRail rail;
   uint32_t requested_workspace;
   bool wants_add_workspace;

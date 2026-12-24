@@ -5,7 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "core/log.h"
 #include "storage/server_db_internal.h"
 
 static const SdbStmtSql SDB_DOCS_SQL[] = {

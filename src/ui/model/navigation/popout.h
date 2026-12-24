@@ -25,8 +25,6 @@ typedef struct {
     uint32_t open_count;
 } PopoutRegistry;
 
-void popout_registry_init(PopoutRegistry *reg);
-
 ErrCode popout_registry_open(PopoutRegistry *reg, uint64_t channel_id, uint64_t thread_parent_id,
                              StrSlice title, uint32_t *out_index, bool *out_already_open);
 

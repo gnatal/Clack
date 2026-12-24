@@ -14,7 +14,6 @@ Extracted code comments for `src/core/`, anchored by file and nearby symbol.
 - `typedef struct {` — Offset-based string/byte slice into a contiguous Arena block (Part 7). Survives growable arena reallocations and takes 8 bytes (half of StrSlice).
 - `void *arena_alloc(Arena *arena, size_t size, size_t align);` — align must be a power of two. Returns NULL when the arena is exhausted.
 - `void *arena_alloc_array(Arena *arena, size_t count, size_t elem_size, size_t align);` — Overflow-checked count * elem_size allocation.
-- `StrSlice arena_copy_str(Arena *arena, StrSlice text);` — Copies text into a fixed arena and NUL-terminates the copy (handy for C APIs). Returns an empty slice with ptr == NULL on exhaustion.
 - `ArenaSlice arena_push_str(Arena *arena, StrSlice text);` — Copies text (+ NUL terminator) into the arena, growing if growable. Returns ARENA_SLICE_INVALID on exhaustion or if text exceeds UINT32_MAX.
 - `StrSlice arena_slice_str(const Arena *arena, ArenaSlice slice);` — Resolves an ArenaSlice back into a bounds-checked StrSlice.
 - `void arena_reset(Arena *arena);` — Invalidates every allocation; the backing block is kept for reuse.
@@ -96,7 +95,7 @@ Extracted code comments for `src/core/`, anchored by file and nearby symbol.
 - `uint32_t crc32_compute(const uint8_t *data, size_t len);` — Computes the CRC-32 of a single contiguous buffer.
 
 ## `emoji_data.c`
-- `#define S EMOJI_CAT_SMILEYS` — Sequences that contain invisible code points (U+FE0F variation selector, U+200D zero-width joiner, U+20E3 keycap, tag characters, regional indicators) are spelled with \u escapes so a reader can see them. tests/unit/test_emoji_data.c checks that every entry is exactly one grapheme cluster drawn as emoji, and that every name is valid and unique.
+- `#define S EMOJI_CAT_SMILEYS` — Sequences that contain invisible code points (U+FE0F variation selector, U+200D zero-width joiner, U+20E3 keycap, tag characters, regional indicators) are spelled with \u escapes so a reader can see them. tests/unit/test_unicode.c checks that every entry is exactly one grapheme cluster drawn as emoji, and that every name is valid and unique.
 - `{"grinning", "😀", S}, {"smiley", "😃", S}, {"smile", "😄", S}, {"grin", "😁", S},` — --- Smileys & emotion ---
 - `{"wave", "👋", P}, {"raised_back_of_hand", "🤚", P}, {"raised_hand", "✋", P},` — --- People & body ---
 - `{"dog", "🐶", N}, {"cat", "🐱", N}, {"mouse", "🐭", N}, {"hamster", "🐹", N},` — --- Animals & nature ---
@@ -339,7 +338,6 @@ Extracted code comments for `src/core/`, anchored by file and nearby symbol.
 - `ErrCode ringbuf_init(RingBuf *rb, size_t min_capacity);` — Allocates a power-of-two ring buffer of at least `min_capacity` bytes.
 - `ErrCode ringbuf_write(RingBuf *rb, const uint8_t *data, size_t len);` — Copies `len` bytes into the ring buffer. Fails with ERR_BUFFER_TOO_SMALL if not enough free space exists (never partially writes).
 - `bool ringbuf_peek_at(const RingBuf *rb, size_t skip, uint8_t *out, size_t len);` — Copies `len` bytes from offset `skip` ahead of head without consuming them.
-- `bool ringbuf_read(RingBuf *rb, uint8_t *out, size_t len);` — Copies `len` bytes out and advances head. Fails if fewer than `len` readable.
 - `void ringbuf_consume(RingBuf *rb, size_t len);` — Advances head by `len` bytes (must be <= ringbuf_readable(rb)).
 - `void ringbuf_read_spans(const RingBuf *rb, const uint8_t **p1, size_t *l1, const uint8_t **p2,` — Returns both readable spans (second span is len 0 when data does not wrap) for single-syscall scatter-gather sendmsg() flushes.
 - `void ringbuf_write_span(RingBuf *rb, uint8_t **out_ptr, size_t *out_len);` — Contiguous writable span starting at tail (up to wrap boundary). Useful for recv() directly into the ring buffer without an intermediate copy.
@@ -373,7 +371,6 @@ Extracted code comments for `src/core/`, anchored by file and nearby symbol.
 - `typedef struct {` — Non-owning, length-tracked views. They are NOT guaranteed to be NUL-terminated; always use .len.
 - `StrSlice str_from_cstr(const char *cstr);` — Builds a slice from a NUL-terminated string (NULL yields an empty slice).
 - `bool utf8_is_valid(const char *ptr, size_t len);` — Strict UTF-8 validation: rejects overlong encodings, UTF-16 surrogates, code points above U+10FFFF and truncated sequences.
-- `size_t utf8_prev_boundary(const char *ptr, size_t len, size_t pos);` — Cursor helpers for text known to be valid UTF-8. Positions are byte offsets that always land on code point boundaries.
 - `size_t utf8_floor_boundary(const char *ptr, size_t len, size_t max_len);` — Largest code point boundary <= max_len (for safe truncation).
 - `size_t str_copy_truncated(char *dst, size_t cap, StrSlice src);` — Copies what fits and always NUL-terminates; cuts on a code point boundary, unlike `snprintf("%s")`, so a long topic never reaches the renderer as broken UTF-8. Returns the bytes copied.
 - `bool str_has_control_chars(StrSlice s, bool allow_newline_tab);` — True if the text holds ASCII control characters (C0 or DEL). '\n' and '\t' are permitted when allow_newline_tab is set.

@@ -177,14 +177,6 @@ void proto_ids_write(const uint64_t *ids, size_t count, uint8_t *out) {
     }
 }
 
-size_t proto_message_packet_bytes(size_t text_len, const Attachment *attachment_or_null) {
-    size_t bytes = 1u + 8u * 4u + 2u + text_len + 1u;
-    if (attachment_or_null != NULL) {
-        bytes += PROTO_ATTACHMENT_MAX_BYTES - ATTACH_MAX_NAME_BYTES + attachment_or_null->name_len;
-    }
-    return bytes;
-}
-
 ErrCode proto_error_to_err(ProtoError code) {
     switch (code) {
     case PROTO_ERR_NAME_TAKEN:     return ERR_NAME_TAKEN;

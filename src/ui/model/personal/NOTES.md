@@ -42,18 +42,14 @@ Per-user message state and rules.
 
 ## `pins.c`
 - `table->entries[index] = table->entries[table->count - 1u];` — Order is rebuilt when listing.
-- `uint32_t at = n;` — Insertion sort: at most PINS_MAX_PER_CHANNEL entries.
 
 ## `pins.h`
 - `#define PINS_MAX_PER_CHANNEL 100u` — Pinned messages known to this client (Part 14A). Pure and SDL-free. Mirrors the hub: rebuilt from PIN_UPDATE packets on every bootstrap and kept current by live ones. Fixed-size: the hub caps pins per channel at PINS_MAX_PER_CHANNEL, and the table as a whole at PINS_MAX_TOTAL (extra pins beyond that are not shown until others are removed).
 - `bool pins_apply(PinTable *table, const PinEntry *pin, bool is_pinned);` — Adds/updates (is_pinned) or removes a pin. True when the table changed.
-- `uint32_t pins_list(const PinTable *table, uint64_t channel_id, PinEntry *out, uint32_t cap);` — The channel's pins, most recently pinned first. Returns how many were written.
-- `void pins_clear_channel(PinTable *table, uint64_t channel_id);` — Forget a channel we left.
 
 ## `receipts.h`
 - `#define RECEIPTS_MAX_ENTRIES 1024u` — Opt-in read receipts (Part 14A). Pure and SDL-free. Holds the read cursors other members chose to share (the hub only relays shared ones). Nothing is shown, and our own cursor is never shared, unless the "Send & show read receipts" preference is on.
 - `bool receipts_apply(ReceiptTable *table, const ReceiptEntry *entry);` — Stores (or replaces) a member's cursor. True when the table changed.
-- `void receipts_remove(ReceiptTable *table, uint64_t channel_id, uint64_t user_id);` — Forget one member's cursor (they left the channel).
 - `uint32_t receipts_seen_by(const ReceiptTable *table, uint64_t channel_id, uint64_t message_id,` — Users other than `self_user_id` whose cursor has reached `message_id` in the channel, in table order. Returns how many were written.
 
 ## `reminders.c`
@@ -104,4 +100,3 @@ Per-user message state and rules.
 - `size_t unread_divider_index(const MessageWindow *window, uint64_t watermark, uint64_t self_us...` — Window row the red "New messages" divider sits above: the first confirmed message newer than `watermark` (the last read id when the channel was opened) written by someone else. UNREAD_NO_DIVIDER when there is none, or when the first unread message lies above the loaded slice (has_older and the watermark is older than the first loaded row).
 - `uint64_t unread_cursor_for_mark_unread(uint64_t message_id);` — The read cursor that makes `message_id` the first unread message. Message ids are hub-global and strictly increasing, so "everything before it" is id - 1. 0 for id 0.
 - `size_t unread_next_channel(const uint32_t *unread_counts, size_t count, size_t current, bool...` — Next channel (cyclic, skipping `current`) whose unread count is non-zero, walking forward or backward. `current` may be SIZE_MAX (no channel open). Returns SIZE_MAX when no other channel has unread messages.
-- `bool unread_divider_is_above(size_t divider_index, size_t first_visible);` — True when the divider row is above the visible rows [first_visible, ...): the user has scrolled past it, so the "Jump to first unread" pill shows.

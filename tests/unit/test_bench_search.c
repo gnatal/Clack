@@ -121,7 +121,6 @@ static void test_search_100k(void) {
         bench_query(db, "nothinglikethis", 0);
         db_close(&db);
     }
-    page_cipher_wipe(&key);
     db_delete_files(path);
     test_tmp_remove_dir(dir);
 }

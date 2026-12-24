@@ -121,6 +121,31 @@ ErrCode db_delete_sender_keys(DbContext *db, uint64_t channel_id, uint64_t sende
     return db_step_write(db, stmt, db_bind_pair(stmt, channel_id, sender_id), NULL);
 }
 
+ErrCode db_save_dm_replay(DbContext *db, uint64_t replay_key, uint64_t message_id) {
+    if (db == NULL || message_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_SAVE_DM_REPLAY);
+    return db_step_write(db, stmt, db_bind_pair(stmt, replay_key, message_id), NULL);
+}
+
+ErrCode db_load_dm_replay(DbContext *db, DbDmReplayVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_LOAD_DM_REPLAY);
+    ErrCode err = ERR_OK;
+    int rc = SQLITE_ROW;
+    while (err == ERR_OK && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        err = visit(db_column_id(stmt, 0), db_column_id(stmt, 1), userdata);
+    }
+    sqlite3_reset(stmt);
+    if (err != ERR_OK) {
+        return err;
+    }
+    return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;
+}
+
 static bool db_search_is_space(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
