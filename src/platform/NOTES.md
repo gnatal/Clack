@@ -20,7 +20,7 @@ Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 - `while (g_elements.count < count) {` — Elements are reused by index so VoiceOver keeps its place.
 
 ## `plat_a11y_none.c`
-- **File overview:** Part 22: platforms without a screen-reader bridge yet (Windows UI Automation and Linux AT-SPI2 are tracked in roadmap.md). Keyboard focus navigation still works there; only the OS-level tree is missing.
+- **File overview:** Part 22: platforms without a screen-reader bridge. Keyboard focus navigation still works there; only the OS-level tree is missing.
 
 ## `plat_dl.c`
 - `DWORD flags = LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;` — LOAD_LIBRARY_SEARCH_DEFAULT_DIRS keeps the current directory out of the search order (DLL planting); the application folder is included.

@@ -120,9 +120,9 @@ Slack's live memory by process (`top` `MEM` / `phys_footprint`):
   (`128 KiB`) instead of pre-reserving `16.46 MiB` upfront.
 * **macOS unified-memory note:** Both Slack's GPU Helper (`286 MB`) and Clack's
   initial Metal draw spike (`~220 MB` before draining to `87 MB` idle) reflect
-  Apple Silicon's unified-memory GPU + 2× Retina `IOSurface` floor. See Part 13
-  in `roadmap.md` for remaining CPU heap optimizations (`TTF_CopyFont`,
-  dynamic `Directory`, lazy `dlopen` FFmpeg).
+  Apple Silicon's unified-memory GPU + 2× Retina `IOSurface` floor. The CPU heap
+  work still open then (`TTF_CopyFont`, dynamic `Directory`, lazy `dlopen`
+  FFmpeg) was done in Part 22.
 
 ---
 
