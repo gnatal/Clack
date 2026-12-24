@@ -13,6 +13,7 @@
 #include "features/media/media_api.h"
 #include "features/account/account_api.h"
 #include "features/calls/calls_api.h"
+#include "features/apps/apps_api.h"
 #include "ops/ops_api.h"
 #include "enterprise/fed_api.h"
 #include "enterprise/admin_api.h"
@@ -117,7 +118,8 @@ static void hub_init_defaults(Hub *hub, const HubConfig *config) {
     }
     hub->listen_fd = -1;
     hub->listen_fd_v6 = -1;
-    hub->ops.admin_fd = -1;
+    hub->ops.admin.fd = -1;
+    hub->apps.hooks.fd = -1;
     hub->call.udp_fd = -1;
     hub->call.udp_fd_v6 = -1;
     hub->wake_read_fd = -1;
@@ -175,6 +177,9 @@ static ErrCode hub_open_io(Hub *hub) {
     }
     if (err == ERR_OK) {
         err = hub_admin_open(hub);
+    }
+    if (err == ERR_OK) {
+        err = hub_hooks_open(hub);
     }
     if (err == ERR_OK) {
         err = hub_call_open_udp(hub);
@@ -248,7 +253,8 @@ void hub_destroy(Hub **hub_ptr) {
     hub_close_fd(&hub->listen_fd);
     hub_close_fd(&hub->listen_fd_v6);
     hub_fed_shutdown(hub);
-    hub_admin_close(hub);
+    hub_http_close(&hub->ops.admin);
+    hub_http_close(&hub->apps.hooks);
     tls_context_destroy(&hub->tls_ctx);
     hub_close_fd(&hub->call.udp_fd);
     hub_close_fd(&hub->call.udp_fd_v6);
@@ -268,6 +274,7 @@ void hub_destroy(Hub **hub_ptr) {
     sdb_close(&hub->db);
     blob_store_close(&hub->blobs);
     hub_account_free(hub);
+    hub_apps_free(hub);
     hub_admin_free(hub);
     hub_sso_free(hub);
     free(hub->users);

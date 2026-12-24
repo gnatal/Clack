@@ -25,9 +25,8 @@ ErrCode hub_sso_start(Hub *hub, HubConn *conn, const Packet *packet);
 ErrCode hub_provision_external_account(Hub *hub, StrSlice name, StrSlice subject, AuditAction action,
                                        int32_t *out_index);
 
-bool hub_scim_is_request(const HubAdminConn *c);
-bool hub_scim_request_complete(const HubAdminConn *c);
-void hub_scim_route(Hub *hub, HubAdminConn *c);
+bool hub_scim_is_request(const HubHttpConn *c);
+void hub_scim_route(Hub *hub, HubHttpConn *c);
 bool hub_sso_is_enabled(const Hub *hub);
 
 #endif

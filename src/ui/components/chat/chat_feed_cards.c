@@ -5,6 +5,7 @@
 
 #include "ui/components/widgets/icon.h"
 #include "ui/model/text/syntax_hl.h"
+#include "ui/render/rich_view.h"
 #include "ui/render/view.h"
 
 static void chat_feed_snippet_line(SyntaxLang lang, StrSlice line, const UiTheme *theme) {
@@ -250,4 +251,132 @@ void chat_feed_thread_bar(uint32_t index, uint32_t reply_count, Arena *frame) {
             .wrapMode = CLAY_TEXT_WRAP_NONE,
         }));
     }
+}
+
+float chat_feed_card_width(float width) {
+    return fminf(520.0f, fmaxf(width - 4.0f * FEED_PAD, 220.0f));
+}
+
+static Clay_Color chat_feed_status_color(CardStatus status) {
+    switch (status) {
+    case CARD_STATUS_NEUTRAL: return THEME_TEXT_DIM;
+    case CARD_STATUS_INFO:    return THEME_LINK;
+    case CARD_STATUS_SUCCESS: return THEME_STATUS_OK;
+    case CARD_STATUS_WARNING: return THEME_STATUS_WAIT;
+    case CARD_STATUS_DANGER:  return THEME_STATUS_ERROR;
+    }
+    return THEME_TEXT_DIM;
+}
+
+static Clay_ElementId chat_feed_apps_id(AppsAction action, uint32_t slot, uint32_t option, uint32_t row) {
+    return CLAY_IDI(APPS_ACTION_ID, apps_action_index(action, slot, option, row));
+}
+
+static void chat_feed_card_title(const AppState *state, const Card *card, uint32_t row, float text_w, Arena *frame) {
+    if (card->title[0] == '\0') {
+        return;
+    }
+    bool is_link = card->url[0] != '\0';
+    Clay_ElementId id = chat_feed_apps_id(APPS_ACT_CARD_TITLE, 0, 0, row);
+    Clay_Color link = Clay_PointerOver(id) ? THEME_LINK_HOVER : THEME_LINK;
+    CLAY({.id = is_link ? id : (Clay_ElementId){0}}) {
+        rich_view_wrapped(state, str_from_cstr(card->title), FONT_ID_BOLD, is_link ? link : THEME_TEXT, text_w, frame);
+    }
+}
+
+static void chat_feed_card_fields(const AppState *state, const Card *card, float text_w, Arena *frame) {
+    for (uint32_t i = 0; i < card->field_count; i++) {
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = 8}}) {
+            CLAY({.layout = {.sizing = {.width = CLAY_SIZING_FIXED(FEED_CARD_FIELD_W)}}, .clip = {.horizontal = true}}) {
+                rich_view_inline(state, str_from_cstr(card->fields[i].name), FONT_ID_SMALL, THEME_TEXT_DIM, frame);
+            }
+            CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
+                rich_view_wrapped(state, str_from_cstr(card->fields[i].value), FONT_ID_SMALL, THEME_TEXT,
+                                  text_w - FEED_CARD_FIELD_W - 8.0f, frame);
+            }
+        }
+    }
+}
+
+static void chat_feed_card_control(const AppState *state, const CardAction *action, uint32_t slot, uint32_t row,
+                                   bool is_open, Arena *frame) {
+    AppsAction kind = (action->kind == CARD_ACTION_SELECT) ? APPS_ACT_CARD_SELECT : APPS_ACT_CARD_PRESS;
+    Clay_ElementId id = chat_feed_apps_id(kind, slot, 0, row);
+    bool is_hover = Clay_PointerOver(id);
+    CLAY({
+        .id = id,
+        .layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(FEED_BUTTON_H)}, .padding = {8, 8, 0, 0},
+                   .childGap = 6, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+        .backgroundColor = (is_hover || is_open) ? THEME_ROW_HOVER : (Clay_Color){0},
+        .cornerRadius = CLAY_CORNER_RADIUS(5),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        Clay_Color fg = (action->kind == CARD_ACTION_LINK) ? THEME_LINK : THEME_TEXT;
+        rich_view_inline(state, str_from_cstr(action->label), FONT_ID_SMALL_BOLD, fg, frame);
+        if (action->kind == CARD_ACTION_SELECT) {
+            icon_view(UI_ICON_CHEVRON_DOWN, 10.0f, THEME_TEXT_DIM, frame);
+        }
+    }
+}
+
+static void chat_feed_card_options(const AppState *state, const CardAction *action, uint32_t slot, uint32_t row,
+                                   Arena *frame) {
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                     .padding = CLAY_PADDING_ALL(4), .childGap = 1},
+          .backgroundColor = THEME_MODAL,
+          .cornerRadius = CLAY_CORNER_RADIUS(6)}) {
+        for (uint32_t i = 0; i < action->option_count; i++) {
+            Clay_ElementId id = chat_feed_apps_id(APPS_ACT_CARD_PICK, slot, i, row);
+            bool is_hover = Clay_PointerOver(id);
+            CLAY({.id = id,
+                  .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .padding = {8, 8, 4, 4}},
+                  .backgroundColor = is_hover ? THEME_ROW_HOVER : (Clay_Color){0},
+                  .cornerRadius = CLAY_CORNER_RADIUS(4)}) {
+                rich_view_inline(state, str_from_cstr(action->options[i].label), FONT_ID_SMALL, THEME_TEXT, frame);
+            }
+        }
+    }
+}
+
+static void chat_feed_card_actions(const AppState *state, const Card *card, uint64_t message_id, uint32_t row,
+                                   float card_w, Arena *frame) {
+    bool is_open = state->apps != NULL && state->apps->open_select_message_id == message_id && message_id != 0;
+    uint32_t open_slot = is_open ? state->apps->open_select_slot : CARD_MAX_ACTIONS;
+    uint32_t per_row = (card_w >= 420.0f) ? 3u : 2u;
+    for (uint32_t first = 0; first < card->action_count; first += per_row) {
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = 6}, .clip = {.horizontal = true}}) {
+            for (uint32_t i = first; i < card->action_count && i < first + per_row; i++) {
+                chat_feed_card_control(state, &card->actions[i], i, row, i == open_slot, frame);
+            }
+        }
+    }
+    if (open_slot < card->action_count && card->actions[open_slot].kind == CARD_ACTION_SELECT) {
+        chat_feed_card_options(state, &card->actions[open_slot], open_slot, row, frame);
+    }
+}
+
+bool chat_feed_app_card(const AppState *state, const ChatMessage *msg, uint32_t index, float width, Arena *frame) {
+    Card *card = arena_alloc(frame, sizeof(*card), _Alignof(Card));
+    if (card == NULL || !app_apps_card_for_row(state, index, card)) {
+        return false;
+    }
+    float card_w = chat_feed_card_width(width);
+    float text_w = card_w - FEED_CARD_PAD_X;
+    Clay_Color accent = chat_feed_status_color(card->status);
+    CLAY({
+        .layout = {.sizing = {CLAY_SIZING_FIXED(card_w), CLAY_SIZING_FIT(0)}, .padding = {12, 10, 8, 8},
+                   .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 6},
+        .backgroundColor = THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = accent, .width = {.left = 4}},
+    }) {
+        chat_feed_card_title(state, card, index, text_w, frame);
+        if (card->text[0] != '\0') {
+            rich_view_body(state, CLAY_IDI(FEED_CARD_TEXT_ID, index), str_from_cstr(card->text), text_w, THEME_TEXT, 0,
+                           0, frame);
+        }
+        chat_feed_card_fields(state, card, text_w, frame);
+        chat_feed_card_actions(state, card, msg->id, index, card_w, frame);
+    }
+    return true;
 }

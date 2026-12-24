@@ -418,7 +418,6 @@ void app_sec_identity_reset(AppState *state) {
     state->sec.needs_link = false;
     state->sec.is_identity_deferred = false;
     app_e2ee_publish_identity(state);
-    app_notice(state, TR("This device now uses its own encryption keys. Older encrypted messages stay unreadable here."));
     if (state->modal == MODAL_DEVICE_LINK) {
         state->modal = MODAL_NONE;
     }
@@ -442,7 +441,6 @@ static void app_sec_link_on_request(AppState *state, const NetEvent *evt) {
     if (state->modal == MODAL_NONE) {
         state->modal = MODAL_DEVICE_LINK;
     }
-    app_notice(state, TR("A new device wants to sign in as you. Approve it only if it is yours."));
 }
 
 static void app_sec_link_on_payload(AppState *state, const NetEvent *evt) {
@@ -459,7 +457,6 @@ static void app_sec_link_on_payload(AppState *state, const NetEvent *evt) {
     if (state->modal == MODAL_DEVICE_LINK) {
         state->modal = MODAL_NONE;
     }
-    app_notice(state, TR("This device is linked: it reads your encrypted messages now."));
 }
 
 static void app_sec_link_step(AppState *state, const NetEvent *evt) {

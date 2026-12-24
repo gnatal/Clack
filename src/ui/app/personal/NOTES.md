@@ -57,7 +57,7 @@ The user's own tools: notifications, reminders, later, scheduled messages and th
 - `void app_settings_notify_submit(AppState *state);` — Notifications tab "Save": keywords and quiet hours (app_notify.c).
 - `void app_status_open(AppState *state);` — MODAL_STATUS (app_profile.c): emoji status, text and when it clears.
 - `void app_user_card_open(AppState *state, uint64_t user_id);` — Opens someone's profile in the right side panel (app_profile.c). Closes an open dialog first, since the panel is not one.
-- `void app_profile_action(AppState *state, AccountAction action, uint32_t param);` — Profile panel buttons, menu items and rows. Copies go through SDL's clipboard and report by app_notice; the member ID copied is the local directory id.
+- `void app_profile_action(AppState *state, AccountAction action, uint32_t param);` — Profile panel buttons, menu items and rows. Copies go through SDL's clipboard; the member ID copied is the local directory id.
 - `void app_prefs_toggle_notify(AppState *state, AppNotifyToggle which);` — Notification preferences (app_prefs.c), saved at once.
 - `bool app_prefs_set_quiet_hours(AppState *state, StrSlice start, StrSlice end);` — "HH:MM" each; false (nothing changed) when either does not parse.
 - `bool app_prefs_set_keywords(AppState *state, StrSlice csv);` — Comma-separated; false when a keyword is too long or there are too many.
@@ -144,4 +144,5 @@ The user's own tools: notifications, reminders, later, scheduled messages and th
 
 ## `app_scheduled.c`
 - **File overview:** Part 14B: scheduled messages.
+- `static bool app_prod_b_schedule_fail(AppState *state, const char *text) {` — Shown in the custom time dialog. The preset menu has no error line, so it fails without text.
 - `void app_prod_toggle_send_later_menu(AppState *state) {` — Scheduled Messages ("Send Later")

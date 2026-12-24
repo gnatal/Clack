@@ -23,7 +23,7 @@ server/
   storage/      ServerDb core and statement registry (server_db.c), migrations
                 (db_migrate.c), blob rows, segment log, blob store, backup, retention
   features/     one folder per domain: auth/ account/ channels/ messaging/ calls/
-                media/ docs/ productivity/
+                media/ docs/ productivity/ apps/
   enterprise/   roles, admin operations, moderation, SCIM, SSO, federation, audit log
   ops/          loopback admin listener, metrics, live reload, --status
   export/       offline Slack-compatible export (clack_export)

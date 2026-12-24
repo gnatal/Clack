@@ -50,6 +50,8 @@ const char *err_str(ErrCode code) {
     case ERR_ACCOUNT_DISABLED:    return "this account was deactivated by an admin";
     case ERR_POSTING_RESTRICTED:  return "only channel managers can post here";
     case ERR_INFO_BARRIER:        return "an information barrier prevents this";
+    case ERR_APP_OFFLINE:         return "that app is not running right now";
+    case ERR_NO_SUCH_COMMAND:     return "no app in this channel has that command";
     }
     return "unknown error";
 }

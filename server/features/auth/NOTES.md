@@ -81,6 +81,7 @@ Sign-in, password and TOTP security, invites and guest visibility.
 - `ErrCode sdb_take_recovery_code(ServerDb *db, uint64_t user_id, const uint8_t hash[SDB_SECRET_...` — Spends a recovery code: *out_matched true when it existed (now deleted).
 
 ## `hub_auth.c`
+- `ErrCode hub_issue_bot_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_BYTES]) {` — A bot has no usable password: this session token is its only way in, and it is deleted on rotate and revoke.
 - **File overview:** Accounts (Part 5): the hub's keys, AUTH in its three forms, sessions and sign-out. See documentation/auth_and_profiles.md.
 - **File overview:** TOKEN checked right here: the mac (auth_token_verify), then the session row (revocation, expiry, secret). LOGIN the stored Argon2id hash and the password go to the worker; the connection is parked (is_auth_pending) until it answers. REGISTER the worker hashes the password, then the account is created (or, with a valid pre-v5 token, its first password is set). RESET the operator's one-time code is checked (and spent) here, the worker hashes the new password, then every older session of the account is revoked (v6). SSO (v19) an OpenID Connect ID token, verified in hub_sso.c.
 - `#include <stdlib.h>` — Part 21: an account an admin deactivated is refused on every path (ERR_ACCOUNT_DISABLED), and a hub in SSO-only mode refuses passwords.

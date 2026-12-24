@@ -12,7 +12,6 @@
 
 #define CALL_MAX_DEVICES       16u
 #define CALL_DEVICE_NAME_BYTES 96u
-#define CALL_NOTICE_BYTES      160u
 #define CALL_I420_MAX_BYTES    ((size_t)CALL_VIDEO_MAX_W * (size_t)CALL_VIDEO_MAX_H * 3u / 2u)
 
 typedef enum {
@@ -114,7 +113,6 @@ void call_engine_on_camera_device_removed(CallEngine *engine, uint32_t cam_id);
 void call_engine_on_camera_permission(CallEngine *engine, bool approved);
 
 CallSnapshot call_engine_snapshot(const CallEngine *engine);
-bool call_engine_pop_notice(CallEngine *engine, char out[CALL_NOTICE_BYTES]);
 
 bool call_engine_copy_video_frame(CallEngine *engine, bool is_local, uint32_t last_gen,
                                   uint8_t *out_i420, size_t out_cap, uint32_t *out_w,

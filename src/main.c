@@ -243,7 +243,7 @@ static void main_handle_press(MainCtx *m, const SDL_MouseButtonEvent *button) {
         if (button->clicks == 1 &&
             ui_feed_rich_click(m->app, px, py, &m->frame, &link_url, &copy_code)) {
             if (copy_code.len > 0) {
-                app_copy_code_block(m->app, copy_code);
+                app_copy_code_block(copy_code);
                 return;
             }
             if (link_url.len > 0) {

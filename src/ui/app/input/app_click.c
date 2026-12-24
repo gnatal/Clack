@@ -64,7 +64,7 @@ static bool app_click_route(AppState *state, const UiHit *hit) {
     case UI_HIT_MSG_MARK_UNREAD: case UI_HIT_MSG_COPY_LINK: case UI_HIT_MSG_SAVE_LATER:
     case UI_HIT_MSG_REMIND: case UI_HIT_MSG_FORWARD: case UI_HIT_MSG_QUOTE: case UI_HIT_MSG_TRANSLATE:
     case UI_HIT_MSG_MORE: case UI_HIT_MSG_REPORT: case UI_HIT_REACTION: case UI_HIT_ADD_REACTION:
-    case UI_HIT_TRANSLATE_DISMISS:
+    case UI_HIT_TRANSLATE_DISMISS: case UI_HIT_APPS_ACTION:
         return app_click_message(state, hit);
     case UI_HIT_MEDIA_PLAY: case UI_HIT_MEDIA_EXPAND: case UI_HIT_MEDIA_SCRUB: case UI_HIT_MEDIA_SAVE:
     case UI_HIT_SNIPPET_TOGGLE: case UI_HIT_SNIPPET_COPY: case UI_HIT_SNIPPET_SAVE:

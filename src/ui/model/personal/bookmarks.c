@@ -165,7 +165,7 @@ ErrCode personal_sync_encode(const BookmarkTable *bm, const ReminderTable *rem,
         const ReminderItem *r = &rem->items[i];
         size_t tlen = strnlen(r->text, REMINDER_MAX_TEXT_BYTES);
         if (r->id == 0 || r->fire_at_ms <= 0 || r->created_at_ms < 0 ||
-            (uint8_t)r->status > (uint8_t)REMINDER_COMPLETED || tlen == 0 || tlen > REMINDER_MAX_TEXT_BYTES) {
+            !reminder_status_is_valid((uint8_t)r->status) || tlen == 0 || tlen > REMINDER_MAX_TEXT_BYTES) {
             return ERR_INVALID_ARG;
         }
         sync_put_u64(&w, r->id);
@@ -269,7 +269,7 @@ ErrCode personal_sync_decode(ByteSlice plain, BookmarkTable *out_bm, ReminderTab
             !sync_get_u64(plain, &pos, &r.message_id) ||
             !sync_get_i64_nonneg(plain, &pos, &r.fire_at_ms) || r.fire_at_ms <= 0 ||
             !sync_get_i64_nonneg(plain, &pos, &r.created_at_ms) ||
-            !sync_get_u8(plain, &pos, &status_raw) || status_raw > (uint8_t)REMINDER_COMPLETED ||
+            !sync_get_u8(plain, &pos, &status_raw) || !reminder_status_is_valid(status_raw) ||
             !sync_get_u8(plain, &pos, &tlen) || tlen == 0 || tlen > REMINDER_MAX_TEXT_BYTES ||
             !sync_take(plain, &pos, tlen, &tbytes)) {
             return ERR_MALFORMED_PACKET;

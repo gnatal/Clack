@@ -70,7 +70,6 @@ static void app_submit_invite(AppState *state, StrSlice name) {
         snprintf(state->modal_error, sizeof(state->modal_error), "Could not reach the network thread.");
         return;
     }
-    app_notice(state, "Invited %.*s to #%s.", (int)name.len, name.ptr, channel->name);
     app_modal_close(state);
 }
 

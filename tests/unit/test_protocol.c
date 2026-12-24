@@ -1425,6 +1425,84 @@ static void test_v19_report_and_answers_roundtrip(void) {
     CHECK(proto_packet_encode(&stats, buf, sizeof(buf), &len) != ERR_OK);
 }
 
+static void test_v20_bot_packets_roundtrip(void) {
+    static uint8_t buf[PROTO_MAX_PACKET_BYTES];
+    Packet out = {0};
+    size_t len = 0;
+    Packet reg = {.type = PACKET_COMMAND_REGISTER};
+    reg.data.command_register.name = str_from_cstr("deploy");
+    reg.data.command_register.usage = str_from_cstr("<env>");
+    CHECK(roundtrip(&reg, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(str_equals(out.data.command_register.usage, reg.data.command_register.usage));
+    static const char *const BAD_NAMES[] = {"", "Deploy", "a b", "-x", "a/b", "caf\303\251"};
+    for (size_t i = 0; i < sizeof(BAD_NAMES) / sizeof(BAD_NAMES[0]); i++) {
+        reg.data.command_register.name = str_from_cstr(BAD_NAMES[i]);
+        CHECK(proto_packet_encode(&reg, buf, sizeof(buf), &len) != ERR_OK);
+    }
+    static char args[PROTO_MAX_COMMAND_ARGS_BYTES + 1];
+    memset(args, 'a', sizeof(args));
+    Packet invoke = {.type = PACKET_COMMAND_INVOKE};
+    invoke.data.command_invoke.channel_id = 3;
+    invoke.data.command_invoke.name = str_from_cstr("deploy");
+    invoke.data.command_invoke.args = str_make(args, sizeof(args) - 1u);
+    CHECK(roundtrip(&invoke, PROTO_DIR_TO_SERVER, &out, buf, sizeof(buf)));
+    CHECK(out.data.command_invoke.args.len == PROTO_MAX_COMMAND_ARGS_BYTES);
+    CHECK(proto_packet_encode(&invoke, buf, sizeof(buf), &len) == ERR_OK);
+    CHECK(proto_packet_decode(bytes_make(buf, len), PROTO_DIR_TO_CLIENT, &out) != ERR_OK);
+    for (size_t cut = 1; cut < len; cut++) {
+        CHECK(proto_packet_decode(bytes_make(buf, cut), PROTO_DIR_TO_SERVER, &out) != ERR_OK);
+    }
+    invoke.data.command_invoke.args = str_make(args, sizeof(args));
+    CHECK(proto_packet_encode(&invoke, buf, sizeof(buf), &len) != ERR_OK);
+}
+
+static void test_v20_bot_event_signs_every_field(void) {
+    static uint8_t buf[PROTO_MAX_PACKET_BYTES];
+    static uint8_t first[PROTO_MAX_PACKET_BYTES];
+    size_t first_len = 0;
+    size_t len = 0;
+    Packet out = {0};
+    Packet evt = {.type = PACKET_BOT_EVENT};
+    evt.data.bot_event.kind = PROTO_BOT_EVENT_ACTION;
+    evt.data.bot_event.interaction_id = 11;
+    evt.data.bot_event.user_id = 2;
+    evt.data.bot_event.channel_id = 3;
+    evt.data.bot_event.message_id = 4;
+    evt.data.bot_event.issued_at_ms = 1700000000000;
+    evt.data.bot_event.name = str_from_cstr("yes");
+    evt.data.bot_event.user_name = str_from_cstr("alice");
+    evt.data.bot_event.value = str_from_cstr("y1");
+    memset(evt.data.bot_event.signature, 0xCD, sizeof(evt.data.bot_event.signature));
+    CHECK(roundtrip(&evt, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    CHECK(out.data.bot_event.signature[31] == 0xCD && str_equals(out.data.bot_event.value, str_from_cstr("y1")));
+    CHECK(proto_bot_event_signed_bytes(&evt, 9, first, sizeof(first), &first_len) == ERR_OK);
+    CHECK(proto_bot_event_signed_bytes(&evt, 10, buf, sizeof(buf), &len) == ERR_OK);
+    CHECK(len == first_len && memcmp(first, buf, len) != 0);
+    evt.data.bot_event.value = str_from_cstr("y2");
+    CHECK(proto_bot_event_signed_bytes(&evt, 9, buf, sizeof(buf), &len) == ERR_OK);
+    CHECK(len == first_len && memcmp(first, buf, len) != 0);
+    CHECK(proto_bot_event_signed_bytes(&evt, 9, buf, 8, &len) == ERR_BUFFER_TOO_SMALL);
+}
+
+static void test_v20_admin_app_packets(void) {
+    static uint8_t buf[PROTO_MAX_PACKET_BYTES];
+    size_t len = 0;
+    Packet out = {0};
+    Packet bot = {.type = PACKET_ADMIN_BOT};
+    bot.data.admin_bot.user_id = 5;
+    bot.data.admin_bot.scopes = PROTO_SCOPE_MASK;
+    bot.data.admin_bot.name = str_from_cstr("ci");
+    CHECK(roundtrip(&bot, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)) && out.data.admin_bot.scopes == PROTO_SCOPE_MASK);
+    bot.data.admin_bot.scopes = 0x20u;
+    CHECK(proto_packet_encode(&bot, buf, sizeof(buf), &len) != ERR_OK);
+    Packet log = {.type = PACKET_ADMIN_DELIVERY};
+    log.data.admin_delivery.kind = PROTO_DELIVERY_WEBHOOK;
+    log.data.admin_delivery.detail = str_from_cstr("GitHub CI: rate limited");
+    CHECK(roundtrip(&log, PROTO_DIR_TO_CLIENT, &out, buf, sizeof(buf)));
+    log.data.admin_delivery.kind = (ProtoDeliveryKind)9;
+    CHECK(proto_packet_encode(&log, buf, sizeof(buf), &len) != ERR_OK);
+}
+
 int main(void) {
     if (sodium_init() < 0) {
         return 1;
@@ -1466,5 +1544,8 @@ int main(void) {
     RUN_TEST(test_v13_part14b_packets);
     RUN_TEST(test_v19_admin_roundtrip_and_rejects);
     RUN_TEST(test_v19_report_and_answers_roundtrip);
+    RUN_TEST(test_v20_bot_packets_roundtrip);
+    RUN_TEST(test_v20_bot_event_signs_every_field);
+    RUN_TEST(test_v20_admin_app_packets);
     return test_finish("protocol");
 }

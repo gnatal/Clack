@@ -1,4 +1,4 @@
-#include "ui/components/dialogs/admin_console.h"
+#include "ui/components/dialogs/admin_internal.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -19,11 +19,11 @@ static void ac_text(StrSlice text, uint16_t font, Clay_Color color) {
     }));
 }
 
-static void ac_small(StrSlice text, Clay_Color color) {
+void ac_small(StrSlice text, Clay_Color color) {
     ac_text(text, FONT_ID_SMALL, color);
 }
 
-static void ac_heading(const char *text) {
+void ac_heading(const char *text) {
     ac_text(str_from_cstr(text), FONT_ID_SMALL_BOLD, THEME_TEXT);
 }
 
@@ -52,21 +52,19 @@ static void ac_control(AdminAction action, uint32_t param, StrSlice label, bool 
     }
 }
 
-static void ac_link(AdminAction action, uint32_t param, const char *label, bool is_selected) {
+void ac_link(AdminAction action, uint32_t param, const char *label, bool is_selected) {
     ac_control(action, param, str_from_cstr(label), false, is_selected);
 }
 
-static void ac_button(AdminAction action, uint32_t param, const char *label) {
+void ac_button(AdminAction action, uint32_t param, const char *label) {
     ac_control(action, param, str_from_cstr(label), true, false);
 }
 
-static void ac_field(const AppState *state, uint32_t slot, const char *placeholder, Arena *frame) {
+void ac_field(const AppState *state, uint32_t slot, const char *placeholder, Arena *frame) {
     InputFieldIndex index = (InputFieldIndex)(INPUT_FIELD_MODAL + slot);
     input_bar_field(state, &state->modal_inputs[slot], str_from_cstr(placeholder), slot == state->modal_focus,
                     index, false, frame);
 }
-
-#define AC_ROW CLAY({.layout = {.childGap = 6, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}})
 
 static StrSlice ac_bytes(Arena *frame, uint64_t bytes) {
     if (bytes >= 1024ull * 1024ull * 1024ull) {
@@ -81,7 +79,7 @@ static StrSlice ac_bytes(Arena *frame, uint64_t bytes) {
     return ui_frame_format(frame, "%llu B", (unsigned long long)bytes);
 }
 
-static StrSlice ac_time(Arena *frame, int64_t ms) {
+StrSlice ac_time(Arena *frame, int64_t ms) {
     time_t secs = (time_t)(ms / 1000);
     struct tm local = {0};
 #if defined(_WIN32)
@@ -116,7 +114,7 @@ static bool ac_contains(const char *haystack, StrSlice needle) {
     return false;
 }
 
-static void ac_row_begin_end(AdminAction action, uint32_t param, bool is_selected, StrSlice title, StrSlice detail) {
+void ac_row(AdminAction action, uint32_t param, bool is_selected, StrSlice title, StrSlice detail) {
     Clay_ElementId id = CLAY_IDI(ADMIN_ACTION_ID, admin_action_index(action, param));
     bool is_hover = Clay_PointerOver(id);
     Clay_Color bg = is_selected ? THEME_ROW_ACTIVE : (is_hover ? THEME_ROW_HOVER : (Clay_Color){0});
@@ -214,7 +212,7 @@ static void ac_users(const AppState *state, Arena *frame) {
     ac_field(state, 0, "Search by name (Enter)", frame);
     for (uint32_t i = 0; i < admin->user_count; i++) {
         const AdminUserRow *row = &admin->users[i];
-        ac_row_begin_end(ADM_ACT_USER_SELECT, i, row->user_id == admin->selected_user_id,
+        ac_row(ADM_ACT_USER_SELECT, i, row->user_id == admin->selected_user_id,
                          ui_frame_format(frame, "@%s", row->name), ac_user_detail(row, frame));
     }
     if (admin->has_more_users) {
@@ -278,7 +276,7 @@ static void ac_channels(const AppState *state, Arena *frame) {
         if (!ac_contains(entry->name, filter)) {
             continue;
         }
-        ac_row_begin_end(ADM_ACT_CHANNEL_SELECT, i, entry->id == admin->selected_channel_id,
+        ac_row(ADM_ACT_CHANNEL_SELECT, i, entry->id == admin->selected_channel_id,
                          ui_frame_format(frame, "#%s%s", entry->name, entry->is_archived ? "  (archived)" : ""),
                          ui_frame_format(frame, "%u member%s", entry->member_count,
                                          (entry->member_count == 1u) ? "" : "s"));
@@ -326,7 +324,7 @@ static void ac_emotes(const AppState *state, Arena *frame) {
     }
     for (size_t i = 0; i < state->emotes.count; i++) {
         const Emote *e = emote_table_at_const(&state->emotes, i);
-        ac_row_begin_end(ADM_ACT_EMOTE_SELECT, (uint32_t)i, e->id == admin->selected_emote_id,
+        ac_row(ADM_ACT_EMOTE_SELECT, (uint32_t)i, e->id == admin->selected_emote_id,
                          ui_frame_format(frame, ":%s:", e->name),
                          ui_frame_format(frame, "added by %s", ac_user_name(state, e->creator_id)));
     }
@@ -423,7 +421,7 @@ static void ac_report_row(const AppState *state, uint32_t index, Arena *frame) {
     StrSlice copy = r->has_copy ? str_from_cstr(r->copy) : str_from_cstr("(no readable copy for you)");
     StrSlice detail = ui_frame_format(frame, "%.*s  -  \"%.*s\"%s%s", (int)when.len, when.ptr, (int)copy.len,
                                       copy.ptr, (r->note[0] != '\0') ? "  -  note: " : "", r->note);
-    ac_row_begin_end(ADM_ACT_REPORT_SELECT, index, r->report_id == state->admin->selected_report_id, title, detail);
+    ac_row(ADM_ACT_REPORT_SELECT, index, r->report_id == state->admin->selected_report_id, title, detail);
 }
 
 static void ac_moderation(const AppState *state, Arena *frame) {
@@ -462,6 +460,7 @@ static const char *const AC_AUDIT_NAMES[] = {
     "report resolved",    "message removed",     "user warned",       "user kicked",
     "export",             "quota set",           "barrier set",       "authorization denied",
     "SSO sign-in",        "SSO provisioned",     "SCIM change",
+    "app or bot change",
 };
 
 static const char *ac_audit_name(uint16_t action) {
@@ -678,6 +677,7 @@ typedef struct {
 static const AcTab AC_TABS[ADMIN_TAB_COUNT] = {
     [ADMIN_TAB_USERS] = {UI_ICON_PEOPLE, "Users"},
     [ADMIN_TAB_CHANNELS] = {UI_ICON_SECTIONS, "Channels"},
+    [ADMIN_TAB_APPS] = {UI_ICON_CODE, "Apps & Integrations"},
     [ADMIN_TAB_INVITES] = {UI_ICON_PLANE, "Invites & sign-up"},
     [ADMIN_TAB_EMOTES] = {UI_ICON_SMILE, "Emotes"},
     [ADMIN_TAB_STORAGE] = {UI_ICON_DOC, "Storage & quotas"},
@@ -714,6 +714,7 @@ static void ac_page(const AppState *state, Arena *frame) {
     switch (state->admin->tab) {
     case ADMIN_TAB_USERS:      ac_users(state, frame); break;
     case ADMIN_TAB_CHANNELS:   ac_channels(state, frame); break;
+    case ADMIN_TAB_APPS:       ac_apps(state, frame); break;
     case ADMIN_TAB_INVITES:    ac_invites(state); break;
     case ADMIN_TAB_EMOTES:     ac_emotes(state, frame); break;
     case ADMIN_TAB_STORAGE:    ac_storage(state, frame); break;

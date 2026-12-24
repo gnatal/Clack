@@ -58,6 +58,7 @@ typedef struct {
     uint64_t author_id;
     ArenaSlice author_slice;
     ArenaSlice body_slice;
+    ArenaSlice card_slice;
     int64_t sent_at_ms;
     bool has_attachment;
     Attachment attachment;
@@ -116,6 +117,10 @@ static inline StrSlice mw_msg_author(const MessageWindow *window, const ChatMess
 
 static inline StrSlice mw_msg_body(const MessageWindow *window, const ChatMessage *msg) {
     return arena_slice_str(&window->arenas[window->active_arena], msg->body_slice);
+}
+
+static inline StrSlice mw_msg_card(const MessageWindow *window, const ChatMessage *msg) {
+    return arena_slice_str(&window->arenas[window->active_arena], msg->card_slice);
 }
 
 static inline const MsgReaction *mw_msg_reaction(const MessageWindow *window, const ChatMessage *msg,

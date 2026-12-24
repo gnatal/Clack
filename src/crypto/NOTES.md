@@ -46,6 +46,11 @@ Extracted code comments for `src/crypto/`, anchored by file and nearby symbol.
 - `void auth_policy_sign(const uint8_t secret[AUTH_IDENTITY_SECRET_BYTES], const uint8_t *signed...` — Part 21: the workspace compliance policy (net/protocol.h, proto_policy_signed_bytes), under its own signature domain.
 - `void auth_identity_fingerprint(const uint8_t identity[AUTH_IDENTITY_PUBLIC_BYTES],` — Short human-comparable form of an identity key (first 16 bytes of its BLAKE2b hash, in hex groups).
 
+## `bot_auth.c`
+- **File overview:** Bot token text form, the key that signs interactions, and webhook secrets. libsodium only.
+- `void bot_callback_key_from_hash(const uint8_t secret_hash[AUTH_SECRET_HASH_BYTES],` — The hub stores only the hash of a session secret, and the bot can compute that hash from its token. Both derive the same key without storing another secret. The domain string keeps it apart from every other use of the hash.
+- `bool bot_hook_secret_hash(StrSlice secret, uint8_t out_hash[AUTH_SECRET_HASH_BYTES]) {` — A webhook secret is 256 random bits, so one keyed hash is enough; a slow password hash would only help an attacker flood the hub.
+
 ## `crypto.c`
 - `return (sodium_init() < 0) ? ERR_CRYPTO : ERR_OK;` — sodium_init is idempotent and thread-safe; -1 means unusable RNG.
 - `CryptoSession *session = sodium_malloc(sizeof(*session));` — sodium_malloc adds guard pages and keeps key material out of swap.

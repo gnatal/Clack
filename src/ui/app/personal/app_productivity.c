@@ -263,7 +263,7 @@ void app_prod_mark_unread(AppState *state, uint32_t row) {
     state->prod.is_holding_unread = true;
     app_prod_set_cursor(state, channel, cursor);
     app_prod_queue_cursor(state, channel->id);
-    app_notice(state, "Marked unread from here.");
+    state->needs_redraw = true;
 }
 
 void app_prod_jump_to_unread(AppState *state) {
@@ -300,7 +300,6 @@ void app_prod_cycle_unread(AppState *state, bool is_forward) {
     size_t from = (current < 0) ? SIZE_MAX : (size_t)current;
     size_t next = unread_next_channel(counts, count, from, is_forward);
     if (next == SIZE_MAX) {
-        app_notice(state, "No other channel has unread messages.");
         return;
     }
     app_switch_channel(state, state->dir.channels[next].id);
@@ -308,11 +307,9 @@ void app_prod_cycle_unread(AppState *state, bool is_forward) {
 
 static void app_prod_send_pin(AppState *state, uint64_t message_id, bool is_pinned) {
     if (!app_prod_is_online(state)) {
-        app_notice(state, "Not connected: pins change once you are back online.");
         return;
     }
     if (is_pinned && pins_count_in(&state->prod.pins, state->active_channel_id) >= PINS_MAX_PER_CHANNEL) {
-        app_notice(state, "This channel already has %u pinned messages.", (unsigned)PINS_MAX_PER_CHANNEL);
         return;
     }
     NetCommand cmd = {0};
@@ -381,7 +378,7 @@ static void app_prod_fill_pin_rows(AppState *state, const StorePage *page) {
         StrSlice author = store_page_author(page, i);
         snprintf(row->author, sizeof(row->author), "%.*s", (int)author.len, author.ptr);
         StrSlice body = page->rows[i].is_deleted ? str_from_cstr("This message was deleted.")
-                                                 : app_display_text(store_page_body(page, i), display,
+                                                 : app_display_text(card_visible_text(store_page_body(page, i)), display,
                                                                     sizeof(display));
         if (body.len == 0 && page->rows[i].has_attachment) {
             body = str_from_cstr("[attachment]");
@@ -444,14 +441,11 @@ void app_prod_copy_link(AppState *state, uint32_t row) {
                                uri, sizeof(uri), &len);
     }
     if (err != ERR_OK) {
-        app_notice(state, "No link yet: this workspace's hub identity is not known.");
         return;
     }
     if (!SDL_SetClipboardText(uri)) {
-        app_notice(state, "Could not copy the link.");
-        return;
+        LOG_WARN("could not copy to the clipboard: %s", SDL_GetError());
     }
-    app_notice(state, "Link copied: %s", uri);
 }
 
 bool app_permalink_is_ours(const AppState *state, const Permalink *link) {
@@ -464,7 +458,6 @@ bool app_open_permalink(AppState *state, const Permalink *link) {
         return false;
     }
     if (dir_find_channel(&state->dir, link->channel_id) == NULL) {
-        app_notice(state, "That link points to a channel you are not a member of.");
         return true;
     }
     app_jump_to_message(state, link->channel_id, link->message_id);

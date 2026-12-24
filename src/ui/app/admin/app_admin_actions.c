@@ -15,8 +15,8 @@ static bool app_admin_online(AppState *state) {
     return true;
 }
 
-static void app_admin_send(AppState *state, ProtoAdminOp op, uint64_t target, uint64_t target2, uint32_t value,
-                           StrSlice text) {
+void app_admin_send(AppState *state, ProtoAdminOp op, uint64_t target, uint64_t target2, uint32_t value,
+                    StrSlice text) {
     if (!app_admin_online(state)) {
         return;
     }
@@ -97,6 +97,7 @@ static void app_admin_load_tab(AppState *state) {
     switch (admin->tab) {
     case ADMIN_TAB_USERS:      app_admin_load_users(state, 0); break;
     case ADMIN_TAB_CHANNELS:   app_admin_load_channels(state); break;
+    case ADMIN_TAB_APPS:       app_admin_apps_load(state); break;
     case ADMIN_TAB_STORAGE:
     case ADMIN_TAB_HEALTH:     app_admin_simple(state, PROTO_ADMIN_STORAGE_STATS, 0, 0); break;
     case ADMIN_TAB_MODERATION: app_admin_load_reports(state); break;
@@ -131,7 +132,6 @@ void app_admin_open(AppState *state) {
         return;
     }
     if (!app_is_admin(state)) {
-        app_notice(state, "Only workspace admins and owners can open the Admin Console.");
         return;
     }
     app_modal_open(state, MODAL_ADMIN);
@@ -147,7 +147,8 @@ uint32_t app_admin_field_count(const AppState *state) {
     }
     switch (state->admin->tab) {
     case ADMIN_TAB_USERS:      return 2;
-    case ADMIN_TAB_CHANNELS:   return 3;
+    case ADMIN_TAB_CHANNELS:
+    case ADMIN_TAB_APPS:       return 3;
     case ADMIN_TAB_EMOTES:     return 1;
     case ADMIN_TAB_STORAGE:    return 2;
     case ADMIN_TAB_MODERATION: return 1;
@@ -400,5 +401,15 @@ void app_admin_on_action(AppState *state, AdminAction action, uint32_t param) {
             admin->report_reason = (ProtoReportReason)param;
         }
         break;
+    case ADM_ACT_BOT_NEW_SCOPE:
+    case ADM_ACT_BOT_CREATE:
+    case ADM_ACT_BOT_SELECT:
+    case ADM_ACT_BOT_SCOPE_TOGGLE:
+    case ADM_ACT_BOT_SCOPES_SAVE:
+    case ADM_ACT_BOT_ROTATE:
+    case ADM_ACT_BOT_REVOKE:
+    case ADM_ACT_BOT_CHANNEL:
+    case ADM_ACT_WEBHOOK_CREATE:
+    case ADM_ACT_WEBHOOK_REVOKE:      app_admin_apps_on_action(state, action, param); break;
     }
 }

@@ -191,7 +191,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `ErrCode db_count_unread(DbContext *db, uint64_t channel_id, uint64_t last_read_id, uint64_t s...` — Messages after `last_read_id` written by someone other than self.
 - `#define DB_BOOKMARK_PREVIEW_MAX  256u` — --- Part 14B: Bookmarks ("Later"), Reminders, Scheduled Drafts, Personal Sync ---
 - `uint8_t status;` — 0=in_progress, 1=completed, 2=archived
-- `uint8_t state;` — 0=pending, 1=done
+- `uint8_t state;` — 0=pending, 1=done, 2=archived
 - `#define DB_ACTIVITY_PREVIEW_MAX 200u` — --- Part 15: notification settings and the Activity feed ---
 - `#define DB_MAX_ACTIVITY         200u` — Older entries are trimmed on insert.
 - `#define DB_NOTIFY_LEVEL_MAX     3u` — NotifyLevel (ui/model/personal/notify_rules.h) is 0..3.

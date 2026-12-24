@@ -226,7 +226,7 @@ void app_profile_on_net_event(AppState *state, const NetEvent *evt);
 bool app_profile_on_blob(AppState *state, NetEvent *evt);
 void app_profile_on_media_result(AppState *state, MediaResult *result);
 void app_profile_on_connection_change(AppState *state, bool is_online);
-bool app_profile_on_server_error(AppState *state, ErrCode code);
+bool app_profile_on_server_error(ErrCode code);
 void app_profile_after_layout(AppState *state, const FeedLayoutInfo *info);
 void app_profile_open(AppState *state);
 void app_profile_submit(AppState *state);

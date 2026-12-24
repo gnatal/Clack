@@ -29,6 +29,9 @@ static void member_list_row(const AppState *state, const DirUser *user, Arena *f
               .clip = {.horizontal = true}}) {
             Clay_Color color = user->is_online ? THEME_TEXT : THEME_TEXT_DIM;
             rich_view_inline(state, str_from_cstr(dir_user_label(user)), FONT_ID_BODY, color, frame);
+            if (user->is_bot) {
+                rich_view_inline(state, str_from_cstr(TR("BOT")), FONT_ID_SMALL_BOLD, THEME_LINK, frame);
+            }
             if (user->status[0] != '\0') {
                 rich_view_inline(state, str_from_cstr(user->status), FONT_ID_SMALL, THEME_TEXT_DIM, frame);
             }

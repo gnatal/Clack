@@ -6,9 +6,14 @@
 #include <string.h>
 #include <time.h>
 
+#include "core/card.h"
 #include "core/str.h"
+#include "crypto/bot_auth.h"
 #include "crypto/crypto.h"
 #include "net/transport.h"
+
+#define CLACK_SEEN_INTERACTIONS   128u
+#define CLACK_INTERACTION_SKEW_MS (15ll * 60 * 1000)
 
 struct ClackClient {
     Transport *transport;
@@ -18,6 +23,13 @@ struct ClackClient {
     bool has_token;
     uint8_t token[PROTO_TOKEN_BYTES];
     char *text;
+    bool is_bot;
+    uint8_t callback_key[BOT_CALLBACK_KEY_BYTES];
+    uint64_t bot_id;
+    bool has_interaction;
+    ClackInteraction interaction;
+    uint64_t seen[CLACK_SEEN_INTERACTIONS];
+    uint32_t next_seen;
 };
 
 static pthread_once_t g_crypto_once = PTHREAD_ONCE_INIT;
@@ -92,6 +104,7 @@ void clack_client_destroy(ClackClient *client) {
     }
     transport_stop(&client->transport);
     crypto_wipe(client->token, sizeof(client->token));
+    crypto_wipe(client->callback_key, sizeof(client->callback_key));
     free(client->text);
     client->text = NULL;
     pthread_cond_destroy(&client->cond);
@@ -216,6 +229,7 @@ static bool clack_keep_text(ClackClient *c, ClackEvent *out, const char *text, s
 static void clack_on_welcome(ClackClient *c, const NetEvent *evt, ClackEvent *out) {
     out->type = CLACK_EVENT_SIGNED_IN;
     out->user_id = evt->data.welcome.user_id;
+    c->bot_id = out->user_id;
     if (evt->data.welcome.has_new_token) {
         memcpy(c->token, evt->data.welcome.token, sizeof(c->token));
         c->has_token = true;
@@ -234,7 +248,74 @@ static void clack_on_channel(ClackClient *c, const NetEvent *evt, ClackEvent *ou
     out->channel_id = evt->data.channel.channel_id;
     out->is_dm = evt->data.channel.is_dm;
     clack_copy_name(out, evt->data.channel.name);
-    (void)clack_client_request_history(c, out->channel_id, 0);
+    if (!c->is_bot) {
+        (void)clack_client_request_history(c, out->channel_id, 0);
+    }
+}
+
+static bool clack_interaction_is_fresh(ClackClient *c, uint64_t id, int64_t issued_at_ms) {
+    struct timespec now = {0};
+    clock_gettime(CLOCK_REALTIME, &now);
+    int64_t now_ms = (int64_t)now.tv_sec * 1000 + (int64_t)now.tv_nsec / 1000000;
+    if (issued_at_ms < now_ms - CLACK_INTERACTION_SKEW_MS || issued_at_ms > now_ms + CLACK_INTERACTION_SKEW_MS) {
+        return false;
+    }
+    for (uint32_t i = 0; i < CLACK_SEEN_INTERACTIONS; i++) {
+        if (c->seen[i] == id) {
+            return false;
+        }
+    }
+    c->seen[c->next_seen] = id;
+    c->next_seen = (c->next_seen + 1u) % CLACK_SEEN_INTERACTIONS;
+    return true;
+}
+
+static bool clack_interaction_is_signed(const ClackClient *c, const NetEvent *evt) {
+    Packet p = {0};
+    p.type = PACKET_BOT_EVENT;
+    p.data.bot_event.kind = evt->data.bot_event.kind;
+    p.data.bot_event.interaction_id = evt->data.bot_event.interaction_id;
+    p.data.bot_event.user_id = evt->data.bot_event.user_id;
+    p.data.bot_event.channel_id = evt->data.bot_event.channel_id;
+    p.data.bot_event.message_id = evt->data.bot_event.message_id;
+    p.data.bot_event.issued_at_ms = evt->data.bot_event.issued_at_ms;
+    p.data.bot_event.name = str_from_cstr(evt->data.bot_event.name);
+    p.data.bot_event.user_name = str_from_cstr(evt->data.bot_event.user_name);
+    p.data.bot_event.value = str_make(evt->data.bot_event.value, evt->data.bot_event.value_len);
+    uint8_t bytes[PROTO_BOT_EVENT_SIGNED_MAX_BYTES];
+    size_t len = 0;
+    return c->is_bot && proto_bot_event_signed_bytes(&p, c->bot_id, bytes, sizeof(bytes), &len) == ERR_OK &&
+           bot_callback_verify(c->callback_key, bytes_make(bytes, len), evt->data.bot_event.signature);
+}
+
+static bool clack_on_bot_event(ClackClient *c, const NetEvent *evt, ClackEvent *out) {
+    if (!clack_interaction_is_signed(c, evt) ||
+        !clack_interaction_is_fresh(c, evt->data.bot_event.interaction_id, evt->data.bot_event.issued_at_ms) ||
+        !clack_keep_text(c, out, evt->data.bot_event.value, evt->data.bot_event.value_len)) {
+        return false;
+    }
+    ClackInteraction *it = &c->interaction;
+    memset(it, 0, sizeof(*it));
+    it->struct_size = (uint32_t)sizeof(*it);
+    it->kind = (evt->data.bot_event.kind == PROTO_BOT_EVENT_COMMAND) ? (uint32_t)CLACK_INTERACTION_COMMAND
+                                                                     : (uint32_t)CLACK_INTERACTION_ACTION;
+    it->interaction_id = evt->data.bot_event.interaction_id;
+    it->user_id = evt->data.bot_event.user_id;
+    it->channel_id = evt->data.bot_event.channel_id;
+    it->message_id = evt->data.bot_event.message_id;
+    it->issued_at_ms = evt->data.bot_event.issued_at_ms;
+    str_copy_truncated(it->name, sizeof(it->name), str_from_cstr(evt->data.bot_event.name));
+    str_copy_truncated(it->user_name, sizeof(it->user_name), str_from_cstr(evt->data.bot_event.user_name));
+    it->value = out->text;
+    it->value_len = out->text_len;
+    c->has_interaction = true;
+    out->type = CLACK_EVENT_INTERACTION;
+    out->channel_id = it->channel_id;
+    out->message_id = it->message_id;
+    out->user_id = it->user_id;
+    out->sent_at_ms = it->issued_at_ms;
+    clack_copy_name(out, it->name);
+    return true;
 }
 
 static bool clack_map_event(ClackClient *c, const NetEvent *evt, ClackEvent *out) {
@@ -271,6 +352,14 @@ static bool clack_map_event(ClackClient *c, const NetEvent *evt, ClackEvent *out
         out->error = (int32_t)evt->data.server_error.code;
         out->channel_id = evt->data.server_error.channel_id;
         return true;
+    case NET_EVT_BOT_EVENT:
+        return clack_on_bot_event(c, evt, out);
+    case NET_EVT_EPHEMERAL:
+        out->type = CLACK_EVENT_EPHEMERAL;
+        out->channel_id = evt->data.ephemeral.channel_id;
+        out->user_id = evt->data.ephemeral.bot_id;
+        out->sent_at_ms = evt->data.ephemeral.sent_at_ms;
+        return clack_keep_text(c, out, evt->data.ephemeral.text, evt->data.ephemeral.text_len);
     case NET_EVT_SEND_FAILED:
         out->type = CLACK_EVENT_ERROR;
         out->error = clack_from_err(evt->data.send_failed.reason);
@@ -287,6 +376,7 @@ int32_t clack_client_poll(ClackClient *client, ClackEvent *out_event) {
     if (client->transport == NULL) {
         return 0;
     }
+    client->has_interaction = false;
     NetEvent evt = {0};
     while (transport_poll_event(client->transport, &evt)) {
         memset(out_event, 0, sizeof(*out_event));
@@ -335,6 +425,128 @@ int32_t clack_client_session_token(ClackClient *client, uint8_t out[CLACK_SESSIO
     crypto_wipe(client->token, sizeof(client->token));
     client->has_token = false;
     return CLACK_OK;
+}
+
+int32_t clack_client_connect_bot(ClackClient *client, const ClackConnectOptions *options, const char *bot_token) {
+    if (client == NULL || options == NULL || bot_token == NULL ||
+        options->struct_size < sizeof(ClackConnectOptions)) {
+        return CLACK_E_INVALID_ARG;
+    }
+    uint8_t token[AUTH_TOKEN_BYTES];
+    if (bot_token_parse(str_from_cstr(bot_token), token) != ERR_OK) {
+        return CLACK_E_INVALID_ARG;
+    }
+    ClackConnectOptions with_token = *options;
+    with_token.session_token = token;
+    with_token.password = NULL;
+    with_token.create_account = 0;
+    if (client->transport == NULL) {
+        client->is_bot = true;
+        bot_callback_key_from_token(token, client->callback_key);
+    }
+    int32_t rc = clack_client_connect(client, &with_token);
+    crypto_wipe(token, sizeof(token));
+    return rc;
+}
+
+static int32_t clack_submit(ClackClient *client, ErrCode err, NetCommand *cmd) {
+    if (err != ERR_OK) {
+        return clack_from_err(err);
+    }
+    err = transport_send(client->transport, cmd);
+    if (err != ERR_OK) {
+        net_command_release(cmd);
+    }
+    return clack_from_err(err);
+}
+
+static int32_t clack_change_command(ClackClient *client, const char *name, const char *usage,
+                                    const char *description, bool is_delete) {
+    if (client == NULL || name == NULL) {
+        return CLACK_E_INVALID_ARG;
+    }
+    if (client->transport == NULL) {
+        return CLACK_E_NOT_CONNECTED;
+    }
+    StrSlice hint = str_from_cstr((usage != NULL) ? usage : "");
+    StrSlice about = str_from_cstr((description != NULL) ? description : "");
+    NetCommand cmd = {0};
+    ErrCode err = net_command_make_command_register(str_from_cstr(name), hint, about, is_delete, &cmd);
+    return clack_submit(client, err, &cmd);
+}
+
+int32_t clack_client_register_command(ClackClient *client, const char *name, const char *usage,
+                                      const char *description) {
+    return clack_change_command(client, name, usage, description, false);
+}
+
+int32_t clack_client_remove_command(ClackClient *client, const char *name) {
+    return clack_change_command(client, name, NULL, NULL, true);
+}
+
+int32_t clack_client_interaction(ClackClient *client, ClackInteraction *out) {
+    if (client == NULL || out == NULL || out->struct_size < sizeof(ClackInteraction)) {
+        return CLACK_E_INVALID_ARG;
+    }
+    if (!client->has_interaction) {
+        return 0;
+    }
+    *out = client->interaction;
+    return 1;
+}
+
+static ErrCode clack_card_body(const char *utf8, const char *card_json, char *out, size_t cap, size_t *out_len) {
+    StrSlice fallback = str_from_cstr((utf8 != NULL) ? utf8 : "");
+    if (card_json == NULL) {
+        if (fallback.len >= cap) {
+            return ERR_TOO_LARGE;
+        }
+        memcpy(out, fallback.ptr, fallback.len);
+        *out_len = fallback.len;
+        return utf8_is_valid(out, fallback.len) ? ERR_OK : ERR_INVALID_UTF8;
+    }
+    Card *card = calloc(1, sizeof(*card));
+    if (card == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    ErrCode err = card_parse(str_from_cstr(card_json), card);
+    if (err == ERR_OK) {
+        err = card_make_body(fallback, card, out, cap, out_len);
+    } else if (err == ERR_MALFORMED_PACKET) {
+        err = ERR_INVALID_ARG;
+    }
+    free(card);
+    card = NULL;
+    return err;
+}
+
+int32_t clack_client_respond(ClackClient *client, uint64_t interaction_id, int32_t is_public, const char *utf8,
+                             const char *card_json) {
+    if (client == NULL || (utf8 == NULL && card_json == NULL)) {
+        return CLACK_E_INVALID_ARG;
+    }
+    if (client->transport == NULL) {
+        return CLACK_E_NOT_CONNECTED;
+    }
+    char body[PROTO_MAX_TEXT_BYTES + 1u];
+    size_t len = 0;
+    NetCommand cmd = {0};
+    ErrCode err = clack_card_body(utf8, card_json, body, sizeof(body), &len);
+    if (err == ERR_OK) {
+        err = net_command_make_bot_respond(interaction_id, is_public != 0, str_make(body, len), &cmd);
+    }
+    return clack_submit(client, err, &cmd);
+}
+
+int32_t clack_client_send_card(ClackClient *client, uint64_t channel_id, const char *fallback,
+                               const char *card_json) {
+    if (client == NULL || card_json == NULL) {
+        return CLACK_E_INVALID_ARG;
+    }
+    char body[PROTO_MAX_TEXT_BYTES + 1u];
+    size_t len = 0;
+    ErrCode err = clack_card_body(fallback, card_json, body, sizeof(body), &len);
+    return (err == ERR_OK) ? clack_client_send_text(client, channel_id, body, len) : clack_from_err(err);
 }
 
 _Static_assert(CLACK_SESSION_TOKEN_BYTES == PROTO_TOKEN_BYTES, "ABI token size");

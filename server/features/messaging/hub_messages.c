@@ -3,6 +3,7 @@
 
 #include "crypto/crypto.h"
 #include "hub/hub_ctx.h"
+#include "features/apps/apps_api.h"
 #include "features/channels/channels_api.h"
 #include "enterprise/fed_api.h"
 #include "enterprise/moderation_api.h"
@@ -284,9 +285,16 @@ ErrCode hub_handle_send_text(Hub *hub, HubConn *conn, const Packet *p) {
     msg.data.message.channel_id = channel_id;
     msg.data.message.author_id = hub->users[conn->user_index].id;
     msg.data.message.sent_at_ms = hub_wall_clock_ms();
-    msg.data.message.text = p->data.send_text.text;
+    char card_buf[PROTO_MAX_TEXT_BYTES + 1u];
+    ErrCode err = hub_apps_prepare_text(&hub->users[conn->user_index], p->data.send_text.text, card_buf,
+                                        sizeof(card_buf), &msg.data.message.text);
+    if (err != ERR_OK) {
+        hub_send_error(conn, proto_error_from_err(err), channel_id);
+        return ERR_OK;
+    }
     uint8_t frame_flags = link_last_rx_flags(conn->link);
-    return hub_persist_and_fan_out_message(hub, conn, ch, &msg, frame_flags,
+    HubMessageSender sender = {.user_index = conn->user_index, .conn = conn};
+    return hub_persist_and_fan_out_message(hub, &sender, ch, &msg, frame_flags,
                                            p->data.send_text.client_nonce);
 }
 
@@ -320,7 +328,7 @@ void hub_fan_out_message(Hub *hub, int32_t channel_index, const Packet *message)
     hub_fan_out_raw(hub, channel_index, &hdr, bytes_make(hub->fanout_buf, encoded_len));
 }
 
-ErrCode hub_persist_and_fan_out_message(Hub *hub, HubConn *sender, int32_t channel_index,
+ErrCode hub_persist_and_fan_out_message(Hub *hub, const HubMessageSender *sender, int32_t channel_index,
                                         Packet *msg, uint8_t frame_flags, uint64_t client_nonce) {
     uint64_t next_id = hub->next_message_id + 1u;
     msg->data.message.message_id = next_id;
@@ -331,7 +339,10 @@ ErrCode hub_persist_and_fan_out_message(Hub *hub, HubConn *sender, int32_t chann
     }
     uint64_t rec_bytes = (uint64_t)seglog_record_size(encoded_len);
     if (!hub_quota_allows(hub, sender->user_index, rec_bytes)) {
-        hub_send_error(sender, PROTO_ERR_LIMIT_REACHED, msg->data.message.channel_id);
+        if (sender->conn == NULL) {
+            return ERR_LIMIT_REACHED;
+        }
+        hub_send_error(sender->conn, PROTO_ERR_LIMIT_REACHED, msg->data.message.channel_id);
         return ERR_OK;
     }
     ByteSlice payload = bytes_make(hub->fanout_buf, encoded_len);
@@ -343,14 +354,14 @@ ErrCode hub_persist_and_fan_out_message(Hub *hub, HubConn *sender, int32_t chann
     }
     hub->next_message_id = next_id;
     hub->users[sender->user_index].stored_bytes += rec_bytes;
-    if (client_nonce != 0u) {
+    if (client_nonce != 0u && sender->conn != NULL) {
         Packet ack = {0};
         ack.type = PACKET_MESSAGE_ACK;
         ack.data.message_ack.channel_id = msg->data.message.channel_id;
         ack.data.message_ack.client_nonce = client_nonce;
         ack.data.message_ack.message_id = next_id;
         ack.data.message_ack.sent_at_ms = msg->data.message.sent_at_ms;
-        hub_send(sender, &ack);
+        hub_send(sender->conn, &ack);
     }
     ProtoFrameHeader hdr = {
         .opcode = (uint8_t)PACKET_MESSAGE,

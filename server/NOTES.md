@@ -14,6 +14,7 @@ Each folder has its own `NOTES.md` with the notes for its files.
 | [features/calls/](features/calls/NOTES.md) | Call and huddle signaling and the UDP relay |
 | [features/media/](features/media/NOTES.md) | Blob uploads and downloads, custom emoji |
 | [features/docs/](features/docs/NOTES.md) | Shared documents |
+| [features/apps/](features/apps/NOTES.md) | Bots, slash commands, card actions and incoming webhooks |
 | [features/productivity/](features/productivity/NOTES.md) | Pins, scheduled messages, bookmarks and sidebar sync |
 | [enterprise/](enterprise/NOTES.md) | Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin exports |
 | [ops/](ops/NOTES.md) | Loopback admin listener, metrics, live reload and the --status monitor |

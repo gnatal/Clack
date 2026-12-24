@@ -115,6 +115,7 @@ bool app_click_message(AppState *state, const UiHit *hit) {
         app_emoji_toggle_reaction(state, hit->index / UI_HIT_REACTION_STRIDE, hit->index % UI_HIT_REACTION_STRIDE);
         break;
     case UI_HIT_ADD_REACTION:      app_click_add_reaction(state, hit->index); break;
+    case UI_HIT_APPS_ACTION:       app_apps_on_action(state, hit->index); break;
     case UI_HIT_TRANSLATE_DISMISS: app_prod_translate_dismiss(state, hit->index); break;
     default: return false;
     }

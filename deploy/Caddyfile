@@ -1,6 +1,6 @@
 # Caddy obtains and renews the TLS certificate for CLACK_DOMAIN; clack_server
 # reads it from Caddy's data volume and terminates TLS 1.3 on port 7200
-# itself. Caddy does not see chat traffic.
+# itself. Caddy does not see chat traffic, only incoming webhooks when they are on.
 {
 	admin off
 	# Let's Encrypt only: another CA would store the certificate under a path
@@ -13,5 +13,12 @@
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
 	}
-	respond "This is a Clack server. Add it in the app as tls://{$CLACK_DOMAIN}:7200" 200
+	# Incoming webhooks (off unless CLACK_WEBHOOKS_ENABLED=true). The path holds
+	# the secret, so do not add access logging here.
+	handle /hooks/* {
+		reverse_proxy clack:9300
+	}
+	handle {
+		respond "This is a Clack server. Add it in the app as tls://{$CLACK_DOMAIN}:7200" 200
+	}
 }

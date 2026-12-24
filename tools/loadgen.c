@@ -316,6 +316,12 @@ static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt
     case NET_EVT_ADMIN_REPORT:
     case NET_EVT_ADMIN_STATS:
     case NET_EVT_ADMIN_LIST_DONE:
+    case NET_EVT_COMMAND:
+    case NET_EVT_EPHEMERAL:
+    case NET_EVT_BOT_EVENT:
+    case NET_EVT_ADMIN_BOT:
+    case NET_EVT_ADMIN_WEBHOOK:
+    case NET_EVT_ADMIN_DELIVERY:
     case NET_EVT_MODERATION:
     case NET_EVT_SIDEBAR_SYNC:
     case NET_EVT_DEVICE_LINK:

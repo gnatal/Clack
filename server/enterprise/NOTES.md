@@ -303,6 +303,7 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `uint64_t barriers[HUB_MAX_BARRIERS][2];` — User group id pairs, lower first.
 
 ## `rbac.c`
+- `RBAC_MANAGE_APPS` — Bots, scopes, webhooks and the delivery log. Bots themselves are never targets of user administration: they cannot be given a role, a reset code or ownership.
 - `return false;` — Members and guests: no admin operation at all.
 - `{PROTO_ADMIN_SET_ROLE, RBAC_ASSIGN_ROLES, RBAC_ASSIGN_ROLES},` — Granting OWNER is checked by rbac_can_set_role.
 - `if (!rbac_is_assignable(current) || !rbac_is_assignable(wanted) || !rbac_can_act_on(actor, cu...` — Guests become members by invitation, not by a role change.

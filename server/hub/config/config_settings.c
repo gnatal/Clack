@@ -82,6 +82,14 @@ const Setting CONFIG_SETTINGS[SET_COUNT] = {
      "--sso-disable-passwords", NULL, "Refuse password sign-in and sign-up (SSO only)"},
     {SET_SCIM_TOKEN_HASH, VALUE_STRING, "scim", "token_hash", "CLACK_SCIM_TOKEN_HASH", "--scim-token-hash", NULL,
      "Hash of the SCIM bearer token (from --scim-token); enables /scim/v2 on the admin listener"},
+    {SET_WEBHOOKS_ENABLED, VALUE_BOOL, "webhooks", "enabled", "CLACK_WEBHOOKS_ENABLED", "--webhooks-enabled", NULL,
+     "Accept POST /hooks/<secret> from other services (default false)"},
+    {SET_WEBHOOKS_BIND, VALUE_STRING, "webhooks", "bind", "CLACK_WEBHOOKS_BIND", "--webhooks-bind", NULL,
+     "Webhook listen address (default 127.0.0.1; put a TLS proxy in front)"},
+    {SET_WEBHOOKS_PORT, VALUE_INTEGER, "webhooks", "port", "CLACK_WEBHOOKS_PORT", "--webhooks-port", NULL,
+     "Webhook port (default 9300; setting it enables the listener)"},
+    {SET_WEBHOOKS_PUBLIC_URL, VALUE_STRING, "webhooks", "public_url", "CLACK_WEBHOOKS_PUBLIC_URL",
+     "--webhooks-public-url", NULL, "Base of the webhook URLs shown to admins, such as https://chat.example.com"},
 };
 
 void config_error(char error[CONFIG_MAX_ERROR_BYTES], const char *what, const char *name) {
@@ -94,6 +102,7 @@ void server_config_defaults(ServerConfig *out) {
     ServerConfig c = {0};
     c.port = CONFIG_DEFAULT_PORT;
     c.admin_port = CONFIG_DEFAULT_ADMIN_PORT;
+    c.webhook_port = CONFIG_DEFAULT_WEBHOOK_PORT;
     snprintf(c.db_path, sizeof(c.db_path), "%s", CONFIG_DEFAULT_DB_PATH);
     snprintf(c.blob_dir, sizeof(c.blob_dir), "%s", CONFIG_DEFAULT_BLOB_DIR);
     snprintf(c.seg_dir, sizeof(c.seg_dir), "%s", CONFIG_DEFAULT_SEG_DIR);
@@ -488,10 +497,27 @@ static void config_set_flag(uint8_t *flags, uint8_t bit, bool is_on) {
     *flags = is_on ? (uint8_t)(*flags | bit) : (uint8_t)(*flags & (uint8_t)~bit);
 }
 
+static bool config_store_public_url(StrSlice s, ServerConfig *c) {
+    while (s.len > 0 && s.ptr[s.len - 1u] == '/') {
+        s.len--;
+    }
+    StrSlice secure = str_from_cstr("https://");
+    StrSlice plain = str_from_cstr("http://");
+    bool has_scheme = (s.len > secure.len && memcmp(s.ptr, secure.ptr, secure.len) == 0) ||
+                      (s.len > plain.len && memcmp(s.ptr, plain.ptr, plain.len) == 0);
+    for (size_t i = 0; i < s.len; i++) {
+        if ((unsigned char)s.ptr[i] <= ' ' || (unsigned char)s.ptr[i] >= 0x7Fu) {
+            return false;
+        }
+    }
+    return has_scheme && config_copy_bounded(s, c->webhook_public_url, sizeof(c->webhook_public_url));
+}
+
 static bool config_store_bool(SettingId id, bool b, ServerConfig *c) {
     switch (id) {
     case SET_MEMBER_INVITES:        c->live.allow_member_invites = b; return true;
     case SET_ADMIN_ENABLED:         c->has_admin_listener = b; return true;
+    case SET_WEBHOOKS_ENABLED:      c->has_webhook_listener = b; return true;
     case SET_LEGAL_HOLD:            config_set_flag(&c->compliance_flags, PROTO_COMPLIANCE_LEGAL_HOLD, b); return true;
     case SET_EKM:                   config_set_flag(&c->compliance_flags, PROTO_COMPLIANCE_EKM, b); return true;
     case SET_SSO_ENABLED:           c->sso.is_enabled = b; return true;
@@ -505,6 +531,8 @@ static bool config_store_string(SettingId id, StrSlice s, ServerConfig *c) {
     switch (id) {
     case SET_BIND: return config_copy_host(s, c->bind_host);
     case SET_ADMIN_BIND: return config_copy_host(s, c->admin_host);
+    case SET_WEBHOOKS_BIND: return config_copy_host(s, c->webhook_host);
+    case SET_WEBHOOKS_PUBLIC_URL: return config_store_public_url(s, c);
     case SET_TLS_CERT: return config_copy_path(s, c->live.tls_cert_path);
     case SET_TLS_KEY: return config_copy_path(s, c->live.tls_key_path);
     case SET_DB: return config_copy_path(s, c->db_path);
@@ -540,6 +568,9 @@ static bool config_store_integer(SettingId id, uint64_t n, ServerConfig *c) {
     case SET_ADMIN_PORT:
         c->has_admin_listener = true;
         return config_store_port(n, &c->admin_port);
+    case SET_WEBHOOKS_PORT:
+        c->has_webhook_listener = true;
+        return config_store_port(n, &c->webhook_port);
     case SET_MAX_SEG_BYTES:
         c->max_segment_bytes = n;
         return n >= 4096u && n <= 1024ull * 1024ull * 1024ull;

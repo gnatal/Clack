@@ -419,15 +419,11 @@ void app_profile_submit(AppState *state) {
     state->modal = MODAL_NONE;
     state->modal_focus = 0;
     state->modal_error[0] = '\0';
-    app_notice(state, "Profile saved. Everyone sees it once the server confirms.");
+    state->needs_redraw = true;
 }
 
-bool app_profile_on_server_error(AppState *state, ErrCode code) {
-    if (code != ERR_UNSUPPORTED_FORMAT) {
-        return false;
-    }
-    app_notice(state, "The server could not use that picture as an avatar.");
-    return true;
+bool app_profile_on_server_error(ErrCode code) {
+    return code == ERR_UNSUPPORTED_FORMAT;
 }
 
 static const char *const STATUS_DEFAULT_EMOJI = "speech_balloon";
@@ -535,14 +531,12 @@ void app_profile_close(AppState *state) {
     state->needs_redraw = true;
 }
 
-static void app_profile_clip(AppState *state, const char *text, const char *what) {
+static void app_profile_clip(const char *text) {
     if (text == NULL || text[0] == '\0') {
         return;
     }
-    if (SDL_SetClipboardText(text)) {
-        app_notice(state, "Copied %s to the clipboard.", what);
-    } else {
-        app_notice(state, "Could not copy to the clipboard.");
+    if (!SDL_SetClipboardText(text)) {
+        LOG_WARN("could not copy to the clipboard: %s", SDL_GetError());
     }
 }
 
@@ -550,7 +544,7 @@ static void app_profile_clip_field(AppState *state, const DirUser *user, uint32_
     if (!user->has_extras || index >= state->workspace.profile_field_count || index >= PROFILE_MAX_CUSTOM_FIELDS) {
         return;
     }
-    app_profile_clip(state, user->extras.field_values[index], state->workspace.profile_fields[index]);
+    app_profile_clip(user->extras.field_values[index]);
 }
 
 static void app_profile_open_channel(AppState *state, uint32_t index) {
@@ -567,11 +561,11 @@ static void app_profile_user_action(AppState *state, const DirUser *user, Accoun
         break;
     case ACCT_ACT_PROFILE_COPY_NAME:
         snprintf(text, sizeof(text), "@%s", user->name);
-        app_profile_clip(state, text, "the display name");
+        app_profile_clip(text);
         break;
     case ACCT_ACT_PROFILE_COPY_ID:
         snprintf(text, sizeof(text), "%llu", (unsigned long long)user->id);
-        app_profile_clip(state, text, "the member ID");
+        app_profile_clip(text);
         break;
     case ACCT_ACT_PROFILE_COPY_FIELD:
     case ACCT_ACT_PROFILE_MENU_FIELD:

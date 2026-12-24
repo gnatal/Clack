@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/log.h"
 #include "ui/app/input/app_input_internal.h"
 #include "ui/render/rich_view.h"
 
@@ -71,7 +72,7 @@ static bool app_copy_feed_selection(AppState *state) {
         return false;
     }
     if (!SDL_SetClipboardText(text)) {
-        app_notice(state, "Could not copy to the clipboard.");
+        LOG_WARN("could not copy to the clipboard: %s", SDL_GetError());
     }
     free(text);
     text = NULL;
@@ -95,7 +96,6 @@ void app_copy(AppState *state, bool should_cut) {
     memcpy(text, &input->text[start], end - start);
     text[end - start] = '\0';
     if (!SDL_SetClipboardText(text)) {
-        app_notice(state, "Could not copy to the clipboard.");
         return;
     }
     if (should_cut) {

@@ -15,6 +15,7 @@ Message history: sending, editing, deleting, syncing and backfill.
 - `ErrCode sdb_redact_message(ServerDb *db, uint64_t channel_id, uint64_t message_id, uint64_t a...` — Moderation: marks any message (plaintext or E2EE) deleted, creating its metadata row when it has none. SYNC never serves it again.
 
 ## `hub_messages.c`
+- `HubMessageSender` — The author and, when there is one, the connection that sent the message. Webhook posts have an author but no connection to acknowledge.
 - **File overview:** Sending plaintext and E2EE messages (posts, thread replies, edits, deletes): validation, persistence to the segment log and fan-out to synced member connections.
 - `if (!found || parent.channel_id != channel_id || parent.msg_kind != PROTO_MSG_POST ||` — Single-level threads: parent must exist in this channel, be a root POST, and not deleted.
 - `bool is_edit = (p->data.send_e2ee.msg_kind == PROTO_MSG_EDIT);` — Strictly author-only: only the original message author may edit or delete it.

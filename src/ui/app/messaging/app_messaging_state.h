@@ -193,7 +193,7 @@ void app_outbox_flush(AppState *state);
 const AppUnfurlEntry *app_unfurl_lookup(const AppState *state, StrSlice url);
 void app_unfurl_request(AppState *state, StrSlice url);
 void app_open_link(AppState *state, StrSlice url);
-void app_copy_code_block(AppState *state, StrSlice code);
+void app_copy_code_block(StrSlice code);
 void app_send_thread_input(AppState *state);
 
 #endif

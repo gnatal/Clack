@@ -532,7 +532,6 @@ void app_auth_on_secured(AppState *state, const NetEvent *evt) {
 }
 
 void app_auth_on_welcome(AppState *state, const NetEvent *evt) {
-    NetAuthMethod method = state->account.last_method;
     state->conn_status = CONN_STATUS_ONLINE;
     state->self_user_id = evt->data.welcome.user_id;
     if (evt->data.welcome.has_new_token) {
@@ -549,11 +548,6 @@ void app_auth_on_welcome(AppState *state, const NetEvent *evt) {
         app_auth_wipe_secrets(state);
     }
     state->auth_mode = AUTH_MODE_SIGN_IN;
-    if (method == NET_AUTH_RESET) {
-        app_notice(state, TR("Password changed. Every other device was signed out."));
-    } else if (method != NET_AUTH_TOKEN) {
-        app_notice(state, TR("Signed in as %s."), state->config.user_name);
-    }
 }
 
 static const char *app_auth_refusal_text(const AppState *state, ErrCode code) {
@@ -606,15 +600,13 @@ void app_auth_on_disconnected(AppState *state, const NetEvent *evt) {
         return;
     }
     state->conn_status = CONN_STATUS_REFUSED;
-    const char *message = TR("This server's identity key changed: it may not be the server you used before. "
-                          "Nothing was sent. If its operator confirms a reinstall, restart Clack with "
-                          "--forget-hub-key.");
     if (state->modal == MODAL_SIGN_IN) {
-        snprintf(state->modal_error, sizeof(state->modal_error), "%s", message);
+        snprintf(state->modal_error, sizeof(state->modal_error), "%s",
+                 TR("This server's identity key changed: it may not be the server you used before. "
+                    "Nothing was sent. If its operator confirms a reinstall, restart Clack with "
+                    "--forget-hub-key."));
         state->needs_redraw = true;
-        return;
     }
-    app_notice(state, "%s", message);
 }
 
 void app_auth_store_token(AppState *state, const uint8_t token[PROTO_TOKEN_BYTES]) {

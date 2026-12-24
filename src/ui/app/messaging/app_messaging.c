@@ -3,6 +3,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "core/log.h"
 #include "core/grow.h"
 #include "ui/app/app_internal.h"
 #include "ui/model/text/rich_text.h"
@@ -202,7 +203,6 @@ void app_outbox_repopulate_window(AppState *state, uint64_t channel_id, uint64_t
 void app_outbox_enqueue_local(AppState *state, const AppOutboxItem *item) {
     AppOutboxItem *slot = app_outbox_append(state);
     if (slot == NULL) {
-        app_notice(state, "Offline queue is full.");
         return;
     }
     *slot = *item;
@@ -387,7 +387,8 @@ bool app_messaging_on_page(AppState *state, const StorePage *page) {
                         size_t alen = (auth.len < PROTO_MAX_NAME_BYTES) ? auth.len : PROTO_MAX_NAME_BYTES;
                         memcpy(th->root_author, auth.ptr, alen);
                         th->root_author[alen] = '\0';
-                        StrSlice disp = app_display_text(store_page_body(page, i), display, sizeof(display));
+                        StrSlice disp = app_display_text(card_visible_text(store_page_body(page, i)), display,
+                                                         sizeof(display));
                         size_t blen = (disp.len < PROTO_MAX_TEXT_BYTES) ? disp.len : PROTO_MAX_TEXT_BYTES;
                         memcpy(th->root_body, disp.ptr, blen);
                         th->root_body[blen] = '\0';
@@ -440,7 +441,7 @@ bool app_messaging_on_page(AppState *state, const StorePage *page) {
                     size_t alen = (auth.len < PROTO_MAX_NAME_BYTES) ? auth.len : PROTO_MAX_NAME_BYTES;
                     memcpy(sum->author, auth.ptr, alen);
                     sum->author[alen] = '\0';
-                    StrSlice body = store_page_body(page, i);
+                    StrSlice body = card_visible_text(store_page_body(page, i));
                     if (page->rows[i].is_deleted) {
                         snprintf(sum->preview, sizeof(sum->preview), "This message was deleted.");
                     } else if (body.len == 0 && page->rows[i].has_attachment) {
@@ -501,7 +502,6 @@ void app_send_thread_input(AppState *state) {
         app_outbox_enqueue_local(state, &item);
         input_edit_clear(&th->input);
         app_draft_save_active(state);
-        app_notice(state, "Offline: thread reply queued and will send on reconnect.");
         return;
     }
 
@@ -511,7 +511,6 @@ void app_send_thread_input(AppState *state) {
                       : app_group_send_action(state, ch, nonce, PROTO_MSG_POST, th->root_id, 0,
                                               broadcast, text);
     if (err != ERR_OK) {
-        app_notice(state, "Could not send thread reply (%s).", err_str(err));
         return;
     }
     static char display[PROTO_MAX_TEXT_BYTES];
@@ -597,7 +596,6 @@ void app_delete_message(AppState *state, uint64_t message_id) {
         item.msg_kind = (uint8_t)PROTO_MSG_DELETE;
         item.created_at_ms = app_msg_clock_ms();
         app_outbox_enqueue_local(state, &item);
-        app_notice(state, "Offline: message deletion queued.");
         return;
     }
     ErrCode err = (ch->dm_peer_id != 0)
@@ -606,7 +604,7 @@ void app_delete_message(AppState *state, uint64_t message_id) {
                       : app_group_send_action(state, ch, nonce, PROTO_MSG_DELETE, 0, message_id,
                                               false, str_make("", 0));
     if (err != ERR_OK) {
-        app_notice(state, "Could not delete message (%s).", err_str(err));
+        LOG_WARN("could not delete a message: %s", err_str(err));
     }
 }
 
@@ -621,25 +619,20 @@ void app_open_link(AppState *state, StrSlice url) {
                 return;
             }
         }
-        app_notice(state, "Channel not found in this workspace.");
         return;
     }
     if (!rich_url_is_safe_scheme(url) || url.len >= UNFURL_MAX_URL_BYTES) {
-        app_notice(state, "Blocked unsafe link scheme.");
         return;
-    }
-    if (rich_url_is_idn_or_punycode(url)) {
-        app_notice(state, "Opening internationalized domain (verify spelling carefully).");
     }
     char buf[UNFURL_MAX_URL_BYTES];
     memcpy(buf, url.ptr, url.len);
     buf[url.len] = '\0';
     if (!SDL_OpenURL(buf)) {
-        app_notice(state, "Could not open link in browser.");
+        LOG_WARN("could not open a link: %s", SDL_GetError());
     }
 }
 
-void app_copy_code_block(AppState *state, StrSlice code) {
+void app_copy_code_block(StrSlice code) {
     if (code.len == 0) {
         return;
     }
@@ -649,10 +642,8 @@ void app_copy_code_block(AppState *state, StrSlice code) {
     }
     memcpy(copy, code.ptr, code.len);
     copy[code.len] = '\0';
-    if (SDL_SetClipboardText(copy)) {
-        app_notice(state, "Copied code block to clipboard.");
-    } else {
-        app_notice(state, "Could not copy code to clipboard.");
+    if (!SDL_SetClipboardText(copy)) {
+        LOG_WARN("could not copy to the clipboard: %s", SDL_GetError());
     }
     free(copy);
 }

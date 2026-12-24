@@ -103,7 +103,7 @@ ErrCode db_load_bookmarks(DbContext *db, uint32_t limit, DbBookmarkVisitor visit
 
 ErrCode db_upsert_reminder(DbContext *db, const DbReminder *r) {
     if (db == NULL || r == NULL || r->id == 0 || r->remind_at_ms <= 0 ||
-        r->created_at_ms < 0 || r->state > 1u) {
+        r->created_at_ms < 0 || r->state > DB_REMINDER_STATE_MAX) {
         return ERR_INVALID_ARG;
     }
     StrSlice text = str_from_cstr(r->text);
@@ -167,7 +167,7 @@ ErrCode db_load_reminders(DbContext *db, uint32_t limit, DbReminderVisitor visit
             .message_id = db_column_id(stmt, 2),
             .remind_at_ms = sqlite3_column_int64(stmt, 3),
             .created_at_ms = sqlite3_column_int64(stmt, 4),
-            .state = (st == 1) ? 1u : 0u,
+            .state = (st >= 0 && st <= (int)DB_REMINDER_STATE_MAX) ? (uint8_t)st : 0u,
         };
         if (r.id != 0 && r.remind_at_ms > 0 && r.created_at_ms >= 0 &&
             db_text_is_sane(text, DB_REMINDER_TEXT_MAX, true)) {

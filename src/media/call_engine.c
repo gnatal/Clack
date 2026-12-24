@@ -101,8 +101,6 @@ struct CallEngine {
     uint32_t loss_permille;
     uint32_t jitter_ms;
     char safety_code[CRYPTO_SAFETY_CODE_CHARS];
-    bool has_notice;
-    char notice[CALL_NOTICE_BYTES];
 
     uint32_t audio_seq;
     uint32_t video_frame_id;
@@ -157,11 +155,6 @@ static void call_notify_ui(const CallEngine *e) {
     if (e->wake_fn != NULL) {
         e->wake_fn(e->wake_userdata);
     }
-}
-
-static void call_set_notice_locked(CallEngine *e, const char *text) {
-    snprintf(e->notice, sizeof(e->notice), "%s", text);
-    e->has_notice = true;
 }
 
 static CallQuality call_compute_quality(uint32_t rtt_ms, uint32_t loss_permille, bool has_rtt) {
@@ -271,7 +264,6 @@ static void call_open_mic_locked(CallEngine *e) {
     }
     if (e->mic_stream == NULL) {
         LOG_WARN("call mic unavailable: %s", SDL_GetError());
-        call_set_notice_locked(e, "No microphone available (receive-only call).");
         return;
     }
     e->active_mic_id = (uint32_t)SDL_GetAudioStreamDevice(e->mic_stream);
@@ -296,7 +288,6 @@ static void call_open_speaker_locked(CallEngine *e) {
     }
     if (e->speaker_stream == NULL) {
         LOG_WARN("call speaker unavailable: %s", SDL_GetError());
-        call_set_notice_locked(e, "No audio output device available.");
         return;
     }
     e->active_speaker_id = (uint32_t)SDL_GetAudioStreamDevice(e->speaker_stream);
@@ -317,7 +308,6 @@ static void call_open_camera_locked(CallEngine *e) {
     if (cams == NULL || count <= 0) {
         SDL_free(cams);
         e->cam_desired = false;
-        call_set_notice_locked(e, "No webcam detected.");
         return;
     }
     bool found = false;
@@ -346,7 +336,6 @@ static void call_open_camera_locked(CallEngine *e) {
     if (e->camera == NULL) {
         LOG_WARN("could not open camera: %s", SDL_GetError());
         e->cam_desired = false;
-        call_set_notice_locked(e, "Could not open camera.");
         return;
     }
     e->active_cam_id = (uint32_t)SDL_GetCameraID(e->camera);
@@ -1067,9 +1056,7 @@ void call_engine_set_screen_share(CallEngine *e, bool enabled) {
         screen_capture_close(&e->screen_cap);
         e->screen_enabled = false;
     } else if (e->state == CALL_STATE_ACTIVE && !e->screen_enabled) {
-        if (!screen_capture_has_permission() && !screen_capture_request_permission()) {
-            call_set_notice_locked(e, "Allow Screen Recording in System Settings, then restart Clack.");
-        } else {
+        if (screen_capture_has_permission() || screen_capture_request_permission()) {
             ScreenCapture *cap = NULL;
             ErrCode err = screen_capture_open(0u, false, CALL_VIDEO_ENC_W, CALL_VIDEO_ENC_H, &cap);
             if (err == ERR_OK) {
@@ -1077,7 +1064,7 @@ void call_engine_set_screen_share(CallEngine *e, bool enabled) {
                 e->screen_enabled = true;
                 e->want_keyframe = true;
             } else {
-                call_set_notice_locked(e, "Could not start screen sharing.");
+                LOG_WARN("could not start screen sharing: %s", err_str(err));
             }
         }
     }
@@ -1204,12 +1191,10 @@ void call_engine_on_audio_device_removed(CallEngine *e, uint32_t device_id) {
         if (e->mic_stream != NULL && e->active_mic_id == device_id) {
             call_close_mic_locked(e);
             e->want_reopen_mic = true;
-            call_set_notice_locked(e, "Microphone disconnected - falling back to default.");
         }
         if (e->speaker_stream != NULL && e->active_speaker_id == device_id) {
             call_close_speaker_locked(e);
             e->want_reopen_speaker = true;
-            call_set_notice_locked(e, "Speaker disconnected - falling back to default.");
         }
     }
     pthread_mutex_unlock(&e->lock);
@@ -1227,7 +1212,6 @@ void call_engine_on_camera_device_removed(CallEngine *e, uint32_t cam_id) {
     if (e->camera != NULL && e->active_cam_id == cam_id) {
         call_close_camera_locked(e);
         e->cam_desired = false;
-        call_set_notice_locked(e, "Camera disconnected - switched to audio only.");
     }
     pthread_mutex_unlock(&e->lock);
     call_notify_ui(e);
@@ -1241,7 +1225,6 @@ void call_engine_on_camera_permission(CallEngine *e, bool approved) {
     if (!approved && e->camera != NULL) {
         call_close_camera_locked(e);
         e->cam_desired = false;
-        call_set_notice_locked(e, "Camera permission denied - switched to audio only.");
     }
     pthread_mutex_unlock(&e->lock);
     call_notify_ui(e);
@@ -1277,22 +1260,6 @@ CallSnapshot call_engine_snapshot(const CallEngine *e) {
                             (now - e->remote_video.updated_ms) < CALL_REMOTE_VIDEO_STALE_MS;
     pthread_mutex_unlock(&mut->lock);
     return snap;
-}
-
-bool call_engine_pop_notice(CallEngine *e, char out[CALL_NOTICE_BYTES]) {
-    if (e == NULL || out == NULL) {
-        return false;
-    }
-    bool had = false;
-    pthread_mutex_lock(&e->lock);
-    if (e->has_notice) {
-        memcpy(out, e->notice, CALL_NOTICE_BYTES);
-        e->has_notice = false;
-        e->notice[0] = '\0';
-        had = true;
-    }
-    pthread_mutex_unlock(&e->lock);
-    return had;
 }
 
 bool call_engine_copy_video_frame(CallEngine *e, bool is_local, uint32_t last_gen,

@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/log.h"
 #include "core/bigbuf.h"
 #include "ui/app/personal/app_productivity_internal.h"
 
@@ -179,13 +180,10 @@ void app_prod_snippet_copy(AppState *state, uint32_t row) {
     }
     const AppSnippetCacheEntry *e = app_prod_snippet_lookup(state, msg->attachment.sha256);
     if (e == NULL || !e->is_loaded || e->text == NULL) {
-        app_notice(state, "Snippet is still loading.");
         return;
     }
-    if (SDL_SetClipboardText(e->text)) {
-        app_notice(state, "Snippet copied to clipboard.");
-    } else {
-        app_notice(state, "Could not copy snippet.");
+    if (!SDL_SetClipboardText(e->text)) {
+        LOG_WARN("could not copy to the clipboard: %s", SDL_GetError());
     }
 }
 

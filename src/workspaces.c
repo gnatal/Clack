@@ -332,7 +332,6 @@ void workspaces_open_link(Workspaces *ws, StrSlice uri, Arena *frame) {
     }
     Permalink link = {0};
     if (permalink_parse(uri, &link) != ERR_OK) {
-        app_notice(ws->apps[ws->active], "Ignored an invalid clack:// link.");
         return;
     }
     for (uint32_t i = 0; i < ws->count; i++) {
@@ -342,7 +341,6 @@ void workspaces_open_link(Workspaces *ws, StrSlice uri, Arena *frame) {
             return;
         }
     }
-    app_notice(ws->apps[ws->active], "Ignored a link to a hub that is not set up in this window.");
 }
 
 void workspaces_handle_event(Workspaces *ws, const SDL_Event *event, Arena *frame) {
@@ -412,7 +410,6 @@ static void ws_record(Workspaces *ws, uint32_t index) {
     ErrCode err = workspace_list_upsert(&ws->list, &entry, &saved_at);
     ws->is_listed[index] = true;
     if (err == ERR_ALREADY_EXISTS) {
-        app_notice(ws->apps[ws->active], "That account is already one of your workspaces.");
         if (app->is_added_workspace) {
             app->wants_close_workspace = true;
         }
@@ -432,7 +429,6 @@ static void ws_add(Workspaces *ws) {
     AppConfig config = ws->base;
     ErrCode err = ws_open_session(ws, &config, true);
     if (err != ERR_OK) {
-        app_notice(ws->apps[ws->active], "Could not add a workspace (%s).", err_str(err));
         return;
     }
     AppState *app = ws->apps[ws->count - 1u];

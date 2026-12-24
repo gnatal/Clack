@@ -8,3 +8,9 @@ _clack_client_request_history
 _clack_client_poll
 _clack_client_wait
 _clack_client_session_token
+_clack_client_connect_bot
+_clack_client_register_command
+_clack_client_remove_command
+_clack_client_interaction
+_clack_client_respond
+_clack_client_send_card

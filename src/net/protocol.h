@@ -12,7 +12,11 @@
 #include "core/ringbuf.h"
 #include "core/str.h"
 
-#define PROTO_VERSION              19u
+#define PROTO_VERSION              20u
+#define PROTO_MAX_COMMAND_USAGE_BYTES 80u
+#define PROTO_MAX_COMMAND_ARGS_BYTES  1024u
+#define PROTO_BOT_SIGNATURE_BYTES     32u
+#define PROTO_BOT_EVENT_SIGNED_MAX_BYTES 1280u
 #define PROTO_MAX_CHANNEL_MANAGERS    16u
 #define PROTO_MAX_ADMIN_TEXT_BYTES    128u
 #define PROTO_MAX_REPORT_NOTE_BYTES   250u
@@ -156,6 +160,10 @@ typedef enum {
     PACKET_HUDDLE_KEY          = 0x3A,
     PACKET_ADMIN               = 0x3B,
     PACKET_REPORT_MESSAGE      = 0x3C,
+    PACKET_COMMAND_REGISTER    = 0x3D,
+    PACKET_COMMAND_INVOKE      = 0x3E,
+    PACKET_CARD_ACTION         = 0x3F,
+    PACKET_BOT_RESPOND         = 0x40,
     PACKET_WELCOME         = 0x41,
     PACKET_USER            = 0x42,
     PACKET_CHANNEL         = 0x43,
@@ -199,6 +207,12 @@ typedef enum {
     PACKET_ADMIN_STATS     = 0x69,
     PACKET_ADMIN_LIST_DONE = 0x6A,
     PACKET_MODERATION      = 0x6B,
+    PACKET_COMMAND         = 0x6C,
+    PACKET_EPHEMERAL       = 0x6D,
+    PACKET_BOT_EVENT       = 0x6E,
+    PACKET_ADMIN_BOT       = 0x6F,
+    PACKET_ADMIN_WEBHOOK   = 0x70,
+    PACKET_ADMIN_DELIVERY  = 0x71,
 } PacketType;
 
 typedef enum {
@@ -254,8 +268,39 @@ typedef enum {
     PROTO_ADMIN_SET_QUOTA         = 22,
     PROTO_ADMIN_BARRIER_SET       = 23,
     PROTO_ADMIN_LIST_BARRIERS     = 24,
-    PROTO_ADMIN_OP_MAX            = 24,
+    PROTO_ADMIN_BOT_CREATE        = 25,
+    PROTO_ADMIN_BOT_LIST          = 26,
+    PROTO_ADMIN_BOT_SCOPES        = 27,
+    PROTO_ADMIN_BOT_ROTATE        = 28,
+    PROTO_ADMIN_BOT_REVOKE        = 29,
+    PROTO_ADMIN_BOT_CHANNEL       = 30,
+    PROTO_ADMIN_WEBHOOK_CREATE    = 31,
+    PROTO_ADMIN_WEBHOOK_LIST      = 32,
+    PROTO_ADMIN_WEBHOOK_REVOKE    = 33,
+    PROTO_ADMIN_DELIVERY_LIST     = 34,
+    PROTO_ADMIN_OP_MAX            = 34,
 } ProtoAdminOp;
+
+typedef enum {
+    PROTO_SCOPE_MESSAGES_WRITE  = 0x01u,
+    PROTO_SCOPE_MESSAGES_READ   = 0x02u,
+    PROTO_SCOPE_REACTIONS_WRITE = 0x04u,
+    PROTO_SCOPE_FILES_UPLOAD    = 0x08u,
+    PROTO_SCOPE_COMMANDS_HANDLE = 0x10u,
+    PROTO_SCOPE_MASK            = 0x1Fu,
+} ProtoBotScope;
+
+typedef enum {
+    PROTO_BOT_EVENT_COMMAND = 1,
+    PROTO_BOT_EVENT_ACTION  = 2,
+} ProtoBotEventKind;
+
+typedef enum {
+    PROTO_DELIVERY_WEBHOOK  = 1,
+    PROTO_DELIVERY_COMMAND  = 2,
+    PROTO_DELIVERY_ACTION   = 3,
+    PROTO_DELIVERY_RESPONSE = 4,
+} ProtoDeliveryKind;
 
 typedef enum {
     PROTO_ADMIN_USER_DEACTIVATED = 0x01u,
@@ -331,6 +376,7 @@ typedef enum {
     PROTO_USER_DEACTIVATED = 0x01u,
     PROTO_USER_GUEST       = 0x02u,
     PROTO_USER_REMOTE      = 0x04u,
+    PROTO_USER_BOT         = 0x08u,
 } ProtoUserFlags;
 
 typedef enum {
@@ -482,6 +528,10 @@ typedef enum {
     PROTO_ERR_ACCOUNT_DISABLED  = 22,
     PROTO_ERR_POSTING_RESTRICTED = 23,
     PROTO_ERR_INFO_BARRIER   = 24,
+    PROTO_ERR_APP_OFFLINE    = 25,
+    PROTO_ERR_NO_SUCH_COMMAND = 26,
+    PROTO_ERR_UNAVAILABLE    = 27,
+    PROTO_ERR_MAX            = 27,
 } ProtoError;
 
 typedef struct {
@@ -578,6 +628,7 @@ typedef struct {
             bool is_deactivated;
             bool is_guest;
             bool is_remote;
+            bool is_bot;
             StrSlice name;
             uint64_t global_id;
             ProtoRole role;
@@ -1157,6 +1208,81 @@ typedef struct {
             uint64_t by_user_id;
             StrSlice note;
         } moderation;
+        struct {
+            bool is_delete;
+            StrSlice name;
+            StrSlice usage;
+            StrSlice description;
+        } command_register;
+        struct {
+            uint64_t channel_id;
+            StrSlice name;
+            StrSlice args;
+        } command_invoke;
+        struct {
+            uint64_t channel_id;
+            uint64_t message_id;
+            uint8_t action_index;
+            uint8_t option_index;
+        } card_action;
+        struct {
+            uint64_t interaction_id;
+            bool is_public;
+            StrSlice text;
+        } bot_respond;
+        struct {
+            uint64_t command_id;
+            uint64_t bot_id;
+            bool is_deleted;
+            StrSlice name;
+            StrSlice usage;
+            StrSlice description;
+        } command;
+        struct {
+            uint64_t channel_id;
+            uint64_t bot_id;
+            int64_t sent_at_ms;
+            StrSlice text;
+        } ephemeral;
+        struct {
+            ProtoBotEventKind kind;
+            uint64_t interaction_id;
+            uint64_t user_id;
+            uint64_t channel_id;
+            uint64_t message_id;
+            int64_t issued_at_ms;
+            StrSlice name;
+            StrSlice user_name;
+            StrSlice value;
+            uint8_t signature[PROTO_BOT_SIGNATURE_BYTES];
+        } bot_event;
+        struct {
+            uint64_t user_id;
+            uint32_t scopes;
+            bool is_online;
+            bool is_revoked;
+            uint32_t channel_count;
+            uint32_t command_count;
+            int64_t created_at_ms;
+            StrSlice name;
+        } admin_bot;
+        struct {
+            uint64_t webhook_id;
+            uint64_t bot_id;
+            uint64_t channel_id;
+            int64_t created_at_ms;
+            int64_t last_used_ms;
+            uint32_t delivered;
+            uint32_t failed;
+            StrSlice label;
+        } admin_webhook;
+        struct {
+            int64_t at_ms;
+            ProtoDeliveryKind kind;
+            uint64_t bot_id;
+            uint64_t channel_id;
+            StrSlice detail;
+        } admin_delivery;
     } data;
 } Packet;
 
@@ -1209,6 +1335,8 @@ ErrCode proto_policy_signed_bytes(const uint8_t identity[PROTO_IDENTITY_BYTES], 
                                   uint8_t compliance_flags, int64_t issued_at_ms, uint8_t *out, size_t cap,
                                   size_t *out_len);
 bool proto_admin_text_is_valid(StrSlice text, size_t max_len);
+bool proto_command_name_is_valid(StrSlice name);
+ErrCode proto_bot_event_signed_bytes(const Packet *p, uint64_t bot_id, uint8_t *out, size_t cap, size_t *out_len);
 
 ErrCode proto_error_to_err(ProtoError code);
 ProtoError proto_error_from_err(ErrCode err);

@@ -1,5 +1,8 @@
 #include "ui/components/chat/input_bar.h"
 
+#include "ui/components/chat/chat_feed.h"
+#include "ui/components/chat/chat_feed_internal.h"
+
 #include <math.h>
 #include <stdalign.h>
 #include <string.h>
@@ -585,6 +588,96 @@ static void input_bar_suggestion(const AppState *state, const EmojiMatch *match,
     }
 }
 
+static void input_bar_command_row(const AppState *state, const AppCommand *c, uint32_t index, bool is_selected,
+                                  Arena *frame) {
+    Clay_ElementId id = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_COMMAND_PICK, 0, 0, index));
+    bool is_lit = is_selected || Clay_PointerOver(id);
+    const char *bot = (c->bot_id != 0) ? dir_user_label(dir_find_user(&state->dir, c->bot_id)) : TR("built in");
+    const char *description = (c->bot_id != 0) ? c->description : TR("Set a reminder only you can see");
+    CLAY({.id = id,
+          .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .padding = {8, 8, 4, 4},
+                     .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 1},
+          .backgroundColor = is_lit ? THEME_ROW_ACTIVE : THEME_MODAL,
+          .cornerRadius = CLAY_CORNER_RADIUS(6),
+          .clip = {.horizontal = true}}) {
+        CLAY_TEXT(clay_str(ui_frame_format(frame, "/%s %s", c->name, c->usage)),
+                  CLAY_TEXT_CONFIG({.fontId = FONT_ID_SMALL_BOLD, .fontSize = FONT_SIZE_SMALL,
+                                    .textColor = is_lit ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+                                    .wrapMode = CLAY_TEXT_WRAP_NONE}));
+        CLAY_TEXT(clay_str(ui_frame_format(frame, "%s%s%s", description, (description[0] != '\0') ? "  \u00b7  " : "",
+                                           bot)),
+                  input_bar_small_text(is_lit ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT_DIM));
+    }
+}
+
+static void input_bar_commands(const AppState *state, Arena *frame) {
+    AppCommandSuggestions s = {0};
+    if (state->modal != MODAL_NONE || !app_command_suggestions(state, &s)) {
+        return;
+    }
+    bool is_own_command = s.is_hint_only && s.items[0]->bot_id == 0;
+    uint32_t selected = state->apps->suggestion_index % s.count;
+    CLAY({
+        .id = CLAY_ID("CommandPopup"),
+        .layout = {.sizing = {CLAY_SIZING_FIXED(420), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(4),
+                   .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 2},
+        .backgroundColor = THEME_MODAL,
+        .cornerRadius = CLAY_CORNER_RADIUS(THEME_RADIUS),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+        .floating = {.attachTo = CLAY_ATTACH_TO_PARENT,
+                     .attachPoints = {.element = CLAY_ATTACH_POINT_LEFT_BOTTOM, .parent = CLAY_ATTACH_POINT_LEFT_TOP},
+                     .offset = {THEME_PAD_L, 0},
+                     .zIndex = 8},
+    }) {
+        for (uint32_t i = 0; i < s.count; i++) {
+            input_bar_command_row(state, s.items[i], i, !s.is_hint_only && i == selected, frame);
+        }
+        if (!is_own_command) {
+            CLAY({.layout = {.padding = {8, 8, 3, 3}}}) {
+                const char *note = s.has_app_commands
+                                       ? TR("The app and this server can read what you send with a command.")
+                                       : TR("No apps in this channel yet. Admins add them in Apps & Integrations.");
+                CLAY_TEXT(clay_str(str_from_cstr(note)), input_bar_small_text(THEME_TEXT_DIM));
+            }
+        }
+    }
+}
+
+static void input_bar_ephemeral(const AppState *state, uint32_t index, Arena *frame) {
+    const AppEphemeral *e = &state->apps->ephemerals[index];
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .padding = {10, 6, 5, 5}, .childGap = 8},
+          .backgroundColor = THEME_INPUT_BG,
+          .cornerRadius = CLAY_CORNER_RADIUS(6),
+          .border = {.color = THEME_LINK, .width = {.left = 3}}}) {
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                         .childGap = 2}}) {
+            const char *from = (e->bot_id != 0) ? dir_user_label(dir_find_user(&state->dir, e->bot_id)) : "Clack";
+            CLAY_TEXT(clay_str(ui_frame_format(frame, "%s  \u00b7  %s", from, TR("Only visible to you"))),
+                      input_bar_small_text(THEME_TEXT_DIM));
+            rich_view_body(state, CLAY_IDI("EphemeralText", index), str_from_cstr(e->text),
+                           fmaxf(chat_feed_width() - 80.0f, 160.0f), THEME_TEXT, 0, 0, frame);
+        }
+        IconTool dismiss = {.icon = UI_ICON_CLOSE, .tooltip = str_from_cstr(TR("Dismiss")), .is_tip_above = true};
+        icon_tool(CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_EPHEMERAL_DISMISS, 0, 0, index)), &dismiss, frame);
+    }
+}
+
+static void input_bar_ephemerals(const AppState *state, Arena *frame) {
+    uint32_t rows[APP_APPS_SHOWN_EPHEMERALS];
+    uint32_t count = app_ephemerals_for(state, state->active_channel_id, rows);
+    if (count == 0) {
+        return;
+    }
+    CLAY({.id = CLAY_ID("EphemeralStrip"),
+          .layout = {.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_FIT(0, 220)},
+                     .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 4},
+          .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()}}) {
+        for (uint32_t i = count; i > 0; i--) {
+            input_bar_ephemeral(state, rows[i - 1u], frame);
+        }
+    }
+}
+
 static void input_bar_autocomplete(const AppState *state, Arena *frame) {
     if (state->thread.is_open && state->thread.has_focus) {
         return;
@@ -739,9 +832,11 @@ void input_bar_layout(const AppState *state, Arena *frame) {
     }) {
         input_bar_autocomplete(state, frame);
         account_mention_popup(state, frame);
+        input_bar_commands(state, frame);
         input_bar_send_later_popover(state, frame);
         input_bar_transfers_for(state, 0u, frame);
         input_bar_edit_banner(state);
+        input_bar_ephemerals(state, frame);
         CLAY({
             .layout = {
                 .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},

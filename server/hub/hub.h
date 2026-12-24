@@ -18,6 +18,8 @@
 #define HUB_MAX_PATH_BYTES         1024u
 #define HUB_DEFAULT_WORKSPACE_NAME "Clack"
 
+#define HUB_MAX_PUBLIC_URL_BYTES   72u
+
 #define HUB_MAX_FED_PEERS      4u
 #define HUB_MAX_FED_CHANNELS   8u
 #define HUB_MAX_FED_HOST_BYTES 128u
@@ -74,6 +76,10 @@ typedef struct {
     bool has_admin_listener;
     const char *admin_host;
     uint16_t admin_port;
+    bool has_webhook_listener;
+    const char *webhook_host;
+    uint16_t webhook_port;
+    const char *webhook_public_url;
     const char *workspace_name;
     HubLiveSettings live;
     HubReloadFn reload_fn;
@@ -106,6 +112,7 @@ void hub_request_stop(Hub *hub);
 void hub_request_reload(Hub *hub);
 ErrCode hub_apply_live_settings(Hub *hub, const HubLiveSettings *settings);
 uint16_t hub_admin_port(const Hub *hub);
+uint16_t hub_webhook_port(const Hub *hub);
 bool hub_uses_tls(const Hub *hub);
 void hub_identity_fingerprint(const Hub *hub, char out[AUTH_FINGERPRINT_CHARS]);
 void hub_identity_public(const Hub *hub, uint8_t out[AUTH_IDENTITY_PUBLIC_BYTES]);

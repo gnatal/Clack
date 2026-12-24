@@ -4,8 +4,8 @@ Writing, sending, forwarding and translating messages, with their media and emoj
 
 ## `app_composer.c`
 - **File overview:** Sends the composer: a new message, an edit, staged files, or an offline queue entry.
-- `app_notice(state, "This channel is archived: it is read-only.");` — The draft stays.
-- `app_notice(state, "Only this channel's managers can post here.");` — Part 21; the draft stays.
+- `if (app_active_is_archived(state)) {` — The draft stays.
+- `if (state->editing_message_id == 0 && !app_may_post(state, channel, false)) {` — Part 21; the draft stays.
 - `app_prod_on_own_send(state);` — Part 14A: the next keystroke may announce typing again.
 - `ErrCode err = (channel->dm_peer_id != 0) ? app_e2ee_send_dm_text(state, channel, nonce, text)` — Optimistic local send (Part 7). Everything is end-to-end encrypted before it reaches the hub: direct messages pairwise (Part 9), #channels with Sender Keys (Part 10). The hub only ever stores ciphertext.
 - `static char display[PROTO_MAX_TEXT_BYTES];` — UI thread only.

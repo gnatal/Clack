@@ -197,6 +197,8 @@ endfunction()
 function(clack_server_fuzz_tests)
     clack_fuzz(fuzz_server_config tests/fuzz/fuzz_server_config.c clack_hub)
     clack_fuzz(fuzz_scim          tests/fuzz/fuzz_scim.c          clack_hub)
+    clack_fuzz(fuzz_card          tests/fuzz/fuzz_card.c          clack_hub)
+    add_test(NAME fuzz_card_replay COMMAND fuzz_card_replay ${CMAKE_SOURCE_DIR}/tests/fixtures/card)
     clack_fuzz(fuzz_segment_log   tests/fuzz/fuzz_segment_log.c   clack_hub)
     clack_fuzz(fuzz_avatar        tests/fuzz/fuzz_avatar.c        clack_avatar)
     add_test(NAME fuzz_server_config_replay COMMAND fuzz_server_config_replay
@@ -226,6 +228,7 @@ add_library(clack_core STATIC
     src/core/unicode.c
     src/core/emoji_data.c
     src/core/json.c
+    src/core/card.c
 )
 target_include_directories(clack_core PUBLIC src)
 target_link_libraries(clack_core PUBLIC Threads::Threads)
@@ -233,7 +236,7 @@ clack_strict(clack_core)
 
 add_library(clack_crypto STATIC src/crypto/crypto.c src/crypto/auth.c src/crypto/update_manifest.c src/crypto/media_crypto.c src/crypto/e2ee.c
     src/crypto/sender_keys.c src/crypto/page_cipher.c src/crypto/replay_set.c src/crypto/totp.c src/crypto/device_link.c
-    src/crypto/doc_keys.c src/crypto/oidc_jwt.c src/crypto/report_seal.c)
+    src/crypto/doc_keys.c src/crypto/oidc_jwt.c src/crypto/report_seal.c src/crypto/bot_auth.c)
 target_link_libraries(clack_crypto PUBLIC clack_core PRIVATE PkgConfig::SODIUM)
 if(OpenSSL_FOUND)
     # HMAC-SHA1 for TOTP (Part 15): libsodium has no SHA-1.
@@ -306,6 +309,7 @@ add_library(clack_net STATIC
     src/net/protocol_v15.c
     src/net/protocol_v17.c
     src/net/protocol_v19.c
+    src/net/protocol_v20.c
     src/net/fed.c
     src/net/link.c
     src/net/tls.c
@@ -313,6 +317,7 @@ add_library(clack_net STATIC
     src/net/transport_v14.c
     src/net/transport_v15.c
     src/net/transport_v19.c
+    src/net/transport_v20.c
     src/net/transfer.c
     src/net/jitter.c
     src/net/http_client.c
@@ -453,6 +458,7 @@ add_library(clack_ui_logic STATIC
     src/ui/model/personal/bookmarks.c
     src/ui/model/text/snippet.c
     src/ui/model/text/mentions.c
+    src/ui/model/text/slash_command.c
     src/ui/model/personal/notify_rules.c
     src/ui/model/sync/crdt.c
     src/ui/model/sync/canvas_crdt.c
@@ -534,7 +540,13 @@ if(NOT CLACK_CLIENT_ONLY)
         server/features/auth/hub_security.c
         server/ops/hub_metrics.c
         server/ops/hub_status.c
+        server/ops/hub_http.c
         server/ops/hub_admin.c
+        server/features/apps/hub_bots.c
+        server/features/apps/hub_commands.c
+        server/features/apps/hub_webhooks.c
+        server/features/apps/slack_payload.c
+        server/features/apps/db_apps.c
         server/ops/hub_ops.c
         server/features/auth/hub_invite.c
         server/features/productivity/hub_productivity.c
@@ -592,6 +604,11 @@ endif()
 clack_strict(clack_client)
 install(TARGETS clack_client LIBRARY DESTINATION lib RUNTIME DESTINATION bin ARCHIVE DESTINATION lib)
 install(FILES include/clack/clack_client.h DESTINATION include/clack)
+
+# Starter bot in C (tools/bots/README.md).
+add_executable(clack_template_bot tools/bots/template_bot.c)
+target_link_libraries(clack_template_bot PRIVATE clack_client)
+clack_strict(clack_template_bot)
 
 # Mock clients for load testing a running hub (see README).
 add_executable(clack_loadgen tools/loadgen.c)
@@ -666,6 +683,8 @@ add_executable(clack
     src/ui/app/channels/app_channels.c
     src/ui/app/admin/app_admin.c
     src/ui/app/admin/app_admin_actions.c
+    src/ui/app/admin/app_admin_apps.c
+    src/ui/app/apps/app_apps.c
     src/ui/app/app_polish.c
     src/ui/platform/a11y.c
     src/ui/platform/a11y_focus.c
@@ -692,6 +711,7 @@ add_executable(clack
     src/ui/components/navigation/channel_header.c
     src/ui/components/dialogs/channel_views.c
     src/ui/components/dialogs/admin_console.c
+    src/ui/components/dialogs/admin_apps.c
     src/ui/components/chat/input_bar.c
     src/ui/components/panels/member_list.c
     src/ui/components/dialogs/modals.c
@@ -784,6 +804,8 @@ foreach(app_test test_dm_replay test_auth_refused)
     endif()
 endforeach()
 clack_test(test_auth       tests/unit/test_auth.c       clack_crypto)
+clack_test(test_bot_auth   tests/unit/test_bot_auth.c   clack_crypto)
+clack_test(test_card       tests/unit/test_card.c       clack_core)
 clack_test(test_keychain   tests/unit/test_keychain.c   clack_keychain clack_crypto)
 clack_test(test_avatar_table tests/unit/test_avatar_table.c clack_ui_logic)
 clack_test(test_db         tests/unit/test_db.c         clack_db)
@@ -812,6 +834,7 @@ if(UNIX AND NOT APPLE)
 endif()
 # Part 15: mentions, notifications, 2FA, multi-device key sync.
 clack_test(test_mentions       tests/unit/test_mentions.c       clack_ui_logic)
+clack_test(test_slash_command  tests/unit/test_slash_command.c  clack_ui_logic)
 clack_test(test_canvas_crdt    tests/unit/test_canvas_crdt.c    clack_ui_logic)
 clack_test(test_lists_table    tests/unit/test_lists_table.c    clack_ui_logic)
 clack_test(test_sidebar_sections tests/unit/test_sidebar_sections.c clack_ui_logic)
@@ -879,6 +902,9 @@ if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
     clack_test(test_part21     tests/integration/test_part21.c clack_hub clack_net clack_crypto)
     set_tests_properties(test_part21 PROPERTIES TIMEOUT 180)
     # Part 22: the companion ABI against an in-process hub.
+    clack_test(test_slack_payload tests/unit/test_slack_payload.c clack_hub)
+    clack_test(test_apps       tests/integration/test_apps.c clack_client clack_hub clack_net clack_crypto)
+    set_tests_properties(test_apps PROPERTIES TIMEOUT 120)
     clack_test(test_client_abi tests/integration/test_client_abi.c clack_client clack_hub clack_net clack_crypto)
     set_tests_properties(test_client_abi PROPERTIES TIMEOUT 120)
 endif()
@@ -917,6 +943,7 @@ find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_FOUND)
     # Part 22: locales/en.json must list every TR() msgid in src/.
     add_test(NAME i18n_msgids COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/i18n/extract.py --check)
+    add_test(NAME bots_python COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/bots/tests/test_bots.py)
 endif()
 clack_test(test_group_media_crypto tests/unit/test_group_media_crypto.c clack_net clack_crypto)
 clack_test(test_screen_annotate    tests/unit/test_screen_annotate.c    clack_media_codec clack_platform)

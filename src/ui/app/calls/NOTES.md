@@ -10,7 +10,6 @@ Calls and huddles.
 - `static void app_call_on_ring(AppState *state, const NetEvent *evt) {` — Network signaling events
 - `if (c->state == CALL_STATE_OUTGOING) {` — Hub confirmation of our outgoing call with its call_id.
 - `NetCommand cmd = {0};` — Already busy on another call; decline politely.
-- `state->notice[0] = '\0';` — Clears the call-setup notice.
 - `static void app_call_upload_video(AppState *state, bool is_local) {` — Per-frame drain, video texture upload & hot-plug events
 - `if (c->call_id != 0 &&` — Sync mute / camera / speaking badge to peer over signaling when changed.
 

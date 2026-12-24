@@ -7,6 +7,7 @@
 #include "crypto/crypto.h"
 #include "hub/hub_ctx.h"
 #include "enterprise/audit_log.h"
+#include "ops/hub_http.h"
 #include "ops/ops_api.h"
 #include "enterprise/admin_api.h"
 #include "enterprise/moderation_api.h"
@@ -42,79 +43,7 @@ typedef struct {
     bool has_failed;
 } ScimOut;
 
-static size_t scim_header_end(const HubAdminConn *c) {
-    for (size_t i = 0; i + 3u < c->request_len; i++) {
-        if (memcmp(&c->request[i], "\r\n\r\n", 4) == 0) {
-            return i + 4u;
-        }
-    }
-    return 0;
-}
-
-static bool scim_ci_prefix(StrSlice s, const char *prefix) {
-    size_t n = strlen(prefix);
-    if (s.len < n) {
-        return false;
-    }
-    for (size_t i = 0; i < n; i++) {
-        char a = s.ptr[i];
-        char b = prefix[i];
-        if (a >= 'A' && a <= 'Z') {
-            a = (char)(a - 'A' + 'a');
-        }
-        if (b >= 'A' && b <= 'Z') {
-            b = (char)(b - 'A' + 'a');
-        }
-        if (a != b) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static StrSlice scim_header(StrSlice headers, const char *name) {
-    size_t pos = 0;
-    while (pos < headers.len) {
-        size_t end = pos;
-        while (end < headers.len && headers.ptr[end] != '\n') {
-            end++;
-        }
-        StrSlice line = str_make(headers.ptr + pos, end - pos);
-        if (scim_ci_prefix(line, name)) {
-            size_t v = strlen(name);
-            while (v < line.len && line.ptr[v] == ' ') {
-                v++;
-            }
-            size_t vend = line.len;
-            while (vend > v && (line.ptr[vend - 1u] == '\r' || line.ptr[vend - 1u] == ' ')) {
-                vend--;
-            }
-            return str_make(line.ptr + v, vend - v);
-        }
-        pos = end + 1u;
-    }
-    return str_make("", 0);
-}
-
-static bool scim_parse_size(StrSlice text, size_t max, size_t *out) {
-    if (text.len == 0 || text.len > 7u) {
-        return false;
-    }
-    size_t v = 0;
-    for (size_t i = 0; i < text.len; i++) {
-        if (text.ptr[i] < '0' || text.ptr[i] > '9') {
-            return false;
-        }
-        v = v * 10u + (size_t)(text.ptr[i] - '0');
-    }
-    if (v > max) {
-        return false;
-    }
-    *out = v;
-    return true;
-}
-
-bool hub_scim_is_request(const HubAdminConn *c) {
+bool hub_scim_is_request(const HubHttpConn *c) {
     StrSlice line = str_make(c->request, c->request_len);
     const char *methods[] = {"GET ", "POST ", "PUT ", "PATCH ", "DELETE "};
     for (size_t i = 0; i < sizeof(methods) / sizeof(methods[0]); i++) {
@@ -125,22 +54,6 @@ bool hub_scim_is_request(const HubAdminConn *c) {
         }
     }
     return false;
-}
-
-bool hub_scim_request_complete(const HubAdminConn *c) {
-    size_t head = scim_header_end(c);
-    if (head == 0) {
-        return false;
-    }
-    size_t body_len = 0;
-    StrSlice length = scim_header(str_make(c->request, head), "content-length:");
-    if (length.len == 0) {
-        return true;
-    }
-    if (!scim_parse_size(length, sizeof(c->request) - head, &body_len)) {
-        return true;
-    }
-    return c->request_len >= head + body_len;
 }
 
 static ScimMethod scim_method(StrSlice line, size_t *out_skip) {
@@ -160,8 +73,8 @@ static ScimMethod scim_method(StrSlice line, size_t *out_skip) {
     return SCIM_OTHER;
 }
 
-static bool scim_parse_request(const HubAdminConn *c, ScimRequest *out) {
-    size_t head = scim_header_end(c);
+static bool scim_parse_request(const HubHttpConn *c, ScimRequest *out) {
+    size_t head = hub_http_header_end(c);
     if (head == 0) {
         return false;
     }
@@ -185,8 +98,8 @@ static bool scim_parse_request(const HubAdminConn *c, ScimRequest *out) {
     out->query = (q < target.len) ? str_make(target.ptr + q + 1u, target.len - q - 1u) : str_make("", 0);
     out->headers = str_make(c->request + line_end, head - line_end);
     size_t body_len = 0;
-    StrSlice length = scim_header(out->headers, "content-length:");
-    if (length.len > 0 && (!scim_parse_size(length, c->request_len - head, &body_len))) {
+    StrSlice length = hub_http_header(out->headers, "content-length:");
+    if (length.len > 0 && (!hub_http_parse_size(length, c->request_len - head, &body_len))) {
         return false;
     }
     out->body = str_make(c->request + head, body_len);
@@ -228,16 +141,16 @@ static void scim_str(ScimOut *o, StrSlice s) {
     scim_raw(o, "\"", 1);
 }
 
-static void scim_send(HubAdminConn *c, int status, const char *reason, const ScimOut *o) {
+static void scim_send(HubHttpConn *c, int status, const char *reason, const ScimOut *o) {
     if (o->has_failed) {
         static const char body[] = "{\"status\":\"500\",\"detail\":\"response too large\"}";
-        hub_admin_respond(c, 500, "Internal Server Error", SCIM_CONTENT_TYPE, body, sizeof(body) - 1u);
+        hub_http_respond(c, 500, "Internal Server Error", SCIM_CONTENT_TYPE, body, sizeof(body) - 1u);
         return;
     }
-    hub_admin_respond(c, status, reason, SCIM_CONTENT_TYPE, o->text, o->len);
+    hub_http_respond(c, status, reason, SCIM_CONTENT_TYPE, o->text, o->len);
 }
 
-static void scim_error(HubAdminConn *c, int status, const char *reason, const char *scim_type, const char *detail) {
+static void scim_error(HubHttpConn *c, int status, const char *reason, const char *scim_type, const char *detail) {
     ScimOut o = {0};
     scim_cstr(&o, "{\"schemas\":[\"urn:ietf:params:scim:api:messages:2.0:Error\"],\"status\":\"");
     char code[8];
@@ -312,7 +225,7 @@ static void scim_note_denied(Hub *hub) {
 }
 
 static bool scim_user_listed(const HubUser *u) {
-    return !u->is_remote && !u->is_deactivated && u->guest_kind == PROTO_GUEST_NONE;
+    return !u->is_remote && !u->is_bot && !u->is_deactivated && u->guest_kind == PROTO_GUEST_NONE;
 }
 
 static int32_t scim_user_from_path(const Hub *hub, StrSlice path) {
@@ -384,7 +297,7 @@ static bool scim_filter_name(const char *filter, StrSlice *out_name) {
     }
     static const char prefix[] = "username eq \"";
     StrSlice f = str_from_cstr(filter);
-    if (!scim_ci_prefix(f, prefix) || f.len < sizeof(prefix) || f.ptr[f.len - 1u] != '"') {
+    if (!hub_http_has_prefix(f, prefix) || f.len < sizeof(prefix) || f.ptr[f.len - 1u] != '"') {
         return false;
     }
     *out_name = str_make(f.ptr + sizeof(prefix) - 1u, f.len - sizeof(prefix));
@@ -394,7 +307,7 @@ static bool scim_filter_name(const char *filter, StrSlice *out_name) {
 static uint32_t scim_query_u32(StrSlice query, const char *key, uint32_t fallback, uint32_t max) {
     char text[16];
     size_t v = 0;
-    if (!scim_query_value(query, key, text, sizeof(text)) || !scim_parse_size(str_from_cstr(text), max, &v)) {
+    if (!scim_query_value(query, key, text, sizeof(text)) || !hub_http_parse_size(str_from_cstr(text), max, &v)) {
         return fallback;
     }
     return (uint32_t)v;
@@ -412,7 +325,7 @@ static bool scim_filter_handle(StrSlice name, char *out, size_t cap) {
     return scim_handle_from(user_name, out, cap);
 }
 
-static void scim_list_users(Hub *hub, HubAdminConn *c, const ScimRequest *req) {
+static void scim_list_users(Hub *hub, HubHttpConn *c, const ScimRequest *req) {
     char filter[160];
     StrSlice name = {0};
     if (!scim_query_value(req->query, "filter", filter, sizeof(filter)) || !scim_filter_name(filter, &name)) {
@@ -457,7 +370,7 @@ static void scim_list_users(Hub *hub, HubAdminConn *c, const ScimRequest *req) {
     scim_send(c, 200, "OK", &o);
 }
 
-static void scim_send_user(HubAdminConn *c, int status, const char *reason, const HubUser *u) {
+static void scim_send_user(HubHttpConn *c, int status, const char *reason, const HubUser *u) {
     ScimOut o = {0};
     scim_user_json(&o, u);
     scim_send(c, status, reason, &o);
@@ -513,7 +426,7 @@ static bool scim_handle_from(const char *user_name, char *out, size_t cap) {
     return proto_user_name_is_valid(str_make(out, n));
 }
 
-static void scim_create_user(Hub *hub, HubAdminConn *c, const ScimRequest *req) {
+static void scim_create_user(Hub *hub, HubHttpConn *c, const ScimRequest *req) {
     ScimJson *j = calloc(1, sizeof(*j));
     char user_name[128] = {0};
     char external[SDB_MAX_SSO_SUBJECT_BYTES + 1] = {0};
@@ -582,7 +495,7 @@ static bool scim_patch_active(const ScimJson *j, bool *out_active) {
     return has_value;
 }
 
-static void scim_update_user(Hub *hub, HubAdminConn *c, const ScimRequest *req, int32_t index) {
+static void scim_update_user(Hub *hub, HubHttpConn *c, const ScimRequest *req, int32_t index) {
     ScimJson *j = calloc(1, sizeof(*j));
     bool is_active = true;
     bool has_active = false;
@@ -603,7 +516,7 @@ static void scim_update_user(Hub *hub, HubAdminConn *c, const ScimRequest *req, 
     scim_send_user(c, 200, "OK", &hub->users[index]);
 }
 
-static void scim_delete_user(Hub *hub, HubAdminConn *c, int32_t index) {
+static void scim_delete_user(Hub *hub, HubHttpConn *c, int32_t index) {
     if (!scim_may_change(hub, index)) {
         scim_error(c, 403, "Forbidden", NULL, "owners are not changed by provisioning");
         return;
@@ -612,10 +525,10 @@ static void scim_delete_user(Hub *hub, HubAdminConn *c, int32_t index) {
         scim_error(c, 500, "Internal Server Error", NULL, "could not deactivate the user");
         return;
     }
-    hub_admin_respond(c, 204, "No Content", SCIM_CONTENT_TYPE, "", 0);
+    hub_http_respond(c, 204, "No Content", SCIM_CONTENT_TYPE, "", 0);
 }
 
-static void scim_service_config(HubAdminConn *c) {
+static void scim_service_config(HubHttpConn *c) {
     static const char body[] =
         "{\"schemas\":[\"urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig\"],"
         "\"patch\":{\"supported\":true},\"bulk\":{\"supported\":false,\"maxOperations\":0,\"maxPayloadSize\":0},"
@@ -623,10 +536,10 @@ static void scim_service_config(HubAdminConn *c) {
         "\"sort\":{\"supported\":false},\"etag\":{\"supported\":false},"
         "\"authenticationSchemes\":[{\"type\":\"oauthbearertoken\",\"name\":\"Bearer token\","
         "\"description\":\"clack_server --scim-token\"}]}";
-    hub_admin_respond(c, 200, "OK", SCIM_CONTENT_TYPE, body, sizeof(body) - 1u);
+    hub_http_respond(c, 200, "OK", SCIM_CONTENT_TYPE, body, sizeof(body) - 1u);
 }
 
-static void scim_dispatch(Hub *hub, HubAdminConn *c, const ScimRequest *req) {
+static void scim_dispatch(Hub *hub, HubHttpConn *c, const ScimRequest *req) {
     bool is_users = str_equals(req->path, str_from_cstr(SCIM_PREFIX "Users"));
     if (str_equals(req->path, str_from_cstr(SCIM_PREFIX "ServiceProviderConfig")) && req->method == SCIM_GET) {
         scim_service_config(c);
@@ -655,9 +568,9 @@ static void scim_dispatch(Hub *hub, HubAdminConn *c, const ScimRequest *req) {
     }
 }
 
-void hub_scim_route(Hub *hub, HubAdminConn *c) {
+void hub_scim_route(Hub *hub, HubHttpConn *c) {
     if (!hub->config.has_scim_token) {
-        hub_admin_respond_text(c, 404, "Not Found", "not found\n");
+        hub_http_respond_text(c, 404, "Not Found", "not found\n");
         return;
     }
     ScimRequest req = {0};
@@ -665,7 +578,7 @@ void hub_scim_route(Hub *hub, HubAdminConn *c) {
         scim_error(c, 400, "Bad Request", NULL, "malformed request");
         return;
     }
-    if (!scim_token_ok(hub, scim_header(req.headers, "authorization:"))) {
+    if (!scim_token_ok(hub, hub_http_header(req.headers, "authorization:"))) {
         scim_note_denied(hub);
         scim_error(c, 401, "Unauthorized", NULL, "a valid bearer token is required");
         return;

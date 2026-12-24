@@ -18,3 +18,8 @@ Extracted code comments for `src/client/`, anchored by file and nearby symbol.
 - `net_event_release(&evt);` — Wipes the session token copy in WELCOME.
 - `crypto_wipe(client->token, sizeof(client->token));` — Handed over once.
 
+## Bots
+- `int32_t clack_client_connect_bot(` — The token text is parsed and wiped here; only the derived callback key stays in the client.
+- `static bool clack_interaction_is_fresh(` — A signed event is accepted once and within 15 minutes, so a recorded one cannot be replayed at the bot.
+- `(void)clack_client_request_history(c, out->channel_id, 0);` — Skipped for bots: most have no read scope, and the rest rarely want the whole history.
+- `CLACK_HISTORY_NONE` — A message id above every real one: subscribes to live messages without paging.

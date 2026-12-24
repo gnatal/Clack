@@ -60,6 +60,7 @@ Packet hub_user_packet(const HubUser *user) {
     p.data.user.is_guest = user->guest_kind != PROTO_GUEST_NONE;
     p.data.user.global_id = user->global_id;
     p.data.user.is_remote = user->is_remote;
+    p.data.user.is_bot = user->is_bot;
     p.data.user.name = str_make(user->name, user->name_len);
     return p;
 }

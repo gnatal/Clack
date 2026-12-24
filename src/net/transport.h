@@ -77,6 +77,10 @@ typedef enum {
     NET_CMD_HUDDLE_KEY,
     NET_CMD_ADMIN,
     NET_CMD_REPORT_MESSAGE,
+    NET_CMD_COMMAND_REGISTER,
+    NET_CMD_COMMAND_INVOKE,
+    NET_CMD_CARD_ACTION,
+    NET_CMD_BOT_RESPOND,
 } NetCommandType;
 
 typedef enum {
@@ -394,6 +398,30 @@ typedef struct {
             uint8_t *sealed;
             size_t sealed_len;
         } report_message;
+        struct {
+            bool is_delete;
+            char name[PROTO_MAX_NAME_BYTES + 1];
+            char usage[PROTO_MAX_COMMAND_USAGE_BYTES + 1];
+            char description[PROTO_MAX_ADMIN_TEXT_BYTES + 1];
+        } command_register;
+        struct {
+            uint64_t channel_id;
+            char name[PROTO_MAX_NAME_BYTES + 1];
+            char *args;
+            size_t args_len;
+        } command_invoke;
+        struct {
+            uint64_t channel_id;
+            uint64_t message_id;
+            uint8_t action_index;
+            uint8_t option_index;
+        } card_action;
+        struct {
+            uint64_t interaction_id;
+            bool is_public;
+            char *text;
+            size_t text_len;
+        } bot_respond;
     } data;
 } NetCommand;
 
@@ -459,6 +487,12 @@ typedef enum {
     NET_EVT_ADMIN_STATS,
     NET_EVT_ADMIN_LIST_DONE,
     NET_EVT_MODERATION,
+    NET_EVT_COMMAND,
+    NET_EVT_EPHEMERAL,
+    NET_EVT_BOT_EVENT,
+    NET_EVT_ADMIN_BOT,
+    NET_EVT_ADMIN_WEBHOOK,
+    NET_EVT_ADMIN_DELIVERY,
 } NetEventType;
 
 typedef struct {
@@ -483,6 +517,7 @@ typedef struct {
             bool is_deactivated;
             bool is_guest;
             bool is_remote;
+            bool is_bot;
             uint64_t global_id;
             char name[PROTO_MAX_NAME_BYTES + 1];
             ProtoRole role;
@@ -911,6 +946,61 @@ typedef struct {
             uint64_t by_user_id;
             char note[PROTO_MAX_REPORT_NOTE_BYTES + 1];
         } moderation;
+        struct {
+            uint64_t command_id;
+            uint64_t bot_id;
+            bool is_deleted;
+            char name[PROTO_MAX_NAME_BYTES + 1];
+            char usage[PROTO_MAX_COMMAND_USAGE_BYTES + 1];
+            char description[PROTO_MAX_ADMIN_TEXT_BYTES + 1];
+        } command;
+        struct {
+            uint64_t channel_id;
+            uint64_t bot_id;
+            int64_t sent_at_ms;
+            char *text;
+            size_t text_len;
+        } ephemeral;
+        struct {
+            ProtoBotEventKind kind;
+            uint64_t interaction_id;
+            uint64_t user_id;
+            uint64_t channel_id;
+            uint64_t message_id;
+            int64_t issued_at_ms;
+            char name[PROTO_MAX_NAME_BYTES + 1];
+            char user_name[PROTO_MAX_NAME_BYTES + 1];
+            char *value;
+            size_t value_len;
+            uint8_t signature[PROTO_BOT_SIGNATURE_BYTES];
+        } bot_event;
+        struct {
+            uint64_t user_id;
+            uint32_t scopes;
+            bool is_online;
+            bool is_revoked;
+            uint32_t channel_count;
+            uint32_t command_count;
+            int64_t created_at_ms;
+            char name[PROTO_MAX_NAME_BYTES + 1];
+        } admin_bot;
+        struct {
+            uint64_t webhook_id;
+            uint64_t bot_id;
+            uint64_t channel_id;
+            int64_t created_at_ms;
+            int64_t last_used_ms;
+            uint32_t delivered;
+            uint32_t failed;
+            char label[PROTO_MAX_NAME_BYTES + 1];
+        } admin_webhook;
+        struct {
+            int64_t at_ms;
+            ProtoDeliveryKind kind;
+            uint64_t bot_id;
+            uint64_t channel_id;
+            char detail[PROTO_MAX_ADMIN_TEXT_BYTES + 1];
+        } admin_delivery;
     } data;
 } NetEvent;
 
@@ -979,6 +1069,12 @@ ErrCode net_command_make_admin(ProtoAdminOp op, uint64_t target_id, uint64_t tar
                                StrSlice text, NetCommand *out_cmd);
 ErrCode net_command_make_report(uint64_t channel_id, uint64_t message_id, ProtoReportReason reason, StrSlice note,
                                 ByteSlice sealed, NetCommand *out_cmd);
+ErrCode net_command_make_command_register(StrSlice name, StrSlice usage, StrSlice description, bool is_delete,
+                                          NetCommand *out_cmd);
+ErrCode net_command_make_command_invoke(uint64_t channel_id, StrSlice name, StrSlice args, NetCommand *out_cmd);
+ErrCode net_command_make_card_action(uint64_t channel_id, uint64_t message_id, uint8_t action_index,
+                                     uint8_t option_index, NetCommand *out_cmd);
+ErrCode net_command_make_bot_respond(uint64_t interaction_id, bool is_public, StrSlice text, NetCommand *out_cmd);
 void net_command_release(NetCommand *cmd);
 void net_event_release(NetEvent *evt);
 

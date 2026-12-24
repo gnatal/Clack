@@ -278,3 +278,6 @@ Text editing, parsing, selection and lookup.
 - `const char *syntax_hl_lang_name(SyntaxLang lang);` — Human-readable canonical label for display in code block headers.
 - `size_t syntax_hl_tokenize(SyntaxLang lang, StrSlice code, SyntaxToken *out, size_t cap);` — Single-pass tokenizer over `code` (zero heap allocations). Emits contiguous, non-overlapping tokens covering `code` (stopping at `cap` tokens if `code` has more). Returns number of tokens written.
 - `Clay_Color syntax_hl_color(SyntaxTokenKind kind, const UiTheme *theme);` — Maps a token kind to its color in `theme->syntax` (or `theme->text` for PLAIN).
+
+## `slash_command.c`
+- `bool slash_command_split(StrSlice text, SlashCommand *out) {` — Only text that starts with `/` counts. Whether the name is a real command is the caller's decision.

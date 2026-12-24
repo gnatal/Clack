@@ -154,7 +154,7 @@ void hub_maintenance(Hub *hub, int64_t now_ms) {
 }
 
 uint16_t hub_admin_port(const Hub *hub) {
-    return (hub != NULL && hub->ops.admin_fd >= 0) ? hub->ops.admin_port : 0u;
+    return (hub != NULL && hub->ops.admin.fd >= 0) ? hub->ops.admin.port : 0u;
 }
 
 bool hub_uses_tls(const Hub *hub) {

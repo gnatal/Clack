@@ -23,6 +23,9 @@ const RichLayout *rich_view_layout(const AppState *state, StrSlice text, float m
 void rich_view_body(const AppState *state, Clay_ElementId id, StrSlice text, float max_width, Clay_Color color,
                     size_t sel_start, size_t sel_end, Arena *frame);
 
+void rich_view_wrapped(const AppState *state, StrSlice text, uint16_t font_id, Clay_Color color, float max_width,
+                       Arena *frame);
+
 void rich_view_inline(const AppState *state, StrSlice text, uint16_t font_id, Clay_Color color,
                       Arena *frame);
 

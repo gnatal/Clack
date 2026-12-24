@@ -130,7 +130,6 @@ void app_prod_b_send_prepared_e2ee(AppState *state, const DirChannel *ch, StrSli
                                    const Attachment *att, uint8_t **bytes_ptr) {
     uint8_t *env = malloc(SK_MAX_ENVELOPE_BYTES);
     if (env == NULL) {
-        app_notice(state, "Out of memory.");
         return;
     }
     size_t env_len = 0;
@@ -156,7 +155,6 @@ void app_prod_b_send_prepared_e2ee(AppState *state, const DirChannel *ch, StrSli
         app_media_track_upload(state, &tracked);
     } else {
         net_command_release(&cmd);
-        app_notice(state, "Upload failed (%s).", err_str(err));
     }
 }
 
@@ -174,7 +172,6 @@ bool app_prod_b_on_media_prepared(AppState *state, MediaResult *result) {
         if (is_snippet) {
             b->pending_snippet_stage_token = 0;
         }
-        app_notice(state, "Could not prepare encrypted payload (%s).", err_str(result->err));
         return true;
     }
     const DirChannel *ch = dir_find_channel(&state->dir, result->data.prepared.channel_id);

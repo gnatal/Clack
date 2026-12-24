@@ -23,14 +23,12 @@ static void app_prod_b_toggle_saved(AppState *state, uint64_t message_id) {
         existing->status = BOOKMARK_IN_PROGRESS;
         app_prod_b_persist_bookmark(state, existing);
         app_prod_b_push_personal_sync(state);
-        app_notice(state, "Moved back to Later.");
     } else {
         bookmarks_remove(&b->bookmarks, state->active_channel_id, message_id);
         if (state->store != NULL) {
             store_delete_bookmark(state->store, message_id);
         }
         app_prod_b_push_personal_sync(state);
-        app_notice(state, "Removed from Later.");
     }
     state->needs_redraw = true;
 }
@@ -63,12 +61,10 @@ void app_prod_save_later(AppState *state, uint32_t row) {
                                     str_from_cstr(msg->attachment.name));
     }
     if (!bookmarks_upsert(&b->bookmarks, &item)) {
-        app_notice(state, "Later list is full (%u items).", (unsigned)BOOKMARKS_MAX_COUNT);
         return;
     }
     app_prod_b_persist_bookmark(state, &item);
     app_prod_b_push_personal_sync(state);
-    app_notice(state, "Saved for later.");
     state->needs_redraw = true;
 }
 

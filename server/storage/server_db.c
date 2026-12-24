@@ -34,6 +34,7 @@ static const SdbStmtTable *const SDB_TABLES[] = {
     &SDB_TABLE_ADMIN,
     &SDB_TABLE_AUDIT,
     &SDB_TABLE_REPORTS,
+    &SDB_TABLE_APPS,
 };
 
 static ErrCode sdb_prepare_table(ServerDb *db, const SdbStmtTable *table) {

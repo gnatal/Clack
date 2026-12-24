@@ -113,7 +113,7 @@ Extracted code comments for `src/`, anchored by file and nearby symbol.
 - `return;` — Refused once (a duplicate): not retried.
 - `return;` — Nothing new.
 - `ws->is_listed[index] = true;` — Decided either way; not retried every frame.
-- `app_notice(ws->apps[ws->active], "That account is already one of your workspaces.");` — The same account through a second address: one session is enough.
+- `if (err == ERR_ALREADY_EXISTS) {` — The same account through a second address: one session is enough.
 - `ws_update_title(ws);` — The workspace's name may have arrived.
 
 ## `workspaces.h`
@@ -128,5 +128,5 @@ Extracted code comments for `src/`, anchored by file and nearby symbol.
 - `void workspaces_handle_event(Workspaces *ws, const SDL_Event *event, Arena *frame);` — Routes an SDL event: Cmd/Ctrl+1..9 switches; file dialog results go to the workspace that asked; everything else to the active one.
 - `void workspaces_update(Workspaces *ws, Arena *frame);` — After input and events: applies rail clicks, "+", closes, records newly signed-in workspaces, and fills the active workspace's rail model.
 - `int64_t workspaces_next_deadline_ms(const Workspaces *ws);` — Part 14A: monotonic deadline (SDL_GetTicks ms) of the soonest typing expiry or coalesced read cursor in any workspace; -1 when idle.
-- `void workspaces_open_link(Workspaces *ws, StrSlice uri, Arena *frame);` — Opens a clack:// permalink in the workspace whose pinned hub fingerprint it names, switching to it. Malformed links and unknown hubs are refused with a notice: nothing connects, joins or sends because of a link.
+- `void workspaces_open_link(Workspaces *ws, StrSlice uri, Arena *frame);` — Opens a clack:// permalink in the workspace whose pinned hub fingerprint it names, switching to it. Malformed links and unknown hubs are ignored: nothing connects, joins or sends because of a link.
 

@@ -43,6 +43,15 @@ enabled = true
 bind = "127.0.0.1"
 port = 9200
 
+[webhooks]
+# Incoming webhooks: POST /hooks/<secret> posts as a bot. Plain HTTP, so keep
+# it on loopback and let an HTTPS proxy forward /hooks/* to it. Admins create
+# the URLs in the app; no secret goes in this file.
+enabled = false
+bind = "127.0.0.1"
+# port = 9300                               # setting it also enables the listener
+# public_url = "https://chat.example.com"   # what the shown URLs start with
+
 [tls]
 # TLS 1.3 on the chat port. Both are required together. Certificates from
 # Caddy / certbot work as-is; reload with SIGHUP after renewal.

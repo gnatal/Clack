@@ -37,7 +37,7 @@ static bool app_handle_channel_step(AppState *state, const SDL_KeyboardEvent *ke
 
 static bool app_handle_popup_key(AppState *state, SDL_Keycode key) {
     if (state->modal == MODAL_NONE &&
-        (app_mention_handle_key(state, key) || app_emoji_handle_key(state, key))) {
+        (app_command_handle_key(state, key) || app_mention_handle_key(state, key) || app_emoji_handle_key(state, key))) {
         return true;
     }
     if (key == SDLK_ESCAPE && state->is_picker_open) {

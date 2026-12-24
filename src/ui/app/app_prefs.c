@@ -227,7 +227,6 @@ void app_prefs_import_theme_file(AppState *state, const char *path) {
     app_prefs_set_custom_id(state, imported.id);
     state->theme_import_error[0] = '\0';
     app_prefs_save_disk(state);
-    app_notice(state, "Imported VS Code theme \"%s\".", imported.name);
     state->needs_redraw = true;
 }
 

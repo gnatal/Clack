@@ -16,6 +16,7 @@ typedef enum {
     REMINDER_PENDING   = 0,
     REMINDER_DUE       = 1,
     REMINDER_COMPLETED = 2,
+    REMINDER_ARCHIVED  = 3,
 } ReminderStatus;
 
 typedef struct {
@@ -38,18 +39,24 @@ typedef struct {
     StrSlice text;
 } ReminderParsed;
 
+bool reminder_status_is_valid(uint8_t raw);
+bool reminder_is_active(ReminderStatus status);
+
 bool reminders_add(ReminderTable *table, const ReminderItem *item);
 bool reminders_upsert(ReminderTable *table, const ReminderItem *item);
 ReminderItem *reminders_find(ReminderTable *table, uint64_t id);
 const ReminderItem *reminders_find_const(const ReminderTable *table, uint64_t id);
 bool reminders_snooze(ReminderTable *table, uint64_t id, int64_t new_fire_at_ms);
 bool reminders_complete(ReminderTable *table, uint64_t id);
+bool reminders_archive(ReminderTable *table, uint64_t id);
 bool reminders_remove(ReminderTable *table, uint64_t id);
 
 uint32_t reminders_check_due(ReminderTable *table, int64_t now_wall_ms);
 
 int64_t reminders_next_fire_wall_ms(const ReminderTable *table);
 uint32_t reminders_count_active(const ReminderTable *table);
+uint32_t reminders_count_by_status(const ReminderTable *table, ReminderStatus status);
+uint64_t reminders_evictable_id(const ReminderTable *table);
 
 int64_t reminder_tomorrow_9am_ms(int64_t now_wall_ms);
 

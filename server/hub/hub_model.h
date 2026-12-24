@@ -57,6 +57,8 @@ typedef struct {
     uint64_t quota_bytes;
     bool is_sso;
     int64_t created_at_ms;
+    bool is_bot;
+    uint32_t bot_scopes;
 } HubUser;
 
 typedef struct {
@@ -100,6 +102,7 @@ typedef enum {
     BOOT_EMOTES,
     BOOT_USER_GROUPS,
     BOOT_HUDDLES,
+    BOOT_COMMANDS,
     BOOT_DONE,
 } BootPhase;
 

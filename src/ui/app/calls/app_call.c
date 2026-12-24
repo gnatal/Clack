@@ -83,11 +83,9 @@ void app_call_start(AppState *state, bool want_video) {
         return;
     }
     if (c->state != CALL_STATE_IDLE) {
-        app_notice(state, "You are already on a call.");
         return;
     }
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        app_notice(state, "Cannot start a call while offline.");
         return;
     }
     const DirChannel *ch = app_active_channel(state);
@@ -95,7 +93,6 @@ void app_call_start(AppState *state, bool want_video) {
         return;
     }
     if (ch->dm_peer_id == state->self_user_id) {
-        app_notice(state, "You cannot call yourself.");
         return;
     }
     uint8_t pubkey[PROTO_KEY_BYTES];
@@ -104,7 +101,6 @@ void app_call_start(AppState *state, bool want_video) {
     ErrCode err = call_engine_prepare_outgoing(c->engine, c->relay_only_pref, pubkey,
                                                &local_ip, &udp_port);
     if (err != ERR_OK) {
-        app_notice(state, "Could not start call (%s).", err_str(err));
         return;
     }
     c->state = CALL_STATE_OUTGOING;
@@ -137,7 +133,6 @@ void app_call_accept(AppState *state, bool want_video) {
     ErrCode err = call_engine_prepare_answer(c->engine, effective_relay, pubkey,
                                              &local_ip, &udp_port);
     if (err != ERR_OK) {
-        app_notice(state, "Could not answer call (%s).", err_str(err));
         app_call_hangup(state, PROTO_CALL_END_DECLINED);
         return;
     }
@@ -232,9 +227,7 @@ void app_call_toggle_relay_only(AppState *state) {
         call_engine_set_relay_only(c->engine, c->relay_only_pref);
         c->snap = call_engine_snapshot(c->engine);
     }
-    app_notice(state, c->relay_only_pref
-                          ? "Relay-Only privacy mode ON (your IP address stays hidden)."
-                          : "Relay-Only privacy mode OFF (direct P2P allowed).");
+    state->needs_redraw = true;
 }
 
 void app_call_refresh_devices(AppState *state) {
@@ -327,27 +320,15 @@ static void app_call_on_answered(AppState *state, const NetEvent *evt) {
 
     ErrCode err = call_engine_start_active(c->engine, &params);
     if (err != ERR_OK) {
-        app_notice(state, "Could not start encrypted media (%s).", err_str(err));
         app_call_hangup(state, PROTO_CALL_END_NORMAL);
         return;
     }
     c->state = CALL_STATE_ACTIVE;
     c->connected_at_ms = SDL_GetTicks();
     c->snap = call_engine_snapshot(c->engine);
-    state->notice[0] = '\0';
     state->needs_redraw = true;
 }
 
-static const char *app_call_end_label(ProtoCallEndReason reason) {
-    switch (reason) {
-    case PROTO_CALL_END_NORMAL:   return "Call ended.";
-    case PROTO_CALL_END_DECLINED: return "Call declined.";
-    case PROTO_CALL_END_BUSY:     return "User is busy on another call.";
-    case PROTO_CALL_END_TIMEOUT:  return "No answer.";
-    case PROTO_CALL_END_DROPPED:  return "Call dropped (peer disconnected).";
-    }
-    return "Call ended.";
-}
 
 void app_call_on_net_event(AppState *state, const NetEvent *evt) {
     AppCall *c = &state->call;
@@ -361,7 +342,6 @@ void app_call_on_net_event(AppState *state, const NetEvent *evt) {
     case NET_EVT_CALL_ENDED:
         if (c->call_id == evt->data.call_ended.call_id && c->state != CALL_STATE_IDLE) {
             app_call_reset_state(state);
-            app_notice(state, "%s", app_call_end_label(evt->data.call_ended.reason));
         }
         break;
     case NET_EVT_CALL_STATE:
@@ -382,14 +362,12 @@ bool app_call_on_server_error(AppState *state, ErrCode code) {
     if (state->call.state == CALL_STATE_OUTGOING || state->call.state == CALL_STATE_INCOMING) {
         app_call_reset_state(state);
     }
-    app_notice(state, "Call failed: %s.", err_str(code));
     return true;
 }
 
 void app_call_on_connection_change(AppState *state, bool is_online) {
     if (!is_online && state->call.state != CALL_STATE_IDLE) {
         app_call_reset_state(state);
-        app_notice(state, "Call ended (disconnected from server).");
     }
 }
 
@@ -432,10 +410,6 @@ void app_call_drain(AppState *state) {
     AppCall *c = &state->call;
     if (c->engine == NULL) {
         return;
-    }
-    char notice[CALL_NOTICE_BYTES];
-    if (call_engine_pop_notice(c->engine, notice)) {
-        app_notice(state, "%s", notice);
     }
     if (c->state != CALL_STATE_ACTIVE) {
         return;

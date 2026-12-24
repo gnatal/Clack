@@ -500,3 +500,5 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - `CHECK(!dir_contains_needle(lh.dir, secret_text));` — 6. Zero-plaintext server storage inspection: neither SQLite DB, WAL, SegmentLog `.seg` files, nor blob store may contain any plaintext canary.
 - `NetCommand bad_pub = {.type = NET_CMD_PUBLISH_IDENTITY};` — 7. Invalid Ed25519 bundle signature is rejected by the hub (drops connection).
 
+## `test_apps.c`
+- **File overview:** Bots end to end against an in-process hub: who may manage them, a command and a card press through `libclack_client`, forged cards, answer limits, scopes, webhooks over a real socket, a restart, token rotation and revocation.

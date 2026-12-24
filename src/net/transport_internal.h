@@ -103,6 +103,10 @@ void net_v15_event_release(NetEvent *evt);
 ErrCode net_v15_on_channel(const Packet *p, NetEvent *evt);
 
 ErrCode net_v19_on_packet(const Packet *p, NetEvent *evt);
+ErrCode net_v20_on_packet(const Packet *p, NetEvent *evt);
+void net_v20_command_to_packet(const NetCommand *cmd, Packet *p);
+void net_v20_command_release(NetCommand *cmd);
+void net_v20_event_release(NetEvent *evt);
 void net_v19_command_to_packet(const NetCommand *cmd, Packet *p);
 void net_v19_command_release(NetCommand *cmd);
 void net_v19_event_release(NetEvent *evt);

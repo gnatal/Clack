@@ -3,8 +3,12 @@
 #include <string.h>
 #include <time.h>
 
-static bool reminder_status_is_valid(uint8_t raw) {
-    return raw <= (uint8_t)REMINDER_COMPLETED;
+bool reminder_status_is_valid(uint8_t raw) {
+    return raw <= (uint8_t)REMINDER_ARCHIVED;
+}
+
+bool reminder_is_active(ReminderStatus status) {
+    return status == REMINDER_PENDING || status == REMINDER_DUE;
 }
 
 static bool reminder_item_is_valid(const ReminderItem *item) {
@@ -88,6 +92,15 @@ bool reminders_complete(ReminderTable *table, uint64_t id) {
     return true;
 }
 
+bool reminders_archive(ReminderTable *table, uint64_t id) {
+    ReminderItem *item = reminders_find(table, id);
+    if (item == NULL) {
+        return false;
+    }
+    item->status = REMINDER_ARCHIVED;
+    return true;
+}
+
 bool reminders_remove(ReminderTable *table, uint64_t id) {
     if (table == NULL || id == 0) {
         return false;
@@ -140,11 +153,41 @@ uint32_t reminders_count_active(const ReminderTable *table) {
     }
     uint32_t n = 0;
     for (uint32_t i = 0; i < table->count; i++) {
-        if (table->items[i].status != REMINDER_COMPLETED) {
+        if (reminder_is_active(table->items[i].status)) {
             n++;
         }
     }
     return n;
+}
+
+uint32_t reminders_count_by_status(const ReminderTable *table, ReminderStatus status) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; table != NULL && i < table->count; i++) {
+        n += (table->items[i].status == status) ? 1u : 0u;
+    }
+    return n;
+}
+
+static const ReminderItem *reminders_oldest(const ReminderTable *table, ReminderStatus status) {
+    const ReminderItem *oldest = NULL;
+    for (uint32_t i = 0; i < table->count; i++) {
+        const ReminderItem *item = &table->items[i];
+        if (item->status == status && (oldest == NULL || item->fire_at_ms < oldest->fire_at_ms)) {
+            oldest = item;
+        }
+    }
+    return oldest;
+}
+
+uint64_t reminders_evictable_id(const ReminderTable *table) {
+    if (table == NULL || table->count < REMINDERS_MAX_COUNT) {
+        return 0;
+    }
+    const ReminderItem *oldest = reminders_oldest(table, REMINDER_ARCHIVED);
+    if (oldest == NULL) {
+        oldest = reminders_oldest(table, REMINDER_COMPLETED);
+    }
+    return (oldest != NULL) ? oldest->id : 0u;
 }
 
 static char rem_lower(char c) {
@@ -521,20 +564,68 @@ bool reminder_is_command(StrSlice input) {
     return trimmed.len == 7u || rem_is_space(trimmed.ptr[7]);
 }
 
+static bool rem_is_unclear_unit(StrSlice word) {
+    static const char *const WORDS[] = {"w", "wk", "wks", "week", "weeks", "mo", "month", "months",
+                                        "y", "yr", "yrs", "year", "years", "am", "pm", "o'clock"};
+    for (size_t i = 0; i < sizeof(WORDS) / sizeof(WORDS[0]); i++) {
+        if (rem_ci_eq(word, WORDS[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool rem_parse_bare_minutes(StrSlice s, size_t *pos, int64_t now_wall_ms, int64_t *out_ms) {
+    size_t cur = *pos;
+    StrSlice number = rem_next_token(s, &cur);
+    size_t look = cur;
+    StrSlice word = rem_next_token(s, &look);
+    const uint64_t minute_ms = 60ull * 1000ull;
+    uint64_t unit_ms = 0;
+    uint64_t qty = 0;
+    if (rem_unit_ms(word, &unit_ms) || rem_is_unclear_unit(word) ||
+        !rem_parse_u64_exact(number, (uint64_t)REMINDER_MAX_AHEAD_MS / minute_ms, &qty) || qty == 0) {
+        return false;
+    }
+    *pos = cur;
+    *out_ms = now_wall_ms + (int64_t)(qty * minute_ms);
+    return true;
+}
+
+static bool rem_parse_short(StrSlice s, int64_t now_wall_ms, int64_t *out_ms, StrSlice *out_rest) {
+    if (now_wall_ms <= 0 || now_wall_ms > INT64_MAX - REMINDER_MAX_AHEAD_MS) {
+        return false;
+    }
+    size_t pos = 0;
+    size_t look = 0;
+    if (rem_ci_eq(rem_next_token(s, &look), "in")) {
+        pos = look;
+    }
+    if (!rem_parse_in(s, &pos, now_wall_ms, out_ms) && !rem_parse_bare_minutes(s, &pos, now_wall_ms, out_ms)) {
+        return false;
+    }
+    *out_rest = rem_trim(str_make(s.ptr + pos, s.len - pos));
+    return true;
+}
+
 bool reminder_parse_command(StrSlice input, int64_t now_wall_ms, ReminderParsed *out) {
     if (out == NULL || !reminder_is_command(input) || !utf8_is_valid(input.ptr, input.len)) {
         return false;
     }
     size_t pos = 0;
     StrSlice cmd = rem_next_token(input, &pos);
-    StrSlice who = rem_next_token(input, &pos);
-    if (!rem_ci_eq(cmd, "/remind") || !rem_ci_eq(who, "me")) {
+    if (!rem_ci_eq(cmd, "/remind")) {
         return false;
+    }
+    size_t after_me = pos;
+    if (rem_ci_eq(rem_next_token(input, &after_me), "me")) {
+        pos = after_me;
     }
     StrSlice rest_in = str_make(input.ptr + pos, input.len - pos);
     int64_t fire_ms = 0;
     StrSlice text = {0};
-    if (!reminder_parse_time(rest_in, now_wall_ms, &fire_ms, &text)) {
+    if (!reminder_parse_time(rest_in, now_wall_ms, &fire_ms, &text) &&
+        !rem_parse_short(rest_in, now_wall_ms, &fire_ms, &text)) {
         return false;
     }
     if (text.len == 0 || text.len > REMINDER_MAX_TEXT_BYTES || str_has_control_chars(text, false)) {

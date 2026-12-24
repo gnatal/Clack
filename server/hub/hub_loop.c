@@ -235,7 +235,11 @@ static int hub_poll_timeout(const Hub *hub, int64_t now) {
     if (fed_deadline != INT64_MAX && fed_deadline - now < wait) {
         wait = fed_deadline - now;
     }
-    int64_t admin_deadline = hub_admin_next_deadline(hub);
+    int64_t hooks_deadline = hub_http_next_deadline(&hub->apps.hooks);
+    if (hooks_deadline != INT64_MAX && hooks_deadline - now < wait) {
+        wait = hooks_deadline - now;
+    }
+    int64_t admin_deadline = hub_http_next_deadline(&hub->ops.admin);
     if (admin_deadline != INT64_MAX && admin_deadline - now < wait) {
         wait = admin_deadline - now;
     }
@@ -293,6 +297,8 @@ typedef struct {
     size_t udp_v6_slot;
     size_t admin_start;
     size_t admin_count;
+    size_t hooks_start;
+    size_t hooks_count;
     size_t fed_start;
     size_t fed_count;
     size_t conn_start;
@@ -312,8 +318,10 @@ static HubLoopSlots hub_loop_collect(Hub *hub, HubLoop *loop) {
     if (hub->call.udp_fd_v6 >= 0) {
         s.udp_v6_slot = hub_loop_push(loop, plat_pollfd(hub->call.udp_fd_v6, POLLIN), HUB_KEY_UDP_V6);
     }
-    s.admin_count = hub_admin_poll_fds(hub, &loop->fds[loop->count]);
+    s.admin_count = hub_http_poll_fds(&hub->ops.admin, &loop->fds[loop->count]);
     s.admin_start = hub_loop_push_many(loop, s.admin_count);
+    s.hooks_count = hub_http_poll_fds(&hub->apps.hooks, &loop->fds[loop->count]);
+    s.hooks_start = hub_loop_push_many(loop, s.hooks_count);
     s.fed_count = hub_fed_poll_fds(hub, &loop->fds[loop->count]);
     s.fed_start = hub_loop_push_many(loop, s.fed_count);
     s.conn_start = loop->count;
@@ -352,7 +360,8 @@ static void hub_iterate(Hub *hub, HubLoop *loop) {
             hub_service_conn(hub, polled[i], fds[i].revents);
         }
     }
-    hub_admin_on_poll(hub, &fds[s.admin_start], s.admin_count, link_now_ms());
+    hub_http_on_poll(hub, &hub->ops.admin, &fds[s.admin_start], s.admin_count, link_now_ms());
+    hub_http_on_poll(hub, &hub->apps.hooks, &fds[s.hooks_start], s.hooks_count, link_now_ms());
     hub_fed_on_poll(hub, &fds[s.fed_start], s.fed_count);
     if ((fds[1].revents & POLLIN) != 0) {
         hub_accept_pending(hub, hub->listen_fd);
@@ -373,7 +382,7 @@ ErrCode hub_run(Hub *hub) {
     if (hub == NULL) {
         return ERR_INVALID_ARG;
     }
-    size_t slots = HUB_MAX_CONNS + 5u + HUB_ADMIN_MAX_CONNS + 1u + HUB_MAX_FED_PEERS;
+    size_t slots = HUB_MAX_CONNS + 5u + HUB_ADMIN_MAX_CONNS + 1u + HUB_HOOKS_MAX_CONNS + 1u + HUB_MAX_FED_PEERS;
     HubLoop loop = {0};
     loop.fds = calloc(slots, sizeof(*loop.fds));
     loop.keys = calloc(slots, sizeof(*loop.keys));

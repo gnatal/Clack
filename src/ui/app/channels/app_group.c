@@ -273,15 +273,16 @@ static ErrCode app_group_distribute(AppState *state, AppOwnSenderKey *own) {
     }
     size_t first = 0;
     size_t count = dir_channel_members(&state->dir, own->channel_id, &first);
-    uint32_t skipped = 0;
     for (size_t i = first; i < first + count; i++) {
         uint64_t user_id = state->dir.members[i].user_id;
         if (user_id == state->self_user_id || app_group_own_has_recipient(own, user_id)) {
             continue;
         }
         const DirUser *member = dir_find_user(&state->dir, user_id);
+        if (member != NULL && member->is_bot) {
+            continue;
+        }
         if (member == NULL || !member->has_e2ee_key || member->e2ee_key_changed) {
-            skipped++;
             continue;
         }
         ErrCode err = app_group_send_key_to(state, own, member->id, &member->e2ee_key);
@@ -291,9 +292,6 @@ static ErrCode app_group_distribute(AppState *state, AppOwnSenderKey *own) {
         if (!app_group_own_add_recipient(own, user_id)) {
             return ERR_OUT_OF_MEMORY;
         }
-    }
-    if (skipped > 0) {
-        app_notice(state, "%u member(s) cannot read this channel yet (no verified E2EE key).", (unsigned)skipped);
     }
     return ERR_OK;
 }
@@ -534,15 +532,9 @@ static void app_group_forget_channel(AppState *state, uint64_t channel_id) {
     app_group_drop_receivers(state, channel_id, 0);
 }
 
-static void app_group_on_self_removed(AppState *state, uint64_t channel_id, uint64_t by_user_id) {
-    const DirChannel *channel = dir_find_channel(&state->dir, channel_id);
-    if (channel == NULL) {
+static void app_group_on_self_removed(AppState *state, uint64_t channel_id) {
+    if (dir_find_channel(&state->dir, channel_id) == NULL) {
         return;
-    }
-    if (by_user_id != 0 && by_user_id != state->self_user_id) {
-        app_notice(state, "You were removed from #%s.", channel->name);
-    } else {
-        app_notice(state, "You left #%s.", channel->name);
     }
     app_group_forget_channel(state, channel_id);
     store_delete_channel(state->store, channel_id);
@@ -573,7 +565,7 @@ void app_group_on_member_left(AppState *state, const NetEvent *evt) {
     uint64_t channel_id = evt->data.member_left.channel_id;
     uint64_t user_id = evt->data.member_left.user_id;
     if (user_id == state->self_user_id) {
-        app_group_on_self_removed(state, channel_id, evt->data.member_left.by_user_id);
+        app_group_on_self_removed(state, channel_id);
     } else {
         app_group_on_peer_removed(state, channel_id, user_id);
     }

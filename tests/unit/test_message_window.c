@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/card.h"
 #include "test_util.h"
 #include "ui/model/tables/message_window.h"
 
@@ -220,7 +221,30 @@ static void test_rejects_invalid(void) {
     mw_destroy(&w);
 }
 
+static void test_cards_are_kept_apart_from_the_text(void) {
+    MessageWindow w = {0};
+    CHECK(mw_init(&w) == ERR_OK);
+    mw_reset(&w, 1);
+    const char *json = "{\"title\":\"T\"}";
+    char body[128];
+    int n = snprintf(body, sizeof(body), "fallback%s%s", CARD_MARKER, json);
+    ChatMessageInput m = {.id = 1, .author_id = 1, .author = str_from_cstr("bot"), .body = str_make(body, (size_t)n)};
+    CHECK(mw_insert(&w, &m, MW_TRIM_OLDEST) == MW_INSERTED);
+    CHECK(put(&w, 2, MW_TRIM_OLDEST) == MW_INSERTED);
+    CHECK(str_equals(mw_msg_body(&w, &w.items[0]), str_from_cstr("fallback")));
+    CHECK(str_equals(mw_msg_card(&w, &w.items[0]), str_from_cstr(json)));
+    CHECK(mw_msg_card(&w, &w.items[1]).len == 0);
+    for (uint64_t id = 3; id <= MW_CAPACITY; id++) {
+        CHECK(put(&w, id, MW_TRIM_NEWEST) == MW_INSERTED);
+    }
+    CHECK(put(&w, MW_CAPACITY + 1u, MW_TRIM_NEWEST) == MW_OUT_OF_RANGE);
+    CHECK(w.count < MW_CAPACITY && str_equals(mw_msg_card(&w, &w.items[0]), str_from_cstr(json)));
+    CHECK(mw_apply_delete(&w, 1) && mw_msg_card(&w, &w.items[0]).len == 0);
+    mw_destroy(&w);
+}
+
 int main(void) {
+    RUN_TEST(test_cards_are_kept_apart_from_the_text);
     RUN_TEST(test_sorted_insert_and_dedupe);
     RUN_TEST(test_contiguity_is_kept);
     RUN_TEST(test_trim_oldest_when_appending);

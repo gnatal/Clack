@@ -1323,3 +1323,5 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `for (uint32_t i = 0; list.count < WORKSPACE_MAX; i++) {` — A full list refuses more.
 - `AccountRef a = {.port = 7200};` — Two workspaces never share a database (nor its "-media" cache next to it).
 
+## `test_card.c`, `test_bot_auth.c`, `test_slack_payload.c`, `test_slash_command.c`
+- **File overview:** Card limits and normalization, token and webhook secrets and callback signatures, Slack payload conversion, and splitting composer text into a command.

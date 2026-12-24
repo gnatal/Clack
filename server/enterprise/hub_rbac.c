@@ -171,7 +171,7 @@ static ErrCode hub_load_admin_meta(Hub *hub) {
 }
 
 static bool hub_user_may_own(const HubUser *user) {
-    return !user->is_remote && !user->is_deactivated && !user->is_banned && user->guest_kind == PROTO_GUEST_NONE;
+    return !user->is_remote && !user->is_bot && !user->is_deactivated && !user->is_banned && user->guest_kind == PROTO_GUEST_NONE;
 }
 
 static ErrCode hub_ensure_owner(Hub *hub) {
@@ -357,7 +357,8 @@ static bool hub_admin_is_authorized(const AdminRequest *req) {
 
 static int32_t hub_admin_target_user(const AdminRequest *req) {
     int32_t target = hub_find_user_by_id(req->hub, req->packet->data.admin.target_id);
-    if (target < 0 || req->hub->users[target].is_remote || req->hub->users[target].is_deactivated) {
+    if (target < 0 || req->hub->users[target].is_remote || req->hub->users[target].is_bot ||
+        req->hub->users[target].is_deactivated) {
         hub_admin_reply(req, (uint8_t)PROTO_ERR_NO_SUCH_USER, req->packet->data.admin.target_id, 0, str_make("", 0));
         return -1;
     }
@@ -515,7 +516,7 @@ static ErrCode hub_admin_list_users(const AdminRequest *req) {
     bool has_more = false;
     for (uint32_t i = 0; i < hub->user_count; i++) {
         const HubUser *user = &hub->users[i];
-        if (user->id <= after || !hub_name_has_prefix(user, prefix)) {
+        if (user->is_bot || user->id <= after || !hub_name_has_prefix(user, prefix)) {
             continue;
         }
         if (sent >= HUB_ADMIN_PAGE || !hub_boot_has_room(req->conn)) {

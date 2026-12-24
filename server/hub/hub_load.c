@@ -14,6 +14,7 @@
 #include "features/account/account_api.h"
 #include "enterprise/fed_api.h"
 #include "enterprise/admin_api.h"
+#include "features/apps/apps_api.h"
 #include "platform/plat_net.h"
 #include "features/account/db_users.h"
 #include "features/auth/db_sessions.h"
@@ -170,6 +171,9 @@ ErrCode hub_load_state(Hub *hub) {
     if (err == ERR_OK) {
         hub_assign_global_ids(hub);
         err = hub_load_docs(hub);
+    }
+    if (err == ERR_OK) {
+        err = hub_load_apps(hub);
     }
     if (err == ERR_OK) {
         err = hub_load_admin_state(hub);

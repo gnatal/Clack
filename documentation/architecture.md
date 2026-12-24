@@ -103,7 +103,7 @@ the store thread for good.
 | `window` | `ui/model/tables/message_window.c` (pure, unit-tested) | The loaded slice of the active channel: at most 1,000 **contiguous** messages, with `has_older` and `has_newer` flags |
 | `media` | `ui/model/tables/media_table.c` (pure, unit-tested) | Per-attachment state and GPU texture, LRU-bounded to 96 MiB |
 | `uploads`, `playback` | `ui/app/messaging/app_media.c` | Files being sent (progress) and the one file playing |
-| `conn_status`, `notice`, `modal`... | `ui/app/app.c` | Connection state and UI state |
+| `conn_status`, `modal`... | `ui/app/app.c` | Connection state and UI state |
 
 ### Reducer rules (`app.c`)
 

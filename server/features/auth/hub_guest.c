@@ -2,6 +2,7 @@
 
 #include "crypto/crypto.h"
 #include "hub/hub_ctx.h"
+#include "features/apps/apps_api.h"
 #include "features/auth/auth_api.h"
 #include "features/account/account_api.h"
 #include "features/account/db_users.h"
@@ -69,6 +70,7 @@ void hub_reveal_user(Hub *hub, int32_t viewer_index, int32_t subject_index) {
         Packet identity = hub_identity_packet(subject);
         hub_send_to_user(hub, viewer_index, &identity);
     }
+    hub_apps_introduce_bot(hub, viewer_index, subject_index);
 }
 
 void hub_guest_reveal_channel(Hub *hub, int32_t channel_index, int32_t user_index) {

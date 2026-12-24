@@ -35,7 +35,6 @@ void app_settings_notify_submit(AppState *state) {
                  NOTIFY_MAX_KEYWORD_BYTES);
         return;
     }
-    app_notice(state, "Notification settings saved.");
 }
 
 static void app_settings_fill(AppState *state, uint32_t slot, StrSlice text) {

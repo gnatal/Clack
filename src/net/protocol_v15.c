@@ -74,6 +74,9 @@ uint8_t proto_user_flags(const Packet *p) {
     if (p->data.user.is_remote) {
         flags |= (uint8_t)PROTO_USER_REMOTE;
     }
+    if (p->data.user.is_bot) {
+        flags |= (uint8_t)PROTO_USER_BOT;
+    }
     return flags;
 }
 

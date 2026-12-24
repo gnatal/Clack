@@ -765,9 +765,19 @@
             </p>
           </article>
           <article class="card">
+            <h3>Bots, slash commands &amp; cards</h3>
+            <p>
+              Type <code>/</code> to run a bot's commands, vote or approve with buttons and menus on a card, and get
+              answers only you can see. Services that speak Slack's webhook format can post straight in, and
+              <a href="https://github.com/gnatal/Clack/blob/main/tools/bots/README.md">ready-made bots</a> cover
+              GitHub, GitLab, Grafana, Jira, Linear, polls and standups. Bots get only the channels and permissions
+              an admin picks. What they post is not end-to-end encrypted, and the app says so.
+            </p>
+          </article>
+          <article class="card">
             <h3>A C library for companion apps</h3>
             <p>
-              <code>libclack_client</code> wraps the same audited network code in ten C functions, for mobile apps,
+              <code>libclack_client</code> wraps the same network code in a small C interface, for mobile apps,
               bots and scripts. Its mobile push format carries only IDs, so Apple and Google never see a word of
               your messages.
             </p>
@@ -1292,8 +1302,8 @@
           <div>
             <h4>Integrations &amp; Enterprise Self-Hosting</h4>
             <ul>
-              <li>Slack-compatible webhooks, bots, Socket Mode &amp; <code>clack-import</code></li>
-              <li>Slash commands, Block Kit, polls &amp; Workflow Builder</li>
+              <li>End-to-end encrypted bots, outgoing event subscriptions &amp; <code>clack-import</code></li>
+              <li>Workflow Builder</li>
               <li>Browser SSO sign-in, native SAML &amp; SCIM groups</li>
             </ul>
           </div>
@@ -1416,6 +1426,7 @@ sudo bash install-vps.sh</code></pre>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v15.md">Protocol v15</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/notifications.md">Notifications</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/protocol_v19.md">Protocol v19</a>
+        <a href="https://github.com/gnatal/Clack/blob/main/documentation/bots.md">Bots &amp; webhooks</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/enterprise_self_hosting.md">Enterprise self-hosting</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/benchmarks.md">Benchmarks</a>
         <a href="https://github.com/gnatal/Clack/blob/main/documentation/packaging_and_updates.md">Packaging &amp; updates</a>

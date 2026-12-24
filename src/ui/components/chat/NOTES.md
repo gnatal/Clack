@@ -56,6 +56,8 @@ Message feed, composer, emoji picker and threads.
 - `CLAY({` — Body
 
 ## `chat_feed_cards.c`
+- `bool chat_feed_app_card(const AppState *state, const ChatMessage *msg, uint32_t index, float width, Arena *frame) {` — Draws a bot's card. False when the author is not a known bot; the row then shows the plain text.
+- `static void chat_feed_card_options(` — Opens inside the card instead of floating, so it scrolls with the feed and its height is measured like any row.
 - **File overview:** Cards under a message body: snippet, translation, link preview, thread bar.
 - `bool hovered = Clay_PointerOver(id);` — Tested against the element's own id so hover only highlights this control, never its parent or siblings.
 - `StrSlice title = ui_frame_format(frame, "%s", name);` — Copied into the frame arena: `meta` is on the caller's stack, and Clay reads the text only when the frame is rendered.
@@ -111,6 +113,7 @@ Message feed, composer, emoji picker and threads.
 - `void emoji_picker_layout(const AppState *state, Arena *frame);` — Must be declared inside the full-window root element (it floats).
 
 ## `input_bar.c`
+- `static void input_bar_commands(const AppState *state, Arena *frame) {` — Always says who can read a command, because the rest of the composer is end-to-end encrypted.
 - `#define INPUT_BAR_BULLET       "\xE2\x80\xA2"` — Masked fields (passwords): one bullet per code point
 - `#define INPUT_BAR_BULLET       "\xE2\x80\xA2"` — U+2022
 - `static size_t input_bar_code_points(StrSlice text, size_t offset) {` — Code points of `text` that start before byte `offset`.

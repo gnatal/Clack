@@ -398,6 +398,35 @@ static void test_emotes_roundtrip(void) {
     db_close(&db);
 }
 
+typedef struct {
+    uint8_t states[3];
+    uint32_t count;
+} ReminderStates;
+
+static void collect_reminder_state(const DbReminder *reminder, void *userdata) {
+    ReminderStates *seen = userdata;
+    if (reminder->id >= 1u && reminder->id <= 3u) {
+        seen->states[reminder->id - 1u] = reminder->state;
+        seen->count++;
+    }
+}
+
+static void test_reminder_states_roundtrip(void) {
+    DbContext *db = NULL;
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+    for (uint8_t state = 0; state <= DB_REMINDER_STATE_MAX; state++) {
+        DbReminder r = {.id = state + 1u, .remind_at_ms = 1000, .created_at_ms = 1, .state = state, .text = "x"};
+        CHECK(db_upsert_reminder(db, &r) == ERR_OK);
+    }
+    DbReminder bad = {.id = 9u, .remind_at_ms = 1000, .state = DB_REMINDER_STATE_MAX + 1u, .text = "x"};
+    CHECK(db_upsert_reminder(db, &bad) == ERR_INVALID_ARG);
+    ReminderStates seen = {0};
+    CHECK(db_load_reminders(db, DB_MAX_REMINDERS, collect_reminder_state, &seen) == ERR_OK);
+    CHECK(seen.count == 3u);
+    CHECK(seen.states[0] == 0u && seen.states[1] == 1u && seen.states[2] == 2u);
+    db_close(&db);
+}
+
 static void test_invalid_args(void) {
     DbContext *db = NULL;
     CHECK(db_open(NULL, &db) == ERR_INVALID_ARG);
@@ -539,6 +568,7 @@ static void test_part12_threads_edit_delete_fts_drafts_outbox(void) {
 
 int main(void) {
     RUN_TEST(test_duplicate_ids_are_ignored);
+    RUN_TEST(test_reminder_states_roundtrip);
     RUN_TEST(test_pages_are_ascending_and_bounded);
     RUN_TEST(test_unread_counts_and_last_read);
     RUN_TEST(test_dm_channels_roundtrip);

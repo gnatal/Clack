@@ -420,6 +420,12 @@ static void client_on_event(Client *c, NetEvent *evt) {
     case NET_EVT_ADMIN_REPORT:
     case NET_EVT_ADMIN_STATS:
     case NET_EVT_ADMIN_LIST_DONE:
+    case NET_EVT_COMMAND:
+    case NET_EVT_EPHEMERAL:
+    case NET_EVT_BOT_EVENT:
+    case NET_EVT_ADMIN_BOT:
+    case NET_EVT_ADMIN_WEBHOOK:
+    case NET_EVT_ADMIN_DELIVERY:
     case NET_EVT_MODERATION:
         break;
     }

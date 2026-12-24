@@ -108,6 +108,100 @@ static void prod_view_header(const char *title, StrSlice subtitle) {
     }
 }
 
+static uint32_t prod_reminder_count(const AppProdB *b, BookmarkStatus tab) {
+    switch (tab) {
+    case BOOKMARK_IN_PROGRESS: return reminders_count_active(&b->reminders);
+    case BOOKMARK_COMPLETED:   return reminders_count_by_status(&b->reminders, REMINDER_COMPLETED);
+    case BOOKMARK_ARCHIVED:    return reminders_count_by_status(&b->reminders, REMINDER_ARCHIVED);
+    }
+    return 0;
+}
+
+static BookmarkStatus prod_reminder_tab(ReminderStatus status) {
+    switch (status) {
+    case REMINDER_PENDING:
+    case REMINDER_DUE:       return BOOKMARK_IN_PROGRESS;
+    case REMINDER_COMPLETED: return BOOKMARK_COMPLETED;
+    case REMINDER_ARCHIVED:  return BOOKMARK_ARCHIVED;
+    }
+    return BOOKMARK_IN_PROGRESS;
+}
+
+static const char *prod_reminder_heading(BookmarkStatus tab) {
+    switch (tab) {
+    case BOOKMARK_IN_PROGRESS: return "ACTIVE REMINDERS";
+    case BOOKMARK_COMPLETED:   return "COMPLETED REMINDERS";
+    case BOOKMARK_ARCHIVED:    return "ARCHIVED REMINDERS";
+    }
+    return "";
+}
+
+static const char *prod_reminder_when_label(ReminderStatus status) {
+    switch (status) {
+    case REMINDER_PENDING:   return "Scheduled for";
+    case REMINDER_DUE:       return "[DUE]";
+    case REMINDER_COMPLETED:
+    case REMINDER_ARCHIVED:  return "Was set for";
+    }
+    return "";
+}
+
+static void prod_reminder_card(const ReminderItem *r, uint32_t index, Arena *frame) {
+    StrSlice when = prod_fmt_wall_time(r->fire_at_ms, frame);
+    StrSlice meta = ui_frame_format(frame, "%s  %.*s", prod_reminder_when_label(r->status), (int)when.len, when.ptr);
+    bool is_due = r->status == REMINDER_DUE;
+    CLAY({
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .padding = CLAY_PADDING_ALL(10),
+            .childGap = 6,
+        },
+        .backgroundColor = THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(8),
+        .border = {.color = is_due ? THEME_BUTTON : THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        CLAY_TEXT(clay_str(meta), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = is_due ? THEME_BUTTON : THEME_TEXT_DIM,
+        }));
+        CLAY_TEXT(clay_str(str_from_cstr(r->text)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_BODY,
+            .fontSize = FONT_SIZE_BODY,
+            .textColor = THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_WORDS,
+        }));
+        CLAY({.layout = {.childGap = 8}}) {
+            if (reminder_is_active(r->status)) {
+                prod_pill_btn(CLAY_IDI(PROD_REMINDER_COMPLETE_ID, index), "Complete", true);
+            }
+            prod_pill_btn(CLAY_IDI(PROD_REMINDER_REMOVE_ID, index),
+                          (r->status == REMINDER_ARCHIVED) ? "Delete" : "Archive", false);
+        }
+    }
+}
+
+static void prod_reminder_section(const AppProdB *b, Arena *frame) {
+    if (prod_reminder_count(b, b->later_tab) == 0) {
+        return;
+    }
+    CLAY({.layout = {.padding = {0, 0, 10, 2}}}) {
+        CLAY_TEXT(clay_str(str_from_cstr(prod_reminder_heading(b->later_tab))),
+                  CLAY_TEXT_CONFIG({
+                      .fontId = FONT_ID_SMALL_BOLD,
+                      .fontSize = FONT_SIZE_SMALL,
+                      .textColor = THEME_TEXT_DIM,
+                  }));
+    }
+    for (uint32_t i = 0; i < b->reminders.count; i++) {
+        const ReminderItem *r = &b->reminders.items[i];
+        if (prod_reminder_tab(r->status) == b->later_tab) {
+            prod_reminder_card(r, i, frame);
+        }
+    }
+}
+
 void ui_later_view_layout(const AppState *state, Arena *frame) {
     const AppProdB *b = state->prod.b;
     CLAY({
@@ -132,7 +226,7 @@ void ui_later_view_layout(const AppState *state, Arena *frame) {
             for (uint32_t t = 0; t < 3u; t++) {
                 BookmarkStatus st = (BookmarkStatus)t;
                 bool active = (b->later_tab == st);
-                uint32_t cnt = bookmarks_count_by_status(&b->bookmarks, st);
+                uint32_t cnt = bookmarks_count_by_status(&b->bookmarks, st) + prod_reminder_count(b, st);
                 StrSlice lbl = ui_frame_format(frame, "%s (%u)", labels[t], (unsigned)cnt);
                 Clay_ElementId tab_id = CLAY_IDI(PROD_LATER_TAB_ID, t);
                 CLAY({
@@ -212,7 +306,7 @@ void ui_later_view_layout(const AppState *state, Arena *frame) {
                     }
                 }
             }
-            if (shown == 0) {
+            if (shown == 0 && prod_reminder_count(b, b->later_tab) == 0) {
                 CLAY_TEXT(CLAY_STRING("No saved items in this tab yet. Hover a message and click Save."),
                           CLAY_TEXT_CONFIG({
                               .fontId = FONT_ID_BODY,
@@ -220,55 +314,7 @@ void ui_later_view_layout(const AppState *state, Arena *frame) {
                               .textColor = THEME_TEXT_DIM,
                           }));
             }
-            uint32_t rem_active = reminders_count_active(&b->reminders);
-            if (rem_active > 0) {
-                CLAY({.layout = {.padding = {0, 0, 10, 2}}}) {
-                    CLAY_TEXT(CLAY_STRING("ACTIVE REMINDERS"), CLAY_TEXT_CONFIG({
-                        .fontId = FONT_ID_SMALL_BOLD,
-                        .fontSize = FONT_SIZE_SMALL,
-                        .textColor = THEME_TEXT_DIM,
-                    }));
-                }
-                for (uint32_t i = 0; i < b->reminders.count; i++) {
-                    const ReminderItem *r = &b->reminders.items[i];
-                    if (r->status == REMINDER_COMPLETED) {
-                        continue;
-                    }
-                    StrSlice when = prod_fmt_wall_time(r->fire_at_ms, frame);
-                    StrSlice meta = ui_frame_format(
-                        frame, "%s  %s",
-                        (r->status == REMINDER_DUE) ? "[DUE]" : "Scheduled for",
-                        when.len > 0 ? when.ptr : "");
-                    CLAY({
-                        .layout = {
-                            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-                            .layoutDirection = CLAY_TOP_TO_BOTTOM,
-                            .padding = CLAY_PADDING_ALL(10),
-                            .childGap = 6,
-                        },
-                        .backgroundColor = THEME_INPUT_BG,
-                        .cornerRadius = CLAY_CORNER_RADIUS(8),
-                        .border = {.color = (r->status == REMINDER_DUE) ? THEME_BUTTON : THEME_DIVIDER,
-                                   .width = CLAY_BORDER_OUTSIDE(1)},
-                    }) {
-                        CLAY_TEXT(clay_str(meta), CLAY_TEXT_CONFIG({
-                            .fontId = FONT_ID_SMALL_BOLD,
-                            .fontSize = FONT_SIZE_SMALL,
-                            .textColor = (r->status == REMINDER_DUE) ? THEME_BUTTON : THEME_TEXT_DIM,
-                        }));
-                        CLAY_TEXT(clay_str(str_from_cstr(r->text)), CLAY_TEXT_CONFIG({
-                            .fontId = FONT_ID_BODY,
-                            .fontSize = FONT_SIZE_BODY,
-                            .textColor = THEME_TEXT,
-                            .wrapMode = CLAY_TEXT_WRAP_WORDS,
-                        }));
-                        CLAY({.layout = {.childGap = 8}}) {
-                            prod_pill_btn(CLAY_IDI(PROD_REMINDER_COMPLETE_ID, i), "Complete", true);
-                            prod_pill_btn(CLAY_IDI(PROD_REMINDER_REMOVE_ID, i), "Delete", false);
-                        }
-                    }
-                }
-            }
+            prod_reminder_section(b, frame);
         }
     }
 }

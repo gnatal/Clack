@@ -277,6 +277,7 @@ const char *audit_action_name(uint16_t action) {
         [AUDIT_SSO_SIGN_IN] = "sso_sign_in",
         [AUDIT_SSO_PROVISIONED] = "sso_provisioned",
         [AUDIT_SCIM_CHANGE] = "scim_change",
+        [AUDIT_APP_CHANGE] = "app_change",
     };
     if (action == 0 || action > AUDIT_ACTION_MAX || NAMES[action] == NULL) {
         return "unknown";

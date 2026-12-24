@@ -259,6 +259,7 @@ ErrCode db_count_unread(DbContext *db, uint64_t channel_id, uint64_t last_read_i
 
 #define DB_BOOKMARK_PREVIEW_MAX  256u
 #define DB_REMINDER_TEXT_MAX     256u
+#define DB_REMINDER_STATE_MAX    2u
 #define DB_SCHEDULED_BODY_MAX    4096u
 #define DB_MAX_BOOKMARKS         256u
 #define DB_MAX_REMINDERS         128u

@@ -2,6 +2,7 @@
 #include "enterprise/fed_api.h"
 #include "enterprise/moderation_api.h"
 #include "features/account/account_api.h"
+#include "features/apps/apps_api.h"
 #include "features/auth/auth_api.h"
 #include "features/calls/calls_api.h"
 #include "features/channels/channels_api.h"
@@ -90,6 +91,10 @@ static const HubRoute HUB_ROUTES[HUB_ROUTE_SLOTS] = {
     [PACKET_HUDDLE_KEY]            = {.access = HUB_ROUTE_CHAT, .limit = HUB_ROUTE_LIMIT_SIGNAL, .handle = hub_handle_huddle_key},
     [PACKET_ADMIN]                 = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_admin},
     [PACKET_REPORT_MESSAGE]        = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_report_message},
+    [PACKET_COMMAND_REGISTER]      = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_command_register},
+    [PACKET_COMMAND_INVOKE]        = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_command_invoke},
+    [PACKET_CARD_ACTION]           = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_card_action},
+    [PACKET_BOT_RESPOND]           = {.access = HUB_ROUTE_CHAT, .handle = hub_handle_bot_respond},
     [PACKET_FED]                   = {.access = HUB_ROUTE_FED, .handle = hub_fed_on_packet},
     [PACKET_TOTP_VERIFY]           = {.access = HUB_ROUTE_TOTP, .handle = hub_handle_totp_verify},
     [PACKET_BLOB_PUT]              = {.access = HUB_ROUTE_DATA, .handle = hub_handle_blob_put},
@@ -138,6 +143,12 @@ static const HubRoute HUB_ROUTES[HUB_ROUTE_SLOTS] = {
     [PACKET_ADMIN_STATS]           = {.access = HUB_ROUTE_OUTBOUND},
     [PACKET_ADMIN_LIST_DONE]       = {.access = HUB_ROUTE_OUTBOUND},
     [PACKET_MODERATION]            = {.access = HUB_ROUTE_OUTBOUND},
+    [PACKET_COMMAND]               = {.access = HUB_ROUTE_OUTBOUND},
+    [PACKET_EPHEMERAL]             = {.access = HUB_ROUTE_OUTBOUND},
+    [PACKET_BOT_EVENT]             = {.access = HUB_ROUTE_OUTBOUND},
+    [PACKET_ADMIN_BOT]             = {.access = HUB_ROUTE_OUTBOUND},
+    [PACKET_ADMIN_WEBHOOK]         = {.access = HUB_ROUTE_OUTBOUND},
+    [PACKET_ADMIN_DELIVERY]        = {.access = HUB_ROUTE_OUTBOUND},
 };
 
 static const HubRoute HUB_ROUTE_REJECT = {.access = HUB_ROUTE_UNSET};
@@ -220,6 +231,10 @@ ErrCode hub_handle_packet(Hub *hub, HubConn *conn, const Packet *packet) {
         return ERR_MALFORMED_PACKET;
     }
     if (!hub_route_within_limit(conn, route->limit, link_now_ms())) {
+        return ERR_OK;
+    }
+    if (!hub_bot_may_send(hub, conn, packet->type)) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, 0);
         return ERR_OK;
     }
     return route->handle(hub, conn, packet);

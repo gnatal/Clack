@@ -373,6 +373,29 @@ static const char *const SDB_SCHEMA_V16 =
     ") WITHOUT ROWID;"
     "PRAGMA user_version = 16;";
 
+static const char *const SDB_SCHEMA_V17 =
+    "ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE users ADD COLUMN bot_scopes INTEGER NOT NULL DEFAULT 0;"
+    "CREATE TABLE bot_commands ("
+    "  id          INTEGER PRIMARY KEY,"
+    "  bot_id      INTEGER NOT NULL REFERENCES users(id),"
+    "  name        TEXT    NOT NULL UNIQUE CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 32),"
+    "  usage       TEXT    NOT NULL DEFAULT '' CHECK (length(CAST(usage AS BLOB)) <= 80),"
+    "  description TEXT    NOT NULL DEFAULT '' CHECK (length(CAST(description AS BLOB)) <= 128)"
+    ");"
+    "CREATE TABLE webhooks ("
+    "  id            INTEGER PRIMARY KEY,"
+    "  bot_id        INTEGER NOT NULL REFERENCES users(id),"
+    "  channel_id    INTEGER NOT NULL REFERENCES channels(id),"
+    "  label         TEXT    NOT NULL DEFAULT '' CHECK (length(CAST(label AS BLOB)) <= 32),"
+    "  secret_hash   BLOB    NOT NULL UNIQUE CHECK (length(secret_hash) = 32),"
+    "  created_at_ms INTEGER NOT NULL,"
+    "  last_used_ms  INTEGER NOT NULL DEFAULT 0,"
+    "  delivered     INTEGER NOT NULL DEFAULT 0,"
+    "  failed        INTEGER NOT NULL DEFAULT 0"
+    ");"
+    "PRAGMA user_version = 17;";
+
 static const char *const SDB_MIGRATIONS[] = {
     SDB_SCHEMA_V1,
     SDB_SCHEMA_V2,
@@ -390,6 +413,7 @@ static const char *const SDB_MIGRATIONS[] = {
     SDB_SCHEMA_V14,
     SDB_SCHEMA_V15,
     SDB_SCHEMA_V16,
+    SDB_SCHEMA_V17,
 };
 
 #define SDB_SCHEMA_VERSION ((int)(sizeof(SDB_MIGRATIONS) / sizeof(SDB_MIGRATIONS[0])))

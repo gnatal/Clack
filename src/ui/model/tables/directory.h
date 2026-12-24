@@ -35,6 +35,7 @@ typedef struct {
     bool e2ee_key_changed;
     bool is_guest;
     bool is_remote;
+    bool is_bot;
     uint64_t global_id;
     ProtoRole role;
 } DirUser;

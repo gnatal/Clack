@@ -14,6 +14,7 @@
 #include "net/transport.h"
 #include "ui/model/settings/account_file.h"
 #include "ui/app/admin/app_admin.h"
+#include "ui/app/apps/app_apps.h"
 #include "ui/app/account/app_auth_state.h"
 #include "ui/app/calls/app_call_state.h"
 #include "ui/app/channels/app_channels.h"
@@ -187,7 +188,6 @@ typedef struct AppState {
                        1];
   uint64_t pending_dm_user_id;
   bool pending_group_dm;
-  char notice[APP_MAX_NOTICE_BYTES];
 
   bool needs_redraw;
   bool
@@ -266,6 +266,7 @@ typedef struct AppState {
   AppSecurity sec;
   AppChannels *chan;
   AppAdmin *admin;
+  AppApps *apps;
   AppPolish *polish;
   QsResults quick_switcher;
   NavHistory nav_history;
@@ -326,8 +327,6 @@ uint32_t app_focus_field(const AppState *state);
 bool app_modal_field_is_secret(const AppState *state, uint32_t field);
 uint32_t app_modal_field_count(const AppState *state);
 
-CLACK_PRINTF(2, 3)
-void app_notice(AppState *state, const char *fmt, ...);
 void app_switch_channel(AppState *state, uint64_t channel_id);
 void app_jump_to_message(AppState *state, uint64_t channel_id,
                          uint64_t message_id);

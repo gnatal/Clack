@@ -20,6 +20,16 @@ void app_prod_b_persist_bookmark(AppState *state, const BookmarkItem *item) {
     store_upsert_bookmark(state->store, &d);
 }
 
+static uint8_t app_prod_b_reminder_state(ReminderStatus status) {
+    switch (status) {
+    case REMINDER_PENDING:
+    case REMINDER_DUE:       return 0;
+    case REMINDER_COMPLETED: return 1;
+    case REMINDER_ARCHIVED:  return 2;
+    }
+    return 0;
+}
+
 void app_prod_b_persist_reminder(AppState *state, const ReminderItem *item) {
     if (state->store == NULL || item == NULL) {
         return;
@@ -30,7 +40,7 @@ void app_prod_b_persist_reminder(AppState *state, const ReminderItem *item) {
         .message_id = item->message_id,
         .remind_at_ms = item->fire_at_ms,
         .created_at_ms = item->created_at_ms,
-        .state = (item->status == REMINDER_COMPLETED) ? 1u : 0u,
+        .state = app_prod_b_reminder_state(item->status),
     };
     app_prod_b_copy_cstr(d.text, sizeof(d.text), str_from_cstr(item->text));
     store_upsert_reminder(state->store, &d);

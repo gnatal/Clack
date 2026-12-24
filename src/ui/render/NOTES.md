@@ -281,6 +281,7 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `void ui_render_focus_ring(SDL_Renderer *renderer, UiText *text, Clay_BoundingBox box, Clay_Co...` — Part 22: keyboard focus ring around a laid-out element.
 
 ## `rich_view.c`
+- `void rich_view_wrapped(` — One-font text with color emoji that wraps at `max_width`; `rich_view_inline` is the same without wrapping.
 - `static UiText *g_text = NULL;` — UI thread only: the layout pass runs on it, once per frame.
 - `CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({.fontId = FONT_ID_BODY, .fontSize = FONT_SIZE_BODY,` — Out of frame memory: plain text still shows the message.
 - `custom->data.glyph.cluster = name;` — Drawn as plain text.

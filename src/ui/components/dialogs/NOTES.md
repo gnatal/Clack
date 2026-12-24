@@ -3,6 +3,7 @@
 Dialogs and full-window screens.
 
 ## `admin_console.c`
+- `ac_*` helpers — Shared with the Apps & Integrations tab through `admin_internal.h`.
 - `static void ac_text(StrSlice text, uint16_t font, Clay_Color color) {` — Panels use icon + label rows and quiet text actions; filled buttons are kept for the actions that change something (CLAUDE.md, UI controls).
 - `static void ac_text(StrSlice text, uint16_t font, Clay_Color color) {` — Small building blocks
 - `static void ac_control(AdminAction action, uint32_t param, StrSlice label, bool is_filled, bo...` — A control: filled when it changes something, quiet text otherwise.
@@ -103,3 +104,6 @@ Dialogs and full-window screens.
 ## `welcome.h`
 - `#define WELCOME_MODE_ID "WelcomeMode"` — The links that switch the form (index = AuthMode): "Create an account", "Forgot password?", "Sign in".
 - `void welcome_layout(const AppState *state, Arena *frame);` — The screen Clack opens on when no account is signed in: what Clack is on the left (wide windows only), and the sign-in / create-account / reset form on the right. It replaces the whole window: nothing of an account's local history is drawn until the hub has accepted the sign-in. Its card, fields and main button reuse the dialog ids (modals.h), so the usual dialog keyboard and click handling applies.
+
+## `admin_apps.c`
+- **File overview:** Admin Console, Apps & Integrations: bots, their scopes and channels, incoming webhooks and recent delivery errors. Tokens and URLs are never drawn; they go to the clipboard.

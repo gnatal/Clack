@@ -12,7 +12,7 @@ The library runs the desktop client's own `net/`, `crypto/` and `core/` code:
 - Hub identity pinning.
 - Frame caps and UTF-8 validation.
 
-Only the ten `clack_*` functions are exported: an exported-symbols list on macOS and a version script on Linux hide everything else. The ABI version starts at `CLACK_ABI_VERSION 1`.
+Only the `clack_*` functions are exported: an exported-symbols list on macOS and a version script on Linux hide everything else. The ABI version starts at `CLACK_ABI_VERSION 1`.
 
 ```c
 ClackClient *c = NULL;
@@ -44,12 +44,15 @@ for (;;) {
   | `SYNC_DONE` | Paging with `has_more` |
   | `DISCONNECTED` | — |
   | `ERROR` | — |
+  | `INTERACTION` | Bots only: a slash command or a card press; read it with `clack_client_interaction()` |
+  | `EPHEMERAL` | A bot's answer that only this user sees |
 
   Every announced channel is synced right away, which also subscribes it to live messages.
 - **Secrets:** the password and token are copied and wiped. `clack_client_session_token()` hands a fresh session token out **once** (store it in the OS keychain). Then reconnect with `.session_token`.
 - **Scope of ABI v1:**
   - Included: plain-text channels and DMs, sending text, and paging history.
   - Not included yet: end-to-end encrypted channels (they need the client's local key store, `db/`), files, calls and reactions. Events for those are dropped rather than passed through half-mapped.
+- **Bots:** `clack_client_connect_bot()` signs in with a bot token. `register_command`, `interaction`, `respond` and `send_card` (all prefixed `clack_client_`) handle commands and cards. The library verifies the signature of every interaction and drops old or repeated ones. A bot asks for messages itself with `clack_client_request_history()`; passing `CLACK_HISTORY_NONE` starts at new ones. These functions were added without changing ABI version 1. See [`bots.md`](bots.md) and [`tools/bots/`](../tools/bots/README.md).
 - **Compatibility:** structs passed in start with `struct_size`, so later versions can add fields. A caller checks `clack_abi_version() == CLACK_ABI_VERSION` once at load.
 
 `tests/integration/test_client_abi.c` uses only the public header against an in-process hub. It covers:

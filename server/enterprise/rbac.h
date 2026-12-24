@@ -18,6 +18,7 @@ typedef enum {
     RBAC_EXPORT_USER,
     RBAC_EXPORT_WORKSPACE,
     RBAC_MANAGE_BARRIERS,
+    RBAC_MANAGE_APPS,
 } RbacPermission;
 
 bool rbac_role_is_known(ProtoRole role);

@@ -12,7 +12,7 @@
 #include "test_tmpdir.h"
 #include "hub/hub.h"
 #include "hub/hub_ctx.h"
-#include "ops/ops_state.h"
+#include "ops/hub_http.h"
 
 #define FUZZ_SCIM_RAW_FLAG   0x80u
 #define FUZZ_SCIM_SELECT     0x3Fu
@@ -31,7 +31,8 @@ typedef struct {
 } FuzzScim;
 
 static FuzzScim g_scim;
-static HubAdminConn g_conn;
+static HubHttpConn g_conn;
+static char g_request[HUB_ADMIN_REQUEST_BYTES];
 
 static void fuzz_scim_shutdown(void) {
     hub_destroy(&g_scim.hub);
@@ -99,17 +100,17 @@ static void fuzz_scim_path(uint8_t select, char out[FUZZ_SCIM_PATH_BYTES]) {
 }
 
 static bool fuzz_scim_build(uint8_t select, StrSlice query, StrSlice body) {
-    if (query.len > sizeof(g_conn.request) || body.len > sizeof(g_conn.request)) {
+    if (query.len > g_conn.request_cap || body.len > g_conn.request_cap) {
         return false;
     }
     char path[FUZZ_SCIM_PATH_BYTES];
     fuzz_scim_path(select, path);
-    int n = snprintf(g_conn.request, sizeof(g_conn.request),
+    int n = snprintf(g_conn.request, g_conn.request_cap,
                      "%s %s%s%.*s HTTP/1.1\r\nHost: hub\r\nAuthorization: %s\r\n"
                      "Content-Type: application/scim+json\r\nContent-Length: %zu\r\n\r\n",
                      fuzz_scim_method(select), path, (query.len > 0) ? "?" : "", (int)query.len, query.ptr,
                      g_scim.bearer, body.len);
-    if (n <= 0 || (size_t)n + body.len > sizeof(g_conn.request)) {
+    if (n <= 0 || (size_t)n + body.len > g_conn.request_cap) {
         return false;
     }
     if (body.len > 0) {
@@ -131,11 +132,11 @@ static bool fuzz_scim_split(const uint8_t *data, size_t size) {
 }
 
 static bool fuzz_scim_load(const uint8_t *data, size_t size) {
-    g_conn = (HubAdminConn){.fd = -1};
+    g_conn = (HubHttpConn){.fd = -1, .request = g_request, .request_cap = sizeof(g_request)};
     if ((data[0] & FUZZ_SCIM_RAW_FLAG) == 0) {
         return fuzz_scim_split(data, size);
     }
-    if (size - 1u > sizeof(g_conn.request)) {
+    if (size - 1u > g_conn.request_cap) {
         return false;
     }
     memcpy(g_conn.request, data + 1, size - 1u);
@@ -183,7 +184,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         return 0;
     }
     bool is_raw = (data[0] & FUZZ_SCIM_RAW_FLAG) != 0;
-    (void)hub_scim_request_complete(&g_conn);
+    (void)hub_http_request_complete(&g_conn);
     if (!hub_scim_is_request(&g_conn)) {
         return 0;
     }

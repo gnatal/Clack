@@ -44,6 +44,8 @@ typedef enum {
     CLACK_EVENT_MESSAGE,
     CLACK_EVENT_SYNC_DONE,
     CLACK_EVENT_ERROR,
+    CLACK_EVENT_INTERACTION,
+    CLACK_EVENT_EPHEMERAL,
 } ClackEventType;
 
 typedef struct {
@@ -76,6 +78,27 @@ typedef struct {
     const uint8_t *pinned_identity;
 } ClackConnectOptions;
 
+typedef enum {
+    CLACK_INTERACTION_COMMAND = 1,
+    CLACK_INTERACTION_ACTION  = 2,
+} ClackInteractionKind;
+
+typedef struct {
+    uint32_t struct_size;
+    uint32_t kind;
+    uint64_t interaction_id;
+    uint64_t user_id;
+    uint64_t channel_id;
+    uint64_t message_id;
+    int64_t issued_at_ms;
+    char name[CLACK_NAME_BYTES];
+    char user_name[CLACK_NAME_BYTES];
+    const char *value;
+    uint32_t value_len;
+} ClackInteraction;
+
+#define CLACK_HISTORY_NONE INT64_MAX
+
 typedef struct ClackClient ClackClient;
 
 CLACK_API uint32_t clack_abi_version(void);
@@ -91,6 +114,17 @@ CLACK_API int32_t clack_client_request_history(ClackClient *client, uint64_t cha
 CLACK_API int32_t clack_client_poll(ClackClient *client, ClackEvent *out_event);
 CLACK_API void clack_client_wait(ClackClient *client, int32_t timeout_ms);
 CLACK_API int32_t clack_client_session_token(ClackClient *client, uint8_t out[CLACK_SESSION_TOKEN_BYTES]);
+
+CLACK_API int32_t clack_client_connect_bot(ClackClient *client, const ClackConnectOptions *options,
+                                           const char *bot_token);
+CLACK_API int32_t clack_client_register_command(ClackClient *client, const char *name, const char *usage,
+                                                const char *description);
+CLACK_API int32_t clack_client_remove_command(ClackClient *client, const char *name);
+CLACK_API int32_t clack_client_interaction(ClackClient *client, ClackInteraction *out);
+CLACK_API int32_t clack_client_respond(ClackClient *client, uint64_t interaction_id, int32_t is_public,
+                                       const char *utf8, const char *card_json);
+CLACK_API int32_t clack_client_send_card(ClackClient *client, uint64_t channel_id, const char *fallback,
+                                         const char *card_json);
 
 #ifdef __cplusplus
 }

@@ -601,6 +601,9 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
     } else if (ui_id_is(id, CHANNEL_ACTION_ID)) {
         hit.kind = UI_HIT_CHANNEL_ACTION;
         hit.index = id.offset;
+    } else if (ui_id_is(id, APPS_ACTION_ID)) {
+        hit.kind = UI_HIT_APPS_ACTION;
+        hit.index = id.offset;
     } else if (ui_id_is(id, POLISH_ACTION_ID)) {
         hit.kind = UI_HIT_POLISH_ACTION;
         hit.index = id.offset;
@@ -786,6 +789,7 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_ACCOUNT_ACTION:
     case UI_HIT_CHANNEL_ACTION:
     case UI_HIT_ADMIN_ACTION:
+    case UI_HIT_APPS_ACTION:
     case UI_HIT_MSG_REPORT:
     case UI_HIT_POLISH_ACTION:
     case UI_HIT_USER_CARD: return 3;

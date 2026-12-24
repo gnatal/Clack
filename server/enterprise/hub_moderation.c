@@ -4,6 +4,7 @@
 #include "core/log.h"
 #include "hub/hub_ctx.h"
 #include "enterprise/audit_log.h"
+#include "features/apps/apps_api.h"
 #include "features/channels/channels_api.h"
 #include "features/auth/auth_api.h"
 #include "enterprise/admin_api.h"
@@ -172,6 +173,7 @@ ErrCode hub_ban_user(Hub *hub, int32_t user_index, uint64_t by_user_id) {
     }
     user->is_banned = true;
     hub_close_user_conns(hub, user_index, NULL);
+    hub_apps_on_user_disabled(hub, user_index);
     err = hub_ban_leave_channels(hub, user_index, by_user_id);
     Packet announce = hub_user_packet(user);
     hub_broadcast_about(hub, user_index, &announce);

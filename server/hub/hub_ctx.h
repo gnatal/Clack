@@ -22,6 +22,7 @@
 #include "features/auth/auth_state.h"
 #include "features/productivity/productivity_state.h"
 #include "ops/ops_state.h"
+#include "features/apps/apps_state.h"
 #include "enterprise/fed_state.h"
 #include "enterprise/moderation_state.h"
 #include "enterprise/admin_state.h"
@@ -67,6 +68,7 @@ struct Hub {
     HubAuthState auth;
     HubProductivityState productivity;
     HubOpsState ops;
+    HubAppsState apps;
     HubFedState fed;
     HubModerationState moderation;
     HubAdminState admin;

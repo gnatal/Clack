@@ -90,3 +90,8 @@ Admin console behaviour, roles and reports.
 - `static void app_admin_user_action(AppState *state, AdminAction action, uint32_t param) {` — Buttons
 - `app_admin_simple(state, PROTO_ADMIN_SET_RETENTION, channel, days);` — Empty: follow workspace.
 - `app_admin_simple(state, PROTO_ADMIN_SET_RETENTION, 0, value);` — 0: keep forever.
+
+## `app_admin_apps.c`
+- **File overview:** State and actions of the Apps & Integrations tab. The three lists load one after another, each when the previous one is done.
+- `static void app_admin_apps_copy_secret(AppState *state, NetEvent *evt, const char *ok_text) {` — Copies the token or URL and wipes it from the event at once.
+- `memcpy(kept, state->admin->result, sizeof(kept));` — Reloading a list clears the result line; the admin still has to read that the token was copied.

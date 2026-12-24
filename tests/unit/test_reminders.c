@@ -40,7 +40,70 @@ static void test_remind_relative_and_tomorrow(void) {
     CHECK(p.fire_at_ms == reminder_tomorrow_9am_ms(now_ms));
     CHECK(p.fire_at_ms > now_ms);
     CHECK(str_equals(p.text, str_from_cstr("standup")));
-    CHECK(!reminder_parse_command(str_from_cstr("/remind tomorrow at 9am standup"), now_ms, &p));
+    CHECK(reminder_parse_command(str_from_cstr("/remind tomorrow at 9am standup"), now_ms, &p));
+    CHECK(p.fire_at_ms == reminder_tomorrow_9am_ms(now_ms));
+}
+
+static void check_remind_minutes(const char *input, int64_t minutes, const char *text) {
+    const int64_t now_ms = 1796817600000ll;
+    ReminderParsed p = {0};
+    CHECK(reminder_parse_command(str_from_cstr(input), now_ms, &p));
+    CHECK(p.fire_at_ms == now_ms + minutes * 60ll * 1000ll);
+    CHECK(str_equals(p.text, str_from_cstr(text)));
+}
+
+static void test_remind_short_forms(void) {
+    check_remind_minutes("/remind 3 give kudos", 3, "give kudos");
+    check_remind_minutes("/remind me 3 give kudos", 3, "give kudos");
+    check_remind_minutes("/remind in 3 give kudos", 3, "give kudos");
+    check_remind_minutes("/remind 20m stretch", 20, "stretch");
+    check_remind_minutes("/remind 2 hours call Ana", 120, "call Ana");
+
+    const int64_t now_ms = 1796817600000ll;
+    ReminderParsed p = {0};
+    CHECK(!reminder_parse_command(str_from_cstr("/remind 2 weeks call Ana"), now_ms, &p));
+    CHECK(!reminder_parse_command(str_from_cstr("/remind 3 pm call Ana"), now_ms, &p));
+    CHECK(!reminder_parse_command(str_from_cstr("/remind 3"), now_ms, &p));
+    CHECK(!reminder_parse_command(str_from_cstr("/remind 0 nope"), now_ms, &p));
+    CHECK(!reminder_parse_command(str_from_cstr("/remind 99999999999999999999 nope"), now_ms, &p));
+    CHECK(!reminder_parse_command(str_from_cstr("/remind bob 3 nope"), now_ms, &p));
+    CHECK(!reminder_parse_command(str_from_cstr("/remind"), now_ms, &p));
+}
+
+static void test_reminders_completed_and_eviction(void) {
+    static ReminderTable table;
+    memset(&table, 0, sizeof(table));
+    for (uint32_t i = 0; i < REMINDERS_MAX_COUNT; i++) {
+        CHECK(reminders_evictable_id(&table) == 0);
+        ReminderItem item = {.id = i + 1u, .fire_at_ms = 1000ll + (int64_t)i, .created_at_ms = 1, .text = "x"};
+        CHECK(reminders_add(&table, &item));
+    }
+    CHECK(reminders_count_by_status(&table, REMINDER_COMPLETED) == 0);
+    CHECK(reminders_evictable_id(&table) == 0);
+    CHECK(reminders_complete(&table, 9u));
+    CHECK(reminders_complete(&table, 5u));
+    CHECK(reminders_count_by_status(&table, REMINDER_COMPLETED) == 2u);
+    CHECK(reminders_count_active(&table) == REMINDERS_MAX_COUNT - 2u);
+    CHECK(reminders_evictable_id(&table) == 5u);
+    CHECK(reminders_archive(&table, 20u));
+    CHECK(!reminders_archive(&table, 9999u));
+    CHECK(reminders_count_by_status(&table, REMINDER_ARCHIVED) == 1u);
+    CHECK(reminders_count_active(&table) == REMINDERS_MAX_COUNT - 3u);
+    CHECK(reminders_evictable_id(&table) == 20u);
+    CHECK(reminders_check_due(&table, 1000000ll) == REMINDERS_MAX_COUNT - 3u);
+    CHECK(reminders_find(&table, 20u)->status == REMINDER_ARCHIVED);
+
+    static uint8_t plain[PERSONAL_SYNC_MAX_PLAIN_BYTES];
+    static BookmarkTable bookmarks;
+    static BookmarkTable bookmarks_out;
+    static ReminderTable synced;
+    size_t len = 0;
+    CHECK(personal_sync_encode(&bookmarks, &table, plain, sizeof(plain), &len) == ERR_OK);
+    CHECK(personal_sync_decode(bytes_make(plain, len), &bookmarks_out, &synced) == ERR_OK);
+    CHECK(reminders_find(&synced, 20u)->status == REMINDER_ARCHIVED);
+
+    CHECK(reminders_remove(&table, 5u));
+    CHECK(reminders_evictable_id(&table) == 0);
 }
 
 static void test_remind_iso_datetime(void) {
@@ -229,6 +292,8 @@ int main(void) {
     CHECK(crypto_init() == ERR_OK);
     RUN_TEST(test_remind_command_detection);
     RUN_TEST(test_remind_relative_and_tomorrow);
+    RUN_TEST(test_remind_short_forms);
+    RUN_TEST(test_reminders_completed_and_eviction);
     RUN_TEST(test_remind_iso_datetime);
     RUN_TEST(test_remind_rejects_overflow_and_invalid);
     RUN_TEST(test_personal_sync_and_aead_roundtrip);

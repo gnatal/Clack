@@ -171,6 +171,16 @@ typedef enum {
     SDB_STMT_CLEAR_BARRIER,
     SDB_STMT_REDACT_MESSAGE,
     SDB_STMT_GET_USER_ROLE,
+    SDB_STMT_LOAD_BOTS,
+    SDB_STMT_MARK_BOT,
+    SDB_STMT_LOAD_COMMANDS,
+    SDB_STMT_INSERT_COMMAND,
+    SDB_STMT_UPDATE_COMMAND,
+    SDB_STMT_DELETE_COMMAND,
+    SDB_STMT_LOAD_WEBHOOKS,
+    SDB_STMT_INSERT_WEBHOOK,
+    SDB_STMT_NOTE_WEBHOOK_USE,
+    SDB_STMT_DELETE_WEBHOOK,
     SDB_STMT_COUNT,
 } SdbStmt;
 
@@ -202,6 +212,7 @@ extern const SdbStmtTable SDB_TABLE_DOCS;
 extern const SdbStmtTable SDB_TABLE_ADMIN;
 extern const SdbStmtTable SDB_TABLE_AUDIT;
 extern const SdbStmtTable SDB_TABLE_REPORTS;
+extern const SdbStmtTable SDB_TABLE_APPS;
 
 ErrCode sdb_migrate(ServerDb *db);
 

@@ -17,17 +17,6 @@
 
 #define APP_HEIGHT_EPSILON 0.5f
 
-void app_notice(AppState *state, const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    int n = vsnprintf(state->notice, sizeof(state->notice), fmt, args);
-    va_end(args);
-    if (n < 0) {
-        state->notice[0] = '\0';
-    }
-    state->needs_redraw = true;
-}
-
 const DirChannel *app_active_channel(const AppState *state) {
     if (state->active_channel_id == 0) {
         return NULL;
@@ -246,7 +235,6 @@ void app_open_dm(AppState *state, uint64_t user_id) {
         return;
     }
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        app_notice(state, "Not connected: direct messages open once you are back online.");
         return;
     }
     NetCommand cmd = {0};
@@ -319,7 +307,7 @@ static void app_on_message(AppState *state, const NetEvent *evt) {
         .channel = channel,
         .message_id = id,
         .author_id = row.author_id,
-        .body = row.body,
+        .body = card_visible_text(row.body),
         .sent_at_ms = row.sent_at_ms,
         .has_attachment = row.has_attachment,
     };
@@ -347,30 +335,18 @@ static void app_on_server_error(AppState *state, const NetEvent *evt) {
     if (app_emoji_on_server_error(state, code)) {
         return;
     }
-    if (app_auth_on_server_error(state, code) || app_profile_on_server_error(state, code) ||
+    if (app_apps_on_server_error(state, code) || app_auth_on_server_error(state, code) || app_profile_on_server_error(code) ||
         app_call_on_server_error(state, code) || app_sec_on_server_error(state, code)) {
         return;
     }
     switch (code) {
     case ERR_NOT_FOUND:
         state->pending_dm_user_id = 0;
-        app_notice(state, "No user with that name exists on this server.");
         break;
     case ERR_ALREADY_EXISTS:
         state->pending_channel[0] = '\0';
-        app_notice(state, "A channel with that name already exists.");
-        break;
-    case ERR_EMOTE_EXISTS:
-        app_notice(state, "An emote with that name already exists.");
-        break;
-    case ERR_UNKNOWN_EMOJI:
-        app_notice(state, "The server does not know that emoji.");
-        break;
-    case ERR_ARCHIVED:
-        app_notice(state, "This channel is archived: it is read-only.");
         break;
     default:
-        app_notice(state, "The server refused the request: %s.", err_str(code));
         break;
     }
 }
@@ -390,9 +366,6 @@ static void app_on_disconnected(AppState *state, const NetEvent *evt) {
         state->dir.users[i].presence = PROTO_PRESENCE_OFFLINE;
     }
     mw_fail_all_pending(&state->window);
-    if (will_retry) {
-        app_notice(state, "Connection lost (%s). Reconnecting...", err_str(evt->data.disconnected.reason));
-    }
 }
 
 static void app_apply_net_event(AppState *state, NetEvent *evt) {
@@ -427,6 +400,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
             user->is_deactivated = evt->data.user.is_deactivated;
             user->is_guest = evt->data.user.is_guest;
             user->is_remote = evt->data.user.is_remote;
+            user->is_bot = evt->data.user.is_bot;
             user->global_id = evt->data.user.global_id;
             user->role = evt->data.user.role;
         }
@@ -505,14 +479,21 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_ADMIN_REPORT:
     case NET_EVT_ADMIN_STATS:
     case NET_EVT_ADMIN_LIST_DONE:
+    case NET_EVT_ADMIN_BOT:
+    case NET_EVT_ADMIN_WEBHOOK:
+    case NET_EVT_ADMIN_DELIVERY:
     case NET_EVT_MODERATION:
         app_admin_on_net_event(state, evt);
+        break;
+    case NET_EVT_COMMAND:
+    case NET_EVT_EPHEMERAL:
+    case NET_EVT_BOT_EVENT:
+        app_apps_on_net_event(state, evt);
         break;
     case NET_EVT_SEND_FAILED:
         if (evt->data.send_failed.client_nonce != 0) {
             mw_fail_pending(&state->window, evt->data.send_failed.client_nonce);
         }
-        app_notice(state, "Not sent: %s.", err_str(evt->data.send_failed.reason));
         break;
     case NET_EVT_DISCONNECTED:
         app_on_disconnected(state, evt);
@@ -526,6 +507,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         app_account_on_disconnected(state);
         app_channels_on_disconnected(state);
         app_admin_on_disconnected(state);
+        app_apps_on_disconnected(state);
         break;
     case NET_EVT_TRANSFER_PROGRESS:
     case NET_EVT_UPLOAD_DONE:
@@ -628,9 +610,7 @@ static void app_drain_pages(AppState *state, Arena *scratch) {
                           page->channel_id == state->active_channel_id;
         if (is_current) {
             state->is_page_pending = false;
-            if (page->has_failed) {
-                app_notice(state, "Could not read message history from disk.");
-            } else {
+            if (!page->has_failed) {
                 app_apply_page(state, page, scratch);
             }
             state->needs_redraw = true;
@@ -953,6 +933,9 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
         err = app_admin_init(state);
     }
     if (err == ERR_OK) {
+        err = app_apps_init(state);
+    }
+    if (err == ERR_OK) {
         err = app_polish_init(state);
     }
     state->needs_redraw = true;
@@ -1022,6 +1005,7 @@ void app_shutdown(AppState *state) {
     app_account_shutdown(state);
     app_channels_shutdown(state);
     app_admin_shutdown(state);
+    app_apps_shutdown(state);
     app_polish_shutdown(state);
     mw_destroy(&state->thread.window);
     mw_destroy(&state->window);

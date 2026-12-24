@@ -203,6 +203,9 @@ ErrCode proto_error_to_err(ProtoError code) {
     case PROTO_ERR_ACCOUNT_DISABLED: return ERR_ACCOUNT_DISABLED;
     case PROTO_ERR_POSTING_RESTRICTED: return ERR_POSTING_RESTRICTED;
     case PROTO_ERR_INFO_BARRIER:   return ERR_INFO_BARRIER;
+    case PROTO_ERR_APP_OFFLINE:    return ERR_APP_OFFLINE;
+    case PROTO_ERR_NO_SUCH_COMMAND: return ERR_NO_SUCH_COMMAND;
+    case PROTO_ERR_UNAVAILABLE:    return ERR_UNAVAILABLE;
     }
     return ERR_MALFORMED_PACKET;
 }
@@ -232,12 +235,15 @@ ProtoError proto_error_from_err(ErrCode err) {
     case ERR_ACCOUNT_DISABLED: return PROTO_ERR_ACCOUNT_DISABLED;
     case ERR_POSTING_RESTRICTED: return PROTO_ERR_POSTING_RESTRICTED;
     case ERR_INFO_BARRIER:   return PROTO_ERR_INFO_BARRIER;
+    case ERR_APP_OFFLINE:    return PROTO_ERR_APP_OFFLINE;
+    case ERR_NO_SUCH_COMMAND: return PROTO_ERR_NO_SUCH_COMMAND;
+    case ERR_UNAVAILABLE:    return PROTO_ERR_UNAVAILABLE;
     default:                 return PROTO_ERR_FORBIDDEN;
     }
 }
 
 static bool proto_error_is_known(uint8_t code) {
-    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_INFO_BARRIER;
+    return code >= (uint8_t)PROTO_ERR_NAME_TAKEN && code <= (uint8_t)PROTO_ERR_MAX;
 }
 
 static bool proto_call_end_is_known(uint8_t reason) {
@@ -514,6 +520,18 @@ ProtoFrameHeader proto_packet_frame_header(const Packet *packet, size_t wire_pay
     case PACKET_ADMIN_LIST_DONE:
     case PACKET_MODERATION:
         proto_v19_frame_header(packet, &hdr);
+        break;
+    case PACKET_COMMAND_REGISTER:
+    case PACKET_COMMAND_INVOKE:
+    case PACKET_CARD_ACTION:
+    case PACKET_BOT_RESPOND:
+    case PACKET_COMMAND:
+    case PACKET_EPHEMERAL:
+    case PACKET_BOT_EVENT:
+    case PACKET_ADMIN_BOT:
+    case PACKET_ADMIN_WEBHOOK:
+    case PACKET_ADMIN_DELIVERY:
+        proto_v20_frame_header(packet, &hdr);
         break;
     case PACKET_SCHEDULED_LIST:
     case PACKET_SCHEDULED_LIST_DONE:
@@ -1141,6 +1159,17 @@ static bool proto_packet_is_encodable(const Packet *p) {
     case PACKET_ADMIN_LIST_DONE:
     case PACKET_MODERATION:
         return proto_v19_is_encodable(p);
+    case PACKET_COMMAND_REGISTER:
+    case PACKET_COMMAND_INVOKE:
+    case PACKET_CARD_ACTION:
+    case PACKET_BOT_RESPOND:
+    case PACKET_COMMAND:
+    case PACKET_EPHEMERAL:
+    case PACKET_BOT_EVENT:
+    case PACKET_ADMIN_BOT:
+    case PACKET_ADMIN_WEBHOOK:
+    case PACKET_ADMIN_DELIVERY:
+        return proto_v20_is_encodable(p);
     }
     return false;
 }
@@ -1769,6 +1798,18 @@ static void proto_write_body(Writer *w, const Packet *p) {
     case PACKET_MODERATION:
         proto_v19_write_body(w, p);
         break;
+    case PACKET_COMMAND_REGISTER:
+    case PACKET_COMMAND_INVOKE:
+    case PACKET_CARD_ACTION:
+    case PACKET_BOT_RESPOND:
+    case PACKET_COMMAND:
+    case PACKET_EPHEMERAL:
+    case PACKET_BOT_EVENT:
+    case PACKET_ADMIN_BOT:
+    case PACKET_ADMIN_WEBHOOK:
+    case PACKET_ADMIN_DELIVERY:
+        proto_v20_write_body(w, p);
+        break;
     }
 }
 
@@ -1907,8 +1948,8 @@ static bool reader_chunk(Reader *r, ByteSlice *out) {
 }
 
 static bool proto_type_is_allowed(uint8_t type, ProtoDirection direction) {
-    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_REPORT_MESSAGE;
-    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_MODERATION;
+    bool is_to_server = type >= (uint8_t)PACKET_AUTH && type <= (uint8_t)PACKET_BOT_RESPOND;
+    bool is_to_client = type >= (uint8_t)PACKET_WELCOME && type <= (uint8_t)PACKET_ADMIN_DELIVERY;
     if (type == (uint8_t)PACKET_TYPING || type == (uint8_t)PACKET_READ_CURSOR ||
         type == (uint8_t)PACKET_BOOKMARK_SYNC || proto_v14_is_bidirectional(type) ||
         type == (uint8_t)PACKET_SIDEBAR_SYNC || type == (uint8_t)PACKET_DOC_OP ||
@@ -2319,7 +2360,9 @@ static ErrCode proto_decode_to_server(Reader *r, Packet *p) {
              p->data.backfill_all.max_messages <= PROTO_BACKFILL_MAX_MESSAGES;
         break;
     default:
-        if (proto_v19_owns(p->type)) {
+        if (proto_v20_owns(p->type)) {
+            ok = proto_v20_decode_to_server(r, p);
+        } else if (proto_v19_owns(p->type)) {
             ok = proto_v19_decode_to_server(r, p);
         } else if (proto_v17_owns(p->type)) {
             ok = proto_v17_decode_to_server(r, p);
@@ -2483,7 +2526,8 @@ static bool reader_profile(Reader *r, Packet *p) {
 static bool reader_user(Reader *r, Packet *p) {
     uint8_t presence = 0;
     uint8_t flags = 0;
-    const uint8_t known = (uint8_t)(PROTO_USER_DEACTIVATED | PROTO_USER_GUEST | PROTO_USER_REMOTE);
+    const uint8_t known = (uint8_t)(PROTO_USER_DEACTIVATED | PROTO_USER_GUEST | PROTO_USER_REMOTE |
+                                    PROTO_USER_BOT);
     if (!reader_id(r, &p->data.user.user_id) || !reader_u8(r, &presence) ||
         presence > (uint8_t)PROTO_PRESENCE_DND || !reader_u8(r, &flags) || (flags & ~known) != 0) {
         return false;
@@ -2492,6 +2536,7 @@ static bool reader_user(Reader *r, Packet *p) {
     p->data.user.is_deactivated = (flags & (uint8_t)PROTO_USER_DEACTIVATED) != 0;
     p->data.user.is_guest = (flags & (uint8_t)PROTO_USER_GUEST) != 0;
     p->data.user.is_remote = (flags & (uint8_t)PROTO_USER_REMOTE) != 0;
+    p->data.user.is_bot = (flags & (uint8_t)PROTO_USER_BOT) != 0;
     uint8_t role = 0;
     if (!reader_name(r, &p->data.user.name) ||
         !proto_user_packet_name_is_valid(p->data.user.is_remote, p->data.user.name) ||
@@ -2774,7 +2819,9 @@ static ErrCode proto_decode_to_client(Reader *r, Packet *p) {
               (p->data.backfill_done.next_channel_id == 0 && p->data.backfill_done.next_after_id == 0));
         break;
     default:
-        if (proto_v19_owns(p->type)) {
+        if (proto_v20_owns(p->type)) {
+            ok = proto_v20_decode_to_client(r, p);
+        } else if (proto_v19_owns(p->type)) {
             ok = proto_v19_decode_to_client(r, p);
         } else if (proto_v17_owns(p->type)) {
             ok = proto_v17_decode_to_client(r, p);

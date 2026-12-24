@@ -548,7 +548,6 @@ void app_docs_canvas_commit(AppState *state) {
             break;
         }
         if (app_docs_send(state, doc->doc_id, PROTO_DOC_CANVAS, bytes_make(op, len)) != ERR_OK) {
-            app_notice(state, "Canvas changes are kept here until you are back online.");
             break;
         }
     }
@@ -565,7 +564,6 @@ void app_docs_canvas_load_editor(AppState *state) {
     size_t len = 0;
     InputEdit *edit = &state->modal_inputs[0];
     if (canvas_text(doc->canvas, text, sizeof(text), &len) != ERR_OK) {
-        app_notice(state, "This canvas is larger than the editor (%u kB).", INPUT_EDIT_MAX_BYTES / 1024u);
         return;
     }
     if (str_equals(input_edit_text(edit), str_make(text, len))) {

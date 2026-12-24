@@ -183,7 +183,6 @@ void app_nav_forward(AppState *state) {
 
 void app_popout_current(AppState *state) {
     if (state->active_channel_id == 0) {
-        app_notice(state, "Select a channel or DM to pop out.");
         return;
     }
     const DirChannel *ch = dir_find_channel(&state->dir, state->active_channel_id);
@@ -199,11 +198,9 @@ void app_popout_current(AppState *state) {
     ErrCode err = popout_registry_open(&state->popouts, state->active_channel_id, thread_id,
                                        str_from_cstr(title), &slot, &already);
     if (err == ERR_LIMIT_REACHED) {
-        app_notice(state, "Maximum %u pop-out windows already open.", (unsigned)POPOUT_MAX_WINDOWS);
         return;
     }
     if (err == ERR_OK) {
-        app_notice(state, already ? "Conversation is already popped out." : "Popped out conversation.");
         state->needs_redraw = true;
     }
 }

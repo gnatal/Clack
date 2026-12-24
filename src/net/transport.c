@@ -302,6 +302,7 @@ void net_command_release(NetCommand *cmd) {
         net_v14_command_release(cmd);
         net_v15_command_release(cmd);
         net_v19_command_release(cmd);
+        net_v20_command_release(cmd);
     }
 }
 
@@ -348,6 +349,7 @@ void net_event_release(NetEvent *evt) {
         net_v14_event_release(evt);
         net_v15_event_release(evt);
         net_v19_event_release(evt);
+        net_v20_event_release(evt);
     }
 }
 
@@ -814,6 +816,7 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         evt.data.user.is_deactivated = p->data.user.is_deactivated;
         evt.data.user.is_guest = p->data.user.is_guest;
         evt.data.user.is_remote = p->data.user.is_remote;
+        evt.data.user.is_bot = p->data.user.is_bot;
         evt.data.user.global_id = p->data.user.global_id;
         net_copy_name(evt.data.user.name, p->data.user.name);
         evt.data.user.role = p->data.user.role;
@@ -1023,6 +1026,23 @@ static ErrCode on_packet(void *ctx, const Packet *p) {
         }
         break;
     }
+    case PACKET_COMMAND:
+    case PACKET_EPHEMERAL:
+    case PACKET_BOT_EVENT:
+    case PACKET_ADMIN_BOT:
+    case PACKET_ADMIN_WEBHOOK:
+    case PACKET_ADMIN_DELIVERY: {
+        ErrCode err = net_v20_on_packet(p, &evt);
+        if (err != ERR_OK) {
+            net_event_release(&evt);
+            return err;
+        }
+        break;
+    }
+    case PACKET_COMMAND_REGISTER:
+    case PACKET_COMMAND_INVOKE:
+    case PACKET_CARD_ACTION:
+    case PACKET_BOT_RESPOND:
     case PACKET_ADMIN:
     case PACKET_REPORT_MESSAGE:
     case PACKET_BACKFILL_ALL:
@@ -1331,6 +1351,12 @@ static Packet command_to_packet(const NetCommand *cmd) {
     case NET_CMD_REPORT_MESSAGE:
         net_v19_command_to_packet(cmd, &p);
         break;
+    case NET_CMD_COMMAND_REGISTER:
+    case NET_CMD_COMMAND_INVOKE:
+    case NET_CMD_CARD_ACTION:
+    case NET_CMD_BOT_RESPOND:
+        net_v20_command_to_packet(cmd, &p);
+        break;
     case NET_CMD_CONNECT:
     case NET_CMD_DISCONNECT:
     case NET_CMD_UPLOAD:
@@ -1435,6 +1461,10 @@ static void command_handle(Transport *t, NetCommand *cmd) {
     case NET_CMD_DOC_OP:
     case NET_CMD_ADMIN:
     case NET_CMD_REPORT_MESSAGE:
+    case NET_CMD_COMMAND_REGISTER:
+    case NET_CMD_COMMAND_INVOKE:
+    case NET_CMD_CARD_ACTION:
+    case NET_CMD_BOT_RESPOND:
         command_send_packet(t, cmd);
         break;
     case NET_CMD_DELETE_ACCOUNT:

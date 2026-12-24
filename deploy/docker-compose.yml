@@ -28,6 +28,11 @@ services:
       # published to the host; binding 0.0.0.0 lets the monitoring profile's
       # Prometheus container scrape it over the Compose network.
       CLACK_ADMIN_BIND: ${CLACK_ADMIN_BIND:-0.0.0.0}
+      # Incoming webhooks. Port 9300 is not published: only the caddy profile's
+      # container reaches it, and it forwards /hooks/*.
+      CLACK_WEBHOOKS_ENABLED: ${CLACK_WEBHOOKS_ENABLED:-false}
+      CLACK_WEBHOOKS_BIND: 0.0.0.0
+      CLACK_WEBHOOKS_PUBLIC_URL: ${CLACK_WEBHOOKS_PUBLIC_URL:-}
       # Empty = no TLS. With the caddy profile, point these at Caddy's files
       # (see .env.example). The server re-reads them when Caddy renews.
       CLACK_TLS_CERT: ${CLACK_TLS_CERT:-}
@@ -51,8 +56,8 @@ services:
       - /tmp:size=16m,mode=1777
 
   # --- Optional: Caddy obtains and renews the certificate ------------------
-  # Caddy only serves a small page on 80/443; it does not proxy chat
-  # traffic. clack_server terminates TLS 1.3 itself with Caddy's files.
+  # Caddy serves a small page on 80/443 and forwards /hooks/*; it does not
+  # proxy chat traffic. clack_server terminates TLS 1.3 itself with Caddy's files.
 
   caddy-perms:
     # Caddy runs as the same unprivileged uid as clack_server so the private

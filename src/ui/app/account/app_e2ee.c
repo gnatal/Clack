@@ -204,8 +204,6 @@ void app_e2ee_on_identity_key(AppState *state, const NetEvent *evt) {
     app_e2ee_persist_peer(state, user);
     if (key_changed && user != NULL) {
         LOG_WARN("SECURITY: E2EE identity key changed for @%s!", user->name);
-        app_notice(state, "WARNING: @%s's E2EE identity key changed! Only accept it if you expect it.",
-                   user->name);
     }
 }
 
@@ -247,14 +245,6 @@ ErrCode app_e2ee_send_dm_action(AppState *state, const DirChannel *channel, uint
                                 bool broadcast, StrSlice text) {
     uint8_t dm_key[E2EE_KEY_BYTES];
     ErrCode err = app_e2ee_derive_for_dm(state, channel, false, dm_key, NULL);
-    if (err == ERR_IDENTITY_CHANGED) {
-        app_notice(state, "Blocked: peer's E2EE identity key changed. Verify and accept it first.");
-        return err;
-    }
-    if (err == ERR_NOT_FOUND) {
-        app_notice(state, "Waiting for peer's E2EE identity key before sending DM.");
-        return err;
-    }
     if (err != ERR_OK) {
         return err;
     }
@@ -321,14 +311,6 @@ ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, uin
                                  uint8_t *out_env, size_t out_cap, size_t *out_len) {
     uint8_t dm_key[E2EE_KEY_BYTES];
     ErrCode err = app_e2ee_derive_for_dm(state, channel, false, dm_key, NULL);
-    if (err == ERR_IDENTITY_CHANGED) {
-        app_notice(state, "Blocked: peer's E2EE identity key changed. Verify and accept it first.");
-        return err;
-    }
-    if (err == ERR_NOT_FOUND) {
-        app_notice(state, "Waiting for peer's E2EE identity key before sending file.");
-        return err;
-    }
     if (err != ERR_OK) {
         return err;
     }

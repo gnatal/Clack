@@ -142,6 +142,7 @@ In-memory tables of users, channels, messages and media.
 - `void media_table_trim(MediaTable *table, uint64_t now_ms, uint64_t idle_ms);` — Releases textures not drawn during the last idle_ms milliseconds.
 
 ## `message_window.c`
+- `(void)card_split_body(in->body, &fallback, &card);` — Splits once on insert, so quoting, copying, search and accessibility only ever see the plain text.
 - `static void mw_release_reactions(MessageWindow *window, ChatMessage *msg) {` — Reaction pool (Part 22)
 - `static void mw_release_reactions(MessageWindow *window, ChatMessage *msg) {` — Returns msg's block to the pool (no-op without one).
 - `ErrCode err = grow_reserve(&items, &window->reaction_free_cap, window->reaction_free_count + 1u,` — Never more free entries than blocks handed out, which is <= MW_CAPACITY + 1.

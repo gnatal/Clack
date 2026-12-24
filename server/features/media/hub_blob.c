@@ -245,7 +245,8 @@ ErrCode hub_handle_send_attachment(Hub *hub, HubConn *conn, const Packet *p) {
     msg.data.message.has_attachment = true;
     msg.data.message.attachment = *att;
     uint64_t prev_id = hub->next_message_id;
-    err = hub_persist_and_fan_out_message(hub, conn, ch, &msg, link_last_rx_flags(conn->link), 0u);
+    HubMessageSender sender = {.user_index = conn->user_index, .conn = conn};
+    err = hub_persist_and_fan_out_message(hub, &sender, ch, &msg, link_last_rx_flags(conn->link), 0u);
     if (err != ERR_OK) {
         return err;
     }

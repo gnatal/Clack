@@ -11,6 +11,7 @@ void hub_user_load_profile(HubUser *user, const SdbUser *row);
 void hub_accept_with_password(Hub *hub, HubConn *conn, int32_t index);
 void hub_close_user_conns(Hub *hub, int32_t index, const HubConn *keep);
 ErrCode hub_issue_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_BYTES], uint64_t *out_session_id);
+ErrCode hub_issue_bot_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_BYTES]);
 void hub_note_failed_login(Hub *hub, uint64_t user_id);
 void hub_refuse(Hub *hub, HubConn *conn, ErrCode err);
 ErrCode hub_handle_change_password(Hub *hub, HubConn *conn, const Packet *packet);

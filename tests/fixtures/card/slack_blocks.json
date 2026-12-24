@@ -1,0 +1,1 @@
+{"blocks":[{"type":"header","text":{"type":"plain_text","text":"H"}},{"type":"actions","elements":[{"type":"static_select","action_id":"s","placeholder":{"text":"P"},"options":[{"text":{"text":"A"},"value":"a"}]}]}]}

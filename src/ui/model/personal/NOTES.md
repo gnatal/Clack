@@ -58,6 +58,7 @@ Per-user message state and rules.
 - `static StrSlice rem_next_token(StrSlice s, size_t *pos) {` — Reads a word/token ending at whitespace (advances *pos).
 - `static bool rem_parse_clock_token(StrSlice tok, int *out_hour, int *out_min) {` — Parses H, H:MM, Ham, Hpm, H:MMam, H:MMpm.
 - `size_t ampm_look = look;` — Handle optional space before am/pm like "9 am".
+- `static bool rem_parse_bare_minutes(...)` — "/remind 3 give kudos" means minutes. Words such as "weeks" or "pm" after the number are refused, not guessed.
 - `struct tm check = {0};` — Reject calendar overflows like 2026-02-30 by verifying round-trip fields.
 
 ## `reminders.h`
@@ -69,10 +70,11 @@ Per-user message state and rules.
 - `StrSlice text;` — Slice into original input buffer (trimmed, valid UTF-8).
 - `uint32_t reminders_check_due(ReminderTable *table, int64_t now_wall_ms);` — Transitions any REMINDER_PENDING with fire_at_ms <= now_wall_ms to REMINDER_DUE. Returns the number of reminders that transitioned to DUE.
 - `int64_t reminders_next_fire_wall_ms(const ReminderTable *table);` — Earliest fire_at_ms among REMINDER_PENDING entries, or 0 when none are pending.
+- `uint64_t reminders_evictable_id(const ReminderTable *table);` — When the table is full: the oldest archived reminder, else the oldest completed one, else 0. A new reminder replaces it, so history never blocks new ones.
 - `int64_t reminder_tomorrow_9am_ms(int64_t now_wall_ms);` — Returns tomorrow at 09:00:00 local time in wall-clock milliseconds.
 - `bool reminder_parse_time(StrSlice input, int64_t now_wall_ms, int64_t *out_fire_at_ms,` — Parses a natural-time prefix at the start of `input` (after trimming leading whitespace): "in <N>s|m|h|d" (or sec/min/hour/day words) "tomorrow" / "tomorrow at <H[:MM][am|pm]>" "YYYY-MM-DD HH:MM" Sets *out_fire_at_ms and *out_rest (remaining text after the time token).
 - `bool reminder_is_command(StrSlice input);` — True when trimmed input begins with "/remind" followed by end or whitespace.
-- `bool reminder_parse_command(StrSlice input, int64_t now_wall_ms, ReminderParsed *out);` — Parses "/remind me <time_spec> <text>" with strict UTF-8, overflow, and 1..REMINDER_MAX_TEXT_BYTES bounds checks.
+- `bool reminder_parse_command(StrSlice input, int64_t now_wall_ms, ReminderParsed *out);` — Parses "/remind [me] <time_spec> <text>" with strict UTF-8, overflow, and 1..REMINDER_MAX_TEXT_BYTES bounds checks.
 
 ## `typing.c`
 - `for (uint32_t i = index + 1u; i < table->count; i++) {` — Keep arrival order (the line lists people oldest first).

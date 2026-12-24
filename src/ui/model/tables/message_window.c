@@ -1,5 +1,7 @@
 #include "ui/model/tables/message_window.h"
 
+#include "core/card.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -153,6 +155,7 @@ static void mw_trim(MessageWindow *window, MwTrimSide side) {
         ChatMessage msg = window->items[first + i];
         msg.author_slice = arena_push_str(new_arena, arena_slice_str(old_arena, msg.author_slice));
         msg.body_slice = arena_push_str(new_arena, arena_slice_str(old_arena, msg.body_slice));
+        msg.card_slice = arena_push_str(new_arena, arena_slice_str(old_arena, msg.card_slice));
         window->items[i] = msg;
     }
     arena_reset(old_arena);
@@ -192,7 +195,11 @@ static bool mw_build_item(Arena *arena, const ChatMessageInput *in, uint64_t id,
     copy.delivery = delivery;
     copy.author_id = in->author_id;
     copy.author_slice = arena_push_str(arena, in->author);
-    copy.body_slice = arena_push_str(arena, in->body);
+    StrSlice fallback = in->body;
+    StrSlice card = str_make("", 0);
+    (void)card_split_body(in->body, &fallback, &card);
+    copy.body_slice = arena_push_str(arena, fallback);
+    copy.card_slice = arena_push_str(arena, card);
     copy.sent_at_ms = in->sent_at_ms;
     copy.has_attachment = in->has_attachment && !in->is_deleted;
     if (copy.has_attachment) {
@@ -204,7 +211,8 @@ static bool mw_build_item(Arena *arena, const ChatMessageInput *in, uint64_t id,
     copy.last_reply_at_ms = in->last_reply_at_ms;
     copy.edited_at_ms = in->edited_at_ms;
     copy.is_deleted = in->is_deleted;
-    if (!arena_slice_is_valid(copy.author_slice) || !arena_slice_is_valid(copy.body_slice)) {
+    if (!arena_slice_is_valid(copy.author_slice) || !arena_slice_is_valid(copy.body_slice) ||
+        !arena_slice_is_valid(copy.card_slice)) {
         return false;
     }
     *out = copy;
@@ -306,6 +314,7 @@ bool mw_apply_delete(MessageWindow *window, uint64_t message_id) {
     ChatMessage *msg = &window->items[idx];
     msg->is_deleted = true;
     msg->body_slice = arena_push_str(&window->arenas[window->active_arena], str_make("", 0));
+    msg->card_slice = msg->body_slice;
     msg->has_attachment = false;
     memset(&msg->attachment, 0, sizeof(msg->attachment));
     msg->height = 0.0f;

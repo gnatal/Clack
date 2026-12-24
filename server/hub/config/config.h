@@ -17,6 +17,7 @@
 
 #define CONFIG_DEFAULT_PORT       7200u
 #define CONFIG_DEFAULT_ADMIN_PORT 9200u
+#define CONFIG_DEFAULT_WEBHOOK_PORT 9300u
 #define CONFIG_DEFAULT_DB_PATH    "clack-server.db"
 #define CONFIG_DEFAULT_BLOB_DIR   "clack-server-blobs"
 #define CONFIG_DEFAULT_SEG_DIR    "clack-server-segments"
@@ -28,6 +29,10 @@ typedef struct {
     bool has_admin_listener;
     char admin_host[CONFIG_MAX_HOST_BYTES + 1];
     uint16_t admin_port;
+    bool has_webhook_listener;
+    char webhook_host[CONFIG_MAX_HOST_BYTES + 1];
+    uint16_t webhook_port;
+    char webhook_public_url[HUB_MAX_PUBLIC_URL_BYTES + 1];
     char db_path[HUB_MAX_PATH_BYTES];
     char blob_dir[HUB_MAX_PATH_BYTES];
     char seg_dir[HUB_MAX_PATH_BYTES];

@@ -30,24 +30,35 @@ void app_prod_toggle_send_later_menu(AppState *state) {
     state->needs_redraw = true;
 }
 
+static bool app_prod_b_schedule_fail(AppState *state, const char *text) {
+    if (state->modal == MODAL_SCHEDULE_CUSTOM) {
+        snprintf(state->modal_error, sizeof(state->modal_error), "%s", text);
+        state->needs_redraw = true;
+    }
+    return false;
+}
+
+static const char *app_prod_b_seal_error_text(ErrCode err) {
+    switch (err) {
+    case ERR_IDENTITY_CHANGED: return "Blocked: peer's E2EE identity key changed. Verify and accept it first.";
+    case ERR_NOT_FOUND:        return "Waiting for peer's E2EE identity key.";
+    default:                   return "Could not encrypt the scheduled message.";
+    }
+}
+
 static bool app_prod_b_may_schedule(AppState *state, StrSlice text, int64_t deliver_at_ms) {
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        app_notice(state, "Connect to schedule a message.");
-        return false;
+        return app_prod_b_schedule_fail(state, "Connect to schedule a message.");
     }
     if (text.len == 0) {
-        app_notice(state, "Type a message before scheduling.");
-        return false;
+        return app_prod_b_schedule_fail(state, "Type a message before scheduling.");
     }
     if (text.len > DB_SCHEDULED_BODY_MAX) {
-        app_notice(state, "Scheduled messages are limited to %u bytes.",
-                   (unsigned)DB_SCHEDULED_BODY_MAX);
-        return false;
+        return app_prod_b_schedule_fail(state, "That message is too long to schedule.");
     }
     int64_t now_wall = app_prod_b_wall_ms();
     if (deliver_at_ms <= now_wall || deliver_at_ms - now_wall > PROTO_MAX_SCHEDULED_AHEAD_MS) {
-        app_notice(state, "Delivery time must be in the future (up to 366 days).");
-        return false;
+        return app_prod_b_schedule_fail(state, "Delivery time must be in the future (up to 366 days).");
     }
     return true;
 }
@@ -56,8 +67,7 @@ static bool app_prod_b_seal_scheduled(AppState *state, const DirChannel *channel
                                       int64_t deliver_at_ms, NetCommand *out_cmd) {
     uint8_t *env = malloc(SK_MAX_ENVELOPE_BYTES);
     if (env == NULL) {
-        app_notice(state, "Out of memory.");
-        return false;
+        return app_prod_b_schedule_fail(state, "Out of memory.");
     }
     size_t env_len = 0;
     ErrCode err = (channel->dm_peer_id != 0)
@@ -65,17 +75,13 @@ static bool app_prod_b_seal_scheduled(AppState *state, const DirChannel *channel
                       : app_group_seal_text(state, channel, text, env, SK_MAX_ENVELOPE_BYTES, &env_len);
     if (err != ERR_OK) {
         free(env);
-        if (channel->dm_peer_id == 0) {
-            app_notice(state, "Could not encrypt scheduled message (%s).", err_str(err));
-        }
-        return false;
+        return app_prod_b_schedule_fail(state, app_prod_b_seal_error_text(err));
     }
     err = net_command_make_scheduled_create(channel->id, deliver_at_ms, 0u, false,
                                             bytes_make(env, env_len), out_cmd);
     free(env);
     if (err != ERR_OK) {
-        app_notice(state, "Could not schedule message (%s).", err_str(err));
-        return false;
+        return app_prod_b_schedule_fail(state, "Could not schedule the message.");
     }
     return true;
 }
@@ -101,7 +107,6 @@ static bool app_prod_b_schedule_send(AppState *state, int64_t deliver_at_ms) {
     input_edit_clear(&state->input);
     app_draft_save_active(state);
     b->is_send_later_menu_open = false;
-    app_notice(state, "Message scheduled.");
     state->needs_redraw = true;
     return true;
 }
@@ -155,8 +160,6 @@ void app_prod_schedule_submit_custom(AppState *state) {
     if (app_prod_b_schedule_send(state, deliver_ms)) {
         state->modal = MODAL_NONE;
         state->modal_error[0] = '\0';
-    } else {
-        snprintf(state->modal_error, sizeof(state->modal_error), "%s", state->notice);
     }
 }
 
@@ -209,7 +212,6 @@ void app_prod_scheduled_cancel(AppState *state, uint32_t index) {
         app_send_command(state, &cmd);
     }
     app_prod_b_remove_scheduled_idx(state, index);
-    app_notice(state, "Scheduled message cancelled.");
     state->needs_redraw = true;
 }
 
@@ -244,11 +246,9 @@ void app_prod_scheduled_send_now(AppState *state, uint32_t index) {
     }
     const DirChannel *ch = dir_find_channel(&state->dir, b->scheduled[index].channel_id);
     if (ch == NULL || b->scheduled[index].preview_len == 0) {
-        app_notice(state, "Cannot send now without local preview text.");
         return;
     }
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        app_notice(state, "Not connected.");
         return;
     }
     ErrCode err = app_prod_b_send_text_direct(state, ch,
@@ -256,9 +256,6 @@ void app_prod_scheduled_send_now(AppState *state, uint32_t index) {
                                                        b->scheduled[index].preview_len));
     if (err == ERR_OK) {
         app_prod_scheduled_cancel(state, index);
-        app_notice(state, "Sent scheduled message now.");
-    } else {
-        app_notice(state, "Could not send message (%s).", err_str(err));
     }
     state->needs_redraw = true;
 }

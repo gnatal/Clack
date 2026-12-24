@@ -132,8 +132,8 @@ void rich_view_body(const AppState *state, Clay_ElementId id, StrSlice text, flo
     }) {}
 }
 
-void rich_view_inline(const AppState *state, StrSlice text, uint16_t font_id, Clay_Color color,
-                      Arena *frame) {
+void rich_view_wrapped(const AppState *state, StrSlice text, uint16_t font_id, Clay_Color color, float max_width,
+                       Arena *frame) {
     if (text.len == 0) {
         return;
     }
@@ -142,7 +142,7 @@ void rich_view_inline(const AppState *state, StrSlice text, uint16_t font_id, Cl
             .fontId = font_id,
             .fontSize = rich_view_font_size(font_id),
             .textColor = color,
-            .wrapMode = CLAY_TEXT_WRAP_NONE,
+            .wrapMode = (max_width == RICH_NO_WRAP) ? CLAY_TEXT_WRAP_NONE : CLAY_TEXT_WRAP_WORDS,
         }));
         return;
     }
@@ -153,7 +153,7 @@ void rich_view_inline(const AppState *state, StrSlice text, uint16_t font_id, Cl
             .fontId = font_id,
             .fontSize = rich_view_font_size(font_id),
             .textColor = color,
-            .wrapMode = CLAY_TEXT_WRAP_NONE,
+            .wrapMode = (max_width == RICH_NO_WRAP) ? CLAY_TEXT_WRAP_NONE : CLAY_TEXT_WRAP_WORDS,
         }));
         return;
     }
@@ -169,12 +169,12 @@ void rich_view_inline(const AppState *state, StrSlice text, uint16_t font_id, Cl
         .resolve_shortcodes = false,
         .allow_jumbo = false,
     };
-    if (rich_text_layout(text, RICH_NO_WRAP, &style, frame, layout) != ERR_OK) {
+    if (rich_text_layout(text, max_width, &style, frame, layout) != ERR_OK) {
         CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({
             .fontId = font_id,
             .fontSize = rich_view_font_size(font_id),
             .textColor = color,
-            .wrapMode = CLAY_TEXT_WRAP_NONE,
+            .wrapMode = (max_width == RICH_NO_WRAP) ? CLAY_TEXT_WRAP_NONE : CLAY_TEXT_WRAP_WORDS,
         }));
         return;
     }
@@ -186,6 +186,10 @@ void rich_view_inline(const AppState *state, StrSlice text, uint16_t font_id, Cl
         .layout = {.sizing = {CLAY_SIZING_FIXED(layout->width), CLAY_SIZING_FIXED(layout->height)}},
         .custom = {.customData = custom},
     }) {}
+}
+
+void rich_view_inline(const AppState *state, StrSlice text, uint16_t font_id, Clay_Color color, Arena *frame) {
+    rich_view_wrapped(state, text, font_id, color, RICH_NO_WRAP, frame);
 }
 
 static void rich_view_glyph_element(UiCustom *custom, float side) {

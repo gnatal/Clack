@@ -110,6 +110,16 @@ static bool packet_type_is_known(PacketType type) {
     case PACKET_ADMIN_STATS:
     case PACKET_ADMIN_LIST_DONE:
     case PACKET_MODERATION:
+    case PACKET_COMMAND_REGISTER:
+    case PACKET_COMMAND_INVOKE:
+    case PACKET_CARD_ACTION:
+    case PACKET_BOT_RESPOND:
+    case PACKET_COMMAND:
+    case PACKET_EPHEMERAL:
+    case PACKET_BOT_EVENT:
+    case PACKET_ADMIN_BOT:
+    case PACKET_ADMIN_WEBHOOK:
+    case PACKET_ADMIN_DELIVERY:
         return true;
     }
     return false;

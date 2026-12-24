@@ -293,7 +293,8 @@ ErrCode hub_handle_huddle_key(Hub *hub, HubConn *conn, const Packet *p) {
 
 void hub_boot_huddles(Hub *hub, HubConn *conn) {
     if (hub->call.huddles == NULL) {
-        conn->boot_phase = BOOT_DONE;
+        conn->boot_phase = BOOT_COMMANDS;
+        conn->boot_i = 0;
         return;
     }
     while (conn->boot_i < HUB_MAX_HUDDLES && hub_boot_has_room(conn)) {
@@ -307,7 +308,8 @@ void hub_boot_huddles(Hub *hub, HubConn *conn) {
         }
     }
     if (conn->boot_i >= HUB_MAX_HUDDLES) {
-        conn->boot_phase = BOOT_DONE;
+        conn->boot_phase = BOOT_COMMANDS;
+        conn->boot_i = 0;
     }
 }
 

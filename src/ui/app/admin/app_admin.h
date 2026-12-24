@@ -15,6 +15,7 @@ typedef struct AppState AppState;
 typedef enum {
     ADMIN_TAB_USERS,
     ADMIN_TAB_CHANNELS,
+    ADMIN_TAB_APPS,
     ADMIN_TAB_INVITES,
     ADMIN_TAB_EMOTES,
     ADMIN_TAB_STORAGE,
@@ -59,6 +60,16 @@ typedef enum {
     ADM_ACT_AUDIT_OLDER,
     ADM_ACT_BARRIER_SET,
     ADM_ACT_REPORT_REASON,
+    ADM_ACT_BOT_NEW_SCOPE,
+    ADM_ACT_BOT_CREATE,
+    ADM_ACT_BOT_SELECT,
+    ADM_ACT_BOT_SCOPE_TOGGLE,
+    ADM_ACT_BOT_SCOPES_SAVE,
+    ADM_ACT_BOT_ROTATE,
+    ADM_ACT_BOT_REVOKE,
+    ADM_ACT_BOT_CHANNEL,
+    ADM_ACT_WEBHOOK_CREATE,
+    ADM_ACT_WEBHOOK_REVOKE,
 } AdminAction;
 
 static inline uint32_t admin_action_index(AdminAction action, uint32_t param) {
@@ -143,8 +154,53 @@ typedef struct {
     AdminFedPeer fed_peers[PROTO_MAX_FED_PEERS];
 } AdminStats;
 
+#define APP_ADMIN_MAX_BOTS       200u
+#define APP_ADMIN_MAX_WEBHOOKS   256u
+#define APP_ADMIN_MAX_DELIVERIES 64u
+
+typedef struct {
+    uint64_t user_id;
+    uint32_t scopes;
+    bool is_online;
+    bool is_revoked;
+    uint32_t channel_count;
+    uint32_t command_count;
+    char name[PROTO_MAX_NAME_BYTES + 1];
+} AdminBotRow;
+
+typedef struct {
+    uint64_t webhook_id;
+    uint64_t bot_id;
+    uint64_t channel_id;
+    int64_t last_used_ms;
+    uint32_t delivered;
+    uint32_t failed;
+    char label[PROTO_MAX_NAME_BYTES + 1];
+} AdminWebhookRow;
+
+typedef struct {
+    int64_t at_ms;
+    ProtoDeliveryKind kind;
+    uint64_t bot_id;
+    uint64_t channel_id;
+    char detail[PROTO_MAX_ADMIN_TEXT_BYTES + 1];
+} AdminDeliveryRow;
+
+typedef struct {
+    AdminBotRow bots[APP_ADMIN_MAX_BOTS];
+    uint32_t bot_count;
+    AdminWebhookRow webhooks[APP_ADMIN_MAX_WEBHOOKS];
+    uint32_t webhook_count;
+    AdminDeliveryRow deliveries[APP_ADMIN_MAX_DELIVERIES];
+    uint32_t delivery_count;
+    uint64_t selected_bot_id;
+    uint32_t edit_scopes;
+    uint32_t new_scopes;
+} AdminApps;
+
 typedef struct {
     AdminTab tab;
+    AdminApps apps;
     AdminUserRow users[APP_ADMIN_MAX_USERS];
     uint32_t user_count;
     bool has_more_users;
@@ -183,6 +239,12 @@ bool app_compliance_badge_shown(const AppState *state);
 bool app_may_post(const AppState *state, const DirChannel *channel,
                   bool is_thread_reply);
 void app_admin_open(AppState *state);
+void app_admin_send(AppState *state, ProtoAdminOp op, uint64_t target, uint64_t target2, uint32_t value, StrSlice text);
+void app_admin_apps_load(AppState *state);
+void app_admin_apps_on_event(AppState *state, const NetEvent *evt);
+void app_admin_apps_on_list_done(AppState *state, const NetEvent *evt);
+bool app_admin_apps_on_result(AppState *state, NetEvent *evt);
+void app_admin_apps_on_action(AppState *state, AdminAction action, uint32_t param);
 void app_admin_on_action(AppState *state, AdminAction action, uint32_t param);
 uint32_t app_admin_field_count(const AppState *state);
 void app_admin_submit(AppState *state);

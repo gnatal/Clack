@@ -46,3 +46,10 @@ Extracted code comments for `tools/`, anchored by file and nearby symbol.
 ## `clack-status.sh`
 - **File overview:** Zero-dependency (curl + awk, no jq) terminal status view fetching `/healthz` and `/metrics` from the loopback admin listener; mirrors `clack_server --status` for operators who prefer a standalone shell check.
 
+## `bots/`
+- **File overview:** Starter bots and integrations (tools/bots/README.md). The Python code uses only the standard library.
+- `os.environ.pop("CLACK_BOT_TOKEN")` — Child processes and crash reports do not inherit the token.
+- `bridge.py` `Bridge.handle` — Checks the signature over the raw bytes before parsing them. A path without a configured secret does not exist.
+- `bridge.py` `_claim` — GitHub, GitLab, Linear and Jira retry; a delivery id is posted once, and released again if Clack refused it.
+- `issue_bot.py` `Trackers.references` — Looks up only listed repositories, projects and teams, on fixed hosts, so a message cannot make the bot fetch another URL.
+- `template_bot.c` — Prints the hub key on first contact; set `CLACK_HUB_KEY` to pin it.

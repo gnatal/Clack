@@ -79,6 +79,7 @@ The TOML reader is a deliberately strict subset:
 | `[server]` | `bind` (default `::`, dual-stack), `port` (7200) |
 | `[workspace]` | `name`, `registration` (`open` \| `invite_only` \| `closed`, default **invite_only**), `member_invites`, `handle_suffixes` |
 | `[admin]` | `enabled`, `bind` (127.0.0.1), `port` (9200) |
+| `[webhooks]` | `enabled` (false), `bind` (127.0.0.1), `port` (9300), `public_url` |
 | `[tls]` | `cert`, `key` (both or neither) |
 | `[storage]` | `db`, `blob_dir`, `segment_dir`, `max_segment_bytes` |
 | `[limits]` | `user_byte_quota`, `rate_burst`, `rate_per_sec`, `register_burst`, `register_per_sec` |
@@ -181,6 +182,23 @@ The monitoring endpoints accept only `GET` with a small request (anything else g
 - **IPv6:** the default bind `::` is dual-stack (IPv4-mapped addresses are accepted). It falls back to `0.0.0.0` on hosts without IPv6. Clients write IPv6 literals in brackets: `[2001:db8::5]:7200`.
 - **Ports:** 7200/tcp for chat and data, and 7200/udp for the call relay (it uses the TCP port number when free, otherwise an OS-chosen port that clients learn in-band).
 - **Calls over IPv6:** the relay answers on IPv4 and IPv6, so calls work on an IPv6-only host, and a caller on one can talk to a callee on the other. Direct (peer-to-peer) media is IPv4-only: a call that cannot use it goes through the relay.
+
+### Incoming webhooks
+
+Off by default. When on, `POST /hooks/<secret>` lets other services post through a bot; admins create the URLs in the app ([`bots.md`](bots.md)). It is a separate plain-HTTP listener, so put an HTTPS proxy in front of it and keep it off the public network:
+
+```toml
+[webhooks]
+enabled = true
+public_url = "https://chat.example.com"   # what the URLs shown to admins start with
+```
+
+- **Docker with the Caddy profile:** set `CLACK_WEBHOOKS_ENABLED=true` and `CLACK_WEBHOOKS_PUBLIC_URL=https://<CLACK_DOMAIN>` in `.env`. The supplied Caddyfile already forwards `/hooks/*`.
+- **Caddy or nginx on the host:** forward only `/hooks/*` to `127.0.0.1:9300`.
+- **Logs:** the secret is part of the path. Turn off access logging for `/hooks/`, or treat those logs as secrets. `clack_server` never logs it.
+- **Limits:** requests are capped at 32 KiB and time out quickly, and each bot's rate limit applies.
+
+These settings need a restart. Without `public_url` the app shows `http://127.0.0.1:9300/...`, which works only on the server itself.
 
 ### Federation: channels shared with another hub (Parts 16 and 20)
 

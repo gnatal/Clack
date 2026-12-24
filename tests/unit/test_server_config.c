@@ -251,6 +251,18 @@ static void test_shipped_example(void) {
     CHECK(strcmp(c.bind_host, "::") == 0 && c.port == CONFIG_DEFAULT_PORT);
 }
 
+static void test_webhook_settings(void) {
+    ServerConfig c;
+    CHECK(toml("[server]\n", &c) == ERR_OK && !c.has_webhook_listener);
+    CHECK(toml("[webhooks]\nenabled = true\npublic_url = \"https://chat.example.com/\"\n", &c) == ERR_OK);
+    CHECK(c.has_webhook_listener && c.webhook_port == CONFIG_DEFAULT_WEBHOOK_PORT);
+    CHECK(strcmp(c.webhook_public_url, "https://chat.example.com") == 0);
+    CHECK(toml("[webhooks]\nport = 9400\n", &c) == ERR_OK && c.has_webhook_listener && c.webhook_port == 9400);
+    CHECK(toml("[webhooks]\npublic_url = \"ftp://x\"\n", &c) != ERR_OK);
+    CHECK(toml("[webhooks]\npublic_url = \"https://a b\"\n", &c) != ERR_OK);
+    CHECK(toml("[webhooks]\nsecret = \"x\"\n", &c) != ERR_OK);
+}
+
 static void test_federation_peers(void) {
     const char *key_a = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
     char text[1024];
@@ -330,6 +342,7 @@ int main(void) {
     RUN_TEST(test_hub_config_view);
     RUN_TEST(test_shipped_example);
     RUN_TEST(test_federation_peers);
+    RUN_TEST(test_webhook_settings);
     RUN_TEST(test_part21_sections);
     return test_finish("server_config");
 }

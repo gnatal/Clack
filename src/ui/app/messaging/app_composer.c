@@ -30,11 +30,9 @@ static void app_composer_reset(AppState *state) {
 
 static bool app_composer_may_send(AppState *state, const DirChannel *channel) {
     if (app_active_is_archived(state)) {
-        app_notice(state, "This channel is archived: it is read-only.");
         return false;
     }
     if (state->editing_message_id == 0 && !app_may_post(state, channel, false)) {
-        app_notice(state, "Only this channel's managers can post here.");
         return false;
     }
     return true;
@@ -60,7 +58,6 @@ static void app_send_edit(AppState *state, const DirChannel *channel, uint64_t n
     if (state->conn_status != CONN_STATUS_ONLINE) {
         app_queue_offline(state, channel->id, nonce, target_id, text);
         app_edit_cancel(state);
-        app_notice(state, "Offline: message edit queued and will send on reconnect.");
         return;
     }
     ErrCode err = (channel->dm_peer_id != 0)
@@ -69,7 +66,6 @@ static void app_send_edit(AppState *state, const DirChannel *channel, uint64_t n
                       : app_group_send_action(state, channel, nonce, PROTO_MSG_EDIT, 0,
                                               target_id, false, text);
     if (err != ERR_OK) {
-        app_notice(state, "Could not edit message (%s).", err_str(err));
         return;
     }
     state->editing_message_id = 0;
@@ -94,15 +90,11 @@ static void app_send_post(AppState *state, const DirChannel *channel, uint64_t n
     if (state->conn_status != CONN_STATUS_ONLINE) {
         app_queue_offline(state, channel->id, nonce, 0, text);
         app_composer_reset(state);
-        app_notice(state, "Offline: message queued and will send on reconnect.");
         return;
     }
     ErrCode err = (channel->dm_peer_id != 0) ? app_e2ee_send_dm_text(state, channel, nonce, text)
                                              : app_group_send_text(state, channel, nonce, text);
     if (err != ERR_OK) {
-        if (channel->dm_peer_id == 0) {
-            app_notice(state, "Could not send message (%s).", err_str(err));
-        }
         return;
     }
     app_show_pending(state, nonce, text);
@@ -129,6 +121,10 @@ void app_send_input(AppState *state) {
         return;
     }
     if (!is_editing && app_prod_try_remind_command(state, text)) {
+        app_composer_reset_suggestions(state);
+        return;
+    }
+    if (!is_editing && app_command_try_send(state, channel, text)) {
         app_composer_reset_suggestions(state);
         return;
     }

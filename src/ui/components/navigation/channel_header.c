@@ -96,6 +96,16 @@ static void channel_header_member_tools(const AppState *state, const DirChannel 
     }
 }
 
+static bool channel_header_has_bot(const AppState *state, size_t first, size_t count) {
+    for (size_t i = first; i < first + count; i++) {
+        const DirUser *user = dir_find_user(&state->dir, state->dir.members[i].user_id);
+        if (user != NULL && user->is_bot) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void channel_header_title(const AppState *state, const DirChannel *channel, Arena *frame) {
     size_t first = 0;
     size_t members = dir_channel_members(&state->dir, channel->id, &first);
@@ -108,8 +118,10 @@ static void channel_header_title(const AppState *state, const DirChannel *channe
             rich_view_inline(state, ui_frame_format(frame, "%zu  -  %s", members, channel->topic), FONT_ID_SMALL,
                              THEME_TEXT_DIM, frame);
         } else {
-            channel_header_small(ui_frame_format(frame, "%zu member%s  -  end-to-end encrypted", members,
-                                                 (members == 1) ? "" : "s"));
+            channel_header_small(ui_frame_format(frame, "%zu member%s  -  %s", members,
+                                                 (members == 1) ? "" : "s",
+                                                 channel_header_has_bot(state, first, members) ? "encrypted, except apps"
+                                                                                               : "end-to-end encrypted"));
         }
     }
 }

@@ -4,7 +4,6 @@ App state, startup, per-frame tick and event dispatch, plus features that span t
 
 ## `app.c`
 - `#define APP_HEIGHT_EPSILON 0.5f` — Heights within this many points count as unchanged (sub-pixel jitter).
-- `void app_notice(AppState *state, const char *fmt, ...) {` — Small helpers
 - `return str_make(buf, unicode_sanitize(text, buf, cap));` — Never longer than the input, so a PROTO_MAX_TEXT_BYTES buffer fits.
 - `void app_mark_read(AppState *state, DirChannel *channel) {` — Marks everything in the active channel as read, in memory and on disk.
 - `return;` — "Mark unread from here" keeps it unread while it stays open.

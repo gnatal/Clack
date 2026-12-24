@@ -208,6 +208,23 @@ static bool chat_feed_rich_target(const RichLayout *layout, StrSlice body, float
     return true;
 }
 
+static bool chat_feed_card_click(const AppState *state, size_t row, float x, float y, Arena *frame, StrSlice *out_link,
+                                 StrSlice *out_code_copy) {
+    bool has_text = false;
+    Clay_BoundingBox box = chat_feed_row_box(FEED_CARD_TEXT_ID, row, &has_text);
+    if (!has_text || x < box.x || x >= box.x + box.width || y < box.y || y >= box.y + box.height) {
+        return false;
+    }
+    Card *card = arena_alloc(frame, sizeof(*card), _Alignof(Card));
+    if (card == NULL || !app_apps_card_for_row(state, (uint32_t)row, card)) {
+        return false;
+    }
+    StrSlice text = str_from_cstr(card->text);
+    float text_w = chat_feed_card_width(chat_feed_width()) - FEED_CARD_PAD_X;
+    const RichLayout *layout = rich_view_layout(state, text, text_w, true, frame);
+    return layout != NULL && chat_feed_rich_target(layout, text, x - box.x, y - box.y, out_link, out_code_copy);
+}
+
 bool ui_feed_rich_click(const AppState *state, float x, float y, Arena *frame, StrSlice *out_link,
                         StrSlice *out_code_copy) {
     if (out_link != NULL) {
@@ -224,6 +241,10 @@ bool ui_feed_rich_click(const AppState *state, float x, float y, Arena *frame, S
     const ChatMessage *msg = &state->window.items[row];
     if (msg->is_deleted) {
         return false;
+    }
+    if (mw_msg_card(&state->window, msg).len > 0 &&
+        chat_feed_card_click(state, row, x, y, frame, out_link, out_code_copy)) {
+        return true;
     }
     bool has_body = false;
     Clay_BoundingBox body = chat_feed_row_box(CHAT_FEED_BODY_ID, row, &has_body);

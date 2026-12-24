@@ -58,3 +58,6 @@ Activity bar, sidebar and channel header.
 - `#define SIDEBAR_SCHEDULED_ID    "SidebarSched"` — Part 14B: Scheduled messages.
 - `#define SIDEBAR_PROFILE_ID      "ProfileButton"` — Our name at the bottom: profile settings.
 - `#define SIDEBAR_SETTINGS_ID     "SettingsButton"` — Opens Preferences (VS Code themes & display).
+
+## `channel_header.c` (bots)
+- `static bool channel_header_has_bot(const AppState *state, size_t first, size_t count) {` — The header must not promise end-to-end encryption for what bots post. The wording is short because the title area clips on narrow windows.

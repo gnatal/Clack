@@ -41,7 +41,7 @@ static bool proto_moderation_kind_is_known(uint32_t kind) {
 }
 
 static bool proto_result_error_is_known(uint8_t error) {
-    return error == 0 || (error >= (uint8_t)PROTO_ERR_NAME_TAKEN && error <= (uint8_t)PROTO_ERR_INFO_BARRIER);
+    return error == 0 || (error >= (uint8_t)PROTO_ERR_NAME_TAKEN && error <= (uint8_t)PROTO_ERR_MAX);
 }
 
 static bool proto_is_token_text(StrSlice s, size_t min_len, size_t max_len) {

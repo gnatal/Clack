@@ -48,7 +48,7 @@ Side panels and bars shown next to or above the feed.
 - **File overview:** Part 14B UI components: Due Reminder Banner, Later (Bookmarks & Reminders) view, and Scheduled Messages view. Pure presentation layer (no DB/net includes).
 - `CLAY({` — Status tabs
 - `CLAY({` — Scrollable list
-- `uint32_t rem_active = reminders_count_active(&b->reminders);` — Active Reminders section
+- `static void prod_reminder_section(const AppProdB *b, Arena *frame) {` — Active reminders sit in the In Progress tab, completed ones in Completed, archived ones in Archived. Tab counts include them. Delete exists only in Archived; elsewhere the same click target archives.
 
 ## `productivity_views.h`
 - `#define PROD_LATER_TAB_ID           "LaterTab"` — Element IDs for hit testing in view.c.

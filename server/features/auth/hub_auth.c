@@ -98,12 +98,13 @@ static uint64_t hub_session_ttl(const Hub *hub) {
                                             : (uint64_t)HUB_DEFAULT_SESSION_TTL_MS;
 }
 
-ErrCode hub_issue_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_BYTES], uint64_t *out_session_id) {
+static ErrCode hub_open_session(Hub *hub, int32_t index, uint64_t ttl_ms, uint8_t out_token[AUTH_TOKEN_BYTES],
+                                uint64_t *out_session_id) {
     AuthTokenClaims claims = {0};
     uint8_t secret_hash[AUTH_SECRET_HASH_BYTES];
     int64_t now = hub_wall_clock_ms();
     claims.user_id = hub->users[index].id;
-    claims.expires_ms = (uint64_t)now + hub_session_ttl(hub);
+    claims.expires_ms = (uint64_t)now + ttl_ms;
     crypto_random_bytes(claims.secret, sizeof(claims.secret));
     auth_secret_hash(claims.secret, secret_hash);
     ErrCode err = sdb_insert_session(hub->db, claims.user_id, secret_hash, now, (int64_t)claims.expires_ms,
@@ -117,6 +118,15 @@ ErrCode hub_issue_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_
     }
     crypto_wipe(&claims, sizeof(claims));
     return err;
+}
+
+ErrCode hub_issue_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_BYTES], uint64_t *out_session_id) {
+    return hub_open_session(hub, index, hub_session_ttl(hub), out_token, out_session_id);
+}
+
+ErrCode hub_issue_bot_session(Hub *hub, int32_t index, uint8_t out_token[AUTH_TOKEN_BYTES]) {
+    uint64_t session_id = 0;
+    return hub_open_session(hub, index, (uint64_t)HUB_BOT_TOKEN_TTL_MS, out_token, &session_id);
 }
 
 static void hub_accept_chat(Hub *hub, HubConn *conn, int32_t index, uint64_t session_id,
@@ -239,7 +249,7 @@ static ErrCode hub_accept_token(Hub *hub, HubConn *conn, const Packet *p) {
     }
     uint8_t token[AUTH_TOKEN_BYTES];
     bool is_refreshed = false;
-    if (hub_session_needs_refresh(hub, expires_ms)) {
+    if (!hub->users[index].is_bot && hub_session_needs_refresh(hub, expires_ms)) {
         err = hub_refresh_session(hub, index, session_id, token);
         is_refreshed = err == ERR_OK;
         if (!is_refreshed) {
@@ -340,7 +350,7 @@ static ErrCode hub_start_register(Hub *hub, HubConn *conn, const Packet *p) {
     int32_t index = hub_find_user_by_name(hub, p->data.auth.name);
     if (index >= 0) {
         const HubUser *user = &hub->users[index];
-        if (user->has_password || user->is_deactivated || !p->data.auth.has_legacy_token) {
+        if (user->has_password || user->is_bot || user->is_deactivated || !p->data.auth.has_legacy_token) {
             return ERR_NAME_TAKEN;
         }
         if (!hub_legacy_token_matches(user, p->data.auth.legacy_token)) {
@@ -369,7 +379,7 @@ static ErrCode hub_start_register(Hub *hub, HubConn *conn, const Packet *p) {
 
 static ErrCode hub_start_reset(Hub *hub, HubConn *conn, const Packet *p) {
     int32_t index = hub_find_user_by_name(hub, p->data.auth.name);
-    if (index < 0 || hub->users[index].is_deactivated) {
+    if (index < 0 || hub->users[index].is_deactivated || hub->users[index].is_bot) {
         return ERR_AUTH_FAILED;
     }
     uint64_t user_id = hub->users[index].id;

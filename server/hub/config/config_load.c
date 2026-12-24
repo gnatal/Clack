@@ -166,6 +166,10 @@ void server_config_to_hub(const ServerConfig *config, HubConfig *out) {
     h.has_admin_listener = config->has_admin_listener;
     h.admin_host = (config->admin_host[0] != '\0') ? config->admin_host : NULL;
     h.admin_port = config->admin_port;
+    h.has_webhook_listener = config->has_webhook_listener;
+    h.webhook_host = (config->webhook_host[0] != '\0') ? config->webhook_host : NULL;
+    h.webhook_port = config->webhook_port;
+    h.webhook_public_url = (config->webhook_public_url[0] != '\0') ? config->webhook_public_url : NULL;
     h.workspace_name = config->workspace_name;
     h.live = config->live;
     h.db_path = config->db_path;

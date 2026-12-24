@@ -143,11 +143,9 @@ const AppHuddleRoom *app_huddle_find_channel(const AppState *state, uint64_t cha
 void app_huddle_toggle_current(AppState *state) {
     const DirChannel *ch = app_active_channel(state);
     if (ch == NULL || state->conn_status != CONN_STATUS_ONLINE) {
-        app_notice(state, "Connect to a channel to start or join a huddle.");
         return;
     }
     if (ch->dm_peer_id == state->self_user_id) {
-        app_notice(state, "Cannot start a huddle in notes to self.");
         return;
     }
     AppHuddle *h = &state->huddle;
@@ -162,13 +160,11 @@ void app_huddle_toggle_current(AppState *state) {
     uint64_t temp_id = (existing != NULL && existing->huddle_id != 0) ? existing->huddle_id : ch->id;
     ErrCode err = group_media_crypto_create(temp_id, state->self_user_id, &h->crypto);
     if (err != ERR_OK) {
-        app_notice(state, "Could not initialize huddle crypto (%s).", err_str(err));
         return;
     }
     err = multi_jitter_create(&h->jitter);
     if (err != ERR_OK) {
         group_media_crypto_destroy(&h->crypto);
-        app_notice(state, "Out of memory starting huddle.");
         return;
     }
     uint8_t pubkey[PROTO_KEY_BYTES];
@@ -243,7 +239,6 @@ void app_huddle_toggle_screen_share(AppState *state) {
         return;
     }
     if (!screen_capture_has_permission() && !screen_capture_request_permission()) {
-        app_notice(state, "Allow Screen Recording in System Settings, then restart Clack.");
         return;
     }
     h->screen_source_count = 0;
@@ -252,7 +247,6 @@ void app_huddle_toggle_screen_share(AppState *state) {
     bool is_win = (h->screen_source_count > 0) ? h->screen_sources[0].is_window : false;
     ErrCode err = screen_capture_open(src_id, is_win, 640u, 360u, &h->screen_cap);
     if (err != ERR_OK) {
-        app_notice(state, "Could not start screen sharing (%s).", err_str(err));
         return;
     }
     h->self_flags |= (uint8_t)PROTO_HUDDLE_SCREEN;
@@ -282,24 +276,20 @@ void app_huddle_toggle_recording(AppState *state) {
         h->self_flags &= (uint8_t)~PROTO_HUDDLE_RECORDING;
         huddle_refresh_derived_flags(h);
         huddle_send_state(state);
-        app_notice(state, "Huddle recording saved.");
         state->needs_redraw = true;
         return;
     }
     char path[APP_MAX_PATH_BYTES];
     if (!huddle_recording_path(state, path, sizeof(path))) {
-        app_notice(state, "Could not start local recording (the data folder path is too long).");
         return;
     }
     ErrCode err = call_recorder_open(path, 48000u, 0u, 0u, &h->recorder);
     if (err != ERR_OK) {
-        app_notice(state, "Could not start local recording (%s).", err_str(err));
         return;
     }
     h->self_flags |= (uint8_t)PROTO_HUDDLE_RECORDING;
     huddle_refresh_derived_flags(h);
     huddle_send_state(state);
-    app_notice(state, "Recording started (all participants notified).");
     state->needs_redraw = true;
 }
 
@@ -322,7 +312,6 @@ void app_huddle_toggle_captions(AppState *state) {
 void app_huddle_open_thread(AppState *state) {
     AppHuddle *h = &state->huddle;
     if (!h->is_joined || h->thread_id == 0) {
-        app_notice(state, "No huddle thread linked yet.");
         return;
     }
     app_thread_open(state, h->channel_id, h->thread_id);
@@ -345,9 +334,6 @@ void app_huddle_load_calendar(AppState *state, const char *ics_path) {
                      ics_path);
         }
         (void)ui_prefs_save(state->prefs_path, &state->prefs);
-        app_notice(state, "Loaded %u calendar event(s).", (unsigned)state->huddle.calendar.count);
-    } else {
-        app_notice(state, "Could not load calendar file (%s).", err_str(err));
     }
     state->needs_redraw = true;
 }

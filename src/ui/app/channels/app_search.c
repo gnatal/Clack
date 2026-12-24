@@ -142,7 +142,6 @@ void app_search_start_backfill(AppState *state) {
         state->search.backfill_active = true;
         state->search.backfill_channels_done = 0;
         state->search.backfill_total_channels = 0;
-        app_notice(state, "Indexing full workspace history...");
         state->needs_redraw = true;
     }
 }
@@ -161,7 +160,6 @@ void app_search_on_backfill_done(AppState *state, const NetEvent *evt) {
         }
     } else {
         state->search.backfill_active = false;
-        app_notice(state, "History indexing complete.");
         if (state->modal == MODAL_SEARCH) {
             app_search_dispatch(state, app_search_query(state));
         }
@@ -213,7 +211,7 @@ void app_search_on_page(AppState *state, StorePage *page) {
         StrSlice author = store_page_author(page, i);
         size_t author_len = utf8_floor_boundary(author.ptr, author.len, sizeof(hit->author) - 1u);
         memcpy(hit->author, author.ptr, author_len);
-        app_search_snippet(store_page_body(page, i), hit->snippet, sizeof(hit->snippet));
+        app_search_snippet(card_visible_text(store_page_body(page, i)), hit->snippet, sizeof(hit->snippet));
         if (row->has_attachment) {
             hit->has_file = true;
             memcpy(hit->file_name, row->attachment.name, row->attachment.name_len + 1u);
@@ -241,7 +239,6 @@ void app_search_activate(AppState *state, uint32_t hit) {
         return;
     }
     if (dir_find_channel(&state->dir, chosen->channel_id) == NULL) {
-        app_notice(state, "That conversation is no longer available.");
         return;
     }
     app_jump_to_message(state, chosen->channel_id, chosen->message_id);

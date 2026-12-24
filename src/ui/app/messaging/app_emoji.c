@@ -179,7 +179,6 @@ static void app_emoji_send_react_in(AppState *state, uint64_t channel_id, uint64
         return;
     }
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        app_notice(state, "Not connected: reactions need the server.");
         return;
     }
     NetCommand cmd = {0};
@@ -451,7 +450,6 @@ static void app_emoji_on_announced(AppState *state, const NetEvent *evt) {
     state->modal_error[0] = '\0';
     input_edit_clear(&state->modal_inputs[0]);
     state->add_emote_stage = ADD_EMOTE_NAMING;
-    app_notice(state, "Added :%s:. Use it in messages and reactions.", state->add_emote_name);
 }
 
 bool app_emoji_on_server_error(AppState *state, ErrCode code) {

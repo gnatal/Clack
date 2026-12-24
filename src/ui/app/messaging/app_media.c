@@ -228,11 +228,6 @@ static void app_media_on_prepared_staged(AppState *state, MediaResult *result) {
     }
     if (result->err != ERR_OK) {
         app_media_remove_staged(state, in_thread, idx);
-        if (result->err == ERR_TOO_LARGE) {
-            app_notice(state, "Files over %u MB cannot be attached.", ATTACH_MAX_BYTES / (1024u * 1024u));
-        } else {
-            app_notice(state, "Could not read that file (%s).", err_str(result->err));
-        }
         return;
     }
     bool still_valid = in_thread ? (state->thread.is_open && slot->channel_id == state->thread.channel_id &&
@@ -264,21 +259,17 @@ bool app_media_send_staged(AppState *state, const DirChannel *channel, uint64_t 
     }
     for (size_t i = 0; i < tray->count; i++) {
         if (!tray->items[i].is_ready || tray->items[i].bytes == NULL) {
-            app_notice(state, "Still preparing attachments; please wait a moment.");
             return false;
         }
     }
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        app_notice(state, "Not connected: attachments can only be sent while online.");
         return false;
     }
     if (app_media_free_upload_slots(state) < tray->count) {
-        app_notice(state, "Too many uploads in progress; try again shortly.");
         return false;
     }
     uint8_t *env = malloc(SK_MAX_ENVELOPE_BYTES);
     if (env == NULL) {
-        app_notice(state, "Out of memory.");
         return false;
     }
     size_t sent_count = 0;
@@ -309,9 +300,7 @@ bool app_media_send_staged(AppState *state, const DirChannel *channel, uint64_t 
         }
         if (err != ERR_OK) {
             net_command_release(&cmd);
-            if (!att->e2ee.is_encrypted || (err != ERR_IDENTITY_CHANGED && err != ERR_NOT_FOUND)) {
-                app_notice(state, "Could not send %s (%s).", att->name, err_str(err));
-            }
+            LOG_WARN("could not send an attachment: %s", err_str(err));
             break;
         }
         Attachment tracked = *att;
@@ -412,7 +401,6 @@ static void app_media_on_read(AppState *state, MediaResult *result) {
     }
     if (err != ERR_OK) {
         pb->is_active = false;
-        app_notice(state, "Could not play this file (%s).", err_str(err));
     }
 }
 
@@ -431,10 +419,8 @@ static void app_media_apply_result(AppState *state, MediaResult *result) {
     case MEDIA_JOB_STORE:  app_media_on_loaded(state, result); break;
     case MEDIA_JOB_READ:   app_media_on_read(state, result); break;
     case MEDIA_JOB_EXPORT:
-        if (result->err == ERR_OK) {
-            app_notice(state, "Saved.");
-        } else {
-            app_notice(state, "Could not save the file (%s).", err_str(result->err));
+        if (result->err != ERR_OK) {
+            LOG_WARN("could not save a file: %s", err_str(result->err));
         }
         break;
     case MEDIA_JOB_PREPARE_EMOTE:
@@ -487,7 +473,7 @@ static void app_media_tick_playback(AppState *state) {
         app_media_upload_frame(state, &status);
     }
     if (status.state == MEDIA_PLAYER_FAILED && pb->status.state != MEDIA_PLAYER_FAILED) {
-        app_notice(state, "Could not play this file (%s).", err_str(status.error));
+        LOG_WARN("could not play a file: %s", err_str(status.error));
     }
     bool has_changed = status.has_new_frame || status.state != pb->status.state ||
                        status.position_ms / 250u != pb->status.position_ms / 250u ||
@@ -524,7 +510,6 @@ static void app_media_toggle_attachment(AppState *state, const Attachment *att) 
     }
     const MediaEntry *entry = media_table_find_const(&state->media, att->sha256);
     if (entry == NULL || entry->state != MEDIA_ENTRY_READY) {
-        app_notice(state, "This file is not downloaded yet.");
         return;
     }
     app_media_stop_playback(state);
@@ -579,7 +564,6 @@ static void app_media_open_viewer_attachment(AppState *state, const Attachment *
     }
     const MediaEntry *entry = media_table_find_const(&state->media, att->sha256);
     if (entry == NULL || entry->state != MEDIA_ENTRY_READY) {
-        app_notice(state, "This file is not downloaded yet.");
         return;
     }
     app_media_close_viewer(state);
@@ -702,7 +686,6 @@ static AppPick *app_media_new_pick(const AppState *state, AppPickKind kind) {
 
 void app_media_pick_file_in(AppState *state, bool in_thread) {
     if (!in_thread && state->editing_message_id != 0) {
-        app_notice(state, "Finish or cancel editing before attaching files.");
         return;
     }
     if (in_thread && (!state->thread.is_open || state->thread.root_id == 0)) {
@@ -769,7 +752,6 @@ void app_media_stage_path(AppState *state, bool in_thread, const char *path) {
         return;
     }
     if (!in_thread && state->editing_message_id != 0) {
-        app_notice(state, "Finish or cancel editing before attaching files.");
         return;
     }
     uint64_t channel_id = in_thread ? state->thread.channel_id : state->active_channel_id;
@@ -780,8 +762,6 @@ void app_media_stage_path(AppState *state, bool in_thread, const char *path) {
     }
     AppAttachmentTray *tray = app_media_tray(state, in_thread);
     if (tray->count >= APP_MAX_STAGED_ATTACHMENTS) {
-        app_notice(state, "At most %u attachments can be queued at once.",
-                   (unsigned)APP_MAX_STAGED_ATTACHMENTS);
         return;
     }
     MediaJob job = {0};
@@ -790,7 +770,6 @@ void app_media_stage_path(AppState *state, bool in_thread, const char *path) {
     job.encrypt_e2ee = true;
     int n = snprintf(job.path, sizeof(job.path), "%s", path);
     if (n <= 0 || (size_t)n >= sizeof(job.path)) {
-        app_notice(state, "That file path is too long.");
         return;
     }
     state->next_stage_token++;
@@ -826,7 +805,6 @@ static void app_media_save_attachment(AppState *state, const Attachment *att) {
         return;
     }
     if (entry == NULL || (entry->state != MEDIA_ENTRY_READY && entry->state != MEDIA_ENTRY_NONE)) {
-        app_notice(state, "This file is not downloaded yet.");
         return;
     }
     AppPick *pick = app_media_new_pick(state, APP_PICK_SAVE);
@@ -950,11 +928,9 @@ void app_media_on_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_UPLOAD_DONE:
     case NET_EVT_UPLOAD_FAILED: {
         AppUpload *up = app_media_find_upload(state, evt->data.transfer.sha256);
-        bool is_emote = evt->type == NET_EVT_UPLOAD_FAILED &&
-                        app_emoji_on_upload_failed(state, evt->data.transfer.sha256, evt->data.transfer.reason);
-        if (evt->type == NET_EVT_UPLOAD_FAILED && !is_emote) {
-            app_notice(state, "Upload of %s failed (%s).", (up != NULL) ? up->name : "a file",
-                       err_str(evt->data.transfer.reason));
+        if (evt->type == NET_EVT_UPLOAD_FAILED &&
+            !app_emoji_on_upload_failed(state, evt->data.transfer.sha256, evt->data.transfer.reason)) {
+            LOG_WARN("an upload failed: %s", err_str(evt->data.transfer.reason));
         }
         if (up != NULL) {
             memset(up, 0, sizeof(*up));

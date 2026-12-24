@@ -1,5 +1,6 @@
 #include <string.h>
 
+#include "core/log.h"
 #include "core/bigbuf.h"
 #include "ui/app/personal/app_productivity_internal.h"
 
@@ -71,7 +72,6 @@ static bool app_prod_b_forward_read_attachment(AppState *state, const DirChannel
         return false;
     }
     state->modal = MODAL_NONE;
-    app_notice(state, "Preparing attachment to forward to %s...", target->name);
     state->needs_redraw = true;
     return true;
 }
@@ -86,7 +86,6 @@ void app_prod_forward_to_channel(AppState *state, uint32_t channel_index) {
     }
     const DirChannel *target = &state->dir.channels[channel_index];
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        app_notice(state, "Connect to forward messages.");
         return;
     }
     if (b->forward_has_att && app_prod_b_forward_read_attachment(state, target)) {
@@ -96,12 +95,10 @@ void app_prod_forward_to_channel(AppState *state, uint32_t channel_index) {
     StrSlice att_name = b->forward_has_att ? str_from_cstr(b->forward_att.name) : str_make("", 0);
     size_t flen = app_prod_b_forward_text(b, att_name, fwd_text, sizeof(fwd_text));
     ErrCode err = app_prod_b_send_text_direct(state, target, str_make(fwd_text, flen));
-    state->modal = MODAL_NONE;
-    if (err == ERR_OK) {
-        app_notice(state, "Forwarded to %s.", target->name);
-    } else if (target->dm_peer_id == 0) {
-        app_notice(state, "Could not forward (%s).", err_str(err));
+    if (err != ERR_OK) {
+        LOG_WARN("could not forward a message: %s", err_str(err));
     }
+    state->modal = MODAL_NONE;
     state->needs_redraw = true;
 }
 
@@ -121,12 +118,10 @@ bool app_prod_b_forward_on_read(AppState *state, const MediaResult *result) {
     uint64_t target_id = b->forward_pending_target_channel_id;
     b->forward_pending_target_channel_id = 0;
     if (result->err != ERR_OK || result->data.read.bytes == NULL) {
-        app_notice(state, "Could not read cached attachment (%s).", err_str(result->err));
         return true;
     }
     uint8_t *copy = bigbuf_alloc(result->data.read.len);
     if (copy == NULL) {
-        app_notice(state, "Out of memory.");
         return true;
     }
     memcpy(copy, result->data.read.bytes, result->data.read.len);
@@ -139,7 +134,7 @@ bool app_prod_b_forward_on_read(AppState *state, const MediaResult *result) {
     job.stage_token = APP_FORWARD_STAGE_TOKEN;
     app_prod_b_copy_cstr(job.path, sizeof(job.path), str_from_cstr(b->forward_att.name));
     if (!app_media_submit_job(state, &job)) {
-        app_notice(state, "Worker busy; could not forward attachment.");
+        LOG_WARN("could not forward an attachment: the worker is busy");
     }
     return true;
 }

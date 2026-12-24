@@ -144,7 +144,6 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `void call_engine_list_devices(CallDeviceList *out_list);` — Device enumeration & selection (UI thread).
 - `void call_engine_on_audio_device_removed(CallEngine *engine, uint32_t device_id);` — Hardware hot-plug notifications from SDL events (UI thread).
 - `CallSnapshot call_engine_snapshot(const CallEngine *engine);` — Telemetry and notices (UI thread).
-- `bool call_engine_pop_notice(CallEngine *engine, char out[CALL_NOTICE_BYTES]);` — Pops one pending hardware/call notice (returns false if none).
 - `bool call_engine_copy_video_frame(CallEngine *engine, bool is_local, uint32_t last_gen,` — Copies the latest local or remote I420 video frame if generation != last_gen. Returns true when a newer frame was copied.
 
 ## `call_recorder.h`

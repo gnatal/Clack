@@ -50,6 +50,8 @@ typedef enum {
     ERR_ACCOUNT_DISABLED,
     ERR_POSTING_RESTRICTED,
     ERR_INFO_BARRIER,
+    ERR_APP_OFFLINE,
+    ERR_NO_SUCH_COMMAND,
 } ErrCode;
 
 const char *err_str(ErrCode code);

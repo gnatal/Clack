@@ -137,7 +137,6 @@ static void app_channels_fill_details(AppState *state) {
 
 static void app_channels_browse(AppState *state) {
     if (app_is_guest(state)) {
-        app_notice(state, "Guests can only see the channels they were invited to.");
         return;
     }
     app_channels_open(state, CHV_BROWSER);
@@ -221,7 +220,6 @@ static void app_channels_on_removed(AppState *state, const NetEvent *evt) {
     if (channel == NULL) {
         return;
     }
-    app_notice(state, "#%s was deleted by its creator.", channel->name);
     sidebar_forget_channel(&state->chan->layout, channel_id);
     dir_remove_channel(&state->dir, channel_id);
     if (state->active_channel_id == channel_id) {
@@ -811,7 +809,6 @@ static void app_channels_toggle_star(AppState *state) {
     }
     bool is_starred = sidebar_is_starred(layout, channel->id);
     if (sidebar_set_starred(layout, channel->id, !is_starred) != ERR_OK) {
-        app_notice(state, "At most 64 starred channels.");
         return;
     }
     app_channels_push_layout(state);

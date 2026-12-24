@@ -34,6 +34,7 @@
 #define CHAT_FEED_SNIPPET_COPY_ID      "SnippetCopy"
 #define CHAT_FEED_SNIPPET_SAVE_ID      "SnippetSave"
 #define CHAT_FEED_TRANSLATE_DISMISS_ID "TranslateDismiss"
+#define APPS_ACTION_ID                 "AppsAction"
 
 void chat_feed_layout(const AppState *state, Arena *frame);
 void chat_feed_forget_layout(void);

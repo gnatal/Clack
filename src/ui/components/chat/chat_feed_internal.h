@@ -55,6 +55,13 @@ void chat_feed_snippet_card(const AppState *state, const ChatMessage *msg,
 void chat_feed_translation_card(const AppTranslationEntry *tr, uint32_t index, float width,
                                 Arena *frame);
 void chat_feed_unfurl_card(const AppUnfurlEntry *entry, float width);
+#define FEED_CARD_TEXT_ID "AppCardText"
+#define FEED_CARD_PAD_X   22.0f
+#define FEED_CARD_FIELD_W 120.0f
+
+bool chat_feed_app_card(const AppState *state, const ChatMessage *msg, uint32_t index, float width, Arena *frame);
+float chat_feed_card_width(float width);
+void chat_feed_bot_pill(void);
 void chat_feed_thread_bar(uint32_t index, uint32_t reply_count, Arena *frame);
 
 #endif

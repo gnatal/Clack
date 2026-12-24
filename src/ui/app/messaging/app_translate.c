@@ -48,7 +48,6 @@ static void app_prod_b_submit_translate(AppState *state, uint64_t message_id, St
     }
     if (b->translate_worker == NULL) {
         if (translate_worker_start(app_prod_b_wake, state, &b->translate_worker) != ERR_OK) {
-            app_notice(state, "Could not start translation worker.");
             return;
         }
     }
@@ -70,7 +69,6 @@ static void app_prod_b_submit_translate(AppState *state, uint64_t message_id, St
             entry->is_pending = false;
             entry->is_error = true;
         }
-        app_notice(state, "Translation queue is busy or URL is invalid.");
     }
     state->needs_redraw = true;
 }

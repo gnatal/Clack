@@ -2,6 +2,8 @@
 
 #include <time.h>
 
+#include "core/i18n.h"
+
 #include "ui/components/widgets/avatar.h"
 #include "ui/render/rich_view.h"
 #include "ui/render/view.h"
@@ -60,6 +62,9 @@ static void chat_feed_header(const AppState *state, const ChatMessage *msg, Aren
     CLAY({.layout = {.childGap = is_compact ? 6 : 8, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
         avatar_view(state, user, av_size, false, frame);
         rich_view_inline(state, label, FONT_ID_BOLD, is_self ? THEME_ACCENT_SELF : THEME_ACCENT_PEER, frame);
+        if (user != NULL && user->is_bot) {
+            chat_feed_bot_pill();
+        }
         if (user != NULL && user->display_name[0] != '\0') {
             chat_feed_header_text(ui_frame_format(frame, "@%s", user->name), THEME_TEXT_DIM);
         }
@@ -68,6 +73,17 @@ static void chat_feed_header(const AppState *state, const ChatMessage *msg, Aren
             chat_feed_header_text(time_text, THEME_TEXT_DIM);
         }
         chat_feed_header_status(msg);
+    }
+}
+
+void chat_feed_bot_pill(void) {
+    CLAY({.layout = {.padding = {5, 5, 1, 1}}, .backgroundColor = THEME_BUTTON, .cornerRadius = CLAY_CORNER_RADIUS(4)}) {
+        CLAY_TEXT(clay_str(str_from_cstr(TR("BOT"))), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT_ON_ACCENT,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
     }
 }
 
@@ -115,7 +131,13 @@ static void chat_feed_row_content(const AppState *state, const ChatMessage *msg,
     }
     StrSlice body = mw_msg_body(&state->window, msg);
     SnippetMeta snippet = {0};
-    if (msg->has_attachment && snippet_parse_caption(body, &snippet)) {
+    if (mw_msg_card(&state->window, msg).len > 0) {
+        if (!chat_feed_app_card(state, msg, index, width, frame)) {
+            chat_feed_row_text(state, msg, body, index, has_header, width, frame);
+            CLAY_TEXT(clay_str(str_from_cstr(TR("Card not shown: the sender is not a known app."))),
+                      chat_feed_small_text(THEME_TEXT_DIM));
+        }
+    } else if (msg->has_attachment && snippet_parse_caption(body, &snippet)) {
         chat_feed_snippet_card(state, msg, &snippet, index, width, frame);
     } else {
         if (body.len > 0) {
@@ -136,7 +158,7 @@ void chat_feed_message_row(const AppState *state, size_t index, float width, con
     bool has_header = chat_feed_starts_group(prev, msg);
     bool is_compact = state->prefs.density == UI_DENSITY_COMPACT;
     uint16_t top_pad = has_header ? (is_compact ? 4 : 8) : (is_compact ? 0 : 1);
-    uint16_t bot_pad = is_compact ? 1 : 2;
+    uint16_t bot_pad = (mw_msg_card(&state->window, msg).len > 0) ? 6 : (is_compact ? 1 : 2);
     uint16_t gap = is_compact ? 1 : (uint16_t)FEED_ROW_GAP;
     Clay_ElementId row_id = CLAY_IDI(CHAT_FEED_ROW_ID, row);
     bool is_hovered = Clay_PointerOver(row_id) || Clay_PointerOver(CLAY_IDI(CHAT_FEED_TOOLBAR_ID, row));

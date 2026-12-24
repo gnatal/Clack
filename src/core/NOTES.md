@@ -82,6 +82,14 @@ Extracted code comments for `src/core/`, anchored by file and nearby symbol.
 - `const CalendarEvent *calendar_find_active(const CalendarSchedule *sched, int64_t now_unix_s);` — Returns the currently active event at `now_unix_s` (start <= now < end), or NULL.
 - `uint32_t calendar_upcoming(const CalendarSchedule *sched, int64_t now_unix_s,` — Copies up to `max_out` upcoming (or active) events whose end_unix_s > now_unix_s.
 
+## `card.c`
+- **File overview:** The safe Block-Kit subset: parse, validate, encode and normalize message cards. No allocation, fixed limits, one pass over a bounded token array. Input is hostile on both sides: the hub normalizes what bots send, and clients parse it again.
+- `bool card_split_body(StrSlice body, StrSlice *out_fallback, StrSlice *out_json) {` — A card is the tail of an ordinary message text, so old clients, search and exports still have readable text.
+- `StrSlice card_visible_text(StrSlice body) {` — What previews, search hits and notifications show: never the JSON.
+- `bool card_url_is_valid(StrSlice url) {` — http(s) and printable ASCII only, so a link cannot hide a script scheme, a line break or look-alike characters.
+- `ErrCode card_normalize_body(StrSlice body, char *out, size_t cap, size_t *out_len) {` — Re-encodes from the parsed struct, so unknown keys and odd escapes never reach a client. ERR_NOT_FOUND means the text has no card.
+- `bool card_resolve_action(const Card *card, uint32_t action_index, uint32_t option_index, StrSlice *out_id,` — Clients send only indices; the hub resolves them against the stored card, so an id or value cannot be invented.
+
 ## `compat.h`
 - `#if defined(__MINGW32__)` — Compiler differences that leak into headers (Part 17). Only things every module needs belong here; OS APIs live in src/platform/.
 - `#if defined(__MINGW32__)` — printf-style format checking. MinGW-w64's GCC reads plain `printf` as the Microsoft dialect (no %zu, %llu checks differ); our code is built with __USE_MINGW_ANSI_STDIO=1 and always means the C99 one.

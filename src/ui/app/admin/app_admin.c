@@ -93,6 +93,7 @@ static const char *app_admin_error_text(ErrCode err) {
     case ERR_ARCHIVED:       return "The channel is archived";
     case ERR_NAME_TAKEN:     return "That name is taken";
     case ERR_EMOTE_EXISTS:   return "That emote name is taken";
+    case ERR_UNAVAILABLE:    return "Incoming webhooks are off: enable [webhooks] in the server configuration";
     case ERR_RATE_LIMITED:   return "Too many requests: wait a moment";
     default:                 return err_str(err);
     }
@@ -115,22 +116,10 @@ static void app_admin_on_reset_code(AppState *state, NetEvent *evt) {
                                : "Could not copy the reset code. Ask for a new one.");
 }
 
-static void app_admin_on_report_reply(AppState *state, const NetEvent *evt) {
-    ErrCode err = evt->data.admin_result.error;
-    if (err == ERR_OK) {
-        app_notice(state, "Reported. The workspace admins will review it.");
-    } else if (err == ERR_LIMIT_REACHED) {
-        app_notice(state, "You already reported this message.");
-    } else {
-        app_notice(state, "The report was not sent: %s.", app_admin_error_text(err));
-    }
-}
-
 static void app_admin_on_result(AppState *state, NetEvent *evt) {
     AppAdmin *admin = state->admin;
     uint8_t op = evt->data.admin_result.op;
     if (op == 0) {
-        app_admin_on_report_reply(state, evt);
         return;
     }
     if (op == (uint8_t)PROTO_ADMIN_LIST_BARRIERS && evt->data.admin_result.error == ERR_OK) {
@@ -150,7 +139,9 @@ static void app_admin_on_result(AppState *state, NetEvent *evt) {
         app_admin_on_reset_code(state, evt);
         return;
     }
-    app_admin_after_success(state, (ProtoAdminOp)op, evt);
+    if (!app_admin_apps_on_result(state, evt)) {
+        app_admin_after_success(state, (ProtoAdminOp)op, evt);
+    }
 }
 
 static void app_admin_on_user(AppState *state, const NetEvent *evt) {
@@ -222,8 +213,7 @@ static void app_admin_open_copy(AppState *state, AdminReportRow *row, const NetE
     crypto_wipe(plain, sizeof(plain));
 }
 
-static AdminReportRow *app_admin_report_slot(AppAdmin *admin, uint64_t report_id, bool *out_is_new) {
-    *out_is_new = false;
+static AdminReportRow *app_admin_report_slot(AppAdmin *admin, uint64_t report_id) {
     for (uint32_t i = 0; i < admin->report_count; i++) {
         if (admin->reports[i].report_id == report_id) {
             return &admin->reports[i];
@@ -232,14 +222,12 @@ static AdminReportRow *app_admin_report_slot(AppAdmin *admin, uint64_t report_id
     if (admin->report_count >= APP_ADMIN_MAX_REPORTS) {
         return NULL;
     }
-    *out_is_new = true;
     return &admin->reports[admin->report_count++];
 }
 
 static void app_admin_on_report(AppState *state, const NetEvent *evt) {
     AppAdmin *admin = state->admin;
-    bool is_new = false;
-    AdminReportRow *row = app_admin_report_slot(admin, evt->data.admin_report.report_id, &is_new);
+    AdminReportRow *row = app_admin_report_slot(admin, evt->data.admin_report.report_id);
     if (row == NULL) {
         return;
     }
@@ -254,10 +242,6 @@ static void app_admin_on_report(AppState *state, const NetEvent *evt) {
     row->created_at_ms = evt->data.admin_report.created_at_ms;
     snprintf(row->note, sizeof(row->note), "%s", evt->data.admin_report.note);
     app_admin_open_copy(state, row, evt);
-    bool is_live = !(state->modal == MODAL_ADMIN && admin->tab == ADMIN_TAB_MODERATION && admin->is_busy);
-    if (is_new && is_live && row->status == PROTO_REPORT_OPEN) {
-        app_notice(state, "A message was reported. Open the Admin Console's Moderation queue to review it.");
-    }
 }
 
 static void app_admin_on_stats(AppState *state, const NetEvent *evt) {
@@ -318,6 +302,10 @@ static void app_admin_on_list_done(AppState *state, const NetEvent *evt) {
     case PROTO_ADMIN_LIST_BARRIERS:
         admin->is_listing_barriers = false;
         break;
+    case PROTO_ADMIN_BOT_LIST:
+    case PROTO_ADMIN_WEBHOOK_LIST:
+        app_admin_apps_on_list_done(state, evt);
+        break;
     default:
         break;
     }
@@ -353,11 +341,6 @@ static void app_admin_on_moderation(AppState *state, const NetEvent *evt) {
         app_admin_on_removed(state, evt->data.moderation.channel_id, evt->data.moderation.message_id);
         break;
     case PROTO_MODERATION_WARNING:
-        if (evt->data.moderation.note[0] != '\0') {
-            app_notice(state, "A workspace admin warned you: %s", evt->data.moderation.note);
-        } else {
-            app_notice(state, "A workspace admin warned you about one of your messages.");
-        }
         break;
     }
 }
@@ -373,6 +356,9 @@ void app_admin_on_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_ADMIN_REPORT:    app_admin_on_report(state, evt); break;
     case NET_EVT_ADMIN_STATS:     app_admin_on_stats(state, evt); break;
     case NET_EVT_ADMIN_LIST_DONE: app_admin_on_list_done(state, evt); break;
+    case NET_EVT_ADMIN_BOT:
+    case NET_EVT_ADMIN_WEBHOOK:
+    case NET_EVT_ADMIN_DELIVERY:  app_admin_apps_on_event(state, evt); break;
     case NET_EVT_MODERATION:      app_admin_on_moderation(state, evt); break;
     default:                      break;
     }
@@ -388,7 +374,6 @@ void app_report_open(AppState *state, uint32_t row) {
         return;
     }
     if (state->conn_status != CONN_STATUS_ONLINE) {
-        app_notice(state, "Not connected: reports can be sent once you are back online.");
         return;
     }
     state->admin->report_channel_id = state->active_channel_id;

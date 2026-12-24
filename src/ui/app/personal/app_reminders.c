@@ -1,7 +1,9 @@
 #include <stdio.h>
+#include <time.h>
 
 #include "core/endian.h"
 #include "crypto/crypto.h"
+#include "ui/app/apps/app_apps.h"
 #include "ui/app/personal/app_productivity_internal.h"
 
 #define APP_REMINDER_ID_MASK ((1ull << 48) - 1ull)
@@ -11,6 +13,14 @@ static uint64_t app_prod_b_random_id(void) {
     crypto_random_bytes(buf, sizeof(buf));
     uint64_t id = clack_read_u64_le(buf) & APP_REMINDER_ID_MASK;
     return (id == 0u) ? 1u : id;
+}
+
+static ReminderStatus app_prod_b_stored_status(uint8_t state) {
+    switch (state) {
+    case 1:  return REMINDER_COMPLETED;
+    case 2:  return REMINDER_ARCHIVED;
+    default: return REMINDER_PENDING;
+    }
 }
 
 void app_prod_b_on_stored_reminder(const DbReminder *db_r, void *userdata) {
@@ -24,12 +34,37 @@ void app_prod_b_on_stored_reminder(const DbReminder *db_r, void *userdata) {
         .message_id = db_r->message_id,
         .fire_at_ms = db_r->remind_at_ms,
         .created_at_ms = db_r->created_at_ms,
-        .status = (db_r->state == 1u) ? REMINDER_COMPLETED : REMINDER_PENDING,
+        .status = app_prod_b_stored_status(db_r->state),
     };
     app_prod_b_copy_cstr(item.text, sizeof(item.text), str_from_cstr(db_r->text));
     reminders_upsert(&state->prod.b->reminders, &item);
     if (item.id >= state->prod.b->next_local_reminder_id) {
         state->prod.b->next_local_reminder_id = item.id + 1u;
+    }
+}
+
+static void app_prod_b_confirm_reminder(AppState *state, const ReminderItem *item) {
+    time_t secs = (time_t)(item->fire_at_ms / 1000);
+    struct tm local = {0};
+    char when[32] = "";
+    if (localtime_r(&secs, &local) != NULL) {
+        size_t len = strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &local);
+        when[len] = '\0';
+    }
+    char message[REMINDER_MAX_TEXT_BYTES + 128u];
+    snprintf(message, sizeof(message), "%s %s: %s", TR("Reminder set for"), when, item->text);
+    app_apps_reply(state, state->active_channel_id, message);
+}
+
+static void app_prod_b_make_reminder_room(AppState *state) {
+    ReminderTable *table = &state->prod.b->reminders;
+    uint64_t id = reminders_evictable_id(table);
+    if (id == 0) {
+        return;
+    }
+    reminders_remove(table, id);
+    if (state->store != NULL) {
+        store_delete_reminder(state->store, id);
     }
 }
 
@@ -41,7 +76,8 @@ static void app_prod_b_add_reminder(AppState *state, uint64_t channel_id, uint64
     }
     int64_t now_wall = app_prod_b_wall_ms();
     if (fire_at_ms <= now_wall || fire_at_ms - now_wall > REMINDER_MAX_AHEAD_MS) {
-        app_notice(state, "Reminder time must be between now and 366 days ahead.");
+        app_apps_reply(state, state->active_channel_id,
+                       TR("A reminder must be between now and 366 days ahead."));
         return;
     }
     ReminderItem item = {
@@ -56,14 +92,15 @@ static void app_prod_b_add_reminder(AppState *state, uint64_t channel_id, uint64
     if (item.text[0] == '\0') {
         snprintf(item.text, sizeof(item.text), "Message reminder");
     }
+    app_prod_b_make_reminder_room(state);
     if (!reminders_upsert(&b->reminders, &item)) {
-        app_notice(state, "Too many active reminders (max %u).", (unsigned)REMINDERS_MAX_COUNT);
+        app_apps_reply(state, state->active_channel_id,
+                       TR("You have too many reminders. Remove one under Later first."));
         return;
     }
     app_prod_b_persist_reminder(state, &item);
     app_prod_b_push_personal_sync(state);
-    app_notice(state, "Reminder set: \"%s\"", item.text);
-    state->needs_redraw = true;
+    app_prod_b_confirm_reminder(state, &item);
 }
 
 bool app_prod_try_remind_command(AppState *state, StrSlice text) {
@@ -73,7 +110,8 @@ bool app_prod_try_remind_command(AppState *state, StrSlice text) {
     int64_t now_wall = app_prod_b_wall_ms();
     ReminderParsed parsed = {0};
     if (!reminder_parse_command(text, now_wall, &parsed)) {
-        app_notice(state, "Usage: /remind me in 20m|in 1h|tomorrow at 9am <text>");
+        app_apps_reply(state, state->active_channel_id,
+                       TR("Say when, then what: /remind 20m stretch, /remind 2h call Ana, /remind tomorrow at 9am standup"));
         return true;
     }
     app_prod_b_add_reminder(state, state->active_channel_id, 0u, parsed.fire_at_ms, parsed.text);
@@ -218,7 +256,6 @@ void app_prod_reminder_snooze(AppState *state, uint32_t snooze_mins) {
         }
         app_prod_b_push_personal_sync(state);
         app_prod_b_pick_next_due(b);
-        app_notice(state, "Snoozed for %u minutes.", (unsigned)snooze_mins);
         state->needs_redraw = true;
     }
 }
@@ -247,6 +284,20 @@ void app_prod_reminder_complete(AppState *state, uint32_t index_or_active) {
     }
 }
 
+static void app_prod_b_archive_or_delete(AppState *state, const ReminderItem *item) {
+    uint64_t id = item->id;
+    ReminderTable *table = &state->prod.b->reminders;
+    if (item->status != REMINDER_ARCHIVED) {
+        reminders_archive(table, id);
+        app_prod_b_persist_reminder(state, item);
+        return;
+    }
+    reminders_remove(table, id);
+    if (state->store != NULL) {
+        store_delete_reminder(state->store, id);
+    }
+}
+
 void app_prod_reminder_remove(AppState *state, uint32_t index) {
     if (state == NULL || state->prod.b == NULL) {
         return;
@@ -256,10 +307,7 @@ void app_prod_reminder_remove(AppState *state, uint32_t index) {
         return;
     }
     uint64_t id = b->reminders.items[index].id;
-    reminders_remove(&b->reminders, id);
-    if (state->store != NULL) {
-        store_delete_reminder(state->store, id);
-    }
+    app_prod_b_archive_or_delete(state, &b->reminders.items[index]);
     app_prod_b_push_personal_sync(state);
     if (id == b->active_due_reminder_id) {
         app_prod_b_pick_next_due(b);

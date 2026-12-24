@@ -101,7 +101,17 @@ static void test_posting_policy(void) {
     CHECK(rbac_can_post((ProtoPostingPolicy)7, PROTO_ROLE_ADMIN, false, false, false));
 }
 
+static void test_admins_manage_apps(void) {
+    for (uint32_t op = PROTO_ADMIN_BOT_CREATE; op <= PROTO_ADMIN_DELIVERY_LIST; op++) {
+        RbacPermission needed = RBAC_MANAGE_APPS;
+        CHECK(rbac_op_permission((ProtoAdminOp)op, false, &needed) && needed == RBAC_MANAGE_APPS);
+    }
+    CHECK(rbac_role_has(PROTO_ROLE_ADMIN, RBAC_MANAGE_APPS) && rbac_role_has(PROTO_ROLE_OWNER, RBAC_MANAGE_APPS));
+    CHECK(!rbac_role_has(PROTO_ROLE_MEMBER, RBAC_MANAGE_APPS) && !rbac_role_has(PROTO_ROLE_MULTI_GUEST, RBAC_MANAGE_APPS));
+}
+
 int main(void) {
+    RUN_TEST(test_admins_manage_apps);
     RUN_TEST(test_non_admins_cannot_invoke_any_admin_op);
     RUN_TEST(test_unknown_ops_and_roles_are_refused);
     RUN_TEST(test_admin_limits);

@@ -24,6 +24,17 @@
 #define HUB_SIGNAL_PER_SECOND      10u
 #define HUB_ADMIN_MAX_CONNS        8u
 #define HUB_ADMIN_RESPONSE_BYTES   16384u
+#define HUB_HOOKS_MAX_CONNS        16u
+#define HUB_HOOKS_REQUEST_BYTES    32768u
+#define HUB_HOOKS_TIMEOUT_MS       5000ll
+#define HUB_MAX_COMMANDS           256u
+#define HUB_MAX_COMMANDS_PER_BOT   32u
+#define HUB_MAX_WEBHOOKS           256u
+#define HUB_MAX_INTERACTIONS       256u
+#define HUB_MAX_DELIVERY_ERRORS    64u
+#define HUB_INTERACTION_TTL_MS     (15ll * 60 * 1000)
+#define HUB_MAX_RESPONSES_PER_INTERACTION 5u
+#define HUB_BOT_TOKEN_TTL_MS       (3650ll * 24 * 60 * 60 * 1000)
 #define HUB_MAX_USER_GROUPS        256u
 #define HUB_MAX_DEVICE_LINKS       64u
 #define HUB_MAX_HUDDLES            32u

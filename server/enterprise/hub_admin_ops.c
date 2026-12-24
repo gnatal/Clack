@@ -6,6 +6,7 @@
 #include "enterprise/admin_api.h"
 #include "enterprise/audit_log.h"
 #include "enterprise/moderation_api.h"
+#include "features/apps/apps_api.h"
 #include "features/auth/auth_api.h"
 #include "features/channels/channels_api.h"
 #include "features/media/media_api.h"
@@ -689,6 +690,17 @@ ErrCode hub_admin_run_op(const AdminRequest *req) {
     case PROTO_ADMIN_SET_QUOTA:        return hub_admin_set_quota(req);
     case PROTO_ADMIN_BARRIER_SET:      return hub_admin_barrier_set(req);
     case PROTO_ADMIN_LIST_BARRIERS:    return hub_admin_list_barriers(req);
+    case PROTO_ADMIN_BOT_CREATE:
+    case PROTO_ADMIN_BOT_LIST:
+    case PROTO_ADMIN_BOT_SCOPES:
+    case PROTO_ADMIN_BOT_ROTATE:
+    case PROTO_ADMIN_BOT_REVOKE:
+    case PROTO_ADMIN_BOT_CHANNEL:
+    case PROTO_ADMIN_WEBHOOK_CREATE:
+    case PROTO_ADMIN_WEBHOOK_LIST:
+    case PROTO_ADMIN_WEBHOOK_REVOKE:
+    case PROTO_ADMIN_DELIVERY_LIST:
+        return hub_admin_run_app_op(req);
     case PROTO_ADMIN_LIST_USERS:
     case PROTO_ADMIN_SET_ROLE:
     case PROTO_ADMIN_DEACTIVATE:
