@@ -724,6 +724,7 @@ add_executable(clack
     src/ui/components/settings/settings_account.c
     src/ui/components/settings/settings_about.c
     src/ui/components/panels/side_panel.c
+    src/ui/components/navigation/server_key_banner.c
     src/ui/components/navigation/sidebar.c
     src/ui/components/chat/thread_panel.c
     src/ui/components/panels/pins_panel.c

@@ -99,6 +99,7 @@ typedef struct {
   bool has_hub_identity;
   uint8_t hub_identity[AUTH_IDENTITY_PUBLIC_BYTES];
   char hub_fingerprint[AUTH_FINGERPRINT_CHARS];
+  bool is_hub_key_changed;
   bool has_memory_token;
   uint8_t memory_token[PROTO_TOKEN_BYTES];
   NetAuthMethod last_method;
@@ -211,6 +212,7 @@ void app_auth_on_secured(AppState *state, const NetEvent *evt);
 void app_auth_on_welcome(AppState *state, const NetEvent *evt);
 bool app_auth_on_server_error(AppState *state, ErrCode code);
 void app_auth_on_disconnected(AppState *state, const NetEvent *evt);
+const char *app_auth_hub_key_warning(void);
 void app_auth_submit(AppState *state);
 void app_auth_set_mode(AppState *state, AuthMode mode);
 void app_auth_sign_out(AppState *state);

@@ -22,6 +22,7 @@
 #include "ui/components/panels/profile_panel.h"
 #include "ui/components/panels/productivity_views.h"
 #include "ui/components/settings/settings_modal.h"
+#include "ui/components/navigation/server_key_banner.h"
 #include "ui/components/navigation/sidebar.h"
 #include "ui/components/chat/thread_panel.h"
 #include "ui/components/dialogs/welcome.h"
@@ -119,7 +120,7 @@ static bool ui_is_alt_view(const AppState *state) {
            (state->prod.b != NULL && (state->prod.b->is_later_view_open || state->prod.b->is_scheduled_view_open));
 }
 
-static void ui_center_pane(const AppState *state, Arena *frame) {
+static void ui_center_view(const AppState *state, Arena *frame) {
     if (state->notify.is_activity_open) {
         chat_feed_forget_layout();
         account_activity_view(state, frame);
@@ -134,6 +135,19 @@ static void ui_center_pane(const AppState *state, Arena *frame) {
         ui_scheduled_view_layout(state, frame);
     } else {
         ui_chat_pane(state, frame);
+    }
+}
+
+static void ui_center_pane(const AppState *state, Arena *frame) {
+    CLAY({
+        .id = CLAY_ID("CenterPane"),
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+        },
+    }) {
+        server_key_banner_layout(state);
+        ui_center_view(state, frame);
     }
 }
 

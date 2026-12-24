@@ -358,6 +358,7 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `account_activity_view(state, frame);` — Part 15.
 - `pins_panel_layout(state, frame);` — Part 14A.
 - `profile_panel_layout(state, frame);` — Someone's profile. First in the right pane, so it shows over an open thread without closing it.
+- `static void ui_center_pane(const AppState *state, Arena *frame) {` — The server key warning sits above every center view (chat, Activity, Threads, Later), not only the chat, so it cannot be missed.
 - `static void ui_panes(const AppState *state, Arena *frame) {` — Part 22: a right-to-left language mirrors the pane order (Clay lays out left to right only), so the channel list sits on the reading edge.
 - `activity_bar_layout(state, frame);` — Part 13: one tile per workspace.
 - `chat_feed_forget_layout();` — Signed out: the welcome screen alone. The chat panes are not built at all, so nothing of the local cache shows.

@@ -157,7 +157,9 @@ answers in the hub's place. v5 closes that gap:
 4. Later connections must present the same identity. On both the chat and
    the data link, a different key stops the transport with
    `ERR_IDENTITY_CHANGED` before any token or password is sent. The app
-   says so and does not retry.
+   does not retry. It says why on the sign-in screen or, when the chats are
+   open, in a red banner above the centre pane that stays until the next
+   connection attempt.
 5. If the operator really reinstalled the hub, start the client once with
    `--forget-hub-key`. The next identity is pinned again.
 

@@ -146,6 +146,7 @@ Sign-in, profile, account security and end-to-end encryption state.
 - `ACCT_ACT_PROFILE_MENU_FIELD,` — The same copy from the profile panel's ⋮ menu. A separate action because a Clay id may be declared once per layout, and the row and the menu item are both on screen.
 - `ACCT_ACT_PROFILE_CHANNEL,` — param = Directory channel index (a Recent DMs row).
 - `ErrCode app_auth_start(AppState *state, NetCredentials *creds);` — Accounts (app_auth.c): sign-in, the keychain and the hub's identity. Connects with `creds` (wiped here) when given, else with the stored session token; without either, opens the welcome screen.
+- `bool is_hub_key_changed;` — The last connection was refused because the hub's key is not the pinned one. Set with or without the sign-in screen (a saved session connects behind the chats); cleared by the next connection attempt.
 - `void app_auth_open_welcome(AppState *state, const char *message);` — The welcome screen (no network), with `message` under the form.
 - `bool app_auth_on_server_error(AppState *state, ErrCode code);` — AUTH_FAILED / SESSION_EXPIRED / NAME_TAKEN; true when it was one.
 - `void app_auth_submit(AppState *state);` — The welcome screen's main button: sign in / create / reset, possibly as another account (app_switch_account), or cancel while connecting.

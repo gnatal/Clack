@@ -34,6 +34,9 @@ Activity bar, sidebar and channel header.
 - `void channel_header_layout(const AppState *state, Arena *frame);` — Top of the chat pane: channel name, member count, action buttons.
 - `void channel_header_e2ee_banner_layout(const AppState *state, Arena *frame);` — Unmistakable TOFU warning banner when a DM peer's Ed25519 identity key changes.
 
+## `server_key_banner.c`
+- `void server_key_banner_layout(const AppState *state) {` — Shown while `account.is_hub_key_changed` is set. No dismiss or accept button: trusting a new hub key stays a deliberate restart with `--forget-hub-key`. White text on a fixed dark red, so it is readable in light themes too.
+
 ## `sidebar.c`
 - `static void sidebar_row_label(const AppState *state, const DirChannel *channel, bool is_active,` — "# name", or for a DM the person's avatar with a presence dot and name.
 - `bool has_unread = channel->unread_count > 0 && !is_active && !channel->is_muted;` — Part 15: a muted channel shows no unread badge; mentions still count.

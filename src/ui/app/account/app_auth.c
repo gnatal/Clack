@@ -105,6 +105,7 @@ static void app_auth_remember_account(const AppState *state) {
 
 static ErrCode app_auth_connect(AppState *state, NetCredentials *creds) {
     transport_stop(&state->transport);
+    state->account.is_hub_key_changed = false;
     snprintf(creds->user_name, sizeof(creds->user_name), "%s", state->config.user_name);
     creds->has_pinned_identity = state->account.has_hub_identity;
     memcpy(creds->pinned_identity, state->account.hub_identity, sizeof(creds->pinned_identity));
@@ -595,17 +596,21 @@ bool app_auth_on_server_error(AppState *state, ErrCode code) {
     return true;
 }
 
+const char *app_auth_hub_key_warning(void) {
+    return TR("This server's identity key changed: it may not be the server you used before. "
+              "Nothing was sent. If its operator confirms a reinstall, restart Clack with "
+              "--forget-hub-key.");
+}
+
 void app_auth_on_disconnected(AppState *state, const NetEvent *evt) {
     if (evt->data.disconnected.reason != ERR_IDENTITY_CHANGED) {
         return;
     }
     state->conn_status = CONN_STATUS_REFUSED;
+    state->account.is_hub_key_changed = true;
+    state->needs_redraw = true;
     if (state->modal == MODAL_SIGN_IN) {
-        snprintf(state->modal_error, sizeof(state->modal_error), "%s",
-                 TR("This server's identity key changed: it may not be the server you used before. "
-                    "Nothing was sent. If its operator confirms a reinstall, restart Clack with "
-                    "--forget-hub-key."));
-        state->needs_redraw = true;
+        snprintf(state->modal_error, sizeof(state->modal_error), "%s", app_auth_hub_key_warning());
     }
 }
 
