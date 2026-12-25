@@ -96,11 +96,10 @@ void app_switch_channel(AppState *state, uint64_t channel_id) {
     if (channel == NULL) {
         return;
     }
-    bool was_threads_view = state->threads_view.is_active || state->notify.is_activity_open;
-    state->threads_view.is_active = false;
-    state->notify.is_activity_open = false;
+    bool was_alt_view = app_alt_view_is_open(state);
+    app_alt_view_clear(state);
     app_notify_on_channel_open(state, channel);
-    if (channel_id == state->active_channel_id && !was_threads_view) {
+    if (channel_id == state->active_channel_id && !was_alt_view) {
         return;
     }
     nav_history_push(&state->nav_history, channel_id, 0);
@@ -299,10 +298,8 @@ static void app_on_message(AppState *state, const NetEvent *evt) {
 
     if (channel->id == state->active_channel_id) {
         app_show_message(state, evt, ui_feed_is_at_bottom());
-        app_mark_read(state, channel);
-    } else if (row.author_id != state->self_user_id) {
-        channel->unread_count++;
     }
+    app_count_incoming(state, channel, row.author_id);
     AppIncoming incoming = {
         .channel = channel,
         .message_id = id,

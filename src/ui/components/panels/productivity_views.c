@@ -4,6 +4,7 @@
 #include <time.h>
 
 #include "ui/render/clay_util.h"
+#include "ui/components/chat/key_change_notice.h"
 #include "ui/theme/theme.h"
 #include "ui/render/view.h"
 
@@ -85,7 +86,7 @@ void ui_reminder_banner(const AppState *state, Arena *frame) {
     }
 }
 
-static void prod_view_header(const char *title, StrSlice subtitle) {
+void prod_view_header(const char *title, StrSlice subtitle) {
     CLAY({
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
@@ -383,6 +384,7 @@ void ui_scheduled_view_layout(const AppState *state, Arena *frame) {
                         .textColor = THEME_TEXT,
                         .wrapMode = CLAY_TEXT_WRAP_WORDS,
                     }));
+                    key_change_notice_layout(state, ch);
                     CLAY({.layout = {.childGap = 8}}) {
                         if (e->preview_len > 0) {
                             prod_pill_btn(CLAY_IDI(PROD_SCHEDULED_EDIT_ID, i), "Edit", false);

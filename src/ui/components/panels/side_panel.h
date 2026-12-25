@@ -17,6 +17,7 @@ float side_panel_avatar_size(const AppState *state);
 
 void side_panel_avatar(const AppState *state, const DirUser *user, Clay_Color ring, Arena *frame);
 
+void side_panel_badge(uint32_t count, Arena *frame);
 void side_panel_nav_row(Clay_ElementId id, UiIconKind icon, const char *label, bool is_active, bool is_bold,
                         uint32_t badge, Arena *frame);
 

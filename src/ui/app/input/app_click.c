@@ -38,7 +38,7 @@ static bool app_click_route(AppState *state, const UiHit *hit) {
     case UI_HIT_CHANNEL: case UI_HIT_NEW_CHANNEL: case UI_HIT_NEW_DM: case UI_HIT_MEMBER:
     case UI_HIT_USER_CARD: case UI_HIT_INVITE: case UI_HIT_E2EE_TRUST_KEY: case UI_HIT_SEARCH_OPEN:
     case UI_HIT_SEARCH_RESULT: case UI_HIT_MEMBERS_OPEN: case UI_HIT_MEMBER_REMOVE:
-    case UI_HIT_LEAVE_CHANNEL: case UI_HIT_UNREADS_FILTER: case UI_HIT_JUMP_UNREAD:
+    case UI_HIT_LEAVE_CHANNEL: case UI_HIT_UNREADS_VIEW: case UI_HIT_JUMP_UNREAD:
         return app_click_nav(state, hit);
     case UI_HIT_ACCOUNT_ACTION: case UI_HIT_CHANNEL_ACTION: case UI_HIT_POLISH_ACTION:
     case UI_HIT_ADMIN_ACTION:

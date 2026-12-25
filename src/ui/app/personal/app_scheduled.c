@@ -40,7 +40,7 @@ static bool app_prod_b_schedule_fail(AppState *state, const char *text) {
 
 static const char *app_prod_b_seal_error_text(ErrCode err) {
     switch (err) {
-    case ERR_IDENTITY_CHANGED: return "Blocked: peer's E2EE identity key changed. Verify and accept it first.";
+    case ERR_IDENTITY_CHANGED: return app_e2ee_key_change_warning();
     case ERR_NOT_FOUND:        return "Waiting for peer's E2EE identity key.";
     default:                   return "Could not encrypt the scheduled message.";
     }
@@ -168,10 +168,8 @@ void app_prod_open_scheduled_view(AppState *state) {
         return;
     }
     AppProdB *b = state->prod.b;
-    b->is_scheduled_view_open = !b->is_scheduled_view_open;
+    app_alt_view_set(state, &b->is_scheduled_view_open, !b->is_scheduled_view_open);
     if (b->is_scheduled_view_open) {
-        b->is_later_view_open = false;
-        state->threads_view.is_active = false;
         if (state->conn_status == CONN_STATUS_ONLINE) {
             NetCommand cmd = {0};
             cmd.type = NET_CMD_SCHEDULED_LIST;
@@ -228,7 +226,6 @@ void app_prod_scheduled_edit(AppState *state, uint32_t index) {
     size_t body_len = b->scheduled[index].preview_len;
     memcpy(body, b->scheduled[index].preview, body_len + 1u);
     app_prod_scheduled_cancel(state, index);
-    b->is_scheduled_view_open = false;
     app_switch_channel(state, ch_id);
     input_edit_clear(&state->input);
     input_edit_insert(&state->input, str_make(body, body_len));

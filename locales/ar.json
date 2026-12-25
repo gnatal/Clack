@@ -277,6 +277,7 @@
     "Wrong password.": "كلمة المرور غير صحيحة.",
     "Wrong user name or password.": "اسم المستخدم أو كلمة المرور غير صحيحة.",
     "You already use Clack on another device. To read your encrypted messages here, link this device to it, or restore your keys with your recovery key.": "أنت تستخدم Clack بالفعل على جهاز آخر. لقراءة رسائلك المشفرة هنا، اربط هذا الجهاز به أو استعد مفاتيحك باستخدام مفتاح الاسترداد.",
+    "You cannot send to this contact: their encryption key changed. If you expected that, choose Accept New Key at the top of your conversation with them.": "لا يمكنك الإرسال إلى جهة الاتصال هذه: لقد تغيّر مفتاح التشفير الخاص بها. إذا كنت تتوقع ذلك، فاختر Accept New Key في أعلى محادثتك معها.",
     "You have too many reminders. Remove one under Later first.": "لديك تذكيرات كثيرة. أزل واحدًا من قسم «لاحقًا» أولًا.",
     "You signed out.": "لقد سجّلت الخروج.",
     "You're all caught up.": "لقد اطّلعت على كل شيء.",

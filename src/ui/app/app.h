@@ -328,6 +328,11 @@ bool app_modal_field_is_secret(const AppState *state, uint32_t field);
 uint32_t app_modal_field_count(const AppState *state);
 
 void app_switch_channel(AppState *state, uint64_t channel_id);
+bool app_alt_view_is_open(const AppState *state);
+void app_alt_view_clear(AppState *state);
+void app_alt_view_set(AppState *state, bool *flag, bool is_open);
+void app_count_incoming(AppState *state, DirChannel *channel,
+                        uint64_t author_id);
 void app_jump_to_message(AppState *state, uint64_t channel_id,
                          uint64_t message_id);
 void app_open_dm(AppState *state, uint64_t user_id);

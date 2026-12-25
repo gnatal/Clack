@@ -282,11 +282,6 @@ void app_prod_jump_to_unread(AppState *state) {
     state->needs_redraw = true;
 }
 
-void app_prod_toggle_unreads_filter(AppState *state) {
-    state->prod.is_unreads_filter = !state->prod.is_unreads_filter;
-    state->needs_redraw = true;
-}
-
 void app_prod_cycle_unread(AppState *state, bool is_forward) {
     static uint32_t counts[DIR_MAX_CHANNELS];
     size_t count = state->dir.channel_count;

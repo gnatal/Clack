@@ -277,6 +277,7 @@
     "Wrong password.": "Falsches Passwort.",
     "Wrong user name or password.": "Falscher Benutzername oder falsches Passwort.",
     "You already use Clack on another device. To read your encrypted messages here, link this device to it, or restore your keys with your recovery key.": "Du verwendest Clack bereits auf einem anderen Gerät. Um deine verschlüsselten Nachrichten hier zu lesen, verknüpfe dieses Gerät damit oder stelle deine Schlüssel mit deinem Wiederherstellungsschlüssel wieder her.",
+    "You cannot send to this contact: their encryption key changed. If you expected that, choose Accept New Key at the top of your conversation with them.": "Du kannst diesem Kontakt nichts senden: Sein Verschlüsselungsschlüssel hat sich geändert. Wenn du das erwartet hast, wähle Accept New Key oben in eurer Unterhaltung.",
     "You have too many reminders. Remove one under Later first.": "Du hast zu viele Erinnerungen. Entferne zuerst eine unter „Später“.",
     "You signed out.": "Du hast dich abgemeldet.",
     "You're all caught up.": "Du bist auf dem neuesten Stand.",

@@ -79,9 +79,7 @@ static void sidebar_row_label(const AppState *state, const DirChannel *channel, 
 
 static void sidebar_channel_row(const AppState *state, uint32_t index, Arena *frame) {
     const DirChannel *channel = &state->dir.channels[index];
-    bool in_alt_view = state->threads_view.is_active || state->notify.is_activity_open ||
-                       (state->prod.b != NULL &&
-                        (state->prod.b->is_later_view_open || state->prod.b->is_scheduled_view_open));
+    bool in_alt_view = app_alt_view_is_open(state);
     bool is_active = !in_alt_view && channel->id == state->active_channel_id;
     bool has_unread = channel->unread_count > 0 && !is_active && !channel->is_muted;
     bool has_mention = channel->mention_count > 0 && !is_active;
@@ -198,7 +196,6 @@ static void sidebar_groups(const AppState *state, Arena *frame) {
         return;
     }
     *layout = state->chan->layout;
-    layout->is_unreads_only = layout->is_unreads_only || state->prod.is_unreads_filter;
     sidebar_build_view(layout, infos, state->dir.channel_count, view);
     for (uint32_t g = 0; g < view->group_count; g++) {
         const SidebarGroup *group = &view->groups[g];
@@ -224,7 +221,7 @@ static void sidebar_part16_controls(const AppState *state, Arena *frame) {
 
 static void sidebar_unreads_row(const AppState *state, Arena *frame) {
     uint32_t total = app_unread_total(state);
-    side_panel_nav_row(CLAY_ID(SIDEBAR_UNREADS_ID), UI_ICON_UNREADS, "All Unreads", state->prod.is_unreads_filter,
+    side_panel_nav_row(CLAY_ID(SIDEBAR_UNREADS_ID), UI_ICON_UNREADS, "All Unreads", state->prod.is_unreads_open,
                        total > 0, total, frame);
 }
 
@@ -277,9 +274,6 @@ static void sidebar_channels(const AppState *state, Arena *frame) {
         account_sidebar_activity_row(state, frame);
         sidebar_unreads_row(state, frame);
         sidebar_later_rows(state, frame);
-        if (state->prod.is_unreads_filter && app_unread_total(state) == 0) {
-            sidebar_hint(str_from_cstr(TR("You're all caught up.")));
-        }
         sidebar_part16_controls(state, frame);
         sidebar_groups(state, frame);
         if (!sidebar_has_dms(state)) {

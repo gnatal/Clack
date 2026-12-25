@@ -128,7 +128,7 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `UI_HIT_PINS_OPEN,` — The header's pin badge: toggles the panel.
 - `UI_HIT_PIN_JUMP,` — index = AppProductivity.pin_rows index.
 - `UI_HIT_PIN_UNPIN,` — index = AppProductivity.pin_rows index.
-- `UI_HIT_UNREADS_FILTER,` — The sidebar's "All Unreads" row.
+- `UI_HIT_UNREADS_VIEW,` — The sidebar's "All Unreads" row.
 - `UI_HIT_JUMP_UNREAD,` — The feed's "Jump to first unread" pill.
 - `UI_HIT_READ_RECEIPTS_TOGGLE,` — Settings: opt-in read receipts.
 - `UI_HIT_LATER_VIEW,` — Part 14B: Later, Reminders, Scheduled, Forward/Quote, Snippets, Translation.

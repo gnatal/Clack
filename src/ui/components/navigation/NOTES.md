@@ -43,9 +43,8 @@ Activity bar, sidebar and channel header.
 - `static SidebarChannelInfo *sidebar_infos(const AppState *state, Arena *frame) {` — Part 16: the per-frame facts sidebar_build_view groups and sorts. Message ids grow with time on the hub, so the newest id stands in for "recent activity".
 - `static uint32_t sidebar_group_param(const SidebarLayout *layout, const SidebarGroup *group) {` — Group headers toggle collapse: param = kind << 8 | section index.
 - `if (group->kind == SIDEBAR_GROUP_CHANNELS && !app_is_guest(state)) {` — Guests create nothing: no "+" for channels.
-- `layout->is_unreads_only = layout->is_unreads_only || state->prod.is_unreads_filter;` — Part 14A's toggle too.
 - `static void sidebar_channel_action_row(ChannelAction action, UiIconKind icon, const char *lab...` — Part 16: Browse (public channels), a group DM, and the sections dialog. Icon + label rows like the rest of the navigation, not a row of buttons: three buttons do not fit the sidebar width and their labels overflowed.
-- `static void sidebar_unreads_row(const AppState *state, Arena *frame) {` — Part 14A: "All Unreads" toggles the unread-only filter; its badge is the total.
+- `static void sidebar_unreads_row(const AppState *state, Arena *frame) {` — Part 14A: "All Unreads" opens the page of unread conversations; its badge is the total.
 - `static void sidebar_later_rows(const AppState *state, Arena *frame) {` — Part 14B: Later (bookmarks + active reminders) and Scheduled messages.
 - `side_panel_nav_row(CLAY_ID(SIDEBAR_THREADS_ID), UI_ICON_THREAD, TR("Threads"), state->threads...` — Part 12: Threads inbox; Part 15: Activity (mentions and keywords).
 - `static StrSlice sidebar_self_status(const AppState *state, const DirUser *self, Arena *frame) {` — Our avatar and name (opens Profile), plus a Themes/Settings shortcut button. Our own line under the name: ":emoji: status", or the @name without one.

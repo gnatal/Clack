@@ -2,6 +2,7 @@
 
 #include "ui/components/chat/chat_feed.h"
 #include "ui/components/chat/chat_feed_internal.h"
+#include "ui/components/chat/key_change_notice.h"
 
 #include <math.h>
 #include <stdalign.h>
@@ -837,6 +838,7 @@ void input_bar_layout(const AppState *state, Arena *frame) {
         input_bar_transfers_for(state, 0u, frame);
         input_bar_edit_banner(state);
         input_bar_ephemerals(state, frame);
+        key_change_notice_layout(state, app_active_channel(state));
         CLAY({
             .layout = {
                 .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},

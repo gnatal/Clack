@@ -111,7 +111,6 @@ void app_prod_bookmark_jump(AppState *state, uint32_t index) {
     }
     uint64_t ch = b->bookmarks.items[index].channel_id;
     uint64_t mid = b->bookmarks.items[index].message_id;
-    b->is_later_view_open = false;
     app_jump_to_message(state, ch, mid);
 }
 
@@ -120,12 +119,7 @@ void app_prod_open_later_view(AppState *state) {
         return;
     }
     AppProdB *b = state->prod.b;
-    b->is_later_view_open = !b->is_later_view_open;
-    if (b->is_later_view_open) {
-        b->is_scheduled_view_open = false;
-        state->threads_view.is_active = false;
-    }
-    state->needs_redraw = true;
+    app_alt_view_set(state, &b->is_later_view_open, !b->is_later_view_open);
 }
 
 void app_prod_set_later_tab(AppState *state, BookmarkStatus status) {

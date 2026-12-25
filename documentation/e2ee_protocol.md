@@ -84,7 +84,11 @@ attacker-controlled key. To prevent silent MITM:
    incoming frames, and displays an unmistakable red security warning banner
    above the DM feed (`E2eeKeyWarningBanner`).
 3. **Explicit Acceptance:** The user must explicitly click **Accept New Key** in
-   the warning banner to update the TOFU pin.
+   the warning banner to update the TOFU pin. Messages queued for that peer are
+   then sent.
+4. **Blocked Sends Say Why:** Until then, the DM and thread composers show the
+   reason and keep the draft. Scheduled messages show it next to **Send Now**,
+   and the Forward and Snippet dialogs stay open with it as their error.
 
 ---
 

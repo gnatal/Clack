@@ -68,3 +68,6 @@ Side panels and bars shown next to or above the feed.
 - `float side_panel_row_height(const AppState *state);` — Row height and avatar size for one-line rows, by density.
 - `void side_panel_avatar(const AppState *state, const DirUser *user, Clay_Color ring, Arena *fr...` — The user's avatar with their presence dot cut into its bottom-right corner; `ring` must be the row's background colour.
 - `void side_panel_nav_row(Clay_ElementId id, UiIconKind icon, const char *label, bool is_active...` — A navigation row (Threads, Activity, Later...): icon, label, and a red count badge when `badge` > 0. `id` is used for hit testing.
+
+## `unreads_view.c`
+- `Clay_ElementId id = CLAY_IDI(UNREADS_VIEW_ITEM_ID, index);` — The offset is the directory index, the same as a sidebar row, so a click is the same UI_HIT_CHANNEL.

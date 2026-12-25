@@ -14,6 +14,12 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - **File overview:** A refused first sign-in with a translated UI. Resetting the unused account reloads the language catalog, so the refusal text (a pointer into the old catalog) must be copied first; under ASan the old code aborts with a heap-use-after-free.
 - `static void test_key_change_is_explained_without_sign_in(SDL_Renderer *renderer) {` — A changed hub key must be explained when only the chats are open, not just on the sign-in screen; an ordinary disconnect shows nothing. The banner is found through its text render command, because Clay keeps element data from earlier frames.
 
+## `test_key_change.c`
+- **File overview:** A DM contact's key changes, run through the client's real handlers. Send must keep the draft and show the reason, the Forward and Snippet dialogs must stay open with it, and accepting the key must release queued messages. The transport is started but never connected: its queue only has to accept the commands.
+
+## `test_unreads_view.c`
+- **File overview:** Clicks routed by element id through the real hit classifier and click handler: All Unreads opens a page, a row opens its conversation, a message behind the page counts as unread, and opening one centre page closes the others.
+
 ## `test_dm_replay.c`
 - **File overview:** A hostile hub re-sending old DM envelopes, run through the client's real handler (app_e2ee_on_message) with a real store. It links the client's own object files, because the original bug was a tested check that nothing called.
 - `static AppState *open_bob(const char *path) {` — Opening the same path twice stands in for restarting the app. The channel is muted so no desktop notification is raised.

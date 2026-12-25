@@ -178,11 +178,6 @@ static void app_activity_action(AppState *state, AccountAction action, uint32_t 
     switch (action) {
     case ACCT_ACT_ACTIVITY_TOGGLE:
         app_notify_open_activity(state, !state->notify.is_activity_open);
-        if (state->notify.is_activity_open && state->prod.b != NULL) {
-            state->prod.b->is_later_view_open = false;
-            state->prod.b->is_scheduled_view_open = false;
-            state->threads_view.is_active = false;
-        }
         break;
     case ACCT_ACT_ACTIVITY_ITEM:     app_notify_open_activity_item(state, param); break;
     case ACCT_ACT_ACTIVITY_MARK_ALL: app_notify_mark_all_read(state); break;

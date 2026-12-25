@@ -174,8 +174,7 @@ static void app_activity_mark_read(AppState *state, AppActivityItem *item) {
 }
 
 void app_notify_open_activity(AppState *state, bool is_open) {
-    state->notify.is_activity_open = is_open;
-    state->needs_redraw = true;
+    app_alt_view_set(state, &state->notify.is_activity_open, is_open);
 }
 
 void app_notify_open_activity_item(AppState *state, size_t index) {
@@ -184,7 +183,6 @@ void app_notify_open_activity_item(AppState *state, size_t index) {
     }
     AppActivityItem item = state->notify.activity[index];
     app_activity_mark_read(state, &state->notify.activity[index]);
-    state->notify.is_activity_open = false;
     app_jump_to_message(state, item.channel_id, item.message_id);
 }
 
@@ -226,7 +224,7 @@ uint32_t app_notify_badge_count(const AppState *state) {
 static bool app_notify_is_viewing(const AppState *state, const DirChannel *channel) {
     SDL_Window *window = (state->renderer != NULL) ? SDL_GetRenderWindow(state->renderer) : NULL;
     bool has_focus = window != NULL && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
-    return has_focus && channel->id == state->active_channel_id && !state->notify.is_activity_open;
+    return has_focus && channel->id == state->active_channel_id && !app_alt_view_is_open(state);
 }
 
 static void app_notify_alert(AppState *state, const AppIncoming *msg, const NotifyDecision *decision) {

@@ -178,6 +178,8 @@ Sign-in, profile, account security and end-to-end encryption state.
 - `if (state->sec.is_identity_deferred || state->sec.needs_link) {` — Part 15: never replace the identity another of our devices published (that would lock every device out of past messages). Linking, a recovery key, or an explicit reset lifts this.
 - `void app_e2ee_on_identity_key(AppState *state, const NetEvent *evt) {` — Key Directory Events & TOFU Pinning
 - `user->e2ee_key_changed = false;` — Our own account's key: only our signed-in sessions can publish it, so it is trusted as is (and decides whether this device links).
+- `app_outbox_flush(state);` — Messages queued while the key was blocked would otherwise wait for the next reconnect.
+- `const char *app_e2ee_send_block_reason(const AppState *state, const DirChannel *channel) {` — NULL when sending is not blocked. Derived from the directory, so the notice clears itself on acceptance. Only DMs block; a group send skips the changed member instead.
 - `static ErrCode app_e2ee_derive_for_dm(const AppState *state, const DirChannel *channel,` — 1:1 DM Sealing & Opening
 - `static bool app_e2ee_blob_ref_matches(const NetEvent *evt, const E2eeDmPayload *payload) {` — The hub's blob reference must be the one the sender authenticated, or a hostile hub could swap the file under a genuine message.
 - `static ErrCode app_e2ee_check_replay(AppState *state, uint64_t channel_id, uint64_t author_id,` — Runs only after the signature and AEAD tag check out, so a forged envelope can never use up a real one. Group messages do not need it: their ratchet wipes each message key after one use.

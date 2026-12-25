@@ -666,6 +666,7 @@ add_executable(clack
     src/ui/app/channels/app_group.c
     src/ui/app/channels/app_search.c
     src/ui/app/app_part18.c
+    src/ui/app/app_views.c
     src/ui/app/app_storage.c
     src/ui/app/app_prefs.c
     src/ui/app/messaging/app_messaging.c
@@ -713,6 +714,7 @@ add_executable(clack
     src/ui/components/dialogs/admin_console.c
     src/ui/components/dialogs/admin_apps.c
     src/ui/components/chat/input_bar.c
+    src/ui/components/chat/key_change_notice.c
     src/ui/components/panels/member_list.c
     src/ui/components/dialogs/modals.c
     src/ui/components/settings/settings_modal.c
@@ -730,6 +732,7 @@ add_executable(clack
     src/ui/components/panels/pins_panel.c
     src/ui/components/panels/profile_panel.c
     src/ui/components/panels/productivity_views.c
+    src/ui/components/panels/unreads_view.c
     src/ui/components/dialogs/welcome.c
     src/ui/components/settings/account_views.c
 )
@@ -792,7 +795,7 @@ clack_test(test_crypto     tests/unit/test_crypto.c     clack_crypto)
 clack_test(test_e2ee       tests/unit/test_e2ee.c       clack_crypto clack_net clack_db clack_ui_logic PkgConfig::SODIUM)
 clack_test(test_sender_keys tests/unit/test_sender_keys.c clack_crypto)
 # The app layer is not a library: reuse the client's own objects, minus the entry point.
-foreach(app_test test_dm_replay test_auth_refused)
+foreach(app_test test_dm_replay test_auth_refused test_key_change test_unreads_view)
     clack_test(${app_test} tests/integration/${app_test}.c
         clack_core clack_crypto clack_keychain clack_net clack_db clack_media clack_ui_logic clay
         clack_platform clack_platform_desktop SDL3::SDL3 SDL3_ttf::SDL3_ttf)

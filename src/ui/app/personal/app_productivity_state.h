@@ -118,7 +118,7 @@ typedef struct {
   uint32_t pins_request_id;
   uint32_t pin_row_count;
   AppPinRow pin_rows[PINS_MAX_PER_CHANNEL];
-  bool is_unreads_filter;
+  bool is_unreads_open;
   bool has_divider;
   uint64_t divider_read_id;
   bool is_holding_unread;
@@ -147,7 +147,6 @@ void app_prod_copy_link(AppState *state, uint32_t row);
 void app_prod_toggle_pins_panel(AppState *state);
 void app_prod_pin_jump(AppState *state, uint32_t pin_row);
 void app_prod_pin_unpin(AppState *state, uint32_t pin_row);
-void app_prod_toggle_unreads_filter(AppState *state);
 void app_prod_jump_to_unread(AppState *state);
 void app_prod_cycle_unread(AppState *state, bool is_forward);
 bool app_open_permalink(AppState *state, const Permalink *link);

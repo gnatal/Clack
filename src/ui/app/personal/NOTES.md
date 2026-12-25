@@ -117,7 +117,7 @@ The user's own tools: notifications, reminders, later, scheduled messages and th
 - `#define APP_CURSOR_SEND_INTERVAL_MS 1000` — Read cursors we send are coalesced to one per APP_CURSOR_SEND_INTERVAL_MS (the hub drops floods silently).
 - `char preview[APP_PIN_PREVIEW_BYTES];` — Sanitized, single line.
 - `bool is_pins_open;` — The Pinned Messages side panel for the active channel.
-- `bool is_unreads_filter;` — "All Unreads": the sidebar lists only channels with unread messages.
+- `bool is_unreads_open;` — The "All Unreads" page is in the centre pane. The sidebar's own unread-only filter is a saved layout option (Edit sections).
 - `bool has_divider;` — The red "New messages" divider: the read watermark captured when the channel was opened (before it was marked read).
 - `bool is_holding_unread;` — After "Mark unread from here" the channel stays unread while it is open; switching away and back reads it again.
 - `uint64_t cursor_pending_channel_id;` — Coalesced READ_CURSOR send (0 = nothing pending).

@@ -277,6 +277,7 @@
     "Wrong password.": "Wrong password.",
     "Wrong user name or password.": "Wrong user name or password.",
     "You already use Clack on another device. To read your encrypted messages here, link this device to it, or restore your keys with your recovery key.": "You already use Clack on another device. To read your encrypted messages here, link this device to it, or restore your keys with your recovery key.",
+    "You cannot send to this contact: their encryption key changed. If you expected that, choose Accept New Key at the top of your conversation with them.": "You cannot send to this contact: their encryption key changed. If you expected that, choose Accept New Key at the top of your conversation with them.",
     "You have too many reminders. Remove one under Later first.": "You have too many reminders. Remove one under Later first.",
     "You signed out.": "You signed out.",
     "You're all caught up.": "You're all caught up.",

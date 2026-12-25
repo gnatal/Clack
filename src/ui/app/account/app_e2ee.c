@@ -4,6 +4,7 @@
 #include <time.h>
 
 #include "core/endian.h"
+#include "core/i18n.h"
 #include "core/log.h"
 #include "crypto/crypto.h"
 #include "crypto/e2ee.h"
@@ -217,6 +218,22 @@ void app_e2ee_trust_active_dm_peer(AppState *state) {
     }
     const DirUser *peer = dir_find_user(&state->dir, ch->dm_peer_id);
     app_e2ee_persist_peer(state, peer);
+    app_outbox_flush(state);
+    state->needs_redraw = true;
+}
+
+const char *app_e2ee_key_change_warning(void) {
+    return TR("You cannot send to this contact: their encryption key changed. If you expected that, "
+              "choose Accept New Key at the top of your conversation with them.");
+}
+
+const char *app_e2ee_send_block_reason(const AppState *state, const DirChannel *channel) {
+    if (state == NULL || channel == NULL || channel->dm_peer_id == 0) {
+        return NULL;
+    }
+    const DirUser *peer = dir_find_user(&state->dir, channel->dm_peer_id);
+    bool is_blocked = peer != NULL && peer->e2ee_key_changed;
+    return is_blocked ? app_e2ee_key_change_warning() : NULL;
 }
 
 static ErrCode app_e2ee_derive_for_dm(const AppState *state, const DirChannel *channel,
@@ -593,10 +610,8 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
                 window->has_newer = true;
             }
         }
-        app_mark_read(state, channel);
-    } else if (row.author_id != state->self_user_id) {
-        channel->unread_count++;
     }
+    app_count_incoming(state, channel, row.author_id);
 
     if (decrypted && msg_kind == PROTO_MSG_POST) {
         AppIncoming incoming = {

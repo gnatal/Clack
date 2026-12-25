@@ -109,7 +109,7 @@ void side_panel_avatar(const AppState *state, const DirUser *user, Clay_Color ri
     }
 }
 
-static void side_panel_badge(uint32_t count, Arena *frame) {
+void side_panel_badge(uint32_t count, Arena *frame) {
     StrSlice text = (count > 99u) ? str_from_cstr("99+") : ui_frame_format(frame, "%u", count);
     CLAY({
         .layout = {.padding = {7, 7, 1, 1}},

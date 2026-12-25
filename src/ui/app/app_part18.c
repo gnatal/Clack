@@ -87,7 +87,7 @@ static void app_quick_switcher_run_command(AppState *state, QsCommandId cmd_id) 
         app_modal_open(state, MODAL_PROFILE);
         break;
     case QS_CMD_UNREAD:
-        app_prod_toggle_unreads_filter(state);
+        app_alt_view_set(state, &state->prod.is_unreads_open, true);
         break;
     case QS_CMD_NEW_CHANNEL:
         app_modal_open(state, MODAL_CREATE_CHANNEL);

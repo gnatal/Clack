@@ -204,10 +204,6 @@ bool app_click_thread(AppState *state, const UiHit *hit) {
         app_media_thread_open_viewer(state, hit->index);
         break;
     case UI_HIT_THREADS_VIEW:
-        if (state->prod.b != NULL) {
-            state->prod.b->is_later_view_open = false;
-            state->prod.b->is_scheduled_view_open = false;
-        }
         app_threads_view_open(state);
         break;
     case UI_HIT_THREADS_ITEM:

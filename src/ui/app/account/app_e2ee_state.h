@@ -55,6 +55,9 @@ void app_e2ee_adopt_identity(AppState *state, const E2eeIdentity *id);
 void app_e2ee_on_identity_key(AppState *state, const NetEvent *evt);
 void app_e2ee_on_message(AppState *state, const NetEvent *evt);
 void app_e2ee_trust_active_dm_peer(AppState *state);
+const char *app_e2ee_key_change_warning(void);
+const char *app_e2ee_send_block_reason(const AppState *state,
+                                       const DirChannel *channel);
 ErrCode app_e2ee_send_dm_text(AppState *state, const DirChannel *channel,
                               uint64_t client_nonce, StrSlice text);
 ErrCode app_e2ee_send_dm_action(AppState *state, const DirChannel *channel,

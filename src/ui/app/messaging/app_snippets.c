@@ -76,6 +76,11 @@ void app_prod_snippet_submit(AppState *state) {
         app_prod_b_snippet_error(state, "Connect to share snippets.");
         return;
     }
+    const char *block_reason = app_e2ee_send_block_reason(state, ch);
+    if (block_reason != NULL) {
+        app_prod_b_snippet_error(state, block_reason);
+        return;
+    }
     StrSlice title = input_edit_trimmed(&state->modal_inputs[0]);
     StrSlice body = input_edit_text(&state->modal_inputs[1]);
     if (body.len == 0) {

@@ -21,6 +21,7 @@
 #include "ui/components/panels/pins_panel.h"
 #include "ui/components/panels/profile_panel.h"
 #include "ui/components/panels/productivity_views.h"
+#include "ui/components/panels/unreads_view.h"
 #include "ui/components/settings/settings_modal.h"
 #include "ui/components/navigation/server_key_banner.h"
 #include "ui/components/navigation/sidebar.h"
@@ -115,11 +116,6 @@ static void ui_chat_pane(const AppState *state, Arena *frame) {
     }
 }
 
-static bool ui_is_alt_view(const AppState *state) {
-    return state->threads_view.is_active || state->notify.is_activity_open ||
-           (state->prod.b != NULL && (state->prod.b->is_later_view_open || state->prod.b->is_scheduled_view_open));
-}
-
 static void ui_center_view(const AppState *state, Arena *frame) {
     if (state->notify.is_activity_open) {
         chat_feed_forget_layout();
@@ -127,6 +123,9 @@ static void ui_center_view(const AppState *state, Arena *frame) {
     } else if (state->threads_view.is_active) {
         chat_feed_forget_layout();
         threads_view_layout(state, frame);
+    } else if (state->prod.is_unreads_open) {
+        chat_feed_forget_layout();
+        unreads_view_layout(state, frame);
     } else if (state->prod.b != NULL && state->prod.b->is_later_view_open) {
         chat_feed_forget_layout();
         ui_later_view_layout(state, frame);
@@ -161,7 +160,7 @@ static void ui_side_pane(const AppState *state, Arena *frame) {
         profile_panel_layout(state, frame);
     } else if (state->thread.is_open) {
         thread_panel_layout(state, frame);
-    } else if (state->prod.is_pins_open && !ui_is_alt_view(state)) {
+    } else if (state->prod.is_pins_open && !app_alt_view_is_open(state)) {
         pins_panel_layout(state, frame);
     } else if (!ui_active_is_dm(state)) {
         member_list_layout(state, frame);
@@ -434,7 +433,7 @@ static UiHit ui_hit_classify_productivity(Clay_ElementId id) {
     } else if (ui_id_is(id, PINS_PANEL_UNPIN_ID)) {
         hit.kind = UI_HIT_PIN_UNPIN;
     } else if (ui_id_is(id, SIDEBAR_UNREADS_ID)) {
-        hit.kind = UI_HIT_UNREADS_FILTER;
+        hit.kind = UI_HIT_UNREADS_VIEW;
     } else if (ui_id_is(id, SIDEBAR_LATER_ID)) {
         hit.kind = UI_HIT_LATER_VIEW;
     } else if (ui_id_is(id, SIDEBAR_SCHEDULED_ID)) {
@@ -572,7 +571,7 @@ static UiHit ui_hit_classify_call(Clay_ElementId id) {
 
 static UiHit ui_hit_classify(Clay_ElementId id) {
     UiHit hit = {0};
-    if (ui_id_is(id, SIDEBAR_ROW_ID)) {
+    if (ui_id_is(id, SIDEBAR_ROW_ID) || ui_id_is(id, UNREADS_VIEW_ITEM_ID)) {
         hit.kind = UI_HIT_CHANNEL;
         hit.index = id.offset;
     } else if (ui_id_is(id, ACTIVITY_BAR_TILE_ID)) {
@@ -766,7 +765,7 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_PINS_CLOSE:
     case UI_HIT_PIN_JUMP:
     case UI_HIT_PIN_UNPIN:
-    case UI_HIT_UNREADS_FILTER:
+    case UI_HIT_UNREADS_VIEW:
     case UI_HIT_JUMP_UNREAD:
     case UI_HIT_READ_RECEIPTS_TOGGLE:
     case UI_HIT_LATER_VIEW:

@@ -290,3 +290,8 @@ App state, startup, per-frame tick and event dispatch, plus features that span t
 - `uint8_t field_count = evt->data.workspace_info.profile_field_count;` — Part 15: the admin's custom profile field labels (validated by transport).
 - `info.compliance_flags = evt->data.workspace_info.compliance_flags;` — Part 21: compliance mode (signed by the pinned hub identity) and SSO.
 - `return;` — A list row: the settings dialog does not list them (yet).
+
+## `app_views.c`
+- **File overview:** The pages that replace the chat in the centre pane: Threads, Activity, All Unreads, Later and Scheduled. At most one is open; all go through here, because each once cleared the others by hand and missed some.
+- `void app_alt_view_set(AppState *state, bool *flag, bool is_open) {` — `flag` is the page's own field in `state`. Closing a page uncovers the open channel, so what arrived behind it is now read.
+- `void app_count_incoming(AppState *state, DirChannel *channel, uint64_t author_id) {` — A message in the open channel is read only if a page does not cover the chat; otherwise All Unreads would miss it.

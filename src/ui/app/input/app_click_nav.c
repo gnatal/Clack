@@ -59,7 +59,9 @@ bool app_click_nav(AppState *state, const UiHit *hit) {
         app_group_leave_active(state);
         app_modal_close(state);
         break;
-    case UI_HIT_UNREADS_FILTER: app_prod_toggle_unreads_filter(state); break;
+    case UI_HIT_UNREADS_VIEW:
+        app_alt_view_set(state, &state->prod.is_unreads_open, !state->prod.is_unreads_open);
+        break;
     case UI_HIT_JUMP_UNREAD:    app_prod_jump_to_unread(state); break;
     default: return false;
     }

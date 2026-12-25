@@ -18,6 +18,7 @@
 
 void ui_reminder_banner(const AppState *state, Arena *frame);
 
+void prod_view_header(const char *title, StrSlice subtitle);
 void ui_later_view_layout(const AppState *state, Arena *frame);
 void ui_scheduled_view_layout(const AppState *state, Arena *frame);
 

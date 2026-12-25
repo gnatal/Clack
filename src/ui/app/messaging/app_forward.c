@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 
 #include "core/log.h"
@@ -86,6 +87,12 @@ void app_prod_forward_to_channel(AppState *state, uint32_t channel_index) {
     }
     const DirChannel *target = &state->dir.channels[channel_index];
     if (state->conn_status != CONN_STATUS_ONLINE) {
+        return;
+    }
+    const char *block_reason = app_e2ee_send_block_reason(state, target);
+    if (block_reason != NULL) {
+        snprintf(state->modal_error, sizeof(state->modal_error), "%s", block_reason);
+        state->needs_redraw = true;
         return;
     }
     if (b->forward_has_att && app_prod_b_forward_read_attachment(state, target)) {

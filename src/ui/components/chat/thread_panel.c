@@ -10,6 +10,7 @@
 #include "ui/components/widgets/avatar.h"
 #include "ui/components/widgets/icon.h"
 #include "ui/components/chat/input_bar.h"
+#include "ui/components/chat/key_change_notice.h"
 #include "ui/components/widgets/media_controls.h"
 #include "ui/render/rich_view.h"
 #include "ui/theme/theme.h"
@@ -532,6 +533,7 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
         }) {
             thread_panel_autocomplete(state, frame);
             input_bar_transfers_for(state, th->root_id, frame);
+            key_change_notice_layout(state, dir_find_channel(&state->dir, th->channel_id));
             bool has_focus = state->modal == MODAL_NONE && th->has_focus;
             bool is_thread_picker = state->is_picker_open && state->picker_message_id == 0 &&
                                     state->picker_in_thread;

@@ -283,9 +283,10 @@ void app_thread_open(AppState *state, uint64_t channel_id, uint64_t root_id) {
         return;
     }
     app_draft_save_active(state);
-    state->threads_view.is_active = false;
     if (channel_id != state->active_channel_id) {
         app_switch_channel(state, channel_id);
+    } else if (app_alt_view_is_open(state)) {
+        app_alt_view_set(state, &state->threads_view.is_active, false);
     }
 
     app_media_clear_staged(state, true);
@@ -357,7 +358,7 @@ void app_thread_close(AppState *state) {
 
 void app_threads_view_open(AppState *state) {
     app_draft_save_active(state);
-    state->threads_view.is_active = true;
+    app_alt_view_set(state, &state->threads_view.is_active, true);
     state->thread.has_focus = false;
     if (state->store != NULL) {
         state->threads_view.request_id++;
