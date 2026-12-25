@@ -86,7 +86,7 @@ There are two cache tiers, both bounded:
 
 | Tier | Where | Bound | Eviction |
 | ---- | ----- | ----- | -------- |
-| Blob files | `<db>-media/<hex>` on disk | Files ≤ 25 MB each | None yet (see limitations) |
+| Blob files | `<db>-media/<hex>` on disk | 1 GiB in total by default (`--cache-max-mb`), files ≤ 25 MB each | Least recently used first, after each new file is stored |
 | GPU textures | `MediaTable` (`ui/model/tables/media_table.c`) | 96 MiB of textures, 512 entries | LRU by last frame drawn, plus 30 s idle trim |
 
 `MediaTable` records each attachment's state (`NONE`, `LOADING`, `FETCHING`,
@@ -202,12 +202,11 @@ build includes all of the above).
 
 ## 7. Known limitations
 
-* The client cache and the hub's blob directory are never garbage-collected,
-  and the hub has no per-user storage quota. The 25 MB file cap and rate
-  limits bound how fast storage can grow, not how large it can get.
-* Uploads and downloads restart from the beginning after a dropped
-  connection (no resume). Downloads are held in memory until verified
-  (at most 25 MB each).
-* One file plays at a time. Videos play inline at their feed size; there is
-  no full-screen mode.
-* Seeking is by click on the bar (no drag yet).
+* The partial file of an upload that is never finished stays in the hub's
+  blob directory: storage cleanup removes unreferenced blobs, not partial
+  files.
+* Downloads restart from the beginning after a dropped connection (uploads
+  resume). They are held in memory until verified (at most 25 MB each).
+* One file plays at a time.
+* Seeking is by click on the bar, or with the Left and Right keys (5 s) in
+  the media viewer. The bar cannot be dragged yet.

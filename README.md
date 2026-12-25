@@ -409,17 +409,18 @@ With the hub stopped (a live hub exports from the Admin Console instead):
 ## Known Limitations
 
 - **Linux without a Secret Service:** On a desktop with no GNOME Keyring/KWallet/KeePassXC (or over SSH), the session stays in memory and the password is asked on each launch. Nothing is written to disk in its place.
-- **Windows:** banners are notification-area balloons (no WinRT toasts or taskbar badge yet), `clack_server` has no `SIGHUP` reload (restart it instead), and MSVC is not supported (MinGW-w64 GCC via MSYS2).
+- **Windows:** banners use the notification-area API, not WinRT toasts, and the taskbar badge is a red dot without a number. `clack_server` reloads its configuration through the named event `Local\ClackServerReload` instead of `SIGHUP`. Build with MinGW-w64 (MSYS2); MSVC builds are untested.
+- **Notification clicks:** clicking a banner opens the message on Windows only ([`documentation/notifications.md`](documentation/notifications.md#10-known-limits)).
 - **Hub TOFU key:** The hub's Ed25519 identity key is trusted on first use; compare the fingerprint in the sign-in dialog with your hub operator on first connect.
 - **Avatar crop:** Profile pictures are always center-cropped.
 - **Single sign-on:** The hub verifies OIDC ID tokens, but the desktop client's browser sign-in flow is not built yet; people sign in with passwords (SCIM provisioning works).
-- **Screen readers:** VoiceOver (macOS) works; the Windows UI Automation and Linux AT-SPI2 bridges are not built yet, and keyboard focus does not scroll off-screen controls into view.
+- **Screen readers:** VoiceOver (macOS) works. The Windows UI Automation bridge is built but has not been tested with Narrator or NVDA. The Linux AT-SPI2 bridge is incomplete: Clack does not register with the accessibility registry, so Orca does not find it ([`documentation/accessibility_and_i18n.md`](documentation/accessibility_and_i18n.md#platform-bridges)).
 - **Memory:** the `< 10 MB` heap target is not met yet: the app heap is ~15 MB at the first frame and 26.5 MB (99 MB footprint) after syncing a 50,000-message workspace (mostly Metal/SDL internals and HarfBuzz shaping tables; see [`documentation/benchmarks.md`](documentation/benchmarks.md)).
 - **Companions:** `libclack_client` covers plain-text channels and DMs only; the mobile push relay service and the web companion are designed but not built ([`documentation/companions.md`](documentation/companions.md)).
 - **Bots:** what bots post, and the commands and presses people send them, can be read by the server; bots cannot read encrypted messages. Outgoing event subscriptions and editing a posted card are not built yet ([`documentation/bots.md`](documentation/bots.md)).
 - **Direct calls are IPv4:** Peer-to-peer call media is IPv4-only; calls over IPv6 go through the hub's relay.
 - **Encrypted cache & legacy clients:** The encrypted SQLite cache does not detect whole-file rollback to an older copy, and the hub still accepts plaintext messages in named channels from older clients/`loadgen` (see [`documentation/sender_keys.md`](documentation/sender_keys.md#known-limitations)).
-- **Attachments:** No storage garbage collection or resumable uploads yet; one audio/video file plays at a time (see [`documentation/media_pipeline.md`](documentation/media_pipeline.md#7-known-limitations)).
+- **Attachments:** Interrupted uploads resume, but downloads start again from the beginning; one audio/video file plays at a time (see [`documentation/media_pipeline.md`](documentation/media_pipeline.md#7-known-limitations)).
 
 ---
 

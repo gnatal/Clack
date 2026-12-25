@@ -24,7 +24,7 @@ network / disk ──► utf8_is_valid (protocol, db: invalid text never stored)
                        ▼
                rich_text_layout(text, width, style, frame arena)
                  1. tokenize clusters → WORD / SPACE / NEWLINE / EMOJI / EMOTE
-                 2. bidi levels per paragraph (word granularity)
+                 2. bidi levels per paragraph (per character, UAX #9)
                  3. greedy wrap in logical order, split over-long words
                     at cluster boundaries (binary search on width)
                  4. reorder each line visually, assign x; RTL lines right-aligned
@@ -68,22 +68,23 @@ text unless followed by U+FE0F.
 
 ## 3. Bidirectional text
 
-Words, not characters, are the unit of reordering. This is a simplified
-UAX #9:
+Levels are resolved per character with the implicit rules of UAX #9
+(`rt_bidi_run_uax9`). A word whose characters get different levels is split
+into runs, which stay together when the line wraps:
 
 | Rule | What it does here |
 | ---- | ----------------- |
-| P2/P3 | Paragraph direction = first strong word (`L` or `R`); default LTR |
-| W7 | Numbers after an `L` word become `L` (so "rev 2" stays in order) |
-| N1/N2 | Neutrals (spaces, punctuation, emoji) between two words of the same direction take that direction, else the paragraph's |
-| I1/I2 | Levels: paragraph 0 or 1; RTL words in an LTR paragraph get 1; numbers in RTL context get 2 |
+| P2/P3 | Paragraph direction = first strong character (`L`, `R` or `AL`); default LTR |
+| W1–W7 | Combining marks, numbers and their separators take their type from the text around them (so "rev 2" stays in order) |
+| N0 | Paired brackets take one direction together |
+| N1/N2 | Neutrals (spaces, punctuation, emoji) between text of the same direction take that direction, else the paragraph's |
+| I1/I2 | Levels: paragraph 0 or 1; RTL text in an LTR paragraph gets 1; numbers in RTL context get 2 |
 | L1 | Trailing whitespace takes the paragraph level |
 | L2 | Reverse runs from the highest level down, per line |
+| L4 | Brackets in RTL runs are drawn mirrored |
 
-Inside one word, SDL_ttf/HarfBuzz shapes and orders the glyphs (Arabic
-joining, Hebrew), guessing direction and script for each run. Because the
-layout only ever reorders whole words, the rendered order matches what was
-typed. Explicit embedding controls are not supported. They are removed by
+Inside one run, SDL_ttf/HarfBuzz shapes and orders the glyphs (Arabic
+joining, Hebrew), guessing direction and script for each run. Explicit embedding controls are not supported. They are removed by
 the sanitizer, because they are exactly the "Trojan Source" spoofing tool
 (`U+202E` makes `exe.txt` look like `txt.exe`).
 
@@ -245,14 +246,13 @@ flushes are caused by the reaction-chip rectangles between rows.
 
 ## 8. Known limitations
 
-* Clay's own `CLAY_TEXT` elements (names, labels, the sidebar) still use
-  plain SDL_ttf. An emoji in a user or channel name is drawn by the text
-  font, so it shows as a monochrome glyph or a box. Message bodies, the
-  composer, chips, the picker and autocomplete use the color path.
-* Bidi is word-level: explicit embeddings, mirrored brackets (`(` in RTL
-  text) and per-character reordering inside mixed-script words are not
-  handled.
+* Color emoji in names, titles and statuses need `rich_view_inline`. The
+  sidebar, headers, member list, profile panel and message authors use it;
+  a label drawn with plain `CLAY_TEXT` shows an emoji as a monochrome glyph
+  or a box.
+* Explicit bidi embeddings and isolates are not supported: the sanitizer
+  removes them on purpose (section 3).
 * Emotes are one texture each rather than an atlas, so N distinct emotes on
   screen cost N draw calls per flush.
-* No animated WebP *encoder* exists on the test machine. The decoder accepts
-  `webp_anim`, but only GIF and APNG fixtures are in the test suite.
+* Animated WebP emotes are accepted (`webp_anim`) but not covered by tests:
+  the fixtures are GIF and APNG only.

@@ -9,7 +9,7 @@ hub, and how profile pictures are cached. Wire formats are in
 | Piece | Code |
 | ----- | ---- |
 | Hashing, tokens, identity signatures | `src/crypto/auth.c` (libsodium only) |
-| OS keychain | `src/crypto/keychain_macos.c` (Security framework), `keychain_none.c` (other systems) |
+| OS keychain | `src/crypto/keychain_macos.c` (Security framework), `keychain_linux.c` (Secret Service), `keychain_win32.c` (Credential Manager), `keychain_none.c` (stub) |
 | Client sign-in flow | `src/ui/app/account/app_auth.c` |
 | Credentials on the wire, pinning | `src/net/transport.c`, `src/net/link.c` |
 | Hub accounts and sessions | `server/features/auth/hub_auth.c`, `server/features/auth/db_sessions.c`, `server/features/account/db_users.c` |
@@ -136,7 +136,9 @@ signs out every other device. Wire details: `protocol_v6.md` §4.1.
 * The local SQLite file holds **no** session token. The `session` row keeps
   only the account name, server, user id, the pinned hub identity and,
   until it has been used once, a pre-v5 token (§3).
-* Without a keychain (other systems, or `--no-keychain`), the token is kept
+* On Linux it is stored through the Secret Service (libsecret), and on
+  Windows in the Credential Manager.
+* Without a keychain (no Secret Service, or `--no-keychain`), the token is kept
   in memory for the current run only. The password is asked for at every
   start. It is never written to a config file in plaintext.
 

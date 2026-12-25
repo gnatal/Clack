@@ -12,10 +12,10 @@ platform-specific code lives.
 | Linux (glibc, Wayland or X11) | x86_64, arm64 | GCC or clang | ASan + UBSan (Debug) | Secret Service through libsecret (`keychain_linux.c`) |
 | Windows 10/11 | x86_64 | MinGW-w64 GCC (MSYS2 UCRT64) | none (MinGW has no sanitizer runtime) | Credential Manager (`keychain_win32.c`) |
 
-MSVC is not supported. The code relies on GCC/clang attributes (printf
+Use MinGW-w64 on Windows, not MSVC. The code relies on GCC/clang attributes (printf
 format checks), C11 atomics and pthreads, and one GCC toolchain on Windows
-keeps the warning set identical to Linux. CMake stops with an error if it
-detects MSVC.
+keeps the warning set identical to Linux. CMake has flags for MSVC (`/W4 /WX`),
+but no CI job builds with it, so expect it to need work.
 
 The renderer is SDL3's GPU/2D renderer on every OS. On Windows SDL picks
 Direct3D 11 or 12; on Linux it picks Vulkan or OpenGL and runs natively on
@@ -193,7 +193,8 @@ pasted link.
 
 ## 7. Server differences on Windows
 
-- `SIGHUP` does not exist. Reloading the configuration requires a restart.
+- `SIGHUP` does not exist. To reload the configuration, set the named event
+  `Local\ClackServerReload` from the same login session.
 - Ctrl+C and `SIGTERM` stop the hub cleanly.
 - The data files keep their POSIX permission bits on macOS/Linux (`0600`
   for the database, `0700` for data directories). On Windows the files

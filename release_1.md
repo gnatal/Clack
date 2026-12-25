@@ -43,7 +43,7 @@ Never ticked. Do some of it alongside every other task.
 
 **Out-of-date documentation**
 
-- [ ] README "Known Limitations", `documentation/architecture.md`, `media_pipeline.md`, `text_rendering.md`, `notifications.md` and `accessibility_and_i18n.md` list limits that have since been lifted, such as screen readers and the Windows taskbar badge.
+- [x] README "Known Limitations", `documentation/architecture.md`, `media_pipeline.md`, `text_rendering.md`, `notifications.md` and `accessibility_and_i18n.md` list limits that have since been lifted, such as screen readers and the Windows taskbar badge.
 - [ ] The "Roadmap" and "Still ahead" sections of `docs/index.html`.
 - [ ] `CLAUDE.md` and `agents.md` tell readers to follow a "Phased Roadmap (Section 6)" that is not in the file.
 

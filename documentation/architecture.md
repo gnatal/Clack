@@ -28,7 +28,8 @@ Part 5 adds two files to the wiring layer. `app_auth.c` handles the
 sign-in dialog, the keychain token and hub identity pinning.
 `app_profile.c` handles profile events, avatar textures and the profile
 dialog. New modules: `crypto/auth` (Argon2id, signed tokens, Ed25519
-hello), `crypto/keychain` (macOS Keychain, or a stub), `core/profile`
+hello), `crypto/keychain` (macOS Keychain, Linux Secret Service, Windows
+Credential Manager, or a stub), `core/profile`
 (shared validation), `media/avatar` (crop, normalize, circle mask) and the
 pure `ui/model/tables/avatar_table`. Dialogs can now hold several fields
 (`modal_inputs`, Tab moves between them), and a field can be masked
@@ -262,19 +263,20 @@ core  ◀── crypto (crypto, auth) ◀── net (protocol, link, transport, 
 
 ### Known limitations (deliberately deferred)
 
-* The keychain backend is macOS only. Elsewhere the session token is kept
-  in memory and the password is asked for at every start.
+* Without an OS keychain (a Linux desktop with no Secret Service, or
+  `--no-keychain`), the session token is kept in memory and the password is
+  asked for at every start.
 * Trust on first use: the very first connection to a hub is not
   authenticated unless the fingerprint is compared out of band.
 * The hub's identity and token keys sit in `hub.db` (mode 0600), not in a
   hardware key store.
-* No password change or account deletion yet; sign-out revokes one session,
-  not all of them.
+* Signing out revokes one session, not all of them. Changing the password
+  signs out the other devices.
 * Avatar crops are always centered (no interactive crop box), and EXIF
   orientation is dropped with the rest of the metadata.
-* IPv4 only.
+* Direct (peer-to-peer) call media is IPv4 only. Everything else, including
+  relayed calls, also works over IPv6.
 * Text selection is per field: the input line and the feed each keep their
   own, and starting one clears the other. There is no word-wise movement
   (Alt/Ctrl+arrows) yet.
-* Channels cannot be left or deleted, and the client shows at most 256
-  channels.
+* The client shows at most 256 channels.

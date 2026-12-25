@@ -36,10 +36,12 @@ Clay layout (this frame)
 | OS | Bridge | Status |
 | :--- | :--- | :--- |
 | macOS | NSAccessibility (`plat_a11y_macos.m`): one `NSAccessibilityElement` per node, children of the SDL window, with frames in screen space. VoiceOver "press" posts an application-defined event that wakes the event loop, and the main thread runs the click. | **Done** |
-| Windows | UI Automation provider (`IRawElementProviderFragment` per node) | **Not built**: stub (`plat_a11y_none.c`) |
-| Linux | AT-SPI2 over D-Bus (`atk`-free, `libatspi` or a direct `org.a11y.atspi` object tree) | **Not built**: stub |
+| Windows | UI Automation provider (`plat_a11y_win.c`): one `IRawElementProviderFragment` per node, with `IInvokeProvider` for "press" | **Built**, not yet tested with Narrator or NVDA |
+| Linux | AT-SPI2 (`plat_a11y_linux.c`): an `org.a11y.atspi` object tree served directly over D-Bus, with `libdbus` loaded at run time | **Incomplete**: Clack never registers with the AT-SPI registry, so Orca does not find it |
 
-The tree, roles, labels and focus model are OS-neutral, so each missing bridge is a single file that maps `A11yTree` nodes onto the platform's objects.
+The tree, roles, labels and focus model are OS-neutral: each bridge is a single file that maps `A11yTree` nodes onto the platform's objects. Any other system gets the stub `plat_a11y_none.c`, where keyboard focus still works.
+
+**Known gap:** new messages are not announced. Every bridge implements `plat_a11y_announce`, but the client does not call it yet.
 
 ## 2. Keyboard focus
 
@@ -53,7 +55,7 @@ The tree, roles, labels and focus model are OS-neutral, so each missing bridge i
 
 The focused control gets a 2 px ring drawn outside its box in the theme's `focusBorder` color (`THEME_FOCUS_BORDER`, from VS Code themes). The ring scales with the density setting.
 
-**Known gap:** focus does not yet scroll an off-screen control into view. Use the arrow keys or the mouse wheel in long lists.
+Moving the focus scrolls the focused control into view in the lists, side panels and scrolling dialogs named in `a11y_focus_scroll_into_view`. The feed is virtualized, so `Tab` reaches only the messages near the visible part; use the mouse wheel to go further.
 
 ## 3. Localization
 

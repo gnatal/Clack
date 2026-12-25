@@ -78,7 +78,7 @@ Ranking order: exact match, then prefix, then word-start subsequence, then any s
 
 ## 4. Activity view
 
-- Each mention or keyword hit becomes an Activity entry, in a ring of the 200 most recent. Each entry holds:
+- Each mention, keyword hit, thread reply to your message and reaction to your message becomes an Activity entry, in a ring of the 200 most recent. Replies and reactions in muted channels are left out. Each entry holds:
   - the message, channel and author ids;
   - the kind;
   - a 200-byte preview.
@@ -118,7 +118,8 @@ One `OsNotify` per window, owned by `workspaces.c` and lent to every workspace. 
 | Feature | macOS | Linux | Windows |
 | --- | --- | --- | --- |
 | Banner | `osascript` (`display notification`) | `notify-send` | `Shell_NotifyIconW` balloon (shown as a toast on Windows 10/11) |
-| Dock / taskbar badge | `NSApp.dockTile.badgeLabel` via the Objective-C runtime | tray tooltip | tray tooltip |
+| Dock / taskbar badge | `NSApp.dockTile.badgeLabel` via the Objective-C runtime | tray tooltip | red dot on the taskbar button (`ITaskbarList3::SetOverlayIcon`), count in its description and in the tray tooltip |
+| Banner click | no callback | no callback | opens the message (`NIN_BALLOONUSERCLICK` → `OS_NOTIFY_ACTION_OPEN_TARGET` → `app_jump_to_message`) |
 | Attention | Dock bounce (`SDL_FlashWindow`) | taskbar urgency hint | taskbar flash |
 | Tray / menu bar | SDL3 tray: Show Clack, Do Not Disturb (1 h), Quit | same | same |
 | Sound | synthesized two-note chime through SDL3 audio (no files) | same | same |
@@ -159,15 +160,8 @@ Tray callbacks run on the main thread and only record an action. They wake the e
 
 ## 10. Known limits
 
-- Thread replies to your messages do not yet create Activity entries. Only mentions and keywords do.
-- Mentions are not yet highlighted inside the message feed, and `#channel` in a rendered message is plain text. The composer autocompletes both, and Activity entries jump to the message.
-- Windows banners are notification-area balloons, not WinRT toasts: WinRT toasts need an AppUserModelID registered by an installed Start-menu shortcut, and they bring in C++/WinRT. No taskbar badge count on Windows yet.
-- Clicking a banner focuses Clack, but cannot jump to the message: the helpers have no callback.
-
----
-
-## Part 20 Updates: Click-to-Message Routing, Activity & Windows Taskbar Badge
-
-- **Click-to-Message Banner Routing (`src/ui/platform/os_notify.h`):** `os_notify_banner_for()` attaches an `OsNotifyTarget` (`channel_id`, `message_id`) to each banner. Clicking a notification posts `OS_NOTIFY_ACTION_OPEN_TARGET`, raises the Clack window, and jumps directly to the referenced channel and message via `app_jump_to_message()`.
-- **Windows Notification Clicks & Taskbar Badge (`src/ui/platform/os_notify.c`):** On Windows, `Shell_NotifyIconW` uses a subclassed `WM_APP` callback to catch `NIN_BALLOONUSERCLICK`, and `os_notify_set_badge()` updates the Windows taskbar overlay icon via `ITaskbarList3::SetOverlayIcon`.
-- **Activity View (`src/ui/app/personal/app_notify.c`):** In addition to `@mentions` and keyword matches, Activity now records thread replies to your messages (`APP_ACTIVITY_REPLY`) and live reactions added to your messages (`APP_ACTIVITY_REACTION`).
+- Replies and reactions create an Activity entry only when your original message is in the loaded part of the channel or in the open thread.
+- Clicking a banner opens the message on Windows only. The macOS and Linux helpers (`osascript`, `notify-send`) report no clicks.
+- On Windows, a click opens the target of the most recent alert, in the workspace that is active at that moment. With several workspaces, or several alerts in the same second, that can be a different message from the one in the banner.
+- Windows banners use the notification-area API, not WinRT toasts: WinRT toasts need an AppUserModelID registered by an installed Start-menu shortcut, and they bring in C++/WinRT.
+- The Windows taskbar badge is a dot, without the number. Linux has no taskbar badge; the count is in the tray tooltip.

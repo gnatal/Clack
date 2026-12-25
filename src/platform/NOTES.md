@@ -3,7 +3,7 @@
 Extracted code comments for `src/platform/`, anchored by file and nearby symbol.
 
 ## `plat_a11y.h`
-- **File overview:** Part 22: screen-reader bridge. The UI publishes a flat list of nodes (window points, top-left origin) and the OS layer mirrors it as native accessibility elements: NSAccessibility on macOS. Windows UI Automation and Linux AT-SPI2 are not implemented yet (plat_a11y_none.c): there the calls are no-ops and plat_a11y_is_supported() is false.
+- **File overview:** Part 22: screen-reader bridge. The UI publishes a flat list of nodes (window points, top-left origin) and the OS layer mirrors it as native accessibility elements: NSAccessibility on macOS, UI Automation on Windows (plat_a11y_win.c) and AT-SPI2 on Linux (plat_a11y_linux.c, which does not register with the AT-SPI registry yet, so Orca does not find it). Elsewhere (plat_a11y_none.c) the calls are no-ops and plat_a11y_is_supported() is false.
 - `#include <stdbool.h>` — Labels are copied; nothing is retained after the call returns.
 - `const char *label;` — UTF-8.
 - `bool plat_a11y_screen_reader_active(void);` — A screen reader is running (VoiceOver). Cheap enough to call per frame.

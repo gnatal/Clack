@@ -248,7 +248,9 @@ single thread serves them:
 * Each data connection allows one upload and one download at a time.
   Closing the connection aborts both.
 
-Not done yet: storage quotas and garbage collection of unreferenced blobs.
+Per-user storage quotas are described in [`storage_engine.md`](storage_engine.md),
+and the cleanup of unreferenced blobs in
+[`enterprise_self_hosting.md`](enterprise_self_hosting.md#5-retention-and-storage-cleanup).
 
 ## 8. Measured
 
