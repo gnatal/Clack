@@ -1124,7 +1124,7 @@
     <section id="roadmap" class="band">
       <div class="wrap">
         <h2 class="section-head"><span data-collage>Roadmap</span></h2>
-        <p class="section-lede">Full Slack parity on top of a native C11 engine — built one part at a time, each with tests, docs and a security review.</p>
+        <p class="section-lede">Full Slack parity on top of a native C11 engine. Parts 1 to 22 and bots are done, each with tests and docs. What is left is listed under <a href="#still-ahead">Still ahead</a>.</p>
         <ol class="timeline">
           <li class="step step--done">
             <span class="step__tag">Done</span>
@@ -1261,14 +1261,15 @@
             <span class="step__tag">Done</span>
             <h3>Part 19 · Group Huddles &amp; screen sharing</h3>
             <p>Protocol v17 drop-in huddles for channels and group DMs over a zero-knowledge relay, screen sharing
-              with annotation, huddle threads, local recording with a mandatory disclosure banner, background
-              blur and on-device captions.</p>
+              on macOS and Windows, huddle threads, local recording with a mandatory disclosure banner, and
+              background blur.</p>
           </li>
           <li class="step step--done">
             <span class="step__tag">Done</span>
             <h3>Part 20 · Deferred polish &amp; full federation</h3>
             <p>Protocol v18 closes the backlog from Parts 15&ndash;19: threads, edits, reactions, files and
-              documents across federated hubs, Bookmarks bar folders, and Windows and Linux parity.</p>
+              documents across federated hubs, Bookmarks bar folders, a Windows taskbar badge, and notification
+              clicks that open the message on Windows.</p>
           </li>
           <li class="step step--done">
             <span class="step__tag">Done</span>
@@ -1287,24 +1288,70 @@
               focus navigation, five languages with right-to-left layout, and <code>libclack_client</code> for
               companion apps.</p>
           </li>
+          <li class="step step--done">
+            <span class="step__tag">Done</span>
+            <h3>Bots, slash commands &amp; cards</h3>
+            <p>Protocol v20 with bot accounts and scoped tokens, slash commands with only-you answers, interactive
+              cards, Slack-compatible incoming webhooks, and an Apps &amp; Integrations tab in the Admin Console.</p>
+          </li>
         </ol>
 
-        <h3 class="later__title">Still ahead</h3>
+        <h3 class="later__title" id="still-ahead">Still ahead</h3>
+        <p class="section-lede">
+          First comes publishing release 1. The full task list is in
+          <a href="https://github.com/gnatal/Clack/blob/main/release_1.md">release_1.md</a>.
+        </p>
         <div class="later">
           <div>
-            <h4>Companions &amp; reach</h4>
+            <h4>Finishing touches</h4>
             <ul>
-              <li>Screen readers on Windows (UI Automation) &amp; Linux (AT-SPI2)</li>
-              <li>iOS &amp; Android apps on <code>libclack_client</code>, with a zero-knowledge push relay</li>
-              <li>A web companion over a WebSocket bridge, plus a &lt;10&nbsp;MB app heap</li>
+              <li>Drawing on a shared screen</li>
+              <li>Live captions, transcribed on your device</li>
+              <li>Avatar crop with zoom and pan</li>
+              <li>Sidebar drag and drop, and Canvas checklists that toggle on click</li>
             </ul>
           </div>
           <div>
-            <h4>Integrations &amp; Enterprise Self-Hosting</h4>
+            <h4>Desktop platforms</h4>
             <ul>
-              <li>End-to-end encrypted bots, outgoing event subscriptions &amp; <code>clack-import</code></li>
+              <li>Screen readers: finish Linux (AT-SPI2), test Windows (UI Automation)</li>
+              <li>Screen sharing from Linux (PipeWire)</li>
+              <li>Native Windows toasts and Windows on ARM64 packages</li>
+              <li>App heap under 10&nbsp;MB, and calendar sync (CalDAV)</li>
+            </ul>
+          </div>
+          <div>
+            <h4>Bots &amp; integrations</h4>
+            <ul>
+              <li>End-to-end encrypted bots</li>
+              <li>Outgoing event subscriptions, and cards that can be updated</li>
+              <li><code>clack-import</code> for Slack exports</li>
               <li>Workflow Builder</li>
-              <li>Browser SSO sign-in, native SAML &amp; SCIM groups</li>
+            </ul>
+          </div>
+          <div>
+            <h4>Security</h4>
+            <ul>
+              <li>Refuse unencrypted messages in named channels</li>
+              <li>Detect a local database swapped for an older copy</li>
+              <li>Direct calls over IPv6 (they go through the relay today)</li>
+            </ul>
+          </div>
+          <div>
+            <h4>Enterprise self-hosting</h4>
+            <ul>
+              <li>Browser SSO sign-in, native SAML 2.0 and SCIM groups</li>
+              <li>Email invites and allowed sign-up domains</li>
+              <li>Key escrow to your organization's KMS</li>
+              <li>Background exports that include attachments</li>
+            </ul>
+          </div>
+          <div>
+            <h4>Mobile &amp; web</h4>
+            <ul>
+              <li>Encrypted channels, files and calls in <code>libclack_client</code></li>
+              <li>iOS and Android apps, with a zero-knowledge push relay</li>
+              <li>A web companion over a WebSocket bridge</li>
             </ul>
           </div>
         </div>

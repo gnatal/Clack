@@ -4,7 +4,7 @@
 This repository is a lightweight, native desktop chat client written in **C11** designed to replace Electron-based chat apps with low memory usage and high frame rates.
 
 - **Core Stack:** C11, SDL3 (windowing, input, audio, camera), Clay (single-header UI layout), SQLite (local storage), libsodium / mbedTLS (crypto & TLS), Arena Allocators (frame-level UI memory).
-- **Execution Rule:** Follow the Phased Roadmap (Section 6) strictly. Complete one Part at a time; do not build features from future Parts unless explicitly requested.
+- **Execution Rule:** [`release_1.md`](release_1.md) is the only task list. Work on one task at a time and do not build other tasks from the list unless explicitly requested. Tick a task when it is built, tested and documented. "Part N" labels in this file, the code and the docs name finished phases of the old roadmap (`git show 6b073cb:roadmap.md`).
 
 ---
 
@@ -146,7 +146,8 @@ Keep files strictly organized by responsibility. Do not dump unrelated logic int
 
 ```text
 .
-├── CLAUDE.md               # This file (rules, architecture, roadmap, workflow)
+├── CLAUDE.md               # This file (rules, architecture, code style, layout)
+├── release_1.md            # The only task list
 ├── CMakeLists.txt          # Build config with Debug (ASan/UBSan) & Release profiles
 ├── src/
 │   ├── main.c              # Entry point only: init subsystems, run loop, shutdown
