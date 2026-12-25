@@ -92,6 +92,7 @@ ErrCode store_request_reactions(Store *store, uint32_t request_id, uint64_t chan
 
 ErrCode store_delete_channel(Store *store, uint64_t channel_id);
 ErrCode store_delete_member(Store *store, uint64_t channel_id, uint64_t user_id);
+ErrCode store_dismiss_key_notice(Store *store, uint64_t channel_id);
 ErrCode store_save_sender_key(Store *store, const DbSenderKey *key);
 ErrCode store_save_dm_replay(Store *store, uint64_t replay_key, uint64_t message_id);
 ErrCode store_request_search_ex(Store *store, uint32_t request_id, StrSlice query,

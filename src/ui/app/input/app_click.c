@@ -56,7 +56,7 @@ static bool app_click_route(AppState *state, const UiHit *hit) {
     case UI_HIT_FORMAT_TOGGLE: case UI_HIT_FORMAT_APPLY: case UI_HIT_INPUT_SEND: case UI_HIT_MENTION_INSERT:
     case UI_HIT_INPUT_CODE: case UI_HIT_STAGE_REMOVE: case UI_HIT_EDIT_CANCEL: case UI_HIT_COMPOSER_FIELD:
     case UI_HIT_ATTACH: case UI_HIT_EMOJI_BUTTON: case UI_HIT_AUTOCOMPLETE: case UI_HIT_SEND_LATER_MENU:
-    case UI_HIT_SEND_LATER_PRESET: case UI_HIT_SNIPPET_OPEN:
+    case UI_HIT_SEND_LATER_PRESET: case UI_HIT_SNIPPET_OPEN: case UI_HIT_KEY_NOTICE_DISMISS:
         return app_click_composer(state, hit);
     case UI_HIT_PICKER_PANEL: case UI_HIT_PICKER_TAB: case UI_HIT_PICKER_ITEM: case UI_HIT_PICKER_ADD_EMOTE:
         return app_click_picker(state, hit);

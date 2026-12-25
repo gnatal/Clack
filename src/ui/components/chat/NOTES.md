@@ -148,7 +148,7 @@ Message feed, composer, emoji picker and threads.
 - `void input_bar_field(const AppState *state, const InputEdit *edit, StrSlice placeholder, bool...` — Standalone text field (modals, welcome screen): a custom element the renderer draws with a caret. When `edit->multiline` is true the box grows with line count up to a fixed cap and scrolls vertically.
 
 ## `key_change_notice.c`
-- `void key_change_notice_layout(const AppState *state, const DirChannel *channel) {` — Shown wherever a send to this contact can be blocked: both composers and the scheduled list. It has no element id because several can be on screen at once, and no accept control: that stays in the DM's warning banner, next to the security text.
+- `void key_change_notice_layout(const AppState *state, const DirChannel *channel, KeyNoticePlace place, Arena *f...` — Shown wherever a send can be blocked (DMs) or missed by some members (channels): both composers and the scheduled list. Hidden in archived channels, where nothing can be sent. The box has no element id because several can be on screen at once; the dismiss icon is numbered by place, and lists have none. There is no accept control: that stays in the DM's warning banner, next to the security text.
 
 ## `thread_panel.c`
 - `CLAY({` — Header

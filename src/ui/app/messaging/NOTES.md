@@ -54,6 +54,7 @@ Writing, sending, forwarding and translating messages, with their media and emoj
 ## `app_forward.c`
 - **File overview:** Part 14B: quote and forward.
 - `void app_prod_quote_message(AppState *state, uint32_t row) {` — Quote & Forward
+- `static bool app_prod_b_forward_must_wait(AppState *state, const DirChannel *target) {` — A blocked contact stops the forward. A channel where some members cannot read it needs a second click on the same channel; clicking another one starts over.
 - `b->forward_pending_target_channel_id = target->id;` — Re-read the cached plaintext attachment off-thread and re-encrypt for target channel.
 
 ## `app_media.c`

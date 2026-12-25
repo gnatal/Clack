@@ -15,6 +15,7 @@
 #include "ui/components/chat/chat_feed.h"
 #include "ui/components/chat/emoji_picker.h"
 #include "ui/components/chat/input_bar.h"
+#include "ui/components/chat/key_change_notice.h"
 #include "ui/components/dialogs/media_viewer.h"
 #include "ui/components/panels/member_list.h"
 #include "ui/components/dialogs/modals.h"
@@ -492,6 +493,8 @@ static UiHit ui_hit_classify_productivity(Clay_ElementId id) {
         hit.kind = UI_HIT_REMIND_PRESET;
     } else if (ui_id_is(id, MODAL_FORWARD_TARGET_ID)) {
         hit.kind = UI_HIT_FORWARD_TARGET;
+    } else if (ui_id_is(id, KEY_NOTICE_DISMISS_ID)) {
+        hit.kind = UI_HIT_KEY_NOTICE_DISMISS;
     } else if (ui_id_is(id, MODAL_SNIPPET_LANG_PREV_ID)) {
         hit.kind = UI_HIT_SNIPPET_LANG_PREV;
     } else if (ui_id_is(id, MODAL_SNIPPET_LANG_NEXT_ID)) {
@@ -795,6 +798,7 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_TRANSLATE_DISMISS:
     case UI_HIT_REMIND_PRESET:
     case UI_HIT_FORWARD_TARGET:
+    case UI_HIT_KEY_NOTICE_DISMISS:
     case UI_HIT_SNIPPET_LANG_PREV:
     case UI_HIT_SNIPPET_LANG_NEXT:
     case UI_HIT_TRANSLATE_TOGGLE:

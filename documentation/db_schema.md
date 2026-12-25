@@ -194,7 +194,7 @@ index sender_key_dist_by_recipient (recipient_id, id)
   recipient is still a member. Leaving or being kicked deletes the rows
   addressed to that user. See [sender_keys.md](sender_keys.md).
 
-## 2. Client: `src/db/db.c` (`user_version = 14`)
+## 2. Client: `src/db/db.c` (`user_version = 15`)
 
 ```
 ┌──────────────────┐   ┌───────────────────────────────┐   ┌──────────────────────┐
@@ -345,5 +345,11 @@ dm_replay     replay_key INTEGER PRIMARY KEY, message_id INTEGER
 * One row per DM envelope this device has accepted, with the hub message id it
   first came under. The same envelope under another id is a replay and is
   dropped. See [e2ee_protocol.md §4](e2ee_protocol.md#replay-protection).
+
+### Dismissed key notice (v14 → v15)
+
+`channel_members` gains `is_key_notice_dismissed INTEGER NOT NULL DEFAULT 0`.
+Dismissing the "no encryption key yet" notice sets it for everyone in the
+channel at that moment, so only a later member brings the notice back.
 
 A database with a `user_version` newer than the client knows is refused.

@@ -11,6 +11,13 @@ static ErrCode db_run_channel_stmt(DbContext *db, DbStmt which, uint64_t channel
     return db_step_write(db, stmt, db_bind_id(stmt, 1, channel_id), NULL);
 }
 
+ErrCode db_dismiss_key_notice(DbContext *db, uint64_t channel_id) {
+    if (db == NULL || channel_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    return db_run_channel_stmt(db, DB_STMT_DISMISS_KEY_NOTICE, channel_id);
+}
+
 ErrCode db_delete_channel(DbContext *db, uint64_t channel_id) {
     if (db == NULL || channel_id == 0) {
         return ERR_INVALID_ARG;

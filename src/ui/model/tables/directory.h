@@ -92,6 +92,7 @@ typedef struct {
 typedef struct {
     uint64_t channel_id;
     uint64_t user_id;
+    bool is_key_notice_dismissed;
 } DirMembership;
 
 typedef struct {
@@ -133,6 +134,8 @@ int32_t dir_channel_index(const Directory *dir, uint64_t id);
 ErrCode dir_add_member(Directory *dir, uint64_t channel_id, uint64_t user_id);
 size_t dir_channel_members(const Directory *dir, uint64_t channel_id, size_t *out_first);
 bool dir_is_member(const Directory *dir, uint64_t channel_id, uint64_t user_id);
+void dir_dismiss_key_notice(Directory *dir, uint64_t channel_id);
+void dir_set_key_notice_dismissed(Directory *dir, uint64_t channel_id, uint64_t user_id);
 void dir_remove_member(Directory *dir, uint64_t channel_id, uint64_t user_id);
 void dir_remove_channel(Directory *dir, uint64_t channel_id);
 

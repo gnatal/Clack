@@ -5,6 +5,7 @@
     "direction": "ltr"
   },
   "messages": {
+    "%.*s and %u more": "%.*s and %u more",
     "(optional)": "(optional)",
     "123456, or a recovery code": "123456, or a recovery code",
     "6-digit code, or your user name to delete the account": "6-digit code, or your user name to delete the account",
@@ -43,6 +44,8 @@
     "Calendar (.ics): %u meeting(s) loaded": "Calendar (.ics): %u meeting(s) loaded",
     "Camera": "Camera",
     "Cancel": "Cancel",
+    "Cannot read what you send here: %.*s. Their encryption key changed. If you expected that, choose Accept New Key at the top of your conversation with them.": "Cannot read what you send here: %.*s. Their encryption key changed. If you expected that, choose Accept New Key at the top of your conversation with them.",
+    "Cannot read what you send here: %.*s. They have no encryption key yet. Once they sign in, they can read what you send from then on.": "Cannot read what you send here: %.*s. They have no encryption key yet. Once they sign in, they can read what you send from then on.",
     "Card not shown: the sender is not a known app.": "Card not shown: the sender is not a known app.",
     "Change password (signs out other devices)": "Change password (signs out other devices)",
     "Channels and private messages": "Channels and private messages",
@@ -52,6 +55,7 @@
     "Checking...": "Checking...",
     "Checks contact the release page (or your organization's mirror), which sees your IP address. Every update is Ed25519-signed and checked before it is saved.": "Checks contact the release page (or your organization's mirror), which sees your IP address. Every update is Ed25519-signed and checked before it is saved.",
     "Choose a photo...": "Choose a photo...",
+    "Choose this channel again to forward anyway.": "Choose this channel again to forward anyway.",
     "Clack is up to date.": "Clack is up to date.",
     "Click someone in the member list, or +, to message them.": "Click someone in the member list, or +, to message them.",
     "Close": "Close",

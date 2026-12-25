@@ -96,6 +96,7 @@ typedef struct AppProdB {
   bool forward_has_att;
   Attachment forward_att;
   uint64_t forward_pending_target_channel_id;
+  uint64_t forward_confirm_channel_id;
 
   SyntaxLang snippet_lang;
   char pending_snippet_caption[256];

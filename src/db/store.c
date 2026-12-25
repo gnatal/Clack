@@ -37,6 +37,7 @@ typedef enum {
     STORE_CMD_SET_PEER_IDENTITY,
     STORE_CMD_DELETE_CHANNEL,
     STORE_CMD_DELETE_MEMBER,
+    STORE_CMD_DISMISS_KEY_NOTICE,
     STORE_CMD_SAVE_SENDER_KEY,
     STORE_CMD_SAVE_DM_REPLAY,
     STORE_CMD_EDIT_MESSAGE,
@@ -503,6 +504,7 @@ static void store_command_release(StoreCommand *cmd) {
     case STORE_CMD_OUTBOX_REMOVE:
     case STORE_CMD_DELETE_CHANNEL:
     case STORE_CMD_DELETE_MEMBER:
+    case STORE_CMD_DISMISS_KEY_NOTICE:
     case STORE_CMD_UPSERT_USER:
     case STORE_CMD_UPSERT_CHANNEL:
     case STORE_CMD_ADD_MEMBER:
@@ -603,6 +605,7 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
                                  cmd->data.reaction.user_id, str_from_cstr(cmd->data.reaction.name),
                                  cmd->data.reaction.is_active, cmd->data.reaction.seq);
     case STORE_CMD_DELETE_CHANNEL: return db_delete_channel(store->db, cmd->data.member.channel_id);
+    case STORE_CMD_DISMISS_KEY_NOTICE: return db_dismiss_key_notice(store->db, cmd->data.member.channel_id);
     case STORE_CMD_DELETE_MEMBER:
         return db_delete_member(store->db, cmd->data.member.channel_id, cmd->data.member.user_id);
     case STORE_CMD_SAVE_SENDER_KEY:
@@ -982,6 +985,13 @@ ErrCode store_delete_channel(Store *store, uint64_t channel_id) {
         return ERR_INVALID_ARG;
     }
     return store_push_pair(store, STORE_CMD_DELETE_CHANNEL, channel_id, 0);
+}
+
+ErrCode store_dismiss_key_notice(Store *store, uint64_t channel_id) {
+    if (store == NULL || channel_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    return store_push_pair(store, STORE_CMD_DISMISS_KEY_NOTICE, channel_id, 0);
 }
 
 ErrCode store_delete_member(Store *store, uint64_t channel_id, uint64_t user_id) {

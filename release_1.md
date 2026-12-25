@@ -23,7 +23,7 @@ Never ticked. Do some of it alongside every other task.
 
 - [x] The server's identity key changed: the app refuses to connect, and only says why if the sign-in window is open.
 - [x] A contact's key changed: sending is blocked and Send gives no reason.
-- [ ] Members without a verified key cannot read your channel messages, and you are not told.
+- [x] Members without a verified key cannot read your channel messages, and you are not told.
 - [ ] An admin warns someone: that person never sees the warning.
 - [ ] A file that is too large or unreadable disappears from the message box.
 

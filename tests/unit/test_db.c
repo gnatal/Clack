@@ -566,7 +566,29 @@ static void test_part12_threads_edit_delete_fts_drafts_outbox(void) {
     db_close(&db);
 }
 
+static void count_dismissed(uint64_t channel_id, uint64_t user_id, bool is_key_notice_dismissed, void *userdata) {
+    uint32_t *mask = userdata;
+    if (channel_id == 1u && is_key_notice_dismissed) {
+        *mask |= 1u << user_id;
+    }
+    CHECK(channel_id == 1u || !is_key_notice_dismissed);
+}
+
+static void test_dismissed_key_notice_covers_current_members(void) {
+    DbContext *db = NULL;
+    uint32_t mask = 0;
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+    CHECK(db_insert_member(db, 1, 2) == ERR_OK && db_insert_member(db, 2, 2) == ERR_OK);
+    CHECK(db_dismiss_key_notice(db, 1) == ERR_OK);
+    CHECK(db_insert_member(db, 1, 2) == ERR_OK && db_insert_member(db, 1, 3) == ERR_OK);
+    CHECK(db_load_members(db, count_dismissed, &mask) == ERR_OK);
+    CHECK(mask == (1u << 2));
+    CHECK(db_dismiss_key_notice(db, 0) == ERR_INVALID_ARG);
+    db_close(&db);
+}
+
 int main(void) {
+    RUN_TEST(test_dismissed_key_notice_covers_current_members);
     RUN_TEST(test_duplicate_ids_are_ignored);
     RUN_TEST(test_reminder_states_roundtrip);
     RUN_TEST(test_pages_are_ascending_and_bounded);

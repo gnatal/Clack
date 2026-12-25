@@ -266,6 +266,55 @@ static ErrCode app_group_send_key_to_self(AppState *state, AppOwnSenderKey *own)
     return err;
 }
 
+AppGroupKeyState app_group_member_key_state(const DirUser *member) {
+    if (member == NULL || !member->has_e2ee_key) {
+        return APP_GROUP_KEY_MISSING;
+    }
+    return member->e2ee_key_changed ? APP_GROUP_KEY_CHANGED : APP_GROUP_KEY_READY;
+}
+
+size_t app_group_list_members_by_key(const AppState *state, const DirChannel *channel, AppGroupKeyState wanted,
+                                     const DirUser **out, size_t cap) {
+    if (state == NULL || out == NULL || !app_group_is_group(channel)) {
+        return 0;
+    }
+    size_t total = 0;
+    size_t first = 0;
+    size_t count = dir_channel_members(&state->dir, channel->id, &first);
+    for (size_t i = first; i < first + count; i++) {
+        const DirUser *member = dir_find_user(&state->dir, state->dir.members[i].user_id);
+        if (member == NULL || member->id == state->self_user_id || member->is_bot || member->is_deactivated ||
+            app_group_member_key_state(member) != wanted) {
+            continue;
+        }
+        if (wanted == APP_GROUP_KEY_MISSING && state->dir.members[i].is_key_notice_dismissed) {
+            continue;
+        }
+        if (total < cap) {
+            out[total] = member;
+        }
+        total++;
+    }
+    return total;
+}
+
+bool app_group_has_key_notice(const AppState *state, const DirChannel *channel) {
+    const DirUser *member = NULL;
+    return app_group_list_members_by_key(state, channel, APP_GROUP_KEY_CHANGED, &member, 1u) > 0 ||
+           app_group_list_members_by_key(state, channel, APP_GROUP_KEY_MISSING, &member, 1u) > 0;
+}
+
+void app_group_dismiss_key_notice(AppState *state, uint64_t channel_id) {
+    if (channel_id == 0) {
+        return;
+    }
+    dir_dismiss_key_notice(&state->dir, channel_id);
+    if (state->store != NULL && store_dismiss_key_notice(state->store, channel_id) != ERR_OK) {
+        LOG_WARN("could not save the dismissed key notice");
+    }
+    state->needs_redraw = true;
+}
+
 static ErrCode app_group_distribute(AppState *state, AppOwnSenderKey *own) {
     ErrCode self_err = app_group_send_key_to_self(state, own);
     if (self_err != ERR_OK) {
@@ -282,7 +331,7 @@ static ErrCode app_group_distribute(AppState *state, AppOwnSenderKey *own) {
         if (member != NULL && member->is_bot) {
             continue;
         }
-        if (member == NULL || !member->has_e2ee_key || member->e2ee_key_changed) {
+        if (app_group_member_key_state(member) != APP_GROUP_KEY_READY) {
             continue;
         }
         ErrCode err = app_group_send_key_to(state, own, member->id, &member->e2ee_key);

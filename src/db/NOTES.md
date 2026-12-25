@@ -51,7 +51,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `void crypt_vfs_destroy(CryptVfs **vfs);` — Unregisters and frees. Every connection using it must be closed first.
 
 ## `db.c`
-- `#define DB_SCHEMA_VERSION 14` — Bump DB_SCHEMA_VERSION and add a migration step when the schema changes; never edit an already-shipped step.
+- `#define DB_SCHEMA_VERSION 15` — Bump DB_SCHEMA_VERSION and add a migration step when the schema changes; never edit an already-shipped step.
 - `static const char *const DB_SCHEMA_V1 =` — v1 (Part 1): one peer-to-peer history table.
 - `static const char *const DB_SCHEMA_V2 =` — v2 (Part 2): a cache of one hub account. Part 1 history is kept, renamed, rather than deleted. Ids are the hub's ids, so INSERT OR IGNORE on the primary key is what de-duplicates backfilled messages.
 - `static const char *const DB_SCHEMA_V3 =` — v3 (Part 3): messages may carry one attachment (metadata only; the bytes live in the media cache directory under their SHA-256).
@@ -172,6 +172,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `#define DB_SEARCH_MAX_QUERY    256u` — Bytes of user input.
 - `typedef struct {` — One receiver chain of a group sender: the next message key to derive. SECRET: chain_key decrypts that sender's later messages in this epoch.
 - `ErrCode db_delete_channel(DbContext *db, uint64_t channel_id);` — We were removed from (or left) a channel: drops it with its history, reactions, members and group keys.
+- `ErrCode db_dismiss_key_notice(DbContext *db, uint64_t channel_id);` — Marks every current member, with a key or not: a member never goes back to having no key, and one statement avoids a store command per member.
 - `ErrCode db_delete_member(DbContext *db, uint64_t channel_id, uint64_t user_id);` — Someone else left: drops their membership and their receiver chains there.
 - `ErrCode db_save_sender_key(DbContext *db, const DbSenderKey *key, int64_t installed_at_ms);` — Stores or advances one chain (never moves it backwards), then keeps only the DB_SENDER_KEEP_EPOCHS most recently installed epochs of that sender.
 - `ErrCode db_search_messages(DbContext *db, StrSlice query, uint32_t limit, DbMessageVisitor vi...` — Full-text search over every stored message, newest first; msg->channel_id is set, attachments are not loaded. The query is plain words (each matched as a token, the last also as a prefix): never FTS syntax, never SQL. ERR_INVALID_ARG for an empty, oversized or non-UTF-8 query.

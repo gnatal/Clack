@@ -5,6 +5,7 @@
     "direction": "rtl"
   },
   "messages": {
+    "%.*s and %u more": "%.*s و%u آخرون",
     "(optional)": "(اختياري)",
     "123456, or a recovery code": "123456 أو رمز استرداد",
     "6-digit code, or your user name to delete the account": "رمز من 6 أرقام، أو اسم المستخدم الخاص بك لحذف الحساب",
@@ -43,6 +44,8 @@
     "Calendar (.ics): %u meeting(s) loaded": "التقويم (.ics): تم تحميل %u اجتماع(ات)",
     "Camera": "الكاميرا",
     "Cancel": "إلغاء",
+    "Cannot read what you send here: %.*s. Their encryption key changed. If you expected that, choose Accept New Key at the top of your conversation with them.": "لا يمكنهم قراءة ما ترسله هنا: %.*s. لقد تغيّر مفتاح التشفير. إذا كنت تتوقع ذلك، فاختر Accept New Key في أعلى محادثتك معهم.",
+    "Cannot read what you send here: %.*s. They have no encryption key yet. Once they sign in, they can read what you send from then on.": "لا يمكنهم قراءة ما ترسله هنا: %.*s. ليس لديهم مفتاح تشفير بعد. عند تسجيل دخولهم، يمكنهم قراءة ما ترسله من ذلك الحين فصاعدًا.",
     "Card not shown: the sender is not a known app.": "لم تُعرض البطاقة: المرسل ليس تطبيقًا معروفًا.",
     "Change password (signs out other devices)": "تغيير كلمة المرور (يسجّل خروج الأجهزة الأخرى)",
     "Channels and private messages": "قنوات ورسائل خاصة",
@@ -52,6 +55,7 @@
     "Checking...": "جارٍ التحقق...",
     "Checks contact the release page (or your organization's mirror), which sees your IP address. Every update is Ed25519-signed and checked before it is saved.": "تتصل عمليات التحقق بصفحة الإصدارات (أو بمرآة مؤسستك)، والتي ترى عنوان IP الخاص بك. كل تحديث موقَّع بـ Ed25519 ويُتحقق منه قبل حفظه.",
     "Choose a photo...": "اختر صورة...",
+    "Choose this channel again to forward anyway.": "اختر هذه القناة مرة أخرى لإعادة التوجيه على أي حال.",
     "Clack is up to date.": "Clack محدَّث.",
     "Click someone in the member list, or +, to message them.": "انقر على أحد الأعضاء في القائمة، أو على +، لمراسلته.",
     "Close": "إغلاق",

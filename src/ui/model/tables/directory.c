@@ -412,8 +412,7 @@ ErrCode dir_add_member(Directory *dir, uint64_t channel_id, uint64_t user_id) {
         return err;
     }
     memmove(&dir->members[i + 1], &dir->members[i], (dir->member_count - i) * sizeof(DirMembership));
-    dir->members[i].channel_id = channel_id;
-    dir->members[i].user_id = user_id;
+    dir->members[i] = (DirMembership){.channel_id = channel_id, .user_id = user_id};
     dir->member_count++;
     return ERR_OK;
 }
@@ -434,6 +433,23 @@ bool dir_is_member(const Directory *dir, uint64_t channel_id, uint64_t user_id) 
     }
     size_t i = dir_member_lower_bound(dir, channel_id, user_id);
     return i < dir->member_count && dir->members[i].channel_id == channel_id && dir->members[i].user_id == user_id;
+}
+
+void dir_dismiss_key_notice(Directory *dir, uint64_t channel_id) {
+    if (dir == NULL) {
+        return;
+    }
+    size_t first = 0;
+    size_t count = dir_channel_members(dir, channel_id, &first);
+    for (size_t i = first; i < first + count; i++) {
+        dir->members[i].is_key_notice_dismissed = true;
+    }
+}
+
+void dir_set_key_notice_dismissed(Directory *dir, uint64_t channel_id, uint64_t user_id) {
+    if (dir_is_member(dir, channel_id, user_id)) {
+        dir->members[dir_member_lower_bound(dir, channel_id, user_id)].is_key_notice_dismissed = true;
+    }
 }
 
 void dir_remove_member(Directory *dir, uint64_t channel_id, uint64_t user_id) {

@@ -1,4 +1,5 @@
 #include "ui/app/input/app_input_internal.h"
+#include "ui/components/chat/key_change_notice.h"
 
 bool app_click_composer(AppState *state, const UiHit *hit) {
     switch (hit->kind) {
@@ -53,6 +54,10 @@ bool app_click_composer(AppState *state, const UiHit *hit) {
     case UI_HIT_SEND_LATER_MENU:   app_prod_toggle_send_later_menu(state); break;
     case UI_HIT_SEND_LATER_PRESET: app_prod_schedule_preset(state, hit->index); break;
     case UI_HIT_SNIPPET_OPEN:      app_prod_open_snippet_modal(state); break;
+    case UI_HIT_KEY_NOTICE_DISMISS:
+        app_group_dismiss_key_notice(state, (hit->index == (uint32_t)KEY_NOTICE_IN_THREAD)
+                                                ? state->thread.channel_id : state->active_channel_id);
+        break;
     default: return false;
     }
     return true;

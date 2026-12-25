@@ -153,7 +153,8 @@ typedef struct {
 
 typedef void (*DbUserVisitor)(const DbUser *user, void *userdata);
 typedef void (*DbChannelVisitor)(const DbChannel *channel, void *userdata);
-typedef void (*DbMemberVisitor)(uint64_t channel_id, uint64_t user_id, void *userdata);
+typedef void (*DbMemberVisitor)(uint64_t channel_id, uint64_t user_id, bool is_key_notice_dismissed,
+                                void *userdata);
 typedef void (*DbMessageVisitor)(const DbMessage *msg, void *userdata);
 typedef void (*DbEmoteVisitor)(const DbEmote *emote, void *userdata);
 typedef void (*DbReactionVisitor)(const DbReactionSummary *reaction, void *userdata);
@@ -211,6 +212,7 @@ typedef ErrCode (*DbDmReplayVisitor)(uint64_t replay_key, uint64_t message_id, v
 
 ErrCode db_delete_channel(DbContext *db, uint64_t channel_id);
 ErrCode db_delete_member(DbContext *db, uint64_t channel_id, uint64_t user_id);
+ErrCode db_dismiss_key_notice(DbContext *db, uint64_t channel_id);
 ErrCode db_save_sender_key(DbContext *db, const DbSenderKey *key, int64_t installed_at_ms);
 ErrCode db_load_sender_keys(DbContext *db, DbSenderKeyVisitor visit, void *userdata);
 ErrCode db_delete_sender_keys(DbContext *db, uint64_t channel_id, uint64_t sender_id);

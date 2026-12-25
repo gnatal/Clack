@@ -384,7 +384,7 @@ void ui_scheduled_view_layout(const AppState *state, Arena *frame) {
                         .textColor = THEME_TEXT,
                         .wrapMode = CLAY_TEXT_WRAP_WORDS,
                     }));
-                    key_change_notice_layout(state, ch);
+                    key_change_notice_layout(state, ch, KEY_NOTICE_IN_LIST, frame);
                     CLAY({.layout = {.childGap = 8}}) {
                         if (e->preview_len > 0) {
                             prod_pill_btn(CLAY_IDI(PROD_SCHEDULED_EDIT_ID, i), "Edit", false);

@@ -69,6 +69,7 @@ In-memory tables of users, channels, messages and media.
 - `ProtoPostingPolicy posting_policy;` — Part 21 (v19): who may post, and the channel's managers.
 - `DirUser *users;` — Sorted by id.
 - `DirChannel *channels;` — Sorted by name (sidebar order).
+- `bool is_key_notice_dismissed;` — On the membership, so it goes away with it and a member who joins later is not covered.
 - `DirMembership *members;` — Sorted by (channel_id, user_id).
 - `DirUser *dir_find_user_by_name(const Directory *dir, StrSlice name);` — Part 15: by exact @name (names are unique on a hub). Linear: for typed input and mentions, never per frame per row.
 - `ErrCode dir_set_profile(Directory *dir, const DirProfile *profile, uint32_t *out_change);` — Applies a profile only if its revision is newer than the one held, so a late bootstrap copy never undoes a live change. *out_change (may be NULL) is a DirProfileChange mask. ERR_NOT_FOUND for an unknown user.

@@ -164,7 +164,9 @@ Channels, group membership, shared docs and search.
 - `static ErrCode app_group_own_rotate(AppState *state, AppOwnSenderKey *own) {` — A new epoch, and the receiver copy that decrypts our own echoes.
 - `static ErrCode app_group_send_key_to(AppState *state, const AppOwnSenderKey *own, uint64_t re...` — Distribution
 - `static ErrCode app_group_send_key_to_self(AppState *state, AppOwnSenderKey *own) {` — Part 15: our other devices share our identity but not this device's chain, so the epoch is also sealed to ourselves; the hub hands it to every session of the account (and keeps it for a device linked later).
-- `static ErrCode app_group_distribute(AppState *state, AppOwnSenderKey *own) {` — Hands the current epoch to every member who lacks it. Members without a published key, or whose key changed, are skipped (and told about once).
+- `AppGroupKeyState app_group_member_key_state(const DirUser *member) {` — The one test for "can this member be given our chain", shared by distribution and the notice, so they cannot disagree.
+- `size_t app_group_list_members_by_key(const AppState *state, const DirChannel *channel, AppGro...` — Returns the full count and fills at most `cap` members. Leaves out bots (never given keys) and deleted accounts (nobody is there to read). Dismissal hides members without a key, never a changed key, which can mean an attack.
+- `static ErrCode app_group_distribute(AppState *state, AppOwnSenderKey *own) {` — Hands the current epoch to every member who lacks it. Members without a published key, or whose key changed, are skipped; the composer names them (`key_change_notice.c`).
 - `static ErrCode app_group_prepare_send(AppState *state, const DirChannel *channel, AppOwnSende...` — Our chain for `channel`, rotated and distributed as needed, ready to seal.
 - `app_group_own_reset(own);` — Never send under a half-distributed epoch.
 - `static ErrCode app_group_seal_payload_v2(AppState *state, const DirChannel *channel, uint64_t...` — Sending

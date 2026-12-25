@@ -9,7 +9,7 @@
 #include "core/emoji_data.h"
 #include "core/log.h"
 
-#define DB_SCHEMA_VERSION 14
+#define DB_SCHEMA_VERSION 15
 
 static const char *const DB_SCHEMA_V1 =
     "CREATE TABLE IF NOT EXISTS messages ("
@@ -246,6 +246,10 @@ static const char *const DB_SCHEMA_V14 =
     ");"
     "PRAGMA user_version = 14;";
 
+static const char *const DB_SCHEMA_V15 =
+    "ALTER TABLE channel_members ADD COLUMN is_key_notice_dismissed INTEGER NOT NULL DEFAULT 0;"
+    "PRAGMA user_version = 15;";
+
 #define DB_MESSAGE_SELECT_COLS \
     "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms, m.att_sha," \
     " m.att_size, m.att_kind, m.att_width, m.att_height, m.att_duration_ms, m.att_name," \
@@ -305,7 +309,7 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "  c.dm_peer_id,"
         "  c.kind "
         "FROM channels c ORDER BY c.name;",
-    [DB_STMT_LOAD_MEMBERS] = "SELECT channel_id, user_id FROM channel_members;",
+    [DB_STMT_LOAD_MEMBERS] = "SELECT channel_id, user_id, is_key_notice_dismissed FROM channel_members;",
     [DB_STMT_PAGE_LATEST] = "SELECT * FROM (" DB_PAGE_COLUMNS
                             "AND ?2 >= 0 ORDER BY m.id DESC LIMIT ?3) ORDER BY 1 ASC;",
     [DB_STMT_PAGE_BEFORE] = "SELECT * FROM (" DB_PAGE_COLUMNS
@@ -350,6 +354,7 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         "JOIN messages m ON m.id = hit.rid LEFT JOIN users u ON u.id = m.author_id "
         "WHERE m.is_deleted = 0 "
         "ORDER BY m.id DESC;",
+    [DB_STMT_DISMISS_KEY_NOTICE] = "UPDATE channel_members SET is_key_notice_dismissed = 1 WHERE channel_id = ?1;",
     [DB_STMT_DELETE_MEMBER] = "DELETE FROM channel_members WHERE channel_id = ?1 AND user_id = ?2;",
     [DB_STMT_DELETE_CHANNEL_REACTIONS] = "DELETE FROM reactions WHERE channel_id = ?1;",
     [DB_STMT_DELETE_CHANNEL_MESSAGES] = "DELETE FROM messages WHERE channel_id = ?1;",
@@ -566,6 +571,9 @@ ErrCode db_migrate(DbContext *db) {
     }
     if (err == ERR_OK && version < 14) {
         err = db_apply_step(db, DB_SCHEMA_V14);
+    }
+    if (err == ERR_OK && version < 15) {
+        err = db_apply_step(db, DB_SCHEMA_V15);
     }
     return err;
 }
@@ -995,7 +1003,7 @@ ErrCode db_load_members(DbContext *db, DbMemberVisitor visit, void *userdata) {
     sqlite3_stmt *stmt = db_stmt(db, DB_STMT_LOAD_MEMBERS);
     int rc = SQLITE_ROW;
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-        visit(db_column_id(stmt, 0), db_column_id(stmt, 1), userdata);
+        visit(db_column_id(stmt, 0), db_column_id(stmt, 1), sqlite3_column_int(stmt, 2) != 0, userdata);
     }
     sqlite3_reset(stmt);
     return (rc == SQLITE_DONE) ? ERR_OK : ERR_DB;

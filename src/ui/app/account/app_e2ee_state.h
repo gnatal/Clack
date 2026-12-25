@@ -49,6 +49,12 @@ typedef struct {
   uint64_t next_install_seq;
 } AppGroup;
 
+typedef enum {
+  APP_GROUP_KEY_READY,
+  APP_GROUP_KEY_MISSING,
+  APP_GROUP_KEY_CHANGED,
+} AppGroupKeyState;
+
 void app_e2ee_shutdown(AppState *state);
 void app_e2ee_publish_identity(AppState *state);
 void app_e2ee_adopt_identity(AppState *state, const E2eeIdentity *id);
@@ -96,6 +102,13 @@ ErrCode app_group_open_ex(AppState *state, const DirChannel *channel,
                           uint64_t target_message_id, ByteSlice envelope,
                           uint8_t *plain, size_t plain_cap, size_t *out_len,
                           const char **out_fallback);
+AppGroupKeyState app_group_member_key_state(const DirUser *member);
+size_t app_group_list_members_by_key(const AppState *state,
+                                     const DirChannel *channel,
+                                     AppGroupKeyState wanted,
+                                     const DirUser **out, size_t cap);
+bool app_group_has_key_notice(const AppState *state, const DirChannel *channel);
+void app_group_dismiss_key_notice(AppState *state, uint64_t channel_id);
 void app_group_leave_active(AppState *state);
 void app_group_kick(AppState *state, uint64_t user_id);
 

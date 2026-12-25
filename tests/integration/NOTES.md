@@ -17,6 +17,9 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 ## `test_key_change.c`
 - **File overview:** A DM contact's key changes, run through the client's real handlers. Send must keep the draft and show the reason, the Forward and Snippet dialogs must stay open with it, and accepting the key must release queued messages. The transport is started but never connected: its queue only has to accept the commands.
 
+- `static void check_group_names_unreachable_members(AppState *state) {` — Channel members we cannot give our key to must be named, three at most, until the key is published or accepted. Ourselves, bots and deleted accounts are never listed. The catalog is cleared first, because app_init picks the language of the machine.
+- `static void check_dismissal(AppState *state) {` — Dismissing covers the members present at that moment: a later keyless member and a changed key must still be shown.
+
 ## `test_unreads_view.c`
 - **File overview:** Clicks routed by element id through the real hit classifier and click handler: All Unreads opens a page, a row opens its conversation, a message behind the page counts as unread, and opening one centre page closes the others.
 

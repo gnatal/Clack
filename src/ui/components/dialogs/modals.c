@@ -1,3 +1,4 @@
+#include "ui/components/chat/key_change_notice.h"
 #include "ui/components/dialogs/modals.h"
 
 #include <string.h>
@@ -353,6 +354,10 @@ static void modals_forward_targets(const AppState *state, Arena *frame) {
             }) {
                 modals_list_row_text(label, FONT_ID_SMALL_BOLD,
                                      hovered ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT);
+            }
+            if (state->prod.b != NULL && state->prod.b->forward_confirm_channel_id == ch->id) {
+                key_change_notice_layout(state, ch, KEY_NOTICE_IN_LIST, frame);
+                modals_small(str_from_cstr(TR("Choose this channel again to forward anyway.")), THEME_TEXT);
             }
         }
         if (shown == 0) {

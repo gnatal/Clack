@@ -5,6 +5,7 @@
     "direction": "ltr"
   },
   "messages": {
+    "%.*s and %u more": "%.*s e mais %u",
     "(optional)": "(opcional)",
     "123456, or a recovery code": "123456 ou um código de recuperação",
     "6-digit code, or your user name to delete the account": "Código de 6 dígitos, ou seu nome de usuário para excluir a conta",
@@ -43,6 +44,8 @@
     "Calendar (.ics): %u meeting(s) loaded": "Calendário (.ics): %u reunião(ões) carregada(s)",
     "Camera": "Câmera",
     "Cancel": "Cancelar",
+    "Cannot read what you send here: %.*s. Their encryption key changed. If you expected that, choose Accept New Key at the top of your conversation with them.": "Não conseguem ler o que você envia aqui: %.*s. A chave de criptografia mudou. Se você já esperava isso, escolha Accept New Key no topo da sua conversa com cada contato.",
+    "Cannot read what you send here: %.*s. They have no encryption key yet. Once they sign in, they can read what you send from then on.": "Não conseguem ler o que você envia aqui: %.*s. Ainda não há chave de criptografia. Depois de entrarem no Clack, poderão ler o que você enviar a partir daí.",
     "Card not shown: the sender is not a known app.": "Cartão não exibido: o remetente não é um app conhecido.",
     "Change password (signs out other devices)": "Alterar senha (desconecta outros dispositivos)",
     "Channels and private messages": "Canais e mensagens privadas",
@@ -52,6 +55,7 @@
     "Checking...": "Verificando...",
     "Checks contact the release page (or your organization's mirror), which sees your IP address. Every update is Ed25519-signed and checked before it is saved.": "As verificações acessam a página de versões (ou o espelho da sua organização), que vê seu endereço IP. Toda atualização é assinada com Ed25519 e verificada antes de ser salva.",
     "Choose a photo...": "Escolha uma foto...",
+    "Choose this channel again to forward anyway.": "Escolha este canal novamente para encaminhar mesmo assim.",
     "Clack is up to date.": "O Clack está atualizado.",
     "Click someone in the member list, or +, to message them.": "Clique em alguém na lista de membros, ou em +, para enviar uma mensagem.",
     "Close": "Fechar",

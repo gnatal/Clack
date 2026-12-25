@@ -51,6 +51,7 @@ void app_prod_open_forward_modal(AppState *state, uint32_t row) {
     } else {
         memset(&b->forward_att, 0, sizeof(b->forward_att));
     }
+    b->forward_confirm_channel_id = 0;
     state->modal = MODAL_FORWARD;
     state->modal_error[0] = '\0';
     state->needs_redraw = true;
@@ -77,6 +78,23 @@ static bool app_prod_b_forward_read_attachment(AppState *state, const DirChannel
     return true;
 }
 
+static bool app_prod_b_forward_must_wait(AppState *state, const DirChannel *target) {
+    AppProdB *b = state->prod.b;
+    bool is_confirmed = b->forward_confirm_channel_id == target->id;
+    b->forward_confirm_channel_id = 0;
+    state->modal_error[0] = '\0';
+    const char *block_reason = app_e2ee_send_block_reason(state, target);
+    if (block_reason != NULL) {
+        snprintf(state->modal_error, sizeof(state->modal_error), "%s", block_reason);
+        return true;
+    }
+    if (is_confirmed || !app_group_has_key_notice(state, target)) {
+        return false;
+    }
+    b->forward_confirm_channel_id = target->id;
+    return true;
+}
+
 void app_prod_forward_to_channel(AppState *state, uint32_t channel_index) {
     if (state == NULL || state->prod.b == NULL) {
         return;
@@ -89,9 +107,7 @@ void app_prod_forward_to_channel(AppState *state, uint32_t channel_index) {
     if (state->conn_status != CONN_STATUS_ONLINE) {
         return;
     }
-    const char *block_reason = app_e2ee_send_block_reason(state, target);
-    if (block_reason != NULL) {
-        snprintf(state->modal_error, sizeof(state->modal_error), "%s", block_reason);
+    if (app_prod_b_forward_must_wait(state, target)) {
         state->needs_redraw = true;
         return;
     }

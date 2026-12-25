@@ -734,9 +734,12 @@ static void app_on_stored_channel(const DbChannel *row, void *userdata) {
     }
 }
 
-static void app_on_stored_member(uint64_t channel_id, uint64_t user_id, void *userdata) {
+static void app_on_stored_member(uint64_t channel_id, uint64_t user_id, bool is_key_notice_dismissed,
+                                 void *userdata) {
     AppState *state = userdata;
-    dir_add_member(&state->dir, channel_id, user_id);
+    if (dir_add_member(&state->dir, channel_id, user_id) == ERR_OK && is_key_notice_dismissed) {
+        dir_set_key_notice_dismissed(&state->dir, channel_id, user_id);
+    }
 }
 
 static void app_on_stored_emote(const DbEmote *row, void *userdata) {

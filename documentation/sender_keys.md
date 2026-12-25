@@ -70,6 +70,14 @@ the sender rotates long before that in practice.
 * **Distribution.** Before sending, every current member missing from the
   recipient list gets an SKDM carrying the chain *at the current iteration*, so a
   late joiner can never derive keys for messages sent before they joined.
+* **Skipped members.** A member with no published key, or whose key changed and
+  was not accepted, gets no SKDM and cannot read the message. The send still goes
+  out. The channel and thread composers and the scheduled list name these members
+  and say why. They are included in the first send after they publish a key or you
+  accept the new one; messages sent before that stay unreadable to them.
+  Forwarding into such a channel asks you to choose it twice. The "no key yet"
+  notice can be dismissed per channel; it returns when another member without a
+  key joins. The "key changed" notice cannot be dismissed, only resolved.
 * **Rotation triggers.** A new random epoch replaces the old chain when:
   * a member leaves or is kicked (`NET_EVT_MEMBER_LEFT`);
   * the recipient list holds a user who is no longer a member (stale);
