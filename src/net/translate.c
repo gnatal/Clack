@@ -824,8 +824,8 @@ static void *translate_thread_main(void *arg) {
     TranslateWorker *w = arg;
     while (!atomic_load(&w->stopping)) {
         TranslateRequest req = {0};
-        if (queue_pop_wait(w->requests, &req, 100u) != ERR_OK) {
-            continue;
+        if (queue_pop_blocking(w->requests, &req) != ERR_OK) {
+            break;
         }
         if (atomic_load(&w->stopping)) {
             free(req.text);
@@ -896,6 +896,7 @@ void translate_worker_stop(TranslateWorker **worker) {
     }
     TranslateWorker *w = *worker;
     atomic_store(&w->stopping, true);
+    queue_close(w->requests);
     if (w->started) {
         pthread_join(w->thread, NULL);
     }

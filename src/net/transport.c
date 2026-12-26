@@ -15,9 +15,8 @@
 #define EVENT_QUEUE_CAPACITY   256u
 #define RECONNECT_DELAY_MS     2000
 #define EVENT_PUSH_WAIT_MS     100u
-#define POLL_MAX_WAIT_MS       1000
-#define TX_BUFFER_BYTES        (256u * 1024u)
-#define EVENT_SLAB_BYTES       (256u * 1024u)
+#define TX_BUFFER_BYTES        (128u * 1024u)
+#define EVENT_SLAB_BYTES       (64u * 1024u)
 
 static char *net_copy_text(StrSlice text) {
     char *copy = malloc(text.len + 1);
@@ -1504,7 +1503,7 @@ static void commands_drain(Transport *t) {
 
 static int loop_poll_timeout(const Transport *t) {
     int64_t now = link_now_ms();
-    int64_t wait = POLL_MAX_WAIT_MS;
+    int64_t wait = INT64_MAX;
     if (t->link == NULL && t->connect_fd < 0 && t->should_reconnect) {
         wait = t->next_connect_ms - now;
     } else if (t->link != NULL && !link_is_secure(t->link)) {
@@ -1513,14 +1512,21 @@ static int loop_poll_timeout(const Transport *t) {
     if (link_has_buffered_rx(t->link)) {
         wait = 0;
     }
+    if (t->link != NULL && link_tx_free(t->link) >= LINK_MAX_WIRE_PACKET_BYTES &&
+        queue_count(t->commands) > 0) {
+        wait = 0;
+    }
     int64_t transfer_wait = transfer_wait_ms(t, now);
     if (transfer_wait < wait) {
         wait = transfer_wait;
     }
-    if (wait < 0) {
-        wait = 0;
+    if (wait == INT64_MAX) {
+        return -1;
     }
-    return (wait > POLL_MAX_WAIT_MS) ? POLL_MAX_WAIT_MS : (int)wait;
+    if (wait < 0) {
+        return 0;
+    }
+    return (wait > INT32_MAX) ? INT32_MAX : (int)wait;
 }
 
 static void loop_handle_link(Transport *t, short revents) {

@@ -230,6 +230,7 @@ typedef struct {
 } AppAdmin;
 
 ErrCode app_admin_init(AppState *state);
+AppAdmin *app_admin_ensure(AppState *state);
 void app_admin_shutdown(AppState *state);
 void app_admin_on_net_event(AppState *state, NetEvent *evt);
 void app_admin_on_disconnected(AppState *state);

@@ -57,8 +57,11 @@ void app_prod_save_later(AppState *state, uint32_t row) {
     app_prod_b_copy_single_line(item.preview, sizeof(item.preview),
                                 mw_msg_body(&state->window, msg));
     if (item.preview[0] == '\0' && msg->has_attachment) {
-        app_prod_b_copy_single_line(item.preview, sizeof(item.preview),
-                                    str_from_cstr(msg->attachment.name));
+        const Attachment *att = mw_msg_attachment(&state->window, msg);
+        if (att != NULL) {
+            app_prod_b_copy_single_line(item.preview, sizeof(item.preview),
+                                        str_from_cstr(att->name));
+        }
     }
     if (!bookmarks_upsert(&b->bookmarks, &item)) {
         return;

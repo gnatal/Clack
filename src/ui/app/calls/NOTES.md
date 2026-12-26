@@ -4,6 +4,7 @@ Calls and huddles.
 
 ## `app_call.c`
 - **File overview:** Voice & video call controller (Part 6). Bridges hub signaling, the real-time CallEngine, hardware hot-plug events, and UI video textures.
+- `static bool app_call_ensure(AppState *state) {` — Allocates `frame_copy_buf` (`bigbuf_alloc`) and creates `CallEngine` lazily on the first call start, accept, or device selection instead of during account open, keeping text-only sessions free of call buffers and engine allocations.
 - `return ERR_OK;` — Part 22: devices are listed when a device picker opens (every one calls app_call_refresh_devices), not here: listing initializes SDL's audio and camera subsystems, which took 100-500 ms of every cold start. Calls open the system default devices until one is picked.
 - `void app_call_start(AppState *state, bool want_video) {` — User actions
 - `c->peer_user_id = ch->dm_peer_id;` — 0 for named channel until someone accepts.

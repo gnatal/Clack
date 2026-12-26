@@ -3,8 +3,8 @@
 Window layout and drawing: Clay glue, text, glyphs and GPU output.
 
 ## `clay_impl.c`
-- `#define CLAY_MAX_CLIP_ELEMENTS 1024` — The single translation unit that compiles Clay's implementation. Built with warnings disabled (third-party code); see CMakeLists.txt.
-- `#define CLAY_MAX_CLIP_ELEMENTS 1024` — Elements with .clip allowed per frame (a patch to third_party/clay.h; upstream allows 10). Worst case today: 256 sidebar rows + 200 member rows + visible attachment titles in the feed + a few scroll areas. Clay_MinMemorySize() accounts for it, so the arena in main.c grows to match.
+- `#define CLAY_MAX_CLIP_ELEMENTS 512` — The single translation unit that compiles Clay's implementation. Built with warnings disabled (third-party code); see CMakeLists.txt.
+- `#define CLAY_MAX_CLIP_ELEMENTS 512` — Elements with .clip allowed per frame (a patch to third_party/clay.h; upstream allows 10). Covers 256 sidebar rows + 200 member rows + visible attachment titles + scroll areas with headroom while keeping Clay's persistent arena compact.
 - `size_t clay_util_list_elements(ClayElementInfo *out, size_t cap) {` — Part 22: every element with an id laid out in the current frame, in document order (the order of Clay's layout element array), for keyboard focus and the accessibility tree. Elements without an id are not listed.
 - `if (item->generation != context->generation + 1 || item->layoutElement == NULL) {` — Elements declared in this frame carry generation + 1.
 
@@ -14,9 +14,9 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 
 ## `glyph_atlas.c`
 - `#define GLYPH_PAD_PX         1` — Transparent border: no bleeding with linear filtering.
-- `#define GLYPH_TEXT_PAGE_PX   512` — ASCII text glyphs across UI fonts are shelf-packed on their own 512 x 512 (1 MiB) texture. The emoji pages (1024 x 1024 RGBA32 = 4 MiB, 256 cells each) are allocated lazily, only when a page is needed.
+- `#define GLYPH_TEXT_PAGE_PX   512` — Simple LTR text glyphs (printable ASCII plus Latin-1/Extended, Greek/Cyrillic, punctuation, currency, arrows and math) across UI fonts including mono are shelf-packed on their own 512 x 512 (1 MiB) texture, with non-ASCII slots stored in a lazy 512-entry open-addressed table. The emoji pages (1024 x 1024 RGBA32 = 4 MiB, 256 cells each) and `AtlasCache` are allocated lazily on the first emoji.
 - `#define GLYPH_RASTER_PT      64.0f` — Point size the emoji font is opened at. Apple's font has a 64 px strike; other color fonts are scaled by FreeType to about this height.
-- `#define GLYPH_BATCH_QUADS    512` — Quads queued before the batch is drawn anyway (bounds vertex scratch memory).
+- `#define GLYPH_BATCH_QUADS    256` — Quads queued before the batch is drawn anyway (bounds vertex scratch memory).
 - `SDL_FRect src;` — Tight pixel rect inside Page 0.
 - `float offset_x;` — Offset from pen x to top-left of tight glyph rect.
 - `float offset_y;` — Offset from line top y to top-left of tight glyph rect.
@@ -27,7 +27,7 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `TTF_Font *font;` — NULL until first emoji rasterization (avoids mapping 180 MB on boot).
 - `bool *is_blank;` — Per emoji cell: the font has no glyph (draw placeholder).
 - `int shelf_x;` — Shelf packer state for Page 0's top text region [0..GLYPH_TEXT_REGION_H).
-- `uint8_t *text_alpha;` — Part 22: newly baked text glyphs are written into this alpha-only copy of the text region (GLYPH_PAGE_PX x GLYPH_TEXT_REGION_H, calloc'd on first use, so only rows in use are ever dirty) and uploaded as one rectangle per flush. One SDL_UpdateTexture per glyph made the Metal renderer allocate a staging buffer per glyph once Page 0 was in use in the frame: ~20 MB of heap after the first frame.
+- `uint8_t *text_alpha;` — Part 22: newly baked text glyphs are staged into this 512 x 512 alpha-only mirror (calloc'd lazily so untouched rows stay clean) during layout measurement (`glyph_atlas_measure_text`) and drawing (`glyph_atlas_queue_text`). `glyph_atlas_upload_pending` runs before `SDL_RenderClear` (and as a fallback at the top of `glyph_atlas_flush`) to upload the entire dirty bounding box in one `SDL_UpdateTexture` call; calling `SDL_UpdateTexture` per glyph on Metal otherwise spawns dozens of `IOGPUMetalCommandBufferStorage` pools (~8+ MB heap).
 - `SDL_Rect pending;` — Bounding box of glyphs baked since the last upload.
 - `GlyphQuad *quads;` — GLYPH_BATCH_QUADS, heap.
 - `SDL_Vertex *draw_verts;` — Scratch for one texture's run of quads.
@@ -168,7 +168,7 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `float fraction;` — 0..1 across the element (UI_HIT_MEDIA_SCRUB, UI_HIT_VIEWER_SCRUB).
 
 ## `render.c`
-- `#define CORNER_SEGMENTS   10` — Emoji and emote quads are batched (glyph_atlas.h). Anything that could cover them or changes the clip flushes the batch first, so batching never changes what ends up on top.
+- `#define CORNER_SEGMENTS_MAX 6` — Emoji and emote quads are batched (glyph_atlas.h). Anything that could cover them or changes the clip flushes the batch first, so batching never changes what ends up on top. Rounded rectangles adapt corner segments to pixel radius (`2` for r<=4, `3` for r<=12, `4` for r<=24, `6` above), use a vertex-0 triangle fan, fall back to `SDL_RenderFillRect` for untextured r<=1.5 px, skip zero-alpha rects, and cull commands outside the current clip rect so SDL's renderer vertex buffer stays compact.
 - `uint64_t now_ms;` — One clock for every animated emote this frame.
 - `bool reduced_motion;` — Freeze animated emotes on frame 0 (Part 11).
 - `bool needs_frame;` — Some emoji waited for the raster budget.
@@ -305,13 +305,8 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `static const char *const FALLBACK_CANDIDATES[] = {` — Wide-coverage font used for glyphs the primary font lacks (accents, CJK...).
 - `"C:/Windows/Fonts/seguisym.ttf",` — Segoe UI Symbol: arrows, math, dingbats.
 - `static const char *const MONO_CANDIDATES[] = {` — Monospace font for inline code and fenced code blocks (Part 12).
-- `#define WIDTH_CACHE_SLOTS     2048u` — Direct-mapped cache of word widths (physical pixels). Keys are compared in full; longer strings are measured every time.
-- `uint8_t len;` — 0 = empty slot.
-- `TTF_Font *fallback;` — Opened lazily on first non-ASCII text to keep cold start < 150 ms.
-- `bool open_failed;` — Part 22: lazy open failed; FONT_ID_BODY stands in.
-- `const char *fallback_path;` — Static candidate path; may be NULL.
-- `char path[UI_FONT_PATH_BYTES];` — Part 22: only FONT_ID_BODY opens at start; every other font is a TTF_CopyFont of it (or of the mono face) made the first time it is measured or drawn. With a variable system font each face costs about 0.8 MB of shaping tables, so faces a screen never uses cost nothing.
-- `TextCache *cache;` — Shaped TTF_Text objects; must die before engine/fonts.
+- `#define WIDTH_CACHE_SLOTS     512u` — Direct-mapped cache of word widths (physical pixels). Keys are compared in full; longer strings are measured every time.
+- `TTF_Font *primary;` — One shared `TTF_Font *` serves every non-mono UI font id by switching size/style (`TTF_SetFontSize` + `TTF_SetFontStyle`) only on glyph-atlas misses, keeping HarfBuzz shaping tables to one face (~1 MB) instead of one `TTF_CopyFont` per style (~6-7 MB). `mono` and `fallback` open lazily only when needed (`fallback` only when `TTF_FontHasGlyph` returns false). Complex-script/RTL/CJK strings bypass `TTF_RendererTextEngine` (eliminating its ~4 MB atlas) and cache blended `SDL_Texture` lines in a lazily-allocated `TextCache`.
 - `WidthSlot *widths;` — WIDTH_CACHE_SLOTS (heap).
 - `float zoom;` — Logical UI text scale (Part 11: 0.75..1.50).
 - `static ErrCode ui_font_open(UiFont *font, TTF_Font *base, const char *path,` — Part 22: every size and style of one face is a TTF_CopyFont of the first one opened (`base`), so the font file is opened and read once instead of once per UI font. base == NULL opens `path` itself.

@@ -160,15 +160,15 @@ void app_prod_snippet_toggle_expand(AppState *state, uint32_t row) {
         return;
     }
     const ChatMessage *msg = &state->window.items[row];
-    if (!msg->has_attachment) {
+    const Attachment *att = mw_msg_attachment(&state->window, msg);
+    if (att == NULL) {
         return;
     }
-    AppSnippetCacheEntry *e = app_prod_b_find_snippet_slot(state->prod.b,
-                                                           msg->attachment.sha256, true);
+    AppSnippetCacheEntry *e = app_prod_b_find_snippet_slot(state->prod.b, att->sha256, true);
     if (e != NULL) {
         e->is_expanded = !e->is_expanded;
         if (!e->is_loaded && !e->is_loading) {
-            app_prod_snippet_request_load(state, msg->attachment.sha256, msg->attachment.size);
+            app_prod_snippet_request_load(state, att->sha256, att->size);
         }
         app_prod_b_invalidate_msg_height(state, msg->id);
         state->needs_redraw = true;
@@ -180,10 +180,11 @@ void app_prod_snippet_copy(AppState *state, uint32_t row) {
         return;
     }
     const ChatMessage *msg = &state->window.items[row];
-    if (!msg->has_attachment) {
+    const Attachment *att = mw_msg_attachment(&state->window, msg);
+    if (att == NULL) {
         return;
     }
-    const AppSnippetCacheEntry *e = app_prod_snippet_lookup(state, msg->attachment.sha256);
+    const AppSnippetCacheEntry *e = app_prod_snippet_lookup(state, att->sha256);
     if (e == NULL || !e->is_loaded || e->text == NULL) {
         return;
     }
@@ -223,7 +224,8 @@ bool app_prod_b_snippet_on_read(AppState *state, const MediaResult *result) {
     e->has_failed = false;
     for (size_t i = 0; i < state->window.count; i++) {
         const ChatMessage *msg = &state->window.items[i];
-        if (msg->has_attachment && attachment_sha_equal(msg->attachment.sha256, result->sha256)) {
+        const Attachment *att = mw_msg_attachment(&state->window, msg);
+        if (att != NULL && attachment_sha_equal(att->sha256, result->sha256)) {
             app_prod_b_invalidate_msg_height(state, msg->id);
         }
     }

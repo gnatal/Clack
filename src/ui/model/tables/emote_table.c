@@ -17,17 +17,24 @@ ErrCode emote_table_init(EmoteTable *table, size_t budget_bytes, EmoteTextureFre
         return ERR_INVALID_ARG;
     }
     *table = (EmoteTable){0};
-    table->items = calloc(EMOTE_MAX_COUNT, sizeof(Emote));
-    table->slots = calloc(EMOTE_TABLE_SLOTS, sizeof(uint16_t));
-    if (table->items == NULL || table->slots == NULL) {
-        emote_table_destroy(table);
-        return ERR_OUT_OF_MEMORY;
-    }
     table->budget_bytes = budget_bytes;
     table->free_fn = free_fn;
     table->free_userdata = userdata;
     table->frame = 1;
     return ERR_OK;
+}
+
+static ErrCode emote_table_ensure(EmoteTable *table) {
+    if (table->items != NULL && table->slots != NULL) {
+        return ERR_OK;
+    }
+    if (table->items == NULL) {
+        table->items = calloc(EMOTE_MAX_COUNT, sizeof(Emote));
+    }
+    if (table->slots == NULL) {
+        table->slots = calloc(EMOTE_TABLE_SLOTS, sizeof(uint16_t));
+    }
+    return (table->items != NULL && table->slots != NULL) ? ERR_OK : ERR_OUT_OF_MEMORY;
 }
 
 static void emote_release(EmoteTable *table, Emote *emote) {
@@ -99,6 +106,10 @@ ErrCode emote_table_add(EmoteTable *table, uint64_t id, StrSlice name, const uin
     }
     if (emote_id_known(table, id)) {
         return ERR_OK;
+    }
+    ErrCode err = emote_table_ensure(table);
+    if (err != ERR_OK) {
+        return err;
     }
     size_t slot = emote_slot_for(table, name);
     if (table->slots[slot] != 0) {

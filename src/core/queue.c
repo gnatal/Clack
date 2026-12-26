@@ -17,6 +17,7 @@ struct Queue {
     size_t item_size;
     size_t head;
     size_t count;
+    bool is_closed;
 };
 
 ErrCode queue_create(size_t capacity, size_t item_size, Queue **out_queue) {
@@ -131,12 +132,16 @@ ErrCode queue_push_wait(Queue *queue, const void *item, uint32_t timeout_ms) {
     struct timespec deadline = queue_deadline(timeout_ms);
     ErrCode err = ERR_OK;
     pthread_mutex_lock(&queue->mutex);
-    while (queue->count == queue->capacity) {
+    while (queue->count == queue->capacity && !queue->is_closed) {
         int rc = pthread_cond_timedwait(&queue->not_full, &queue->mutex, &deadline);
         if (rc == ETIMEDOUT) {
             err = ERR_TIMEOUT;
             goto cleanup;
         }
+    }
+    if (queue->is_closed) {
+        err = ERR_QUEUE_FULL;
+        goto cleanup;
     }
     queue_push_locked(queue, item);
 
@@ -152,18 +157,51 @@ ErrCode queue_pop_wait(Queue *queue, void *out_item, uint32_t timeout_ms) {
     struct timespec deadline = queue_deadline(timeout_ms);
     ErrCode err = ERR_OK;
     pthread_mutex_lock(&queue->mutex);
-    while (queue->count == 0) {
+    while (queue->count == 0 && !queue->is_closed) {
         int rc = pthread_cond_timedwait(&queue->not_empty, &queue->mutex, &deadline);
         if (rc == ETIMEDOUT) {
             err = ERR_TIMEOUT;
             goto cleanup;
         }
     }
+    if (queue->count == 0) {
+        err = ERR_QUEUE_EMPTY;
+        goto cleanup;
+    }
     queue_pop_locked(queue, out_item);
 
 cleanup:
     pthread_mutex_unlock(&queue->mutex);
     return err;
+}
+
+ErrCode queue_pop_blocking(Queue *queue, void *out_item) {
+    if (queue == NULL || out_item == NULL) {
+        return ERR_INVALID_ARG;
+    }
+    ErrCode err = ERR_OK;
+    pthread_mutex_lock(&queue->mutex);
+    while (queue->count == 0 && !queue->is_closed) {
+        pthread_cond_wait(&queue->not_empty, &queue->mutex);
+    }
+    if (queue->count == 0) {
+        err = ERR_QUEUE_EMPTY;
+    } else {
+        queue_pop_locked(queue, out_item);
+    }
+    pthread_mutex_unlock(&queue->mutex);
+    return err;
+}
+
+void queue_close(Queue *queue) {
+    if (queue == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&queue->mutex);
+    queue->is_closed = true;
+    pthread_cond_broadcast(&queue->not_empty);
+    pthread_cond_broadcast(&queue->not_full);
+    pthread_mutex_unlock(&queue->mutex);
 }
 
 size_t queue_count(Queue *queue) {

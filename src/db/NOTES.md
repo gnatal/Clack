@@ -74,7 +74,8 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `ErrCode db_exec(DbContext *db, const char *sql) {` — Open / migrate
 - `char *message = NULL;` — Only ever called with the compile-time constant strings above.
 - `static ErrCode db_apply_step(DbContext *db, const char *sql) {` — Runs one migration step atomically: all of it or none of it.
-- `ErrCode err = db_exec(db, "PRAGMA journal_mode = WAL;");` — WAL keeps readers and the writer from blocking each other and makes small inserts cheap; NORMAL sync is durable across app crashes.
+- `ErrCode err = db_exec(db, "PRAGMA journal_mode = WAL;");` — WAL keeps readers and the writer from blocking each other and makes small inserts cheap; NORMAL sync is durable across app crashes; `cache_size = -1024` caps SQLite's page cache at 1 MiB across all OSes.
+- `sqlite3_stmt *db_stmt(DbContext *db, DbStmt which) {` — Lazily prepares `DB_SQL[which]` on first use and caches it in `db->stmts[which]` instead of preparing all 82 statements at `db_open`, saving ~350 KiB of SQLite heap and cold-start time.
 - `if (path[0] != ':') {` — The file holds the session token: owner read/write only. SQLite gives the -wal and -shm files the same permissions as the main file.
 - `sqlite3_finalize(ctx->stmts[i]);` — NULL-safe.
 - `crypt_vfs_destroy(&ctx->vfs);` — After the last file using it is closed.
@@ -298,7 +299,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `uint64_t id;` — Also holds personal_sync version.
 - `DbActivity *activity;` — Owned (malloc).
 - `Queue *results;` — StorePage * items.
-- `SlabRing *text_slab;` — Zero-malloc ring slab for queued message bodies.
+- `SlabRing *text_slab;` — Zero-malloc ring slab (64 KiB) for queued message bodies; `StoreCommand.data.message.attachment` is heap-allocated only when `has_attachment` is set so the 4096-slot command queue stays ~448 KiB instead of ~1.55 MiB.
 - `void store_page_free(StorePage **page) {` — Pages
 - `static bool store_page_append(StorePage *page, StrSlice s, uint32_t *out_offset) {` — Appends bytes to the page's text block, doubling it as needed.
 - `static void store_load_page_reactions(Store *store, StorePage *page) {` — Reactions for the messages the page holds (or the requested range).
@@ -308,7 +309,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `static ErrCode store_apply_moderation(Store *store, uint64_t message_id) {` — Part 21: the hub removed a message (moderation). Our copy is blanked like an author's delete; the author id comes from our own row.
 - `cmd->data.page.page = NULL;` — Ownership moved to the UI.
 - `static void store_write_batch(Store *store, StoreCommand *first) {` — Runs `first` plus whatever else is already queued in one transaction.
-- `for (;;) {` — Keep going after should_stop until the queue is empty: nothing the UI accepted may be lost on a clean shutdown.
+- `for (;;) {` — `store_thread_main` blocks indefinitely in `queue_pop_blocking` (0 idle wakeups/s); `store_stop` calls `queue_close` so the loop drains every remaining queued command before exiting cleanly.
 - `ErrCode store_start(DbContext **db, StoreWakeFn wake_fn, void *wake_userdata, Store **out_sto...` — Lifecycle
 - `static ErrCode store_push(Store *store, StoreCommand *cmd) {` — Requests (UI thread)
 - `memset(&cmd, 0, sizeof(cmd));` — The queue holds its own copy.

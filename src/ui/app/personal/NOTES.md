@@ -28,8 +28,8 @@ The user's own tools: notifications, reminders, later, scheduled messages and th
 - `ProtoPresence sent;` — Last sent this connection (OFFLINE = nothing yet).
 - `int64_t last_input_ms;` — Monotonic: last key or mouse activity.
 - `bool is_idle;` — Away automatically after prefs.notify_idle_minutes.
-- `AppUserGroup *groups;` — Heap array of APP_MAX_USER_GROUPS.
-- `AppActivityItem *activity;` — Heap array of APP_ACTIVITY_MAX, newest first.
+- `AppUserGroup *groups;` — Lazy heap array of `APP_MAX_USER_GROUPS`, allocated on the first received user group (`app_account.c`).
+- `AppActivityItem *activity;` — Lazy heap array of `APP_ACTIVITY_MAX`, newest first, allocated on the first stored or live activity item (`app_notify.c`).
 - `bool is_activity_open;` — The Activity view replaces the feed.
 - `KeywordList keywords;` — Parsed from prefs.notify_keywords.
 - `OsNotify *os;` — Banners, badge, tray, sound. NULL headless.
@@ -124,7 +124,7 @@ The user's own tools: notifications, reminders, later, scheduled messages and th
 - `int64_t cursor_last_sent_ms;` — Monotonic.
 - `int64_t cursor_deadline_ms;` — Monotonic; 0 = none.
 - `int64_t connected_wall_ms;` — Wall clock at WELCOME (stale bootstrap cursors).
-- `AppProdB *b;` — Part 14B state (heap-owned; NULL after shutdown).
+- `AppProdB *b;` — Part 14B state (heap-owned; NULL after shutdown). `scheduled` grows lazily on demand via `grow_reserve` up to `APP_MAX_SCHEDULED`, and `forward_body` is lazily allocated on first forward via `app_prod_set_forward_body`.
 - `void app_prod_on_net_event(AppState *state, const NetEvent *evt);` — Part 14A (app_productivity.c): pins, unreads, typing, receipts, permalinks.
 - `void app_prod_on_message(AppState *state, uint64_t channel_id,` — A message from `author_id` arrived in a channel: they stopped typing.
 - `void app_prod_on_composer_edit(AppState *state);` — The composer changed in the active channel (throttled TYPING send).

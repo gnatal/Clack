@@ -1194,7 +1194,7 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `int connect_fd;` — >= 0 while a non-blocking connect() is in flight.
 - `int64_t idle_since_ms;` — Closed after a while with no work.
 - `Queue *commands;` — --- Shared between threads (thread-safe members only) ---
-- `SlabRing *event_slab;` — Zero-malloc arena slab for inbound MESSAGE bodies.
+- `SlabRing *event_slab;` — Zero-malloc arena slab (64 KiB) for inbound MESSAGE bodies; chat/data TX buffers are 128 KiB and `loop_poll_timeout` returns `-1` (infinite poll wait, woken by `wake_read_fd` or socket readiness) when connected and idle (0 wakeups/s).
 - `int wake_read_fd;` — Self-pipe: written by transport_send to interrupt poll().
 - `NetCredentials creds;` — --- Network thread only (after start) --- SECRET: wiped on free. Once a WELCOME carries a token the method becomes NET_AUTH_TOKEN and the password is wiped.
 - `int connect_fd;` — Chat link: >= 0 while connect() is in flight.
@@ -1215,7 +1215,7 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `void transfer_queue_upload(Transport *t, NetCommand *cmd);` — Takes ownership of the command's bytes.
 - `size_t transfer_poll_fds(const Transport *t, PlatPollFd *out);` — Adds the data link's descriptor to the poll set (0 or 1 entries).
 - `void transfer_tick(Transport *t);` — Connects / closes on demand, starts jobs, streams chunks, posts uploads.
-- `int64_t transfer_wait_ms(const Transport *t, int64_t now);` — Milliseconds until the data link has timed work to do (capped by caller).
+- `int64_t transfer_wait_ms(const Transport *t, int64_t now);` — Milliseconds until the data link has timed work to do (connect backoff, handshake deadline, idle data-link close, or `0` when queued/sending jobs can push more chunks into a drained TX buffer; `INT64_MAX` when idle).
 
 ## `transport_v14.c`
 - **File overview:** Transport plumbing for protocol v14 (Part 15): command builders, packet to event conversion and the matching release functions. Kept apart from transport.c, which only routes the new types here.
@@ -1284,7 +1284,7 @@ Extracted code comments for `src/net/`, anchored by file and nearby symbol.
 - `int status_code = 0;` — Parse HTTP status code (e.g. "HTTP/1.1 200 OK").
 - `if (written < 0 || (size_t)written >= redirect_cap) {` — Never follow a cut-short URL: it would point somewhere else.
 - `return ERR_IO;` — Too many redirects.
-- `typedef struct {` — Background worker thread
+- `typedef struct {` — Background worker thread (blocks indefinitely in `queue_pop_blocking` when idle and wakes cleanly via `queue_close` on stop; `translate.c` uses the same blocking pattern).
 
 ## `unfurl.h`
 - `#define UNFURL_MAX_URL_BYTES    1024u` — Opt-in, client-side, privacy-preserving OpenGraph link unfurler (Part 12). Never runs on the hub. When enabled by the user in Settings, a background worker fetches HTML metadata directly from the client device with: 5 second total timeout 2 MiB maximum response body size No cookies, no credentials, no Referer header Maximum 3 HTTP redirects (re-validated at every hop) Strict SSRF protection: every resolved IP (IPv4 & IPv6) is checked against loopback, RFC1918, link-local, CGNAT, ULA, multicast, reserved, and IPv4-mapped private ranges before connecting directly to the validated sockaddr (preventing DNS rebinding).

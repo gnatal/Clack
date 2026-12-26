@@ -34,9 +34,9 @@ static void chat_feed_snippet_line(SyntaxLang lang, StrSlice line, const UiTheme
     }
 }
 
-static void chat_feed_snippet_header(const ChatMessage *msg, const SnippetMeta *meta, uint32_t index,
+static void chat_feed_snippet_header(const Attachment *att, const SnippetMeta *meta, uint32_t index,
                                      bool is_expanded, Arena *frame) {
-    const char *name = (meta->title[0] != '\0') ? meta->title : msg->attachment.name;
+    const char *name = (meta->title[0] != '\0') ? meta->title : att->name;
     StrSlice title = ui_frame_format(frame, "%s", name);
     StrSlice meta_lbl = ui_frame_format(frame, "[%s]  %u lines", syntax_hl_lang_name(meta->lang),
                                         (unsigned)meta->line_count);
@@ -94,7 +94,11 @@ static void chat_feed_snippet_lines(const AppSnippetCacheEntry *entry, SyntaxLan
 void chat_feed_snippet_card(const AppState *state, const ChatMessage *msg,
                             const SnippetMeta *meta, uint32_t index, float width,
                             Arena *frame) {
-    const AppSnippetCacheEntry *entry = app_prod_snippet_lookup(state, msg->attachment.sha256);
+    const Attachment *att = mw_msg_attachment(&state->window, msg);
+    if (att == NULL) {
+        return;
+    }
+    const AppSnippetCacheEntry *entry = app_prod_snippet_lookup(state, att->sha256);
     bool is_expanded = (entry != NULL) && entry->is_expanded;
     float card_w = fminf(560.0f, fmaxf(width - 4.0f * FEED_PAD, 220.0f));
     CLAY({
@@ -106,7 +110,7 @@ void chat_feed_snippet_card(const AppState *state, const ChatMessage *msg,
         .cornerRadius = CLAY_CORNER_RADIUS(8),
         .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
     }) {
-        chat_feed_snippet_header(msg, meta, index, is_expanded, frame);
+        chat_feed_snippet_header(att, meta, index, is_expanded, frame);
         CLAY({
             .layout = {
                 .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},

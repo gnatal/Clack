@@ -1,0 +1,110 @@
+# Manual cross-platform benchmark runner (macOS, Linux x86_64/arm64, Windows x86_64).
+#
+# Runs tools/bench/workspace_50k.sh on Release builds across GitHub-hosted
+# runners and writes the results to the workflow summary. Note that GitHub
+# Linux and Windows runners are headless/virtualized VMs without desktop GPUs,
+# so numbers on physical Linux and Windows hardware should still be recorded
+# separately in documentation/benchmarks.md.
+name: Benchmarks
+
+on:
+  workflow_dispatch:
+    inputs:
+      messages:
+        description: "Number of messages to seed into the benchmark workspace"
+        required: false
+        default: "50000"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: Benchmark (macOS arm64)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus libpng openssl@3
+      - name: Build Release
+        run: |
+          cmake --preset release -G Ninja
+          cmake --build build/release --target clack clack_server clack_loadgen
+      - name: Run 50k workspace benchmark
+        run: |
+          {
+            echo "## macOS arm64 (GitHub runner)"
+            echo '```'
+            bash tools/bench/workspace_50k.sh build/release "${{ inputs.messages }}"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  linux:
+    name: Benchmark (Linux ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: |
+          sh tools/ci/install-deps-debian.sh
+          apt-get install -y -qq --no-install-recommends xvfb xauth libgl1-mesa-dri fonts-dejavu-core
+      - name: Build Release
+        run: |
+          cmake --preset linux-release
+          cmake --build build/linux-release --target clack clack_server clack_loadgen
+      - name: Run 50k workspace benchmark (Xvfb)
+        run: |
+          {
+            echo "## Linux ${{ matrix.arch }} (GitHub runner, Xvfb)"
+            echo '```'
+            bash tools/bench/workspace_50k.sh build/linux-release "${{ inputs.messages }}"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    name: Benchmark (Windows x86_64)
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-sdl3-ttf
+            mingw-w64-ucrt-x86_64-sqlite3
+            mingw-w64-ucrt-x86_64-libsodium
+            mingw-w64-ucrt-x86_64-ffmpeg
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-openssl
+      - name: Build Release
+        run: |
+          cmake --preset windows-release
+          cmake --build build/windows-release --target clack clack_server clack_loadgen
+      - name: Run 50k workspace benchmark
+        run: |
+          {
+            echo "## Windows x86_64 (GitHub runner)"
+            echo '```'
+            bash tools/bench/workspace_50k.sh build/windows-release "${{ inputs.messages }}"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

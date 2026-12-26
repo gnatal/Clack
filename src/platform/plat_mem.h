@@ -17,6 +17,8 @@ typedef struct {
 
 void plat_mem_query(PlatMemStats *out);
 
+bool plat_proc_cpu_ns(uint64_t *out_cpu_ns);
+
 bool plat_mem_parse_smaps_rollup(const char *text, uint64_t *out_private_bytes);
 
 #endif

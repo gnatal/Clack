@@ -37,10 +37,10 @@ static void app_media_free_texture(void *texture, void *userdata) {
 }
 
 static const Attachment *app_media_row_attachment(const AppState *state, uint32_t row) {
-    if (row >= state->window.count || !state->window.items[row].has_attachment) {
+    if (row >= state->window.count) {
         return NULL;
     }
-    return &state->window.items[row].attachment;
+    return mw_msg_attachment(&state->window, &state->window.items[row]);
 }
 
 static const Attachment *app_media_thread_attachment(const AppState *state, uint32_t index) {
@@ -50,10 +50,10 @@ static const Attachment *app_media_thread_attachment(const AppState *state, uint
     if (index == APP_THREAD_ROOT_MEDIA_INDEX) {
         return state->thread.root_has_attachment ? &state->thread.root_attachment : NULL;
     }
-    if (index >= state->thread.window.count || !state->thread.window.items[index].has_attachment) {
+    if (index >= state->thread.window.count) {
         return NULL;
     }
-    return &state->thread.window.items[index].attachment;
+    return mw_msg_attachment(&state->thread.window, &state->thread.window.items[index]);
 }
 
 static AppAttachmentTray *app_media_tray(AppState *state, bool in_thread) {
@@ -93,7 +93,22 @@ void app_media_clear_staged(AppState *state, bool in_thread) {
     state->needs_redraw = true;
 }
 
+static bool app_media_ensure_worker(AppState *state) {
+    if (state->media_worker != NULL) {
+        return true;
+    }
+    if (state->media_cache == NULL) {
+        return false;
+    }
+    return media_worker_start(state->media_cache, state->wake_fn, state->wake_userdata,
+                              &state->media_worker) == ERR_OK;
+}
+
 bool app_media_submit_job(AppState *state, MediaJob *job) {
+    if (!app_media_ensure_worker(state)) {
+        media_job_release(job);
+        return false;
+    }
     ErrCode err = media_worker_submit(state->media_worker, job);
     if (err != ERR_OK) {
         media_job_release(job);
@@ -982,13 +997,14 @@ void app_media_after_layout(AppState *state, const FeedLayoutInfo *info) {
     uint64_t now_ms = SDL_GetTicks();
     for (size_t i = info->first; i < info->end && i < state->window.count; i++) {
         const ChatMessage *msg = &state->window.items[i];
-        if (msg->has_attachment) {
-            app_media_touch_attachment(state, &msg->attachment, now_ms);
+        const Attachment *att = mw_msg_attachment(&state->window, msg);
+        if (att != NULL) {
+            app_media_touch_attachment(state, att, now_ms);
             SnippetMeta meta = {0};
             if (snippet_parse_caption(mw_msg_body(&state->window, msg), &meta)) {
-                const MediaEntry *me = media_table_find(&state->media, msg->attachment.sha256);
+                const MediaEntry *me = media_table_find(&state->media, att->sha256);
                 if (me != NULL && me->state == MEDIA_ENTRY_READY) {
-                    app_prod_snippet_request_load(state, msg->attachment.sha256, msg->attachment.size);
+                    app_prod_snippet_request_load(state, att->sha256, att->size);
                 }
             }
         }
@@ -998,9 +1014,9 @@ void app_media_after_layout(AppState *state, const FeedLayoutInfo *info) {
             app_media_touch_attachment(state, &state->thread.root_attachment, now_ms);
         }
         for (size_t i = 0; i < state->thread.window.count; i++) {
-            const ChatMessage *msg = &state->thread.window.items[i];
-            if (msg->has_attachment) {
-                app_media_touch_attachment(state, &msg->attachment, now_ms);
+            const Attachment *att = mw_msg_attachment(&state->thread.window, &state->thread.window.items[i]);
+            if (att != NULL) {
+                app_media_touch_attachment(state, att, now_ms);
             }
         }
     }
@@ -1043,9 +1059,8 @@ ErrCode app_media_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata) 
                                       (uint64_t)state->config.cache_max_mb * 1024ull * 1024ull);
         }
     }
-    if (err == ERR_OK) {
-        err = media_worker_start(state->media_cache, wake_fn, wake_userdata, &state->media_worker);
-    }
+    (void)wake_fn;
+    (void)wake_userdata;
     if (err == ERR_OK) {
         LOG_INFO("media cache: %s", dir);
     }

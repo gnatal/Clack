@@ -24,7 +24,7 @@ struct MediaCache {
     char dir[MEDIA_CACHE_PATH_BYTES];
     uint64_t max_bytes;
     uint64_t next_seq;
-    CacheTouchEntry touches[CACHE_LRU_TRACK_CAP];
+    CacheTouchEntry *touches;
     size_t touch_count;
 };
 
@@ -45,6 +45,12 @@ static bool cache_is_hex_digest_name(const char *name) {
 static void cache_record_touch(MediaCache *cache, const uint8_t sha256[ATTACH_SHA256_BYTES]) {
     if (cache == NULL || sha256 == NULL) {
         return;
+    }
+    if (cache->touches == NULL) {
+        cache->touches = calloc(CACHE_LRU_TRACK_CAP, sizeof(CacheTouchEntry));
+        if (cache->touches == NULL) {
+            return;
+        }
     }
     char hex[ATTACH_HEX_CHARS + 1];
     attachment_hex(sha256, hex);
@@ -72,6 +78,9 @@ static void cache_record_touch(MediaCache *cache, const uint8_t sha256[ATTACH_SH
 }
 
 static uint64_t cache_lookup_touch(const MediaCache *cache, const char *hex) {
+    if (cache->touches == NULL) {
+        return 0;
+    }
     for (size_t i = 0; i < cache->touch_count; i++) {
         if (memcmp(cache->touches[i].hex, hex, ATTACH_HEX_CHARS) == 0) {
             return cache->touches[i].seq;
@@ -302,6 +311,8 @@ void media_cache_close(MediaCache **cache) {
     if (cache == NULL || *cache == NULL) {
         return;
     }
+    free((*cache)->touches);
+    (*cache)->touches = NULL;
     free(*cache);
     *cache = NULL;
 }

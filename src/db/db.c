@@ -583,17 +583,14 @@ ErrCode db_configure(DbContext *db) {
     if (err == ERR_OK) {
         err = db_exec(db, "PRAGMA synchronous = NORMAL;");
     }
+    if (err == ERR_OK) {
+        err = db_exec(db, "PRAGMA cache_size = -1024;");
+    }
     return err;
 }
 
 ErrCode db_prepare_statements(DbContext *db) {
-    for (size_t i = 0; i < DB_STMT_COUNT; i++) {
-        if (sqlite3_prepare_v2(db->handle, DB_SQL[i], -1, &db->stmts[i], NULL) != SQLITE_OK) {
-            LOG_ERROR("sqlite prepare failed: %s", sqlite3_errmsg(db->handle));
-            return ERR_DB;
-        }
-    }
-    return ERR_OK;
+    return (db != NULL && db->handle != NULL) ? ERR_OK : ERR_INVALID_ARG;
 }
 
 ErrCode db_open(const char *path, DbContext **out_db) {
@@ -655,6 +652,13 @@ ErrCode db_commit(DbContext *db) {
 
 sqlite3_stmt *db_stmt(DbContext *db, DbStmt which) {
     sqlite3_stmt *stmt = db->stmts[which];
+    if (stmt == NULL) {
+        if (sqlite3_prepare_v2(db->handle, DB_SQL[which], -1, &stmt, NULL) != SQLITE_OK) {
+            LOG_ERROR("sqlite prepare failed: %s", sqlite3_errmsg(db->handle));
+            return NULL;
+        }
+        db->stmts[which] = stmt;
+    }
     sqlite3_reset(stmt);
     sqlite3_clear_bindings(stmt);
     return stmt;

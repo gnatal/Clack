@@ -61,7 +61,7 @@ typedef struct {
     ArenaSlice card_slice;
     int64_t sent_at_ms;
     bool has_attachment;
-    Attachment attachment;
+    uint32_t attachment_slot;
     uint64_t parent_id;
     bool broadcast_to_channel;
     uint32_t reply_count;
@@ -83,6 +83,7 @@ typedef struct {
     uint32_t active_arena;
     ChatMessage *items;
     size_t count;
+    size_t cap;
     uint64_t channel_id;
     uint64_t pending_seq;
     bool has_older;
@@ -93,6 +94,12 @@ typedef struct {
     uint32_t *reaction_free;
     size_t reaction_free_count;
     size_t reaction_free_cap;
+    Attachment *attachments;
+    size_t attachment_cap;
+    size_t attachment_used;
+    uint32_t *attachment_free;
+    size_t attachment_free_count;
+    size_t attachment_free_cap;
 } MessageWindow;
 
 typedef enum {
@@ -130,6 +137,14 @@ static inline const MsgReaction *mw_msg_reaction(const MessageWindow *window, co
         return NULL;
     }
     return &window->reaction_blocks[msg->reaction_block - 1u].items[slot];
+}
+
+static inline const Attachment *mw_msg_attachment(const MessageWindow *window, const ChatMessage *msg) {
+    if (window == NULL || msg == NULL || !msg->has_attachment || msg->attachment_slot == 0 ||
+        msg->attachment_slot > window->attachment_used) {
+        return NULL;
+    }
+    return &window->attachments[msg->attachment_slot - 1u];
 }
 
 ErrCode mw_init(MessageWindow *window);

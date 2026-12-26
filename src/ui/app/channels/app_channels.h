@@ -161,7 +161,7 @@ typedef struct AppChannels {
     ChannelView view;
     char result[160];
     bool is_result_error;
-    AppDirEntry directory[APP_DIRECTORY_MAX];
+    AppDirEntry *directory;
     uint32_t directory_count;
     bool is_directory_loading;
     BrowserSort browse_sort;

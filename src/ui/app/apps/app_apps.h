@@ -49,12 +49,14 @@ typedef struct {
 } AppEphemeral;
 
 typedef struct {
-    AppCommand commands[APP_APPS_MAX_COMMANDS];
+    AppCommand *commands;
     uint32_t command_count;
+    size_t command_cap;
     uint32_t suggestion_index;
     bool is_dismissed;
-    AppEphemeral ephemerals[APP_APPS_MAX_EPHEMERALS];
+    AppEphemeral *ephemerals;
     uint32_t ephemeral_count;
+    size_t ephemeral_cap;
     uint64_t open_select_message_id;
     uint32_t open_select_slot;
 } AppApps;

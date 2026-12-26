@@ -16,7 +16,7 @@
 
 #define WORKER_JOB_CAPACITY    256u
 #define WORKER_RESULT_CAPACITY 256u
-#define WORKER_WAIT_MS         100u
+#define WORKER_PUSH_WAIT_MS    100u
 
 struct MediaWorker {
     MediaCache *cache;
@@ -411,7 +411,7 @@ static void worker_run_job(MediaWorker *w, MediaJob *job, MediaResult *out) {
 
 static bool worker_deliver(MediaWorker *w, MediaResult *result) {
     while (!atomic_load(&w->should_stop)) {
-        if (queue_push_wait(w->results, result, WORKER_WAIT_MS) == ERR_OK) {
+        if (queue_push_wait(w->results, result, WORKER_PUSH_WAIT_MS) == ERR_OK) {
             if (w->wake_fn != NULL) {
                 w->wake_fn(w->wake_userdata);
             }
@@ -425,8 +425,8 @@ static void *worker_thread_main(void *arg) {
     MediaWorker *w = arg;
     while (!atomic_load(&w->should_stop)) {
         MediaJob job = {0};
-        if (queue_pop_wait(w->jobs, &job, WORKER_WAIT_MS) != ERR_OK) {
-            continue;
+        if (queue_pop_blocking(w->jobs, &job) != ERR_OK) {
+            break;
         }
         MediaResult result = {0};
         worker_run_job(w, &job, &result);
@@ -476,6 +476,8 @@ void media_worker_stop(MediaWorker **worker) {
     }
     MediaWorker *w = *worker;
     atomic_store(&w->should_stop, true);
+    queue_close(w->jobs);
+    queue_close(w->results);
     for (size_t i = 0; i < w->thread_count; i++) {
         pthread_join(w->threads[i], NULL);
     }

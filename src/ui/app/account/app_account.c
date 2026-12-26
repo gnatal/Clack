@@ -10,15 +10,6 @@
 ErrCode app_account_init(AppState *state) {
     memset(&state->notify, 0, sizeof(state->notify));
     memset(&state->sec, 0, sizeof(state->sec));
-    state->notify.groups = calloc(APP_MAX_USER_GROUPS, sizeof(AppUserGroup));
-    state->notify.activity = calloc(APP_ACTIVITY_MAX, sizeof(AppActivityItem));
-    if (state->notify.groups == NULL || state->notify.activity == NULL) {
-        free(state->notify.groups);
-        free(state->notify.activity);
-        state->notify.groups = NULL;
-        state->notify.activity = NULL;
-        return ERR_OUT_OF_MEMORY;
-    }
     state->notify.chosen = PROTO_PRESENCE_ONLINE;
     state->notify.last_input_ms = (int64_t)SDL_GetTicks();
     state->notify.mention_dismissed_at = SIZE_MAX;
@@ -176,6 +167,12 @@ static void app_on_user_group(AppState *state, NetEvent *evt) {
         if (state->notify.group_count >= APP_MAX_USER_GROUPS) {
             LOG_WARN("too many user groups; ignoring @%s", evt->data.user_group.name);
             return;
+        }
+        if (state->notify.groups == NULL) {
+            state->notify.groups = calloc(APP_MAX_USER_GROUPS, sizeof(AppUserGroup));
+            if (state->notify.groups == NULL) {
+                return;
+            }
         }
         group = &state->notify.groups[state->notify.group_count++];
     }

@@ -13,7 +13,7 @@ In-memory tables of users, channels, messages and media.
 - `AVATAR_STATE_FETCHING,` — Downloading from the hub.
 - `AVATAR_STATE_READY,` — Texture set.
 - `uint32_t px;` — Side to decode at (set by the app when it requests it).
-- `AvatarEntry *items;` — AVATAR_TABLE_CAPACITY slots (heap).
+- `AvatarEntry *items;` — AVATAR_TABLE_CAPACITY slots (heap), allocated lazily on the first `avatar_table_get`.
 - `AvatarEntry *avatar_table_get(AvatarTable *table, const AvatarRef *ref);` — Finds the entry for `ref`, or creates it (state NONE), recycling the least recently drawn entry when full. NULL for an invalid ref, or when every entry was drawn this frame.
 - `void avatar_table_set_texture(AvatarTable *table, AvatarEntry *entry, void *texture);` — Takes ownership of `texture` (replacing any previous one) and marks READY.
 - `void avatar_table_clear(AvatarTable *table);` — Releases every texture and forgets every entry (e.g. renderer reset).
@@ -105,7 +105,7 @@ In-memory tables of users, channels, messages and media.
 - `void *texture;` — Strip of frame_count frames.
 - `uint32_t frame_px;` — Side of one frame in the strip.
 - `uint32_t total_ms;` — Sum of delays (0 for still images).
-- `Emote *items;` — EMOTE_MAX_COUNT slots, in registration order (heap).
+- `Emote *items;` — EMOTE_MAX_COUNT slots, in registration order (heap), allocated lazily on the first `emote_table_add`.
 - `uint16_t *slots;` — Name hash -> index + 1 (0 = empty).
 - `ErrCode emote_table_add(EmoteTable *table, uint64_t id, StrSlice name, const uint8_t sha256[A...` — Registers an emote announced by the hub. A repeat of a known id is a no-op; a name already used by another id, an invalid name or a full table is refused.
 - `bool emote_table_remove(EmoteTable *table, uint64_t id);` — Part 21: an admin removed or renamed an emote (by id). Remove releases its texture; rename refuses a name another emote holds.
@@ -134,7 +134,7 @@ In-memory tables of users, channels, messages and media.
 - `void *texture;` — Owned through the table's free callback.
 - `uint64_t transfer_done;` — Download progress while FETCHING.
 - `AttachmentCrypto e2ee;` — Part 9: encrypted DM blob fetch & decryption info.
-- `MediaEntry *entries;` — MEDIA_TABLE_CAPACITY slots (heap).
+- `MediaEntry *entries;` — MEDIA_TABLE_CAPACITY slots (heap), allocated lazily on the first `media_table_get`.
 - `uint64_t frame;` — Advanced by media_table_begin_frame.
 - `void media_table_destroy(MediaTable *table);` — Releases every texture.
 - `MediaEntry *media_table_get(MediaTable *table, const Attachment *att);` — Finds or creates the entry for an attachment. When the table is full the least recently used idle entry is recycled; NULL if every entry is busy.
@@ -177,13 +177,13 @@ In-memory tables of users, channels, messages and media.
 - `uint64_t client_nonce;` — Non-zero while pending, queued, or failed; 0 once reconciled.
 - `ArenaSlice author_slice;` — (offset, len) in the active window arena.
 - `ArenaSlice body_slice;` — (offset, len) in the active window arena.
-- `Attachment attachment;` — Value type: no arena needed.
+- `uint32_t attachment_slot;` — Sparse attachment pool (mirroring `reaction_block`): 1-based index into `window->attachments` (0 = none), read via `mw_msg_attachment`, shrinking `ChatMessage` from ~416 B to ~112 B so text-only channels allocate zero attachment storage.
 - `uint32_t reaction_block;` — Part 22: reactions live in the window's sparse pool (most messages have none, and an inline array cost ~800 bytes per loaded message). 1-based index of this message's block, 0 = no reactions; read them with mw_msg_reaction.
 - `uint32_t reaction_count;` — In first-used order, at most MSG_MAX_REACTIONS.
 - `float height;` — Layout cache, filled in after the row is drawn. 0 = never measured.
 - `float height_width;` — Feed width the height was measured at.
 - `typedef struct {` — One message's reactions (Part 22 reaction pool).
-- `ChatMessage *items;` — MW_CAPACITY slots (heap).
+- `ChatMessage *items;` — Up to MW_CAPACITY slots (heap), grown lazily on demand via `grow_reserve`; `arenas[0]` is initialized lazily on first insert and `arenas[1]` only on the first `mw_trim`.
 - `uint64_t pending_seq;` — Monotonic suffix for MW_PENDING_ID_BASE ids.
 - `MsgReactionBlock *reaction_blocks;` — Part 22: reaction blocks, handed out on a message's first reaction and returned when its reactions are cleared or the message leaves the window. Grows on demand up to one block per loaded message.
 - `size_t reaction_block_used;` — Blocks ever handed out since the last reset.

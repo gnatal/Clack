@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/log.h"
@@ -27,6 +28,22 @@ void app_prod_quote_message(AppState *state, uint32_t row) {
     }
 }
 
+bool app_prod_set_forward_body(AppState *state, StrSlice body) {
+    if (state == NULL || state->prod.b == NULL) {
+        return false;
+    }
+    AppProdB *b = state->prod.b;
+    if (b->forward_body == NULL) {
+        b->forward_body = malloc(PROTO_MAX_TEXT_BYTES + 1u);
+        if (b->forward_body == NULL) {
+            return false;
+        }
+    }
+    app_prod_b_copy_cstr(b->forward_body, PROTO_MAX_TEXT_BYTES + 1u, body);
+    b->forward_body_len = strlen(b->forward_body);
+    return true;
+}
+
 void app_prod_open_forward_modal(AppState *state, uint32_t row) {
     if (state == NULL || state->prod.b == NULL) {
         return;
@@ -43,11 +60,13 @@ void app_prod_open_forward_modal(AppState *state, uint32_t row) {
     const DirChannel *src = dir_find_channel(&state->dir, state->active_channel_id);
     app_prod_b_copy_cstr(b->forward_source_chan, sizeof(b->forward_source_chan),
                          str_from_cstr((src != NULL) ? src->name : "channel"));
-    app_prod_b_copy_cstr(b->forward_body, sizeof(b->forward_body), mw_msg_body(&state->window, msg));
-    b->forward_body_len = strlen(b->forward_body);
-    b->forward_has_att = msg->has_attachment;
-    if (msg->has_attachment) {
-        b->forward_att = msg->attachment;
+    if (!app_prod_set_forward_body(state, mw_msg_body(&state->window, msg))) {
+        return;
+    }
+    const Attachment *att = mw_msg_attachment(&state->window, msg);
+    b->forward_has_att = att != NULL;
+    if (att != NULL) {
+        b->forward_att = *att;
     } else {
         memset(&b->forward_att, 0, sizeof(b->forward_att));
     }
@@ -58,8 +77,9 @@ void app_prod_open_forward_modal(AppState *state, uint32_t row) {
 }
 
 static size_t app_prod_b_forward_text(const AppProdB *b, StrSlice attachment_name, char *out, size_t cap) {
+    StrSlice body = (b->forward_body != NULL) ? str_make(b->forward_body, b->forward_body_len) : str_make("", 0);
     return prod_format_forward(str_from_cstr(b->forward_source_chan), str_from_cstr(b->forward_author),
-                               str_make(b->forward_body, b->forward_body_len), attachment_name, out, cap);
+                               body, attachment_name, out, cap);
 }
 
 static bool app_prod_b_forward_read_attachment(AppState *state, const DirChannel *target) {

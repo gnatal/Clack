@@ -147,7 +147,7 @@ ErrCode workspaces_open(Workspaces *ws, const AppConfig *config, bool is_explici
     ws->base.has_password_stdin_flag = false;
     ws_load_list(ws);
     bool is_headless_run = config->bench_frames > 0 || config->bench_startup || config->bench_memory_s > 0 ||
-                           config->screenshot_path != NULL;
+                           config->bench_idle_s > 0 || config->screenshot_path != NULL;
     bool is_single = is_explicit_account || is_headless_run;
     if (!is_headless_run && os_notify_create(window, wake_fn, wake_userdata, &ws->os) != ERR_OK) {
         ws->os = NULL;

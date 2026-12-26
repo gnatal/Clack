@@ -61,6 +61,7 @@ typedef struct {
   uint32_t cache_max_mb;
   bool bench_startup;
   uint32_t bench_memory_s;
+  uint32_t bench_idle_s;
   bool has_password_stdin_flag;
   char stdin_password[PASSWORD_MAX_BYTES + 1];
   size_t stdin_password_len;

@@ -37,7 +37,7 @@ App state, startup, per-frame tick and event dispatch, plus features that span t
 - `static char display[PROTO_MAX_TEXT_BYTES];` — UI thread only.
 - `state->should_scroll_to_bottom = true;` — A search jump: the hit is the last row.
 - `window->has_older = false;` — Allow rows below the current first id.
-- `static Arena scratch = {0};` — Anchor capture needs a little scratch memory; reuse a static arena so this never allocates per call.
+- `static Arena scratch = {0};` — Anchor capture needs a little scratch memory; initialized lazily on first page merge (`arena_init` only once `scratch.base == NULL`) so welcome-screen startups never allocate it.
 - `static bool app_store_heights(AppState *state, const FeedLayoutInfo *info) {` — Feed: measured heights and paging
 - `return;` — The welcome screen: no feed, no media, no store.
 - `state->needs_redraw = true;` — Estimates were replaced by real heights: lay out again, keeping either the bottom or the first visible message in place.
@@ -52,7 +52,7 @@ App state, startup, per-frame tick and event dispatch, plus features that span t
 - `db_close(&db);` — No-op once the store owns it.
 - `static void app_open_first_channel(AppState *state) {` — --channel if cached (else open it once the hub announces it), then #general, then whatever comes first.
 - `static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Renderer *renderer...` — Everything that does not depend on an account: the welcome screen needs only this.
-- `state->unfurl_cache = calloc(APP_UNFURL_CACHE_CAP, sizeof(AppUnfurlEntry));` — Drafts and the offline outbox grow on first use (Part 22).
+- `state->unfurl_cache` — Allocated lazily on the first link unfurl request (`app_messaging.c`), matching drafts and the offline outbox which grow on first use (Part 22).
 - `state->next_client_nonce = clack_read_u64_le(seed) & ((1ull << 48) - 1ull);` — Keep top bits clear so increments never wrap to 0 in practice.
 - `static ErrCode app_open_account(AppState *state, NetCredentials *creds) {` — The account in state->config: its history, media cache and network.
 - `app_open_first_channel(state);` — Cached history shows before the hub answers.
@@ -84,8 +84,9 @@ App state, startup, per-frame tick and event dispatch, plus features that span t
 - `const char *screenshot_path;` — Borrowed from argv; may be NULL.
 - `bench_frames;` — > 0: render this many frames back to back, report, exit.
 - `uint32_t cache_max_mb;` — Part 18: --cache-max-mb (0 = default 1024 MiB).
-- `bool bench_startup;` — Render first frame, log cold-start latency, exit (Part
-- `uint32_t bench_memory_s;` — 7). Part 22: --bench-memory <s>: log memory s seconds after start, exit.
+- `bool bench_startup;` — Render first frame, log cold-start latency, exit (Part 7).
+- `uint32_t bench_memory_s;` — Part 22: `--bench-memory <s>`: log memory s seconds after start, exit.
+- `uint32_t bench_idle_s;` — `--bench-idle <s>`: settle (using `bench_memory_s` when set, else 5 s), then wait `s` seconds and log process CPU time, percentage, and UI loop wakeups.
 - `bool has_password_stdin_flag;` — Part 22: --password-stdin (benchmarks and scripted smoke tests): the password read from standard input, used once to sign in as --name when there is no saved session, then wiped. SECRET: never logged.
 - `bool use_keychain;` — Part 5. Without the keychain, session tokens live in memory only and every start asks for the password again.
 - `should_forget_hub_key;` — --forget-hub-key: trust a new hub identity once.
@@ -171,7 +172,7 @@ App state, startup, per-frame tick and event dispatch, plus features that span t
 - `UiPrefs prefs;` — Part 11: VS Code theme engine & Preferences.
 - `bool show_format_toolbar;` — Part 12: Threads, Edit/Delete, Formatting Toolbar, Drafts, Outbox, Unfurling.
 - `AppDraft *drafts;` — Part 22: both grow on demand (core/grow.h) up to their APP_MAX_* cap; NULL until the first draft / queued message.
-- `AppUnfurlEntry *unfurl_cache;` — Heap array of APP_UNFURL_CACHE_CAP.
+- `AppUnfurlEntry *unfurl_cache;` — Lazy heap array of `APP_UNFURL_CACHE_CAP`, allocated on first unfurl request.
 - `AppWorkspaceInfo workspace;` — Part 13: multi-workspace. Each AppState is one workspace session; main.c owns the list, the rail model and switching.
 - `AppProductivity prod;` — Part 14A: pins, unreads, typing, receipts.
 - `AppNotify notify;` — Part 15: notifications, presence, groups, Activity; account security.

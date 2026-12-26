@@ -307,8 +307,9 @@ static void thread_reply_row(const AppState *state, const MessageWindow *win, si
                 rich_view_body(state, CLAY_IDI("ThreadMsgBody", (uint32_t)index), body, text_w, fg,
                                0, 0, frame);
             }
-            if (msg->has_attachment) {
-                thread_attachment_view(state, &msg->attachment, (uint32_t)index, text_w, frame);
+            const Attachment *att = mw_msg_attachment(win, msg);
+            if (att != NULL) {
+                thread_attachment_view(state, att, (uint32_t)index, text_w, frame);
             }
             thread_reply_reactions(state, msg, (uint32_t)index, frame);
         }
@@ -496,8 +497,9 @@ void thread_panel_layout(const AppState *state, Arena *frame) {
                 if (heights != NULL) {
                     for (size_t i = 0; i < win->count; i++) {
                         float est = THREAD_EST_ROW_H + (float)(win->items[i].body_slice.len / 36u) * 18.0f;
-                        if (win->items[i].has_attachment) {
-                            est += thread_att_est_height(&win->items[i].attachment, text_w);
+                        const Attachment *att = mw_msg_attachment(win, &win->items[i]);
+                        if (att != NULL) {
+                            est += thread_att_est_height(att, text_w);
                         }
                         heights[i] = (win->items[i].height > 0.0f) ? win->items[i].height : est;
                     }

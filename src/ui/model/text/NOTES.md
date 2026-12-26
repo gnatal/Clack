@@ -28,7 +28,7 @@ Text editing, parsing, selection and lookup.
 
 ## `input_edit.h`
 - `#define INPUT_EDIT_MAX_BYTES 32768u` — UTF-8 edit buffer (single-line or multi-line) with a cursor and selection. Pure logic (no SDL) so it can be unit tested. Invariants: text[0..len) is always valid UTF-8 and text[len] == '\0'. cursor and anchor are always code point boundaries in [0, len]. The selection is the text between anchor and cursor (anchor is where it started, cursor where it ends; either may come first). When they are equal nothing is selected. Typing replaces the selection; plain cursor moves collapse it.
-- `#define INPUT_EDIT_MAX_BYTES 32768u` — Part 20: lifted from 8 KiB for large Canvases.
+- `#define INPUT_EDIT_MAX_BYTES 32768u` — Part 20: lifted from 8 KiB for large Canvases. Metadata fields (`len`, `cursor`, `anchor`, `multiline`) precede `text[]` so initializing or clearing an idle `InputEdit` only touches its first page instead of faulting in the trailing 32 KiB buffer pages.
 - `bool multiline;` — When true, preserves '\n' and enables multi-line navigation.
 - `bool input_edit_insert(InputEdit *edit, StrSlice text);` — Inserts at the cursor. Invalid UTF-8 is rejected; in single-line mode newlines/tabs become spaces, while in multi-line mode '\r\n'/'\r' normalize to '\n' and '\n' is preserved. Other control characters and bidi overrides are dropped. Input that does not fit is truncated on a code point boundary. Returns true if anything changed.
 - `bool input_edit_select_left(InputEdit *edit);` — Shift+arrow / Shift+Home / Shift+End: move the cursor, keep the anchor.

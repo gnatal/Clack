@@ -24,8 +24,8 @@ Extracted code comments for `src/`, anchored by file and nearby symbol.
 
 ## `main.c`
 - **File overview:** Entry point: initialise subsystems, run the event loop, shut down.
-- `#define FRAME_ARENA_BYTES      (1u * 1024u * 1024u)` — Rich text layouts (runs for every visible message) live in the frame arena next to Clay's strings.
-- `#define CLAY_MAX_ELEMENTS      2048` — The feed is virtualized (only visible rows become elements), the member list is capped at 200 rows and the sidebar at 256 channels, so 2048 leaves ample headroom. Clay pre-allocates for these limits.
+- `#define FRAME_ARENA_BYTES      (512u * 1024u)` — Rich text layouts (runs for every visible message) live in the frame arena next to Clay's strings.
+- `#define CLAY_MAX_ELEMENTS      1536` — The feed is virtualized (only visible rows become elements), the member list is capped at 200 rows and the sidebar at 256 channels, so 1536 elements and 4096 measure words leave ample headroom while keeping Clay's persistent arena around 1.2 MiB.
 - `#define IDLE_WAIT_MS           (-1)` — True event-driven sleep: block indefinitely until SDL input or SDL_PushEvent from network/storage/media threads arrives (0.0% idle CPU, Part 7).
 - `#define PLAYBACK_WAIT_MS       5` — While a video plays: often enough for 60 fps pictures and a smooth bar.
 - `#define GLYPH_BACKLOG_WAIT_MS  1` — Emoji still waiting for the per-frame rasterization budget.
@@ -70,12 +70,14 @@ Extracted code comments for `src/`, anchored by file and nearby symbol.
 - `if (event->type == SDL_EVENT_KEY_DOWN && a11y_focus_handle_key(m->focus, m->app, &event->key)) {` — Part 22: F6 / Tab / Enter / Space / Esc for keyboard focus come first.
 - `float scale = main_ui_scale(m->window);` — PIXEL_SIZE_CHANGED also fires on every plain resize. Only a real density change needs new font sizes and fresh text measurements.
 - `static void main_log_startup(const MainCtx *m, double startup_ms, const GlyphAtlasStats *atla...` — Part 22: the cold-start report. app heap dirty malloc pages now minus right after SDL made the window: Clack's own CPU heap (the < 10 MB target), without what AppKit, Metal and the window server client keep. heap all dirty malloc pages; footprint: what the OS charges the process (GPU buffers included); RSS: shared pages included.
-- `static void main_bench_memory_tick(MainCtx *m) {` — Part 22: --bench-memory: the workspace has had bench_memory_s seconds to sign in, sync and settle; report memory like --bench-startup and quit.
+- `static void main_bench_memory_tick(MainCtx *m) {` — Part 22: --bench-memory: the workspace has had bench_memory_s seconds to sign in, sync and settle; report memory like --bench-startup and quit (unless --bench-idle is also set, in which case idle CPU measurement follows).
+- `static void main_bench_idle_tick(MainCtx *m, bool got_event) {` — Measures total process CPU time (`plat_proc_cpu_ns`) and UI loop wakeups over `bench_idle_s` seconds after a settle window (default 20 s, or `bench_memory_s` when combined), sleeping on the exact deadline so the measurement introduces zero polling wakeups.
+- `static int main_timed_wait_ms(const MainCtx *m) {` — Returns the exact remaining milliseconds until any active screenshot / `--bench-memory` / `--bench-idle` deadline (or `-1` when none), avoiding 50 ms polling during timed benchmarks.
 - `static void main_bench_tick(MainCtx *m) {` — --bench-frames / --bench-startup: report timings and exit.
 - `m->bench_start_ns = SDL_GetTicksNS();` — Skip the first (warm-up) frame.
 - `static int main_prod_wait_ms(const MainCtx *m) {` — Part 14A: milliseconds until the soonest typing expiry or read-cursor flush in any workspace; -1 (block forever) when there is none, so an idle window still costs 0% CPU.
 - `if (m->app->needs_redraw) {` — Part 22: paint the first frame before pumping any OS events. The first pump runs AppKit's window activation (~20 ms on macOS); the window is already on screen, so it can show content first.
-- `bool is_timed_bench = m->screenshot_at_ms != 0 || m->app->config.bench_memory_s > 0;` — Pure event-driven sleep (Part 7): block indefinitely (-1) when idle so the process sits at 0.0% CPU, waking immediately via SDL_PushEvent when the network/storage/media threads enqueue frames or input occurs.
+- `int wait_ms = main_min_wait_ms(IDLE_WAIT_MS, main_timed_wait_ms(m));` — Pure event-driven sleep (Part 7): block indefinitely (-1) when idle (or until the exact benchmark/timer deadline) so the process sits at 0.0% CPU, waking immediately via SDL_PushEvent when the network/storage/media threads enqueue frames or input occurs.
 - `uint32_t emote_wait = m->app->prefs.reduced_motion ? UINT32_MAX : app_emoji_next_frame_ms(m->...` — Animated emotes on screen: sleep exactly until the next frame of the soonest one changes (still emotes and reduced motion cost nothing).
 - `atomic_store(&g_wake_pending, false);` — Clear wake coalescing BEFORE draining queues (seq_cst): any frame pushed by the network thread after we inspect the queue is guaranteed to see g_wake_pending == false and push a fresh SDL_PushEvent.
 - `workspaces_update(&m->workspaces, &m->frame);` — Rail clicks, "+", new sign-ins.

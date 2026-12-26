@@ -10,12 +10,21 @@
 #define APP_REPORT_PLAIN_MAX 4096u
 
 ErrCode app_admin_init(AppState *state) {
-    state->admin = calloc(1, sizeof(AppAdmin));
-    if (state->admin == NULL) {
-        return ERR_OUT_OF_MEMORY;
-    }
-    state->admin->report_reason = PROTO_REPORT_SPAM;
+    state->admin = NULL;
     return ERR_OK;
+}
+
+AppAdmin *app_admin_ensure(AppState *state) {
+    if (state == NULL) {
+        return NULL;
+    }
+    if (state->admin == NULL) {
+        state->admin = calloc(1, sizeof(AppAdmin));
+        if (state->admin != NULL) {
+            state->admin->report_reason = PROTO_REPORT_SPAM;
+        }
+    }
+    return state->admin;
 }
 
 void app_admin_shutdown(AppState *state) {
@@ -346,7 +355,12 @@ static void app_admin_on_moderation(AppState *state, const NetEvent *evt) {
 }
 
 void app_admin_on_net_event(AppState *state, NetEvent *evt) {
-    if (state->admin == NULL) {
+    if (evt->type == NET_EVT_MODERATION) {
+        app_admin_on_moderation(state, evt);
+        state->needs_redraw = true;
+        return;
+    }
+    if (app_admin_ensure(state) == NULL) {
         return;
     }
     switch (evt->type) {
@@ -366,7 +380,7 @@ void app_admin_on_net_event(AppState *state, NetEvent *evt) {
 }
 
 void app_report_open(AppState *state, uint32_t row) {
-    if (state->admin == NULL || row >= state->window.count) {
+    if (row >= state->window.count || app_admin_ensure(state) == NULL) {
         return;
     }
     const ChatMessage *msg = &state->window.items[row];

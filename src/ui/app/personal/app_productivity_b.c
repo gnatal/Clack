@@ -83,6 +83,13 @@ void app_prod_b_shutdown(AppState *state) {
     AppProdB *b = state->prod.b;
     app_prod_b_translations_release(b);
     app_prod_b_snippets_release(b);
+    free(b->scheduled);
+    b->scheduled = NULL;
+    b->scheduled_count = 0;
+    b->scheduled_cap = 0;
+    free(b->forward_body);
+    b->forward_body = NULL;
+    b->forward_body_len = 0;
     free(b);
     state->prod.b = NULL;
 }

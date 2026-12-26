@@ -635,8 +635,8 @@ static void *unfurl_thread_main(void *arg) {
     UnfurlWorker *w = arg;
     while (!atomic_load(&w->stopping)) {
         UnfurlRequest req;
-        if (queue_pop_wait(w->requests, &req, 100u) != ERR_OK) {
-            continue;
+        if (queue_pop_blocking(w->requests, &req) != ERR_OK) {
+            break;
         }
         if (atomic_load(&w->stopping)) {
             break;
@@ -687,6 +687,7 @@ void unfurl_worker_stop(UnfurlWorker **worker) {
     }
     UnfurlWorker *w = *worker;
     atomic_store(&w->stopping, true);
+    queue_close(w->requests);
     if (w->started) {
         pthread_join(w->thread, NULL);
     }

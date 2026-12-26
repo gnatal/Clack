@@ -12,9 +12,8 @@
 #include "core/slab_ring.h"
 
 #define STORE_QUEUE_CAPACITY 4096u
-#define STORE_TEXT_SLAB_BYTES (256u * 1024u)
+#define STORE_TEXT_SLAB_BYTES (64u * 1024u)
 #define STORE_RESULT_CAPACITY 16u
-#define STORE_POP_WAIT_MS    250u
 #define STORE_PUSH_WAIT_MS   100u
 #define STORE_MAX_BATCH      256u
 #define STORE_MAX_PAGE_ROWS  1000u
@@ -85,7 +84,7 @@ typedef struct {
             SlabRing *slab;
             uint32_t slab_offset;
             bool has_attachment;
-            Attachment attachment;
+            Attachment *attachment;
             uint64_t parent_id;
             bool broadcast_to_channel;
             int64_t edited_at_ms;
@@ -447,6 +446,8 @@ static void store_command_release(StoreCommand *cmd) {
             free(cmd->data.message.body);
         }
         cmd->data.message.body = NULL;
+        free(cmd->data.message.attachment);
+        cmd->data.message.attachment = NULL;
         break;
     case STORE_CMD_SAVE_SESSION:
         if (cmd->data.session.session != NULL) {
@@ -541,8 +542,10 @@ static ErrCode store_apply_message(Store *store, const StoreCommand *cmd) {
     msg.author_id = cmd->data.message.author_id;
     msg.sent_at_ms = cmd->data.message.sent_at_ms;
     msg.body = str_make(cmd->data.message.body, cmd->data.message.body_len);
-    msg.has_attachment = cmd->data.message.has_attachment;
-    msg.attachment = cmd->data.message.attachment;
+    msg.has_attachment = cmd->data.message.has_attachment && cmd->data.message.attachment != NULL;
+    if (msg.has_attachment) {
+        msg.attachment = *cmd->data.message.attachment;
+    }
     msg.parent_id = cmd->data.message.parent_id;
     msg.broadcast_to_channel = cmd->data.message.broadcast_to_channel;
     msg.edited_at_ms = cmd->data.message.edited_at_ms;
@@ -709,10 +712,10 @@ static void *store_thread_main(void *arg) {
     Store *store = arg;
     for (;;) {
         StoreCommand cmd = {0};
-        ErrCode err = queue_pop_wait(store->commands, &cmd, STORE_POP_WAIT_MS);
+        ErrCode err = queue_pop_blocking(store->commands, &cmd);
         if (err == ERR_OK) {
             store_write_batch(store, &cmd);
-        } else if (atomic_load(&store->should_stop)) {
+        } else {
             break;
         }
     }
@@ -760,6 +763,8 @@ void store_stop(Store **store) {
     }
     Store *s = *store;
     atomic_store(&s->should_stop, true);
+    queue_close(s->commands);
+    queue_close(s->results);
     if (s->has_thread) {
         pthread_join(s->thread, NULL);
     }
@@ -863,7 +868,12 @@ ErrCode store_insert_message(Store *store, const DbMessage *msg) {
     }
     cmd.data.message.has_attachment = msg->has_attachment;
     if (msg->has_attachment) {
-        cmd.data.message.attachment = msg->attachment;
+        cmd.data.message.attachment = malloc(sizeof(Attachment));
+        if (cmd.data.message.attachment == NULL) {
+            store_command_release(&cmd);
+            return ERR_OUT_OF_MEMORY;
+        }
+        *cmd.data.message.attachment = msg->attachment;
     }
     cmd.data.message.body_len = msg->body.len;
     cmd.data.message.id = msg->id;

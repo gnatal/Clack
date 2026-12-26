@@ -3,14 +3,15 @@
 #include "ui/model/text/syntax_hl.h"
 #include "ui/theme/theme.h"
 
-#define CORNER_SEGMENTS   10
-#define ROUNDED_PERIMETER (4 * (CORNER_SEGMENTS + 1))
-#define ROUNDED_VERTS     (1 + ROUNDED_PERIMETER)
-#define ROUNDED_INDICES   (3 * ROUNDED_PERIMETER)
-#define BORDER_VERTS      (2 * ROUNDED_PERIMETER)
-#define BORDER_INDICES    (6 * ROUNDED_PERIMETER)
+#define CORNER_SEGMENTS_MAX 6
+#define ROUNDED_PERIMETER   (4 * (CORNER_SEGMENTS_MAX + 1))
+#define ROUNDED_VERTS       ROUNDED_PERIMETER
+#define ROUNDED_INDICES     (3 * (ROUNDED_PERIMETER - 2))
+#define BORDER_VERTS        (2 * ROUNDED_PERIMETER)
+#define BORDER_INDICES      (6 * ROUNDED_PERIMETER)
 
 #define RENDER_CLIP_STACK_MAX 16
+#define RENDER_CLIP_MARGIN_PX 4.0f
 
 typedef struct {
     SDL_Renderer *renderer;
@@ -39,22 +40,44 @@ static void render_set_color(SDL_Renderer *renderer, Clay_Color c) {
     SDL_SetRenderDrawColorFloat(renderer, c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f);
 }
 
+static int render_corner_segments(float radius) {
+    if (radius <= 4.0f) {
+        return 2;
+    }
+    if (radius <= 12.0f) {
+        return 3;
+    }
+    if (radius <= 24.0f) {
+        return 4;
+    }
+    return CORNER_SEGMENTS_MAX;
+}
+
 static void render_rounded_geometry(SDL_Renderer *renderer, SDL_Texture *texture, SDL_FRect r, float radius,
                                     Clay_Color color) {
+    if (r.w <= 0.0f || r.h <= 0.0f) {
+        return;
+    }
     float max_radius = SDL_min(r.w, r.h) / 2.0f;
     radius = SDL_min(radius, max_radius);
+    if (texture == NULL && radius <= 1.5f) {
+        render_set_color(renderer, color);
+        SDL_RenderFillRect(renderer, &r);
+        return;
+    }
+    int segs = render_corner_segments(radius);
+    int perimeter = 4 * (segs + 1);
     SDL_Vertex verts[ROUNDED_VERTS];
     int indices[ROUNDED_INDICES];
     SDL_FColor fc = render_fcolor(color);
-    verts[0] = (SDL_Vertex){.position = {r.x + r.w / 2.0f, r.y + r.h / 2.0f}, .color = fc, .tex_coord = {0.5f, 0.5f}};
 
     const float cx[4] = {r.x + r.w - radius, r.x + r.w - radius, r.x + radius, r.x + radius};
     const float cy[4] = {r.y + radius, r.y + r.h - radius, r.y + r.h - radius, r.y + radius};
     const float start_angle[4] = {-SDL_PI_F / 2.0f, 0.0f, SDL_PI_F / 2.0f, SDL_PI_F};
-    int v = 1;
+    int v = 0;
     for (int corner = 0; corner < 4; corner++) {
-        for (int s = 0; s <= CORNER_SEGMENTS; s++) {
-            float a = start_angle[corner] + (SDL_PI_F / 2.0f) * ((float)s / (float)CORNER_SEGMENTS);
+        for (int s = 0; s <= segs; s++) {
+            float a = start_angle[corner] + (SDL_PI_F / 2.0f) * ((float)s / (float)segs);
             verts[v].position = (SDL_FPoint){cx[corner] + SDL_cosf(a) * radius,
                                              cy[corner] + SDL_sinf(a) * radius};
             verts[v].color = fc;
@@ -62,13 +85,13 @@ static void render_rounded_geometry(SDL_Renderer *renderer, SDL_Texture *texture
             v++;
         }
     }
-    int perimeter = ROUNDED_VERTS - 1;
-    for (int i = 0; i < perimeter; i++) {
+    int tris = perimeter - 2;
+    for (int i = 0; i < tris; i++) {
         indices[i * 3 + 0] = 0;
-        indices[i * 3 + 1] = 1 + i;
-        indices[i * 3 + 2] = 1 + ((i + 1) % perimeter);
+        indices[i * 3 + 1] = i + 1;
+        indices[i * 3 + 2] = i + 2;
     }
-    SDL_RenderGeometry(renderer, texture, verts, ROUNDED_VERTS, indices, ROUNDED_INDICES);
+    SDL_RenderGeometry(renderer, texture, verts, perimeter, indices, tris * 3);
 }
 
 static void render_rounded_rect(SDL_Renderer *renderer, SDL_FRect r, float radius, Clay_Color color) {
@@ -77,6 +100,9 @@ static void render_rounded_rect(SDL_Renderer *renderer, SDL_FRect r, float radiu
 
 static void render_rectangle(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     const Clay_RectangleRenderData *data = &cmd->renderData.rectangle;
+    if (data->backgroundColor.a <= 0.0f) {
+        return;
+    }
     glyph_atlas_flush(ctx->atlas);
     SDL_FRect r = render_to_px(ctx, cmd->boundingBox);
     float radius = data->cornerRadius.topLeft * ctx->density;
@@ -99,6 +125,8 @@ static void render_rounded_border(SDL_Renderer *renderer, SDL_FRect r, float rad
         render_rounded_rect(renderer, r, outer_r, color);
         return;
     }
+    int segs = render_corner_segments(outer_r);
+    int perimeter = 4 * (segs + 1);
     float inner_r = SDL_max(0.0f, outer_r - thickness);
     SDL_FRect ir = {r.x + thickness, r.y + thickness, r.w - 2.0f * thickness, r.h - 2.0f * thickness};
     SDL_Vertex verts[BORDER_VERTS];
@@ -113,8 +141,8 @@ static void render_rounded_border(SDL_Renderer *renderer, SDL_FRect r, float rad
 
     int v = 0;
     for (int corner = 0; corner < 4; corner++) {
-        for (int s = 0; s <= CORNER_SEGMENTS; s++) {
-            float a = start_angle[corner] + (SDL_PI_F / 2.0f) * ((float)s / (float)CORNER_SEGMENTS);
+        for (int s = 0; s <= segs; s++) {
+            float a = start_angle[corner] + (SDL_PI_F / 2.0f) * ((float)s / (float)segs);
             float ca = SDL_cosf(a);
             float sa = SDL_sinf(a);
             verts[v++] = (SDL_Vertex){.position = {ocx[corner] + ca * outer_r, ocy[corner] + sa * outer_r},
@@ -123,8 +151,8 @@ static void render_rounded_border(SDL_Renderer *renderer, SDL_FRect r, float rad
                                       .color = fc};
         }
     }
-    for (int i = 0; i < ROUNDED_PERIMETER; i++) {
-        int next = (i + 1) % ROUNDED_PERIMETER;
+    for (int i = 0; i < perimeter; i++) {
+        int next = (i + 1) % perimeter;
         int o0 = i * 2;
         int i0 = i * 2 + 1;
         int o1 = next * 2;
@@ -137,7 +165,7 @@ static void render_rounded_border(SDL_Renderer *renderer, SDL_FRect r, float rad
         indices[k + 4] = o1;
         indices[k + 5] = i1;
     }
-    SDL_RenderGeometry(renderer, NULL, verts, BORDER_VERTS, indices, BORDER_INDICES);
+    SDL_RenderGeometry(renderer, NULL, verts, perimeter * 2, indices, perimeter * 6);
 }
 
 static void render_border(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
@@ -214,17 +242,23 @@ static void render_scissor_start(RenderCtx *ctx, const Clay_RenderCommand *cmd) 
     }
 }
 
-static bool render_is_clipped_out(const RenderCtx *ctx) {
+static bool render_should_skip(const RenderCtx *ctx, const Clay_RenderCommand *cmd) {
+    Clay_RenderCommandType type = cmd->commandType;
+    if (type == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START || type == CLAY_RENDER_COMMAND_TYPE_SCISSOR_END) {
+        return false;
+    }
     if (ctx->clip_depth <= 0) {
         return false;
     }
     int top = (ctx->clip_depth <= RENDER_CLIP_STACK_MAX) ? (ctx->clip_depth - 1) : (RENDER_CLIP_STACK_MAX - 1);
-    return SDL_RectEmpty(&ctx->clip_stack[top]);
-}
-
-static bool render_should_skip(const RenderCtx *ctx, Clay_RenderCommandType type) {
-    bool is_scissor = type == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START || type == CLAY_RENDER_COMMAND_TYPE_SCISSOR_END;
-    return !is_scissor && render_is_clipped_out(ctx);
+    const SDL_Rect *clip = &ctx->clip_stack[top];
+    if (SDL_RectEmpty(clip)) {
+        return true;
+    }
+    SDL_FRect r = render_to_px(ctx, cmd->boundingBox);
+    float m = RENDER_CLIP_MARGIN_PX * ctx->density;
+    return r.x + r.w + m < (float)clip->x || r.x - m > (float)(clip->x + clip->w) ||
+           r.y + r.h + m < (float)clip->y || r.y - m > (float)(clip->y + clip->h);
 }
 
 static void render_scissor_end(RenderCtx *ctx) {
@@ -1157,7 +1191,7 @@ bool ui_render(SDL_Renderer *renderer, UiText *text, Clay_RenderCommandArray com
     g_measure_text = text;
     for (int32_t i = 0; i < commands.length; i++) {
         const Clay_RenderCommand *cmd = Clay_RenderCommandArray_Get(&commands, i);
-        if (render_should_skip(&ctx, cmd->commandType)) {
+        if (render_should_skip(&ctx, cmd)) {
             continue;
         }
         switch (cmd->commandType) {

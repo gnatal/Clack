@@ -53,8 +53,9 @@ static const char *const MONO_CANDIDATES[] = {
     "C:/Windows/Fonts/consola.ttf",
 };
 
-#define WIDTH_CACHE_SLOTS     2048u
+#define WIDTH_CACHE_SLOTS     512u
 #define WIDTH_CACHE_KEY_BYTES 40u
+#define UI_FONT_PATH_BYTES    1024u
 
 typedef struct {
     uint32_t hash;
@@ -65,21 +66,25 @@ typedef struct {
 } WidthSlot;
 
 typedef struct {
-    TTF_Font *primary;
-    TTF_Font *fallback;
-    float point_size;
-    bool fallback_tried;
-    bool open_failed;
-} UiFont;
-
-#define UI_FONT_PATH_BYTES 1024u
+    SDL_Texture *texture;
+    float width;
+    float height;
+} UiCachedLine;
 
 struct UiText {
-    TTF_TextEngine *engine;
+    SDL_Renderer *renderer;
     const char *fallback_path;
     char path[UI_FONT_PATH_BYTES];
     char mono_path[UI_FONT_PATH_BYTES];
-    UiFont fonts[FONT_ID_COUNT];
+    TTF_Font *primary;
+    TTF_Font *mono;
+    TTF_Font *fallback;
+    bool mono_tried;
+    bool fallback_tried;
+    bool fallback_attached_primary;
+    bool fallback_attached_mono;
+    uint16_t active_primary_id;
+    float line_heights[FONT_ID_COUNT];
     TextCache *cache;
     WidthSlot *widths;
     GlyphAtlas *atlas;
@@ -89,7 +94,11 @@ struct UiText {
 
 static void ui_text_destroy_cached(void *value, void *userdata) {
     (void)userdata;
-    TTF_DestroyText(value);
+    UiCachedLine *line = value;
+    if (line != NULL) {
+        SDL_DestroyTexture(line->texture);
+        free(line);
+    }
 }
 
 static const char *ui_text_pick_existing(const char *const *candidates, size_t count) {
@@ -100,74 +109,6 @@ static const char *ui_text_pick_existing(const char *const *candidates, size_t c
         }
     }
     return NULL;
-}
-
-static ErrCode ui_font_open(UiFont *font, TTF_Font *base, const char *path,
-                            float point_size, float density, TTF_FontStyleFlags style) {
-    font->point_size = point_size;
-    if (base != NULL) {
-        font->primary = TTF_CopyFont(base);
-        if (font->primary != NULL && !TTF_SetFontSize(font->primary, point_size * density)) {
-            TTF_CloseFont(font->primary);
-            font->primary = NULL;
-        }
-    } else {
-        font->primary = TTF_OpenFont(path, point_size * density);
-    }
-    if (font->primary == NULL) {
-        LOG_ERROR("could not open font '%s': %s", path, SDL_GetError());
-        return ERR_IO;
-    }
-    TTF_SetFontStyle(font->primary, style);
-    return ERR_OK;
-}
-
-static bool ui_str_has_non_ascii(StrSlice s) {
-    for (size_t i = 0; i < s.len; i++) {
-        if ((uint8_t)s.ptr[i] >= 0x80u) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static void ui_font_ensure_fallback(UiText *text, uint16_t font_id) {
-    if (font_id >= FONT_ID_COUNT || text->fallback_path == NULL) {
-        return;
-    }
-    UiFont *font = &text->fonts[font_id];
-    if (font->fallback_tried || font->primary == NULL) {
-        return;
-    }
-    font->fallback_tried = true;
-    float size = font->point_size * text->zoom * text->density;
-    TTF_Font *shared = NULL;
-    for (size_t i = 0; i < FONT_ID_COUNT && shared == NULL; i++) {
-        shared = text->fonts[i].fallback;
-    }
-    if (shared != NULL) {
-        font->fallback = TTF_CopyFont(shared);
-        if (font->fallback != NULL && !TTF_SetFontSize(font->fallback, size)) {
-            TTF_CloseFont(font->fallback);
-            font->fallback = NULL;
-        }
-    } else {
-        font->fallback = TTF_OpenFont(text->fallback_path, size);
-    }
-    if (font->fallback != NULL) {
-        TTF_AddFallbackFont(font->primary, font->fallback);
-    }
-}
-
-static void ui_font_close(UiFont *font) {
-    if (font->primary != NULL) {
-        TTF_CloseFont(font->primary);
-        font->primary = NULL;
-    }
-    if (font->fallback != NULL) {
-        TTF_CloseFont(font->fallback);
-        font->fallback = NULL;
-    }
 }
 
 typedef struct {
@@ -185,6 +126,7 @@ static const UiFontSpec UI_FONT_SPECS[] = {
     {FONT_ID_SMALL_BOLD, FONT_SIZE_SMALL, TTF_STYLE_BOLD},
     {FONT_ID_ITALIC, FONT_SIZE_BODY, TTF_STYLE_ITALIC},
     {FONT_ID_BOLD_ITALIC, FONT_SIZE_BODY, TTF_STYLE_BOLD | TTF_STYLE_ITALIC},
+    {FONT_ID_MONO, FONT_SIZE_BODY - 1.0f, TTF_STYLE_NORMAL},
 };
 
 static const UiFontSpec *ui_font_spec(uint16_t font_id) {
@@ -193,22 +135,107 @@ static const UiFontSpec *ui_font_spec(uint16_t font_id) {
             return &UI_FONT_SPECS[i];
         }
     }
-    return NULL;
+    return &UI_FONT_SPECS[0];
 }
 
-static ErrCode ui_text_open_font(UiText *text, uint16_t font_id) {
-    float scale = text->zoom * text->density;
-    TTF_Font *body = text->fonts[FONT_ID_BODY].primary;
-    if (font_id == FONT_ID_MONO) {
-        TTF_Font *base = (strcmp(text->mono_path, text->path) == 0) ? body : NULL;
-        return ui_font_open(&text->fonts[FONT_ID_MONO], base, text->mono_path, FONT_SIZE_BODY - 1.0f, scale,
-                            TTF_STYLE_NORMAL);
+static TTF_Font *ui_text_prepare_font(void *userdata, uint16_t font_id) {
+    UiText *text = userdata;
+    if (font_id >= FONT_ID_COUNT) {
+        font_id = FONT_ID_BODY;
     }
     const UiFontSpec *spec = ui_font_spec(font_id);
-    if (spec == NULL) {
-        return ERR_INVALID_ARG;
+    float px_size = spec->point_size * text->zoom * text->density;
+    if (font_id == FONT_ID_MONO && strcmp(text->mono_path, text->path) != 0) {
+        if (text->mono == NULL && !text->mono_tried) {
+            text->mono_tried = true;
+            text->mono = TTF_OpenFont(text->mono_path, px_size);
+        }
+        if (text->mono != NULL) {
+            if (text->line_heights[FONT_ID_MONO] <= 0.0f) {
+                text->line_heights[FONT_ID_MONO] = (float)TTF_GetFontHeight(text->mono);
+            }
+            if (text->fallback != NULL && text->fallback_attached_mono) {
+                TTF_SetFontSize(text->fallback, px_size);
+            }
+            return text->mono;
+        }
     }
-    return ui_font_open(&text->fonts[font_id], body, text->path, spec->point_size, scale, spec->style);
+    if (text->active_primary_id != font_id) {
+        TTF_SetFontSize(text->primary, px_size);
+        TTF_SetFontStyle(text->primary, spec->style);
+        text->active_primary_id = font_id;
+    }
+    if (text->fallback != NULL && text->fallback_attached_primary) {
+        TTF_SetFontSize(text->fallback, px_size);
+    }
+    if (text->line_heights[font_id] <= 0.0f) {
+        text->line_heights[font_id] = (float)TTF_GetFontHeight(text->primary);
+    }
+    return text->primary;
+}
+
+static bool ui_str_has_non_ascii(StrSlice s) {
+    for (size_t i = 0; i < s.len; i++) {
+        if ((uint8_t)s.ptr[i] >= 0x80u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool ui_font_needs_fallback(TTF_Font *font, StrSlice str) {
+    size_t pos = 0;
+    while (pos < str.len) {
+        uint8_t b = (uint8_t)str.ptr[pos];
+        if (b < 0x80u) {
+            pos++;
+            continue;
+        }
+        uint32_t cp = 0;
+        size_t n = utf8_decode(str.ptr, str.len, pos, &cp);
+        if (n == 0) {
+            break;
+        }
+        if (!TTF_FontHasGlyph(font, cp)) {
+            return true;
+        }
+        pos += n;
+    }
+    return false;
+}
+
+static void ui_text_ensure_fallback(UiText *text, uint16_t font_id, TTF_Font *font, StrSlice str) {
+    if (text->fallback_path == NULL || !ui_str_has_non_ascii(str) || !ui_font_needs_fallback(font, str)) {
+        return;
+    }
+    const UiFontSpec *spec = ui_font_spec(font_id);
+    float px_size = spec->point_size * text->zoom * text->density;
+    if (text->fallback == NULL && !text->fallback_tried) {
+        text->fallback_tried = true;
+        text->fallback = TTF_OpenFont(text->fallback_path, px_size);
+    }
+    if (text->fallback == NULL) {
+        return;
+    }
+    TTF_SetFontSize(text->fallback, px_size);
+    if (font == text->mono && !text->fallback_attached_mono) {
+        TTF_AddFallbackFont(text->mono, text->fallback);
+        text->fallback_attached_mono = true;
+    } else if (font == text->primary && !text->fallback_attached_primary) {
+        TTF_AddFallbackFont(text->primary, text->fallback);
+        text->fallback_attached_primary = true;
+    }
+}
+
+static float ui_text_line_height_px(UiText *text, uint16_t font_id) {
+    if (font_id >= FONT_ID_COUNT) {
+        font_id = FONT_ID_BODY;
+    }
+    if (text->line_heights[font_id] <= 0.0f) {
+        TTF_Font *font = ui_text_prepare_font(text, font_id);
+        text->line_heights[font_id] = (float)TTF_GetFontHeight(font);
+    }
+    return text->line_heights[font_id];
 }
 
 ErrCode ui_text_create(SDL_Renderer *renderer, const char *font_path, float density,
@@ -230,19 +257,12 @@ ErrCode ui_text_create(SDL_Renderer *renderer, const char *font_path, float dens
     if (text == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
+    text->renderer = renderer;
     text->density = density;
     text->zoom = 1.0f;
     text->fallback_path = fallback;
+    text->active_primary_id = FONT_ID_BODY;
     ErrCode err = ERR_OK;
-    text->engine = TTF_CreateRendererTextEngine(renderer);
-    if (text->engine == NULL) {
-        err = ERR_IO;
-        goto cleanup;
-    }
-    err = text_cache_create(ui_text_destroy_cached, NULL, &text->cache);
-    if (err != ERR_OK) {
-        goto cleanup;
-    }
     text->widths = calloc(WIDTH_CACHE_SLOTS, sizeof(WidthSlot));
     if (text->widths == NULL) {
         err = ERR_OUT_OF_MEMORY;
@@ -261,7 +281,13 @@ ErrCode ui_text_create(SDL_Renderer *renderer, const char *font_path, float dens
         err = ERR_INVALID_ARG;
         goto cleanup;
     }
-    err = ui_font_open(&text->fonts[FONT_ID_BODY], NULL, path, FONT_SIZE_BODY, density, TTF_STYLE_NORMAL);
+    text->primary = TTF_OpenFont(path, FONT_SIZE_BODY * density);
+    if (text->primary == NULL) {
+        LOG_ERROR("could not open font '%s': %s", path, SDL_GetError());
+        err = ERR_IO;
+        goto cleanup;
+    }
+    text->line_heights[FONT_ID_BODY] = (float)TTF_GetFontHeight(text->primary);
     LOG_INFO("using font %s", path);
 
 cleanup:
@@ -282,31 +308,32 @@ void ui_text_destroy(UiText **text) {
     glyph_atlas_destroy(&t->atlas);
     free(t->widths);
     t->widths = NULL;
-    for (size_t i = 0; i < FONT_ID_COUNT; i++) {
-        ui_font_close(&t->fonts[i]);
+    if (t->primary != NULL) {
+        TTF_CloseFont(t->primary);
+        t->primary = NULL;
     }
-    if (t->engine != NULL) {
-        TTF_DestroyRendererTextEngine(t->engine);
-        t->engine = NULL;
+    if (t->mono != NULL) {
+        TTF_CloseFont(t->mono);
+        t->mono = NULL;
+    }
+    if (t->fallback != NULL) {
+        TTF_CloseFont(t->fallback);
+        t->fallback = NULL;
     }
     free(t);
     *text = NULL;
 }
 
 static void ui_text_resize_fonts(UiText *text) {
-    text_cache_clear(text->cache);
+    if (text->cache != NULL) {
+        text_cache_clear(text->cache);
+    }
     glyph_atlas_clear_fonts(text->atlas);
     memset(text->widths, 0, WIDTH_CACHE_SLOTS * sizeof(WidthSlot));
-    float scale = text->zoom * text->density;
-    for (size_t i = 0; i < FONT_ID_COUNT; i++) {
-        UiFont *font = &text->fonts[i];
-        if (font->primary == NULL) {
-            continue;
-        }
-        TTF_SetFontSize(font->primary, font->point_size * scale);
-        if (font->fallback != NULL) {
-            TTF_SetFontSize(font->fallback, font->point_size * scale);
-        }
+    memset(text->line_heights, 0, sizeof(text->line_heights));
+    text->active_primary_id = FONT_ID_COUNT;
+    if (text->mono != NULL) {
+        TTF_SetFontSize(text->mono, (FONT_SIZE_BODY - 1.0f) * text->zoom * text->density);
     }
 }
 
@@ -338,34 +365,22 @@ ErrCode ui_text_set_zoom(UiText *text, float zoom) {
     return ERR_OK;
 }
 
-static TTF_Font *ui_text_font(UiText *text, uint16_t font_id) {
-    if (font_id >= FONT_ID_COUNT) {
-        font_id = FONT_ID_BODY;
-    }
-    UiFont *font = &text->fonts[font_id];
-    if (font->primary == NULL && !font->open_failed) {
-        if (ui_text_open_font(text, font_id) != ERR_OK) {
-            font->open_failed = true;
-        }
-    }
-    if (font->primary == NULL) {
-        return text->fonts[FONT_ID_BODY].primary;
-    }
-    return font->primary;
-}
-
 void ui_text_measure_px(UiText *text, uint16_t font_id, StrSlice str, float *out_w, float *out_h) {
     uint16_t font_key = (font_id < FONT_ID_COUNT) ? font_id : FONT_ID_BODY;
-    TTF_Font *font = ui_text_font(text, font_key);
-    if (ui_str_has_non_ascii(str)) {
-        ui_font_ensure_fallback(text, font_key);
+    float w = 0.0f;
+    if (glyph_atlas_measure_text(text->atlas, font_key, ui_text_prepare_font, text, str, &w)) {
+        *out_w = w;
+        *out_h = ui_text_line_height_px(text, font_key);
+        return;
     }
-    int w = 0;
+    TTF_Font *font = ui_text_prepare_font(text, font_key);
+    ui_text_ensure_fallback(text, font_key, font, str);
+    int iw = 0;
     if (str.len > 0) {
-        TTF_GetStringSize(font, str.ptr, str.len, &w, NULL);
+        TTF_GetStringSize(font, str.ptr, str.len, &iw, NULL);
     }
-    *out_w = (float)w;
-    *out_h = (float)TTF_GetFontHeight(font);
+    *out_w = (float)iw;
+    *out_h = ui_text_line_height_px(text, font_key);
 }
 
 Clay_Dimensions ui_text_measure(Clay_StringSlice text, Clay_TextElementConfig *config, void *userdata) {
@@ -389,28 +404,58 @@ static Uint8 ui_color_channel(float value) {
     return (value >= 255.0f) ? 255 : (Uint8)value;
 }
 
-static void ui_text_draw_run(UiText *text, uint16_t font_key, TTF_Font *font, StrSlice str, Clay_Color color,
-                             float x, float y) {
+static UiCachedLine *ui_text_render_line(UiText *text, uint16_t font_key, StrSlice str) {
+    TTF_Font *font = ui_text_prepare_font(text, font_key);
+    ui_text_ensure_fallback(text, font_key, font, str);
+    SDL_Color white = {255, 255, 255, 255};
+    SDL_Surface *surf = TTF_RenderText_Blended(font, str.ptr, str.len, white);
+    if (surf == NULL) {
+        return NULL;
+    }
+    SDL_Texture *tex = SDL_CreateTextureFromSurface(text->renderer, surf);
+    float w = (float)surf->w;
+    float h = (float)surf->h;
+    SDL_DestroySurface(surf);
+    if (tex == NULL) {
+        return NULL;
+    }
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    UiCachedLine *line = calloc(1, sizeof(*line));
+    if (line == NULL) {
+        SDL_DestroyTexture(tex);
+        return NULL;
+    }
+    line->texture = tex;
+    line->width = w;
+    line->height = h;
+    return line;
+}
+
+static void ui_text_draw_run(UiText *text, uint16_t font_key, StrSlice str, Clay_Color color, float x, float y) {
     SDL_FColor fc = {color.r / 255.0f, color.g / 255.0f, color.b / 255.0f, color.a / 255.0f};
-    if (glyph_atlas_queue_ascii_text(text->atlas, font_key, font, str, fc, x, y)) {
+    if (glyph_atlas_queue_text(text->atlas, font_key, ui_text_prepare_font, text, str, fc, x, y)) {
         return;
     }
     glyph_atlas_flush(text->atlas);
-    ui_font_ensure_fallback(text, font_key);
-    TTF_Text *line = text_cache_get(text->cache, font_key, str);
+    if (text->cache == NULL) {
+        (void)text_cache_create(ui_text_destroy_cached, NULL, &text->cache);
+    }
+    UiCachedLine *line = (text->cache != NULL) ? text_cache_get(text->cache, font_key, str) : NULL;
     bool is_cached = (line != NULL);
     if (!is_cached) {
-        line = TTF_CreateText(text->engine, font, str.ptr, str.len);
+        line = ui_text_render_line(text, font_key, str);
         if (line == NULL) {
             return;
         }
-        is_cached = (text_cache_put(text->cache, font_key, str, line) == ERR_OK);
+        is_cached = (text->cache != NULL && text_cache_put(text->cache, font_key, str, line) == ERR_OK);
     }
-    TTF_SetTextColor(line, ui_color_channel(color.r), ui_color_channel(color.g),
-                     ui_color_channel(color.b), ui_color_channel(color.a));
-    TTF_DrawRendererText(line, x, y);
+    SDL_SetTextureColorMod(line->texture, ui_color_channel(color.r), ui_color_channel(color.g),
+                           ui_color_channel(color.b));
+    SDL_SetTextureAlphaMod(line->texture, ui_color_channel(color.a));
+    SDL_FRect dst = {x, y, line->width, line->height};
+    SDL_RenderTexture(text->renderer, line->texture, NULL, &dst);
     if (!is_cached) {
-        TTF_DestroyText(line);
+        ui_text_destroy_cached(line, NULL);
     }
 }
 
@@ -485,7 +530,7 @@ static bool ui_bidi_split(StrSlice str, UiBidiRun *runs, size_t *out_count, bool
     return has_ltr && has_rtl;
 }
 
-static bool ui_text_draw_bidi(UiText *text, uint16_t font_key, TTF_Font *font, StrSlice str, Clay_Color color,
+static bool ui_text_draw_bidi(UiText *text, uint16_t font_key, StrSlice str, Clay_Color color,
                               float x, float y) {
     UiBidiRun runs[UI_BIDI_MAX_RUNS];
     size_t count = 0;
@@ -496,10 +541,11 @@ static bool ui_text_draw_bidi(UiText *text, uint16_t font_key, TTF_Font *font, S
     for (size_t i = 0; i < count; i++) {
         const UiBidiRun *run = &runs[is_rtl ? count - 1u - i : i];
         StrSlice part = str_make(&str.ptr[run->start], run->len);
-        int w = 0;
-        TTF_GetStringSize(font, part.ptr, part.len, &w, NULL);
-        ui_text_draw_run(text, font_key, font, part, color, x, y);
-        x += (float)w;
+        float w = 0.0f;
+        float h = 0.0f;
+        ui_text_measure_px(text, font_key, part, &w, &h);
+        ui_text_draw_run(text, font_key, part, color, x, y);
+        x += w;
     }
     return true;
 }
@@ -509,11 +555,10 @@ void ui_text_draw_px(UiText *text, uint16_t font_id, StrSlice str, Clay_Color co
         return;
     }
     uint16_t font_key = (font_id < FONT_ID_COUNT) ? font_id : FONT_ID_BODY;
-    TTF_Font *font = ui_text_font(text, font_key);
-    if (ui_text_draw_bidi(text, font_key, font, str, color, x, y)) {
+    if (ui_text_draw_bidi(text, font_key, str, color, x, y)) {
         return;
     }
-    ui_text_draw_run(text, font_key, font, str, color, x, y);
+    ui_text_draw_run(text, font_key, str, color, x, y);
 }
 
 static uint32_t ui_text_hash(uint16_t font_id, StrSlice str) {
@@ -551,7 +596,7 @@ float ui_text_width_pt(UiText *text, uint16_t font_id, StrSlice str) {
 }
 
 float ui_text_line_height_pt(UiText *text, uint16_t font_id) {
-    return (float)TTF_GetFontHeight(ui_text_font(text, font_id)) / text->density;
+    return ui_text_line_height_px(text, font_id) / text->density;
 }
 
 GlyphAtlas *ui_text_atlas(UiText *text) {
@@ -559,5 +604,6 @@ GlyphAtlas *ui_text_atlas(UiText *text) {
 }
 
 TextCacheStats ui_text_cache_stats(const UiText *text) {
-    return text_cache_stats(text->cache);
+    TextCacheStats empty = {0};
+    return (text->cache != NULL) ? text_cache_stats(text->cache) : empty;
 }

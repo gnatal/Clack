@@ -8,10 +8,6 @@ ErrCode avatar_table_init(AvatarTable *table, AvatarTextureFreeFn free_fn, void 
         return ERR_INVALID_ARG;
     }
     AvatarTable fresh = {0};
-    fresh.items = calloc(AVATAR_TABLE_CAPACITY, sizeof(AvatarEntry));
-    if (fresh.items == NULL) {
-        return ERR_OUT_OF_MEMORY;
-    }
     fresh.free_fn = free_fn;
     fresh.free_userdata = userdata;
     *table = fresh;
@@ -85,8 +81,14 @@ static AvatarEntry *avatar_table_victim(AvatarTable *table) {
 }
 
 AvatarEntry *avatar_table_get(AvatarTable *table, const AvatarRef *ref) {
-    if (table == NULL || table->items == NULL || ref == NULL || !avatar_ref_is_valid(ref)) {
+    if (table == NULL || ref == NULL || !avatar_ref_is_valid(ref)) {
         return NULL;
+    }
+    if (table->items == NULL) {
+        table->items = calloc(AVATAR_TABLE_CAPACITY, sizeof(AvatarEntry));
+        if (table->items == NULL) {
+            return NULL;
+        }
     }
     AvatarEntry *entry = avatar_table_find(table, ref->sha256);
     if (entry != NULL) {

@@ -44,7 +44,8 @@ bool chat_feed_starts_group(const ChatMessage *prev, const ChatMessage *msg) {
     return gap < 0 || gap > GROUP_WINDOW_MS;
 }
 
-static float chat_feed_estimate(const ChatMessage *msg, bool has_header, float width) {
+static float chat_feed_estimate(const MessageWindow *window, const ChatMessage *msg, bool has_header,
+                                float width) {
     float text_width = width - 4.0f * FEED_PAD;
     if (text_width < 50.0f) {
         text_width = 50.0f;
@@ -56,8 +57,9 @@ static float chat_feed_estimate(const ChatMessage *msg, bool has_header, float w
         float lines = 1.0f + (float)body_len / chars_per_line;
         height += floorf(lines) * FEED_EST_LINE;
     }
-    if (msg->has_attachment) {
-        height += chat_feed_attachment_height(&msg->attachment, width) + ((body_len > 0) ? FEED_ROW_GAP : 0.0f);
+    const Attachment *att = mw_msg_attachment(window, msg);
+    if (att != NULL) {
+        height += chat_feed_attachment_height(att, width) + ((body_len > 0) ? FEED_ROW_GAP : 0.0f);
     }
     if (msg->reaction_count > 0) {
         height += FEED_CHIP_H + FEED_ROW_GAP;
@@ -76,7 +78,7 @@ float *chat_feed_heights(const MessageWindow *window, float width, Arena *frame)
         const ChatMessage *prev = (i > 0) ? &window->items[i - 1] : NULL;
         bool is_measured = msg->height > 0.0f && msg->height_width == width;
         heights[i] = is_measured ? msg->height
-                                 : chat_feed_estimate(msg, chat_feed_starts_group(prev, msg), width);
+                                 : chat_feed_estimate(window, msg, chat_feed_starts_group(prev, msg), width);
     }
     return heights;
 }

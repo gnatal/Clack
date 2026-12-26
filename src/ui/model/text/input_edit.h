@@ -22,11 +22,11 @@ typedef enum {
 } InputFormatKind;
 
 typedef struct {
-    char text[INPUT_EDIT_MAX_BYTES + 1];
     size_t len;
     size_t cursor;
     size_t anchor;
     bool multiline;
+    char text[INPUT_EDIT_MAX_BYTES + 1];
 } InputEdit;
 
 void input_edit_clear(InputEdit *edit);

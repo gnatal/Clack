@@ -11,21 +11,23 @@ ErrCode mw_init(MessageWindow *window) {
     if (window == NULL) {
         return ERR_INVALID_ARG;
     }
-    MessageWindow fresh = {0};
-    ErrCode err = arena_init_growable(&fresh.arenas[0], MW_ARENA_INITIAL_BYTES, MW_ARENA_BYTES);
-    if (err == ERR_OK) {
-        err = arena_init_growable(&fresh.arenas[1], MW_ARENA_INITIAL_BYTES, MW_ARENA_BYTES);
-    }
-    if (err == ERR_OK) {
-        fresh.items = calloc(MW_CAPACITY, sizeof(ChatMessage));
-        err = (fresh.items != NULL) ? ERR_OK : ERR_OUT_OF_MEMORY;
-    }
-    if (err != ERR_OK) {
-        mw_destroy(&fresh);
-        return err;
-    }
-    *window = fresh;
+    memset(window, 0, sizeof(*window));
     return ERR_OK;
+}
+
+static bool mw_ensure_storage(MessageWindow *window, size_t need_items) {
+    Arena *active = &window->arenas[window->active_arena];
+    if (active->base == NULL &&
+        arena_init_growable(active, MW_ARENA_INITIAL_BYTES, MW_ARENA_BYTES) != ERR_OK) {
+        return false;
+    }
+    if (need_items <= window->cap) {
+        return true;
+    }
+    void *items = window->items;
+    ErrCode err = grow_reserve(&items, &window->cap, need_items, sizeof(ChatMessage), MW_CAPACITY);
+    window->items = items;
+    return err == ERR_OK;
 }
 
 void mw_destroy(MessageWindow *window) {
@@ -37,7 +39,45 @@ void mw_destroy(MessageWindow *window) {
     free(window->items);
     free(window->reaction_blocks);
     free(window->reaction_free);
+    free(window->attachments);
+    free(window->attachment_free);
     memset(window, 0, sizeof(*window));
+}
+
+static void mw_release_attachment(MessageWindow *window, ChatMessage *msg) {
+    uint32_t slot = msg->attachment_slot;
+    msg->attachment_slot = 0;
+    msg->has_attachment = false;
+    if (slot == 0) {
+        return;
+    }
+    void *items = window->attachment_free;
+    ErrCode err = grow_reserve(&items, &window->attachment_free_cap, window->attachment_free_count + 1u,
+                               sizeof(uint32_t), MW_CAPACITY + 1u);
+    window->attachment_free = items;
+    if (err == ERR_OK) {
+        window->attachment_free[window->attachment_free_count++] = slot;
+    }
+}
+
+static bool mw_acquire_attachment(MessageWindow *window, const Attachment *att, uint32_t *out_slot) {
+    uint32_t slot = 0;
+    if (window->attachment_free_count > 0) {
+        slot = window->attachment_free[--window->attachment_free_count];
+    } else {
+        void *items = window->attachments;
+        if (grow_reserve(&items, &window->attachment_cap, window->attachment_used + 1u,
+                         sizeof(Attachment), MW_CAPACITY + 1u) != ERR_OK) {
+            window->attachments = items;
+            return false;
+        }
+        window->attachments = items;
+        window->attachment_used++;
+        slot = (uint32_t)window->attachment_used;
+    }
+    window->attachments[slot - 1u] = *att;
+    *out_slot = slot;
+    return true;
 }
 
 static void mw_release_reactions(MessageWindow *window, ChatMessage *msg) {
@@ -84,6 +124,8 @@ void mw_reset(MessageWindow *window, uint64_t channel_id) {
     window->count = 0;
     window->reaction_block_used = 0;
     window->reaction_free_count = 0;
+    window->attachment_used = 0;
+    window->attachment_free_count = 0;
     window->channel_id = channel_id;
     window->has_older = false;
     window->has_newer = false;
@@ -140,15 +182,20 @@ uint64_t mw_last_id(const MessageWindow *window) {
     return 0u;
 }
 
-static void mw_trim(MessageWindow *window, MwTrimSide side) {
+static bool mw_trim(MessageWindow *window, MwTrimSide side) {
     size_t drop = (window->count < MW_TRIM_CHUNK) ? window->count : MW_TRIM_CHUNK;
     size_t first = (side == MW_TRIM_OLDEST) ? drop : 0u;
     size_t keep = window->count - drop;
     Arena *old_arena = &window->arenas[window->active_arena];
     Arena *new_arena = &window->arenas[1u - window->active_arena];
+    if (new_arena->base == NULL &&
+        arena_init_growable(new_arena, MW_ARENA_INITIAL_BYTES, MW_ARENA_BYTES) != ERR_OK) {
+        return false;
+    }
     size_t drop_first = (side == MW_TRIM_OLDEST) ? 0u : keep;
     for (size_t i = drop_first; i < drop_first + drop; i++) {
         mw_release_reactions(window, &window->items[i]);
+        mw_release_attachment(window, &window->items[i]);
     }
     arena_reset(new_arena);
     for (size_t i = 0; i < keep; i++) {
@@ -166,6 +213,7 @@ static void mw_trim(MessageWindow *window, MwTrimSide side) {
     } else {
         window->has_newer = true;
     }
+    return true;
 }
 
 static bool mw_is_out_of_range(const MessageWindow *window, uint64_t id) {
@@ -187,8 +235,9 @@ static bool mw_input_is_valid(const ChatMessageInput *msg, bool require_id) {
            (msg->body.len == 0 || msg->body.ptr != NULL);
 }
 
-static bool mw_build_item(Arena *arena, const ChatMessageInput *in, uint64_t id,
+static bool mw_build_item(MessageWindow *window, const ChatMessageInput *in, uint64_t id,
                           uint64_t client_nonce, MsgDeliveryState delivery, ChatMessage *out) {
+    Arena *arena = &window->arenas[window->active_arena];
     ChatMessage copy = {0};
     copy.id = id;
     copy.client_nonce = client_nonce;
@@ -202,9 +251,6 @@ static bool mw_build_item(Arena *arena, const ChatMessageInput *in, uint64_t id,
     copy.card_slice = arena_push_str(arena, card);
     copy.sent_at_ms = in->sent_at_ms;
     copy.has_attachment = in->has_attachment && !in->is_deleted;
-    if (copy.has_attachment) {
-        copy.attachment = in->attachment;
-    }
     copy.parent_id = in->parent_id;
     copy.broadcast_to_channel = in->broadcast_to_channel;
     copy.reply_count = in->reply_count;
@@ -213,6 +259,9 @@ static bool mw_build_item(Arena *arena, const ChatMessageInput *in, uint64_t id,
     copy.is_deleted = in->is_deleted;
     if (!arena_slice_is_valid(copy.author_slice) || !arena_slice_is_valid(copy.body_slice) ||
         !arena_slice_is_valid(copy.card_slice)) {
+        return false;
+    }
+    if (copy.has_attachment && !mw_acquire_attachment(window, &in->attachment, &copy.attachment_slot)) {
         return false;
     }
     *out = copy;
@@ -230,14 +279,18 @@ MwInsertResult mw_insert(MessageWindow *window, const ChatMessageInput *msg, MwT
         return MW_OUT_OF_RANGE;
     }
     if (window->count >= MW_CAPACITY) {
-        mw_trim(window, trim_side);
+        if (!mw_trim(window, trim_side)) {
+            return MW_FAILED;
+        }
         if (mw_is_out_of_range(window, msg->id)) {
             return MW_OUT_OF_RANGE;
         }
     }
-    Arena *arena = &window->arenas[window->active_arena];
+    if (!mw_ensure_storage(window, window->count + 1u)) {
+        return MW_FAILED;
+    }
     ChatMessage item = {0};
-    if (!mw_build_item(arena, msg, msg->id, 0u, MSG_DELIVERY_CONFIRMED, &item)) {
+    if (!mw_build_item(window, msg, msg->id, 0u, MSG_DELIVERY_CONFIRMED, &item)) {
         return MW_FAILED;
     }
     size_t pos = mw_lower_bound(window, msg->id);
@@ -255,13 +308,15 @@ static MwInsertResult mw_insert_tail_state(MessageWindow *window, uint64_t clien
     if (mw_find_nonce(window, client_nonce) >= 0) {
         return MW_DUPLICATE;
     }
-    if (window->count >= MW_CAPACITY) {
-        mw_trim(window, MW_TRIM_OLDEST);
+    if (window->count >= MW_CAPACITY && !mw_trim(window, MW_TRIM_OLDEST)) {
+        return MW_FAILED;
+    }
+    if (!mw_ensure_storage(window, window->count + 1u)) {
+        return MW_FAILED;
     }
     uint64_t pending_id = MW_PENDING_ID_BASE + (++window->pending_seq);
-    Arena *arena = &window->arenas[window->active_arena];
     ChatMessage item = {0};
-    if (!mw_build_item(arena, msg, pending_id, client_nonce, delivery, &item)) {
+    if (!mw_build_item(window, msg, pending_id, client_nonce, delivery, &item)) {
         return MW_FAILED;
     }
     window->items[window->count] = item;
@@ -315,8 +370,7 @@ bool mw_apply_delete(MessageWindow *window, uint64_t message_id) {
     msg->is_deleted = true;
     msg->body_slice = arena_push_str(&window->arenas[window->active_arena], str_make("", 0));
     msg->card_slice = msg->body_slice;
-    msg->has_attachment = false;
-    memset(&msg->attachment, 0, sizeof(msg->attachment));
+    mw_release_attachment(window, msg);
     msg->height = 0.0f;
     msg->height_width = 0.0f;
     return true;
@@ -389,6 +443,7 @@ bool mw_reconcile_ack(MessageWindow *window, uint64_t client_nonce, uint64_t mes
 
     if (mw_find(window, message_id) >= 0) {
         mw_release_reactions(window, &item);
+        mw_release_attachment(window, &item);
         return true;
     }
     item.id = message_id;

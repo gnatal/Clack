@@ -4,7 +4,7 @@ Sign-in, profile, account security and end-to-end encryption state.
 
 ## `app_account.c`
 - **File overview:** Part 15: presence (away / do not disturb, automatic idle), @groups, and the routing of v14 account events. Account security (password, 2FA, key backup, device linking) lives in app_security.c; notifications and the Activity feed in app_notify.c.
-- `ErrCode app_account_init(AppState *state) {` — Lifetime
+- `ErrCode app_account_init(AppState *state) {` — Lifetime. `notify.groups` and `notify.activity` stay `NULL` until the first user group or activity item arrives (`app_account.c`, `app_notify.c`).
 - `ProtoPresence app_presence_effective(const AppState *state) {` — Presence
 - `return;` — Only the hub says OFFLINE.
 - `static int64_t app_presence_idle_for_ms(const AppState *state, int64_t now_ms) {` — The system's idle clock is better than ours where the OS offers one: a person typing in another app is not away.

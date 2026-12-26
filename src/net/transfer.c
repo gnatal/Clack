@@ -577,6 +577,56 @@ void transfer_tick(Transport *t) {
     data_check_timers(t, link_now_ms());
 }
 
+static bool transfer_has_ready_work(const Transport *t) {
+    const DataLink *d = &t->data;
+    bool has_data_room = d->link != NULL && d->is_authenticated && data_has_room(t);
+    bool has_active_up = false;
+    bool has_queued_up = false;
+    bool has_posting_up = false;
+    for (size_t i = 0; i < NET_MAX_UPLOADS; i++) {
+        const UploadJob *job = &d->uploads[i];
+        if (!job->is_used) {
+            continue;
+        }
+        if (job->stage == UPLOAD_SENDING) {
+            if (has_data_room && job->sent < job->attachment.size) {
+                return true;
+            }
+            has_active_up = true;
+        } else if (job->stage == UPLOAD_QUEUED) {
+            has_queued_up = true;
+        } else if (job->stage == UPLOAD_POSTING) {
+            has_posting_up = true;
+        } else {
+            has_active_up = true;
+        }
+    }
+    if (has_data_room && !has_active_up && has_queued_up) {
+        return true;
+    }
+    if (has_posting_up && t->link != NULL && t->is_authenticated &&
+        link_tx_free(t->link) >= LINK_MAX_WIRE_PACKET_BYTES) {
+        return true;
+    }
+    if (!has_data_room) {
+        return false;
+    }
+    bool has_active_down = false;
+    bool has_queued_down = false;
+    for (size_t i = 0; i < NET_MAX_DOWNLOADS; i++) {
+        const DownloadJob *job = &d->downloads[i];
+        if (!job->is_used) {
+            continue;
+        }
+        if (job->is_active) {
+            has_active_down = true;
+        } else {
+            has_queued_down = true;
+        }
+    }
+    return !has_active_down && has_queued_down;
+}
+
 int64_t transfer_wait_ms(const Transport *t, int64_t now) {
     const DataLink *d = &t->data;
     if (d->link == NULL && d->connect_fd < 0 && t->is_authenticated && transfer_has_work(t)) {
@@ -587,6 +637,12 @@ int64_t transfer_wait_ms(const Transport *t, int64_t now) {
     }
     if (d->link != NULL && !link_is_secure(d->link)) {
         return link_handshake_deadline(d->link) - now;
+    }
+    if (transfer_has_ready_work(t)) {
+        return 0;
+    }
+    if (d->link != NULL && !transfer_has_work(t)) {
+        return (d->idle_since_ms + DATA_IDLE_CLOSE_MS) - now;
     }
     return INT64_MAX;
 }

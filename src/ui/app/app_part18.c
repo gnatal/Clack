@@ -246,7 +246,7 @@ void app_files_browser_on_page(AppState *state, StorePage *page) {
 }
 
 bool app_media_paste_clipboard(AppState *state) {
-    if (state == NULL || state->active_channel_id == 0 || state->media_worker == NULL) {
+    if (state == NULL || state->active_channel_id == 0 || state->media_cache == NULL) {
         return false;
     }
     static const char *const k_mimes[] = {"image/png", "image/bmp", "image/tiff"};

@@ -42,6 +42,7 @@ static void cli_print_usage(const char *program) {
             "  --bench-frames <n>   Profiling: redraw n frames non-stop, log timings, exit\n"
             "  --bench-startup      Measure cold-start to first interactive frame and exit\n"
             "  --bench-memory <s>   Log memory use s seconds after start and exit\n"
+            "  --bench-idle <s>     Settle, then measure idle CPU and wakeups over s seconds\n"
             "  --password-stdin     Read the password for --name from standard input (one\n"
             "                       line) and sign in with it when no session is saved\n"
             "  --no-keychain        Keep the session in memory only (ask for the password\n"
@@ -131,6 +132,9 @@ static bool cli_apply_option(const char *flag, const char *value, AppConfig *con
     }
     if (strcmp(flag, "--bench-memory") == 0) {
         return cli_parse_count(value, &config->bench_memory_s) && config->bench_memory_s <= 3600u;
+    }
+    if (strcmp(flag, "--bench-idle") == 0) {
+        return cli_parse_count(value, &config->bench_idle_s) && config->bench_idle_s <= 3600u;
     }
     if (strcmp(flag, "--cache-max-mb") == 0) {
         uint32_t mb = 0;

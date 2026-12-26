@@ -74,8 +74,9 @@ typedef struct AppProdB {
   uint64_t next_local_reminder_id;
   uint64_t active_due_reminder_id;
 
-  AppScheduledEntry scheduled[APP_MAX_SCHEDULED];
+  AppScheduledEntry *scheduled;
   size_t scheduled_count;
+  size_t scheduled_cap;
   bool is_scheduled_view_open;
   bool is_send_later_menu_open;
   uint64_t pending_sched_channel_id;
@@ -91,7 +92,7 @@ typedef struct AppProdB {
 
   char forward_author[PROTO_MAX_NAME_BYTES + 1];
   char forward_source_chan[PROTO_MAX_NAME_BYTES + 1];
-  char forward_body[PROTO_MAX_TEXT_BYTES + 1];
+  char *forward_body;
   size_t forward_body_len;
   bool forward_has_att;
   Attachment forward_att;
@@ -180,6 +181,7 @@ void app_prod_scheduled_edit(AppState *state, uint32_t index);
 void app_prod_scheduled_send_now(AppState *state, uint32_t index);
 
 void app_prod_quote_message(AppState *state, uint32_t row);
+bool app_prod_set_forward_body(AppState *state, StrSlice body);
 void app_prod_open_forward_modal(AppState *state, uint32_t row);
 void app_prod_forward_to_channel(AppState *state, uint32_t channel_index);
 

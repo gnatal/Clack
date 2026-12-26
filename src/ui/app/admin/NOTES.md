@@ -6,7 +6,7 @@ Admin console behaviour, roles and reports.
 - **File overview:** Part 21 on the wiring layer: the Admin Console's state and the hub's answers to it, moderation notices, and the Report Message dialog.
 - **File overview:** Nothing here is trusted by the hub: it re-reads the caller's role from its database for every admin request. The client only hides what would be refused, and shows the compliance badge from the signed policy.
 - `#include <stdio.h>` — Secrets: a RESET_CODE answer goes to the clipboard and is wiped; decrypted report copies live only in AppAdmin and are wiped with it.
-- `ErrCode app_admin_init(AppState *state) {` — Lifecycle and queries
+- `ErrCode app_admin_init(AppState *state) {` — Lifecycle and queries. `state->admin` stays `NULL` until `app_admin_ensure` is called on the first admin console open, report dialog open, or admin network event.
 - `crypto_wipe(state->admin, sizeof(*state->admin));` — Report copies are plaintext.
 - `return info->compliance_flags != 0 || (is_v19 && !info->is_policy_verified);` — A v19 hub always signs its policy: an unverified one may be hiding a compliance mode, so it is shown as one.
 - `bool app_may_post(const AppState *state, const DirChannel *channel, bool is_thread_reply) {` — Mirrors the hub's rbac_can_post (server/enterprise/rbac.c).
@@ -66,7 +66,7 @@ Admin console behaviour, roles and reports.
 - `uint64_t barriers[APP_ADMIN_MAX_BARRIERS][2];` — Information barriers (pairs of user group ids).
 - `bool is_busy;` — The last answer, for the status line.
 - `uint64_t report_channel_id;` — MODAL_REPORT: the message being reported.
-- `ErrCode app_admin_init(AppState *state);` — Part 21 (app_admin.c, app_admin_actions.c).
+- `ErrCode app_admin_init(AppState *state);` — Part 21 (app_admin.c, app_admin_actions.c). `app_admin_ensure` allocates `state->admin` lazily on first use.
 - `ProtoRole app_self_role(const AppState *state);` — Our role on this workspace (MEMBER until the hub says otherwise).
 - `bool app_compliance_badge_shown(const AppState *state);` — Shown in every channel header: the workspace can recover content, or its policy announcement did not verify. Never dismissible.
 - `bool app_may_post(const AppState *state, const DirChannel *channel,` — May we post a top-level message (or a thread reply) here? Mirrors the hub's check so the composer can say why before the hub refuses.

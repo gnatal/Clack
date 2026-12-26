@@ -44,19 +44,32 @@ static void app_call_reset_state(AppState *state) {
     state->needs_redraw = true;
 }
 
+static bool app_call_ensure(AppState *state) {
+    AppCall *c = &state->call;
+    if (c->engine != NULL && c->frame_copy_buf != NULL) {
+        return true;
+    }
+    if (c->frame_copy_buf == NULL) {
+        c->frame_copy_buf = bigbuf_alloc(CALL_I420_MAX_BYTES);
+    }
+    if (c->frame_copy_buf == NULL) {
+        return false;
+    }
+    if (c->engine == NULL) {
+        if (call_engine_create(state->wake_fn, state->wake_userdata, &c->engine) != ERR_OK) {
+            return false;
+        }
+        call_engine_set_relay_only(c->engine, c->relay_only_pref);
+        call_engine_set_blur(c->engine, state->prefs.call_background_blur);
+    }
+    return true;
+}
+
 ErrCode app_call_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata) {
+    (void)wake_fn;
+    (void)wake_userdata;
     AppCall *c = &state->call;
     memset(c, 0, sizeof(*c));
-    c->frame_copy_buf = bigbuf_alloc(CALL_I420_MAX_BYTES);
-    if (c->frame_copy_buf == NULL) {
-        return ERR_OUT_OF_MEMORY;
-    }
-    ErrCode err = call_engine_create(wake_fn, wake_userdata, &c->engine);
-    if (err != ERR_OK) {
-        bigbuf_free(c->frame_copy_buf);
-        c->frame_copy_buf = NULL;
-        return err;
-    }
     return ERR_OK;
 }
 
@@ -79,7 +92,7 @@ void app_call_shutdown(AppState *state) {
 
 void app_call_start(AppState *state, bool want_video) {
     AppCall *c = &state->call;
-    if (c->engine == NULL) {
+    if (!app_call_ensure(state)) {
         return;
     }
     if (c->state != CALL_STATE_IDLE) {
@@ -123,7 +136,7 @@ void app_call_start(AppState *state, bool want_video) {
 
 void app_call_accept(AppState *state, bool want_video) {
     AppCall *c = &state->call;
-    if (c->engine == NULL || c->state != CALL_STATE_INCOMING || c->call_id == 0) {
+    if (c->state != CALL_STATE_INCOMING || c->call_id == 0 || !app_call_ensure(state)) {
         return;
     }
     uint8_t pubkey[PROTO_KEY_BYTES];
@@ -237,7 +250,7 @@ void app_call_refresh_devices(AppState *state) {
 
 void app_call_select_mic(AppState *state, uint32_t index) {
     AppCall *c = &state->call;
-    if (c->engine == NULL || index >= c->devices.mic_count) {
+    if (index >= c->devices.mic_count || !app_call_ensure(state)) {
         return;
     }
     uint32_t mic = 0, spk = 0, cam = 0;
@@ -248,7 +261,7 @@ void app_call_select_mic(AppState *state, uint32_t index) {
 
 void app_call_select_speaker(AppState *state, uint32_t index) {
     AppCall *c = &state->call;
-    if (c->engine == NULL || index >= c->devices.speaker_count) {
+    if (index >= c->devices.speaker_count || !app_call_ensure(state)) {
         return;
     }
     uint32_t mic = 0, spk = 0, cam = 0;
@@ -259,7 +272,7 @@ void app_call_select_speaker(AppState *state, uint32_t index) {
 
 void app_call_select_camera(AppState *state, uint32_t index) {
     AppCall *c = &state->call;
-    if (c->engine == NULL || index >= c->devices.camera_count) {
+    if (index >= c->devices.camera_count || !app_call_ensure(state)) {
         return;
     }
     uint32_t mic = 0, spk = 0, cam = 0;

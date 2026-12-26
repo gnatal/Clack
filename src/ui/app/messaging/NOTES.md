@@ -53,7 +53,7 @@ Writing, sending, forwarding and translating messages, with their media and emoj
 
 ## `app_forward.c`
 - **File overview:** Part 14B: quote and forward.
-- `void app_prod_quote_message(AppState *state, uint32_t row) {` — Quote & Forward
+- `void app_prod_quote_message(AppState *state, uint32_t row) {` — Quote & Forward. `forward_body` is lazily heap-allocated via `app_prod_set_forward_body` (`PROTO_MAX_TEXT_BYTES + 1`) only when forwarding a message, avoiding a 64 KiB eager field in `AppProdB`.
 - `static bool app_prod_b_forward_must_wait(AppState *state, const DirChannel *target) {` — A blocked contact stops the forward. A channel where some members cannot read it needs a second click on the same channel; clicking another one starts over.
 - `b->forward_pending_target_channel_id = target->id;` — Re-read the cached plaintext attachment off-thread and re-encrypt for target channel.
 
@@ -100,7 +100,7 @@ Writing, sending, forwarding and translating messages, with their media and emoj
 - `memset(state->uploads, 0, sizeof(state->uploads));` — In-flight uploads die with the connection.
 - `static void app_media_touch_attachment(AppState *state, const Attachment *att, uint64_t now_m...` — Per frame
 - `if (state->viewer.is_open) {` — The viewer shows this thumbnail until its full-size picture arrives (and for a video, until playback starts), even if its row scrolled away.
-- `ErrCode app_media_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata) {` — Lifecycle
+- `ErrCode app_media_init(AppState *state, AppWakeFn wake_fn, void *wake_userdata) {` — Lifecycle. The media worker pool (`state->media_worker`) is started lazily on the first submitted job via `app_media_submit`, so text-only sessions spawn zero media worker threads and allocate no worker queues.
 - `if (state->media_event_type == 0) {` — Kept across account switches.
 - `media_worker_stop(&state->media_worker);` — Before the cache it borrows.
 

@@ -9,12 +9,16 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <malloc/malloc.h>
+#include <sys/resource.h>
 #elif defined(_WIN32)
 #include <windows.h>
 #include <malloc.h>
 #include <psapi.h>
 #elif defined(__linux__)
 #include <malloc.h>
+#include <sys/resource.h>
+#else
+#include <sys/resource.h>
 #endif
 
 #define PLAT_MEM_SMAPS_MAX_BYTES 4096u
@@ -147,8 +151,13 @@ static void plat_mem_query_os(PlatMemStats *out) {
         out->heap_in_use_bytes = in_use;
         out->has_heap = true;
     }
-    out->heap_dirty_bytes = out->footprint_bytes;
-    out->has_heap_dirty = out->has_footprint;
+    if (out->has_heap) {
+        out->heap_dirty_bytes = out->heap_in_use_bytes;
+        out->has_heap_dirty = true;
+    } else {
+        out->heap_dirty_bytes = out->footprint_bytes;
+        out->has_heap_dirty = out->has_footprint;
+    }
 }
 #elif defined(__linux__)
 static void plat_mem_query_linux_status_rss(PlatMemStats *out) {
@@ -188,13 +197,18 @@ static void plat_mem_query_linux_files(PlatMemStats *out) {
 
 static void plat_mem_query_os(PlatMemStats *out) {
     plat_mem_query_linux_files(out);
-    out->heap_dirty_bytes = out->footprint_bytes;
-    out->has_heap_dirty = out->has_footprint;
 #if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
     struct mallinfo2 info = mallinfo2();
     out->heap_in_use_bytes = (uint64_t)info.uordblks + (uint64_t)info.hblkhd;
     out->has_heap = true;
 #endif
+    if (out->has_heap) {
+        out->heap_dirty_bytes = out->heap_in_use_bytes;
+        out->has_heap_dirty = true;
+    } else {
+        out->heap_dirty_bytes = out->footprint_bytes;
+        out->has_heap_dirty = out->has_footprint;
+    }
 }
 #else
 static void plat_mem_query_os(PlatMemStats *out) {
@@ -209,4 +223,32 @@ void plat_mem_query(PlatMemStats *out) {
     PlatMemStats fresh = {0};
     plat_mem_query_os(&fresh);
     *out = fresh;
+}
+
+bool plat_proc_cpu_ns(uint64_t *out_cpu_ns) {
+    if (out_cpu_ns == NULL) {
+        return false;
+    }
+#if defined(_WIN32)
+    FILETIME created = {0};
+    FILETIME exited = {0};
+    FILETIME kernel = {0};
+    FILETIME user = {0};
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+        return false;
+    }
+    ULARGE_INTEGER k = {.LowPart = kernel.dwLowDateTime, .HighPart = kernel.dwHighDateTime};
+    ULARGE_INTEGER u = {.LowPart = user.dwLowDateTime, .HighPart = user.dwHighDateTime};
+    *out_cpu_ns = (k.QuadPart + u.QuadPart) * 100ull;
+    return true;
+#else
+    struct rusage ru = {0};
+    if (getrusage(RUSAGE_SELF, &ru) != 0) {
+        return false;
+    }
+    uint64_t user_ns = (uint64_t)ru.ru_utime.tv_sec * 1000000000ull + (uint64_t)ru.ru_utime.tv_usec * 1000ull;
+    uint64_t sys_ns = (uint64_t)ru.ru_stime.tv_sec * 1000000000ull + (uint64_t)ru.ru_stime.tv_usec * 1000ull;
+    *out_cpu_ns = user_ns + sys_ns;
+    return true;
+#endif
 }

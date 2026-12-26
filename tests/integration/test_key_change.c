@@ -90,8 +90,7 @@ static void check_send_keeps_draft_and_says_why(AppState *state) {
 }
 
 static void check_dialogs_say_why(AppState *state) {
-    snprintf(state->prod.b->forward_body, sizeof(state->prod.b->forward_body), "fwd");
-    state->prod.b->forward_body_len = 3u;
+    CHECK(app_prod_set_forward_body(state, str_from_cstr("fwd")));
     state->modal = MODAL_FORWARD;
     state->modal_error[0] = '\0';
     app_prod_forward_to_channel(state, 0u);
@@ -154,8 +153,7 @@ static void forward_to_team(AppState *state) {
 }
 
 static void open_forward_dialog(AppState *state) {
-    snprintf(state->prod.b->forward_body, sizeof(state->prod.b->forward_body), "fwd");
-    state->prod.b->forward_body_len = 3u;
+    CHECK(app_prod_set_forward_body(state, str_from_cstr("fwd")));
     state->prod.b->forward_confirm_channel_id = 0;
     state->modal = MODAL_FORWARD;
 }

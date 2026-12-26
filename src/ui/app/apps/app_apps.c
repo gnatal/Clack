@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/grow.h"
 #include "core/unicode.h"
 #include "crypto/crypto.h"
 #include "ui/app/app_internal.h"
@@ -24,6 +25,16 @@ ErrCode app_apps_init(AppState *state) {
 void app_apps_shutdown(AppState *state) {
     if (state->apps == NULL) {
         return;
+    }
+    if (state->apps->commands != NULL) {
+        crypto_wipe(state->apps->commands, state->apps->command_cap * sizeof(AppCommand));
+        free(state->apps->commands);
+        state->apps->commands = NULL;
+    }
+    if (state->apps->ephemerals != NULL) {
+        crypto_wipe(state->apps->ephemerals, state->apps->ephemeral_cap * sizeof(AppEphemeral));
+        free(state->apps->ephemerals);
+        state->apps->ephemerals = NULL;
     }
     crypto_wipe(state->apps, sizeof(*state->apps));
     free(state->apps);
@@ -58,6 +69,15 @@ static void app_apps_on_command(AppApps *apps, const NetEvent *evt) {
     if (at >= APP_APPS_MAX_COMMANDS) {
         return;
     }
+    if (at >= apps->command_cap) {
+        void *items = apps->commands;
+        if (grow_reserve(&items, &apps->command_cap, (size_t)at + 1u, sizeof(AppCommand),
+                         APP_APPS_MAX_COMMANDS) != ERR_OK) {
+            apps->commands = items;
+            return;
+        }
+        apps->commands = items;
+    }
     AppCommand *c = &apps->commands[at];
     *c = (AppCommand){.id = evt->data.command.command_id, .bot_id = evt->data.command.bot_id};
     str_copy_truncated(c->name, sizeof(c->name), str_from_cstr(evt->data.command.name));
@@ -77,9 +97,22 @@ static void app_apps_remove_ephemeral(AppApps *apps, uint32_t at) {
     crypto_wipe(&apps->ephemerals[apps->ephemeral_count], sizeof(AppEphemeral));
 }
 
+static bool app_apps_grow_ephemerals(AppApps *apps, size_t need) {
+    if (need <= apps->ephemeral_cap) {
+        return true;
+    }
+    void *items = apps->ephemerals;
+    ErrCode err = grow_reserve(&items, &apps->ephemeral_cap, need, sizeof(AppEphemeral), APP_APPS_MAX_EPHEMERALS);
+    apps->ephemerals = items;
+    return err == ERR_OK;
+}
+
 static void app_apps_on_ephemeral(AppApps *apps, const NetEvent *evt) {
     if (apps->ephemeral_count >= APP_APPS_MAX_EPHEMERALS) {
         app_apps_remove_ephemeral(apps, 0);
+    }
+    if (!app_apps_grow_ephemerals(apps, (size_t)apps->ephemeral_count + 1u)) {
+        return;
     }
     AppEphemeral *e = &apps->ephemerals[apps->ephemeral_count++];
     e->channel_id = evt->data.ephemeral.channel_id;
@@ -106,6 +139,9 @@ void app_apps_reply(AppState *state, uint64_t channel_id, const char *text) {
     app_apps_drop_reply(apps, channel_id);
     if (apps->ephemeral_count >= APP_APPS_MAX_EPHEMERALS) {
         app_apps_remove_ephemeral(apps, 0);
+    }
+    if (!app_apps_grow_ephemerals(apps, (size_t)apps->ephemeral_count + 1u)) {
+        return;
     }
     AppEphemeral *e = &apps->ephemerals[apps->ephemeral_count++];
     *e = (AppEphemeral){.channel_id = channel_id};

@@ -135,8 +135,11 @@ void app_prod_open_remind_modal(AppState *state, uint32_t row) {
     app_prod_b_copy_single_line(b->remind_preview, sizeof(b->remind_preview),
                                 mw_msg_body(&state->window, msg));
     if (b->remind_preview[0] == '\0' && msg->has_attachment) {
-        app_prod_b_copy_single_line(b->remind_preview, sizeof(b->remind_preview),
-                                    str_from_cstr(msg->attachment.name));
+        const Attachment *att = mw_msg_attachment(&state->window, msg);
+        if (att != NULL) {
+            app_prod_b_copy_single_line(b->remind_preview, sizeof(b->remind_preview),
+                                        str_from_cstr(att->name));
+        }
     }
     state->modal = MODAL_REMIND;
     for (size_t i = 0; i < APP_MODAL_MAX_FIELDS; i++) {

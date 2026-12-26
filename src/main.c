@@ -19,9 +19,9 @@
 #include "ui/render/view.h"
 #include "workspaces.h"
 
-#define FRAME_ARENA_BYTES      (1u * 1024u * 1024u)
-#define CLAY_MAX_ELEMENTS      2048
-#define CLAY_MAX_MEASURE_WORDS 8192
+#define FRAME_ARENA_BYTES      (512u * 1024u)
+#define CLAY_MAX_ELEMENTS      1536
+#define CLAY_MAX_MEASURE_WORDS 4096
 #define SCROLL_SPEED           40.0f
 #define IDLE_WAIT_MS           (-1)
 #define PLAYBACK_WAIT_MS       5
@@ -30,6 +30,7 @@
 #define DRAG_SCROLL_MAX        40.0f
 #define DRAG_SCROLL_WAIT_MS    16
 #define SCREENSHOT_DELAY_MS    1500
+#define BENCH_IDLE_SETTLE_S    20u
 #define BENCH_SCROLL_PER_FRAME 60.0f
 
 static Uint32 g_wake_event_type = 0;
@@ -52,6 +53,11 @@ typedef struct {
     PlatMemStats baseline_mem;
     Uint64 bench_start_ns;
     Uint64 bench_work_ns;
+    bool bench_memory_logged;
+    bool bench_idle_active;
+    int64_t bench_idle_start_ns;
+    uint64_t bench_idle_cpu_ns;
+    uint64_t bench_idle_wakeups;
     bool has_glyph_backlog;
     uint32_t applied_zoom_pct;
     SDL_Cursor *text_cursor;
@@ -143,7 +149,7 @@ static ErrCode main_init_window(MainCtx *m, const AppConfig *config) {
         LOG_ERROR("could not create window: %s", SDL_GetError());
         return ERR_IO;
     }
-    if (config->bench_startup || config->bench_memory_s > 0) {
+    if (config->bench_startup || config->bench_memory_s > 0 || config->bench_idle_s > 0) {
         plat_mem_query(&m->baseline_mem);
     }
     SDL_SetWindowMinimumSize(m->window, 760, 420);
@@ -200,6 +206,7 @@ static void main_render_frame(MainCtx *m) {
         commands = ui_build_layout(app, m->text, &m->frame);
         app->should_scroll_to_bottom = false;
     }
+    glyph_atlas_upload_pending(ui_text_atlas(m->text));
     Clay_Color bg = THEME_BG;
     SDL_SetRenderDrawColor(m->renderer, (Uint8)bg.r, (Uint8)bg.g, (Uint8)bg.b, 255);
     SDL_RenderClear(m->renderer);
@@ -450,7 +457,7 @@ static void main_log_startup(const MainCtx *m, double startup_ms, const GlyphAtl
 
 static void main_bench_memory_tick(MainCtx *m) {
     uint32_t seconds = m->app->config.bench_memory_s;
-    if (seconds == 0) {
+    if (seconds == 0 || m->bench_memory_logged) {
         return;
     }
     double elapsed_ms = (double)(main_monotonic_ns() - m->startup_start_ns) / 1e6;
@@ -472,6 +479,56 @@ static void main_bench_memory_tick(MainCtx *m) {
              main_mb(mem.footprint_bytes), main_mb(mem.rss_bytes), main_mb(mem.heap_in_use_bytes),
              ff_lazy_is_loaded() ? "loaded" : "not loaded", m->app->dir.user_count, m->app->dir.channel_count,
              window->count);
+    m->bench_memory_logged = true;
+    if (m->app->config.bench_idle_s == 0) {
+        m->app->should_quit = true;
+    }
+}
+
+static uint32_t main_bench_idle_settle_s(const MainCtx *m) {
+    return (m->app->config.bench_memory_s > 0) ? m->app->config.bench_memory_s : BENCH_IDLE_SETTLE_S;
+}
+
+static void main_bench_idle_tick(MainCtx *m, bool got_event) {
+    uint32_t idle_s = m->app->config.bench_idle_s;
+    if (idle_s == 0) {
+        return;
+    }
+    int64_t now_ns = main_monotonic_ns();
+    uint32_t settle_s = main_bench_idle_settle_s(m);
+    if (!m->bench_idle_active) {
+        if (now_ns - m->startup_start_ns < (int64_t)settle_s * 1000000000ll) {
+            return;
+        }
+        m->bench_idle_active = true;
+        m->bench_idle_start_ns = now_ns;
+        (void)plat_proc_cpu_ns(&m->bench_idle_cpu_ns);
+        m->bench_idle_wakeups = 0;
+        return;
+    }
+    int64_t wall_ns = now_ns - m->bench_idle_start_ns;
+    if (wall_ns < (int64_t)idle_s * 1000000000ll) {
+        if (got_event) {
+            m->bench_idle_wakeups++;
+        }
+        return;
+    }
+    uint64_t cpu_end = 0;
+    (void)plat_proc_cpu_ns(&cpu_end);
+    uint64_t cpu_ns = (cpu_end > m->bench_idle_cpu_ns) ? (cpu_end - m->bench_idle_cpu_ns) : 0;
+    double wall_ms = (double)wall_ns / 1e6;
+    double cpu_ms = (double)cpu_ns / 1e6;
+    double cpu_pct = (wall_ms > 0.0) ? (cpu_ms * 100.0 / wall_ms) : 0.0;
+    PlatMemStats mem;
+    plat_mem_query(&mem);
+    uint64_t base = m->baseline_mem.heap_dirty_bytes;
+    uint64_t app_heap = (mem.heap_dirty_bytes > base) ? mem.heap_dirty_bytes - base : 0;
+    LOG_INFO("bench-idle: %u s idle (after %u s settle): cpu = %.2f%% (%.2f ms CPU / %.1f ms wall), "
+             "ui_wakeups = %llu, app heap = %.2f MB (heap %.2f MB, SDL baseline %.2f MB), "
+             "footprint = %.2f MB, RSS = %.2f MB",
+             (unsigned)idle_s, (unsigned)settle_s, cpu_pct, cpu_ms, wall_ms,
+             (unsigned long long)m->bench_idle_wakeups, main_mb(app_heap), main_mb(mem.heap_dirty_bytes),
+             main_mb(base), main_mb(mem.footprint_bytes), main_mb(mem.rss_bytes));
     m->app->should_quit = true;
 }
 
@@ -537,6 +594,42 @@ static int main_prod_wait_ms(const MainCtx *m) {
     return (left > 60000) ? 60000 : (int)left;
 }
 
+static int main_ns_wait_ms(int64_t target_ns, int64_t now_ns) {
+    int64_t left_ns = target_ns - now_ns;
+    if (left_ns <= 0) {
+        return 0;
+    }
+    int64_t ms = (left_ns + 999999ll) / 1000000ll;
+    return (ms > 60000ll) ? 60000 : (int)ms;
+}
+
+static int main_timed_wait_ms(const MainCtx *m) {
+    int wait_ms = -1;
+    if (m->screenshot_at_ms != 0) {
+        Uint64 now_ms = SDL_GetTicks();
+        int left = (m->screenshot_at_ms <= now_ms) ? 0
+                   : (int)SDL_min(m->screenshot_at_ms - now_ms, (Uint64)60000u);
+        wait_ms = main_min_wait_ms(wait_ms, left);
+    }
+    bool need_mem = m->app->config.bench_memory_s > 0 && !m->bench_memory_logged;
+    bool need_idle = m->app->config.bench_idle_s > 0;
+    if (!need_mem && !need_idle) {
+        return wait_ms;
+    }
+    int64_t now_ns = main_monotonic_ns();
+    if (need_mem) {
+        int64_t target = m->startup_start_ns + (int64_t)m->app->config.bench_memory_s * 1000000000ll;
+        wait_ms = main_min_wait_ms(wait_ms, main_ns_wait_ms(target, now_ns));
+    }
+    if (need_idle) {
+        int64_t target = m->bench_idle_active
+                             ? m->bench_idle_start_ns + (int64_t)m->app->config.bench_idle_s * 1000000000ll
+                             : m->startup_start_ns + (int64_t)main_bench_idle_settle_s(m) * 1000000000ll;
+        wait_ms = main_min_wait_ms(wait_ms, main_ns_wait_ms(target, now_ns));
+    }
+    return wait_ms;
+}
+
 static void main_run_loop(MainCtx *m) {
     m->last_frame_ns = SDL_GetTicksNS();
     if (m->app->needs_redraw) {
@@ -546,8 +639,7 @@ static void main_run_loop(MainCtx *m) {
         main_bench_tick(m);
     }
     while (!workspaces_should_quit(&m->workspaces)) {
-        bool is_timed_bench = m->screenshot_at_ms != 0 || m->app->config.bench_memory_s > 0;
-        int wait_ms = is_timed_bench ? 50 : IDLE_WAIT_MS;
+        int wait_ms = main_min_wait_ms(IDLE_WAIT_MS, main_timed_wait_ms(m));
         bool has_work = m->app->needs_redraw || workspaces_has_backlog(&m->workspaces);
         if (app_media_is_animating(m->app) || app_call_is_animating(m->app)) {
             wait_ms = main_min_wait_ms(wait_ms, PLAYBACK_WAIT_MS);
@@ -570,7 +662,8 @@ static void main_run_loop(MainCtx *m) {
             wait_ms = 0;
         }
         SDL_Event event;
-        if (SDL_WaitEventTimeout(&event, wait_ms)) {
+        bool got_event = SDL_WaitEventTimeout(&event, wait_ms);
+        if (got_event) {
             main_handle_event(m, &event);
             while (SDL_PollEvent(&event)) {
                 main_handle_event(m, &event);
@@ -594,6 +687,7 @@ static void main_run_loop(MainCtx *m) {
             main_bench_tick(m);
         }
         main_bench_memory_tick(m);
+        main_bench_idle_tick(m, got_event);
         main_sync_popouts(m);
     }
 }

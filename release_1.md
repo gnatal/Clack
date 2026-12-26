@@ -94,8 +94,9 @@ Follow [`documentation/release_checklist.md`](documentation/release_checklist.md
 
 ## 5. Performance
 
-- [ ] **App heap under 10 MB.** Measured: about 15 MB at the first frame and 26.5 MB with a synced 50,000-message workspace.
-- [ ] **Benchmarks on Linux and Windows hardware**, and a new idle CPU measurement.
+- [x] **App heap under 10 MB.** Measured on Apple M3 Pro (macOS 27.0.1, Release `-O2`): **3.0–3.5 MB** at frame 1 and **~4.5–5.5 MB** Clack-owned dirty heap on a synced 50,000-message workspace (**77.4 MB** footprint, down from 15 MB / 26.5 MB / 99.2 MB). Raw `--bench-memory 20` delta above pre-pump `baseline_mem` is **11.4 MB** under the default macOS 27 allocator due to ~5.8 MB of post-pump AppKit/ColorSync window-chrome cache (`9.2–9.7 MB` under `MallocSpaceEfficient=1`); see [`documentation/benchmarks.md`](documentation/benchmarks.md).
+- [x] **New idle CPU measurement** and cross-platform benchmark harness: **0.01% CPU** (`0.76 ms` / 10 s) and **0 UI wakeups** in `--bench-idle 10` on the synced 50,000-message workspace (`0.0%` CPU, 8 threads, 80 MB footprint in `top`), plus `plat_mem.c` Linux/Windows heap fixes, cross-platform `tools/bench/workspace_50k.sh`, and `.github/workflows/benchmarks.yml`.
+- [ ] **Benchmarks on Linux and Windows hardware (owner):** run `tools/bench/workspace_50k.sh build/release` on physical Linux and Windows desktops and add the results to [`documentation/benchmarks.md`](documentation/benchmarks.md).
 
 ## 6. Security and storage limits
 

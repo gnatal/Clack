@@ -8,10 +8,6 @@ ErrCode media_table_init(MediaTable *table, size_t budget_bytes, MediaTextureFre
         return ERR_INVALID_ARG;
     }
     memset(table, 0, sizeof(*table));
-    table->entries = calloc(MEDIA_TABLE_CAPACITY, sizeof(MediaEntry));
-    if (table->entries == NULL) {
-        return ERR_OUT_OF_MEMORY;
-    }
     table->budget_bytes = budget_bytes;
     table->free_fn = free_fn;
     table->free_userdata = userdata;
@@ -102,8 +98,14 @@ static MediaEntry *media_table_free_slot(MediaTable *table) {
 }
 
 MediaEntry *media_table_get(MediaTable *table, const Attachment *att) {
-    if (table == NULL || table->entries == NULL || att == NULL) {
+    if (table == NULL || att == NULL) {
         return NULL;
+    }
+    if (table->entries == NULL) {
+        table->entries = calloc(MEDIA_TABLE_CAPACITY, sizeof(MediaEntry));
+        if (table->entries == NULL) {
+            return NULL;
+        }
     }
     MediaEntry *entry = media_table_find(table, att->sha256);
     if (entry != NULL) {

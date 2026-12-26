@@ -86,6 +86,12 @@ static void test_mem_stats(void) {
     CHECK(!plat_mem_parse_smaps_rollup("Private_Dirty: lots\n", &bytes));
     CHECK(!plat_mem_parse_smaps_rollup("Private_Dirty: 99999999999999999999999 kB\n", &bytes));
     CHECK(!plat_mem_parse_smaps_rollup(NULL, &bytes));
+
+    uint64_t cpu0 = 0;
+    uint64_t cpu1 = 0;
+    CHECK(!plat_proc_cpu_ns(NULL));
+    CHECK(plat_proc_cpu_ns(&cpu0));
+    CHECK(plat_proc_cpu_ns(&cpu1) && cpu1 >= cpu0);
 }
 
 int main(void) {

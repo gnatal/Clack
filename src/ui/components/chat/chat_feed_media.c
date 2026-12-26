@@ -87,9 +87,8 @@ static bool chat_feed_is_playing(const AppState *state, const Attachment *att) {
     return state->playback.is_active && attachment_sha_equal(state->playback.sha256, att->sha256);
 }
 
-static void chat_feed_att_box(const AppState *state, const ChatMessage *msg, uint32_t index,
+static void chat_feed_att_box(const AppState *state, const Attachment *att, uint32_t index,
                               const AttGeometry *g, Arena *frame) {
-    const Attachment *att = &msg->attachment;
     const MediaEntry *entry = media_table_find_const(&state->media, att->sha256);
     bool is_playing = chat_feed_is_playing(state, att);
     void *texture = (entry != NULL) ? entry->texture : NULL;
@@ -120,8 +119,7 @@ static void chat_feed_att_box(const AppState *state, const ChatMessage *msg, uin
     }
 }
 
-static void chat_feed_att_player(const AppState *state, const ChatMessage *msg, uint32_t index, Arena *frame) {
-    const Attachment *att = &msg->attachment;
+static void chat_feed_att_player(const AppState *state, const Attachment *att, uint32_t index, Arena *frame) {
     MediaControlsIds ids = {
         .play = CLAY_IDI(CHAT_FEED_MEDIA_PLAY_ID, index),
         .scrub = CLAY_IDI(CHAT_FEED_MEDIA_SCRUB_ID, index),
@@ -139,12 +137,15 @@ static void chat_feed_att_file_info(const Attachment *att, Arena *frame) {
 
 void chat_feed_attachment(const AppState *state, const ChatMessage *msg, uint32_t index, float width,
                           Arena *frame) {
-    const Attachment *att = &msg->attachment;
+    const Attachment *att = mw_msg_attachment(&state->window, msg);
+    if (att == NULL) {
+        return;
+    }
     AttGeometry g = chat_feed_att_geometry(att, width);
     bool is_playable = att->kind == ATTACH_KIND_AUDIO || att->kind == ATTACH_KIND_VIDEO;
     CLAY({.layout = {.layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = (uint16_t)ATT_GAP}}) {
         if (g.has_box) {
-            chat_feed_att_box(state, msg, index, &g, frame);
+            chat_feed_att_box(state, att, index, &g, frame);
         }
         if (g.has_title) {
             CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(g.card_w), CLAY_SIZING_FIXED(ATT_TITLE_H)},
@@ -164,7 +165,7 @@ void chat_feed_attachment(const AppState *state, const ChatMessage *msg, uint32_
             .cornerRadius = CLAY_CORNER_RADIUS(6),
         }) {
             if (is_playable) {
-                chat_feed_att_player(state, msg, index, frame);
+                chat_feed_att_player(state, att, index, frame);
             } else {
                 chat_feed_att_file_info(att, frame);
             }

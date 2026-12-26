@@ -325,9 +325,10 @@ void app_thread_open(AppState *state, uint64_t channel_id, uint64_t root_id) {
         memcpy(th->root_body, body.ptr, blen);
         th->root_body[blen] = '\0';
         th->root_body_len = blen;
-        th->root_has_attachment = root->has_attachment;
-        if (root->has_attachment) {
-            th->root_attachment = root->attachment;
+        const Attachment *root_att = mw_msg_attachment(&state->window, root);
+        th->root_has_attachment = root_att != NULL;
+        if (root_att != NULL) {
+            th->root_attachment = *root_att;
         }
     }
 
@@ -663,9 +664,14 @@ const AppUnfurlEntry *app_unfurl_lookup(const AppState *state, StrSlice url) {
 }
 
 void app_unfurl_request(AppState *state, StrSlice url) {
-    if (!state->prefs.link_unfurling || state->unfurl_cache == NULL ||
-        url.len == 0 || url.len >= UNFURL_MAX_URL_BYTES) {
+    if (!state->prefs.link_unfurling || url.len == 0 || url.len >= UNFURL_MAX_URL_BYTES) {
         return;
+    }
+    if (state->unfurl_cache == NULL) {
+        state->unfurl_cache = calloc(APP_UNFURL_CACHE_CAP, sizeof(AppUnfurlEntry));
+        if (state->unfurl_cache == NULL) {
+            return;
+        }
     }
     if (app_unfurl_lookup(state, url) != NULL) {
         return;

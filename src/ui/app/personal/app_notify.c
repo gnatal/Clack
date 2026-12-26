@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -46,9 +47,17 @@ void app_notify_on_stored_prefs(const DbChannelPrefs *prefs, void *userdata) {
     }
 }
 
+static bool app_activity_ensure(AppState *state) {
+    if (state->notify.activity != NULL) {
+        return true;
+    }
+    state->notify.activity = calloc(APP_ACTIVITY_MAX, sizeof(AppActivityItem));
+    return state->notify.activity != NULL;
+}
+
 void app_notify_on_stored_activity(const DbActivity *activity, void *userdata) {
     AppState *state = userdata;
-    if (state->notify.activity == NULL || state->notify.activity_count >= APP_ACTIVITY_MAX) {
+    if (state->notify.activity_count >= APP_ACTIVITY_MAX || !app_activity_ensure(state)) {
         return;
     }
     AppActivityItem *item = &state->notify.activity[state->notify.activity_count++];
@@ -115,6 +124,9 @@ static uint32_t app_notify_hits(const AppState *state, StrSlice body) {
 }
 
 static void app_activity_push(AppState *state, const AppActivityItem *item) {
+    if (!app_activity_ensure(state)) {
+        return;
+    }
     AppActivityItem *list = state->notify.activity;
     for (size_t i = 0; i < state->notify.activity_count; i++) {
         if (list[i].message_id == item->message_id) {
@@ -325,7 +337,7 @@ void app_notify_on_message(AppState *state, const AppIncoming *msg) {
 
 void app_notify_on_reaction(AppState *state, uint64_t channel_id, uint64_t message_id, uint64_t actor_id,
                             StrSlice emoji) {
-    if (state == NULL || state->notify.activity == NULL || actor_id == 0 || actor_id == state->self_user_id ||
+    if (state == NULL || actor_id == 0 || actor_id == state->self_user_id ||
         message_id == 0 || emoji.len == 0) {
         return;
     }

@@ -333,7 +333,9 @@ Extracted code comments for `src/core/`, anchored by file and nearby symbol.
 - `typedef struct Queue Queue;` — The UI thread must only use the non-blocking try_* functions.
 - `ErrCode queue_try_push(Queue *queue, const void *item);` — ERR_QUEUE_FULL if full
 - `ErrCode queue_try_pop(Queue *queue, void *out_item);` — ERR_QUEUE_EMPTY if empty
-- `ErrCode queue_push_wait(Queue *queue, const void *item, uint32_t timeout_ms);` — Blocking variants for background threads. Return ERR_TIMEOUT on expiry.
+- `ErrCode queue_push_wait(Queue *queue, const void *item, uint32_t timeout_ms);` — Blocking variants for background threads. Return ERR_TIMEOUT on expiry, or ERR_QUEUE_FULL / ERR_QUEUE_EMPTY immediately once `queue_close` is called.
+- `ErrCode queue_pop_blocking(Queue *queue, void *out_item);` — Blocks indefinitely on `not_empty` (0 idle wakeups/s) until an item arrives or `queue_close` wakes every waiter; drains remaining items before returning ERR_QUEUE_EMPTY.
+- `void queue_close(Queue *queue);` — Marks the queue closed and broadcasts `not_empty` and `not_full` so blocked worker threads exit cleanly without polling timers.
 
 ## `ringbuf.c`
 - `rb->head += len;` — Common path: contiguous in the ring buffer (zero-copy).

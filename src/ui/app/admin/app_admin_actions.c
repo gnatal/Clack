@@ -128,10 +128,7 @@ static void app_admin_set_tab(AppState *state, AdminTab tab) {
 }
 
 void app_admin_open(AppState *state) {
-    if (state->admin == NULL) {
-        return;
-    }
-    if (!app_is_admin(state)) {
+    if (!app_is_admin(state) || app_admin_ensure(state) == NULL) {
         return;
     }
     app_modal_open(state, MODAL_ADMIN);
@@ -347,7 +344,7 @@ static void app_admin_select(AppState *state, AdminAction action, uint32_t param
 }
 
 void app_admin_on_action(AppState *state, AdminAction action, uint32_t param) {
-    AppAdmin *admin = state->admin;
+    AppAdmin *admin = app_admin_ensure(state);
     if (admin == NULL) {
         return;
     }

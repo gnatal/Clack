@@ -112,12 +112,18 @@ static bool app_docs_has_share(const AppDocState *docs, uint64_t recipient_id, u
 }
 
 static void app_docs_note_share(AppDocState *docs, uint64_t recipient_id, uint32_t key_id) {
-    if (docs->shares != NULL && docs->share_count < APP_DOC_MAX_SHARES &&
-        !app_docs_has_share(docs, recipient_id, key_id)) {
-        docs->shares[docs->share_count].recipient_id = recipient_id;
-        docs->shares[docs->share_count].key_id = key_id;
-        docs->share_count++;
+    if (docs->share_count >= APP_DOC_MAX_SHARES || app_docs_has_share(docs, recipient_id, key_id)) {
+        return;
     }
+    if (docs->shares == NULL) {
+        docs->shares = calloc(APP_DOC_MAX_SHARES, sizeof(AppDocShare));
+        if (docs->shares == NULL) {
+            return;
+        }
+    }
+    docs->shares[docs->share_count].recipient_id = recipient_id;
+    docs->shares[docs->share_count].key_id = key_id;
+    docs->share_count++;
 }
 
 static AppDoc *app_docs_find(AppDocState *docs, uint64_t doc_id) {

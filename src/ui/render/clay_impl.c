@@ -1,4 +1,4 @@
-#define CLAY_MAX_CLIP_ELEMENTS 1024
+#define CLAY_MAX_CLIP_ELEMENTS 512
 #define CLAY_IMPLEMENTATION
 #include "clay.h"
 

@@ -8,7 +8,7 @@
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://gnatal.github.io/Clack/">
   <meta property="og:title" content="Clack — Chat is not a $5,000-a-year problem.">
-  <meta property="og:description" content="Stop paying $8.75/seat/month to send text. Native C11 + SDL3 desktop chat and a 650 KB C hub that runs on a $5 VPS. E2EE, VS Code themes, 87 MB idle RAM, 0 wakeups — zero Electron.">
+  <meta property="og:description" content="Stop paying $8.75/seat/month to send text. Native C11 + SDL3 desktop chat and a 650 KB C hub that runs on a $5 VPS. E2EE, VS Code themes, 80 MB idle RAM, 0 UI wakeups — zero Electron.">
   <meta property="og:image" content="https://gnatal.github.io/Clack/assets/clack-vscode-themes.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Clack — Chat is not a $5,000-a-year problem.">
@@ -79,15 +79,15 @@
           </div>
         </div>
         <ul class="hero__stats" aria-label="Measured idle numbers">
-          <li class="drop" style="--delay:1.5s"><span class="stamp-stat"><b>87 MB</b><span>Idle RAM</span></span></li>
-          <li class="drop" style="--delay:1.7s"><span class="stamp-stat stamp-stat--black"><b>0</b><span>Idle wakeups</span></span></li>
+          <li class="drop" style="--delay:1.5s"><span class="stamp-stat"><b>80 MB</b><span>Idle RAM</span></span></li>
+          <li class="drop" style="--delay:1.7s"><span class="stamp-stat stamp-stat--black"><b>0</b><span>UI wakeups</span></span></li>
           <li class="drop" style="--delay:1.9s"><span class="stamp-stat stamp-stat--red"><b>$0</b><span>Per seat</span></span></li>
         </ul>
       </div>
       <div class="wrap wrap--wide">
         <figure class="shot">
           <img src="assets/clack-vscode-themes.jpg" width="1024" height="535"
-               alt="Clack's VS Code Theme Engine: importing cyberpunk-umbra.json from VS Code restyles the native C11 + SDL3 chat client live at 87 MB idle RAM, 651 KB client binary, and ~180 ms cold start.">
+               alt="Clack's VS Code Theme Engine: importing cyberpunk-umbra.json from VS Code restyles the native C11 + SDL3 chat client live at 80 MB idle RAM on a 50k-message workspace and 113–132 ms cold start.">
           <figcaption>Your editor's theme, now in your chat: import any VS Code <code>*-color-theme.json</code> file live — no restart, no plugin, no Electron.</figcaption>
         </figure>
       </div>
@@ -345,13 +345,13 @@
         </p>
         <div class="stats">
           <div class="stat">
-            <span class="stat__value">87&nbsp;MB</span>
-            <span class="stat__label">Clack's memory at idle (~26&nbsp;MB CPU heap)</span>
+            <span class="stat__value">80&nbsp;MB</span>
+            <span class="stat__label">Clack's memory at idle (~5&nbsp;MB Clack CPU heap, 50k workspace)</span>
             <span class="stat__vs">Slack: ~800&nbsp;MB (6 processes)</span>
           </div>
           <div class="stat">
             <span class="stat__value">0&nbsp;wakeups</span>
-            <span class="stat__label">0.0% CPU at idle, 1 process · 8 threads</span>
+            <span class="stat__label">0.0% CPU at idle (0.01% in --bench-idle), 1 process · 8 threads</span>
             <span class="stat__vs">Slack: ~67 wakeups/s, ~134 threads</span>
           </div>
           <div class="stat">
@@ -394,24 +394,24 @@
                 <td class="compare__metric">Client idle memory<span class="compare__sub">macOS <code>phys_footprint</code> (Activity Monitor)</span></td>
                 <td class="compare__slack"><span class="compare__slack-val">~800.3&nbsp;MB</span> across 6 processes<span class="compare__sub">~514&nbsp;MB non-GPU CPU heap (Chromium + V8 + DOM)</span></td>
                 <td class="compare__clack">
-                  <div class="compare__win-row"><strong>87&nbsp;MB · 1 process</strong><span class="compare__badge">9&times; less RAM</span></div>
-                  <span class="compare__sub"><b>~26&nbsp;MB CPU heap (20&times; smaller)</b> &middot; 128&nbsp;KiB message window</span>
+                  <div class="compare__win-row"><strong>80&nbsp;MB · 1 process</strong><span class="compare__badge">10&times; less RAM</span></div>
+                  <span class="compare__sub"><b>~5&nbsp;MB Clack CPU heap</b> (3.0&ndash;3.5&nbsp;MB at frame 1) &middot; 50k synced workspace</span>
                 </td>
               </tr>
               <tr>
                 <td class="compare__metric">Idle CPU &amp; battery wakeups<span class="compare__sub">10&nbsp;s sample, untouched window</span></td>
                 <td class="compare__slack"><span class="compare__slack-val">~3.2% CPU · ~67 wakeups/s</span><span class="compare__sub">~134 threads constantly ticking in background</span></td>
                 <td class="compare__clack">
-                  <div class="compare__win-row"><strong>0.0% CPU · 0 wakeups/s</strong><span class="compare__badge">Zero idle burn</span></div>
-                  <span class="compare__sub">8 threads, fully asleep in <code>SDL_WaitEventTimeout(-1)</code></span>
+                  <div class="compare__win-row"><strong>0.0% CPU · 0 UI wakeups</strong><span class="compare__badge">Zero idle burn</span></div>
+                  <span class="compare__sub">8 threads, blocking worker queues &amp; <code>SDL_WaitEventTimeout(-1)</code></span>
                 </td>
               </tr>
               <tr>
                 <td class="compare__metric">Cold start to interactive UI</td>
                 <td class="compare__slack"><span class="compare__slack-val">2 – 5 seconds</span><span class="compare__sub">Electron + Chromium + JavaScript bundle init</span></td>
                 <td class="compare__clack">
-                  <div class="compare__win-row"><strong>122&ndash;150&nbsp;ms</strong><span class="compare__badge">13&ndash;41&times; faster</span></div>
-                  <span class="compare__sub">Native Cocoa/Metal window &middot; 14 GPU draw calls / 310 quads &middot; FFmpeg not loaded</span>
+                  <div class="compare__win-row"><strong>113&ndash;132&nbsp;ms</strong><span class="compare__badge">15&ndash;44&times; faster</span></div>
+                  <span class="compare__sub">Native Cocoa/Metal window &middot; 13 GPU draw calls &middot; FFmpeg not loaded</span>
                 </td>
               </tr>
               <tr>
@@ -482,13 +482,13 @@
           </table>
         </div>
         <p class="fineprint">
-          Measured 2026-12-08 after roadmap Part&nbsp;8 on Apple M3 Pro (macOS, Release <code>-O2</code>); the cold-start
-          row was re-measured on 2026-12-20 after the Part&nbsp;22 memory pass (122&ndash;137&nbsp;ms on the welcome
-          screen, 131&ndash;150&nbsp;ms signed in to a 50,000-message workspace, and 99&nbsp;MB footprint after syncing
-          50,000 messages; see
-          <a href="https://github.com/gnatal/Clack/blob/main/documentation/benchmarks.md">benchmarks</a>). Desktop
-          memory, process, CPU and wakeup figures are direct live measurements against Slack on the same machine.
-          Messaging throughput and latency compare Clack's self-hosted loopback/LAN <code>clack_server</code>
+          Measured on Apple M3 Pro (macOS 27.0.1, Release <code>-O2</code>); desktop memory, idle CPU/wakeups, and
+          cold-start rows were re-measured on 2026-12-26 on a 50,000-message synced workspace (113&ndash;132&nbsp;ms
+          signed-in cold start, 3.0&ndash;3.5&nbsp;MB frame-1 app heap, ~4.5&ndash;5.5&nbsp;MB Clack-owned heap,
+          77&ndash;80&nbsp;MB idle footprint, and 0.01% CPU / 0 UI wakeups in <code>--bench-idle 10</code>; see
+          <a href="https://github.com/gnatal/Clack/blob/main/documentation/benchmarks.md">benchmarks</a>). Messaging
+          throughput and latency (measured 2026-12-08) compare Clack's self-hosted loopback/LAN
+          <code>clack_server</code>
           (<code>TCP_NODELAY</code> + XChaCha20-Poly1305 + append-only <code>mmap</code> <code>SegmentLog</code>)
           against Slack's documented cloud API rate limits (<code>chat.postMessage</code>: ~1&nbsp;msg/sec/channel
           sustained) and internet cloud hops&mdash;reflecting both implementation and local vs. multi-tenant SaaS
@@ -1282,8 +1282,9 @@
           <li class="step step--done">
             <span class="step__tag">Done</span>
             <h3>Part 22 · Performance, installers &amp; accessibility</h3>
-            <p>A 122&ndash;150&nbsp;ms cold start (122&ndash;137&nbsp;ms welcome screen, 131&ndash;150&nbsp;ms on a
-              50,000-message workspace) with a 99&nbsp;MB synced 50k footprint and dedicated 512&times;512 text atlas.
+            <p>A 113&ndash;132&nbsp;ms signed-in cold start on a 50,000-message workspace, 3.0&ndash;3.5&nbsp;MB
+              frame-1 app heap, 77&ndash;80&nbsp;MB synced 50k footprint, and 0.01% idle CPU with a single shared
+              font and batched 512&times;512 text atlas.
               Native installers on every OS, an Ed25519-verified auto-updater, VoiceOver and keyboard
               focus navigation, five languages with right-to-left layout, and <code>libclack_client</code> for
               companion apps.</p>
@@ -1442,8 +1443,8 @@ sudo bash install-vps.sh</code></pre>
   <div class="ticker" aria-label="Clack at a glance">
     <div class="ticker__band">
       <div class="ticker__track">
-        <p>87 MB idle RAM<span aria-hidden="true">▸</span>0 idle wakeups<span aria-hidden="true">▸</span>122–150 ms cold start<span aria-hidden="true">▸</span>1.6 MB client<span aria-hidden="true">▸</span>650 KB hub<span aria-hidden="true">▸</span>98 µs p99 delivery<span aria-hidden="true">▸</span>60,419 msgs/s burst<span aria-hidden="true">▸</span>E2EE by default<span aria-hidden="true">▸</span>12 VS Code themes<span aria-hidden="true">▸</span>$0 per seat<span aria-hidden="true">▸</span>MIT licensed<span aria-hidden="true">▸</span></p>
-        <p aria-hidden="true">87 MB idle RAM<span aria-hidden="true">▸</span>0 idle wakeups<span aria-hidden="true">▸</span>122–150 ms cold start<span aria-hidden="true">▸</span>1.6 MB client<span aria-hidden="true">▸</span>650 KB hub<span aria-hidden="true">▸</span>98 µs p99 delivery<span aria-hidden="true">▸</span>60,419 msgs/s burst<span aria-hidden="true">▸</span>E2EE by default<span aria-hidden="true">▸</span>12 VS Code themes<span aria-hidden="true">▸</span>$0 per seat<span aria-hidden="true">▸</span>MIT licensed<span aria-hidden="true">▸</span></p>
+        <p>80 MB idle RAM<span aria-hidden="true">▸</span>0 UI wakeups<span aria-hidden="true">▸</span>113–132 ms cold start<span aria-hidden="true">▸</span>1.6 MB client<span aria-hidden="true">▸</span>650 KB hub<span aria-hidden="true">▸</span>98 µs p99 delivery<span aria-hidden="true">▸</span>60,419 msgs/s burst<span aria-hidden="true">▸</span>E2EE by default<span aria-hidden="true">▸</span>12 VS Code themes<span aria-hidden="true">▸</span>$0 per seat<span aria-hidden="true">▸</span>MIT licensed<span aria-hidden="true">▸</span></p>
+        <p aria-hidden="true">80 MB idle RAM<span aria-hidden="true">▸</span>0 UI wakeups<span aria-hidden="true">▸</span>113–132 ms cold start<span aria-hidden="true">▸</span>1.6 MB client<span aria-hidden="true">▸</span>650 KB hub<span aria-hidden="true">▸</span>98 µs p99 delivery<span aria-hidden="true">▸</span>60,419 msgs/s burst<span aria-hidden="true">▸</span>E2EE by default<span aria-hidden="true">▸</span>12 VS Code themes<span aria-hidden="true">▸</span>$0 per seat<span aria-hidden="true">▸</span>MIT licensed<span aria-hidden="true">▸</span></p>
       </div>
     </div>
   </div>

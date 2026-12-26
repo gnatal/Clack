@@ -243,6 +243,42 @@ static void test_cards_are_kept_apart_from_the_text(void) {
     mw_destroy(&w);
 }
 
+static void test_attachment_pool_reuse(void) {
+    MessageWindow w;
+    CHECK(mw_init(&w) == ERR_OK);
+    CHECK(w.attachments == NULL);
+    CHECK(put(&w, 1, MW_TRIM_OLDEST) == MW_INSERTED);
+    CHECK(w.attachments == NULL);
+    CHECK(mw_msg_attachment(&w, &w.items[0]) == NULL);
+
+    Attachment att = {.kind = ATTACH_KIND_FILE, .size = 42u};
+    CHECK(attachment_set_name(&att, str_from_cstr("doc.txt")));
+    ChatMessageInput in = {
+        .id = 2,
+        .author_id = 1,
+        .author = str_from_cstr("alice"),
+        .body = str_from_cstr("see file"),
+        .has_attachment = true,
+        .attachment = att,
+    };
+    CHECK(mw_insert(&w, &in, MW_TRIM_OLDEST) == MW_INSERTED);
+    const Attachment *got = mw_msg_attachment(&w, &w.items[1]);
+    CHECK(got != NULL && got->size == 42u && strcmp(got->name, "doc.txt") == 0);
+    CHECK(w.attachment_used == 1u);
+
+    CHECK(mw_apply_delete(&w, 2));
+    CHECK(mw_msg_attachment(&w, &w.items[1]) == NULL);
+    CHECK(w.attachment_free_count == 1u);
+
+    in.id = 3;
+    in.attachment.size = 99u;
+    CHECK(mw_insert(&w, &in, MW_TRIM_OLDEST) == MW_INSERTED);
+    CHECK(w.attachment_used == 1u && w.attachment_free_count == 0u);
+    got = mw_msg_attachment(&w, &w.items[2]);
+    CHECK(got != NULL && got->size == 99u);
+    mw_destroy(&w);
+}
+
 int main(void) {
     RUN_TEST(test_cards_are_kept_apart_from_the_text);
     RUN_TEST(test_sorted_insert_and_dedupe);
@@ -252,6 +288,7 @@ int main(void) {
     RUN_TEST(test_many_trims_stay_bounded);
     RUN_TEST(test_reactions_replace_and_cap);
     RUN_TEST(test_reaction_pool_reuse);
+    RUN_TEST(test_attachment_pool_reuse);
     RUN_TEST(test_optimistic_send_and_ack_reconcile);
     RUN_TEST(test_rejects_invalid);
     return test_finish("message_window");

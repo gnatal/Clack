@@ -2,7 +2,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/grow.h"
 #include "ui/app/personal/app_productivity_internal.h"
+
+static bool app_prod_b_grow_scheduled(AppProdB *b, size_t need) {
+    if (need <= b->scheduled_cap) {
+        return true;
+    }
+    void *items = b->scheduled;
+    ErrCode err = grow_reserve(&items, &b->scheduled_cap, need, sizeof(AppScheduledEntry), APP_MAX_SCHEDULED);
+    b->scheduled = items;
+    return err == ERR_OK;
+}
 
 void app_prod_b_on_stored_scheduled(const DbScheduledDraft *d, void *userdata) {
     AppState *state = userdata;
@@ -10,7 +21,7 @@ void app_prod_b_on_stored_scheduled(const DbScheduledDraft *d, void *userdata) {
         return;
     }
     AppProdB *b = state->prod.b;
-    if (b->scheduled_count >= APP_MAX_SCHEDULED) {
+    if (b->scheduled_count >= APP_MAX_SCHEDULED || !app_prod_b_grow_scheduled(b, b->scheduled_count + 1u)) {
         return;
     }
     AppScheduledEntry *e = &b->scheduled[b->scheduled_count++];
@@ -305,7 +316,7 @@ void app_prod_b_on_scheduled_item(AppState *state, const NetEvent *evt) {
         return;
     }
     if (found == b->scheduled_count) {
-        if (b->scheduled_count >= APP_MAX_SCHEDULED) {
+        if (b->scheduled_count >= APP_MAX_SCHEDULED || !app_prod_b_grow_scheduled(b, b->scheduled_count + 1u)) {
             return;
         }
         b->scheduled_count++;

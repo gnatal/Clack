@@ -71,9 +71,36 @@ static void test_threaded_producer_consumer(void) {
     queue_destroy(&queue);
 }
 
+static void *closer_main(void *arg) {
+    Queue *queue = arg;
+    int first = 11;
+    int second = 22;
+    (void)queue_try_push(queue, &first);
+    (void)queue_try_push(queue, &second);
+    queue_close(queue);
+    return NULL;
+}
+
+static void test_blocking_pop_and_close(void) {
+    Queue *queue = NULL;
+    CHECK(queue_create(4, sizeof(int), &queue) == ERR_OK);
+    CHECK(queue_pop_blocking(NULL, NULL) == ERR_INVALID_ARG);
+    pthread_t producer;
+    CHECK(pthread_create(&producer, NULL, closer_main, queue) == 0);
+    int out = 0;
+    CHECK(queue_pop_blocking(queue, &out) == ERR_OK && out == 11);
+    CHECK(queue_pop_blocking(queue, &out) == ERR_OK && out == 22);
+    CHECK(queue_pop_blocking(queue, &out) == ERR_QUEUE_EMPTY);
+    CHECK(queue_pop_wait(queue, &out, 100) == ERR_QUEUE_EMPTY);
+    pthread_join(producer, NULL);
+    queue_close(NULL);
+    queue_destroy(&queue);
+}
+
 int main(void) {
     RUN_TEST(test_fifo_order_and_bounds);
     RUN_TEST(test_invalid_args_and_timeouts);
     RUN_TEST(test_threaded_producer_consumer);
+    RUN_TEST(test_blocking_pop_and_close);
     return test_finish("queue");
 }

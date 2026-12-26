@@ -16,6 +16,8 @@ ErrCode queue_try_pop(Queue *queue, void *out_item);
 
 ErrCode queue_push_wait(Queue *queue, const void *item, uint32_t timeout_ms);
 ErrCode queue_pop_wait(Queue *queue, void *out_item, uint32_t timeout_ms);
+ErrCode queue_pop_blocking(Queue *queue, void *out_item);
+void queue_close(Queue *queue);
 
 size_t queue_count(Queue *queue);
 

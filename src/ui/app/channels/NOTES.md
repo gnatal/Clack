@@ -88,9 +88,9 @@ Channels, group membership, shared docs and search.
 - `uint64_t applied_seq;` — Every op up to here was processed.
 - `uint64_t replica;` — This session's CRDT replica id.
 - `DocKey keys[APP_DOC_MAX_KEYS];` — SECRET.
-- `AppDocShare *shares;` — Heap: APP_DOC_MAX_SHARES.
+- `AppDocShare *shares;` — Lazy heap array of `APP_DOC_MAX_SHARES`, allocated on the first received doc key share.
 - `char result[160];` — A view's last outcome (shown in it).
-- `AppDirEntry directory[APP_DIRECTORY_MAX];` — Browser.
+- `AppDirEntry *directory;` — Lazy heap array of `APP_DIRECTORY_MAX`, allocated when the channel browser or admin channel list receives entries.
 - `CrdtId open_bookmark_folder;` — Part 20: active folder in bookmarks bar (zero = root).
 - `ProtoGuestKind guest_kind;` — Guest invite being prepared.
 - `SidebarLayout layout;` — Personal sidebar layout (SIDEBAR_SYNC).

@@ -37,7 +37,7 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `return ERR_TOO_LARGE;` — Checked before allocating.
 - `ErrCode media_cache_open(const char *dir, MediaCache **out_cache) {` — Cache
 - `if (ea->touch_seq != eb->touch_seq) {` — Untouched files (touch_seq == 0) are older than touched ones; tie-break by mtime then seq.
-- `cache_record_touch((MediaCache *)(uintptr_t)cache, sha256);` — Logical touch for LRU eviction (cast away const for cache metadata only).
+- `cache_record_touch((MediaCache *)(uintptr_t)cache, sha256);` — Logical touch for LRU eviction (cast away const for cache metadata only); the 1024-entry `touches` table is allocated lazily on the first touch so text-only workspaces pay 0 bytes.
 - `int fd = plat_open(dest_path, O_WRONLY | O_CREAT | O_TRUNC | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC,` — The user chose this path in a save dialog (which asks before replacing a file). Never follow a symlink planted at that name.
 - `int fd = plat_open(path, O_RDONLY | PLAT_O_CLOEXEC | PLAT_O_NONBLOCK, 0);` — O_NONBLOCK: opening a FIFO the user picked must not hang the worker.
 
@@ -485,7 +485,7 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `static ErrCode worker_decode_avatar(ByteSlice data, uint32_t max_side, MediaResult *out) {` — Hub renditions are still decoded as hostile input: cropped square (so the mask always fits) and bounded by the large rendition's size.
 - `ErrCode err = media_cache_put(w->cache, job->sha256, data);` — Digest check.
 - `static bool worker_deliver(MediaWorker *w, MediaResult *result) {` — Blocks while the result queue is full, so a UI that stops polling slows the workers down instead of losing results.
-- `ErrCode media_worker_start(MediaCache *cache, MediaWakeFn wake_fn, void *wake_userdata,` — Lifecycle
+- `ErrCode media_worker_start(MediaCache *cache, MediaWakeFn wake_fn, void *wake_userdata,` — Lifecycle: worker threads block indefinitely in `queue_pop_blocking` (0 idle wakeups/s) and exit cleanly when `media_worker_stop` calls `queue_close`.
 - `job->path[sizeof(job->path) - 1u] = '\0';` — Paths are always terminated.
 
 ## `worker.h`

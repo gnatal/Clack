@@ -576,7 +576,8 @@ static void app_apply_page(AppState *state, const StorePage *page, Arena *scratc
     app_unfurl_scan_window(state);
 }
 
-static void app_drain_pages(AppState *state, Arena *scratch) {
+static void app_drain_pages(AppState *state) {
+    static Arena scratch = {0};
     StorePage *page = NULL;
     while (store_poll_page(state->store, &page)) {
         if (page->is_files_list) {
@@ -607,8 +608,9 @@ static void app_drain_pages(AppState *state, Arena *scratch) {
                           page->channel_id == state->active_channel_id;
         if (is_current) {
             state->is_page_pending = false;
-            if (!page->has_failed) {
-                app_apply_page(state, page, scratch);
+            if (!page->has_failed && (scratch.base != NULL || arena_init(&scratch, 64u * 1024u) == ERR_OK)) {
+                app_apply_page(state, page, &scratch);
+                arena_reset(&scratch);
             }
             state->needs_redraw = true;
         }
@@ -626,12 +628,7 @@ void app_drain_events(AppState *state) {
         handled++;
     }
     state->has_backlog = (handled == APP_MAX_EVENTS_PER_DRAIN);
-    static Arena scratch = {0};
-    if (scratch.base == NULL && arena_init(&scratch, 64u * 1024u) != ERR_OK) {
-        return;
-    }
-    app_drain_pages(state, &scratch);
-    arena_reset(&scratch);
+    app_drain_pages(state);
     app_media_drain(state);
     app_call_drain(state);
     app_unfurl_drain(state);
@@ -886,12 +883,20 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
     state->wake_userdata = wake_userdata;
     state->media_event_type = app_media_user_event_type();
     app_prefs_init(state);
-    input_edit_clear(&state->input);
     state->input.multiline = true;
-    input_edit_clear(&state->thread.input);
     state->thread.input.multiline = true;
     for (size_t i = 0; i < APP_MODAL_MAX_FIELDS; i++) {
-        input_edit_clear(&state->modal_inputs[i]);
+        if (state->modal_inputs[i].len > 0 || state->modal_inputs[i].cursor > 0 ||
+            state->modal_inputs[i].anchor > 0 || state->modal_inputs[i].multiline) {
+            input_edit_clear(&state->modal_inputs[i]);
+            state->modal_inputs[i].multiline = false;
+        }
+    }
+    if (state->input.len > 0 || state->input.cursor > 0 || state->input.anchor > 0) {
+        input_edit_clear(&state->input);
+    }
+    if (state->thread.input.len > 0 || state->thread.input.cursor > 0 || state->thread.input.anchor > 0) {
+        input_edit_clear(&state->thread.input);
     }
     ErrCode err = dir_init(&state->dir);
     if (err == ERR_OK) {
@@ -899,12 +904,6 @@ static ErrCode app_init_base(AppState *state, const AppConfig *config, SDL_Rende
     }
     if (err == ERR_OK) {
         err = mw_init(&state->thread.window);
-    }
-    if (err == ERR_OK) {
-        state->unfurl_cache = calloc(APP_UNFURL_CACHE_CAP, sizeof(AppUnfurlEntry));
-        if (state->unfurl_cache == NULL) {
-            err = ERR_OUT_OF_MEMORY;
-        }
     }
     if (err == ERR_OK) {
         uint8_t seed[8] = {0};

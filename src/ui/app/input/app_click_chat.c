@@ -128,8 +128,10 @@ bool app_click_message(AppState *state, const UiHit *hit) {
 }
 
 static void app_click_open_media(AppState *state, uint32_t row) {
-    bool is_image = row < state->window.count && state->window.items[row].has_attachment &&
-                    state->window.items[row].attachment.kind == ATTACH_KIND_IMAGE;
+    const Attachment *att = (row < state->window.count)
+                                ? mw_msg_attachment(&state->window, &state->window.items[row])
+                                : NULL;
+    bool is_image = att != NULL && att->kind == ATTACH_KIND_IMAGE;
     if (is_image) {
         app_media_open_viewer(state, row);
     } else {
@@ -167,8 +169,9 @@ static void app_click_open_thread_media(AppState *state, uint32_t index) {
     if (index == APP_THREAD_ROOT_MEDIA_INDEX) {
         is_image = state->thread.root_has_attachment &&
                    state->thread.root_attachment.kind == ATTACH_KIND_IMAGE;
-    } else if (index < state->thread.window.count && state->thread.window.items[index].has_attachment) {
-        is_image = state->thread.window.items[index].attachment.kind == ATTACH_KIND_IMAGE;
+    } else if (index < state->thread.window.count) {
+        const Attachment *att = mw_msg_attachment(&state->thread.window, &state->thread.window.items[index]);
+        is_image = att != NULL && att->kind == ATTACH_KIND_IMAGE;
     }
     if (is_image) {
         app_media_thread_open_viewer(state, index);

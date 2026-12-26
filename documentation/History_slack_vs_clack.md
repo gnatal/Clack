@@ -42,6 +42,48 @@ which sets `MallocNanoZone=0` and changes the allocator):
 
 ## Entries
 
+### 2026-12-26: Heap, font/atlas & idle-loop pass (50,000-message synced workspace)
+
+**Clack state:** Part 22 + bots (`PROTO_VERSION = 20`) plus the heap and idle-loop
+pass: single shared `TTF_Font` + lazy `mono`/`fallback` faces, batched `512×512`
+glyph atlas with simple LTR Unicode support, adaptive rounded-rect tessellation
+and clip culling, sparse `Attachment` pool in `MessageWindow`, lazy app
+subsystems and SQLite statement preparation (`PRAGMA cache_size = -1024`), and
+blocking background worker queues (`queue_pop_blocking`) + infinite-timeout idle
+transport `poll(-1)`. Measured under the default macOS Terminal allocator
+(`env -u MallocSpaceEfficient -u MallocNanoZone -u MallocStackLogging`) on a
+**50,000-message synced workspace** (50 users, 2 channels, 1,000-message feed
+window).
+**Slack:** Same reference measurement on this machine (Apple M3 Pro, macOS 27.0.1,
+2× Retina display).
+
+| Idle (after Metal drain, 50k synced workspace) | Slack | Clack |
+| ---- | ----- | ----- |
+| Memory (`footprint -p` / Activity Monitor) | **~800.3 MB** | **80 MB** (`77.4 MB` in `--bench-memory 20`) |
+| RSS (`ps`) | **536.3 MB** | **103.7 MB** (`100.2 MB` in `--bench-memory 20`; `82–83 MB` at frame 1) |
+| Non-GPU / App CPU heap | **~514 MB** | **~4.5–5.5 MB Clack-owned** (`3.0–3.5 MB` at frame 1; `11.44 MB` raw `--bench-memory 20` delta with ~5.8 MB macOS 27 AppKit/ColorSync cache) |
+| Processes | 6 | 1 |
+| Threads | ~134 | 8 |
+| CPU (`top -l 2 -s 10` / `--bench-idle 10`) | ~3.2% (main) | **0.0%** (`0.01%`, `0.76 ms` CPU over `10.0 s` in `--bench-idle 10`) |
+| Idle wakeups (`IDLEW` / UI loop) | ~67/s | **0 UI wakeups** (`10` total / 10 s = `1.0/s` in `top` with tray & OS notifications active) |
+| Cold start to interactive UI (50k cached) | 2–5 s | **112.7–131.7 ms** (welcome screen: `128.1–164.2 ms`, runs 2–3: `128.1–128.8 ms`) |
+| Scroll stress (`--bench-frames 300`, 50k) | — | **0.471 ms/frame** layout+draw (`8.520 ms/frame` at 120 Hz Metal) |
+
+**What changed vs. 2026-12-20 (`documentation/benchmarks.md`):**
+* **Frame-1 app heap:** `14.7–16.1 MB → 3.03–3.50 MB` (`-78%`), via single shared
+  `TTF_Font`, batched pre-`SDL_RenderClear` `512×512` atlas upload, adaptive
+  rounded-rect geometry + clip culling, and smaller Clay/frame arenas.
+* **50k synced app heap & footprint:** `26.48 MB → 11.44 MB` raw delta (`-57%`;
+  `~4.5–5.5 MB` Clack-owned after separating macOS 27's post-pump ColorSync
+  window-chrome cache), `99.16 MB → 77.36 MB` footprint (`-22%`), `130.80 MB →
+  100.22 MB` RSS (`-23%`).
+* **Idle CPU & wakeups:** eliminated ~24 wakeups/s of background worker polling
+  (`store`, `media/worker`, `unfurl`, `translate`, `transport`) and verified
+  `0.01%` CPU / `0` UI wakeups over 10 s with `--bench-idle 10` and `0.0%` CPU
+  in `top`.
+
+---
+
 ### 2026-12-08: Part 8 done — Append-only `mmap` storage, zero-copy fan-out & Alice/Bob 1,000-msg benchmark
 
 **Clack state:** Parts 1–8 complete (`TCP_NODELAY` on all client and server

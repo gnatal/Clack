@@ -14,12 +14,6 @@ ErrCode app_channels_init(AppState *state) {
     if (state->chan == NULL) {
         return ERR_OUT_OF_MEMORY;
     }
-    state->chan->docs.shares = calloc(APP_DOC_MAX_SHARES, sizeof(AppDocShare));
-    if (state->chan->docs.shares == NULL) {
-        free(state->chan);
-        state->chan = NULL;
-        return ERR_OUT_OF_MEMORY;
-    }
     sidebar_init(&state->chan->layout);
     bar_init(&state->chan->docs.bar);
     state->chan->guest_kind = PROTO_GUEST_SINGLE;
@@ -33,6 +27,8 @@ void app_channels_shutdown(AppState *state) {
     app_docs_reset(state->chan);
     free(state->chan->docs.shares);
     state->chan->docs.shares = NULL;
+    free(state->chan->directory);
+    state->chan->directory = NULL;
     free(state->chan);
     state->chan = NULL;
 }
@@ -154,6 +150,12 @@ static void app_channels_on_directory(AppState *state, const NetEvent *evt) {
     AppChannels *chan = state->chan;
     if (chan->directory_count >= APP_DIRECTORY_MAX) {
         return;
+    }
+    if (chan->directory == NULL) {
+        chan->directory = calloc(APP_DIRECTORY_MAX, sizeof(AppDirEntry));
+        if (chan->directory == NULL) {
+            return;
+        }
     }
     AppDirEntry *entry = &chan->directory[chan->directory_count];
     memset(entry, 0, sizeof(*entry));
