@@ -30,7 +30,7 @@ Blob uploads and downloads, custom emoji.
 - `ErrCode hub_handle_blob_get(Hub *hub, HubConn *conn, const Packet *p) {` — Download
 - `static uint8_t chunk[PROTO_BLOB_CHUNK_BYTES];` — Hub thread only.
 - `hub_end_download(conn);` — The file shrank or vanished underneath us.
-- `ErrCode hub_handle_send_attachment(Hub *hub, HubConn *conn, const Packet *p) {` — SEND_ATTACHMENT (chat connection)
+- `ErrCode hub_handle_send_attachment(Hub *hub, HubConn *conn, const Packet *p) {` — SEND_ATTACHMENT (chat connection). Accepted only from bot accounts (`is_bot`) in named channels (`!is_dm && !is_group_dm`); people must upload ciphertext blobs and post via `SEND_E2EE`.
 
 ## `hub_emoji.c`
 - **File overview:** Custom emotes and message reactions on the hub (Part 4).

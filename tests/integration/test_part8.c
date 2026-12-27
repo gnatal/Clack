@@ -292,6 +292,18 @@ static ErrCode mini_on_packet(void *ctx, const Packet *p) {
             c->synced_texts[idx][copy] = '\0';
         }
         break;
+    case PACKET_E2EE_MESSAGE:
+        if (p->data.e2ee_message.channel_id == c->general_id && c->synced_count < 512u) {
+            size_t idx = c->synced_count++;
+            c->synced_ids[idx] = p->data.e2ee_message.message_id;
+            size_t copy = p->data.e2ee_message.ciphertext.len;
+            if (copy >= sizeof(c->synced_texts[idx])) {
+                copy = sizeof(c->synced_texts[idx]) - 1u;
+            }
+            memcpy(c->synced_texts[idx], p->data.e2ee_message.ciphertext.ptr, copy);
+            c->synced_texts[idx][copy] = '\0';
+        }
+        break;
     case PACKET_MESSAGE_ACK:
         if (c->acked_count < 512u) {
             c->acked_ids[c->acked_count] = p->data.message_ack.message_id;
@@ -421,10 +433,11 @@ static void test_user_byte_quota_before_disk_append(void) {
         uint32_t prev_errs = alice.error_count;
         uint32_t prev_acks = (uint32_t)alice.acked_count;
         Packet p = {0};
-        p.type = PACKET_SEND_TEXT;
-        p.data.send_text.channel_id = alice.general_id;
-        p.data.send_text.client_nonce = (uint64_t)i + 1u;
-        p.data.send_text.text = str_make(payload, 200);
+        p.type = PACKET_SEND_E2EE;
+        p.data.send_e2ee.channel_id = alice.general_id;
+        p.data.send_e2ee.client_nonce = (uint64_t)i + 1u;
+        p.data.send_e2ee.msg_kind = PROTO_MSG_POST;
+        p.data.send_e2ee.ciphertext = bytes_make((const uint8_t *)payload, 200u);
         CHECK(link_send_packet(alice.link, &p) == ERR_OK);
         int64_t deadline = now_ns() + 3000LL * 1000000LL;
         while (now_ns() < deadline && alice.error_count == prev_errs &&
@@ -443,10 +456,11 @@ static void test_user_byte_quota_before_disk_append(void) {
     for (uint32_t i = 0; i < 5; i++) {
         uint32_t prev_errs = alice.error_count;
         Packet p = {0};
-        p.type = PACKET_SEND_TEXT;
-        p.data.send_text.channel_id = alice.general_id;
-        p.data.send_text.client_nonce = 100u + i;
-        p.data.send_text.text = str_make(payload, 200);
+        p.type = PACKET_SEND_E2EE;
+        p.data.send_e2ee.channel_id = alice.general_id;
+        p.data.send_e2ee.client_nonce = 100u + i;
+        p.data.send_e2ee.msg_kind = PROTO_MSG_POST;
+        p.data.send_e2ee.ciphertext = bytes_make((const uint8_t *)payload, 200u);
         CHECK(link_send_packet(alice.link, &p) == ERR_OK);
         int64_t deadline = now_ns() + 3000LL * 1000000LL;
         while (now_ns() < deadline && alice.error_count == prev_errs) {
@@ -476,10 +490,11 @@ static void test_user_byte_quota_before_disk_append(void) {
     mini_close(&alice_data);
 
     Packet bob_msg = {0};
-    bob_msg.type = PACKET_SEND_TEXT;
-    bob_msg.data.send_text.channel_id = bob.general_id;
-    bob_msg.data.send_text.client_nonce = 777u;
-    bob_msg.data.send_text.text = str_from_cstr("bob still under quota");
+    bob_msg.type = PACKET_SEND_E2EE;
+    bob_msg.data.send_e2ee.channel_id = bob.general_id;
+    bob_msg.data.send_e2ee.client_nonce = 777u;
+    bob_msg.data.send_e2ee.msg_kind = PROTO_MSG_POST;
+    bob_msg.data.send_e2ee.ciphertext = bytes_make((const uint8_t *)"bob still under quota", 21u);
     CHECK(link_send_packet(bob.link, &bob_msg) == ERR_OK);
     dl = now_ns() + 3000LL * 1000000LL;
     while (now_ns() < dl && bob.acked_count == 0u) {
@@ -498,10 +513,11 @@ static void test_user_byte_quota_before_disk_append(void) {
                        saved_alice_token));
     CHECK(mini_wait_ready(&alice, 10000));
     Packet p = {0};
-    p.type = PACKET_SEND_TEXT;
-    p.data.send_text.channel_id = alice.general_id;
-    p.data.send_text.client_nonce = 999u;
-    p.data.send_text.text = str_make(payload, 200);
+    p.type = PACKET_SEND_E2EE;
+    p.data.send_e2ee.channel_id = alice.general_id;
+    p.data.send_e2ee.client_nonce = 999u;
+    p.data.send_e2ee.msg_kind = PROTO_MSG_POST;
+    p.data.send_e2ee.ciphertext = bytes_make((const uint8_t *)payload, 200u);
     CHECK(link_send_packet(alice.link, &p) == ERR_OK);
     dl = now_ns() + 3000LL * 1000000LL;
     while (now_ns() < dl && alice.error_count == 0u && alice.acked_count == 0u) {
@@ -611,10 +627,11 @@ static void test_sigkill_crash_recovery_mid_burst(void) {
         char text[64];
         int n = snprintf(text, sizeof(text), "burst-msg-%04u-payload-check", (unsigned)i);
         Packet p = {0};
-        p.type = PACKET_SEND_TEXT;
-        p.data.send_text.channel_id = c.general_id;
-        p.data.send_text.client_nonce = (uint64_t)i;
-        p.data.send_text.text = str_make(text, (size_t)n);
+        p.type = PACKET_SEND_E2EE;
+        p.data.send_e2ee.channel_id = c.general_id;
+        p.data.send_e2ee.client_nonce = (uint64_t)i;
+        p.data.send_e2ee.msg_kind = PROTO_MSG_POST;
+        p.data.send_e2ee.ciphertext = bytes_make((const uint8_t *)text, (size_t)n);
         if (link_send_packet(c.link, &p) != ERR_OK) {
             break;
         }
@@ -623,7 +640,7 @@ static void test_sigkill_crash_recovery_mid_burst(void) {
         if (c.acked_count >= 60u) {
             for (uint32_t extra = 1; extra <= 5 && i + extra <= 200; extra++) {
                 Packet p2 = p;
-                p2.data.send_text.client_nonce = (uint64_t)(i + extra);
+                p2.data.send_e2ee.client_nonce = (uint64_t)(i + extra);
                 (void)link_send_packet(c.link, &p2);
             }
             (void)link_flush(c.link);
@@ -679,10 +696,11 @@ static void test_sigkill_crash_recovery_mid_burst(void) {
 
     uint64_t highest_recovered = after.synced_ids[after.synced_count - 1u];
     Packet post_msg = {0};
-    post_msg.type = PACKET_SEND_TEXT;
-    post_msg.data.send_text.channel_id = after.general_id;
-    post_msg.data.send_text.client_nonce = 9001u;
-    post_msg.data.send_text.text = str_from_cstr("recovered-and-healthy");
+    post_msg.type = PACKET_SEND_E2EE;
+    post_msg.data.send_e2ee.channel_id = after.general_id;
+    post_msg.data.send_e2ee.client_nonce = 9001u;
+    post_msg.data.send_e2ee.msg_kind = PROTO_MSG_POST;
+    post_msg.data.send_e2ee.ciphertext = bytes_make((const uint8_t *)"recovered-and-healthy", 21u);
     CHECK(link_send_packet(after.link, &post_msg) == ERR_OK);
     int64_t dl = now_ns() + 5000LL * 1000000LL;
     while (now_ns() < dl && after.acked_count == 0u) {
@@ -813,13 +831,18 @@ static ErrCode load_on_packet(void *ctx, const Packet *p) {
         }
         break;
     }
-    case PACKET_MESSAGE: {
-        int ch = load_channel_index_by_id(h, p->data.message.channel_id);
+    case PACKET_MESSAGE:
+    case PACKET_E2EE_MESSAGE: {
+        bool is_e2ee = (p->type == PACKET_E2EE_MESSAGE);
+        uint64_t ch_id = is_e2ee ? p->data.e2ee_message.channel_id : p->data.message.channel_id;
+        uint64_t id = is_e2ee ? p->data.e2ee_message.message_id : p->data.message.message_id;
+        const char *body = is_e2ee ? (const char *)p->data.e2ee_message.ciphertext.ptr : p->data.message.text.ptr;
+        size_t body_len = is_e2ee ? p->data.e2ee_message.ciphertext.len : p->data.message.text.len;
+        int ch = load_channel_index_by_id(h, ch_id);
         if (ch < 0) {
             break;
         }
         LoadChanState *st = &c->chans[ch];
-        uint64_t id = p->data.message.message_id;
         if (id <= st->last_id) {
             st->duplicates++;
             break;
@@ -829,13 +852,11 @@ static ErrCode load_on_packet(void *ctx, const Packet *p) {
         st->order_hash = (st->order_hash ^ id) * 1099511628211ull;
         h->total_deliveries++;
         h->round_deliveries++;
-        if (p->data.message.text.len >= 3 && p->data.message.text.ptr[0] == 'S' &&
-            p->data.message.text.ptr[1] == ':') {
+        if (body_len >= 3 && body[0] == 'S' && body[1] == ':') {
             char num[16] = {0};
             size_t len = 0;
-            while (2u + len < p->data.message.text.len && len < sizeof(num) - 1u &&
-                   p->data.message.text.ptr[2u + len] != ':') {
-                num[len] = p->data.message.text.ptr[2u + len];
+            while (2u + len < body_len && len < sizeof(num) - 1u && body[2u + len] != ':') {
+                num[len] = body[2u + len];
                 len++;
             }
             char *end = NULL;
@@ -1076,9 +1097,10 @@ static void test_load_250_clients_20_channels_fanout_latency(void) {
             int n = snprintf(text, sizeof(text), "S:%u:round-%u-ch-%u", (unsigned)seq,
                              (unsigned)round, (unsigned)c);
             Packet msg = {0};
-            msg.type = PACKET_SEND_TEXT;
-            msg.data.send_text.channel_id = h->channel_ids[c];
-            msg.data.send_text.text = str_make(text, (size_t)n);
+            msg.type = PACKET_SEND_E2EE;
+            msg.data.send_e2ee.channel_id = h->channel_ids[c];
+            msg.data.send_e2ee.msg_kind = PROTO_MSG_POST;
+            msg.data.send_e2ee.ciphertext = bytes_make((const uint8_t *)text, (size_t)n);
             h->send_times_ns[seq] = now_ns();
             CHECK(link_send_packet(h->clients[sender].link, &msg) == ERR_OK);
             CHECK(link_flush(h->clients[sender].link) == ERR_OK);

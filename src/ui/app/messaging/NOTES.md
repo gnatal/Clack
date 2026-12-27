@@ -91,6 +91,7 @@ Writing, sending, forwarding and translating messages, with their media and emoj
 - `static void SDLCALL app_media_dialog_done(void *userdata, const char *const *filelist, int fi...` — File dialogs and drops
 - `static void SDLCALL app_media_dialog_done(void *userdata, const char *const *filelist, int fi...` — Runs on whatever thread SDL calls it from: only builds and posts an event.
 - `job.encrypt_e2ee = true;` — Every file is end-to-end encrypted (Part 9 DMs, Part 10 groups).
+- `static bool app_media_send_one_staged(` — Refuses to send if `att->e2ee.is_encrypted` is false (fails closed; no plaintext `SEND_ATTACHMENT` fallback).
 - `SDL_ShowSaveFileDialog(app_media_dialog_done, pick, SDL_GetRenderWindow(state->renderer), NUL...` — Only a default the user sees and can change: the sanitized display name.
 - `free(event->user.data1);` — The workspace that asked is gone.
 - `static void app_media_on_progress(AppState *state, const NetEvent *evt) {` — Network events

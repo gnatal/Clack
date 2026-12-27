@@ -50,16 +50,16 @@ for (;;) {
   Every announced channel is synced right away, which also subscribes it to live messages.
 - **Secrets:** the password and token are copied and wiped. `clack_client_session_token()` hands a fresh session token out **once** (store it in the OS keychain). Then reconnect with `.session_token`.
 - **Scope of ABI v1:**
-  - Included: plain-text channels and DMs, sending text, and paging history.
-  - Not included yet: end-to-end encrypted channels (they need the client's local key store, `db/`), files, calls and reactions. Events for those are dropped rather than passed through half-mapped.
+  - Included: connecting with TLS and hub-key pinning, bots posting text/cards (`clack_client_send_text` / `clack_client_send_card`), slash commands and card interactions, and paging unencrypted (bot) history.
+  - Not included yet: end-to-end encrypted channels (they need the client's local key store, `db/`), files, calls and reactions. Because hubs refuse unencrypted messages from people, `clack_client_send_text()` succeeds only for bot accounts until E2EE is added to `libclack_client`. Events for unmapped features are dropped rather than passed through half-mapped.
 - **Bots:** `clack_client_connect_bot()` signs in with a bot token. `register_command`, `interaction`, `respond` and `send_card` (all prefixed `clack_client_`) handle commands and cards. The library verifies the signature of every interaction and drops old or repeated ones. A bot asks for messages itself with `clack_client_request_history()`; passing `CLACK_HISTORY_NONE` starts at new ones. These functions were added without changing ABI version 1. See [`bots.md`](bots.md) and [`tools/bots/`](../tools/bots/README.md).
 - **Compatibility:** structs passed in start with `struct_size`, so later versions can add fields. A caller checks `clack_abi_version() == CLACK_ABI_VERSION` once at load.
 
-`tests/integration/test_client_abi.c` uses only the public header against an in-process hub. It covers:
+`tests/integration/test_client_abi.c` exercises the public header against an in-process hub. It covers:
 
 - Registration.
-- A message between two companions (emoji included).
-- Refusal of invalid UTF-8.
+- Refusal of invalid UTF-8 and hub refusal (`FORBIDDEN`) when a person attempts to send unencrypted text.
+- A bot message delivered to a companion client (emoji included).
 - Resuming with the session token and the pinned identity.
 - Refusing a hub whose identity does not match.
 

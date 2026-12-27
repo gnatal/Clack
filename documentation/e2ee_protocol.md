@@ -302,3 +302,9 @@ envelopes (version byte `0x10`) reuse `0x15` / `0x55`. Full details are in
   - Binary scan of the hub's SQLite DB, WAL, append-only `.seg` files, and blob
     store confirming **zero occurrences** of plaintext message text, filenames,
     or file contents.
+- **Plaintext Refusal (`tests/integration/test_no_plaintext.c`, `tests/integration/test_plain_client.c`):**
+  - Hub refuses `PACKET_SEND_TEXT` and `PACKET_SEND_ATTACHMENT` from people in
+    named channels, 1:1 DMs, and group DMs (`PROTO_ERR_FORBIDDEN`); only bot
+    accounts may send unencrypted messages in named channels.
+  - Desktop client drops incoming unencrypted `PACKET_MESSAGE` from non-bots or
+    outside named channels.

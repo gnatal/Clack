@@ -9,7 +9,9 @@ Extracted code comments for `tools/`, anchored by file and nearby symbol.
 
 ## `loadgen.c`
 - **File overview:** clack_loadgen: mock clients for load-testing a hub with a real UI attached.
-- **File overview:** Starts N bot accounts. The first bot creates M channels and invites every other bot (and optionally a human user via --invite); then every bot posts to the channels round-robin at a fixed interval. Watch the result in the real client, e.g. with --bench-frames to measure FPS under load.
+- **File overview:** Starts N mock user accounts. Each generates an E2EE identity and publishes it on sign-in. The first creates M channels and invites every other account (and optionally a human user via --invite); each distributes Sender Keys (`SEND_SENDER_KEY`) to known channel members (rate-paced to stay within `HUB_SENDER_KEY_BURST` / `HUB_SENDER_KEY_PER_SECOND`) and posts v2 Sender Keys envelopes (`SEND_E2EE`) round-robin at a fixed interval. Watch the result in the real client, e.g. with --bench-frames to measure FPS under load.
+- `static bool lg_invite_ready(const Loadgen *lg, uint32_t k, int64_t now) {` — When `--invite` names an existing user, wait briefly for their `MEMBER` event on channel `k` before sending the first post so they receive every bot's Sender Key from message #1.
+- `static bool lg_all_ready(const Loadgen *lg) {` — Wait until every account has signed in and the hub has echoed its `IDENTITY_KEY`, so Sender Keys can be sealed to every member without racing key publication.
 - `#include <errno.h>` — --emoji 1 makes the posts emoji-heavy (ZWJ families, flags, skin tones, right-to-left text, emoji-only "jumbo" posts, walls of custom emotes) and makes a few bots react. --emote-file registers that image as --emotes custom emotes named <prefix>_e0.. (Part 4 rendering benchmark).
 - `#include <errno.h>` — The hub's default rate limits are for humans; start the hub with higher limits for load tests, e.g. --rate-burst 1000 --rate-per-sec 1000 --register-burst 1000 --register-per-sec 1000.
 - `#include <errno.h>` — Bots create their accounts (password LG_PASSWORD) on first use and sign in with it on later runs with the same --prefix.

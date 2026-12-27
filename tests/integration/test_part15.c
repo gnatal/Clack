@@ -142,17 +142,28 @@ static void client_on_user(Client *c, const NetEvent *evt) {
     c->user_count++;
 }
 
-static void client_on_message(Client *c, const NetEvent *evt) {
+static void client_check_mention(Client *c, uint64_t author_id, StrSlice text) {
     c->message_count++;
     MentionSelf self = {.self_name = str_from_cstr(c->name), .is_online = true};
     NotifyInput in = {0};
-    in.is_own_message = evt->data.message.author_id == c->user_id;
-    in.mention_hits = mention_hits_self(str_make(evt->data.message.text, evt->data.message.text_len), &self);
+    in.is_own_message = author_id == c->user_id;
+    in.mention_hits = mention_hits_self(text, &self);
     in.is_fresh = true;
     in.desktop_enabled = true;
     if (notify_decide(&in).counts_as_mention) {
         c->mention_count++;
     }
+}
+
+static void client_on_message(Client *c, const NetEvent *evt) {
+    client_check_mention(c, evt->data.message.author_id,
+                         str_make(evt->data.message.text, evt->data.message.text_len));
+}
+
+static void client_on_e2ee_message(Client *c, const NetEvent *evt) {
+    client_check_mention(c, evt->data.e2ee_message.author_id,
+                         str_make((const char *)evt->data.e2ee_message.ciphertext,
+                                  evt->data.e2ee_message.ciphertext_len));
 }
 
 static void client_on_link(Client *c, const NetEvent *evt) {
@@ -221,6 +232,7 @@ static void client_handle(Client *c, const NetEvent *evt) {
     case NET_EVT_USER:             client_on_user(c, evt); break;
     case NET_EVT_CHANNEL:          client_on_channel(c, evt); break;
     case NET_EVT_MESSAGE:          client_on_message(c, evt); break;
+    case NET_EVT_E2EE_MESSAGE:     client_on_e2ee_message(c, evt); break;
     case NET_EVT_PROFILE:          client_on_profile(c, evt); break;
     case NET_EVT_USER_GROUP:       client_on_group(c, evt); break;
     case NET_EVT_DEVICE_LINK:      client_on_link(c, evt); break;
@@ -426,9 +438,13 @@ static void test_mention_routing(Fixture *f) {
     uint32_t alice_msgs = f->alice.message_count;
     uint32_t alice2_msgs = f->alice2.message_count;
     NetCommand cmd = {0};
-    CHECK(net_command_make_send_text(f->bob.general_id, str_from_cstr("@alice can you review?"), &cmd) == ERR_OK);
+    static const char m1[] = "@alice can you review?";
+    static const char m2[] = "lunch at noon";
+    CHECK(net_command_make_send_e2ee(f->bob.general_id, 0u, bytes_make((const uint8_t *)m1, sizeof(m1) - 1u),
+                                     &cmd) == ERR_OK);
     send_cmd(&f->bob, &cmd);
-    CHECK(net_command_make_send_text(f->bob.general_id, str_from_cstr("lunch at noon"), &cmd) == ERR_OK);
+    CHECK(net_command_make_send_e2ee(f->bob.general_id, 0u, bytes_make((const uint8_t *)m2, sizeof(m2) - 1u),
+                                     &cmd) == ERR_OK);
     send_cmd(&f->bob, &cmd);
     pump_until(all, 3, &f->alice.message_count, alice_msgs + 2u);
     pump_until(all, 3, &f->alice2.message_count, alice2_msgs + 2u);

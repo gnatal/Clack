@@ -46,6 +46,8 @@ typedef struct {
     uint32_t messages;
     uint64_t message_id;
     uint64_t message_author;
+    uint32_t e2ee_messages;
+    uint64_t e2ee_message_id;
     char text[PROTO_MAX_TEXT_BYTES + 1];
     uint32_t ephemerals;
     char ephemeral[512];
@@ -172,6 +174,10 @@ static void human_event(Human *h, const NetEvent *evt) {
         h->message_id = evt->data.message.message_id;
         h->message_author = evt->data.message.author_id;
         snprintf(h->text, sizeof(h->text), "%s", evt->data.message.text);
+        break;
+    case NET_EVT_E2EE_MESSAGE:
+        h->e2ee_messages++;
+        h->e2ee_message_id = evt->data.e2ee_message.message_id;
         break;
     case NET_EVT_COMMAND:
         h->commands++;
@@ -373,12 +379,20 @@ static void test_people_cannot_forge_cards(void) {
     int n = snprintf(body, sizeof(body), "fake%s%s", CARD_MARKER, CARD_JSON);
     NetCommand cmd = {0};
     uint32_t seen = g_alice.messages;
+    uint32_t mallory_errors = g_mallory.errors;
     CHECK(net_command_make_send_text(g_mallory.general_id, str_make(body, (size_t)n), &cmd) == ERR_OK);
     CHECK(transport_send(g_mallory.t, &cmd) == ERR_OK);
-    WAIT_FOR(g_alice.messages == seen + 1u);
+    WAIT_FOR(g_mallory.errors == mallory_errors + 1u);
+    CHECK(g_mallory.last_error == ERR_FORBIDDEN && g_alice.messages == seen);
+
+    uint32_t e2ee_seen = g_alice.e2ee_messages;
+    CHECK(net_command_make_send_e2ee(g_mallory.general_id, 0u, bytes_make((const uint8_t *)body, (size_t)n), &cmd) ==
+          ERR_OK);
+    CHECK(transport_send(g_mallory.t, &cmd) == ERR_OK);
+    WAIT_FOR(g_alice.e2ee_messages == e2ee_seen + 1u);
     uint32_t errors = g_alice.errors;
     uint32_t interactions = g_bot.interactions;
-    press(&g_alice, g_alice.message_id, 0);
+    press(&g_alice, g_alice.e2ee_message_id, 0);
     WAIT_FOR(g_alice.errors == errors + 1u);
     CHECK(net_command_make_bot_respond(1, true, str_from_cstr("x"), &cmd) == ERR_OK);
     CHECK(transport_send(g_alice.t, &cmd) == ERR_OK);

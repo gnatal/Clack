@@ -189,6 +189,25 @@ On login the bootstrap order is **SENDER_KEYS → channels → backfill**
 reaches the client, and history decrypts on the first pass rather than staying
 as "can't decrypt yet" placeholders.
 
+### Plaintext refusal (hub & client)
+
+The hub refuses unencrypted `SEND_TEXT` and `SEND_ATTACHMENT` from people
+(`!is_bot`) in every channel (named channels, DMs, and group DMs) with
+`PROTO_ERR_FORBIDDEN` before touching rate limits or the segment log. Only bot
+accounts (`is_bot`) may post unencrypted messages or attachments, and only in
+named channels ([bots.md](bots.md)).
+
+As defense in depth against an outdated or hostile hub, the desktop client
+(`app_on_message`) also drops any incoming unencrypted `PACKET_MESSAGE` unless
+its author is a known bot in a named channel, and `app_media_send_staged` fails
+closed instead of falling back to unencrypted `SEND_ATTACHMENT`. `clack_loadgen`
+generates per-account E2EE identities, distributes Sender Keys, and posts
+encrypted `SEND_E2EE` group envelopes.
+
+Verified end to end by `tests/integration/test_no_plaintext.c` (hub refusal,
+bot exception, and `clack_loadgen` decryption with zero plaintext on hub disk)
+and `tests/integration/test_plain_client.c` (client refusal).
+
 ## 5. Eviction / rotation flow
 
 ```
@@ -263,8 +282,6 @@ readable to M. That is inherent to any group scheme.
 * A malicious hub can replay old SKDMs or envelopes, or drop them. It cannot
   forge them (signatures) or read them. A replayed SKDM for an epoch we already
   hold is ignored, and a replayed message cannot reuse a consumed message key.
-* The hub still accepts plaintext `SEND_TEXT` in named channels, for loadgen and
-  older clients. This client always encrypts group messages.
 
 ## 7. Client-side search
 

@@ -206,6 +206,9 @@ static void client_handle(Client *c, const NetEvent *evt) {
         c->bsync_count++;
         break;
     case NET_EVT_E2EE_MESSAGE:
+        if (c->msg_count < MAX_RECORDS) {
+            c->msg_ids[c->msg_count++] = evt->data.e2ee_message.message_id;
+        }
         if (c->e2ee_count < MAX_RECORDS) {
             c->e2ee_channel_ids[c->e2ee_count] = evt->data.e2ee_message.channel_id;
         }
@@ -290,7 +293,8 @@ static void send_cmd(Client *c, NetCommand *cmd) {
 
 static void send_text(Client *c, const char *text) {
     NetCommand cmd = {0};
-    CHECK(net_command_make_send_text(c->channel_id, str_from_cstr(text), &cmd) == ERR_OK);
+    CHECK(net_command_make_send_e2ee(c->channel_id, 0u, bytes_make((const uint8_t *)text, strlen(text)), &cmd) ==
+          ERR_OK);
     send_cmd(c, &cmd);
 }
 

@@ -278,13 +278,23 @@ static void app_on_message_ack(AppState *state, const NetEvent *evt) {
     }
 }
 
-static void app_on_message(AppState *state, const NetEvent *evt) {
+void app_on_message(AppState *state, const NetEvent *evt) {
     DirChannel *channel = dir_find_channel(&state->dir, evt->data.message.channel_id);
     uint64_t id = evt->data.message.message_id;
     if (channel == NULL || id <= channel->last_message_id) {
         return;
     }
     channel->last_message_id = id;
+    const DirUser *author = dir_find_user(&state->dir, evt->data.message.author_id);
+    bool is_bot_in_named = channel->dm_peer_id == 0 && !channel->is_group_dm &&
+                           author != NULL && author->is_bot;
+    if (!is_bot_in_named) {
+        LOG_WARN("dropping unencrypted message %llu from non-bot user %llu in channel %llu",
+                 (unsigned long long)id, (unsigned long long)evt->data.message.author_id,
+                 (unsigned long long)channel->id);
+        return;
+    }
+    popout_registry_sync_channel(&state->popouts, channel->id, id);
     app_prod_on_message(state, channel->id, evt->data.message.author_id);
     DbMessage row = {0};
     row.id = id;
@@ -412,8 +422,6 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
         app_channels_on_member_change(state, evt->data.member.channel_id);
         break;
     case NET_EVT_MESSAGE:
-        popout_registry_sync_channel(&state->popouts, evt->data.message.channel_id,
-                                     evt->data.message.message_id);
         app_on_message(state, evt);
         break;
     case NET_EVT_E2EE_MESSAGE:

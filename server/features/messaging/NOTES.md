@@ -24,6 +24,7 @@ Message history: sending, editing, deleting, syncing and backfill.
 - `hub_metrics_observe_fanout(&hub->ops.metrics, hub_monotonic_us() - start_us);` — Part 13: /metrics fan-out latency histogram (encrypt + queue for all).
 - `static size_t e2ee_blob_count(const Packet *p) {` — Index 0 is the main blob, 1..n the extra ones, so ownership checks and channel-blob records walk all of them in one loop.
 - `static ErrCode hub_e2ee_store(Hub *hub, HubConn *conn, const Packet *p, uint64_t message_id, int64_t sent_at,` — Order matters: segment log first, then message metadata, and only then advance `next_message_id` and the author's stored bytes. A failure before that leaves no id gap and no quota charge. `out_stored` is false when the quota refused the message (an error was already sent).
+- `ErrCode hub_handle_send_text(Hub *hub, HubConn *conn, const Packet *p) {` — Plaintext `SEND_TEXT` is accepted only from bot accounts (`is_bot`) in named channels (`!is_dm && !is_group_dm`). People must send `SEND_E2EE`; any plaintext attempt gets `PROTO_ERR_FORBIDDEN` before touching rate limits or the segment log.
 
 ## `hub_sync.c`
 - **File overview:** Scrollback: SYNC pages a channel's history (then its reaction changes) straight out of the mmap'd segment log; BACKFILL_ALL does the same across every channel the user belongs to.

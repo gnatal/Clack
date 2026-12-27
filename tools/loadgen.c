@@ -6,21 +6,31 @@
 
 #include "core/bigbuf.h"
 #include "core/emoji_data.h"
+#include "core/grow.h"
 #include "core/log.h"
 #include "crypto/crypto.h"
+#include "crypto/e2ee.h"
+#include "crypto/sender_keys.h"
 #include "net/transport.h"
 
-#define LG_MAX_BOTS     200u
-#define LG_MAX_CHANNELS 32u
-#define LG_MAX_PREFIX   16u
-#define LG_POLL_MS      2
-#define LG_REPORT_MS    5000
-#define LG_DRAIN_MS     3000
-#define LG_MAX_EMOTES   64u
-#define LG_EMOTE_WALL   60u
-#define LG_REACTORS     3u
-#define LG_PATH_BYTES   1024u
-#define LG_PASSWORD     "loadgen-bot-password"
+#define LG_MAX_BOTS       200u
+#define LG_MAX_CHANNELS   32u
+#define LG_MAX_PEERS      4096u
+#define LG_MAX_PREFIX     16u
+#define LG_POLL_MS        2
+#define LG_REPORT_MS      5000
+#define LG_DRAIN_MS       3000
+#define LG_MAX_EMOTES     64u
+#define LG_EMOTE_WALL     60u
+#define LG_REACTORS       3u
+#define LG_PATH_BYTES     1024u
+#define LG_POST_CAP       1024u
+#define LG_INNER_CAP      1200u
+#define LG_ENV_CAP        1536u
+#define LG_SKDM_BURST     480u
+#define LG_SKDM_PER_SEC   60u
+#define LG_INVITE_WAIT_MS 2000
+#define LG_PASSWORD       "loadgen-bot-password"
 
 typedef struct {
     char host[NET_MAX_HOST_BYTES + 1];
@@ -37,11 +47,37 @@ typedef struct {
 } LgConfig;
 
 typedef struct {
+    uint64_t user_id;
+    E2eePublicBundle bundle;
+} LgPeerKey;
+
+typedef struct {
+    uint64_t id;
+    uint64_t *members;
+    size_t member_count;
+    size_t member_cap;
+} LgChannel;
+
+typedef struct {
+    SkChain chain;
+    uint64_t *recipients;
+    size_t recipient_count;
+    size_t recipient_cap;
+} LgSenderKey;
+
+typedef struct {
     Transport *transport;
     char name[PROTO_MAX_NAME_BYTES + 1];
+    uint64_t user_id;
     bool is_online;
+    bool has_identity;
+    bool identity_published;
+    E2eeIdentity identity;
     uint64_t channel_ids[LG_MAX_CHANNELS];
     bool has_invited[LG_MAX_CHANNELS];
+    LgSenderKey keys[LG_MAX_CHANNELS];
+    uint32_t skdm_tokens;
+    int64_t skdm_refill_ms;
     uint32_t sent;
     int64_t next_post_ms;
 } LgBot;
@@ -49,6 +85,12 @@ typedef struct {
 typedef struct {
     LgConfig config;
     LgBot *bots;
+    LgChannel channels[LG_MAX_CHANNELS];
+    LgPeerKey *peers;
+    size_t peer_count;
+    size_t peer_cap;
+    uint64_t invite_user_id;
+    int64_t created_at_ms;
     uint64_t received;
     uint64_t errors;
     uint8_t *emote_data;
@@ -157,6 +199,12 @@ static int64_t lg_now_ms(void) {
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+static int64_t lg_wall_clock_ms(void) {
+    struct timespec ts = {0};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 static void lg_sleep_ms(int ms) {
     struct timespec ts = {0, (long)ms * 1000000L};
     nanosleep(&ts, NULL);
@@ -170,6 +218,103 @@ static void lg_send(Loadgen *lg, LgBot *bot, NetCommand *cmd) {
     if (transport_send(bot->transport, cmd) != ERR_OK) {
         net_command_release(cmd);
         lg->errors++;
+    }
+}
+
+static bool lg_u64_list_has(const uint64_t *items, size_t count, uint64_t value) {
+    for (size_t i = 0; i < count; i++) {
+        if (items[i] == value) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void lg_u64_list_add(uint64_t **items, size_t *count, size_t *cap, uint64_t value) {
+    if (value == 0 || lg_u64_list_has(*items, *count, value)) {
+        return;
+    }
+    void *ptr = *items;
+    if (grow_reserve(&ptr, cap, *count + 1u, sizeof(uint64_t), LG_MAX_PEERS) != ERR_OK) {
+        return;
+    }
+    *items = ptr;
+    (*items)[(*count)++] = value;
+}
+
+static void lg_u64_list_remove(uint64_t *items, size_t *count, uint64_t value) {
+    for (size_t i = 0; i < *count; i++) {
+        if (items[i] == value) {
+            items[i] = items[*count - 1u];
+            (*count)--;
+            return;
+        }
+    }
+}
+
+static const E2eePublicBundle *lg_find_peer(const Loadgen *lg, uint64_t user_id) {
+    for (size_t i = 0; i < lg->peer_count; i++) {
+        if (lg->peers[i].user_id == user_id) {
+            return &lg->peers[i].bundle;
+        }
+    }
+    return NULL;
+}
+
+static void lg_upsert_peer(Loadgen *lg, uint64_t user_id, const E2eePublicBundle *bundle) {
+    for (size_t i = 0; i < lg->peer_count; i++) {
+        if (lg->peers[i].user_id == user_id) {
+            lg->peers[i].bundle = *bundle;
+            return;
+        }
+    }
+    void *ptr = lg->peers;
+    if (grow_reserve(&ptr, &lg->peer_cap, lg->peer_count + 1u, sizeof(LgPeerKey), LG_MAX_PEERS) != ERR_OK) {
+        return;
+    }
+    lg->peers = ptr;
+    lg->peers[lg->peer_count++] = (LgPeerKey){.user_id = user_id, .bundle = *bundle};
+}
+
+static int32_t lg_find_channel_index(const Loadgen *lg, uint64_t channel_id) {
+    for (uint32_t k = 0; k < lg->config.channels; k++) {
+        if (lg->channels[k].id == channel_id && channel_id != 0) {
+            return (int32_t)k;
+        }
+    }
+    return -1;
+}
+
+static void lg_reset_channel_keys(Loadgen *lg, uint32_t k) {
+    for (uint32_t i = 0; i < lg->config.bots; i++) {
+        sk_chain_wipe(&lg->bots[i].keys[k].chain);
+        lg->bots[i].keys[k].recipient_count = 0;
+    }
+}
+
+static void lg_publish_identity(Loadgen *lg, LgBot *bot) {
+    NetCommand cmd = {.type = NET_CMD_PUBLISH_IDENTITY};
+    memcpy(cmd.data.publish_identity.ed25519_pk, bot->identity.pub.ed25519_pk, E2EE_ED25519_PK_BYTES);
+    memcpy(cmd.data.publish_identity.x25519_pk, bot->identity.pub.x25519_pk, E2EE_X25519_PK_BYTES);
+    memcpy(cmd.data.publish_identity.signature, bot->identity.pub.signature, E2EE_SIG_BYTES);
+    lg_send(lg, bot, &cmd);
+}
+
+static void lg_on_identity_key(Loadgen *lg, const NetEvent *evt) {
+    E2eePublicBundle bundle = {0};
+    memcpy(bundle.ed25519_pk, evt->data.identity_key.ed25519_pk, E2EE_ED25519_PK_BYTES);
+    memcpy(bundle.x25519_pk, evt->data.identity_key.x25519_pk, E2EE_X25519_PK_BYTES);
+    memcpy(bundle.signature, evt->data.identity_key.signature, E2EE_SIG_BYTES);
+    if (!e2ee_bundle_verify(&bundle)) {
+        return;
+    }
+    uint64_t uid = evt->data.identity_key.user_id;
+    lg_upsert_peer(lg, uid, &bundle);
+    for (uint32_t i = 0; i < lg->config.bots; i++) {
+        LgBot *bot = &lg->bots[i];
+        if (bot->user_id == uid && memcmp(&bot->identity.pub, &bundle, sizeof(bundle)) == 0) {
+            bot->identity_published = true;
+        }
     }
 }
 
@@ -211,7 +356,11 @@ static void lg_on_channel(Loadgen *lg, uint32_t bot_index, const NetEvent *evt) 
     for (uint32_t k = 0; k < lg->config.channels; k++) {
         lg_channel_name(&lg->config, k, name, sizeof(name));
         if (strcmp(name, evt->data.channel.name) == 0) {
-            lg->bots[bot_index].channel_ids[k] = evt->data.channel.channel_id;
+            uint64_t ch_id = evt->data.channel.channel_id;
+            lg->bots[bot_index].channel_ids[k] = ch_id;
+            lg->channels[k].id = ch_id;
+            lg_u64_list_add(&lg->channels[k].members, &lg->channels[k].member_count,
+                            &lg->channels[k].member_cap, lg->bots[bot_index].user_id);
             if (bot_index == 0) {
                 lg_invite_all(lg, k);
             }
@@ -220,31 +369,67 @@ static void lg_on_channel(Loadgen *lg, uint32_t bot_index, const NetEvent *evt) 
     }
 }
 
-static void lg_maybe_react(Loadgen *lg, uint32_t bot_index, const NetEvent *evt) {
-    uint64_t id = evt->data.message.message_id;
-    if (lg->config.emoji == 0 || bot_index == 0 || bot_index > LG_REACTORS || id % 3u != 0) {
+static void lg_on_member(Loadgen *lg, const NetEvent *evt) {
+    int32_t k = lg_find_channel_index(lg, evt->data.member.channel_id);
+    if (k >= 0) {
+        lg_u64_list_add(&lg->channels[k].members, &lg->channels[k].member_count,
+                        &lg->channels[k].member_cap, evt->data.member.user_id);
+    }
+}
+
+static void lg_on_member_left(Loadgen *lg, const NetEvent *evt) {
+    int32_t k = lg_find_channel_index(lg, evt->data.member_left.channel_id);
+    if (k >= 0) {
+        lg_u64_list_remove(lg->channels[k].members, &lg->channels[k].member_count,
+                           evt->data.member_left.user_id);
+        lg_reset_channel_keys(lg, (uint32_t)k);
+    }
+}
+
+static void lg_maybe_react(Loadgen *lg, uint32_t bot_index, uint64_t channel_id, uint64_t message_id) {
+    if (lg->config.emoji == 0 || bot_index == 0 || bot_index > LG_REACTORS || message_id % 3u != 0) {
         return;
     }
     static const char *const names[] = {"+1", "heart", "joy", "tada", "fire", "eyes"};
     NetCommand cmd = {0};
     cmd.type = NET_CMD_REACT;
-    cmd.data.react.channel_id = evt->data.message.channel_id;
-    cmd.data.react.message_id = id;
-    snprintf(cmd.data.react.name, sizeof(cmd.data.react.name), "%s", names[(id + bot_index) % 6u]);
+    cmd.data.react.channel_id = channel_id;
+    cmd.data.react.message_id = message_id;
+    snprintf(cmd.data.react.name, sizeof(cmd.data.react.name), "%s", names[(message_id + bot_index) % 6u]);
     cmd.data.react.is_add = true;
     lg_send(lg, &lg->bots[bot_index], &cmd);
 }
 
 static void lg_restart_bot(Loadgen *lg, uint32_t index);
 
+static void lg_on_welcome(Loadgen *lg, LgBot *bot, const NetEvent *evt) {
+    bot->user_id = evt->data.welcome.user_id;
+    bot->is_online = true;
+    lg_publish_identity(lg, bot);
+}
+
+static void lg_on_user(Loadgen *lg, const NetEvent *evt) {
+    if (lg->config.invite[0] != '\0' && strcmp(evt->data.user.name, lg->config.invite) == 0) {
+        lg->invite_user_id = evt->data.user.user_id;
+    }
+}
+
 static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt) {
     LgBot *bot = &lg->bots[bot_index];
     switch (evt->type) {
-    case NET_EVT_WELCOME:      bot->is_online = true; break;
+    case NET_EVT_WELCOME:      lg_on_welcome(lg, bot, evt); break;
+    case NET_EVT_USER:         lg_on_user(lg, evt); break;
     case NET_EVT_CHANNEL:      lg_on_channel(lg, bot_index, evt); break;
+    case NET_EVT_MEMBER:       lg_on_member(lg, evt); break;
+    case NET_EVT_MEMBER_LEFT:  lg_on_member_left(lg, evt); break;
+    case NET_EVT_IDENTITY_KEY: lg_on_identity_key(lg, evt); break;
     case NET_EVT_MESSAGE:
         lg->received++;
-        lg_maybe_react(lg, bot_index, evt);
+        lg_maybe_react(lg, bot_index, evt->data.message.channel_id, evt->data.message.message_id);
+        break;
+    case NET_EVT_E2EE_MESSAGE:
+        lg->received++;
+        lg_maybe_react(lg, bot_index, evt->data.e2ee_message.channel_id, evt->data.e2ee_message.message_id);
         break;
     case NET_EVT_DISCONNECTED: bot->is_online = false; break;
     case NET_EVT_SERVER_ERROR:
@@ -262,18 +447,16 @@ static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt
                     evt->data.sync_done.up_to_reaction_seq);
         }
         break;
-    case NET_EVT_SECURED:
-    case NET_EVT_USER:
-    case NET_EVT_MEMBER:
-    case NET_EVT_TRANSFER_PROGRESS:
     case NET_EVT_UPLOAD_DONE:
     case NET_EVT_UPLOAD_FAILED:
         if (bot_index == 0) {
             lg->is_emote_in_flight = false;
         }
         break;
+    case NET_EVT_SECURED:
+    case NET_EVT_TRANSFER_PROGRESS:
     case NET_EVT_BLOB_FETCHED:
-    case NET_EVT_BLOB_FAILED:  break;
+    case NET_EVT_BLOB_FAILED:
     case NET_EVT_EMOTE:
     case NET_EVT_REACTION:
     case NET_EVT_PROFILE:
@@ -282,9 +465,6 @@ static void lg_handle_event(Loadgen *lg, uint32_t bot_index, const NetEvent *evt
     case NET_EVT_CALL_ENDED:
     case NET_EVT_CALL_STATE:
     case NET_EVT_MESSAGE_ACK:
-    case NET_EVT_IDENTITY_KEY:
-    case NET_EVT_E2EE_MESSAGE:
-    case NET_EVT_MEMBER_LEFT:
     case NET_EVT_PIN_UPDATE:
     case NET_EVT_TYPING:
     case NET_EVT_READ_CURSOR:
@@ -368,6 +548,13 @@ static void lg_restart_bot(Loadgen *lg, uint32_t index) {
 static ErrCode lg_start_bot(Loadgen *lg, uint32_t index) {
     LgBot *bot = &lg->bots[index];
     snprintf(bot->name, sizeof(bot->name), "%s-b%u", lg->config.prefix, (unsigned)index);
+    ErrCode err = e2ee_identity_generate(&bot->identity);
+    if (err != ERR_OK) {
+        return err;
+    }
+    bot->has_identity = true;
+    bot->skdm_tokens = LG_SKDM_BURST;
+    bot->skdm_refill_ms = lg_now_ms();
     return lg_connect_bot(lg, bot, NET_AUTH_REGISTER);
 }
 
@@ -468,6 +655,104 @@ static int lg_format_post(const Loadgen *lg, const LgBot *bot, char *out, size_t
     }
 }
 
+static void lg_refill_skdm_tokens(LgBot *bot, int64_t now) {
+    if (now <= bot->skdm_refill_ms) {
+        return;
+    }
+    uint64_t add = ((uint64_t)(now - bot->skdm_refill_ms) * LG_SKDM_PER_SEC) / 1000u;
+    if (add == 0) {
+        return;
+    }
+    uint64_t total = (uint64_t)bot->skdm_tokens + add;
+    bot->skdm_tokens = (total > LG_SKDM_BURST) ? LG_SKDM_BURST : (uint32_t)total;
+    bot->skdm_refill_ms = now;
+}
+
+static bool lg_send_skdm(Loadgen *lg, LgBot *bot, uint64_t ch_id, const SkChain *chain, uint64_t uid,
+                         const E2eePublicBundle *peer) {
+    uint8_t sealed[SK_DIST_SEALED_BYTES];
+    size_t len = 0;
+    ErrCode err = sk_dist_seal(&bot->identity, bot->user_id, peer, uid, ch_id, chain,
+                               sealed, sizeof(sealed), &len);
+    NetCommand cmd = {0};
+    if (err == ERR_OK) {
+        err = net_command_make_send_sender_key(ch_id, uid, chain->epoch, bytes_make(sealed, len), &cmd);
+    }
+    crypto_wipe(sealed, sizeof(sealed));
+    if (err != ERR_OK) {
+        lg->errors++;
+        return false;
+    }
+    lg_send(lg, bot, &cmd);
+    return true;
+}
+
+static bool lg_prepare_channel_key(Loadgen *lg, LgBot *bot, uint32_t k, int64_t now) {
+    LgSenderKey *sk = &bot->keys[k];
+    if (sk->chain.epoch == 0 || sk->chain.iteration == UINT32_MAX) {
+        sk_chain_wipe(&sk->chain);
+        sk->recipient_count = 0;
+        if (sk_chain_generate(&sk->chain) != ERR_OK) {
+            lg->errors++;
+            return false;
+        }
+    }
+    lg_refill_skdm_tokens(bot, now);
+    const LgChannel *ch = &lg->channels[k];
+    for (size_t i = 0; i < ch->member_count; i++) {
+        uint64_t uid = ch->members[i];
+        if (lg_u64_list_has(sk->recipients, sk->recipient_count, uid)) {
+            continue;
+        }
+        const E2eePublicBundle *peer = lg_find_peer(lg, uid);
+        if (peer == NULL) {
+            continue;
+        }
+        if (bot->skdm_tokens == 0) {
+            return false;
+        }
+        if (!lg_send_skdm(lg, bot, ch->id, &sk->chain, uid, peer)) {
+            return false;
+        }
+        bot->skdm_tokens--;
+        lg_u64_list_add(&sk->recipients, &sk->recipient_count, &sk->recipient_cap, uid);
+    }
+    return true;
+}
+
+static bool lg_invite_ready(const Loadgen *lg, uint32_t k, int64_t now) {
+    if (lg->config.invite[0] == '\0' || lg->invite_user_id == 0 ||
+        now - lg->created_at_ms >= LG_INVITE_WAIT_MS) {
+        return true;
+    }
+    return lg_u64_list_has(lg->channels[k].members, lg->channels[k].member_count, lg->invite_user_id);
+}
+
+static void lg_send_e2ee_post(Loadgen *lg, LgBot *bot, uint32_t k, StrSlice text) {
+    uint8_t inner[LG_INNER_CAP];
+    uint8_t env[LG_ENV_CAP];
+    size_t inner_len = 0;
+    size_t env_len = 0;
+    E2eePayloadInput in = {.kind = E2EE_MSG_POST, .text = text};
+    ErrCode err = e2ee_payload_encode_v2(&in, inner, sizeof(inner), &inner_len);
+    if (err == ERR_OK) {
+        err = sk_group_seal_v2(&bot->identity, &bot->keys[k].chain, bot->channel_ids[k], bot->user_id,
+                               (uint64_t)bot->sent + 1u, lg_wall_clock_ms(), E2EE_MSG_POST, 0u,
+                               bytes_make(inner, inner_len), env, sizeof(env), &env_len);
+    }
+    crypto_wipe(inner, sizeof(inner));
+    NetCommand cmd = {0};
+    if (err == ERR_OK) {
+        err = net_command_make_send_e2ee_ex(bot->channel_ids[k], 0u, PROTO_MSG_POST, 0u, 0u, false,
+                                            bytes_make(env, env_len), &cmd);
+    }
+    if (err == ERR_OK) {
+        lg_send(lg, bot, &cmd);
+    } else {
+        lg->errors++;
+    }
+}
+
 static bool lg_post(Loadgen *lg, uint32_t bot_index, int64_t now) {
     LgBot *bot = &lg->bots[bot_index];
     uint32_t limit = lg->config.messages_per_bot;
@@ -478,23 +763,23 @@ static bool lg_post(Loadgen *lg, uint32_t bot_index, int64_t now) {
         return false;
     }
     uint32_t k = (bot->sent + bot_index) % lg->config.channels;
-    if (bot->channel_ids[k] == 0) {
+    if (bot->channel_ids[k] == 0 || !lg_invite_ready(lg, k, now) || !lg_prepare_channel_key(lg, bot, k, now)) {
         return false;
     }
-    char text[1024];
+    char text[LG_POST_CAP];
     int len = lg_format_post(lg, bot, text, sizeof(text));
-    NetCommand cmd = {0};
-    if (len > 0 && net_command_make_send_text(bot->channel_ids[k], str_make(text, (size_t)len), &cmd) == ERR_OK) {
-        lg_send(lg, bot, &cmd);
+    if (len > 0) {
+        size_t n = ((size_t)len < sizeof(text)) ? (size_t)len : sizeof(text) - 1u;
+        lg_send_e2ee_post(lg, bot, k, str_make(text, n));
     }
     bot->sent++;
     bot->next_post_ms = now + lg->config.interval_ms;
     return false;
 }
 
-static bool lg_all_online(const Loadgen *lg) {
+static bool lg_all_ready(const Loadgen *lg) {
     for (uint32_t i = 0; i < lg->config.bots; i++) {
-        if (!lg->bots[i].is_online) {
+        if (!lg->bots[i].is_online || !lg->bots[i].identity_published) {
             return false;
         }
     }
@@ -516,8 +801,9 @@ static void lg_run(Loadgen *lg) {
     for (;;) {
         lg_drain(lg);
         int64_t now = lg_now_ms();
-        if (!has_created && lg_all_online(lg)) {
+        if (!has_created && lg_all_ready(lg)) {
             lg_create_channels(lg);
+            lg->created_at_ms = now;
             has_created = true;
         }
         if (has_created) {
@@ -541,6 +827,30 @@ static void lg_run(Loadgen *lg) {
         }
         lg_sleep_ms(LG_POLL_MS);
     }
+}
+
+static void lg_cleanup(Loadgen *lg) {
+    for (uint32_t i = 0; lg->bots != NULL && i < lg->config.bots; i++) {
+        transport_stop(&lg->bots[i].transport);
+        for (uint32_t k = 0; k < LG_MAX_CHANNELS; k++) {
+            sk_chain_wipe(&lg->bots[i].keys[k].chain);
+            free(lg->bots[i].keys[k].recipients);
+            lg->bots[i].keys[k].recipients = NULL;
+        }
+        if (lg->bots[i].has_identity) {
+            e2ee_identity_wipe(&lg->bots[i].identity);
+        }
+    }
+    free(lg->bots);
+    lg->bots = NULL;
+    for (uint32_t k = 0; k < LG_MAX_CHANNELS; k++) {
+        free(lg->channels[k].members);
+        lg->channels[k].members = NULL;
+    }
+    free(lg->peers);
+    lg->peers = NULL;
+    bigbuf_free(lg->emote_data);
+    lg->emote_data = NULL;
 }
 
 int main(int argc, char **argv) {
@@ -571,12 +881,6 @@ int main(int argc, char **argv) {
     } else {
         LOG_ERROR("could not start bots: %s", err_str(err));
     }
-    for (uint32_t i = 0; i < lg.config.bots; i++) {
-        transport_stop(&lg.bots[i].transport);
-    }
-    free(lg.bots);
-    lg.bots = NULL;
-    bigbuf_free(lg.emote_data);
-    lg.emote_data = NULL;
+    lg_cleanup(&lg);
     return (err == ERR_OK) ? 0 : 1;
 }

@@ -271,8 +271,13 @@ ErrCode hub_handle_send_e2ee(Hub *hub, HubConn *conn, const Packet *p) {
 
 ErrCode hub_handle_send_text(Hub *hub, HubConn *conn, const Packet *p) {
     uint64_t channel_id = p->data.send_text.channel_id;
+    if (!hub->users[conn->user_index].is_bot) {
+        hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
+        return ERR_OK;
+    }
     int32_t ch = hub_find_channel_by_id(hub, channel_id);
-    if (ch < 0 || !hub_is_member(hub, conn->user_index, ch)) {
+    if (ch < 0 || !hub_is_member(hub, conn->user_index, ch) ||
+        hub->channels[ch].is_dm || hub->channels[ch].is_group_dm) {
         hub_send_error(conn, PROTO_ERR_FORBIDDEN, channel_id);
         return ERR_OK;
     }

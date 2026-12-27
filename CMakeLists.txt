@@ -612,7 +612,7 @@ clack_strict(clack_template_bot)
 
 # Mock clients for load testing a running hub (see README).
 add_executable(clack_loadgen tools/loadgen.c)
-target_link_libraries(clack_loadgen PRIVATE clack_net)
+target_link_libraries(clack_loadgen PRIVATE clack_net clack_crypto)
 clack_strict(clack_loadgen)
 
 if(CLACK_SERVER_ONLY)
@@ -795,7 +795,7 @@ clack_test(test_crypto     tests/unit/test_crypto.c     clack_crypto)
 clack_test(test_e2ee       tests/unit/test_e2ee.c       clack_crypto clack_net clack_db clack_ui_logic PkgConfig::SODIUM)
 clack_test(test_sender_keys tests/unit/test_sender_keys.c clack_crypto)
 # The app layer is not a library: reuse the client's own objects, minus the entry point.
-foreach(app_test test_dm_replay test_auth_refused test_key_change test_unreads_view)
+foreach(app_test test_dm_replay test_auth_refused test_key_change test_unreads_view test_plain_client)
     clack_test(${app_test} tests/integration/${app_test}.c
         clack_core clack_crypto clack_keychain clack_net clack_db clack_media clack_ui_logic clay
         clack_platform clack_platform_desktop SDL3::SDL3 SDL3_ttf::SDL3_ttf)
@@ -911,6 +911,10 @@ if(NOT WIN32 AND NOT CLACK_CLIENT_ONLY)
     set_tests_properties(test_apps PROPERTIES TIMEOUT 120)
     clack_test(test_client_abi tests/integration/test_client_abi.c clack_client clack_hub clack_net clack_crypto)
     set_tests_properties(test_client_abi PROPERTIES TIMEOUT 120)
+    clack_test(test_no_plaintext tests/integration/test_no_plaintext.c clack_hub clack_net clack_crypto)
+    target_compile_definitions(test_no_plaintext PRIVATE CLACK_LOADGEN_BIN="$<TARGET_FILE:clack_loadgen>")
+    add_dependencies(test_no_plaintext clack_loadgen)
+    set_tests_properties(test_no_plaintext PROPERTIES TIMEOUT 120)
 endif()
 clack_test(test_part20 tests/integration/test_part20.c clack_net clack_crypto clack_db clack_media_codec clack_ui_logic)
 set_tests_properties(test_part20 PROPERTIES TIMEOUT 120)

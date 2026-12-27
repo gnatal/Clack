@@ -266,6 +266,50 @@ static void app_media_on_prepared_staged(AppState *state, MediaResult *result) {
     slot->is_ready = true;
 }
 
+static bool app_media_send_one_staged(AppState *state, const DirChannel *channel, uint64_t parent_id,
+                                      bool broadcast, StrSlice msg_text, AppStagedAttachment *slot,
+                                      uint8_t *env) {
+    const Attachment *att = &slot->attachment;
+    if (!att->e2ee.is_encrypted) {
+        LOG_WARN("refusing to send an unencrypted attachment");
+        return false;
+    }
+    size_t env_len = 0;
+    ErrCode err = (channel->dm_peer_id != 0)
+                      ? app_e2ee_seal_attachment(state, channel, parent_id, broadcast, msg_text,
+                                                 att, env, SK_MAX_ENVELOPE_BYTES, &env_len)
+                      : app_group_seal_attachment(state, channel, parent_id, broadcast, msg_text,
+                                                  att, env, SK_MAX_ENVELOPE_BYTES, &env_len);
+    NetCommand cmd = {0};
+    if (err == ERR_OK) {
+        err = net_command_make_e2ee_upload_ex(channel->id, parent_id, broadcast,
+                                              att->e2ee.cipher_sha256, att->e2ee.cipher_size,
+                                              bytes_make(env, env_len), &slot->bytes, &cmd);
+    }
+    if (err == ERR_OK) {
+        err = transport_send(state->transport, &cmd);
+    }
+    if (err != ERR_OK) {
+        net_command_release(&cmd);
+        LOG_WARN("could not send an attachment: %s", err_str(err));
+        return false;
+    }
+    Attachment tracked = *att;
+    memcpy(tracked.sha256, att->e2ee.cipher_sha256, ATTACH_SHA256_BYTES);
+    tracked.size = att->e2ee.cipher_size;
+    AppUpload *up = app_media_track_upload(state, &tracked);
+    if (up != NULL) {
+        up->parent_id = parent_id;
+    }
+    if (slot->preview != NULL) {
+        SDL_DestroyTexture(slot->preview);
+        slot->preview = NULL;
+    }
+    bigbuf_free(slot->bytes);
+    slot->bytes = NULL;
+    return true;
+}
+
 bool app_media_send_staged(AppState *state, const DirChannel *channel, uint64_t parent_id,
                            bool broadcast, StrSlice text, bool in_thread) {
     AppAttachmentTray *tray = app_media_tray(state, in_thread);
@@ -277,10 +321,7 @@ bool app_media_send_staged(AppState *state, const DirChannel *channel, uint64_t 
             return false;
         }
     }
-    if (state->conn_status != CONN_STATUS_ONLINE) {
-        return false;
-    }
-    if (app_media_free_upload_slots(state) < tray->count) {
+    if (state->conn_status != CONN_STATUS_ONLINE || app_media_free_upload_slots(state) < tray->count) {
         return false;
     }
     uint8_t *env = malloc(SK_MAX_ENVELOPE_BYTES);
@@ -289,50 +330,10 @@ bool app_media_send_staged(AppState *state, const DirChannel *channel, uint64_t 
     }
     size_t sent_count = 0;
     for (size_t i = 0; i < tray->count; i++) {
-        AppStagedAttachment *slot = &tray->items[i];
-        const Attachment *att = &slot->attachment;
         StrSlice msg_text = (i == 0) ? text : str_make("", 0);
-        NetCommand cmd = {0};
-        ErrCode err = ERR_OK;
-        if (att->e2ee.is_encrypted) {
-            size_t env_len = 0;
-            err = (channel->dm_peer_id != 0)
-                      ? app_e2ee_seal_attachment(state, channel, parent_id, broadcast, msg_text,
-                                                 att, env, SK_MAX_ENVELOPE_BYTES, &env_len)
-                      : app_group_seal_attachment(state, channel, parent_id, broadcast, msg_text,
-                                                  att, env, SK_MAX_ENVELOPE_BYTES, &env_len);
-            if (err == ERR_OK) {
-                err = net_command_make_e2ee_upload_ex(channel->id, parent_id, broadcast,
-                                                      att->e2ee.cipher_sha256,
-                                                      att->e2ee.cipher_size,
-                                                      bytes_make(env, env_len), &slot->bytes, &cmd);
-            }
-        } else {
-            err = net_command_make_upload(channel->id, att, &slot->bytes, &cmd);
-        }
-        if (err == ERR_OK) {
-            err = transport_send(state->transport, &cmd);
-        }
-        if (err != ERR_OK) {
-            net_command_release(&cmd);
-            LOG_WARN("could not send an attachment: %s", err_str(err));
+        if (!app_media_send_one_staged(state, channel, parent_id, broadcast, msg_text, &tray->items[i], env)) {
             break;
         }
-        Attachment tracked = *att;
-        if (att->e2ee.is_encrypted) {
-            memcpy(tracked.sha256, att->e2ee.cipher_sha256, ATTACH_SHA256_BYTES);
-            tracked.size = att->e2ee.cipher_size;
-        }
-        AppUpload *up = app_media_track_upload(state, &tracked);
-        if (up != NULL) {
-            up->parent_id = parent_id;
-        }
-        if (slot->preview != NULL) {
-            SDL_DestroyTexture(slot->preview);
-            slot->preview = NULL;
-        }
-        bigbuf_free(slot->bytes);
-        slot->bytes = NULL;
         sent_count++;
     }
     free(env);

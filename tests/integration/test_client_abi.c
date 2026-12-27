@@ -7,6 +7,7 @@
 
 #include "clack/clack_client.h"
 #include "hub/hub.h"
+#include "net/transport.h"
 #include "test_util.h"
 
 #define TEST_PASSWORD "companion-abi-password"
@@ -79,6 +80,8 @@ typedef struct {
     bool was_refused;
     uint8_t identity[CLACK_IDENTITY_BYTES];
     uint64_t general_id;
+    uint32_t errors;
+    int32_t last_error;
     char last_text[256];
 } Seen;
 
@@ -101,12 +104,60 @@ static void pump(ClackClient *c, Seen *seen) {
             snprintf(seen->last_text, sizeof(seen->last_text), "%s", evt.text);
             CHECK(strlen(evt.text) == evt.text_len);
             break;
+        case CLACK_EVENT_ERROR:
+            seen->errors++;
+            seen->last_error = evt.error;
+            break;
         case CLACK_EVENT_DISCONNECTED:
             seen->was_refused = seen->was_refused || !seen->is_signed_in;
             break;
         default: break;
         }
     }
+}
+
+static void create_bot_in_general(const LiveHub *lh, uint64_t general_id, char out_token[PROTO_MAX_ADMIN_TEXT_BYTES + 1]) {
+    Transport *t = NULL;
+    NetCredentials creds = {.method = NET_AUTH_LOGIN, .password_len = sizeof(TEST_PASSWORD) - 1u};
+    snprintf(creds.user_name, sizeof(creds.user_name), "alice");
+    memcpy(creds.password, TEST_PASSWORD, creds.password_len);
+    CHECK(transport_start(&creds, NULL, NULL, &t) == ERR_OK);
+    NetCommand conn = {.type = NET_CMD_CONNECT};
+    snprintf(conn.data.connect.host, sizeof(conn.data.connect.host), "127.0.0.1");
+    conn.data.connect.port = lh->port;
+    CHECK(transport_send(t, &conn) == ERR_OK);
+
+    bool welcomed = false;
+    uint64_t bot_id = 0;
+    bool added = false;
+    out_token[0] = '\0';
+    for (int i = 0; i < WAIT_STEPS && !added; i++) {
+        NetEvent evt = {0};
+        while (transport_poll_event(t, &evt)) {
+            if (evt.type == NET_EVT_WELCOME && !welcomed) {
+                welcomed = true;
+                NetCommand cmd = {0};
+                CHECK(net_command_make_admin(PROTO_ADMIN_BOT_CREATE, 0, 0, (uint32_t)PROTO_SCOPE_MASK,
+                                             str_from_cstr("abibot"), &cmd) == ERR_OK);
+                CHECK(transport_send(t, &cmd) == ERR_OK);
+            } else if (evt.type == NET_EVT_ADMIN_RESULT && bot_id == 0) {
+                CHECK(evt.data.admin_result.error == ERR_OK);
+                bot_id = evt.data.admin_result.target_id;
+                snprintf(out_token, PROTO_MAX_ADMIN_TEXT_BYTES + 1u, "%s", evt.data.admin_result.text);
+                NetCommand cmd = {0};
+                CHECK(net_command_make_admin(PROTO_ADMIN_BOT_CHANNEL, bot_id, general_id, 1,
+                                             str_make("", 0), &cmd) == ERR_OK);
+                CHECK(transport_send(t, &cmd) == ERR_OK);
+            } else if (evt.type == NET_EVT_ADMIN_RESULT && bot_id != 0) {
+                CHECK(evt.data.admin_result.error == ERR_OK);
+                added = true;
+            }
+            net_event_release(&evt);
+        }
+        test_sleep_us(5000);
+    }
+    CHECK(added && out_token[0] != '\0');
+    transport_stop(&t);
 }
 
 static ClackClient *connect_as(const LiveHub *lh, const char *name, bool is_new, const uint8_t *token,
@@ -156,8 +207,8 @@ static void test_message_round_trip(const LiveHub *lh) {
     Seen a = {0};
     Seen b = {0};
     ClackClient *alice = connect_as(lh, "alice", true, NULL, NULL);
-    ClackClient *bob = connect_as(lh, "bob", true, NULL, NULL);
     wait_until(alice, &a, &a.is_signed_in);
+    ClackClient *bob = connect_as(lh, "bob", true, NULL, NULL);
     wait_until(bob, &b, &b.is_signed_in);
     CHECK(a.is_secured && a.is_signed_in && b.is_signed_in);
     for (int i = 0; i < WAIT_STEPS && (a.general_id == 0 || b.general_id == 0); i++) {
@@ -170,11 +221,33 @@ static void test_message_round_trip(const LiveHub *lh) {
     CHECK(clack_client_send_text(alice, a.general_id, "\xff\xfe", 2) == CLACK_E_INVALID_UTF8);
     static const char hello[] = "hello from the C ABI \xf0\x9f\x91\x8b";
     CHECK(clack_client_send_text(alice, a.general_id, hello, sizeof(hello) - 1u) == CLACK_OK);
+    for (int i = 0; i < WAIT_STEPS && a.errors == 0; i++) {
+        clack_client_wait(alice, 10);
+        pump(alice, &a);
+    }
+    CHECK(a.errors == 1u && a.last_error == (int32_t)ERR_FORBIDDEN);
+
+    char bot_token[PROTO_MAX_ADMIN_TEXT_BYTES + 1];
+    create_bot_in_general(lh, a.general_id, bot_token);
+    ClackClient *bot = NULL;
+    Seen bot_seen = {0};
+    CHECK(clack_client_create(&bot) == CLACK_OK);
+    ClackConnectOptions bo = {.struct_size = sizeof(bo), .host = "127.0.0.1", .port = lh->port,
+                              .user_name = "abibot"};
+    CHECK(clack_client_connect_bot(bot, &bo, bot_token) == CLACK_OK);
+    wait_until(bot, &bot_seen, &bot_seen.is_signed_in);
+    for (int i = 0; i < WAIT_STEPS && bot_seen.general_id == 0; i++) {
+        clack_client_wait(bot, 10);
+        pump(bot, &bot_seen);
+    }
+    CHECK(bot_seen.general_id == a.general_id);
+    CHECK(clack_client_send_text(bot, bot_seen.general_id, hello, sizeof(hello) - 1u) == CLACK_OK);
     for (int i = 0; i < WAIT_STEPS && strcmp(b.last_text, hello) != 0; i++) {
         clack_client_wait(bob, 10);
         pump(bob, &b);
     }
     CHECK(strcmp(b.last_text, hello) == 0);
+    clack_client_destroy(bot);
     clack_client_destroy(bob);
 
     uint8_t token[CLACK_SESSION_TOKEN_BYTES];

@@ -225,16 +225,11 @@ static void client_on_channel(Client *c, const NetEvent *evt) {
     }
 }
 
-static void client_on_message(Client *c, const NetEvent *evt) {
-    Tracked *ch = client_channel(c, evt->data.message.channel_id);
+static void client_record_message(Client *c, uint64_t channel_id, uint64_t id) {
+    Tracked *ch = client_channel(c, channel_id);
     if (ch == NULL) {
         return;
     }
-    if (evt->data.message.has_attachment) {
-        c->attachments_seen++;
-        c->last_attachment = evt->data.message.attachment;
-    }
-    uint64_t id = evt->data.message.message_id;
     if (id <= ch->last_id) {
         ch->duplicates++;
         return;
@@ -243,6 +238,35 @@ static void client_on_message(Client *c, const NetEvent *evt) {
     c->last_message_id = id;
     ch->received++;
     ch->order_hash = (ch->order_hash ^ id) * 1099511628211ull;
+}
+
+static void client_on_message(Client *c, const NetEvent *evt) {
+    if (client_channel(c, evt->data.message.channel_id) == NULL) {
+        return;
+    }
+    if (evt->data.message.has_attachment) {
+        c->attachments_seen++;
+        c->last_attachment = evt->data.message.attachment;
+    }
+    client_record_message(c, evt->data.message.channel_id, evt->data.message.message_id);
+}
+
+static void client_on_e2ee_message(Client *c, const NetEvent *evt) {
+    if (client_channel(c, evt->data.e2ee_message.channel_id) == NULL) {
+        return;
+    }
+    if (evt->data.e2ee_message.has_blob) {
+        c->attachments_seen++;
+        memset(&c->last_attachment, 0, sizeof(c->last_attachment));
+        memcpy(c->last_attachment.sha256, evt->data.e2ee_message.blob_sha256, ATTACH_SHA256_BYTES);
+        c->last_attachment.size = evt->data.e2ee_message.blob_size;
+        if (evt->data.e2ee_message.ciphertext != NULL) {
+            attachment_set_name(&c->last_attachment,
+                                str_make((const char *)evt->data.e2ee_message.ciphertext,
+                                         evt->data.e2ee_message.ciphertext_len));
+        }
+    }
+    client_record_message(c, evt->data.e2ee_message.channel_id, evt->data.e2ee_message.message_id);
 }
 
 static void client_on_sync_done(Client *c, const NetEvent *evt) {
@@ -332,8 +356,8 @@ static void client_on_event(Client *c, NetEvent *evt) {
         c->last_ack_message_id = evt->data.message_ack.message_id;
         c->last_ack_channel_id = evt->data.message_ack.channel_id;
         break;
+    case NET_EVT_E2EE_MESSAGE: client_on_e2ee_message(c, evt); break;
     case NET_EVT_IDENTITY_KEY:
-    case NET_EVT_E2EE_MESSAGE:
     case NET_EVT_MEMBER_LEFT:
     case NET_EVT_SENDER_KEY:
     case NET_EVT_WORKSPACE_INFO:
@@ -481,7 +505,8 @@ static void client_stop(Client *c) {
 
 static void client_send(Client *c, uint64_t channel_id, const char *text) {
     NetCommand cmd = {0};
-    CHECK(net_command_make_send_text(channel_id, str_from_cstr(text), &cmd) == ERR_OK);
+    CHECK(net_command_make_send_e2ee(channel_id, 0u, bytes_make((const uint8_t *)text, strlen(text)), &cmd) ==
+          ERR_OK);
     client_command(c, &cmd);
 }
 
@@ -1013,11 +1038,10 @@ static void test_direct_messages(void) {
 }
 
 static bool cond_load_done(Client *cs, size_t n, const void *arg) {
-    (void)arg;
+    uint32_t want = *(const uint32_t *)arg;
     for (size_t i = 0; i < n; i++) {
         for (size_t k = 0; k < cs[i].channel_count; k++) {
-            if (strncmp(cs[i].channels[k].name, "load-", 5) == 0 &&
-                cs[i].channels[k].received < LOAD_CLIENTS * LOAD_PER_CHANNEL) {
+            if (strncmp(cs[i].channels[k].name, "load-", 5) == 0 && cs[i].channels[k].received < want) {
                 return false;
             }
         }
@@ -1081,11 +1105,9 @@ static void test_fifty_clients_five_channels(void) {
                 client_send(&cs[i], ids[k], text);
             }
         }
-        for (size_t i = 0; i < LOAD_CLIENTS; i++) {
-            client_pump(&cs[i]);
-        }
+        uint32_t want = (round + 1u) * LOAD_CLIENTS;
+        CHECK(wait_for(cs, LOAD_CLIENTS, cond_load_done, &want));
     }
-    CHECK(wait_for(cs, LOAD_CLIENTS, cond_load_done, NULL));
     uint32_t total = LOAD_CLIENTS * LOAD_CHANNELS * LOAD_PER_CHANNEL;
     fprintf(stderr, "    %u posts fanned out to %u clients (%u deliveries) in %lld ms\n",
             (unsigned)total, (unsigned)LOAD_CLIENTS, (unsigned)(total * LOAD_CLIENTS),
@@ -1327,7 +1349,9 @@ static void client_upload(Client *c, uint64_t channel_id, const Attachment *att,
     CHECK(copy != NULL);
     memcpy(copy, data, (size_t)att->size);
     NetCommand cmd = {0};
-    CHECK(net_command_make_upload(channel_id, att, &copy, &cmd) == ERR_OK);
+    CHECK(net_command_make_e2ee_upload(channel_id, att->sha256, att->size,
+                                       bytes_make((const uint8_t *)att->name, att->name_len),
+                                       &copy, &cmd) == ERR_OK);
     CHECK(copy == NULL);
     client_command(c, &cmd);
 }
@@ -1639,13 +1663,25 @@ static void test_blob_access_control(void) {
     CHECK(cs[1].fetches_done == 0 && cs[1].last_fetch_error == ERR_NO_SUCH_BLOB);
 
     Packet post = {0};
-    post.type = PACKET_SEND_ATTACHMENT;
-    post.data.send_attachment.channel_id = general;
-    post.data.send_attachment.text = str_make("", 0);
-    post.data.send_attachment.attachment = att;
+    post.type = PACKET_SEND_E2EE;
+    post.data.send_e2ee.channel_id = general;
+    post.data.send_e2ee.msg_kind = PROTO_MSG_POST;
+    post.data.send_e2ee.has_blob = true;
+    memcpy(post.data.send_e2ee.blob_sha256, att.sha256, ATTACH_SHA256_BYTES);
+    post.data.send_e2ee.blob_size = att.size;
+    post.data.send_e2ee.ciphertext = bytes_make((const uint8_t *)"stolen", 6u);
     RawCtx raw = {0};
     CHECK(raw_session(hub.port, &cs[1], PROTO_AUTH_CHAT, true, &post, &raw) == ERR_OK);
     CHECK(raw.has_error && raw.error == PROTO_ERR_NO_SUCH_BLOB);
+
+    Packet plain_post = {0};
+    plain_post.type = PACKET_SEND_ATTACHMENT;
+    plain_post.data.send_attachment.channel_id = general;
+    plain_post.data.send_attachment.text = str_make("", 0);
+    plain_post.data.send_attachment.attachment = att;
+    RawCtx plain_raw = {0};
+    CHECK(raw_session(hub.port, &cs[1], PROTO_AUTH_CHAT, true, &plain_post, &plain_raw) == ERR_OK);
+    CHECK(plain_raw.has_error && plain_raw.error == PROTO_ERR_FORBIDDEN);
 
     uint8_t forged[5000];
     crypto_random_bytes(forged, sizeof(forged));
@@ -2073,7 +2109,8 @@ static void test_optimistic_send_and_ack(void) {
     uint64_t ch_id = cs[0].channels[0].id;
     uint64_t nonce = 0x1122334455667788ull;
     NetCommand cmd = {0};
-    CHECK(net_command_make_send_text_nonce(ch_id, nonce, str_from_cstr("zero latency!"), &cmd) == ERR_OK);
+    CHECK(net_command_make_send_e2ee(ch_id, nonce, bytes_make((const uint8_t *)"zero latency!", 13u), &cmd) ==
+          ERR_OK);
     client_command(&cs[0], &cmd);
     uint32_t want = 1;
     CHECK(wait_for(cs, 2, cond_ack_received, &want));

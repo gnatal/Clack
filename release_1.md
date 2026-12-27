@@ -100,7 +100,7 @@ Follow [`documentation/release_checklist.md`](documentation/release_checklist.md
 
 ## 6. Security and storage limits
 
-- [ ] Stop accepting unencrypted messages from people in named channels. Older clients and `loadgen` still send them.
+- [x] Stop accepting unencrypted messages from people in named channels. Older clients and `loadgen` still send them.
 - [ ] Detect when the local database is replaced by an older copy.
 - [ ] Direct calls over IPv6. They work today, but only through the server's relay.
 

@@ -512,3 +512,9 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 
 ## `test_apps.c`
 - **File overview:** Bots end to end against an in-process hub: who may manage them, a command and a card press through `libclack_client`, forged cards, answer limits, scopes, webhooks over a real socket, a restart, token rotation and revocation.
+
+## `test_plain_client.c`
+- **File overview:** Verifies that the desktop client's `app_on_message` drops unencrypted `NET_EVT_MESSAGE` from non-bot authors, unknown authors, and any author (even bots) in 1:1 DMs or group DMs without persisting or showing them, while accepting bot messages in named channels.
+
+## `test_no_plaintext.c`
+- **File overview:** End-to-end enforcement of E2EE for people: verifies `clack_server` rejects `PACKET_SEND_TEXT` and `PACKET_SEND_ATTACHMENT` from people in `#general`, created named channels, 1:1 DMs, and group DMs with `ERR_FORBIDDEN` and zero plaintext on disk, while still allowing bot accounts to post text and attachments in named channels; also spawns `clack_loadgen` against a live hub and verifies an invited human client decrypts every Sender Keys message with zero plaintext stored on the hub.

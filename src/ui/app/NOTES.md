@@ -27,6 +27,7 @@ App state, startup, per-frame tick and event dispatch, plus features that span t
 - `window->has_newer = true;` — Trimming the top would move what the reader is looking at; leave the newest messages in the database until they scroll down.
 - `static char display[PROTO_MAX_TEXT_BYTES];` — UI thread only.
 - `if (channel == NULL || id <= channel->last_message_id) {` — Per channel the hub delivers strictly increasing ids, so anything at or below the watermark is a duplicate (e.g. a resent backfill page).
+- `void app_on_message(AppState *state, const NetEvent *evt) {` — Defense in depth against a hostile or outdated hub: plaintext `PACKET_MESSAGE` is accepted only from known bot accounts (`author->is_bot`) in named channels (`dm_peer_id == 0 && !is_group_dm`). Plaintext claiming to come from a person, an unknown user, or in any DM/group DM is dropped after advancing `channel->last_message_id` so sync watermarks still move forward.
 - `return;` — Shown in the "Add emote" dialog.
 - `return;` — Sign-in refusals reopen the sign-in dialog.
 - `for (size_t i = 0; i < state->dir.channel_count; i++) {` — A new connection starts unsynced everywhere, and presence is unknown.

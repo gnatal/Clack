@@ -166,6 +166,18 @@ static ErrCode raw_on_packet(void *ctx, const Packet *p) {
                        : sizeof(c->e2ee_cipher);
         memcpy(c->e2ee_cipher, p->data.e2ee_message.ciphertext.ptr, n);
         c->e2ee_cipher_len = n;
+        if (!p->data.e2ee_message.has_blob && c->msg_count < 32u) {
+            uint32_t idx = c->msg_count++;
+            c->msg_ids[idx] = p->data.e2ee_message.message_id;
+            c->msg_channels[idx] = p->data.e2ee_message.channel_id;
+            c->msg_authors[idx] = p->data.e2ee_message.author_id;
+            c->msg_times[idx] = p->data.e2ee_message.sent_at_ms;
+            size_t tlen = (p->data.e2ee_message.ciphertext.len < 255u)
+                              ? p->data.e2ee_message.ciphertext.len
+                              : 255u;
+            memcpy(c->msg_texts[idx], p->data.e2ee_message.ciphertext.ptr, tlen);
+            c->msg_texts[idx][tlen] = '\0';
+        }
     }
     return ERR_OK;
 }
@@ -439,9 +451,10 @@ static void test_backfill_all_and_encrypted_fts5(LiveHub *lh, RawClient *alice) 
     };
     uint64_t chs[3] = {alice->general_id, alice->second_ch_id, alice->second_ch_id};
     for (int i = 0; i < 3; i++) {
-        Packet st = {.type = PACKET_SEND_TEXT};
-        st.data.send_text.channel_id = chs[i];
-        st.data.send_text.text = str_from_cstr(texts[i]);
+        Packet st = {.type = PACKET_SEND_E2EE};
+        st.data.send_e2ee.channel_id = chs[i];
+        st.data.send_e2ee.msg_kind = PROTO_MSG_POST;
+        st.data.send_e2ee.ciphertext = bytes_make((const uint8_t *)texts[i], strlen(texts[i]));
         CHECK(link_send_packet(alice->link, &st) == ERR_OK);
         raw_pump(alice, 5);
     }
