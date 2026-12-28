@@ -141,9 +141,10 @@ written to a plain file.
   KeePassXC, KWallet 6 and other Secret Service providers).
 - **No Secret Service** (a bare window manager, SSH session, container):
   the first keychain call logs one warning and every later call fails fast.
-  Clack then behaves as with `--no-keychain`: the session stays in memory
-  and the password is asked again on the next launch. It never falls back to
-  a file.
+  Clack then behaves as with `--no-keychain`: the session and database key
+  stay in memory, the password is asked again, and the local cache starts
+  empty on the next launch (noted on the welcome screen and in Account
+  settings). It never falls back to a file.
 
 `test_keychain` does a real round trip. CI runs it on Linux inside
 `dbus-run-session` with an unlocked `gnome-keyring-daemon`, and again with

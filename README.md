@@ -362,7 +362,7 @@ tools/bench/workspace_50k.sh build/release
 --bench-memory <s>       Log app heap, footprint and resident size after s seconds, exit
 --bench-idle <s>         Settle, then measure idle CPU and UI wakeups over s seconds, exit
 --password-stdin         Read the password for --name from standard input (scripts, benchmarks)
---no-keychain            Keep session in memory only (password asked every start)
+--no-keychain            No OS keychain (session in memory; empty local cache every launch)
 --forget-hub-key         Trust a new hub identity key once (after a confirmed reinstall)
 ```
 

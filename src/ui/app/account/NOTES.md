@@ -153,6 +153,7 @@ Sign-in, profile, account security and end-to-end encryption state.
 - `void app_auth_submit(AppState *state);` — The welcome screen's main button: sign in / create / reset, possibly as another account (app_switch_account), or cancel while connecting.
 - `void app_auth_store_token(AppState *state,` — Session token & TOTP helpers used by the security flows.
 - `void app_auth_enter_totp(AppState *state, bool is_retry);` — The hub asked this sign-in for a second factor.
+- `const char *app_auth_ephemeral_cache_notice(const AppState *state);` — Localized notice when `--no-keychain` is set or no OS keychain is available, explaining that no session is saved and every launch starts with an empty local cache (NULL when the OS keychain is active).
 - `ErrCode app_profile_init(AppState *state);` — Profiles (app_profile.c): profile events, avatars and the profile dialog.
 - `bool app_profile_on_blob(AppState *state, NetEvent *evt);` — A fetched blob that belongs to an avatar; returns true if it took it.
 - `void app_profile_after_layout(AppState *state, const FeedLayoutInfo *info);` — After each frame: loads the avatars that were drawn.

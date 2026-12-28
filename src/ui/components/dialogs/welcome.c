@@ -223,6 +223,25 @@ static void welcome_forgot_link(const AppState *state) {
     }
 }
 
+static void welcome_keychain_notice(const AppState *state) {
+    const char *notice = app_auth_ephemeral_cache_notice(state);
+    if (notice == NULL) {
+        return;
+    }
+    CLAY({
+        .id = CLAY_ID(WELCOME_KEYCHAIN_NOTICE_ID),
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+            .padding = {THEME_PAD_M, THEME_PAD_M, THEME_PAD_S, THEME_PAD_S},
+        },
+        .backgroundColor = THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = THEME_STATUS_WAIT, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        welcome_text(str_from_cstr(notice), FONT_ID_SMALL, THEME_TEXT);
+    }
+}
+
 static void welcome_card(const AppState *state, Arena *frame) {
     CLAY({
         .id = CLAY_ID(MODAL_PANEL_ID),
@@ -237,6 +256,7 @@ static void welcome_card(const AppState *state, Arena *frame) {
             welcome_text(str_from_cstr(welcome_title(state->auth_mode)), FONT_ID_HEADING, THEME_TEXT);
             welcome_text(str_from_cstr(welcome_subtitle(state->auth_mode)), FONT_ID_BODY, THEME_TEXT_DIM);
         }
+        welcome_keychain_notice(state);
         welcome_fields(state, frame);
         welcome_forgot_link(state);
         welcome_message(state, frame);

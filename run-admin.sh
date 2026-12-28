@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Try the Part 21 Admin Console by hand: a throwaway hub plus three clients
-# (alice, bob, carol), each with its own data directory and no keychain.
+# (alice, bob, carol), each with its own data directory and --no-keychain
+# (so every launch asks for passwords and starts with an empty local cache).
 #
 #   ./run-admin.sh                 fresh hub in /tmp/clack-try (+ Grafana/Prometheus if Docker is running)
 #   ./run-admin.sh --legal-hold    same, with the legal-hold shield badge
-#   ./run-admin.sh --keep          reuse the previous hub's data
+#   ./run-admin.sh --keep          reuse the previous hub's data (clients still start with an empty local cache)
 #   ./run-admin.sh --no-build      skip the rebuild of build/debug
 #   ./run-admin.sh --no-monitoring skip starting Prometheus + Grafana containers
 #
@@ -32,7 +33,7 @@ for arg in "$@"; do
         --no-build)      SHOULD_BUILD=0 ;;
         --no-monitoring) MONITORING=0 ;;
         --legal-hold)    HUB_EXTRA+=(--legal-hold true) ;;
-        -h|--help)       sed -n '2,13p' "$0"; exit 0 ;;
+        -h|--help)       sed -n '2,14p' "$0"; exit 0 ;;
         *)               echo "unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -65,6 +66,8 @@ if [[ "$KEEP" -eq 0 && -d "$DIR" ]]; then
 fi
 mkdir -p "$DIR"
 touch "$DIR/.clack-try"
+IS_NEW_HUB=1
+[[ -f "$DIR/hub.db" ]] && IS_NEW_HUB=0
 
 PIDS=()
 
@@ -101,7 +104,7 @@ cleanup() {
         docker rm -f clack-try-grafana clack-try-prometheus >/dev/null 2>&1 || true
         docker network rm clack-try-mon >/dev/null 2>&1 || true
     fi
-    echo "Data kept in $DIR (run with --keep to reuse it)."
+    echo "Hub data kept in $DIR (run with --keep to reuse the hub; clients use --no-keychain and start with an empty local cache)."
     exit 0
 }
 trap cleanup EXIT INT TERM
@@ -178,13 +181,22 @@ start_client() {
     echo "    started $name (log: $DIR/$name.log)"
 }
 
-echo "==> alice (the first account becomes the Owner)"
-start_client alice
-echo
-echo "Create alice's account in her window first, then press Enter to start bob and carol."
-read -r _
-start_client bob
-start_client carol
+echo "==> clients run with --no-keychain: every launch starts with an empty local cache"
+echo "    (and new per-launch E2EE keys), and asks for passwords again."
+if [[ "$IS_NEW_HUB" -eq 1 ]]; then
+    echo "==> alice (the first account becomes the Owner)"
+    start_client alice
+    echo
+    echo "Create alice's account in her window first, then press Enter to start bob and carol."
+    read -r _
+    start_client bob
+    start_client carol
+else
+    echo "==> reusing hub in $DIR (sign in with the passwords you chose earlier)"
+    start_client alice
+    start_client bob
+    start_client carol
+fi
 
 cat <<EOF
 

@@ -15,12 +15,13 @@
 # build/run-logs/.
 #
 # --no-keychain runs a sandbox: clients never touch the macOS keychain (no
-# popups), so each launch has new E2EE identities and asks for the password.
-# To keep those keys away from your real accounts, the sandbox has its own
-# hub on port 7201 with data in build/sandbox/. Accounts persist there:
-# create them on the first sandbox run, then sign in. Encrypted messages from
-# earlier runs cannot be read (their keys are gone); --fresh empties the
-# sandbox. Your normal hub and <name>.db files are never touched.
+# popups), so each launch starts with an empty local cache, gets new E2EE
+# identities, and asks for the password. To keep those keys away from your
+# real accounts, the sandbox has its own hub on port 7201 with data in
+# build/sandbox/. Accounts persist there: create them on the first sandbox
+# run, then sign in. Encrypted messages from earlier runs cannot be read
+# (their keys are gone); --fresh empties the sandbox. Your normal hub and
+# <name>.db files are never touched.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -32,7 +33,7 @@ IS_FRESH=0
 USERS=()
 
 usage() {
-    sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -150,9 +151,10 @@ if [ "$USE_KEYCHAIN" -eq 0 ]; then
     CLIENT_FLAGS=(--no-keychain)
     if [ "$IS_NEW_SANDBOX" -eq 1 ]; then
         echo "==> sandbox (--no-keychain): new and empty. Choose 'Create an account' in each window."
+        echo "    (every launch starts with an empty local cache and new E2EE keys)"
     else
         echo "==> sandbox (--no-keychain): sign in with the passwords you chose for the sandbox."
-        echo "    (forgot them? ./run.sh --no-keychain --fresh starts over)"
+        echo "    (every launch starts with an empty local cache; forgot passwords? ./run.sh --no-keychain --fresh)"
     fi
 fi
 

@@ -602,6 +602,19 @@ const char *app_auth_hub_key_warning(void) {
               "--forget-hub-key.");
 }
 
+const char *app_auth_ephemeral_cache_notice(const AppState *state) {
+    if (state == NULL) {
+        return NULL;
+    }
+    if (!state->config.use_keychain) {
+        return TR("Started with --no-keychain: your session is not saved, and every launch starts with an empty local cache.");
+    }
+    if (!keychain_is_available()) {
+        return TR("No OS keychain is available: your session is not saved, and every launch starts with an empty local cache.");
+    }
+    return NULL;
+}
+
 void app_auth_on_disconnected(AppState *state, const NetEvent *evt) {
     if (evt->data.disconnected.reason != ERR_IDENTITY_CHANGED) {
         return;

@@ -214,6 +214,7 @@ void app_auth_on_welcome(AppState *state, const NetEvent *evt);
 bool app_auth_on_server_error(AppState *state, ErrCode code);
 void app_auth_on_disconnected(AppState *state, const NetEvent *evt);
 const char *app_auth_hub_key_warning(void);
+const char *app_auth_ephemeral_cache_notice(const AppState *state);
 void app_auth_submit(AppState *state);
 void app_auth_set_mode(AppState *state, AuthMode mode);
 void app_auth_sign_out(AppState *state);

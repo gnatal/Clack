@@ -40,6 +40,7 @@ Settings dialog, one file per tab, plus the account views it shares.
 
 ## `settings_account.c`
 - **File overview:** Account tab.
+- `const char *keychain_notice = app_auth_ephemeral_cache_notice(state);` — Shown under the account summary card when `--no-keychain` is active or no OS keychain is available, so the user can see after signing in why the local cache is per-launch.
 - `CLAY({.layout = {.padding = {0, 0, 6, 0}}}) {` — Part 13: a one-week, ten-use invite; the link goes to the clipboard.
 
 ## `settings_appearance.c`

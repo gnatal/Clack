@@ -264,8 +264,9 @@ core  ◀── crypto (crypto, auth) ◀── net (protocol, link, transport, 
 ### Known limitations (deliberately deferred)
 
 * Without an OS keychain (a Linux desktop with no Secret Service, or
-  `--no-keychain`), the session token is kept in memory and the password is
-  asked for at every start.
+  `--no-keychain`), the session token and local database key are kept in
+  memory, so the password is asked for and the local cache starts empty on
+  every launch (shown on the welcome screen and in Account settings).
 * Trust on first use: the very first connection to a hub is not
   authenticated unless the fingerprint is compared out of band.
 * The hub's identity and token keys sit in `hub.db` (mode 0600), not in a

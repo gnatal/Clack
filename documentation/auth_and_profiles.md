@@ -138,9 +138,11 @@ signs out every other device. Wire details: `protocol_v6.md` §4.1.
   until it has been used once, a pre-v5 token (§3).
 * On Linux it is stored through the Secret Service (libsecret), and on
   Windows in the Credential Manager.
-* Without a keychain (no Secret Service, or `--no-keychain`), the token is kept
-  in memory for the current run only. The password is asked for at every
-  start. It is never written to a config file in plaintext.
+* Without a keychain (no Secret Service, or `--no-keychain`), the token,
+  local database key and E2EE identity stay in memory for the current run
+  only. The password is asked for at every start, every launch starts with
+  an empty local cache, and the welcome screen and Account settings say so.
+  Secrets are never written to a config file in plaintext.
 
 ## 2. Hub identity pinning
 
@@ -263,7 +265,7 @@ The cache key is the content digest, never the user:
 | (no `--name`) | Open the last account that signed in, or the welcome screen |
 | `--name` / `--server` | Open this account (the welcome screen asks for the password if there is no token) |
 | `--data-dir <dir>` | Where local histories and `last-account` live (default: the OS app-data folder) |
-| `--no-keychain` | Keep the session in memory only; ask for the password every start |
+| `--no-keychain` | Do not use the OS keychain: keep session and keys in memory only (asks for password and starts with an empty local cache every launch) |
 | `--forget-hub-key` | Forget the pinned hub identity once (after a confirmed reinstall) |
 
 Hub: `--register-burst N`, `--register-per-sec N` (registration budget),

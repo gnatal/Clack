@@ -57,6 +57,10 @@ ErrCode app_storage_open(AppState *state, DbContext **out_db) {
         LOG_ERROR("no key for the local database: %s", err_str(err));
         return err;
     }
+    if (is_ephemeral) {
+        LOG_INFO("no keychain (%s): using a per-launch database key; local cache starts empty on every launch",
+                 state->config.use_keychain ? "unavailable" : "--no-keychain");
+    }
     DbCipher cipher = {.seal = page_cipher_seal, .open = page_cipher_open, .ctx = &state->db_key};
     err = db_open_encrypted(state->config.db_path, &cipher, out_db);
     if (err == ERR_CRYPTO) {

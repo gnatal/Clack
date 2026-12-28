@@ -99,6 +99,7 @@ Dialogs and full-window screens.
 - `static void welcome_link_line(const char *prompt, AuthMode mode, const char *label) {` — "New to this server? Create an account", centered.
 - `const char *label = is_busy ? TR("Cancel") : welcome_submit_label(state->auth_mode);` — While connecting the button cancels (a typo in the server address would otherwise retry forever).
 - `static void welcome_forgot_link(const AppState *state) {` — "Forgot password?" sits right under the password field.
+- `static void welcome_keychain_notice(const AppState *state) {` — Shown on the welcome card whenever `app_auth_ephemeral_cache_notice(state)` is non-NULL (`--no-keychain` or unavailable OS keychain), so the person knows before signing in that every launch starts with an empty local cache.
 - `welcome_text(ui_frame_format(frame, TR("Server key %.*s"), (int)AUTH_FINGERPRINT_CHARS,` — Compare it with the operator's on first contact (trust on first use).
 
 ## `welcome.h`

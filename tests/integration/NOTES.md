@@ -13,6 +13,8 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 ## `test_auth_refused.c`
 - **File overview:** A refused first sign-in with a translated UI. Resetting the unused account reloads the language catalog, so the refusal text (a pointer into the old catalog) must be copied first; under ASan the old code aborts with a heap-use-after-free.
 - `static void test_key_change_is_explained_without_sign_in(SDL_Renderer *renderer) {` — A changed hub key must be explained when only the chats are open, not just on the sign-in screen; an ordinary disconnect shows nothing. The banner is found through its text render command, because Clay keeps element data from earlier frames.
+- `static void test_no_keychain_notice_in_ui(SDL_Renderer *renderer) {` — Verifies that the welcome screen (wide and narrow, sign-in and register) and the Account settings tab render `app_auth_ephemeral_cache_notice` whenever `--no-keychain` is active (or no OS keychain is available), omit it when the keychain is used, and produce zero Clay layout errors.
+- `static void test_no_keychain_starts_with_empty_cache(void) {` — Opens a `--no-keychain` encrypted local database twice at the same path and verifies the second launch replaces the unreadable cache with a fresh empty one.
 
 ## `test_key_change.c`
 - **File overview:** A DM contact's key changes, run through the client's real handlers. Send must keep the draft and show the reason, the Forward and Snippet dialogs must stay open with it, and accepting the key must release queued messages. The transport is started but never connected: its queue only has to accept the commands.

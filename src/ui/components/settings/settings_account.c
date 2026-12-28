@@ -31,6 +31,16 @@ void settings_tab_account(const AppState *state, Arena *frame) {
                            THEME_TEXT_DIM);
         }
     }
+    const char *keychain_notice = app_auth_ephemeral_cache_notice(state);
+    if (keychain_notice != NULL) {
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                         .padding = CLAY_PADDING_ALL(12)},
+              .backgroundColor = THEME_INPUT_BG,
+              .cornerRadius = CLAY_CORNER_RADIUS(6),
+              .border = {.color = THEME_STATUS_WAIT, .width = CLAY_BORDER_OUTSIDE(1)}}) {
+            settings_small(str_from_cstr(keychain_notice), THEME_TEXT);
+        }
+    }
     if (app_workspace_can_invite(state)) {
         CLAY({.layout = {.padding = {0, 0, 6, 0}}}) {
             settings_action(SETTINGS_INVITE_LINK_ID, UI_ICON_FORWARD,
