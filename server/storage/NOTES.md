@@ -83,6 +83,7 @@ SQLite database, segment log, blob store, backups and retention.
 
 ## `db_migrate.c`
 - `static const char *const SDB_SCHEMA_V17 =` — Bots are users with a flag, so messages, membership and names keep one id space. A webhook row holds only the hash of its secret.
+- `static const char *const SDB_SCHEMA_V18 =` — Undelivered admin moderation warnings queued when the target user is offline (or mid-bootstrap), delivered during `BOOT_WARNINGS` and deleted once queued.
 - **File overview:** Schema history as an ordered list (`SDB_MIGRATIONS[i]` takes the schema from v`i` to v`i+1`, and ends by setting `PRAGMA user_version`). `SDB_SCHEMA_VERSION` is the list's length, so adding a migration is appending one string. A database newer than the binary is refused.
 - `#define SDB_SCHEMA_VERSION ((int)(sizeof(SDB_MIGRATIONS) / sizeof(SDB_MIGRATIONS[0])))` — The schema version is the number of migration steps: append a step when the schema changes; never edit an already-shipped step.
 - `static const char *const SDB_SCHEMA_V2 =` — Part 3: attachments. A message may reference one blob; `blobs` lists what the blob store holds and `blob_owners` who has proven possession of each one by uploading it (only owners may post a blob to a channel).

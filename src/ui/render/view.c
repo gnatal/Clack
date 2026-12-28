@@ -24,6 +24,7 @@
 #include "ui/components/panels/productivity_views.h"
 #include "ui/components/panels/unreads_view.h"
 #include "ui/components/settings/settings_modal.h"
+#include "ui/components/navigation/moderation_banner.h"
 #include "ui/components/navigation/server_key_banner.h"
 #include "ui/components/navigation/sidebar.h"
 #include "ui/components/chat/thread_panel.h"
@@ -147,6 +148,7 @@ static void ui_center_pane(const AppState *state, Arena *frame) {
         },
     }) {
         server_key_banner_layout(state);
+        moderation_banner_layout(state, frame);
         ui_center_view(state, frame);
     }
 }

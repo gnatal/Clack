@@ -87,6 +87,9 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 ## `db_reports.h`
 - `ErrCode sdb_insert_report(ServerDb *db, const SdbReport *report, int64_t now_ms, uint64_t *ou...` — ERR_ALREADY_EXISTS when this reporter already reported this message.
 - `ErrCode sdb_report_brief(ServerDb *db, uint64_t report_id, bool *out_found, SdbReport *out);` — Numeric fields only.
+- `ErrCode sdb_insert_warning(ServerDb *db, const SdbWarning *warning, int64_t now_ms, uint64_t ...` — Queues an offline admin warning for later bootstrap delivery (`pending_warnings`).
+- `ErrCode sdb_visit_warnings(ServerDb *db, uint64_t user_id, uint64_t after_id, uint32_t limit,...` — Ascending pending warnings for one user after `after_id`.
+- `ErrCode sdb_delete_warnings_up_to(ServerDb *db, uint64_t user_id, uint64_t max_id);` — Deletes warnings up to `max_id` once queued to the user's connection.
 
 ## `fed_api.h`
 - `void hub_fed_init(Hub *hub);` — --- Federation (hub_fed_*.c, Part 16) ---
@@ -194,7 +197,8 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 ## `hub_moderation.c`
 - **File overview:** Part 21 (protocol v19): message reports, bans, posting restrictions, information barriers and retention runs.
 - **File overview:** Security model: A report names a message in a channel the reporter belongs to; the hub records who wrote it from its own segment log (never from the client). The decrypted copy travels sealed to the admins' X25519 keys (crypto/report_seal.h): the hub stores it but cannot read it. A ban signs the account out everywhere, refuses its sign-ins and removes it from every channel, so the remaining members rotate their Sender Keys (member epoch bump) and the banned devices can never read what is posted afterwards. Group DMs keep their fixed member set but get the same epoch bump. A ban is reversible (reactivation); memberships are not restored, except #general. Posting policy is enforced on every way a post enters a channel: SEND_TEXT, SEND_E2EE, SEND_ATTACHMENT and scheduled messages (both when scheduled and again when delivered). Information barriers forbid DMs, group DMs, joins and invites between two user groups. Named channels shared before a barrier was set keep their members (admins remove people explicitly). Retention never runs under legal hold.
-- `void hub_send_moderation(Hub *hub, int32_t user_index, const Packet *p) {` — Delivery helpers
+- `ErrCode hub_warn_user(Hub *hub, int32_t user_index, uint64_t channel_id, uint64_t message_id,...` — Sends MODERATION warning live to every ready (`BOOT_DONE`) connection of the user; if none is ready, persists it in `pending_warnings` for `hub_boot_warnings`.
+- `void hub_boot_warnings(Hub *hub, HubConn *conn) {` — Bootstrap phase `BOOT_WARNINGS`: streams queued offline warnings after users and channels are loaded, deleting rows only after they fit in the transmit buffer.
 - `typedef struct {` — Reports
 - `return false;` — One record is all we asked for.
 - `static ErrCode hub_message_author(Hub *hub, uint64_t channel_id, uint64_t message_id, bool *o...` — The author of a stored message, from the hub's own log.
@@ -295,7 +299,8 @@ Roles, admin operations, moderation, SCIM, SSO, federation, audit log and admin 
 - `bool hub_barrier_blocks_channel(const Hub *hub, int32_t channel_index, int32_t user_index);` — A barrier between `user_index` and any member of the channel.
 - `ErrCode hub_run_retention(Hub *hub, RetentionReport *out_report);` — Runs retention + blob GC now (skipped under legal hold).
 - `void hub_retention_tick(Hub *hub, int64_t now_wall_ms);` — Maintenance tick: an automatic run every HUB_RETENTION_INTERVAL_MS.
-- `void hub_send_moderation(Hub *hub, int32_t user_index, const Packet *p);` — Sends MODERATION to one user's connections.
+- `ErrCode hub_warn_user(Hub *hub, int32_t user_index, uint64_t channel_id, uint64_t message_id,...` — Delivers a MODERATION warning live or queues it for offline delivery on next sign-in.
+- `void hub_boot_warnings(Hub *hub, HubConn *conn);` — Bootstrap phase `BOOT_WARNINGS`: delivers queued offline warnings once users and channels are sent.
 
 ## `moderation_state.h`
 - `uint32_t retention_default_days;` — 0 = keep forever.

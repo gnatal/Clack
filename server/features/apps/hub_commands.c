@@ -103,7 +103,8 @@ void hub_boot_commands(Hub *hub, HubConn *conn) {
         }
     }
     if (conn->boot_i >= hub->apps.command_count) {
-        conn->boot_phase = BOOT_DONE;
+        conn->boot_phase = BOOT_WARNINGS;
+        conn->boot_after_id = 0;
     }
 }
 

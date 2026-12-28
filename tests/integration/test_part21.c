@@ -171,10 +171,18 @@ typedef struct {
     ErrCode last_error;
     uint32_t error_count;
     ProtoRole roles[MAX_IDS];
+    ProtoPresence presence[MAX_IDS];
     char names[MAX_IDS][PROTO_MAX_NAME_BYTES + 1];
     ChannelRecord channels[MAX_CHANNELS];
     uint32_t channel_count;
     uint32_t msg_count;
+    uint64_t last_msg_id;
+    uint64_t last_msg_author;
+    uint32_t warning_count;
+    uint64_t warning_channel_id;
+    uint64_t warning_message_id;
+    uint64_t warning_by_user_id;
+    char warning_note[PROTO_MAX_REPORT_NOTE_BYTES + 1];
     uint32_t left_count;
     uint64_t left_by[MAX_CHANNELS];
     uint64_t left_user[MAX_CHANNELS];
@@ -239,6 +247,7 @@ static void on_user(Client *c, const NetEvent *evt) {
     uint64_t uid = evt->data.user.user_id;
     if (uid < MAX_IDS) {
         c->roles[uid] = evt->data.user.role;
+        c->presence[uid] = evt->data.user.presence;
         snprintf(c->names[uid], sizeof(c->names[uid]), "%s", evt->data.user.name);
     }
 }
@@ -286,7 +295,20 @@ static void client_handle(Client *c, const NetEvent *evt) {
         break;
     case NET_EVT_USER:              on_user(c, evt); break;
     case NET_EVT_CHANNEL:           on_channel(c, evt); break;
-    case NET_EVT_E2EE_MESSAGE:      c->msg_count++; break;
+    case NET_EVT_E2EE_MESSAGE:
+        c->msg_count++;
+        c->last_msg_id = evt->data.e2ee_message.message_id;
+        c->last_msg_author = evt->data.e2ee_message.author_id;
+        break;
+    case NET_EVT_MODERATION:
+        if (evt->data.moderation.kind == PROTO_MODERATION_WARNING) {
+            c->warning_count++;
+            c->warning_channel_id = evt->data.moderation.channel_id;
+            c->warning_message_id = evt->data.moderation.message_id;
+            c->warning_by_user_id = evt->data.moderation.by_user_id;
+            snprintf(c->warning_note, sizeof(c->warning_note), "%s", evt->data.moderation.note);
+        }
+        break;
     case NET_EVT_MEMBER_LEFT:       on_member_left(c, evt); break;
     case NET_EVT_ADMIN_RESULT:      on_admin_result(c, evt); break;
     case NET_EVT_ADMIN_AUDIT:       on_audit(c, evt); break;
@@ -356,15 +378,31 @@ static void client_stop(Client *c) {
     }
 }
 
-static ErrCode admin(Client *c, Client **all, size_t count, ProtoAdminOp op, uint64_t target, uint32_t value) {
+static ErrCode admin_text(Client *c, Client **all, size_t count, ProtoAdminOp op, uint64_t target,
+                          uint32_t value, const char *text) {
     NetCommand cmd = {0};
-    CHECK(net_command_make_admin(op, target, 0, value, str_from_cstr(""), &cmd) == ERR_OK);
+    CHECK(net_command_make_admin(op, target, 0, value, str_from_cstr(text), &cmd) == ERR_OK);
     uint32_t before = c->result_count;
     send_cmd(c, &cmd);
     PUMP_UNTIL(all, count, c->result_count > before);
     CHECK(c->result_count > before);
     CHECK(c->result_op == (uint8_t)op);
     return (c->result_count > before) ? c->result_error : ERR_TIMEOUT;
+}
+
+static ErrCode admin(Client *c, Client **all, size_t count, ProtoAdminOp op, uint64_t target, uint32_t value) {
+    return admin_text(c, all, count, op, target, value, "");
+}
+
+static uint64_t report_message(Client *c, Client **all, size_t count, uint64_t channel_id, uint64_t message_id) {
+    NetCommand cmd = {0};
+    CHECK(net_command_make_report(channel_id, message_id, PROTO_REPORT_SPAM, str_from_cstr("reported"),
+                                  bytes_make(NULL, 0), &cmd) == ERR_OK);
+    uint32_t before = c->result_count;
+    send_cmd(c, &cmd);
+    PUMP_UNTIL(all, count, c->result_count > before);
+    CHECK(c->result_count > before && c->result_op == 0 && c->result_error == ERR_OK);
+    return c->result_target;
 }
 
 static bool admin_list(Client *c, Client **all, size_t count, ProtoAdminOp op, uint32_t value) {
@@ -455,6 +493,59 @@ static void test_posting_policy(Fixture *f, uint64_t announcements) {
     PUMP_UNTIL(f->all, 3, bob->msg_count >= bob_msgs + 2);
     CHECK(bob->msg_count == bob_msgs + 2);
     CHECK(carol->last_error == ERR_POSTING_RESTRICTED);
+}
+
+static void test_moderation_warnings(Fixture *f, uint64_t general_id) {
+    Client *alice = &f->alice, *bob = &f->bob, *carol = &f->carol;
+    uint32_t before_msgs = bob->msg_count;
+    post(carol, general_id, 202);
+    PUMP_UNTIL(f->all, 3, bob->msg_count > before_msgs);
+    uint64_t msg1 = bob->last_msg_id;
+    CHECK(msg1 != 0 && bob->last_msg_author == carol->user_id);
+
+    uint64_t report1 = report_message(bob, f->all, 3, general_id, msg1);
+    CHECK(report1 != 0);
+    CHECK(admin_text(alice, f->all, 3, PROTO_ADMIN_REPORT_RESOLVE, report1, PROTO_REPORT_WARN,
+                     "Please keep it civil") == ERR_OK);
+    PUMP_UNTIL(f->all, 3, carol->warning_count == 1u);
+    CHECK(carol->warning_count == 1u);
+    CHECK(carol->warning_channel_id == general_id);
+    CHECK(carol->warning_message_id == msg1);
+    CHECK(carol->warning_by_user_id == alice->user_id);
+    CHECK(strcmp(carol->warning_note, "Please keep it civil") == 0);
+
+    before_msgs = bob->msg_count;
+    post(carol, general_id, 203);
+    PUMP_UNTIL(f->all, 3, bob->msg_count > before_msgs);
+    uint64_t msg2 = bob->last_msg_id;
+    CHECK(msg2 > msg1 && bob->last_msg_author == carol->user_id);
+
+    client_stop(carol);
+    PUMP_UNTIL(f->all, 2, alice->presence[carol->user_id] == PROTO_PRESENCE_OFFLINE);
+    CHECK(alice->presence[carol->user_id] == PROTO_PRESENCE_OFFLINE);
+
+    uint64_t report2 = report_message(bob, f->all, 2, general_id, msg2);
+    CHECK(report2 != 0);
+    CHECK(admin_text(alice, f->all, 2, PROTO_ADMIN_REPORT_RESOLVE, report2, PROTO_REPORT_WARN,
+                     "Follow workspace rules") == ERR_OK);
+
+    client_connect(carol, f->lh.port, NET_AUTH_LOGIN);
+    PUMP_UNTIL(f->all, 3, carol->warning_count == 2u);
+    CHECK(carol->warning_count == 2u);
+    CHECK(carol->warning_channel_id == general_id);
+    CHECK(carol->warning_message_id == msg2);
+    CHECK(carol->warning_by_user_id == alice->user_id);
+    CHECK(strcmp(carol->warning_note, "Follow workspace rules") == 0);
+
+    uint32_t welcomes = carol->welcome_count;
+    client_stop(carol);
+    PUMP_UNTIL(f->all, 2, alice->presence[carol->user_id] == PROTO_PRESENCE_OFFLINE);
+    client_connect(carol, f->lh.port, NET_AUTH_LOGIN);
+    PUMP_UNTIL(f->all, 3, carol->welcome_count > welcomes && alice->presence[carol->user_id] == PROTO_PRESENCE_ONLINE);
+    for (int i = 0; i < 15; i++) {
+        pump(f->all, 3);
+    }
+    CHECK(carol->warning_count == 2u);
 }
 
 static void test_ban(Fixture *f, uint64_t general, uint64_t announcements) {
@@ -578,8 +669,9 @@ int main(void) {
     uint64_t announcements = make_announcements(&f);
     test_posting_policy(&f, announcements);
     post(&f.bob, general_id, 201);
-    post(&f.carol, general_id, 202);
-    PUMP_UNTIL(f.all, 3, f.alice.msg_count >= 4);
+    PUMP_UNTIL(f.all, 3, f.alice.msg_count >= 3);
+    fprintf(stderr, "- moderation warnings\n");
+    test_moderation_warnings(&f, general_id);
     fprintf(stderr, "- deactivation\n");
     test_ban(&f, general_id, announcements);
     fprintf(stderr, "- audit log\n");
@@ -589,7 +681,7 @@ int main(void) {
     fprintf(stderr, "- retention\n");
     test_retention(&f);
     fprintf(stderr, "- export\n");
-    test_export(&f, 4);
+    test_export(&f, 5);
 
     client_stop(&f.alice);
     client_stop(&f.bob);

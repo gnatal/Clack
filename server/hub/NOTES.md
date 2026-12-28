@@ -236,6 +236,7 @@ Event loop, connection lifecycle, packet dispatch, worker thread, rate limiter a
 - `BOOT_EMOTES,` — Custom emotes (hub-wide).
 - `BOOT_USER_GROUPS,` — User groups (hub-wide, Part 15).
 - `BOOT_HUDDLES,` — Active channel huddles (Part 19).
+- `BOOT_WARNINGS,` — Queued offline admin moderation warnings (delivered after users and channels so names resolve).
 - `uint64_t serial;` — Unique per connection: how worker results find it again.
 - `bool is_auth_pending;` — A password is being checked on the worker. The connection is not read meanwhile (no POLLIN), so nothing can be pipelined behind the AUTH.
 - `uint64_t session_id;` — The session this connection signed in with.

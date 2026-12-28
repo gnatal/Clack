@@ -139,6 +139,8 @@ ErrCode store_set_personal_sync_version(Store *store, uint64_t version);
 ErrCode store_set_channel_prefs(Store *store, const DbChannelPrefs *prefs);
 ErrCode store_add_activity(Store *store, const DbActivity *activity);
 ErrCode store_mark_activity_read(Store *store, uint64_t message_id);
+ErrCode store_add_moderation_warning(Store *store, const DbModWarning *warning);
+ErrCode store_delete_moderation_warning(Store *store, uint64_t id);
 
 bool store_poll_page(Store *store, StorePage **out_page);
 void store_page_free(StorePage **page);

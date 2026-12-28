@@ -267,6 +267,17 @@ typedef struct {
 typedef bool (*SdbReportVisitor)(const SdbReport *row, void *userdata);
 
 typedef struct {
+    uint64_t id;
+    uint64_t user_id;
+    uint64_t channel_id;
+    uint64_t message_id;
+    uint64_t by_user_id;
+    StrSlice note;
+} SdbWarning;
+
+typedef bool (*SdbWarningVisitor)(const SdbWarning *row, void *userdata);
+
+typedef struct {
     uint8_t sha256[ATTACH_SHA256_BYTES];
     uint64_t size;
 } SdbBlobRef;

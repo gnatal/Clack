@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "core/log.h"
 #include "crypto/crypto.h"
@@ -11,6 +12,7 @@
 
 ErrCode app_admin_init(AppState *state) {
     state->admin = NULL;
+    state->mod_warnings = (AppModWarnings){.next_id = 1u};
     return ERR_OK;
 }
 
@@ -28,6 +30,11 @@ AppAdmin *app_admin_ensure(AppState *state) {
 }
 
 void app_admin_shutdown(AppState *state) {
+    if (state->mod_warnings.items != NULL) {
+        crypto_wipe(state->mod_warnings.items, state->mod_warnings.cap * sizeof(AppModWarning));
+        free(state->mod_warnings.items);
+        state->mod_warnings = (AppModWarnings){0};
+    }
     if (state->admin == NULL) {
         return;
     }
@@ -344,12 +351,146 @@ static void app_admin_on_removed(AppState *state, uint64_t channel_id, uint64_t 
     }
 }
 
+static int64_t app_admin_wall_ms(void) {
+    struct timespec ts = {0};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
+}
+
+static void app_admin_copy_note(StrSlice raw, char out[PROTO_MAX_REPORT_NOTE_BYTES + 1]) {
+    if (raw.len == 0 || !utf8_is_valid(raw.ptr, raw.len)) {
+        out[0] = '\0';
+        return;
+    }
+    char clean[PROTO_MAX_REPORT_NOTE_BYTES + 1];
+    StrSlice shown = app_display_text(raw, clean, sizeof(clean));
+    size_t len = utf8_floor_boundary(shown.ptr, shown.len, PROTO_MAX_REPORT_NOTE_BYTES);
+    if (len > 0) {
+        memcpy(out, shown.ptr, len);
+    }
+    out[len] = '\0';
+}
+
+static bool app_admin_warnings_push(AppState *state, const AppModWarning *warning) {
+    AppModWarnings *list = &state->mod_warnings;
+    if (list->items == NULL) {
+        list->items = calloc(APP_MOD_WARNINGS_MAX, sizeof(AppModWarning));
+        if (list->items == NULL) {
+            return false;
+        }
+        list->cap = APP_MOD_WARNINGS_MAX;
+    }
+    if (list->count >= list->cap) {
+        uint64_t dropped_id = list->items[0].id;
+        memmove(&list->items[0], &list->items[1], (list->cap - 1u) * sizeof(AppModWarning));
+        list->count = list->cap - 1u;
+        if (state->store != NULL && dropped_id != 0) {
+            store_delete_moderation_warning(state->store, dropped_id);
+        }
+    }
+    list->items[list->count++] = *warning;
+    return true;
+}
+
+void app_admin_on_stored_warning(const DbModWarning *warning, void *userdata) {
+    AppState *state = userdata;
+    if (state == NULL || warning == NULL || warning->id == 0 || warning->channel_id == 0) {
+        return;
+    }
+    AppModWarning item = {
+        .id = warning->id,
+        .channel_id = warning->channel_id,
+        .message_id = warning->message_id,
+        .by_user_id = warning->by_user_id,
+        .received_at_ms = warning->received_at_ms,
+    };
+    app_admin_copy_note(str_from_cstr(warning->note), item.note);
+    if (app_admin_warnings_push(state, &item) && warning->id >= state->mod_warnings.next_id) {
+        state->mod_warnings.next_id = warning->id + 1u;
+    }
+}
+
+static void app_admin_on_warning(AppState *state, const NetEvent *evt) {
+    if (evt->data.moderation.channel_id == 0) {
+        return;
+    }
+    if (state->mod_warnings.next_id == 0) {
+        state->mod_warnings.next_id = 1u;
+    }
+    AppModWarning item = {
+        .id = state->mod_warnings.next_id++,
+        .channel_id = evt->data.moderation.channel_id,
+        .message_id = evt->data.moderation.message_id,
+        .by_user_id = evt->data.moderation.by_user_id,
+        .received_at_ms = app_admin_wall_ms(),
+    };
+    app_admin_copy_note(str_from_cstr(evt->data.moderation.note), item.note);
+    if (!app_admin_warnings_push(state, &item)) {
+        return;
+    }
+    if (state->store != NULL) {
+        DbModWarning row = {
+            .id = item.id,
+            .channel_id = item.channel_id,
+            .message_id = item.message_id,
+            .by_user_id = item.by_user_id,
+            .received_at_ms = item.received_at_ms,
+        };
+        snprintf(row.note, sizeof(row.note), "%s", item.note);
+        ErrCode err = store_add_moderation_warning(state->store, &row);
+        if (err != ERR_OK) {
+            LOG_WARN("could not persist a moderation warning: %s", err_str(err));
+        }
+    }
+    app_notify_on_moderation_warning(state, item.channel_id, item.message_id, str_from_cstr(item.note));
+}
+
+const AppModWarning *app_admin_active_warning(const AppState *state) {
+    if (state == NULL || state->mod_warnings.items == NULL || state->mod_warnings.count == 0) {
+        return NULL;
+    }
+    return &state->mod_warnings.items[0];
+}
+
+uint32_t app_admin_warning_count(const AppState *state) {
+    return (state != NULL) ? state->mod_warnings.count : 0u;
+}
+
+void app_admin_warning_view(AppState *state) {
+    const AppModWarning *w = app_admin_active_warning(state);
+    if (w == NULL || w->message_id == 0 || dir_find_channel(&state->dir, w->channel_id) == NULL) {
+        return;
+    }
+    app_jump_to_message(state, w->channel_id, w->message_id);
+}
+
+void app_admin_warning_dismiss(AppState *state) {
+    if (state == NULL || state->mod_warnings.items == NULL || state->mod_warnings.count == 0) {
+        return;
+    }
+    AppModWarnings *list = &state->mod_warnings;
+    uint64_t id = list->items[0].id;
+    if (list->count > 1u) {
+        memmove(&list->items[0], &list->items[1], (list->count - 1u) * sizeof(AppModWarning));
+    }
+    list->count--;
+    crypto_wipe(&list->items[list->count], sizeof(AppModWarning));
+    if (state->store != NULL && id != 0) {
+        ErrCode err = store_delete_moderation_warning(state->store, id);
+        if (err != ERR_OK) {
+            LOG_WARN("could not remove a dismissed moderation warning: %s", err_str(err));
+        }
+    }
+    state->needs_redraw = true;
+}
+
 static void app_admin_on_moderation(AppState *state, const NetEvent *evt) {
     switch (evt->data.moderation.kind) {
     case PROTO_MODERATION_MESSAGE_REMOVED:
         app_admin_on_removed(state, evt->data.moderation.channel_id, evt->data.moderation.message_id);
         break;
     case PROTO_MODERATION_WARNING:
+        app_admin_on_warning(state, evt);
         break;
     }
 }

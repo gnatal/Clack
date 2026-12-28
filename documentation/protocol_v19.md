@@ -146,7 +146,7 @@ short_text note     0..250 bytes
 u16 len, bytes sealed   <= 16384
 ```
 
-The hub cannot read E2EE messages. The reporter decrypts the message locally and seals it to every owner's and admin's X25519 identity key (`crypto/report_seal.c`, at most 16 recipients). The content is encrypted with a random key using XChaCha20-Poly1305, and that key is wrapped with `crypto_box_seal` for each recipient. The hub stores the sealed copy opaquely and only members of the channel may report. `REPORT_RESOLVE` takes one of five actions: dismiss, delete the message (redacted on the hub; members get `MODERATION` kind 1 and delete it locally), warn the author (`MODERATION` kind 2 with the note), kick the author from the channel, or ban the author hub-wide.
+The hub cannot read E2EE messages. The reporter decrypts the message locally and seals it to every owner's and admin's X25519 identity key (`crypto/report_seal.c`, at most 16 recipients). The content is encrypted with a random key using XChaCha20-Poly1305, and that key is wrapped with `crypto_box_seal` for each recipient. The hub stores the sealed copy opaquely and only members of the channel may report. `REPORT_RESOLVE` takes one of five actions: dismiss, delete the message (redacted on the hub; members get `MODERATION` kind 1 and delete it locally), warn the author (`MODERATION` kind 2 with the note; if the author has no ready connection, the hub stores it in `pending_warnings` and delivers it at the end of bootstrap on their next sign-in), kick the author from the channel, or ban the author hub-wide.
 
 ## 7. Deactivation, Sender Key rotation and barriers
 

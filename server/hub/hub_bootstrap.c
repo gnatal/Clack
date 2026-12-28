@@ -9,6 +9,7 @@
 #include "features/account/account_api.h"
 #include "features/calls/calls_api.h"
 #include "features/apps/apps_api.h"
+#include "enterprise/moderation_api.h"
 
 bool hub_boot_has_room(const HubConn *conn) {
     return !conn->should_close &&
@@ -101,6 +102,7 @@ void hub_pump_bootstrap(Hub *hub, HubConn *conn) {
     case BOOT_USER_GROUPS: hub_boot_user_groups(hub, conn); break;
     case BOOT_HUDDLES:    hub_boot_huddles(hub, conn); break;
     case BOOT_COMMANDS:   hub_boot_commands(hub, conn); break;
+    case BOOT_WARNINGS:   hub_boot_warnings(hub, conn); break;
     case BOOT_DONE:       break;
     }
 }

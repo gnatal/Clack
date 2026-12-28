@@ -34,6 +34,9 @@ Activity bar, sidebar and channel header.
 - `void channel_header_layout(const AppState *state, Arena *frame);` — Top of the chat pane: channel name, member count, action buttons.
 - `void channel_header_e2ee_banner_layout(const AppState *state, Arena *frame);` — Unmistakable TOFU warning banner when a DM peer's Ed25519 identity key changes.
 
+## `moderation_banner.c`
+- `void moderation_banner_layout(const AppState *state, Arena *frame) {` — Shown above every center view while `app_admin_active_warning(state)` is non-NULL. Uses white text and icons on a fixed dark amber background (high contrast in both dark and light themes) with icon + label links for "View message" (when the channel and message id are known) and "Dismiss".
+
 ## `server_key_banner.c`
 - `void server_key_banner_layout(const AppState *state) {` — Shown while `account.is_hub_key_changed` is set. No dismiss or accept button: trusting a new hub key stays a deliberate restart with `--forget-hub-key`. White text on a fixed dark red, so it is readable in light themes too.
 

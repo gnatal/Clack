@@ -70,6 +70,8 @@ typedef enum {
     ADM_ACT_BOT_CHANNEL,
     ADM_ACT_WEBHOOK_CREATE,
     ADM_ACT_WEBHOOK_REVOKE,
+    ADM_ACT_WARNING_VIEW,
+    ADM_ACT_WARNING_DISMISS,
 } AdminAction;
 
 static inline uint32_t admin_action_index(AdminAction action, uint32_t param) {
@@ -83,6 +85,23 @@ static inline uint32_t admin_action_index(AdminAction action, uint32_t param) {
 #define APP_ADMIN_AUDIT_PAGE   50u
 #define APP_ADMIN_REPORT_TEXT  1024u
 #define APP_ADMIN_RESULT_BYTES 256u
+#define APP_MOD_WARNINGS_MAX   16u
+
+typedef struct {
+    uint64_t id;
+    uint64_t channel_id;
+    uint64_t message_id;
+    uint64_t by_user_id;
+    int64_t received_at_ms;
+    char note[PROTO_MAX_REPORT_NOTE_BYTES + 1];
+} AppModWarning;
+
+typedef struct {
+    AppModWarning *items;
+    uint32_t count;
+    uint32_t cap;
+    uint64_t next_id;
+} AppModWarnings;
 
 typedef struct {
     uint64_t user_id;
@@ -250,5 +269,9 @@ void app_admin_on_action(AppState *state, AdminAction action, uint32_t param);
 uint32_t app_admin_field_count(const AppState *state);
 void app_admin_submit(AppState *state);
 void app_report_open(AppState *state, uint32_t row);
+const AppModWarning *app_admin_active_warning(const AppState *state);
+uint32_t app_admin_warning_count(const AppState *state);
+void app_admin_warning_view(AppState *state);
+void app_admin_warning_dismiss(AppState *state);
 
 #endif

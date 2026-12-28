@@ -356,6 +356,24 @@ ErrCode db_add_activity(DbContext *db, const DbActivity *activity);
 ErrCode db_mark_activity_read(DbContext *db, uint64_t message_id);
 ErrCode db_load_activity(DbContext *db, uint32_t limit, DbActivityVisitor visit, void *userdata);
 
+#define DB_MOD_WARNING_NOTE_MAX 250u
+#define DB_MAX_MOD_WARNINGS     16u
+
+typedef struct {
+    uint64_t id;
+    uint64_t channel_id;
+    uint64_t message_id;
+    uint64_t by_user_id;
+    int64_t received_at_ms;
+    char note[DB_MOD_WARNING_NOTE_MAX + 1];
+} DbModWarning;
+
+typedef void (*DbModWarningVisitor)(const DbModWarning *warning, void *userdata);
+
+ErrCode db_add_moderation_warning(DbContext *db, const DbModWarning *warning);
+ErrCode db_delete_moderation_warning(DbContext *db, uint64_t id);
+ErrCode db_load_moderation_warnings(DbContext *db, uint32_t limit, DbModWarningVisitor visit, void *userdata);
+
 ErrCode db_load_session(DbContext *db, DbSession *out_session);
 ErrCode db_save_session(DbContext *db, const DbSession *session);
 ErrCode db_forget_hub_identity(DbContext *db);

@@ -17,6 +17,8 @@ Admin console behaviour, roles and reports.
 - `static void app_admin_open_copy(AppState *state, AdminReportRow *row, const NetEvent *evt) {` — Opens the copy sealed to us. Missing when the report was sealed before we became an admin, or when the reporter had no admin keys.
 - `static uint8_t plain[APP_REPORT_PLAIN_MAX];` — UI thread only; wiped below.
 - `static void app_admin_on_removed(AppState *state, uint64_t channel_id, uint64_t message_id) {` — Moderation of our own view
+- `static void app_admin_on_warning(AppState *state, const NetEvent *evt) {` — Stores incoming `PROTO_MODERATION_WARNING` in the lightweight `state->mod_warnings` queue (without allocating `AppAdmin`), sanitizes the note with `app_display_text`, persists it via `Store`, and triggers an OS desktop notification if the window is unfocused.
+- `void app_admin_warning_dismiss(AppState *state) {` — Pops the active warning, wipes the vacated slot, and deletes it from the local database.
 - `void app_report_open(AppState *state, uint32_t row) {` — Report Message
 - `static size_t app_report_recipients(const AppState *state, ReportRecipient *out, size_t cap) {` — The workspace's admins with a published identity key, owners first.
 - `static size_t app_report_plain(const AppState *state, const ChatMessage *msg, char *out, size...` — "@author: text" as we see it. Only what we could read is sealed.
@@ -53,6 +55,9 @@ Admin console behaviour, roles and reports.
 - `ADM_ACT_BARRIER_SET,` — param = 1 set / 0 clear; groups from fields 0 and 1.
 - `ADM_ACT_REPORT_REASON,` — MODAL_REPORT.
 - `ADM_ACT_REPORT_REASON,` — param = ProtoReportReason.
+- `ADM_ACT_WARNING_VIEW,` — Jumps to the active moderation warning's channel and message without dismissing the banner.
+- `ADM_ACT_WARNING_DISMISS,` — Dismisses the active moderation warning (and reveals the next queued warning, if any).
+- `typedef struct {` — `AppModWarnings` lives on `AppState` directly and allocates lazily on the first warning, so non-admin users who receive a warning never allocate the full `AppAdmin` console state.
 - `#define APP_ADMIN_REPORT_TEXT  1024u` — Decrypted copy shown in the queue (cut).
 - `uint8_t flags;` — ProtoAdminUserFlags.
 - `char hash_prefix[17];` — First 8 bytes of the chain hash, hex.

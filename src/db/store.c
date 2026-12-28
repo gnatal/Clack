@@ -61,6 +61,8 @@ typedef enum {
     STORE_CMD_SET_CHANNEL_PREFS,
     STORE_CMD_ADD_ACTIVITY,
     STORE_CMD_MARK_ACTIVITY_READ,
+    STORE_CMD_ADD_MOD_WARNING,
+    STORE_CMD_DELETE_MOD_WARNING,
 } StoreCommandType;
 
 typedef struct {
@@ -184,6 +186,9 @@ typedef struct {
         struct {
             DbActivity *activity;
         } activity;
+        struct {
+            DbModWarning *warning;
+        } mod_warning;
     } data;
 } StoreCommand;
 
@@ -496,6 +501,13 @@ static void store_command_release(StoreCommand *cmd) {
         free(cmd->data.activity.activity);
         cmd->data.activity.activity = NULL;
         break;
+    case STORE_CMD_ADD_MOD_WARNING:
+        if (cmd->data.mod_warning.warning != NULL) {
+            memset(cmd->data.mod_warning.warning, 0, sizeof(DbModWarning));
+            free(cmd->data.mod_warning.warning);
+            cmd->data.mod_warning.warning = NULL;
+        }
+        break;
     case STORE_CMD_UPSERT_SCHEDULED_DRAFT:
         free(cmd->data.scheduled_draft.draft);
         cmd->data.scheduled_draft.draft = NULL;
@@ -527,6 +539,7 @@ static void store_command_release(StoreCommand *cmd) {
     case STORE_CMD_SET_PERSONAL_SYNC_VER:
     case STORE_CMD_SET_CHANNEL_PREFS:
     case STORE_CMD_MARK_ACTIVITY_READ:
+    case STORE_CMD_DELETE_MOD_WARNING:
         break;
     }
 }
@@ -690,6 +703,10 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
         return db_add_activity(store->db, cmd->data.activity.activity);
     case STORE_CMD_MARK_ACTIVITY_READ:
         return db_mark_activity_read(store->db, cmd->data.prod_id.id);
+    case STORE_CMD_ADD_MOD_WARNING:
+        return db_add_moderation_warning(store->db, cmd->data.mod_warning.warning);
+    case STORE_CMD_DELETE_MOD_WARNING:
+        return db_delete_moderation_warning(store->db, cmd->data.prod_id.id);
     case STORE_CMD_LOAD_PAGE:
         store_load_page(store, cmd->data.page.page);
         store_deliver_page(store, cmd->data.page.page);
@@ -1488,4 +1505,26 @@ ErrCode store_add_activity(Store *store, const DbActivity *activity) {
 
 ErrCode store_mark_activity_read(Store *store, uint64_t message_id) {
     return store_push_prod_id(store, STORE_CMD_MARK_ACTIVITY_READ, message_id);
+}
+
+ErrCode store_add_moderation_warning(Store *store, const DbModWarning *warning) {
+    if (store == NULL || warning == NULL || warning->id == 0 || warning->channel_id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    DbModWarning *copy = malloc(sizeof(DbModWarning));
+    if (copy == NULL) {
+        return ERR_OUT_OF_MEMORY;
+    }
+    *copy = *warning;
+    StoreCommand cmd = {0};
+    cmd.type = STORE_CMD_ADD_MOD_WARNING;
+    cmd.data.mod_warning.warning = copy;
+    return store_push(store, &cmd);
+}
+
+ErrCode store_delete_moderation_warning(Store *store, uint64_t id) {
+    if (id == 0) {
+        return ERR_INVALID_ARG;
+    }
+    return store_push_prod_id(store, STORE_CMD_DELETE_MOD_WARNING, id);
 }

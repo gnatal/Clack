@@ -3,6 +3,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "core/i18n.h"
 #include "core/log.h"
 #include "ui/app/app.h"
 #include "ui/app/app_internal.h"
@@ -372,4 +373,33 @@ void app_notify_on_reaction(AppState *state, uint64_t channel_id, uint64_t messa
         channel->mention_count++;
     }
     state->needs_redraw = true;
+}
+
+void app_notify_on_moderation_warning(AppState *state, uint64_t channel_id, uint64_t message_id, StrSlice note) {
+    if (state == NULL || !state->prefs.notify_desktop || state->notify.os == NULL || app_notify_is_dnd(state)) {
+        return;
+    }
+    SDL_Window *window = (state->renderer != NULL) ? SDL_GetRenderWindow(state->renderer) : NULL;
+    if (window != NULL && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0) {
+        return;
+    }
+    const DirChannel *channel = dir_find_channel(&state->dir, channel_id);
+    char title[NOTIFY_BANNER_TITLE_BYTES + 1];
+    if (channel != NULL && channel->dm_peer_id == 0 && !channel->is_group_dm && channel->name[0] != '\0') {
+        snprintf(title, sizeof(title), TR("Admin warning in #%s"), channel->name);
+    } else {
+        snprintf(title, sizeof(title), "%s", TR("Admin warning"));
+    }
+    char body[NOTIFY_BANNER_BODY_BYTES + 1];
+    if (state->prefs.notify_previews && note.len > 0) {
+        notify_clean_banner_text(note, body, sizeof(body));
+    } else {
+        snprintf(body, sizeof(body), "%s", TR("An admin sent you a warning."));
+    }
+    OsNotifyTarget target = {.channel_id = channel_id, .message_id = message_id};
+    os_notify_banner_for(state->notify.os, str_from_cstr(title), str_from_cstr(body), target);
+    os_notify_attention(state->notify.os);
+    if (state->prefs.notify_sounds) {
+        os_notify_sound(state->notify.os);
+    }
 }

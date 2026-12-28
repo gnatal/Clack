@@ -352,4 +352,15 @@ dm_replay     replay_key INTEGER PRIMARY KEY, message_id INTEGER
 Dismissing the "no encryption key yet" notice sets it for everyone in the
 channel at that moment, so only a later member brings the notice back.
 
+### Moderation warnings (v15 → v16)
+
+```
+moderation_warnings   id INTEGER PRIMARY KEY, channel_id, message_id,
+                      by_user_id, received_at_ms, note TEXT
+```
+
+* Holds undismissed admin moderation warnings (capped at 16 rows) so a warning
+  received before a restart stays visible in the top banner until the user
+  explicitly dismisses it.
+
 A database with a `user_version` newer than the client knows is refused.

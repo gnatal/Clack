@@ -516,19 +516,9 @@ static ErrCode hub_admin_apply_report(const AdminRequest *req, const SdbReport *
     case PROTO_REPORT_DELETE_MESSAGE:
         return (ch >= 0) ? hub_moderate_remove_message(hub, ch, report->message_id, report->author_id, req->actor_id)
                          : ERR_OK;
-    case PROTO_REPORT_WARN: {
-        Packet warn = {0};
-        warn.type = PACKET_MODERATION;
-        warn.data.moderation.kind = PROTO_MODERATION_WARNING;
-        warn.data.moderation.channel_id = report->channel_id;
-        warn.data.moderation.message_id = report->message_id;
-        warn.data.moderation.by_user_id = req->actor_id;
-        warn.data.moderation.note = req->packet->data.admin.text;
-        if (author >= 0) {
-            hub_send_moderation(hub, author, &warn);
-        }
-        return ERR_OK;
-    }
+    case PROTO_REPORT_WARN:
+        return hub_warn_user(hub, author, report->channel_id, report->message_id, req->actor_id,
+                             req->packet->data.admin.text);
     case PROTO_REPORT_KICK:
         if (ch >= 0 && author >= 0 && hub_is_member(hub, author, ch) && !hub->channels[ch].is_dm &&
             !hub->channels[ch].is_group_dm) {

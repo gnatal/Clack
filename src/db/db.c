@@ -9,7 +9,7 @@
 #include "core/emoji_data.h"
 #include "core/log.h"
 
-#define DB_SCHEMA_VERSION 15
+#define DB_SCHEMA_VERSION 16
 
 static const char *const DB_SCHEMA_V1 =
     "CREATE TABLE IF NOT EXISTS messages ("
@@ -250,6 +250,17 @@ static const char *const DB_SCHEMA_V15 =
     "ALTER TABLE channel_members ADD COLUMN is_key_notice_dismissed INTEGER NOT NULL DEFAULT 0;"
     "PRAGMA user_version = 15;";
 
+static const char *const DB_SCHEMA_V16 =
+    "CREATE TABLE moderation_warnings ("
+    "  id             INTEGER PRIMARY KEY,"
+    "  channel_id     INTEGER NOT NULL,"
+    "  message_id     INTEGER NOT NULL,"
+    "  by_user_id     INTEGER NOT NULL,"
+    "  received_at_ms INTEGER NOT NULL,"
+    "  note           TEXT    NOT NULL DEFAULT ''"
+    ");"
+    "PRAGMA user_version = 16;";
+
 #define DB_MESSAGE_SELECT_COLS \
     "SELECT m.id, m.author_id, COALESCE(u.name, ''), m.body, m.sent_at_ms, m.att_sha," \
     " m.att_size, m.att_kind, m.att_width, m.att_height, m.att_duration_ms, m.att_name," \
@@ -482,6 +493,17 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
     [DB_STMT_LOAD_ACTIVITY] =
         "SELECT message_id, channel_id, author_id, kind, at_ms, is_read, preview "
         "FROM activity ORDER BY at_ms DESC LIMIT ?1;",
+    [DB_STMT_INSERT_MOD_WARNING] =
+        "INSERT OR REPLACE INTO moderation_warnings "
+        "(id, channel_id, message_id, by_user_id, received_at_ms, note) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6);",
+    [DB_STMT_TRIM_MOD_WARNINGS] =
+        "DELETE FROM moderation_warnings WHERE id NOT IN "
+        "(SELECT id FROM moderation_warnings ORDER BY id DESC LIMIT ?1);",
+    [DB_STMT_DELETE_MOD_WARNING] = "DELETE FROM moderation_warnings WHERE id = ?1;",
+    [DB_STMT_LOAD_MOD_WARNINGS] =
+        "SELECT id, channel_id, message_id, by_user_id, received_at_ms, note "
+        "FROM moderation_warnings ORDER BY id ASC LIMIT ?1;",
     [DB_STMT_GET_PERSONAL_SYNC_VER] =
         "SELECT version FROM personal_sync_meta WHERE id = 1;",
     [DB_STMT_SET_PERSONAL_SYNC_VER] =
@@ -580,6 +602,9 @@ ErrCode db_migrate(DbContext *db) {
     }
     if (err == ERR_OK && version < 15) {
         err = db_apply_step(db, DB_SCHEMA_V15);
+    }
+    if (err == ERR_OK && version < 16) {
+        err = db_apply_step(db, DB_SCHEMA_V16);
     }
     return err;
 }

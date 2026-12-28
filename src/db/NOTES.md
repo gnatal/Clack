@@ -51,7 +51,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `void crypt_vfs_destroy(CryptVfs **vfs);` — Unregisters and frees. Every connection using it must be closed first.
 
 ## `db.c`
-- `#define DB_SCHEMA_VERSION 15` — Bump DB_SCHEMA_VERSION and add a migration step when the schema changes; never edit an already-shipped step.
+- `#define DB_SCHEMA_VERSION 16` — Bump DB_SCHEMA_VERSION and add a migration step when the schema changes; never edit an already-shipped step.
 - `static const char *const DB_SCHEMA_V1 =` — v1 (Part 1): one peer-to-peer history table.
 - `static const char *const DB_SCHEMA_V2 =` — v2 (Part 2): a cache of one hub account. Part 1 history is kept, renamed, rather than deleted. Ids are the hub's ids, so INSERT OR IGNORE on the primary key is what de-duplicates backfilled messages.
 - `static const char *const DB_SCHEMA_V3 =` — v3 (Part 3): messages may carry one attachment (metadata only; the bytes live in the media cache directory under their SHA-256).
@@ -66,6 +66,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `static const char *const DB_SCHEMA_V12 =` — v12 (Part 15): per-channel notification settings and the Activity feed (mentions, keyword alerts and replies). Both are local only: the hub never learns who was mentioned or what a person muted.
 - `static const char *const DB_SCHEMA_V13 =` — v13 (Part 20): persist Group DMs (channels.kind = 2) in local encrypted SQLite so they appear immediately on launch without waiting for hub re-announcement.
 - `static const char *const DB_SCHEMA_V14 =` — v14: every DM envelope already accepted (e2ee_dm_replay_key) and the hub message id it came under, so a replay is caught after a restart too. Rows are kept when a channel is deleted. Messages cached before v14 have no row: their envelopes were not stored.
+- `static const char *const DB_SCHEMA_V16 =` — v16: undismissed admin moderation warnings (`moderation_warnings`, capped at `DB_MAX_MOD_WARNINGS`) so warnings survive restarts until dismissed.
 - `[DB_STMT_SET_READ_CURSOR] = "UPDATE channels SET last_read_message_id = ?2 WHERE id = ?1;",` — Part 14A: "Mark unread" and cursors synced from our other devices may move the cursor backward, so this one sets it exactly.
 - `[DB_STMT_PAGE_LATEST] = "SELECT * FROM (" DB_PAGE_COLUMNS` — Newest-first subqueries, re-sorted so callers always see ascending ids.
 - `[DB_STMT_SEARCH] =` — Part 10. Search walks the FTS index newest-first and stops at the limit, so a common word costs the same as a rare one.
@@ -356,5 +357,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `ErrCode store_upsert_bookmark(Store *store, const DbBookmark *bookmark);` — --- Bookmarks, reminders, scheduled drafts, personal sync (Part 14B) ---
 - `ErrCode store_set_channel_prefs(Store *store, const DbChannelPrefs *prefs);` — --- Notification settings and the Activity feed (Part 15) ---
 - `ErrCode store_mark_activity_read(Store *store, uint64_t message_id);` — message_id 0 marks everything read.
+- `ErrCode store_add_moderation_warning(Store *store, const DbModWarning *warning);` — Persists an undismissed moderation warning (copies the struct and wipes it on release).
+- `ErrCode store_delete_moderation_warning(Store *store, uint64_t id);` — Removes a dismissed moderation warning by its local id.
 - `bool store_poll_page(Store *store, StorePage **out_page);` — UI thread: returns false when no page is ready. The caller owns *out_page.
 

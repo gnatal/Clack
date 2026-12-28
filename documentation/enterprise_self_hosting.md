@@ -50,6 +50,8 @@ Reactivating restores sign-in and #general. The person must be re-invited to oth
 
 Any member can report a message from its context menu. Channels are end-to-end encrypted, so the hub cannot read the message. The reporter's client decrypts it and seals a copy to the public keys of every owner and admin. Only those people can open the copy in the moderation queue. A message removed by an admin is deleted on every member's device and dropped from exports, unless the workspace is under legal hold.
 
+Warning the author sends a moderation notice with the admin's optional note. If the author is offline, the hub queues the warning and delivers it on their next sign-in. The client shows a dismissible warning banner above the workspace (with a link to jump to the reported message when available), sends a desktop notification if the window is unfocused, and keeps undismissed warnings in the local encrypted database across restarts until dismissed.
+
 ## 5. Retention and storage cleanup
 
 Admins set a workspace rule (keep forever, or N days) and optional per-channel overrides (follow the workspace rule, N days, or never expire). The hub runs cleanup every 6 hours, and "Run cleanup now" runs it immediately. A run does three things:

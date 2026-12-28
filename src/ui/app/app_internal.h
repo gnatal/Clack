@@ -43,6 +43,7 @@ bool app_prod_on_page(AppState *state, const StorePage *page);
 void app_prod_on_stored_pin(const DbPin *pin, void *userdata);
 
 void app_admin_after_success(AppState *state, ProtoAdminOp op, const NetEvent *evt);
+void app_admin_on_stored_warning(const DbModWarning *warning, void *userdata);
 void app_report_submit(AppState *state);
 
 void app_notify_on_stored_prefs(const DbChannelPrefs *prefs, void *userdata);

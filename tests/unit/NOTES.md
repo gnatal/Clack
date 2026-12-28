@@ -44,6 +44,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `longer[i] = (char)0xC3;` — U+00E9, two bytes.
 - `const char quoted[] = "renamed \"party\"";` — Quotes are escaped in JSON.
 - `out = tmpfile();` — JSONL after an id skips older entries.
+- `static void test_pending_warnings_roundtrip_and_cleanup(void) {` — Verifies server `pending_warnings` insert/visit/delete-up-to, invalid-arg checks, and cleanup on `sdb_deactivate_user`.
 
 ## `test_auth.c`
 - **File overview:** Accounts (Part 5): password hashing, signed session tokens, the hub's identity signature, and the profile validation rules every layer shares.
@@ -183,6 +184,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `CHECK(db_delete_message(db, 102, 1, &updated) == ERR_OK && updated);` — Author delete purges body & FTS5 immediately and decrements parent reply_count.
 - `CHECK(db_save_draft(db, 10, 0, str_from_cstr("wip channel draft"), 1000) == ERR_OK);` — Persistent drafts (channel + thread) survive load and delete on empty save.
 - `DbOutboxItem o1 = {.channel_id = 10, .client_nonce = 501, .msg_kind = 0, .body = str_from_cst...` — Offline outbox FIFO order + removal.
+- `static void test_moderation_warnings_roundtrip_and_cap(void) {` — Verifies client `moderation_warnings` round-trip, validation, deletion, and the `DB_MAX_MOD_WARNINGS` trim cap.
 
 ## `test_db_crypt.c`
 - `#define MARKER "zebra-plaintext-marker"` — Part 10: the local cache is encrypted at rest. These tests open real files through the encrypting VFS and then inspect the raw bytes on disk.

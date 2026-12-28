@@ -21,6 +21,16 @@ static const SdbStmtSql SDB_REPORTS_SQL[] = {
      "UPDATE reports SET status = 1, action = ?2, resolved_by = ?3, resolved_at_ms = ?4 WHERE id = ?1;"},
     {SDB_STMT_COUNT_OPEN_REPORTS,
      "SELECT COUNT(*) FROM reports WHERE status = 0;"},
+    {SDB_STMT_INSERT_WARNING,
+     "INSERT INTO pending_warnings (user_id, channel_id, message_id, by_user_id, note, created_at_ms)"
+     " VALUES (?1, ?2, ?3, ?4, ?5, ?6);"},
+    {SDB_STMT_WARNINGS_AFTER,
+     "SELECT id, channel_id, message_id, by_user_id, note"
+     " FROM pending_warnings WHERE user_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3;"},
+    {SDB_STMT_DELETE_WARNINGS_UP_TO,
+     "DELETE FROM pending_warnings WHERE user_id = ?1 AND id <= ?2;"},
+    {SDB_STMT_DELETE_USER_WARNINGS,
+     "DELETE FROM pending_warnings WHERE user_id = ?1;"},
 };
 
 const SdbStmtTable SDB_TABLE_REPORTS = {SDB_REPORTS_SQL, sizeof(SDB_REPORTS_SQL) / sizeof(SDB_REPORTS_SQL[0])};
@@ -148,4 +158,75 @@ ErrCode sdb_count_open_reports(ServerDb *db, uint32_t *out_count) {
         return ERR_INVALID_ARG;
     }
     return sdb_count_row(sdb_stmt(db, SDB_STMT_COUNT_OPEN_REPORTS), SQLITE_OK, out_count);
+}
+
+static int sdb_bind_warning(sqlite3_stmt *stmt, const SdbWarning *w, int64_t now_ms) {
+    int rc = sdb_bind_id(stmt, 1, w->user_id);
+    if (rc == SQLITE_OK) {
+        rc = sdb_bind_id(stmt, 2, w->channel_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sdb_bind_id(stmt, 3, w->message_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sdb_bind_id(stmt, 4, w->by_user_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sdb_bind_text(stmt, 5, w->note);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 6, (sqlite3_int64)now_ms);
+    }
+    return rc;
+}
+
+ErrCode sdb_insert_warning(ServerDb *db, const SdbWarning *warning, int64_t now_ms, uint64_t *out_id) {
+    if (db == NULL || warning == NULL || warning->user_id == 0 || warning->channel_id == 0 ||
+        warning->note.len > SDB_MAX_REPORT_NOTE_BYTES || !sdb_id_fits(warning->user_id) ||
+        !sdb_id_fits(warning->channel_id) || !sdb_id_fits(warning->message_id) ||
+        !sdb_id_fits(warning->by_user_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_INSERT_WARNING);
+    return sdb_step_write(db, stmt, sdb_bind_warning(stmt, warning, now_ms), out_id);
+}
+
+ErrCode sdb_visit_warnings(ServerDb *db, uint64_t user_id, uint64_t after_id, uint32_t limit,
+                           SdbWarningVisitor visit, void *userdata) {
+    if (db == NULL || visit == NULL || user_id == 0 || limit == 0 || !sdb_id_fits(user_id) ||
+        !sdb_id_fits(after_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_WARNINGS_AFTER);
+    int rc = sdb_bind_id(stmt, 1, user_id);
+    if (rc == SQLITE_OK) {
+        rc = sdb_bind_id(stmt, 2, after_id);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_bind_int64(stmt, 3, (sqlite3_int64)limit);
+    }
+    while (rc == SQLITE_OK && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        SdbWarning row = {
+            .id = sdb_column_id(stmt, 0),
+            .user_id = user_id,
+            .channel_id = sdb_column_id(stmt, 1),
+            .message_id = sdb_column_id(stmt, 2),
+            .by_user_id = sdb_column_id(stmt, 3),
+            .note = sdb_column_text(stmt, 4),
+        };
+        if (!visit(&row, userdata)) {
+            rc = SQLITE_DONE;
+            break;
+        }
+        rc = SQLITE_OK;
+    }
+    return sdb_finish_rows(db, stmt, (rc == SQLITE_OK) ? SQLITE_DONE : rc);
+}
+
+ErrCode sdb_delete_warnings_up_to(ServerDb *db, uint64_t user_id, uint64_t max_id) {
+    if (db == NULL || user_id == 0 || max_id == 0 || !sdb_id_fits(user_id) || !sdb_id_fits(max_id)) {
+        return ERR_INVALID_ARG;
+    }
+    sqlite3_stmt *stmt = sdb_stmt(db, SDB_STMT_DELETE_WARNINGS_UP_TO);
+    return sdb_step_write(db, stmt, sdb_bind_pair(stmt, user_id, max_id), NULL);
 }

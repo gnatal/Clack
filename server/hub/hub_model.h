@@ -103,6 +103,7 @@ typedef enum {
     BOOT_USER_GROUPS,
     BOOT_HUDDLES,
     BOOT_COMMANDS,
+    BOOT_WARNINGS,
     BOOT_DONE,
 } BootPhase;
 

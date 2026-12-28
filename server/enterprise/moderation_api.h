@@ -16,6 +16,8 @@ bool hub_barrier_blocks(const Hub *hub, int32_t a_index, int32_t b_index);
 bool hub_barrier_blocks_channel(const Hub *hub, int32_t channel_index, int32_t user_index);
 ErrCode hub_run_retention(Hub *hub, RetentionReport *out_report);
 void hub_retention_tick(Hub *hub, int64_t now_wall_ms);
-void hub_send_moderation(Hub *hub, int32_t user_index, const Packet *p);
+ErrCode hub_warn_user(Hub *hub, int32_t user_index, uint64_t channel_id, uint64_t message_id,
+                      uint64_t by_user_id, StrSlice note);
+void hub_boot_warnings(Hub *hub, HubConn *conn);
 
 #endif

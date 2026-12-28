@@ -267,6 +267,7 @@ typedef struct AppState {
   AppSecurity sec;
   AppChannels *chan;
   AppAdmin *admin;
+  AppModWarnings mod_warnings;
   AppApps *apps;
   AppPolish *polish;
   QsResults quick_switcher;

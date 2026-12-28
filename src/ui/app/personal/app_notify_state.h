@@ -137,6 +137,8 @@ void app_notify_on_message(AppState *state, const AppIncoming *msg);
 void app_notify_on_reaction(AppState *state, uint64_t channel_id,
                             uint64_t message_id, uint64_t actor_id,
                             StrSlice emoji);
+void app_notify_on_moderation_warning(AppState *state, uint64_t channel_id,
+                                      uint64_t message_id, StrSlice note);
 void app_notify_on_channel_open(AppState *state, DirChannel *channel);
 bool app_notify_is_dnd(const AppState *state);
 void app_notify_snooze(AppState *state, uint32_t minutes);

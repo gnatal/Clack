@@ -907,6 +907,9 @@ static ErrCode app_open_storage(AppState *state, DbSession *out_session, AppWake
         err = db_load_activity(db, DB_MAX_ACTIVITY, app_notify_on_stored_activity, state);
     }
     if (err == ERR_OK) {
+        err = db_load_moderation_warnings(db, DB_MAX_MOD_WARNINGS, app_admin_on_stored_warning, state);
+    }
+    if (err == ERR_OK) {
         LOG_INFO("local cache: %zu users, %zu channels", state->dir.user_count,
                  state->dir.channel_count);
         err = store_start(&db, wake_fn, wake_userdata, &state->store);

@@ -17,8 +17,99 @@
 
 static const char META_LAST_GC[] = "last_gc";
 
-void hub_send_moderation(Hub *hub, int32_t user_index, const Packet *p) {
-    hub_send_to_user(hub, user_index, p);
+#define HUB_WARNING_BOOT_BATCH 32u
+
+static bool hub_send_warning_live(Hub *hub, int32_t user_index, const Packet *p) {
+    bool sent = false;
+    for (uint32_t i = 0; i < hub->conn_count; i++) {
+        HubConn *conn = hub->conns[i];
+        if (hub_conn_is_authed(conn) && conn->user_index == user_index && conn->boot_phase == BOOT_DONE) {
+            hub_send(conn, p);
+            sent = true;
+        }
+    }
+    return sent;
+}
+
+ErrCode hub_warn_user(Hub *hub, int32_t user_index, uint64_t channel_id, uint64_t message_id,
+                      uint64_t by_user_id, StrSlice note) {
+    if (user_index < 0 || channel_id == 0) {
+        return ERR_OK;
+    }
+    Packet warn = {0};
+    warn.type = PACKET_MODERATION;
+    warn.data.moderation.kind = PROTO_MODERATION_WARNING;
+    warn.data.moderation.channel_id = channel_id;
+    warn.data.moderation.message_id = message_id;
+    warn.data.moderation.by_user_id = by_user_id;
+    warn.data.moderation.note = note;
+    if (hub_send_warning_live(hub, user_index, &warn)) {
+        return ERR_OK;
+    }
+    SdbWarning row = {
+        .user_id = hub->users[user_index].id,
+        .channel_id = channel_id,
+        .message_id = message_id,
+        .by_user_id = by_user_id,
+        .note = note,
+    };
+    return sdb_insert_warning(hub->db, &row, hub_wall_clock_ms(), NULL);
+}
+
+typedef struct {
+    HubConn *conn;
+    uint32_t seen;
+    uint64_t last_id;
+    bool stopped_for_room;
+} WarningBoot;
+
+static bool hub_boot_warning_row(const SdbWarning *row, void *userdata) {
+    WarningBoot *boot = userdata;
+    if (!hub_boot_has_room(boot->conn)) {
+        boot->stopped_for_room = true;
+        return false;
+    }
+    boot->seen++;
+    boot->last_id = row->id;
+    if (row->channel_id == 0 || !proto_admin_text_is_valid(row->note, PROTO_MAX_REPORT_NOTE_BYTES)) {
+        return true;
+    }
+    Packet p = {0};
+    p.type = PACKET_MODERATION;
+    p.data.moderation.kind = PROTO_MODERATION_WARNING;
+    p.data.moderation.channel_id = row->channel_id;
+    p.data.moderation.message_id = row->message_id;
+    p.data.moderation.by_user_id = row->by_user_id;
+    p.data.moderation.note = row->note;
+    hub_send(boot->conn, &p);
+    return true;
+}
+
+void hub_boot_warnings(Hub *hub, HubConn *conn) {
+    uint64_t user_id = hub->users[conn->user_index].id;
+    while (hub_boot_has_room(conn)) {
+        WarningBoot boot = {.conn = conn, .last_id = conn->boot_after_id};
+        ErrCode err = sdb_visit_warnings(hub->db, user_id, conn->boot_after_id, HUB_WARNING_BOOT_BATCH,
+                                         hub_boot_warning_row, &boot);
+        if (boot.last_id > conn->boot_after_id) {
+            conn->boot_after_id = boot.last_id;
+            if (sdb_delete_warnings_up_to(hub->db, user_id, boot.last_id) != ERR_OK) {
+                LOG_WARN("could not clear delivered moderation warnings");
+            }
+        }
+        if (err != ERR_OK) {
+            LOG_WARN("could not load pending moderation warnings: %s", err_str(err));
+            conn->boot_phase = BOOT_DONE;
+            return;
+        }
+        if (boot.stopped_for_room) {
+            return;
+        }
+        if (boot.seen < HUB_WARNING_BOOT_BATCH) {
+            conn->boot_phase = BOOT_DONE;
+            return;
+        }
+    }
 }
 
 static void hub_send_to_admins(Hub *hub, const Packet *p) {

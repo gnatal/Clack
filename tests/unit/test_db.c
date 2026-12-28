@@ -629,9 +629,66 @@ static void test_replace_message_updates_body_attachment_and_fts(void) {
     db_close(&db);
 }
 
+typedef struct {
+    DbModWarning items[DB_MAX_MOD_WARNINGS + 4u];
+    size_t count;
+} ModWarningList;
+
+static void collect_mod_warning(const DbModWarning *w, void *userdata) {
+    ModWarningList *list = userdata;
+    if (list->count < sizeof(list->items) / sizeof(list->items[0])) {
+        list->items[list->count++] = *w;
+    }
+}
+
+static void test_moderation_warnings_roundtrip_and_cap(void) {
+    DbContext *db = NULL;
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+
+    DbModWarning bad_id = {.id = 0, .channel_id = 10, .received_at_ms = 100};
+    DbModWarning bad_ch = {.id = 1, .channel_id = 0, .received_at_ms = 100};
+    DbModWarning bad_utf8 = {.id = 1, .channel_id = 10, .received_at_ms = 100, .note = "\xFF\xFE"};
+    CHECK(db_add_moderation_warning(db, &bad_id) == ERR_INVALID_ARG);
+    CHECK(db_add_moderation_warning(db, &bad_ch) == ERR_INVALID_ARG);
+    CHECK(db_add_moderation_warning(db, &bad_utf8) == ERR_INVALID_UTF8);
+    CHECK(db_delete_moderation_warning(db, 0) == ERR_INVALID_ARG);
+
+    DbModWarning w1 = {.id = 1, .channel_id = 10, .message_id = 42, .by_user_id = 2,
+                       .received_at_ms = 1000, .note = "Keep it civil"};
+    DbModWarning w2 = {.id = 2, .channel_id = 11, .message_id = 43, .by_user_id = 0,
+                       .received_at_ms = 2000, .note = ""};
+    CHECK(db_add_moderation_warning(db, &w1) == ERR_OK);
+    CHECK(db_add_moderation_warning(db, &w2) == ERR_OK);
+
+    ModWarningList list = {0};
+    CHECK(db_load_moderation_warnings(db, DB_MAX_MOD_WARNINGS, collect_mod_warning, &list) == ERR_OK);
+    CHECK(list.count == 2u);
+    CHECK(list.items[0].id == 1 && list.items[0].channel_id == 10 && list.items[0].message_id == 42);
+    CHECK(list.items[0].by_user_id == 2 && strcmp(list.items[0].note, "Keep it civil") == 0);
+    CHECK(list.items[1].id == 2 && list.items[1].channel_id == 11 && list.items[1].note[0] == '\0');
+
+    CHECK(db_delete_moderation_warning(db, 1) == ERR_OK);
+    memset(&list, 0, sizeof(list));
+    CHECK(db_load_moderation_warnings(db, DB_MAX_MOD_WARNINGS, collect_mod_warning, &list) == ERR_OK);
+    CHECK(list.count == 1u && list.items[0].id == 2);
+
+    for (uint64_t i = 3; i <= 25; i++) {
+        DbModWarning w = {.id = i, .channel_id = 10, .message_id = i, .by_user_id = 1, .received_at_ms = (int64_t)i};
+        snprintf(w.note, sizeof(w.note), "note %llu", (unsigned long long)i);
+        CHECK(db_add_moderation_warning(db, &w) == ERR_OK);
+    }
+    memset(&list, 0, sizeof(list));
+    CHECK(db_load_moderation_warnings(db, 100u, collect_mod_warning, &list) == ERR_OK);
+    CHECK(list.count == DB_MAX_MOD_WARNINGS);
+    CHECK(list.items[0].id == 10 && list.items[list.count - 1u].id == 25);
+
+    db_close(&db);
+}
+
 int main(void) {
     RUN_TEST(test_dismissed_key_notice_covers_current_members);
     RUN_TEST(test_replace_message_updates_body_attachment_and_fts);
+    RUN_TEST(test_moderation_warnings_roundtrip_and_cap);
     RUN_TEST(test_duplicate_ids_are_ignored);
     RUN_TEST(test_reminder_states_roundtrip);
     RUN_TEST(test_pages_are_ascending_and_bounded);

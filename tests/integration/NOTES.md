@@ -423,9 +423,12 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 - `BookmarksBar bar;` — 3. Bookmarks Bar folders + file/canvas targets.
 - `SidebarLayout sl;` — 4. Sidebar drag-and-drop custom ordering.
 
+## `test_moderation_warning.c`
+- **File overview:** End-to-end client moderation warning test: receiving `PROTO_MODERATION_WARNING` (without allocating `AppAdmin`), stripping hostile bidi characters from notes, queuing multiple warnings with "(N more)" count, jumping to the reported message from another view without dismissing, dismissing through real Clay `ui_hit_for_element` -> `app_handle_click` routing, unknown admin/channel fallback, burst cap, and local SQLite persistence across restarts until dismissed.
+
 ## `test_part21.c`
 - **File overview:** Part 21 integration test (protocol v19) against a live hub.
-- **File overview:** The first account is the Owner; it promotes an Admin. A member's admin requests are refused (and audited); an Admin can neither demote the Owner nor export the whole workspace. An Admin deactivates a member: every session of theirs is closed, they leave their channels (MEMBER_LEFT, member epoch bump -> Sender Key rotation) and cannot sign in again. An announcement channel (posting: managers only) refuses a regular member's post and accepts the owner's and an admin's. Retention reclaims expired segments and an orphaned blob, keeping recent messages. A full workspace export verifies end to end (every file's SHA-256 and the message count in its manifest).
+- **File overview:** The first account is the Owner; it promotes an Admin. A member's admin requests are refused (and audited); an Admin can neither demote the Owner nor export the whole workspace. An Admin warns a member both while online (live `PACKET_MODERATION`) and while offline (queued in `pending_warnings`, delivered during `BOOT_WARNINGS` once on reconnect, and not re-delivered on a later reconnect). An Admin deactivates a member: every session of theirs is closed, they leave their channels (MEMBER_LEFT, member epoch bump -> Sender Key rotation) and cannot sign in again. An announcement channel (posting: managers only) refuses a regular member's post and accepts the owner's and an admin's. Retention reclaims expired segments and an orphaned blob, keeping recent messages. A full workspace export verifies end to end (every file's SHA-256 and the message count in its manifest).
 - `typedef struct {` — Live hub
 - `typedef struct {` — Seeding history the hub will find on boot: an old channel whose records are all past retention, and a blob nothing references.
 - `HubConfig cfg = live_hub_config(lh);` — A first start creates the schema, the hub identity and #general.

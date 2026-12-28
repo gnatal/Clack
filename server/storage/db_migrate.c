@@ -396,6 +396,19 @@ static const char *const SDB_SCHEMA_V17 =
     ");"
     "PRAGMA user_version = 17;";
 
+static const char *const SDB_SCHEMA_V18 =
+    "CREATE TABLE pending_warnings ("
+    "  id            INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "  user_id       INTEGER NOT NULL REFERENCES users(id),"
+    "  channel_id    INTEGER NOT NULL CHECK (channel_id > 0),"
+    "  message_id    INTEGER NOT NULL,"
+    "  by_user_id    INTEGER NOT NULL,"
+    "  note          TEXT    NOT NULL DEFAULT '' CHECK (length(CAST(note AS BLOB)) <= 250),"
+    "  created_at_ms INTEGER NOT NULL"
+    ");"
+    "CREATE INDEX pending_warnings_by_user ON pending_warnings(user_id, id);"
+    "PRAGMA user_version = 18;";
+
 static const char *const SDB_MIGRATIONS[] = {
     SDB_SCHEMA_V1,
     SDB_SCHEMA_V2,
@@ -414,6 +427,7 @@ static const char *const SDB_MIGRATIONS[] = {
     SDB_SCHEMA_V15,
     SDB_SCHEMA_V16,
     SDB_SCHEMA_V17,
+    SDB_SCHEMA_V18,
 };
 
 #define SDB_SCHEMA_VERSION ((int)(sizeof(SDB_MIGRATIONS) / sizeof(SDB_MIGRATIONS[0])))

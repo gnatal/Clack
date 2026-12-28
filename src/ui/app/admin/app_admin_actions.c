@@ -343,12 +343,7 @@ static void app_admin_select(AppState *state, AdminAction action, uint32_t param
     }
 }
 
-void app_admin_on_action(AppState *state, AdminAction action, uint32_t param) {
-    AppAdmin *admin = app_admin_ensure(state);
-    if (admin == NULL) {
-        return;
-    }
-    state->needs_redraw = true;
+static void app_admin_console_action(AppState *state, AppAdmin *admin, AdminAction action, uint32_t param) {
     switch (action) {
     case ADM_ACT_OPEN:                app_admin_open(state); break;
     case ADM_ACT_TAB:                 app_admin_set_tab(state, (AdminTab)param); break;
@@ -408,5 +403,24 @@ void app_admin_on_action(AppState *state, AdminAction action, uint32_t param) {
     case ADM_ACT_BOT_CHANNEL:
     case ADM_ACT_WEBHOOK_CREATE:
     case ADM_ACT_WEBHOOK_REVOKE:      app_admin_apps_on_action(state, action, param); break;
+    case ADM_ACT_WARNING_VIEW:
+    case ADM_ACT_WARNING_DISMISS:     break;
     }
+}
+
+void app_admin_on_action(AppState *state, AdminAction action, uint32_t param) {
+    if (action == ADM_ACT_WARNING_VIEW) {
+        app_admin_warning_view(state);
+        return;
+    }
+    if (action == ADM_ACT_WARNING_DISMISS) {
+        app_admin_warning_dismiss(state);
+        return;
+    }
+    AppAdmin *admin = app_admin_ensure(state);
+    if (admin == NULL) {
+        return;
+    }
+    state->needs_redraw = true;
+    app_admin_console_action(state, admin, action, param);
 }
