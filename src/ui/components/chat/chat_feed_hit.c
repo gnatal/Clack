@@ -127,9 +127,11 @@ static size_t chat_feed_row_at(const FeedLastLayout *last, float y) {
 }
 
 static bool chat_feed_contains(float x, float y) {
-    Clay_ElementData feed = Clay_GetElementData(chat_feed_id());
+    Clay_ElementId id = chat_feed_id();
+    Clay_ElementData feed = Clay_GetElementData(id);
     Clay_BoundingBox box = feed.boundingBox;
-    return feed.found && x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
+    return feed.found && Clay_PointerOver(id) &&
+           x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
 }
 
 static bool chat_feed_has_rows(const AppState *state, const FeedLastLayout *last) {

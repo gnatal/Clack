@@ -7,7 +7,9 @@ Turns clicks, keys and text input into actions, including dialog submission.
 - `selection_clear(&state->selection);` — Clicking anything else deselects.
 - `app_emoji_close_picker(state);` — A click anywhere else dismisses it.
 - `if (state->prod.b != NULL && state->prod.b->msg_menu_message_id != 0 && hit->kind != UI_HIT_M...` — The "•••" message menu is one-shot: any click (including picking one of its items, which acts on hit->index, not on the menu) dismisses it.
-- `static bool app_click_route(AppState *state, const UiHit *hit) {` — Has no `default`, so -Wswitch fails the build when a new UiHitKind is not routed. An area handler returns false for a kind it does not know, which app_handle_click logs.
+- `static bool app_click_route(AppState *state, const UiHit *hit) {` — Has no `default`, so -Wswitch fails the build when a new UiHitKind is not routed. An area handler returns false for a kind it does not know, which app_click_dispatch logs.
+- `bool app_click_dispatch(AppState *state, const UiHit *hit) {` — Clears feed text selection, dismisses popups, routes `hit`, and returns whether an area handler accepted it (checked by `test_clicks`).
+- `UiHit app_handle_pointer_press(AppState *state, float x, float y, uint32_t clicks, bool is_shift, Arena *frame) {` — Full left-button press path shared by `main.c` and `test_clicks`: updates Clay pointer state, resolves `ui_hit_test`, routes focused text-field caret placement and feed link/code-copy/selection before falling back to `app_handle_click`.
 
 ## `app_click_chat.c`
 - **File overview:** Clicks on the composer, the emoji picker, messages, media and the thread panel.

@@ -47,7 +47,8 @@ static void activity_tile_overlays(const ActivityTile *tile, Arena *frame) {
             .cornerRadius = CLAY_CORNER_RADIUS(8),
             .floating = {.attachTo = CLAY_ATTACH_TO_PARENT,
                          .attachPoints = {.element = CLAY_ATTACH_POINT_RIGHT_TOP, .parent = CLAY_ATTACH_POINT_RIGHT_TOP},
-                         .offset = {6, -4}},
+                         .offset = {6, -4},
+                         .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH},
         }) {
             activity_label(count, FONT_ID_SMALL_BOLD, FONT_SIZE_SMALL - 2, THEME_TEXT_ON_ACCENT);
         }
@@ -60,7 +61,8 @@ static void activity_tile_overlays(const ActivityTile *tile, Arena *frame) {
         .floating = {.attachTo = CLAY_ATTACH_TO_PARENT,
                      .attachPoints = {.element = CLAY_ATTACH_POINT_RIGHT_BOTTOM,
                                       .parent = CLAY_ATTACH_POINT_RIGHT_BOTTOM},
-                     .offset = {3, 3}},
+                     .offset = {3, 3},
+                     .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH},
     }) {}
 }
 
@@ -268,7 +270,8 @@ static void activity_user_avatar(const AppState *state, Arena *frame) {
                 .floating = {.attachTo = CLAY_ATTACH_TO_PARENT,
                              .attachPoints = {.element = CLAY_ATTACH_POINT_RIGHT_BOTTOM,
                                               .parent = CLAY_ATTACH_POINT_RIGHT_BOTTOM},
-                             .offset = {-1, -1}},
+                             .offset = {-1, -1},
+                             .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH},
             }) {}
             if (is_open) {
                 activity_user_menu(state, self, dot, frame);

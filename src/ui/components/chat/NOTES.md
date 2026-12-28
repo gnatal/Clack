@@ -57,6 +57,7 @@ Message feed, composer, emoji picker and threads.
 
 ## `chat_feed_cards.c`
 - `bool chat_feed_app_card(const AppState *state, const ChatMessage *msg, uint32_t index, float width, Arena *frame) {` — Draws a bot's card. False when the author is not a known bot; the row then shows the plain text.
+- `static void chat_feed_card_actions(` — Does not put `.clip` on the outer button row: Clay stores one clip parent per element, so an outer row clip would replace `ChatFeed` as each button's clip parent and let off-screen overscan buttons steal clicks from `InputBar`. Each `chat_feed_card_control` clips its own label horizontally instead.
 - `static void chat_feed_card_options(` — Opens inside the card instead of floating, so it scrolls with the feed and its height is measured like any row.
 - **File overview:** Cards under a message body: snippet, translation, link preview, thread bar.
 - `bool hovered = Clay_PointerOver(id);` — Tested against the element's own id so hover only highlights this control, never its parent or siblings.
@@ -69,6 +70,7 @@ Message feed, composer, emoji picker and threads.
 - `static Clay_BoundingBox chat_feed_row_box(const char *id, size_t row, bool *out_found) {` — Text selection hit testing (view.h)
 - `return hit;` — Header or above the text: the start.
 - `hit.offset = (uint32_t)msg_body.len;` — Below it (attachments, reactions): the end.
+- `static bool chat_feed_contains(float x, float y) {` — Also requires `Clay_PointerOver(chat_feed_id())` so floating popups over the feed (`CommandPopup`, `SendLaterPopover`, `MentionPopup`, `Autocomplete`) block click-through text selection and link clicks.
 - `static size_t chat_feed_row_at(const FeedLastLayout *last, float y) {` — The laid-out row under y, clamped to the first/last row drawn.
 
 ## `chat_feed_internal.h`
@@ -129,7 +131,7 @@ Message feed, composer, emoji picker and threads.
 - `return;` — Thread panel shows autocomplete above its own composer.
 - `#define INPUT_BAR_TYPING_H 16.0f` — Part 14A: "Alice is typing..." under the composer card. Always present at a fixed height (empty when nobody types), so the layout never jumps.
 - `account_mention_popup(state, frame);` — Part 15: @people, @groups, #channels.
-- `static bool input_bar_box_contains(Clay_BoundingBox box, float x, float y) {` — Text hit testing (view.h)
+- `static bool input_bar_box_contains(Clay_BoundingBox box, float x, float y) {` — Text hit testing (view.h); when `!should_clamp`, `ui_input_text_hit` also requires `Clay_PointerOver` on the focused field so floating overlays block clicks into the text box underneath.
 - `*out_offset = (edit->len > 0) ? edit->cursor : 0u;` — Empty, or out of frame memory.
 - `RichStyle style = rich_view_style(state, false);` — Undo horizontal (and vertical for multi-line) scroll exactly as the renderer applies it.
 

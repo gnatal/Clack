@@ -303,17 +303,18 @@ static void chat_feed_card_fields(const AppState *state, const Card *card, float
 }
 
 static void chat_feed_card_control(const AppState *state, const CardAction *action, uint32_t slot, uint32_t row,
-                                   bool is_open, Arena *frame) {
+                                   bool is_open, float max_w, Arena *frame) {
     AppsAction kind = (action->kind == CARD_ACTION_SELECT) ? APPS_ACT_CARD_SELECT : APPS_ACT_CARD_PRESS;
     Clay_ElementId id = chat_feed_apps_id(kind, slot, 0, row);
     bool is_hover = Clay_PointerOver(id);
     CLAY({
         .id = id,
-        .layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(FEED_BUTTON_H)}, .padding = {8, 8, 0, 0},
+        .layout = {.sizing = {CLAY_SIZING_FIT(0, max_w), CLAY_SIZING_FIXED(FEED_BUTTON_H)}, .padding = {8, 8, 0, 0},
                    .childGap = 6, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
         .backgroundColor = (is_hover || is_open) ? THEME_ROW_HOVER : (Clay_Color){0},
         .cornerRadius = CLAY_CORNER_RADIUS(5),
         .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+        .clip = {.horizontal = true},
     }) {
         Clay_Color fg = (action->kind == CARD_ACTION_LINK) ? THEME_LINK : THEME_TEXT;
         rich_view_inline(state, str_from_cstr(action->label), FONT_ID_SMALL_BOLD, fg, frame);
@@ -347,10 +348,16 @@ static void chat_feed_card_actions(const AppState *state, const Card *card, uint
     bool is_open = state->apps != NULL && state->apps->open_select_message_id == message_id && message_id != 0;
     uint32_t open_slot = is_open ? state->apps->open_select_slot : CARD_MAX_ACTIONS;
     uint32_t per_row = (card_w >= 420.0f) ? 3u : 2u;
+    float row_w = card_w - FEED_CARD_PAD_X;
     for (uint32_t first = 0; first < card->action_count; first += per_row) {
-        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = 6}, .clip = {.horizontal = true}}) {
-            for (uint32_t i = first; i < card->action_count && i < first + per_row; i++) {
-                chat_feed_card_control(state, &card->actions[i], i, row, i == open_slot, frame);
+        uint32_t count = card->action_count - first;
+        if (count > per_row) {
+            count = per_row;
+        }
+        float max_w = fmaxf((row_w - 6.0f * (float)(count - 1u)) / (float)count, 48.0f);
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .childGap = 6}}) {
+            for (uint32_t i = first; i < first + count; i++) {
+                chat_feed_card_control(state, &card->actions[i], i, row, i == open_slot, max_w, frame);
             }
         }
     }

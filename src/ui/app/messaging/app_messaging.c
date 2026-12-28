@@ -631,6 +631,10 @@ void app_open_link(AppState *state, StrSlice url) {
     char buf[UNFURL_MAX_URL_BYTES];
     memcpy(buf, url.ptr, url.len);
     buf[url.len] = '\0';
+    if (state->on_open_url != NULL) {
+        state->on_open_url(str_make(buf, url.len), state->on_open_url_userdata);
+        return;
+    }
     if (!SDL_OpenURL(buf)) {
         LOG_WARN("could not open a link: %s", SDL_GetError());
     }

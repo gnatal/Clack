@@ -158,6 +158,7 @@ Writing, sending, forwarding and translating messages, with their media and emoj
 - `static AppDraft *app_draft_append(AppState *state) {` — Persistent Drafts
 - `static AppDraft *app_draft_append(AppState *state) {` — One more slot at the end of the drafts array, or NULL at the cap / out of memory.
 - `void app_outbox_on_loaded(const DbOutboxItem *entry, void *userdata) {` — Offline Compose Queue (pending_outbox)
+- `void app_open_link(AppState *state, StrSlice url) {` — Resolves `#channel` links in-app and validates external schemes before calling `state->on_open_url` (test hook) or `SDL_OpenURL`.
 - `i++;` — Keep in outbox (deterministic order: stop flushing this channel or retry later).
 - `if (it->channel_id == state->active_channel_id) {` — Mark in-window queued entry as pending so MESSAGE_ACK reconciles it cleanly.
 - `void app_thread_open(AppState *state, uint64_t channel_id, uint64_t root_id) {` — Threads & Threads View

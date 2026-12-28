@@ -3,7 +3,7 @@
 Activity bar, sidebar and channel header.
 
 ## `activity_bar.c`
-- `static void activity_tile_overlays(const ActivityTile *tile, Arena *frame) {` — Badge and dot float over the tile's corners.
+- `static void activity_tile_overlays(const ActivityTile *tile, Arena *frame) {` — Badge and dot float over the tile's corners with `CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH` (like the user avatar's status dot), so clicking those corners still clicks the workspace tile or opens the user menu.
 - `CLAY({` — Active indicator: a bar on the left edge, as in VS Code.
 
 ## `activity_bar.h`

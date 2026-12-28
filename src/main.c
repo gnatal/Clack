@@ -228,43 +228,8 @@ static void main_handle_press(MainCtx *m, const SDL_MouseButtonEvent *button) {
     float cs = main_coord_scale(m->window);
     float px = button->x * cs;
     float py = button->y * cs;
-    Clay_SetPointerState((Clay_Vector2){px, py}, true);
-    UiHit hit = ui_hit_test(px, py);
-    size_t offset = 0;
-    if (hit.kind == UI_HIT_MODAL_FIELD) {
-        app_handle_click(m->app, &hit);
-        hit.kind = UI_HIT_MODAL_PANEL;
-    } else if (hit.kind == UI_HIT_COMPOSER_FIELD || hit.kind == UI_HIT_THREAD_FIELD) {
-        app_handle_click(m->app, &hit);
-        hit.kind = UI_HIT_NONE;
-    }
-    bool is_open_area = hit.kind == UI_HIT_NONE || hit.kind == UI_HIT_MODAL_PANEL;
-    if (is_open_area && ui_input_text_hit(m->app, px, py, false, &m->frame, &offset)) {
-        bool is_shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
-        app_input_press(m->app, offset, button->clicks, is_shift);
-        return;
-    }
-    if (hit.kind == UI_HIT_NONE && m->app->modal == MODAL_NONE && !m->app->threads_view.is_active) {
-        StrSlice link_url = {0};
-        StrSlice copy_code = {0};
-        if (button->clicks == 1 &&
-            ui_feed_rich_click(m->app, px, py, &m->frame, &link_url, &copy_code)) {
-            if (copy_code.len > 0) {
-                app_copy_code_block(copy_code);
-                return;
-            }
-            if (link_url.len > 0) {
-                app_open_link(m->app, link_url);
-                return;
-            }
-        }
-        FeedTextHit text = ui_feed_text_hit(m->app, px, py, false, &m->frame);
-        if (text.found) {
-            app_select_begin(m->app, text.message_id, text.offset, button->clicks);
-            return;
-        }
-    }
-    app_handle_click(m->app, &hit);
+    bool is_shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+    (void)app_handle_pointer_press(m->app, px, py, button->clicks, is_shift, &m->frame);
 }
 
 static void main_update_input_drag(MainCtx *m, float x, float y) {

@@ -933,9 +933,11 @@ static bool input_bar_box_contains(Clay_BoundingBox box, float x, float y) {
 bool ui_input_text_hit(const AppState *state, float x, float y, bool should_clamp, Arena *frame,
                        size_t *out_offset) {
     uint32_t index = app_focus_field(state);
-    Clay_ElementData field = Clay_GetElementData(CLAY_IDI(INPUT_BAR_FIELD_ID, index));
+    Clay_ElementId field_id = CLAY_IDI(INPUT_BAR_FIELD_ID, index);
+    Clay_ElementData field = Clay_GetElementData(field_id);
     Clay_ElementData line = Clay_GetElementData(CLAY_IDI(INPUT_BAR_TEXT_ID, index));
-    if (!field.found || !line.found || (!should_clamp && !input_bar_box_contains(field.boundingBox, x, y))) {
+    if (!field.found || !line.found ||
+        (!should_clamp && (!Clay_PointerOver(field_id) || !input_bar_box_contains(field.boundingBox, x, y)))) {
         return false;
     }
     const InputEdit *edit = app_focused_input_const(state);

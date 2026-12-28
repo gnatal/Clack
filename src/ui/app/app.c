@@ -36,6 +36,11 @@ const char *app_status_label(const AppState *state) {
 }
 
 void app_send_command(AppState *state, NetCommand *cmd) {
+    if (state->on_send_command != NULL) {
+        state->on_send_command(cmd, state->on_send_command_userdata);
+        net_command_release(cmd);
+        return;
+    }
     ErrCode err = transport_send(state->transport, cmd);
     if (err != ERR_OK) {
         net_command_release(cmd);

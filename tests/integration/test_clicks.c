@@ -1,0 +1,923 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <SDL3/SDL.h>
+#include <SDL3_ttf/SDL_ttf.h>
+
+#include "core/card.h"
+#include "core/i18n.h"
+#include "crypto/crypto.h"
+#include "test_util.h"
+#include "ui/app/app_internal.h"
+#include "ui/components/chat/chat_feed.h"
+#include "ui/components/chat/chat_feed_internal.h"
+#include "ui/components/chat/emoji_picker.h"
+#include "ui/components/chat/input_bar.h"
+#include "ui/components/chat/key_change_notice.h"
+#include "ui/components/chat/thread_panel.h"
+#include "ui/components/dialogs/admin_console.h"
+#include "ui/components/dialogs/channel_views.h"
+#include "ui/components/dialogs/media_viewer.h"
+#include "ui/components/dialogs/modals.h"
+#include "ui/components/dialogs/welcome.h"
+#include "ui/components/navigation/activity_bar.h"
+#include "ui/components/navigation/channel_header.h"
+#include "ui/components/navigation/sidebar.h"
+#include "ui/components/panels/call_bar.h"
+#include "ui/components/panels/member_list.h"
+#include "ui/components/panels/pins_panel.h"
+#include "ui/components/panels/productivity_views.h"
+#include "ui/components/panels/unreads_view.h"
+#include "ui/components/settings/account_views.h"
+#include "ui/components/settings/settings_modal.h"
+#include "ui/platform/a11y.h"
+#include "ui/render/clay_util.h"
+#include "ui/render/text.h"
+#include "ui/render/view.h"
+
+#define WIN_W 1200.0f
+#define WIN_H 760.0f
+
+#define CLAY_TEST_MAX_ELEMENTS      1536
+#define CLAY_TEST_MAX_MEASURE_WORDS 4096
+
+#define USER_SELF      1u
+#define USER_ALICE     2u
+#define USER_BOT       3u
+#define USER_OTHER_BOT 4u
+
+#define CH_GENERAL 10u
+#define CH_RANDOM  11u
+#define CH_DM      12u
+
+#define MSG_PLAIN  100u
+#define MSG_CARD   101u
+#define MSG_FORGED 102u
+
+#define CARD_JSON                                                                                       \
+    "{\"title\":\"Release v1.0\",\"url\":\"https://example.com/release\","                              \
+    "\"text\":\"[docs](https://example.com/docs) before shipping\","                                    \
+    "\"fields\":[{\"name\":\"Env\",\"value\":\"prod\"}],"                                                \
+    "\"actions\":["                                                                                     \
+    "{\"type\":\"button\",\"id\":\"approve\",\"label\":\"Approve\",\"value\":\"ok\"},"                  \
+    "{\"type\":\"select\",\"id\":\"region\",\"label\":\"Region\",\"options\":["                         \
+    "{\"label\":\"US\",\"value\":\"us\"},{\"label\":\"EU\",\"value\":\"eu\"},"                          \
+    "{\"label\":\"AP\",\"value\":\"ap\"}]},"                                                            \
+    "{\"type\":\"link\",\"label\":\"Logs\",\"url\":\"https://example.com/logs\"},"                      \
+    "{\"type\":\"button\",\"id\":\"rollback\",\"label\":\"Rollback\",\"value\":\"rb\"},"                \
+    "{\"type\":\"button\",\"id\":\"cancel\",\"label\":\"Cancel\",\"value\":\"no\"}"                     \
+    "]}"
+
+typedef struct {
+    AppState *state;
+    Arena frame;
+    UiText *text;
+    uint32_t clay_errors;
+    uint32_t cmd_count;
+    NetCommandType last_cmd_type;
+    uint64_t last_channel_id;
+    uint64_t last_message_id;
+    uint8_t last_action_index;
+    uint8_t last_option_index;
+    char last_command_name[PROTO_MAX_NAME_BYTES + 1];
+    char last_command_args[PROTO_MAX_COMMAND_ARGS_BYTES + 1];
+    uint32_t url_count;
+    char last_url[UNFURL_MAX_URL_BYTES];
+} ClickHarness;
+
+typedef struct {
+    const char *label;
+    uint32_t offset;
+    UiHitKind expected;
+    uint32_t expected_index;
+} HitCase;
+
+static ClickHarness *g_active_harness = NULL;
+
+static const HitCase ACTION_HIT_CASES[] = {
+    {SIDEBAR_ROW_ID, 2u, UI_HIT_CHANNEL, 2u},
+    {UNREADS_VIEW_ITEM_ID, 1u, UI_HIT_CHANNEL, 1u},
+    {SIDEBAR_NEW_CHANNEL_ID, 0u, UI_HIT_NEW_CHANNEL, 0u},
+    {CHANNEL_HEADER_INVITE_ID, 0u, UI_HIT_INVITE, 0u},
+    {MODAL_SUBMIT_ID, 0u, UI_HIT_MODAL_SUBMIT, 0u},
+    {MODAL_CANCEL_ID, 0u, UI_HIT_MODAL_CANCEL, 0u},
+    {INPUT_BAR_ATTACH_ID, 0u, UI_HIT_ATTACH, 0u},
+    {CHAT_FEED_MEDIA_PLAY_ID, 1u, UI_HIT_MEDIA_PLAY, 1u},
+    {CHAT_FEED_MEDIA_SCRUB_ID, 1u, UI_HIT_MEDIA_SCRUB, 1u},
+    {CHAT_FEED_MEDIA_SAVE_ID, 1u, UI_HIT_MEDIA_SAVE, 1u},
+    {INPUT_BAR_EMOJI_ID, 0u, UI_HIT_EMOJI_BUTTON, 0u},
+    {EMOJI_PICKER_TAB_ID, 1u, UI_HIT_PICKER_TAB, 1u},
+    {EMOJI_PICKER_ITEM_ID, 2u, UI_HIT_PICKER_ITEM, 2u},
+    {EMOJI_PICKER_ADD_ID, 0u, UI_HIT_PICKER_ADD_EMOTE, 0u},
+    {CHAT_FEED_REACTION_ID, 3u, UI_HIT_REACTION, 3u},
+    {CHAT_FEED_ADD_REACTION_ID, 1u, UI_HIT_ADD_REACTION, 1u},
+    {INPUT_BAR_SUGGESTION_ID, 2u, UI_HIT_AUTOCOMPLETE, 2u},
+    {INPUT_BAR_FIELD_ID, INPUT_FIELD_MODAL + 1u, UI_HIT_MODAL_FIELD, 1u},
+    {SIDEBAR_PROFILE_ID, 0u, UI_HIT_PROFILE_OPEN, 0u},
+    {MODAL_AVATAR_PICK_ID, 0u, UI_HIT_AVATAR_PICK, 0u},
+    {MODAL_AVATAR_REMOVE_ID, 0u, UI_HIT_AVATAR_REMOVE, 0u},
+    {MODAL_SIGN_OUT_ID, 0u, UI_HIT_SIGN_OUT, 0u},
+    {MODAL_CLOSE_ID, 0u, UI_HIT_MODAL_CLOSE, 0u},
+    {WELCOME_MODE_ID, 1u, UI_HIT_AUTH_MODE, 1u},
+    {MEMBER_LIST_ROW_ID, 4u, UI_HIT_MEMBER, 4u},
+    {SIDEBAR_NEW_DM_ID, 0u, UI_HIT_NEW_DM, 0u},
+    {CHAT_FEED_MEDIA_EXPAND_ID, 1u, UI_HIT_MEDIA_EXPAND, 1u},
+    {VIEWER_PICTURE_ID, 0u, UI_HIT_VIEWER_PICTURE, 0u},
+    {VIEWER_PLAY_ID, 0u, UI_HIT_VIEWER_PLAY, 0u},
+    {VIEWER_SCRUB_ID, 0u, UI_HIT_VIEWER_SCRUB, 0u},
+    {VIEWER_CLOSE_ID, 0u, UI_HIT_VIEWER_CLOSE, 0u},
+    {VIEWER_FULLSCREEN_ID, 0u, UI_HIT_VIEWER_FULLSCREEN, 0u},
+    {VIEWER_SAVE_ID, 0u, UI_HIT_VIEWER_SAVE, 0u},
+    {CHANNEL_HEADER_CALL_ID, 0u, UI_HIT_CALL_VOICE, 0u},
+    {CHANNEL_HEADER_VIDEO_ID, 0u, UI_HIT_CALL_VIDEO, 0u},
+    {CALL_BAR_ACCEPT_ID, 0u, UI_HIT_CALL_ACCEPT, 0u},
+    {CALL_BAR_ACCEPT_VIDEO_ID, 0u, UI_HIT_CALL_ACCEPT_VIDEO, 0u},
+    {CALL_BAR_DECLINE_ID, 0u, UI_HIT_CALL_DECLINE, 0u},
+    {CALL_BAR_MUTE_ID, 0u, UI_HIT_CALL_MUTE, 0u},
+    {CALL_BAR_CAM_ID, 0u, UI_HIT_CALL_CAMERA, 0u},
+    {CALL_BAR_SCREEN_ID, 0u, UI_HIT_CALL_SCREEN, 0u},
+    {CALL_BAR_BLUR_ID, 0u, UI_HIT_CALL_BLUR, 0u},
+    {CALL_BAR_HANGUP_ID, 0u, UI_HIT_CALL_HANGUP, 0u},
+    {CHANNEL_HEADER_DEVICES_ID, 0u, UI_HIT_CALL_DEVICES, 0u},
+    {CALL_BAR_RELAY_ID, 0u, UI_HIT_CALL_RELAY, 0u},
+    {MODAL_CALL_MIC_ID, 1u, UI_HIT_CALL_PICK_MIC, 1u},
+    {MODAL_CALL_SPEAKER_ID, 1u, UI_HIT_CALL_PICK_SPEAKER, 1u},
+    {MODAL_CALL_CAMERA_ID, 1u, UI_HIT_CALL_PICK_CAMERA, 1u},
+    {CHANNEL_HEADER_HUDDLE_ID, 0u, UI_HIT_HUDDLE_TOGGLE, 0u},
+    {HUDDLE_BAR_MUTE_ID, 0u, UI_HIT_HUDDLE_MUTE, 0u},
+    {HUDDLE_BAR_VIDEO_ID, 0u, UI_HIT_HUDDLE_VIDEO, 0u},
+    {HUDDLE_BAR_SCREEN_ID, 0u, UI_HIT_HUDDLE_SCREEN, 0u},
+    {HUDDLE_BAR_RECORD_ID, 0u, UI_HIT_HUDDLE_RECORD, 0u},
+    {HUDDLE_BAR_BLUR_ID, 0u, UI_HIT_HUDDLE_BLUR, 0u},
+    {HUDDLE_BAR_CAPTIONS_ID, 0u, UI_HIT_HUDDLE_CAPTIONS, 0u},
+    {HUDDLE_BAR_THREAD_ID, 0u, UI_HIT_HUDDLE_THREAD, 0u},
+    {HUDDLE_BAR_LEAVE_ID, 0u, UI_HIT_HUDDLE_LEAVE, 0u},
+    {HUDDLE_BAR_CLEAR_ANN_ID, 0u, UI_HIT_HUDDLE_CLEAR_ANNOTATE, 0u},
+    {CHANNEL_HEADER_TRUST_KEY_ID, 0u, UI_HIT_E2EE_TRUST_KEY, 0u},
+    {KEY_NOTICE_TRUST_KEY_ID, 3u, UI_HIT_E2EE_TRUST_KEY, 4u},
+    {CHANNEL_HEADER_SEARCH_ID, 0u, UI_HIT_SEARCH_OPEN, 0u},
+    {MODAL_SEARCH_HIT_ID, 2u, UI_HIT_SEARCH_RESULT, 2u},
+    {CHANNEL_HEADER_MEMBERS_ID, 0u, UI_HIT_MEMBERS_OPEN, 0u},
+    {MODAL_MEMBER_REMOVE_ID, 2u, UI_HIT_MEMBER_REMOVE, 2u},
+    {MODAL_LEAVE_ID, 0u, UI_HIT_LEAVE_CHANNEL, 0u},
+    {SIDEBAR_SETTINGS_ID, 0u, UI_HIT_SETTINGS_OPEN, 0u},
+    {SETTINGS_TAB_ID, 2u, UI_HIT_SETTINGS_TAB, 2u},
+    {SETTINGS_THEME_PRESET_ID, 1u, UI_HIT_THEME_SELECT_PRESET, 1u},
+    {SETTINGS_THEME_CUSTOM_ID, 1u, UI_HIT_THEME_SELECT_CUSTOM, 1u},
+    {SETTINGS_THEME_IMPORT_ID, 0u, UI_HIT_THEME_IMPORT, 0u},
+    {SETTINGS_ZOOM_OUT_ID, 0u, UI_HIT_ZOOM_OUT, 0u},
+    {SETTINGS_ZOOM_IN_ID, 0u, UI_HIT_ZOOM_IN, 0u},
+    {SETTINGS_ZOOM_RESET_ID, 0u, UI_HIT_ZOOM_RESET, 0u},
+    {SETTINGS_DENSITY_ID, 1u, UI_HIT_DENSITY_SET, 1u},
+    {SETTINGS_REDUCED_MOTION_ID, 0u, UI_HIT_REDUCED_MOTION_TOGGLE, 0u},
+    {SETTINGS_LINK_UNFURL_ID, 0u, UI_HIT_LINK_UNFURL_TOGGLE, 0u},
+    {INPUT_BAR_FORMAT_TOGGLE_ID, 0u, UI_HIT_FORMAT_TOGGLE, 0u},
+    {INPUT_BAR_FORMAT_BTN_ID, 1u, UI_HIT_FORMAT_APPLY, 1u},
+    {INPUT_BAR_EDIT_CANCEL_ID, 0u, UI_HIT_EDIT_CANCEL, 0u},
+    {INPUT_BAR_FIELD_ID, INPUT_FIELD_COMPOSER, UI_HIT_COMPOSER_FIELD, 0u},
+    {INPUT_BAR_FIELD_ID, INPUT_FIELD_THREAD, UI_HIT_THREAD_FIELD, 0u},
+    {CHAT_FEED_REPLY_ID, 1u, UI_HIT_MSG_REPLY, 1u},
+    {CHAT_FEED_EDIT_ID, 1u, UI_HIT_MSG_EDIT, 1u},
+    {CHAT_FEED_DELETE_ID, 1u, UI_HIT_MSG_DELETE, 1u},
+    {THREAD_PANEL_CLOSE_ID, 0u, UI_HIT_THREAD_CLOSE, 0u},
+    {THREAD_PANEL_BROADCAST_ID, 0u, UI_HIT_THREAD_BROADCAST_TOGGLE, 0u},
+    {THREAD_PANEL_EMOJI_ID, 0u, UI_HIT_THREAD_EMOJI_BUTTON, 0u},
+    {THREAD_PANEL_REACTION_ID, 2u, UI_HIT_THREAD_REACTION, 2u},
+    {THREAD_PANEL_ADD_REACT_ID, 2u, UI_HIT_THREAD_ADD_REACTION, 2u},
+    {SIDEBAR_THREADS_ID, 0u, UI_HIT_THREADS_VIEW, 0u},
+    {THREADS_VIEW_ITEM_ID, 2u, UI_HIT_THREADS_ITEM, 2u},
+    {INPUT_BAR_SEND_ID, 0u, UI_HIT_INPUT_SEND, 0u},
+    {INPUT_BAR_STAGE_REMOVE_ID, 1u, UI_HIT_STAGE_REMOVE, 1u},
+    {INPUT_BAR_STAGE_ERROR_DISMISS_ID, 1u, UI_HIT_STAGE_ERROR_DISMISS, 1u},
+    {THREAD_PANEL_ATTACH_ID, 0u, UI_HIT_THREAD_ATTACH, 0u},
+    {THREAD_PANEL_FORMAT_TOGGLE_ID, 0u, UI_HIT_THREAD_FORMAT_TOGGLE, 0u},
+    {THREAD_PANEL_FORMAT_BTN_ID, 1u, UI_HIT_THREAD_FORMAT_APPLY, 1u},
+    {THREAD_PANEL_SEND_ID, 0u, UI_HIT_THREAD_SEND, 0u},
+    {THREAD_PANEL_STAGE_REMOVE_ID, 1u, UI_HIT_THREAD_STAGE_REMOVE, 1u},
+    {THREAD_PANEL_MEDIA_PLAY_ID, 1u, UI_HIT_THREAD_MEDIA_PLAY, 1u},
+    {THREAD_PANEL_MEDIA_SCRUB_ID, 1u, UI_HIT_THREAD_MEDIA_SCRUB, 1u},
+    {THREAD_PANEL_MEDIA_SAVE_ID, 1u, UI_HIT_THREAD_MEDIA_SAVE, 1u},
+    {THREAD_PANEL_MEDIA_EXPAND_ID, 1u, UI_HIT_THREAD_MEDIA_EXPAND, 1u},
+    {ACTIVITY_BAR_TILE_ID, 1u, UI_HIT_WORKSPACE_TILE, 1u},
+    {ACTIVITY_BAR_ADD_ID, 0u, UI_HIT_WORKSPACE_ADD, 0u},
+    {SETTINGS_INVITE_LINK_ID, 0u, UI_HIT_WORKSPACE_INVITE_CREATE, 0u},
+    {INPUT_BAR_MENTION_ID, 0u, UI_HIT_MENTION_INSERT, 0u},
+    {INPUT_BAR_VIDEO_ID, 0u, UI_HIT_INPUT_VIDEO, 0u},
+    {INPUT_BAR_MIC_ID, 0u, UI_HIT_INPUT_MIC, 0u},
+    {INPUT_BAR_CODE_ID, 0u, UI_HIT_INPUT_CODE, 0u},
+    {THREAD_PANEL_MENTION_ID, 0u, UI_HIT_THREAD_MENTION_INSERT, 0u},
+    {CHAT_FEED_PIN_ID, 1u, UI_HIT_MSG_PIN, 1u},
+    {CHAT_FEED_MARK_UNREAD_ID, 1u, UI_HIT_MSG_MARK_UNREAD, 1u},
+    {CHAT_FEED_COPY_LINK_ID, 1u, UI_HIT_MSG_COPY_LINK, 1u},
+    {CHANNEL_HEADER_PINS_ID, 0u, UI_HIT_PINS_OPEN, 0u},
+    {PINS_PANEL_CLOSE_ID, 0u, UI_HIT_PINS_CLOSE, 0u},
+    {PINS_PANEL_JUMP_ID, 1u, UI_HIT_PIN_JUMP, 1u},
+    {PINS_PANEL_UNPIN_ID, 1u, UI_HIT_PIN_UNPIN, 1u},
+    {SIDEBAR_UNREADS_ID, 0u, UI_HIT_UNREADS_VIEW, 0u},
+    {CHAT_FEED_JUMP_UNREAD_ID, 0u, UI_HIT_JUMP_UNREAD, 0u},
+    {SETTINGS_READ_RECEIPTS_ID, 0u, UI_HIT_READ_RECEIPTS_TOGGLE, 0u},
+    {SIDEBAR_LATER_ID, 0u, UI_HIT_LATER_VIEW, 0u},
+    {SIDEBAR_SCHEDULED_ID, 0u, UI_HIT_SCHEDULED_VIEW, 0u},
+    {PROD_LATER_TAB_ID, 2u, UI_HIT_LATER_TAB, 2u},
+    {PROD_BOOKMARK_JUMP_ID, 1u, UI_HIT_BOOKMARK_JUMP, 1u},
+    {PROD_BOOKMARK_STATUS_ID, 1u, UI_HIT_BOOKMARK_STATUS, 1u},
+    {PROD_BOOKMARK_REMOVE_ID, 1u, UI_HIT_BOOKMARK_REMOVE, 1u},
+    {PROD_REMINDER_SNOOZE_ID, 20u, UI_HIT_REMINDER_SNOOZE, 20u},
+    {PROD_REMINDER_COMPLETE_ID, 1u, UI_HIT_REMINDER_COMPLETE, 1u},
+    {PROD_REMINDER_RESTORE_ID, 2u, UI_HIT_REMINDER_RESTORE, 2u},
+    {PROD_REMINDER_REMOVE_ID, 1u, UI_HIT_REMINDER_REMOVE, 1u},
+    {PROD_REMINDER_JUMP_ID, 0u, UI_HIT_REMINDER_JUMP, 0u},
+    {PROD_SCHEDULED_EDIT_ID, 1u, UI_HIT_SCHEDULED_EDIT, 1u},
+    {PROD_SCHEDULED_SEND_NOW_ID, 1u, UI_HIT_SCHEDULED_SEND_NOW, 1u},
+    {PROD_SCHEDULED_CANCEL_ID, 1u, UI_HIT_SCHEDULED_CANCEL, 1u},
+    {CHAT_FEED_SAVE_LATER_ID, 1u, UI_HIT_MSG_SAVE_LATER, 1u},
+    {CHAT_FEED_REMIND_ID, 1u, UI_HIT_MSG_REMIND, 1u},
+    {CHAT_FEED_FORWARD_ID, 1u, UI_HIT_MSG_FORWARD, 1u},
+    {CHAT_FEED_QUOTE_ID, 1u, UI_HIT_MSG_QUOTE, 1u},
+    {CHAT_FEED_TRANSLATE_ID, 1u, UI_HIT_MSG_TRANSLATE, 1u},
+    {CHAT_FEED_MORE_ID, 1u, UI_HIT_MSG_MORE, 1u},
+    {INPUT_BAR_SEND_LATER_ID, 0u, UI_HIT_SEND_LATER_MENU, 0u},
+    {INPUT_BAR_SEND_LATER_PRESET_ID, 3u, UI_HIT_SEND_LATER_PRESET, 3u},
+    {INPUT_BAR_SNIPPET_ID, 0u, UI_HIT_SNIPPET_OPEN, 0u},
+    {CHAT_FEED_SNIPPET_TOGGLE_ID, 1u, UI_HIT_SNIPPET_TOGGLE, 1u},
+    {CHAT_FEED_SNIPPET_COPY_ID, 1u, UI_HIT_SNIPPET_COPY, 1u},
+    {CHAT_FEED_SNIPPET_SAVE_ID, 1u, UI_HIT_SNIPPET_SAVE, 1u},
+    {CHAT_FEED_TRANSLATE_DISMISS_ID, 1u, UI_HIT_TRANSLATE_DISMISS, 1u},
+    {MODAL_REMIND_PRESET_ID, 1u, UI_HIT_REMIND_PRESET, 1u},
+    {MODAL_FORWARD_TARGET_ID, 1u, UI_HIT_FORWARD_TARGET, 1u},
+    {KEY_NOTICE_DISMISS_ID, 1u, UI_HIT_KEY_NOTICE_DISMISS, 1u},
+    {MODAL_SNIPPET_LANG_PREV_ID, 0u, UI_HIT_SNIPPET_LANG_PREV, 0u},
+    {MODAL_SNIPPET_LANG_NEXT_ID, 0u, UI_HIT_SNIPPET_LANG_NEXT, 0u},
+    {SETTINGS_TRANSLATE_TOGGLE_ID, 0u, UI_HIT_TRANSLATE_TOGGLE, 0u},
+    {SETTINGS_TRANSLATE_CONFIG_ID, 0u, UI_HIT_TRANSLATE_CONFIGURE, 0u},
+    {ACCOUNT_ACTION_ID, 0x00010002u, UI_HIT_ACCOUNT_ACTION, 0x00010002u},
+    {CHANNEL_ACTION_ID, 0x00020003u, UI_HIT_CHANNEL_ACTION, 0x00020003u},
+    {ACCOUNT_USER_ID, 5u, UI_HIT_USER_CARD, 5u},
+    {ADMIN_ACTION_ID, 0x00030004u, UI_HIT_ADMIN_ACTION, 0x00030004u},
+    {APPS_ACTION_ID, 0x40000001u, UI_HIT_APPS_ACTION, 0x40000001u},
+    {CHAT_FEED_REPORT_ID, 1u, UI_HIT_MSG_REPORT, 1u},
+    {POLISH_ACTION_ID, 0x00010001u, UI_HIT_POLISH_ACTION, 0x00010001u},
+    {ACTIVITY_BAR_USER_ID, 0u, UI_HIT_USER_MENU_TOGGLE, 0u},
+};
+
+static Clay_Dimensions measure_fixed(Clay_StringSlice text, Clay_TextElementConfig *config, void *userdata) {
+    (void)config;
+    (void)userdata;
+    return (Clay_Dimensions){(float)text.length * 8.0f, 16.0f};
+}
+
+static void on_clay_error(Clay_ErrorData error) {
+    if (g_active_harness != NULL) {
+        g_active_harness->clay_errors++;
+    }
+    fprintf(stderr, "clay error %d: %.*s\n", (int)error.errorType,
+            (int)error.errorText.length, error.errorText.chars);
+}
+
+static void on_send_command(const NetCommand *cmd, void *userdata) {
+    ClickHarness *h = userdata;
+    h->cmd_count++;
+    h->last_cmd_type = cmd->type;
+    if (cmd->type == NET_CMD_COMMAND_INVOKE) {
+        h->last_channel_id = cmd->data.command_invoke.channel_id;
+        str_copy_truncated(h->last_command_name, sizeof(h->last_command_name),
+                           str_from_cstr(cmd->data.command_invoke.name));
+        str_copy_truncated(h->last_command_args, sizeof(h->last_command_args),
+                           str_make(cmd->data.command_invoke.args, cmd->data.command_invoke.args_len));
+    } else if (cmd->type == NET_CMD_CARD_ACTION) {
+        h->last_channel_id = cmd->data.card_action.channel_id;
+        h->last_message_id = cmd->data.card_action.message_id;
+        h->last_action_index = cmd->data.card_action.action_index;
+        h->last_option_index = cmd->data.card_action.option_index;
+    } else if (cmd->type == NET_CMD_PIN_SET) {
+        h->last_channel_id = cmd->data.pin_set.channel_id;
+        h->last_message_id = cmd->data.pin_set.message_id;
+    }
+}
+
+static void on_open_url(StrSlice url, void *userdata) {
+    ClickHarness *h = userdata;
+    h->url_count++;
+    str_copy_truncated(h->last_url, sizeof(h->last_url), url);
+}
+
+static void harness_layout(ClickHarness *h) {
+    AppState *state = h->state;
+    state->window_w = WIN_W;
+    state->window_h = WIN_H;
+    Clay_SetLayoutDimensions((Clay_Dimensions){WIN_W, WIN_H});
+    arena_reset(&h->frame);
+    (void)ui_build_layout(state, h->text, &h->frame);
+    if (state->should_scroll_to_bottom) {
+        ui_feed_scroll_to_bottom();
+        arena_reset(&h->frame);
+        (void)ui_build_layout(state, h->text, &h->frame);
+        state->should_scroll_to_bottom = false;
+    }
+    FeedLayoutInfo info = ui_feed_layout_info(state, &h->frame);
+    app_feed_after_layout(state, &info);
+    arena_reset(&h->frame);
+    CHECK(h->clay_errors == 0u);
+}
+
+static bool harness_lookup_element(Clay_ElementId wanted, Clay_BoundingBox *out_box) {
+    static ClayElementInfo elements[CLAY_TEST_MAX_ELEMENTS];
+    size_t count = clay_util_list_elements(elements, CLAY_TEST_MAX_ELEMENTS);
+    for (size_t i = 0; i < count; i++) {
+        if (elements[i].id.id == wanted.id) {
+            if (out_box != NULL) {
+                *out_box = elements[i].box;
+            }
+            return elements[i].box.width > 0.0f && elements[i].box.height > 0.0f;
+        }
+    }
+    return false;
+}
+
+static bool harness_find_box(ClickHarness *h, Clay_ElementId wanted, Clay_BoundingBox *out_box) {
+    harness_layout(h);
+    return harness_lookup_element(wanted, out_box);
+}
+
+static UiHit harness_press_point(ClickHarness *h, float x, float y) {
+    Clay_SetPointerState((Clay_Vector2){x, y}, false);
+    harness_layout(h);
+    UiHit hit = app_handle_pointer_press(h->state, x, y, 1u, false, &h->frame);
+    Clay_SetPointerState((Clay_Vector2){-1.0f, -1.0f}, false);
+    arena_reset(&h->frame);
+    return hit;
+}
+
+static void harness_click_id(ClickHarness *h, Clay_ElementId wanted, UiHitKind expected_kind,
+                             uint32_t expected_index) {
+    Clay_BoundingBox box = {0};
+    CHECK(harness_find_box(h, wanted, &box));
+    UiHit elem_hit = ui_hit_for_element(wanted);
+    CHECK(elem_hit.kind == expected_kind && elem_hit.index == expected_index);
+    UiHit hit = harness_press_point(h, box.x + box.width * 0.5f, box.y + box.height * 0.5f);
+    CHECK(hit.kind == expected_kind && hit.index == expected_index);
+}
+
+static void register_command(AppState *state, uint64_t cmd_id, uint64_t bot_id, const char *name,
+                             const char *usage, const char *desc) {
+    NetEvent evt = {.type = NET_EVT_COMMAND};
+    evt.data.command.command_id = cmd_id;
+    evt.data.command.bot_id = bot_id;
+    str_copy_truncated(evt.data.command.name, sizeof(evt.data.command.name), str_from_cstr(name));
+    str_copy_truncated(evt.data.command.usage, sizeof(evt.data.command.usage), str_from_cstr(usage));
+    str_copy_truncated(evt.data.command.description, sizeof(evt.data.command.description), str_from_cstr(desc));
+    app_apps_on_net_event(state, &evt);
+}
+
+static void insert_msg(AppState *state, uint64_t id, uint64_t author_id, const char *author,
+                       const char *body, int64_t sent_ms) {
+    ChatMessageInput in = {
+        .id = id,
+        .author_id = author_id,
+        .author = str_from_cstr(author),
+        .body = str_from_cstr(body),
+        .sent_at_ms = sent_ms,
+    };
+    CHECK(mw_insert(&state->window, &in, MW_TRIM_OLDEST) == MW_INSERTED);
+}
+
+static void seed_workspace(AppState *state) {
+    DirChannel *ch = NULL;
+    CHECK(dir_upsert_user(&state->dir, USER_SELF, str_from_cstr("me"), PROTO_PRESENCE_ONLINE) == ERR_OK);
+    CHECK(dir_upsert_user(&state->dir, USER_ALICE, str_from_cstr("alice"), PROTO_PRESENCE_ONLINE) == ERR_OK);
+    CHECK(dir_upsert_user(&state->dir, USER_BOT, str_from_cstr("deploybot"), PROTO_PRESENCE_ONLINE) == ERR_OK);
+    CHECK(dir_upsert_user(&state->dir, USER_OTHER_BOT, str_from_cstr("otherbot"), PROTO_PRESENCE_ONLINE) == ERR_OK);
+    dir_find_user(&state->dir, USER_BOT)->is_bot = true;
+    dir_find_user(&state->dir, USER_OTHER_BOT)->is_bot = true;
+
+    CHECK(dir_upsert_channel(&state->dir, CH_GENERAL, str_from_cstr("general"), &ch) == ERR_OK);
+    CHECK(dir_upsert_channel(&state->dir, CH_RANDOM, str_from_cstr("random"), &ch) == ERR_OK);
+    CHECK(dir_upsert_dm(&state->dir, CH_DM, USER_ALICE, &ch) == ERR_OK);
+    CHECK(dir_add_member(&state->dir, CH_GENERAL, USER_SELF) == ERR_OK);
+    CHECK(dir_add_member(&state->dir, CH_GENERAL, USER_ALICE) == ERR_OK);
+    CHECK(dir_add_member(&state->dir, CH_GENERAL, USER_BOT) == ERR_OK);
+    CHECK(dir_add_member(&state->dir, CH_RANDOM, USER_SELF) == ERR_OK);
+    CHECK(dir_add_member(&state->dir, CH_RANDOM, USER_ALICE) == ERR_OK);
+
+    state->self_user_id = USER_SELF;
+    state->has_account = true;
+    state->conn_status = CONN_STATUS_ONLINE;
+    state->active_channel_id = CH_GENERAL;
+    state->modal = MODAL_NONE;
+    mw_reset(&state->window, CH_GENERAL);
+
+    register_command(state, 1u, USER_BOT, "deploy", "<env>", "Ship a release");
+    register_command(state, 2u, USER_BOT, "ping", "", "Check bot");
+    register_command(state, 3u, USER_OTHER_BOT, "secret", "", "Not in channel");
+}
+
+static void reset_composer(AppState *state, const char *text) {
+    input_edit_clear(&state->input);
+    if (text != NULL && text[0] != '\0') {
+        CHECK(input_edit_insert(&state->input, str_from_cstr(text)));
+    }
+    state->apps->is_dismissed = false;
+    state->apps->suggestion_index = 0;
+}
+
+static void check_command_popup_footer_blocks_feed(ClickHarness *h) {
+    AppState *state = h->state;
+    Clay_BoundingBox popup = {0};
+    reset_composer(state, "/d");
+    CHECK(harness_find_box(h, CLAY_ID("CommandPopup"), &popup));
+    h->url_count = 0;
+    UiHit hit = harness_press_point(h, popup.x + popup.width * 0.5f, popup.y + popup.height - 6.0f);
+    CHECK(hit.kind == UI_HIT_NONE);
+    CHECK(!state->selection.is_active && !state->selection.is_dragging);
+    CHECK(h->url_count == 0u);
+    reset_composer(state, "");
+}
+
+static void check_command_popup_clicks(ClickHarness *h) {
+    AppState *state = h->state;
+    Clay_ElementId pick0 = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_COMMAND_PICK, 0, 0, 0));
+    Clay_ElementId pick1 = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_COMMAND_PICK, 0, 0, 1));
+
+    reset_composer(state, "/d");
+    CHECK(!harness_find_box(h, pick1, NULL));
+    harness_click_id(h, pick0, UI_HIT_APPS_ACTION, pick0.offset);
+    CHECK(str_equals(input_edit_text(&state->input), str_from_cstr("/deploy ")));
+
+    CHECK(input_edit_insert(&state->input, str_from_cstr("prod --fast")));
+    uint32_t cmds = h->cmd_count;
+    harness_click_id(h, pick0, UI_HIT_APPS_ACTION, pick0.offset);
+    CHECK(h->cmd_count == cmds + 1u && h->last_cmd_type == NET_CMD_COMMAND_INVOKE);
+    CHECK(h->last_channel_id == CH_GENERAL && strcmp(h->last_command_name, "deploy") == 0);
+    CHECK(strcmp(h->last_command_args, "prod --fast") == 0 && input_edit_text(&state->input).len == 0);
+
+    reset_composer(state, "/p");
+    harness_click_id(h, pick0, UI_HIT_APPS_ACTION, pick0.offset);
+    CHECK(str_equals(input_edit_text(&state->input), str_from_cstr("/ping ")));
+    cmds = h->cmd_count;
+    harness_click_id(h, pick0, UI_HIT_APPS_ACTION, pick0.offset);
+    CHECK(h->cmd_count == cmds + 1u && strcmp(h->last_command_name, "ping") == 0 && h->last_command_args[0] == '\0');
+
+    reset_composer(state, "/r");
+    harness_click_id(h, pick0, UI_HIT_APPS_ACTION, pick0.offset);
+    CHECK(str_equals(input_edit_text(&state->input), str_from_cstr("/remind ")));
+    CHECK(input_edit_insert(&state->input, str_from_cstr("me in 20m stretch")));
+    uint32_t rem_before = state->prod.b->reminders.count;
+    harness_click_id(h, pick0, UI_HIT_APPS_ACTION, pick0.offset);
+    CHECK(state->prod.b->reminders.count == rem_before + 1u);
+
+    state->conn_status = CONN_STATUS_SIGNED_OUT;
+    reset_composer(state, "/ping ");
+    cmds = h->cmd_count;
+    harness_click_id(h, pick0, UI_HIT_APPS_ACTION, pick0.offset);
+    CHECK(h->cmd_count == cmds && state->apps->ephemeral_count == 1u);
+    Clay_ElementId dismiss0 = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_EPHEMERAL_DISMISS, 0, 0, 0));
+    harness_click_id(h, dismiss0, UI_HIT_APPS_ACTION, dismiss0.offset);
+    CHECK(state->apps->ephemeral_count == 0u);
+    state->conn_status = CONN_STATUS_ONLINE;
+    reset_composer(state, "");
+}
+
+static void seed_card_messages(AppState *state) {
+    char card_body[2048];
+    int n = snprintf(card_body, sizeof(card_body), "Release v1.0%s%s", CARD_MARKER, CARD_JSON);
+    CHECK(n > 0 && (size_t)n < sizeof(card_body));
+    mw_reset(&state->window, CH_GENERAL);
+    insert_msg(state, MSG_PLAIN, USER_ALICE, "alice", "Hello team", 1700000000000ll);
+    insert_msg(state, MSG_CARD, USER_BOT, "deploybot", card_body, 1700000060000ll);
+    insert_msg(state, MSG_FORGED, USER_ALICE, "alice", card_body, 1700000120000ll);
+    state->should_scroll_to_bottom = true;
+}
+
+static void check_card_select_and_offline(ClickHarness *h, uint32_t row) {
+    AppState *state = h->state;
+    Clay_ElementId sel = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_CARD_SELECT, 1, 0, row));
+    Clay_ElementId opt2 = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_CARD_PICK, 1, 2, row));
+
+    CHECK(!harness_find_box(h, opt2, NULL));
+    harness_click_id(h, sel, UI_HIT_APPS_ACTION, sel.offset);
+    CHECK(state->apps->open_select_message_id == MSG_CARD && state->apps->open_select_slot == 1u);
+
+    uint32_t cmds = h->cmd_count;
+    harness_click_id(h, opt2, UI_HIT_APPS_ACTION, opt2.offset);
+    CHECK(h->cmd_count == cmds + 1u && h->last_cmd_type == NET_CMD_CARD_ACTION);
+    CHECK(h->last_channel_id == CH_GENERAL && h->last_message_id == MSG_CARD);
+    CHECK(h->last_action_index == 1u && h->last_option_index == 2u && state->apps->open_select_message_id == 0u);
+
+    harness_click_id(h, sel, UI_HIT_APPS_ACTION, sel.offset);
+    CHECK(state->apps->open_select_message_id == MSG_CARD);
+    harness_click_id(h, sel, UI_HIT_APPS_ACTION, sel.offset);
+    CHECK(state->apps->open_select_message_id == 0u);
+
+    state->conn_status = CONN_STATUS_SIGNED_OUT;
+    Clay_ElementId btn0 = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_CARD_PRESS, 0, 0, row));
+    cmds = h->cmd_count;
+    harness_click_id(h, btn0, UI_HIT_APPS_ACTION, btn0.offset);
+    CHECK(h->cmd_count == cmds && state->apps->ephemeral_count == 1u);
+    Clay_ElementId dismiss0 = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_EPHEMERAL_DISMISS, 0, 0, 0));
+    harness_click_id(h, dismiss0, UI_HIT_APPS_ACTION, dismiss0.offset);
+    CHECK(state->apps->ephemeral_count == 0u);
+    state->conn_status = CONN_STATUS_ONLINE;
+}
+
+static void check_card_button_clicks(ClickHarness *h) {
+    AppState *state = h->state;
+    seed_card_messages(state);
+    uint32_t row = 1u;
+    uint32_t forged_row = 2u;
+
+    Clay_ElementId forged_btn = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_CARD_PRESS, 0, 0, forged_row));
+    CHECK(!harness_find_box(h, forged_btn, NULL));
+
+    Clay_ElementId btn0 = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_CARD_PRESS, 0, 0, row));
+    uint32_t cmds = h->cmd_count;
+    harness_click_id(h, btn0, UI_HIT_APPS_ACTION, btn0.offset);
+    CHECK(h->cmd_count == cmds + 1u && h->last_cmd_type == NET_CMD_CARD_ACTION && h->last_message_id == MSG_CARD);
+    CHECK(h->last_action_index == 0u && h->last_option_index == 0u);
+
+    Clay_ElementId btn3 = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_CARD_PRESS, 3, 0, row));
+    cmds = h->cmd_count;
+    harness_click_id(h, btn3, UI_HIT_APPS_ACTION, btn3.offset);
+    CHECK(h->cmd_count == cmds + 1u && h->last_action_index == 3u && h->last_option_index == 0u);
+
+    Clay_ElementId link2 = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_CARD_PRESS, 2, 0, row));
+    cmds = h->cmd_count;
+    uint32_t urls = h->url_count;
+    harness_click_id(h, link2, UI_HIT_APPS_ACTION, link2.offset);
+    CHECK(h->cmd_count == cmds && h->url_count == urls + 1u && strcmp(h->last_url, "https://example.com/logs") == 0);
+
+    Clay_ElementId title = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_CARD_TITLE, 0, 0, row));
+    urls = h->url_count;
+    harness_click_id(h, title, UI_HIT_APPS_ACTION, title.offset);
+    CHECK(h->url_count == urls + 1u && strcmp(h->last_url, "https://example.com/release") == 0);
+
+    if (h->text != NULL) {
+        Clay_BoundingBox card_text = {0};
+        CHECK(harness_find_box(h, CLAY_IDI(FEED_CARD_TEXT_ID, row), &card_text));
+        urls = h->url_count;
+        UiHit hit = harness_press_point(h, card_text.x + 8.0f, card_text.y + 8.0f);
+        CHECK(hit.kind == UI_HIT_NONE && h->url_count == urls + 1u);
+        CHECK(strcmp(h->last_url, "https://example.com/docs") == 0);
+    }
+
+    check_card_select_and_offline(h, row);
+    check_command_popup_footer_blocks_feed(h);
+}
+
+static void check_scrolled_off_card_does_not_steal_input_clicks(ClickHarness *h) {
+    AppState *state = h->state;
+    char card_body[2048];
+    int n = snprintf(card_body, sizeof(card_body), "Release v1.0%s%s", CARD_MARKER, CARD_JSON);
+    CHECK(n > 0 && (size_t)n < sizeof(card_body));
+
+    mw_reset(&state->window, CH_GENERAL);
+    int64_t ts = 1700000000000ll;
+    for (uint64_t i = 0; i < 18u; i++) {
+        insert_msg(state, 200u + i, USER_ALICE, "alice", "Filler message line", ts + (int64_t)i * 600000ll);
+    }
+    uint32_t card_row = (uint32_t)state->window.count;
+    insert_msg(state, 500u, USER_BOT, "deploybot", card_body, ts + 18ll * 600000ll);
+    for (uint64_t i = 0; i < 6u; i++) {
+        insert_msg(state, 501u + i, USER_ALICE, "alice", "Trailing line", ts + (19ll + (int64_t)i) * 600000ll);
+    }
+    state->should_scroll_to_bottom = false;
+    harness_layout(h);
+    Clay_ScrollContainerData scroll = Clay_GetScrollContainerData(CLAY_ID(CHAT_FEED_ID));
+    CHECK(scroll.found && scroll.scrollPosition != NULL);
+    scroll.scrollPosition->y = 0.0f;
+
+    Clay_BoundingBox input_box = {0};
+    Clay_BoundingBox btn_box = {0};
+    Clay_ElementId btn0 = CLAY_IDI(APPS_ACTION_ID, apps_action_index(APPS_ACT_CARD_PRESS, 0, 0, card_row));
+    CHECK(harness_find_box(h, CLAY_IDI(INPUT_BAR_FIELD_ID, INPUT_FIELD_COMPOSER), &input_box));
+
+    bool overlapped = false;
+    for (int step = 0; step < 30; step++) {
+        if (harness_find_box(h, btn0, &btn_box) &&
+            btn_box.y + btn_box.height > input_box.y && btn_box.y < input_box.y + input_box.height) {
+            overlapped = true;
+            break;
+        }
+        ui_feed_scroll_by(-35.0f);
+    }
+    CHECK(overlapped);
+
+    float px = btn_box.x + btn_box.width * 0.5f;
+    float py = (btn_box.y > input_box.y ? btn_box.y : input_box.y) + 4.0f;
+    uint32_t cmds = h->cmd_count;
+    UiHit hit = harness_press_point(h, px, py);
+    CHECK(hit.kind == UI_HIT_COMPOSER_FIELD && h->cmd_count == cmds);
+}
+
+static void check_activity_bar_clicks(ClickHarness *h) {
+    AppState *state = h->state;
+    state->rail.count = 2u;
+    state->rail.active = 0u;
+    state->rail.can_add = true;
+    str_copy_truncated(state->rail.tiles[0].initials, sizeof(state->rail.tiles[0].initials), str_from_cstr("W1"));
+    state->rail.tiles[0].unread = 12u;
+    state->rail.tiles[0].status = STATUS_DOT_ONLINE;
+    str_copy_truncated(state->rail.tiles[1].initials, sizeof(state->rail.tiles[1].initials), str_from_cstr("W2"));
+    state->rail.tiles[1].unread = 5u;
+    state->rail.tiles[1].status = STATUS_DOT_ONLINE;
+
+    Clay_ElementId tile1 = CLAY_IDI(ACTIVITY_BAR_TILE_ID, 1u);
+    Clay_BoundingBox box = {0};
+    CHECK(harness_find_box(h, tile1, &box));
+    UiHit hit = harness_press_point(h, box.x + box.width - 2.0f, box.y + 2.0f);
+    CHECK(hit.kind == UI_HIT_WORKSPACE_TILE && hit.index == 1u && state->requested_workspace == 2u);
+    state->requested_workspace = 0u;
+    hit = harness_press_point(h, box.x + box.width - 2.0f, box.y + box.height - 2.0f);
+    CHECK(hit.kind == UI_HIT_WORKSPACE_TILE && hit.index == 1u && state->requested_workspace == 2u);
+    state->requested_workspace = 0u;
+
+    harness_click_id(h, CLAY_ID(ACTIVITY_BAR_ADD_ID), UI_HIT_WORKSPACE_ADD, 0u);
+    CHECK(state->wants_add_workspace);
+    state->wants_add_workspace = false;
+
+    CHECK(harness_find_box(h, CLAY_ID(ACTIVITY_BAR_USER_ID), &box));
+    hit = harness_press_point(h, box.x + box.width - 2.0f, box.y + box.height - 2.0f);
+    CHECK(hit.kind == UI_HIT_USER_MENU_TOGGLE && state->notify.is_user_menu_open);
+    harness_click_id(h, CLAY_ID(SIDEBAR_SETTINGS_ID), UI_HIT_SETTINGS_OPEN, 0u);
+    CHECK(state->modal == MODAL_PROFILE && !state->notify.is_user_menu_open);
+    harness_click_id(h, CLAY_ID(MODAL_CLOSE_ID), UI_HIT_MODAL_CLOSE, 0u);
+    CHECK(state->modal == MODAL_NONE);
+}
+
+static void check_sidebar_and_header_clicks(ClickHarness *h) {
+    AppState *state = h->state;
+    uint32_t random_idx = (uint32_t)dir_channel_index(&state->dir, CH_RANDOM);
+    uint32_t general_idx = (uint32_t)dir_channel_index(&state->dir, CH_GENERAL);
+    harness_click_id(h, CLAY_IDI(SIDEBAR_ROW_ID, random_idx), UI_HIT_CHANNEL, random_idx);
+    CHECK(state->active_channel_id == CH_RANDOM);
+    harness_click_id(h, CLAY_ID(SIDEBAR_UNREADS_ID), UI_HIT_UNREADS_VIEW, 0u);
+    CHECK(state->prod.is_unreads_open);
+    harness_click_id(h, CLAY_ID(SIDEBAR_THREADS_ID), UI_HIT_THREADS_VIEW, 0u);
+    CHECK(state->threads_view.is_active && !state->prod.is_unreads_open);
+    harness_click_id(h, CLAY_ID(SIDEBAR_LATER_ID), UI_HIT_LATER_VIEW, 0u);
+    CHECK(state->prod.b->is_later_view_open);
+    harness_click_id(h, CLAY_ID(SIDEBAR_SCHEDULED_ID), UI_HIT_SCHEDULED_VIEW, 0u);
+    CHECK(state->prod.b->is_scheduled_view_open);
+    harness_click_id(h, CLAY_IDI(SIDEBAR_ROW_ID, general_idx), UI_HIT_CHANNEL, general_idx);
+    CHECK(state->active_channel_id == CH_GENERAL && !app_alt_view_is_open(state));
+
+    harness_click_id(h, CLAY_ID(CHANNEL_HEADER_PINS_ID), UI_HIT_PINS_OPEN, 0u);
+    CHECK(state->prod.is_pins_open);
+    harness_click_id(h, CLAY_ID(PINS_PANEL_CLOSE_ID), UI_HIT_PINS_CLOSE, 0u);
+    CHECK(!state->prod.is_pins_open);
+    harness_click_id(h, CLAY_ID(CHANNEL_HEADER_SEARCH_ID), UI_HIT_SEARCH_OPEN, 0u);
+    CHECK(state->modal == MODAL_SEARCH);
+    harness_click_id(h, CLAY_ID(MODAL_CANCEL_ID), UI_HIT_MODAL_CANCEL, 0u);
+    CHECK(state->modal == MODAL_NONE);
+}
+
+static void hover_row_and_click(ClickHarness *h, uint32_t row, Clay_ElementId wanted,
+                                UiHitKind expected_kind, uint32_t expected_index) {
+    Clay_BoundingBox row_box = {0};
+    Clay_BoundingBox btn_box = {0};
+    CHECK(harness_find_box(h, CLAY_IDI(CHAT_FEED_ROW_ID, row), &row_box));
+    Clay_SetPointerState((Clay_Vector2){row_box.x + 10.0f, row_box.y + 10.0f}, false);
+    harness_layout(h);
+    CHECK(harness_lookup_element(wanted, &btn_box));
+    UiHit elem_hit = ui_hit_for_element(wanted);
+    CHECK(elem_hit.kind == expected_kind && elem_hit.index == expected_index);
+    UiHit hit = app_handle_pointer_press(h->state, btn_box.x + btn_box.width * 0.5f,
+                                         btn_box.y + btn_box.height * 0.5f, 1u, false, &h->frame);
+    CHECK(hit.kind == expected_kind && hit.index == expected_index);
+    Clay_SetPointerState((Clay_Vector2){-1.0f, -1.0f}, false);
+    arena_reset(&h->frame);
+}
+
+static void check_feed_toolbar_clicks(ClickHarness *h) {
+    AppState *state = h->state;
+    seed_card_messages(state);
+    harness_layout(h);
+
+    hover_row_and_click(h, 0u, CLAY_IDI(CHAT_FEED_REPLY_ID, 0u), UI_HIT_MSG_REPLY, 0u);
+    CHECK(state->thread.is_open && state->thread.root_id == MSG_PLAIN);
+    harness_click_id(h, CLAY_ID(THREAD_PANEL_BROADCAST_ID), UI_HIT_THREAD_BROADCAST_TOGGLE, 0u);
+    CHECK(state->thread.broadcast_to_channel);
+    harness_click_id(h, CLAY_ID(THREAD_PANEL_CLOSE_ID), UI_HIT_THREAD_CLOSE, 0u);
+    CHECK(!state->thread.is_open);
+
+    hover_row_and_click(h, 0u, CLAY_IDI(CHAT_FEED_MORE_ID, 0u), UI_HIT_MSG_MORE, 0u);
+    CHECK(state->prod.b->msg_menu_message_id == MSG_PLAIN);
+    uint32_t cmds = h->cmd_count;
+    harness_click_id(h, CLAY_IDI(CHAT_FEED_PIN_ID, 0u), UI_HIT_MSG_PIN, 0u);
+    CHECK(h->cmd_count == cmds + 1u && h->last_cmd_type == NET_CMD_PIN_SET && h->last_message_id == MSG_PLAIN);
+    CHECK(state->prod.b->msg_menu_message_id == 0u);
+}
+
+static void check_composer_and_popup_clicks(ClickHarness *h) {
+    AppState *state = h->state;
+    harness_click_id(h, CLAY_ID(INPUT_BAR_FORMAT_TOGGLE_ID), UI_HIT_FORMAT_TOGGLE, 0u);
+    CHECK(state->show_format_toolbar);
+    harness_click_id(h, CLAY_IDI(INPUT_BAR_FORMAT_BTN_ID, (uint32_t)INPUT_FMT_BOLD),
+                     UI_HIT_FORMAT_APPLY, (uint32_t)INPUT_FMT_BOLD);
+    CHECK(str_equals(input_edit_text(&state->input), str_from_cstr("****")));
+    reset_composer(state, "");
+
+    harness_click_id(h, CLAY_ID(INPUT_BAR_MENTION_ID), UI_HIT_MENTION_INSERT, 0u);
+    Clay_ElementId mention0 = CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(ACCT_ACT_MENTION_PICK, 0));
+    harness_click_id(h, mention0, UI_HIT_ACCOUNT_ACTION, mention0.offset);
+    CHECK(input_edit_text(&state->input).len > 1u);
+
+    reset_composer(state, ":smi");
+    harness_click_id(h, CLAY_IDI(INPUT_BAR_SUGGESTION_ID, 0u), UI_HIT_AUTOCOMPLETE, 0u);
+    CHECK(!str_equals(input_edit_text(&state->input), str_from_cstr(":smi")));
+
+    reset_composer(state, "");
+    harness_click_id(h, CLAY_ID(INPUT_BAR_EMOJI_ID), UI_HIT_EMOJI_BUTTON, 0u);
+    CHECK(state->is_picker_open);
+    Clay_BoundingBox picker = {0};
+    CHECK(harness_find_box(h, CLAY_ID(EMOJI_PICKER_ID), &picker));
+    UiHit panel_hit = harness_press_point(h, picker.x + 2.0f, picker.y + 2.0f);
+    CHECK(panel_hit.kind == UI_HIT_PICKER_PANEL && state->is_picker_open);
+    harness_click_id(h, CLAY_IDI(EMOJI_PICKER_TAB_ID, 1u), UI_HIT_PICKER_TAB, 1u);
+    CHECK(state->picker_category == 1u);
+    harness_click_id(h, CLAY_ID(INPUT_BAR_SEND_LATER_ID), UI_HIT_SEND_LATER_MENU, 0u);
+    CHECK(!state->is_picker_open && state->prod.b->is_send_later_menu_open);
+    harness_click_id(h, CLAY_IDI(INPUT_BAR_SEND_LATER_PRESET_ID, 3u), UI_HIT_SEND_LATER_PRESET, 3u);
+    CHECK(!state->prod.b->is_send_later_menu_open && state->modal == MODAL_SCHEDULE_CUSTOM);
+    harness_click_id(h, CLAY_ID(MODAL_CANCEL_ID), UI_HIT_MODAL_CANCEL, 0u);
+
+    reset_composer(state, "/deploy staging");
+    uint32_t cmds = h->cmd_count;
+    harness_click_id(h, CLAY_ID(INPUT_BAR_SEND_ID), UI_HIT_INPUT_SEND, 0u);
+    CHECK(h->cmd_count == cmds + 1u && h->last_cmd_type == NET_CMD_COMMAND_INVOKE);
+    CHECK(strcmp(h->last_command_name, "deploy") == 0 && strcmp(h->last_command_args, "staging") == 0);
+}
+
+static void check_modal_and_viewer_z_order_clicks(ClickHarness *h) {
+    AppState *state = h->state;
+    uint32_t random_idx = (uint32_t)dir_channel_index(&state->dir, CH_RANDOM);
+    Clay_BoundingBox row_box = {0};
+    Clay_BoundingBox panel_box = {0};
+    CHECK(harness_find_box(h, CLAY_IDI(SIDEBAR_ROW_ID, random_idx), &row_box));
+
+    state->settings_tab = SETTINGS_TAB_APPEARANCE;
+    app_modal_open(state, MODAL_PROFILE);
+    UiHit hit = harness_press_point(h, row_box.x + 12.0f, row_box.y + 12.0f);
+    CHECK(hit.kind == UI_HIT_MODAL_BACKDROP && state->modal == MODAL_NONE && state->active_channel_id == CH_GENERAL);
+
+    app_modal_open(state, MODAL_PROFILE);
+    CHECK(harness_find_box(h, CLAY_ID(MODAL_PANEL_ID), &panel_box));
+    hit = harness_press_point(h, panel_box.x + 6.0f, panel_box.y + 6.0f);
+    CHECK(hit.kind == UI_HIT_MODAL_PANEL && state->modal == MODAL_PROFILE);
+
+    harness_click_id(h, CLAY_IDI(SETTINGS_TAB_ID, (uint32_t)SETTINGS_TAB_DISPLAY),
+                     UI_HIT_SETTINGS_TAB, (uint32_t)SETTINGS_TAB_DISPLAY);
+    uint32_t zoom_before = state->prefs.zoom_pct;
+    harness_click_id(h, CLAY_ID(SETTINGS_ZOOM_IN_ID), UI_HIT_ZOOM_IN, 0u);
+    CHECK(state->prefs.zoom_pct > zoom_before);
+    harness_click_id(h, CLAY_ID(SETTINGS_ZOOM_RESET_ID), UI_HIT_ZOOM_RESET, 0u);
+    CHECK(state->prefs.zoom_pct == UI_ZOOM_DEFAULT_PCT);
+    bool rm_before = state->prefs.reduced_motion;
+    harness_click_id(h, CLAY_ID(SETTINGS_REDUCED_MOTION_ID), UI_HIT_REDUCED_MOTION_TOGGLE, 0u);
+    CHECK(state->prefs.reduced_motion != rm_before);
+
+    state->viewer.is_open = true;
+    state->viewer.attachment.width = 200u;
+    state->viewer.attachment.height = 150u;
+    Clay_BoundingBox chrome = {0};
+    CHECK(harness_find_box(h, CLAY_ID(VIEWER_CHROME_ID), &chrome));
+    hit = harness_press_point(h, chrome.x + 8.0f, chrome.y + 8.0f);
+    CHECK(hit.kind == UI_HIT_VIEWER_PANEL && state->viewer.is_open);
+    hit = harness_press_point(h, WIN_W * 0.5f, WIN_H * 0.5f);
+    CHECK(hit.kind == UI_HIT_VIEWER_PICTURE && state->viewer.is_open);
+    hit = harness_press_point(h, row_box.x + 12.0f, row_box.y + 12.0f);
+    CHECK(hit.kind == UI_HIT_VIEWER_BACKDROP && !state->viewer.is_open && state->modal == MODAL_PROFILE);
+
+    state->viewer.is_open = true;
+    harness_click_id(h, CLAY_ID(VIEWER_CLOSE_ID), UI_HIT_VIEWER_CLOSE, 0u);
+    CHECK(!state->viewer.is_open && state->modal == MODAL_PROFILE);
+    harness_click_id(h, CLAY_ID(MODAL_CANCEL_ID), UI_HIT_MODAL_CANCEL, 0u);
+    CHECK(state->modal == MODAL_NONE);
+}
+
+static bool hit_kind_is_non_action_surface(UiHitKind kind) {
+    return kind == UI_HIT_NONE || kind == UI_HIT_MODAL_BACKDROP || kind == UI_HIT_MODAL_PANEL ||
+           kind == UI_HIT_PICKER_PANEL || kind == UI_HIT_VIEWER_BACKDROP || kind == UI_HIT_VIEWER_PANEL;
+}
+
+static void check_hit_classification_table(void) {
+    bool seen[UI_HIT_USER_MENU_TOGGLE + 1] = {0};
+    for (size_t i = 0; i < sizeof(ACTION_HIT_CASES) / sizeof(ACTION_HIT_CASES[0]); i++) {
+        const HitCase *c = &ACTION_HIT_CASES[i];
+        Clay_ElementId id = Clay_GetElementIdWithIndex(clay_str(str_from_cstr(c->label)), c->offset);
+        UiHit hit = ui_hit_for_element(id);
+        CHECK(hit.kind == c->expected && hit.index == c->expected_index);
+        seen[(size_t)c->expected] = true;
+    }
+    for (size_t k = 0; k <= (size_t)UI_HIT_USER_MENU_TOGGLE; k++) {
+        CHECK(seen[k] || hit_kind_is_non_action_surface((UiHitKind)k));
+    }
+}
+
+static bool hit_kind_touches_os_or_hardware(UiHitKind kind) {
+    switch (kind) {
+    case UI_HIT_ATTACH:
+    case UI_HIT_THREAD_ATTACH:
+    case UI_HIT_AVATAR_PICK:
+    case UI_HIT_THEME_IMPORT:
+    case UI_HIT_MEDIA_SAVE:
+    case UI_HIT_SNIPPET_SAVE:
+    case UI_HIT_THREAD_MEDIA_SAVE:
+    case UI_HIT_VIEWER_SAVE:
+    case UI_HIT_SIGN_OUT:
+    case UI_HIT_CALL_VOICE:
+    case UI_HIT_CALL_VIDEO:
+    case UI_HIT_CALL_ACCEPT:
+    case UI_HIT_CALL_ACCEPT_VIDEO:
+    case UI_HIT_CALL_DEVICES:
+    case UI_HIT_INPUT_VIDEO:
+    case UI_HIT_INPUT_MIC:
+    case UI_HIT_HUDDLE_TOGGLE:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static void check_all_hit_kinds_have_handlers(SDL_Renderer *renderer) {
+    AppState *fresh = calloc(1, sizeof(*fresh));
+    AppConfig config = {0};
+    CHECK(fresh != NULL && app_init(fresh, &config, renderer, NULL, NULL) == ERR_OK);
+    fresh->modal = MODAL_NONE;
+    for (int k = (int)UI_HIT_NONE; k <= (int)UI_HIT_USER_MENU_TOGGLE; k++) {
+        UiHitKind kind = (UiHitKind)k;
+        if (hit_kind_touches_os_or_hardware(kind)) {
+            continue;
+        }
+        UiHit hit = {.kind = kind, .index = 0xFFFFu};
+        CHECK(app_click_dispatch(fresh, &hit));
+        fresh->modal = MODAL_NONE;
+        fresh->viewer.is_open = false;
+        fresh->thread.is_open = false;
+    }
+    app_shutdown(fresh);
+    free(fresh);
+}
+
+static void run_checks(SDL_Renderer *renderer) {
+    Clay_SetMaxElementCount(CLAY_TEST_MAX_ELEMENTS);
+    Clay_SetMaxMeasureTextCacheWordCount(CLAY_TEST_MAX_MEASURE_WORDS);
+    size_t clay_bytes = Clay_MinMemorySize();
+    void *memory = malloc(clay_bytes);
+    AppState *state = calloc(1, sizeof(*state));
+    AppConfig config = {0};
+    CHECK(memory != NULL && state != NULL);
+
+    ClickHarness h = {.state = state};
+    g_active_harness = &h;
+    CHECK(arena_init(&h.frame, 512u * 1024u) == ERR_OK);
+    Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(clay_bytes, memory),
+                    (Clay_Dimensions){WIN_W, WIN_H},
+                    (Clay_ErrorHandler){.errorHandlerFunction = on_clay_error});
+    if (TTF_Init() && ui_text_create(renderer, NULL, 1.0f, &h.text) == ERR_OK) {
+        Clay_SetMeasureTextFunction(ui_text_measure, h.text);
+    } else {
+        Clay_SetMeasureTextFunction(measure_fixed, NULL);
+    }
+    CHECK(app_init(state, &config, renderer, NULL, NULL) == ERR_OK);
+    i18n_set_active(NULL);
+    state->on_send_command = on_send_command;
+    state->on_send_command_userdata = &h;
+    state->on_open_url = on_open_url;
+    state->on_open_url_userdata = &h;
+    seed_workspace(state);
+
+    check_hit_classification_table();
+    check_command_popup_clicks(&h);
+    check_card_button_clicks(&h);
+    check_scrolled_off_card_does_not_steal_input_clicks(&h);
+    check_activity_bar_clicks(&h);
+    check_sidebar_and_header_clicks(&h);
+    check_feed_toolbar_clicks(&h);
+    check_composer_and_popup_clicks(&h);
+    check_modal_and_viewer_z_order_clicks(&h);
+    check_all_hit_kinds_have_handlers(renderer);
+
+    app_shutdown(state);
+    ui_text_destroy(&h.text);
+    arena_destroy(&h.frame);
+    g_active_harness = NULL;
+    Clay_SetCurrentContext(NULL);
+    free(state);
+    free(memory);
+    TTF_Quit();
+}
+
+int main(void) {
+    CHECK(crypto_init() == ERR_OK);
+    SDL_Surface *surface = SDL_CreateSurface(64, 64, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer *renderer = SDL_CreateSoftwareRenderer(surface);
+    CHECK(renderer != NULL);
+    if (renderer != NULL) {
+        run_checks(renderer);
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+    SDL_Quit();
+    return test_finish("clicks");
+}

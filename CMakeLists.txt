@@ -796,7 +796,7 @@ clack_test(test_crypto     tests/unit/test_crypto.c     clack_crypto)
 clack_test(test_e2ee       tests/unit/test_e2ee.c       clack_crypto clack_net clack_db clack_ui_logic PkgConfig::SODIUM)
 clack_test(test_sender_keys tests/unit/test_sender_keys.c clack_crypto)
 # The app layer is not a library: reuse the client's own objects, minus the entry point.
-foreach(app_test test_dm_replay test_auth_refused test_key_change test_moderation_warning test_attachment_errors test_reminder_restore test_unreads_view test_plain_client)
+foreach(app_test test_dm_replay test_auth_refused test_key_change test_moderation_warning test_attachment_errors test_reminder_restore test_unreads_view test_plain_client test_clicks)
     clack_test(${app_test} tests/integration/${app_test}.c
         clack_core clack_crypto clack_keychain clack_net clack_db clack_media clack_ui_logic clay
         clack_platform clack_platform_desktop SDL3::SDL3 SDL3_ttf::SDL3_ttf)

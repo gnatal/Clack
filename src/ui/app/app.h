@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "core/arena.h"
 #include "core/compat.h"
 #include "core/emoji_data.h"
 #include "core/err.h"
@@ -291,6 +292,10 @@ typedef struct AppState {
   PageCipherKey db_key;
   void (*wake_fn)(void *userdata);
   void *wake_userdata;
+  void (*on_send_command)(const NetCommand *cmd, void *userdata);
+  void *on_send_command_userdata;
+  void (*on_open_url)(StrSlice url, void *userdata);
+  void *on_open_url_userdata;
 } AppState;
 
 typedef void (*AppWakeFn)(void *userdata);
@@ -315,6 +320,9 @@ void app_feed_after_layout(AppState *state, const FeedLayoutInfo *info);
 
 void app_handle_sdl_event(AppState *state, const SDL_Event *event);
 void app_handle_click(AppState *state, const UiHit *hit);
+bool app_click_dispatch(AppState *state, const UiHit *hit);
+UiHit app_handle_pointer_press(AppState *state, float x, float y,
+                               uint32_t clicks, bool is_shift, Arena *frame);
 void app_select_begin(AppState *state, uint64_t message_id, uint32_t offset,
                       uint32_t clicks);
 void app_select_drag(AppState *state, uint64_t message_id, uint32_t offset);

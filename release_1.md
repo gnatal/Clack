@@ -30,7 +30,7 @@ Never ticked. Do some of it alongside every other task.
 **Smaller fixes**
 
 - [x] Reminders: add **Restore** in the Archived tab.
-- [ ] Add an automated test for clicks. A click on a command or card button was broken and no test noticed.
+- [x] Add an automated test for clicks. A click on a command or card button was broken and no test noticed.
 - [ ] `--no-keychain` starts with an empty local cache on every launch. Say so in the app or in `run-admin.sh`.
 
 **Built but not connected to the app**

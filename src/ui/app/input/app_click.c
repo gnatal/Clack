@@ -1,5 +1,6 @@
 #include "core/log.h"
 #include "ui/app/input/app_input_internal.h"
+#include "ui/render/view.h"
 
 static bool app_hit_is_picker(UiHitKind kind) {
     return kind == UI_HIT_EMOJI_BUTTON || kind == UI_HIT_THREAD_EMOJI_BUTTON ||
@@ -107,11 +108,65 @@ static bool app_click_route(AppState *state, const UiHit *hit) {
     return false;
 }
 
-void app_handle_click(AppState *state, const UiHit *hit) {
+bool app_click_dispatch(AppState *state, const UiHit *hit) {
     selection_clear(&state->selection);
     app_click_dismiss_popups(state, hit);
-    if (!app_click_route(state, hit)) {
+    bool handled = app_click_route(state, hit);
+    if (!handled) {
         LOG_WARN("click kind %d has no handler", (int)hit->kind);
     }
     state->needs_redraw = true;
+    return handled;
+}
+
+void app_handle_click(AppState *state, const UiHit *hit) {
+    (void)app_click_dispatch(state, hit);
+}
+
+static bool app_press_feed_target(AppState *state, float x, float y, uint32_t clicks, Arena *frame) {
+    if (state->modal != MODAL_NONE || state->threads_view.is_active) {
+        return false;
+    }
+    StrSlice link_url = {0};
+    StrSlice copy_code = {0};
+    if (clicks == 1u && ui_feed_rich_click(state, x, y, frame, &link_url, &copy_code)) {
+        if (copy_code.len > 0) {
+            app_copy_code_block(copy_code);
+            return true;
+        }
+        if (link_url.len > 0) {
+            app_open_link(state, link_url);
+            return true;
+        }
+    }
+    FeedTextHit text = ui_feed_text_hit(state, x, y, false, frame);
+    if (text.found) {
+        app_select_begin(state, text.message_id, text.offset, clicks);
+        return true;
+    }
+    return false;
+}
+
+UiHit app_handle_pointer_press(AppState *state, float x, float y, uint32_t clicks, bool is_shift, Arena *frame) {
+    Clay_SetPointerState((Clay_Vector2){x, y}, true);
+    UiHit hit = ui_hit_test(x, y);
+    UiHit resolved = hit;
+    size_t offset = 0;
+    if (hit.kind == UI_HIT_MODAL_FIELD) {
+        app_handle_click(state, &hit);
+        hit.kind = UI_HIT_MODAL_PANEL;
+    } else if (hit.kind == UI_HIT_COMPOSER_FIELD || hit.kind == UI_HIT_THREAD_FIELD) {
+        app_handle_click(state, &hit);
+        hit.kind = UI_HIT_NONE;
+    }
+    bool is_open_area = hit.kind == UI_HIT_NONE || hit.kind == UI_HIT_MODAL_PANEL;
+    if (is_open_area && ui_input_text_hit(state, x, y, false, frame, &offset)) {
+        app_input_press(state, offset, clicks, is_shift);
+        return resolved;
+    }
+    if (hit.kind == UI_HIT_NONE && app_press_feed_target(state, x, y, clicks, frame)) {
+        return resolved;
+    }
+    app_handle_click(state, &hit);
+    return resolved;
 }
