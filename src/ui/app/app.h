@@ -323,6 +323,9 @@ void app_handle_click(AppState *state, const UiHit *hit);
 bool app_click_dispatch(AppState *state, const UiHit *hit);
 UiHit app_handle_pointer_press(AppState *state, float x, float y,
                                uint32_t clicks, bool is_shift, Arena *frame);
+void app_handle_pointer_drag(AppState *state, float x, float y, Arena *frame);
+void app_handle_pointer_release(AppState *state, float x, float y,
+                                Arena *frame);
 void app_select_begin(AppState *state, uint64_t message_id, uint32_t offset,
                       uint32_t clicks);
 void app_select_drag(AppState *state, uint64_t message_id, uint32_t offset);

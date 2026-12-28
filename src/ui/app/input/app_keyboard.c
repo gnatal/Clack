@@ -40,6 +40,10 @@ static bool app_handle_popup_key(AppState *state, SDL_Keycode key) {
         (app_command_handle_key(state, key) || app_mention_handle_key(state, key) || app_emoji_handle_key(state, key))) {
         return true;
     }
+    if (key == SDLK_ESCAPE && app_sidebar_drag_is_armed(state)) {
+        app_sidebar_drag_cancel(state);
+        return true;
+    }
     if (key == SDLK_ESCAPE && state->is_picker_open) {
         app_emoji_close_picker(state);
         return true;

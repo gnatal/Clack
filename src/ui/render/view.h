@@ -35,6 +35,12 @@ bool ui_input_text_hit(const AppState *state, float x, float y, bool should_clam
 bool ui_feed_bounds(float *out_top, float *out_bottom);
 FeedLayoutInfo ui_feed_layout_info(const AppState *state, Arena *frame);
 
+SidebarChannelInfo *ui_sidebar_channel_infos(const AppState *state, Arena *frame);
+bool ui_sidebar_is_over_row(uint32_t dir_index);
+bool ui_sidebar_bounds(float *out_left, float *out_right, float *out_top, float *out_bottom);
+bool ui_sidebar_scroll_by(float dy);
+SidebarDropTarget ui_sidebar_drop_hit(const AppState *state, uint64_t dragged_id, float x, float y, Arena *frame);
+
 StrSlice ui_channel_title(const AppState *state, const DirChannel *channel, Arena *frame);
 const DirUser *ui_dm_peer(const AppState *state, const DirChannel *channel);
 

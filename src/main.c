@@ -239,6 +239,39 @@ static void main_update_input_drag(MainCtx *m, float x, float y) {
     }
 }
 
+static bool main_update_sidebar_drag(MainCtx *m, float x, float y) {
+    if (!app_sidebar_drag_is_armed(m->app)) {
+        return false;
+    }
+    app_handle_pointer_drag(m->app, x, y, &m->frame);
+    if (!app_sidebar_drag_is_active(m->app)) {
+        return false;
+    }
+    float left = 0.0f;
+    float right = 0.0f;
+    float top = 0.0f;
+    float bottom = 0.0f;
+    if (!ui_sidebar_bounds(&left, &right, &top, &bottom) || x < left || x > right || bottom - top < 1.0f) {
+        return false;
+    }
+    float edge = 24.0f;
+    if (y < top - edge || y > bottom + edge) {
+        return false;
+    }
+    float dy = 0.0f;
+    if (y < top + edge) {
+        dy = -SDL_clamp((top + edge - y) * DRAG_SCROLL_FACTOR, 2.0f, DRAG_SCROLL_MAX);
+    } else if (y > bottom - edge) {
+        dy = SDL_clamp((y - (bottom - edge)) * DRAG_SCROLL_FACTOR, 2.0f, DRAG_SCROLL_MAX);
+    }
+    if (dy == 0.0f || !ui_sidebar_scroll_by(dy)) {
+        return false;
+    }
+    m->app->needs_redraw = true;
+    app_handle_pointer_drag(m->app, x, y, &m->frame);
+    return true;
+}
+
 static bool main_update_drag(MainCtx *m) {
     float x = 0.0f;
     float y = 0.0f;
@@ -246,6 +279,9 @@ static bool main_update_drag(MainCtx *m) {
     float cs = main_coord_scale(m->window);
     x *= cs;
     y *= cs;
+    if (app_sidebar_drag_is_armed(m->app)) {
+        return main_update_sidebar_drag(m, x, y);
+    }
     if (m->app->is_input_dragging) {
         main_update_input_drag(m, x, y);
         return false;
@@ -286,6 +322,9 @@ static bool main_is_over_code_copy(MainCtx *m, float x, float y) {
 }
 
 static SDL_Cursor *main_pick_cursor(MainCtx *m, float x, float y) {
+    if (app_sidebar_drag_is_active(m->app)) {
+        return m->pointer_cursor;
+    }
     if (m->app->selection.is_dragging || m->app->is_input_dragging) {
         return m->text_cursor;
     }
@@ -348,6 +387,23 @@ static void main_sync_popouts(MainCtx *m) {
     }
 }
 
+static void main_handle_motion(MainCtx *m, const SDL_MouseMotionEvent *motion) {
+    if (app_sidebar_drag_is_armed(m->app)) {
+        float cs = main_coord_scale(m->window);
+        app_handle_pointer_drag(m->app, motion->x * cs, motion->y * cs, &m->frame);
+    }
+    main_update_cursor(m, motion->x, motion->y);
+}
+
+static void main_handle_release(MainCtx *m, const SDL_MouseButtonEvent *button) {
+    float cs = main_coord_scale(m->window);
+    if (!app_sidebar_drag_is_armed(m->app)) {
+        main_update_drag(m);
+    }
+    app_handle_pointer_release(m->app, button->x * cs, button->y * cs, &m->frame);
+    main_update_cursor(m, button->x, button->y);
+}
+
 static void main_handle_event(MainCtx *m, const SDL_Event *event) {
     if (event->type == g_wake_event_type) {
         return;
@@ -361,11 +417,10 @@ static void main_handle_event(MainCtx *m, const SDL_Event *event) {
         }
     }
     if (event->type == SDL_EVENT_MOUSE_MOTION) {
-        main_update_cursor(m, event->motion.x, event->motion.y);
+        main_handle_motion(m, &event->motion);
     }
     if (event->type == SDL_EVENT_MOUSE_BUTTON_UP && event->button.button == SDL_BUTTON_LEFT) {
-        main_update_drag(m);
-        app_select_release(m->app);
+        main_handle_release(m, &event->button);
     }
     if (event->type == SDL_EVENT_MOUSE_WHEEL && !m->app->viewer.is_open) {
         float direction = (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) ? -1.0f : 1.0f;

@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/arena.h"
 #include "core/err.h"
 #include "core/str.h"
 #include "crypto/doc_keys.h"
@@ -157,6 +158,29 @@ typedef enum {
     BROWSE_SORT_NEWEST  = 2,
 } BrowserSort;
 
+typedef enum {
+    SIDEBAR_DROP_NONE = 0,
+    SIDEBAR_DROP_BEFORE_ROW,
+    SIDEBAR_DROP_AFTER_ROW,
+    SIDEBAR_DROP_INTO_GROUP,
+} SidebarDropKind;
+
+typedef struct {
+    SidebarDropKind kind;
+    uint64_t target_channel_id;
+    SidebarGroupKind group_kind;
+    uint32_t section_id;
+} SidebarDropTarget;
+
+typedef struct {
+    bool is_armed;
+    bool is_active;
+    uint64_t channel_id;
+    float start_x;
+    float start_y;
+    SidebarDropTarget drop;
+} AppSidebarDrag;
+
 typedef struct AppChannels {
     ChannelView view;
     char result[160];
@@ -171,6 +195,7 @@ typedef struct AppChannels {
     uint32_t guest_channel_count;
     SidebarLayout layout;
     uint64_t layout_version;
+    AppSidebarDrag drag;
     AppDocState docs;
     uint32_t open_doc;
     ProtoDocKind new_doc_kind;
@@ -210,5 +235,12 @@ ErrCode app_docs_send(AppState *state, uint64_t doc_id, ProtoDocKind kind,
                       ByteSlice plain);
 void app_docs_canvas_commit(AppState *state);
 void app_docs_canvas_load_editor(AppState *state);
+
+void app_sidebar_drag_begin(AppState *state, uint64_t channel_id, float x, float y);
+void app_sidebar_drag_update(AppState *state, float x, float y, Arena *frame);
+bool app_sidebar_drag_commit(AppState *state, Arena *frame);
+void app_sidebar_drag_cancel(AppState *state);
+bool app_sidebar_drag_is_armed(const AppState *state);
+bool app_sidebar_drag_is_active(const AppState *state);
 
 #endif

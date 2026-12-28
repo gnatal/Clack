@@ -277,12 +277,19 @@ static void cv_guest_invite(const AppState *state, Arena *frame) {
     cv_result(state);
 }
 
+static const char *cv_sort_label(SidebarSort sort) {
+    switch (sort) {
+    case SIDEBAR_SORT_ALPHA:  return "Sort: A-Z";
+    case SIDEBAR_SORT_RECENT: return "Sort: recent";
+    case SIDEBAR_SORT_CUSTOM: return "Sort: custom";
+    }
+    return "Sort: A-Z";
+}
+
 static void cv_sections(const AppState *state, Arena *frame) {
     const SidebarLayout *layout = &state->chan->layout;
     CV_ROW {
-        cv_button_sized(CH_ACT_SORT_TOGGLE, 0,
-                        str_from_cstr(layout->sort == SIDEBAR_SORT_ALPHA ? "Sort: A-Z" : "Sort: recent"), false,
-                        false, false);
+        cv_button_sized(CH_ACT_SORT_TOGGLE, 0, str_from_cstr(cv_sort_label(layout->sort)), false, false, false);
         cv_button_sized(CH_ACT_UNREADS_TOGGLE, 0, str_from_cstr("Unreads only"), false, layout->is_unreads_only,
                         false);
     }
@@ -300,6 +307,7 @@ static void cv_sections(const AppState *state, Arena *frame) {
             cv_button(CH_ACT_SECTION_DELETE, i, "Delete", false);
         }
     }
+    cv_small(str_from_cstr("Drag channels in the sidebar to reorder or move them between sections."), THEME_TEXT_DIM);
     cv_small(str_from_cstr("Your layout is end-to-end encrypted and synced to your other devices."), THEME_TEXT_DIM);
     cv_result(state);
 }

@@ -219,6 +219,7 @@ static void ws_switch(Workspaces *ws, uint32_t index, Arena *frame) {
     old->saved_feed_anchor = ui_feed_capture_anchor(old, frame);
     old->selection.is_dragging = false;
     old->is_input_dragging = false;
+    app_sidebar_drag_cancel(old);
     ws->active = index;
     AppState *app = ws->apps[index];
     chat_feed_forget_layout();

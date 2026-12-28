@@ -187,7 +187,7 @@ Hub caps:
 **Sidebar layout.**
 - `SIDEBAR_SYNC` stores one opaque blob per account. The client seals it for itself under a key derived from its identity.
 - The newest `version` wins. The hub echoes the stored copy to every device of the account.
-- Inside the blob (`src/ui/model/navigation/sidebar_sections.h`): custom sections with their channels, starred channel ids, the unreads-only filter, collapsed state and the sort order (alphabetical or recent activity).
+- Inside the blob (`src/ui/model/navigation/sidebar_sections.h`): custom sections with their channels, starred channel ids, the unreads-only filter, collapsed state, the sort order (alphabetical, recent activity, or custom drag order), and the custom channel order list.
 
 ---
 

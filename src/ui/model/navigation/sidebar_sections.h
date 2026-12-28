@@ -59,6 +59,7 @@ ErrCode sidebar_set_starred(SidebarLayout *layout, uint64_t channel_id, bool is_
 bool sidebar_is_starred(const SidebarLayout *layout, uint64_t channel_id);
 void sidebar_forget_channel(SidebarLayout *layout, uint64_t channel_id);
 ErrCode sidebar_channel_reorder(SidebarLayout *layout, uint64_t dragged_id, uint64_t target_id);
+ErrCode sidebar_channel_reorder_after(SidebarLayout *layout, uint64_t dragged_id, uint64_t target_id);
 
 ErrCode sidebar_encode(const SidebarLayout *layout, uint8_t *out, size_t cap, size_t *out_len);
 ErrCode sidebar_decode(ByteSlice blob, SidebarLayout *out_layout);
@@ -97,5 +98,9 @@ typedef struct {
 
 void sidebar_build_view(const SidebarLayout *layout, const SidebarChannelInfo *infos, size_t count,
                         SidebarView *out_view);
+bool sidebar_group_accepts_channel(SidebarGroupKind kind, bool is_direct);
+ErrCode sidebar_channel_move_to_group(SidebarLayout *layout, uint64_t channel_id,
+                                      SidebarGroupKind kind, uint32_t section_id);
+void sidebar_seed_custom_order(SidebarLayout *layout, const SidebarChannelInfo *infos, size_t count);
 
 #endif

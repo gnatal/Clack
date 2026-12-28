@@ -72,8 +72,8 @@ Getting around: sidebar sections, bookmarks bar, quick switcher, links and pop-o
 - `ErrCode sidebar_section_create(SidebarLayout *layout, StrSlice name, uint32_t *out_id) {` — Sections
 - `return ERR_OK;` — Already at the edge.
 - `static int32_t sidebar_assignment_index(const SidebarLayout *layout, uint64_t channel_id) {` — Assignments and stars
-- `bool target_starred = sidebar_is_starred(layout, target_id);` — Move dragged channel into target's section (or starred state).
-- `uint32_t pos = layout->custom_order_count;` — Ensure target_id is in custom_order.
+- `static uint32_t sidebar_custom_rank(const SidebarLayout *layout, uint64_t channel_id) {` — Used both during custom sorting and to reject duplicate channel ids when decoding hostile `SIDEBAR_SYNC` blobs.
+- `static ErrCode sidebar_channel_reorder_impl(SidebarLayout *layout, uint64_t dragged_id, uint64_t target_id, bool insert_after) {` — Checks `custom_order` capacity and completes group/star assignment before mutating `custom_order`, so any failure returns cleanly without partial state.
 - `static uint8_t sidebar_flags(const SidebarLayout *layout) {` — Codec
 - `static SidebarLayout scratch;` — UI thread only; large enough to keep off the stack.
 - `static char sidebar_lower(char c) {` — View
@@ -93,7 +93,11 @@ Getting around: sidebar sections, bookmarks bar, quick switcher, links and pop-o
 - `ErrCode sidebar_section_move(SidebarLayout *layout, uint32_t section_id, int delta);` — delta -1: up, +1: down.
 - `ErrCode sidebar_assign(SidebarLayout *layout, uint64_t channel_id, uint32_t section_id);` — section_id 0: back to the default group.
 - `void sidebar_forget_channel(SidebarLayout *layout, uint64_t channel_id);` — Forgets everything about a channel that is gone (left or deleted).
-- `ErrCode sidebar_channel_reorder(SidebarLayout *layout, uint64_t dragged_id, uint64_t target_id);` — Part 20: drag-and-drop reorder: places dragged_id immediately before target_id in custom_order (and moves it into target_id's section).
+- `ErrCode sidebar_channel_reorder(SidebarLayout *layout, uint64_t dragged_id, uint64_t target_id);` — Part 20: drag-and-drop reorder: places `dragged_id` immediately before `target_id` in `custom_order` and moves it into `target_id`'s group (starring when `target_id` is starred, otherwise matching its section and unstarring). Validates capacity before mutating so `ERR_LIMIT_REACHED` leaves `layout` untouched.
+- `ErrCode sidebar_channel_reorder_after(SidebarLayout *layout, uint64_t dragged_id, uint64_t target_id);` — Same as `sidebar_channel_reorder`, placing `dragged_id` immediately after `target_id` (used when dropping onto the bottom half of the last row in a group).
+- `bool sidebar_group_accepts_channel(SidebarGroupKind kind, bool is_direct);` — Starred and custom sections hold both channels and DMs; `SIDEBAR_GROUP_CHANNELS` accepts only channels and `SIDEBAR_GROUP_DIRECT` accepts only DMs/group DMs.
+- `ErrCode sidebar_channel_move_to_group(SidebarLayout *layout, uint64_t channel_id, SidebarGroupKind kind, uint32_t section_id);` — Moves a channel onto a group header (such as an empty or collapsed custom section, Starred, or back to its default group) without switching the active sort mode.
+- `void sidebar_seed_custom_order(SidebarLayout *layout, const SidebarChannelInfo *infos, size_t count);` — Snapshots the current full view order (with `is_unreads_only` ignored so hidden channels stay ordered) into `custom_order` before a drag reorder, preventing uninvolved channels from jumping when entering or updating `SIDEBAR_SORT_CUSTOM`.
 - `ErrCode sidebar_decode(ByteSlice blob, SidebarLayout *out_layout);` — Validates everything (names, unique non-zero ids, counts); on error out_layout is untouched.
 - `typedef struct {` — --- The view: built per frame from the channels we are in ---
 - `StrSlice label;` — What the row shows (and alphabetical sort uses).

@@ -84,6 +84,10 @@ typedef struct {
     char last_command_args[PROTO_MAX_COMMAND_ARGS_BYTES + 1];
     uint32_t url_count;
     char last_url[UNFURL_MAX_URL_BYTES];
+    uint32_t sidebar_sync_count;
+    uint64_t last_sidebar_version;
+    uint8_t last_sidebar_blob[PROTO_MAX_SIDEBAR_BLOB_BYTES];
+    size_t last_sidebar_blob_len;
 } ClickHarness;
 
 typedef struct {
@@ -293,6 +297,17 @@ static void on_send_command(const NetCommand *cmd, void *userdata) {
     } else if (cmd->type == NET_CMD_PIN_SET) {
         h->last_channel_id = cmd->data.pin_set.channel_id;
         h->last_message_id = cmd->data.pin_set.message_id;
+    } else if (cmd->type == NET_CMD_SIDEBAR_SYNC) {
+        h->sidebar_sync_count++;
+        h->last_sidebar_version = cmd->data.sidebar_sync.version;
+        size_t n = cmd->data.sidebar_sync.blob_len;
+        if (n > sizeof(h->last_sidebar_blob)) {
+            n = sizeof(h->last_sidebar_blob);
+        }
+        if (cmd->data.sidebar_sync.blob != NULL && n > 0) {
+            memcpy(h->last_sidebar_blob, cmd->data.sidebar_sync.blob, n);
+        }
+        h->last_sidebar_blob_len = n;
     }
 }
 
@@ -644,6 +659,212 @@ static void check_activity_bar_clicks(ClickHarness *h) {
     CHECK(state->modal == MODAL_NONE);
 }
 
+static void harness_drag_sidebar(ClickHarness *h, float x0, float y0, float x1, float y1,
+                                 SidebarDropKind expected_drop, uint64_t expected_target) {
+    Clay_SetPointerState((Clay_Vector2){x0, y0}, false);
+    harness_layout(h);
+    (void)app_handle_pointer_press(h->state, x0, y0, 1u, false, &h->frame);
+    CHECK(app_sidebar_drag_is_armed(h->state));
+    app_handle_pointer_drag(h->state, x1, y1, &h->frame);
+    CHECK(app_sidebar_drag_is_active(h->state));
+    CHECK(h->state->chan->drag.drop.kind == expected_drop);
+    if (expected_target != 0) {
+        CHECK(h->state->chan->drag.drop.target_channel_id == expected_target);
+    }
+    Clay_SetPointerState((Clay_Vector2){x1, y1}, true);
+    harness_layout(h);
+    app_handle_pointer_release(h->state, x1, y1, &h->frame);
+    CHECK(!app_sidebar_drag_is_armed(h->state) && !app_sidebar_drag_is_active(h->state));
+    Clay_SetPointerState((Clay_Vector2){-1.0f, -1.0f}, false);
+    arena_reset(&h->frame);
+}
+
+static Clay_BoundingBox harness_channel_box(ClickHarness *h, uint64_t channel_id) {
+    int32_t idx = dir_channel_index(&h->state->dir, channel_id);
+    CHECK(idx >= 0);
+    Clay_BoundingBox box = {0};
+    CHECK(harness_find_box(h, CLAY_IDI(SIDEBAR_ROW_ID, (uint32_t)idx), &box));
+    return box;
+}
+
+static void check_sidebar_sync_roundtrip(ClickHarness *h, uint64_t expected_first) {
+    static uint8_t plain[PROTO_MAX_SIDEBAR_BLOB_BYTES];
+    size_t plain_len = 0;
+    CHECK(doc_sidebar_open(&h->state->e2ee.identity, h->state->self_user_id, h->last_sidebar_version,
+                           bytes_make(h->last_sidebar_blob, h->last_sidebar_blob_len), plain,
+                           sizeof(plain), &plain_len) == ERR_OK);
+    SidebarLayout decoded;
+    CHECK(sidebar_decode(bytes_make(plain, plain_len), &decoded) == ERR_OK);
+    CHECK(decoded.sort == SIDEBAR_SORT_CUSTOM && decoded.custom_order_count >= 3u);
+    CHECK(decoded.custom_order[0] == expected_first);
+}
+
+static void check_sidebar_drag_reorder(ClickHarness *h, uint64_t ch_alpha, uint64_t ch_zebra) {
+    AppState *state = h->state;
+    Clay_BoundingBox b_alpha = harness_channel_box(h, ch_alpha);
+    Clay_BoundingBox b_gen = harness_channel_box(h, CH_GENERAL);
+    Clay_BoundingBox b_rand = harness_channel_box(h, CH_RANDOM);
+    Clay_BoundingBox b_zebra = harness_channel_box(h, ch_zebra);
+    CHECK(b_alpha.y < b_gen.y && b_gen.y < b_rand.y && b_rand.y < b_zebra.y);
+
+    uint32_t syncs = h->sidebar_sync_count;
+    Clay_SetPointerState((Clay_Vector2){b_rand.x + 12.0f, b_rand.y + 10.0f}, false);
+    harness_layout(h);
+    (void)app_handle_pointer_press(state, b_rand.x + 12.0f, b_rand.y + 10.0f, 1u, false, &h->frame);
+    app_handle_pointer_drag(state, b_rand.x + 14.0f, b_rand.y + 11.0f, &h->frame);
+    CHECK(!app_sidebar_drag_is_active(state));
+    app_handle_pointer_release(state, b_rand.x + 14.0f, b_rand.y + 11.0f, &h->frame);
+    CHECK(state->chan->layout.sort == SIDEBAR_SORT_ALPHA && h->sidebar_sync_count == syncs);
+
+    harness_drag_sidebar(h, b_zebra.x + 12.0f, b_zebra.y + b_zebra.height * 0.5f,
+                         b_gen.x + 12.0f, b_gen.y + 3.0f, SIDEBAR_DROP_BEFORE_ROW, CH_GENERAL);
+    CHECK(state->chan->layout.sort == SIDEBAR_SORT_CUSTOM && h->sidebar_sync_count == syncs + 1u);
+    check_sidebar_sync_roundtrip(h, ch_alpha);
+    b_alpha = harness_channel_box(h, ch_alpha);
+    b_zebra = harness_channel_box(h, ch_zebra);
+    b_gen = harness_channel_box(h, CH_GENERAL);
+    b_rand = harness_channel_box(h, CH_RANDOM);
+    CHECK(b_alpha.y < b_zebra.y && b_zebra.y < b_gen.y && b_gen.y < b_rand.y);
+
+    syncs = h->sidebar_sync_count;
+    harness_drag_sidebar(h, b_alpha.x + 12.0f, b_alpha.y + b_alpha.height * 0.5f,
+                         b_rand.x + 12.0f, b_rand.y + b_rand.height - 3.0f, SIDEBAR_DROP_AFTER_ROW, CH_RANDOM);
+    CHECK(h->sidebar_sync_count == syncs + 1u);
+    b_zebra = harness_channel_box(h, ch_zebra);
+    b_gen = harness_channel_box(h, CH_GENERAL);
+    b_rand = harness_channel_box(h, CH_RANDOM);
+    b_alpha = harness_channel_box(h, ch_alpha);
+    CHECK(b_zebra.y < b_gen.y && b_gen.y < b_rand.y && b_rand.y < b_alpha.y);
+
+    syncs = h->sidebar_sync_count;
+    harness_drag_sidebar(h, b_zebra.x + 12.0f, b_zebra.y + b_zebra.height * 0.5f,
+                         b_gen.x + 12.0f, b_gen.y + 3.0f, SIDEBAR_DROP_NONE, 0u);
+    CHECK(h->sidebar_sync_count == syncs);
+
+    Clay_BoundingBox b_dm = harness_channel_box(h, CH_DM);
+    harness_drag_sidebar(h, b_gen.x + 12.0f, b_gen.y + b_gen.height * 0.5f,
+                         b_dm.x + 12.0f, b_dm.y + 4.0f, SIDEBAR_DROP_NONE, 0u);
+    harness_drag_sidebar(h, b_dm.x + 12.0f, b_dm.y + b_dm.height * 0.5f,
+                         b_gen.x + 12.0f, b_gen.y + 4.0f, SIDEBAR_DROP_NONE, 0u);
+    CHECK(h->sidebar_sync_count == syncs);
+}
+
+static void check_sidebar_drag_sections(ClickHarness *h, uint64_t ch_alpha, uint64_t ch_zebra) {
+    AppState *state = h->state;
+    uint32_t work_id = 0;
+    CHECK(sidebar_section_create(&state->chan->layout, str_from_cstr("Work"), &work_id) == ERR_OK);
+    Clay_ElementId work_hdr = CLAY_IDI(CHANNEL_ACTION_ID,
+                                       channel_action_index(CH_ACT_GROUP_TOGGLE,
+                                                            ((uint32_t)SIDEBAR_GROUP_SECTION << 8) | 0u));
+    Clay_BoundingBox b_work = {0};
+    CHECK(harness_find_box(h, work_hdr, &b_work));
+    Clay_BoundingBox b_rand = harness_channel_box(h, CH_RANDOM);
+    harness_drag_sidebar(h, b_rand.x + 12.0f, b_rand.y + b_rand.height * 0.5f,
+                         b_work.x + 12.0f, b_work.y + b_work.height * 0.5f, SIDEBAR_DROP_INTO_GROUP, 0u);
+    CHECK(sidebar_section_of(&state->chan->layout, CH_RANDOM) == work_id);
+
+    state->chan->layout.sections[0].is_collapsed = true;
+    Clay_BoundingBox b_dm = harness_channel_box(h, CH_DM);
+    CHECK(harness_find_box(h, work_hdr, &b_work));
+    harness_drag_sidebar(h, b_dm.x + 12.0f, b_dm.y + b_dm.height * 0.5f,
+                         b_work.x + 12.0f, b_work.y + b_work.height * 0.5f, SIDEBAR_DROP_INTO_GROUP, 0u);
+    CHECK(sidebar_section_of(&state->chan->layout, CH_DM) == work_id);
+    state->chan->layout.sections[0].is_collapsed = false;
+
+    Clay_ElementId chan_hdr = CLAY_IDI(CHANNEL_ACTION_ID,
+                                       channel_action_index(CH_ACT_GROUP_TOGGLE,
+                                                            (uint32_t)SIDEBAR_GROUP_CHANNELS << 8));
+    Clay_BoundingBox b_ch_hdr = {0};
+    CHECK(harness_find_box(h, chan_hdr, &b_ch_hdr));
+    b_rand = harness_channel_box(h, CH_RANDOM);
+    harness_drag_sidebar(h, b_rand.x + 12.0f, b_rand.y + b_rand.height * 0.5f,
+                         b_ch_hdr.x + 12.0f, b_ch_hdr.y + b_ch_hdr.height * 0.5f, SIDEBAR_DROP_INTO_GROUP, 0u);
+    CHECK(sidebar_section_of(&state->chan->layout, CH_RANDOM) == 0u);
+
+    CHECK(sidebar_set_starred(&state->chan->layout, ch_alpha, true) == ERR_OK);
+    Clay_BoundingBox b_alpha = harness_channel_box(h, ch_alpha);
+    Clay_BoundingBox b_zebra = harness_channel_box(h, ch_zebra);
+    harness_drag_sidebar(h, b_zebra.x + 12.0f, b_zebra.y + b_zebra.height * 0.5f,
+                         b_alpha.x + 12.0f, b_alpha.y + 3.0f, SIDEBAR_DROP_BEFORE_ROW, ch_alpha);
+    CHECK(sidebar_is_starred(&state->chan->layout, ch_zebra));
+    CHECK(harness_channel_box(h, ch_zebra).y < harness_channel_box(h, ch_alpha).y);
+
+    b_rand = harness_channel_box(h, CH_RANDOM);
+    Clay_BoundingBox b_gen = harness_channel_box(h, CH_GENERAL);
+    CHECK(b_gen.y < b_rand.y);
+    CHECK(harness_find_box(h, chan_hdr, &b_ch_hdr));
+    harness_drag_sidebar(h, b_rand.x + 12.0f, b_rand.y + b_rand.height * 0.5f,
+                         b_ch_hdr.x + 12.0f, b_ch_hdr.y + b_ch_hdr.height * 0.5f,
+                         SIDEBAR_DROP_BEFORE_ROW, CH_GENERAL);
+    CHECK(harness_channel_box(h, CH_RANDOM).y < harness_channel_box(h, CH_GENERAL).y);
+
+    b_rand = harness_channel_box(h, CH_RANDOM);
+    b_gen = harness_channel_box(h, CH_GENERAL);
+    harness_drag_sidebar(h, b_rand.x + 12.0f, b_rand.y + b_rand.height * 0.5f,
+                         b_gen.x + 12.0f, b_gen.y + b_gen.height + 24.0f, SIDEBAR_DROP_AFTER_ROW, CH_GENERAL);
+    CHECK(harness_channel_box(h, CH_GENERAL).y < harness_channel_box(h, CH_RANDOM).y);
+}
+
+static void check_sidebar_drag_cancel_and_sort(ClickHarness *h, uint64_t ch_zebra) {
+    AppState *state = h->state;
+    uint32_t syncs = h->sidebar_sync_count;
+    Clay_BoundingBox b_zebra = harness_channel_box(h, ch_zebra);
+    Clay_BoundingBox b_gen = harness_channel_box(h, CH_GENERAL);
+    Clay_SetPointerState((Clay_Vector2){b_zebra.x + 12.0f, b_zebra.y + 10.0f}, false);
+    harness_layout(h);
+    (void)app_handle_pointer_press(state, b_zebra.x + 12.0f, b_zebra.y + 10.0f, 1u, false, &h->frame);
+    app_handle_pointer_drag(state, b_gen.x + 12.0f, b_gen.y + b_gen.height - 3.0f, &h->frame);
+    CHECK(app_sidebar_drag_is_active(state));
+    SDL_Event esc = {.type = SDL_EVENT_KEY_DOWN};
+    esc.key.key = SDLK_ESCAPE;
+    app_handle_sdl_event(state, &esc);
+    CHECK(!app_sidebar_drag_is_armed(state) && !app_sidebar_drag_is_active(state));
+    app_handle_pointer_release(state, b_gen.x + 12.0f, b_gen.y + b_gen.height - 3.0f, &h->frame);
+    CHECK(h->sidebar_sync_count == syncs);
+
+    harness_drag_sidebar(h, b_zebra.x + 12.0f, b_zebra.y + 10.0f,
+                         WIN_W * 0.6f, b_gen.y + 3.0f, SIDEBAR_DROP_NONE, 0u);
+    CHECK(h->sidebar_sync_count == syncs);
+
+    dir_find_channel(&state->dir, CH_GENERAL)->unread_count = 2u;
+    harness_click_id(h, CLAY_ID(SIDEBAR_UNREADS_ID), UI_HIT_UNREADS_VIEW, 0u);
+    uint32_t gen_idx = (uint32_t)dir_channel_index(&state->dir, CH_GENERAL);
+    harness_click_id(h, CLAY_IDI(UNREADS_VIEW_ITEM_ID, gen_idx), UI_HIT_CHANNEL, gen_idx);
+    CHECK(!app_sidebar_drag_is_armed(state));
+
+    CHECK(state->chan->layout.sort == SIDEBAR_SORT_CUSTOM);
+    app_channels_on_action(state, CH_ACT_SECTIONS_OPEN, 0u);
+    harness_layout(h);
+    Clay_ElementId sort_btn = CLAY_IDI(CHANNEL_ACTION_ID, channel_action_index(CH_ACT_SORT_TOGGLE, 0u));
+    harness_click_id(h, sort_btn, UI_HIT_CHANNEL_ACTION, sort_btn.offset);
+    CHECK(state->chan->layout.sort == SIDEBAR_SORT_ALPHA);
+    harness_click_id(h, sort_btn, UI_HIT_CHANNEL_ACTION, sort_btn.offset);
+    CHECK(state->chan->layout.sort == SIDEBAR_SORT_RECENT);
+    harness_click_id(h, sort_btn, UI_HIT_CHANNEL_ACTION, sort_btn.offset);
+    CHECK(state->chan->layout.sort == SIDEBAR_SORT_CUSTOM);
+    harness_click_id(h, CLAY_ID(MODAL_CLOSE_ID), UI_HIT_MODAL_CLOSE, 0u);
+}
+
+static void check_sidebar_drag_and_drop(ClickHarness *h) {
+    AppState *state = h->state;
+    DirChannel *ch = NULL;
+    const uint64_t CH_ALPHA = 13u;
+    const uint64_t CH_ZEBRA = 14u;
+    CHECK(dir_upsert_channel(&state->dir, CH_ALPHA, str_from_cstr("alpha"), &ch) == ERR_OK);
+    CHECK(dir_upsert_channel(&state->dir, CH_ZEBRA, str_from_cstr("zebra"), &ch) == ERR_OK);
+    CHECK(e2ee_identity_generate(&state->e2ee.identity) == ERR_OK);
+    state->e2ee.has_identity = true;
+
+    check_sidebar_drag_reorder(h, CH_ALPHA, CH_ZEBRA);
+    check_sidebar_drag_sections(h, CH_ALPHA, CH_ZEBRA);
+    check_sidebar_drag_cancel_and_sort(h, CH_ZEBRA);
+
+    sidebar_init(&state->chan->layout);
+    dir_remove_channel(&state->dir, CH_ALPHA);
+    dir_remove_channel(&state->dir, CH_ZEBRA);
+    app_switch_channel(state, CH_GENERAL);
+}
+
 static void check_sidebar_and_header_clicks(ClickHarness *h) {
     AppState *state = h->state;
     uint32_t random_idx = (uint32_t)dir_channel_index(&state->dir, CH_RANDOM);
@@ -893,6 +1114,7 @@ static void run_checks(SDL_Renderer *renderer) {
     check_scrolled_off_card_does_not_steal_input_clicks(&h);
     check_activity_bar_clicks(&h);
     check_sidebar_and_header_clicks(&h);
+    check_sidebar_drag_and_drop(&h);
     check_feed_toolbar_clicks(&h);
     check_composer_and_popup_clicks(&h);
     check_modal_and_viewer_z_order_clicks(&h);

@@ -143,9 +143,89 @@ static void test_view_groups_filters_and_sorts(void) {
     CHECK(channels != NULL && view.rows[channels->first] == 2 && view.rows[channels->first + 2u] == 0);
 }
 
+static void test_reorder_seed_and_group_moves(void) {
+    sidebar_init(&g_layout);
+    uint32_t work = 0;
+    CHECK(sidebar_section_create(&g_layout, str_from_cstr("Work"), &work) == ERR_OK);
+    SidebarChannelInfo infos[] = {
+        {.id = 10, .label = str_from_cstr("alpha")},
+        {.id = 20, .label = str_from_cstr("beta"), .has_unread = true},
+        {.id = 30, .label = str_from_cstr("gamma")},
+        {.id = 40, .label = str_from_cstr("delta"), .has_unread = true},
+        {.id = 50, .label = str_from_cstr("alice"), .is_direct = true},
+    };
+    g_layout.is_unreads_only = true;
+    sidebar_seed_custom_order(&g_layout, infos, 5);
+    CHECK(g_layout.custom_order_count == 5u);
+    CHECK(g_layout.custom_order[0] == 10u && g_layout.custom_order[1] == 20u &&
+          g_layout.custom_order[2] == 40u && g_layout.custom_order[3] == 30u &&
+          g_layout.custom_order[4] == 50u);
+    g_layout.is_unreads_only = false;
+
+    CHECK(sidebar_channel_reorder(&g_layout, 30u, 20u) == ERR_OK);
+    CHECK(g_layout.sort == SIDEBAR_SORT_CUSTOM);
+    SidebarView view;
+    sidebar_build_view(&g_layout, infos, 5, &view);
+    const SidebarGroup *channels = find_group(&view, SIDEBAR_GROUP_CHANNELS);
+    CHECK(channels != NULL && channels->count == 4u);
+    CHECK(infos[view.rows[channels->first + 0u]].id == 10u);
+    CHECK(infos[view.rows[channels->first + 1u]].id == 30u);
+    CHECK(infos[view.rows[channels->first + 2u]].id == 20u);
+    CHECK(infos[view.rows[channels->first + 3u]].id == 40u);
+
+    CHECK(sidebar_channel_reorder_after(&g_layout, 10u, 40u) == ERR_OK);
+    sidebar_build_view(&g_layout, infos, 5, &view);
+    channels = find_group(&view, SIDEBAR_GROUP_CHANNELS);
+    CHECK(channels != NULL && channels->count == 4u);
+    CHECK(infos[view.rows[channels->first + 0u]].id == 30u);
+    CHECK(infos[view.rows[channels->first + 1u]].id == 20u);
+    CHECK(infos[view.rows[channels->first + 2u]].id == 40u);
+    CHECK(infos[view.rows[channels->first + 3u]].id == 10u);
+
+    CHECK(sidebar_group_accepts_channel(SIDEBAR_GROUP_STARRED, false));
+    CHECK(sidebar_group_accepts_channel(SIDEBAR_GROUP_STARRED, true));
+    CHECK(sidebar_group_accepts_channel(SIDEBAR_GROUP_SECTION, false));
+    CHECK(sidebar_group_accepts_channel(SIDEBAR_GROUP_SECTION, true));
+    CHECK(sidebar_group_accepts_channel(SIDEBAR_GROUP_CHANNELS, false));
+    CHECK(!sidebar_group_accepts_channel(SIDEBAR_GROUP_CHANNELS, true));
+    CHECK(!sidebar_group_accepts_channel(SIDEBAR_GROUP_DIRECT, false));
+    CHECK(sidebar_group_accepts_channel(SIDEBAR_GROUP_DIRECT, true));
+
+    CHECK(sidebar_channel_move_to_group(&g_layout, 20u, SIDEBAR_GROUP_SECTION, work) == ERR_OK);
+    CHECK(sidebar_section_of(&g_layout, 20u) == work && !sidebar_is_starred(&g_layout, 20u));
+    CHECK(sidebar_channel_move_to_group(&g_layout, 20u, SIDEBAR_GROUP_STARRED, 0u) == ERR_OK);
+    CHECK(sidebar_is_starred(&g_layout, 20u));
+    CHECK(sidebar_channel_reorder(&g_layout, 30u, 20u) == ERR_OK);
+    CHECK(sidebar_is_starred(&g_layout, 30u) && sidebar_section_of(&g_layout, 30u) == 0u);
+    CHECK(sidebar_channel_move_to_group(&g_layout, 30u, SIDEBAR_GROUP_CHANNELS, 0u) == ERR_OK);
+    CHECK(!sidebar_is_starred(&g_layout, 30u) && sidebar_section_of(&g_layout, 30u) == 0u);
+    CHECK(sidebar_channel_move_to_group(&g_layout, 30u, SIDEBAR_GROUP_SECTION, 0u) == ERR_INVALID_ARG);
+    CHECK(sidebar_channel_move_to_group(&g_layout, 30u, SIDEBAR_GROUP_SECTION, 999u) == ERR_INVALID_ARG);
+
+    static uint8_t blob[SIDEBAR_MAX_PLAIN_BYTES];
+    size_t len = 0;
+    CHECK(sidebar_encode(&g_layout, blob, sizeof(blob), &len) == ERR_OK);
+    SidebarLayout back;
+    CHECK(sidebar_decode(bytes_make(blob, len), &back) == ERR_OK);
+    CHECK(back.sort == SIDEBAR_SORT_CUSTOM && back.custom_order_count == g_layout.custom_order_count);
+    CHECK(memcmp(back.custom_order, g_layout.custom_order, back.custom_order_count * sizeof(uint64_t)) == 0);
+
+    CHECK(len >= 16u);
+    memcpy(&blob[len - 8u], &blob[len - 16u], 8u);
+    CHECK(sidebar_decode(bytes_make(blob, len), &back) != ERR_OK);
+
+    sidebar_init(&g_layout);
+    for (uint64_t i = 1; i <= SIDEBAR_MAX_STARRED; i++) {
+        CHECK(sidebar_set_starred(&g_layout, i, true) == ERR_OK);
+    }
+    CHECK(sidebar_channel_reorder(&g_layout, 500u, 1u) == ERR_LIMIT_REACHED);
+    CHECK(g_layout.sort == SIDEBAR_SORT_ALPHA && g_layout.custom_order_count == 0u);
+}
+
 int main(void) {
     RUN_TEST(test_sections_lifecycle);
     RUN_TEST(test_codec_roundtrip_and_rejects);
     RUN_TEST(test_view_groups_filters_and_sorts);
+    RUN_TEST(test_reorder_seed_and_group_moves);
     return test_finish("sidebar_sections");
 }

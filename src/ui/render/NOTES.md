@@ -392,6 +392,7 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `bool ui_input_text_hit(const AppState *state, float x, float y, bool should_clamp, Arena *frame,` — The byte offset in the focused text field (the dialog's when one is open, else the composer's) under (x, y). Without should_clamp, false when the point is outside the field; with it, x is clamped to the text (dragging).
 - `bool ui_feed_bounds(float *out_top, float *out_bottom);` — Top and bottom of the feed viewport, in points.
 - `FeedLayoutInfo ui_feed_layout_info(const AppState *state, Arena *frame);` — Row heights of the last layout, for app_feed_after_layout.
+- `SidebarDropTarget ui_sidebar_drop_hit(const AppState *state, uint64_t dragged_id, float x, float y, Arena *frame);` — Sidebar drag-and-drop queries over the most recent layout: `ui_sidebar_is_over_row` distinguishes `SIDEBAR_ROW_ID` from `UNREADS_VIEW_ITEM_ID`, `ui_sidebar_bounds` and `ui_sidebar_scroll_by` drive edge auto-scroll, and `ui_sidebar_drop_hit` resolves the active drop slot.
 - `StrSlice ui_channel_title(const AppState *state, const DirChannel *channel, Arena *frame);` — What to call a conversation: "#general" for a channel, the peer's name for direct messages ("Alice (you)" for notes to self). Frame-allocated.
 - `const DirUser *ui_dm_peer(const AppState *state, const DirChannel *channel);` — The other person of a direct-message channel (NULL for a #channel or an unknown user).
 - `CLACK_PRINTF(2, 3)` — printf into the frame arena. Returns an empty slice on failure.

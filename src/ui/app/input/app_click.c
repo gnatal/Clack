@@ -148,6 +148,7 @@ static bool app_press_feed_target(AppState *state, float x, float y, uint32_t cl
 }
 
 UiHit app_handle_pointer_press(AppState *state, float x, float y, uint32_t clicks, bool is_shift, Arena *frame) {
+    app_sidebar_drag_cancel(state);
     Clay_SetPointerState((Clay_Vector2){x, y}, true);
     UiHit hit = ui_hit_test(x, y);
     UiHit resolved = hit;
@@ -167,6 +168,28 @@ UiHit app_handle_pointer_press(AppState *state, float x, float y, uint32_t click
     if (hit.kind == UI_HIT_NONE && app_press_feed_target(state, x, y, clicks, frame)) {
         return resolved;
     }
+    uint64_t drag_channel_id = 0;
+    if (hit.kind == UI_HIT_CHANNEL && state->modal == MODAL_NONE && !state->viewer.is_open &&
+        hit.index < state->dir.channel_count && ui_sidebar_is_over_row(hit.index)) {
+        drag_channel_id = state->dir.channels[hit.index].id;
+    }
     app_handle_click(state, &hit);
+    if (drag_channel_id != 0) {
+        app_sidebar_drag_begin(state, drag_channel_id, x, y);
+    }
     return resolved;
+}
+
+void app_handle_pointer_drag(AppState *state, float x, float y, Arena *frame) {
+    if (app_sidebar_drag_is_armed(state)) {
+        app_sidebar_drag_update(state, x, y, frame);
+    }
+}
+
+void app_handle_pointer_release(AppState *state, float x, float y, Arena *frame) {
+    if (app_sidebar_drag_is_armed(state)) {
+        app_sidebar_drag_update(state, x, y, frame);
+        (void)app_sidebar_drag_commit(state, frame);
+    }
+    app_select_release(state);
 }

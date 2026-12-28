@@ -30,6 +30,10 @@ static void app_dispatch_sdl_event(AppState *state, const SDL_Event *event) {
     case SDL_EVENT_WINDOW_EXPOSED:
         state->needs_redraw = true;
         break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        app_sidebar_drag_cancel(state);
+        app_select_release(state);
+        break;
     case SDL_EVENT_AUDIO_DEVICE_ADDED:
     case SDL_EVENT_AUDIO_DEVICE_REMOVED:
     case SDL_EVENT_CAMERA_DEVICE_ADDED:

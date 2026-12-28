@@ -23,6 +23,8 @@ Channels, group membership, shared docs and search.
 - `static uint8_t plain[SIDEBAR_MAX_PLAIN_BYTES];` — UI thread only.
 - `static uint8_t plain[PROTO_MAX_SIDEBAR_BLOB_BYTES];` — UI thread only.
 - `static void app_channels_group_toggle(AppState *state, uint32_t encoded) {` — A sidebar group header click: Starred, a section, Channels or Direct messages.
+- `void app_sidebar_drag_begin(AppState *state, uint64_t channel_id, float x, float y) {` — Sidebar drag-and-drop: arms on left-press over a `SIDEBAR_ROW_ID`, activates once pointer travel exceeds `APP_SIDEBAR_DRAG_THRESHOLD_PX` (6 pt) so plain clicks never switch to custom sort, tracks the resolved `SidebarDropTarget` by channel/section id (immune to directory shifts), commits atomically via an arena copy of `SidebarLayout` + `sidebar_seed_custom_order` + `sidebar_channel_reorder` / `sidebar_channel_reorder_after` / `sidebar_channel_move_to_group`, and syncs via `app_channels_push_layout`. Cancelled on Escape, modal open, focus loss, channel removal, disconnect, workspace switch, or newer remote `SIDEBAR_SYNC`.
+- `static SidebarSort app_channels_next_sort(const SidebarLayout *layout) {` — Cycles A-Z -> recent -> custom (when `custom_order_count > 0`, otherwise back to A-Z) -> A-Z.
 - `void app_channels_on_net_event(AppState *state, NetEvent *evt) {` — Network events
 - `#define APP_CANVAS_AUTOSAVE_MS 1500` — Documents: list, canvas and bookmarks bar edits
 - `static void app_channels_list_commit(AppState *state, const uint8_t *op, size_t len) {` — Applies a locally built list op, then sends it (the echo is a no-op).
@@ -94,6 +96,7 @@ Channels, group membership, shared docs and search.
 - `CrdtId open_bookmark_folder;` — Part 20: active folder in bookmarks bar (zero = root).
 - `ProtoGuestKind guest_kind;` — Guest invite being prepared.
 - `SidebarLayout layout;` — Personal sidebar layout (SIDEBAR_SYNC).
+- `AppSidebarDrag drag;` — Active or armed sidebar channel drag-and-drop state (channel id + live drop target).
 - `AppDocState docs;` — Documents of the active channel.
 - `uint32_t open_doc;` — docs.docs index while a doc view is open.
 - `ProtoDocKind new_doc_kind;` — CHV_NEW_DOC.

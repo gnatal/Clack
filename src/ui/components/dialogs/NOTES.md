@@ -36,7 +36,7 @@ Dialogs and full-window screens.
 - `return a->id < b->id;` — Highest (newest) id first.
 - `static void cv_details_sections(const AppState *state, const DirChannel *channel, Arena *fram...` — Details
 - `static void cv_new_group_dm(const AppState *state, Arena *frame) {` — Group DMs, conversion, guests
-- `static void cv_sections(const AppState *state, Arena *frame) {` — Sidebar sections
+- `static void cv_sections(const AppState *state, Arena *frame) {` — Sidebar sections; shows `"Sort: A-Z"`, `"Sort: recent"`, or `"Sort: custom"` via `cv_sort_label`.
 - `static void cv_bookmark_add(const AppState *state, Arena *frame) {` — Bookmarks bar
 - `static void cv_docs(const AppState *state, Arena *frame) {` — Documents
 - `static const char *cv_column_type_label(ListColumnType type) {` — Lists

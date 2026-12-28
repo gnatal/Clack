@@ -62,7 +62,9 @@ Extracted code comments for `src/`, anchored by file and nearby symbol.
 - `app_handle_click(m->app, &hit);` — Focus it, then place the cursor below.
 - `app_handle_click(m->app, &hit);` — Focus main or thread composer, then place caret.
 - `static void main_update_input_drag(MainCtx *m, float x, float y) {` — While selecting in a text field: follow the pointer (the field scrolls with its cursor, so dragging past an end keeps revealing text).
-- `static bool main_update_drag(MainCtx *m) {` — While selecting: follow the pointer, scrolling when it is past an edge.
+- `static bool main_update_sidebar_drag(MainCtx *m, float x, float y) {` — Auto-scrolls `ChannelList` when dragging a sidebar row near its top/bottom 24 pt edge zone, returning true only when the scroll offset actually moved so idle edges cost 0% CPU.
+- `static bool main_update_drag(MainCtx *m) {` — While dragging a sidebar row or selecting text: follows the pointer, scrolling when near/past an edge.
+- `static void main_handle_release(MainCtx *m, const SDL_MouseButtonEvent *button) {` — Commits a sidebar drop (without extra edge-scroll on release), finishes feed/input selection drags, and restores the cursor immediately.
 - `return false;` — No feed laid out (e.g. a modal replaced it).
 - `ui_feed_scroll_by(step);` — Positive = towards older messages (up).
 - `return;` — Events are drained once per loop iteration anyway.

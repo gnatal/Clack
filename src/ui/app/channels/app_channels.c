@@ -5,9 +5,11 @@
 #include "core/log.h"
 #include "ui/app/app.h"
 #include "ui/app/app_internal.h"
+#include "ui/render/view.h"
 
-#define APP_GUEST_INVITE_TTL_MS (7ull * 24u * 60u * 60u * 1000u)
-#define APP_GUEST_INVITE_USES   1u
+#define APP_GUEST_INVITE_TTL_MS       (7ull * 24u * 60u * 60u * 1000u)
+#define APP_GUEST_INVITE_USES         1u
+#define APP_SIDEBAR_DRAG_THRESHOLD_PX 6.0f
 
 ErrCode app_channels_init(AppState *state) {
     state->chan = calloc(1, sizeof(AppChannels));
@@ -35,6 +37,7 @@ void app_channels_shutdown(AppState *state) {
 
 void app_channels_on_disconnected(AppState *state) {
     if (state->chan != NULL) {
+        app_sidebar_drag_cancel(state);
         state->chan->docs.is_sync_in_flight = false;
         state->chan->is_directory_loading = false;
     }
@@ -67,6 +70,7 @@ static void app_channels_open(AppState *state, ChannelView view) {
     if (state->chan == NULL || state->modal == MODAL_SIGN_IN) {
         return;
     }
+    app_sidebar_drag_cancel(state);
     if (state->modal == MODAL_CHANNELS) {
         app_channels_on_modal_close(state);
     }
@@ -222,6 +226,10 @@ static void app_channels_on_removed(AppState *state, const NetEvent *evt) {
     if (channel == NULL) {
         return;
     }
+    if (state->chan->drag.is_armed &&
+        (state->chan->drag.channel_id == channel_id || state->chan->drag.drop.target_channel_id == channel_id)) {
+        app_sidebar_drag_cancel(state);
+    }
     sidebar_forget_channel(&state->chan->layout, channel_id);
     dir_remove_channel(&state->dir, channel_id);
     if (state->active_channel_id == channel_id) {
@@ -376,7 +384,129 @@ static void app_channels_on_sidebar_sync(AppState *state, const NetEvent *evt) {
     }
     chan->layout = layout;
     chan->layout_version = version;
+    app_sidebar_drag_cancel(state);
     state->needs_redraw = true;
+}
+
+static bool app_sidebar_drag_drop_equal(const SidebarDropTarget *a, const SidebarDropTarget *b) {
+    return a->kind == b->kind && a->target_channel_id == b->target_channel_id &&
+           a->group_kind == b->group_kind && a->section_id == b->section_id;
+}
+
+bool app_sidebar_drag_is_armed(const AppState *state) {
+    return state->chan != NULL && state->chan->drag.is_armed;
+}
+
+bool app_sidebar_drag_is_active(const AppState *state) {
+    return state->chan != NULL && state->chan->drag.is_active;
+}
+
+void app_sidebar_drag_begin(AppState *state, uint64_t channel_id, float x, float y) {
+    if (state->chan == NULL || channel_id == 0 || dir_find_channel(&state->dir, channel_id) == NULL) {
+        return;
+    }
+    state->chan->drag = (AppSidebarDrag){
+        .is_armed = true,
+        .channel_id = channel_id,
+        .start_x = x,
+        .start_y = y,
+    };
+}
+
+void app_sidebar_drag_cancel(AppState *state) {
+    if (state->chan == NULL || !state->chan->drag.is_armed) {
+        return;
+    }
+    bool was_active = state->chan->drag.is_active;
+    state->chan->drag = (AppSidebarDrag){0};
+    if (was_active) {
+        state->needs_redraw = true;
+    }
+}
+
+void app_sidebar_drag_update(AppState *state, float x, float y, Arena *frame) {
+    if (state->chan == NULL || !state->chan->drag.is_armed) {
+        return;
+    }
+    if (state->modal != MODAL_NONE || state->viewer.is_open) {
+        app_sidebar_drag_cancel(state);
+        return;
+    }
+    AppSidebarDrag *drag = &state->chan->drag;
+    if (!drag->is_active) {
+        float dx = x - drag->start_x;
+        float dy = y - drag->start_y;
+        if (dx * dx + dy * dy < APP_SIDEBAR_DRAG_THRESHOLD_PX * APP_SIDEBAR_DRAG_THRESHOLD_PX) {
+            return;
+        }
+        drag->is_active = true;
+        state->needs_redraw = true;
+    }
+    SidebarDropTarget next = ui_sidebar_drop_hit(state, drag->channel_id, x, y, frame);
+    if (!app_sidebar_drag_drop_equal(&drag->drop, &next)) {
+        drag->drop = next;
+        state->needs_redraw = true;
+    }
+}
+
+static bool app_sidebar_drag_apply_drop(AppState *state, uint64_t dragged_id, SidebarDropTarget drop, Arena *frame) {
+    const DirChannel *dragged = dir_find_channel(&state->dir, dragged_id);
+    if (dragged == NULL) {
+        return false;
+    }
+    bool is_direct = dragged->dm_peer_id != 0 || dragged->is_group_dm;
+    if (!sidebar_group_accepts_channel(drop.group_kind, is_direct)) {
+        return false;
+    }
+    if (drop.kind == SIDEBAR_DROP_INTO_GROUP) {
+        return sidebar_channel_move_to_group(&state->chan->layout, dragged_id, drop.group_kind, drop.section_id) ==
+               ERR_OK;
+    }
+    if (frame == NULL || dir_find_channel(&state->dir, drop.target_channel_id) == NULL) {
+        return false;
+    }
+    size_t mark = frame->used;
+    SidebarLayout *scratch = arena_alloc(frame, sizeof(SidebarLayout), _Alignof(SidebarLayout));
+    if (scratch == NULL) {
+        frame->used = mark;
+        return false;
+    }
+    *scratch = state->chan->layout;
+    SidebarChannelInfo *infos = ui_sidebar_channel_infos(state, frame);
+    if (infos != NULL) {
+        sidebar_seed_custom_order(scratch, infos, state->dir.channel_count);
+    }
+    ErrCode err = (drop.kind == SIDEBAR_DROP_AFTER_ROW)
+                      ? sidebar_channel_reorder_after(scratch, dragged_id, drop.target_channel_id)
+                      : sidebar_channel_reorder(scratch, dragged_id, drop.target_channel_id);
+    if (err != ERR_OK) {
+        frame->used = mark;
+        return false;
+    }
+    state->chan->layout = *scratch;
+    frame->used = mark;
+    return true;
+}
+
+bool app_sidebar_drag_commit(AppState *state, Arena *frame) {
+    if (state->chan == NULL || !state->chan->drag.is_armed) {
+        return false;
+    }
+    bool was_active = state->chan->drag.is_active;
+    uint64_t dragged_id = state->chan->drag.channel_id;
+    SidebarDropTarget drop = state->chan->drag.drop;
+    state->chan->drag = (AppSidebarDrag){0};
+    if (was_active) {
+        state->needs_redraw = true;
+    }
+    if (!was_active || drop.kind == SIDEBAR_DROP_NONE) {
+        return false;
+    }
+    if (!app_sidebar_drag_apply_drop(state, dragged_id, drop, frame)) {
+        return false;
+    }
+    app_channels_push_layout(state);
+    return true;
 }
 
 static void app_channels_move_to_section(AppState *state, uint32_t param) {
@@ -848,6 +978,15 @@ static void app_channels_on_details_action(AppState *state, ChannelAction action
     }
 }
 
+static SidebarSort app_channels_next_sort(const SidebarLayout *layout) {
+    switch (layout->sort) {
+    case SIDEBAR_SORT_ALPHA:  return SIDEBAR_SORT_RECENT;
+    case SIDEBAR_SORT_RECENT: return (layout->custom_order_count > 0) ? SIDEBAR_SORT_CUSTOM : SIDEBAR_SORT_ALPHA;
+    case SIDEBAR_SORT_CUSTOM: return SIDEBAR_SORT_ALPHA;
+    }
+    return SIDEBAR_SORT_ALPHA;
+}
+
 static bool app_channels_on_sidebar_action(AppState *state, ChannelAction action, uint32_t param) {
     SidebarLayout *layout = &state->chan->layout;
     switch (action) {
@@ -861,7 +1000,7 @@ static bool app_channels_on_sidebar_action(AppState *state, ChannelAction action
     case CH_ACT_SECTION_DOWN:     app_channels_section_action(state, action, param); return true;
     case CH_ACT_GROUP_TOGGLE:     app_channels_group_toggle(state, param); return true;
     case CH_ACT_SORT_TOGGLE:
-        layout->sort = (layout->sort == SIDEBAR_SORT_ALPHA) ? SIDEBAR_SORT_RECENT : SIDEBAR_SORT_ALPHA;
+        layout->sort = app_channels_next_sort(layout);
         app_channels_push_layout(state);
         return true;
     case CH_ACT_UNREADS_TOGGLE:

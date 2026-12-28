@@ -107,6 +107,7 @@ void app_modal_open(AppState *state, ModalKind kind) {
     if (state->modal == MODAL_SIGN_IN) {
         return;
     }
+    app_sidebar_drag_cancel(state);
     app_emoji_close_picker(state);
     app_modal_clear_fields(state);
     state->modal = kind;
