@@ -355,6 +355,13 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
         hit.kind = UI_HIT_AVATAR_PICK;
     } else if (ui_id_is(id, MODAL_AVATAR_REMOVE_ID)) {
         hit.kind = UI_HIT_AVATAR_REMOVE;
+    } else if (ui_id_is(id, MODAL_AVATAR_CROP_ID)) {
+        hit.kind = UI_HIT_AVATAR_CROP;
+    } else if (ui_id_is(id, MODAL_AVATAR_ZOOM_ID)) {
+        hit.kind = UI_HIT_AVATAR_ZOOM;
+    } else if (ui_id_is(id, MODAL_AVATAR_ZOOM_STEP_ID)) {
+        hit.kind = UI_HIT_AVATAR_ZOOM_STEP;
+        hit.index = id.offset;
     } else if (ui_id_is(id, SIDEBAR_PROFILE_ID)) {
         hit.kind = UI_HIT_PROFILE_OPEN;
     } else if (ui_id_is(id, SIDEBAR_SETTINGS_ID)) {
@@ -690,6 +697,9 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_PROFILE_OPEN:
     case UI_HIT_AVATAR_PICK:
     case UI_HIT_AVATAR_REMOVE:
+    case UI_HIT_AVATAR_CROP:
+    case UI_HIT_AVATAR_ZOOM:
+    case UI_HIT_AVATAR_ZOOM_STEP:
     case UI_HIT_SIGN_OUT:
     case UI_HIT_MODAL_CLOSE:
     case UI_HIT_AUTH_MODE:
@@ -838,6 +848,15 @@ UiHit ui_hit_for_element(Clay_ElementId id) {
     return hit;
 }
 
+float ui_avatar_crop_box_side(void) {
+    Clay_ElementData data = Clay_GetElementData(CLAY_ID(MODAL_AVATAR_CROP_ID));
+    return data.found ? data.boundingBox.width : 0.0f;
+}
+
+float ui_avatar_zoom_fraction_at(float x) {
+    return ui_hit_fraction(CLAY_ID(MODAL_AVATAR_ZOOM_ID), x);
+}
+
 UiHit ui_hit_test(float x, float y) {
     (void)y;
     UiHit best = {0};
@@ -845,7 +864,7 @@ UiHit ui_hit_test(float x, float y) {
     for (int32_t i = 0; i < ids.length; i++) {
         UiHit hit = ui_hit_classify(ids.internalArray[i]);
         if (hit.kind == UI_HIT_MEDIA_SCRUB || hit.kind == UI_HIT_VIEWER_SCRUB ||
-            hit.kind == UI_HIT_THREAD_MEDIA_SCRUB) {
+            hit.kind == UI_HIT_THREAD_MEDIA_SCRUB || hit.kind == UI_HIT_AVATAR_ZOOM) {
             hit.fraction = ui_hit_fraction(ids.internalArray[i], x);
         }
         if (ui_hit_priority(hit.kind) > ui_hit_priority(best.kind)) {

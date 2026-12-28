@@ -78,6 +78,9 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `UI_HIT_MODAL_FIELD,` — index = dialog field: focus it.
 - `UI_HIT_PROFILE_OPEN,` — Our own name in the sidebar: profile settings.
 - `UI_HIT_AVATAR_PICK,` — "Upload photo..." in the profile dialog.
+- `UI_HIT_AVATAR_CROP,` — The crop editor's photo: a press starts a pan (`app_handle_pointer_press`), the wheel zooms.
+- `UI_HIT_AVATAR_ZOOM,` — Its zoom slider; `fraction` is the position.
+- `UI_HIT_AVATAR_ZOOM_STEP,` — index: 0 zooms out, 1 zooms in.
 - `UI_HIT_MODAL_CLOSE,` — Direct messages and dialogs.
 - `UI_HIT_MODAL_CLOSE,` — The dialog's X.
 - `UI_HIT_AUTH_MODE,` — index = AuthMode: a welcome screen link (sign up, forgot password...).
@@ -221,6 +224,7 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `UI_CUSTOM_RICH_TEXT,` — Wrapped text with color emoji and emotes (rich_view.h).
 - `UI_CUSTOM_GLYPH,` — One emoji or emote filling the element.
 - `UI_CUSTOM_ICON,` — A small vector icon (UiIconKind) filling the element.
+- `UI_CUSTOM_AVATAR_CROP,` — The crop editor: part of a texture (`source`, in texture pixels) filling the element, dimmed outside the inscribed circle.
 - `typedef enum {` — Drawn as shapes, not font glyphs: the UI font has no reliable symbols for these and an emoji fallback would draw them in color.
 - `UI_ICON_PLAY,` — Right-pointing triangle.
 - `UI_ICON_PAUSE,` — Two bars.

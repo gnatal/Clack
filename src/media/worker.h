@@ -6,12 +6,14 @@
 #include <stdint.h>
 
 #include "core/attachment.h"
+#include "core/avatar_crop.h"
 #include "core/emoji_data.h"
 #include "core/err.h"
 #include "media/decode.h"
 
 #define MEDIA_WORKER_THREADS   2u
 #define MEDIA_MAX_PATH_BYTES   1024u
+#define MEDIA_AVATAR_PREVIEW_PX 1024u
 
 typedef struct MediaCache MediaCache;
 typedef struct MediaWorker MediaWorker;
@@ -27,6 +29,7 @@ typedef enum {
     MEDIA_JOB_PREPARE_EMOTE,
     MEDIA_JOB_LOAD_EMOTE,
     MEDIA_JOB_STORE_EMOTE,
+    MEDIA_JOB_OPEN_AVATAR,
     MEDIA_JOB_PREPARE_AVATAR,
     MEDIA_JOB_LOAD_AVATAR,
     MEDIA_JOB_STORE_AVATAR,
@@ -44,6 +47,8 @@ typedef struct {
     uint64_t channel_id;
     uint32_t stage_token;
     char emote_name[EMOJI_MAX_NAME_BYTES + 1];
+    AvatarCrop avatar_crop;
+    uint32_t avatar_token;
     uint8_t *bytes;
     char path[MEDIA_MAX_PATH_BYTES];
 } MediaJob;
@@ -73,6 +78,13 @@ typedef struct {
             MediaImage image;
         } loaded;
         struct {
+            uint32_t token;
+            uint8_t *bytes;
+            size_t len;
+            MediaImage preview;
+        } avatar_opened;
+        struct {
+            uint32_t token;
             Attachment attachment;
             uint8_t *bytes;
             MediaImage preview;

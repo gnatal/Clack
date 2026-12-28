@@ -82,6 +82,7 @@ Settings dialog, one file per tab, plus the account views it shares.
 ## `settings_profile.c`
 - **File overview:** Profile tab.
 - `account_settings_profile_extras(state, frame);` — Part 15: pronouns, title, custom fields.
+- `static void settings_crop_box(const AppState *state, Arena *frame) {` — The crop square. Drawn as one custom element: a clipped, oversized image would need nested scissors inside the scroll pane.
 
 ## `settings_widgets.c`
 - **File overview:** Controls shared by the settings tabs.

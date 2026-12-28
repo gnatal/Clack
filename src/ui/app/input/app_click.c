@@ -47,7 +47,7 @@ static bool app_click_route(AppState *state, const UiHit *hit) {
     case UI_HIT_MODAL_CLOSE: case UI_HIT_MODAL_SUBMIT: case UI_HIT_MODAL_CANCEL: case UI_HIT_MODAL_BACKDROP:
     case UI_HIT_MODAL_PANEL: case UI_HIT_MODAL_FIELD: case UI_HIT_AUTH_MODE: case UI_HIT_PROFILE_OPEN:
     case UI_HIT_SETTINGS_OPEN: case UI_HIT_SETTINGS_TAB: case UI_HIT_AVATAR_PICK: case UI_HIT_AVATAR_REMOVE:
-    case UI_HIT_SIGN_OUT:
+    case UI_HIT_AVATAR_CROP: case UI_HIT_AVATAR_ZOOM: case UI_HIT_AVATAR_ZOOM_STEP: case UI_HIT_SIGN_OUT:
         return app_click_modal(state, hit);
     case UI_HIT_THEME_SELECT_PRESET: case UI_HIT_THEME_SELECT_CUSTOM: case UI_HIT_THEME_IMPORT:
     case UI_HIT_ZOOM_OUT: case UI_HIT_ZOOM_IN: case UI_HIT_ZOOM_RESET: case UI_HIT_DENSITY_SET:
@@ -149,6 +149,7 @@ static bool app_press_feed_target(AppState *state, float x, float y, uint32_t cl
 
 UiHit app_handle_pointer_press(AppState *state, float x, float y, uint32_t clicks, bool is_shift, Arena *frame) {
     app_sidebar_drag_cancel(state);
+    app_avatar_drag_end(state);
     Clay_SetPointerState((Clay_Vector2){x, y}, true);
     UiHit hit = ui_hit_test(x, y);
     UiHit resolved = hit;
@@ -176,6 +177,10 @@ UiHit app_handle_pointer_press(AppState *state, float x, float y, uint32_t click
     app_handle_click(state, &hit);
     if (drag_channel_id != 0) {
         app_sidebar_drag_begin(state, drag_channel_id, x, y);
+    } else if (hit.kind == UI_HIT_AVATAR_CROP) {
+        app_avatar_drag_begin(state, AVATAR_DRAG_PAN, x, y);
+    } else if (hit.kind == UI_HIT_AVATAR_ZOOM) {
+        app_avatar_drag_begin(state, AVATAR_DRAG_ZOOM, x, y);
     }
     return resolved;
 }
@@ -184,12 +189,31 @@ void app_handle_pointer_drag(AppState *state, float x, float y, Arena *frame) {
     if (app_sidebar_drag_is_armed(state)) {
         app_sidebar_drag_update(state, x, y, frame);
     }
+    if (app_avatar_drag_is_active(state)) {
+        app_avatar_drag_update(state, x, y);
+    }
+}
+
+bool app_handle_pointer_wheel(AppState *state, float x, float y, float notches) {
+    if (!app_avatar_crop_is_open(state)) {
+        return false;
+    }
+    Clay_SetPointerState((Clay_Vector2){x, y}, false);
+    if (ui_hit_test(x, y).kind != UI_HIT_AVATAR_CROP) {
+        return false;
+    }
+    app_avatar_crop_wheel(state, notches);
+    return true;
 }
 
 void app_handle_pointer_release(AppState *state, float x, float y, Arena *frame) {
     if (app_sidebar_drag_is_armed(state)) {
         app_sidebar_drag_update(state, x, y, frame);
         (void)app_sidebar_drag_commit(state, frame);
+    }
+    if (app_avatar_drag_is_active(state)) {
+        app_avatar_drag_update(state, x, y);
+        app_avatar_drag_end(state);
     }
     app_select_release(state);
 }

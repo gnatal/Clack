@@ -323,6 +323,7 @@ void app_handle_click(AppState *state, const UiHit *hit);
 bool app_click_dispatch(AppState *state, const UiHit *hit);
 UiHit app_handle_pointer_press(AppState *state, float x, float y,
                                uint32_t clicks, bool is_shift, Arena *frame);
+bool app_handle_pointer_wheel(AppState *state, float x, float y, float notches);
 void app_handle_pointer_drag(AppState *state, float x, float y, Arena *frame);
 void app_handle_pointer_release(AppState *state, float x, float y,
                                 Arena *frame);

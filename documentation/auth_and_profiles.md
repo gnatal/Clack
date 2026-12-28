@@ -212,9 +212,10 @@ accounts carry over:
 client (worker)                       hub (worker)
  pick file (≤ 20 MB, ≤ 8192 px)        blob from the uploader only (proof of possession)
  sniff + probe dims before decode      ≤ 2 MiB, ≤ 2048 px, still images only
- center square crop, 512 px            decode → center crop → 256 px and 64 px
+ preview ≤ 1024 px, user pans + zooms  decode → center crop → 256 px and 64 px
+ Save: square crop, 512 px
  re-encode PNG "avatar.png"   ──────►  re-encode PNG (fresh pixels, nothing else)
- circle-masked preview in dialog       store both as blobs, bump revision, broadcast PROFILE
+ upload, dialog closes                 store both as blobs, bump revision, broadcast PROFILE
 ```
 
 * **Metadata is stripped twice.** Both ends re-encode from decoded pixels.
@@ -223,8 +224,15 @@ client (worker)                       hub (worker)
   JPEG, and `test_hub` puts a text chunk into a PNG; both check that the
   renditions do not contain the bytes.
 * One consequence: EXIF orientation is dropped too. A phone photo that
-  relies on the orientation tag may come out rotated. Crop or rotate it
-  before uploading.
+  relies on the orientation tag may come out rotated. Rotate it before
+  uploading.
+* **Crop editor.** After a photo is picked, the Profile tab shows it in a
+  square with everything outside the avatar circle dimmed. Drag to pan;
+  scroll over it, use the slider or press - / + to zoom from 1x to 4x.
+  Nothing is cropped while editing: the GPU draws part of one preview
+  texture. "Save" sends the picked bytes and the `AvatarCrop` to a worker
+  and uploads when the crop is ready. The preview and the worker both use
+  `core/avatar_crop`, so the uploaded square is the one shown.
 * The hub never trusts the client's crop. It decodes the upload as hostile
   input (dimension caps before any pixel buffer, same FFmpeg sandbox as
   attachments). Anything that is not a still picture gets `BAD_IMAGE`.
@@ -292,4 +300,6 @@ Hub: `--register-burst N`, `--register-per-sec N` (registration budget),
 | Same digest = same texture entry; LRU recycling | `test_avatar_table` |
 | Revisions only move forward; change flags | `test_directory`, `test_db` |
 | Keychain save / load / replace / delete | `test_keychain` (skipped without a keychain) |
-| EXIF stripped, refusals, circle mask | `test_media_decode` |
+| EXIF stripped, refusals, circle mask, crop region picks the right pixels | `test_media_decode` |
+| Crop geometry: pan, zoom about the center, bad values stay inside the photo | `test_avatar_crop` |
+| Crop editor: drag, wheel, slider, buttons, save, abandoned crop | `test_clicks` (`check_avatar_crop_editor`) |

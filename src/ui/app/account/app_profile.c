@@ -202,9 +202,12 @@ void app_profile_on_connection_change(AppState *state, bool is_online) {
 
 void app_profile_discard_edit(AppState *state) {
     AppAvatarEdit *edit = &state->avatar_edit;
+    uint32_t next_token = edit->token + 1u;
     SDL_DestroyTexture(edit->preview);
+    bigbuf_free(edit->source);
     bigbuf_free(edit->bytes);
     memset(edit, 0, sizeof(*edit));
+    edit->token = next_token;
 }
 
 static void app_profile_fill(InputEdit *edit, const char *text) {
@@ -282,8 +285,7 @@ static bool app_profile_send(AppState *state, StrSlice name, StrSlice status, St
 }
 
 void app_profile_pick_avatar(AppState *state) {
-    AvatarEditStage stage = state->avatar_edit.stage;
-    if (state->modal != MODAL_PROFILE || stage == AVATAR_EDIT_CHOOSING || stage == AVATAR_EDIT_PREPARING) {
+    if (state->modal != MODAL_PROFILE || app_avatar_edit_is_busy(state)) {
         return;
     }
     state->avatar_edit.stage = AVATAR_EDIT_CHOOSING;
@@ -297,7 +299,8 @@ void app_profile_on_avatar_file(AppState *state, bool has_path, const char *path
     }
     app_profile_discard_edit(state);
     MediaJob job = {0};
-    job.type = MEDIA_JOB_PREPARE_AVATAR;
+    job.type = MEDIA_JOB_OPEN_AVATAR;
+    job.avatar_token = state->avatar_edit.token;
     int n = has_path ? snprintf(job.path, sizeof(job.path), "%s", path) : 0;
     if (n <= 0 || (size_t)n >= sizeof(job.path)) {
         return;
@@ -307,27 +310,77 @@ void app_profile_on_avatar_file(AppState *state, bool has_path, const char *path
     }
 }
 
-static void app_profile_on_prepared(AppState *state, MediaResult *result) {
-    if (state->modal != MODAL_PROFILE || state->avatar_edit.stage != AVATAR_EDIT_PREPARING) {
-        return;
-    }
+static bool app_profile_take_preview(AppState *state, ErrCode err, const MediaImage *image) {
     AppAvatarEdit *edit = &state->avatar_edit;
-    edit->stage = AVATAR_EDIT_KEEP;
-    if (result->err != ERR_OK) {
+    if (err != ERR_OK) {
+        app_profile_discard_edit(state);
         snprintf(state->modal_error, sizeof(state->modal_error),
                  "Could not use that picture (%s). Pick a PNG, JPEG, GIF or WebP up to %u MB.",
-                 err_str(result->err), AVATAR_MAX_PICK_BYTES / (1024u * 1024u));
+                 err_str(err), AVATAR_MAX_PICK_BYTES / (1024u * 1024u));
+        return false;
+    }
+    SDL_DestroyTexture(edit->preview);
+    edit->preview = app_profile_texture(state, image);
+    if (edit->preview == NULL) {
+        app_profile_discard_edit(state);
+        snprintf(state->modal_error, sizeof(state->modal_error), "Out of memory for the preview.");
+        return false;
+    }
+    edit->preview_w = image->width;
+    edit->preview_h = image->height;
+    return true;
+}
+
+static void app_profile_on_opened(AppState *state, MediaResult *result) {
+    AppAvatarEdit *edit = &state->avatar_edit;
+    if (state->modal != MODAL_PROFILE || edit->stage != AVATAR_EDIT_PREPARING ||
+        result->data.avatar_opened.token != edit->token) {
         return;
     }
-    edit->preview = app_profile_texture(state, &result->data.avatar_prepared.preview);
-    if (edit->preview == NULL) {
-        snprintf(state->modal_error, sizeof(state->modal_error), "Out of memory for the preview.");
+    if (!app_profile_take_preview(state, result->err, &result->data.avatar_opened.preview)) {
+        return;
+    }
+    edit->source = result->data.avatar_opened.bytes;
+    edit->source_len = result->data.avatar_opened.len;
+    result->data.avatar_opened.bytes = NULL;
+    edit->crop = avatar_crop_centered();
+    edit->stage = AVATAR_EDIT_CROPPING;
+}
+
+static void app_profile_start_crop(AppState *state) {
+    AppAvatarEdit *edit = &state->avatar_edit;
+    MediaJob job = {0};
+    job.type = MEDIA_JOB_PREPARE_AVATAR;
+    job.avatar_token = edit->token;
+    job.avatar_crop = edit->crop;
+    job.bytes = edit->source;
+    job.size = edit->source_len;
+    edit->source = NULL;
+    edit->source_len = 0;
+    edit->drag = AVATAR_DRAG_NONE;
+    if (!app_media_submit_job(state, &job)) {
+        app_profile_discard_edit(state);
+        snprintf(state->modal_error, sizeof(state->modal_error), "Could not crop the picture. Pick it again.");
+        return;
+    }
+    edit->stage = AVATAR_EDIT_SAVING;
+    state->modal_error[0] = '\0';
+}
+
+static void app_profile_on_prepared(AppState *state, MediaResult *result) {
+    AppAvatarEdit *edit = &state->avatar_edit;
+    if (state->modal != MODAL_PROFILE || edit->stage != AVATAR_EDIT_SAVING ||
+        result->data.avatar_prepared.token != edit->token) {
+        return;
+    }
+    if (!app_profile_take_preview(state, result->err, &result->data.avatar_prepared.preview)) {
         return;
     }
     edit->attachment = result->data.avatar_prepared.attachment;
     edit->bytes = result->data.avatar_prepared.bytes;
     result->data.avatar_prepared.bytes = NULL;
     edit->stage = AVATAR_EDIT_NEW;
+    app_profile_submit(state);
 }
 
 void app_profile_remove_avatar(AppState *state) {
@@ -340,6 +393,7 @@ void app_profile_remove_avatar(AppState *state) {
 
 void app_profile_on_media_result(AppState *state, MediaResult *result) {
     switch (result->type) {
+    case MEDIA_JOB_OPEN_AVATAR:    app_profile_on_opened(state, result); break;
     case MEDIA_JOB_PREPARE_AVATAR: app_profile_on_prepared(state, result); break;
     case MEDIA_JOB_LOAD_AVATAR:
     case MEDIA_JOB_STORE_AVATAR:   app_profile_on_decoded(state, result); break;
@@ -385,8 +439,7 @@ static void app_profile_send_avatar(AppState *state) {
 }
 
 void app_profile_submit(AppState *state) {
-    AvatarEditStage stage = state->avatar_edit.stage;
-    if (stage == AVATAR_EDIT_CHOOSING || stage == AVATAR_EDIT_PREPARING) {
+    if (app_avatar_edit_is_busy(state)) {
         return;
     }
     StrSlice name = input_edit_trimmed(&state->modal_inputs[PROFILE_FIELD_NAME]);
@@ -404,6 +457,10 @@ void app_profile_submit(AppState *state) {
     if (!app_profile_read_extras(state, self, &extras)) {
         snprintf(state->modal_error, sizeof(state->modal_error),
                  "Pronouns are up to 32 bytes, title 64, time zone 48 and each field 128, as plain text.");
+        return;
+    }
+    if (state->avatar_edit.stage == AVATAR_EDIT_CROPPING) {
+        app_profile_start_crop(state);
         return;
     }
     bool is_same = self != NULL && str_equals(name, str_from_cstr(self->display_name)) &&

@@ -392,6 +392,65 @@ static void test_avatar_upload_strips_metadata(void) {
     bigbuf_free(photo);
 }
 
+static bool make_quadrant_png(uint8_t **out_png, size_t *out_len) {
+    const uint32_t w = 400u;
+    const uint32_t h = 200u;
+    uint8_t *pixels = malloc((size_t)w * h * 4u);
+    if (pixels == NULL) {
+        return false;
+    }
+    for (uint32_t y = 0; y < h; y++) {
+        for (uint32_t x = 0; x < w; x++) {
+            uint8_t *p = &pixels[((size_t)y * w + x) * 4u];
+            p[0] = (x < w / 2u) ? 255u : 0u;
+            p[1] = (y < h / 2u) ? 255u : 0u;
+            p[2] = 0u;
+            p[3] = 255u;
+        }
+    }
+    MediaImage image = {.pixels = pixels, .width = w, .height = h};
+    ErrCode err = media_encode_png(&image, out_png, out_len);
+    free(pixels);
+    return err == ERR_OK;
+}
+
+static bool square_is_color(const MediaImage *image, bool is_red, bool is_green) {
+    for (size_t i = 0; i < (size_t)image->width * image->height; i++) {
+        const uint8_t *p = &image->pixels[i * 4u];
+        if ((p[0] > 127u) != is_red || (p[1] > 127u) != is_green) {
+            return false;
+        }
+    }
+    return image->width > 0u;
+}
+
+static void test_avatar_crop_region(void) {
+    uint8_t *png = NULL;
+    size_t png_len = 0;
+    CHECK(make_quadrant_png(&png, &png_len));
+    for (int corner = 0; corner < 4; corner++) {
+        bool is_left = (corner & 1) == 0;
+        bool is_top = (corner & 2) == 0;
+        AvatarCrop crop = {.zoom = 2.5f, .pan_x = is_left ? -1.0f : 1.0f, .pan_y = is_top ? -1.0f : 1.0f};
+        MediaImage square = {0};
+        CHECK(media_avatar_crop_region((ByteSlice){png, png_len}, AVATAR_MAX_PICK_BYTES, AVATAR_MAX_PICK_SIDE,
+                                       crop, 64u, &square) == ERR_OK);
+        CHECK(square_is_color(&square, is_left, is_top));
+        media_image_free(&square);
+    }
+    MediaImage preview = {0};
+    CHECK(media_avatar_decode((ByteSlice){png, png_len}, AVATAR_MAX_PICK_BYTES, AVATAR_MAX_PICK_SIDE, 100u,
+                              &preview) == ERR_OK);
+    CHECK(preview.width == 100u && preview.height == 50u);
+    media_image_free(&preview);
+    CHECK(media_avatar_decode((ByteSlice){png, png_len}, 10u, AVATAR_MAX_PICK_SIDE, 100u, &preview) ==
+          ERR_TOO_LARGE);
+    CHECK(media_avatar_decode((ByteSlice){png, png_len}, AVATAR_MAX_PICK_BYTES, 399u, 100u, &preview) ==
+          ERR_TOO_LARGE);
+    CHECK(preview.pixels == NULL);
+    bigbuf_free(png);
+}
+
 static ErrCode try_crop(const uint8_t *bytes, size_t len) {
     MediaImage square = {0};
     ErrCode err = media_avatar_crop((ByteSlice){bytes, len}, AVATAR_MAX_PICK_BYTES, AVATAR_MAX_PICK_SIDE,
@@ -574,6 +633,7 @@ int main(void) {
     RUN_TEST(test_decompression_bomb_is_refused);
     RUN_TEST(test_garbage_and_bad_args);
     RUN_TEST(test_avatar_upload_strips_metadata);
+    RUN_TEST(test_avatar_crop_region);
     RUN_TEST(test_avatar_refusals);
     RUN_TEST(test_emotes_decode_into_strips);
     RUN_TEST(test_emote_limits_are_enforced);

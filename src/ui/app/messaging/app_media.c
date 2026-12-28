@@ -552,6 +552,7 @@ static void app_media_apply_result(AppState *state, MediaResult *result) {
     case MEDIA_JOB_STORE_EMOTE:
         app_emoji_on_media_result(state, result);
         break;
+    case MEDIA_JOB_OPEN_AVATAR:
     case MEDIA_JOB_PREPARE_AVATAR:
     case MEDIA_JOB_LOAD_AVATAR:
     case MEDIA_JOB_STORE_AVATAR:

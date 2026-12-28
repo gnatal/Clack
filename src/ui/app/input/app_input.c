@@ -32,6 +32,7 @@ static void app_dispatch_sdl_event(AppState *state, const SDL_Event *event) {
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         app_sidebar_drag_cancel(state);
+        app_avatar_drag_end(state);
         app_select_release(state);
         break;
     case SDL_EVENT_AUDIO_DEVICE_ADDED:

@@ -10,7 +10,8 @@ Turns clicks, keys and text input into actions, including dialog submission.
 - `static bool app_click_route(AppState *state, const UiHit *hit) {` — Has no `default`, so -Wswitch fails the build when a new UiHitKind is not routed. An area handler returns false for a kind it does not know, which app_click_dispatch logs.
 - `bool app_click_dispatch(AppState *state, const UiHit *hit) {` — Clears feed text selection, dismisses popups, routes `hit`, and returns whether an area handler accepted it (checked by `test_clicks`).
 - `UiHit app_handle_pointer_press(AppState *state, float x, float y, uint32_t clicks, bool is_shift, Arena *frame) {` — Full left-button press path shared by `main.c` and `test_clicks`: cancels any stale sidebar drag, updates Clay pointer state, resolves `ui_hit_test`, routes focused text-field caret placement and feed link/code-copy/selection before falling back to `app_handle_click`, and arms sidebar drag when pressing a `SIDEBAR_ROW_ID` outside modals/viewer.
-- `void app_handle_pointer_drag(AppState *state, float x, float y, Arena *frame) {` — Updates an armed sidebar drag target on pointer movement; paired with `app_handle_pointer_release` on button-up.
+- `void app_handle_pointer_drag(AppState *state, float x, float y, Arena *frame) {` — Updates an armed sidebar drag target, or a pan / zoom drag in the avatar crop editor, on pointer movement; paired with `app_handle_pointer_release` on button-up.
+- `bool app_handle_pointer_wheel(AppState *state, float x, float y, float notches) {` — True when the wheel zoomed the avatar crop editor, so `main.c` does not scroll the settings pane too.
 
 ## `app_click_chat.c`
 - **File overview:** Clicks on the composer, the emoji picker, messages, media and the thread panel.

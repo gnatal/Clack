@@ -98,10 +98,14 @@ Sign-in, profile, account security and end-to-end encryption state.
 - `typedef enum {` — Our avatar in the profile dialog, before "Save" sends it.
 - `AVATAR_EDIT_KEEP,` — Unchanged.
 - `AVATAR_EDIT_CHOOSING,` — The file dialog is open.
-- `AVATAR_EDIT_PREPARING,` — A worker is cropping the picked photo.
-- `AVATAR_EDIT_NEW,` — Cropped and ready to upload.
+- `AVATAR_EDIT_PREPARING,` — A worker is opening the picked photo.
+- `AVATAR_EDIT_CROPPING,` — The crop editor is live; `source` holds the picked bytes.
+- `AVATAR_EDIT_SAVING,` — "Save" was pressed: a worker is cropping, and the profile is submitted when it finishes.
+- `AVATAR_EDIT_NEW,` — Cropped and ready to upload. Only stays on screen when the submit was refused meanwhile (went offline); "Save" retries.
+- `uint32_t token;` — Changes on every discard and is the only field that survives it. Worker results with another token belong to an abandoned edit.
+- `uint8_t *source;` — The picked file (AVATAR_EDIT_CROPPING), owned (bigbuf); moves into the PREPARE_AVATAR job.
 - `AVATAR_EDIT_REMOVE,` — "Remove" was pressed.
-- `SDL_Texture *preview;` — Circle-masked crop (AVATAR_EDIT_NEW); owned.
+- `SDL_Texture *preview;` — The whole photo while cropping, the circle-masked crop in AVATAR_EDIT_NEW; owned.
 - `Attachment attachment;` — The PNG to upload (AVATAR_EDIT_NEW).
 - `uint8_t *bytes;` — Owned (bigbuf), attachment.size bytes.
 - `typedef struct {` — The account this client signs in as, mirrored from the local database (the database itself belongs to the store thread).
@@ -173,6 +177,11 @@ Sign-in, profile, account security and end-to-end encryption state.
 - `bool app_sec_totp_qr(const AppState *state, const QrCode **out_qr);` — The pending 2FA secret as a QR code (TOTP_SETUP_SCAN only).
 - `void app_account_on_action(AppState *state, AccountAction action,` — Runs a Part 15 button (app_click_nav.c dispatches here).
 
+## `app_avatar_crop.c`
+- **File overview:** The crop editor in the Profile tab: zoom and pointer drags on `AppAvatarEdit`. Geometry is in `core/avatar_crop`.
+- `void app_avatar_crop_wheel(AppState *state, float notches) {` — Proportional to the current zoom, so a notch feels the same at 1x and 4x; one event is capped so a fast flick cannot jump the whole range.
+- `void app_avatar_drag_update(AppState *state, float x, float y) {` — Pans by the movement since the last event, divided by the box size, so the photo stays under the pointer at any zoom.
+
 ## `app_e2ee.c`
 - **File overview:** End-to-End Encryption lifecycle & 1:1 DM sealing/opening (Part 9).
 - **File overview:** Responsibilities: Generate or load our long-term Ed25519 + X25519 device identity on account open; encrypt private keys at rest using Argon2id + XChaCha20-Poly1305 and store in the OS keychain (with an encrypted backup in local SQLite `session.e2ee_sealed_identity`). Publish our signed public key bundle on WELCOME. Verify incoming peer bundles, apply TOFU pinning, persist to local DB, and alert the user if a peer's Ed25519 identity key ever changes. Encrypt/decrypt 1:1 DM text messages and encrypted attachment payloads using X25519 + BLAKE2b pairwise keys, XChaCha20-Poly1305 (192-bit CSPRNG nonces) with AAD binding (channel_id || sender_id || msg_id || ts_ms), and Ed25519 sender signatures.
@@ -220,7 +229,7 @@ Sign-in, profile, account security and end-to-end encryption state.
 ## `app_profile.c`
 - **File overview:** Profiles (Part 5), on the wiring layer: profile announcements, avatar pictures and the profile settings dialog.
 - **File overview:** Life of an avatar on screen (keyed by the rendition's SHA-256): drawn -> LOAD_AVATAR job (disk cache, decode, circle mask) -> texture \-> not cached: FETCH_BLOB -> STORE_AVATAR job (digest check, cache, decode) -> texture A profile change announces new digests. Entries for the old digests are simply no longer drawn and age out; digests that did not change keep their texture and file, so nothing is downloaded twice.
-- `#include <SDL3/SDL.h>` — Changing ours: dialog -> file dialog -> PREPARE_AVATAR job (crop square, shrink, re-encode as PNG: EXIF and every other metadata dropped) -> preview -> "Save" uploads it -> the hub re-encodes it into the 64 and 256 px renditions and announces our new profile to everyone, us included.
+- `#include <SDL3/SDL.h>` — Changing ours: dialog -> file dialog -> OPEN_AVATAR job (checks, preview) -> crop editor (app_avatar_crop.c) -> "Save" -> PREPARE_AVATAR job (crop, shrink, re-encode as PNG: EXIF and every other metadata dropped) -> upload -> the hub re-encodes it into the 64 and 256 px renditions and announces our new profile to everyone, us included.
 - `#define APP_PROFILE_MAX_MEMBER_AVATARS 200u` — Members whose avatars are loaded per frame (the member list draws at most this many rows).
 - `static void app_profile_free_texture(void *texture, void *userdata) {` — Lifecycle
 - `static void app_profile_store(AppState *state, const NetEvent *evt) {` — Profile announcements

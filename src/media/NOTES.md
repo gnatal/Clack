@@ -4,7 +4,7 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 
 ## `avatar.c`
 - **File overview:** Profile pictures: square crop, scaling, PNG re-encode, circle mask.
-- `static ErrCode avatar_scale_square_region(const MediaImage *image, float zoom, float pan_x, f...` — Takes a zoom/pan square crop of `image` and scales it to out_px.
+- `static ErrCode avatar_scale_square_region(const MediaImage *image, AvatarCrop crop, uint32_t out_px,` — Scales the square chosen by `avatar_crop_rect` to out_px. The float rect is truncated, then clamped again as integers, so the source pointer can never leave the image.
 - `size_t bytes = (size_t)out_px * (size_t)out_px * 4u;` — out_px <= MEDIA_MAX_THUMB_SIDE: no overflow.
 - `static ErrCode avatar_check_source(ByteSlice source, size_t max_bytes, uint32_t max_side) {` — Sniff and probe before decoding: only images, and only within the side limit, ever reach a pixel buffer.
 - `float dx = (float)x + 0.5f - radius;` — Distance from the pixel centre to the circle centre.
@@ -14,7 +14,8 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - **File overview:** Profile pictures (Part 5), client side. The hub's half is `avatar_normalize.c`.
 - **File overview:** Both ends crop and re-encode: the client so that it uploads a small square PNG instead of a 10 MB photo, the hub because it never trusts what a client sends. Re-encoding from decoded pixels is also what strips EXIF and every other metadata block (GPS position, camera serial, ...): only the pixels survive. CPU-heavy: worker threads only.
 - `ErrCode media_avatar_crop(ByteSlice source, size_t max_bytes, uint32_t max_side, uint32_t out...` — Decodes a still image (PNG, JPEG, GIF, WebP: sniffed, never trusted by name), at most max_bytes and max_side pixels on each side (checked before any pixel buffer exists), takes the largest centered square and scales it to out_px x out_px. ERR_UNSUPPORTED_FORMAT for anything else.
-- `ErrCode media_avatar_crop_region(ByteSlice source, size_t max_bytes, uint32_t max_side, float...` — Part 20: interactive avatar cropper variant with explicit zoom ([1.0..4.0]) and normalized pan ([-1.0..1.0]) offsets before scaling to out_px x out_px.
+- `ErrCode media_avatar_crop_region(ByteSlice source, size_t max_bytes, uint32_t max_side, AvatarCrop crop,` — `media_avatar_crop` with the pan and zoom chosen in the crop editor.
+- `ErrCode media_avatar_decode(ByteSlice source, size_t max_bytes, uint32_t max_side, uint32_t preview_side,` — The whole picture, for the crop editor, behind the same sniff, probe and size checks as the crop itself.
 - `ErrCode media_encode_png(const MediaImage *image, uint8_t **out_bytes, size_t *out_len);` — Encodes RGBA pixels as a PNG in memory. *out_bytes is owned (bigbuf_free).
 - `void media_image_mask_circle(MediaImage *image);` — Makes everything outside the inscribed circle transparent, with a one-pixel anti-aliased edge (avatars are drawn as circles). Square only.
 
@@ -499,7 +500,9 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `MEDIA_JOB_READ,` — Read a cached blob into memory (for the player).
 - `MEDIA_JOB_EXPORT,` — Copy a cached blob to a path the user chose in a save dialog.
 - `MEDIA_JOB_PREPARE_EMOTE,` — Part 4, custom emotes. PREPARE: read a picked file, check it decodes as an emote within the limits, cache it, return it for upload. LOAD: decode a cached emote (ERR_NOT_FOUND when not cached). STORE: verify downloaded bytes, cache them, then decode.
-- `MEDIA_JOB_PREPARE_AVATAR,` — Part 5, avatars. PREPARE: read a picked photo, crop it square, shrink it to AVATAR_UPLOAD_PX and re-encode it as PNG (dropping its EXIF), for upload; also returns a circle-masked preview. LOAD / STORE: like the emote jobs, for a hub rendition, decoded square and circle-masked.
+- `MEDIA_JOB_OPEN_AVATAR,` — Reads a picked photo and returns its bytes plus an uncropped preview of at most MEDIA_AVATAR_PREVIEW_PX. The bytes go back to the UI so the later crop uses exactly the photo that was shown, even if the file changes on disk.
+- `MEDIA_JOB_PREPARE_AVATAR,` — Part 5, avatars. PREPARE: takes those bytes and `avatar_crop`, crops, shrinks to AVATAR_UPLOAD_PX and re-encodes as PNG (dropping its EXIF), for upload; also returns a circle-masked preview. LOAD / STORE: like the emote jobs, for a hub rendition, decoded square and circle-masked.
+- `uint32_t avatar_token;` — OPEN_AVATAR / PREPARE_AVATAR: echoed in the result (also on failure), so the answer to an abandoned edit is ignored.
 - `uint8_t sha256[ATTACH_SHA256_BYTES];` — Unused by PREPARE_UPLOAD.
 - `uint64_t size;` — Expected blob size (LOAD/STORE/READ).
 - `AttachKind kind;` — How to present it (LOAD/STORE).

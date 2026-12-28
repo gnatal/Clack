@@ -322,7 +322,7 @@ static bool main_is_over_code_copy(MainCtx *m, float x, float y) {
 }
 
 static SDL_Cursor *main_pick_cursor(MainCtx *m, float x, float y) {
-    if (app_sidebar_drag_is_active(m->app)) {
+    if (app_sidebar_drag_is_active(m->app) || app_avatar_drag_is_active(m->app)) {
         return m->pointer_cursor;
     }
     if (m->app->selection.is_dragging || m->app->is_input_dragging) {
@@ -388,7 +388,7 @@ static void main_sync_popouts(MainCtx *m) {
 }
 
 static void main_handle_motion(MainCtx *m, const SDL_MouseMotionEvent *motion) {
-    if (app_sidebar_drag_is_armed(m->app)) {
+    if (app_sidebar_drag_is_armed(m->app) || app_avatar_drag_is_active(m->app)) {
         float cs = main_coord_scale(m->window);
         app_handle_pointer_drag(m->app, motion->x * cs, motion->y * cs, &m->frame);
     }
@@ -402,6 +402,16 @@ static void main_handle_release(MainCtx *m, const SDL_MouseButtonEvent *button) 
     }
     app_handle_pointer_release(m->app, button->x * cs, button->y * cs, &m->frame);
     main_update_cursor(m, button->x, button->y);
+}
+
+static void main_handle_wheel(MainCtx *m, const SDL_MouseWheelEvent *wheel) {
+    float direction = (wheel->direction == SDL_MOUSEWHEEL_FLIPPED) ? -1.0f : 1.0f;
+    float cs = main_coord_scale(m->window);
+    if (app_handle_pointer_wheel(m->app, wheel->mouse_x * cs, wheel->mouse_y * cs, wheel->y * direction)) {
+        return;
+    }
+    m->wheel_x += wheel->x * direction;
+    m->wheel_y += wheel->y * direction;
 }
 
 static void main_handle_event(MainCtx *m, const SDL_Event *event) {
@@ -423,9 +433,7 @@ static void main_handle_event(MainCtx *m, const SDL_Event *event) {
         main_handle_release(m, &event->button);
     }
     if (event->type == SDL_EVENT_MOUSE_WHEEL && !m->app->viewer.is_open) {
-        float direction = (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) ? -1.0f : 1.0f;
-        m->wheel_x += event->wheel.x * direction;
-        m->wheel_y += event->wheel.y * direction;
+        main_handle_wheel(m, &event->wheel);
     }
     if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT) {
         a11y_focus_on_pointer(m->focus);

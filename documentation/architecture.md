@@ -273,8 +273,9 @@ core  ◀── crypto (crypto, auth) ◀── net (protocol, link, transport, 
   hardware key store.
 * Signing out revokes one session, not all of them. Changing the password
   signs out the other devices.
-* Avatar crops are always centered (no interactive crop box), and EXIF
-  orientation is dropped with the rest of the metadata.
+* The avatar crop editor pans with the pointer only (zoom also has buttons)
+  and does not rotate: EXIF orientation is dropped with the rest of the
+  metadata.
 * Direct (peer-to-peer) call media is IPv4 only. Everything else, including
   relayed calls, also works over IPv6.
 * Text selection is per field: the input line and the feed each keep their

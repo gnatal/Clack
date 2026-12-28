@@ -63,6 +63,9 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 ## `test_avatar_normalize.c`
 - `static void test_refusals(void) {` — Every truncation and every flipped byte of a small PNG must end in an error or a valid result (ASan/UBSan enforce the rest).
 
+## `test_avatar_crop.c`
+- **File overview:** Crop editor geometry: panning follows the pointer and stops at the edges, zooming keeps the center, and NaN or out-of-range values never leave the photo.
+
 ## `test_avatar_table.c`
 - **File overview:** The UI's avatar texture table (Part 5): keyed by content digest, so a changed avatar is a new entry and an unchanged one is never reloaded.
 - `CHECK(avatar_table_get(&table, &a) == entry && entry->texture == &tex);` — Asking again (another user with the same picture, or a profile update that kept it) returns the loaded entry: nothing to fetch.

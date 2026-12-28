@@ -10,6 +10,9 @@
 #define BORDER_VERTS        (2 * ROUNDED_PERIMETER)
 #define BORDER_INDICES      (6 * ROUNDED_PERIMETER)
 
+#define CROP_CIRCLE_SEGMENTS 96
+#define CROP_RING_PT         2.0f
+
 #define RENDER_CLIP_STACK_MAX 16
 #define RENDER_CLIP_MARGIN_PX 4.0f
 
@@ -1150,6 +1153,37 @@ static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     }
 }
 
+static void render_crop_band(SDL_Renderer *renderer, SDL_FRect box, float inner, bool is_to_edge, Clay_Color color) {
+    SDL_Vertex verts[CROP_CIRCLE_SEGMENTS * 2];
+    int indices[CROP_CIRCLE_SEGMENTS * 6];
+    SDL_FColor fc = render_fcolor(color);
+    float radius = box.w / 2.0f;
+    SDL_FPoint center = {box.x + radius, box.y + radius};
+    for (int i = 0; i < CROP_CIRCLE_SEGMENTS; i++) {
+        float angle = 2.0f * SDL_PI_F * (float)i / (float)CROP_CIRCLE_SEGMENTS;
+        float dx = SDL_cosf(angle);
+        float dy = SDL_sinf(angle);
+        float outer = is_to_edge ? radius / SDL_max(SDL_fabsf(dx), SDL_fabsf(dy)) : radius;
+        verts[i * 2] = (SDL_Vertex){.position = {center.x + dx * inner, center.y + dy * inner}, .color = fc};
+        verts[i * 2 + 1] = (SDL_Vertex){.position = {center.x + dx * outer, center.y + dy * outer}, .color = fc};
+        int next = ((i + 1) % CROP_CIRCLE_SEGMENTS) * 2;
+        const int quad[6] = {i * 2, i * 2 + 1, next + 1, i * 2, next + 1, next};
+        SDL_memcpy(&indices[i * 6], quad, sizeof(quad));
+    }
+    SDL_RenderGeometry(renderer, NULL, verts, CROP_CIRCLE_SEGMENTS * 2, indices, CROP_CIRCLE_SEGMENTS * 6);
+}
+
+static void render_avatar_crop(const RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
+    if (custom->data.avatar_crop.texture == NULL) {
+        return;
+    }
+    float ring = CROP_RING_PT * ctx->density;
+    glyph_atlas_flush(ctx->atlas);
+    SDL_RenderTexture(ctx->renderer, custom->data.avatar_crop.texture, &custom->data.avatar_crop.source, &box);
+    render_crop_band(ctx->renderer, box, box.w / 2.0f, true, custom->data.avatar_crop.scrim);
+    render_crop_band(ctx->renderer, box, box.w / 2.0f - ring, false, custom->data.avatar_crop.ring);
+}
+
 static void render_custom(RenderCtx *ctx, const Clay_RenderCommand *cmd) {
     const UiCustom *custom = cmd->renderData.custom.customData;
     if (custom == NULL) {
@@ -1173,6 +1207,9 @@ static void render_custom(RenderCtx *ctx, const Clay_RenderCommand *cmd) {
         break;
     case UI_CUSTOM_ICON:
         render_icon(ctx, box, custom);
+        break;
+    case UI_CUSTOM_AVATAR_CROP:
+        render_avatar_crop(ctx, box, custom);
         break;
     }
 }

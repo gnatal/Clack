@@ -67,6 +67,11 @@ void media_result_release(MediaResult *result) {
         break;
     case MEDIA_JOB_EXPORT:
         break;
+    case MEDIA_JOB_OPEN_AVATAR:
+        bigbuf_free(result->data.avatar_opened.bytes);
+        result->data.avatar_opened.bytes = NULL;
+        media_image_free(&result->data.avatar_opened.preview);
+        break;
     case MEDIA_JOB_PREPARE_AVATAR:
         bigbuf_free(result->data.avatar_prepared.bytes);
         result->data.avatar_prepared.bytes = NULL;
@@ -318,16 +323,32 @@ static ErrCode worker_avatar_preview(const MediaImage *square, MediaImage *out) 
     return ERR_OK;
 }
 
-static ErrCode worker_prepare_avatar(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+static ErrCode worker_open_avatar(const MediaJob *job, MediaResult *out) {
+    out->data.avatar_opened.token = job->avatar_token;
     uint8_t *source = NULL;
     size_t source_len = 0;
     ErrCode err = media_read_file(job->path, AVATAR_MAX_PICK_BYTES, &source, &source_len);
-    MediaImage square = {0};
     if (err == ERR_OK) {
-        err = media_avatar_crop((ByteSlice){source, source_len}, AVATAR_MAX_PICK_BYTES, AVATAR_MAX_PICK_SIDE,
-                                AVATAR_UPLOAD_PX, &square);
+        err = media_avatar_decode((ByteSlice){source, source_len}, AVATAR_MAX_PICK_BYTES, AVATAR_MAX_PICK_SIDE,
+                                  MEDIA_AVATAR_PREVIEW_PX, &out->data.avatar_opened.preview);
     }
-    bigbuf_free(source);
+    if (err != ERR_OK) {
+        bigbuf_free(source);
+        return err;
+    }
+    out->data.avatar_opened.bytes = source;
+    out->data.avatar_opened.len = source_len;
+    return ERR_OK;
+}
+
+static ErrCode worker_prepare_avatar(const MediaJob *job, MediaResult *out) {
+    out->data.avatar_prepared.token = job->avatar_token;
+    if (job->bytes == NULL || job->size == 0 || job->size > AVATAR_MAX_PICK_BYTES) {
+        return ERR_INVALID_ARG;
+    }
+    MediaImage square = {0};
+    ErrCode err = media_avatar_crop_region((ByteSlice){job->bytes, (size_t)job->size}, AVATAR_MAX_PICK_BYTES,
+                                           AVATAR_MAX_PICK_SIDE, job->avatar_crop, AVATAR_UPLOAD_PX, &square);
     uint8_t *png = NULL;
     size_t png_len = 0;
     if (err == ERR_OK) {
@@ -351,7 +372,6 @@ static ErrCode worker_prepare_avatar(MediaWorker *w, const MediaJob *job, MediaR
     att.height = (uint16_t)AVATAR_UPLOAD_PX;
     crypto_sha256((ByteSlice){png, png_len}, att.sha256);
     attachment_set_name(&att, str_from_cstr("avatar.png"));
-    (void)w;
     memcpy(out->sha256, att.sha256, sizeof(out->sha256));
     out->data.avatar_prepared.attachment = att;
     out->data.avatar_prepared.bytes = png;
@@ -407,7 +427,8 @@ static void worker_run_job(MediaWorker *w, MediaJob *job, MediaResult *out) {
     case MEDIA_JOB_PREPARE_EMOTE:  out->err = worker_prepare_emote(w, job, out); break;
     case MEDIA_JOB_LOAD_EMOTE:     out->err = worker_load_emote(w, job, out); break;
     case MEDIA_JOB_STORE_EMOTE:    out->err = worker_store_emote(w, job, out); break;
-    case MEDIA_JOB_PREPARE_AVATAR: out->err = worker_prepare_avatar(w, job, out); break;
+    case MEDIA_JOB_OPEN_AVATAR:    out->err = worker_open_avatar(job, out); break;
+    case MEDIA_JOB_PREPARE_AVATAR: out->err = worker_prepare_avatar(job, out); break;
     case MEDIA_JOB_LOAD_AVATAR:    out->err = worker_load_avatar(w, job, out); break;
     case MEDIA_JOB_STORE_AVATAR:   out->err = worker_store_avatar(w, job, out); break;
     }

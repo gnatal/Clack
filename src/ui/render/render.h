@@ -24,6 +24,7 @@ typedef enum {
     UI_CUSTOM_RICH_TEXT,
     UI_CUSTOM_GLYPH,
     UI_CUSTOM_ICON,
+    UI_CUSTOM_AVATAR_CROP,
 } UiCustomKind;
 
 typedef enum {
@@ -105,6 +106,12 @@ typedef struct {
             UiIconKind kind;
             Clay_Color color;
         } icon;
+        struct {
+            SDL_Texture *texture;
+            SDL_FRect source;
+            Clay_Color scrim;
+            Clay_Color ring;
+        } avatar_crop;
     } data;
 } UiCustom;
 

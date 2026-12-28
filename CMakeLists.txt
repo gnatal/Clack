@@ -212,6 +212,7 @@ endfunction()
 add_library(clack_core STATIC
     src/core/arena.c
     src/core/attachment.c
+    src/core/avatar_crop.c
     src/core/bigbuf.c
     src/core/grow.c
     src/core/i18n.c
@@ -660,6 +661,7 @@ add_executable(clack
     src/ui/app/messaging/app_emoji.c
     src/ui/app/account/app_auth.c
     src/ui/app/account/app_profile.c
+    src/ui/app/account/app_avatar_crop.c
     src/ui/app/calls/app_call.c
     src/ui/app/calls/app_huddle.c
     src/ui/app/account/app_e2ee.c
@@ -808,10 +810,12 @@ foreach(app_test test_dm_replay test_auth_refused test_key_change test_moderatio
         target_link_libraries(${app_test} PRIVATE shell32 advapi32 ole32 gdi32 user32)
     endif()
 endforeach()
+target_compile_definitions(test_clicks PRIVATE CLACK_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 clack_test(test_auth       tests/unit/test_auth.c       clack_crypto)
 clack_test(test_bot_auth   tests/unit/test_bot_auth.c   clack_crypto)
 clack_test(test_card       tests/unit/test_card.c       clack_core)
 clack_test(test_keychain   tests/unit/test_keychain.c   clack_keychain clack_crypto)
+clack_test(test_avatar_crop tests/unit/test_avatar_crop.c clack_core)
 clack_test(test_avatar_table tests/unit/test_avatar_table.c clack_ui_logic)
 clack_test(test_db         tests/unit/test_db.c         clack_db)
 clack_test(test_search_query tests/unit/test_search_query.c clack_db)

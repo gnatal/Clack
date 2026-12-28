@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "core/attachment.h"
+#include "core/avatar_crop.h"
 #include "core/err.h"
 #include "core/qr.h"
 #include "core/str.h"
@@ -82,13 +83,30 @@ typedef enum {
   AVATAR_EDIT_KEEP,
   AVATAR_EDIT_CHOOSING,
   AVATAR_EDIT_PREPARING,
+  AVATAR_EDIT_CROPPING,
+  AVATAR_EDIT_SAVING,
   AVATAR_EDIT_NEW,
   AVATAR_EDIT_REMOVE,
 } AvatarEditStage;
 
+typedef enum {
+  AVATAR_DRAG_NONE,
+  AVATAR_DRAG_PAN,
+  AVATAR_DRAG_ZOOM,
+} AvatarDragKind;
+
 typedef struct {
   AvatarEditStage stage;
+  uint32_t token;
   SDL_Texture *preview;
+  uint32_t preview_w;
+  uint32_t preview_h;
+  uint8_t *source;
+  size_t source_len;
+  AvatarCrop crop;
+  AvatarDragKind drag;
+  float drag_x;
+  float drag_y;
   Attachment attachment;
   uint8_t *bytes;
 } AppAvatarEdit;
@@ -239,6 +257,16 @@ void app_profile_on_avatar_file(AppState *state, bool has_path,
                                 const char *path);
 void app_profile_remove_avatar(AppState *state);
 void app_profile_discard_edit(AppState *state);
+
+bool app_avatar_crop_is_open(const AppState *state);
+bool app_avatar_edit_is_busy(const AppState *state);
+void app_avatar_crop_set_zoom(AppState *state, float zoom);
+void app_avatar_crop_step_zoom(AppState *state, bool is_in);
+void app_avatar_crop_wheel(AppState *state, float notches);
+void app_avatar_drag_begin(AppState *state, AvatarDragKind kind, float x, float y);
+void app_avatar_drag_update(AppState *state, float x, float y);
+void app_avatar_drag_end(AppState *state);
+bool app_avatar_drag_is_active(const AppState *state);
 
 void app_sec_shutdown(AppState *state);
 void app_sec_tick(AppState *state, int64_t now_ms);

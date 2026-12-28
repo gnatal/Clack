@@ -124,8 +124,7 @@ static void settings_body(const AppState *state, Arena *frame) {
 }
 
 static void settings_footer(const AppState *state, Arena *frame) {
-    bool is_profile_busy = state->avatar_edit.stage == AVATAR_EDIT_CHOOSING ||
-                           state->avatar_edit.stage == AVATAR_EDIT_PREPARING;
+    bool is_profile_busy = app_avatar_edit_is_busy(state);
     CLAY({
         .layout = {
             .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(50)},

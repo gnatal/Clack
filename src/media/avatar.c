@@ -8,41 +8,20 @@
 #include "core/bigbuf.h"
 #include "media/sniff.h"
 
-static ErrCode avatar_scale_square_region(const MediaImage *image, float zoom, float pan_x, float pan_y,
-                                          uint32_t out_px, MediaImage *out) {
-    if (zoom < 1.0f) {
-        zoom = 1.0f;
-    } else if (zoom > 4.0f) {
-        zoom = 4.0f;
+static uint32_t avatar_clamp_u32(uint32_t value, uint32_t low, uint32_t high) {
+    if (value < low) {
+        return low;
     }
-    if (pan_x < -1.0f) {
-        pan_x = -1.0f;
-    } else if (pan_x > 1.0f) {
-        pan_x = 1.0f;
-    }
-    if (pan_y < -1.0f) {
-        pan_y = -1.0f;
-    } else if (pan_y > 1.0f) {
-        pan_y = 1.0f;
-    }
+    return (value > high) ? high : value;
+}
+
+static ErrCode avatar_scale_square_region(const MediaImage *image, AvatarCrop crop, uint32_t out_px,
+                                          MediaImage *out) {
     uint32_t min_dim = (image->width < image->height) ? image->width : image->height;
-    uint32_t side = (uint32_t)((float)min_dim / zoom);
-    if (side < 1u) {
-        side = 1u;
-    }
-    if (side > min_dim) {
-        side = min_dim;
-    }
-    uint32_t max_x = image->width - side;
-    uint32_t max_y = image->height - side;
-    uint32_t x0 = (uint32_t)((float)max_x * 0.5f * (1.0f + pan_x));
-    uint32_t y0 = (uint32_t)((float)max_y * 0.5f * (1.0f + pan_y));
-    if (x0 > max_x) {
-        x0 = max_x;
-    }
-    if (y0 > max_y) {
-        y0 = max_y;
-    }
+    AvatarCropRect rect = avatar_crop_rect(crop, image->width, image->height);
+    uint32_t side = avatar_clamp_u32((uint32_t)rect.side, 1u, min_dim);
+    uint32_t x0 = avatar_clamp_u32((uint32_t)rect.x, 0u, image->width - side);
+    uint32_t y0 = avatar_clamp_u32((uint32_t)rect.y, 0u, image->height - side);
     size_t src_pitch = (size_t)image->width * 4u;
     size_t bytes = (size_t)out_px * (size_t)out_px * 4u;
     uint8_t *pixels = bigbuf_alloc(bytes);
@@ -93,20 +72,29 @@ static ErrCode avatar_check_source(ByteSlice source, size_t max_bytes, uint32_t 
     return ERR_OK;
 }
 
-ErrCode media_avatar_crop_region(ByteSlice source, size_t max_bytes, uint32_t max_side, float zoom, float pan_x,
-                                 float pan_y, uint32_t out_px, MediaImage *out_square) {
-    if (out_square == NULL || out_px == 0 || out_px > MEDIA_MAX_THUMB_SIDE) {
+ErrCode media_avatar_decode(ByteSlice source, size_t max_bytes, uint32_t max_side, uint32_t preview_side,
+                            MediaImage *out_image) {
+    if (out_image == NULL || preview_side == 0) {
         return ERR_INVALID_ARG;
     }
-    *out_square = (MediaImage){0};
+    *out_image = (MediaImage){0};
     ErrCode err = avatar_check_source(source, max_bytes, max_side);
     if (err != ERR_OK) {
         return err;
     }
+    return media_decode_thumbnail(source, preview_side, out_image);
+}
+
+ErrCode media_avatar_crop_region(ByteSlice source, size_t max_bytes, uint32_t max_side, AvatarCrop crop,
+                                 uint32_t out_px, MediaImage *out_square) {
+    if (out_square == NULL || out_px == 0 || out_px > MEDIA_MAX_THUMB_SIDE) {
+        return ERR_INVALID_ARG;
+    }
+    *out_square = (MediaImage){0};
     MediaImage decoded = {0};
-    err = media_decode_thumbnail(source, MEDIA_MAX_THUMB_SIDE, &decoded);
+    ErrCode err = media_avatar_decode(source, max_bytes, max_side, MEDIA_MAX_THUMB_SIDE, &decoded);
     if (err == ERR_OK) {
-        err = avatar_scale_square_region(&decoded, zoom, pan_x, pan_y, out_px, out_square);
+        err = avatar_scale_square_region(&decoded, crop, out_px, out_square);
     }
     media_image_free(&decoded);
     return err;
@@ -114,7 +102,7 @@ ErrCode media_avatar_crop_region(ByteSlice source, size_t max_bytes, uint32_t ma
 
 ErrCode media_avatar_crop(ByteSlice source, size_t max_bytes, uint32_t max_side, uint32_t out_px,
                           MediaImage *out_square) {
-    return media_avatar_crop_region(source, max_bytes, max_side, 1.0f, 0.0f, 0.0f, out_px, out_square);
+    return media_avatar_crop_region(source, max_bytes, max_side, avatar_crop_centered(), out_px, out_square);
 }
 
 void media_image_mask_circle(MediaImage *image) {

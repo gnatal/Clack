@@ -98,6 +98,7 @@ static void app_click_settings_tab(AppState *state, uint32_t index) {
         return;
     }
     app_modal_clear_fields(state);
+    app_profile_discard_edit(state);
     state->modal_error[0] = '\0';
     state->sec.result[0] = '\0';
     state->settings_tab = (SettingsTab)index;
@@ -134,6 +135,11 @@ bool app_click_modal(AppState *state, const UiHit *hit) {
     case UI_HIT_SETTINGS_TAB:   app_click_settings_tab(state, hit->index); break;
     case UI_HIT_AVATAR_PICK:    app_profile_pick_avatar(state); break;
     case UI_HIT_AVATAR_REMOVE:  app_profile_remove_avatar(state); break;
+    case UI_HIT_AVATAR_CROP:    break;
+    case UI_HIT_AVATAR_ZOOM:
+        app_avatar_crop_set_zoom(state, avatar_crop_zoom_at_fraction(hit->fraction));
+        break;
+    case UI_HIT_AVATAR_ZOOM_STEP: app_avatar_crop_step_zoom(state, hit->index == 1u); break;
     case UI_HIT_SIGN_OUT:
         app_profile_discard_edit(state);
         state->modal = MODAL_NONE;

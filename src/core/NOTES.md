@@ -50,6 +50,15 @@ Extracted code comments for `src/core/`, anchored by file and nearby symbol.
 - `bool attachment_set_name(Attachment *att, StrSlice name);` — Copies an already validated name. Returns false (and leaves att unchanged) if the name is invalid.
 - `void attachment_hex(const uint8_t sha256[ATTACH_SHA256_BYTES], char out[ATTACH_HEX_CHARS + 1]);` — Lowercase hex of a digest, NUL-terminated (65 bytes).
 
+## `avatar_crop.h`
+- **File overview:** Which square of a photo becomes the avatar. Shared by the crop editor and the worker, so what is shown is what is uploaded.
+- `typedef struct {` — `AvatarCrop`: zoom 1..4 of the largest square; pan -1..1 of the room left on each axis. Relative, so it applies to the preview and to the full decode alike.
+- `AvatarCrop avatar_crop_pan_by(AvatarCrop crop, uint32_t width, uint32_t height, float dx, float dy);` — dx, dy: pointer movement as a fraction of the crop box. The photo follows the pointer.
+- `AvatarCrop avatar_crop_zoom_to(AvatarCrop crop, uint32_t width, uint32_t height, float zoom);` — Keeps the center of the crop where it was, unless the photo's edge is in the way.
+
+## `avatar_crop.c`
+- `if (!(value >= low)) {` — Written this way so NaN clamps too.
+
 ## `bigbuf.c`
 - `#if !defined(BIGBUF_IS_ASAN) && !defined(_WIN32)` — Under ASan, plain calloc keeps bounds checking on these buffers; mapped pages are invisible to it. Windows has no mmap; it gets calloc too.
 - `#define BIGBUF_MAP_MIN_BYTES ((size_t)256u * 1024u)` — Smaller buffers are cheap for malloc to recycle; mapping each one would round it up to whole pages and cost a system call.

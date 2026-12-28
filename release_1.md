@@ -36,7 +36,7 @@ Never ticked. Do some of it alongside every other task.
 **Built but not connected to the app**
 
 - [x] Sidebar drag and drop (`sidebar_channel_reorder`).
-- [ ] Avatar crop with zoom and pan (`media_avatar_crop_region`).
+- [x] Avatar crop with zoom and pan (`media_avatar_crop_region`).
 - [ ] Live captions through `whisper-cli` (`captions_transcribe_*`).
 - [ ] Canvas checklists that toggle on click (`canvas_toggle_checklist`).
 - [ ] Drawing on a shared screen (`annotate_drag_*`).

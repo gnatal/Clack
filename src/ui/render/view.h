@@ -35,6 +35,9 @@ bool ui_input_text_hit(const AppState *state, float x, float y, bool should_clam
 bool ui_feed_bounds(float *out_top, float *out_bottom);
 FeedLayoutInfo ui_feed_layout_info(const AppState *state, Arena *frame);
 
+float ui_avatar_crop_box_side(void);
+float ui_avatar_zoom_fraction_at(float x);
+
 SidebarChannelInfo *ui_sidebar_channel_infos(const AppState *state, Arena *frame);
 bool ui_sidebar_is_over_row(uint32_t dir_index);
 bool ui_sidebar_bounds(float *out_left, float *out_right, float *out_top, float *out_bottom);

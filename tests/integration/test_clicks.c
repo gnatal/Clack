@@ -8,6 +8,8 @@
 #include "core/card.h"
 #include "core/i18n.h"
 #include "crypto/crypto.h"
+#include "media/cache.h"
+#include "test_tmpdir.h"
 #include "test_util.h"
 #include "ui/app/app_internal.h"
 #include "ui/components/chat/chat_feed.h"
@@ -121,6 +123,9 @@ static const HitCase ACTION_HIT_CASES[] = {
     {SIDEBAR_PROFILE_ID, 0u, UI_HIT_PROFILE_OPEN, 0u},
     {MODAL_AVATAR_PICK_ID, 0u, UI_HIT_AVATAR_PICK, 0u},
     {MODAL_AVATAR_REMOVE_ID, 0u, UI_HIT_AVATAR_REMOVE, 0u},
+    {MODAL_AVATAR_CROP_ID, 0u, UI_HIT_AVATAR_CROP, 0u},
+    {MODAL_AVATAR_ZOOM_ID, 0u, UI_HIT_AVATAR_ZOOM, 0u},
+    {MODAL_AVATAR_ZOOM_STEP_ID, 1u, UI_HIT_AVATAR_ZOOM_STEP, 1u},
     {MODAL_SIGN_OUT_ID, 0u, UI_HIT_SIGN_OUT, 0u},
     {MODAL_CLOSE_ID, 0u, UI_HIT_MODAL_CLOSE, 0u},
     {WELCOME_MODE_ID, 1u, UI_HIT_AUTH_MODE, 1u},
@@ -1016,6 +1021,115 @@ static void check_modal_and_viewer_z_order_clicks(ClickHarness *h) {
     CHECK(state->modal == MODAL_NONE);
 }
 
+static bool wait_avatar_stage(AppState *state, AvatarEditStage wanted) {
+    for (int i = 0; i < 1000 && state->avatar_edit.stage != wanted; i++) {
+        app_media_drain(state);
+        SDL_Delay(5);
+    }
+    return state->avatar_edit.stage == wanted;
+}
+
+static bool open_avatar_photo(ClickHarness *h) {
+    AppState *state = h->state;
+    if (state->modal != MODAL_PROFILE) {
+        state->settings_tab = SETTINGS_TAB_PROFILE;
+        app_modal_open(state, MODAL_PROFILE);
+    }
+    state->avatar_edit.stage = AVATAR_EDIT_CHOOSING;
+    app_profile_on_avatar_file(state, true, CLACK_FIXTURE_DIR "/media/emote_source_photo.jpg");
+    return wait_avatar_stage(state, AVATAR_EDIT_CROPPING);
+}
+
+static void check_avatar_crop_pan(ClickHarness *h) {
+    AppAvatarEdit *edit = &h->state->avatar_edit;
+    Clay_BoundingBox box = {0};
+    CHECK(harness_find_box(h, CLAY_ID(MODAL_AVATAR_CROP_ID), &box));
+    float cx = box.x + box.width * 0.5f;
+    float cy = box.y + box.height * 0.5f;
+    AvatarCropRect before = avatar_crop_rect(edit->crop, edit->preview_w, edit->preview_h);
+    CHECK(harness_press_point(h, cx, cy).kind == UI_HIT_AVATAR_CROP);
+    CHECK(app_avatar_drag_is_active(h->state));
+    app_handle_pointer_drag(h->state, cx + 20.0f, cy, &h->frame);
+    AvatarCropRect moved = avatar_crop_rect(edit->crop, edit->preview_w, edit->preview_h);
+    CHECK(SDL_fabsf(before.x - moved.x - 20.0f / box.width * before.side) < 0.5f);
+    app_handle_pointer_release(h->state, cx + 5000.0f, cy, &h->frame);
+    CHECK(!app_avatar_drag_is_active(h->state) && edit->crop.pan_x == -1.0f);
+    app_handle_pointer_drag(h->state, cx - 50.0f, cy, &h->frame);
+    CHECK(edit->crop.pan_x == -1.0f);
+}
+
+static void check_avatar_crop_zoom(ClickHarness *h) {
+    AppAvatarEdit *edit = &h->state->avatar_edit;
+    Clay_BoundingBox box = {0};
+    harness_click_id(h, CLAY_IDI(MODAL_AVATAR_ZOOM_STEP_ID, 1u), UI_HIT_AVATAR_ZOOM_STEP, 1u);
+    CHECK(edit->crop.zoom == 1.25f);
+    harness_click_id(h, CLAY_IDI(MODAL_AVATAR_ZOOM_STEP_ID, 0u), UI_HIT_AVATAR_ZOOM_STEP, 0u);
+    CHECK(edit->crop.zoom == 1.0f);
+
+    CHECK(harness_find_box(h, CLAY_ID(MODAL_AVATAR_CROP_ID), &box));
+    CHECK(app_handle_pointer_wheel(h->state, box.x + 50.0f, box.y + 50.0f, 2.0f) && edit->crop.zoom > 1.1f);
+    float zoom = edit->crop.zoom;
+    CHECK(!app_handle_pointer_wheel(h->state, box.x - 20.0f, box.y + 50.0f, 2.0f) && edit->crop.zoom == zoom);
+
+    harness_click_id(h, CLAY_ID(MODAL_AVATAR_ZOOM_ID), UI_HIT_AVATAR_ZOOM, 0u);
+    CHECK(SDL_fabsf(edit->crop.zoom - 2.5f) < 0.05f);
+    CHECK(harness_find_box(h, CLAY_ID(MODAL_AVATAR_ZOOM_ID), &box));
+    app_handle_pointer_drag(h->state, box.x + box.width + 40.0f, box.y, &h->frame);
+    CHECK(edit->crop.zoom == AVATAR_CROP_MAX_ZOOM);
+    app_handle_pointer_release(h->state, box.x + box.width + 40.0f, box.y, &h->frame);
+}
+
+static void check_avatar_crop_save(ClickHarness *h) {
+    AppState *state = h->state;
+    ConnStatus conn_before = state->conn_status;
+    state->conn_status = CONN_STATUS_ONLINE;
+    uint32_t sent = h->cmd_count;
+    harness_click_id(h, CLAY_ID(MODAL_SUBMIT_ID), UI_HIT_MODAL_SUBMIT, 0u);
+    CHECK(state->avatar_edit.stage == AVATAR_EDIT_SAVING && state->modal == MODAL_PROFILE);
+    CHECK(h->cmd_count == sent);
+    CHECK(wait_avatar_stage(state, AVATAR_EDIT_KEEP));
+    CHECK(state->modal == MODAL_NONE && h->cmd_count > sent && h->last_cmd_type == NET_CMD_UPLOAD);
+    state->conn_status = conn_before;
+}
+
+static void check_avatar_crop_abandoned(ClickHarness *h) {
+    AppState *state = h->state;
+    CHECK(open_avatar_photo(h));
+    uint32_t old_token = state->avatar_edit.token;
+    state->conn_status = CONN_STATUS_ONLINE;
+    harness_click_id(h, CLAY_ID(MODAL_SUBMIT_ID), UI_HIT_MODAL_SUBMIT, 0u);
+    CHECK(state->avatar_edit.stage == AVATAR_EDIT_SAVING);
+    uint32_t sent = h->cmd_count;
+    harness_click_id(h, CLAY_IDI(SETTINGS_TAB_ID, (uint32_t)SETTINGS_TAB_DISPLAY),
+                     UI_HIT_SETTINGS_TAB, (uint32_t)SETTINGS_TAB_DISPLAY);
+    CHECK(state->avatar_edit.stage == AVATAR_EDIT_KEEP && state->avatar_edit.token != old_token);
+    app_modal_close(state);
+    CHECK(open_avatar_photo(h));
+    CHECK(h->cmd_count == sent && state->modal == MODAL_PROFILE);
+    app_modal_close(state);
+    CHECK(state->avatar_edit.source == NULL && state->avatar_edit.preview == NULL);
+}
+
+static void check_avatar_crop_editor(ClickHarness *h) {
+    AppState *state = h->state;
+    ConnStatus conn_before = state->conn_status;
+    char dir[TEST_TMP_PATH_BYTES];
+    if (state->media_cache != NULL || !test_tmp_make_dir("clicks", dir)) {
+        CHECK(false);
+        return;
+    }
+    CHECK(media_cache_open(dir, &state->media_cache) == ERR_OK);
+    CHECK(open_avatar_photo(h));
+    check_avatar_crop_pan(h);
+    check_avatar_crop_zoom(h);
+    check_avatar_crop_save(h);
+    check_avatar_crop_abandoned(h);
+    state->conn_status = conn_before;
+    media_worker_stop(&state->media_worker);
+    media_cache_close(&state->media_cache);
+    test_tmp_remove_dir(dir);
+}
+
 static bool hit_kind_is_non_action_surface(UiHitKind kind) {
     return kind == UI_HIT_NONE || kind == UI_HIT_MODAL_BACKDROP || kind == UI_HIT_MODAL_PANEL ||
            kind == UI_HIT_PICKER_PANEL || kind == UI_HIT_VIEWER_BACKDROP || kind == UI_HIT_VIEWER_PANEL;
@@ -1118,6 +1232,7 @@ static void run_checks(SDL_Renderer *renderer) {
     check_feed_toolbar_clicks(&h);
     check_composer_and_popup_clicks(&h);
     check_modal_and_viewer_z_order_clicks(&h);
+    check_avatar_crop_editor(&h);
     check_all_hit_kinds_have_handlers(renderer);
 
     app_shutdown(state);
