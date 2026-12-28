@@ -114,6 +114,7 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `UI_HIT_THREADS_ITEM,` — index = AppThreadsView.items index.
 - `UI_HIT_INPUT_SEND,` — Part 12 fixes: composer send/staged tray + thread attachments & toolbar.
 - `UI_HIT_STAGE_REMOVE,` — index = staged attachment slot.
+- `UI_HIT_STAGE_ERROR_DISMISS,` — index = 0 (main composer) or 1 (thread composer): dismiss the attachment/upload error notice.
 - `UI_HIT_THREAD_FORMAT_APPLY,` — index = InputFormatKind.
 - `UI_HIT_THREAD_STAGE_REMOVE,` — index = thread staged attachment slot.
 - `UI_HIT_THREAD_MEDIA_PLAY,` — index = thread reply row or APP_THREAD_ROOT_MEDIA_INDEX.

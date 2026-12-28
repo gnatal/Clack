@@ -87,8 +87,9 @@ static const char *a11y_fallback_label(UiHitKind kind) {
     case UI_HIT_CALL_VOICE:    return TR("Start a voice call");
     case UI_HIT_CALL_VIDEO:    return TR("Start a video call");
     case UI_HIT_NEW_DM:        return TR("New message");
-    case UI_HIT_NEW_CHANNEL:   return TR("New channel");
-    default:                   return TR("Button");
+    case UI_HIT_NEW_CHANNEL:         return TR("New channel");
+    case UI_HIT_STAGE_ERROR_DISMISS: return TR("Dismiss");
+    default:                         return TR("Button");
     }
 }
 

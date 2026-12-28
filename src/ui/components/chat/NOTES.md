@@ -123,6 +123,7 @@ Message feed, composer, emoji picker and threads.
 - `typedef struct {` — What a field shows and where its caret and selection are, in shown bytes.
 - `static Clay_Color input_bar_with_alpha(Clay_Color c, float alpha) {` — Fields
 - `const RichLayout *layout = rich_view_layout(state, shown.text, RICH_NO_WRAP, false, frame);` — Laid out as rich text so emoji show in color while typing; what was typed (":name:" / Markdown syntax included) is shown verbatim.
+- `static void input_bar_stage_error(const AppAttachmentTray *tray, bool in_thread, Arena *frame)` — Red-bordered notice above the main or thread composer (via `input_bar_transfers_for`) explaining why a staged file or upload failed, with `(%u more)` when multiple files failed and a bare `UI_ICON_CLOSE` dismiss icon numbered by `in_thread ? 1 : 0`.
 - `static void input_bar_upload_line(const AppUpload *up, Arena *frame) {` — One line per file being sent: "Sending cat.png 45%" with a thin bar.
 - `static void input_bar_autocomplete(const AppState *state, Arena *frame) {` — `:shortcode` suggestions, floating just above the main composer.
 - `return;` — Thread panel shows autocomplete above its own composer.
@@ -139,6 +140,8 @@ Message feed, composer, emoji picker and threads.
 - `#define INPUT_BAR_SEND_LATER_PRESET_ID  "InputSendLaterPreset"` — CLAY_IDI(.., 0..3)
 - `#define INPUT_BAR_SNIPPET_ID            "InputSnippetBtn"` — Part 14B: Create Snippet modal.
 - `#define INPUT_BAR_STAGE_REMOVE_ID       "InputStageRemove"` — CLAY_IDI(.., index)
+- `#define INPUT_BAR_STAGE_ERROR_ID        "InputStageError"` — CLAY_IDI(.., 0 main / 1 thread): dismissible attachment/upload error notice box.
+- `#define INPUT_BAR_STAGE_ERROR_DISMISS_ID "InputStageErrorDismiss"` — CLAY_IDI(.., 0 main / 1 thread): dismiss icon on the error notice.
 - `#define INPUT_BAR_FIELD_ID         "InputField"` — CLAY_IDI(.., InputFieldIndex): the padded box.
 - `#define INPUT_BAR_TEXT_ID          "InputText"` — CLAY_IDI(.., InputFieldIndex): the text box.
 - `typedef enum {` — Every field is laid out while a dialog or thread panel is open, so their ids differ: dialog field i is INPUT_FIELD_MODAL + i (see app_focus_field).

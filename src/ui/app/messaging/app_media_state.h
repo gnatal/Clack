@@ -22,6 +22,7 @@ typedef void (*AppWakeFn)(void *userdata);
 #define APP_MEDIA_BOX_MAX_POINTS 400u
 #define APP_MAX_UPLOADS 16u
 #define APP_MAX_STAGED_ATTACHMENTS ATTACH_MAX_PER_MESSAGE
+#define APP_STAGE_ERROR_BYTES 256u
 #define APP_THREAD_ROOT_MEDIA_INDEX 0xFFFFFFFEu
 #define APP_EMOJI_MAX_SUGGESTIONS 8u
 
@@ -34,6 +35,7 @@ typedef enum {
 
 typedef struct {
   bool is_active;
+  uint64_t channel_id;
   uint64_t parent_id;
   uint8_t sha256[ATTACH_SHA256_BYTES];
   char name[ATTACH_MAX_NAME_BYTES + 1];
@@ -58,6 +60,8 @@ typedef struct {
 typedef struct {
   AppStagedAttachment items[APP_MAX_STAGED_ATTACHMENTS];
   size_t count;
+  char error[APP_STAGE_ERROR_BYTES];
+  uint32_t error_count;
 } AppAttachmentTray;
 
 typedef struct {
@@ -90,6 +94,7 @@ void app_media_pick_file_in(AppState *state, bool in_thread);
 void app_media_attach_path(AppState *state, const char *path);
 void app_media_remove_staged(AppState *state, bool in_thread, uint32_t index);
 void app_media_clear_staged(AppState *state, bool in_thread);
+void app_media_dismiss_stage_error(AppState *state, bool in_thread);
 bool app_media_send_staged(AppState *state, const DirChannel *channel,
                            uint64_t parent_id, bool broadcast, StrSlice text,
                            bool in_thread);

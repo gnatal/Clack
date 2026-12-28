@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "core/bigbuf.h"
@@ -518,9 +519,39 @@ static void test_cache_round_trip_and_integrity(char *dir) {
 static void test_read_file_refuses_directories(char *dir) {
     uint8_t *bytes = NULL;
     size_t len = 0;
-    CHECK(media_read_file(dir, ATTACH_MAX_BYTES, &bytes, &len) != ERR_OK);
+    CHECK(media_read_file(dir, ATTACH_MAX_BYTES, &bytes, &len) == ERR_IO);
     CHECK(bytes == NULL);
     CHECK(media_read_file("/nonexistent/clack/file", ATTACH_MAX_BYTES, &bytes, &len) == ERR_NOT_FOUND);
+
+    char empty_path[TEST_TMP_PATH_BYTES + 32];
+    snprintf(empty_path, sizeof(empty_path), "%s/empty.txt", dir);
+    FILE *f = fopen(empty_path, "wb");
+    CHECK(f != NULL);
+    if (f != NULL) {
+        fclose(f);
+        CHECK(media_read_file(empty_path, ATTACH_MAX_BYTES, &bytes, &len) == ERR_FRAME_EMPTY);
+        CHECK(bytes == NULL);
+        unlink(empty_path);
+    }
+
+    char big_path[TEST_TMP_PATH_BYTES + 32];
+    snprintf(big_path, sizeof(big_path), "%s/big.bin", dir);
+    f = fopen(big_path, "wb");
+    CHECK(f != NULL);
+    if (f != NULL) {
+        CHECK(fwrite("0123456789abcdef", 1, 16, f) == 16);
+        fclose(f);
+        CHECK(media_read_file(big_path, 8u, &bytes, &len) == ERR_TOO_LARGE);
+        CHECK(bytes == NULL);
+#ifndef _WIN32
+        if (geteuid() != 0 && chmod(big_path, 0) == 0) {
+            CHECK(media_read_file(big_path, ATTACH_MAX_BYTES, &bytes, &len) == ERR_FORBIDDEN);
+            CHECK(bytes == NULL);
+            chmod(big_path, 0600);
+        }
+#endif
+        unlink(big_path);
+    }
 }
 
 static void run_cache_tests(void) {

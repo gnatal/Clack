@@ -237,7 +237,7 @@ App state, startup, per-frame tick and event dispatch, plus features that span t
 - `void app_nav_back(AppState *state) {` — Back / Forward Navigation History
 - `void app_popout_current(AppState *state) {` — Multi-Window Pop-Out Conversations
 - `void app_files_browser_open(AppState *state, int8_t kind_filter) {` — Files Browser
-- `bool app_media_paste_clipboard(AppState *state) {` — Clipboard Image Paste (SDL_GetClipboardData)
+- `bool app_media_paste_clipboard(AppState *state) {` — Clipboard Image Paste (`SDL_GetClipboardData`); reports images over `ATTACH_MAX_BYTES` via `app_media_note_stage_error` rather than dropping them silently.
 
 ## `app_polish.c`
 - **File overview:** Part 22: the app side of the signed auto-updater and of UI languages.

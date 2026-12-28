@@ -119,13 +119,14 @@ static ErrCode cache_read_all(int fd, uint8_t *out, size_t len) {
     return ERR_OK;
 }
 
-static ErrCode cache_read_fd(int fd, uint64_t max_bytes, uint8_t **out_bytes, size_t *out_len) {
+static ErrCode cache_read_fd(int fd, uint64_t max_bytes, ErrCode empty_err, uint8_t **out_bytes,
+                             size_t *out_len) {
     PlatStat st = {0};
     if (plat_fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) {
         return ERR_IO;
     }
     if (st.st_size <= 0) {
-        return ERR_NOT_FOUND;
+        return empty_err;
     }
     if ((uint64_t)st.st_size > max_bytes) {
         return ERR_TOO_LARGE;
@@ -408,7 +409,7 @@ ErrCode media_cache_read(const MediaCache *cache, const uint8_t sha256[ATTACH_SH
     if (fd < 0) {
         return ERR_NOT_FOUND;
     }
-    err = cache_read_fd(fd, max_bytes, out_bytes, out_len);
+    err = cache_read_fd(fd, max_bytes, ERR_NOT_FOUND, out_bytes, out_len);
     plat_close(fd);
     if (err == ERR_OK) {
         cache_record_touch((MediaCache *)(uintptr_t)cache, sha256);
@@ -447,9 +448,12 @@ ErrCode media_read_file(const char *path, uint64_t max_bytes, uint8_t **out_byte
     }
     int fd = plat_open(path, O_RDONLY | PLAT_O_CLOEXEC | PLAT_O_NONBLOCK, 0);
     if (fd < 0) {
-        return ERR_NOT_FOUND;
+        if (errno == EACCES || errno == EPERM) {
+            return ERR_FORBIDDEN;
+        }
+        return (errno == ENOENT || errno == ENOTDIR) ? ERR_NOT_FOUND : ERR_IO;
     }
-    ErrCode err = cache_read_fd(fd, max_bytes, out_bytes, out_len);
+    ErrCode err = cache_read_fd(fd, max_bytes, ERR_FRAME_EMPTY, out_bytes, out_len);
     plat_close(fd);
     return err;
 }

@@ -257,7 +257,13 @@ bool app_media_paste_clipboard(AppState *state) {
         }
         size_t len = 0;
         void *data = SDL_GetClipboardData(k_mimes[i], &len);
-        if (data == NULL || len == 0 || len > ATTACH_MAX_BYTES) {
+        if (data != NULL && len > ATTACH_MAX_BYTES) {
+            SDL_free(data);
+            app_media_note_stage_error(state, state->thread.is_open && state->thread.has_focus,
+                                       "clipboard image", ERR_TOO_LARGE);
+            return true;
+        }
+        if (data == NULL || len == 0) {
             SDL_free(data);
             continue;
         }

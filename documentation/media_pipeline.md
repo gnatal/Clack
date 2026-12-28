@@ -50,7 +50,13 @@ Code: `src/media/` (decoding, cache, worker pool, player),
   (`ERR_QUEUE_FULL` is reported). A worker blocks on a full result queue, so
   a UI that falls behind slows the workers down rather than losing results.
   Job and result buffers have one owner at every step. On shutdown,
-  everything still queued is freed.
+  everything still queued is freed. `PREPARE_UPLOAD` and `PREPARE_MEMORY`
+  always echo `channel_id` and `stage_token` even when reading or encrypting
+  fails; the UI removes the unusable card from the staging tray and shows a
+  dismissible error notice above the main or thread composer (covering files
+  over 25 MB, empty files, unreadable/permission-denied or missing files,
+  non-regular paths such as directories, staging more than 10 files at once,
+  and server upload refusals such as storage quota).
 * **Data link** (`net/transfer.c`). It runs in the existing network
   thread's `poll` loop. It connects on demand once the chat link is signed
   in, and closes after 15 s idle. A dropped transfer is retried up to 3
@@ -180,7 +186,13 @@ FFmpeg's own logging is turned off. Failures are reported as `ErrCode`s.
   (every length up to 64 bytes, then about 40 cuts) and 48 rounds of
   deterministic bit flips of each PNG, JPEG, GIF, MP3, WAV and MP4 to every
   entry point. Each must fail with an `ErrCode` or return a well-formed
-  image under ASan/UBSan. It also covers the disk cache.
+  image under ASan/UBSan. It also covers the disk cache and `media_read_file`
+  error codes (oversized, empty, missing, unreadable, directory).
+* `test_attachment_errors` stages oversized, empty, unreadable, missing,
+  directory, and overflow (> 10) files through a real `MediaWorker` in both
+  the main and thread composers, plus simulated server upload failures,
+  verifying that failed cards do not hang or vanish silently and that the
+  error notice renders and dismisses cleanly.
 * `test_media_player` plays, pauses, seeks and restarts real files, plays
   truncated and corrupted ones, and closes players while they are still
   loading.

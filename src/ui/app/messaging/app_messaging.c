@@ -503,6 +503,7 @@ void app_send_thread_input(AppState *state) {
         item.body_len = n;
         app_outbox_enqueue_local(state, &item);
         input_edit_clear(&th->input);
+        app_media_dismiss_stage_error(state, true);
         app_draft_save_active(state);
         return;
     }
@@ -530,6 +531,7 @@ void app_send_thread_input(AppState *state) {
         state->should_scroll_to_bottom = true;
     }
     input_edit_clear(&th->input);
+    app_media_dismiss_stage_error(state, true);
     th->broadcast_to_channel = false;
     app_draft_save_active(state);
     state->needs_redraw = true;

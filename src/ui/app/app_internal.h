@@ -28,6 +28,7 @@ void app_files_browser_open(AppState *state, int8_t kind_filter);
 void app_files_browser_on_page(AppState *state, StorePage *page);
 bool app_media_paste_clipboard(AppState *state);
 void app_media_stage_path(AppState *state, bool in_thread, const char *path);
+void app_media_note_stage_error(AppState *state, bool in_thread, const char *name, ErrCode err);
 void app_modal_open(AppState *state, ModalKind kind);
 void app_modal_close(AppState *state);
 void app_draft_on_loaded(const DbDraft *draft, void *userdata);

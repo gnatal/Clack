@@ -68,6 +68,10 @@ Writing, sending, forwarding and translating messages, with their media and emoj
 - `uint64_t thread_root_id;` — Non-zero when picking for a thread reply.
 - `uint8_t sha256[ATTACH_SHA256_BYTES];` — Blob to save.
 - `char emote_name[EMOJI_MAX_NAME_BYTES + 1];` — APP_PICK_EMOTE.
+- `uint32_t overflow_count;` — Files beyond `APP_MAX_STAGED_FILES` dropped by `app_media_dialog_done`; reported on the UI thread with `ERR_LIMIT_REACHED` instead of vanishing silently.
+- `void app_media_note_stage_error(AppState *state, bool in_thread, StrSlice name, ErrCode err);` — Formats a localized, sanitized-filename reason into `tray->error` and increments `tray->error_count`; used for staging failures (too large, empty, unreadable, missing, > 10 files, worker busy) and cleared by `app_media_dismiss_stage_error`, sending, or switching channels.
+- `static void app_media_note_upload_error(AppState *state, const AppUpload *up, ErrCode err)` — Routes `NET_EVT_UPLOAD_FAILED` for non-emote uploads into the active channel's composer error notice (including `ERR_LIMIT_REACHED` for server storage quota).
+- `static void app_media_on_prepared_staged(AppState *state, MediaResult *result)` — On `result->err != ERR_OK`, saves the slot's display name, removes the unusable card from `tray->items`, and calls `app_media_note_stage_error` (when the slot still belongs to the active channel or open thread) so valid files in the same batch remain sendable while the failure is explained.
 - `static void app_media_free_texture(void *texture, void *userdata) {` — Helpers
 - `static uint32_t app_media_box_max_side(const AppState *state) {` — Pixels of the largest chat box media can fill on this display.
 - `entry->state = MEDIA_ENTRY_FAILED;` — Retried on reconnect.
@@ -114,8 +118,8 @@ Writing, sending, forwarding and translating messages, with their media and emoj
 - `ADD_EMOTE_CHOOSING,` — The file dialog is open.
 - `ADD_EMOTE_CHECKING,` — A worker is reading and decoding the file.
 - `ADD_EMOTE_UPLOADING,` — Sent; waiting for the hub to announce it.
-- `typedef struct {` — An attachment being sent: shown in the composer with its progress.
-- `typedef struct {` — A file staged in a composer tray before sending (may be paired with text or batched with other files).
+- `typedef struct {` — An attachment being sent: shown in the composer with its progress. Tracks `channel_id` so a failed upload only notifies the matching active channel.
+- `typedef struct {` — A file staged in a composer tray before sending (may be paired with text or batched with other files). `AppAttachmentTray` also stores `error[APP_STAGE_ERROR_BYTES]` and `error_count` for the dismissible notice above that composer (main or thread).
 - `uint8_t *bytes;` — Owned (bigbuf); ready once is_ready.
 - `SDL_Texture *preview;` — Owned; NULL while loading or for non-visual files.
 - `typedef struct {` — The one audio or video attachment currently playing (or paused).

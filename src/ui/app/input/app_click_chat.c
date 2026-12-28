@@ -58,6 +58,9 @@ bool app_click_composer(AppState *state, const UiHit *hit) {
         app_group_dismiss_key_notice(state, (hit->index == (uint32_t)KEY_NOTICE_IN_THREAD)
                                                 ? state->thread.channel_id : state->active_channel_id);
         break;
+    case UI_HIT_STAGE_ERROR_DISMISS:
+        app_media_dismiss_stage_error(state, hit->index != 0);
+        break;
     default: return false;
     }
     return true;

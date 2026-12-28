@@ -25,7 +25,7 @@ Never ticked. Do some of it alongside every other task.
 - [x] A contact's key changed: sending is blocked and Send gives no reason.
 - [x] Members without a verified key cannot read your channel messages, and you are not told.
 - [x] An admin warns someone: that person never sees the warning.
-- [ ] A file that is too large or unreadable disappears from the message box.
+- [x] A file that is too large or unreadable disappears from the message box.
 
 **Smaller fixes**
 

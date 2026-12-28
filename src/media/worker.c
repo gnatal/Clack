@@ -146,6 +146,8 @@ static ErrCode worker_prepare_bytes(MediaWorker *w, const MediaJob *job, uint8_t
 }
 
 static ErrCode worker_prepare_upload(MediaWorker *w, const MediaJob *job, MediaResult *out) {
+    out->data.prepared.channel_id = job->channel_id;
+    out->data.prepared.stage_token = job->stage_token;
     uint8_t *bytes = NULL;
     size_t len = 0;
     ErrCode err = media_read_file(job->path, ATTACH_MAX_BYTES, &bytes, &len);
@@ -156,6 +158,8 @@ static ErrCode worker_prepare_upload(MediaWorker *w, const MediaJob *job, MediaR
 }
 
 static ErrCode worker_prepare_memory(MediaWorker *w, MediaJob *job, MediaResult *out) {
+    out->data.prepared.channel_id = job->channel_id;
+    out->data.prepared.stage_token = job->stage_token;
     if (job->bytes == NULL || job->size == 0 || job->size > ATTACH_MAX_BYTES) {
         return ERR_INVALID_ARG;
     }

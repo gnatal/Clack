@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "core/bigbuf.h"
+#include "core/i18n.h"
 #include "core/log.h"
 #include "media/cache.h"
 #include "ui/app/app_internal.h"
@@ -29,6 +30,8 @@ typedef struct {
     char emote_name[EMOJI_MAX_NAME_BYTES + 1];
     char paths[APP_MAX_STAGED_ATTACHMENTS][MEDIA_MAX_PATH_BYTES];
     size_t path_count;
+    uint32_t overflow_count;
+    char overflow_name[ATTACH_MAX_NAME_BYTES + 1];
 } AppPick;
 
 static void app_media_free_texture(void *texture, void *userdata) {
@@ -84,12 +87,109 @@ void app_media_remove_staged(AppState *state, bool in_thread, uint32_t index) {
     state->needs_redraw = true;
 }
 
+void app_media_dismiss_stage_error(AppState *state, bool in_thread) {
+    AppAttachmentTray *tray = app_media_tray(state, in_thread);
+    if (tray->error[0] == '\0' && tray->error_count == 0) {
+        return;
+    }
+    tray->error[0] = '\0';
+    tray->error_count = 0;
+    state->needs_redraw = true;
+}
+
 void app_media_clear_staged(AppState *state, bool in_thread) {
     AppAttachmentTray *tray = app_media_tray(state, in_thread);
     for (size_t i = 0; i < tray->count; i++) {
         app_media_release_staged_slot(&tray->items[i]);
     }
     tray->count = 0;
+    tray->error[0] = '\0';
+    tray->error_count = 0;
+    state->needs_redraw = true;
+}
+
+static void app_media_clean_name(const char *raw_name, char out[ATTACH_MAX_NAME_BYTES + 1]) {
+    StrSlice raw = (raw_name != NULL && raw_name[0] != '\0') ? str_from_cstr(raw_name) : str_from_cstr("file");
+    char clean[ATTACH_MAX_NAME_BYTES + 1];
+    StrSlice shown = app_display_text(raw, clean, sizeof(clean));
+    size_t len = utf8_floor_boundary(shown.ptr, shown.len, ATTACH_MAX_NAME_BYTES);
+    if (len > 0) {
+        memcpy(out, shown.ptr, len);
+    }
+    out[len] = '\0';
+    if (out[0] == '\0') {
+        snprintf(out, ATTACH_MAX_NAME_BYTES + 1u, "file");
+    }
+}
+
+static void app_media_format_stage_error(const char *raw_name, ErrCode err, char *out, size_t cap) {
+    char name[ATTACH_MAX_NAME_BYTES + 1];
+    app_media_clean_name(raw_name, name);
+    switch (err) {
+    case ERR_TOO_LARGE:
+        snprintf(out, cap, TR("Could not attach %s: larger than the %u MB limit."), name,
+                 (unsigned)(ATTACH_MAX_BYTES / (1024u * 1024u)));
+        break;
+    case ERR_FRAME_EMPTY:
+        snprintf(out, cap, TR("Could not attach %s: the file is empty."), name);
+        break;
+    case ERR_FORBIDDEN:
+        snprintf(out, cap, TR("Could not attach %s: permission denied."), name);
+        break;
+    case ERR_NOT_FOUND:
+        snprintf(out, cap, TR("Could not attach %s: the file could not be found."), name);
+        break;
+    case ERR_IO:
+        snprintf(out, cap, TR("Could not attach %s: the file could not be read."), name);
+        break;
+    case ERR_OUT_OF_MEMORY:
+        snprintf(out, cap, TR("Could not attach %s: not enough memory."), name);
+        break;
+    case ERR_LIMIT_REACHED:
+        snprintf(out, cap, TR("Could not attach %s: at most %u files per message."), name,
+                 (unsigned)APP_MAX_STAGED_ATTACHMENTS);
+        break;
+    default:
+        snprintf(out, cap, TR("Could not attach %s (%s)."), name, err_str(err));
+        break;
+    }
+}
+
+void app_media_note_stage_error(AppState *state, bool in_thread, const char *name, ErrCode err) {
+    AppAttachmentTray *tray = app_media_tray(state, in_thread);
+    if (tray->error_count == 0) {
+        app_media_format_stage_error(name, err, tray->error, sizeof(tray->error));
+    }
+    tray->error_count++;
+    state->needs_redraw = true;
+}
+
+static void app_media_note_upload_error(AppState *state, const AppUpload *up, ErrCode err) {
+    bool is_thread = up->parent_id != 0;
+    bool matches = is_thread ? (state->thread.is_open && state->thread.channel_id == up->channel_id &&
+                                state->thread.root_id == up->parent_id)
+                             : (state->active_channel_id == up->channel_id);
+    if (!matches) {
+        return;
+    }
+    AppAttachmentTray *tray = app_media_tray(state, is_thread);
+    if (tray->error_count == 0) {
+        char name[ATTACH_MAX_NAME_BYTES + 1];
+        app_media_clean_name(up->name, name);
+        if (err == ERR_TOO_LARGE) {
+            snprintf(tray->error, sizeof(tray->error),
+                     TR("Could not upload %s: larger than the server's limit."), name);
+        } else if (err == ERR_LIMIT_REACHED) {
+            snprintf(tray->error, sizeof(tray->error),
+                     TR("Could not upload %s: your storage quota is full."), name);
+        } else if (err == ERR_NOT_CONNECTED) {
+            snprintf(tray->error, sizeof(tray->error),
+                     TR("Could not upload %s: not connected to the server."), name);
+        } else {
+            snprintf(tray->error, sizeof(tray->error), TR("Could not upload %s (%s)."), name, err_str(err));
+        }
+    }
+    tray->error_count++;
     state->needs_redraw = true;
 }
 
@@ -241,13 +341,18 @@ static void app_media_on_prepared_staged(AppState *state, MediaResult *result) {
     if (slot == NULL) {
         return;
     }
-    if (result->err != ERR_OK) {
-        app_media_remove_staged(state, in_thread, idx);
-        return;
-    }
     bool still_valid = in_thread ? (state->thread.is_open && slot->channel_id == state->thread.channel_id &&
                                     slot->parent_id == state->thread.root_id)
                                  : (slot->channel_id == state->active_channel_id);
+    if (result->err != ERR_OK) {
+        char failed_name[ATTACH_MAX_NAME_BYTES + 1];
+        memcpy(failed_name, slot->display_name, sizeof(failed_name));
+        app_media_remove_staged(state, in_thread, idx);
+        if (still_valid) {
+            app_media_note_stage_error(state, in_thread, failed_name, result->err);
+        }
+        return;
+    }
     if (!still_valid) {
         app_media_remove_staged(state, in_thread, idx);
         return;
@@ -299,6 +404,7 @@ static bool app_media_send_one_staged(AppState *state, const DirChannel *channel
     tracked.size = att->e2ee.cipher_size;
     AppUpload *up = app_media_track_upload(state, &tracked);
     if (up != NULL) {
+        up->channel_id = channel->id;
         up->parent_id = parent_id;
     }
     if (slot->preview != NULL) {
@@ -348,6 +454,8 @@ bool app_media_send_staged(AppState *state, const DirChannel *channel, uint64_t 
         memset(&tray->items[i], 0, sizeof(tray->items[i]));
     }
     tray->count = remaining;
+    tray->error[0] = '\0';
+    tray->error_count = 0;
     state->needs_redraw = true;
     return true;
 }
@@ -673,7 +781,16 @@ static void SDLCALL app_media_dialog_done(void *userdata, const char *const *fil
     (void)filter;
     AppPick *pick = userdata;
     if (filelist != NULL) {
-        for (size_t i = 0; filelist[i] != NULL && pick->path_count < APP_MAX_STAGED_ATTACHMENTS; i++) {
+        for (size_t i = 0; filelist[i] != NULL; i++) {
+            if (pick->path_count >= APP_MAX_STAGED_ATTACHMENTS) {
+                if (pick->overflow_count == 0) {
+                    Attachment tmp = {0};
+                    attachment_set_name_from_path(&tmp, str_from_cstr(filelist[i]));
+                    memcpy(pick->overflow_name, tmp.name, sizeof(pick->overflow_name));
+                }
+                pick->overflow_count++;
+                continue;
+            }
             int n = snprintf(pick->paths[pick->path_count], sizeof(pick->paths[pick->path_count]), "%s",
                              filelist[i]);
             if (n > 0 && (size_t)n < sizeof(pick->paths[pick->path_count])) {
@@ -776,8 +893,11 @@ void app_media_stage_path(AppState *state, bool in_thread, const char *path) {
     if (channel == NULL || (in_thread && (!state->thread.is_open || parent_id == 0))) {
         return;
     }
+    Attachment tmp = {0};
+    attachment_set_name_from_path(&tmp, str_from_cstr(path));
     AppAttachmentTray *tray = app_media_tray(state, in_thread);
     if (tray->count >= APP_MAX_STAGED_ATTACHMENTS) {
+        app_media_note_stage_error(state, in_thread, tmp.name, ERR_LIMIT_REACHED);
         return;
     }
     MediaJob job = {0};
@@ -786,6 +906,7 @@ void app_media_stage_path(AppState *state, bool in_thread, const char *path) {
     job.encrypt_e2ee = true;
     int n = snprintf(job.path, sizeof(job.path), "%s", path);
     if (n <= 0 || (size_t)n >= sizeof(job.path)) {
+        app_media_note_stage_error(state, in_thread, tmp.name, ERR_IO);
         return;
     }
     state->next_stage_token++;
@@ -795,6 +916,7 @@ void app_media_stage_path(AppState *state, bool in_thread, const char *path) {
     uint32_t token = state->next_stage_token;
     job.stage_token = token;
     if (!app_media_submit_job(state, &job)) {
+        app_media_note_stage_error(state, in_thread, tmp.name, ERR_BUSY);
         return;
     }
     AppStagedAttachment *slot = &tray->items[tray->count++];
@@ -803,8 +925,6 @@ void app_media_stage_path(AppState *state, bool in_thread, const char *path) {
     slot->token = token;
     slot->channel_id = channel_id;
     slot->parent_id = parent_id;
-    Attachment tmp = {0};
-    attachment_set_name_from_path(&tmp, str_from_cstr(path));
     memcpy(slot->display_name, tmp.name, sizeof(slot->display_name));
     state->preparing_uploads++;
     state->needs_redraw = true;
@@ -869,6 +989,9 @@ void app_media_on_user_event(AppState *state, const SDL_Event *event) {
         if (target_ok) {
             for (size_t i = 0; i < pick->path_count; i++) {
                 app_media_stage_path(state, pick->in_thread, pick->paths[i]);
+            }
+            for (uint32_t i = 0; i < pick->overflow_count; i++) {
+                app_media_note_stage_error(state, pick->in_thread, pick->overflow_name, ERR_LIMIT_REACHED);
             }
         }
     } else if (pick->kind == APP_PICK_EMOTE) {
@@ -947,6 +1070,9 @@ void app_media_on_net_event(AppState *state, NetEvent *evt) {
         if (evt->type == NET_EVT_UPLOAD_FAILED &&
             !app_emoji_on_upload_failed(state, evt->data.transfer.sha256, evt->data.transfer.reason)) {
             LOG_WARN("an upload failed: %s", err_str(evt->data.transfer.reason));
+            if (up != NULL) {
+                app_media_note_upload_error(state, up, evt->data.transfer.reason);
+            }
         }
         if (up != NULL) {
             memset(up, 0, sizeof(*up));

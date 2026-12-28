@@ -39,7 +39,7 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `if (ea->touch_seq != eb->touch_seq) {` — Untouched files (touch_seq == 0) are older than touched ones; tie-break by mtime then seq.
 - `cache_record_touch((MediaCache *)(uintptr_t)cache, sha256);` — Logical touch for LRU eviction (cast away const for cache metadata only); the 1024-entry `touches` table is allocated lazily on the first touch so text-only workspaces pay 0 bytes.
 - `int fd = plat_open(dest_path, O_WRONLY | O_CREAT | O_TRUNC | PLAT_O_NOFOLLOW | PLAT_O_CLOEXEC,` — The user chose this path in a save dialog (which asks before replacing a file). Never follow a symlink planted at that name.
-- `int fd = plat_open(path, O_RDONLY | PLAT_O_CLOEXEC | PLAT_O_NONBLOCK, 0);` — O_NONBLOCK: opening a FIFO the user picked must not hang the worker.
+- `int fd = plat_open(path, O_RDONLY | PLAT_O_CLOEXEC | PLAT_O_NONBLOCK, 0);` — O_NONBLOCK: opening a FIFO the user picked must not hang the worker. `plat_open` failures map `EACCES`/`EPERM` to `ERR_FORBIDDEN` and `ENOENT`/`ENOTDIR` to `ERR_NOT_FOUND` so the UI explains why a file could not be read; `cache_read_fd` takes `empty_err` so `media_read_file` reports 0-byte user files as `ERR_FRAME_EMPTY` while `media_cache_read` keeps `ERR_NOT_FOUND` for an empty cache file.
 
 ## `cache.h`
 - `#define MEDIA_CACHE_PATH_BYTES 1024u` — Local disk cache of attachment blobs: one file per blob in a private directory (mode 0700), named by the lowercase hex SHA-256 of its content. Remote file names never become paths (CLAUDE.md §1, path traversal).
@@ -55,7 +55,7 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `ErrCode media_cache_put_trusted(MediaCache *cache, const uint8_t sha256[ATTACH_SHA256_BYTES],` — Writes bytes whose digest the caller just computed itself (local uploads).
 - `ErrCode media_cache_read(const MediaCache *cache, const uint8_t sha256[ATTACH_SHA256_BYTES],` — Reads a cached blob into a new buffer (release with bigbuf_free). ERR_NOT_FOUND if absent, ERR_TOO_LARGE above max_bytes.
 - `ErrCode media_cache_export(const MediaCache *cache, const uint8_t sha256[ATTACH_SHA256_BYTES],` — Copies a cached blob to a destination the user picked in a save dialog.
-- `ErrCode media_read_file(const char *path, uint64_t max_bytes, uint8_t **out_bytes, size_t *ou...` — Reads a regular file the user chose (upload source) into a new buffer (release with bigbuf_free). Refuses directories, devices and anything over max_bytes.
+- `ErrCode media_read_file(const char *path, uint64_t max_bytes, uint8_t **out_bytes, size_t *ou...` — Reads a regular file the user chose (upload source) into a new buffer (release with bigbuf_free). Returns `ERR_TOO_LARGE` above `max_bytes`, `ERR_FRAME_EMPTY` for 0-byte files, `ERR_FORBIDDEN` on permission denied, `ERR_NOT_FOUND` when missing, and `ERR_IO` for directories, devices, or other read errors.
 
 ## `call_dsp.c`
 - `#define HP_ALPHA            0.9895f` — ~80 Hz cutoff at 48 kHz.
@@ -464,7 +464,7 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 ## `worker.c`
 - `#define WORKER_WAIT_MS         100u` — Lets threads notice should_stop while idle or blocked on a full result queue.
 - `MediaCache *cache;` — Borrowed; outlives the worker.
-- `static ErrCode worker_prepare_bytes(MediaWorker *w, const MediaJob *job, uint8_t *bytes, size...` — Jobs (run on worker threads)
+- `static ErrCode worker_prepare_bytes(MediaWorker *w, const MediaJob *job, uint8_t *bytes, size...` — Jobs (run on worker threads). `worker_prepare_upload` and `worker_prepare_memory` copy `job->channel_id` and `job->stage_token` into `out->data.prepared` before calling `media_read_file` or `worker_prepare_bytes` so failures still identify the staged tray slot on the UI thread instead of leaving it stuck on `"..."`.
 - `ErrCode err = media_cache_put_trusted(w->cache, att.sha256, (ByteSlice){bytes, len});` — The sender sees its own attachment from the cache without downloading it.
 - `LOG_WARN("could not cache an upload: %s", err_str(err));` — Not fatal.
 - `static ErrCode worker_present(ByteSlice data, AttachKind kind, uint32_t max_side, MediaResult...` — Thumbnails for pictures; audio and plain files only need to be present.

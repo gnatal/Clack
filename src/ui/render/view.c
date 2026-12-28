@@ -294,6 +294,9 @@ static UiHit ui_hit_classify_profile(Clay_ElementId id) {
     } else if (ui_id_is(id, INPUT_BAR_STAGE_REMOVE_ID)) {
         hit.kind = UI_HIT_STAGE_REMOVE;
         hit.index = id.offset;
+    } else if (ui_id_is(id, INPUT_BAR_STAGE_ERROR_DISMISS_ID)) {
+        hit.kind = UI_HIT_STAGE_ERROR_DISMISS;
+        hit.index = id.offset;
     } else if (ui_id_is(id, CHAT_FEED_REPLY_ID) || ui_id_is(id, CHAT_FEED_THREAD_BAR_ID)) {
         hit.kind = UI_HIT_MSG_REPLY;
         hit.index = id.offset;
@@ -804,6 +807,7 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_REMIND_PRESET:
     case UI_HIT_FORWARD_TARGET:
     case UI_HIT_KEY_NOTICE_DISMISS:
+    case UI_HIT_STAGE_ERROR_DISMISS:
     case UI_HIT_SNIPPET_LANG_PREV:
     case UI_HIT_SNIPPET_LANG_NEXT:
     case UI_HIT_TRANSLATE_TOGGLE:

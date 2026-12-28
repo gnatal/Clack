@@ -498,6 +498,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `CHECK(media_sniff((ByteSlice){png, 3}) == ATTACH_KIND_FILE);` — Too short.
 - `media_fit_size(64, 48, 400, &w, &h);` — Never upscales.
 - `media_fit_size(16384, 1, 64, &w, &h);` — Never returns 0.
+- `static void test_read_file_refuses_directories(void)` — Verifies `media_read_file` returns distinct error codes: `ERR_IO` for directories, `ERR_NOT_FOUND` for missing paths, `ERR_FRAME_EMPTY` for 0-byte files, `ERR_TOO_LARGE` above `max_bytes`, and `ERR_FORBIDDEN` for unreadable (`0000`) files (when not running as root).
 - `static void test_cache_round_trip_and_integrity(char *dir) {` — Disk cache
 - `CHECK(strstr(path, hex) != NULL);` — Named by digest, nothing else.
 

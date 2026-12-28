@@ -226,8 +226,39 @@ static void input_bar_upload_line(const AppUpload *up, Arena *frame) {
     }
 }
 
+static void input_bar_stage_error(const AppAttachmentTray *tray, bool in_thread, Arena *frame) {
+    if (tray == NULL || tray->error[0] == '\0') {
+        return;
+    }
+    StrSlice msg = str_from_cstr(tray->error);
+    if (tray->error_count > 1u) {
+        msg = ui_frame_format(frame, TR("%.*s (%u more)"), (int)msg.len, msg.ptr,
+                              (unsigned)(tray->error_count - 1u));
+    }
+    CLAY({
+        .id = CLAY_IDI(INPUT_BAR_STAGE_ERROR_ID, in_thread ? 1u : 0u),
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+            .padding = {THEME_PAD_S, THEME_PAD_S, 4, 4},
+            .childGap = THEME_PAD_S,
+            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+        },
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+        .border = {.color = THEME_STATUS_ERROR, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
+            CLAY_TEXT(clay_str(msg), input_bar_small_text(THEME_TEXT));
+        }
+        IconTool dismiss = {.icon = UI_ICON_CLOSE, .tooltip = str_from_cstr(TR("Dismiss")),
+                            .is_tip_above = true};
+        icon_tool(CLAY_IDI(INPUT_BAR_STAGE_ERROR_DISMISS_ID, in_thread ? 1u : 0u), &dismiss, frame);
+    }
+}
+
 void input_bar_transfers_for(const AppState *state, uint64_t parent_id, Arena *frame) {
-    const AppAttachmentTray *tray = (parent_id != 0) ? &state->thread.attachments : &state->attachments;
+    bool in_thread = parent_id != 0;
+    const AppAttachmentTray *tray = in_thread ? &state->thread.attachments : &state->attachments;
+    input_bar_stage_error(tray, in_thread, frame);
     uint32_t preparing = 0;
     for (size_t i = 0; i < tray->count; i++) {
         if (!tray->items[i].is_ready) {

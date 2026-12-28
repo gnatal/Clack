@@ -24,6 +24,7 @@ static void app_composer_reset_suggestions(AppState *state) {
 
 static void app_composer_reset(AppState *state) {
     input_edit_clear(&state->input);
+    app_media_dismiss_stage_error(state, false);
     app_draft_save_active(state);
     app_composer_reset_suggestions(state);
 }
