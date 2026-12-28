@@ -263,150 +263,97 @@ static UiHit ui_hit_classify_viewer(Clay_ElementId id) {
     return hit;
 }
 
+typedef struct {
+    const char *label;
+    UiHitKind kind;
+    bool has_index;
+} UiHitRule;
+
+static UiHit ui_hit_match(const UiHitRule *rules, size_t count, Clay_ElementId id) {
+    for (size_t i = 0; i < count; i++) {
+        if (ui_id_is(id, rules[i].label)) {
+            return (UiHit){.kind = rules[i].kind, .index = rules[i].has_index ? id.offset : 0u};
+        }
+    }
+    return (UiHit){0};
+}
+
+static UiHit ui_hit_classify_text_field(Clay_ElementId id) {
+    if (!ui_id_is(id, INPUT_BAR_FIELD_ID)) {
+        return (UiHit){0};
+    }
+    if (id.offset >= (uint32_t)INPUT_FIELD_MODAL) {
+        return (UiHit){.kind = UI_HIT_MODAL_FIELD, .index = id.offset - (uint32_t)INPUT_FIELD_MODAL};
+    }
+    if (id.offset == (uint32_t)INPUT_FIELD_THREAD) {
+        return (UiHit){.kind = UI_HIT_THREAD_FIELD};
+    }
+    if (id.offset == (uint32_t)INPUT_FIELD_COMPOSER) {
+        return (UiHit){.kind = UI_HIT_COMPOSER_FIELD};
+    }
+    return (UiHit){0};
+}
+
+static const UiHitRule PROFILE_HIT_RULES[] = {
+    {SETTINGS_LINK_UNFURL_ID, UI_HIT_LINK_UNFURL_TOGGLE, false},
+    {INPUT_BAR_FORMAT_TOGGLE_ID, UI_HIT_FORMAT_TOGGLE, false},
+    {INPUT_BAR_FORMAT_BTN_ID, UI_HIT_FORMAT_APPLY, true},
+    {INPUT_BAR_EDIT_CANCEL_ID, UI_HIT_EDIT_CANCEL, false},
+    {INPUT_BAR_SEND_ID, UI_HIT_INPUT_SEND, false},
+    {INPUT_BAR_MENTION_ID, UI_HIT_MENTION_INSERT, false},
+    {INPUT_BAR_VIDEO_ID, UI_HIT_INPUT_VIDEO, false},
+    {INPUT_BAR_MIC_ID, UI_HIT_INPUT_MIC, false},
+    {INPUT_BAR_CODE_ID, UI_HIT_INPUT_CODE, false},
+    {INPUT_BAR_STAGE_REMOVE_ID, UI_HIT_STAGE_REMOVE, true},
+    {INPUT_BAR_STAGE_ERROR_DISMISS_ID, UI_HIT_STAGE_ERROR_DISMISS, true},
+    {CHAT_FEED_REPLY_ID, UI_HIT_MSG_REPLY, true},
+    {CHAT_FEED_THREAD_BAR_ID, UI_HIT_MSG_REPLY, true},
+    {CHAT_FEED_EDIT_ID, UI_HIT_MSG_EDIT, true},
+    {CHAT_FEED_DELETE_ID, UI_HIT_MSG_DELETE, true},
+    {THREAD_PANEL_CLOSE_ID, UI_HIT_THREAD_CLOSE, false},
+    {THREAD_PANEL_BROADCAST_ID, UI_HIT_THREAD_BROADCAST_TOGGLE, false},
+    {THREAD_PANEL_ATTACH_ID, UI_HIT_THREAD_ATTACH, false},
+    {THREAD_PANEL_EMOJI_ID, UI_HIT_THREAD_EMOJI_BUTTON, false},
+    {THREAD_PANEL_FORMAT_TOGGLE_ID, UI_HIT_THREAD_FORMAT_TOGGLE, false},
+    {THREAD_PANEL_FORMAT_BTN_ID, UI_HIT_THREAD_FORMAT_APPLY, true},
+    {THREAD_PANEL_SEND_ID, UI_HIT_THREAD_SEND, false},
+    {THREAD_PANEL_MENTION_ID, UI_HIT_THREAD_MENTION_INSERT, false},
+    {THREAD_PANEL_STAGE_REMOVE_ID, UI_HIT_THREAD_STAGE_REMOVE, true},
+    {THREAD_PANEL_MEDIA_PLAY_ID, UI_HIT_THREAD_MEDIA_PLAY, true},
+    {THREAD_PANEL_MEDIA_BOX_ID, UI_HIT_THREAD_MEDIA_PLAY, true},
+    {THREAD_PANEL_MEDIA_SCRUB_ID, UI_HIT_THREAD_MEDIA_SCRUB, true},
+    {THREAD_PANEL_MEDIA_SAVE_ID, UI_HIT_THREAD_MEDIA_SAVE, true},
+    {THREAD_PANEL_MEDIA_EXPAND_ID, UI_HIT_THREAD_MEDIA_EXPAND, true},
+    {THREAD_PANEL_REACTION_ID, UI_HIT_THREAD_REACTION, true},
+    {THREAD_PANEL_ADD_REACT_ID, UI_HIT_THREAD_ADD_REACTION, true},
+    {SIDEBAR_THREADS_ID, UI_HIT_THREADS_VIEW, false},
+    {THREADS_VIEW_ITEM_ID, UI_HIT_THREADS_ITEM, true},
+    {MODAL_SIGN_OUT_ID, UI_HIT_SIGN_OUT, false},
+    {MODAL_AVATAR_PICK_ID, UI_HIT_AVATAR_PICK, false},
+    {MODAL_AVATAR_REMOVE_ID, UI_HIT_AVATAR_REMOVE, false},
+    {MODAL_AVATAR_CROP_ID, UI_HIT_AVATAR_CROP, false},
+    {MODAL_AVATAR_ZOOM_ID, UI_HIT_AVATAR_ZOOM, false},
+    {MODAL_AVATAR_ZOOM_STEP_ID, UI_HIT_AVATAR_ZOOM_STEP, true},
+    {SIDEBAR_PROFILE_ID, UI_HIT_PROFILE_OPEN, false},
+    {SIDEBAR_SETTINGS_ID, UI_HIT_SETTINGS_OPEN, false},
+    {SETTINGS_TAB_ID, UI_HIT_SETTINGS_TAB, true},
+    {SETTINGS_THEME_PRESET_ID, UI_HIT_THEME_SELECT_PRESET, true},
+    {SETTINGS_THEME_CUSTOM_ID, UI_HIT_THEME_SELECT_CUSTOM, true},
+    {SETTINGS_THEME_IMPORT_ID, UI_HIT_THEME_IMPORT, false},
+    {SETTINGS_ZOOM_OUT_ID, UI_HIT_ZOOM_OUT, false},
+    {SETTINGS_ZOOM_IN_ID, UI_HIT_ZOOM_IN, false},
+    {SETTINGS_ZOOM_RESET_ID, UI_HIT_ZOOM_RESET, false},
+    {SETTINGS_DENSITY_ID, UI_HIT_DENSITY_SET, true},
+    {SETTINGS_REDUCED_MOTION_ID, UI_HIT_REDUCED_MOTION_TOGGLE, false},
+    {MODAL_CLOSE_ID, UI_HIT_MODAL_CLOSE, false},
+    {WELCOME_MODE_ID, UI_HIT_AUTH_MODE, true},
+    {SETTINGS_READ_RECEIPTS_ID, UI_HIT_READ_RECEIPTS_TOGGLE, false},
+    {MEMBER_LIST_ROW_ID, UI_HIT_MEMBER, true},
+    {SIDEBAR_NEW_DM_ID, UI_HIT_NEW_DM, false},
+};
+
 static UiHit ui_hit_classify_profile(Clay_ElementId id) {
-    UiHit hit = {0};
-    if (ui_id_is(id, INPUT_BAR_FIELD_ID) && id.offset >= (uint32_t)INPUT_FIELD_MODAL) {
-        hit.kind = UI_HIT_MODAL_FIELD;
-        hit.index = id.offset - (uint32_t)INPUT_FIELD_MODAL;
-    } else if (ui_id_is(id, INPUT_BAR_FIELD_ID) && id.offset == (uint32_t)INPUT_FIELD_THREAD) {
-        hit.kind = UI_HIT_THREAD_FIELD;
-    } else if (ui_id_is(id, INPUT_BAR_FIELD_ID) && id.offset == (uint32_t)INPUT_FIELD_COMPOSER) {
-        hit.kind = UI_HIT_COMPOSER_FIELD;
-    } else if (ui_id_is(id, SETTINGS_LINK_UNFURL_ID)) {
-        hit.kind = UI_HIT_LINK_UNFURL_TOGGLE;
-    } else if (ui_id_is(id, INPUT_BAR_FORMAT_TOGGLE_ID)) {
-        hit.kind = UI_HIT_FORMAT_TOGGLE;
-    } else if (ui_id_is(id, INPUT_BAR_FORMAT_BTN_ID)) {
-        hit.kind = UI_HIT_FORMAT_APPLY;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, INPUT_BAR_EDIT_CANCEL_ID)) {
-        hit.kind = UI_HIT_EDIT_CANCEL;
-    } else if (ui_id_is(id, INPUT_BAR_SEND_ID)) {
-        hit.kind = UI_HIT_INPUT_SEND;
-    } else if (ui_id_is(id, INPUT_BAR_MENTION_ID)) {
-        hit.kind = UI_HIT_MENTION_INSERT;
-    } else if (ui_id_is(id, INPUT_BAR_VIDEO_ID)) {
-        hit.kind = UI_HIT_INPUT_VIDEO;
-    } else if (ui_id_is(id, INPUT_BAR_MIC_ID)) {
-        hit.kind = UI_HIT_INPUT_MIC;
-    } else if (ui_id_is(id, INPUT_BAR_CODE_ID)) {
-        hit.kind = UI_HIT_INPUT_CODE;
-    } else if (ui_id_is(id, INPUT_BAR_STAGE_REMOVE_ID)) {
-        hit.kind = UI_HIT_STAGE_REMOVE;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, INPUT_BAR_STAGE_ERROR_DISMISS_ID)) {
-        hit.kind = UI_HIT_STAGE_ERROR_DISMISS;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, CHAT_FEED_REPLY_ID) || ui_id_is(id, CHAT_FEED_THREAD_BAR_ID)) {
-        hit.kind = UI_HIT_MSG_REPLY;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, CHAT_FEED_EDIT_ID)) {
-        hit.kind = UI_HIT_MSG_EDIT;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, CHAT_FEED_DELETE_ID)) {
-        hit.kind = UI_HIT_MSG_DELETE;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, THREAD_PANEL_CLOSE_ID)) {
-        hit.kind = UI_HIT_THREAD_CLOSE;
-    } else if (ui_id_is(id, THREAD_PANEL_BROADCAST_ID)) {
-        hit.kind = UI_HIT_THREAD_BROADCAST_TOGGLE;
-    } else if (ui_id_is(id, THREAD_PANEL_ATTACH_ID)) {
-        hit.kind = UI_HIT_THREAD_ATTACH;
-    } else if (ui_id_is(id, THREAD_PANEL_EMOJI_ID)) {
-        hit.kind = UI_HIT_THREAD_EMOJI_BUTTON;
-    } else if (ui_id_is(id, THREAD_PANEL_FORMAT_TOGGLE_ID)) {
-        hit.kind = UI_HIT_THREAD_FORMAT_TOGGLE;
-    } else if (ui_id_is(id, THREAD_PANEL_FORMAT_BTN_ID)) {
-        hit.kind = UI_HIT_THREAD_FORMAT_APPLY;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, THREAD_PANEL_SEND_ID)) {
-        hit.kind = UI_HIT_THREAD_SEND;
-    } else if (ui_id_is(id, THREAD_PANEL_MENTION_ID)) {
-        hit.kind = UI_HIT_THREAD_MENTION_INSERT;
-    } else if (ui_id_is(id, THREAD_PANEL_STAGE_REMOVE_ID)) {
-        hit.kind = UI_HIT_THREAD_STAGE_REMOVE;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, THREAD_PANEL_MEDIA_PLAY_ID) || ui_id_is(id, THREAD_PANEL_MEDIA_BOX_ID)) {
-        hit.kind = UI_HIT_THREAD_MEDIA_PLAY;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, THREAD_PANEL_MEDIA_SCRUB_ID)) {
-        hit.kind = UI_HIT_THREAD_MEDIA_SCRUB;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, THREAD_PANEL_MEDIA_SAVE_ID)) {
-        hit.kind = UI_HIT_THREAD_MEDIA_SAVE;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, THREAD_PANEL_MEDIA_EXPAND_ID)) {
-        hit.kind = UI_HIT_THREAD_MEDIA_EXPAND;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, THREAD_PANEL_REACTION_ID)) {
-        hit.kind = UI_HIT_THREAD_REACTION;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, THREAD_PANEL_ADD_REACT_ID)) {
-        hit.kind = UI_HIT_THREAD_ADD_REACTION;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, SIDEBAR_THREADS_ID)) {
-        hit.kind = UI_HIT_THREADS_VIEW;
-    } else if (ui_id_is(id, THREADS_VIEW_ITEM_ID)) {
-        hit.kind = UI_HIT_THREADS_ITEM;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, MODAL_SIGN_OUT_ID)) {
-        hit.kind = UI_HIT_SIGN_OUT;
-    } else if (ui_id_is(id, MODAL_AVATAR_PICK_ID)) {
-        hit.kind = UI_HIT_AVATAR_PICK;
-    } else if (ui_id_is(id, MODAL_AVATAR_REMOVE_ID)) {
-        hit.kind = UI_HIT_AVATAR_REMOVE;
-    } else if (ui_id_is(id, MODAL_AVATAR_CROP_ID)) {
-        hit.kind = UI_HIT_AVATAR_CROP;
-    } else if (ui_id_is(id, MODAL_AVATAR_ZOOM_ID)) {
-        hit.kind = UI_HIT_AVATAR_ZOOM;
-    } else if (ui_id_is(id, MODAL_AVATAR_ZOOM_STEP_ID)) {
-        hit.kind = UI_HIT_AVATAR_ZOOM_STEP;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, SIDEBAR_PROFILE_ID)) {
-        hit.kind = UI_HIT_PROFILE_OPEN;
-    } else if (ui_id_is(id, SIDEBAR_SETTINGS_ID)) {
-        hit.kind = UI_HIT_SETTINGS_OPEN;
-    } else if (ui_id_is(id, SETTINGS_TAB_ID)) {
-        hit.kind = UI_HIT_SETTINGS_TAB;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, SETTINGS_THEME_PRESET_ID)) {
-        hit.kind = UI_HIT_THEME_SELECT_PRESET;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, SETTINGS_THEME_CUSTOM_ID)) {
-        hit.kind = UI_HIT_THEME_SELECT_CUSTOM;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, SETTINGS_THEME_IMPORT_ID)) {
-        hit.kind = UI_HIT_THEME_IMPORT;
-    } else if (ui_id_is(id, SETTINGS_ZOOM_OUT_ID)) {
-        hit.kind = UI_HIT_ZOOM_OUT;
-    } else if (ui_id_is(id, SETTINGS_ZOOM_IN_ID)) {
-        hit.kind = UI_HIT_ZOOM_IN;
-    } else if (ui_id_is(id, SETTINGS_ZOOM_RESET_ID)) {
-        hit.kind = UI_HIT_ZOOM_RESET;
-    } else if (ui_id_is(id, SETTINGS_DENSITY_ID)) {
-        hit.kind = UI_HIT_DENSITY_SET;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, SETTINGS_REDUCED_MOTION_ID)) {
-        hit.kind = UI_HIT_REDUCED_MOTION_TOGGLE;
-    } else if (ui_id_is(id, MODAL_CLOSE_ID)) {
-        hit.kind = UI_HIT_MODAL_CLOSE;
-    } else if (ui_id_is(id, WELCOME_MODE_ID)) {
-        hit.kind = UI_HIT_AUTH_MODE;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, SETTINGS_READ_RECEIPTS_ID)) {
-        hit.kind = UI_HIT_READ_RECEIPTS_TOGGLE;
-    } else if (ui_id_is(id, MEMBER_LIST_ROW_ID)) {
-        hit.kind = UI_HIT_MEMBER;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, SIDEBAR_NEW_DM_ID)) {
-        hit.kind = UI_HIT_NEW_DM;
-    } else {
-        hit = ui_hit_classify_emoji(id);
-    }
-    if (hit.kind == UI_HIT_NONE) {
-        hit = ui_hit_classify_viewer(id);
-    }
-    return hit;
+    return ui_hit_match(PROFILE_HIT_RULES, sizeof(PROFILE_HIT_RULES) / sizeof(PROFILE_HIT_RULES[0]), id);
 }
 
 static UiHit ui_hit_classify_group(Clay_ElementId id) {
@@ -427,232 +374,148 @@ static UiHit ui_hit_classify_group(Clay_ElementId id) {
     return hit;
 }
 
+static const UiHitRule PRODUCTIVITY_HIT_RULES[] = {
+    {CHAT_FEED_PIN_ID, UI_HIT_MSG_PIN, true},
+    {CHAT_FEED_MARK_UNREAD_ID, UI_HIT_MSG_MARK_UNREAD, true},
+    {CHAT_FEED_COPY_LINK_ID, UI_HIT_MSG_COPY_LINK, true},
+    {CHAT_FEED_JUMP_UNREAD_ID, UI_HIT_JUMP_UNREAD, true},
+    {CHANNEL_HEADER_PINS_ID, UI_HIT_PINS_OPEN, true},
+    {PINS_PANEL_CLOSE_ID, UI_HIT_PINS_CLOSE, true},
+    {PINS_PANEL_JUMP_ID, UI_HIT_PIN_JUMP, true},
+    {PINS_PANEL_UNPIN_ID, UI_HIT_PIN_UNPIN, true},
+    {SIDEBAR_UNREADS_ID, UI_HIT_UNREADS_VIEW, true},
+    {SIDEBAR_LATER_ID, UI_HIT_LATER_VIEW, true},
+    {SIDEBAR_SCHEDULED_ID, UI_HIT_SCHEDULED_VIEW, true},
+    {PROD_LATER_TAB_ID, UI_HIT_LATER_TAB, true},
+    {PROD_BOOKMARK_JUMP_ID, UI_HIT_BOOKMARK_JUMP, true},
+    {PROD_BOOKMARK_STATUS_ID, UI_HIT_BOOKMARK_STATUS, true},
+    {PROD_BOOKMARK_REMOVE_ID, UI_HIT_BOOKMARK_REMOVE, true},
+    {PROD_REMINDER_SNOOZE_ID, UI_HIT_REMINDER_SNOOZE, true},
+    {PROD_REMINDER_COMPLETE_ID, UI_HIT_REMINDER_COMPLETE, true},
+    {PROD_REMINDER_RESTORE_ID, UI_HIT_REMINDER_RESTORE, true},
+    {PROD_REMINDER_REMOVE_ID, UI_HIT_REMINDER_REMOVE, true},
+    {PROD_REMINDER_JUMP_ID, UI_HIT_REMINDER_JUMP, true},
+    {PROD_SCHEDULED_EDIT_ID, UI_HIT_SCHEDULED_EDIT, true},
+    {PROD_SCHEDULED_SEND_NOW_ID, UI_HIT_SCHEDULED_SEND_NOW, true},
+    {PROD_SCHEDULED_CANCEL_ID, UI_HIT_SCHEDULED_CANCEL, true},
+    {CHAT_FEED_SAVE_LATER_ID, UI_HIT_MSG_SAVE_LATER, true},
+    {CHAT_FEED_REMIND_ID, UI_HIT_MSG_REMIND, true},
+    {CHAT_FEED_FORWARD_ID, UI_HIT_MSG_FORWARD, true},
+    {CHAT_FEED_QUOTE_ID, UI_HIT_MSG_QUOTE, true},
+    {CHAT_FEED_TRANSLATE_ID, UI_HIT_MSG_TRANSLATE, true},
+    {CHAT_FEED_MORE_ID, UI_HIT_MSG_MORE, true},
+    {CHAT_FEED_REPORT_ID, UI_HIT_MSG_REPORT, true},
+    {INPUT_BAR_SEND_LATER_ID, UI_HIT_SEND_LATER_MENU, true},
+    {INPUT_BAR_SEND_LATER_PRESET_ID, UI_HIT_SEND_LATER_PRESET, true},
+    {INPUT_BAR_SNIPPET_ID, UI_HIT_SNIPPET_OPEN, true},
+    {CHAT_FEED_SNIPPET_TOGGLE_ID, UI_HIT_SNIPPET_TOGGLE, true},
+    {CHAT_FEED_SNIPPET_COPY_ID, UI_HIT_SNIPPET_COPY, true},
+    {CHAT_FEED_SNIPPET_SAVE_ID, UI_HIT_SNIPPET_SAVE, true},
+    {CHAT_FEED_TRANSLATE_DISMISS_ID, UI_HIT_TRANSLATE_DISMISS, true},
+    {MODAL_REMIND_PRESET_ID, UI_HIT_REMIND_PRESET, true},
+    {MODAL_FORWARD_TARGET_ID, UI_HIT_FORWARD_TARGET, true},
+    {KEY_NOTICE_DISMISS_ID, UI_HIT_KEY_NOTICE_DISMISS, true},
+    {MODAL_SNIPPET_LANG_PREV_ID, UI_HIT_SNIPPET_LANG_PREV, true},
+    {MODAL_SNIPPET_LANG_NEXT_ID, UI_HIT_SNIPPET_LANG_NEXT, true},
+    {SETTINGS_TRANSLATE_TOGGLE_ID, UI_HIT_TRANSLATE_TOGGLE, true},
+    {SETTINGS_TRANSLATE_CONFIG_ID, UI_HIT_TRANSLATE_CONFIGURE, true},
+};
+
 static UiHit ui_hit_classify_productivity(Clay_ElementId id) {
-    UiHit hit = {0};
-    if (ui_id_is(id, CHAT_FEED_PIN_ID)) {
-        hit.kind = UI_HIT_MSG_PIN;
-    } else if (ui_id_is(id, CHAT_FEED_MARK_UNREAD_ID)) {
-        hit.kind = UI_HIT_MSG_MARK_UNREAD;
-    } else if (ui_id_is(id, CHAT_FEED_COPY_LINK_ID)) {
-        hit.kind = UI_HIT_MSG_COPY_LINK;
-    } else if (ui_id_is(id, CHAT_FEED_JUMP_UNREAD_ID)) {
-        hit.kind = UI_HIT_JUMP_UNREAD;
-    } else if (ui_id_is(id, CHANNEL_HEADER_PINS_ID)) {
-        hit.kind = UI_HIT_PINS_OPEN;
-    } else if (ui_id_is(id, PINS_PANEL_CLOSE_ID)) {
-        hit.kind = UI_HIT_PINS_CLOSE;
-    } else if (ui_id_is(id, PINS_PANEL_JUMP_ID)) {
-        hit.kind = UI_HIT_PIN_JUMP;
-    } else if (ui_id_is(id, PINS_PANEL_UNPIN_ID)) {
-        hit.kind = UI_HIT_PIN_UNPIN;
-    } else if (ui_id_is(id, SIDEBAR_UNREADS_ID)) {
-        hit.kind = UI_HIT_UNREADS_VIEW;
-    } else if (ui_id_is(id, SIDEBAR_LATER_ID)) {
-        hit.kind = UI_HIT_LATER_VIEW;
-    } else if (ui_id_is(id, SIDEBAR_SCHEDULED_ID)) {
-        hit.kind = UI_HIT_SCHEDULED_VIEW;
-    } else if (ui_id_is(id, PROD_LATER_TAB_ID)) {
-        hit.kind = UI_HIT_LATER_TAB;
-    } else if (ui_id_is(id, PROD_BOOKMARK_JUMP_ID)) {
-        hit.kind = UI_HIT_BOOKMARK_JUMP;
-    } else if (ui_id_is(id, PROD_BOOKMARK_STATUS_ID)) {
-        hit.kind = UI_HIT_BOOKMARK_STATUS;
-    } else if (ui_id_is(id, PROD_BOOKMARK_REMOVE_ID)) {
-        hit.kind = UI_HIT_BOOKMARK_REMOVE;
-    } else if (ui_id_is(id, PROD_REMINDER_SNOOZE_ID)) {
-        hit.kind = UI_HIT_REMINDER_SNOOZE;
-    } else if (ui_id_is(id, PROD_REMINDER_COMPLETE_ID)) {
-        hit.kind = UI_HIT_REMINDER_COMPLETE;
-    } else if (ui_id_is(id, PROD_REMINDER_RESTORE_ID)) {
-        hit.kind = UI_HIT_REMINDER_RESTORE;
-    } else if (ui_id_is(id, PROD_REMINDER_REMOVE_ID)) {
-        hit.kind = UI_HIT_REMINDER_REMOVE;
-    } else if (ui_id_is(id, PROD_REMINDER_JUMP_ID)) {
-        hit.kind = UI_HIT_REMINDER_JUMP;
-    } else if (ui_id_is(id, PROD_SCHEDULED_EDIT_ID)) {
-        hit.kind = UI_HIT_SCHEDULED_EDIT;
-    } else if (ui_id_is(id, PROD_SCHEDULED_SEND_NOW_ID)) {
-        hit.kind = UI_HIT_SCHEDULED_SEND_NOW;
-    } else if (ui_id_is(id, PROD_SCHEDULED_CANCEL_ID)) {
-        hit.kind = UI_HIT_SCHEDULED_CANCEL;
-    } else if (ui_id_is(id, CHAT_FEED_SAVE_LATER_ID)) {
-        hit.kind = UI_HIT_MSG_SAVE_LATER;
-    } else if (ui_id_is(id, CHAT_FEED_REMIND_ID)) {
-        hit.kind = UI_HIT_MSG_REMIND;
-    } else if (ui_id_is(id, CHAT_FEED_FORWARD_ID)) {
-        hit.kind = UI_HIT_MSG_FORWARD;
-    } else if (ui_id_is(id, CHAT_FEED_QUOTE_ID)) {
-        hit.kind = UI_HIT_MSG_QUOTE;
-    } else if (ui_id_is(id, CHAT_FEED_TRANSLATE_ID)) {
-        hit.kind = UI_HIT_MSG_TRANSLATE;
-    } else if (ui_id_is(id, CHAT_FEED_MORE_ID)) {
-        hit.kind = UI_HIT_MSG_MORE;
-    } else if (ui_id_is(id, CHAT_FEED_REPORT_ID)) {
-        hit.kind = UI_HIT_MSG_REPORT;
-    } else if (ui_id_is(id, INPUT_BAR_SEND_LATER_ID)) {
-        hit.kind = UI_HIT_SEND_LATER_MENU;
-    } else if (ui_id_is(id, INPUT_BAR_SEND_LATER_PRESET_ID)) {
-        hit.kind = UI_HIT_SEND_LATER_PRESET;
-    } else if (ui_id_is(id, INPUT_BAR_SNIPPET_ID)) {
-        hit.kind = UI_HIT_SNIPPET_OPEN;
-    } else if (ui_id_is(id, CHAT_FEED_SNIPPET_TOGGLE_ID)) {
-        hit.kind = UI_HIT_SNIPPET_TOGGLE;
-    } else if (ui_id_is(id, CHAT_FEED_SNIPPET_COPY_ID)) {
-        hit.kind = UI_HIT_SNIPPET_COPY;
-    } else if (ui_id_is(id, CHAT_FEED_SNIPPET_SAVE_ID)) {
-        hit.kind = UI_HIT_SNIPPET_SAVE;
-    } else if (ui_id_is(id, CHAT_FEED_TRANSLATE_DISMISS_ID)) {
-        hit.kind = UI_HIT_TRANSLATE_DISMISS;
-    } else if (ui_id_is(id, MODAL_REMIND_PRESET_ID)) {
-        hit.kind = UI_HIT_REMIND_PRESET;
-    } else if (ui_id_is(id, MODAL_FORWARD_TARGET_ID)) {
-        hit.kind = UI_HIT_FORWARD_TARGET;
-    } else if (ui_id_is(id, KEY_NOTICE_DISMISS_ID)) {
-        hit.kind = UI_HIT_KEY_NOTICE_DISMISS;
-    } else if (ui_id_is(id, MODAL_SNIPPET_LANG_PREV_ID)) {
-        hit.kind = UI_HIT_SNIPPET_LANG_PREV;
-    } else if (ui_id_is(id, MODAL_SNIPPET_LANG_NEXT_ID)) {
-        hit.kind = UI_HIT_SNIPPET_LANG_NEXT;
-    } else if (ui_id_is(id, SETTINGS_TRANSLATE_TOGGLE_ID)) {
-        hit.kind = UI_HIT_TRANSLATE_TOGGLE;
-    } else if (ui_id_is(id, SETTINGS_TRANSLATE_CONFIG_ID)) {
-        hit.kind = UI_HIT_TRANSLATE_CONFIGURE;
-    }
-    hit.index = id.offset;
-    return hit;
+    return ui_hit_match(PRODUCTIVITY_HIT_RULES, sizeof(PRODUCTIVITY_HIT_RULES) / sizeof(PRODUCTIVITY_HIT_RULES[0]), id);
 }
+
+static const UiHitRule CALL_HIT_RULES[] = {
+    {CHANNEL_HEADER_HUDDLE_ID, UI_HIT_HUDDLE_TOGGLE, false},
+    {HUDDLE_BAR_MUTE_ID, UI_HIT_HUDDLE_MUTE, false},
+    {HUDDLE_BAR_VIDEO_ID, UI_HIT_HUDDLE_VIDEO, false},
+    {HUDDLE_BAR_SCREEN_ID, UI_HIT_HUDDLE_SCREEN, false},
+    {HUDDLE_BAR_RECORD_ID, UI_HIT_HUDDLE_RECORD, false},
+    {HUDDLE_BAR_BLUR_ID, UI_HIT_HUDDLE_BLUR, false},
+    {SETTINGS_CALL_BLUR_ID, UI_HIT_HUDDLE_BLUR, false},
+    {HUDDLE_BAR_CAPTIONS_ID, UI_HIT_HUDDLE_CAPTIONS, false},
+    {SETTINGS_CALL_CAPTIONS_ID, UI_HIT_HUDDLE_CAPTIONS, false},
+    {HUDDLE_BAR_THREAD_ID, UI_HIT_HUDDLE_THREAD, false},
+    {HUDDLE_BAR_LEAVE_ID, UI_HIT_HUDDLE_LEAVE, false},
+    {HUDDLE_BAR_CLEAR_ANN_ID, UI_HIT_HUDDLE_CLEAR_ANNOTATE, false},
+    {CHANNEL_HEADER_CALL_ID, UI_HIT_CALL_VOICE, false},
+    {CHANNEL_HEADER_VIDEO_ID, UI_HIT_CALL_VIDEO, false},
+    {CHANNEL_HEADER_DEVICES_ID, UI_HIT_CALL_DEVICES, false},
+    {CALL_BAR_DEVICES_ID, UI_HIT_CALL_DEVICES, false},
+    {CALL_BAR_ACCEPT_ID, UI_HIT_CALL_ACCEPT, false},
+    {CALL_BAR_ACCEPT_VIDEO_ID, UI_HIT_CALL_ACCEPT_VIDEO, false},
+    {CALL_BAR_DECLINE_ID, UI_HIT_CALL_DECLINE, false},
+    {CALL_BAR_MUTE_ID, UI_HIT_CALL_MUTE, false},
+    {CALL_BAR_CAM_ID, UI_HIT_CALL_CAMERA, false},
+    {CALL_BAR_SCREEN_ID, UI_HIT_CALL_SCREEN, false},
+    {CALL_BAR_BLUR_ID, UI_HIT_CALL_BLUR, false},
+    {CALL_BAR_HANGUP_ID, UI_HIT_CALL_HANGUP, false},
+    {CALL_BAR_RELAY_ID, UI_HIT_CALL_RELAY, false},
+    {MODAL_CALL_RELAY_ID, UI_HIT_CALL_RELAY, false},
+    {MODAL_CALL_MIC_ID, UI_HIT_CALL_PICK_MIC, true},
+    {MODAL_CALL_SPEAKER_ID, UI_HIT_CALL_PICK_SPEAKER, true},
+    {MODAL_CALL_CAMERA_ID, UI_HIT_CALL_PICK_CAMERA, true},
+};
 
 static UiHit ui_hit_classify_call(Clay_ElementId id) {
-    UiHit hit = {0};
-    if (ui_id_is(id, CHANNEL_HEADER_HUDDLE_ID)) {
-        hit.kind = UI_HIT_HUDDLE_TOGGLE;
-    } else if (ui_id_is(id, HUDDLE_BAR_MUTE_ID)) {
-        hit.kind = UI_HIT_HUDDLE_MUTE;
-    } else if (ui_id_is(id, HUDDLE_BAR_VIDEO_ID)) {
-        hit.kind = UI_HIT_HUDDLE_VIDEO;
-    } else if (ui_id_is(id, HUDDLE_BAR_SCREEN_ID)) {
-        hit.kind = UI_HIT_HUDDLE_SCREEN;
-    } else if (ui_id_is(id, HUDDLE_BAR_RECORD_ID)) {
-        hit.kind = UI_HIT_HUDDLE_RECORD;
-    } else if (ui_id_is(id, HUDDLE_BAR_BLUR_ID) || ui_id_is(id, SETTINGS_CALL_BLUR_ID)) {
-        hit.kind = UI_HIT_HUDDLE_BLUR;
-    } else if (ui_id_is(id, HUDDLE_BAR_CAPTIONS_ID) || ui_id_is(id, SETTINGS_CALL_CAPTIONS_ID)) {
-        hit.kind = UI_HIT_HUDDLE_CAPTIONS;
-    } else if (ui_id_is(id, HUDDLE_BAR_THREAD_ID)) {
-        hit.kind = UI_HIT_HUDDLE_THREAD;
-    } else if (ui_id_is(id, HUDDLE_BAR_LEAVE_ID)) {
-        hit.kind = UI_HIT_HUDDLE_LEAVE;
-    } else if (ui_id_is(id, HUDDLE_BAR_CLEAR_ANN_ID)) {
-        hit.kind = UI_HIT_HUDDLE_CLEAR_ANNOTATE;
-    } else if (ui_id_is(id, CHANNEL_HEADER_CALL_ID)) {
-        hit.kind = UI_HIT_CALL_VOICE;
-    } else if (ui_id_is(id, CHANNEL_HEADER_VIDEO_ID)) {
-        hit.kind = UI_HIT_CALL_VIDEO;
-    } else if (ui_id_is(id, CHANNEL_HEADER_DEVICES_ID) || ui_id_is(id, CALL_BAR_DEVICES_ID)) {
-        hit.kind = UI_HIT_CALL_DEVICES;
-    } else if (ui_id_is(id, CALL_BAR_ACCEPT_ID)) {
-        hit.kind = UI_HIT_CALL_ACCEPT;
-    } else if (ui_id_is(id, CALL_BAR_ACCEPT_VIDEO_ID)) {
-        hit.kind = UI_HIT_CALL_ACCEPT_VIDEO;
-    } else if (ui_id_is(id, CALL_BAR_DECLINE_ID)) {
-        hit.kind = UI_HIT_CALL_DECLINE;
-    } else if (ui_id_is(id, CALL_BAR_MUTE_ID)) {
-        hit.kind = UI_HIT_CALL_MUTE;
-    } else if (ui_id_is(id, CALL_BAR_CAM_ID)) {
-        hit.kind = UI_HIT_CALL_CAMERA;
-    } else if (ui_id_is(id, CALL_BAR_SCREEN_ID)) {
-        hit.kind = UI_HIT_CALL_SCREEN;
-    } else if (ui_id_is(id, CALL_BAR_BLUR_ID)) {
-        hit.kind = UI_HIT_CALL_BLUR;
-    } else if (ui_id_is(id, CALL_BAR_HANGUP_ID)) {
-        hit.kind = UI_HIT_CALL_HANGUP;
-    } else if (ui_id_is(id, CALL_BAR_RELAY_ID) || ui_id_is(id, MODAL_CALL_RELAY_ID)) {
-        hit.kind = UI_HIT_CALL_RELAY;
-    } else if (ui_id_is(id, MODAL_CALL_MIC_ID)) {
-        hit.kind = UI_HIT_CALL_PICK_MIC;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, MODAL_CALL_SPEAKER_ID)) {
-        hit.kind = UI_HIT_CALL_PICK_SPEAKER;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, MODAL_CALL_CAMERA_ID)) {
-        hit.kind = UI_HIT_CALL_PICK_CAMERA;
-        hit.index = id.offset;
-    } else {
-        hit = ui_hit_classify_group(id);
-    }
-    if (hit.kind == UI_HIT_NONE) {
-        hit = ui_hit_classify_productivity(id);
-    }
-    return hit;
+    return ui_hit_match(CALL_HIT_RULES, sizeof(CALL_HIT_RULES) / sizeof(CALL_HIT_RULES[0]), id);
 }
 
+static const UiHitRule MAIN_HIT_RULES[] = {
+    {SIDEBAR_ROW_ID, UI_HIT_CHANNEL, true},
+    {UNREADS_VIEW_ITEM_ID, UI_HIT_CHANNEL, true},
+    {ACTIVITY_BAR_TILE_ID, UI_HIT_WORKSPACE_TILE, true},
+    {ACTIVITY_BAR_ADD_ID, UI_HIT_WORKSPACE_ADD, false},
+    {ACTIVITY_BAR_USER_ID, UI_HIT_USER_MENU_TOGGLE, false},
+    {SETTINGS_INVITE_LINK_ID, UI_HIT_WORKSPACE_INVITE_CREATE, false},
+    {SIDEBAR_NEW_CHANNEL_ID, UI_HIT_NEW_CHANNEL, false},
+    {CHANNEL_HEADER_INVITE_ID, UI_HIT_INVITE, false},
+    {CHANNEL_HEADER_TRUST_KEY_ID, UI_HIT_E2EE_TRUST_KEY, false},
+    {MODAL_SUBMIT_ID, UI_HIT_MODAL_SUBMIT, false},
+    {MODAL_CANCEL_ID, UI_HIT_MODAL_CANCEL, false},
+    {MODAL_PANEL_ID, UI_HIT_MODAL_PANEL, false},
+    {MODAL_BACKDROP_ID, UI_HIT_MODAL_BACKDROP, false},
+    {INPUT_BAR_ATTACH_ID, UI_HIT_ATTACH, false},
+    {CHAT_FEED_MEDIA_PLAY_ID, UI_HIT_MEDIA_PLAY, true},
+    {CHAT_FEED_MEDIA_BOX_ID, UI_HIT_MEDIA_PLAY, true},
+    {CHAT_FEED_MEDIA_SCRUB_ID, UI_HIT_MEDIA_SCRUB, true},
+    {CHAT_FEED_MEDIA_SAVE_ID, UI_HIT_MEDIA_SAVE, true},
+    {ACCOUNT_ACTION_ID, UI_HIT_ACCOUNT_ACTION, true},
+    {CHANNEL_ACTION_ID, UI_HIT_CHANNEL_ACTION, true},
+    {APPS_ACTION_ID, UI_HIT_APPS_ACTION, true},
+    {POLISH_ACTION_ID, UI_HIT_POLISH_ACTION, true},
+    {ADMIN_ACTION_ID, UI_HIT_ADMIN_ACTION, true},
+    {ACCOUNT_USER_ID, UI_HIT_USER_CARD, true},
+};
+
+static UiHit ui_hit_classify_main(Clay_ElementId id) {
+    if (ui_id_is(id, KEY_NOTICE_TRUST_KEY_ID)) {
+        return (UiHit){.kind = UI_HIT_E2EE_TRUST_KEY, .index = id.offset + 1u};
+    }
+    return ui_hit_match(MAIN_HIT_RULES, sizeof(MAIN_HIT_RULES) / sizeof(MAIN_HIT_RULES[0]), id);
+}
+
+typedef UiHit (*UiHitClassifier)(Clay_ElementId id);
+
+static const UiHitClassifier HIT_CLASSIFIERS[] = {
+    ui_hit_classify_main,
+    ui_hit_classify_text_field,
+    ui_hit_classify_profile,
+    ui_hit_classify_emoji,
+    ui_hit_classify_viewer,
+    ui_hit_classify_call,
+    ui_hit_classify_group,
+    ui_hit_classify_productivity,
+};
+
 static UiHit ui_hit_classify(Clay_ElementId id) {
-    UiHit hit = {0};
-    if (ui_id_is(id, SIDEBAR_ROW_ID) || ui_id_is(id, UNREADS_VIEW_ITEM_ID)) {
-        hit.kind = UI_HIT_CHANNEL;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, ACTIVITY_BAR_TILE_ID)) {
-        hit.kind = UI_HIT_WORKSPACE_TILE;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, ACTIVITY_BAR_ADD_ID)) {
-        hit.kind = UI_HIT_WORKSPACE_ADD;
-    } else if (ui_id_is(id, ACTIVITY_BAR_USER_ID)) {
-        hit.kind = UI_HIT_USER_MENU_TOGGLE;
-    } else if (ui_id_is(id, SETTINGS_INVITE_LINK_ID)) {
-        hit.kind = UI_HIT_WORKSPACE_INVITE_CREATE;
-    } else if (ui_id_is(id, SIDEBAR_NEW_CHANNEL_ID)) {
-        hit.kind = UI_HIT_NEW_CHANNEL;
-    } else if (ui_id_is(id, CHANNEL_HEADER_INVITE_ID)) {
-        hit.kind = UI_HIT_INVITE;
-    } else if (ui_id_is(id, CHANNEL_HEADER_TRUST_KEY_ID)) {
-        hit.kind = UI_HIT_E2EE_TRUST_KEY;
-    } else if (ui_id_is(id, KEY_NOTICE_TRUST_KEY_ID)) {
-        hit.kind = UI_HIT_E2EE_TRUST_KEY;
-        hit.index = id.offset + 1u;
-    } else if (ui_id_is(id, MODAL_SUBMIT_ID)) {
-        hit.kind = UI_HIT_MODAL_SUBMIT;
-    } else if (ui_id_is(id, MODAL_CANCEL_ID)) {
-        hit.kind = UI_HIT_MODAL_CANCEL;
-    } else if (ui_id_is(id, MODAL_PANEL_ID)) {
-        hit.kind = UI_HIT_MODAL_PANEL;
-    } else if (ui_id_is(id, MODAL_BACKDROP_ID)) {
-        hit.kind = UI_HIT_MODAL_BACKDROP;
-    } else if (ui_id_is(id, INPUT_BAR_ATTACH_ID)) {
-        hit.kind = UI_HIT_ATTACH;
-    } else if (ui_id_is(id, CHAT_FEED_MEDIA_PLAY_ID) || ui_id_is(id, CHAT_FEED_MEDIA_BOX_ID)) {
-        hit.kind = UI_HIT_MEDIA_PLAY;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, CHAT_FEED_MEDIA_SCRUB_ID)) {
-        hit.kind = UI_HIT_MEDIA_SCRUB;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, CHAT_FEED_MEDIA_SAVE_ID)) {
-        hit.kind = UI_HIT_MEDIA_SAVE;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, ACCOUNT_ACTION_ID)) {
-        hit.kind = UI_HIT_ACCOUNT_ACTION;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, CHANNEL_ACTION_ID)) {
-        hit.kind = UI_HIT_CHANNEL_ACTION;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, APPS_ACTION_ID)) {
-        hit.kind = UI_HIT_APPS_ACTION;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, POLISH_ACTION_ID)) {
-        hit.kind = UI_HIT_POLISH_ACTION;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, ADMIN_ACTION_ID)) {
-        hit.kind = UI_HIT_ADMIN_ACTION;
-        hit.index = id.offset;
-    } else if (ui_id_is(id, ACCOUNT_USER_ID)) {
-        hit.kind = UI_HIT_USER_CARD;
-        hit.index = id.offset;
-    } else {
-        hit = ui_hit_classify_profile(id);
-        if (hit.kind == UI_HIT_NONE) {
-            hit = ui_hit_classify_call(id);
+    for (size_t i = 0; i < sizeof(HIT_CLASSIFIERS) / sizeof(HIT_CLASSIFIERS[0]); i++) {
+        UiHit hit = HIT_CLASSIFIERS[i](id);
+        if (hit.kind != UI_HIT_NONE) {
+            return hit;
         }
     }
-    return hit;
+    return (UiHit){0};
 }
 
 static float ui_hit_fraction(Clay_ElementId id, float x) {
@@ -664,185 +527,49 @@ static float ui_hit_fraction(Clay_ElementId id, float x) {
     return (f < 0.0f) ? 0.0f : ((f > 1.0f) ? 1.0f : f);
 }
 
-static int ui_hit_priority(UiHitKind kind) {
+typedef enum {
+    HIT_PRIORITY_NONE,
+    HIT_PRIORITY_BACKDROP,
+    HIT_PRIORITY_PANEL,
+    HIT_PRIORITY_CONTROL,
+    HIT_PRIORITY_OVERLAY_CONTROL,
+    HIT_PRIORITY_VIEWER_BACKDROP,
+    HIT_PRIORITY_VIEWER_PANEL,
+    HIT_PRIORITY_VIEWER_CONTROL,
+} UiHitPriority;
+
+static UiHitPriority ui_hit_priority(UiHitKind kind) {
     switch (kind) {
+    case UI_HIT_NONE:
+        return HIT_PRIORITY_NONE;
+    case UI_HIT_MODAL_BACKDROP:
+        return HIT_PRIORITY_BACKDROP;
+    case UI_HIT_PICKER_PANEL:
+    case UI_HIT_MODAL_PANEL:
+        return HIT_PRIORITY_PANEL;
+    case UI_HIT_MEDIA_EXPAND:
+    case UI_HIT_THREAD_MEDIA_EXPAND:
+    case UI_HIT_SEND_LATER_PRESET:
+        return HIT_PRIORITY_OVERLAY_CONTROL;
+    case UI_HIT_VIEWER_BACKDROP:
+        return HIT_PRIORITY_VIEWER_BACKDROP;
+    case UI_HIT_VIEWER_PICTURE:
+    case UI_HIT_VIEWER_PANEL:
+        return HIT_PRIORITY_VIEWER_PANEL;
     case UI_HIT_VIEWER_PLAY:
     case UI_HIT_VIEWER_SCRUB:
     case UI_HIT_VIEWER_CLOSE:
     case UI_HIT_VIEWER_FULLSCREEN:
-    case UI_HIT_VIEWER_SAVE:     return 7;
-    case UI_HIT_VIEWER_PICTURE:
-    case UI_HIT_VIEWER_PANEL:    return 6;
-    case UI_HIT_VIEWER_BACKDROP: return 5;
-    case UI_HIT_MEDIA_EXPAND:
-    case UI_HIT_THREAD_MEDIA_EXPAND:
-    case UI_HIT_SEND_LATER_PRESET: return 4;
-    case UI_HIT_MODAL_SUBMIT:
-    case UI_HIT_MODAL_CANCEL:
-    case UI_HIT_ATTACH:
-    case UI_HIT_MEDIA_PLAY:
-    case UI_HIT_MEDIA_SCRUB:
-    case UI_HIT_MEDIA_SAVE:
-    case UI_HIT_CHANNEL:
-    case UI_HIT_NEW_CHANNEL:
-    case UI_HIT_INVITE:
-    case UI_HIT_EMOJI_BUTTON:
-    case UI_HIT_PICKER_TAB:
-    case UI_HIT_PICKER_ITEM:
-    case UI_HIT_PICKER_ADD_EMOTE:
-    case UI_HIT_REACTION:
-    case UI_HIT_ADD_REACTION:
-    case UI_HIT_AUTOCOMPLETE:
-    case UI_HIT_MODAL_FIELD:
-    case UI_HIT_PROFILE_OPEN:
-    case UI_HIT_AVATAR_PICK:
-    case UI_HIT_AVATAR_REMOVE:
-    case UI_HIT_AVATAR_CROP:
-    case UI_HIT_AVATAR_ZOOM:
-    case UI_HIT_AVATAR_ZOOM_STEP:
-    case UI_HIT_SIGN_OUT:
-    case UI_HIT_MODAL_CLOSE:
-    case UI_HIT_AUTH_MODE:
-    case UI_HIT_MEMBER:
-    case UI_HIT_NEW_DM:
-    case UI_HIT_CALL_VOICE:
-    case UI_HIT_CALL_VIDEO:
-    case UI_HIT_CALL_ACCEPT:
-    case UI_HIT_CALL_ACCEPT_VIDEO:
-    case UI_HIT_CALL_DECLINE:
-    case UI_HIT_CALL_MUTE:
-    case UI_HIT_CALL_CAMERA:
-    case UI_HIT_CALL_SCREEN:
-    case UI_HIT_CALL_BLUR:
-    case UI_HIT_CALL_HANGUP:
-    case UI_HIT_CALL_DEVICES:
-    case UI_HIT_CALL_RELAY:
-    case UI_HIT_CALL_PICK_MIC:
-    case UI_HIT_CALL_PICK_SPEAKER:
-    case UI_HIT_CALL_PICK_CAMERA:
-    case UI_HIT_HUDDLE_TOGGLE:
-    case UI_HIT_HUDDLE_MUTE:
-    case UI_HIT_HUDDLE_VIDEO:
-    case UI_HIT_HUDDLE_SCREEN:
-    case UI_HIT_HUDDLE_RECORD:
-    case UI_HIT_HUDDLE_BLUR:
-    case UI_HIT_HUDDLE_CAPTIONS:
-    case UI_HIT_HUDDLE_THREAD:
-    case UI_HIT_HUDDLE_LEAVE:
-    case UI_HIT_HUDDLE_CLEAR_ANNOTATE:
-    case UI_HIT_E2EE_TRUST_KEY:
-    case UI_HIT_SEARCH_OPEN:
-    case UI_HIT_SEARCH_RESULT:
-    case UI_HIT_MEMBERS_OPEN:
-    case UI_HIT_MEMBER_REMOVE:
-    case UI_HIT_LEAVE_CHANNEL:
-    case UI_HIT_SETTINGS_OPEN:
-    case UI_HIT_SETTINGS_TAB:
-    case UI_HIT_THEME_SELECT_PRESET:
-    case UI_HIT_THEME_SELECT_CUSTOM:
-    case UI_HIT_THEME_IMPORT:
-    case UI_HIT_ZOOM_OUT:
-    case UI_HIT_ZOOM_IN:
-    case UI_HIT_ZOOM_RESET:
-    case UI_HIT_DENSITY_SET:
-    case UI_HIT_REDUCED_MOTION_TOGGLE:
-    case UI_HIT_LINK_UNFURL_TOGGLE:
-    case UI_HIT_FORMAT_TOGGLE:
-    case UI_HIT_FORMAT_APPLY:
-    case UI_HIT_EDIT_CANCEL:
-    case UI_HIT_COMPOSER_FIELD:
-    case UI_HIT_THREAD_FIELD:
-    case UI_HIT_MSG_REPLY:
-    case UI_HIT_MSG_EDIT:
-    case UI_HIT_MSG_DELETE:
-    case UI_HIT_THREAD_CLOSE:
-    case UI_HIT_THREAD_BROADCAST_TOGGLE:
-    case UI_HIT_THREAD_EMOJI_BUTTON:
-    case UI_HIT_THREAD_REACTION:
-    case UI_HIT_THREAD_ADD_REACTION:
-    case UI_HIT_THREADS_VIEW:
-    case UI_HIT_THREADS_ITEM:
-    case UI_HIT_INPUT_SEND:
-    case UI_HIT_MENTION_INSERT:
-    case UI_HIT_INPUT_VIDEO:
-    case UI_HIT_INPUT_MIC:
-    case UI_HIT_INPUT_CODE:
-    case UI_HIT_STAGE_REMOVE:
-    case UI_HIT_THREAD_ATTACH:
-    case UI_HIT_THREAD_FORMAT_TOGGLE:
-    case UI_HIT_THREAD_FORMAT_APPLY:
-    case UI_HIT_THREAD_SEND:
-    case UI_HIT_THREAD_MENTION_INSERT:
-    case UI_HIT_THREAD_STAGE_REMOVE:
-    case UI_HIT_THREAD_MEDIA_PLAY:
-    case UI_HIT_THREAD_MEDIA_SCRUB:
-    case UI_HIT_THREAD_MEDIA_SAVE:
-    case UI_HIT_WORKSPACE_TILE:
-    case UI_HIT_WORKSPACE_ADD:
-    case UI_HIT_USER_MENU_TOGGLE:
-    case UI_HIT_WORKSPACE_INVITE_CREATE:
-    case UI_HIT_MSG_PIN:
-    case UI_HIT_MSG_MARK_UNREAD:
-    case UI_HIT_MSG_COPY_LINK:
-    case UI_HIT_PINS_OPEN:
-    case UI_HIT_PINS_CLOSE:
-    case UI_HIT_PIN_JUMP:
-    case UI_HIT_PIN_UNPIN:
-    case UI_HIT_UNREADS_VIEW:
-    case UI_HIT_JUMP_UNREAD:
-    case UI_HIT_READ_RECEIPTS_TOGGLE:
-    case UI_HIT_LATER_VIEW:
-    case UI_HIT_SCHEDULED_VIEW:
-    case UI_HIT_LATER_TAB:
-    case UI_HIT_BOOKMARK_JUMP:
-    case UI_HIT_BOOKMARK_STATUS:
-    case UI_HIT_BOOKMARK_REMOVE:
-    case UI_HIT_REMINDER_SNOOZE:
-    case UI_HIT_REMINDER_COMPLETE:
-    case UI_HIT_REMINDER_RESTORE:
-    case UI_HIT_REMINDER_REMOVE:
-    case UI_HIT_REMINDER_JUMP:
-    case UI_HIT_SCHEDULED_EDIT:
-    case UI_HIT_SCHEDULED_SEND_NOW:
-    case UI_HIT_SCHEDULED_CANCEL:
-    case UI_HIT_MSG_SAVE_LATER:
-    case UI_HIT_MSG_REMIND:
-    case UI_HIT_MSG_FORWARD:
-    case UI_HIT_MSG_QUOTE:
-    case UI_HIT_MSG_TRANSLATE:
-    case UI_HIT_MSG_MORE:
-    case UI_HIT_SEND_LATER_MENU:
-    case UI_HIT_SNIPPET_OPEN:
-    case UI_HIT_SNIPPET_TOGGLE:
-    case UI_HIT_SNIPPET_COPY:
-    case UI_HIT_SNIPPET_SAVE:
-    case UI_HIT_TRANSLATE_DISMISS:
-    case UI_HIT_REMIND_PRESET:
-    case UI_HIT_FORWARD_TARGET:
-    case UI_HIT_KEY_NOTICE_DISMISS:
-    case UI_HIT_STAGE_ERROR_DISMISS:
-    case UI_HIT_SNIPPET_LANG_PREV:
-    case UI_HIT_SNIPPET_LANG_NEXT:
-    case UI_HIT_TRANSLATE_TOGGLE:
-    case UI_HIT_TRANSLATE_CONFIGURE:
-    case UI_HIT_ACCOUNT_ACTION:
-    case UI_HIT_CHANNEL_ACTION:
-    case UI_HIT_ADMIN_ACTION:
-    case UI_HIT_APPS_ACTION:
-    case UI_HIT_MSG_REPORT:
-    case UI_HIT_POLISH_ACTION:
-    case UI_HIT_USER_CARD: return 3;
-    case UI_HIT_PICKER_PANEL:
-    case UI_HIT_MODAL_PANEL:    return 2;
-    case UI_HIT_MODAL_BACKDROP: return 1;
-    case UI_HIT_NONE:           return 0;
+    case UI_HIT_VIEWER_SAVE:
+        return HIT_PRIORITY_VIEWER_CONTROL;
+    default:
+        return HIT_PRIORITY_CONTROL;
     }
-    return 0;
 }
 
 UiHit ui_hit_for_element(Clay_ElementId id) {
     UiHit hit = ui_hit_classify(id);
-    if (ui_hit_priority(hit.kind) < 3 || hit.kind == UI_HIT_VIEWER_PANEL || hit.kind == UI_HIT_VIEWER_BACKDROP) {
+    if (ui_hit_priority(hit.kind) < HIT_PRIORITY_CONTROL || hit.kind == UI_HIT_VIEWER_PANEL || hit.kind == UI_HIT_VIEWER_BACKDROP) {
         hit.kind = UI_HIT_NONE;
     }
     return hit;

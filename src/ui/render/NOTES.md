@@ -368,15 +368,17 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `return id.baseId == Clay_GetElementId(clay_str(str_from_cstr(label))).baseId;` — baseId is the hash of the label alone, before any CLAY_IDI index.
 - `static UiHit ui_hit_classify_emoji(Clay_ElementId id) {` — Part 4 elements: picker, reactions, autocomplete.
 - `static UiHit ui_hit_classify_viewer(Clay_ElementId id) {` — The full-window media viewer.
-- `static UiHit ui_hit_classify_profile(Clay_ElementId id) {` — Part 5 elements: dialog fields, sign-in and profile buttons.
+- `static UiHit ui_hit_classify_text_field(Clay_ElementId id) {` — All text fields share one label; the offset says which field, so they cannot be table rows.
+- `static const UiHitRule PROFILE_HIT_RULES[] = {` — Composer, thread panel, settings, sign-in and profile controls.
+- `static const UiHitRule CALL_HIT_RULES[] = {` — Calls and huddles: element label to hit kind. `has_index` rows are list items and pass on the element's offset. Several labels may share a kind (the bar and Settings).
 - `static UiHit ui_hit_classify_group(Clay_ElementId id) {` — Part 10: search and channel membership.
-- `static UiHit ui_hit_classify_productivity(Clay_ElementId id) {` — Part 14A: pins, unreads and permalinks.
-- `hit.kind = UI_HIT_MSG_REPORT;` — Part 21.
-- `hit.kind = UI_HIT_ACCOUNT_ACTION;` — Part 15: index carries action + param.
-- `hit.kind = UI_HIT_CHANNEL_ACTION;` — Part 16: index carries action + param.
-- `hit.kind = UI_HIT_ADMIN_ACTION;` — Part 21: index carries action + param.
+- `static UiHit ui_hit_match(const UiHitRule *rules, size_t count, Clay_ElementId id) {` — First rule whose label matches the element, or UI_HIT_NONE. Shared by the table-driven classifiers.
+- `static const UiHitRule PRODUCTIVITY_HIT_RULES[] = {` — Pins, unreads, Later, reminders, scheduled messages, message actions, snippets and translation. Every row passes on the offset; it is 0 for elements that are not list items.
+- `static const UiHitRule MAIN_HIT_RULES[] = {` — The `*_ACTION` rows carry action + param in the index.
+- `static UiHit ui_hit_classify_main(Clay_ElementId id) {` — The key-change notice passes offset + 1, because index 0 means the trust button in the channel header.
+- `static const UiHitClassifier HIT_CLASSIFIERS[] = {` — Tried in order; the first match wins. Labels are unique, so the order only affects speed.
 - `static float ui_hit_fraction(Clay_ElementId id, float x) {` — Where along an element's width the pointer is, 0..1.
-- `static int ui_hit_priority(UiHitKind kind) {` — Higher wins: a button inside the modal panel beats the panel, which beats the backdrop behind it. The viewer sits above everything, so all of its parts outrank everything else: nothing behind it can be clicked.
+- `static UiHitPriority ui_hit_priority(UiHitKind kind) {` — Higher wins: a button inside the modal panel beats the panel, which beats the backdrop behind it. The viewer sits above everything, so all of its parts outrank everything else: nothing behind it can be clicked. New kinds are ordinary controls by default; only panels, backdrops and overlays need a case.
 - `case UI_HIT_SEND_LATER_PRESET: return 4;` — Inside floating popover / box.
 - `UiHit ui_hit_for_element(Clay_ElementId id) {` — Part 22 (ui/platform/a11y.c): what a keyboard or screen-reader press of an element does. Only kinds a pointer could press count as actions.
 - `(void)y;` — Clay already resolved the pointer; only scrub bars need x.
