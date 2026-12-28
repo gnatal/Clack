@@ -178,6 +178,9 @@ Channels, group membership, shared docs and search.
 - `static void app_group_forget_channel(AppState *state, uint64_t channel_id) {` — Membership changes
 - `static void app_group_on_peer_removed(AppState *state, uint64_t channel_id, uint64_t user_id) {` — Another member left: our chain there is retired at once (the leaver holds it) and the next message starts a new epoch that they never receive.
 - `void app_group_on_connection_change(AppState *state, bool is_online) {` — Keys queued just before a disconnect may never have reached the hub, so after one nobody is assumed to hold our chains: the next message re-sends them (members that already have an epoch ignore the copy). The epoch itself stays: rotating on every reconnect would only pile up epochs.
+- `static void app_group_buffer_pending_key(AppState *state, uint64_t channel_id, uint64_t sender_id, uint32_t epoch, ByteSlice ct) {` — Holds SKDMs that arrive while the sender's identity key is unaccepted (`ERR_IDENTITY_CHANGED`), not yet received (`ERR_NOT_FOUND`), or while this device is waiting to link (`needs_link`/`is_identity_deferred`), instead of dropping them permanently.
+- `bool app_group_retry_pending_keys(AppState *state, uint64_t sender_id) {` — Re-opens buffered SKDMs for `sender_id` (or all when 0) after key acceptance, first identity arrival, or device linking. Permanently invalid SKDMs (e.g. from an older superseded key) are discarded once the peer's current key is trusted.
+- `void app_group_on_peer_key_changed(AppState *state, uint64_t user_id) {` — Retires every outgoing `own` Sender Key chain whose `recipients` included `user_id`, so once the user later accepts `user_id`'s new key, the next send rotates and distributes a fresh epoch sealed to the peer's new X25519 key instead of assuming they still hold the old one.
 
 ## `app_search.c`
 - **File overview:** Local full-text & structured Power Search, Ctrl/Cmd+F (Part 10 + Part 18).

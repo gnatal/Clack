@@ -84,8 +84,12 @@ attacker-controlled key. To prevent silent MITM:
    incoming frames, and displays an unmistakable red security warning banner
    above the DM feed (`E2eeKeyWarningBanner`).
 3. **Explicit Acceptance:** The user must explicitly click **Accept New Key** in
-   the warning banner to update the TOFU pin. Messages queued for that peer are
-   then sent.
+   the DM warning banner, the peer's profile panel, or a single-member group
+   channel notice to update the TOFU pin. Buffered Sender Keys are installed,
+   locked messages received while the key change was unaccepted are decrypted
+   and replace their placeholders in local storage and the feed (re-syncing
+   from the hub across restarts or buffer overflow), and queued sends are
+   flushed.
 4. **Blocked Sends Say Why:** Until then, the DM and thread composers show the
    reason and keep the draft. Scheduled messages show it next to **Send Now**,
    and the Forward and Snippet dialogs stay open with it as their error.

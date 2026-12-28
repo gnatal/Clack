@@ -509,7 +509,8 @@ static ErrCode app_group_open_bound(const AppState *state, const DirChannel *cha
 
 ErrCode app_group_open_ex(AppState *state, const DirChannel *channel, uint64_t author_id,
                           ProtoMsgKind msg_kind, uint64_t target_message_id, ByteSlice envelope,
-                          uint8_t *plain, size_t plain_cap, size_t *out_len, const char **out_fallback) {
+                          bool is_quiet, uint8_t *plain, size_t plain_cap, size_t *out_len,
+                          const char **out_fallback) {
     *out_fallback = "[Unable to decrypt E2EE message]";
     const E2eePublicBundle *bundle = NULL;
     ErrCode err = app_group_author_bundle(state, author_id, &bundle);
@@ -525,15 +526,19 @@ ErrCode app_group_open_ex(AppState *state, const DirChannel *channel, uint64_t a
     AppGroupReceiver *receiver = (err == ERR_OK) ? app_group_find_receiver(state, channel->id, author_id, epoch)
                                                  : NULL;
     if (receiver == NULL) {
-        LOG_WARN("no sender key for channel %llu sender %llu epoch %08x", (unsigned long long)channel->id,
-                 (unsigned long long)author_id, (unsigned)epoch);
+        if (!is_quiet) {
+            LOG_WARN("no sender key for channel %llu sender %llu epoch %08x", (unsigned long long)channel->id,
+                     (unsigned long long)author_id, (unsigned)epoch);
+        }
         return ERR_NOT_FOUND;
     }
     err = app_group_open_bound(state, channel, receiver, author_id, bundle, (E2eeMsgKind)msg_kind,
                                target_message_id, envelope, plain, plain_cap, out_len);
     if (err != ERR_OK) {
-        LOG_WARN("group message rejected (epoch %08x iteration %u): %s", (unsigned)epoch, (unsigned)iteration,
-                 err_str(err));
+        if (!is_quiet) {
+            LOG_WARN("group message rejected (epoch %08x iteration %u): %s", (unsigned)epoch,
+                     (unsigned)iteration, err_str(err));
+        }
         return err;
     }
     app_group_persist_receiver(state, &receiver->rx);
@@ -541,36 +546,191 @@ ErrCode app_group_open_ex(AppState *state, const DirChannel *channel, uint64_t a
     return ERR_OK;
 }
 
-void app_group_on_sender_key(AppState *state, const NetEvent *evt) {
-    uint64_t channel_id = evt->data.sender_key.channel_id;
-    uint64_t sender_id = evt->data.sender_key.sender_id;
-    const E2eePublicBundle *sender_key = NULL;
-    if (app_group_author_bundle(state, sender_id, &sender_key) != ERR_OK || !state->e2ee.has_identity) {
-        LOG_WARN("ignoring a sender key from user %llu (no trusted identity)", (unsigned long long)sender_id);
+static bool app_group_reserve_pending_key(AppGroup *group) {
+    if (group->pending_key_count < group->pending_key_cap) {
+        return true;
+    }
+    if (group->pending_key_cap >= APP_GROUP_MAX_PENDING_KEYS) {
+        return false;
+    }
+    uint32_t cap = (group->pending_key_cap == 0) ? 8u : group->pending_key_cap * 2u;
+    cap = (cap > APP_GROUP_MAX_PENDING_KEYS) ? APP_GROUP_MAX_PENDING_KEYS : cap;
+    AppPendingSenderKey *grown = calloc(cap, sizeof(AppPendingSenderKey));
+    if (grown == NULL) {
+        return false;
+    }
+    if (group->pending_keys != NULL) {
+        memcpy(grown, group->pending_keys, group->pending_key_count * sizeof(AppPendingSenderKey));
+        crypto_wipe(group->pending_keys, group->pending_key_cap * sizeof(AppPendingSenderKey));
+        free(group->pending_keys);
+    }
+    group->pending_keys = grown;
+    group->pending_key_cap = cap;
+    return true;
+}
+
+static void app_group_remove_pending_key_at(AppGroup *group, uint32_t index) {
+    if (index >= group->pending_key_count) {
         return;
     }
-    if (app_group_find_receiver(state, channel_id, sender_id, evt->data.sender_key.epoch) != NULL) {
+    uint32_t tail = group->pending_key_count - index - 1u;
+    if (tail > 0) {
+        memmove(&group->pending_keys[index], &group->pending_keys[index + 1u],
+                tail * sizeof(AppPendingSenderKey));
+    }
+    group->pending_key_count--;
+    crypto_wipe(&group->pending_keys[group->pending_key_count], sizeof(AppPendingSenderKey));
+}
+
+static void app_group_drop_pending_keys(AppState *state, uint64_t channel_id, uint64_t sender_id) {
+    uint32_t i = 0;
+    while (i < state->group.pending_key_count) {
+        const AppPendingSenderKey *k = &state->group.pending_keys[i];
+        if (k->channel_id == channel_id && (sender_id == 0 || k->sender_id == sender_id)) {
+            app_group_remove_pending_key_at(&state->group, i);
+        } else {
+            i++;
+        }
+    }
+}
+
+static void app_group_buffer_pending_key(AppState *state, uint64_t channel_id, uint64_t sender_id,
+                                         uint32_t epoch, ByteSlice ct) {
+    if (channel_id == 0 || sender_id == 0 || epoch == 0 || ct.ptr == NULL || ct.len == 0 ||
+        ct.len > PROTO_MAX_SENDER_KEY_BYTES) {
         return;
+    }
+    AppGroup *group = &state->group;
+    for (uint32_t i = 0; i < group->pending_key_count; i++) {
+        AppPendingSenderKey *k = &group->pending_keys[i];
+        if (k->channel_id == channel_id && k->sender_id == sender_id && k->epoch == epoch) {
+            memcpy(k->ciphertext, ct.ptr, ct.len);
+            k->ciphertext_len = (uint16_t)ct.len;
+            return;
+        }
+    }
+    if (group->pending_key_count >= APP_GROUP_MAX_PENDING_KEYS) {
+        app_group_remove_pending_key_at(group, 0);
+    }
+    if (!app_group_reserve_pending_key(group)) {
+        LOG_WARN("could not buffer sender key from user %llu", (unsigned long long)sender_id);
+        return;
+    }
+    AppPendingSenderKey *slot = &group->pending_keys[group->pending_key_count++];
+    memset(slot, 0, sizeof(*slot));
+    slot->channel_id = channel_id;
+    slot->sender_id = sender_id;
+    slot->epoch = epoch;
+    slot->ciphertext_len = (uint16_t)ct.len;
+    memcpy(slot->ciphertext, ct.ptr, ct.len);
+}
+
+static bool app_group_try_open_sender_key(AppState *state, uint64_t channel_id, uint64_t sender_id,
+                                          uint32_t epoch, ByteSlice ct, bool is_retry,
+                                          bool *out_should_keep) {
+    *out_should_keep = false;
+    if (app_group_find_receiver(state, channel_id, sender_id, epoch) != NULL) {
+        return false;
+    }
+    if (!state->e2ee.has_identity || state->sec.needs_link || state->sec.is_identity_deferred) {
+        *out_should_keep = true;
+        return false;
+    }
+    const E2eePublicBundle *sender_key = NULL;
+    ErrCode auth_err = app_group_author_bundle(state, sender_id, &sender_key);
+    if (auth_err == ERR_IDENTITY_CHANGED || auth_err == ERR_NOT_FOUND) {
+        *out_should_keep = true;
+        return false;
+    }
+    if (auth_err != ERR_OK) {
+        return false;
     }
     const DirChannel *channel = dir_find_channel(&state->dir, channel_id);
     uint64_t bind_self = app_group_bind_user(state, channel, state->self_user_id);
     uint64_t bind_sender = app_group_bind_user(state, channel, sender_id);
     if (bind_self == 0 || bind_sender == 0) {
-        LOG_WARN("ignoring a shared-channel sender key from someone without a global id");
-        return;
+        if (!is_retry) {
+            LOG_WARN("ignoring a shared-channel sender key from someone without a global id");
+        }
+        return false;
     }
     SkChain chain = {0};
     ErrCode err = sk_dist_open(&state->e2ee.identity, bind_self, sender_key, bind_sender,
                                (channel != NULL) ? app_group_bind_channel(channel) : channel_id,
-                               evt->data.sender_key.epoch,
-                               bytes_make(evt->data.sender_key.ciphertext, evt->data.sender_key.ciphertext_len),
-                               &chain);
+                               epoch, ct, &chain);
+    bool installed = false;
     if (err == ERR_OK) {
-        app_group_install(state, channel_id, sender_id, &chain, true);
-    } else {
+        installed = app_group_install(state, channel_id, sender_id, &chain, true);
+    } else if (!is_retry) {
         LOG_WARN("sender key from user %llu rejected: %s", (unsigned long long)sender_id, err_str(err));
     }
     sk_chain_wipe(&chain);
+    return installed;
+}
+
+void app_group_on_sender_key(AppState *state, const NetEvent *evt) {
+    uint64_t channel_id = evt->data.sender_key.channel_id;
+    uint64_t sender_id = evt->data.sender_key.sender_id;
+    uint32_t epoch = evt->data.sender_key.epoch;
+    ByteSlice ct = bytes_make(evt->data.sender_key.ciphertext, evt->data.sender_key.ciphertext_len);
+    bool should_buffer = false;
+    bool installed = app_group_try_open_sender_key(state, channel_id, sender_id, epoch, ct, false,
+                                                   &should_buffer);
+    if (should_buffer) {
+        app_group_buffer_pending_key(state, channel_id, sender_id, epoch, ct);
+        LOG_INFO("buffered sender key from user %llu epoch %08x until identity is trusted",
+                 (unsigned long long)sender_id, (unsigned)epoch);
+        return;
+    }
+    if (installed) {
+        app_e2ee_replay_pending(state, sender_id);
+    }
+}
+
+bool app_group_retry_pending_keys(AppState *state, uint64_t sender_id) {
+    if (state == NULL || state->group.pending_key_count == 0) {
+        return false;
+    }
+    bool installed_any = false;
+    uint32_t i = 0;
+    while (i < state->group.pending_key_count) {
+        AppPendingSenderKey entry = state->group.pending_keys[i];
+        if (sender_id != 0 && entry.sender_id != sender_id) {
+            crypto_wipe(&entry, sizeof(entry));
+            i++;
+            continue;
+        }
+        bool should_keep = false;
+        bool installed = app_group_try_open_sender_key(
+            state, entry.channel_id, entry.sender_id, entry.epoch,
+            bytes_make(entry.ciphertext, entry.ciphertext_len), true, &should_keep);
+        crypto_wipe(&entry, sizeof(entry));
+        if (installed) {
+            installed_any = true;
+        }
+        if (should_keep) {
+            i++;
+        } else {
+            app_group_remove_pending_key_at(&state->group, i);
+        }
+    }
+    return installed_any;
+}
+
+void app_group_on_peer_key_changed(AppState *state, uint64_t user_id) {
+    if (state == NULL || user_id == 0 || user_id == state->self_user_id) {
+        return;
+    }
+    for (size_t i = 0; i < DIR_MAX_CHANNELS; i++) {
+        AppOwnSenderKey *own = &state->group.own[i];
+        if (own->channel_id != 0 && own->chain.epoch != 0 &&
+            app_group_own_has_recipient(own, user_id)) {
+            LOG_INFO("retiring sender key epoch %08x in channel %llu (peer %llu key changed)",
+                     (unsigned)own->chain.epoch, (unsigned long long)own->channel_id,
+                     (unsigned long long)user_id);
+            app_group_own_reset(own);
+        }
+    }
 }
 
 static void app_group_forget_channel(AppState *state, uint64_t channel_id) {
@@ -579,6 +739,8 @@ static void app_group_forget_channel(AppState *state, uint64_t channel_id) {
         app_group_own_release(own);
     }
     app_group_drop_receivers(state, channel_id, 0);
+    app_group_drop_pending_keys(state, channel_id, 0);
+    app_e2ee_drop_pending_channel(state, channel_id);
 }
 
 static void app_group_on_self_removed(AppState *state, uint64_t channel_id) {
@@ -602,6 +764,7 @@ static void app_group_on_peer_removed(AppState *state, uint64_t channel_id, uint
     dir_remove_member(&state->dir, channel_id, user_id);
     store_delete_member(state->store, channel_id, user_id);
     app_group_drop_receivers(state, channel_id, user_id);
+    app_group_drop_pending_keys(state, channel_id, user_id);
     AppOwnSenderKey *own = app_group_own_slot(state, channel_id, false);
     if (own != NULL && own->chain.epoch != 0) {
         LOG_INFO("retiring sender key epoch %08x in channel %llu (member left)", (unsigned)own->chain.epoch,
@@ -663,6 +826,10 @@ void app_group_shutdown(AppState *state) {
         }
         crypto_wipe(state->group.receivers, state->group.receiver_cap * sizeof(AppGroupReceiver));
         free(state->group.receivers);
+    }
+    if (state->group.pending_keys != NULL) {
+        crypto_wipe(state->group.pending_keys, state->group.pending_key_cap * sizeof(AppPendingSenderKey));
+        free(state->group.pending_keys);
     }
     memset(&state->group, 0, sizeof(state->group));
 }

@@ -300,6 +300,43 @@ MwInsertResult mw_insert(MessageWindow *window, const ChatMessageInput *msg, MwT
     return MW_INSERTED;
 }
 
+bool mw_replace(MessageWindow *window, const ChatMessageInput *msg) {
+    if (window == NULL || msg == NULL || !mw_input_is_valid(msg, true) || msg->is_deleted) {
+        return false;
+    }
+    int64_t idx = mw_find(window, msg->id);
+    if (idx < 0) {
+        return false;
+    }
+    ChatMessage *item = &window->items[idx];
+    if (item->is_deleted || item->edited_at_ms != 0 || item->author_id != msg->author_id) {
+        return false;
+    }
+    Arena *arena = &window->arenas[window->active_arena];
+    StrSlice fallback = msg->body;
+    StrSlice card = str_make("", 0);
+    (void)card_split_body(msg->body, &fallback, &card);
+    ArenaSlice body_slice = arena_push_str(arena, fallback);
+    ArenaSlice card_slice = arena_push_str(arena, card);
+    if (!arena_slice_is_valid(body_slice) || !arena_slice_is_valid(card_slice)) {
+        return false;
+    }
+    uint32_t att_slot = 0;
+    if (msg->has_attachment && !mw_acquire_attachment(window, &msg->attachment, &att_slot)) {
+        return false;
+    }
+    mw_release_attachment(window, item);
+    item->body_slice = body_slice;
+    item->card_slice = card_slice;
+    item->has_attachment = msg->has_attachment;
+    item->attachment_slot = att_slot;
+    item->parent_id = msg->parent_id;
+    item->broadcast_to_channel = msg->broadcast_to_channel;
+    item->height = 0.0f;
+    item->height_width = 0.0f;
+    return true;
+}
+
 static MwInsertResult mw_insert_tail_state(MessageWindow *window, uint64_t client_nonce,
                                            MsgDeliveryState delivery, const ChatMessageInput *msg) {
     if (window == NULL || msg == NULL || client_nonce == 0 || !mw_input_is_valid(msg, false)) {

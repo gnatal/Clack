@@ -158,6 +158,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `ErrCode db_upsert_dm(DbContext *db, uint64_t id, uint64_t peer_id);` — A direct-message channel with `peer_id` (our own id for notes to self).
 - `ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_at_ms,` — Duplicate ids are ignored (*out_is_new = false), never stored twice.
 - `ErrCode db_set_last_read(DbContext *db, uint64_t channel_id, uint64_t message_id);` — Only ever moves forward.
+- `ErrCode db_replace_message(DbContext *db, const DbMessage *msg, bool *out_replaced);` — Replaces a previously stored locked E2EE placeholder in place (body, attachments, thread fields) ONLY when `(id, channel_id, author_id)` match and `is_deleted = 0 AND edited_at_ms = 0`, so edits and tombstones are never overwritten. Fires `messages_fts_update` automatically and bumps parent `reply_count` only when `parent_id` transitions from 0 to non-zero.
 - `ErrCode db_set_profile(DbContext *db, const DbProfile *profile);` — Applied only if newer than the stored revision (and the user row exists).
 - `ErrCode db_set_peer_identity(DbContext *db, const DbPeerIdentity *peer);` — Part 9: stores peer E2EE public bundle and TOFU pin state.
 - `ErrCode db_load_users(DbContext *db, DbUserVisitor visit, void *userdata);` — --- Reads ---
@@ -278,6 +279,7 @@ Extracted code comments for `src/db/`, anchored by file and nearby symbol.
 - `#define STORE_MAX_PAGE_REACTIONS 20000u` — Reaction rows per page: every message at the per-message cap (20) would be 20000; the hub enforces 20, so this only bounds a corrupted database.
 - `STORE_CMD_DELETE_EMOTE,` — Part 21: data.emote.id only.
 - `STORE_CMD_EDIT_MESSAGE,` — Part 12.
+- `STORE_CMD_REPLACE_MESSAGE,` — Replaces a locked E2EE placeholder row on late key acceptance (`store_replace_message` -> `db_replace_message`), reusing the `data.message` slab/attachment payload.
 - `STORE_CMD_MODERATE_MESSAGE,` — Part 21: an admin removed it (data.delete_msg.message_id).
 - `STORE_CMD_SET_PIN,` — Part 14A.
 - `STORE_CMD_UPSERT_BOOKMARK,` — Part 14B.

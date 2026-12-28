@@ -6,6 +6,7 @@
 
 void app_emoji_apply_reactions(AppState *state, const StorePage *page);
 void app_on_message(AppState *state, const NetEvent *evt);
+void app_request_resync(AppState *state, DirChannel *channel, uint64_t author_id);
 StrSlice app_display_text(StrSlice text, char *buf, size_t cap);
 ErrCode app_e2ee_init(AppState *state, const DbSession *session);
 ErrCode app_e2ee_on_stored_replay(uint64_t replay_key, uint64_t message_id, void *userdata);

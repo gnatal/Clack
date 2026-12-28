@@ -517,7 +517,7 @@ static void pp_key_status(const DirUser *user, const char **out_text, Clay_Color
         *out_text = "No key published yet.";
         *out_color = THEME_TEXT_DIM;
     } else if (user->e2ee_key_changed) {
-        *out_text = "Changed since you first saw it. Check with them, then accept the new key in your conversation.";
+        *out_text = "Changed since you first saw it. Check with them before accepting the new key.";
         *out_color = THEME_STATUS_ERROR;
     } else if (user->has_pinned_e2ee_key) {
         *out_text = "Pinned on this device the first time you saw it.";
@@ -545,6 +545,20 @@ static void pp_security_section(const AppState *state, const DirUser *user, Aren
                              .childGap = 2}}) {
                 pp_text(str_from_cstr("End-to-end encryption key"), FONT_ID_SMALL_BOLD, THEME_TEXT, true);
                 pp_text(str_from_cstr(text), FONT_ID_SMALL, color, true);
+            }
+        }
+        if (user->e2ee_key_changed) {
+            Clay_ElementId trust_id = pp_action_id(ACCT_ACT_PROFILE_TRUST_KEY, 0);
+            CLAY({
+                .id = trust_id,
+                .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)},
+                           .padding = {PROFILE_ROW_PAD, PROFILE_ROW_PAD, 6, 6},
+                           .childGap = 8, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+                .backgroundColor = Clay_PointerOver(trust_id) ? THEME_ROW_HOVER : (Clay_Color){0},
+                .cornerRadius = CLAY_CORNER_RADIUS(6),
+            }) {
+                icon_view(UI_ICON_SHIELD, 15.0f, THEME_TEXT, frame);
+                pp_text(str_from_cstr("Accept New Key"), FONT_ID_SMALL_BOLD, THEME_TEXT, false);
             }
         }
     }

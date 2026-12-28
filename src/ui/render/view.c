@@ -592,6 +592,9 @@ static UiHit ui_hit_classify(Clay_ElementId id) {
         hit.kind = UI_HIT_INVITE;
     } else if (ui_id_is(id, CHANNEL_HEADER_TRUST_KEY_ID)) {
         hit.kind = UI_HIT_E2EE_TRUST_KEY;
+    } else if (ui_id_is(id, KEY_NOTICE_TRUST_KEY_ID)) {
+        hit.kind = UI_HIT_E2EE_TRUST_KEY;
+        hit.index = id.offset + 1u;
     } else if (ui_id_is(id, MODAL_SUBMIT_ID)) {
         hit.kind = UI_HIT_MODAL_SUBMIT;
     } else if (ui_id_is(id, MODAL_CANCEL_ID)) {

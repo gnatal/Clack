@@ -150,10 +150,173 @@ ErrCode app_e2ee_init(AppState *state, const DbSession *session) {
     return ERR_OK;
 }
 
+static void app_e2ee_pending_free_entry(AppE2ee *e2ee, AppPendingE2eeMsg *entry) {
+    if (entry->ciphertext != NULL) {
+        if (e2ee->pending_msg_bytes >= entry->ciphertext_len) {
+            e2ee->pending_msg_bytes -= entry->ciphertext_len;
+        } else {
+            e2ee->pending_msg_bytes = 0;
+        }
+        crypto_wipe(entry->ciphertext, entry->ciphertext_len);
+        free(entry->ciphertext);
+    }
+    memset(entry, 0, sizeof(*entry));
+}
+
+static void app_e2ee_pending_remove_at(AppE2ee *e2ee, uint32_t index) {
+    if (index >= e2ee->pending_msg_count) {
+        return;
+    }
+    app_e2ee_pending_free_entry(e2ee, &e2ee->pending_msgs[index]);
+    uint32_t tail = e2ee->pending_msg_count - index - 1u;
+    if (tail > 0) {
+        memmove(&e2ee->pending_msgs[index], &e2ee->pending_msgs[index + 1u],
+                tail * sizeof(AppPendingE2eeMsg));
+    }
+    e2ee->pending_msg_count--;
+    memset(&e2ee->pending_msgs[e2ee->pending_msg_count], 0, sizeof(AppPendingE2eeMsg));
+}
+
+static void app_e2ee_pending_clear_all(AppE2ee *e2ee) {
+    if (e2ee->pending_msgs != NULL) {
+        for (uint32_t i = 0; i < e2ee->pending_msg_count; i++) {
+            app_e2ee_pending_free_entry(e2ee, &e2ee->pending_msgs[i]);
+        }
+        free(e2ee->pending_msgs);
+        e2ee->pending_msgs = NULL;
+    }
+    e2ee->pending_msg_count = 0;
+    e2ee->pending_msg_cap = 0;
+    e2ee->pending_msg_bytes = 0;
+}
+
+static void app_e2ee_pending_mark_resync(AppState *state, uint64_t peer_id) {
+    DirUser *peer = dir_find_user(&state->dir, peer_id);
+    if (peer != NULL) {
+        peer->e2ee_needs_resync = true;
+    }
+}
+
+static bool app_e2ee_pending_reserve(AppE2ee *e2ee) {
+    if (e2ee->pending_msg_count < e2ee->pending_msg_cap) {
+        return true;
+    }
+    if (e2ee->pending_msg_cap >= APP_E2EE_MAX_PENDING_MSGS) {
+        return false;
+    }
+    uint32_t cap = (e2ee->pending_msg_cap == 0) ? 8u : e2ee->pending_msg_cap * 2u;
+    cap = (cap > APP_E2EE_MAX_PENDING_MSGS) ? APP_E2EE_MAX_PENDING_MSGS : cap;
+    AppPendingE2eeMsg *grown = realloc(e2ee->pending_msgs, (size_t)cap * sizeof(AppPendingE2eeMsg));
+    if (grown == NULL) {
+        return false;
+    }
+    e2ee->pending_msgs = grown;
+    e2ee->pending_msg_cap = cap;
+    return true;
+}
+
+static void app_e2ee_pending_buffer(AppState *state, const DirChannel *channel, const NetEvent *evt) {
+    size_t ct_len = evt->data.e2ee_message.ciphertext_len;
+    if (evt->data.e2ee_message.ciphertext == NULL || ct_len == 0 || ct_len > PROTO_MAX_E2EE_BYTES) {
+        return;
+    }
+    uint64_t msg_id = evt->data.e2ee_message.message_id;
+    uint64_t peer_id = (channel->dm_peer_id != 0) ? channel->dm_peer_id : evt->data.e2ee_message.author_id;
+    AppE2ee *e2ee = &state->e2ee;
+    for (uint32_t i = 0; i < e2ee->pending_msg_count; i++) {
+        if (e2ee->pending_msgs[i].message_id == msg_id) {
+            return;
+        }
+    }
+    if (e2ee->pending_msg_count >= APP_E2EE_MAX_PENDING_MSGS ||
+        ct_len > APP_E2EE_MAX_PENDING_BYTES ||
+        e2ee->pending_msg_bytes > APP_E2EE_MAX_PENDING_BYTES - ct_len ||
+        !app_e2ee_pending_reserve(e2ee)) {
+        app_e2ee_pending_mark_resync(state, peer_id);
+        return;
+    }
+    uint8_t *copy = malloc(ct_len);
+    if (copy == NULL) {
+        app_e2ee_pending_mark_resync(state, peer_id);
+        return;
+    }
+    memcpy(copy, evt->data.e2ee_message.ciphertext, ct_len);
+    uint32_t pos = e2ee->pending_msg_count;
+    while (pos > 0 && e2ee->pending_msgs[pos - 1u].message_id > msg_id) {
+        pos--;
+    }
+    if (pos < e2ee->pending_msg_count) {
+        memmove(&e2ee->pending_msgs[pos + 1u], &e2ee->pending_msgs[pos],
+                (e2ee->pending_msg_count - pos) * sizeof(AppPendingE2eeMsg));
+    }
+    AppPendingE2eeMsg *slot = &e2ee->pending_msgs[pos];
+    memset(slot, 0, sizeof(*slot));
+    slot->message_id = msg_id;
+    slot->channel_id = evt->data.e2ee_message.channel_id;
+    slot->author_id = evt->data.e2ee_message.author_id;
+    slot->peer_id = peer_id;
+    slot->sent_at_ms = evt->data.e2ee_message.sent_at_ms;
+    slot->msg_kind = evt->data.e2ee_message.msg_kind;
+    slot->parent_id = evt->data.e2ee_message.parent_id;
+    slot->target_message_id = evt->data.e2ee_message.target_message_id;
+    slot->broadcast_to_channel = evt->data.e2ee_message.broadcast_to_channel;
+    slot->has_blob = evt->data.e2ee_message.has_blob;
+    if (slot->has_blob) {
+        memcpy(slot->blob_sha256, evt->data.e2ee_message.blob_sha256, PROTO_SHA256_BYTES);
+        slot->blob_size = evt->data.e2ee_message.blob_size;
+    }
+    slot->ciphertext = copy;
+    slot->ciphertext_len = ct_len;
+    e2ee->pending_msg_count++;
+    e2ee->pending_msg_bytes += ct_len;
+}
+
+static void app_e2ee_drop_pending_id(AppState *state, uint64_t message_id) {
+    AppE2ee *e2ee = &state->e2ee;
+    for (uint32_t i = 0; i < e2ee->pending_msg_count; i++) {
+        if (e2ee->pending_msgs[i].message_id == message_id) {
+            app_e2ee_pending_remove_at(e2ee, i);
+            return;
+        }
+    }
+}
+
+void app_e2ee_drop_pending_channel(AppState *state, uint64_t channel_id) {
+    if (state == NULL || channel_id == 0) {
+        return;
+    }
+    uint32_t i = 0;
+    while (i < state->e2ee.pending_msg_count) {
+        if (state->e2ee.pending_msgs[i].channel_id == channel_id) {
+            app_e2ee_pending_remove_at(&state->e2ee, i);
+        } else {
+            i++;
+        }
+    }
+}
+
+void app_e2ee_drop_pending_for(AppState *state, uint64_t channel_id, uint64_t peer_id) {
+    if (state == NULL || channel_id == 0) {
+        return;
+    }
+    uint32_t i = 0;
+    while (i < state->e2ee.pending_msg_count) {
+        const AppPendingE2eeMsg *m = &state->e2ee.pending_msgs[i];
+        bool match = m->channel_id == channel_id &&
+                     (peer_id == 0 || m->author_id == peer_id || m->peer_id == peer_id);
+        if (match) {
+            app_e2ee_pending_remove_at(&state->e2ee, i);
+        } else {
+            i++;
+        }
+    }
+}
+
 void app_e2ee_shutdown(AppState *state) {
     if (state == NULL) {
         return;
     }
+    app_e2ee_pending_clear_all(&state->e2ee);
     e2ee_identity_wipe(&state->e2ee.identity);
     crypto_wipe(&state->e2ee, sizeof(state->e2ee));
     replay_set_destroy(&state->dm_replay);
@@ -186,6 +349,13 @@ void app_e2ee_on_identity_key(AppState *state, const NetEvent *evt) {
     memcpy(bundle.x25519_pk, evt->data.identity_key.x25519_pk, E2EE_X25519_PK_BYTES);
     memcpy(bundle.signature, evt->data.identity_key.signature, E2EE_SIG_BYTES);
 
+    const DirUser *before = dir_find_user(&state->dir, evt->data.identity_key.user_id);
+    bool had_key = before != NULL && before->has_e2ee_key;
+    E2eePublicBundle prev_bundle = {0};
+    if (had_key) {
+        prev_bundle = before->e2ee_key;
+    }
+
     bool key_changed = false;
     ErrCode err = dir_set_e2ee_key(&state->dir, evt->data.identity_key.user_id, &bundle,
                                    &key_changed);
@@ -201,11 +371,57 @@ void app_e2ee_on_identity_key(AppState *state, const NetEvent *evt) {
         memcpy(user->pinned_ed25519_pk, bundle.ed25519_pk, E2EE_ED25519_PK_BYTES);
         key_changed = false;
         app_sec_on_self_identity(state, &bundle);
+        app_e2ee_persist_peer(state, user);
+        if (!state->sec.is_identity_deferred && !state->sec.needs_link) {
+            app_group_retry_pending_keys(state, 0);
+            app_e2ee_replay_pending(state, 0);
+        }
+        return;
     }
     app_e2ee_persist_peer(state, user);
-    if (key_changed && user != NULL) {
-        LOG_WARN("SECURITY: E2EE identity key changed for @%s!", user->name);
+    if (user == NULL) {
+        return;
     }
+    bool bundle_changed = had_key && memcmp(&prev_bundle, &bundle, sizeof(bundle)) != 0;
+    if (key_changed || bundle_changed) {
+        app_group_on_peer_key_changed(state, user->id);
+    }
+    if (key_changed) {
+        LOG_WARN("SECURITY: E2EE identity key changed for @%s!", user->name);
+    } else if (!user->e2ee_key_changed) {
+        app_group_retry_pending_keys(state, user->id);
+        app_e2ee_replay_pending(state, user->id);
+    }
+}
+
+static void app_e2ee_resync_peer_channels(AppState *state, uint64_t peer_id) {
+    for (size_t i = 0; i < state->dir.channel_count; i++) {
+        DirChannel *ch = &state->dir.channels[i];
+        bool shares = (ch->dm_peer_id == peer_id) ||
+                      (ch->dm_peer_id == 0 && dir_is_member(&state->dir, ch->id, peer_id));
+        if (shares && ch->last_message_id > 0) {
+            app_request_resync(state, ch, peer_id);
+        }
+    }
+}
+
+void app_e2ee_trust_peer(AppState *state, uint64_t peer_id) {
+    if (state == NULL || peer_id == 0) {
+        return;
+    }
+    if (dir_trust_e2ee_key(&state->dir, peer_id) != ERR_OK) {
+        return;
+    }
+    DirUser *peer = dir_find_user(&state->dir, peer_id);
+    app_e2ee_persist_peer(state, peer);
+    app_group_retry_pending_keys(state, peer_id);
+    if (peer != NULL && peer->e2ee_needs_resync && state->conn_status == CONN_STATUS_ONLINE) {
+        app_e2ee_resync_peer_channels(state, peer_id);
+        peer->e2ee_needs_resync = false;
+    }
+    app_e2ee_replay_pending(state, peer_id);
+    app_outbox_flush(state);
+    state->needs_redraw = true;
 }
 
 void app_e2ee_trust_active_dm_peer(AppState *state) {
@@ -213,13 +429,7 @@ void app_e2ee_trust_active_dm_peer(AppState *state) {
     if (ch == NULL || ch->dm_peer_id == 0) {
         return;
     }
-    if (dir_trust_e2ee_key(&state->dir, ch->dm_peer_id) != ERR_OK) {
-        return;
-    }
-    const DirUser *peer = dir_find_user(&state->dir, ch->dm_peer_id);
-    app_e2ee_persist_peer(state, peer);
-    app_outbox_flush(state);
-    state->needs_redraw = true;
+    app_e2ee_trust_peer(state, ch->dm_peer_id);
 }
 
 const char *app_e2ee_key_change_warning(void) {
@@ -364,16 +574,65 @@ ErrCode app_e2ee_seal_attachment(AppState *state, const DirChannel *channel, uin
     return err;
 }
 
-static bool app_e2ee_blob_ref_matches(const NetEvent *evt, const E2eeDmPayload *payload) {
+typedef struct {
+    uint64_t message_id;
+    uint64_t channel_id;
+    uint64_t author_id;
+    int64_t sent_at_ms;
+    ProtoMsgKind msg_kind;
+    uint64_t parent_id;
+    uint64_t target_message_id;
+    bool broadcast_to_channel;
+    bool has_blob;
+    const uint8_t *blob_sha256;
+    uint64_t blob_size;
+    ByteSlice envelope;
+} AppE2eeEnvelope;
+
+static AppE2eeEnvelope app_e2ee_env_from_event(const NetEvent *evt) {
+    return (AppE2eeEnvelope){
+        .message_id = evt->data.e2ee_message.message_id,
+        .channel_id = evt->data.e2ee_message.channel_id,
+        .author_id = evt->data.e2ee_message.author_id,
+        .sent_at_ms = evt->data.e2ee_message.sent_at_ms,
+        .msg_kind = evt->data.e2ee_message.msg_kind,
+        .parent_id = evt->data.e2ee_message.parent_id,
+        .target_message_id = evt->data.e2ee_message.target_message_id,
+        .broadcast_to_channel = evt->data.e2ee_message.broadcast_to_channel,
+        .has_blob = evt->data.e2ee_message.has_blob,
+        .blob_sha256 = evt->data.e2ee_message.has_blob ? evt->data.e2ee_message.blob_sha256 : NULL,
+        .blob_size = evt->data.e2ee_message.blob_size,
+        .envelope = bytes_make(evt->data.e2ee_message.ciphertext, evt->data.e2ee_message.ciphertext_len),
+    };
+}
+
+static AppE2eeEnvelope app_e2ee_env_from_pending(const AppPendingE2eeMsg *m) {
+    return (AppE2eeEnvelope){
+        .message_id = m->message_id,
+        .channel_id = m->channel_id,
+        .author_id = m->author_id,
+        .sent_at_ms = m->sent_at_ms,
+        .msg_kind = m->msg_kind,
+        .parent_id = m->parent_id,
+        .target_message_id = m->target_message_id,
+        .broadcast_to_channel = m->broadcast_to_channel,
+        .has_blob = m->has_blob,
+        .blob_sha256 = m->has_blob ? m->blob_sha256 : NULL,
+        .blob_size = m->blob_size,
+        .envelope = bytes_make(m->ciphertext, m->ciphertext_len),
+    };
+}
+
+static bool app_e2ee_blob_ref_matches(const AppE2eeEnvelope *env, const E2eeDmPayload *payload) {
     if (!payload->has_attachment) {
         return true;
     }
-    bool matches = evt->data.e2ee_message.has_blob &&
-                   attachment_sha_equal(payload->attachment.e2ee.cipher_sha256, evt->data.e2ee_message.blob_sha256) &&
-                   payload->attachment.e2ee.cipher_size == evt->data.e2ee_message.blob_size;
+    bool matches = env->has_blob && env->blob_sha256 != NULL &&
+                   attachment_sha_equal(payload->attachment.e2ee.cipher_sha256, env->blob_sha256) &&
+                   payload->attachment.e2ee.cipher_size == env->blob_size;
     if (!matches) {
         LOG_WARN("E2EE attachment blob ref mismatch on msg %llu",
-                 (unsigned long long)evt->data.e2ee_message.message_id);
+                 (unsigned long long)env->message_id);
     }
     return matches;
 }
@@ -397,209 +656,226 @@ static ErrCode app_e2ee_check_replay(AppState *state, uint64_t channel_id, uint6
         return err;
     }
     *out_is_replay = verdict == REPLAY_VERDICT_REPLAYED;
-    if (verdict == REPLAY_VERDICT_FRESH && store_save_dm_replay(state->store, key, message_id) != ERR_OK) {
+    if (verdict == REPLAY_VERDICT_FRESH && state->store != NULL &&
+        store_save_dm_replay(state->store, key, message_id) != ERR_OK) {
         LOG_ERROR("could not persist the replay record of DM %llu", (unsigned long long)message_id);
     }
     return ERR_OK;
 }
 
-void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
-    DirChannel *channel = dir_find_channel(&state->dir, evt->data.e2ee_message.channel_id);
-    uint64_t id = evt->data.e2ee_message.message_id;
-    if (channel == NULL || id <= channel->last_message_id) {
-        return;
+static ErrCode app_e2ee_open_dm_env(AppState *state, const DirChannel *channel, const DirUser *author,
+                                    const AppE2eeEnvelope *env, uint8_t *plain_buf, size_t *out_len,
+                                    bool *out_is_replay, const char **out_fallback) {
+    if (state->sec.needs_link || state->sec.is_identity_deferred) {
+        return ERR_NOT_FOUND;
     }
-
+    if (author == NULL || !author->has_e2ee_key) {
+        return ERR_NOT_FOUND;
+    }
+    if (author->e2ee_key_changed) {
+        *out_fallback = "[E2EE message locked: peer's identity key changed]";
+        return ERR_IDENTITY_CHANGED;
+    }
     uint8_t dm_key[E2EE_KEY_BYTES];
-    uint8_t *plain_buf = malloc(E2EE_MAX_INNER_PAYLOAD);
-    if (plain_buf == NULL) {
-        return;
+    ErrCode err = app_e2ee_derive_for_dm(state, channel, false, dm_key, NULL);
+    if (err == ERR_IDENTITY_CHANGED) {
+        *out_fallback = "[E2EE message locked: peer's identity key changed]";
+        return err;
     }
-    E2eeDmPayload payload = {0};
-    bool decrypted = false;
-    bool is_replay = false;
-    const char *fallback = "[Unable to decrypt E2EE message]";
+    if (err != ERR_OK) {
+        return err;
+    }
+    err = e2ee_dm_open_v2(&author->e2ee_key, dm_key, channel->id, author->id,
+                          (E2eeMsgKind)env->msg_kind, env->target_message_id, env->envelope,
+                          plain_buf, E2EE_MAX_INNER_PAYLOAD, out_len, NULL, NULL);
+    crypto_wipe(dm_key, sizeof(dm_key));
+    if (err == ERR_OK) {
+        err = app_e2ee_check_replay(state, channel->id, author->id, env->message_id,
+                                    env->envelope, out_is_replay);
+    }
+    return err;
+}
 
-    const DirUser *author = dir_find_user(&state->dir, evt->data.e2ee_message.author_id);
-    ProtoMsgKind msg_kind = evt->data.e2ee_message.msg_kind;
-    uint64_t parent_id = evt->data.e2ee_message.parent_id;
-    uint64_t target_id = evt->data.e2ee_message.target_message_id;
-    bool broadcast = evt->data.e2ee_message.broadcast_to_channel;
-    ByteSlice envelope = bytes_make(evt->data.e2ee_message.ciphertext, evt->data.e2ee_message.ciphertext_len);
+static ErrCode app_e2ee_decrypt_env(AppState *state, const DirChannel *channel, const DirUser *author,
+                                    const AppE2eeEnvelope *env, bool is_quiet, uint8_t *plain_buf,
+                                    E2eeDmPayload *out_payload, bool *out_decrypted,
+                                    bool *out_is_replay, const char **out_fallback) {
+    *out_decrypted = false;
+    *out_is_replay = false;
+    *out_fallback = "[Unable to decrypt E2EE message]";
     size_t plain_len = 0;
     ErrCode err = ERR_CRYPTO;
     if (channel->dm_peer_id == 0) {
         const char *group_fallback = NULL;
-        err = app_group_open_ex(state, channel, evt->data.e2ee_message.author_id, msg_kind,
-                                target_id, envelope, plain_buf, E2EE_MAX_INNER_PAYLOAD,
+        err = app_group_open_ex(state, channel, env->author_id, env->msg_kind, env->target_message_id,
+                                env->envelope, is_quiet, plain_buf, E2EE_MAX_INNER_PAYLOAD,
                                 &plain_len, &group_fallback);
         if (group_fallback != NULL) {
-            fallback = group_fallback;
+            *out_fallback = group_fallback;
         }
-    } else if (author != NULL && author->has_e2ee_key) {
-        if (author->e2ee_key_changed) {
-            fallback = "[E2EE message locked: peer's identity key changed]";
-        } else if (app_e2ee_derive_for_dm(state, channel, false, dm_key, NULL) == ERR_OK) {
-            err = e2ee_dm_open_v2(&author->e2ee_key, dm_key, channel->id, author->id,
-                                  (E2eeMsgKind)msg_kind, target_id, envelope, plain_buf,
-                                  E2EE_MAX_INNER_PAYLOAD, &plain_len, NULL, NULL);
-            crypto_wipe(dm_key, sizeof(dm_key));
-            if (err == ERR_OK) {
-                err = app_e2ee_check_replay(state, channel->id, author->id, id, envelope, &is_replay);
-            }
-        }
+    } else {
+        err = app_e2ee_open_dm_env(state, channel, author, env, plain_buf, &plain_len,
+                                   out_is_replay, out_fallback);
     }
-    if (is_replay) {
-        LOG_WARN("dropping replayed DM envelope delivered as msg %llu", (unsigned long long)id);
-        channel->last_message_id = id;
-        crypto_wipe(plain_buf, E2EE_MAX_INNER_PAYLOAD);
-        free(plain_buf);
-        return;
+    if (*out_is_replay || err != ERR_OK) {
+        return err;
     }
-    if (err == ERR_OK) {
-        err = e2ee_dm_payload_decode(bytes_make(plain_buf, plain_len), &payload);
-        decrypted = err == ERR_OK && app_e2ee_blob_ref_matches(evt, &payload);
-        if (err != ERR_OK) {
-            LOG_WARN("E2EE payload malformed on msg %llu", (unsigned long long)id);
-        }
+    err = e2ee_dm_payload_decode(bytes_make(plain_buf, plain_len), out_payload);
+    *out_decrypted = (err == ERR_OK) && app_e2ee_blob_ref_matches(env, out_payload);
+    if (err != ERR_OK && !is_quiet) {
+        LOG_WARN("E2EE payload malformed on msg %llu", (unsigned long long)env->message_id);
     }
+    return err;
+}
 
-    channel->last_message_id = id;
-    if (msg_kind == PROTO_MSG_POST) {
-        app_prod_on_message(state, channel->id, evt->data.e2ee_message.author_id);
+static void app_e2ee_apply_edit(AppState *state, const DirChannel *channel,
+                                const AppE2eeEnvelope *env, StrSlice text) {
+    uint64_t target_id = env->target_message_id;
+    if (state->store != NULL &&
+        store_edit_message(state->store, target_id, env->author_id, text, env->sent_at_ms) != ERR_OK) {
+        LOG_WARN("could not queue local message edit");
     }
-
-    if (msg_kind == PROTO_MSG_EDIT || msg_kind == PROTO_MSG_DELETE) {
-        bool valid_action = decrypted && (ProtoMsgKind)payload.kind == msg_kind &&
-                            payload.target_message_id == target_id && target_id != 0;
-        if (!valid_action) {
-            LOG_WARN("rejecting unauthenticated/mismatched E2EE %s for target %llu",
-                     msg_kind == PROTO_MSG_EDIT ? "edit" : "delete",
-                     (unsigned long long)target_id);
-        } else if (msg_kind == PROTO_MSG_EDIT) {
-            if (store_edit_message(state->store, target_id,
-                                   evt->data.e2ee_message.author_id, payload.text,
-                                   evt->data.e2ee_message.sent_at_ms) != ERR_OK) {
-                LOG_WARN("could not queue local message edit");
-            }
-            static char display[PROTO_MAX_TEXT_BYTES];
-            StrSlice disp = app_display_text(payload.text, display, sizeof(display));
-            if (channel->id == state->active_channel_id) {
-                int64_t idx = mw_find(&state->window, target_id);
-                if (idx >= 0 && state->window.items[idx].author_id == evt->data.e2ee_message.author_id) {
-                    mw_apply_edit(&state->window, target_id, disp, evt->data.e2ee_message.sent_at_ms);
-                }
-            }
-            if (state->thread.is_open && state->thread.channel_id == channel->id) {
-                if (state->thread.root_id == target_id &&
-                    state->thread.root_author_id == evt->data.e2ee_message.author_id) {
-                    size_t n = (disp.len < PROTO_MAX_TEXT_BYTES) ? disp.len : PROTO_MAX_TEXT_BYTES;
-                    memcpy(state->thread.root_body, disp.ptr, n);
-                    state->thread.root_body[n] = '\0';
-                    state->thread.root_body_len = n;
-                    state->thread.root_edited_at_ms = evt->data.e2ee_message.sent_at_ms;
-                } else {
-                    int64_t tidx = mw_find(&state->thread.window, target_id);
-                    if (tidx >= 0 &&
-                        state->thread.window.items[tidx].author_id == evt->data.e2ee_message.author_id) {
-                        mw_apply_edit(&state->thread.window, target_id, disp,
-                                      evt->data.e2ee_message.sent_at_ms);
-                    }
-                }
-            }
+    static char display[PROTO_MAX_TEXT_BYTES];
+    StrSlice disp = app_display_text(text, display, sizeof(display));
+    if (channel->id == state->active_channel_id) {
+        int64_t idx = mw_find(&state->window, target_id);
+        if (idx >= 0 && state->window.items[idx].author_id == env->author_id) {
+            mw_apply_edit(&state->window, target_id, disp, env->sent_at_ms);
+        }
+    }
+    if (state->thread.is_open && state->thread.channel_id == channel->id) {
+        if (state->thread.root_id == target_id && state->thread.root_author_id == env->author_id) {
+            size_t n = (disp.len < PROTO_MAX_TEXT_BYTES) ? disp.len : PROTO_MAX_TEXT_BYTES;
+            memcpy(state->thread.root_body, disp.ptr, n);
+            state->thread.root_body[n] = '\0';
+            state->thread.root_body_len = n;
+            state->thread.root_edited_at_ms = env->sent_at_ms;
         } else {
-            if (store_delete_message(state->store, target_id,
-                                     evt->data.e2ee_message.author_id) != ERR_OK) {
-                LOG_WARN("could not queue local message delete");
+            int64_t tidx = mw_find(&state->thread.window, target_id);
+            if (tidx >= 0 && state->thread.window.items[tidx].author_id == env->author_id) {
+                mw_apply_edit(&state->thread.window, target_id, disp, env->sent_at_ms);
             }
-            if (channel->id == state->active_channel_id) {
-                int64_t idx = mw_find(&state->window, target_id);
-                if (idx >= 0 && state->window.items[idx].author_id == evt->data.e2ee_message.author_id) {
-                    uint64_t pid = state->window.items[idx].parent_id;
-                    mw_apply_delete(&state->window, target_id);
-                    if (pid != 0) {
-                        mw_dec_reply_count(&state->window, pid);
-                    }
-                }
+        }
+    }
+    state->needs_redraw = true;
+}
+
+static void app_e2ee_apply_delete(AppState *state, const DirChannel *channel,
+                                  const AppE2eeEnvelope *env) {
+    uint64_t target_id = env->target_message_id;
+    if (state->store != NULL && store_delete_message(state->store, target_id, env->author_id) != ERR_OK) {
+        LOG_WARN("could not queue local message delete");
+    }
+    if (channel->id == state->active_channel_id) {
+        int64_t idx = mw_find(&state->window, target_id);
+        if (idx >= 0 && state->window.items[idx].author_id == env->author_id) {
+            uint64_t pid = state->window.items[idx].parent_id;
+            mw_apply_delete(&state->window, target_id);
+            if (pid != 0) {
+                mw_dec_reply_count(&state->window, pid);
             }
-            if (state->thread.is_open && state->thread.channel_id == channel->id) {
-                if (state->thread.root_id == target_id &&
-                    state->thread.root_author_id == evt->data.e2ee_message.author_id) {
-                    state->thread.root_is_deleted = true;
-                    state->thread.root_body[0] = '\0';
-                    state->thread.root_body_len = 0;
-                    state->thread.root_has_attachment = false;
-                    memset(&state->thread.root_attachment, 0, sizeof(state->thread.root_attachment));
-                } else {
-                    int64_t tidx = mw_find(&state->thread.window, target_id);
-                    if (tidx >= 0 &&
-                        state->thread.window.items[tidx].author_id == evt->data.e2ee_message.author_id) {
-                        mw_apply_delete(&state->thread.window, target_id);
-                        if (state->thread.root_reply_count > 0) {
-                            state->thread.root_reply_count--;
-                        }
-                    }
+        }
+    }
+    if (state->thread.is_open && state->thread.channel_id == channel->id) {
+        if (state->thread.root_id == target_id && state->thread.root_author_id == env->author_id) {
+            state->thread.root_is_deleted = true;
+            state->thread.root_body[0] = '\0';
+            state->thread.root_body_len = 0;
+            state->thread.root_has_attachment = false;
+            memset(&state->thread.root_attachment, 0, sizeof(state->thread.root_attachment));
+        } else {
+            int64_t tidx = mw_find(&state->thread.window, target_id);
+            if (tidx >= 0 && state->thread.window.items[tidx].author_id == env->author_id) {
+                mw_apply_delete(&state->thread.window, target_id);
+                if (state->thread.root_reply_count > 0) {
+                    state->thread.root_reply_count--;
                 }
             }
         }
-        crypto_wipe(plain_buf, E2EE_MAX_INNER_PAYLOAD);
-        free(plain_buf);
+    }
+    state->needs_redraw = true;
+}
+
+static void app_e2ee_apply_action(AppState *state, const DirChannel *channel,
+                                  const AppE2eeEnvelope *env, const E2eeDmPayload *payload,
+                                  bool decrypted, bool is_buffered, bool is_quiet) {
+    bool valid_action = decrypted && (ProtoMsgKind)payload->kind == env->msg_kind &&
+                        payload->target_message_id == env->target_message_id &&
+                        env->target_message_id != 0;
+    if (!valid_action) {
+        if (!is_buffered && !is_quiet) {
+            LOG_WARN("rejecting unauthenticated/mismatched E2EE %s for target %llu",
+                     env->msg_kind == PROTO_MSG_EDIT ? "edit" : "delete",
+                     (unsigned long long)env->target_message_id);
+        }
         return;
     }
+    if (env->msg_kind == PROTO_MSG_EDIT) {
+        app_e2ee_apply_edit(state, channel, env, payload->text);
+    } else {
+        app_e2ee_apply_delete(state, channel, env);
+    }
+}
 
-    StrSlice body = decrypted ? payload.text : str_from_cstr(fallback);
-    if (decrypted) {
-        parent_id = payload.parent_id;
-        broadcast = payload.broadcast_to_channel;
+static void app_e2ee_build_post(const DirChannel *channel, const DirUser *author,
+                                const AppE2eeEnvelope *env, const E2eeDmPayload *payload,
+                                bool decrypted, const char *fallback, char *display_buf,
+                                size_t display_cap, DbMessage *out_row, ChatMessageInput *out_msg) {
+    StrSlice body = decrypted ? payload->text : str_from_cstr(fallback);
+    uint64_t parent_id = decrypted ? payload->parent_id : env->parent_id;
+    bool broadcast = decrypted ? payload->broadcast_to_channel : env->broadcast_to_channel;
+    memset(out_row, 0, sizeof(*out_row));
+    out_row->id = env->message_id;
+    out_row->channel_id = channel->id;
+    out_row->author_id = env->author_id;
+    out_row->body = body;
+    out_row->sent_at_ms = env->sent_at_ms;
+    out_row->has_attachment = decrypted && payload->has_attachment;
+    out_row->parent_id = parent_id;
+    out_row->broadcast_to_channel = broadcast;
+    if (out_row->has_attachment) {
+        out_row->attachment = payload->attachment;
     }
+    StrSlice disp = app_display_text(body, display_buf, display_cap);
+    memset(out_msg, 0, sizeof(*out_msg));
+    out_msg->id = env->message_id;
+    out_msg->author_id = out_row->author_id;
+    out_msg->author = (author != NULL) ? str_from_cstr(author->name) : str_from_cstr("unknown");
+    out_msg->body = disp;
+    out_msg->sent_at_ms = out_row->sent_at_ms;
+    out_msg->has_attachment = out_row->has_attachment;
+    out_msg->attachment = out_row->attachment;
+    out_msg->parent_id = parent_id;
+    out_msg->broadcast_to_channel = broadcast;
+}
+
+static void app_e2ee_apply_post_new(AppState *state, DirChannel *channel, const DirUser *author,
+                                    const AppE2eeEnvelope *env, const E2eeDmPayload *payload,
+                                    bool decrypted, const char *fallback) {
+    static char display[PROTO_MAX_TEXT_BYTES];
     DbMessage row = {0};
-    row.id = id;
-    row.channel_id = channel->id;
-    row.author_id = evt->data.e2ee_message.author_id;
-    row.body = body;
-    row.sent_at_ms = evt->data.e2ee_message.sent_at_ms;
-    row.has_attachment = decrypted && payload.has_attachment;
-    row.parent_id = parent_id;
-    row.broadcast_to_channel = broadcast;
-    if (row.has_attachment) {
-        row.attachment = payload.attachment;
-    }
-    if (store_insert_message(state->store, &row) != ERR_OK) {
+    ChatMessageInput msg = {0};
+    app_e2ee_build_post(channel, author, env, payload, decrypted, fallback, display, sizeof(display),
+                        &row, &msg);
+    if (state->store != NULL && store_insert_message(state->store, &row) != ERR_OK) {
         LOG_ERROR("could not persist decrypted E2EE message");
     }
-
     if (state->prefs.link_unfurling && decrypted) {
         StrSlice url = {0};
-        if (rich_text_first_url(body, &url)) {
+        if (rich_text_first_url(row.body, &url)) {
             app_unfurl_request(state, url);
         }
     }
-
-    static char display[PROTO_MAX_TEXT_BYTES];
-    StrSlice disp = app_display_text(body, display, sizeof(display));
-    ChatMessageInput msg = {0};
-    msg.id = id;
-    msg.author_id = row.author_id;
-    msg.author = (author != NULL) ? str_from_cstr(author->name) : str_from_cstr("unknown");
-    msg.body = disp;
-    msg.sent_at_ms = row.sent_at_ms;
-    msg.has_attachment = row.has_attachment;
-    msg.attachment = row.attachment;
-    msg.parent_id = parent_id;
-    msg.broadcast_to_channel = broadcast;
-
-    if (parent_id != 0 && state->thread.is_open && state->thread.channel_id == channel->id &&
-        state->thread.root_id == parent_id) {
+    if (row.parent_id != 0 && state->thread.is_open && state->thread.channel_id == channel->id &&
+        state->thread.root_id == row.parent_id) {
         mw_insert(&state->thread.window, &msg, MW_TRIM_OLDEST);
         state->thread.root_reply_count++;
     }
-
     if (channel->id == state->active_channel_id) {
-        if (parent_id != 0) {
-            mw_bump_reply_count(&state->window, parent_id, row.sent_at_ms);
+        if (row.parent_id != 0) {
+            mw_bump_reply_count(&state->window, row.parent_id, row.sent_at_ms);
         }
-        bool show_in_feed = (parent_id == 0) || broadcast;
-        if (show_in_feed) {
+        if (row.parent_id == 0 || row.broadcast_to_channel) {
             bool was_at_bottom = ui_feed_is_at_bottom();
             MessageWindow *window = &state->window;
             if (!window->has_newer && (was_at_bottom || window->count < MW_CAPACITY)) {
@@ -612,20 +888,175 @@ void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
         }
     }
     app_count_incoming(state, channel, row.author_id);
-
-    if (decrypted && msg_kind == PROTO_MSG_POST) {
+    if (decrypted) {
         AppIncoming incoming = {
             .channel = channel,
-            .message_id = id,
+            .message_id = row.id,
             .author_id = row.author_id,
-            .body = body,
+            .body = row.body,
             .sent_at_ms = row.sent_at_ms,
             .has_attachment = row.has_attachment,
-            .parent_id = parent_id,
+            .parent_id = row.parent_id,
         };
         app_notify_on_message(state, &incoming);
     }
+}
 
+static void app_e2ee_apply_post_replace(AppState *state, const DirChannel *channel,
+                                        const DirUser *author, const AppE2eeEnvelope *env,
+                                        const E2eeDmPayload *payload) {
+    static char display[PROTO_MAX_TEXT_BYTES];
+    DbMessage row = {0};
+    ChatMessageInput msg = {0};
+    app_e2ee_build_post(channel, author, env, payload, true, "", display, sizeof(display),
+                        &row, &msg);
+    if (state->store != NULL && store_replace_message(state->store, &row) != ERR_OK) {
+        LOG_WARN("could not replace locked E2EE message in local store");
+    }
+    if (state->prefs.link_unfurling) {
+        StrSlice url = {0};
+        if (rich_text_first_url(row.body, &url)) {
+            app_unfurl_request(state, url);
+        }
+    }
+    if (state->thread.is_open && state->thread.channel_id == channel->id) {
+        bool is_root = state->thread.root_id == row.id &&
+                       state->thread.root_author_id == row.author_id &&
+                       !state->thread.root_is_deleted && state->thread.root_edited_at_ms == 0;
+        if (is_root) {
+            size_t n = (msg.body.len < PROTO_MAX_TEXT_BYTES) ? msg.body.len : PROTO_MAX_TEXT_BYTES;
+            memcpy(state->thread.root_body, msg.body.ptr, n);
+            state->thread.root_body[n] = '\0';
+            state->thread.root_body_len = n;
+            state->thread.root_has_attachment = row.has_attachment;
+            state->thread.root_attachment = row.attachment;
+        } else if (row.parent_id != 0 && state->thread.root_id == row.parent_id) {
+            mw_replace(&state->thread.window, &msg);
+        }
+    }
+    if (channel->id == state->active_channel_id && (row.parent_id == 0 || row.broadcast_to_channel)) {
+        mw_replace(&state->window, &msg);
+    }
+    state->needs_redraw = true;
+}
+
+static bool app_e2ee_is_resync_match(const DirChannel *channel, const NetEvent *evt) {
+    uint64_t id = evt->data.e2ee_message.message_id;
+    if (channel->resync_author_id == 0 || id > channel->resync_upto_id) {
+        return false;
+    }
+    if (channel->dm_peer_id != 0) {
+        return channel->dm_peer_id == channel->resync_author_id;
+    }
+    return evt->data.e2ee_message.author_id == channel->resync_author_id;
+}
+
+void app_e2ee_on_message(AppState *state, const NetEvent *evt) {
+    DirChannel *channel = dir_find_channel(&state->dir, evt->data.e2ee_message.channel_id);
+    uint64_t id = evt->data.e2ee_message.message_id;
+    if (channel == NULL) {
+        return;
+    }
+    bool is_resync = id <= channel->last_message_id;
+    if (is_resync && !app_e2ee_is_resync_match(channel, evt)) {
+        return;
+    }
+    uint8_t *plain_buf = malloc(E2EE_MAX_INNER_PAYLOAD);
+    if (plain_buf == NULL) {
+        return;
+    }
+    AppE2eeEnvelope env = app_e2ee_env_from_event(evt);
+    const DirUser *author = dir_find_user(&state->dir, env.author_id);
+    E2eeDmPayload payload = {0};
+    bool decrypted = false;
+    bool is_replay = false;
+    const char *fallback = "[Unable to decrypt E2EE message]";
+    ErrCode err = app_e2ee_decrypt_env(state, channel, author, &env, is_resync, plain_buf,
+                                       &payload, &decrypted, &is_replay, &fallback);
+    if (is_resync) {
+        if (!is_replay && decrypted) {
+            app_e2ee_drop_pending_id(state, id);
+            if (env.msg_kind == PROTO_MSG_POST) {
+                app_e2ee_apply_post_replace(state, channel, author, &env, &payload);
+            } else {
+                app_e2ee_apply_action(state, channel, &env, &payload, true, false, true);
+            }
+        }
+        goto cleanup;
+    }
+    channel->last_message_id = id;
+    if (is_replay) {
+        LOG_WARN("dropping replayed DM envelope delivered as msg %llu", (unsigned long long)id);
+        goto cleanup;
+    }
+    bool should_buffer = !decrypted && (err == ERR_IDENTITY_CHANGED || err == ERR_NOT_FOUND);
+    if (should_buffer) {
+        app_e2ee_pending_buffer(state, channel, evt);
+    }
+    if (env.msg_kind == PROTO_MSG_POST) {
+        app_prod_on_message(state, channel->id, env.author_id);
+        app_e2ee_apply_post_new(state, channel, author, &env, &payload, decrypted, fallback);
+    } else {
+        app_e2ee_apply_action(state, channel, &env, &payload, decrypted, should_buffer, false);
+    }
+cleanup:
+    crypto_wipe(plain_buf, E2EE_MAX_INNER_PAYLOAD);
+    free(plain_buf);
+}
+
+static bool app_e2ee_channel_is_resyncing_for(const DirChannel *ch, const AppPendingE2eeMsg *m) {
+    return ch->resync_author_id == m->author_id || ch->resync_author_id == m->peer_id ||
+           ch->pending_resync_author_id == m->author_id ||
+           ch->pending_resync_author_id == m->peer_id;
+}
+
+void app_e2ee_replay_pending(AppState *state, uint64_t peer_id) {
+    if (state == NULL || state->e2ee.pending_msg_count == 0) {
+        return;
+    }
+    uint8_t *plain_buf = malloc(E2EE_MAX_INNER_PAYLOAD);
+    if (plain_buf == NULL) {
+        return;
+    }
+    uint32_t i = 0;
+    while (i < state->e2ee.pending_msg_count) {
+        const AppPendingE2eeMsg *m = &state->e2ee.pending_msgs[i];
+        if (peer_id != 0 && m->author_id != peer_id && m->peer_id != peer_id) {
+            i++;
+            continue;
+        }
+        DirChannel *channel = dir_find_channel(&state->dir, m->channel_id);
+        if (channel == NULL) {
+            app_e2ee_pending_remove_at(&state->e2ee, i);
+            continue;
+        }
+        if (app_e2ee_channel_is_resyncing_for(channel, m)) {
+            i++;
+            continue;
+        }
+        AppE2eeEnvelope env = app_e2ee_env_from_pending(m);
+        const DirUser *author = dir_find_user(&state->dir, env.author_id);
+        E2eeDmPayload payload = {0};
+        bool decrypted = false;
+        bool is_replay = false;
+        const char *fallback = "";
+        ErrCode err = app_e2ee_decrypt_env(state, channel, author, &env, true, plain_buf,
+                                           &payload, &decrypted, &is_replay, &fallback);
+        if (is_replay) {
+            app_e2ee_pending_remove_at(&state->e2ee, i);
+        } else if (decrypted) {
+            if (env.msg_kind == PROTO_MSG_POST) {
+                app_e2ee_apply_post_replace(state, channel, author, &env, &payload);
+            } else {
+                app_e2ee_apply_action(state, channel, &env, &payload, true, false, true);
+            }
+            app_e2ee_pending_remove_at(&state->e2ee, i);
+        } else if (err == ERR_IDENTITY_CHANGED || err == ERR_NOT_FOUND) {
+            i++;
+        } else {
+            app_e2ee_pending_remove_at(&state->e2ee, i);
+        }
+    }
     crypto_wipe(plain_buf, E2EE_MAX_INNER_PAYLOAD);
     free(plain_buf);
 }
@@ -645,5 +1076,7 @@ void app_e2ee_adopt_identity(AppState *state, const E2eeIdentity *id) {
     state->sec.needs_link = false;
     state->sec.is_identity_deferred = false;
     app_e2ee_publish_identity(state);
+    app_group_retry_pending_keys(state, 0);
+    app_e2ee_replay_pending(state, 0);
     LOG_INFO("this device now uses the account's E2EE identity %s", state->e2ee.self_fingerprint);
 }

@@ -279,8 +279,52 @@ static void test_attachment_pool_reuse(void) {
     mw_destroy(&w);
 }
 
+static void test_replace_updates_body_attachment_and_preserves_state(void) {
+    MessageWindow w = {0};
+    CHECK(mw_init(&w) == ERR_OK);
+
+    ChatMessageInput locked = {
+        .id = 10,
+        .author_id = 1,
+        .author = str_from_cstr("alice"),
+        .body = str_from_cstr("[E2EE message locked: sender's identity key changed]"),
+        .sent_at_ms = 1000,
+    };
+    CHECK(mw_insert(&w, &locked, MW_TRIM_OLDEST) == MW_INSERTED);
+    mw_add_reaction(&w, 10, str_from_cstr("thumbsup"), 2u, true);
+    w.items[0].height = 42.0f;
+    w.items[0].height_width = 500.0f;
+
+    ChatMessageInput wrong_author = locked;
+    wrong_author.author_id = 2;
+    wrong_author.body = str_from_cstr("forged");
+    CHECK(!mw_replace(&w, &wrong_author));
+
+    Attachment att = {.kind = ATTACH_KIND_FILE, .size = 77u};
+    CHECK(attachment_set_name(&att, str_from_cstr("report.pdf")));
+    ChatMessageInput unlocked = locked;
+    unlocked.body = str_from_cstr("actual decrypted text");
+    unlocked.has_attachment = true;
+    unlocked.attachment = att;
+    CHECK(mw_replace(&w, &unlocked));
+    CHECK(str_equals(mw_msg_body(&w, &w.items[0]), str_from_cstr("actual decrypted text")));
+    CHECK(w.items[0].height == 0.0f && w.items[0].height_width == 0.0f);
+    CHECK(w.items[0].reaction_count == 1u);
+    const Attachment *got = mw_msg_attachment(&w, &w.items[0]);
+    CHECK(got != NULL && got->size == 77u && strcmp(got->name, "report.pdf") == 0);
+
+    CHECK(mw_apply_edit(&w, 10, str_from_cstr("edited text"), 2000));
+    CHECK(!mw_replace(&w, &unlocked));
+    CHECK(str_equals(mw_msg_body(&w, &w.items[0]), str_from_cstr("edited text")));
+
+    CHECK(mw_apply_delete(&w, 10));
+    CHECK(!mw_replace(&w, &unlocked));
+    mw_destroy(&w);
+}
+
 int main(void) {
     RUN_TEST(test_cards_are_kept_apart_from_the_text);
+    RUN_TEST(test_replace_updates_body_attachment_and_preserves_state);
     RUN_TEST(test_sorted_insert_and_dedupe);
     RUN_TEST(test_contiguity_is_kept);
     RUN_TEST(test_trim_oldest_when_appending);

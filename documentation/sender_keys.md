@@ -80,6 +80,9 @@ the sender rotates long before that in practice.
   key joins. The "key changed" notice cannot be dismissed, only resolved.
 * **Rotation triggers.** A new random epoch replaces the old chain when:
   * a member leaves or is kicked (`NET_EVT_MEMBER_LEFT`);
+  * a peer's identity key changes (`NET_EVT_IDENTITY_KEY`) and that peer was
+    already a recipient of the active epoch, so once their new key is accepted
+    the next send distributes a fresh epoch sealed to their new X25519 key;
   * the recipient list holds a user who is no longer a member (stale);
   * the chain is missing (first use, or after the cache was rebuilt).
 * **Reconnect.** A disconnect clears only the recipient lists, so we
@@ -90,6 +93,18 @@ the sender rotates long before that in practice.
 * **Receivers.** For each `(channel, sender, epoch)` we hold an `SkReceiver`.
   Up to `APP_GROUP_KEEP_EPOCHS = 32` epochs per sender are kept, matching the
   hub mailbox, so history from before a rotation is still readable.
+* **Late key acceptance.** SKDMs that arrive while the sender's key change is
+  still unaccepted (or before their first identity key / while linking a new
+  device) are buffered in memory (`APP_GROUP_MAX_PENDING_KEYS = 256`) rather
+  than dropped, and undecrypted envelopes are buffered alongside their locked
+  placeholders (`APP_E2EE_MAX_PENDING_MSGS = 256`, capped at 1 MiB). Clicking
+  **Accept New Key** (in the DM warning banner, the user's profile panel, or a
+  single-user group channel notice) installs the buffered SKDMs and replays
+  locked posts, attachments, edits, and deletes in ascending order, replacing
+  placeholders in both SQLite (updating FTS5) and `MessageWindow`. Across a
+  restart or buffer overflow, a filtered channel `SYNC` recovers locked
+  placeholders from the hub's segment log without touching already-decrypted
+  history.
 
 Epoch ids (never keys) are logged on create, rotate, receive and drop to help
 debugging.

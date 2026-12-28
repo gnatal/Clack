@@ -587,8 +587,51 @@ static void test_dismissed_key_notice_covers_current_members(void) {
     db_close(&db);
 }
 
+static void test_replace_message_updates_body_attachment_and_fts(void) {
+    DbContext *db = NULL;
+    CHECK(db_open(":memory:", &db) == ERR_OK);
+    CHECK(db_upsert_user(db, 1, str_from_cstr("alice")) == ERR_OK);
+    CHECK(db_upsert_user(db, 2, str_from_cstr("bob")) == ERR_OK);
+    CHECK(db_upsert_channel(db, 10, str_from_cstr("general")) == ERR_OK);
+
+    DbMessage locked = make_msg(100, 10, 1, "[Unable to decrypt E2EE message]");
+    CHECK(db_insert_message(db, &locked, 0, NULL) == ERR_OK);
+
+    DbMessage wrong_author = make_msg(100, 10, 2, "forged");
+    bool replaced = false;
+    CHECK(db_replace_message(db, &wrong_author, &replaced) == ERR_OK && !replaced);
+
+    DbMessage unlocked = make_msg(100, 10, 1, "secret pineapple");
+    unlocked.has_attachment = true;
+    unlocked.attachment.kind = ATTACH_KIND_FILE;
+    unlocked.attachment.size = 123u;
+    memset(unlocked.attachment.sha256, 0x5A, sizeof(unlocked.attachment.sha256));
+    CHECK(attachment_set_name(&unlocked.attachment, str_from_cstr("notes.txt")));
+    CHECK(db_replace_message(db, &unlocked, &replaced) == ERR_OK && replaced);
+
+    MsgList page = {0};
+    CHECK(db_load_page(db, 10, DB_PAGE_LATEST, 0, 10, collect_msg_list, &page) == ERR_OK);
+    CHECK(page.count == 1 && strcmp(page.bodies[0], "secret pineapple") == 0);
+
+    int hits = 0;
+    CHECK(db_search_messages(db, str_from_cstr("pineapple"), 10, count_search_hit, &hits) == ERR_OK && hits == 1);
+    hits = 0;
+    CHECK(db_search_messages(db, str_from_cstr("decrypt"), 10, count_search_hit, &hits) == ERR_OK && hits == 0);
+
+    bool edited = false;
+    CHECK(db_edit_message(db, 100, 1, str_from_cstr("edited pineapple"), 5000, &edited) == ERR_OK && edited);
+    CHECK(db_replace_message(db, &unlocked, &replaced) == ERR_OK && !replaced);
+
+    bool deleted = false;
+    CHECK(db_delete_message(db, 100, 1, &deleted) == ERR_OK && deleted);
+    CHECK(db_replace_message(db, &unlocked, &replaced) == ERR_OK && !replaced);
+
+    db_close(&db);
+}
+
 int main(void) {
     RUN_TEST(test_dismissed_key_notice_covers_current_members);
+    RUN_TEST(test_replace_message_updates_body_attachment_and_fts);
     RUN_TEST(test_duplicate_ids_are_ignored);
     RUN_TEST(test_reminder_states_roundtrip);
     RUN_TEST(test_pages_are_ascending_and_bounded);

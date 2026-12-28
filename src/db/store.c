@@ -24,6 +24,7 @@ typedef enum {
     STORE_CMD_UPSERT_CHANNEL,
     STORE_CMD_ADD_MEMBER,
     STORE_CMD_INSERT_MESSAGE,
+    STORE_CMD_REPLACE_MESSAGE,
     STORE_CMD_SET_LAST_READ,
     STORE_CMD_SAVE_SESSION,
     STORE_CMD_LOAD_PAGE,
@@ -438,6 +439,7 @@ static void store_deliver_page(Store *store, StorePage *page) {
 static void store_command_release(StoreCommand *cmd) {
     switch (cmd->type) {
     case STORE_CMD_INSERT_MESSAGE:
+    case STORE_CMD_REPLACE_MESSAGE:
         if (cmd->data.message.slab != NULL) {
             slab_ring_release(cmd->data.message.slab, cmd->data.message.slab_offset);
             cmd->data.message.slab = NULL;
@@ -535,23 +537,34 @@ static int64_t store_wall_clock_ms(void) {
     return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
 }
 
+static void store_build_db_message(const StoreCommand *cmd, DbMessage *out) {
+    memset(out, 0, sizeof(*out));
+    out->id = cmd->data.message.id;
+    out->channel_id = cmd->data.message.channel_id;
+    out->author_id = cmd->data.message.author_id;
+    out->sent_at_ms = cmd->data.message.sent_at_ms;
+    out->body = str_make(cmd->data.message.body, cmd->data.message.body_len);
+    out->has_attachment = cmd->data.message.has_attachment && cmd->data.message.attachment != NULL;
+    if (out->has_attachment) {
+        out->attachment = *cmd->data.message.attachment;
+    }
+    out->parent_id = cmd->data.message.parent_id;
+    out->broadcast_to_channel = cmd->data.message.broadcast_to_channel;
+    out->edited_at_ms = cmd->data.message.edited_at_ms;
+    out->is_deleted = cmd->data.message.is_deleted;
+}
+
 static ErrCode store_apply_message(Store *store, const StoreCommand *cmd) {
     DbMessage msg = {0};
-    msg.id = cmd->data.message.id;
-    msg.channel_id = cmd->data.message.channel_id;
-    msg.author_id = cmd->data.message.author_id;
-    msg.sent_at_ms = cmd->data.message.sent_at_ms;
-    msg.body = str_make(cmd->data.message.body, cmd->data.message.body_len);
-    msg.has_attachment = cmd->data.message.has_attachment && cmd->data.message.attachment != NULL;
-    if (msg.has_attachment) {
-        msg.attachment = *cmd->data.message.attachment;
-    }
-    msg.parent_id = cmd->data.message.parent_id;
-    msg.broadcast_to_channel = cmd->data.message.broadcast_to_channel;
-    msg.edited_at_ms = cmd->data.message.edited_at_ms;
-    msg.is_deleted = cmd->data.message.is_deleted;
+    store_build_db_message(cmd, &msg);
     bool is_new = false;
     return db_insert_message(store->db, &msg, store_wall_clock_ms(), &is_new);
+}
+
+static ErrCode store_apply_replace_message(Store *store, const StoreCommand *cmd) {
+    DbMessage msg = {0};
+    store_build_db_message(cmd, &msg);
+    return db_replace_message(store->db, &msg, NULL);
 }
 
 static ErrCode store_apply_moderation(Store *store, uint64_t message_id) {
@@ -593,7 +606,8 @@ static ErrCode store_execute(Store *store, StoreCommand *cmd) {
         return db_upsert_dm(store->db, cmd->data.member.channel_id, cmd->data.member.user_id);
     case STORE_CMD_UPSERT_GROUP_DM:
         return db_upsert_group_dm(store->db, cmd->data.member.channel_id);
-    case STORE_CMD_INSERT_MESSAGE: return store_apply_message(store, cmd);
+    case STORE_CMD_INSERT_MESSAGE:  return store_apply_message(store, cmd);
+    case STORE_CMD_REPLACE_MESSAGE: return store_apply_replace_message(store, cmd);
     case STORE_CMD_SET_LAST_READ:
         return db_set_last_read(store->db, cmd->data.last_read.channel_id,
                                 cmd->data.last_read.message_id);
@@ -844,13 +858,13 @@ ErrCode store_add_member(Store *store, uint64_t channel_id, uint64_t user_id) {
     return store_push(store, &cmd);
 }
 
-ErrCode store_insert_message(Store *store, const DbMessage *msg) {
+static ErrCode store_push_message(Store *store, StoreCommandType type, const DbMessage *msg) {
     bool has_content = msg != NULL && (msg->body.len > 0 || msg->has_attachment || msg->is_deleted);
     if (store == NULL || !has_content || msg->body.len > DB_MAX_BODY_BYTES) {
         return ERR_INVALID_ARG;
     }
     StoreCommand cmd = {0};
-    cmd.type = STORE_CMD_INSERT_MESSAGE;
+    cmd.type = type;
     cmd.data.message.slab_offset = SLAB_RING_INVALID_OFFSET;
     if (store->text_slab != NULL &&
         slab_ring_alloc_str(store->text_slab, msg->body, &cmd.data.message.body,
@@ -885,6 +899,17 @@ ErrCode store_insert_message(Store *store, const DbMessage *msg) {
     cmd.data.message.edited_at_ms = msg->edited_at_ms;
     cmd.data.message.is_deleted = msg->is_deleted;
     return store_push(store, &cmd);
+}
+
+ErrCode store_insert_message(Store *store, const DbMessage *msg) {
+    return store_push_message(store, STORE_CMD_INSERT_MESSAGE, msg);
+}
+
+ErrCode store_replace_message(Store *store, const DbMessage *msg) {
+    if (msg == NULL || msg->id == 0 || msg->channel_id == 0 || msg->author_id == 0 || msg->is_deleted) {
+        return ERR_INVALID_ARG;
+    }
+    return store_push_message(store, STORE_CMD_REPLACE_MESSAGE, msg);
 }
 
 ErrCode store_set_last_read(Store *store, uint64_t channel_id, uint64_t message_id) {

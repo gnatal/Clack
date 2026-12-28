@@ -145,6 +145,7 @@ Sign-in, profile, account security and end-to-end encryption state.
 - `ACCT_ACT_PROFILE_COPY_FIELD,` — param = custom field index (a contact row in the profile panel).
 - `ACCT_ACT_PROFILE_MENU_FIELD,` — The same copy from the profile panel's ⋮ menu. A separate action because a Clay id may be declared once per layout, and the row and the menu item are both on screen.
 - `ACCT_ACT_PROFILE_CHANNEL,` — param = Directory channel index (a Recent DMs row).
+- `ACCT_ACT_PROFILE_TRUST_KEY,` — Accepts the currently opened profile panel user's changed E2EE key (`app_e2ee_trust_peer`).
 - `ErrCode app_auth_start(AppState *state, NetCredentials *creds);` — Accounts (app_auth.c): sign-in, the keychain and the hub's identity. Connects with `creds` (wiped here) when given, else with the stored session token; without either, opens the welcome screen.
 - `bool is_hub_key_changed;` — The last connection was refused because the hub's key is not the pinned one. Set with or without the sign-in screen (a saved session connects behind the chats); cleared by the next connection attempt.
 - `void app_auth_open_welcome(AppState *state, const char *message);` — The welcome screen (no network), with `message` under the form.
@@ -179,6 +180,9 @@ Sign-in, profile, account security and end-to-end encryption state.
 - `void app_e2ee_on_identity_key(AppState *state, const NetEvent *evt) {` — Key Directory Events & TOFU Pinning
 - `user->e2ee_key_changed = false;` — Our own account's key: only our signed-in sessions can publish it, so it is trusted as is (and decides whether this device links).
 - `app_outbox_flush(state);` — Messages queued while the key was blocked would otherwise wait for the next reconnect.
+- `void app_e2ee_trust_peer(AppState *state, uint64_t peer_id) {` — Pins the peer's new key, installs any buffered Sender Keys from that peer, replays buffered locked envelopes in ascending `message_id` order (replacing placeholders in SQLite + `MessageWindow`), starts a filtered hub resync when `e2ee_needs_resync` is set (post-restart or buffer overflow) while skipping in-memory replay on resyncing channels so group ratchets consume messages in strict ascending order, and flushes queued sends.
+- `static void app_e2ee_pending_buffer(AppState *state, const DirChannel *channel, const NetEvent *evt) {` — Buffers undecrypted E2EE envelopes (`ERR_IDENTITY_CHANGED` or `ERR_NOT_FOUND`) in memory sorted by `message_id`, lazily allocated and bounded by `APP_E2EE_MAX_PENDING_MSGS` (256) and `APP_E2EE_MAX_PENDING_BYTES` (1 MiB). On cap or OOM, sets `peer->e2ee_needs_resync = true` so hub resync recovers the remainder.
+- `void app_e2ee_replay_pending(AppState *state, uint64_t peer_id) {` — Re-attempts decryption of buffered envelopes for `peer_id` (or all when 0) in ascending `message_id` order, replacing locked POST placeholders via `store_replace_message` + `mw_replace` and applying buffered EDIT/DELETE actions without double-counting unreads or notifications.
 - `const char *app_e2ee_send_block_reason(const AppState *state, const DirChannel *channel) {` — NULL when sending is not blocked. Derived from the directory, so the notice clears itself on acceptance. Only DMs block; a group send skips the changed member instead.
 - `static ErrCode app_e2ee_derive_for_dm(const AppState *state, const DirChannel *channel,` — 1:1 DM Sealing & Opening
 - `static bool app_e2ee_blob_ref_matches(const NetEvent *evt, const E2eeDmPayload *payload) {` — The hub's blob reference must be the one the sender authenticated, or a hostile hub could swap the file under a genuine message.
@@ -196,6 +200,8 @@ Sign-in, profile, account security and end-to-end encryption state.
 - **File overview:** End-to-end encryption state (Parts 9–10): 1:1 DM identity and group channel Sender Keys chains, owned by AppState on the main thread.
 - `typedef struct {` — 1:1 DM E2EE identity & sealed backup (Part 9, app_e2ee.c).
 - `E2eeIdentity identity;` — SECRET: wiped on shutdown.
+- `AppPendingE2eeMsg *pending_msgs;` — Lazy heap array of undecrypted envelopes waiting for key acceptance or missing Sender Keys; ciphertexts are wiped and freed in `app_e2ee_shutdown`.
+- `AppPendingSenderKey *pending_keys;` — Lazy heap array (capped at `APP_GROUP_MAX_PENDING_KEYS = 256`, deduped by `(channel_id, sender_id, epoch)`) of SKDMs that arrived while the sender's key was unaccepted/unknown or this device was unlinked; wiped and freed in `app_group_shutdown`.
 - `#define APP_GROUP_MAX_RECEIVERS                                                \` — Group channel E2EE (Part 10, app_group.c): Sender Keys.
 - `4096u` — Peer chains held in memory (~3 KiB each).
 - `#define APP_GROUP_KEEP_EPOCHS 32u` — Per (channel, sender). Equal to the hub's mailbox depth (HUB_SENDER_KEY_KEEP_EPOCHS) and DB_SENDER_KEEP_EPOCHS: the hub re-sends its stored keys at every bootstrap, so a smaller client window would evict and re-install the same epochs over and over.

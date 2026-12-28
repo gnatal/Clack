@@ -571,6 +571,9 @@ static void app_profile_user_action(AppState *state, const DirUser *user, Accoun
     case ACCT_ACT_PROFILE_MENU_FIELD:
         app_profile_clip_field(state, user, param);
         break;
+    case ACCT_ACT_PROFILE_TRUST_KEY:
+        app_e2ee_trust_peer(state, user->id);
+        break;
     default:
         break;
     }

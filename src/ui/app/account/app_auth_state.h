@@ -195,6 +195,7 @@ typedef enum {
   ACCT_ACT_PROFILE_MENU_FIELD,
   ACCT_ACT_PROFILE_CHANNEL,
   ACCT_ACT_PROFILE_EDIT,
+  ACCT_ACT_PROFILE_TRUST_KEY,
 } AccountAction;
 
 static inline uint32_t account_action_index(AccountAction action,

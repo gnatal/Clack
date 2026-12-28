@@ -19,6 +19,9 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 
 - `static void check_group_names_unreachable_members(AppState *state) {` — Channel members we cannot give our key to must be named, three at most, until the key is published or accepted. Ourselves, bots and deleted accounts are never listed. The catalog is cleared first, because app_init picks the language of the machine.
 - `static void check_dismissal(AppState *state) {` — Dismissing covers the members present at that moment: a later keyless member and a changed key must still be shown.
+- `static void test_late_accept_unlocks_group_and_dm(SDL_Renderer *renderer) {` — Verifies that SKDMs and group/DM POST + EDIT envelopes arriving while a peer's key change is unaccepted are buffered, then immediately installed/replayed into both `MessageWindow` and SQLite (including FTS5) when accepting via `KEY_NOTICE_TRUST_KEY_ID` or `ACCT_ACT_PROFILE_TRUST_KEY`, and that subsequent messages on the same epoch decrypt cleanly.
+- `static void test_sender_retires_own_chain_when_peer_key_changes(SDL_Renderer *renderer) {` — Verifies that receiving a changed peer identity key retires any outgoing `own` Sender Key chain distributed to that peer's old key, skips them while untrusted, and distributes to their new key once trusted.
+- `static void test_restart_resync_recovers_locked_history(SDL_Renderer *renderer) {` — Simulates restarting with locked placeholders on disk (`e2ee_needs_resync = true`) and verifies that accepting the key triggers a filtered resync that replaces locked messages without corrupting pre-key-change messages.
 
 ## `test_unreads_view.c`
 - **File overview:** Clicks routed by element id through the real hit classifier and click handler: All Unreads opens a page, a row opens its conversation, a message behind the page counts as unread, and opening one centre page closes the others.

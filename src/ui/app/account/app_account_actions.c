@@ -209,6 +209,7 @@ void app_account_on_action(AppState *state, AccountAction action, uint32_t param
     case ACCT_ACT_PROFILE_MENU_FIELD:
     case ACCT_ACT_PROFILE_CHANNEL:
     case ACCT_ACT_PROFILE_EDIT:
+    case ACCT_ACT_PROFILE_TRUST_KEY:
         app_profile_action(state, action, param);
         break;
     case ACCT_ACT_CHANNEL_NOTIFY_OPEN:

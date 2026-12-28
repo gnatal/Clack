@@ -280,6 +280,12 @@ const char *const DB_SQL[DB_STMT_COUNT] = {
         " parent_id, broadcast_to_channel, edited_at_ms, is_deleted) "
         "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,"
         "        ?18, ?19, ?20, ?21);",
+    [DB_STMT_REPLACE_MESSAGE] =
+        "UPDATE messages SET body = ?1, att_sha = ?2, att_size = ?3, att_kind = ?4,"
+        " att_width = ?5, att_height = ?6, att_duration_ms = ?7, att_name = ?8,"
+        " att_cipher_sha = ?9, att_cipher_size = ?10, att_file_key = ?11, att_file_header = ?12,"
+        " parent_id = ?13, broadcast_to_channel = ?14 "
+        "WHERE id = ?15 AND channel_id = ?16 AND author_id = ?17 AND is_deleted = 0 AND edited_at_ms = 0;",
     [DB_STMT_SET_LAST_READ] = "UPDATE channels SET last_read_message_id = ?2 "
                               "WHERE id = ?1 AND last_read_message_id < ?2;",
     [DB_STMT_SET_READ_CURSOR] = "UPDATE channels SET last_read_message_id = ?2 WHERE id = ?1;",
@@ -884,6 +890,58 @@ ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_
     }
     if (out_is_new != NULL) {
         *out_is_new = is_new;
+    }
+    return err;
+}
+
+ErrCode db_replace_message(DbContext *db, const DbMessage *msg, bool *out_replaced) {
+    if (out_replaced != NULL) {
+        *out_replaced = false;
+    }
+    if (db == NULL || msg == NULL || msg->id == 0 || msg->channel_id == 0 ||
+        msg->author_id == 0 || msg->is_deleted || !db_message_is_sane(msg)) {
+        return ERR_INVALID_ARG;
+    }
+    bool found = false;
+    uint64_t stored_author = 0;
+    uint64_t old_parent_id = 0;
+    bool is_deleted = false;
+    ErrCode err = db_get_message_info(db, msg->id, &found, &stored_author, &old_parent_id, &is_deleted);
+    if (err != ERR_OK || !found || stored_author != msg->author_id || is_deleted) {
+        return err;
+    }
+    sqlite3_stmt *stmt = db_stmt(db, DB_STMT_REPLACE_MESSAGE);
+    err = db_bind_text(stmt, 1, msg->body);
+    if (err == ERR_OK) {
+        err = db_bind_attachment(stmt, 2, msg);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 13, msg->parent_id);
+    }
+    if (err == ERR_OK && sqlite3_bind_int(stmt, 14, msg->broadcast_to_channel ? 1 : 0) != SQLITE_OK) {
+        err = ERR_DB;
+    }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 15, msg->id);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 16, msg->channel_id);
+    }
+    if (err == ERR_OK) {
+        err = db_bind_id(stmt, 17, msg->author_id);
+    }
+    bool changed = false;
+    err = db_step_write(db, stmt, err, &changed);
+    if (err == ERR_OK && changed && old_parent_id == 0 && msg->parent_id != 0) {
+        sqlite3_stmt *bump = db_stmt(db, DB_STMT_BUMP_PARENT_REPLY);
+        ErrCode berr = db_bind_id(bump, 1, msg->parent_id);
+        if (berr == ERR_OK && sqlite3_bind_int64(bump, 2, msg->sent_at_ms) != SQLITE_OK) {
+            berr = ERR_DB;
+        }
+        err = db_step_write(db, bump, berr, NULL);
+    }
+    if (out_replaced != NULL) {
+        *out_replaced = changed;
     }
     return err;
 }

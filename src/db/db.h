@@ -176,6 +176,7 @@ ErrCode db_upsert_group_dm(DbContext *db, uint64_t id);
 ErrCode db_insert_member(DbContext *db, uint64_t channel_id, uint64_t user_id);
 ErrCode db_insert_message(DbContext *db, const DbMessage *msg, int64_t received_at_ms,
                           bool *out_is_new);
+ErrCode db_replace_message(DbContext *db, const DbMessage *msg, bool *out_replaced);
 ErrCode db_set_last_read(DbContext *db, uint64_t channel_id, uint64_t message_id);
 ErrCode db_set_profile(DbContext *db, const DbProfile *profile);
 ErrCode db_set_peer_identity(DbContext *db, const DbPeerIdentity *peer);

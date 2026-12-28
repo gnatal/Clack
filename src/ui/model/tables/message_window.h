@@ -152,6 +152,7 @@ void mw_destroy(MessageWindow *window);
 void mw_reset(MessageWindow *window, uint64_t channel_id);
 
 MwInsertResult mw_insert(MessageWindow *window, const ChatMessageInput *msg, MwTrimSide trim_side);
+bool mw_replace(MessageWindow *window, const ChatMessageInput *msg);
 
 MwInsertResult mw_insert_pending(MessageWindow *window, uint64_t client_nonce,
                                  const ChatMessageInput *msg);

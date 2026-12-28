@@ -1,14 +1,17 @@
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <SDL3/SDL.h>
 
 #include "core/i18n.h"
 #include "crypto/crypto.h"
+#include "crypto/sender_keys.h"
 #include "test_util.h"
 #include "ui/app/app_internal.h"
 #include "ui/app/input/app_input_internal.h"
 #include "ui/components/chat/key_change_notice.h"
+#include "ui/components/settings/account_views.h"
 #include "ui/platform/a11y.h"
 #include "ui/render/clay_util.h"
 
@@ -250,6 +253,361 @@ static void test_blocked_send_is_explained(SDL_Renderer *renderer) {
     free(memory);
 }
 
+static void deliver_identity_key(AppState *state, uint64_t user_id, const E2eePublicBundle *pub) {
+    NetEvent evt = {.type = NET_EVT_IDENTITY_KEY};
+    evt.data.identity_key.user_id = user_id;
+    memcpy(evt.data.identity_key.ed25519_pk, pub->ed25519_pk, E2EE_ED25519_PK_BYTES);
+    memcpy(evt.data.identity_key.x25519_pk, pub->x25519_pk, E2EE_X25519_PK_BYTES);
+    memcpy(evt.data.identity_key.signature, pub->signature, E2EE_SIG_BYTES);
+    app_e2ee_on_identity_key(state, &evt);
+}
+
+static void deliver_sender_key(AppState *state, uint64_t channel_id, uint64_t sender_id,
+                               const E2eeIdentity *sender_id_key, const SkChain *chain) {
+    uint8_t sealed[SK_DIST_SEALED_BYTES];
+    size_t sealed_len = 0;
+    CHECK(sk_dist_seal(sender_id_key, sender_id, &state->e2ee.identity.pub, state->self_user_id,
+                       channel_id, chain, sealed, sizeof(sealed), &sealed_len) == ERR_OK);
+    NetEvent evt = {.type = NET_EVT_SENDER_KEY};
+    evt.data.sender_key.channel_id = channel_id;
+    evt.data.sender_key.sender_id = sender_id;
+    evt.data.sender_key.epoch = chain->epoch;
+    evt.data.sender_key.ciphertext = sealed;
+    evt.data.sender_key.ciphertext_len = sealed_len;
+    app_group_on_sender_key(state, &evt);
+}
+
+static void deliver_group_msg(AppState *state, uint64_t channel_id, uint64_t author_id,
+                              uint64_t msg_id, E2eeMsgKind kind, uint64_t target_id,
+                              const E2eeIdentity *author_key, SkChain *chain, const char *text) {
+    uint8_t inner[E2EE_MAX_INNER_PAYLOAD];
+    uint8_t env[SK_MAX_ENVELOPE_BYTES];
+    size_t inner_len = 0;
+    size_t env_len = 0;
+    E2eePayloadInput in = {.kind = kind, .target_message_id = target_id, .text = str_from_cstr(text)};
+    CHECK(e2ee_payload_encode_v2(&in, inner, sizeof(inner), &inner_len) == ERR_OK);
+    CHECK(sk_group_seal_v2(author_key, chain, channel_id, author_id, msg_id, 2000, kind, target_id,
+                           bytes_make(inner, inner_len), env, sizeof(env), &env_len) == ERR_OK);
+    NetEvent evt = {.type = NET_EVT_E2EE_MESSAGE};
+    evt.data.e2ee_message.message_id = msg_id;
+    evt.data.e2ee_message.channel_id = channel_id;
+    evt.data.e2ee_message.author_id = author_id;
+    evt.data.e2ee_message.sent_at_ms = 2000;
+    evt.data.e2ee_message.msg_kind = (ProtoMsgKind)kind;
+    evt.data.e2ee_message.target_message_id = target_id;
+    evt.data.e2ee_message.ciphertext = env;
+    evt.data.e2ee_message.ciphertext_len = env_len;
+    app_e2ee_on_message(state, &evt);
+}
+
+static void deliver_dm_msg(AppState *state, uint64_t channel_id, uint64_t author_id,
+                           uint64_t msg_id, E2eeMsgKind kind, uint64_t target_id,
+                           const E2eeIdentity *author_key, const char *text) {
+    uint8_t dm_key[E2EE_KEY_BYTES];
+    uint8_t inner[E2EE_MAX_INNER_PAYLOAD];
+    uint8_t env[E2EE_MAX_ENVELOPE_BYTES];
+    size_t inner_len = 0;
+    size_t env_len = 0;
+    E2eePayloadInput in = {.kind = kind, .target_message_id = target_id, .text = str_from_cstr(text)};
+    CHECK(e2ee_payload_encode_v2(&in, inner, sizeof(inner), &inner_len) == ERR_OK);
+    CHECK(e2ee_derive_dm_key(author_key, author_id, &state->e2ee.identity.pub, state->self_user_id,
+                             channel_id, dm_key) == ERR_OK);
+    CHECK(e2ee_dm_seal_v2(author_key, dm_key, channel_id, author_id, msg_id, 3000, kind, target_id,
+                          bytes_make(inner, inner_len), env, sizeof(env), &env_len) == ERR_OK);
+    NetEvent evt = {.type = NET_EVT_E2EE_MESSAGE};
+    evt.data.e2ee_message.message_id = msg_id;
+    evt.data.e2ee_message.channel_id = channel_id;
+    evt.data.e2ee_message.author_id = author_id;
+    evt.data.e2ee_message.sent_at_ms = 3000;
+    evt.data.e2ee_message.msg_kind = (ProtoMsgKind)kind;
+    evt.data.e2ee_message.target_message_id = target_id;
+    evt.data.e2ee_message.ciphertext = env;
+    evt.data.e2ee_message.ciphertext_len = env_len;
+    app_e2ee_on_message(state, &evt);
+}
+
+typedef struct {
+    uint32_t count;
+    uint64_t ids[16];
+    char bodies[16][128];
+} CollectedMsgs;
+
+static void collect_db_msg(const DbMessage *msg, void *userdata) {
+    CollectedMsgs *out = userdata;
+    if (out->count >= 16u) {
+        return;
+    }
+    out->ids[out->count] = msg->id;
+    snprintf(out->bodies[out->count], sizeof(out->bodies[out->count]), "%.*s",
+             (int)msg->body.len, msg->body.ptr);
+    out->count++;
+}
+
+static void count_hit(const DbMessage *msg, void *userdata) {
+    (void)msg;
+    (*(int *)userdata)++;
+}
+
+static void remove_db_files(const char *path) {
+    char extra[128];
+    unlink(path);
+    snprintf(extra, sizeof(extra), "%s-wal", path);
+    unlink(extra);
+    snprintf(extra, sizeof(extra), "%s-shm", path);
+    unlink(extra);
+}
+
+static void test_late_accept_unlocks_group_and_dm(SDL_Renderer *renderer) {
+    char db_path[] = "clack_late_accept_XXXXXX";
+    int fd = mkstemp(db_path);
+    CHECK(fd >= 0);
+    close(fd);
+
+    size_t clay_bytes = Clay_MinMemorySize();
+    void *memory = malloc(clay_bytes);
+    AppState *bob = calloc(1, sizeof(*bob));
+    AppConfig config = {0};
+    CHECK(memory != NULL && bob != NULL);
+    Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(clay_bytes, memory),
+                    (Clay_Dimensions){800.0f, 600.0f}, (Clay_ErrorHandler){0});
+    Clay_SetMeasureTextFunction(measure_fixed, NULL);
+    CHECK(app_init(bob, &config, renderer, NULL, NULL) == ERR_OK);
+    open_dm(bob);
+    open_team_channel(bob);
+
+    DbContext *db = NULL;
+    CHECK(db_open(db_path, &db) == ERR_OK);
+    CHECK(db_upsert_user(db, ALICE, str_from_cstr("alice")) == ERR_OK);
+    CHECK(db_upsert_user(db, BOB, str_from_cstr("bob")) == ERR_OK);
+    CHECK(db_upsert_channel(db, TEAM_CHANNEL, str_from_cstr("team")) == ERR_OK);
+    CHECK(db_upsert_dm(db, DM_CHANNEL, ALICE) == ERR_OK);
+    CHECK(store_start(&db, NULL, NULL, &bob->store) == ERR_OK);
+
+    E2eeIdentity alice_old = {0};
+    E2eeIdentity alice_new = {0};
+    CHECK(e2ee_identity_generate(&alice_old) == ERR_OK);
+    CHECK(e2ee_identity_generate(&alice_new) == ERR_OK);
+    deliver_identity_key(bob, ALICE, &alice_old.pub);
+    deliver_identity_key(bob, ALICE, &alice_new.pub);
+    CHECK(dir_find_user(&bob->dir, ALICE)->e2ee_key_changed);
+
+    SkChain alice_chain = {0};
+    CHECK(sk_chain_generate(&alice_chain) == ERR_OK);
+    deliver_sender_key(bob, TEAM_CHANNEL, ALICE, &alice_new, &alice_chain);
+    CHECK(bob->group.pending_key_count == 1u);
+    CHECK(bob->group.receiver_count == 0u);
+
+    deliver_group_msg(bob, TEAM_CHANNEL, ALICE, 100u, E2EE_MSG_POST, 0u, &alice_new, &alice_chain,
+                      "hello after rotation");
+    deliver_group_msg(bob, TEAM_CHANNEL, ALICE, 101u, E2EE_MSG_POST, 0u, &alice_new, &alice_chain,
+                      "second draft");
+    deliver_group_msg(bob, TEAM_CHANNEL, ALICE, 102u, E2EE_MSG_EDIT, 101u, &alice_new, &alice_chain,
+                      "second edited");
+    deliver_dm_msg(bob, DM_CHANNEL, ALICE, 200u, E2EE_MSG_POST, 0u, &alice_new, "dm while locked");
+    deliver_dm_msg(bob, DM_CHANNEL, ALICE, 201u, E2EE_MSG_EDIT, 200u, &alice_new, "dm edited");
+
+    CHECK(bob->window.count == 2u);
+    CHECK(strstr(mw_msg_body(&bob->window, &bob->window.items[0]).ptr, "locked") != NULL);
+    CHECK(bob->e2ee.pending_msg_count == 5u);
+
+    const DirUser *alice_dir = dir_find_user(&bob->dir, ALICE);
+    uint32_t alice_idx = (uint32_t)(alice_dir - bob->dir.users);
+    UiHit trust_hit = ui_hit_for_element(CLAY_IDI(KEY_NOTICE_TRUST_KEY_ID, alice_idx));
+    CHECK(trust_hit.kind == UI_HIT_E2EE_TRUST_KEY && trust_hit.index == alice_idx + 1u);
+    app_handle_click(bob, &trust_hit);
+
+    CHECK(!dir_find_user(&bob->dir, ALICE)->e2ee_key_changed);
+    CHECK(bob->group.pending_key_count == 0u);
+    CHECK(bob->group.receiver_count == 1u);
+    CHECK(bob->e2ee.pending_msg_count == 0u);
+    CHECK(str_equals(mw_msg_body(&bob->window, &bob->window.items[0]), str_from_cstr("hello after rotation")));
+    CHECK(str_equals(mw_msg_body(&bob->window, &bob->window.items[1]), str_from_cstr("second edited")));
+
+    deliver_group_msg(bob, TEAM_CHANNEL, ALICE, 103u, E2EE_MSG_POST, 0u, &alice_new, &alice_chain,
+                      "third after accept");
+    CHECK(bob->window.count == 3u);
+    CHECK(str_equals(mw_msg_body(&bob->window, &bob->window.items[2]), str_from_cstr("third after accept")));
+
+    E2eeIdentity alice_third = {0};
+    CHECK(e2ee_identity_generate(&alice_third) == ERR_OK);
+    deliver_identity_key(bob, ALICE, &alice_third.pub);
+    CHECK(dir_find_user(&bob->dir, ALICE)->e2ee_key_changed);
+    bob->notify.card_user_id = ALICE;
+    UiHit profile_trust = ui_hit_for_element(
+        CLAY_IDI(ACCOUNT_ACTION_ID, account_action_index(ACCT_ACT_PROFILE_TRUST_KEY, 0)));
+    CHECK(profile_trust.kind == UI_HIT_ACCOUNT_ACTION);
+    app_handle_click(bob, &profile_trust);
+    CHECK(!dir_find_user(&bob->dir, ALICE)->e2ee_key_changed);
+
+    app_shutdown(bob);
+    Clay_SetCurrentContext(NULL);
+    free(bob);
+    free(memory);
+
+    CHECK(db_open(db_path, &db) == ERR_OK);
+    CollectedMsgs team_rows = {0};
+    CHECK(db_load_page(db, TEAM_CHANNEL, DB_PAGE_LATEST, 0, 10, collect_db_msg, &team_rows) == ERR_OK);
+    CHECK(team_rows.count == 3u);
+    CHECK(strcmp(team_rows.bodies[0], "hello after rotation") == 0);
+    CHECK(strcmp(team_rows.bodies[1], "second edited") == 0);
+    CHECK(strcmp(team_rows.bodies[2], "third after accept") == 0);
+
+    CollectedMsgs dm_rows = {0};
+    CHECK(db_load_page(db, DM_CHANNEL, DB_PAGE_LATEST, 0, 10, collect_db_msg, &dm_rows) == ERR_OK);
+    CHECK(dm_rows.count == 1u && strcmp(dm_rows.bodies[0], "dm edited") == 0);
+
+    int hits = 0;
+    CHECK(db_search_messages(db, str_from_cstr("rotation"), 10, count_hit, &hits) == ERR_OK && hits == 1);
+    db_close(&db);
+    remove_db_files(db_path);
+}
+
+static void test_sender_retires_own_chain_when_peer_key_changes(SDL_Renderer *renderer) {
+    size_t clay_bytes = Clay_MinMemorySize();
+    void *memory = malloc(clay_bytes);
+    AppState *alice = calloc(1, sizeof(*alice));
+    AppConfig config = {0};
+    CHECK(memory != NULL && alice != NULL);
+    Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(clay_bytes, memory),
+                    (Clay_Dimensions){800.0f, 600.0f}, (Clay_ErrorHandler){0});
+    Clay_SetMeasureTextFunction(measure_fixed, NULL);
+    CHECK(app_init(alice, &config, renderer, NULL, NULL) == ERR_OK);
+
+    DirChannel *team = NULL;
+    NetCredentials creds = {.user_name = "alice", .method = NET_AUTH_TOKEN};
+    CHECK(transport_start(&creds, NULL, NULL, &alice->transport) == ERR_OK);
+    CHECK(dir_upsert_user(&alice->dir, ALICE, str_from_cstr("alice"), PROTO_PRESENCE_ONLINE) == ERR_OK);
+    CHECK(dir_upsert_user(&alice->dir, BOB, str_from_cstr("bob"), PROTO_PRESENCE_ONLINE) == ERR_OK);
+    CHECK(dir_upsert_channel(&alice->dir, TEAM_CHANNEL, str_from_cstr("team"), &team) == ERR_OK);
+    CHECK(dir_add_member(&alice->dir, TEAM_CHANNEL, ALICE) == ERR_OK);
+    CHECK(dir_add_member(&alice->dir, TEAM_CHANNEL, BOB) == ERR_OK);
+    CHECK(e2ee_identity_generate(&alice->e2ee.identity) == ERR_OK);
+    alice->e2ee.has_identity = true;
+    alice->self_user_id = ALICE;
+    alice->active_channel_id = TEAM_CHANNEL;
+    alice->conn_status = CONN_STATUS_ONLINE;
+
+    E2eeIdentity bob_old = {0};
+    E2eeIdentity bob_new = {0};
+    CHECK(e2ee_identity_generate(&bob_old) == ERR_OK);
+    CHECK(e2ee_identity_generate(&bob_new) == ERR_OK);
+    deliver_identity_key(alice, BOB, &bob_old.pub);
+
+    CHECK(app_group_send_text(alice, team, 1u, str_from_cstr("before change")) == ERR_OK);
+    uint32_t old_epoch = alice->group.own[0].chain.epoch;
+    CHECK(old_epoch != 0u && alice->group.own[0].recipient_count == 2u);
+
+    deliver_identity_key(alice, BOB, &bob_new.pub);
+    CHECK(dir_find_user(&alice->dir, BOB)->e2ee_key_changed);
+    CHECK(alice->group.own[0].chain.epoch == 0u);
+    CHECK(alice->group.own[0].recipient_count == 0u);
+
+    CHECK(app_group_send_text(alice, team, 2u, str_from_cstr("while untrusted")) == ERR_OK);
+    uint32_t mid_epoch = alice->group.own[0].chain.epoch;
+    CHECK(mid_epoch != 0u && alice->group.own[0].recipient_count == 1u);
+
+    app_e2ee_trust_peer(alice, BOB);
+    CHECK(!dir_find_user(&alice->dir, BOB)->e2ee_key_changed);
+    CHECK(app_group_send_text(alice, team, 3u, str_from_cstr("after trust")) == ERR_OK);
+    CHECK(alice->group.own[0].recipient_count == 2u);
+
+    app_shutdown(alice);
+    Clay_SetCurrentContext(NULL);
+    free(alice);
+    free(memory);
+}
+
+static void test_restart_resync_recovers_locked_history(SDL_Renderer *renderer) {
+    char db_path[] = "clack_restart_resync_XXXXXX";
+    int fd = mkstemp(db_path);
+    CHECK(fd >= 0);
+    close(fd);
+
+    E2eeIdentity alice_old = {0};
+    E2eeIdentity alice_new = {0};
+    E2eeIdentity bob_id = {0};
+    CHECK(e2ee_identity_generate(&alice_old) == ERR_OK);
+    CHECK(e2ee_identity_generate(&alice_new) == ERR_OK);
+    CHECK(e2ee_identity_generate(&bob_id) == ERR_OK);
+
+    SkChain old_chain = {0};
+    SkChain new_chain = {0};
+    CHECK(sk_chain_generate(&old_chain) == ERR_OK);
+    CHECK(sk_chain_generate(&new_chain) == ERR_OK);
+    SkChain new_chain_sender = new_chain;
+
+    DbContext *db = NULL;
+    CHECK(db_open(db_path, &db) == ERR_OK);
+    CHECK(db_upsert_user(db, ALICE, str_from_cstr("alice")) == ERR_OK);
+    CHECK(db_upsert_user(db, BOB, str_from_cstr("bob")) == ERR_OK);
+    CHECK(db_upsert_channel(db, TEAM_CHANNEL, str_from_cstr("team")) == ERR_OK);
+    CHECK(db_insert_member(db, TEAM_CHANNEL, ALICE) == ERR_OK);
+    CHECK(db_insert_member(db, TEAM_CHANNEL, BOB) == ERR_OK);
+    DbMessage m_old = {.id = 50u, .channel_id = TEAM_CHANNEL, .author_id = ALICE,
+                       .body = str_from_cstr("before change"), .sent_at_ms = 1000};
+    DbMessage m_locked = {.id = 100u, .channel_id = TEAM_CHANNEL, .author_id = ALICE,
+                          .body = str_from_cstr("[E2EE message locked: sender's identity key changed]"),
+                          .sent_at_ms = 2000};
+    CHECK(db_insert_message(db, &m_old, 0, NULL) == ERR_OK);
+    CHECK(db_insert_message(db, &m_locked, 0, NULL) == ERR_OK);
+
+    size_t clay_bytes = Clay_MinMemorySize();
+    void *memory = malloc(clay_bytes);
+    AppState *bob = calloc(1, sizeof(*bob));
+    AppConfig config = {0};
+    CHECK(memory != NULL && bob != NULL);
+    Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(clay_bytes, memory),
+                    (Clay_Dimensions){800.0f, 600.0f}, (Clay_ErrorHandler){0});
+    Clay_SetMeasureTextFunction(measure_fixed, NULL);
+    CHECK(app_init(bob, &config, renderer, NULL, NULL) == ERR_OK);
+    open_dm(bob);
+    open_team_channel(bob);
+    bob->e2ee.identity = bob_id;
+    CHECK(store_start(&db, NULL, NULL, &bob->store) == ERR_OK);
+
+    DirChannel *team = dir_find_channel(&bob->dir, TEAM_CHANNEL);
+    team->last_message_id = 100u;
+    CHECK(dir_restore_e2ee_key(&bob->dir, ALICE, true, &alice_new.pub, true,
+                               alice_old.pub.ed25519_pk, true) == ERR_OK);
+    dir_find_user(&bob->dir, ALICE)->e2ee_needs_resync = true;
+
+    ChatMessageInput ui_old = {.id = 50u, .author_id = ALICE, .author = str_from_cstr("alice"),
+                               .body = str_from_cstr("before change"), .sent_at_ms = 1000};
+    ChatMessageInput ui_locked = {.id = 100u, .author_id = ALICE, .author = str_from_cstr("alice"),
+                                  .body = str_from_cstr("[E2EE message locked: sender's identity key changed]"),
+                                  .sent_at_ms = 2000};
+    CHECK(mw_insert(&bob->window, &ui_old, MW_TRIM_OLDEST) == MW_INSERTED);
+    CHECK(mw_insert(&bob->window, &ui_locked, MW_TRIM_OLDEST) == MW_INSERTED);
+
+    deliver_sender_key(bob, TEAM_CHANNEL, ALICE, &alice_new, &new_chain);
+    CHECK(bob->group.pending_key_count == 1u);
+
+    app_e2ee_trust_peer(bob, ALICE);
+    CHECK(team->resync_author_id == ALICE && team->resync_upto_id == 100u);
+    CHECK(bob->group.pending_key_count == 0u && bob->group.receiver_count == 1u);
+
+    deliver_group_msg(bob, TEAM_CHANNEL, ALICE, 50u, E2EE_MSG_POST, 0u, &alice_old, &old_chain,
+                      "before change");
+    deliver_group_msg(bob, TEAM_CHANNEL, ALICE, 100u, E2EE_MSG_POST, 0u, &alice_new, &new_chain_sender,
+                      "recovered after restart");
+    CHECK(str_equals(mw_msg_body(&bob->window, &bob->window.items[0]), str_from_cstr("before change")));
+    CHECK(str_equals(mw_msg_body(&bob->window, &bob->window.items[1]), str_from_cstr("recovered after restart")));
+
+    app_shutdown(bob);
+    Clay_SetCurrentContext(NULL);
+    free(bob);
+    free(memory);
+
+    CHECK(db_open(db_path, &db) == ERR_OK);
+    CollectedMsgs rows = {0};
+    CHECK(db_load_page(db, TEAM_CHANNEL, DB_PAGE_LATEST, 0, 10, collect_db_msg, &rows) == ERR_OK);
+    CHECK(rows.count == 2u);
+    CHECK(strcmp(rows.bodies[0], "before change") == 0);
+    CHECK(strcmp(rows.bodies[1], "recovered after restart") == 0);
+    db_close(&db);
+    remove_db_files(db_path);
+}
+
 int main(void) {
     CHECK(crypto_init() == ERR_OK);
     SDL_Surface *surface = SDL_CreateSurface(64, 64, SDL_PIXELFORMAT_RGBA32);
@@ -257,6 +615,9 @@ int main(void) {
     CHECK(renderer != NULL);
     if (renderer != NULL) {
         test_blocked_send_is_explained(renderer);
+        test_late_accept_unlocks_group_and_dm(renderer);
+        test_sender_retires_own_chain_when_peer_key_changes(renderer);
+        test_restart_resync_recovers_locked_history(renderer);
     }
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);

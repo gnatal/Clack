@@ -60,6 +60,39 @@ static void app_request_sync(AppState *state, DirChannel *channel, uint64_t afte
     app_send_command(state, &cmd);
 }
 
+void app_request_resync(AppState *state, DirChannel *channel, uint64_t author_id) {
+    if (state == NULL || channel == NULL || author_id == 0 ||
+        state->conn_status != CONN_STATUS_ONLINE || state->transport == NULL ||
+        channel->last_message_id == 0) {
+        return;
+    }
+    if (channel->sync == CHANNEL_SYNC_IN_FLIGHT) {
+        channel->pending_resync_author_id = author_id;
+        return;
+    }
+    channel->resync_author_id = author_id;
+    channel->resync_upto_id = channel->last_message_id;
+    app_request_sync(state, channel, 0);
+}
+
+static void app_queue_deferred_resyncs(AppState *state) {
+    for (size_t i = 0; i < state->dir.user_count; i++) {
+        DirUser *u = &state->dir.users[i];
+        if (!u->e2ee_needs_resync || u->e2ee_key_changed) {
+            continue;
+        }
+        for (size_t c = 0; c < state->dir.channel_count; c++) {
+            DirChannel *ch = &state->dir.channels[c];
+            bool shares = (ch->dm_peer_id == u->id) ||
+                          (ch->dm_peer_id == 0 && dir_is_member(&state->dir, ch->id, u->id));
+            if (shares && ch->last_message_id > 0) {
+                ch->pending_resync_author_id = u->id;
+            }
+        }
+        u->e2ee_needs_resync = false;
+    }
+}
+
 static StrSlice app_user_name(const AppState *state, uint64_t user_id) {
     const DirUser *user = dir_find_user(&state->dir, user_id);
     return (user != NULL) ? str_from_cstr(user->name) : str_from_cstr("unknown");
@@ -331,10 +364,22 @@ static void app_on_sync_done(AppState *state, const NetEvent *evt) {
     }
     if (evt->data.sync_done.has_more) {
         app_request_sync(state, channel, evt->data.sync_done.up_to_id);
-    } else {
-        channel->sync = CHANNEL_SYNC_DONE;
-        app_outbox_flush(state);
+        return;
     }
+    uint64_t finished_resync = channel->resync_author_id;
+    channel->sync = CHANNEL_SYNC_DONE;
+    channel->resync_author_id = 0;
+    channel->resync_upto_id = 0;
+    if (finished_resync != 0) {
+        app_e2ee_drop_pending_for(state, channel->id, finished_resync);
+    }
+    if (channel->pending_resync_author_id != 0) {
+        uint64_t next_author = channel->pending_resync_author_id;
+        channel->pending_resync_author_id = 0;
+        app_request_resync(state, channel, next_author);
+        return;
+    }
+    app_outbox_flush(state);
 }
 
 static void app_on_server_error(AppState *state, const NetEvent *evt) {
@@ -367,6 +412,9 @@ static void app_on_disconnected(AppState *state, const NetEvent *evt) {
     state->safety_code[0] = '\0';
     for (size_t i = 0; i < state->dir.channel_count; i++) {
         state->dir.channels[i].sync = CHANNEL_SYNC_IDLE;
+        state->dir.channels[i].resync_author_id = 0;
+        state->dir.channels[i].resync_upto_id = 0;
+        state->dir.channels[i].pending_resync_author_id = 0;
     }
     for (size_t i = 0; i < state->dir.user_count; i++) {
         state->dir.users[i].is_online = false;
@@ -381,6 +429,7 @@ static void app_apply_net_event(AppState *state, NetEvent *evt) {
     case NET_EVT_WELCOME:
         app_auth_on_welcome(state, evt);
         app_account_on_welcome(state, evt);
+        app_queue_deferred_resyncs(state);
         app_e2ee_publish_identity(state);
         app_media_on_connection_change(state, true);
         app_emoji_on_connection_change(state, true);
@@ -703,6 +752,10 @@ static void app_on_stored_user(const DbUser *user, void *userdata) {
                              user->e2ee.has_pin,
                              user->e2ee.has_pin ? user->e2ee.pinned_ed25519_pk : NULL,
                              user->e2ee.key_changed);
+        DirUser *restored = dir_find_user(&state->dir, user->id);
+        if (restored != NULL && restored->e2ee_key_changed) {
+            restored->e2ee_needs_resync = true;
+        }
     }
     if (user->profile_rev == 0) {
         return;

@@ -33,6 +33,7 @@ typedef struct {
     bool has_pinned_e2ee_key;
     uint8_t pinned_ed25519_pk[E2EE_ED25519_PK_BYTES];
     bool e2ee_key_changed;
+    bool e2ee_needs_resync;
     bool is_guest;
     bool is_remote;
     bool is_bot;
@@ -71,6 +72,9 @@ typedef struct {
     uint64_t last_read_id;
     uint32_t unread_count;
     ChannelSyncState sync;
+    uint64_t resync_author_id;
+    uint64_t resync_upto_id;
+    uint64_t pending_resync_author_id;
     uint8_t notify_level;
     bool is_muted;
     uint32_t mention_count;

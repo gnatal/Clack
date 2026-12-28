@@ -44,7 +44,13 @@ bool app_click_nav(AppState *state, const UiHit *hit) {
         }
         break;
     case UI_HIT_INVITE:         app_modal_open(state, MODAL_INVITE); break;
-    case UI_HIT_E2EE_TRUST_KEY: app_e2ee_trust_active_dm_peer(state); break;
+    case UI_HIT_E2EE_TRUST_KEY:
+        if (hit->index == 0) {
+            app_e2ee_trust_active_dm_peer(state);
+        } else if (hit->index - 1u < state->dir.user_count) {
+            app_e2ee_trust_peer(state, state->dir.users[hit->index - 1u].id);
+        }
+        break;
     case UI_HIT_SEARCH_OPEN:    app_modal_open(state, MODAL_SEARCH); break;
     case UI_HIT_SEARCH_RESULT:
         if (state->modal == MODAL_QUICK_SWITCHER) {

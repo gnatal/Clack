@@ -86,6 +86,8 @@ In-memory tables of users, channels, messages and media.
 - `size_t dir_channel_members(const Directory *dir, uint64_t channel_id, size_t *out_first);` — Members of a channel are members[*out_first .. *out_first + return).
 - `void dir_remove_member(Directory *dir, uint64_t channel_id, uint64_t user_id);` — Part 10: someone left or was removed. Removing a non-member is not an error.
 - `void dir_remove_channel(Directory *dir, uint64_t channel_id);` — Part 10: we left or were removed: the channel and its memberships go.
+- `bool e2ee_needs_resync;` — Set when a user is restored from SQLite with `e2ee_key_changed = true` or when the in-memory locked-message buffer overflows, so accepting their new key triggers a filtered channel resync to recover placeholders from prior sessions.
+- `uint64_t resync_author_id;` — Active filtered resync target on `DirChannel`: lets `app_e2ee_on_message` process redelivered `id <= resync_upto_id` messages for that peer in replace-only mode without affecting other members or advancing watermarks backwards. `pending_resync_author_id` queues a resync if an initial sync is already in flight.
 
 ## `emote_table.c`
 - `static size_t emote_slot_for(const EmoteTable *table, StrSlice name) {` — Slot holding `name`, or the empty slot where it would go.
@@ -161,6 +163,7 @@ In-memory tables of users, channels, messages and media.
 - `if (mw_find(window, message_id) >= 0) {` — If the confirmed PACKET_MESSAGE already arrived, the duplicate pending placeholder is simply dropped.
 - `size_t dst = mw_lower_bound(window, message_id);` — Re-insert into sorted server-id order; arena slices stay valid in place.
 - `msg->height = 0.0f;` — The reaction row disappears.
+- `bool mw_replace(MessageWindow *window, const ChatMessageInput *msg) {` — Replaces an in-place locked E2EE placeholder row in the loaded window (updating body, card, attachment slot, and resetting cached height) while preserving reactions and reply counts. Refuses to overwrite deleted, edited, or different-author rows.
 
 ## `message_window.h`
 - `#define MW_CAPACITY            1000u` — The loaded slice of the active channel: up to MW_CAPACITY consecutive messages, sorted by id, paged in and out of the local database as the user scrolls. Pure logic (no SDL), unit tested.

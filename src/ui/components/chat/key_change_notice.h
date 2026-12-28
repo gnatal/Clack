@@ -3,7 +3,8 @@
 
 #include "ui/app/app.h"
 
-#define KEY_NOTICE_DISMISS_ID "KeyNoticeDismiss"
+#define KEY_NOTICE_DISMISS_ID   "KeyNoticeDismiss"
+#define KEY_NOTICE_TRUST_KEY_ID "KeyNoticeTrustKey"
 
 typedef enum {
     KEY_NOTICE_IN_COMPOSER,

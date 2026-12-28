@@ -57,6 +57,35 @@ static StrSlice key_notice_names(const AppState *state, const DirChannel *channe
     return names;
 }
 
+static void key_notice_trust_action(const AppState *state, const DirChannel *channel, KeyNoticePlace place,
+                                    Arena *frame) {
+    if (place == KEY_NOTICE_IN_LIST) {
+        return;
+    }
+    const DirUser *single = NULL;
+    size_t total = app_group_list_members_by_key(state, channel, APP_GROUP_KEY_CHANGED, &single, 1u);
+    if (total != 1u || single == NULL || single < state->dir.users ||
+        (size_t)(single - state->dir.users) >= state->dir.user_count) {
+        return;
+    }
+    Clay_ElementId eid = CLAY_IDI(KEY_NOTICE_TRUST_KEY_ID, (uint32_t)(single - state->dir.users));
+    CLAY({
+        .id = eid,
+        .layout = {.padding = {8, 8, 4, 4}, .childGap = 6,
+                   .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+        .backgroundColor = Clay_PointerOver(eid) ? THEME_ROW_HOVER : (Clay_Color){0},
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        icon_view(UI_ICON_SHIELD, 14.0f, THEME_TEXT, frame);
+        CLAY_TEXT(clay_str(str_from_cstr("Accept New Key")), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_NONE,
+        }));
+    }
+}
+
 static void key_notice_members(const AppState *state, const DirChannel *channel, KeyNoticePlace place,
                                Arena *frame) {
     StrSlice changed = key_notice_names(state, channel, APP_GROUP_KEY_CHANGED, frame);
@@ -66,6 +95,7 @@ static void key_notice_members(const AppState *state, const DirChannel *channel,
                                                       "changed. If you expected that, choose Accept New Key at the "
                                                       "top of your conversation with them."),
                                             (int)changed.len, changed.ptr));
+            key_notice_trust_action(state, channel, place, frame);
         }
     }
     StrSlice missing = key_notice_names(state, channel, APP_GROUP_KEY_MISSING, frame);
