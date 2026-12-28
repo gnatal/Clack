@@ -49,6 +49,7 @@ const ReminderItem *reminders_find_const(const ReminderTable *table, uint64_t id
 bool reminders_snooze(ReminderTable *table, uint64_t id, int64_t new_fire_at_ms);
 bool reminders_complete(ReminderTable *table, uint64_t id);
 bool reminders_archive(ReminderTable *table, uint64_t id);
+bool reminders_restore(ReminderTable *table, uint64_t id);
 bool reminders_remove(ReminderTable *table, uint64_t id);
 
 uint32_t reminders_check_due(ReminderTable *table, int64_t now_wall_ms);

@@ -77,6 +77,7 @@ bool app_click_productivity(AppState *state, const UiHit *hit) {
     case UI_HIT_BOOKMARK_REMOVE:    app_prod_bookmark_remove(state, hit->index); break;
     case UI_HIT_REMINDER_SNOOZE:    app_prod_reminder_snooze(state, hit->index); break;
     case UI_HIT_REMINDER_COMPLETE:  app_prod_reminder_complete(state, hit->index); break;
+    case UI_HIT_REMINDER_RESTORE:   app_prod_reminder_restore(state, hit->index); break;
     case UI_HIT_REMINDER_REMOVE:    app_prod_reminder_remove(state, hit->index); break;
     case UI_HIT_REMINDER_JUMP:      app_prod_reminder_jump(state); break;
     case UI_HIT_SCHEDULED_EDIT:     app_prod_scheduled_edit(state, hit->index); break;

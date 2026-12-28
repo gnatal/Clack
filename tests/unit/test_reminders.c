@@ -102,6 +102,25 @@ static void test_reminders_completed_and_eviction(void) {
     CHECK(personal_sync_decode(bytes_make(plain, len), &bookmarks_out, &synced) == ERR_OK);
     CHECK(reminders_find(&synced, 20u)->status == REMINDER_ARCHIVED);
 
+    CHECK(reminders_restore(&table, 20u));
+    CHECK(!reminders_restore(&table, 20u));
+    CHECK(!reminders_restore(&table, 5u));
+    CHECK(!reminders_restore(&table, 1u));
+    CHECK(!reminders_restore(&table, 9999u));
+    CHECK(!reminders_restore(&table, 0u));
+    CHECK(!reminders_restore(NULL, 20u));
+    CHECK(reminders_find(&table, 20u)->status == REMINDER_PENDING);
+    CHECK(reminders_count_by_status(&table, REMINDER_ARCHIVED) == 0u);
+    CHECK(reminders_count_active(&table) == REMINDERS_MAX_COUNT - 2u);
+    CHECK(reminders_evictable_id(&table) == 5u);
+    CHECK(reminders_next_fire_wall_ms(&table) == 1019ll);
+    CHECK(reminders_check_due(&table, 1000000ll) == 1u);
+    CHECK(reminders_find(&table, 20u)->status == REMINDER_DUE);
+
+    CHECK(personal_sync_encode(&bookmarks, &table, plain, sizeof(plain), &len) == ERR_OK);
+    CHECK(personal_sync_decode(bytes_make(plain, len), &bookmarks_out, &synced) == ERR_OK);
+    CHECK(reminders_find(&synced, 20u)->status == REMINDER_DUE);
+
     CHECK(reminders_remove(&table, 5u));
     CHECK(reminders_evictable_id(&table) == 0);
 }

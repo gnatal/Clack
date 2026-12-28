@@ -168,6 +168,7 @@ void app_prod_remind_preset(AppState *state, uint32_t preset_index);
 void app_prod_remind_submit_custom(AppState *state);
 void app_prod_reminder_snooze(AppState *state, uint32_t snooze_mins);
 void app_prod_reminder_complete(AppState *state, uint32_t index_or_active);
+void app_prod_reminder_restore(AppState *state, uint32_t index);
 void app_prod_reminder_remove(AppState *state, uint32_t index);
 void app_prod_reminder_jump(AppState *state);
 

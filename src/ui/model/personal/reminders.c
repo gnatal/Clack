@@ -101,6 +101,15 @@ bool reminders_archive(ReminderTable *table, uint64_t id) {
     return true;
 }
 
+bool reminders_restore(ReminderTable *table, uint64_t id) {
+    ReminderItem *item = reminders_find(table, id);
+    if (item == NULL || item->status != REMINDER_ARCHIVED) {
+        return false;
+    }
+    item->status = REMINDER_PENDING;
+    return true;
+}
+
 bool reminders_remove(ReminderTable *table, uint64_t id) {
     if (table == NULL || id == 0) {
         return false;

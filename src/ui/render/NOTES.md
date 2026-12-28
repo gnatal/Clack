@@ -139,6 +139,7 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `UI_HIT_BOOKMARK_REMOVE,` — index = BookmarkTable index.
 - `UI_HIT_REMINDER_SNOOZE,` — index = minutes (e.g. 20 or 60).
 - `UI_HIT_REMINDER_COMPLETE,` — index = ReminderTable index (UINT32_MAX = active due banner).
+- `UI_HIT_REMINDER_RESTORE,` — index = ReminderTable index (Archived tab).
 - `UI_HIT_REMINDER_REMOVE,` — index = ReminderTable index.
 - `UI_HIT_SCHEDULED_EDIT,` — index = AppProdB.scheduled index.
 - `UI_HIT_SCHEDULED_SEND_NOW,` — index = AppProdB.scheduled index.

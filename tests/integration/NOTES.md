@@ -527,3 +527,6 @@ Extracted code comments for `tests/integration/`, anchored by file and nearby sy
 
 ## `test_no_plaintext.c`
 - **File overview:** End-to-end enforcement of E2EE for people: verifies `clack_server` rejects `PACKET_SEND_TEXT` and `PACKET_SEND_ATTACHMENT` from people in `#general`, created named channels, 1:1 DMs, and group DMs with `ERR_FORBIDDEN` and zero plaintext on disk, while still allowing bot accounts to post text and attachments in named channels; also spawns `clack_loadgen` against a live hub and verifies an invited human client decrypts every Sender Keys message with zero plaintext stored on the hub.
+
+## `test_reminder_restore.c`
+- **File overview:** End-to-end UI layout, real pointer hit-testing (`Clay_SetPointerState` + `ui_hit_test`), click dispatch (`app_handle_click`), and SQLite persistence for restoring archived reminders in the Later Archived tab: verifies **Restore** renders only in Archived, future restores return to `REMINDER_PENDING` (`Scheduled for`), past-due restores immediately become `REMINDER_DUE` (`[DUE]` + due banner), non-archived/out-of-range restores are no-ops, and SQLite persists `state == 0`.

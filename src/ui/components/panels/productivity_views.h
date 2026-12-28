@@ -10,6 +10,7 @@
 #define PROD_BOOKMARK_REMOVE_ID     "LaterRemove"
 #define PROD_REMINDER_SNOOZE_ID     "ReminderSnooze"
 #define PROD_REMINDER_COMPLETE_ID   "ReminderDone"
+#define PROD_REMINDER_RESTORE_ID    "ReminderRestore"
 #define PROD_REMINDER_REMOVE_ID     "ReminderRemove"
 #define PROD_REMINDER_JUMP_ID       "ReminderJump"
 #define PROD_SCHEDULED_EDIT_ID      "SchedEdit"

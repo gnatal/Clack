@@ -176,6 +176,8 @@ static void prod_reminder_card(const ReminderItem *r, uint32_t index, Arena *fra
         CLAY({.layout = {.childGap = 8}}) {
             if (reminder_is_active(r->status)) {
                 prod_pill_btn(CLAY_IDI(PROD_REMINDER_COMPLETE_ID, index), "Complete", true);
+            } else if (r->status == REMINDER_ARCHIVED) {
+                prod_pill_btn(CLAY_IDI(PROD_REMINDER_RESTORE_ID, index), "Restore", true);
             }
             prod_pill_btn(CLAY_IDI(PROD_REMINDER_REMOVE_ID, index),
                           (r->status == REMINDER_ARCHIVED) ? "Delete" : "Archive", false);
@@ -203,6 +205,87 @@ static void prod_reminder_section(const AppProdB *b, Arena *frame) {
     }
 }
 
+static void prod_later_tabs(const AppProdB *b, Arena *frame) {
+    CLAY({
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+            .padding = {THEME_PAD_L, THEME_PAD_L, 8, 8},
+            .childGap = 8,
+        },
+        .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
+    }) {
+        static const char *const labels[3] = {"In Progress", "Completed", "Archived"};
+        for (uint32_t t = 0; t < 3u; t++) {
+            BookmarkStatus st = (BookmarkStatus)t;
+            bool active = (b->later_tab == st);
+            uint32_t cnt = bookmarks_count_by_status(&b->bookmarks, st) + prod_reminder_count(b, st);
+            StrSlice lbl = ui_frame_format(frame, "%s (%u)", labels[t], (unsigned)cnt);
+            Clay_ElementId tab_id = CLAY_IDI(PROD_LATER_TAB_ID, t);
+            CLAY({
+                .id = tab_id,
+                .layout = {.padding = {12, 12, 6, 6}},
+                .backgroundColor = active ? THEME_ROW_ACTIVE
+                                          : (Clay_PointerOver(tab_id) ? THEME_ROW_HOVER : (Clay_Color){0}),
+                .cornerRadius = CLAY_CORNER_RADIUS(6),
+            }) {
+                CLAY_TEXT(clay_str(lbl), CLAY_TEXT_CONFIG({
+                    .fontId = active ? FONT_ID_SMALL_BOLD : FONT_ID_SMALL,
+                    .fontSize = FONT_SIZE_SMALL,
+                    .textColor = active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
+                }));
+            }
+        }
+    }
+}
+
+static void prod_bookmark_card(const AppState *state, const BookmarkItem *item, uint32_t i,
+                               Arena *frame) {
+    const DirChannel *ch = dir_find_channel(&state->dir, item->channel_id);
+    const DirUser *au = dir_find_user(&state->dir, item->author_id);
+    StrSlice hdr = ui_frame_format(
+        frame, "%s  •  %s",
+        (ch != NULL) ? ch->name : "channel",
+        (au != NULL) ? dir_user_label(au) : "user");
+    CLAY({
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .padding = CLAY_PADDING_ALL(10),
+            .childGap = 6,
+        },
+        .backgroundColor = THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(8),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        CLAY_TEXT(clay_str(hdr), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT_DIM,
+        }));
+        CLAY_TEXT(clay_str(str_from_cstr(item->preview)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_BODY,
+            .fontSize = FONT_SIZE_BODY,
+            .textColor = THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_WORDS,
+        }));
+        CLAY({.layout = {.childGap = 8}}) {
+            prod_pill_btn(CLAY_IDI(PROD_BOOKMARK_JUMP_ID, i), "Jump", false);
+            if (item->status != BOOKMARK_COMPLETED) {
+                prod_pill_btn(CLAY_IDI(PROD_BOOKMARK_STATUS_ID, i * 4u + (uint32_t)BOOKMARK_COMPLETED),
+                              "Complete", true);
+            } else {
+                prod_pill_btn(CLAY_IDI(PROD_BOOKMARK_STATUS_ID, i * 4u + (uint32_t)BOOKMARK_IN_PROGRESS),
+                              "Reopen", false);
+            }
+            if (item->status != BOOKMARK_ARCHIVED) {
+                prod_pill_btn(CLAY_IDI(PROD_BOOKMARK_STATUS_ID, i * 4u + (uint32_t)BOOKMARK_ARCHIVED),
+                              "Archive", false);
+            }
+            prod_pill_btn(CLAY_IDI(PROD_BOOKMARK_REMOVE_ID, i), "Remove", false);
+        }
+    }
+}
+
 void ui_later_view_layout(const AppState *state, Arena *frame) {
     const AppProdB *b = state->prod.b;
     CLAY({
@@ -215,36 +298,7 @@ void ui_later_view_layout(const AppState *state, Arena *frame) {
     }) {
         prod_view_header("Later & Reminders",
                          str_from_cstr("Saved messages and personal reminders are end-to-end encrypted."));
-        CLAY({
-            .layout = {
-                .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-                .padding = {THEME_PAD_L, THEME_PAD_L, 8, 8},
-                .childGap = 8,
-            },
-            .border = {.color = THEME_DIVIDER, .width = {.bottom = 1}},
-        }) {
-            static const char *const labels[3] = {"In Progress", "Completed", "Archived"};
-            for (uint32_t t = 0; t < 3u; t++) {
-                BookmarkStatus st = (BookmarkStatus)t;
-                bool active = (b->later_tab == st);
-                uint32_t cnt = bookmarks_count_by_status(&b->bookmarks, st) + prod_reminder_count(b, st);
-                StrSlice lbl = ui_frame_format(frame, "%s (%u)", labels[t], (unsigned)cnt);
-                Clay_ElementId tab_id = CLAY_IDI(PROD_LATER_TAB_ID, t);
-                CLAY({
-                    .id = tab_id,
-                    .layout = {.padding = {12, 12, 6, 6}},
-                    .backgroundColor = active ? THEME_ROW_ACTIVE
-                                              : (Clay_PointerOver(tab_id) ? THEME_ROW_HOVER : (Clay_Color){0}),
-                    .cornerRadius = CLAY_CORNER_RADIUS(6),
-                }) {
-                    CLAY_TEXT(clay_str(lbl), CLAY_TEXT_CONFIG({
-                        .fontId = active ? FONT_ID_SMALL_BOLD : FONT_ID_SMALL,
-                        .fontSize = FONT_SIZE_SMALL,
-                        .textColor = active ? THEME_ROW_ACTIVE_TEXT : THEME_TEXT,
-                    }));
-                }
-            }
-        }
+        prod_later_tabs(b, frame);
         CLAY({
             .id = CLAY_ID("LaterScroll"),
             .layout = {
@@ -262,50 +316,7 @@ void ui_later_view_layout(const AppState *state, Arena *frame) {
                     continue;
                 }
                 shown++;
-                const DirChannel *ch = dir_find_channel(&state->dir, item->channel_id);
-                const DirUser *au = dir_find_user(&state->dir, item->author_id);
-                StrSlice hdr = ui_frame_format(
-                    frame, "%s  •  %s",
-                    (ch != NULL) ? ch->name : "channel",
-                    (au != NULL) ? dir_user_label(au) : "user");
-                CLAY({
-                    .layout = {
-                        .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-                        .layoutDirection = CLAY_TOP_TO_BOTTOM,
-                        .padding = CLAY_PADDING_ALL(10),
-                        .childGap = 6,
-                    },
-                    .backgroundColor = THEME_INPUT_BG,
-                    .cornerRadius = CLAY_CORNER_RADIUS(8),
-                    .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
-                }) {
-                    CLAY_TEXT(clay_str(hdr), CLAY_TEXT_CONFIG({
-                        .fontId = FONT_ID_SMALL_BOLD,
-                        .fontSize = FONT_SIZE_SMALL,
-                        .textColor = THEME_TEXT_DIM,
-                    }));
-                    CLAY_TEXT(clay_str(str_from_cstr(item->preview)), CLAY_TEXT_CONFIG({
-                        .fontId = FONT_ID_BODY,
-                        .fontSize = FONT_SIZE_BODY,
-                        .textColor = THEME_TEXT,
-                        .wrapMode = CLAY_TEXT_WRAP_WORDS,
-                    }));
-                    CLAY({.layout = {.childGap = 8}}) {
-                        prod_pill_btn(CLAY_IDI(PROD_BOOKMARK_JUMP_ID, i), "Jump", false);
-                        if (item->status != BOOKMARK_COMPLETED) {
-                            prod_pill_btn(CLAY_IDI(PROD_BOOKMARK_STATUS_ID, i * 4u + (uint32_t)BOOKMARK_COMPLETED),
-                                          "Complete", true);
-                        } else {
-                            prod_pill_btn(CLAY_IDI(PROD_BOOKMARK_STATUS_ID, i * 4u + (uint32_t)BOOKMARK_IN_PROGRESS),
-                                          "Reopen", false);
-                        }
-                        if (item->status != BOOKMARK_ARCHIVED) {
-                            prod_pill_btn(CLAY_IDI(PROD_BOOKMARK_STATUS_ID, i * 4u + (uint32_t)BOOKMARK_ARCHIVED),
-                                          "Archive", false);
-                        }
-                        prod_pill_btn(CLAY_IDI(PROD_BOOKMARK_REMOVE_ID, i), "Remove", false);
-                    }
-                }
+                prod_bookmark_card(state, item, i, frame);
             }
             if (shown == 0 && prod_reminder_count(b, b->later_tab) == 0) {
                 CLAY_TEXT(CLAY_STRING("No saved items in this tab yet. Hover a message and click Save."),
@@ -316,6 +327,50 @@ void ui_later_view_layout(const AppState *state, Arena *frame) {
                           }));
             }
             prod_reminder_section(b, frame);
+        }
+    }
+}
+
+static void prod_scheduled_card(const AppState *state, const AppScheduledEntry *e, uint32_t i,
+                                Arena *frame) {
+    const DirChannel *ch = dir_find_channel(&state->dir, e->channel_id);
+    StrSlice when = prod_fmt_wall_time(e->deliver_at_ms, frame);
+    StrSlice hdr = ui_frame_format(
+        frame, "%s  •  Sends %s",
+        (ch != NULL) ? ch->name : "channel",
+        when.len > 0 ? when.ptr : "soon");
+    const char *preview = (e->preview_len > 0)
+                              ? e->preview
+                              : "[Scheduled from another device — E2EE preview local only]";
+    CLAY({
+        .layout = {
+            .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .padding = CLAY_PADDING_ALL(10),
+            .childGap = 6,
+        },
+        .backgroundColor = THEME_INPUT_BG,
+        .cornerRadius = CLAY_CORNER_RADIUS(8),
+        .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
+    }) {
+        CLAY_TEXT(clay_str(hdr), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_SMALL_BOLD,
+            .fontSize = FONT_SIZE_SMALL,
+            .textColor = THEME_TEXT_DIM,
+        }));
+        CLAY_TEXT(clay_str(str_from_cstr(preview)), CLAY_TEXT_CONFIG({
+            .fontId = FONT_ID_BODY,
+            .fontSize = FONT_SIZE_BODY,
+            .textColor = THEME_TEXT,
+            .wrapMode = CLAY_TEXT_WRAP_WORDS,
+        }));
+        key_change_notice_layout(state, ch, KEY_NOTICE_IN_LIST, frame);
+        CLAY({.layout = {.childGap = 8}}) {
+            if (e->preview_len > 0) {
+                prod_pill_btn(CLAY_IDI(PROD_SCHEDULED_EDIT_ID, i), "Edit", false);
+                prod_pill_btn(CLAY_IDI(PROD_SCHEDULED_SEND_NOW_ID, i), "Send Now", true);
+            }
+            prod_pill_btn(CLAY_IDI(PROD_SCHEDULED_CANCEL_ID, i), "Cancel", false);
         }
     }
 }
@@ -352,47 +407,7 @@ void ui_scheduled_view_layout(const AppState *state, Arena *frame) {
                           }));
             }
             for (uint32_t i = 0; i < (uint32_t)b->scheduled_count; i++) {
-                const AppScheduledEntry *e = &b->scheduled[i];
-                const DirChannel *ch = dir_find_channel(&state->dir, e->channel_id);
-                StrSlice when = prod_fmt_wall_time(e->deliver_at_ms, frame);
-                StrSlice hdr = ui_frame_format(
-                    frame, "%s  •  Sends %s",
-                    (ch != NULL) ? ch->name : "channel",
-                    when.len > 0 ? when.ptr : "soon");
-                const char *preview = (e->preview_len > 0)
-                                          ? e->preview
-                                          : "[Scheduled from another device — E2EE preview local only]";
-                CLAY({
-                    .layout = {
-                        .sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-                        .layoutDirection = CLAY_TOP_TO_BOTTOM,
-                        .padding = CLAY_PADDING_ALL(10),
-                        .childGap = 6,
-                    },
-                    .backgroundColor = THEME_INPUT_BG,
-                    .cornerRadius = CLAY_CORNER_RADIUS(8),
-                    .border = {.color = THEME_DIVIDER, .width = CLAY_BORDER_OUTSIDE(1)},
-                }) {
-                    CLAY_TEXT(clay_str(hdr), CLAY_TEXT_CONFIG({
-                        .fontId = FONT_ID_SMALL_BOLD,
-                        .fontSize = FONT_SIZE_SMALL,
-                        .textColor = THEME_TEXT_DIM,
-                    }));
-                    CLAY_TEXT(clay_str(str_from_cstr(preview)), CLAY_TEXT_CONFIG({
-                        .fontId = FONT_ID_BODY,
-                        .fontSize = FONT_SIZE_BODY,
-                        .textColor = THEME_TEXT,
-                        .wrapMode = CLAY_TEXT_WRAP_WORDS,
-                    }));
-                    key_change_notice_layout(state, ch, KEY_NOTICE_IN_LIST, frame);
-                    CLAY({.layout = {.childGap = 8}}) {
-                        if (e->preview_len > 0) {
-                            prod_pill_btn(CLAY_IDI(PROD_SCHEDULED_EDIT_ID, i), "Edit", false);
-                            prod_pill_btn(CLAY_IDI(PROD_SCHEDULED_SEND_NOW_ID, i), "Send Now", true);
-                        }
-                        prod_pill_btn(CLAY_IDI(PROD_SCHEDULED_CANCEL_ID, i), "Cancel", false);
-                    }
-                }
+                prod_scheduled_card(state, &b->scheduled[i], i, frame);
             }
         }
     }

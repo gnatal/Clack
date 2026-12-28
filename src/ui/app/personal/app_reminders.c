@@ -210,6 +210,16 @@ int64_t app_prod_b_next_reminder_deadline_ms(const AppState *state, int64_t now_
     return now_mono_ms + delta;
 }
 
+static void app_prod_b_pick_next_due(AppProdB *b) {
+    b->active_due_reminder_id = 0;
+    for (uint32_t i = 0; i < b->reminders.count; i++) {
+        if (b->reminders.items[i].status == REMINDER_DUE) {
+            b->active_due_reminder_id = b->reminders.items[i].id;
+            return;
+        }
+    }
+}
+
 void app_prod_b_check_reminders(AppState *state) {
     if (state == NULL || state->prod.b == NULL) {
         return;
@@ -220,25 +230,11 @@ void app_prod_b_check_reminders(AppState *state) {
         return;
     }
     if (reminders_check_due(&b->reminders, now_wall) > 0u) {
-        if (b->active_due_reminder_id == 0) {
-            for (uint32_t i = 0; i < b->reminders.count; i++) {
-                if (b->reminders.items[i].status == REMINDER_DUE) {
-                    b->active_due_reminder_id = b->reminders.items[i].id;
-                    break;
-                }
-            }
+        const ReminderItem *active = reminders_find_const(&b->reminders, b->active_due_reminder_id);
+        if (active == NULL || active->status != REMINDER_DUE) {
+            app_prod_b_pick_next_due(b);
         }
         state->needs_redraw = true;
-    }
-}
-
-static void app_prod_b_pick_next_due(AppProdB *b) {
-    b->active_due_reminder_id = 0;
-    for (uint32_t i = 0; i < b->reminders.count; i++) {
-        if (b->reminders.items[i].status == REMINDER_DUE) {
-            b->active_due_reminder_id = b->reminders.items[i].id;
-            return;
-        }
     }
 }
 
@@ -285,6 +281,27 @@ void app_prod_reminder_complete(AppState *state, uint32_t index_or_active) {
         }
         state->needs_redraw = true;
     }
+}
+
+void app_prod_reminder_restore(AppState *state, uint32_t index) {
+    if (state == NULL || state->prod.b == NULL) {
+        return;
+    }
+    AppProdB *b = state->prod.b;
+    if (index >= b->reminders.count) {
+        return;
+    }
+    uint64_t id = b->reminders.items[index].id;
+    if (!reminders_restore(&b->reminders, id)) {
+        return;
+    }
+    const ReminderItem *r = reminders_find_const(&b->reminders, id);
+    if (r != NULL) {
+        app_prod_b_persist_reminder(state, r);
+    }
+    app_prod_b_push_personal_sync(state);
+    app_prod_b_check_reminders(state);
+    state->needs_redraw = true;
 }
 
 static void app_prod_b_archive_or_delete(AppState *state, const ReminderItem *item) {

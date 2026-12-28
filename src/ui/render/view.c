@@ -456,6 +456,8 @@ static UiHit ui_hit_classify_productivity(Clay_ElementId id) {
         hit.kind = UI_HIT_REMINDER_SNOOZE;
     } else if (ui_id_is(id, PROD_REMINDER_COMPLETE_ID)) {
         hit.kind = UI_HIT_REMINDER_COMPLETE;
+    } else if (ui_id_is(id, PROD_REMINDER_RESTORE_ID)) {
+        hit.kind = UI_HIT_REMINDER_RESTORE;
     } else if (ui_id_is(id, PROD_REMINDER_REMOVE_ID)) {
         hit.kind = UI_HIT_REMINDER_REMOVE;
     } else if (ui_id_is(id, PROD_REMINDER_JUMP_ID)) {
@@ -787,6 +789,7 @@ static int ui_hit_priority(UiHitKind kind) {
     case UI_HIT_BOOKMARK_REMOVE:
     case UI_HIT_REMINDER_SNOOZE:
     case UI_HIT_REMINDER_COMPLETE:
+    case UI_HIT_REMINDER_RESTORE:
     case UI_HIT_REMINDER_REMOVE:
     case UI_HIT_REMINDER_JUMP:
     case UI_HIT_SCHEDULED_EDIT:

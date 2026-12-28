@@ -141,6 +141,7 @@ The user's own tools: notifications, reminders, later, scheduled messages and th
 - **File overview:** Part 14B: reminders.
 - `static void app_prod_b_add_reminder(AppState *state, uint64_t channel_id, uint64_t message_id,` — Reminders (/remind, presets, low-power timer, due banner)
 - `delta = 60000ll;` — Re-evaluate minute boundary smoothly without busy-waiting.
+- `void app_prod_reminder_restore(AppState *state, uint32_t index) {` — Restores an archived reminder to REMINDER_PENDING, persists and pushes personal sync before calling `app_prod_b_check_reminders` so peers evaluate due state consistently while the local UI immediately transitions past-due items to REMINDER_DUE and updates the due banner.
 
 ## `app_scheduled.c`
 - **File overview:** Part 14B: scheduled messages.

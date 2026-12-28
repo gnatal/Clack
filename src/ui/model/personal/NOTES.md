@@ -68,6 +68,7 @@ Per-user message state and rules.
 - `int64_t fire_at_ms;` — Wall clock ms.
 - `int64_t created_at_ms;` — Wall clock ms.
 - `StrSlice text;` — Slice into original input buffer (trimmed, valid UTF-8).
+- `bool reminders_restore(ReminderTable *table, uint64_t id);` — Moves an archived reminder back to REMINDER_PENDING (returns false for any other status, so already-due or completed items are untouched).
 - `uint32_t reminders_check_due(ReminderTable *table, int64_t now_wall_ms);` — Transitions any REMINDER_PENDING with fire_at_ms <= now_wall_ms to REMINDER_DUE. Returns the number of reminders that transitioned to DUE.
 - `int64_t reminders_next_fire_wall_ms(const ReminderTable *table);` — Earliest fire_at_ms among REMINDER_PENDING entries, or 0 when none are pending.
 - `uint64_t reminders_evictable_id(const ReminderTable *table);` — When the table is full: the oldest archived reminder, else the oldest completed one, else 0. A new reminder replaces it, so history never blocks new ones.
