@@ -38,7 +38,7 @@ Never ticked. Do some of it alongside every other task.
 - [x] Sidebar drag and drop (`sidebar_channel_reorder`).
 - [x] Avatar crop with zoom and pan (`media_avatar_crop_region`).
 - [ ] Live captions through `whisper-cli` (`captions_transcribe_*`).
-- [ ] Canvas checklists that toggle on click (`canvas_toggle_checklist`).
+- [x] Canvas checklists that toggle on click (`canvas_toggle_checklist`).
 - [ ] Drawing on a shared screen (`annotate_drag_*`).
 
 **Out-of-date documentation**

@@ -6,7 +6,7 @@ Channels, group membership, shared docs and search.
 - **File overview:** Part 16: channels on the client: the channel browser, details (topic, description, rename, visibility, archive, delete), group DMs, guest invites, the personal sidebar layout (SIDEBAR_SYNC) and the buttons of MODAL_CHANNELS. Documents live in app_docs.c.
 - `#include <stdio.h>` — Everything here only asks: the hub authorizes every change and answers with CHANNEL / CHANNEL_REMOVED / ERROR, which is what updates the UI.
 - `ErrCode app_channels_init(AppState *state) {` — Lifecycle
-- `state->chan->docs.is_sync_in_flight = false;` — Re-asked on the next CHANNEL.
+- `app_docs_on_disconnected(state);` — Re-asked on the next CHANNEL.
 - `static void app_channels_open(AppState *state, ChannelView view) {` — Views
 - `static uint32_t app_channels_details_fields(const AppState *state) {` — Topic and description for a #channel; its creator also gets the new name and the delete confirmation. DMs and group DMs have none.
 - `case CHV_BOOKMARK_ADD:  return 2;` — Title, link.
@@ -35,7 +35,8 @@ Channels, group membership, shared docs and search.
 - `err = app_docs_send(state, 1u, PROTO_DOC_BOOKMARKS, bytes_make(op, len));` — The bar is doc 1.
 - `int64_t app_channels_next_deadline_ms(const AppState *state) {` — Canvas autosave
 - `if (chan->canvas_edited_ms == 0) {` — Typing makes the editor differ from the document; a pause of APP_CANVAS_AUTOSAVE_MS after that saves (commit sends only the diff).
-- `static char current[INPUT_EDIT_MAX_BYTES + 1];` — UI thread only.
+- `static void app_channels_canvas_error(AppState *state, ErrCode err) {` — A canvas over a cap keeps its text in the editor, so the person is told to copy it.
+- `static void app_channels_canvas_toggle(AppState *state, uint32_t item) {` — A checklist row click (`CH_ACT_CANVAS_TOGGLE`, param = item index); a refusal is explained under the editor.
 - `static void app_channels_open_details(AppState *state) {` — Dispatch
 - `void app_channels_submit(AppState *state) {` — Enter in a view's field: its main button.
 - `case CHV_CANVAS:        break;` — Enter is a newline there.
@@ -110,7 +111,12 @@ Channels, group membership, shared docs and search.
 - `bool app_active_is_archived(const AppState *state);` — The open channel is read-only.
 - `void app_docs_open_channel(AppState *state, uint64_t channel_id);` — Document helpers used by app_channels.c (app_docs.c).
 - `ErrCode app_docs_send(AppState *state, uint64_t doc_id, ProtoDocKind kind,` — Seals and sends one op for document doc_id (key rotation as needed).
-- `void app_docs_canvas_commit(AppState *state);` — Canvas editor: pushes the editor's text as ops / refreshes it from the doc.
+- `ErrCode app_docs_canvas_commit(AppState *state);` — Canvas editor: turns the editor's text into ops in the outbox / refreshes the editor from the doc. Works offline.
+- `bool has_restored_drafts;` — Unsent edits are replayed once per channel opening, after the first sync.
+- `bool is_confirmed;` — The hub's log holds this key share (we saw it come back). Shares still unconfirmed when the connection drops may be lost: they are forgotten, so app_docs_fill_gaps sends them again.
+- `} AppDocDraft;` — A canvas edit the hub has not confirmed. `op` is the unsealed CRDT op (SECRET, memory only); `key` is set when its channel is closed, so it can be sent without reopening the channel.
+- `bool is_canvas_loaded;` — The editor holds the open canvas. False when loading failed: nothing may be saved then, because an empty editor would read as "delete everything".
+- `char *canvas_tail;` — The end of a canvas that does not fit in the editor. Every save writes editor + tail, so hidden text is never deleted.
 
 ## `app_docs.c`
 - **File overview:** Part 16: the open channel's end-to-end encrypted documents (canvases, lists, the bookmarks bar) on the client.
@@ -137,6 +143,8 @@ Channels, group membership, shared docs and search.
 - `app_docs_canvas_commit(state);` — Our unsent typing first, so it merges (no-op when clean).
 - `static void app_docs_send_raw(AppState *state, uint64_t doc_id, ProtoDocKind kind, uint64_t r...` — Writing
 - `static const DocKey *app_docs_rotate(AppState *state, uint32_t epoch) {` — A fresh key, shared with every member we can seal for (ourselves too: our other devices).
+- `static void app_docs_finish_sync(AppState *state) {` — We hold the whole log: replay unsent edits onto a freshly loaded channel, fill key gaps, then send.
+- `bool app_docs_confirmed_key(const AppState *state, DocKey *out_key) {` — The newest key, unless some of its shares may not have reached the hub.
 - `static const DocKey *app_docs_write_key(AppState *state) {` — The key to write with: the newest one, unless the members changed since.
 - `return ERR_UNAVAILABLE;` — Writing before we know the keys would fork them.
 - `static uint8_t sealed[PROTO_MAX_DOC_OP_BYTES];` — UI thread only.
@@ -146,11 +154,25 @@ Channels, group membership, shared docs and search.
 - `id = crdt_new_replica() & 0x7FFFFFFFFFFFFFFFull;` — 1 is the bookmarks bar.
 - `static uint8_t op[CANVAS_MAX_OP_BYTES];` — UI thread only.
 - `static uint8_t op[CANVAS_MAX_OP_BYTES];` — UI thread only.
-- `for (uint32_t guard = 0; guard < 64u; guard++) {` — A long paste takes a few ops.
-- `static char text[INPUT_EDIT_MAX_BYTES + 1];` — UI thread only.
+- `#define APP_CANVAS_HEAD_BYTES     24576u` — What is shown of a canvas over INPUT_EDIT_MAX_BYTES: less than the editor holds, so there is room to type.
+- `#define APP_CANVAS_MAX_COMMIT_OPS 256u` — Enough to delete and replace a full canvas in one save (CANVAS_MAX_ELEMS / CANVAS_MAX_DELETE_IDS, plus inserts).
+- `if (!app_doc_outbox_reserve(state)) {` — Before touching the document: an op applied locally but not queued would fork our copy.
+- `static bool app_docs_canvas_can_show_more(const AppState *state) {` — The shown part got short enough to bring in more of the hidden end.
+- `bool app_docs_canvas_is_saved(AppState *state) {` — The editor and the open canvas hold the same text.
+- `ErrCode app_docs_canvas_toggle(AppState *state, uint32_t item) {` — Works offline, like typing. Commits unsaved typing so the item index refers to the same text in the editor and the document, then toggles, queues the op and reloads the editor.
 - `void app_channels_on_channel(AppState *state, uint64_t channel_id) {` — Hooks from the rest of the app
 - `app_docs_request_sync(state);` — Reconnected, or we missed live ops.
 - `app_docs_fill_gaps(state);` — Someone joined: they need the keys.
+- `app_modal_close(state);` — A channel switch replaces `docs`: an open canvas is saved and closed first, or its text would be saved into a document of the new channel.
+
+## `app_doc_outbox.c`
+- **File overview:** Canvas edits the hub has not confirmed. An edit is applied to our copy at once and stays here until the hub echoes it, so edits typed offline or lost with the connection are sent later. Canvas ops are idempotent, so sending one twice is harmless. Kept in memory only: quitting drops them, and the canvas says so while offline.
+- `static ErrCode app_doc_outbox_send_closed(` — The channel is not open, so its keyring is gone. Uses the key kept at closing, unless members left since (a newer `member_epoch`): then the edit waits until the channel is opened and a fresh key is made.
+- `void app_doc_outbox_flush(AppState *state, uint64_t channel_id) {` — One op in flight per channel. The hub may refuse any op (rate limit, quota); sending the next one anyway would leave a hole other members' clients wait on.
+- `#define APP_OUTBOX_RESEND_MS 10000` — An op with no echo was refused or dropped.
+- `void app_doc_outbox_keep_key(AppState *state) {` — Called before the open channel's documents are wiped.
+- `if (evt->data.doc_op.author_id != state->self_user_id || evt->data.doc_op.client_nonce == 0) {` — DOC_SYNC pages carry no nonce, so an op stored just before a disconnect is sent once more.
+- `.nonce = crdt_new_replica(),` — Random: another device of this account must not confirm our edit by reusing a counter.
 
 ## `app_group.c`
 - **File overview:** Group channel End-to-End Encryption with Sender Keys (Part 10).

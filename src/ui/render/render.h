@@ -72,6 +72,8 @@ typedef enum {
     UI_ICON_PERSON,
     UI_ICON_MAIL,
     UI_ICON_COPY,
+    UI_ICON_CHECKBOX,
+    UI_ICON_CHECKBOX_CHECKED,
 } UiIconKind;
 
 typedef struct {

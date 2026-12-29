@@ -400,7 +400,9 @@ static void cv_docs(const AppState *state, Arena *frame) {
             cv_header_tool(CH_ACT_NEW_LIST, &new_list, frame);
         }
     }
-    if (!docs->is_synced) {
+    if (state->conn_status != CONN_STATUS_ONLINE) {
+        cv_small(str_from_cstr("Not connected. Canvas edits are sent when you reconnect."), THEME_TEXT_DIM);
+    } else if (!docs->is_synced) {
         cv_small(str_from_cstr("Syncing this channel's documents..."), THEME_TEXT_DIM);
     } else if (docs->doc_count == 0) {
         cv_small(str_from_cstr("No canvases or lists yet. They are end-to-end encrypted for the channel's members."),
@@ -429,6 +431,60 @@ static void cv_new_doc(const AppState *state, Arena *frame) {
     cv_result(state);
 }
 
+static void cv_checklist_row(const CanvasBlock *item, uint32_t index, bool is_read_only, Arena *frame) {
+    Clay_ElementId id = CLAY_IDI(CHANNEL_ACTION_ID, channel_action_index(CH_ACT_CANVAS_TOGGLE, index));
+    bool is_hover = !is_read_only && Clay_PointerOver(id);
+    Clay_Color color = item->is_checked ? THEME_TEXT_DIM : THEME_TEXT;
+    CLAY({
+        .id = is_read_only ? (Clay_ElementId){0} : id,
+        .layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .padding = {6, 6, 4, 4}, .childGap = 8},
+        .backgroundColor = is_hover ? THEME_ROW_HOVER : (Clay_Color){0},
+        .cornerRadius = CLAY_CORNER_RADIUS(6),
+    }) {
+        icon_view(item->is_checked ? UI_ICON_CHECKBOX_CHECKED : UI_ICON_CHECKBOX, 16.0f, color, frame);
+        CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {
+            cv_small((item->content.len > 0) ? item->content : str_from_cstr("(empty item)"), color);
+        }
+    }
+}
+
+static void cv_canvas_checklist(const AppState *state, bool is_read_only, Arena *frame) {
+    CanvasChecklist list;
+    canvas_checklist(input_edit_text(&state->modal_inputs[0]), &list);
+    if (list.total == 0) {
+        return;
+    }
+    cv_small(ui_frame_format(frame, "Checklist: %zu of %zu done", list.done, list.total), THEME_TEXT_DIM);
+    CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+        for (uint32_t i = 0; i < (uint32_t)list.count; i++) {
+            cv_checklist_row(&list.items[i], i, is_read_only, frame);
+        }
+    }
+    if (list.total > list.count) {
+        cv_small(ui_frame_format(frame, "Showing the first %zu items: edit the text for the rest.", list.count),
+                 THEME_TEXT_DIM);
+    }
+}
+
+static void cv_canvas_status(const AppState *state) {
+    const AppChannels *chan = state->chan;
+    if (!chan->is_canvas_loaded) {
+        cv_small(str_from_cstr("This canvas could not be loaded, so typing here is not saved. Go back and open it "
+                               "again."),
+                 THEME_STATUS_ERROR);
+    }
+    if (chan->canvas_tail_len > 0) {
+        cv_small(str_from_cstr("This canvas is too long to edit all at once. You are editing the first part; the "
+                               "rest is kept and appears as you shorten this part."),
+                 THEME_TEXT_DIM);
+    }
+    if (state->conn_status != CONN_STATUS_ONLINE && app_doc_outbox_count(state, chan->docs.channel_id) > 0) {
+        cv_small(str_from_cstr("Not connected. Your edits are sent when you reconnect; quitting Clack before then "
+                               "loses them."),
+                 THEME_STATUS_ERROR);
+    }
+}
+
 static void cv_canvas(const AppState *state, Arena *frame) {
     bool is_read_only = app_active_is_archived(state);
     CV_ROW {
@@ -438,9 +494,12 @@ static void cv_canvas(const AppState *state, Arena *frame) {
         }
     }
     cv_small(str_from_cstr(is_read_only ? "Archived: read-only."
-                                        : "Markdown. Saves while you type; everyone's edits merge."),
+                                        : "Markdown, with \"- [ ] task\" checklists. Saves while you type; "
+                                          "everyone's edits merge."),
              THEME_TEXT_DIM);
+    cv_canvas_status(state);
     cv_field(state, 0, NULL, "Write here...", frame);
+    cv_canvas_checklist(state, is_read_only, frame);
     cv_result(state);
 }
 

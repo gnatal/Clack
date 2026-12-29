@@ -76,6 +76,7 @@ typedef enum {
     CH_ACT_NEW_DOC_CREATE,
     CH_ACT_DOC_OPEN,
     CH_ACT_CANVAS_SAVE,
+    CH_ACT_CANVAS_TOGGLE,
     CH_ACT_DOCS_BACK,
     CH_ACT_LIST_ADD_ROW,
     CH_ACT_LIST_DELETE_ROW,
@@ -121,6 +122,7 @@ typedef struct {
 typedef struct {
     uint64_t recipient_id;
     uint32_t key_id;
+    bool is_confirmed;
 } AppDocShare;
 
 typedef struct {
@@ -139,6 +141,7 @@ typedef struct {
     uint64_t applied_seq;
     bool is_sync_in_flight;
     bool is_synced;
+    bool has_restored_drafts;
     uint64_t replica;
     DocKey keys[APP_DOC_MAX_KEYS];
     uint32_t key_count;
@@ -151,6 +154,26 @@ typedef struct {
     uint32_t pending_count;
     uint64_t next_nonce;
 } AppDocState;
+
+typedef struct {
+    uint64_t channel_id;
+    uint64_t doc_id;
+    uint64_t author_id;
+    uint64_t nonce;
+    DocKey key;
+    bool has_key;
+    bool is_sent;
+    int64_t sent_ms;
+    uint8_t *op;
+    size_t op_len;
+} AppDocDraft;
+
+typedef struct {
+    AppDocDraft *items;
+    size_t count;
+    size_t cap;
+    size_t bytes;
+} AppDocOutbox;
 
 typedef enum {
     BROWSE_SORT_ALPHA   = 0,
@@ -197,6 +220,7 @@ typedef struct AppChannels {
     uint64_t layout_version;
     AppSidebarDrag drag;
     AppDocState docs;
+    AppDocOutbox outbox;
     uint32_t open_doc;
     ProtoDocKind new_doc_kind;
     ListColumnType new_column_type;
@@ -206,6 +230,9 @@ typedef struct AppChannels {
     uint32_t edit_row;
     uint32_t edit_column;
     int64_t canvas_edited_ms;
+    bool is_canvas_loaded;
+    char *canvas_tail;
+    size_t canvas_tail_len;
 } AppChannels;
 
 ErrCode app_channels_init(AppState *state);
@@ -233,8 +260,28 @@ ErrCode app_docs_create(AppState *state, ProtoDocKind kind, StrSlice title,
                         uint32_t *out_index);
 ErrCode app_docs_send(AppState *state, uint64_t doc_id, ProtoDocKind kind,
                       ByteSlice plain);
-void app_docs_canvas_commit(AppState *state);
+ErrCode app_docs_send_draft(AppState *state, const AppDocDraft *draft);
+void app_docs_restore_draft(AppState *state, const AppDocDraft *draft);
+bool app_docs_confirmed_key(const AppState *state, DocKey *out_key);
+void app_docs_on_disconnected(AppState *state);
+ErrCode app_docs_canvas_commit(AppState *state);
+void app_docs_canvas_unload(AppChannels *chan);
 void app_docs_canvas_load_editor(AppState *state);
+bool app_docs_canvas_is_saved(AppState *state);
+ErrCode app_docs_canvas_toggle(AppState *state, uint32_t item);
+
+bool app_doc_outbox_reserve(AppState *state);
+ErrCode app_doc_outbox_add(AppState *state, uint64_t doc_id, ByteSlice op);
+void app_doc_outbox_flush(AppState *state, uint64_t channel_id);
+void app_doc_outbox_restore(AppState *state);
+void app_doc_outbox_keep_key(AppState *state);
+void app_doc_outbox_on_echo(AppState *state, const NetEvent *evt);
+void app_doc_outbox_on_disconnected(AppState *state);
+void app_doc_outbox_forget_channel(AppState *state, uint64_t channel_id);
+void app_doc_outbox_tick(AppState *state, int64_t now_ms);
+int64_t app_doc_outbox_next_deadline_ms(const AppState *state);
+size_t app_doc_outbox_count(const AppState *state, uint64_t channel_id);
+void app_doc_outbox_free(AppChannels *chan);
 
 void app_sidebar_drag_begin(AppState *state, uint64_t channel_id, float x, float y);
 void app_sidebar_drag_update(AppState *state, float x, float y, Arena *frame);

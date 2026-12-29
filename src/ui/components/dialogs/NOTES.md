@@ -39,6 +39,7 @@ Dialogs and full-window screens.
 - `static void cv_sections(const AppState *state, Arena *frame) {` — Sidebar sections; shows `"Sort: A-Z"`, `"Sort: recent"`, or `"Sort: custom"` via `cv_sort_label`.
 - `static void cv_bookmark_add(const AppState *state, Arena *frame) {` — Bookmarks bar
 - `static void cv_docs(const AppState *state, Arena *frame) {` — Documents
+- `static void cv_checklist_row(const CanvasBlock *item, uint32_t index, bool is_read_only, Arena *frame) {` — One clickable checklist item under the canvas editor. In an archived channel it has no element id, so it neither highlights nor takes clicks.
 - `static const char *cv_column_type_label(ListColumnType type) {` — Lists
 - `static void cv_body(const AppState *state, Arena *frame) {` — Dispatch
 - `CLAY({.id = CLAY_ID("ChannelModalScroll"),` — Long views (lists, browser) scroll inside the dialog.

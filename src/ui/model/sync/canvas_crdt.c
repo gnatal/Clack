@@ -9,6 +9,8 @@
 #define CANVAS_REC_INSERT 1u
 #define CANVAS_REC_DELETE 2u
 #define CANVAS_MAX_RECORDS 64u
+#define CANVAS_MARKER_OPEN_BYTES 3u
+#define CANVAS_MARKER_MAX_BYTES  32u
 
 ErrCode canvas_init(CanvasDoc *doc) {
     if (doc == NULL) {
@@ -37,6 +39,17 @@ static int64_t canvas_find(const CanvasDoc *doc, CrdtId id) {
         }
     }
     return -1;
+}
+
+static int64_t canvas_find_near(const CanvasDoc *doc, CrdtId id, int64_t origin) {
+    if (id.counter > doc->clock) {
+        return -1;
+    }
+    int64_t next = origin + 1;
+    if (next < (int64_t)doc->count && crdt_id_equal(doc->elems[next].id, id)) {
+        return next;
+    }
+    return canvas_find(doc, id);
 }
 
 static void canvas_note_clock(CanvasDoc *doc, uint64_t counter) {
@@ -87,7 +100,7 @@ static ErrCode canvas_apply_insert(CanvasDoc *doc, const CanvasInsert *ins) {
         elem.id.replica = ins->first.replica;
         elem.len = (uint8_t)(next - pos);
         memcpy(elem.bytes, ins->text.ptr + pos, elem.len);
-        int64_t existing = canvas_find(doc, elem.id);
+        int64_t existing = canvas_find_near(doc, elem.id, origin);
         if (existing >= 0) {
             origin = existing;
         } else if (doc->count >= CANVAS_MAX_ELEMS) {
@@ -195,6 +208,40 @@ ErrCode canvas_text(const CanvasDoc *doc, char *out, size_t cap, size_t *out_len
     return ERR_OK;
 }
 
+bool canvas_text_equals(const CanvasDoc *doc, StrSlice head, StrSlice tail) {
+    if (doc->visible_bytes != head.len + tail.len) {
+        return false;
+    }
+    size_t pos = 0;
+    for (uint32_t i = 0; i < doc->count; i++) {
+        const CanvasElem *e = &doc->elems[i];
+        if (e->is_deleted) {
+            continue;
+        }
+        bool is_in_head = pos < head.len;
+        StrSlice part = is_in_head ? head : tail;
+        size_t at = is_in_head ? pos : pos - head.len;
+        if (e->len > part.len - at || memcmp(part.ptr + at, e->bytes, e->len) != 0) {
+            return false;
+        }
+        pos += e->len;
+    }
+    return true;
+}
+
+size_t canvas_editor_head(StrSlice text, size_t editor_cap, size_t head_bytes) {
+    if (text.len <= editor_cap) {
+        return text.len;
+    }
+    size_t cut = utf8_floor_boundary(text.ptr, text.len, head_bytes);
+    for (size_t i = cut; i > 0; i--) {
+        if (text.ptr[i - 1u] == '\n') {
+            return i;
+        }
+    }
+    return cut;
+}
+
 static uint32_t canvas_visible_index(const CanvasDoc *doc, uint32_t k) {
     uint32_t seen = 0;
     for (uint32_t i = 0; i < doc->count; i++) {
@@ -278,6 +325,15 @@ static void canvas_encode_insert(const CanvasDoc *doc, uint64_t replica, const C
     crdt_put_text(w, str_make(mid.ptr, take));
 }
 
+static bool canvas_has_room(const CanvasDoc *doc, StrSlice inserted) {
+    size_t room = CANVAS_MAX_ELEMS - doc->count;
+    size_t code_points = 0;
+    for (size_t i = 0; i < inserted.len; i++) {
+        code_points += (((uint8_t)inserted.ptr[i] & 0xC0u) != 0x80u) ? 1u : 0u;
+    }
+    return code_points <= room;
+}
+
 ErrCode canvas_make_edit(CanvasDoc *doc, uint64_t replica, StrSlice target, uint8_t *out, size_t cap,
                          size_t *out_len, bool *out_has_op) {
     if (doc == NULL || doc->elems == NULL || replica == 0 || out == NULL || out_len == NULL || out_has_op == NULL ||
@@ -291,6 +347,10 @@ ErrCode canvas_make_edit(CanvasDoc *doc, uint64_t replica, StrSlice target, uint
     bool has_insert = diff.new_mid_end > diff.new_mid_start;
     if (diff.old_mid == 0 && !has_insert) {
         return ERR_OK;
+    }
+    if (has_insert && !canvas_has_room(doc, str_make(target.ptr + diff.new_mid_start,
+                                                     diff.new_mid_end - diff.new_mid_start))) {
+        return ERR_LIMIT_REACHED;
     }
     bool does_insert = has_insert && diff.old_mid <= CANVAS_MAX_DELETE_IDS;
     CrdtWriter w = crdt_writer(out, cap);
@@ -318,108 +378,138 @@ static bool canvas_starts_with(StrSlice s, const char *prefix) {
     return s.len >= n && memcmp(s.ptr, prefix, n) == 0;
 }
 
+static size_t canvas_line_end(StrSlice text, size_t pos) {
+    while (pos < text.len && text.ptr[pos] != '\n') {
+        pos++;
+    }
+    return pos;
+}
+
+static size_t canvas_after_line(StrSlice text, size_t line_end) {
+    return (line_end < text.len) ? line_end + 1u : text.len;
+}
+
+static size_t canvas_checklist_marker_len(StrSlice line, bool *out_is_checked) {
+    *out_is_checked = false;
+    if (!canvas_starts_with(line, "- [")) {
+        return 0;
+    }
+    size_t pos = CANVAS_MARKER_OPEN_BYTES;
+    while (pos < line.len && pos < CANVAS_MARKER_MAX_BYTES && (line.ptr[pos] == ' ' || line.ptr[pos] == 'x' ||
+                                                               line.ptr[pos] == 'X')) {
+        *out_is_checked = *out_is_checked || line.ptr[pos] != ' ';
+        pos++;
+    }
+    bool is_marker = pos > CANVAS_MARKER_OPEN_BYTES && pos < line.len && line.ptr[pos] == ']';
+    return is_marker ? pos + 1u : 0u;
+}
+
+static bool canvas_parse_checklist_line(StrSlice line, CanvasBlock *blk) {
+    bool is_checked = false;
+    size_t content = canvas_checklist_marker_len(line, &is_checked);
+    if (content == 0) {
+        return false;
+    }
+    if (content < line.len && line.ptr[content] == ' ') {
+        content++;
+    }
+    blk->kind = CANVAS_BLOCK_CHECKLIST;
+    blk->is_checked = is_checked;
+    blk->content = str_make(line.ptr + content, line.len - content);
+    return true;
+}
+
+static bool canvas_parse_heading_line(StrSlice line, CanvasBlock *blk) {
+    uint8_t level = 0;
+    while (level < 3u && (size_t)level < line.len && line.ptr[level] == '#') {
+        level++;
+    }
+    if (level == 0 || (size_t)level >= line.len || line.ptr[level] != ' ') {
+        return false;
+    }
+    blk->kind = CANVAS_BLOCK_HEADING;
+    blk->heading_level = level;
+    blk->content = str_make(line.ptr + level + 1u, line.len - (size_t)level - 1u);
+    return true;
+}
+
+static size_t canvas_parse_code(StrSlice text, StrSlice line, size_t body_start, CanvasBlock *blk) {
+    size_t body_end = text.len;
+    size_t next_pos = text.len;
+    size_t scan = body_start;
+    while (scan < text.len) {
+        size_t line_start = scan;
+        size_t line_end = canvas_line_end(text, scan);
+        scan = canvas_after_line(text, line_end);
+        if (canvas_starts_with(str_make(text.ptr + line_start, line_end - line_start), "```")) {
+            body_end = (line_start > body_start) ? line_start - 1u : line_start;
+            next_pos = scan;
+            break;
+        }
+    }
+    blk->kind = CANVAS_BLOCK_CODE;
+    blk->meta = str_make(line.ptr + 3u, line.len - 3u);
+    blk->len = next_pos - blk->start;
+    blk->content = str_make(text.ptr + body_start, body_end - body_start);
+    return next_pos;
+}
+
+static bool canvas_next_block(StrSlice text, size_t *pos, CanvasBlock *blk) {
+    size_t start = *pos;
+    while (start < text.len && text.ptr[start] == '\n') {
+        start++;
+    }
+    if (start >= text.len) {
+        *pos = text.len;
+        return false;
+    }
+    size_t line_end = canvas_line_end(text, start);
+    StrSlice line = str_make(text.ptr + start, line_end - start);
+    *pos = canvas_after_line(text, line_end);
+    *blk = (CanvasBlock){.kind = CANVAS_BLOCK_PARAGRAPH, .start = start, .len = line.len, .content = line};
+    if (canvas_starts_with(line, "```")) {
+        *pos = canvas_parse_code(text, line, *pos, blk);
+    } else if (canvas_starts_with(line, "clack://msg/")) {
+        blk->kind = CANVAS_BLOCK_EMBED_MSG;
+    } else if (canvas_starts_with(line, "clack://file/")) {
+        blk->kind = CANVAS_BLOCK_EMBED_FILE;
+    } else if (!canvas_parse_checklist_line(line, blk)) {
+        (void)canvas_parse_heading_line(line, blk);
+    }
+    return true;
+}
+
 size_t canvas_parse_blocks(StrSlice text, CanvasBlock *out, size_t cap) {
-    if (out == NULL || cap == 0 || text.len == 0) {
+    if (out == NULL) {
         return 0;
     }
     size_t count = 0;
     size_t pos = 0;
-    while (pos < text.len && count < cap) {
-        size_t line_start = pos;
-        size_t line_end = pos;
-        while (line_end < text.len && text.ptr[line_end] != '\n') {
-            line_end++;
-        }
-        size_t next_pos = (line_end < text.len) ? line_end + 1u : text.len;
-        StrSlice line = str_make(text.ptr + line_start, line_end - line_start);
-        if (line.len == 0) {
-            pos = next_pos;
-            continue;
-        }
-        CanvasBlock blk = {0};
-        blk.start = line_start;
-        blk.len = line.len;
-
-        if (canvas_starts_with(line, "```")) {
-            blk.kind = CANVAS_BLOCK_CODE;
-            blk.meta = str_make(line.ptr + 3u, line.len - 3u);
-            size_t body_start = next_pos;
-            size_t scan = next_pos;
-            size_t body_end = text.len;
-            while (scan < text.len) {
-                size_t ls = scan;
-                size_t le = scan;
-                while (le < text.len && text.ptr[le] != '\n') {
-                    le++;
-                }
-                StrSlice cur = str_make(text.ptr + ls, le - ls);
-                scan = (le < text.len) ? le + 1u : text.len;
-                if (canvas_starts_with(cur, "```")) {
-                    body_end = (ls > body_start && text.ptr[ls - 1u] == '\n') ? ls - 1u : ls;
-                    next_pos = scan;
-                    break;
-                }
-            }
-            blk.len = next_pos - line_start;
-            blk.content = (body_end >= body_start) ? str_make(text.ptr + body_start, body_end - body_start)
-                                                   : str_make("", 0);
-            out[count++] = blk;
-            pos = next_pos;
-            continue;
-        }
-
-        if (line.len >= 5u && line.ptr[0] == '-' && line.ptr[1] == ' ' && line.ptr[2] == '[' &&
-            (line.ptr[3] == ' ' || line.ptr[3] == 'x' || line.ptr[3] == 'X') && line.ptr[4] == ']') {
-            blk.kind = CANVAS_BLOCK_CHECKLIST;
-            blk.is_checked = (line.ptr[3] == 'x' || line.ptr[3] == 'X');
-            size_t off = (line.len >= 6u && line.ptr[5] == ' ') ? 6u : 5u;
-            blk.content = str_make(line.ptr + off, line.len - off);
-            out[count++] = blk;
-            pos = next_pos;
-            continue;
-        }
-
-        if (line.ptr[0] == '#') {
-            uint8_t lvl = 0;
-            while (lvl < 3u && (size_t)lvl < line.len && line.ptr[lvl] == '#') {
-                lvl++;
-            }
-            if ((size_t)lvl < line.len && line.ptr[lvl] == ' ') {
-                blk.kind = CANVAS_BLOCK_HEADING;
-                blk.heading_level = lvl;
-                blk.content = str_make(line.ptr + lvl + 1u, line.len - (size_t)lvl - 1u);
-                out[count++] = blk;
-                pos = next_pos;
-                continue;
-            }
-        }
-
-        if (canvas_starts_with(line, "clack://msg/")) {
-            blk.kind = CANVAS_BLOCK_EMBED_MSG;
-            blk.content = line;
-            out[count++] = blk;
-            pos = next_pos;
-            continue;
-        }
-        if (canvas_starts_with(line, "clack://file/")) {
-            blk.kind = CANVAS_BLOCK_EMBED_FILE;
-            blk.content = line;
-            out[count++] = blk;
-            pos = next_pos;
-            continue;
-        }
-
-        blk.kind = CANVAS_BLOCK_PARAGRAPH;
-        blk.content = line;
-        out[count++] = blk;
-        pos = next_pos;
+    while (count < cap && canvas_next_block(text, &pos, &out[count])) {
+        count++;
     }
     return count;
 }
 
+void canvas_checklist(StrSlice text, CanvasChecklist *out) {
+    memset(out, 0, sizeof(*out));
+    CanvasBlock blk = {0};
+    size_t pos = 0;
+    while (canvas_next_block(text, &pos, &blk)) {
+        if (blk.kind != CANVAS_BLOCK_CHECKLIST) {
+            continue;
+        }
+        if (out->count < CANVAS_CHECKLIST_MAX_ITEMS) {
+            out->items[out->count++] = blk;
+        }
+        out->total++;
+        out->done += blk.is_checked ? 1u : 0u;
+    }
+}
+
 ErrCode canvas_toggle_checklist(CanvasDoc *doc, uint64_t replica, size_t block_start, uint8_t *out, size_t cap,
                                 size_t *out_len) {
-    if (doc == NULL || replica == 0 || out == NULL || out_len == NULL) {
+    if (doc == NULL || replica == 0 || out == NULL || out_len == NULL || block_start >= doc->visible_bytes) {
         return ERR_INVALID_ARG;
     }
     size_t buf_cap = doc->visible_bytes + 2u;
@@ -428,20 +518,29 @@ ErrCode canvas_toggle_checklist(CanvasDoc *doc, uint64_t replica, size_t block_s
         return ERR_OUT_OF_MEMORY;
     }
     size_t len = 0;
+    bool is_checked = false;
+    bool has_op = false;
+    size_t marker_len = 0;
     ErrCode err = canvas_text(doc, buf, buf_cap, &len);
     if (err != ERR_OK) {
-        free(buf);
-        return err;
+        goto cleanup;
     }
-    if (block_start + 5u > len || buf[block_start] != '-' || buf[block_start + 1u] != ' ' ||
-        buf[block_start + 2u] != '[' || buf[block_start + 4u] != ']' ||
-        (buf[block_start + 3u] != ' ' && buf[block_start + 3u] != 'x' && buf[block_start + 3u] != 'X')) {
-        free(buf);
-        return ERR_INVALID_ARG;
+    marker_len = canvas_checklist_marker_len(str_make(buf + block_start, len - block_start), &is_checked);
+    if (marker_len == 0 || (block_start > 0 && buf[block_start - 1u] != '\n')) {
+        err = ERR_INVALID_ARG;
+        goto cleanup;
     }
-    buf[block_start + 3u] = (buf[block_start + 3u] == ' ') ? 'x' : ' ';
-    bool has_op = false;
+    size_t mark = block_start + CANVAS_MARKER_OPEN_BYTES;
+    size_t close = block_start + marker_len - 1u;
+    buf[mark] = is_checked ? ' ' : 'x';
+    memmove(&buf[mark + 1u], &buf[close], len - close);
+    len -= close - mark - 1u;
     err = canvas_make_edit(doc, replica, str_make(buf, len), out, cap, out_len, &has_op);
+    if (err == ERR_OK && !has_op) {
+        err = ERR_INVALID_ARG;
+    }
+
+cleanup:
     free(buf);
-    return (err == ERR_OK && !has_op) ? ERR_INVALID_ARG : err;
+    return err;
 }

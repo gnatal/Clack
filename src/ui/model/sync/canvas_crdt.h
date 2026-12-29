@@ -13,6 +13,7 @@
 #define CANVAS_MAX_INSERT_BYTES   8000u
 #define CANVAS_MAX_DELETE_IDS     400u
 #define CANVAS_MAX_OP_BYTES       16000u
+#define CANVAS_CHECKLIST_MAX_ITEMS 100u
 
 typedef enum {
     CANVAS_BLOCK_PARAGRAPH  = 0,
@@ -32,6 +33,13 @@ typedef struct {
     uint8_t heading_level;
     bool is_checked;
 } CanvasBlock;
+
+typedef struct {
+    CanvasBlock items[CANVAS_CHECKLIST_MAX_ITEMS];
+    size_t count;
+    size_t total;
+    size_t done;
+} CanvasChecklist;
 
 typedef struct {
     CrdtId id;
@@ -55,10 +63,16 @@ ErrCode canvas_apply(CanvasDoc *doc, ByteSlice op);
 
 ErrCode canvas_text(const CanvasDoc *doc, char *out, size_t cap, size_t *out_len);
 
+bool canvas_text_equals(const CanvasDoc *doc, StrSlice head, StrSlice tail);
+
+size_t canvas_editor_head(StrSlice text, size_t editor_cap, size_t head_bytes);
+
 ErrCode canvas_make_edit(CanvasDoc *doc, uint64_t replica, StrSlice target, uint8_t *out, size_t cap,
                          size_t *out_len, bool *out_has_op);
 
 size_t canvas_parse_blocks(StrSlice text, CanvasBlock *out, size_t cap);
+
+void canvas_checklist(StrSlice text, CanvasChecklist *out);
 
 ErrCode canvas_toggle_checklist(CanvasDoc *doc, uint64_t replica, size_t block_start, uint8_t *out, size_t cap,
                                 size_t *out_len);

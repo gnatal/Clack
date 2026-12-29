@@ -1086,6 +1086,16 @@ static void render_icon_copy(SDL_Renderer *renderer, SDL_FRect r, Clay_Color col
     render_polyline(renderer, r, back, 5, false, t, color);
 }
 
+static void render_icon_checkbox(SDL_Renderer *renderer, SDL_FRect r, bool is_checked, Clay_Color color) {
+    float t = SDL_max(1.3f, r.w * 0.08f);
+    SDL_FRect box = {r.x + r.w * 0.12f, r.y + r.h * 0.12f, r.w * 0.76f, r.h * 0.76f};
+    render_rounded_border(renderer, box, r.w * 0.14f, t, color);
+    if (is_checked) {
+        static const SDL_FPoint tick[3] = {{0.28f, 0.52f}, {0.44f, 0.68f}, {0.72f, 0.34f}};
+        render_polyline(renderer, r, tick, 3, false, t, color);
+    }
+}
+
 static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     glyph_atlas_flush(ctx->atlas);
     Clay_Color color = custom->data.icon.color;
@@ -1150,6 +1160,8 @@ static void render_icon(RenderCtx *ctx, SDL_FRect box, const UiCustom *custom) {
     case UI_ICON_PERSON:        render_icon_person(ctx->renderer, box, fc); break;
     case UI_ICON_MAIL:          render_icon_mail(ctx->renderer, box, color); break;
     case UI_ICON_COPY:          render_icon_copy(ctx->renderer, box, color); break;
+    case UI_ICON_CHECKBOX:      render_icon_checkbox(ctx->renderer, box, false, color); break;
+    case UI_ICON_CHECKBOX_CHECKED: render_icon_checkbox(ctx->renderer, box, true, color); break;
     }
 }
 

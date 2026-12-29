@@ -270,6 +270,8 @@ Window layout and drawing: Clay glue, text, glyphs and GPU output.
 - `UI_ICON_PERSON,` — One person (profile panel: role, Edit profile).
 - `UI_ICON_MAIL,` — Envelope (profile panel: email-like fields).
 - `UI_ICON_COPY,` — Two overlapping pages (copy a fenced code block or a snippet).
+- `UI_ICON_CHECKBOX,` — Empty box (open canvas checklist item).
+- `UI_ICON_CHECKBOX_CHECKED,` — Box with a tick (done canvas checklist item).
 - `const EmoteTable *emotes;` — Textures for emote runs and glyphs.
 - `const RichLayout *layout;` — NULL: draw `text` plainly (placeholder).
 - `float caret_x;` — Points from the line start.

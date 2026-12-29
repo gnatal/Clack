@@ -185,11 +185,122 @@ static void test_large_edits_split(void) {
     canvas_free(&b);
 }
 
+static bool toggle_item(CanvasDoc *doc, uint64_t replica, size_t item, Op *out) {
+    static char text[TEXT_CAP];
+    static CanvasChecklist list;
+    size_t len = 0;
+    if (canvas_text(doc, text, sizeof(text), &len) != ERR_OK) {
+        return false;
+    }
+    canvas_checklist(str_make(text, len), &list);
+    return item < list.count && canvas_toggle_checklist(doc, replica, list.items[item].start, out->bytes,
+                                                        sizeof(out->bytes), &out->len) == ERR_OK;
+}
+
+static void test_checklist_parsing(void) {
+    static CanvasChecklist list;
+    canvas_checklist(str_from_cstr("# T\n- [ ] a\n- [X] b\n- [] c\n- [y] d\ntext - [ ] e\n- [x"), &list);
+    CHECK(list.count == 2u && list.total == 2u && list.done == 1u);
+    CHECK(str_equals(list.items[0].content, str_from_cstr("a")) && !list.items[0].is_checked);
+    CHECK(str_equals(list.items[1].content, str_from_cstr("b")) && list.items[1].is_checked);
+    canvas_checklist(str_from_cstr("```\n- [ ] code\n```\n- [ ]"), &list);
+    CHECK(list.count == 1u && list.items[0].content.len == 0u);
+    canvas_checklist(str_from_cstr("- [ ] a\n```\n- [ ] open fence"), &list);
+    CHECK(list.count == 1u);
+    canvas_checklist(str_make("", 0), &list);
+    CHECK(list.total == 0u);
+
+    static char many[(CANVAS_CHECKLIST_MAX_ITEMS + 5u) * 6u];
+    for (size_t i = 0; i < CANVAS_CHECKLIST_MAX_ITEMS + 5u; i++) {
+        memcpy(&many[i * 6u], "- [x]\n", 6u);
+    }
+    canvas_checklist(str_make(many, sizeof(many)), &list);
+    CHECK(list.count == CANVAS_CHECKLIST_MAX_ITEMS && list.total == CANVAS_CHECKLIST_MAX_ITEMS + 5u);
+    CHECK(list.done == list.total);
+}
+
+static void test_checklist_toggle(void) {
+    CanvasDoc a = {0};
+    CHECK(canvas_init(&a) == ERR_OK);
+    static Op op;
+    CHECK(edit(&a, 1, "caf\xC3\xA9\n- [ ] a\n- [X] b", &op));
+    CHECK(toggle_item(&a, 1, 0, &op) && text_is(&a, "caf\xC3\xA9\n- [x] a\n- [X] b"));
+    CHECK(toggle_item(&a, 1, 1, &op) && text_is(&a, "caf\xC3\xA9\n- [x] a\n- [ ] b"));
+    CHECK(toggle_item(&a, 1, 0, &op) && text_is(&a, "caf\xC3\xA9\n- [ ] a\n- [ ] b"));
+    CHECK(canvas_toggle_checklist(&a, 1, 0, op.bytes, sizeof(op.bytes), &op.len) == ERR_INVALID_ARG);
+    CHECK(canvas_toggle_checklist(&a, 1, SIZE_MAX, op.bytes, sizeof(op.bytes), &op.len) == ERR_INVALID_ARG);
+    CHECK(edit(&a, 1, "x - [ ] a", &op));
+    CHECK(canvas_toggle_checklist(&a, 1, 2, op.bytes, sizeof(op.bytes), &op.len) == ERR_INVALID_ARG);
+    CHECK(text_is(&a, "x - [ ] a"));
+    canvas_free(&a);
+}
+
+static void test_concurrent_toggles_stay_a_checklist(void) {
+    CanvasDoc a = {0};
+    CanvasDoc b = {0};
+    CHECK(canvas_init(&a) == ERR_OK && canvas_init(&b) == ERR_OK);
+    static Op from_a;
+    static Op from_b;
+    CHECK(edit(&a, 1, "- [ ] a\n- [ ] b", &from_a));
+    CHECK(canvas_apply(&b, bytes_make(from_a.bytes, from_a.len)) == ERR_OK);
+    for (uint32_t round = 0; round < 2u; round++) {
+        CHECK(toggle_item(&a, 1, 0, &from_a) && toggle_item(&b, 2, 0, &from_b));
+        CHECK(canvas_apply(&a, bytes_make(from_b.bytes, from_b.len)) == ERR_OK);
+        CHECK(canvas_apply(&b, bytes_make(from_a.bytes, from_a.len)) == ERR_OK);
+        CHECK(same_text(&a, &b));
+        CHECK(text_is(&a, (round == 0) ? "- [xx] a\n- [ ] b" : "- [  ] a\n- [ ] b"));
+        static CanvasChecklist list;
+        canvas_checklist(str_from_cstr(g_text), &list);
+        CHECK(list.total == 2u && list.done == ((round == 0) ? 1u : 0u));
+    }
+    CHECK(toggle_item(&a, 1, 0, &from_a) && text_is(&a, "- [x] a\n- [ ] b"));
+    canvas_free(&a);
+    canvas_free(&b);
+}
+
+static void test_text_equals_head_and_tail(void) {
+    CanvasDoc a = {0};
+    static Op op;
+    CHECK(canvas_init(&a) == ERR_OK && edit(&a, 1, "one\ntw\xC3\xB3", &op));
+    StrSlice none = str_make("", 0);
+    CHECK(canvas_text_equals(&a, str_from_cstr("one\ntw\xC3\xB3"), none));
+    CHECK(canvas_text_equals(&a, str_from_cstr("one\n"), str_from_cstr("tw\xC3\xB3")));
+    CHECK(!canvas_text_equals(&a, str_from_cstr("one\n"), none));
+    CHECK(!canvas_text_equals(&a, str_from_cstr("one\n"), str_from_cstr("tw\xC3\xB2")));
+    CHECK(!canvas_text_equals(&a, str_from_cstr("one\ntw\xC3"), str_from_cstr("\xB3")));
+    canvas_free(&a);
+}
+
+static void test_editor_head(void) {
+    CHECK(canvas_editor_head(str_from_cstr("ab\ncd"), 5, 4) == 5u);
+    CHECK(canvas_editor_head(str_from_cstr("ab\ncd"), 4, 4) == 3u);
+    CHECK(canvas_editor_head(str_from_cstr("abc\xC3\xB3" "d"), 4, 4) == 3u);
+}
+
+static void test_full_canvas_refuses_the_whole_edit(void) {
+    CanvasDoc a = {0};
+    static char text[CANVAS_MAX_ELEMS + 2u];
+    static Op op;
+    bool has_op = false;
+    CHECK(canvas_init(&a) == ERR_OK && edit(&a, 1, "keep", &op));
+    memset(text, 'z', CANVAS_MAX_ELEMS);
+    CHECK(canvas_make_edit(&a, 1, str_make(text, CANVAS_MAX_ELEMS), op.bytes, sizeof(op.bytes), &op.len, &has_op) ==
+          ERR_LIMIT_REACHED);
+    CHECK(!has_op && text_is(&a, "keep"));
+    canvas_free(&a);
+}
+
 int main(void) {
     RUN_TEST(test_two_replicas_converge);
     RUN_TEST(test_apply_is_idempotent);
     RUN_TEST(test_unknown_origin_is_a_gap);
     RUN_TEST(test_hostile_ops_change_nothing);
     RUN_TEST(test_large_edits_split);
+    RUN_TEST(test_checklist_parsing);
+    RUN_TEST(test_checklist_toggle);
+    RUN_TEST(test_concurrent_toggles_stay_a_checklist);
+    RUN_TEST(test_text_equals_head_and_tail);
+    RUN_TEST(test_editor_head);
+    RUN_TEST(test_full_canvas_refuses_the_whole_edit);
     return test_finish("canvas_crdt");
 }

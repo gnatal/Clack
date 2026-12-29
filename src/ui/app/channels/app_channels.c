@@ -27,6 +27,8 @@ void app_channels_shutdown(AppState *state) {
         return;
     }
     app_docs_reset(state->chan);
+    app_docs_canvas_unload(state->chan);
+    app_doc_outbox_free(state->chan);
     free(state->chan->docs.shares);
     state->chan->docs.shares = NULL;
     free(state->chan->directory);
@@ -38,7 +40,7 @@ void app_channels_shutdown(AppState *state) {
 void app_channels_on_disconnected(AppState *state) {
     if (state->chan != NULL) {
         app_sidebar_drag_cancel(state);
-        state->chan->docs.is_sync_in_flight = false;
+        app_docs_on_disconnected(state);
         state->chan->is_directory_loading = false;
     }
 }
@@ -120,7 +122,8 @@ uint32_t app_channels_field_count(const AppState *state) {
 
 void app_channels_on_modal_close(AppState *state) {
     if (state->chan != NULL && state->chan->view == CHV_CANVAS) {
-        app_docs_canvas_commit(state);
+        (void)app_docs_canvas_commit(state);
+        app_docs_canvas_unload(state->chan);
     }
 }
 
@@ -231,6 +234,7 @@ static void app_channels_on_removed(AppState *state, const NetEvent *evt) {
         app_sidebar_drag_cancel(state);
     }
     sidebar_forget_channel(&state->chan->layout, channel_id);
+    app_doc_outbox_forget_channel(state, channel_id);
     dir_remove_channel(&state->dir, channel_id);
     if (state->active_channel_id == channel_id) {
         if (state->modal == MODAL_CHANNELS) {
@@ -615,6 +619,25 @@ static void app_channels_doc_error(AppState *state, ErrCode err) {
     }
 }
 
+static void app_channels_canvas_error(AppState *state, ErrCode err) {
+    if (err == ERR_LIMIT_REACHED) {
+        app_channels_result(state, true, "Not all of this text could be saved: the canvas is full. "
+                                         "Copy what you need before closing.");
+    } else {
+        app_channels_doc_error(state, err);
+    }
+}
+
+static void app_channels_canvas_save(AppState *state) {
+    ErrCode err = app_docs_canvas_commit(state);
+    if (err != ERR_OK) {
+        app_channels_canvas_error(state, err);
+        return;
+    }
+    state->chan->result[0] = '\0';
+    state->needs_redraw = true;
+}
+
 static void app_channels_list_commit(AppState *state, const uint8_t *op, size_t len) {
     AppDoc *doc = app_channels_open_doc(state);
     if (doc == NULL || doc->list == NULL) {
@@ -876,6 +899,18 @@ static void app_channels_doc_open(AppState *state, uint32_t index) {
     }
 }
 
+static void app_channels_canvas_toggle(AppState *state, uint32_t item) {
+    if (state->chan->view != CHV_CANVAS) {
+        return;
+    }
+    ErrCode err = app_docs_canvas_toggle(state, item);
+    if (err != ERR_OK) {
+        app_channels_canvas_error(state, err);
+        return;
+    }
+    state->chan->result[0] = '\0';
+}
+
 static void app_channels_docs_open(AppState *state) {
     if (app_active_channel(state) == NULL) {
         return;
@@ -885,35 +920,38 @@ static void app_channels_docs_open(AppState *state) {
 }
 
 int64_t app_channels_next_deadline_ms(const AppState *state) {
-    if (state->chan == NULL || state->chan->canvas_edited_ms == 0) {
+    if (state->chan == NULL) {
         return -1;
     }
-    return state->chan->canvas_edited_ms + APP_CANVAS_AUTOSAVE_MS;
+    int64_t resend = app_doc_outbox_next_deadline_ms(state);
+    if (state->chan->canvas_edited_ms == 0) {
+        return resend;
+    }
+    int64_t autosave = state->chan->canvas_edited_ms + APP_CANVAS_AUTOSAVE_MS;
+    return (resend >= 0 && resend < autosave) ? resend : autosave;
 }
 
 void app_channels_tick(AppState *state, int64_t now_ms) {
     AppChannels *chan = state->chan;
-    if (chan == NULL || state->modal != MODAL_CHANNELS || chan->view != CHV_CANVAS) {
+    if (chan == NULL) {
         return;
     }
-    StrSlice text = input_edit_text(&state->modal_inputs[0]);
-    AppDoc *doc = app_channels_open_doc(state);
+    app_doc_outbox_tick(state, now_ms);
+    if (state->modal != MODAL_CHANNELS || chan->view != CHV_CANVAS || !chan->is_canvas_loaded) {
+        return;
+    }
+    const AppDoc *doc = app_channels_open_doc(state);
     if (doc == NULL || doc->canvas == NULL) {
         return;
     }
     if (chan->canvas_edited_ms == 0) {
-        static char current[INPUT_EDIT_MAX_BYTES + 1];
-        size_t len = 0;
-        bool is_same = doc->canvas->visible_bytes == text.len &&
-                       canvas_text(doc->canvas, current, sizeof(current), &len) == ERR_OK &&
-                       str_equals(text, str_make(current, len));
-        if (!is_same) {
+        if (!app_docs_canvas_is_saved(state)) {
             chan->canvas_edited_ms = now_ms;
         }
         return;
     }
     if (now_ms - chan->canvas_edited_ms >= APP_CANVAS_AUTOSAVE_MS) {
-        app_docs_canvas_commit(state);
+        app_channels_canvas_save(state);
     }
 }
 
@@ -1027,7 +1065,8 @@ static bool app_channels_on_doc_action(AppState *state, ChannelAction action, ui
         return true;
     case CH_ACT_NEW_DOC_CREATE:      app_channels_new_doc(state); return true;
     case CH_ACT_DOC_OPEN:            app_channels_doc_open(state, param); return true;
-    case CH_ACT_CANVAS_SAVE:         app_docs_canvas_commit(state); return true;
+    case CH_ACT_CANVAS_SAVE:         app_channels_canvas_save(state); return true;
+    case CH_ACT_CANVAS_TOGGLE:       app_channels_canvas_toggle(state, param); return true;
     case CH_ACT_LIST_ADD_ROW:        app_channels_list_add_row(state); return true;
     case CH_ACT_LIST_DELETE_ROW:     app_channels_list_delete_row(state, param); return true;
     case CH_ACT_LIST_ADD_COLUMN_OPEN:

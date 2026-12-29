@@ -5,6 +5,7 @@ Conflict-free data types behind shared canvases and lists.
 ## `canvas_crdt.c`
 - **File overview:** Part 16: the Canvas RGA (see canvas_crdt.h).
 - `static int64_t canvas_find(const CanvasDoc *doc, CrdtId id) {` — Index of the element with this id, or -1. Linear: ops are small and the common case (a typed run) finds its origin without a lookup.
+- `static int64_t canvas_find_near(const CanvasDoc *doc, CrdtId id, int64_t origin) {` — Whether an inserted code point is already here, without a full scan in the common cases: an id past the clock is new (the clock covers every applied id), and a repeated run sits right after its origin.
 - `static uint32_t canvas_insert_after(CanvasDoc *doc, int64_t origin_index, const CanvasElem *e...` — RGA integration: right after the origin, skipping every element with a greater id (those were inserted concurrently, or later, at the same spot and win the left position). Returns the new element's index.
 - `typedef struct {` — Applying ops
 - `size_t cp_len = utf8_decode(ins->text.ptr, ins->text.len, pos, &cp);` — 1..4 (validated text).
@@ -21,11 +22,10 @@ Conflict-free data types behind shared canvases and lists.
 - `static void canvas_encode_insert(const CanvasDoc *doc, uint64_t replica, const CanvasDiff *di...` — Inserts at most CANVAS_MAX_INSERT_BYTES (on a code point boundary).
 - `bool does_insert = has_insert && diff.old_mid <= CANVAS_MAX_DELETE_IDS;` — Deletes go first; inserts only once every delete of the edit fits in this op (so the insert's origin is final).
 - `static bool canvas_starts_with(StrSlice s, const char *prefix) {` — Part 20: Canvas structured blocks (checklists, fenced code, embeds)
-- `if (canvas_starts_with(line, "'''")) {` — 1. Fenced code block: ```lang ... ```
-- `if (line.len >= 5u && line.ptr[0] == '-' && line.ptr[1] == ' ' && line.ptr[2] == '[' &&` — 2. Checklist item: "- [ ] text" or "- [x] text" or "- [X] text"
-- `if (line.ptr[0] == '#') {` — 3. Heading: #, ##, ###
-- `if (canvas_starts_with(line, "clack:` — 4. Embedded message or file reference
-- `blk.kind = CANVAS_BLOCK_PARAGRAPH;` — 5. Paragraph
+- `static size_t canvas_parse_code(StrSlice text, StrSlice line, size_t body_start, CanvasBlock *blk) {` — Fenced code block: ```lang ... ```. A fence that is never closed runs to the end of the text, so checklist lines being typed inside it are not items.
+- `static size_t canvas_checklist_marker_len(StrSlice line, bool *out_is_checked) {` — Length of "- [ ]" / "- [x]" / "- [X]", or 0. Members who toggle the same item concurrently each delete the old mark and insert their own, leaving "[xx]" or "[  ]": a run of marks (up to CANVAS_MARKER_MAX_BYTES) counts as one, checked if any is an x, so the line stays an item on every replica.
+- `static bool canvas_parse_heading_line(StrSlice line, CanvasBlock *blk) {` — Heading: #, ##, ###
+- `static bool canvas_next_block(StrSlice text, size_t *pos, CanvasBlock *blk) {` — Reads the block at `*pos` and advances past it; false at the end. A line that matches nothing else is a paragraph.
 
 ## `canvas_crdt.h`
 - **File overview:** Part 16: a Canvas is a markdown document edited by several people at once. Its text is a replicated growable array (RGA) of code points: every code point has a unique Lamport id and remembers the element it was typed after (its origin). Deleted code points stay as invisible tombstones so later inserts can still find their origin. Applying the same ops in any order that respects causality (the hub's per-channel log does) gives every member the same text.
@@ -50,8 +50,12 @@ Conflict-free data types behind shared canvases and lists.
 - `ErrCode canvas_apply(CanvasDoc *doc, ByteSlice op);` — Applies one op (ours or anyone's). Already-applied inserts and deletes are ignored (idempotent). ERR_MALFORMED_PACKET for a malformed op (nothing applied); ERR_NOT_FOUND when an insert's origin is unknown (a causality gap: nothing applied); ERR_LIMIT_REACHED when the canvas is full.
 - `ErrCode canvas_text(const CanvasDoc *doc, char *out, size_t cap, size_t *out_len);` — The visible text (NUL-terminated). ERR_BUFFER_TOO_SMALL if it does not fit.
 - `ErrCode canvas_make_edit(CanvasDoc *doc, uint64_t replica, StrSlice target, uint8_t *out, siz...` — Makes the document read `target` (valid UTF-8): diffs it against the current text (common prefix and suffix), applies the change locally and encodes it as one op into out. A large change may need several ops: call again until *out_has_op is false.
+- `bool canvas_text_equals(const CanvasDoc *doc, StrSlice head, StrSlice tail);` — The visible text is head followed by tail (split on a code point boundary).
+- `size_t canvas_editor_head(StrSlice text, size_t editor_cap, size_t head_bytes);` — How much of a canvas to show: all of it if it fits in editor_cap, else up to head_bytes cut after a newline (or a code point).
+- `static bool canvas_has_room(const CanvasDoc *doc, StrSlice inserted) {` — Checked before the first delete of a replacement: ERR_LIMIT_REACHED then changes nothing, instead of deleting the old text and failing to insert the new.
 - `size_t canvas_parse_blocks(StrSlice text, CanvasBlock *out, size_t cap);` — Part 20: parses canvas markdown into structured blocks (headings, checklists, fenced code blocks, embedded messages/files, and paragraphs). Returns number of blocks written (up to `cap`).
-- `ErrCode canvas_toggle_checklist(CanvasDoc *doc, uint64_t replica, size_t block_start, uint8_t...` — Part 20: toggles the checklist item starting at `block_start` ("- [ ]" <-> "- [x]"), applies the CRDT op to `doc`, and writes the encoded op to `out`.
+- `void canvas_checklist(StrSlice text, CanvasChecklist *out);` — The checklist items of a canvas: the first CANVAS_CHECKLIST_MAX_ITEMS in `items` (slices into `text`), and counts over all of them. The bound keeps the per-frame layout inside Clay's element budget. The UI and the click handler both use it, so an item index means the same line in both.
+- `ErrCode canvas_toggle_checklist(CanvasDoc *doc, uint64_t replica, size_t block_start, uint8_t...` — Part 20: toggles the checklist item starting at `block_start` ("- [ ]" <-> "- [x]"), applies the CRDT op to `doc`, and writes the encoded op to `out`. Rewrites a run of marks as one. ERR_INVALID_ARG when no item starts there.
 
 ## `crdt.c`
 - **File overview:** Part 16: Lamport ids and the bounded big-endian codec shared by the document CRDTs.

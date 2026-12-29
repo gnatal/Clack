@@ -90,6 +90,9 @@ typedef struct {
     uint64_t last_sidebar_version;
     uint8_t last_sidebar_blob[PROTO_MAX_SIDEBAR_BLOB_BYTES];
     size_t last_sidebar_blob_len;
+    CanvasDoc canvas_peer;
+    uint32_t canvas_op_count;
+    uint64_t canvas_nonce;
 } ClickHarness;
 
 typedef struct {
@@ -284,6 +287,21 @@ static void on_clay_error(Clay_ErrorData error) {
             (int)error.errorText.length, error.errorText.chars);
 }
 
+static void peer_apply_canvas_op(ClickHarness *h, const NetCommand *cmd) {
+    const AppDocState *docs = &h->state->chan->docs;
+    static uint8_t plain[CANVAS_MAX_OP_BYTES];
+    size_t len = 0;
+    DocOpContext ctx = {.channel_id = cmd->data.doc_op.channel_id, .doc_id = cmd->data.doc_op.doc_id,
+                        .doc_kind = (uint8_t)PROTO_DOC_CANVAS, .author_id = USER_SELF};
+    CHECK(docs->key_count > 0 &&
+          doc_op_open(&h->state->e2ee.identity.pub, &ctx, &docs->keys[docs->key_count - 1u],
+                      bytes_make(cmd->data.doc_op.ciphertext, cmd->data.doc_op.ciphertext_len), plain,
+                      sizeof(plain), &len) == ERR_OK);
+    CHECK(canvas_apply(&h->canvas_peer, bytes_make(plain, len)) == ERR_OK);
+    h->canvas_op_count++;
+    h->canvas_nonce = cmd->data.doc_op.client_nonce;
+}
+
 static void on_send_command(const NetCommand *cmd, void *userdata) {
     ClickHarness *h = userdata;
     h->cmd_count++;
@@ -313,6 +331,8 @@ static void on_send_command(const NetCommand *cmd, void *userdata) {
             memcpy(h->last_sidebar_blob, cmd->data.sidebar_sync.blob, n);
         }
         h->last_sidebar_blob_len = n;
+    } else if (cmd->type == NET_CMD_DOC_OP && cmd->data.doc_op.doc_kind == PROTO_DOC_CANVAS) {
+        peer_apply_canvas_op(h, cmd);
     }
 }
 
@@ -1021,6 +1041,69 @@ static void check_modal_and_viewer_z_order_clicks(ClickHarness *h) {
     CHECK(state->modal == MODAL_NONE);
 }
 
+static void echo_canvas_ops(ClickHarness *h) {
+    while (h->canvas_nonce != 0) {
+        NetEvent evt = {.type = NET_EVT_DOC_OP};
+        evt.data.doc_op.channel_id = h->state->chan->docs.channel_id;
+        evt.data.doc_op.author_id = USER_SELF;
+        evt.data.doc_op.client_nonce = h->canvas_nonce;
+        h->canvas_nonce = 0;
+        app_doc_outbox_on_echo(h->state, &evt);
+    }
+}
+
+static bool canvas_reads(ClickHarness *h, const char *expect) {
+    static char peer[INPUT_EDIT_MAX_BYTES + 1];
+    size_t len = 0;
+    echo_canvas_ops(h);
+    return str_equals(input_edit_text(&h->state->modal_inputs[0]), str_from_cstr(expect)) &&
+           canvas_text(&h->canvas_peer, peer, sizeof(peer), &len) == ERR_OK &&
+           str_equals(str_make(peer, len), str_from_cstr(expect));
+}
+
+static void check_canvas_checklist_refusals(ClickHarness *h, Clay_ElementId first, const char *text) {
+    AppState *state = h->state;
+    uint32_t ops = h->canvas_op_count;
+    app_channels_on_action(state, CH_ACT_CANVAS_TOGGLE, 2u);
+    CHECK(state->chan->is_result_error && h->canvas_op_count == ops && canvas_reads(h, text));
+
+    DirChannel *channel = dir_find_channel(&state->dir, CH_GENERAL);
+    channel->is_archived = true;
+    CHECK(!harness_find_box(h, first, NULL));
+    app_channels_on_action(state, CH_ACT_CANVAS_TOGGLE, 0u);
+    CHECK(h->canvas_op_count == ops && canvas_reads(h, text));
+    channel->is_archived = false;
+}
+
+static void check_canvas_checklist_clicks(ClickHarness *h) {
+    AppState *state = h->state;
+    Clay_ElementId first = CLAY_IDI(CHANNEL_ACTION_ID, channel_action_index(CH_ACT_CANVAS_TOGGLE, 0));
+    Clay_ElementId second = CLAY_IDI(CHANNEL_ACTION_ID, channel_action_index(CH_ACT_CANVAS_TOGGLE, 1u));
+    uint32_t index = 0;
+    CHECK(canvas_init(&h->canvas_peer) == ERR_OK);
+    app_switch_channel(state, CH_GENERAL);
+    CHECK(app_docs_create(state, PROTO_DOC_CANVAS, str_from_cstr("Plan"), &index) == ERR_OK);
+    app_channels_on_action(state, CH_ACT_DOC_OPEN, index);
+    CHECK(state->modal == MODAL_CHANNELS && canvas_reads(h, "# Plan\n"));
+    CHECK(!harness_find_box(h, first, NULL));
+
+    (void)input_edit_select_range(&state->modal_inputs[0], state->modal_inputs[0].len,
+                                  state->modal_inputs[0].len);
+    CHECK(input_edit_insert(&state->modal_inputs[0],
+                            str_from_cstr("- [ ] Ship\n```\n- [ ] code\n```\n- [x] Test\n")));
+    harness_click_id(h, first, UI_HIT_CHANNEL_ACTION, first.offset);
+    CHECK(canvas_reads(h, "# Plan\n- [x] Ship\n```\n- [ ] code\n```\n- [x] Test\n"));
+    harness_click_id(h, second, UI_HIT_CHANNEL_ACTION, second.offset);
+    CHECK(canvas_reads(h, "# Plan\n- [x] Ship\n```\n- [ ] code\n```\n- [ ] Test\n"));
+    harness_click_id(h, first, UI_HIT_CHANNEL_ACTION, first.offset);
+    const char *text = "# Plan\n- [ ] Ship\n```\n- [ ] code\n```\n- [ ] Test\n";
+    CHECK(canvas_reads(h, text) && state->chan->result[0] == '\0');
+
+    check_canvas_checklist_refusals(h, first, text);
+    app_modal_close(state);
+    canvas_free(&h->canvas_peer);
+}
+
 static bool wait_avatar_stage(AppState *state, AvatarEditStage wanted) {
     for (int i = 0; i < 1000 && state->avatar_edit.stage != wanted; i++) {
         app_media_drain(state);
@@ -1232,6 +1315,7 @@ static void run_checks(SDL_Renderer *renderer) {
     check_feed_toolbar_clicks(&h);
     check_composer_and_popup_clicks(&h);
     check_modal_and_viewer_z_order_clicks(&h);
+    check_canvas_checklist_clicks(&h);
     check_avatar_crop_editor(&h);
     check_all_hit_kinds_have_handlers(renderer);
 

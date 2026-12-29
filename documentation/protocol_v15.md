@@ -177,6 +177,16 @@ Hub caps:
 - Every op counts against its author's storage quota.
 - A `DOC_SYNC` page holds at most 128 ops or 96 KiB, followed by `DOC_SYNC_DONE` (`has_more` asks for the next page).
 
+**Canvas checklists.**
+- A line that starts with `- [ ]` or `- [x]` outside a code fence is a checklist item. The canvas lists its items under the editor, and clicking one rewrites the mark as an ordinary `CANVAS` op, so the wire format is unchanged.
+- Two members who toggle the same item at once each insert a mark, which gives `[xx]` or `[  ]`. Clients read a run of spaces and `x` as one mark, ticked if it holds any `x`, and the next toggle writes a single mark again.
+
+**Unsent canvas edits.**
+- A client applies its own `CANVAS` op at once and keeps it until the hub's live echo returns its `client_nonce`. It sends one op per channel at a time, sends it again after 10 seconds without an echo, and sends what is left after a reconnect and `DOC_SYNC`.
+- A repeated op is harmless: inserts and deletes already applied are ignored.
+- Unsent edits live in memory only. Quitting before they are sent loses them.
+- The editor holds 32 KiB. For a longer canvas it shows the first part and writes the hidden end back unchanged with every save.
+
 **Crypto** (`src/crypto/doc_keys.h`, libsodium only):
 - Each channel has a keyring of random 256-bit document keys, each with a random `key_id` and the `member_epoch` it was made for.
 - After a member leaves (a newer `member_epoch`), the next writer makes a fresh key, so people who left never read new edits.
@@ -288,4 +298,6 @@ Client-side tests:
 - `tests/unit/test_protocol.c` covers v15 encoding and decoding.
 - `tests/unit/test_federation_sig.c` covers the envelopes.
 - `tests/unit/test_doc_keys.c`, `test_canvas_crdt.c`, `test_lists_table.c` and `test_sidebar_sections.c` cover documents and the layout.
+- `tests/integration/test_canvas_sync.c` covers offline, lost and refused canvas edits, channel switches and canvases longer than the editor.
+- `tests/integration/test_clicks.c` clicks canvas checklist items and opens the sealed ops they send.
 - `tests/integration/test_part16.c` exercises the hub rules and a two-hub federation against live hubs.

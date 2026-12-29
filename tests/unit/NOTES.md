@@ -128,7 +128,7 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 - `call_engine_stop(engine);` — Stop cleanly resets everything and leaves hardware closed.
 
 ## `test_canvas_crdt.c`
-- **File overview:** Part 16: the canvas RGA converges, is idempotent and refuses hostile ops.
+- **File overview:** Part 16: the canvas RGA converges, is idempotent and refuses hostile ops. Checklist parsing and toggling, including two members toggling one item at once. The editor's head/tail split, and a full canvas refusing an edit whole.
 - `static bool edit(CanvasDoc *doc, uint64_t replica, const char *target, Op *out) {` — One edit that fits in a single op.
 - `Op from_a = {0};` — Concurrent edits at both ends, applied in opposite orders.
 - `CHECK(edit(&a, 1, "# Big Plan\nhello world A", &from_a));` — Concurrent inserts at the same spot: both survive, same order everywhere.
