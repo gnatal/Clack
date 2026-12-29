@@ -14,6 +14,7 @@ Calls and huddles.
 - `if (c->state == CALL_STATE_OUTGOING) {` — Hub confirmation of our outgoing call with its call_id.
 - `NetCommand cmd = {0};` — Already busy on another call; decline politely.
 - `static void app_call_upload_video(AppState *state, bool is_local) {` — Per-frame drain, video texture upload & hot-plug events
+- `if (c->snap.screen_enabled && !next.screen_enabled && !next.cam_enabled) {` — The system can end a share (its own stop button, a closed window), so the preview is dropped here too, not only on our button.
 - `if (c->call_id != 0 &&` — Sync mute / camera / speaking badge to peer over signaling when changed.
 
 ## `app_call_draw.c`

@@ -11,7 +11,7 @@ Clack isolates OS-specific screen capture behind a single opaque C11 interface (
 | Platform | Implementation | Mechanism | Permission / Consent Model |
 | :--- | :--- | :--- | :--- |
 | **macOS** | `src/media/screen_capture_macos.m` | `ScreenCaptureKit` (`SCScreenshotManager`) display/window capture + `libswscale` BGRA→I420 | Checks `CGPreflightScreenCaptureAccess()` before opening any capture handle. If macOS Screen Recording permission is not granted in *System Settings → Privacy & Security → Screen Recording*, `screen_capture_open()` returns `ERR_UNAVAILABLE` and surfaces a clear notice to the user. |
-| **Linux** | `src/media/screen_capture_linux.c` | PipeWire / XDG Desktop Portal abstraction | Detects active Wayland/X11 session (`WAYLAND_DISPLAY` / `DISPLAY`); never scrapes root windows silently without an explicit portal capture session. |
+| **Linux** | `src/media/screen_capture_linux.c`, `screen_portal.c`, `screen_stream.c` | XDG Desktop Portal `ScreenCast` (GIO) + PipeWire stream + `libswscale` RGB→I420 | The desktop's own dialog asks which screen or window to share, every time. Without a portal or PipeWire nothing is captured; the log says what is missing. See [below](#linux-desktop-portal-and-pipewire). |
 | **Windows** | `src/media/screen_capture_win32.c` | DXGI Desktop Duplication / GDI capture + `libswscale` BGRA→I420 | Enumerates primary display bounds via `GetSystemMetrics` and scales captured frames to bounded I420 dimensions (`<= CALL_VIDEO_MAX_W × CALL_VIDEO_MAX_H`). |
 
 ---
@@ -40,9 +40,35 @@ Clack isolates OS-specific screen capture behind a single opaque C11 interface (
 
 ## Part 20 Updates: Linux PipeWire Portal & Interactive Annotations
 
-- **Linux PipeWire + XDG Desktop Portal (`src/media/screen_capture_linux.c`):** When built with GIO (`CLACK_HAVE_GIO`), `screen_capture_open()` negotiates a user-consented `org.freedesktop.portal.ScreenCast` session (`CreateSession` -> `SelectSources` -> `OpenPipeWireRemote`) and manages the PipeWire remote file descriptor cleanly on `screen_capture_close()`.
+- **Linux capture:** see [Linux: Desktop Portal and PipeWire](#linux-desktop-portal-and-pipewire).
 - **Drawing on a shared screen (1:1 calls):** see the next section.
 - **On-device captions:** see [Live Captions](#live-captions-huddles).
+
+---
+
+## Linux: Desktop Portal and PipeWire
+
+Clack never reads the screen itself on Linux. It asks the desktop, and the desktop sends frames of what the person picked.
+
+1. `screen_capture_open()` starts one thread and returns at once, so the window never freezes while the dialog is open.
+2. The thread runs `CreateSession`, `SelectSources` and `Start` on `org.freedesktop.portal.ScreenCast`. `Start` shows the desktop's dialog, with both screens and windows.
+3. `OpenPipeWireRemote` returns a PipeWire connection that can only see the chosen source. `screen_stream.c` connects to it.
+4. The engine asks for a picture 10 times a second. Only the newest frame is scaled, and an unchanged screen repeats the last one.
+
+**What the others see:** the share counts as live only when the first frame has arrived. Until then the camera keeps going, no `SCREEN SHARE LIVE` is announced, and the share button cancels the dialog.
+
+**When it ends:** pressing the button, choosing "Stop sharing" in the desktop's panel, closing the shared window, or losing PipeWire all end the share for everyone. The stream never switches to another source, because PipeWire's default video source can be the camera.
+
+**Frames are untrusted:** size (at most 8192 × 8192), stride, offset, buffer length and the window's crop are checked in `screen_frame.c` before a pixel is read. Other shapes than 16:9 get black bars.
+
+**Needed**
+
+- To build: `gio-2.0` and `libpipewire-0.3` development files. Without them the build works but cannot share, and CMake says so.
+- To run: PipeWire, WirePlumber, `xdg-desktop-portal`, and the portal backend of the desktop (`-gnome`, `-kde`, `-wlr`, `-hyprland`). The generic `-gtk` backend has no screen sharing. PipeWire is loaded on first use, so Clack starts without it.
+
+**Testing:** `tools/ci/screen_share.sh <build-dir>` runs `test_screen_share_linux` with a real PipeWire daemon and a fake portal. It has not been tried on a real GNOME, KDE or wlroots desktop yet.
+
+**Limits:** frames are read from shared memory, not from GPU buffers (DMA-BUF).
 
 ---
 

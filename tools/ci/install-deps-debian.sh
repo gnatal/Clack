@@ -13,6 +13,7 @@ apt-get install -y --no-install-recommends \
     libsdl3-dev libsdl3-ttf-dev \
     libsqlite3-dev libsodium-dev libssl-dev libpng-dev libopus-dev \
     libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
-    libsecret-1-dev \
+    libsecret-1-dev libpipewire-0.3-dev \
     fonts-noto-core fonts-noto-color-emoji fontconfig \
-    dbus-daemon dbus-x11 gnome-keyring
+    dbus-daemon dbus-x11 gnome-keyring \
+    pipewire pipewire-bin wireplumber

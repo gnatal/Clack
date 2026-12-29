@@ -230,7 +230,7 @@ void app_huddle_toggle_video(AppState *state) {
 void app_huddle_toggle_screen_share(AppState *state) {
     AppHuddle *h = &state->huddle;
     if (h->is_media_running) {
-        call_engine_set_screen_share(h->engine, !h->snap.screen_enabled);
+        call_engine_set_screen_share(h->engine, !h->snap.screen_enabled && !h->snap.is_screen_starting);
     }
 }
 

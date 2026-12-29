@@ -27,6 +27,7 @@
 #define CALL_RELAY_KEEPALIVE_MS    2000ll
 #define CALL_P2P_FALLBACK_MS       1500ll
 #define CALL_VIDEO_INTERVAL_MS     (1000ll / CALL_VIDEO_FPS)
+#define CALL_SCREEN_INTERVAL_MS    100ll
 #define CALL_REMOTE_VIDEO_STALE_MS 3000ll
 #define CALL_REMOTE_SPEAK_HANGOVER 10u
 #define CALL_UDP_RX_BATCH          64u
@@ -560,74 +561,92 @@ static bool call_camera_is_approved(SDL_Camera *camera) {
 #endif
 }
 
-static void call_handle_video_capture(CallEngine *e, int64_t now_ms) {
-    SDL_Surface *frame = NULL;
-    bool force_kf = false;
-    bool do_screen = false;
-    bool do_blur = false;
+static ErrCode call_grab_screen(CallEngine *e, int64_t now_ms) {
+    if (now_ms - e->last_screen_tick_ms < CALL_SCREEN_INTERVAL_MS) {
+        return ERR_BUSY;
+    }
+    e->last_screen_tick_ms = now_ms;
+    ErrCode err = ERR_BUSY;
+    bool has_changed = false;
     pthread_mutex_lock(&e->lock);
-    do_screen = e->screen_enabled && e->screen_cap != NULL;
-    do_blur = e->blur_enabled;
-    if (!do_screen && e->camera != NULL &&
-        call_camera_is_approved(e->camera)) {
+    if (e->screen_cap != NULL) {
+        uint32_t w = 0;
+        uint32_t h = 0;
+        err = screen_capture_grab_i420(e->screen_cap, e->vid_scratch_i420, CALL_I420_MAX_BYTES, &w, &h);
+        if (err == ERR_PEER_CLOSED) {
+            screen_capture_close(&e->screen_cap);
+            e->screen_enabled = false;
+            has_changed = true;
+        } else if (err == ERR_OK && !e->screen_enabled) {
+            e->screen_enabled = true;
+            has_changed = true;
+        }
+        e->want_keyframe = e->want_keyframe || has_changed;
+    }
+    pthread_mutex_unlock(&e->lock);
+    if (has_changed) {
+        call_notify_ui(e);
+    }
+    return err;
+}
+
+static ErrCode call_grab_camera(CallEngine *e) {
+    SDL_Surface *frame = NULL;
+    pthread_mutex_lock(&e->lock);
+    bool do_blur = e->blur_enabled;
+    if (e->camera != NULL && call_camera_is_approved(e->camera)) {
         Uint64 ts = 0;
         frame = SDL_AcquireCameraFrame(e->camera, &ts);
     }
-    force_kf = e->want_keyframe;
-    if (frame != NULL) {
-        e->want_keyframe = false;
+    pthread_mutex_unlock(&e->lock);
+    if (frame == NULL) {
+        return ERR_BUSY;
+    }
+    ErrCode err = ERR_IO;
+    SDL_Surface *rgba = (frame->format == SDL_PIXELFORMAT_ABGR8888)
+                            ? frame
+                            : SDL_ConvertSurface(frame, SDL_PIXELFORMAT_ABGR8888);
+    if (rgba != NULL) {
+        const uint8_t *planes[4] = {(const uint8_t *)rgba->pixels, NULL, NULL, NULL};
+        int strides[4] = {rgba->pitch, 0, 0, 0};
+        err = call_video_scale_to_i420((int)AV_PIX_FMT_RGBA, planes, strides, rgba->w, rgba->h,
+                                       CALL_VIDEO_ENC_W, CALL_VIDEO_ENC_H, e->vid_scratch_i420);
+    }
+    if (rgba != NULL && rgba != frame) {
+        SDL_DestroySurface(rgba);
+    }
+    pthread_mutex_lock(&e->lock);
+    if (e->camera != NULL) {
+        SDL_ReleaseCameraFrame(e->camera, frame);
     }
     pthread_mutex_unlock(&e->lock);
-
-    ErrCode err = ERR_IO;
-    if (do_screen) {
-        if (now_ms - e->last_screen_tick_ms < 100) {
-            return;
-        }
-        e->last_screen_tick_ms = now_ms;
-        uint32_t sw = 0, sh = 0;
-        pthread_mutex_lock(&e->lock);
-        if (e->screen_cap != NULL && e->vid_scratch_i420 != NULL) {
-            err = screen_capture_grab_i420(e->screen_cap, e->vid_scratch_i420,
-                                           CALL_I420_MAX_BYTES, &sw, &sh);
-            if (err == ERR_OK) {
-                e->want_keyframe = false;
-            }
-        }
-        pthread_mutex_unlock(&e->lock);
-        if (err != ERR_OK) {
-            return;
-        }
-    } else {
-        if (frame == NULL) {
-            return;
-        }
-        SDL_Surface *rgba = (frame->format == SDL_PIXELFORMAT_ABGR8888)
-                                ? frame
-                                : SDL_ConvertSurface(frame, SDL_PIXELFORMAT_ABGR8888);
-        if (rgba != NULL && e->vid_scratch_i420 != NULL) {
-            const uint8_t *planes[4] = {(const uint8_t *)rgba->pixels, NULL, NULL, NULL};
-            int strides[4] = {rgba->pitch, 0, 0, 0};
-            err = call_video_scale_to_i420((int)AV_PIX_FMT_RGBA, planes, strides, rgba->w, rgba->h,
-                                           CALL_VIDEO_ENC_W, CALL_VIDEO_ENC_H, e->vid_scratch_i420);
-        }
-        if (rgba != NULL && rgba != frame) {
-            SDL_DestroySurface(rgba);
-        }
-        pthread_mutex_lock(&e->lock);
-        if (e->camera != NULL) {
-            SDL_ReleaseCameraFrame(e->camera, frame);
-        }
-        pthread_mutex_unlock(&e->lock);
-        if (err != ERR_OK) {
-            return;
-        }
-        if (do_blur && e->blur_scratch != NULL) {
-            size_t blur_cap = (size_t)CALL_VIDEO_ENC_W * (size_t)CALL_VIDEO_ENC_H * 2u;
-            (void)video_blur_i420(e->vid_scratch_i420, CALL_VIDEO_ENC_W, CALL_VIDEO_ENC_H,
-                                  VIDEO_BLUR_DEFAULT_RADIUS, e->blur_scratch, blur_cap);
-        }
+    if (err == ERR_OK && do_blur && e->blur_scratch != NULL) {
+        size_t blur_cap = (size_t)CALL_VIDEO_ENC_W * (size_t)CALL_VIDEO_ENC_H * 2u;
+        (void)video_blur_i420(e->vid_scratch_i420, CALL_VIDEO_ENC_W, CALL_VIDEO_ENC_H,
+                              VIDEO_BLUR_DEFAULT_RADIUS, e->blur_scratch, blur_cap);
     }
+    return err;
+}
+
+static void call_handle_video_capture(CallEngine *e, int64_t now_ms) {
+    if (e->vid_scratch_i420 == NULL) {
+        return;
+    }
+    ErrCode err = call_grab_screen(e, now_ms);
+    bool is_screen = err == ERR_OK;
+    pthread_mutex_lock(&e->lock);
+    bool is_sharing = e->screen_enabled;
+    pthread_mutex_unlock(&e->lock);
+    if (!is_screen && !is_sharing) {
+        err = call_grab_camera(e);
+    }
+    if (err != ERR_OK) {
+        return;
+    }
+    pthread_mutex_lock(&e->lock);
+    bool force_kf = e->want_keyframe;
+    e->want_keyframe = false;
+    pthread_mutex_unlock(&e->lock);
     call_publish_video(e, &e->local_video, e->vid_scratch_i420, CALL_VIDEO_ENC_W,
                        CALL_VIDEO_ENC_H, now_ms);
     if (e->vid_enc == NULL || e->vid_scratch_pkt == NULL) {
@@ -645,7 +664,7 @@ static void call_handle_video_capture(CallEngine *e, int64_t now_ms) {
                                      &encoded_len, &is_kf);
     if (err == ERR_OK && encoded_len > 0) {
         call_send_video_packet(e, e->vid_scratch_pkt, encoded_len, CALL_VIDEO_ENC_W,
-                               CALL_VIDEO_ENC_H, is_kf, do_screen, now_ms);
+                               CALL_VIDEO_ENC_H, is_kf, is_screen, now_ms);
     }
 }
 
@@ -1293,14 +1312,12 @@ void call_engine_set_screen_share(CallEngine *e, bool enabled) {
     if (!enabled) {
         screen_capture_close(&e->screen_cap);
         e->screen_enabled = false;
-    } else if (e->state == CALL_STATE_ACTIVE && !e->screen_enabled) {
+    } else if (e->state == CALL_STATE_ACTIVE && e->screen_cap == NULL) {
         if (screen_capture_has_permission() || screen_capture_request_permission()) {
             ScreenCapture *cap = NULL;
             ErrCode err = screen_capture_open(0u, false, CALL_VIDEO_ENC_W, CALL_VIDEO_ENC_H, &cap);
             if (err == ERR_OK) {
                 e->screen_cap = cap;
-                e->screen_enabled = true;
-                e->want_keyframe = true;
             } else {
                 LOG_WARN("could not start screen sharing: %s", err_str(err));
             }
@@ -1507,6 +1524,7 @@ CallSnapshot call_engine_snapshot(const CallEngine *e) {
     snap.is_muted = e->is_muted;
     snap.cam_enabled = e->cam_enabled;
     snap.screen_enabled = e->screen_enabled;
+    snap.is_screen_starting = e->screen_cap != NULL && !e->screen_enabled;
     snap.blur_enabled = e->blur_enabled;
     snap.relay_only = e->relay_only;
     snap.using_relay = e->using_relay;

@@ -192,6 +192,15 @@ void app_call_toggle_mute(AppState *state) {
     state->needs_redraw = true;
 }
 
+static void call_drop_local_picture(AppCall *c) {
+    if (c->local_tex != NULL) {
+        SDL_DestroyTexture(c->local_tex);
+        c->local_tex = NULL;
+        c->local_tex_w = 0;
+        c->local_tex_h = 0;
+    }
+}
+
 void app_call_toggle_camera(AppState *state) {
     AppCall *c = &state->call;
     if (c->engine == NULL || c->state != CALL_STATE_ACTIVE) {
@@ -199,11 +208,8 @@ void app_call_toggle_camera(AppState *state) {
     }
     bool next = !c->snap.cam_enabled;
     call_engine_set_camera(c->engine, next);
-    if (!next && c->local_tex != NULL) {
-        SDL_DestroyTexture(c->local_tex);
-        c->local_tex = NULL;
-        c->local_tex_w = 0;
-        c->local_tex_h = 0;
+    if (!next) {
+        call_drop_local_picture(c);
     }
     c->snap = call_engine_snapshot(c->engine);
     state->needs_redraw = true;
@@ -214,13 +220,10 @@ void app_call_toggle_screen_share(AppState *state) {
     if (c->engine == NULL || c->state != CALL_STATE_ACTIVE) {
         return;
     }
-    bool next = !c->snap.screen_enabled;
+    bool next = !c->snap.screen_enabled && !c->snap.is_screen_starting;
     call_engine_set_screen_share(c->engine, next);
-    if (!next && !c->snap.cam_enabled && c->local_tex != NULL) {
-        SDL_DestroyTexture(c->local_tex);
-        c->local_tex = NULL;
-        c->local_tex_w = 0;
-        c->local_tex_h = 0;
+    if (!next && !c->snap.cam_enabled) {
+        call_drop_local_picture(c);
     }
     c->snap = call_engine_snapshot(c->engine);
     state->needs_redraw = true;
@@ -449,11 +452,16 @@ void app_call_drain(AppState *state) {
                           next.is_remote_speaking != c->snap.is_remote_speaking ||
                           next.is_muted != c->snap.is_muted ||
                           next.cam_enabled != c->snap.cam_enabled ||
+                          next.screen_enabled != c->snap.screen_enabled ||
+                          next.is_screen_starting != c->snap.is_screen_starting ||
                           next.is_mic_hw_open != c->snap.is_mic_hw_open ||
                           next.is_cam_hw_open != c->snap.is_cam_hw_open ||
                           next.using_relay != c->snap.using_relay ||
                           next.quality != c->snap.quality ||
                           next.rtt_ms != c->snap.rtt_ms;
+    if (c->snap.screen_enabled && !next.screen_enabled && !next.cam_enabled) {
+        call_drop_local_picture(c);
+    }
     c->snap = next;
     if (visual_changed) {
         state->needs_redraw = true;

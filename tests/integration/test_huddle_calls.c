@@ -101,7 +101,8 @@ static void client_open(Client *client, const LiveHub *lh, const char *name, SDL
     snprintf(state->config.server_host, sizeof(state->config.server_host), "127.0.0.1");
     snprintf(state->config.data_dir, sizeof(state->config.data_dir), "%s/%s", lh->dir, name);
     CHECK(mkdir(state->config.data_dir, 0700) == 0);
-    snprintf(state->prefs_path, sizeof(state->prefs_path), "%s/prefs.json", state->config.data_dir);
+    int path_len = snprintf(state->prefs_path, sizeof(state->prefs_path), "%s/prefs.json", state->config.data_dir);
+    CHECK(path_len > 0 && (size_t)path_len < sizeof(state->prefs_path));
     CHECK(dir_init(&state->dir) == ERR_OK);
     CHECK(app_call_init(state, NULL, NULL) == ERR_OK);
     app_huddle_init(state);

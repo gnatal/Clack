@@ -95,6 +95,7 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `float call_dsp_frame_level(const int16_t samples[CALL_AUDIO_FRAME_SAMPLES]);` — Computes smoothed RMS level (0..1) for a raw 20 ms frame (used for remote speaker activity highlight without altering playback audio).
 
 ## `call_engine.c`
+- `static ErrCode call_grab_screen(CallEngine *e, int64_t now_ms) {` — A share is live (`screen_enabled`) only once a frame was captured. Until then the snapshot says `is_screen_starting` and the camera keeps sending, so nobody is told about a share that the system dialog may still refuse.
 - `static bool annotate_queue_push(AnnotateQueue *q, const AnnotateStroke *stroke) {` — A growing stroke is sent whole each time, so a newer copy replaces the queued one. When the queue is full, new strokes are dropped: a flooding peer costs fixed memory.
 - `static void call_flush_annotations(CallEngine *e, int64_t now_ms) {` — Runs on the call thread, the only one that may seal datagrams (`MediaCrypto` keeps a send counter). The UI only fills the queue.
 - `e->is_remote_screen = (flags & MEDIA_FLAG_SCREEN) != 0;` — The flag is in the authenticated header, so only the peer can set it.
@@ -455,14 +456,43 @@ Extracted code comments for `src/media/`, anchored by file and nearby symbol.
 - `bool screen_capture_request_permission(void);` — Triggers the OS screen recording permission prompt if not yet granted. Returns true if permission is immediately granted, false if user approval/restart is needed.
 - `ErrCode screen_capture_list_sources(ScreenSource *out_sources, uint32_t max_count,` — Enumerates shareable displays and top-level windows.
 - `ErrCode screen_capture_open(uint64_t source_id, bool is_window, uint32_t target_w,` — Opens a capture handle scaled to target_w x target_h (even dimensions, <= CALL_VIDEO_MAX_W/H).
-- `ErrCode screen_capture_grab_i420(ScreenCapture *cap, uint8_t *out_i420, size_t out_cap,` — Captures one frame into caller's I420 buffer. Returns ERR_UNAVAILABLE if permission is denied or the source closed.
+- `ErrCode screen_capture_grab_i420(ScreenCapture *cap, uint8_t *out_i420, size_t out_cap,` — Captures one frame into the caller's I420 buffer. `ERR_BUSY`: no picture yet, for example while the system dialog is open. `ERR_PEER_CLOSED`: the share is over (refused, stopped by the system or the source closed); close the handle. Any other error: no picture this time.
 
 ## `screen_capture_linux.c`
-- **File overview:** Linux screen capture backend (Part 19 / Part 20: PipeWire + XDG Desktop Portal). Uses org.freedesktop.portal.ScreenCast via GIO D-Bus when compiled with CLACK_HAVE_GIO to obtain user-consented PipeWire capture access.
-- `static ErrCode portal_open_pipewire(bool is_window, int *out_fd, char session_out[128]) {` — Negotiates an XDG Desktop Portal ScreenCast session and opens the PipeWire remote fd. User consent is enforced by the desktop portal dialog.
-- `GVariantBuilder sel_opts;` — SelectSources: types bitmask 1 = monitor, 2 = window.
-- `GVariantBuilder pw_opts;` — OpenPipeWireRemote returns a Unix fd connected to the PipeWire daemon.
-- `memset(out_i420, 0x10, y_bytes);` — PipeWire stream negotiated; frame read-back delivers neutral I420 frame until a SPA video buffer arrives on the negotiated node.
+- **File overview:** Linux screen capture: one thread per share, which runs the portal dialog (`screen_portal.c`) and then keeps the PipeWire stream (`screen_stream.c`) until the share ends. Built as "not available" without GIO or PipeWire headers.
+- `static ErrCode capture_run(ScreenCapture *cap) {` — The dialog can stay open for minutes, so nothing here may run on the main or the call thread.
+- `static void capture_on_stream_ended(void *userdata) {` — Runs on PipeWire's thread with its loop locked: it only wakes the capture thread, which does the closing.
+- `capture_publish_stream(cap, NULL);` — Under the lock, before closing: `screen_capture_grab_i420` may be using the stream.
+- `static uint32_t capture_source_types(uint64_t source_id, bool is_window) {` — Id 0 means the user chooses in the system dialog, so screens and windows are both offered.
+- `void screen_capture_close(ScreenCapture **cap) {` — Cancels a dialog that is still open. The join is short: every wait in the thread is cancellable.
+
+## `screen_portal.c`
+- **File overview:** The `org.freedesktop.portal.ScreenCast` conversation over D-Bus. Everything but `create`, `wake` and `cancel` runs on the capture thread, with its own `GMainContext`.
+- `static ErrCode portal_request(ScreenPortal *portal, const char *method, const char *token, GVariant *params,` — A portal method returns at once and answers later with a `Response` signal. The signal's path is computed from our bus name and token, and subscribed before the call, so a fast answer is not missed.
+- `err = (answer.code == 1u) ? ERR_FORBIDDEN : ERR_UNAVAILABLE;` — 1: the user closed the dialog. 2: anything else.
+- `uint32_t types = source_types & portal_read_uint(portal, "AvailableSourceTypes");` — Asking for a type the desktop does not offer makes `SelectSources` fail.
+- `g_dbus_connection_set_exit_on_close(portal->bus, FALSE);` — GIO ends the process by default when the session bus goes away.
+- `(void)g_dbus_connection_flush_sync(portal->bus, NULL, NULL);` — Ours can be the last reference to the bus connection; dropping it would lose the `Close` message.
+- `void screen_portal_cancel(ScreenPortal *portal) {` — The wakeup is remembered, so a cancel just before `g_main_context_iteration` blocks is not lost.
+
+## `screen_stream.c`
+- **File overview:** Reads the shared source from PipeWire. libpipewire is loaded with `plat_dl_open` on the first share, so Clack starts on systems without it; only its headers are needed to build.
+- `static PlatLib *s_pw_lib;` — Never closed: PipeWire keeps process-wide state, and SDL may use the same library for cameras.
+- `struct pw_buffer *latest;` — The newest frame, held until the next grab or the next frame. Screens can send 60 frames a second and only 10 are used, so scaling waits until a frame is wanted.
+- `static bool stream_has_pixels(const struct pw_buffer *buffer) {` — Compositors send empty or "corrupted" buffers when only the pointer moved; the last picture stays.
+- `SPA_PARAM_BUFFERS_dataType,` — Shared memory only. The formats are offered without a DRM modifier, so compositors do not send DMA-BUF.
+- `static ScreenRect stream_crop(const struct spa_buffer *buffer, uint32_t width, uint32_t height) {` — GNOME shares a window as a screen-sized buffer with the window in the crop region.
+- `PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_DONT_RECONNECT;` — Security: together with `node.dont-fallback`, a source that disappears ends the share. Otherwise the session manager could connect the stream to the default video source, which can be the camera.
+- `s_pw.thread_loop_stop(s->loop);` — Must run without the loop lock; after it no callback runs, so the rest needs no locking.
+
+## `screen_frame.h`
+- **File overview:** Checks and scales one captured RGB frame. Pure function of its input, unit tested on every OS.
+- `ErrCode screen_frame_check(const ScreenFrame *frame);` — Security: the last row may end without padding, but every pixel must be inside `pixels`. The crop must be inside the frame.
+- `ScreenRect screen_frame_fit(uint32_t src_w, uint32_t src_h, uint32_t dst_w, uint32_t dst_h);` — Largest centered rectangle with the source's shape. Even sizes for I420.
+
+## `screen_frame.c`
+- `crop.h--;` — libswscale's SIMD readers can read a few pixels past a row whose width is not a multiple of 16. PipeWire buffers can end exactly at a page end, so the last row is left out and such a read stays inside the buffer.
+- `case SCREEN_PIXEL_BGRX:` — Alpha is ignored: BGRA and RGBA frames are read as BGRX and RGBX.
 
 ## `screen_capture_macos.m`
 - `#import <ApplicationServices/ApplicationServices.h>` — macOS screen & window capture backend (Part 19: ScreenCaptureKit). Uses CGPreflightScreenCaptureAccess / CGRequestScreenCaptureAccess for OS permission consent and ScreenCaptureKit (SCScreenshotManager) to capture display or window frames on macOS 14–27 without deprecated CGDisplayCreateImage.

@@ -70,6 +70,8 @@ jobs:
             printf "ci" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
             ./build/linux-debug/test_keychain
           '
+      - name: Screen sharing (real PipeWire daemon, fake desktop portal)
+        run: sh tools/ci/screen_share.sh build/linux-debug
       - name: Keychain fallback without a Secret Service
         # No session bus: the backend must warn and keep secrets in memory.
         run: env -u DBUS_SESSION_BUS_ADDRESS ./build/linux-debug/test_keychain
@@ -313,7 +315,7 @@ jobs:
       - name: Build and package
         run: |
           dnf install -y cmake ninja-build gcc pkgconf-pkg-config rpm-build SDL3-devel SDL3_ttf-devel \
-            sqlite-devel libsodium-devel ffmpeg-free-devel opus-devel libpng-devel openssl-devel libsecret-devel python3
+            sqlite-devel libsodium-devel ffmpeg-free-devel opus-devel libpng-devel openssl-devel libsecret-devel pipewire-devel python3
           export CLACK_VERSION="${GITHUB_REF_NAME#v}"
           cmake -S . -B build/rpm -G Ninja -DCMAKE_BUILD_TYPE=Release -DCLACK_SANITIZE=OFF \
             -DCLACK_RELEASE_PUBKEYS="${{ vars.CLACK_RELEASE_PUBKEYS }}"

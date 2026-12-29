@@ -84,7 +84,7 @@ Follow [`documentation/release_checklist.md`](documentation/release_checklist.md
 
 ## 4. Desktop platforms
 
-- [ ] **Linux screen sharing:** read the PipeWire stream. The portal request exists, but capture returns `ERR_UNAVAILABLE`.
+- [x] **Linux screen sharing:** the desktop portal asks which screen or window to share and PipeWire delivers its frames. Tested in a container with a real PipeWire daemon and a fake portal; see [`documentation/screen_sharing.md`](documentation/screen_sharing.md#linux-desktop-portal-and-pipewire).
 - [ ] **Linux idle time on Sway, Hyprland and similar:** auto-Away never triggers there.
 - [ ] **Windows notifications:** native toasts instead of tray balloons.
 - [ ] **Windows server:** reload the config without a restart, and restrict data folder permissions.

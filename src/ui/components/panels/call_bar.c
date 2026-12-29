@@ -386,6 +386,7 @@ static void call_panel_active(const AppState *state, Arena *frame) {
             call_quality_badge(snap, frame);
             CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
 
+            bool is_screen_on = snap->screen_enabled || snap->is_screen_starting;
             call_drawing_tools(state, frame);
             call_action_icon(CALL_BAR_MUTE_ID,
                              snap->is_muted ? UI_ICON_MIC_OFF : UI_ICON_MIC,
@@ -396,8 +397,8 @@ static void call_panel_active(const AppState *state, Arena *frame) {
                              NULL, snap->cam_enabled ? "Turn camera off" : "Turn camera on",
                              snap->cam_enabled, false, frame);
             call_action_icon(CALL_BAR_SCREEN_ID, UI_ICON_SCREEN_SHARE,
-                             NULL, snap->screen_enabled ? "Stop sharing screen" : "Share screen",
-                             snap->screen_enabled, false, frame);
+                             NULL, is_screen_on ? "Stop sharing screen" : "Share screen",
+                             is_screen_on, false, frame);
             call_action_icon(CALL_BAR_BLUR_ID, UI_ICON_BLUR,
                              NULL, state->prefs.call_background_blur ? "Disable background blur" : "Enable background blur",
                              state->prefs.call_background_blur, false, frame);
@@ -605,7 +606,7 @@ static void huddle_panel_active(const AppState *state, Arena *frame) {
             CLAY({.layout = {.sizing = {.width = CLAY_SIZING_GROW(0)}}}) {}
             bool muted = (h->self_flags & PROTO_HUDDLE_MUTED) != 0;
             bool video = (h->self_flags & PROTO_HUDDLE_VIDEO) != 0;
-            bool screen = (h->self_flags & PROTO_HUDDLE_SCREEN) != 0;
+            bool screen = (h->self_flags & PROTO_HUDDLE_SCREEN) != 0 || h->snap.is_screen_starting;
             bool rec = (h->self_flags & PROTO_HUDDLE_RECORDING) != 0;
             call_action_icon(HUDDLE_BAR_MUTE_ID,
                              muted ? UI_ICON_MIC_OFF : UI_ICON_MIC,

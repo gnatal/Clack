@@ -254,7 +254,12 @@ option(CLACK_REQUIRE_KEYCHAIN "Fail the Linux build when libsecret is missing" O
 if(NOT APPLE AND NOT WIN32 AND NOT CLACK_SERVER_ONLY)
     pkg_check_modules(LIBSECRET IMPORTED_TARGET libsecret-1>=0.19)
     # GIO (a libsecret dependency) also answers the desktop idle-time query.
-    pkg_check_modules(GIO IMPORTED_TARGET gio-2.0)
+    pkg_check_modules(GIO IMPORTED_TARGET gio-unix-2.0)
+    # Screen sharing: headers only, the library is loaded on first use.
+    pkg_check_modules(PIPEWIRE IMPORTED_TARGET libpipewire-0.3>=0.3.40)
+    if(NOT GIO_FOUND OR NOT PIPEWIRE_FOUND)
+        message(STATUS "gio-2.0 or libpipewire-0.3 not found: this build cannot share the screen")
+    endif()
     if(CLACK_REQUIRE_KEYCHAIN AND NOT LIBSECRET_FOUND)
         message(FATAL_ERROR "libsecret-1 >= 0.19 not found (CLACK_REQUIRE_KEYCHAIN=ON)")
     endif()
@@ -365,6 +370,7 @@ add_library(clack_media_codec STATIC
     src/media/video_blur.c
     src/media/call_recorder.c
     src/media/captions.c
+    src/media/screen_frame.c
     src/media/caption_engine.c
 )
 # Part 22: which FFmpeg a program gets is chosen per executable. By default
@@ -397,6 +403,9 @@ elseif(WIN32)
     set(CLACK_SCREEN_CAPTURE_SRC src/media/screen_capture_win32.c)
 else()
     set(CLACK_SCREEN_CAPTURE_SRC src/media/screen_capture_linux.c)
+    if(GIO_FOUND AND PIPEWIRE_FOUND)
+        list(APPEND CLACK_SCREEN_CAPTURE_SRC src/media/screen_portal.c src/media/screen_stream.c)
+    endif()
 endif()
 add_library(clack_media STATIC
     src/media/cache.c
@@ -415,9 +424,10 @@ if(APPLE)
         "-framework ApplicationServices" "-framework CoreFoundation")
 elseif(WIN32)
     target_link_libraries(clack_media PRIVATE gdi32 user32)
-elseif(GIO_FOUND)
+elseif(GIO_FOUND AND PIPEWIRE_FOUND)
     target_link_libraries(clack_media PRIVATE PkgConfig::GIO)
-    target_compile_definitions(clack_media PRIVATE CLACK_HAVE_GIO=1)
+    target_include_directories(clack_media SYSTEM PRIVATE ${PIPEWIRE_INCLUDE_DIRS})
+    target_compile_definitions(clack_media PRIVATE CLACK_HAVE_SCREENCAST=1)
 endif()
 # SDL3's usage requirements add the shared Homebrew prefix as a plain -I
 # path, which would make FFmpeg's headers (found there too) trip -Wconversion.
@@ -980,7 +990,14 @@ if(NOT APPLE)
     target_link_libraries(test_jitter PRIVATE m)  # sin() for the synthetic tone.
 endif()
 clack_test(test_call_dsp     tests/unit/test_call_dsp.c     clack_media_codec)
+clack_test(test_screen_frame tests/unit/test_screen_frame.c clack_media_codec)
 clack_test(test_call_engine  tests/unit/test_call_engine.c  clack_media SDL3::SDL3)
+if(NOT APPLE AND NOT WIN32 AND GIO_FOUND AND PIPEWIRE_FOUND)
+    # Needs a D-Bus session and a PipeWire daemon (tools/ci/screen_share.sh); skipped without them.
+    clack_test(test_screen_share_linux tests/integration/test_screen_share_linux.c clack_media PkgConfig::GIO
+        PkgConfig::PIPEWIRE SDL3::SDL3)
+    set_tests_properties(test_screen_share_linux PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+endif()
 clack_test(test_huddle_media tests/unit/test_huddle_media.c clack_media PkgConfig::OPUS)
 
 # ---------------------------------------------------------------------------

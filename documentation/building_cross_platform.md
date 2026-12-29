@@ -37,7 +37,7 @@ brew install cmake ninja pkgconf sdl3 sdl3_ttf sqlite libsodium ffmpeg opus libp
 sudo apt install build-essential cmake ninja-build pkg-config \
     libsdl3-dev libsdl3-ttf-dev libsqlite3-dev libsodium-dev libssl-dev libpng-dev \
     libopus-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
-    libswresample-dev libsecret-1-dev \
+    libswresample-dev libsecret-1-dev libpipewire-0.3-dev \
     fonts-noto-core fonts-noto-color-emoji
 ```
 
@@ -48,7 +48,7 @@ SDL3_ttf from source first or use the AppImage.
 
 ```sh
 sudo pacman -S --needed base-devel cmake ninja pkgconf sdl3 sdl3_ttf sqlite \
-    libsodium openssl opus ffmpeg libpng libsecret noto-fonts noto-fonts-emoji
+    libsodium openssl opus ffmpeg libpng libsecret libpipewire noto-fonts noto-fonts-emoji
 ```
 
 ### Fedora 42+
@@ -56,7 +56,7 @@ sudo pacman -S --needed base-devel cmake ninja pkgconf sdl3 sdl3_ttf sqlite \
 ```sh
 sudo dnf install gcc cmake ninja-build pkgconf-pkg-config SDL3-devel SDL3_ttf-devel \
     sqlite-devel libsodium-devel openssl-devel libpng-devel opus-devel ffmpeg-free-devel \
-    libsecret-devel google-noto-sans-fonts google-noto-color-emoji-fonts
+    libsecret-devel pipewire-devel google-noto-sans-fonts google-noto-color-emoji-fonts
 ```
 
 ### Windows (MSYS2)
@@ -211,7 +211,7 @@ pasted link.
 | Job | Runner | Steps |
 | --- | --- | --- |
 | macOS arm64 | `macos-15` | `debug` preset, `ctest`, smoke test |
-| Linux x86_64 / arm64 | `ubuntu-24.04(-arm)` in a `debian:trixie` container | `linux-debug`, `ctest`, libsecret round trip and fallback, smoke test |
+| Linux x86_64 / arm64 | `ubuntu-24.04(-arm)` in a `debian:trixie` container | `linux-debug`, `ctest`, libsecret round trip and fallback, screen sharing with a real PipeWire daemon, smoke test |
 | Windows x86_64 | `windows-2022` + MSYS2 UCRT64 | `windows-debug`, `ctest` (includes the Credential Manager round trip), smoke test |
 
 `tools/ci/smoke.sh` checks the client's command line, refuses a smuggled

@@ -51,6 +51,7 @@ typedef struct {
     bool is_muted;
     bool cam_enabled;
     bool screen_enabled;
+    bool is_screen_starting;
     bool blur_enabled;
     bool relay_only;
     bool using_relay;

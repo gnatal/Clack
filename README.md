@@ -158,14 +158,14 @@ brew install cmake ninja pkgconf sdl3 sdl3_ttf libsodium sqlite ffmpeg opus libp
 sudo apt install build-essential cmake ninja-build pkg-config \
     libsdl3-dev libsdl3-ttf-dev libsqlite3-dev libsodium-dev libssl-dev libpng-dev \
     libopus-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
-    libswresample-dev libsecret-1-dev fonts-noto-core fonts-noto-color-emoji
+    libswresample-dev libsecret-1-dev libpipewire-0.3-dev fonts-noto-core fonts-noto-color-emoji
 ```
 
 **Arch Linux (pacman)**
 
 ```sh
 sudo pacman -S --needed base-devel cmake ninja pkgconf sdl3 sdl3_ttf sqlite \
-    libsodium openssl opus ffmpeg libpng libsecret noto-fonts noto-fonts-emoji
+    libsodium openssl opus ffmpeg libpng libsecret libpipewire noto-fonts noto-fonts-emoji
 ```
 
 **Windows (MSYS2 UCRT64 shell)**
@@ -410,6 +410,7 @@ With the hub stopped (a live hub exports from the Admin Console instead):
 ## Known Limitations
 
 - **Linux without a Secret Service:** On a desktop with no GNOME Keyring/KWallet/KeePassXC (or over SSH), the session stays in memory and the password is asked on each launch. Nothing is written to disk in its place.
+- **Linux screen sharing:** tested with a real PipeWire daemon and a simulated desktop portal, not yet on a real GNOME, KDE or wlroots desktop ([`documentation/screen_sharing.md`](documentation/screen_sharing.md#linux-desktop-portal-and-pipewire)).
 - **Windows:** banners use the notification-area API, not WinRT toasts, and the taskbar badge is a red dot without a number. `clack_server` reloads its configuration through the named event `Local\ClackServerReload` instead of `SIGHUP`. Build with MinGW-w64 (MSYS2); MSVC builds are untested.
 - **Notification clicks:** clicking a banner opens the message on Windows only ([`documentation/notifications.md`](documentation/notifications.md#10-known-limits)).
 - **Hub TOFU key:** The hub's Ed25519 identity key is trusted on first use; compare the fingerprint in the sign-in dialog with your hub operator on first connect.

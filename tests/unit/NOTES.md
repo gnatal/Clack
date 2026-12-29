@@ -1342,3 +1342,6 @@ Extracted code comments for `tests/unit/`, anchored by file and nearby symbol.
 
 ## `test_card.c`, `test_bot_auth.c`, `test_slack_payload.c`, `test_slash_command.c`
 - **File overview:** Card limits and normalization, token and webhook secrets and callback signatures, Slack payload conversion, and splitting composer text into a command.
+
+## `test_screen_frame.c`
+- **File overview:** Captured frames with wrong sizes, strides, lengths and crops are refused; good ones keep their shape and colors.

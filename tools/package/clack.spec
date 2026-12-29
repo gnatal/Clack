@@ -8,7 +8,7 @@ License:        MIT
 URL:            https://github.com/gnatal/Clack
 # FFmpeg is loaded on first use; the rest comes from automatic ELF Requires.
 Requires:       %{clack_ff_requires}
-Recommends:     google-noto-sans-fonts, google-noto-color-emoji-fonts, libsecret
+Recommends:     google-noto-sans-fonts, google-noto-color-emoji-fonts, libsecret, pipewire-libs, xdg-desktop-portal
 
 %description
 Native C11 chat client (SDL3) with end-to-end encryption, plus the

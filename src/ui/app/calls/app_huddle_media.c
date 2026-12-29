@@ -179,7 +179,8 @@ void app_huddle_drain(AppState *state) {
     }
     CallSnapshot next = call_engine_snapshot(h->engine);
     uint64_t speaker_id = huddle_media_active_speaker(h->media);
-    if (next.is_local_speaking != h->snap.is_local_speaking || speaker_id != h->active_speaker_id) {
+    if (next.is_local_speaking != h->snap.is_local_speaking ||
+        next.is_screen_starting != h->snap.is_screen_starting || speaker_id != h->active_speaker_id) {
         state->needs_redraw = true;
     }
     h->snap = next;
